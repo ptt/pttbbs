@@ -1428,7 +1428,14 @@ login_user(ChatUser *cu, char *msg)
 
 	return -1;
     }
-    else if (*token && get_fhdr_stamp_ts(token) != acct.firstlogin)
+    /* The token is the account's firstlogin timestamp. Reject a login
+     * with no token -- the old `*token &&` short-circuit let any userid,
+     * SYSOP included, log in with none -- and reject an account whose
+     * firstlogin is 0: it has no valid credential, and get_fhdr_stamp_ts()
+     * maps "0" (and any non-numeric token) to 0, so "/! id x 0" would
+     * otherwise authenticate it. */
+    else if (!*token || acct.firstlogin == 0 ||
+             get_fhdr_stamp_ts(token) != acct.firstlogin)
     {
 	if (IS_ENABLED(CONFIG_DEBUG))
 	    logit("renewed", chatid);
