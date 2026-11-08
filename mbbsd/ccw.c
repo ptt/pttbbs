@@ -1037,6 +1037,10 @@ ccw_chat_peek_cmd(CCW_CTX *ctx, const char *buf, int local GCC_UNUSED)
 
     if (buf[0] != '/') return 0;
     buf ++;
+    /* xchatd's nextword() skips blanks after the '/', so "/ bye" reaches
+     * it as the bye command. Skip them here too, so a spaced command is
+     * handled locally (/bye leaves chat) instead of being forwarded raw. */
+    buf += strspn(buf, str_space);
 
     if (ccw_partial_match(buf, "help"))
     {
