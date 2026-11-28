@@ -230,7 +230,7 @@ typedef struct boardheader_t { /* 256 bytes */
     char    pad1[3];
     uint32_t brdattr;		    /* board的屬性 */
     char    deprecated_chesscountry;	    /* deprecated: 棋國 */
-    uint8_t _petition_limit_posts;	    /* (已停用) 連署 : 文章篇數下限 */
+    uint8_t lottery;		    /* may hold a lottery (open or to draw); set from the ticket files */
     uint8_t petition_limit_logins;	    /* 連署 : 登入次數下限 */
     uint8_t petition_limit_badpost;	    /* 連署 : 劣文上限 */
     time4_t bupdate;		    /* note update time */

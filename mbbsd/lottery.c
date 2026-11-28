@@ -5,7 +5,7 @@
 #define MAX_ITEM_INPUT_LEN  9   //最大 每一項目(手動輸入時)名字長度
 #define MAX_SUBJECT_LEN 650	//8*81 = 648 最大 主題長度
 #define NARROW_ITEM_WIDTH   8   // old (narrow) item width
-#define LOTTERY_MIN_PRICE   10      // the price range hold_gamble() allows
+#define LOTTERY_MIN_PRICE   10      // the price range hold_lottery() allows
 #define LOTTERY_MAX_PRICE   10000
 
 #ifndef GAMBLE_ACTION_DELAY_US
@@ -33,7 +33,7 @@ load_ticket_record(const char *direct, bignum_t ticket[])
 }
 
 /* Parses ticket.items' first line, "price [generation]". Returns the
- * price, or 0 if it is missing or outside what hold_gamble() allows: a
+ * price, or 0 if it is missing or outside what hold_lottery() allows: a
  * broken file, with no lottery to buy into or draw. *gen, if given, gets
  * the generation, 0 for a lottery from before it was recorded. */
 static int
@@ -173,7 +173,7 @@ current_ticket_generation(const char *direct)
 
 // Serialize a buyer recording a bet against a BM installing or clearing a
 // lottery. The lock is the board directory -- a stable inode, unlike the
-// ticket.* files that hold_gamble() renames and unlinks (an flock on a file
+// ticket.* files that hold_lottery() renames and unlinks (an flock on a file
 // that is unlinked and re-created gives no mutual exclusion). Returns an fd
 // for unlock_ticket(), or -1 if the lock could not be taken.
 static int
@@ -232,7 +232,7 @@ append_ticket_record(const char *direct, int ch, int n, int count,
     // that the lottery is still open and is the one the buyer paid into,
     // the first-bet file creation, and both the ticket.user append and the
     // ticket.data update. Closing a lottery (close_ticket()) and installing
-    // a new one (hold_gamble()) take the same lock, so a bet is either
+    // a new one (hold_lottery()) take the same lock, so a bet is either
     // recorded before the close, and drawn with the rest, or refused and
     // refunded by the caller. A draw needs a closed lottery, so it doesn't
     // take the lock.
@@ -245,7 +245,7 @@ append_ticket_record(const char *direct, int ch, int n, int count,
 	goto out;
 
     // Reject the purchase if this is no longer the lottery the buyer paid
-    // into: hold_gamble() stamps each lottery with a fresh generation id in
+    // into: hold_lottery() stamps each lottery with a fresh generation id in
     // ticket.items, so a changed id (even one that reused the same price)
     // means the ticket would be settled by a different lottery than it was
     // bought in -- the caller refunds instead of recording it.
@@ -557,8 +557,7 @@ openticket(int bid)
             if (devnull > 2)
                 close(devnull);
         }
-        execl(BBSHOME "/bin/openticket", "openticket", bh->brdname, bet_str, cuser.userid, (char *)NULL);
-        execl("bin/openticket", "openticket", bh->brdname, bet_str, cuser.userid, (char *)NULL);
+        execl(BBSHOME "/bin/lottery", "lottery", "-o", bh->brdname, bet_str, cuser.userid, (char *)NULL);
         setbfile(buf, bh->brdname, FN_TICKET_END);
         setbfile(outcome, bh->brdname, FN_TICKET_LOCK);
         rename(outcome, buf);
@@ -786,8 +785,21 @@ lottery_in_progress(const char *brdname)
     return dashf(fn);
 }
 
+/* Sets the lottery mark of board bid, which x_lotteries() goes by. */
+static void
+lottery_mark(int bid, int on)
+{
+    boardheader_t *bp = getbcache(bid);
+
+    assert(0<=bid-1 && bid-1<MAX_BOARD);
+    if (!bp->lottery == !on)
+	return;
+    bp->lottery = on ? 1 : 0;
+    save_board_header(bid, bp);
+}
+
 int
-hold_gamble(void)
+hold_lottery(void)
 {
     if (!IS_ENABLED(CONFIG_LOTTERY))
         return DONOTHING;
@@ -855,6 +867,7 @@ hold_gamble(void)
     // Not the lottery lock (lock_ticket()), which bets and closes wait for:
     // that one is held only to go live. Every failure goes through give_up.
     const char *why = NULL;
+    int marked = 0;
     char lkpath[PATHLEN];
     int lkfd;
     setbfile(lkpath, currboard, FN_TICKET_SETUP_LOCK);
@@ -921,6 +934,11 @@ hold_gamble(void)
 	     );
     strcat(msg, genbuf);
 
+    // Marked first: a lottery listed by mistake is checked out, not one
+    // missed.
+    lottery_mark(currbid, 1);
+    marked = 1;
+
     // Go live under the lottery lock, with the abort signals blocked (no
     // input until the restore), so a disconnect can't leave it half done.
     // Checked again: an older binary doesn't take the setup lock.
@@ -982,9 +1000,140 @@ give_up:
     // Holding the setup lock, so the staging files are this setup's.
     unlink(fn_setup);
     unlink(tmp);
+    if (marked && !lottery_in_progress(currboard))
+	lottery_mark(currbid, 0);
     close(lkfd);
     if (why)
 	vmsg(why);
     return FULLUPDATE;
 }
 
+
+// A lottery in x_lotteries().
+typedef struct {
+    int bid;            // index in bcache
+    int closed;         // betting closed, awaiting the draw
+    int price;
+    bignum_t pool;
+    time4_t end;        // 0 if closed or with no end time
+} lottery_entry_t;
+
+static int
+lottery_entry_cmp(const void *a, const void *b)
+{
+    const lottery_entry_t *x = a, *y = b;
+
+    if (x->closed != y->closed)
+	return x->closed - y->closed;
+    if (!x->end != !y->end)
+	return !x->end - !y->end;   // no end time last
+    if (x->end != y->end)
+	return time4_lt(x->end, y->end) ? -1 : 1;
+    return strcasecmp(bcache[x->bid].brdname, bcache[y->bid].brdname);
+}
+
+/* Fills *e with the lottery of board bcache[bid] that the user can see.
+ * Returns 0 if there is none. */
+static int
+lottery_entry_load(int bid, lottery_entry_t *e)
+{
+    boardheader_t *bh = &bcache[bid];
+    char fn[PATHLEN], line[STRLEN];
+    bignum_t ticket[MAX_ITEM] = {0};
+    int closed, price = 0;
+    FILE *fp;
+
+    if (!bh->brdname[0] ||
+	(bh->brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC)) ||
+	!HasBoardPerm(bh))
+	return 0;
+    setbfile(fn, bh->brdname, FN_TICKET);
+    closed = !dashf(fn);
+    if (closed) {
+	setbfile(fn, bh->brdname, FN_TICKET_END);
+	if (!dashf(fn))
+	    return 0;
+    }
+    setbfile(fn, bh->brdname, FN_TICKET_ITEMS);
+    if (!(fp = fopen(fn, "r")))
+	return 0;
+    if (fgets(line, sizeof(line), fp))
+	price = parse_ticket_header(line, NULL);
+    fclose(fp);
+    if (!price)
+	return 0;
+
+    setbpath(fn, bh->brdname);
+    *e = (lottery_entry_t) {
+	.bid = bid,
+	.closed = closed,
+	.price = price,
+	.pool = load_ticket_record(fn, ticket) * price,
+	.end = closed ? 0 : bh->endgamble,
+    };
+    // Past its end: stop_gamble() closes it on the next try to bet.
+    if (e->end && !time4_gt(e->end, now)) {
+	e->closed = 1;
+	e->end = 0;
+    }
+    return 1;
+}
+
+/* Lists the lotteries on the boards the user can read: the open ones by
+ * their end time, then the ones awaiting the draw. Only the boards marked
+ * in the board cache are checked against their files. */
+int
+x_lotteries(void)
+{
+    if (!IS_ENABLED(CONFIG_LOTTERY))
+	return DONOTHING;
+
+    int i, n = 0, nboards = num_boards();
+    lottery_entry_t *list = calloc(nboards > 0 ? nboards : 1, sizeof(*list));
+    char path[] = "tmp/lotteries.XXXXXX";
+    FILE *fp;
+    int fd;
+
+    if (!list)
+	return FULLUPDATE;
+    for (i = 0; i < nboards; i++) {
+	if (bcache[i].lottery && lottery_entry_load(i, &list[n]))
+	    n++;
+    }
+    if (n)
+	qsort(list, n, sizeof(*list), lottery_entry_cmp);
+
+    if ((fd = mkstemp(path)) < 0 || !(fp = fdopen(fd, "w"))) {
+	if (fd >= 0) {
+	    close(fd);
+	    unlink(path);
+	}
+	free(list);
+	vmsg("系統錯誤，請稍後再試");
+	return FULLUPDATE;
+    }
+    fprintf(fp, ANSI_COLOR(1;33) "【進行中的樂透】" ANSI_RESET
+	    " (只列出您能進入的看板，到看板按 f 參與)\n\n");
+    if (!n) {
+	fprintf(fp, "目前沒有進行中的樂透。\n");
+    } else {
+	fprintf(fp, ANSI_COLOR(1;37;44) " %-*s %-6s %6s %14s  %-16s "
+		ANSI_RESET "\n", IDLEN, "看板", "狀態", "單價", "彩池",
+		"截止時間");
+	for (i = 0; i < n; i++) {
+	    const lottery_entry_t *e = &list[i];
+
+	    fprintf(fp, " %-*s %s %6d %14lld  %s\n",
+		    IDLEN, bcache[e->bid].brdname,
+		    e->closed ? ANSI_COLOR(1;31) "待開獎" ANSI_RESET
+			      : ANSI_COLOR(1;32) "投注中" ANSI_RESET,
+		    e->price, e->pool,
+		    e->closed ? "" : e->end ? CdateHM(&e->end) : "板主決定");
+	}
+    }
+    fclose(fp);
+    free(list);
+    more(path, YEA);
+    unlink(path);
+    return FULLUPDATE;
+}

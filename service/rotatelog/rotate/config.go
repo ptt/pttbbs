@@ -183,7 +183,7 @@ func parseWeekday(s string) (time.Weekday, error) {
 
 // DefaultConfig is used when there is no etc/rotatelog.conf: the logs that
 // bin/account rotated or posted to Security itself (it still moves usies to
-// log/usies at 0:01, right after counting it), and the bets openticket
+// log/usies at 0:01, right after counting it), and the bets lottery -o
 // posted there.
 const DefaultConfig = `
 log/usies             daily       archive

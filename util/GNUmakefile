@@ -19,7 +19,7 @@ CPROG_WITH_UTIL := \
 	toplazyBM	writemoney	\
 	reaper		mailangel	\
 	chkhbf		userlist	\
-	angel		openticket	\
+	angel		lottery		\
 	buildir		xchatd		\
 	uhash_loader	timecap_buildref showuser	\
 	redir		permreport	setrole 	update_online \

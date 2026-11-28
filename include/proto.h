@@ -398,8 +398,9 @@ int edit_special_list(void);
 /* gamble */
 int openticket(int bid);
 int ticket(int bid);
-int hold_gamble(void);
+int hold_lottery(void);
 int join_gamble(int, const fileheader_t *, const char *);
+int x_lotteries(void);
 
 /* gomo */
 void gomoku(int s, ChessGameMode mode);

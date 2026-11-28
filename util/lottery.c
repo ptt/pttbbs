@@ -1,5 +1,21 @@
 /*
- * openticket.c - Board lottery payout and announcement utility
+ * lottery: the board lotteries.
+ *
+ *   lottery -o <board> <bet> [bm_userid]
+ *     Draws the lottery of a board (mbbsd runs it when a moderator draws):
+ *     pays the winners, or refunds with bet 99, and posts the result.
+ *   lottery -c
+ *     Lists the boards whose lottery mark (boardheader_t.lottery) differs
+ *     from their ticket files.
+ *   lottery -f
+ *     Sets those marks from the files.
+ *
+ * mbbsd lists the lotteries (X > Hot Topics > Lottery) from the marks in
+ * the board cache: hold_lottery() marks a board before its lottery opens,
+ * and -o clears the mark after the draw. A board is to be marked while it
+ * has ticket, ticket.end or ticket.end.lock. The byte held an unused
+ * petition limit before, so run -f once when upgrading, and again if the
+ * marks are suspected to be wrong.
  */
 #define _UTIL_C_
 #include "bbs.h"
@@ -139,21 +155,9 @@ static bignum_t load_records(const char *direct, bignum_t ticket[MAX_ITEM])
     return total;
 }
 
-int main(int argc, char **argv)
+static int
+draw(const char *board_name, int bet, const char *bm_userid)
 {
-    if (argc < 3) {
-        fprintf(stderr, "Usage: %s <board> <winning_bet_number (1..8 or 99)> [bm_userid]\n", argv[0]);
-        return 1;
-    }
-
-    const char *board_name = argv[1];
-    int bet = atoi(argv[2]);
-    const char *bm_userid = (argc >= 4) ? argv[3] : "";
-
-    chdir(BBSHOME);
-    attach_SHM();
-    resolve_boards();
-
     int bid = getbnum(board_name);
     if (bid <= 0) {
         fprintf(stderr, "Error: board '%s' not found.\n", board_name);
@@ -357,6 +361,15 @@ int main(int argc, char **argv)
     setbfile(buf, brdname, FN_TICKET_RECORD);
     unlink(buf);
 
+    // Cleared while the lock keeps a new lottery from being held.
+    boardheader_t nbh;
+    if (get_boardheader(&nbh, bid) > 0 && nbh.lottery) {
+        nbh.lottery = 0;
+        bof_edit_community_t ed = { .bbs_id = bid, .bbs_header = &nbh };
+        if (bof_edit_community(NULL, &ed) != BOF_OK)
+            fprintf(stderr, "Error: cannot clear the lottery mark of '%s'.\n", brdname);
+    }
+
     setbfile(buf, brdname, FN_TICKET_LOCK);
     unlink(buf);
 
@@ -367,4 +380,101 @@ int main(int argc, char **argv)
               Cdatelite(&now), brdname, bm_userid, bet, total);
 
     return 0;
+}
+
+static int
+has_lottery(const char *brdname)
+{
+    static const char *const files[] = {
+        FN_TICKET, FN_TICKET_END, FN_TICKET_LOCK,
+    };
+    char fn[PATHLEN];
+
+    for (size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        setbfile(fn, brdname, files[i]);
+        if (dashf(fn))
+            return 1;
+    }
+    return 0;
+}
+
+// Whether a moderator is setting up a lottery: hold_lottery() holds the lock.
+static int
+setting_up(const char *brdname)
+{
+    char fn[PATHLEN];
+    int fd, busy;
+
+    setbfile(fn, brdname, FN_TICKET_SETUP_LOCK);
+    if ((fd = open(fn, O_RDONLY | O_CLOEXEC)) < 0)
+        return 0;
+    busy = flock(fd, LOCK_SH | LOCK_NB) < 0;
+    close(fd);
+    return busy;
+}
+
+// Lists (and with fix, sets) the lottery marks that differ from the files.
+static int
+check_marks(int fix)
+{
+    int bid, marked = 0, wrong = 0, failed = 0;
+
+    for (bid = 1; bid <= num_boards(); bid++) {
+        boardheader_t bh;
+        int want;
+
+        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0])
+            continue;
+        want = !(bh.brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC)) &&
+               has_lottery(bh.brdname);
+        marked += want;
+        // A mark set by hold_lottery() before the lottery opens is kept.
+        if (!want == !bh.lottery || (!want && setting_up(bh.brdname)))
+            continue;
+        printf("%s: %d -> %d\n", bh.brdname, bh.lottery, want);
+        wrong++;
+        if (!fix)
+            continue;
+        bh.lottery = want;
+        bof_edit_community_t ed = { .bbs_id = bid, .bbs_header = &bh };
+        if (bof_edit_community(NULL, &ed) != BOF_OK) {
+            fprintf(stderr, "Error: cannot write the header of %s\n",
+                    bh.brdname);
+            failed++;
+        }
+    }
+    printf("%d boards with a lottery; %d marks %s, %d failed.\n", marked,
+           wrong - failed, fix ? "fixed" : "wrong", failed);
+    return failed || (!fix && wrong) ? 1 : 0;
+}
+
+static void
+usage(const char *prog)
+{
+    fprintf(stderr,
+            "Usage: %s -o <board> <winning_bet_number (1..8 or 99)> [bm_userid]\n"
+            "       %s -c     list the wrong lottery marks\n"
+            "       %s -f     fix them\n", prog, prog, prog);
+}
+
+int
+main(int argc, char **argv)
+{
+    const char *mode = argc > 1 ? argv[1] : "";
+
+    if (!strcmp(mode, "-o") ? (argc < 4 || argc > 5) :
+        (strcmp(mode, "-c") && strcmp(mode, "-f")) || argc != 2) {
+        usage(argv[0]);
+        return 2;
+    }
+    if (chdir(BBSHOME) != 0) {
+        perror(BBSHOME);
+        return 1;
+    }
+    attach_SHM();
+    resolve_boards();
+
+    if (!strcmp(mode, "-o"))
+        return draw(argv[2], atoi(argv[3]), argc > 4 ? argv[4] : "");
+    return check_marks(!strcmp(mode, "-f"));
 }

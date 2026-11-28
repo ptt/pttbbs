@@ -183,7 +183,7 @@ are comments and the list shows their score.
 | `util/initbbs`, `util/merge_board`, `upgrade/board_split_title`, `upgrade/migrate_board_moderators` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
 | `util/cleandir.pl` | Deletes article files not in `.DIR`: only the cache, but it may race with a post being created. Avoid it, or run it with the BBS stopped. |
 
-`util/post`, `util/account`, `util/angel` and `util/openticket` post through
+`util/post`, `util/account`, `util/angel` and `util/lottery` post through
 BoF (`bof_create_post`) and remove the file they wrote if that fails.
 
 ## Cron jobs

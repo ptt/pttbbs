@@ -15,6 +15,24 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## lottery: 進行中的樂透清單 (X > T > L)，`util/openticket` 改為 `util/lottery`
+
+看板的 header 多了樂透標記 (`boardheader_t.lottery`，原本停用的連署文章篇數下限)，
+清單只看 SHM 裡有標記的看板。舉辦樂透時 mbbsd 設標記，開獎完清掉。
+開獎程式 `bin/openticket` 改為 `bin/lottery -o`，同一支也能檢查、修正標記。
+
+```bash
+make -C util install    # bin/lottery
+bin/lottery -c          # 列出跟樂透檔案不符的標記
+bin/lottery -f          # 依檔案修正 (一定要跑一次)
+```
+
+> - 這個 byte 以前可能存了舊的連署設定，不跑 `-f` 的話清單會多查一些看板，
+>   而更新前就開始的樂透不會列出來。
+> - 舊的 mbbsd 還會執行 `bin/openticket` 開獎 (不會清標記，之後 `-f` 可修正)；
+>   所有連線都換成新的 mbbsd 後就可以刪掉它。
+
+---
 ## anonid: 匿名管理編號的站台 key
 
 文章資訊 (`Q`) 的「匿名管理編號」改用站台 key `etc/anonid.key` 計算：

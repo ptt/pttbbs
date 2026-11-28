@@ -5546,7 +5546,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
 /* ----------------------------------------------------- */
 DEFINE_READ_ITEM_CMD(bbs_cmd_show_filename, show_filename)
 DEFINE_READ_ITEM_CMD(bbs_cmd_manage_post, manage_post)
-DEFINE_READ_NOITEM_CMD(bbs_cmd_hold_gamble, hold_gamble)
+DEFINE_READ_NOITEM_CMD(bbs_cmd_hold_lottery, hold_lottery)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_board_digest, board_digest)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_new_post, new_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_post_petition, do_post_petition)
@@ -5620,7 +5620,7 @@ const cmd_t read_comms[] = {
       PERM_LOGINOK, CMD_PRIO_NONE, true },
     { '~', NULL, "查看文章修改記錄", bbs_cmd_view_history, PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
     { 'C', NULL, "設定發表/連署門檻限制", bbs_cmd_limitedit, PERM_BM | PERM_BOARDS | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
-    { Ctrl('G'), NULL, "管理樂透", bbs_cmd_hold_gamble, PERM_BM, CMD_PRIO_NONE },
+    { Ctrl('G'), NULL, "管理樂透", bbs_cmd_hold_lottery, PERM_BM, CMD_PRIO_NONE },
     { 'U', NULL, "快速禁言處分", bbs_cmd_quick_acl, PERM_BM, CMD_PRIO_NONE, true },
     { 'm', NULL, "標記/取消 m 保留文章", bbs_cmd_mark_post, PERM_BM, CMD_PRIO_NONE, true },
     { 'c', NULL, "收入文章至精華區", bbs_cmd_cite_post, 0, CMD_PRIO_NONE, true },
