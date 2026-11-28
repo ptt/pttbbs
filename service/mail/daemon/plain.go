@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 package daemon
 
 // Some receivers, like BBSes whose bbsmail predates MIME, can only take a

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 // Command rotatelog rotates and archives the logs of the BBS as configured
 // in $BBSHOME/etc/rotatelog.conf (see sample/etc/rotatelog.conf and package
 // pttbbs/rotatelog/rotate). The crontab runs it once a day, a little after

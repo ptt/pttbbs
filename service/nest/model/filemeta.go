@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 package model
 
 // Bits of fileheader_t.filemode (include/pttstruct.h) for board posts that

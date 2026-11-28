@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 // mail.svc delivers mails from the Internet to BBS users (for
 // util/bbsmail), sends mails to the Internet and packs homes (for mbbsd).
 // See the daemon package for the protocol.

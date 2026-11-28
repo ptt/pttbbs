@@ -194,9 +194,10 @@ keeping the BBS working exactly as before:
 
 ## Lineage
 
-The idea of BoF goes back to piaip's earlier design notes for a successor
-to PTT BBS ("The New Architecture" and the "BOF 1.0 API Spec"). Several of
-their ideas carry on here, now expressed in Lemmy's terms:
+The idea of BoF goes back to Hung-Te Lin's earlier design notes for a
+successor to PTT BBS: "Replacement of PTT BBS" (2010-08-29) and the
+"BOF 1.0 API Spec" (2011-06-07). Several of their ideas carry on here,
+now expressed in Lemmy's terms:
 
 - Every entity has a sequential, enumerable ID per type (users, forums,
   posts), and deletion is a mark inside the item rather than a removal --
@@ -238,8 +239,7 @@ site-wide, not of a session: BoF reads communities and persons from them
 
 ## Author
 
-BoF is designed and written by [Hung-Te Lin (piaip)](http://github.com/hungte)
-[<hungte@gmail.com>](mailto:hungte@gmail.com).
+BoF is designed and written by [Hung-Te Lin (piaip)](http://github.com/hungte).
 
 ## License
 

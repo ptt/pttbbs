@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 // Package archive is where and how bin/rotatelog keeps the archives of the
 // logs, for it and the programs reading them (uquery.ctl import,
 // activity.ctl diag): adm/YYYY/<name>/<name>-YYYYMMDD[-N]<ext>, one

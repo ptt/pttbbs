@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 // Package legacy moves gem areas between their files (a .DIR in each
 // directory, one file per article: man/boards/<c>/<board>, man/ for the
 // site, home/<c>/<id>/man for a person) and the storage of gem.svc.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
 // Package protocol is the wire format of gem.svc, shared by the server and
 // its clients (gem.ctl here; the gem backend of bof for mbbsd).
 //
