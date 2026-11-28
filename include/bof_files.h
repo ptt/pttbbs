@@ -39,6 +39,11 @@ enum {
 #define DELETE_FILE_CONTENT_BACKUP_FAILED  (1)
 #define IS_DELETE_FILE_CONTENT_OK(x) ((x) != DELETE_FILE_CONTENT_FAILED)
 
+/* What bof_files_restore_content() returns. */
+#define RESTORE_FILE_CONTENT_SUCCESS   (0)
+#define RESTORE_FILE_CONTENT_FAILED    (-1)
+#define RESTORE_FILE_CONTENT_NOT_FOUND (1)
+
 /* The time capsule (bof/files/timecap.c): the revisions of edited files
  * and the archive of deleted ones. */
 int timecapsule_add_revision(const char *filename);
@@ -109,6 +114,20 @@ int bof_files_delete_content(const char *direct, const struct fileheader_t *fh,
                              const char *backup_direct, char *backup_path,
                              size_t sz_backup_path, const char *reason,
                              const char *deleter, const char *host);
+
+/* The record that bof_files_delete_content() archived last for the file
+ * filename of direct into *ar. Returns 1, or 0 if there is none. */
+int bof_files_find_archived(const char *direct, const char *filename,
+                            struct fileheader_t *ar);
+
+/* Puts the archived file ar back into direct from its last revision in the
+ * time capsule, noting who restored it, with a record of filemode (into
+ * *out, if not NULL). Returns RESTORE_FILE_CONTENT_SUCCESS, _FAILED (also
+ * if the file is there) or _NOT_FOUND (no revision left). */
+int bof_files_restore_content(const char *direct,
+                              const struct fileheader_t *ar,
+                              uint16_t filemode, const char *restorer,
+                              const char *host, struct fileheader_t *out);
 
 /* Removes the records of direct that selected() selects, except those
  * with any of keep_modes, calling removed() for each. With keep_records,

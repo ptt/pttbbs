@@ -5,7 +5,7 @@ include $(SRCROOT)/pttbbs.mk
 # See README.md. The core (the API, its checks, communities, persons and
 # rules), the files of a BBS (files/) and the files backend (fs/).
 
-CORE_SRCS:=	bof.c modlog.c people.c policy.c readmarks.c storage.c
+CORE_SRCS:=	bof.c mail.c modlog.c people.c policy.c readmarks.c storage.c
 FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
 		files/record.c files/timecap.c
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
@@ -22,7 +22,7 @@ OBJS:=	$(SRCS:.c=.o)
 
 TESTS:=	tests/test_bof tests/test_post tests/test_modlog tests/test_readmarks \
 		tests/test_storage tests/test_people tests/test_gateway \
-		tests/test_nest tests/test_community
+		tests/test_nest tests/test_community tests/test_mail
 TEST_LDFLAGS:=	-L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 		-L$(SRCROOT)/common/osdep
 TEST_LDLIBS:=	-lbof -lcmbbs -lcmsys -losdep $(LDLIBS)
@@ -50,7 +50,7 @@ tests/test_gateway: tests/test_gateway.c $(GATEWAY_LIB)
 	$(CC) $(CFLAGS) $< -o $@ -L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 		-L$(SRCROOT)/common/osdep -lbof_gateway -lcmbbs -lcmsys -losdep $(LDLIBS)
 
-%.o: %.c bof_int.h $(SRCROOT)/include/bof.h $(SRCROOT)/include/bof_files.h $(SRCROOT)/include/bof_fs.h $(SRCROOT)/include/bof_storage.h
+%.o: %.c bof_int.h $(SRCROOT)/include/bof.h $(SRCROOT)/include/mailbox.h $(SRCROOT)/include/bof_files.h $(SRCROOT)/include/bof_fs.h $(SRCROOT)/include/bof_storage.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The globals of the BBS (SHM, ...), as util has them.

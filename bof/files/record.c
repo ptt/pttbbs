@@ -387,3 +387,137 @@ bof_bbs_name_post(const char *community, fileheader_t *fh)
     // An empty file takes the name (stamped by the time, as all posts).
     return stampfile_u(path, fh) == 0 ? BOF_OK : BOF_ERR_COULDNT_CREATE_POST;
 }
+
+int
+bof_files_find_archived(const char *direct, const char *filename,
+                        fileheader_t *ar)
+{
+    fileheader_t buf[64];
+    int i = timecapsule_get_max_archive_number(direct, sizeof(fileheader_t));
+
+    // The last archived first: a file deleted again after a restore.
+    while (i > 0) {
+        int n = i < (int)ARRAY_SIZE(buf) ? i : (int)ARRAY_SIZE(buf);
+        i -= n;
+        if (!timecapsule_get_archive_blobs(direct, i, n, buf, sizeof(buf[0])))
+            return 0;
+        fileheader_storage_to_mem(buf, n);
+        while (n-- > 0) {
+            if (strcmp(buf[n].filename, filename) == 0) {
+                *ar = buf[n];
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Inserts fh into direct in the order of the times in the file names,
+// before the first record of a later time, under the lock of the list.
+// Returns 0, or -1.
+static int
+insert_record(const char *direct, const fileheader_t *fh)
+{
+    char newfn[PATHLEN], lockfn[PATHLEN];
+    fileheader_t rec, stored = *fh;
+    int fdr, fdw, fd, done = 0, ok = 1;
+    int stamp = get_fhdr_stamp_ts(fh->filename);
+
+    // The records are copied as stored; this one is converted to that.
+    fileheader_mem_to_storage(&stored);
+    snprintf(newfn, sizeof(newfn), "%s.ins", direct);
+    snprintf(lockfn, sizeof(lockfn), "%s.lock", direct);
+    if ((fd = OpenCreate(lockfn, O_RDWR | O_APPEND)) == -1)
+        return -1;
+    flock(fd, LOCK_EX);
+    fdr = open(direct, O_RDONLY);
+    if ((fdw = OpenCreate(newfn, O_WRONLY | O_TRUNC)) == -1) {
+        if (fdr >= 0)
+            close(fdr);
+        flock(fd, LOCK_UN);
+        close(fd);
+        return -1;
+    }
+    while (fdr >= 0 && ok &&
+           read(fdr, &rec, sizeof(rec)) == (ssize_t)sizeof(rec)) {
+        if (!done && rec.filename[0] &&
+            time4_gt(get_fhdr_stamp_ts(rec.filename), stamp)) {
+            ok = write(fdw, &stored, sizeof(stored)) == (ssize_t)sizeof(stored);
+            done = 1;
+        }
+        ok = ok && write(fdw, &rec, sizeof(rec)) == (ssize_t)sizeof(rec);
+    }
+    if (ok && !done)
+        ok = write(fdw, &stored, sizeof(stored)) == (ssize_t)sizeof(stored);
+    if (fdr >= 0)
+        close(fdr);
+    close(fdw);
+    if (!ok || Rename(newfn, direct) != 0) {
+        unlink(newfn);
+        ok = 0;
+    }
+    flock(fd, LOCK_UN);
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+int
+bof_files_restore_content(const char *direct, const fileheader_t *ar,
+                          uint16_t filemode, const char *restorer,
+                          const char *host, fileheader_t *out)
+{
+    char path[PATHLEN], revpath[PATHLEN], tmp[PATHLEN];
+    fileheader_t restored, rec;
+    time4_t now = time4(NULL);
+    int maxrev, i;
+
+    if (!direct || !ar || !ar->filename[0] || ar->filename[0] == '.' ||
+        strchr(ar->filename, '/'))
+        return RESTORE_FILE_CONTENT_FAILED;
+    setdirpath(path, direct, ar->filename);
+    // Not deleted, or restored already.
+    if (dashf(path))
+        return RESTORE_FILE_CONTENT_FAILED;
+    if ((maxrev = timecapsule_get_max_revision_number(path)) < 1 ||
+        !timecapsule_get_by_revision(path, maxrev, revpath, sizeof(revpath)) ||
+        !dashf(revpath))
+        return RESTORE_FILE_CONTENT_NOT_FOUND;
+    // Made aside and linked into place, which fails if something (another
+    // restore) put the file back meanwhile.
+    snprintf(tmp, sizeof(tmp), "%s.rs%d", path, (int)getpid());
+    if (Copy(revpath, tmp) < 0) {
+        unlink(tmp);
+        return RESTORE_FILE_CONTENT_FAILED;
+    }
+    file_appendf(tmp, "\n" STR_POST_MARK "Restored by: %s (%s) %s\n",
+                 restorer ? restorer : "", host ? host : "",
+                 Cdatelite(&now));
+    i = link(tmp, path);
+    unlink(tmp);
+    if (i != 0)
+        return RESTORE_FILE_CONTENT_FAILED;
+
+    // The archive keeps the author, date, title and file name.
+    memset(&restored, 0, sizeof(restored));
+    strlcpy(restored.filename, ar->filename, sizeof(restored.filename));
+    strlcpy(restored.owner, ar->owner, sizeof(restored.owner));
+    strlcpy(restored.date, ar->date, sizeof(restored.date));
+    strlcpy(restored.title, ar->title, sizeof(restored.title));
+    restored.modified = dasht4(path);
+    restored.filemode = filemode;
+
+    // In place of its record, if only the file was gone, or else into the
+    // list in the order of time (a tombstone, FN_SAFEDEL, stays).
+    if ((i = search_dir_by_filename(direct, restored.filename, &rec)) > 0) {
+        if (substitute_fileheader(direct, &rec, &restored, i) != 0) {
+            unlink(path);
+            return RESTORE_FILE_CONTENT_FAILED;
+        }
+    } else if (insert_record(direct, &restored) != 0) {
+        unlink(path);
+        return RESTORE_FILE_CONTENT_FAILED;
+    }
+    if (out)
+        *out = restored;
+    return RESTORE_FILE_CONTENT_SUCCESS;
+}

@@ -75,6 +75,9 @@ typedef enum bof_error_t {
     /* bbs_community_locked: the community is locked for maintenance
      * (nest.ctl lock-community); it can be read but not written. */
     BOF_ERR_BBS_COMMUNITY_LOCKED,
+    BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE,   /* couldnt_find_private_message */
+    BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE, /* couldnt_create_private_message */
+    BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE, /* couldnt_update_private_message */
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -1523,6 +1526,159 @@ int bof_modlog_note_edit(const char *community, const bof_actor_t *actor);
  * GetModlog reads it from the database). */
 void bof_get_modlog_path(const char *community, int audit, char *path,
                          size_t sz);
+
+/* ------------------------------------------------------------------------
+ * Private messages (mails)
+ *
+ * Lemmy's private_message. Lemmy keeps a message once and only its creator
+ * deletes it; PTT keeps a copy per mailbox (the recipient's, the sender's
+ * saved copy), each read, marked and deleted on its own, as Reddit's inbox
+ * and sent: so a mail is named by its mailbox and file name. With
+ * CONFIG_MAILBOX mail.svc keeps them (deleted ones in a trash, restored with
+ * deleted = 0) and the files of the mailbox are its cache; else the files
+ * are all there is and the time capsule is the trash. Either way the
+ * mailbox is read from its files (home/<c>/<id>/.DIR and the M.* files).
+ * ------------------------------------------------------------------------ */
+
+/* Lemmy's private_message.id: mail.svc's, 0 with the files. */
+typedef uint64_t bof_private_message_id_t;
+
+/* Where a mail is: its mailbox (a userid as registered) and file name, and
+ * where the UI last saw it in .DIR (1-based; 0 if not known). */
+typedef struct bof_private_message_ref_t {
+    const char *bbs_mailbox;
+    const char *bbs_filename;
+    int bbs_index;
+} bof_private_message_ref_t;
+
+/* A mail. Texts are in the encoding of the files. */
+typedef struct bof_private_message_t {
+    bof_private_message_id_t id;
+    char creator[16];                /* userid, or "" (system, Internet) */
+    char recipient[16];              /* userid, or "" */
+    int64_t published;
+    int64_t updated;                 /* 0 if never edited */
+    int read;
+    int deleted;                     /* in the trash */
+    int64_t bbs_deleted_at;
+    char bbs_deleted_by[16];
+    uint64_t bbs_bytes;
+    char bbs_path[BOF_PATH_MAX];     /* its file (not of the trash) */
+    struct fileheader_t *bbs_header; /* by the caller (or NULL): the record */
+} bof_private_message_t;
+
+/* Lemmy's CreatePrivateMessage. The content is content (content_len bytes),
+ * the file bbs_file, or that of the mail bbs_copy_of (a saved copy: shared,
+ * a hard link in the cache). The list shows bbs_owner (default: the actor)
+ * and bbs_title; bbs_creator is who wrote it (default: the actor; "" for
+ * the system or the Internet) and bbs_recipient whom to (default: the
+ * mailbox; another for a saved copy). The recipient is alerted unless bbs_filemode
+ * has FILE_READ. The caller has checked the rules (limits, rejections).
+ * Errors: couldnt_find_person, couldnt_create_private_message. */
+typedef struct bof_create_private_message_t {
+    const char *recipient;           /* the mailbox */
+    const char *content;
+    size_t content_len;
+    const char *bbs_file;
+    const bof_private_message_ref_t *bbs_copy_of;
+    const char *bbs_title;
+    const char *bbs_owner;
+    const char *bbs_creator;
+    const char *bbs_recipient;
+    uint16_t bbs_filemode;           /* e.g. FILE_READ, FILE_MULTI */
+} bof_create_private_message_t;
+bof_error_t bof_create_private_message(const bof_actor_t *actor,
+                                       const bof_create_private_message_t *req,
+                                       bof_private_message_t *out);
+
+/* Lemmy's EditPrivateMessage: the content becomes the file bbs_file (or
+ * content); bbs_title, if set, the title. Errors:
+ * couldnt_find_private_message, couldnt_update_private_message. */
+typedef struct bof_edit_private_message_t {
+    bof_private_message_ref_t private_message;
+    const char *content;
+    size_t content_len;
+    const char *bbs_file;
+    const char *bbs_title;
+} bof_edit_private_message_t;
+bof_error_t bof_edit_private_message(const bof_actor_t *actor,
+                                     const bof_edit_private_message_t *req);
+
+/* Lemmy's MarkPrivateMessageAsRead; bof_bbs_mark_all_private_messages_as_read()
+ * for all of a mailbox. Errors: couldnt_find_private_message,
+ * couldnt_update_private_message. */
+bof_error_t bof_mark_private_message_as_read(const bof_actor_t *actor,
+                                             const bof_private_message_ref_t *pm,
+                                             int read);
+bof_error_t bof_bbs_mark_all_private_messages_as_read(const bof_actor_t *actor,
+                                                      const char *mailbox);
+
+/* PTT: sets and clears bits of the filemode of a mail (FILE_MARKED,
+ * FILE_REPLIED); the record goes to *bbs_header (if given). */
+bof_error_t bof_bbs_set_private_message_modes(const bof_actor_t *actor,
+                                              const bof_private_message_ref_t *pm,
+                                              uint16_t set, uint16_t clear,
+                                              struct fileheader_t *bbs_header);
+
+/* Lemmy's DeletePrivateMessage: deleted 1 moves the mail to the trash, 0
+ * puts it back (with the files: from the time capsule, as read, its other
+ * modes lost). Errors: couldnt_find_private_message, couldnt_update_private_message. */
+bof_error_t bof_delete_private_message(const bof_actor_t *actor,
+                                       const bof_private_message_ref_t *pm,
+                                       int deleted);
+
+/* PTT: deletes the mails of a mailbox that bbs_selected() picks (index
+ * 1-based), but those with bits of bbs_keep_modes; bbs_removed() is told
+ * of each. Returns the number deleted in *deleted. */
+bof_error_t bof_bbs_delete_private_messages(
+    const bof_actor_t *actor, const char *mailbox, uint16_t bbs_keep_modes,
+    int (*bbs_selected)(const struct fileheader_t *fh, int index, void *ctx),
+    void (*bbs_removed)(const struct fileheader_t *fh, void *ctx), void *ctx,
+    int *deleted);
+
+/* Lemmy's GetPrivateMessages of a mailbox (bbs_trash: of its trash), from
+ * offset, up to limit into out (each with bbs_header, if set, filled).
+ * Returns the number in *count and all of them in *total (if given).
+ * With the files, the recipient is the mailbox and updated and
+ * bbs_deleted_by are not known. */
+typedef struct bof_get_private_messages_t {
+    const char *bbs_mailbox;
+    int bbs_trash;
+    int unread_only;
+    int offset;
+    int limit;
+} bof_get_private_messages_t;
+bof_error_t bof_get_private_messages(const bof_get_private_messages_t *req,
+                                     bof_private_message_t *out, int *count,
+                                     int *total);
+
+/* PTT: the content of a mail (also of the trash) into the file path. */
+bof_error_t bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
+                                             const char *path);
+
+/* PTT: makes the list of a mailbox again (.DIR): from mail.svc, or from the
+ * files (bin/buildir). */
+bof_error_t bof_bbs_rebuild_mailbox(const bof_actor_t *actor,
+                                    const char *mailbox);
+
+/* PTT: what the API was given, a mail being written to a file first (e.g.
+ * as it is made): bof_bbs_mail_begin() opens it (NULL if it cannot), and
+ * bof_bbs_mail_end() creates the mail from it with req (its bbs_file is
+ * set) and removes it; bof_bbs_mail_abort() just removes it. */
+typedef struct bof_bbs_mail_t {
+    char path[BOF_PATH_MAX];
+    void *fp;                        /* FILE * */
+} bof_bbs_mail_t;
+void *bof_bbs_mail_begin(bof_bbs_mail_t *m);
+bof_error_t bof_bbs_mail_end(bof_bbs_mail_t *m, const bof_actor_t *actor,
+                             bof_create_private_message_t *req,
+                             bof_private_message_t *out);
+void bof_bbs_mail_abort(bof_bbs_mail_t *m);
+/* PTT: bof_bbs_mail_end() into the mailbox of the account recipient (in
+ * any case), from the system: bbs_owner shown, no creator. Returns 0, or -1
+ * if it failed (and the file is removed). */
+int bof_bbs_mail_to(bof_bbs_mail_t *m, const char *recipient,
+                    const char *owner, const char *title, uint16_t filemode);
 
 #ifdef __cplusplus
 }
