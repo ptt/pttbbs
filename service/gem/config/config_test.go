@@ -53,7 +53,7 @@ bytes = 512M
 
 func TestLinks(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "gem.svc.conf")
-	os.WriteFile(p, []byte("[board Note]\nlinks = etc/ some_dir/sub\n"), 0644)
+	os.WriteFile(p, []byte("[board Note]\nlinks = ~/etc/ some_dir/sub\n"), 0644)
 	c, err := Load(p, "/home/bbs")
 	if err != nil {
 		t.Fatal(err)
@@ -79,9 +79,17 @@ func TestLinks(t *testing.T) {
 	if l := c.LimitsFor("board:Note"); l != c.Quota {
 		t.Errorf("links changed the quotas: %+v", l)
 	}
-	os.WriteFile(p, []byte("[board Note]\nlinks = ../etc/\n"), 0644)
-	if _, err := Load(p, "/home/bbs"); err == nil {
-		t.Error("links out of BBSHOME accepted")
+	for _, bad := range []string{"../etc/", "~", "~/", "$BBSHOME/etc/"} {
+		os.WriteFile(p, []byte("[board Note]\nlinks = "+bad+"\n"), 0644)
+		c, err := Load(p, "/home/bbs")
+		if err == nil && bad[0] != '$' {
+			t.Errorf("links = %s accepted", bad)
+		}
+		if err == nil {
+			if _, ok := c.LinkFile("board:Note", "etc/Welcome"); ok {
+				t.Errorf("links = %s allows etc/", bad)
+			}
+		}
 	}
 }
 

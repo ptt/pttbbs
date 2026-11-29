@@ -194,7 +194,7 @@ func setLimit(l *storage.Limits, key, val string) (bool, error) {
 //	[board C_Chat]      # starts from [quota]; 0 is no limit
 //	nodes = 0
 //	[board Note]
-//	links = etc/        # its links may read and write files under these
+//	links = etc/        # its links may read and write files under these (~/etc/ too)
 //	[user_quota]        # mail folders of people
 //	nodes = 20000
 func Load(path, bbsHome string) (*Config, error) {
@@ -290,8 +290,9 @@ func Load(path, bbsHome string) (*Config, error) {
 		for _, kv := range b.lines {
 			if kv[0] == "links" {
 				for _, f := range strings.Fields(kv[1]) {
-					p, ok := cleanRel(f)
-					if !ok {
+					// "~/etc/" as in link targets; a bare "~" (all of BBSHOME) stays refused.
+					p, ok := cleanRel(strings.TrimPrefix(f, "~/"))
+					if !ok || f == "~" {
 						return nil, fmt.Errorf("%s: [board %s]: links: bad prefix %q", path, b.board, f)
 					}
 					c.Links[strings.ToLower(b.board)] = append(c.Links[strings.ToLower(b.board)], p)
