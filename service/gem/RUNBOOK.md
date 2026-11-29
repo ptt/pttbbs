@@ -50,6 +50,13 @@ gem.ctl -socket /tmp/gem-restore.sock export Test /tmp/restore/Test
   ```
 - 看板被刪過又重開：`gem.ctl import -replace -dir /tmp/restore/<舊板名> <板名>`
 
+## 鎖住精華區
+
+- `gem.ctl lock Test <原因>` 鎖住，`gem.ctl locks` 列出，`gem.ctl unlock Test` 解鎖。
+- 鎖住時只能讀、匯出和 `import`，不能新增、修改、刪除、搬移；mbbsd 會顯示
+  精華區維護中。重開 gem.svc 也不會解鎖。
+- 放回備份內容前先鎖，確認沒問題再解鎖。
+
 ## 常見狀況
 
 - `gem.ctl verify` 有錯：先 `gem.ctl backup`，再 `gem.ctl verify -fix`。

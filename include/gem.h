@@ -52,6 +52,7 @@ typedef struct gem_totals_t {
 #define GEM_ERR_EXISTS    "bbs_gem_already_exists"
 #define GEM_ERR_QUOTA     "bbs_gem_quota_exceeded"
 #define GEM_ERR_INTO_SELF "bbs_gem_move_into_itself"
+#define GEM_ERR_LOCKED    "bbs_gem_area_locked"
 
 /* Talks to gem.svc at path (NULL: $BBSHOME/run/gem.svc.sock), e.g. tests. */
 void gem_set_socket(const char *path);

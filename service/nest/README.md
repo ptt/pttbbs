@@ -356,7 +356,8 @@ Read marks and favorites belong to the people, not to the board, and are
 not restored. The backups are taken at different times (the files of the
 board may be days older), so choose the day by the nest.svc backup.
 
-1. `nest.ctl lock-community <board> <reason>`.
+1. Lock its posts and its gem area: `nest.ctl lock-community <board>
+   <reason>`, `gem.ctl lock <board> <reason>`.
 2. Board header: `bin/showboard backup/BRD.NEW<n> <bid>` shows it as it
    was; set what differs in mbbsd (board settings). Do not copy `.BRD`
    records by hand.
@@ -367,7 +368,8 @@ board may be days older), so choose the day by the nest.svc backup.
    backup (`service/gem/README.md`, "Putting entries back").
 5. Posts: `nest.ctl restore-community [-keep-newer] <board> <backup dirs>`
    (see "A whole board").
-6. Look at the board in mbbsd, then `nest.ctl unlock-community <board>`.
+6. Look at the board in mbbsd, then `nest.ctl unlock-community <board>`
+   and `gem.ctl unlock <board>`.
 
 ## Other situations
 

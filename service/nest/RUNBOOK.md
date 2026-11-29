@@ -50,8 +50,11 @@
   nest.ctl restore-community Test backup/nest/shard-*/daily-<日期>
   nest.ctl unlock-community Test
   ```
-  加 `-keep-newer` 會保留備份之後才有的文章。看板設定、看板裡的其他檔案
-  和精華區要另外還原（見 [README.md](README.md) 的 "Restoring one board to a day"）。
+  加 `-keep-newer` 會保留備份之後才有的文章。`.DIR` 和文章檔會自動重寫，
+  不用再 `sync-dir` 或 `render-community`。這只還原文章；看板設定、
+  看板裡的其他檔案要另外還原，精華區也要一起回到那天時，照
+  `../gem/RUNBOOK.md` 先 `gem.ctl lock` 再放回、確認後 `gem.ctl unlock`
+  （整套步驟見 [README.md](README.md) 的 "Restoring one board to a day"）。
 
 ## 鎖住看板
 

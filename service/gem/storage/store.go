@@ -254,6 +254,9 @@ type Store struct {
 	reapStop chan struct{}
 	reapDone chan struct{}
 	closed   atomic.Bool
+
+	lockMu sync.RWMutex
+	locks  map[string]RootLock // lower(root): see lock.go
 }
 
 // Open opens (creating if needed) the database in opts.Dir.
@@ -351,6 +354,11 @@ func Open(opts Options) (*Store, error) {
 	}
 	s.nextID.Store(next)
 	if err := s.loadMeta(); err != nil {
+		db.Close()
+		data.Close()
+		return nil, err
+	}
+	if err := s.loadLocks(); err != nil {
 		db.Close()
 		data.Close()
 		return nil, err

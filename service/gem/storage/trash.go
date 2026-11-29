@@ -334,6 +334,9 @@ func (s *Store) Purge(cutoff int64) (int, error) {
 	}
 	total := 0
 	for _, root := range roots {
+		if _, locked := s.RootLocked(root); locked {
+			continue
+		}
 		err := s.Update(func(t *Tx) error {
 			tr := TrashRoot(root)
 			if _, _, err := t.root(tr); err != nil {

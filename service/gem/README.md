@@ -56,6 +56,7 @@ last changed (the time of its file, which mbbsd shows in the list).
 | `C` serial index | content, 256 KB per key (in `contents.pebble`) |
 | `M version` | layout of the keys (3) |
 | `Q` id | listing with no reference left, to free |
+| `K` lower(root) | lock of the area: root, by, reason, when |
 
 Contents are found by their hash (`B`) but kept under a serial in the order
 they were stored (`C`), in a Pebble of their own (`contents.pebble`, next to
@@ -325,7 +326,9 @@ gem.ctl trash Test                # name (T.<time>.<hex>), who, when, from where
 gem.ctl restore Test T.1764312345.1B2
 ```
 
-From a backup, export the area with the scratch gem.svc (above), then:
+From a backup, export the area with the scratch gem.svc (above), lock the
+area meanwhile (`gem.ctl lock Test restoring`, see "Locking an area"),
+then:
 
 - **A whole area** back as it was then (its entries changed since are
   lost; its trash stays as it is now):
@@ -356,6 +359,23 @@ Imports ignore quotas. Exported copies of the same tree are no longer
 shared after the import (their contents still are, by hash). For a whole
 board as it was on a day (its posts, header and files too), see
 "Restoring one board to a day" in `service/nest/README.md`.
+
+### Locking an area
+
+```
+gem.ctl lock Test restoring from a backup
+gem.ctl locks
+gem.ctl unlock Test
+```
+
+A locked area (and its trash) can be read but not written: gem.svc refuses
+(`ERR bbs_gem_area_locked`) adding, changing, removing, deleting,
+restoring and expiring entries, moving them in or out, copying into it,
+and deleting or renaming the area, from mbbsd and from the tools; mbbsd
+tells the user that the gem area is under maintenance. `PURGE <days>`
+leaves its trash alone. `IMPORT` (also `-replace`), `EXPORT`, `VERIFY`
+and copying out of it still work. The lock is kept in the index, so it
+stays across restarts, and goes with backups taken meanwhile.
 
 ### Other situations
 
@@ -466,6 +486,9 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
+| `LOCK_ROOT <root> <by> [reason...]` | `OK` |
+| `UNLOCK_ROOT <root>` | `OK <was locked: 0\|1>` |
+| `LOCKS` | `OK <n>`, then n lines: root, by, when, tab, reason |
 
 ## Quick guide
 

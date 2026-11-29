@@ -296,8 +296,33 @@ func (s *Server) handle(conn net.Conn) {
 	}
 }
 
+// lockedArgs are the write commands that a locked area refuses (see
+// storage/lock.go), by the arguments that name areas.
+var lockedArgs = map[string][]int{
+	"ADD": {2}, "SET_HEADER": {1}, "PUT": {1}, "REMOVE": {1}, "REORDER": {1},
+	"COPY": {5}, "MOVE": {1, 5}, "DELETE": {1}, "RESTORE": {1}, "EXPIRE": {1},
+	"PURGE": {1}, "DELETE_ROOT": {1}, "RENAME_ROOT": {1, 2},
+}
+
+func (s *Server) checkLocked(cmd string, args []string) error {
+	idx, ok := lockedArgs[cmd]
+	if !ok || (cmd == "PURGE" && len(args) < 3) { // PURGE <days> skips them
+		return nil
+	}
+	var roots []string
+	for _, i := range idx {
+		if i < len(args) {
+			roots = append(roots, storage.NormalizeRoot(args[i]))
+		}
+	}
+	return s.st.CheckUnlocked(roots...)
+}
+
 func (s *Server) dispatch(q *request) error {
 	cmd := strings.ToUpper(q.args[0])
+	if err := s.checkLocked(cmd, q.args); err != nil {
+		return err
+	}
 	switch cmd {
 	case "PING":
 		q.w.WriteString("PONG\n")
@@ -685,6 +710,55 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("")
+		return nil
+
+	case "LOCK_ROOT":
+		// LOCK_ROOT <root> <by> [reason...] -> OK
+		a, err := q.need(2, "LOCK_ROOT <root> <by> [reason...]")
+		if err != nil {
+			return err
+		}
+		root, err := rootArg(a[0])
+		if err != nil {
+			return err
+		}
+		reason := strings.Join(a[2:], " ")
+		if err := s.st.LockRoot(root, a[1], reason); err != nil {
+			return err
+		}
+		log.Printf("[gem.svc] %s locked by %s: %s", root, a[1], reason)
+		q.ok("")
+		return nil
+
+	case "UNLOCK_ROOT":
+		// UNLOCK_ROOT <root> -> OK <was locked: 0|1>
+		a, err := q.need(1, "UNLOCK_ROOT <root>")
+		if err != nil {
+			return err
+		}
+		root, err := rootArg(a[0])
+		if err != nil {
+			return err
+		}
+		was, err := s.st.UnlockRoot(root)
+		if err != nil {
+			return err
+		}
+		if was {
+			log.Printf("[gem.svc] %s unlocked", root)
+			q.ok("1")
+		} else {
+			q.ok("0")
+		}
+		return nil
+
+	case "LOCKS":
+		// LOCKS -> OK <n>\n then n lines: <root> <by> <at>\t<reason>
+		locks := s.st.RootLocks()
+		q.ok("%d", len(locks))
+		for _, l := range locks {
+			fmt.Fprintf(q.w, "%s %s %d\t%s\n", l.Root, l.By, l.At, oneLine(l.Reason))
+		}
 		return nil
 
 	case "IMPORT":

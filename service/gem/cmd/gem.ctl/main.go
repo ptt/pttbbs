@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,6 +71,9 @@ the bytes of the BBS (Big5).
   expire [-days N] <root> <path>     Remove for good the files of a directory older
                                      than N days (default 5), e.g. Note SONGO
   rename-root <from> <to>
+  lock <root> [reason]               Refuse writes to a gem area (e.g. while restoring)
+  unlock <root>
+  locks                              The locked gem areas
   delete-root <root>
   verify [-fix]                      Check reference counts and totals
   pending                            Listings waiting to be freed
@@ -507,6 +511,57 @@ func run() int {
 		}
 		if _, err := cl.Simple("RENAME_ROOT " + args[0] + " " + args[1]); err != nil {
 			return fail(err)
+		}
+
+	case "lock":
+		if !need(1) {
+			return 2
+		}
+		by := os.Getenv("SUDO_USER")
+		if by == "" {
+			by = os.Getenv("USER")
+		}
+		if by == "" {
+			by = "gem.ctl"
+		}
+		line := strings.TrimRight("LOCK_ROOT "+args[0]+" "+by+" "+strings.Join(args[1:], " "), " ")
+		if _, err := cl.Simple(line); err != nil {
+			return fail(err)
+		}
+		fmt.Printf("%s locked: only reads until 'gem.ctl unlock %s'.\n", args[0], args[0])
+
+	case "unlock":
+		if !need(1) {
+			return 2
+		}
+		w, err := cl.Simple("UNLOCK_ROOT " + args[0])
+		if err != nil {
+			return fail(err)
+		}
+		if len(w) > 0 && w[0] == "1" {
+			fmt.Printf("%s unlocked.\n", args[0])
+		} else {
+			fmt.Printf("%s was not locked.\n", args[0])
+		}
+
+	case "locks":
+		r, err := cl.Do("LOCKS")
+		if err != nil {
+			return fail(err)
+		}
+		lines, err := r.Lines(int(r.Int(0)))
+		r.Close()
+		if err != nil {
+			return fail(err)
+		}
+		for _, l := range lines {
+			head, reason, _ := strings.Cut(l, "\t")
+			f := strings.Fields(head)
+			if len(f) < 3 {
+				continue
+			}
+			at, _ := strconv.ParseInt(f[2], 10, 64)
+			fmt.Printf("%-24s %-12s %s  %s\n", f[0], f[1], time.Unix(at, 0).Format("2006-01-02 15:04"), reason)
 		}
 
 	case "delete-root":

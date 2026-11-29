@@ -322,3 +322,85 @@ func TestPublicRole(t *testing.T) {
 		t.Fatalf("public mail folder: %v", err)
 	}
 }
+
+// A locked area refuses writes (PURGE <days> skips its trash) but not
+// reads, and IMPORT still works.
+func TestLockProtocol(t *testing.T) {
+	c, home := start(t, storage.Limits{})
+	for _, r := range []string{"Test", "Other"} {
+		if _, err := c.Simple("CREATE_ROOT " + r); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.Add("file", r, nil, -1, hdr("M.1.A", "first"), []byte("body")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.3.A", "third"), []byte("three")); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Simple("DELETE Test . 0 M.1.A alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trashed := w[0]
+	if _, err := c.Simple("LOCK_ROOT Test sysop restoring it"); err != nil {
+		t.Fatal(err)
+	}
+	locked := "bbs_gem_area_locked"
+	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "second"), []byte("x")); code(err) != locked {
+		t.Errorf("ADD: %v", err)
+	}
+	if _, err := c.Simple("RESTORE Test " + trashed); code(err) != locked {
+		t.Errorf("RESTORE: %v", err)
+	}
+	if _, err := c.Simple("MOVE Other . 0 M.1.A Test . -1 0"); code(err) != locked {
+		t.Errorf("MOVE into it: %v", err)
+	}
+	if _, err := c.Simple("COPY Test . 0 M.3.A Other . -1 0"); err != nil {
+		t.Errorf("COPY out of it: %v", err)
+	}
+	if _, err := c.Simple("DELETE_ROOT Test"); code(err) != locked {
+		t.Errorf("DELETE_ROOT: %v", err)
+	}
+	if got, err := c.Get("Test", nil, 0, "M.3.A"); err != nil || string(got) != "three" {
+		t.Errorf("GET: %q %v", got, err)
+	}
+	if l, err := c.List("Test", nil, 0, -1); err != nil || l.Count != 1 {
+		t.Errorf("LIST: %+v %v", l, err)
+	}
+	if _, err := c.Simple("PURGE 0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Simple("TRASH_ENTRY Test " + trashed); err != nil {
+		t.Errorf("PURGE took the trash of a locked area: %v", err)
+	}
+	in := filepath.Join(home, "in")
+	h := hdr("M.9.A", "imported")
+	if err := os.MkdirAll(in, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(in, ".DIR"), h[:], 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(in, "M.9.A"), []byte("nine"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Simple("IMPORT Test replace " + in); err != nil {
+		t.Errorf("IMPORT replace into a locked area: %v", err)
+	}
+	r, err := c.Do("LOCKS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _ := r.Lines(int(r.Int(0)))
+	r.Close()
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "board:Test sysop ") || !strings.HasSuffix(lines[0], "\trestoring it") {
+		t.Errorf("LOCKS: %q", lines)
+	}
+	if w, err := c.Simple("UNLOCK_ROOT Test"); err != nil || w[0] != "1" {
+		t.Fatalf("UNLOCK_ROOT: %v %v", w, err)
+	}
+	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "second"), []byte("x")); err != nil {
+		t.Errorf("ADD after unlocking: %v", err)
+	}
+}

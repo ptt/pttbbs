@@ -211,7 +211,9 @@ cur_kind(const gmenu_t *pm)
 static void
 gem_fail(const char *what)
 {
-    if (gem_last_error_is(GEM_ERR_QUOTA))
+    if (gem_last_error_is(GEM_ERR_LOCKED))
+	vmsgf("%s失敗：精華區維護中，暫時無法修改，請稍後再試。", what);
+    else if (gem_last_error_is(GEM_ERR_QUOTA))
 	vmsgf("%s失敗：超過精華區的限制 (%s)", what,
 	      gem_last_error() + strlen(GEM_ERR_QUOTA));
     else if (gem_last_error_is(GEM_ERR_NOT_FOUND))
