@@ -298,7 +298,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
+		// gem.svc shows a link to an allowed file as that file; only ENTRY
+		// tells, so ask while some links below are not found yet.
+		found := uint64(0)
 		for i, r := range l.Records {
+			kind := r.Kind.String()
 			size := fmt.Sprint(r.Bytes)
 			if r.Kind == storage.KindDir {
 				size = fmt.Sprintf("%d/%d", r.Nodes, r.Bytes)
@@ -310,12 +314,17 @@ func run() int {
 				flags += "B"
 			}
 			target := ""
-			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing {
+			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing ||
+				(r.Kind == storage.KindFile && found < l.Totals.Links) {
 				if _, _, tg, err := cl.Entry(args[0], path, i, r.Header.Name()); err == nil && tg != "" {
 					target = " -> " + tg
+					if r.Kind == storage.KindFile {
+						kind = storage.KindLink.String()
+						found++
+					}
 				}
 			}
-			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, r.Kind, r.Header.Name(), flags, size, r.Header.Owner(), title(&r.Header), target)
+			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Header.Name(), flags, size, r.Header.Owner(), title(&r.Header), target)
 		}
 		t := l.Totals
 		fmt.Printf("total: %d entries; below: files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d\n",
