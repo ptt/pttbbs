@@ -67,6 +67,47 @@
   `nest.ctl unlock-community Test` 解鎖。
 - 鎖住時只能讀，不能發文、推文、投票、修改、刪文；重開 nest.svc 也不會解鎖。
 
+## 找文章
+
+- `nest.ctl search-posts` 可以組合看板、作者、時間、關鍵字、regexp：
+  `-community Test -author SomeOne -since today -until 2026-11-30 關鍵字`
+  （`-removed` 連已刪的一起找，`-ids` 只印 ID 給迴圈用）。
+- 其他條件用 `nest.ctl sql "SELECT ..."`，唯讀，`c.community` 是看板表；
+  本文和推文不在 SQL 裡。細節見 README 的 "Finding posts"。
+
+### 例：修好某人今天文章的一字雙色簽名檔
+
+修正（pttbbs 84a290fca）之前 mbbsd 送文章給 nest.svc 時沒處理被色碼切開的雙位元字，
+簽名檔裡的一字雙色變成 `?`。以修 SomeOne 今天的文章為例：
+
+```
+# 1. 找出文章（-removed 連已刪的也看）
+nest.ctl search-posts -author SomeOne -since today
+nest.ctl search-posts -author SomeOne -since today -ids > /tmp/someone.ids
+
+# 2. 匯出本文：UTF-8 原樣留做備份，Big5 拿來改
+mkdir -p /tmp/someone
+for id in $(cat /tmp/someone.ids); do
+  nest.ctl get-content $id /tmp/someone/$id.utf8
+  nest.ctl get-content $id /tmp/someone/$id.big5 -big5
+done
+
+# 3. 對照他的簽名檔，把兩個 "--" 行之間換成 sig.N 的前 6 行
+#    （一字雙色照原本被切開的 Big5 寫法即可）
+ls home/S/SomeOne/sig.*
+vim -b /tmp/someone/<id>.big5
+
+# 4. 寫回：-big5 會自動把一字雙色轉成 SGR 66
+nest.ctl overwrite-content <id> /tmp/someone/<id>.big5 -big5
+nest.ctl get-content <id> | cat -v | grep -n '\[66'
+```
+
+- `overwrite-content` 不留 revision、不記 modlog，看板檔案會自動重寫；
+  不加 `-touch` 不會變成已修改。改壞了用備份放回：
+  `nest.ctl overwrite-content <id> /tmp/someone/<id>.utf8`（不加 `-big5`）。
+- 找全站可能壞掉的文章（`嗎?` 後面接色碼也會中，要人工看）：
+  `nest.ctl search-posts -since <開 nest 的日期> -re '\?\x1b\[[0-9;]*m' -limit 10000`
+
 ## 常見狀況
 
 - `meta.sqlite3` 壞了：停 nest.svc，刪掉 `meta.sqlite3*`，再啟動（會自動重建）。

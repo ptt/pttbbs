@@ -5,7 +5,9 @@ package storage
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 
 	"pttbbs/nest/model"
 )
@@ -25,7 +27,19 @@ type PostQuery struct {
 	// CommunityIDs limits the listing to these communities; empty means
 	// every community.
 	CommunityIDs []int64
-	Sort         PostSort
+	// CreatorName limits it to the posts of a person, by name (any case).
+	// Lemmy's Search filters by creator_id; admins look people up by
+	// name, and posts imported for unknown authors have creator_id 0.
+	CreatorName string
+	// Since and Until (Unix time, 0 for none) limit it to the posts
+	// published in [Since, Until): Reddit's search has a time filter,
+	// Lemmy none.
+	Since, Until int64
+	// ShowRemoved lists deleted and removed posts too (for admins).
+	ShowRemoved bool
+	// titleLike limits it to titles containing it (SearchPosts).
+	titleLike string
+	Sort      PostSort
 	// FeaturedFirst lists the posts pinned to the community
 	// (model.FileBottom, Lemmy's featured_community) first.
 	FeaturedFirst bool
@@ -93,7 +107,110 @@ func (q PostQuery) postOrder() (string, func(a, b *model.Post) bool, error) {
 	return clause, less, nil
 }
 
-// QueryPosts lists the posts (not deleted or removed) that q selects.
+// maxNameVariants caps the case variants of CreatorName looked up in
+// idx_posts_creator; longer names fall back to scanning it.
+const maxNameVariants = 1 << 12
+
+// nameVariants returns every ASCII case variant of name (PTT userids are
+// ASCII), or nil if there are more than maxNameVariants. Looking them up
+// uses idx_posts_creator, which COLLATE NOCASE would only scan.
+func nameVariants(name string) []string {
+	out := []string{""}
+	for _, c := range []byte(name) {
+		lo, up := c, c
+		if c >= 'a' && c <= 'z' {
+			up = c - 'a' + 'A'
+		} else if c >= 'A' && c <= 'Z' {
+			lo = c - 'A' + 'a'
+		}
+		next := make([]string, 0, len(out)*2)
+		for _, s := range out {
+			next = append(next, s+string(lo))
+			if up != lo {
+				next = append(next, s+string(up))
+			}
+		}
+		if len(next) > maxNameVariants {
+			return nil
+		}
+		out = next
+	}
+	return out
+}
+
+// fnTimeMin is the first time whose post files (M.<time>.A.xxx) have 10
+// digits; older ones (9 digits) sort after them.
+const fnTimeMin = 1000000000
+
+// where returns the WHERE clause of q and its arguments.
+func (q PostQuery) where() (string, []any) {
+	where := "1"
+	var args []any
+	byFile := len(q.CommunityIDs) > 0 && q.Since >= fnTimeMin
+	if !q.ShowRemoved {
+		where = "deleted = 0 AND removed = 0"
+		if byFile {
+			// '+' keeps the planner off idx_posts_comm_del.
+			where = "+deleted = 0 AND +removed = 0"
+		}
+	}
+	if q.CreatorName != "" {
+		if names := nameVariants(q.CreatorName); names != nil {
+			where += " AND creator_name IN (?" + strings.Repeat(", ?", len(names)-1) + ")"
+			for _, n := range names {
+				args = append(args, n)
+			}
+		} else {
+			where += " AND creator_name = ? COLLATE NOCASE"
+			args = append(args, q.CreatorName)
+		}
+	}
+	if q.Since > 0 {
+		where += " AND created_at >= ?"
+		args = append(args, q.Since)
+	}
+	if q.Until > 0 {
+		where += " AND created_at < ?"
+		args = append(args, q.Until)
+	}
+	// Within communities, the time is also in the post file name, so that
+	// idx_posts_comm_file is used; files not named M.<time> (which sort
+	// before "M." or after "M/") are kept for created_at to tell. Each
+	// branch names the communities, or SQLite cannot use the index.
+	in := ""
+	if len(q.CommunityIDs) > 0 {
+		in = "community_id IN (?" + strings.Repeat(", ?", len(q.CommunityIDs)-1) + ")"
+	}
+	communities := func() {
+		for _, id := range q.CommunityIDs {
+			args = append(args, id)
+		}
+	}
+	if byFile {
+		upper := "M/"
+		if q.Until > 0 {
+			upper = fmt.Sprintf("M.%d", q.Until)
+		}
+		where += " AND ((" + in + " AND post_file >= ? AND post_file < ?) OR (" +
+			in + " AND post_file < 'M.') OR (" + in + " AND post_file >= 'M/'))"
+		communities()
+		args = append(args, fmt.Sprintf("M.%d", q.Since), upper)
+		communities()
+		communities()
+	}
+	if q.titleLike != "" {
+		r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		where += ` AND title LIKE ? ESCAPE '\'`
+		args = append(args, "%"+r.Replace(q.titleLike)+"%")
+	}
+	if in != "" && !byFile {
+		where += " AND " + in
+		communities()
+	}
+	return where, args
+}
+
+// QueryPosts lists the posts that q selects.
 func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 	order, _, err := q.postOrder()
 	if err != nil {
@@ -102,17 +219,7 @@ func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 	if q.Limit <= 0 {
 		q.Limit = 20
 	}
-	where := "deleted = 0 AND removed = 0"
-	var args []any
-	if len(q.CommunityIDs) > 0 {
-		where += " AND community_id IN (?"
-		args = append(args, q.CommunityIDs[0])
-		for _, id := range q.CommunityIDs[1:] {
-			where += ", ?"
-			args = append(args, id)
-		}
-		where += ")"
-	}
+	where, args := q.where()
 	args = append(args, q.Limit, max(q.Offset, 0))
 
 	e.FlushDirtyDeltas()
@@ -158,6 +265,107 @@ func (s *ShardedEngine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 	var all []*model.Post
 	for _, e := range s.engines {
 		posts, err := e.QueryPosts(sub)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, posts...)
+	}
+	sort.SliceStable(all, func(i, j int) bool { return less(all[i], all[j]) })
+	if offset >= len(all) {
+		return nil, nil
+	}
+	return all[offset:min(offset+q.Limit, len(all))], nil
+}
+
+// PostSearch is Lemmy's Search for posts: Keyword (Lemmy's q) in the
+// title or the body, in any case, or only in the title with TitleOnly.
+// Pattern (a regexp on the title or the body) is for admins, e.g. to find
+// broken text. The filters of PostQuery are applied first, in SQL; only
+// the bodies of the posts they select are read.
+type PostSearch struct {
+	PostQuery
+	Keyword   string
+	TitleOnly bool
+	Pattern   *regexp.Regexp
+}
+
+// searchBatch is how many posts SearchPosts reads from SQL at a time.
+const searchBatch = 500
+
+// SearchPosts lists the posts that q selects, in its order.
+func (e *Engine) SearchPosts(q PostSearch) ([]*model.Post, error) {
+	pq := q.PostQuery
+	if q.TitleOnly && q.Pattern == nil {
+		pq.titleLike = q.Keyword
+		return e.QueryPosts(pq)
+	}
+	if q.Keyword == "" && q.Pattern == nil {
+		return e.QueryPosts(pq)
+	}
+	if pq.Limit <= 0 {
+		pq.Limit = 20
+	}
+	skip, want := max(pq.Offset, 0), pq.Limit
+	keyword := strings.ToLower(q.Keyword)
+	ok := func(text string) bool {
+		return (keyword == "" || strings.Contains(strings.ToLower(text), keyword)) &&
+			(q.Pattern == nil || q.Pattern.MatchString(text))
+	}
+	match := func(p *model.Post) bool {
+		if ok(p.Title) {
+			return true
+		}
+		if q.TitleOnly {
+			return false
+		}
+		_, body, err := e.readPostRecord(p.ID)
+		return err == nil && ok(p.Title+"\n"+body)
+	}
+	var found []*model.Post
+	sub := pq
+	sub.Limit = searchBatch
+	for sub.Offset = 0; ; sub.Offset += searchBatch {
+		posts, err := e.QueryPosts(sub)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range posts {
+			if !match(p) {
+				continue
+			}
+			if skip > 0 {
+				skip--
+				continue
+			}
+			if found = append(found, p); len(found) >= want {
+				return found, nil
+			}
+		}
+		if len(posts) < searchBatch {
+			return found, nil
+		}
+	}
+}
+
+// SearchPosts searches every engine (or the one of a single community)
+// and merges what they found, as QueryPosts does.
+func (s *ShardedEngine) SearchPosts(q PostSearch) ([]*model.Post, error) {
+	if len(q.CommunityIDs) == 1 {
+		return s.GetEngineByCommunityID(q.CommunityIDs[0]).SearchPosts(q)
+	}
+	_, less, err := q.postOrder()
+	if err != nil {
+		return nil, err
+	}
+	if q.Limit <= 0 {
+		q.Limit = 20
+	}
+	offset := max(q.Offset, 0)
+	sub := q
+	sub.Offset, sub.Limit = 0, offset+q.Limit
+	var all []*model.Post
+	for _, e := range s.engines {
+		posts, err := e.SearchPosts(sub)
 		if err != nil {
 			return nil, err
 		}

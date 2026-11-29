@@ -3177,3 +3177,63 @@ func TestServerSetPostContent(t *testing.T) {
 		t.Errorf("non-UTF-8 content = %q; want ERR", resp)
 	}
 }
+
+func TestServerSearchPostsAndSQL(t *testing.T) {
+	tmpDir := t.TempDir()
+	sockPath := filepath.Join(tmpDir, "nest.sock")
+	st, err := storage.OpenEngine(storage.Config{
+		BBSHome:     filepath.Join(tmpDir, "bbshome"),
+		DataDir:     filepath.Join(tmpDir, "data"),
+		CacheDir:    filepath.Join(tmpDir, "cache"),
+		CacheSizeMB: 16,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: filepath.Join(tmpDir, "bbshome"), UnixSocket: sockPath}, st)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	for i, author := range []string{"SomeOne", "other", "someone"} {
+		if _, err := st.CreatePost(&model.Post{Community: "Test", PostFile: fmt.Sprintf("M.%d.A.001", 1700000000+i),
+			Title: "t\tab", CreatorName: author, Content: "body\n", CreatedAt: int64(1700000000 + i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(header string, body []byte) (string, string) {
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.Write(append([]byte(header+"\n"), body...))
+		r := bufio.NewReader(conn)
+		resp, _ := r.ReadString('\n')
+		rest, _ := io.ReadAll(r)
+		return strings.TrimSpace(resp), string(rest)
+	}
+
+	req := []byte(`{"creator_name":"someone","community_name":"Test","sort":"Old","bbs_since":1700000000}`)
+	resp, rows := request(fmt.Sprintf("SEARCH_POSTS %d", len(req)), req)
+	want := "1\tTest\tM.1700000000.A.001\tSomeOne\t1700000000\t-\t0\t0\tt\\tab\n" +
+		"3\tTest\tM.1700000002.A.001\tsomeone\t1700000002\t-\t0\t0\tt\\tab\n"
+	if resp != "OK 2" || rows != want {
+		t.Fatalf("SEARCH_POSTS = %q %q, want %q", resp, rows, want)
+	}
+	req = []byte(`{"community_name":"Nope"}`)
+	if resp, _ := request(fmt.Sprintf("SEARCH_POSTS %d", len(req)), req); resp != "ERR couldnt_find_community" {
+		t.Fatalf("SEARCH_POSTS of an unknown community = %q", resp)
+	}
+
+	q := []byte("SELECT creator_name, count(*) AS n FROM posts GROUP BY creator_name COLLATE NOCASE ORDER BY n DESC")
+	resp, rows = request(fmt.Sprintf("QUERY_SQL 10 %d", len(q)), q)
+	if resp != "OK 2 2 0" || !strings.HasPrefix(rows, "creator_name\tn\n") || !strings.Contains(rows, "\t2\n") {
+		t.Fatalf("QUERY_SQL = %q %q", resp, rows)
+	}
+	q = []byte("UPDATE posts SET title = 'x'")
+	if resp, _ := request(fmt.Sprintf("QUERY_SQL 10 %d", len(q)), q); !strings.HasPrefix(resp, "ERR ") {
+		t.Fatalf("QUERY_SQL ran an UPDATE: %q", resp)
+	}
+}

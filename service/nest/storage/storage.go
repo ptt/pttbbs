@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"context"
 	"time"
 
 	"pttbbs/nest/model"
@@ -23,6 +24,10 @@ type Storage interface {
 	ListPosts(community string, limit, offset int) ([]*model.Post, error)
 	// QueryPosts lists posts as Lemmy's GetPosts does.
 	QueryPosts(q PostQuery) ([]*model.Post, error)
+	// SearchPosts lists posts as Lemmy's Search does (type_ Posts).
+	SearchPosts(q PostSearch) ([]*model.Post, error)
+	// QuerySQL runs a read-only query on meta.sqlite3 (for admins).
+	QuerySQL(ctx context.Context, query string, limit int) (*SQLResult, error)
 	ListDeletedPosts(community string, limit, offset int) ([]*model.Post, error)
 	GetReplies(parentID uint64, limit, offset int) ([]*model.Post, error)
 	GetThread(rootID uint64) ([]*model.Post, error)

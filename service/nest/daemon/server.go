@@ -896,6 +896,12 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", purged)))
 
+	case "SEARCH_POSTS":
+		s.handleSearchPosts(conn, reader, parts)
+
+	case "QUERY_SQL":
+		s.handleQuerySQL(conn, reader, parts)
+
 	case "GET_POSTS":
 		// GET_POSTS <community> [count [start]]
 		if len(parts) < 2 || parts[1] == "" {

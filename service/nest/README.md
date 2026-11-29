@@ -290,6 +290,47 @@ jq -c 'select(.bbs_invalid_utf8)' all.jsonl
   in memory; orphan comments and votes (of no post) are not dumped
   (`nest.svc -verify` counts them).
 
+## Finding posts (`nest.ctl search-posts`, `nest.ctl sql`)
+
+`search-posts` asks the running nest.svc for posts by any mix of
+community, author, publish time, keyword and regexp (Lemmy's Search for
+posts, plus `-since`/`-until`/`-re`/`-removed`):
+
+```
+nest.ctl search-posts -author SomeOne -since today
+nest.ctl search-posts -community Test -since 2026-11-01 -until 2026-11-08 tea
+nest.ctl search-posts -days 7 -re '\?\x1b\[[0-9;]*m' -ids
+```
+
+- Community, author (any case) and time are filtered in `meta.sqlite3`;
+  only then are bodies read for a keyword (any case) or `-re` (Go regexp),
+  so narrow it first. `-title-only` looks only at titles.
+- An author is looked up in `idx_posts_creator` (every ASCII case of the
+  name), and a time within communities in `idx_posts_comm_file` (the time
+  in `M.<time>.A.xxx`); both take milliseconds. A time alone, on every
+  community, scans all posts (a minute or two).
+- `-until` is exclusive. Times are local: `today`, `yesterday`, `7d`,
+  `12h`, Unix seconds or `2026-11-29[ 15:04]`.
+- `-ids` prints only the IDs, for `get-content`, `overwrite-content` and
+  the like; `-tsv` prints the lines nest.svc sent.
+
+`sql` runs one read-only `SELECT` (or `WITH`, `EXPLAIN`) on
+`meta.sqlite3` of every engine, with `communities.db` attached as `c`,
+for what `search-posts` does not cover:
+
+```
+nest.ctl sql "SELECT p.id, cm.name, p.post_file, p.title FROM posts p
+  JOIN c.community cm ON cm.id = p.community_id
+  WHERE p.creator_name = 'SomeOne' COLLATE NOCASE ORDER BY p.id DESC LIMIT 20"
+```
+
+- It opens its own read-only connection; anything else is refused.
+- With several engines each runs it (ORDER BY and LIMIT apply per
+  engine) and the rows start with an `engine` column. `-limit` (default
+  1000) caps the rows per engine; queries stop after two minutes.
+- Bodies and comments are in Pebble, not SQL: use `search-posts` or
+  `dump` for them.
+
 ## Putting content back
 
 ### Without a backup
