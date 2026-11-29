@@ -3,7 +3,10 @@
 
 package storage
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRootLock(t *testing.T) {
 	dir := t.TempDir() + "/gem.pebble"
@@ -49,5 +52,21 @@ func TestRootLock(t *testing.T) {
 	}
 	if err := s.CheckUnlocked("board:Test"); err != nil {
 		t.Errorf("still locked: %v", err)
+	}
+}
+
+func TestVerifyProgress(t *testing.T) {
+	s := openTest(t, nil)
+	if err := s.CreateRoot("board:Test"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	VerifyProgress = func(msg string) { got = append(got, msg) }
+	defer func() { VerifyProgress = nil }()
+	if rep, err := s.Verify(false); err != nil || !rep.OK() {
+		t.Fatalf("Verify = %+v, %v", rep, err)
+	}
+	if len(got) < 3 || !strings.HasPrefix(got[0], "walking the gem areas") || !strings.HasPrefix(got[len(got)-1], "checking the trash") {
+		t.Errorf("progress = %q", got)
 	}
 }

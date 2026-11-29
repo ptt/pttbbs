@@ -154,6 +154,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("[gem.svc] cannot open %s: %v", cfg.DataDir, err)
 	}
+	// gem.ctl verify runs here: its progress goes to the log.
+	storage.VerifyProgress = func(msg string) { log.Printf("[gem.svc] verify: %s", msg) }
 	if *flagGC > 0 {
 		debug.SetGCPercent(*flagGC)
 	}

@@ -119,7 +119,8 @@ nest.svc -verify $BBSHOME/backup/nest/shard-*/daily-20261128-0415
 nest.svc -verify -quick $BBSHOME/db/nest.db        # live data, e.g. after a crash
 ```
 
-Read only, without nest.svc; exits non-zero on errors. Run it on the
+Read only, without nest.svc; exits non-zero on errors, and tells its
+progress on stderr (every million posts or keys). Run it on the
 newest backup now (after setting the backups up, or before relying on
 one), and weekly through `daily-backup -verify`. Give every shard of
 the same backup at once (the first one holds `communities.db`). A
@@ -168,7 +169,10 @@ be taken back from the files of the boards).
    place (see "Hard links into a backup" below).
 5. Start nest.svc. Each engine without `meta.sqlite3` rebuilds it before
    nest.svc answers; follow `log/nest.svc.log` ("no meta.sqlite3;
-   rebuilding it from Pebble...", then "meta.sqlite3 rebuilt in ...").
+   rebuilding it from Pebble...", a line of progress every million posts,
+   then "meta.sqlite3 rebuilt in ..."). `bin/nest.svc` returns at once,
+   and `nest.ctl ping` fails until then; do not start it with `nest.ctl
+   restart`, which gives up waiting.
    ```
    $BBSHOME/bin/nest.svc
    tail -f $BBSHOME/log/nest.svc.log

@@ -131,6 +131,11 @@ func dailyBackup(args []string) int {
 // verifyBackup opens a backup read only and checks its reference counts and
 // totals, printing what it found.
 func verifyBackup(dir string) (bool, error) {
+	// On stderr, apart from the report.
+	storage.VerifyProgress = func(msg string) {
+		fmt.Fprintf(os.Stderr, "%s %s: %s\n", time.Now().Format("15:04:05"), dir, msg)
+	}
+	defer func() { storage.VerifyProgress = nil }()
 	st, err := storage.OpenBackup(dir)
 	if err != nil {
 		return false, err

@@ -297,6 +297,12 @@ func main() {
 	log.Printf("[nest.svc] Service stopped cleanly.")
 }
 
+// printVerifyProgress shows the progress of a verification on stderr, apart
+// from the report on stdout.
+func printVerifyProgress(dir, msg string) {
+	fmt.Fprintf(os.Stderr, "%s %s: %s\n", time.Now().Format("15:04:05"), dir, msg)
+}
+
 // runVerify implements `nest.svc -verify [-quick] <dir>...`. Each dir is an
 // engine data dir (posts.pebble, ..., meta.sqlite3) or a dir with shard-<N> subdirs.
 func runVerify(args []string, quick bool) int {
@@ -310,6 +316,7 @@ func runVerify(args []string, quick bool) int {
 		return 2
 	}
 	communities := storage.FindCommunitiesDB(dirs)
+	storage.VerifyProgress = printVerifyProgress
 	rc := 0
 	for _, dir := range dirs {
 		var r *storage.VerifyReport

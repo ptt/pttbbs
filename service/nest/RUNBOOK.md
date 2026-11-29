@@ -20,8 +20,9 @@
 2. `mv db/nest.db db/nest.db.broken`
 3. `mkdir db/nest.db && cp -a backup/nest/shard-0/daily-<日期>/. db/nest.db/`
    （多個 engine 時每個 shard 各自複製回去；不能留下舊的 `meta.sqlite3*`）
-4. `bin/nest.svc`，看 `log/nest.svc.log` 等 `meta.sqlite3` 重建完，再
-   `nest.ctl ping`。
+4. `bin/nest.svc`（不要用 `nest.ctl restart`，它等不了那麼久）。沒有
+   `meta.sqlite3` 時它會自動從 Pebble 重建，`log/nest.svc.log` 每一百萬篇
+   印一行進度，出現 `meta.sqlite3 rebuilt in` 才算好，再 `nest.ctl ping`。
 5. `nest.ctl sync-dir --all --rebuild --dry-run` 看一下，再拿掉
    `--dry-run` 執行，把備份之後新發的文章從看板檔案補回來。
 6. `nest.ctl render-community --all boards --jobs 8`，讓文章檔顯示

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 
@@ -43,6 +44,43 @@ type VerifyReport struct {
 	Errors   []string       // the backup is not usable as is
 	Warnings map[string]int // kind of difference -> count
 	Examples []string       // a few examples of the warnings
+
+	start time.Time // for the progress lines
+}
+
+// VerifyProgress, if set, gets a line now and then while dir is verified,
+// for tools to print (dirs may be verified at once).
+var VerifyProgress func(dir, msg string)
+
+// verifyProgressEvery is how many posts (or keys of a whole scan) a
+// verification tells its progress at.
+const verifyProgressEvery = 1000000
+
+func (r *VerifyReport) step(format string, args ...any) {
+	if VerifyProgress != nil {
+		VerifyProgress(r.Dir, fmt.Sprintf(format, args...))
+	}
+}
+
+// tick tells of the n posts checked so far, every verifyProgressEvery.
+func (r *VerifyReport) tick(n int, id, maxID uint64) {
+	if VerifyProgress != nil && n%verifyProgressEvery == 0 {
+		r.step("%s", progressLine(n, id, maxID, time.Since(r.start)))
+	}
+}
+
+// lastPostID returns the largest post ID in posts.pebble db, or 0.
+func lastPostID(db *pebble.DB) uint64 {
+	it, err := db.NewIter(&pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}})
+	if err != nil {
+		return 0
+	}
+	defer it.Close()
+	if !it.Last() {
+		return 0
+	}
+	id, _ := model.DecodePostIDKey(it.Key())
+	return id
 }
 
 // OK reports whether the backup has no errors.
@@ -204,7 +242,7 @@ func VerifyDataDirQuick(dir, communitiesDB string, tail int) *VerifyReport {
 
 func verifyDataDir(dir, communitiesDB string, tail int) *VerifyReport {
 	quick := tail > 0
-	r := &VerifyReport{Dir: dir, Warnings: map[string]int{}}
+	r := &VerifyReport{Dir: dir, Warnings: map[string]int{}, start: time.Now()}
 	var communities map[int64]bool
 	if communitiesDB == "" {
 		r.warn("no communities.db to check community IDs against", 0, dir)
@@ -227,7 +265,7 @@ func verifyDataDir(dir, communitiesDB string, tail int) *VerifyReport {
 	}
 	// History is not cross-checked against SQLite; reading it all verifies it.
 	if !quick {
-		if _, err := scanAll(dbs["history.pebble"], nil); err != nil {
+		if _, err := scanAll(r, dbs["history.pebble"], nil, "history.pebble"); err != nil {
 			r.errorf("read history.pebble: %v", err)
 		}
 	}
@@ -238,6 +276,7 @@ func verifyDataDir(dir, communitiesDB string, tail int) *VerifyReport {
 		if quick {
 			minID, _ = pebbleTailMinID(dbs["posts.pebble"], tail)
 		}
+		r.step("checking the posts against their comments and votes")
 		verifyPebbleOnly(r, dbs["posts.pebble"], dbs["comments.pebble"], dbs["votes.pebble"], communities, minID, quick)
 		return r
 	} else if err != nil {
@@ -250,6 +289,7 @@ func verifyDataDir(dir, communitiesDB string, tail int) *VerifyReport {
 		return r
 	}
 	defer meta.Close()
+	r.step("meta.sqlite3 quick_check")
 	var check string
 	if err := meta.QueryRow("PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
 		r.errorf("meta.sqlite3 quick_check: %v %s", err, check)
@@ -269,8 +309,10 @@ func verifyDataDir(dir, communitiesDB string, tail int) *VerifyReport {
 			minID = mMin
 		}
 	}
+	r.step("comparing meta.sqlite3 with Pebble")
 	compareMetaWithPebble(r, meta, dbs["posts.pebble"], dbs["comments.pebble"], dbs["votes.pebble"], communities, minID, quick)
 	if !quick && communities != nil {
+		r.step("checking the communities of the posts")
 		checkCommunityRefs(r, meta, communities)
 	}
 	return r
@@ -336,7 +378,8 @@ func (c *shardCursor) next(r *VerifyReport, dir string) {
 //
 // Each dir must pass VerifyDataDir first.
 func VerifyShards(dirs []string, communitiesDB string) *VerifyReport {
-	r := &VerifyReport{Dir: "shards", Warnings: map[string]int{}}
+	r := &VerifyReport{Dir: "shards", Warnings: map[string]int{}, start: time.Now()}
+	r.step("checking the shards against each other")
 	var registry map[int64]int
 	if communitiesDB != "" {
 		var err error
@@ -347,6 +390,7 @@ func VerifyShards(dirs []string, communitiesDB string) *VerifyReport {
 	}
 
 	cursors := make([]*shardCursor, len(dirs))
+	var maxID uint64
 	for i, dir := range dirs {
 		db, closeDB, err := openReadOnlyPebble(filepath.Join(dir, "posts.pebble"))
 		if err != nil {
@@ -354,6 +398,7 @@ func VerifyShards(dirs []string, communitiesDB string) *VerifyReport {
 			return r
 		}
 		defer closeDB()
+		maxID = max(maxID, lastPostID(db))
 		it, err := db.NewIter(&pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}})
 		if err != nil {
 			r.errorf("%s: read posts.pebble: %v", dir, err)
@@ -391,6 +436,7 @@ func VerifyShards(dirs []string, communitiesDB string) *VerifyReport {
 				duplicates++
 			}
 			r.Posts++
+			r.tick(r.Posts, id, maxID)
 			if d, seen := communityDir[c.cid]; !seen {
 				communityDir[c.cid] = i
 			} else if d != i && len(r.Errors) < maxVerifyExamples {
@@ -433,8 +479,10 @@ func (quietLogger) Fatalf(format string, args ...any) {
 }
 
 // scanAll iterates the whole DB (or [lower, upper)) and returns the number of
-// keys, reading every value so that every block checksum is verified.
-func scanAll(db *pebble.DB, bounds *pebble.IterOptions) (int, error) {
+// keys, reading every value so that every block checksum is verified. what
+// names it in the progress lines of r.
+func scanAll(r *VerifyReport, db *pebble.DB, bounds *pebble.IterOptions, what string) (int, error) {
+	r.step("reading %s", what)
 	it, err := db.NewIter(bounds)
 	if err != nil {
 		return 0, err
@@ -442,7 +490,9 @@ func scanAll(db *pebble.DB, bounds *pebble.IterOptions) (int, error) {
 	n := 0
 	for it.First(); it.Valid(); it.Next() {
 		_ = it.Value()
-		n++
+		if n++; n%verifyProgressEvery == 0 {
+			r.step("reading %s: %d keys in %v", what, n, time.Since(r.start).Round(time.Second))
+		}
 	}
 	if err := it.Error(); err != nil {
 		it.Close()
@@ -637,8 +687,8 @@ func (g *aggregator) of(id uint64) postAggregate {
 // checkPostBodies reads every post body (which checks their blocks) and
 // compares their number with the metadata records.
 func checkPostBodies(r *VerifyReport, postsDB *pebble.DB) {
-	metas, _ := scanAll(postsDB, &pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}})
-	if bodies, err := scanAll(postsDB, &pebble.IterOptions{LowerBound: []byte{'p'}, UpperBound: []byte{'q'}}); err != nil {
+	metas, _ := scanAll(r, postsDB, &pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}}, "post metadata")
+	if bodies, err := scanAll(r, postsDB, &pebble.IterOptions{LowerBound: []byte{'p'}, UpperBound: []byte{'q'}}, "post bodies"); err != nil {
 		r.errorf("read post bodies: %v", err)
 	} else if bodies != metas {
 		r.warn("post bodies and metadata records differ in number", 0, fmt.Sprintf("bodies=%d metadata=%d", bodies, metas))
@@ -688,12 +738,14 @@ func verifyPebbleOnly(r *VerifyReport, postsDB, commentsDB, votesDB *pebble.DB, 
 		}()
 	}
 	missing := 0
+	maxID := lastPostID(postsDB)
 	for posts.First(); posts.Valid(); posts.Next() {
 		id, err := model.DecodePostIDKey(posts.Key())
 		if err != nil {
 			continue
 		}
 		r.Posts++
+		r.tick(r.Posts, id, maxID)
 		a := g.of(id)
 		if bodies != nil {
 			checkPostBody(r, bodies, id)
@@ -775,6 +827,7 @@ func compareMetaWithPebble(r *VerifyReport, meta *sql.DB, postsDB, commentsDB, v
 	nextRow()
 	posts.First()
 	missingComm := 0
+	maxID := lastPostID(postsDB)
 	for posts.Valid() || haveRow {
 		var pid uint64
 		havePost := false
@@ -791,6 +844,7 @@ func compareMetaWithPebble(r *VerifyReport, meta *sql.DB, postsDB, commentsDB, v
 			// SQLite is copied after Pebble, so it should know every post;
 			// a restored service could otherwise reuse this ID.
 			r.Posts++
+			r.tick(r.Posts, pid, maxID)
 			aggregate(pid)
 			r.errorf("post %d is in posts.pebble but not in meta.sqlite3", pid)
 			if len(r.Errors) > maxVerifyExamples {
@@ -805,6 +859,7 @@ func compareMetaWithPebble(r *VerifyReport, meta *sql.DB, postsDB, commentsDB, v
 			nextRow()
 		default:
 			r.Posts++
+			r.tick(r.Posts, pid, maxID)
 			if bodies != nil {
 				checkPostBody(r, bodies, pid)
 			}
@@ -834,7 +889,7 @@ func compareMetaWithPebble(r *VerifyReport, meta *sql.DB, postsDB, commentsDB, v
 
 	var metaCrossposts, pebbleCrossposts int
 	_ = meta.QueryRow("SELECT COUNT(*) FROM crossposts").Scan(&metaCrossposts)
-	if n, err := scanAll(postsDB, &pebble.IterOptions{LowerBound: []byte{'x'}, UpperBound: []byte{'y'}}); err == nil {
+	if n, err := scanAll(r, postsDB, &pebble.IterOptions{LowerBound: []byte{'x'}, UpperBound: []byte{'y'}}, "crossposts"); err == nil {
 		pebbleCrossposts = n
 	}
 	if metaCrossposts != pebbleCrossposts {

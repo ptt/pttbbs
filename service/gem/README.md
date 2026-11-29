@@ -246,7 +246,9 @@ gem.ctl verify-backup $BBSHOME/backup/gem/daily-20261128-0430   # OK, or PROBLEM
 gem.ctl sharing $BBSHOME/backup/gem/daily-20261128-0430         # what is kept once for several places
 ```
 
-Both read the backup only, without gem.svc. Run `verify-backup` on the
+Both read the backup only, without gem.svc; `verify-backup` (and
+`daily-backup -verify`) tell their progress on stderr, and `gem.ctl
+verify` in the log of gem.svc. Run `verify-backup` on the
 newest backup now (after setting the backups up, or before relying on
 one), and weekly through `daily-backup -verify`. Now and then restore one on
 another host and look at a few areas through a scratch gem.svc (below).

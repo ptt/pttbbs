@@ -7,9 +7,24 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 )
+
+// VerifyProgress, if set, gets a line now and then while Verify runs, for
+// tools to print or log.
+var VerifyProgress func(msg string)
+
+// verifyProgressEvery is how many listings or contents Verify tells its
+// progress at.
+const verifyProgressEvery = 1000000
+
+func verifyStep(start time.Time, format string, args ...any) {
+	if VerifyProgress != nil {
+		VerifyProgress(fmt.Sprintf(format, args...) + fmt.Sprintf(" (%v)", time.Since(start).Round(time.Second)))
+	}
+}
 
 // VerifyReport is what Verify found.
 type VerifyReport struct {
@@ -52,6 +67,10 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	defer s.wmu.Unlock()
 	rep := &VerifyReport{}
 	db := s.db
+	start := time.Now()
+	// Listing IDs are handed out in order: about how many there are.
+	maxListing := s.nextID.Load() - 1
+	verifyStep(start, "walking the gem areas")
 
 	refs := map[ListingID]uint32{}
 	blobs := map[BlobID]uint32{}
@@ -119,6 +138,13 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 			continue
 		}
 		rep.Listings++
+		if rep.Listings%verifyProgressEvery == 0 {
+			pct := uint64(0)
+			if maxListing > 0 {
+				pct = uint64(rep.Listings) * 100 / maxListing
+			}
+			verifyStep(start, "%d listings of about %d (%d%%)", rep.Listings, maxListing, pct)
+		}
 		rep.Entries += uint64(len(l.Entries))
 		stored := l.Totals
 		l.Recount()
@@ -152,6 +178,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	var drop []uint64 // serials of unreachable contents
 
 	// Reference counts of listings.
+	verifyStep(start, "%d listings walked; checking their reference counts", rep.Listings)
 	seen := map[ListingID]bool{}
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pRef}, UpperBound: []byte{pRef + 1}})
 	if err != nil {
@@ -190,6 +217,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		}
 	}
 
+	verifyStep(start, "looking for unreachable listings")
 	// Unreachable listings. Freeing one drops the references it holds,
 	// which were not counted above: they are deleted as they are.
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
@@ -208,7 +236,9 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		return nil, err
 	}
 	// Blobs.
+	verifyStep(start, "checking the reference counts of %d contents", len(blobs))
 	seenBlob := map[BlobID]bool{}
+	nblobs := 0
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pBlob}, UpperBound: []byte{pBlob + 1}})
 	if err != nil {
 		return nil, err
@@ -216,6 +246,9 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	for it.First(); it.Valid(); it.Next() {
 		var h BlobID
 		copy(h[:], it.Key()[1:])
+		if nblobs++; nblobs%verifyProgressEvery == 0 {
+			verifyStep(start, "%d contents of %d", nblobs, len(blobs))
+		}
 		m, _ := decodeBlobMeta(it.Value())
 		n, size := m.refs, m.size
 		seenBlob[h] = true
@@ -248,6 +281,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		}
 	}
 
+	verifyStep(start, "checking the trash")
 	// What is kept of deleted entries (see TrashInfo) whose entry is not in
 	// the top of the trash of its root.
 	tops := map[string]*Listing{}

@@ -89,6 +89,23 @@ func (e *Engine) RebuildSQLiteFromPebble() (postCount int, commentCount int, err
 	return postCount, commentCount, nil
 }
 
+// rebuildProgressEvery is how many posts a rebuild logs its progress at.
+const rebuildProgressEvery = 1000000
+
+// progressLine tells how far a pass over the posts (a rebuild, a
+// verification) is: n posts read, at post id of the last one maxID, in
+// elapsed.
+func progressLine(n int, id, maxID uint64, elapsed time.Duration) string {
+	msg := fmt.Sprintf("%d posts, at post #%d", n, id)
+	if maxID > 0 {
+		msg += fmt.Sprintf(" of #%d (%d%%)", maxID, id*100/maxID)
+	}
+	if m := elapsed.Minutes(); m > 0 {
+		msg += fmt.Sprintf(", %.0f posts/min", float64(n)/m)
+	}
+	return msg
+}
+
 // fillMetaDB fills the empty database db from posts.pebble.
 func (e *Engine) fillMetaDB(db *sql.DB) (postCount int, commentCount int, err error) {
 	start := time.Now()
@@ -134,10 +151,19 @@ func (e *Engine) fillMetaDB(db *sql.DB) (postCount int, commentCount int, err er
 	defer counts.Close()
 	counts.First()
 
+	// Post IDs only grow, so the last one tells about how far it is.
+	var maxID uint64
+	if posts.Last() {
+		maxID, _ = model.DecodePostIDKey(posts.Key())
+	}
+	scanned := 0
 	for posts.First(); posts.Valid(); posts.Next() {
 		id, err := model.DecodePostIDKey(posts.Key())
 		if err != nil {
 			continue
+		}
+		if scanned++; scanned%rebuildProgressEvery == 0 {
+			log.Printf("[nest.svc] rebuild: %s", progressLine(scanned, id, maxID, time.Since(start)))
 		}
 		var c model.PostCounts
 		for ; counts.Valid(); counts.Next() {

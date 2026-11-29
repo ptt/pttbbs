@@ -158,6 +158,10 @@ func dailyBackup(args []string) int {
 	parallel(func(s *shardBackup) error { return s.copy(name) })
 	var communities string
 	if *verify {
+		// On stderr, apart from the report; the copies are verified at once.
+		storage.VerifyProgress = func(dir, msg string) {
+			fmt.Fprintf(os.Stderr, "%s %s: %s\n", time.Now().Format("15:04:05"), dir, msg)
+		}
 		var dirs []string
 		for _, s := range shards {
 			dirs = append(dirs, s.result())

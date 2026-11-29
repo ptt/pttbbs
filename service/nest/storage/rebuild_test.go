@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,5 +281,44 @@ func TestRebuildReadsOnlyPostRecords(t *testing.T) {
 	}
 	if got := counters(); got != "0/0/0" {
 		t.Errorf("counters rebuilt after the recount = %s, want 0/0/0", got)
+	}
+}
+
+func TestProgressLine(t *testing.T) {
+	got := progressLine(2000000, 3000000, 12000000, 2*time.Minute)
+	if want := "2000000 posts, at post #3000000 of #12000000 (25%), 1000000 posts/min"; got != want {
+		t.Errorf("progressLine = %q, want %q", got, want)
+	}
+	if got := progressLine(1, 1, 0, 0); got != "1 posts, at post #1" {
+		t.Errorf("progressLine without max = %q", got)
+	}
+}
+
+func TestVerifyProgress(t *testing.T) {
+	tmpDir := t.TempDir()
+	e, err := OpenEngine(testEngineConfig(tmpDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if _, err := e.CreatePost(&model.Post{Community: "Test", PostFile: "M.1.A.001", Title: "t",
+		CreatorName: "author", CreatedAt: 1727800000, Content: "body"}); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(tmpDir, "backup")
+	if _, err := e.Backup(backup); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	VerifyProgress = func(dir, msg string) { got = append(got, msg) }
+	defer func() { VerifyProgress = nil }()
+	if r := VerifyDataDir(backup, filepath.Join(backup, CommunitiesDBName)); !r.OK() {
+		t.Fatalf("VerifyDataDir: %+v", r)
+	}
+	all := strings.Join(got, "|")
+	for _, want := range []string{"reading history.pebble", "checking the posts against their comments and votes", "reading post bodies"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("progress %q lacks %q", all, want)
+		}
 	}
 }
