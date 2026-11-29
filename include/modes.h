@@ -91,7 +91,7 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define CDICT           57
 #define LOBJ            58
 #define OSONG           59
-#define CHICKEN         60
+// #define CHICKEN         60
 #define TICKET 	    	61
 // #define GUESSNUM        62
 #define AMUSE           63

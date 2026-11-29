@@ -513,8 +513,8 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
     unsigned char   mode0 = currutmp->mode;
     // Whether this took the mode lock (for a game). Only that one is
     // released here: talking doesn't take it, and a lock held by what this
-    // was opened from (Ctrl-U in the lottery, a song order, the chicken
-    // farm or a game) is theirs.
+    // was opened from (Ctrl-U in the lottery, a song order or a game)
+    // is theirs.
     bool            locked = false;
 
     genbuf[0] = defact;
@@ -1587,14 +1587,6 @@ userlist_cmd_query_input(cmd_ctx_t *ctx) {
 }
 
 static int
-userlist_cmd_chicken(cmd_ctx_t *ctx) {
-    userlist_ctx_t *cx = (userlist_ctx_t *)ctx->priv;
-    chicken_query(cx->uentp->userid);
-    ctx->reload = true;
-    return 0;
-}
-
-static int
 userlist_cmd_review(cmd_ctx_t *ctx) {
     wmsg_show_log();
     ctx->reload = true;
@@ -1723,7 +1715,6 @@ static const cmd_t userlist_cmds[] = {
 
 
     { 'Q', "查指定人", "輸入帳號查詢使用者", userlist_cmd_query_input, 0, CMD_PRIO_NORM, true },
-    { 'c', "寵物", "查看使用者的電子雞寵物", userlist_cmd_chicken, PERM_LOGINOK, CMD_PRIO_LOW, true },
     { 'l', "回顧水球", "檢視水球歷史記錄", userlist_cmd_review, PERM_LOGINOK, CMD_PRIO_LOW },
     { 'L', NULL, NULL, userlist_cmd_review, PERM_LOGINOK, CMD_PRIO_NONE },
     { 'p', "呼叫器", "切換呼叫器開關模式", userlist_cmd_pager, PERM_BASIC, CMD_PRIO_NORM },
@@ -1921,18 +1912,6 @@ t_users(void)
     currutmp->mode = mode0;
     currutmp->destunum = destunum0;
     currstat = stat0;
-    return 0;
-}
-
-int
-t_qchicken(void)
-{
-    char            uident[STRLEN];
-
-    vs_hdr("查詢寵物");
-    usercomplete(MSG_UID, uident);
-    if (uident[0])
-	chicken_query(uident);
     return 0;
 }
 

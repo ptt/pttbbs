@@ -1028,7 +1028,6 @@ static const menuitem_t talklist[] = {
     {t_talk, PERM_LOGINOK,  "Talk          找人聊聊"},
     // PERM_CHAT 非 login 也有，會有人用此吵別人。
     {t_chat, PERM_LOGINOK,  "Chat          多人聊天室"},
-    {t_qchicken, 0,         "Watch Pet     查詢寵物"},
 #if IS_ENABLED(CONFIG_ANGEL)
     {a_changeangel,
 	PERM_LOGINOK,	    "AChange Angel 更換小天使"},
@@ -1294,8 +1293,6 @@ static const menuitem_t playlist[] = {
 	.status = "休閒棋院",
 	.default_enter = '1',
     },
-    {chicken_main, PERM_LOGINOK,
-			     "Chicken        " BBSMNAME2 "養雞場"},
     {NULL, 0, NULL}
 };
 

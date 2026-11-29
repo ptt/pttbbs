@@ -50,7 +50,6 @@ int main()
     ENSURE(boardheader_t, 256);
     assert(offsetof(boardheader_t, moderator_notes) == 62);
     ENSURE(user_t, 8);
-    ENSURE(chicken_t, 128);
     ENSURE(fav_board_t, 12);
     ENSURE(fav_type_t, 16);
 

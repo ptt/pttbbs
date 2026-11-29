@@ -236,7 +236,6 @@ char           * const ModeTypeTable[MODE_MAX] = {
     [CDICT]            = "英漢翻譯機",
     [LOBJ]             = "檢視自己物品",
     [OSONG]            = "心情點播",
-    [CHICKEN]          = "與寵物同樂",
     [TICKET]           = "玩彩券",
     [AMUSE]            = "遊樂場",
     [OTHELLO]          = "單人黑白棋",

@@ -354,10 +354,6 @@
 #define POST_CAP_MIN            (1)
 #endif
 
-#ifndef MAX_CHICKEN_MONEY                   /* 養雞場獲利上限 */
-#define MAX_CHICKEN_MONEY       (100)
-#endif
-
 #ifndef MAX_GUEST_LIFE                      /* 最長未認證使用者保留時間(秒) */
 #define MAX_GUEST_LIFE          (3 * 24 * 60 * 60)
 #endif

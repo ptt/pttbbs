@@ -1,4 +1,4 @@
-SUBDIR=	chess chickens
+SUBDIR=	chess
 BBSHOME?=$(HOME)
 TARGET=$(BBSHOME)/etc/
 INSTALLTAG=$(TARGET).installed

@@ -20,7 +20,7 @@ UIOBJS    := menu.o vtuikit.o psb.o vform.o
 PAGEROBJS := more.o pmore.o
 PLUGOBJS  := ordersong.o angel.o
 CHESSOBJS := chess.o chc.o chc_tab.o ch_gomo.o
-GAMEOBJS  := chicken.o lottery.o
+GAMEOBJS  := lottery.o
 
 OBJS := admin.o uquery.o assess.o edit.o xyz.o var.o poll.o petition.o comments.o post.o \
 	$(COREOBJS) $(ABUSEOBJS) $(ACCOBJS) $(NETOBJS) $(TALKOBJS) $(UTILOBJS) \

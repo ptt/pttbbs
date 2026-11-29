@@ -285,11 +285,6 @@ int chc_main(void);
 int chc_personal(void);
 ChessInfo* chc_replay(FILE* fp);
 
-/* chicken */
-int chicken_main(void);
-void chicken_query(const char *userid);
-void chicken_toggle_death(const char *uid);
-
 /* dice */
 int dice_main(void);
 
@@ -1009,7 +1004,6 @@ int my_write(pid_t pid, const char *hint, const char *id, int flag, userinfo_t *
 void talkreply(void);
 int wmsg_toggle_mode(void);
 int t_query(void);
-int t_qchicken(void);
 int t_talk(void);
 int t_chat(void);
 int wmsg_show_log(void);
