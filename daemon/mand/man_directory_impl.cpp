@@ -72,6 +72,9 @@ static bool GemList(const ManPath &path, std::vector<FileHeader> *entries) {
   if (n < 0)
     return false;
   for (int i = 0; i < n; i++) {
+    // The table of contents is made by INDEX, not GET: not on the web.
+    if (ents[i].kind == GEM_KIND_INDEX)
+      continue;
     entries->emplace_back(&ents[i].header);
     entries->back().SetDir(ents[i].kind == GEM_KIND_DIR);
   }
