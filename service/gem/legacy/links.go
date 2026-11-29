@@ -82,8 +82,11 @@ func splitManPath(p string) (string, []string, bool) {
 	var names []string
 	parts := strings.Split(p, "/")
 	switch {
-	case len(parts) >= 4 && parts[0] == "man" && parts[1] == "boards":
+	case len(parts) >= 4 && parts[0] == "man" && parts[1] == "boards" && len(parts[2]) == 1:
 		root, names = storage.BoardRoot(parts[3]), parts[4:]
+	case len(parts) >= 3 && parts[0] == "man" && parts[1] == "boards" && len(parts[2]) > 1:
+		// The layout before man/boards/<letter>/: man/boards/<board>.
+		root, names = storage.BoardRoot(parts[2]), parts[3:]
 	case len(parts) >= 1 && parts[0] == "man" && (len(parts) == 1 || parts[1] != "boards"):
 		root, names = storage.RootSite, parts[1:]
 	case len(parts) >= 4 && parts[0] == "home" && parts[3] == "man":

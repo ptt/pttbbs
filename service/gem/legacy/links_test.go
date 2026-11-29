@@ -31,6 +31,8 @@ func TestLinkTargets(t *testing.T) {
 		{"site", "", "/home/bbsx/man/D1", ""},
 		{"site", "", "../../etc", ""},
 		{"site", "", "/home/bbs/man/boards/S", ""},
+		{"site", "", "/home/bbs/man/boards/Newboard/DF2A", "board:Newboard/DF2A"},
+		{"site", "", "/home/bbs/man/boards/SYSOP", "board:SYSOP"},
 		{"site", "", "/home/bbs/bin/mbbsd", ""},
 	} {
 		var dir []string
