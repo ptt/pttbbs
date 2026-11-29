@@ -58,6 +58,8 @@ the bytes of the BBS (Big5).
                                      (default /home/bbs) are followed
   export <root> <dir>                Write a gem area as files (new or empty dir)
   mkdir <root> <path> <title>        Add a directory
+  add [-name N] [-owner ID] <root> <path> <title> <file|->
+                                     Add a file (the bytes of file, or stdin)
   cp [-name N] <root> <path/name> <to_root> <to_path>
                                      Copy (a directory is shared: copy on write)
   mv <root> <path/name> <to_root> <to_path>
@@ -374,6 +376,41 @@ func run() int {
 			return fail(err)
 		}
 		rec, at, err := cl.Add("dir", args[0], path, -1, h, nil)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("%d %s\n", at, rec.Header.Name())
+
+	case "add":
+		// A file with the content of a file (or stdin), kept as given.
+		fs := flag.NewFlagSet("add", flag.ExitOnError)
+		name := fs.String("name", "", "Name of the file (default: made up)")
+		owner := fs.String("owner", "SYSOP", "Owner shown")
+		fs.Parse(args)
+		a := fs.Args()
+		if len(a) != 4 {
+			flag.Usage()
+			return 2
+		}
+		var data []byte
+		var err error
+		if a[3] == "-" {
+			data, err = io.ReadAll(os.Stdin)
+		} else {
+			data, err = os.ReadFile(a[3])
+		}
+		if err != nil {
+			return fail(err)
+		}
+		var h storage.Header
+		h.SetName(*name)
+		h.SetTitle(fromTerm(a[2]))
+		h.SetOwner(*owner)
+		path, err := storage.SplitPath(a[1])
+		if err != nil {
+			return fail(err)
+		}
+		rec, at, err := cl.Add("file", a[0], path, -1, h, data)
 		if err != nil {
 			return fail(err)
 		}
