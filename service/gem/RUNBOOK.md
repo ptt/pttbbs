@@ -20,21 +20,16 @@
 
 ## 從備份取回（只看）
 
-在備份的複本上開第二個 gem.svc（用自己的 socket），不會動到正在用的那個：
+`extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`
+一樣（`.DIR`、`M.*`、`D*/`，Big5）：
 
 ```
-S=$BBSHOME/backup/scratch/gem-restore
-mkdir -p $S
-cp -al backup/gem/daily-<日期>/index    $S/gem.pebble
-cp -al backup/gem/daily-<日期>/contents $S/contents.pebble
-find $S -type f ! -name '*.sst' -exec sh -c 'cp -p "$1" "$1.new" && mv "$1.new" "$1"' _ {} \;
-bin/gem.svc -D -datadir $S -socket /tmp/gem-restore.sock -log /tmp/gem-restore.log &
-gem.ctl -socket /tmp/gem-restore.sock ls Test
-gem.ctl -socket /tmp/gem-restore.sock export Test /tmp/restore/Test
+gem.ctl extract-backup -list backup/gem/daily-<日期>                     # 備份裡有哪些精華區
+gem.ctl extract-backup -o /tmp/restore/Test Test backup/gem/daily-<日期>
+gem.ctl extract-backup -trash -o /tmp/restore/Test.trash Test backup/gem/daily-<日期>   # 當時的垃圾桶
 ```
 
-用完 `kill %1` 並刪掉 `$S`。`find` 那行不能省：Pebble 會直接改寫非 `.sst`
-的檔案，硬連結會連備份一起改壞。
+輸出目錄要是新的或空的。
 
 ## 放回去
 

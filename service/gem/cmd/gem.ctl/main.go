@@ -83,6 +83,9 @@ the bytes of the BBS (Big5).
                                      Backup for cron: checkpoint, incremental copy to
                                      -dest, verify, prune old daily-* backups
   verify-backup <dir>                Verify a backup read only
+  extract-backup [-o DIR] [-trash] <root> <dir> | extract-backup -list <dir>
+                                     A gem area of a backup as files (as export), or
+                                     the areas of a backup; read only, without gem.svc
   sharing <dir>                      What a backup shares: listings and contents kept
                                      once for several places, and directories alike
   ` + svcctl.Usage + `
@@ -629,6 +632,9 @@ func run() int {
 
 	case "daily-backup":
 		return dailyBackup(args)
+
+	case "extract-backup":
+		return extractBackup(args)
 
 	case "sharing":
 		if !need(1) {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"pttbbs/gem/legacy"
 	"pttbbs/gem/storage"
 )
 
@@ -333,4 +334,71 @@ func sharing(dir string) error {
 	fmt.Printf("same dirs: %d listings (%d entries in them) are copies of another kept apart; %d empty\n",
 		r.SameDirs, r.SameDirEntries, r.EmptyDirs)
 	return nil
+}
+
+// extractBackup writes a gem area of a backup as files, as export does,
+// or lists the areas: read only, without gem.svc.
+func extractBackup(args []string) int {
+	fset := flag.NewFlagSet("extract-backup", flag.ContinueOnError)
+	fset.Usage = func() {
+		fmt.Fprintln(fset.Output(), "Usage: gem.ctl extract-backup [-o DIR] [-trash] <root> <backup_dir>")
+		fmt.Fprintln(fset.Output(), "       gem.ctl extract-backup -list <backup_dir>")
+		fset.PrintDefaults()
+	}
+	out := fset.String("o", "", "output `dir`, new or empty (default ./<name of the area>)")
+	trash := fset.Bool("trash", false, "the trash of the area instead")
+	list := fset.Bool("list", false, "list the gem areas of the backup instead")
+	if err := fset.Parse(args); err != nil {
+		return 2
+	}
+	if *list {
+		if fset.NArg() != 1 {
+			fset.Usage()
+			return 2
+		}
+		st, err := storage.OpenBackup(fset.Arg(0))
+		if err != nil {
+			return fail(err)
+		}
+		defer st.Close()
+		roots, err := st.Roots()
+		if err != nil {
+			return fail(err)
+		}
+		sort.Strings(roots)
+		for _, r := range roots {
+			fmt.Println(r)
+		}
+		return 0
+	}
+	if fset.NArg() != 2 {
+		fset.Usage()
+		return 2
+	}
+	root := storage.NormalizeRoot(fset.Arg(0))
+	if !storage.ValidRoot(root) {
+		return fail(fmt.Errorf("bad root %q", fset.Arg(0)))
+	}
+	if *out == "" {
+		_, name, _ := storage.SplitRoot(root)
+		if name == "" {
+			name = root
+		}
+		*out = name
+	}
+	if *trash {
+		root = storage.TrashRoot(root)
+	}
+	st, err := storage.OpenBackup(fset.Arg(1))
+	if err != nil {
+		return fail(err)
+	}
+	defer st.Close()
+	start := time.Now()
+	stats, err := legacy.ExportRoot(st, root, *out)
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Printf("%s of %s written into %s in %v: %s\n", root, fset.Arg(1), *out, time.Since(start).Round(time.Second), stats)
+	return 0
 }

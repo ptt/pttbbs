@@ -246,12 +246,12 @@ gem.ctl verify-backup $BBSHOME/backup/gem/daily-20261128-0430   # OK, or PROBLEM
 gem.ctl sharing $BBSHOME/backup/gem/daily-20261128-0430         # what is kept once for several places
 ```
 
-Both read the backup only, without gem.svc; `verify-backup` (and
+They read the backup only, without gem.svc; `verify-backup` (and
 `daily-backup -verify`) tell their progress on stderr, and `gem.ctl
-verify` in the log of gem.svc. Run `verify-backup` on the
-newest backup now (after setting the backups up, or before relying on
-one), and weekly through `daily-backup -verify`. Now and then restore one on
-another host and look at a few areas through a scratch gem.svc (below).
+verify` in the log of gem.svc. Run `verify-backup` on the newest backup
+now (after setting the backups up, or before relying on one), and weekly
+through `daily-backup -verify`. Now and then extract a few areas of a
+backup (`extract-backup`, below) and look at them.
 
 ### Restoring everything
 
@@ -288,34 +288,21 @@ missing for a new board is made when something is first added at its top.
 
 ### Getting entries out of a backup (read only)
 
-`verify-backup` and `sharing` aside, gem.ctl reads a backup through a
-gem.svc: start a second one on a copy of the backup, with its own socket,
-and use `gem.ctl -socket` on it. It does not touch the live one, nor
-anything of the BBS but the directories given to `export`.
+`gem.ctl extract-backup` reads a backup directly, read only and without
+gem.svc (as `nest.ctl extract-backup` does for posts), and writes a gem
+area as files, as `gem.ctl export` does: `.DIR`, `M.*` and `D*/`, in
+Big5, as `man/` had them.
 
 ```
-S=$BBSHOME/backup/scratch/gem-restore     # on the same file system as the backup
-mkdir -p $S
-cp -al $BBSHOME/backup/gem/daily-20261128-0430/index    $S/gem.pebble
-cp -al $BBSHOME/backup/gem/daily-20261128-0430/contents $S/contents.pebble
-# Pebble rewrites its non-table files in place: give the copy its own.
-find $S -type f ! -name '*.sst' -exec sh -c 'cp -p "$1" "$1.new" && mv "$1.new" "$1"' _ {} \;
-
-gem.svc -D -datadir $S -socket /tmp/gem-restore.sock -log /tmp/gem-restore.log &
-
-G="gem.ctl -socket /tmp/gem-restore.sock"
-$G roots | grep -i test
-$G ls Test                        # the top; $G ls Test D1A2/D3B4 for below
-$G cat Test D1A2/M.1764312345.A.1B2 > /tmp/article
-$G trash Test                     # what was in its trash then
-$G export Test /tmp/restore/Test  # the whole area as files (.DIR, M.*, D*/)
+B=$BBSHOME/backup/gem/daily-20261128-0430
+gem.ctl extract-backup -list $B                              # the gem areas in it
+gem.ctl extract-backup -o /tmp/restore/Test Test $B          # an area as files
+gem.ctl extract-backup -trash -o /tmp/restore/Test.trash Test $B   # its trash then
 ```
 
-`cp -al` makes the copy in seconds (`cp -a` also works, taking the space of
-the backup). Stop the scratch gem.svc (`kill %1`, or Ctrl-C in its
-terminal) and remove `$S` when done. `export` is written by the scratch
-gem.svc, so the directory must be absolute, new or empty, and writable by
-bbs.
+The output directory must be new or empty (default `./<name of the
+area>`). Look at it with any tool, or import it back (below). It works as
+well on a copy of the backup on another host.
 
 ### Putting entries back
 
@@ -328,7 +315,7 @@ gem.ctl trash Test                # name (T.<time>.<hex>), who, when, from where
 gem.ctl restore Test T.1764312345.1B2
 ```
 
-From a backup, export the area with the scratch gem.svc (above), lock the
+From a backup, extract the area (above), lock the
 area meanwhile (`gem.ctl lock Test restoring`, see "Locking an area"),
 then:
 
@@ -353,7 +340,8 @@ then:
 - **The area of a deleted board** (deleting a board drops its area and its
   trash): once the board exists again, `gem.ctl import -replace -dir
   /tmp/restore/<old name> <board>` (creating the board made an empty
-  area). The scratch gem.svc still has it under the old name.
+  area). The backup still has it under the old name (`extract-backup
+  -list`).
 - **The mail folder of a person** (`user:<id>`): the same, with root
   `user:<id>`.
 
@@ -400,7 +388,7 @@ stays across restarts, and goes with backups taken meanwhile.
   Pebble rewrites or recycles its other files (`MANIFEST-*`, `*.log`,
   `OPTIONS-*`) in place, which would change the backup too. Never let a
   gem.svc open a directory whose non-table files are hard links into a
-  backup (the `find` above makes them copies).
+  backup; `cp -a` it.
 - **Only an old `man/` is left** (e.g. the `man.*.tgz` of
   `util/dailybackup.pl` from before the switch): unpack it and `gem.ctl
   import -replace -dir <dir> <board>`, as the first import did.
