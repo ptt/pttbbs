@@ -31,6 +31,19 @@ gem.ctl extract-backup -trash -o /tmp/restore/Test.trash Test backup/gem/daily-<
 
 輸出目錄要是新的或空的。
 
+## 查壞資料
+
+`gem.ctl dump` 把每個項目寫成一行 JSON（標題轉成 UTF-8），給 jq 或 script 用。
+不加 `-backup` 時會請 gem.svc 做一個 checkpoint，讀完就刪，不碰線上資料：
+
+```
+gem.ctl dump > /tmp/gem.jsonl                                    # 全部
+gem.ctl dump -trash -raw Test                                    # 一個區、連垃圾桶、原始 header
+gem.ctl dump -backup backup/gem/daily-<日期> | jq -c 'select(.kind=="missing")'
+```
+
+中途被砍掉的話，`db/gem.db/backup/` 可能留下 `dump-*`，手動刪掉。
+
 ## 放回去
 
 - 在 mbbsd 裡刪掉的（還在垃圾桶，預設 30 天）：`gem.ctl trash Test`、
