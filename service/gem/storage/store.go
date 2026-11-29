@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 	"golang.org/x/sys/unix"
@@ -422,16 +424,20 @@ func (s *Store) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
+	start := time.Now()
 	close(s.reapStop)
 	<-s.reapDone
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	reaped := time.Since(start)
 	var err error
 	if !s.opts.ReadOnly {
 		err = s.data.Flush()
 		if err2 := s.db.Flush(); err == nil {
 			err = err2
 		}
+		log.Printf("[gem.svc] closing: reaper and writers %v, flush %v", reaped.Round(time.Millisecond),
+			(time.Since(start) - reaped).Round(time.Millisecond))
 	}
 	if err2 := s.data.Close(); err == nil {
 		err = err2

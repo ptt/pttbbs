@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -182,10 +183,13 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	s := <-sig
 	log.Printf("[gem.svc] %v: stopping", s)
+	start := time.Now()
 	srv.Stop()
+	served := time.Since(start)
 	if err := st.Close(); err != nil {
 		log.Printf("[gem.svc] closing the database: %v", err)
 	}
 	os.Remove(cfg.UnixSocket)
-	log.Printf("[gem.svc] stopped")
+	log.Printf("[gem.svc] stopped in %v (commands %v, database %v)", time.Since(start).Round(time.Millisecond),
+		served.Round(time.Millisecond), (time.Since(start) - served).Round(time.Millisecond))
 }
