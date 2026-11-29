@@ -9,9 +9,6 @@
 #ifndef ORDERSONG_BOOK
 #define ORDERSONG_BOOK "SONGBOOK"
 #endif
-#ifndef ORDERSONG_DIR
-#define ORDERSONG_DIR  "SONGO"
-#endif
 #define NOTE_GEM_ROOT  "board:" BN_NOTE
 
 // A directory of the gem area of BN_NOTE as a path of man/ (what a_menu()

@@ -470,6 +470,16 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 #endif
 
 #define ARRAY_SIZE(x)	(sizeof(x) / sizeof(x[0]))
+
+/* Directories of the gem area of BN_NOTE whose files are the films of the
+ * moving board, in order: the menus (N_SYSADBANNER of them, see menu.c),
+ * the ordered songs, then ads and news. A site may lack some (skipped). */
+#ifndef ORDERSONG_DIR
+#define ORDERSONG_DIR   "SONGO"
+#endif
+#ifndef NOTE_FILM_DIRS
+#define NOTE_FILM_DIRS  { "SYS", ORDERSONG_DIR, "AD", "NEWS" }
+#endif
 #ifndef MACROSTRLEN
 #define MACROSTRLEN(x)	(sizeof(x) - 1)
 #endif

@@ -899,60 +899,59 @@ buildBMcache(int bid) /* bid starts from 1 */
  * section - PTT cache (adbanner cache?)
  * 動態看板與其它
  */
-#define ORDERSONG_FOLDERNAME	"<點歌>"
-
-#if IS_ENABLED(CONFIG_GEM)
-// The films of the moving board (the directories of the gem area of
-// BN_NOTE whose titles are "<...>"), from gem.svc. Returns how many.
+// Loads the films of dir (a directory of the gem area of BN_NOTE) into
+// SHM->notes from id; returns the next id, id itself if there is no dir.
 static int
-reload_notes_gem(void)
+load_note_films(const char *dir, int id)
 {
+#if IS_ENABLED(CONFIG_GEM)
     char root[GEM_ROOT_SIZE];
-    gem_entry_t *dirs = NULL, *files = NULL;
-    int ndirs = 0, id = 0;
+    gem_entry_t *files;
+    int n = 0;
 
     snprintf(root, sizeof(root), "board:%s", BN_NOTE);
-    if (gem_list(root, "", 0, 0, NULL, &ndirs, NULL) < 0 || ndirs <= 0 ||
-        !(dirs = calloc(ndirs, sizeof(gem_entry_t))))
-        return 0;
-    ndirs = gem_list(root, "", 0, ndirs, dirs, NULL, NULL);
-    for (int i = 0; i < ndirs && id < MAX_ADBANNER; i++) {
-        const fileheader_t *item = &dirs[i].header;
-        int nfiles = 0, is_ordersong_dir;
-
-        if (dirs[i].kind != GEM_KIND_DIR ||
-            item->title[3] != '<' || item->title[8] != '>')
+    if (gem_list(root, dir, 0, 0, NULL, &n, NULL) < 0 || n <= 0 ||
+        !(files = calloc(n, sizeof(gem_entry_t))))
+        return id;
+    n = gem_list(root, dir, 0, n, files, NULL, NULL);
+    for (int j = 0; j < n && id < MAX_ADBANNER; j++) {
+        size_t len;
+        char *data;
+        if (files[j].kind != GEM_KIND_FILE ||
+            !(data = gem_get(root, dir, j, files[j].header.filename, &len)))
             continue;
-        is_ordersong_dir = strncmp(item->title + 3, ORDERSONG_FOLDERNAME,
-                                   strlen(ORDERSONG_FOLDERNAME)) == 0;
-        if (gem_list(root, item->filename, 0, 0, NULL, &nfiles, NULL) < 0 ||
-            nfiles <= 0 || !(files = calloc(nfiles, sizeof(gem_entry_t))))
-            continue;
-        nfiles = gem_list(root, item->filename, 0, nfiles, files, NULL, NULL);
-        for (int j = 0; j < nfiles && id < MAX_ADBANNER; j++) {
-            size_t len;
-            char *data;
-            if (files[j].kind != GEM_KIND_FILE ||
-                !(data = gem_get(root, item->filename, j,
-                                 files[j].header.filename, &len)))
-                continue;
-            if (len > sizeof(SHM->notes[0]) - 1)
-                len = sizeof(SHM->notes[0]) - 1;
-            memcpy(SHM->notes[id], data, len);
-            SHM->notes[id][len] = 0;
-            free(data);
-            storage_to_mb(SHM->notes[id], SHM->notes[id], sizeof(SHM->notes[0]));
-            id++;
-        }
-        free(files);
-        files = NULL;
-        if (is_ordersong_dir)
-            SHM->last_usong = id - 1;
+        if (len > sizeof(SHM->notes[0]) - 1)
+            len = sizeof(SHM->notes[0]) - 1;
+        memcpy(SHM->notes[id], data, len);
+        SHM->notes[id][len] = 0;
+        free(data);
+        storage_to_mb(SHM->notes[id], SHM->notes[id], sizeof(SHM->notes[0]));
+        id++;
     }
-    free(dirs);
+    free(files);
+#else
+    char apath[PATHLEN], path[PATHLEN];
+    fileheader_t fh;
+    FILE *fp, *fp2;
+
+    setapath(apath, BN_NOTE);
+    snprintf(path, sizeof(path), "%s/%s/" FN_DIR, apath, dir);
+    if (!(fp = fopen(path, "r")))
+        return id;
+    while (id < MAX_ADBANNER && fread(&fh, sizeof(fh), 1, fp)) {
+        snprintf(path, sizeof(path), "%s/%s/%s", apath, dir, fh.filename);
+        if (!(fp2 = fopen(path, "r")))
+            continue;
+        size_t len = fread(SHM->notes[id], 1, sizeof(SHM->notes[0]) - 1, fp2);
+        SHM->notes[id][len] = 0;
+        fclose(fp2);
+        storage_to_mb(SHM->notes[id], SHM->notes[id], sizeof(SHM->notes[0]));
+        id++;
+    }
+    fclose(fp);
+#endif
     return id;
 }
-#endif
 
 /* cache for 動態看板 */
 void
@@ -974,73 +973,16 @@ reload_pttcache(void)
         }
     }
 
-    fileheader_t    item, subitem;
-    char            pbuf[256], buf[256];
-    FILE           *fp, *fp1, *fp2;
-    int             id;
+    static const char * const dirs[] = NOTE_FILM_DIRS;
+    int id = 0;
+
 	SHM->last_film = 0;
 	bzero(SHM->notes, sizeof(SHM->notes));
-#if IS_ENABLED(CONFIG_GEM)
-	id = reload_notes_gem();
-	(void)item; (void)subitem; (void)pbuf; (void)buf; (void)fp; (void)fp1;
-	(void)fp2;
-#else
-	setapath(pbuf, BN_NOTE);
-	setadir(buf, pbuf);
-
-	id = 0;
-
-	if ((fp = fopen(buf, "r"))) {
-
-	    // .DIR loop
-	    while (fread(&item, sizeof(item), 1, fp)) {
-
-		int is_ordersong_dir = 0;
-
-		if (item.title[3] != '<' || item.title[8] != '>')
-		    continue;
-
-		if (strncmp(item.title+3, ORDERSONG_FOLDERNAME, strlen(ORDERSONG_FOLDERNAME)) == 0)
-		    is_ordersong_dir = 1;
-
-		SNPRINTF(buf, "%s/%s/" FN_DIR,
-			pbuf, item.filename);
-
-		if (!(fp1 = fopen(buf, "r")))
-		    continue;
-
-		// file loop
-		while (fread(&subitem, sizeof(subitem), 1, fp1)) {
-
-		    SNPRINTF(buf, "%s/%s/%s", pbuf, item.filename,
-			    subitem.filename);
-
-		    if (!(fp2 = fopen(buf, "r")))
-			continue;
-
-		    fread(SHM->notes[id], sizeof(char), sizeof(SHM->notes[0]), fp2);
-		    SHM->notes[id][sizeof(SHM->notes[0]) - 1] = 0;
-		    storage_to_mb(SHM->notes[id], SHM->notes[id], sizeof(SHM->notes[0]));
-
-		    id++;
-
-		    fclose(fp2);
-		    if (id >= MAX_ADBANNER)
-			break;
-
-		} // end of file loop
-		fclose(fp1);
-
-		if (is_ordersong_dir)
-		    SHM->last_usong = id - 1;
-
-		if (id >= MAX_ADBANNER)
-		    break;
-
-	    } // end of .DIR loop
-	    fclose(fp);
+	for (size_t i = 0; i < ARRAY_SIZE(dirs) && id < MAX_ADBANNER; i++) {
+	    id = load_note_films(dirs[i], id);
+	    if (strcmp(dirs[i], ORDERSONG_DIR) == 0)
+		SHM->last_usong = id - 1;
 	}
-#endif
 	SHM->last_film = id - 1;
 
 	/* 等所有資料更新後再設定 uptime */
