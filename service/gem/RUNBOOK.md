@@ -67,20 +67,66 @@ gem.ctl dump -backup backup/gem/daily-<日期> | jq -c 'select(.kind=="missing")
 
 ## 精華區連到 etc/ 的檔案（例如進站畫面）
 
-匯入前是指向 `etc/` 的 symlink、匯入後變成 missing 的項目，可以改成連結，
-在 BBS 上看到和修改的就是 `etc/` 那個檔案：
+以前站長在 Note 精華區改進站畫面，是靠 `man/` 裡指向 `etc/` 的 symlink；
+匯入 gem.svc 後這些項目變成 missing。改成 gem.svc 的連結（link）後，
+mbbsd 看到的是一般檔案，讀到和存檔寫入的都直接是 `etc/` 那個檔案，
+不會有第二份。
 
-```
-# etc/gem.svc.conf，改完 gem.ctl restart
-[board Note]
-links = etc/
+mbbsd 會讀的畫面檔：
 
-gem.ctl link Note D2D4/D50D/S3FE93553 etc/Welcome_login.0
-gem.ctl ls Note D2D4/D50D        # 變成 file；gem.ctl dump 看得到 link 和目標
-```
+| 檔案 | 什麼時候顯示 |
+|---|---|
+| `etc/Welcome` | 連線後、輸入帳號前 |
+| `etc/Welcome_login.0` ~ `.4` | 登入後隨機一張（`CONFIG_MULTI_WELCOME_LOGIN`；張數由每小時的 `bin/account` 數從 0 開始連續存在幾個） |
+| `etc/Welcome_login` | 登入後（沒開 `CONFIG_MULTI_WELCOME_LOGIN` 時） |
+| `etc/Logout` | 離站時 |
+| `etc/goodbye` | 帳號密碼錯太多次時 |
 
-- 只有看板 `links` 列出的路徑開頭可以連；複製時只複製內容，不會把連結帶走。
-- 檔案本身不在 gem.svc 的備份裡，`etc/` 要另外備份。
+步驟：
+
+1. `etc/gem.svc.conf` 讓看板可以連到 `etc/`，再 `gem.ctl restart`：
+   ```
+   [board Note]
+   links = etc/
+   ```
+2. 已經有項目（例如匯入後 missing 的）就直接改成連結：
+   ```
+   gem.ctl ls Note D2D4/D50D                       # 找 filename
+   gem.ctl link Note D2D4/D50D/S3FE93553 etc/Welcome_login.0
+   gem.ctl link Note D2D4/D50D/M.1200328849.A.B78 etc/Welcome_login.1
+   ```
+   沒有的話先建一個再連（內容會被連結取代，給空的就好）：
+   ```
+   gem.ctl add -name S.Welcome Note D2D4 "☆ 站前畫面" /dev/null
+   gem.ctl link Note D2D4/S.Welcome etc/Welcome
+   gem.ctl add -name S.Logout Note D2D4 "☆ 離站畫面" /dev/null
+   gem.ctl link Note D2D4/S.Logout etc/Logout
+   gem.ctl title Note D2D4/S.Logout "☆ 離站畫面 (etc/Logout)"   # 之後要改標題
+   ```
+3. 確認：
+   ```
+   gem.ctl ls Note D2D4/D50D                 # 好的連結顯示成 file（大小是 etc/ 檔案的大小）
+   gem.ctl cat Note D2D4/D50D/S3FE93553 | head
+   gem.ctl dump Note | jq -c 'select(.kind=="link") | {path, name, target}'
+   ```
+
+注意：
+
+- 目標寫 BBSHOME 底下的相對路徑（`etc/Welcome`），不能用絕對路徑或 `..`，
+  而且要在看板 `links` 列出的開頭之下。
+- **目標把 symlink 都解開後（`readlink -f`）必須還在 BBSHOME 的實體目錄
+  裡**（BBSHOME 本身也會先解開），而且檔案要存在。例如 `etc/Welcome_login.0`
+  是指到 `/shared/screens/...` 的 symlink，或 `etc/` 整個連到 BBSHOME 外面，
+  `gem.ctl link` 就直接失敗（`bbs_gem_link_out_of_bbshome`，會印出解開後的
+  路徑；檔案不在是 `bbs_gem_link_target_missing`）。把檔案放回 BBSHOME 裡
+  （或讓 symlink 指在 BBSHOME 裡面）再連。
+- 連好之後檔案才被移走或改成指到外面的，那個連結就失效：`gem.ctl ls` 顯示
+  `link`、mbbsd 說「此項目已損毀」，`gem.ctl cat` 的錯誤會說原因；把檔案
+  放回去就好，不用重做連結。
+- 複製只複製當下的內容，不會把連結帶走；搬到不允許的看板就失效。
+- `etc/` 的檔案不在 gem.svc 的備份裡，要另外備份。
+- 新增 `etc/Welcome_login.N` 後，要等 `bin/account`（每小時）重新數張數才
+  會輪到它。
 
 ## 常見狀況
 

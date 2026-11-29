@@ -61,7 +61,7 @@ func (s *Server) linkFile(root string, e *storage.Entry) (string, bool, error) {
 		return "", true, err
 	}
 	if !strings.HasPrefix(real, home+string(filepath.Separator)) {
-		return "", true, &storage.Error{Code: storage.ErrNotFile.Code, Detail: fmt.Sprintf("%s is out of BBSHOME", e.Target)}
+		return "", true, &storage.Error{Code: "bbs_gem_link_out_of_bbshome", Detail: fmt.Sprintf("%s is %s, out of BBSHOME (%s)", e.Target, real, home)}
 	}
 	return real, true, nil
 }
@@ -136,5 +136,14 @@ func (s *Server) setLink(rf storage.Ref, target string) (storage.Entry, error) {
 		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_not_allowed", Detail: fmt.Sprintf("%s may not link to %s ([board] links)", rf.Root, target)}
 	}
 	rel, _ := filepath.Rel(s.cfg.BBSHome, p)
+	// Refused now rather than shown as broken: the file must be there, in
+	// BBSHOME once its symbolic links are followed.
+	real, _, err := s.linkFile(rf.Root, &storage.Entry{Kind: storage.KindLink, Target: rel})
+	if err != nil {
+		return storage.Entry{}, err
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.Mode().IsRegular() {
+		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_target_missing", Detail: fmt.Sprintf("%s is not a file", target)}
+	}
 	return s.st.SetLink(rf, rel)
 }

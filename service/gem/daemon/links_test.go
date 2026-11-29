@@ -92,11 +92,21 @@ func TestLinks(t *testing.T) {
 	if got, _ := c.Get("Other", nil, -1, "W2"); string(got) != "new screen" {
 		t.Fatalf("copy = %q", got)
 	}
-	// A link out of BBSHOME through a symbolic link is not followed.
-	if err := link("Note", "E", "etc/evil"); err != nil {
+	// Refused when made: out of BBSHOME through a symbolic link, or no file.
+	if err := link("Note", "E", "etc/evil"); code(err) != "bbs_gem_link_out_of_bbshome" {
+		t.Fatalf("SET_LINK to etc/evil: %v", err)
+	}
+	if err := link("Note", "E", "etc/none"); code(err) != "bbs_gem_link_target_missing" {
+		t.Fatalf("SET_LINK to etc/none: %v", err)
+	}
+	// One that went out later is not followed.
+	os.WriteFile(filepath.Join(home, "etc", "later"), []byte("x"), 0644)
+	if err := link("Note", "E", "etc/later"); err != nil {
 		t.Fatal(err)
 	}
+	os.Remove(filepath.Join(home, "etc", "later"))
+	os.Symlink("/etc/passwd", filepath.Join(home, "etc", "later"))
 	if got, err := c.Get("Note", nil, -1, "E"); err == nil {
-		t.Fatalf("GET through etc/evil = %q", got)
+		t.Fatalf("GET through etc/later = %q", got)
 	}
 }
