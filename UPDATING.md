@@ -25,6 +25,9 @@ This file is encoded in UTF-8.
 make -C util install    # bin/lottery
 bin/lottery -c          # 列出標記不符、開獎中斷、缺少項目的樂透
 bin/lottery -f          # 修正 (一定要跑一次)
+bin/lottery -p 365 -n   # 列出超過 365 天沒動、沒人下注的樂透 (已截止，或看板沒有板主)
+bin/lottery -p 365      # 刪掉它們
+bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂透也刪
 ```
 
 > - 這個 byte 以前可能存了舊的連署設定，不跑 `-f` 的話清單會多查一些看板，

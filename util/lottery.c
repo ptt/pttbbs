@@ -13,6 +13,11 @@
  *     Fixes them: the draw is put back to be drawn again (ticket.end), and
  *     the lottery without items is set aside as ticket.end.bad (or
  *     ticket.bad); nothing with bets is touched.
+ *   lottery -p <days> [-a] [-n]
+ *     Deletes the lotteries no one bet on that nothing happened to
+ *     (ticket.*'s mtimes) for the days: closed ones, and open ones on boards
+ *     without moderators, which no one can close; with -a every open one
+ *     too. -n only lists them.
  *
  * mbbsd lists the lotteries (X > Hot Topics > Lottery) from the marks in
  * the board cache: hold_lottery() marks a board before its lottery opens,
@@ -513,13 +518,135 @@ check(int fix)
     return failed || (!fix && wrong) ? 1 : 0;
 }
 
+// When anything last happened to the lottery of brdname.
+static time_t
+last_change(const char *brdname)
+{
+    static const char *const files[] = {
+        FN_TICKET, FN_TICKET_END, FN_TICKET_ITEMS, FN_TICKET_RECORD,
+        FN_TICKET_USER,
+    };
+    char fn[PATHLEN];
+    time_t last = 0, t;
+
+    for (size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        setbfile(fn, brdname, files[i]);
+        if ((t = dasht(fn)) > last)
+            last = t;
+    }
+    return last;
+}
+
+static int
+has_moderators(const boardheader_t *bh)
+{
+    for (int m = 0; m < MAX_BMs; m++)
+        if (bh->moderators[m].unum > 0)
+            return 1;
+    return 0;
+}
+
+// Closes an open lottery as close_ticket() in mbbsd does: under the lock
+// bets take (an flock on the board directory), if still without bets.
+static int
+close_unbet(const char *brdname)
+{
+    char dir[PATHLEN], tk[PATHLEN], end[PATHLEN];
+    int fd, ret = -1;
+
+    setbpath(dir, brdname);
+    setbfile(tk, brdname, FN_TICKET);
+    setbfile(end, brdname, FN_TICKET_END);
+    if ((fd = open(dir, O_RDONLY | O_CLOEXEC)) < 0)
+        return -1;
+    if (flock(fd, LOCK_EX) == 0 && !lottery_has_bets(brdname) && !dashf(end))
+        ret = rename(tk, end);
+    close(fd);
+    return ret;
+}
+
+// Deletes the lotteries without bets left for the days: closed ones, and
+// open ones on boards without moderators (no one can close or draw them),
+// or with all_open every open one.
+static int
+prune(int days, int all_open, int dry)
+{
+    static const char *const files[] = {
+        FN_TICKET_ITEMS, FN_TICKET_RECORD, FN_TICKET_USER,
+    };
+    time_t now_t = time(NULL);
+    int bid, pruned = 0, failed = 0;
+
+    for (bid = 1; bid <= num_boards(); bid++) {
+        boardheader_t bh;
+        char tk[PATHLEN], end[PATHLEN], lock[PATHLEN], fn[PATHLEN];
+        int fd, is_open;
+
+        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0] ||
+            (bh.brdattr & BRD_SYMBOLIC))
+            continue;
+        setbfile(tk, bh.brdname, FN_TICKET);
+        setbfile(end, bh.brdname, FN_TICKET_END);
+        setbfile(lock, bh.brdname, FN_TICKET_LOCK);
+        is_open = dashf(tk);
+        if ((is_open ? !all_open && has_moderators(&bh) : !dashf(end)) ||
+            lottery_has_bets(bh.brdname) ||
+            now_t - last_change(bh.brdname) < (time_t)days * DAY_SECONDS)
+            continue;
+        printf("%s: %s, untouched for %ld days, no bets%s\n", bh.brdname,
+               !is_open ? "closed" : has_moderators(&bh) ? "open" :
+               "open without moderators",
+               (long)((now_t - last_change(bh.brdname)) / DAY_SECONDS),
+               dry ? "" : ": deleted");
+        if (dry) {
+            pruned++;
+            continue;
+        }
+        if (is_open && close_unbet(bh.brdname) < 0) {
+            fprintf(stderr, "Error: cannot close the lottery of %s\n",
+                    bh.brdname);
+            failed++;
+            continue;
+        }
+        // Taken as a draw would take it, so no draw starts meanwhile.
+        if (dashf(lock) || rename(end, lock) < 0 ||
+            (fd = lottery_lock_draw(bh.brdname)) < 0) {
+            fprintf(stderr, "Error: %s is being drawn\n", bh.brdname);
+            failed++;
+            continue;
+        }
+        for (size_t i = 0; i < ARRAY_SIZE(files); i++) {
+            setbfile(fn, bh.brdname, files[i]);
+            unlink(fn);
+        }
+        unlink(lock);
+        close(fd);
+        pruned++;
+        if (bh.lottery) {
+            bh.lottery = 0;
+            bof_edit_community_t ed = { .bbs_id = bid, .bbs_header = &bh };
+            if (bof_edit_community(NULL, &ed) != BOF_OK)
+                fprintf(stderr, "Error: cannot clear the lottery mark of %s\n",
+                        bh.brdname);
+        }
+    }
+    printf("%d lotteries %s, %d failed.\n", pruned,
+           dry ? "to delete" : "deleted", failed);
+    return failed ? 1 : 0;
+}
+
 static void
 usage(const char *prog)
 {
     fprintf(stderr,
             "Usage: %s -o <board> <winning_bet_number (1..8 or 99)> [bm_userid]\n"
             "       %s -c     list what is wrong with the lotteries\n"
-            "       %s -f     fix it\n", prog, prog, prog);
+            "       %s -f     fix it\n"
+            "       %s -p <days> [-a] [-n]\n"
+            "                 delete the lotteries without bets left for the\n"
+            "                 days, closed or on boards without moderators\n"
+            "                 (-a: open ones too; -n: only list them)\n",
+            prog, prog, prog, prog);
 }
 
 int
@@ -527,7 +654,19 @@ main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
 
+    int days = argc > 2 ? atoi(argv[2]) : 0;
+    int all_open = 0, dry = 0, bad = 0;
+
+    for (int i = 3; !strcmp(mode, "-p") && i < argc; i++) {
+        if (!strcmp(argv[i], "-a"))
+            all_open = 1;
+        else if (!strcmp(argv[i], "-n"))
+            dry = 1;
+        else
+            bad = 1;
+    }
     if (!strcmp(mode, "-o") ? (argc < 4 || argc > 5) :
+        !strcmp(mode, "-p") ? (days <= 0 || bad) :
         (strcmp(mode, "-c") && strcmp(mode, "-f")) || argc != 2) {
         usage(argv[0]);
         return 2;
@@ -541,5 +680,7 @@ main(int argc, char **argv)
 
     if (!strcmp(mode, "-o"))
         return draw(argv[2], atoi(argv[3]), argc > 4 ? argv[4] : "");
+    if (!strcmp(mode, "-p"))
+        return prune(days, all_open, dry);
     return check(!strcmp(mode, "-f"));
 }

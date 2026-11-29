@@ -1044,6 +1044,9 @@ lottery_entry_cmp(const void *a, const void *b)
 	return !x->end - !y->end;   // no end time last
     if (x->end != y->end)
 	return time4_lt(x->end, y->end) ? -1 : 1;
+    // Without an end time (or closed): the newest first.
+    if (x->since != y->since)
+	return time4_lt(y->since, x->since) ? -1 : 1;
     return strcasecmp(bcache[x->bid].brdname, bcache[y->bid].brdname);
 }
 
@@ -1116,8 +1119,9 @@ lottery_age(time4_t t, char *buf, size_t size)
 }
 
 /* Lists the lotteries on the boards the user can read: the open ones by
- * their end time, then the ones awaiting the draw. Only the boards marked
- * in the board cache are checked against their files. */
+ * their end time, those without one newest first, then the ones awaiting
+ * the draw, newest first. Only the boards marked in the board cache are
+ * checked against their files. */
 int
 x_lotteries(void)
 {
