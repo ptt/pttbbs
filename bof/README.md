@@ -71,14 +71,15 @@ flowchart LR
 - **One backend at a time, one API.** Below the API, the storage
   virtualization ([`include/bof_storage.h`](../include/bof_storage.h))
   calls one backend: the files of a classic BBS (`bof/fs/`), or a service
-  such as `nest.svc` (Pebble and SQLite; `bof/nest/`, where nest.svc is). A
+  such as `nest.svc` (Nest: Network of Entries, Scores & Threads, as birds
+  live in nests; Pebble and SQLite; `bof/nest/`, where nest.svc is). A
   backend may be made of others: nest.svc's keeps posts in nest.svc and
   the files of the boards as its cache, by calling the files backend
   itself ([`include/bof_fs.h`](../include/bof_fs.h)), so the two stay in
   step in one place rather than by a fan-out of writes. What the backend
-  cannot do gives `bbs_storage_not_supported`. The checks of the actor
-  and of the request are the API's (`bof/`), the same for any backend.
-  The user interface does not know or care which backend it is.
+  cannot do gives `bbs_storage_not_supported`. The checks of the actor and
+  of the request are the API's (`bof/`), the same for any backend. The
+  user interface does not know or care which backend it is.
 - **Private stays private.** The real person behind an anonymous post,
   IP addresses and hidden boards are never exposed through BoF views.
 

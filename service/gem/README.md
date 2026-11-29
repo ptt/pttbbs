@@ -179,25 +179,209 @@ limit, and so does `EXPIRE` (`gem.ctl expire -days 5 Note SONGO`, for cron):
 the files of a directory older than some days, as `find .../Note/SONGO -mtime +5`
 removed them.
 
-## Backups
+## Backups and restores
+
+With `CONFIG_GEM`, gem.svc is all there is of the gem areas: `man/` is no
+longer written, and the `man.*.tgz` of `util/dailybackup.pl` only hold the
+files as they were before the switch. The data directory
+(`$BBSHOME/db/gem.db/`) has two databases, both needed and only usable
+together, from the same backup:
+
+| Directory | What |
+|---|---|
+| `gem.pebble/` | the index: areas, listings, reference counts, trash |
+| `contents.pebble/` | the contents of the files |
+| `backup/` | local checkpoints, each `<name>/index` and `<name>/contents` |
+
+### Daily backup
 
 ```
-gem.ctl backup [name]          # online checkpoint: db/gem.db/backup/<name>/{index,contents}
-gem.ctl daily-backup -dest /backup/gem -verify     # for cron
-gem.ctl verify-backup /backup/gem/daily-20261126-0300
-gem.ctl sharing /backup/gem/daily-20261126-0300   # what is shared, and could be
+gem.ctl daily-backup -dest $BBSHOME/backup/gem
 ```
 
-`daily-backup` works as `nest.ctl daily-backup`: a checkpoint (hard-linked
-on the same disk, in seconds), an incremental copy to `-dest` (tables the
-previous copy has are hard-linked, so each copy is complete but only new
-tables take space; `rsync -aH` keeps the links), a read-only verification
-(`-verify`), and the pruning of old `daily-*` backups (`-keep` copies,
-`-keep-local` checkpoints). A backup that does not verify prunes nothing.
+1. A Pebble checkpoint of both databases into
+   `db/gem.db/backup/daily-YYYYMMDD-HHMM/{index,contents}` (hard links on
+   the same disk, seconds, while gem.svc keeps serving). The contents are
+   taken after the index, so they have everything it refers to.
+2. With `-dest DIR`, a copy to `DIR/daily-YYYYMMDD-HHMM/`. Pebble tables
+   (`*.sst`) never change, so those the previous copy has are hard-linked
+   to it and only new ones take space; each copy is still complete by
+   itself.
+3. With `-verify`, the copy is opened read only and its reference counts
+   and totals checked (as `verify-backup`). This reads the whole copy,
+   which takes long when `-dest` is on NFS (as it usually is): verify once
+   a week (below), and by hand now and then.
+4. Old `daily-*` backups are pruned (`-keep 14` copies under `-dest`,
+   `-keep-local 2` checkpoints); a backup that does not verify prunes
+   nothing (without `-verify` nothing stops the pruning), and other names
+   are never pruned.
 
-To restore: stop gem.svc, move `gem.pebble` and `contents.pebble` of the data
-directory away, copy the backup's `index` to `gem.pebble` and `contents` to
-`contents.pebble`, start gem.svc.
+Without `-dest` the only backup is on the disk of the data; the examples
+use `$BBSHOME/backup/` (relative paths are from `$BBSHOME`), so mount
+another disk there or count on the copies off the host. Crontab of user
+bbs (from `$BBSHOME`), e.g.:
+
+```
+30 4 * * 1-6  bin/gem.ctl daily-backup -dest backup/gem > log/gem.backup.log 2>&1
+# Sundays also verify the copy (reads it all; slow on NFS):
+30 4 * * 0    bin/gem.ctl daily-backup -dest backup/gem -verify > log/gem.backup.log 2>&1
+# Off the host too; one rsync of the whole tree, so -H keeps the links:
+0  6 * * *    rsync -aH --delete backup/gem/ backuphost:backup/gem/
+```
+
+The exit code is non-zero when the copy or the verification fails. By
+hand, e.g. before an `import -replace` or `verify -fix`:
+
+```
+gem.ctl backup                    # db/gem.db/backup/<time>
+gem.ctl backup before-fix         # named; never pruned
+gem.ctl backup $BBSHOME/backup/gem/x      # to that directory
+```
+
+### Verifying a backup
+
+```
+gem.ctl verify-backup $BBSHOME/backup/gem/daily-20261128-0430   # OK, or PROBLEMS FOUND (exit 1)
+gem.ctl sharing $BBSHOME/backup/gem/daily-20261128-0430         # what is kept once for several places
+```
+
+Both read the backup only, without gem.svc. Run `verify-backup` on the
+newest backup now (after setting the backups up, or before relying on
+one), and weekly through `daily-backup -verify`. Now and then restore one on
+another host and look at a few areas through a scratch gem.svc (below).
+
+### Restoring everything
+
+When the databases are lost or broken (a dead disk, Pebble cannot open
+them, `verify` finds what `verify -fix` cannot mend). Every change since the
+backup is lost: unlike the posts of nest.svc, the gem areas have no files
+left to take newer changes from.
+
+1. Choose the newest backup that verifies (`gem.ctl verify-backup`).
+2. Stop gem.svc (mbbsd shows the gem areas as unavailable meanwhile), and
+   make sure nothing starts it again:
+   ```
+   pkill -TERM -x gem.svc
+   gem.ctl ping                    # must fail now
+   ```
+3. Move the broken databases aside, copy the backup in:
+   ```
+   cd $BBSHOME/db/gem.db
+   mkdir broken && mv gem.pebble contents.pebble broken/
+   cp -a $BBSHOME/backup/gem/daily-20261128-0430/index    gem.pebble
+   cp -a $BBSHOME/backup/gem/daily-20261128-0430/contents contents.pebble
+   ```
+   Copy rather than hard-link (see "Hard links into a backup").
+4. Start and check:
+   ```
+   $BBSHOME/bin/gem.svc
+   gem.ctl verify
+   gem.ctl roots | wc -l
+   ```
+
+Boards created, renamed or deleted since the backup do not match their
+areas: `gem.ctl rename-root` or `delete-root` those left over; an area
+missing for a new board is made when something is first added at its top.
+
+### Getting entries out of a backup (read only)
+
+`verify-backup` and `sharing` aside, gem.ctl reads a backup through a
+gem.svc: start a second one on a copy of the backup, with its own socket,
+and use `gem.ctl -socket` on it. It does not touch the live one, nor
+anything of the BBS but the directories given to `export`.
+
+```
+S=$BBSHOME/backup/scratch/gem-restore     # on the same file system as the backup
+mkdir -p $S
+cp -al $BBSHOME/backup/gem/daily-20261128-0430/index    $S/gem.pebble
+cp -al $BBSHOME/backup/gem/daily-20261128-0430/contents $S/contents.pebble
+# Pebble rewrites its non-table files in place: give the copy its own.
+find $S -type f ! -name '*.sst' -exec sh -c 'cp -p "$1" "$1.new" && mv "$1.new" "$1"' _ {} \;
+
+gem.svc -D -datadir $S -socket /tmp/gem-restore.sock -log /tmp/gem-restore.log &
+
+G="gem.ctl -socket /tmp/gem-restore.sock"
+$G roots | grep -i test
+$G ls Test                        # the top; $G ls Test D1A2/D3B4 for below
+$G cat Test D1A2/M.1764312345.A.1B2 > /tmp/article
+$G trash Test                     # what was in its trash then
+$G export Test /tmp/restore/Test  # the whole area as files (.DIR, M.*, D*/)
+```
+
+`cp -al` makes the copy in seconds (`cp -a` also works, taking the space of
+the backup). Stop the scratch gem.svc (`kill %1`, or Ctrl-C in its
+terminal) and remove `$S` when done. `export` is written by the scratch
+gem.svc, so the directory must be absolute, new or empty, and writable by
+bbs.
+
+### Putting entries back
+
+First, without a backup: an entry deleted in mbbsd (`d`, `D`) or with
+`gem.ctl delete` is in the trash of its area until `purge` removes it (30
+days by the sample crontab):
+
+```
+gem.ctl trash Test                # name (T.<time>.<hex>), who, when, from where
+gem.ctl restore Test T.1764312345.1B2
+```
+
+From a backup, export the area with the scratch gem.svc (above), then:
+
+- **A whole area** back as it was then (its entries changed since are
+  lost; its trash stays as it is now):
+  ```
+  gem.ctl backup before-restore
+  gem.ctl import -replace -dir /tmp/restore/Test Test
+  ```
+- **Some directories or files** into the live area: import the export as a
+  scratch area (any root no board uses), copy from it, then drop it:
+  ```
+  gem.ctl import -dir /tmp/restore/Test board:RestoreTmp
+  gem.ctl ls RestoreTmp D1A2
+  gem.ctl cp RestoreTmp D1A2/D3B4 Test D1A2           # -name N if the name is taken
+  gem.ctl delete-root board:RestoreTmp
+  ```
+  `cp` is checked against the quotas of the area (`copy`: 10000 entries at
+  once by default); for more, raise them for that board in
+  `etc/gem.svc.conf` (`[board <name>]`) and `gem.ctl restart`, or import the
+  whole area.
+- **The area of a deleted board** (deleting a board drops its area and its
+  trash): once the board exists again, `gem.ctl import -replace -dir
+  /tmp/restore/<old name> <board>` (creating the board made an empty
+  area). The scratch gem.svc still has it under the old name.
+- **The mail folder of a person** (`user:<id>`): the same, with root
+  `user:<id>`.
+
+Imports ignore quotas. Exported copies of the same tree are no longer
+shared after the import (their contents still are, by hash). For a whole
+board as it was on a day (its posts, header and files too), see
+"Restoring one board to a day" in `service/nest/README.md`.
+
+### Other situations
+
+- **`verify` reports problems** (reference counts, totals): take a backup,
+  then `gem.ctl verify -fix` (refused while an import runs). If gem.svc
+  cannot open the databases, restore everything.
+- **After a crash or power loss**: start gem.svc, then `gem.ctl verify`.
+  Pebble replays its log; writes of the last moment may be lost.
+- **Disk full**: local checkpoints hold on to tables Pebble has since
+  compacted away. Lower `-keep-local` (at least 1) or remove old
+  directories in `db/gem.db/backup/`. `gem.ctl pending` shows listings
+  still to be freed after large deletes.
+- **Moving the data to another disk or host**: stop gem.svc, `cp -a` both
+  databases, point `-datadir` (or `data_dir` in `etc/gem.svc.conf`) there,
+  start. Or restore a backup there.
+- **Copying live data**: never `tar` or `rsync` `gem.pebble` or
+  `contents.pebble` while gem.svc has them open; the copy is inconsistent.
+  Use `gem.ctl backup` and copy the checkpoint.
+- **Hard links into a backup**: tables (`*.sst`) are shared safely, but
+  Pebble rewrites or recycles its other files (`MANIFEST-*`, `*.log`,
+  `OPTIONS-*`) in place, which would change the backup too. Never let a
+  gem.svc open a directory whose non-table files are hard links into a
+  backup (the `find` above makes them copies).
+- **Only an old `man/` is left** (e.g. the `man.*.tgz` of
+  `util/dailybackup.pl` from before the switch): unpack it and `gem.ctl
+  import -replace -dir <dir> <board>`, as the first import did.
 
 ## mbbsd (CONFIG_GEM)
 
@@ -282,3 +466,8 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
+
+## Quick guide
+
+`RUNBOOK.md` has the common steps of this file in short, in Traditional
+Chinese.

@@ -1,0 +1,70 @@
+# nest.svc 維護速查
+
+以下都以 bbs 身分在 `$BBSHOME` 下執行，`<日期>` 是備份名稱裡的
+`YYYYMMDD-HHMM`；細節見 [README.md](README.md)。
+
+## 每日備份
+
+- crontab：週一到週六 `bin/nest.ctl daily-backup -dest backup/nest`，週日
+  加 `-verify`（會把備份整份讀過，放在 NFS 上很慢）。
+- 現在就驗一次最新的備份：
+  `nest.svc -verify backup/nest/shard-*/daily-<日期>`
+- 結果看 `log/nest.backup.log`；失敗時 exit code 不是 0。
+- 做大動作前先手動備份：`nest.ctl backup before-xxx`（不會被自動清掉，
+  用完記得刪）。
+
+## 整個 db 壞掉：全部換成備份
+
+1. 停 BBS 和會寫看板的 cron，`pkill -TERM -x nest.svc`，確認
+   `nest.ctl ping` 失敗。
+2. `mv db/nest.db db/nest.db.broken`
+3. `mkdir db/nest.db && cp -a backup/nest/shard-0/daily-<日期>/. db/nest.db/`
+   （多個 engine 時每個 shard 各自複製回去；不能留下舊的 `meta.sqlite3*`）
+4. `bin/nest.svc`，看 `log/nest.svc.log` 等 `meta.sqlite3` 重建完，再
+   `nest.ctl ping`。
+5. `nest.ctl sync-dir --all --rebuild --dry-run` 看一下，再拿掉
+   `--dry-run` 執行，把備份之後新發的文章從看板檔案補回來。
+6. `nest.ctl render-community --all boards --jobs 8`，讓文章檔顯示
+   nest.svc 現在的內容（舊文章的檔案還留著備份之後的推文）。
+7. 開 BBS。備份之後在舊文章上的推文、投票、修改會遺失。
+
+## 從備份取回（只看，不放回去）
+
+- 列出備份裡的看板：`nest.ctl extract-backup -list backup/nest/shard-*/daily-<日期>`
+- 匯出一個板：
+  `nest.ctl extract-backup -utf8 -o /tmp/Test Test backup/nest/shard-*/daily-<日期>`
+  （`-deleted` 連已刪的文章一起匯出；`index.jsonl` 有匿名文的真實作者，
+  不要外流）
+
+## 放回去
+
+- 被刪除或移除的文章、推文（不需要備份）：`nest.ctl recover M.xxx@Test`、
+  `nest.ctl recover-comment <post> <seq>`
+- 被 purge 的單篇文章：用 `extract-backup` 取出，複製回
+  `boards/T/Test/`，`nest.ctl recover M.xxx@Test`，再
+  `nest.ctl sync-dir Test --add-missing`（會是新的 ID，沒有投票和編輯歷史）。
+- 整個看板回到某天的樣子（ID、推文、投票、歷史都在）：
+  ```
+  nest.ctl lock-community Test restoring
+  nest.ctl restore-community -dry-run Test backup/nest/shard-*/daily-<日期>
+  nest.ctl restore-community Test backup/nest/shard-*/daily-<日期>
+  nest.ctl unlock-community Test
+  ```
+  加 `-keep-newer` 會保留備份之後才有的文章。看板設定、看板裡的其他檔案
+  和精華區要另外還原（見 [README.md](README.md) 的 "Restoring one board to a day"）。
+
+## 鎖住看板
+
+- `nest.ctl lock-community Test <原因>` 鎖住，`nest.ctl locks` 列出，
+  `nest.ctl unlock-community Test` 解鎖。
+- 鎖住時只能讀，不能發文、推文、投票、修改、刪文；重開 nest.svc 也不會解鎖。
+
+## 常見狀況
+
+- `meta.sqlite3` 壞了：停 nest.svc，刪掉 `meta.sqlite3*`，再啟動（會自動重建）。
+- 分數或推文數不對：停 nest.svc，`bin/nest.svc -recount`，再
+  `nest.ctl sync-dir --all`。
+- 當機或斷電後：`nest.svc -verify -quick db/nest.db`，再啟動。
+- 磁碟滿了：調低 `-keep-local`，或刪掉 `db/nest.db/backup/` 裡舊的 checkpoint。
+- 不要直接 `tar`/`rsync` 正在使用中的 db，也不要對同一個 `BBSHOME` 開第二個
+  nest.svc。

@@ -1,0 +1,408 @@
+# nest.svc
+
+**Nest** (**N**etwork of **E**ntries, **S**cores & **T**hreads) is named
+after BoF (Birds of a Feather), the layer it serves: birds live in nests,
+and the birds of BoF keep their eggs in this one. It holds the posts
+(entries), votes (scores), comments and crossposts (threads) of the
+boards, and the edit history of posts and comments, in databases instead
+of the files of `boards/`. mbbsd and the tools in `util/` reach it through
+BoF (`bof/`, `include/bof.h`) when built with `CONFIG_NEST`; the files of
+the boards (`.DIR`, `M.*`) then become its **cache**, written by nest.svc.
+How to switch a site to nest.svc is in `docs/nest_migration.md`.
+
+This file is for the operator: what is kept where, how to back it up, and
+how to restore all or part of it.
+
+## Data
+
+Each engine (one, or one per disk; see "Several disks" in
+`docs/nest_migration.md`) keeps in its data directory (default
+`$BBSHOME/db/nest.db/`, or each `engine` of `[engines]` in
+`etc/nest.svc.conf`):
+
+| File | What | Can be rebuilt |
+|---|---|---|
+| `posts.pebble/` | posts (metadata, body, counters, crossposts) | no |
+| `comments.pebble/` | comments | no |
+| `votes.pebble/` | votes (one per person and post) | no |
+| `history.pebble/` | old revisions of edited posts and comments | no |
+| `meta.sqlite3` (`-wal`, `-shm`) | index of `posts.pebble` for listings | yes, from `posts.pebble` |
+| `communities.db` (first engine only) | the boards: ID, name, shard | **no** |
+| `backup/` | local checkpoints (see below) | |
+
+`communities.db` maps the community IDs that the posts keep to board
+names and shards. Nothing else has that mapping: lose it and the posts no
+longer know their boards. Back it up (the backups below always do).
+
+Not kept by nest.svc, so not in its backups: `.BRD`, the files of the
+boards that are not posts (notes, ACL, polls, ...), mail (`home/`), the
+gem areas (gem.svc, `service/gem`), read marks. Keep backing those up as
+before (`util/dailybackup.pl`, `backpasswd.sh`).
+
+Other files: socket `$BBSHOME/run/nest.svc.sock`, log
+`$BBSHOME/log/nest.svc.log`. Flags of `nest.svc`: `-bbshome`, `-config`,
+`-datadir` (single engine), `-socket`, `-log`, `-D` (foreground, log to
+stdout); `nest.ctl` with no arguments lists its commands.
+
+## Daily backup
+
+```
+nest.ctl daily-backup -dest $BBSHOME/backup/nest
+```
+
+1. Every engine takes a Pebble checkpoint of its databases into
+   `<data dir>/backup/daily-YYYYMMDD-HHMM/` (hard links on the same disk,
+   seconds, while nest.svc keeps serving). `communities.db` is copied last
+   into the checkpoint of the first engine, so it knows every board the
+   posts refer to. Either every engine gets its checkpoint or none does.
+2. With `-dest DIR`, each checkpoint is copied to
+   `DIR/shard-N/daily-YYYYMMDD-HHMM/` (also `shard-0` with a single
+   engine). The copy is incremental: Pebble tables (`*.sst`) never change,
+   so those the previous copy has are hard-linked to it, and only new
+   tables take space. Each copy is still complete by itself; delete any of
+   them freely.
+3. With `-verify`, the copies are opened read only and checked. This
+   reads every copy in full, which takes long when `-dest` is on NFS (as
+   it usually is): verify once a week (below), and by hand now and then.
+4. Old backups are pruned: `-keep 14` copies per shard under `-dest`,
+   `-keep-local 2` checkpoints next to the data. Only names starting with
+   `daily-` are pruned, and nothing is pruned when the verification fails
+   (without `-verify` nothing stops the pruning).
+
+`meta.sqlite3` is not backed up: it is an index, rebuilt from
+`posts.pebble` when a restored engine starts (about 25 minutes for 48
+million posts).
+
+Where the copies go:
+
+| Option | Copy of shard N | Survives |
+|---|---|---|
+| (none) | only `<data dir N>/backup/<name>` | a bad change or bug, not a dead disk |
+| `-dest DIR` | `DIR/shard-N/<name>` | the loss of the data disks, if DIR is another disk |
+| `-cross` | `<data dir N+1>/backup/shard-N/<name>` | the loss of one disk (several engines on different physical disks only) |
+
+Crontab of user bbs (from `$BBSHOME`), e.g.:
+
+```
+15 4 * * 1-6  bin/nest.ctl daily-backup -dest backup/nest > log/nest.backup.log 2>&1
+# Sundays also verify the copy (reads it all; slow on NFS):
+15 4 * * 0    bin/nest.ctl daily-backup -dest backup/nest -verify > log/nest.backup.log 2>&1
+# Off the host too; one rsync of the whole tree, so -H keeps the links:
+45 5 * * *    rsync -aH --delete backup/nest/ backuphost:backup/nest/
+```
+
+The examples keep the copies in `$BBSHOME/backup/` (relative paths are
+from `$BBSHOME`), next to what `util/dailybackup.pl` and `backpasswd.sh`
+write. If that is on the disk of the data, mount another disk there or
+count on the copies off the host.
+
+Check `log/nest.backup.log` (or the exit code: non-zero when a copy or a
+verification fails). A failed run leaves no half copy (`*.tmp-<pid>`
+directories are removed by the next run).
+
+By hand:
+
+```
+nest.ctl backup                  # checkpoint <data dir>/backup/<time>
+nest.ctl backup before-upgrade   # ... named; never pruned
+nest.ctl backup $BBSHOME/backup/nest/x   # to that directory (shard-N/ below it with several engines)
+```
+
+Take a named backup before anything risky (an upgrade, `merge-community`,
+`purge-community`, `restore-community`, `import-board --overwrite`, a
+`sync-dir --rebuild` of many boards), and remove it when no longer needed.
+
+## Verifying a backup
+
+```
+nest.svc -verify $BBSHOME/backup/nest/shard-*/daily-20261128-0415
+nest.svc -verify -quick $BBSHOME/db/nest.db        # live data, e.g. after a crash
+```
+
+Read only, without nest.svc; exits non-zero on errors. Run it on the
+newest backup now (after setting the backups up, or before relying on
+one), and weekly through `daily-backup -verify`. Give every shard of
+the same backup at once (the first one holds `communities.db`). A
+directory holding `shard-N/` subdirectories (as `nest.ctl backup /dir`
+writes) may be given instead. `-quick` checks the integrity of the
+databases and only the newest posts.
+
+A backup is only good if it restores: now and then, restore one into a
+scratch directory on another host and run `nest.svc -verify` and
+`nest.ctl extract-backup` on it.
+
+## Restoring everything
+
+When the databases are lost or broken (a dead disk, a corruption Pebble
+cannot open), put a whole backup in their place. Everything written since
+the backup is lost from nest.svc (see "After a full restore" for what can
+be taken back from the files of the boards).
+
+1. Choose the backup: the newest one that verifies, the same name for
+   every shard.
+   ```
+   ls $BBSHOME/backup/nest/shard-0/
+   nest.svc -verify $BBSHOME/backup/nest/shard-*/daily-20261128-0415
+   ```
+2. Stop the BBS (mbbsd, and the cron jobs that write boards), then
+   nest.svc, and make sure nothing starts it again meanwhile:
+   ```
+   pkill -TERM -x nest.svc
+   nest.ctl ping                # must fail now
+   ```
+3. Move the broken data aside (keep it until the restore is done; if the
+   disk is fine, Pebble may still read parts of it):
+   ```
+   mv $BBSHOME/db/nest.db $BBSHOME/db/nest.db.broken
+   ```
+4. Copy the backup in as the data directory, one per engine (shard N to
+   the `N`th `engine` of `[engines]`; never change their order):
+   ```
+   mkdir $BBSHOME/db/nest.db
+   cp -a $BBSHOME/backup/nest/shard-0/daily-20261128-0415/. $BBSHOME/db/nest.db/
+   ls $BBSHOME/db/nest.db       # *.pebble, communities.db; no meta.sqlite3
+   ```
+   The first engine must have `communities.db`, and no engine may keep an
+   old `meta.sqlite3` (nor `-wal`, `-shm`): an index of other data would
+   be taken as it is. Copy, do not move or hard-link, the backup into
+   place (see "Hard links into a backup" below).
+5. Start nest.svc. Each engine without `meta.sqlite3` rebuilds it before
+   nest.svc answers; follow `log/nest.svc.log` ("no meta.sqlite3;
+   rebuilding it from Pebble...", then "meta.sqlite3 rebuilt in ...").
+   ```
+   $BBSHOME/bin/nest.svc
+   tail -f $BBSHOME/log/nest.svc.log
+   nest.ctl ping
+   ```
+   At start nest.svc also takes the boards from `.BRD` again, so boards
+   created or renamed since the backup are known.
+6. See below, then start the BBS.
+
+From a remote copy, `rsync -a backuphost:backup/nest/shard-0/<name>/
+$BBSHOME/db/nest.db/` for step 4 (no `-H` needed for one backup).
+
+### After a full restore
+
+What nest.svc lost is what was written after the backup. The files of the
+boards are newer, if their disk survived:
+
+- **Posts written since the backup** are still in `.DIR` and their files.
+  `sync-dir --rebuild` imports the records of `.DIR` that nest.svc does
+  not have (with their comments, as the files show them), then writes
+  `.DIR` again from nest.svc, keeping the old one as `.DIR.bak-<time>`:
+  ```
+  nest.ctl sync-dir --all --rebuild --dry-run
+  nest.ctl sync-dir --all --rebuild
+  ```
+  Without it, mbbsd imports such a post anyway the first time it is
+  touched, but the lists keep the scores of the old `.DIR`.
+- **Comments, votes and edits since the backup** on posts that the backup
+  has are lost, but their article files still show them until nest.svc
+  renders those posts again (the next time they change). To make every
+  board show what nest.svc has now, render them all:
+  ```
+  nest.ctl render-community --all boards --jobs 8
+  ```
+  If what the files showed matters, copy `boards/` aside before step 5.
+- **Posts deleted since the backup** come back (the backup has them
+  undeleted); delete them again if needed.
+- **IDs**: post and comment IDs handed out after the backup are handed out
+  again. If they were shown outside (web, Lemmy API links), the old links
+  now point to other posts.
+
+### Restoring one shard
+
+With several engines, when one disk is lost and the others are fine:
+
+- A shard other than the first: restore only that shard (steps 2 to 5 on
+  that data directory). The live `communities.db` already knows its boards.
+- The first shard holds `communities.db`: restore every shard from the same
+  backup, so that the boards and the posts agree.
+
+## Getting posts out of a backup (read only)
+
+`nest.ctl extract-backup` reads a backup directly: no nest.svc, no
+`meta.sqlite3`, nothing written to the backup or to the BBS. Use it on a
+copy on another host too.
+
+```
+B=$BBSHOME/backup/nest/shard-*/daily-20261128-0415
+
+nest.ctl extract-backup -list $B                     # ID, shard, name of every board
+nest.ctl extract-backup -o /tmp/restore/Test Test $B # the posts of Test
+```
+
+- Give every shard of the backup (the board's own one is read first).
+- The output directory gets one file per post, named by its post file
+  (`M.1764312345.A.1B2`), rendered with its comments as mbbsd shows it
+  (Big5; `-utf8` for UTF-8, `-legacy-format` for the old push lines), and
+  `index.jsonl`: one JSON line per post (`id`, `post_file`, `title`,
+  `creator_name`, `created_at`, `upvotes`, ..., `bbs_export_file`).
+  `index.jsonl` has `creator_id` too, the real person behind anonymous
+  posts: do not hand it out.
+- `-deleted` also writes the deleted and removed posts, with their content.
+- A board deleted and its name reused: find the old one's ID with `-list`
+  (`(taken down)`), then `-id <ID>`.
+- It scans every post of the shard, so a large backup takes a while.
+
+To find a post: `grep` the title in `index.jsonl` (titles are UTF-8 there),
+or the text in the files (`-utf8` makes that easier).
+
+Never start a second nest.svc on a backup with the same `BBSHOME`: at start
+it takes `.BRD` and renders into the live `boards/`.
+
+## Putting content back
+
+### Without a backup
+
+nest.svc keeps what users and moderators delete; try these first:
+
+| Case | Command |
+|---|---|
+| post deleted or removed | `nest.ctl recover M.xxx@Board` (or the post ID) |
+| comment deleted or removed | `nest.ctl comments <post>` for its `SEQ`, then `nest.ctl recover-comment <post> <seq>` |
+| post or comment edited | `nest.ctl history <post>` (or `comment-history <post> <seq>`) lists the revisions, `history <post> <rev>` shows one; put it back with `nest.ctl update` (a new revision) or `get-content` / `overwrite-content` (no revision) |
+
+### A purged post
+
+A purged post (`nest.ctl purge`, `purge-posts`, `util/expire`) is gone
+from nest.svc, so take it from a backup: extract its board, put the file
+back into the board, and have nest.svc import it.
+
+```
+nest.ctl extract-backup -o /tmp/restore/Test Test $B   # -deleted if it was deleted then
+cp -p /tmp/restore/Test/M.1764312345.A.1B2 $BBSHOME/boards/T/Test/
+nest.ctl recover M.1764312345.A.1B2@Test               # imports it from the file
+nest.ctl sync-dir Test --add-missing                   # its record in .DIR
+```
+
+The post comes back as a new post with the same post file: a new post ID,
+its title, author and date from the headers of the file, its comments
+parsed from the file (floors kept; what deleted or removed comments said
+is not in the file). Its votes, edit history and marks are not restored.
+
+For several purged posts, or when their votes, history and IDs matter,
+restore the board instead (below), with `-keep-newer` if it has posts
+written since the backup.
+
+### A whole board
+
+`nest.ctl restore-community` makes the posts of a board what a backup has:
+the same post IDs, contents, comments, votes, edit history and crossposts.
+It reads the backup directly (read only, as `extract-backup`), locks the
+board meanwhile, and writes its `.DIR` and article files again.
+
+```
+B=$BBSHOME/backup/nest/shard-*/daily-20261128-0415
+nest.ctl restore-community -dry-run Test $B        # what it would do
+nest.ctl restore-community Test $B                 # the board as it was then
+nest.ctl restore-community -keep-newer Test $B     # ... keeping the posts written since
+```
+
+- The posts the backup has are put back as they were then: comments,
+  votes and edits made on them since are lost.
+- The posts it does not have (written, crossposted or moved to the board
+  since) are purged, or kept with `-keep-newer`.
+- Posts of the backup that are now in another board (`merge-community`
+  since) stay there and are listed.
+- Crossposts between the board and others are not fixed up: a copy of a
+  purged post elsewhere stays, and so do the records of copies.
+- The board must exist. A board deleted and created again has another
+  community ID than in the backup: find the old one with `extract-backup
+  -list` (`(taken down)`) and give `-id <ID>`.
+- `.DIR` is written from nest.svc alone (the old one is kept as
+  `.DIR.bak-<time>`), and the articles of the restored posts are rendered
+  into the board: no `sync-dir` or `render-community` is needed after it.
+  Take a named backup first (`nest.ctl backup before-restore`) if what the
+  board has now may still be wanted.
+
+Only the posts: the header, the other files and the gem area of the board
+are in "Restoring one board to a day" below.
+
+## Locking a board
+
+```
+nest.ctl lock-community Test restoring from a backup
+nest.ctl locks
+nest.ctl unlock-community Test
+```
+
+A locked board can be read but not written: nest.svc refuses (`ERR
+bbs_community_locked`) the posts, comments, votes, edits, deletions,
+removals, recoveries and purges on it (`util/expire` included) and the
+crossposts into or out of it, from mbbsd, the tools and the Lemmy API.
+mbbsd shows its usual message for a failed write. The maintenance commands
+of `nest.ctl` (`import-board`, `sync-dir`, `render-community`,
+`restore-community`, `*-community`) still work. The lock is kept in
+`communities.db`, so it stays across restarts until unlocked.
+
+`restore-community` locks the board by itself while it runs, unless it is
+locked already; a lock taken by hand stays after it, so that the board can
+be checked before it is opened again.
+
+## Restoring one board to a day
+
+A board is kept in several places, each with its own backup:
+
+| What | Kept by | Backup |
+|---|---|---|
+| posts, comments, votes, edit history | nest.svc | `nest.ctl daily-backup` (daily) |
+| gem area and its trash | gem.svc | `gem.ctl daily-backup` (daily) |
+| board header: title, moderators, flags | `.BRD` | `backup/BRD.NEW*` of `backpasswd.sh` (daily, 7 days) |
+| other files of the board: notes, ACL, post types, polls, lotteries, modlog, reports, time capsule | `boards/<c>/<name>/` | `board.<c>.tgz` of `util/dailybackup.pl` (each letter once a week) |
+
+Read marks and favorites belong to the people, not to the board, and are
+not restored. The backups are taken at different times (the files of the
+board may be days older), so choose the day by the nest.svc backup.
+
+1. `nest.ctl lock-community <board> <reason>`.
+2. Board header: `bin/showboard backup/BRD.NEW<n> <bid>` shows it as it
+   was; set what differs in mbbsd (board settings). Do not copy `.BRD`
+   records by hand.
+3. Other files: unpack `board.<c>.tgz` in a scratch directory and copy back
+   what is needed, but never `.DIR`, `.DIR.*` or the article files
+   (`M.*`, `G.*`, `L.*`, `X.*`): those are the cache of nest.svc.
+4. Gem area: `gem.ctl import -replace -dir` from an export of the gem.svc
+   backup (`service/gem/README.md`, "Putting entries back").
+5. Posts: `nest.ctl restore-community [-keep-newer] <board> <backup dirs>`
+   (see "A whole board").
+6. Look at the board in mbbsd, then `nest.ctl unlock-community <board>`.
+
+## Other situations
+
+- **`meta.sqlite3` broken or lost** (nest.svc fails on SQLite errors,
+  listings wrong): stop nest.svc, remove `meta.sqlite3`, `-wal` and `-shm`
+  of that engine, and start it: it rebuilds the file. `nest.svc -rebuild`
+  does the same in the foreground and exits.
+- **Scores or numbers of comments wrong**: `nest.svc -recount` (nest.svc
+  stopped) counts the comments and votes of every post again; it reads them
+  all, so it takes hours. Then `nest.ctl sync-dir --all` writes them into
+  `.DIR`.
+- **After a crash or power loss**: `nest.svc -verify -quick <data dir>`,
+  then start. Pebble replays its log; writes of the last moment may be
+  lost.
+- **`.DIR` or article files differ from nest.svc** (someone wrote the files
+  directly, a file was removed): `nest.ctl sync-dir <board> --dry-run` shows
+  it; `--full` rewrites the records, `--rebuild` writes `.DIR` from nest.svc
+  alone, `nest.ctl render-community <board> boards` writes the article
+  files again. Never restore board files from an old tarball over a live
+  board: nest.svc keeps the posts, and the files are only its cache.
+- **Disk full**: local checkpoints hold on to tables Pebble has since
+  compacted away, so they grow with time. Lower `-keep-local` (at least 1),
+  or remove old checkpoints in `<data dir>/backup/` (also those left by
+  `nest.ctl backup <name>`; `shard-N/` there are the copies of `-cross`).
+- **Moving the data to another disk or host**: stop nest.svc, copy each
+  data directory (`cp -a`, or `rsync -a`), point `-datadir` or `[engines]`
+  at the new places in the same order, start. Or restore a backup there.
+- **Copying live data**: never `tar` or `rsync` a data directory that
+  nest.svc has open; the copy is inconsistent. Use `nest.ctl backup` and
+  copy the checkpoint.
+- **Hard links into a backup**: tables (`*.sst`) are shared safely, but
+  Pebble rewrites or recycles its other files (`MANIFEST-*`, `*.log`,
+  `OPTIONS-*`) in place. Never let a running nest.svc open a directory
+  whose non-table files are hard links into a backup; `cp -a` it.
+
+## Quick guide
+
+`RUNBOOK.md` has the common steps of this file in short, in Traditional
+Chinese.
