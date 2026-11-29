@@ -2403,7 +2403,7 @@ mail_cross_post(int unused_arg GCC_UNUSED, fileheader_t * fhdr,
 	if (PostAddRecord(xboard, &xfile, xfpath) == -1) {
 	    unlink(xfpath);
 	    currmode = currmode0;
-	    vmsg("系統錯誤: 無法寫入檔案");
+	    vmsg(bof_fail_msg("系統錯誤: 無法寫入檔案"));
 	    return FULLUPDATE;
 	}
 	unlink(xfpath);

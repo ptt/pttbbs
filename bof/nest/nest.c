@@ -36,6 +36,10 @@ bof_nest_set_socket(const char *path)
 }
 #define NEST_TIMEOUT_MS  (3000)
 
+// Whether nest.svc refused a write as its community is locked, since
+// nest_take_community_locked() last asked.
+static int community_locked;
+
 // --------------------------------------------------------------------------
 // IPC
 
@@ -71,6 +75,8 @@ svc_call_wait(const char *hdr, const void *p1, size_t l1, const void *p2,
     }
     close(s);
     buf[len] = '\0';
+    if (strncmp(buf, "ERR bbs_community_locked", 24) == 0)
+        community_locked = 1;
     return buf;
 }
 
@@ -2120,6 +2126,15 @@ nest_rebuild_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED
     return rebuild(req->community);
 }
 
+static int
+nest_take_community_locked(void *ctx GCC_UNUSED)
+{
+    int locked = community_locked;
+
+    community_locked = 0;
+    return locked;
+}
+
 const bof_storage_ops_t bof_storage_nest = {
     .name = "nest",
     .create_post = nest_create_post,
@@ -2174,4 +2189,5 @@ const bof_storage_ops_t bof_storage_nest = {
     .rename_community = nest_rename_community,
     .merge_communities = nest_merge_communities,
     .rebuild_community = nest_rebuild_community,
+    .bbs_take_community_locked = nest_take_community_locked,
 };

@@ -72,11 +72,18 @@ typedef enum bof_error_t {
     BOF_ERR_BBS_CROSSPOST_BACK_TO_ORIGIN, /* bbs_crosspost_back_to_origin */
     BOF_ERR_BBS_CROSSPOST_PERSON_LIMIT,   /* bbs_crosspost_person_limit */
     BOF_ERR_BBS_CROSSPOST_POST_LIMIT,     /* bbs_crosspost_post_limit */
+    /* bbs_community_locked: the community is locked for maintenance
+     * (nest.ctl lock-community); it can be read but not written. */
+    BOF_ERR_BBS_COMMUNITY_LOCKED,
     BOF_ERR_MAX
 } bof_error_t;
 
 /* Returns the Lemmy name of an error, e.g. "couldnt_find_post". */
 const char *bof_error_name(bof_error_t err);
+
+/* The result of the last write (BOF_OK if it succeeded), for callers that
+ * only know that a write failed (e.g. to tell bbs_community_locked). */
+bof_error_t bof_last_write_error(void);
 
 /* Room for the names of communities (boards) and of the files of posts. */
 #define BOF_COMMUNITY_NAME_MAX 16

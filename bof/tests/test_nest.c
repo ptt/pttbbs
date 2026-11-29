@@ -283,6 +283,39 @@ test_comments(void)
     EXPECT_INT(recs[n - 1].modified, 1700000001);
 }
 
+// A write to a locked community fails with its own error, also kept as
+// the last write error; other failures keep theirs.
+static void
+test_community_locked(void)
+{
+    fileheader_t fh = make_post("M.250.A.AAA"), updated, recs[8];
+    int n = read_dir(recs, 8);
+    bof_create_comment_t req = {
+        .post = {
+            .community = BOARD, .bbs_dir = DIRPATH, .bbs_index = n,
+            .bbs_header = &fh,
+        },
+        .content = "nice", .bbs_text = "nice", .bbs_vote = 1,
+    };
+    bof_comment_response_t res = { .bbs_header = &updated };
+
+    reply("CREATE_COMMENT", "ERR bbs_community_locked Test by sysop: restoring");
+    EXPECT_INT(bof_create_comment(&alice, &req, &res),
+               BOF_ERR_BBS_COMMUNITY_LOCKED);
+    EXPECT_INT(bof_last_write_error(), BOF_ERR_BBS_COMMUNITY_LOCKED);
+    EXPECT_STR(bof_error_name(BOF_ERR_BBS_COMMUNITY_LOCKED),
+               "bbs_community_locked");
+
+    reply("CREATE_COMMENT", "ERR down");
+    EXPECT_INT(bof_create_comment(&alice, &req, &res),
+               BOF_ERR_COULDNT_CREATE_COMMENT);
+    EXPECT_INT(bof_last_write_error(), BOF_ERR_COULDNT_CREATE_COMMENT);
+
+    reply("CREATE_COMMENT", "OK 1 1700000000 1 NEW 99");
+    EXPECT_OK(bof_create_comment(&alice, &req, &res));
+    EXPECT_INT(bof_last_write_error(), BOF_OK);
+}
+
 static void
 test_votes(void)
 {
@@ -1426,6 +1459,7 @@ main(void)
 
     RUN(test_create_post);
     RUN(test_comments);
+    RUN(test_community_locked);
     RUN(test_votes);
     RUN(test_list_post_likes);
     RUN(test_list_crossposts);

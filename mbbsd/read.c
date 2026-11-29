@@ -232,7 +232,7 @@ TagPruner(int bid)
     if (bp) {
         free(list.items);
         if (nremoved < 0)
-            vmsg("移除失敗，請重新進入看板後再試一次。");
+            vmsg(bof_fail_msg("移除失敗，請重新進入看板後再試一次。"));
         else if (mailed)
             vmsgf("已移除 %d 篇文章，並寄回 %d 封原文。", nremoved, mailed);
     }

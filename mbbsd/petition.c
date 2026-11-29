@@ -241,8 +241,8 @@ do_petition_reply(const fileheader_t * fhdr)
         post_record_changed(direct, ref.bbs_index, &updated);
     } else if (!res.bbs_body_saved) {
         unlink(fpath);
-        vmsg(err == BOF_ERR_COULDNT_UPDATE_POST ?
-             "連署失敗：文章剛被修改，請再試一次。" : "連署失敗，請稍後再試。");
+        vmsg(bof_fail_msg(err == BOF_ERR_COULDNT_UPDATE_POST ?
+             "連署失敗：文章剛被修改，請再試一次。" : "連署失敗，請稍後再試。"));
     }
 }
 
@@ -469,7 +469,7 @@ do_petition(int type)
     petitionfile.filemode |= FILE_PETITION;
     if (PostAddRecord(currboard, &petitionfile, fpath) == -1) {
         unlink(fpath);
-        vmsg("開檔失敗，請稍候重來一次");
+        vmsg(bof_fail_msg("開檔失敗，請稍候重來一次"));
         return FULLUPDATE;
     }
     unlink(fpath);

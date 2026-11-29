@@ -39,6 +39,7 @@ static const char *const bof_error_names[BOF_ERR_MAX] = {
     [BOF_ERR_BBS_CROSSPOST_BACK_TO_ORIGIN] = "bbs_crosspost_back_to_origin",
     [BOF_ERR_BBS_CROSSPOST_PERSON_LIMIT] = "bbs_crosspost_person_limit",
     [BOF_ERR_BBS_CROSSPOST_POST_LIMIT] = "bbs_crosspost_post_limit",
+    [BOF_ERR_BBS_COMMUNITY_LOCKED] = "bbs_community_locked",
 };
 
 const char *

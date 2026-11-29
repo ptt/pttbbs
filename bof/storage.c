@@ -53,8 +53,32 @@ get_backend(void)
     const bof_storage_ops_t *b_ = get_backend();                            \
     b_->op ? b_->op(backend_ctx, __VA_ARGS__) :                             \
         BOF_ERR_BBS_STORAGE_NOT_SUPPORTED; })
-#define WRITE(op, out, ...) CALL(op, __VA_ARGS__, (out))
+#define WRITE(op, out, ...) ({                                              \
+    take_community_locked();                                                \
+    bof_error_t w_ = CALL(op, __VA_ARGS__, (out));                          \
+    if (w_ != BOF_OK && take_community_locked())                            \
+        w_ = BOF_ERR_BBS_COMMUNITY_LOCKED;                                  \
+    last_write_error = w_; })
 #define READ(op, ...) CALL(op, __VA_ARGS__)
+
+static bof_error_t last_write_error;
+
+bof_error_t
+bof_last_write_error(void)
+{
+    return last_write_error;
+}
+
+// Whether the backend refused a write since the last call, as its
+// community is locked.
+static int
+take_community_locked(void)
+{
+    const bof_storage_ops_t *b = get_backend();
+
+    return b->bbs_take_community_locked &&
+        b->bbs_take_community_locked(backend_ctx);
+}
 
 // Writes a record of the modlog. Returns 0, or -1.
 static int

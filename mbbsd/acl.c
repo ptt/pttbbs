@@ -635,6 +635,16 @@ mbbsd_user_actor(void)
     return actor;
 }
 
+// What to tell of a write of bof that just failed: that the board is
+// locked for maintenance if so, else msg (may be NULL).
+const char *
+bof_fail_msg(const char *msg)
+{
+    if (bof_last_write_error() == BOF_ERR_BBS_COMMUNITY_LOCKED)
+        return "看板維護中，暫時無法寫入，請稍後再試。";
+    return msg;
+}
+
 // The actor for bof: the current user, shown in the modlog as its role, and
 // hidden in the audit record too when anonymous (police).
 static bof_actor_t

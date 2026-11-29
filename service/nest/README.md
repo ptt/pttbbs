@@ -331,7 +331,8 @@ A locked board can be read but not written: nest.svc refuses (`ERR
 bbs_community_locked`) the posts, comments, votes, edits, deletions,
 removals, recoveries and purges on it (`util/expire` included) and the
 crossposts into or out of it, from mbbsd, the tools and the Lemmy API.
-mbbsd shows its usual message for a failed write. The maintenance commands
+BoF returns `bbs_community_locked` for them, and mbbsd tells the user that
+the board is under maintenance. The maintenance commands
 of `nest.ctl` (`import-board`, `sync-dir`, `render-community`,
 `restore-community`, `*-community`) still work. The lock is kept in
 `communities.db`, so it stays across restarts until unlocked.

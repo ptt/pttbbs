@@ -68,6 +68,7 @@ bof_actor_t mbbsd_actor(const char *bname, bool police);
 // The current user as the actor of what any user does (posting, commenting):
 // the account, without a role for the modlog.
 bof_actor_t mbbsd_user_actor(void);
+const char *bof_fail_msg(const char *msg);
 // The current user as a person for the rules bof keeps (bof_bbs_can_*()),
 // from the account in memory.
 bof_person_t mbbsd_person(void);

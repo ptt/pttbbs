@@ -137,7 +137,7 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
         vmsg("推文已達上限, 無法繼續推文, 請另撰文發表");
         return -1;
     default:
-        vmsg("錯誤: 原檔案已被刪除。 無法寫入。");
+        vmsg(bof_fail_msg("錯誤: 原檔案已被刪除。 無法寫入。"));
         return -1;
     }
     *fhdr = updated;

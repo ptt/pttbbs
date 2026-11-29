@@ -184,6 +184,9 @@ typedef struct bof_storage_ops_t {
         void *ctx, const bof_actor_t *actor,
         const bof_bbs_rebuild_community_t *req,
         bof_bbs_rebuild_community_response_t *out);
+    /* Whether a write since the last call was refused as its community is
+     * locked; forgets it. Optional: such writes then keep their own error. */
+    int (*bbs_take_community_locked)(void *ctx);
 } bof_storage_ops_t;
 
 /* The backend of the files of a classic BBS (.DIR, boards/, the time

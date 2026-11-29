@@ -2597,7 +2597,7 @@ pvcd_cmd_delete(cmd_ctx_t *ctx) {
         // bof also puts it in the modlog.
         if (CommentsDeleteFromTextFile(cx->cmctx, ctx->curr, reason,
                                        &log) != 0)
-            vmsg("移除失敗。可能原文已被修改。");
+            vmsg(bof_fail_msg("移除失敗。可能原文已被修改。"));
     }
     return 0;
 }
@@ -2949,7 +2949,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         vmsg("留言已被修改或移除，請重新進入。");
         break;
     default:
-        vmsg("修改留言失敗。");
+        vmsg(bof_fail_msg("修改留言失敗。"));
         break;
     }
     return 0;
@@ -2990,7 +2990,7 @@ pvcm_cmd_delete(cmd_ctx_t *ctx) {
         vmsg("目前的系統不支援刪除自己的留言。");
         break;
     default:
-        vmsg("刪除留言失敗。");
+        vmsg(bof_fail_msg("刪除留言失敗。"));
         break;
     }
     return 0;
@@ -3037,10 +3037,10 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
         vmsg("留言已移除。");
         break;
     case BOF_ERR_COULDNT_FIND_COMMENT:
-        vmsg("移除失敗。可能原文已被修改。");
+        vmsg(bof_fail_msg("移除失敗。可能原文已被修改。"));
         break;
     default:
-        vmsg("移除失敗。");
+        vmsg(bof_fail_msg("移除失敗。"));
         break;
     }
     return 0;

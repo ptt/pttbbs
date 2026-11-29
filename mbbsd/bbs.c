@@ -1461,7 +1461,7 @@ do_post_article(int edflags)
 
     if (PostAddRecord(currboard, &postfile, fpath) == -1)
     {
-        vmsg("系統錯誤: 無法寫入檔案。");
+        vmsg(bof_fail_msg("系統錯誤: 無法寫入檔案。"));
     }
     else
     {
@@ -1930,8 +1930,9 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
             setuserfile(bufpath, "buf.0");
             Rename(fpath, bufpath);
         }
-        outs("\n\n" ANSI_COLOR(1;31) "檔案全被其他人修改過，無法寫入。\n"
-             "新內容已存入您的暫存檔[0]。 請重新編輯。");
+        outs("\n\n" ANSI_COLOR(1;31));
+        outs(bof_fail_msg("檔案全被其他人修改過，無法寫入。"));
+        outs("\n新內容已存入您的暫存檔[0]。 請重新編輯。");
         pressanykey();
         return FULLUPDATE;
     }
@@ -1940,7 +1941,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     // The text is saved already; only the new title (and the modified
     // time) didn't make it into the .DIR.
     if (!changed && retitle)
-        vmsg("文章已儲存，但標題未能修改，請稍後再試。");
+        vmsg(bof_fail_msg("文章已儲存，但標題未能修改，請稍後再試。"));
     if (short_fee)
         vmsgf("您身上的" MONEYNAME "不夠，修改此標題需扣除全部稿費 %d " MONEYNAME
               "，標題維持不變。", short_fee);
@@ -2926,7 +2927,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
     if (!changed) {
-        vmsg("抱歉，系統忙碌中，請稍後再試。");
+        vmsg(bof_fail_msg("抱歉，系統忙碌中，請稍後再試。"));
         return FULLUPDATE;
     }
     if (fee > 0)
@@ -3613,7 +3614,7 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	return FULLUPDATE;
     }
     if (rc < 0) {
-	vmsg("評分失敗");
+	vmsg(bof_fail_msg("評分失敗"));
 	return FULLUPDATE;
     }
 
@@ -3880,7 +3881,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
         outs( "可能是同時有其它人也在進行刪除。請退出此目錄後再重試。\n\n"
               "若此錯誤持續發生，請等約一小時後再重試。\n\n"
               "若到時仍無法刪除，請到 " BN_BUGREPORT " 看板報告。\n");
-        vmsg("無法刪除。可能有其它人正在同時刪除。");
+        vmsg(bof_fail_msg("無法刪除。可能有其它人正在同時刪除。"));
     }
 
     return (ret < 0 || cdeleted > 0) ? DIRCHANGED : FULLUPDATE;
@@ -4362,8 +4363,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
             if (*mailpath)
                 unlink(mailpath);
             restore_abort_signals(&old_set);
-            vmsg(as_badpost ? "無法刪除檔案記錄，也未退文。請稍候再試。" :
-                 "無法刪除檔案記錄。請稍候再試。");
+            vmsg(bof_fail_msg(as_badpost ? "無法刪除檔案記錄，也未退文。請稍候再試。" :
+                              "無法刪除檔案記錄。請稍候再試。"));
             return DIRCHANGED;
         }
     } // genbuf[0] == 'y'
@@ -4465,7 +4466,7 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
     bof_post_response_t res = { .bbs_header = fhdr };
     if (bof_lock_post(&me, &req, &res) != BOF_OK) {
         *fhdr = orig;
-        vmsg("無法進行鎖定或解除，請重新進入看板後再試一次。");
+        vmsg(bof_fail_msg("無法進行鎖定或解除，請重新進入看板後再試一次。"));
         return FULLUPDATE;
     }
     syncnow();
@@ -5145,14 +5146,14 @@ pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
             return FULLUPDATE;
         }
         if (pin_post_feature(direct, ent, old_fhdr, 1) < 0) {
-            vmsg("置底設定失敗，請重新進入看板後再試一次。");
+            vmsg(bof_fail_msg("置底設定失敗，請重新進入看板後再試一次。"));
             return FULLUPDATE;
         }
         old_fhdr->filemode |= (FILE_BOTTOM | FILE_MARKED);
         bp->bottom[num] = aidu_with_idx(target_raw, ent);
     } else {
         if (pin_post_feature(direct, ent, old_fhdr, 0) < 0) {
-            vmsg("置底設定失敗，請重新進入看板後再試一次。");
+            vmsg(bof_fail_msg("置底設定失敗，請重新進入看板後再試一次。"));
             return FULLUPDATE;
         }
         old_fhdr->filemode &= ~FILE_BOTTOM;
