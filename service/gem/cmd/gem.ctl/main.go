@@ -68,6 +68,9 @@ the bytes of the BBS (Big5).
   purge [-days N] | purge <root> <name>
                                      Remove for good from the trash what it has had
                                      for more than N days (default 30), or one entry
+  prune-missing [-n] [-by ID] [root...]
+                                     Move the missing entries (broken links) of the
+                                     areas (default all) to their trash; -n: list
   expire [-days N] <root> <path>     Remove for good the files of a directory older
                                      than N days (default 5), e.g. Note SONGO
   rename-root <from> <to>
@@ -493,6 +496,41 @@ func run() int {
 			return fail(err)
 		}
 		fmt.Printf("purged %s\n", w[0])
+
+	case "prune-missing":
+		fs := flag.NewFlagSet("prune-missing", flag.ExitOnError)
+		by := fs.String("by", "SYSOP", "Who deletes them")
+		dry := fs.Bool("n", false, "List only")
+		fs.Parse(args)
+		roots := fs.Args()
+		if len(roots) == 0 {
+			roots = []string{"*"}
+		}
+		total := 0
+		for _, root := range roots {
+			line := fmt.Sprintf("PRUNE_MISSING %s %s", root, *by)
+			if *dry {
+				line += " dry"
+			}
+			r, err := cl.Do(line)
+			if err != nil {
+				return fail(err)
+			}
+			refs, err := r.Lines(int(r.Int(0)))
+			r.Close()
+			if err != nil {
+				return fail(err)
+			}
+			for _, ref := range refs {
+				fmt.Println("  " + toTerm([]byte(ref)))
+			}
+			total += len(refs)
+		}
+		if *dry {
+			fmt.Printf("missing: %d\n", total)
+		} else {
+			fmt.Printf("moved to the trash: %d\n", total)
+		}
 
 	case "expire":
 		fs := flag.NewFlagSet("expire", flag.ExitOnError)

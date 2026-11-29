@@ -1007,6 +1007,45 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d", n)
 		return nil
 
+	case "PRUNE_MISSING":
+		// PRUNE_MISSING <root|*> <by> [dry] -> OK <n>\n<entry>...: moves the
+		// missing entries (broken links) of root, or of every area, to the
+		// trash; dry lists them only.
+		a, err := q.need(2, "PRUNE_MISSING <root|*> <by> [dry]")
+		if err != nil {
+			return err
+		}
+		dry := len(a) > 2 && a[2] == "dry"
+		roots := []string{a[0]}
+		if a[0] == "*" {
+			if roots, err = s.st.Roots(); err != nil {
+				return err
+			}
+		} else if roots[0], err = rootArg(a[0]); err != nil {
+			return err
+		}
+		var refs []storage.Ref
+		for _, root := range roots {
+			var rs []storage.Ref
+			if dry {
+				rs, err = s.st.Missing(root)
+			} else {
+				rs, err = s.st.PruneMissing(root, a[1])
+			}
+			refs = append(refs, rs...)
+			if err != nil {
+				return err
+			}
+		}
+		if !dry {
+			log.Printf("[gem.svc] %s moved %d missing entries to the trash", a[1], len(refs))
+		}
+		q.ok("%d", len(refs))
+		for _, r := range refs {
+			q.w.WriteString(oneLine(r.String()) + "\n")
+		}
+		return nil
+
 	case "RESOLVE_LINKS":
 		// RESOLVE_LINKS [<old BBSHOME>...]
 		//   -> OK <dirs> <files> <indexes> <broken> <loops> <n>\n<problem>...

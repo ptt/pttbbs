@@ -182,6 +182,27 @@ func TestProtocol(t *testing.T) {
 	if l, _ := c.List("Test", nil, 0, -1); l.Records[0].Kind != storage.KindMissing {
 		t.Fatalf("L1 is a %s", l.Records[0].Kind)
 	}
+	for _, c2 := range [][2]string{
+		{"PRUNE_MISSING * SYSOP dry", "board:Copy/L1 board:Test/L1"},
+		{"PRUNE_MISSING Test SYSOP", "board:Test/L1"},
+	} {
+		line, want := c2[0], c2[1]
+		r, err := c.Do(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, _ := r.Lines(int(r.Int(0)))
+		r.Close()
+		if got := strings.Join(refs, " "); got != want {
+			t.Fatalf("%s: %q", line, got)
+		}
+	}
+	if l, _ := c.List("Test", nil, 0, -1); l.Count != 0 && l.Records[0].Header.Name() == "L1" {
+		t.Fatalf("L1 not pruned: %+v", l.Records[0])
+	}
+	if w, err := c.Simple("PRUNE_MISSING Test SYSOP"); err != nil || w[0] != "0" {
+		t.Fatalf("prune again: %v %v", w, err)
+	}
 	if _, err := c.Simple("BACKUP snap"); err != nil {
 		t.Fatal(err)
 	}

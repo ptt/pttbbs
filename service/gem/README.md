@@ -172,6 +172,9 @@ gem.ctl restore Board T.1.ABC    # back where it was (its index; the end of
 gem.ctl purge -days 30           # for cron: remove for good what every trash
                                  # has had for more than 30 days
 gem.ctl purge Board T.1.ABC      # one entry, now
+gem.ctl prune-missing [-n] [Board...]
+                                 # the missing entries (broken links) of
+                                 # every area to their trash; -n: list
 ```
 
 Renaming an area moves its trash, deleting it drops it. `REMOVE`
@@ -464,6 +467,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `TRASH_ENTRY <root> <name>` | `OK <index> <deleted at> <by> <name it had>`, then the path |
 | `RESTORE <root> <name>` | `OK <index> <name>`, then the path |
 | `PURGE <days>` or `PURGE <root> <name>` | `OK <n>` |
+| `PRUNE_MISSING <root\|*> <by> [dry]` | `OK <n>`, then n entries (to the trash; dry: listed only) |
 | `EXPIRE <root> <path> <days>` | `OK <n>` (files older than days days, for good) |
 | `REORDER <entry> <to>` | `OK <index>` |
 | `COPY <entry> <to root> <to path> <pos> <0\|1>` [+ header] | `OK <index>`, record |

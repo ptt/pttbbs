@@ -135,57 +135,134 @@ func trashName(l *Listing, now int64) string {
 // Delete moves the entry r names (a directory with all below it) to the
 // trash of its area, deleted by by, and returns its name there.
 func (s *Store) Delete(r Ref, by string) (string, error) {
+	var name string
+	err := s.Update(func(t *Tx) error {
+		var err error
+		name, err = t.delete(r, by, nil)
+		return err
+	})
+	return name, err
+}
+
+// delete is Delete in t; when want refuses the entry it is left and the
+// name is "".
+func (t *Tx) delete(r Ref, by string, want func(e *Entry) bool) (string, error) {
 	if !ValidRoot(r.Root) {
 		return "", errorf(ErrInvalidName, "root %q", r.Root)
 	}
-	var name string
-	err := s.Update(func(t *Tx) error {
-		var e Entry
-		at := -1
-		_, _, err := t.modifyEntry(r, func(l *Listing, i int) error {
-			e, at = l.Entries[i], i
-			if err := t.decEntry(&l.Entries[i]); err != nil {
-				return err
-			}
-			l.Entries = slices.Delete(l.Entries, i, i+1)
+	var e Entry
+	at := -1
+	_, _, err := t.modifyEntry(r, func(l *Listing, i int) error {
+		if want != nil && !want(&l.Entries[i]) {
 			return nil
-		})
-		if err != nil {
+		}
+		e, at = l.Entries[i], i
+		if err := t.decEntry(&l.Entries[i]); err != nil {
 			return err
 		}
-		_, rname, err := t.root(r.Root)
-		if err != nil {
-			return err
-		}
-		tr := TrashRoot(rname)
-		if _, _, err := t.root(tr); isCode(err, ErrNoRoot) {
-			id, _, err := t.NewListing(nil)
-			if err != nil {
-				return err
-			}
-			if err := t.SetRoot(tr, id); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-		now := time.Now().Unix()
-		ti := TrashInfo{Name: e.Name(), Path: slices.Clone(r.Path), Index: at, By: by, At: now}
-		if err := t.incEntry(&e); err != nil {
-			return err
-		}
-		_, _, err = t.Modify(tr, nil, func(l *Listing) error {
-			name = trashName(l, now)
-			e.Header.SetName(name)
-			l.Entries = slices.Insert(l.Entries, 0, e)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		return t.batch.Set(trashKey(rname, name), ti.encode(), nil)
+		l.Entries = slices.Delete(l.Entries, i, i+1)
+		return nil
 	})
-	return name, err
+	if err != nil || at < 0 {
+		return "", err
+	}
+	_, rname, err := t.root(r.Root)
+	if err != nil {
+		return "", err
+	}
+	tr := TrashRoot(rname)
+	if _, _, err := t.root(tr); isCode(err, ErrNoRoot) {
+		id, _, err := t.NewListing(nil)
+		if err != nil {
+			return "", err
+		}
+		if err := t.SetRoot(tr, id); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	}
+	now := time.Now().Unix()
+	ti := TrashInfo{Name: e.Name(), Path: slices.Clone(r.Path), Index: at, By: by, At: now}
+	if err := t.incEntry(&e); err != nil {
+		return "", err
+	}
+	var name string
+	_, _, err = t.Modify(tr, nil, func(l *Listing) error {
+		name = trashName(l, now)
+		e.Header.SetName(name)
+		l.Entries = slices.Insert(l.Entries, 0, e)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return name, t.batch.Set(trashKey(rname, name), ti.encode(), nil)
+}
+
+// Missing returns the missing entries of root (broken links, files gone
+// before the import), the last of each directory first.
+func (s *Store) Missing(root string) ([]Ref, error) {
+	if !ValidRoot(root) {
+		return nil, errorf(ErrInvalidName, "root %q", root)
+	}
+	v := s.View()
+	defer v.Close()
+	top, err := v.List(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ref
+	var walk func(l *Listing, path []string) error
+	walk = func(l *Listing, path []string) error {
+		for i := len(l.Entries) - 1; i >= 0; i-- {
+			e := &l.Entries[i]
+			switch {
+			case e.Kind == KindMissing:
+				out = append(out, Ref{Root: root, Path: slices.Clone(path), Index: i, Name: e.Name()})
+			case e.Kind == KindDir && e.Sub.Missing > 0:
+				sub, err := v.Dir(e)
+				if err != nil {
+					return err
+				}
+				if err := walk(sub, append(path, e.Name())); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if top.Totals.Missing == 0 {
+		return nil, nil
+	}
+	return out, walk(top, nil)
+}
+
+// PruneMissing moves the missing entries of root to its trash, deleted by
+// by, and returns those moved.
+func (s *Store) PruneMissing(root, by string) ([]Ref, error) {
+	refs, err := s.Missing(root)
+	if err != nil {
+		return nil, err
+	}
+	var done []Ref
+	for _, r := range refs {
+		var name string
+		err := s.Update(func(t *Tx) error {
+			var err error
+			name, err = t.delete(r, by, func(e *Entry) bool { return e.Kind == KindMissing })
+			return err
+		})
+		// Changed since it was listed: left.
+		if isCode(err, ErrNotFound) || (err == nil && name == "") {
+			continue
+		}
+		if err != nil {
+			return done, err
+		}
+		done = append(done, r)
+	}
+	return done, nil
 }
 
 // Trash returns the top of the trash of root (an empty one when nothing was
