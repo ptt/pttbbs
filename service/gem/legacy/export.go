@@ -29,8 +29,8 @@ func (s ExportStats) String() string {
 
 // ExportRoot writes the gem area root as files under dest (which must not
 // exist, or be empty): a .DIR in each directory and one file per article,
-// with their times, as man/ has them. Copies are written in full. Links
-// kept relative to BBSHOME point under bbsHome (if not "").
+// with their times, as man/ has them. Copies are written in full. Link
+// targets starting with HomePrefix are written under bbsHome.
 func ExportRoot(st *storage.Store, board, dest, bbsHome string) (ExportStats, error) {
 	var stats ExportStats
 	if des, err := os.ReadDir(dest); err == nil && len(des) > 0 {
@@ -117,8 +117,8 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 			stats.Indexes++
 		case storage.KindLink:
 			target := e.Target
-			if bbsHome != "" && !filepath.IsAbs(target) && !strings.HasPrefix(target, ".") {
-				target = filepath.Join(bbsHome, target)
+			if rest, ok := strings.CutPrefix(target, HomePrefix); ok {
+				target = filepath.Join(bbsHome, rest)
 			}
 			if err := os.Symlink(target, p); err != nil {
 				return err

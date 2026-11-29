@@ -197,7 +197,7 @@ func (r *resolver) link(e *Entry, root string, dir []string) error {
 		troot, tpath, ok := r.target(lroot, ldir, target)
 		if !ok {
 			r.stats.Broken++
-			broken("out of the gem areas")
+			broken("out of the gem areas; for external links, check the RUNBOOK.md")
 			return nil
 		}
 		id, ok := r.roots[strings.ToLower(troot)]

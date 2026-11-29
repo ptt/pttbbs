@@ -145,11 +145,17 @@ Symbolic links are imported as they are (their targets), then
 header: a directory by the same listing, shared until either side changes
 (as a copy), a file by the same content, `.index` by the table of contents.
 Absolute targets are taken under BBSHOME or an old BBSHOME (`-old-home`,
-default `/home/bbs`), relative ones from the directory of the link, and
-`etc/SONGBOOK` and `etc/SONGO` as the links `util/initbbs` made.
-A link pointing nowhere, out of `man/` and `home/*/*/man`, or to a directory
-it is in (which would then hold itself) becomes missing (keeping its target,
-which `dump` and `ls` show), and is reported.
+default `/home/bbs`), or else by their real path (symbolic links followed)
+under the real path of one; relative ones from the directory of the link;
+and `etc/SONGBOOK` and `etc/SONGO` as the links `util/initbbs` made.
+Targets are kept as `readlink` gave them, so `export` writes the same
+links back. In a target `~/` stands for BBSHOME: `gem.ctl link` keeps
+`~/etc/Welcome`, which `export` writes under BBSHOME.
+A link pointing nowhere, out of `man/` and `home/*/*/man` (reported as "out
+of the gem areas; for external links, check the RUNBOOK.md", see links to
+files below), or to a directory it is in (which would then hold itself)
+becomes missing (keeping its target, which `dump` and `ls` show), and is
+reported.
 The links of man/ were live: a change of the target showed through them; the
 copies are not.
 

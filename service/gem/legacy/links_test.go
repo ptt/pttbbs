@@ -233,10 +233,103 @@ func TestResolveKeepsAllowedLinks(t *testing.T) {
 		t.Fatalf("stats %+v %v", stats, err)
 	}
 	l, _ := st.List("board:Note", nil)
-	if e := l.Entries[0]; e.Kind != storage.KindLink || e.Target != "etc/Welcome" {
+	if e := l.Entries[0]; e.Kind != storage.KindLink || e.Target != "/home/bbs/etc/Welcome" {
 		t.Fatalf("W: %s %q", e.Kind, e.Target)
 	}
 	if e := l.Entries[1]; e.Kind != storage.KindMissing {
 		t.Fatalf("X: %s", e.Kind)
+	}
+}
+
+// Absolute targets are found in BBSHOME also through symbolic links.
+func TestBBSPathRealPaths(t *testing.T) {
+	real := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "bbs")
+	symlink(t, real, alias) // BBSHOME through a symbolic link
+	os.MkdirAll(filepath.Join(real, "etc"), 0755)
+	os.WriteFile(filepath.Join(real, "etc", "Welcome"), []byte("x"), 0644)
+	other := filepath.Join(t.TempDir(), "etc")
+	symlink(t, filepath.Join(real, "etc"), other) // into BBSHOME from elsewhere
+	homes := Homes(alias, DefaultOldHomes)
+	for _, c := range [][2]string{
+		{alias + "/etc/Welcome", "etc/Welcome"},
+		{real + "/etc/Welcome", "etc/Welcome"}, // the real path of BBSHOME
+		{"/home/bbs/etc/Welcome", "etc/Welcome"},
+		{other + "/Welcome", "etc/Welcome"}, // its real path is in BBSHOME
+		{"../M.1.A", "man/boards/N/Note/M.1.A"},
+		{"~/etc/Welcome", "etc/Welcome"}, // ~ is BBSHOME
+		{"~/../x", ""},
+		{"/etc/passwd", ""},
+		{"../../../../../../x", ""},
+	} {
+		got, ok := BBSPath(homes, "board:Note", []string{"D1"}, c[0])
+		if got != c[1] || ok != (c[1] != "") {
+			t.Errorf("BBSPath(%q) = %q %v, want %q", c[0], got, ok, c[1])
+		}
+	}
+}
+
+// Links that stay links stay so, as they are, when resolve-links runs
+// again; also those gem.ctl link once made relative to BBSHOME.
+func TestResolveKeepsLinksAgain(t *testing.T) {
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Update(func(tx *storage.Tx) error {
+		id, _, err := tx.NewListing([]storage.Entry{
+			{Header: hdr("A", "a"), Kind: storage.KindLink, Target: "etc/Welcome_login.0"},
+			{Header: hdr("B", "b"), Kind: storage.KindLink, Target: "/srv/bbs/etc/Welcome_login.1"},
+			{Header: hdr("C", "c"), Kind: storage.KindLink, Target: "~/etc/Welcome_login.2"},
+		})
+		if err != nil {
+			return err
+		}
+		return tx.SetRoot("board:Note", id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keep := func(root, target string) bool { return strings.HasPrefix(target, "etc/") }
+	for run := 0; run < 2; run++ {
+		stats, err := ResolveLinks(st, "/srv/bbs", nil, keep, nil)
+		if err != nil || stats.Kept != 3 || stats.Total() != 0 {
+			t.Fatalf("run %d: %+v %v", run, stats, err)
+		}
+	}
+	l, _ := st.List("board:Note", nil)
+	if l.Entries[0].Target != "etc/Welcome_login.0" || l.Entries[1].Target != "/srv/bbs/etc/Welcome_login.1" ||
+		l.Entries[2].Target != "~/etc/Welcome_login.2" {
+		t.Fatalf("targets %q %q", l.Entries[0].Target, l.Entries[1].Target)
+	}
+}
+
+// A link to "~/..." is exported under the BBSHOME given.
+func TestExportHomeLinks(t *testing.T) {
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Update(func(tx *storage.Tx) error {
+		id, _, err := tx.NewListing([]storage.Entry{
+			{Header: hdr("W", "w"), Kind: storage.KindLink, Target: "~/etc/Welcome"},
+			{Header: hdr("X", "x"), Kind: storage.KindLink, Target: "../X"},
+		})
+		if err != nil {
+			return err
+		}
+		return tx.SetRoot("board:Note", id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if _, err := ExportRoot(st, "board:Note", out, "/srv/bbs"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"W": "/srv/bbs/etc/Welcome", "X": "../X"} {
+		if got, err := os.Readlink(filepath.Join(out, name)); err != nil || got != want {
+			t.Errorf("%s -> %q %v, want %q", name, got, err, want)
+		}
 	}
 }

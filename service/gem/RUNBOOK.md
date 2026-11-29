@@ -92,15 +92,15 @@ mbbsd 會讀的畫面檔：
 2. 已經有項目（例如匯入後 missing 的）就直接改成連結：
    ```
    gem.ctl ls Note D2D4/D50D                       # 找 filename
-   gem.ctl link Note D2D4/D50D/S3FE93553 etc/Welcome_login.0
-   gem.ctl link Note D2D4/D50D/M.1200328849.A.B78 etc/Welcome_login.1
+   gem.ctl link Note D2D4/D50D/S3FE93553 '~/etc/Welcome_login.0'
+   gem.ctl link Note D2D4/D50D/M.1200328849.A.B78 '~/etc/Welcome_login.1'
    ```
    沒有的話先建一個再連（內容會被連結取代，給空的就好）：
    ```
    gem.ctl add -name S.Welcome Note D2D4 "☆ 站前畫面" /dev/null
-   gem.ctl link Note D2D4/S.Welcome etc/Welcome
+   gem.ctl link Note D2D4/S.Welcome '~/etc/Welcome'
    gem.ctl add -name S.Logout Note D2D4 "☆ 離站畫面" /dev/null
-   gem.ctl link Note D2D4/S.Logout etc/Logout
+   gem.ctl link Note D2D4/S.Logout '~/etc/Logout'
    gem.ctl title Note D2D4/S.Logout "☆ 離站畫面 (etc/Logout)"   # 之後要改標題
    ```
 3. 確認：
@@ -109,6 +109,11 @@ mbbsd 會讀的畫面檔：
    gem.ctl cat Note D2D4/D50D/S3FE93553 | head
    gem.ctl dump Note | jq -c 'select(.kind=="link") | {path, name, target}'
    ```
+   目標裡的 `~` 代表 BBSHOME：`gem.ctl link` 寫 `~/etc/Welcome`，或在
+   `$BBSHOME` 下寫 `etc/Welcome`（以執行 gem.ctl 的目錄為準）、絕對路徑都
+   可以，記下來一律是 `~/etc/Welcome`，BBSHOME 搬家也不用改。`~` 要加引號，
+   不然 shell 會先換成 `$HOME`（bbs 的 `$HOME` 就是 BBSHOME 時也沒關係）。
+   匯入的 symlink 則照原樣保留。
 
 注意：
 
@@ -125,6 +130,10 @@ mbbsd 會讀的畫面檔：
   放回去就好，不用重做連結。
 - 複製只複製當下的內容，不會把連結帶走；搬到不允許的看板就失效。
 - `etc/` 的檔案不在 gem.svc 的備份裡，要另外備份。
+- `resolve-links` 的 log 出現 `out of the gem areas; for external links,
+  check the RUNBOOK.md`：那個 symlink 指到精華區外（例如 `etc/`）。要保留
+  成連結，就在看板加 `links = <路徑開頭>` 再跑一次 `gem.ctl resolve-links`
+  （已經變成 missing 的用 `gem.ctl link`）。
 - 新增 `etc/Welcome_login.N` 後，要等 `bin/account`（每小時）重新數張數才
   會輪到它。
 

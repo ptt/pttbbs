@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"pttbbs/gem/legacy"
 	"pttbbs/gem/protocol"
 	"pttbbs/gem/storage"
 )
@@ -22,26 +23,45 @@ import (
 // in etc/ edited in the gem area of Note). Copying it copies the content,
 // never the link; only gem.ctl link (SET_LINK) makes one.
 
-// keepLink tells resolve-links which links to keep.
-func (s *Server) keepLink(root, target string) bool {
-	_, ok := s.linkPath(root, target)
+// keepLink tells resolve-links which links to keep (rel: the path of the
+// target relative to BBSHOME).
+func (s *Server) keepLink(root, rel string) bool {
+	if s.cfg.LinkFile == nil {
+		return false
+	}
+	_, ok := s.cfg.LinkFile(root, rel)
 	return ok
 }
 
-func (s *Server) linkPath(root, target string) (string, bool) {
+// linkPath returns the file a link of root in dir to target names, if its
+// board may link to it.
+func (s *Server) linkPath(root string, dir []string, target string) (string, bool) {
 	if s.cfg.LinkFile == nil {
 		return "", false
 	}
-	return s.cfg.LinkFile(root, target)
+	if rel, ok := legacy.BBSPath(s.homes(), root, dir, target); ok {
+		if p, ok := s.cfg.LinkFile(root, rel); ok {
+			return p, true
+		}
+	}
+	if legacy.IsHomeRelative(target) {
+		return s.cfg.LinkFile(root, target)
+	}
+	return "", false
 }
 
-// linkFile returns the file the link e of root reads and writes, checked
-// to be really under BBSHOME (no symbolic link out of it).
-func (s *Server) linkFile(root string, e *storage.Entry) (string, bool, error) {
+func (s *Server) homes() []string {
+	s.homesOnce.Do(func() { s.homeDirs = legacy.Homes(s.cfg.BBSHome, legacy.DefaultOldHomes) })
+	return s.homeDirs
+}
+
+// linkFile returns the file the link e of root in dir reads and writes,
+// checked to be really under BBSHOME (no symbolic link out of it).
+func (s *Server) linkFile(root string, dir []string, e *storage.Entry) (string, bool, error) {
 	if e.Kind != storage.KindLink {
 		return "", false, nil
 	}
-	p, ok := s.linkPath(root, e.Target)
+	p, ok := s.linkPath(root, dir, e.Target)
 	if !ok {
 		return "", false, nil
 	}
@@ -67,9 +87,9 @@ func (s *Server) linkFile(root string, e *storage.Entry) (string, bool, error) {
 }
 
 // record is protocol.FromEntry, showing a link to a file as that file.
-func (s *Server) record(root string, e *storage.Entry) protocol.Record {
+func (s *Server) record(root string, dir []string, e *storage.Entry) protocol.Record {
 	rec := protocol.FromEntry(e)
-	if p, ok, err := s.linkFile(root, e); ok && err == nil {
+	if p, ok, err := s.linkFile(root, dir, e); ok && err == nil {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			rec.Kind = storage.KindFile
 			rec.Bytes = uint64(fi.Size())
@@ -85,7 +105,7 @@ func (s *Server) readLink(rf storage.Ref, role storage.Role) (data []byte, mtime
 	if err != nil {
 		return nil, 0, false, nil // as the store tells it
 	}
-	p, ok, err := s.linkFile(rf.Root, &e)
+	p, ok, err := s.linkFile(rf.Root, rf.Path, &e)
 	if !ok || err != nil {
 		return nil, 0, ok, err
 	}
@@ -104,7 +124,7 @@ func (s *Server) writeLink(rf storage.Ref, data []byte) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	p, ok, err := s.linkFile(rf.Root, &e)
+	p, ok, err := s.linkFile(rf.Root, rf.Path, &e)
 	if !ok || err != nil {
 		return ok, err
 	}
@@ -129,21 +149,26 @@ func (s *Server) limits(root string) storage.Limits {
 	return s.cfg.Limits(root)
 }
 
-// setLink is SET_LINK <root> <path> <index> <name> <target>.
+// setLink is SET_LINK <root> <path> <index> <name> <target>, target
+// relative to BBSHOME ("~/" or not); the link keeps "~/<target>".
 func (s *Server) setLink(rf storage.Ref, target string) (storage.Entry, error) {
-	p, ok := s.linkPath(rf.Root, target)
+	p, ok := s.cfg.LinkFile, false
+	var file string
+	if p != nil {
+		file, ok = p(rf.Root, strings.TrimPrefix(target, legacy.HomePrefix))
+	}
 	if !ok {
 		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_not_allowed", Detail: fmt.Sprintf("%s may not link to %s ([board] links)", rf.Root, target)}
 	}
-	rel, _ := filepath.Rel(s.cfg.BBSHome, p)
 	// Refused now rather than shown as broken: the file must be there, in
 	// BBSHOME once its symbolic links are followed.
-	real, _, err := s.linkFile(rf.Root, &storage.Entry{Kind: storage.KindLink, Target: rel})
+	real, _, err := s.linkFile(rf.Root, rf.Path, &storage.Entry{Kind: storage.KindLink, Target: file})
 	if err != nil {
 		return storage.Entry{}, err
 	}
 	if fi, err := os.Stat(real); err != nil || !fi.Mode().IsRegular() {
 		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_target_missing", Detail: fmt.Sprintf("%s is not a file", target)}
 	}
-	return s.st.SetLink(rf, rel)
+	rel, _ := filepath.Rel(s.cfg.BBSHome, file)
+	return s.st.SetLink(rf, legacy.HomePrefix+rel)
 }

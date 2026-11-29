@@ -51,7 +51,10 @@ type Server struct {
 	connsMu  sync.Mutex
 	conns    map[net.Conn]struct{}
 	importMu sync.Mutex
-	imports  map[string]bool // lower(board)
+	// homeDirs: BBSHOME and the old ones, for link targets (homes).
+	homesOnce sync.Once
+	homeDirs  []string
+	imports   map[string]bool // lower(board)
 }
 
 // New makes a Server on st.
@@ -424,7 +427,7 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d %d %d %d %d %d %d %d", len(l.Entries), len(ents), t.Files, t.Dirs, t.Links, t.Missing, t.Bytes, t.Depth)
 		buf := make([]byte, 0, protocol.RecordSize)
 		for i := range ents {
-			rec := s.record(board, &ents[i])
+			rec := s.record(board, path, &ents[i])
 			// The top of a trash: who deleted each entry, and when, in
 			// place of its owner and time (see TRASH for the rest).
 			if infos != nil {
@@ -456,7 +459,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%d %d", i, len(e.Target))
-		rec := s.record(rf.Root, &e)
+		rec := s.record(rf.Root, rf.Path, &e)
 		q.w.Write(rec.Append(nil))
 		q.w.WriteString(e.Target)
 		return nil
@@ -557,7 +560,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("")
-		rec := s.record(rf.Root, &e)
+		rec := s.record(rf.Root, rf.Path, &e)
 		q.w.Write(rec.Append(nil))
 		return nil
 

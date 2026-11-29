@@ -66,8 +66,9 @@ the bytes of the BBS (Big5).
   title <root> <path/name> <title>   Change the title shown of an entry
   rename <root> <path/name> <name>   Rename an entry in place (e.g. Note D4C1 SONGO)
   link <root> <path/name> <target>   Make an entry a link to a file of BBSHOME (e.g.
-                                     etc/Welcome), shown and edited as that file; the
-                                     board must allow it ([board] links)
+                                     ~/etc/Welcome, or etc/Welcome from BBSHOME),
+                                     kept as ~/..., shown and edited as that file;
+                                     the board must allow it ([board] links)
   rm <root> <path/name>              Remove for good (a directory with all below it)
   delete [-by ID] <root> <path/name> Move to the trash of the area (as mbbsd deletes)
   trash <root>                       List the trash: name, kind, deleted, by, from
@@ -159,6 +160,34 @@ func fromTerm(s string) []byte {
 }
 
 func title(h *storage.Header) string { return toTerm(h.Title()) }
+
+// homeRelative returns target ("~/..." for BBSHOME, absolute, or relative
+// to where gem.ctl runs, usually BBSHOME) relative to BBSHOME.
+func homeRelative(bbsHome, target string) (string, error) {
+	if rest, ok := strings.CutPrefix(target, "~/"); ok {
+		return rest, nil
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	homes := []string{filepath.Clean(bbsHome)}
+	if r, err := filepath.EvalSymlinks(bbsHome); err == nil {
+		homes = append(homes, r)
+	}
+	cands := []string{abs}
+	if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		cands = append(cands, filepath.Join(r, filepath.Base(abs)))
+	}
+	for _, c := range cands {
+		for _, h := range homes {
+			if rel, err := filepath.Rel(h, c); err == nil && rel != "." && !strings.HasPrefix(rel, "../") && rel != ".." {
+				return rel, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s is not under BBSHOME (%s)", target, bbsHome)
+}
 
 func main() { svcctl.Exit(run()) }
 
@@ -464,7 +493,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		r, err := cl.Do(fmt.Sprintf("SET_LINK %s %s -1 %s %s", args[0], protocol.Path(path), name, args[2]))
+		target, err := homeRelative(bbsHome, args[2])
+		if err != nil {
+			return fail(err)
+		}
+		r, err := cl.Do(fmt.Sprintf("SET_LINK %s %s -1 %s %s", args[0], protocol.Path(path), name, target))
 		if err != nil {
 			return fail(err)
 		}

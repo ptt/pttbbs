@@ -63,6 +63,18 @@ func TestLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Kept relative to BBSHOME ("~/").
+	if e, _, _ := st.Stat("board:Note", nil, -1, "W"); e.Target != "~/etc/Welcome" {
+		t.Fatalf("target %q", e.Target)
+	}
+	// Links gem.ctl link once made relative to BBSHOME still work.
+	if _, err := st.SetLink(storage.Ref{Root: "board:Note", Index: -1, Name: "E"}, "etc/Welcome"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Get("Note", nil, -1, "E"); err != nil || string(got) != "old screen" {
+		t.Fatalf("GET of an old link = %q %v", got, err)
+	}
+
 	// Listed and read as the file.
 	l, err := c.List("Note", nil, 0, -1)
 	if err != nil || l.Records[0].Kind != storage.KindFile || l.Records[0].Bytes != 10 {
