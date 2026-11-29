@@ -114,6 +114,12 @@ type Engine struct {
 	flushTicker *time.Ticker
 	stopFlush   chan struct{}
 	closeOnce   sync.Once
+
+	// syncMu guards syncedWAL, the WAL bytes of each Pebble DB at its
+	// last sync (see Sync), and syncClosed.
+	syncMu     sync.Mutex
+	syncedWAL  [4]uint64
+	syncClosed bool
 }
 
 type postDelta struct {
@@ -399,6 +405,9 @@ func (e *Engine) Close() error {
 		close(e.stopFlush)
 		e.flushTicker.Stop()
 		e.flushDirtyDeltas()
+		e.syncMu.Lock()
+		e.syncClosed = true // Close syncs the WALs.
+		e.syncMu.Unlock()
 
 		if err := e.postsDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
@@ -2075,11 +2084,48 @@ func (e *Engine) flusherLoop() {
 		select {
 		case <-e.flushTicker.C:
 			e.flushDirtyDeltas()
+			if err := e.Sync(); err != nil {
+				log.Printf("[nest.svc] %s: sync: %v", e.cfg.DataDir, err)
+			}
 		case <-e.stopFlush:
 			return
 		}
 	}
 }
+
+// Sync syncs the WAL of each Pebble DB written since its last sync: writes
+// are committed with pebble.NoSync, so this bounds what a crash of the
+// machine loses. Posts go first, before the comments and votes of them.
+func (e *Engine) Sync() error {
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
+	if e.syncClosed {
+		return nil
+	}
+	for i, db := range []*pebble.DB{e.postsDB, e.commentsDB, e.votesDB, e.historyDB} {
+		n := db.Metrics().WAL.BytesIn
+		if n == e.syncedWAL[i] {
+			continue
+		}
+		if err := db.LogData(nil, pebble.Sync); err != nil {
+			return err
+		}
+		// The sync record itself is not a write to sync next time, unless
+		// others came along.
+		if m := db.Metrics().WAL.BytesIn; m-n == emptyLogSize {
+			n = m
+		}
+		e.syncedWAL[i] = n
+	}
+	return nil
+}
+
+// emptyLogSize is what LogData(nil) adds to the WAL.
+var emptyLogSize = func() uint64 {
+	var b pebble.Batch
+	b.LogData(nil, nil)
+	return uint64(len(b.Repr()))
+}()
 
 func (e *Engine) flushDirtyDeltas() {
 	e.FlushDirtyDeltas()

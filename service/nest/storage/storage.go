@@ -113,5 +113,8 @@ type Storage interface {
 	// RecountPosts corrects the post counters from the comments and votes.
 	RecountPosts() (int, error)
 	Backup(dest string) ([]string, error)
+	// Sync makes the writes so far durable (they are committed without
+	// sync); nest.svc also does it every FlushSeconds.
+	Sync() error
 	Close() error
 }

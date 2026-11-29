@@ -1074,6 +1074,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 
 		stats, err := importer.ImportBoard(s.storage, opts)
+		if err == nil && !dryRun {
+			err = s.storage.Sync()
+		}
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
@@ -1139,6 +1142,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 		stats, err := importer.SyncDir(s.storage, opts)
+		if err == nil && !opts.DryRun {
+			err = s.storage.Sync()
+		}
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return

@@ -654,6 +654,16 @@ func (s *ShardedEngine) RecountPosts() (int, error) {
 	return total, nil
 }
 
+func (s *ShardedEngine) Sync() error {
+	var firstErr error
+	for _, e := range s.engines {
+		if err := e.Sync(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 func (s *ShardedEngine) Close() error {
 	var firstErr error
 	for _, e := range s.engines {
