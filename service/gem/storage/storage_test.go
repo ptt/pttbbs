@@ -598,3 +598,42 @@ func TestStaged(t *testing.T) {
 		t.Fatalf("next serial %d reuses %d", s.nextBlob.Load(), st4[0].Serial)
 	}
 }
+
+// Contents staged and recorded without sync are synced by the next synced
+// commit of the index, which may refer to them.
+func TestSyncedCommitSyncsContents(t *testing.T) {
+	s, err := Open(Options{Dir: t.TempDir() + "/gem.pebble", NoReaper: true, CacheMB: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must0(s.CreateRoot("board:A"))
+	data := []byte("imported")
+	h := HashContent(data)
+	st := must(s.StageBlobs([]BlobID{h}, [][]byte{data}))
+	if !s.dataDirty.Load() {
+		t.Fatal("staged contents not marked unsynced")
+	}
+	err = s.UpdateNoSync(func(tx *Tx) error {
+		if _, err := tx.PutStagedBlob(st[0], data); err != nil {
+			return err
+		}
+		e := Entry{Header: hdr("M.1.A", ""), Kind: KindFile, Size: uint64(len(data)), Blob: h}
+		if err := tx.incEntry(&e); err != nil {
+			return err
+		}
+		_, _, err := tx.add("board:A", nil, -1, e)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.dataDirty.Load() {
+		t.Fatal("unsynced commit cleared the mark")
+	}
+	must0(s.CreateRoot("board:B"))
+	if s.dataDirty.Load() {
+		t.Fatal("synced commit left the contents unsynced")
+	}
+	verifyOK(t, s)
+}

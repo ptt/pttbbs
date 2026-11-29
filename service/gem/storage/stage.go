@@ -83,7 +83,11 @@ func (s *Store) StageBlobs(hashes []BlobID, datas [][]byte) ([]Staged, error) {
 	if b.Empty() {
 		return out, nil
 	}
-	return out, b.Commit(pebble.NoSync)
+	if err := b.Commit(pebble.NoSync); err != nil {
+		return nil, err
+	}
+	s.dataDirty.Store(true)
+	return out, nil
 }
 
 // writeChunks puts the content data under serial into b.

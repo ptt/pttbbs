@@ -69,8 +69,8 @@ func (s *Store) Update(fn func(t *Tx) error) error {
 	return t.commit(s.writeOpts())
 }
 
-// UpdateNoSync is Update without syncing the WAL (bulk imports, which flush
-// at the end).
+// UpdateNoSync is Update without syncing the WALs (bulk imports): the next
+// synced commit makes it durable.
 func (s *Store) UpdateNoSync(fn func(t *Tx) error) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -503,7 +503,17 @@ func (t *Tx) commit(wo *pebble.WriteOptions) error {
 	// The contents first, then the index that refers to them, then the
 	// removal of contents nothing refers to any more.
 	if t.dataBatch != nil && !t.dataBatch.Empty() {
+		if wo.Sync {
+			t.s.dataDirty.Store(false)
+		}
 		if err := t.dataBatch.Commit(wo); err != nil {
+			return err
+		}
+		if !wo.Sync {
+			t.s.dataDirty.Store(true)
+		}
+	} else if wo.Sync && !b.Empty() {
+		if err := t.s.syncContents(); err != nil {
 			return err
 		}
 	}

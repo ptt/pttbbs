@@ -250,6 +250,10 @@ type Store struct {
 	nextID   atomic.Uint64
 	nextBlob atomic.Uint64
 
+	// Contents committed without sync, to sync before a synced index
+	// commit (which may refer to them).
+	dataDirty atomic.Bool
+
 	reapWake chan struct{}
 	reapStop chan struct{}
 	reapDone chan struct{}
@@ -459,6 +463,19 @@ func (s *Store) Checkpoint(dest string) error {
 		return err
 	}
 	return s.data.Checkpoint(filepath.Join(dest, "contents"), pebble.WithFlushedWAL())
+}
+
+// syncContents syncs the WAL of the contents if anything was committed to it
+// without sync.
+func (s *Store) syncContents() error {
+	if !s.dataDirty.Swap(false) {
+		return nil
+	}
+	if err := s.data.LogData(nil, pebble.Sync); err != nil {
+		s.dataDirty.Store(true)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) writeOpts() *pebble.WriteOptions {
