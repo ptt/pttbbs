@@ -141,6 +141,10 @@ func TestResolveLinks(t *testing.T) {
 			t.Errorf("got %q, want %q", c[0], c[1])
 		}
 	}
+	// Broken links keep what they pointed to.
+	if l, err := st.List("board:Test", nil); err != nil || l.Entries[4].Target != "/etc/passwd" {
+		t.Fatalf("Out: target %q, %v", l.Entries[4].Target, err)
+	}
 	data, _, err := st.ReadFile("board:Test", nil, -1, "L3")
 	if err != nil || string(data) != "notice body" {
 		t.Fatalf("L3: %q %v", data, err)

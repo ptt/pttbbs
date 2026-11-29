@@ -491,7 +491,7 @@ func TestEncoding(t *testing.T) {
 		{Header: hdr("M.1.A", "t"), Kind: KindFile, Size: 3, Blob: HashContent([]byte("abc"))},
 		{Header: hdr("D1", "d"), Kind: KindDir, Child: 77, Sub: Totals{Files: 3, Bytes: 9, Depth: 2}},
 		{Header: hdr("L", "l"), Kind: KindLink, Target: "/x/y"},
-		{Header: hdr("X", "m"), Kind: KindMissing},
+		{Header: hdr("X", "m"), Kind: KindMissing, Target: "/home/bbs/etc/Welcome"},
 		{Header: hdr("S.index", "i"), Kind: KindIndex},
 	}}
 	l.Recount()
@@ -504,6 +504,16 @@ func TestEncoding(t *testing.T) {
 	}
 	if !bytes.Equal(encodeListing(got), encodeListing(l)) {
 		t.Fatal("not stable")
+	}
+	// Version 2 had no targets for missing entries.
+	old := []byte{2}
+	old = appendTotals(old, Totals{Missing: 1})
+	old = append(old, 1, byte(KindMissing))
+	h := hdr("X", "m")
+	old = append(append(old, h[:]...), 0)
+	if l2, err := decodeListing(old); err != nil || len(l2.Entries) != 1 ||
+		l2.Entries[0].Kind != KindMissing || l2.Entries[0].Target != "" {
+		t.Fatalf("version 2: %+v %v", l2, err)
 	}
 	// The table of contents counts nothing: it is made from the others.
 	if got.Totals.Depth != 3 || got.Totals.Nodes() != 4+3 {

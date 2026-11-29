@@ -173,7 +173,8 @@ func (r *resolver) link(e *Entry, root string, dir []string) error {
 	where := Ref{Root: root, Path: dir, Name: e.Name()}.String()
 	broken := func(why string) {
 		r.logf("%s -> %s: %s", where, e.Target, why)
-		*e = Entry{Header: e.Header, Kind: KindMissing, Mtime: e.Mtime}
+		// The target is kept to tell what it was (gem.ctl dump).
+		*e = Entry{Header: e.Header, Kind: KindMissing, Target: e.Target, Mtime: e.Mtime}
 	}
 	lroot, ldir, target := root, dir, e.Target
 	for hop := 0; ; hop++ {

@@ -132,7 +132,7 @@ func (s *Store) Sharing() (*SharingReport, error) {
 				}
 				h.Write(sub.hash[:])
 				n += sub.entries
-			case KindLink:
+			case KindLink, KindMissing:
 				h.Write([]byte(e.Target))
 			}
 		}

@@ -262,7 +262,13 @@ func run() int {
 			} else if m&storage.FileBM != 0 {
 				flags += "B"
 			}
-			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s\n", i, r.Kind, r.Header.Name(), flags, size, r.Header.Owner(), title(&r.Header))
+			target := ""
+			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing {
+				if _, _, tg, err := cl.Entry(args[0], path, i, r.Header.Name()); err == nil && tg != "" {
+					target = " -> " + tg
+				}
+			}
+			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, r.Kind, r.Header.Name(), flags, size, r.Header.Owner(), title(&r.Header), target)
 		}
 		t := l.Totals
 		fmt.Printf("total: %d entries; below: files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d\n",

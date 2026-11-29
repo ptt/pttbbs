@@ -202,7 +202,7 @@ type Entry struct {
 	Blob   BlobID    // KindFile
 	Child  ListingID // KindDir
 	Sub    Totals    // KindDir: the totals of Child
-	Target string    // KindLink
+	Target string    // KindLink; KindMissing: what the link pointed to, if any
 	Mtime  int64     // when it was made or last changed (Unix time)
 }
 
@@ -267,7 +267,9 @@ func (l *Listing) clone() *Listing {
 	return n
 }
 
-const listingVersion = 2
+// listingVersion 3 keeps the targets of missing entries (broken links);
+// version 2 is still read.
+const listingVersion = 3
 
 var errCorrupt = errors.New("corrupt listing")
 
@@ -351,7 +353,7 @@ func encodeListing(l *Listing) []byte {
 		case KindDir:
 			b = binary.AppendUvarint(b, uint64(e.Child))
 			b = appendTotals(b, e.Sub)
-		case KindLink:
+		case KindLink, KindMissing:
 			b = binary.AppendUvarint(b, uint64(len(e.Target)))
 			b = append(b, e.Target...)
 		}
@@ -360,9 +362,10 @@ func encodeListing(l *Listing) []byte {
 }
 
 func decodeListing(b []byte) (*Listing, error) {
-	if len(b) == 0 || b[0] != listingVersion {
+	if len(b) == 0 || (b[0] != listingVersion && b[0] != 2) {
 		return nil, errCorrupt
 	}
+	v := b[0]
 	d := &decoder{b: b[1:]}
 	l := &Listing{Totals: d.totals()}
 	n := d.uvarint()
@@ -389,7 +392,11 @@ func decodeListing(b []byte) (*Listing, error) {
 			e.Sub = d.totals()
 		case KindLink:
 			e.Target = string(d.bytes(int(d.uvarint())))
-		case KindMissing, KindIndex:
+		case KindMissing:
+			if v >= 3 {
+				e.Target = string(d.bytes(int(d.uvarint())))
+			}
+		case KindIndex:
 		default:
 			return nil, errCorrupt
 		}
@@ -402,7 +409,7 @@ func decodeListing(b []byte) (*Listing, error) {
 
 // decodeTotals reads only the totals of an encoded listing.
 func decodeTotals(b []byte) (Totals, error) {
-	if len(b) == 0 || b[0] != listingVersion {
+	if len(b) == 0 || (b[0] != listingVersion && b[0] != 2) {
 		return Totals{}, errCorrupt
 	}
 	d := &decoder{b: b[1:]}
