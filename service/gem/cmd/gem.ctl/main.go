@@ -63,6 +63,7 @@ the bytes of the BBS (Big5).
   cp [-name N] <root> <path/name> <to_root> <to_path>
                                      Copy (a directory is shared: copy on write)
   mv <root> <path/name> <to_root> <to_path>
+  title <root> <path/name> <title>   Change the title shown of an entry
   rename <root> <path/name> <name>   Rename an entry in place (e.g. Note D4C1 SONGO)
   link <root> <path/name> <target>   Make an entry a link to a file of BBSHOME (e.g.
                                      etc/Welcome), shown and edited as that file; the
@@ -464,6 +465,27 @@ func run() int {
 			return fail(err)
 		}
 		r, err := cl.Do(fmt.Sprintf("SET_LINK %s %s -1 %s %s", args[0], protocol.Path(path), name, args[2]))
+		if err != nil {
+			return fail(err)
+		}
+		r.Close()
+
+	case "title":
+		// Only the title shown changes (rename changes the name).
+		if !need(3) {
+			return 2
+		}
+		path, name, err := splitEntry(args[1])
+		if err != nil {
+			return fail(err)
+		}
+		rec, _, _, err := cl.Entry(args[0], path, -1, name)
+		if err != nil {
+			return fail(err)
+		}
+		h := rec.Header
+		h.SetTitle(fromTerm(args[2]))
+		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
 		if err != nil {
 			return fail(err)
 		}
