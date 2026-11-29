@@ -249,18 +249,14 @@ typedef struct boardheader_t { /* 256 bytes */
     int32_t nuser;		    /* 多少人在這板 */
     int32_t postexpire;		    /* postexpire */
     time4_t endgamble;
-    user_t moderators[MAX_BMs];    /* board moderators (BM) */
-    char    pad[2];                 /* TODO: migrate to moderators when we have enough bytes. */
-    uint8_t _fastcomment_pause;      /* 快速連推間隔 */
-    uint8_t _petition_limit_badpost;	    /* 連署 : 劣文上限 */
-    uint8_t _post_limit_badpost;	    /* 發表文章 : 劣文上限 */
-    char    pad3[3];
+    user_t moderators[MAX_BMs];     /* board moderators (BM) */
+    char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
     time4_t SRexpire;		    /* SR Records expire time */
     aidu_t  bottom[MAX_BOTTOM_POSTS]; /* 5 * 8 = 40 bytes */
 } PACKSTRUCT boardheader_t;
 _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 
-// TODO BRD 快爆了，怎麼辦？ 準備從 pad3 偷一個來當 attr2 吧...
+// TODO BRD 快爆了，怎麼辦？ 準備從 pad 偷一個來當 attr2 吧...
 // #define BRD_NOZAP       	0x00000001	/* 不可 ZAP */
 #define BRD_NOCOUNT		0x00000002	/* 不列入統計 */
 //#define BRD_NOTRAN		0x00000004	/* 不轉信 */

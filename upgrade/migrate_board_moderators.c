@@ -377,26 +377,20 @@ main(int argc, char **argv)
         boardheader_t new_bh = bh;
         int changed = 0;
 
-        int is_legacy = (bh._petition_limit_badpost != 0 ||
-                         bh._fastcomment_pause != 0 ||
-                         bh._post_limit_badpost != 0);
+        /* The legacy limits: fastcomment_pause, petition_limit_badpost and
+         * post_limit_badpost were in pad[2..4]. */
+        const uint8_t *legacy = (const uint8_t *)bh.pad + 2;
+        int is_legacy = (legacy[0] || legacy[1] || legacy[2]);
 
         if (is_legacy) {
-            new_bh.petition_limit_badpost = bh._petition_limit_badpost;
-            new_bh.fastcomment_pause = bh._fastcomment_pause;
-            new_bh.post_limit_badpost = bh._post_limit_badpost;
+            new_bh.fastcomment_pause = legacy[0];
+            new_bh.petition_limit_badpost = legacy[1];
+            new_bh.post_limit_badpost = legacy[2];
             changed = 1;
         }
 
         /* Clear legacy limit and pad fields */
-        new_bh.pad[0] = '\0';
-        new_bh.pad[1] = '\0';
-        new_bh._fastcomment_pause = 0;
-        new_bh._petition_limit_badpost = 0;
-        new_bh._post_limit_badpost = 0;
-        new_bh.pad3[0] = '\0';
-        new_bh.pad3[1] = '\0';
-        new_bh.pad3[2] = '\0';
+        memset(new_bh.pad, 0, sizeof(new_bh.pad));
 
         /* Check if board was already migrated with valid moderators */
         int already_migrated = 0;
