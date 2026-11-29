@@ -1016,6 +1016,7 @@ typedef struct {
     int price;
     bignum_t pool;
     time4_t end;        // 0 if closed or with no end time
+    time4_t since;      // when it was held (its ticket file's mtime)
 } lottery_entry_t;
 
 static int
@@ -1054,6 +1055,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
 	if (!dashf(fn))
 	    return 0;
     }
+    time4_t since = dasht4(fn);
     setbfile(fn, bh->brdname, FN_TICKET_ITEMS);
     if (!(fp = fopen(fn, "r")))
 	return 0;
@@ -1070,6 +1072,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
 	.price = price,
 	.pool = load_ticket_record(fn, ticket) * price,
 	.end = closed ? 0 : bh->endgamble,
+	.since = since > 0 ? since : 0,
     };
     // Past its end: stop_gamble() closes it on the next try to bet.
     if (e->end && !time4_gt(e->end, now)) {
@@ -1077,6 +1080,25 @@ lottery_entry_load(int bid, lottery_entry_t *e)
 	e->end = 0;
     }
     return 1;
+}
+
+// How long ago t was, in its largest unit: "5分鐘", "3天", ...
+static const char *
+lottery_age(time4_t t, char *buf, size_t size)
+{
+    int64_t d = t ? time4_diff(now, t) : -1;
+
+    if (d < 0)
+	snprintf(buf, size, "?");
+    else if (d < 3600)
+	snprintf(buf, size, "%d分鐘", (int)(d / 60));
+    else if (d < DAY_SECONDS)
+	snprintf(buf, size, "%d小時", (int)(d / 3600));
+    else if (d < 365 * DAY_SECONDS)
+	snprintf(buf, size, "%d天", (int)(d / DAY_SECONDS));
+    else
+	snprintf(buf, size, "%d年", (int)(d / (365 * DAY_SECONDS)));
+    return buf;
 }
 
 /* Lists the lotteries on the boards the user can read: the open ones by
@@ -1117,17 +1139,19 @@ x_lotteries(void)
     if (!n) {
 	fprintf(fp, "目前沒有進行中的樂透。\n");
     } else {
-	fprintf(fp, ANSI_COLOR(1;37;44) " %-*s %-6s %6s %14s  %-16s "
-		ANSI_RESET "\n", IDLEN, "看板", "狀態", "單價", "彩池",
+	fprintf(fp, ANSI_COLOR(1;37;44) " %-*s %-6s %6s %6s %12s  %-16s "
+		ANSI_RESET "\n", IDLEN, "看板", "狀態", "已進行",
+		"單價", "彩池",
 		"截止時間");
 	for (i = 0; i < n; i++) {
 	    const lottery_entry_t *e = &list[i];
+	    char age[16];
 
-	    fprintf(fp, " %-*s %s %6d %14lld  %s\n",
+	    fprintf(fp, " %-*s %s %6s %6d %12lld  %s\n",
 		    IDLEN, bcache[e->bid].brdname,
 		    e->closed ? ANSI_COLOR(1;31) "待開獎" ANSI_RESET
 			      : ANSI_COLOR(1;32) "投注中" ANSI_RESET,
-		    e->price, e->pool,
+		    lottery_age(e->since, age, sizeof(age)), e->price, e->pool,
 		    e->closed ? "" : e->end ? CdateHM(&e->end) : "板主決定");
 	}
     }
