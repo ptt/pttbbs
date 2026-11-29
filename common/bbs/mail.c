@@ -197,6 +197,39 @@ home_mail_end(home_mail_t *hm, const char *owner, const char *title,
     return 0;
 }
 
+static void
+fsync_path(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+
+    if (fd >= 0) {
+        fsync(fd);
+        close(fd);
+    }
+}
+
+/* home_mail_end(), on disk when it returns: the services delivering mails
+ * acknowledge them (e.g. mail.svc to the MTA, which then drops its copy). */
+static int
+deliver_end(home_mail_t *hm, const char *owner, const char *title,
+            int filemode)
+{
+    char path[PATHLEN];
+
+    if (fflush(hm->fp) != 0 || fsync(fileno(hm->fp)) != 0) {
+        fclose(hm->fp);
+        unlink(hm->fpath);
+        return -1;
+    }
+    if (home_mail_end(hm, owner, title, filemode) < 0)
+        return -1;
+    sethomedir(path, hm->userid);
+    fsync_path(path);
+    sethomepath(path, hm->userid);  // the entry of the new file
+    fsync_path(path);
+    return 0;
+}
+
 /* Puts a mail in the mailbox of userid (as registered) and alerts the user
  * if online. The owner and title are in the memory encoding and content
  * in the storage encoding. Paths are relative to BBSHOME. Returns 0, or -1
@@ -215,7 +248,7 @@ deliver_home_mail(const char *userid, const char *owner, const char *title,
         unlink(hm.fpath);
         return -1;
     }
-    return home_mail_end(&hm, owner, title, 0);
+    return deliver_end(&hm, owner, title, 0);
 }
 
 /* deliver_home_mail() with the content copied from the file src, and
@@ -245,5 +278,5 @@ deliver_home_mail_file(const char *userid, const char *owner,
         return -1;
     }
     fclose(in);
-    return home_mail_end(&hm, owner, title, filemode);
+    return deliver_end(&hm, owner, title, filemode);
 }
