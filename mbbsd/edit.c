@@ -481,12 +481,13 @@ edit_msg(void)
     int cap_len = vs_footer_caption_width(caption);
 
     char status_tail[64];
-    snprintf(status_tail, sizeof(status_tail), "║%s│%c%c%c%c║%3d:%3d",
+    snprintf(status_tail, sizeof(status_tail), "║%s│%c%c%c%s║%3d:%3d",
 	     curr_buf->insert_mode ? "插入" : "取代",
 	     curr_buf->ansimode ? 'A' : 'a',
 	     curr_buf->indent_mode ? 'I' : 'i',
 	     curr_buf->phone_mode ? 'P' : 'p',
-	     curr_buf->raw_mode ? 'R' : 'r',
+	     !IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE) ? "" :
+	     curr_buf->raw_mode ? "R" : "r",
 	     curr_buf->currln + 1, n + 1);
     int status_len = stream_width(status_tail);
 
@@ -4123,6 +4124,7 @@ edit_cmd_undelete_line(cmd_ctx_t *ctx GCC_UNUSED)
     return PSB_OK;
 }
 
+#if IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE)
 static int
 edit_cmd_toggle_raw(cmd_ctx_t *ctx GCC_UNUSED)
 {
@@ -4130,6 +4132,7 @@ edit_cmd_toggle_raw(cmd_ctx_t *ctx GCC_UNUSED)
     curr_buf->raw_mode = !curr_buf->raw_mode;
     return PSB_OK;
 }
+#endif
 
 static int
 edit_cmd_toggle_indent(cmd_ctx_t *ctx GCC_UNUSED)
@@ -4555,8 +4558,10 @@ static const cmd_t edit_cmds[] = {
     { KEY_EDIT_ESC('I'), "自動縮排", "切換自動縮排模式", edit_cmd_toggle_indent },
     { KEY_EDIT_ESC('j'), "整行左移", "將游標所在行向左縮排", edit_cmd_shift_left },
     { KEY_EDIT_ESC('k'), "整行右移", "將游標所在行向右縮排", edit_cmd_shift_right },
+#if IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE)
     { KEY_EDIT_ESC('r'), "雙位元組", "切換 DBCS/Raw 編輯模式", edit_cmd_toggle_raw },
     { KEY_EDIT_ESC('R'), NULL, NULL, edit_cmd_toggle_raw },
+#endif
     { KEY_EDIT_ESC('S'), "語法上色", "切換語法高亮模式", edit_cmd_toggle_synparser },
     { KEY_EDIT_ESC('0'), "讀暫存檔", "讀取暫存檔 0~9", edit_cmd_read_tmpbuf },
     { KEY_EDIT_ESC('1'), NULL, NULL, edit_cmd_read_tmpbuf },

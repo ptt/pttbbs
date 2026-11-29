@@ -767,6 +767,12 @@
 #ifndef CONFIG_UQUERY_SVC
 #define CONFIG_UQUERY_SVC 0
 #endif
+/* CONFIG_EDITOR_DBCS_RAW_MODE: ESC-r in the editor edits bytes rather
+ * than DBCS characters (how dual-color characters are typed). On by
+ * default. */
+#ifndef CONFIG_EDITOR_DBCS_RAW_MODE
+#define CONFIG_EDITOR_DBCS_RAW_MODE 1
+#endif
 /* is_new_account(): accounts logged in on fewer days than this */
 #ifndef NEW_ACCOUNT_LOGINDAYS
 #define NEW_ACCOUNT_LOGINDAYS (30)
