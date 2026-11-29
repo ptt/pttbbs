@@ -81,13 +81,7 @@
 # 過期板友通知
 #17	7	25	*	*	bin/chkhbf
 
-# utmpfix
-0	2-20	*	*	*	bin/shmctl utmpfix -n
-0	21	*	*	*	bin/shmctl utmpfix -t 10800
-10	21	*	*	*	bin/shmctl utmpfix -t 7200
-20	21	*	*	*	bin/shmctl utmpfix -t 3600
-30,40,50 21	*	*	*	bin/shmctl utmpfix -t 1800
-*/20 22,23,0,1	*	*	*	bin/shmctl utmpfix -t 1200
+# utmpfix: utmp.svc 自己定時做, 請設 etc/utmp.svc.conf 的 fix-interval (例如 60s)
 
 # 如果開啟 LOGPOST 的話需順便開這個, 每天 rotate log
 #0	6	*	*	*	/bin/mv log/post log/post.old
