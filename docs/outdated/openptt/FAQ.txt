@@ -1,82 +1,82 @@
- �@��  DavidYu (^^Y)                                        �ݪO  PttSrc
- ���D  Re: �w�˧��s�u��.....
- �ɶ�  Thu May 18 15:08:04 2000
-�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w
+ 作者  DavidYu (^^Y)                                        看板  PttSrc
+ 標題  Re: 安裝完連線時.....
+ 時間  Thu May 18 15:08:04 2000
+───────────────────────────────────────
 
-�� �ޭz�mJamesCheng (���y��Ʋy�n���աI)�n���ʨ��G
-: �ڦb�w�˧����� ��root���� mbbsd 23
-: �s�u�ݥX�{
+※ 引述《JamesCheng (網球比排球好玩啦！)》之銘言：
+: 我在安裝完之後 用root執行 mbbsd 23
+: 連線看出現
 : Escape character is '^]'.
-: �i���v�ֶ�j�� ���v�ĤG�� ��(pt.mc.ntu.edu.tw)
-:   �մT(140.112.122.44)  �t�έt��  0.00 0.01 0.00
+: 【物治樂園】◎ 物治第二站 ◎(pt.mc.ntu.edu.tw)
+:   調幅(140.112.122.44)  系統負荷  0.00 0.01 0.00
 : Connection closed by foreign host.
-: �M��t�ΥX�{�U�C�T��
+: 然後系統出現下列訊息
 : [shmget error] key = 8ab
 : errno = 12: Cannot allocate memory
-: �o�O���]�O�H
-shared memory�n�[�j
-�bkernel config file���[�@��
+: 這是何原因呢？
+shared memory要加大
+在kernel config file中加一行
 options         SHMMAXPGS=4100
-���smake kernel
+重新make kernel
 
 --
-�� �o�H��: �����~�{(ptt.twbbs.org)
-�� From: oio.m6.ntu.edu.t
+※ 發信站: 批踢踢實業坊(ptt.twbbs.org)
+◆ From: oio.m6.ntu.edu.t
 
- �@��  DavidYu (Do it YOURSELF!)                            �ݪO  PttSrc
- ���D  Re: �аݤ@�U...
- �ɶ�  Sat May 27 18:41:39 2000
-�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w
+ 作者  DavidYu (Do it YOURSELF!)                            看板  PttSrc
+ 標題  Re: 請問一下...
+ 時間  Sat May 27 18:41:39 2000
+───────────────────────────────────────
 
-�� �ޭz�mclifflu ( �Чr�Чr��~~~)�n���ʨ��G
-: �� �ޭz�mhscat (�_���F�I)�n���ʨ��G
-: :         ���L�ڦ��@�Ӥp�p�����D
-: :         �ण����ɤ@�U...�Q�n�}�s�������ӱq����}�O�H
-: �D���U�� (0)Admin ??
-: :         �]���ڹ�b�䤣����}�s�ݪO...:~~~~...
-������..
-�}�O�n�q�����ݪO���a��},�o�������I�p�p������,
-�M�H�����������@��,�ڨ�²�满���@�U:
+※ 引述《clifflu ( 煩呀煩呀煩~~~)》之銘言：
+: ※ 引述《hscat (復站了！)》之銘言：
+: :         不過我有一個小小的問題
+: :         能不能指導一下...想要開新的版應該從哪邊開呢？
+: 主選單下的 (0)Admin ??
+: :         因為我實在找不到怎麼開新看板...:~~~~...
+不不不..
+開板要從分類看板的地方開,這部份有點小小的複雜,
+和以往的版本不一樣,我來簡單說明一下:
 
-�������ЬݪO.
-�ݪO�����, �@��ݪO�M�s�լݪO. �p�G���ɮרt�Ϊ��[�c�Ӭݪ���,
-�@��ݪO�p�P file, �Ӹs�լݪO�N�O directory
-(�b�Ҧ��ݪO�C�����a��u�|�X�{�@��ݪO)
+首先介紹看板.
+看板有兩種, 一般看板和群組看板. 如果用檔案系統的架構來看的話,
+一般看板如同 file, 而群組看板就是 directory
+(在所有看板列表的地方只會出現一般看板)
 
-�@�ӬݪO��UID��GID�o����ݩ�. UID�Ounique��,�q1�}�l���t,�t�Φb�}�O�ɷ|�
-۰�allocate�@��. ��GID�O���w�o�ӬݪO�b���@�Ӹs�լݪO���U(�ݪO�O�𪬬[�c��)
-�ҥH�p�G���@�Ӹs�լݪO��UID�Ox, �hGID��x���ݪO���|�\�b�Ӹs�լݪO���U
-�Ӧp�G�ݪOGID��0(�O�d��UID)����,�ӬݪO�N�|�X�{�b�@�}�l�q�D���iCLASS��
-���Ӧa��
+一個看板有UID及GID這兩個屬性. UID是unique的,從1開始分配,系統在開板時會自
+動allocate一個. 而GID是指定這個看板在哪一個群組看板之下(看板是樹狀架構的)
+所以如果有一個群組看板的UID是x, 則GID為x的看板都會擺在該群組看板之下
+而如果看板GID為0(保留的UID)的話,該看板就會出現在一開始從主選單進CLASS的
+那個地方
 
-�ܩ�}�O����k.
-�����qCLASS�i��A�Q�n�}�s�O�����O�U,�M����jB�]�w
-�p���s�}���O�N�|�۰�assign GID �쨺�����O�U
+至於開板的方法.
+首先從CLASS進到你想要開新板的類別下,然後按大B設定
+如此新開的板就會自動assign GID 到那個類別下
 
-�p�G�n��ʤ@�Ӥw�g�}�n���O���L���O����
-����X�������O(�s�լݪO)��UID, ���jE�i�H�ݨ�
-�M���n�h�ʪ��O��GID�]������UID�Υi
+如果要般動一個已經開好的板到其他類別的話
+先找出那個類別(群組看板)的UID, 按大E可以看到
+然後把要搬動的板的GID設成那個UID及可
 
-�ȱo�`�N���O, �p�G��Y�ӨϥΪ̳]���Y�s�լݪO���O�D����
-�h���L�qCLASS�i�쨺�Ӹs�ծɷ|��o�p�ժ����v��(�i�H�}�O,�]�w�ݪO����)
-�n�S�O�p��
+值得注意的是, 如果把某個使用者設成某群組看板的板主的話
+則當他從CLASS進到那個群組時會獲得小組長的權限(可以開板,設定看板等等)
+要特別小心
 
-����·Ъ��a��:
-�@�ӷs�}���s�ո̭��èS������ݪO,�ҥH�L�k�q���i�h�̭��}�O
-�o�ɭԴN�ݭn�b�i�}�O���a����}�ӪO,�M��A�⨺�ӪO��GID�]�L�h�Y�i
-(�o�]�O������ݭn�@��initial��.BOARDS����] :p)
+比較麻煩的地方:
+一個新開的群組裡面並沒有任何看板,所以無法從選單進去裡面開板
+這時候就需要在可開板的地方先開個板,然後再把那個板的GID設過去即可
+(這也是為什麼需要一個initial的.BOARDS的原因 :p)
 
 --
-�� �o�H��: �����~�{(ptt.twbbs.org)
-�� From: meow.cc.ntu.edu.
+※ 發信站: 批踢踢實業坊(ptt.twbbs.org)
+◆ From: meow.cc.ntu.edu.
 
- �@��  DavidYu (�I~~~~~~~~~~)                               �ݪO  PttSrc
- ���D  sendmail.cf�n�諸�a��(�Ѧҥ�)
- �ɶ�  Sun Jul  9 09:39:53 2000
-�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w
+ 作者  DavidYu (軱~~~~~~~~~~)                               看板  PttSrc
+ 標題  sendmail.cf要改的地方(參考用)
+ 時間  Sun Jul  9 09:39:53 2000
+───────────────────────────────────────
 
-���C�⪺�O�n�[�W�h��
-�n�`�N,tab�Mspace����V��
+有顏色的是要加上去的
+要注意,tab和space不能混用
 
 ######################################
 ###   Ruleset 0 -- Parse Address   ###
@@ -121,26 +121,26 @@ Mbbsmail,       P=/home/bbs/bin/bbsmail, F=lsSDFMhPu, U=bbs, S=10,R=20/40,
                 A=bbsmail $u
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 --
-�� �o�H��: �����~�{(ptt.twbbs.org)
-�� From: oio.m6.ntu.edu.t
+※ 發信站: 批踢踢實業坊(ptt.twbbs.org)
+◆ From: oio.m6.ntu.edu.t
 
- �@��  DavidYu (�~~~~~~~~~~~~~~~)                           �ݪO  PttSrc
- ���D  [anno] tunepasswd
- �ɶ�  Sat Jul 29 09:18:06 2000
-�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w�w
+ 作者  DavidYu (鴰~~~~~~~~~~~~~~)                           看板  PttSrc
+ 標題  [anno] tunepasswd
+ 時間  Sat Jul 29 09:18:06 2000
+───────────────────────────────────────
 
-�s�W�F�@�� tunepasswd ���{��
+新增了一個 tunepasswd 的程式
 
-�p�G�A�b .PASSWD �إ߫�S��L�F MAX_USERS
+如果你在 .PASSWD 建立後又改過了 MAX_USERS
 
-�A�����n���� tunepasswd �@���ӭק� .PASSWD �ɪ��j�p
+你必須要執行 tunepasswd 一次來修改 .PASSWD 檔的大小
 
-���檺�ɭԤ��i�H������BBS���{���b����
+執行的時候不可以有任何BBS的程式在執行
 
-shared memory �]���ӭn�M��, �_�h�|�����w�������~�o��
+shared memory 也應該要清除, 否則會有不預期的錯誤發生
 
-���� tunepasswd �|���ͤ@�ӭ�Ӫ��ƥ��� .PASSWD~
+執行 tunepasswd 會產生一個原來的備份檔 .PASSWD~
 
 --
-�� �o�H��: �����~�{(ptt.twbbs.org)
-�� From: oio.m6.ntu.edu.t   
+※ 發信站: 批踢踢實業坊(ptt.twbbs.org)
+◆ From: oio.m6.ntu.edu.t   
