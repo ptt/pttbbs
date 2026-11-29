@@ -1704,7 +1704,7 @@ Usage:
   nest.ctl render-community <community>|--all [output_dir|boards|cache] [--legacy-format] [--jobs N]
   nest.ctl extract-backup [-o DIR] [-id N] [-deleted] [-utf8] [-legacy-format] <community> <backup_dir>...   (files of a community from a backup; read only, without nest.svc)
   nest.ctl extract-backup -list <backup_dir>...   (the communities in a backup)
-  nest.ctl dump [-comments] [-votes] [-body] [-ip] [-dir DIR[,DIR...]] [community|#id ...]   (JSON Lines of the posts; read only, without nest.svc)
+  nest.ctl dump [-comments] [-votes] [-body] [-ip] [-dir DIR[,DIR...]] [community|#id ...]   (JSON Lines of the posts; without -dir, of a temporary checkpoint of nest.svc)
   nest.ctl import-board <board>|--all [--overwrite] [--dry-run] [--workers N] [--jobs N (with --all: boards at a time)] [--limit N] [--offset N] [--no-merge] [--commentd-db PATH] [--re-render [target_dir]] [--legacy-format]
   nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]
   nest.ctl fetch <post> <output_path>      (output under $BBSHOME; relative to it)

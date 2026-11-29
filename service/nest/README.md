@@ -258,14 +258,16 @@ it takes `.BRD` and renders into the live `boards/`.
 ## Looking for bad data (`nest.ctl dump`)
 
 `nest.ctl dump` writes the posts as JSON Lines on stdout, for `jq` or a
-script, instead of writing Go each time. Read only, without nest.svc,
-like `extract-backup`. Without `-dir` it reads the data dirs of the
-engines in `nest.svc.conf`, which only works while nest.svc is stopped
-(Pebble locks them); otherwise take a backup and dump that.
+script, instead of writing Go each time. It never writes through nest.svc.
+Without `-dir` it asks the running nest.svc for a checkpoint of every
+engine (`<data dir>/backup/dump-<pid>-<time>`, hard links, as `nest.ctl
+backup` makes), dumps it and removes it, also on ^C or a closed pipe; a
+run killed hard (`kill -9`) leaves the `dump-*` dirs to delete by hand.
+Without nest.svc it reads the data dirs of `nest.svc.conf` read only.
+`-dir` reads the given backups instead, like `extract-backup`.
 
 ```
-nest.ctl backup check
-nest.ctl dump -dir $BBSHOME/db/nest.db/backup/check > all.jsonl
+nest.ctl dump > all.jsonl
 nest.ctl dump -comments -votes -dir "$B" Test '#123' > test.jsonl   # B as above
 jq -c 'select(.type == "post" and .community == "")' all.jsonl   # community not in communities.db
 jq -c 'select(.bbs_invalid_utf8)' all.jsonl
