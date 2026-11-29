@@ -46,6 +46,8 @@ Titles (ls, mkdir) and the index are converted from and to UTF-8 when the
 locale ($LC_ALL, $LC_CTYPE, $LANG) or -encoding says UTF-8; gem.svc keeps
 the bytes of the BBS (Big5).
   import [-replace] [-dir D] <root>...
+  import -attach -dir D <root>       Add D to the area as a directory at its top,
+                                     titled "[old dir] <name of D>"
                                      Import from its files (man/boards/<c>/<board>,
                                      home/<c>/<id>/man, man/)
   import-all [-j N] [-replace] [-users]
@@ -327,8 +329,9 @@ func run() int {
 		fs := flag.NewFlagSet("import", flag.ExitOnError)
 		replace := fs.Bool("replace", false, "Replace an area already imported")
 		dir := fs.String("dir", "", "Import from this directory (one board)")
+		attach := fs.Bool("attach", false, "Add -dir to the area as a new directory at its top")
 		fs.Parse(args)
-		if fs.NArg() == 0 || (*dir != "" && fs.NArg() != 1) {
+		if fs.NArg() == 0 || (*dir != "" && fs.NArg() != 1) || (*attach && (*dir == "" || *replace)) {
 			flag.Usage()
 			return 2
 		}
@@ -337,6 +340,9 @@ func run() int {
 			line := "IMPORT " + b
 			if *replace {
 				line += " replace"
+			}
+			if *attach {
+				line += " attach"
 			}
 			if *dir != "" {
 				abs, err := filepath.Abs(*dir)

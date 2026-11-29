@@ -122,3 +122,28 @@ func TestLinks(t *testing.T) {
 		t.Fatalf("GET through etc/later = %q", got)
 	}
 }
+
+// IMPORT attach adds a directory of files (e.g. one in etc/ that a link of
+// man/ pointed to) to an area, as gem.ctl import -attach does.
+func TestImportAttach(t *testing.T) {
+	c, home := start(t, storage.Limits{})
+	if _, err := c.Simple("CREATE_ROOT Note"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "etc", "screens")
+	os.MkdirAll(dir, 0755)
+	h := hdr("M.1.A.ABC", "item")
+	os.WriteFile(filepath.Join(dir, ".DIR"), h[:], 0644)
+	os.WriteFile(filepath.Join(dir, "M.1.A.ABC"), []byte("hello"), 0644)
+	if _, err := c.Simple("IMPORT Note attach " + dir); err != nil {
+		t.Fatal(err)
+	}
+	l, err := c.List("Note", nil, 0, -1)
+	if err != nil || len(l.Records) != 1 || l.Records[0].Kind != storage.KindDir {
+		t.Fatalf("LIST: %+v %v", l, err)
+	}
+	name := l.Records[0].Header.Name()
+	if got, err := c.Get("Note", []string{name}, -1, "M.1.A.ABC"); err != nil || string(got) != "hello" {
+		t.Fatalf("GET = %q %v", got, err)
+	}
+}
