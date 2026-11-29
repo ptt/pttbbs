@@ -108,9 +108,10 @@ serve(void *arg GCC_UNUSED)
         pthread_mutex_lock(&lock);
         if (ngot < 64) {
             char *nl = strchr(buf, '\n');
-            if (nl)
-                *nl = '\0';
-            strlcpy(got[ngot++], buf, sizeof(got[0]));
+            strlcpy(got[ngot], buf, sizeof(got[0]));
+            if (nl && nl - buf < (int)sizeof(got[0]))
+                got[ngot][nl - buf] = '\0';
+            ngot++;
         }
         for (int i = 0; i < nreplies; i++)
             if (strcmp(replies[i][0], cmd) == 0)
@@ -237,6 +238,49 @@ test_create_post(void)
     forget();
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
     EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.102.A.DDD alice 42 ", " 1"));
+    unlink("draft.tmp");
+}
+
+// The last request with its payloads, by keep_request().
+static char last_request[8192];
+
+static void
+keep_request(const char *req, char *resp GCC_UNUSED, size_t sz GCC_UNUSED)
+{
+    strlcpy(last_request, req, sizeof(last_request));
+}
+
+// A dual-color character (its DBCS split by SGR), as in a signature,
+// reaches nest.svc as SGR 66 (merged into the SGR before it, as
+// big5uao.DecodeSGR66 does) and the whole character.
+static void
+test_create_post_dual_color(void)
+{
+    fileheader_t fh;
+    FILE *fp = fopen("draft.tmp", "w");
+
+    // Big5 "\xa7\xda" is U+6211.
+    fprintf(fp, "body\n--\n\x1b[33m\xa7\x1b[1;31m\xda\x1b[m\xa7\x1b[32m\xda\n");
+    fclose(fp);
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.filename, "M.110.A.AAA", sizeof(fh.filename));
+    strlcpy(fh.owner, "alice", sizeof(fh.owner));
+    strlcpy(fh.title, "dual", sizeof(fh.title));
+
+    bof_create_post_t req = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
+        .bbs_content_path = "draft.tmp",
+    };
+
+    forget();
+    reply("CREATE_POST", "OK 1");
+    effect = keep_request;
+    EXPECT_OK(bof_create_post(&alice, &req, NULL));
+    effect = NULL;
+    EXPECT(strstr(last_request, "body\n--\n"
+                  "\x1b[33;66;1;31m\xe6\x88\x91"
+                  "\x1b[;66;32m\xe6\x88\x91\n") != NULL);
+    EXPECT(strchr(last_request, '?') == NULL);
     unlink("draft.tmp");
 }
 
@@ -1458,6 +1502,7 @@ main(void)
     bof_storage_set(&bof_storage_nest, NULL);
 
     RUN(test_create_post);
+    RUN(test_create_post_dual_color);
     RUN(test_comments);
     RUN(test_community_locked);
     RUN(test_votes);

@@ -102,6 +102,7 @@ char *utf8_to_big5(const char *utf8, char *big5, size_t max_len);
 char *big5_to_utf8(const char *big5, char *utf8, size_t max_len);
 char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len);
 char *big5_to_utf8_n(const char *big5, size_t src_len, char *utf8, size_t max_len);
+char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8, size_t max_len);
 
 /* -------------------------------------------------------------------------
  * big5_ctx: Big5 stream decoder

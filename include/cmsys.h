@@ -255,7 +255,8 @@ static inline char *conv_same_storage(const char *src, char *dst, size_t sz) {
 #  define SERVICE_TO_MB(src, dst, sz) conv_same_storage((src), (dst), (sz))
 #endif
 #if STORAGE_IS_BIG5
-#  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) big5_to_utf8_n((src), (slen), (dst), (dlen))
+/* Files may carry dual-color characters: sent as SGR 66. */
+#  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) big5_sgr66_to_utf8_n((src), (slen), (dst), (dlen))
 #else
 #  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) conv_same_storage((src), (dst), (dlen))
 #endif

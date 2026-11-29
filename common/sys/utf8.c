@@ -308,6 +308,101 @@ char *big5_to_utf8(const char *big5, char *utf8, size_t max_len) {
     return big5_to_utf8_n(big5, (size_t)-1, utf8, max_len);
 }
 
+// Length of the SGR sequence (ESC [ digits/';' m) at p, or 0.
+static size_t
+sgr_len(const uint8_t *p, const uint8_t *end)
+{
+    const uint8_t *k = p + 2;
+
+    if (k >= end || p[0] != 0x1b || p[1] != '[')
+        return 0;
+    while (k < end && ((*k >= '0' && *k <= '9') || *k == ';'))
+        k++;
+    return (k < end && *k == 'm') ? (size_t)(k - p) + 1 : 0;
+}
+
+// big5_to_utf8_n that merges dual-color characters (a DBCS split by SGR)
+// into SGR 66, like big5uao.DecodeSGR66. Not in place.
+char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8,
+                           size_t max_len) {
+    if (!big5 || !utf8 || max_len == 0)
+        return utf8;
+    if (big5 == utf8) {
+        utf8[0] = '\0';
+        return utf8;
+    }
+
+    const uint8_t *p = (const uint8_t *)big5, *end;
+    size_t out = 0, n;
+    int prev_sgr = 0;
+
+    end = p + (src_len == (size_t)-1 ? strlen(big5) : strnlen(big5, src_len));
+#define PUT(s, len) do { \
+        if (out + (len) >= max_len) goto done; \
+        memcpy(utf8 + out, (s), (len)); out += (len); \
+    } while (0)
+
+    while (p < end) {
+        if ((n = sgr_len(p, end))) {
+            PUT(p, n);
+            p += n;
+            prev_sgr = 1;
+            continue;
+        }
+        if (*p < 0x80) {
+            PUT(p, 1);
+            p++;
+            prev_sgr = 0;
+            continue;
+        }
+
+        const uint8_t *q = p + 1;
+        int nsgr = 0;
+        while ((n = sgr_len(q, end))) {
+            q += n;
+            nsgr++;
+        }
+        if (q >= end)
+            break;  // a dangling lead byte
+        if (*q < 0x40) {
+            PUT("?", 1);
+            p++;
+            prev_sgr = 0;
+            continue;
+        }
+
+        utf8_ctx ctx;
+        int ulen = utf8_from_ucs(&ctx, b2u_table[(p[0] << 8) | *q]);
+        int merge = nsgr && prev_sgr && out > 0 && utf8[out - 1] == 'm';
+        size_t need = (size_t)ulen;
+        if (nsgr) {
+            need += (merge ? 2 : 4) + 1;    // ";66" over 'm' or ESC "[66", 'm'
+            for (const uint8_t *k = p + 1; k < q; k += n)
+                need += (n = sgr_len(k, end)) - 2;
+        }
+        if (out + need >= max_len)
+            break;
+        if (nsgr) {
+            if (merge)
+                out--;
+            PUT(merge ? ";66" : "\x1b[66", merge ? 3 : 4);
+            for (const uint8_t *k = p + 1; k < q; k += n) {
+                n = sgr_len(k, end);
+                PUT(";", 1);
+                PUT(k + 2, n - 3);
+            }
+            PUT("m", 1);
+        }
+        PUT(ctx.buf, (size_t)ulen);
+        p = q + 1;
+        prev_sgr = 0;
+    }
+done:
+#undef PUT
+    utf8[out] = '\0';
+    return utf8;
+}
+
 #ifdef _TEST_MAIN_
 
 const char * print_bits(uint8_t c) {
