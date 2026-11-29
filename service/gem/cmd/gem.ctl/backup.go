@@ -73,6 +73,10 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 		}
 		*dest = abs
 	}
+	if fset.NArg() > 1 {
+		badArgs("daily-backup", fset.NArg(), 0, 1)
+		return 2
+	}
 	name := dailyBackupPrefix + time.Now().Format("20060102-1504")
 	if fset.NArg() > 0 {
 		name = fset.Arg(0)

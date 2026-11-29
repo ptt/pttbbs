@@ -220,25 +220,34 @@ func run() int {
 	}
 	cl = &client.Client{Socket: *socket}
 	cmd, args := args[0], args[1:]
-	need := func(n int) bool {
-		if len(args) < n {
-			flag.Usage()
-			return false
+	// nargs checks the count of arguments (max < 0: no limit); extra ones
+	// are refused, not ignored.
+	nargs := func(min, max int) bool {
+		if len(args) >= min && (max < 0 || len(args) <= max) {
+			return true
 		}
-		return true
+		badArgs(cmd, len(args), min, max)
+		return false
 	}
+	need := func(n int) bool { return nargs(n, n) }
 
 	switch cmd {
 	case "restart":
 		return svcctl.Main(svcctl.Options{Name: "gem.svc", Socket: *socket, Ping: ping}, args)
 
 	case "ping":
+		if !need(0) {
+			return 2
+		}
 		if err := cl.Ping(); err != nil {
 			return fail(err)
 		}
 		fmt.Println("PONG")
 
 	case "roots":
+		if !need(0) {
+			return 2
+		}
 		r, err := cl.Do("ROOTS")
 		if err != nil {
 			return fail(err)
@@ -274,7 +283,7 @@ func run() int {
 		fmt.Printf("nodes=%s dirs=%s bytes=%s width=%s depth=%s copy=%s\n", w[0], w[1], w[2], w[3], w[4], w[5])
 
 	case "ls":
-		if !need(1) {
+		if !nargs(1, 2) {
 			return 2
 		}
 		var path []string
@@ -371,6 +380,10 @@ func run() int {
 		users := fs.Bool("users", false, "Also the mail folders of people (home/<c>/<id>/man)")
 		noResolve := fs.Bool("no-resolve", false, "Leave the symbolic links (see resolve-links)")
 		fs.Parse(args)
+		if fs.NArg() != 0 {
+			badArgs(cmd, fs.NArg(), 0, 0)
+			return 2
+		}
 		code := importAll(bbsHome, *jobs, *replace, *users)
 		if code == 0 && !*noResolve {
 			code = resolveLinks(nil)
@@ -381,6 +394,10 @@ func run() int {
 		fs := flag.NewFlagSet("resolve-links", flag.ExitOnError)
 		olds := fs.String("old-home", "", "Where BBSHOME was when links were made, comma separated (default /home/bbs)")
 		fs.Parse(args)
+		if fs.NArg() != 0 {
+			badArgs(cmd, fs.NArg(), 0, 0)
+			return 2
+		}
 		var homes []string
 		if *olds != "" {
 			homes = strings.Split(*olds, ",")
@@ -426,7 +443,7 @@ func run() int {
 		fs.Parse(args)
 		a := fs.Args()
 		if len(a) != 4 {
-			flag.Usage()
+			badArgs(cmd, len(a), 4, 4)
 			return 2
 		}
 		var data []byte
@@ -458,8 +475,8 @@ func run() int {
 		newName := fs.String("name", "", "Name of the copy (default: the same)")
 		fs.Parse(args)
 		a := fs.Args()
-		if len(a) < 4 {
-			flag.Usage()
+		if len(a) != 4 {
+			badArgs(cmd, len(a), 4, 4)
 			return 2
 		}
 		path, name, err := splitEntry(a[1])
@@ -639,6 +656,11 @@ func run() int {
 		fs := flag.NewFlagSet("purge", flag.ExitOnError)
 		days := fs.Int("days", 30, "Remove what was deleted more than this many days ago")
 		fs.Parse(args)
+		if fs.NArg() != 0 {
+			// e.g. "purge Note" must not purge everything old.
+			flag.Usage()
+			return 2
+		}
 		w, err := cl.Simple(fmt.Sprintf("PURGE %d", *days))
 		if err != nil {
 			return fail(err)
@@ -703,7 +725,7 @@ func run() int {
 		}
 
 	case "lock":
-		if !need(1) {
+		if !nargs(1, -1) {
 			return 2
 		}
 		by := os.Getenv("SUDO_USER")
@@ -734,6 +756,9 @@ func run() int {
 		}
 
 	case "locks":
+		if !need(0) {
+			return 2
+		}
 		r, err := cl.Do("LOCKS")
 		if err != nil {
 			return fail(err)
@@ -779,7 +804,14 @@ func run() int {
 
 	case "verify":
 		line := "VERIFY"
-		if len(args) > 0 && (args[0] == "-fix" || args[0] == "fix") {
+		if !nargs(0, 1) {
+			return 2
+		}
+		if len(args) > 0 {
+			if args[0] != "-fix" && args[0] != "fix" {
+				fmt.Fprintf(os.Stderr, "gem.ctl verify: unknown %q (only -fix)\n", args[0])
+				return 2
+			}
 			line += " fix"
 		}
 		r, err := cl.Do(line)
@@ -802,6 +834,9 @@ func run() int {
 		fmt.Println("OK")
 
 	case "metrics":
+		if !need(0) {
+			return 2
+		}
 		r, err := cl.Do("METRICS")
 		if err != nil {
 			return fail(err)
@@ -810,6 +845,9 @@ func run() int {
 		r.Close()
 
 	case "pending":
+		if !need(0) {
+			return 2
+		}
 		w, err := cl.Simple("PENDING")
 		if err != nil {
 			return fail(err)
@@ -849,6 +887,9 @@ func run() int {
 
 	case "backup":
 		line := "BACKUP"
+		if !nargs(0, 1) {
+			return 2
+		}
 		if len(args) > 0 {
 			line += " " + args[0]
 		}
@@ -863,6 +904,19 @@ func run() int {
 		return 2
 	}
 	return 0
+}
+
+// badArgs tells that cmd got n arguments rather than min..max (max < 0: no
+// limit).
+func badArgs(cmd string, n, min, max int) {
+	want := fmt.Sprint(min)
+	switch {
+	case max < 0:
+		want = fmt.Sprintf("at least %d", min)
+	case max != min:
+		want = fmt.Sprintf("%d to %d", min, max)
+	}
+	fmt.Fprintf(os.Stderr, "gem.ctl %s: want %s arguments, got %d (gem.ctl -h for usage)\n", cmd, want, n)
 }
 
 // isDir tells whether path is a directory, following symbolic links.
