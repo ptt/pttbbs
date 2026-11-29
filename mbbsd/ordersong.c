@@ -355,7 +355,14 @@ do_order_song(void)
     if (IS_ENABLED(CONFIG_ANGEL) && override_receiver)
 	angel_log_order_song(override_receiver);
 
-    if (order_song_append(filename, &mail) != -1) {
+    int appended = order_song_append(filename, &mail) != -1;
+    if (!appended) {
+        // The mail still goes; say the moving board will not show it.
+        const char *why = IS_ENABLED(CONFIG_GEM) ? gem_last_error() : "append";
+        log_filef("log/osong.err", "%s %s: %s\n", Cdatelite(&now), cuser.userid, why);
+        vmsgf("留言無法放上動態看板 (%s)，請到 " BN_BUGREPORT " 板回報", why);
+    }
+    if (appended) {
 	StatIncDailySong();
 	/* Jaky 超過 MAX_ADBANNER 首歌就開始砍 */
 	// XXX 載入的順序會長得像是:
