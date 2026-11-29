@@ -19,6 +19,17 @@ func TestPruneMissing(t *testing.T) {
 	addMissing(nil, "S1")
 	addMissing(p("D1"), "S2")
 	addMissing(p("D1"), "S3")
+	// Records with no name, as an import keeps empty .DIR records.
+	must0(s.Update(func(tx *Tx) error {
+		_, _, err := tx.Modify("board:Test", p("D1"), func(l *Listing) error {
+			for range 2 {
+				l.Entries = append(l.Entries, Entry{Kind: KindMissing})
+			}
+			l.Recount()
+			return nil
+		})
+		return err
+	}))
 	// A shared copy of D1: each place loses its own.
 	h := hdr("D2", "copy")
 	must2(s.Copy(Ref{"board:Test", nil, -1, "D1"}, "board:Test", nil, -1, &h))
@@ -27,11 +38,11 @@ func TestPruneMissing(t *testing.T) {
 	}
 
 	refs := must(s.Missing("board:Test"))
-	if len(refs) != 5 {
+	if len(refs) != 9 {
 		t.Fatalf("missing: %v", refs)
 	}
 	done := must(s.PruneMissing("board:Test", "SYSOP"))
-	if len(done) != 5 {
+	if len(done) != 9 {
 		t.Fatalf("pruned: %v", done)
 	}
 	if got := names(t, s, "board:Test", "D1"); got != "M.1.A" {
@@ -41,7 +52,7 @@ func TestPruneMissing(t *testing.T) {
 		t.Fatalf("totals %+v", tot)
 	}
 	tr, infos := must2(s.Trash("board:Test"))
-	if len(tr.Entries) != 5 || infos[0].By != "SYSOP" {
+	if len(tr.Entries) != 9 || infos[0].By != "SYSOP" {
 		t.Fatalf("trash: %+v", infos)
 	}
 	if refs := must(s.Missing("board:Test")); len(refs) != 0 {

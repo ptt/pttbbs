@@ -1042,6 +1042,10 @@ func (s *Server) dispatch(q *request) error {
 		}
 		q.ok("%d", len(refs))
 		for _, r := range refs {
+			// Records with no name (empty in .DIR) by their number.
+			if r.Name == "" {
+				r.Name = fmt.Sprintf("#%d", r.Index+1)
+			}
 			q.w.WriteString(oneLine(r.String()) + "\n")
 		}
 		return nil
