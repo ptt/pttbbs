@@ -5,10 +5,41 @@
 
 ## 每日備份
 
-- crontab：`bin/gem.ctl daily-backup`；備份到哪、留幾份、哪天加驗證
-  （`verify = sun`，會把備份整份讀過，放在 NFS 上很慢）、log 寫哪都在
-  `etc/gem.svc.conf` 的 `[backup]`。結果附加在 `log/gem.backup.log`，
-  失敗時 cron 會寄信。
+設定都在 `etc/gem.svc.conf` 的 `[backup]`（範例見
+`sample/etc/gem.svc.conf`），crontab 不用帶參數：
+
+```ini
+[backup]
+dest = ~/backup/gem
+# dest 下留幾份
+keep = 14
+# 哪天順便驗證：sun、1（每月 1 號）、1,15、always、never
+verify = sun
+log = ~/log/gem.backup.log
+```
+
+```
+30 4 * * *  bin/gem.ctl daily-backup
+```
+
+- 驗證會把備份整份讀過，放在 NFS 上很慢，所以只排在 `verify` 指定的日子。
+- 每次執行會先鎖 `run/gem.backup.lock`，不會重複跑；輸出附加在 log，
+  前後各有一行 `==== 時間 ...`，結尾是 `done` 或 `FAILED (exit N)`。
+- 成功時沒有輸出；失敗時 stderr 印一行指向 log，cron 會寄信。
+- log 只會一直變大，記得交給 rotatelog 輪替。
+- 從舊的 wrapper script（`flock ... > log/...`）換過來：把 crontab 改成上面
+  那行、刪掉 script；注意舊的鎖檔名不同，別讓新舊同時排在 crontab 裡。
+
+看結果與處理：
+
+- 最近幾次：`grep '^====' log/gem.backup.log | tail`；
+  失敗的：`grep -B20 FAILED log/gem.backup.log | less`
+- `another backup is running`：上一輪還沒跑完（或卡住）。
+  `pgrep -fa 'gem.ctl daily-backup'` 看還在不在；在就等它，不在就是鎖
+  已經放掉了，直接重跑。
+- 手動跑、輸出直接看：`bin/gem.ctl daily-backup -log -`（其他 flag 也會
+  蓋過設定檔，例如 `-verify`、`-dest DIR`；`-h` 會列出設定檔給的預設值）。
+- `[backup]` 打錯字會直接報錯不備份（cron 會寄信），照訊息修正即可。
 - 現在就驗一次最新的備份：`gem.ctl verify-backup backup/gem/daily-<日期>`
 - 做大動作前先手動備份：`gem.ctl backup before-xxx`（不會被自動清掉）。
 
