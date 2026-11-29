@@ -18,15 +18,18 @@ import (
 	"time"
 
 	"pttbbs/bbs"
+	"pttbbs/gem/config"
 	"pttbbs/gem/legacy"
 	"pttbbs/gem/storage"
+	"pttbbs/svcctl"
 )
 
 // gem.ctl daily-backup, for cron (as nest.ctl daily-backup): an online
 // Pebble checkpoint via BACKUP <name>, an optional incremental copy to
 // another disk (-dest; immutable tables are hard-linked to the previous
 // copy, so `rsync -aH` keeps the links), optional -verify, then pruning of
-// "daily-" backups only (hand-made ones are kept).
+// "daily-" backups only (hand-made ones are kept). The flags default to
+// [backup] of gem.svc.conf, so cron needs none.
 //
 // To restore: stop gem.svc, replace <data dir>/gem.pebble and
 // contents.pebble by the backup's index and contents, start gem.svc.
@@ -35,17 +38,26 @@ const dailyBackupPrefix = "daily-"
 
 var tmpDirRE = regexp.MustCompile(`\.tmp-[0-9]+$`)
 
-func dailyBackup(args []string) int {
+func dailyBackup(bbsHome string, args []string) (rc int) {
+	cfg, err := config.Load(config.Path("", bbsHome), bbsHome)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+		return 1
+	}
+	b := cfg.Backup
+	verifyDue, _ := svcctl.VerifyDue(b.Verify, time.Now())
 	fset := flag.NewFlagSet("daily-backup", flag.ContinueOnError)
 	fset.Usage = func() {
 		fmt.Fprintln(fset.Output(), "Usage: gem.ctl daily-backup [flags] [name]")
 		fmt.Fprintln(fset.Output(), "  name defaults to daily-YYYYMMDD-HHMM; only daily-* backups are pruned.")
+		fmt.Fprintln(fset.Output(), "  The defaults come from [backup] of gem.svc.conf.")
 		fset.PrintDefaults()
 	}
-	dest := fset.String("dest", "", "copy the backup to `dir`/<name> (e.g. a backup disk)")
-	keepLocal := fset.Int("keep-local", 2, "hard-linked checkpoints to keep next to the data (they pin deleted tables on disk)")
-	keep := fset.Int("keep", 14, "copies to keep under -dest")
-	verify := fset.Bool("verify", false, "verify the copy (or the checkpoint without -dest) read only")
+	dest := fset.String("dest", b.Dest, "copy the backup to `dir`/<name> (e.g. a backup disk)")
+	keepLocal := fset.Int("keep-local", b.KeepLocal, "hard-linked checkpoints to keep next to the data (they pin deleted tables on disk)")
+	keep := fset.Int("keep", b.Keep, "copies to keep under -dest")
+	verify := fset.Bool("verify", verifyDue, "verify the copy (or the checkpoint without -dest) read only")
+	logPath := fset.String("log", b.Log, "append the output to `file` (- for stdout)")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -70,6 +82,16 @@ func dailyBackup(args []string) int {
 		return 2
 	}
 
+	if *logPath == "-" {
+		*logPath = ""
+	}
+	end, err := svcctl.StartBackup(filepath.Join(bbsHome, "run", "gem.backup.lock"), *logPath, "gem.ctl daily-backup "+name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+		return 1
+	}
+	defer func() { end(rc) }()
+
 	start := time.Now()
 	w, err := cl.Simple("BACKUP " + name)
 	if err != nil || len(w) == 0 {
@@ -80,7 +102,6 @@ func dailyBackup(args []string) int {
 	fmt.Printf("Checkpoint %s taken in %v.\n", checkpoint, time.Since(start).Round(time.Millisecond))
 
 	result := checkpoint
-	rc := 0
 	if *dest != "" {
 		t := time.Now()
 		if err := os.MkdirAll(*dest, 0755); err != nil {

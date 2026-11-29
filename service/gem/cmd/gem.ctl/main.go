@@ -95,9 +95,10 @@ the bytes of the BBS (Big5).
   pending                            Listings waiting to be freed
   metrics                            Pebble's metrics (levels, compactions, caches)
   backup [name|/abs/path]            Pebble checkpoint (default under db/gem.db/backup)
-  daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [name]
+  daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]
                                      Backup for cron: checkpoint, incremental copy to
                                      -dest, verify, prune old daily-* backups
+                                     (defaults from [backup] of gem.svc.conf)
   verify-backup <dir>                Verify a backup read only
   extract-backup [-o DIR] [-trash] <root> <dir> | extract-backup -list <dir>
                                      A gem area of a backup as files (as export), or
@@ -816,7 +817,7 @@ func run() int {
 		fmt.Println(w[0])
 
 	case "daily-backup":
-		return dailyBackup(args)
+		return dailyBackup(bbsHome, args)
 
 	case "extract-backup":
 		return extractBackup(args)

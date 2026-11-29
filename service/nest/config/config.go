@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"pttbbs/svcctl"
 )
 
 // EngineLocation defines physical storage locations for an engine shard
@@ -54,6 +56,8 @@ type ServiceConfig struct {
 	// community, so changing the pins does not move existing communities,
 	// and renaming one needs no change.
 	Pins map[string]int `json:"pins"`
+	// Backup is the [backup] section: defaults of nest.ctl daily-backup.
+	Backup svcctl.Backup `json:"backup"`
 }
 
 func (c *ServiceConfig) IsBig5() bool {
@@ -101,7 +105,8 @@ func DefaultConfig(bbshome string) *ServiceConfig {
 				CacheDir: "boards",
 			},
 		},
-		Pins: make(map[string]int),
+		Pins:   make(map[string]int),
+		Backup: svcctl.DefaultBackup(),
 	}
 }
 
@@ -216,6 +221,16 @@ func LoadConfigFile(path string, bbshome string) (*ServiceConfig, error) {
 			// Format: "Gossiping = 0" or "Gossiping 0"
 			if idx, err := strconv.Atoi(val); err == nil {
 				cfg.Pins[strings.TrimSpace(key)] = idx
+			}
+
+		case "backup":
+			// Unlike the rest, mistakes are errors: a backup must not silently stop.
+			known, err := cfg.Backup.Set(keyLower, val, bbshome)
+			if !known {
+				err = fmt.Errorf("unknown key %q", key)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s: [backup]: %v", path, err)
 			}
 
 		default: // "global", "", or other sections

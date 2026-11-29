@@ -231,6 +231,13 @@ together, from the same backup:
 gem.ctl daily-backup -dest $BBSHOME/backup/gem
 ```
 
+Every flag defaults to `[backup]` of `etc/gem.svc.conf` (`dest`, `keep`,
+`keep_local`, `verify`, `log`; see `sample/etc/gem.svc.conf`), so cron needs
+no flags. A run takes `run/gem.backup.lock` without waiting (a run still
+going makes it fail), and `log` (or `-log FILE`; `-log -` for the terminal)
+gets the output appended between `====` lines; a failure is then also told
+on stderr, so cron mails only failures.
+
 1. A Pebble checkpoint of both databases into
    `db/gem.db/backup/daily-YYYYMMDD-HHMM/{index,contents}` (hard links on
    the same disk, seconds, while gem.svc keeps serving). The contents are
@@ -250,13 +257,13 @@ gem.ctl daily-backup -dest $BBSHOME/backup/gem
 
 Without `-dest` the only backup is on the disk of the data; the examples
 use `$BBSHOME/backup/` (relative paths are from `$BBSHOME`), so mount
-another disk there or count on the copies off the host. Crontab of user
-bbs (from `$BBSHOME`), e.g.:
+another disk there or count on the copies off the host. With `[backup]` as
+in the sample (`dest = ~/backup/gem`, `verify = sun`: Sundays also verify
+the copy, which reads it all and is slow on NFS; `verify = 1` would be
+monthly), the crontab of user bbs (from `$BBSHOME`) is, e.g.:
 
 ```
-30 4 * * 1-6  bin/gem.ctl daily-backup -dest backup/gem > log/gem.backup.log 2>&1
-# Sundays also verify the copy (reads it all; slow on NFS):
-30 4 * * 0    bin/gem.ctl daily-backup -dest backup/gem -verify > log/gem.backup.log 2>&1
+30 4 * * *    bin/gem.ctl daily-backup
 # Off the host too; one rsync of the whole tree, so -H keeps the links:
 0  6 * * *    rsync -aH --delete backup/gem/ backuphost:backup/gem/
 ```

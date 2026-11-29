@@ -1701,7 +1701,7 @@ Usage:
   nest.ctl ping
   nest.ctl restart [-timeout D] [--] [svc args...]
   nest.ctl backup [name | dir]   (name: <engine data dir>/backup/<name>; default: timestamp)
-  nest.ctl daily-backup [-dest DIR | -cross] [-keep N] [-keep-local N] [-verify] [name]
+  nest.ctl daily-backup [-dest DIR | -cross] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]   (defaults: [backup] of nest.svc.conf)
   nest.ctl list <community> [count [start]] [deleted]
   nest.ctl search-posts [-community B] [-author U] [-since T] [-until T] [-days N] [-re RE] [-title-only] [-removed] [-sort S] [-limit N] [-page N] [-ids|-tsv] [keyword...]
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)

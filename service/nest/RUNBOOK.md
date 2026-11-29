@@ -5,11 +5,12 @@
 
 ## 每日備份
 
-- crontab：週一到週六 `bin/nest.ctl daily-backup -dest backup/nest`，週日
-  加 `-verify`（會把備份整份讀過，放在 NFS 上很慢）。
+- crontab：`bin/nest.ctl daily-backup`；備份到哪、留幾份、哪天加驗證
+  （`verify = sun`，會把備份整份讀過，放在 NFS 上很慢）、log 寫哪都在
+  `etc/nest.svc.conf` 的 `[backup]`。
 - 現在就驗一次最新的備份：
   `nest.svc -verify backup/nest/shard-*/daily-<日期>`
-- 結果看 `log/nest.backup.log`；失敗時 exit code 不是 0。
+- 結果附加在 `log/nest.backup.log`；失敗時 exit code 不是 0，cron 會寄信。
 - 做大動作前先手動備份：`nest.ctl backup before-xxx`（不會被自動清掉，
   用完記得刪）。
 

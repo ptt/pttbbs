@@ -84,3 +84,22 @@ func TestLinks(t *testing.T) {
 		t.Error("links out of BBSHOME accepted")
 	}
 }
+
+func TestBackup(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "gem.svc.conf")
+	os.WriteFile(p, []byte("[backup]\ndest = backup/gem\nkeep = 7\nverify = sun\nlog = ~/log/gem.backup.log\n"), 0644)
+	c, err := Load(p, "/home/bbs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := c.Backup
+	if b.Dest != "/home/bbs/backup/gem" || b.Keep != 7 || b.KeepLocal != 2 || b.Verify != "sun" || b.Log != "/home/bbs/log/gem.backup.log" {
+		t.Fatalf("%+v", b)
+	}
+	for _, bad := range []string{"cross = yes", "keep = 0", "verify = weekly"} {
+		os.WriteFile(p, []byte("[backup]\n"+bad+"\n"), 0644)
+		if _, err := Load(p, "/home/bbs"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

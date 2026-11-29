@@ -108,3 +108,20 @@ Baseball = 2
 		t.Errorf("pins mismatch: %+v", cfg.Pins)
 	}
 }
+
+func TestLoadBackup(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "nest.svc.conf")
+	os.WriteFile(p, []byte("log_path = ~/log/n.log\n[backup]\ncross = yes\nkeep = 5\nverify = 1\nlog = ~/log/nest.backup.log\n"), 0644)
+	cfg, err := LoadConfigFile(p, "/home/bbs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := cfg.Backup
+	if !b.Cross || b.Keep != 5 || b.KeepLocal != 2 || b.Verify != "1" || b.Log != "/home/bbs/log/nest.backup.log" || cfg.LogPath != "/home/bbs/log/n.log" {
+		t.Fatalf("%+v %q", b, cfg.LogPath)
+	}
+	os.WriteFile(p, []byte("[backup]\nkeep_locl = 3\n"), 0644)
+	if _, err := LoadConfigFile(p, "/home/bbs"); err == nil {
+		t.Fatal("unknown [backup] key accepted")
+	}
+}

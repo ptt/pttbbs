@@ -18,7 +18,10 @@ import (
 	"sync"
 	"time"
 
+	"pttbbs/bbs"
+	"pttbbs/nest/config"
 	"pttbbs/nest/storage"
+	"pttbbs/svcctl"
 )
 
 // nest.ctl daily-backup (alias inc-backup): an incremental backup suitable for
@@ -37,6 +40,8 @@ import (
 //  3. Optionally verify the result read-only (-verify).
 //  4. Prune old backups: only names starting with "daily-" are pruned, so
 //     backups made by hand under other names are kept.
+//
+// The flags default to [backup] of nest.svc.conf, so cron needs none.
 
 const dailyBackupPrefix = "daily-"
 
@@ -55,18 +60,31 @@ type shardBackup struct {
 	elapsed    time.Duration
 }
 
-func dailyBackup(args []string) int {
+func dailyBackup(args []string) (rc int) {
+	bbshome := bbs.BBSHome()
+	cfg := config.DefaultConfig(bbshome)
+	if path := config.FindConfigFile("", bbshome); path != "" {
+		var err error
+		if cfg, err = config.LoadConfigFile(path, bbshome); err != nil {
+			fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+			return 1
+		}
+	}
+	b := cfg.Backup
+	verifyDue, _ := svcctl.VerifyDue(b.Verify, time.Now())
 	fset := flag.NewFlagSet("daily-backup", flag.ContinueOnError)
 	fset.Usage = func() {
 		fmt.Fprintln(fset.Output(), "Usage: nest.ctl daily-backup [flags] [name]   (alias: inc-backup)")
 		fmt.Fprintln(fset.Output(), "  name defaults to daily-YYYYMMDD-HHMM; only daily-* backups are pruned.")
+		fmt.Fprintln(fset.Output(), "  The defaults come from [backup] of nest.svc.conf.")
 		fset.PrintDefaults()
 	}
-	dest := fset.String("dest", "", "copy shard N to `dir`/shard-N/<name> (e.g. a dedicated backup disk)")
-	cross := fset.Bool("cross", false, "copy shard N to the next shard's disk: <next data dir>/backup/shard-N/<name>")
-	keepLocal := fset.Int("keep-local", 2, "hard-linked checkpoints to keep next to each engine (they pin deleted SSTs on disk)")
-	keep := fset.Int("keep", 14, "copies to keep per shard under -dest/-cross")
-	verify := fset.Bool("verify", false, "verify the copies (or the checkpoints without -dest/-cross) read-only")
+	dest := fset.String("dest", b.Dest, "copy shard N to `dir`/shard-N/<name> (e.g. a dedicated backup disk)")
+	cross := fset.Bool("cross", b.Cross, "copy shard N to the next shard's disk: <next data dir>/backup/shard-N/<name>")
+	keepLocal := fset.Int("keep-local", b.KeepLocal, "hard-linked checkpoints to keep next to each engine (they pin deleted SSTs on disk)")
+	keep := fset.Int("keep", b.Keep, "copies to keep per shard under -dest/-cross")
+	verify := fset.Bool("verify", verifyDue, "verify the copies (or the checkpoints without -dest/-cross) read-only")
+	logPath := fset.String("log", b.Log, "append the output to `file` (- for stdout)")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -94,6 +112,16 @@ func dailyBackup(args []string) int {
 		fmt.Fprintf(os.Stderr, "daily-backup: invalid name %q\n", name)
 		return 2
 	}
+
+	if *logPath == "-" {
+		*logPath = ""
+	}
+	end, err := svcctl.StartBackup(filepath.Join(bbshome, "run", "nest.backup.lock"), *logPath, "nest.ctl daily-backup "+name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+		return 1
+	}
+	defer func() { end(rc) }()
 
 	start := time.Now()
 	resp, payload, err := sendCmd("BACKUP "+name+"\n", nil)
@@ -170,7 +198,6 @@ func dailyBackup(args []string) int {
 	}
 	parallel(func(s *shardBackup) error { return s.finish(*keep, *keepLocal, *verify, communities) })
 
-	rc := 0
 	for _, s := range shards {
 		fmt.Printf("shard-%d: %s", s.index, s.checkpoint)
 		if s.copyDir != "" {

@@ -50,6 +50,14 @@ stdout); `nest.ctl` with no arguments lists its commands.
 nest.ctl daily-backup -dest $BBSHOME/backup/nest
 ```
 
+Every flag defaults to `[backup]` of `etc/nest.svc.conf` (`dest` or
+`cross`, `keep`, `keep_local`, `verify`, `log`; see
+`sample/etc/nest.svc.conf`), so cron needs no flags. A run takes
+`run/nest.backup.lock` without waiting (a run still going makes it fail),
+and `log` (or `-log FILE`; `-log -` for the terminal) gets the output
+appended between `====` lines; a failure is then also told on stderr, so
+cron mails only failures.
+
 1. Every engine takes a Pebble checkpoint of its databases into
    `<data dir>/backup/daily-YYYYMMDD-HHMM/` (hard links on the same disk,
    seconds, while nest.svc keeps serving). `communities.db` is copied last
@@ -81,12 +89,13 @@ Where the copies go:
 | `-dest DIR` | `DIR/shard-N/<name>` | the loss of the data disks, if DIR is another disk |
 | `-cross` | `<data dir N+1>/backup/shard-N/<name>` | the loss of one disk (several engines on different physical disks only) |
 
-Crontab of user bbs (from `$BBSHOME`), e.g.:
+With `[backup]` as in the sample (`dest = ~/backup/nest`, `verify = sun`:
+Sundays also verify the copies, which reads them all and is slow on NFS;
+`verify = 1` would be monthly), the crontab of user bbs (from `$BBSHOME`)
+is, e.g.:
 
 ```
-15 4 * * 1-6  bin/nest.ctl daily-backup -dest backup/nest > log/nest.backup.log 2>&1
-# Sundays also verify the copy (reads it all; slow on NFS):
-15 4 * * 0    bin/nest.ctl daily-backup -dest backup/nest -verify > log/nest.backup.log 2>&1
+15 4 * * *    bin/nest.ctl daily-backup
 # Off the host too; one rsync of the whole tree, so -H keeps the links:
 45 5 * * *    rsync -aH --delete backup/nest/ backuphost:backup/nest/
 ```

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"pttbbs/gem/storage"
+	"pttbbs/svcctl"
 )
 
 // Config is the configuration of gem.svc.
@@ -29,6 +30,8 @@ type Config struct {
 	// Links are, by lower(board), the prefixes (relative to BBSHOME, e.g.
 	// "etc/") of the files its links may read and write ([board] links).
 	Links map[string][]string
+	// Backup is the [backup] section: defaults of gem.ctl daily-backup.
+	Backup svcctl.Backup
 }
 
 // DefaultUserLimits are the quotas of a person's mail folder.
@@ -63,6 +66,7 @@ func Default(bbsHome string) *Config {
 		Boards:     map[string]storage.Limits{},
 		BBSHome:    bbsHome,
 		Links:      map[string][]string{},
+		Backup:     svcctl.DefaultBackup(),
 	}
 }
 
@@ -260,6 +264,11 @@ func Load(path, bbsHome string) (*Config, error) {
 		case "user_quota":
 			var known bool
 			if known, err = setLimit(&c.UserQuota, k, v); !known {
+				err = fmt.Errorf("unknown key %q", k)
+			}
+		case "backup":
+			var known bool
+			if known, err = c.Backup.Set(k, v, bbsHome); !known || k == "cross" {
 				err = fmt.Errorf("unknown key %q", k)
 			}
 		case "board":

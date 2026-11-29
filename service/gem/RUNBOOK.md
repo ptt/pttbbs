@@ -5,8 +5,10 @@
 
 ## 每日備份
 
-- crontab：週一到週六 `bin/gem.ctl daily-backup -dest backup/gem`，週日加
-  `-verify`（會把備份整份讀過，放在 NFS 上很慢）。
+- crontab：`bin/gem.ctl daily-backup`；備份到哪、留幾份、哪天加驗證
+  （`verify = sun`，會把備份整份讀過，放在 NFS 上很慢）、log 寫哪都在
+  `etc/gem.svc.conf` 的 `[backup]`。結果附加在 `log/gem.backup.log`，
+  失敗時 cron 會寄信。
 - 現在就驗一次最新的備份：`gem.ctl verify-backup backup/gem/daily-<日期>`
 - 做大動作前先手動備份：`gem.ctl backup before-xxx`（不會被自動清掉）。
 
