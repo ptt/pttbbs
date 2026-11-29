@@ -61,6 +61,7 @@ the bytes of the BBS (Big5).
   cp [-name N] <root> <path/name> <to_root> <to_path>
                                      Copy (a directory is shared: copy on write)
   mv <root> <path/name> <to_root> <to_path>
+  rename <root> <path/name> <name>   Rename an entry in place (e.g. Note D4C1 SONGO)
   rm <root> <path/name>              Remove for good (a directory with all below it)
   delete [-by ID] <root> <path/name> Move to the trash of the area (as mbbsd deletes)
   trash <root>                       List the trash: name, kind, deleted, by, from
@@ -406,6 +407,27 @@ func run() int {
 			return fail(err)
 		}
 		fmt.Printf("%d %s\n", at, rec.Header.Name())
+
+	case "rename":
+		// Keeps the place, header and content; only the name changes.
+		if !need(3) {
+			return 2
+		}
+		path, name, err := splitEntry(args[1])
+		if err != nil {
+			return fail(err)
+		}
+		rec, _, _, err := cl.Entry(args[0], path, -1, name)
+		if err != nil {
+			return fail(err)
+		}
+		h := rec.Header
+		h.SetName(args[2])
+		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
+		if err != nil {
+			return fail(err)
+		}
+		r.Close()
 
 	case "rm":
 		if !need(2) {
