@@ -23,14 +23,17 @@ This file is encoded in UTF-8.
 
 ```bash
 make -C util install    # bin/lottery
-bin/lottery -c          # 列出跟樂透檔案不符的標記
-bin/lottery -f          # 依檔案修正 (一定要跑一次)
+bin/lottery -c          # 列出標記不符、開獎中斷、缺少項目的樂透
+bin/lottery -f          # 修正 (一定要跑一次)
 ```
 
 > - 這個 byte 以前可能存了舊的連署設定，不跑 `-f` 的話清單會多查一些看板，
 >   而更新前就開始的樂透不會列出來。
 > - 舊的 mbbsd 還會執行 `bin/openticket` 開獎 (不會清標記，之後 `-f` 可修正)；
 >   所有連線都換成新的 mbbsd 後就可以刪掉它。
+> - `-f` 也會修好卡住的看板：開獎中斷留下的 `ticket.end.lock` (超過一小時且沒有
+>   開獎在跑) 改回 `ticket.end`，可以重新開獎；舊版設定樂透中斷留下、沒有有效
+>   `ticket.items` 又沒人下注的 `ticket.end` 改名為 `ticket.end.bad`。有人下注的不動。
 
 ---
 ## anonid: 匿名管理編號的站台 key

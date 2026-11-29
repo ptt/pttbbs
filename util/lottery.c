@@ -5,17 +5,22 @@
  *     Draws the lottery of a board (mbbsd runs it when a moderator draws):
  *     pays the winners, or refunds with bet 99, and posts the result.
  *   lottery -c
- *     Lists the boards whose lottery mark (boardheader_t.lottery) differs
- *     from their ticket files.
+ *     Lists what is wrong with the lotteries of the boards: a lottery mark
+ *     (boardheader_t.lottery) that differs from the ticket files, a draw
+ *     that died (ticket.end.lock left), and a lottery without valid items
+ *     (ticket.items missing or with a bad price) that no one bet on.
  *   lottery -f
- *     Sets those marks from the files.
+ *     Fixes them: the draw is put back to be drawn again (ticket.end), and
+ *     the lottery without items is set aside as ticket.end.bad (or
+ *     ticket.bad); nothing with bets is touched.
  *
  * mbbsd lists the lotteries (X > Hot Topics > Lottery) from the marks in
  * the board cache: hold_lottery() marks a board before its lottery opens,
  * and -o clears the mark after the draw. A board is to be marked while it
  * has ticket, ticket.end or ticket.end.lock. The byte held an unused
  * petition limit before, so run -f once when upgrading, and again if the
- * marks are suspected to be wrong.
+ * marks are suspected to be wrong. Older mbbsd left a ticket.end without
+ * ticket.items when a moderator was cut off setting up a lottery.
  */
 #define _UTIL_C_
 #include "bbs.h"
@@ -166,35 +171,44 @@ draw(const char *board_name, int bet, const char *bm_userid)
     boardheader_t *bh = getbcache(bid);
     const char *brdname = bh->brdname;
 
-    char path[PATHLEN];
+    char path[PATHLEN], buf[PATHLEN], outcome[PATHLEN];
     setbpath(path, brdname);
+
+    // mbbsd renames ticket.end to ticket.end.lock before it runs this; run
+    // by hand, it is done here. The flock, kept until the end, tells a
+    // running draw from one that died (lottery_draw_stuck()).
+    setbfile(buf, brdname, FN_TICKET_LOCK);
+    setbfile(outcome, brdname, FN_TICKET_END);
+    if (!dashf(buf) && rename(outcome, buf) < 0) {
+        fprintf(stderr, "Error: no lottery to draw on '%s'.\n", brdname);
+        return 1;
+    }
+    if (lottery_lock_draw(brdname) < 0) {
+        fprintf(stderr, "Error: '%s' is being drawn.\n", brdname);
+        return 1;
+    }
 
     char betname[MAX_ITEM][MAX_ITEM_SIZE] = {{0}};
     int price = 100;
     int count = load_ticket_items_data(path, betname, &price);
-    if (count <= 0) {
-        fprintf(stderr, "Error: no ticket items on board '%s'.\n", brdname);
-        return 1;
-    }
-
-    if ((bet < 1 || bet > count) && bet != 99) {
-        fprintf(stderr, "Error: invalid winning bet %d (valid: 1..%d, or 99 for refund).\n", bet, count);
+    if (count <= 0 || ((bet < 1 || bet > count) && bet != 99)) {
+        if (count <= 0)
+            fprintf(stderr, "Error: no ticket items on board '%s'.\n", brdname);
+        else
+            fprintf(stderr, "Error: invalid winning bet %d (valid: 1..%d, or 99 for refund).\n", bet, count);
+        // Not drawn: to be drawn again, not left as a draw in progress.
+        rename(buf, outcome);
         return 1;
     }
 
     bignum_t ticket[MAX_ITEM] = {0};
     bignum_t total = load_records(path, ticket);
 
-    char buf[PATHLEN], outcome[PATHLEN];
-    setbfile(buf, brdname, FN_TICKET_LOCK);
     FILE *fp_lock = fopen(buf, "r");
     if (!fp_lock) {
-        setbfile(buf, brdname, FN_TICKET_END);
-        fp_lock = fopen(buf, "r");
-        if (!fp_lock) {
-            fprintf(stderr, "Error: neither lock file nor end file exists for '%s'.\n", brdname);
-            return 1;
-        }
+        fprintf(stderr, "Error: cannot open the lock file of '%s'.\n", brdname);
+        rename(buf, outcome);
+        return 1;
     }
 
     int win_idx = bet - 1; /* 0..count-1, or 98 for cancel/refund */
@@ -413,25 +427,75 @@ setting_up(const char *brdname)
     return busy;
 }
 
-// Lists (and with fix, sets) the lottery marks that differ from the files.
+// Sets aside an open or closed lottery without valid items: one no one bet
+// on, since none could (show_ticket_data() offers no bet without a price).
 static int
-check_marks(int fix)
+discard_broken(const char *brdname)
 {
-    int bid, marked = 0, wrong = 0, failed = 0;
+    static const char *const files[] = {
+        FN_TICKET, FN_TICKET_END, FN_TICKET_ITEMS,
+    };
+    char fn[PATHLEN], bad[PATHLEN];
+    int ret = 0;
+
+    for (size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        setbfile(fn, brdname, files[i]);
+        snprintf(bad, sizeof(bad), "%s.bad", fn);
+        if (dashf(fn) && rename(fn, bad) < 0)
+            ret = -1;
+    }
+    return ret;
+}
+
+// Lists (and with fix, fixes) what is wrong with the lotteries.
+static int
+check(int fix)
+{
+    int bid, marked = 0, wrong = 0, left = 0, failed = 0;
 
     for (bid = 1; bid <= num_boards(); bid++) {
         boardheader_t bh;
+        char fn[PATHLEN];
         int want;
 
-        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0])
+        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0] ||
+            (bh.brdattr & BRD_SYMBOLIC))
             continue;
-        want = !(bh.brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC)) &&
-               has_lottery(bh.brdname);
+        if (lottery_draw_stuck(bh.brdname)) {
+            printf("%s: a draw that died\n", bh.brdname);
+            wrong++;
+            if (fix && lottery_unstick_draw(bh.brdname) < 0) {
+                fprintf(stderr, "Error: cannot put back the draw of %s\n",
+                        bh.brdname);
+                failed++;
+            }
+        }
+        setbfile(fn, bh.brdname, FN_TICKET);
+        int open = dashf(fn);
+        setbfile(fn, bh.brdname, FN_TICKET_END);
+        if ((open || dashf(fn)) && !lottery_price(bh.brdname) &&
+            !setting_up(bh.brdname)) {
+            int bets = lottery_has_bets(bh.brdname);
+
+            printf("%s: no valid items%s\n", bh.brdname,
+                   bets ? ", with bets: left alone" : "");
+            if (bets)
+                left++;
+            else
+                wrong++;
+            if (fix && !bets && discard_broken(bh.brdname) < 0) {
+                fprintf(stderr, "Error: cannot set aside the lottery of %s\n",
+                        bh.brdname);
+                failed++;
+            }
+        }
+
+        want = !(bh.brdattr & BRD_GROUPBOARD) && has_lottery(bh.brdname);
         marked += want;
         // A mark set by hold_lottery() before the lottery opens is kept.
         if (!want == !bh.lottery || (!want && setting_up(bh.brdname)))
             continue;
-        printf("%s: %d -> %d\n", bh.brdname, bh.lottery, want);
+        printf("%s: lottery mark %d -> %d\n", bh.brdname, bh.lottery, want);
         wrong++;
         if (!fix)
             continue;
@@ -443,8 +507,9 @@ check_marks(int fix)
             failed++;
         }
     }
-    printf("%d boards with a lottery; %d marks %s, %d failed.\n", marked,
-           wrong - failed, fix ? "fixed" : "wrong", failed);
+    printf("%d boards with a lottery; %d problems %s, %d failed, "
+           "%d left alone.\n", marked, wrong - failed,
+           fix ? "fixed" : "found", failed, left);
     return failed || (!fix && wrong) ? 1 : 0;
 }
 
@@ -453,8 +518,8 @@ usage(const char *prog)
 {
     fprintf(stderr,
             "Usage: %s -o <board> <winning_bet_number (1..8 or 99)> [bm_userid]\n"
-            "       %s -c     list the wrong lottery marks\n"
-            "       %s -f     fix them\n", prog, prog, prog);
+            "       %s -c     list what is wrong with the lotteries\n"
+            "       %s -f     fix it\n", prog, prog, prog);
 }
 
 int
@@ -476,5 +541,5 @@ main(int argc, char **argv)
 
     if (!strcmp(mode, "-o"))
         return draw(argv[2], atoi(argv[3]), argc > 4 ? argv[4] : "");
-    return check_marks(!strcmp(mode, "-f"));
+    return check(!strcmp(mode, "-f"));
 }

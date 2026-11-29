@@ -445,6 +445,17 @@ int home_mail_close(home_mail_t *hm);
 int home_mail_end(home_mail_t *hm, const char *owner, const char *title,
                   int filemode);
 
+/* lottery.c: the files of a board lottery */
+/* ticket.items' price, or 0 if missing or outside the allowed range */
+int lottery_price(const char *brdname);
+int lottery_has_bets(const char *brdname);
+/* The flock a draw holds on ticket.end.lock: an fd to keep, or -1 */
+int lottery_lock_draw(const char *brdname);
+/* Whether ticket.end.lock was left by a draw that died */
+int lottery_draw_stuck(const char *brdname);
+/* Puts such a ticket.end.lock back as ticket.end, to draw again. 0, or -1 */
+int lottery_unstick_draw(const char *brdname);
+
 /* svc.c */
 #define SVC_CONNECT_TIMEOUT_US  10000  /* 10ms */
 #define SVC_READ_TIMEOUT_MS     50     /* 50ms */

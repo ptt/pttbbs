@@ -5,8 +5,6 @@
 #define MAX_ITEM_INPUT_LEN  9   //最大 每一項目(手動輸入時)名字長度
 #define MAX_SUBJECT_LEN 650	//8*81 = 648 最大 主題長度
 #define NARROW_ITEM_WIDTH   8   // old (narrow) item width
-#define LOTTERY_MIN_PRICE   10      // the price range hold_lottery() allows
-#define LOTTERY_MAX_PRICE   10000
 
 #ifndef GAMBLE_ACTION_DELAY_US
 #define GAMBLE_ACTION_DELAY_US  (0) // 每個動作之前的 delay
@@ -418,6 +416,8 @@ doesnt_catch_up:
     return -1;
 }
 
+static void lottery_mark(int bid, int on);
+
 int
 openticket(int bid)
 {
@@ -463,6 +463,7 @@ openticket(int bid)
 	// No lottery (any more): drop a leftover ticket.end.
 	setbfile(buf, bh->brdname, FN_TICKET_END);
 	unlink(buf);
+	lottery_mark(bid, 0);
         //Ptt:	有bug
         return 0;
     }
@@ -860,6 +861,19 @@ hold_lottery(void)
 	openticket(currbid);
 	return FULLUPDATE;
     } else if (dashf(genbuf)) {
+	// A draw that died leaves its lock for good: put it back to draw again.
+	if (lottery_draw_stuck(currboard)) {
+	    if (vans("上次開獎沒有完成，要恢復成待開獎嗎？[y/N] ") != 'y')
+		return FULLUPDATE;
+	    if (lottery_unstick_draw(currboard) < 0) {
+		vmsg("系統忙碌中，請稍後再試。");
+		return FULLUPDATE;
+	    }
+	    bof_modlog_t log;
+	    modlog(currboard, NULL, bof_modlog_init(&log, "恢復未完成的樂透開獎"));
+	    vmsg("已恢復成待開獎，可以重新開獎。");
+	    return FULLUPDATE;
+	}
 	vmsg(" 目前系統正在處理開獎事宜, 請結果出爐後再舉辦.......");
 	return FULLUPDATE;
     }

@@ -63,6 +63,8 @@
 #define FN_TICKET_USER    "ticket.user"  
 #define FN_TICKET_OUTCOME "ticket.outcome"
 #define FN_TICKET_BRDLIST "boardlist"
+#define LOTTERY_MIN_PRICE   10      // the price range of a lottery
+#define LOTTERY_MAX_PRICE   10000
 #define FN_MAIL_ACCOUNT_SYSOP "etc/mail_account_sysop"  // 帳號站長信箱列表
 #define FN_MAIL_ACCOUNT_SYSOP_DESC "etc/mail_account_sysop_desc"  // 帳號站長信箱說明
 #define FN_CONTENT_ALERT "etc/content/alert"  // Notes in content alerts (content.svc)
