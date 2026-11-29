@@ -103,7 +103,7 @@ int main(int argc, char **argv) {
 	    return 1;
 	}
 	fprintf(stderr, "Note: with nest.svc, do not move the output into a "
-		"board; see docs/nest_migration.md.\n");
+		"board; see docs/guide/nest_migration.md.\n");
     }
 
     for (int i = 2; i < argc; ++i) {

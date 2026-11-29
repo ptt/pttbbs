@@ -1,0 +1,8 @@
+# 維護速查
+
+各服務的維護速查（備份、取回、放回、查壞資料）在各自的目錄裡：
+
+- [nest.svc](../service/nest/RUNBOOK.md)：看板文章、推文、投票（`nest.ctl`）
+- [gem.svc](../service/gem/RUNBOOK.md)：精華區（`gem.ctl`）
+
+切換到 nest.svc 的步驟見 [nest_migration.md](guide/nest_migration.md)。

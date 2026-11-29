@@ -36,4 +36,4 @@ imported into nest.svc (dry run unless -w; -n N to try it on N posts of
 each board first; zstd -9 takes a few seconds for a 350 MB day, -l 19
 makes it 20% smaller in ~1.5 minutes).
 
-See docs/nest_migration.md.
+See docs/guide/nest_migration.md.

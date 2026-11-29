@@ -89,7 +89,7 @@ func (s *Server) Start() error {
 	log.Printf("[gem.svc] listening on %s", s.cfg.UnixSocket)
 	// A new site: what util/initbbs made in man/ is not here yet.
 	if roots, err := s.st.Roots(); err == nil && len(roots) == 0 {
-		log.Printf("[gem.svc] no gem area yet: run gem.ctl import-all once to import man/ (docs/INSTALL)")
+		log.Printf("[gem.svc] no gem area yet: run gem.ctl import-all once to import man/ (docs/INSTALL.md)")
 	}
 	return nil
 }

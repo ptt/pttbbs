@@ -439,7 +439,7 @@ creation, renaming and removal of boards follow gem.svc as well.
 
 A new site: `util/initbbs` still makes the gem areas it starts with in
 `man/` (the songbook and the moving board of `Note`); after `shmctl init`
-starts gem.svc, `gem.ctl import-all` imports them once (`docs/INSTALL`;
+starts gem.svc, `gem.ctl import-all` imports them once (`docs/INSTALL.md`;
 gem.svc logs a reminder while it has no area), and `man/` is no longer used.
 
 To switch: import everything (`gem.ctl import-all -users`), build with

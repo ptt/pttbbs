@@ -6,7 +6,7 @@
  * the boards they already run when the comments move to nest.svc
  * (CONFIG_NEST). New boards keep the default (edit and delete allowed),
  * and a moderator can change it in the board settings. Run it by hand, once,
- * when switching (see docs/nest_migration.md).
+ * when switching (see docs/guide/nest_migration.md).
  *
  * The board headers are written through BoF (bof_edit_community), which
  * updates .BRD and the board cache, and tells nest.svc where it is the

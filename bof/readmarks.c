@@ -12,7 +12,7 @@
 #include "bof_int.h"
 
 /**
- * The details of the files are in docs/brc.txt.
+ * The details of the files are in docs/tech/brc.txt.
  * v3: add last modified time for comment system. double max size.
  *     original time_t as 'create'.
  */

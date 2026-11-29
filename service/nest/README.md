@@ -8,7 +8,7 @@ boards, and the edit history of posts and comments, in databases instead
 of the files of `boards/`. mbbsd and the tools in `util/` reach it through
 BoF (`bof/`, `include/bof.h`) when built with `CONFIG_NEST`; the files of
 the boards (`.DIR`, `M.*`) then become its **cache**, written by nest.svc.
-How to switch a site to nest.svc is in `docs/nest_migration.md`.
+How to switch a site to nest.svc is in `docs/guide/nest_migration.md`.
 
 This file is for the operator: what is kept where, how to back it up, and
 how to restore all or part of it.
@@ -16,7 +16,7 @@ how to restore all or part of it.
 ## Data
 
 Each engine (one, or one per disk; see "Several disks" in
-`docs/nest_migration.md`) keeps in its data directory (default
+`docs/guide/nest_migration.md`) keeps in its data directory (default
 `$BBSHOME/db/nest.db/`, or each `engine` of `[engines]` in
 `etc/nest.svc.conf`):
 

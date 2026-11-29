@@ -1,169 +1,163 @@
-³o½g¤å¥ó»¡©ú§Ö³t¦w¸Ëªº¤èªk,
-¨ä¥L³Ì·s¦w¸Ë¬ÛÃö»¡©ú¥ç¥i°Ñ¦Ò: https://github.com/ptt/pttbbs/wiki ¤º®e
+# å¿«é€Ÿå®‰è£
 
-==============
-¥H root ªºÅv­­
-==============
+é€™ç¯‡æ–‡ä»¶èªªæ˜å¿«é€Ÿå®‰è£çš„æ–¹æ³•ï¼Œå…¶ä»–æœ€æ–°å®‰è£ç›¸é—œèªªæ˜äº¦å¯åƒè€ƒ
+https://github.com/ptt/pttbbs/wiki ã€‚
 
- ¦b¥D¾÷¤W¥[¤J¨â­Ó UID ¬° 9999 ªº±b¸¹¡A¤À§O¨ú¦W¬° bbs »P bbsadm¡C
- ®a¥Ø¿ı³]¬° /home/bbs¡AGroup «h¨ú¦W¥s bbs¡AGID=99¡C
- bbs ªº shell ³]¦¨ /home/bbs/bin/bbsrf¡A¤£³]±K½X¡C
- bbsadm ªº shell ³]¦¨ /bin/sh (©Î csh, bash, ¿ï³ßÅwªº§Y¥i)¨Ã³]©w±K½X¡C
+## ä»¥ root çš„æ¬Šé™
 
- ¥H Debian µ¥ Linux ¬°¨Ò:
+åœ¨ä¸»æ©Ÿä¸ŠåŠ å…¥å…©å€‹ UID ç‚º 9999 çš„å¸³è™Ÿï¼Œåˆ†åˆ¥å–åç‚º bbs èˆ‡ bbsadmã€‚
+å®¶ç›®éŒ„è¨­ç‚º `/home/bbs`ï¼ŒGroup å‰‡å–åå« bbsï¼ŒGID=99ã€‚
+bbs çš„ shell è¨­æˆ `/home/bbs/bin/bbsrf`ï¼Œä¸è¨­å¯†ç¢¼ã€‚
+bbsadm çš„ shell è¨­æˆ `/bin/sh`ï¼ˆæˆ– cshã€bashï¼Œé¸å–œæ­¡çš„å³å¯ï¼‰ä¸¦è¨­å®šå¯†ç¢¼ã€‚
 
- 1. ¥´ vipw, ¥[¤J©³¤U¨â¦æ
+ä»¥ Debian ç­‰ Linux ç‚ºä¾‹ï¼š
 
-    bbs::9999:99:PttBBS,,,:/home/bbs:/home/bbs/bin/bbsrf
-    bbsadm::9999:99:PttBBS,,,:/home/bbs:/bin/bash
+1. æ‰“ `vipw`ï¼ŒåŠ å…¥åº•ä¸‹å…©è¡Œ
 
- 2. °õ¦æ passwd bbsadm ³] bbsadmªº±K½X
+   ```
+   bbs::9999:99:PttBBS,,,:/home/bbs:/home/bbs/bin/bbsrf
+   bbsadm::9999:99:PttBBS,,,:/home/bbs:/bin/bash
+   ```
 
- 3. ¦b /etc/group ¤¤¥[¤J¤@¦æ
+2. åŸ·è¡Œ `passwd bbsadm` è¨­ bbsadm çš„å¯†ç¢¼
+3. åœ¨ `/etc/group` ä¸­åŠ å…¥ä¸€è¡Œ `bbs:x:99:`
+4. åŸ·è¡Œ `mkdir /home/bbs`
+5. åŸ·è¡Œ `chown -R bbs:bbs /home/bbs`
+6. åŸ·è¡Œ `chmod 700 /home/bbs`
 
-    bbs:x:99:
+ç•¶ç„¶ï¼Œä½ ä¹Ÿå¯ä»¥ç”¨ adduser æˆ– useradd ç­‰ç­‰ç¨‹å¼å¹«å¿™å»ºç«‹èˆ‡è¨­å®šã€‚
+å…¶å®ƒç’°å¢ƒï¼ˆå¦‚ FreeBSDï¼‰è«‹è‡ªè¡Œåƒç…§ç›¸é—œä½œæ¥­ç³»çµ±ä½¿ç”¨èªªæ˜ã€‚
 
- 4. °õ¦æ mkdir /home/bbs
+## ä»¥ä¸‹ç”¨ bbsadm çš„èº«ä»½
 
- 5. °õ¦æ chown -R bbs:bbs /home/bbs
+7. æ‚¨å¯ä»¥é€éä¸‹åˆ—æ–¹å¼ä¸‹è¼‰åˆ°æœ¬ç«™çš„åŸå§‹ç¨‹å¼ç¢¼ï¼š
+   https://github.com/ptt/pttbbs
 
- 6. °õ¦æ chmod 700 /home/bbs
+   é€™æ˜¯ç›®å‰ä¸»è¦é–‹ç™¼çš„ç‰ˆæœ¬ï¼Œä¹Ÿæ˜¯æ‰¹è¸¢è¸¢å¯¦æ¥­åŠå’Œæ‰¹è¸¢è¸¢å…”å…©å€‹ç«™å°æ‰€ä½¿ç”¨çš„ç‰ˆæœ¬ã€‚
+   åœ¨é€™å€‹ç‰ˆæœ¬ä¸­å«æœ‰æœ€æ–°çš„ç¨‹å¼ï¼Œä½†æ˜¯å¯èƒ½æœƒä¸ç©©å®šã€æœ‰ bugï¼Œç”šè‡³å’Œä¹‹å‰çš„ç‰ˆæœ¬ä¸ç›¸å®¹ã€‚
+   å»ºè­°æ‚¨æœ‰åŸºç¤çš„ç¨‹å¼èƒ½åŠ›ï¼Œä¸¦éš¨æ™‚æ³¨æ„ PttCurrent çœ‹æ¿ï¼ˆåœ¨ telnet://ptt.cc ä¸­ï¼Œ
+   æˆ–å¯ä»¥ä½¿ç”¨ç¶²é ç‰ˆæœ¬ http://www.ptt.cc/bbs/PttCurrent/index.html ï¼‰ï¼Œ
+   å°¤å…¶ç•¶æ‚¨åœ¨æ›´æ–°ç¨‹å¼çš„æ™‚å€™ã€‚éœ€å…ˆå®‰è£ gitï¼ˆè¨» 4ï¼‰ï¼š
 
- ·íµM¡A§A¤]¥i¥H¥Î adduesr ©Î useradd µ¥µ¥µ{¦¡À°¦£«Ø¥ß»P³]©w¡C
- ¨ä¥¦Àô¹Ò (¦p FreeBSD) ½Ğ¦Û¦æ°Ñ·Ó¬ÛÃö§@·~¨t²Î¨Ï¥Î»¡©ú¡C
+   ```
+   git clone http://github.com/ptt/pttbbs
+   ```
 
-====================
-¥H¤U¥Î bbsadm ªº¨­¥÷
-====================
+   æ‚¨å¯ä»¥åœ¨è©²ç›®éŒ„ä¸‹ç›´æ¥é€é git pull æ›´æ–°è‡³ pttbbs æœ€æ–°çš„æºç¢¼ï¼Œå¦‚ï¼š
 
- 7. ±z¥i¥H³z¹L¤U¦C¤è¦¡¤U¸ü¨ì¥»¯¸ªº­ì©lµ{¦¡½X:
-    https://github.com/ptt/pttbbs
-    ³o¬O¥Ø«e¥D­n¶}µoªºª©¥», ¤]¬O§å½ğ½ğ¹ê·~§{©M§å½ğ½ğ¨ß¨â­Ó¯¸¥x
-    ©Ò¨Ï¥Îªºª©¥». ¦b³o­Óª©¥»¤¤§t¦³³Ì·sªºµ{¦¡, ¦ı¬O¥i¯à·|¤£Ã­©w,
-    ¦³ bug, ¬Æ¦Ü©M¤§«eªºª©¥»¤£¬Û®e. «ØÄ³±z¦³°òÂ¦ªºµ{¦¡¯à¤O, ¨Ã
-    ÀH®Éª`·N PttCurrent ¬İªO (¦b telnet://ptt.cc ¤¤, ©Î¥i¥H¨Ï¥Î
-    ºô­¶ª©¥» http://www.ptt.cc/bbs/PttCurrent/index.html) , ¤×
-    ¨ä·í±z¦b§ó·sµ{¦¡ªº®É­Ô.
+   ```
+   cd /home/bbs/pttbbs; git pull; git rebase
+   ```
 
-    git clone http://github.com/ptt/pttbbs
+8. åˆ‡æ›åˆ° pttbbs çš„ç›®éŒ„ä¸‹ï¼ˆ`cd /home/bbs/pttbbs`ï¼‰
+9. å¦‚æœæ‚¨çš„ `pttbbs.conf` ä¸¦ä¸å­˜åœ¨ï¼Œå¯ä»¥æ‹·ä¸€ä»½é è¨­çš„ä¾†ç”¨ï¼š
+   `cp sample/pttbbs.conf pttbbs.conf`
+10. ä¾æ“šæ‚¨çš„é ˆæ±‚ï¼Œä¿®æ”¹ `pttbbs.conf`ã€‚
+    è«‹æ³¨æ„ï¼Œé è¨­çš„ `pttbbs.conf` æ˜¯çµ¦ç›¸ç•¶å¤§è¦æ¨¡çš„ bbs ç”¨çš„ï¼Œ
+    é€šå¸¸æ‚¨é ˆè¦é€²è¡Œä¿®æ”¹ä»¥ç¬¦åˆæ‚¨çš„é ˆæ±‚ã€‚
 
-    ±z¥i¥H¦b¸Ó¥Ø¿ı¤Uª½±µ³z¹L git pull §ó·s¦Ü pttbbs ³Ì·sªº·½½X. ¦p:
-    cd /home/bbs/pttbbs; git pull; git rebase
+    å¦‚æœæ˜¯åœ¨ 64bit çš„ä½œæ¥­ç³»çµ±ç·¨è­¯å®‰è£ PttBBSï¼Œ
+    è«‹è¨˜å¾—åœ¨ `pttbbs.conf` å–æ¶ˆä»¥ä¸‹å®šç¾©çš„è¨»è§£ï¼š
 
- 8. ¤Á´«¨ì pttbbs ªº¥Ø¿ı¤U ( cd /home/bbs/pttbbs )
-
- 9. ¦pªG±zªº pttbbs.conf¨Ã¤£¦s¦b, ¥i¥H«ş¤@¥÷¹w³]ªº¨Ó¥Î:
-     cp sample/pttbbs.conf pttbbs.conf
-
- 10.¨Ì¾Ú±zªº¶·¨D, ­×§ï pttbbs.conf
-    ½Ğª`·N, ¹w³]ªº pttbbs.conf¬Oµ¹¬Û·í¤j³W¼Òªº bbs¥Îªº.
-    ³q±`±z¶·­n¶i¦æ­×§ï¥H²Å¦X±zªº¶·¨D.
-
-    ¦pªG¬O¦b 64bit ªº§@·~¨t²Î½sÄ¶¦w¸Ë PttBBS
-    ½Ğ°O±o¦b pttbbs.conf ¨ú®ø¥H¤U¨â­Ó©w¸qªºµù¸Ñ¡G
-
+    ```
     #define SHMALIGNEDSIZE (1048576*4)
+    ```
 
-    * Linux ©Î¨ä¥¦ UNIX ¨t²ÎÀ³¸Ó¤w¦³¦w¸Ë GNU make (make).
-    * ¦pªG±z¬O¥Î BSD / MacOSX ¨t²Î, ½Ğ¥ı¥Ñ ports ¦w¸Ë gmake,
-      µM«á°õ¦æ gmake (©Î alias ¦¨ make).
+    - Linux æˆ–å…¶å®ƒ UNIX ç³»çµ±æ‡‰è©²å·²æœ‰å®‰è£ GNU makeï¼ˆmakeï¼‰ã€‚
+    - å¦‚æœæ‚¨æ˜¯ç”¨ BSD / MacOSX ç³»çµ±ï¼Œè«‹å…ˆç”± ports å®‰è£ gmakeï¼Œ
+      ç„¶å¾ŒåŸ·è¡Œ gmakeï¼ˆæˆ– alias æˆ makeï¼‰ã€‚
 
-    ¥H¤U¬O½sÄ¶«e«ØÄ³¥ı¦w¸Ëªº®M¥ó²M³æ¡A
-    ¥i¥H¥Î apt / yum µ¥®M¥óºŞ²z­û«ü¥OÀË¬d¦Û¤v¦³¨S¦³¦w¸Ë¨ì¡G
+    ä»¥ä¸‹æ˜¯ç·¨è­¯å‰å»ºè­°å…ˆå®‰è£çš„å¥—ä»¶æ¸…å–®ï¼Œå¯ä»¥ç”¨ apt / yum ç­‰å¥—ä»¶ç®¡ç†å“¡æŒ‡ä»¤æª¢æŸ¥è‡ªå·±æœ‰æ²’æœ‰å®‰è£åˆ°ï¼š
     gmake, ccache, clang, gcc, git, libevent-dev/libevent-devel,
     pkg-config/pkgconfig/pkgconf, python3
 
-    ·Q¥[³tªº¸ÜÁÙ¥i¥H¨Ï¥Î ckati+ninja:
-    ¥ı¦w¸Ë ckati ninja-build ¨â­Ó®M¥ó¡A¦b pttbbs/ ¤U¥´
-        ckati --ninja
-    ¤§«á­n­« build ¥´ ./ninja.sh §Y¥i¡C
-    (ª`·N clean ¤´µM­n¾a make clean)
+    æƒ³åŠ é€Ÿçš„è©±é‚„å¯ä»¥ä½¿ç”¨ ckati+ninjaï¼šå…ˆå®‰è£ ckati ninja-build å…©å€‹å¥—ä»¶ï¼Œ
+    åœ¨ `pttbbs/` ä¸‹æ‰“ `ckati --ninja`ï¼Œä¹‹å¾Œè¦é‡ build æ‰“ `./ninja.sh` å³å¯
+    ï¼ˆæ³¨æ„ clean ä»ç„¶è¦é  `make clean`ï¼‰ã€‚
 
-    mbbsd ¥i¥H¦³¦Û¤vªº ninja:
-        cd pttbbs/mbbsd
-        ckati --ninja all
-    ¤§«á´N¥i¥H¥´ ./ninja.sh ¶W§Ö½sÄ¶¤F
+    mbbsd å¯ä»¥æœ‰è‡ªå·±çš„ ninjaï¼š
 
- 11.(¦b /home/bbs/pttbbs ¤U)  °õ¦æ make clean; make all install
+    ```
+    cd pttbbs/mbbsd
+    ckati --ninja all
+    ```
 
- 12.¦pªG¬O·s¬[°_¨Óªº¯¸, ½Ğ°õ¦æ cd sample; make install
+    ä¹‹å¾Œå°±å¯ä»¥æ‰“ `./ninja.sh` è¶…å¿«ç·¨è­¯äº†ã€‚
 
- 13.°õ¦æ cd /home/bbs; bin/initbbs -DoIt
+11. ï¼ˆåœ¨ `/home/bbs/pttbbs` ä¸‹ï¼‰åŸ·è¡Œ `make clean; make all install`
+12. å¦‚æœæ˜¯æ–°æ¶èµ·ä¾†çš„ç«™ï¼Œè«‹åŸ·è¡Œ `cd sample; make install`
+13. åŸ·è¡Œ `cd /home/bbs; bin/initbbs -DoIt`
 
-¨ä¤¤²Ä 13 ¥H¤Î 14 ¨B¬Oµ¹²Ä¤@¦¸¦w¸Ëªº®É­Ô¨Ï¥Îªº,
-¦pªG±zªº BBS¤¤¤w¸g¦³¸ê®Æ¤F, ½Ğ°È¥²¤£­n°õ¦æ³o¨â­Ó¨BÆJ.
+å…¶ä¸­ç¬¬ 12 ä»¥åŠ 13 æ­¥æ˜¯çµ¦ç¬¬ä¸€æ¬¡å®‰è£çš„æ™‚å€™ä½¿ç”¨çš„ï¼Œ
+å¦‚æœæ‚¨çš„ BBS ä¸­å·²ç¶“æœ‰è³‡æ–™äº†ï¼Œè«‹å‹™å¿…ä¸è¦åŸ·è¡Œé€™å…©å€‹æ­¥é©Ÿã€‚
 
-°²¦p¤@¤Á³£«Ü¶¶§Qªº¸Ü, ³o¼Ë¤l¤j·§´N¦w¸Ë§¹¤F, ±µ¤U¨Ó¬O±Ò°Ê bbs ªº³¡¥÷.
+å‡å¦‚ä¸€åˆ‡éƒ½å¾ˆé †åˆ©çš„è©±ï¼Œé€™æ¨£å­å¤§æ¦‚å°±å®‰è£å®Œäº†ï¼Œæ¥ä¸‹ä¾†æ˜¯å•Ÿå‹• bbs çš„éƒ¨ä»½ã€‚
 
- 15.°õ¦æ /home/bbs/bin/shmctl init (*µù1, *µù2)
+15. åŸ·è¡Œ `/home/bbs/bin/shmctl init`ï¼ˆè¨» 1ã€è¨» 2ï¼‰
 
-    ­Y pttbbs.conf ¶}¤F CONFIG_GEM (ºëµØ°Ï¥Ñ gem.svc «O¦s), ²Ä¤@¦¸¦w¸Ë®É
-    ¦b shmctl init ±Ò°Ê gem.svc ¤§«á, ½Ğ¦A°õ¦æ¤@¦¸
-        /home/bbs/bin/gem.ctl import-all
-    §â initbbs «Ø¦b man/ ªººëµØ°Ï (¨Ò¦p Note ªOªºÂIºqºq¥»»P°ÊºA¬İªO)
-    ¶×¤J gem.svc, ¤§«á man/ ´N¤£¦A¨Ï¥Î. ¤w¦³¸ê®Æªº¯¸­n§ï¥Î CONFIG_GEM,
-    ½Ğ°Ñ¦Ò service/gem/README.md.
+    è‹¥ `pttbbs.conf` é–‹äº† `CONFIG_GEM`ï¼ˆç²¾è¯å€ç”± gem.svc ä¿å­˜ï¼‰ï¼Œç¬¬ä¸€æ¬¡å®‰è£æ™‚
+    åœ¨ `shmctl init` å•Ÿå‹• gem.svc ä¹‹å¾Œï¼Œè«‹å†åŸ·è¡Œä¸€æ¬¡
+    `/home/bbs/bin/gem.ctl import-all`ï¼Œ
+    æŠŠ initbbs å»ºåœ¨ `man/` çš„ç²¾è¯å€ï¼ˆä¾‹å¦‚ Note æ¿çš„é»æ­Œæ­Œæœ¬èˆ‡å‹•æ…‹çœ‹æ¿ï¼‰
+    åŒ¯å…¥ gem.svcï¼Œä¹‹å¾Œ `man/` å°±ä¸å†ä½¿ç”¨ã€‚å·²æœ‰è³‡æ–™çš„ç«™è¦æ”¹ç”¨ `CONFIG_GEM`ï¼Œ
+    è«‹åƒè€ƒ [service/gem/README.md](../service/gem/README.md)ã€‚
 
- 16.¥Î root °õ¦æ /home/bbs/bin/mbbsd -p 23 -d (*µù3)
-    ¨ä¤¤ -d ¬O«ü©w daemon mode. ­Y³s½u¦³°İÃD»İ­n¤è«K´ú¸Õ®É¥i¥H¥ı¤£¥[ -d¡A
-    ¥Î§Oµ¡ª½±µ¶i¦æ³s½u¥H¤è«K§ä¥X°İÃD¡C
+16. ç”¨ root åŸ·è¡Œ `/home/bbs/bin/mbbsd -p 23 -d`ï¼ˆè¨» 3ï¼‰ã€‚
+    å…¶ä¸­ `-d` æ˜¯æŒ‡å®š daemon modeã€‚è‹¥é€£ç·šæœ‰å•é¡Œéœ€è¦æ–¹ä¾¿æ¸¬è©¦æ™‚å¯ä»¥å…ˆä¸åŠ  `-d`ï¼Œ
+    ç”¨åˆ¥çª—ç›´æ¥é€²è¡Œé€£ç·šä»¥æ–¹ä¾¿æ‰¾å‡ºå•é¡Œã€‚
+17. æ¸¬è©¦æ•´å€‹ç³»çµ±æ˜¯å¦å®Œæˆï¼š`telnet localhost 23` çœ‹çœ‹ã€‚
 
- 17.´ú¸Õ¾ã­Ó¨t²Î¬O§_§¹¦¨:
-    telnet localhost 23 ¬İ¬İ
+    new ä¸€å€‹å¸³è™Ÿå« SYSOPï¼Œç„¶å¾Œ logout å† loginï¼Œé€™æ¨£å­å°±æœƒæ“æœ‰ç«™é•·æ¬Šé™å›‰~
+    é–‹æ¿ã€é–‹ç¾¤çµ„ï¼Œä»¥åŠæ¬å‹•ç¾¤çµ„çš„æ–¹æ³•è«‹çœ‹ ptt2.cc PttSrc æ¿çš„æ–‡æ‘˜ã€‚
 
-    new ¤@­Ó±b¸¹¥sSYSOP, µM«á logout¦A login, ³o¼Ë¤l´N·|¾Ö¦³¯¸ªøÅv­­Åo~
-    ¶}ªO, ¶}¸s²Õ, ¥H¤Î·h°Ê¸s²Õªº¤èªk½Ğ¬İ ptt2.cc PttSrc ªOªº¤åºK
+18. ç›¸é—œé€²éšåŠŸèƒ½è«‹åƒè€ƒ [guide/tools.md](guide/tools.md)
+19. ç‚ºäº†è®“é–‹æ©Ÿçš„æ™‚å€™æœƒè‡ªå·±æŠŠ bbsï¼ˆä»¥åŠæ‰€é ˆè¦çš„ç¨‹å¼ï¼‰è·‘èµ·ä¾†ï¼Œ
+    è‹¥æ‚¨ä½¿ç”¨ Linuxï¼Œæ‚¨å¯ä»¥åƒè€ƒ `/home/bbs/sample/rc.local` çš„å…§å®¹ï¼Œ
+    ä»¥ root æ¬Šé™å»ºç«‹ `/etc/rc.local` æª”æ¡ˆå°‡è©²å…§å®¹è¤‡è£½é€²å»ï¼Œä¸¦å°‡æ¬Šé™è¨­å®šå¯åŸ·è¡Œã€‚
 
- 18.¬ÛÃö¶i¶¥¥\¯à½Ğ°Ñ¦Ò ADVANCE
+    ä¹‹å¾Œæ‚¨å¯ä»¥é‡æ–°é–‹æ©Ÿè©¦è©¦çœ‹æ˜¯ä¸æ˜¯åœ¨é‡é–‹å¾Œå¯ä»¥æ­£å¸¸é‹ä½œ :)
 
- 19.¬°¤FÅı¶}¾÷ªº®É­Ô·|¦Û¤v§â bbs (¥H¤Î©Ò¶·­nªºµ{¦¡) ¶]°_¨Ó,
-    ­Y±z¨Ï¥Î Linux, ±z¥i¥H°Ñ¦Ò /home/bbs/sample/rc.local ªº¤º®e
-    ¥H root Åv­­«Ø¥ß /etc/rc.local ÀÉ®×±N¸Ó¤º®e½Æ»s¶i¥h, ¨Ã±NÅv­­³]©w¥i°õ¦æ
+20. pttbbs é ˆè¦å®šæ™‚åŸ·è¡Œä¸€äº›å° tool ä¾†ç¶­æŒç³»çµ±æ­£å¸¸é‹ä½œï¼š
+    reload cacheã€å‚™ä»½ã€ç¯€æ—¥é»æ­Œç­‰ç³»çµ±è³‡è¨Šï¼Œæˆ–å…¶å®ƒç‰¹æ®Šå¤–éƒ¨ç¨‹å¼ç­‰ç­‰ã€‚
+    è«‹ç”¨ bbs çš„æ¬Šé™åŸ·è¡Œ `crontab -e`ï¼Œå…§å®¹è«‹åƒç…§ `sample/crontab`
+    ï¼ˆåœ¨å¤§éƒ¨ä»½çš„æƒ…æ³ä¸‹ï¼Œç›´æ¥å°‡ `sample/crontab` å…§å®¹æ‹·å‚™é€²å»ï¼Œ
+    æˆ–æ˜¯ç›´æ¥ `crontab /home/bbs/pttbbs/sample/crontab` å³å¯ï¼‰ã€‚
+    ç¶­è­· nest.svcã€gem.svc çš„æ–¹å¼è¦‹ [RUNBOOK.md](RUNBOOK.md)ã€‚
 
-    ¤§«á±z¥i¥H­«·s¶}¾÷¸Õ¸Õ¬İ¬O¤£¬O¦b­«¶}«á¥i¥H¥¿±`¹B§@ :)
+21. åœ¨æŸäº›æƒ…æ³ä¸‹ï¼Œpttbbs æœƒé ˆè¦ä¸€äº›å…¶ä»–çš„ç¨‹å¼ä¾†è¼”åŠ©ã€‚
+    ä¸‹é¢åˆ—å‡ºæ‰€é ˆè¦çš„ç¨‹å¼ï¼Œç¨‹å¼æ‰€å±¬çš„è·¯å¾‘å¯ä»¥ä½¿ç”¨æŒ‡ä»¤æŸ¥è©¢ï¼š`type <ç¨‹å¼åç¨±>`
 
- 20.pttbbs ¶·­n©w®É°õ¦æ¤@¨Ç¤p tool ¨Óºû«ù¨t²Î¥¿±`¹B§@,
-    reload cache, ³Æ¥÷, ¸`¤éÂIºqµ¥¨t²Î¸ê°T¡A©Î¨ä¥¦¯S®í¥~³¡µ{¦¡µ¥µ¥.
-    ½Ğ¥Î bbsªºÅv­­, °õ¦æ crontab -e , ¤º®e½Ğ°Ñ·Ó sample/crontab
-    (¦b¤j³¡¥÷ªº±¡ªp¤U, ª½±µ±N sample/crontab ¤º®e«ş³Æ¶i¥h
-    ©Î¬Oª½±µ crontab /home/bbs/pttbbs/sample/crontab §Y¥i
+    - tar
+    - gzip
+    - rm
+    - perl
+    - lynx
 
- 21.¦b¬Y¨Ç±¡ªp¤U, pttbbs·|¶·­n¤@¨Ç¨ä¥Lªºµ{¦¡¨Ó»²§U.
+    æˆ‘å€‘å¤§éƒ¨ä»½çš„ perl script æœƒç”¨åˆ° `LocalVars.pm`ï¼Œè©²æª”æ¡ˆå…§è² è²¬å®šç¾©
+    å„åˆ¥æ©Ÿå™¨çš„è¨­å®šï¼ˆå¦‚å¤–éƒ¨ç¨‹å¼çš„è·¯å¾‘ï¼‰ã€‚
+    è«‹å°‡ `/home/bbs/pttbbs/sample/LocalVars.pm` è¤‡è£½ä¸€ä»½è‡³ `/home/bbs/bin/` ä¸‹ï¼Œ
+    ä¸¦ä¿®æ­£è©²æª”ä»¥ç¬¦åˆè²´ç’°å¢ƒçš„è¨­å®šã€‚
 
-    ¤U­±¦C¥X©Ò¶·­nªºµ{¦¡, µ{¦¡©ÒÄİªº¸ô®|¥i¥H¨Ï¥Î«ü¥O¬d¸ß: type <µ{¦¡¦WºÙ>
+    å¦å¤–åˆ—å‡ºæˆ‘å€‘ perl script æœƒç”¨åˆ°çš„ perl moduleï¼š
 
-        tar
-        gzip
-        rm
-        perl
-        lynx
+    - Mail::Sender
+    - IO::All
 
-    §Ú­Ì¤j³¡¥÷ªº perl script·|¥Î¨ì LocalVars.pm , ¸ÓÀÉ®×¤º­t³d©w¸q
-    ¦U§O¾÷¾¹ªº³]©w (¦p¥~³¡µ{¦¡ªº¸ô®|) .
-    ½Ğ±N /home/bbs/pttbbs/sample/LocalVars.pm ½Æ»s¤@¥÷¦Ü /home/bbs/bin/
-    ¤U, ¨Ã­×¥¿¸ÓÀÉ¥H²Å¦X¶QÀô¹Òªº³]©w.
+## è¨»
 
-    ¥t¥~¦C¥X§Ú­Ì perl script·|¥Î¨ìªº perl module
-        Mail::Sender
-        IO::All
-
-µù:
-1. ³o­Óµ{¦¡¬O¦b initial shared memory ¥Îªº, ¥u¦³¶}¾÷«á²Ä¤@¦¸°õ¦æ, ©Î¬O
-   §A¤â°Ê²M°£ shm «á¤~»İ­n°õ¦æ
-
-2. ¦pªG±z¶]¤F shmctl init ©Î uhash_loader ¨Ã¨S¦³¬İ¨ì
-      total XXXXX names loaded.
-   ¦Ó¬O¬İ¨ì¨ä¥Lªº¿ù»~°T®§
-    (¨Ò¦p [shmget error] key = 4cc, errno = 22: Invalid argument)
-   ¥i¯à¬O±z§@·~¨t²Î shared-memory ¤W­­¤£¨¬,
-   ½Ğ°Ñ¦Ò docs/FAQ ¤¤¥[¤j shared-memory ³¡¥÷ªº»¡©ú.
-
-3. bin/mbbsd -p 23 ¬O«ü©w­n bind 23 port, ¨Ì·Ó UNIX ³W©w, 1024 ¥H¤Uªº port
-   ¶·­n¦³ root Åv­­, ©Ò¥H¦pªG­n bind 23 port ªº¸Ü´N­n¥Î root ¥h°õ¦æ,
-   3000 port «h¤£»İ­n.
-   ½Ğ°Ñ¦Ò docs/ADVANCE ¦w¸Ë¦n bbsctl ,
-   ¤§«á±z´N¥i¥H³z¹L bbsctl ª½±µ¦b¨ä¥LÅv­­¤U (¦p bbsadm )
-   ¨Ó±Ò°Ê¥i¥H bind port 23 ªº mbbsd.
-   ¹ï©ó ptt/ptt2 ³W¼Òªº¶W¯Å¤j¯¸¡AÁÙ¦³¥t¤@­Ó¿ï¾Ü¬O¨Ï¥Î daemon/logind ¡C
-
-4. ±z¥²¶·¥ı¦w¸Ë git (½Ğ°Ñ¦Ò©x¤èºô¯¸ http://git-scm.com/ )
+1. é€™å€‹ç¨‹å¼æ˜¯åœ¨ initial shared memory ç”¨çš„ï¼Œåªæœ‰é–‹æ©Ÿå¾Œç¬¬ä¸€æ¬¡åŸ·è¡Œï¼Œ
+   æˆ–æ˜¯ä½ æ‰‹å‹•æ¸…é™¤ shm å¾Œæ‰éœ€è¦åŸ·è¡Œã€‚
+2. å¦‚æœæ‚¨è·‘äº† `shmctl init` æˆ– `uhash_loader` ä¸¦æ²’æœ‰çœ‹åˆ°
+   `total XXXXX names loaded.`
+   è€Œæ˜¯çœ‹åˆ°å…¶ä»–çš„éŒ¯èª¤è¨Šæ¯
+   ï¼ˆä¾‹å¦‚ `[shmget error] key = 4cc, errno = 22: Invalid argument`ï¼‰ï¼Œ
+   å¯èƒ½æ˜¯æ‚¨ä½œæ¥­ç³»çµ± shared-memory ä¸Šé™ä¸è¶³ï¼Œ
+   è«‹åƒè€ƒ [guide/FAQ.md](guide/FAQ.md) ä¸­åŠ å¤§ shared-memory éƒ¨ä»½çš„èªªæ˜ã€‚
+3. `bin/mbbsd -p 23` æ˜¯æŒ‡å®šè¦ bind 23 portï¼Œä¾ç…§ UNIX è¦å®šï¼Œ1024 ä»¥ä¸‹çš„ port
+   é ˆè¦æœ‰ root æ¬Šé™ï¼Œæ‰€ä»¥å¦‚æœè¦ bind 23 port çš„è©±å°±è¦ç”¨ root å»åŸ·è¡Œï¼Œ
+   3000 port å‰‡ä¸éœ€è¦ã€‚
+   è«‹åƒè€ƒ [guide/tools.md](guide/tools.md) å®‰è£å¥½ bbsctlï¼Œ
+   ä¹‹å¾Œæ‚¨å°±å¯ä»¥é€é bbsctl ç›´æ¥åœ¨å…¶ä»–æ¬Šé™ä¸‹ï¼ˆå¦‚ bbsadmï¼‰
+   ä¾†å•Ÿå‹•å¯ä»¥ bind port 23 çš„ mbbsdã€‚
+   å°æ–¼ ptt/ptt2 è¦æ¨¡çš„è¶…ç´šå¤§ç«™ï¼Œé‚„æœ‰å¦ä¸€å€‹é¸æ“‡æ˜¯ä½¿ç”¨ `daemon/logind`ã€‚
+4. æ‚¨å¿…é ˆå…ˆå®‰è£ gitï¼ˆè«‹åƒè€ƒå®˜æ–¹ç¶²ç«™ http://git-scm.com/ ï¼‰ã€‚

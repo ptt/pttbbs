@@ -1,0 +1,76 @@
+# 管理工具
+
+## bbsctl
+
+bbsctl 是一個很特別的程式，安裝有點複雜：
+
+1. 先用 bbsadm 的權限在 `util/` 下 `make bbsctl`
+2. 改成 root 的權限在 `util/` 下 `make installbbsctl`
+
+如此會把 bbsctl 安裝到 `$(BBSHOME)/bin/bbsctl` 下。
+我們會建議您將 bbsctl 所在目錄加進您的 path 裡面，
+或是建立 symbolic link 把 bbsctl 放到一個有設 path 的目錄
+（像是 `/usr/local/bin` 將是一個符合 FreeBSD 程式置放路徑的目錄）。
+您可以用 `ln -s $(BBSHOME)/bin/bbsctl /usr/local/bin/bbsctl`
+（其中 `$(BBSHOME)` 請用您所設的 bbs 路徑代替，如 `/home/bbs`），
+如此您將可以在任何一個目錄下使用 bbsctl。
+
+> [!WARNING]
+> bbsctl 是有 root setuid 的，這可能會有安全上的問題！
+
+其中 bbsctl 設計是只有該帳號有加入 bbsadm 這個 group 的人才能使用
+（關於如何設定 group 請見 [FAQ](FAQ.md)）。
+您應該至少要將 bbs 和 bbsadm 這兩個帳號加入 bbsadm 這個 group。
+
+您可以直接打 `bbsctl` 來看有什麼功能。主要的功能說明如下：
+
+1. `bbsctl start`：啟動 mbbsd 或 logind（須先跑 `shmctl init`）。
+   有 `etc/bindports.conf` 時照它的 `bbsctl mode`（`mbbsd`、`logind` 或 `multi`）
+   和裡面列的 port 啟動，範例見 `sample/etc/bindports*.conf`；
+   沒有的話用 mbbsd 聽 23、443、3000-3010。
+   以往因為要 bind port 23 須要 root 所以要手動 su，
+   不過現在有 bbsctl with setuid，請直接使用 `bbsctl start`。
+2. `bbsctl stop`：會將所有正在 listen 的 mbbsd、logind 都砍掉，已連線的使用者不受影響。
+3. `bbsctl restart`：即 `bbsctl stop; bbsctl start`。
+   主要是如果程式更新的話，可以透過這個來直接重跑。
+4. `bbsctl bbsadm`：若該使用者有加入 bbsadm 群組，則同於直接 su 成 bbsadm（不須密碼）。
+   如此您可以將某些有管理權限的使用者，透過 `/etc/group` 放進 bbsadm 的群組，
+   讓她們在 login 後可以直接用 `bbsctl bbsadm` 來換成 bbsadm 的權限。
+5. `bbsctl STOP`、`nonstopSTOP`：砍掉**所有** mbbsd（連已連線的使用者），
+   `fakeSTOP` 只列出會砍哪些；`ipcrm` 清掉所有 msg、shm、sem；
+   `test` 把目前目錄的 `mbbsd` 複製成 `testmbbsd`，以 bbsadm 在 port 9000 跑。
+
+## shmctl
+
+這隻程式主要是外部用來輔助 shared-memory 正常運作的，直接打 `shmctl` 會列出所有指令。
+
+1. `shmctl init`：開機後第一次執行（或手動清除 shm 後）用。
+   載入 uhash（`uhash_loader`）與 bcache，再啟動 BBS 的服務：
+   utmp、friend、search、stat、ipc、mail 這幾個 `*.svc`，以及依 `pttbbs.conf`
+   啟用的 entropy、activity、content、uquery、trackmail、nest（`CONFIG_NEST`）、
+   gem（`CONFIG_GEM`）。每個服務印一個記號：`+` 已啟動（或本來就在跑），
+   `-` 沒有 `bin/<名稱>.svc`，`!`、`?` 啟動失敗。
+2. `shmctl reset`：不重建 shm，直接清掉 uinfo/utmp/uhash 再重新初始化（同 init）。
+   `shmctl rebuild_utmp`：從目前的連線重建 utmp 表，不踢人。
+3. utmp 相關的指令現在都交給 utmp.svc（`service/utmp`）：
+   - `shmctl utmpfix` 即 `utmp.ctl fix`：清掉已經不存在的 process 留下的 utmp
+     record，並修好壞掉的表格連結。**process 還活著就不會被清**，
+     也不再踢 idle 的使用者；以前的 `-n`、`-t <秒>` 等參數已經沒有作用。
+   - 不必再用 crontab 定時跑 utmpfix：在 `etc/utmp.svc.conf` 設 `fix-interval`
+     （範例設 60s），utmp.svc 會自己定時做。
+   - `shmctl utmpsortd` 改成啟動 utmp.svc（更新間隔設在 `etc/utmp.svc.conf` 的
+     `interval`）；`utmpstatus`、`utmpreset`、`utmpwatch` 也都轉給 `utmp.ctl`。
+     沒有 `bin/utmp.ctl` 時，`utmpfix` 會直接失敗。
+4. 其他：`reloadbcache`、`fixbcache`、`reloadfcache`、`reloadpttcache` 重新載入或修好
+   各種 cache；`listpid`、`listbrd`、`hotboard`、`usermode`、`showstat` 看 shm 裡的
+   資料；`showglobal`、`setglobal` 看或改 `GLOBALVAR[]`。
+
+## Makefile 參數
+
+這些參數定義在最上層的 `pttbbs.mk`，所有用它的 Makefile 都適用：
+
+1. `make all`：一般的編譯，用 `OPTFLAGS` 的最佳化參數並加上 `-g`。
+2. `make DEBUG=1`：一般用來 debug 的情況下會用到，會定義 `DEBUG` 開啟一些 DEBUG 的程式碼，
+   並改用 `-g -O0` 編譯（同 `GDB=1`），以方便用 gdb 來 attach。
+3. `make NO_FORK=1`：定義 `NO_FORK`，這通常都是很特別的情況才會用到。
+4. `make PROFILING=1`：加上 `-pg` 做 profiling（同時開 `NO_FORK`）。
