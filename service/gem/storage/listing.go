@@ -82,6 +82,8 @@ const (
 	hdrFilenameLen = 22 // FNSIZE; the 6 bytes after are reserved (0)
 	hdrOwnerOff    = 34
 	hdrOwnerLen    = 14
+	hdrDateOff     = 48
+	hdrDateLen     = 6
 	hdrTitleOff    = 54
 	hdrTitleLen    = 65 // TTLEN + 1
 	hdrFilemodeOff = 124
@@ -134,6 +136,9 @@ func (h *Header) SetOwner(owner string) {
 	copy(h[hdrOwnerOff:hdrOwnerOff+hdrOwnerLen-1], owner)
 }
 
+// Date is fileheader_t.date ("11/29" or spaces).
+func (h *Header) Date() string { return string(cstr(h[hdrDateOff : hdrDateOff+hdrDateLen])) }
+
 // Filemode is fileheader_t.filemode.
 func (h *Header) Filemode() uint16 {
 	return binary.LittleEndian.Uint16(h[hdrFilemodeOff:])
@@ -170,12 +175,12 @@ type ListingID uint64
 // Totals counts a subtree as copies see it (shared trees count in each
 // place).
 type Totals struct {
-	Files   uint64
-	Dirs    uint64
-	Links   uint64
-	Missing uint64
-	Bytes   uint64 // of the files
-	Depth   uint64 // levels of directories below (0: no subdirectory)
+	Files   uint64 `json:"files"`
+	Dirs    uint64 `json:"dirs"`
+	Links   uint64 `json:"links"`
+	Missing uint64 `json:"missing"`
+	Bytes   uint64 `json:"bytes"` // of the files
+	Depth   uint64 `json:"depth"` // levels of directories below (0: no subdirectory)
 }
 
 // Nodes is the number of entries in the subtree.

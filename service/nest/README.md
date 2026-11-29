@@ -255,6 +255,39 @@ or the text in the files (`-utf8` makes that easier).
 Never start a second nest.svc on a backup with the same `BBSHOME`: at start
 it takes `.BRD` and renders into the live `boards/`.
 
+## Looking for bad data (`nest.ctl dump`)
+
+`nest.ctl dump` writes the posts as JSON Lines on stdout, for `jq` or a
+script, instead of writing Go each time. Read only, without nest.svc,
+like `extract-backup`. Without `-dir` it reads the data dirs of the
+engines in `nest.svc.conf`, which only works while nest.svc is stopped
+(Pebble locks them); otherwise take a backup and dump that.
+
+```
+nest.ctl backup check
+nest.ctl dump -dir $BBSHOME/db/nest.db/backup/check > all.jsonl
+nest.ctl dump -comments -votes -dir "$B" Test '#123' > test.jsonl   # B as above
+jq -c 'select(.type == "post" and .community == "")' all.jsonl   # community not in communities.db
+jq -c 'select(.bbs_invalid_utf8)' all.jsonl
+```
+
+- Communities are names or `#ID`; none means all. A name matches its
+  taken-down communities too. `-dir` takes commas and globs (quote them);
+  with several engines, give the backup of every engine.
+- Each `"post"` line is followed by its `"comment"` lines (`-comments`) and
+  `"vote"` lines (`-votes`). Names follow Lemmy (`community_id`,
+  `creator_id`, `name` for the title, `published`, `updated`, `deleted`,
+  `removed`, `locked`, `score`, `comments`); BBS-only fields start with
+  `bbs_` (`bbs_post_file`, `bbs_aid`, `bbs_floor`, `bbs_body_length`, ...).
+- Times are RFC 3339 in UTC. Text is UTF-8 as stored; lines with text that
+  is not valid UTF-8 have `bbs_invalid_utf8`. `-body` adds the post
+  bodies, `-ip` the IPs of comments and votes.
+- `creator_id` is the real person behind anonymous posts, and person IDs
+  exceed 2^53 (jq before 1.7 rounds them): do not hand dumps out.
+- It reads every post of each dir, in post ID order, without holding them
+  in memory; orphan comments and votes (of no post) are not dumped
+  (`nest.svc -verify` counts them).
+
 ## Putting content back
 
 ### Without a backup

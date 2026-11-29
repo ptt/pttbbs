@@ -68,6 +68,9 @@ the bytes of the BBS (Big5).
   purge [-days N] | purge <root> <name>
                                      Remove for good from the trash what it has had
                                      for more than N days (default 30), or one entry
+  dump [-backup DIR] [-trash] [-raw] [-blob] [root...]
+                                     Every entry of the areas (default all) as a line
+                                     of JSON, from a backup or a new checkpoint
   prune-missing [-n] [-by ID] [root...]
                                      Move the missing entries (broken links) of the
                                      areas (default all) to their trash; -n: list
@@ -673,6 +676,9 @@ func run() int {
 
 	case "extract-backup":
 		return extractBackup(args)
+
+	case "dump":
+		return runDump(args)
 
 	case "sharing":
 		if !need(1) {

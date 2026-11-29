@@ -36,6 +36,9 @@
   `nest.ctl extract-backup -utf8 -o /tmp/Test Test backup/nest/shard-*/daily-<日期>`
   （`-deleted` 連已刪的文章一起匯出；`index.jsonl` 有匿名文的真實作者，
   不要外流）
+- 查壞資料（每篇一行 JSON，給 jq 用）：
+  `nest.ctl dump -comments -votes -dir 'backup/nest/shard-*/daily-<日期>' [看板|#ID ...]`
+  （nest.svc 執行中不能讀 live 資料，要讀備份；同樣有匿名文的真實作者）
 
 ## 放回去
 

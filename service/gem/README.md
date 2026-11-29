@@ -396,6 +396,27 @@ stays across restarts, and goes with backups taken meanwhile.
   `util/dailybackup.pl` from before the switch): unpack it and `gem.ctl
   import -replace -dir <dir> <board>`, as the first import did.
 
+## Checking the data
+
+`gem.ctl dump` writes every entry as a line of JSON, for checks with `jq`
+or a script instead of a new command each time. It reads a backup
+(`-backup DIR`), or else asks gem.svc for a checkpoint (`BACKUP`, hard
+links, seconds) and removes it afterwards: never the live database.
+
+```
+gem.ctl dump > /tmp/gem.jsonl                       # all areas
+gem.ctl dump -trash -raw Test                       # one area, its trash, header bytes
+gem.ctl dump -backup $B | jq -c 'select(.kind=="missing" and .name=="")'
+```
+
+Each line has `root`, `path` (the directories), `index` (from 0; mbbsd
+shows index+1), `name`, `kind`, `owner`, `bbs_date`, `title` (UTF-8),
+`bbs_filemode`, `updated` (mtime); files `size` (`-blob`: the content
+hash), links `target`, directories `totals`, entries at the top of a trash
+`trash` (where they were, by whom, when), and with `-raw` `bbs_header`, the
+128 bytes of the record in hex (names or titles that are not text).
+Parents come before what is below them.
+
 ## mbbsd (CONFIG_GEM)
 
 With `CONFIG_GEM` in `pttbbs.conf`, mbbsd shows the gem areas with
