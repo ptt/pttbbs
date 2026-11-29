@@ -64,6 +64,8 @@ type Storage interface {
 	// MoveCommunity moves community name (with its posts, which keep their
 	// IDs) to engine shard and returns the number of posts moved.
 	MoveCommunity(name string, shard int) (int, error)
+	// RestoreCommunity makes the posts of a community what a backup has.
+	RestoreCommunity(opts RestoreCommunityOptions) (*RestoreCommunityResult, error)
 	// Communities returns the community registry.
 	Communities() *CommunityRegistry
 	PurgePost(postID uint64) error

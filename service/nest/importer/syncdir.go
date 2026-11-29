@@ -92,6 +92,9 @@ type SyncDirOptions struct {
 	// imported first, as ImportBoard would; those that cannot be are kept
 	// as they are, so that a rebuild never drops a post from .DIR.
 	Rebuild bool
+	// Discard drops the old records in a Rebuild instead of importing or
+	// keeping them (restore-community: their posts were replaced).
+	Discard bool
 	// Users resolves the authors of the posts that Rebuild imports.
 	Users UserResolver
 }
@@ -334,9 +337,12 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 	}
 
 	if opts.Rebuild {
-		kept, imported, err := importUnknownRecords(st, opts, boardDir, data, byFile)
-		if err != nil {
-			return nil, err
+		var kept []dirEntry
+		imported := 0
+		if !opts.Discard {
+			if kept, imported, err = importUnknownRecords(st, opts, boardDir, data, byFile); err != nil {
+				return nil, err
+			}
 		}
 		if imported > 0 {
 			if posts, err = st.ListPostMeta(opts.Board); err != nil {

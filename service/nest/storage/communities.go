@@ -56,6 +56,8 @@ type CommunityRegistry struct {
 
 	persons personTable // see persons.go
 
+	locks map[int64]CommunityLock // see communitylock.go
+
 	// assignShard chooses the shard of a new community; nil means 0.
 	assignShard ShardAssigner
 }
@@ -128,7 +130,7 @@ func OpenCommunityRegistry(dataDir string) (*CommunityRegistry, error) {
 	// All writes go through r.mu; a single connection avoids SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
 
-	if _, err := db.Exec(communitySchema + personSchema); err != nil {
+	if _, err := db.Exec(communitySchema + personSchema + communityLockSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("init community registry schema failed: %w", err)
 	}
@@ -140,6 +142,7 @@ func OpenCommunityRegistry(dataDir string) (*CommunityRegistry, error) {
 		byName:      make(map[string]int64),
 		byBID:       make(map[int]int64),
 		shardCounts: make(map[int]int),
+		locks:       make(map[int64]CommunityLock),
 	}
 	if err := r.load(); err != nil {
 		db.Close()
@@ -200,6 +203,9 @@ func (r *CommunityRegistry) load() error {
 		model.SortModerators(c.Moderators)
 	}
 	if err := mrows.Err(); err != nil {
+		return err
+	}
+	if err := r.loadLocks(); err != nil {
 		return err
 	}
 	return r.loadPersons()
@@ -690,6 +696,9 @@ func (r *CommunityRegistry) Purge(id int64) error {
 	if _, err := tx.Exec(`DELETE FROM mod_remove_community WHERE community_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM bbs_community_lock WHERE community_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM community WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("remove community #%d failed: %w", id, err)
 	}
@@ -700,6 +709,7 @@ func (r *CommunityRegistry) Purge(id int64) error {
 		delete(r.byName, communityKey(c.Name))
 	}
 	delete(r.byID, id)
+	delete(r.locks, id)
 	r.shardCounts[c.Shard]--
 	return nil
 }

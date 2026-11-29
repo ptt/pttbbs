@@ -370,6 +370,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 	}
 
 	cmd := strings.ToUpper(parts[0])
+	if r := s.lockedWrite(cmd, parts); r != "" {
+		conn.Write([]byte(r))
+		return
+	}
 	switch cmd {
 	case "API":
 		// API <method> <json_bytes>\n<json>
@@ -387,6 +391,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 		req := make([]byte, n)
 		if _, err := io.ReadFull(reader, req); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR read request failed: %v\n", err)))
+			return
+		}
+		if r := s.lockedAPI(parts[1], req); r != "" {
+			conn.Write([]byte(r))
 			return
 		}
 		api := &lemmy.Service{Storage: s.storage, SiteURL: s.cfg.SiteURL}
@@ -1689,6 +1697,18 @@ func (s *Server) handleIPC(conn net.Conn) {
 			return
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d %d\n", moved, collisions)))
+
+	case "LOCK_COMMUNITY":
+		s.handleLockCommunity(conn, parts)
+
+	case "UNLOCK_COMMUNITY":
+		s.handleUnlockCommunity(conn, parts)
+
+	case "LIST_COMMUNITY_LOCKS":
+		s.handleListCommunityLocks(conn)
+
+	case "RESTORE_COMMUNITY":
+		s.handleRestoreCommunity(conn, parts)
 
 	case "MOVE_COMMUNITY":
 		// MOVE_COMMUNITY <community> <shard>

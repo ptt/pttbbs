@@ -1449,6 +1449,18 @@ func run() int {
 			fmt.Printf("%s posts were left in '%s' as '%s' already has their post files.\n", parts[2], args[1], args[2])
 		}
 
+	case "restore-community":
+		return restoreCommunity(args[1:])
+
+	case "lock-community":
+		return lockCommunity(args[1:])
+
+	case "unlock-community":
+		return unlockCommunity(args[1:])
+
+	case "locks", "community-locks":
+		return listCommunityLocks()
+
 	case "move-community":
 		if len(args) < 3 {
 			return fail("Usage: nest.ctl move-community <community> <engine>")
@@ -1703,6 +1715,10 @@ Usage:
   nest.ctl rename-community <old> <new>
   nest.ctl merge-community <from> <to>
   nest.ctl move-community <community> <engine> (move to another engine)
+  nest.ctl restore-community [-keep-newer] [-dry-run] [-id N] <community> <backup_dir>...   (its posts as the backup has them)
+  nest.ctl lock-community <community> [reason]   (refuse writes to it, e.g. while restoring)
+  nest.ctl unlock-community <community>|#<id>
+  nest.ctl locks                             (the locked communities)
   nest.ctl remove-community <community> [reason] (posts are kept)
   nest.ctl purge-community <community>|#<id>  (removes all posts)
   nest.ctl vote <post> <user> [1|-1|0] [person_id] [ip] [ctime]

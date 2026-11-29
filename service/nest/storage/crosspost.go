@@ -145,7 +145,12 @@ func knownCrosspost(entries []crosspostEntry, cp *model.CrosspostRecord) bool {
 
 // crosspostOrigin returns the origin of post id, or nil if it is no copy.
 func (e *Engine) crosspostOrigin(id uint64) (*model.CrosspostOrigin, error) {
-	val, closer, err := e.postsDB.Get(model.EncodeCrosspostOriginKey(id))
+	return readCrosspostOrigin(e.postsDB, id)
+}
+
+// readCrosspostOrigin returns the origin of post id in posts.pebble db.
+func readCrosspostOrigin(db *pebble.DB, id uint64) (*model.CrosspostOrigin, error) {
+	val, closer, err := db.Get(model.EncodeCrosspostOriginKey(id))
 	if errors.Is(err, pebble.ErrNotFound) {
 		return nil, nil
 	}

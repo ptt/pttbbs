@@ -78,17 +78,9 @@ func ExportCommunity(opts ExportCommunityOptions) (*ExportCommunityResult, error
 		return nil, err
 	}
 
-	// All posts of a community are in one engine: try the dir of its
-	// shard first, and stop at the first dir that has any.
-	dirs := append([]string(nil), opts.Dirs...)
-	if shard >= 0 && len(dirs) > 1 {
-		for i, d := range dirs {
-			if m := shardDirRE.FindStringSubmatch(filepath.ToSlash(d)); m != nil && m[2] == strconv.Itoa(shard) {
-				dirs[0], dirs[i] = dirs[i], dirs[0]
-				break
-			}
-		}
-	}
+	// All posts of a community are in one engine: stop at the first dir
+	// that has any.
+	dirs := shardFirst(opts.Dirs, shard)
 	index, err := os.Create(filepath.Join(opts.TargetDir, exportIndexName))
 	if err != nil {
 		return nil, err
@@ -105,6 +97,20 @@ func ExportCommunity(opts ExportCommunityOptions) (*ExportCommunityResult, error
 		}
 	}
 	return res, index.Close()
+}
+
+// shardFirst returns dirs with the one of shard (if known) first.
+func shardFirst(dirs []string, shard int) []string {
+	dirs = append([]string(nil), dirs...)
+	if shard >= 0 && len(dirs) > 1 {
+		for i, d := range dirs {
+			if m := shardDirRE.FindStringSubmatch(filepath.ToSlash(d)); m != nil && m[2] == strconv.Itoa(shard) {
+				dirs[0], dirs[i] = dirs[i], dirs[0]
+				break
+			}
+		}
+	}
+	return dirs
 }
 
 // BackupCommunity is a row of communities.db.
@@ -208,28 +214,80 @@ func exportFromDir(dir string, res *ExportCommunityResult, opts ExportCommunityO
 	}
 	defer closeComments()
 
-	posts, err := postsDB.NewIter(&pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}})
-	if err != nil {
-		return false, err
-	}
-	defer posts.Close()
 	comments, err := commentsDB.NewIter(&pebble.IterOptions{LowerBound: []byte{'c'}, UpperBound: []byte{'d'}})
 	if err != nil {
 		return false, err
 	}
 	defer comments.Close()
 
-	// EncodeRFC822PostMeta writes CommunityID first; older records have an
-	// Encoding header before it.
-	want := []byte("CommunityID: " + strconv.FormatInt(res.CommunityID, 10) + "\n")
-	legacy := []byte("Encoding: ")
-	found := false
 	enc := json.NewEncoder(index)
 	enc.SetEscapeHTML(false)
-	for posts.First(); posts.Valid(); posts.Next() {
-		res.Scanned++
-		if opts.ProgressFn != nil && res.Scanned%100000 == 0 {
+	progress := func(scanned int) {
+		res.Scanned = scanned
+		if opts.ProgressFn != nil {
 			opts.ProgressFn(dir, res.Scanned, res.Exported)
+		}
+	}
+	return forCommunityPosts(postsDB, res.CommunityID, progress, func(id uint64, meta map[string]string) error {
+		p := postFromMeta(id, meta)
+		p.Community = res.Name
+		if p.DeletedOrRemoved() && !opts.Deleted {
+			res.Skipped++
+			return nil
+		}
+		if err := readPostExtras(postsDB, p); err != nil {
+			return err
+		}
+		cs, err := readAllComments(comments, id)
+		if err != nil {
+			return err
+		}
+		var data []byte
+		if opts.LegacyFormat {
+			data = RenderLegacyPostWithComments(p, cs, opts.Big5)
+		} else {
+			data = RenderPostWithComments(p, cs, opts.Big5)
+		}
+		file := p.PostFile
+		if file == "" || file == "-" || strings.ContainsAny(file, "/\\") || file == "." || file == ".." {
+			file = fmt.Sprintf("post-%d", id)
+		}
+		if err := os.WriteFile(filepath.Join(opts.TargetDir, file), data, 0644); err != nil {
+			return err
+		}
+		if err := enc.Encode(struct {
+			*model.Post
+			Content string `json:"content,omitempty"`
+			File    string `json:"bbs_export_file"`
+		}{Post: p, File: file}); err != nil {
+			return err
+		}
+		res.Exported++
+		return nil
+	})
+}
+
+// forCommunityPosts calls fn with the metadata of each post of community
+// cid in posts.pebble db, in the order of their IDs, and reports whether
+// there was any. progress (may be nil) gets the number of posts scanned,
+// every 100000 and at the end.
+func forCommunityPosts(db *pebble.DB, cid int64, progress func(scanned int), fn func(id uint64, meta map[string]string) error) (bool, error) {
+	posts, err := db.NewIter(&pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'n'}})
+	if err != nil {
+		return false, err
+	}
+	defer posts.Close()
+
+	// EncodeRFC822PostMeta writes CommunityID first; older records have an
+	// Encoding header before it.
+	want := []byte("CommunityID: " + strconv.FormatInt(cid, 10) + "\n")
+	legacy := []byte("Encoding: ")
+	found := false
+	scanned := 0
+	for posts.First(); posts.Valid(); posts.Next() {
+		scanned++
+		if progress != nil && scanned%100000 == 0 {
+			progress(scanned)
 		}
 		// Most posts are of other communities: skip them unparsed.
 		v := posts.Value()
@@ -246,47 +304,16 @@ func exportFromDir(dir string, res *ExportCommunityResult, opts ExportCommunityO
 			continue
 		}
 		meta := model.DecodeRFC822PostMeta(posts.Value())
-		if cid, _ := strconv.ParseInt(meta["CommunityID"], 10, 64); cid != res.CommunityID {
+		if c, _ := strconv.ParseInt(meta["CommunityID"], 10, 64); c != cid {
 			continue
 		}
 		found = true
-		p := postFromMeta(id, meta)
-		p.Community = res.Name
-		if p.DeletedOrRemoved() && !opts.Deleted {
-			res.Skipped++
-			continue
-		}
-		if err := readPostExtras(postsDB, p); err != nil {
+		if err := fn(id, meta); err != nil {
 			return found, err
 		}
-		cs, err := readAllComments(comments, id)
-		if err != nil {
-			return found, err
-		}
-		var data []byte
-		if opts.LegacyFormat {
-			data = RenderLegacyPostWithComments(p, cs, opts.Big5)
-		} else {
-			data = RenderPostWithComments(p, cs, opts.Big5)
-		}
-		file := p.PostFile
-		if file == "" || file == "-" || strings.ContainsAny(file, "/\\") || file == "." || file == ".." {
-			file = fmt.Sprintf("post-%d", id)
-		}
-		if err := os.WriteFile(filepath.Join(opts.TargetDir, file), data, 0644); err != nil {
-			return found, err
-		}
-		if err := enc.Encode(struct {
-			*model.Post
-			Content string `json:"content,omitempty"`
-			File    string `json:"bbs_export_file"`
-		}{Post: p, File: file}); err != nil {
-			return found, err
-		}
-		res.Exported++
 	}
-	if opts.ProgressFn != nil {
-		opts.ProgressFn(dir, res.Scanned, res.Exported)
+	if progress != nil {
+		progress(scanned)
 	}
 	return found, posts.Error()
 }

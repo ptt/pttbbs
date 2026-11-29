@@ -184,11 +184,17 @@ func (e *Engine) retargetCrossposts(fromID, toID int64, files map[string]bool) e
 // the same post. The revisions of the comments stay as they are when both
 // are the same.
 func (e *Engine) copyPostHistory(src *Engine, oldID, newID uint64, communityID int64) error {
+	return e.copyPostHistoryFrom(src.historyDB, src.commentsDB, src != e, oldID, newID, communityID)
+}
+
+// copyPostHistoryFrom is copyPostHistory from the history and comments
+// databases of another engine (other) or of e.
+func (e *Engine) copyPostHistoryFrom(historyDB, commentsDB *pebble.DB, other bool, oldID, newID uint64, communityID int64) error {
 	batch := e.historyDB.NewBatch()
 	defer batch.Close()
 
 	prefix := model.EncodePostHistoryPrefix(oldID)
-	iter, err := src.historyDB.NewIter(&pebble.IterOptions{
+	iter, err := historyDB.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
 		UpperBound: append(prefix, 0xff),
 	})
@@ -207,9 +213,9 @@ func (e *Engine) copyPostHistory(src *Engine, oldID, newID uint64, communityID i
 		return err
 	}
 
-	if src != e || newID != oldID {
+	if other || newID != oldID {
 		cPrefix := model.EncodeCommentPrefix(oldID)
-		cIter, err := src.commentsDB.NewIter(&pebble.IterOptions{
+		cIter, err := commentsDB.NewIter(&pebble.IterOptions{
 			LowerBound: cPrefix,
 			UpperBound: append(cPrefix, 0xff),
 		})
@@ -222,7 +228,7 @@ func (e *Engine) copyPostHistory(src *Engine, oldID, newID uint64, communityID i
 				continue
 			}
 			hPrefix := model.EncodeCommentHistoryPrefix(oldID, seq)
-			hIter, err := src.historyDB.NewIter(&pebble.IterOptions{
+			hIter, err := historyDB.NewIter(&pebble.IterOptions{
 				LowerBound: hPrefix,
 				UpperBound: append(hPrefix, 0xff),
 			})

@@ -1976,8 +1976,13 @@ func (e *Engine) VotePost(postID uint64, personName string, personID model.Perso
 
 // GetVotes returns all active votes for a post
 func (e *Engine) GetVotes(postID uint64) ([]*model.VoteRecord, error) {
+	return readVotes(e.votesDB, postID)
+}
+
+// readVotes returns the active votes of post postID in votes.pebble db.
+func readVotes(db *pebble.DB, postID uint64) ([]*model.VoteRecord, error) {
 	vPrefix := model.EncodeVotePrefix(postID)
-	iter, err := e.votesDB.NewIter(&pebble.IterOptions{
+	iter, err := db.NewIter(&pebble.IterOptions{
 		LowerBound: vPrefix,
 		UpperBound: append(vPrefix, 0xff),
 	})
@@ -2005,7 +2010,7 @@ func (e *Engine) GetVotes(postID uint64) ([]*model.VoteRecord, error) {
 			IP:         ip,
 		})
 	}
-	return votes, nil
+	return votes, iter.Error()
 }
 
 // GetVotesByCommunityFile returns all active votes for a post identified by community and postFile
