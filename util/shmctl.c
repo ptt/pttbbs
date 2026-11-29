@@ -646,6 +646,46 @@ int showstat(int argc GCC_UNUSED, char *argv[])
     return 0;
 }
 
+// The films of the moving board: one line each (its first non-empty line,
+// without ANSI), or film argv[1] in full.
+int showfilms(int argc, char **argv)
+{
+    if (argc > 1) {
+	int i = atoi(argv[1]);
+	if (i < 0 || i > SHM->last_film || i >= MAX_ADBANNER) {
+	    fprintf(stderr, "no film %d (0-%d)\n", i, SHM->last_film);
+	    return 1;
+	}
+	fputs(SHM->notes[i], stdout);
+	return 0;
+    }
+    printf("last_film=%d last_usong=%d (the menus come first, then the songs "
+	   "up to last_usong)\n", SHM->last_film, SHM->last_usong);
+    for (int i = 0; i <= SHM->last_film && i < MAX_ADBANNER; i++) {
+	const char *s = SHM->notes[i];
+	char line[64];
+	size_t n = 0;
+	while (*s == '\n' || *s == '\r' || *s == ' ')
+	    s++;
+	while (*s && *s != '\n' && n < sizeof(line) - 2) {
+	    if (*s == '\033') {
+		// ESC [ ... letter
+		for (s++; *s && !isalpha((unsigned char)*s); s++)
+		    ;
+		if (*s)
+		    s++;
+		continue;
+	    }
+	    if ((unsigned char)*s >= 0x80 && s[1])
+		line[n++] = *s++;
+	    line[n++] = *s++;
+	}
+	line[n] = '\0';
+	printf("%3d%c %s\n", i, i == SHM->last_usong ? '*' : ' ', line);
+    }
+    return 0;
+}
+
 int dummy(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     return 0;
@@ -678,6 +718,7 @@ struct Cmd {
     {hotboard,   "hotboard",   "list boards with the most bfriends. Options: [-h: see full usage]"},
     {usermode,   "usermode",   "list #users in the same mode"},
     {showstat,   "showstat",   "show statistics. Options: [-c: clear stats]"},
+    {showfilms,  "showfilms",  "list the films of the moving board (* last_usong). Options: [n: show film n]"},
     {testgap,    "testgap",    "test SHM->gap zeroness"},
 
     {dummy,      "\b\b\b\bMisc:", ""},
