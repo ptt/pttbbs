@@ -20,9 +20,10 @@ type ResolveStats struct {
 	Indexes int // a table of contents (KindIndex)
 	Broken  int // pointing nowhere, out of the gem areas, through a link
 	Loops   int // to a directory the link is in (or a loop of links)
+	Kept    int // to a file outside the gem areas that its area may link to
 }
 
-// Total is the number of links resolved.
+// Total is the number of links resolved (not Kept).
 func (s ResolveStats) Total() int { return s.Dirs + s.Files + s.Indexes + s.Broken + s.Loops }
 
 // maxLinkHops bounds a link to a link to a link...
@@ -42,6 +43,9 @@ type ResolveOptions struct {
 	IsIndex     func(target string) bool
 	IndexHeader func(h *Header, taken map[string]bool)
 	Logf        func(format string, args ...any)
+	// Keep tells a link that stays a link, to a file outside the gem
+	// areas that root may link to, and its target as kept. May be nil.
+	Keep func(root string, dir []string, target string) (string, bool)
 }
 
 type resolver struct {
@@ -152,6 +156,13 @@ func (r *resolver) listing(id ListingID, root string, path []string) (resolved, 
 				}
 				r.stats.Indexes++
 				continue
+			}
+			if r.opts.Keep != nil {
+				if t, ok := r.opts.Keep(root, path, e.Target); ok {
+					e.Target = t
+					r.stats.Kept++
+					continue
+				}
 			}
 			if err := r.link(e, root, path); err != nil {
 				return resolved{}, err

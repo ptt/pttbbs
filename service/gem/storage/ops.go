@@ -276,6 +276,29 @@ func (s *Store) SetHeader(r Ref, h Header) (Entry, error) {
 	return e, err
 }
 
+// SetLink makes the entry r names (not a directory) a link to target, a
+// file outside the gem areas (see config, [board] links), keeping its
+// header.
+func (s *Store) SetLink(r Ref, target string) (Entry, error) {
+	var e Entry
+	err := s.Update(func(t *Tx) error {
+		_, _, err := t.modifyEntry(r, func(l *Listing, i int) error {
+			old := &l.Entries[i]
+			if old.Kind == KindDir {
+				return errorf(ErrNotFile, "%s is a %s", r, old.Kind)
+			}
+			if err := t.decEntry(old); err != nil {
+				return err
+			}
+			l.Entries[i] = Entry{Header: old.Header, Kind: KindLink, Target: target, Mtime: time.Now().Unix()}
+			e = l.Entries[i]
+			return nil
+		})
+		return err
+	})
+	return e, err
+}
+
 // PutFile replaces the content of the file r names with data.
 func (s *Store) PutFile(r Ref, data []byte) (Entry, error) {
 	var e Entry

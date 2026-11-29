@@ -395,7 +395,7 @@ func extractBackup(args []string) int {
 	}
 	defer st.Close()
 	start := time.Now()
-	stats, err := legacy.ExportRoot(st, root, *out)
+	stats, err := legacy.ExportRoot(st, root, *out, "")
 	if err != nil {
 		return fail(err)
 	}

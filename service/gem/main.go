@@ -174,6 +174,7 @@ func main() {
 		DataDir:    cfg.DataDir,
 		Workers:    cfg.Workers,
 		Limits:     cfg.LimitsFor,
+		LinkFile:   cfg.LinkFile,
 	}, st)
 	if err := srv.Start(); err != nil {
 		st.Close()

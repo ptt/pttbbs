@@ -65,6 +65,23 @@ gem.ctl dump -backup backup/gem/daily-<日期> | jq -c 'select(.kind=="missing")
   精華區維護中。重開 gem.svc 也不會解鎖。
 - 放回備份內容前先鎖，確認沒問題再解鎖。
 
+## 精華區連到 etc/ 的檔案（例如進站畫面）
+
+匯入前是指向 `etc/` 的 symlink、匯入後變成 missing 的項目，可以改成連結，
+在 BBS 上看到和修改的就是 `etc/` 那個檔案：
+
+```
+# etc/gem.svc.conf，改完 gem.ctl restart
+[board Note]
+links = etc/
+
+gem.ctl link Note D2D4/D50D/S3FE93553 etc/Welcome_login.0
+gem.ctl ls Note D2D4/D50D        # 變成 file；gem.ctl dump 看得到 link 和目標
+```
+
+- 只有看板 `links` 列出的路徑開頭可以連；複製時只複製內容，不會把連結帶走。
+- 檔案本身不在 gem.svc 的備份裡，`etc/` 要另外備份。
+
 ## 常見狀況
 
 - `gem.ctl verify` 有錯：先 `gem.ctl backup`，再 `gem.ctl verify -fix`。

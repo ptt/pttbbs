@@ -148,9 +148,31 @@ Absolute targets are taken under BBSHOME or an old BBSHOME (`-old-home`,
 default `/home/bbs`), relative ones from the directory of the link, and
 `etc/SONGBOOK` and `etc/SONGO` as the links `util/initbbs` made.
 A link pointing nowhere, out of `man/` and `home/*/*/man`, or to a directory
-it is in (which would then hold itself) becomes missing, and is reported.
+it is in (which would then hold itself) becomes missing (keeping its target,
+which `dump` and `ls` show), and is reported.
 The links of man/ were live: a change of the target showed through them; the
-copies are not, and gem.svc has no links of its own.
+copies are not.
+
+### Links to files of BBSHOME
+
+A board may link to files of BBSHOME under the prefixes it is given, e.g. the
+welcome screens of `etc/` that the sysops edit in the gem area of Note:
+
+```
+[board Note]                   # in etc/gem.svc.conf
+links = etc/
+
+gem.ctl link Note D2D4/D50D/S3FE93553 etc/Welcome_login.0
+```
+
+Such a link is listed and read as that file (mbbsd sees a file) and a change
+is written to the file (a temporary file renamed over it), so the file is
+kept in one place only; `resolve-links` keeps the links to those files as
+links. Only `gem.ctl link` (`SET_LINK`) or an import makes one: a copy is
+of the content, never the link, and a link of a board that may not (e.g.
+moved or copied in a directory) reads nothing. Targets are relative to
+BBSHOME and must stay in it, symbolic links included. The files are not in
+the backups of gem.svc.
 
 ## Deleted entries
 

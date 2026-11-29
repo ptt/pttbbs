@@ -25,6 +25,10 @@ type Config struct {
 	Quota      storage.Limits            // of the gem areas of boards
 	UserQuota  storage.Limits            // of the mail folders of people
 	Boards     map[string]storage.Limits // lower(board): its own quotas
+	BBSHome    string
+	// Links are, by lower(board), the prefixes (relative to BBSHOME, e.g.
+	// "etc/") of the files its links may read and write ([board] links).
+	Links map[string][]string
 }
 
 // DefaultUserLimits are the quotas of a person's mail folder.
@@ -57,6 +61,8 @@ func Default(bbsHome string) *Config {
 		Quota:      storage.DefaultLimits,
 		UserQuota:  DefaultUserLimits,
 		Boards:     map[string]storage.Limits{},
+		BBSHome:    bbsHome,
+		Links:      map[string][]string{},
 	}
 }
 
@@ -87,6 +93,36 @@ func (c *Config) LimitsFor(root string) storage.Limits {
 		return c.UserQuota
 	}
 	return storage.Limits{}
+}
+
+// cleanRel cleans p, relative to BBSHOME; ok is false if it is absolute or
+// goes out of it.
+func cleanRel(p string) (string, bool) {
+	if p == "" || filepath.IsAbs(p) {
+		return "", false
+	}
+	p = filepath.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// LinkFile returns the file that a link of the gem area root to target
+// (relative to BBSHOME) reads and writes, if target is under a prefix the
+// board allows ([board] links).
+func (c *Config) LinkFile(root, target string) (string, bool) {
+	kind, name, _ := storage.SplitRoot(root)
+	t, ok := cleanRel(target)
+	if kind != "board" || !ok {
+		return "", false
+	}
+	for _, p := range c.Links[strings.ToLower(name)] {
+		if strings.HasPrefix(t, p+"/") {
+			return filepath.Join(c.BBSHome, t), true
+		}
+	}
+	return "", false
 }
 
 func expand(p, bbsHome string) string {
@@ -153,6 +189,8 @@ func setLimit(l *storage.Limits, key, val string) (bool, error) {
 //	bytes = 1G
 //	[board C_Chat]      # starts from [quota]; 0 is no limit
 //	nodes = 0
+//	[board Note]
+//	links = etc/        # its links may read and write files under these
 //	[user_quota]        # mail folders of people
 //	nodes = 20000
 func Load(path, bbsHome string) (*Config, error) {
@@ -241,6 +279,16 @@ func Load(path, bbsHome string) (*Config, error) {
 	for _, b := range boards {
 		l := c.Quota
 		for _, kv := range b.lines {
+			if kv[0] == "links" {
+				for _, f := range strings.Fields(kv[1]) {
+					p, ok := cleanRel(f)
+					if !ok {
+						return nil, fmt.Errorf("%s: [board %s]: links: bad prefix %q", path, b.board, f)
+					}
+					c.Links[strings.ToLower(b.board)] = append(c.Links[strings.ToLower(b.board)], p)
+				}
+				continue
+			}
 			known, err := setLimit(&l, kv[0], kv[1])
 			if !known {
 				err = fmt.Errorf("unknown key %q", kv[0])

@@ -169,7 +169,7 @@ func testImportExport(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "out")
-	if _, err := ExportRoot(st, "board:Test", out); err != nil {
+	if _, err := ExportRoot(st, "board:Test", out, ""); err != nil {
 		t.Fatal(err)
 	}
 	// The export has what .DIR lists (the empty record too, and the record

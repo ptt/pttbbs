@@ -35,6 +35,9 @@ type Config struct {
 	DataDir    string // where BACKUP <name> writes (DataDir/backup/<name>)
 	Workers    int    // readers per import
 	Limits     func(board string) storage.Limits
+	// LinkFile tells the file a link of root to target reads and writes,
+	// if its board may link to it (config.LinkFile). May be nil.
+	LinkFile func(root, target string) (string, bool)
 }
 
 // Server answers the commands of gem.svc.
@@ -421,7 +424,7 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d %d %d %d %d %d %d %d", len(l.Entries), len(ents), t.Files, t.Dirs, t.Links, t.Missing, t.Bytes, t.Depth)
 		buf := make([]byte, 0, protocol.RecordSize)
 		for i := range ents {
-			rec := protocol.FromEntry(&ents[i])
+			rec := s.record(board, &ents[i])
 			// The top of a trash: who deleted each entry, and when, in
 			// place of its owner and time (see TRASH for the rest).
 			if infos != nil {
@@ -453,7 +456,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%d %d", i, len(e.Target))
-		rec := protocol.FromEntry(&e)
+		rec := s.record(rf.Root, &e)
 		q.w.Write(rec.Append(nil))
 		q.w.WriteString(e.Target)
 		return nil
@@ -471,6 +474,14 @@ func (s *Server) dispatch(q *request) error {
 		role, err := roleArg(a, 4)
 		if err != nil {
 			return err
+		}
+		if data, mtime, ok, err := s.readLink(rf, role); ok || err != nil {
+			if err != nil {
+				return err
+			}
+			q.ok("%d %d", len(data), mtime)
+			q.w.Write(data)
+			return nil
 		}
 		data, e, err := s.st.ReadFileAs(rf.Root, rf.Path, rf.Index, rf.Name, role)
 		if err != nil {
@@ -529,6 +540,27 @@ func (s *Server) dispatch(q *request) error {
 		q.w.Write(rec.Append(nil))
 		return nil
 
+	case "SET_LINK":
+		// SET_LINK <root> <path> <index> <name> <target> -> OK\n<record>
+		// Makes the entry a link to target (relative to BBSHOME), which its
+		// board must allow ([board] links); see links.go.
+		a, err := q.need(5, "SET_LINK <root> <path> <index> <name> <target>")
+		if err != nil {
+			return err
+		}
+		rf, err := ref(a)
+		if err != nil {
+			return err
+		}
+		e, err := s.setLink(rf, a[4])
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		rec := s.record(rf.Root, &e)
+		q.w.Write(rec.Append(nil))
+		return nil
+
 	case "SET_HEADER":
 		// SET_HEADER <root> <path> <index> <name>\n<header> -> OK\n<record>
 		a, err := q.need(4, "SET_HEADER <root> <path> <index> <name>")
@@ -569,6 +601,13 @@ func (s *Server) dispatch(q *request) error {
 		data, err := q.payload(n)
 		if err != nil {
 			return err
+		}
+		if ok, err := s.writeLink(rf, data); ok || err != nil {
+			if err != nil {
+				return err
+			}
+			q.ok("")
+			return nil
 		}
 		if _, err := s.st.PutFile(rf, data); err != nil {
 			return err
@@ -651,7 +690,24 @@ func (s *Server) dispatch(q *request) error {
 		var e storage.Entry
 		var at int
 		if cmd == "COPY" {
-			e, at, err = s.st.Copy(rf, dboard, dpath, pos, hp)
+			// A link is never copied: what it reads is, if anything.
+			src, _, serr := s.st.Stat(rf.Root, rf.Path, rf.Index, rf.Name)
+			if serr == nil && src.Kind == storage.KindLink {
+				data, _, isLink, lerr := s.readLink(rf, storage.RoleAll)
+				if lerr != nil {
+					return lerr
+				}
+				if !isLink {
+					return &storage.Error{Code: storage.ErrNotFile.Code, Detail: "a link is not copied"}
+				}
+				h := src.Header
+				if hp != nil {
+					h = *hp
+				}
+				e, at, err = s.st.AddFile(dboard, dpath, pos, h, data)
+			} else {
+				e, at, err = s.st.Copy(rf, dboard, dpath, pos, hp)
+			}
 		} else {
 			e, at, err = s.st.Move(rf, dboard, dpath, pos, hp)
 		}
@@ -831,7 +887,7 @@ func (s *Server) dispatch(q *request) error {
 		if !filepath.IsAbs(a[1]) {
 			return badRequest("EXPORT: %q is not absolute", a[1])
 		}
-		stats, err := legacy.ExportRoot(s.st, root, a[1])
+		stats, err := legacy.ExportRoot(s.st, root, a[1], s.cfg.BBSHome)
 		if err != nil {
 			return err
 		}
@@ -1073,7 +1129,7 @@ func (s *Server) dispatch(q *request) error {
 		}
 		var problems []string
 		start := time.Now()
-		stats, err := legacy.ResolveLinks(s.st, s.cfg.BBSHome, olds, func(f string, args ...any) {
+		stats, err := legacy.ResolveLinks(s.st, s.cfg.BBSHome, olds, s.keepLink, func(f string, args ...any) {
 			p := fmt.Sprintf(f, args...)
 			log.Printf("[gem.svc] resolve links: %s", p)
 			problems = append(problems, p)

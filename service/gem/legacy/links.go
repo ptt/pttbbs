@@ -31,38 +31,54 @@ func cutPath(s, p string) (string, bool) {
 	return strings.TrimPrefix(rest, "/"), true
 }
 
-// LinkTargets maps man/ symbolic link targets (absolute under bbsHome or
-// oldHomes, or relative to the link) to gem areas, for storage.ResolveLinks.
-func LinkTargets(bbsHome string, oldHomes []string) storage.LinkTarget {
+// cleanHomes returns bbsHome and oldHomes, cleaned and absolute.
+func cleanHomes(bbsHome string, oldHomes []string) []string {
 	var homes []string
 	for _, h := range append([]string{bbsHome}, oldHomes...) {
 		if h = path.Clean(h); path.IsAbs(h) && h != "/" {
 			homes = append(homes, h)
 		}
 	}
-	return func(root string, dir []string, target string) (string, []string, bool) {
-		var p string
-		if path.IsAbs(target) {
-			target = path.Clean(target)
-			found := false
-			for _, h := range homes {
-				if rest, ok := cutPath(target, h); ok {
-					p, found = rest, true
-					break
-				}
+	return homes
+}
+
+// bbsPath returns the path relative to BBSHOME that a man/ link target
+// names (absolute under homes, or relative to the link in dir of root).
+func bbsPath(homes []string, root string, dir []string, target string) (string, bool) {
+	var p string
+	if path.IsAbs(target) {
+		target = path.Clean(target)
+		found := false
+		for _, h := range homes {
+			if rest, ok := cutPath(target, h); ok {
+				p, found = rest, true
+				break
 			}
-			if !found {
-				return "", nil, false
-			}
-		} else {
-			base := RootDir("", root)
-			if base == "" {
-				return "", nil, false
-			}
-			p = path.Join(append([]string{base}, append(dir, target)...)...)
 		}
-		p = path.Clean(p)
-		if p == ".." || strings.HasPrefix(p, "../") {
+		if !found {
+			return "", false
+		}
+	} else {
+		base := RootDir("", root)
+		if base == "" {
+			return "", false
+		}
+		p = path.Join(append([]string{base}, append(dir, target)...)...)
+	}
+	p = path.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// LinkTargets maps man/ symbolic link targets (absolute under bbsHome or
+// oldHomes, or relative to the link) to gem areas, for storage.ResolveLinks.
+func LinkTargets(bbsHome string, oldHomes []string) storage.LinkTarget {
+	homes := cleanHomes(bbsHome, oldHomes)
+	return func(root string, dir []string, target string) (string, []string, bool) {
+		p, ok := bbsPath(homes, root, dir, target)
+		if !ok {
 			return "", nil, false
 		}
 		for _, l := range etcLinks {
@@ -106,12 +122,22 @@ func splitManPath(p string) (string, []string, bool) {
 }
 
 // ResolveLinks resolves the man/ links of every gem area of st, and turns
-// links to .index into table of contents entries.
-func ResolveLinks(st *storage.Store, bbsHome string, oldHomes []string, logf func(format string, args ...any)) (storage.ResolveStats, error) {
-	return st.ResolveLinksWith(storage.ResolveOptions{
+// links to .index into table of contents entries. Links to files that
+// keep (may be nil) allows for their area stay links, to the path relative
+// to BBSHOME.
+func ResolveLinks(st *storage.Store, bbsHome string, oldHomes []string, keep func(root, target string) bool, logf func(format string, args ...any)) (storage.ResolveStats, error) {
+	opts := storage.ResolveOptions{
 		Target:      LinkTargets(bbsHome, oldHomes),
 		IsIndex:     isIndexLink,
 		IndexHeader: setIndexHeader,
 		Logf:        logf,
-	})
+	}
+	if keep != nil {
+		homes := cleanHomes(bbsHome, oldHomes)
+		opts.Keep = func(root string, dir []string, target string) (string, bool) {
+			p, ok := bbsPath(homes, root, dir, target)
+			return p, ok && keep(root, p)
+		}
+	}
+	return st.ResolveLinksWith(opts)
 }

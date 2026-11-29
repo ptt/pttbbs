@@ -62,6 +62,9 @@ the bytes of the BBS (Big5).
                                      Copy (a directory is shared: copy on write)
   mv <root> <path/name> <to_root> <to_path>
   rename <root> <path/name> <name>   Rename an entry in place (e.g. Note D4C1 SONGO)
+  link <root> <path/name> <target>   Make an entry a link to a file of BBSHOME (e.g.
+                                     etc/Welcome), shown and edited as that file; the
+                                     board must allow it ([board] links)
   rm <root> <path/name>              Remove for good (a directory with all below it)
   delete [-by ID] <root> <path/name> Move to the trash of the area (as mbbsd deletes)
   trash <root>                       List the trash: name, kind, deleted, by, from
@@ -413,6 +416,21 @@ func run() int {
 			return fail(err)
 		}
 		fmt.Printf("%d %s\n", at, rec.Header.Name())
+
+	case "link":
+		// The board must allow the target ([board] links of gem.svc.conf).
+		if !need(3) {
+			return 2
+		}
+		path, name, err := splitEntry(args[1])
+		if err != nil {
+			return fail(err)
+		}
+		r, err := cl.Do(fmt.Sprintf("SET_LINK %s %s -1 %s %s", args[0], protocol.Path(path), name, args[2]))
+		if err != nil {
+			return fail(err)
+		}
+		r.Close()
 
 	case "rename":
 		// Keeps the place, header and content; only the name changes.

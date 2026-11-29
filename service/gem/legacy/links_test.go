@@ -200,7 +200,7 @@ func TestResolveOldIndexLinks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stats, err := ResolveLinks(st, "/srv/bbs", nil, nil)
+	stats, err := ResolveLinks(st, "/srv/bbs", nil, nil, nil)
 	if err != nil || stats != (storage.ResolveStats{Indexes: 1}) {
 		t.Fatalf("%+v %v", stats, err)
 	}
@@ -208,5 +208,35 @@ func TestResolveOldIndexLinks(t *testing.T) {
 	e := &l.Entries[0]
 	if e.Kind != storage.KindIndex || e.Name() != IndexEntryName || string(e.Header.Title()) != string(indexTitle) {
 		t.Fatalf("%s %q %q", e.Kind, e.Name(), e.Header.Title())
+	}
+}
+
+// Links to files a board may link to ([board] links) stay links, to the
+// path relative to BBSHOME.
+func TestResolveKeepsAllowedLinks(t *testing.T) {
+	home := t.TempDir()
+	note := RootDir(home, "board:Note")
+	writeDir(t, note, hdr("W", "welcome"), hdr("X", "-> elsewhere"))
+	symlink(t, "/home/bbs/etc/Welcome", filepath.Join(note, "W"))
+	symlink(t, "/home/bbs/bin/mbbsd", filepath.Join(note, "X"))
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Note"}); err != nil {
+		t.Fatal(err)
+	}
+	keep := func(root, target string) bool { return root == "board:Note" && strings.HasPrefix(target, "etc/") }
+	stats, err := ResolveLinks(st, home, DefaultOldHomes, keep, nil)
+	if err != nil || stats.Kept != 1 || stats.Broken != 1 {
+		t.Fatalf("stats %+v %v", stats, err)
+	}
+	l, _ := st.List("board:Note", nil)
+	if e := l.Entries[0]; e.Kind != storage.KindLink || e.Target != "etc/Welcome" {
+		t.Fatalf("W: %s %q", e.Kind, e.Target)
+	}
+	if e := l.Entries[1]; e.Kind != storage.KindMissing {
+		t.Fatalf("X: %s", e.Kind)
 	}
 }

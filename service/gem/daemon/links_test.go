@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"pttbbs/gem/client"
+	"pttbbs/gem/config"
+	"pttbbs/gem/storage"
+)
+
+func TestLinks(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	os.MkdirAll(filepath.Join(home, "etc"), 0755)
+	welcome := filepath.Join(home, "etc", "Welcome")
+	os.WriteFile(welcome, []byte("old screen"), 0644)
+	os.Symlink("/etc/passwd", filepath.Join(home, "etc", "evil"))
+	conf := filepath.Join(home, "gem.svc.conf")
+	os.WriteFile(conf, []byte("[board Note]\nlinks = etc/\n"), 0644)
+	cfg, err := config.Load(conf, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(home, "gem.pebble"), NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sock := filepath.Join(os.TempDir(), fmt.Sprintf("gem-links-%d.sock", os.Getpid()))
+	defer os.Remove(sock)
+	srv := New(Config{BBSHome: home, UnixSocket: sock, LinkFile: cfg.LinkFile}, st)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	c := &client.Client{Socket: sock}
+	for _, r := range []string{"Note", "Other"} {
+		c.Simple("CREATE_ROOT " + r)
+		for _, n := range []string{"W", "E"} {
+			if _, _, err := c.Add("file", r, nil, -1, hdr(n, "screen "+n), []byte("in gem")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	link := func(root, name, target string) error {
+		r, err := c.Do(fmt.Sprintf("SET_LINK %s . -1 %s %s", root, name, target))
+		if err == nil {
+			r.Close()
+		}
+		return err
+	}
+	for _, bad := range [][2]string{{"Other", "etc/Welcome"}, {"Note", "bin/mbbsd"}, {"Note", "etc/../bin/x"}} {
+		if err := link(bad[0], "W", bad[1]); code(err) != "bbs_gem_link_not_allowed" {
+			t.Errorf("SET_LINK %s %s: %v", bad[0], bad[1], err)
+		}
+	}
+	if err := link("Note", "W", "etc/Welcome"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Listed and read as the file.
+	l, err := c.List("Note", nil, 0, -1)
+	if err != nil || l.Records[0].Kind != storage.KindFile || l.Records[0].Bytes != 10 {
+		t.Fatalf("LIST: %+v %v", l, err)
+	}
+	if got, err := c.Get("Note", nil, -1, "W"); err != nil || string(got) != "old screen" {
+		t.Fatalf("GET = %q %v", got, err)
+	}
+	// Written through.
+	if _, err := c.Simple("PUT Note . -1 W 10", []byte("new screen")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(welcome); string(got) != "new screen" {
+		t.Fatalf("etc/Welcome = %q", got)
+	}
+	// Copied as its content, never as a link.
+	if _, err := c.Simple("COPY Note . -1 W Other . -1 0"); code(err) != "bbs_gem_already_exists" {
+		t.Fatalf("COPY over a name: %v", err)
+	}
+	h := hdr("W2", "copy")
+	if _, _, err := c.CopyOrMove("COPY", storage.Ref{Root: "board:Note", Index: -1, Name: "W"}, "Other", nil, -1, &h); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ := st.Stat("board:Other", nil, -1, "W2"); e.Kind != storage.KindFile {
+		t.Fatalf("copy is a %s", e.Kind)
+	}
+	if got, _ := c.Get("Other", nil, -1, "W2"); string(got) != "new screen" {
+		t.Fatalf("copy = %q", got)
+	}
+	// A link out of BBSHOME through a symbolic link is not followed.
+	if err := link("Note", "E", "etc/evil"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Get("Note", nil, -1, "E"); err == nil {
+		t.Fatalf("GET through etc/evil = %q", got)
+	}
+}

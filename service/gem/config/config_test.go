@@ -50,3 +50,37 @@ bytes = 512M
 		t.Fatal("unknown key accepted")
 	}
 }
+
+func TestLinks(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "gem.svc.conf")
+	os.WriteFile(p, []byte("[board Note]\nlinks = etc/ some_dir/sub\n"), 0644)
+	c, err := Load(p, "/home/bbs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		root, target, want string
+	}{
+		{"board:Note", "etc/Welcome", "/home/bbs/etc/Welcome"},
+		{"board:note", "some_dir/sub/a/b", "/home/bbs/some_dir/sub/a/b"},
+		{"Note", "etc/Welcome", ""}, // not a root
+		{"board:Note", "etc", ""},
+		{"board:Note", "etcx/a", ""},
+		{"board:Note", "etc/../bin/mbbsd", ""},
+		{"board:Note", "/home/bbs/etc/Welcome", ""},
+		{"board:Other", "etc/Welcome", ""},
+		{"site", "etc/Welcome", ""},
+	} {
+		got, ok := c.LinkFile(x.root, x.target)
+		if got != x.want || ok != (x.want != "") {
+			t.Errorf("LinkFile(%s, %s) = %q %v, want %q", x.root, x.target, got, ok, x.want)
+		}
+	}
+	if l := c.LimitsFor("board:Note"); l != c.Quota {
+		t.Errorf("links changed the quotas: %+v", l)
+	}
+	os.WriteFile(p, []byte("[board Note]\nlinks = ../etc/\n"), 0644)
+	if _, err := Load(p, "/home/bbs"); err == nil {
+		t.Error("links out of BBSHOME accepted")
+	}
+}
