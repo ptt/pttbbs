@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"pttbbs/mailbox/store"
+	"pttbbs/svcstats"
 )
 
 const (
@@ -46,13 +48,17 @@ type Config struct {
 	DataDir string // where BACKUP <name> writes (DataDir/backup/<name>)
 	Store   *store.Store
 	Verbose bool
+	// StatsLog gets a line of JSON of the counts of the commands and of
+	// the cache writes a day ("": none).
+	StatsLog string
 }
 
 // Server serves a Store on a socket.
 type Server struct {
-	cfg  Config
-	bbs  Users
-	stop chan struct{}
+	cfg   Config
+	bbs   Users
+	stop  chan struct{}
+	stats *svcstats.Recorder
 }
 
 // NewServer makes a Server.
@@ -60,7 +66,7 @@ func NewServer(cfg Config, users Users) (*Server, error) {
 	if cfg.Store == nil || cfg.Socket == "" {
 		return nil, errors.New("mailbox.svc: no store or socket")
 	}
-	return &Server{cfg: cfg, bbs: users, stop: make(chan struct{})}, nil
+	return &Server{cfg: cfg, bbs: users, stop: make(chan struct{}), stats: svcstats.New()}, nil
 }
 
 // SocketPath is the socket of mailbox.svc under BBSHOME.
@@ -114,7 +120,45 @@ func (s *Server) Start() error {
 		close(s.stop)
 		l.Close()
 	}()
-	return s.serve(l)
+	logged := make(chan struct{})
+	if s.cfg.StatsLog != "" {
+		go func() {
+			defer close(logged)
+			svcstats.Daily(s.stop, s.writeReport)
+		}()
+	} else {
+		close(logged)
+	}
+	err = s.serve(l)
+	<-logged
+	return err
+}
+
+// report is the reply of STATS and a line of cfg.StatsLog: the commands,
+// and what keeping the cache (home/<c>/<id>/) wrote.
+func (s *Server) report(take bool) svcstats.Report {
+	rep := s.stats.Report(take)
+	rep.Extra = map[string]any{"cache": s.cfg.Store.CacheCounters(take)}
+	return rep
+}
+
+func (s *Server) writeReport() {
+	rep := s.report(true)
+	c := rep.Extra["cache"].(store.CacheCounters)
+	log.Printf("[mailbox.svc] Stats: %d commands; cache: %d files (%d bytes), %d links, "+
+		"%d removed, .DIR %d appends %d replaces %d removes %d rewrites (%d bytes)",
+		total(rep), c.Files, c.FileBytes, c.Links, c.Removed, c.DirAppends,
+		c.DirReplaces, c.DirRemoves, c.DirWrites, c.DirBytes)
+	if err := svcstats.Append(s.cfg.StatsLog, rep); err != nil {
+		log.Printf("[mailbox.svc] Stats log: %v", err)
+	}
+}
+
+func total(rep svcstats.Report) (n int64) {
+	for _, c := range rep.Commands {
+		n += c.Count
+	}
+	return n
 }
 
 func (s *Server) serve(l net.Listener) error {
@@ -268,10 +312,13 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 	q := &boxRequest{codec: s.cfg.Store.Codec(), args: args, r: r, w: w}
-	if err := s.dispatchBox(q); err != nil {
+	start := time.Now()
+	err = s.dispatchBox(q)
+	if err != nil {
 		w.Reset(conn) // drop a partial reply
 		q.fail(err)
 	}
+	s.stats.Observe(strings.ToUpper(args[0]), time.Since(start), err != nil)
 }
 
 func (s *Server) dispatchBox(q *boxRequest) error {
@@ -683,6 +730,12 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		m := st.Metrics()
 		q.ok("%d", len(m))
 		q.w.WriteString(m)
+
+	case "STATS":
+		b, _ := json.MarshalIndent(s.report(false), "", "  ")
+		b = append(b, '\n')
+		q.ok("%d", len(b))
+		q.w.Write(b)
 
 	default:
 		return boxBad("unknown command %q", cmd)

@@ -195,6 +195,8 @@ func main() {
 		DataDir: *dataDir,
 		Store:   st,
 		Verbose: *verbose,
+		// Archived by rotatelog (sample/etc/rotatelog.conf).
+		StatsLog: filepath.Join(bbsHome, "log", "mailbox.stats.jsonl"),
 	}, bbsUsers{})
 	if err != nil {
 		log.Fatalf("[mailbox.svc] %v", err)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"pttbbs/mailbox/client"
 	"pttbbs/mailbox/store"
+	"pttbbs/svcstats"
 )
 
 // fakeBBS knows the users, by their registered ids.
@@ -311,5 +313,43 @@ func TestBoxUTF8(t *testing.T) {
 	}
 	if _, err := cl.CreateUTF8("Tester", "", "Tester", 0, "x", "t", []byte("\xa4\xba")); !client.IsCode(err, "invalid_body_field") {
 		t.Errorf("not UTF-8: %v", err)
+	}
+}
+
+func TestStats(t *testing.T) {
+	e := newBoxEnv(t)
+	cl := e.cl
+	m, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "hi", 0), []byte("content"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cl.Create("Alice", "Alice", "Tester", boxHeader("Tester", "hi", store.FileRead), nil,
+		&store.Ref{Mailbox: "Tester", Filename: m.Filename()}); err != nil {
+		t.Fatal(err)
+	}
+	cl.Do("NO_SUCH_COMMAND")
+	out, err := cl.Stats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep struct {
+		Commands map[string]svcstats.Command
+		Extra    struct{ Cache store.CacheCounters }
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	c := rep.Extra.Cache
+	if rep.Commands["CREATE_PRIVATE_MESSAGE"].Count != 2 || rep.Commands["NO_SUCH_COMMAND"].Errors != 1 ||
+		c.Files != 1 || c.FileBytes != 7 || c.Links != 1 || c.DirAppends != 2 || c.DirBytes != 2*store.HeaderSize {
+		t.Fatalf("stats %s", out)
+	}
+	e.s.cfg.StatsLog = filepath.Join(e.home, "log", "mailbox.stats.jsonl")
+	e.s.writeReport()
+	if b, err := os.ReadFile(e.s.cfg.StatsLog); err != nil || !strings.Contains(string(b), `"links":1`) {
+		t.Fatalf("log %q: %v", b, err)
+	}
+	if after := e.s.report(false); after.Extra["cache"].(store.CacheCounters).Files != 0 {
+		t.Fatalf("not taken: %+v", after)
 	}
 }

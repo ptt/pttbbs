@@ -48,6 +48,7 @@ Commands:
   locks
   verify [-fix]                  Check references, keys and contents
   metrics                        Pebble's metrics
+  stats                          counts of commands and cache writes since the last stats log line
   backup [name|/abs/path]        Pebble checkpoint (default under db/mailbox.db/backup)
   daily-backup [flags] [name]    For cron: checkpoint, copy, verify, prune
                                  ([backup] of etc/mailbox.svc.conf; -h)
@@ -362,6 +363,13 @@ func run() int {
 
 	case "metrics":
 		m, err := cl.Metrics()
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Print(m)
+
+	case "stats":
+		m, err := cl.Stats()
 		if err != nil {
 			return fail(err)
 		}

@@ -142,6 +142,7 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	var fileSize uint64
 	if src != nil && !src.Deleted &&
 		linkFile(s.cache.Path(src.Mailbox, src.Filename()), path) == nil {
+		s.counts.links.Add(1)
 		fileSize = src.FileSize
 	} else {
 		out := s.opts.Codec.ContentOut(content)
@@ -149,6 +150,7 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 			os.Remove(path)
 			return nil, errorf(ErrCreate, "%s: %v", box, err)
 		}
+		s.counts.file(len(out))
 		fileSize = uint64(len(out))
 	}
 
@@ -258,6 +260,8 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if out != nil {
 		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
 			s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
+		} else {
+			s.counts.file(len(out))
 		}
 	}
 	h := m.Header(s.opts.Codec)
@@ -426,6 +430,8 @@ func (s *Store) Delete(mailbox, by string, filenames []string) (int, error) {
 	for _, n := range names {
 		if err := os.Remove(s.cache.Path(box, n)); err != nil && !os.IsNotExist(err) {
 			s.logf("remove %s %s: %v", box, n, err)
+		} else if err == nil {
+			s.counts.removed.Add(1)
 		}
 	}
 	return len(done), nil
@@ -466,8 +472,11 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 	if err := s.commit(c); err != nil {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
-	if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), s.opts.Codec.ContentOut(content)); err != nil {
+	out := s.opts.Codec.ContentOut(content)
+	if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
 		s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
+	} else {
+		s.counts.file(len(out))
 	}
 	if recs, err := records(s.db, lbox); err != nil {
 		s.logf("render %s: %v", mailbox, err)

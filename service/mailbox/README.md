@@ -88,6 +88,15 @@ bof/include/bof.h), which sends the commands below.
 A new mail alerts its recipient if online (`ALERT_NEW_MAIL`) unless it is
 created read (`FILE_READ`).
 
+mailbox.svc counts each command (how many, failed, microseconds summed and
+the longest) and what it writes to the cache: mail files (`files`,
+`file_bytes`), hard links of copies (`links`), files `removed`, and `.DIR`
+records appended, replaced, removed, whole rewrites and their bytes, and
+renders. It appends them as a line of JSON a day (and when it stops) to
+`$BBSHOME/log/mailbox.stats.jsonl`; `mailbox.ctl stats` shows them since.
+These tell what keeping the cache costs, e.g. to decide which mailboxes
+need it.
+
 ## Protocol
 
 `$BBSHOME/run/mailbox.svc.sock` (0660). One command per connection: a
@@ -147,6 +156,7 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_UNLOCK_MAILBOX <mailbox or *>` | `OK <0 or 1>` (whether it was locked) |
 | `BBS_MAILBOX_LOCKS` | `OK <n>`, n lines `<mailbox> <since> <reason>` |
 | `METRICS` | `OK <bytes>`, Pebble's metrics |
+| `STATS` | `OK <bytes>`, the counts of the commands and the cache writes as JSON (svcstats) |
 
 ## Locks
 

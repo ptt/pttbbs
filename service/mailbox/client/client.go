@@ -441,7 +441,16 @@ func (c *Client) Locks() ([]store.Lock, error) {
 
 // Metrics are Pebble's metrics of mailbox.svc.
 func (c *Client) Metrics() (string, error) {
-	r, err := c.Do("METRICS")
+	return c.text("METRICS")
+}
+
+// Stats is the reply of STATS (JSON).
+func (c *Client) Stats() (string, error) {
+	return c.text("STATS")
+}
+
+func (c *Client) text(cmd string) (string, error) {
+	r, err := c.Do(cmd)
 	if err != nil {
 		return "", err
 	}

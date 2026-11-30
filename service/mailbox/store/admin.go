@@ -20,6 +20,7 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	if err := s.noCache(); err != nil {
 		return 0, 0, err
 	}
+	s.counts.renders.Add(1)
 	unlock := s.lock(mailbox)
 	defer unlock()
 	recs, err := s.records(mailbox)
@@ -48,9 +49,11 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 		if err != nil {
 			return len(ms), restored, err
 		}
-		if err := WriteFileAtomic(path, s.opts.Codec.ContentOut(data)); err != nil {
+		out := s.opts.Codec.ContentOut(data)
+		if err := WriteFileAtomic(path, out); err != nil {
 			return len(ms), restored, errorf(ErrStorage, "write %s: %v", path, err)
 		}
+		s.counts.file(len(out))
 		restored++
 	}
 	return len(ms), restored, nil

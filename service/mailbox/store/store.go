@@ -200,6 +200,7 @@ type Store struct {
 	nextID atomic.Uint64
 	closed atomic.Bool
 	locks  lockSet
+	counts cacheCounts
 }
 
 type quietLogger struct{}
@@ -269,7 +270,10 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, opts: opts, cache: opts.Cache}
+	s := &Store{db: db, opts: opts}
+	if opts.Cache != nil {
+		s.cache = countingCache{Cache: opts.Cache, n: &s.counts}
+	}
 	if err := s.loadMeta(); err != nil {
 		db.Close()
 		return nil, err
