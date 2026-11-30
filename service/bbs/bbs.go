@@ -5,7 +5,10 @@ package bbs
 
 /*
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <string.h>
 #include <unistd.h>
 #include "cmbbs.h"
@@ -32,13 +35,63 @@ static int read_passwd_user(int unum, char *userid, int sz, int *firstlogin,
         strlcpy(nick, u.nickname, nicksz);
     return 0;
 }
+
+static int mailbox_enabled(void) { return IS_ENABLED(CONFIG_MAILBOX); }
+
+// Stamps a new empty mail file in the home of userid (made if needed).
+static int home_mail_stamp(const char *userid, char *path, fileheader_t *fh) {
+    struct stat st;
+    sethomepath(path, userid);
+    if (stat(path, &st) == -1) {
+        if (Mkdir(path) == -1)
+            return -1;
+    } else if (!S_ISDIR(st.st_mode)) {
+        return -1;
+    }
+    if (stampfile(path, fh) < 0)
+        return -1;
+    fh->modified = (time4_t)time(NULL);
+    return 0;
+}
+
+// Writes the whole .DIR of userid through a temporary file.
+static int home_dir_write(const char *userid, const fileheader_t *fhs, int n) {
+    char dir[PATHLEN], tmp[PATHLEN + 32];
+    int fd, i, err = 0;
+    sethomedir(dir, userid);
+    snprintf(tmp, sizeof(tmp), "%s.mailsvc.%d", dir, (int)getpid());
+    if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0)
+        return -1;
+    for (i = 0; i < n && !err; i++)
+        if (write_fileheader(fd, &fhs[i]) < 0)
+            err = 1;
+    if (close(fd) < 0)
+        err = 1;
+    if (err || rename(tmp, dir) < 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+// Alerts all the sessions of userid of a new mail, as home_mail_end().
+static void home_mail_alert(const char *userid) {
+    userinfo_t *uentp;
+    int uid, i;
+    if ((uid = searchuser(userid, NULL)) > 0)
+        for (i = 1; (uentp = search_ulistn(uid, i)); i++)
+            uentp->alerts |= ALERT_NEW_MAIL;
+}
 */
 import "C"
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unsafe"
@@ -601,9 +654,13 @@ func LoadMailUser(userid string) (int, string, bool) {
 }
 
 // DeliverHomeMail puts a mail in the mailbox of userid (as registered) and
-// alerts the user if online. owner and title are in the memory encoding,
-// content in the storage encoding. The working directory must be BBSHOME.
+// alerts the user if online: through mailbox.svc with CONFIG_MAILBOX. owner
+// and title are in the memory encoding, content in the storage encoding.
+// The working directory must be BBSHOME.
 func DeliverHomeMail(userid string, owner, title, content []byte) error {
+	if MailboxEnabled() {
+		return deliverToMailbox(userid, owner, title, content)
+	}
 	cid := C.CString(userid)
 	defer C.free(unsafe.Pointer(cid))
 	cowner := C.CString(string(owner))
@@ -619,4 +676,225 @@ func DeliverHomeMail(userid string, owner, title, content []byte) error {
 		return fmt.Errorf("cannot deliver the mail to %s", userid)
 	}
 	return nil
+}
+
+// MailboxEnabled tells if mailbox.svc keeps the mailboxes (CONFIG_MAILBOX).
+func MailboxEnabled() bool { return C.mailbox_enabled() != 0 }
+
+// FileHeader is a fileheader_t in the memory encoding.
+type FileHeader [C.sizeof_fileheader_t]byte
+
+func (h *FileHeader) c() *C.fileheader_t { return (*C.fileheader_t)(unsafe.Pointer(&h[0])) }
+
+// validHome guards the asserts of sethome*().
+func validHome(userid string) error {
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	if C.is_validuserid(cid) == 0 {
+		return fmt.Errorf("invalid userid %q", userid)
+	}
+	return nil
+}
+
+// StampHomeMail makes a new empty M.* file in the home of userid (as
+// registered) and returns its path and the header with its file name,
+// date and modified time. The working directory must be BBSHOME.
+func StampHomeMail(userid string) (string, FileHeader, error) {
+	var fh FileHeader
+	if err := validHome(userid); err != nil {
+		return "", fh, err
+	}
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	var buf [C.PATHLEN]C.char
+	if C.home_mail_stamp(cid, &buf[0], fh.c()) != 0 {
+		return "", fh, fmt.Errorf("cannot stamp a mail in the home of %s", userid)
+	}
+	return C.GoString(&buf[0]), fh, nil
+}
+
+// HomeFile is the path of fname in the home of userid.
+func HomeFile(userid, fname string) string {
+	if validHome(userid) != nil || fname == "" || strings.ContainsAny(fname, "/") {
+		return ""
+	}
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	cf := C.CString(fname)
+	defer C.free(unsafe.Pointer(cf))
+	var buf [C.PATHLEN]C.char
+	C.sethomefile(&buf[0], cid, cf)
+	return C.GoString(&buf[0])
+}
+
+func homeDir(userid string) (*C.char, error) {
+	if err := validHome(userid); err != nil {
+		return nil, err
+	}
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	buf := (*C.char)(C.malloc(C.PATHLEN))
+	C.sethomedir(buf, cid)
+	return buf, nil
+}
+
+// AppendHomeDir appends fh to the .DIR of userid.
+func AppendHomeDir(userid string, fh *FileHeader) error {
+	dir, err := homeDir(userid)
+	if err != nil {
+		return err
+	}
+	defer C.free(unsafe.Pointer(dir))
+	if C.append_fileheader(dir, fh.c()) < 0 {
+		return fmt.Errorf("cannot append to %s", C.GoString(dir))
+	}
+	return nil
+}
+
+// ReadHomeDir reads the whole .DIR of userid (none if missing).
+func ReadHomeDir(userid string) ([]FileHeader, error) {
+	dir, err := homeDir(userid)
+	if err != nil {
+		return nil, err
+	}
+	defer C.free(unsafe.Pointer(dir))
+	n := int(C.get_num_records(dir, C.sizeof_fileheader_t))
+	if n <= 0 {
+		return nil, nil
+	}
+	fhs := make([]FileHeader, n)
+	got := int(C.get_fileheaders(dir, fhs[0].c(), 1, C.size_t(n)))
+	if got < 0 {
+		return nil, fmt.Errorf("cannot read %s", C.GoString(dir))
+	}
+	return fhs[:got], nil
+}
+
+// findHomeDir is the index (1-based) of filename in fhs, or 0.
+func findHomeDir(fhs []FileHeader, filename string) int {
+	for i := range fhs {
+		if C.GoString((*C.char)(unsafe.Pointer(&fhs[i][0]))) == filename {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// ReplaceHomeDir replaces the record of the .DIR of userid with the file
+// name of fh.
+func ReplaceHomeDir(userid string, fh *FileHeader) error {
+	fhs, err := ReadHomeDir(userid)
+	if err != nil {
+		return err
+	}
+	name := C.GoString((*C.char)(unsafe.Pointer(&fh[0])))
+	i := findHomeDir(fhs, name)
+	if i == 0 {
+		return fmt.Errorf("no %s in the .DIR of %s", name, userid)
+	}
+	dir, err := homeDir(userid)
+	if err != nil {
+		return err
+	}
+	defer C.free(unsafe.Pointer(dir))
+	if C.substitute_fileheader(dir, unsafe.Pointer(fh.c()), unsafe.Pointer(fh.c()), C.int(i)) != 0 {
+		return fmt.Errorf("cannot replace %s in the .DIR of %s", name, userid)
+	}
+	return nil
+}
+
+// RemoveHomeDir removes the records of the .DIR of userid with these file
+// names.
+func RemoveHomeDir(userid string, filenames []string) error {
+	fhs, err := ReadHomeDir(userid)
+	if err != nil {
+		return err
+	}
+	drop := map[string]bool{}
+	for _, f := range filenames {
+		drop[f] = true
+	}
+	dir, err := homeDir(userid)
+	if err != nil {
+		return err
+	}
+	defer C.free(unsafe.Pointer(dir))
+	// From the end, so the indexes before stay.
+	for i := len(fhs) - 1; i >= 0; i-- {
+		if !drop[C.GoString((*C.char)(unsafe.Pointer(&fhs[i][0])))] {
+			continue
+		}
+		if C.delete_fileheader(dir, unsafe.Pointer(fhs[i].c()), C.int(i+1)) != 0 {
+			return fmt.Errorf("cannot remove a record from the .DIR of %s", userid)
+		}
+	}
+	return nil
+}
+
+// WriteHomeDir writes the whole .DIR of userid at once.
+func WriteHomeDir(userid string, fhs []FileHeader) error {
+	if err := validHome(userid); err != nil {
+		return err
+	}
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	var p *C.fileheader_t
+	if len(fhs) > 0 {
+		p = fhs[0].c()
+	}
+	if C.home_dir_write(cid, p, C.int(len(fhs))) != 0 {
+		return fmt.Errorf("cannot write the .DIR of %s", userid)
+	}
+	return nil
+}
+
+// AlertNewMail tells the sessions of userid of a new mail. SHM must be
+// attached.
+func AlertNewMail(userid string) {
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	C.home_mail_alert(cid)
+}
+
+// deliverToMailbox sends CREATE_PRIVATE_MESSAGE to mailbox.svc
+// (service/mailbox/README.md); pttbbs/mailbox/client is not used, so this
+// package does not pull in its database.
+func deliverToMailbox(userid string, owner, title, content []byte) error {
+	var fh FileHeader
+	h := fh.c()
+	C.strlcpy(&h.owner[0], cstrOf(owner), C.size_t(len(h.owner)))
+	C.strlcpy(&h.title[0], cstrOf(title), C.size_t(len(h.title)))
+	sock := filepath.Join(BBSHome(), "run", "mailbox.svc.sock")
+	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	w := bufio.NewWriter(conn)
+	fmt.Fprintf(w, "CREATE_PRIVATE_MESSAGE %s - %s %d\n", userid, userid, len(content))
+	w.Write(fh[:])
+	w.Write(content)
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	if uc, ok := conn.(*net.UnixConn); ok {
+		uc.CloseWrite()
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	if line = strings.TrimRight(line, "\n"); line != "OK" && !strings.HasPrefix(line, "OK ") {
+		return fmt.Errorf("mailbox.svc: %s", line)
+	}
+	return nil
+}
+
+// cstrOf is b as a C string, freed by the garbage collector of Go: only
+// for calls that do not keep it.
+func cstrOf(b []byte) *C.char {
+	buf := make([]byte, len(b)+1)
+	copy(buf, b)
+	return (*C.char)(unsafe.Pointer(&buf[0]))
 }

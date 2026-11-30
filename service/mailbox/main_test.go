@@ -1,0 +1,97 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"pttbbs/mailbox/store"
+)
+
+// TestBBSCache runs the store on the cache of libcmbbs in a temporary
+// BBSHOME (no SHM: mails are created read, so nobody is alerted).
+func TestBBSCache(t *testing.T) {
+	home := t.TempDir()
+	wd, _ := os.Getwd()
+	if err := os.Chdir(home); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	os.MkdirAll(filepath.Join("home", "T"), 0755)
+
+	var c bbsCache
+	st, err := store.Open(store.Options{Dir: store.DBPath(filepath.Join(home, "db", "mailbox.db")),
+		Cache: c, NoSync: true, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var h store.Header
+	h.SetOwner("Alice")
+	h.SetTitle([]byte("hello"))
+	h.SetFilemode(store.FileRead)
+	m1, err := st.Create(store.CreateRequest{Mailbox: "Tester", Header: h, Content: []byte("one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m1.Header.Date() == "" || m1.Header.Modified() < time.Now().Unix()-60 {
+		t.Errorf("stamp: %q %d", m1.Header.Date(), m1.Header.Modified())
+	}
+	path := c.Path("Tester", m1.Filename())
+	if path != filepath.Join("home", "T", "Tester", m1.Filename()) {
+		t.Errorf("path %q", path)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "one" {
+		t.Errorf("file %q", b)
+	}
+	m2, err := st.Create(store.CreateRequest{Mailbox: "Tester", Header: h, Content: []byte("two")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func() []string {
+		hs, err := c.ReadDir("Tester")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for i := range hs {
+			out = append(out, hs[i].Filename())
+		}
+		return out
+	}
+	if n := names(); len(n) != 2 || n[0] != m1.Filename() || n[1] != m2.Filename() {
+		t.Fatalf(".DIR = %v", n)
+	}
+	h.SetTitle([]byte("edited"))
+	if _, err := st.Edit("Tester", m1.Filename(), h, nil); err != nil {
+		t.Fatal(err)
+	}
+	hs, _ := c.ReadDir("Tester")
+	if string(hs[0].Title()) != "edited" {
+		t.Errorf("title %q", hs[0].Title())
+	}
+	if n, err := st.Delete("Tester", "Tester", []string{m1.Filename()}); err != nil || n != 1 {
+		t.Fatalf("delete: %v %d", err, n)
+	}
+	if n := names(); len(n) != 1 || n[0] != m2.Filename() {
+		t.Errorf(".DIR after delete = %v", n)
+	}
+	if _, err := st.Restore("Tester", m1.Filename()); err != nil {
+		t.Fatal(err)
+	}
+	if n := names(); len(n) != 2 || n[0] != m1.Filename() {
+		t.Errorf(".DIR after restore = %v", n)
+	}
+	os.Remove(path)
+	if n, restored, err := st.Render("Tester"); err != nil || n != 2 || restored != 1 {
+		t.Errorf("render: %v %d %d", err, n, restored)
+	}
+	if n, missing, err := st.Import("Tester", true); err != nil || n != 2 || missing != 0 {
+		t.Errorf("import: %v %d %d", err, n, missing)
+	}
+	if rep, err := st.Verify(false); err != nil || !rep.OK {
+		t.Errorf("verify: %v %+v", err, rep)
+	}
+}

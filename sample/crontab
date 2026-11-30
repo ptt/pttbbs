@@ -54,6 +54,12 @@
 # SONGO): instead of the line above,
 #0	7	*	*	*	bin/gem.ctl expire -days 5 Note SONGO
 
+# With CONFIG_MAILBOX the mailboxes are kept by mailbox.svc: back it up
+# ([backup] of etc/mailbox.svc.conf) and remove for good the mails deleted
+# more than 30 days ago (its trash).
+#45	4	*	*	*	bin/mailbox.ctl daily-backup
+#20	5	*	*	*	bin/mailbox.ctl purge -days 30
+
 
 # 每個月十號早上 3:50 , 將 BBS 系統中長度為零的檔案砍掉
 50	3	10	*	*	/usr/bin/find /home/bbs/boards/*/ -size 0 -exec rm -f {} ';' ; /usr/bin/find /home/bbs/home/*/ -size 0 -exec rm -f {} ';'

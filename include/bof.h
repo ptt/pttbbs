@@ -1534,13 +1534,13 @@ void bof_get_modlog_path(const char *community, int audit, char *path,
  * deletes it; PTT keeps a copy per mailbox (the recipient's, the sender's
  * saved copy), each read, marked and deleted on its own, as Reddit's inbox
  * and sent: so a mail is named by its mailbox and file name. With
- * CONFIG_MAILBOX mailer.svc keeps them (deleted ones in a trash, restored with
+ * CONFIG_MAILBOX mailbox.svc keeps them (deleted ones in a trash, restored with
  * deleted = 0) and the files of the mailbox are its cache; else the files
  * are all there is and the time capsule is the trash. Either way the
  * mailbox is read from its files (home/<c>/<id>/.DIR and the M.* files).
  * ------------------------------------------------------------------------ */
 
-/* Lemmy's private_message.id: mailer.svc's, 0 with the files. */
+/* Lemmy's private_message.id: mailbox.svc's, 0 with the files. */
 typedef uint64_t bof_private_message_id_t;
 
 /* Where a mail is: its mailbox (a userid as registered) and file name, and
@@ -1656,7 +1656,7 @@ bof_error_t bof_get_private_messages(const bof_get_private_messages_t *req,
 bof_error_t bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
                                              const char *path);
 
-/* PTT: makes the list of a mailbox again (.DIR): from mailer.svc, or from the
+/* PTT: makes the list of a mailbox again (.DIR): from mailbox.svc, or from the
  * files (bin/buildir). */
 bof_error_t bof_bbs_rebuild_mailbox(const bof_actor_t *actor,
                                     const char *mailbox);

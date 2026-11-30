@@ -251,7 +251,10 @@ int start_services()
 {
     int err = 0;
     const char *services[] = {
-        "utmp", "friend", "search", "stat", "ipc", "mailer",
+        "utmp", "friend", "search", "stat", "ipc",
+        // Before mailer.svc, which delivers into it.
+        IF_ENABLED(CONFIG_MAILBOX, "mailbox",)
+        "mailer",
         CONDITIONAL_SVC(ENTROPY, "entropy")
         CONDITIONAL_SVC(ACTIVITY, "activity")
         CONDITIONAL_SVC(CONTENT, "content")

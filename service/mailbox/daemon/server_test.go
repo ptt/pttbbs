@@ -1,0 +1,290 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"pttbbs/mailbox/client"
+	"pttbbs/mailbox/store"
+)
+
+// fakeBBS knows the users, by their registered ids.
+type fakeBBS struct{ users map[string]bool }
+
+func (f *fakeBBS) LoadMailUser(userid string) (int, string, bool) {
+	for id, rejects := range f.users {
+		if strings.EqualFold(id, userid) {
+			return 1, id, rejects
+		}
+	}
+	return 0, "", false
+}
+
+type boxEnv struct {
+	s     *Server
+	bbs   *fakeBBS
+	cache *store.FileCache
+	cl    *client.Client
+	home  string
+}
+
+func newBoxEnv(t *testing.T) *boxEnv {
+	t.Helper()
+	// Short: UNIX socket paths are limited.
+	home, err := os.MkdirTemp("", "mbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	os.MkdirAll(filepath.Join(home, "etc"), 0755)
+	cache := store.NewFileCache(home)
+	st, err := store.Open(store.Options{Dir: store.DBPath(store.DefaultDir(home)),
+		Cache: cache, NoSync: true, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bbs := &fakeBBS{users: map[string]bool{"Tester": false, "Alice": false}}
+	s, err := NewServer(Config{
+		Socket:  filepath.Join(home, "box.sock"),
+		DataDir: store.DefaultDir(home),
+		Store:   st,
+	}, bbs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := listen(s.cfg.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(s.stop)
+		l.Close()
+		st.Close()
+	})
+	go s.serve(l)
+	return &boxEnv{s: s, bbs: bbs, cache: cache, home: home,
+		cl: &client.Client{Socket: s.cfg.Socket, Timeout: 10 * time.Second}}
+}
+
+func boxHeader(owner, title string, mode uint16) store.Header {
+	var h store.Header
+	h.SetOwner(owner)
+	h.SetTitle([]byte(title))
+	h.SetFilemode(mode)
+	return h
+}
+
+func TestBoxCommands(t *testing.T) {
+	e := newBoxEnv(t)
+	cl := e.cl
+	if err := cl.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	// The mailbox is named as registered.
+	m, err := cl.Create("tester", "Alice", "Tester", boxHeader("Alice", "hello", 0), []byte("content"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID == 0 || m.Size != 7 || m.Creator != "Alice" || m.Header.Owner() != "Alice" || m.Published == 0 {
+		t.Fatalf("created %+v", m)
+	}
+	if b, _ := os.ReadFile(e.cache.Path("Tester", m.Filename())); string(b) != "content" {
+		t.Errorf("file = %q", b)
+	}
+	if e.cache.Alerts("Tester") != 1 {
+		t.Errorf("alerts = %d", e.cache.Alerts("Tester"))
+	}
+	// The sender's copy, read, a hard link.
+	cp, err := cl.Create("Alice", "Alice", "Tester", boxHeader("Tester", "hello", store.FileRead), nil,
+		&store.Ref{Mailbox: "Tester", Filename: m.Filename()})
+	if err != nil || cp.Size != 7 {
+		t.Fatalf("copy: %v %+v", err, cp)
+	}
+	fi1, _ := os.Stat(e.cache.Path("Tester", m.Filename()))
+	fi2, _ := os.Stat(e.cache.Path("Alice", cp.Filename()))
+	if !os.SameFile(fi1, fi2) {
+		t.Errorf("not a hard link")
+	}
+	if _, err := cl.Create("Tester", "-", "-", store.Header{}, nil,
+		&store.Ref{Mailbox: "Tester", Filename: "M.1.A.000"}); !client.IsCode(err, "couldnt_find_private_message") {
+		t.Errorf("copy of missing: %v", err)
+	}
+
+	m2, err := cl.Create("Tester", "", "", boxHeader("x.", "second", 0), []byte("two"), nil)
+	if err != nil || m2.Creator != "" {
+		t.Fatalf("second: %v %+v", err, m2)
+	}
+	total, ms, err := cl.List("Tester", false, false, 0, 0)
+	if err != nil || total != 2 || len(ms) != 2 || ms[0].ID != m.ID {
+		t.Fatalf("list: %v %d %+v", err, total, ms)
+	}
+	if total, ms, _ := cl.List("Tester", false, true, 1, 1); total != 2 || len(ms) != 1 || ms[0].ID != m2.ID {
+		t.Errorf("list unread offset: %d %+v", total, ms)
+	}
+	got, data, err := cl.Get("Tester", m.Filename())
+	if err != nil || string(data) != "content" || got.ID != m.ID {
+		t.Fatalf("get: %v %q", err, data)
+	}
+
+	e2, err := cl.Edit("Tester", m.Filename(), boxHeader("Alice", "edited", 0), []byte("changed"))
+	if err != nil || string(e2.Header.Title()) != "edited" || e2.Updated == 0 || e2.Filename() != m.Filename() {
+		t.Fatalf("edit: %v %+v", err, e2)
+	}
+	if _, data, _ := cl.Get("Alice", cp.Filename()); string(data) != "content" {
+		t.Errorf("the copy changed: %q", data)
+	}
+	if e3, err := cl.Edit("Tester", m.Filename(), boxHeader("Alice", "again", 0), nil); err != nil || e3.Size != 7 {
+		t.Errorf("edit header: %v %+v", err, e3)
+	}
+
+	if n, err := cl.MarkRead("Tester", "*", true); err != nil || n != 2 {
+		t.Errorf("mark all: %v %d", err, n)
+	}
+	if n, _ := cl.MarkRead("Tester", m.Filename(), false); n != 1 {
+		t.Errorf("mark unread: %d", n)
+	}
+	if mm, err := cl.SetModes("Tester", m.Filename(), store.FileMarked, 0); err != nil ||
+		mm.Header.Filemode() != store.FileMarked {
+		t.Errorf("modes: %v", err)
+	}
+	if st, err := cl.Stat("tester"); err != nil || st != (store.Stats{Mails: 2, Unread: 1, Bytes: 10}) {
+		t.Errorf("stat: %v %+v", err, st)
+	}
+
+	if n, err := cl.Delete("Tester", "Tester", []string{m.Filename(), "M.0.A.000"}); err != nil || n != 1 {
+		t.Fatalf("delete: %v %d", err, n)
+	}
+	total, ms, _ = cl.List("Tester", true, false, 0, 0)
+	if total != 1 || ms[0].DeletedBy != "Tester" || ms[0].DeletedAt == 0 || !ms[0].Deleted {
+		t.Fatalf("trash: %d %+v", total, ms)
+	}
+	if _, data, err := cl.Get("Tester", m.Filename()); err != nil || string(data) != "changed" {
+		t.Errorf("get from trash: %v %q", err, data)
+	}
+	if r, err := cl.Restore("Tester", m.Filename()); err != nil || r.DeletedAt != 0 {
+		t.Fatalf("restore: %v", err)
+	}
+	cl.Delete("Tester", "", []string{m.Filename()})
+	if n, err := cl.Purge("Tester", m.Filename()); err != nil || n != 1 {
+		t.Errorf("purge: %v %d", err, n)
+	}
+	if n, err := cl.PurgeOlder(30); err != nil || n != 0 {
+		t.Errorf("purge older: %v %d", err, n)
+	}
+
+	os.Remove(e.cache.Path("Tester", m2.Filename()))
+	if n, restored, err := cl.Render("Tester"); err != nil || n != 1 || restored != 1 {
+		t.Errorf("render: %v %d %d", err, n, restored)
+	}
+	boxes, err := cl.Mailboxes()
+	if err != nil || strings.Join(boxes, ",") != "Alice,Tester" {
+		t.Errorf("mailboxes: %v %v", err, boxes)
+	}
+	if n, err := cl.Rename("Alice", "Bob"); err != nil || n != 1 {
+		t.Errorf("rename: %v %d", err, n)
+	}
+	if n, err := cl.Drop("bob"); err != nil || n != 1 {
+		t.Errorf("drop: %v %d", err, n)
+	}
+	if _, err := cl.Drop("bob"); !client.IsCode(err, "bbs_couldnt_find_mailbox") {
+		t.Errorf("drop again: %v", err)
+	}
+	rep, err := cl.Verify(false)
+	if err != nil || !rep.OK || rep.Records != 1 {
+		t.Errorf("verify: %v %+v", err, rep)
+	}
+	dir, err := cl.Backup("b1")
+	if err != nil || dir != filepath.Join(store.DefaultDir(e.home), "backup", "b1") {
+		t.Errorf("backup: %v %q", err, dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "MANIFEST-000001")); err != nil {
+		if ents, _ := os.ReadDir(dir); len(ents) == 0 {
+			t.Errorf("empty backup")
+		}
+	}
+	if _, err := cl.Backup("../x"); !client.IsCode(err, "bbs_bad_request") {
+		t.Errorf("bad backup: %v", err)
+	}
+}
+
+func TestBoxImport(t *testing.T) {
+	e := newBoxEnv(t)
+	home := filepath.Join(e.home, "home", "T", "Tester")
+	os.MkdirAll(home, 0755)
+	var hs []store.Header
+	for _, n := range []string{"M.1600000000.A.001", "M.1600000001.A.002"} {
+		h := boxHeader("Alice", n, 0)
+		h.SetFilename(n)
+		hs = append(hs, h)
+		os.WriteFile(filepath.Join(home, n), []byte("c "+n), 0644)
+	}
+	h := boxHeader("x@y", "gone", 0)
+	h.SetFilename("M.1600000002.A.003")
+	hs = append(hs, h)
+	e.cache.WriteDir("Tester", hs)
+	n, missing, err := e.cl.Import("tester", false)
+	if err != nil || n != 2 || missing != 1 {
+		t.Fatalf("import: %v %d %d", err, n, missing)
+	}
+	if _, _, err := e.cl.Import("Tester", false); !client.IsCode(err, "bbs_mailbox_exists") {
+		t.Errorf("import again: %v", err)
+	}
+	if n, _, err := e.cl.Import("Tester", true); err != nil || n != 2 {
+		t.Errorf("replace: %v %d", err, n)
+	}
+}
+
+func TestBoxErrors(t *testing.T) {
+	e := newBoxEnv(t)
+	for line, code := range map[string]string{
+		"CREATE_PRIVATE_MESSAGE Tester - - x":           "bbs_bad_request",
+		"NOPE":                                          "bbs_bad_request",
+		"GET_PRIVATE_MESSAGE Tester M.1.A.000":          "couldnt_find_private_message",
+		"GET_PRIVATE_MESSAGE ../etc passwd":             "bbs_bad_request",
+		"GET_PRIVATE_MESSAGES Tester spam":              "bbs_bad_request",
+		"BBS_RENDER_MAILBOX Tester":                     "bbs_couldnt_find_mailbox",
+		"CREATE_PRIVATE_MESSAGE Tester - - 99999999999": "invalid_body_field",
+		"CREATE_PRIVATE_MESSAGE Tester - - 40000000":    "invalid_body_field",
+		"BBS_RENAME_MAILBOX Nobody Other":               "bbs_couldnt_find_mailbox",
+	} {
+		_, err := e.cl.Simple(line)
+		if !client.IsCode(err, code) {
+			t.Errorf("%s: %v, want %s", line, err, code)
+		}
+	}
+	// A short header.
+	if _, err := e.cl.Simple("CREATE_PRIVATE_MESSAGE Tester - - 0", []byte("short")); !client.IsCode(err, "bbs_bad_request") {
+		t.Errorf("short header: %v", err)
+	}
+	if st, err := e.cl.Stat("Nobody"); err != nil || st != (store.Stats{}) {
+		t.Errorf("stat of none: %v %+v", err, st)
+	}
+}
+
+func TestBoxLocks(t *testing.T) {
+	e := newBoxEnv(t)
+	cl := e.cl
+	if err := cl.Lock("tester", "put back from a backup"); err != nil {
+		t.Fatal(err)
+	}
+	h := boxHeader("Alice", "hi", 0)
+	if _, err := cl.Create("Tester", "Alice", "Tester", h, []byte("x"), nil); !client.IsCode(err, "bbs_mailbox_locked") {
+		t.Errorf("create: %v", err)
+	}
+	locks, err := cl.Locks()
+	if err != nil || len(locks) != 1 || locks[0].Mailbox != "Tester" || locks[0].Reason != "put back from a backup" {
+		t.Errorf("locks: %v %+v", err, locks)
+	}
+	if ok, err := cl.Unlock("Tester"); !ok || err != nil {
+		t.Errorf("unlock: %v %v", ok, err)
+	}
+	if _, err := cl.Create("Tester", "Alice", "Tester", h, []byte("x"), nil); err != nil {
+		t.Errorf("create after unlock: %v", err)
+	}
+	if m, err := cl.Metrics(); err != nil || !strings.Contains(m, "level") {
+		t.Errorf("metrics: %v %q", err, m)
+	}
+}

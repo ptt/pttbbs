@@ -1,15 +1,15 @@
 /*
- * mailbox.h - the client of the mailboxes of mailer.svc (service/mailer), which
- * keeps them with CONFIG_MAILBOX: the files of a mailbox (home/<c>/<id>/.DIR
- * and M.*) are its cache, which mailer.svc alone writes.
+ * mailbox.h - the client of mailbox.svc (service/mailbox), which keeps the
+ * mailboxes with CONFIG_MAILBOX: the files of a mailbox (home/<c>/<id>/.DIR
+ * and M.*) are its cache, which mailbox.svc alone writes.
  *
  * mbbsd and the tools change mails through BoF (bof_*_private_message() of
  * include/bof.h), which calls these; the account code of libcmbbs (removing,
  * renaming, restoring an account) calls the mailbox_*() of whole mailboxes.
- * See service/mailer/README.md for the protocol.
+ * See service/mailbox/README.md for the protocol.
  *
  * Calls return 0 (or a count) on success and -1 on failure;
- * mailbox_last_error() is then the error of mailer.svc
+ * mailbox_last_error() is then the error of mailbox.svc
  * ("couldnt_find_private_message", ...) or of the connection.
  */
 
@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A mail as mailer.svc sends it (service/mailer/README.md). */
+/* A mail as mailbox.svc sends it (service/mailbox/README.md). */
 typedef struct mail_entry_t {
     fileheader_t header;    /* as in .DIR, memory encoding */
     uint64_t id;            /* private_message.id */
@@ -32,12 +32,12 @@ typedef struct mail_entry_t {
     char     deleted_by[16];
 } PACKSTRUCT mail_entry_t;
 
-/* Error codes of mailer.svc that callers act on. */
+/* Error codes of mailbox.svc that callers act on. */
 #define MAILBOX_ERR_NOT_FOUND  "couldnt_find_private_message"
 #define MAILBOX_ERR_NO_MAILBOX "bbs_couldnt_find_mailbox"
 #define MAILBOX_ERR_EXISTS     "bbs_mailbox_exists"
 
-/* Talks to mailer.svc at path (NULL: $BBSHOME/run/mailer.svc.box.sock). */
+/* Talks to mailbox.svc at path (NULL: $BBSHOME/run/mailbox.svc.sock). */
 void mailbox_set_socket(const char *path);
 
 /* The last error ("" if none), and whether it has the code. */
@@ -82,8 +82,8 @@ char *mailbox_get(const char *mailbox, const char *filename,
 int mailbox_stat(const char *mailbox, int *mails, int *unread,
                  uint64_t *bytes, int *trash);
 
-/* Whole mailboxes: .DIR again from mailer.svc; from the files (replace: even
- * if mailer.svc has it); removed with its trash; renamed. Return a count. */
+/* Whole mailboxes: .DIR again from mailbox.svc; from the files (replace: even
+ * if mailbox.svc has it); removed with its trash; renamed. Return a count. */
 int mailbox_render(const char *mailbox);
 int mailbox_import(const char *mailbox, int replace);
 int mailbox_drop(const char *mailbox);

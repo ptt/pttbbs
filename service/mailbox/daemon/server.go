@@ -1,0 +1,640 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
+// Package daemon is mailbox.svc: it serves the mailboxes (CONFIG_MAILBOX)
+// on one UNIX socket, one command per connection (see ../README.md).
+package daemon
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"pttbbs/mailbox/store"
+)
+
+const (
+	// MaxMailSize is the largest content taken (as mailer.svc takes).
+	MaxMailSize = 32 << 20
+
+	maxConns        = 512 // every mbbsd session
+	boxReadTimeout  = 60 * time.Second
+	boxWriteTimeout = 120 * time.Second
+	maxDeleteNames  = 100000
+)
+
+// Users finds the registered userid of a mailbox (libcmbbs, or a fake).
+type Users interface {
+	LoadMailUser(userid string) (uid int, registered string, rejects bool)
+}
+
+// Config configures a Server.
+type Config struct {
+	Socket  string
+	DataDir string // where BACKUP <name> writes (DataDir/backup/<name>)
+	Store   *store.Store
+	Verbose bool
+}
+
+// Server serves a Store on a socket.
+type Server struct {
+	cfg  Config
+	bbs  Users
+	stop chan struct{}
+}
+
+// NewServer makes a Server.
+func NewServer(cfg Config, users Users) (*Server, error) {
+	if cfg.Store == nil || cfg.Socket == "" {
+		return nil, errors.New("mailbox.svc: no store or socket")
+	}
+	return &Server{cfg: cfg, bbs: users, stop: make(chan struct{})}, nil
+}
+
+// SocketPath is the socket of mailbox.svc under BBSHOME.
+func SocketPath(bbsHome string) string {
+	return filepath.Join(bbsHome, "run", "mailbox.svc.sock")
+}
+
+// IsSocketOccupied tells if another instance serves socketPath.
+func IsSocketOccupied(socketPath string) bool {
+	conn, err := net.DialTimeout("unix", socketPath, 200*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return true
+	}
+	return false
+}
+
+func listen(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, err
+	}
+	if IsSocketOccupied(path) {
+		return nil, fmt.Errorf("another mailbox.svc is running on %s", path)
+	}
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Only the BBS (and its group).
+	if err := os.Chmod(path, 0660); err != nil {
+		log.Printf("[mailbox.svc] Warning: chmod %s: %v", path, err)
+	}
+	return l, nil
+}
+
+// Start serves until SIGINT or SIGTERM.
+func (s *Server) Start() error {
+	l, err := listen(s.cfg.Socket)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	log.Printf("[mailbox.svc] Listening on %s", s.cfg.Socket)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		log.Printf("[mailbox.svc] Shutting down...")
+		close(s.stop)
+		l.Close()
+	}()
+	return s.serve(l)
+}
+
+func (s *Server) serve(l net.Listener) error {
+	sem := make(chan struct{}, maxConns)
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			select {
+			case <-s.stop:
+				return nil
+			default:
+			}
+			log.Printf("[mailbox.svc] Accept error: %v", err)
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+			go func() {
+				defer func() { <-sem }()
+				defer conn.Close()
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("[mailbox.svc] PANIC in a request: %v\n%s", r, debug.Stack())
+						fmt.Fprintf(conn, "ERR internal error\n")
+					}
+				}()
+				s.handle(conn)
+			}()
+		default:
+			fmt.Fprintf(conn, "ERR service overloaded\n")
+			conn.Close()
+		}
+	}
+}
+
+type boxRequest struct {
+	args []string
+	r    *bufio.Reader
+	w    *bufio.Writer
+}
+
+func (q *boxRequest) ok(format string, args ...any) {
+	q.w.WriteString("OK")
+	if format != "" {
+		q.w.WriteString(" ")
+		fmt.Fprintf(q.w, format, args...)
+	}
+	q.w.WriteString("\n")
+}
+
+func (q *boxRequest) fail(err error) {
+	var e *store.Error
+	if !errors.As(err, &e) {
+		e = &store.Error{Code: store.ErrStorage.Code, Detail: err.Error()}
+	}
+	fmt.Fprintf(q.w, "ERR %s\n", strings.NewReplacer("\r", " ", "\n", " ").Replace(e.Error()))
+}
+
+func boxBad(format string, args ...any) error {
+	return &store.Error{Code: store.ErrBadRequest.Code, Detail: fmt.Sprintf(format, args...)}
+}
+
+func (q *boxRequest) need(n int, usage string) ([]string, error) {
+	if len(q.args)-1 < n {
+		return nil, boxBad("usage: %s", usage)
+	}
+	return q.args[1:], nil
+}
+
+func (q *boxRequest) header() (store.Header, error) {
+	var h store.Header
+	if _, err := io.ReadFull(q.r, h[:]); err != nil {
+		return h, boxBad("short header")
+	}
+	return h, nil
+}
+
+func checkSize(n int) error {
+	if n < 0 || n > MaxMailSize {
+		return &store.Error{Code: store.ErrInvalidBody.Code, Detail: fmt.Sprintf("%d bytes", n)}
+	}
+	return nil
+}
+
+func (q *boxRequest) payload(n int) ([]byte, error) {
+	if err := checkSize(n); err != nil {
+		return nil, err
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(q.r, b); err != nil {
+		return nil, boxBad("short content")
+	}
+	return b, nil
+}
+
+func (q *boxRequest) record(m *store.Mail) { q.w.Write(m.Entry()) }
+
+// word is "-" as the empty word.
+func word(s string) string {
+	if s == "-" {
+		return ""
+	}
+	return s
+}
+
+func boxAtoi(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, boxBad("not a number: %q", s)
+	}
+	return n, nil
+}
+
+func boxFlag(s string) (bool, error) {
+	switch s {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	}
+	return false, boxBad("not 0 or 1: %q", s)
+}
+
+// userid is the mailbox of userid, as registered if there is such a user.
+func (s *Server) userid(id string) string {
+	if !store.ValidMailbox(id) {
+		return id
+	}
+	if uid, registered, _ := s.bbs.LoadMailUser(id); uid > 0 && registered != "" {
+		return registered
+	}
+	return id
+}
+
+func (s *Server) handle(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(boxReadTimeout))
+	r := bufio.NewReader(conn)
+	w := bufio.NewWriter(conn)
+	defer func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(boxWriteTimeout))
+		w.Flush()
+	}()
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return
+	}
+	args := strings.Split(strings.TrimRight(line, "\r\n"), " ")
+	if len(args) == 0 || args[0] == "" {
+		return
+	}
+	q := &boxRequest{args: args, r: r, w: w}
+	if err := s.dispatchBox(q); err != nil {
+		w.Reset(conn) // drop a partial reply
+		q.fail(err)
+	}
+}
+
+func (s *Server) dispatchBox(q *boxRequest) error {
+	st := s.cfg.Store
+	switch cmd := strings.ToUpper(q.args[0]); cmd {
+	case "PING":
+		q.w.WriteString("PONG\n")
+
+	case "CREATE_PRIVATE_MESSAGE":
+		a, err := q.need(4, "CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <bytes> [<copy_of mailbox> <copy_of filename>]")
+		if err != nil {
+			return err
+		}
+		n, err := boxAtoi(a[3])
+		if err != nil {
+			return err
+		}
+		if err := checkSize(n); err != nil {
+			return err
+		}
+		req := store.CreateRequest{Mailbox: s.userid(a[0]), Creator: word(a[1]), Recipient: word(a[2])}
+		if len(a) >= 6 {
+			req.CopyOf = &store.Ref{Mailbox: s.userid(a[4]), Filename: a[5]}
+		} else if len(a) != 4 {
+			return boxBad("copy_of needs a mailbox and a file name")
+		}
+		if req.Header, err = q.header(); err != nil {
+			return err
+		}
+		if req.Content, err = q.payload(n); err != nil {
+			return err
+		}
+		m, err := st.Create(req)
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		q.record(m)
+
+	case "EDIT_PRIVATE_MESSAGE":
+		a, err := q.need(3, "EDIT_PRIVATE_MESSAGE <mailbox> <filename> <bytes or -1>")
+		if err != nil {
+			return err
+		}
+		n, err := boxAtoi(a[2])
+		if err != nil {
+			return err
+		}
+		if n != -1 {
+			if err := checkSize(n); err != nil {
+				return err
+			}
+		}
+		h, err := q.header()
+		if err != nil {
+			return err
+		}
+		var content []byte
+		if n != -1 {
+			if content, err = q.payload(n); err != nil {
+				return err
+			}
+		}
+		m, err := st.Edit(s.userid(a[0]), a[1], h, content)
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		q.record(m)
+
+	case "MARK_PRIVATE_MESSAGE_AS_READ":
+		a, err := q.need(3, "MARK_PRIVATE_MESSAGE_AS_READ <mailbox> <filename or *> <0 or 1>")
+		if err != nil {
+			return err
+		}
+		read, err := boxFlag(a[2])
+		if err != nil {
+			return err
+		}
+		n, err := st.MarkRead(s.userid(a[0]), a[1], read)
+		if err != nil {
+			return err
+		}
+		q.ok("%d", n)
+
+	case "BBS_SET_MAIL_MODES":
+		a, err := q.need(4, "BBS_SET_MAIL_MODES <mailbox> <filename> <set> <clear>")
+		if err != nil {
+			return err
+		}
+		set, err1 := strconv.ParseUint(a[2], 10, 16)
+		clr, err2 := strconv.ParseUint(a[3], 10, 16)
+		if err1 != nil || err2 != nil {
+			return boxBad("modes %q %q", a[2], a[3])
+		}
+		m, err := st.SetModes(s.userid(a[0]), a[1], uint16(set), uint16(clr))
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		q.record(m)
+
+	case "DELETE_PRIVATE_MESSAGE":
+		a, err := q.need(3, "DELETE_PRIVATE_MESSAGE <mailbox> <by> <n>")
+		if err != nil {
+			return err
+		}
+		n, err := boxAtoi(a[2])
+		if err != nil {
+			return err
+		}
+		if n < 0 || n > maxDeleteNames {
+			return boxBad("%d file names", n)
+		}
+		names := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			l, err := q.r.ReadString('\n')
+			if err != nil {
+				return boxBad("short list of file names")
+			}
+			names = append(names, strings.TrimRight(l, "\r\n"))
+		}
+		d, err := st.Delete(s.userid(a[0]), word(a[1]), names)
+		if err != nil {
+			return err
+		}
+		q.ok("%d", d)
+
+	case "BBS_RESTORE_PRIVATE_MESSAGE":
+		a, err := q.need(2, "BBS_RESTORE_PRIVATE_MESSAGE <mailbox> <filename>")
+		if err != nil {
+			return err
+		}
+		m, err := st.Restore(s.userid(a[0]), a[1])
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		q.record(m)
+
+	case "BBS_PURGE_PRIVATE_MESSAGES":
+		a, err := q.need(1, "BBS_PURGE_PRIVATE_MESSAGES <days> | <mailbox> <filename>")
+		if err != nil {
+			return err
+		}
+		var n int
+		if len(a) >= 2 {
+			n, err = st.Purge(s.userid(a[0]), a[1])
+		} else {
+			days, err2 := boxAtoi(a[0])
+			if err2 != nil {
+				return err2
+			}
+			n, err = st.PurgeOlder(days)
+		}
+		if err != nil {
+			return err
+		}
+		q.ok("%d", n)
+
+	case "GET_PRIVATE_MESSAGES":
+		a, err := q.need(2, "GET_PRIVATE_MESSAGES <mailbox> <inbox or trash> [<unread_only> [<offset> [<limit>]]]")
+		if err != nil {
+			return err
+		}
+		var trash bool
+		switch strings.ToLower(a[1]) {
+		case "inbox":
+		case "trash":
+			trash = true
+		default:
+			return boxBad("not inbox or trash: %q", a[1])
+		}
+		unread, offset, limit := false, 0, 0
+		if len(a) > 2 {
+			if unread, err = boxFlag(a[2]); err != nil {
+				return err
+			}
+		}
+		if len(a) > 3 {
+			if offset, err = boxAtoi(a[3]); err != nil {
+				return err
+			}
+		}
+		if len(a) > 4 {
+			if limit, err = boxAtoi(a[4]); err != nil {
+				return err
+			}
+		}
+		total, ms, err := st.List(s.userid(a[0]), trash, unread, offset, limit)
+		if err != nil {
+			return err
+		}
+		q.ok("%d %d", total, len(ms))
+		for _, m := range ms {
+			q.record(m)
+		}
+
+	case "GET_PRIVATE_MESSAGE":
+		a, err := q.need(2, "GET_PRIVATE_MESSAGE <mailbox> <filename>")
+		if err != nil {
+			return err
+		}
+		m, data, err := st.Get(s.userid(a[0]), a[1])
+		if err != nil {
+			return err
+		}
+		q.ok("%d", len(data))
+		q.record(m)
+		q.w.Write(data)
+
+	case "BBS_STAT_MAILBOX":
+		a, err := q.need(1, "BBS_STAT_MAILBOX <mailbox>")
+		if err != nil {
+			return err
+		}
+		t, err := st.Stat(s.userid(a[0]))
+		if err != nil {
+			return err
+		}
+		q.ok("%d %d %d %d", t.Mails, t.Unread, t.Bytes, t.Trash)
+
+	case "BBS_RENDER_MAILBOX":
+		a, err := q.need(1, "BBS_RENDER_MAILBOX <mailbox>")
+		if err != nil {
+			return err
+		}
+		n, restored, err := st.Render(s.userid(a[0]))
+		if err != nil {
+			return err
+		}
+		q.ok("%d %d", n, restored)
+
+	case "BBS_IMPORT_MAILBOX":
+		a, err := q.need(1, "BBS_IMPORT_MAILBOX <mailbox> [replace]")
+		if err != nil {
+			return err
+		}
+		replace := len(a) > 1 && strings.EqualFold(a[1], "replace")
+		if len(a) > 1 && !replace {
+			return boxBad("not replace: %q", a[1])
+		}
+		n, missing, err := st.Import(s.userid(a[0]), replace)
+		if err != nil {
+			return err
+		}
+		q.ok("%d %d", n, missing)
+
+	case "BBS_DROP_MAILBOX":
+		a, err := q.need(1, "BBS_DROP_MAILBOX <mailbox>")
+		if err != nil {
+			return err
+		}
+		n, err := st.Drop(a[0])
+		if err != nil {
+			return err
+		}
+		q.ok("%d", n)
+
+	case "BBS_RENAME_MAILBOX":
+		a, err := q.need(2, "BBS_RENAME_MAILBOX <from> <to>")
+		if err != nil {
+			return err
+		}
+		n, err := st.Rename(a[0], s.userid(a[1]))
+		if err != nil {
+			return err
+		}
+		q.ok("%d", n)
+
+	case "BBS_MAILBOXES":
+		boxes, err := st.Mailboxes()
+		if err != nil {
+			return err
+		}
+		q.ok("%d", len(boxes))
+		for _, b := range boxes {
+			q.w.WriteString(b + "\n")
+		}
+
+	case "VERIFY":
+		fix := len(q.args) > 1 && strings.EqualFold(q.args[1], "fix")
+		rep, err := st.Verify(fix)
+		if err != nil {
+			return err
+		}
+		ok := 0
+		if rep.OK {
+			ok = 1
+		}
+		q.ok("%d %d %d %d", ok, rep.Records, rep.Blobs, len(rep.Problems))
+		for _, p := range rep.Problems {
+			q.w.WriteString(strings.ReplaceAll(p, "\n", " ") + "\n")
+		}
+
+	case "BACKUP":
+		dest := time.Now().Format("20060102-150405")
+		if len(q.args) > 1 {
+			dest = q.args[1]
+		}
+		if !filepath.IsAbs(dest) {
+			if strings.ContainsAny(dest, "/\\") || dest == "." || dest == ".." || dest == "" {
+				return boxBad("BACKUP: %q", dest)
+			}
+			dest = filepath.Join(s.cfg.DataDir, "backup", dest)
+		}
+		if _, err := os.Stat(dest); err == nil {
+			return boxBad("BACKUP: %s exists", dest)
+		}
+		if err := st.Checkpoint(dest); err != nil {
+			return err
+		}
+		log.Printf("[mailbox.svc] Backup in %s", dest)
+		q.ok("%s", dest)
+
+	case "BBS_LOCK_MAILBOX":
+		a, err := q.need(1, "BBS_LOCK_MAILBOX <mailbox or *> [reason]")
+		if err != nil {
+			return err
+		}
+		box := a[0]
+		if box != store.AllMailboxes {
+			box = s.userid(box)
+		}
+		if err := st.Lock(box, strings.Join(a[1:], " ")); err != nil {
+			return err
+		}
+		log.Printf("[mailbox.svc] Locked %s: %s", box, strings.Join(a[1:], " "))
+		q.ok("")
+
+	case "BBS_UNLOCK_MAILBOX":
+		a, err := q.need(1, "BBS_UNLOCK_MAILBOX <mailbox or *>")
+		if err != nil {
+			return err
+		}
+		ok, err := st.Unlock(a[0])
+		if err != nil {
+			return err
+		}
+		if ok {
+			log.Printf("[mailbox.svc] Unlocked %s", a[0])
+		}
+		q.ok("%d", btoi(ok))
+
+	case "BBS_MAILBOX_LOCKS":
+		locks := st.Locks()
+		q.ok("%d", len(locks))
+		for _, l := range locks {
+			fmt.Fprintf(q.w, "%s %d %s\n", l.Mailbox, l.Since, l.Reason)
+		}
+
+	case "METRICS":
+		m := st.Metrics()
+		q.ok("%d", len(m))
+		q.w.WriteString(m)
+
+	default:
+		return boxBad("unknown command %q", cmd)
+	}
+	return nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

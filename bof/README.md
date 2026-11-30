@@ -111,7 +111,7 @@ if (err != BOF_OK)
 | Comments | `CreateComment` (+ `CreatePostLike` for a push or boo), `GetComments`, `EditComment`, `DeleteComment`, `RemoveComment`; Discourse's `post_revisions` | `bof_create_comment()`, `bof_get_comments()`, `bof_edit_comment()`, `bof_delete_comment()`, `bof_remove_comment()`, `bof_get_comment_revisions()` |
 | Reports | `CreatePostReport`, `CreateCommentReport`, `ListReports`, `Resolve*Report` | `bof_create_report()`, `bof_list_reports()`, `bof_resolve_report()` |
 | Modlog | `GetModlog`, `mod_*` | `bof_modlog_*()`; moderation calls take their record |
-| Private messages | `CreatePrivateMessage`, `EditPrivateMessage`, `DeletePrivateMessage` (`deleted: false` restores), `MarkPrivateMessageAsRead`, `GetPrivateMessages` | `bof_create_private_message()`, `bof_edit_private_message()`, `bof_delete_private_message()`, `bof_mark_private_message_as_read()`, `bof_get_private_messages()`; a copy per mailbox (as Reddit's inbox and sent), named by mailbox and file name; BBS only: `bof_bbs_set_private_message_modes()`, `bof_bbs_delete_private_messages()`, `bof_bbs_mark_all_private_messages_as_read()`, `bof_bbs_get_private_message_file()`, `bof_bbs_rebuild_mailbox()`, `bof_bbs_mail_begin()`/`bof_bbs_mail_end()`/`bof_bbs_mail_to()`. With `CONFIG_MAILBOX` mailer.svc keeps them (`bof/mail.c`, `include/mailbox.h`); else the files, with the time capsule as the trash |
+| Private messages | `CreatePrivateMessage`, `EditPrivateMessage`, `DeletePrivateMessage` (`deleted: false` restores), `MarkPrivateMessageAsRead`, `GetPrivateMessages` | `bof_create_private_message()`, `bof_edit_private_message()`, `bof_delete_private_message()`, `bof_mark_private_message_as_read()`, `bof_get_private_messages()`; a copy per mailbox (as Reddit's inbox and sent), named by mailbox and file name; BBS only: `bof_bbs_set_private_message_modes()`, `bof_bbs_delete_private_messages()`, `bof_bbs_mark_all_private_messages_as_read()`, `bof_bbs_get_private_message_file()`, `bof_bbs_rebuild_mailbox()`, `bof_bbs_mail_begin()`/`bof_bbs_mail_end()`/`bof_bbs_mail_to()`. With `CONFIG_MAILBOX` mailbox.svc keeps them (`bof/mail.c`, `include/mailbox.h`); else the files, with the time capsule as the trash |
 | Bulk | Discourse's bulk delete | `bof_remove_posts()` |
 | BBS only | - | `bof_bbs_set_post_modes()`, `bof_bbs_reset_post_score()`, `bof_bbs_mask_post()`, `bof_bbs_remove_crosspost()`; the content: `bof_bbs_get_post_file()` (to read), `bof_bbs_get_post_body()` (to edit), `bof_bbs_name_post()`, `bof_bbs_format_post_header()`, `bof_bbs_format_post_origin()`, `bof_bbs_format_comment()` and `bof_bbs_comment_width()` (the line of a comment; `bof_create_comment()` makes it from the text alone); the time capsule: `bof_bbs_get_post_revisions()`, `bof_bbs_get_post_revision_file()`, `bof_bbs_list_post_revisions()`, `bof_bbs_list_archived_posts()` (Discourse's `post_revisions`) |
 
@@ -191,7 +191,7 @@ keeping the BBS working exactly as before:
    rebuilding boards *(done)*; `mbbsd` and the utilities (`util/`) write
    `.BRD` only through BoF.
 7. **Private messages** -- mails *(done)*: the files of the mailbox, or
-   mailer.svc with them as its cache (`CONFIG_MAILBOX`).
+   mailbox.svc with them as its cache (`CONFIG_MAILBOX`).
 8. **People** -- accounts read *(done)*; in a database, with Lemmy person
    IDs, next.
 9. **Gateways** for Lemmy clients.
