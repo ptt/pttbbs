@@ -262,6 +262,7 @@ int start_services()
         CONDITIONAL_SVC(TRACKMAIL, "trackmail")
         IF_ENABLED(CONFIG_NEST, "nest",)
         IF_ENABLED(CONFIG_GEM, "gem",)
+        IF_ENABLED(CONFIG_READMARK, "readmark",)
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(services); i++) {

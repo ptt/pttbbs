@@ -12,7 +12,7 @@
 
 int bof_test_failures;
 
-// Now, as marks a year old expire.
+// Now: readmark.svc drops marks that are a year old.
 static rm_time_t test_now;
 #define NOW test_now
 
@@ -297,6 +297,40 @@ test_file_roundtrip(void)
     bof_bbs_read_marks_finalize();
 }
 
+// With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
+static void
+test_svc_roundtrip(void)
+{
+    const char *sock = getenv("READMARK_SVC_SOCK");
+
+    if (!sock || !*sock) {
+        printf("(skipped: no READMARK_SVC_SOCK)\n");
+        return;
+    }
+    rm_svc = 1;
+    rm_sock = sock;
+
+    start("svctest");
+    bof_bbs_read_marks_enter(3);
+    read_post(3, NOW - 100, NOW - 90);
+    bof_bbs_read_marks_finalize();
+
+    start("svctest");
+    bof_bbs_read_marks_enter(4);
+    read_post(4, NOW - 200, 0);
+    bof_bbs_read_marks_finalize();
+
+    start("svctest");
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 90), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 80), 2);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 201, 0), 1);
+    bof_bbs_read_marks_release();
+
+    rm_svc = 0;
+    rm_sock = GET_SVC_SOCKET(readmark);
+}
+
 int
 main(void)
 {
@@ -309,5 +343,6 @@ main(void)
     RUN(test_encode_decode);
     RUN(test_search);
     RUN(test_file_roundtrip);
+    RUN(test_svc_roundtrip);
     return bof_test_report();
 }

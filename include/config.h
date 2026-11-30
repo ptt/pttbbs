@@ -791,6 +791,9 @@
  * through BoF (bof_*_private_message()). Import first with mailbox.ctl
  * import-all. Off by default. */
 
+/* CONFIG_READMARK: readmark.svc keeps the read marks of BoF
+ * (bof/readmarks.c) instead of home/<c>/<id>/.readmark. Off by default. */
+
 /* CONFIG_NEST: nest.svc keeps the posts, comments and votes, and the
  * files of the boards are its cache: BoF uses its backend
  * (bof_storage_nest) unless pttbbs.conf names another. Everything goes

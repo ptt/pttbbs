@@ -1,0 +1,101 @@
+// readmark.svc keeps the read marks of the BBS (bof/readmarks.c with
+// CONFIG_READMARK) in $BBSHOME/db/readmark.db/.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"pttbbs/readmark/daemon"
+	"pttbbs/readmark/store"
+)
+
+// defaultBBSHome is set by the Makefile (BBSHOME of pttbbs.conf).
+var defaultBBSHome = "/home/bbs"
+
+func main() {
+	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
+	logPath := flag.String("log", "", "log file (default: $BBSHOME/log/readmark.svc.log)")
+	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
+	daemonize := flag.Bool("d", true, "daemonize")
+	verbose := flag.Bool("v", false, "log each request")
+	flag.Parse()
+
+	if *bbsHome == "" {
+		if *bbsHome = os.Getenv("BBSHOME"); *bbsHome == "" {
+			*bbsHome = defaultBBSHome
+		}
+	}
+	sock := daemon.SocketPath(*bbsHome)
+	if *debug {
+		*daemonize = false
+	}
+	if *daemonize {
+		if daemon.IsSocketOccupied(sock) {
+			fmt.Fprintf(os.Stderr, "[readmark.svc] %s is in use by another instance\n", sock)
+			os.Exit(1)
+		}
+		if err := forkDaemon(); err != nil {
+			fmt.Fprintf(os.Stderr, "[readmark.svc] daemonize: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	if !*debug {
+		if *logPath == "" {
+			*logPath = filepath.Join(*bbsHome, "log", "readmark.svc.log")
+		}
+		os.MkdirAll(filepath.Dir(*logPath), 0755)
+		if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+			log.SetOutput(f)
+			defer f.Close()
+		}
+	}
+
+	st, err := store.Open(store.Dir(*bbsHome))
+	if err != nil {
+		log.Fatalf("[readmark.svc] open %s: %v", store.Dir(*bbsHome), err)
+	}
+	srv := daemon.NewServer(st)
+	srv.Verbose = *verbose || *debug
+	if err := srv.Listen(sock); err != nil {
+		st.Close()
+		log.Fatalf("[readmark.svc] %v", err)
+	}
+	log.Printf("[readmark.svc] listening on %s, database %s", sock, store.Dir(*bbsHome))
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		log.Printf("[readmark.svc] shutting down")
+		srv.Stop()
+	}()
+	srv.Serve()
+	st.Close()
+}
+
+func forkDaemon() error {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	var args []string
+	for _, a := range os.Args[1:] {
+		if a == "-d" || strings.HasPrefix(a, "-d=") || a == "--d" || strings.HasPrefix(a, "--d=") {
+			continue
+		}
+		args = append(args, a)
+	}
+	cmd := exec.Command(exe, append(args, "-d=false")...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
+}

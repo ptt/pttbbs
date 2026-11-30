@@ -1317,10 +1317,11 @@ bof_error_t bof_get_post(const bof_get_post_t *req,
  * community_id), ranges of posts read and an "all read up to" time (see
  * readmarks.c). Posts made a year before login count as read. They are
  * loaded when first needed and the boards changed are merged into what is
- * kept (a file in the home) by bof_bbs_read_marks_finalize(). The session
- * is PTT's (Lemmy keeps post_read in its database), hence bbs_. published
- * is the account's (firstlogin; 0 if not known): marks of an older account
- * of the same name are dropped. */
+ * kept (readmark.svc with CONFIG_READMARK, else a file in the home) by
+ * bof_bbs_read_marks_finalize(). The session is PTT's (Lemmy keeps
+ * post_read in its database), hence bbs_. published is the account's
+ * (firstlogin; 0 if not known): marks of an older account of the same
+ * name are dropped. */
 void bof_bbs_read_marks_set_person(const char *userid, int savable,
                                    int32_t login_time, int32_t published);
 int bof_bbs_read_marks_initialize(void);  /* 1 if it was already */

@@ -6,7 +6,8 @@
  * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
  *
  * Designed with a new data model and written from scratch, not based on the
- * `brc` in BBS source repo.
+ * `brc` in BBS source repo. The `readmark.ctl import-brc3` can migrate from
+ * existing brc records.
  *
  * Per board (community ID) a mark keeps:
  *   w       every post created at or before w is read (0: none);
@@ -26,9 +27,10 @@
  * Discourse's last_read_post_number, so that the marks of a person stay
  * small; and PTT tells posts changed since read.
  *
- * home/<c>/<id>/.readmark keeps them; the boards changed in a session are
- * merged into it under a lock, so sessions of a person do not overwrite
- * each other. The format is in rm_put_board().
+ * With CONFIG_READMARK readmark.svc keeps them, else
+ * home/<c>/<id>/.readmark does; either way the boards changed in a session
+ * are merged into what is kept, so sessions of a person do not overwrite
+ * each other. The format is in rm_put_board() (readmark.svc has the same).
  */
 
 #include "bof_int.h"
@@ -47,6 +49,8 @@ extern boardheader_t *bcache;
 #define RM_MAGIC        "RMK1"
 #define RM_FILE         ".readmark"
 #define RM_LOCK         ".readmark.lock"
+#define RM_SVC_TIMEOUT  (1000)
+#define RM_MAX_PAYLOAD  (8 << 20)
 
 typedef uint32_t rm_time_t;  // time4_t, compared unsigned as time4_lt()
 
@@ -175,7 +179,7 @@ rm_join_at(rm_board_t *b, int i)
 
 // Sorts, joins what overlaps or touches, folds into w what reaches it, and
 // drops what expired; then keeps at most max_ranges (joining the closest)
-// and RM_MAX_RECENT.
+// and RM_MAX_RECENT. Readmark.svc does the same (marks.Normalize).
 static void
 rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
 {
@@ -538,30 +542,92 @@ rm_join(rm_board_t *b)
 // --------------------------------------------------------------------------
 // Where they are kept
 
+// Tests point these elsewhere.
+static int rm_svc = IS_ENABLED(CONFIG_READMARK);
+static const char *rm_sock = GET_SVC_SOCKET(readmark);
+
+static int
+rm_use_svc(void)
+{
+    return rm_svc;
+}
+
+// Sends hdr and payload to readmark.svc; the whole response (to EOF) into
+// *resp (to free()). -1 if it cannot be reached.
+static int
+rm_svc_call(const char *hdr, const char *payload, size_t len, rm_buf_t *resp)
+{
+    char buf[8192];
+    int s, n;
+
+    memset(resp, 0, sizeof(*resp));
+    if ((s = svc_connect(rm_sock)) < 0)
+        return -1;
+    if (svc_write(s, hdr, strlen(hdr)) < 0 ||
+        (len && svc_write(s, payload, len) < 0)) {
+        close(s);
+        return -1;
+    }
+    while ((n = svc_read(s, buf, sizeof(buf), RM_SVC_TIMEOUT)) > 0)
+        if (resp->len + n > RM_MAX_PAYLOAD || rm_put(resp, buf, n) < 0)
+            break;
+    close(s);
+    return 0;
+}
+
+// Splits "OK <n>\n<payload>"; the payload or NULL.
+static const char *
+rm_svc_ok(const rm_buf_t *r, size_t *len)
+{
+    const char *nl;
+    unsigned long n;
+
+    if (!r->p || r->len < 3 || strncmp(r->p, "OK", 2) != 0 ||
+        !(nl = memchr(r->p, '\n', r->len)))
+        return NULL;
+    n = strtoul(r->p + 2, NULL, 10);
+    if (n > r->len - (nl + 1 - r->p))
+        return NULL;
+    *len = n;
+    return nl + 1;
+}
+
 static void
 rm_load(void)
 {
-    char path[PATHLEN];
-    rm_buf_t f = { 0 };
-    char buf[8192];
-    int fd, n;
-
     if (!rm_userid[0] || !is_validuserid(rm_userid))
         return;
-    sethomefile(path, rm_userid, RM_FILE);
-    if ((fd = open(path, O_RDONLY)) < 0)
-        return;
-    while ((n = read(fd, buf, sizeof(buf))) > 0)
-        if (rm_put(&f, buf, n) < 0)
-            break;
-    close(fd);
-    if (f.len >= 8 && memcmp(f.p, RM_MAGIC, 4) == 0) {
-        rm_time_t pub = rm_get32((unsigned char *)f.p + 4);
-        // Another account of the same name (deleted and made again).
-        if (!pub || !rm_published || pub == rm_published)
-            rm_decode_into(&rm_marks, f.p + 8, f.len - 8);
+    if (rm_use_svc()) {
+        char hdr[64];
+        rm_buf_t r;
+        const char *p;
+        size_t len;
+
+        snprintf(hdr, sizeof(hdr), "LOAD %s %u\n", rm_userid, rm_published);
+        if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)))
+            rm_decode_into(&rm_marks, p, len);
+        free(r.p);
+    } else {
+        char path[PATHLEN];
+        rm_buf_t f = { 0 };
+        char buf[8192];
+        int fd, n;
+
+        sethomefile(path, rm_userid, RM_FILE);
+        if ((fd = open(path, O_RDONLY)) < 0)
+            return;
+        while ((n = read(fd, buf, sizeof(buf))) > 0)
+            if (rm_put(&f, buf, n) < 0)
+                break;
+        close(fd);
+        if (f.len >= 8 && memcmp(f.p, RM_MAGIC, 4) == 0) {
+            rm_time_t pub = rm_get32((unsigned char *)f.p + 4);
+            // Another account of the same name (deleted and made again).
+            if (!pub || !rm_published || pub == rm_published)
+                rm_decode_into(&rm_marks, f.p + 8, f.len - 8);
+        }
+        free(f.p);
     }
-    free(f.p);
 }
 
 // Merges the boards changed into home/<c>/<id>/.readmark, under a lock.
@@ -630,6 +696,31 @@ out:
     return ok;
 }
 
+static int
+rm_save_svc(void)
+{
+    char hdr[80];
+    rm_buf_t o = { 0 }, r;
+    size_t len;
+    int i, ok = -1;
+
+    for (i = 0; i < rm_marks.n; i++)
+        if (rm_marks.v[i].dirty && rm_put_board(&o, &rm_marks.v[i]) < 0)
+            goto out;
+    if (!o.len) {
+        ok = 0;
+        goto out;
+    }
+    snprintf(hdr, sizeof(hdr), "SAVE %s %u %zu\n", rm_userid, rm_published,
+             o.len);
+    if (rm_svc_call(hdr, o.p, o.len, &r) == 0 && rm_svc_ok(&r, &len))
+        ok = 0;
+    free(r.p);
+out:
+    free(o.p);
+    return ok;
+}
+
 static void
 rm_save(void)
 {
@@ -643,7 +734,7 @@ rm_save(void)
     }
     if (!any)
         return;
-    if (rm_save_file() == 0)
+    if ((rm_use_svc() ? rm_save_svc() : rm_save_file()) == 0)
         for (i = 0; i < rm_marks.n; i++)
             rm_marks.v[i].dirty = 0;
 }
