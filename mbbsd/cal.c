@@ -626,7 +626,15 @@ give_money_ui_list(struct Vector *namelist)
             snprintf(box, sizeof(box), "%.*s", (int)(fn - b), b);
         }
         scratch_path(tmp, sizeof(tmp), "redenvelop");
-        if (fn && box[0] && Copy(edit_fpath, tmp) == 0) {
+        // The mail may have no file in the home (mail_files = false).
+        char src[PATHLEN];
+        int shared;
+        bof_private_message_ref_t ref = { .bbs_mailbox = box,
+                                          .bbs_filename = fn ? fn + 1 : "" };
+        if (fn && box[0] &&
+            bof_bbs_private_message_path(&ref, src, sizeof(src), &shared) ==
+                BOF_OK &&
+            Copy(src, tmp) == 0) {
             if (vans("交易已完成，要修改紅包袋嗎？[y/N] ") == 'y')
                 veditfile(tmp);
             file_append(tmp, alert_trade);

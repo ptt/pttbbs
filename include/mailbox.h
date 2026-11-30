@@ -80,6 +80,11 @@ int mailbox_list(const char *mailbox, int trash, int unread_only, int offset,
  * terminated, its length in *len). */
 char *mailbox_get(const char *mailbox, const char *filename,
                   mail_entry_t *out, size_t *len);
+/* A mail as a file to read (as in the home), its path in out: the file
+ * cache of mailbox.svc (returns 1; shared, do not change or remove it), or
+ * else fpath, written (returns 0). */
+int mailbox_get_cached(const char *mailbox, const char *filename,
+                       const char *fpath, char *out, size_t outsz);
 /* The counts of a mailbox. */
 int mailbox_stat(const char *mailbox, int *mails, int *unread,
                  uint64_t *bytes, int *trash);

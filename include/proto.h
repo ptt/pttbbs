@@ -556,6 +556,11 @@ int sendalert(const char *userid, int alert);
 int sendalert_uid(int uid, int alert);
 int mail_muser(const userec_t muser, const char *title, const char *filename);
 int mail_send_file(const char *recipient, const char *title, const char *src_file, const char *sender);
+/* The file of a mail to read, in buf: of the mailbox of direct (home/<c>/<id>
+ * [/.DIR]; NULL: the user's) from the file cache of mailbox.svc or the home
+ * (shared: do not change it), or a copy in tmp/<pid>/; anything else than a
+ * mailbox as setdirpath(). Returns 0, or -1. */
+int mail_file(const char *direct, const fileheader_t *fhdr, char *buf, size_t sz);
 int mail_send_text(const char *recipient, const char *title, const char *message, const char *sender);
 int m_read(void);
 int doforward(const char *direct, const fileheader_t *fh, int mode) EXCLUDES_ABORT_BLOCK;

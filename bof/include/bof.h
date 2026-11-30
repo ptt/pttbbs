@@ -1682,6 +1682,12 @@ bof_error_t bof_get_private_messages(const bof_get_private_messages_t *req,
 bof_error_t bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
                                              const char *path);
 
+/* PTT: the content of a mail (as in the home) as a file to read, its path in
+ * path: the file cache of mailbox.svc or the file in the home (*shared = 1:
+ * do not change or remove it), or a copy in tmp/<pid>/ (*shared = 0). */
+bof_error_t bof_bbs_private_message_path(const bof_private_message_ref_t *pm,
+                                         char *path, size_t sz, int *shared);
+
 /* PTT: makes the list of a mailbox again (.DIR): from mailbox.svc, or from the
  * files (bin/buildir). */
 bof_error_t bof_bbs_rebuild_mailbox(const bof_actor_t *actor,

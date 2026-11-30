@@ -440,6 +440,71 @@ mailbox_get(const char *mailbox, const char *filename, mail_entry_t *out,
 }
 
 int
+mailbox_get_cached(const char *mailbox, const char *filename,
+                   const char *fpath, char *out, size_t outsz)
+{
+    char hdr[128];
+    reply_t r;
+
+    if (!valid_word(mailbox) || !valid_word(filename)) {
+        set_error("invalid_body_field");
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "GET_PRIVATE_MESSAGE_CACHED %s %s", mailbox,
+             filename);
+    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+        return -1;
+    const char *path = r.nwords > 1 ? r.words[1] : "-";
+    if (strcmp(path, "-") != 0) {
+        reply_close(&r);
+        // Removed since (the cache was full): the content as GET.
+        if (strlen(path) < outsz && access(path, R_OK) == 0) {
+            strlcpy(out, path, outsz);
+            return 1;
+        }
+        size_t len;
+        char *data = mailbox_get(mailbox, filename, NULL, &len);
+        int fd, ok;
+        if (!data)
+            return -1;
+        ok = (fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0 &&
+             (len == 0 || towrite(fd, data, len) == (int)len);
+        if (fd >= 0)
+            close(fd);
+        free(data);
+        if (!ok) {
+            set_error("bbs_mailbox_unavailable cannot write %s", fpath);
+            return -1;
+        }
+        strlcpy(out, fpath, outsz);
+        return 0;
+    }
+
+    long long n = word(&r, 0);
+    char *data;
+    int fd = -1, ok = 0;
+    if (n < 0 || n > MAILBOX_MAX_CONTENT || !(data = malloc(n + 1))) {
+        set_error("bbs_mailbox_unavailable bad reply");
+        reply_close(&r);
+        return -1;
+    }
+    if (read_exact(&r, data, n) == 0 &&
+        (fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0)
+        ok = (n == 0 || towrite(fd, data, n) == (int)n);
+    if (fd >= 0)
+        close(fd);
+    free(data);
+    reply_close(&r);
+    if (!ok) {
+        if (!last_error[0])
+            set_error("bbs_mailbox_unavailable cannot write %s", fpath);
+        return -1;
+    }
+    strlcpy(out, fpath, outsz);
+    return 0;
+}
+
+int
 mailbox_stat(const char *mailbox, int *mails, int *unread, uint64_t *bytes,
              int *trash)
 {

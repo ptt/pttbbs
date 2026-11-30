@@ -15,6 +15,30 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## mailbox: 信件內容改由檔案快取提供，home 可以只留 .DIR
+
+信件檔（`home/<c>/<id>/M.*`）一封一個檔，佔的空間遠大於 mailbox.svc 的資料庫
+（ptt2：檔案 92G、資料庫 25G）。信件寄出後內容不會變，所以改成跟精華區一樣：
+mbbsd 讀信時向 mailbox.svc 要 `GET_PRIVATE_MESSAGE_CACHED`，由它把內容寫進
+`$BBSHOME/cache/mail/<sha256>`（同樣的內容只有一份、有上限、最久沒用的先刪）。
+`.DIR` 照舊由 mailbox.svc 寫在 home 裡。
+
+升級順序（不能顛倒，舊的 mbbsd 只會讀 `M.*`）：
+
+```bash
+# 1. 更新並重啟 mailbox.svc（etc/mailbox.svc.conf 可設 file_cache_dir、file_cache_size，預設 ~/cache/mail、1G）
+# 2. 更新 mbbsd 與 mailer.svc，等舊的 mbbsd 都結束
+# 3. 不再寫信件檔：etc/mailbox.svc.conf 加上
+#      mail_files = false
+#    然後 mailbox.ctl restart
+# 4. 刪掉已有的信件檔（只刪資料庫裡有內容的，.DIR 保留）
+mailbox.ctl prune-files -all -j 8
+```
+
+`cache/` 可以掛成 tmpfs（重開機後會再慢慢建起來），大小要比 `file_cache_size`
+大一些。
+
+---
 ## gem: 精華區只由 gem.svc 保存 (拿掉 CONFIG_GEM)
 
 `CONFIG_GEM` 拿掉了：精華區一律由 gem.svc 保存，`mbbsd/announce.c` (直接讀寫 `man/`) 和

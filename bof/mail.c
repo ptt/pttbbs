@@ -792,6 +792,39 @@ bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
 }
 
 bof_error_t
+bof_bbs_private_message_path(const bof_private_message_ref_t *pm, char *path,
+                             size_t sz, int *shared)
+{
+    char home[PATHLEN], tmp[PATHLEN];
+
+    if (!valid_ref(pm) || !path)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    *shared = 1;
+    scratch_path(tmp, sizeof(tmp), pm->bbs_filename);
+    if (use_svc) {
+        int r = mailbox_get_cached(pm->bbs_mailbox, pm->bbs_filename, tmp,
+                                   path, sz);
+        if (r >= 0) {
+            *shared = r;
+            return BOF_OK;
+        }
+    }
+    // Without mailbox.svc (or an older one): the file in the home, else a
+    // copy (e.g. of the trash).
+    sethomefile(home, pm->bbs_mailbox, pm->bbs_filename);
+    if (dashf(home)) {
+        strlcpy(path, home, sz);
+        return BOF_OK;
+    }
+    bof_error_t err = bof_bbs_get_private_message_file(pm, tmp);
+    if (err != BOF_OK)
+        return err;
+    *shared = 0;
+    strlcpy(path, tmp, sz);
+    return BOF_OK;
+}
+
+bof_error_t
 bof_bbs_rebuild_mailbox(const bof_actor_t *actor GCC_UNUSED,
                         const char *mailbox)
 {

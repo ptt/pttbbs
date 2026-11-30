@@ -208,6 +208,31 @@ mail_ref(const fileheader_t *fh, int ent)
                                         .bbs_index = ent };
 }
 
+int
+mail_file(const char *direct, const fileheader_t *fhdr, char *buf, size_t sz)
+{
+    char box[IDLEN + 1];
+    const char *id = cuser.userid;
+    int shared;
+
+    // home/<c>/<id>[/...]: that mailbox; anything else is not a mailbox.
+    if (direct && strncmp(direct, "home/", 5) == 0 && direct[5] &&
+        direct[6] == '/') {
+        const char *p = direct + 7, *e = strchrnul(p, '/');
+        if (e == p || e - p > IDLEN)
+            return -1;
+        snprintf(box, sizeof(box), "%.*s", (int)(e - p), p);
+        id = box;
+    } else if (direct) {
+        setdirpath(buf, direct, fhdr->filename);
+        return 0;
+    }
+    bof_private_message_ref_t ref = { .bbs_mailbox = id,
+                                      .bbs_filename = fhdr->filename };
+    return bof_bbs_private_message_path(&ref, buf, sz, &shared) == BOF_OK ? 0
+                                                                          : -1;
+}
+
 void setmailalert()
 {
     if(load_mailalert(cuser.userid))
@@ -1455,8 +1480,7 @@ mailbox_reply(int ent, fileheader_t * fhdr, const char *direct)
     if (!use_multi)
 	return mail_reply(ent, fhdr, direct);
 
-    setuserfile(quote_file, fhdr->filename);
-    if (!dashf(quote_file)) {
+    if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0 || !dashf(quote_file)) {
 	vmsg("原信件已消失。");
     } else {
         STRLCPY(quote_user, fhdr->owner);
@@ -1686,8 +1710,12 @@ m_forward(int ent GCC_UNUSED, fileheader_t * fhdr, const char *direct GCC_UNUSED
     if (uid[0] == '\0')
 	return FULLUPDATE;
 
+    if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0) {
+	quote_file[0] = '\0';
+	vmsg("原信件已消失。");
+	return FULLUPDATE;
+    }
     STRLCPY(quote_user, fhdr->owner);
-    setuserfile(quote_file, fhdr->filename);
     SNPRINTF(save_title, "%.64s (fwd)", fhdr->title);
     move(1, 0);
     clrtobot();
@@ -1723,6 +1751,11 @@ forward_source(const char *direct, const fileheader_t *fh, char *path,
                 *path = '\0';
             return;
         }
+    }
+    if (currstat == RMAIL) {
+        if (mail_file(direct, fh, path, sz) < 0)
+            *path = '\0';
+        return;
     }
     snprintf(path, sz, "%s/%s", direct, fh->filename);
 }
@@ -2179,7 +2212,8 @@ mail_read(int ent, fileheader_t * fhdr, const char *direct)
     int done;
 
     // in current design, mail_read is ok for single entry.
-    setdirpath(buf, direct, fhdr->filename);
+    if (mail_file(direct, fhdr, buf, sizeof(buf)) < 0)
+	setdirpath(buf, direct, fhdr->filename);
     STRLCPY(currtitle, subject(fhdr->title));
 
     /* whether success or not, update flag.
@@ -2243,9 +2277,10 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
     vs_hdr("回  信");
 
     /* Trick: mail 回信時 ent/direct=0, currstat = RMAIL. */
-    if (currstat == RMAIL)
-	setuserfile(quote_file, fhdr->filename);
-    else
+    if (currstat == RMAIL) {
+	if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0)
+	    setuserfile(quote_file, fhdr->filename);
+    } else
 	post_file_of(currboard, fhdr, quote_file, sizeof(quote_file));
 
     /* find the author */
@@ -2354,7 +2389,7 @@ static int
 mail_cross_post(int unused_arg GCC_UNUSED, fileheader_t * fhdr,
                 const char *direct GCC_UNUSED)
 {
-    char            xboard[20], fname[80], xfpath[80], xtitle[80];
+    char            xboard[20], fname[PATHLEN], xfpath[80], xtitle[80];
     fileheader_t    xfile;
     FILE           *xptr;
     char            genbuf[200];
@@ -2426,7 +2461,10 @@ mail_cross_post(int unused_arg GCC_UNUSED, fileheader_t * fhdr,
 	if (genbuf[0] == 'l') {
 	    xfile.filemode = FILE_LOCAL;
 	}
-	setuserfile(fname, fhdr->filename);
+	if (mail_file(NULL, fhdr, fname, sizeof(fname)) < 0) {
+	    vmsg("原信件已消失。");
+	    return FULLUPDATE;
+	}
 	{
 	    const char *save_currboard;
 	    xptr = fopen(xfpath, "w");
@@ -2512,7 +2550,8 @@ mail_cite(int ent GCC_UNUSED, fileheader_t * fhdr, const char *direct GCC_UNUSED
     char            buf[BRDNAME_SIZE];
     int             bid;
 
-    setuserfile(fpath, fhdr->filename);
+    if (mail_file(NULL, fhdr, fpath, sizeof(fpath)) < 0)
+	setuserfile(fpath, fhdr->filename);
     SNPRINTF(title, "◇ %s", fhdr->title);
     a_copyitem(fpath, title, 0, 1);
 
@@ -2558,7 +2597,8 @@ mail_save(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED, const char *direct
 {
     char            fpath[PATHLEN], backup_path[PATHLEN];
     char            title[TTLEN + 1];
-    setuserfile(fpath, fhdr->filename);
+    if (mail_file(NULL, fhdr, fpath, sizeof(fpath)) < 0)
+	setuserfile(fpath, fhdr->filename);
     SNPRINTF(title, "◇ %s", fhdr->title);
     a_copyitem(fpath, title, fhdr->owner, 1);
     sethomeman(fpath, cuser.userid);
@@ -2688,7 +2728,8 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
 
     SNPRINTF(fname, BBSHOME "/jobspool/water.src.%s-%lld",
 	     cuser.userid, (long long)time4_to_time(now));
-    setuserfile(genbuf, fhdr->filename);
+    if (mail_file(NULL, fhdr, genbuf, sizeof(genbuf)) < 0)
+	setuserfile(genbuf, fhdr->filename);
     Copy(genbuf, fname);
     /* dirty code ;x */
     SNPRINTF(fname, BBSHOME "/jobspool/water.des.%s-%lld",

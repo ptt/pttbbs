@@ -186,6 +186,10 @@ mail_auto_forward(const char *fpath, const fileheader_t *record,
     // and again because some really stupid user
     // does not understand they've set auto-forward,
     // let's mark this in the title.
+    // The mail may have no file in the home (mail_files = false).
+    char mailpath[PATHLEN];
+    if (mail_file(fpath, record, mailpath, sizeof(mailpath)) < 0)
+        return 0;
     if (!checked &&
         activity_forward(cuser.userid, cuser.firstlogin, fromhost,
                          get_client_code(), HasUserPerm(ACTIVITY_EXEMPT_PERMS),
@@ -193,7 +197,7 @@ mail_auto_forward(const char *fpath, const fileheader_t *record,
                          strcasecmp(origid, cuser.userid) == 0 ?
                          ACTIVITY_FWD_OWN : ACTIVITY_FWD_OTHER,
                          address, origid,
-                         dasht(TEMP_DIRPATH(fpath, record->filename)),
+                         dasht(mailpath),
                          NULL, 0)) {
         LOG_IF(LOG_CONF_INTERNETMAIL,
                log_filef("log/internet_mail.log",
@@ -205,7 +209,7 @@ mail_auto_forward(const char *fpath, const fileheader_t *record,
 
     snprintf(fwd_title, sizeof(fwd_title)-1,
              "[¦Û°ÊÂà±H] %s", record->title);
-    bsmtp(TEMP_DIRPATH(fpath, record->filename), fwd_title, address, origid);
+    bsmtp(mailpath, fwd_title, address, origid);
     LOG_IF(LOG_CONF_INTERNETMAIL,
            log_filef("log/internet_mail.log",
                      "[%s] %s -> (%s) %s: %s\n",

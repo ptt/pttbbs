@@ -19,6 +19,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	mbclient "pttbbs/mailbox/client"
+	mbdaemon "pttbbs/mailbox/daemon"
+	mbstore "pttbbs/mailbox/store"
 )
 
 const (
@@ -146,8 +150,9 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 }
 
 // pack writes the home dir as a tgz into w, with the names as
-// "home/x/userid/..." like the old "tar czf - home/x/userid".
-func pack(w io.Writer, bbsHome, rel string, pats []string) error {
+// "home/x/userid/..." like the old "tar czf - home/x/userid", and the
+// mails that mail adds (nil: none).
+func pack(w io.Writer, bbsHome, rel string, pats []string, mail func(*tar.Writer) error) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	root := filepath.Join(bbsHome, rel)
@@ -203,10 +208,50 @@ func pack(w io.Writer, bbsHome, rel string, pats []string) error {
 	if err != nil {
 		return err
 	}
+	if mail != nil {
+		if err := mail(tw); err != nil {
+			return err
+		}
+	}
 	if err := tw.Close(); err != nil {
 		return err
 	}
 	return gz.Close()
+}
+
+// addMails adds the mails listed in the .DIR of the home rel whose files
+// are not there (mailbox.svc may keep only .DIR), as if they were.
+func addMails(tw *tar.Writer, bbsHome, rel, user string) error {
+	dir, err := os.ReadFile(filepath.Join(bbsHome, rel, ".DIR"))
+	if err != nil {
+		return nil // no mails
+	}
+	cl := &mbclient.Client{Socket: mbdaemon.SocketPath(bbsHome), Timeout: 30 * time.Second}
+	for i := 0; i+mbstore.HeaderSize <= len(dir); i += mbstore.HeaderSize {
+		var h mbstore.Header
+		copy(h[:], dir[i:])
+		name := h.Filename()
+		if !mbstore.ValidFilename(name) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(bbsHome, rel, name)); err == nil {
+			continue
+		}
+		_, data, err := cl.Get(user, name)
+		if err != nil {
+			log.Printf("[mailer.svc] The home of %s: %s: %v", user, name, err)
+			continue
+		}
+		hdr := &tar.Header{Name: path.Join(filepath.ToSlash(rel), name), Mode: 0644,
+			Size: int64(len(data)), ModTime: time.Unix(h.Modified(), 0), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (z *zipper) run(job zipJob) {
@@ -224,7 +269,11 @@ func (z *zipper) run(job zipJob) {
 			return err
 		}
 		bw := bufio.NewWriter(f)
-		err = pack(&limitWriter{w: bw, n: cfg.ZipLimit}, cfg.BBSHome, rel, z.excludes())
+		var mail func(*tar.Writer) error
+		if cfg.Mailbox {
+			mail = func(tw *tar.Writer) error { return addMails(tw, cfg.BBSHome, rel, job.user) }
+		}
+		err = pack(&limitWriter{w: bw, n: cfg.ZipLimit}, cfg.BBSHome, rel, z.excludes(), mail)
 		if err == nil {
 			err = bw.Flush()
 		}

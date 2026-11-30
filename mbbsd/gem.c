@@ -749,9 +749,10 @@ _iter_paste_tag(void *item, void *optarg) {
     if (!FindTaggedItem(fhdr))
         return 0;
 
-    if (TagBoard == 0)
-        sethomefile(buf, cuser.userid, fhdr->filename);
-    else {
+    if (TagBoard == 0) {
+        if (mail_file(NULL, fhdr, buf, sizeof(buf)) < 0)
+            return 0;
+    } else {
         post_file_of(param->bh->brdname, fhdr, buf, sizeof(buf));
     }
 
