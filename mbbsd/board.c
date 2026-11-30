@@ -2236,7 +2236,6 @@ brdlist_foot(void)
                brdlist_caption(), layers);
 }
 
-
 static const char *
 make_class_color(const char *name)
 {
@@ -2253,19 +2252,18 @@ make_class_color(const char *name)
 }
 
 // The foreground color digit ('1'..'7', for ESC "[1;3%cm") of a count
-// shown as Ãz: board users, or comments of a post. 0 below 1000.
+// shown as Ãz, with tiers at 1, 2, 5, 10, 30, 60 and 100 times base
+// (1000 for board users). 0 below base.
 char
-hot_count_color(int n)
+hot_count_color(int n, int base)
 {
-#ifdef EXTRA_HOTBOARD_COLORS
-    if (n >= 100000) return '5';
-    if (n >= 60000) return '3';
-    if (n >= 30000) return '2';
-    if (n >= 10000) return '6';
-#endif
-    if (n >= 5000) return '4';
-    if (n >= 2000) return '1';
-    if (n >= 1000) return '7';
+    if (n >= base * 100) return '5'; /* Purple */
+    if (n >= base * 60)  return '3'; /* Yellow */
+    if (n >= base * 30)  return '2'; /* Green */
+    if (n >= base * 10)  return '6'; /* Cyan */
+    if (n >= base * 5)   return '4'; /* Blue */
+    if (n >= base * 2)   return '1'; /* Red */
+    if (n >= base)       return '7'; /* White */
     return 0;
 }
 
@@ -2556,7 +2554,7 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
         SNPRINTF(col_nuser, ANSI_COLOR(1;33) "%2d" ANSI_RESET " ", bh.nuser);
     else if (bh.nuser >= 1000)
         SNPRINTF(col_nuser, ESC_STR "[1;3%cm" "Ãz!" ANSI_RESET,
-                 hot_count_color(bh.nuser));
+                 hot_count_color(bh.nuser, 1000));
     else if (bh.nuser >= 100)
         SNPRINTF(col_nuser, ANSI_COLOR(1) "HOT" ANSI_RESET);
     else

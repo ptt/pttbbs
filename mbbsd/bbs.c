@@ -700,10 +700,8 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
         STRLCPY(recom,"0m  ");
     else if (by_comments) {
         int n = (int)ent->comments;
-        if (n >= MAX_DISPLAY_SCORE) {
-            char c = hot_count_color(n);
-            sprintf(recom, "%cmÃz", c ? c : '1');
-        }
+        if (n >= MAX_DISPLAY_SCORE)
+            sprintf(recom, "%cmÃz", hot_count_color(n, MAX_DISPLAY_SCORE));
         else if (n > 9)
             sprintf(recom, "3m%2d", n);
         else if (n > 0)
