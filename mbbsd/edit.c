@@ -160,14 +160,6 @@ static const char * const fp_bak = "bak";
 
 /* Session variables, TODO: move to editor_internal_t. */
 static bool mbcs_mode		= true;
-/* A key read ahead by vkey_to_mb() that did not belong to the character. */
-static int edit_pending_key = KEY_INCOMPLETE;
-/* Big5 lead byte inserted without its trail byte, e.g. a colored half of a
- * character ("lead ESC[1;33m trail"). The trail byte should be inserted
- * alone instead of being paired with the next lead byte. */
-static bool edit_dbcs_half = false;
-/* Inside the ANSI sequence of edit_dbcs_half (after ESC or ^U). */
-static bool edit_dbcs_half_esc = false;
 
 // forward declare
 static bool has_block_selection(void);
@@ -1321,124 +1313,6 @@ insert_dchar(const char *dchar)
 	if (curr_buf->ansimode)
 	    curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, curr_buf->currline), curr_buf->currline);
     }
-}
-
-static int
-edit_vkey(void)
-{
-    int c;
-    if (edit_pending_key != KEY_INCOMPLETE) {
-	c = edit_pending_key;
-	edit_pending_key = KEY_INCOMPLETE;
-    } else {
-	c = vk_byte();
-    }
-    if (c == Ctrl('U') || c == ESC_CHR) {
-	if (edit_dbcs_half)
-	    edit_dbcs_half_esc = true;
-    } else if (!vkey_isprint(c)) {
-	edit_dbcs_half = edit_dbcs_half_esc = false;
-    }
-    return c;
-}
-
-static int
-vkey_to_mb(int ch, char mb[5])
-{
-    if (edit_dbcs_half) {
-	if (edit_dbcs_half_esc) {
-	    /* ANSI parameters; a final byte (other than '[') ends it. */
-	    if (ch >= 0x40 && ch <= 0x7E && ch != '[')
-		edit_dbcs_half_esc = false;
-	    else if (ch < 0x20 || ch > 0x3F)
-		edit_dbcs_half_esc = (ch == '[');
-	    if (isascii(ch)) {
-		mb[0] = (char)ch;
-		mb[1] = '\0';
-		return 1;
-	    }
-	    edit_dbcs_half_esc = false;
-	}
-	edit_dbcs_half = false;
-	if (mb_is_valid_trail(ch)) {
-	    /* The trail byte of the pending half character. */
-	    mb[0] = (char)ch;
-	    mb[1] = '\0';
-	    return 1;
-	}
-    }
-    if (isascii(ch)) {
-	mb[0] = (char)ch;
-	mb[1] = '\0';
-	return 1;
-    }
-    if (MB_IS_UTF8) {
-	utf8_ctx uctx;
-	utf8_init(&uctx);
-	if (!utf8_add_byte(&uctx, ch)) {
-	    if (utf8_is_error(&uctx)) {
-		mb[0] = '?';
-		mb[1] = 0;
-		return 1;
-	    }
-	}
-	while (utf8_pending(&uctx)) {
-	    int cb = vk_byte();
-	    if (cb <= 0) {
-		edit_pending_key = cb;
-		mb[0] = '?';
-		mb[1] = 0;
-		return 1;
-	    }
-	    if (!mb_is_valid_trail(cb)) {
-		/* Not a continuation byte: keep it for the caller. */
-		edit_pending_key = cb;
-		mb[0] = '?';
-		mb[1] = 0;
-		return 1;
-	    }
-	    if (!utf8_add_byte(&uctx, cb)) {
-		if (utf8_is_error(&uctx)) {
-		    mb[0] = '?';
-		    mb[1] = 0;
-		    return 1;
-		}
-	    }
-	}
-	int len = utf8_to_mb(&uctx, mb);
-	if (len <= 0) {
-	    mb[0] = '?';
-	    mb[1] = 0;
-	    return 1;
-	}
-	return len;
-    }
-    if (!big5_is_valid_lead(ch)) {
-	mb[0] = (char)ch;
-	mb[1] = 0;
-	return 1;
-    }
-    int ch2 = vk_byte();
-    if (ch2 <= 0) {
-	edit_pending_key = ch2;
-	mb[0] = (char)ch;
-	mb[1] = 0;
-	return 1;
-    }
-    if (mb_is_valid_trail(ch2)) {
-	mb[0] = (char)ch;
-	mb[1] = (char)ch2;
-	mb[2] = '\0';
-	return 2;
-    }
-    /* Not a valid trail byte: keep the lead byte as-is (like old behavior)
-     * and leave the other key (e.g. Enter) for the caller. */
-    edit_pending_key = ch2;
-    edit_dbcs_half = true;
-    edit_dbcs_half_esc = false;
-    mb[0] = (char)ch;
-    mb[1] = '\0';
-    return 1;
 }
 
 static void
@@ -3920,11 +3794,11 @@ upload_file(void)
 	    promptmsg = false;
 	}
 
-	c = edit_vkey();
+	c = vkey();
 	if (vkey_isprint(c))
 	{
 	    char mb[5];
-	    int mblen = vkey_to_mb(c, mb);
+	    int mblen = mb_from_vkey(c, mb);
 	    if (mblen > 1) {
 		insert_dchar(mb);
 		szdata += mblen;
@@ -4690,7 +4564,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 	move(curr_buf->curr_window_line, ch);
 
 	vs_locator_set_bounds(0, 0);
-	ch = edit_vkey();
+	ch = vkey();
 	vs_locator_set_bounds(-1, -1);
 	if (phone_mode_filter(ch))
 	    continue;
@@ -4701,7 +4575,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 	    int mblen;
             if(curr_buf->phone_mode && (pstr=phone_char(ch)))
 	   	insert_dchar(pstr);
-	    else if ((mblen = vkey_to_mb(ch, mb)) > 1)
+	    else if ((mblen = mb_from_vkey(ch, mb)) > 1)
 		insert_dchar(mb);
 	    else if (mblen == 1)
 		insert_char(mb[0]);
