@@ -43,6 +43,7 @@ static const char *const bof_error_names[BOF_ERR_MAX] = {
     [BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE] = "couldnt_find_private_message",
     [BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE] = "couldnt_create_private_message",
     [BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE] = "couldnt_update_private_message",
+    [BOF_ERR_BBS_MAILBOX_LOCKED] = "bbs_mailbox_locked",
 };
 
 const char *

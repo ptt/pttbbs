@@ -70,6 +70,8 @@ svc_error(bof_error_t otherwise)
         return BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE;
     if (mailbox_last_error_is("invalid_body_field"))
         return BOF_ERR_INVALID_BODY_FIELD;
+    if (mailbox_last_error_is(MAILBOX_ERR_LOCKED))
+        return BOF_ERR_BBS_MAILBOX_LOCKED;
     return otherwise;
 }
 

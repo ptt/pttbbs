@@ -36,6 +36,7 @@ typedef struct mail_entry_t {
 #define MAILBOX_ERR_NOT_FOUND  "couldnt_find_private_message"
 #define MAILBOX_ERR_NO_MAILBOX "bbs_couldnt_find_mailbox"
 #define MAILBOX_ERR_EXISTS     "bbs_mailbox_exists"
+#define MAILBOX_ERR_LOCKED     "bbs_mailbox_locked"
 
 /* Talks to mailbox.svc at path (NULL: $BBSHOME/run/mailbox.svc.sock). */
 void mailbox_set_socket(const char *path);

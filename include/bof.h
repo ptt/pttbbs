@@ -78,6 +78,9 @@ typedef enum bof_error_t {
     BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE,   /* couldnt_find_private_message */
     BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE, /* couldnt_create_private_message */
     BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE, /* couldnt_update_private_message */
+    /* bbs_mailbox_locked: mailbox.ctl lock, while it is imported or put
+     * back; it can be read but not changed. */
+    BOF_ERR_BBS_MAILBOX_LOCKED,
     BOF_ERR_MAX
 } bof_error_t;
 
