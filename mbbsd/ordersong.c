@@ -244,6 +244,7 @@ do_order_song(void)
 	unlockutmpmode();
 	return 0;
     }
+    gem_tmp_release(trans_buffer);  // read through fp
     if (IS_ENABLED(CONFIG_DEBUG))
         vmsg(trans_buffer);
     // gem.svc keeps the songs: written aside first.

@@ -51,6 +51,9 @@ int a_menu_at(const char *maintitle, const char *path, int lastlevel,
               int lastbid, const char *backup_dir, int at);
 void a_copyitem(const char* fpath, const char* title, const char* owner, int mode);
 int Announce(void);
+/* A file a_menu() left in trans_buffer: removed if it is a copy of this
+ * process (not the shared cache of gem.svc). */
+void gem_tmp_release(const char *path);
 
 /* acl */
 time4_t is_user_muted_by_board(const char *user, const char *board);

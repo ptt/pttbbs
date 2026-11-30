@@ -223,13 +223,23 @@ gem_fail(const char *what)
 
 // The directory of this process in tmp/ for the files of gem.svc that the
 // readers, editors and forwarders take.
+static char gem_tmp[PATHLEN];
+
 static const char *
 gem_tmpdir(void)
 {
-    static char dir[PATHLEN];
-    snprintf(dir, sizeof(dir), "%s/gem", scratch_dir());
-    Mkdir(dir);
-    return dir;
+    if (!gem_tmp[0])
+	snprintf(gem_tmp, sizeof(gem_tmp), "%s/gem", scratch_dir());
+    Mkdir(gem_tmp);
+    return gem_tmp;
+}
+
+void
+gem_tmp_release(const char *path)
+{
+    size_t n = strlen(gem_tmp);
+    if (n && strncmp(path, gem_tmp, n) == 0 && path[n] == '/')
+	unlink(path);
 }
 
 // Writes the file at the cursor to tmp/<pid>/gem/<its name> (into fpath).
