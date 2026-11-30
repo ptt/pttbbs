@@ -27,7 +27,7 @@ func FromBRC3(p []byte, expire uint32) []Board {
 			if i == 0 || c < oldest {
 				oldest = c
 			}
-			b.Ranges = append(b.Ranges, Range{c, c})
+			b.Ranges = append(b.Ranges, Range{Lo: c, Hi: c})
 			b.Recent = append(b.Recent, Seen{c, m})
 		}
 		b.W = oldest

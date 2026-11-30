@@ -12,6 +12,8 @@
 
 int bof_test_failures;
 
+#define rm_add_range(b, lo, hi) rm_add_range_seen(b, lo, hi, 0)
+
 // Now: readmark.svc drops marks that are a year old.
 static rm_time_t test_now;
 #define NOW test_now
@@ -217,14 +219,16 @@ test_encode_decode(void)
     b.bid = 42;
     b.reset = 7;
     b.w = 100;
-    rm_add_range(&b, 300, 400);
+    b.wseen = 90;
+    rm_add_range_seen(&b, 300, 400, 410);
     rm_add_recent(&b, 350, 360);
     EXPECT_INT(rm_put_board(&o, &b), 0);
-    EXPECT_INT(o.len, 16 + 8 + 8);
+    EXPECT_INT(o.len, RM_HDR_SIZE + RM_RANGE_SIZE + RM_SEEN_SIZE);
     EXPECT_INT(rm_decode_into(&s, o.p, o.len), 0);
     got = rm_find_in(&s, 42, NULL);
     EXPECT(got && got->reset == 7 && got->w == 100 && got->nrange == 1 &&
-           got->ranges[0].hi == 400 && got->nrecent == 1 &&
+           got->wseen == 90 && got->ranges[0].hi == 400 &&
+           got->ranges[0].seen == 410 && got->nrecent == 1 &&
            got->recent[0].modified == 360);
     EXPECT_INT(rm_decode_into(&s, o.p, o.len - 1), -1);
     rm_set_free(&s);
@@ -248,6 +252,58 @@ test_search(void)
     EXPECT_INT(r, NOW - 100);
     EXPECT_INT(bof_bbs_search_read(9, NOW - 10, 1, &r), 0);
     EXPECT_INT(bof_bbs_search_read(9, NOW - 200, 0, &r), 0);
+}
+
+// Posts read before the newest RM_MAX_RECENT: changed if modified after
+// their range was first read.
+static void
+test_seen(void)
+{
+    rm_time_t later = (rm_time_t)time4(NULL) + 100;
+
+    start("tester");
+    bof_bbs_read_marks_enter(7);
+    read_post(7, NOW - 500, NOW - 500);
+    for (int i = 0; i < RM_MAX_RECENT + 5; i++)
+        read_post(7, NOW - 400 + i, 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, NOW - 500), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later), 2);
+    // Marked read: seen then.
+    bof_bbs_mark_community_read_until(7, NOW - 1000);
+    read_post(7, NOW - 1100, 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, NOW - 1200), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 2);
+}
+
+static rm_time_t fake_last[8];
+
+static rm_time_t
+fake_last_post(int bid)
+{
+    return bid >= 1 && bid <= 8 ? fake_last[bid - 1] : 0;
+}
+
+// The board list of boards not entered: the bits of UNREAD_BOARDS.
+static void
+test_unread_bits(void)
+{
+    start("tester");
+    bof_bbs_read_marks_initialize();
+    rm_lazy = 1;
+    rm_last_post = fake_last_post;
+    rm_bits = calloc(1, 1);
+    rm_nbits = 3;
+    rm_bits[0] = 0x2;  // board 2 unread
+    rm_t0 = NOW - 10;
+    fake_last[0] = NOW - 100;
+    fake_last[1] = NOW - 100;
+    fake_last[2] = NOW - 5;   // made after t0
+    EXPECT_INT(bof_bbs_post_unread_time(1, NOW - 100, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(2, NOW - 100, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 5, 0), 1);
+    EXPECT(!rm_find_in(&rm_marks, 1, NULL) && !rm_find_in(&rm_marks, 2, NULL));
+    rm_last_post = rm_last_post_shm;
+    bof_bbs_read_marks_release();
 }
 
 static void
@@ -321,10 +377,10 @@ test_svc_roundtrip(void)
     bof_bbs_read_marks_finalize();
 
     start("svctest");
-    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 90), 0);
-    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 80), 2);
     EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 0);
     EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 201, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 90), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 80), 2);
     bof_bbs_read_marks_release();
 
     rm_svc = 0;
@@ -342,6 +398,8 @@ main(void)
     RUN(test_merge);
     RUN(test_encode_decode);
     RUN(test_search);
+    RUN(test_seen);
+    RUN(test_unread_bits);
     RUN(test_file_roundtrip);
     RUN(test_svc_roundtrip);
     return bof_test_report();

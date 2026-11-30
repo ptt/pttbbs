@@ -176,6 +176,35 @@ get_num_boards(void)
     return num_boards();
 }
 
+// The read records of mbbsd/brc.c of userid (as registered): the file in
+// BRCSTORE_DIR and the one in the home, relative to BBSHOME.
+void
+get_brc_paths(const char *userid, char *store, char *home)
+{
+    unsigned hash = StringHash(userid) & 0xffff;
+
+    snprintf(store, PATHLEN, BRCSTORE_DIR "/%02x/%02x/brc.%s",
+             (hash >> 8) & 0xff, hash & 0xff, userid);
+    sethomefile(home, userid, ".brc3");
+}
+
+// Copies the time of the last post of each board (SHM->lastposttime, bid 1
+// first) into out; returns how many.
+int
+get_last_post_times(uint32_t *out, int max)
+{
+    int n;
+
+    if (!SHM)
+        return 0;
+    n = num_boards();
+    if (n > max)
+        n = max;
+    for (int i = 0; i < n; i++)
+        out[i] = (uint32_t)SHM->lastposttime[i];
+    return n;
+}
+
 int
 get_board_info(int bid, char *out_brdname, unsigned int *out_brdattr)
 {

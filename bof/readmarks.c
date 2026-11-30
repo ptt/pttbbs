@@ -13,9 +13,12 @@
  *   w       every post created at or before w is read (0: none);
  *   ranges  [lo, hi]: every post of the board created in it is read (posts
  *           of other boards in between do not matter); newest first,
- *           disjoint, above w;
+ *           disjoint, above w; each (and w) with seen, when the first of
+ *           its posts was read (0: not known);
  *   recent  (create, modified) of the newest posts read, to tell those
- *           changed (commented) since;
+ *           changed (commented) since; older posts read are changed if
+ *           modified after the seen of their range (so some are told
+ *           changed that were not, never the other way);
  *   reset   when the board was last marked unread (or read up to a time):
  *           merging two marks keeps the one with the newer reset whole.
  * Reading a post adds [t, t]; leaving the board joins ranges with no post
@@ -23,14 +26,19 @@
  * range. Over RM_MAX_RANGES the closest two are joined (the posts between
  * then count as read). Posts made a year before login count as read.
  *
- * Deviation from Lemmy (post_read, a row per post read): ranges, as
- * Discourse's last_read_post_number, so that the marks of a person stay
- * small; and PTT tells posts changed since read.
+ * Deviation from Lemmy (post_read, a row per post read, and read_comments
+ * per post): ranges, as Discourse's last_read_post_number, so that the
+ * marks of a person stay small; a post is keyed by the time in its file
+ * name (unique in a board), which both the files and nest.svc keep.
  *
  * With CONFIG_READMARK readmark.svc keeps them, else
  * home/<c>/<id>/.readmark does; either way the boards changed in a session
  * are merged into what is kept, so sessions of a person do not overwrite
- * each other. The format is in rm_put_board() (readmark.svc has the same).
+ * each other, and at most RM_MAX_BYTES (boards read least lately go). With
+ * readmark.svc only which boards have their last post unread (a bit per
+ * board, as of a time t0; posts made since are unread) is loaded at first,
+ * for the board list; a board is loaded when needed. The format is in
+ * rm_put_board() (readmark.svc has the same).
  */
 
 #include "bof_int.h"
@@ -40,32 +48,38 @@ extern SHM_t *SHM;
 extern boardheader_t *bcache;
 
 #define RM_MAX_RANGES   (96)
-#define RM_MAX_RECENT   (32)
+#define RM_MAX_RECENT   (80)
 // Read past this many ranges only within a board; joined on leaving it.
 #define RM_MAX_PENDING  (RM_MAX_RANGES * 4)
 // Records of .DIR read (from the end) to join ranges.
 #define RM_JOIN_SCAN    (2048)
 #define RM_YEAR         (365 * DAY_SECONDS)
-#define RM_MAGIC        "RMK1"
+#define RM_MAGIC        "RMK2"
 #define RM_FILE         ".readmark"
 #define RM_LOCK         ".readmark.lock"
 #define RM_SVC_TIMEOUT  (1000)
 #define RM_MAX_PAYLOAD  (8 << 20)
+#define RM_MAX_BYTES    (256 << 10)  // kept of a person, as readmark.svc
+#define RM_HDR_SIZE     (20)
+#define RM_RANGE_SIZE   (12)
+#define RM_SEEN_SIZE    (8)
 
 typedef uint32_t rm_time_t;  // time4_t, compared unsigned as time4_lt()
 
-typedef struct { rm_time_t lo, hi; } rm_range_t;
+typedef struct { rm_time_t lo, hi, seen; } rm_range_t;
 typedef struct { rm_time_t create, modified; } rm_seen_t;
 
 typedef struct {
     uint32_t bid;
-    rm_time_t reset, w;
+    rm_time_t reset, w, wseen;
     int nrange, caprange, nrecent, caprecent;
     rm_range_t *ranges;
     rm_seen_t *recent;
     rm_time_t span_lo, span_hi;  // read since last joined; 0: none
     int dirty;
+    int loaded;                  // what readmark.svc keeps is merged in
 } rm_board_t;
+
 
 typedef struct {
     rm_board_t *v;
@@ -78,6 +92,11 @@ static rm_time_t rm_login, rm_published, rm_expire;
 static int rm_loaded;
 static uint32_t rm_curr;
 static rm_set_t rm_marks;
+// The boards unread as of rm_t0 (UNREAD_BOARDS): bit bid - 1.
+static unsigned char *rm_bits;
+static uint32_t rm_nbits;
+static rm_time_t rm_t0;
+static int rm_lazy;  // boards are loaded one by one (readmark.svc)
 
 // Lists the times of the posts of a board at or after lo, newest first, and
 // the time down to which none was missed (0 if all). Tests replace it.
@@ -116,14 +135,22 @@ rm_board_clear(rm_board_t *b)
     memset(b, 0, sizeof(*b));
 }
 
+// The earlier of two seen times, 0 (not known) only if both are.
+static rm_time_t
+rm_min_seen(rm_time_t a, rm_time_t b)
+{
+    return !a || (b && b < a) ? b : a;
+}
+
 static int
-rm_add_range(rm_board_t *b, rm_time_t lo, rm_time_t hi)
+rm_add_range_seen(rm_board_t *b, rm_time_t lo, rm_time_t hi, rm_time_t seen)
 {
     if (rm_reserve((void **)&b->ranges, &b->caprange, b->nrange + 1,
                    sizeof(rm_range_t)) < 0)
         return -1;
     b->ranges[b->nrange].lo = lo;
     b->ranges[b->nrange].hi = hi;
+    b->ranges[b->nrange].seen = seen;
     b->nrange++;
     return 0;
 }
@@ -156,15 +183,37 @@ rm_cmp_recent(const void *a, const void *b)
     return x->modified < y->modified ? 1 : x->modified > y->modified ? -1 : 0;
 }
 
+// Whether the post made at t is read; its seen into *seen if so.
+static int
+rm_covered_seen(const rm_board_t *b, rm_time_t t, rm_time_t *seen)
+{
+    if (t <= b->w) {
+        *seen = b->wseen;
+        return 1;
+    }
+    for (int i = 0; i < b->nrange && b->ranges[i].hi >= t; i++)
+        if (b->ranges[i].lo <= t) {
+            *seen = b->ranges[i].seen;
+            return 1;
+        }
+    return 0;
+}
+
 static int
 rm_covered(const rm_board_t *b, rm_time_t t)
 {
-    if (t <= b->w)
-        return 1;
-    for (int i = 0; i < b->nrange && b->ranges[i].hi >= t; i++)
-        if (b->ranges[i].lo <= t)
-            return 1;
-    return 0;
+    rm_time_t seen;
+    return rm_covered_seen(b, t, &seen);
+}
+
+// Folds the oldest range into w.
+static void
+rm_fold_oldest(rm_board_t *b)
+{
+    rm_range_t *r = &b->ranges[--b->nrange];
+    if (r->hi > b->w)
+        b->w = r->hi;
+    b->wseen = rm_min_seen(b->wseen, r->seen);
 }
 
 // Joins ranges i (newer) and i + 1.
@@ -172,6 +221,7 @@ static void
 rm_join_at(rm_board_t *b, int i)
 {
     b->ranges[i].lo = b->ranges[i + 1].lo;
+    b->ranges[i].seen = rm_min_seen(b->ranges[i].seen, b->ranges[i + 1].seen);
     memmove(&b->ranges[i + 1], &b->ranges[i + 2],
             (b->nrange - i - 2) * sizeof(rm_range_t));
     b->nrange--;
@@ -193,6 +243,7 @@ rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
         if (n && (uint64_t)r.hi + 1 >= b->ranges[n - 1].lo) {
             if (r.lo < b->ranges[n - 1].lo)
                 b->ranges[n - 1].lo = r.lo;
+            b->ranges[n - 1].seen = rm_min_seen(b->ranges[n - 1].seen, r.seen);
             continue;
         }
         b->ranges[n++] = r;
@@ -200,11 +251,8 @@ rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
     b->nrange = n;
     // From the oldest: fold ranges reaching w into it.
     while (b->nrange &&
-           (uint64_t)b->ranges[b->nrange - 1].lo <= (uint64_t)b->w + 1) {
-        if (b->ranges[b->nrange - 1].hi > b->w)
-            b->w = b->ranges[b->nrange - 1].hi;
-        b->nrange--;
-    }
+           (uint64_t)b->ranges[b->nrange - 1].lo <= (uint64_t)b->w + 1)
+        rm_fold_oldest(b);
     while (b->nrange && b->ranges[b->nrange - 1].hi <= expire)
         b->nrange--;
 
@@ -219,7 +267,7 @@ rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
         }
         gap = (uint64_t)b->ranges[b->nrange - 1].lo - b->w;
         if (b->w && gap < best_gap) {
-            b->w = b->ranges[--b->nrange].hi;
+            rm_fold_oldest(b);
             continue;
         }
         rm_join_at(b, best);
@@ -238,6 +286,13 @@ rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
         b->recent[n++] = s;
     }
     b->nrecent = n;
+}
+
+static size_t
+rm_board_size(const rm_board_t *b)
+{
+    return RM_HDR_SIZE + (size_t)b->nrange * RM_RANGE_SIZE +
+           (size_t)b->nrecent * RM_SEEN_SIZE;
 }
 
 static rm_time_t
@@ -260,13 +315,16 @@ rm_board_merge(rm_board_t *dst, const rm_board_t *src)
         return 0;
     if (src->reset > dst->reset) {
         dst->reset = src->reset;
-        dst->w = 0;
+        dst->w = dst->wseen = 0;
         dst->nrange = dst->nrecent = 0;
     }
     if (src->w > dst->w)
         dst->w = src->w;
+    if (src->w)
+        dst->wseen = rm_min_seen(dst->wseen, src->wseen);
     for (i = 0; i < src->nrange; i++)
-        if (rm_add_range(dst, src->ranges[i].lo, src->ranges[i].hi) < 0)
+        if (rm_add_range_seen(dst, src->ranges[i].lo, src->ranges[i].hi,
+                              src->ranges[i].seen) < 0)
             return -1;
     for (i = 0; i < src->nrecent; i++)
         if (rm_add_recent(dst, src->recent[i].create,
@@ -325,8 +383,8 @@ rm_get_in(rm_set_t *s, uint32_t bid)
 
 // --------------------------------------------------------------------------
 // Encoding: little endian; a board is
-//   bid u32, reset u32, w u32, nrange u16, nrecent u16,
-//   nrange * (lo u32, hi u32), nrecent * (create u32, modified u32)
+//   bid u32, reset u32, w u32, wseen u32, nrange u16, nrecent u16,
+//   nrange * (lo u32, hi u32, seen u32), nrecent * (create u32, modified u32)
 // The file is RM_MAGIC, published u32 (the account's firstlogin), boards.
 
 typedef struct {
@@ -378,9 +436,11 @@ rm_put_board(rm_buf_t *o, const rm_board_t *b)
     int i, err = 0;
 
     err |= rm_put32(o, b->bid) | rm_put32(o, b->reset) | rm_put32(o, b->w);
+    err |= rm_put32(o, b->wseen);
     err |= rm_put16(o, b->nrange) | rm_put16(o, b->nrecent);
     for (i = 0; i < b->nrange; i++)
-        err |= rm_put32(o, b->ranges[i].lo) | rm_put32(o, b->ranges[i].hi);
+        err |= rm_put32(o, b->ranges[i].lo) | rm_put32(o, b->ranges[i].hi) |
+               rm_put32(o, b->ranges[i].seen);
     for (i = 0; i < b->nrecent; i++)
         err |= rm_put32(o, b->recent[i].create) |
                rm_put32(o, b->recent[i].modified);
@@ -397,20 +457,23 @@ rm_decode_into(rm_set_t *s, const char *p, size_t len)
         rm_board_t b = { 0 }, *dst;
         int nrange, nrecent, i;
 
-        if (end - u < 16)
+        if (end - u < RM_HDR_SIZE)
             return -1;
         b.bid = rm_get32(u);
         b.reset = rm_get32(u + 4);
         b.w = rm_get32(u + 8);
-        nrange = u[12] | u[13] << 8;
-        nrecent = u[14] | u[15] << 8;
-        u += 16;
-        if ((size_t)(end - u) < (size_t)(nrange + nrecent) * 8)
+        b.wseen = rm_get32(u + 12);
+        nrange = u[16] | u[17] << 8;
+        nrecent = u[18] | u[19] << 8;
+        u += RM_HDR_SIZE;
+        if ((size_t)(end - u) <
+            (size_t)nrange * RM_RANGE_SIZE + (size_t)nrecent * RM_SEEN_SIZE)
             return -1;
-        for (i = 0; i < nrange; i++, u += 8)
-            if (rm_add_range(&b, rm_get32(u), rm_get32(u + 4)) < 0)
+        for (i = 0; i < nrange; i++, u += RM_RANGE_SIZE)
+            if (rm_add_range_seen(&b, rm_get32(u), rm_get32(u + 4),
+                                  rm_get32(u + 8)) < 0)
                 goto fail;
-        for (i = 0; i < nrecent; i++, u += 8)
+        for (i = 0; i < nrecent; i++, u += RM_SEEN_SIZE)
             if (rm_add_recent(&b, rm_get32(u), rm_get32(u + 4)) < 0)
                 goto fail;
         rm_normalize(&b, 0, RM_MAX_RANGES);
@@ -533,7 +596,7 @@ rm_join(rm_board_t *b)
         }
         if (b->nrange && b->w && b->w >= verified &&
             !rm_post_between(posts, n, b->w, b->ranges[b->nrange - 1].lo))
-            b->w = b->ranges[--b->nrange].hi;
+            rm_fold_oldest(b);
     }
     free(posts);
     rm_normalize(b, rm_expire, RM_MAX_RANGES);
@@ -603,9 +666,19 @@ rm_load(void)
         const char *p;
         size_t len;
 
-        snprintf(hdr, sizeof(hdr), "LOAD %s %u\n", rm_userid, rm_published);
-        if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)))
-            rm_decode_into(&rm_marks, p, len);
+        rm_lazy = 1;
+        snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rm_userid,
+                 rm_published);
+        if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
+            len >= 8) {
+            const unsigned char *u = (const unsigned char *)p;
+            uint32_t n = rm_get32(u + 4);
+            if ((n + 7) / 8 <= len - 8 && (rm_bits = malloc((n + 7) / 8 + 1))) {
+                memcpy(rm_bits, u + 8, (n + 7) / 8);
+                rm_nbits = n;
+                rm_t0 = rm_get32(u);
+            }
+        }
         free(r.p);
     } else {
         char path[PATHLEN];
@@ -630,6 +703,54 @@ rm_load(void)
     }
 }
 
+static int
+rm_cmp_newest(const void *a, const void *b)
+{
+    rm_time_t x = rm_board_newest(*(rm_board_t *const *)a),
+              y = rm_board_newest(*(rm_board_t *const *)b);
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+// The time of the last post of a board (as the board list shows), 0 if
+// not known. Tests replace it.
+static rm_time_t
+rm_last_post_shm(int bid)
+{
+    return SHM && bid >= 1 && bid <= MAX_BOARD ?
+           (rm_time_t)SHM->lastposttime[bid - 1] : 0;
+}
+static rm_time_t (*rm_last_post)(int bid) = rm_last_post_shm;
+
+// The marks of a board, with what readmark.svc keeps merged in; NULL if
+// out of memory.
+static rm_board_t *
+rm_need(uint32_t bid)
+{
+    rm_board_t *b = rm_get_in(&rm_marks, bid);
+    rm_set_t got = { 0 };
+    char hdr[80];
+    rm_buf_t r;
+    const char *p;
+    size_t len;
+
+    if (!b || !rm_lazy || b->loaded)
+        return b;
+    b->loaded = 1;
+    if (!rm_userid[0] || !is_validuserid(rm_userid))
+        return b;
+    snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %u\n", rm_userid,
+             rm_published, bid);
+    if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
+        rm_decode_into(&got, p, len) == 0 && got.n == 1 &&
+        got.v[0].bid == bid) {
+        // got is another set: b stays where it is.
+        rm_board_merge(b, &got.v[0]);
+    }
+    rm_set_free(&got);
+    free(r.p);
+    return b;
+}
+
 // Merges the boards changed into home/<c>/<id>/.readmark, under a lock.
 static int
 rm_save_file(void)
@@ -638,6 +759,8 @@ rm_save_file(void)
     rm_set_t kept = { 0 };
     rm_buf_t f = { 0 }, o = { 0 };
     rm_time_t pub = rm_published;
+    rm_board_t **order = NULL;
+    size_t total = 0;
     char buf[8192];
     int fd, lfd, n, i, ok = -1;
 
@@ -671,10 +794,18 @@ rm_save_file(void)
     }
     if (rm_put(&o, RM_MAGIC, 4) < 0 || rm_put32(&o, pub) < 0)
         goto out;
+    // The boards read most lately first, up to RM_MAX_BYTES.
+    if (kept.n && !(order = malloc(kept.n * sizeof(*order))))
+        goto out;
+    for (i = 0; i < kept.n; i++)
+        order[i] = &kept.v[i];
+    qsort(order, kept.n, sizeof(*order), rm_cmp_newest);
     for (i = 0; i < kept.n; i++) {
-        rm_board_t *b = &kept.v[i];
+        rm_board_t *b = order[i];
         if (rm_board_newest(b) <= rm_expire)
             continue;
+        if ((total += rm_board_size(b)) > RM_MAX_BYTES)
+            break;
         if (rm_put_board(&o, b) < 0)
             goto out;
     }
@@ -690,6 +821,7 @@ rm_save_file(void)
 out:
     flock(lfd, LOCK_UN);
     close(lfd);
+    free(order);
     rm_set_free(&kept);
     free(f.p);
     free(o.p);
@@ -776,6 +908,11 @@ void
 bof_bbs_read_marks_release(void)
 {
     rm_set_free(&rm_marks);
+    free(rm_bits);
+    rm_bits = NULL;
+    rm_nbits = 0;
+    rm_t0 = 0;
+    rm_lazy = 0;
 }
 
 void
@@ -798,7 +935,7 @@ bof_bbs_read_marks_enter(int community_id)
         bof_bbs_read_marks_update();
         rm_curr = community_id;
     }
-    if (!(b = rm_find_in(&rm_marks, community_id, NULL)))
+    if (!(b = rm_need(community_id)))
         return 0;
     return b->nrange + (b->w ? 1 : 0) + (b->reset ? 1 : 0);
 }
@@ -829,7 +966,7 @@ bof_mark_post_as_read(int community_id, const char *fname, int32_t modified)
         return 0;
     bof_bbs_read_marks_initialize();
     t = (rm_time_t)get_fhdr_stamp_ts(fname);
-    if (!t || t <= rm_expire || !(b = rm_get_in(&rm_marks, community_id)))
+    if (!t || t <= rm_expire || !(b = rm_need(community_id)))
         return 0;
 
     for (i = 0; i < b->nrecent; i++)
@@ -841,7 +978,7 @@ bof_mark_post_as_read(int community_id, const char *fname, int32_t modified)
         b->recent[i].modified = modified;
     } else {
         if (!rm_covered(b, t)) {
-            if (rm_add_range(b, t, t) < 0)
+            if (rm_add_range_seen(b, t, t, (rm_time_t)time4(NULL)) < 0)
                 return 0;
             if (!b->span_hi || t > b->span_hi)
                 b->span_hi = t;
@@ -860,23 +997,33 @@ int
 bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
 {
     const rm_board_t *b;
-    rm_time_t t = (rm_time_t)ftime, m = (rm_time_t)modified;
+    rm_time_t t = (rm_time_t)ftime, m = (rm_time_t)modified, seen;
 
     bof_bbs_read_marks_initialize();
     if (t <= rm_expire)
         return 0;
-    if (!(b = rm_find_in(&rm_marks, community_id, NULL)) || !rm_covered(b, t))
+    // The last post of a board not touched (the board list): the bits.
+    if (rm_lazy && !m && rm_bits && community_id >= 1 &&
+        (uint32_t)community_id <= rm_nbits && rm_last_post(community_id) == t &&
+        !rm_find_in(&rm_marks, community_id, NULL)) {
+        int i = community_id - 1;
+        if (t >= rm_t0)
+            return 1;  // made since: not read before
+        return (rm_bits[i / 8] >> (i % 8)) & 1;
+    }
+    if (!(b = rm_need(community_id)) || !rm_covered_seen(b, t, &seen))
         return 1;
+    if (!m || time4_is_invalid(modified))
+        return 0;
     for (int i = 0; i < b->nrecent; i++) {
-        rm_time_t seen = b->recent[i].modified;
+        rm_time_t was = b->recent[i].modified;
         if (b->recent[i].create != t)
             continue;
-        if (!m || !seen || time4_is_invalid(modified) ||
-            time4_is_invalid((time4_t)seen))
+        if (!was || time4_is_invalid((time4_t)was))
             return 0;
-        return m > seen ? 2 : 0;
+        return m > was ? 2 : 0;
     }
-    return 0;
+    return seen && m > seen ? 2 : 0;
 }
 
 int
@@ -896,6 +1043,7 @@ rm_reset(int community_id, rm_time_t w)
         return;
     b->reset = (rm_time_t)time4(NULL);
     b->w = w;
+    b->wseen = w ? b->reset : 0;
     b->nrange = b->nrecent = 0;
     b->span_lo = b->span_hi = 0;
     b->dirty = 1;
@@ -924,8 +1072,7 @@ bof_bbs_search_read(int community_id, int32_t ftime, int forward,
     int i;
 
     bof_bbs_read_marks_initialize();
-    if (!(b = rm_find_in(&rm_marks, community_id, NULL)) ||
-        (!b->nrange && !b->w))
+    if (!(b = rm_need(community_id)) || (!b->nrange && !b->w))
         return -1;
     if (forward) {
         if (t == UINT32_MAX)

@@ -2,23 +2,34 @@
 // $BBSHOME/db/readmark.db/:
 //
 //	'm' userid 0x00 bid(u32 BE) -> a board (marks encoding)
-//	'p' userid                  -> published (u32 LE), the account's
+//	'p' userid                  -> published, bytes, brc (u32 LE each): the
+//	                               account's, the size of its boards, and
+//	                               the time of the .brc3 merged last
+//	'v'                         -> layout (u32 LE)
 //
 // userid is lower case. A board is a row of its own so that a save merges
-// only the boards changed, and a load is one prefix scan.
+// only the boards changed, and a load is one prefix scan. A person keeps
+// at most MaxBytes: a save drops the boards read least lately beyond. The
+// boards unread of a person (Unread) are cached until it saves. The read
+// records of brc.c (.brc3) newer than those merged are merged as a person
+// comes (Unread, Load), so people move between the two at any time.
 package store
 
 import (
+	"container/list"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/bloom"
 
 	"pttbbs/readmark/marks"
 )
@@ -26,6 +37,14 @@ import (
 // Keep drops marks whose newest time is older than this: posts made a
 // year before login count as read anyway (with a margin for long sessions).
 const Keep = marks.Year + 35*24*3600
+
+// MaxBytes is how much of the marks encoding a person keeps.
+const MaxBytes = 256 << 10
+
+// layout 2 has when ranges were read (layout 1 did not).
+const layout = 2
+
+var keyLayout = []byte{'v'}
 
 var ErrBadUser = errors.New("bad userid")
 
@@ -35,20 +54,97 @@ func Dir(bbsHome string) string {
 }
 
 type Store struct {
-	db    *pebble.DB
-	locks [256]sync.Mutex
-	now   func() time.Time
+	opts   Options
+	db     *pebble.DB
+	locks  [256]sync.Mutex
+	now    func() time.Time
+	unread unreadCache
+	// Unread calls answered from the cache, and in all.
+	UnreadHits, UnreadCalls atomic.Int64
 }
 
-func Open(dir string) (*Store, error) {
+// Options open a Store; zero values take the defaults.
+type Options struct {
+	CacheMB    int // Pebble's block cache (default 512)
+	CacheUsers int // persons whose unread boards are cached (default 50000)
+	// BRCFile is the .brc3 of userid (as registered) that brc.c reads, ""
+	// if none; nil merges none.
+	BRCFile func(userid string) string
+	// OnBRCMerge, if not nil, is told each .brc3 merged as a person comes:
+	// how long it took, its boards and bytes.
+	OnBRCMerge func(d time.Duration, boards, bytes int)
+}
+
+// Open opens the database in dir with the default options.
+func Open(dir string) (*Store, error) { return OpenWith(dir, Options{}) }
+
+func OpenWith(dir string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	db, err := pebble.Open(dir, &pebble.Options{})
+	if opts.CacheMB <= 0 {
+		opts.CacheMB = 512
+	}
+	if opts.CacheUsers <= 0 {
+		opts.CacheUsers = 50000
+	}
+	cache := pebble.NewCache(int64(opts.CacheMB) << 20)
+	defer cache.Unref()
+	// Keys are whole: the bloom filters tell boards never read (LOAD_BOARD).
+	cmp := *pebble.DefaultComparer
+	cmp.Split = func(k []byte) int { return len(k) }
+	po := &pebble.Options{
+		Comparer:     &cmp,
+		Cache:        cache,
+		MemTableSize: 64 << 20,
+		Levels:       make([]pebble.LevelOptions, 7),
+	}
+	for i := range po.Levels {
+		po.Levels[i].BlockSize = 32 << 10
+		po.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
+	}
+	db, err := pebble.Open(dir, po)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, now: time.Now}, nil
+	if err := checkLayout(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	st := &Store{opts: opts, db: db, now: time.Now}
+	st.unread.init(opts.CacheUsers)
+	return st, nil
+}
+
+// Metrics are Pebble's metrics.
+func (s *Store) Metrics() string { return s.db.Metrics().String() }
+
+func checkLayout(db *pebble.DB) error {
+	v, closer, err := db.Get(keyLayout)
+	if err == nil {
+		got := uint32(0)
+		if len(v) == 4 {
+			got = binary.LittleEndian.Uint32(v)
+		}
+		closer.Close()
+		if got != layout {
+			return fmt.Errorf("readmark: layout %d, not %d", got, layout)
+		}
+		return nil
+	}
+	if err != pebble.ErrNotFound {
+		return err
+	}
+	it, err := db.NewIter(nil)
+	if err != nil {
+		return err
+	}
+	empty := !it.First()
+	it.Close()
+	if !empty {
+		return fmt.Errorf("readmark: layout 1: move the database away and import again")
+	}
+	return db.Set(keyLayout, binary.LittleEndian.AppendUint32(nil, layout), pebble.Sync)
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -83,6 +179,33 @@ func boardKey(id string, bid uint32) []byte {
 
 func personKey(id string) []byte { return append([]byte{'p'}, id...) }
 
+// person is the 'p' row: bytes is -1 if not known.
+type person struct {
+	published uint32
+	bytes     int
+	brc       uint32
+}
+
+func (p person) encode() []byte {
+	v := binary.LittleEndian.AppendUint32(nil, p.published)
+	v = binary.LittleEndian.AppendUint32(v, uint32(int32(p.bytes))) // -1: not known
+	return binary.LittleEndian.AppendUint32(v, p.brc)
+}
+
+func decodePerson(v []byte) person {
+	p := person{bytes: -1}
+	if len(v) >= 4 {
+		p.published = binary.LittleEndian.Uint32(v)
+	}
+	if len(v) >= 8 {
+		p.bytes = int(int32(binary.LittleEndian.Uint32(v[4:])))
+	}
+	if len(v) >= 12 {
+		p.brc = binary.LittleEndian.Uint32(v[8:])
+	}
+	return p
+}
+
 func prefixEnd(p []byte) []byte {
 	end := append([]byte(nil), p...)
 	end[len(end)-1]++
@@ -99,30 +222,33 @@ func (s *Store) expire() uint32 {
 
 // checkPerson drops the marks of another account of the same name (a
 // different published) into b; published 0 is not known.
-func (s *Store) checkPerson(b *pebble.Batch, id string, published uint32) error {
+func (s *Store) checkPerson(b *pebble.Batch, id string, published uint32) (person, error) {
 	v, closer, err := s.db.Get(personKey(id))
 	if err == pebble.ErrNotFound {
+		p := person{published: published, bytes: -1}
 		if published != 0 {
-			return b.Set(personKey(id), binary.LittleEndian.AppendUint32(nil, published), nil)
+			return p, b.Set(personKey(id), p.encode(), nil)
 		}
-		return nil
+		return p, nil
 	}
 	if err != nil {
-		return err
+		return person{}, err
 	}
-	was := uint32(0)
-	if len(v) == 4 {
-		was = binary.LittleEndian.Uint32(v)
-	}
+	p := decodePerson(v)
 	closer.Close()
-	if published == 0 || was == published {
-		return nil
+	switch {
+	case published == 0 || p.published == published:
+		return p, nil
+	case p.published == 0: // imported: now known
+		p.published = published
+		return p, b.Set(personKey(id), p.encode(), nil)
 	}
-	p := boardPrefix(id)
-	if err := b.DeleteRange(p, prefixEnd(p), nil); err != nil {
-		return err
+	pre := boardPrefix(id)
+	if err := b.DeleteRange(pre, prefixEnd(pre), nil); err != nil {
+		return p, err
 	}
-	return b.Set(personKey(id), binary.LittleEndian.AppendUint32(nil, published), nil)
+	p = person{published: published}
+	return p, b.Set(personKey(id), p.encode(), nil)
 }
 
 func (s *Store) load(id string) (map[uint32]*marks.Board, error) {
@@ -144,26 +270,44 @@ func (s *Store) load(id string) (map[uint32]*marks.Board, error) {
 	return out, it.Error()
 }
 
-// Load returns the marks of userid, dropping those expired.
-func (s *Store) Load(id string, published uint32) ([]marks.Board, error) {
+// begin locks userid (lower case, returned) and drops the marks of
+// another account of that name.
+func (s *Store) begin(id string, published uint32) (string, person, func(), error) {
 	if !ValidUser(id) {
-		return nil, ErrBadUser
+		return "", person{}, nil, ErrBadUser
 	}
 	id = strings.ToLower(id)
 	mu := s.lock(id)
 	mu.Lock()
-	defer mu.Unlock()
-
 	b := s.db.NewBatch()
 	defer b.Close()
-	if err := s.checkPerson(b, id, published); err != nil {
+	p, err := s.checkPerson(b, id, published)
+	if err == nil && !b.Empty() {
+		err = b.Commit(pebble.Sync)
+		s.unread.drop(id)
+	}
+	if err != nil {
+		mu.Unlock()
+		return "", p, nil, err
+	}
+	return id, p, mu.Unlock, nil
+}
+
+// Load returns the marks of userid, dropping those expired, at most
+// MaxBytes of them.
+func (s *Store) Load(id string, published uint32) ([]marks.Board, error) {
+	if err := s.syncBRC(id, published); err != nil {
 		return nil, err
 	}
-	if !b.Empty() {
-		if err := b.Commit(pebble.Sync); err != nil {
-			return nil, err
-		}
+	id, _, unlock, err := s.begin(id, published)
+	if err != nil {
+		return nil, err
 	}
+	defer unlock()
+	return s.loadLocked(id)
+}
+
+func (s *Store) loadLocked(id string) ([]marks.Board, error) {
 	all, err := s.load(id)
 	if err != nil {
 		return nil, err
@@ -182,48 +326,118 @@ func (s *Store) Load(id string, published uint32) ([]marks.Board, error) {
 	if !gc.Empty() {
 		gc.Commit(pebble.NoSync)
 	}
-	return out, nil
+	return marks.Trim(out, MaxBytes), nil
+}
+
+// LoadBoard returns the marks of userid on a board, nil if none.
+func (s *Store) LoadBoard(id string, published, bid uint32) (*marks.Board, error) {
+	id, _, unlock, err := s.begin(id, published)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	v, closer, err := s.db.Get(boardKey(id, bid))
+	if err == pebble.ErrNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer closer.Close()
+	bs, err := marks.Decode(v)
+	if err != nil || len(bs) != 1 || bs[0].Newest() <= s.expire() {
+		return nil, nil
+	}
+	return &bs[0], nil
 }
 
 // Save merges boards into the marks of userid.
 func (s *Store) Save(id string, published uint32, boards []marks.Board) error {
-	if !ValidUser(id) {
-		return ErrBadUser
-	}
-	id = strings.ToLower(id)
-	mu := s.lock(id)
-	mu.Lock()
-	defer mu.Unlock()
+	return s.save(id, published, boards, pebble.Sync, 0)
+}
 
-	b := s.db.NewBatch()
-	defer b.Close()
-	if err := s.checkPerson(b, id, published); err != nil {
+// Import is Save without a sync, for bulk imports that call Sync at the end.
+func (s *Store) Import(id string, published uint32, boards []marks.Board) error {
+	return s.save(id, published, boards, pebble.NoSync, 0)
+}
+
+// ImportBRC3 merges read records of brc.c (as a .brc3), counted as the
+// .brc3 of now so that the file is not merged again.
+// It returns the boards merged.
+func (s *Store) ImportBRC3(id string, published uint32, brc3 []byte) (int, error) {
+	boards := marks.FromBRC3(brc3, s.expire())
+	return len(boards), s.save(id, published, boards, pebble.Sync, uint32(s.now().Unix()))
+}
+
+// syncBRC merges the .brc3 of userid if newer than the one merged last.
+func (s *Store) syncBRC(id string, published uint32) error {
+	if s.opts.BRCFile == nil || !ValidUser(id) {
+		return nil
+	}
+	path := s.opts.BRCFile(id)
+	if path == "" {
+		return nil
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	mtime := uint32(st.ModTime().Unix())
+	v, closer, err := s.db.Get(personKey(strings.ToLower(id)))
+	if err == nil {
+		p := decodePerson(v)
+		closer.Close()
+		if mtime <= p.brc {
+			return nil
+		}
+	} else if err != pebble.ErrNotFound {
 		return err
 	}
-	// A person whose marks were just dropped has none to merge with.
-	fresh := false
-	if !b.Empty() {
-		if err := b.Commit(pebble.Sync); err != nil {
+	start := time.Now()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	boards := marks.FromBRC3(data, s.expire())
+	err = s.save(id, published, boards, pebble.Sync, mtime)
+	if s.opts.OnBRCMerge != nil {
+		s.opts.OnBRCMerge(time.Since(start), len(boards), len(data))
+	}
+	return err
+}
+
+// Sync makes the writes so far durable.
+func (s *Store) Sync() error { return s.db.LogData(nil, pebble.Sync) }
+
+// save merges boards; brc, if not 0, is the time of the .brc3 they are.
+func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebble.WriteOptions, brc uint32) error {
+	id, p, unlock, err := s.begin(id, published)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	defer s.unread.drop(id)
+	p.brc = max(p.brc, brc)
+	if p.bytes < 0 {
+		if p.bytes, err = s.size(id); err != nil {
 			return err
 		}
-		b = s.db.NewBatch()
-		defer b.Close()
-		fresh = true
 	}
+	b := s.db.NewBatch()
+	defer b.Close()
 	exp := s.expire()
 	for i := range boards {
 		src := &boards[i]
 		dst := &marks.Board{BID: src.BID}
-		if !fresh {
-			v, closer, err := s.db.Get(boardKey(id, src.BID))
-			if err == nil {
-				if bs, err := marks.Decode(v); err == nil && len(bs) == 1 {
-					dst = &bs[0]
-				}
-				closer.Close()
-			} else if err != pebble.ErrNotFound {
-				return err
+		v, closer, err := s.db.Get(boardKey(id, src.BID))
+		if err == nil {
+			p.bytes -= len(v)
+			if bs, err := marks.Decode(v); err == nil && len(bs) == 1 {
+				dst = &bs[0]
 			}
+			closer.Close()
+		} else if err != pebble.ErrNotFound {
+			return err
 		}
 		marks.Merge(dst, src)
 		dst.Normalize(exp, marks.MaxRanges)
@@ -231,11 +445,59 @@ func (s *Store) Save(id string, published uint32, boards []marks.Board) error {
 			b.Delete(boardKey(id, src.BID), nil)
 			continue
 		}
-		if err := b.Set(boardKey(id, src.BID), dst.Append(nil), nil); err != nil {
+		enc := dst.Append(nil)
+		p.bytes += len(enc)
+		if err := b.Set(boardKey(id, src.BID), enc, nil); err != nil {
 			return err
 		}
 	}
-	return b.Commit(pebble.Sync)
+	if p.bytes > MaxBytes {
+		if err := b.Commit(wo); err != nil {
+			return err
+		}
+		return s.trim(id, p, wo)
+	}
+	b.Set(personKey(id), p.encode(), nil)
+	return b.Commit(wo)
+}
+
+// size is the bytes of the boards of id.
+func (s *Store) size(id string) (int, error) {
+	pre := boardPrefix(id)
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: pre, UpperBound: prefixEnd(pre)})
+	if err != nil {
+		return 0, err
+	}
+	defer it.Close()
+	n := 0
+	for it.First(); it.Valid(); it.Next() {
+		n += len(it.Value())
+	}
+	return n, it.Error()
+}
+
+// trim drops the boards of id read least lately beyond MaxBytes.
+func (s *Store) trim(id string, p person, wo *pebble.WriteOptions) error {
+	all, err := s.load(id)
+	if err != nil {
+		return err
+	}
+	bs := make([]marks.Board, 0, len(all))
+	for _, bd := range all {
+		bs = append(bs, *bd)
+	}
+	kept := marks.Trim(bs, MaxBytes)
+	b := s.db.NewBatch()
+	defer b.Close()
+	for _, bd := range bs[len(kept):] {
+		b.Delete(boardKey(id, bd.BID), nil)
+	}
+	p.bytes = 0
+	for _, bd := range kept {
+		p.bytes += bd.Size()
+	}
+	b.Set(personKey(id), p.encode(), nil)
+	return b.Commit(wo)
 }
 
 // Delete drops all the marks of userid.
@@ -247,10 +509,122 @@ func (s *Store) Delete(id string) error {
 	mu := s.lock(id)
 	mu.Lock()
 	defer mu.Unlock()
+	defer s.unread.drop(id)
 	b := s.db.NewBatch()
 	defer b.Close()
 	p := boardPrefix(id)
 	b.DeleteRange(p, prefixEnd(p), nil)
 	b.Delete(personKey(id), nil)
 	return b.Commit(pebble.Sync)
+}
+
+// Unread tells which boards have their last post unread for userid: bit
+// (bid - 1) of the result is set if so; last[i] is the time of the last
+// post of board i + 1 at t0. Posts made since t0 are the caller's (none
+// of them was read before t0). The result is cached until userid saves.
+// Deviation: Lemmy has no unread per community; the BBS lists them.
+func (s *Store) Unread(id string, published uint32, last []uint32, t0 uint32) (uint32, int, []byte, error) {
+	s.UnreadCalls.Add(1)
+	if !ValidUser(id) {
+		return 0, 0, nil, ErrBadUser
+	}
+	if err := s.syncBRC(id, published); err != nil {
+		return 0, 0, nil, err
+	}
+	if e := s.unread.get(strings.ToLower(id), published, t0); e != nil {
+		s.UnreadHits.Add(1)
+		return e.t0, e.n, e.bits, nil
+	}
+	id, _, unlock, err := s.begin(id, published)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	defer unlock()
+	boards, err := s.loadLocked(id)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	byBID := make(map[uint32]*marks.Board, len(boards))
+	for i := range boards {
+		byBID[boards[i].BID] = &boards[i]
+	}
+	expire := uint32(0)
+	if t0 > marks.Year {
+		expire = t0 - marks.Year
+	}
+	bits := make([]byte, (len(last)+7)/8)
+	for i, t := range last {
+		if t == 0 || t <= expire {
+			continue
+		}
+		if b := byBID[uint32(i+1)]; b == nil || !b.Covered(t) {
+			bits[i/8] |= 1 << (i % 8)
+		}
+	}
+	s.unread.put(id, published, t0, len(last), bits)
+	return t0, len(last), bits, nil
+}
+
+// unreadCache keeps Unread of the persons asked lately.
+type unreadCache struct {
+	mu  sync.Mutex
+	max int
+	m   map[string]*list.Element
+	l   list.List
+}
+
+type unreadEntry struct {
+	id        string
+	published uint32
+	t0        uint32
+	n         int
+	bits      []byte
+}
+
+// unreadMaxAge bounds how old a cached answer is (posts expire meanwhile).
+const unreadMaxAge = 6 * 3600
+
+func (c *unreadCache) init(max int) {
+	c.max = max
+	c.m = map[string]*list.Element{}
+}
+
+func (c *unreadCache) get(id string, published, now uint32) *unreadEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el := c.m[id]
+	if el == nil {
+		return nil
+	}
+	e := el.Value.(*unreadEntry)
+	if e.published != published || now < e.t0 || now-e.t0 > unreadMaxAge {
+		c.l.Remove(el)
+		delete(c.m, id)
+		return nil
+	}
+	c.l.MoveToFront(el)
+	return e
+}
+
+func (c *unreadCache) put(id string, published, t0 uint32, n int, bits []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el := c.m[id]; el != nil {
+		c.l.Remove(el)
+	}
+	c.m[id] = c.l.PushFront(&unreadEntry{id, published, t0, n, bits})
+	for c.l.Len() > c.max {
+		el := c.l.Back()
+		c.l.Remove(el)
+		delete(c.m, el.Value.(*unreadEntry).id)
+	}
+}
+
+func (c *unreadCache) drop(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el := c.m[id]; el != nil {
+		c.l.Remove(el)
+		delete(c.m, id)
+	}
 }

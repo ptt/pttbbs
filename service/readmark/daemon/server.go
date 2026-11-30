@@ -1,22 +1,31 @@
 // Package daemon serves the read marks on a UNIX socket, one request per
 // connection, as the other services of the BBS:
 //
-//	LOAD <userid> <published>\n          -> OK <n>\n + n bytes of boards
-//	SAVE <userid> <published> <n>\n + n  -> OK 0\n (merged per board)
-//	DELETE <userid>\n                    -> OK 0\n
-//	PING\n                               -> OK 0\n
+//	LOAD <userid> <published>\n                  -> OK <n>\n + n bytes of boards
+//	LOAD_BOARD <userid> <published> <bid>\n      -> OK <n>\n + the board (n 0: none)
+//	UNREAD_BOARDS <userid> <published>\n         -> OK <n>\n + t0 u32, nboards u32,
+//	                                                bits (LE; bit bid - 1 set: the
+//	                                                last post of the board, as of
+//	                                                t0, is unread)
+//	METRICS\n                                    -> OK <n>\n + text
+//	SAVE <userid> <published> <n> [nosync]\n + n  -> OK 0\n (merged per board)
+//	SYNC\n                                       -> OK 0\n (after nosync saves)
+//	DELETE <userid>\n                            -> OK 0\n
+//	PING\n                                       -> OK 0\n
 //
 // Errors are "ERR <reason>\n". The boards are in the marks encoding.
 package daemon
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,9 +50,126 @@ type Server struct {
 	listener net.Listener
 	wg       sync.WaitGroup
 	Verbose  bool
+	// LastPostTimes gives the time of the last post of each board (bid 1
+	// first), from the SHM of the BBS.
+	LastPostTimes func() []uint32
+	stats         stats
+	started       time.Time
 }
 
-func NewServer(st *store.Store) *Server { return &Server{store: st} }
+func NewServer(st *store.Store) *Server {
+	return &Server{store: st, started: time.Now(), stats: stats{m: map[string]*stat{}}}
+}
+
+// stats count the requests and their time, per command.
+type stats struct {
+	mu sync.Mutex
+	m  map[string]*stat
+}
+
+type stat struct {
+	n, lastN       int64
+	total, lastSum time.Duration
+	max, lastMax   time.Duration
+	// The boards and bytes of requests that carry them (sizes counts those).
+	sizes, lastSizes     int64
+	boards, lastBoards   int64
+	bytes, lastBytes     int64
+	maxBytes, lastMaxB   int64
+	maxBoards, lastMaxBd int64
+}
+
+func (st *stats) get(cmd string) *stat {
+	c := st.m[cmd]
+	if c == nil {
+		c = &stat{}
+		st.m[cmd] = c
+	}
+	return c
+}
+
+// Record counts a request done elsewhere (e.g. a .brc3 merged).
+func (s *Server) Record(cmd string, d time.Duration, boards, bytes int) {
+	s.stats.add(cmd, d)
+	s.stats.size(cmd, boards, bytes)
+}
+
+// size counts the boards and bytes a request carried.
+func (st *stats) size(cmd string, boards, bytes int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	c := st.get(cmd)
+	c.sizes++
+	c.lastSizes++
+	c.boards += int64(boards)
+	c.lastBoards += int64(boards)
+	c.bytes += int64(bytes)
+	c.lastBytes += int64(bytes)
+	c.maxBytes = max(c.maxBytes, int64(bytes))
+	c.lastMaxB = max(c.lastMaxB, int64(bytes))
+	c.maxBoards = max(c.maxBoards, int64(boards))
+	c.lastMaxBd = max(c.lastMaxBd, int64(boards))
+}
+
+func (st *stats) add(cmd string, d time.Duration) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	c := st.get(cmd)
+	c.n++
+	c.total += d
+	c.max = max(c.max, d)
+	c.lastN++
+	c.lastSum += d
+	c.lastMax = max(c.lastMax, d)
+}
+
+// line sums up since the last call (since start if all), "" if nothing.
+func (st *stats) line(all bool) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	cmds := make([]string, 0, len(st.m))
+	for k := range st.m {
+		cmds = append(cmds, k)
+	}
+	sort.Strings(cmds)
+	var b strings.Builder
+	for _, k := range cmds {
+		c := st.m[k]
+		n, sum, mx := c.lastN, c.lastSum, c.lastMax
+		sz, bd, by, mby, mbd := c.lastSizes, c.lastBoards, c.lastBytes, c.lastMaxB, c.lastMaxBd
+		if all {
+			n, sum, mx = c.n, c.total, c.max
+			sz, bd, by, mby, mbd = c.sizes, c.boards, c.bytes, c.maxBytes, c.maxBoards
+		} else {
+			c.lastN, c.lastSum, c.lastMax = 0, 0, 0
+			c.lastSizes, c.lastBoards, c.lastBytes, c.lastMaxB, c.lastMaxBd = 0, 0, 0, 0, 0
+		}
+		if n == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, " %s=%d avg=%s max=%s", k, n,
+			(sum / time.Duration(n)).Round(time.Microsecond), mx.Round(time.Microsecond))
+		if sz > 0 {
+			fmt.Fprintf(&b, " (boards avg=%d max=%d, bytes avg=%d max=%d)", bd/sz, mbd, by/sz, mby)
+		}
+	}
+	return b.String()
+}
+
+// LogStats logs what was asked each period, until Stop.
+func (s *Server) LogStats(period time.Duration) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for range t.C {
+		if s.listener == nil {
+			return
+		}
+		if l := s.stats.line(false); l != "" {
+			log.Printf("[readmark.svc] stats %s:%s unread_cache=%d/%d", period, l,
+				s.store.UnreadHits.Load(), s.store.UnreadCalls.Load())
+		}
+	}
+}
 
 // IsSocketOccupied tells whether another instance is listening there.
 func IsSocketOccupied(path string) bool {
@@ -129,6 +255,8 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	w := bufio.NewWriter(conn)
 	defer w.Flush()
+	start := time.Now()
+	defer func() { s.stats.add(f[0], time.Since(start)) }()
 
 	switch f[0] {
 	case "PING":
@@ -153,8 +281,58 @@ func (s *Server) handle(conn net.Conn) {
 		if s.Verbose {
 			log.Printf("[readmark.svc] LOAD %s: %d boards", f[1], len(boards))
 		}
-	case "SAVE":
+	case "LOAD_BOARD":
 		if len(f) != 4 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pub, ok := parsePublished(f[2])
+		bid, ok2 := parsePublished(f[3])
+		if !ok || !ok2 || bid == 0 {
+			replyErr(w, "bad_request")
+			return
+		}
+		b, err := s.store.LoadBoard(f[1], pub, bid)
+		if err != nil {
+			log.Printf("[readmark.svc] LOAD_BOARD %s %d: %v", f[1], bid, err)
+			replyErr(w, "couldnt_load")
+			return
+		}
+		var out []byte
+		if b != nil {
+			out = b.Append(nil)
+		}
+		reply(w, out)
+	case "UNREAD_BOARDS":
+		if len(f) != 3 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pub, ok := parsePublished(f[2])
+		if !ok || s.LastPostTimes == nil {
+			replyErr(w, "bad_request")
+			return
+		}
+		// t0 before the times: a post made meanwhile is the caller's.
+		t0 := uint32(time.Now().Unix())
+		t0, n, bits, err := s.store.Unread(f[1], pub, s.LastPostTimes(), t0)
+		if err != nil {
+			log.Printf("[readmark.svc] UNREAD_BOARDS %s: %v", f[1], err)
+			replyErr(w, "couldnt_load")
+			return
+		}
+		le := binary.LittleEndian
+		out := le.AppendUint32(nil, t0)
+		out = le.AppendUint32(out, uint32(n))
+		reply(w, append(out, bits...))
+	case "METRICS":
+		text := fmt.Sprintf("up %s\nsince start:%s\nunread cache: %d of %d\n\n%s",
+			time.Since(s.started).Round(time.Second), s.stats.line(true),
+			s.store.UnreadHits.Load(), s.store.UnreadCalls.Load(), s.store.Metrics())
+		reply(w, []byte(text))
+	case "SAVE":
+		nosync := len(f) == 5 && f[4] == "nosync"
+		if len(f) != 4 && !nosync {
 			replyErr(w, "bad_request")
 			return
 		}
@@ -174,7 +352,12 @@ func (s *Server) handle(conn net.Conn) {
 			replyErr(w, "malformed")
 			return
 		}
-		if err := s.store.Save(f[1], pub, boards); err != nil {
+		save := s.store.Save
+		if nosync {
+			save = s.store.Import
+		}
+		s.stats.size("SAVE", len(boards), n)
+		if err := save(f[1], pub, boards); err != nil {
 			log.Printf("[readmark.svc] SAVE %s: %v", f[1], err)
 			replyErr(w, "couldnt_save")
 			return
@@ -183,6 +366,12 @@ func (s *Server) handle(conn net.Conn) {
 		if s.Verbose {
 			log.Printf("[readmark.svc] SAVE %s: %d boards", f[1], len(boards))
 		}
+	case "SYNC":
+		if err := s.store.Sync(); err != nil {
+			replyErr(w, "couldnt_save")
+			return
+		}
+		reply(w, nil)
 	case "DELETE":
 		if len(f) != 2 {
 			replyErr(w, "bad_request")

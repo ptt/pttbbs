@@ -7,19 +7,19 @@ import (
 
 func TestNormalize(t *testing.T) {
 	b := Board{BID: 1, W: 100,
-		Ranges: []Range{{300, 400}, {101, 150}, {350, 500}, {501, 600}, {50, 60}},
+		Ranges: []Range{{300, 400, 0}, {101, 150, 0}, {350, 500, 0}, {501, 600, 0}, {50, 60, 0}},
 		Recent: []Seen{{320, 1}, {320, 5}, {200, 1}},
 	}
 	b.Normalize(0, MaxRanges)
-	if b.W != 150 || len(b.Ranges) != 1 || b.Ranges[0] != (Range{300, 600}) {
+	if b.W != 150 || len(b.Ranges) != 1 || b.Ranges[0] != (Range{300, 600, 0}) {
 		t.Fatalf("got w=%d ranges=%v", b.W, b.Ranges)
 	}
 	if len(b.Recent) != 1 || b.Recent[0] != (Seen{320, 5}) {
 		t.Fatalf("recent = %v", b.Recent)
 	}
-	b.Ranges = append(b.Ranges, Range{1000, 1000}, Range{1003, 1003}, Range{2000, 2000})
+	b.Ranges = append(b.Ranges, Range{1000, 1000, 0}, Range{1003, 1003, 0}, Range{2000, 2000, 0})
 	b.Normalize(0, 3)
-	if len(b.Ranges) != 3 || b.Ranges[1] != (Range{1000, 1003}) {
+	if len(b.Ranges) != 3 || b.Ranges[1] != (Range{1000, 1003, 0}) {
 		t.Fatalf("ranges = %v", b.Ranges)
 	}
 	b.Normalize(0, 1)
@@ -27,16 +27,16 @@ func TestNormalize(t *testing.T) {
 		t.Fatalf("ranges = %v", b.Ranges)
 	}
 	// Expired ranges go.
-	b = Board{BID: 1, Ranges: []Range{{10, 20}, {30, 40}}}
+	b = Board{BID: 1, Ranges: []Range{{10, 20, 0}, {30, 40, 0}}}
 	b.Normalize(25, MaxRanges)
-	if len(b.Ranges) != 1 || b.Ranges[0] != (Range{30, 40}) {
+	if len(b.Ranges) != 1 || b.Ranges[0] != (Range{30, 40, 0}) {
 		t.Fatalf("ranges = %v", b.Ranges)
 	}
 }
 
 func TestMerge(t *testing.T) {
-	a := Board{BID: 1, W: 100, Ranges: []Range{{200, 210}}}
-	c := Board{BID: 1, W: 120, Ranges: []Range{{300, 300}}}
+	a := Board{BID: 1, W: 100, Ranges: []Range{{200, 210, 0}}}
+	c := Board{BID: 1, W: 120, Ranges: []Range{{300, 300, 0}}}
 	Merge(&a, &c)
 	if a.W != 120 || len(a.Ranges) != 2 {
 		t.Fatalf("got %+v", a)
@@ -53,15 +53,15 @@ func TestMerge(t *testing.T) {
 
 func TestEncodeDecode(t *testing.T) {
 	in := []Board{
-		{BID: 42, Reset: 7, W: 100, Ranges: []Range{{300, 400}}, Recent: []Seen{{350, 360}}},
+		{BID: 42, Reset: 7, W: 100, WSeen: 80, Ranges: []Range{{300, 400, 90}}, Recent: []Seen{{350, 360}}},
 		{BID: 43, W: 5},
 	}
 	p := Encode(in)
-	if len(p) != 32+16 {
+	if len(p) != 40+20 {
 		t.Fatalf("len = %d", len(p))
 	}
 	out, err := Decode(p)
-	if err != nil || len(out) != 2 || out[0].W != 100 || out[0].Ranges[0] != (Range{300, 400}) ||
+	if err != nil || len(out) != 2 || out[0].W != 100 || out[0].WSeen != 80 || out[0].Ranges[0] != (Range{300, 400, 90}) ||
 		out[0].Recent[0] != (Seen{350, 360}) || out[1].BID != 43 {
 		t.Fatalf("got %+v, %v", out, err)
 	}
@@ -90,5 +90,32 @@ func TestFromBRC3(t *testing.T) {
 	}
 	if len(b.Recent) != 3 || b.Recent[0] != (Seen{500, 501}) {
 		t.Fatalf("recent = %v", b.Recent)
+	}
+}
+
+func TestSeen(t *testing.T) {
+	b := Board{BID: 1, W: 100, WSeen: 0, Ranges: []Range{{200, 210, 900}, {211, 220, 800}, {101, 150, 0}}}
+	b.Normalize(0, MaxRanges)
+	if len(b.Ranges) != 1 || b.Ranges[0] != (Range{200, 220, 800}) || b.W != 150 || b.WSeen != 0 {
+		t.Fatalf("got %+v", b)
+	}
+	b = Board{BID: 1, W: 100, WSeen: 700, Ranges: []Range{{101, 150, 600}}}
+	b.Normalize(0, MaxRanges)
+	if b.W != 150 || b.WSeen != 600 {
+		t.Fatalf("fold: %+v", b)
+	}
+	// Joining the closest when over the limit.
+	b = Board{BID: 1, Ranges: []Range{{500, 500, 5}, {300, 300, 3}, {290, 290, 9}}}
+	b.Normalize(0, 2)
+	if len(b.Ranges) != 2 || b.Ranges[1] != (Range{290, 300, 3}) {
+		t.Fatalf("join: %+v", b)
+	}
+}
+
+func TestTrim(t *testing.T) {
+	bs := []Board{{BID: 1, W: 10}, {BID: 2, W: 30}, {BID: 3, W: 20}}
+	bs = Trim(bs, 2*headerSize)
+	if len(bs) != 2 || bs[0].BID != 2 || bs[1].BID != 3 {
+		t.Fatalf("got %+v", bs)
 	}
 }

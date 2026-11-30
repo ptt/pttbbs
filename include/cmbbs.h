@@ -386,6 +386,8 @@ int get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_u
 int get_max_board(void);
 int get_num_boards(void);
 int get_board_info(int bid, char *out_brdname, unsigned int *out_brdattr);
+int get_last_post_times(uint32_t *out, int max);
+void get_brc_paths(const char *userid, char *store, char *home);
 int get_board_nuser(int bid);
 int get_board_bid(const char *brdname);
 int get_hbfl_generation(void);

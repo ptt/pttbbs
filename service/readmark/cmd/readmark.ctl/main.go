@@ -21,6 +21,7 @@ import (
 	"pttbbs/readmark/daemon"
 	"pttbbs/readmark/marks"
 	"pttbbs/readmark/store"
+	"pttbbs/svcctl"
 )
 
 var defaultBBSHome = "/home/bbs"
@@ -30,12 +31,14 @@ func usage() {
 
 commands:
   ping                 checks that readmark.svc answers
+  `+svcctl.Usage+`
+  metrics              counts and times of the requests, Pebble's metrics
   dump <userid>        prints the read marks of userid (from readmark.svc)
   delete <userid>      drops the read marks of userid
   import-brc3 [-files] [-brcstore dir] (-all | <userid>...)
-                       converts .brc3 (home/<c>/<id>/.brc3 and the brcstore
-                       directory) into read marks, merged with those kept:
-                       into readmark.svc, or with -files into
+                       converts .brc3 (the brcstore directory, else
+                       home/<c>/<id>/.brc3) into read marks, merged
+                       with those kept: into readmark.svc, or with -files into
                        home/<c>/<id>/.readmark (sites without the service)
 `)
 	os.Exit(2)
@@ -57,6 +60,21 @@ func main() {
 	c := client{sock: daemon.SocketPath(*bbsHome)}
 	var err error
 	switch args[0] {
+	case "restart":
+		os.Exit(svcctl.Main(svcctl.Options{
+			Name:   "readmark.svc",
+			Socket: c.sock,
+			Args:   []string{"-bbshome", *bbsHome},
+			Ping: func(sock string) error {
+				_, err := client{sock: sock}.call("PING\n", nil)
+				return err
+			},
+		}, args[1:]))
+	case "metrics":
+		var out []byte
+		if out, err = c.call("METRICS\n", nil); err == nil {
+			os.Stdout.Write(out)
+		}
 	case "ping":
 		_, err = c.call("PING\n", nil)
 		if err == nil {
@@ -137,14 +155,14 @@ func dump(c client, id string) error {
 		fmt.Printf("board %d: w=%s reset=%s ranges=%d recent=%d\n",
 			b.BID, fmtTime(b.W), fmtTime(b.Reset), len(b.Ranges), len(b.Recent))
 		for _, r := range b.Ranges {
-			fmt.Printf("  [%s, %s]\n", fmtTime(r.Lo), fmtTime(r.Hi))
+			fmt.Printf("  [%s, %s] seen %s\n", fmtTime(r.Lo), fmtTime(r.Hi), fmtTime(r.Seen))
 		}
 	}
 	return nil
 }
 
-// brc3Files finds the .brc3 of each user: home/<c>/<id>/.brc3, and
-// <brcstore>/<xx>/<yy>/brc.<id> (used instead of the home when there).
+// brc3Files finds the .brc3 of each user: <brcstore>/<xx>/<yy>/brc.<id>,
+// else home/<c>/<id>/.brc3, as brc.c reads them.
 func brc3Files(bbsHome, brcstore string, ids []string) (map[string][]string, error) {
 	out := map[string][]string{}
 	add := func(id, path string) {
@@ -153,13 +171,15 @@ func brc3Files(bbsHome, brcstore string, ids []string) (map[string][]string, err
 		}
 	}
 	if len(ids) == 0 {
-		homes, _ := filepath.Glob(filepath.Join(bbsHome, "home", "*", "*", ".brc3"))
-		for _, p := range homes {
-			add(filepath.Base(filepath.Dir(p)), p)
-		}
 		stored, _ := filepath.Glob(filepath.Join(brcstore, "*", "*", "brc.*"))
 		for _, p := range stored {
 			add(strings.TrimPrefix(filepath.Base(p), "brc."), p)
+		}
+		homes, _ := filepath.Glob(filepath.Join(bbsHome, "home", "*", "*", ".brc3"))
+		for _, p := range homes {
+			if id := filepath.Base(filepath.Dir(p)); out[strings.ToLower(id)] == nil {
+				add(id, p)
+			}
 		}
 		return out, nil
 	}
@@ -167,11 +187,11 @@ func brc3Files(bbsHome, brcstore string, ids []string) (map[string][]string, err
 		if !store.ValidUser(id) {
 			return nil, fmt.Errorf("bad userid %q", id)
 		}
-		if p := homeFile(bbsHome, id, ".brc3"); exists(p) {
-			add(id, p)
-		}
 		stored, _ := filepath.Glob(filepath.Join(brcstore, "*", "*", "brc."+id))
 		for _, p := range stored {
+			add(id, p)
+		}
+		if p := homeFile(bbsHome, id, ".brc3"); len(stored) == 0 && exists(p) {
 			add(id, p)
 		}
 	}
@@ -217,8 +237,21 @@ func importBRC3(c client, bbsHome string, args []string) error {
 	if now := time.Now().Unix(); now > store.Keep {
 		expire = uint32(now - store.Keep)
 	}
-	done, failed := 0, 0
-	for id, paths := range files {
+	done, failed, seen := 0, 0, 0
+	start := time.Now()
+	fmt.Fprintf(os.Stderr, "%d users with .brc3\n", len(files))
+	// In key order, with one sync at the end: a sync per user is slow.
+	ids := make([]string, 0, len(files))
+	for id := range files {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		paths := files[id]
+		if seen++; seen%1000 == 0 {
+			fmt.Fprintf(os.Stderr, "%d/%d users (%d imported, %d failed, %s)\n", seen, len(files),
+				done, failed, time.Since(start).Round(time.Second))
+		}
 		merged := map[uint32]*marks.Board{}
 		for _, p := range paths {
 			data, err := os.ReadFile(p)
@@ -244,7 +277,8 @@ func importBRC3(c client, bbsHome string, args []string) error {
 		if *toFiles {
 			err = mergeFile(homeFile(bbsHome, id, ".readmark"), boards)
 		} else {
-			_, err = c.call(fmt.Sprintf("SAVE %s 0 %d\n", id, len(marks.Encode(boards))), marks.Encode(boards))
+			enc := marks.Encode(boards)
+			_, err = c.call(fmt.Sprintf("SAVE %s 0 %d nosync\n", id, len(enc)), enc)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", id, err)
@@ -253,14 +287,19 @@ func importBRC3(c client, bbsHome string, args []string) error {
 		}
 		done++
 	}
-	fmt.Printf("imported %d users, %d failed\n", done, failed)
+	if !*toFiles && done > 0 {
+		if _, err := c.call("SYNC\n", nil); err != nil {
+			return fmt.Errorf("sync: %v", err)
+		}
+	}
+	fmt.Printf("imported %d users, %d failed in %s\n", done, failed, time.Since(start).Round(time.Second))
 	if failed > 0 {
 		return fmt.Errorf("%d failed", failed)
 	}
 	return nil
 }
 
-// mergeFile merges boards into a .readmark (RMK1, published u32, boards)
+// mergeFile merges boards into a .readmark (RMK2, published u32, boards)
 // under the lock the BBS takes (.readmark.lock), as readmarks.c does.
 func mergeFile(path string, boards []marks.Board) error {
 	dir := filepath.Dir(path)
@@ -287,7 +326,7 @@ func mergeFile(path string, boards []marks.Board) error {
 
 	kept := map[uint32]*marks.Board{}
 	pub := uint32(0)
-	if data, err := os.ReadFile(path); err == nil && len(data) >= 8 && string(data[:4]) == "RMK1" {
+	if data, err := os.ReadFile(path); err == nil && len(data) >= 8 && string(data[:4]) == "RMK2" {
 		pub = binary.LittleEndian.Uint32(data[4:])
 		if bs, err := marks.Decode(data[8:]); err == nil {
 			for i := range bs {
@@ -303,8 +342,12 @@ func mergeFile(path string, boards []marks.Board) error {
 			kept[b.BID] = &b
 		}
 	}
-	out := binary.LittleEndian.AppendUint32([]byte("RMK1"), pub)
+	out := binary.LittleEndian.AppendUint32([]byte("RMK2"), pub)
+	all := make([]marks.Board, 0, len(kept))
 	for _, b := range kept {
+		all = append(all, *b)
+	}
+	for _, b := range marks.Trim(all, store.MaxBytes) {
 		out = b.Append(out)
 	}
 	tmp := fmt.Sprintf("%s.%d", path, os.Getpid())

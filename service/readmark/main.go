@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
+	"pttbbs/bbs"
 	"pttbbs/readmark/daemon"
 	"pttbbs/readmark/store"
 )
@@ -26,6 +28,8 @@ func main() {
 	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
+	cacheMB := flag.Int("cache-mb", 512, "Pebble block cache, in MB")
+	cacheUsers := flag.Int("cache-users", 50000, "persons whose unread boards are cached")
 	flag.Parse()
 
 	if *bbsHome == "" {
@@ -60,12 +64,26 @@ func main() {
 		}
 	}
 
-	st, err := store.Open(store.Dir(*bbsHome))
+	var srv *daemon.Server
+	st, err := store.OpenWith(store.Dir(*bbsHome), store.Options{
+		CacheMB:    *cacheMB,
+		CacheUsers: *cacheUsers,
+		BRCFile:    brcFile(*bbsHome),
+		OnBRCMerge: func(d time.Duration, boards, bytes int) {
+			srv.Record("brc_merge", d, boards, bytes)
+		},
+	})
 	if err != nil {
 		log.Fatalf("[readmark.svc] open %s: %v", store.Dir(*bbsHome), err)
 	}
-	srv := daemon.NewServer(st)
+	srv = daemon.NewServer(st)
 	srv.Verbose = *verbose || *debug
+	// The board list needs the last post of each board (UNREAD_BOARDS).
+	if shm, err := bbs.AttachSHM(); err != nil {
+		log.Printf("[readmark.svc] no SHM, UNREAD_BOARDS tells nothing: %v", err)
+	} else {
+		srv.LastPostTimes = shm.LastPostTimes
+	}
 	if err := srv.Listen(sock); err != nil {
 		st.Close()
 		log.Fatalf("[readmark.svc] %v", err)
@@ -79,8 +97,25 @@ func main() {
 		log.Printf("[readmark.svc] shutting down")
 		srv.Stop()
 	}()
+	go srv.LogStats(time.Minute)
 	srv.Serve()
 	st.Close()
+}
+
+// brcFile finds the .brc3 that brc.c reads: in BRCSTORE_DIR, else the home.
+func brcFile(bbsHome string) func(string) string {
+	return func(userid string) string {
+		store, home := bbs.BRCPaths(userid)
+		for _, p := range []string{store, home} {
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(bbsHome, p)
+			}
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return ""
+	}
 }
 
 func forkDaemon() error {

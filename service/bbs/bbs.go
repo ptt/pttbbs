@@ -353,6 +353,30 @@ func (c *SHMClient) GetBoards() []BoardInfo {
 	return boards
 }
 
+// BRCPaths returns where mbbsd/brc.c keeps the read records of userid (as
+// registered): in BRCSTORE_DIR, and in the home; relative to BBSHOME.
+func BRCPaths(userid string) (store, home string) {
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	var s, h [C.PATHLEN]C.char
+	C.get_brc_paths(cid, &s[0], &h[0])
+	return C.GoString(&s[0]), C.GoString(&h[0])
+}
+
+// LastPostTimes returns the time of the last post of each board, bid 1
+// first (as the board list shows unread boards).
+func (c *SHMClient) LastPostTimes() []uint32 {
+	if c == nil {
+		return nil
+	}
+	out := make([]uint32, int(C.get_max_board()))
+	if len(out) == 0 {
+		return nil
+	}
+	n := int(C.get_last_post_times((*C.uint32_t)(unsafe.Pointer(&out[0])), C.int(len(out))))
+	return out[:n]
+}
+
 // GetHBFLGeneration returns the current HBFL generation counter in SHM
 func (c *SHMClient) GetHBFLGeneration() int {
 	if c == nil {

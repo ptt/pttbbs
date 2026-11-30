@@ -1,13 +1,13 @@
 // Package marks is the read marks of a person per board, as bof/readmarks.c
-// keeps them: an "all read up to" time w, ranges of posts read, and the
-// newest posts read with the time they were changed. See readmarks.c for
-// the model; Normalize and Merge here must do as rm_normalize() and
-// rm_board_merge() there.
+// keeps them: an "all read up to" time w, ranges of posts read (each with
+// when it was first read), and the newest posts read with the time they
+// were changed. See readmarks.c for the model; Normalize and Merge here
+// must do as rm_normalize() and rm_board_merge() there.
 //
 // Encoding (little endian), a board:
 //
-//	bid u32, reset u32, w u32, nrange u16, nrecent u16,
-//	nrange * (lo u32, hi u32), nrecent * (create u32, modified u32)
+//	bid u32, reset u32, w u32, wseen u32, nrange u16, nrecent u16,
+//	nrange * (lo u32, hi u32, seen u32), nrecent * (create u32, modified u32)
 package marks
 
 import (
@@ -19,14 +19,16 @@ import (
 
 const (
 	MaxRanges = 96
-	MaxRecent = 32
+	MaxRecent = 80
 	// Year is how far before login posts count as read.
 	Year = 365 * 24 * 3600
 )
 
 var ErrMalformed = errors.New("malformed read marks")
 
-type Range struct{ Lo, Hi uint32 }
+// Range is the posts made from Lo to Hi, read; Seen is when the first of
+// them was read (0: not known), to tell those changed since.
+type Range struct{ Lo, Hi, Seen uint32 }
 
 type Seen struct{ Create, Modified uint32 }
 
@@ -34,8 +36,17 @@ type Board struct {
 	BID    uint32
 	Reset  uint32
 	W      uint32
+	WSeen  uint32  // Seen of the posts up to W
 	Ranges []Range // newest first, disjoint, above W
 	Recent []Seen  // newest create first
+}
+
+// MinSeen is the earlier of two Seen, 0 (not known) only if both are.
+func MinSeen(a, b uint32) uint32 {
+	if a == 0 || (b != 0 && b < a) {
+		return b
+	}
+	return a
 }
 
 // Covered tells whether the post made at t is read.
@@ -80,6 +91,7 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 			if r.Lo < out[n-1].Lo {
 				out[n-1].Lo = r.Lo
 			}
+			out[n-1].Seen = MinSeen(out[n-1].Seen, r.Seen)
 			continue
 		}
 		out = append(out, r)
@@ -89,6 +101,7 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 		if b.Ranges[n-1].Hi > b.W {
 			b.W = b.Ranges[n-1].Hi
 		}
+		b.WSeen = MinSeen(b.WSeen, b.Ranges[n-1].Seen)
 		b.Ranges = b.Ranges[:n-1]
 	}
 	for n := len(b.Ranges); n > 0 && b.Ranges[n-1].Hi <= expire; n = len(b.Ranges) {
@@ -105,10 +118,12 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 		n := len(b.Ranges)
 		if gap := uint64(b.Ranges[n-1].Lo) - uint64(b.W); b.W != 0 && gap < bestGap {
 			b.W = b.Ranges[n-1].Hi
+			b.WSeen = MinSeen(b.WSeen, b.Ranges[n-1].Seen)
 			b.Ranges = b.Ranges[:n-1]
 			continue
 		}
 		b.Ranges[best].Lo = b.Ranges[best+1].Lo
+		b.Ranges[best].Seen = MinSeen(b.Ranges[best].Seen, b.Ranges[best+1].Seen)
 		b.Ranges = append(b.Ranges[:best+1], b.Ranges[best+2:]...)
 	}
 
@@ -143,12 +158,15 @@ func Merge(dst *Board, src *Board) {
 	}
 	if src.Reset > dst.Reset {
 		dst.Reset = src.Reset
-		dst.W = 0
+		dst.W, dst.WSeen = 0, 0
 		dst.Ranges = dst.Ranges[:0]
 		dst.Recent = dst.Recent[:0]
 	}
 	if src.W > dst.W {
 		dst.W = src.W
+	}
+	if src.W != 0 {
+		dst.WSeen = MinSeen(dst.WSeen, src.WSeen)
 	}
 	dst.Ranges = append(dst.Ranges, src.Ranges...)
 	dst.Recent = append(dst.Recent, src.Recent...)
@@ -161,11 +179,13 @@ func (b *Board) Append(dst []byte) []byte {
 	dst = le.AppendUint32(dst, b.BID)
 	dst = le.AppendUint32(dst, b.Reset)
 	dst = le.AppendUint32(dst, b.W)
+	dst = le.AppendUint32(dst, b.WSeen)
 	dst = le.AppendUint16(dst, uint16(len(b.Ranges)))
 	dst = le.AppendUint16(dst, uint16(len(b.Recent)))
 	for _, r := range b.Ranges {
 		dst = le.AppendUint32(dst, r.Lo)
 		dst = le.AppendUint32(dst, r.Hi)
+		dst = le.AppendUint32(dst, r.Seen)
 	}
 	for _, s := range b.Recent {
 		dst = le.AppendUint32(dst, s.Create)
@@ -179,19 +199,19 @@ func Decode(p []byte) ([]Board, error) {
 	le := binary.LittleEndian
 	var out []Board
 	for len(p) > 0 {
-		if len(p) < 16 {
+		if len(p) < headerSize {
 			return nil, ErrMalformed
 		}
-		b := Board{BID: le.Uint32(p), Reset: le.Uint32(p[4:]), W: le.Uint32(p[8:])}
-		nr, ns := int(le.Uint16(p[12:])), int(le.Uint16(p[14:]))
-		p = p[16:]
-		if b.BID == 0 || len(p) < (nr+ns)*8 {
+		b := Board{BID: le.Uint32(p), Reset: le.Uint32(p[4:]), W: le.Uint32(p[8:]), WSeen: le.Uint32(p[12:])}
+		nr, ns := int(le.Uint16(p[16:])), int(le.Uint16(p[18:]))
+		p = p[headerSize:]
+		if b.BID == 0 || len(p) < nr*rangeSize+ns*seenSize {
 			return nil, ErrMalformed
 		}
 		b.Ranges = make([]Range, nr)
 		for i := range b.Ranges {
-			b.Ranges[i] = Range{le.Uint32(p), le.Uint32(p[4:])}
-			p = p[8:]
+			b.Ranges[i] = Range{le.Uint32(p), le.Uint32(p[4:]), le.Uint32(p[8:])}
+			p = p[rangeSize:]
 		}
 		b.Recent = make([]Seen, ns)
 		for i := range b.Recent {
@@ -204,6 +224,18 @@ func Decode(p []byte) ([]Board, error) {
 	return out, nil
 }
 
+// Sizes in the encoding.
+const (
+	headerSize = 20
+	rangeSize  = 12
+	seenSize   = 8
+)
+
+// Size is the length of the encoding of b.
+func (b *Board) Size() int {
+	return headerSize + len(b.Ranges)*rangeSize + len(b.Recent)*seenSize
+}
+
 // Encode encodes boards.
 func Encode(boards []Board) []byte {
 	var out []byte
@@ -211,4 +243,16 @@ func Encode(boards []Board) []byte {
 		out = boards[i].Append(out)
 	}
 	return out
+}
+
+// Trim keeps the boards read most lately whose encoding fits in max bytes.
+func Trim(boards []Board, max int) []Board {
+	sort.SliceStable(boards, func(i, j int) bool { return boards[i].Newest() > boards[j].Newest() })
+	total := 0
+	for i := range boards {
+		if total += boards[i].Size(); total > max {
+			return boards[:i]
+		}
+	}
+	return boards
 }

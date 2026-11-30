@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -63,6 +64,35 @@ func TestProtocol(t *testing.T) {
 	bs, err := marks.Decode(got)
 	if s != "OK" || err != nil || len(bs) != 1 || bs[0].W != now-5 {
 		t.Fatalf("LOAD: %s %+v %v", s, bs, err)
+	}
+	p = marks.Encode([]marks.Board{{BID: 4, W: now - 5}})
+	if s, _ := call(t, sock, fmt.Sprintf("SAVE tester 1 %d nosync\n", len(p)), p); s != "OK" {
+		t.Fatalf("SAVE nosync: %s", s)
+	}
+	if s, _ := call(t, sock, "SYNC\n", nil); s != "OK" {
+		t.Fatalf("SYNC: %s", s)
+	}
+	if _, got := call(t, sock, "LOAD tester 1\n", nil); len(got) == 0 {
+		t.Fatal("LOAD after nosync: empty")
+	} else if bs, _ := marks.Decode(got); len(bs) != 2 {
+		t.Fatalf("LOAD after nosync: %+v", bs)
+	}
+	s, got = call(t, sock, "LOAD_BOARD tester 1 4\n", nil)
+	if bs, err := marks.Decode(got); s != "OK" || err != nil || len(bs) != 1 || bs[0].BID != 4 {
+		t.Fatalf("LOAD_BOARD: %s %+v %v", s, bs, err)
+	}
+	if s, got := call(t, sock, "LOAD_BOARD tester 1 99\n", nil); s != "OK" || len(got) != 0 {
+		t.Fatalf("LOAD_BOARD none: %s %v", s, got)
+	}
+	// Boards 1..4: none read, no post, read (W), a post since.
+	srv.LastPostTimes = func() []uint32 { return []uint32{now - 5, 0, now - 5, now - 1} }
+	if s, got := call(t, sock, "UNREAD_BOARDS tester 1\n", nil); s != "OK" || len(got) != 9 ||
+		binary.LittleEndian.Uint32(got[4:]) != 4 || got[8] != 0b1001 {
+		t.Fatalf("UNREAD_BOARDS: %s %v", s, got)
+	}
+	if s, got := call(t, sock, "METRICS\n", nil); s != "OK" || !strings.Contains(string(got), "UNREAD_BOARDS=1") ||
+		!strings.Contains(string(got), "SAVE=2 ") || !strings.Contains(string(got), "boards avg=1 max=1") {
+		t.Fatalf("METRICS: %s %q", s, got)
 	}
 	if s, _ := call(t, sock, "SAVE tester 1 3\n", []byte{1, 2, 3}); s != "ERR malformed" {
 		t.Fatalf("malformed: %s", s)
