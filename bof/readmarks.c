@@ -1,0 +1,861 @@
+/*
+ * readmarks.c - bof (Birds Of Feather): which posts a person has read
+ * (Lemmy's post_read), for the person in session.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ *
+ * Designed with a new data model and written from scratch, not based on the
+ * `brc` in BBS source repo.
+ *
+ * Per board (community ID) a mark keeps:
+ *   w       every post created at or before w is read (0: none);
+ *   ranges  [lo, hi]: every post of the board created in it is read (posts
+ *           of other boards in between do not matter); newest first,
+ *           disjoint, above w;
+ *   recent  (create, modified) of the newest posts read, to tell those
+ *           changed (commented) since;
+ *   reset   when the board was last marked unread (or read up to a time):
+ *           merging two marks keeps the one with the newer reset whole.
+ * Reading a post adds [t, t]; leaving the board joins ranges with no post
+ * of the board between them (from its .DIR), so reading in order costs one
+ * range. Over RM_MAX_RANGES the closest two are joined (the posts between
+ * then count as read). Posts made a year before login count as read.
+ *
+ * Deviation from Lemmy (post_read, a row per post read): ranges, as
+ * Discourse's last_read_post_number, so that the marks of a person stay
+ * small; and PTT tells posts changed since read.
+ *
+ * home/<c>/<id>/.readmark keeps them; the boards changed in a session are
+ * merged into it under a lock, so sessions of a person do not overwrite
+ * each other. The format is in rm_put_board().
+ */
+
+#include "bof_int.h"
+
+// The board cache (site-wide), as people.c reads it.
+extern SHM_t *SHM;
+extern boardheader_t *bcache;
+
+#define RM_MAX_RANGES   (96)
+#define RM_MAX_RECENT   (32)
+// Read past this many ranges only within a board; joined on leaving it.
+#define RM_MAX_PENDING  (RM_MAX_RANGES * 4)
+// Records of .DIR read (from the end) to join ranges.
+#define RM_JOIN_SCAN    (2048)
+#define RM_YEAR         (365 * DAY_SECONDS)
+#define RM_MAGIC        "RMK1"
+#define RM_FILE         ".readmark"
+#define RM_LOCK         ".readmark.lock"
+
+typedef uint32_t rm_time_t;  // time4_t, compared unsigned as time4_lt()
+
+typedef struct { rm_time_t lo, hi; } rm_range_t;
+typedef struct { rm_time_t create, modified; } rm_seen_t;
+
+typedef struct {
+    uint32_t bid;
+    rm_time_t reset, w;
+    int nrange, caprange, nrecent, caprecent;
+    rm_range_t *ranges;
+    rm_seen_t *recent;
+    rm_time_t span_lo, span_hi;  // read since last joined; 0: none
+    int dirty;
+} rm_board_t;
+
+typedef struct {
+    rm_board_t *v;
+    int n, cap;
+} rm_set_t;
+
+static char rm_userid[IDLEN + 1];
+static int rm_savable;
+static rm_time_t rm_login, rm_published, rm_expire;
+static int rm_loaded;
+static uint32_t rm_curr;
+static rm_set_t rm_marks;
+
+// Lists the times of the posts of a board at or after lo, newest first, and
+// the time down to which none was missed (0 if all). Tests replace it.
+typedef int (*rm_list_fn)(uint32_t bid, rm_time_t lo, rm_time_t *out,
+                          int max, rm_time_t *verified);
+static int rm_list_dir(uint32_t bid, rm_time_t lo, rm_time_t *out, int max,
+                       rm_time_t *verified);
+static rm_list_fn rm_list_posts = rm_list_dir;
+
+// --------------------------------------------------------------------------
+// A board
+
+static int
+rm_reserve(void **p, int *cap, int want, size_t size)
+{
+    void *np;
+    int ncap;
+
+    if (want <= *cap)
+        return 0;
+    ncap = *cap ? *cap : 4;
+    while (ncap < want)
+        ncap *= 2;
+    if (!(np = realloc(*p, ncap * size)))
+        return -1;
+    *p = np;
+    *cap = ncap;
+    return 0;
+}
+
+static void
+rm_board_clear(rm_board_t *b)
+{
+    free(b->ranges);
+    free(b->recent);
+    memset(b, 0, sizeof(*b));
+}
+
+static int
+rm_add_range(rm_board_t *b, rm_time_t lo, rm_time_t hi)
+{
+    if (rm_reserve((void **)&b->ranges, &b->caprange, b->nrange + 1,
+                   sizeof(rm_range_t)) < 0)
+        return -1;
+    b->ranges[b->nrange].lo = lo;
+    b->ranges[b->nrange].hi = hi;
+    b->nrange++;
+    return 0;
+}
+
+static int
+rm_add_recent(rm_board_t *b, rm_time_t create, rm_time_t modified)
+{
+    if (rm_reserve((void **)&b->recent, &b->caprecent, b->nrecent + 1,
+                   sizeof(rm_seen_t)) < 0)
+        return -1;
+    b->recent[b->nrecent].create = create;
+    b->recent[b->nrecent].modified = modified;
+    b->nrecent++;
+    return 0;
+}
+
+static int
+rm_cmp_range(const void *a, const void *b)
+{
+    rm_time_t x = ((const rm_range_t *)a)->hi, y = ((const rm_range_t *)b)->hi;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static int
+rm_cmp_recent(const void *a, const void *b)
+{
+    const rm_seen_t *x = a, *y = b;
+    if (x->create != y->create)
+        return x->create < y->create ? 1 : -1;
+    return x->modified < y->modified ? 1 : x->modified > y->modified ? -1 : 0;
+}
+
+static int
+rm_covered(const rm_board_t *b, rm_time_t t)
+{
+    if (t <= b->w)
+        return 1;
+    for (int i = 0; i < b->nrange && b->ranges[i].hi >= t; i++)
+        if (b->ranges[i].lo <= t)
+            return 1;
+    return 0;
+}
+
+// Joins ranges i (newer) and i + 1.
+static void
+rm_join_at(rm_board_t *b, int i)
+{
+    b->ranges[i].lo = b->ranges[i + 1].lo;
+    memmove(&b->ranges[i + 1], &b->ranges[i + 2],
+            (b->nrange - i - 2) * sizeof(rm_range_t));
+    b->nrange--;
+}
+
+// Sorts, joins what overlaps or touches, folds into w what reaches it, and
+// drops what expired; then keeps at most max_ranges (joining the closest)
+// and RM_MAX_RECENT.
+static void
+rm_normalize(rm_board_t *b, rm_time_t expire, int max_ranges)
+{
+    int i, n;
+
+    qsort(b->ranges, b->nrange, sizeof(rm_range_t), rm_cmp_range);
+    for (i = n = 0; i < b->nrange; i++) {
+        rm_range_t r = b->ranges[i];
+        if (r.lo > r.hi)
+            continue;
+        if (n && (uint64_t)r.hi + 1 >= b->ranges[n - 1].lo) {
+            if (r.lo < b->ranges[n - 1].lo)
+                b->ranges[n - 1].lo = r.lo;
+            continue;
+        }
+        b->ranges[n++] = r;
+    }
+    b->nrange = n;
+    // From the oldest: fold ranges reaching w into it.
+    while (b->nrange &&
+           (uint64_t)b->ranges[b->nrange - 1].lo <= (uint64_t)b->w + 1) {
+        if (b->ranges[b->nrange - 1].hi > b->w)
+            b->w = b->ranges[b->nrange - 1].hi;
+        b->nrange--;
+    }
+    while (b->nrange && b->ranges[b->nrange - 1].hi <= expire)
+        b->nrange--;
+
+    while (b->nrange > max_ranges) {
+        int best = -1;
+        uint64_t gap, best_gap = UINT64_MAX;
+
+        for (i = 0; i + 1 < b->nrange; i++) {
+            gap = (uint64_t)b->ranges[i].lo - b->ranges[i + 1].hi;
+            if (gap < best_gap)
+                best_gap = gap, best = i;
+        }
+        gap = (uint64_t)b->ranges[b->nrange - 1].lo - b->w;
+        if (b->w && gap < best_gap) {
+            b->w = b->ranges[--b->nrange].hi;
+            continue;
+        }
+        rm_join_at(b, best);
+    }
+
+    qsort(b->recent, b->nrecent, sizeof(rm_seen_t), rm_cmp_recent);
+    for (i = n = 0; i < b->nrecent; i++) {
+        rm_seen_t s = b->recent[i];
+        // Sorted with the largest modified first among the same create.
+        if (n && b->recent[n - 1].create == s.create)
+            continue;
+        if (s.create <= expire || !rm_covered(b, s.create))
+            continue;
+        if (n >= RM_MAX_RECENT)
+            break;
+        b->recent[n++] = s;
+    }
+    b->nrecent = n;
+}
+
+static rm_time_t
+rm_board_newest(const rm_board_t *b)
+{
+    rm_time_t t = b->w > b->reset ? b->w : b->reset;
+    if (b->nrange && b->ranges[0].hi > t)
+        t = b->ranges[0].hi;
+    return t;
+}
+
+// Merges src into dst (both of a board): the newer reset wins whole, else
+// what either has read is read.
+static int
+rm_board_merge(rm_board_t *dst, const rm_board_t *src)
+{
+    int i;
+
+    if (src->reset < dst->reset)
+        return 0;
+    if (src->reset > dst->reset) {
+        dst->reset = src->reset;
+        dst->w = 0;
+        dst->nrange = dst->nrecent = 0;
+    }
+    if (src->w > dst->w)
+        dst->w = src->w;
+    for (i = 0; i < src->nrange; i++)
+        if (rm_add_range(dst, src->ranges[i].lo, src->ranges[i].hi) < 0)
+            return -1;
+    for (i = 0; i < src->nrecent; i++)
+        if (rm_add_recent(dst, src->recent[i].create,
+                          src->recent[i].modified) < 0)
+            return -1;
+    rm_normalize(dst, 0, RM_MAX_RANGES);
+    return 0;
+}
+
+// --------------------------------------------------------------------------
+// The boards of a person, sorted by ID
+
+static void
+rm_set_free(rm_set_t *s)
+{
+    for (int i = 0; i < s->n; i++)
+        rm_board_clear(&s->v[i]);
+    free(s->v);
+    memset(s, 0, sizeof(*s));
+}
+
+static rm_board_t *
+rm_find_in(const rm_set_t *s, uint32_t bid, int *pos)
+{
+    int lo = 0, hi = s->n;
+
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (s->v[mid].bid < bid)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (pos)
+        *pos = lo;
+    return lo < s->n && s->v[lo].bid == bid ? &s->v[lo] : NULL;
+}
+
+static rm_board_t *
+rm_get_in(rm_set_t *s, uint32_t bid)
+{
+    rm_board_t *b;
+    int pos;
+
+    if ((b = rm_find_in(s, bid, &pos)))
+        return b;
+    if (rm_reserve((void **)&s->v, &s->cap, s->n + 1, sizeof(rm_board_t)) < 0)
+        return NULL;
+    memmove(&s->v[pos + 1], &s->v[pos], (s->n - pos) * sizeof(rm_board_t));
+    s->n++;
+    b = &s->v[pos];
+    memset(b, 0, sizeof(*b));
+    b->bid = bid;
+    return b;
+}
+
+// --------------------------------------------------------------------------
+// Encoding: little endian; a board is
+//   bid u32, reset u32, w u32, nrange u16, nrecent u16,
+//   nrange * (lo u32, hi u32), nrecent * (create u32, modified u32)
+// The file is RM_MAGIC, published u32 (the account's firstlogin), boards.
+
+typedef struct {
+    char *p;
+    size_t len, cap;
+} rm_buf_t;
+
+static int
+rm_put(rm_buf_t *o, const void *p, size_t n)
+{
+    if (o->len + n > o->cap) {
+        size_t cap = o->cap ? o->cap : 1024;
+        char *np;
+        while (cap < o->len + n)
+            cap *= 2;
+        if (!(np = realloc(o->p, cap)))
+            return -1;
+        o->p = np;
+        o->cap = cap;
+    }
+    memcpy(o->p + o->len, p, n);
+    o->len += n;
+    return 0;
+}
+
+static int
+rm_put32(rm_buf_t *o, uint32_t v)
+{
+    unsigned char b[4] = { v, v >> 8, v >> 16, v >> 24 };
+    return rm_put(o, b, 4);
+}
+
+static int
+rm_put16(rm_buf_t *o, uint16_t v)
+{
+    unsigned char b[2] = { v, v >> 8 };
+    return rm_put(o, b, 2);
+}
+
+static uint32_t
+rm_get32(const unsigned char *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static int
+rm_put_board(rm_buf_t *o, const rm_board_t *b)
+{
+    int i, err = 0;
+
+    err |= rm_put32(o, b->bid) | rm_put32(o, b->reset) | rm_put32(o, b->w);
+    err |= rm_put16(o, b->nrange) | rm_put16(o, b->nrecent);
+    for (i = 0; i < b->nrange; i++)
+        err |= rm_put32(o, b->ranges[i].lo) | rm_put32(o, b->ranges[i].hi);
+    for (i = 0; i < b->nrecent; i++)
+        err |= rm_put32(o, b->recent[i].create) |
+               rm_put32(o, b->recent[i].modified);
+    return err ? -1 : 0;
+}
+
+// Merges the boards in p into s; -1 if malformed (what came before stays).
+static int
+rm_decode_into(rm_set_t *s, const char *p, size_t len)
+{
+    const unsigned char *u = (const unsigned char *)p, *end = u + len;
+
+    while (u < end) {
+        rm_board_t b = { 0 }, *dst;
+        int nrange, nrecent, i;
+
+        if (end - u < 16)
+            return -1;
+        b.bid = rm_get32(u);
+        b.reset = rm_get32(u + 4);
+        b.w = rm_get32(u + 8);
+        nrange = u[12] | u[13] << 8;
+        nrecent = u[14] | u[15] << 8;
+        u += 16;
+        if ((size_t)(end - u) < (size_t)(nrange + nrecent) * 8)
+            return -1;
+        for (i = 0; i < nrange; i++, u += 8)
+            if (rm_add_range(&b, rm_get32(u), rm_get32(u + 4)) < 0)
+                goto fail;
+        for (i = 0; i < nrecent; i++, u += 8)
+            if (rm_add_recent(&b, rm_get32(u), rm_get32(u + 4)) < 0)
+                goto fail;
+        rm_normalize(&b, 0, RM_MAX_RANGES);
+        if (!b.bid || !(dst = rm_get_in(s, b.bid)) ||
+            rm_board_merge(dst, &b) < 0)
+            goto fail;
+        rm_board_clear(&b);
+        continue;
+    fail:
+        rm_board_clear(&b);
+        return -1;
+    }
+    return 0;
+}
+
+// --------------------------------------------------------------------------
+// Joining ranges with the posts of the board
+
+static int
+rm_list_dir(uint32_t bid, rm_time_t lo, rm_time_t *out, int max,
+            rm_time_t *verified)
+{
+    fileheader_t fh[128];
+    char path[PATHLEN];
+    const boardheader_t *bh;
+    int id, n = 0, scanned = 0, below = 0;
+    rm_time_t oldest = UINT32_MAX;
+
+    *verified = UINT32_MAX;
+    if (!SHM || !bcache || bid < 1 || bid > MAX_BOARD ||
+        !(bh = getbcache(bid))->brdname[0])
+        return -1;
+    setbfile(path, bh->brdname, FN_DIR);
+    id = get_num_records(path, sizeof(fileheader_t));
+    while (id >= 1 && scanned < RM_JOIN_SCAN && below < 16) {
+        int first = id - 127 > 1 ? id - 127 : 1;
+        int got = get_records(path, fh, sizeof(fileheader_t), first,
+                              id - first + 1);
+        if (got <= 0) {
+            id = 1;  // not 0: nothing verified below
+            break;
+        }
+        for (int i = got - 1; i >= 0 && below < 16; i--) {
+            rm_time_t t;
+            scanned++;
+            if (fh[i].filemode & FILE_BOTTOM)
+                continue;
+            // Deleted posts (no M.* name) are not to be read.
+            if (!(t = (rm_time_t)get_fhdr_stamp_ts(fh[i].filename)))
+                continue;
+            if (t < lo) {
+                below++;
+                continue;
+            }
+            oldest = t;
+            if (n < max)
+                out[n++] = t;
+        }
+        id = first - 1;
+    }
+    // .DIR is in the order posts were made (a few out of order are fine).
+    if (below >= 16)
+        *verified = lo;
+    else if (id < 1)
+        *verified = 0;
+    else
+        *verified = oldest;
+    return n;
+}
+
+static int
+rm_cmp_time_desc(const void *a, const void *b)
+{
+    rm_time_t x = *(const rm_time_t *)a, y = *(const rm_time_t *)b;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+// Whether a post (in desc list p of n) is strictly between lo and hi.
+static int
+rm_post_between(const rm_time_t *p, int n, rm_time_t lo, rm_time_t hi)
+{
+    int a = 0, b = n;
+
+    // First index with p[i] < hi.
+    while (a < b) {
+        int m = (a + b) / 2;
+        if (p[m] >= hi)
+            a = m + 1;
+        else
+            b = m;
+    }
+    return a < n && p[a] > lo;
+}
+
+static void
+rm_join(rm_board_t *b)
+{
+    rm_time_t *posts, from, verified;
+    int n, i;
+
+    if (!b->span_hi)
+        return;
+    b->span_lo = b->span_hi = 0;
+    rm_normalize(b, rm_expire, RM_MAX_PENDING);
+    if (!b->nrange)
+        return;
+    from = b->w ? b->w : b->ranges[b->nrange - 1].lo;
+    if (!(posts = malloc(RM_JOIN_SCAN * sizeof(*posts))))
+        return;
+    n = rm_list_posts(b->bid, from, posts, RM_JOIN_SCAN, &verified);
+    if (n >= 0) {
+        qsort(posts, n, sizeof(*posts), rm_cmp_time_desc);
+        for (i = 0; i + 1 < b->nrange;) {
+            if (b->ranges[i + 1].hi >= verified &&
+                !rm_post_between(posts, n, b->ranges[i + 1].hi,
+                                 b->ranges[i].lo))
+                rm_join_at(b, i);
+            else
+                i++;
+        }
+        if (b->nrange && b->w && b->w >= verified &&
+            !rm_post_between(posts, n, b->w, b->ranges[b->nrange - 1].lo))
+            b->w = b->ranges[--b->nrange].hi;
+    }
+    free(posts);
+    rm_normalize(b, rm_expire, RM_MAX_RANGES);
+}
+
+// --------------------------------------------------------------------------
+// Where they are kept
+
+static void
+rm_load(void)
+{
+    char path[PATHLEN];
+    rm_buf_t f = { 0 };
+    char buf[8192];
+    int fd, n;
+
+    if (!rm_userid[0] || !is_validuserid(rm_userid))
+        return;
+    sethomefile(path, rm_userid, RM_FILE);
+    if ((fd = open(path, O_RDONLY)) < 0)
+        return;
+    while ((n = read(fd, buf, sizeof(buf))) > 0)
+        if (rm_put(&f, buf, n) < 0)
+            break;
+    close(fd);
+    if (f.len >= 8 && memcmp(f.p, RM_MAGIC, 4) == 0) {
+        rm_time_t pub = rm_get32((unsigned char *)f.p + 4);
+        // Another account of the same name (deleted and made again).
+        if (!pub || !rm_published || pub == rm_published)
+            rm_decode_into(&rm_marks, f.p + 8, f.len - 8);
+    }
+    free(f.p);
+}
+
+// Merges the boards changed into home/<c>/<id>/.readmark, under a lock.
+static int
+rm_save_file(void)
+{
+    char path[PATHLEN], tmp[PATHLEN], lock[PATHLEN];
+    rm_set_t kept = { 0 };
+    rm_buf_t f = { 0 }, o = { 0 };
+    rm_time_t pub = rm_published;
+    char buf[8192];
+    int fd, lfd, n, i, ok = -1;
+
+    sethomefile(path, rm_userid, RM_FILE);
+    sethomefile(lock, rm_userid, RM_LOCK);
+    snprintf(tmp, sizeof(tmp), "%s.%d", path, (int)getpid());
+    if ((lfd = OpenCreate(lock, O_RDWR)) < 0)
+        return -1;
+    flock(lfd, LOCK_EX);
+    if ((fd = open(path, O_RDONLY)) >= 0) {
+        while ((n = read(fd, buf, sizeof(buf))) > 0)
+            if (rm_put(&f, buf, n) < 0)
+                break;
+        close(fd);
+        if (f.len >= 8 && memcmp(f.p, RM_MAGIC, 4) == 0) {
+            rm_time_t was = rm_get32((unsigned char *)f.p + 4);
+            if (!was || !rm_published || was == rm_published) {
+                rm_decode_into(&kept, f.p + 8, f.len - 8);
+                if (!pub)
+                    pub = was;
+            }
+        }
+    }
+    for (i = 0; i < rm_marks.n; i++) {
+        rm_board_t *dst;
+        if (!rm_marks.v[i].dirty)
+            continue;
+        if (!(dst = rm_get_in(&kept, rm_marks.v[i].bid)) ||
+            rm_board_merge(dst, &rm_marks.v[i]) < 0)
+            goto out;
+    }
+    if (rm_put(&o, RM_MAGIC, 4) < 0 || rm_put32(&o, pub) < 0)
+        goto out;
+    for (i = 0; i < kept.n; i++) {
+        rm_board_t *b = &kept.v[i];
+        if (rm_board_newest(b) <= rm_expire)
+            continue;
+        if (rm_put_board(&o, b) < 0)
+            goto out;
+    }
+    if ((fd = OpenCreate(tmp, O_WRONLY | O_TRUNC)) < 0)
+        goto out;
+    if (write(fd, o.p, o.len) == (ssize_t)o.len && close(fd) == 0 &&
+        Rename(tmp, path) == 0)
+        ok = 0;
+    else {
+        close(fd);
+        unlink(tmp);
+    }
+out:
+    flock(lfd, LOCK_UN);
+    close(lfd);
+    rm_set_free(&kept);
+    free(f.p);
+    free(o.p);
+    return ok;
+}
+
+static void
+rm_save(void)
+{
+    int i, any = 0;
+
+    if (!rm_savable || !rm_userid[0] || !is_validuserid(rm_userid))
+        return;
+    for (i = 0; i < rm_marks.n; i++) {
+        rm_join(&rm_marks.v[i]);
+        any |= rm_marks.v[i].dirty;
+    }
+    if (!any)
+        return;
+    if (rm_save_file() == 0)
+        for (i = 0; i < rm_marks.n; i++)
+            rm_marks.v[i].dirty = 0;
+}
+
+// --------------------------------------------------------------------------
+// The API
+
+void
+bof_bbs_read_marks_set_person(const char *userid, int savable,
+                              int32_t login_time, int32_t published)
+{
+    strlcpy(rm_userid, userid ? userid : "", sizeof(rm_userid));
+    rm_savable = savable;
+    rm_login = (rm_time_t)login_time;
+    rm_published = (rm_time_t)published;
+    rm_expire = rm_login > RM_YEAR ? rm_login - RM_YEAR : 0;
+}
+
+int
+bof_bbs_read_marks_initialize(void)
+{
+    if (rm_loaded)
+        return 1;
+    rm_loaded = 1;
+    rm_load();
+    return 0;
+}
+
+void
+bof_bbs_read_marks_update(void)
+{
+    rm_board_t *b;
+
+    if (rm_loaded && rm_curr && (b = rm_find_in(&rm_marks, rm_curr, NULL)))
+        rm_join(b);
+}
+
+void
+bof_bbs_read_marks_release(void)
+{
+    rm_set_free(&rm_marks);
+}
+
+void
+bof_bbs_read_marks_finalize(void)
+{
+    if (!rm_loaded)
+        return;
+    rm_save();
+    bof_bbs_read_marks_release();
+    rm_loaded = 0;
+}
+
+int
+bof_bbs_read_marks_enter(int community_id)
+{
+    const rm_board_t *b;
+
+    bof_bbs_read_marks_initialize();
+    if ((uint32_t)community_id != rm_curr) {
+        bof_bbs_read_marks_update();
+        rm_curr = community_id;
+    }
+    if (!(b = rm_find_in(&rm_marks, community_id, NULL)))
+        return 0;
+    return b->nrange + (b->w ? 1 : 0) + (b->reset ? 1 : 0);
+}
+
+void
+bof_bbs_read_marks_switch(const char *userid, int savable,
+                          int32_t login_time, int32_t published)
+{
+    if (strcasecmp(rm_userid, userid ? userid : "") == 0 &&
+        rm_login == (rm_time_t)login_time && rm_savable == savable &&
+        rm_published == (rm_time_t)published)
+        return;
+    bof_bbs_read_marks_finalize();
+    rm_curr = 0;
+    bof_bbs_read_marks_set_person(userid, savable, login_time, published);
+}
+
+int
+bof_mark_post_as_read(int community_id, const char *fname, int32_t modified)
+{
+    rm_board_t *b;
+    rm_time_t t;
+    int i;
+
+    if ((uint32_t)community_id != rm_curr)
+        return -1;
+    if (!rm_savable)
+        return 0;
+    bof_bbs_read_marks_initialize();
+    t = (rm_time_t)get_fhdr_stamp_ts(fname);
+    if (!t || t <= rm_expire || !(b = rm_get_in(&rm_marks, community_id)))
+        return 0;
+
+    for (i = 0; i < b->nrecent; i++)
+        if (b->recent[i].create == t)
+            break;
+    if (i < b->nrecent) {
+        if ((rm_time_t)modified <= b->recent[i].modified)
+            return 0;
+        b->recent[i].modified = modified;
+    } else {
+        if (!rm_covered(b, t)) {
+            if (rm_add_range(b, t, t) < 0)
+                return 0;
+            if (!b->span_hi || t > b->span_hi)
+                b->span_hi = t;
+            if (!b->span_lo || t < b->span_lo)
+                b->span_lo = t;
+        }
+        if (rm_add_recent(b, t, modified) < 0)
+            return 0;
+        rm_normalize(b, rm_expire, RM_MAX_PENDING);
+    }
+    b->dirty = 1;
+    return 0;
+}
+
+int
+bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
+{
+    const rm_board_t *b;
+    rm_time_t t = (rm_time_t)ftime, m = (rm_time_t)modified;
+
+    bof_bbs_read_marks_initialize();
+    if (t <= rm_expire)
+        return 0;
+    if (!(b = rm_find_in(&rm_marks, community_id, NULL)) || !rm_covered(b, t))
+        return 1;
+    for (int i = 0; i < b->nrecent; i++) {
+        rm_time_t seen = b->recent[i].modified;
+        if (b->recent[i].create != t)
+            continue;
+        if (!m || !seen || time4_is_invalid(modified) ||
+            time4_is_invalid((time4_t)seen))
+            return 0;
+        return m > seen ? 2 : 0;
+    }
+    return 0;
+}
+
+int
+bof_bbs_post_is_unread(int community_id, const char *fname, int32_t modified)
+{
+    return bof_bbs_post_unread_time(community_id, get_fhdr_stamp_ts(fname),
+                                    modified);
+}
+
+static void
+rm_reset(int community_id, rm_time_t w)
+{
+    rm_board_t *b;
+
+    bof_bbs_read_marks_initialize();
+    if (!(b = rm_get_in(&rm_marks, community_id)))
+        return;
+    b->reset = (rm_time_t)time4(NULL);
+    b->w = w;
+    b->nrange = b->nrecent = 0;
+    b->span_lo = b->span_hi = 0;
+    b->dirty = 1;
+}
+
+void
+bof_bbs_mark_community_read(int community_id, int is_all_read)
+{
+    rm_reset(community_id, is_all_read ? (rm_time_t)time4(NULL) : 0);
+}
+
+void
+bof_bbs_mark_community_read_until(int community_id, int32_t t)
+{
+    rm_reset(community_id, (rm_time_t)t);
+}
+
+// The result is a bound (a time read nearest to ftime); posts are not kept
+// one by one, so the caller looks for the first post read from there.
+int
+bof_bbs_search_read(int community_id, int32_t ftime, int forward,
+                    int32_t *result)
+{
+    const rm_board_t *b;
+    rm_time_t t = (rm_time_t)ftime, r = 0;
+    int i;
+
+    bof_bbs_read_marks_initialize();
+    if (!(b = rm_find_in(&rm_marks, community_id, NULL)) ||
+        (!b->nrange && !b->w))
+        return -1;
+    if (forward) {
+        if (t == UINT32_MAX)
+            return 0;
+        if (t < b->w)
+            r = t + 1;
+        for (i = b->nrange - 1; !r && i >= 0; i--)
+            if (b->ranges[i].hi > t)
+                r = b->ranges[i].lo > t ? b->ranges[i].lo : t + 1;
+    } else {
+        if (!t)
+            return 0;
+        for (i = 0; !r && i < b->nrange; i++)
+            if (b->ranges[i].lo < t)
+                r = b->ranges[i].hi < t ? b->ranges[i].hi : t - 1;
+        if (!r && b->w)
+            r = b->w < t ? b->w : t - 1;
+    }
+    if (!r)
+        return 0;
+    if (result)
+        *result = (int32_t)r;
+    return 1;
+}

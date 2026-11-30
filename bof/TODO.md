@@ -9,15 +9,15 @@ what BoF does only in part. See `README.md` for what BoF is.
 - **SavePost** (`SavePost {post_id, save}`, Reddit's "save"): a person
   bookmarks posts, listed with `GetPosts(saved_only)`. PTT has nothing
   alike: favorites are boards only, and people mail posts to themselves
-  or keep them in their own announcement area.
+  or keep them in their own announcement area. Keep it per person, next
+  to the read marks (`readmarks.c`).
 - **SaveComment**: the same for comments.
 - **HidePost** (`HidePost {post_ids, hide}`): a person hides posts from
   their own listings only; others still see them, and nothing goes to
   the modlog. Unlike RemovePost, which moderators do for everyone with a
   reason. `bof_get_posts` would take an option to skip them.
-- **MarkPostAsRead** (Lemmy's post_read): the read records are still
-  `mbbsd/brc.c`, PTT code under the GPL only, so they stay out of BoF
-  until written anew.
+- **MarkPostAsRead** for many posts at once, and `read: false` (unread
+  again) for one post; BoF marks one post read, or a whole board.
 
 ### Votes
 - **CreatePostLike** without a comment: `bof_create_post_like` is in the
@@ -82,6 +82,10 @@ what BoF does only in part. See `README.md` for what BoF is.
   backend updates `.DIR` with the files backend, `bof/include/bof_fs.h`). Still to do: tests against a running nest.svc, and
   a tool to bring the cache in step again from what it logs
   (`BOF_STORAGE_LOG`; nest.svc has `sync-dir`).
+- **The read marks** (`readmarks.c`) are kept by BoF for the person in
+  session (a gateway switches it, `bof_bbs_read_marks_switch()`), in the
+  homes. Still to do: tell Lemmy's `read` and `unread_comments` from
+  them in a gateway.
 - **The UI and the files of posts**: mbbsd reads posts from the file
   `bof_bbs_get_post_file()` gives and writes new ones aside (`tmp/`),
   created by `bof_create_post()`; forwarding, quoting in a mail, copying

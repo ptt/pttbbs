@@ -1,0 +1,313 @@
+/*
+ * test_readmarks.c - tests of the read marks (readmarks.c).
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ */
+
+#include "bof_test.h"
+
+// The static functions are tested too.
+#include "../readmarks.c"
+
+int bof_test_failures;
+
+// Now, as marks a year old expire.
+static rm_time_t test_now;
+#define NOW test_now
+
+// The posts of the board for rm_join(), newest first.
+static rm_time_t fake_posts[64];
+static int fake_nposts;
+
+static int
+fake_list(uint32_t bid, rm_time_t lo, rm_time_t *out, int max,
+          rm_time_t *verified)
+{
+    int n = 0;
+    (void)bid;
+    for (int i = 0; i < fake_nposts && n < max; i++)
+        if (fake_posts[i] >= lo)
+            out[n++] = fake_posts[i];
+    *verified = 0;
+    return n;
+}
+
+static void
+fname_of(char *buf, size_t sz, rm_time_t t)
+{
+    snprintf(buf, sz, "M.%u.A.123", t);
+}
+
+static void
+start(const char *userid)
+{
+    bof_bbs_read_marks_release();
+    rm_loaded = 0;
+    rm_curr = 0;
+    rm_list_posts = fake_list;
+    fake_nposts = 0;
+    bof_bbs_read_marks_set_person(userid, 1, NOW, NOW - 1000 * DAY_SECONDS);
+}
+
+static void
+read_post(int bid, rm_time_t t, rm_time_t modified)
+{
+    char fn[32];
+    fname_of(fn, sizeof(fn), t);
+    EXPECT_INT(bof_mark_post_as_read(bid, fn, modified), 0);
+}
+
+static void
+test_unread_basics(void)
+{
+    start("tester");
+    EXPECT_INT(bof_bbs_read_marks_enter(5), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, 0), 1);
+    // A year before login: read.
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - RM_YEAR, 0), 0);
+
+    read_post(5, NOW - 100, NOW - 100);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 100), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 50), 2);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 99, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 101, 0), 1);
+    // Read again after it changed.
+    read_post(5, NOW - 100, NOW - 50);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 50), 0);
+
+    // Only the board entered.
+    {
+        char fn[32];
+        fname_of(fn, sizeof(fn), NOW - 1000);
+        EXPECT_INT(bof_mark_post_as_read(6, fn, 0), -1);
+    }
+    // Other boards are not affected.
+    EXPECT_INT(bof_bbs_post_unread_time(6, NOW - 100, 0), 1);
+}
+
+static void
+test_join_by_posts(void)
+{
+    rm_board_t *b;
+    rm_time_t t[] = { NOW - 10, NOW - 20, NOW - 30, NOW - 40, NOW - 50 };
+
+    start("tester");
+    memcpy(fake_posts, t, sizeof(t));
+    fake_nposts = 5;
+    bof_bbs_read_marks_enter(7);
+    // Read 50, 40, 30 and 10, skipping 20.
+    read_post(7, NOW - 50, 0);
+    read_post(7, NOW - 40, 0);
+    read_post(7, NOW - 30, 0);
+    read_post(7, NOW - 10, 0);
+    bof_bbs_read_marks_update();
+    b = rm_find_in(&rm_marks, 7, NULL);
+    EXPECT(b != NULL);
+    if (!b)
+        return;
+    EXPECT_INT(b->nrange, 2);
+    EXPECT_INT(b->ranges[0].lo, NOW - 10);
+    EXPECT_INT(b->ranges[1].lo, NOW - 50);
+    EXPECT_INT(b->ranges[1].hi, NOW - 30);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 20, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 35, 0), 0);
+
+    read_post(7, NOW - 20, 0);
+    bof_bbs_read_marks_update();
+    EXPECT_INT(b->nrange, 1);
+    EXPECT_INT(b->ranges[0].lo, NOW - 50);
+    EXPECT_INT(b->ranges[0].hi, NOW - 10);
+}
+
+static void
+test_join_into_w(void)
+{
+    rm_board_t *b;
+    rm_time_t t[] = { NOW - 10, NOW - 20, NOW - 30 };
+
+    start("tester");
+    memcpy(fake_posts, t, sizeof(t));
+    fake_nposts = 3;
+    bof_bbs_read_marks_enter(8);
+    bof_bbs_mark_community_read_until(8, NOW - 30);
+    read_post(8, NOW - 20, 0);
+    bof_bbs_read_marks_update();
+    b = rm_find_in(&rm_marks, 8, NULL);
+    EXPECT(b && b->nrange == 0 && b->w == NOW - 20);
+}
+
+static void
+test_normalize(void)
+{
+    rm_board_t b = { 0 };
+
+    b.bid = 1;
+    b.w = 100;
+    rm_add_range(&b, 300, 400);
+    rm_add_range(&b, 101, 150);   // touches w
+    rm_add_range(&b, 350, 500);   // overlaps
+    rm_add_range(&b, 501, 600);   // touches
+    rm_add_range(&b, 50, 60);     // under w
+    rm_add_recent(&b, 320, 1);
+    rm_add_recent(&b, 320, 5);
+    rm_add_recent(&b, 200, 1);    // not read: dropped
+    rm_normalize(&b, 0, RM_MAX_RANGES);
+    EXPECT_INT(b.w, 150);
+    EXPECT_INT(b.nrange, 1);
+    EXPECT_INT(b.ranges[0].lo, 300);
+    EXPECT_INT(b.ranges[0].hi, 600);
+    EXPECT_INT(b.nrecent, 1);
+    EXPECT_INT(b.recent[0].modified, 5);
+
+    // Over the limit: the closest join.
+    rm_add_range(&b, 1000, 1000);
+    rm_add_range(&b, 1003, 1003);
+    rm_add_range(&b, 2000, 2000);
+    rm_normalize(&b, 0, 3);
+    EXPECT_INT(b.nrange, 3);
+    EXPECT_INT(b.ranges[1].lo, 1000);
+    EXPECT_INT(b.ranges[1].hi, 1003);
+    rm_normalize(&b, 0, 1);
+    EXPECT_INT(b.nrange, 1);
+    EXPECT_INT(b.ranges[0].hi, 2000);
+    rm_board_clear(&b);
+}
+
+static void
+test_merge(void)
+{
+    rm_board_t a = { 0 }, c = { 0 };
+
+    a.bid = c.bid = 1;
+    a.w = 100;
+    rm_add_range(&a, 200, 210);
+    c.w = 120;
+    rm_add_range(&c, 300, 300);
+    rm_board_merge(&a, &c);
+    EXPECT_INT(a.w, 120);
+    EXPECT_INT(a.nrange, 2);
+
+    // The newer reset wins whole.
+    c.reset = 5;
+    c.w = 1;
+    c.nrange = 0;
+    rm_board_merge(&a, &c);
+    EXPECT_INT(a.reset, 5);
+    EXPECT_INT(a.w, 1);
+    EXPECT_INT(a.nrange, 0);
+    // An older one is dropped.
+    c.reset = 4;
+    c.w = 900;
+    rm_board_merge(&a, &c);
+    EXPECT_INT(a.w, 1);
+    rm_board_clear(&a);
+    rm_board_clear(&c);
+}
+
+static void
+test_encode_decode(void)
+{
+    rm_board_t b = { 0 };
+    rm_buf_t o = { 0 };
+    rm_set_t s = { 0 };
+    const rm_board_t *got;
+
+    b.bid = 42;
+    b.reset = 7;
+    b.w = 100;
+    rm_add_range(&b, 300, 400);
+    rm_add_recent(&b, 350, 360);
+    EXPECT_INT(rm_put_board(&o, &b), 0);
+    EXPECT_INT(o.len, 16 + 8 + 8);
+    EXPECT_INT(rm_decode_into(&s, o.p, o.len), 0);
+    got = rm_find_in(&s, 42, NULL);
+    EXPECT(got && got->reset == 7 && got->w == 100 && got->nrange == 1 &&
+           got->ranges[0].hi == 400 && got->nrecent == 1 &&
+           got->recent[0].modified == 360);
+    EXPECT_INT(rm_decode_into(&s, o.p, o.len - 1), -1);
+    rm_set_free(&s);
+    rm_board_clear(&b);
+    free(o.p);
+}
+
+static void
+test_search(void)
+{
+    int32_t r = 0;
+
+    start("tester");
+    EXPECT_INT(bof_bbs_search_read(9, NOW, 1, &r), -1);
+    bof_bbs_read_marks_enter(9);
+    read_post(9, NOW - 100, 0);
+    read_post(9, NOW - 50, 0);
+    EXPECT_INT(bof_bbs_search_read(9, NOW - 75, 1, &r), 1);
+    EXPECT_INT(r, NOW - 50);
+    EXPECT_INT(bof_bbs_search_read(9, NOW - 75, 0, &r), 1);
+    EXPECT_INT(r, NOW - 100);
+    EXPECT_INT(bof_bbs_search_read(9, NOW - 10, 1, &r), 0);
+    EXPECT_INT(bof_bbs_search_read(9, NOW - 200, 0, &r), 0);
+}
+
+static void
+test_file_roundtrip(void)
+{
+    char dir[] = "/tmp/test_readmarks.XXXXXX";
+
+    if (!mkdtemp(dir) || chdir(dir) != 0) {
+        EXPECT(!"mkdtemp");
+        return;
+    }
+    mkdir("home", 0755);
+    mkdir("home/t", 0755);
+    mkdir("home/t/tester", 0755);
+
+    // Two sessions, saved one after the other: both are kept.
+    start("tester");
+    bof_bbs_read_marks_enter(3);
+    read_post(3, NOW - 100, 0);
+    bof_bbs_read_marks_finalize();
+
+    start("tester");
+    bof_bbs_read_marks_enter(4);
+    read_post(4, NOW - 200, 0);
+    // Loaded the first session's.
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    bof_bbs_read_marks_finalize();
+
+    start("tester");
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 201, 0), 1);
+    bof_bbs_read_marks_finalize();
+
+    // Another account of the same name does not get them.
+    start("tester");
+    bof_bbs_read_marks_set_person("tester", 1, NOW, NOW - DAY_SECONDS);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
+    bof_bbs_read_marks_finalize();
+
+    // Guests keep nothing.
+    start("tester");
+    bof_bbs_read_marks_set_person("tester", 0, NOW, NOW - DAY_SECONDS);
+    bof_bbs_read_marks_enter(3);
+    read_post(3, NOW - 100, 0);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
+    bof_bbs_read_marks_finalize();
+}
+
+int
+main(void)
+{
+    test_now = (rm_time_t)time(NULL);
+    RUN(test_unread_basics);
+    RUN(test_join_by_posts);
+    RUN(test_join_into_w);
+    RUN(test_normalize);
+    RUN(test_merge);
+    RUN(test_encode_decode);
+    RUN(test_search);
+    RUN(test_file_roundtrip);
+    return bof_test_report();
+}

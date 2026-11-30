@@ -107,7 +107,7 @@ if (err != BOF_OK)
 | Rules | checked in each call (bans, locked posts, moderators) | `bof_bbs_can_read()` (`bof_bbs_can_read_at()` for the lists of boards), `bof_bbs_can_post()`, `bof_bbs_can_comment()`, `bof_bbs_is_moderator()`, `bof_bbs_may_moderate()` (with Discourse's category moderators: `bof_bbs_group_roles()`); checked by the API for an actor with `bbs_person` |
 | IDs | `post.id`, `comment.id` (nest.svc's: a serial; the post and floor) | `bof_post_id_t`, `bof_comment_id()`, `bof_bbs_get_post_id()`, `bof_bbs_get_post_key()`, `bof_bbs_find_post()` |
 | Posts | `CreatePost`, `EditPost`, `DeletePost`, `RemovePost`, `LockPost`, `FeaturePost` | `bof_create_post()`, `bof_edit_post()`, `bof_delete_post()`, `bof_remove_post()`, `bof_lock_post()`, `bof_feature_post()`; restoring from the archive is `bof_bbs_restore_post()` (as Discourse's recover), not `deleted: false` / `removed: false` |
-| Reading | `GetPosts`, `GetPost` | `bof_get_posts()`, `bof_get_post()` |
+| Reading | `GetPosts`, `GetPost`, `MarkPostAsRead` | `bof_get_posts()`, `bof_get_post()`, `bof_mark_post_as_read()` |
 | Comments | `CreateComment` (+ `CreatePostLike` for a push or boo), `GetComments`, `EditComment`, `DeleteComment`, `RemoveComment`; Discourse's `post_revisions` | `bof_create_comment()`, `bof_get_comments()`, `bof_edit_comment()`, `bof_delete_comment()`, `bof_remove_comment()`, `bof_get_comment_revisions()` |
 | Reports | `CreatePostReport`, `CreateCommentReport`, `ListReports`, `Resolve*Report` | `bof_create_report()`, `bof_list_reports()`, `bof_resolve_report()` |
 | Modlog | `GetModlog`, `mod_*` | `bof_modlog_*()`; moderation calls take their record |
@@ -128,8 +128,13 @@ uses BoF the same way `mbbsd` does:
   and call `bof_gateway_open()` once: it enters `BBSHOME` and attaches the
   board cache of the running BBS.
 - **One call at a time.** BoF is not thread-safe (the date functions of
-  the common library, the backend in use): a server serializes its calls
-  (one lock) or runs them in worker processes.
+  the common library, the backend in use, the read records of a
+  session): a server serializes its calls (one lock) or runs them in
+  worker processes. The read marks (`readmarks.c`) are those of one
+  person at a time: before the calls of a user, a gateway makes them its
+  person with `bof_bbs_read_marks_switch()`, which saves those of the
+  one before (keeping the calls of one person together saves loading
+  them again).
 - **IDs.** Lemmy's IDs are nest.svc's, so a gateway needs it as the
   backend. A post ID gives its key (`bof_bbs_get_post_key()`), the key
   where it is now (`bof_bbs_find_post()`), which makes the
@@ -164,6 +169,7 @@ uses BoF the same way `mbbsd` does:
 | `GET /comment/list`, `POST /comment`, `PUT /comment`, `/comment/delete`, `/comment/remove` | `bof_get_comments()`, `bof_create_comment()`, `bof_edit_comment()`, `bof_delete_comment()`, `bof_remove_comment()` |
 | `POST /post/like` | `bof_create_post_like()` (nest.svc) |
 | `/post/report`, `/comment/report`, `/report/list`, `/*/report/resolve` | `bof_create_report()`, `bof_list_reports()`, `bof_resolve_report()` |
+| `POST /post/mark_as_read` | `bof_mark_post_as_read()` (one person per process) |
 
 ## Status and roadmap
 
@@ -174,8 +180,8 @@ keeping the BBS working exactly as before:
 2. **Posts** -- all the writes of posts on boards *(done)*; the board
    digest is a directory of the gem area (gem.svc), as Lemmy has none.
 3. **Comments, reports, modlog** *(done)*.
-4. **Listings** -- the post list *(done)*; the read records are still
-   mbbsd's (`mbbsd/brc.c`).
+4. **Listings** -- the post list and the read marks *(done)*; mbbsd
+   still keeps its own read records (`mbbsd/brc.c`).
 5. **Storage virtualization** -- the files backend behind it *(done)*;
    `pttbbs.conf` picks the default backend (`BOF_DEFAULT_STORAGE`). The
    `nest.svc` backend (`bof/nest/`) is there, off unless a site turns
@@ -220,7 +226,7 @@ The sources are in three parts:
 
 | Directory | What | Header |
 |---|---|---|
-| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
+| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), the read marks (`readmarks.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
 | `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`bof/include/bof_files.h`](include/bof_files.h) |
 | `bof/fs/` | The files backend (`bof_storage_files`): the calls of the API done with the files | [`bof/include/bof_fs.h`](include/bof_fs.h) |
 | `bof/nest/` | The nest.svc backend (`bof_storage_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
@@ -233,7 +239,9 @@ BoF sources are plain ASCII C (Big5 texts are macros in
 libraries in `common/`, through `bof_int.h`. They do not include the
 headers of mbbsd (`bbs.h`, `proto.h`, `var.h`), so they cannot use the
 globals of a session (the current user, board, SHM): callers pass what
-BoF needs. The board cache (shared memory) and the accounts are
+BoF needs. The exception is the read marks (`readmarks.c`),
+which BoF keeps for the person in session, one per process, as the BBS
+always has. The board cache (shared memory) and the accounts are
 site-wide, not of a session: BoF reads communities and persons from them
 (`people.c`).
 
