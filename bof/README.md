@@ -69,13 +69,13 @@ flowchart LR
   the program, not a remote service: a key press must not wait for IPC.
   Gateways for other clients may expose the same API over the network.
 - **One backend at a time, one API.** Below the API, the storage
-  virtualization ([`include/bof_storage.h`](../include/bof_storage.h))
+  virtualization ([`bof/include/bof_storage.h`](include/bof_storage.h))
   calls one backend: the files of a classic BBS (`bof/fs/`), or a service
   such as `nest.svc` (Nest: Network of Entries, Scores & Threads, as birds
   live in nests; Pebble and SQLite; `bof/nest/`, where nest.svc is). A
   backend may be made of others: nest.svc's keeps posts in nest.svc and
   the files of the boards as its cache, by calling the files backend
-  itself ([`include/bof_fs.h`](../include/bof_fs.h)), so the two stay in
+  itself ([`bof/include/bof_fs.h`](include/bof_fs.h)), so the two stay in
   step in one place rather than by a fan-out of writes. What the backend
   cannot do gives `bbs_storage_not_supported`. The checks of the actor and
   of the request are the API's (`bof/`), the same for any backend. The
@@ -85,7 +85,7 @@ flowchart LR
 
 ## The API at a glance
 
-The C API is declared in [`include/bof.h`](../include/bof.h). Every call
+The C API is declared in [`bof/include/bof.h`](include/bof.h). Every call
 takes the actor (the authenticated local user) and a request struct, fills
 a response struct, and returns a `bof_error_t`:
 
@@ -124,7 +124,7 @@ uses BoF the same way `mbbsd` does:
 
 - **Linking and opening.** Link `bof/libbof_gateway.a` (BoF with the
   globals the programs of the BBS define themselves) and the libraries in
-  `common/`, include [`include/bof_gateway.h`](../include/bof_gateway.h),
+  `common/`, include [`bof/include/bof_gateway.h`](include/bof_gateway.h),
   and call `bof_gateway_open()` once: it enters `BBSHOME` and attaches the
   board cache of the running BBS.
 - **One call at a time.** BoF is not thread-safe (the date functions of
@@ -220,10 +220,13 @@ The sources are in three parts:
 
 | Directory | What | Header |
 |---|---|---|
-| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`include/bof.h`](../include/bof.h), [`include/bof_storage.h`](../include/bof_storage.h), [`include/bof_gateway.h`](../include/bof_gateway.h) |
-| `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`include/bof_files.h`](../include/bof_files.h) |
-| `bof/fs/` | The files backend (`bof_storage_files`): the calls of the API done with the files | [`include/bof_fs.h`](../include/bof_fs.h) |
-| `bof/nest/` | The nest.svc backend (`bof_storage_nest`): nest.svc, with the files backend as its cache; not the default | [`include/bof_storage.h`](../include/bof_storage.h) |
+| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
+| `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`bof/include/bof_files.h`](include/bof_files.h) |
+| `bof/fs/` | The files backend (`bof_storage_files`): the calls of the API done with the files | [`bof/include/bof_fs.h`](include/bof_fs.h) |
+| `bof/nest/` | The nest.svc backend (`bof_storage_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
+
+The headers of BoF are in `bof/include/` (`pttbbs.mk` adds it to the
+include path), so everything of BoF is under `bof/`.
 
 BoF sources are plain ASCII C (Big5 texts are macros in
 `include/common.h`); they use the shared headers in `include/` and the

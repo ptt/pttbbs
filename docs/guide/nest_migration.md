@@ -2,7 +2,7 @@
 
 By default the files of the boards are all there is: `boards/<c>/<name>/.DIR`
 and the article files (`M.*`). With `CONFIG_NEST`, BoF (`bof/`,
-`include/bof.h`) uses its nest.svc backend (`service/nest`): nest.svc keeps
+`bof/include/bof.h`) uses its nest.svc backend (`service/nest`): nest.svc keeps
 the posts, comments and votes, and the files of the boards become **its
 cache**. The board headers (`.BRD`) stay a file, and BoF tells nest.svc of
 every header it writes, so nest.svc mirrors them.

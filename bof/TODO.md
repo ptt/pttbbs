@@ -79,7 +79,7 @@ what BoF does only in part. See `README.md` for what BoF is.
   Reddit list such feeds without copies.
 - **The nest.svc backend** (`bof_storage_nest`, `bof/nest/`): done, with
   the files of the boards as its cache (nest.svc writes the articles; the
-  backend updates `.DIR` with the files backend, `include/bof_fs.h`). Still to do: tests against a running nest.svc, and
+  backend updates `.DIR` with the files backend, `bof/include/bof_fs.h`). Still to do: tests against a running nest.svc, and
   a tool to bring the cache in step again from what it logs
   (`BOF_STORAGE_LOG`; nest.svc has `sync-dir`).
 - **The UI and the files of posts**: mbbsd reads posts from the file

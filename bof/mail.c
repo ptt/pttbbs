@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
  *
- * Lemmy's private_message, kept per mailbox (see include/bof.h). Two
+ * Lemmy's private_message, kept per mailbox (see bof/include/bof.h). Two
  * backends, chosen when built: with CONFIG_MAILBOX mailbox.svc keeps the
  * mailboxes (include/mailbox.h) and writes their files as its cache; else
  * the files of the mailbox (home/<c>/<id>/.DIR, M.*) are all there is, as

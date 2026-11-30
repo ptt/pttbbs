@@ -39,7 +39,7 @@ $(GATEWAY_LIB): $(OBJS) gateway.o gateway_var.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
-gateway.o: gateway.c bof_int.h $(SRCROOT)/include/bof.h $(SRCROOT)/include/bof_gateway.h
+gateway.o: gateway.c bof_int.h $(SRCROOT)/bof/include/bof.h $(SRCROOT)/bof/include/bof_gateway.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 gateway_var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)/include/var.h
@@ -50,7 +50,7 @@ tests/test_gateway: tests/test_gateway.c $(GATEWAY_LIB)
 	$(CC) $(CFLAGS) $< -o $@ -L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 		-L$(SRCROOT)/common/osdep -lbof_gateway -lcmbbs -lcmsys -losdep $(LDLIBS)
 
-%.o: %.c bof_int.h $(SRCROOT)/include/bof.h $(SRCROOT)/include/mailbox.h $(SRCROOT)/include/bof_files.h $(SRCROOT)/include/bof_fs.h $(SRCROOT)/include/bof_storage.h
+%.o: %.c bof_int.h $(SRCROOT)/bof/include/bof.h $(SRCROOT)/include/mailbox.h $(SRCROOT)/bof/include/bof_files.h $(SRCROOT)/bof/include/bof_fs.h $(SRCROOT)/bof/include/bof_storage.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The globals of the BBS (SHM, ...), as util has them.

@@ -6,7 +6,7 @@ and the birds of BoF keep their eggs in this one. It holds the posts
 (entries), votes (scores), comments and crossposts (threads) of the
 boards, and the edit history of posts and comments, in databases instead
 of the files of `boards/`. mbbsd and the tools in `util/` reach it through
-BoF (`bof/`, `include/bof.h`) when built with `CONFIG_NEST`; the files of
+BoF (`bof/`, `bof/include/bof.h`) when built with `CONFIG_NEST`; the files of
 the boards (`.DIR`, `M.*`) then become its **cache**, written by nest.svc.
 How to switch a site to nest.svc is in `docs/guide/nest_migration.md`.
 

@@ -62,9 +62,9 @@ EXT_CXXFLAGS+=	-finput-charset=big5 -fexec-charset=$(EXEC_CHARSET)
 PTT_WARN:=	-Wall -Wextra -Wformat=2 -Werror=vla -Werror=alloca \
 		-Wno-missing-field-initializers -Wno-address-of-packed-member
 PTT_CFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong \
-		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include
+		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
 PTT_CXXFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong \
-		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include
+		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
 PTT_LDFLAGS:=	-Wl,--as-needed
 
 # Optimization level (e.g. make OPTFLAGS=-Os for smaller programs).

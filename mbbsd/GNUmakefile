@@ -133,7 +133,7 @@ $(PROG): testsz $(OBJS) $(SRCROOT)/util/newvers.sh $(LIB_DEPS)
 	@printf "\033[m"
 	$(CC) vers.c -o $(PROG) $(OBJS) $(LDFLAGS) $(LDLIBS)
 
-testsz: $(SRCROOT)/pttbbs.conf $(wildcard $(SRCROOT)/include/*.h) testsz.c
+testsz: $(SRCROOT)/pttbbs.conf $(wildcard $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h) testsz.c
 	$(CC) $(CFLAGS) testsz.c -o testsz $(LDFLAGS) $(LDLIBS)
 	@printf "\033[0;1;33mChecking configuration data sizes...\033[m\n"
 	@./testsz
@@ -148,7 +148,7 @@ test_pfterm: test_pfterm_url.c pfterm.o
 	@./$@
 
 ctags:
-	ctags *.c $(SRCROOT)/include/*.h $(SRCROOT)/common/sys/*.c $(SRCROOT)/common/bbs/*.c
+	ctags *.c $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h $(SRCROOT)/common/sys/*.c $(SRCROOT)/common/bbs/*.c
 
 test: $(PROG)
 	killall -TERM testmbbsd || true

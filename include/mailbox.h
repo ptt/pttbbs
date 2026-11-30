@@ -4,8 +4,9 @@
  * and M.*) are its cache, which mailbox.svc alone writes.
  *
  * mbbsd and the tools change mails through BoF (bof_*_private_message() of
- * include/bof.h), which calls these; the account code of libcmbbs (removing,
- * renaming, restoring an account) calls the mailbox_*() of whole mailboxes.
+ * bof/include/bof.h), which calls these; the account code of libcmbbs
+ * (removing, renaming, restoring an account) calls the mailbox_*() of whole
+ * mailboxes.
  * See service/mailbox/README.md for the protocol.
  *
  * Calls return 0 (or a count) on success and -1 on failure;

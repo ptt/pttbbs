@@ -64,7 +64,7 @@ writes the mail file and updates `.DIR` with the functions of libcmbbs
 conversion of the storage encoding). `BBS_RENDER_MAILBOX` writes `.DIR`
 again from the database and restores missing files. mbbsd and the tools
 read the cache as before and write through BoF (`bof_*_private_message()`,
-include/bof.h), which sends the commands below.
+bof/include/bof.h), which sends the commands below.
 
 A new mail alerts its recipient if online (`ALERT_NEW_MAIL`) unless it is
 created read (`FILE_READ`).
