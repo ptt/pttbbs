@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// ConfigEntry is a "key = value" line of mail.svc.conf.
+// ConfigEntry is a "key = value" line of mailer.svc.conf.
 type ConfigEntry struct {
 	Key, Value string
 }
 
-// ParseConfig reads mail.svc.conf, like the other *.svc.conf: one
+// ParseConfig reads mailer.svc.conf, like the other *.svc.conf: one
 // "key = value" (or "key value") per line; keys are in lower case with
 // '_' turned into '-', and may repeat. Empty lines and lines starting with
 // '#' or ';' are skipped.

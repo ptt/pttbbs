@@ -1,5 +1,5 @@
 /*
- * bbsmail: gives a mail from the MTA to mail.svc, which delivers it to the
+ * bbsmail: gives a mail from the MTA to mailer.svc, which delivers it to the
  * mailbox of a BBS user.
  *
  * Usage: bbsmail <bbs_uid>
@@ -7,7 +7,7 @@
  * The receiver may be "userid" or "userid.bbs"; the mail is read from
  * stdin. The exit code is 0 when the mail is delivered, or not delivered
  * for good (e.g. no such user, see etc/mailog), so it does not bounce; and
- * EX_TEMPFAIL when mail.svc can't take it now, so the MTA tries again
+ * EX_TEMPFAIL when mailer.svc can't take it now, so the MTA tries again
  * later.
  */
 #include <errno.h>
@@ -53,10 +53,10 @@ main(int argc, char *argv[])
 	return 0;
     }
 
-    strlcpy(addr.sun_path, MAILSVC_IN_PATH, sizeof(addr.sun_path));
+    strlcpy(addr.sun_path, MAILER_IN_PATH, sizeof(addr.sun_path));
     if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 ||
 	connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-	perror(MAILSVC_IN_PATH);
+	perror(MAILER_IN_PATH);
 	return EX_TEMPFAIL;
     }
 

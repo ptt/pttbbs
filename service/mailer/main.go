@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
 
-// mail.svc delivers mails from the Internet to BBS users (for
+// mailer.svc delivers mails from the Internet to BBS users (for
 // util/bbsmail), sends mails to the Internet and packs homes (for mbbsd).
 // See the daemon package for the protocol.
 package main
@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"pttbbs/bbs"
-	"pttbbs/mail/daemon"
+	"pttbbs/mailer/daemon"
 )
 
 // bbsLib is daemon.BBS on libcmbbs.
@@ -76,7 +76,7 @@ func withConfig(args []string, def string) []string {
 	conf, err := daemon.ParseConfig(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "[mail.svc] Warning: config %s: %v\n", path, err)
+			fmt.Fprintf(os.Stderr, "[mailer.svc] Warning: config %s: %v\n", path, err)
 		}
 		return args
 	}
@@ -97,9 +97,9 @@ func main() {
 	bbsHome := bbs.BBSHome()
 	runDir := filepath.Join(bbsHome, "run")
 
-	inSocket := flag.String("in-socket", filepath.Join(runDir, "mail.svc.in.sock"), "UNIX socket for util/bbsmail")
-	outSocket := flag.String("out-socket", filepath.Join(runDir, "mail.svc.out.sock"), "UNIX socket for mbbsd")
-	spoolDir := flag.String("spool", filepath.Join(bbsHome, "out", "mail.svc"), "Spool of mails to send")
+	inSocket := flag.String("in-socket", filepath.Join(runDir, "mailer.svc.in.sock"), "UNIX socket for util/bbsmail")
+	outSocket := flag.String("out-socket", filepath.Join(runDir, "mailer.svc.out.sock"), "UNIX socket for mbbsd")
+	spoolDir := flag.String("spool", filepath.Join(bbsHome, "out", "mailer.svc"), "Spool of mails to send")
 	relay := flag.String("smtp", bbs.RelayServer(), "SMTP relay, host[:port]")
 	zipLimitMB := flag.Int64("zip-limit", 25, "Largest home backup to mail, in MB")
 	zipWorkers := flag.Int("zip-workers", 1, "Homes packed at the same time")
@@ -107,7 +107,7 @@ func main() {
 	confFile := flag.String("conf", filepath.Join(bbsHome, daemon.ConfigPath),
 		"Config file: \"key = value\" for these flags, and \"plain = pattern\" for receivers of plain mails")
 	flag.StringVar(confFile, "c", *confFile, "Alias for -conf")
-	logPath := flag.String("log", filepath.Join(bbsHome, "log", "mail.svc.log"), "Path to log file")
+	logPath := flag.String("log", filepath.Join(bbsHome, "log", "mailer.svc.log"), "Path to log file")
 	debugMode := flag.Bool("D", false, "Debug mode (log to stdout, do not daemonize)")
 	flag.BoolVar(debugMode, "debug", false, "Alias for -D")
 	daemonize := flag.Bool("d", true, "Daemonize mode (fork and exit 0 after setup ok)")
@@ -125,14 +125,14 @@ func main() {
 
 	if *daemonize {
 		if daemon.IsSocketOccupied(*inSocket) || daemon.IsSocketOccupied(*outSocket) {
-			fmt.Fprintf(os.Stderr, "[mail.svc] Error: another instance is running\n")
+			fmt.Fprintf(os.Stderr, "[mailer.svc] Error: another instance is running\n")
 			os.Exit(1)
 		}
 		if err := forkDaemon(); err != nil {
-			fmt.Fprintf(os.Stderr, "[mail.svc] Failed to daemonize: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[mailer.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("[mail.svc] Starting PTT BBS Mail Service in background...\n")
+		fmt.Printf("[mailer.svc] Starting PTT BBS Mail Service in background...\n")
 		os.Exit(0)
 	}
 
@@ -143,19 +143,19 @@ func main() {
 				// The daemon has no stderr: put crash reports (fatal
 				// errors, panics not recovered) in the log too.
 				if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
-					log.Printf("[mail.svc] Warning: SetCrashOutput: %v", err)
+					log.Printf("[mailer.svc] Warning: SetCrashOutput: %v", err)
 				}
 			}
 		}
 	}
-	log.Printf("[mail.svc] Starting PTT BBS Mail Service... BBSHOME: %s", bbsHome)
+	log.Printf("[mailer.svc] Starting PTT BBS Mail Service... BBSHOME: %s", bbsHome)
 
 	// libcmbbs works with paths relative to BBSHOME
 	if err := os.Chdir(bbsHome); err != nil {
-		log.Fatalf("[mail.svc] chdir %s: %v", bbsHome, err)
+		log.Fatalf("[mailer.svc] chdir %s: %v", bbsHome, err)
 	}
 	if _, err := bbs.AttachSHM(); err != nil {
-		log.Fatalf("[mail.svc] %v", err)
+		log.Fatalf("[mailer.svc] %v", err)
 	}
 
 	srv, err := daemon.NewServer(daemon.Config{
@@ -174,10 +174,10 @@ func main() {
 		Verbose:     *verbose,
 	}, bbsLib{})
 	if err != nil {
-		log.Fatalf("[mail.svc] %v", err)
+		log.Fatalf("[mailer.svc] %v", err)
 	}
 	if err := srv.Start(); err != nil {
-		log.Fatalf("[mail.svc] Stopped: %v", err)
+		log.Fatalf("[mailer.svc] Stopped: %v", err)
 	}
-	log.Printf("[mail.svc] Mail Service terminated.")
+	log.Printf("[mailer.svc] Mail Service terminated.")
 }

@@ -12,9 +12,9 @@
 #include <unistd.h>
 
 /* Copying the content into the spool takes a while for a large mail */
-#define MAILSVC_TIMEOUT_MS  5000
-/* Same as the limit of mail.svc */
-#define MAILSVC_MAX_SIZE    (32 << 20)
+#define MAILER_TIMEOUT_MS   5000
+/* Same as the limit of mailer.svc */
+#define MAILER_MAX_SIZE     (32 << 20)
 
 // Turn CR and LF into spaces.
 static const char *
@@ -36,7 +36,7 @@ mailsvc_request(const char *header, int fd, off_t len)
     int sfd, n;
     off_t left = len;
 
-    if ((sfd = svc_connect(MAILSVC_OUT_PATH)) < 0)
+    if ((sfd = svc_connect(MAILER_OUT_PATH)) < 0)
         return -1;
     n = (int)strlen(header);
     if (svc_write(sfd, header, n) != n)
@@ -51,7 +51,7 @@ mailsvc_request(const char *header, int fd, off_t len)
     }
     shutdown(sfd, SHUT_WR);
 
-    n = svc_read(sfd, buf, sizeof(buf) - 1, MAILSVC_TIMEOUT_MS);
+    n = svc_read(sfd, buf, sizeof(buf) - 1, MAILER_TIMEOUT_MS);
     close(sfd);
     if (n <= 0)
         return -1;
@@ -75,7 +75,7 @@ mail_internet(const char *fpath, const char *title, const char *rcpt,
     if ((fd = open(fpath, O_RDONLY)) < 0)
         return -1;
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
-        st.st_size > MAILSVC_MAX_SIZE) {
+        st.st_size > MAILER_MAX_SIZE) {
         close(fd);
         return -1;
     }
@@ -209,7 +209,7 @@ fsync_path(const char *path)
 }
 
 /* home_mail_end(), on disk when it returns: the services delivering mails
- * acknowledge them (e.g. mail.svc to the MTA, which then drops its copy). */
+ * acknowledge them (e.g. mailer.svc to the MTA, which then drops its copy). */
 static int
 deliver_end(home_mail_t *hm, const char *owner, const char *title,
             int filemode)

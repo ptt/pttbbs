@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
 
-// Package daemon is mail.svc: it delivers mails from the Internet to the
+// Package daemon is mailer.svc: it delivers mails from the Internet to the
 // mailboxes of BBS users, sends mails to the Internet, and packs homes.
 //
 // Two UNIX sockets, so the MTA side can deliver mails in without being
 // able to send mails out:
 //
-// mail.svc.in.sock, used by util/bbsmail (run by the MTA):
+// mailer.svc.in.sock, used by util/bbsmail (run by the MTA):
 //
 //	DELIVER <receiver>\n
 //	<the mail, as the MTA gives it, until EOF>
@@ -17,7 +17,7 @@
 // REJECT means the mail is not delivered and should not be tried again
 // (e.g. no such user); ERR means it may be tried again later.
 //
-// mail.svc.out.sock, used by mbbsd:
+// mailer.svc.out.sock, used by mbbsd:
 //
 //	SEND\n
 //	Rcpt: <address>\n
@@ -41,7 +41,7 @@
 //
 // A mail is sent as UTF-8 text and HTML (multipart/alternative), as UTF-8
 // text only with "Format: text" (for reports, like those of uquery.svc), or,
-// to the receivers listed as "plain" in etc/mail.svc.conf, as the old outmail
+// to the receivers listed as "plain" in etc/mailer.svc.conf, as the old outmail
 // sent it (see plain.go).
 package daemon
 
@@ -99,7 +99,7 @@ type Config struct {
 	ZipLimit   int64         // largest home backup to mail
 	ZipWorkers int           // homes packed at the same time
 	MaxAge     time.Duration // give up a mail not sent after this long
-	ConfFile   string        // mail.svc.conf, for the plain receivers (see plain.go)
+	ConfFile   string        // mailer.svc.conf, for the plain receivers (see plain.go)
 	Verbose    bool
 }
 
@@ -115,7 +115,7 @@ type Server struct {
 
 func NewServer(cfg Config, bbs BBS) (*Server, error) {
 	if cfg.SpoolDir == "" {
-		cfg.SpoolDir = filepath.Join(cfg.BBSHome, "out", "mail.svc")
+		cfg.SpoolDir = filepath.Join(cfg.BBSHome, "out", "mailer.svc")
 	}
 	if cfg.ConfFile == "" {
 		cfg.ConfFile = filepath.Join(cfg.BBSHome, ConfigPath)
@@ -159,7 +159,7 @@ func listen(path string) (net.Listener, error) {
 		return nil, err
 	}
 	if IsSocketOccupied(path) {
-		return nil, fmt.Errorf("another mail.svc is running on %s", path)
+		return nil, fmt.Errorf("another mailer.svc is running on %s", path)
 	}
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
@@ -168,7 +168,7 @@ func listen(path string) (net.Listener, error) {
 	}
 	// Only the BBS (and its group) may deliver or send mails.
 	if err := os.Chmod(path, 0660); err != nil {
-		log.Printf("[mail.svc] Warning: chmod %s: %v", path, err)
+		log.Printf("[mailer.svc] Warning: chmod %s: %v", path, err)
 	}
 	return l, nil
 }
@@ -185,7 +185,7 @@ func (s *Server) Start() error {
 		return err
 	}
 	defer lout.Close()
-	log.Printf("[mail.svc] Listening on %s and %s, relay %s",
+	log.Printf("[mailer.svc] Listening on %s and %s, relay %s",
 		s.cfg.InSocket, s.cfg.OutSocket, s.cfg.Relay)
 
 	go s.out.run(s.stop)
@@ -195,7 +195,7 @@ func (s *Server) Start() error {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		sig := <-sigCh
-		log.Printf("[mail.svc] Received signal %v, shutting down...", sig)
+		log.Printf("[mailer.svc] Received signal %v, shutting down...", sig)
 		close(s.stop)
 		lin.Close()
 		lout.Close()
@@ -219,7 +219,7 @@ func (s *Server) serve(l net.Listener, handle func(net.Conn)) error {
 				return nil
 			default:
 			}
-			log.Printf("[mail.svc] Accept error: %v", err)
+			log.Printf("[mailer.svc] Accept error: %v", err)
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -246,7 +246,7 @@ func (s *Server) serve(l net.Listener, handle func(net.Conn)) error {
 // logPanic logs a panic in what, so one bad mail or request does not stop
 // the whole service.
 func logPanic(what string, r any) {
-	log.Printf("[mail.svc] PANIC in %s: %v\n%s", what, r, debug.Stack())
+	log.Printf("[mailer.svc] PANIC in %s: %v\n%s", what, r, debug.Stack())
 }
 
 // safely gives f(), or ok = false (and logs it) if f panics.

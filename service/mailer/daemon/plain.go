@@ -6,7 +6,7 @@ package daemon
 // Some receivers, like BBSes whose bbsmail predates MIME, can only take a
 // mail as the old outmail sent it: one text/plain part with the article as
 // it is on disk (ANSI sequences kept) in the BBS encoding. Their addresses
-// are listed in etc/mail.svc.conf as "plain" (which may repeat, and may
+// are listed in etc/mailer.svc.conf as "plain" (which may repeat, and may
 // have several patterns separated by commas or spaces):
 //
 //	plain = user@host   this address
@@ -16,7 +16,7 @@ package daemon
 //	plain = .suffix@    any user ending with .suffix at any host, e.g.
 //	                    ".bbs@" for the users of all BBSes
 //
-// The file is read again when it changes, so mail.svc doesn't need to be
+// The file is read again when it changes, so mailer.svc doesn't need to be
 // restarted for these.
 
 import (
@@ -30,12 +30,12 @@ import (
 	"time"
 )
 
-// ConfigPath is where mail.svc.conf is, relative to BBSHOME.
-const ConfigPath = "etc/mail.svc.conf"
+// ConfigPath is where mailer.svc.conf is, relative to BBSHOME.
+const ConfigPath = "etc/mailer.svc.conf"
 
 // plainList is the list of receivers that get plain mails.
 type plainList struct {
-	path string // mail.svc.conf
+	path string // mailer.svc.conf
 
 	mu      sync.Mutex
 	loaded  bool
@@ -49,7 +49,7 @@ func newPlainList(path string) *plainList {
 }
 
 // plainPatterns gives the "plain" patterns in the entries of
-// mail.svc.conf, in lower case.
+// mailer.svc.conf, in lower case.
 func plainPatterns(conf []ConfigEntry) []string {
 	var patterns []string
 	for _, e := range conf {
@@ -211,7 +211,7 @@ func (o *outbox) composePlain(w io.Writer, from, rcpt, subject string, content [
 	fmt.Fprintf(w, "From: %s <%s>\r\n", sender, sender)
 	fmt.Fprintf(w, "To: %s\r\n", rcpt)
 	fmt.Fprintf(w, "Subject: %s\r\n", encodePlainHeader(c.toMB(subject), mbCharset))
-	fmt.Fprintf(w, "X-Sender: outmail of pttbbs (mail.svc)\r\n")
+	fmt.Fprintf(w, "X-Sender: outmail of pttbbs (mailer.svc)\r\n")
 	fmt.Fprintf(w, "Mime-Version: 1.0\r\n")
 	fmt.Fprintf(w, "Content-Type: text/plain; charset=\"%s\"\r\n", charsetName(c.storageBig5))
 	fmt.Fprintf(w, "Content-Transfer-Encoding: 8bit\r\n")

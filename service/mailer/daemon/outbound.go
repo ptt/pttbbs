@@ -114,7 +114,7 @@ func (o *outbox) writeHeaders(w io.Writer, from, rcpt, subject string) {
 	fmt.Fprintf(w, "Message-ID: <%d.%s.mailsvc@%s>\r\n", time.Now().Unix(),
 		hex.EncodeToString(id[:]), host)
 	fmt.Fprintf(w, "MIME-Version: 1.0\r\n")
-	fmt.Fprintf(w, "X-Mailer: mail.svc of pttbbs\r\n")
+	fmt.Fprintf(w, "X-Mailer: mailer.svc of pttbbs\r\n")
 	fmt.Fprintf(w, "X-Disclaimer: %s\r\n", o.disclaimer())
 }
 
@@ -358,15 +358,15 @@ func (o *outbox) enqueue(from, rcpt, subject string, compose func(io.Writer) err
 	env.Next = env.Created
 	eml := filepath.Join(o.dir, env.ID+".eml")
 	if err := writeFileSync(eml, compose); err != nil {
-		log.Printf("[mail.svc] Spool %s: %v", env.ID, err)
+		log.Printf("[mailer.svc] Spool %s: %v", env.ID, err)
 		return fmt.Errorf("cannot spool")
 	}
 	if err := o.saveEnvelope(&env); err != nil {
 		os.Remove(eml)
-		log.Printf("[mail.svc] Spool %s: %v", env.ID, err)
+		log.Printf("[mailer.svc] Spool %s: %v", env.ID, err)
 		return fmt.Errorf("cannot spool")
 	}
-	log.Printf("[mail.svc] Queued %s: %s -> %s: %s", env.ID, from, rcpt, subject)
+	log.Printf("[mailer.svc] Queued %s: %s -> %s: %s", env.ID, from, rcpt, subject)
 	select {
 	case o.kick <- struct{}{}:
 	default:
@@ -413,7 +413,7 @@ func (o *outbox) pending() []*envelope {
 		var env envelope
 		if err := json.Unmarshal(b, &env); err != nil || env.ID == "" ||
 			filepath.Join(o.dir, env.ID+".json") != name {
-			log.Printf("[mail.svc] Bad envelope %s, removed", name)
+			log.Printf("[mailer.svc] Bad envelope %s, removed", name)
 			os.Remove(name)
 			continue
 		}
@@ -451,7 +451,7 @@ func (o *outbox) flush() int {
 				err = c.Hello(o.s.cfg.Hostname)
 			}
 			if err != nil {
-				log.Printf("[mail.svc] Relay %s: %v", o.s.cfg.Relay, err)
+				log.Printf("[mailer.svc] Relay %s: %v", o.s.cfg.Relay, err)
 				if c != nil {
 					c.Close()
 					c = nil
@@ -462,11 +462,11 @@ func (o *outbox) flush() int {
 		err := o.deliver(c, env)
 		switch {
 		case err == nil:
-			log.Printf("[mail.svc] Sent %s: %s -> %s: %s", env.ID, env.From, env.Rcpt, env.Subject)
+			log.Printf("[mailer.svc] Sent %s: %s -> %s: %s", env.ID, env.From, env.Rcpt, env.Subject)
 			o.remove(env)
 			sent++
 		case permanent(err):
-			log.Printf("[mail.svc] Refused %s: %s -> %s: %v", env.ID, env.From, env.Rcpt, err)
+			log.Printf("[mailer.svc] Refused %s: %s -> %s: %v", env.ID, env.From, env.Rcpt, err)
 			o.remove(env)
 		default:
 			o.retry(env, err)
@@ -509,7 +509,7 @@ func (o *outbox) retry(env *envelope, err error) {
 	env.Attempts++
 	env.LastErr = err.Error()
 	if time.Since(env.Created) > o.s.cfg.MaxAge {
-		log.Printf("[mail.svc] Gave up %s after %d tries: %s -> %s: %v",
+		log.Printf("[mailer.svc] Gave up %s after %d tries: %s -> %s: %v",
 			env.ID, env.Attempts, env.From, env.Rcpt, err)
 		o.remove(env)
 		return
@@ -519,8 +519,8 @@ func (o *outbox) retry(env *envelope, err error) {
 		backoff = maxBackoff
 	}
 	env.Next = time.Now().Add(backoff)
-	log.Printf("[mail.svc] Retry %s in %v: %v", env.ID, backoff, err)
+	log.Printf("[mailer.svc] Retry %s in %v: %v", env.ID, backoff, err)
 	if err := o.saveEnvelope(env); err != nil {
-		log.Printf("[mail.svc] Save %s: %v", env.ID, err)
+		log.Printf("[mailer.svc] Save %s: %v", env.ID, err)
 	}
 }

@@ -1,4 +1,4 @@
-// The client of the mailboxes of mail.svc (service/mail/README.md): one
+// The client of the mailboxes of mailer.svc (service/mailer/README.md): one
 // command per connection, a header line and its payload, then "OK ..." and
 // a payload, or "ERR <code> [detail]". See include/mailbox.h.
 
@@ -14,12 +14,12 @@
 
 static int timeout_ms = MAILBOX_TIMEOUT_MS;
 static char last_error[256];
-static const char *box_socket = BBSHOME "/run/mail.svc.box.sock";
+static const char *box_socket = BBSHOME "/run/mailer.svc.box.sock";
 
 void
 mailbox_set_socket(const char *path)
 {
-    box_socket = path ? path : BBSHOME "/run/mail.svc.box.sock";
+    box_socket = path ? path : BBSHOME "/run/mailer.svc.box.sock";
 }
 
 const char *
@@ -131,13 +131,13 @@ call(reply_t *r, const char *hdr, const void *p1, size_t l1,
         return -1;
     }
     if ((r->fd = toconnect3(box_socket, 0, SVC_CONNECT_TIMEOUT_US * 10)) < 0) {
-        set_error("bbs_mailbox_unavailable cannot connect to mail.svc");
+        set_error("bbs_mailbox_unavailable cannot connect to mailer.svc");
         return -1;
     }
     if (towrite(r->fd, line, n) != n ||
         (p1 && l1 && towrite(r->fd, p1, l1) != (int)l1) ||
         (p2 && l2 && towrite(r->fd, p2, l2) != (int)l2)) {
-        set_error("bbs_mailbox_unavailable cannot write to mail.svc");
+        set_error("bbs_mailbox_unavailable cannot write to mailer.svc");
         reply_close(r);
         return -1;
     }
@@ -154,7 +154,7 @@ call(reply_t *r, const char *hdr, const void *p1, size_t l1,
             break;
         }
         if (fill(r) < 0) {
-            set_error("bbs_mailbox_unavailable no reply from mail.svc");
+            set_error("bbs_mailbox_unavailable no reply from mailer.svc");
             reply_close(r);
             return -1;
         }

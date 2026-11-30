@@ -113,7 +113,7 @@ func (s *Server) deliver(receiver string, raw []byte) (string, string) {
 	owner := s.codec.truncateMB(s.codec.toMB(ownerOf(sender)), ownerLen)
 	fhTitle := s.codec.truncateMB(s.codec.toMB(prettySubject(title)), ttLen)
 	if err := s.bbs.DeliverHomeMail(registered, owner, fhTitle, content); err != nil {
-		log.Printf("[mail.svc] Deliver %s => %s: %v", sender, registered, err)
+		log.Printf("[mailer.svc] Deliver %s => %s: %v", sender, registered, err)
 		return statusErr, "cannot deliver"
 	}
 	s.mailog(fmt.Sprintf("%s => %s", sender, registered))

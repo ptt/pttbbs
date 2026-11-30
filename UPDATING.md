@@ -15,6 +15,27 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## mailer: mail.svc 改名為 mailer.svc
+
+收寄站外信、打包私人資料的 `mail.svc` 改名為 `mailer.svc`（`service/mailer`），
+名字跟它做的事一致，也跟之後保管信箱的服務分開。socket、設定檔、spool、log 都跟著改名，
+不會自動搬，請停掉舊的再手動搬：
+
+```bash
+pkill -TERM -x mail.svc
+cd ~bbs
+mv etc/mail.svc.conf etc/mailer.svc.conf    # 有的話
+mv out/mail.svc out/mailer.svc              # 還沒寄出的信
+mv log/mail.svc.log log/mailer.svc.log      # 要留的話
+rm -f bin/mail.svc run/mail.svc.in.sock run/mail.svc.out.sock
+make -C service/mailer install
+bin/mailer.svc                              # 或 bin/shmctl init
+```
+
+> - `util/bbsmail` 和 mbbsd 要一起重新編譯安裝，它們改連 `run/mailer.svc.in.sock`、`run/mailer.svc.out.sock`。
+> - `rotatelog.conf` 裡的 `log/mail.svc.log` 改成 `log/mailer.svc.log`。
+
+---
 ## lottery: 進行中的樂透清單 (X > T > L)，`util/openticket` 改為 `util/lottery`
 
 看板的 header 多了樂透標記 (`boardheader_t.lottery`，原本停用的連署文章篇數下限)，
@@ -87,6 +108,8 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 
 ---
 ## mail.svc: Mail service for bbsmail, outmail and Zip UserHome
+
+> 後來改名為 `mailer.svc`，見上面的 "mailer"；以下照當時的名稱。
 
 新增 `service/mail`（`mail.svc`），把站外信的收、寄與「打包私人資料」集中處理：
 

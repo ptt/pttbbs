@@ -95,7 +95,7 @@ func (z *zipper) add(user, rcpt string) error {
 	select {
 	case z.jobs <- zipJob{user: user, rcpt: addr}:
 		z.pending[key] = true
-		log.Printf("[mail.svc] Queued the home of %s for %s", user, addr)
+		log.Printf("[mailer.svc] Queued the home of %s for %s", user, addr)
 		return nil
 	default:
 		return errBusy
@@ -237,13 +237,13 @@ func (z *zipper) run(job zipJob) {
 	limitMB := float64(cfg.ZipLimit) / (1 << 20)
 	switch {
 	case errors.Is(err, errTooLarge):
-		log.Printf("[mail.svc] The home of %s is larger than %g MB", job.user, limitMB)
+		log.Printf("[mailer.svc] The home of %s is larger than %g MB", job.user, limitMB)
 		z.s.notify(job.user, "私人資料打包過大，無法寄出", fmt.Sprintf(
 			"您的私人資料壓縮後超過 %g MB，大部分的信箱都收不下，所以沒有寄出。\n\n"+
 				"請先清理信箱或其他個人資料，再試一次。\n", limitMB))
 		return
 	case err != nil:
-		log.Printf("[mail.svc] Pack the home of %s: %v", job.user, err)
+		log.Printf("[mailer.svc] Pack the home of %s: %v", job.user, err)
 		z.s.notify(job.user, "私人資料打包失敗", "打包您的私人資料時發生錯誤，"+
 			"沒有寄出。請稍後再試，或向站長回報。\n")
 		return
@@ -251,7 +251,7 @@ func (z *zipper) run(job zipJob) {
 
 	f, err := os.Open(tgz)
 	if err != nil {
-		log.Printf("[mail.svc] Open %s: %v", tgz, err)
+		log.Printf("[mailer.svc] Open %s: %v", tgz, err)
 		return
 	}
 	defer f.Close()
@@ -270,6 +270,6 @@ func (z *zipper) run(job zipJob) {
 			"請稍後再試，或向站長回報。\n")
 		return
 	}
-	log.Printf("[mail.svc] Packed the home of %s (%d bytes) for %s", job.user,
+	log.Printf("[mailer.svc] Packed the home of %s (%d bytes) for %s", job.user,
 		st.Size(), job.rcpt)
 }

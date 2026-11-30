@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
  *
  * Lemmy's private_message, kept per mailbox (see include/bof.h). Two
- * backends, chosen when built: with CONFIG_MAILBOX mail.svc keeps the
+ * backends, chosen when built: with CONFIG_MAILBOX mailer.svc keeps the
  * mailboxes (include/mailbox.h) and writes their files as its cache; else
  * the files of the mailbox (home/<c>/<id>/.DIR, M.*) are all there is, as
  * mbbsd wrote them before. Mailboxes are read from the files either way.
@@ -61,7 +61,7 @@ from_entry(bof_private_message_t *out, const mail_entry_t *e)
         memcpy(out->bbs_header, &e->header, sizeof(fileheader_t));
 }
 
-// The error of mail.svc as bof's.
+// The error of mailer.svc as bof's.
 static bof_error_t
 svc_error(bof_error_t otherwise)
 {
@@ -191,7 +191,7 @@ bof_create_private_message(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     if (!req->bbs_copy_of && !req->bbs_file && req->content_len && !req->content)
         return BOF_ERR_INVALID_BODY_FIELD;
-    // The mailbox as the account is spelled, as mail.svc keeps it.
+    // The mailbox as the account is spelled, as mailer.svc keeps it.
     char rid[IDLEN + 1];
     bof_create_private_message_t r = *req;
     if (searchuser(req->recipient, rid) > 0)

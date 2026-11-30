@@ -482,7 +482,7 @@ get_utmp_candidates(cgo_utmp_candidate_t *out_candidates, int max_candidates, in
     return 1;
 }
 
-/* mail.svc */
+/* mailer.svc */
 
 int
 get_storage_is_big5(void)

@@ -1332,7 +1332,7 @@ static void print_space_report(const section_stats_t *s)
     printf("================================================================================\n");
 }
 
-/* A leftover pre-mail.svc queue (out/.DIR of MailQueue) holds filepath
+/* A leftover pre-mailer.svc queue (out/.DIR of MailQueue) holds filepath
  * "out/M.<time>.<pid>.A" (up to 26 chars), which a shorter FNSIZE broke. */
 #define LEGACY_MAILQUEUE_SIZE 216   /* sizeof(MailQueue) on 64-bit */
 
@@ -1365,7 +1365,7 @@ static int check_legacy_mailqueue(const char *bbshome)
     printf("       (MailQueue, not fileheader_t; size %d each%s).\n",
            LEGACY_MAILQUEUE_SIZE,
            st.st_size % LEGACY_MAILQUEUE_SIZE ? ", but the file is not a multiple" : "");
-    printf("       Longest filepath: %d bytes ('%s'). outmail is gone (mail.svc sends\n",
+    printf("       Longest filepath: %d bytes ('%s'). outmail is gone (mailer.svc sends\n",
            maxlen, longest);
     printf("       mail now): send or remove them; FNSIZE (%d) cannot hold them.\n", FNSIZE);
     return n;

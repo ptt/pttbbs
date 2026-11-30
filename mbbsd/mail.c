@@ -1530,7 +1530,7 @@ zipped_home_check(void)
     return 0;
 }
 
-// Records a backup in .zipped_home before it goes to mail.svc, which packs
+// Records a backup in .zipped_home before it goes to mailer.svc, which packs
 // it even if this session is killed once it is sent. Returns the mtime the
 // record had before, for zipped_home_unmark().
 static time4_t
@@ -1546,7 +1546,7 @@ zipped_home_mark(const char *rcpt)
     return last;
 }
 
-// Gives the week back when mail.svc did not take the backup: the limit goes
+// Gives the week back when mailer.svc did not take the backup: the limit goes
 // by the mtime of .zipped_home, so put back the one it had before the mark
 // (0, which the check takes as no backup, if there was no file).
 static void
@@ -1870,7 +1870,7 @@ doforward(const char *direct, const fileheader_t * fh, int mode)
 	outmsg("轉寄中請稍候...");
 	refresh();
 	// Check the weekly limit again (another session may have passed the
-	// checks too), and record the backup before mail.svc gets it.
+	// checks too), and record the backup before mailer.svc gets it.
 	if (mode == 'Z') {
 	    time4_t last;
 
@@ -1886,11 +1886,11 @@ doforward(const char *direct, const fileheader_t * fh, int mode)
     }
 
     // Charge only once the mail has left our hands -- delivered, or for 'Z'
-    // queued with mail.svc -- so a disconnect or a failed delivery here costs
+    // queued with mailer.svc -- so a disconnect or a failed delivery here costs
     // the sender nothing. Gone out, it can't be refused: pay() takes what
     // is left should a racing session have spent the money (false below).
     if (mode == 'Z') {
-	// mail.svc packs and mails it later; the backup is queued.
+	// mailer.svc packs and mails it later; the backup is queued.
 	if (charge)
 	    mail_take_quota(1, fee, fee_n, "超額轉寄手續費", false);
 	return 0;
@@ -2729,7 +2729,7 @@ bsmtp(const char *fpath, const char *title, const char *rcpt, const char *from)
         return -1;
     }
 
-    /* mail.svc copies the file before it replies, so the caller may remove
+    /* mailer.svc copies the file before it replies, so the caller may remove
      * it right after. */
     if (mail_internet(fpath, title, rcpt, from) < 0)
 	return -1;

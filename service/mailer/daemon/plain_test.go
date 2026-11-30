@@ -26,7 +26,7 @@ func writeConf(t *testing.T, s *Server, content string) {
 
 func TestPlainList(t *testing.T) {
 	s, _ := newTestServer(t, "")
-	if s.cfg.ConfFile != filepath.Join(s.cfg.BBSHome, "etc", "mail.svc.conf") {
+	if s.cfg.ConfFile != filepath.Join(s.cfg.BBSHome, "etc", "mailer.svc.conf") {
 		t.Errorf("ConfFile = %q", s.cfg.ConfFile)
 	}
 	if s.plain.match("a@ptt.cc") {
@@ -79,7 +79,7 @@ func TestPlainList(t *testing.T) {
 }
 
 func TestParseConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mail.svc.conf")
+	path := filepath.Join(t.TempDir(), "mailer.svc.conf")
 	os.WriteFile(path, []byte("# comment\n; comment\n\nZip_Limit = 10\nsmtp \"relay:25\"\n"+
 		"v\nplain=a@b, c@d\n"), 0644)
 	conf, err := ParseConfig(path)
@@ -156,7 +156,7 @@ func TestSendPlain(t *testing.T) {
 		"From: Tester.bbs@bbs.example.org <Tester.bbs@bbs.example.org>",
 		"To: Friend.bbs@ptt.cc",
 		"Subject: =?big5?Q?=C2=E0=B1H=3A_=B4=FA=B8=D5?=",
-		"X-Sender: outmail of pttbbs (mail.svc)",
+		"X-Sender: outmail of pttbbs (mailer.svc)",
 		"Mime-Version: 1.0",
 		`Content-Type: text/plain; charset="big5"`,
 		"Content-Transfer-Encoding: 8bit",
