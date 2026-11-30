@@ -3026,12 +3026,17 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
             return 0;
         }
         strlcpy(msg, c->content, sizeof(msg));
-        if (v_multiline_text(msg, sizeof(msg),
-                             lines > COMMENT_MAX_LINES ? lines : COMMENT_MAX_LINES,
-                             width,
-                             "請編輯留言內容: (可多行, 按TAB加行, 倒退鍵刪空行, "
-                             "^C取消, ^P/^N叫出過去內容)",
-                             " 修改留言 ", NULL, VMULTI_NO_SCROLL) <= 0)
+        // One line starts as one line; several go straight to the area.
+        vtextarea_opts_t opts = {
+            .line_prompt = ANSI_COLOR(1;36) "請編輯留言內容" ANSI_RESET
+                " (TAB/^O 改為多行)",
+            .prompt = ANSI_COLOR(1;36) "請編輯留言內容" ANSI_RESET
+                " (Enter換行, ^X送出, ^C取消)",
+            .caption = " 修改留言 ",
+            .max_rows = lines > COMMENT_MAX_LINES ? lines : COMMENT_MAX_LINES,
+            .width = width,
+        };
+        if (vtextarea(msg, sizeof(msg), &opts) <= 0)
             return 0;
     } else {
         // Within the room of the old content, so the line keeps its shape.

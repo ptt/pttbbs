@@ -3269,17 +3269,23 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
         snprintf(prefix, sizeof(prefix), "%s%.*s:" ANSI_RESET,
                  thm->color_commenter, idlen, myid);
         msg[0] = '\0';
-        const char *prompt = already_voted ?
-            ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-            ANSI_COLOR(1;36)
-            "請輸入留言 (可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)"
-            ANSI_RESET :
-            ANSI_COLOR(1;36)
-            "請輸入留言 (可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)"
-            ANSI_RESET;
-        if (v_multiline_text(msg, sizeof(msg), COMMENT_MAX_LINES,
-                             COMMENT_LINE_LEN, prompt, " 留言 ", prefix,
-                             VMULTI_NO_SCROLL) <= 0 || !msg[0])
+        vtextarea_opts_t opts = {
+            .line_prompt = already_voted ?
+                ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
+                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET " (TAB/^O 改為多行)" :
+                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET " (TAB/^O 改為多行)",
+            .prompt = already_voted ?
+                ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
+                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET
+                " (Enter換行, ^X送出, ^C取消)" :
+                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET
+                " (Enter換行, ^X送出, ^C取消)",
+            .caption = " 留言 ",
+            .line_prefix = prefix,
+            .max_rows = COMMENT_MAX_LINES,
+            .width = COMMENT_LINE_LEN,
+        };
+        if (vtextarea(msg, sizeof(msg), &opts) <= 0 || !msg[0])
             return FULLUPDATE;  // (it asks to confirm itself)
     } else if (!getdata(b_lines, 0, buf, msg, maxlength, DOECHO))
 	return FULLUPDATE;

@@ -208,22 +208,22 @@ int vgetstring(char *_buf, int len, int flags, const char *defstr, const VGET_CA
     vgetstring_sz((buf), __builtin_object_size((buf), 1), (len), (flags), (defstr), (pcbs), (instance))
 
 
-// v_multiline: micro-textarea input widget
-#define V_MULTILINE_MAX_LINES   5
-#define V_MULTILINE_LINE_LEN    77
-#define V_MULTILINE_BUFSZ(lines) (SZ_COLS(STRLEN) * (lines))
+// vtextarea: a text area of a few rows, wrapped as typed
+#define VTEXTAREA_MAX_ROWS      16
+#define VTEXTAREA_BUFSZ(rows)   (SZ_COLS(STRLEN) * (rows))
 
-enum {
-    VMULTI_DEFAULT      = 0x00,
-    VMULTI_NO_SCROLL    = 0x00,     // do not scroll screen, expand in-place (recommended for dialogs/windows)
-    VMULTI_SCROLL       = 0x01,     // scroll screen up when adding lines (recommended for pmore)
-};
+typedef struct {
+    const char *prompt;         // lines above the text; NULL for a default
+    const char *line_prompt;    // if set, start as one line (TAB/^O: the area)
+    const char *caption;        // footer caption, e.g. " пdие "
+    const char *line_prefix;    // before the first row, e.g. "userid:"
+    int max_rows;               // 0 for VTEXTAREA_MAX_ROWS
+    int width;                  // columns of a row; 0 for the screen width
+    int y, x;                   // top left of the prompt; y 0: from the bottom
+} vtextarea_opts_t;
 
-int v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
-                     const char *prompt, const char *footer_prefix,
-                     const char *line_prefix, int flags) EXCLUDES_ABORT_BLOCK;
-#define v_multiline(buf, max_lines, prompt, footer_prefix) \
-    v_multiline_text((buf), sizeof(buf), (max_lines), 0, (prompt), (footer_prefix), NULL, VMULTI_DEFAULT)
+// Edits buf (lines split by '\n'); returns its length, 0 if given up.
+int vtextarea(char *buf, size_t bufsz, const vtextarea_opts_t *opts) EXCLUDES_ABORT_BLOCK;
 
 // vs_*: formatted and themed virtual screen layout
 void vs_header	(const char *title,   const char *mid, const char *right,

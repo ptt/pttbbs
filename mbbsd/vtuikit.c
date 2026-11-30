@@ -1730,453 +1730,604 @@ int
 }
 
 // -----------------------------------------------------------------------------
-// v_multiline_text: in-place micro-textarea input widget
+// vtextarea: a small text area, for comments and the like
+//
+// Like a text box on a phone: the text is kept as paragraphs (split by Enter)
+// and wrapped to line_len columns as it is typed; each wrapped row becomes
+// one output line. All rows fit on the screen (at most max_rows), so there
+// is no scrolling or paging. The caller places it (opts y, x; by default it
+// pops up from the bottom). It grows as rows are added and never shrinks,
+// which would have to redraw what is under it.
 // -----------------------------------------------------------------------------
 
+#define VTA_MIN_ROWS    (2)
+#define VCLR_TEXTAREA_EMPTY ANSI_COLOR(0;34;47)   // '~' on rows past the text
+
 static const cmd_t multiline_cmds[] = {
-    { '\t',         "加行", "增加一行 (在行中時從游標處斷行)", NULL, 0, CMD_PRIO_HIGH, false },
-    { KEY_BS,       "刪空行", "空行時刪除此行",     NULL, 0, CMD_PRIO_HIGH, false },
-    { KEY_UP_DOWN,  "切換", "上下切換編輯行 (只有一行時為過去內容)", NULL, 0, CMD_PRIO_HIGH, false },
-    { Ctrl('P'),    "過去內容", "叫出上一筆/下一筆輸入過的內容", NULL, 0, CMD_PRIO_NORM, false },
-    { Ctrl('N'),    NULL, NULL,                 NULL, 0, CMD_PRIO_NONE, false },  // help: "^P/^N"
-    { KEY_ENTER,    "送出", "送出留言",         NULL, 0, CMD_PRIO_HIGH, false },
-    { Ctrl('C'),    "放棄", "放棄編輯並離開",     NULL, 0, CMD_PRIO_QUIT, false },
-    { Ctrl('Z'),    "說明", "顯示操作說明",       NULL, 0, CMD_PRIO_USAGE, false },
+    { Ctrl('X'),    "送出", "送出內容",                     NULL, 0, CMD_PRIO_MAX, false },
+    { KEY_ENTER,    "換行", "從游標處換行 (TAB 亦可)",       NULL, 0, CMD_PRIO_HIGH, false },
+    { KEY_UP_DOWN,  "移動", "方向鍵、Home/End、PgUp/PgDn 移動游標", NULL, 0, CMD_PRIO_NAV, false },
+    { Ctrl('K'),    "刪至行尾", "刪到這段結尾 (在段尾時接上下一段)", NULL, 0, CMD_PRIO_NORM, false },
+    { Ctrl('Y'),    "刪段", "刪除游標所在的整段",           NULL, 0, CMD_PRIO_NORM, false },
+    { Ctrl('C'),    "放棄", "放棄編輯並離開",               NULL, 0, CMD_PRIO_QUIT, false },
+    { Ctrl('Z'),    "說明", "顯示操作說明",                 NULL, 0, CMD_PRIO_USAGE, false },
     { 0, NULL, NULL, NULL, 0, 0, false }
 };
 
 typedef struct {
-    int exit_key;
-    int cursor;     // byte offset at TAB; -1 for the end
-    const cmd_layer_t *layers;
-    int num_lines;
-    int curr_line;
-} v_multiline_ctx_t;
+    char *text;     // paragraphs separated by '\n'
+    char *bak;      // text before the last edit, to undo one that does not fit
+    int len;        // strlen(text)
+    int size;       // bytes of text and of the output
+    int cur;        // cursor, a byte offset in text
+    int goal;       // column kept by Up/Down; -1 for none
+    int width;      // columns of a row
+    int max_rows;
+    int nrows;
+    int start[VTEXTAREA_MAX_ROWS + 1], end[VTEXTAREA_MAX_ROWS + 1];
+} vta_t;
 
 static int
-multiline_peek_cb(int key, VGET_RUNTIME *prt, void *instance)
+vta_cb(const vta_t *t, int i)
 {
-    v_multiline_ctx_t *ctx = (v_multiline_ctx_t *)instance;
-    if (key == KEY_BS || key == 0x08 || key == 0x7f) {
-        if (prt && prt->iend == 0) {
-            ctx->exit_key = KEY_BS;
-            return VGETCB_END;
-        }
-    }
-    if ((key == '\t' || key == KEY_TAB) && prt)
-        ctx->cursor = prt->icurr;
-    if (key == '\t' || key == KEY_TAB ||
-        key == KEY_STAB ||
-        key == KEY_ENTER || key == KEY_CR || key == KEY_LF ||
-        key == Ctrl('X') ||
-        key == KEY_ESC || key == Ctrl('C')) {
-        ctx->exit_key = key;
-        return VGETCB_END;
-    }
-    // With one line, Up/Down fall through to the input history.
-    if ((key == KEY_UP || key == KEY_DOWN) && ctx->num_lines > 1) {
-        ctx->exit_key = key;
-        return VGETCB_END;
-    }
-    if (key == Ctrl('Z') || key == KEY_F1) {
-        ctx->exit_key = Ctrl('Z');
-        return VGETCB_END;
-    }
-    if (key == KEY_MOUSE) {
-        const vtkbd_mouse_t *m = vkey_get_mouse();
-        if (m && !m->is_motion && !m->is_release) {
-            if (m->button == MOUSE_BTN_WHEEL_UP) {
-                ctx->exit_key = KEY_UP;
-                return VGETCB_END;
-            } else if (m->button == MOUSE_BTN_WHEEL_DOWN) {
-                ctx->exit_key = KEY_DOWN;
-                return VGETCB_END;
-            } else if (m->button == MOUSE_BTN_LEFT) {
-                if (m->y == b_lines) {
-                    int clicked_key = cmd_bar_find_hotspot_key(m->y, m->x, ctx->layers);
-                    if (clicked_key) {
-                        ctx->exit_key = clicked_key;
-                        return VGETCB_END;
-                    }
-                } else if (ctx->num_lines > 0 &&
-                           m->y >= b_lines - ctx->num_lines &&
-                           m->y < b_lines) {
-                    int target_line = m->y - (b_lines - ctx->num_lines);
-                    if (target_line >= 0 && target_line < ctx->num_lines && target_line != ctx->curr_line) {
-                        ctx->curr_line = target_line;
-                        ctx->exit_key = KEY_UP_DOWN;
-                        return VGETCB_END;
-                    }
-                }
+    int n = (t->text[i] == '\n') ? 1 : mb_bytes(t->text + i);
+    if (n < 1)
+        n = 1;
+    if (i + n > t->len)
+        n = t->len - i;
+    return n;
+}
+
+// Wraps the text into rows; stops counting once over max_rows.
+static int
+vta_layout(vta_t *t)
+{
+    const char *s = t->text;
+    int n = 0, p = 0;
+
+    while (n <= t->max_rows) {
+        int pend = p;
+        while (pend < t->len && s[pend] != '\n')
+            pend++;
+        int a = p;
+        do {
+            int i = a, w = 0, sp = -1, lastb = 0;
+            while (i < pend) {
+                int cw = mb_width(s + i), cb = vta_cb(t, i);
+                if (w + cw > t->width)
+                    break;
+                if (s[i] == ' ')
+                    sp = i;
+                w += cw;
+                i += cb;
+                lastb = cb;
             }
+            if (i == a && i < pend)
+                i += vta_cb(t, i);
+            // Keep an English word whole when there is a space to break at.
+            else if (i < pend && sp > a && lastb == 1 && s[i - 1] != ' ' &&
+                     (unsigned char)s[i] < 0x80 && s[i] != ' ')
+                i = sp + 1;
+            t->start[n] = a;
+            t->end[n] = i;
+            n++;
+            a = i;
+        } while (a < pend && n <= t->max_rows);
+        if (pend >= t->len)
+            break;
+        p = pend + 1;
+    }
+    return t->nrows = n;
+}
+
+// A cursor at a soft break is shown at the start of the next row.
+static int
+vta_row(const vta_t *t, int cur)
+{
+    for (int r = 0; r < t->nrows; r++) {
+        if (cur >= t->start[r] && cur < t->end[r])
+            return r;
+        if (cur == t->end[r] &&
+            (r + 1 >= t->nrows || t->start[r + 1] != cur))
+            return r;
+    }
+    return t->nrows - 1;
+}
+
+static int
+vta_col(const vta_t *t, int r, int cur)
+{
+    return stream_width_n(t->text + t->start[r], cur - t->start[r]);
+}
+
+static int
+vta_offset(const vta_t *t, int r, int col)
+{
+    int i = t->start[r], w = 0, last = i;
+    while (i < t->end[r]) {
+        int cw = mb_width(t->text + i);
+        if (w + cw > col)
+            return i;
+        w += cw;
+        last = i;
+        i += vta_cb(t, i);
+    }
+    // The end of a soft wrapped row belongs to the next row.
+    if (r + 1 < t->nrows && t->start[r + 1] == i)
+        return last;
+    return i;
+}
+
+static int
+vta_prev(const vta_t *t, int cur)
+{
+    int i = 0, last = 0;
+    while (i < cur) {
+        last = i;
+        i += vta_cb(t, i);
+    }
+    return last;
+}
+
+// Replaces text [a, b) with s; false (and no change) if it does not fit.
+static bool
+vta_splice(vta_t *t, int a, int b, const char *s, int n)
+{
+    int len0 = t->len, len = t->len - (b - a) + n;
+    // Each soft break adds a byte to the output.
+    if (len + t->max_rows >= t->size)
+        return false;
+    memcpy(t->bak, t->text, len0 + 1);
+    memmove(t->text + a + n, t->text + b, len0 - b + 1);
+    memcpy(t->text + a, s, n);
+    t->len = len;
+    if (vta_layout(t) > t->max_rows) {
+        memcpy(t->text, t->bak, len0 + 1);
+        t->len = len0;
+        vta_layout(t);
+        return false;
+    }
+    return true;
+}
+
+static void
+vta_para(const vta_t *t, int cur, int *ps, int *pe)
+{
+    int a = cur, b = cur;
+    while (a > 0 && t->text[a - 1] != '\n')
+        a--;
+    while (b < t->len && t->text[b] != '\n')
+        b++;
+    *ps = a;
+    *pe = b;
+}
+
+// Plain text only: no control characters or escapes.
+static int
+vta_sanitize(char *s)
+{
+    char *d = s;
+    for (const char *p = s; *p; p++) {
+        unsigned char c = *p;
+        if (c == '\t')
+            c = ' ';
+        else if ((c < 0x20 && c != '\n') || c == 0x7f)
+            continue;
+        *d++ = c;
+    }
+    *d = '\0';
+    return d - s;
+}
+
+static int
+vta_count_lines(const char *s)
+{
+    int n = 1;
+    for (; *s; s++)
+        if (*s == '\n')
+            n++;
+    return n;
+}
+
+// top: the first row of text; the prompt is above it.
+static void
+vta_draw(const vta_t *t, const char *prompt, const char *caption,
+         const char *line_prefix, int pfx_w, int top, int x, int rows,
+         const cmd_layer_t *layers)
+{
+    int y = top - vta_count_lines(prompt);
+    for (const char *p = prompt; ; ) {
+        const char *nl = strchrnul(p, '\n');
+        move(y++, x);
+        clrtoeol();
+        outns(p, nl - p);
+        outs(ANSI_RESET);
+        if (!*nl)
+            break;
+        p = nl + 1;
+    }
+
+    for (int r = 0; r < rows; r++) {
+        move(top + r, x);
+        clrtoeol();
+        if (pfx_w > 0 && r == 0)
+            outs(line_prefix);
+        else
+            nblank(pfx_w);
+        outc(' ');
+        if (pfx_w == 0)
+            outc(' ');
+        // Like an editor, mark the rows past the end of the text.
+        if (r >= t->nrows) {
+            outs(VCLR_TEXTAREA_EMPTY "~");
+            nblank(t->width - 1);
+            outs(ANSI_RESET);
+            continue;
         }
-        return VGETCB_NONE;
+        outs(VCLR_INPUT_FIELD);
+        int w = 0;
+        if (t->end[r] > t->start[r]) {
+            outns(t->text + t->start[r], t->end[r] - t->start[r]);
+            w = vta_col(t, r, t->end[r]);
+        }
+        nblank(t->width - w);
+        outs(ANSI_RESET);
+    }
+
+    char cap[STRLEN];
+    snprintf(cap, sizeof(cap), "%s%d/%d ", caption, t->nrows, t->max_rows);
+    vs_cmd_bar(VS_FOOTER, cap, layers);
+}
+
+// Rows without soft breaks or trailing blanks, joined by '\n'.
+static int
+vta_output(const vta_t *t, char *out_buf)
+{
+    int end = t->nrows;
+    while (end > 0 && t->end[end - 1] == t->start[end - 1])
+        end--;
+    int n = 0;
+    for (int i = 0; i < end; i++) {
+        int s = t->start[i], e = t->end[i];
+        while (e > s && t->text[e - 1] == ' ')
+            e--;
+        if (i > 0)
+            out_buf[n++] = '\n';
+        memcpy(out_buf + n, t->text + s, e - s);
+        n += e - s;
+    }
+    out_buf[n] = '\0';
+    return n;
+}
+
+// Asks on row y (over the line prompt), so the text stays in sight.
+static int
+vta_ask(int y, int x, const char *msg)
+{
+    char buf[3];
+    move(y, x);
+    clrtoeol();
+    outs(msg);
+    vgets(buf, sizeof(buf), VGET_LOWERCASE);
+    return (unsigned char)buf[0];
+}
+
+typedef struct {
+    bool to_area;
+    int cursor;
+} vta_line_ctx_t;
+
+static int
+vta_line_peek(int key, VGET_RUNTIME *prt, void *instance)
+{
+    vta_line_ctx_t *ctx = (vta_line_ctx_t *)instance;
+    if (key == KEY_TAB || key == Ctrl('O')) {
+        ctx->to_area = true;
+        ctx->cursor = prt ? prt->icurr : -1;
+        return VGETCB_END;
     }
     return VGETCB_NONE;
 }
 
-static void
-v_multiline_refresh(const char *prompt, const char *footer_prefix,
-                    const char *line_prefix,
-                    char lines[][SZ_COLS(STRLEN)],
-                    int num_lines, int curr_line,
-                    const cmd_layer_t *layers)
+// The single line mode, a plain vgets (with the input history).
+// Returns 1 to send, 0 to give up, -1 to go on in the text area.
+static int
+vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
+         int y, int x)
 {
-    int prompt_lines = 1;
-    for (const char *p = prompt; *p; p++) {
-        if (*p == '\n')
-            prompt_lines++;
-    }
-    int prompt_row = b_lines - num_lines - prompt_lines;
-
-    const char *p = prompt;
-    int cur_r = prompt_row;
-    while (*p) {
-        const char *nl = strchr(p, '\n');
-        move(cur_r++, 0);
+    char line[SZ_COLS(STRLEN)];
+    strlcpy(line, t->text, sizeof(line));
+    int top = y < 0 ? b_lines - vta_count_lines(prompt) : y;
+    int row = top;
+    for (const char *p = prompt; ; ) {
+        const char *nl = strchrnul(p, '\n');
+        move(row++, x);
         clrtoeol();
-        if (nl) {
-            prints("%.*s", (int)(nl - p), p);
-            p = nl + 1;
-        } else {
-            outs(p);
+        outns(p, nl - p);
+        outs(ANSI_RESET);
+        if (!*nl)
             break;
-        }
+        p = nl + 1;
     }
+    move(row, x);
+    clrtoeol();
+    outs(line_prefix);
+    outs(pfx_w > 0 ? " " : "  ");
 
-    int pfx_w = (line_prefix && *line_prefix) ? stream_width(line_prefix) : 0;
-
-    for (int i = 0; i < num_lines; i++) {
-        int r = b_lines - num_lines + i;
-        move(r, 0);
-        clrtoeol();
-        if (line_prefix && *line_prefix) {
-            if (i == 0) {
-                outs(line_prefix);
-                if (i == curr_line) {
-                    outs(ANSI_COLOR(1;36) ">" ANSI_RESET);
-                } else {
-                    outs(" ");
-                }
-            } else {
-                if (pfx_w > 0)
-                    prints("%*s", pfx_w, "");
-                if (i == curr_line) {
-                    outs(ANSI_COLOR(1;36) ">" ANSI_RESET);
-                } else {
-                    outs(" ");
-                }
-            }
-        } else {
-            if (i == curr_line) {
-                outs(ANSI_COLOR(1;36) " >" ANSI_RESET);
-            } else {
-                outs("  ");
-            }
-        }
-        if (i != curr_line) {
-            outs(lines[i]);
-        }
+    vta_line_ctx_t ctx = { false, -1 };
+    VGET_CALLBACKS cbs = { NULL };
+    cbs.peek = vta_line_peek;
+    vgetstring_sz(line, sizeof(line), t->width + 1, 0, line, &cbs, &ctx);
+    vta_sanitize(line);
+    strlcpy(t->text, line, t->size);
+    t->len = strlen(t->text);
+    vta_layout(t);
+    if (ctx.to_area) {
+        t->cur = (ctx.cursor >= 0 && ctx.cursor <= t->len) ?
+            ctx.cursor : t->len;
+        return -1;
     }
-    vs_cmd_bar(VS_FOOTER, footer_prefix ? footer_prefix : " 編輯留言 ", layers);
+    if (!line[0])
+        return 0;
+    return vta_ask(row - 1, x, "確定要送出嗎？[y/N]: ") == 'y';
 }
 
 int
-v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
-                 const char *prompt, const char *footer_prefix,
-                 const char *line_prefix, int flags)
+vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
 {
-    if (!out_buf || out_bufsz == 0)
-        return 0;
+    static const vtextarea_opts_t defaults = { NULL };
+    if (!opts)
+        opts = &defaults;
+    const char *prompt = opts->prompt;
+    const char *footer_prefix = opts->caption;
+    const char *line_prefix = opts->line_prefix;
+    int max_lines = opts->max_rows, line_len = opts->width;
+    int x = opts->x > 0 ? opts->x : 0;
 
-    if (max_lines <= 0 || max_lines > 16)
-        max_lines = 5;
+    if (!out_buf || out_bufsz < 2)
+        return 0;
+    if (!prompt || !*prompt)
+        prompt = ANSI_COLOR(1;36) "請輸入內容" ANSI_RESET
+                 " (Enter換行, ^X送出, ^C取消)";
+    if (!footer_prefix || !*footer_prefix)
+        footer_prefix = " 編輯留言 ";
+    if (!line_prefix)
+        line_prefix = "";
+
+    int prompt_lines = vta_count_lines(prompt);
+    // From the bottom, or from row y; the footer takes b_lines.
+    int y = (opts->y > 0 && opts->y < b_lines) ? opts->y : -1;
+    int room = (y < 0 ? b_lines : b_lines - y) - prompt_lines;
+    if (max_lines <= 0 || max_lines > VTEXTAREA_MAX_ROWS)
+        max_lines = VTEXTAREA_MAX_ROWS;
+    if (max_lines > room)
+        max_lines = room;
+    if (max_lines < 1)
+        max_lines = 1;
+
+    int pfx_w = *line_prefix ? stream_width(line_prefix) : 0;
+    int text_col = x + (pfx_w > 0 ? pfx_w + 1 : 2);
+    int avail = (t_columns > 0 ? t_columns : 80) - text_col - 1;
     if (line_len <= 0 || line_len > STRLEN - 3)
         line_len = STRLEN - 3;
+    if (line_len > avail)
+        line_len = avail;
+    if (line_len < 2)
+        line_len = 2;
 
-    if (b_lines - max_lines - 1 < 0)
-        max_lines = b_lines - 2;
-    if (max_lines < 1)
-        max_lines = 1;
+    vta_t t = {0};
+    t.size = (int)out_bufsz;
+    t.text = (char *)calloc(2, out_bufsz);
+    if (!t.text)
+        return 0;
+    t.bak = t.text + out_bufsz;
+    t.width = line_len;
+    t.max_rows = max_lines;
+    t.goal = -1;
 
-    if (!prompt || !*prompt)
-        prompt = ANSI_COLOR(1;36) "請輸入留言內容: " ANSI_RESET "(可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)" ANSI_RESET;
-
-    int prompt_lines = 1;
-    for (const char *p = prompt; *p; p++) {
-        if (*p == '\n')
-            prompt_lines++;
+    strlcpy(t.text, out_buf, out_bufsz);
+    t.len = vta_sanitize(t.text);
+    while (t.len > 0 && t.text[t.len - 1] == '\n')
+        t.text[--t.len] = '\0';
+    if (t.len + t.max_rows >= t.size) {
+        t.len = t.size - t.max_rows - 1;
+        t.text[t.len > 0 ? t.len : 0] = '\0';
+        mbs_safe_trim(t.text);
+        t.len = strlen(t.text);
     }
-    if (b_lines - max_lines - prompt_lines < 0)
-        max_lines = b_lines - prompt_lines - 1;
-    if (max_lines < 1)
-        max_lines = 1;
+    if (vta_layout(&t) > t.max_rows) {
+        t.len = t.end[t.max_rows - 1];
+        t.text[t.len] = '\0';
+        vta_layout(&t);
+    }
+    t.cur = t.len;
 
     cmd_layer_t layers[] = {
         { multiline_cmds, NULL },
         { NULL, NULL }
     };
-
     VREFSCR scr = vscr_save();
+    int rows = VTA_MIN_ROWS;
+    int ret = 0;
 
-    char lines[16][SZ_COLS(STRLEN)];
-    memset(lines, 0, sizeof(lines));
-
-    int num_lines = 1;
-    int curr_line = 0;
-
-    if (out_buf[0] != '\0') {
-        const char *p = out_buf;
-        num_lines = 0;
-        while (*p && num_lines < max_lines) {
-            const char *eol = strchr(p, '\n');
-            size_t seg_len = eol ? (size_t)(eol - p) : strlen(p);
-            if (seg_len >= sizeof(lines[num_lines]))
-                seg_len = sizeof(lines[num_lines]) - 1;
-            memcpy(lines[num_lines], p, seg_len);
-            lines[num_lines][seg_len] = '\0';
-            while (seg_len > 0 && (lines[num_lines][seg_len - 1] == '\r' || lines[num_lines][seg_len - 1] == '\n')) {
-                seg_len--;
-                lines[num_lines][seg_len] = '\0';
-            }
-            num_lines++;
-            if (!eol)
-                break;
-            p = eol + 1;
+    if (opts->line_prompt && *opts->line_prompt && !strchr(t.text, '\n')) {
+        const char *lp = opts->line_prompt;
+        int r = vta_line(&t, lp, line_prefix, pfx_w, y, x);
+        if (r >= 0) {
+            ret = r ? vta_output(&t, out_buf) : 0;
+            goto done;
         }
-        if (num_lines == 0)
-            num_lines = 1;
+        // Clean up what the area does not cover.
+        if (y < 0 && vta_count_lines(lp) > rows + prompt_lines) {
+            vscr_restore(scr);
+            scr = vscr_save();
+        }
     }
-
-    int pfx_w = (line_prefix && *line_prefix) ? stream_width(line_prefix) : 0;
-    int pfx_col = (line_prefix && *line_prefix) ? (pfx_w + 1) : 2;
-
-    int total_cols = (t_columns > 0 ? t_columns : 80);
-    int avail_cols = total_cols - pfx_col;
-    if (avail_cols > 2) {
-        if (line_len <= 0 || line_len > avail_cols)
-            line_len = avail_cols;
-    }
-    if (line_len > STRLEN - 3)
-        line_len = STRLEN - 3;
-
-    v_multiline_ctx_t ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.layers = layers;
-    ctx.num_lines = num_lines;
-    ctx.curr_line = curr_line;
-
-    VGET_CALLBACKS cbs;
-    memset(&cbs, 0, sizeof(cbs));
-    cbs.peek = multiline_peek_cb;
-
-    v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
 
     while (1) {
-        ctx.exit_key = 0;
-        ctx.cursor = -1;
-        ctx.num_lines = num_lines;
-        ctx.curr_line = curr_line;
-        int cur_row = b_lines - num_lines + curr_line;
-        move(cur_row, pfx_col);
-        vgetstring_sz(lines[curr_line], sizeof(lines[curr_line]),
-                      line_len, 0, lines[curr_line],
-                      &cbs, &ctx);
+        if (rows < t.nrows + 1)
+            rows = t.nrows + 1;
+        if (rows > t.max_rows)
+            rows = t.max_rows;
+        int top = y < 0 ? b_lines - rows : y + prompt_lines;
+        vta_draw(&t, prompt, footer_prefix, line_prefix, pfx_w, top, x, rows,
+                 layers);
 
-        int key = ctx.exit_key;
-        if (key == 0)
-            key = KEY_ENTER;
+        int r = vta_row(&t, t.cur);
+        move(top + r, text_col + vta_col(&t, r, t.cur));
 
-        if (key == '\t' || key == KEY_TAB) {
-            // Always a new line (never wraps to the first). In the middle of a
-            // line it splits there and stays, so text can be inserted.
-            if (num_lines < max_lines) {
-                char *cur = lines[curr_line];
-                int len = strlen(cur);
-                int at = ctx.cursor;
-                if (at < 0 || at > len)
-                    at = len;
-                if (flags & VMULTI_SCROLL)
-                    scroll();
-                for (int i = num_lines; i > curr_line + 1; i--) {
-                    memcpy(lines[i], lines[i - 1], sizeof(lines[i]));
-                }
-                strlcpy(lines[curr_line + 1], cur + at, sizeof(lines[curr_line + 1]));
-                cur[at] = '\0';
-                num_lines++;
-                if (at == len)
-                    curr_line++;
-            } else {
-                bell();
-            }
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
+        int key = vkey(), goal = -1;
+        int a, b;
+
+        if (key == KEY_MOUSE) {
+            const vtkbd_mouse_t *m = vkey_get_mouse();
+            if (!m || m->is_motion || m->is_release)
+                continue;
+            if (m->button == MOUSE_BTN_WHEEL_UP)
+                key = KEY_UP;
+            else if (m->button == MOUSE_BTN_WHEEL_DOWN)
+                key = KEY_DOWN;
+            else if (m->button != MOUSE_BTN_LEFT)
+                continue;
+            else if (m->y == b_lines) {
+                key = cmd_bar_find_hotspot_key(m->y, m->x, layers);
+                if (!key)
+                    continue;
+            } else if (m->y >= top && m->y < top + rows) {
+                int mr = m->y - top;
+                t.cur = (mr < t.nrows) ?
+                    vta_offset(&t, mr, m->x > text_col ? m->x - text_col : 0) :
+                    t.len;
+                t.goal = -1;
+                continue;
+            } else
+                continue;
         }
 
-        if (key == KEY_BS || key == 0x08 || key == 0x7f) {
-            if (num_lines > 1 && lines[curr_line][0] == '\0') {
-                int old_num_lines = num_lines;
-                for (int i = curr_line; i < num_lines - 1; i++) {
-                    memcpy(lines[i], lines[i + 1], sizeof(lines[i]));
-                }
-                lines[num_lines - 1][0] = '\0';
-                num_lines--;
-                if (curr_line > 0)
-                    curr_line--;
-
-                if (flags & VMULTI_SCROLL) {
-                    rscroll();
-                } else {
-                    int prompt_lines = 1;
-                    for (const char *p = prompt; *p; p++) {
-                        if (*p == '\n')
-                            prompt_lines++;
-                    }
-                    int old_top_row = b_lines - old_num_lines - prompt_lines;
-                    if (old_top_row >= 0 && old_top_row < b_lines) {
-                        move(old_top_row, 0);
-                        clrtoeol();
-                    }
-                }
-                v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            } else {
-                bell();
-            }
-            continue;
-        }
-
-        if (key == KEY_UP) {
-            if (curr_line > 0) {
-                curr_line--;
-                v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            } else {
-                bell();
-            }
-            continue;
-        }
-
-        if (key == KEY_DOWN) {
-            if (curr_line < num_lines - 1) {
-                curr_line++;
-                v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            } else {
-                bell();
-            }
-            continue;
-        }
-
-        if (key == KEY_UP_DOWN) {
-            if (ctx.curr_line != curr_line && ctx.curr_line >= 0 && ctx.curr_line < num_lines) {
-                curr_line = ctx.curr_line;
-            } else if (num_lines > 1) {
-                curr_line = (curr_line + 1) % num_lines;
-            }
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
-        }
-
-        // From a footer click; typed ^P/^N are handled inside vgetstring.
-        if (key == Ctrl('P') || key == Ctrl('N')) {
-            char *s = lines[curr_line];
-            if (!InputHistoryExists(s))
-                InputHistoryAdd(s);
-            if (key == Ctrl('N'))
-                InputHistoryNext(s, sizeof(lines[curr_line]));
+        switch (key) {
+        case KEY_LEFT: case Ctrl('B'):
+            if (t.cur > 0)
+                t.cur = vta_prev(&t, t.cur);
             else
-                InputHistoryPrev(s, sizeof(lines[curr_line]));
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
-        }
+                bell();
+            break;
 
-        if (key == KEY_STAB) {
-            if (curr_line > 0)
-                curr_line--;
+        case KEY_RIGHT: case Ctrl('F'):
+            if (t.cur < t.len)
+                t.cur += vta_cb(&t, t.cur);
             else
-                curr_line = num_lines - 1;
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
-        }
+                bell();
+            break;
 
-        if (key == Ctrl('Z') || key == KEY_F1) {
+        case KEY_UP: case KEY_DOWN:
+            goal = t.goal >= 0 ? t.goal : vta_col(&t, r, t.cur);
+            if (key == KEY_UP ? r > 0 : r + 1 < t.nrows)
+                t.cur = vta_offset(&t, key == KEY_UP ? r - 1 : r + 1, goal);
+            else
+                bell();
+            break;
+
+        case KEY_HOME: case Ctrl('A'):
+            t.cur = t.start[r];
+            break;
+
+        case KEY_END: case Ctrl('E'):
+            t.cur = vta_offset(&t, r, t.width);
+            break;
+
+        case KEY_PGUP:
+            t.cur = 0;
+            break;
+
+        case KEY_PGDN:
+            t.cur = t.len;
+            break;
+
+        case KEY_BS: case 0x7f:
+            if (t.cur == 0) {
+                bell();
+                break;
+            }
+            a = vta_prev(&t, t.cur);
+            if (vta_splice(&t, a, t.cur, "", 0))
+                t.cur = a;
+            else
+                bell();
+            break;
+
+        case KEY_DEL: case Ctrl('D'):
+            if (t.cur >= t.len ||
+                !vta_splice(&t, t.cur, t.cur + vta_cb(&t, t.cur), "", 0))
+                bell();
+            break;
+
+        case Ctrl('K'):
+            vta_para(&t, t.cur, &a, &b);
+            if (t.cur == b)
+                b = (b < t.len) ? b + 1 : b;    // join the next paragraph
+            if (b == t.cur || !vta_splice(&t, t.cur, b, "", 0))
+                bell();
+            break;
+
+        case Ctrl('Y'):
+            vta_para(&t, t.cur, &a, &b);
+            if (b < t.len)
+                b++;
+            else if (a > 0)
+                a--;
+            if (a == b || !vta_splice(&t, a, b, "", 0))
+                bell();
+            else
+                t.cur = a;
+            break;
+
+        case KEY_TAB: case KEY_ENTER:
+            if (vta_splice(&t, t.cur, t.cur, "\n", 1))
+                t.cur++;
+            else
+                bell();
+            break;
+
+        case Ctrl('Z'): case KEY_F1: {
             screen_backup_t old_screen;
             scr_dump(&old_screen);
-            cmd_show_help_layers(footer_prefix ? footer_prefix : " 編輯留言 ", layers);
+            cmd_show_help_layers(footer_prefix, layers);
             scr_restore(&old_screen);
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
+            break;
         }
 
-        if (key == KEY_ESC || key == Ctrl('C')) {
-            bool is_empty = true;
-            for (int i = 0; i < num_lines; i++) {
-                if (lines[i][0] != '\0') {
-                    is_empty = false;
-                    break;
-                }
-            }
-            if (is_empty) {
-                vscr_restore(scr);
-                return 0;
-            }
-            int ans = vans("確定要放棄嗎？[y/N]: ");
-            if (ans == 'y') {
-                vscr_restore(scr);
-                return 0;
-            }
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
+        case KEY_ESC: case Ctrl('C'):
+            if (t.len > 0 && vans("確定要放棄嗎？[y/N]: ") != 'y')
+                break;
+            goto done;
+
+        case Ctrl('X'): {
+            int ans = t.len <= 0 ? 'q' :
+                vans("確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ");
+            if (ans == 'q' || ans == 'a')
+                goto done;
+            if (ans != 'y' && ans != 's')
+                break;
+            ret = vta_output(&t, out_buf);
+            goto done;
         }
 
-        if (key == Ctrl('X') || key == KEY_ENTER || key == KEY_CR || key == KEY_LF) {
-            bool is_empty = true;
-            for (int i = 0; i < num_lines; i++) {
-                if (lines[i][0] != '\0') {
-                    is_empty = false;
-                    break;
-                }
+        default:
+            if (vkey_isprint(key)) {
+                char mb[8];
+                int n = mb_from_vkey(key, mb);
+                if (n > 0 && vta_splice(&t, t.cur, t.cur, mb, n))
+                    t.cur += n;
+                else
+                    bell();
             }
-            if (is_empty) {
-                vscr_restore(scr);
-                return 0;
-            }
-
-            int ans = vans("確定要送出嗎？[y/N/q]: ");
-            if (ans == 'q' || ans == 'Q') {
-                vscr_restore(scr);
-                return 0;
-            }
-            if (ans == 'y' || ans == 'Y') {
-                int end = num_lines;
-                while (end > 0 && lines[end - 1][0] == '\0')
-                    end--;
-                if (end == 0) {
-                    vscr_restore(scr);
-                    return 0;
-                }
-                out_buf[0] = '\0';
-                size_t cur_len = 0;
-                for (int i = 0; i < end; i++) {
-                    size_t len = strlen(lines[i]);
-                    if (i > 0) {
-                        if (cur_len + 1 < out_bufsz) {
-                            out_buf[cur_len++] = '\n';
-                            out_buf[cur_len] = '\0';
-                        }
-                    }
-                    if (cur_len + len < out_bufsz) {
-                        memcpy(out_buf + cur_len, lines[i], len);
-                        cur_len += len;
-                        out_buf[cur_len] = '\0';
-                    }
-                }
-                vscr_restore(scr);
-                return (int)cur_len;
-            }
-
-            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
-            continue;
+            break;
         }
-
-        v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
+        t.goal = goal;
     }
+
+done:
+    free(t.text);
+    vscr_restore(scr);
+    return ret;
 }

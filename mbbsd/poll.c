@@ -1324,10 +1324,14 @@ poll_vote_one(const poll_buffer_t *vbuf, const char *bname)
 		maybe_log_poll_vote(&logconf, chosen, item_num, b_logs);
 
 		if (vans("眤癸硂Ωщ布Τぐ或腳禥種ǎ盾(y/N)[N]: ") == 'y') {
-		    char comments[V_MULTILINE_BUFSZ(3)] = "";
-		    if (v_multiline(comments, 3,
-				    ANSI_COLOR(1;36) "叫拜眤癸硂Ωщ布Τぐ或腳禥種ǎ(程︽)" ANSI_RESET,
-				    "щ布種ǎ") > 0) {
+		    char comments[VTEXTAREA_BUFSZ(3)] = "";
+		    vtextarea_opts_t opts = {
+			.prompt = ANSI_COLOR(1;36) "叫拜眤癸硂Ωщ布Τぐ或腳禥種ǎ"
+			    "(程︽)" ANSI_RESET " (Enter传︽, ^X癳)",
+			.caption = " щ布種ǎ ",
+			.max_rows = 3,
+		    };
+		    if (vtextarea(comments, sizeof(comments), &opts) > 0) {
 			setbfile(b_comments, bname, vbuf->comments);
 			file_appendf(b_comments,
 				ANSI_COLOR(36) "〕ㄏノ" ANSI_COLOR(1;36) " %s "
