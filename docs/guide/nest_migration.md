@@ -176,9 +176,9 @@ are comments and the list shows their score.
 |---|---|
 | `util/expire` | Purges expired posts through BoF (`bof_purge_posts`), as before. |
 | `util/redir` | Purges the posts of a board through BoF. With `-e`, a post whose file is missing is kept if nest.svc still has it (the file is just not rendered yet). |
-| `util/buildir` | On a board directory, makes the list again from nest.svc (as `nest.ctl sync-dir <board> --rebuild`) instead of from the files. Other directories (mail, digest) as before. |
+| `util/buildir` | On a board directory, makes the list again from nest.svc (as `nest.ctl sync-dir <board> --rebuild`) instead of from the files. Other directories (mail, gem areas in `man/`) as before. |
 | `util/buildir2`, `util/mergedir2` | Refuse to write their output into a board directory. To restore posts from a backup, import them into nest.svc (`nest.ctl import-board`) and run `nest.ctl sync-dir <board> --rebuild`. |
-| `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Mail and digest lists are repaired as before. |
+| `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Mail and gem area lists are repaired as before. |
 | `util/viewdir` | Read-only by default when built with `CONFIG_NEST` (`L` does nothing); mbbsd sets FILE_SOLVED through BoF. |
 | `util/initbbs`, `util/merge_board`, `upgrade/board_split_title`, `upgrade/migrate_board_moderators` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
 | `util/cleandir.pl` | Deletes article files not in `.DIR`: only the cache, but it may race with a post being created. Avoid it, or run it with the BBS stopped. |
@@ -210,7 +210,8 @@ nest.svc keeps the posts, their comments and votes (and their history). These
 stay files, with either backend:
 
 - `.BRD` (mirrored into nest.svc by BoF) and the board cache in shared memory.
-- Mail (`home/`), and the digest (`man/`), including copies made into it.
+- Mail (`home/`), and the gem areas (`man/`, including the board digests)
+  unless gem.svc keeps them (`CONFIG_GEM`).
 - Files of a board that are not posts: ACL, post types and samples, notes,
   polls, lottery tickets, and the modlog and reports.
 - The time capsule (the recycle bin of deleted posts), which is part of the

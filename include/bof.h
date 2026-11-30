@@ -648,7 +648,7 @@ bof_error_t bof_create_post(const bof_actor_t *actor,
  * (destroy_many), as RemovePost does each: the content of each is archived
  * (with reason), then the records are dropped, or replaced with
  * tombstones (bbs_keep_record), in one rewrite of the list. Posts with any
- * of bbs_keep_modes (marked, pinned, digest) are kept. Posts are chosen
+ * of bbs_keep_modes (e.g. marked, pinned) are kept. Posts are chosen
  * by bbs_selected (index is 1-based) rather than by IDs, which posts in
  * files do not have; bbs_removed (if not NULL) is called for each removed.
  * *count gets how many. */

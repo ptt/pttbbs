@@ -1,5 +1,6 @@
 
 #include "bbs.h"
+#include "gem.h"
 #include "daemons.h"
 #include "activity.h"
 #include "content.h"
@@ -122,7 +123,7 @@ post_file_of(const char *board, const fileheader_t *fh, char *path, size_t sz)
 void
 post_record_changed(const char *direct, int ent, const fileheader_t *fhdr)
 {
-    if (currstat != RMAIL && currbid > 0 && !(currmode & MODE_DIGEST)) {
+    if (currstat != RMAIL && currbid > 0) {
 	boardheader_t *bp = getbcache(currbid);
 	if (bp) {
 	    syncnow();
@@ -430,10 +431,6 @@ int CheckPostPerm2(const char **preason) {
     if (!preason)
         preason = &garbage;
 
-    if (currmode & MODE_DIGEST) {
-        *preason = "文摘無法發文";
-	return 0;
-    }
     return CheckModifyPerm(preason);
 }
 
@@ -631,11 +628,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     type = isunread ? '+' : ' ';
     if (isunread == 2) type = '~';
 
-    if (CBRD_IS_BM() && (ent->filemode & FILE_DIGEST))
-    {
-	type = (type == ' ') ? '*' : '#';
-    }
-    else if (ent->filemode & FILE_MARKED) // marks should be visible to everyone.
+    if (ent->filemode & FILE_MARKED) // marks should be visible to everyone.
     {
 	if(ent->filemode & FILE_SOLVED)
 	    type = '!';
@@ -730,8 +723,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
 
     /* start printing */
     char col_num[32];
-    if ((ent->filemode & FILE_BOTTOM) &&
-        !(currmode & (MODE_SELECT | MODE_DIGEST))) {
+    if ((ent->filemode & FILE_BOTTOM) && !(currmode & MODE_SELECT)) {
         SNPRINTF(col_num, " " ANSI_COLOR(1;33) "  ★ " ANSI_RESET);
     } else {
         SNPRINTF(col_num, "%6d", num);
@@ -1098,8 +1090,7 @@ check_title_change_fee(const fileheader_t *fhdr, const char *new_title)
     if (!new_title || !*new_title || strcmp(new_title, fhdr->title) == 0)
         return 0;
 
-    if (site_is_free_board(currboard) || (currbrdattr & BRD_NOCREDIT) ||
-        (currmode & MODE_DIGEST))
+    if (site_is_free_board(currboard) || (currbrdattr & BRD_NOCREDIT))
         return 0;
 
     int entry_money = query_file_money(fhdr);
@@ -1727,7 +1718,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     save_title[0] = '\0';
     assert(0<=currbid-1 && currbid-1<MAX_BOARD && bp);
 
-    // special modes (plus MODE_DIGEST?)
+    // special modes
     if( currmode & MODE_SELECT )
 	return DONOTHING;
 
@@ -1747,7 +1738,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     // reason 1: BM may alter post restrictions to this board
     // reason 2: this account may be occupied by someone else.
     if (!HasUserPerm(PERM_BASIC) ||
-	!CheckPostPerm() ||		// edit needs post perm (cannot be changed in digest mode)
+	!CheckPostPerm() ||		// edit needs post perm
 	!CheckPostRestriction(currbid)
 	)
 	return DONOTHING;
@@ -2440,24 +2431,6 @@ static const cmd_layer_t read_post_layers[] = {
     { NULL, NULL }
 };
 
-// Reading in the digest: copies of posts, which nothing changes (see
-// digest_comms).
-static const cmd_t read_digest_post_cmds[] = {
-    { 's', "切換看板", "搜尋並切換至其他看板", rp_cmd_selectbrd, PERM_BASIC, CMD_PRIO_LOW },
-    { 'S', NULL, NULL, rp_cmd_selectbrd, PERM_BASIC, CMD_PRIO_NONE },
-    { '#', "代碼搜尋", "以文章代碼(AID)搜尋文章", rp_cmd_selectaid, PERM_BASIC, CMD_PRIO_LOW },
-    { 'Q', "查詢資訊", "查詢文章代碼(AID)與檔案資訊", rp_cmd_query, 0, CMD_PRIO_LOW },
-    { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
-};
-
-static const cmd_layer_t read_digest_post_layers[] = {
-    { read_digest_post_cmds, NULL },
-    { more_thread_nav_cmds, NULL },
-    { more_list_nav_cmds, NULL },
-    { more_reader_cmds, NULL },
-    { NULL, NULL }
-};
-
 static int
 read_post(int ent, fileheader_t * fhdr, const char *direct)
 {
@@ -2500,8 +2473,8 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
 
     // A post of a board is read from the file bof gives, up to date (a
     // backend may keep it as a cache of the post), in the board it is read
-    // from; mails and the digest are files of their own.
-    if (currstat != RMAIL && !(currmode & MODE_DIGEST)) {
+    // from; mails are files of their own.
+    if (currstat != RMAIL) {
         bof_post_ref_t ref = bof_ref(direct, ent, fhdr);
         char refdir[PATHLEN];
         if (bnbuf[0]) {
@@ -2525,17 +2498,14 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
 
     // Real read.
     read_post_ctx_t rp = { .ent = ent, .fhdr = fhdr, .direct = direct };
-    // No live mode for copies in the digest: they take no comments.
-    if (live_bid > 0 && !(currmode & MODE_DIGEST) &&
+    if (live_bid > 0 &&
         strstr(genbuf, "boards/")) {
         rp.live.aid = fn2aidu(fhdr->filename);
         if (aidu_raw(rp.live.aid))
             rp.live.bid = (uint32_t)live_bid;
     }
     rp.live.start = rp.live.bid && live_check_repeat(rp.live.bid, rp.live.aid);
-    const more_hooks_t hooks = { .layers = (currmode & MODE_DIGEST) ?
-                                     read_digest_post_layers :
-                                     read_post_layers,
+    const more_hooks_t hooks = { .layers = read_post_layers,
                                  .title = "文章閱讀",
                                  .live = &rp.live, .ctx = &rp };
     more_result = more_ex(genbuf, YEA, &hooks);
@@ -2727,10 +2697,21 @@ do_limitedit(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED, const char *dir
 /* ----------------------------------------------------- */
 /* 採集精華區                                            */
 /* ----------------------------------------------------- */
+// The gem area of the board from path (its top, or a directory in it), on
+// the entry at (-1: the first).
+static int
+board_gem(const char *title, const char *path, int at)
+{
+    AUTO_BDIR(backup_path, currboard);
+    return a_menu_at(title, path, HasUserPerm(PERM_BOARDS) ? 2 :
+		     (CBRD_IS_BM() ? 1 : 0),
+		     currbid, // getbnum(currboard)?
+		     backup_path, at);
+}
+
 static int
 b_man(void)
 {
-    AUTO_BDIR(backup_path, currboard);
     AUTO_APATH(apath, currboard);
 
     // .rebuild asks util/mandex to rebuild .index; gem.svc makes it on demand.
@@ -2739,10 +2720,7 @@ b_man(void)
 	autoclose int fd = OpenCreate(rebuild_path, O_RDWR);
     }
 
-    return a_menu(currboard, apath,HasUserPerm(PERM_BOARDS) ? 2 :
-		  (CBRD_IS_BM() ? 1 : 0),
-		  currbid, // getbnum(currboard)?
-		  NULL, backup_path);
+    return board_gem(currboard, apath, -1);
 }
 
 static int
@@ -3143,7 +3121,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	// VotePostRecord() after the comment is saved.
 	type = RECTYPE_ARROW;
 	if ((cuser.uflag & UF_LEGACY_RECOMMEND) &&
-	    (bp->brdattr & BRD_SCORE) && !(currmode & MODE_DIGEST)) {
+	    (bp->brdattr & BRD_SCORE)) {
 	    if (has_voted_post(ent, fhdr, direct)) {
 	        already_voted = true;
 	        if (!IS_ENABLED(CONFIG_NEST)) {
@@ -3543,10 +3521,6 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("本板未開放評分");
 	return FULLUPDATE;
     }
-    if (currmode & MODE_DIGEST) {
-	vmsg("文摘無法評分");
-	return FULLUPDATE;
-    }
     if (fhdr->filename[0] == 'L' ||
         ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
 	vmsg("抱歉, 禁止評分");
@@ -3653,16 +3627,13 @@ vote_post(int ent, fileheader_t * fhdr, const char *direct)
 // Why del_range() skips a record, or NULL to delete it.
 static const char *
 del_range_bypass(const fileheader_t *fh, const char *direct, int check_mark,
-                 int check_digest, int is_board)
+                 int is_board)
 {
     /* FILE_BOTTOM aliases FILE_MULTI in mail. */
     if (is_board && (fh->filemode & FILE_BOTTOM))
         return "置底文章";
     if (check_mark && fh->filemode & FILE_MARKED)
         return "標記為 m 的項目";
-    /* 文摘 , FILE_DIGEST is used as REPLIED in mail menu.*/
-    if (check_digest && fh->filemode & FILE_DIGEST)
-        return "文摘";
     if (dashd(TEMP_DIRPATH(direct, fh->filename)))
         return "子目錄";
     return NULL;
@@ -3671,12 +3642,11 @@ del_range_bypass(const fileheader_t *fh, const char *direct, int check_mark,
 // How many of the records del_range() deletes.
 static int
 del_range_count(const fileheader_t *recs, int num, const char *direct,
-                int check_mark, int check_digest, int is_board)
+                int check_mark, int is_board)
 {
     int n = 0;
     for (int i = 0; i < num; i++)
-        if (!del_range_bypass(recs + i, direct, check_mark, check_digest,
-                              is_board))
+        if (!del_range_bypass(recs + i, direct, check_mark, is_board))
             n++;
     return n;
 }
@@ -3701,7 +3671,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
     int             num1, num2, num, cdeleted = 0;
     fileheader_t *recs = NULL;
     int ret = 0;
-    int check_mark = 1, check_digest = 0;
+    int check_mark = 1;
 
     /* 有三種情況會進這裡, 信件, 看板, 精華區 */
     // 檢查的方法是看 *direct:
@@ -3716,8 +3686,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
 
     if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) && is_board) {
         boardheader_t  *bp = getbcache(currbid);
-        if(!(currmode & MODE_DIGEST) &&
-                bp->nuser >= SAFE_ARTICLE_DELETE_NUSER)
+        if (bp->nuser >= SAFE_ARTICLE_DELETE_NUSER)
             use_safe_delete = 1;
     }
 
@@ -3779,8 +3748,6 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
         outs("(範圍內的子目錄會被自動跳過，請另行用小 d 刪除)\n");
         // do not check mark in man
         check_mark = 0;
-    } else if (is_board) {
-        check_digest = 1;
     }
 
     // The reason and what will be recorded first, then confirm below it.
@@ -3794,7 +3761,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
         bof_modlog_t log;
         del_range_modlog(&log, num1, num2,
                          del_range_count(recs, num, direct, check_mark,
-                                         check_digest, is_board));
+                                         is_board));
         y = modlog_preview(y, modlog_board, log_reason, &log) + 1;
     }
     getdata(y, 0, MSG_SURE_NY, numstr, 3, LCECHO);
@@ -3817,7 +3784,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
             // first, check if the record is ready for being deleted.
             fileheader_t *fh = recs + i;
             const char *bypass = del_range_bypass(fh, direct, check_mark,
-                                                  check_digest, is_board);
+                                                  is_board);
 
             if (bypass) {
                 id++;
@@ -4010,10 +3977,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
         return DONOTHING;
     }
 
-    /* DIGEST is not visible to users... */
     if (del_post_check_mode(fhdr, FILE_BOTTOM, '_', "置底") ||
-        del_post_check_mode(fhdr, FILE_MARKED, 'm', "標記") ||
-        del_post_check_mode(fhdr, FILE_DIGEST, 'g', "收入文摘"))
+        del_post_check_mode(fhdr, FILE_MARKED, 'm', "標記"))
         return DONOTHING;
 
     if (fhdr->owner[0] == '-')
@@ -4034,7 +3999,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     // reason 1: BM may alter post restrictions to this board
     // reason 2: this account may be occupied by someone else.
     if (!HasUserPerm(PERM_BASIC) ||
-	!( (currmode & MODE_DIGEST) ? CBRD_IS_BM() : CheckPostPerm() ) || // allow BM to delete posts in digest mode
+	!CheckPostPerm() ||
 	!CheckPostRestriction(currbid)
 	)
 	return DONOTHING;
@@ -4050,10 +4015,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     show_post_line(modlog_form(currboard, not_owned ? "移除文章" : "刪除文章"),
                    NULL, ent, fhdr);
 
-    // Moderators deleting posts of others must say why, for the modlog, but
-    // not in the digest: those are copies, so the authors are not mailed
-    // either.
-    int by_mod = not_owned && !(currmode & MODE_DIGEST);
+    // Moderators deleting posts of others must say why, for the modlog.
+    int by_mod = not_owned;
     // Copied as deleting may change the header.
     char log_reason[MODLOG_REASON_LEN] = "";
     char log_title[TTLEN + 1];
@@ -4064,9 +4027,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 
     // Ask about the bad post before deleting anything: moderators may
     // drop the connection at these prompts.
-    // Not for self-owned posts, invalid authors or digest mode.
-    int bp_can = IS_ENABLED(CONFIG_ASSESS) &&
-                 not_owned && tusernum > 0 && !(currmode & MODE_DIGEST);
+    // Not for self-owned posts or invalid authors.
+    int bp_can = IS_ENABLED(CONFIG_ASSESS) && not_owned && tusernum > 0;
     // TODO use macro for the duration
     int bp_old = bp_can &&
         time4_diff(now, get_fhdr_stamp_ts(fhdr->filename)) > 7 * DAY_SECONDS;
@@ -4084,7 +4046,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
                                    ARRAY_SIZE(remove_reasons_default));
         if (y < 0)
             return FULLUPDATE;
-        // bp_can implies by_mod (not owned, not in the digest).
+        // bp_can implies by_mod (not owned).
         if (bp_can) {
             // Over how the reason will be recorded, shown again below.
             move(y, 0); clrtobot();
@@ -4120,7 +4082,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     // with the reason. R edits it and removes the post without asking
     // again, as moderators may change the title any time.
     if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-        not_owned && fhdr->owner[0] && !(currmode & MODE_DIGEST))
+        not_owned && fhdr->owner[0])
     {
 	removed_post_title(newtitle, sizeof(newtitle), fhdr, is_anon,
 			   log_reason);
@@ -4156,13 +4118,11 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
         // freebn/brd_bad: should be done before, but let's make it safer.
         // new rule: only articles with money need updating
         // numpost (to solve deleting cross-posts).
-        // DIGEST mode 不用管
         // INVALIDMONEY_MODES (FILE_BID, FILE_ANONYMOUS, ...) 也都不用扣
         // also check VALID_POST_MONEY in case any error made bad money...
         if (del_fee < 0 ||
             site_is_free_board(currboard) ||
             (currbrdattr & BRD_NOCREDIT) ||
-            (currmode & MODE_DIGEST) ||
             (fhdr->filemode & INVALIDMONEY_MODES) ||
             del_fee > VALID_POST_MONEY ||
             0)
@@ -4223,8 +4183,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 
 	// Boards with many readers keep a record of the post in the list.
 	int keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-	    (custom_title || bp->nuser >= SAFE_ARTICLE_DELETE_NUSER) &&
-	    !(currmode & MODE_DIGEST);
+	    (custom_title || bp->nuser >= SAFE_ARTICLE_DELETE_NUSER);
 	bof_actor_t actor = bof_me();
 	bof_post_ref_t ref = {
 	    .community = currboard, .bbs_dir = direct, .bbs_index = ent,
@@ -4232,17 +4191,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 	};
 	bof_post_result_t res;
 	bof_error_t err;
-	if (currmode & MODE_DIGEST) {
-	    // The digest lists copies of posts marked into it: taking one out
-	    // is not a change of the post (bof is not involved), and nothing is
-	    // archived or recorded.
-	    memset(&res, 0, sizeof(res));
-	    err = delete_fileheader(direct, fhdr, ent) == 0 ? BOF_OK :
-		BOF_ERR_COULDNT_UPDATE_POST;
-	    if (err == BOF_OK)
-		res.bbs_content_result = delete_file_content(direct, fhdr, NULL,
-							      NULL, 0);
-	} else if (not_owned) {
+	if (not_owned) {
 	    // bof puts it in the modlog: as a bad post if asked, but not if
 	    // the content could not be archived (no bad post then).
 	    bof_modlog_t log_plain;
@@ -4273,8 +4222,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
             // delete the file reference in BN_ALLPOST, or delete all related
             // posts if we (SYSOP) are working in a special board like
             // BN_NEWIDPOST.
-            if (!(currmode & MODE_DIGEST))
-                deleteCrossPost(fhdr, bp->brdname);
+            deleteCrossPost(fhdr, bp->brdname);
 
             // Below the post shown on line 2, as the questions are done.
             move(4, 0); clrtobot();
@@ -4557,7 +4505,7 @@ comment_cancel(int ent, fileheader_t * fhdr, const char *direct)
     bof_post_response_t res = { .bbs_header = fhdr };
     if (bof_bbs_reset_post_score(&me, &req, &res) != BOF_OK)
         return FULLUPDATE;
-    if (currbid > 0 && !(currmode & MODE_DIGEST)) {
+    if (currbid > 0) {
 	boardheader_t *bp = getbcache(currbid);
 	if (bp) {
 	    syncnow();
@@ -5062,18 +5010,35 @@ board_select(void)
     return NEWDIRECT;
 }
 
-int
-board_digest(void)
+// Tab: the board digest, a directory of the gem area of the board.
+static int
+enter_digest(void)
 {
-    if (currmode & MODE_SELECT)
-	board_select();
-    currmode ^= MODE_DIGEST;
+    int r = gem_digest_exists(currboard);
+    if (r <= 0) {
+	vmsg(r < 0 ? "無法讀取看板文摘，請稍後再試。" :
+	     CBRD_IS_BM() ? "本看板還沒有文摘，可用 g 收入文章。" :
+	     "本看板還沒有文摘。");
+	return FULLUPDATE;
+    }
+    AUTO_APATH(apath, currboard);
+    AUTO_STR(path, "%s/" GEM_DIGEST_DIR, apath);
+    return board_gem(GEM_DIGEST_TITLE, path, -1);
+}
 
-    // MODE_POST may be changed if board is modified.
-    // do not change post perm here. use other instead.
-
-    setbdir(currdirect, currboard);
-    return NEWDIRECT;
+// Reads the entry name of the board digest (e.g. found by its AID), in the
+// digest; -1 if it is not there.
+int
+enter_digest_at(const char *name)
+{
+    int at = gem_digest_find(currboard, name);
+    if (at < 0)
+	return -1;
+    AUTO_APATH(apath, currboard);
+    AUTO_STR(path, "%s/" GEM_DIGEST_DIR, apath);
+    vk_ungetc(KEY_ENTER);
+    board_gem(GEM_DIGEST_TITLE, path, at);
+    return 0;
 }
 
 
@@ -5099,8 +5064,7 @@ pin_post_feature(const char *direct, int ent, const fileheader_t *old_fhdr,
 static int
 pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
 {
-    if ((currmode & MODE_DIGEST) || !CBRD_IS_BM() ||
-        old_fhdr->filename[0] == 'L')
+    if (!CBRD_IS_BM() || old_fhdr->filename[0] == 'L')
         return DONOTHING;
 
     assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
@@ -5169,87 +5133,29 @@ pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
     return DIRCHANGED;
 }
 
+// Collects a copy of the post into the board digest (gem_digest_add()).
 static int
-good_post(int ent, fileheader_t * fhdr, const char *direct)
+good_post(int ent GCC_UNUSED, fileheader_t * fhdr,
+          const char *direct GCC_UNUSED)
 {
-    int digest_it = !(fhdr->filemode & FILE_DIGEST);
-
-    if ((currmode & MODE_DIGEST) || !CBRD_IS_BM())
+    if (!CBRD_IS_BM())
 	return DONOTHING;
-
-    if(vans(digest_it ?
-              "收入看板文摘?(Y/n)" : "取消看板文摘?(Y/n)") == 'n')
+    if (vans("收入看板文摘?(Y/n)") == 'n')
 	return READ_REDRAW;
 
-    // The record changes through BoF, as the backend keeps the marks and
-    // money of posts. ent may be a stale remapped index in MODE_SELECT: BoF
-    // finds the record again by its file name.
-    bof_actor_t me = bof_me();
-    bof_bbs_set_post_modes_t req = { .post = bof_ref(direct, ent, fhdr) };
-    fileheader_t updated;
-    bof_post_response_t res = { .bbs_header = &updated };
-    if (digest_it) {
-	req.enable = FILE_DIGEST;
-	req.disable = FILE_MARKED;
-    } else {
-	req.disable = FILE_DIGEST;
+    char fpath[PATHLEN];
+    post_file_of(currboard, fhdr, fpath, sizeof(fpath));
+    switch (gem_digest_add(currboard, fhdr, fpath, cuser.userid)) {
+    case 0:
+	vmsg("已收入看板文摘 (Tab)。");
+	break;
+    case 1:
+	vmsg("這篇文章已在看板文摘裡。");
+	break;
+    default:
+	vmsg("收入看板文摘失敗，請稍後再試。");
+	break;
     }
-    if (bof_bbs_set_post_modes(&me, &req, &res) != BOF_OK) {
-	vmsg("設定失敗，請重進看板後再試一次。");
-	return FULLUPDATE;
-    }
-
-    if (!strcmp(currboard, BN_NOTE) ||
-	!strcmp(currboard, BN_LAW)
-	)
-    {
-	int32_t money = updated.multi.money + (digest_it ? 1000 : -1000);
-	bof_edit_post_t ereq = {
-	    .post = bof_ref(direct, ent, &updated), .bbs_money = &money,
-	};
-	bof_edit_post(&me, &ereq, &res);
-	int unum = searchuser(fhdr->owner, NULL);
-	if (unum > 0) {
-	    if (digest_it)
-		pay_as_uid(unum, -1000, "被選入 %s 看板文摘", currboard);
-	    else
-		pay_as_uid(unum, 1000, "取消 %s 看板文摘", currboard);
-	}
-    }
-
-    if (digest_it) {
-	fileheader_t    digest;
-	char           *ptr, buf[PATHLEN];
-
-	memcpy(&digest, fhdr, sizeof(digest));
-	digest.filename[0] = 'G';
-	STRLCPY(buf, direct);
-	ptr = strrchr(buf, '/');
-	assert(ptr);
-	ptr++;
-	ptr[0] = '\0';
-	AUTO_STR(genbuf, "%s%s", buf, digest.filename);
-
-	if (dashf(genbuf))
-	    unlink(genbuf);
-
-	digest.filemode = 0;
-	// As in do_crosspost(): the copy drops the modes that make multi
-	// something other than money.
-	if (fhdr->filemode & INVALIDMONEY_MODES)
-	    digest.multi.money = 0;
-	// From the file as bof gives it: up to date, where the files are
-	// the cache of the backend (nest.svc renders them when read).
-	char genbuf2[PATHLEN];
-	bof_post_ref_t gref = bof_ref(direct, ent, &updated);
-	if (bof_bbs_get_post_file(&gref, genbuf2, sizeof(genbuf2)) != BOF_OK)
-	    snprintf(genbuf2, sizeof(genbuf2), "%s%s", buf, fhdr->filename);
-	Copy(genbuf2, genbuf);
-	strcpy(ptr, fn_mandex);
-	append_fileheader(buf, &digest);
-    }
-    post_record_changed(direct, ent, &updated);
-    *fhdr = updated;
     return FULLUPDATE;
 }
 
@@ -5548,7 +5454,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
 DEFINE_READ_ITEM_CMD(bbs_cmd_show_filename, show_filename)
 DEFINE_READ_ITEM_CMD(bbs_cmd_manage_post, manage_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_hold_lottery, hold_lottery)
-DEFINE_READ_NOITEM_CMD(bbs_cmd_board_digest, board_digest)
+DEFINE_READ_NOITEM_CMD(bbs_cmd_enter_digest, enter_digest)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_new_post, new_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_post_petition, do_post_petition)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_whereami, whereami)
@@ -5588,7 +5494,7 @@ const cmd_t read_comms[] = {
     { 'r', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
     { 'l', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
     { 'z', "精華區", "進入看板精華區", bbs_cmd_man, 0, CMD_PRIO_NORM },
-    { KEY_TAB, "文摘", "進入/離開文摘模式", bbs_cmd_board_digest, 0, CMD_PRIO_NORM },
+    { KEY_TAB, "文摘", "進入看板文摘", bbs_cmd_enter_digest, 0, CMD_PRIO_NORM },
     { 's', "選擇看板", "搜尋並切換至其他看板", bbs_cmd_select_board, 0, CMD_PRIO_NORM },
     { 'b', "進板", "查看進板畫面與備忘錄", bbs_cmd_notes, 0, CMD_PRIO_NORM },
     { 'B', NULL, NULL, bbs_cmd_notes, 0, CMD_PRIO_NONE },
@@ -5625,34 +5531,12 @@ const cmd_t read_comms[] = {
     { 'U', NULL, "快速禁言處分", bbs_cmd_quick_acl, PERM_BM, CMD_PRIO_NONE, true },
     { 'm', NULL, "標記/取消 m 保留文章", bbs_cmd_mark_post, PERM_BM, CMD_PRIO_NONE, true },
     { 'c', NULL, "收入文章至精華區", bbs_cmd_cite_post, 0, CMD_PRIO_NONE, true },
-    { 'g', NULL, "收入文章至文摘", bbs_cmd_good_post, PERM_BM, CMD_PRIO_NONE, true },
+    { 'g', NULL, "收入文章至看板文摘", bbs_cmd_good_post, PERM_BM, CMD_PRIO_NONE, true },
     { '_', NULL, "設定置底文章", bbs_cmd_pin_post, PERM_BM, CMD_PRIO_NONE, true },
     { 'L', NULL, "設定文章結案標記", bbs_cmd_solve_post, PERM_BM, CMD_PRIO_NONE, true },
     { 'D', NULL, "刪除大範圍文章", bbs_cmd_del_range, PERM_BM, CMD_PRIO_NONE, true },
     { 'T', NULL, "修改文章標題", bbs_cmd_edit_title, 0, CMD_PRIO_NONE, true },
     { Ctrl('E'), NULL, "管理文章", bbs_cmd_manage_post, PERM_BM | PERM_POLICE, CMD_PRIO_NONE, true },
-    { Ctrl('A'), NULL, "顯示文章檔名", bbs_cmd_show_filename, PERM_SYSOP, CMD_PRIO_NONE, true },
-    { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
-};
-
-// The digest lists copies of posts marked into it: moderators can only take
-// them out (d); nothing else changes them, nor posts from there.
-static const cmd_t digest_comms[] = {
-    { KEY_RIGHT, "閱讀", "閱讀選取的文章", bbs_cmd_read_post, 0, CMD_PRIO_NORM, true },
-    { KEY_ENTER, NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
-    { 'r', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
-    { 'l', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
-    { KEY_TAB, "離開文摘", "離開文摘模式", bbs_cmd_board_digest, 0, CMD_PRIO_HIGH },
-    { 'z', "精華區", "進入看板精華區", bbs_cmd_man, 0, CMD_PRIO_NORM },
-    { 's', "選擇看板", "搜尋並切換至其他看板", bbs_cmd_select_board, 0, CMD_PRIO_NORM },
-    { 'b', "進板", "查看進板畫面與備忘錄", bbs_cmd_notes, 0, CMD_PRIO_NORM },
-    { 'B', NULL, NULL, bbs_cmd_notes, 0, CMD_PRIO_NONE },
-    { 'd', "刪除", "自文摘移除選取的文章", bbs_cmd_del_post, PERM_BM, CMD_PRIO_HIGH, true },
-    { 'v', "已讀/未讀", "切換文章已讀或未讀狀態", bbs_cmd_mark_read, 0, CMD_PRIO_LOW, true },
-    { Ctrl('Y'), NULL, "查詢目前位置", bbs_cmd_whereami, 0, CMD_PRIO_NONE },
-    { Ctrl('W'), NULL, NULL, bbs_cmd_whereami, 0, CMD_PRIO_NONE },
-    { 'F', NULL, "轉寄文章至信箱", bbs_cmd_forward_post, PERM_FORWARD, CMD_PRIO_NONE, true },
-    { 'Q', NULL, "查詢文章詳細資訊", bbs_cmd_view_postinfo, 0, CMD_PRIO_NONE, true },
     { Ctrl('A'), NULL, "顯示文章檔名", bbs_cmd_show_filename, PERM_SYSOP, CMD_PRIO_NONE, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
@@ -5703,9 +5587,7 @@ Read(void)
 		      nreports);
 	}
 	bnote_lastbid = currbid;
-	i_read_digest(READING, currdirect, readtitle, readdoent, read_comms,
-		      digest_comms,
-	       currbid);
+	i_read(READING, currdirect, readtitle, readdoent, read_comms, currbid);
 	currmode &= ~MODE_POSTCHECKED;
 	brc_update();
 	// 's' chose another board: read it in a list of its own, or the old
@@ -5725,9 +5607,6 @@ Read(void)
 	    break;
     }
     read_next[0] = 0;
-    // A list closed without leaving digest mode (by a ZA switch, or by 's'
-    // when no board is entered after it) is still in it.
-    currmode &= ~MODE_DIGEST;
     setutmpbid(tmpbid);
     currutmp->mode = mode0;
     currstat = stat0;

@@ -29,6 +29,14 @@ std::string bfile(const std::string &brdname, const std::string &filename) {
   return buf;
 }
 
+std::string digest_file(const std::string &brdname, std::string filename) {
+  char buf[PATH_MAX];
+  setapath(buf, brdname.c_str());
+  if (!filename.empty())
+    filename[0] = 'M';
+  return std::string(buf) + "/" GEM_DIGEST_DIR "/" + filename;
+}
+
 }  // namespace paths
 
 namespace boards {

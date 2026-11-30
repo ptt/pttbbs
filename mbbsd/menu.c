@@ -15,17 +15,14 @@ extern struct utmpfile_t *utmpshm;
 static const char *title_tail_msgs[] = {
     "看板",
     "系列",
-    "文摘",
 };
 static const char *title_tail_attrs[] = {
     ANSI_COLOR(37),
     ANSI_COLOR(32),
-    ANSI_COLOR(36),
 };
 enum {
     TITLE_TAIL_BOARD = 0,
     TITLE_TAIL_SELECT,
-    TITLE_TAIL_DIGEST,
 };
 
 // 由於歷史因素，這裡會出現三種編號:
@@ -130,8 +127,6 @@ redraw_title(const char *title, const char *mid)
     /* prepare tail */
     if (currmode & MODE_SELECT)
 	tail_type = TITLE_TAIL_SELECT;
-    else if (currmode & MODE_DIGEST)
-	tail_type = TITLE_TAIL_DIGEST;
     else
 	tail_type = TITLE_TAIL_BOARD;
 

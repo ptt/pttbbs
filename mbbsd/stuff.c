@@ -16,7 +16,7 @@ setuserfile(char *buf, const char *fname)
 void
 setbdir(char *buf, const char *boardname)
 {
-    setbfile(buf, boardname, (currmode & MODE_DIGEST ? fn_mandex : FN_DIR));
+    setbfile(buf, boardname, FN_DIR);
 }
 
 int

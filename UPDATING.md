@@ -15,6 +15,26 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## digest: 看板文摘改放在精華區
+
+看板文摘不再是看板裡另一份清單 (`boards/B/BOARD/.Names` 和 `G.*` 複本)，
+而是看板精華區裡名為 `DIGEST` 的目錄「◆ [文摘]」：板主按 `g` 把文章複製進去
+(不再設 FILE_DIGEST)，`Tab` 直接進入這個目錄。
+
+用 `upgrade/digest_to_gem` 把舊的文摘搬進精華區，先以 dry-run 確認：
+
+```bash
+make -C upgrade digest_to_gem
+./upgrade/digest_to_gem -v        # dry run
+./upgrade/digest_to_gem -w        # 寫入；加 -r 會同時刪掉 .Names 和 G.*
+```
+
+> - 有 `CONFIG_GEM` 時寫進 gem.svc (要先啟動)，否則寫進 `man/`。
+> - 條目用原文章的檔名 (`M.*`)，重跑或之後再按 `g` 都不會重複；想讓舊文摘排在前面，請在換新 mbbsd 前執行。
+> - 以前收入文摘的文章不再受 FILE_DIGEST 保護，可以照常刪除。
+> - 用 `#` 搜尋 AID 時，看板上找不到的文章 (包括舊文摘複本 `G.*` 的 AID) 若在看板文摘裡，會直接進入看板文摘並打開那篇。
+
+---
 ## mailer: mail.svc 改名為 mailer.svc
 
 收寄站外信、打包私人資料的 `mail.svc` 改名為 `mailer.svc`（`service/mailer`），

@@ -317,7 +317,7 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
 #define FILE_LOCAL      0x0001  /* local saved,  non-mail */
 #define FILE_READ       0x0001  /* already read, mail only */
 #define FILE_MARKED     0x0002  /* non-mail + mail */
-#define FILE_DIGEST     0x0004  /* digest,       non-mail */
+#define FILE_DIGEST     0x0004  /* was in the old digest; no longer set */
 #define FILE_REPLIED    0x0004  /* replied,      mail only */
 #define FILE_BOTTOM     0x0008  /* push_bottom,  non-mail */
 #define FILE_MULTI      0x0008  /* multi send,   mail only */

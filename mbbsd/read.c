@@ -38,7 +38,6 @@ tag_prune_deletes(const fileheader_t *fh)
 {
     /* FILE_BOTTOM aliases FILE_MULTI in mail. */
     if ((fh->filemode & FILE_MARKED) ||
-        (fh->filemode & FILE_DIGEST) ||
         ((fh->filemode & FILE_BOTTOM) && currstat != RMAIL))
         return 0;
     return FindTaggedItem(fh) != NULL;
@@ -107,9 +106,6 @@ TagPruner(int bid)
     char direct[PATHLEN];
 
     assert(bid >= 0);   /* bid == 0 means in mailbox */
-    // The digest takes posts out one by one (d) only.
-    if (currmode & MODE_DIGEST)
-        return DONOTHING;
     if (bid && currstat != RMAIL){
 	bp = getbcache(bid);
 	if (is_readonly_board(bp->brdname))
@@ -213,7 +209,7 @@ TagPruner(int bid)
         bof_remove_posts_t req = {
             .community = bp->brdname, .bbs_dir = direct,
             .bbs_selected = tag_selected,
-            .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM | FILE_DIGEST,
+            .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
             .bbs_keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
                                bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
             .reason = log_reason, .bbs_modlog = log_it ? &log : NULL,
@@ -345,8 +341,6 @@ read_view_p2v(const read_view_t *view, int p_recno) {
 
 typedef struct {
     const cmd_t    *rcmdlist;
-    const cmd_t    *digest_cmdlist;     // in the digest, if not NULL
-    cmd_layer_t    *cmd_layer;          // the layer of rcmdlist in psb_main
     keeploc_t      *locmem;
     keeploc_t       sr_locmem;
     int             cmdmode;
@@ -470,11 +464,11 @@ read_view_real_recno(read_ctx_t *cx, int disp_ln)
 }
 
 // Whether the list read is the posts of the board, read through bof; the
-// mailbox and the digest are not posts of a board and are read directly.
+// mailbox is not and is read directly.
 static bool
 read_is_board(void)
 {
-    return currstat != RMAIL && !(currmode & MODE_DIGEST);
+    return currstat != RMAIL;
 }
 
 // The record at recno of direct (GetPost), keeping the list open in *pfd.
@@ -557,7 +551,7 @@ thread(read_ctx_t *cx, int stypen)
 	 new_ln += step ) {
 
 	/* Pinned lines duplicate .DIR records; treat them as EOF like before. */
-	if (!(currmode & (MODE_SELECT | MODE_DIGEST)) &&
+	if (!(currmode & MODE_SELECT) &&
 	    cx->view.bottom_count > 0 && new_ln > cx->view.bottom_line) {
 	    new_ln = pos;
 	    break;
@@ -615,7 +609,7 @@ thread(read_ctx_t *cx, int stypen)
 static int
 search_read_fh(read_ctx_t *cx, fileheader_t *fh, int ln, int *pfd)
 {
-    if (!(currmode & (MODE_SELECT | MODE_DIGEST)) &&
+    if (!(currmode & MODE_SELECT) &&
         cx->view.bottom_count > 0 && ln > cx->view.bottom_line)
         return 0;
     return read_post_at(currdirect, read_view_real_recno(cx, ln), fh, pfd);
@@ -702,10 +696,8 @@ reload_fh: GCC_UNUSED;
 }
 
 static int
-select_by_aid(read_ctx_t *cx, int *pnew_ln, int *pnewdirect_new_ln,
-	char *pdefault_ch)
+select_by_aid(read_ctx_t *cx, int *pnew_ln)
 {
-    const keeploc_t *locmem = cx->locmem;
     char aidc[100];
     aidu_t aidu = 0;
     char *sp;
@@ -778,12 +770,6 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln, int *pnewdirect_new_ln,
 			    btotal = getbtotal(currbid);
 			}
 			n = btotal + b_slot;
-			if (currmode & MODE_DIGEST) {
-			    *pnewdirect_new_ln = n;
-			    *pnew_ln = locmem->crs_ln;
-			    *pdefault_ch = KEY_TAB;
-			    return DONOTHING;
-			}
 			memcpy(cx->view.bottom_recs, brecs, sizeof(brecs));
 			cx->view.bottom_count = bcnt;
 			cx->bottom_line = cx->view.bottom_line = btotal;
@@ -798,33 +784,15 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln, int *pnewdirect_new_ln,
 	    /* search board */
 	{
 	    n = search_aidu(TEMP_BFILE(currboard, FN_DIR), aidu, SEARCH_SRC_MBBSD_HASH);
-	    if(n >= 0 && (currmode & MODE_DIGEST))
-		/* switch to normal read mode */
-	    {
-		*pnewdirect_new_ln = n;
-
-		*pnew_ln = locmem->crs_ln;
-		/* dirty hack for crs_ln = 1, then HOME pressed */
-
-		*pdefault_ch = KEY_TAB;
-		return DONOTHING;
-	    }
 	}
-	if(n < 0 && aidu_type(aidu) == 1)
-	    /* search digest */
-	{
-	    n = search_aidu(TEMP_BFILE(currboard, fn_mandex), aidu, SEARCH_SRC_MBBSD_HASH);
-	    if(n >= 0 && !(currmode & MODE_DIGEST))
-		/* switch to digest mode */
-	    {
-		*pnewdirect_new_ln = n;
-
-		*pnew_ln = locmem->crs_ln;
-		/* dirty hack for crs_ln = 1, then HOME pressed */
-
-		*pdefault_ch = KEY_TAB;
-		return DONOTHING;
-	    }
+	// Not on the board: a post collected into the board digest, named
+	// there as the post (G: a copy of the old digest, moved there as M).
+	if (n < 0 && currbid > 0) {
+	    char fn[FNSIZE];
+	    aidu2fn(fn, aidu);
+	    fn[0] = 'M';
+	    if (enter_digest_at(fn) == 0)
+		return FULLUPDATE;
 	}
     }  /* if(aidu > 0) */
 
@@ -1162,10 +1130,8 @@ select_read(read_ctx_t *cx, int sr_mode)
     return NEWDIRECT;
 }
 
-static int newdirect_new_ln = -1;
-
 static int
-read_key_handle_mode_navigation(read_ctx_t *cx, int mode, int *new_ln_ptr, char *default_ch_ptr)
+read_key_handle_mode_navigation(read_ctx_t *cx, int mode, int *new_ln_ptr)
 {
     keeploc_t *locmem = cx->locmem;
     switch (mode) {
@@ -1180,10 +1146,8 @@ read_key_handle_mode_navigation(read_ctx_t *cx, int mode, int *new_ln_ptr, char 
         break;
     case RET_READ_RELATE_NEXT:
         *new_ln_ptr = thread(cx, RELATE_NEXT);
-        if (*new_ln_ptr == locmem->crs_ln) {
-            *default_ch_ptr = 0;
+        if (*new_ln_ptr == locmem->crs_ln)
             return 1;
-        }
         break;
     case RET_READ_RELATE_FIRST:
         *new_ln_ptr = thread(cx, RELATE_FIRST);
@@ -1287,10 +1251,8 @@ read_view_load_physical_range(read_ctx_t *cx, const char *direct,
 
     int rv;
     if (!read_is_board()) {
-        // As many as fit: of the mailbox up to its last line seen, of the
-        // digest all.
-        int n = (currmode & MODE_DIGEST) ? count :
-                view->bottom_line - recbase + 1;
+        // As many as fit, up to the last line seen of the mailbox.
+        int n = view->bottom_line - recbase + 1;
         if (n > count)
             n = count;
         rv = n > 0 ? get_fileheaders(direct, buf, recbase, n) : 0;
@@ -1421,8 +1383,7 @@ read_cmd_quit(cmd_ctx_t *ctx) {
         }
         read_apply_mode(cx, ctx, NEWDIRECT);
     } else {
-        int mode = (currmode & MODE_DIGEST) ? board_digest() : DOQUIT;
-        read_apply_mode(cx, ctx, mode);
+        read_apply_mode(cx, ctx, DOQUIT);
     }
     return 0;
 }
@@ -1519,8 +1480,7 @@ read_cmd_aid(cmd_ctx_t *ctx) {
     cx->locmem->crs_ln = read_view_v2p(&cx->view, ctx->curr);
     cx->locmem->top_ln = read_view_v2p(&cx->view, ctx->base);
     int new_ln = cx->locmem->crs_ln;
-    char default_ch = 0;
-    int mode = select_by_aid(cx, &new_ln, &newdirect_new_ln, &default_ch);
+    int mode = select_by_aid(cx, &new_ln);
     /* select_by_aid may have refreshed the bottom layout and last_line. */
     ctx->total = cx->view.total;
     if (new_ln != cx->locmem->crs_ln)
@@ -1848,8 +1808,7 @@ read_exec_item(read_item_func_t func, cmd_ctx_t *ctx) {
 
         if (mode == RET_READ_AID) {
             int new_ln = cx->locmem->crs_ln;
-            char default_ch = 0;
-            select_by_aid(cx, &new_ln, &newdirect_new_ln, &default_ch);
+            select_by_aid(cx, &new_ln);
             if (new_ln >= 1 && new_ln <= last_line)
                 read_move_cursor(cx, ctx, new_ln, 10);
             ctx->reload = true;
@@ -1863,8 +1822,7 @@ read_exec_item(read_item_func_t func, cmd_ctx_t *ctx) {
             mode == RET_READ_RELATE_NEXT) {
             lastmode = mode;
             int new_ln = cx->locmem->crs_ln;
-            char default_ch = 0;
-            if (read_key_handle_mode_navigation(cx, mode, &new_ln, &default_ch)) {
+            if (read_key_handle_mode_navigation(cx, mode, &new_ln)) {
                 ctx->reload = true;
                 ctx->redraw = true;
                 return 0;
@@ -1885,21 +1843,11 @@ read_exec_item(read_item_func_t func, cmd_ctx_t *ctx) {
     }
 }
 
-// The commands of the list: in the digest (MODE_DIGEST), its own.
-static const cmd_t *
-read_cmdlist(const read_ctx_t *cx)
-{
-    return (currmode & MODE_DIGEST) && cx->digest_cmdlist ?
-        cx->digest_cmdlist : cx->rcmdlist;
-}
-
 static const char *
 i_read_caption(void)
 {
     if (currstat == RMAIL)
         return "信件列表";
-    if (currmode & MODE_DIGEST)
-        return "文摘列表";
     if (currmode & MODE_SELECT)
         return "系列文章";
     return "文章列表";
@@ -1912,7 +1860,7 @@ read_header(PSB_CTX *psbctx)
     if (cx->dotitle)
         (*cx->dotitle)(psbctx);
     const cmd_layer_t layers[] = {
-        { read_cmdlist(cx), NULL },
+        { cx->rcmdlist,     NULL },
         { read_common_cmds, NULL },
         { read_nav_cmds,    NULL },
         { bbs_global_cmds,  NULL },
@@ -1928,7 +1876,7 @@ read_footer(PSB_CTX *psbctx)
 {
     read_ctx_t *cx = (read_ctx_t *)psbctx->cmd.priv;
     const cmd_layer_t layers[] = {
-        { read_cmdlist(cx), NULL },
+        { cx->rcmdlist,     NULL },
         { read_common_cmds, NULL },
         { read_nav_cmds,    NULL },
         { bbs_global_cmds,  NULL },
@@ -1956,7 +1904,7 @@ read_renderer(int idx, PSB_CTX *psbctx)
         fileheader_t fh = headers[i];   /* display copy only */
         /* Pinned state follows the loaded view, not live SHM counts: rows
          * redrawn without a reload must match what the cursor acts on. */
-        if (cx->bidcache > 0 && !(currmode & (MODE_SELECT | MODE_DIGEST))) {
+        if (cx->bidcache > 0 && !(currmode & MODE_SELECT)) {
             if (disp_num > cx->view.bottom_line)
                 fh.filemode |= FILE_BOTTOM;
             else
@@ -2008,9 +1956,6 @@ read_loader(PSB_CTX *psbctx)
 
     setutmpmode(cx->cmdmode);
     psbctx->cmd.caption = i_read_caption();
-    // Entering or leaving the digest changes the commands.
-    if (cx->cmd_layer)
-        cx->cmd_layer->cmds = read_cmdlist(cx);
 
     if (psbctx->cmd.reload) {
         if (currmode & MODE_SELECT) {
@@ -2034,7 +1979,7 @@ read_loader(PSB_CTX *psbctx)
             cx->sr_just_selected = false;
             cx->bottom_line = last_line = cx->view.total;
             cx->view.bottom_count = 0;
-        } else if (cx->bidcache > 0 && !(currmode & MODE_DIGEST)) {
+        } else if (cx->bidcache > 0) {
             if (cx->view.remap) {
                 free(cx->view.remap);
                 cx->view.remap = NULL;
@@ -2076,10 +2021,6 @@ read_loader(PSB_CTX *psbctx)
                 cx->locmem = getkeep(currdirect, num < 1 ? 1 : num,
                                      cx->bottom_line ? cx->bottom_line : last_line);
             }
-            if (newdirect_new_ln >= 0) {
-                cx->locmem->crs_ln = newdirect_new_ln + 1;
-                newdirect_new_ln = -1;
-            }
             psbctx->cmd.curr = read_view_p2v(&cx->view, cx->locmem->crs_ln);
             psbctx->cmd.base = read_view_p2v(&cx->view, cx->locmem->top_ln);
         }
@@ -2094,7 +2035,7 @@ read_loader(PSB_CTX *psbctx)
         assert(headers);
     }
 
-    if (cx->bidcache > 0 && !(currmode & (MODE_SELECT | MODE_DIGEST))) {
+    if (cx->bidcache > 0 && !(currmode & MODE_SELECT)) {
         int btotal = getbtotal(currbid);
         /* Always re-resolve: pinned records may have shifted (physical
          * deletion) even when the counts are unchanged. */
@@ -2130,7 +2071,7 @@ read_loader(PSB_CTX *psbctx)
         psbctx->cmd.total = 0;
         psbctx->cmd.curr = 0;
         psbctx->cmd.base = 0;
-        if (cx->bidcache > 0 && !(currmode & (MODE_SELECT | MODE_DIGEST)))
+        if (cx->bidcache > 0 && !(currmode & MODE_SELECT))
             setbtotal(cx->bidcache);
     }
     /* view.total may also have been changed by commands (e.g. select_by_aid,
@@ -2159,17 +2100,6 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
        void (*doentry)(int, fileheader_t *, PSB_CTX *), const cmd_t *rcmdlist,
        int bidcache)
 {
-    i_read_digest(cmdmode, direct, dotitle, doentry, rcmdlist, NULL,
-                  bidcache);
-}
-
-// i_read() with other commands (digest_cmdlist) in the digest of a board.
-void
-i_read_digest(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
-              void (*doentry)(int, fileheader_t *, PSB_CTX *),
-              const cmd_t *rcmdlist, const cmd_t *digest_cmdlist,
-              int bidcache)
-{
     char            currdirect0[PATHLEN];
     int             last_line0 = last_line;
     fileheader_t   *headers0 = headers;
@@ -2190,7 +2120,6 @@ i_read_digest(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
 
     read_ctx_t cx = {
         .rcmdlist = rcmdlist,
-        .digest_cmdlist = digest_cmdlist,
         .locmem = NULL,
         .cmdmode = cmdmode,
         .bid = currbid,
@@ -2205,13 +2134,12 @@ i_read_digest(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
     };
 
     cmd_layer_t layers[] = {
-        { read_cmdlist(&cx), &cx },
+        { rcmdlist,         &cx },
         { read_common_cmds, &cx },
         { read_nav_cmds,    &cx },
         { bbs_global_cmds,  NULL },
         { NULL, NULL }
     };
-    cx.cmd_layer = &layers[0];
 
     PSB_CTX psbctx = {
         .cmd = {

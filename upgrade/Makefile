@@ -34,6 +34,7 @@ comment_readonly: comment_readonly.c
 # It writes the board headers through BoF.
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 clean_log_posts: clean_log_posts.c
+digest_to_gem: digest_to_gem.c
 
 #$(SRCROOT)/include/var.h: $(SRCROOT)/mbbsd/var.c
 #	cd $(SRCROOT)/mbbsd; $(MAKE) $(SRCROOT)/include/var.h

@@ -7,7 +7,7 @@
  *
  * The board header of each board is a slot of .BRD, also kept in the board
  * cache (SHM); the directories of a board are boards/<c>/<name>/ (the list
- * and the articles) and man/boards/<c>/<name>/ (the digest).
+ * and the articles) and man/boards/<c>/<name>/ (the gem area).
  */
 
 #include "../bof_int.h"
@@ -69,7 +69,7 @@ bof_fs_remove_community(void *ctx GCC_UNUSED,
 
     setbpath(bpath, req->community);
     setapath(apath, req->community);
-    // With CONFIG_GEM the digest is in gem.svc, removed there (the copy
+    // With CONFIG_GEM the gem area is in gem.svc, removed there (the copy
     // below is of the files of the board only).
     if (IS_ENABLED(CONFIG_GEM)) {
         char root[GEM_ROOT_SIZE];
@@ -109,7 +109,7 @@ bof_fs_rename_community(void *ctx GCC_UNUSED,
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     if (Rename(src, dst) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
-    // The digest follows; a board may have none.
+    // The gem area follows; a board may have none.
     if (IS_ENABLED(CONFIG_GEM)) {
         char from[GEM_ROOT_SIZE], to[GEM_ROOT_SIZE];
         snprintf(from, sizeof(from), "board:%s", req->community);

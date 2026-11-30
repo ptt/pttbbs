@@ -2084,6 +2084,18 @@ a_menu(const char *maintitle, const char *path,
 	    &sess, NULL, NULL, NULL);
 }
 
+// a_menu() with the cursor on the entry at index at.
+int
+a_menu_at(const char *maintitle, const char *path, int lastlevel,
+	  int lastbid, const char *backup_dir, int at)
+{
+    a_menu_session_t sess = {0};
+    const int sel[2] = { at + 1, 0 };
+    sess.backup_dir = backup_dir;
+    return a_menu_rec(maintitle, path, lastlevel, lastbid, NULL, &sess,
+		      at >= 0 ? sel : NULL, NULL, NULL);
+}
+
 int
 Announce(void)
 {

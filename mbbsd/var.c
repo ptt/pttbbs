@@ -142,7 +142,6 @@ const char * const fn_plans = "plans";
 const char * const fn_writelog = "writelog";
 const char * const fn_talklog = "talklog";
 const char * const fn_notes = "notes";
-const char * const fn_mandex = "/.Names";
 
 /* are descript in userec.loginview */
 

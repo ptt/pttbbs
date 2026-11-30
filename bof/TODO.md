@@ -92,8 +92,8 @@ what BoF does only in part. See `README.md` for what BoF is.
   `bof_bbs_get_post_file()` gives and writes new ones aside (`tmp/`),
   created by `bof_create_post()`; forwarding, quoting in a mail, copying
   into the announcement area and `delete_allpost` go through bof too.
-  Mails, the digest and the announcement area are not posts of a board
-  and keep their files.
+  Mails and the gem areas (with the board digest, one of their
+  directories) are not posts of a board and are kept apart.
 - **The rules of the BBS** (`policy.c`): mbbsd takes posting permission,
   the limits of boards, closed comments and who may read a board
   (`HasBoardPerm`) from them. The moderator mode of a session

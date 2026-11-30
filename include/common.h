@@ -48,6 +48,8 @@
 #define FN_USIES        "usies"         /* BBS log */
 #define FN_ACCOUNT_EVENTS "log/account_events.log" /* accounts made and deleted, posted to Security daily */
 #define FN_DIR		".DIR"
+#define GEM_DIGEST_DIR  "DIGEST"        /* 看板文摘: a directory of the gem area */
+#define GEM_DIGEST_TITLE "◆ [文摘]"
 #define FN_BOARD        ".BRD"          /* board list */
 #define FN_USEBOARD     "usboard"       /* 看板統計 */
 #define FN_TOPSONG      "etc/topsong"

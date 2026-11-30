@@ -2535,14 +2535,11 @@ m_read(void)
     char currmaildir[PATHLEN];
     sethomedir(currmaildir, cuser.userid);
     if (get_num_records(currmaildir, sizeof(fileheader_t))) {
-	int was_in_digest = currmode & MODE_DIGEST;
-	currmode &= ~MODE_DIGEST;
 	back_bid = currbid;
 	currbid = 0;
         cReEntrance++;
 	i_read(RMAIL, currmaildir, mailtitle, maildoent, mail_comms, -1);
 	currbid = back_bid;
-	currmode |= was_in_digest;
 	setmailalert();
         cReEntrance--;
 	return 0;

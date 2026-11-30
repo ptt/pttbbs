@@ -17,6 +17,10 @@ bool IsValidFilename(const std::string &filename);
 // Get board file.
 std::string bfile(const std::string &brdname, const std::string &filename);
 
+// The post filename in the board digest (a gem directory), where posts are
+// named as on the board: G.* (copies of the old digest) became M.*.
+std::string digest_file(const std::string &brdname, std::string filename);
+
 }  // namespace paths
 
 namespace records {

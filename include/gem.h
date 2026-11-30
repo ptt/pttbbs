@@ -176,4 +176,16 @@ int gem_root_rename(const char *from, const char *to);
 int gem_root_export(const char *root, const char *dir);
 int gem_root_import(const char *root);
 
+/* The board digest: the directory GEM_DIGEST_DIR of the gem area of a board,
+ * where moderators collect posts (in gem.svc with CONFIG_GEM, else in man/).
+ * gem_digest_exists() returns 1 if board has one, 0 if not, -1 on failure.
+ * gem_digest_add() copies post (its content in fpath) there, named as the
+ * post, making the directory (owned by by) if needed; returns 0, 1 if the
+ * post is already there, or -1. gem_digest_find() returns the index of the
+ * entry name there, or -1. */
+int gem_digest_exists(const char *board);
+int gem_digest_find(const char *board, const char *name);
+int gem_digest_add(const char *board, const fileheader_t *post,
+                   const char *fpath, const char *by);
+
 #endif /* INCLUDE_GEM_H */

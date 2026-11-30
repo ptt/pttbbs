@@ -5,8 +5,6 @@
 #include "cleanup.h"
 #include "common.h"
 
-extern const char * const fn_mandex;
-
 /*
  * Automatic string path helpers with Stack SSO (Small String Optimization)
  * and temporary compound literal expressions.
@@ -71,11 +69,10 @@ static inline const char *_temp_file_helper(char *buf, const char *top,
 
 /* 1. Board Directory (setbdir) */
 #define TEMP_BDIR(board) \
-    TEMP_BFILE((board), ((currmode & MODE_DIGEST) ? fn_mandex : FN_DIR))
+    TEMP_BFILE((board), FN_DIR)
 #define AUTO_BDIR_DECL(var, board) \
     const char *_b_##var = (board); \
-    AUTO_STR(var, "boards/%c/%s/%s", _b_##var[0], _b_##var, \
-             ((currmode & MODE_DIGEST) ? fn_mandex : FN_DIR))
+    AUTO_STR(var, "boards/%c/%s/%s", _b_##var[0], _b_##var, FN_DIR)
 #define AUTO_BDIR(...) _PATH_MACRO_2(__VA_ARGS__, AUTO_BDIR_DECL, TEMP_BDIR)(__VA_ARGS__)
 
 /* 2. Board File (setbfile) */

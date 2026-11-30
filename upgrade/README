@@ -36,4 +36,12 @@ imported into nest.svc (dry run unless -w; -n N to try it on N posts of
 each board first; zstd -9 takes a few seconds for a 350 MB day, -l 19
 makes it 20% smaller in ~1.5 minutes).
 
+digest_to_gem moves the board digests (.Names and the G.* copies in each
+board directory) into the directory "DIGEST" of the gem area of each board,
+which is now the board digest (g adds posts there, Tab enters it). Entries
+are named as the posts, so a run skips what is already there; run it before
+the new mbbsd for the old entries to come first (dry run unless -w; -r also
+removes .Names and its G.* files once a board is done). With CONFIG_GEM it
+writes through gem.svc, which must be running; else into man/.
+
 See docs/guide/nest_migration.md.

@@ -47,6 +47,8 @@ void pressanykey_or_callangel(void) EXCLUDES_ABORT_BLOCK;
 /* announce */
 int a_menu(const char *maintitle, const char *path, int lastlevel, int lastbid,
            char *trans_buffer, const char *backup_dir);
+int a_menu_at(const char *maintitle, const char *path, int lastlevel,
+              int lastbid, const char *backup_dir, int at);
 void a_copyitem(const char* fpath, const char* title, const char* owner, int mode);
 int Announce(void);
 
@@ -115,7 +117,7 @@ void set_board(void);
 int do_post(int edflags);
 int ReadSelect(void);
 int board_select(void);
-int board_digest(void);
+int enter_digest_at(const char *name);
 int does_board_have_bm(const boardheader_t *bp);
 #define does_board_have_public_bm does_board_have_bm
 int check_title_change_fee(const fileheader_t *fhdr, const char *new_title);
@@ -788,7 +790,6 @@ int read_exec_noitem(read_noitem_func_t func, cmd_ctx_t *ctx);
     }
 struct PSB_CTX;
 void i_read(int cmdmode, const char *direct, void (*dotitle)(struct PSB_CTX *), void (*doentry)(int, fileheader_t *, struct PSB_CTX *), const cmd_t *rcmdlist, int bidcache) EXCLUDES_ABORT_BLOCK;
-void i_read_digest(int cmdmode, const char *direct, void (*dotitle)(struct PSB_CTX *), void (*doentry)(int, fileheader_t *, struct PSB_CTX *), const cmd_t *rcmdlist, const cmd_t *digest_cmdlist, int bidcache) EXCLUDES_ABORT_BLOCK;
 void fixkeep(const char *s, int first);
 keeploc_t *getkeep(const char *s, int def_topline, int def_cursline);
 void forward_file(const fileheader_t * fhdr, const char *direct) EXCLUDES_ABORT_BLOCK;

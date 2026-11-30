@@ -244,7 +244,11 @@ Status BoardServiceImpl::Content(ServerContext * /*context*/,
   int bid;
   const boardheader_t *bp;
   RETURN_ON_FAIL(ResolveRef(req->board_ref(), &bid, &bp));
-  RETURN_ON_FAIL(DoSelect(paths::bfile(bp->brdname, req->filename()),
+  std::string fn = paths::bfile(bp->brdname, req->filename());
+  // Not on the board: maybe collected into the board digest.
+  if (access(fn.c_str(), F_OK) != 0)
+    fn = paths::digest_file(bp->brdname, req->filename());
+  RETURN_ON_FAIL(DoSelect(fn,
                           req->consistency_token(), req->partial_options(),
                           rep->mutable_content()));
   return Status::OK;

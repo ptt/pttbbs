@@ -177,8 +177,8 @@ BoF is new. It is being introduced into PTT BBS step by step, each step
 keeping the BBS working exactly as before:
 
 1. **Skeleton** -- library, error names, tests. *(done)*
-2. **Posts** -- all the writes of posts on boards *(done)*; digests stay in
-   `mbbsd`, as Lemmy has none.
+2. **Posts** -- all the writes of posts on boards *(done)*; the board
+   digest is a directory of the gem area (gem.svc), as Lemmy has none.
 3. **Comments, reports, modlog** *(done)*.
 4. **Listings** -- the post list and read records *(done)*.
 5. **Storage virtualization** -- the files backend behind it *(done)*;

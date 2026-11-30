@@ -57,13 +57,12 @@ range_removed(const fileheader_t *fh, void *ctx GCC_UNUSED)
     RemoveTagItem(fh);
 }
 
-// Marked, pinned and digest records are kept; in mail, FILE_BOTTOM is
-// FILE_MULTI and FILE_DIGEST is FILE_REPLIED.
+// Marked and pinned records are kept; in mail, FILE_BOTTOM is FILE_MULTI.
 static uint16_t
 range_keep_modes(void)
 {
     return currstat == RMAIL ? FILE_MARKED :
-        (FILE_MARKED | FILE_BOTTOM | FILE_DIGEST);
+        (FILE_MARKED | FILE_BOTTOM);
 }
 
 int
