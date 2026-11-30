@@ -2252,6 +2252,23 @@ make_class_color(const char *name)
     return colorset[index];
 }
 
+// The foreground color digit ('1'..'7', for ESC "[1;3%cm") of a count
+// shown as Ãz: board users, or comments of a post. 0 below 1000.
+char
+hot_count_color(int n)
+{
+#ifdef EXTRA_HOTBOARD_COLORS
+    if (n >= 100000) return '5';
+    if (n >= 60000) return '3';
+    if (n >= 30000) return '2';
+    if (n >= 10000) return '6';
+#endif
+    if (n >= 5000) return '4';
+    if (n >= 2000) return '1';
+    if (n >= 1000) return '7';
+    return 0;
+}
+
 #define HILIGHT_COLOR	ANSI_COLOR(1;36)
 #define HILIGHT_COLOR2	ANSI_COLOR(36)
 
@@ -2537,22 +2554,9 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
         SNPRINTF(col_nuser, "%2d ", bh.nuser);
     else if (bh.nuser <= 50)
         SNPRINTF(col_nuser, ANSI_COLOR(1;33) "%2d" ANSI_RESET " ", bh.nuser);
-#ifdef EXTRA_HOTBOARD_COLORS
-    else if (bh.nuser >= 100000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;35) "Ãz!" ANSI_RESET);
-    else if (bh.nuser >= 60000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;33) "Ãz!" ANSI_RESET);
-    else if (bh.nuser >= 30000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;32) "Ãz!" ANSI_RESET);
-    else if (bh.nuser >= 10000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;36) "Ãz!" ANSI_RESET);
-#endif
-    else if (bh.nuser >= 5000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;34) "Ãz!" ANSI_RESET);
-    else if (bh.nuser >= 2000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;31) "Ãz!" ANSI_RESET);
     else if (bh.nuser >= 1000)
-        SNPRINTF(col_nuser, ANSI_COLOR(1) "Ãz!" ANSI_RESET);
+        SNPRINTF(col_nuser, ESC_STR "[1;3%cm" "Ãz!" ANSI_RESET,
+                 hot_count_color(bh.nuser));
     else if (bh.nuser >= 100)
         SNPRINTF(col_nuser, ANSI_COLOR(1) "HOT" ANSI_RESET);
     else

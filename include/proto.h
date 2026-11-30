@@ -142,6 +142,7 @@ int groupop_may_edit(int bid, int mode);
 void groupop_set_board(int bid);
 int groupop_save(void);
 void groupop_restore(int saved);
+char hot_count_color(int n);
 void save_brdbuf(void);
 void init_brdbuf(void);
 int b_config();
