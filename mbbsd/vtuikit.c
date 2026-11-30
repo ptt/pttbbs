@@ -1,5 +1,5 @@
-#include "vtkbd.h"
 #include "bbs.h"
+#include "vtkbd.h"
 
 /*
  * vtuikit.c (was: visio.c)
