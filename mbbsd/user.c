@@ -1407,6 +1407,8 @@ prompt_again:
 	sethomepath(src, orig_uid);
 	sethomepath(dst, x.userid);
 	Rename(src, dst);
+	if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_rename(orig_uid, x.userid) < 0)
+	    vmsgf("mailbox: %s", mailbox_last_error());
 	passwd_lock();
 	setuserid(unum, x.userid);
 	passwd_unlock();

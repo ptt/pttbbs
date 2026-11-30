@@ -2414,6 +2414,133 @@ static const cmd_t pvrb_cmds[] = {
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
+// The trash of the mailbox kept by mailbox.svc (CONFIG_MAILBOX).
+typedef struct {
+    const char *mailbox;
+    fileheader_t *records;      // by the time they were deleted, as listed
+} pvmt_ctx;
+
+static int
+pvmt_header(PSB_CTX *ctx) {
+    vs_draw_hdr2(RECYCLE_BIN_NAME, "個人信箱");
+    move(1, 0);
+    outs("按 u 或 x 把信放回信箱。\n");
+    psb_render_header_columns(ctx, NULL);
+    return 0;
+}
+
+static int
+pvmt_renderer(int i, PSB_CTX *ctx) {
+    pvmt_ctx *cx = (pvmt_ctx*) ctx->cmd.priv;
+    fileheader_t *fh = &cx->records[i];
+    char num[32];
+
+    SNPRINTF(num, "%06d", i + 1);
+    render_columns(ctx, "", num, fh->date, fh->owner, fh->title);
+    return 0;
+}
+
+static int
+pvmt_cmd_view(cmd_ctx_t *ctx) {
+    pvmt_ctx *cx = (pvmt_ctx *)ctx->priv;
+    fileheader_t *fh = &cx->records[ctx->curr];
+    bof_private_message_ref_t ref = { .bbs_mailbox = cx->mailbox,
+                                      .bbs_filename = fh->filename };
+    char path[PATHLEN];
+
+    snprintf(path, sizeof(path), "tmp/%s.trash.%d", cuser.userid, getpid());
+    if (bof_bbs_get_private_message_file(&ref, path) == BOF_OK) {
+        more(path, YEA);
+        ctx->redraw = true;
+    } else {
+        vmsg("找不到這封信。");
+        ctx->redraw_footer_lines = 1;
+    }
+    unlink(path);
+    return 0;
+}
+
+static int
+pvmt_cmd_restore(cmd_ctx_t *ctx) {
+    pvmt_ctx *cx = (pvmt_ctx *)ctx->priv;
+    fileheader_t *fh = &cx->records[ctx->curr];
+    bof_private_message_ref_t ref = { .bbs_mailbox = cx->mailbox,
+                                      .bbs_filename = fh->filename };
+    bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+    char ans[3];
+
+    getdata(b_lines - 2, 0, "確定要把這封信放回信箱嗎? [y/N]: ",
+            ans, sizeof(ans), LCECHO);
+    if (*ans == 'y') {
+        if (bof_delete_private_message(&me, &ref, 0) == BOF_OK) {
+            vmsg("已放回信箱。");
+            ctx->quit = true;
+            return 0;
+        }
+        vmsg("放回失敗。");
+    }
+    ctx->redraw_footer_lines = 3;
+    return 0;
+}
+
+static const cmd_t pvmt_cmds[] = {
+    { KEY_ENTER, "閱讀", "閱讀信件", pvmt_cmd_view, 0, CMD_PRIO_MAX, true },
+    { KEY_RIGHT, NULL, NULL, pvmt_cmd_view, 0, CMD_PRIO_NONE, true },
+    { 'r', NULL, NULL, pvmt_cmd_view, 0, CMD_PRIO_NONE, true },
+    { 'u', "放回", "把信放回信箱", pvmt_cmd_restore, 0, CMD_PRIO_HIGH, true },
+    { 'x', NULL, NULL, pvmt_cmd_restore, 0, CMD_PRIO_NONE, true },
+    { 'X', NULL, NULL, pvmt_cmd_restore, 0, CMD_PRIO_NONE, true },
+    { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
+};
+
+int
+psb_mail_trash(const char *mailbox) {
+    pvmt_ctx cx = { .mailbox = mailbox };
+    PSB_CTX ctx = {
+        .cmd = {
+            .curr = 0,
+            .total = 0,
+            .priv = (void*)&cx,
+            .caption = RECYCLE_BIN_NAME,
+        },
+        .header_lines = 3,
+        .footer_lines = 2,
+        .cols = PVRB_COLS,
+        .vcols = pvrb_coldefs,
+        .col_paddings = 2,
+        .header = pvmt_header,
+        .renderer = pvmt_renderer,
+        .cmds = pvmt_cmds,
+    };
+    bof_get_private_messages_t req = {
+        .bbs_mailbox = mailbox, .bbs_trash = 1, .limit = PVRB_LIMIT_NUMBER,
+    };
+    bof_private_message_t *pms;
+    int count = 0, i;
+
+    pms = calloc(PVRB_LIMIT_NUMBER, sizeof(*pms));
+    cx.records = calloc(PVRB_LIMIT_NUMBER, sizeof(fileheader_t));
+    if (!pms || !cx.records) {
+        free(pms);
+        free(cx.records);
+        return FULLUPDATE;
+    }
+    for (i = 0; i < PVRB_LIMIT_NUMBER; i++)
+        pms[i].bbs_header = &cx.records[i];
+    if (bof_get_private_messages(&req, pms, &count, NULL) != BOF_OK ||
+        count <= 0) {
+        free(pms);
+        free(cx.records);
+        vmsg("目前" RECYCLE_BIN_NAME "無任何內容。");
+        return FULLUPDATE;
+    }
+    free(pms);
+    ctx.cmd.total = count;
+    psb_main(&ctx);
+    free(cx.records);
+    return DIRCHANGED;
+}
+
 static int
 pvrb_welcome() {
     // warning screen!

@@ -214,7 +214,8 @@ p_from(void)
 #endif
 
 int
-mail_redenvelop(const char *from, const char *to, int money, char *fpath)
+mail_redenvelop(const char *from, const char *to, int money, char *fpath,
+                const char *extra)
 {
     char            title[TTLEN + 1];
 
@@ -231,8 +232,13 @@ mail_redenvelop(const char *from, const char *to, int money, char *fpath)
                                  "的大紅包喔 ^_^\n\n"
 	    "    禮輕情意重，請笑納...... ^_^" ANSI_RESET "\n"
             REDENVELOP_RECENTPAY, from, money, ctime4(&now), to, money);
-    return save_mailbox(from, to, title, msg, NULL, 0, MAILSEND_FLAG_NONE,
-                        fpath) == MAILSEND_OK ? 0 : -1;
+    char *full = NULL;
+    if (extra && *extra && asprintf(&full, "%s%s", msg, extra) < 0)
+        full = NULL;
+    int ret = save_mailbox(from, to, title, full ? full : msg, NULL, 0,
+                           MAILSEND_FLAG_NONE, fpath) == MAILSEND_OK ? 0 : -1;
+    free(full);
+    return ret;
 }
 
 /* 給錢與贈與稅 */
@@ -511,14 +517,11 @@ give_money_ui_list(struct Vector *namelist)
 
     FILE *fp_money = fopen(FN_MONEY, "a");
     FILE *fp_receipt = NULL;
+    // The receipt is listed once complete, through bof.
+    bof_bbs_mail_t receipt;
+    char receipt_title[TTLEN + 1] = "";
     if (count > 1) {
-        char receipt_fpath[PATHLEN];
-        fileheader_t receipt_fhdr;
-        char dirent[PATHLEN];
-
-        sethomepath(receipt_fpath, cuser.userid);
-        stampfile(receipt_fpath, &receipt_fhdr);
-        if ((fp_receipt = fopen(receipt_fpath, "w"))) {
+        if ((fp_receipt = bof_bbs_mail_begin(&receipt))) {
             fprintf(fp_receipt, "作者: %s\n"
                                 "標題: [紅包明細] 發送給 %s 等 %d 人\n"
                                 "時間: %s\n\n"
@@ -533,11 +536,8 @@ give_money_ui_list(struct Vector *namelist)
             fprintf(fp_receipt, "\n【發送明細紀錄】：\n");
             fflush(fp_receipt);
 
-            SNPRINTF(receipt_fhdr.title, ANSI_COLOR(1;37;44) "[明細]" ANSI_RESET " 紅包發送給 %s 等 %d 人",
+            SNPRINTF(receipt_title, ANSI_COLOR(1;37;44) "[明細]" ANSI_RESET " 紅包發送給 %s 等 %d 人",
                      first_valid_id, valid_count);
-            STRLCPY(receipt_fhdr.owner, cuser.userid);
-            sethomedir(dirent, cuser.userid);
-            append_fileheader(dirent, &receipt_fhdr);
         }
     }
 
@@ -574,7 +574,14 @@ give_money_ui_list(struct Vector *namelist)
             }
         } else {
             char fpath[PATHLEN];
-            if (mail_redenvelop(myid, id, m - mtax, fpath) < 0) {
+            char extra[ANSILINELEN * 2] = "";
+            if (count > 1) {
+                if (custom_msg[0])
+                    snprintf(extra, sizeof(extra), "\n" ANSI_COLOR(1;36)
+                             "    【紅包附言】：%s" ANSI_RESET "\n", custom_msg);
+                strlcat(extra, alert_trade, sizeof(extra));
+            }
+            if (mail_redenvelop(myid, id, m - mtax, fpath, extra) < 0) {
                 if (count == 1)
                     outs(ANSI_COLOR(1;31) "已轉入對方帳戶但紅包袋寄送失敗。" ANSI_RESET);
                 if (fp_receipt) {
@@ -582,15 +589,8 @@ give_money_ui_list(struct Vector *namelist)
                     fflush(fp_receipt);
                 }
             } else {
-                if (count == 1) {
+                if (count == 1)
                     STRLCPY(edit_fpath, fpath);
-                } else {
-                    if (custom_msg[0])
-                        file_appendf(fpath, "\n" ANSI_COLOR(1;36)
-                                     "    【紅包附言】：%s" ANSI_RESET "\n", custom_msg);
-                    if (dashf(fpath))
-                        file_append(fpath, alert_trade);
-                }
                 sendalert(id, ALERT_NEW_MAIL);
                 if (fp_receipt) {
                     fprintf(fp_receipt, "%-12s: 收到稅後 %d (紅包袋寄送成功)\n", id, m - mtax);
@@ -605,17 +605,41 @@ give_money_ui_list(struct Vector *namelist)
 
     if (fp_receipt) {
         fprintf(fp_receipt, "\n-- 發送作業完成 (%s) --\n", Cdate(&now));
-        fclose(fp_receipt);
-        sendalert(cuser.userid, ALERT_NEW_MAIL);
+        bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+        bof_create_private_message_t req = {
+            .recipient = cuser.userid, .bbs_title = receipt_title,
+            .bbs_owner = cuser.userid,
+        };
+        if (bof_bbs_mail_end(&receipt, &me, &req, NULL) == BOF_OK)
+            sendalert(cuser.userid, ALERT_NEW_MAIL);
     }
 
     restore_abort_signals(&old_set);
 
     if (*edit_fpath) {
-        if (vans("交易已完成，要修改紅包袋嗎？[y/N] ") == 'y')
-            veditfile(edit_fpath);
-        if (dashf(edit_fpath))
-            file_append(edit_fpath, alert_trade);
+        // home/<c>/<id>/M.*: the mailbox and the file name.
+        char tmp[PATHLEN], box[IDLEN + 1] = "", *fn = strrchr(edit_fpath, '/');
+        if (fn && fn - edit_fpath > 7) {
+            const char *b = fn - 1;
+            while (b > edit_fpath && b[-1] != '/')
+                b--;
+            snprintf(box, sizeof(box), "%.*s", (int)(fn - b), b);
+        }
+        snprintf(tmp, sizeof(tmp), "tmp/%s.redenvelop.%d", cuser.userid,
+                 getpid());
+        if (fn && box[0] && Copy(edit_fpath, tmp) == 0) {
+            if (vans("交易已完成，要修改紅包袋嗎？[y/N] ") == 'y')
+                veditfile(tmp);
+            file_append(tmp, alert_trade);
+            bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+            bof_edit_private_message_t req = {
+                .private_message = { .bbs_mailbox = box,
+                                     .bbs_filename = fn + 1 },
+                .bbs_file = tmp,
+            };
+            bof_edit_private_message(&me, &req);
+            unlink(tmp);
+        }
     }
 
     free(uids);

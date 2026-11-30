@@ -86,20 +86,6 @@ tag_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx GCC_UNUSED)
 }
 
 static int
-_iter_delete_tagged(void *ptr, void *opt) {
-    fileheader_t *fh = (fileheader_t*) ptr;
-    const char *direct = (const char*)opt;
-
-    if (!tag_prune_deletes(fh))
-        return 0;
-    // only called by home or board, no need for man.
-    // so backup_direct can be same as direct.
-    delete_file_content(direct, fh, direct, NULL, 0);
-    return IsEmptyTagList();
-}
-
-
-static int
 TagPruner(int bid)
 {
     boardheader_t  *bp=NULL;
@@ -218,10 +204,10 @@ TagPruner(int bid)
             nremoved = -1;
         free(posts);
     } else {
-        // The mailbox (not in BoF): first, delete and backup
-        // all files, then the records.
-        apply_fileheader(direct, _iter_delete_tagged, direct);
-        delete_range(currdirect, 0, 0);
+        // The mailbox: the tagged mails to the trash, through bof.
+        bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+        bof_bbs_delete_private_messages(&me, cuser.userid, FILE_MARKED,
+                                        tag_selected, NULL, NULL, &nremoved);
     }
 
     ClearTagList();

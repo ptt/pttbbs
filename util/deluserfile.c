@@ -29,8 +29,13 @@ void del_file(char *userid)
 		char log_filename[PATHLEN];
 
 		sethomefile(log_filename, userid, "writelog");
-		if (deliver_home_mail_file(userid, "[備.忘.錄]", "熱線記錄",
-					   log_filename, FILE_READ) == 0)
+		bof_actor_t sys = { .name = "[備.忘.錄]" };
+		bof_create_private_message_t req = {
+		    .recipient = userid, .bbs_file = log_filename,
+		    .bbs_title = "熱線記錄", .bbs_creator = "",
+		    .bbs_filemode = FILE_READ,
+		};
+		if (bof_create_private_message(&sys, &req, NULL) == BOF_OK)
 		    unlink(log_filename);
 	    }
 #else

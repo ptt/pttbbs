@@ -190,6 +190,24 @@ sendalert_uid(int uid, int alert) {
     return 0;
 }
 
+// The current user, as BoF takes them for the mailbox.
+static const bof_actor_t *
+bof_me_mail(void)
+{
+    static bof_actor_t me;
+    me = (bof_actor_t){ .name = cuser.userid, .from = fromhost };
+    return &me;
+}
+
+// A mail of the current user's mailbox as listed at ent.
+static bof_private_message_ref_t
+mail_ref(const fileheader_t *fh, int ent)
+{
+    return (bof_private_message_ref_t){ .bbs_mailbox = cuser.userid,
+                                        .bbs_filename = fh->filename,
+                                        .bbs_index = ent };
+}
+
 void setmailalert()
 {
     if(load_mailalert(cuser.userid))
@@ -406,12 +424,14 @@ is_local_mail_address(const char *addr)
 }
 
 // Starts a mail to recipient for save_mailbox_end(), after the checks of
-// send_flags: the content is written to hm->fp. For content written as it
-// is made; save_mailbox() takes a message or a file.
+// send_flags: the content is written to hm->fp (a file of tmp/ until BoF
+// takes it). For content written as it is made; save_mailbox() takes a
+// message or a file.
 MailSendResult
 save_mailbox_begin(home_mail_t *hm, const char *recipient, int send_flags)
 {
     char rightid[IDLEN + 1];
+    static unsigned serial;
 
     if (!recipient || !*recipient)
         return MAILSEND_ERR_PARAM;
@@ -439,63 +459,91 @@ save_mailbox_begin(home_mail_t *hm, const char *recipient, int send_flags)
         strcmp(rightid, cuser.userid) != 0 && mailbox_over_recv_limit(rightid))
         return MAILSEND_ERR_QUOTA;
 
-    if (!home_mail_begin(hm, rightid))
+    memset(hm, 0, sizeof(*hm));
+    STRLCPY(hm->userid, rightid);
+    snprintf(hm->fpath, sizeof(hm->fpath), "tmp/mail.%d.%u", (int)getpid(),
+             serial++);
+    if (!(hm->fp = fopen(hm->fpath, "w")))
         return MAILSEND_ERR_PARAM;
     return MAILSEND_OK;
 }
 
-// Finishes the mail started by save_mailbox_begin(), from sender (the
-// current user if NULL) with title: lists it (maybe forwarded), tracks it
-// and alerts the recipient.
-MailSendResult
-save_mailbox_end(home_mail_t *hm, const char *sender, const char *title,
-                 int filemode, int send_flags, char *out_dst_fpath)
+// Creates the mail of hm (its content in hm->fpath, or copy_of) through
+// BoF: lists it (maybe forwarded), tracks it and alerts the recipient.
+static MailSendResult
+save_mailbox_create(home_mail_t *hm, const char *sender, const char *title,
+                    int filemode, int send_flags, char *out_dst_fpath,
+                    const bof_private_message_ref_t *copy_of)
 {
-    char dir_fpath[PATHLEN];
-    fileheader_t *mhdr = &hm->fh;
     const char *rightid = hm->userid;
-
-    if (home_mail_close(hm) < 0)
-        return MAILSEND_ERR_PARAM;
-
     const char *effective_sender = (sender && *sender) ? sender : cuser.userid;
-    if (!(send_flags & MAILSEND_FLAG_USER_CONTENT) && strcasecmp(rightid, effective_sender) == 0) {
+    char owner[IDLEN + 2], tmp[PATHLEN];
+    bof_private_message_t pm = { .bbs_header = &hm->fh };
+    bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+
+    STRLCPY(tmp, hm->fpath);
+    if (!(send_flags & MAILSEND_FLAG_USER_CONTENT) &&
+        strcasecmp(rightid, effective_sender) == 0) {
         // Self-mail / memo (only for non-user-generated content)
-        STRLCPY(mhdr->owner, STR_INNER);
-        mhdr->filemode |= FILE_READ;
+        STRLCPY(owner, STR_INNER);
+        filemode |= FILE_READ;
     } else {
-        STRLCPY(mhdr->owner, effective_sender);
+        STRLCPY(owner, effective_sender);
     }
 
-    if (title && *title) {
-        STRLCPY(mhdr->title, title);
-    }
+    bof_create_private_message_t req = {
+        .recipient = rightid,
+        .bbs_file = copy_of ? NULL : tmp,
+        .bbs_copy_of = copy_of,
+        .bbs_title = title ? title : "",
+        .bbs_owner = owner,
+        // A person wrote it only if it is theirs (not of the system).
+        .bbs_creator = is_validuserid(effective_sender) ? effective_sender : "",
+        .bbs_filemode = (uint16_t)filemode,
+    };
+    bof_error_t err = bof_create_private_message(&me, &req, &pm);
+    if (!copy_of)
+        unlink(tmp);
+    if (err != BOF_OK)
+        return MAILSEND_ERR_PARAM;
+    STRLCPY(hm->fpath, pm.bbs_path);
 
-    if (filemode) {
-        mhdr->filemode |= filemode;
-    }
-
-    sethomedir(dir_fpath, rightid);
     if (send_flags & MAILSEND_FLAG_ALLOW_FORWARD) {
-        if (append_record_forward(dir_fpath, mhdr, sizeof(*mhdr), rightid,
-                                  send_flags & MAILSEND_FLAG_FORWARD_CHECKED) == -1)
-            return MAILSEND_ERR_PARAM;
-    } else {
-        if (append_fileheader(dir_fpath, mhdr) == -1)
-            return MAILSEND_ERR_PARAM;
+        char dir_fpath[PATHLEN];
+        sethomedir(dir_fpath, rightid);
+        mail_auto_forward(dir_fpath, &hm->fh, rightid,
+                          send_flags & MAILSEND_FLAG_FORWARD_CHECKED);
     }
 
     /* Track mail ONLY if MAILSEND_FLAG_USER_CONTENT is set */
     if (IS_ENABLED(CONFIG_TRACKMAIL_SVC) && (send_flags & MAILSEND_FLAG_USER_CONTENT))
-        trackmail_notify_send(mhdr->owner, rightid, mhdr->title, mhdr->filename, hm->fpath, mhdr->modified);
-    if (!(mhdr->filemode & FILE_READ)) {
+        trackmail_notify_send(hm->fh.owner, rightid, hm->fh.title,
+                              hm->fh.filename, hm->fpath, hm->fh.modified);
+    if (!(hm->fh.filemode & FILE_READ))
         sendalert(rightid, ALERT_NEW_MAIL);
-    }
 
-    if (out_dst_fpath) {
+    if (out_dst_fpath)
         strlcpy(out_dst_fpath, hm->fpath, PATHLEN);
-    }
     return MAILSEND_OK;
+}
+
+// Finishes the mail started by save_mailbox_begin(), from sender (the
+// current user if NULL) with title.
+MailSendResult
+save_mailbox_end(home_mail_t *hm, const char *sender, const char *title,
+                 int filemode, int send_flags, char *out_dst_fpath)
+{
+    int bad = ferror(hm->fp);
+
+    if (fclose(hm->fp) != 0)
+        bad = 1;
+    hm->fp = NULL;
+    if (bad) {
+        unlink(hm->fpath);
+        return MAILSEND_ERR_PARAM;
+    }
+    return save_mailbox_create(hm, sender, title, filemode, send_flags,
+                               out_dst_fpath, NULL);
 }
 
 // Appends the file src to fp. Returns 0, or -1 if it failed.
@@ -519,10 +567,41 @@ mail_append_file(FILE *fp, const char *src)
     return 0;
 }
 
+// Whether path is a mail of a mailbox (home/<c>/<id>/M.*): its mailbox
+// and file name in ref (pointing into the buffers).
+static int
+mailbox_file_ref(const char *path, char *id, size_t idsz, char *fn,
+                 size_t fnsz, bof_private_message_ref_t *ref)
+{
+    const char *p, *slash;
+    char expect[PATHLEN];
+
+    if (!path || strncmp(path, "home/", 5) != 0)
+        return 0;
+    p = path + 5;
+    if (!*p || p[1] != '/')
+        return 0;
+    p += 2;
+    if (!(slash = strchr(p, '/')) || (size_t)(slash - p) >= idsz ||
+        strchr(slash + 1, '/') || strncmp(slash + 1, "M.", 2) != 0)
+        return 0;
+    memcpy(id, p, slash - p);
+    id[slash - p] = '\0';
+    strlcpy(fn, slash + 1, fnsz);
+    if (!is_validuserid(id))
+        return 0;
+    sethomefile(expect, id, fn);
+    if (strcmp(expect, path) != 0)
+        return 0;
+    *ref = (bof_private_message_ref_t){ .bbs_mailbox = id, .bbs_filename = fn };
+    return 1;
+}
+
 /*
  * save_mailbox: Single unified internal mail delivery function.
  * All internal mail sending, forwarding, syspost, and group mail delivery paths
- * in mbbsd MUST call this function.
+ * in mbbsd MUST call this function. A file of a mailbox (the saved copy of
+ * a mail sent) is shared with it, not copied.
  *
  * Returns MAILSEND_OK on success, otherwise error status.
  */
@@ -533,11 +612,21 @@ save_mailbox(const char *sender, const char *recipient, const char *title,
 {
     home_mail_t hm;
     MailSendResult r;
+    char id[IDLEN + 1], fn[FNLEN + 1];
+    bof_private_message_ref_t copy_of;
 
     if ((!message || !*message) && (!src_file || !*src_file))
         return MAILSEND_ERR_PARAM;
     if ((r = save_mailbox_begin(&hm, recipient, send_flags)) != MAILSEND_OK)
         return r;
+    if ((!message || !*message) &&
+        mailbox_file_ref(src_file, id, sizeof(id), fn, sizeof(fn), &copy_of)) {
+        fclose(hm.fp);
+        hm.fp = NULL;
+        unlink(hm.fpath);
+        return save_mailbox_create(&hm, sender, title, filemode, send_flags,
+                                   out_dst_fpath, &copy_of);
+    }
     if ((message && *message && fputs(message, hm.fp) == EOF) ||
         (src_file && *src_file && mail_append_file(hm.fp, src_file) < 0)) {
         fclose(hm.fp);
@@ -991,7 +1080,6 @@ int
 built_mail_index(void)
 {
     char            genbuf[128];
-    char homepath[PATHLEN];
 
     move(b_lines - 4, 0); clrtobot();
     outs("本功能只在信箱檔毀損時使用，" ANSI_COLOR(1;33) "無法" ANSI_RESET "救回被刪除的信件。\n"
@@ -1003,12 +1091,10 @@ built_mail_index(void)
     if (genbuf[0] != 'y')
 	return FULLUPDATE;
 
-    sethomepath(homepath, cuser.userid);
-    AUTO_STR(command, "bin/buildir '%s' > /dev/null", homepath);
     move(b_lines - 1, 0); clrtobot();
-    outs("重建中，請稍候...");
+    outs("重建中，請稍後...");
     refresh();
-    system(command);
+    bof_bbs_rebuild_mailbox(bof_me_mail(), cuser.userid);
     vmsg("處理完畢");
     return FULLUPDATE;
 }
@@ -2039,16 +2125,11 @@ mail_del(int ent, const fileheader_t * fhdr, const char *direct)
     }
 
     if (vans(MSG_DEL_NY) == 'y') {
-	if (!delete_fileheader(direct, fhdr, ent)) {
-            int del_ret = 0;
+	bof_private_message_ref_t ref = mail_ref(fhdr, ent);
+	(void)direct;
+	if (bof_delete_private_message(bof_me_mail(), &ref, 1) == BOF_OK) {
             setupmailusage();
-            del_ret = delete_file_content(direct, fhdr, direct, NULL, 0);
 	    loadmailusage();
-            if (del_ret == DELETE_FILE_CONTENT_BACKUP_FAILED)
-                vmsg("信件已刪除但不會進入" RECYCLE_BIN_NAME);
-            else if (IS_ENABLED(CONFIG_DEBUG) &&
-                !IS_DELETE_FILE_CONTENT_OK(del_ret))
-                vmsg("檔案已不存在，請至" BN_BUGREPORT "報告，謝謝");
 	    return DIRCHANGED;
 	} else {
             vmsg("刪除失敗，請確定未多重登入後再重試。");
@@ -2105,8 +2186,9 @@ mail_read(int ent, fileheader_t * fhdr, const char *direct)
      * and blinking notification */
     if( !(fhdr->filemode & FILE_READ))
     {
+	bof_private_message_ref_t ref = mail_ref(fhdr, ent);
 	fhdr->filemode |= FILE_READ;
-	substitute_ref_record(direct, fhdr, ent);
+	bof_mark_private_message_as_read(bof_me_mail(), &ref, 1);
     }
     done = more_ex(buf, YEA, &hooks);
     // quick control
@@ -2127,39 +2209,8 @@ static int
 mail_read_all(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED,
               const char *direct GCC_UNUSED)
 {
-    off_t   i = 0, num = 0;
-    int	    fd = 0;
-    fileheader_t xfhdr;
-    char    currmaildir[PATHLEN];
-
     currutmp->alerts &= ~ALERT_NEW_MAIL;
-    sethomedir(currmaildir, cuser.userid);
-    if ((fd = open(currmaildir, O_RDWR)) < 0)
-	return DONOTHING;
-
-    if ((num = lseek(fd, 0, SEEK_END)) < 0)
-	num = 0;
-    num /= sizeof(fileheader_t);
-
-    i = num - NEWMAIL_CHECK_RANGE;
-    if (i < 0) i = 0;
-
-    if (lseek(fd, i * (off_t)sizeof(fileheader_t), SEEK_SET) < 0)
-	i = num;
-
-    for (; i < num; i++)
-    {
-	if (read(fd, &xfhdr, sizeof(xfhdr)) <= 0)
-	    break;
-	if (xfhdr.filemode & FILE_READ)
-	    continue;
-	xfhdr.filemode |= FILE_READ;
-	if (lseek(fd, i * (off_t)sizeof(fileheader_t), SEEK_SET) < 0)
-	    break;
-	write(fd, &xfhdr, sizeof(xfhdr));
-    }
-
-    close(fd);
+    bof_bbs_mark_all_private_messages_as_read(bof_me_mail(), cuser.userid);
     return DIRCHANGED;
 }
 
@@ -2258,8 +2309,11 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
 	direct &&	/* for board, no direct */
 	!(fhdr->filemode & FILE_REPLIED))
     {
+	bof_private_message_ref_t ref = { .bbs_mailbox = cuser.userid,
+	    .bbs_filename = fhdr->filename, .bbs_index = oent };
+	bof_bbs_set_private_message_modes(bof_me_mail(), &ref, FILE_REPLIED, 0,
+	                                  NULL);
 	fhdr->filemode |= FILE_REPLIED;
-	substitute_fileheader(direct, fhdr, fhdr, oent);
     }
     mail_ui_send_result(mail_ret, uid);
     quote_user[0]='\0';
@@ -2280,13 +2334,18 @@ mail_nooutmail(void)
 static int
 mail_mark(int ent, fileheader_t * fhdr, const char *direct)
 {
-    // If user does not have proper permission, he can only unmark iems.
-    if (HasBasicUserPerm(PERM_LOGINOK))
-        fhdr->filemode ^= FILE_MARKED;
-    else
-        fhdr->filemode &= (~FILE_MARKED);
+    bof_private_message_ref_t ref = mail_ref(fhdr, ent);
+    int marked = (fhdr->filemode & FILE_MARKED) ? 1 : 0;
 
-    substitute_ref_record(direct, fhdr, ent);
+    (void)direct;
+    // If user does not have proper permission, he can only unmark iems.
+    if (!marked && !HasBasicUserPerm(PERM_LOGINOK))
+        return PART_REDRAW;
+    if (bof_bbs_set_private_message_modes(bof_me_mail(), &ref,
+                                          marked ? 0 : FILE_MARKED,
+                                          marked ? FILE_MARKED : 0,
+                                          NULL) == BOF_OK)
+        fhdr->filemode ^= FILE_MARKED;
     return PART_REDRAW;
 }
 
@@ -2645,6 +2704,8 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
 
 static int
 mail_recycle_bin(void) {
+    if (IS_ENABLED(CONFIG_MAILBOX))
+        return psb_mail_trash(cuser.userid);
     return psb_recycle_bin(NULL, currdirect, "個人信箱");
 }
 

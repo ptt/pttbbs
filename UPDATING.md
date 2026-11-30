@@ -15,6 +15,32 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## mailbox: 信箱改由 mailbox.svc 保管 (CONFIG_MAILBOX)
+
+開了 `CONFIG_MAILBOX` 之後，信箱由新的 `mailbox.svc` 存在 `$BBSHOME/db/mailbox.db/`，
+`home/<c>/<id>/.DIR` 和 `M.*` 變成它的 cache，只有 mailbox.svc 會寫。mbbsd 和
+`util/` 的工具改經 BoF (`bof_*_private_message()`) 寄信、標記、刪信；mailer.svc
+收到的站外信也交給 mailbox.svc。
+刪掉的信會進 mailbox.svc 的垃圾桶，信箱的資源回收筒 (`~`) 看的就是它，可以放回。
+寄件備份和原信共用同一份內容，cache 裡是 hard link。
+
+```bash
+make -C service/mailbox install   # mailbox.svc 和 mailbox.ctl
+# pttbbs.conf 加上 #define CONFIG_MAILBOX 1，重新編譯並安裝（shmctl init 才會啟動 mailbox.svc）
+# 停站，啟動 mailbox.svc 後（匯入期間的注意事項見 service/mailbox/RUNBOOK.md）：
+bin/mailbox.svc
+bin/mailbox.ctl import-all -j 8    # 從 home/ 匯入，已匯入的會跳過
+bin/mailbox.ctl verify
+# 開站
+```
+
+> - 垃圾桶要定期清：cron 加上 `bin/mailbox.ctl purge -days 30`。
+> - 沒開 `CONFIG_MAILBOX` 時跟以前一樣只用檔案，刪掉的信照舊進時光膠囊，不必跑 mailbox.svc。
+> - 要退回只要拿掉 `CONFIG_MAILBOX` 重新編譯；這段期間的信都在 cache 裡，只有垃圾桶裡的信不會回來。
+> - 刪帳號時信箱跟著家目錄搬到 `tmp/<id>`，mailbox.svc 裡的那份會刪掉；救回帳號時再從檔案匯入。
+> - 維護速查見 `service/mailbox/RUNBOOK.md`。
+
+---
 ## digest: 看板文摘改放在精華區
 
 看板文摘不再是看板裡另一份清單 (`boards/B/BOARD/.Names` 和 `G.*` 複本)，

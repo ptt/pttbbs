@@ -786,6 +786,11 @@
  * of announce.c). Import first with gem.ctl import-all; gem.ctl export
  * writes them back to switch back. Off by default. */
 
+/* CONFIG_MAILBOX: mailbox.svc keeps the mailboxes, and their files (home/<c>/
+ * <id>/.DIR, M.*) are its cache, which it alone writes: mails change
+ * through BoF (bof_*_private_message()). Import first with mailbox.ctl
+ * import-all. Off by default. */
+
 /* CONFIG_NEST: nest.svc keeps the posts, comments and votes, and the
  * files of the boards are its cache: BoF uses its backend
  * (bof_storage_nest) unless pttbbs.conf names another. Everything goes

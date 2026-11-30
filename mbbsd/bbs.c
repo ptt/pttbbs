@@ -3681,6 +3681,9 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
     int is_board = (*direct == 'b'),
         // is_home = (*direct == 'h'),
         is_man = (*direct == 'm');
+    char mailbox[PATHLEN];
+    int is_mailbox = currstat == RMAIL &&
+        strcmp(direct, (sethomedir(mailbox, cuser.userid), mailbox)) == 0;
 
     int use_safe_delete = 0;
 
@@ -3809,6 +3812,21 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
                 if (res.bbs_record_kept)
                     id++;
                 if (!IS_DELETE_FILE_CONTENT_OK(res.bbs_content_result)) {
+                    ret = -1;
+                    break;
+                }
+                cdeleted++;
+                continue;
+            }
+
+            // Mails are deleted through bof (to the trash of the mailbox).
+            if (is_mailbox) {
+                bof_actor_t me = bof_me();
+                bof_private_message_ref_t ref = {
+                    .bbs_mailbox = cuser.userid, .bbs_filename = fh->filename,
+                    .bbs_index = id,
+                };
+                if (bof_delete_private_message(&me, &ref, 1) != BOF_OK) {
                     ret = -1;
                     break;
                 }

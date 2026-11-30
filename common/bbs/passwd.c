@@ -15,6 +15,7 @@
 #include "cmbbs.h"
 #include "common.h"
 #include "gem.h"
+#include "mailbox.h"
 #include "uflags.h"
 #include "var.h"
 
@@ -429,6 +430,12 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
 
     if (IS_ENABLED(CONFIG_GEM))
         archive_mail_folder(userid);
+    // The mails went with the home (its files); a new account of the ID
+    // must not find them in mailbox.svc.
+    if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_drop(userid) < 0 &&
+        !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+        file_appendf(FN_USIES, "%s MAILBOX_DROP_FAIL %-12s %s\n",
+                     Cdate(&now_t), userid, mailbox_last_error());
 
     return ret;
 }

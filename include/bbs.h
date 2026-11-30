@@ -54,6 +54,7 @@ extern "C" {
 #include "bof.h"
 #include "bof_files.h"
 #include "gem.h"
+#include "mailbox.h"
 #include "proto.h"
 #include "fnv_hash.h"
 #include "convert.h"

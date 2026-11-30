@@ -83,8 +83,14 @@ static int retrieve_backup(userec_t *user)
 	    AUTO_STR(src, "tmp/%s", user->userid);
 	    if (!dashd(src) || Rename(src, dst) != 0)
 		mkuserdir(user->userid);
-	    else if (IS_ENABLED(CONFIG_GEM))
-		restore_mail_folder(user->userid);
+	    else {
+		if (IS_ENABLED(CONFIG_GEM))
+		    restore_mail_folder(user->userid);
+		// The mails came back with the home: mailbox.svc takes them again.
+		if (IS_ENABLED(CONFIG_MAILBOX) &&
+		    mailbox_import(user->userid, 1) < 0)
+		    vmsgf("mailbox: %s", mailbox_last_error());
+	    }
 	}
 	return 0;
     }

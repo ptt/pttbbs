@@ -42,11 +42,11 @@ void informBM(const char *userid, boardheader_t *bptr, int nEXP)
 {
     int     i;
     char    buf[64];
-    home_mail_t hm;
+    bof_bbs_mail_t hm;
     FILE    *fp;
     if( !searchuser(userid, NULL) )
 	return;
-    if( (fp = home_mail_begin(&hm, userid)) == NULL )
+    if( (fp = bof_bbs_mail_begin(&hm)) == NULL )
 	return;
 
     printf("brdname: %s, BM: %s\n", bptr->brdname, userid);
@@ -77,7 +77,7 @@ void informBM(const char *userid, boardheader_t *bptr, int nEXP)
 	    "\n"
 	    BBSNAME "站長群敬上"
 	    );
-    home_mail_end(&hm, "系統通知.", "警告: 貴板板友即將過期/已經過期", 0);
+    bof_bbs_mail_to(&hm, userid, "系統通知.", "警告: 貴板板友即將過期/已經過期", 0);
 }
 
 void chkhbf(boardheader_t *bptr)

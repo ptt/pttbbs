@@ -78,7 +78,7 @@ void mailUser(char *userid)
     int count;
     FILE *fp, *fp2;
     time4_t t;
-    home_mail_t hm;
+    bof_bbs_mail_t hm;
     char buf[512];
 
     fp2 = fopen(mailfile, "r");
@@ -87,7 +87,7 @@ void mailUser(char *userid)
 	return;
     }
 
-    fp = home_mail_begin(&hm, userid);
+    fp = bof_bbs_mail_begin(&hm);
     if (fp == NULL) {
 	fprintf(stderr, "Cannot mail to %s\n", userid);
 	fclose(fp2);
@@ -104,7 +104,7 @@ void mailUser(char *userid)
 	fwrite(buf, 1, count, fp);
     }
     fclose(fp2);
-    if (home_mail_end(&hm, "小天使系統", "給小天使的一封信", 0) < 0) {
+    if (bof_bbs_mail_to(&hm, userid, "小天使系統", "給小天使的一封信", 0) < 0) {
 	fprintf(stderr, "Cannot mail to %s\n", userid);
 	return;
     }

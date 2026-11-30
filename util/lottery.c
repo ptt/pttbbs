@@ -116,8 +116,8 @@ static int post_result_file(const char *bname, const char *title, const char *fi
 
 static int send_winner_mail(const char *userid, const char *title, const char *body_text)
 {
-    home_mail_t hm;
-    FILE *out = home_mail_begin(&hm, userid);
+    bof_bbs_mail_t hm;
+    FILE *out = bof_bbs_mail_begin(&hm);
     time4_t now = (time4_t)time(NULL);
 
     if (!out)
@@ -126,7 +126,7 @@ static int send_winner_mail(const char *userid, const char *title, const char *b
     if (body_text)
         fputs(body_text, out);
     fputc('\n', out);
-    return home_mail_end(&hm, BBSMNAME "±m¨é", title, FILE_READ);
+    return bof_bbs_mail_to(&hm, userid, BBSMNAME "±m¨é", title, FILE_READ);
 }
 
 static int load_ticket_items_data(const char *direct, char betname[MAX_ITEM][MAX_ITEM_SIZE], int *pPrice)

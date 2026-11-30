@@ -171,7 +171,7 @@ int main(int argc, char *argv[]){
     char target_name[PATHLEN];
     char output_path[PATHLEN] = "", output_dir[PATHLEN] = "";
     struct fileheader_t fhdr;
-    home_mail_t hm;
+    bof_bbs_mail_t hm;
     FILE *fp = stdout;
 
     chdir(BBSHOME);
@@ -205,7 +205,7 @@ int main(int argc, char *argv[]){
         usage(myname);
 
     if (target && target_is_user) {
-        if (!(fp = home_mail_begin(&hm, target)))
+        if (!(fp = bof_bbs_mail_begin(&hm)))
             die("Failed to mail to: %s\n", target);
     } else if (target) {
         stampfile(output_path, &fhdr);
@@ -231,7 +231,7 @@ int main(int argc, char *argv[]){
     generateReport(fp, angels, count, target ? 1 : 0);
 
     if (target && target_is_user) {
-        if (home_mail_end(&hm, REPORT_AUTHOR, REPORT_SUBJECT, 0) < 0)
+        if (bof_bbs_mail_to(&hm, target, REPORT_AUTHOR, REPORT_SUBJECT, 0) < 0)
             die("Failed to mail to: %s\n", target);
     } else if (target) {
         fclose(fp);

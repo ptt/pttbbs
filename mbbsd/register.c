@@ -906,6 +906,9 @@ new_register(void)
         syncnow();
         sethomepath(home, newuser.userid);
         AUTO_STR(tmp, "tmp/%s.%u", newuser.userid, (unsigned int)now);
+        // What mailbox.svc kept for an old account of the ID goes too.
+        if (IS_ENABLED(CONFIG_MAILBOX))
+            mailbox_drop(newuser.userid);
         if (dashd(home) && Rename(home, tmp) != 0) {
             // failed to active account.
             pwcuBitDisableLevel(PERM_BASIC);

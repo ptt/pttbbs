@@ -209,7 +209,8 @@ int p_give(void);
 int p_cloak(void);
 int p_from(void);
 int p_exmail(void);
-int mail_redenvelop(const char* from, const char* to, int money, char *fpath);
+int mail_redenvelop(const char* from, const char* to, int money, char *fpath,
+                    const char *extra);
 char *get_restriction_reason(
         unsigned int numlogindays,
         unsigned int badpost,
@@ -262,6 +263,7 @@ void post_file_of(const char *board, const fileheader_t *fh, char *path, size_t 
 int psb_view_edit_history(const char *community, const char *dir,
                           const fileheader_t *fh, int maxrev,
                           int current_as_base);
+int psb_mail_trash(const char *mailbox);
 int psb_recycle_bin(const char *community, const char *base,
                     const char *title);
 int psb_admin_edit();
@@ -802,8 +804,8 @@ void set_safedel_fhdr(fileheader_t *fhdr, const char *newtitle);
 int delete_file(const char *dirname, int size, int ent, int (*filecheck)());
 int delete_range(const char *fpath, int id1, int id2);
 int search_rec(const char* dirname, int (*filecheck)());
-int append_record_forward(char *fpath, fileheader_t *record, int size,
-                          const char *origid, int checked);
+int mail_auto_forward(const char *fpath, const fileheader_t *record,
+                      const char *origid, int checked);
 int get_sum_records(const char* fpath, int size);
 int delete_file_content(const char *direct, const fileheader_t *fh,
                         const char *backup_direct,

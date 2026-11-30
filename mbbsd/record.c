@@ -137,23 +137,16 @@ stampadir(char *fpath, fileheader_t * fh, int large_set)
     return 0;
 }
 
-// Appends record to the mailbox fpath of origid, and sends it to its auto
-// forward address. Unless `checked` (doforward already asked), the activity
-// service is asked first; if it denies, the mail stays in the mailbox only.
+// Sends the mail record, listed in the mailbox fpath (.DIR) of origid, to
+// its auto forward address. Unless `checked` (doforward already asked), the
+// activity service is asked first; if it denies, it is not sent.
 int
-append_record_forward(char *fpath, fileheader_t * record, int size,
-                      const char *origid, int checked)
+mail_auto_forward(const char *fpath, const fileheader_t *record,
+                  const char *origid, int checked)
 {
     FILE *fp;
     char address[64] = "";
     char fwd_title[STRLEN] = "";
-    int r;
-
-    // No matter what, append it, and return if that failed.
-    (void)size;
-    r = append_fileheader(fpath, record);
-    if (r < 0)
-        return r;
 
 // #ifdef USE_MAIL_AUTO_FORWARD
 
