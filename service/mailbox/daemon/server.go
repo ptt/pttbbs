@@ -600,6 +600,13 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 		return s.getCached(q, s.userid(a[0]), a[1])
 
+	case "BBS_SEARCH_PRIVATE_MESSAGES":
+		a, err := q.need(1, "BBS_SEARCH_PRIVATE_MESSAGES <json_bytes>")
+		if err != nil {
+			return err
+		}
+		return s.searchMails(q, a)
+
 	case "BBS_ENSURE_MAILBOX":
 		// -> OK <1 if imported for it>: the mailbox live (store/state.go).
 		a, err := q.need(1, "BBS_ENSURE_MAILBOX <mailbox>")

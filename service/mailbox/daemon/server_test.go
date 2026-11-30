@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -434,5 +435,34 @@ func TestEnsure(t *testing.T) {
 	}
 	if n, _, err := e.cl.List("Alice", false, false, 0, 0); err != nil || n != 2 {
 		t.Fatalf("list: %d %v", n, err)
+	}
+}
+
+func TestSearchMails(t *testing.T) {
+	e := newBoxEnv(t)
+	cl := e.cl
+	if _, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "promo offer", 0), []byte("buy now"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cl.Create("Alice", "Tester", "Alice", boxHeader("Tester", "hello", 0), []byte("normal mail"), nil); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := json.Marshal(SearchMailsRequest{Creator: "Alice", Q: "BUY", DeleteBy: "sysop"})
+	r, err := cl.Do(fmt.Sprintf("BBS_SEARCH_PRIVATE_MESSAGES %d", len(req)), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := r.Lines(int(r.Int(0)))
+	deleted := r.Int(1)
+	r.Close()
+	if err != nil || len(lines) != 1 || deleted != 1 || !strings.Contains(lines[0], "\tTester\t") {
+		t.Fatalf("search: deleted=%d lines=%q err=%v", deleted, lines, err)
+	}
+	// Moved to Tester's trash: inbox is now empty, trash has 1.
+	if n, _, _ := cl.List("Tester", false, false, 0, 0); n != 0 {
+		t.Fatalf("inbox %d", n)
+	}
+	if n, _, _ := cl.List("Tester", true, false, 0, 0); n != 1 {
+		t.Fatalf("trash %d", n)
 	}
 }

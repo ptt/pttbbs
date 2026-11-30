@@ -189,6 +189,7 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_MAILBOX_LOCKS` | `OK <n>`, n lines `<mailbox> <since> <reason>` |
 | `METRICS` | `OK <bytes>`, Pebble's metrics |
 | `GET_PRIVATE_MESSAGE_CACHED <mailbox> <filename>` | `OK <bytes> <file>`: the content (storage encoding) in a shared file not to change; or `OK <bytes> -`, then the content |
+| `BBS_SEARCH_PRIVATE_MESSAGES <bytes>` + JSON | `OK <count> <deleted>`, then `<count>` TSV lines (`id`, `mailbox`, `filename`, `creator`, `published`, `state`, `size`, `title`). Searches across mailboxes by creator, mailbox, time, keyword or regexp; with `bbs_delete_by`, moves matches to their mailboxes' trash |
 | `BBS_ENSURE_MAILBOX <mailbox>` | `OK <1 if imported for it>`: the mailbox live, imported again if its `.DIR` changed since its import |
 | `BBS_PRUNE_FILES <mailbox>` | `OK <files removed>`: the mail files of the home, not `.DIR` |
 | `STATS` | `OK <bytes>`, the counts of the commands and the cache writes as JSON (svcstats) |

@@ -199,16 +199,19 @@ const nStripes = 64
 
 // Store is the database of the mailboxes.
 type Store struct {
-	db     *pebble.DB
-	opts   Options
-	cache  Cache
-	boxes  [nStripes]sync.Mutex
-	wmu    sync.Mutex // reference counts and commits
-	nextID atomic.Uint64
-	closed atomic.Bool
-	locks  lockSet
-	counts cacheCounts
-	live   sync.Map // lbox: live (see state.go)
+	db          *pebble.DB
+	opts        Options
+	cache       Cache
+	boxes       [nStripes]sync.Mutex
+	wmu         sync.Mutex // reference counts and commits
+	nextID      atomic.Uint64
+	closed      atomic.Bool
+	locks       lockSet
+	counts      cacheCounts
+	live        sync.Map // lbox: live (see state.go)
+	stop        chan struct{}
+	bg          sync.WaitGroup
+	searchReady atomic.Bool
 }
 
 type quietLogger struct{}
@@ -278,11 +281,15 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, opts: opts}
+	s := &Store{db: db, opts: opts, stop: make(chan struct{})}
 	if opts.Cache != nil {
 		s.cache = countingCache{Cache: opts.Cache, n: &s.counts}
 	}
 	if err := s.loadMeta(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.initSearchIndex(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -348,6 +355,10 @@ func (s *Store) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
+	close(s.stop)
+	s.wmu.Unlock()
+	s.bg.Wait()
+	s.wmu.Lock()
 	var err error
 	if !s.opts.ReadOnly {
 		err = s.db.Flush()
@@ -608,6 +619,10 @@ func (c *change) putRecord(m *Mail) {
 	c.b.Set(entryKey(lbox, m.ID), m.encode(), nil)
 	c.b.Set(fileKey(lbox, m.Filename()), be64(m.ID), nil)
 	c.b.Set(idKey(m.ID), []byte(lbox), nil)
+	c.b.Set(timeKey(m.Published, m.ID), nil, nil)
+	if m.Creator != "" {
+		c.b.Set(creatorKey(m.Creator, m.Published, m.ID), nil, nil)
+	}
 	c.boxes[lbox] = true
 	c.n++
 }
@@ -617,6 +632,10 @@ func (c *change) deleteRecord(m *Mail) {
 	c.b.Delete(entryKey(lbox, m.ID), nil)
 	c.b.Delete(fileKey(lbox, m.Filename()), nil)
 	c.b.Delete(idKey(m.ID), nil)
+	c.b.Delete(timeKey(m.Published, m.ID), nil)
+	if m.Creator != "" {
+		c.b.Delete(creatorKey(m.Creator, m.Published, m.ID), nil)
+	}
 	c.boxes[lbox] = true
 	c.n++
 }

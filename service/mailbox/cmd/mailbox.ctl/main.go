@@ -38,6 +38,9 @@ Commands:
   prune-files <id> | -all [-j N]  Remove the mail files of mailboxes (not
                                  .DIR) once mbbsd reads them through the
                                  file cache; only those the database has
+  search-mails [flags] [kw...]   Search mails across mailboxes (-creator,
+                                 -mailbox, -since, -until, -days, -re,
+                                 -title-only, -trash, -delete; -h for all)
   ls [-trash] <id>               List the mails (or the trash)
   cat [-utf8] <id> <M.file>      Print a mail as in the home (-utf8: as kept)
   stat <id>                      Mails, unread, bytes, trash
@@ -236,6 +239,9 @@ func run() int {
 			}
 		}
 		return pruneFiles(boxes, *jobs)
+
+	case "search-mails":
+		return searchMails(args)
 
 	case "ls", "trash":
 		trash := fs.Bool("trash", cmd == "trash", "List the trash")

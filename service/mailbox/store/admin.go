@@ -446,6 +446,10 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 			b.Delete(entryKey(lbox, m.ID), nil)
 			b.Delete(fileKey(lbox, m.Filename()), nil)
 			b.Delete(idKey(m.ID), nil)
+			b.Delete(timeKey(m.Published, m.ID), nil)
+			if m.Creator != "" {
+				b.Delete(creatorKey(m.Creator, m.Published, m.ID), nil)
+			}
 			if u := uses[m.Blob]; u != nil {
 				if u.refs--; u.refs == 0 {
 					delete(uses, m.Blob)
@@ -564,6 +568,30 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 	for h, u := range uses {
 		if !seen[h] {
 			rep.problem("content %s used %d times is gone", h, u.refs)
+		}
+	}
+	if s.searchReady.Load() {
+		if err := scan(r, pTime, func(k, _ []byte) {
+			id := timeKeyID(k)
+			if _, ok := ids[id]; !ok {
+				rep.problem("orphan time key for id %d", id)
+				if fix {
+					b.Delete(k, nil)
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if err := scan(r, pCreator, func(k, _ []byte) {
+			id := creatorKeyID(k)
+			if _, ok := ids[id]; !ok {
+				rep.problem("orphan creator key for id %d", id)
+				if fix {
+					b.Delete(k, nil)
+				}
+			}
+		}); err != nil {
+			return nil, err
 		}
 	}
 	rep.OK = len(rep.Problems) == 0

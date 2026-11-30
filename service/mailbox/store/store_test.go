@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -730,6 +731,62 @@ func TestOnlineImport(t *testing.T) {
 	e.create(t, "Gus", "new", "two")
 	if n, _, _ := e.s.List("Gus", false, false, 0, 0); n != 2 {
 		t.Fatalf("Gus: %d", n)
+	}
+	e.verify(t)
+}
+
+func TestSearch(t *testing.T) {
+	e := newEnv(t)
+	send := func(box, creator, title, body string) *Mail {
+		t.Helper()
+		e.now = e.now.Add(time.Minute)
+		m, err := e.s.Create(CreateRequest{Mailbox: box, Creator: creator, Recipient: box,
+			Owner: creator, Title: title, Content: []byte(body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	t0 := e.now.Unix()
+	m1 := send("Bob", "Spammer", "buy gold", "cheap promo link")
+	m2 := send("Carol", "Spammer", "buy gold", "cheap promo link")
+	m3 := send("Bob", "Alice", "hello", "nothing special")
+	m4 := send("Carol", "Alice", "secret", "also mentions Promo inside")
+
+	// By creator, newest first.
+	got, err := e.s.Search(MailSearch{Creator: "spammer"})
+	if err != nil || len(got) != 2 || got[0].ID != m2.ID || got[1].ID != m1.ID {
+		t.Fatalf("by creator: %v %v", got, err)
+	}
+	// Keyword in title or body (case-insensitive), bounded by Since.
+	got, err = e.s.Search(MailSearch{Keyword: "PROMO", Since: t0})
+	if err != nil || len(got) != 3 || got[0].ID != m4.ID {
+		t.Fatalf("keyword: %v %v", got, err)
+	}
+	// Title-only skips body matches.
+	got, err = e.s.Search(MailSearch{Keyword: "promo", TitleOnly: true})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("title-only: %v %v", got, err)
+	}
+	// Unbounded body search is refused.
+	if _, err := e.s.Search(MailSearch{Keyword: "promo"}); err == nil {
+		t.Fatal("unbounded body search allowed")
+	}
+	// Regexp + single mailbox.
+	got, err = e.s.Search(MailSearch{Mailbox: "Bob", Pattern: regexp.MustCompile(`hel+o`)})
+	if err != nil || len(got) != 1 || got[0].ID != m3.ID {
+		t.Fatalf("regexp: %v %v", got, err)
+	}
+	// DeleteMails moves matches to their mailboxes' trash.
+	spam, _ := e.s.Search(MailSearch{Creator: "Spammer"})
+	if n, err := e.s.DeleteMails(spam, "sysop"); err != nil || n != 2 {
+		t.Fatalf("delete: %d %v", n, err)
+	}
+	if got, _ := e.s.Search(MailSearch{Creator: "Spammer"}); len(got) != 0 {
+		t.Fatalf("after delete: %v", got)
+	}
+	if got, _ := e.s.Search(MailSearch{Creator: "Spammer", ShowTrash: true}); len(got) != 2 {
+		t.Fatalf("with trash: %v", got)
 	}
 	e.verify(t)
 }
