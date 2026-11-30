@@ -83,23 +83,17 @@ func (h *Header) SetModified(t int64) {
 	binary.LittleEndian.PutUint32(h[hdrModifiedOff:], uint32(t))
 }
 
+// Multi is fileheader_t.multi (a union; money for mails).
+func (h *Header) Multi() uint32 { return binary.LittleEndian.Uint32(h[hdrMultiOff:]) }
+
+// SetMulti sets fileheader_t.multi.
+func (h *Header) SetMulti(v uint32) { binary.LittleEndian.PutUint32(h[hdrMultiOff:], v) }
+
 // Filemode is fileheader_t.filemode.
 func (h *Header) Filemode() uint16 { return binary.LittleEndian.Uint16(h[hdrFilemodeOff:]) }
 
 // SetFilemode sets the filemode.
 func (h *Header) SetFilemode(m uint16) { binary.LittleEndian.PutUint16(h[hdrFilemodeOff:], m) }
-
-// newHeader is what a client may set of a new mail: owner, title, multi
-// and filemode.
-func newHeader(req *Header) Header {
-	var h Header
-	copy(h[hdrOwnerOff:hdrOwnerOff+hdrOwnerLen], req[hdrOwnerOff:hdrOwnerOff+hdrOwnerLen])
-	copy(h[hdrTitleOff:hdrTitleOff+hdrTitleLen], req[hdrTitleOff:hdrTitleOff+hdrTitleLen])
-	copy(h[hdrMultiOff:hdrFilemodeOff+2], req[hdrMultiOff:hdrFilemodeOff+2])
-	h[hdrOwnerOff+hdrOwnerLen-1] = 0
-	h[hdrTitleOff+hdrTitleLen-1] = 0
-	return h
-}
 
 // ValidMailbox tells whether name is a BBS userid (is_validuserid()).
 func ValidMailbox(name string) bool {

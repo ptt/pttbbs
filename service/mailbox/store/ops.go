@@ -14,17 +14,31 @@ type Ref struct {
 	Filename string
 }
 
-// CreateRequest is a new mail.
+// CreateRequest is a new mail; texts are UTF-8.
 type CreateRequest struct {
 	Mailbox   string
 	Creator   string // userid or empty
 	Recipient string // userid or empty
-	// Header gives owner, title, filemode and multi.
-	Header  Header
-	Content []byte
+	Owner     string // as listed
+	Title     string
+	Filemode  uint16 // FILE_READ, FILE_MARKED, ... of the new mail
+	Money     uint32 // fileheader_t.multi
+	Content   []byte
 	// CopyOf copies the content of that mail (Content is ignored).
 	CopyOf *Ref
 }
+
+// EditRequest changes a mail; Content nil keeps the content.
+type EditRequest struct {
+	Owner    string
+	Title    string
+	Filemode uint16
+	Money    uint32
+	Content  []byte
+}
+
+// Codec is the encodings of the BBS the store writes the cache in.
+func (s *Store) Codec() Codec { return s.opts.Codec }
 
 func checkMailbox(mailbox string) error {
 	if !ValidMailbox(mailbox) {
@@ -45,7 +59,7 @@ func checkMail(mailbox, filename string) error {
 
 // stamp makes a new file in the cache, with a name no record (in a trash
 // too) has.
-func (s *Store) stamp(mailbox string) (string, Header, error) {
+func (s *Store) stamp(mailbox, lbox string) (string, Header, error) {
 	var taken []string
 	defer func() {
 		for _, p := range taken {
@@ -58,7 +72,7 @@ func (s *Store) stamp(mailbox string) (string, Header, error) {
 		if err != nil {
 			return "", h, err
 		}
-		_, err = getCopy(s.db, fileKey(lower(mailbox), h.Filename()))
+		_, err = getCopy(s.db, fileKey(lbox, h.Filename()))
 		if errors.Is(err, pebble.ErrNotFound) {
 			return path, h, nil
 		}
@@ -96,7 +110,11 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	if err := s.checkLocked(req.Mailbox); err != nil {
 		return nil, err
 	}
-	box, err := s.canonical(req.Mailbox)
+	lbox, pub, err := s.key(req.Mailbox)
+	if err != nil {
+		return nil, err
+	}
+	box, err := s.canonical(lbox, req.Mailbox)
 	if err != nil {
 		return nil, err
 	}
@@ -106,44 +124,54 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	}
 	var src *Mail
 	if req.CopyOf != nil {
-		if src, err = find(s.db, req.CopyOf.Mailbox, req.CopyOf.Filename); err != nil {
+		slbox, _, err := s.key(req.CopyOf.Mailbox)
+		if err != nil {
+			return nil, err
+		}
+		if src, err = find(s.db, slbox, req.CopyOf.Filename); err != nil {
 			return nil, err
 		}
 		if content, err = readContent(s.db, src.Blob, src.Size); err != nil {
 			return nil, err
 		}
 	}
-	path, stamped, err := s.stamp(box)
+	path, stamped, err := s.stamp(box, lbox)
 	if err != nil {
 		return nil, errorf(ErrCreate, "%s: %v", box, err)
 	}
-	linked := false
-	if src != nil && !src.Deleted {
-		linked = linkFile(s.cache.Path(src.Mailbox, src.Filename()), path) == nil
-	}
-	if !linked {
-		if err := os.WriteFile(path, content, 0644); err != nil {
+	var fileSize uint64
+	if src != nil && !src.Deleted &&
+		linkFile(s.cache.Path(src.Mailbox, src.Filename()), path) == nil {
+		fileSize = src.FileSize
+	} else {
+		out := s.opts.Codec.ContentOut(content)
+		if err := os.WriteFile(path, out, 0644); err != nil {
 			os.Remove(path)
 			return nil, errorf(ErrCreate, "%s: %v", box, err)
 		}
+		fileSize = uint64(len(out))
 	}
 
-	h := newHeader(&req.Header)
-	h.SetFilename(stamped.Filename())
-	h.SetDate(stamped.Date())
-	h.SetModified(stamped.Modified())
 	c := s.newChange()
 	defer c.close()
 	m := &Mail{
-		ID:        s.newID(c),
-		Mailbox:   box,
-		Header:    h,
-		Creator:   req.Creator,
-		Recipient: req.Recipient,
-		Published: s.now(),
-		Blob:      HashContent(content),
-		Size:      uint64(len(content)),
+		ID:      s.newID(c),
+		Mailbox: box,
+		File:    stamped.Filename(),
+
+		MailboxPublished: pub,
+		Owner:            req.Owner,
+		Title:            req.Title,
+		Date:             stamped.Date(),
+		Money:            req.Money,
+		Creator:          req.Creator,
+		Recipient:        req.Recipient,
+		Published:        s.now(),
+		Blob:             HashContent(content),
+		Size:             uint64(len(content)),
+		FileSize:         fileSize,
 	}
+	m.SetFilemode(req.Filemode)
 	if src != nil {
 		m.CopyOf = src.ID
 	}
@@ -153,18 +181,32 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 		os.Remove(path)
 		return nil, errorf(ErrCreate, "%s: %v", box, err)
 	}
-	if err := s.cache.Append(box, &m.Header); err != nil {
+	h := m.Header(s.opts.Codec)
+	if err := s.cache.Append(box, &h); err != nil {
 		s.logf("append %s %s to .DIR: %v", box, m.Filename(), err)
 	}
-	if !m.Read() {
+	if !m.Read {
 		s.cache.Alert(box)
 	}
 	return m, nil
 }
 
+// records returns the mails of the mailbox of the account of mailbox.
+func (s *Store) records(mailbox string) ([]*Mail, error) {
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return nil, err
+	}
+	return records(s.db, lbox)
+}
+
 // findLive returns a mail not in the trash.
 func (s *Store) findLive(mailbox, filename string) (*Mail, error) {
-	m, err := find(s.db, mailbox, filename)
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return nil, err
+	}
+	m, err := find(s.db, lbox, filename)
 	if err != nil {
 		return nil, err
 	}
@@ -174,9 +216,9 @@ func (s *Store) findLive(mailbox, filename string) (*Mail, error) {
 	return m, nil
 }
 
-// Edit replaces the header (but its file name) of a mail, and its content
-// unless content is nil.
-func (s *Store) Edit(mailbox, filename string, h Header, content []byte) (*Mail, error) {
+// Edit replaces the owner, title and flags of a mail, and its content
+// unless e.Content is nil.
+func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err := checkMail(mailbox, filename); err != nil {
 		return nil, err
 	}
@@ -192,30 +234,34 @@ func (s *Store) Edit(mailbox, filename string, h Header, content []byte) (*Mail,
 	if err != nil {
 		return nil, err
 	}
-	h.SetFilename(m.Filename())
-	m.Header = h
+	m.Owner, m.Title, m.Money = e.Owner, e.Title, e.Money
+	m.SetFilemode(e.Filemode)
 	c := s.newChange()
 	defer c.close()
-	if content != nil {
-		nh := HashContent(content)
+	var out []byte
+	if e.Content != nil {
+		nh := HashContent(e.Content)
 		if nh != m.Blob {
 			c.ref(m.Blob, -1, nil)
-			c.ref(nh, 1, content)
+			c.ref(nh, 1, e.Content)
 			m.Blob = nh
 		}
-		m.Size = uint64(len(content))
+		m.Size = uint64(len(e.Content))
+		out = s.opts.Codec.ContentOut(e.Content)
+		m.FileSize = uint64(len(out))
 	}
 	m.Updated = s.now()
 	c.putRecord(m)
 	if err := s.commit(c); err != nil {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
-	if content != nil {
-		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), content); err != nil {
+	if out != nil {
+		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
 			s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
 		}
 	}
-	if err := s.cache.Replace(m.Mailbox, &m.Header); err != nil {
+	h := m.Header(s.opts.Codec)
+	if err := s.cache.Replace(m.Mailbox, &h); err != nil {
 		s.logf("replace %s %s in .DIR: %v", m.Mailbox, m.Filename(), err)
 	}
 	return m, nil
@@ -253,7 +299,7 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 	}
 	var ms []*Mail
 	if all {
-		recs, err := records(s.db, mailbox)
+		recs, err := s.records(mailbox)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -269,9 +315,9 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 	defer c.close()
 	var changed []*Mail
 	for _, m := range ms {
-		old := m.Header.Filemode()
+		old := m.Filemode()
 		if mode := fn(old); mode != old {
-			m.Header.SetFilemode(mode)
+			m.SetFilemode(mode)
 			c.putRecord(m)
 			changed = append(changed, m)
 		}
@@ -288,8 +334,11 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 	}
 	if all {
 		s.writeDir(changed[0].Mailbox, ms)
-	} else if err := s.cache.Replace(last.Mailbox, &last.Header); err != nil {
-		s.logf("replace %s %s in .DIR: %v", last.Mailbox, last.Filename(), err)
+	} else {
+		h := last.Header(s.opts.Codec)
+		if err := s.cache.Replace(last.Mailbox, &h); err != nil {
+			s.logf("replace %s %s in .DIR: %v", last.Mailbox, last.Filename(), err)
+		}
 	}
 	return len(changed), last, nil
 }
@@ -319,7 +368,7 @@ func (s *Store) SetModes(mailbox, filename string, set, clr uint16) (*Mail, erro
 func (s *Store) writeDir(mailbox string, ms []*Mail) {
 	hs := make([]Header, len(ms))
 	for i, m := range ms {
-		hs[i] = m.Header
+		hs[i] = m.Header(s.opts.Codec)
 	}
 	if err := s.cache.WriteDir(mailbox, hs); err != nil {
 		s.logf("write .DIR of %s: %v", mailbox, err)
@@ -395,7 +444,11 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 	if err := s.checkLocked(mailbox); err != nil {
 		return nil, err
 	}
-	m, err := find(s.db, mailbox, filename)
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return nil, err
+	}
+	m, err := find(s.db, lbox, filename)
 	if err != nil {
 		return nil, err
 	}
@@ -413,10 +466,10 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 	if err := s.commit(c); err != nil {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
-	if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), content); err != nil {
+	if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), s.opts.Codec.ContentOut(content)); err != nil {
 		s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
 	}
-	if recs, err := records(s.db, mailbox); err != nil {
+	if recs, err := records(s.db, lbox); err != nil {
 		s.logf("render %s: %v", mailbox, err)
 	} else {
 		s.writeDir(m.Mailbox, inbox(recs))
@@ -434,7 +487,11 @@ func (s *Store) Purge(mailbox, filename string) (int, error) {
 	if err := s.checkLocked(mailbox); err != nil {
 		return 0, err
 	}
-	m, err := find(s.db, mailbox, filename)
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return 0, err
+	}
+	m, err := find(s.db, lbox, filename)
 	if err != nil {
 		return 0, err
 	}
@@ -457,13 +514,13 @@ func (s *Store) PurgeOlder(days int) (int, error) {
 		return 0, errorf(ErrBadRequest, "days %d", days)
 	}
 	cutoff := s.now() - int64(days)*86400
-	boxes, err := s.Mailboxes()
+	boxes, err := s.listBoxes()
 	if err != nil {
 		return 0, err
 	}
 	total := 0
-	for _, box := range boxes {
-		n, err := s.purgeBox(box, cutoff)
+	for _, b := range boxes {
+		n, err := s.purgeBox(b.name, b.lbox, cutoff)
 		total += n
 		if err != nil {
 			return total, err
@@ -472,13 +529,13 @@ func (s *Store) PurgeOlder(days int) (int, error) {
 	return total, nil
 }
 
-func (s *Store) purgeBox(mailbox string, cutoff int64) (int, error) {
+func (s *Store) purgeBox(mailbox, lbox string, cutoff int64) (int, error) {
 	unlock := s.lock(mailbox)
 	defer unlock()
 	if s.checkLocked(mailbox) != nil {
 		return 0, nil // left for the next purge
 	}
-	recs, err := records(s.db, mailbox)
+	recs, err := records(s.db, lbox)
 	if err != nil {
 		return 0, err
 	}
@@ -498,14 +555,18 @@ func (s *Store) purgeBox(mailbox string, cutoff int64) (int, error) {
 	return n, s.commit(c)
 }
 
-// Get returns a mail (in the trash too) and its content.
+// Get returns a mail (in the trash too) and its content (UTF-8).
 func (s *Store) Get(mailbox, filename string) (*Mail, []byte, error) {
 	if err := checkMail(mailbox, filename); err != nil {
 		return nil, nil, err
 	}
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return nil, nil, err
+	}
 	snap := s.db.NewSnapshot()
 	defer snap.Close()
-	m, err := find(snap, mailbox, filename)
+	m, err := find(snap, lbox, filename)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -520,13 +581,13 @@ func (s *Store) List(mailbox string, trash, unreadOnly bool, offset, limit int) 
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, nil, err
 	}
-	recs, err := records(s.db, mailbox)
+	recs, err := s.records(mailbox)
 	if err != nil {
 		return 0, nil, err
 	}
 	var sel []*Mail
 	for _, m := range recs {
-		if m.Deleted == trash && (!unreadOnly || !m.Read()) {
+		if m.Deleted == trash && (!unreadOnly || !m.Read) {
 			sel = append(sel, m)
 		}
 	}
@@ -548,35 +609,4 @@ func (s *Store) List(mailbox string, trash, unreadOnly bool, offset, limit int) 
 		sel = sel[:limit]
 	}
 	return total, sel, nil
-}
-
-// Stats are the counts of a mailbox.
-type Stats struct {
-	Mails, Unread int
-	Bytes         uint64
-	Trash         int
-}
-
-// Stat counts a mailbox (zeros if it has nothing).
-func (s *Store) Stat(mailbox string) (Stats, error) {
-	var st Stats
-	if err := checkMailbox(mailbox); err != nil {
-		return st, err
-	}
-	recs, err := records(s.db, mailbox)
-	if err != nil {
-		return st, err
-	}
-	for _, m := range recs {
-		if m.Deleted {
-			st.Trash++
-			continue
-		}
-		st.Mails++
-		st.Bytes += m.Size
-		if !m.Read() {
-			st.Unread++
-		}
-	}
-	return st, nil
 }

@@ -22,7 +22,7 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	}
 	unlock := s.lock(mailbox)
 	defer unlock()
-	recs, err := records(s.db, mailbox)
+	recs, err := s.records(mailbox)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -33,7 +33,7 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	ms := inbox(recs)
 	hs := make([]Header, len(ms))
 	for i, m := range ms {
-		hs[i] = m.Header
+		hs[i] = m.Header(s.opts.Codec)
 	}
 	if err := s.cache.WriteDir(box, hs); err != nil {
 		return 0, 0, errorf(ErrStorage, "write .DIR of %s: %v", box, err)
@@ -48,7 +48,7 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 		if err != nil {
 			return len(ms), restored, err
 		}
-		if err := WriteFileAtomic(path, data); err != nil {
+		if err := WriteFileAtomic(path, s.opts.Codec.ContentOut(data)); err != nil {
 			return len(ms), restored, errorf(ErrStorage, "write %s: %v", path, err)
 		}
 		restored++
@@ -71,21 +71,26 @@ const (
 	importBatchBytes = 64 << 20
 )
 
-// Import reads a mailbox from its cache (.DIR and the files) and returns
+// Import reads a mailbox from its cache (.DIR and the files, taken in
+// UTF-8; the files stay as they are) and returns
 // the mails imported and those whose file is missing (skipped, and left
 // out of .DIR). A mailbox with records is refused unless replace. Large
 // mailboxes are committed in parts: a failed import is done again with
-// replace.
-func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
+// replace. With noSync, call Sync after the imports.
+func (s *Store) Import(mailbox string, replace, noSync bool) (int, int, error) {
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, 0, err
 	}
 	if err := s.noCache(); err != nil {
 		return 0, 0, err
 	}
+	lbox, pub, err := s.key(mailbox)
+	if err != nil {
+		return 0, 0, err
+	}
 	unlock := s.lock(mailbox)
 	defer unlock()
-	old, err := records(s.db, mailbox)
+	old, err := records(s.db, lbox)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -98,6 +103,7 @@ func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
 	}
 	if len(old) > 0 {
 		c := s.newChange()
+		c.noSync = noSync
 		for _, m := range old {
 			c.deleteRecord(m)
 			c.ref(m.Blob, -1, nil)
@@ -110,6 +116,7 @@ func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
 	}
 
 	c := s.newChange()
+	c.noSync = noSync
 	defer func() { c.close() }()
 	seen := map[string]bool{}
 	var kept []Header
@@ -131,18 +138,27 @@ func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
 		if published == 0 {
 			published = h.Modified()
 		}
+		content := s.opts.Codec.ContentIn(data)
 		m := &Mail{
-			ID:        s.newID(c),
-			Mailbox:   mailbox,
-			Header:    h,
-			Creator:   ownerUserid(&h),
-			Recipient: mailbox,
-			Published: published,
-			Blob:      HashContent(data),
-			Size:      uint64(len(data)),
+			ID:      s.newID(c),
+			Mailbox: mailbox,
+			File:    name,
+
+			MailboxPublished: pub,
+			Date:             h.Date(),
+			Creator:          ownerUserid(&h),
+			Recipient:        mailbox,
+			Published:        published,
+			Blob:             HashContent(content),
+			Size:             uint64(len(content)),
+			FileSize:         uint64(len(data)),
+		}
+		m.setFromHeader(&h, s.opts.Codec)
+		if h.Modified() > published {
+			m.Updated = h.Modified()
 		}
 		c.putRecord(m)
-		c.ref(m.Blob, 1, data)
+		c.ref(m.Blob, 1, content)
 		kept = append(kept, h)
 		if c.n >= importBatchMails || c.bytes >= importBatchBytes {
 			if err := s.commit(c); err != nil {
@@ -150,6 +166,7 @@ func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
 			}
 			c.close()
 			c = s.newChange()
+			c.noSync = noSync
 		}
 	}
 	if err := s.commit(c); err != nil {
@@ -163,15 +180,24 @@ func (s *Store) Import(mailbox string, replace bool) (int, int, error) {
 	return len(kept), missing, nil
 }
 
-// Drop removes a mailbox with its trash for good (the cache is left).
+// Drop removes a mailbox with its trash for good (the cache is left), of
+// every account of that userid: it is called once the account is gone.
 func (s *Store) Drop(mailbox string) (int, error) {
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, err
 	}
 	unlock := s.lock(mailbox)
 	defer unlock()
-	recs, err := records(s.db, mailbox)
-	if err != nil {
+	var recs []*Mail
+	p := append([]byte{pEntry}, lower(mailbox)+"#"...)
+	if err := scanPrefix(s.db, p, func(k, v []byte) error {
+		m, err := decodeMail(v)
+		if err != nil {
+			return errorf(ErrStorage, "record %x: %v", k, err)
+		}
+		recs = append(recs, m)
+		return nil
+	}); err != nil {
 		return 0, err
 	}
 	if len(recs) == 0 {
@@ -195,9 +221,14 @@ func (s *Store) Rename(from, to string) (int, error) {
 	if err := checkMailbox(to); err != nil {
 		return 0, err
 	}
+	// The account is renamed already: it is found by the new userid.
+	lto, pub, err := s.key(to)
+	if err != nil {
+		return 0, err
+	}
 	unlock := s.lock(from, to)
 	defer unlock()
-	recs, err := records(s.db, from)
+	recs, err := records(s.db, boxKey(from, pub))
 	if err != nil {
 		return 0, err
 	}
@@ -205,7 +236,7 @@ func (s *Store) Rename(from, to string) (int, error) {
 		return 0, errorf(ErrNoMailbox, "%s", from)
 	}
 	if lower(from) != lower(to) {
-		dst, err := records(s.db, to)
+		dst, err := records(s.db, lto)
 		if err != nil {
 			return 0, err
 		}
@@ -229,14 +260,29 @@ func (s *Store) Rename(from, to string) (int, error) {
 	return len(recs), s.commit(c)
 }
 
-// Mailboxes lists the mailboxes with records, as registered.
+// Mailboxes lists the mailboxes with records, as registered (those of
+// accounts gone too, until Verify fixes them).
 func (s *Store) Mailboxes() ([]string, error) {
+	bs, err := s.listBoxes()
+	var out []string
+	for _, b := range bs {
+		if len(out) == 0 || lower(out[len(out)-1]) != lower(b.name) {
+			out = append(out, b.name)
+		}
+	}
+	return out, err
+}
+
+type boxRef struct{ name, lbox string }
+
+// listBoxes lists the boxes with records, with their userids as registered.
+func (s *Store) listBoxes() ([]boxRef, error) {
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
 	if err != nil {
 		return nil, err
 	}
 	defer it.Close()
-	var out []string
+	var out []boxRef
 	for valid := it.First(); valid; {
 		k := it.Key()
 		i := bytes.IndexByte(k, 0)
@@ -247,10 +293,22 @@ func (s *Store) Mailboxes() ([]string, error) {
 		if err != nil {
 			return out, errorf(ErrStorage, "record %x: %v", k, err)
 		}
-		out = append(out, m.Mailbox)
+		out = append(out, boxRef{m.Mailbox, string(k[1:i])})
 		valid = it.SeekGE(prefixEnd(k[:i+1]))
 	}
 	return out, it.Error()
+}
+
+// gone tells if a box is not of the account of its userid now.
+func (s *Store) gone(name, lbox string) bool {
+	if s.opts.Published == nil {
+		return false
+	}
+	pub, err := s.opts.Published(name)
+	if errors.Is(err, ErrNoMailbox) {
+		return true
+	}
+	return err == nil && boxKey(name, pub) != lbox
 }
 
 // Report is what Verify found.
@@ -266,8 +324,9 @@ func (r *Report) problem(format string, args ...any) {
 }
 
 // Verify checks the records, their keys and the reference counts and
-// sizes of the contents; with fix, it repairs keys and counts (holding
-// all commits meanwhile). Records whose content is gone are only told.
+// sizes of the contents, and finds the mailboxes of accounts gone; with
+// fix, it repairs keys and counts and drops those mailboxes (holding all
+// commits meanwhile). Records whose content is gone are only told.
 func (s *Store) Verify(fix bool) (*Report, error) {
 	var r reader
 	if fix {
@@ -294,6 +353,7 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 	}
 	uses := map[BlobID]*blobUse{}
 	ids := map[uint64]string{}
+	boxes := map[string][]*Mail{}
 
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
 	if err != nil {
@@ -310,11 +370,12 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		rep.Records++
 		lbox := string(k[1:i])
 		id := binary.BigEndian.Uint64(k[i+1:])
-		if id != m.ID || lower(m.Mailbox) != lbox {
+		if id != m.ID || m.box() != lbox {
 			rep.problem("record %x is %s %d", k, m.Mailbox, m.ID)
 			continue
 		}
 		ids[id] = lbox
+		boxes[lbox] = append(boxes[lbox], m)
 		if v, err := getCopy(r, fileKey(lbox, m.Filename())); err != nil || len(v) != 8 || binary.BigEndian.Uint64(v) != id {
 			rep.problem("%s %s: file key does not name %d", m.Mailbox, m.Filename(), id)
 			if fix {
@@ -339,6 +400,30 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 	}
 	if err := it.Close(); err != nil {
 		return nil, err
+	}
+
+	// Mailboxes of accounts gone (whose drop failed).
+	gone := map[string]bool{}
+	for lbox, ms := range boxes {
+		if !s.gone(ms[0].Mailbox, lbox) {
+			continue
+		}
+		gone[lbox] = true
+		rep.problem("%s: %d mails of an account gone", lbox, len(ms))
+		if !fix {
+			continue
+		}
+		for _, m := range ms {
+			b.Delete(entryKey(lbox, m.ID), nil)
+			b.Delete(fileKey(lbox, m.Filename()), nil)
+			b.Delete(idKey(m.ID), nil)
+			if u := uses[m.Blob]; u != nil {
+				if u.refs--; u.refs == 0 {
+					delete(uses, m.Blob)
+				}
+			}
+		}
+		b.Delete(statsKey(lbox), nil)
 	}
 
 	// File keys naming no record.
@@ -376,6 +461,31 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		return nil, err
 	}
 
+	// The counts of each mailbox.
+	if err := scan(r, pStats, func(k, v []byte) {
+		if _, ok := boxes[string(k[1:])]; !ok {
+			rep.problem("counts of %s, which has no mail", k[1:])
+			if fix {
+				b.Delete(k, nil)
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	for lbox, ms := range boxes {
+		if gone[lbox] {
+			continue
+		}
+		want := count(ms)
+		v, err := getCopy(r, statsKey(lbox))
+		if got, derr := decodeStats(v); err != nil || derr != nil || got != want {
+			rep.problem("%s: counts %+v, not %+v", lbox, got, want)
+			if fix {
+				b.Set(statsKey(lbox), want.encode(), nil)
+			}
+		}
+	}
+
 	// Contents: references and sizes.
 	seen := map[BlobID]bool{}
 	var blobErr error
@@ -389,14 +499,16 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		seen[h] = true
 		rep.Blobs++
 		d := &decoder{b: v}
-		meta := blobMeta{refs: d.uvarint(), size: d.uvarint()}
+		meta := decodeBlobMeta(d)
 		u := uses[h]
 		if u == nil {
-			rep.problem("content %s: %d references, none used", h, meta.refs)
 			if fix {
 				b.Delete(k, nil)
-				p := chunkPrefix(h)
+				p := chunkPrefix(meta.id)
 				b.DeleteRange(p, prefixEnd(p), nil)
+			}
+			if len(gone) == 0 {
+				rep.problem("content %s: %d references, none used", h, meta.refs)
 			}
 			return
 		}
@@ -407,7 +519,7 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 				b.Set(k, meta.encode(), nil)
 			}
 		}
-		if _, err := readContent(r, h, meta.size); err != nil {
+		if _, err := readChunks(r, h, meta.id, meta.size); err != nil {
 			var e *Error
 			if !errors.As(err, &e) {
 				blobErr = err
@@ -432,6 +544,22 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		}
 	}
 	return rep, nil
+}
+
+// scanPrefix calls fn with the keys starting with p and their values,
+// until fn fails.
+func scanPrefix(r reader, p []byte, fn func(k, v []byte) error) error {
+	it, err := r.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
+	if err != nil {
+		return err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		if err := fn(it.Key(), it.Value()); err != nil {
+			return err
+		}
+	}
+	return it.Error()
 }
 
 // scan calls fn with the keys starting with p and their values.

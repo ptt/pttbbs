@@ -28,16 +28,14 @@ func TestBBSCache(t *testing.T) {
 	}
 	defer st.Close()
 
-	var h store.Header
-	h.SetOwner("Alice")
-	h.SetTitle([]byte("hello"))
-	h.SetFilemode(store.FileRead)
-	m1, err := st.Create(store.CreateRequest{Mailbox: "Tester", Header: h, Content: []byte("one")})
+	req := store.CreateRequest{Mailbox: "Tester", Owner: "Alice", Title: "hello",
+		Filemode: store.FileRead, Content: []byte("one")}
+	m1, err := st.Create(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m1.Header.Date() == "" || m1.Header.Modified() < time.Now().Unix()-60 {
-		t.Errorf("stamp: %q %d", m1.Header.Date(), m1.Header.Modified())
+	if m1.Date == "" || m1.Published < time.Now().Unix()-60 {
+		t.Errorf("stamp: %q %d", m1.Date, m1.Published)
 	}
 	path := c.Path("Tester", m1.Filename())
 	if path != filepath.Join("home", "T", "Tester", m1.Filename()) {
@@ -46,7 +44,8 @@ func TestBBSCache(t *testing.T) {
 	if b, _ := os.ReadFile(path); string(b) != "one" {
 		t.Errorf("file %q", b)
 	}
-	m2, err := st.Create(store.CreateRequest{Mailbox: "Tester", Header: h, Content: []byte("two")})
+	req.Content = []byte("two")
+	m2, err := st.Create(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +63,8 @@ func TestBBSCache(t *testing.T) {
 	if n := names(); len(n) != 2 || n[0] != m1.Filename() || n[1] != m2.Filename() {
 		t.Fatalf(".DIR = %v", n)
 	}
-	h.SetTitle([]byte("edited"))
-	if _, err := st.Edit("Tester", m1.Filename(), h, nil); err != nil {
+	if _, err := st.Edit("Tester", m1.Filename(), store.EditRequest{Owner: "Alice", Title: "edited",
+		Filemode: store.FileRead}); err != nil {
 		t.Fatal(err)
 	}
 	hs, _ := c.ReadDir("Tester")
@@ -88,7 +87,7 @@ func TestBBSCache(t *testing.T) {
 	if n, restored, err := st.Render("Tester"); err != nil || n != 2 || restored != 1 {
 		t.Errorf("render: %v %d %d", err, n, restored)
 	}
-	if n, missing, err := st.Import("Tester", true); err != nil || n != 2 || missing != 0 {
+	if n, missing, err := st.Import("Tester", true, false); err != nil || n != 2 || missing != 0 {
 		t.Errorf("import: %v %d %d", err, n, missing)
 	}
 	if rep, err := st.Verify(false); err != nil || !rep.OK {

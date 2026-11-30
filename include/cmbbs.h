@@ -439,6 +439,7 @@ int mail_internet(const char *fpath, const char *title, const char *rcpt,
                   const char *from);
 int mail_ziphome(const char *userid, const char *rcpt);
 int get_mail_user(const char *userid, char *out_userid, int *out_rejects);
+int get_user_firstlogin(const char *userid, uint32_t *out_firstlogin);
 int deliver_home_mail(const char *userid, const char *owner, const char *title,
                       const char *content, size_t len);
 int deliver_home_mail_file(const char *userid, const char *owner,

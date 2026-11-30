@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"pttbbs/mailbox/store"
 )
@@ -151,9 +152,10 @@ func (s *Server) serve(l net.Listener) error {
 }
 
 type boxRequest struct {
-	args []string
-	r    *bufio.Reader
-	w    *bufio.Writer
+	codec store.Codec
+	args  []string
+	r     *bufio.Reader
+	w     *bufio.Writer
 }
 
 func (q *boxRequest) ok(format string, args ...any) {
@@ -210,7 +212,7 @@ func (q *boxRequest) payload(n int) ([]byte, error) {
 	return b, nil
 }
 
-func (q *boxRequest) record(m *store.Mail) { q.w.Write(m.Entry()) }
+func (q *boxRequest) record(m *store.Mail) { q.w.Write(m.Entry(q.codec)) }
 
 // word is "-" as the empty word.
 func word(s string) string {
@@ -265,7 +267,7 @@ func (s *Server) handle(conn net.Conn) {
 	if len(args) == 0 || args[0] == "" {
 		return
 	}
-	q := &boxRequest{args: args, r: r, w: w}
+	q := &boxRequest{codec: s.cfg.Store.Codec(), args: args, r: r, w: w}
 	if err := s.dispatchBox(q); err != nil {
 		w.Reset(conn) // drop a partial reply
 		q.fail(err)
@@ -296,13 +298,49 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		} else if len(a) != 4 {
 			return boxBad("copy_of needs a mailbox and a file name")
 		}
-		if req.Header, err = q.header(); err != nil {
+		h, err := q.header()
+		if err != nil {
 			return err
 		}
+		req.Owner, req.Title = q.codec.TextIn([]byte(h.Owner())), q.codec.TextIn(h.Title())
+		req.Filemode, req.Money = h.Filemode(), h.Multi()
 		if req.Content, err = q.payload(n); err != nil {
 			return err
 		}
+		req.Content = q.codec.ContentIn(req.Content)
 		m, err := st.Create(req)
+		if err != nil {
+			return err
+		}
+		q.ok("")
+		q.record(m)
+
+	case "CREATE_PRIVATE_MESSAGE_UTF8":
+		a, err := q.need(7, "CREATE_PRIVATE_MESSAGE_UTF8 <mailbox> <creator> <recipient> <filemode> <owner bytes> <title bytes> <content bytes>")
+		if err != nil {
+			return err
+		}
+		var n [4]int
+		for i, w := range a[3:7] {
+			if n[i], err = boxAtoi(w); err != nil {
+				return err
+			}
+		}
+		if n[1] > 64 || n[2] > 1024 || n[0] < 0 || n[0] > 0xffff {
+			return boxBad("owner or title too long")
+		}
+		var texts [3][]byte
+		for i, size := range n[1:] {
+			if texts[i], err = q.payload(size); err != nil {
+				return err
+			}
+			if !utf8.Valid(texts[i]) {
+				return &store.Error{Code: store.ErrInvalidBody.Code, Detail: "not UTF-8"}
+			}
+		}
+		m, err := st.Create(store.CreateRequest{Mailbox: s.userid(a[0]), Creator: word(a[1]),
+			Recipient: word(a[2]), Filemode: uint16(n[0]), Owner: string(texts[0]),
+			Title: string(texts[1]), Content: texts[2]})
 		if err != nil {
 			return err
 		}
@@ -327,13 +365,16 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		if err != nil {
 			return err
 		}
-		var content []byte
+		e := store.EditRequest{Owner: q.codec.TextIn([]byte(h.Owner())), Title: q.codec.TextIn(h.Title()),
+			Filemode: h.Filemode(), Money: h.Multi()}
 		if n != -1 {
-			if content, err = q.payload(n); err != nil {
+			b, err := q.payload(n)
+			if err != nil {
 				return err
 			}
+			e.Content = q.codec.ContentIn(b)
 		}
-		m, err := st.Edit(s.userid(a[0]), a[1], h, content)
+		m, err := st.Edit(s.userid(a[0]), a[1], e)
 		if err != nil {
 			return err
 		}
@@ -469,13 +510,17 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 
 	case "GET_PRIVATE_MESSAGE":
-		a, err := q.need(2, "GET_PRIVATE_MESSAGE <mailbox> <filename>")
+		a, err := q.need(2, "GET_PRIVATE_MESSAGE <mailbox> <filename> [utf8]")
 		if err != nil {
 			return err
 		}
 		m, data, err := st.Get(s.userid(a[0]), a[1])
 		if err != nil {
 			return err
+		}
+		// The storage encoding, as the file in the home, unless asked.
+		if len(a) < 3 || !strings.EqualFold(a[2], "utf8") {
+			data = q.codec.ContentOut(data)
 		}
 		q.ok("%d", len(data))
 		q.record(m)
@@ -504,19 +549,32 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		q.ok("%d %d", n, restored)
 
 	case "BBS_IMPORT_MAILBOX":
-		a, err := q.need(1, "BBS_IMPORT_MAILBOX <mailbox> [replace]")
+		a, err := q.need(1, "BBS_IMPORT_MAILBOX <mailbox> [replace] [nosync]")
 		if err != nil {
 			return err
 		}
-		replace := len(a) > 1 && strings.EqualFold(a[1], "replace")
-		if len(a) > 1 && !replace {
-			return boxBad("not replace: %q", a[1])
+		var replace, noSync bool
+		for _, o := range a[1:] {
+			switch strings.ToLower(o) {
+			case "replace":
+				replace = true
+			case "nosync":
+				noSync = true
+			default:
+				return boxBad("not replace or nosync: %q", o)
+			}
 		}
-		n, missing, err := st.Import(s.userid(a[0]), replace)
+		n, missing, err := st.Import(s.userid(a[0]), replace, noSync)
 		if err != nil {
 			return err
 		}
 		q.ok("%d %d", n, missing)
+
+	case "BBS_SYNC":
+		if err := st.Sync(); err != nil {
+			return err
+		}
+		q.ok("0")
 
 	case "BBS_DROP_MAILBOX":
 		a, err := q.need(1, "BBS_DROP_MAILBOX <mailbox>")

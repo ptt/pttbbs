@@ -15,6 +15,36 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## mailbox: mailbox.svc 改存 UTF-8、信箱綁定帳號 (資料庫 layout 3)
+
+mailbox.svc 的資料庫改存 UTF-8 (跟 nest.svc 一樣，以後才能直接給 Lemmy)，已讀、標記等
+也改成獨立欄位，並記下每個信箱的計數。家目錄裡的 `.DIR` 和 `M.*` 照舊是 Big5；開了
+`CONFIG_MAILBOX` 時，mailer.svc 收到的站外信直接以 UTF-8 存進去，不再先轉成 Big5 而掉字
+(emoji 之類在 mbbsd 看到的檔案裡是 `?`，資料庫裡還在)。
+
+信箱的 key 改成「userid + 帳號的 firstlogin」，mailbox.svc 每次都到 `.PASSWDS` 查：
+刪掉帳號後有人重新註冊同一個 ID，就算當時 drop 信箱失敗也看不到前一個人的信
+(`mailbox.ctl verify -fix` 會清掉這種信箱)。信的內容改用流水號當 key，匯入時依序寫入，
+`import-all` 也不再每個信箱都 fsync，只在最後 sync 一次。
+
+已經用舊版 `mailbox.ctl import-all` 匯入過的站，新的 mailbox.svc 會拒絕舊格式 (layout 1、2)，
+要重新匯入 (家目錄的信都在，只有垃圾桶會不見)：
+
+```bash
+pkill -TERM -x mailbox.svc
+mv db/mailbox.db db/mailbox.db.old
+make -C service/mailbox install
+bin/mailbox.svc
+bin/mailbox.ctl import-all -j 8
+bin/mailbox.ctl verify
+```
+
+> - mailer.svc 要一起更新 (`make -C service/mailer install` 後重開)。
+> - 家目錄還在、帳號已經不在的信箱不會匯入，結尾的 `without an account` 是它們的數量。
+> - 帳號的 firstlogin 被改掉的話，那個帳號會看不到原本的信；要改時先 `mailbox.ctl drop` 再重新 `import`。
+> - 確認沒問題後可以刪掉 `db/mailbox.db.old`。
+
+---
 ## tmp: 只放暫存檔；刪除的帳號、看板改放 purged/
 
 `tmp/` 以前混著各 process 的暫存檔、快取和要留著的東西（被刪帳號的 home、

@@ -34,6 +34,10 @@ func (bbsLib) DeliverHomeMail(userid string, owner, title, content []byte) error
 	return bbs.DeliverHomeMail(userid, owner, title, content)
 }
 
+func (bbsLib) DeliverMailboxUTF8(userid, owner, title, content string) error {
+	return bbs.DeliverMailboxUTF8(userid, owner, title, content)
+}
+
 func forkDaemon() error {
 	execPath, err := os.Executable()
 	if err != nil {
@@ -172,6 +176,7 @@ func main() {
 		MaxAge:      *maxAge,
 		ConfFile:    *confFile,
 		Verbose:     *verbose,
+		Mailbox:     bbs.MailboxEnabled(),
 	}, bbsLib{})
 	if err != nil {
 		log.Fatalf("[mailer.svc] %v", err)

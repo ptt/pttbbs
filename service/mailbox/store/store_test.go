@@ -50,7 +50,7 @@ func hdr(owner, title string, mode uint16) Header {
 func (e *testEnv) create(t *testing.T, box, title, content string) *Mail {
 	t.Helper()
 	m, err := e.s.Create(CreateRequest{Mailbox: box, Creator: "alice", Recipient: box,
-		Header: hdr("alice", title, 0), Content: []byte(content)})
+		Owner: "alice", Title: title, Content: []byte(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,11 +97,11 @@ func TestCreateListGet(t *testing.T) {
 	if m1.ID >= m2.ID || m2.Mailbox != "Bob" {
 		t.Fatalf("ids %d %d, mailbox %q", m1.ID, m2.ID, m2.Mailbox)
 	}
-	if m1.Header.Date() == "" || m1.Header.Modified() == 0 || fileTime(m1.Filename()) == 0 {
-		t.Errorf("stamp: %q %d", m1.Header.Date(), m1.Header.Modified())
+	if m1.Date == "" || m1.Published == 0 || fileTime(m1.Filename()) == 0 {
+		t.Errorf("stamp: %q %d", m1.Date, m1.Published)
 	}
-	if m1.Header.Owner() != "alice" || string(m1.Header.Title()) != "hello" {
-		t.Errorf("header: %q %q", m1.Header.Owner(), m1.Header.Title())
+	if m1.Owner != "alice" || m1.Title != "hello" || m1.FileSize != 5 {
+		t.Errorf("fields: %q %q %d", m1.Owner, m1.Title, m1.FileSize)
 	}
 	if got := fileContent(t, e.cache.Path("Bob", m1.Filename())); got != "first" {
 		t.Errorf("file = %q", got)
@@ -128,7 +128,7 @@ func TestCreateListGet(t *testing.T) {
 		t.Errorf("get missing: %v", err)
 	}
 	// Created read: no alert.
-	if _, err := e.s.Create(CreateRequest{Mailbox: "Bob", Header: hdr("Bob", "saved", FileRead),
+	if _, err := e.s.Create(CreateRequest{Mailbox: "Bob", Owner: "Bob", Title: "saved", Filemode: FileRead,
 		Content: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestCopyOfAndEdit(t *testing.T) {
 	e := newEnv(t)
 	orig := e.create(t, "Bob", "hi", "shared content")
 	cp, err := e.s.Create(CreateRequest{Mailbox: "Alice", Creator: "Alice", Recipient: "Bob",
-		Header: hdr("Bob", "hi", FileRead), CopyOf: &Ref{"bob", orig.Filename()}})
+		Owner: "Bob", Title: "hi", Filemode: FileRead, CopyOf: &Ref{"bob", orig.Filename()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,13 +163,12 @@ func TestCopyOfAndEdit(t *testing.T) {
 		t.Errorf("refs = %d", meta.refs)
 	}
 	// Editing one copy leaves the other.
-	h := hdr("Bob", "edited", FileRead)
-	h.SetFilename("ignored")
-	m, err := e.s.Edit("alice", cp.Filename(), h, []byte("new content"))
+	m, err := e.s.Edit("alice", cp.Filename(), EditRequest{Owner: "Bob", Title: "edited",
+		Filemode: FileRead, Content: []byte("new content")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Filename() != cp.Filename() || string(m.Header.Title()) != "edited" || m.Updated == 0 {
+	if m.Filename() != cp.Filename() || m.Title != "edited" || m.Updated == 0 {
 		t.Errorf("edit: %+v", m)
 	}
 	if fileContent(t, p1) != "shared content" || fileContent(t, p2) != "new content" {
@@ -183,7 +182,7 @@ func TestCopyOfAndEdit(t *testing.T) {
 		t.Errorf("refs after edit = %d", meta.refs)
 	}
 	// Header only.
-	if m, err = e.s.Edit("Alice", cp.Filename(), hdr("Bob", "t2", 0), nil); err != nil || m.Size != 11 {
+	if m, err = e.s.Edit("Alice", cp.Filename(), EditRequest{Owner: "Bob", Title: "t2"}); err != nil || m.Size != 11 {
 		t.Fatalf("edit header: %v %+v", err, m)
 	}
 	// A copy of a mail whose file is gone gets the content written.
@@ -224,8 +223,8 @@ func TestModes(t *testing.T) {
 		t.Errorf("unread = %d", total)
 	}
 	m, err := e.s.SetModes("Bob", a.Filename(), FileMarked|FileReplied, FileRead)
-	if err != nil || m.Header.Filemode() != FileMarked|FileReplied {
-		t.Fatalf("modes: %v %x", err, m.Header.Filemode())
+	if err != nil || m.Filemode() != FileMarked|FileReplied || m.Read || !m.Marked {
+		t.Fatalf("modes: %v %x", err, m.Filemode())
 	}
 	hs, _ = e.cache.ReadDir("Bob")
 	if hs[0].Filemode() != FileMarked|FileReplied {
@@ -262,7 +261,7 @@ func TestTrash(t *testing.T) {
 	if _, data, err := e.s.Get("Bob", a.Filename()); err != nil || string(data) != "aaa" {
 		t.Errorf("get from trash: %v %q", err, data)
 	}
-	if _, err := e.s.Edit("Bob", a.Filename(), Header{}, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := e.s.Edit("Bob", a.Filename(), EditRequest{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("edit in trash: %v", err)
 	}
 	m, err := e.s.Restore("Bob", a.Filename())
@@ -337,25 +336,26 @@ func TestImportRender(t *testing.T) {
 		named("M.1600000001.A.002", "x@example.org", 0, 0),
 		named("old", "carol.", 1500000000, 0),
 	})
-	n, missing, err := e.s.Import("Bob", false)
+	n, missing, err := e.s.Import("Bob", false, false)
 	if err != nil || n != 3 || missing != 1 {
 		t.Fatalf("import: %v %d %d", err, n, missing)
 	}
 	_, ms, _ := e.s.List("Bob", false, false, 0, 0)
 	if len(ms) != 3 || ms[0].Creator != "alice" || ms[1].Creator != "" || ms[2].Creator != "" ||
 		ms[0].Recipient != "Bob" || ms[0].Published != 1600000000 || ms[2].Published != 1500000000 ||
-		!ms[0].Read() {
+		!ms[0].Read || ms[0].Owner != "alice" || ms[0].Title != "t M.1600000000.A.001" ||
+		ms[2].Updated != 0 {
 		t.Fatalf("imported %+v %+v %+v", ms[0], ms[1], ms[2])
 	}
 	if got := e.dirNames(t, "Bob"); len(got) != 3 || got[1] != "M.1600000001.A.002" {
 		t.Errorf(".DIR = %v", got)
 	}
-	if _, _, err := e.s.Import("bob", false); !errors.Is(err, ErrMailboxExists) {
+	if _, _, err := e.s.Import("bob", false, false); !errors.Is(err, ErrMailboxExists) {
 		t.Errorf("import again: %v", err)
 	}
 	// Replace: records again from the cache.
 	os.Remove(e.cache.Path("Bob", "old"))
-	if n, missing, err = e.s.Import("Bob", true); err != nil || n != 2 || missing != 1 {
+	if n, missing, err = e.s.Import("Bob", true, false); err != nil || n != 2 || missing != 1 {
 		t.Fatalf("replace: %v %d %d", err, n, missing)
 	}
 	if _, found, _ := readBlobMeta(e.s.db, HashContent([]byte("three"))); found {
@@ -378,7 +378,7 @@ func TestImportRender(t *testing.T) {
 		t.Errorf("render of none: %v", err)
 	}
 	// An empty or missing .DIR imports nothing.
-	if n, _, err := e.s.Import("Empty", false); err != nil || n != 0 {
+	if n, _, err := e.s.Import("Empty", false, false); err != nil || n != 0 {
 		t.Errorf("import empty: %v %d", err, n)
 	}
 	e.verify(t)
@@ -399,7 +399,7 @@ func TestImportLarge(t *testing.T) {
 		order = append(order, named(name, "alice", 0, 0))
 	}
 	writeHome(t, e, "Bob", mails, order)
-	n, missing, err := e.s.Import("Bob", false)
+	n, missing, err := e.s.Import("Bob", false, false)
 	if err != nil || n != len(order) || missing != 0 {
 		t.Fatalf("import: %v %d %d", err, n, missing)
 	}
@@ -454,8 +454,10 @@ func TestVerifyFix(t *testing.T) {
 	a := e.create(t, "Bob", "a", "x")
 	e.create(t, "Bob", "b", "y")
 	// Break things: a wrong count, a stray file key, a missing id key.
-	e.s.db.Set(blobKey(a.Blob), blobMeta{refs: 5, size: 1}.encode(), pebble.Sync)
-	e.s.db.Set(fileKey("bob", "M.stray"), be64(999), pebble.Sync)
+	meta, _, _ := readBlobMeta(e.s.db, a.Blob)
+	meta.refs = 5
+	e.s.db.Set(blobKey(a.Blob), meta.encode(), pebble.Sync)
+	e.s.db.Set(fileKey(boxKey("bob", 0), "M.stray"), be64(999), pebble.Sync)
 	e.s.db.Delete(idKey(a.ID), pebble.Sync)
 	var junk BlobID
 	junk[0] = 1
@@ -500,16 +502,18 @@ func TestBackupReopen(t *testing.T) {
 }
 
 func TestEntry(t *testing.T) {
-	m := &Mail{ID: 7, Size: 9, Published: 10, Updated: 11, DeletedAt: 12, Deleted: true,
-		Creator: "a", Recipient: "b", DeletedBy: "abcdefghijklmnopq", Header: hdr("o", "t", 3)}
-	b := m.Entry()
+	m := &Mail{ID: 7, FileSize: 9, Published: 10, Updated: 11, DeletedAt: 12, Deleted: true,
+		Creator: "a", Recipient: "b", DeletedBy: "abcdefghijklmnopq", File: "M.1.A.001",
+		Owner: "o", Title: "\u6a19\u984c", Date: "11/30", Read: true, Marked: true, Money: 5}
+	b := m.Entry(Codec{})
 	if len(b) != EntrySize || EntrySize != 216 {
 		t.Fatalf("size %d", len(b))
 	}
-	d, err := DecodeEntry(b)
-	if err != nil || d.ID != 7 || d.Size != 9 || d.Published != 10 || d.Updated != 11 ||
+	d, err := DecodeEntry(b, Codec{})
+	if err != nil || d.ID != 7 || d.FileSize != 9 || d.Published != 10 || d.Updated != 11 ||
 		d.DeletedAt != 12 || d.Creator != "a" || d.Recipient != "b" ||
-		d.DeletedBy != "abcdefghijklmno" || d.Header != m.Header || !d.Deleted {
+		d.DeletedBy != "abcdefghijklmno" || !d.Deleted || d.File != m.File || d.Owner != "o" ||
+		d.Title != m.Title || d.Date != "11/30" || !d.Read || !d.Marked || d.Replied || d.Money != 5 {
 		t.Errorf("decoded %+v", d)
 	}
 }
@@ -578,6 +582,48 @@ func TestConcurrent(t *testing.T) {
 	n, err := e.s.PurgeOlder(0)
 	if err != nil || n != 20 {
 		t.Errorf("purge: %v %d", err, n)
+	}
+	e.verify(t)
+}
+
+func TestAccounts(t *testing.T) {
+	e := newEnv(t)
+	accounts := map[string]uint32{"bob": 100}
+	e.s.opts.Published = func(box string) (uint32, error) {
+		if p, ok := accounts[lower(box)]; ok {
+			return p, nil
+		}
+		return 0, errorf(ErrNoMailbox, "%s", box)
+	}
+	a := e.create(t, "Bob", "a", "x")
+	if a.MailboxPublished != 100 {
+		t.Fatalf("published %d", a.MailboxPublished)
+	}
+	// A new account of the same userid sees none of the mails before.
+	accounts["bob"] = 200
+	if n, _, err := e.s.List("Bob", false, false, 0, 0); err != nil || n != 0 {
+		t.Fatalf("list: %d %v", n, err)
+	}
+	if _, _, err := e.s.Get("Bob", a.Filename()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get: %v", err)
+	}
+	e.create(t, "Bob", "b", "x")
+	if rep, err := e.s.Verify(false); err != nil || rep.OK || len(rep.Problems) != 1 {
+		t.Fatalf("verify: %v %+v", err, rep)
+	}
+	if _, err := e.s.Verify(true); err != nil {
+		t.Fatal(err)
+	}
+	e.verify(t)
+	if n, _, err := e.s.List("Bob", false, false, 0, 0); err != nil || n != 1 {
+		t.Fatalf("list after fix: %d %v", n, err)
+	}
+	delete(accounts, "bob")
+	if _, err := e.s.Create(CreateRequest{Mailbox: "Bob", Content: []byte("y")}); !errors.Is(err, ErrNoMailbox) {
+		t.Fatalf("create without an account: %v", err)
+	}
+	if n, err := e.s.Drop("bob"); err != nil || n != 1 {
+		t.Fatalf("drop: %d %v", n, err)
 	}
 	e.verify(t)
 }

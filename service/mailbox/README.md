@@ -25,10 +25,20 @@ message **in a mailbox** (`bbs_mailbox`); copies share the same content
 (SHA-256, stored once) and their cache files are hard links. A copy made by
 `copy_of` points at the record it was copied from (`bbs_copy_of`).
 
-Each record keeps the `fileheader_t` of `.DIR` as it is (128 bytes, in the
-memory encoding): the file name (`M.*`), owner, date, title and filemode
-(`FILE_READ`, `FILE_MARKED`, `FILE_REPLIED`, `FILE_MULTI`). The file name
-names a mail within its mailbox, as `.DIR` does.
+Mails are kept in UTF-8, as Lemmy serves `private_message.content`
+(nest.svc keeps posts so too; gem.svc, which Lemmy does not serve, keeps
+the bytes of the files). A character split by an ANSI color (two colors)
+becomes SGR 66, as in nest.svc. The files of a home and `.DIR` are the BBS
+encodings (Big5-UAO by default): written from UTF-8 (`?` for what Big5-UAO
+lacks), read into UTF-8 when imported. So a mail from the Internet keeps
+everything it had in the database, whatever mbbsd can show.
+
+Besides Lemmy's fields, a record has the PTT ones as fields of their own:
+the file name (`M.*`, which names a mail within its mailbox, as `.DIR`
+does), the owner and title as listed, the date (`MM/DD`), `bbs_marked`,
+`bbs_replied`, `bbs_multi` and the `multi` of `fileheader_t` (money),
+the size of the content and of its file. The `fileheader_t` of `.DIR` and
+of the wire is made from them; `FILE_READ` is `read`.
 
 The order of a mailbox is the order of the ids (when the mails came), as
 `.DIR` appends.
@@ -48,13 +58,22 @@ One Pebble database, `$BBSHOME/db/mailbox.db/mailbox.pebble`:
 
 | Key | Value |
 |---|---|
-| `M next` | next id |
-| `M version` | layout of the keys (1) |
-| `E` lower(mailbox) `\0` id (8 bytes, big endian) | record |
-| `F` lower(mailbox) `\0` filename | id |
-| `I` id | lower(mailbox) |
-| `B` sha256 | references, size |
-| `C` sha256 index (4 bytes) | content, 256 KB per key |
+| `M next` | next id (of records and contents) |
+| `M version` | layout (3; layouts 1 and 2 keyed mailboxes by userid and contents by hash: import again) |
+| `E` box `\0` id (8 bytes, big endian) | record |
+| `F` box `\0` filename | id |
+| `I` id | box |
+| `B` sha256 | references, size, content id |
+| `C` content id (8 bytes) index (4 bytes) | content (UTF-8), 256 KB per key |
+| `S` box | counts: mails, unread, bytes of the files, trash (`BBS_STAT_MAILBOX`; written with each change, checked by `VERIFY`) |
+
+box is lower(userid) `#` the firstlogin of the account in 8 hex digits
+(Lemmy's `person.published`): mailbox.svc looks it up in `.PASSWDS` for
+each command, so a new account of a userid never sees the mails of the
+one before, even when `BBS_DROP_MAILBOX` failed as that was deleted.
+`VERIFY` lists the mailboxes of accounts gone and `fix` drops them.
+Contents are deduplicated by their SHA-256 but keyed by an id, so that
+the bulk of the data is written in order.
 
 ## Cache
 
@@ -82,13 +101,17 @@ malformed command).
 
 A mailbox is a BBS userid (case-insensitive; records keep it as
 registered). A mail is `<mailbox> <filename>`. `-` stands for an empty
-word. Records go over the wire as 216 bytes, little endian:
+word. Headers and contents go over the wire in the BBS encodings (headers
+in the memory encoding, contents in the storage encoding), as mbbsd and the
+tools use them; `CREATE_PRIVATE_MESSAGE_UTF8` and `GET_PRIVATE_MESSAGE ...
+utf8` take and give UTF-8 as the database keeps it. Records go over the
+wire as 216 bytes, little endian:
 
 ```c
 struct mail_entry {               /* 216 bytes */
     fileheader_t header;          /* as in .DIR, memory encoding */
     uint64_t id;                  /* private_message.id */
-    uint64_t bytes;               /* size of the content */
+    uint64_t bytes;               /* size of the file in the home */
     int64_t  published;
     int64_t  updated;             /* 0 if never edited */
     int64_t  deleted_at;          /* 0 unless in the trash */
@@ -102,6 +125,7 @@ struct mail_entry {               /* 216 bytes */
 |---|---|
 | `PING` | `PONG` |
 | `CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <bytes> [<copy_of mailbox> <copy_of filename>]` + header + content | `OK`, record. The header gives owner, title, filemode and multi; the file name, date and modified time are made by mailbox.svc. With `copy_of`, `bytes` is 0 and the content is that mail's (a hard link in the cache). |
+| `CREATE_PRIVATE_MESSAGE_UTF8 <mailbox> <creator> <recipient> <filemode> <owner bytes> <title bytes> <content bytes>` + owner + title + content, all UTF-8 | `OK`, record. As mailer.svc delivers mails from the Internet with `CONFIG_MAILBOX`, so nothing is lost to Big5 before the database |
 | `EDIT_PRIVATE_MESSAGE <mail> <bytes or -1>` + header [+ content] | `OK`, record: the header but its file name, and the content unless -1 |
 | `MARK_PRIVATE_MESSAGE_AS_READ <mailbox> <filename or *> <0 or 1>` | `OK <changed>` |
 | `BBS_SET_MAIL_MODES <mail> <set> <clear>` (filemode bits, decimal; cleared, then set) | `OK`, record |
@@ -109,11 +133,12 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_RESTORE_PRIVATE_MESSAGE <mail>` | `OK`, record |
 | `BBS_PURGE_PRIVATE_MESSAGES <days>` or `BBS_PURGE_PRIVATE_MESSAGES <mail>` | `OK <n>` |
 | `GET_PRIVATE_MESSAGES <mailbox> <inbox or trash> [<unread_only> [<offset> [<limit>]]]` | `OK <total> <n>`, n records: the inbox by id, the trash last deleted first; `limit` 0 or less is all |
-| `GET_PRIVATE_MESSAGE <mail>` | `OK <bytes>`, record, content (in the trash too) |
+| `GET_PRIVATE_MESSAGE <mail> [utf8]` | `OK <bytes>`, record, content (in the trash too): as the file in the home, or UTF-8 |
 | `BBS_STAT_MAILBOX <mailbox>` | `OK <mails> <unread> <bytes> <trash>` |
 | `BBS_RENDER_MAILBOX <mailbox>` | `OK <mails> <files restored>` |
-| `BBS_IMPORT_MAILBOX <mailbox> [replace]` | `OK <mails> <missing>`: from the cache files; `bbs_mailbox_exists` unless empty or `replace` |
-| `BBS_DROP_MAILBOX <mailbox>` | `OK <n>` (with its trash, for good) |
+| `BBS_IMPORT_MAILBOX <mailbox> [replace] [nosync]` | `OK <mails> <missing>`: from the cache files; `bbs_mailbox_exists` unless empty or `replace`; `bbs_couldnt_find_mailbox` if there is no such account; `nosync` commits without a sync (then `BBS_SYNC`) |
+| `BBS_SYNC` | `OK`: the commits so far are durable |
+| `BBS_DROP_MAILBOX <mailbox>` | `OK <n>` (with its trash, for good; of every account of that userid) |
 | `BBS_RENAME_MAILBOX <from> <to>` | `OK <n>` (creator, recipient and deleted_by naming `from` too) |
 | `BBS_MAILBOXES` | `OK <n>`, a mailbox per line |
 | `VERIFY [fix]` | `OK <ok> <records> <blobs> <n>`, n problems |
@@ -140,7 +165,7 @@ mailbox.ctl import <id> [-replace]
 mailbox.ctl render <id>           # .DIR again from the database
 mailbox.ctl render -all [-j 8]
 mailbox.ctl ls <id> [-trash]
-mailbox.ctl cat <id> <M.file>
+mailbox.ctl cat [-utf8] <id> <M.file>   # as in the home, or as kept (UTF-8)
 mailbox.ctl stat <id>
 mailbox.ctl trash <id>
 mailbox.ctl restore <id> <M.file>

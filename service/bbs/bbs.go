@@ -653,6 +653,18 @@ func LoadMailUser(userid string) (int, string, bool) {
 	return uid, C.GoString(&out[0]), rejects != 0
 }
 
+// UserPublished is the firstlogin of the account of userid (Lemmy's
+// person.published), and false if there is no such user.
+func UserPublished(userid string) (uint32, bool) {
+	cid := C.CString(userid)
+	defer C.free(unsafe.Pointer(cid))
+	var out C.uint32_t
+	if C.get_user_firstlogin(cid, &out) < 1 {
+		return 0, false
+	}
+	return uint32(out), true
+}
+
 // DeliverHomeMail puts a mail in the mailbox of userid (as registered) and
 // alerts the user if online: through mailbox.svc with CONFIG_MAILBOX. owner
 // and title are in the memory encoding, content in the storage encoding.
@@ -875,6 +887,39 @@ func deliverToMailbox(userid string, owner, title, content []byte) error {
 	fmt.Fprintf(w, "CREATE_PRIVATE_MESSAGE %s - %s %d\n", userid, userid, len(content))
 	w.Write(fh[:])
 	w.Write(content)
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	if uc, ok := conn.(*net.UnixConn); ok {
+		uc.CloseWrite()
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	if line = strings.TrimRight(line, "\n"); line != "OK" && !strings.HasPrefix(line, "OK ") {
+		return fmt.Errorf("mailbox.svc: %s", line)
+	}
+	return nil
+}
+
+// DeliverMailboxUTF8 puts a mail given in UTF-8 in the mailbox of userid
+// (as registered) kept by mailbox.svc (CONFIG_MAILBOX only), which keeps it
+// in UTF-8 and alerts the user if online.
+func DeliverMailboxUTF8(userid, owner, title, content string) error {
+	sock := filepath.Join(BBSHome(), "run", "mailbox.svc.sock")
+	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("mailbox.svc: %v", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	w := bufio.NewWriter(conn)
+	fmt.Fprintf(w, "CREATE_PRIVATE_MESSAGE_UTF8 %s - %s 0 %d %d %d\n", userid, userid,
+		len(owner), len(title), len(content))
+	w.WriteString(owner)
+	w.WriteString(title)
+	w.WriteString(content)
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("mailbox.svc: %v", err)
 	}

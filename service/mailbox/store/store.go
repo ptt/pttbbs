@@ -6,13 +6,19 @@
 // recipient's and the sender's copies are records of their own, sharing
 // the content (by SHA-256, with a reference count). Keys:
 //
-//	Mnext, Mversion              next id, layout of the keys
-//	E lower(mailbox) \0 be64(id) record (inbox and trash)
-//	F lower(mailbox) \0 filename be64(id)
-//	I be64(id)                   lower(mailbox)
-//	B sha256                     uvarint references, size
-//	C sha256 be32(index)         content, ChunkSize per key
-//	L lower(mailbox)             a lock (lock.go)
+//	Mnext, Mversion          next id (of records and contents), layout
+//	E box \0 be64(id)        record (inbox and trash)
+//	F box \0 filename        be64(id)
+//	S box                    counts (stats.go)
+//	I be64(id)               box
+//	B sha256                 uvarint references, size, content id
+//	C be64(content id) be32(index)  content, ChunkSize per key
+//	L lower(mailbox)         a lock (lock.go)
+//
+// box is lower(userid) "#" hex32(published), published being the
+// firstlogin of the account: a new account of the same userid never sees
+// the mails of the one before. Contents are keyed by an id rather than
+// their hash, so that the bulk of the data is written in order.
 //
 // Writes to a mailbox (with its cache) hold its striped lock throughout;
 // the reference counts and the batch are committed under a short global
@@ -86,7 +92,9 @@ const (
 // ChunkSize is how much content one key holds.
 const ChunkSize = 256 << 10
 
-const schemaVersion = 1
+// Layout 3 keys mailboxes by account and contents by id (layout 2 kept
+// UTF-8 and the flags as fields, layout 1 fileheader_t and the files).
+const schemaVersion = 3
 
 var (
 	keyNext    = []byte("Mnext")
@@ -96,6 +104,19 @@ var (
 var bloomFilter = bloom.FilterPolicy(10)
 
 func lower(mailbox string) string { return strings.ToLower(mailbox) }
+
+// boxKey names the mailbox of an account in the keys.
+func boxKey(mailbox string, published uint32) string {
+	return fmt.Sprintf("%s#%08x", lower(mailbox), published)
+}
+
+// boxName is the lower case userid of a box.
+func boxName(lbox string) string {
+	if i := strings.LastIndexByte(lbox, '#'); i >= 0 {
+		return lbox[:i]
+	}
+	return lbox
+}
 
 func be64(v uint64) []byte { return binary.BigEndian.AppendUint64(nil, v) }
 
@@ -118,10 +139,10 @@ func idKey(id uint64) []byte { return binary.BigEndian.AppendUint64([]byte{pID},
 
 func blobKey(h BlobID) []byte { return append([]byte{pBlob}, h[:]...) }
 
-func chunkPrefix(h BlobID) []byte { return append([]byte{pChunk}, h[:]...) }
+func chunkPrefix(id uint64) []byte { return binary.BigEndian.AppendUint64([]byte{pChunk}, id) }
 
-func chunkKey(h BlobID, i uint32) []byte {
-	return binary.BigEndian.AppendUint32(chunkPrefix(h), i)
+func chunkKey(id uint64, i uint32) []byte {
+	return binary.BigEndian.AppendUint32(chunkPrefix(id), i)
 }
 
 // prefixEnd is the first key after all keys starting with p.
@@ -154,6 +175,11 @@ type Options struct {
 	Logf func(format string, args ...any)
 	// Now is the clock (tests).
 	Now func() time.Time
+	// Codec is the encodings of the BBS (zero: Big5-UAO).
+	Codec Codec
+	// Published finds the firstlogin of the account of a mailbox, or
+	// ErrNoMailbox; nil takes 0 for all (tests, backups).
+	Published func(mailbox string) (uint32, error)
 }
 
 // DefaultDir is the directory of the database under BBSHOME.
@@ -272,6 +298,16 @@ func (s *Store) loadMeta() error {
 	if err := it.Close(); err != nil {
 		return err
 	}
+	it, err = s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pChunk}, UpperBound: []byte{pChunk + 1}})
+	if err != nil {
+		return err
+	}
+	if it.Last() && len(it.Key()) == 13 {
+		next = max(next, binary.BigEndian.Uint64(it.Key()[1:])+1)
+	}
+	if err := it.Close(); err != nil {
+		return err
+	}
 	s.nextID.Store(max(next, 1))
 	if err := s.loadLocks(); err != nil {
 		return err
@@ -284,7 +320,8 @@ func (s *Store) loadMeta() error {
 		return nil
 	}
 	if v != 0 {
-		return fmt.Errorf("mailbox: layout %d, not %d", v, schemaVersion)
+		return fmt.Errorf("mailbox: layout %d, not %d: move the database away "+
+			"and run mailbox.ctl import-all (the trash is lost)", v, schemaVersion)
 	}
 	if s.opts.ReadOnly {
 		return nil
@@ -325,6 +362,21 @@ func (s *Store) writeOpts() *pebble.WriteOptions {
 		return pebble.NoSync
 	}
 	return pebble.Sync
+}
+
+// Sync makes the commits so far durable (after imports without a sync).
+func (s *Store) Sync() error { return s.db.LogData(nil, pebble.Sync) }
+
+// key is the box of the account of mailbox, and its published.
+func (s *Store) key(mailbox string) (string, uint32, error) {
+	if s.opts.Published == nil {
+		return boxKey(mailbox, 0), 0, nil
+	}
+	pub, err := s.opts.Published(mailbox)
+	if err != nil {
+		return "", 0, err
+	}
+	return boxKey(mailbox, pub), pub, nil
 }
 
 func (s *Store) now() int64 { return s.opts.Now().Unix() }
@@ -387,7 +439,7 @@ func readUvarint(r reader, key []byte) (uint64, error) {
 	return n, nil
 }
 
-type blobMeta struct{ refs, size uint64 }
+type blobMeta struct{ refs, size, id uint64 }
 
 func readBlobMeta(r reader, h BlobID) (blobMeta, bool, error) {
 	v, err := getCopy(r, blobKey(h))
@@ -398,20 +450,36 @@ func readBlobMeta(r reader, h BlobID) (blobMeta, bool, error) {
 		return blobMeta{}, false, err
 	}
 	d := &decoder{b: v}
-	m := blobMeta{refs: d.uvarint(), size: d.uvarint()}
+	m := decodeBlobMeta(d)
 	if d.err != nil {
 		return m, false, errorf(ErrStorage, "blob %s", h)
 	}
 	return m, true, nil
 }
 
+func decodeBlobMeta(d *decoder) blobMeta {
+	return blobMeta{refs: d.uvarint(), size: d.uvarint(), id: d.uvarint()}
+}
+
 func (m blobMeta) encode() []byte {
-	return binary.AppendUvarint(binary.AppendUvarint(nil, m.refs), m.size)
+	b := binary.AppendUvarint(binary.AppendUvarint(nil, m.refs), m.size)
+	return binary.AppendUvarint(b, m.id)
 }
 
 // readContent reads the content h of size bytes.
 func readContent(r reader, h BlobID, size uint64) ([]byte, error) {
-	p := chunkPrefix(h)
+	meta, ok, err := readBlobMeta(r, h)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errorf(ErrStorage, "content %s is gone", h)
+	}
+	return readChunks(r, h, meta.id, size)
+}
+
+func readChunks(r reader, h BlobID, id, size uint64) ([]byte, error) {
+	p := chunkPrefix(id)
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
 	if err != nil {
 		return nil, err
@@ -443,29 +511,28 @@ func readMail(r reader, key []byte) (*Mail, error) {
 	return m, nil
 }
 
-// find returns the mail filename of mailbox (in the trash too).
-func find(r reader, mailbox, filename string) (*Mail, error) {
-	lbox := lower(mailbox)
+// find returns the mail filename of a box (in the trash too).
+func find(r reader, lbox, filename string) (*Mail, error) {
 	v, err := getCopy(r, fileKey(lbox, filename))
 	if errors.Is(err, pebble.ErrNotFound) {
-		return nil, errorf(ErrNotFound, "%s %s", mailbox, filename)
+		return nil, errorf(ErrNotFound, "%s %s", boxName(lbox), filename)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if len(v) != 8 {
-		return nil, errorf(ErrStorage, "file key of %s %s", mailbox, filename)
+		return nil, errorf(ErrStorage, "file key of %s %s", lbox, filename)
 	}
 	m, err := readMail(r, entryKey(lbox, binary.BigEndian.Uint64(v)))
 	if errors.Is(err, pebble.ErrNotFound) {
-		return nil, errorf(ErrStorage, "%s %s: record gone", mailbox, filename)
+		return nil, errorf(ErrStorage, "%s %s: record gone", lbox, filename)
 	}
 	return m, err
 }
 
-// records returns the mails of a mailbox (inbox and trash) by id.
-func records(r reader, mailbox string) ([]*Mail, error) {
-	p := entryPrefix(lower(mailbox))
+// records returns the mails of a box (inbox and trash) by id.
+func records(r reader, lbox string) ([]*Mail, error) {
+	p := entryPrefix(lbox)
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
 	if err != nil {
 		return nil, err
@@ -482,9 +549,9 @@ func records(r reader, mailbox string) ([]*Mail, error) {
 	return out, it.Error()
 }
 
-// canonical is mailbox as its records spell it, or as given.
-func (s *Store) canonical(mailbox string) (string, error) {
-	p := entryPrefix(lower(mailbox))
+// canonical is mailbox as the records of box spell it, or as given.
+func (s *Store) canonical(lbox, mailbox string) (string, error) {
+	p := entryPrefix(lbox)
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
 	if err != nil {
 		return "", err
@@ -502,16 +569,19 @@ func (s *Store) canonical(mailbox string) (string, error) {
 
 // change is a batch of records and the reference counts it changes.
 type change struct {
-	b     *pebble.Batch
-	refs  map[BlobID]int64
-	data  map[BlobID][]byte
-	newID bool
-	bytes int
-	n     int
+	b      *pebble.Batch   // indexed: the counts are read through it
+	boxes  map[string]bool // boxes of the records changed
+	refs   map[BlobID]int64
+	data   map[BlobID][]byte
+	newID  bool
+	noSync bool
+	bytes  int
+	n      int
 }
 
 func (s *Store) newChange() *change {
-	return &change{b: s.db.NewBatch(), refs: map[BlobID]int64{}, data: map[BlobID][]byte{}}
+	return &change{b: s.db.NewIndexedBatch(), boxes: map[string]bool{},
+		refs: map[BlobID]int64{}, data: map[BlobID][]byte{}}
 }
 
 func (c *change) close() { c.b.Close() }
@@ -522,18 +592,20 @@ func (s *Store) newID(c *change) uint64 {
 }
 
 func (c *change) putRecord(m *Mail) {
-	lbox := lower(m.Mailbox)
+	lbox := m.box()
 	c.b.Set(entryKey(lbox, m.ID), m.encode(), nil)
 	c.b.Set(fileKey(lbox, m.Filename()), be64(m.ID), nil)
 	c.b.Set(idKey(m.ID), []byte(lbox), nil)
+	c.boxes[lbox] = true
 	c.n++
 }
 
 func (c *change) deleteRecord(m *Mail) {
-	lbox := lower(m.Mailbox)
+	lbox := m.box()
 	c.b.Delete(entryKey(lbox, m.ID), nil)
 	c.b.Delete(fileKey(lbox, m.Filename()), nil)
 	c.b.Delete(idKey(m.ID), nil)
+	c.boxes[lbox] = true
 	c.n++
 }
 
@@ -575,7 +647,7 @@ func (s *Store) commit(c *change) error {
 		case n == 0:
 			if exists {
 				c.b.Delete(blobKey(h), nil)
-				p := chunkPrefix(h)
+				p := chunkPrefix(m.id)
 				c.b.DeleteRange(p, prefixEnd(p), nil)
 			}
 			continue
@@ -584,7 +656,9 @@ func (s *Store) commit(c *change) error {
 			if !ok {
 				return errorf(ErrStorage, "content %s is gone", h)
 			}
-			writeChunks(c.b, h, data)
+			m.id = s.nextID.Add(1) - 1
+			c.newID = true
+			writeChunks(c.b, m.id, data)
 			m.size = uint64(len(data))
 		}
 		m.refs = uint64(n)
@@ -596,13 +670,22 @@ func (s *Store) commit(c *change) error {
 	if c.b.Empty() {
 		return nil
 	}
-	return c.b.Commit(s.writeOpts())
+	for lbox := range c.boxes {
+		if err := saveStats(c.b, lbox); err != nil {
+			return err
+		}
+	}
+	wo := s.writeOpts()
+	if c.noSync {
+		wo = pebble.NoSync
+	}
+	return c.b.Commit(wo)
 }
 
-func writeChunks(b *pebble.Batch, h BlobID, data []byte) {
+func writeChunks(b *pebble.Batch, id uint64, data []byte) {
 	for i := 0; i*ChunkSize < len(data) || i == 0; i++ {
 		end := min((i+1)*ChunkSize, len(data))
-		b.Set(chunkKey(h, uint32(i)), data[i*ChunkSize:end], nil)
+		b.Set(chunkKey(id, uint32(i)), data[i*ChunkSize:end], nil)
 		if end == len(data) {
 			break
 		}

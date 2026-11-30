@@ -24,6 +24,9 @@ func Socket(bbsHome string) string {
 type Client struct {
 	Socket  string
 	Timeout time.Duration // 0: none (imports take long)
+	// Codec is the encodings of the BBS: headers on the wire are in its
+	// memory encoding (zero: Big5-UAO).
+	Codec store.Codec
 }
 
 // Error is an ERR reply.
@@ -48,6 +51,7 @@ type Reply struct {
 	Words []string
 	R     *bufio.Reader
 	conn  net.Conn
+	codec store.Codec
 }
 
 // Close closes the connection of the reply.
@@ -68,7 +72,7 @@ func (r *Reply) Record() (*store.Mail, error) {
 	if _, err := io.ReadFull(r.R, b); err != nil {
 		return nil, err
 	}
-	return store.DecodeEntry(b)
+	return store.DecodeEntry(b, r.codec)
 }
 
 // Lines reads n lines.
@@ -118,13 +122,13 @@ func (c *Client) Do(line string, payload ...[]byte) (*Reply, error) {
 		return nil, &Error{Line: rest}
 	}
 	if resp == "PONG" {
-		return &Reply{Words: []string{"PONG"}, R: r, conn: conn}, nil
+		return &Reply{Words: []string{"PONG"}, R: r, conn: conn, codec: c.Codec}, nil
 	}
 	if resp != "OK" && !strings.HasPrefix(resp, "OK ") {
 		conn.Close()
 		return nil, fmt.Errorf("bad reply %q", resp)
 	}
-	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn}, nil
+	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn, codec: c.Codec}, nil
 }
 
 // Simple sends a command and returns the words of the reply.
@@ -180,6 +184,13 @@ func (c *Client) Create(box, creator, recipient string, h store.Header, content 
 	}
 	return c.record(fmt.Sprintf("CREATE_PRIVATE_MESSAGE %s %s %s %d", box, word(creator),
 		word(recipient), len(content)), h[:], content)
+}
+
+// CreateUTF8 adds a mail given in UTF-8 (owner, title and content), as
+// mailer.svc delivers mails from the Internet.
+func (c *Client) CreateUTF8(box, creator, recipient string, filemode uint16, owner, title string, content []byte) (*store.Mail, error) {
+	return c.record(fmt.Sprintf("CREATE_PRIVATE_MESSAGE_UTF8 %s %s %s %d %d %d %d", box, word(creator),
+		word(recipient), filemode, len(owner), len(title), len(content)), []byte(owner), []byte(title), content)
 }
 
 // Edit replaces the header (but its file name) and, unless nil, the
@@ -262,9 +273,19 @@ func (c *Client) List(box string, trash, unreadOnly bool, offset, limit int) (in
 	return int(r.Int(0)), out, nil
 }
 
-// Get returns a mail (in the trash too) and its content.
+// Get returns a mail (in the trash too) and its content in the storage
+// encoding, as in the home.
 func (c *Client) Get(box, filename string) (*store.Mail, []byte, error) {
-	r, err := c.Do(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s", box, filename))
+	return c.get(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s", box, filename))
+}
+
+// GetUTF8 is Get with the content in UTF-8, as the database keeps it.
+func (c *Client) GetUTF8(box, filename string) (*store.Mail, []byte, error) {
+	return c.get(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s utf8", box, filename))
+}
+
+func (c *Client) get(line string) (*store.Mail, []byte, error) {
+	r, err := c.Do(line)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -295,14 +316,23 @@ func (c *Client) Render(box string) (int, int, error) {
 }
 
 // Import imports a mailbox from its files; it returns the mails and
-// those whose file is missing.
-func (c *Client) Import(box string, replace bool) (int, int, error) {
+// those whose file is missing. With noSync, call Sync after the imports.
+func (c *Client) Import(box string, replace, noSync bool) (int, int, error) {
 	line := "BBS_IMPORT_MAILBOX " + box
 	if replace {
 		line += " replace"
 	}
+	if noSync {
+		line += " nosync"
+	}
 	w, err := c.Simple(line)
 	return pair(w, err)
+}
+
+// Sync makes the imports so far durable.
+func (c *Client) Sync() error {
+	_, err := c.Simple("BBS_SYNC")
+	return err
 }
 
 func pair(w []string, err error) (int, int, error) {

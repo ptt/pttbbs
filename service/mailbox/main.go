@@ -177,6 +177,13 @@ func main() {
 		CacheMB: *cacheMB,
 		Cache:   bbsCache{},
 		Logf:    log.Printf,
+		Codec:   store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
+		Published: func(box string) (uint32, error) {
+			if pub, ok := bbs.UserPublished(box); ok {
+				return pub, nil
+			}
+			return 0, &store.Error{Code: store.ErrNoMailbox.Code, Detail: box}
+		},
 	})
 	if err != nil {
 		log.Fatalf("[mailbox.svc] Open the database: %v", err)

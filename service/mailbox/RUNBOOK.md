@@ -78,7 +78,7 @@ log = ~/log/mailbox.backup.log
 ```
 mailbox.ctl stat <id>              # 信件數、未讀、大小、垃圾桶
 mailbox.ctl ls <id>                # 跟 .DIR 同順序；+ 未讀、m 標記、r 已回、* 多人
-mailbox.ctl cat <id> <M.file>      # 原始內容（Big5，不轉碼）
+mailbox.ctl cat <id> <M.file>      # 跟家目錄的檔案一樣（Big5）；-utf8 看資料庫裡的 UTF-8
 mailbox.ctl mailboxes | wc -l      # 資料庫裡有幾個信箱
 ```
 
@@ -113,10 +113,10 @@ mailbox.ctl mailboxes | wc -l      # 資料庫裡有幾個信箱
 
 ## 檢查資料庫
 
-- `mailbox.ctl verify`：檢查 key、reference count、內容大小；有問題就印出來並
-  回傳 1。
+- `mailbox.ctl verify`：檢查 key、reference count、內容大小，以及已經刪掉的帳號
+  留下的信箱（刪帳號時 drop 失敗）；有問題就印出來並回傳 1。
 - 有錯：先 `mailbox.ctl backup`，再 `mailbox.ctl verify -fix`（修 key 和
-  reference count；內容不見的信只會列出來，照上面用 `import -replace` 處理那個
+  reference count，丟掉刪掉的帳號留下的信箱；內容不見的信只會列出來，照上面用 `import -replace` 處理那個
   信箱）。`-fix` 執行時會擋住所有寫入，挑離峰時間跑。
 - 當機或斷電後：啟動 mailbox.svc，再 `mailbox.ctl verify`。
 

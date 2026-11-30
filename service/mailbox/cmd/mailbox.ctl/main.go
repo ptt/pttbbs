@@ -31,7 +31,7 @@ Commands:
   render <id> | render -all [-j N]
                                  Write .DIR again from the database
   ls [-trash] <id>               List the mails (or the trash)
-  cat <id> <M.file>              Print a mail (the bytes kept, not converted)
+  cat [-utf8] <id> <M.file>      Print a mail as in the home (-utf8: as kept)
   stat <id>                      Mails, unread, bytes, trash
   trash <id>                     List the trash
   restore <id> <M.file>          Put a mail of the trash back
@@ -83,6 +83,14 @@ func toTerm(b []byte) string {
 	return string(b)
 }
 
+// textToTerm converts UTF-8 (as the database keeps texts) for the terminal.
+func textToTerm(s string) string {
+	if termUTF8 {
+		return s
+	}
+	return string(big5uao.Encode(s))
+}
+
 // parse parses flags anywhere among the arguments and returns the others.
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
@@ -121,7 +129,8 @@ func run() int {
 	default:
 		return fail(fmt.Errorf("unknown -encoding %q", *encoding))
 	}
-	cl = &client.Client{Socket: *socket}
+	cl = &client.Client{Socket: *socket,
+		Codec: store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()}}
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.Usage = flag.Usage
@@ -166,7 +175,7 @@ func run() int {
 		if !ok {
 			return 2
 		}
-		n, missing, err := cl.Import(pos[0], *replace)
+		n, missing, err := cl.Import(pos[0], *replace, false)
 		if err != nil {
 			return fail(err)
 		}
@@ -212,11 +221,16 @@ func run() int {
 		fmt.Printf("%d mails\n", total)
 
 	case "cat":
+		asUTF8 := fs.Bool("utf8", false, "As the database keeps it (UTF-8), not as in the home")
 		pos, ok := need(2)
 		if !ok {
 			return 2
 		}
-		_, data, err := cl.Get(pos[0], pos[1])
+		get := cl.Get
+		if *asUTF8 {
+			get = cl.GetUTF8
+		}
+		_, data, err := get(pos[0], pos[1])
 		if err != nil {
 			return fail(err)
 		}
@@ -407,8 +421,8 @@ func modeFlags(m uint16) string {
 }
 
 func printMail(i int, m *store.Mail, trash bool) {
-	line := fmt.Sprintf("%4d %s %-20s %-13s %5s %8d %s", i, modeFlags(m.Header.Filemode()),
-		m.Filename(), m.Header.Owner(), m.Header.Date(), m.Size, toTerm(m.Header.Title()))
+	line := fmt.Sprintf("%4d %s %-20s %-13s %5s %8d %s", i, modeFlags(m.Filemode()),
+		m.Filename(), textToTerm(m.Owner), m.Date, m.FileSize, textToTerm(m.Title))
 	if trash {
 		line += fmt.Sprintf("  (deleted %s by %s)", time.Unix(m.DeletedAt, 0).Format("2006-01-02 15:04"), m.DeletedBy)
 	}
@@ -438,7 +452,7 @@ func importAll(bbsHome string, jobs int) int {
 		return fail(err)
 	}
 	jobs = max(jobs, 1)
-	var imported, skipped, failed, mails, missing, done atomic.Int64
+	var imported, skipped, orphans, failed, mails, missing, done atomic.Int64
 	ch := make(chan string)
 	var wg sync.WaitGroup
 	start := time.Now()
@@ -447,10 +461,12 @@ func importAll(bbsHome string, jobs int) int {
 		go func() {
 			defer wg.Done()
 			for id := range ch {
-				n, miss, err := cl.Import(id, false)
+				n, miss, err := cl.Import(id, false, true)
 				switch {
 				case client.IsCode(err, store.ErrMailboxExists.Code):
 					skipped.Add(1)
+				case client.IsCode(err, store.ErrNoMailbox.Code):
+					orphans.Add(1) // a home without an account
 				case err != nil:
 					failed.Add(1)
 					fmt.Fprintf(os.Stderr, "mailbox.ctl: %s: %v\n", id, err)
@@ -470,8 +486,12 @@ func importAll(bbsHome string, jobs int) int {
 	}
 	close(ch)
 	wg.Wait()
-	fmt.Printf("%d mailboxes imported (%d mails, %d missing files), %d skipped, %d failed in %s\n",
-		imported.Load(), mails.Load(), missing.Load(), skipped.Load(), failed.Load(),
+	// The imports commit without a sync.
+	if err := cl.Sync(); err != nil {
+		return fail(err)
+	}
+	fmt.Printf("%d mailboxes imported (%d mails, %d missing files), %d skipped, %d without an account, %d failed in %s\n",
+		imported.Load(), mails.Load(), missing.Load(), skipped.Load(), orphans.Load(), failed.Load(),
 		time.Since(start).Round(time.Second))
 	if failed.Load() > 0 {
 		return 1

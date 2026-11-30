@@ -106,13 +106,13 @@ func (s *Server) deliver(receiver string, raw []byte) (string, string) {
 		}
 		title = "來自 " + string(r)
 	}
-	// The title in the file is cut as in the fileheader.
-	title = s.codec.truncate(title, ttLen)
+	// Cut as in the fileheader for the files; mailbox.svc keeps it whole.
+	if !s.cfg.Mailbox {
+		title = s.codec.truncate(title, ttLen)
+	}
 
-	content := s.codec.toStorage(mailHeader(sender, title, time.Now()) + m.Body)
-	owner := s.codec.truncateMB(s.codec.toMB(ownerOf(sender)), ownerLen)
-	fhTitle := s.codec.truncateMB(s.codec.toMB(prettySubject(title)), ttLen)
-	if err := s.bbs.DeliverHomeMail(registered, owner, fhTitle, content); err != nil {
+	if err := s.deliverHome(registered, ownerOf(sender), prettySubject(title),
+		mailHeader(sender, title, time.Now())+m.Body); err != nil {
 		log.Printf("[mailer.svc] Deliver %s => %s: %v", sender, registered, err)
 		return statusErr, "cannot deliver"
 	}
@@ -126,9 +126,19 @@ func (s *Server) notify(userid, title, body string) error {
 	if uid < 1 {
 		return fmt.Errorf("no such user %s", userid)
 	}
-	title = s.codec.truncate(title, ttLen)
-	content := s.codec.toStorage(mailHeader(sysopOwner+" (系統通知)", title,
-		time.Now()) + body)
-	return s.bbs.DeliverHomeMail(registered, []byte(sysopOwner),
-		s.codec.toMB(title), content)
+	if !s.cfg.Mailbox {
+		title = s.codec.truncate(title, ttLen)
+	}
+	return s.deliverHome(registered, sysopOwner, title,
+		mailHeader(sysopOwner+" (系統通知)", title, time.Now())+body)
+}
+
+// deliverHome puts a mail (in UTF-8) in the mailbox of userid: as it is in
+// mailbox.svc with CONFIG_MAILBOX, else in the encodings of the files.
+func (s *Server) deliverHome(userid, owner, title, content string) error {
+	if s.cfg.Mailbox {
+		return s.bbs.DeliverMailboxUTF8(userid, owner, title, content)
+	}
+	return s.bbs.DeliverHomeMail(userid, s.codec.truncateMB(s.codec.toMB(owner), ownerLen),
+		s.codec.truncateMB(s.codec.toMB(title), ttLen), s.codec.toStorage(content))
 }

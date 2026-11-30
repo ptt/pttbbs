@@ -88,7 +88,7 @@ func TestBoxCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID == 0 || m.Size != 7 || m.Creator != "Alice" || m.Header.Owner() != "Alice" || m.Published == 0 {
+	if m.ID == 0 || m.Size != 7 || m.Creator != "Alice" || m.Owner != "Alice" || m.Published == 0 {
 		t.Fatalf("created %+v", m)
 	}
 	if b, _ := os.ReadFile(e.cache.Path("Tester", m.Filename())); string(b) != "content" {
@@ -130,7 +130,7 @@ func TestBoxCommands(t *testing.T) {
 	}
 
 	e2, err := cl.Edit("Tester", m.Filename(), boxHeader("Alice", "edited", 0), []byte("changed"))
-	if err != nil || string(e2.Header.Title()) != "edited" || e2.Updated == 0 || e2.Filename() != m.Filename() {
+	if err != nil || e2.Title != "edited" || e2.Updated == 0 || e2.Filename() != m.Filename() {
 		t.Fatalf("edit: %v %+v", err, e2)
 	}
 	if _, data, _ := cl.Get("Alice", cp.Filename()); string(data) != "content" {
@@ -147,7 +147,7 @@ func TestBoxCommands(t *testing.T) {
 		t.Errorf("mark unread: %d", n)
 	}
 	if mm, err := cl.SetModes("Tester", m.Filename(), store.FileMarked, 0); err != nil ||
-		mm.Header.Filemode() != store.FileMarked {
+		mm.Filemode() != store.FileMarked {
 		t.Errorf("modes: %v", err)
 	}
 	if st, err := cl.Stat("tester"); err != nil || st != (store.Stats{Mails: 2, Unread: 1, Bytes: 10}) {
@@ -225,14 +225,14 @@ func TestBoxImport(t *testing.T) {
 	h.SetFilename("M.1600000002.A.003")
 	hs = append(hs, h)
 	e.cache.WriteDir("Tester", hs)
-	n, missing, err := e.cl.Import("tester", false)
+	n, missing, err := e.cl.Import("tester", false, false)
 	if err != nil || n != 2 || missing != 1 {
 		t.Fatalf("import: %v %d %d", err, n, missing)
 	}
-	if _, _, err := e.cl.Import("Tester", false); !client.IsCode(err, "bbs_mailbox_exists") {
+	if _, _, err := e.cl.Import("Tester", false, false); !client.IsCode(err, "bbs_mailbox_exists") {
 		t.Errorf("import again: %v", err)
 	}
-	if n, _, err := e.cl.Import("Tester", true); err != nil || n != 2 {
+	if n, _, err := e.cl.Import("Tester", true, true); err != nil || n != 2 {
 		t.Errorf("replace: %v %d", err, n)
 	}
 }
@@ -286,5 +286,30 @@ func TestBoxLocks(t *testing.T) {
 	}
 	if m, err := cl.Metrics(); err != nil || !strings.Contains(m, "level") {
 		t.Errorf("metrics: %v %q", err, m)
+	}
+}
+
+func TestBoxUTF8(t *testing.T) {
+	e := newBoxEnv(t)
+	cl := e.cl
+	m, err := cl.CreateUTF8("tester", "", "Tester", 0, "ming.", "\u4f60\u597d \U0001F600", []byte("\u5167\u5bb9 \U0001F600"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// On the wire the header is Big5 (memory encoding), decoded by the client.
+	if m.Owner != "ming." || m.Title != "\u4f60\u597d ?" || m.Read {
+		t.Fatalf("created %+v", m)
+	}
+	if b, _ := os.ReadFile(e.cache.Path("Tester", m.Filename())); string(b) != "\xa4\xba\xae\x65 ?" {
+		t.Errorf("file = %q", b)
+	}
+	if _, data, _ := cl.Get("Tester", m.Filename()); string(data) != "\xa4\xba\xae\x65 ?" {
+		t.Errorf("get = %q", data)
+	}
+	if _, data, _ := cl.GetUTF8("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
+		t.Errorf("get utf8 = %q", data)
+	}
+	if _, err := cl.CreateUTF8("Tester", "", "Tester", 0, "x", "t", []byte("\xa4\xba")); !client.IsCode(err, "invalid_body_field") {
+		t.Errorf("not UTF-8: %v", err)
 	}
 }

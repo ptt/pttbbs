@@ -22,7 +22,7 @@ func TestLocks(t *testing.T) {
 	}
 	_, err := e.s.Create(CreateRequest{Mailbox: "bob", Content: []byte("y")})
 	isLocked("create", err)
-	_, err = e.s.Edit("Bob", a.Filename(), a.Header, nil)
+	_, err = e.s.Edit("Bob", a.Filename(), EditRequest{})
 	isLocked("edit", err)
 	_, err = e.s.MarkRead("Bob", "*", true)
 	isLocked("mark", err)

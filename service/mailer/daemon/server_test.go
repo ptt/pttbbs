@@ -34,6 +34,7 @@ type fakeBBS struct {
 	mu      sync.Mutex
 	users   map[string]bool // registered id -> rejects outside mails
 	mails   []delivered
+	boxed   []delivered // through DeliverMailboxUTF8
 	failing bool
 }
 
@@ -54,6 +55,17 @@ func (f *fakeBBS) DeliverHomeMail(userid string, owner, title, content []byte) e
 	}
 	f.mails = append(f.mails, delivered{userid, big5uao.Decode(owner),
 		big5uao.Decode(title), big5uao.Decode(content)})
+	return nil
+}
+
+// DeliverMailboxUTF8 keeps the mail as mailbox.svc would (UTF-8).
+func (f *fakeBBS) DeliverMailboxUTF8(userid, owner, title, content string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing {
+		return fmt.Errorf("mailbox.svc down")
+	}
+	f.boxed = append(f.boxed, delivered{userid, owner, title, content})
 	return nil
 }
 
@@ -618,4 +630,22 @@ func FuzzDeliverAndSend(f *testing.F) {
 			s.out.remove(env)
 		}
 	})
+}
+
+func TestDeliverToMailboxUTF8(t *testing.T) {
+	s, bbs := newTestServer(t, "127.0.0.1:1")
+	s.cfg.Mailbox = true
+	raw := "From: someone <ming@gmail.com>\nSubject: =?UTF-8?B?8J+YgCBoaQ==?=\n" +
+		"Content-Type: text/plain; charset=utf-8\n\nbody \U0001F600\n"
+	if st, msg := s.deliver("tester.bbs", []byte(raw)); st != statusOK {
+		t.Fatalf("deliver = %s %s", st, msg)
+	}
+	if len(bbs.mails) != 0 || len(bbs.boxed) != 1 {
+		t.Fatalf("files %v, mailbox %v", bbs.mails, bbs.boxed)
+	}
+	d := bbs.boxed[0]
+	if d.userid != "Tester" || d.owner != "ming." || !strings.Contains(d.title, "\U0001F600") ||
+		!strings.Contains(d.content, "body \U0001F600") {
+		t.Errorf("delivered %+v", d)
+	}
 }

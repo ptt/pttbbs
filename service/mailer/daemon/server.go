@@ -84,6 +84,9 @@ type BBS interface {
 	// DeliverHomeMail puts a mail in the mailbox of userid. owner and
 	// title are in the memory encoding, content in the storage encoding.
 	DeliverHomeMail(userid string, owner, title, content []byte) error
+	// DeliverMailboxUTF8 puts a mail given in UTF-8 in the mailbox of
+	// userid kept by mailbox.svc (Config.Mailbox).
+	DeliverMailboxUTF8(userid, owner, title, content string) error
 }
 
 type Config struct {
@@ -101,6 +104,9 @@ type Config struct {
 	MaxAge     time.Duration // give up a mail not sent after this long
 	ConfFile   string        // mailer.svc.conf, for the plain receivers (see plain.go)
 	Verbose    bool
+	// Mailbox (CONFIG_MAILBOX): mails go to mailbox.svc in UTF-8, as it
+	// keeps them, rather than through the storage encoding.
+	Mailbox bool
 }
 
 type Server struct {

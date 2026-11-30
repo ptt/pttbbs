@@ -120,6 +120,20 @@ get_mail_user(const char *userid, char *out_userid, int *out_rejects)
     return uid;
 }
 
+/* Finds the firstlogin of the account of userid, which tells it from the
+ * accounts of that userid before; returns the uid as get_mail_user(). */
+int
+get_user_firstlogin(const char *userid, uint32_t *out_firstlogin)
+{
+    userec_t xuser;
+    int uid = passwd_load_user(userid, &xuser);
+
+    if (uid < 1)
+        return uid;
+    *out_firstlogin = (uint32_t)xuser.firstlogin;
+    return uid;
+}
+
 /* Starts a mail to the mailbox of userid (as registered), for the programs
  * outside mbbsd (which uses save_mailbox()): returns the file to write the
  * content to, in the storage encoding, or NULL if it failed. Finish it with
