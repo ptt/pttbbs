@@ -1,0 +1,225 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+
+// Package filecache keeps contents as files named by their SHA-256
+// (<dir>/<2 hex>/<64 hex>), for C clients that read a file (pagers,
+// mmap) instead of receiving the content: a service writes each content
+// once and hands out its path, which every client process then shares.
+//
+// Contents never change under a name, so there is nothing to invalidate.
+// The service owning the directory is its only writer: it scans the files
+// on Open, keeps their sizes in memory, and when the total goes over Max
+// removes the least recently used down to 90% of it. Use times are kept in
+// memory and written to the file's mtime at most hourly, so a restart
+// keeps a rough order (the directory may be on a noatime or tmpfs mount).
+// A file removed while a client has it open stays readable to that client.
+package filecache
+
+import (
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Key is the SHA-256 of a content.
+type Key [32]byte
+
+const touchEvery = time.Hour
+
+type file struct {
+	size    int64
+	used    time.Time // in memory
+	touched time.Time // the mtime on disk
+}
+
+// Cache is a directory of contents bounded by Max bytes.
+type Cache struct {
+	Dir string // absolute
+	Max int64
+
+	mu    sync.Mutex
+	files map[Key]*file
+	total int64
+}
+
+// Open scans dir (made if missing) and trims it to max bytes.
+func Open(dir string, max int64) (*Cache, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	// Paths go on reply lines of words.
+	if strings.ContainsAny(dir, " \t\r\n") {
+		return nil, fmt.Errorf("filecache: %q has white space", dir)
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, err
+	}
+	c := &Cache{Dir: dir, Max: max, files: map[Key]*file{}}
+	subs, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, sub := range subs {
+		if !sub.IsDir() || len(sub.Name()) != 2 {
+			continue
+		}
+		p := filepath.Join(dir, sub.Name())
+		ents, err := os.ReadDir(p)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range ents {
+			k, ok := parseName(e.Name())
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			// Left by a crash in the middle of Put, or not ours.
+			if !ok || !fi.Mode().IsRegular() || e.Name()[:2] != sub.Name() {
+				os.Remove(filepath.Join(p, e.Name()))
+				continue
+			}
+			c.files[k] = &file{size: fi.Size(), used: fi.ModTime(), touched: fi.ModTime()}
+			c.total += fi.Size()
+		}
+	}
+	c.mu.Lock()
+	c.trim(Key{})
+	c.mu.Unlock()
+	return c, nil
+}
+
+func parseName(name string) (Key, bool) {
+	var k Key
+	if len(name) != 2*len(k) {
+		return k, false
+	}
+	if _, err := hex.Decode(k[:], []byte(name)); err != nil || hex.EncodeToString(k[:]) != name {
+		return k, false
+	}
+	return k, true
+}
+
+// Path is where the content k is (or would be) kept.
+func (c *Cache) Path(k Key) string {
+	h := hex.EncodeToString(k[:])
+	return filepath.Join(c.Dir, h[:2], h)
+}
+
+// Stats are the number of files and their bytes.
+func (c *Cache) Stats() (int, int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.files), c.total
+}
+
+// Lookup returns the path of k if it is kept.
+func (c *Cache) Lookup(k Key) (string, bool) {
+	p := c.Path(k)
+	c.mu.Lock()
+	f, ok := c.files[k]
+	if !ok {
+		c.mu.Unlock()
+		return "", false
+	}
+	now := time.Now()
+	f.used = now
+	touch := now.Sub(f.touched) >= touchEvery
+	if touch {
+		f.touched = now
+	}
+	c.mu.Unlock()
+	if touch {
+		if err := os.Chtimes(p, now, now); err != nil {
+			// Removed behind our back.
+			c.drop(k)
+			return "", false
+		}
+	}
+	return p, true
+}
+
+// Put keeps data (whose SHA-256 is k) and returns its path. Contents
+// larger than a tenth of Max are not kept (ok false).
+func (c *Cache) Put(k Key, data []byte) (path string, ok bool, err error) {
+	if c.Max <= 0 || int64(len(data)) > c.Max/10 {
+		return "", false, nil
+	}
+	if p, ok := c.Lookup(k); ok {
+		return p, true, nil
+	}
+	p := c.Path(k)
+	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		return "", false, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return "", false, err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0644)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), p)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", false, err
+	}
+	now := time.Now()
+	c.mu.Lock()
+	if _, dup := c.files[k]; !dup {
+		c.files[k] = &file{size: int64(len(data)), used: now, touched: now}
+		c.total += int64(len(data))
+		c.trim(k)
+	}
+	c.mu.Unlock()
+	return p, true, nil
+}
+
+func (c *Cache) drop(k Key) {
+	c.mu.Lock()
+	if f, ok := c.files[k]; ok {
+		c.total -= f.size
+		delete(c.files, k)
+	}
+	c.mu.Unlock()
+}
+
+// trim removes the least recently used files but keep, when over Max,
+// down to 90% of it. Called with mu held.
+func (c *Cache) trim(keep Key) {
+	if c.total <= c.Max {
+		return
+	}
+	type item struct {
+		k    Key
+		used time.Time
+	}
+	items := make([]item, 0, len(c.files))
+	for k, f := range c.files {
+		if k != keep {
+			items = append(items, item{k, f.used})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].used.Before(items[j].used) })
+	low := c.Max / 10 * 9
+	for _, it := range items {
+		if c.total <= low {
+			break
+		}
+		os.Remove(c.Path(it.k))
+		c.total -= c.files[it.k].size
+		delete(c.files, it.k)
+	}
+}
