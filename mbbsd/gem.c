@@ -244,6 +244,20 @@ gem_fetch(const gmenu_t *pm, char *fpath, size_t sz)
 			   fpath);
 }
 
+// gem_fetch() for reading only: fpath may be the shared file cache of
+// gem.svc (returns 1: keep it), else the file in tmp/ (0: unlink it).
+static int
+gem_fetch_ro(const gmenu_t *pm, char *fpath, size_t sz)
+{
+    gem_entry_t *e = cur_entry(pm);
+    char tmp[PATHLEN];
+    if (!e || e->kind != GEM_KIND_FILE)
+	return -1;
+    snprintf(tmp, sizeof(tmp), "%s/%s", gem_tmpdir(), e->header.filename);
+    return gem_get_cached(pm->root, pm->sub, pm->m.now, e->header.filename,
+			  tmp, fpath, sz);
+}
+
 static int
 a_loadname(gmenu_t * pm)
 {
@@ -1391,7 +1405,8 @@ announce_cmd_select(cmd_ctx_t *ctx)
         static const more_hooks_t hooks = { .layers = layers,
                                             .title = "精華區閱讀" };
         int more_result;
-        if (gem_fetch(me, fname, sizeof(fname)) < 0) {
+        int shared = gem_fetch_ro(me, fname, sizeof(fname));
+        if (shared < 0) {
             gem_fail("讀取");
             return 0;
         }
@@ -1405,7 +1420,7 @@ announce_cmd_select(cmd_ctx_t *ctx)
                         "確定要選這篇嗎?[y/N]",
                         ans, sizeof(ans), LCECHO);
                 if (ans[0] == 'y') {
-                    // The caller reads the file (kept in tmp/).
+                    // The caller reads the file (in tmp/ or the cache).
                     strlcpy(cx->trans_buffer, fname, PATHLEN);
                     cx->sess->bReturnToRoot = 1;
                     if (currstat == OSONG) {
@@ -1416,7 +1431,8 @@ announce_cmd_select(cmd_ctx_t *ctx)
                     return 0;
                 }
             }
-            unlink(fname);
+            if (!shared)
+                unlink(fname);
             if (more_result == READ_PREV) {
                 if (--m->now < 0) {
                     m->now = 0;
@@ -1439,10 +1455,11 @@ announce_cmd_select(cmd_ctx_t *ctx)
                 break;
             fhdr = &m->header[m->now - m->page];
             if (cur_kind(me) != GEM_KIND_FILE ||
-                gem_fetch(me, fname, sizeof(fname)) < 0)
+                (shared = gem_fetch_ro(me, fname, sizeof(fname))) < 0)
                 break;
         }
-        unlink(fname);
+        if (!shared)
+            unlink(fname);
     } else if (kind == GEM_KIND_DIR) {
         int rv = a_menu_rec(m->header[m->now - m->page].title, fname,
                             m->level, m->bid, cx->trans_buffer,

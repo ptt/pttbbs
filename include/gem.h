@@ -101,6 +101,13 @@ char *gem_get_as(const char *root, const char *sub, int idx, const char *name,
 int gem_get_to_file(const char *root, const char *sub, int idx,
                     const char *name, const char *fpath);
 
+/* The content of a file as a file to read, its path in out: the file cache
+ * of gem.svc (returns 1; shared, do not change or remove it), or else
+ * fpath, written (returns 0). */
+int gem_get_cached(const char *root, const char *sub, int idx,
+                   const char *name, const char *fpath, char *out,
+                   size_t outsz);
+
 /* Adds an entry of kind (GEM_KIND_FILE with data, or GEM_KIND_DIR) at pos
  * (-1: at the end). An empty header.filename is made up; the entry is in
  * *out, its index the result. */

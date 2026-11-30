@@ -32,6 +32,10 @@ type Config struct {
 	Links map[string][]string
 	// Backup is the [backup] section: defaults of gem.ctl daily-backup.
 	Backup svcctl.Backup
+	// FileCacheDir keeps contents as files for GET_CACHED (filecache), at
+	// most FileCacheSize bytes (0: none).
+	FileCacheDir  string
+	FileCacheSize int64
 }
 
 // DefaultUserLimits are the quotas of a person's mail folder.
@@ -50,6 +54,9 @@ func DataDir(bbsHome string) string { return filepath.Join(bbsHome, "db", "gem.d
 // PebbleDir is the Pebble database inside the data directory.
 func PebbleDir(dataDir string) string { return filepath.Join(dataDir, "gem.pebble") }
 
+// FileCacheDir is the default directory of GET_CACHED: $BBSHOME/cache/gem.
+func FileCacheDir(bbsHome string) string { return filepath.Join(bbsHome, "cache", "gem") }
+
 // Socket is the default socket of gem.svc.
 func Socket(bbsHome string) string { return filepath.Join(bbsHome, "run", "gem.svc.sock") }
 
@@ -67,6 +74,9 @@ func Default(bbsHome string) *Config {
 		BBSHome:    bbsHome,
 		Links:      map[string][]string{},
 		Backup:     svcctl.DefaultBackup(),
+
+		FileCacheDir:  FileCacheDir(bbsHome),
+		FileCacheSize: 1 << 30,
 	}
 }
 
@@ -188,6 +198,7 @@ func setLimit(l *storage.Limits, key, val string) (bool, error) {
 //
 //	[global]
 //	cache_size_mb = 128
+//	file_cache_size = 1G  # files of GET_CACHED in file_cache_dir; 0: none
 //	[quota]
 //	nodes = 100000
 //	bytes = 1G
@@ -247,6 +258,10 @@ func Load(path, bbsHome string) (*Config, error) {
 				c.CacheMB, err = strconv.Atoi(v)
 			case "workers":
 				c.Workers, err = strconv.Atoi(v)
+			case "file_cache_dir":
+				c.FileCacheDir = expand(v, bbsHome)
+			case "file_cache_size":
+				c.FileCacheSize, err = ParseSize(v)
 			case "data_dir":
 				c.DataDir = expand(v, bbsHome)
 			case "unix_socket":

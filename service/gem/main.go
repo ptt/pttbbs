@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"pttbbs/bbs"
+	"pttbbs/filecache"
 	"pttbbs/gem/config"
 	"pttbbs/gem/daemon"
 	"pttbbs/gem/storage"
@@ -168,6 +169,15 @@ func main() {
 			}
 		}()
 	}
+	var files *filecache.Cache
+	if cfg.FileCacheSize > 0 {
+		if files, err = filecache.Open(cfg.FileCacheDir, cfg.FileCacheSize); err != nil {
+			log.Printf("[gem.svc] no file cache: %v", err)
+		} else {
+			n, total := files.Stats()
+			log.Printf("[gem.svc] file cache %s: %d files, %d of %d bytes", files.Dir, n, total, files.Max)
+		}
+	}
 	srv := daemon.New(daemon.Config{
 		BBSHome:    bbsHome,
 		UnixSocket: cfg.UnixSocket,
@@ -175,6 +185,7 @@ func main() {
 		Workers:    cfg.Workers,
 		Limits:     cfg.LimitsFor,
 		LinkFile:   cfg.LinkFile,
+		Files:      files,
 	}, st)
 	if err := srv.Start(); err != nil {
 		st.Close()

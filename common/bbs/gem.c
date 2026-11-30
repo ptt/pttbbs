@@ -479,6 +479,50 @@ gem_get_to_file(const char *root, const char *sub, int idx, const char *name,
     return 0;
 }
 
+int
+gem_get_cached(const char *root, const char *sub, int idx, const char *name,
+               const char *fpath, char *out, size_t outsz)
+{
+    char hdr[PATHLEN + 64];
+    reply_t r;
+
+    snprintf(hdr, sizeof(hdr), "GET_CACHED %s %s %d %s", root,
+             wire_path(sub), idx, name);
+    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+        return -1;
+    const char *path = r.nwords > 2 ? r.words[2] : "-";
+    if (strcmp(path, "-") != 0) {
+        reply_close(&r);
+        // Removed since (the cache was full): read it as GET.
+        if (strlen(path) >= outsz || access(path, R_OK) < 0) {
+            if (gem_get_to_file(root, sub, idx, name, fpath) < 0)
+                return -1;
+            strlcpy(out, fpath, outsz);
+            return 0;
+        }
+        strlcpy(out, path, outsz);
+        return 1;
+    }
+
+    size_t n = (size_t)word(&r, 0);
+    char *data = malloc(n + 1);
+    int fd = -1, ok = 0;
+    if (data && read_exact(&r, data, n) == 0 &&
+        (fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0)
+        ok = (n == 0 || towrite(fd, data, n) == (int)n);
+    if (fd >= 0)
+        close(fd);
+    free(data);
+    reply_close(&r);
+    if (!ok) {
+        if (!last_error[0])
+            set_error("bbs_gem_unavailable cannot write %s", fpath);
+        return -1;
+    }
+    strlcpy(out, fpath, outsz);
+    return 0;
+}
+
 static const char *
 kind_name(int kind)
 {

@@ -110,6 +110,14 @@ The database is in `$BBSHOME/db/gem.db/` (`gem.pebble/` the index,
 (`$BBSHOME/run/gem.svc.sock`), `-log` (`$BBSHOME/log/gem.svc.log`),
 `-cache-mb`, `-workers`.
 
+mbbsd reads an article as a file (the pager maps it). `GET_CACHED` writes
+each distinct content once to `$BBSHOME/cache/gem/<2 hex>/<sha256>`
+(`file_cache_dir`) and answers its path, which every mbbsd shares; gem.svc
+scans the directory on start up and removes the least recently used files
+when it grows over `file_cache_size` (1G; 0 turns it off). Mount it as a
+tmpfs to keep it off the disk. Links and contents too big for the cache come
+in the reply, as `GET`, and mbbsd writes them to `tmp/<pid>/gem/`.
+
 ## Importing
 
 ```
@@ -513,6 +521,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `LIST <root> <path> [<offset> [<limit> [<role>]]]` | `OK <count> <n> <files> <dirs> <links> <missing> <bytes> <depth>`, then n records |
 | `ENTRY <entry> [<role>]` | `OK <index> <target bytes>`, record, link target |
 | `GET <entry> [<role>]` | `OK <bytes> <mtime>`, content |
+| `GET_CACHED <entry> [<role>]` | `OK <bytes> <mtime> <file>` (shared, read only), or `OK <bytes> <mtime> -`, content |
 | `ADD <file\|dir> <root> <path> <pos> <bytes>` + header + content | `OK <index>`, record (an empty name is made up) |
 | `SET_HEADER <entry>` + header | `OK`, record |
 | `PUT <entry> <bytes>` + content | `OK` |

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"pttbbs/filecache"
 	"pttbbs/gem/legacy"
 	"pttbbs/gem/protocol"
 	"pttbbs/gem/storage"
@@ -38,6 +39,8 @@ type Config struct {
 	// LinkFile tells the file a link of root to target reads and writes,
 	// if its board may link to it (config.LinkFile). May be nil.
 	LinkFile func(root, target string) (string, bool)
+	// Files keeps the contents GET_CACHED hands out. May be nil.
+	Files *filecache.Cache
 }
 
 // Server answers the commands of gem.svc.
@@ -493,6 +496,25 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d %d", len(data), e.Mtime)
 		q.w.Write(data)
 		return nil
+
+	case "GET_CACHED":
+		// GET_CACHED <root> <path> <index> <name> [<role>]
+		//   -> OK <bytes> <mtime> <file>, the content in <file> (absolute,
+		//   shared: not to change or remove), or as GET with <file> "-"
+		//   (links, no cache).
+		a, err := q.need(4, "GET_CACHED <root> <path> <index> <name> [<role>]")
+		if err != nil {
+			return err
+		}
+		rf, err := readRef(a)
+		if err != nil {
+			return err
+		}
+		role, err := roleArg(a, 4)
+		if err != nil {
+			return err
+		}
+		return s.getCached(q, rf, role)
 
 	case "ADD":
 		// ADD <file|dir> <root> <path> <pos> <bytes>\n<header><content>
