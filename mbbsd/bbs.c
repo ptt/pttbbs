@@ -1835,9 +1835,10 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     if (!bof_bbs_post_version_matches(&ref, &ver))
         is_race_condition = 1;
     if (is_race_condition) {
-        // save to ~/buf.0
+        // save to ~/buf.0 (copied: tmp/ may be another file system)
         setuserfile(genbuf, "buf.0");
-        Rename(fpath, genbuf);
+        if (Copy(fpath, genbuf) == 0)
+            unlink(fpath);
         // alert uesr
         outs("\n\n" ANSI_COLOR(1;31) "檔案全被其他人修改過，無法寫入。\n"
              "新內容已存入您的暫存檔[0]。 請重新編輯。");
@@ -1919,7 +1920,8 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         if (dashf(fpath)) {
             char bufpath[PATHLEN];
             setuserfile(bufpath, "buf.0");
-            Rename(fpath, bufpath);
+            if (Copy(fpath, bufpath) == 0)
+                unlink(fpath);
         }
         outs("\n\n" ANSI_COLOR(1;31));
         outs(bof_fail_msg("檔案全被其他人修改過，無法寫入。"));

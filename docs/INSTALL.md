@@ -28,6 +28,22 @@ bbsadm 的 shell 設成 `/bin/sh`（或 csh、bash，選喜歡的即可）並設
 當然，你也可以用 adduser 或 useradd 等等程式幫忙建立與設定。
 其它環境（如 FreeBSD）請自行參照相關作業系統使用說明。
 
+（選用）`/home/bbs/tmp` 只放各 process 的暫存檔（`tmp/<pid>/`），開站時由
+`shmctl init` 清理，重開機不需保留，可以掛成 tmpfs 省下磁碟 I/O。在
+`/etc/fstab` 加入（要保留的東西放在 `purged/`，不受影響）：
+
+```fstab
+# Linux
+tmpfs  /home/bbs/tmp  tmpfs  rw,nosuid,nodev,noexec,noatime,size=2g,nr_inodes=1m,mode=0755,uid=bbs,gid=bbs  0 0
+# FreeBSD
+tmpfs  /home/bbs/tmp  tmpfs  rw,nosuid,noexec,size=2g,mode=0755,uid=bbs,gid=bbs  0  0
+```
+
+再執行 `mkdir -p /home/bbs/tmp && mount /home/bbs/tmp`。`uid`、`gid`、`mode`
+讓 bbs 能寫入；`size` 是上限，實際只用到檔案的大小。開機時 fstab 會在
+`rc.local` 之前掛好；若以 systemd service 啟動 BBS，請在 unit 加上
+`RequiresMountsFor=/home/bbs/tmp`。
+
 ## 以下用 bbsadm 的身份
 
 7. 您可以透過下列方式下載到本站的原始程式碼：

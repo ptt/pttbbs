@@ -39,6 +39,16 @@ mv ~/tmp/trackmail ~/purged/ 2>/dev/null
 # crontab 拿掉 "/bin/rm -f ~/tmp/*"
 ```
 
+`tmp/` 現在可以掛成 tmpfs（選用，fstab 的寫法見 [docs/INSTALL.md](docs/INSTALL.md)）。
+**一定要先把要留的東西搬到 `purged/` 再 mount**：mount 之後原本 `~/tmp` 的內容會被
+蓋住看不到，被刪的帳號就救不回來。
+
+```bash
+# 停站、搬完上面的東西之後，以 root
+echo 'tmpfs /home/bbs/tmp tmpfs rw,nosuid,nodev,noexec,noatime,size=2g,nr_inodes=1m,mode=0755,uid=bbs,gid=bbs 0 0' >> /etc/fstab
+mount /home/bbs/tmp && findmnt /home/bbs/tmp
+```
+
 ---
 ## mailbox: 信箱改由 mailbox.svc 保管 (CONFIG_MAILBOX)
 

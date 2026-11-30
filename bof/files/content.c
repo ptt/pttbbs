@@ -82,10 +82,12 @@ bof_files_replace_post(const char *path, const char *new_path,
                        const bof_post_version_t *ver, int keep_revision,
                        const char *rev_note, int *saved)
 {
-    struct stat st_pre, st_src, st_now;
+    struct stat st_pre, st_src, st_now, st_new;
     uint64_t hash;
     bof_error_t err = BOF_OK;
     int fd_src, fd_dest, rev = 0;
+    char stage[PATHLEN] = "";
+    const char *from = new_path;
 
     *saved = 0;
     if ((fd_src = open(path, O_RDONLY)) < 0)
@@ -105,6 +107,34 @@ bof_files_replace_post(const char *path, const char *new_path,
         hash_fd(fd_src, ver->size, &hash) != 0 || hash != ver->hash) {
         err = BOF_ERR_COULDNT_UPDATE_POST;
         goto out_unlocked;
+    }
+    // Only a rename within one file system is atomic: a draft on another
+    // (tmp/ on a tmpfs) is copied next to the post first.
+    if (fstat(fd_dest, &st_new) != 0) {
+        err = BOF_ERR_UNKNOWN;
+        goto out_unlocked;
+    }
+    if (st_new.st_dev != st_pre.st_dev) {
+        const char *slash = strrchr(path, '/');
+        int fd_new = open(new_path, O_RDONLY), fd_stage = -1, ok;
+
+        snprintf(stage, sizeof(stage), "%.*s.edit.%s.%d",
+                 slash ? (int)(slash - path + 1) : 0, path,
+                 slash ? slash + 1 : path, (int)getpid());
+        ok = fd_new >= 0 &&
+             (fd_stage = open(stage, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0 &&
+             copy_tail(fd_new, 0, fd_stage) == 0;
+        if (fd_new >= 0)
+            close(fd_new);
+        if (!ok) {
+            if (fd_stage >= 0)
+                close(fd_stage);
+            err = BOF_ERR_UNKNOWN;
+            goto out_unlocked;
+        }
+        close(fd_dest);
+        fd_dest = fd_stage;
+        from = stage;
     }
     flock(fd_src, LOCK_EX);
     if (fstat(fd_src, &st_src) != 0 || st_src.st_dev != st_pre.st_dev ||
@@ -137,13 +167,18 @@ bof_files_replace_post(const char *path, const char *new_path,
     // the post is a new file.
     if (keep_revision)
         rev = timecapsule_add_revision(path);
-    if (Rename(new_path, path) != 0) {
+    if (Rename(from, path) != 0) {
         // Rename() may have moved it by copying and failed after.
         err = BOF_ERR_COULDNT_UPDATE_POST;
-        *saved = !dashf(new_path);
+        *saved = !dashf(from);
         goto out;
     }
     *saved = 1;
+    // The draft is taken, as when it is moved itself.
+    if (stage[0]) {
+        unlink(new_path);
+        stage[0] = '\0';
+    }
     if (rev > 0 && rev_note && *rev_note) {
         char revfn[PATHLEN];
         if (timecapsule_get_by_revision(path, rev, revfn, sizeof(revfn)) &&
@@ -156,6 +191,8 @@ out:
 out_unlocked:
     if (fd_dest >= 0)
         close(fd_dest);
+    if (stage[0])
+        unlink(stage);
     close(fd_src);
     return *saved ? BOF_OK : err;
 }

@@ -466,6 +466,37 @@ spit(const char *path, const char *text)
     fclose(fp);
 }
 
+// A draft on another file system (tmp/ on a tmpfs) replaces the post
+// through a copy next to it, still with one rename.
+static void
+test_replace_post_other_fs(void)
+{
+    char draft[PATHLEN], buf[256];
+    struct stat st_post, st_shm;
+    bof_post_version_t ver;
+    int fd, saved = 0;
+    const char *post = BDIR "/M.1700000039.A.039";
+
+    if (stat("/dev/shm", &st_shm) != 0)
+        return;
+    spit(post, "old\n");
+    if (stat(post, &st_post) != 0 || st_post.st_dev == st_shm.st_dev)
+        return;
+    fd = open(post, O_RDONLY);
+    EXPECT(bof_files_get_version(fd, 4, &ver) == 0);
+    close(fd);
+    snprintf(draft, sizeof(draft), "/dev/shm/bof-draft.%d", (int)getpid());
+    spit(draft, "new\n");
+    EXPECT_INT(bof_files_replace_post(post, draft, &ver, 0, NULL, &saved),
+               BOF_OK);
+    EXPECT_INT(saved, 1);
+    EXPECT(!exists(draft));
+    EXPECT_STR(slurp(post, buf, sizeof(buf)), "new\n");
+    snprintf(buf, sizeof(buf), BDIR "/.edit.M.1700000039.A.039.%d",
+             (int)getpid());
+    EXPECT(!exists(buf));
+}
+
 static void
 test_edit_post_body(void)
 {
@@ -1603,6 +1634,7 @@ main(void)
     RUN(test_create_post_and_comment);
     RUN(test_remove_comment);
     RUN(test_edit_post_body);
+    RUN(test_replace_post_other_fs);
     RUN(test_mask_post);
     RUN(test_crosspost);
     RUN(test_remove_posts);
