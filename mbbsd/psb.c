@@ -2822,9 +2822,6 @@ psb_commentd_manager(const char *board, const fileheader_t *fh) {
 
 // Comments are read by pages of this many.
 #define PVCM_PAGE (256)
-#ifndef PVCM_EDIT_LINES
-#define PVCM_EDIT_LINES (5)
-#endif
 
 typedef struct {
     const char *board;
@@ -3030,10 +3027,10 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         }
         strlcpy(msg, c->content, sizeof(msg));
         if (v_multiline_text(msg, sizeof(msg),
-                             lines > PVCM_EDIT_LINES ? lines : PVCM_EDIT_LINES,
+                             lines > COMMENT_MAX_LINES ? lines : COMMENT_MAX_LINES,
                              width,
-                             "請編輯留言內容: (可多行，按 TAB 加行，"
-                             "Backspace 刪空行，Ctrl-C 取消)",
+                             "請編輯留言內容: (可多行, 按TAB加行, 倒退鍵刪空行, "
+                             "^C取消, ^P/^N叫出過去內容)",
                              " 修改留言 ", NULL, VMULTI_NO_SCROLL) <= 0)
             return 0;
     } else {

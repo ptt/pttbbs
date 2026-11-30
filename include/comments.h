@@ -12,6 +12,8 @@
 #ifndef COMMENT_LINE_LEN
 #define COMMENT_LINE_LEN 64     /* chars of a comment line, without NUL */
 #endif
+/* The lines of a comment with nest.svc (its MaxCommentLines); else one. */
+#define COMMENT_MAX_LINES (IS_ENABLED(CONFIG_NEST) ? 15 : 1)
 
 enum {
     COMMENT_THEME_SIMPLE = 0,   /* the default */

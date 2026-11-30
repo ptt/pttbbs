@@ -13,8 +13,6 @@
 #define NEWIDPOST_LIMIT_DAYS (14)
 
 static int comment(int ent, fileheader_t * fhdr, const char *direct);
-// The lines of a comment with nest.svc (its MaxCommentLines); else one.
-#define COMMENT_MAX_LINES (IS_ENABLED(CONFIG_NEST) ? 15 : 1)
 static int vote_post(int ent, fileheader_t * fhdr, const char *direct);
 static int view_post_votes(int ent, const fileheader_t *fhdr, const char *direct);
 static int view_postinfo(int ent, const fileheader_t * fhdr,
@@ -3274,10 +3272,10 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
         const char *prompt = already_voted ?
             ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
             ANSI_COLOR(1;36)
-            "請輸入留言 (可多行，按 TAB 加行，Backspace 刪空行，Ctrl-C 取消)"
+            "請輸入留言 (可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)"
             ANSI_RESET :
             ANSI_COLOR(1;36)
-            "請輸入留言 (可多行，按 TAB 加行，Backspace 刪空行，Ctrl-C 取消)"
+            "請輸入留言 (可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)"
             ANSI_RESET;
         if (v_multiline_text(msg, sizeof(msg), COMMENT_MAX_LINES,
                              COMMENT_LINE_LEN, prompt, " 留言 ", prefix,

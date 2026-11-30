@@ -1734,9 +1734,11 @@ int
 // -----------------------------------------------------------------------------
 
 static const cmd_t multiline_cmds[] = {
-    { '\t',         "加行", "增加一行",         NULL, 0, CMD_PRIO_HIGH, false },
+    { '\t',         "加行", "增加一行 (在行中時從游標處斷行)", NULL, 0, CMD_PRIO_HIGH, false },
     { KEY_BS,       "刪空行", "空行時刪除此行",     NULL, 0, CMD_PRIO_HIGH, false },
-    { KEY_UP_DOWN,  "切換", "上下切換編輯行",     NULL, 0, CMD_PRIO_HIGH, false },
+    { KEY_UP_DOWN,  "切換", "上下切換編輯行 (只有一行時為過去內容)", NULL, 0, CMD_PRIO_HIGH, false },
+    { Ctrl('P'),    "過去內容", "叫出上一筆/下一筆輸入過的內容", NULL, 0, CMD_PRIO_NORM, false },
+    { Ctrl('N'),    NULL, NULL,                 NULL, 0, CMD_PRIO_NONE, false },  // help: "^P/^N"
     { KEY_ENTER,    "送出", "送出留言",         NULL, 0, CMD_PRIO_HIGH, false },
     { Ctrl('C'),    "放棄", "放棄編輯並離開",     NULL, 0, CMD_PRIO_QUIT, false },
     { Ctrl('Z'),    "說明", "顯示操作說明",       NULL, 0, CMD_PRIO_USAGE, false },
@@ -1745,6 +1747,7 @@ static const cmd_t multiline_cmds[] = {
 
 typedef struct {
     int exit_key;
+    int cursor;     // byte offset at TAB; -1 for the end
     const cmd_layer_t *layers;
     int num_lines;
     int curr_line;
@@ -1760,11 +1763,18 @@ multiline_peek_cb(int key, VGET_RUNTIME *prt, void *instance)
             return VGETCB_END;
         }
     }
+    if ((key == '\t' || key == KEY_TAB) && prt)
+        ctx->cursor = prt->icurr;
     if (key == '\t' || key == KEY_TAB ||
-        key == KEY_UP || key == KEY_DOWN || key == KEY_STAB ||
+        key == KEY_STAB ||
         key == KEY_ENTER || key == KEY_CR || key == KEY_LF ||
         key == Ctrl('X') ||
         key == KEY_ESC || key == Ctrl('C')) {
+        ctx->exit_key = key;
+        return VGETCB_END;
+    }
+    // With one line, Up/Down fall through to the input history.
+    if ((key == KEY_UP || key == KEY_DOWN) && ctx->num_lines > 1) {
         ctx->exit_key = key;
         return VGETCB_END;
     }
@@ -1890,7 +1900,7 @@ v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
         max_lines = 1;
 
     if (!prompt || !*prompt)
-        prompt = ANSI_COLOR(1;36) "請輸入留言內容: " ANSI_RESET "(可多行，按 TAB 加行，Backspace 刪空行，Ctrl-C 取消)" ANSI_RESET;
+        prompt = ANSI_COLOR(1;36) "請輸入留言內容: " ANSI_RESET "(可多行, 按TAB加行, 倒退鍵刪空行, ^C取消, ^P/^N叫出過去內容)" ANSI_RESET;
 
     int prompt_lines = 1;
     for (const char *p = prompt; *p; p++) {
@@ -1964,6 +1974,7 @@ v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
 
     while (1) {
         ctx.exit_key = 0;
+        ctx.cursor = -1;
         ctx.num_lines = num_lines;
         ctx.curr_line = curr_line;
         int cur_row = b_lines - num_lines + curr_line;
@@ -1977,17 +1988,26 @@ v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
             key = KEY_ENTER;
 
         if (key == '\t' || key == KEY_TAB) {
+            // Always a new line (never wraps to the first). In the middle of a
+            // line it splits there and stays, so text can be inserted.
             if (num_lines < max_lines) {
+                char *cur = lines[curr_line];
+                int len = strlen(cur);
+                int at = ctx.cursor;
+                if (at < 0 || at > len)
+                    at = len;
                 if (flags & VMULTI_SCROLL)
                     scroll();
                 for (int i = num_lines; i > curr_line + 1; i--) {
                     memcpy(lines[i], lines[i - 1], sizeof(lines[i]));
                 }
-                lines[curr_line + 1][0] = '\0';
+                strlcpy(lines[curr_line + 1], cur + at, sizeof(lines[curr_line + 1]));
+                cur[at] = '\0';
                 num_lines++;
-                curr_line++;
+                if (at == len)
+                    curr_line++;
             } else {
-                curr_line = (curr_line + 1) % num_lines;
+                bell();
             }
             v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
             continue;
@@ -2055,6 +2075,19 @@ v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
             continue;
         }
 
+        // From a footer click; typed ^P/^N are handled inside vgetstring.
+        if (key == Ctrl('P') || key == Ctrl('N')) {
+            char *s = lines[curr_line];
+            if (!InputHistoryExists(s))
+                InputHistoryAdd(s);
+            if (key == Ctrl('N'))
+                InputHistoryNext(s, sizeof(lines[curr_line]));
+            else
+                InputHistoryPrev(s, sizeof(lines[curr_line]));
+            v_multiline_refresh(prompt, footer_prefix, line_prefix, lines, num_lines, curr_line, layers);
+            continue;
+        }
+
         if (key == KEY_STAB) {
             if (curr_line > 0)
                 curr_line--;
@@ -2107,12 +2140,12 @@ v_multiline_text(char *out_buf, size_t out_bufsz, int max_lines, int line_len,
                 return 0;
             }
 
-            int ans = vans("確定要送出嗎？[Y/n/q]: ");
+            int ans = vans("確定要送出嗎？[y/N/q]: ");
             if (ans == 'q' || ans == 'Q') {
                 vscr_restore(scr);
                 return 0;
             }
-            if (ans == 'y' || ans == '\0' || ans == '\r' || ans == '\n') {
+            if (ans == 'y' || ans == 'Y') {
                 int end = num_lines;
                 while (end > 0 && lines[end - 1][0] == '\0')
                     end--;
