@@ -541,10 +541,6 @@ save_mailbox_create(home_mail_t *hm, const char *sender, const char *title,
                           send_flags & MAILSEND_FLAG_FORWARD_CHECKED);
     }
 
-    /* Track mail ONLY if MAILSEND_FLAG_USER_CONTENT is set */
-    if (IS_ENABLED(CONFIG_TRACKMAIL_SVC) && (send_flags & MAILSEND_FLAG_USER_CONTENT))
-        trackmail_notify_send(hm->fh.owner, rightid, hm->fh.title,
-                              hm->fh.filename, hm->fpath, hm->fh.modified);
     if (!(hm->fh.filemode & FILE_READ))
         sendalert(rightid, ALERT_NEW_MAIL);
 

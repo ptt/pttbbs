@@ -368,10 +368,6 @@ int StatIncDailySong(void);
 void userlevel_str(uint32_t level, char buf[33]);
 void user_flags_str(const userec_t *u, char *buf, size_t sz);
 
-/* trackmail.c */
-int trackmail_notify_send(const char *sender, const char *recipient, const char *subject, const char *filename, const char *mail_path, time4_t ts);
-
-
 /* cgo.c */
 const char *get_bbshome(void);
 const char *get_userid_by_uid(int uid);

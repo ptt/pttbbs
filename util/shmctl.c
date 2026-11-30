@@ -260,7 +260,6 @@ int start_services()
         CONDITIONAL_SVC(ACTIVITY, "activity")
         CONDITIONAL_SVC(CONTENT, "content")
         CONDITIONAL_SVC(UQUERY, "uquery")
-        CONDITIONAL_SVC(TRACKMAIL, "trackmail")
         IF_ENABLED(CONFIG_NEST, "nest",)
         "gem",
         IF_ENABLED(CONFIG_READMARK, "readmark",)
