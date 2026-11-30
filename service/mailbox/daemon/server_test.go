@@ -2,12 +2,14 @@ package daemon
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"pttbbs/filecache"
 	"pttbbs/mailbox/client"
 	"pttbbs/mailbox/store"
 	"pttbbs/svcstats"
@@ -351,5 +353,60 @@ func TestStats(t *testing.T) {
 	}
 	if after := e.s.report(false); after.Extra["cache"].(store.CacheCounters).Files != 0 {
 		t.Fatalf("not taken: %+v", after)
+	}
+}
+
+func TestGetCached(t *testing.T) {
+	e := newBoxEnv(t)
+	files, err := filecache.Open(filepath.Join(e.home, "cache", "mail"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.cfg.Files = files
+	cl := e.cl
+	m, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "hi", 0), []byte("content"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() []string {
+		t.Helper()
+		w, err := cl.Simple("GET_PRIVATE_MESSAGE_CACHED Tester " + m.Filename())
+		if err != nil || len(w) != 2 || w[0] != "7" || w[1] == "-" {
+			t.Fatalf("cached: %q %v", w, err)
+		}
+		if b, err := os.ReadFile(w[1]); err != nil || string(b) != "content" {
+			t.Fatalf("file %q: %v", b, err)
+		}
+		return w
+	}
+	w1 := get()
+	// The files of the homes go; the cache still has it, from the database.
+	if n, err := cl.PruneFiles("Tester"); err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	if _, err := os.Stat(e.cache.Path("Tester", m.Filename())); !os.IsNotExist(err) {
+		t.Fatalf("file kept: %v", err)
+	}
+	if w2 := get(); w2[1] != w1[1] {
+		t.Fatalf("another file: %q %q", w1, w2)
+	}
+	if _, err := cl.Simple("GET_PRIVATE_MESSAGE_CACHED Tester M.1.A.000"); err == nil {
+		t.Fatal("found a missing mail")
+	}
+	fc := e.s.fileCacheReport(false)
+	if fc.Gets != 3 || fc.Hits != 1 || fc.Misses != 1 || fc.Writes != 1 || fc.Inline != 0 {
+		t.Fatalf("file cache %+v", fc)
+	}
+	// Without a cache: inline.
+	e.s.cfg.Files = nil
+	r, err := cl.Do("GET_PRIVATE_MESSAGE_CACHED Tester " + m.Filename())
+	if err != nil || len(r.Words) != 2 || r.Words[1] != "-" {
+		t.Fatalf("inline: %v %v", r, err)
+	}
+	b := make([]byte, r.Int(0))
+	io.ReadFull(r.R, b)
+	r.Close()
+	if string(b) != "content" {
+		t.Fatalf("inline %q", b)
 	}
 }

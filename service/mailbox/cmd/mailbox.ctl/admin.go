@@ -246,3 +246,40 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 	}
 	return rc
 }
+
+// pruneFiles removes the mail files of boxes (keeping .DIR).
+func pruneFiles(boxes []string, jobs int) int {
+	var removed, failed, done atomic.Int64
+	ch := make(chan string)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := 0; i < max(jobs, 1); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for box := range ch {
+				n, err := cl.PruneFiles(box)
+				if err != nil {
+					failed.Add(1)
+					fmt.Fprintf(os.Stderr, "mailbox.ctl: %s: %v\n", box, err)
+				}
+				removed.Add(int64(n))
+				if d := done.Add(1); d%1000 == 0 {
+					fmt.Fprintf(os.Stderr, "%d/%d mailboxes (%s)\n", d, len(boxes), time.Since(start).Round(time.Second))
+				}
+			}
+		}()
+	}
+	for _, b := range boxes {
+		ch <- b
+	}
+	close(ch)
+	wg.Wait()
+	fmt.Printf("%d mailboxes pruned (%d files removed), %d failed in %s\n",
+		len(boxes)-int(failed.Load()), removed.Load(), failed.Load(),
+		time.Since(start).Round(time.Second))
+	if failed.Load() > 0 {
+		return 1
+	}
+	return 0
+}

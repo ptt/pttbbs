@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"pttbbs/bbs"
+	"pttbbs/filecache"
 	"pttbbs/mailbox/config"
 	"pttbbs/mailbox/daemon"
 	"pttbbs/mailbox/store"
@@ -119,6 +120,11 @@ func main() {
 	debugMode := flag.Bool("D", false, "Debug mode (log to stdout, do not daemonize)")
 	daemonize := flag.Bool("d", true, "Daemonize mode (fork and exit 0 after setup ok)")
 	verbose := flag.Bool("v", false, "Verbose")
+	fileCacheDir := flag.String("file-cache-dir", filepath.Join(bbsHome, "cache", "mail"),
+		"Files of GET_PRIVATE_MESSAGE_CACHED")
+	fileCacheSize := flag.String("file-cache-size", "1G", "Bytes of the file cache (K, M, G; 0: none)")
+	mailFiles := flag.Bool("mail-files", true,
+		"Write the mail files in the homes (false: only .DIR, once mbbsd reads the file cache)")
 	// The flags of the config file first, so the command line overrides them.
 	conf, err := config.Load(confArg(os.Args[1:], *confPath), bbsHome)
 	if err != nil {
@@ -173,11 +179,12 @@ func main() {
 		log.Fatalf("[mailbox.svc] %v", err)
 	}
 	st, err := store.Open(store.Options{
-		Dir:     store.DBPath(*dataDir),
-		CacheMB: *cacheMB,
-		Cache:   bbsCache{},
-		Logf:    log.Printf,
-		Codec:   store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
+		Dir:         store.DBPath(*dataDir),
+		CacheMB:     *cacheMB,
+		Cache:       bbsCache{},
+		NoMailFiles: !*mailFiles,
+		Logf:        log.Printf,
+		Codec:       store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
 		Published: func(box string) (uint32, error) {
 			if pub, ok := bbs.UserPublished(box); ok {
 				return pub, nil
@@ -190,6 +197,17 @@ func main() {
 	}
 	defer st.Close()
 
+	var files *filecache.Cache
+	if size, err := filecache.ParseSize(*fileCacheSize); err != nil {
+		log.Fatalf("[mailbox.svc] -file-cache-size: %v", err)
+	} else if size > 0 {
+		if files, err = filecache.Open(*fileCacheDir, size); err != nil {
+			log.Printf("[mailbox.svc] No file cache: %v", err)
+		} else {
+			n, total := files.Stats()
+			log.Printf("[mailbox.svc] File cache %s: %d files, %d of %d bytes", files.Dir, n, total, files.Max)
+		}
+	}
 	srv, err := daemon.NewServer(daemon.Config{
 		Socket:  *socket,
 		DataDir: *dataDir,
@@ -197,6 +215,7 @@ func main() {
 		Verbose: *verbose,
 		// Archived by rotatelog (sample/etc/rotatelog.conf).
 		StatsLog: filepath.Join(bbsHome, "log", "mailbox.stats.jsonl"),
+		Files:    files,
 	}, bbsUsers{})
 	if err != nil {
 		log.Fatalf("[mailbox.svc] %v", err)

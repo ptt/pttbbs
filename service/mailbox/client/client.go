@@ -315,6 +315,19 @@ func (c *Client) Render(box string) (int, int, error) {
 	return pair(w, err)
 }
 
+// PruneFiles removes the mail files of a mailbox from the cache (not .DIR)
+// and returns how many.
+func (c *Client) PruneFiles(box string) (int, error) {
+	w, err := c.Simple("BBS_PRUNE_FILES " + box)
+	if err != nil {
+		return 0, err
+	}
+	if len(w) < 1 {
+		return 0, fmt.Errorf("bad reply %q", w)
+	}
+	return strconv.Atoi(w[0])
+}
+
 // Import imports a mailbox from its files; it returns the mails and
 // those whose file is missing. With noSync, call Sync after the imports.
 func (c *Client) Import(box string, replace, noSync bool) (int, int, error) {

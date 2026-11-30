@@ -165,6 +165,9 @@ type Options struct {
 	CacheMB int
 	// Cache is the file cache; nil for none (tools reading a backup).
 	Cache Cache
+	// NoMailFiles keeps only .DIR in the cache: the mail files are not
+	// written, readers get them by GET_PRIVATE_MESSAGE_CACHED.
+	NoMailFiles bool
 	// NoSync commits without syncing the WAL (tests).
 	NoSync bool
 	// ReadOnly opens the database read only.

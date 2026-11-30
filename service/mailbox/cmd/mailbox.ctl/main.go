@@ -30,6 +30,9 @@ Commands:
   import [-replace] <id>         Import a mailbox from its files
   render <id> | render -all [-j N]
                                  Write .DIR again from the database
+  prune-files <id> | -all [-j N]  Remove the mail files of mailboxes (not
+                                 .DIR) once mbbsd reads them through the
+                                 file cache; only those the database has
   ls [-trash] <id>               List the mails (or the trash)
   cat [-utf8] <id> <M.file>      Print a mail as in the home (-utf8: as kept)
   stat <id>                      Mails, unread, bytes, trash
@@ -205,6 +208,25 @@ func run() int {
 			return fail(err)
 		}
 		fmt.Printf("%s: %d mails, %d files restored\n", pos[0], n, restored)
+
+	case "prune-files":
+		all := fs.Bool("all", false, "Every mailbox")
+		jobs := fs.Int("j", 8, "Mailboxes pruned at the same time (-all)")
+		pos, err := parse(fs, args)
+		if err != nil {
+			return 2
+		}
+		if *all == (len(pos) != 0) || len(pos) > 1 {
+			flag.Usage()
+			return 2
+		}
+		boxes := pos
+		if *all {
+			if boxes, err = cl.Mailboxes(); err != nil {
+				return fail(err)
+			}
+		}
+		return pruneFiles(boxes, *jobs)
 
 	case "ls", "trash":
 		trash := fs.Bool("trash", cmd == "trash", "List the trash")

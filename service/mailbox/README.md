@@ -88,6 +88,25 @@ bof/include/bof.h), which sends the commands below.
 A new mail alerts its recipient if online (`ALERT_NEW_MAIL`) unless it is
 created read (`FILE_READ`).
 
+### Mail files and the file cache
+
+On ptt2 the files of the homes took 92 GB for 12.8 million mails that the
+database keeps in 25 GB: a file per mail takes at least a block, and a mail
+sent to many people is a file each. A mail's content never changes once it
+is sent, so readers get it from a cache of files named by its hash (as the
+gem areas do, `service/filecache`): `GET_PRIVATE_MESSAGE_CACHED` writes the
+content once to `$BBSHOME/cache/mail/<2 hex>/<sha256>` (`file_cache_dir`,
+up to `file_cache_size`, 1G) and answers its path, which every mbbsd
+shares; the least recently used go. mbbsd reads mails through
+`bof_bbs_private_message_path()` (`mail_file()`), which falls back to the
+file in the home, and mailer.svc packs a home with the mails its files lack.
+
+With `mail_files = false` mailbox.svc writes no mail files: a home keeps
+only `.DIR` (128 bytes a mail), whose file names stay the keys of the mails.
+`mailbox.ctl prune-files <id>|-all` removes the files already there (only
+those whose content the database has). Turn it off only after every mbbsd
+reads through the cache: older ones read the files.
+
 mailbox.svc counts each command (how many, failed, microseconds summed and
 the longest) and what it writes to the cache: mail files (`files`,
 `file_bytes`), hard links of copies (`links`), files `removed`, and `.DIR`
@@ -156,6 +175,8 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_UNLOCK_MAILBOX <mailbox or *>` | `OK <0 or 1>` (whether it was locked) |
 | `BBS_MAILBOX_LOCKS` | `OK <n>`, n lines `<mailbox> <since> <reason>` |
 | `METRICS` | `OK <bytes>`, Pebble's metrics |
+| `GET_PRIVATE_MESSAGE_CACHED <mailbox> <filename>` | `OK <bytes> <file>`: the content (storage encoding) in a shared file not to change; or `OK <bytes> -`, then the content |
+| `BBS_PRUNE_FILES <mailbox>` | `OK <files removed>`: the mail files of the home, not `.DIR` |
 | `STATS` | `OK <bytes>`, the counts of the commands and the cache writes as JSON (svcstats) |
 
 ## Locks

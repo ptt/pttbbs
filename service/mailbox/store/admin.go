@@ -41,6 +41,9 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	}
 	restored := 0
 	for _, m := range ms {
+		if s.opts.NoMailFiles {
+			break
+		}
 		path := s.cache.Path(box, m.Filename())
 		if _, err := os.Stat(path); err == nil || !os.IsNotExist(err) {
 			continue
@@ -576,4 +579,43 @@ func scan(r reader, p byte, fn func(k, v []byte)) error {
 		fn(append([]byte(nil), it.Key()...), append([]byte(nil), it.Value()...))
 	}
 	return it.Error()
+}
+
+// PruneFiles removes the mail files of mailbox from the cache, keeping
+// .DIR, for readers that get them by GET_PRIVATE_MESSAGE_CACHED: only
+// those whose content the database has. Returns how many were removed.
+func (s *Store) PruneFiles(mailbox string) (int, error) {
+	if err := checkMailbox(mailbox); err != nil {
+		return 0, err
+	}
+	if err := s.noCache(); err != nil {
+		return 0, err
+	}
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return 0, err
+	}
+	unlock := s.lock(mailbox)
+	defer unlock()
+	recs, err := records(s.db, lbox)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, m := range recs {
+		if _, ok, err := readBlobMeta(s.db, m.Blob); err != nil {
+			return n, err
+		} else if !ok {
+			s.logf("prune %s %s: no content, file kept", m.Mailbox, m.Filename())
+			continue
+		}
+		err := os.Remove(s.cache.Path(m.Mailbox, m.Filename()))
+		if err == nil {
+			n++
+			s.counts.removed.Add(1)
+		} else if !os.IsNotExist(err) {
+			return n, err
+		}
+	}
+	return n, nil
 }

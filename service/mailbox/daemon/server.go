@@ -19,10 +19,12 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"pttbbs/filecache"
 	"pttbbs/mailbox/store"
 	"pttbbs/svcstats"
 )
@@ -51,6 +53,9 @@ type Config struct {
 	// StatsLog gets a line of JSON of the counts of the commands and of
 	// the cache writes a day ("": none).
 	StatsLog string
+	// Files keeps the contents GET_PRIVATE_MESSAGE_CACHED hands out. May
+	// be nil.
+	Files *filecache.Cache
 }
 
 // Server serves a Store on a socket.
@@ -59,6 +64,10 @@ type Server struct {
 	bbs   Users
 	stop  chan struct{}
 	stats *svcstats.Recorder
+
+	cacheMu     sync.Mutex
+	cacheGets   int64
+	cacheInline int64
 }
 
 // NewServer makes a Server.
@@ -139,6 +148,9 @@ func (s *Server) Start() error {
 func (s *Server) report(take bool) svcstats.Report {
 	rep := s.stats.Report(take)
 	rep.Extra = map[string]any{"cache": s.cfg.Store.CacheCounters(take)}
+	if fc := s.fileCacheReport(take); fc != nil {
+		rep.Extra["file_cache"] = *fc
+	}
 	return rep
 }
 
@@ -149,6 +161,12 @@ func (s *Server) writeReport() {
 		"%d removed, .DIR %d appends %d replaces %d removes %d rewrites (%d bytes)",
 		total(rep), c.Files, c.FileBytes, c.Links, c.Removed, c.DirAppends,
 		c.DirReplaces, c.DirRemoves, c.DirWrites, c.DirBytes)
+	if fc, ok := rep.Extra["file_cache"].(fileCacheReport); ok {
+		log.Printf("[mailbox.svc] Stats: file cache: %d gets, %d hits, %d misses (%d again), "+
+			"%d written (%d bytes), %d removed; %d files, %d of %d bytes",
+			fc.Gets, fc.Hits, fc.Misses, fc.Refetches, fc.Writes, fc.WriteBytes,
+			fc.Evictions, fc.Files, fc.Bytes, fc.Max)
+	}
 	if err := svcstats.Append(s.cfg.StatsLog, rep); err != nil {
 		log.Printf("[mailbox.svc] Stats log: %v", err)
 	}
@@ -572,6 +590,26 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		q.ok("%d", len(data))
 		q.record(m)
 		q.w.Write(data)
+
+	case "GET_PRIVATE_MESSAGE_CACHED":
+		// -> OK <bytes> <file>: the content (storage encoding) in <file>,
+		// shared, not to change or remove; or OK <bytes> -, then the content.
+		a, err := q.need(2, "GET_PRIVATE_MESSAGE_CACHED <mailbox> <filename>")
+		if err != nil {
+			return err
+		}
+		return s.getCached(q, s.userid(a[0]), a[1])
+
+	case "BBS_PRUNE_FILES":
+		a, err := q.need(1, "BBS_PRUNE_FILES <mailbox>")
+		if err != nil {
+			return err
+		}
+		n, err := st.PruneFiles(s.userid(a[0]))
+		if err != nil {
+			return err
+		}
+		q.ok("%d", n)
 
 	case "BBS_STAT_MAILBOX":
 		a, err := q.need(1, "BBS_STAT_MAILBOX <mailbox>")

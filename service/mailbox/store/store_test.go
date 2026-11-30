@@ -627,3 +627,46 @@ func TestAccounts(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+func TestNoMailFiles(t *testing.T) {
+	e := newEnv(t)
+	m1 := e.create(t, "Tester", "kept", "one")
+	// Pruned: the file goes, .DIR and the content stay.
+	if n, err := e.s.PruneFiles("Tester"); err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	if _, err := os.Stat(e.cache.Path("Tester", m1.Filename())); !os.IsNotExist(err) {
+		t.Fatalf("file kept: %v", err)
+	}
+	if _, data, err := e.s.Get("Tester", m1.Filename()); err != nil || string(data) != "one" {
+		t.Fatalf("get: %q %v", data, err)
+	}
+
+	e.s.opts.NoMailFiles = true
+	m2 := e.create(t, "Tester", "new", "two")
+	if _, err := os.Stat(e.cache.Path("Tester", m2.Filename())); !os.IsNotExist(err) {
+		t.Fatalf("file written: %v", err)
+	}
+	if m2.FileSize != 3 || m2.Filename() == m1.Filename() {
+		t.Fatalf("created %+v", m2)
+	}
+	if got := e.dirNames(t, "Tester"); len(got) != 2 || got[1] != m2.Filename() {
+		t.Fatalf(".DIR %v", got)
+	}
+	if _, err := e.s.Delete("Tester", "alice", []string{m2.Filename()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Restore("Tester", m2.Filename()); err != nil {
+		t.Fatal(err)
+	}
+	if _, restored, err := e.s.Render("Tester"); err != nil || restored != 0 {
+		t.Fatalf("render: %d %v", restored, err)
+	}
+	if _, err := os.Stat(e.cache.Path("Tester", m2.Filename())); !os.IsNotExist(err) {
+		t.Fatalf("file restored: %v", err)
+	}
+	if m, err := e.s.Find("Tester", m2.Filename()); err != nil || m.Blob != HashContent([]byte("two")) {
+		t.Fatalf("find: %+v %v", m, err)
+	}
+	e.verify(t)
+}

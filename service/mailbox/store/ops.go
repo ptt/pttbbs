@@ -140,7 +140,11 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 		return nil, errorf(ErrCreate, "%s: %v", box, err)
 	}
 	var fileSize uint64
-	if src != nil && !src.Deleted &&
+	if s.opts.NoMailFiles {
+		// The name is taken in the database; no file.
+		os.Remove(path)
+		fileSize = uint64(len(s.opts.Codec.ContentOut(content)))
+	} else if src != nil && !src.Deleted &&
 		linkFile(s.cache.Path(src.Mailbox, src.Filename()), path) == nil {
 		s.counts.links.Add(1)
 		fileSize = src.FileSize
@@ -257,7 +261,7 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err := s.commit(c); err != nil {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
-	if out != nil {
+	if out != nil && !s.opts.NoMailFiles {
 		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
 			s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
 		} else {
@@ -472,11 +476,13 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 	if err := s.commit(c); err != nil {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
-	out := s.opts.Codec.ContentOut(content)
-	if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
-		s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
-	} else {
-		s.counts.file(len(out))
+	if !s.opts.NoMailFiles {
+		out := s.opts.Codec.ContentOut(content)
+		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
+			s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
+		} else {
+			s.counts.file(len(out))
+		}
 	}
 	if recs, err := records(s.db, lbox); err != nil {
 		s.logf("render %s: %v", mailbox, err)
@@ -618,4 +624,16 @@ func (s *Store) List(mailbox string, trash, unreadOnly bool, offset, limit int) 
 		sel = sel[:limit]
 	}
 	return total, sel, nil
+}
+
+// Find returns a mail (in the trash too), without its content.
+func (s *Store) Find(mailbox, filename string) (*Mail, error) {
+	if err := checkMail(mailbox, filename); err != nil {
+		return nil, err
+	}
+	lbox, _, err := s.key(mailbox)
+	if err != nil {
+		return nil, err
+	}
+	return find(s.db, lbox, filename)
 }

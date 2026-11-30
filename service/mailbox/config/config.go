@@ -30,8 +30,9 @@ type Config struct {
 }
 
 // The flags of mailbox.svc that may be set here; paths are under BBSHOME.
-var flagKeys = map[string]bool{"socket": true, "datadir": true, "log": true, "cache-mb": true}
-var pathKeys = map[string]bool{"socket": true, "datadir": true, "log": true}
+var flagKeys = map[string]bool{"socket": true, "datadir": true, "log": true, "cache-mb": true,
+	"file-cache-dir": true, "file-cache-size": true, "mail-files": true}
+var pathKeys = map[string]bool{"socket": true, "datadir": true, "log": true, "file-cache-dir": true}
 
 // Load reads path; a missing file is the defaults.
 func Load(path, bbsHome string) (*Config, error) {
