@@ -1191,6 +1191,8 @@ reload_data()
 static void
 draw_text_screen(login_conn_ctx *conn, screen_t *scr)
 {
+    // The input box may have left reverse video on (e.g. UTF-8 detection).
+    _buff_write(conn, ANSI_RESET, sizeof(ANSI_RESET)-1);
     _mt_clear(conn);
     if (!scr)
         return;
