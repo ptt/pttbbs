@@ -95,6 +95,7 @@ int utmpnum(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 const char    *GV2str[] = {"dymaxactive", "toomanyusers",
                            "noonlineuser","deprecated_now",
                            "nWelcomes", "shutdown",
+                           "readmark_percent",
                            NULL};
 int showglobal(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {

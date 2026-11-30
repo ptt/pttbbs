@@ -12,6 +12,8 @@
 #endif
 
 // Include brc.c directly to test internal static functions
+#undef CONFIG_READMARK
+#define CONFIG_READMARK 0
 #include "brc.c"
 
 // Dummy definitions for symbols needed by brc.c

@@ -622,6 +622,7 @@ typedef struct {
             time4_t deprecated_now __attribute__ ((deprecated));
 	    int     nWelcomes;
 	    int     shutdown;     /* shutdown flag */
+	    int     readmark_percent; /* CONFIG_READMARK: usernum % 100 below on read marks */
             int     gap_var;      /* A simple gap between public defined and local vars */
 
 	    /* 注意, 應保持 align sizeof(int) */

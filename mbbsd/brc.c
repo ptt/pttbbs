@@ -1,6 +1,22 @@
 #include "bbs.h"
 #include "daemons.h"
 
+// With CONFIG_READMARK (or _TEST) readmarks.c has the brc_*() calls, and
+// calls these for the persons not on the read marks (GV2 readmark_percent).
+#if IS_ENABLED(CONFIG_READMARK) || IS_ENABLED(CONFIG_READMARK_TEST)
+#define brc_initialize       brc3_initialize
+#define brc_finalize         brc3_finalize
+#define brc_update           brc3_update
+#define brc_initial_board    brc3_initial_board
+#define brc_toggle_all_read  brc3_toggle_all_read
+#define brc_toggle_read      brc3_toggle_read
+#define brc_addlist          brc3_addlist
+#define brc_unread_time      brc3_unread_time
+#define brc_unread           brc3_unread
+#define brc_search_read      brc3_search_read
+#define brc_release          brc3_release
+#endif
+
 /**
  * 關於本檔案的細節，請見 docs/tech/brc.txt。
  * v3: add last modified time for comment system. double max size.
@@ -469,6 +485,21 @@ brc_finalize(){
 
     brc_release();
     brc_initialized = 0;
+}
+
+/* The record of bid in the buffer (as in a .brc3) into *p; its length, 0
+ * if none. */
+int
+brc3_board_record(int bid, const char **p)
+{
+    int num;
+    char *r;
+
+    if (!brc_buf ||
+        !(r = brc_findrecord_in(brc_buf, brc_buf + brc_size, bid, &num)))
+        return 0;
+    *p = r;
+    return sizeof(brcbid_t) + sizeof(brcnbrd_t) + num * sizeof(brc_rec);
 }
 
 int

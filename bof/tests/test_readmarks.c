@@ -383,6 +383,23 @@ test_svc_roundtrip(void)
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 80), 2);
     bof_bbs_read_marks_release();
 
+    // CONFIG_READMARK_TEST: brc records merged, then asked for.
+    {
+        unsigned char rec[6 + 8];
+        uint32_t bid = 6, t = NOW - 300;
+        memcpy(rec, &bid, 4);
+        rec[4] = 1, rec[5] = 0;
+        memcpy(rec + 6, &t, 4);
+        memcpy(rec + 10, &t, 4);
+        EXPECT_INT(bof_bbs_read_marks_import_brc3("svctest", NOW - 1000 * DAY_SECONDS,
+                                                  rec, sizeof(rec)), 0);
+        bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 0);
+        bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 6);
+        start("svctest");
+        EXPECT_INT(bof_bbs_post_unread_time(6, NOW - 300, 0), 0);
+        bof_bbs_read_marks_release();
+    }
+
     rm_svc = 0;
     rm_sock = GET_SVC_SOCKET(readmark);
 }

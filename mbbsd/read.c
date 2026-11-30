@@ -658,11 +658,13 @@ reload_fh: GCC_UNUSED;
             }
         }
     } else if( ret ) {
-        /* yes we found the read article and stored in result. */
+        /* Found a post read at result. The read marks of BoF are ranges,
+         * so result is only a bound: take the first post read from the
+         * cursor there. */
         int i;
 
-        /* find out the position for the article result */
-        for( i = pos; i >= 1 && i <= last_line; i += step ) {
+        for( i = !brc_uses_readmark() ? pos : pos + step;
+             i >= 1 && i <= last_line; i += step ) {
             rk = search_read_fh(cx, &fh, i, &fd);
             if (rk < 0) return pos;
             if (rk == 0) continue;
@@ -671,7 +673,9 @@ reload_fh: GCC_UNUSED;
                 /* 這篇文章已被刪除, 跳過, 試試下一篇 */
                 continue;
             }
-            if( get_fhdr_stamp_ts(fh.filename) == result ) {
+            if( !brc_uses_readmark() ?
+                get_fhdr_stamp_ts(fh.filename) == result :
+                0 == brc_unread( bid, fh.filename, 0 ) ) {
                 pos = i;
                 return pos;
             }

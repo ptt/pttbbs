@@ -1061,6 +1061,44 @@ bof_bbs_mark_community_read_until(int community_id, int32_t t)
     rm_reset(community_id, (rm_time_t)t);
 }
 
+void
+bof_bbs_read_marks_probe(const char *userid, int32_t published,
+                         int community_id)
+{
+    char hdr[80];
+    rm_buf_t r;
+
+    if (!userid || !is_validuserid(userid))
+        return;
+    if (community_id > 0)
+        snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %d\n", userid,
+                 (rm_time_t)published, community_id);
+    else
+        snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", userid,
+                 (rm_time_t)published);
+    if (rm_svc_call(hdr, NULL, 0, &r) == 0)
+        free(r.p);
+}
+
+int
+bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
+                               const void *brc3, size_t len)
+{
+    char hdr[80];
+    rm_buf_t r;
+    size_t n;
+    int ok = -1;
+
+    if (!userid || !is_validuserid(userid))
+        return -1;
+    snprintf(hdr, sizeof(hdr), "IMPORT_BRC3 %s %u %zu\n", userid,
+             (rm_time_t)published, len);
+    if (rm_svc_call(hdr, brc3, len, &r) == 0 && rm_svc_ok(&r, &n))
+        ok = 0;
+    free(r.p);
+    return ok;
+}
+
 // The result is a bound (a time read nearest to ftime); posts are not kept
 // one by one, so the caller looks for the first post read from there.
 int

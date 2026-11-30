@@ -7,6 +7,8 @@
 //	                                                bits (LE; bit bid - 1 set: the
 //	                                                last post of the board, as of
 //	                                                t0, is unread)
+//	IMPORT_BRC3 <userid> <published> <n>\n + n   -> OK 0\n (read records of brc.c,
+//	                                                as a .brc3, merged)
 //	METRICS\n                                    -> OK <n>\n + text
 //	SAVE <userid> <published> <n> [nosync]\n + n  -> OK 0\n (merged per board)
 //	SYNC\n                                       -> OK 0\n (after nosync saves)
@@ -325,6 +327,30 @@ func (s *Server) handle(conn net.Conn) {
 		out := le.AppendUint32(nil, t0)
 		out = le.AppendUint32(out, uint32(n))
 		reply(w, append(out, bits...))
+	case "IMPORT_BRC3":
+		if len(f) != 4 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pub, ok := parsePublished(f[2])
+		n, err := strconv.Atoi(f[3])
+		if !ok || err != nil || n < 0 || n > maxPayload {
+			replyErr(w, "bad_request")
+			return
+		}
+		buf := make([]byte, n)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			replyErr(w, "bad_request")
+			return
+		}
+		nb, err := s.store.ImportBRC3(f[1], pub, buf)
+		s.stats.size("IMPORT_BRC3", nb, n)
+		if err != nil {
+			log.Printf("[readmark.svc] IMPORT_BRC3 %s: %v", f[1], err)
+			replyErr(w, "couldnt_save")
+			return
+		}
+		reply(w, nil)
 	case "METRICS":
 		text := fmt.Sprintf("up %s\nsince start:%s\nunread cache: %d of %d\n\n%s",
 			time.Since(s.started).Round(time.Second), s.stats.line(true),

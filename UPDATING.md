@@ -15,6 +15,47 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)
+
+`mbbsd/brc.c` 的舊已讀記錄 (brc v3) 仍是預設。在 `pttbbs.conf` 設
+`#define CONFIG_READMARK 1` 會改用 BoF 的 read marks (`bof/readmarks.c`)，由
+readmark.svc 保存：每個看板記「這個時間以前都讀過」加上已讀的區間，離開看板時依
+`.DIR` 把中間沒有文章的區間接起來，照順序讀只佔一筆；同一人多個連線各自存檔時會逐板
+合併，不再互相蓋掉。read marks 不讀 `.brc3` (`home/<c>/<id>/.brc3`、`brcstore/`)，
+要先轉換，否則大家的已讀記錄會從頭開始 (一年內的文章變未讀)。
+
+```bash
+make -C service/readmark install    # readmark.svc 和 readmark.ctl
+bin/readmark.svc                    # 之後 shmctl init 會啟動它
+bin/readmark.ctl import-brc3 -all
+# pttbbs.conf 加上 #define CONFIG_READMARK 1，重新編譯並啟動
+```
+
+可以分批開放：只有 `usernum % 100` 小於 SHM 變數 `readmark_percent` 的連線用 read marks，
+其他照舊用 brc (上站時決定，這次連線不再變)。SHM 新建時是 `READMARK_PERCENT` (預設 100)；
+已經在跑的 SHM 原本是 0，也就是全部還用 brc：
+
+```bash
+bin/shmctl setglobal readmark_percent 5     # 先開 5%
+bin/readmark.ctl metrics                    # 看負載，再慢慢調高到 100
+```
+
+還不想讓人用之前，可以先只測負載：`pttbbs.conf` 加 `#define CONFIG_READMARK_TEST 1`，
+用 brc 的連線上站、進板時也會照樣問 readmark.svc (答案丟掉)，離站時把進過的看板的 brc
+記錄合併進去，readmark.svc 承受差不多的負載，資料也一直是新的。
+
+> - 還在 brc 的人照舊用 `USE_BRC_STORE`、`BRC_MAXSIZE`、`BRC_MAXNUM`、`BRCSTORE_DIR`；
+>   `brcstore/` 不是預設位置時用 `import-brc3 -brcstore <dir>`。
+> - 上站時 readmark.svc 會把比上次合併還新的 `.brc3` (brcstore 優先) 合併進來，所以調高比例
+>   不用重跑 `import-brc3`；調低比例的人回到 brc 後，這段期間的已讀不在 `.brc3`。
+> - readmark.svc 的資料在 `$BBSHOME/db/readmark.db/`，每人最多 256KB (最久沒讀的看板先丟)。
+>   之前用舊版 `import-brc3` 匯入過的 (layout 1)，新版 readmark.svc 會拒絕啟動：
+>   先 `mv db/readmark.db db/readmark.db.old` 再重新匯入。
+> - 要退回 brc：`shmctl setglobal readmark_percent 0`，或拿掉 `CONFIG_READMARK`；這段期間的已讀不會寫回 `.brc3`。
+> - 有 `brcstore/` 的帳號只轉 brcstore 的記錄，沒有的才讀家目錄的 `.brc3` (跟 brc.c 一樣)。
+> - 轉換完確認沒問題後，`.brc3` 和 `brcstore/` 可以刪除。
+
+---
 ## mailbox: mailbox.svc 改存 UTF-8、信箱綁定帳號 (資料庫 layout 3)
 
 mailbox.svc 的資料庫改存 UTF-8 (跟 nest.svc 一樣，以後才能直接給 Lemmy)，已讀、標記等
