@@ -92,8 +92,9 @@ The defaults are 2.5 to 10 times the 99th percentile of the boards. Moves
 within an area are not copies. Imports ignore quotas. Boards may have their
 own (`[board <name>]` in `etc/gem.svc.conf`); the mail folders of people have
 `[user_quota]` (20000 entries, 2000 directories, 200 MB by default); the site
-has none. A directory deleted in mbbsd moves to the area of `deleted` (or
-`junk`), so give those boards no quota.
+has none. Deleted entries go to the trash of their area, which quotas
+exclude. The `deleted` and `junk` boards only keep directories
+deleted before CONFIG_GEM, so they may have no quota.
 
 ## Build and run
 
