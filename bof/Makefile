@@ -5,7 +5,7 @@ include $(SRCROOT)/pttbbs.mk
 # See README.md. The core (the API, its checks, communities, persons and
 # rules), the files of a BBS (files/) and the files backend (fs/).
 
-CORE_SRCS:=	bof.c mail.c modlog.c people.c policy.c readmarks.c storage.c
+CORE_SRCS:=	bof.c mail.c modlog.c people.c policy.c storage.c
 FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
 		files/record.c files/timecap.c
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
@@ -20,7 +20,7 @@ LIB:=	libbof.a
 GATEWAY_LIB:=	libbof_gateway.a
 OBJS:=	$(SRCS:.c=.o)
 
-TESTS:=	tests/test_bof tests/test_post tests/test_modlog tests/test_readmarks \
+TESTS:=	tests/test_bof tests/test_post tests/test_modlog \
 		tests/test_storage tests/test_people tests/test_gateway \
 		tests/test_nest tests/test_community tests/test_mail
 TEST_LDFLAGS:=	-L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \

@@ -830,14 +830,6 @@
 #define CONFIG_COMMENT_MODERATION 1
 #endif
 
-/* The records of posts read (bof/readmarks.c): the effective size of the
- * file of a person and the posts kept per board; pttbbs.conf may set both.
- * BRC_MAXSIZE must not exceed 64KB. */
-#ifndef BRC_MAXNUM
-#define BRC_MAXSIZE     65536
-#define BRC_MAXNUM      80
-#endif
-
 /* The board only its moderators (and sysops, group ops) comment on, from
  * BN_ONLY_OP_CAN_ADD_COMMENT; "" for none. */
 #ifdef BN_ONLY_OP_CAN_ADD_COMMENT
