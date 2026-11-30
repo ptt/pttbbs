@@ -67,9 +67,9 @@ Status ManServiceImpl::List(ServerContext *context GCC_UNUSED, const ListRequest
   std::vector<FileHeader> entries;
   if (!man_directory_->ListDirectory(path, &entries)) {
     // Hidden from the public, or not there: the same to the web.
-    if (IS_ENABLED(CONFIG_GEM) && (gem_last_error_is(GEM_ERR_NOT_FOUND) ||
-                                   gem_last_error_is(GEM_ERR_NO_ROOT) ||
-                                   gem_last_error_is(GEM_ERR_NOT_DIR)))
+    if (gem_last_error_is(GEM_ERR_NOT_FOUND) ||
+        gem_last_error_is(GEM_ERR_NO_ROOT) ||
+        gem_last_error_is(GEM_ERR_NOT_DIR))
       return Status(StatusCode::NOT_FOUND, "Not found");
     return Status(StatusCode::UNAVAILABLE, "Backend unavailable");
   }
@@ -82,8 +82,7 @@ Status ManServiceImpl::List(ServerContext *context GCC_UNUSED, const ListRequest
     r->set_board_name(p.BoardName());
     r->set_path(p.PathRelativeToBoard());
     r->set_title(e.Title());
-    r->set_is_dir(IS_ENABLED(CONFIG_GEM) ? e.IsDir()
-                                         : IsDirectory(p.FullPath()));
+    r->set_is_dir(e.IsDir());
   }
   rep->set_is_success(true);
   return Status::OK;

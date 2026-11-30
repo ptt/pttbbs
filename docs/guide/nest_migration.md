@@ -210,8 +210,7 @@ nest.svc keeps the posts, their comments and votes (and their history). These
 stay files, with either backend:
 
 - `.BRD` (mirrored into nest.svc by BoF) and the board cache in shared memory.
-- Mail (`home/`), and the gem areas (`man/`, including the board digests)
-  unless gem.svc keeps them (`CONFIG_GEM`).
+- Mail (`home/`). The gem areas (with the board digests) are gem.svc's.
 - Files of a board that are not posts: ACL, post types and samples, notes,
   polls, lottery tickets, and the modlog and reports.
 - The time capsule (the recycle bin of deleted posts), which is part of the

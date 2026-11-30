@@ -10,8 +10,7 @@
  * run before, or g since) is skipped; run it before the new mbbsd if the old
  * digest should come first.
  *
- * With CONFIG_GEM it writes through gem.svc, which must be running; else into
- * man/, which `gem.ctl import` takes along later.
+ * It writes through gem.svc, which must be running.
  *
  * Usage: make digest_to_gem; ./digest_to_gem [-w] [-r] [-v] [-b BBSHOME] [BOARD...]
  *   Dry run unless -w. With -r, the .Names and G.* files of a board are
@@ -84,8 +83,7 @@ convert_board(const char *board)
         default:
             failed++;
             fprintf(stderr, "Error: %s: cannot add %s: %s\n", board,
-                    fh->filename, IS_ENABLED(CONFIG_GEM) ?
-                    gem_last_error() : strerror(errno));
+                    fh->filename, gem_last_error());
             break;
         }
     }

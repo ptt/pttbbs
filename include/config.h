@@ -782,10 +782,6 @@
 #define GUEST_URL ""
 #endif
 
-/* CONFIG_GEM: gem.svc keeps the gem areas instead of man/ (gem.c instead
- * of announce.c). Import first with gem.ctl import-all; gem.ctl export
- * writes them back to switch back. Off by default. */
-
 /* CONFIG_MAILBOX: mailbox.svc keeps the mailboxes, and their files (home/<c>/
  * <id>/.DIR, M.*) are its cache, which it alone writes: mails change
  * through BoF (bof_*_private_message()). Import first with mailbox.ctl

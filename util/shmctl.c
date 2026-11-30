@@ -262,7 +262,7 @@ int start_services()
         CONDITIONAL_SVC(UQUERY, "uquery")
         CONDITIONAL_SVC(TRACKMAIL, "trackmail")
         IF_ENABLED(CONFIG_NEST, "nest",)
-        IF_ENABLED(CONFIG_GEM, "gem",)
+        "gem",
         IF_ENABLED(CONFIG_READMARK, "readmark",)
     };
 

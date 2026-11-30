@@ -214,8 +214,7 @@ removed them.
 
 ## Backups and restores
 
-With `CONFIG_GEM`, gem.svc is all there is of the gem areas: `man/` is no
-longer written, and the `man.*.tgz` of `util/dailybackup.pl` only hold the
+gem.svc is all there is of the gem areas: `man/` is no longer written, and the `man.*.tgz` of `util/dailybackup.pl` only hold the
 files as they were before the switch. The data directory
 (`$BBSHOME/db/gem.db/`) has two databases, both needed and only usable
 together, from the same backup:
@@ -453,34 +452,33 @@ hash), links `target`, directories `totals`, entries at the top of a trash
 128 bytes of the record in hex (names or titles that are not text).
 Parents come before what is below them.
 
-## mbbsd (CONFIG_GEM)
+## mbbsd
 
-With `CONFIG_GEM` in `pttbbs.conf`, mbbsd shows the gem areas with
-`mbbsd/gem.c` (the menus, keys and prompts of `announce.c`, which is left out)
-through the client in `common/bbs/gem.c` (`include/gem.h`); `shmctl init`
-starts `gem.svc`. Directories are still named by the paths of `man/`, which
-`gem_path_parse()` maps to a root and a path, so the callers of `a_menu()`
-did not change. Articles are read and edited through a file in
-`tmp/<pid>/gem/`. A paste of a copied directory shares it (copy on write). The
-entry of kind `index`, and the key `i`, show what `INDEX` makes (one
-snapshot, each directory read once, cut at 16 MB); `util/mandex` does
-nothing. Deleting (`d`, `D`) moves entries to the trash of the area (no
-more to the gem area of the board `deleted`, nor files to the posts of the
-board); `u` opens the trash, path `trash/<root>` for `gem_path_parse()`,
-read only but for `u` at its top, which restores an entry where it was.
-Links are not followed: one left by an import (before
-`resolve-links`) shows as broken. The films of the `Note` board, the songs ordered (`SONGO` of its gem area)
-and the songbook (`SONGBOOK`, named directly, no more through `etc/`), the
-creation, renaming and removal of boards follow gem.svc as well.
+mbbsd shows the gem areas with `mbbsd/gem.c` (the menus, keys and prompts of
+the old `announce.c`, which read and wrote `man/` and is gone) through the
+client in `common/bbs/gem.c` (`include/gem.h`); `shmctl init` starts
+`gem.svc`. Directories are still named by the paths of `man/`, which
+`gem_path_parse()` maps to a root and a path, so the callers of `a_menu()` did
+not change. Articles are read and edited through a file in `tmp/<pid>/gem/`.
+A paste of a copied directory shares it (copy on write). The entry of kind
+`index`, and the key `i`, show what `INDEX` makes (one snapshot, each
+directory read once, cut at 16 MB; `util/mandex` is gone). Deleting (`d`, `D`)
+moves entries to the trash of the area (no more to the gem area of the board
+`deleted`, nor files to the posts of the board); `u` opens the trash, path
+`trash/<root>` for `gem_path_parse()`, read only but for `u` at its top, which
+restores an entry where it was. Links are not followed: one left by an import
+(before `resolve-links`) shows as broken. The films of the `Note` board, the
+songs ordered (`SONGO` of its gem area) and the songbook (`SONGBOOK`, named
+directly, no more through `etc/`), the creation, renaming and removal of
+boards follow gem.svc as well.
 
-A new site: `util/initbbs` still makes the gem areas it starts with in
-`man/` (the songbook and the moving board of `Note`); after `shmctl init`
-starts gem.svc, `gem.ctl import-all` imports them once (`docs/INSTALL.md`;
-gem.svc logs a reminder while it has no area), and `man/` is no longer used.
+A new site: `util/initbbs` starts gem.svc and makes the gem areas there
+(the site, each board, and the songbook and the moving board of `Note`);
+there is no `man/` (`docs/INSTALL.md`).
 
-To switch: import everything (`gem.ctl import-all -users`), build with
-`CONFIG_GEM` and restart. To switch back: `gem.ctl export` each area into its
-directory, build without `CONFIG_GEM`.
+A site still on `man/`: import everything (`gem.ctl import-all -users`)
+before the new mbbsd. `gem.ctl export` still writes an area back into the
+files of `man/` (e.g. for another BBS), but mbbsd no longer reads them.
 
 ## Protocol
 

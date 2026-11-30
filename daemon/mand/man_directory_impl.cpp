@@ -37,14 +37,6 @@ bool ManDirectoryImpl::HasPermission(const ManPath &path) {
   if (!HasBoardPermission(path.BoardName()))
     return false;
   // gem.svc checks the path itself: mand reads as GEM_ROLE_PUBLIC.
-  if (IS_ENABLED(CONFIG_GEM))
-    return true;
-  ManPath p(path.BoardName(), "");
-  for (const auto &dir : path.Dirs()) {
-    if (!HasPermission(p, dir))
-      return false;
-    p = ManPath(p, dir);
-  }
   return true;
 }
 
@@ -84,19 +76,7 @@ static bool GemList(const ManPath &path, std::vector<FileHeader> *entries) {
 
 bool ManDirectoryImpl::ListDirectory(const ManPath &path,
                                      std::vector<FileHeader> *entries) {
-  if (IS_ENABLED(CONFIG_GEM))
-    return GemList(path, entries);
-  File f(path.FullPath() + "/.DIR");
-  // Files with zero size can be deleted. Return an empty result instead of an
-  // error when the directory exists.
-  if (!f)
-    return IsDirectory(path.FullPath());
-  fileheader_t fhdr;
-  ssize_t r;
-  while ((r = f.Read(&fhdr, sizeof(fhdr))) > 0) {
-    entries->emplace_back(&fhdr);
-  }
-  return r == 0;
+  return GemList(path, entries);
 }
 
 bool ManDirectoryImpl::HasPermission(const ManPath &path,

@@ -1,12 +1,11 @@
 #include "bbs.h"
+#include "gem.h"
 
 static void initDir() {
     Mkdir("adm");
     Mkdir("boards");
     Mkdir("etc");
     Mkdir("log");
-    Mkdir("man");
-    Mkdir("man/boards");
     Mkdir("out");
     Mkdir("tmp");
     Mkdir("run");
@@ -46,26 +45,6 @@ static void initBoardsDIR() {
     }
 }
 
-static void initManDIR() {
-    int i;
-    char buf[256];
-    
-    Mkdir("man");
-    Mkdir("man/boards");
-    STRLCPY(buf, "man/boards/?");
-    for(i = 0; i < 26; i++) {
-	buf[11] = 'A' + i;
-	Mkdir(buf);
-	buf[11] = 'a' + i;
-	Mkdir(buf);
-	if(i >= 10)
-	    continue;
-	/* 0~9 */
-	buf[11] = '0' + i;
-	Mkdir(buf);
-    }
-}
-
 static void initPasswds() {
     int i;
     userec_t u;
@@ -79,14 +58,18 @@ static void initPasswds() {
     }
 }
 
+// The boards made, whose gem areas initGem() creates.
+static char made[16][IDLEN + 1];
+static int nmade;
+
 static void newboard(FILE *fp, boardheader_t *b) {
     char buf[256];
     
     fwrite(b, sizeof(boardheader_t), 1, fp);
     setbpath(buf, b->brdname);
     Mkdir(buf);
-    setapath(buf, b->brdname);
-    Mkdir(buf);
+    if (nmade < (int)ARRAY_SIZE(made))
+	STRLCPY(made[nmade++], b->brdname);
 }
 
 static void initBoards() {
@@ -199,45 +182,69 @@ static void initBoards() {
     }
 }
 
-static void initMan() {
-    FILE *fp;
+// Whether gem.svc answers (any reply but "cannot reach it").
+static int gemAnswers(void) {
+    return gem_stat("site", NULL) == 0 ||
+	!gem_last_error_is("bbs_gem_unavailable");
+}
+
+// gem.svc keeps the gem areas: started here as shmctl init does, if it is
+// not running yet. Returns 0 once it answers.
+static int startGem(void) {
+    if (gemAnswers())
+	return 0;
+    if (!dashf("bin/gem.svc")) {
+	fprintf(stderr, "initbbs: bin/gem.svc is not installed\n");
+	return -1;
+    }
+    if (system("bin/gem.svc >/dev/null") == -1)
+	return -1;
+    for (int i = 0; i < 100; i++) {
+	if (gemAnswers())
+	    return 0;
+	usleep(100 * 1000);
+    }
+    fprintf(stderr, "initbbs: gem.svc does not answer: %s\n", gem_last_error());
+    return -1;
+}
+
+// The gem areas of the site and of the boards, with the directories of Note
+// that the songs and the moving board (films) use.
+static int initGem(void) {
+    static const struct { const char *name, *title; } note[] = {
+	{ "SONGBOOK", "◆ 【點 歌 歌 本】" },
+	{ "SYS", "◆ <系統> 動態看板" },
+	{ "SONGO", "◆ <點歌> 動態看板" },
+	{ "AD", "◆ <廣告> 動態看板" },
+	{ "NEWS", "◆ <新聞> 動態看板" },
+    };
+    char root[GEM_ROOT_SIZE];
     fileheader_t f;
-    
+
+    if (startGem() < 0)
+	return -1;
+    if (gem_root_create("site") < 0 && !gem_last_error_is(GEM_ERR_AREA_EXISTS))
+	goto fail;
+    for (int i = 0; i < nmade; i++) {
+	snprintf(root, sizeof(root), "board:%s", made[i]);
+	if (gem_root_create(root) < 0 && !gem_last_error_is(GEM_ERR_AREA_EXISTS))
+	    goto fail;
+    }
+
     memset(&f, 0, sizeof(f));
     STRLCPY(f.owner, "SYSOP");
     fhdr_set_date(&f, (time4_t)time(NULL));
-    f.multi.money = 0;
-    f.filemode = 0;
-    
-    if((fp = fopen("man/boards/N/Note/.DIR", "w"))) {
-	STRLCPY(f.filename, "SONGBOOK");
-	STRLCPY(f.title, "◆ 【點 歌 歌 本】");
-	fwrite(&f, sizeof(f), 1, fp);
-	Mkdir("man/boards/N/Note/SONGBOOK");
-	
-	STRLCPY(f.filename, "SYS");
-	STRLCPY(f.title, "◆ <系統> 動態看板");
-	fwrite(&f, sizeof(f), 1, fp);
-	Mkdir("man/boards/N/Note/SYS");
-		
-	STRLCPY(f.filename, "SONGO");
-	STRLCPY(f.title, "◆ <點歌> 動態看板");
-	fwrite(&f, sizeof(f), 1, fp);
-	Mkdir("man/boards/N/Note/SONGO");
-
-	STRLCPY(f.filename, "AD");
-	STRLCPY(f.title, "◆ <廣告> 動態看板");
-	fwrite(&f, sizeof(f), 1, fp);
-	Mkdir("man/boards/N/Note/AD");
-	
-	STRLCPY(f.filename, "NEWS");
-	STRLCPY(f.title, "◆ <新聞> 動態看板");
-	fwrite(&f, sizeof(f), 1, fp);
-	Mkdir("man/boards/N/Note/NEWS");
-	
-	fclose(fp);
+    for (size_t i = 0; i < ARRAY_SIZE(note); i++) {
+	STRLCPY(f.filename, note[i].name);
+	STRLCPY(f.title, note[i].title);
+	if (gem_add(GEM_KIND_DIR, "board:Note", "", -1, &f, NULL, 0, NULL) < 0 &&
+	    !gem_last_error_is(GEM_ERR_EXISTS))
+	    goto fail;
     }
-    
+    return 0;
+fail:
+    fprintf(stderr, "initbbs: gem.svc: %s\n", gem_last_error());
+    return -1;
 }
 
 static void initHistory() {
@@ -268,11 +275,14 @@ int main(int argc, char **argv)
     initDir();
     initHome();
     initBoardsDIR();
-    initManDIR();
     initPasswds();
     initBoards();
-    initMan();
     initHistory();
+    if (initGem() < 0) {
+	fprintf(stderr, "initbbs: the gem areas are not made; fix gem.svc "
+		"and run initbbs -DoIt again\n");
+	return 1;
+    }
 
     // .BRD is written here directly, before nest.svc runs: it learns of the
     // boards by importing them.

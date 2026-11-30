@@ -65,31 +65,24 @@ bof_fs_remove_community(void *ctx GCC_UNUSED,
                         const bof_remove_community_t *req,
                         bof_remove_community_response_t *out)
 {
-    char bpath[PATHLEN], apath[PATHLEN], cmd[PATHLEN * 3];
+    char bpath[PATHLEN], root[GEM_ROOT_SIZE], cmd[PATHLEN * 3];
 
     setbpath(bpath, req->community);
-    setapath(apath, req->community);
-    // With CONFIG_GEM the gem area is in gem.svc, removed there (the copy
-    // below is of the files of the board only).
-    if (IS_ENABLED(CONFIG_GEM)) {
-        char root[GEM_ROOT_SIZE];
-        snprintf(root, sizeof(root), "board:%s", req->community);
-        gem_root_delete(root);
-        apath[0] = '\0';
-    }
+    // The gem area is in gem.svc, removed there; the copy below is of the
+    // files of the board only.
+    snprintf(root, sizeof(root), "board:%s", req->community);
+    gem_root_delete(root);
     // A copy of the files, as the BBS has always kept (the name is checked:
     // no shell characters).
     char tgz[PATHLEN], name[IDLEN + 16];
     snprintf(name, sizeof(name), "%s.tgz", req->community);
     purged_path(tgz, sizeof(tgz), DIR_PURGED_BOARDS, name);
-    snprintf(cmd, sizeof(cmd), "/bin/tar zcvf %s %s %s >/dev/null 2>&1",
-             tgz, bpath, apath);
+    snprintf(cmd, sizeof(cmd), "/bin/tar zcvf %s %s >/dev/null 2>&1",
+             tgz, bpath);
     if (system(cmd) == -1) {
         // Removed all the same, as before.
     }
     RmTree(bpath);
-    if (apath[0])
-        RmTree(apath);
     if (out)
         out->bbs_posts_kept = 0;
     return BOF_OK;
@@ -112,16 +105,9 @@ bof_fs_rename_community(void *ctx GCC_UNUSED,
     if (Rename(src, dst) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     // The gem area follows; a board may have none.
-    if (IS_ENABLED(CONFIG_GEM)) {
-        char from[GEM_ROOT_SIZE], to[GEM_ROOT_SIZE];
-        snprintf(from, sizeof(from), "board:%s", req->community);
-        snprintf(to, sizeof(to), "board:%s", req->new_name);
-        gem_root_rename(from, to);
-        return BOF_OK;
-    }
-    setapath(src, req->community);
-    setapath(dst, req->new_name);
-    Rename(src, dst);
+    snprintf(src, sizeof(src), "board:%s", req->community);
+    snprintf(dst, sizeof(dst), "board:%s", req->new_name);
+    gem_root_rename(src, dst);
     return BOF_OK;
 }
 

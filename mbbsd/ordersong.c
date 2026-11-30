@@ -12,7 +12,7 @@
 #define NOTE_GEM_ROOT  "board:" BN_NOTE
 
 // A directory of the gem area of BN_NOTE as a path of man/ (what a_menu()
-// takes, and gem_path_parse() maps with CONFIG_GEM), in a static buffer.
+// takes, and gem_path_parse() maps), in a static buffer.
 static const char *
 note_path(const char *dir)
 {
@@ -26,36 +26,22 @@ note_path(const char *dir)
 static int
 order_song_append(const char *fpath, const fileheader_t *fh)
 {
-#if IS_ENABLED(CONFIG_GEM)
     return gem_add_file(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, fh, fpath, NULL) < 0 ? -1 : 0;
-#else
-    char dir[PATHLEN];
-    (void)fpath;
-    snprintf(dir, sizeof(dir), "%s/" FN_DIR, note_path(ORDERSONG_DIR));
-    return append_fileheader(dir, fh);
-#endif
 }
 
 static int
 order_song_count(void)
 {
-#if IS_ENABLED(CONFIG_GEM)
     int count = 0;
     if (gem_list(NOTE_GEM_ROOT, ORDERSONG_DIR, 0, 0, NULL, &count, NULL) < 0)
         return 0;
     return count;
-#else
-    char dir[PATHLEN];
-    snprintf(dir, sizeof(dir), "%s/" FN_DIR, note_path(ORDERSONG_DIR));
-    return get_num_records(dir, sizeof(fileheader_t));
-#endif
 }
 
 // Removes the n oldest songs.
 static void
 order_song_trim(int n)
 {
-#if IS_ENABLED(CONFIG_GEM)
     gem_entry_t *ents;
     int got;
     if (n <= 0 || !(ents = calloc(n, sizeof(gem_entry_t))))
@@ -64,25 +50,6 @@ order_song_trim(int n)
     for (int i = 0; i < got; i++)
         gem_remove(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, ents[i].header.filename);
     free(ents);
-#else
-    char dir[PATHLEN];
-    snprintf(dir, sizeof(dir), "%s/" FN_DIR, note_path(ORDERSONG_DIR));
-    delete_range(dir, 1, n);
-#endif
-}
-
-// Whether fpath, picked in the songbook, may be read as a template: a copy
-// in tmp/ with CONFIG_GEM, else a file really in the songbook (no links).
-static bool
-order_song_template_ok(const char *fpath)
-{
-    if (IS_ENABLED(CONFIG_GEM))
-        return true;
-    char book[PATH_MAX], real[PATH_MAX];
-    if (!realpath(note_path(ORDERSONG_BOOK), book) || !realpath(fpath, real))
-        return false;
-    size_t n = strlen(book);
-    return strncmp(real, book, n) == 0 && real[n] == '/';
 }
 
 #ifndef ORDERSONG_MIN_NUMPOST
@@ -272,15 +239,15 @@ do_order_song(void)
 
     vmsg("接著要選範本囉...");
     a_menu("留言範本", note_path(ORDERSONG_BOOK), 0, 0, trans_buffer, NULL);
-    if (!trans_buffer[0] || !order_song_template_ok(trans_buffer) ||
+    if (!trans_buffer[0] ||
 	!(fp = fopen(trans_buffer, "r"))) {
 	unlockutmpmode();
 	return 0;
     }
     if (IS_ENABLED(CONFIG_DEBUG))
         vmsg(trans_buffer);
-    // With CONFIG_GEM the songs are kept by gem.svc: written aside first.
-    STRLCPY(filename, IS_ENABLED(CONFIG_GEM) ? scratch_dir() : note_path(ORDERSONG_DIR));
+    // gem.svc keeps the songs: written aside first.
+    STRLCPY(filename, scratch_dir());
     stampfile(filename, &mail);
     unlink(filename);
 
@@ -355,7 +322,7 @@ do_order_song(void)
     int appended = order_song_append(filename, &mail) != -1;
     if (!appended) {
         // The mail still goes; say the moving board will not show it.
-        const char *why = IS_ENABLED(CONFIG_GEM) ? gem_last_error() : "append";
+        const char *why = gem_last_error();
         log_filef("log/osong.err", "%s %s: %s\n", Cdatelite(&now), cuser.userid, why);
         vmsgf("留言無法放上動態看板 (%s)，請到 " BN_BUGREPORT " 板回報", why);
     }
@@ -383,8 +350,7 @@ do_order_song(void)
 	save_mailbox(cuser.userid, address, save_title, NULL, filename, 0, MAILSEND_FLAG_ALLOW_FORWARD | MAILSEND_FLAG_CHECK_RECV_LIMIT, NULL);
     }
     // gem.svc keeps its own copy.
-    if (IS_ENABLED(CONFIG_GEM))
-        unlink(filename);
+    unlink(filename);
 
     clear();
     outs(

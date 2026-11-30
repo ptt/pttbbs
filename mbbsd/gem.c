@@ -1,8 +1,8 @@
 /*
- * gem.c - the gem areas (精華區) kept by gem.svc (CONFIG_GEM).
+ * gem.c - the gem areas (精華區) kept by gem.svc.
  *
- * The same menus, keys and prompts as announce.c, which keeps them in the
- * files of man/ when CONFIG_GEM is off. Here nothing of a gem area is a file:
+ * The same menus, keys and prompts as the old announce.c (the files of
+ * man/, which gem.ctl import-all takes in). Nothing of a gem area is a file:
  * directories are listed by gem.svc and articles read from it (through a file
  * in tmp/ for the readers and editors that take one). Directories are still
  * named by the paths of man/ (man/boards/<c>/<board>/D1/..., man/...,
@@ -15,7 +15,6 @@
 #include "psb.h"
 #include "gem.h"
 
-#if IS_ENABLED(CONFIG_GEM)
 
 // for max file size limitation here, see edit.c
 #define MAX_FILE_SIZE (32768*1024)
@@ -2104,4 +2103,3 @@ Announce(void)
     return 0;
 }
 
-#endif // CONFIG_GEM

@@ -1,6 +1,6 @@
 /*
  * gem.h - the client of gem.svc (service/gem), which keeps the gem areas
- * (精華區) when CONFIG_GEM is on: those of the boards, of the site and the
+ * (精華區): those of the boards, of the site and the
  * mail folders of people.
  *
  * A gem area is a root: "board:<name>", "user:<id>" or "site". Within it a
@@ -50,6 +50,7 @@ typedef struct gem_totals_t {
 #define GEM_ERR_NOT_DIR   "bbs_gem_not_a_dir"
 #define GEM_ERR_NOT_FILE  "bbs_gem_not_a_file"
 #define GEM_ERR_EXISTS    "bbs_gem_already_exists"
+#define GEM_ERR_AREA_EXISTS "bbs_gem_area_already_exists"
 #define GEM_ERR_QUOTA     "bbs_gem_quota_exceeded"
 #define GEM_ERR_INTO_SELF "bbs_gem_move_into_itself"
 #define GEM_ERR_LOCKED    "bbs_gem_area_locked"
@@ -177,7 +178,7 @@ int gem_root_export(const char *root, const char *dir);
 int gem_root_import(const char *root);
 
 /* The board digest: the directory GEM_DIGEST_DIR of the gem area of a board,
- * where moderators collect posts (in gem.svc with CONFIG_GEM, else in man/).
+ * where moderators collect posts.
  * gem_digest_exists() returns 1 if board has one, 0 if not, -1 on failure.
  * gem_digest_add() copies post (its content in fpath) there, named as the
  * post, making the directory (owned by by) if needed; returns 0, 1 if the

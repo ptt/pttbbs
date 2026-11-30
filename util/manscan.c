@@ -68,8 +68,7 @@ static void usage(void)
            " dir_bytes index_bytes\n"
            "dirs and files are reachable from the board's .DIR (hidden ones\n"
            "too); empty_dirs are the dirs inside empty trees; dir_bytes is the\n"
-           "size of all .DIR files; index_bytes is the size of mandex's .index.\n"
-           "Boards with removed trees get .rebuild so 'mandex -x' redoes them.\n");
+           "size of all .DIR files; index_bytes is the size of mandex's .index.\n");
 }
 
 /* Only subdirectories and .DIR files all the way down: removing it loses
@@ -343,13 +342,6 @@ static void scan_board(const char *bname)
     snprintf(buf, sizeof(buf), "%s/.index", path);
     if (stat(buf, &st) == 0)
         cur.index_bytes = st.st_size;
-
-    if (cur.removed_trees) {
-        FILE *fp;
-        snprintf(buf, sizeof(buf), "%s/.rebuild", path);
-        if ((fp = fopen(buf, "w")))
-            fclose(fp);
-    }
 
     total.dirs += cur.dirs;
     total.files += cur.files;

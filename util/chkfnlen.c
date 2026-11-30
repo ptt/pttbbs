@@ -163,7 +163,7 @@ static void print_usage(const char *progname)
     printf("                            exist, whatever the name (or whose name is a bad path or\n");
     printf("                            not NUL-terminated), as the announce menu and the mailbox\n");
     printf("                            delete entries; instead of tombstones or renames.\n");
-    printf("                            Boards are not pruned. Run mandex after.\n");
+    printf("                            Boards are not pruned.\n");
     printf("      --clear-reserved    Only zero fileheader_t.reserved (the %d bytes after\n",
            RESERVED_SIZE);
     printf("                            filename, which older binaries read as the end of the\n");
@@ -1152,8 +1152,6 @@ static void print_summary_table(const section_stats_t *boards,
         printf("Prune (--prune-missing, announce and mail records without their file):\n");
         printf("  %-28s %14s\n\n", opt_repair ? "Dropped:" : "To drop:",
                fmt_num(opt_repair ? overall->pruned : overall->need_prune, b1));
-        if (opt_repair && overall->pruned)
-            printf("  NOTE: run mandex if announce lists were pruned.\n\n");
     }
 
     if (opt_rename) {

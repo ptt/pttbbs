@@ -904,7 +904,6 @@ buildBMcache(int bid) /* bid starts from 1 */
 static int
 load_note_films(const char *dir, int id)
 {
-#if IS_ENABLED(CONFIG_GEM)
     char root[GEM_ROOT_SIZE];
     gem_entry_t *files;
     int n = 0;
@@ -929,27 +928,6 @@ load_note_films(const char *dir, int id)
         id++;
     }
     free(files);
-#else
-    char apath[PATHLEN], path[PATHLEN];
-    fileheader_t fh;
-    FILE *fp, *fp2;
-
-    setapath(apath, BN_NOTE);
-    snprintf(path, sizeof(path), "%s/%s/" FN_DIR, apath, dir);
-    if (!(fp = fopen(path, "r")))
-        return id;
-    while (id < MAX_ADBANNER && fread(&fh, sizeof(fh), 1, fp)) {
-        snprintf(path, sizeof(path), "%s/%s/%s", apath, dir, fh.filename);
-        if (!(fp2 = fopen(path, "r")))
-            continue;
-        size_t len = fread(SHM->notes[id], 1, sizeof(SHM->notes[0]) - 1, fp2);
-        SHM->notes[id][len] = 0;
-        fclose(fp2);
-        storage_to_mb(SHM->notes[id], SHM->notes[id], sizeof(SHM->notes[0]));
-        id++;
-    }
-    fclose(fp);
-#endif
     return id;
 }
 

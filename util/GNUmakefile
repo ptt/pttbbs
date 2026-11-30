@@ -14,7 +14,7 @@ END :=
 CPROG_WITH_UTIL := \
 	boardlist	post		poststat	\
 	account		deluserfile	\
-	expire		mandex		broadcast	\
+	expire		broadcast	\
 	topusr		\
 	toplazyBM	writemoney	\
 	reaper		mailangel	\

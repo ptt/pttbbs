@@ -434,8 +434,7 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
         }
     }
 
-    if (IS_ENABLED(CONFIG_GEM))
-        archive_mail_folder(userid);
+    archive_mail_folder(userid);
     // The mails went with the home (its files); a new account of the ID
     // must not find them in mailbox.svc.
     if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_drop(userid) < 0 &&

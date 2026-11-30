@@ -84,8 +84,7 @@ static int retrieve_backup(userec_t *user)
 	    if (!dashd(src) || Rename(src, dst) != 0)
 		mkuserdir(user->userid);
 	    else {
-		if (IS_ENABLED(CONFIG_GEM))
-		    restore_mail_folder(user->userid);
+		restore_mail_folder(user->userid);
 		// The mails came back with the home: mailbox.svc takes them again.
 		if (IS_ENABLED(CONFIG_MAILBOX) &&
 		    mailbox_import(user->userid, 1) < 0)
@@ -584,14 +583,9 @@ setup_man(const boardheader_t * board, const boardheader_t * oldboard GCC_UNUSED
 {
     char            genbuf[200];
 
-    if (IS_ENABLED(CONFIG_GEM)) {
-        // gem.svc keeps it (gem_root_create() fails if it is there).
-        SNPRINTF(genbuf, "board:%s", board->brdname);
-        gem_root_create(genbuf);
-        return;
-    }
-    setapath(genbuf, board->brdname);
-    Mkdir(genbuf);
+    // gem.svc keeps it (gem_root_create() fails if it is there).
+    SNPRINTF(genbuf, "board:%s", board->brdname);
+    gem_root_create(genbuf);
 }
 
 void delete_board_link(boardheader_t *bh, int bid)

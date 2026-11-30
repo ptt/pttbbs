@@ -243,9 +243,9 @@ select_article(struct evbuffer *buf, select_result_t *result, const select_spec_
     struct stat st;
     gem_entry_t ge;
     int ret;
-    // With CONFIG_GEM the articles of the gem areas (mand) are in gem.svc;
-    // the posts of boards (boardd) stay files.
-    int in_gem = IS_ENABLED(CONFIG_GEM) && is_gem_path(spec->filename);
+    // The articles of the gem areas (mand) are in gem.svc; the posts of
+    // boards (boardd) stay files.
+    int in_gem = is_gem_path(spec->filename);
     if (in_gem) {
 	if ((ret = answer_gem(buf, spec->filename, &ge, spec->cachekey,
 			      spec->cachekey_len, spec->offset,

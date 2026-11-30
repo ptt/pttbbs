@@ -44,7 +44,7 @@ const char *angel_get_nick();
 void pressanykey_or_callangel(void) EXCLUDES_ABORT_BLOCK;
 #define PRESSANYKEY() pressanykey_or_callangel()
 
-/* announce */
+/* gem */
 int a_menu(const char *maintitle, const char *path, int lastlevel, int lastbid,
            char *trans_buffer, const char *backup_dir);
 int a_menu_at(const char *maintitle, const char *path, int lastlevel,

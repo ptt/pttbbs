@@ -15,6 +15,24 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## gem: 精華區只由 gem.svc 保存 (拿掉 CONFIG_GEM)
+
+`CONFIG_GEM` 拿掉了：精華區一律由 gem.svc 保存，`mbbsd/announce.c` (直接讀寫 `man/`) 和
+`util/mandex` 都移除了，`shmctl init` 一定會啟動 gem.svc。還在用 `man/` 的站要先匯入：
+
+```bash
+make -C service/gem install         # gem.svc 和 gem.ctl
+bin/gem.svc
+bin/gem.ctl import-all -users       # 從 man/ 匯入看板、站台與個人信件夾的精華區
+# 重新編譯並啟動
+```
+
+> - pttbbs.conf 裡的 `CONFIG_GEM` 可以刪掉 (留著也沒有作用)。
+> - crontab 的 `bin/mandex` 和刪 `man/` 的那幾行改成 `bin/gem.ctl purge -days 30`
+>   與 `bin/gem.ctl expire -days 5 Note SONGO` (見 `sample/crontab`)。
+> - 匯入後 `man/` 不再使用；維護見 `service/gem/RUNBOOK.md`。
+
+---
 ## readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)
 
 `mbbsd/brc.c` 的舊已讀記錄 (brc v3) 仍是預設。在 `pttbbs.conf` 設
@@ -161,7 +179,7 @@ make -C upgrade digest_to_gem
 ./upgrade/digest_to_gem -w        # 寫入；加 -r 會同時刪掉 .Names 和 G.*
 ```
 
-> - 有 `CONFIG_GEM` 時寫進 gem.svc (要先啟動)，否則寫進 `man/`。
+> - 寫進 gem.svc (要先啟動)。
 > - 條目用原文章的檔名 (`M.*`)，重跑或之後再按 `g` 都不會重複；想讓舊文摘排在前面，請在換新 mbbsd 前執行。
 > - 以前收入文摘的文章不再受 FILE_DIGEST 保護，可以照常刪除。
 > - 用 `#` 搜尋 AID 時，看板上找不到的文章 (包括舊文摘複本 `G.*` 的 AID) 若在看板文摘裡，會直接進入看板文摘並打開那篇。
