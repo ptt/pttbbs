@@ -460,7 +460,7 @@ through the client in `common/bbs/gem.c` (`include/gem.h`); `shmctl init`
 starts `gem.svc`. Directories are still named by the paths of `man/`, which
 `gem_path_parse()` maps to a root and a path, so the callers of `a_menu()`
 did not change. Articles are read and edited through a file in
-`tmp/gem.<pid>/`. A paste of a copied directory shares it (copy on write). The
+`tmp/<pid>/gem/`. A paste of a copied directory shares it (copy on write). The
 entry of kind `index`, and the key `i`, show what `INDEX` makes (one
 snapshot, each directory read once, cut at 16 MB); `util/mandex` does
 nothing. Deleting (`d`, `D`) moves entries to the trash of the area (no

@@ -6,7 +6,9 @@ void
 post_draft_path(char *buf, size_t sz)
 {
     static int seq;
-    snprintf(buf, sz, "tmp/post.%d.%d", (int)getpid(), ++seq);
+    char name[32];
+    snprintf(name, sizeof(name), "post.%d", ++seq);
+    scratch_path(buf, sz, name);
 }
 
 // Creates a new post in a board through bof, from the content the caller

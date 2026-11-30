@@ -45,7 +45,7 @@ bbsctl 是一個很特別的程式，安裝有點複雜：
 這隻程式主要是外部用來輔助 shared-memory 正常運作的，直接打 `shmctl` 會列出所有指令。
 
 1. `shmctl init`：開機後第一次執行（或手動清除 shm 後）用。
-   載入 uhash（`uhash_loader`）與 bcache，再啟動 BBS 的服務：
+   先清掉 `tmp/` 裡已結束的 process 留下的暫存目錄（`tmp/<pid>/`），再載入 uhash（`uhash_loader`）與 bcache，再啟動 BBS 的服務：
    utmp、friend、search、stat、ipc、mail 這幾個 `*.svc`，以及依 `pttbbs.conf`
    啟用的 entropy、activity、content、uquery、trackmail、nest（`CONFIG_NEST`）、
    gem（`CONFIG_GEM`）。每個服務印一個記號：`+` 已啟動（或本來就在跑），

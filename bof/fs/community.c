@@ -79,9 +79,11 @@ bof_fs_remove_community(void *ctx GCC_UNUSED,
     }
     // A copy of the files, as the BBS has always kept (the name is checked:
     // no shell characters).
-    snprintf(cmd, sizeof(cmd),
-             "/bin/tar zcvf tmp/board_%s.tgz %s %s >/dev/null 2>&1",
-             req->community, bpath, apath);
+    char tgz[PATHLEN], name[IDLEN + 16];
+    snprintf(name, sizeof(name), "%s.tgz", req->community);
+    purged_path(tgz, sizeof(tgz), DIR_PURGED_BOARDS, name);
+    snprintf(cmd, sizeof(cmd), "/bin/tar zcvf %s %s %s >/dev/null 2>&1",
+             tgz, bpath, apath);
     if (system(cmd) == -1) {
         // Removed all the same, as before.
     }

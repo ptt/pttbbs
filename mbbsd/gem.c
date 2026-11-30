@@ -228,15 +228,12 @@ static const char *
 gem_tmpdir(void)
 {
     static char dir[PATHLEN];
-    if (!dir[0]) {
-	snprintf(dir, sizeof(dir), "tmp/gem.%d", (int)getpid());
-	Mkdir("tmp");
-	Mkdir(dir);
-    }
+    snprintf(dir, sizeof(dir), "%s/gem", scratch_dir());
+    Mkdir(dir);
     return dir;
 }
 
-// Writes the file at the cursor to tmp/gem.<pid>/<its name> (into fpath).
+// Writes the file at the cursor to tmp/<pid>/gem/<its name> (into fpath).
 static int
 gem_fetch(const gmenu_t *pm, char *fpath, size_t sz)
 {

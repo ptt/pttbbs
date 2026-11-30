@@ -512,7 +512,7 @@ b_posttype(void)
     bp = getbcache(currbid);
     AUTO_BFILE(posttype_path, bp->brdname, FN_POSTTYPE);
 
-    snprintf(tmpfile, sizeof(tmpfile), "tmp/posttype.%d", (int)getpid());
+    scratch_path(tmpfile, sizeof(tmpfile), "posttype");
     fp_out = fopen(tmpfile, "w");
     if (!fp_out) {
         vmsg("無法建立暫存檔");

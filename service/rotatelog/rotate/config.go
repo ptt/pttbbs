@@ -21,7 +21,7 @@
 //     years can be removed at once, and in it one per log. usies is moved
 //     to log/usies by bin/account at 0:01, right after it counts the logins
 //     of the day, and archived from there.
-//   - snapshot: a directory (tmp): moved away, a new empty one made, and the
+//   - snapshot: a directory (purged): moved away, a new empty one made, and the
 //     old one packed into adm/YYYY/<name>/<name>-YYYYMMDD.tar.<ext>, then
 //     removed.
 //   - trim: a log not worth keeping (the logs of services and daemons, the
@@ -194,7 +194,7 @@ etc/mailog            daily       archive
 etc/osong.log         daily       archive
 etc/money             daily       archive
 log/lottery_bets.log  monthly     archive
-tmp                   weekly:sat  snapshot
+purged                weekly:sat  snapshot
 `
 
 // ParseConfig parses a configuration:

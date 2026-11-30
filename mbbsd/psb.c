@@ -2448,7 +2448,7 @@ pvmt_cmd_view(cmd_ctx_t *ctx) {
                                       .bbs_filename = fh->filename };
     char path[PATHLEN];
 
-    snprintf(path, sizeof(path), "tmp/%s.trash.%d", cuser.userid, getpid());
+    scratch_path(path, sizeof(path), "trash");
     if (bof_bbs_get_private_message_file(&ref, path) == BOF_OK) {
         more(path, YEA);
         ctx->redraw = true;

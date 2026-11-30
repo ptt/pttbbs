@@ -9,6 +9,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <assert.h>
+#include <errno.h>
 #include <arpa/inet.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -455,6 +456,16 @@ cached_banip_list(const char *basefile, const char *cachefile) {
 
     AUTO_STR(tmpfn, "%s.%d", cachefile, getpid());
     fp = fopen(tmpfn, "wb");
+    if (!fp && errno == ENOENT) {
+        // Its directory (cache/) may be new.
+        char *slash = strrchr(tmpfn, '/');
+        if (slash) {
+            *slash = '\0';
+            Mkdir(tmpfn);
+            *slash = '/';
+            fp = fopen(tmpfn, "wb");
+        }
+    }
     if (fp) {
         fwrite(&list->sz, sizeof(size_t), 1, fp);
         fwrite(&list->szmsg, sizeof(size_t), 1, fp);
@@ -465,7 +476,8 @@ cached_banip_list(const char *basefile, const char *cachefile) {
             fwrite(list->msg, 1, list->szmsg, fp);
         }
         fclose(fp);
-        Rename(tmpfn, cachefile);
+        if (Rename(tmpfn, cachefile) != 0)
+            unlink(tmpfn);
         if (IS_ENABLED(CONFIG_DEBUG))
             fprintf(stderr, "Updated cached banip config to: %s\n", cachefile);
     }

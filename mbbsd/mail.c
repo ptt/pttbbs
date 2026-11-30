@@ -461,8 +461,9 @@ save_mailbox_begin(home_mail_t *hm, const char *recipient, int send_flags)
 
     memset(hm, 0, sizeof(*hm));
     STRLCPY(hm->userid, rightid);
-    snprintf(hm->fpath, sizeof(hm->fpath), "tmp/mail.%d.%u", (int)getpid(),
-             serial++);
+    char name[32];
+    snprintf(name, sizeof(name), "mail.%u", serial++);
+    scratch_path(hm->fpath, sizeof(hm->fpath), name);
     if (!(hm->fp = fopen(hm->fpath, "w")))
         return MAILSEND_ERR_PARAM;
     return MAILSEND_OK;
@@ -1981,7 +1982,7 @@ doforward(const char *direct, const fileheader_t * fh, int mode)
 	    mail_take_quota(1, fee, fee_n, "超額轉寄手續費", false);
 	return 0;
     } else if (mode == 'F') {
-	SNPRINTF(fname, "/tmp/bbs.f%05d", (int)currpid);
+	scratch_path(fname, sizeof(fname), "forward");
 	char tmp_buf[PATHLEN];
 	forward_source(direct, fh, tmp_buf, sizeof(tmp_buf));
         if (!*tmp_buf || !dashf(tmp_buf)) {

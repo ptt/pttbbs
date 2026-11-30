@@ -902,10 +902,11 @@ new_register(void)
 
     // 確實的把舊資料清掉
     {
-        char home[PATHLEN];
+        char home[PATHLEN], tmp[PATHLEN], name[IDLEN + 16];
         syncnow();
         sethomepath(home, newuser.userid);
-        AUTO_STR(tmp, "tmp/%s.%u", newuser.userid, (unsigned int)now);
+        snprintf(name, sizeof(name), "%s.%u", newuser.userid, (unsigned int)now);
+        purged_path(tmp, sizeof(tmp), DIR_PURGED_HOME, name);
         // What mailbox.svc kept for an old account of the ID goes too.
         if (IS_ENABLED(CONFIG_MAILBOX))
             mailbox_drop(newuser.userid);

@@ -80,7 +80,7 @@ static int retrieve_backup(userec_t *user)
     if (setupnewuser((const userec_t *)user) >= 0) {
 	sethomepath(dst, user->userid);
 	if (!dashd(dst)) {
-	    AUTO_STR(src, "tmp/%s", user->userid);
+	    AUTO_STR(src, DIR_PURGED_HOME "/%s", user->userid);
 	    if (!dashd(src) || Rename(src, dst) != 0)
 		mkuserdir(user->userid);
 	    else {

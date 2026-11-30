@@ -131,7 +131,7 @@ do_petition_reply(const fileheader_t * fhdr)
 	return;
     }
     // The signed petition is written aside, and saved through bof.
-    snprintf(fpath, sizeof(fpath), "tmp/petition.%d", (int)getpid());
+    scratch_path(fpath, sizeof(fpath), "petition");
 
     // The petition in bof, read and signed through it.
     fileheader_t cur = *fhdr;

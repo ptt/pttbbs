@@ -25,6 +25,16 @@ int  bpath_to_brdname(const char *path, char *name, size_t sz);
 int  bfile_to_brdname(const char *file, char *name, size_t sz);
 // setuserfile
 
+/* scratch.c: files of this process, in tmp/<pid>/ (see DIR_SCRATCH) */
+const char *scratch_dir(void);
+void scratch_path(char *buf, size_t sz, const char *name);
+void scratch_cleanup(void);
+/* Removes the scratch of processes gone (BBS start); reports what else is
+ * in tmp/. Returns how many were removed. */
+int scratch_purge(FILE *report);
+/* dir/name, dir one of DIR_PURGED_* (made if needed). */
+void purged_path(char *buf, size_t sz, const char *dir, const char *name);
+
 /* money.c */
 const char* money_level(int money);
 

@@ -313,6 +313,9 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
         }
     }
 
+    // The scratch of processes gone (tmp/ is only for scratch).
+    printf("cleaning tmp/: %d removed\n", scratch_purge(stdout));
+
     puts("loading uhash...");
     system("bin/uhash_loader");
 

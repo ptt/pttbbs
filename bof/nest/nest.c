@@ -1912,7 +1912,7 @@ nest_get_post_revision_file(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
     if (rev > n || rev > (int)ARRAY_SIZE(revs))
         return BOF_ERR_COULDNT_FIND_POST;
     // Fetched into a file of the process, valid until the next call.
-    snprintf(path, sz, BBSHOME "/tmp/bof_rev.%d", (int)getpid());
+    snprintf(path, sz, BBSHOME "/%s/bof_rev", scratch_dir());
     if (!svc_cmd(NULL, 0, "GET_POST_REVISIONS_FILE %s %s %d %s\n",
                  post->community, post->bbs_header->filename,
                  revs[rev - 1], path))

@@ -15,6 +15,31 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## tmp: 只放暫存檔；刪除的帳號、看板改放 purged/
+
+`tmp/` 以前混著各 process 的暫存檔、快取和要留著的東西（被刪帳號的 home、
+被刪看板的 tgz、ussong），rotatelog 每週把整個 `tmp/` 打包。現在：
+
+- `tmp/` 只放暫存檔，每個 process 一個 `tmp/<pid>/`，結束時刪掉；當掉留下的由
+  `shmctl init` 清（不是 pid 的東西只列出來不刪）。crontab 的 `rm -f ~/tmp/*`
+  拿掉。
+- 要留著的改放 `purged/`：`home/<id>`（站長從這裡救回帳號）、
+  `boards/<board>.tgz`、`songs/ussong.YYYYMMDD`、`trackmail/`。rotatelog 改成每週
+  打包 `purged`。
+- `banip.cache` 改放 `cache/`。
+
+```bash
+# 停站後，把 tmp/ 裡要留的搬到 purged/（被刪帳號的 home 是以 ID 命名的目錄）
+mkdir -p ~/purged/home ~/purged/boards ~/purged/songs
+mv ~/tmp/board_*.tgz ~/purged/boards/ 2>/dev/null
+mv ~/tmp/ussong ~/purged/songs/ 2>/dev/null
+mv ~/tmp/trackmail ~/purged/ 2>/dev/null
+# 其餘的 ID 目錄搬到 ~/purged/home/，剩下的暫存檔可以刪
+# etc/rotatelog.conf 的 "tmp weekly:sat snapshot" 改成 "purged weekly:sat snapshot"
+# crontab 拿掉 "/bin/rm -f ~/tmp/*"
+```
+
+---
 ## mailbox: 信箱改由 mailbox.svc 保管 (CONFIG_MAILBOX)
 
 開了 `CONFIG_MAILBOX` 之後，信箱由新的 `mailbox.svc` 存在 `$BBSHOME/db/mailbox.db/`，

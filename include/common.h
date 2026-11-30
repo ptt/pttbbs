@@ -53,6 +53,15 @@
 #define FN_BOARD        ".BRD"          /* board list */
 #define FN_USEBOARD     "usboard"       /* ¬ÝªO²Î­p */
 #define FN_TOPSONG      "etc/topsong"
+
+/* tmp/ is only for scratch (common/bbs/scratch.c), cleared as the BBS
+ * starts. What is kept after an account or a board is removed goes to
+ * purged/ (rotatelog snapshots it), caches to cache/. */
+#define DIR_SCRATCH       "tmp"
+#define DIR_PURGED_HOME   "purged/home"
+#define DIR_PURGED_BOARDS "purged/boards"
+#define DIR_PURGED_SONGS  "purged/songs"
+#define FN_BANIP_CACHE    "cache/banip.cache"
 #define FN_OVERRIDES    "overrides"
 #define FN_TICKET       "ticket"
 #define FN_TICKET_END   "ticket.end"

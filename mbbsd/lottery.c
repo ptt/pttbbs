@@ -1130,7 +1130,7 @@ x_lotteries(void)
 
     int i, n = 0, nboards = num_boards();
     lottery_entry_t *list = calloc(nboards > 0 ? nboards : 1, sizeof(*list));
-    char path[] = "tmp/lotteries.XXXXXX";
+    char path[PATHLEN];
     FILE *fp;
     int fd;
 
@@ -1143,6 +1143,7 @@ x_lotteries(void)
     if (n)
 	qsort(list, n, sizeof(*list), lottery_entry_cmp);
 
+    scratch_path(path, sizeof(path), "lotteries.XXXXXX");
     if ((fd = mkstemp(path)) < 0 || !(fp = fdopen(fd, "w"))) {
 	if (fd >= 0) {
 	    close(fd);

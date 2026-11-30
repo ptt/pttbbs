@@ -338,7 +338,7 @@ log_account_event(const char *action, int unum, const userec_t *u,
                  from, u->email[0] ? u->email : "-");
 }
 
-// The mail folder in gem.svc goes to tmp/<id>/man, as it went with the
+// The mail folder in gem.svc goes to purged/home/<id>/man, as it went with the
 // home before; a new account of the same ID must not find it. Kept (and
 // logged) when that fails.
 static void
@@ -352,13 +352,13 @@ archive_mail_folder(const char *userid)
             return;
     } else {
         // A man/ left from before gem.svc: EXPORT wants an empty dir.
-        snprintf(dir, sizeof(dir), "tmp/%s/man", userid);
+        snprintf(dir, sizeof(dir), DIR_PURGED_HOME "/%s/man", userid);
         if (dashd(dir)) {
             AUTO_STR(old, "%s.old", dir);
             RmTree(old);
             Rename(dir, old);
         }
-        snprintf(dir, sizeof(dir), BBSHOME "/tmp/%s/man", userid);
+        snprintf(dir, sizeof(dir), BBSHOME "/" DIR_PURGED_HOME "/%s/man", userid);
         if (gem_root_export(root, dir) == 0 && gem_root_delete(root) == 0)
             return;
     }
@@ -422,7 +422,13 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
     // Archive or remove user home directory
     sethomepath(src, userid);
     if (dashd(src)) {
-        AUTO_STR(dst, "tmp/%s", userid);
+        char dst[PATHLEN];
+        purged_path(dst, sizeof(dst), DIR_PURGED_HOME, userid);
+        // One removed before (not yet packed by rotatelog) steps aside.
+        if (dashd(dst)) {
+            AUTO_STR(aside, "%s.%u", dst, (unsigned int)now_t);
+            Rename(dst, aside);
+        }
         if (Rename(src, dst) != 0) {
             RmTree(src);
         }

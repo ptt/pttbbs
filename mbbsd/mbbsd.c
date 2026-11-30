@@ -199,6 +199,8 @@ u_exit(const char *mode)
     close(0);
     close(1);
 
+    scratch_cleanup();
+
     // verify if utmp is valid. only flush data if utmp is correct.
     if(strncmp(currutmp->userid, cuser.userid, IDLEN)!=0)
 	return;
@@ -1670,7 +1672,7 @@ shell_login(char *argv0, struct ProgramOption *option)
     }
 
     // XXX shell_login 時 load banip table 比較慢, 所以用 cache.
-    banip = cached_banip_list(FN_CONF_BANIP, "tmp/banip.cache");
+    banip = cached_banip_list(FN_CONF_BANIP, FN_BANIP_CACHE);
     if (check_ban_and_load(0, option, banip, INADDR_ANY, fromhost)) {
 	sleep(10);
 	return 0;

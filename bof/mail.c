@@ -257,8 +257,9 @@ bof_bbs_mail_begin(bof_bbs_mail_t *m)
     static unsigned serial;
     FILE *fp;
 
-    snprintf(m->path, sizeof(m->path), "tmp/bof_mail.%d.%u", (int)getpid(),
-             serial++);
+    char name[32];
+    snprintf(name, sizeof(name), "bof_mail.%u", serial++);
+    scratch_path(m->path, sizeof(m->path), name);
     m->fp = fp = fopen(m->path, "w");
     return fp;
 }

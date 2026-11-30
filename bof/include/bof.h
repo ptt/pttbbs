@@ -285,7 +285,7 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
  * either. */
 
 /* Lemmy's RemoveCommunity: the site takes a board down (it is deleted). Its
- * files go (kept as tmp/board_<name>.tgz); a backend that keeps posts of
+ * files go (kept as purged/boards/<name>.tgz); a backend that keeps posts of
  * its own keeps them (bbs_posts_kept), and records who removed it and why,
  * as Lemmy's modlog does. Group leads of the board may do it too, as on
  * PTT. Unlike Lemmy, removed must be 1: a removed board cannot come back,

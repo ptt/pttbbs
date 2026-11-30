@@ -625,8 +625,7 @@ give_money_ui_list(struct Vector *namelist)
                 b--;
             snprintf(box, sizeof(box), "%.*s", (int)(fn - b), b);
         }
-        snprintf(tmp, sizeof(tmp), "tmp/%s.redenvelop.%d", cuser.userid,
-                 getpid());
+        scratch_path(tmp, sizeof(tmp), "redenvelop");
         if (fn && box[0] && Copy(edit_fpath, tmp) == 0) {
             if (vans("交易已完成，要修改紅包袋嗎？[y/N] ") == 'y')
                 veditfile(tmp);

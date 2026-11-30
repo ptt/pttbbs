@@ -279,8 +279,8 @@ do_order_song(void)
     }
     if (IS_ENABLED(CONFIG_DEBUG))
         vmsg(trans_buffer);
-    // With CONFIG_GEM the songs are kept by gem.svc: written in tmp/ first.
-    STRLCPY(filename, IS_ENABLED(CONFIG_GEM) ? "tmp" : note_path(ORDERSONG_DIR));
+    // With CONFIG_GEM the songs are kept by gem.svc: written aside first.
+    STRLCPY(filename, IS_ENABLED(CONFIG_GEM) ? scratch_dir() : note_path(ORDERSONG_DIR));
     stampfile(filename, &mail);
     unlink(filename);
 

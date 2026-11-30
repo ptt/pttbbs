@@ -30,9 +30,9 @@
 # 清使用者目錄
 1	7	*	*	1	bin/deluserfile
 
-# 每週二早上 4:30 , 將 BBS boards 中超過七天的 SR. 系列及 ~/tmp/的檔案砍掉, 
+# 每週二早上 4:30 , 將 BBS boards 中超過七天的 SR. 系列砍掉
+# (~/tmp/ 只放暫存檔, 由 shmctl init 清理)
 30	4	*	*	2	/usr/bin/find /home/bbs/boards/ -mtime +7 -name SR\* -exec rm -f {} ';'
-30	4	*	*	2	/bin/rm -f ~/tmp/*
 
 # 每星期二五砍掉 boards/d/deleted
 20	6	*	*	2,5	/bin/rm -rf boards/d/deleted; mkdir boards/d/deleted

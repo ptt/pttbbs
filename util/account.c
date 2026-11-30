@@ -150,8 +150,12 @@ post_topsong(int second_half)
     Copy(FN_TOPSONG, tmp);
     keeplog(tmp, BN_RECORD, second_half ? "下半個月點歌排行榜" :
             "上半個月點歌排行榜");
-    // As topsong.sh did (mv ussong tmp): bin/rotatelog packs tmp weekly.
-    Rename(FN_USSONG, "tmp/" FN_USSONG);
+    // Kept in purged/songs, which bin/rotatelog packs weekly.
+    char dst[PATHLEN], name[32];
+    time_t t = time(NULL);
+    strftime(name, sizeof(name), "ussong.%Y%m%d", localtime(&t));
+    purged_path(dst, sizeof(dst), DIR_PURGED_SONGS, name);
+    Rename(FN_USSONG, dst);
 }
 
 static int
