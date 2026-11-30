@@ -38,7 +38,7 @@ type DumpOptions struct {
 	Comments    bool
 	Votes       bool
 	Body        bool
-	IP          bool // IPs of comments and votes; left out by default
+	IP          bool // IPs of comments, votes and site signatures; left out by default
 	// Stop, if set, ends the dump early with ErrDumpStopped when it
 	// returns true, so that the DBs are still closed (and LOCK removed).
 	Stop func() bool
@@ -82,11 +82,15 @@ type DumpPost struct {
 	NumComments   int                    `json:"comments"`
 	Crossposts    int                    `json:"bbs_crossposts,omitempty"`
 	Origin        *model.CrosspostOrigin `json:"bbs_crosspost_origin,omitempty"`
-	BodyLength    int                    `json:"bbs_body_length"`
-	NoBody        bool                   `json:"bbs_no_body,omitempty"`
-	Body          *string                `json:"body,omitempty"`
-	InvalidUTF8   bool                   `json:"bbs_invalid_utf8,omitempty"`
-	Dir           string                 `json:"bbs_dir"`
+	// The site signature, with -ip (it has IPs); bbs_site_sig_apart is
+	// false while it is still in the body.
+	SiteSig      string  `json:"bbs_site_sig,omitempty"`
+	SiteSigApart bool    `json:"bbs_site_sig_apart"`
+	BodyLength   int     `json:"bbs_body_length"`
+	NoBody       bool    `json:"bbs_no_body,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	InvalidUTF8  bool    `json:"bbs_invalid_utf8,omitempty"`
+	Dir          string  `json:"bbs_dir"`
 }
 
 // DumpComment is a "comment" line.
@@ -324,6 +328,10 @@ func dumpDir(dir string, enc *json.Encoder, names map[int64]string, filter map[i
 			ModPersonID: p.ModPersonID, ModPersonName: p.ModPersonName, Reason: p.Reason,
 			Locked: p.Locked, Filemode: p.Filemode, Money: p.Money, Dir: dir}
 		line.AID, _ = model.PostFileToAID(p.PostFile)
+		line.SiteSigApart = p.BBSSiteSig != ""
+		if opts.IP {
+			line.SiteSig = p.BBSSiteSig
+		}
 
 		key := model.EncodePostKey(id)
 		if bodies.SeekGE(key) && bytes.Equal(bodies.Key(), key) {

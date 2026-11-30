@@ -332,7 +332,7 @@ func postFromMeta(id uint64, meta map[string]string) *model.Post {
 	p.Filemode, _ = strconv.Atoi(meta["Filemode"])
 	p.Money, _ = strconv.Atoi(meta["Money"])
 	p.Locked = meta["Locked"] == "true"
-	p.BBSEditMark = meta["BBSEditMark"]
+	p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
 	p.Deletion = model.DeletionFromRFC822(meta)
 	return p
 }

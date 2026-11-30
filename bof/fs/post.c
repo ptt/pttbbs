@@ -288,7 +288,8 @@ bof_fs_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             bof_files_write_post(tmp, fh.owner, req->bbs_nickname,
                                  req->community, fh.title, time4(NULL),
                                  req->body, actor ? actor->from : NULL) :
-            Copy(req->bbs_content_path, tmp)) {
+            (Copy(req->bbs_content_path, tmp) ||
+             bof_files_append_site_sig(tmp, req->bbs_from, req->bbs_url))) {
             unlink(tmp);
             if (named)
                 unlink(path);

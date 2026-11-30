@@ -340,6 +340,34 @@ nest.ctl sql "SELECT p.id, cm.name, p.post_file, p.title FROM posts p
 - Bodies and comments are in Pebble, not SQL: use `search-posts` or
   `dump` for them.
 
+## Site signatures
+
+The lines after the body and its last `--` (`※ 發信站: ..., 來自: ...`,
+`※ 文章網址: ...`, `※ 編輯: ...`) are the site signature of the post. It
+is kept in the metadata record of the post in `posts.pebble` (not in
+`meta.sqlite3`, so it is backed up and survives a rebuild), apart from
+the body, and rendered after it: editing the post (and `get-content`)
+sees only the body with the signature file. The lines written with the
+post are kept as they are (`BBSSiteSig`), and the line of the last edit
+apart (`BBSEditMark`), replaced by each edit; `history` shows them as
+they were at each revision. They have IPs: `dump` shows them only with
+`-ip`.
+
+Posts written before that, and imported ones, have it still in the body.
+`split-site-sig` takes it out, and the edit lines out of it (posts with
+other lines there, e.g. comments, stay as they are); it can run while
+the BBS is up, and does nothing to posts done already:
+
+```
+nest.ctl backup before-site-sig
+nest.ctl split-site-sig --all --dry-run   # posts, split, to render again
+nest.ctl split-site-sig --all             # or: split-site-sig Test Gossiping
+```
+
+Posts look the same after it, except those with several edit lines (only
+the last one stays) or edited since nest.svc kept the edit line apart
+(that one replaces those of the body): they are rendered again.
+
 ## Putting content back
 
 ### Without a backup

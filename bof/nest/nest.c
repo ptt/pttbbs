@@ -359,6 +359,21 @@ update_record(const bof_post_ref_t *post, int32_t modified, int upvote_delta,
 // --------------------------------------------------------------------------
 // Posts
 
+// Writes s as UTF-8 in hex (one word of a command) into buf; "-" if none.
+static void
+hex_word(char *buf, size_t sz, const char *s)
+{
+    char *u = s && *s ? to_svc(s) : NULL;
+    size_t n = 0;
+
+    for (const unsigned char *c = (const unsigned char *)(u ? u : "");
+         *c && n + 2 < sz; c++, n += 2)
+        snprintf(buf + n, 3, "%02x", *c);
+    if (n == 0)
+        snprintf(buf, sz, "-");
+    free(u);
+}
+
 static bof_error_t
 nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                const bof_create_post_t *req, bof_post_response_t *out)
@@ -366,7 +381,8 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     fileheader_t named;
     const fileheader_t *fh = &named;
     bof_create_post_t cache;
-    char path[PATHLEN], tmp[PATHLEN] = "", hdr[512];
+    char path[PATHLEN], tmp[PATHLEN] = "", hdr[2048];
+    char sig[WRAPMARGIN * 3], sig_hex[2 * 3 * sizeof(sig) + 1];
     char *title, *body;
     const char *author;
     uint64_t author_uid;
@@ -420,10 +436,15 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         uid(actor) : 0;
     money = (fh->filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
         0 : fh->multi.money;
+    // The site signature, kept apart from the content by nest.svc.
+    if (bof_bbs_format_site_sig(sig, sizeof(sig), req->bbs_from,
+                                req->bbs_url) < 0)
+        sig[0] = '\0';
+    hex_word(sig_hex, sizeof(sig_hex), sig);
     snprintf(hdr, sizeof(hdr),
-             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu\n",
+             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s\n",
              req->community, fh->filename, author, author_uid, fh->filemode,
-             money, (long)time4(NULL), strlen(title), strlen(body));
+             money, (long)time4(NULL), strlen(title), strlen(body), sig_hex);
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
     free(title);
@@ -689,18 +710,9 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             free(body);
             goto failed;
         }
-        // The edit mark, as UTF-8 in hex (one word of the header).
-        char mark[2 * 3 * STRLEN + 1] = "-";
-        if (req->bbs_edit_mark && *req->bbs_edit_mark) {
-            char *m = to_svc(req->bbs_edit_mark);
-            size_t n = 0;
-            for (const unsigned char *c = (const unsigned char *)(m ? m : "");
-                 *c && n + 2 < sizeof(mark); c++, n += 2)
-                snprintf(mark + n, 3, "%02x", *c);
-            if (n == 0)
-                strcpy(mark, "-");
-            free(m);
-        }
+        // The edit line, for the site signature (in hex: one word).
+        char mark[2 * 3 * STRLEN + 1];
+        hex_word(mark, sizeof(mark), req->bbs_edit_mark);
         snprintf(hdr, sizeof(hdr), "EDIT_POST_FILE %s %s %s %" PRIu64
                  " %lld %zu %zu %s\n", post->community, fh->filename,
                  who(actor), uid(actor), (long long)expected, strlen(title),

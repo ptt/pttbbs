@@ -1324,6 +1324,62 @@ func run() int {
 		}
 		fmt.Println(resp)
 
+	case "split-site-sig":
+		// Takes the site signatures (origin, address, edit lines) out of
+		// the bodies kept with them, before nest.svc kept them apart.
+		var comms []string
+		dryRun, all := false, false
+		for _, arg := range args[1:] {
+			switch strings.TrimLeft(arg, "-") {
+			case "dry-run", "dryrun", "n":
+				dryRun = true
+			case "all":
+				all = true
+			default:
+				comms = append(comms, arg)
+			}
+		}
+		if all {
+			boards, _, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+			if err != nil {
+				return fail("split-site-sig --all: read .BRD failed: %v", err)
+			}
+			comms = append(comms, boards...)
+		}
+		if len(comms) == 0 {
+			return fail("Usage: nest.ctl split-site-sig <community>...|--all [--dry-run]")
+		}
+		dryStr := "0"
+		if dryRun {
+			dryStr = "1"
+		}
+		var posts, split, rendered int
+		var failed []string
+		for i, c := range comms {
+			resp, _, err := sendCmd(fmt.Sprintf("SPLIT_SITE_SIG %s %s\n", c, dryStr), nil)
+			var p, sp, r int
+			if err == nil {
+				if _, err = fmt.Sscanf(resp, "OK %d %d %d", &p, &sp, &r); err != nil {
+					err = fmt.Errorf("%s", resp)
+				}
+			}
+			if err != nil {
+				fmt.Printf("[%d/%d] [!] %s: %v\n", i+1, len(comms), c, err)
+				failed = append(failed, c)
+				continue
+			}
+			fmt.Printf("[%d/%d] %s: %d posts, %d split, %d rendered\n", i+1, len(comms), c, p, sp, r)
+			posts, split, rendered = posts+p, split+sp, rendered+r
+		}
+		fmt.Printf("[+] %d posts, %d split, %d rendered again", posts, split, rendered)
+		if dryRun {
+			fmt.Print(" (dry run: nothing written)")
+		}
+		fmt.Println()
+		if len(failed) > 0 {
+			return fail("split-site-sig: %d failed: %s", len(failed), strings.Join(failed, " "))
+		}
+
 	case "sync-dir":
 		if len(args) < 2 {
 			return fail("Usage: nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]")
@@ -1715,6 +1771,7 @@ Usage:
   nest.ctl dump [-comments] [-votes] [-body] [-ip] [-dir DIR[,DIR...]] [community|#id ...]   (JSON Lines of the posts; without -dir, of a temporary checkpoint of nest.svc)
   nest.ctl import-board <board>|--all [--overwrite] [--dry-run] [--workers N] [--jobs N (with --all: boards at a time)] [--limit N] [--offset N] [--no-merge] [--commentd-db PATH] [--re-render [target_dir]] [--legacy-format]
   nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]
+  nest.ctl split-site-sig <community>...|--all [--dry-run]   (site signatures out of the bodies kept with them)
   nest.ctl fetch <post> <output_path>      (output under $BBSHOME; relative to it)
   nest.ctl update <post> <title> <content> [editor]
   nest.ctl update-title <post> <title> [editor]

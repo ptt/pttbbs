@@ -484,6 +484,7 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 	if err := e.resolveCommunity(p); err != nil {
 		return nil, err
 	}
+	takeSiteSig(p)
 
 	// Auto-demotion: if a reply (ParentID > 0) has too little net new content, convert it to a comment on parent!
 	if p.ParentID > 0 && e.cfg.MinReplyRunes > 0 {
@@ -664,7 +665,7 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 		return nil, fmt.Errorf("get pebble post %d: %w", postID, err)
 	}
 	p.Content = body
-	p.BBSEditMark = meta["BBSEditMark"]
+	p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
 	if !p.DeletedOrRemoved() {
 		p.Deletion = model.DeletionFromRFC822(meta)
 	}
@@ -2231,10 +2232,7 @@ func (e *Engine) WritePostCache(p *model.Post) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	content := p.Content
-	if len(content) > 0 && content[len(content)-1] != '\n' {
-		content += "\n"
-	}
+	content := p.Text()
 	var data []byte
 	if e.cfg.IsBig5() {
 		data = big5uao.Encode(content)
@@ -2663,6 +2661,8 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 		EditedAt:    now,
 		EditorName:  editorName,
 		EditorID:    editorID,
+		BBSSiteSig:  p.BBSSiteSig,
+		BBSEditMark: p.BBSEditMark,
 		Content:     p.Content,
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
@@ -3259,6 +3259,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 		}
 		p.NumCrossposts = len(item.Crossposts)
 		p.Title = model.HeaderValue(p.Title)
+		takeSiteSig(p)
 	}
 
 	e.metaWriteMu.Lock()
@@ -3612,15 +3613,17 @@ func (e *Engine) writeImportedComments(batch []*ImportedPostData) error {
 	return errors.Join(errs...)
 }
 
-// SetPostEditMark sets the line the BBS shows after the body of post
-// postID for its last edit (model.Post.BBSEditMark).
+// SetPostEditMark makes mark the line of the last edit of post postID, in
+// place of those of the edits before. The site signature is taken out of
+// the body first, if still there.
 func (e *Engine) SetPostEditMark(postID uint64, mark string) error {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return err
 	}
+	takeSiteSig(p)
 	p.BBSEditMark = mark
-	return putPostMeta(e.postsDB, p)
+	return putPost(e.postsDB, p)
 }
 
 // SetPostEditMarkByCommunityFile is SetPostEditMark for post postFile of
@@ -3636,13 +3639,7 @@ func (e *Engine) SetPostEditMarkByCommunityFile(community, postFile, mark string
 // RenderPostWithComments renders a post and its comments directly in memory
 func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
 	var buf bytes.Buffer
-	buf.WriteString(p.Content)
-	if len(p.Content) > 0 && p.Content[len(p.Content)-1] != '\n' {
-		buf.WriteByte('\n')
-	}
-	if p.BBSEditMark != "" {
-		buf.WriteString(p.BBSEditMark + "\n")
-	}
+	buf.WriteString(p.Text())
 
 	for _, c := range comments {
 		buf.WriteString(FormatCommentBlock(p, c))
@@ -3825,13 +3822,7 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 // RenderLegacyPostWithComments renders a post and its comments directly in memory in legacy BBS push format
 func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
 	var buf bytes.Buffer
-	buf.WriteString(p.Content)
-	if len(p.Content) > 0 && p.Content[len(p.Content)-1] != '\n' {
-		buf.WriteByte('\n')
-	}
-	if p.BBSEditMark != "" {
-		buf.WriteString(p.BBSEditMark + "\n")
-	}
+	buf.WriteString(p.Text())
 
 	for _, c := range comments {
 		buf.Write(RenderLegacyComment(c, false))

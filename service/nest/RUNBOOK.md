@@ -126,7 +126,8 @@ for id in $(cat /tmp/someone.ids); do
   nest.ctl get-content $id /tmp/someone/$id.big5 -big5
 done
 
-# 3. 對照他的簽名檔，把兩個 "--" 行之間換成 sig.N 的前 6 行
+# 3. 對照他的簽名檔，把最後一個 "--" 行之後換成 sig.N 的前 6 行
+#    （站簽、網址、編輯不在本文裡，不用管；舊文章先跑 split-site-sig）
 #    （一字雙色照原本被切開的 Big5 寫法即可）
 ls home/S/SomeOne/sig.*
 vim -b /tmp/someone/<id>.big5
@@ -141,6 +142,23 @@ nest.ctl get-content <id> | cat -v | grep -n '\[66'
   `nest.ctl overwrite-content <id> /tmp/someone/<id>.utf8`（不加 `-big5`）。
 - 找全站可能壞掉的文章（`嗎?` 後面接色碼也會中，要人工看）：
   `nest.ctl search-posts -since <開 nest 的日期> -re '\?\x1b\[[0-9;]*m' -limit 10000`
+
+## 站簽（發信站、文章網址、編輯）
+
+站簽存在 posts.pebble 裡文章的 meta（不在 meta.sqlite3，備份和 rebuild 都
+不會掉），顯示時才接在本文的 `--` 後面，所以重新編輯（和 `get-content`）只看得到
+本文和簽名檔。發文時的發信站、網址原樣存在 `BBSSiteSig`，最後一次「※ 編輯」
+另外存在 `BBSEditMark`，每次編輯直接換掉。升級前就有的文章（和 import 進來的舊文章）站簽還在本文裡，要拆出來：
+
+```
+nest.ctl backup before-site-sig
+nest.ctl split-site-sig --all --dry-run
+nest.ctl split-site-sig --all            # 或指定看板：split-site-sig Test Gossiping
+```
+
+- 可以邊開站邊跑，跑過的文章不會再動；`--` 後面有推文之類的就留在本文裡。
+- 文章看起來不變；只有好幾行「※ 編輯」的（只留最後一行）和之前在 nest 上
+  編輯過的會重新 render。之前跑過的再跑一次，會把站簽裡的編輯行拆出來。
 
 ## 常見狀況
 

@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -1151,6 +1152,41 @@ func TestServerIPC(t *testing.T) {
 		t.Fatalf("SET_META_FILE of an unknown post: %s", resp)
 	}
 	t.Logf("CREATE_POST money and SET_META_FILE verified")
+
+	// 33. The site signature apart from the content, and an edit shown in it
+	ask := func(req string) string {
+		c, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.Write([]byte(req))
+		resp, _ := bufio.NewReader(c).ReadString('\n')
+		return resp
+	}
+	hx := func(s string) string { return hex.EncodeToString([]byte(s)) }
+	sigBody, sig := "body\n", "※ 發信站: x, 來自: 1.2.3.4\n"
+	if resp := ask(fmt.Sprintf("CREATE_POST gossiping M.1727800100.A.100 hungte 0 0 0 0 0 2 %d %s\nhi%s",
+		len(sigBody), hx(sig), sigBody)); !strings.HasPrefix(resp, "OK") {
+		t.Fatalf("CREATE_POST with a site signature: %s", resp)
+	}
+	p, err := st.GetPostByCommunityFile("gossiping", "M.1727800100.A.100")
+	if err != nil || p.Content != sigBody || p.BBSSiteSig != sig {
+		t.Fatalf("CREATE_POST with a site signature: %+v %v", p, err)
+	}
+	edited, mark := "body2\n", "※ 編輯: hungte (5.6.7.8), 12/01/2026 00:00:00"
+	if resp := ask(fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800100.A.100 hungte 0 %d 2 %d %s\nhi%s",
+		p.Modified, len(edited), hx(mark), edited)); !strings.HasPrefix(resp, "OK") {
+		t.Fatalf("EDIT_POST_FILE with edit_mark: %s", resp)
+	}
+	if p, _ = st.GetPostByCommunityFile("gossiping", "M.1727800100.A.100"); p.Content != edited ||
+		p.BBSSiteSig != sig || p.BBSEditMark != mark {
+		t.Fatalf("after EDIT_POST_FILE: %+v", p)
+	}
+	if resp := ask("SPLIT_SITE_SIG gossiping 1\n"); !strings.HasPrefix(resp, "OK ") {
+		t.Fatalf("SPLIT_SITE_SIG: %s", resp)
+	}
+	t.Logf("site signature verified")
 }
 
 func TestFilterEncodingBig5(t *testing.T) {

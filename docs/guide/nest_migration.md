@@ -127,6 +127,9 @@ host.
    uses the CPUs much better on a site with many small boards),
    `--commentd-db PATH` (the comments of commentd).
    A single board: `nest.ctl import-board <board>`.
+   The site signatures (origin, address and edit lines) are moved out of
+   the bodies, as they are, into the metadata of the posts as they are
+   imported (see "Site signatures" in `service/nest/README.md`).
 6. Write the scores and numbers of comments of nest.svc into the `.DIR` of
    every board: `nest.ctl sync-dir --all`. The files backend never kept the
    number of comments in `.DIR`, and with nest.svc the post list shows it

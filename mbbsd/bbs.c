@@ -1026,8 +1026,11 @@ dbcs_safe_trim_title(char *output, const char *title, int len) {
     }
 }
 
+// The copy of a new post in brd; from and url: its site signature (see
+// bof_create_post_t.bbs_from).
 void
-do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath)
+do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
+             const char *from, const char *url)
 {
     int             len = 42-strlen(currboard);
     fileheader_t    fh;
@@ -1071,9 +1074,9 @@ do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath)
     fh.modified = now;
     // The same file name in brd, with the content of fpath (none in a live
     // ALLPOST, which shows the original).
-    if (PostAddRecord(brd, &fh,
-                      (!IS_ENABLED(CONFIG_LIVE_ALLPOST) ||
-                       strcmp(brd, BN_ALLPOST) != 0) ? fpath : NULL) != -1) {
+    if ((!IS_ENABLED(CONFIG_LIVE_ALLPOST) || strcmp(brd, BN_ALLPOST) != 0 ?
+         PostAddRecordSig(brd, &fh, fpath, from, url) :
+         PostAddRecord(brd, &fh, NULL)) != -1) {
 	SHM->lastposttime[bid - 1] = now;
 	touchbpostnum(bid, 1);
     }
@@ -1347,7 +1350,7 @@ do_post_article(int edflags)
 	    Copy(sample_path, fpath);
     }
 
-    edflags |= EDITFLAG_ALLOWTITLE;
+    edflags |= EDITFLAG_ALLOWTITLE | EDITFLAG_SITESIG_APART;
     edflags |= solveEdFlagByBoard(currboard, edflags);
     if (bp->brdattr & BRD_NOSELFDELPOST)
         edflags |= EDITFLAG_WARN_NOSELFDEL;
@@ -1438,17 +1441,20 @@ do_post_article(int edflags)
         return FULLUPDATE;
     }
 
-#ifdef QUERY_ARTICLE_URL
-    if (IsBoardForWeb(bp)) {
-        char url[STRLEN];
-        if (GetWebUrl(bp, &postfile, url, sizeof(url))) {
-            file_appendf(fpath,
-                         STR_POST_MARK URL_DISPLAYNAME ": %s\n", url);
-        }
+    // The site signature, given to bof apart from the content.
+    char origin_from[STRLEN], url[STRLEN] = "";
+    const char *from = NULL;
+    if (IS_ENABLED(CONFIG_ORIGIN)) {
+        post_origin_from(origin_from, sizeof(origin_from), ifuseanony);
+        from = origin_from;
     }
+#ifdef QUERY_ARTICLE_URL
+    if (!IsBoardForWeb(bp) || !GetWebUrl(bp, &postfile, url, sizeof(url)))
+        url[0] = '\0';
 #endif
 
-    if (PostAddRecord(currboard, &postfile, fpath) == -1)
+    if (PostAddRecordSig(currboard, &postfile, fpath, from,
+                         *url ? url : NULL) == -1)
     {
         vmsg(bof_fail_msg("系統錯誤: 無法寫入檔案。"));
     }
@@ -1460,12 +1466,15 @@ do_post_article(int edflags)
 
         if (IS_OPENBRD(bp)) {
 	        if (cuser.numlogindays < NEWIDPOST_LIMIT_DAYS)
-            		do_crosspost(BN_NEWIDPOST, &postfile, fpath);
+            		do_crosspost(BN_NEWIDPOST, &postfile, fpath, from,
+                                     *url ? url : NULL);
 
 		if (currbrdattr & BRD_HIDE)
-                    do_crosspost(BN_ALLHIDPOST, &postfile, fpath);
+                    do_crosspost(BN_ALLHIDPOST, &postfile, fpath, from,
+                                 *url ? url : NULL);
                 else {
-                    do_crosspost(BN_ALLPOST, &postfile, fpath);
+                    do_crosspost(BN_ALLPOST, &postfile, fpath, from,
+                                 *url ? url : NULL);
                 }
 	}
 	outs("順利貼出佈告，");
@@ -1544,7 +1553,8 @@ do_post_article(int edflags)
 	}
 
 	if (currbrdattr & BRD_ANONYMOUS)
-            do_crosspost(BN_UNANONYMOUS, &postfile, fpath);
+            do_crosspost(BN_UNANONYMOUS, &postfile, fpath, from,
+                         *url ? url : NULL);
     }
     // The draft: the post and its copies are in their boards now.
     unlink(fpath);
@@ -1783,6 +1793,8 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     }
 
     edflags = EDITFLAG_ALLOWTITLE;
+    if (fhdr->filemode & FILE_ANONYMOUS)
+        edflags |= EDITFLAG_ANONPOST;
     edflags = solveEdFlagByBoard(bp->brdname, edflags);
 
     if (content_precheck(CONTENT_KIND_POST, NULL))
@@ -1889,15 +1901,16 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     // substitute_ref_record(direct, fhdr, ent);
     bof_actor_t me = bof_me();
     int32_t money = fhdr->multi.money;
-    // With nest.svc the edit line is shown after the body, not written
-    // into it by the editor (see reedit_mark()).
+    // With nest.svc the edit line is kept in the site signature, apart
+    // from the body, not written into it by the editor.
     char edit_mark[WRAPMARGIN];
+    reedit_mark(edit_mark, sizeof(edit_mark),
+                (fhdr->filemode & FILE_ANONYMOUS) ? fhdr->owner : NULL);
     bof_edit_post_t req = {
         .post = bof_ref(direct, ent, fhdr), .name = save_title,
         .bbs_money = &money,
         .bbs_body_path = fpath, .bbs_body_version = &ver,
-        .bbs_edit_mark = BOF_FILES_ARE_CACHE &&
-            reedit_mark(edit_mark, sizeof(edit_mark)) ? edit_mark : NULL,
+        .bbs_edit_mark = BOF_FILES_ARE_CACHE ? edit_mark : NULL,
     };
     fileheader_t updated;
     bof_post_response_t res = { .bbs_header = &updated };

@@ -220,6 +220,7 @@ test_create_post(void)
     reply("CREATE_POST", "OK 1");
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
     EXPECT(received("CREATE_POST " BOARD " M.100.A.AAA alice 42 "));
+    EXPECT(received_ending("CREATE_POST " BOARD " M.100.A.AAA ", " -"));
     EXPECT_INT(read_dir(recs, 4), 1);
     EXPECT_STR(recs[0].filename, "M.100.A.AAA");
 
@@ -238,6 +239,18 @@ test_create_post(void)
     forget();
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
     EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.102.A.DDD alice 42 ", " 1"));
+
+    // The site signature goes apart from the content, in hex.
+    strlcpy(fh.filename, "M.103.A.EEE", sizeof(fh.filename));
+    req.bbs_crosspost_community = req.bbs_crosspost_file = NULL;
+    req.bbs_crosspost_exempt = 0;
+    req.bbs_url = "u";
+    forget();
+    EXPECT_OK(bof_create_post(&alice, &req, NULL));
+    // STR_POST_MARK URL_DISPLAYNAME ": u\n" in UTF-8
+    EXPECT(received_ending("CREATE_POST " BOARD " M.103.A.EEE ",
+                           " e280bb20e69687e7aba0e7b6b2e59d803a20750a"));
+    req.bbs_url = NULL;
     unlink("draft.tmp");
 }
 

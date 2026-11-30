@@ -107,9 +107,10 @@ type Post struct {
 	Modified    int64    `json:"modified"`
 	Filemode    int      `json:"filemode"`
 	Money       int      `json:"money,omitempty"` // fileheader_t.multi.money
-	// BBSEditMark is the line ("※ 編輯: ...") that the BBS shows after the
-	// body for the last edit, rendered rather than written into the body.
-	// Lemmy shows an edit by post.updated.
+	// BBSSiteSig: the lines shown after the body and "--" (see sitesig.go).
+	BBSSiteSig string `json:"bbs_site_sig,omitempty"`
+	// BBSEditMark: the line of the last edit, shown after the site
+	// signature (see sitesig.go); each edit replaces it.
 	BBSEditMark   string `json:"bbs_edit_mark,omitempty"`
 	Upvotes       int    `json:"upvotes"`        // Upvotes count
 	Downvotes     int    `json:"downvotes"`      // Downvotes count
@@ -285,7 +286,10 @@ type PostRevision struct {
 	EditorID    PersonID `json:"editor_id"`
 	Action      string   `json:"action,omitempty"` // "update" or "delete"
 	Reason      string   `json:"reason,omitempty"`
-	Content     string   `json:"content"`
+	// The site signature of the post with Content (see Post).
+	BBSSiteSig  string `json:"bbs_site_sig,omitempty"`
+	BBSEditMark string `json:"bbs_edit_mark,omitempty"`
+	Content     string `json:"content"`
 }
 
 // CommentRevision represents an archived previous version of an edited comment
@@ -660,9 +664,7 @@ func EncodeRFC822PostMeta(p *Post) []byte {
 	if p.Locked {
 		b.WriteString("Locked: true\n")
 	}
-	if p.BBSEditMark != "" {
-		b.WriteString(fmt.Sprintf("BBSEditMark: %s\n", HeaderValue(p.BBSEditMark)))
-	}
+	writeSiteSig(&b, p.BBSSiteSig, p.BBSEditMark)
 	p.Deletion.writeRFC822(&b)
 	return []byte(b.String())
 }
@@ -816,6 +818,7 @@ func EncodeRFC822PostRevision(r *PostRevision) []byte {
 	if r.Reason != "" {
 		b.WriteString(fmt.Sprintf("Reason: %s\n", HeaderValue(r.Reason)))
 	}
+	writeSiteSig(&b, r.BBSSiteSig, r.BBSEditMark)
 	b.WriteString("\n")
 	b.WriteString(r.Content)
 	return []byte(b.String())
@@ -834,6 +837,7 @@ func DecodeRFC822PostRevision(val []byte) (*PostRevision, error) {
 	}
 
 	lines := strings.Split(headerText, "\n")
+	r.BBSSiteSig, r.BBSEditMark = SiteSigFromRFC822(DecodeRFC822PostMeta([]byte(headerText)))
 	for _, l := range lines {
 		if k, v, ok := strings.Cut(l, ": "); ok {
 			switch k {

@@ -191,6 +191,17 @@ int bof_files_write_post(const char *path, const char *author,
                          const char *title, int32_t when, const char *body,
                          const char *from);
 
+/* The site signature of a new post into buf: the origin line (if from)
+ * and the line of its web address (if url), each ending with a newline;
+ * "" if neither. Returns the length, or -1 if it does not fit. */
+int bof_bbs_format_site_sig(char *buf, size_t sz, const char *from,
+                            const char *url);
+
+/* Appends the site signature of a new post to its file at path, after
+ * "--" (nothing if neither from nor url). Returns 0 or -1. */
+int bof_files_append_site_sig(const char *path, const char *from,
+                              const char *url);
+
 /* Comments in the files of posts (bof/files/comment.c). */
 
 /* Formats the line of a comment of type (RECTYPE_*) by author saying

@@ -1326,6 +1326,22 @@ test_create_with_content(void)
     EXPECT(exists("draft.tmp"));        // the caller's file stays
     unlink("draft.tmp");
 
+    // With its site signature, written after the content.
+    char want[512];
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.owner, "erin", sizeof(fh.owner));
+    spit("draft.tmp", "body\n");
+    req.bbs_from = "10.0.0.2 (TW)";
+    req.bbs_url = "https://example.org/x.html";
+    EXPECT_OK(bof_create_post(&me, &req, &res));
+    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    snprintf(want, sizeof(want), "body\n\n--\n" STR_POST_MARK STR_POST_ORIGIN
+             " " BBSNAME "(" MYHOSTNAME "), " STR_POST_FROM " 10.0.0.2 (TW)\n"
+             STR_POST_MARK URL_DISPLAYNAME ": https://example.org/x.html\n");
+    EXPECT_STR(slurp(path, buf, sizeof(buf)), want);
+    req.bbs_from = req.bbs_url = NULL;
+    unlink("draft.tmp");
+
     // Named beforehand (to put its address in it).
     memset(&fh, 0, sizeof(fh));
     EXPECT_OK(bof_bbs_name_post(BOARD, &fh));

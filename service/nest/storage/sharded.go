@@ -531,6 +531,10 @@ func (s *ShardedEngine) SetPostEditMarkByCommunityFile(community, postFile, mark
 	return s.GetEngineByCommunity(community).SetPostEditMarkByCommunityFile(community, postFile, mark)
 }
 
+func (s *ShardedEngine) SplitSiteSigs(community string, dryRun bool) (SiteSigStats, error) {
+	return s.GetEngineByCommunity(community).SplitSiteSigs(community, dryRun)
+}
+
 func (s *ShardedEngine) UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
 	return s.GetEngineByCommunity(community).UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName, editorID, expectedModified)
 }

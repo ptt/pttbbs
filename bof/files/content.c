@@ -284,6 +284,46 @@ bof_bbs_format_post_origin(char *buf, size_t sz, const char *from)
 }
 
 int
+bof_bbs_format_site_sig(char *buf, size_t sz, const char *from,
+                        const char *url)
+{
+    char origin[WRAPMARGIN];
+    size_t len = 0;
+
+    if (!buf || !sz)
+        return -1;
+    buf[0] = '\0';
+    if (from) {
+        if (bof_bbs_format_post_origin(origin, sizeof(origin), from) < 0)
+            return -1;
+        len += snprintf(buf, sz, "%s\n", origin);
+    }
+    if (url && len < sz)
+        len += snprintf(buf + len, sz - len,
+                        STR_POST_MARK URL_DISPLAYNAME ": %s\n", url);
+    return len < sz ? (int)len : -1;
+}
+
+int
+bof_files_append_site_sig(const char *path, const char *from,
+                          const char *url)
+{
+    char sig[WRAPMARGIN * 3];
+    FILE *fp;
+    int bad;
+
+    if (!from && !url)
+        return 0;
+    if (bof_bbs_format_site_sig(sig, sizeof(sig), from, url) < 0 ||
+        !(fp = fopen(path, "a")))
+        return -1;
+    fprintf(fp, "\n--\n%s", sig);
+    bad = ferror(fp);
+    bad |= fclose(fp) != 0;
+    return bad ? -1 : 0;
+}
+
+int
 bof_files_write_post(const char *path, const char *author,
                      const char *nickname, const char *community,
                      const char *title, int32_t when, const char *body,

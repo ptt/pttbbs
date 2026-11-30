@@ -2091,8 +2091,21 @@ addsimplesignature(FILE *fp, const char *host) {
     edit_fprintf_line(fp, sbuf);
 }
 
+// Where the user posts from, as the origin line shows it: the host and
+// country, or the name of anonymous posts.
 void
-addsignature(FILE * fp, bool ifuseanony)
+post_origin_from(char *buf, size_t sz, bool ifuseanony)
+{
+    if (IS_ENABLED(CONFIG_ANONYMOUS) && ifuseanony)
+        strlcpy(buf, "匿名天使的家", sz);
+    else if (from_cc[0])
+        snprintf(buf, sz, "%s (%s)", FROMHOST, from_cc);
+    else
+        strlcpy(buf, FROMHOST, sz);
+}
+
+void
+addsignature(FILE * fp, bool ifuseanony, bool origin)
 {
     FILE           *fs;
     int             i;
@@ -2158,11 +2171,10 @@ browse_sigs:
 	    }
 	}
     }
-    if (IS_ENABLED(CONFIG_ORIGIN)) {
-        if (IS_ENABLED(CONFIG_ANONYMOUS) && ifuseanony)
-            addsimplesignature(fp, "匿名天使的家");
-        else
-            addsimplesignature(fp, NULL);
+    if (IS_ENABLED(CONFIG_ORIGIN) && origin) {
+        char from[STRLEN];
+        post_origin_from(from, sizeof(from), ifuseanony);
+        addsimplesignature(fp, from);
     }
 }
 
@@ -2307,15 +2319,18 @@ write_file(const char *fpath, int saveheader, char mytitle[STRLEN], int flags)
 
     if (currstat == POSTING || currstat == SMAIL)
     {
-	addsignature(fp, curr_buf->ifuseanony);
+	addsignature(fp, curr_buf->ifuseanony,
+		     !(curr_buf->flags & EDITFLAG_SITESIG_APART));
     }
     else if (currstat == REEDIT)
     {
-	// With nest.svc the line is shown after the body rather than
-	// written into it (see bof_edit_post_t.bbs_edit_mark).
+	// With nest.svc the line is kept apart from the body (see
+	// bof_edit_post_t.bbs_edit_mark); none for anonymous posts here.
 	char sbuf[WRAPMARGIN];
-	if (!BOF_FILES_ARE_CACHE && reedit_mark(sbuf, sizeof(sbuf)))
+	if (!BOF_FILES_ARE_CACHE && !(curr_buf->flags & EDITFLAG_ANONPOST)) {
+	    reedit_mark(sbuf, sizeof(sbuf), NULL);
 	    edit_fprintf_line(fp, sbuf);
+	}
     }
 
     fclose(fp);
@@ -2329,15 +2344,20 @@ write_file(const char *fpath, int saveheader, char mytitle[STRLEN], int flags)
     return 0;
 }
 
-int
-reedit_mark(char *buf, size_t sz)
+void
+reedit_mark(char *buf, size_t sz, const char *anon_name)
 {
-    if (!IS_ENABLED(CONFIG_ALL_REEDIT_LOG) && strcmp(currboard, BN_SYSOP) != 0)
-	return 0;
-    snprintf(buf, sz, STR_POST_MARK "編輯: %s (%s%s%s), %s",
-	     cuser.userid, FROMHOST, from_cc[0] ? " " : "", from_cc,
-	     Cdatelite(&now));
-    return 1;
+    char from[STRLEN];
+
+    // An anonymous post is edited by the name it was posted with.
+    if (anon_name)
+        post_origin_from(from, sizeof(from), true);
+    else
+        snprintf(from, sizeof(from), "%s%s%s", FROMHOST,
+                 from_cc[0] ? " " : "", from_cc);
+    snprintf(buf, sz, STR_POST_MARK "編輯: %s (%s), %s",
+             anon_name ? anon_name : cuser.userid, from,
+             Cdatelite(&now));
 }
 
 static bool

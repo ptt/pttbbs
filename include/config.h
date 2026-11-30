@@ -682,10 +682,6 @@
 
 #define SHOW_IDLE_TIME          /* 顯示閒置時間 */
 
-#if defined(ALL_REEDIT_LOG) && !defined(CONFIG_ALL_REEDIT_LOG)
-#define CONFIG_ALL_REEDIT_LOG 1
-#endif
-
 #if defined(EDITPOST_SMARTMERGE) && !defined(CONFIG_EDITPOST_SMARTMERGE)
 #define CONFIG_EDITPOST_SMARTMERGE 1
 #endif

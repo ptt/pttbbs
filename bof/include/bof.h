@@ -630,6 +630,13 @@ typedef struct bof_create_post_t {
     /* The crosspost is not counted against the limits of crossposts (see
      * bof_check_crosspost()). */
     int bbs_crosspost_exempt;
+    /* PTT: the site signature of bbs_content_path: where it was posted
+     * from, as the origin line shows it (e.g. "1.2.3.4 (TW)"), and its web
+     * address; NULL: none (the content may have its own). Files get them
+     * after "--"; nest.svc keeps them apart, so editing never touches
+     * them. Lemmy has neither (nor keeps IPs). */
+    const char *bbs_from;
+    const char *bbs_url;
 } bof_create_post_t;
 
 /* What changing a post gives back (Lemmy's PostResponse has the post view;
@@ -947,9 +954,9 @@ typedef struct bof_edit_post_t {
     int bbs_no_revision;
     /* PTT: for a change by moderators, as in bof_lock_post_t (no reason). */
     const struct bof_modlog_t *bbs_modlog;
-    /* PTT: the "edited by ..." line shown after the body (nest.svc), not
-     * written into it, so editing again leaves one; NULL keeps the last.
-     * Lemmy shows an edit by post.updated alone. */
+    /* PTT: the "edited by ..." line of the site signature: nest.svc keeps
+     * it there, apart from the body, in place of those of the edits
+     * before; NULL keeps them. Lemmy shows an edit by post.updated alone. */
     const char *bbs_edit_mark;
 } bof_edit_post_t;
 

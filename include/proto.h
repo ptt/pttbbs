@@ -262,6 +262,11 @@ const struct CommentKeyReq *CommentsGetKeyReq(void *ctx);
 void post_draft_path(char *buf, size_t sz);
 int PostAddRecord(const char *board, fileheader_t *fhdr,
                   const char *content_path);
+// As PostAddRecord(), with the site signature of the post: where it was
+// posted from and its web address (bof_create_post_t.bbs_from); NULL: none.
+int PostAddRecordSig(const char *board, fileheader_t *fhdr,
+                     const char *content_path, const char *from,
+                     const char *url);
 // As PostAddRecord(), for a crosspost of src_file of src_board (Reddit's
 // crosspost_parent), which a backend that keeps crossposts (nest.svc)
 // records, with the original if src_file is a copy; exempt ones are not
@@ -314,12 +319,15 @@ int dice_main(void);
 /* edit */
 int vedit(const char *fpath, int saveheader, char save_title[STRLEN]) EXCLUDES_ABORT_BLOCK;
 int vedit2(const char *fpath, int saveheader, char save_title[STRLEN], int flags) EXCLUDES_ABORT_BLOCK;
-// The "edited" line for an edit of a post by the user now, into buf, if
-// the board shows edits (SYSOP, or all with CONFIG_ALL_REEDIT_LOG): 1, or 0.
-int reedit_mark(char *buf, size_t sz);
+// The "edited" line for an edit of a post by the user now, into buf; by
+// anon_name, if not NULL (an anonymous post).
+void reedit_mark(char *buf, size_t sz, const char *anon_name);
+// Where the user posts from, as the origin line shows it.
+void post_origin_from(char *buf, size_t sz, bool ifuseanony);
 int veditfile(const char *fpath) EXCLUDES_ABORT_BLOCK;
 void write_header(FILE *fp, const char *mytitle, bool allow_anon) EXCLUDES_ABORT_BLOCK;
-void addsignature(FILE *fp, bool ifuseanony) EXCLUDES_ABORT_BLOCK;
+// origin: also the origin line (CONFIG_ORIGIN) after the signature file.
+void addsignature(FILE *fp, bool ifuseanony, bool origin) EXCLUDES_ABORT_BLOCK;
 void addsimplesignature(FILE *fp, const char *fromhost);
 void addforwardsignature(FILE *fp, const char *fromhost);
 void auto_backup(void);

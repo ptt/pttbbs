@@ -506,7 +506,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", created.ID)))
 
 	case "CREATE_POST":
-		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes>\n<title><content>
+		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes> [<site_sig>]\n<title><content>
+		// site_sig: model.Post.BBSSiteSig as hex UTF-8 ("-": none); without
+		// it, it is taken from the end of the content, if there.
 		if len(parts) < 11 {
 			conn.Write([]byte("ERR invalid arguments for CREATE_POST\n"))
 			return
@@ -556,6 +558,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			CreatedAt:   ctime,
 			Content:     postContent,
 		}
+		p.BBSSiteSig = hexArg(parts, 11)
 		created, err := s.storage.CreatePost(p)
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
@@ -1224,6 +1227,20 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d %.2f\n", totalRendered, time.Since(startTime).Seconds())))
 
+	case "SPLIT_SITE_SIG":
+		// SPLIT_SITE_SIG <community> [dry_run:0|1]
+		// Replies OK <posts> <split> <rendered> (storage.SiteSigStats).
+		if len(parts) < 2 {
+			conn.Write([]byte("ERR invalid arguments for SPLIT_SITE_SIG\n"))
+			return
+		}
+		st, err := s.storage.SplitSiteSigs(parts[1], len(parts) >= 3 && parts[2] == "1")
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+			return
+		}
+		conn.Write([]byte(fmt.Sprintf("OK %d %d %d\n", st.Posts, st.Split, st.Rendered)))
+
 	case "FETCH_POST_FILE", "PULL_POST_FILE":
 		// FETCH_POST_FILE <community> <post_file> <target_path> [source_path]
 		// Replies OK <modified> <title_len>\n<title>. target_path "-" writes
@@ -1395,7 +1412,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	case "EDIT_POST_FILE":
 		// EDIT_POST_FILE <community> <post_file> <editor_name> <editor_id> [<expected_modified>] <title_bytes> <content_bytes> [<edit_mark>]\n<title><content>
-		// edit_mark: model.Post.BBSEditMark as hex UTF-8; "-" or none keeps it.
+		// edit_mark: the line of the edit (model.Post.BBSEditMark), as hex
+		// UTF-8, in place of those before; "-" or none keeps them.
 		if len(parts) < 7 {
 			conn.Write([]byte("ERR invalid arguments for EDIT_POST_FILE\n"))
 			return
@@ -1445,10 +1463,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
-		if len(parts) >= 9 && parts[8] != "-" {
-			if mark, err := hex.DecodeString(parts[8]); err == nil {
-				_ = s.storage.SetPostEditMarkByCommunityFile(community, postFile, string(mark))
-			}
+		if mark := hexArg(parts, 8); rev != 0 && mark != "" {
+			_ = s.storage.SetPostEditMarkByCommunityFile(community, postFile, mark)
 		}
 		if rev == 0 {
 			conn.Write([]byte(fmt.Sprintf("OK 0 NO_CHANGE %d\n", newModified)))
@@ -2271,7 +2287,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 				return
 			}
 			titleB := []byte(r.Title)
-			contentB := []byte(r.Content)
+			contentB := []byte(r.Text())
 			conn.Write([]byte(fmt.Sprintf("OK %d %d %d %s %d %d\n",
 				r.PostID, r.Revision, r.EditedAt, r.EditorName, len(titleB), len(contentB))))
 			conn.Write(titleB)
@@ -2765,4 +2781,16 @@ func formatTSVCommentRevision(r *model.CommentRevision) string {
 	}
 	return fmt.Sprintf("%d\t%d\t%s\t%s\t%s\t%s\n",
 		r.Revision, r.EditedAt, r.EditorName, action, cleanReason, contentField)
+}
+
+// hexArg returns parts[i] decoded from hex, or "" if missing, "-" or bad.
+func hexArg(parts []string, i int) string {
+	if i >= len(parts) || parts[i] == "-" {
+		return ""
+	}
+	b, err := hex.DecodeString(parts[i])
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
