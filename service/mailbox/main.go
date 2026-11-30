@@ -123,6 +123,8 @@ func main() {
 	fileCacheDir := flag.String("file-cache-dir", filepath.Join(bbsHome, "cache", "mail"),
 		"Files of GET_PRIVATE_MESSAGE_CACHED")
 	fileCacheSize := flag.String("file-cache-size", "1G", "Bytes of the file cache (K, M, G; 0: none)")
+	importOnUse := flag.Bool("import-on-use", false,
+		"Import a mailbox never imported from its files on its first use (moving a running site)")
 	mailFiles := flag.Bool("mail-files", true,
 		"Write the mail files in the homes (false: only .DIR, once mbbsd reads the file cache)")
 	// The flags of the config file first, so the command line overrides them.
@@ -183,6 +185,7 @@ func main() {
 		CacheMB:     *cacheMB,
 		Cache:       bbsCache{},
 		NoMailFiles: !*mailFiles,
+		ImportOnUse: *importOnUse,
 		Logf:        log.Printf,
 		Codec:       store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
 		Published: func(box string) (uint32, error) {

@@ -88,6 +88,19 @@ bof/include/bof.h), which sends the commands below.
 A new mail alerts its recipient if online (`ALERT_NEW_MAIL`) unless it is
 created read (`FILE_READ`).
 
+### Moving a running site
+
+A mailbox is imported, then live: `Import` records the time and size of
+`.DIR` and does not write it, so the old mbbsd may keep writing the files
+meanwhile. The first command on a mailbox makes it live
+(`BBS_ENSURE_MAILBOX`, `store/state.go`): imported again from its files if
+`.DIR` changed since (a cut import too), and with `import_on_use` one never
+imported is imported then. Only live mailboxes are changed by mailbox.svc;
+`.DIR` is written from the database when a mailbox becomes live with
+records of missing files. `mailbox.ctl import-all -changed` makes every home
+live, without locking. A mailbox with no state is live (imported before
+states were kept, or new). Steps in [RUNBOOK.md](RUNBOOK.md).
+
 ### Mail files and the file cache
 
 On ptt2 the files of the homes took 92 GB for 12.8 million mails that the
@@ -176,6 +189,7 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_MAILBOX_LOCKS` | `OK <n>`, n lines `<mailbox> <since> <reason>` |
 | `METRICS` | `OK <bytes>`, Pebble's metrics |
 | `GET_PRIVATE_MESSAGE_CACHED <mailbox> <filename>` | `OK <bytes> <file>`: the content (storage encoding) in a shared file not to change; or `OK <bytes> -`, then the content |
+| `BBS_ENSURE_MAILBOX <mailbox>` | `OK <1 if imported for it>`: the mailbox live, imported again if its `.DIR` changed since its import |
 | `BBS_PRUNE_FILES <mailbox>` | `OK <files removed>`: the mail files of the home, not `.DIR` |
 | `STATS` | `OK <bytes>`, the counts of the commands and the cache writes as JSON (svcstats) |
 

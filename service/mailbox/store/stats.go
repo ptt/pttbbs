@@ -74,6 +74,9 @@ func (s *Store) Stat(mailbox string) (Stats, error) {
 	if err := checkMailbox(mailbox); err != nil {
 		return Stats{}, err
 	}
+	if _, err := s.Ensure(mailbox); err != nil {
+		return Stats{}, err
+	}
 	lbox, _, err := s.key(mailbox)
 	if err != nil {
 		return Stats{}, err

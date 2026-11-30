@@ -670,3 +670,66 @@ func TestNoMailFiles(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// A mailbox imported while the site still runs on its files, and changed
+// before mailbox.svc takes it, is imported again by its first command.
+func TestOnlineImport(t *testing.T) {
+	e := newEnv(t)
+	writeHome(t, e, "Carol", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+	writeHome(t, e, "Dave", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0),
+			named("M.1600000002.A.002", "gone", 0, 0)})
+	for _, box := range []string{"Carol", "Dave"} {
+		if _, _, err := e.s.Import(box, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Dave's .DIR keeps the record without a file until Dave is live.
+	if got := e.dirNames(t, "Dave"); len(got) != 2 {
+		t.Fatalf("Dave's .DIR written by the import: %v", got)
+	}
+	// The old mbbsd gives Carol another mail meanwhile.
+	time.Sleep(10 * time.Millisecond)
+	writeHome(t, e, "Carol", map[string]string{"M.1600000001.A.002": "two"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0),
+			named("M.1600000001.A.002", "bob", 0, 0)})
+	if n, _, err := e.s.List("Carol", false, false, 0, 0); err != nil || n != 2 {
+		t.Fatalf("Carol: %d %v", n, err)
+	}
+	if n, _, err := e.s.List("Dave", false, false, 0, 0); err != nil || n != 1 {
+		t.Fatalf("Dave: %d %v", n, err)
+	}
+	if got := e.dirNames(t, "Dave"); len(got) != 1 {
+		t.Fatalf("Dave's .DIR: %v", got)
+	}
+	if c := e.s.CacheCounters(false); c.Imports != 1 {
+		t.Fatalf("imported again %d times", c.Imports)
+	}
+	// Live: changes of the files are not taken any more.
+	writeHome(t, e, "Carol", nil, nil)
+	if n, _, _ := e.s.List("Carol", false, false, 0, 0); n != 2 {
+		t.Fatalf("live Carol imported again: %d", n)
+	}
+
+	// A home never imported: only with ImportOnUse.
+	writeHome(t, e, "Erin", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+	if n, _, _ := e.s.List("Erin", false, false, 0, 0); n != 0 {
+		t.Fatalf("Erin imported: %d", n)
+	}
+	writeHome(t, e, "Fay", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+	e.s.opts.ImportOnUse = true
+	if n, _, err := e.s.List("Fay", false, false, 0, 0); err != nil || n != 1 {
+		t.Fatalf("Fay: %d %v", n, err)
+	}
+	// A new mail to a mailbox not imported yet keeps the old ones.
+	writeHome(t, e, "Gus", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+	e.create(t, "Gus", "new", "two")
+	if n, _, _ := e.s.List("Gus", false, false, 0, 0); n != 2 {
+		t.Fatalf("Gus: %d", n)
+	}
+	e.verify(t)
+}

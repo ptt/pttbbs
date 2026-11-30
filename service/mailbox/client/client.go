@@ -315,6 +315,16 @@ func (c *Client) Render(box string) (int, int, error) {
 	return pair(w, err)
 }
 
+// Ensure makes a mailbox live, importing it from its files if they
+// changed since it was imported; it tells whether it imported.
+func (c *Client) Ensure(box string) (bool, error) {
+	w, err := c.Simple("BBS_ENSURE_MAILBOX " + box)
+	if err != nil {
+		return false, err
+	}
+	return len(w) > 0 && w[0] == "1", nil
+}
+
 // PruneFiles removes the mail files of a mailbox from the cache (not .DIR)
 // and returns how many.
 func (c *Client) PruneFiles(box string) (int, error) {

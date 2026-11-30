@@ -21,12 +21,14 @@ type CacheCounters struct {
 	DirWrites   int64 `json:"dir_writes"`
 	DirBytes    int64 `json:"dir_bytes"`
 	Renders     int64 `json:"renders"`
+	// Mailboxes imported again by their first command (state.go).
+	Imports int64 `json:"lazy_imports"`
 }
 
 type cacheCounts struct {
 	files, fileBytes, links, removed                         atomic.Int64
 	dirAppends, dirReplaces, dirRemoves, dirWrites, dirBytes atomic.Int64
-	renders                                                  atomic.Int64
+	renders, imports                                         atomic.Int64
 }
 
 func (n *cacheCounts) file(size int) {
@@ -48,7 +50,7 @@ func (s *Store) CacheCounters(take bool) CacheCounters {
 		Removed: get(&n.removed), DirAppends: get(&n.dirAppends),
 		DirReplaces: get(&n.dirReplaces), DirRemoves: get(&n.dirRemoves),
 		DirWrites: get(&n.dirWrites), DirBytes: get(&n.dirBytes),
-		Renders: get(&n.renders),
+		Renders: get(&n.renders), Imports: get(&n.imports),
 	}
 }
 

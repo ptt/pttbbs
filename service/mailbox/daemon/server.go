@@ -600,6 +600,18 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 		return s.getCached(q, s.userid(a[0]), a[1])
 
+	case "BBS_ENSURE_MAILBOX":
+		// -> OK <1 if imported for it>: the mailbox live (store/state.go).
+		a, err := q.need(1, "BBS_ENSURE_MAILBOX <mailbox>")
+		if err != nil {
+			return err
+		}
+		imported, err := st.Ensure(s.userid(a[0]))
+		if err != nil {
+			return err
+		}
+		q.ok("%d", btoi(imported))
+
 	case "BBS_PRUNE_FILES":
 		a, err := q.need(1, "BBS_PRUNE_FILES <mailbox>")
 		if err != nil {

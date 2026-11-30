@@ -27,6 +27,11 @@ Commands:
   import-all [-j N]              Import every home/*/* with a .DIR (mailboxes
                                  already in mailbox.svc are skipped), with
                                  every mailbox locked meanwhile
+  import-all -changed [-j N]     After moving to mailbox.svc, while the site
+                                 runs: make every home live (BBS_ENSURE_
+                                 MAILBOX), importing those whose .DIR changed
+                                 since their import (and, with import_on_use,
+                                 those never imported)
   import [-replace] <id>         Import a mailbox from its files
   render <id> | render -all [-j N]
                                  Write .DIR again from the database
@@ -163,8 +168,12 @@ func run() int {
 
 	case "import-all":
 		jobs := fs.Int("j", 8, "Mailboxes imported at the same time")
+		changed := fs.Bool("changed", false, "Make every mailbox live, importing again those changed since")
 		if _, ok := need(0); !ok {
 			return 2
+		}
+		if *changed {
+			return ensureAll(bbsHome, *jobs)
 		}
 		unlock, err := lockAll("import-all")
 		if err != nil {
@@ -522,6 +531,51 @@ func importAll(bbsHome string, jobs int) int {
 	}
 	fmt.Printf("%d mailboxes imported (%d mails, %d missing files), %d skipped, %d without an account, %d failed in %s\n",
 		imported.Load(), mails.Load(), missing.Load(), skipped.Load(), orphans.Load(), failed.Load(),
+		time.Since(start).Round(time.Second))
+	if failed.Load() > 0 {
+		return 1
+	}
+	return 0
+}
+
+// ensureAll makes the mailboxes of every home live (store/state.go).
+func ensureAll(bbsHome string, jobs int) int {
+	ids, err := homes(bbsHome)
+	if err != nil {
+		return fail(err)
+	}
+	var imported, orphans, failed, done atomic.Int64
+	ch := make(chan string)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := 0; i < max(jobs, 1); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range ch {
+				again, err := cl.Ensure(id)
+				switch {
+				case client.IsCode(err, store.ErrNoMailbox.Code):
+					orphans.Add(1)
+				case err != nil:
+					failed.Add(1)
+					fmt.Fprintf(os.Stderr, "mailbox.ctl: %s: %v\n", id, err)
+				case again:
+					imported.Add(1)
+				}
+				if d := done.Add(1); d%1000 == 0 {
+					fmt.Fprintf(os.Stderr, "%d/%d mailboxes (%s)\n", d, len(ids), time.Since(start).Round(time.Second))
+				}
+			}
+		}()
+	}
+	for _, id := range ids {
+		ch <- id
+	}
+	close(ch)
+	wg.Wait()
+	fmt.Printf("%d homes live, %d imported again, %d without an account, %d failed in %s\n",
+		len(ids)-int(orphans.Load()+failed.Load()), imported.Load(), orphans.Load(), failed.Load(),
 		time.Since(start).Round(time.Second))
 	if failed.Load() > 0 {
 		return 1

@@ -39,6 +39,12 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	if err := s.cache.WriteDir(box, hs); err != nil {
 		return 0, 0, errorf(ErrStorage, "write .DIR of %s: %v", box, err)
 	}
+	// .DIR from the database: mailbox.svc's from now on.
+	lbox := recs[0].box()
+	if err := s.setState(lbox, boxState{kind: stateLive}); err != nil {
+		return 0, 0, err
+	}
+	s.live.Store(lbox, struct{}{})
 	restored := 0
 	for _, m := range ms {
 		if s.opts.NoMailFiles {
@@ -78,11 +84,12 @@ const (
 )
 
 // Import reads a mailbox from its cache (.DIR and the files, taken in
-// UTF-8; the files stay as they are) and returns
-// the mails imported and those whose file is missing (skipped, and left
-// out of .DIR). A mailbox with records is refused unless replace. Large
-// mailboxes are committed in parts: a failed import is done again with
-// replace. With noSync, call Sync after the imports.
+// UTF-8; the files stay as they are) and returns the mails imported and
+// those whose file is missing (skipped). A mailbox with records is refused
+// unless replace. Large mailboxes are committed in parts: a failed import
+// is done again with replace. With noSync, call Sync after the imports.
+// The site may still run on the files meanwhile: .DIR is not written, and
+// the mailbox is live only from its first command (Ensure).
 func (s *Store) Import(mailbox string, replace, noSync bool) (int, int, error) {
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, 0, err
@@ -96,6 +103,10 @@ func (s *Store) Import(mailbox string, replace, noSync bool) (int, int, error) {
 	}
 	unlock := s.lock(mailbox)
 	defer unlock()
+	return s.importLocked(mailbox, lbox, pub, replace, noSync)
+}
+
+func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync bool) (int, int, error) {
 	old, err := records(s.db, lbox)
 	if err != nil {
 		return 0, 0, err
@@ -103,6 +114,12 @@ func (s *Store) Import(mailbox string, replace, noSync bool) (int, int, error) {
 	if len(old) > 0 && !replace {
 		return 0, 0, errorf(ErrMailboxExists, "%s", mailbox)
 	}
+	s.live.Delete(lbox)
+	if err := s.setState(lbox, boxState{kind: stateImporting}); err != nil {
+		return 0, 0, err
+	}
+	// Before reading .DIR: a change while importing makes it import again.
+	mtime, size, _ := s.dirStamp(mailbox)
 	hs, err := s.cache.ReadDir(mailbox)
 	if err != nil {
 		return 0, 0, errorf(ErrStorage, "read .DIR of %s: %v", mailbox, err)
@@ -175,13 +192,10 @@ func (s *Store) Import(mailbox string, replace, noSync bool) (int, int, error) {
 			c.noSync = noSync
 		}
 	}
+	c.b.Set(stateKey(lbox), boxState{kind: stateImported, mtime: mtime, size: size,
+		missing: uint64(missing)}.encode(), nil)
 	if err := s.commit(c); err != nil {
 		return len(kept), missing, err
-	}
-	if missing > 0 {
-		if err := s.cache.WriteDir(mailbox, kept); err != nil {
-			s.logf("write .DIR of %s: %v", mailbox, err)
-		}
 	}
 	return len(kept), missing, nil
 }
@@ -215,7 +229,10 @@ func (s *Store) Drop(mailbox string) (int, error) {
 		c.deleteRecord(m)
 		c.ref(m.Blob, -1, nil)
 	}
-	return len(recs), s.commit(c)
+	if err := s.commit(c); err != nil {
+		return 0, err
+	}
+	return len(recs), s.forgetStates(mailbox)
 }
 
 // Rename renames a mailbox (the cache is moved by whoever renames the
@@ -263,7 +280,13 @@ func (s *Store) Rename(from, to string) (int, error) {
 		}
 		c.putRecord(m)
 	}
-	return len(recs), s.commit(c)
+	if err := s.commit(c); err != nil {
+		return 0, err
+	}
+	if err := s.forgetStates(from); err != nil {
+		return 0, err
+	}
+	return len(recs), s.setState(lto, boxState{kind: stateLive})
 }
 
 // Mailboxes lists the mailboxes with records, as registered (those of
@@ -586,6 +609,9 @@ func scan(r reader, p byte, fn func(k, v []byte)) error {
 // those whose content the database has. Returns how many were removed.
 func (s *Store) PruneFiles(mailbox string) (int, error) {
 	if err := checkMailbox(mailbox); err != nil {
+		return 0, err
+	}
+	if _, err := s.Ensure(mailbox); err != nil {
 		return 0, err
 	}
 	if err := s.noCache(); err != nil {

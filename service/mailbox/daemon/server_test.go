@@ -410,3 +410,29 @@ func TestGetCached(t *testing.T) {
 		t.Fatalf("inline %q", b)
 	}
 }
+
+func TestEnsure(t *testing.T) {
+	e := newBoxEnv(t)
+	home := filepath.Join(e.home, "home", "A", "Alice")
+	os.MkdirAll(home, 0755)
+	os.WriteFile(filepath.Join(home, "M.1600000000.A.001"), []byte("old"), 0644)
+	var h store.Header
+	h.SetFilename("M.1600000000.A.001")
+	e.cache.WriteDir("Alice", []store.Header{h})
+	if _, _, err := e.cl.Import("Alice", false, false); err != nil {
+		t.Fatal(err)
+	}
+	h2 := h
+	h2.SetFilename("M.1600000001.A.002")
+	os.WriteFile(filepath.Join(home, "M.1600000001.A.002"), []byte("new"), 0644)
+	e.cache.WriteDir("Alice", []store.Header{h, h2})
+	if again, err := e.cl.Ensure("Alice"); err != nil || !again {
+		t.Fatalf("ensure: %v %v", again, err)
+	}
+	if again, err := e.cl.Ensure("Alice"); err != nil || again {
+		t.Fatalf("ensure again: %v %v", again, err)
+	}
+	if n, _, err := e.cl.List("Alice", false, false, 0, 0); err != nil || n != 2 {
+		t.Fatalf("list: %d %v", n, err)
+	}
+}

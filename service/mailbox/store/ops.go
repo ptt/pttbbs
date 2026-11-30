@@ -97,11 +97,17 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	if err := checkMailbox(req.Mailbox); err != nil {
 		return nil, err
 	}
+	if _, err := s.Ensure(req.Mailbox); err != nil {
+		return nil, err
+	}
 	if err := s.noCache(); err != nil {
 		return nil, err
 	}
 	if req.CopyOf != nil {
 		if err := checkMail(req.CopyOf.Mailbox, req.CopyOf.Filename); err != nil {
+			return nil, err
+		}
+		if _, err := s.Ensure(req.CopyOf.Mailbox); err != nil {
 			return nil, err
 		}
 	}
@@ -228,6 +234,9 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err := checkMail(mailbox, filename); err != nil {
 		return nil, err
 	}
+	if _, err := s.Ensure(mailbox); err != nil {
+		return nil, err
+	}
 	if err := s.noCache(); err != nil {
 		return nil, err
 	}
@@ -295,6 +304,9 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 			return 0, nil, err
 		}
 	} else if err := checkMail(mailbox, filename); err != nil {
+		return 0, nil, err
+	}
+	if _, err := s.Ensure(mailbox); err != nil {
 		return 0, nil, err
 	}
 	if err := s.noCache(); err != nil {
@@ -389,6 +401,9 @@ func (s *Store) Delete(mailbox, by string, filenames []string) (int, error) {
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, err
 	}
+	if _, err := s.Ensure(mailbox); err != nil {
+		return 0, err
+	}
 	if err := s.noCache(); err != nil {
 		return 0, err
 	}
@@ -446,6 +461,9 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 	if err := checkMail(mailbox, filename); err != nil {
 		return nil, err
 	}
+	if _, err := s.Ensure(mailbox); err != nil {
+		return nil, err
+	}
 	if err := s.noCache(); err != nil {
 		return nil, err
 	}
@@ -495,6 +513,9 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 // Purge removes a mail of the trash for good.
 func (s *Store) Purge(mailbox, filename string) (int, error) {
 	if err := checkMail(mailbox, filename); err != nil {
+		return 0, err
+	}
+	if _, err := s.Ensure(mailbox); err != nil {
 		return 0, err
 	}
 	unlock := s.lock(mailbox)
@@ -575,6 +596,9 @@ func (s *Store) Get(mailbox, filename string) (*Mail, []byte, error) {
 	if err := checkMail(mailbox, filename); err != nil {
 		return nil, nil, err
 	}
+	if _, err := s.Ensure(mailbox); err != nil {
+		return nil, nil, err
+	}
 	lbox, _, err := s.key(mailbox)
 	if err != nil {
 		return nil, nil, err
@@ -594,6 +618,9 @@ func (s *Store) Get(mailbox, filename string) (*Mail, []byte, error) {
 // limit (<= 0: all), and how many there are in all.
 func (s *Store) List(mailbox string, trash, unreadOnly bool, offset, limit int) (int, []*Mail, error) {
 	if err := checkMailbox(mailbox); err != nil {
+		return 0, nil, err
+	}
+	if _, err := s.Ensure(mailbox); err != nil {
 		return 0, nil, err
 	}
 	recs, err := s.records(mailbox)
@@ -629,6 +656,9 @@ func (s *Store) List(mailbox string, trash, unreadOnly bool, offset, limit int) 
 // Find returns a mail (in the trash too), without its content.
 func (s *Store) Find(mailbox, filename string) (*Mail, error) {
 	if err := checkMail(mailbox, filename); err != nil {
+		return nil, err
+	}
+	if _, err := s.Ensure(mailbox); err != nil {
 		return nil, err
 	}
 	lbox, _, err := s.key(mailbox)

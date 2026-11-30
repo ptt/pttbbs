@@ -168,6 +168,10 @@ type Options struct {
 	// NoMailFiles keeps only .DIR in the cache: the mail files are not
 	// written, readers get them by GET_PRIVATE_MESSAGE_CACHED.
 	NoMailFiles bool
+	// ImportOnUse imports a mailbox never imported on its first command,
+	// from its files (while moving a running site to mailbox.svc; see
+	// state.go). Off, such a mailbox starts empty.
+	ImportOnUse bool
 	// NoSync commits without syncing the WAL (tests).
 	NoSync bool
 	// ReadOnly opens the database read only.
@@ -204,6 +208,7 @@ type Store struct {
 	closed atomic.Bool
 	locks  lockSet
 	counts cacheCounts
+	live   sync.Map // lbox: live (see state.go)
 }
 
 type quietLogger struct{}

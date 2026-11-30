@@ -122,6 +122,10 @@ mailbox.ctl mailboxes | wc -l      # 資料庫裡有幾個信箱
 
 ## 整個資料庫壞掉
 
+> [!WARNING]
+> `mail_files = false` 之後 cache 只剩 `.DIR`，信件內容只在資料庫裡，**不能再從
+> cache 匯入**，只能放回備份（見下面「cache 也壞了」）。
+
 cache 裡有所有信（不含垃圾桶），所以通常**從 cache 重新匯入**比放回備份好：
 備份之後收到的信不會掉，只有垃圾桶沒了，信也會拿到新的 ID。
 
@@ -144,6 +148,28 @@ cache 也壞了（例如 `home/` 整個不見）才用備份：
 
 步驟見 `UPDATING.md` 的 "mailbox"。`import-all` 會自己鎖住全部信箱，中斷了可以
 直接重跑，已匯入的信箱會跳過；還是要停掉會寄信的 cron。
+
+### 不停站轉換（大站）
+
+匯入要很久（ptt1 約 15 小時）時，不必停站：
+
+1. 舊站照常跑（還沒開 `CONFIG_MAILBOX`），啟動 mailbox.svc，`mailbox.ctl
+   import-all -j 8`。匯入不寫 `.DIR`，舊的 mbbsd 照常寫檔案；每個信箱記下匯入
+   當時 `.DIR` 的時間和大小。
+2. `etc/mailbox.svc.conf` 加上 `import_on_use = true`，`mailbox.ctl restart`。
+3. 換上開了 `CONFIG_MAILBOX` 的 mbbsd（和 mailer.svc），重開站。`import-all`
+   不必跑完：先中斷它（`mailbox.ctl locks` 看到 `* ... import-all` 就
+   `unlock '*'`，否則 mailbox.svc 會拒絕所有寫入），沒匯入到的交給下面兩步。
+4. 每個信箱第一次被用到（上站讀信、收到信、`BBS_STAT_MAILBOX`……）時，
+   mailbox.svc 先確認它（`BBS_ENSURE_MAILBOX`）：匯入之後 `.DIR` 變過就從檔案
+   重新匯入，從沒匯入過的（`import_on_use`）就匯入，之後只由 mailbox.svc 寫。
+   一般信箱只多幾十毫秒。
+5. 背景把沒被用到的也做完：`mailbox.ctl import-all -changed -j 8`（不鎖信箱）。
+   做完可以拿掉 `import_on_use`。
+6. 之後才照 UPDATING.md 設 `mail_files = false`、`prune-files -all`。
+
+`.DIR` 沒變只改了信件內容（很少見）不會被發現。轉換前已在資料庫垃圾桶裡的信，
+重新匯入時會不見。
 
 退回去只要拿掉 `CONFIG_MAILBOX` 重新編譯：這段期間的信都在 cache 裡，垃圾桶的
 信不會回來。
