@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"pttbbs/filecache"
 	"pttbbs/gem/client"
 	"pttbbs/gem/storage"
+	"pttbbs/svcstats"
 )
 
 func TestGetCached(t *testing.T) {
@@ -26,15 +28,22 @@ func TestGetCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(os.TempDir(), fmt.Sprintf("gem-cached-%d.sock", os.Getpid()))
-	srv := New(Config{BBSHome: home, UnixSocket: sock, DataDir: home, Files: files}, st)
+	statsLog := filepath.Join(home, "log", "gem.stats.jsonl")
+	srv := New(Config{BBSHome: home, UnixSocket: sock, DataDir: home, Files: files,
+		StatsLog: statsLog}, st)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		srv.Stop()
-		st.Close()
-		os.Remove(sock)
-	})
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			srv.Stop()
+			st.Close()
+			os.Remove(sock)
+		}
+	}
+	t.Cleanup(stop)
 	c := &client.Client{Socket: sock}
 	if _, err := c.Simple("CREATE_ROOT Test"); err != nil {
 		t.Fatal(err)
@@ -82,5 +91,43 @@ func TestGetCached(t *testing.T) {
 	}
 	if _, err := c.Do("GET_CACHED Test . -1 M.9.A"); code(err) != storage.ErrNotFound.Code {
 		t.Fatalf("missing: %v", err)
+	}
+
+	// 4 gets: a miss written, a hit, a too big one inline, one not found.
+	type report struct {
+		Commands map[string]svcstats.Command
+		Extra    struct {
+			FileCache fileCacheReport `json:"file_cache"`
+		}
+	}
+	r, err := c.Do("STATS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep report
+	b := make([]byte, r.Int(0))
+	io.ReadFull(r.R, b)
+	r.Close()
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	fc := rep.Extra.FileCache
+	if fc.Gets != 4 || fc.Hits != 1 || fc.Misses != 2 || fc.Writes != 1 ||
+		fc.WriteBytes != 5 || fc.TooBig != 1 || fc.Inline != 1 || fc.Files != 1 {
+		t.Fatalf("stats %s", b)
+	}
+	if g := rep.Commands["GET_CACHED"]; g.Count != 4 || g.Errors != 1 {
+		t.Fatalf("GET_CACHED %+v", g)
+	}
+	// Stopping logs them.
+	stop()
+	line, err := os.ReadFile(statsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged report
+	if err := json.Unmarshal(line, &logged); err != nil || logged.Extra.FileCache.Gets != 4 ||
+		logged.Commands["ADD"].Count != 3 {
+		t.Fatalf("logged %q: %v", line, err)
 	}
 }

@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"pttbbs/gem/legacy"
 	"pttbbs/gem/protocol"
 	"pttbbs/gem/storage"
+	"pttbbs/svcstats"
 )
 
 // oldDirTitle (Big5 "[舊目錄] ") heads the title of a directory that IMPORT
@@ -41,6 +43,9 @@ type Config struct {
 	LinkFile func(root, target string) (string, bool)
 	// Files keeps the contents GET_CACHED hands out. May be nil.
 	Files *filecache.Cache
+	// StatsLog gets a line of JSON of the counts of the commands and of
+	// Files a day ("": none).
+	StatsLog string
 }
 
 // Server answers the commands of gem.svc.
@@ -58,6 +63,11 @@ type Server struct {
 	homesOnce sync.Once
 	homeDirs  []string
 	imports   map[string]bool // lower(board)
+
+	stats       *svcstats.Recorder
+	cacheMu     sync.Mutex
+	cacheGets   int64
+	cacheInline int64
 }
 
 // New makes a Server on st.
@@ -65,7 +75,8 @@ func New(cfg Config, st *storage.Store) *Server {
 	if cfg.Workers <= 0 {
 		cfg.Workers = 8
 	}
-	return &Server{cfg: cfg, st: st, quit: make(chan struct{}), conns: map[net.Conn]struct{}{}, imports: map[string]bool{}}
+	return &Server{cfg: cfg, st: st, quit: make(chan struct{}), conns: map[net.Conn]struct{}{}, imports: map[string]bool{},
+		stats: svcstats.New()}
 }
 
 // IsSocketOccupied tells whether a server answers on socketPath.
@@ -95,6 +106,13 @@ func (s *Server) Start() error {
 	s.ln = ln
 	s.wg.Add(1)
 	go s.acceptLoop()
+	if s.cfg.StatsLog != "" {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			svcstats.Daily(s.quit, s.writeReport)
+		}()
+	}
 	log.Printf("[gem.svc] listening on %s", s.cfg.UnixSocket)
 	// Neither util/initbbs nor gem.ctl import-all has run.
 	if roots, err := s.st.Roots(); err == nil && len(roots) == 0 {
@@ -300,9 +318,12 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 	q := &request{args: args, r: r, w: w}
-	if err := s.dispatch(q); err != nil {
+	start := time.Now()
+	err = s.dispatch(q)
+	if err != nil {
 		q.fail(err)
 	}
+	s.stats.Observe(strings.ToUpper(args[0]), time.Since(start), err != nil)
 }
 
 // lockedArgs are the write commands that a locked area refuses (see
@@ -1197,6 +1218,15 @@ func (s *Server) dispatch(q *request) error {
 		text := s.st.Metrics()
 		q.ok("%d", len(text))
 		q.w.WriteString(text)
+		return nil
+
+	case "STATS":
+		// STATS -> OK <bytes>\n<JSON>: the counts of the commands and of
+		// the file cache since the last line of the stats log (report).
+		b, _ := json.MarshalIndent(s.report(false), "", "  ")
+		b = append(b, '\n')
+		q.ok("%d", len(b))
+		q.w.Write(b)
 		return nil
 
 	case "PENDING":

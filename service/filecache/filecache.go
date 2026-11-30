@@ -13,6 +13,9 @@
 // memory and written to the file's mtime at most hourly, so a restart
 // keeps a rough order (the directory may be on a noatime or tmpfs mount).
 // A file removed while a client has it open stays readable to that client.
+//
+// Counters tell how well the size fits: a content written again after it
+// was removed (Refetches) means the cache was too small to keep it.
 package filecache
 
 import (
@@ -31,6 +34,28 @@ type Key [32]byte
 
 const touchEvery = time.Hour
 
+// evictedMemory is how many removed keys are remembered for Refetches.
+const evictedMemory = 1 << 16
+
+// Counters count what a Cache did since they were last taken.
+type Counters struct {
+	Hits       int64 `json:"hits"`
+	HitBytes   int64 `json:"hit_bytes"`
+	Misses     int64 `json:"misses"`
+	Writes     int64 `json:"writes"`
+	WriteBytes int64 `json:"write_bytes"`
+	// Writes of contents removed before (of the last evictedMemory).
+	Refetches  int64 `json:"refetches"`
+	TooBig     int64 `json:"too_big"`
+	Errors     int64 `json:"errors"`
+	Evictions  int64 `json:"evictions"`
+	EvictBytes int64 `json:"evict_bytes"`
+	// Seconds the removed files had been unused, summed.
+	EvictIdle int64 `json:"evict_idle_seconds"`
+	// Files gone from the directory behind the cache's back.
+	Stale int64 `json:"stale"`
+}
+
 type file struct {
 	size    int64
 	used    time.Time // in memory
@@ -45,6 +70,11 @@ type Cache struct {
 	mu    sync.Mutex
 	files map[Key]*file
 	total int64
+	n     Counters
+	// Keys removed lately, oldest first in ring (from next).
+	evicted map[Key]struct{}
+	ring    []Key
+	next    int
 }
 
 // Open scans dir (made if missing) and trims it to max bytes.
@@ -60,7 +90,7 @@ func Open(dir string, max int64) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	c := &Cache{Dir: dir, Max: max, files: map[Key]*file{}}
+	c := &Cache{Dir: dir, Max: max, files: map[Key]*file{}, evicted: map[Key]struct{}{}}
 	subs, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -91,6 +121,7 @@ func Open(dir string, max int64) (*Cache, error) {
 	}
 	c.mu.Lock()
 	c.trim(Key{})
+	c.n = Counters{}
 	c.mu.Unlock()
 	return c, nil
 }
@@ -119,15 +150,34 @@ func (c *Cache) Stats() (int, int64) {
 	return len(c.files), c.total
 }
 
+// Counters returns the counters, and with take starts them again.
+func (c *Cache) Counters(take bool) Counters {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.n
+	if take {
+		c.n = Counters{}
+	}
+	return n
+}
+
 // Lookup returns the path of k if it is kept.
 func (c *Cache) Lookup(k Key) (string, bool) {
+	return c.lookup(k, true)
+}
+
+func (c *Cache) lookup(k Key, count bool) (string, bool) {
 	p := c.Path(k)
 	c.mu.Lock()
 	f, ok := c.files[k]
 	if !ok {
+		if count {
+			c.n.Misses++
+		}
 		c.mu.Unlock()
 		return "", false
 	}
+	size := f.size
 	now := time.Now()
 	f.used = now
 	touch := now.Sub(f.touched) >= touchEvery
@@ -139,8 +189,20 @@ func (c *Cache) Lookup(k Key) (string, bool) {
 		if err := os.Chtimes(p, now, now); err != nil {
 			// Removed behind our back.
 			c.drop(k)
+			c.mu.Lock()
+			c.n.Stale++
+			if count {
+				c.n.Misses++
+			}
+			c.mu.Unlock()
 			return "", false
 		}
+	}
+	if count {
+		c.mu.Lock()
+		c.n.Hits++
+		c.n.HitBytes += size
+		c.mu.Unlock()
 	}
 	return p, true
 }
@@ -149,18 +211,27 @@ func (c *Cache) Lookup(k Key) (string, bool) {
 // larger than a tenth of Max are not kept (ok false).
 func (c *Cache) Put(k Key, data []byte) (path string, ok bool, err error) {
 	if c.Max <= 0 || int64(len(data)) > c.Max/10 {
+		c.mu.Lock()
+		c.n.TooBig++
+		c.mu.Unlock()
 		return "", false, nil
 	}
-	if p, ok := c.Lookup(k); ok {
+	if p, ok := c.lookup(k, false); ok {
 		return p, true, nil
+	}
+	fail := func(err error) (string, bool, error) {
+		c.mu.Lock()
+		c.n.Errors++
+		c.mu.Unlock()
+		return "", false, err
 	}
 	p := c.Path(k)
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		return "", false, err
+		return fail(err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
 	if err != nil {
-		return "", false, err
+		return fail(err)
 	}
 	_, err = tmp.Write(data)
 	if cerr := tmp.Close(); err == nil {
@@ -174,13 +245,19 @@ func (c *Cache) Put(k Key, data []byte) (path string, ok bool, err error) {
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
-		return "", false, err
+		return fail(err)
 	}
 	now := time.Now()
 	c.mu.Lock()
 	if _, dup := c.files[k]; !dup {
 		c.files[k] = &file{size: int64(len(data)), used: now, touched: now}
 		c.total += int64(len(data))
+		c.n.Writes++
+		c.n.WriteBytes += int64(len(data))
+		if _, again := c.evicted[k]; again {
+			c.n.Refetches++
+			delete(c.evicted, k)
+		}
 		c.trim(k)
 	}
 	c.mu.Unlock()
@@ -214,12 +291,30 @@ func (c *Cache) trim(keep Key) {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].used.Before(items[j].used) })
 	low := c.Max / 10 * 9
+	now := time.Now()
 	for _, it := range items {
 		if c.total <= low {
 			break
 		}
+		f := c.files[it.k]
 		os.Remove(c.Path(it.k))
-		c.total -= c.files[it.k].size
+		c.total -= f.size
 		delete(c.files, it.k)
+		c.n.Evictions++
+		c.n.EvictBytes += f.size
+		c.n.EvictIdle += int64(now.Sub(f.used) / time.Second)
+		c.remember(it.k)
 	}
+}
+
+// remember keeps k among the keys removed lately. Called with mu held.
+func (c *Cache) remember(k Key) {
+	if len(c.ring) < evictedMemory {
+		c.ring = append(c.ring, k)
+	} else {
+		delete(c.evicted, c.ring[c.next])
+		c.ring[c.next] = k
+		c.next = (c.next + 1) % evictedMemory
+	}
+	c.evicted[k] = struct{}{}
 }

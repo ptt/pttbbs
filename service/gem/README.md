@@ -118,6 +118,19 @@ when it grows over `file_cache_size` (1G; 0 turns it off). Mount it as a
 tmpfs to keep it off the disk. Links and contents too big for the cache come
 in the reply, as `GET`, and mbbsd writes them to `tmp/<pid>/gem/`.
 
+gem.svc counts each command (how many, failed, microseconds summed and the
+longest: `LIST` tells how often directories are read) and the file cache,
+and appends them as a line of JSON a day (and when it stops) to
+`$BBSHOME/log/gem.stats.jsonl`; `gem.ctl stats` shows them since. The file
+cache (`extra.file_cache`) counts `gets`, `hits` (`hit_bytes`), `misses`,
+`writes` (`write_bytes`, what went to the disk), `refetches` (contents
+written again after they were removed: the cache was too small for them),
+`too_big`, `inline`, `errors`, `evictions` (`evict_bytes`,
+`evict_idle_seconds`: how long the removed files had been unused, summed),
+`stale`, and the files, bytes and limit at the end. Many refetches, or a
+short average idle time of the removed files, call for a bigger
+`file_cache_size`.
+
 ## Importing
 
 ```
@@ -522,6 +535,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `ENTRY <entry> [<role>]` | `OK <index> <target bytes>`, record, link target |
 | `GET <entry> [<role>]` | `OK <bytes> <mtime>`, content |
 | `GET_CACHED <entry> [<role>]` | `OK <bytes> <mtime> <file>` (shared, read only), or `OK <bytes> <mtime> -`, content |
+| `STATS` | `OK <bytes>`, the counts of the commands and the file cache as JSON (svcstats) |
 | `ADD <file\|dir> <root> <path> <pos> <bytes>` + header + content | `OK <index>`, record (an empty name is made up) |
 | `SET_HEADER <entry>` + header | `OK`, record |
 | `PUT <entry> <bytes>` + content | `OK` |

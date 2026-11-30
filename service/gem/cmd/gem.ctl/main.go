@@ -94,6 +94,7 @@ the bytes of the BBS (Big5).
   verify [-fix]                      Check reference counts and totals
   pending                            Listings waiting to be freed
   metrics                            Pebble's metrics (levels, compactions, caches)
+  stats                              counts of commands and the file cache since the last stats log line
   backup [name|/abs/path]            Pebble checkpoint (default under db/gem.db/backup)
   daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]
                                      Backup for cron: checkpoint, incremental copy to
@@ -847,6 +848,17 @@ func run() int {
 			return 2
 		}
 		r, err := cl.Do("METRICS")
+		if err != nil {
+			return fail(err)
+		}
+		io.CopyN(os.Stdout, r.R, r.Int(0))
+		r.Close()
+
+	case "stats":
+		if !need(0) {
+			return 2
+		}
+		r, err := cl.Do("STATS")
 		if err != nil {
 			return fail(err)
 		}

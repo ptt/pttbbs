@@ -186,6 +186,8 @@ func main() {
 		Limits:     cfg.LimitsFor,
 		LinkFile:   cfg.LinkFile,
 		Files:      files,
+		// Archived by rotatelog (sample/etc/rotatelog.conf).
+		StatsLog: filepath.Join(bbsHome, "log", "gem.stats.jsonl"),
 	}, st)
 	if err := srv.Start(); err != nil {
 		st.Close()

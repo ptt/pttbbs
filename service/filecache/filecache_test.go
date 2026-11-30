@@ -85,3 +85,31 @@ func TestPutLookupTrim(t *testing.T) {
 		t.Fatalf("trimmed to %d", total3)
 	}
 }
+
+func TestCounters(t *testing.T) {
+	c, err := Open(t.TempDir(), 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := func(b byte) []byte { return bytes.Repeat([]byte{b}, 30) }
+	key := func(b byte) Key { return sha256.Sum256(data(b)) }
+	c.Lookup(key('a')) // miss
+	put(t, c, data('a'))
+	c.Lookup(key('a'))                  // hit
+	c.Put(key('z'), make([]byte, 31))   // too big
+	for b := byte('b'); b <= 'k'; b++ { // fills it: a goes
+		time.Sleep(2 * time.Millisecond)
+		put(t, c, data(b))
+	}
+	put(t, c, data('a')) // again
+	n := c.Counters(true)
+	want := Counters{Hits: 1, HitBytes: 30, Misses: 1, Writes: 12, WriteBytes: 360,
+		Refetches: 1, TooBig: 1, Evictions: n.Evictions, EvictBytes: n.Evictions * 30,
+		EvictIdle: n.EvictIdle}
+	if n != want || n.Evictions == 0 {
+		t.Fatalf("counters %+v, want %+v", n, want)
+	}
+	if n := c.Counters(false); n != (Counters{}) {
+		t.Fatalf("not taken: %+v", n)
+	}
+}
