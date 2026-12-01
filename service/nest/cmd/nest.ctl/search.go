@@ -144,6 +144,143 @@ func runSearchPosts(args []string, stdout io.Writer, now time.Time) int {
 	return 0
 }
 
+// nest.ctl search-comments: comments by any of community, author, time,
+// keyword or regexp (SEARCH_COMMENTS, Lemmy's Search for comments).
+func searchComments(args []string) int {
+	return runSearchComments(args, os.Stdout, time.Now())
+}
+
+func runSearchComments(args []string, stdout io.Writer, now time.Time) int {
+	fset := flag.NewFlagSet("search-comments", flag.ContinueOnError)
+	fset.Usage = func() {
+		fmt.Fprintln(fset.Output(), "Usage: nest.ctl search-comments [flags] [keyword...]")
+		fmt.Fprintln(fset.Output(), "  The keyword (any case) is looked for in the comment content (-history: also history.pebble).")
+		fmt.Fprintln(fset.Output(), "  Times: today, yesterday, now, 7d/12h/30m (ago), Unix seconds, 2026-11-29[ 15:04[:05]] (local).")
+		fset.PrintDefaults()
+	}
+	community := fset.String("community", "", "only this community (board)")
+	author := fset.String("author", "", "only comments by this person (any case)")
+	since := fset.String("since", "", "created at or after this `time`")
+	until := fset.String("until", "", "created before this `time`")
+	days := fset.Int("days", 0, "created in the last `N` days (when no -since)")
+	re := fset.String("re", "", "content matches this Go `regexp`")
+	removed := fset.Bool("removed", false, "include deleted and removed comments")
+	history := fset.Bool("history", false, "also search previous revisions in history.pebble")
+	sortBy := fset.String("sort", "New", "New or Old")
+	limit := fset.Int("limit", 50, "at most `N` comments (up to 10000)")
+	page := fset.Int("page", 1, "page `N` of -limit comments")
+	ids := fset.Bool("ids", false, "print only the comment IDs, one per line")
+	tsv := fset.Bool("tsv", false, "print tab separated lines without a header")
+	if err := fset.Parse(args); err != nil {
+		return 2
+	}
+	r := daemon.SearchCommentsRequest{
+		Q: strings.Join(fset.Args(), " "), CommunityName: *community,
+		CreatorName: *author, Sort: *sortBy, Page: *page, Limit: *limit,
+		ShowRemoved: *removed, History: *history, Regexp: *re,
+	}
+	var err error
+	if r.Since, err = parseWhen(*since, now); err != nil {
+		return fail("search-comments: -since: %v", err)
+	}
+	if r.Until, err = parseWhen(*until, now); err != nil {
+		return fail("search-comments: -until: %v", err)
+	}
+	if r.Since == 0 && *days > 0 {
+		r.Since = now.AddDate(0, 0, -*days).Unix()
+	}
+	if r.Regexp != "" {
+		if _, err := regexp.Compile(r.Regexp); err != nil {
+			return fail("search-comments: -re: %v", err)
+		}
+	}
+	req, _ := json.Marshal(r)
+	resp, payload, err := sendCmd(fmt.Sprintf("SEARCH_COMMENTS %d\n", len(req)), req)
+	if err != nil {
+		return fail("search-comments failed: %v", err)
+	}
+	if !strings.HasPrefix(resp, "OK") {
+		return fail("search-comments failed: %s", resp)
+	}
+	lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
+	if len(lines) == 1 && lines[0] == "" {
+		lines = nil
+	}
+	switch {
+	case *ids:
+		for _, l := range lines {
+			fmt.Fprintln(stdout, strings.SplitN(l, "\t", 2)[0])
+		}
+	case *tsv:
+		for _, l := range lines {
+			fmt.Fprintln(stdout, l)
+		}
+	default:
+		w := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tCOMMUNITY\tPOST_FILE\tFLOOR\tAUTHOR\tDATE\tSTATE\tIP\tREV\tCONTENT")
+		for _, l := range lines {
+			c := strings.Split(l, "\t")
+			if len(c) < 10 {
+				continue
+			}
+			t, _ := strconv.ParseInt(c[5], 10, 64)
+			c[5] = time.Unix(t, 0).Format("2006-01-02 15:04")
+			if c[8] == "0" {
+				c[8] = "-"
+			}
+			fmt.Fprintln(w, strings.Join(c, "\t"))
+		}
+		w.Flush()
+		if len(lines) >= r.Limit {
+			fmt.Fprintf(os.Stderr, "(%d comments; there may be more: -page %d)\n", len(lines), r.Page+1)
+		}
+	}
+	return 0
+}
+
+// nest.ctl reindex-comments: backfills the 't' time index in comments.pebble.
+func reindexComments(args []string) int {
+	return runReindexComments(args, os.Stdout, time.Now())
+}
+
+func runReindexComments(args []string, stdout io.Writer, now time.Time) int {
+	fset := flag.NewFlagSet("reindex-comments", flag.ContinueOnError)
+	fset.Usage = func() {
+		fmt.Fprintln(fset.Output(), "Usage: nest.ctl reindex-comments [-since T | -days N]")
+		fmt.Fprintln(fset.Output(), "  Backfills the comment time index for search-comments without -author.")
+		fset.PrintDefaults()
+	}
+	since := fset.String("since", "", "only index comments created at or after this `time`")
+	days := fset.Int("days", 0, "only index comments from the last `N` days (when no -since)")
+	if err := fset.Parse(args); err != nil {
+		return 2
+	}
+	sinceUnix, err := parseWhen(*since, now)
+	if err != nil {
+		return fail("reindex-comments: -since: %v", err)
+	}
+	if sinceUnix == 0 && *days > 0 {
+		sinceUnix = now.AddDate(0, 0, -*days).Unix()
+	}
+	cmd := "REINDEX_COMMENTS\n"
+	if sinceUnix > 0 {
+		cmd = fmt.Sprintf("REINDEX_COMMENTS %d\n", sinceUnix)
+	}
+	resp, _, err := sendCmd(cmd, nil)
+	if err != nil {
+		return fail("reindex-comments failed: %v", err)
+	}
+	if !strings.HasPrefix(resp, "OK") {
+		return fail("reindex-comments failed: %s", resp)
+	}
+	if f := strings.Fields(resp); len(f) >= 3 {
+		fmt.Fprintf(stdout, "scanned=%s indexed=%s\n", f[1], f[2])
+	} else {
+		fmt.Fprintln(stdout, resp)
+	}
+	return 0
+}
+
 // nest.ctl sql: a read-only query on meta.sqlite3 (QUERY_SQL).
 func querySQL(args []string) int {
 	return runQuerySQL(args, os.Stdin, os.Stdout)

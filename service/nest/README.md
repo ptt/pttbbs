@@ -299,7 +299,7 @@ jq -c 'select(.bbs_invalid_utf8)' all.jsonl
   in memory; orphan comments and votes (of no post) are not dumped
   (`nest.svc -verify` counts them).
 
-## Finding posts (`nest.ctl search-posts`, `nest.ctl sql`)
+## Finding posts and comments (`nest.ctl search-posts`, `search-comments`, `sql`)
 
 `search-posts` asks the running nest.svc for posts by any mix of
 community, author, publish time, keyword and regexp (Lemmy's Search for
@@ -322,6 +322,23 @@ nest.ctl search-posts -days 7 -re '\?\x1b\[[0-9;]*m' -ids
   `12h`, Unix seconds or `2026-11-29[ 15:04]`.
 - `-ids` prints only the IDs, for `get-content`, `overwrite-content` and
   the like; `-tsv` prints the lines nest.svc sent.
+
+`search-comments` is the comment counterpart (`SEARCH_COMMENTS`, Lemmy's
+Search for comments, plus `-since`/`-until`/`-re`/`-removed`/`-history`):
+
+```
+nest.ctl search-comments -author SomeOne -since today
+nest.ctl search-comments -days 7 tea
+nest.ctl search-comments -community Test -since 2026-11-01 -history -removed spam
+```
+
+- With `-author`, it scans the per-author `u:` index in `comments.pebble`
+  (any ASCII case); without `-author`, it scans the `t:` time index across
+  shards in parallel.
+- `-history` also searches previous revisions in `history.pebble` when a
+  comment's current content does not match (edited comments).
+- Sites upgraded from an older nest.svc can backfill the `t:` index online
+  with `nest.ctl reindex-comments [-since T | -days N]`.
 
 `sql` runs one read-only `SELECT` (or `WITH`, `EXPLAIN`) on
 `meta.sqlite3` of every engine, with `communities.db` attached as `c`,

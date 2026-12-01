@@ -152,3 +152,119 @@ func TestQueryPostsFileTimes(t *testing.T) {
 		t.Errorf("QueryPosts = %s, %v", got, err)
 	}
 }
+
+func commentHitKeys(hits []*CommentSearchHit) string {
+	var out []string
+	for _, h := range hits {
+		s := fmt.Sprintf("%s/%s#%d", h.Community, h.PostFile, h.Comment.Sequence)
+		if h.Revision > 0 {
+			s += fmt.Sprintf("@r%d", h.Revision)
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestSearchComments(t *testing.T) {
+	s, _ := openTestSharded(t, 2, map[string]int{"A": 0, "B": 1})
+	pA, err := s.CreatePost(&model.Post{Community: "A", PostFile: "M.1", Title: "tA", CreatorName: "op", CreatedAt: 1000, Content: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pB, err := s.CreatePost(&model.Post{Community: "B", PostFile: "M.2", Title: "tB", CreatorName: "op", CreatedAt: 1000, Content: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Comments spread >180s apart unless testing floor merge.
+	for _, c := range []*model.Comment{
+		{PostID: pA.ID, CreatorName: "SomeOne", CreatedAt: 2000, Content: "hello world", IP: "1.1.1.1"},
+		{PostID: pB.ID, CreatorName: "someone", CreatedAt: 2500, Content: "tea house", IP: "2.2.2.2"},
+		{PostID: pA.ID, CreatorName: "amy", CreatedAt: 3000, Content: "Tea time", IP: "3.3.3.3"},
+		{PostID: pB.ID, CreatorName: "SomeOne", CreatedAt: 3500, Content: "secret word", IP: "4.4.4.4"},
+		// Merged into floor 2 of pB (within 180s): CreatedAt=3500, LastCommentAt=3600.
+		{PostID: pB.ID, CreatorName: "SomeOne", CreatedAt: 3600, Content: "merged line", IP: "4.4.4.4"},
+	} {
+		if _, err := s.AddComment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Edit floor 2 of pB ("secret word\nmerged line" -> "clean text").
+	if _, err := s.UpdateComment(pB.ID, 2, "clean text", "SomeOne", 0); err != nil {
+		t.Fatal(err)
+	}
+	// Delete floor 1 of pA ("hello world").
+	if _, err := s.DeleteComment(pA.ID, 1, "SomeOne", 0, "oops"); err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := s.Communities().Lookup("A")
+	b, _ := s.Communities().Lookup("B")
+
+	for name, tc := range map[string]struct {
+		q    CommentSearch
+		want string
+	}{
+		"author nocase":         {CommentSearch{CreatorName: "SOMEONE"}, "B/M.2#2,B/M.2#1"},
+		"author+removed":        {CommentSearch{CreatorName: "SOMEONE", ShowRemoved: true}, "B/M.2#2,B/M.2#1,A/M.1#1"},
+		"author+window":         {CommentSearch{CreatorName: "someone", Since: 2400, Until: 3000}, "B/M.2#1"},
+		"time+keyword":          {CommentSearch{Since: 2000, Until: 3500, Keyword: "TEA"}, "A/M.1#2,B/M.2#1"},
+		"time+community+old":    {CommentSearch{CommunityIDs: []int64{a}, Since: 2000, ShowRemoved: true, Sort: SortOld}, "A/M.1#1,A/M.1#2"},
+		"regexp":                {CommentSearch{Pattern: regexp.MustCompile(`(?i)tea\s+time`)}, "A/M.1#2"},
+		"merged window":         {CommentSearch{CommunityIDs: []int64{b}, Since: 3550, Until: 3700}, "B/M.2#2"},
+		"edited miss default":   {CommentSearch{Keyword: "secret"}, ""},
+		"edited hit history":    {CommentSearch{Keyword: "secret", History: true}, "B/M.2#2@r1"},
+		"author+history":        {CommentSearch{CreatorName: "someone", Keyword: "merged", History: true}, "B/M.2#2@r1"},
+		"paged":                 {CommentSearch{Since: 2000, ShowRemoved: true, Limit: 2, Offset: 1}, "A/M.1#2,B/M.2#1"},
+	} {
+		got, err := s.SearchComments(tc.q)
+		if err != nil || commentHitKeys(got) != tc.want {
+			t.Errorf("%s: SearchComments = %s, %v; want %s", name, commentHitKeys(got), err, tc.want)
+		}
+	}
+
+	// History hit carries the matched revision content.
+	hits, err := s.SearchComments(CommentSearch{Keyword: "secret", History: true})
+	if err != nil || len(hits) != 1 || !strings.Contains(hits[0].Comment.Content, "secret word") {
+		t.Fatalf("history hit content = %+v, %v", hits, err)
+	}
+}
+
+func TestReindexComments(t *testing.T) {
+	e, _ := openTestEngine(t)
+	p, err := e.CreatePost(&model.Post{Community: "A", PostFile: "M.1", Title: "t", CreatorName: "op", CreatedAt: 1000, Content: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ts := range []int64{1000, 2000, 3000} {
+		if _, err := e.AddComment(&model.Comment{PostID: p.ID, CreatorName: "u", CreatedAt: ts, Content: "msg"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate pre-existing DB without 't' time index keys.
+	if err := e.commentsDB.DeleteRange([]byte{'t'}, []byte{'u'}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := e.SearchComments(CommentSearch{Keyword: "msg"}); err != nil || len(hits) != 0 {
+		t.Fatalf("expected 0 hits without 't' index, got %d, %v", len(hits), err)
+	}
+
+	// Partial reindex from ts >= 2000.
+	scanned, indexed, err := e.ReindexComments(2000)
+	if err != nil || scanned != 3 || indexed != 2 {
+		t.Fatalf("ReindexComments(2000) = (%d, %d, %v), want (3, 2, nil)", scanned, indexed, err)
+	}
+	if hits, err := e.SearchComments(CommentSearch{Keyword: "msg"}); err != nil || len(hits) != 2 {
+		t.Fatalf("after partial reindex: got %d hits, %v", len(hits), err)
+	}
+
+	// Full reindex.
+	scanned, indexed, err = e.ReindexComments(0)
+	if err != nil || scanned != 3 || indexed != 3 {
+		t.Fatalf("ReindexComments(0) = (%d, %d, %v), want (3, 3, nil)", scanned, indexed, err)
+	}
+	if hits, err := e.SearchComments(CommentSearch{Keyword: "msg"}); err != nil || len(hits) != 3 {
+		t.Fatalf("after full reindex: got %d hits, %v", len(hits), err)
+	}
+}

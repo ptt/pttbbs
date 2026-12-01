@@ -507,6 +507,52 @@ func EncodeAuthorCommentPrefix(author string) []byte {
 	return k
 }
 
+// EncodeAuthorCommentTimePrefix encodes the prefix of 'u' keys for author at createdAt.
+func EncodeAuthorCommentTimePrefix(author string, createdAt int64) []byte {
+	if createdAt < 0 {
+		createdAt = 0
+	}
+	k := make([]byte, 25)
+	k[0] = 'u'
+	copy(k[1:17], []byte(author))
+	binary.BigEndian.PutUint64(k[17:25], uint64(createdAt))
+	return k
+}
+
+// Comment Time Secondary Index Key:
+// 't' (1 byte) + created_at (8 bytes) + post_id (8 bytes) + sequence (4 bytes) = 21 bytes
+func EncodeTimeCommentKey(createdAt int64, postID uint64, seq uint32) []byte {
+	if createdAt < 0 {
+		createdAt = 0
+	}
+	k := make([]byte, 21)
+	k[0] = 't'
+	binary.BigEndian.PutUint64(k[1:9], uint64(createdAt))
+	binary.BigEndian.PutUint64(k[9:17], postID)
+	binary.BigEndian.PutUint32(k[17:21], seq)
+	return k
+}
+
+func DecodeTimeCommentKey(k []byte) (createdAt int64, postID uint64, seq uint32, err error) {
+	if len(k) != 21 || k[0] != 't' {
+		return 0, 0, 0, fmt.Errorf("invalid time comment key: %x", k)
+	}
+	createdAt = int64(binary.BigEndian.Uint64(k[1:9]))
+	postID = binary.BigEndian.Uint64(k[9:17])
+	seq = binary.BigEndian.Uint32(k[17:21])
+	return createdAt, postID, seq, nil
+}
+
+func EncodeTimeCommentPrefix(createdAt int64) []byte {
+	if createdAt < 0 {
+		createdAt = 0
+	}
+	k := make([]byte, 9)
+	k[0] = 't'
+	binary.BigEndian.PutUint64(k[1:9], uint64(createdAt))
+	return k
+}
+
 // Vote Key: 'v' (1 byte) + 8-byte PostID + the voter: 0x00 + 8-byte
 // PersonID, or the name for voters whose person is unknown (PersonID 0,
 // such as legacy votes of accounts that are gone). As Lemmy's post_like is

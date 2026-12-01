@@ -132,6 +132,118 @@ func (s *Server) handleSearchPosts(conn net.Conn, reader *bufio.Reader, parts []
 	conn.Write(buf.Bytes())
 }
 
+// SearchCommentsRequest is the JSON of SEARCH_COMMENTS, named after Lemmy's
+// Search (type_ Comments); bbs_ fields are BBS admin extensions.
+type SearchCommentsRequest struct {
+	Q             string `json:"q,omitempty"`
+	CommunityName string `json:"community_name,omitempty"`
+	CreatorName   string `json:"creator_name,omitempty"`
+	Sort          string `json:"sort,omitempty"` // New (default), Old
+	Page          int    `json:"page,omitempty"` // from 1
+	Limit         int    `json:"limit,omitempty"`
+	Since         int64  `json:"bbs_since,omitempty"`
+	Until         int64  `json:"bbs_until,omitempty"`
+	ShowRemoved   bool   `json:"bbs_show_removed,omitempty"`
+	History       bool   `json:"bbs_history,omitempty"`
+	Regexp        string `json:"bbs_regexp,omitempty"`
+}
+
+// SEARCH_COMMENTS <json_bytes>\n<json of SearchCommentsRequest>
+// Replies OK <count>\n then a line per hit:
+// id community post_file floor creator created_at state ip rev content
+// (tab separated; state is -, deleted or removed; rev is 0 or history revision).
+func (s *Server) handleSearchComments(conn net.Conn, reader *bufio.Reader, parts []string) {
+	if len(parts) < 2 {
+		conn.Write([]byte("ERR invalid arguments for SEARCH_COMMENTS\n"))
+		return
+	}
+	payload, err := readPayload(reader, parts[1], 1<<16)
+	if err != nil {
+		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+		return
+	}
+	var r SearchCommentsRequest
+	if err := json.Unmarshal(payload, &r); err != nil {
+		conn.Write([]byte(fmt.Sprintf("ERR invalid json: %v\n", err)))
+		return
+	}
+	q := storage.CommentSearch{
+		CreatorName: r.CreatorName,
+		Since:       r.Since,
+		Until:       r.Until,
+		ShowRemoved: r.ShowRemoved,
+		History:     r.History,
+		Keyword:     r.Q,
+		Sort:        storage.PostSort(r.Sort),
+	}
+	if r.CommunityName != "" {
+		id, ok := s.storage.Communities().Lookup(r.CommunityName)
+		if !ok {
+			conn.Write([]byte("ERR couldnt_find_community\n"))
+			return
+		}
+		q.CommunityIDs = []int64{id}
+	}
+	if r.Regexp != "" {
+		if q.Pattern, err = regexp.Compile(r.Regexp); err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR invalid regexp: %v\n", err)))
+			return
+		}
+	}
+	q.Limit = r.Limit
+	if q.Limit <= 0 {
+		q.Limit = searchDefaultLimit
+	}
+	q.Limit = min(q.Limit, searchMaxLimit)
+	q.Offset = (max(r.Page, 1) - 1) * q.Limit
+
+	hits, err := s.storage.SearchComments(q)
+	if err != nil {
+		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+		return
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "OK %d\n", len(hits))
+	for _, h := range hits {
+		c := h.Comment
+		state := "-"
+		if c.Removed {
+			state = "removed"
+		} else if c.Deleted {
+			state = "deleted"
+		}
+		ip := c.IP
+		if ip == "" {
+			ip = "-"
+		}
+		fmt.Fprintf(&buf, "%d\t%s\t%s\t%d\t%s\t%d\t%s\t%s\t%d\t%s\n",
+			c.ID, h.Community, h.PostFile, c.Sequence, oneLine(c.CreatorName),
+			c.CreatedAt, state, oneLine(ip), h.Revision, oneLine(c.Content))
+	}
+	conn.Write(buf.Bytes())
+}
+
+// REINDEX_COMMENTS [since_unix]
+// Backfills the 't' time secondary index in comments.pebble.
+// Replies OK <scanned> <indexed>\n.
+func (s *Server) handleReindexComments(conn net.Conn, parts []string) {
+	var since int64
+	if len(parts) >= 2 && parts[1] != "" {
+		v, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || v < 0 {
+			conn.Write([]byte("ERR invalid since timestamp\n"))
+			return
+		}
+		since = v
+	}
+	scanned, indexed, err := s.storage.ReindexComments(since)
+	if err != nil {
+		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+		return
+	}
+	conn.Write([]byte(fmt.Sprintf("OK %d %d\n", scanned, indexed)))
+}
+
 // QUERY_SQL <limit> <query_bytes>\n<query>
 // A read-only query on meta.sqlite3 of every engine, communities.db
 // attached as "c" (see storage.QuerySQL). Replies

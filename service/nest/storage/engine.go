@@ -1151,10 +1151,11 @@ func (e *Engine) AddComment(c *model.Comment) (added *model.Comment, err error) 
 	c.Sequence = seq
 	c.ID = model.MakeCommentID(c.PostID, seq)
 
-	// 2. Write the comment (RFC 822) and its author index u:{author}:{created_at}:{post_id}:{sequence} together.
+	// 2. Write the comment (RFC 822) and its author (u:) and time (t:) indexes together.
 	batch := e.commentsDB.NewBatch()
 	_ = batch.Set(model.EncodeCommentKey(c.PostID, c.Sequence), model.EncodeRFC822Comment(c), nil)
 	_ = batch.Set(model.EncodeAuthorCommentKey(c.CreatorName, c.CreatedAt, c.PostID, c.Sequence), []byte{}, nil)
+	_ = batch.Set(model.EncodeTimeCommentKey(c.CreatedAt, c.PostID, c.Sequence), []byte{}, nil)
 	err = batch.Commit(pebble.NoSync)
 	batch.Close()
 	if err != nil {
@@ -1664,7 +1665,8 @@ func (e *Engine) clearCommunity(community int64) (postsDeleted int, commentsDele
 					if cErr == nil && c != nil {
 						authKey := model.EncodeAuthorCommentKey(c.CreatorName, c.CreatedAt, p.id, seq)
 						commentBatch.Delete(authKey, nil)
-						ops++
+						commentBatch.Delete(model.EncodeTimeCommentKey(c.CreatedAt, p.id, seq), nil)
+						ops += 2
 					}
 					// Delete comment history
 					cHistPrefix := model.EncodeCommentHistoryPrefix(p.id, seq)
@@ -1848,6 +1850,7 @@ func (e *Engine) removePostRecord(p *model.Post, keepIncoming, keepCache bool) e
 				if cErr == nil && c != nil {
 					authKey := model.EncodeAuthorCommentKey(c.CreatorName, c.CreatedAt, p.ID, seq)
 					commentBatch.Delete(authKey, nil)
+					commentBatch.Delete(model.EncodeTimeCommentKey(c.CreatedAt, p.ID, seq), nil)
 				}
 				cHistPrefix := model.EncodeCommentHistoryPrefix(p.ID, seq)
 				cHistIter, _ := e.historyDB.NewIter(&pebble.IterOptions{
@@ -3578,6 +3581,9 @@ func (e *Engine) writeImportedComments(batch []*ImportedPostData) error {
 				authKey := model.EncodeAuthorCommentKey(c.CreatorName, c.CreatedAt, p.ID, c.Sequence)
 				if err := b.Set(authKey, []byte{}, nil); err != nil {
 					return fmt.Errorf("commentBatch.Set author failed: %w", err)
+				}
+				if err := b.Set(model.EncodeTimeCommentKey(c.CreatedAt, p.ID, c.Sequence), []byte{}, nil); err != nil {
+					return fmt.Errorf("commentBatch.Set time failed: %w", err)
 				}
 			}
 		}

@@ -101,13 +101,18 @@ log = ~/log/nest.backup.log
   `nest.ctl unlock-community Test` 解鎖。
 - 鎖住時只能讀，不能發文、推文、投票、修改、刪文；重開 nest.svc 也不會解鎖。
 
-## 找文章
+## 找文章與推文
 
 - `nest.ctl search-posts` 可以組合看板、作者、時間、關鍵字、regexp：
   `-community Test -author SomeOne -since today -until 2026-11-30 關鍵字`
   （`-removed` 連已刪的一起找，`-ids` 只印 ID 給迴圈用）。
+- `nest.ctl search-comments` 找推文，旗標相同，另加 `-history` 可一併搜尋
+  `history.pebble` 中被編輯前的舊內容：
+  `nest.ctl search-comments -days 7 -history 關鍵字`
+  （舊站升級上線後，不指定 `-author` 的時間範圍查詢需先用
+  `nest.ctl reindex-comments [-days N]` 線上補建時間索引）。
 - 其他條件用 `nest.ctl sql "SELECT ..."`，唯讀，`c.community` 是看板表；
-  本文和推文不在 SQL 裡。細節見 README 的 "Finding posts"。
+  本文和推文不在 SQL 裡。細節見 README 的 "Finding posts and comments"。
 
 ### 例：修好某人今天文章的一字雙色簽名檔
 

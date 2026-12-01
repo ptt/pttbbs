@@ -902,6 +902,12 @@ func (s *Server) handleIPC(conn net.Conn) {
 	case "SEARCH_POSTS":
 		s.handleSearchPosts(conn, reader, parts)
 
+	case "SEARCH_COMMENTS":
+		s.handleSearchComments(conn, reader, parts)
+
+	case "REINDEX_COMMENTS":
+		s.handleReindexComments(conn, parts)
+
 	case "QUERY_SQL":
 		s.handleQuerySQL(conn, reader, parts)
 

@@ -3272,4 +3272,29 @@ func TestServerSearchPostsAndSQL(t *testing.T) {
 	if resp, _ := request(fmt.Sprintf("QUERY_SQL 10 %d", len(q)), q); !strings.HasPrefix(resp, "ERR ") {
 		t.Fatalf("QUERY_SQL ran an UPDATE: %q", resp)
 	}
+
+	// SEARCH_COMMENTS and REINDEX_COMMENTS
+	p1, err := st.GetPostByCommunityFile("Test", "M.1700000000.A.001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddComment(&model.Comment{PostID: p1.ID, CreatorName: "SomeOne", CreatedAt: 1700001000, IP: "1.2.3.4", Content: "old\tmsg"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateComment(p1.ID, 1, "new msg", "SomeOne", 0); err != nil {
+		t.Fatal(err)
+	}
+	req = []byte(`{"q":"old","bbs_since":1700000000,"bbs_history":true}`)
+	resp, rows = request(fmt.Sprintf("SEARCH_COMMENTS %d", len(req)), req)
+	wantCmt := fmt.Sprintf("%d\tTest\tM.1700000000.A.001\t1\tSomeOne\t1700001000\t-\t1.2.3.4\t1\told\\tmsg\n", model.MakeCommentID(p1.ID, 1))
+	if resp != "OK 1" || rows != wantCmt {
+		t.Fatalf("SEARCH_COMMENTS = %q %q, want %q", resp, rows, wantCmt)
+	}
+	req = []byte(`{"community_name":"Nope"}`)
+	if resp, _ := request(fmt.Sprintf("SEARCH_COMMENTS %d", len(req)), req); resp != "ERR couldnt_find_community" {
+		t.Fatalf("SEARCH_COMMENTS of an unknown community = %q", resp)
+	}
+	if resp, _ := request("REINDEX_COMMENTS 1700000000", nil); resp != "OK 1 1" {
+		t.Fatalf("REINDEX_COMMENTS = %q, want OK 1 1", resp)
+	}
 }
