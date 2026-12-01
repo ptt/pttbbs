@@ -182,8 +182,8 @@ home_mail_close(home_mail_t *hm)
 
 /* Finishes the mail started by home_mail_begin(): lists it with owner and
  * title, in the memory encoding, and filemode (e.g. FILE_READ), and alerts
- * the user if online. Returns 0, or -1 if it failed (and the mail is
- * removed). */
+ * the user if online and it is unread. Returns 0, or -1 if it failed (and
+ * the mail is removed). */
 int
 home_mail_end(home_mail_t *hm, const char *owner, const char *title,
               int filemode)
@@ -204,8 +204,10 @@ home_mail_end(home_mail_t *hm, const char *owner, const char *title,
         return -1;
     }
 
-    // All the sessions, as sendalert_uid() of mbbsd does.
-    if ((uid = searchuser(hm->userid, NULL)) > 0)
+    // All the sessions, as sendalert_uid() of mbbsd does; a read mail (e.g.
+    // a copy kept by the sender) is not new.
+    if (!(hm->fh.filemode & FILE_READ) &&
+        (uid = searchuser(hm->userid, NULL)) > 0)
         for (i = 1; (uentp = search_ulistn(uid, i)); i++)
             uentp->alerts |= ALERT_NEW_MAIL;
     return 0;
