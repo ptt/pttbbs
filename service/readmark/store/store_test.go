@@ -234,3 +234,29 @@ func TestSaveSkipsUnchanged(t *testing.T) {
 		t.Fatalf("got %d %v", len(got), err)
 	}
 }
+
+// A save of many boards reads them by a scan; it merges as Gets do.
+func TestSaveManyBoards(t *testing.T) {
+	s := open(t)
+	now := uint32(time.Now().Unix())
+	var first, second []marks.Board
+	for bid := uint32(1); bid <= 40; bid++ {
+		first = append(first, marks.Board{BID: bid, Ranges: []marks.Range{{Lo: now - 100, Hi: now - 100}}})
+		second = append(second, marks.Board{BID: bid + 20, Ranges: []marks.Range{{Lo: now - 50, Hi: now - 50}}})
+	}
+	if err := s.Save("tester", 1, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("tester", 1, second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load("tester", 1)
+	if err != nil || len(got) != 60 {
+		t.Fatalf("got %d %v", len(got), err)
+	}
+	for _, b := range got {
+		if (b.BID <= 40) != b.Covered(now-100) || (b.BID > 20) != b.Covered(now-50) {
+			t.Fatalf("board %d: %+v", b.BID, b)
+		}
+	}
+}

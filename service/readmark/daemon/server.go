@@ -73,6 +73,9 @@ type stat struct {
 	n, lastN       int64
 	total, lastSum time.Duration
 	max, lastMax   time.Duration
+	// Requests over 100ms and over 1s (mbbsd gives up at 1s).
+	slow, lastSlow   int64
+	stuck, lastStuck int64
 	// The boards and bytes of requests that carry them (sizes counts those).
 	sizes, lastSizes     int64
 	boards, lastBoards   int64
@@ -123,6 +126,14 @@ func (st *stats) add(cmd string, d time.Duration) {
 	c.lastN++
 	c.lastSum += d
 	c.lastMax = max(c.lastMax, d)
+	if d > 100*time.Millisecond {
+		c.slow++
+		c.lastSlow++
+	}
+	if d > time.Second {
+		c.stuck++
+		c.lastStuck++
+	}
 }
 
 // line sums up since the last call (since start if all), "" if nothing.
@@ -138,12 +149,15 @@ func (st *stats) line(all bool) string {
 	for _, k := range cmds {
 		c := st.m[k]
 		n, sum, mx := c.lastN, c.lastSum, c.lastMax
+		slow, stuck := c.lastSlow, c.lastStuck
 		sz, bd, by, mby, mbd := c.lastSizes, c.lastBoards, c.lastBytes, c.lastMaxB, c.lastMaxBd
 		if all {
 			n, sum, mx = c.n, c.total, c.max
+			slow, stuck = c.slow, c.stuck
 			sz, bd, by, mby, mbd = c.sizes, c.boards, c.bytes, c.maxBytes, c.maxBoards
 		} else {
 			c.lastN, c.lastSum, c.lastMax = 0, 0, 0
+			c.lastSlow, c.lastStuck = 0, 0
 			c.lastSizes, c.lastBoards, c.lastBytes, c.lastMaxB, c.lastMaxBd = 0, 0, 0, 0, 0
 		}
 		if n == 0 {
@@ -151,6 +165,9 @@ func (st *stats) line(all bool) string {
 		}
 		fmt.Fprintf(&b, " %s=%d avg=%s max=%s", k, n,
 			(sum / time.Duration(n)).Round(time.Microsecond), mx.Round(time.Microsecond))
+		if slow > 0 {
+			fmt.Fprintf(&b, " >100ms=%d >1s=%d", slow, stuck)
+		}
 		if sz > 0 {
 			fmt.Fprintf(&b, " (boards avg=%d max=%d, bytes avg=%d max=%d)", bd/sz, mbd, by/sz, mby)
 		}

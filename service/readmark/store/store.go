@@ -271,6 +271,28 @@ func (s *Store) load(id string) (map[uint32]*marks.Board, error) {
 	return out, it.Error()
 }
 
+// scanBoards is how many boards a save reads by a scan of the person.
+const scanBoards = 32
+
+// loadRaw returns the encoded boards of id by bid.
+func (s *Store) loadRaw(id string) (map[uint32][]byte, error) {
+	p := boardPrefix(id)
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	out := map[uint32][]byte{}
+	for it.First(); it.Valid(); it.Next() {
+		k := it.Key()
+		if len(k) != len(p)+4 {
+			continue
+		}
+		out[binary.BigEndian.Uint32(k[len(p):])] = append([]byte(nil), it.Value()...)
+	}
+	return out, it.Error()
+}
+
 // begin locks userid (lower case, returned) and drops the marks of
 // another account of that name.
 func (s *Store) begin(id string, published uint32) (string, person, func(), error) {
@@ -426,6 +448,13 @@ func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebb
 			return err
 		}
 	}
+	// Many boards (a .brc3): one scan of the person beats a Get each.
+	var kept map[uint32][]byte
+	if len(boards) > scanBoards {
+		if kept, err = s.loadRaw(id); err != nil {
+			return err
+		}
+	}
 	b := s.db.NewBatch()
 	defer b.Close()
 	exp := s.expire()
@@ -433,16 +462,19 @@ func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebb
 		src := &boards[i]
 		dst := &marks.Board{BID: src.BID}
 		var old []byte
-		v, closer, err := s.db.Get(boardKey(id, src.BID))
-		if err == nil {
+		if kept != nil {
+			old = kept[src.BID]
+		} else if v, closer, err := s.db.Get(boardKey(id, src.BID)); err == nil {
 			old = append([]byte(nil), v...)
 			closer.Close()
+		} else if err != pebble.ErrNotFound {
+			return err
+		}
+		if old != nil {
 			p.bytes -= len(old)
 			if bs, err := marks.Decode(old); err == nil && len(bs) == 1 {
 				dst = &bs[0]
 			}
-		} else if err != pebble.ErrNotFound {
-			return err
 		}
 		marks.Merge(dst, src)
 		if dst.HasExpired(exp) {
