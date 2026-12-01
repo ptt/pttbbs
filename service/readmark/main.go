@@ -6,10 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	rdebug "runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +33,8 @@ func main() {
 	verbose := flag.Bool("v", false, "log each request")
 	cacheMB := flag.Int("cache-mb", 512, "Pebble block cache, in MB")
 	cacheUsers := flag.Int("cache-users", 50000, "persons whose unread boards are cached")
+	gcPercent := flag.Int("gcpercent", 400, "GOGC: the heap is small, the merges allocate much")
+	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6061), off if empty")
 	flag.Parse()
 
 	if *bbsHome == "" {
@@ -62,6 +67,10 @@ func main() {
 			log.SetOutput(f)
 			defer f.Close()
 		}
+	}
+
+	if *gcPercent > 0 {
+		rdebug.SetGCPercent(*gcPercent)
 	}
 
 	var srv *daemon.Server
@@ -97,6 +106,11 @@ func main() {
 		log.Printf("[readmark.svc] shutting down")
 		srv.Stop()
 	}()
+	if *pprofAddr != "" {
+		go func() {
+			log.Printf("[readmark.svc] pprof on %s: %v", *pprofAddr, http.ListenAndServe(*pprofAddr, nil))
+		}()
+	}
 	go srv.LogStats(time.Minute)
 	srv.Serve()
 	st.Close()

@@ -119,3 +119,21 @@ func TestTrim(t *testing.T) {
 		t.Fatalf("got %+v", bs)
 	}
 }
+
+func TestHasExpired(t *testing.T) {
+	b := Board{BID: 1, Ranges: []Range{{Lo: 300, Hi: 400}, {Lo: 100, Hi: 200}},
+		Recent: []Seen{{Create: 350, Modified: 350}}}
+	b.Normalize(0, MaxRanges)
+	if b.HasExpired(50) {
+		t.Fatal("nothing expires at 50")
+	}
+	if !b.HasExpired(200) {
+		t.Fatal("range 100-200 expires at 200")
+	}
+	c := b
+	c.Ranges = append([]Range(nil), b.Ranges...)
+	c.Normalize(50, MaxRanges)
+	if len(c.Ranges) != len(b.Ranges) || len(c.Recent) != len(b.Recent) {
+		t.Fatalf("Normalize dropped %+v", c)
+	}
+}

@@ -16,6 +16,7 @@
 package store
 
 import (
+	"bytes"
 	"container/list"
 	"encoding/binary"
 	"errors"
@@ -362,14 +363,16 @@ func (s *Store) Import(id string, published uint32, boards []marks.Board) error 
 }
 
 // ImportBRC3 merges read records of brc.c (as a .brc3), counted as the
-// .brc3 of now so that the file is not merged again.
+// .brc3 of now so that the file is not merged again. Not synced: the
+// .brc3 is the original, merged again if a crash loses this.
 // It returns the boards merged.
 func (s *Store) ImportBRC3(id string, published uint32, brc3 []byte) (int, error) {
 	boards := marks.FromBRC3(brc3, s.expire())
-	return len(boards), s.save(id, published, boards, pebble.Sync, uint32(s.now().Unix()))
+	return len(boards), s.save(id, published, boards, pebble.NoSync, uint32(s.now().Unix()))
 }
 
-// syncBRC merges the .brc3 of userid if newer than the one merged last.
+// syncBRC merges the .brc3 of userid if newer than the one merged last
+// (not synced, as ImportBRC3).
 func (s *Store) syncBRC(id string, published uint32) error {
 	if s.opts.BRCFile == nil || !ValidUser(id) {
 		return nil
@@ -399,7 +402,7 @@ func (s *Store) syncBRC(id string, published uint32) error {
 		return nil
 	}
 	boards := marks.FromBRC3(data, s.expire())
-	err = s.save(id, published, boards, pebble.Sync, mtime)
+	err = s.save(id, published, boards, pebble.NoSync, mtime)
 	if s.opts.OnBRCMerge != nil {
 		s.opts.OnBRCMerge(time.Since(start), len(boards), len(data))
 	}
@@ -429,24 +432,35 @@ func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebb
 	for i := range boards {
 		src := &boards[i]
 		dst := &marks.Board{BID: src.BID}
+		var old []byte
 		v, closer, err := s.db.Get(boardKey(id, src.BID))
 		if err == nil {
-			p.bytes -= len(v)
-			if bs, err := marks.Decode(v); err == nil && len(bs) == 1 {
+			old = append([]byte(nil), v...)
+			closer.Close()
+			p.bytes -= len(old)
+			if bs, err := marks.Decode(old); err == nil && len(bs) == 1 {
 				dst = &bs[0]
 			}
-			closer.Close()
 		} else if err != pebble.ErrNotFound {
 			return err
 		}
 		marks.Merge(dst, src)
-		dst.Normalize(exp, marks.MaxRanges)
+		if dst.HasExpired(exp) {
+			dst.Normalize(exp, marks.MaxRanges)
+		}
 		if dst.Newest() <= exp {
-			b.Delete(boardKey(id, src.BID), nil)
+			if old != nil {
+				b.Delete(boardKey(id, src.BID), nil)
+			}
 			continue
 		}
 		enc := dst.Append(nil)
 		p.bytes += len(enc)
+		// Most boards of a .brc3 merged are as kept: rewriting them all
+		// costs a write amplification (and CPU) of compactions.
+		if old != nil && bytes.Equal(old, enc) {
+			continue
+		}
 		if err := b.Set(boardKey(id, src.BID), enc, nil); err != nil {
 			return err
 		}

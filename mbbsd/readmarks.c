@@ -32,8 +32,9 @@ brc_uses_readmark(void)
 }
 
 // CONFIG_READMARK_TEST: the boards entered this session, merged at the end.
+// More than these: none is sent, the next login merges the whole .brc3.
 #define RM_SHADOW_MAX 64
-static int rm_probed, rm_entered[RM_SHADOW_MAX], rm_nentered;
+static int rm_probed, rm_entered[RM_SHADOW_MAX], rm_nentered, rm_overflow;
 
 static int
 rm_shadow(void)
@@ -52,6 +53,8 @@ rm_shadow_enter(int bid)
             return;
     if (rm_nentered < RM_SHADOW_MAX)
         rm_entered[rm_nentered++] = bid;
+    else
+        rm_overflow = 1;
     bof_bbs_read_marks_probe(cuser.userid, cuser.firstlogin, bid);
 }
 
@@ -104,14 +107,15 @@ brc_finalize(void)
 {
     if (!brc_uses_readmark()) {
         size_t len = 0;
-        char *recs = rm_shadow() ? rm_shadow_records(&len) : NULL;
+        char *recs = rm_shadow() && !rm_overflow ? rm_shadow_records(&len)
+                                                 : NULL;
         brc3_finalize();
         // After the file is written: readmark.svc takes it as merged.
         if (recs)
             bof_bbs_read_marks_import_brc3(cuser.userid, cuser.firstlogin,
                                            recs, len);
         free(recs);
-        rm_probed = rm_nentered = 0;
+        rm_probed = rm_nentered = rm_overflow = 0;
         return;
     }
     brc_person();

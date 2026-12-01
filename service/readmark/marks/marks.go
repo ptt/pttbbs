@@ -11,9 +11,11 @@
 package marks
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -81,7 +83,7 @@ func (b *Board) Newest() uint32 {
 // reaches it, drops what expired, then keeps at most maxRanges (joining the
 // closest) and MaxRecent.
 func (b *Board) Normalize(expire uint32, maxRanges int) {
-	sort.SliceStable(b.Ranges, func(i, j int) bool { return b.Ranges[i].Hi > b.Ranges[j].Hi })
+	slices.SortStableFunc(b.Ranges, func(x, y Range) int { return cmp.Compare(y.Hi, x.Hi) })
 	out := b.Ranges[:0]
 	for _, r := range b.Ranges {
 		if r.Lo > r.Hi {
@@ -127,12 +129,11 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 		b.Ranges = append(b.Ranges[:best+1], b.Ranges[best+2:]...)
 	}
 
-	sort.SliceStable(b.Recent, func(i, j int) bool {
-		x, y := b.Recent[i], b.Recent[j]
-		if x.Create != y.Create {
-			return x.Create > y.Create
+	slices.SortStableFunc(b.Recent, func(x, y Seen) int {
+		if c := cmp.Compare(y.Create, x.Create); c != 0 {
+			return c
 		}
-		return x.Modified > y.Modified
+		return cmp.Compare(y.Modified, x.Modified)
 	})
 	rec := b.Recent[:0]
 	for _, s := range b.Recent {
@@ -148,6 +149,13 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 		rec = append(rec, s)
 	}
 	b.Recent = rec
+}
+
+// HasExpired tells if Normalize(expire, ...) would drop anything from b,
+// normalized already.
+func (b *Board) HasExpired(expire uint32) bool {
+	n, m := len(b.Ranges), len(b.Recent)
+	return n > 0 && b.Ranges[n-1].Hi <= expire || m > 0 && b.Recent[m-1].Create <= expire
 }
 
 // Merge merges src into dst (both of a board): the newer reset wins whole,

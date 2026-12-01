@@ -210,3 +210,27 @@ func TestSyncBRC(t *testing.T) {
 		t.Fatalf("import: %+v", b)
 	}
 }
+
+func TestSaveSkipsUnchanged(t *testing.T) {
+	s := open(t)
+	now := uint32(time.Now().Unix())
+	var bs []marks.Board
+	for bid := uint32(1); bid <= 50; bid++ {
+		bs = append(bs, marks.Board{BID: bid, Ranges: []marks.Range{{Lo: now - 100, Hi: now - 10}}})
+	}
+	if err := s.Save("tester", 1, bs); err != nil {
+		t.Fatal(err)
+	}
+	before := s.db.Metrics().WAL.BytesIn
+	if err := s.Save("tester", 1, bs); err != nil {
+		t.Fatal(err)
+	}
+	// Only the person row is written again.
+	if d := s.db.Metrics().WAL.BytesIn - before; d > 100 {
+		t.Fatalf("wrote %d bytes for no change", d)
+	}
+	got, err := s.Load("tester", 1)
+	if err != nil || len(got) != 50 {
+		t.Fatalf("got %d %v", len(got), err)
+	}
+}
