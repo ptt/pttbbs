@@ -920,6 +920,55 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d %s", time.Since(start).Milliseconds(), stats)
 		return nil
 
+	case "IMPORT_DIGEST":
+		// IMPORT_DIGEST <board> [<dir>] -> OK <ms> total=.. added=.. existing=.. missing=.. errors=.. bytes=..
+		a, err := q.need(1, "IMPORT_DIGEST <board> [<dir>]")
+		if err != nil {
+			return err
+		}
+		board := a[0]
+		if _, name, ok := storage.SplitRoot(board); ok {
+			board = name
+		}
+		root := "board:" + board
+		if !storage.ValidRoot(root) {
+			return badRequest("IMPORT_DIGEST: invalid board %q", a[0])
+		}
+		opts := legacy.ImportDigestOptions{
+			BBSHome: s.cfg.BBSHome,
+			Board:   board,
+			Workers: s.cfg.Workers,
+			Stop:    s.quit,
+			Logf:    func(f string, args ...any) { log.Printf("[gem.svc] import-digest %s: "+f, append([]any{board}, args...)...) },
+		}
+		if len(a) >= 2 {
+			if !filepath.IsAbs(a[1]) {
+				return badRequest("IMPORT_DIGEST: %q", a[1])
+			}
+			opts.Dir = a[1]
+		}
+		key := strings.ToLower(root)
+		s.importMu.Lock()
+		if s.imports[key] {
+			s.importMu.Unlock()
+			return &storage.Error{Code: "bbs_gem_import_running", Detail: root}
+		}
+		s.imports[key] = true
+		s.importMu.Unlock()
+		defer func() {
+			s.importMu.Lock()
+			delete(s.imports, key)
+			s.importMu.Unlock()
+		}()
+		start := time.Now()
+		stats, err := legacy.ImportDigest(s.st, opts)
+		if err != nil {
+			return err
+		}
+		log.Printf("[gem.svc] imported digest %s in %v: %v", board, time.Since(start), stats)
+		q.ok("%d %s", time.Since(start).Milliseconds(), stats)
+		return nil
+
 	case "EXPORT":
 		// EXPORT <root> <dir> -> OK <stats>; dir absolute, new or empty.
 		a, err := q.need(2, "EXPORT <root> <dir>")

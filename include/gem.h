@@ -195,5 +195,7 @@ int gem_digest_exists(const char *board);
 int gem_digest_find(const char *board, const char *name);
 int gem_digest_add(const char *board, const fileheader_t *post,
                    const char *fpath, const char *by);
+int gem_digest_import(const char *board, const char *board_dir,
+                      int *added, int *existing, int *missing, int *errors);
 
 #endif /* INCLUDE_GEM_H */

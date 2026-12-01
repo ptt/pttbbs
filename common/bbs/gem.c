@@ -876,6 +876,42 @@ gem_root_import(const char *root)
     return simple_slow(hdr);
 }
 
+static int
+parse_kv_words(const reply_t *r, const char *key)
+{
+    size_t klen = strlen(key);
+    for (int i = 0; i < r->nwords; i++) {
+        if (strncmp(r->words[i], key, klen) == 0 && r->words[i][klen] == '=')
+            return atoi(r->words[i] + klen + 1);
+    }
+    return 0;
+}
+
+int
+gem_digest_import(const char *board, const char *board_dir,
+                  int *added, int *existing, int *missing, int *errors)
+{
+    char hdr[GEM_ROOT_SIZE + PATHLEN + 32];
+    reply_t r;
+
+    if (board_dir && board_dir[0])
+        snprintf(hdr, sizeof(hdr), "IMPORT_DIGEST %s %s", board, board_dir);
+    else
+        snprintf(hdr, sizeof(hdr), "IMPORT_DIGEST %s", board);
+
+    timeout_ms = GEM_SLOW_TIMEOUT_MS;
+    int ret = call(&r, hdr, NULL, 0, NULL, 0);
+    timeout_ms = GEM_TIMEOUT_MS;
+    if (ret < 0)
+        return -1;
+    if (added) *added = parse_kv_words(&r, "added");
+    if (existing) *existing = parse_kv_words(&r, "existing");
+    if (missing) *missing = parse_kv_words(&r, "missing");
+    if (errors) *errors = parse_kv_words(&r, "errors");
+    reply_close(&r);
+    return 0;
+}
+
 int
 gem_root_rename(const char *from, const char *to)
 {

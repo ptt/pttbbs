@@ -58,33 +58,29 @@ convert_board(const char *board)
     }
     nboards++;
 
-    for (int i = 0; i < n; i++) {
-        const fileheader_t *fh = &ents[i];
-        if (!fh->filename[0])
-            continue;
-        setbfile(fpath, board, fh->filename);
-        if (!dashf(fpath)) {
-            missing++;
-            if (verbose)
-                printf("  %s: missing %s\n", board, fh->filename);
-            continue;
+    if (write_mode) {
+        char bdir[PATHLEN], abs_dir[PATHLEN];
+        setbpath(bdir, board);
+        if (!realpath(bdir, abs_dir))
+            abs_dir[0] = '\0';
+        if (gem_digest_import(board, abs_dir, &added, &existing, &missing, &failed) < 0) {
+            failed = 1;
+            fprintf(stderr, "Error: %s: import digest failed: %s\n", board,
+                    gem_last_error());
         }
-        if (!write_mode) {
+    } else {
+        for (int i = 0; i < n; i++) {
+            const fileheader_t *fh = &ents[i];
+            if (!fh->filename[0])
+                continue;
+            setbfile(fpath, board, fh->filename);
+            if (!dashf(fpath)) {
+                missing++;
+                if (verbose)
+                    printf("  %s: missing %s\n", board, fh->filename);
+                continue;
+            }
             added++;
-            continue;
-        }
-        switch (gem_digest_add(board, fh, fpath, "SYSOP")) {
-        case 0:
-            added++;
-            break;
-        case 1:
-            existing++;
-            break;
-        default:
-            failed++;
-            fprintf(stderr, "Error: %s: cannot add %s: %s\n", board,
-                    fh->filename, gem_last_error());
-            break;
         }
     }
     printf("%s: %d entries, %d %s, %d already there, %d missing, "

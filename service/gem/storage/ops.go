@@ -185,6 +185,95 @@ func (s *Store) AddFile(board string, path []string, pos int, h Header, data []b
 	return e, at, err
 }
 
+// AppendStagedFiles appends staged files to the top-level directory dirName
+// of board in one transaction, creating the root and dirName (with dirHeader)
+// if missing and skipping names already present. Quotas do not apply.
+func (s *Store) AppendStagedFiles(board, dirName string, dirHeader Header, entries []Entry, staged []Staged, datas [][]byte) (added, existing int, err error) {
+	if !ValidRoot(board) {
+		return 0, 0, errorf(ErrInvalidName, "root %q", board)
+	}
+	if !ValidName(dirName) {
+		return 0, 0, errorf(ErrInvalidName, "name %q", dirName)
+	}
+	err = s.Update(func(t *Tx) error {
+		added, existing = 0, 0
+		if _, _, err := t.root(board); err != nil {
+			if !isCode(err, ErrNoRoot) {
+				return err
+			}
+			id, _, err := t.NewListing(nil)
+			if err != nil {
+				return err
+			}
+			if err := t.SetRoot(board, id); err != nil {
+				return err
+			}
+		}
+		// Ensure top-level directory dirName exists.
+		rootID, _, err := t.root(board)
+		if err != nil {
+			return err
+		}
+		rl, err := t.listing(rootID)
+		if err != nil {
+			return err
+		}
+		if idx := rl.Find(-1, dirName); idx < 0 {
+			childID, _, err := t.NewListing(nil)
+			if err != nil {
+				return err
+			}
+			dirHeader.SetName(dirName)
+			de := Entry{Header: dirHeader, Kind: KindDir, Child: childID, Mtime: time.Now().Unix()}
+			t.refs[childID]++
+			if _, _, err = t.Modify(board, nil, func(l *Listing) error {
+				_, err := insert(l, -1, de, Limits{})
+				return err
+			}); err != nil {
+				return err
+			}
+		} else if rl.Entries[idx].Kind != KindDir {
+			return errorf(ErrNotDir, "%s/%s", board, dirName)
+		}
+
+		if len(entries) == 0 {
+			return nil
+		}
+		_, _, err = t.Modify(board, []string{dirName}, func(l *Listing) error {
+			have := make(map[string]bool, len(l.Entries)+len(entries))
+			for i := range l.Entries {
+				have[l.Entries[i].Name()] = true
+			}
+			for i := range entries {
+				name := entries[i].Name()
+				if !ValidName(name) {
+					return errorf(ErrInvalidName, "name %q", name)
+				}
+				if have[name] {
+					existing++
+					continue
+				}
+				if _, err := t.PutStagedBlob(staged[i], datas[i]); err != nil {
+					return err
+				}
+				e := entries[i]
+				e.Kind = KindFile
+				e.Blob = staged[i].Hash
+				e.Size = staged[i].Size
+				if err := t.incEntry(&e); err != nil {
+					return err
+				}
+				l.Entries = append(l.Entries, e)
+				have[name] = true
+				added++
+			}
+			return nil
+		})
+		return err
+	})
+	return added, existing, err
+}
+
 // AttachDir adds listing id (made by an import, not referred to yet) as a
 // directory with header h at pos of directory path. Quotas do not apply,
 // as to an import.

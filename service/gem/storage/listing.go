@@ -139,6 +139,12 @@ func (h *Header) SetOwner(owner string) {
 // Date is fileheader_t.date ("11/29" or spaces).
 func (h *Header) Date() string { return string(cstr(h[hdrDateOff : hdrDateOff+hdrDateLen])) }
 
+// SetDate sets fileheader_t.date ("11/29" or spaces).
+func (h *Header) SetDate(date string) {
+	clear(h[hdrDateOff : hdrDateOff+hdrDateLen])
+	copy(h[hdrDateOff:hdrDateOff+hdrDateLen-1], date)
+}
+
 // Filemode is fileheader_t.filemode.
 func (h *Header) Filemode() uint16 {
 	return binary.LittleEndian.Uint16(h[hdrFilemodeOff:])
