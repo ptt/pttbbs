@@ -1434,7 +1434,7 @@ static int notify_email_change(const char *userid, const char *email)
 			       BBSNAME, userid, fromhost),
 		    email, "non-exist");
 
-    return ret > 0 ? 0 : -1;
+    return ret < 0 ? -1 : 0;
 }
 
 // Logs a change of the contact email and tells the old address.

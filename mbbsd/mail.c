@@ -2821,16 +2821,14 @@ bsmtp(const char *fpath, const char *title, const char *rcpt, const char *from)
 
     /* bsmtp strictly handles 100% external internet email. Reject local addresses. */
     if (strcasestr(rcpt, str_mail_address) || !strchr(rcpt, '@')) {
-        return -1;
+        return MAILSEND_ERR_PARAM;
     }
 
     /* mailer.svc copies the file before it replies, so the caller may remove
      * it right after. */
     if (mail_internet(fpath, title, rcpt, from) < 0)
-	return -1;
-    // > 0 on success: callers check both '< 0' and '> 0'. Not a timestamp,
-    // which would turn negative as an int after 2038.
-    return 1;
+	return MAILSEND_ERR_PARAM;
+    return MAILSEND_OK;
 }
 
 /*
@@ -2847,5 +2845,5 @@ int notify_password_change(const char *userid, const char *email)
 
     ret = bsmtp("etc/passwdchanged", subject, email, "non-exist");
 
-    return ret > 0 ? 0 : -1;
+    return ret < 0 ? -1 : 0;
 }
