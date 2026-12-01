@@ -911,6 +911,64 @@ func (s *Server) handleIPC(conn net.Conn) {
 	case "QUERY_SQL":
 		s.handleQuerySQL(conn, reader, parts)
 
+	case "GET_DELETED_POSTS_FILE":
+		// GET_DELETED_POSTS_FILE <community> <start> <limit>: the recycle
+		// bin of the community (bof's list_archived_posts), the first taken
+		// down first. OK <n> <total>, then a line each:
+		// <post_file>\t<creator>\t<created_at>\t<filemode>\t<money>\t<deleted_at>\t<deleted|removed>\t<by>\t<title>
+		if len(parts) < 4 {
+			conn.Write([]byte("ERR invalid arguments for GET_DELETED_POSTS_FILE\n"))
+			return
+		}
+		start, err1 := strconv.Atoi(parts[2])
+		limit, err2 := strconv.Atoi(parts[3])
+		if err1 != nil || err2 != nil || start < 0 || limit < 0 {
+			conn.Write([]byte("ERR invalid arguments for GET_DELETED_POSTS_FILE\n"))
+			return
+		}
+		posts, total, err := s.storage.ListTakenDownPosts(parts[1], limit, start)
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+			return
+		}
+		clean := func(v string) string {
+			return strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(v)
+		}
+		var buf bytes.Buffer
+		buf.WriteString(fmt.Sprintf("OK %d %d\n", len(posts), total))
+		for _, p := range posts {
+			how, by := "deleted", p.CreatorName
+			if p.Removed {
+				how, by = "removed", p.ModPersonName
+			}
+			if by == "" {
+				by = "-"
+			}
+			buf.WriteString(fmt.Sprintf("%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
+				p.PostFile, clean(p.CreatorName), p.CreatedAt, p.Filemode,
+				p.Money, p.DeletedAt, how, clean(by), clean(p.Title)))
+		}
+		conn.Write(buf.Bytes())
+
+	case "PURGE_DELETED_POSTS":
+		// PURGE_DELETED_POSTS <days>: removes for good the posts taken
+		// down more than days ago (nest.ctl purge-deleted, for cron).
+		if len(parts) < 2 {
+			conn.Write([]byte("ERR invalid arguments for PURGE_DELETED_POSTS\n"))
+			return
+		}
+		days, err := strconv.Atoi(parts[1])
+		if err != nil || days <= 0 {
+			conn.Write([]byte("ERR invalid days for PURGE_DELETED_POSTS\n"))
+			return
+		}
+		purged, err := s.storage.PurgeTakenDownPosts(time.Duration(days) * 24 * time.Hour)
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v (%d purged)\n", err, purged)))
+			return
+		}
+		conn.Write([]byte(fmt.Sprintf("OK %d\n", purged)))
+
 	case "GET_POSTS":
 		// GET_POSTS <community> [count [start]]
 		if len(parts) < 2 || parts[1] == "" {

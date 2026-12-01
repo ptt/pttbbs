@@ -647,6 +647,28 @@ func run() int {
 		}
 		fmt.Println(resp)
 
+	case "purge-deleted":
+		// For cron, as gem.ctl and mailbox.ctl purge: what the recycle
+		// bins (and expiring) have kept for more than days.
+		usage := "Usage: nest.ctl purge-deleted -days <days>"
+		days := 0
+		switch {
+		case len(args) == 3 && args[1] == "-days":
+			days, _ = strconv.Atoi(args[2])
+		case len(args) == 2:
+			days, _ = strconv.Atoi(args[1])
+		}
+		if days <= 0 {
+			return fail("%s", usage)
+		}
+		resp, _, err := sendCmd(fmt.Sprintf("PURGE_DELETED_POSTS %d\n", days), nil)
+		if err != nil {
+			return fail("purge-deleted failed: %v", err)
+		}
+		if !strings.HasPrefix(resp, "OK") {
+			return fail("purge-deleted failed: %s", resp)
+		}
+
 	case "list":
 		if len(args) < 2 {
 			return fail("Usage: nest.ctl list <community> [count [start]]")
@@ -1818,6 +1840,7 @@ Usage:
   nest.ctl add-file <community> <post_file> <author> <title> [person_id]
   nest.ctl purge-posts <author> [days=7]
   nest.ctl purge-comments <author> [days=7]
+  nest.ctl purge-deleted -days <days>        (for cron: posts deleted or removed more than days ago)
 `)
 }
 

@@ -23,6 +23,13 @@ log = ~/log/nest.backup.log
 15 4 * * *  bin/nest.ctl daily-backup
 ```
 
+看板的回收筒（板主按 `~`）就是 nest.svc 裡被刪除/移除的文章，不再寫進
+`.timecap/`；放太久的用 cron 永久清掉（鎖住的看板不動，成功時沒有輸出）：
+
+```
+20 5 * * *  bin/nest.ctl purge-deleted -days 30
+```
+
 - 註解要自成一行（`nest.svc.conf` 不認行尾的 `#`）。
 - 驗證會把備份整份讀過，放在 NFS 上很慢，所以只排在 `verify` 指定的日子。
 - 每次執行會先鎖 `run/nest.backup.lock`，不會重複跑；輸出附加在 log，

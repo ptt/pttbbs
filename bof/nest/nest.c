@@ -782,26 +782,36 @@ failed:
 
 // What deleting and removing share: nest.svc keeps it as deleted by its
 // creator (DELETE_POST_FILE, without a reason: reason is NULL) or as
-// removed, with a reason (REMOVE_POST_FILE). nest.svc writes a note of
-// that over the article at once, so the article is kept aside first and
-// put back after, for the cache to archive it (the recycle bin, the time
-// capsule) as the files backend does. If nest.svc fails, the article
-// stays as it was.
+// removed, with a reason (REMOVE_POST_FILE), with its content: in its
+// recycle bin (nest_list_archived_posts) and history, so nothing goes to
+// the time capsule. nest.svc writes a note of that over the article at
+// once, so out (if not NULL) gets a copy of the article made first, with
+// the notes of the deletion as the files backend archives it: a scratch
+// file of the process (e.g. to mail it to its author), valid until the
+// next call. If nest.svc fails, the article stays as it was.
 static bof_error_t
 drop_post(const bof_actor_t *actor, const bof_post_ref_t *post,
-          const char *reason)
+          const char *reason, bof_post_result_t *out)
 {
-    char path[PATHLEN], keep[PATHLEN];
+    char path[PATHLEN], copy[PATHLEN] = "";
     char *why = NULL;
-    int ok, kept;
+    int ok;
 
+    if (out)
+        memset(out, 0, sizeof(*out));
     if (!valid(post))
         return BOF_ERR_INVALID_BODY_FIELD;
     post_path(path, post);
     if (!dashf(path))
         render_post(post);
-    snprintf(keep, sizeof(keep), "%s.keep%d", path, (int)getpid());
-    kept = dashf(path) && Copy(path, keep) == 0;
+    if (out) {
+        scratch_path(copy, sizeof(copy), "bof_deleted");
+        unlink(copy);
+        if (!dashf(path) || Copy(path, copy) != 0) {
+            unlink(copy);
+            *copy = '\0';
+        }
+    }
     if (!reason)
         ok = svc_cmd(NULL, 0, "DELETE_POST_FILE %s %s %s %" PRIu64 "\n",
                      post->community, post->bbs_header->filename,
@@ -812,23 +822,65 @@ drop_post(const bof_actor_t *actor, const bof_post_ref_t *post,
                      post->community, post->bbs_header->filename,
                      who(actor), uid(actor), why);
     free(why);
-    if (kept && (!ok || Rename(keep, path) != 0))
-        unlink(keep);
-    return ok ? BOF_OK : BOF_ERR_COULDNT_UPDATE_POST;
+    if (!ok) {
+        if (*copy)
+            unlink(copy);
+        return BOF_ERR_COULDNT_UPDATE_POST;
+    }
+    if (*copy) {
+        time4_t now = time4(NULL);
+
+        if (reason && *reason)
+            file_appendf(copy, "\n" STR_POST_MARK STR_DELETE_REASON ": %s",
+                         reason);
+        file_appendf(copy, "\n" STR_POST_MARK "Deleted by: %s (%s) %s\n",
+                     actor && actor->name ? actor->name : "",
+                     actor && actor->from ? actor->from : "",
+                     Cdatelite(&now));
+        strlcpy(out->bbs_archived_path, copy, sizeof(out->bbs_archived_path));
+    }
+    return BOF_OK;
+}
+
+// The cache follows a post nest.svc took down: its record goes (or a
+// tombstone titled title takes its place, as the files backend leaves one)
+// and so does its article (the note nest.svc wrote), archived nowhere.
+static bof_error_t
+drop_cached(const bof_actor_t *actor, const bof_post_ref_t *post,
+            int keep_record, const char *title, bof_post_result_t *out)
+{
+    const fileheader_t *fh = post->bbs_header;
+    char path[PATHLEN];
+
+    if (post->bbs_index <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (keep_record &&
+        bof_files_tombstone(post->bbs_dir, post->bbs_index, fh, title,
+                            actor ? actor->name : NULL) == 0)
+        out->bbs_record_kept = 1;
+    else if (delete_fileheader(post->bbs_dir, fh, post->bbs_index) != 0)
+        return BOF_ERR_COULDNT_FIND_POST;
+    post_path(path, post);
+    unlink(path);
+    return BOF_OK;
 }
 
 static bof_error_t
 nest_delete_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                const bof_delete_post_t *req, bof_post_result_t *out)
 {
+    bof_post_result_t local;
     bof_error_t err;
 
     if (!req->deleted)
         return BOF_ERR_INVALID_BODY_FIELD;
-    if ((err = drop_post(actor, &req->post, NULL)) != BOF_OK)
+    if (!out)
+        out = &local;
+    if ((err = drop_post(actor, &req->post, NULL, out)) != BOF_OK)
         return err;
     // nest.svc has taken it down (the result); the cache follows.
-    if ((err = bof_fs_delete_post(NULL, actor, req, out)) != BOF_OK)
+    if ((err = drop_cached(actor, &req->post, req->bbs_keep_record,
+                           req->bbs_title, out)) != BOF_OK)
         cache_failed("delete_post", req->post.community,
                      req->post.bbs_header->filename, err);
     return BOF_OK;
@@ -838,14 +890,24 @@ static bof_error_t
 nest_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                const bof_remove_post_t *req, bof_post_result_t *out)
 {
+    const fileheader_t *fh = req->post.bbs_header;
+    const char *title = req->bbs_title;
+    bof_post_result_t local;
     bof_error_t err;
 
     if (!req->removed)
         return BOF_ERR_INVALID_BODY_FIELD;
+    if (!out)
+        out = &local;
     if ((err = drop_post(actor, &req->post,
-                         req->reason ? req->reason : "")) != BOF_OK)
+                         req->reason ? req->reason : "", out)) != BOF_OK)
         return err;
-    if ((err = bof_fs_remove_post(NULL, actor, req, out)) != BOF_OK)
+    // The tombstone of an anonymous post can not tell by its owner that it
+    // was removed rather than deleted: say it (as the files backend).
+    if ((!title || !*title) && fh && (fh->filemode & FILE_ANONYMOUS))
+        title = STR_SAFEREMOVE_TITLE;
+    if ((err = drop_cached(actor, &req->post, req->bbs_keep_record, title,
+                           out)) != BOF_OK)
         cache_failed("remove_post", req->post.community,
                      req->post.bbs_header->filename, err);
     return BOF_OK;
@@ -899,10 +961,8 @@ nest_remove_posts(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     kept_posts_t k = {
         req->bbs_selected, req->bbs_removed, req->bbs_ctx, NULL, 0,
     };
-    bof_remove_posts_t rec = *req;
     fileheader_t fh;
-    bof_error_t err;
-    int fd, index;
+    int fd, index, n;
 
     *count = 0;
     if (!req->bbs_dir || !req->bbs_selected || !req->community)
@@ -917,21 +977,25 @@ nest_remove_posts(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             .community = req->community, .bbs_dir = req->bbs_dir,
             .bbs_index = index, .bbs_header = &fh,
         };
-        if (drop_post(actor, &post, req->reason ? req->reason : "") !=
-            BOF_OK) {
+        if (drop_post(actor, &post, req->reason ? req->reason : "",
+                      NULL) != BOF_OK) {
             cache_failed("remove_posts", req->community, fh.filename,
                          BOF_ERR_COULDNT_UPDATE_POST);
             keep_post(&k, &fh);
         }
     }
     close(fd);
-    // Only those nest.svc took down leave the cache.
-    rec.bbs_selected = select_dropped;
-    rec.bbs_ctx = &k;
-    rec.bbs_removed = req->bbs_removed ? removed_dropped : NULL;
-    err = bof_fs_remove_posts(NULL, actor, &rec, count);
+    // Only those nest.svc took down leave the cache, archived nowhere:
+    // nest.svc keeps them (its recycle bin).
+    n = bof_files_prune(req->bbs_dir, req->bbs_keep_modes,
+                        req->bbs_keep_record, 0, select_dropped,
+                        req->bbs_removed ? removed_dropped : NULL, &k,
+                        actor ? actor->name : NULL);
     free(k.failed);
-    return err;
+    if (n < 0)
+        return BOF_ERR_COULDNT_UPDATE_POST;
+    *count = n;
+    return BOF_OK;
 }
 
 // Expired posts (PurgePost): nest.svc keeps them as removed, as before
@@ -970,10 +1034,48 @@ nest_purge_posts(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     return bof_fs_purge_posts(NULL, actor, req, count);
 }
 
-// The files backend puts the archived article and its record back first;
-// then nest.svc takes the post back (RECOVER_POST_FILE), which writes the
-// article again as it has it. If nest.svc does not, the cache is put back
-// as it was, so that the two agree: nest.svc's result is the result.
+// A post taken down before nest.svc kept the recycle bin is in the time
+// capsule only (or nest.svc never had it, as it was deleted before the
+// switch): the files backend puts the archived article and its record back
+// first; then nest.svc takes the post back (RECOVER_POST_FILE, importing
+// it from the article if it has to), which writes the article again as it
+// has it. If nest.svc does not, the cache is put back as it was, so that
+// the two agree: nest.svc's result is the result.
+static bof_error_t
+restore_archived(const bof_actor_t *actor, const bof_bbs_restore_post_t *req,
+                 int had, const fileheader_t *before, bof_post_response_t *out)
+{
+    const fileheader_t *ar = req->bbs_archived;
+    char path[PATHLEN];
+    fileheader_t rec;
+    bof_error_t err;
+    int i;
+
+    setdirpath(path, req->bbs_dir, ar->filename);
+    if ((err = bof_fs_bbs_restore_post(NULL, actor, req, out)) != BOF_OK)
+        return err;
+    if (svc_cmd(NULL, 0, "RECOVER_POST_FILE %s %s\n", req->community,
+                ar->filename))
+        return BOF_OK;
+    // nest.svc keeps it down: so does the cache.
+    if ((i = search_dir_by_filename(req->bbs_dir, ar->filename, &rec)) > 0) {
+        if (had > 0 ? substitute_fileheader(req->bbs_dir, &rec, before, i) :
+            delete_fileheader(req->bbs_dir, &rec, i))
+            cache_failed("restore_post", req->community, ar->filename,
+                         BOF_ERR_COULDNT_UPDATE_POST);
+    }
+    unlink(path);
+    if (out && out->bbs_header)
+        memset(out->bbs_header, 0, sizeof(*out->bbs_header));
+    return BOF_ERR_COULDNT_UPDATE_POST;
+}
+
+// nest.svc keeps what it took down (its recycle bin): it takes the post
+// back (RECOVER_POST_FILE) and writes its article again; then its record
+// (ar, as nest_list_archived_posts gave it, with its marks and money) goes
+// back into the list, in place of its record if only its file was gone,
+// or else in the order of time. A post nest.svc does not have taken down
+// is put back from the time capsule (restore_archived()).
 static bof_error_t
 nest_restore_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                 const bof_bbs_restore_post_t *req,
@@ -981,49 +1083,148 @@ nest_restore_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 {
     const fileheader_t *ar = req->bbs_archived;
     char path[PATHLEN], stale[PATHLEN] = "";
-    fileheader_t before, rec;
+    fileheader_t before, restored;
     bof_error_t err;
-    int had, i;
+    int had;
 
     if (!req->community || !req->bbs_dir || !ar || !ar->filename[0] ||
-        ar->filename[0] == '.')
+        ar->filename[0] == '.' || strchr(ar->filename, '/'))
         return BOF_ERR_INVALID_BODY_FIELD;
     setdirpath(path, req->bbs_dir, ar->filename);
     had = search_dir_by_filename(req->bbs_dir, ar->filename, &before);
     // Its record and its file: not deleted, or restored already.
     if (had > 0 && dashf(path))
         return BOF_ERR_COULDNT_UPDATE_POST;
-    // A file without its record is the note nest.svc wrote over the
-    // article when it took the post down: aside, for the archived one.
+    // A file without its record is a note nest.svc wrote over the article
+    // when it took the post down (left by older versions): aside.
     if (dashf(path)) {
         snprintf(stale, sizeof(stale), "%s.stale%d", path, (int)getpid());
         if (Rename(path, stale) != 0)
             return BOF_ERR_COULDNT_UPDATE_POST;
     }
-    if ((err = bof_fs_bbs_restore_post(NULL, actor, req, out)) != BOF_OK) {
-        if (*stale)
-            Rename(stale, path);
+
+    if (!svc_cmd(NULL, 0, "RECOVER_POST_FILE %s %s\n", req->community,
+                 ar->filename)) {
+        // Not in nest.svc's recycle bin: from the time capsule.
+        err = restore_archived(actor, req, had, &before, out);
+        if (*stale) {
+            if (err == BOF_OK)
+                unlink(stale);
+            else
+                Rename(stale, path);
+        }
         return err;
     }
-    if (svc_cmd(NULL, 0, "RECOVER_POST_FILE %s %s\n", req->community,
-                ar->filename)) {
-        if (*stale)
-            unlink(stale);
-        return BOF_OK;
-    }
-    // nest.svc keeps it down: so does the cache.
-    if ((i = search_dir_by_filename(req->bbs_dir, ar->filename, &rec)) > 0) {
-        if (had > 0 ? substitute_fileheader(req->bbs_dir, &rec, &before, i) :
-            delete_fileheader(req->bbs_dir, &rec, i))
-            cache_failed("restore_post", req->community, ar->filename,
-                         BOF_ERR_COULDNT_UPDATE_POST);
-    }
-    unlink(path);
     if (*stale)
-        Rename(stale, path);
+        unlink(stale);
+
+    // nest.svc has it back (the result), and has written its article;
+    // the cache follows.
+    if (!dashf(path))
+        render(req->community, ar->filename, path);
+    memset(&restored, 0, sizeof(restored));
+    strlcpy(restored.filename, ar->filename, sizeof(restored.filename));
+    strlcpy(restored.owner, ar->owner, sizeof(restored.owner));
+    strlcpy(restored.date, ar->date, sizeof(restored.date));
+    strlcpy(restored.title, ar->title, sizeof(restored.title));
+    restored.filemode = ar->filemode;
+    restored.multi = ar->multi;
+    restored.modified = dasht4(path);
+    if (!dashf(path) ||
+        bof_files_put_back_record(req->bbs_dir, &restored) != 0)
+        cache_failed("restore_post", req->community, ar->filename,
+                     BOF_ERR_COULDNT_UPDATE_POST);
     if (out && out->bbs_header)
-        memset(out->bbs_header, 0, sizeof(*out->bbs_header));
-    return BOF_ERR_COULDNT_UPDATE_POST;
+        *out->bbs_header = restored;
+    return BOF_OK;
+}
+
+// The recycle bin of a board (Discourse's deleted posts, for moderators):
+// those the time capsule archived before nest.svc kept them first, then
+// those nest.svc keeps taken down (GET_DELETED_POSTS_FILE), the first
+// taken down first. A board that nest.svc does not keep (the aggregate
+// ones, with CONFIG_LIVE_ALLPOST) has only the time capsule.
+static int
+svc_deleted_posts(const char *community, int start, int limit,
+                  fileheader_t *posts, int *total)
+{
+    char cmd[256], *r, *line, *next;
+    int n = 0, count = 0;
+
+    *total = 0;
+    if (snprintf(cmd, sizeof(cmd), "GET_DELETED_POSTS_FILE %s %d %d\n",
+                 community, start, limit) >= (int)sizeof(cmd))
+        return -1;
+    r = svc_call(cmd, NULL, 0, NULL, 0);
+    // OK <n> <total>, then a line each: <post_file> <creator> <created_at>
+    // <filemode> <money> <deleted_at> <deleted|removed> <by> <title>
+    if (!r || sscanf(r, "OK %d %d", &count, total) != 2) {
+        free(r);
+        *total = 0;
+        return -1;
+    }
+    for (line = strchr(r, '\n'); line && n < count && n < limit;
+         line = next) {
+        char *f[9] = { 0 };
+        int nf = 0;
+
+        line++;
+        if ((next = strchr(line, '\n')))
+            *next = '\0';
+        if (!*line)
+            continue;
+        for (char *p = line; p && nf < 9; nf++) {
+            f[nf] = p;
+            if ((p = strchr(p, '\t')))
+                *p++ = '\0';
+        }
+        if (nf < 9)
+            continue;
+        fileheader_t *fh = &posts[n++];
+        memset(fh, 0, sizeof(*fh));
+        strlcpy(fh->filename, f[0], sizeof(fh->filename));
+        strlcpy(fh->owner, f[1], sizeof(fh->owner));
+        fhdr_set_date(fh, (time4_t)atoll(f[2]));
+        fh->filemode = (uint16_t)atoi(f[3]);
+        fh->multi.money = atoi(f[4]);
+        fh->modified = (time4_t)atoll(f[5]);
+        SERVICE_TO_MB(f[8], fh->title, sizeof(fh->title));
+    }
+    free(r);
+    return n;
+}
+
+static bof_error_t
+nest_list_archived_posts(void *ctx GCC_UNUSED,
+                         const bof_bbs_list_archived_posts_t *req,
+                         bof_bbs_list_archived_posts_response_t *out)
+{
+    int old, want, start, n, total = 0;
+    bof_error_t err;
+
+    if ((err = bof_fs_list_archived_posts(NULL, req, out)) != BOF_OK)
+        return err;
+    if (!req->community ||
+        (IS_ENABLED(CONFIG_LIVE_ALLPOST) && bof_bbs_is_aggregate(req->community)))
+        return BOF_OK;
+    old = out->bbs_total;
+    // What the time capsule should have given: if it could not, the rest
+    // would not be at its place.
+    want = old - req->start;
+    if (want < 0)
+        want = 0;
+    if (want > req->limit)
+        want = req->limit;
+    start = req->start > old ? req->start - old : 0;
+    n = req->limit - out->count;
+    if (out->count != want || n < 0)
+        n = 0;
+    n = svc_deleted_posts(req->community, start, n, out->posts + out->count,
+                          &total);
+    if (n > 0)
+        out->count += n;
+    out->bbs_total = old + total;
+    return BOF_OK;
 }
 
 static bof_error_t
@@ -1345,12 +1546,36 @@ nest_remove_crosspost(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                     const bof_bbs_remove_crosspost_t *req,
                     bof_post_result_t *out)
 {
-    if (!req->bbs_content_only && req->community && req->bbs_header) {
+    // A copy nest.svc keeps goes as a post it takes down (to the recycle
+    // bin of its board there); the cache follows, archived nowhere. One it
+    // does not keep (the aggregate boards with CONFIG_LIVE_ALLPOST) goes
+    // to the time capsule, as with the files backend.
+    if (!req->bbs_content_only && req->community && req->bbs_dir &&
+        req->bbs_header && req->bbs_header->filename[0]) {
         bof_post_ref_t post = {
             .community = req->community, .bbs_dir = req->bbs_dir,
             .bbs_header = req->bbs_header,
         };
-        drop_post(actor, &post, req->reason ? req->reason : "");
+        if (drop_post(actor, &post, req->reason ? req->reason : "",
+                      NULL) == BOF_OK) {
+            fileheader_t found = *req->bbs_header;
+            bof_error_t err = BOF_OK;
+            char path[PATHLEN];
+
+            memset(out, 0, sizeof(*out));
+            if ((post.bbs_index = search_dir_by_filename(
+                     req->bbs_dir, req->bbs_header->filename, &found)) > 0) {
+                post.bbs_header = &found;
+                err = drop_cached(actor, &post, req->bbs_keep_record, NULL,
+                                  out);
+            } else {
+                err = BOF_ERR_COULDNT_FIND_POST;
+            }
+            // Not left behind, even without its record.
+            post_path(path, &post);
+            unlink(path);
+            return err;
+        }
     }
     return bof_fs_bbs_remove_crosspost(NULL, actor, req, out);
 }
@@ -2194,7 +2419,7 @@ const bof_storage_ops_t bof_storage_nest = {
     .get_post_revision_file = nest_get_post_revision_file,
     .list_post_revisions = nest_list_post_revisions,
     // The recycle bin is the time capsule of the cache.
-    .list_archived_posts = bof_fs_list_archived_posts,
+    .list_archived_posts = nest_list_archived_posts,
     .edit_community = nest_edit_community,
     .create_community = nest_create_community,
     .remove_community = nest_remove_community,

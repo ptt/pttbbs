@@ -385,6 +385,30 @@ Posts look the same after it, except those with several edit lines (only
 the last one stays) or edited since nest.svc kept the edit line apart
 (that one replaces those of the body): they are rendered again.
 
+## The recycle bin of a board
+
+With the nest backend of mbbsd, a deleted or removed post stays in
+nest.svc (marked so, its content in its history), and that is the recycle
+bin moderators open with `~` in a board: bof lists it with
+`GET_DELETED_POSTS_FILE <board> <start> <limit>` (the first taken down
+first; `OK <n> <total>`, then per post `<post_file>`, `<creator>`,
+`<created_at>`, `<filemode>`, `<money>`, `<deleted_at>`,
+`deleted`/`removed`, by whom, `<title>`, by tabs), after what the time
+capsule (`.timecap/`) archived before. Nothing new goes to the time
+capsule: what it has expires as before (`util/timecap_expire.sh`), and a
+post there is put back (`bof_bbs_restore_post()`) from it and imported, as
+a post deleted before the switch. Posts the tools took down (by `system`:
+`util/expire`, `util/redir`) are not listed.
+
+What has been taken down for long is removed for good by
+`nest.ctl purge-deleted -days 30` (`PURGE_DELETED_POSTS <days>`; quiet on
+success, for cron; locked communities are left alone), as `gem.ctl purge`
+and `mailbox.ctl purge` do for their trash:
+
+```
+20 5 * * *    bin/nest.ctl purge-deleted -days 30
+```
+
 ## Putting content back
 
 ### Without a backup
@@ -399,7 +423,7 @@ nest.svc keeps what users and moderators delete; try these first:
 
 ### A purged post
 
-A purged post (`nest.ctl purge`, `purge-posts`, `util/expire`) is gone
+A purged post (`nest.ctl purge`, `purge-posts`, `purge-deleted`) is gone
 from nest.svc, so take it from a backup: extract its board, put the file
 back into the board, and have nest.svc import it.
 

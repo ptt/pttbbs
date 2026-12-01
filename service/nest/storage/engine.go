@@ -882,6 +882,101 @@ func (e *Engine) ListDeletedPosts(community string, limit, offset int) ([]*model
 	return posts, nil
 }
 
+// takenDownWhere selects the posts of the recycle bin of a community
+// (ListTakenDownPosts, PurgeTakenDownPosts): those deleted by their
+// creators or removed by someone, not those the system took down (expired
+// or moved by the tools, as bof's nest_purge_posts keeps them), which no
+// one deleted.
+const takenDownWhere = `(deleted = 1 OR removed = 1) AND
+	NOT (removed = 1 AND mod_person_name = '` + SystemTakedownName + `')`
+
+// SystemTakedownName is who the tools (expire, redir) take posts down as.
+const SystemTakedownName = "system"
+
+// ListTakenDownPosts lists the recycle bin of community (takenDownWhere):
+// the first taken down first, from offset, up to limit (none if 0), and
+// how many it has.
+func (e *Engine) ListTakenDownPosts(community string, limit, offset int) ([]*model.Post, int, error) {
+	if limit < 0 {
+		limit = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	cid, ok := e.reg.Lookup(community)
+	if !ok {
+		return nil, 0, nil
+	}
+	var total int
+	if err := e.metaDB.QueryRow(`SELECT count(*) FROM posts WHERE community_id = ? AND `+takenDownWhere, cid).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if limit == 0 || offset >= total {
+		return nil, total, nil
+	}
+	rows, err := e.metaDB.Query(`
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		FROM posts WHERE community_id = ? AND `+takenDownWhere+` ORDER BY deleted_at ASC, id ASC LIMIT ? OFFSET ?
+	`, cid, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var posts []*model.Post
+	for rows.Next() {
+		var p model.Post
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+			return nil, 0, err
+		}
+		if p.Modified == 0 {
+			p.Modified = p.CreatedAt
+		}
+		e.fillCommunity(&p)
+		posts = append(posts, &p)
+	}
+	return posts, total, rows.Err()
+}
+
+// PurgeTakenDownPosts removes for good the posts taken down more than
+// maxAge ago, of every community but the locked ones (as gem.svc's PURGE
+// leaves their trash alone): those of the recycle bins (takenDownWhere)
+// and those the system took down (expired), which wait for this too.
+// Returns how many it removed.
+func (e *Engine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
+	cutoff := time.Now().Add(-maxAge).Unix()
+	rows, err := e.metaDB.Query(`
+		SELECT id, community_id FROM posts WHERE (deleted = 1 OR removed = 1) AND deleted_at > 0 AND deleted_at < ?
+	`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	var ids []uint64
+	for rows.Next() {
+		var id uint64
+		var cid int64
+		if err := rows.Scan(&id, &cid); err != nil {
+			continue
+		}
+		if _, locked := e.reg.Locked(cid); !locked {
+			ids = append(ids, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	purged := 0
+	for _, id := range ids {
+		if err := e.PurgePost(id); err != nil {
+			return purged, fmt.Errorf("purge post %d: %w", id, err)
+		}
+		purged++
+	}
+	return purged, nil
+}
+
 // GetReplies returns all reply posts (回文) to a parent post
 func (e *Engine) GetReplies(parentID uint64, limit, offset int) ([]*model.Post, error) {
 	if limit <= 0 {

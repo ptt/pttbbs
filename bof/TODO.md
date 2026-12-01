@@ -30,9 +30,16 @@ what BoF does only in part. See `README.md` for what BoF is.
 ### Restoring
 - **No UI to restore posts**: `bof_bbs_restore_post` is in the API (and
   tested), but mbbsd never had restoring in its UI.
-- **Restored posts lose their marks and money**: the time capsule keeps
-  only the author, date, title and content (`bof_bbs_restore_post`); copies
-  in ALLPOST are not restored either.
+- **Restored posts lose their marks and money** with the files backend:
+  the time capsule keeps only the author, date, title and content
+  (`bof_bbs_restore_post`); nest.svc keeps them. Copies in ALLPOST are not
+  restored either.
+- **The time capsule with nest.svc**: nest.svc keeps the recycle bin and
+  the versions, and nothing new goes to the time capsule; it is still read
+  for what it archived before (merged into the recycle bin and the
+  versions). Once it has expired on a site, those readings
+  (`capsule_revisions()` and the time capsule part of
+  `nest_list_archived_posts()` in `nest/nest.c`) can go.
 - **DeleteComment** (by its creator): gives `bbs_storage_not_supported`
   for posts in files, as a comment taken out of a file can be neither
   restored nor keep its history; works once comments live in nest.svc.

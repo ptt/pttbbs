@@ -216,6 +216,8 @@ stay files, with either backend:
 - Mail (`home/`). The gem areas (with the board digests) are gem.svc's.
 - Files of a board that are not posts: ACL, post types and samples, notes,
   polls, lottery tickets, and the modlog and reports.
-- The time capsule (the recycle bin of deleted posts), which is part of the
-  cache.
+- The time capsule (`.timecap/`): the versions and deleted posts from
+  before nest.svc, part of the cache. nest.svc keeps what is deleted after
+  (the recycle bin of the board lists both), and nothing new is archived
+  there; it expires as before.
 - Read marks (BRC) and search caches (`SR.*`).

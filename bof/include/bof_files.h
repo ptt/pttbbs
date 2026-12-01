@@ -129,6 +129,12 @@ int bof_files_restore_content(const char *direct,
                               uint16_t filemode, const char *restorer,
                               const char *host, struct fileheader_t *out);
 
+/* Puts the record fh back into direct: in place of its record (by file
+ * name) if there is one, or else in the order of the times in the file
+ * names (a tombstone it left stays). Returns 0, or -1. */
+int bof_files_put_back_record(const char *direct,
+                              const struct fileheader_t *fh);
+
 /* Removes the records of direct that selected() selects, except those
  * with any of keep_modes, calling removed() for each. With keep_records,
  * each becomes a tombstone (by deleter, see bof_files_set_tombstone()) in

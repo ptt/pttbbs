@@ -953,8 +953,9 @@ slurp(const char *path)
 // As nest.svc: it writes a note over the article of a post it takes down,
 // the article again when it takes one back, and the body into the target
 // of FETCH_POST_FILE (none for "-"). recover_fails: RECOVER_POST_FILE
-// fails; fail_file: commands on that file fail.
-static int recover_fails;
+// fails (recover_fails_next: that many times); fail_file: commands on that
+// file fail.
+static int recover_fails, recover_fails_next;
 static const char *fail_file;
 
 static void
@@ -975,7 +976,7 @@ like_nest(const char *req, char *resp, size_t sz)
         if (strncmp(resp, "OK", 2) == 0 && access(path, F_OK) == 0)
             spit(path, "[deleted]\n");
     } else if (!strcmp(cmd, "RECOVER_POST_FILE")) {
-        if (recover_fails)
+        if (recover_fails || (recover_fails_next > 0 && recover_fails_next--))
             snprintf(resp, sz, "ERR post not found\n");
         else
             spit(path, "rendered by nest.svc\n");
@@ -1017,21 +1018,25 @@ find_record(const char *filename, fileheader_t *out)
     return 0;
 }
 
-// The recycle bin keeps the article, not the note nest.svc writes over it;
-// restoring puts the record back, with the article nest.svc writes.
+// nest.svc keeps what it takes down (its recycle bin and history), so the
+// time capsule gets nothing; the caller still gets the article (not the
+// note nest.svc writes over it), e.g. to mail it back. Restoring has
+// nest.svc take the post back and puts its record back, with the article
+// nest.svc writes.
 static void
 test_recycle_bin_and_restore(void)
 {
     bof_actor_t mod = { .name = "boss", .bbs_local_user = 7 };
-    fileheader_t fh, kept;
+    fileheader_t fh, kept, ar;
     bof_post_result_t res;
-    int i;
+    int i, archived;
 
     effect = like_nest;
     reply("DELETE_POST_FILE", "OK 1");
     reply("REMOVE_POST_FILE", "OK 1");
     make_post("M.520.A.AAA");
     i = find_record("M.520.A.AAA", &fh);
+    archived = timecapsule_get_max_archive_number(DIRPATH, sizeof(fh));
 
     // nest.svc fails: all stays.
     fail_file = "M.520.A.AAA";
@@ -1046,54 +1051,161 @@ test_recycle_bin_and_restore(void)
                BOF_ERR_COULDNT_UPDATE_POST);
     EXPECT_STR(slurp(BDIR "/M.520.A.AAA"), "the content of M.520.A.AAA\n");
     EXPECT(find_record("M.520.A.AAA", NULL) > 0);
+    EXPECT(res.bbs_archived_path[0] == '\0');
     fail_file = NULL;
 
     EXPECT_OK(bof_delete_post(&alice, &del, &res));
     EXPECT(find_record("M.520.A.AAA", NULL) == 0);
+    EXPECT(access(BDIR "/M.520.A.AAA", F_OK) != 0);
+    EXPECT_INT(res.bbs_content_result, DELETE_FILE_CONTENT_SUCCESS);
     EXPECT(res.bbs_archived_path[0] != '\0');
     EXPECT(strstr(slurp(res.bbs_archived_path),
                   "the content of M.520.A.AAA") != NULL);
+    EXPECT(strstr(slurp(res.bbs_archived_path), "Deleted by: alice") != NULL);
     EXPECT(strstr(slurp(res.bbs_archived_path), "[deleted]") == NULL);
-    char keep[PATHLEN];
-    snprintf(keep, sizeof(keep), BDIR "/M.520.A.AAA.keep%d", (int)getpid());
-    EXPECT(access(keep, F_OK) != 0);
+    EXPECT_INT(timecapsule_get_max_archive_number(DIRPATH, sizeof(fh)),
+               archived);
+    EXPECT(timecapsule_get_max_revision_number(BDIR "/M.520.A.AAA") <= 0);
 
-    // nest.svc does not take it back: neither does the cache.
+    // Neither nest.svc nor the time capsule has it: the note left by an
+    // older version stays.
+    ar = fh;
+    ar.filemode = FILE_MARKED;
+    ar.multi.money = 30;
     bof_bbs_restore_post_t rs = {
-        .community = BOARD, .bbs_dir = DIRPATH, .bbs_archived = &fh,
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_archived = &ar,
     };
     bof_post_response_t pres = { .bbs_header = &kept };
-    spit(BDIR "/M.520.A.AAA", "[deleted]\n");     // rendered again since
+    spit(BDIR "/M.520.A.AAA", "[deleted]\n");
     recover_fails = 1;
     forget();
     EXPECT_INT(bof_bbs_restore_post(&mod, &rs, &pres),
-               BOF_ERR_COULDNT_UPDATE_POST);
+               BOF_ERR_COULDNT_FIND_POST);
     EXPECT(received("RECOVER_POST_FILE " BOARD " M.520.A.AAA"));
     EXPECT(find_record("M.520.A.AAA", NULL) == 0);
     EXPECT_STR(slurp(BDIR "/M.520.A.AAA"), "[deleted]\n");
     recover_fails = 0;
     reply("RECOVER_POST_FILE", "OK");
 
-    // Taken back: the record, and the article as nest.svc writes it.
+    // Taken back: the record as listed (its marks and money), and the
+    // article as nest.svc writes it.
     EXPECT_OK(bof_bbs_restore_post(&mod, &rs, &pres));
     EXPECT_STR(kept.filename, "M.520.A.AAA");
-    EXPECT(find_record("M.520.A.AAA", NULL) > 0);
+    EXPECT(find_record("M.520.A.AAA", &kept) > 0);
+    EXPECT_INT(kept.filemode, FILE_MARKED);
+    EXPECT_INT(kept.multi.money, 30);
+    EXPECT_STR(kept.owner, "alice");
     EXPECT_STR(slurp(BDIR "/M.520.A.AAA"), "rendered by nest.svc\n");
     // Restored already.
     EXPECT_INT(bof_bbs_restore_post(&mod, &rs, &pres),
                BOF_ERR_COULDNT_UPDATE_POST);
 
-    // Removed by a moderator: the same.
+    // Removed by a moderator: the same, with the reason.
     i = find_record("M.520.A.AAA", &fh);
     bof_remove_post_t rm = {
         .post = {
             .community = BOARD, .bbs_dir = DIRPATH, .bbs_index = i,
             .bbs_header = &fh,
         },
-        .removed = 1, .reason = "spam",
+        .removed = 1, .reason = "spam", .bbs_keep_record = 1,
     };
     EXPECT_OK(bof_remove_post(&mod, &rm, &res));
     EXPECT(strstr(slurp(res.bbs_archived_path), "rendered by nest.svc"));
+    EXPECT(strstr(slurp(res.bbs_archived_path), "spam"));
+    EXPECT_INT(res.bbs_record_kept, 1);
+    EXPECT(find_record("M.520.A.AAA", NULL) == 0);
+    EXPECT(access(BDIR "/M.520.A.AAA", F_OK) != 0);
+    EXPECT_INT(timecapsule_get_max_archive_number(DIRPATH, sizeof(fh)),
+               archived);
+    effect = NULL;
+}
+
+#define TBOARD "Trash"
+#define TDIR "boards/T/" TBOARD
+#define TDIRPATH TDIR "/.DIR"
+
+// The recycle bin: what the time capsule archived before nest.svc kept
+// them first, then what nest.svc keeps taken down. A post archived before
+// is put back from the time capsule, then taken back by nest.svc.
+static void
+test_list_archived_posts(void)
+{
+    bof_actor_t mod = { .name = "boss", .bbs_local_user = 7 };
+    fileheader_t posts[4], fh, kept;
+    bof_bbs_list_archived_posts_t req = {
+        .community = TBOARD, .bbs_dir = TDIRPATH, .limit = 2,
+    };
+    bof_bbs_list_archived_posts_response_t res = { .posts = posts };
+    char path[PATHLEN];
+    FILE *fp;
+
+    mkdir(TDIR, 0755);
+    reply("GET_DELETED_POSTS_FILE",
+          "OK 2 5\n"
+          "M.600.A.AAA\tbob\t1700000000\t2\t10\t1700000500\tremoved\tboss\tone\n"
+          "M.601.A.AAA\talice\t1700000100\t0\t0\t1700000600\tdeleted\talice\ttwo");
+    forget();
+    EXPECT_OK(bof_bbs_list_archived_posts(&req, &res));
+    EXPECT(received("GET_DELETED_POSTS_FILE " TBOARD " 0 2"));
+    EXPECT_INT(res.bbs_total, 5);
+    EXPECT_INT(res.count, 2);
+    EXPECT_STR(posts[0].filename, "M.600.A.AAA");
+    EXPECT_STR(posts[0].owner, "bob");
+    EXPECT_STR(posts[0].title, "one");
+    EXPECT_INT(posts[0].filemode, 2);
+    EXPECT_INT(posts[0].multi.money, 10);
+    EXPECT(posts[0].date[0] != '\0');
+    EXPECT_STR(posts[1].filename, "M.601.A.AAA");
+
+    // One archived by the time capsule before.
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.filename, "M.590.A.AAA", sizeof(fh.filename));
+    strlcpy(fh.owner, "carol", sizeof(fh.owner));
+    strlcpy(fh.title, "legacy", sizeof(fh.title));
+    strlcpy(fh.date, " 1/01", sizeof(fh.date));
+    snprintf(path, sizeof(path), TDIR "/%s", fh.filename);
+    fp = fopen(path, "w");
+    fputs("the legacy post\n", fp);
+    fclose(fp);
+    EXPECT(timecapsule_archive_new_revision(path, &fh, sizeof(fh), NULL, 0));
+    unlink(path);
+
+    res.count = 0;
+    forget();
+    EXPECT_OK(bof_bbs_list_archived_posts(&req, &res));
+    EXPECT_INT(res.bbs_total, 6);
+    EXPECT_INT(res.count, 2);
+    EXPECT_STR(posts[0].filename, "M.590.A.AAA");
+    EXPECT_STR(posts[1].filename, "M.600.A.AAA");
+    EXPECT(received("GET_DELETED_POSTS_FILE " TBOARD " 0 1"));
+    req.start = 2;
+    res.count = 0;
+    forget();
+    EXPECT_OK(bof_bbs_list_archived_posts(&req, &res));
+    EXPECT(received("GET_DELETED_POSTS_FILE " TBOARD " 1 2"));
+    EXPECT_STR(posts[0].filename, "M.600.A.AAA");
+
+    // nest.svc does not answer: the time capsule only.
+    reply("GET_DELETED_POSTS_FILE", "ERR down");
+    req.start = 0;
+    res.count = 0;
+    EXPECT_OK(bof_bbs_list_archived_posts(&req, &res));
+    EXPECT_INT(res.bbs_total, 1);
+    EXPECT_INT(res.count, 1);
+
+    // Restoring it: nest.svc does not have it until the article is back.
+    effect = like_nest;
+    reply("RECOVER_POST_FILE", "OK");
+    recover_fails_next = 1;
+    bof_bbs_restore_post_t rs = {
+        .community = TBOARD, .bbs_dir = TDIRPATH, .bbs_archived = &posts[0],
+    };
+    bof_post_response_t pres = { .bbs_header = &kept };
+    EXPECT_OK(bof_bbs_restore_post(&mod, &rs, &pres));
+    EXPECT_INT(recover_fails_next, 0);
+    EXPECT_STR(kept.filename, "M.590.A.AAA");
+    EXPECT_STR(kept.owner, "carol");
+    EXPECT_STR(slurp(path), "rendered by nest.svc\n");
     effect = NULL;
 }
 
@@ -1534,6 +1646,7 @@ main(void)
     RUN(test_communities);
     RUN(test_version_only);
     RUN(test_recycle_bin_and_restore);
+    RUN(test_list_archived_posts);
     RUN(test_remove_posts);
     RUN(test_comment_checks);
     RUN(test_locked_file);

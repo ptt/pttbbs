@@ -861,9 +861,11 @@ bof_error_t bof_bbs_list_post_revisions(
     const bof_bbs_list_post_revisions_t *req,
     bof_bbs_list_post_revisions_response_t *out);
 
-/* PTT: the posts deleted or removed from a list, as the time capsule keeps
- * them (its recycle bin): their records from the start-th (0 is the
- * oldest), up to limit, and how many it keeps (bbs_total). */
+/* PTT: the posts deleted or removed from a list (its recycle bin), as the
+ * time capsule keeps them (the files backend) or nest.svc does (after
+ * those the time capsule archived before it): their records from the
+ * start-th (0 is the oldest), up to limit, and how many it keeps
+ * (bbs_total). */
 typedef struct bof_bbs_list_archived_posts_t {
     const char *community;
     const char *bbs_dir;
@@ -900,12 +902,13 @@ int bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
 int bof_bbs_format_post_origin(char *buf, size_t sz, const char *from);
 
 /* PTT: puts a deleted or removed post back from the archive (the time
- * capsule; its recycle bin lists the archived records) into its list, in
- * place of its record if only its file was gone, or else in the order of
- * time (a tombstone it left stays).
- * The archive keeps its author, date, title and content (with the notes
- * of its deletion, and now of who restored it); its marks and money are
- * not kept. Errors: couldnt_find_post (not in the archive anymore),
+ * capsule, or nest.svc; its recycle bin lists the archived records) into
+ * its list, in place of its record if only its file was gone, or else in
+ * the order of time (a tombstone it left stays).
+ * The time capsule keeps its author, date, title and content (with the
+ * notes of its deletion, and now of who restored it); its marks and money
+ * are not kept. nest.svc keeps the post as it was, and the record as its
+ * recycle bin listed it. Errors: couldnt_find_post (not in the archive anymore),
  * couldnt_update_post (it is in the list already, or cannot be written).
  * Copies in other boards (ALLPOST) are not restored. For moderators.
  *

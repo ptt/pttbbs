@@ -52,6 +52,11 @@
 #45	4	*	*	*	bin/mailbox.ctl daily-backup
 #20	5	*	*	*	bin/mailbox.ctl purge -days 30
 
+# With CONFIG_NEST the posts are kept by nest.svc, which keeps those deleted
+# or removed (the recycle bin of each board, ~): remove for good what was
+# taken down more than 30 days ago.
+#20	5	*	*	*	bin/nest.ctl purge-deleted -days 30
+
 
 # 每個月十號早上 3:50 , 將 BBS 系統中長度為零的檔案砍掉
 50	3	10	*	*	/usr/bin/find /home/bbs/boards/*/ -size 0 -exec rm -f {} ';' ; /usr/bin/find /home/bbs/home/*/ -size 0 -exec rm -f {} ';'

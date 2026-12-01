@@ -314,6 +314,22 @@ func (s *ShardedEngine) ListDeletedPosts(community string, limit, offset int) ([
 	return s.GetEngineByCommunity(community).ListDeletedPosts(community, limit, offset)
 }
 
+func (s *ShardedEngine) ListTakenDownPosts(community string, limit, offset int) ([]*model.Post, int, error) {
+	return s.GetEngineByCommunity(community).ListTakenDownPosts(community, limit, offset)
+}
+
+func (s *ShardedEngine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
+	total := 0
+	for _, e := range s.engines {
+		n, err := e.PurgeTakenDownPosts(maxAge)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
 func (s *ShardedEngine) GetReplies(parentID uint64, limit, offset int) ([]*model.Post, error) {
 	return s.GetEngineByPostID(parentID).GetReplies(parentID, limit, offset)
 }

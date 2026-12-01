@@ -462,12 +462,23 @@ insert_record(const char *direct, const fileheader_t *fh)
 }
 
 int
+bof_files_put_back_record(const char *direct, const fileheader_t *fh)
+{
+    fileheader_t rec;
+    int i;
+
+    if ((i = search_dir_by_filename(direct, fh->filename, &rec)) > 0)
+        return substitute_fileheader(direct, &rec, fh, i) == 0 ? 0 : -1;
+    return insert_record(direct, fh);
+}
+
+int
 bof_files_restore_content(const char *direct, const fileheader_t *ar,
                           uint16_t filemode, const char *restorer,
                           const char *host, fileheader_t *out)
 {
     char path[PATHLEN], revpath[PATHLEN], tmp[PATHLEN];
-    fileheader_t restored, rec;
+    fileheader_t restored;
     time4_t now = time4(NULL);
     int maxrev, i;
 
@@ -508,12 +519,7 @@ bof_files_restore_content(const char *direct, const fileheader_t *ar,
 
     // In place of its record, if only the file was gone, or else into the
     // list in the order of time (a tombstone, FN_SAFEDEL, stays).
-    if ((i = search_dir_by_filename(direct, restored.filename, &rec)) > 0) {
-        if (substitute_fileheader(direct, &rec, &restored, i) != 0) {
-            unlink(path);
-            return RESTORE_FILE_CONTENT_FAILED;
-        }
-    } else if (insert_record(direct, &restored) != 0) {
+    if (bof_files_put_back_record(direct, &restored) != 0) {
         unlink(path);
         return RESTORE_FILE_CONTENT_FAILED;
     }

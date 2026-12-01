@@ -33,6 +33,12 @@ type Storage interface {
 	// QuerySQL runs a read-only query on meta.sqlite3 (for admins).
 	QuerySQL(ctx context.Context, query string, limit int) (*SQLResult, error)
 	ListDeletedPosts(community string, limit, offset int) ([]*model.Post, error)
+	// ListTakenDownPosts lists the recycle bin of a community, the first
+	// taken down first, and how many it has.
+	ListTakenDownPosts(community string, limit, offset int) ([]*model.Post, int, error)
+	// PurgeTakenDownPosts removes for good the posts taken down more than
+	// maxAge ago.
+	PurgeTakenDownPosts(maxAge time.Duration) (int, error)
 	GetReplies(parentID uint64, limit, offset int) ([]*model.Post, error)
 	GetThread(rootID uint64) ([]*model.Post, error)
 	// AddCrosspost records a crosspost with the original of the source;
