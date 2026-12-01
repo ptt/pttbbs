@@ -24,6 +24,8 @@ install: all
 	install -d $(BBSHOME)/bin/
 	install -c -m 755 readmark.svc $(BBSHOME)/bin/
 	install -c -m 755 readmark.ctl $(BBSHOME)/bin/
+	install -d $(BBSHOME)/etc/
+	[ -f $(BBSHOME)/etc/readmark.svc.conf ] || install -c -m 644 $(SRCROOT)/sample/etc/readmark.svc.conf $(BBSHOME)/etc/readmark.svc.conf
 
 clean:
 	rm -f readmark.svc readmark.ctl

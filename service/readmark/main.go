@@ -20,12 +20,33 @@ import (
 	"pttbbs/bbs"
 	"pttbbs/readmark/daemon"
 	"pttbbs/readmark/store"
+	"pttbbs/svcconf"
 )
 
 // defaultBBSHome is set by the Makefile (BBSHOME of pttbbs.conf).
 var defaultBBSHome = "/home/bbs"
 
+// homeOf is the BBSHOME of -bbshome in args, else $BBSHOME, else as built.
+func homeOf(args []string) string {
+	for i, a := range args {
+		if (a == "-bbshome" || a == "--bbshome") && i+1 < len(args) {
+			return args[i+1]
+		}
+		if k, v, ok := strings.Cut(a, "="); ok && (k == "-bbshome" || k == "--bbshome") {
+			return v
+		}
+	}
+	if h := os.Getenv("BBSHOME"); h != "" {
+		return h
+	}
+	return defaultBBSHome
+}
+
 func main() {
+	// $BBSHOME/etc/readmark.svc.conf: flags, before those given here.
+	conf, confErr := svcconf.Load(homeOf(os.Args[1:]), "readmark.svc", os.Args[1:], nil)
+	flag.String("conf", conf.Path, "config file (default: $BBSHOME/etc/readmark.svc.conf; none: no file)")
+	flag.String("c", conf.Path, "same as -conf")
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
 	logPath := flag.String("log", "", "log file (default: $BBSHOME/log/readmark.svc.log)")
 	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
@@ -37,7 +58,7 @@ func main() {
 	syncEvery := flag.Duration("sync-interval", time.Second, "how often saves are synced (below 0: each)")
 	gcPercent := flag.Int("gcpercent", 400, "GOGC: the heap is small, the merges allocate much")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6061), off if empty")
-	flag.Parse()
+	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
 	if *bbsHome == "" {
 		if *bbsHome = os.Getenv("BBSHOME"); *bbsHome == "" {
@@ -100,6 +121,11 @@ func main() {
 	if err := srv.Listen(sock); err != nil {
 		st.Close()
 		log.Fatalf("[readmark.svc] %v", err)
+	}
+	if confErr != nil {
+		log.Printf("[readmark.svc] config %s: %v", conf.Path, confErr)
+	} else if conf.Loaded {
+		log.Printf("[readmark.svc] config %s", conf.Path)
 	}
 	log.Printf("[readmark.svc] listening on %s, database %s", sock, store.Dir(*bbsHome))
 
