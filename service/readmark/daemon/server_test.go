@@ -104,3 +104,12 @@ func TestProtocol(t *testing.T) {
 		t.Fatalf("DELETE: %s", s)
 	}
 }
+
+func TestUsec(t *testing.T) {
+	if got := usec(1234567 * time.Nanosecond); got != "1.235ms" {
+		t.Fatalf("got %q", got)
+	}
+	if got := usec(8 * time.Microsecond); got != "8us" {
+		t.Fatalf("got %q", got)
+	}
+}

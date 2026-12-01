@@ -23,6 +23,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"github.com/cockroachdb/pebble/bloom"
+	"github.com/cockroachdb/pebble/vfs"
 
 	"pttbbs/readmark/marks"
 )
@@ -58,6 +61,7 @@ func Dir(bbsHome string) string {
 type Store struct {
 	opts    Options
 	db      *pebble.DB
+	fs      io.Closer
 	locks   [256]sync.Mutex
 	now     func() time.Time
 	persons personCache
@@ -108,11 +112,21 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	// Keys are whole: the bloom filters tell boards never read (LOAD_BOARD).
 	cmp := *pebble.DefaultComparer
 	cmp.Split = func(k []byte) int { return len(k) }
+	// What the slow requests wait for: stalls and disk ops of 500ms.
+	fs, fsCloser := vfs.WithDiskHealthChecks(vfs.Default, 500*time.Millisecond,
+		func(i vfs.DiskSlowInfo) { log.Printf("[readmark.svc] pebble: slow disk: %s", i) })
 	po := &pebble.Options{
 		Comparer:     &cmp,
 		Cache:        cache,
+		FS:           fs,
 		MemTableSize: 64 << 20,
 		Levels:       make([]pebble.LevelOptions, 7),
+		EventListener: &pebble.EventListener{
+			WriteStallBegin: func(i pebble.WriteStallBeginInfo) {
+				log.Printf("[readmark.svc] pebble: write stall: %s", i)
+			},
+			WriteStallEnd: func() { log.Printf("[readmark.svc] pebble: write stall ends") },
+		},
 	}
 	for i := range po.Levels {
 		po.Levels[i].BlockSize = 32 << 10
@@ -120,13 +134,15 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	}
 	db, err := pebble.Open(dir, po)
 	if err != nil {
+		fsCloser.Close()
 		return nil, err
 	}
 	if err := checkLayout(db); err != nil {
 		db.Close()
+		fsCloser.Close()
 		return nil, err
 	}
-	st := &Store{opts: opts, db: db, now: time.Now,
+	st := &Store{opts: opts, db: db, fs: fsCloser, now: time.Now,
 		stop: make(chan struct{}), stopped: make(chan struct{})}
 	st.persons.init(opts.CacheUsers, opts.CachePersonsMB<<20)
 	go st.syncLoop()
@@ -208,7 +224,9 @@ func (s *Store) Close() error {
 	if s.dirty.Load() {
 		s.db.LogData(nil, pebble.Sync)
 	}
-	return s.db.Close()
+	err := s.db.Close()
+	s.fs.Close()
+	return err
 }
 
 // ValidUser tells whether id can be a userid (as is_validuserid()).
@@ -367,7 +385,8 @@ func (s *Store) begin(id string, published uint32) (string, person, func(), erro
 	defer b.Close()
 	p, err := s.checkPerson(b, id, published)
 	if err == nil && !b.Empty() {
-		err = b.Commit(pebble.Sync)
+		// Not synced under the lock: syncLoop does (as for saves).
+		err = s.commit(b, s.saveOpts())
 		s.persons.drop(id)
 	}
 	if err != nil {

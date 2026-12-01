@@ -164,7 +164,7 @@ func (st *stats) line(all bool) string {
 			continue
 		}
 		fmt.Fprintf(&b, " %s=%d avg=%s max=%s", k, n,
-			(sum / time.Duration(n)).Round(time.Microsecond), mx.Round(time.Microsecond))
+			usec(sum/time.Duration(n)), usec(mx))
 		if slow > 0 {
 			fmt.Fprintf(&b, " >100ms=%d >1s=%d", slow, stuck)
 		}
@@ -173,6 +173,11 @@ func (st *stats) line(all bool) string {
 		}
 	}
 	return b.String()
+}
+
+// usec formats d to the microsecond, as "us": the BBS shows Big5, not "\u00b5s".
+func usec(d time.Duration) string {
+	return strings.Replace(d.Round(time.Microsecond).String(), "\u00b5s", "us", 1)
 }
 
 // LogStats logs what was asked each period, until Stop.
