@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"pttbbs/svcconf"
 )
 
 func TestParseConfigFile(t *testing.T) {
@@ -31,9 +33,9 @@ verbose = 1
 		t.Fatalf("failed to write conf: %v", err)
 	}
 
-	args, err := parseConfigFile(confFile)
+	args, err := svcconf.ParseFile(confFile, utmpFix)
 	if err != nil {
-		t.Fatalf("parseConfigFile failed: %v", err)
+		t.Fatalf("ParseFile failed: %v", err)
 	}
 
 	expected := []string{
@@ -65,9 +67,9 @@ fix-interval = 60
 		t.Fatalf("failed to write conf: %v", err)
 	}
 
-	args, err := parseConfigFile(confFile)
+	args, err := svcconf.ParseFile(confFile, utmpFix)
 	if err != nil {
-		t.Fatalf("parseConfigFile failed: %v", err)
+		t.Fatalf("ParseFile failed: %v", err)
 	}
 
 	expected := []string{

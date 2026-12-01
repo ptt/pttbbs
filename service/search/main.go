@@ -20,6 +20,7 @@ import (
 
 	"pttbbs/bbs"
 	"pttbbs/search/daemon"
+	"pttbbs/svcconf"
 )
 
 type verboseValue int
@@ -59,88 +60,6 @@ func (v *verboseValue) IsBoolFlag() bool {
 	return true
 }
 
-func preprocessArgs(args []string) []string {
-	var res []string
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 {
-			allV := true
-			for _, r := range arg[1:] {
-				if r != 'v' && r != 'V' {
-					allV = false
-					break
-				}
-			}
-			if allV {
-				for i := 0; i < len(arg)-1; i++ {
-					res = append(res, "-v")
-				}
-				continue
-			}
-		}
-		res = append(res, arg)
-	}
-	return res
-}
-
-func parseConfigFile(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var args []string
-	lines := strings.Split(string(data), "\n")
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//") {
-			continue
-		}
-
-		if strings.HasPrefix(line, "-") {
-			if eqIdx := strings.Index(line, "="); eqIdx != -1 {
-				k := strings.TrimSpace(line[:eqIdx])
-				v := strings.Trim(strings.TrimSpace(line[eqIdx+1:]), `"'`)
-				args = append(args, fmt.Sprintf("%s=%s", k, v))
-				continue
-			}
-			parts := strings.Fields(line)
-			if len(parts) == 1 {
-				args = append(args, parts[0])
-			} else {
-				args = append(args, parts[0], strings.Trim(parts[1], `"'`))
-			}
-			continue
-		}
-
-		var key, val string
-		if eqIdx := strings.IndexAny(line, "=:"); eqIdx != -1 {
-			key = strings.TrimSpace(line[:eqIdx])
-			val = strings.TrimSpace(line[eqIdx+1:])
-		} else {
-			parts := strings.Fields(line)
-			key = parts[0]
-			if len(parts) > 1 {
-				val = strings.Join(parts[1:], " ")
-			}
-		}
-
-		key = strings.ToLower(key)
-		key = strings.ReplaceAll(key, "_", "-")
-		val = strings.Trim(val, `"'`)
-
-		if key == "daemon" || key == "daemonize" {
-			key = "d"
-		}
-
-		flagKey := "-" + key
-		if val == "" {
-			args = append(args, flagKey)
-		} else {
-			args = append(args, fmt.Sprintf("%s=%s", flagKey, val))
-		}
-	}
-	return args, nil
-}
-
 func main() {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
@@ -149,34 +68,14 @@ func main() {
 
 	rawArgs := os.Args[1:]
 
-	// Determine configuration file path: default to $BBSHOME/etc/search.svc.conf
-	confPath := filepath.Join(bbsHome, "etc", "search.svc.conf")
-	if _, err := os.Stat(confPath); err != nil {
-		confPath = ""
+	conf, err := svcconf.Load(bbsHome, "search.svc", rawArgs, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[search.svc] Warning: failed to read config %s: %v\n", conf.Path, err)
 	}
-
-	// Allow overriding config path from command line
-	for i := 0; i < len(rawArgs); i++ {
-		arg := rawArgs[i]
-		if (arg == "-conf" || arg == "--conf" || arg == "-c") && i+1 < len(rawArgs) {
-			confPath = rawArgs[i+1]
-			break
-		}
-		if strings.HasPrefix(arg, "-conf=") || strings.HasPrefix(arg, "--conf=") || strings.HasPrefix(arg, "-c=") {
-			confPath = strings.SplitN(arg, "=", 2)[1]
-			break
-		}
-	}
-
+	confPath, configArgs := conf.Path, conf.Args
 	var loadedConf string
-	var configArgs []string
-	if confPath != "" && confPath != "none" {
-		if args, err := parseConfigFile(confPath); err == nil {
-			configArgs = args
-			loadedConf = confPath
-		} else if !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "[search.svc] Warning: failed to read config %s: %v\n", confPath, err)
-		}
+	if conf.Loaded {
+		loadedConf = conf.Path
 	}
 
 	var verbose verboseValue
@@ -205,7 +104,7 @@ func main() {
 	flag.Var(&verbose, "v", "Verbose mode (can be specified multiple times, e.g. -v -v or -vv)")
 	flag.Var(&verbose, "verbose", "Alias for -v")
 
-	cliArgs := preprocessArgs(rawArgs)
+	cliArgs := svcconf.ExpandVerbose(rawArgs)
 	allArgs := append(configArgs, cliArgs...)
 	os.Args = append([]string{os.Args[0]}, allArgs...)
 	flag.Parse()
