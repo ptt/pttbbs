@@ -2252,7 +2252,7 @@ make_class_color(const char *name)
 // The foreground color digit ('1'..'7', for ESC "[1;3%cm") of a count
 // shown as Ãz, with tiers at 1, 2, 5, 10, 30, 60 and 100 times base
 // (1000 for board users). 0 below base.
-char
+static char
 hot_count_color(int n, int base)
 {
     if (n >= base * 100) return '5'; /* Purple */

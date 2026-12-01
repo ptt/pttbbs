@@ -212,6 +212,19 @@ enum SCORE_LISTMODES {
 };
 static int currscorelistmode = SCORE_LISTMODE_DEFAULT;
 
+// The color digit of a comment count shown as the hot mark: red, then
+// cyan, green, yellow and purple at 10, 30, 60 and 100 times
+// MAX_DISPLAY_SCORE. Unlike the board list, no white or blue tier.
+static char
+hot_comment_color(int n)
+{
+    if (n >= MAX_DISPLAY_SCORE * 100) return '5'; /* Purple */
+    if (n >= MAX_DISPLAY_SCORE * 60)  return '3'; /* Yellow */
+    if (n >= MAX_DISPLAY_SCORE * 30)  return '2'; /* Green */
+    if (n >= MAX_DISPLAY_SCORE * 10)  return '6'; /* Cyan */
+    return '1';                                   /* Red */
+}
+
 int
 post_list_shows_comments(void)
 {
@@ -699,7 +712,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     else if (by_comments) {
         int n = (int)ent->comments;
         if (n >= MAX_DISPLAY_SCORE)
-            sprintf(recom, "%cmÃz", hot_count_color(n, MAX_DISPLAY_SCORE));
+            sprintf(recom, "%cmÃz", hot_comment_color(n));
         else if (n > 9)
             sprintf(recom, "3m%2d", n);
         else if (n > 0)
