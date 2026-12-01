@@ -371,7 +371,6 @@ typedef enum bof_bbs_rule_t {
     BOF_BBS_RULE_TOO_FEW_LOGINS,    /* fewer login days than the board asks */
     BOF_BBS_RULE_TOO_MANY_BADPOSTS, /* more bad posts than the board allows */
     BOF_BBS_RULE_NO_COMMENTS,       /* comments are closed (board or post) */
-    BOF_BBS_RULE_ONLY_OPS_COMMENT,  /* only operators comment in the board */
     BOF_BBS_RULE_DELETED,           /* the post is deleted */
     BOF_BBS_RULE_HIDDEN,            /* a hidden board, not a friend of it */
     BOF_BBS_RULE_ADULTS_ONLY,       /* only for adults */
@@ -432,8 +431,9 @@ bof_error_t bof_bbs_can_post(const bof_person_t *person,
                              bof_bbs_rule_t *rule);
 
 /* PTT: whether person may comment on post (its record) in community: as
- * for posting, and only where comments are open (not closed on the board
- * or the post, the post not locked nor deleted). Errors: as
+ * for posting, and only where comments are open (not closed on the post,
+ * nor on the board unless it may moderate it or is a group op of it; the
+ * post not locked nor deleted). Errors: as
  * bof_bbs_can_post(), and locked. */
 bof_error_t bof_bbs_can_comment(const bof_person_t *person,
                                 const bof_community_t *community,

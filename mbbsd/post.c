@@ -153,7 +153,7 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
         vmsg("錯誤: 系統目前唯讀中，無法修改。");
         return -1;
     case BOF_ERR_BBS_POST_TOO_LARGE:
-        vmsg("推文已達上限, 無法繼續推文, 請另撰文發表");
+        vmsg(COMMENT_STR "已達上限, 無法繼續" COMMENT_STR ", 請另撰文發表");
         return -1;
     default:
         vmsg(bof_fail_msg("錯誤: 原檔案已被刪除。 無法寫入。"));

@@ -892,7 +892,7 @@ ask_score_predicate(fileheader_predicate_t *pred, int sr_mode)
 {
     // Highlighted, as the hot keys change it.
     static const char * const names[] = {
-        ANSI_COLOR(1;33) "留言數" ANSI_RESET,
+        ANSI_COLOR(1;33) COMMENT_STR "數" ANSI_RESET,
         ANSI_COLOR(1;33) "推噓數" ANSI_RESET,
     };
     static const char * const below_zero[] = {
@@ -908,7 +908,7 @@ ask_score_predicate(fileheader_predicate_t *pred, int sr_mode)
 
     while (1) {
         char prompt[STRLEN];
-        const char *hint = " [C留言數 V推噓數]: ";
+        const char *hint = " [C" COMMENT_STR "數 V推噓數]: ";
         if (currmode & MODE_SELECT)
             snprintf(prompt, sizeof(prompt), "增加條件 %s%s",
                      names[ctx.kind], hint);
@@ -1743,7 +1743,7 @@ static const cmd_t read_common_cmds[] = {
     { ']', "主題", "同主題下一篇", read_cmd_thread_next, 0, CMD_PRIO_NORM, true },
     { '#', "找AID", "以文章代碼(AID)搜尋", read_cmd_aid, 0, CMD_PRIO_LOW, true },
     { Ctrl('H'), NULL, "只列主題首篇(不含回文)", read_cmd_search_newpost, 0, CMD_PRIO_NONE, true },
-    { 'Z', "找推文數", "搜尋推文數條件", read_cmd_search_comment, 0, CMD_PRIO_LOW, true },
+    { 'Z', "找" COMMENT_STR "數", "搜尋" COMMENT_STR "數條件", read_cmd_search_comment, 0, CMD_PRIO_LOW, true },
     { 'A', NULL, "搜尋稿酬金額條件", read_cmd_search_money, 0, CMD_PRIO_NONE, true },
     { 'G', "找標記", "搜尋 m 或 s 標記文章", read_cmd_search_mark, 0, CMD_PRIO_LOW, true },
     { 'S', NULL, "搜尋同標題文章", read_cmd_search_title, 0, CMD_PRIO_NONE, true },

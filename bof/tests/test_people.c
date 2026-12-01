@@ -261,6 +261,13 @@ test_rules(void)
                BOF_ERR_BBS_NOT_ALLOWED);
     EXPECT_INT(rule, BOF_BBS_RULE_NO_COMMENTS);
     post.filemode = 0;
+    // A board closed to comments: still open to its moderators.
+    alpha.bbs_attr |= BRD_NO_COMMENTS;
+    EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
+               BOF_ERR_BBS_NOT_ALLOWED);
+    EXPECT_INT(rule, BOF_BBS_RULE_NO_COMMENTS);
+    EXPECT_OK(bof_bbs_can_comment(&mod, &alpha, &post, &rule));
+    alpha.bbs_attr &= ~BRD_NO_COMMENTS;
     if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE)) {
         strlcpy(post.owner, "-", sizeof(post.owner));
         EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),

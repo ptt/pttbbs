@@ -2139,7 +2139,7 @@ pveh_welcome() {
 "              無編輯歷史不能代表沒有編輯過，也可能是被清除了\n\n"
 "   Mini FAQ:\n\n"
 "   Q: 怎樣才會有歷史記錄 (增加版本數)?\n"
-"   A: 在系統更新後每次使用 E 編輯文章並存檔就會有記錄。推文不會增加記錄版本數\n\n"
+"   A: 在系統更新後每次使用 E 編輯文章並存檔就會有記錄。" COMMENT_STR "不會增加記錄版本數\n\n"
 "   Q: 通常歷史會保留多久?\n"
 "   A: 看板約3~4週，信箱約2~3週\n\n"
 "   Q: 檔案被刪了也可以看歷史嗎?\n"
@@ -2926,8 +2926,8 @@ pvcm_changed(pvcm_ctx *cx, cmd_ctx_t *ctx, const fileheader_t *updated)
 static int
 pvcm_header(PSB_CTX *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->cmd.priv;
-    vs_draw_hdr2(cx->mine ? "我的留言" : "留言管理",
-                 cx->mine ? "修改留言" : "移除留言");
+    vs_draw_hdr2(cx->mine ? "我的" COMMENT_STR : COMMENT_STR "管理",
+                 cx->mine ? "修改" COMMENT_STR : "移除" COMMENT_STR);
     move(1, 0);
     vbar(ANSI_REVERSE "  樓 層 | 作  者     | 內  容");
     return 0;
@@ -2960,7 +2960,7 @@ pvcm_allowed(const char *board, const fileheader_t *fh)
     // Read-only for everyone, moderators too: they remove comments in
     // the comment management (Ctrl-E, V), not here.
     if (bp && (bp->brdattr & BRD_COMMENT_READONLY)) {
-        vmsg("本看板禁止修改或刪除留言。");
+        vmsg("本看板禁止修改或刪除" COMMENT_STR "。");
         return false;
     }
     if (CBRD_IS_BM())
@@ -2974,16 +2974,13 @@ pvcm_allowed(const char *board, const fileheader_t *fh)
         return true;
     switch (rule) {
     case BOF_BBS_RULE_NO_COMMENTS:
-        vmsg("抱歉, 禁止推薦");
-        break;
-    case BOF_BBS_RULE_ONLY_OPS_COMMENT:
-        vmsg("本板留言限定管理人員使用。");
+        vmsg("抱歉, 禁止" COMMENT_STR);
         break;
     case BOF_BBS_RULE_DELETED:
         vmsg("本文已刪除");
         break;
     default:
-        vmsg("您目前無法在此看板留言。");
+        vmsg("您目前無法在此看板" COMMENT_STR "。");
         break;
     }
     return false;
@@ -2998,11 +2995,11 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
 
     ctx->redraw = true;
     if (c->removed) {
-        vmsg("已移除的留言無法修改。");
+        vmsg("已移除的" COMMENT_STR "無法修改。");
         return 0;
     }
     if (strcasecmp(c->creator, cuser.userid) != 0) {
-        vmsg("只有原作者可以修改留言。");
+        vmsg("只有原作者可以修改" COMMENT_STR "。");
         return 0;
     }
     if (!pvcm_allowed(cx->board, cx->fh))
@@ -3022,17 +3019,17 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     }
     if (cx->multiline || lines > 1) {
         if (lines > 16 || width > STRLEN - 3) {
-            vmsg("這則留言太長，無法在這裡修改。");
+            vmsg("這則" COMMENT_STR "太長，無法在這裡修改。");
             return 0;
         }
         strlcpy(msg, c->content, sizeof(msg));
         // One line starts as one line; several go straight to the area.
         vtextarea_opts_t opts = {
-            .line_prompt = ANSI_COLOR(1;36) "請編輯留言內容" ANSI_RESET
+            .line_prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
                 " (TAB/^O 改為多行)",
-            .prompt = ANSI_COLOR(1;36) "請編輯留言內容" ANSI_RESET
+            .prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
                 " (Enter換行, ^X送出, ^C取消)",
-            .caption = " 修改留言 ",
+            .caption = " 修改" COMMENT_STR " ",
             .max_rows = lines > COMMENT_MAX_LINES ? lines : COMMENT_MAX_LINES,
             .width = width,
         };
@@ -3044,7 +3041,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         if (len > (int)sizeof(msg))
             len = sizeof(msg);
         if (len < 2) {
-            vmsg("這則留言沒有可以修改的空間。");
+            vmsg("這則" COMMENT_STR "沒有可以修改的空間。");
             return 0;
         }
         if (!getdata_str(b_lines - 1, 0, "新內容: ", msg, len, DOECHO,
@@ -3067,18 +3064,18 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     switch (bof_edit_comment(&me, &req, &res)) {
     case BOF_OK:
         pvcm_changed(cx, ctx, &updated);
-        vmsg("留言已修改。");
+        vmsg(COMMENT_STR "已修改。");
         break;
     case BOF_ERR_COULDNT_UPDATE_POST:
         pvcm_changed(cx, ctx, NULL);
-        vmsg("留言已修改，但文章列表未能更新。");
+        vmsg(COMMENT_STR "已修改，但文章列表未能更新。");
         break;
     case BOF_ERR_COULDNT_UPDATE_COMMENT:
     case BOF_ERR_COULDNT_FIND_COMMENT:
-        vmsg("留言已被修改或移除，請重新進入。");
+        vmsg(COMMENT_STR "已被修改或移除，請重新進入。");
         break;
     default:
-        vmsg(bof_fail_msg("修改留言失敗。"));
+        vmsg(bof_fail_msg("修改" COMMENT_STR "失敗。"));
         break;
     }
     return 0;
@@ -3094,10 +3091,10 @@ pvcm_cmd_delete(cmd_ctx_t *ctx) {
     if (c->removed || !pvcm_allowed(cx->board, cx->fh))
         return 0;
     if (strcasecmp(c->creator, cuser.userid) != 0) {
-        vmsg("只能刪除自己的留言。");
+        vmsg("只能刪除自己的" COMMENT_STR "。");
         return 0;
     }
-    if (vans("確定要刪除此留言嗎？[y/N] ") != 'y')
+    if (vans("確定要刪除此" COMMENT_STR "嗎？[y/N] ") != 'y')
         return 0;
     bof_actor_t me = mbbsd_actor(cx->board, false);
     bof_delete_comment_t req = {
@@ -3109,17 +3106,17 @@ pvcm_cmd_delete(cmd_ctx_t *ctx) {
     switch (bof_delete_comment(&me, &req, &res)) {
     case BOF_OK:
         pvcm_changed(cx, ctx, &updated);
-        vmsg("留言已刪除。");
+        vmsg(COMMENT_STR "已刪除。");
         break;
     case BOF_ERR_COULDNT_UPDATE_POST:
         pvcm_changed(cx, ctx, NULL);
-        vmsg("留言已刪除。");
+        vmsg(COMMENT_STR "已刪除。");
         break;
     case BOF_ERR_BBS_STORAGE_NOT_SUPPORTED:
-        vmsg("目前的系統不支援刪除自己的留言。");
+        vmsg("目前的系統不支援刪除自己的" COMMENT_STR "。");
         break;
     default:
-        vmsg(bof_fail_msg("刪除留言失敗。"));
+        vmsg(bof_fail_msg("刪除" COMMENT_STR "失敗。"));
         break;
     }
     return 0;
@@ -3136,16 +3133,16 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     if (c->removed || !CBRD_IS_BM())
         return 0;
     psb_comment_line(msg, sizeof(msg), c->content);
-    int y = modlog_form(cx->board, "移除留言");
+    int y = modlog_form(cx->board, "移除" COMMENT_STR);
     mvprints(y, 0, "%-12.12s %s", c->creator, msg);
     // The reason is also put in the post.
     if ((y = modlog_ask_reason(cx->board, y + 2, reason, sizeof(reason))) < 0)
         return 0;
     bof_modlog_t log;
-    bof_modlog_init(&log, "移除留言 (%s)", c->creator);
+    bof_modlog_init(&log, "移除" COMMENT_STR " (%s)", c->creator);
     bof_modlog_add_post(&log, cx->fh);
     // What was removed, for the audit record.
-    bof_modlog_add_audit(&log, "留言", "%s", msg);
+    bof_modlog_add_audit(&log, COMMENT_STR, "%s", msg);
     y = modlog_preview(y, cx->board, reason, &log) + 1;
     getdata(y, 0, "確定要移除嗎？ (y/N) ", ans, sizeof(ans), LCECHO);
     if (ans[0] != 'y')
@@ -3163,7 +3160,7 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     switch (bof_remove_comment(&me, &req, &res)) {
     case BOF_OK:
         pvcm_changed(cx, ctx, &updated);
-        vmsg("留言已移除。");
+        vmsg(COMMENT_STR "已移除。");
         break;
     case BOF_ERR_COULDNT_FIND_COMMENT:
         vmsg(bof_fail_msg("移除失敗。可能原文已被修改。"));
@@ -3217,12 +3214,12 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
     bof_get_comment_revisions_response_t res = { .revisions = revs };
     bof_error_t err = bof_get_comment_revisions(&req, &res);
     if (err == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED) {
-        vmsg("本站留言沒有另外保存修訂歷史。");
+        vmsg("本站" COMMENT_STR "沒有另外保存修訂歷史。");
     } else if (err != BOF_OK || res.count <= 0) {
-        vmsg("此留言沒有修訂歷史。");
+        vmsg("此" COMMENT_STR "沒有修訂歷史。");
     } else if ((buf = malloc(cap))) {
-        len = snprintf(buf, cap, ANSI_COLOR(1;36) "【留言修訂歷史】" ANSI_RESET
-                       " %s 留言 #%d (%s)\n\n", cx->board, c->bbs_floor,
+        len = snprintf(buf, cap, ANSI_COLOR(1;36) "【" COMMENT_STR "修訂歷史】" ANSI_RESET
+                       " %s " COMMENT_STR " #%d (%s)\n\n", cx->board, c->bbs_floor,
                        c->creator);
         // Newest first.
         for (n = res.count - 1; n >= 0; n--) {
@@ -3258,19 +3255,19 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
 }
 
 static const cmd_t pvcm_user_cmds[] = {
-    { KEY_ENTER, "修改", "修改留言內容", pvcm_cmd_edit, 0, CMD_PRIO_MAX, true },
+    { KEY_ENTER, "修改", "修改" COMMENT_STR "內容", pvcm_cmd_edit, 0, CMD_PRIO_MAX, true },
     { 'e', NULL, NULL, pvcm_cmd_edit, 0, CMD_PRIO_NONE, true },
     { 'E', NULL, NULL, pvcm_cmd_edit, 0, CMD_PRIO_NONE, true },
-    { 'd', "刪除", "刪除留言", pvcm_cmd_delete, 0, CMD_PRIO_HIGH, true },
+    { 'd', "刪除", "刪除" COMMENT_STR, pvcm_cmd_delete, 0, CMD_PRIO_HIGH, true },
     { KEY_DEL, NULL, NULL, pvcm_cmd_delete, 0, CMD_PRIO_NONE, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
 static const cmd_t pvcm_mod_cmds[] = {
-    { 'd', "移除", "移除選取的留言並記錄原因", pvcm_cmd_remove, 0, CMD_PRIO_MAX, true },
+    { 'd', "移除", "移除選取的" COMMENT_STR "並記錄原因", pvcm_cmd_remove, 0, CMD_PRIO_MAX, true },
     { KEY_DEL, NULL, NULL, pvcm_cmd_remove, 0, CMD_PRIO_NONE, true },
-    { 'U', "快速禁言", "設定該留言作者的看板禁言權限", pvcm_cmd_acl, 0, CMD_PRIO_HIGH, true },
-    { '~', "歷史", "檢視留言修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_HIGH, true },
+    { 'U', "快速禁言", "設定該" COMMENT_STR "作者的看板禁言權限", pvcm_cmd_acl, 0, CMD_PRIO_HIGH, true },
+    { '~', "歷史", "檢視" COMMENT_STR "修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_HIGH, true },
     { 'h', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
     { 'H', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
@@ -3279,13 +3276,13 @@ static const cmd_t pvcm_mod_cmds[] = {
 static void
 pvcm_welcome() {
     clear();
-    vs_hdr2("留言管理", "說明");
+    vs_hdr2(COMMENT_STR "管理", "說明");
     move(2, 0);
     outs(ANSI_COLOR(1;33)
-"  這是移除違規留言的界面。\n\n" ANSI_RESET
-"  提醒您: (1) 移除的留言會留下移除的註記與原因，並記在看板的管理記錄。\n\n"
-"          (2) 留言只存在文章檔案中的看板，原作者修改文章時可能改到留言\n"
-"              的樣子；留言另外保存的看板則沒有這個問題。\n\n"
+"  這是移除違規" COMMENT_STR "的界面。\n\n" ANSI_RESET
+"  提醒您: (1) 移除的" COMMENT_STR "會留下移除的註記與原因，並記在看板的管理記錄。\n\n"
+"          (2) " COMMENT_STR "只存在文章檔案中的看板，原作者修改文章時可能改到" COMMENT_STR "\n"
+"              的樣子；" COMMENT_STR "另外保存的看板則沒有這個問題。\n\n"
         "");
     pressanykey();
 }
@@ -3311,7 +3308,7 @@ pvcm_main(const char *board, const char *direct, int ent, fileheader_t *fh,
             .curr = 0,
             .total = pvcm_load(cx),
             .priv = (void *)cx,
-            .caption = mine ? "我的留言" : "留言管理",
+            .caption = mine ? "我的" COMMENT_STR : COMMENT_STR "管理",
         },
         .header_lines = 2,
         .footer_lines = 2,
@@ -3325,7 +3322,7 @@ pvcm_main(const char *board, const char *direct, int ent, fileheader_t *fh,
             pvcm_welcome();
         psb_main(&ctx);
     } else {
-        vmsg(mine ? "您在此文章沒有留言。" : "此文章沒有留言。");
+        vmsg(mine ? "您在此文章沒有" COMMENT_STR "。" : "此文章沒有" COMMENT_STR "。");
     }
     changed = cx->changed;
     free(cx->comments);
@@ -3374,7 +3371,7 @@ typedef struct {
 
 static int
 pvpc_header(PSB_CTX *ctx GCC_UNUSED) {
-    vs_draw_hdr2("檢舉推文", "選擇要檢舉的推文");
+    vs_draw_hdr2("檢舉" COMMENT_STR, "選擇要檢舉的" COMMENT_STR);
     move(1, 0);
     vbar(ANSI_REVERSE "  樓 層 | 作  者     | 內  容");
     return 0;
@@ -3397,7 +3394,7 @@ static int
 pvpc_cmd_pick(cmd_ctx_t *ctx) {
     pvpc_ctx *cx = (pvpc_ctx *)ctx->priv;
     if (cx->comments[ctx->curr].removed) {
-        vmsg("此推文已被移除。");
+        vmsg("此" COMMENT_STR "已被移除。");
         ctx->redraw = true;
         return 0;
     }
@@ -3407,7 +3404,7 @@ pvpc_cmd_pick(cmd_ctx_t *ctx) {
 }
 
 static const cmd_t pvpc_cmds[] = {
-    { KEY_ENTER, "檢舉", "檢舉選取的推文", pvpc_cmd_pick, 0, CMD_PRIO_MAX, true },
+    { KEY_ENTER, "檢舉", "檢舉選取的" COMMENT_STR, pvpc_cmd_pick, 0, CMD_PRIO_MAX, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
@@ -3426,7 +3423,7 @@ psb_pick_comment(const char *board, const char *direct, int ent,
     };
     int count = psb_load_comments(&ref, NULL, &cx->comments);
     PSB_CTX ctx = {
-        .cmd = { .curr = 0, .priv = (void *)cx, .caption = "檢舉推文" },
+        .cmd = { .curr = 0, .priv = (void *)cx, .caption = "檢舉" COMMENT_STR },
         .header_lines = 2,
         .footer_lines = 2,
         .allow_pbs_version_message = 0,
@@ -3442,7 +3439,7 @@ psb_pick_comment(const char *board, const char *direct, int ent,
             ok = 1;
         }
     } else {
-        vmsg("此文章沒有推文。");
+        vmsg("此文章沒有" COMMENT_STR "。");
     }
     free(cx->comments);
     free(cx);
@@ -3487,7 +3484,7 @@ pvrq_renderer(int i, PSB_CTX *ctx) {
     char target[16], line[ANSILINELEN];
 
     if (r->type == BOF_REPORT_COMMENT)
-        snprintf(target, sizeof(target), "推文 #%d", r->bbs_floor);
+        snprintf(target, sizeof(target), COMMENT_STR " #%d", r->bbs_floor);
     else
         strlcpy(target, "文章", sizeof(target));
     snprintf(line, sizeof(line), "%s%s%s%s / %s%s%s",
@@ -3518,9 +3515,9 @@ pvrq_cmd_view(cmd_ctx_t *ctx) {
     }
     if (r->type == BOF_REPORT_COMMENT) {
         clear();
-        vs_hdr2("檢舉推文", board);
+        vs_hdr2("檢舉" COMMENT_STR, board);
         mvprints(2, 0, "文章: %s", r->original_post_name);
-        mvprints(3, 0, "推文 #%d (檢舉時的內容):", r->bbs_floor);
+        mvprints(3, 0, COMMENT_STR " #%d (檢舉時的內容):", r->bbs_floor);
         mvouts(4, 0, r->original_comment_text);
         mvprints(6, 0, "理由: %s", r->reason);
         if (vmsg("按 v 看全文，其他鍵返回") != 'v')
@@ -3573,7 +3570,7 @@ pvrq_cmd_site(cmd_ctx_t *ctx) {
 }
 
 static const cmd_t pvrq_cmds[] = {
-    { KEY_ENTER, "檢視", "檢視被檢舉的文章或推文", pvrq_cmd_view, 0, CMD_PRIO_MAX, true },
+    { KEY_ENTER, "檢視", "檢視被檢舉的文章或" COMMENT_STR, pvrq_cmd_view, 0, CMD_PRIO_MAX, true },
     { 'r', "處理", "標記為已處理 / 重新開啟", pvrq_cmd_resolve, 0, CMD_PRIO_HIGH, true },
     { 'a', "全部", "切換顯示全部或未處理", pvrq_cmd_all, 0, CMD_PRIO_HIGH },
     { 's', "全站", "切換本板或全站違反站規的檢舉", pvrq_cmd_site, PERM_SYSOP | PERM_POLICE, CMD_PRIO_LOW },

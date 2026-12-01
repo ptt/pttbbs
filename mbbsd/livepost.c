@@ -341,7 +341,7 @@ live_draw_status(const live_view_t *v, bool can_comment)
     AUTO_STR(part1, ANSI_COLOR(1;37;42) " 實況中 %s%02d:%02d [+%d] ",
             sign, elapsed / 60, elapsed % 60, v->received);
     AUTO_STR(part2, " %s(B)鈴聲%s (T/M/S)調時 (←/q)離開\t%s",
-            can_comment ? "(X)留言 " : "",
+            can_comment ? "(X)" COMMENT_STR " " : "",
             s_live_bell ? "[打開]" : "[關閉]", Cdate_mdHM(&now));
     vs_footer(part1, part2);
 }
@@ -549,5 +549,5 @@ live_check_repeat(uint32_t bid, aidu_t aid)
         return false;
 
     s_live_repeat.count = 0;
-    return vans("要直接進入實況模式看新推文嗎？ [Y/n]: ") != 'n';
+    return vans("要直接進入實況模式看新" COMMENT_STR "嗎？ [Y/n]: ") != 'n';
 }

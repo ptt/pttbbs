@@ -837,12 +837,15 @@
 #define CONFIG_COMMENT_MODERATION 1
 #endif
 
-/* The board only its moderators (and sysops, group ops) comment on, from
- * BN_ONLY_OP_CAN_ADD_COMMENT; "" for none. */
-#ifdef BN_ONLY_OP_CAN_ADD_COMMENT
-#define ONLY_OP_COMMENT_BOARD BN_ONLY_OP_CAN_ADD_COMMENT
+/* What the UI calls a comment: with CONFIG_RATING it no longer votes. */
+#if IS_ENABLED(CONFIG_RATING)
+#define COMMENT_STR "¯d¨¥"
 #else
-#define ONLY_OP_COMMENT_BOARD ""
+#define COMMENT_STR "±À¤å"
+#endif
+
+#ifdef BN_ONLY_OP_CAN_ADD_COMMENT
+#error "BN_ONLY_OP_CAN_ADD_COMMENT is gone: close the board to comments instead"
 #endif
 
 /* BOF_DEFAULT_STORAGE: the storage backend of BoF when none is set: the

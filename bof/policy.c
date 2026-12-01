@@ -217,17 +217,14 @@ bof_bbs_can_comment(const bof_person_t *p, const bof_community_t *c,
     // marked and solved.
     if (post->filename[0] == 'L')
         return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_LOCKED);
-    if ((c->bbs_attr & BRD_NO_COMMENTS) ||
-        ((post->filemode & FILE_MARKED) && (post->filemode & FILE_SOLVED)))
+    if ((post->filemode & FILE_MARKED) && (post->filemode & FILE_SOLVED))
+        return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_BBS_NOT_ALLOWED);
+    // Its moderators and group ops still may, as Lemmy's on a locked post.
+    if ((c->bbs_attr & BRD_NO_COMMENTS) && !bof_bbs_may_moderate(p, c) &&
+        !bof_bbs_group_roles(p, c))
         return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_BBS_NOT_ALLOWED);
     if ((err = bof_bbs_post_permission(p, c, rule)) != BOF_OK)
         return err;
-    if (*ONLY_OP_COMMENT_BOARD &&
-        strcasecmp(c->name, ONLY_OP_COMMENT_BOARD) == 0 &&
-        !bof_bbs_is_moderator(p, c) &&
-        !has_perm(p, PERM_SYSOP | PERM_GROUP_LEAD | PERM_GROUP_OP))
-        return deny(rule, BOF_BBS_RULE_ONLY_OPS_COMMENT,
-                    BOF_ERR_BBS_NOT_ALLOWED);
     if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
         (post->filename[0] == '.' || post->owner[0] == '-'))
         return deny(rule, BOF_BBS_RULE_DELETED, BOF_ERR_COULDNT_FIND_POST);

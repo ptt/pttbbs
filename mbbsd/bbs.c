@@ -172,7 +172,7 @@ check_locked(fileheader_t *fhdr)
         scr = vscr_save();
         vs_hdr("結案並停止回應");
         move(5, 0);
-        outs("  請注意，本功能 (m+L) 是「結案並終止回應」(禁回文推文)，\n"
+        outs("  請注意，本功能 (m+L) 是「結案並終止回應」(禁回文" COMMENT_STR ")，\n"
              "  一直都不是「鎖定文章(變唯讀)」。"
              "正牌「鎖定文章」是只有站長可用的 ^E。\n\n"
              "  所以終止回應後使用者仍可修改此檔。\n\n"
@@ -181,7 +181,7 @@ check_locked(fileheader_t *fhdr)
              "  請勿再提報此項為「鎖定有 bug」, 謝謝\n\n"
              ANSI_COLOR(1;31)
              "  另外，此功能目前有同步問題，"
-             "已在線上的板友在離開看板前都有機會回應/推文。\n"
+             "已在線上的板友在離開看板前都有機會回應/" COMMENT_STR "。\n"
              ANSI_RESET
              );
         did_prompt = 1;
@@ -1776,7 +1776,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
     if (my_comments) {
-        int ans = vans("編輯: [1] 文章內文 [2] 我的留言 [q] 取消: ");
+        int ans = vans("編輯: [1] 文章內文 [2] 我的" COMMENT_STR " [q] 取消: ");
         if (ans == '2') {
             if (psb_comment_editor(currboard, direct, ent, fhdr,
                                    comment_lines))
@@ -2419,7 +2419,7 @@ rp_cmd_live(cmd_ctx_t *ctx)
 static const cmd_t read_post_cmds[] = {
     { 'y', "回應", "回覆文章至看板或信箱", rp_cmd_replyall, 0, CMD_PRIO_HIGH },
     { 'Y', NULL, NULL, rp_cmd_replyall, 0, CMD_PRIO_NONE },
-    { 'X', "推文", "給予文章評論/評分", rp_cmd_comment, 0, CMD_PRIO_HIGH },
+    { 'X', COMMENT_STR, "給予文章評論/評分", rp_cmd_comment, 0, CMD_PRIO_HIGH },
     { '%', IS_ENABLED(CONFIG_RATING) ? "評分" : NULL,
       IS_ENABLED(CONFIG_RATING) ? "評分文章(推/噓)" : NULL, rp_cmd_score, 0,
       IS_ENABLED(CONFIG_RATING) ? CMD_PRIO_NORM : CMD_PRIO_NONE },
@@ -2431,7 +2431,7 @@ static const cmd_t read_post_cmds[] = {
     { 'Q', "查詢資訊", "查詢文章代碼(AID)與檔案資訊", rp_cmd_query, 0, CMD_PRIO_LOW },
     { 'E', "修改文章", "編輯目前文章內容", rp_cmd_edit, 0, CMD_PRIO_LOW },
     { 'T', "修改標題", "修改目前文章標題", rp_cmd_edittitle, 0, CMD_PRIO_LOW },
-    { 'v', "實況模式", "進入實況模式 (Live) 即時顯示新推文", rp_cmd_live, 0, CMD_PRIO_NORM },
+    { 'v', "實況模式", "進入實況模式 (Live) 即時顯示新" COMMENT_STR, rp_cmd_live, 0, CMD_PRIO_NORM },
     { 'V', NULL, NULL, rp_cmd_live, 0, CMD_PRIO_NONE },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
@@ -3004,7 +3004,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 
     if (fhdr->filename[0] == 'L' ||
         ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
-	vmsg("抱歉, 禁止推薦");
+	vmsg("抱歉, 禁止" COMMENT_STR);
 	return FULLUPDATE;
     }
     // Moderators (and up) may still comment on a board closed to comments,
@@ -3012,28 +3012,18 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     // to everyone and closing it again.
     if (bp->brdattr & BRD_NO_COMMENTS) {
 	if (!psb_check_perm(PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD)) {
-	    vmsg("抱歉, 禁止推薦");
+	    vmsg("抱歉, 禁止" COMMENT_STR);
 	    return FULLUPDATE;
 	}
-	if (vans("此板目前禁推，要以管理身份強制推文嗎？ [y/N]: ") != 'y')
+	if (vans("此板目前禁止" COMMENT_STR "，要以管理身份強制" COMMENT_STR "嗎？ [y/N]: ") != 'y')
 	    return FULLUPDATE;
 	forced = true;
     }
     if (!CheckPostPerm2(&reason))
     {
-	vmsgf("無法推文: %s", reason); //  "(可按大寫 I 查看限制)"
+	vmsgf("無法" COMMENT_STR ": %s", reason); //  "(可按大寫 I 查看限制)"
 	return FULLUPDATE;
     }
-
-    // TODO 未來可以考慮作成有選項可設定。
-#ifdef BN_ONLY_OP_CAN_ADD_COMMENT
-    if (  strcmp(bp->brdname, BN_ONLY_OP_CAN_ADD_COMMENT) == 0 &&
-	!(CBRD_IS_BM() || HasUserPerm(PERM_SYSOP|PERM_GROUP_LEAD|PERM_GROUP_OP)) )
-    {
-	vmsg("本板推文限定管理人員使用。");
-	return FULLUPDATE;
-    }
-#endif
 
     if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
 	(fhdr->filename[0] == '.' || fhdr->owner[0] == '-')) {
@@ -3066,7 +3056,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	    (int)(bp->fastcomment_pause - el) : 0;
 	if (d > 0)
 	{
-	    vmsgf("本板禁止快速連續推文，請再等 %d 秒", d);
+	    vmsgf("本板禁止快速連續" COMMENT_STR "，請再等 %d 秒", d);
 	    return FULLUPDATE;
 	}
     }
@@ -3081,7 +3071,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	}
 	comment_in_minute++;
 	if(comment_in_minute>60) {
-	    vmsg("系統禁止短時間內大量推文");
+	    vmsg("系統禁止短時間內大量" COMMENT_STR);
 	    return FULLUPDATE;
 	}
     }
@@ -3095,7 +3085,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	// nest.svc limits the lines of the comments itself, not the file,
 	// whose article may be large (BBSmovie): bbs_post_too_large.
 	if (!BOF_FILES_ARE_CACHE && size > 5*1024*1024) {
-	    vmsg("檔案太大, 無法繼續推文, 請另撰文發表");
+	    vmsg("檔案太大, 無法繼續" COMMENT_STR ", 請另撰文發表");
 	    return FULLUPDATE;
 	}
 
@@ -3104,7 +3094,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	    int d = (time4_is_valid(lastcomment) && el < 10) ?
 		(int)(10 - el) : 0;
 	    if (d > 0) {
-		vmsgf("本文已過長, 禁止快速連續推文, 請再等 %d 秒", d);
+		vmsgf("本文已過長, 禁止快速連續" COMMENT_STR ", 請再等 %d 秒", d);
 		return FULLUPDATE;
 	    }
 	}
@@ -3215,7 +3205,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     {
 	move(ymsg--, 0); clrtoeol();
 	outs(ANSI_COLOR(1;31)
-	    "◆這篇文章來自匿名板或外站轉信板，原作者可能無法看到推文。"
+	    "◆這篇文章來自匿名板或外站轉信板，原作者可能無法看到" COMMENT_STR "。"
 	    ANSI_RESET "\n");
     }
 
@@ -3228,7 +3218,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	    move(ymsg--, 0); clrtoeol();
 	    outs(ANSI_COLOR(1;33)
 	    "◆您正在搜尋(標題、作者...)或其它特殊列表模式，"
-	    "推文計數與修改記錄將會分開計算。"
+	    COMMENT_STR "計數與修改記錄將會分開計算。"
 	    ANSI_RESET "\n"
 	    "  若想正常計數請先左鍵退回正常列表模式。\n");
 	}
@@ -3241,7 +3231,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	logIP = 1;
 
     if (IS_ENABLED(CONFIG_ANGEL) && HasUserPerm(PERM_ANGEL) && (bp->brdattr & BRD_ANGELANONYMOUS) &&
-	vans("要使用小天使匿名推文嗎？ [Y/n]: ") != 'n')
+	vans("要使用小天使匿名" COMMENT_STR "嗎？ [Y/n]: ") != 'n')
     {
 	// angel push
 	mynick[0] = 0;
@@ -3285,15 +3275,15 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
         vtextarea_opts_t opts = {
             .line_prompt = already_voted ?
                 ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET " (TAB/^O 改為多行)" :
-                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET " (TAB/^O 改為多行)",
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (TAB/^O 改為多行)" :
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (TAB/^O 改為多行)",
             .prompt = already_voted ?
                 ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
                 " (Enter換行, ^X送出, ^C取消)" :
-                ANSI_COLOR(1;36) "請輸入留言" ANSI_RESET
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
                 " (Enter換行, ^X送出, ^C取消)",
-            .caption = " 留言 ",
+            .caption = " " COMMENT_STR " ",
             .line_prefix = prefix,
             .max_rows = COMMENT_MAX_LINES,
             .width = COMMENT_LINE_LEN,
@@ -3355,9 +3345,9 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 
     if (forced) {
 	bof_modlog_t log;
-	bof_modlog_init(&log, "禁推時強制推文");
+	bof_modlog_init(&log, "禁止" COMMENT_STR "時強制" COMMENT_STR);
 	bof_modlog_add_post(&log, fhdr);
-	bof_modlog_add(&log, "推文", "%s %s", ctype[type], msg);
+	bof_modlog_add(&log, COMMENT_STR, "%s %s", ctype[type], msg);
 	modlog(bp->brdname, NULL, &log);
     }
 
@@ -4836,7 +4826,7 @@ view_postinfo(int ent, const fileheader_t * fhdr,
 	        prints("│ 價值:無");
 	    else
 	        prints("│ 價值:%d " MONEYNAME, m);
-	    prints("  留言:%u  推:%d  噓:%d", (unsigned)fhdr->comments,
+	    prints("  " COMMENT_STR ":%u  推:%d  噓:%d", (unsigned)fhdr->comments,
 	           up, down);
 	    if (BOF_FILES_ARE_CACHE)
 	        prints("  轉錄:%d", crossposts);
@@ -4872,8 +4862,8 @@ view_postinfo(int ent, const fileheader_t * fhdr,
             cmds[n++] = (cmd_t){ 'Q', show_money ? "日期列表" : "價格列表",
                                  "切換文章列表顯示價格或日期",
                                  NULL, 0, CMD_PRIO_HIGH };
-            cmds[n++] = (cmd_t){ 'C', by_comments ? "推噓列表" : "留言數列表",
-                                 "切換文章列表顯示留言數或推噓分數",
+            cmds[n++] = (cmd_t){ 'C', by_comments ? "推噓列表" : COMMENT_STR "數列表",
+                                 "切換文章列表顯示" COMMENT_STR "數或推噓分數",
                                  NULL, 0, CMD_PRIO_HIGH };
             if (BOF_FILES_ARE_CACHE)
                 cmds[n++] = (cmd_t){ 'V', "推噓明細", "查看本文章的評分明細",
@@ -4914,7 +4904,7 @@ view_postinfo(int ent, const fileheader_t * fhdr,
 	        vmsg("文章列表改為顯示推噓分數 (推 - 噓)");
 	    } else {
 	        currscorelistmode = SCORE_LISTMODE_COMMENTS;
-	        vmsg("文章列表改為顯示留言數");
+	        vmsg("文章列表改為顯示" COMMENT_STR "數");
 	    }
 	}
      }
@@ -5345,10 +5335,10 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
              IS_ENABLED(CONFIG_COMMENT_EDIT) ? "" : " [M]刪特定文字",
              IS_ENABLED(CONFIG_SUSPICIOUS_MARK) ? " [S]標記待證" : "",
 #ifdef USE_COMMENTD
-             " [V]留言管理");
+             " [V]" COMMENT_STR "管理");
 #else
              IS_ENABLED(CONFIG_COMMENT_MODERATION) ?
-             " [V]留言管理" : "");
+             " [V]" COMMENT_STR "管理" : "");
 #endif
 
     if (currstat == RMAIL)
@@ -5419,7 +5409,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
         fhdr->filename[0] == '.' || !fhdr->filename[0])
         return DONOTHING;
 
-    int ans = vans("檢舉: [1] 這篇文章 [2] 文章中的推文 [q] 取消: ");
+    int ans = vans("檢舉: [1] 這篇文章 [2] 文章中的" COMMENT_STR " [q] 取消: ");
     if (ans == '2') {
         if (!psb_pick_comment(currboard, direct, ent, fhdr, &c))
             return FULLUPDATE;
@@ -5429,12 +5419,12 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
     }
 
     clear();
-    vs_hdr2(floor ? "檢舉推文" : "檢舉文章", currboard);
+    vs_hdr2(floor ? "檢舉" COMMENT_STR : "檢舉文章", currboard);
     mvprints(2, 0, "文章: %.*s", t_columns - 8, fhdr->title);
     if (floor) {
         char line[sizeof(c.content)];
         psb_comment_line(line, sizeof(line), c.content);
-        mvprints(3, 0, "推文 #%d %s: %.*s", floor, c.creator,
+        mvprints(3, 0, COMMENT_STR " #%d %s: %.*s", floor, c.creator,
                  t_columns > 30 ? t_columns - 30 : 0, line);
     }
     mvouts(5, 0, "檢舉會送給本看板的板主，板主不會看到檢舉人是誰。\n"
@@ -5535,7 +5525,7 @@ const cmd_t read_comms[] = {
     { Ctrl('P'), "發表", "發表新文章", bbs_cmd_new_post, 0, CMD_PRIO_HIGH },
     { 'y', "回應", "回覆文章或參與連署", bbs_cmd_reply_post, 0, CMD_PRIO_HIGH, true },
     { 'Y', NULL, NULL, bbs_cmd_reply_post, 0, CMD_PRIO_NONE, true },
-    { 'X', "推文", "推薦或評論文章", bbs_cmd_comment, 0, CMD_PRIO_HIGH, true },
+    { 'X', COMMENT_STR, "推薦或評論文章", bbs_cmd_comment, 0, CMD_PRIO_HIGH, true },
     { '%', IS_ENABLED(CONFIG_RATING) ? "評分" : NULL,
       IS_ENABLED(CONFIG_RATING) ? "評分文章(推/噓)" : NULL,
       IS_ENABLED(CONFIG_RATING) ? bbs_cmd_vote_post : bbs_cmd_comment, 0,
@@ -5553,7 +5543,7 @@ const cmd_t read_comms[] = {
     { 'R', NULL, "查看投票結果", bbs_cmd_poll_results, 0, CMD_PRIO_NONE },
     { 'f', NULL, "參與看板樂透投注", bbs_cmd_join_gamble, PERM_LOGINOK, CMD_PRIO_NONE },
     { 'Q', NULL, "查詢文章詳細資訊", bbs_cmd_view_postinfo, 0, CMD_PRIO_NONE, true },
-    { Ctrl('O'), NULL, IS_ENABLED(CONFIG_REPORT_CONTENT) ? "檢舉文章或推文給板主" : NULL,
+    { Ctrl('O'), NULL, IS_ENABLED(CONFIG_REPORT_CONTENT) ? "檢舉文章或" COMMENT_STR "給板主" : NULL,
       IS_ENABLED(CONFIG_REPORT_CONTENT) ? bbs_cmd_report_post : NULL,
       PERM_LOGINOK, CMD_PRIO_NONE, true },
     { '~', NULL, "查看文章修改記錄", bbs_cmd_view_history, PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },

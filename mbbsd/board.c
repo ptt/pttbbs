@@ -752,7 +752,7 @@ bcfg_get_post_perm(const bconfig_ctx_t *cx, const BConfigItem *item GCC_UNUSED,
     char *rmsg = get_board_restriction_reason(currbid, sizeof(reason), reason);
 
     if (!pmsg && !rmsg) {
-        snprintf(buf, sz, ANSI_COLOR(1;32) "具有發文與推文權限" ANSI_RESET);
+        snprintf(buf, sz, ANSI_COLOR(1;32) "具有發文與" COMMENT_STR "權限" ANSI_RESET);
     } else if (pmsg) {
         snprintf(buf, sz, ANSI_COLOR(1;31) "★受限:" ANSI_RESET " %s", pmsg);
     } else {
@@ -992,13 +992,13 @@ bcfg_set_commentshowip(cmd_ctx_t *ctx)
     char ans[2];
     move(b_lines - 2, 0); clrtobot();
     if (getdata(b_lines - 1, 0, (bp->brdattr & BRD_COMMENT_SHOWIP) ?
-            ANSI_COLOR(1;32) " --- 確定要停止記錄推文 IP 嗎?" ANSI_RESET " [y/N]: " :
-            ANSI_COLOR(1;31) " +++ 確定要記錄推文 IP 嗎?" ANSI_RESET " [y/N]: ",
+            ANSI_COLOR(1;32) " --- 確定要停止記錄" COMMENT_STR " IP 嗎?" ANSI_RESET " [y/N]: " :
+            ANSI_COLOR(1;31) " +++ 確定要記錄" COMMENT_STR " IP 嗎?" ANSI_RESET " [y/N]: ",
             ans, sizeof(ans), LCECHO) < 1 || ans[0] != 'y')
         return 0;
     bp->brdattr ^= BRD_COMMENT_SHOWIP;
     cx->touched = 1;
-    vmsg((bp->brdattr & BRD_COMMENT_SHOWIP) ? " 注意: 開始記錄推文IP" : " 注意: 已停止記錄推文IP");
+    vmsg((bp->brdattr & BRD_COMMENT_SHOWIP) ? " 注意: 開始記錄" COMMENT_STR "IP" : " 注意: 已停止記錄" COMMENT_STR "IP");
 #endif
     return 0;
 }
@@ -1147,10 +1147,10 @@ bcfg_show_post_perm(cmd_ctx_t *ctx GCC_UNUSED)
     const char *pmsg = postperm_msg(currboard);
     char *rmsg = get_board_restriction_reason(currbid, sizeof(reason), reason);
     if (!pmsg && !rmsg) {
-        snprintf(buf, sizeof(buf), "您的登入: %d 次, 退文: %d 篇, 目前具有發文推文權限。",
+        snprintf(buf, sizeof(buf), "您的登入: %d 次, 退文: %d 篇, 目前具有發文" COMMENT_STR "權限。",
                  (int)cuser.numlogindays, (int)cuser.badpost);
     } else {
-        snprintf(buf, sizeof(buf), "您的登入: %d 次, 退文: %d 篇, 無發文推文權限 (%s)。",
+        snprintf(buf, sizeof(buf), "您的登入: %d 次, 退文: %d 篇, 無發文" COMMENT_STR "權限 (%s)。",
                  (int)cuser.numlogindays, (int)cuser.badpost, pmsg ? pmsg : rmsg);
     }
     vmsg(buf);
@@ -1378,7 +1378,7 @@ static const BConfigItem bconfig_items[] = {
     { 0,   "未滿十八歲進入", ANSI_COLOR(1) "禁止" ANSI_RESET, "允許", BRD_OVER18, PERM_BM, NULL, bcfg_set_over18 },
     { 0,   "[發文條件] 登入次數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_logins, bcfg_set_post_logins },
     { 0,   "[發文條件] 退文篇數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_badpost, bcfg_set_post_badpost },
-    { 0,   "個人發文推文權限", NULL, NULL, 0, 0, bcfg_get_post_perm, bcfg_show_post_perm },
+    { 0,   "個人發文" COMMENT_STR "權限", NULL, NULL, 0, 0, bcfg_get_post_perm, bcfg_show_post_perm },
     { 0,   "預設連署限制 (登入/退文)", NULL, NULL, 0, PERM_BM, bcfg_get_petition_limits, bcfg_set_petition_limits },
     // Changes are put in the modlog by edit_muted_list_for_board().
     { 'w', "[名單] 設定禁言名單(水桶)", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_muted },
@@ -1616,12 +1616,10 @@ static const cmd_t bconfig_edit_cmds[] = {
     { 'd', NULL, "切換是否開放自刪文章", bconfig_cmd_hotkey, PERM_SELFDEL, CMD_PRIO_NONE, true },
 #if IS_ENABLED(CONFIG_RATING)
     { 'z', NULL, "切換是否開放評分", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'r', NULL, "切換是否開放留言", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-#else
-    { 'r', NULL, "切換是否開放推文", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #endif
+    { 'r', NULL, "切換是否開放" COMMENT_STR, bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #if IS_ENABLED(CONFIG_COMMENT_EDIT)
-    { 'u', NULL, "切換留言是否開放自刪與修改", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
+    { 'u', NULL, "切換" COMMENT_STR "是否開放自刪與修改", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #endif
     { 's', NULL, "切換是否開放噓文", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #if IS_ENABLED(CONFIG_RATING)
