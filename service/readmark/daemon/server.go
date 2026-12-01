@@ -184,10 +184,17 @@ func (s *Server) LogStats(period time.Duration) {
 			return
 		}
 		if l := s.stats.line(false); l != "" {
-			log.Printf("[readmark.svc] stats %s:%s unread_cache=%d/%d", period, l,
-				s.store.UnreadHits.Load(), s.store.UnreadCalls.Load())
+			log.Printf("[readmark.svc] stats %s:%s %s", period, l, s.cacheLine())
 		}
 	}
+}
+
+// cacheLine tells how the persons kept in memory serve (since start).
+func (s *Server) cacheLine() string {
+	n, bytes := s.store.CacheStats()
+	return fmt.Sprintf("person cache: unread %d of %d, board %d of %d, %d persons %dMB",
+		s.store.UnreadHits.Load(), s.store.UnreadCalls.Load(),
+		s.store.BoardHits.Load(), s.store.BoardCalls.Load(), n, bytes>>20)
 }
 
 // IsSocketOccupied tells whether another instance is listening there.
@@ -369,9 +376,9 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, nil)
 	case "METRICS":
-		text := fmt.Sprintf("up %s\nsince start:%s\nunread cache: %d of %d\n\n%s",
+		text := fmt.Sprintf("up %s\nsince start:%s\n%s\n\n%s",
 			time.Since(s.started).Round(time.Second), s.stats.line(true),
-			s.store.UnreadHits.Load(), s.store.UnreadCalls.Load(), s.store.Metrics())
+			s.cacheLine(), s.store.Metrics())
 		reply(w, []byte(text))
 	case "SAVE":
 		nosync := len(f) == 5 && f[4] == "nosync"

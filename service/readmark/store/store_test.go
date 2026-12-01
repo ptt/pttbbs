@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -257,6 +258,105 @@ func TestSaveManyBoards(t *testing.T) {
 	for _, b := range got {
 		if (b.BID <= 40) != b.Covered(now-100) || (b.BID > 20) != b.Covered(now-50) {
 			t.Fatalf("board %d: %+v", b.BID, b)
+		}
+	}
+}
+
+// A person seen is kept: a save updates the boards kept, LoadBoard is
+// answered from them, another account of the name drops them.
+func TestPersonCache(t *testing.T) {
+	s := open(t)
+	now := uint32(time.Now().Unix())
+	s.now = func() time.Time { return time.Unix(int64(now), 0) }
+	if err := s.Save("tester", 1, []marks.Board{{BID: 1, W: now - 100}}); err != nil {
+		t.Fatal(err)
+	}
+	last := []uint32{now - 50, now - 60}
+	if _, _, bits, _ := s.Unread("tester", 1, last, now); bits[0] != 0b11 {
+		t.Fatalf("bits %b", bits)
+	}
+	if err := s.Save("tester", 1, []marks.Board{{BID: 2, W: now - 60}}); err != nil {
+		t.Fatal(err)
+	}
+	hits := s.UnreadHits.Load()
+	if _, _, bits, _ := s.Unread("tester", 1, last, now+1); bits[0] != 0b01 || s.UnreadHits.Load() != hits+1 {
+		t.Fatalf("after save: %b, hits %d", bits, s.UnreadHits.Load()-hits)
+	}
+	if b, err := s.LoadBoard("tester", 1, 2); err != nil || b == nil || b.W != now-60 || s.BoardHits.Load() != 1 {
+		t.Fatalf("LoadBoard %+v %v hits %d", b, err, s.BoardHits.Load())
+	}
+	if b, _ := s.LoadBoard("tester", 1, 3); b != nil {
+		t.Fatalf("board 3: %+v", b)
+	}
+	// Another account of the same name.
+	if b, _ := s.LoadBoard("tester", 2, 2); b != nil {
+		t.Fatalf("other account: %+v", b)
+	}
+	if n, _ := s.CacheStats(); n != 0 {
+		t.Fatalf("kept %d", n)
+	}
+}
+
+func TestSyncLoop(t *testing.T) {
+	s, err := OpenWith(t.TempDir(), Options{SyncEvery: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Save("tester", 1, []marks.Board{{BID: 1, W: uint32(time.Now().Unix())}}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.dirty.Load() {
+		t.Fatal("not dirty after save")
+	}
+	for i := 0; i < 100 && s.dirty.Load(); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.dirty.Load() {
+		t.Fatal("not synced")
+	}
+}
+
+func TestPersonCacheConcurrent(t *testing.T) {
+	s, err := OpenWith(t.TempDir(), Options{CacheUsers: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := uint32(time.Now().Unix())
+	last := make([]uint32, 50)
+	for i := range last {
+		last[i] = now - uint32(i)
+	}
+	ids := []string{"alpha", "bravo", "charlie", "delta", "echo"}
+	done := make(chan bool)
+	for g := 0; g < 8; g++ {
+		go func(g int) {
+			for i := 0; i < 200; i++ {
+				id := ids[(g+i)%len(ids)]
+				bid := uint32(i%50 + 1)
+				switch i % 3 {
+				case 0:
+					s.Save(id, 1, []marks.Board{{BID: bid, W: now - uint32(i)}})
+				case 1:
+					s.Unread(id, 1, last, now+uint32(i))
+				default:
+					s.LoadBoard(id, 1, bid)
+				}
+			}
+			done <- true
+		}(g)
+	}
+	for g := 0; g < 8; g++ {
+		<-done
+	}
+	// What is kept agrees with the database.
+	for _, id := range ids {
+		_, _, bits, _ := s.Unread(id, 1, last, now+1000)
+		s.persons.drop(id)
+		_, _, fresh, _ := s.Unread(id, 1, last, now+1000)
+		if !bytes.Equal(bits, fresh) {
+			t.Fatalf("%s: kept %x, database %x", id, bits, fresh)
 		}
 	}
 }

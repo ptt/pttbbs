@@ -32,7 +32,9 @@ func main() {
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
 	cacheMB := flag.Int("cache-mb", 512, "Pebble block cache, in MB")
-	cacheUsers := flag.Int("cache-users", 50000, "persons whose unread boards are cached")
+	cacheUsers := flag.Int("cache-users", 100000, "persons whose boards are kept in memory")
+	cachePersonsMB := flag.Int("cache-persons-mb", 1024, "memory of the boards kept, in MB")
+	syncEvery := flag.Duration("sync-interval", time.Second, "how often saves are synced (below 0: each)")
 	gcPercent := flag.Int("gcpercent", 400, "GOGC: the heap is small, the merges allocate much")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6061), off if empty")
 	flag.Parse()
@@ -75,9 +77,11 @@ func main() {
 
 	var srv *daemon.Server
 	st, err := store.OpenWith(store.Dir(*bbsHome), store.Options{
-		CacheMB:    *cacheMB,
-		CacheUsers: *cacheUsers,
-		BRCFile:    brcFile(*bbsHome),
+		CacheMB:        *cacheMB,
+		CacheUsers:     *cacheUsers,
+		CachePersonsMB: *cachePersonsMB,
+		SyncEvery:      *syncEvery,
+		BRCFile:        brcFile(*bbsHome),
 		OnBRCMerge: func(d time.Duration, boards, bytes int) {
 			srv.Record("brc_merge", d, boards, bytes)
 		},
