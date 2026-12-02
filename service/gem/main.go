@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +49,13 @@ var (
 func init() {
 	flag.BoolVar(flagDebug, "debug", false, "Alias for -D")
 	flag.StringVar(flagConfig, "c", "", "Alias for -config")
+}
+
+// goroutines are the stacks of all goroutines.
+func goroutines() string {
+	var b strings.Builder
+	pprof.Lookup("goroutine").WriteTo(&b, 2)
+	return b.String()
 }
 
 func forkDaemon(logPath string) error {
@@ -196,7 +205,15 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	s := <-sig
-	log.Printf("[gem.svc] %v: stopping", s)
+	log.Printf("[gem.svc] %v: stopping (again: log the goroutines; a third time: exit)", s)
+	go func() {
+		<-sig
+		log.Printf("[gem.svc] still stopping: %s; the goroutines:\n%s", cmp.Or(srv.Running(), "no command running"), goroutines())
+		<-sig
+		// Pebble recovers what was written from its WAL.
+		log.Printf("[gem.svc] exiting without closing the database")
+		os.Exit(1)
+	}()
 	start := time.Now()
 	srv.Stop()
 	served := time.Since(start)

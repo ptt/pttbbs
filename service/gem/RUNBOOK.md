@@ -170,6 +170,19 @@ mbbsd 會讀的畫面檔：
 - 新增 `etc/Welcome_login.N` 後，要等 `bin/account`（每小時）重新數張數才
   會輪到它。
 
+## 停不下來
+
+`pkill -TERM -x gem.svc` 後 gem.svc 會等跑到一半的命令做完、再關資料庫，
+等待中每 5 秒在 log 寫一行在等什麼：
+
+- `stopping: still waiting for 1 commands: VERIFY fix (2m10s)`：在等命令。
+- `closing: still closing the contents (1 compactions, 300 MB running) after 15s`：
+  在等 Pebble 做完 compaction，通常再等一下就好。
+
+再送一次 `TERM`：把所有 goroutine 的 stack 寫進 log（找它卡在哪）；送第三次：
+直接結束，不關資料庫。Pebble 下次啟動會用 WAL 補回已寫入的資料，但跑到
+一半的命令可能只做了一部分，之後跑一次 `gem.ctl verify`。
+
 ## 常見狀況
 
 - `gem.ctl verify` 有錯：先 `gem.ctl backup`，再 `gem.ctl verify -fix`。

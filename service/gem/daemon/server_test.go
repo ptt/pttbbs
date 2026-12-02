@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"pttbbs/gem/client"
 	"pttbbs/gem/storage"
@@ -423,5 +424,19 @@ func TestLockProtocol(t *testing.T) {
 	}
 	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "second"), []byte("x")); err != nil {
 		t.Errorf("ADD after unlocking: %v", err)
+	}
+}
+
+func TestRunning(t *testing.T) {
+	s := New(Config{}, nil)
+	if got := s.Running(); got != "" {
+		t.Fatalf("idle: %q", got)
+	}
+	long := strings.Repeat("x", 100)
+	s.running[&request{args: []string{"VERIFY", "fix"}}] = time.Now().Add(-time.Minute)
+	s.running[&request{args: []string{"GET", long}}] = time.Now()
+	got := s.Running()
+	if !strings.HasPrefix(got, "2 commands: VERIFY fix (1m0s), GET x") || !strings.Contains(got, "...") {
+		t.Fatalf("got %q", got)
 	}
 }

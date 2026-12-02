@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type Server struct {
 	ln       net.Listener
 	quit     chan struct{}
 	wg       sync.WaitGroup
+	runMu    sync.Mutex
+	running  map[*request]time.Time // the commands running, since when
 	connsMu  sync.Mutex
 	conns    map[net.Conn]struct{}
 	importMu sync.Mutex
@@ -76,7 +79,7 @@ func New(cfg Config, st *storage.Store) *Server {
 		cfg.Workers = 8
 	}
 	return &Server{cfg: cfg, st: st, quit: make(chan struct{}), conns: map[net.Conn]struct{}{}, imports: map[string]bool{},
-		stats: svcstats.New()}
+		running: map[*request]time.Time{}, stats: svcstats.New()}
 }
 
 // IsSocketOccupied tells whether a server answers on socketPath.
@@ -122,7 +125,8 @@ func (s *Server) Start() error {
 }
 
 // Stop stops accepting, closes the connections and waits for the commands
-// running (an import is cut at its next directory).
+// running (an import is cut at its next directory), telling which every
+// 5 seconds.
 func (s *Server) Stop() {
 	close(s.quit)
 	if s.ln != nil {
@@ -133,7 +137,51 @@ func (s *Server) Stop() {
 		c.Close()
 	}
 	s.connsMu.Unlock()
-	s.wg.Wait()
+	if r := s.Running(); r != "" {
+		log.Printf("[gem.svc] stopping: waiting for %s", r)
+	}
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			log.Printf("[gem.svc] stopping: still waiting for %s", s.Running())
+		}
+	}
+}
+
+// Running tells the commands running, longest first ("" if none).
+func (s *Server) Running() string {
+	type cmd struct {
+		args string
+		d    time.Duration
+	}
+	s.runMu.Lock()
+	cmds := make([]cmd, 0, len(s.running))
+	for q, t := range s.running {
+		a := strings.Join(q.args, " ")
+		if len(a) > 80 {
+			a = a[:80] + "..."
+		}
+		cmds = append(cmds, cmd{a, time.Since(t)})
+	}
+	s.runMu.Unlock()
+	if len(cmds) == 0 {
+		return ""
+	}
+	sort.Slice(cmds, func(i, j int) bool { return cmds[i].d > cmds[j].d })
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = fmt.Sprintf("%s (%v)", c.args, c.d.Round(time.Second))
+	}
+	return fmt.Sprintf("%d commands: %s", len(cmds), strings.Join(out, ", "))
 }
 
 func (s *Server) acceptLoop() {
@@ -319,6 +367,14 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	q := &request{args: args, r: r, w: w}
 	start := time.Now()
+	s.runMu.Lock()
+	s.running[q] = start
+	s.runMu.Unlock()
+	defer func() {
+		s.runMu.Lock()
+		delete(s.running, q)
+		s.runMu.Unlock()
+	}()
 	err = s.dispatch(q)
 	if err != nil {
 		q.fail(err)
@@ -939,7 +995,9 @@ func (s *Server) dispatch(q *request) error {
 			Board:   board,
 			Workers: s.cfg.Workers,
 			Stop:    s.quit,
-			Logf:    func(f string, args ...any) { log.Printf("[gem.svc] import-digest %s: "+f, append([]any{board}, args...)...) },
+			Logf: func(f string, args ...any) {
+				log.Printf("[gem.svc] import-digest %s: "+f, append([]any{board}, args...)...)
+			},
 		}
 		if len(a) >= 2 {
 			if !filepath.IsAbs(a[1]) {

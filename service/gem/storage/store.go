@@ -419,33 +419,67 @@ func (s *Store) loadMeta() error {
 	return s.db.Set(keyVersion, binary.AppendUvarint(nil, schemaVersion), pebble.Sync)
 }
 
-// Close stops the reaper and closes the database.
+// Close stops the reaper and closes the database, logging what it waits
+// for when slow.
 func (s *Store) Close() error {
 	if s.closed.Swap(true) {
 		return nil
 	}
 	start := time.Now()
-	close(s.reapStop)
-	<-s.reapDone
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	reaped := time.Since(start)
 	var err error
-	if !s.opts.ReadOnly {
-		err = s.data.Flush()
-		if err2 := s.db.Flush(); err == nil {
-			err = err2
+	keep := func(e error) {
+		if err == nil {
+			err = e
 		}
-		log.Printf("[gem.svc] closing: reaper and writers %v, flush %v", reaped.Round(time.Millisecond),
-			(time.Since(start) - reaped).Round(time.Millisecond))
 	}
-	if err2 := s.data.Close(); err == nil {
-		err = err2
+	closing("waiting for the reaper", func() {
+		close(s.reapStop)
+		<-s.reapDone
+	})
+	closing("waiting for the writer", s.wmu.Lock)
+	defer s.wmu.Unlock()
+	if !s.opts.ReadOnly {
+		closing("flushing the contents", func() { keep(s.data.Flush()) })
+		closing("flushing the index", func() { keep(s.db.Flush()) })
 	}
-	if err2 := s.db.Close(); err == nil {
-		err = err2
+	// Pebble waits for the compactions running.
+	for _, d := range []struct {
+		name string
+		db   *pebble.DB
+	}{{"contents", s.data}, {"index", s.db}} {
+		m := d.db.Metrics()
+		what := fmt.Sprintf("closing the %s (%d compactions, %d MB running)",
+			d.name, m.Compact.NumInProgress, m.Compact.InProgressBytes>>20)
+		closing(what, func() { keep(d.db.Close()) })
+	}
+	if d := time.Since(start); d > time.Second {
+		log.Printf("[gem.svc] closed the database in %v", d.Round(time.Millisecond))
 	}
 	return err
+}
+
+// closing runs f, logging every 5 seconds while it runs, and how long it
+// took if over a second.
+func closing(what string, f func()) {
+	start := time.Now()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			if d := time.Since(start); d > time.Second {
+				log.Printf("[gem.svc] closing: %s took %v", what, d.Round(time.Millisecond))
+			}
+			return
+		case <-t.C:
+			log.Printf("[gem.svc] closing: still %s after %v", what, time.Since(start).Round(time.Second))
+		}
+	}
 }
 
 // ContentsDir is where the contents are kept, next to the index in dir.
