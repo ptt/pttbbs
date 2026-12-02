@@ -375,16 +375,18 @@ comment_set_pref_theme(int theme_idx)
  * The lines nest.svc writes for a comment (FormatCommentBlock):
  *   RS[*][-|!]userid|[~]No|MM/DD/YYYY HH:MM|[ip]|text
  *   RS[*]+userid|text      (further lines)
+ *   RS[*]\userid|text      (the line above goes on: a soft wrap)
  * RS is COMMENT_LINE_MARK, which editors drop, so no article line is taken
  * for a comment. "*": by the OP, "-": deleted, "!": removed, "~": edited,
- * "+": a further line. The fields before the text never have '|': they are
- * read forward, then the text is printed as it comes. Further lines repeat
- * the userid, so each line is drawn on its own.
+ * "+": a further line, "\": the rest of the line above. The fields before
+ * the text never have '|': they are read forward, then the text is printed
+ * as it comes. Further lines repeat the userid, so each line is drawn alone.
  */
 #define COMMENT_OP_MARK      '*'
 #define COMMENT_DELETED_MARK '-'
 #define COMMENT_REMOVED_MARK '!'
 #define COMMENT_MORE_MARK    '+'
+#define COMMENT_CONT_MARK    '\\'
 #define COMMENT_DATE_LEN     16  /* "MM/DD/YYYY HH:MM" */
 
 typedef struct {
@@ -439,8 +441,9 @@ typedef struct {
     int user_len;
 } comment_more_t;
 
-/* Reads further line "RS[*]+userid|text" (up to end) into m: returns the
- * length of its prefix up to the '|', or 0 if line is not one. */
+/* Reads further line "RS[*]+userid|text" or "RS[*]\userid|text" (up to
+ * end) into m: returns the length of its prefix up to the '|', or 0 if line
+ * is not one. */
 static int
 parse_body_prefix(const unsigned char *line, const unsigned char *end,
                   comment_more_t *m)
@@ -450,8 +453,9 @@ parse_body_prefix(const unsigned char *line, const unsigned char *end,
         return 0;
     m->is_op = (p < end && *p == COMMENT_OP_MARK);
     p += m->is_op;
-    if (p >= end || *p++ != COMMENT_MORE_MARK)
+    if (p >= end || (*p != COMMENT_MORE_MARK && *p != COMMENT_CONT_MARK))
         return 0;
+    p++;
     m->user = (const char *)p;
     while (p < end && *p != '|' && *p != '\n')
         p++;
