@@ -23,6 +23,12 @@ get_bbshome(void)
 }
 
 const char *
+get_dir_svc_tmp(void)
+{
+    return DIR_SVC_TMP;
+}
+
+const char *
 get_userid_by_uid(int uid)
 {
     if (!SHM || uid <= 0 || uid > MAX_USERS) {

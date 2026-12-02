@@ -32,6 +32,8 @@ void scratch_cleanup(void);
 /* Removes the scratch of processes gone (BBS start); reports what else is
  * in tmp/. Returns how many were removed. */
 int scratch_purge(FILE *report);
+/* DIR_SVC_TMP/name, of a service (DIR_SVC_TMP made if needed). */
+void svc_tmp_path(char *buf, size_t sz, const char *name);
 /* dir/name, dir one of DIR_PURGED_* (made if needed). */
 void purged_path(char *buf, size_t sz, const char *dir, const char *name);
 
@@ -370,6 +372,7 @@ void user_flags_str(const userec_t *u, char *buf, size_t sz);
 
 /* cgo.c */
 const char *get_bbshome(void);
+const char *get_dir_svc_tmp(void);
 const char *get_userid_by_uid(int uid);
 int get_uid_by_userid(const char *userid);
 int get_ushm_size(void);

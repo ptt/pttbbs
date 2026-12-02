@@ -27,3 +27,9 @@ func TestUTF8ToBig5(t *testing.T) {
 		t.Errorf("Big5ToUTF8 mismatch: expected %q, got %q", utf8Text, converted)
 	}
 }
+
+func TestSvcTmpPath(t *testing.T) {
+	if got := SvcTmpPath("readmark"); got != "tmp/svc/readmark" {
+		t.Fatalf("got %q", got)
+	}
+}

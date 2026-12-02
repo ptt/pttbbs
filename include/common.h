@@ -54,10 +54,13 @@
 #define FN_USEBOARD     "usboard"       /* ¬ÝªO²Î­p */
 #define FN_TOPSONG      "etc/topsong"
 
-/* tmp/ is only for scratch (common/bbs/scratch.c), cleared as the BBS
- * starts. What is kept after an account or a board is removed goes to
- * purged/ (rotatelog snapshots it), caches to cache/. */
+/* tmp/ is memory (mount a tmpfs there), lost on a reboot: the scratch of
+ * processes, tmp/<pid>/ (common/bbs/scratch.c), cleared as the BBS starts,
+ * and what services want fast, DIR_SVC_TMP/<service>/ (svc_tmp_path()).
+ * What is kept after an account or a board is removed goes to purged/
+ * (rotatelog snapshots it), caches to cache/. */
 #define DIR_SCRATCH       "tmp"
+#define DIR_SVC_TMP       "tmp/svc"
 #define DIR_PURGED_HOME   "purged/home"
 #define DIR_PURGED_BOARDS "purged/boards"
 #define DIR_PURGED_SONGS  "purged/songs"

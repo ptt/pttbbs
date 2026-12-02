@@ -1,7 +1,8 @@
 // Scratch files of a process: tmp/<pid>/, removed when it exits
 // (scratch_cleanup()) and, for processes gone without it, when the BBS
-// starts (scratch_purge(), from shmctl init). Nothing else goes in tmp/:
-// what is kept goes to purged/, caches to cache/.
+// starts (scratch_purge(), from shmctl init). tmp/ is best a tmpfs; its
+// tmp/svc/<service>/ (svc_tmp_path()) are services', not purged. Nothing
+// else goes in tmp/: what is kept goes to purged/, caches to cache/.
 
 #include "bbs.h"
 
@@ -27,6 +28,14 @@ void
 scratch_path(char *buf, size_t sz, const char *name)
 {
     snprintf(buf, sz, "%s/%s", scratch_dir(), name);
+}
+
+void
+svc_tmp_path(char *buf, size_t sz, const char *name)
+{
+    Mkdir(DIR_SCRATCH);
+    Mkdir(DIR_SVC_TMP);
+    snprintf(buf, sz, "%s/%s", DIR_SVC_TMP, name);
 }
 
 void
@@ -57,7 +66,8 @@ scratch_purge(FILE *report)
         return Mkdir(DIR_SCRATCH) == 0 ? 0 : -1;
     while ((de = readdir(d))) {
         long pid = pid_of(de->d_name);
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") ||
+            !strcmp(de->d_name, &DIR_SVC_TMP[sizeof(DIR_SCRATCH)])) // svc
             continue;
         // Not ours (e.g. what was kept in tmp/ before purged/): left as it
         // is, for the operator to move.

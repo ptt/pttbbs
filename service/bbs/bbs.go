@@ -353,6 +353,12 @@ func (c *SHMClient) GetBoards() []BoardInfo {
 	return boards
 }
 
+// SvcTmpPath is DIR_SVC_TMP/name, relative to BBSHOME: memory (tmp/ is
+// best a tmpfs) for what service name wants fast and may lose to a reboot.
+func SvcTmpPath(name string) string {
+	return C.GoString(C.get_dir_svc_tmp()) + "/" + name
+}
+
 // BRCPaths returns where mbbsd/brc.c keeps the read records of userid (as
 // registered): in BRCSTORE_DIR, and in the home; relative to BBSHOME.
 func BRCPaths(userid string) (store, home string) {
