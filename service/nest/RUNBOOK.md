@@ -56,7 +56,7 @@ log = ~/log/nest.backup.log
 
 ## 整個 db 壞掉：全部換成備份
 
-1. 停 BBS 和會寫看板的 cron，`pkill -TERM -x nest.svc`，確認
+1. 停 BBS 和會寫看板的 cron，`nest.ctl stop`（等到 nest.svc 真的結束才回來），確認
    `nest.ctl ping` 失敗。
 2. `mv db/nest.db db/nest.db.broken`
 3. `mkdir db/nest.db && cp -a backup/nest/shard-0/daily-<日期>/. db/nest.db/`

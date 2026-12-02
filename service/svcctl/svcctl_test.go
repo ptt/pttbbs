@@ -24,6 +24,8 @@ import (
 //	serve      listen on $SVCCTL_TEST_SOCK, answer "ping" with "pong" and
 //	           remove the socket on SIGTERM
 //	dirty      like serve, but exit on SIGTERM leaving the socket file behind
+//	slowexit   like serve, but on SIGTERM remove the socket at once and exit
+//	           only a second later
 //	fail       exit 1 without starting
 const (
 	envMode = "SVCCTL_TEST_MODE"
@@ -48,6 +50,8 @@ func TestMain(m *testing.M) {
 		serve(true)
 	case "dirty":
 		serve(false)
+	case "slowexit":
+		serveSlowExit()
 	case "fail":
 		fmt.Fprintln(os.Stderr, "fake.svc: bad config")
 		os.Exit(1)
@@ -77,6 +81,36 @@ func serve(clean bool) {
 		c, err := l.Accept()
 		if err != nil {
 			continue
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			line, _ := bufio.NewReader(c).ReadString('\n')
+			if strings.TrimSpace(line) == "ping" {
+				fmt.Fprintln(c, "pong")
+			}
+		}(c)
+	}
+}
+
+func serveSlowExit() {
+	sock := os.Getenv(envSock)
+	_ = os.Remove(sock)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		os.Exit(1)
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM)
+	go func() {
+		<-sig
+		l.Close()
+		time.Sleep(time.Second) // Still flushing after the socket is gone.
+		os.Exit(0)
+	}()
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			select {} // Closed; wait for the exit.
 		}
 		go func(c net.Conn) {
 			defer c.Close()
@@ -245,5 +279,77 @@ func TestMainArgs(t *testing.T) {
 	}
 	if pid, err := ServerPID(sock); err == nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
+func stopFake(t *testing.T) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := Stop(Options{
+		Name:    "fake.svc",
+		Socket:  os.Getenv(envSock),
+		Timeout: 5 * time.Second,
+		Stdout:  &out,
+		Stderr:  &out,
+	})
+	return out.String(), err
+}
+
+func TestStop(t *testing.T) {
+	for _, mode := range []string{"serve", "dirty", "slowexit"} {
+		t.Run(mode, func(t *testing.T) {
+			sock := setup(t)
+			pid := startServer(t, mode)
+			start := time.Now()
+			out, err := stopFake(t)
+			if err != nil {
+				t.Fatalf("Stop: %v\n%s", err, out)
+			}
+			if processAlive(pid) {
+				t.Errorf("pid %d still alive after Stop\n%s", pid, out)
+			}
+			if mode == "slowexit" && time.Since(start) < time.Second {
+				t.Errorf("Stop returned in %v, before the process exited\n%s", time.Since(start), out)
+			}
+			if _, err := os.Lstat(sock); !os.IsNotExist(err) {
+				t.Errorf("%s left behind: %v", sock, err)
+			}
+			if !strings.Contains(out, "stopped") {
+				t.Errorf("output lacks 'stopped':\n%s", out)
+			}
+		})
+	}
+}
+
+func TestStopNotRunning(t *testing.T) {
+	setup(t)
+	out, err := stopFake(t)
+	if err != nil {
+		t.Fatalf("Stop: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "not running") {
+		t.Errorf("output lacks 'not running':\n%s", out)
+	}
+}
+
+func TestStopMainArgs(t *testing.T) {
+	sock := setup(t)
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{nil, 0},
+		{[]string{"-timeout", "5s"}, 0},
+		{[]string{"-timeout=5s"}, 0},
+		{[]string{"-timeout"}, 2},
+		{[]string{"-timeout", "soon"}, 2},
+		{[]string{"extra"}, 2},
+		{[]string{"-h"}, 2},
+	} {
+		var out bytes.Buffer
+		code := StopMain(Options{Name: "fake.svc", Socket: sock, Stdout: &out, Stderr: &out}, tc.args)
+		if code != tc.code {
+			t.Errorf("StopMain(%q) = %d, want %d\n%s", tc.args, code, tc.code, out.String())
+		}
 	}
 }

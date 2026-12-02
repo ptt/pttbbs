@@ -65,6 +65,7 @@ Commands:
                                  ([backup] of etc/mailbox.svc.conf; -h)
   verify-backup <dir>            Check a backup read only
   ` + svcctl.Usage + `
+  ` + svcctl.StopUsage + `
 `
 
 var (
@@ -162,6 +163,9 @@ func run() int {
 		return svcctl.Main(svcctl.Options{Name: "mailbox.svc", Socket: *socket, Ping: func(s string) error {
 			return (&client.Client{Socket: s, Timeout: 5 * time.Second}).Ping()
 		}}, args)
+
+	case "stop":
+		return svcctl.StopMain(svcctl.Options{Name: "mailbox.svc", Socket: *socket}, args)
 
 	case "ping":
 		if err := cl.Ping(); err != nil {

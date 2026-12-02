@@ -323,7 +323,7 @@ left to take newer changes from.
 2. Stop gem.svc (mbbsd shows the gem areas as unavailable meanwhile), and
    make sure nothing starts it again:
    ```
-   pkill -TERM -x gem.svc
+   gem.ctl stop                    # returns once the gem.svc process has exited
    gem.ctl ping                    # must fail now
    ```
 3. Move the broken databases aside, copy the backup in:

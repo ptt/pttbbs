@@ -45,7 +45,7 @@ log = ~/log/gem.backup.log
 
 ## 整個 db 壞掉：全部換成備份
 
-1. `pkill -TERM -x gem.svc`，確認 `gem.ctl ping` 失敗。
+1. `gem.ctl stop`（等到 gem.svc 真的結束才回來），確認 `gem.ctl ping` 失敗。
 2. `cd db/gem.db && mkdir broken && mv gem.pebble contents.pebble broken/`
 3. `cp -a $BBSHOME/backup/gem/daily-<日期>/index gem.pebble`、
    `cp -a $BBSHOME/backup/gem/daily-<日期>/contents contents.pebble`
@@ -172,7 +172,7 @@ mbbsd 會讀的畫面檔：
 
 ## 停不下來
 
-`pkill -TERM -x gem.svc` 後 gem.svc 會等跑到一半的命令做完、再關資料庫，
+`gem.ctl stop`（或 `pkill -TERM -x gem.svc`）後 gem.svc 會等跑到一半的命令做完、再關資料庫，
 等待中每 5 秒在 log 寫一行在等什麼：
 
 - `stopping: still waiting for 1 commands: VERIFY fix (2m10s)`：在等命令。

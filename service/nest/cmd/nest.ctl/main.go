@@ -250,6 +250,9 @@ func run() int {
 	case "restart":
 		return svcctl.Main(svcctl.Options{Name: "nest.svc", Socket: getSocketPath(), Ping: ping}, args[1:])
 
+	case "stop":
+		return svcctl.StopMain(svcctl.Options{Name: "nest.svc", Socket: getSocketPath()}, args[1:])
+
 	case "ping":
 		resp, _, err := sendCmd("PING\n", nil)
 		if err != nil {
@@ -1784,6 +1787,7 @@ Post Identifiers:
 Usage:
   nest.ctl ping
   nest.ctl restart [-timeout D] [--] [svc args...]
+  nest.ctl stop [-timeout D]   (waits until the nest.svc process has exited)
   nest.ctl backup [name | dir]   (name: <engine data dir>/backup/<name>; default: timestamp)
   nest.ctl daily-backup [-dest DIR | -cross] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]   (defaults: [backup] of nest.svc.conf)
   nest.ctl list <community> [count [start]] [deleted]

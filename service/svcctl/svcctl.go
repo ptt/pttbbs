@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
 
-// Package svcctl implements the "restart" command shared by the *.ctl tools.
+// Package svcctl implements the "restart" and "stop" commands shared by the
+// *.ctl tools.
+//
+// A stop is the steps 1 and 2 below: it returns only after the server
+// process has really exited (its pid is checked until it is gone), or fails
+// when it does not within the timeout.
 //
 // A restart:
 //  1. connects to the service socket and finds the server process from the
@@ -61,6 +66,9 @@ type Options struct {
 // Usage is the line to add to the usage text of a *.ctl.
 const Usage = "restart [-timeout D] [--] [svc args...]  Stop the service, start it again and check it answers"
 
+// StopUsage is the line to add to the usage text of a *.ctl for "stop".
+const StopUsage = "stop [-timeout D]  Stop the service and wait until its process has exited"
+
 // Main parses the arguments after "restart", runs Restart, and returns the
 // exit code. args may start with "-timeout D" (and "--"); the rest are passed
 // to the *.svc.
@@ -68,7 +76,46 @@ func Main(opts Options, args []string) int {
 	if opts.Stderr == nil {
 		opts.Stderr = os.Stderr
 	}
-	opts.Timeout = DefaultTimeout
+	timeout, args, code := parseTimeout(&opts, "restart", Usage,
+		"time limit for each of the stop and start phases", args)
+	if code >= 0 {
+		return code
+	}
+	opts.Timeout = timeout
+	opts.Args = append(opts.Args, args...)
+	if err := Restart(opts); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// StopMain parses the arguments after "stop", runs Stop, and returns the exit
+// code. args may only be "-timeout D".
+func StopMain(opts Options, args []string) int {
+	if opts.Stderr == nil {
+		opts.Stderr = os.Stderr
+	}
+	timeout, args, code := parseTimeout(&opts, "stop", StopUsage,
+		"time limit to wait for the process to exit", args)
+	if code >= 0 {
+		return code
+	}
+	if len(args) > 0 {
+		fmt.Fprintf(opts.Stderr, "%s stop: unexpected arguments %q\nUsage: %s\n", opts.Name, args, StopUsage)
+		return 2
+	}
+	opts.Timeout = timeout
+	if err := Stop(opts); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// parseTimeout takes the leading "-timeout D" (and "--") of args for the
+// command cmd. It returns the timeout, the rest of args, and an exit code
+// >= 0 when the arguments are wrong (or help is asked), -1 otherwise.
+func parseTimeout(opts *Options, cmd, usage, help string, args []string) (time.Duration, []string, int) {
+	timeout := DefaultTimeout
 	for len(args) > 0 {
 		if !strings.HasPrefix(args[0], "-") {
 			break
@@ -79,8 +126,8 @@ func Main(opts Options, args []string) int {
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(args[0], "-"), "=")
 		if name == "h" || name == "help" {
-			fmt.Fprintf(opts.Stderr, "Usage: %s\n  -timeout D: time limit for each of the stop and start phases (default %v)\n", Usage, DefaultTimeout)
-			return 2
+			fmt.Fprintf(opts.Stderr, "Usage: %s\n  -timeout D: %s (default %v)\n", usage, help, DefaultTimeout)
+			return 0, nil, 2
 		}
 		if name != "timeout" {
 			break // An argument for the *.svc.
@@ -88,23 +135,38 @@ func Main(opts Options, args []string) int {
 		args = args[1:]
 		if !hasValue {
 			if len(args) == 0 {
-				fmt.Fprintf(opts.Stderr, "%s restart: -timeout needs a value\n", opts.Name)
-				return 2
+				fmt.Fprintf(opts.Stderr, "%s %s: -timeout needs a value\n", opts.Name, cmd)
+				return 0, nil, 2
 			}
 			value, args = args[0], args[1:]
 		}
 		d, err := time.ParseDuration(value)
 		if err != nil || d <= 0 {
-			fmt.Fprintf(opts.Stderr, "%s restart: invalid -timeout %q\n", opts.Name, value)
-			return 2
+			fmt.Fprintf(opts.Stderr, "%s %s: invalid -timeout %q\n", opts.Name, cmd, value)
+			return 0, nil, 2
 		}
-		opts.Timeout = d
+		timeout = d
 	}
-	opts.Args = append(opts.Args, args...)
-	if err := Restart(opts); err != nil {
-		return 1
+	return timeout, args, -1
+}
+
+// Stop stops the service described by opts: it returns nil only when no
+// server is running any more, after the old process has really exited.
+func Stop(opts Options) error {
+	if opts.Stdout == nil {
+		opts.Stdout = os.Stdout
 	}
-	return 0
+	if opts.Stderr == nil {
+		opts.Stderr = os.Stderr
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = DefaultTimeout
+	}
+	_, err := stop(&opts)
+	if err != nil {
+		fmt.Fprintf(opts.Stderr, "%s: stop FAILED: %v\n", opts.Name, err)
+	}
+	return err
 }
 
 // Restart restarts the service described by opts.

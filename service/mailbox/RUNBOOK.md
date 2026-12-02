@@ -22,7 +22,7 @@
 - 啟動：`bin/mailbox.svc`（開了 `CONFIG_MAILBOX` 時 `bin/shmctl init` 也會在
   mailer.svc 之前啟動它），`mailbox.ctl ping` 確認。
 - 改了 `mailbox.svc.conf` 的參數：`mailbox.ctl restart`。
-- 停止：`pkill -TERM -x mailbox.svc`。
+- 停止：`mailbox.ctl stop`（等到 mailbox.svc 真的結束才回來）。
 - 停掉的期間寄信、刪信、標記、回收筒都會失敗；讀信照常（讀 cache），但已讀不會
   記下。站外信 mailer.svc 會回暫時錯誤，MTA 之後重送。所以要儘快重開。
 
@@ -130,7 +130,7 @@ cache 裡有所有信（不含垃圾桶），所以通常**從 cache 重新匯�
 備份之後收到的信不會掉，只有垃圾桶沒了，信也會拿到新的 ID。
 
 1. 停站、停會寄信的 cron（`angel`、`lottery` 之類）。
-2. `pkill -TERM -x mailbox.svc`，確認 `mailbox.ctl ping` 失敗。
+2. `mailbox.ctl stop`，確認 `mailbox.ctl ping` 失敗。
 3. `mv db/mailbox.db/mailbox.pebble db/mailbox.db/mailbox.pebble.broken`
 4. `bin/mailbox.svc`，再 `mailbox.ctl import-all -j 8`（它會鎖住全部信箱，站外
    信這段期間會晚點到），然後 `mailbox.ctl verify`。結尾的 `failed` 不是 0 時，

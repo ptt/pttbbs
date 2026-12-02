@@ -157,7 +157,7 @@ be taken back from the files of the boards).
 2. Stop the BBS (mbbsd, and the cron jobs that write boards), then
    nest.svc, and make sure nothing starts it again meanwhile:
    ```
-   pkill -TERM -x nest.svc
+   nest.ctl stop                # returns once the nest.svc process has exited
    nest.ctl ping                # must fail now
    ```
 3. Move the broken data aside (keep it until the restore is done; if the

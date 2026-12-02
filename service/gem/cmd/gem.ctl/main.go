@@ -107,6 +107,7 @@ the bytes of the BBS (Big5).
   sharing <dir>                      What a backup shares: listings and contents kept
                                      once for several places, and directories alike
   ` + svcctl.Usage + `
+  ` + svcctl.StopUsage + `
 `
 
 var cl *client.Client
@@ -235,6 +236,9 @@ func run() int {
 	switch cmd {
 	case "restart":
 		return svcctl.Main(svcctl.Options{Name: "gem.svc", Socket: *socket, Ping: ping}, args)
+
+	case "stop":
+		return svcctl.StopMain(svcctl.Options{Name: "gem.svc", Socket: *socket}, args)
 
 	case "ping":
 		if !need(0) {
