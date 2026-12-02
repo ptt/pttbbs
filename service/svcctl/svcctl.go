@@ -201,7 +201,14 @@ func stop(o *Options) (int, error) {
 	}
 
 	deadline := start.Add(o.Timeout)
+	next := start.Add(5 * time.Second)
 	for {
+		if time.Now().After(next) {
+			// Its log tells what it waits for.
+			fmt.Fprintf(o.Stdout, "%s: waiting for pid %d to exit (%.0fs of %v)\n",
+				o.Name, pid, time.Since(start).Seconds(), o.Timeout)
+			next = next.Add(5 * time.Second)
+		}
 		alive := processAlive(pid)
 		_, serr := os.Lstat(o.Socket)
 		sockGone := errors.Is(serr, os.ErrNotExist)
