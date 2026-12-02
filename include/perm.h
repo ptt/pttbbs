@@ -45,6 +45,12 @@
 #define PERM_ADMIN      (PERM_ACCOUNTS | PERM_BOARDS | PERM_SYSOP | \
                          PERM_GROUP_OP | PERM_GROUP_LEAD | PERM_MANAGER)
 #define PERM_LOGINCLOAK (PERM_SYSOP | PERM_ACCOUNTS)
+/* A site admin (Lemmy's local_user.admin), see util/addadmin.c. */
+#define PERM_SITE_ADMIN (PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | \
+                         PERM_LOGINOK | PERM_MAILLIMIT | PERM_CLOAK |     \
+                         PERM_SEECLOAK | PERM_XEMPT | PERM_SYSOPHIDE |    \
+                         PERM_BM | PERM_ACCOUNTS | PERM_CHATROOM |        \
+                         PERM_BOARDS | PERM_SYSOP | PERM_BBSADM)
 #define PERM_SEEULEVELS (PERM_SYSOP)
 #define PERM_SEEBLEVELS (PERM_SYSOP | PERM_BM)
 #define PERM_NOTIMEOUT  (PERM_SYSOP)

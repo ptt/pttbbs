@@ -658,14 +658,9 @@ load_current_user(const char *uid)
 #ifdef LOCAL_LOGIN_MOD
 	LOCAL_LOGIN_MOD();
 #endif
-	if (strcasecmp(str_sysop, cuser.userid) == 0) {
-	    if (!IS_ENABLED(CONFIG_SYSOP_ACCOUNT)) {
-		exit(0);
-	    } else { /* 自動加上各個主要權限 */
-		// TODO only allow in local connection?
-		pwcuInitAdminPerm();
-	    }
-	}
+	/* Reserved for system mails; admins are made with util/addadmin. */
+	if (strcasecmp(str_sysop, cuser.userid) == 0)
+	    exit(0);
 	/* 早該有 home 了, 不知道為何有的帳號會沒有, 被砍掉了? */
 	mkuserdir(cuser.userid);
 	logattempt(cuser.userid, ' ', login_start_time, fromhost);

@@ -64,6 +64,12 @@ bbsctl 是一個很特別的程式，安裝有點複雜：
    各種 cache；`listpid`、`listbrd`、`hotboard`、`usermode`、`showstat` 看 shm 裡的
    資料；`showglobal`、`setglobal` 看或改 `GLOBALVAR[]`。
 
+## addadmin
+
+`bin/addadmin <帳號>` 把一個帳號設為站長（站長、看板、帳號、聊天室總管等權限），
+`bin/addadmin -r <帳號>` 取消。對方重新登入後生效。新站註冊好第一個帳號後用它開站長；
+`SYSOP` 保留給系統信件，不能註冊也不能登入。
+
 ## Makefile 參數
 
 這些參數定義在最上層的 `pttbbs.mk`，所有用它的 Makefile 都適用：

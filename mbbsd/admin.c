@@ -812,9 +812,7 @@ board_enable_moderator_perms(const boardheader_t *bh)
 
         if (currutmp && uid == currutmp->uid) {
             passwd_unlock();
-            // pwcu sets it in this session's copy too, without reloading it,
-            // which would drop the SYSOP account's session-only permissions
-            // (pwcuInitAdminPerm).
+            // pwcu sets it in this session's copy too.
             int had = (u.userlevel & mask) != 0;
             if (pwcuBitEnableLevel(mask) != 0 || had)
                 continue;

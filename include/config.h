@@ -645,10 +645,6 @@
 #define CONFIG_GAMBLE CONFIG_LOTTERY  /* legacy compat */
 #endif
 
-#if !defined(NO_SYSOP_ACCOUNT) && !defined(CONFIG_SYSOP_ACCOUNT)
-#define CONFIG_SYSOP_ACCOUNT 1
-#endif
-
 #if !defined(NO_INSCREEN) && !defined(CONFIG_INSCREEN)
 #define CONFIG_INSCREEN 1
 #endif

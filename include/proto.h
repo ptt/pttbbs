@@ -1195,7 +1195,6 @@ int pwcuDeMoney		(int money);
 
 // initialization
 void pwcuInitZero	(void);
-int  pwcuInitAdminPerm	(void);
 
 int verify_captcha(const char *reason) EXCLUDES_ABORT_BLOCK;
 const char *remote_captcha();

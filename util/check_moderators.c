@@ -249,10 +249,7 @@ static int check_user(void *ctx, int idx, userec_t *u)
     s->total_accounts++;
 
     if (s->skip_sysop) {
-        if ((u->userlevel & (PERM_SYSOP | PERM_BOARDS))
-            || (IS_ENABLED(CONFIG_SYSOP_ACCOUNT) &&
-                strcasecmp(u->userid, str_sysop) == 0)
-        ) {
+        if (u->userlevel & (PERM_SYSOP | PERM_BOARDS)) {
             s->sysop_skipped++;
             if (s->verbose > 1)
                 printf("  [SKIP-SYSOP] %-12s (perm: 0x%08x)\n", u->userid, u->userlevel);

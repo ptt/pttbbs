@@ -15,6 +15,12 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## SYSOP: 不能登入
+
+`CONFIG_SYSOP_ACCOUNT` 移除了：`SYSOP` 帳號不再自動得到站長權限，也不能註冊、
+不能登入（這個名字保留給系統信件）。站長請用 `bin/addadmin <帳號>` 指定；還在用
+`SYSOP` 管站的話，更新前先把自己的帳號設為站長。
+
 ## wmsg: 水球整理改由 mailer.svc 處理
 
 水球整理（信箱裡對「熱線記錄」按 `u`）不再經過 `jobspool/` 與 cron 跑的

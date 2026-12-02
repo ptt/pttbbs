@@ -23,6 +23,7 @@ CPROG_WITH_UTIL := \
 	buildir		xchatd		\
 	uhash_loader	timecap_buildref showuser	\
 	redir		permreport	setrole 	update_online \
+	addadmin	\
 	munin		useractive_munin	chkfnlen	manscan	\
 	check_moderators	showboard	checkpolls	\
 	$(END)

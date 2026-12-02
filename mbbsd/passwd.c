@@ -582,13 +582,3 @@ void pwcuInitZero	()
     bzero(&cuser, sizeof(cuser));
 }
 
-int pwcuInitAdminPerm	()
-{
-    PWCU_START();
-    cuser.userlevel = PERM_BASIC | PERM_CHAT | PERM_PAGE |
-	PERM_POST | PERM_LOGINOK | PERM_MAILLIMIT |
-	PERM_CLOAK | PERM_SEECLOAK | PERM_XEMPT |
-	PERM_SYSOPHIDE | PERM_BM | PERM_ACCOUNTS |
-	PERM_CHATROOM | PERM_BOARDS | PERM_SYSOP | PERM_BBSADM;
-    PWCU_END();
-}
