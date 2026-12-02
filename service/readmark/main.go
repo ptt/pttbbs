@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log"
@@ -56,6 +57,8 @@ func main() {
 	cacheUsers := flag.Int("cache-users", 100000, "persons whose boards are kept in memory")
 	cachePersonsMB := flag.Int("cache-persons-mb", 1024, "memory of the boards kept, in MB")
 	syncEvery := flag.Duration("sync-interval", time.Second, "how often saves are synced (below 0: each)")
+	walDir := flag.String("wal-dir", "", "WAL directory, e.g. a tmpfs (default: $BBSHOME/tmp/svc/readmark; none: with the database)")
+	flushEvery := flag.Duration("flush-interval", 5*time.Minute, "flush the memtable this often: what a machine crash may lose with the WAL on a tmpfs (0: when full)")
 	gcPercent := flag.Int("gcpercent", 400, "GOGC: the heap is small, the merges allocate much")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6061), off if empty")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
@@ -96,8 +99,19 @@ func main() {
 		rdebug.SetGCPercent(*gcPercent)
 	}
 
+	tmpfs := filepath.Join(*bbsHome, bbs.SvcTmpPath("readmark"))
+	wal := *walDir
+	switch wal {
+	case "":
+		wal = tmpfs
+	case "none":
+		wal = ""
+	}
 	var srv *daemon.Server
 	st, err := store.OpenWith(store.Dir(*bbsHome), store.Options{
+		WALDir:         wal,
+		OldWALDirs:     []string{tmpfs},
+		FlushEvery:     *flushEvery,
 		CacheMB:        *cacheMB,
 		CacheUsers:     *cacheUsers,
 		CachePersonsMB: *cachePersonsMB,
@@ -127,7 +141,7 @@ func main() {
 	} else if conf.Loaded {
 		log.Printf("[readmark.svc] config %s", conf.Path)
 	}
-	log.Printf("[readmark.svc] listening on %s, database %s", sock, store.Dir(*bbsHome))
+	log.Printf("[readmark.svc] listening on %s, database %s, WAL %s", sock, store.Dir(*bbsHome), cmp.Or(wal, "with it"))
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)

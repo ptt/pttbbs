@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/pebble"
+
 	"pttbbs/readmark/marks"
 )
 
@@ -358,5 +360,64 @@ func TestPersonCacheConcurrent(t *testing.T) {
 		if !bytes.Equal(bits, fresh) {
 			t.Fatalf("%s: kept %x, database %x", id, bits, fresh)
 		}
+	}
+}
+
+// The WAL elsewhere: moved there from the database, flushed on Close, and
+// a lost one (tmpfs after a reboot) loses only what was not flushed.
+func TestWALDir(t *testing.T) {
+	dir := t.TempDir()
+	db, wal, wal2 := filepath.Join(dir, "db"), filepath.Join(dir, "wal"), filepath.Join(dir, "wal2")
+	now := uint32(time.Now().Unix())
+	save := func(s *Store, bid uint32) {
+		t.Helper()
+		if err := s.Save("tester", 1, []marks.Board{{BID: bid, W: now}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(s *Store, bid uint32) bool {
+		b, err := s.LoadBoard("tester", 1, bid)
+		return err == nil && b != nil
+	}
+	// WAL with the database, not flushed (a crash): moved to wal on open.
+	s, err := OpenWith(db, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(s, 1)
+	s.db.LogData(nil, pebble.Sync)
+	s.Close()
+	s, err = OpenWith(db, Options{WALDir: wal, FlushEvery: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(s, 1) {
+		t.Fatal("board 1 lost moving the WAL")
+	}
+	save(s, 2)
+	s.Close() // flushes
+	// The WAL dir changed: nothing needed from the old one.
+	os.RemoveAll(wal)
+	s, err = OpenWith(db, Options{WALDir: wal2, FlushEvery: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(s, 1) || !has(s, 2) {
+		t.Fatal("lost flushed boards")
+	}
+	save(s, 3)
+	// A crash with the WAL lost: closed with no flush, WAL gone.
+	close(s.stop)
+	<-s.stopped
+	s.db.Close()
+	s.fs.Close()
+	os.RemoveAll(wal2)
+	s, err = OpenWith(db, Options{WALDir: wal2, FlushEvery: time.Hour})
+	if err != nil {
+		t.Fatalf("open with the WAL lost: %v", err)
+	}
+	defer s.Close()
+	if !has(s, 1) || !has(s, 2) {
+		t.Fatal("lost flushed boards")
 	}
 }

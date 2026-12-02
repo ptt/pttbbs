@@ -12,7 +12,9 @@
 // at most MaxBytes: a save drops the boards read least lately beyond. The
 // boards of the persons seen lately are kept in memory (personCache), as
 // people come back often. Saves are synced every Options.SyncEvery, as
-// brc.c never syncs. The read records of brc.c (.brc3) newer than those
+// brc.c never syncs. The WAL may be on a tmpfs (Options.WALDir) so that
+// other writers to the disk do not stall commits; the memtable is then
+// flushed every Options.FlushEvery, bounding what a machine crash loses. The read records of brc.c (.brc3) newer than those
 // merged are merged as a person comes (Unread, Load), so people move
 // between the two at any time.
 package store
@@ -66,6 +68,7 @@ type Store struct {
 	now     func() time.Time
 	persons personCache
 	dirty   atomic.Bool // written, not synced
+	written atomic.Bool // written, not flushed
 	stop    chan struct{}
 	stopped chan struct{}
 	// Unread and LoadBoard calls answered from the cache, and in all.
@@ -80,6 +83,12 @@ type Options struct {
 	CachePersonsMB int // memory of the boards kept (default 1024)
 	// SyncEvery is how often saves are synced (default 1s); below 0, each.
 	SyncEvery time.Duration
+	// WALDir keeps the WAL ("": with the database). The WALs of OldWALDirs
+	// (and of the database, if WALDir is elsewhere) are moved there first.
+	WALDir     string
+	OldWALDirs []string
+	// FlushEvery flushes the memtable if written (0: when full only).
+	FlushEvery time.Duration
 	// BRCFile is the .brc3 of userid (as registered) that brc.c reads, ""
 	// if none; nil merges none.
 	BRCFile func(userid string) string
@@ -132,6 +141,17 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 		po.Levels[i].BlockSize = 32 << 10
 		po.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
 	}
+	if opts.WALDir != "" && opts.WALDir != dir {
+		if err := os.MkdirAll(opts.WALDir, 0755); err != nil {
+			fsCloser.Close()
+			return nil, err
+		}
+		po.WALDir = opts.WALDir
+	}
+	if err := moveWALs(append([]string{dir}, opts.OldWALDirs...), cmpOr(opts.WALDir, dir)); err != nil {
+		fsCloser.Close()
+		return nil, err
+	}
 	db, err := pebble.Open(dir, po)
 	if err != nil {
 		fsCloser.Close()
@@ -149,20 +169,93 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	return st, nil
 }
 
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// moveWALs moves the WALs (<n>.log) in dirs to dst, where Pebble replays
+// them: the WAL dir was changed, or a tmpfs one is not where it was.
+func moveWALs(dirs []string, dst string) error {
+	for _, dir := range dirs {
+		if dir == "" || filepath.Clean(dir) == filepath.Clean(dst) {
+			continue
+		}
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			n := e.Name()
+			if !e.Type().IsRegular() || !strings.HasSuffix(n, ".log") ||
+				strings.Trim(strings.TrimSuffix(n, ".log"), "0123456789") != "" {
+				continue
+			}
+			if err := moveFile(filepath.Join(dir, n), filepath.Join(dst, n)); err != nil {
+				return fmt.Errorf("move WAL %s to %s: %w", n, dst, err)
+			}
+			log.Printf("[readmark.svc] moved WAL %s from %s to %s", n, dir, dst)
+		}
+	}
+	return nil
+}
+
+// moveFile renames, else copies (to another file system) and removes.
+func moveFile(src, dst string) error {
+	if os.Rename(src, dst) == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Remove(src)
+}
+
 func (s *Store) syncLoop() {
 	defer close(s.stopped)
-	if s.opts.SyncEvery < 0 {
-		return
+	var syncs, flushes <-chan time.Time
+	if s.opts.SyncEvery > 0 {
+		t := time.NewTicker(s.opts.SyncEvery)
+		defer t.Stop()
+		syncs = t.C
 	}
-	t := time.NewTicker(s.opts.SyncEvery)
-	defer t.Stop()
+	if s.opts.FlushEvery > 0 {
+		t := time.NewTicker(s.opts.FlushEvery)
+		defer t.Stop()
+		flushes = t.C
+	}
 	for {
 		select {
 		case <-s.stop:
 			return
-		case <-t.C:
+		case <-syncs:
 			if s.dirty.Swap(false) {
 				s.db.LogData(nil, pebble.Sync)
+			}
+		case <-flushes:
+			if s.written.Swap(false) {
+				if err := s.db.Flush(); err != nil {
+					log.Printf("[readmark.svc] flush: %v", err)
+				}
 			}
 		}
 	}
@@ -178,8 +271,11 @@ func (s *Store) saveOpts() *pebble.WriteOptions {
 
 func (s *Store) commit(b *pebble.Batch, wo *pebble.WriteOptions) error {
 	err := b.Commit(wo)
-	if err == nil && wo == pebble.NoSync {
-		s.dirty.Store(true)
+	if err == nil {
+		s.written.Store(true)
+		if wo == pebble.NoSync {
+			s.dirty.Store(true)
+		}
 	}
 	return err
 }
@@ -221,6 +317,12 @@ func checkLayout(db *pebble.DB) error {
 func (s *Store) Close() error {
 	close(s.stop)
 	<-s.stopped
+	// Flushed, the WAL is not needed: its dir may change, or be lost.
+	if s.opts.FlushEvery > 0 && s.written.Load() {
+		if err := s.db.Flush(); err != nil {
+			log.Printf("[readmark.svc] flush: %v", err)
+		}
+	}
 	if s.dirty.Load() {
 		s.db.LogData(nil, pebble.Sync)
 	}
@@ -427,7 +529,7 @@ func (s *Store) loadLocked(id string) ([]marks.Board, error) {
 		out = append(out, *bd)
 	}
 	if !gc.Empty() {
-		gc.Commit(pebble.NoSync)
+		s.commit(gc, pebble.NoSync)
 	}
 	return marks.Trim(out, MaxBytes), nil
 }
@@ -672,7 +774,7 @@ func (s *Store) Delete(id string) error {
 	p := boardPrefix(id)
 	b.DeleteRange(p, prefixEnd(p), nil)
 	b.Delete(personKey(id), nil)
-	return b.Commit(pebble.Sync)
+	return s.commit(b, pebble.Sync)
 }
 
 // Unread tells which boards have their last post unread for userid: bit
