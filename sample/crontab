@@ -73,7 +73,7 @@
 #*/10	*	*	*	*	bin/userlist
 
 # 每日備份
-30	3	*	*	*	bin/dailybackup.pl
+30	3	*	*	*	bin/dailybackup.sh
 
 # 每日砍除 ALLPOST
 30	5	*	*	*	/bin/rm boards/A/ALLPOST boards/A/ALLHIDPOST; mkdir boards/A/ALLPOST boards/A/ALLHIDPOST

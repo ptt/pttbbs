@@ -184,7 +184,6 @@ are comments and the list shows their score.
 | `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Mail and gem area lists are repaired as before. |
 | `util/viewdir` | Read-only by default when built with `CONFIG_NEST` (`L` does nothing); mbbsd sets FILE_SOLVED through BoF. |
 | `util/initbbs`, `util/merge_board`, `upgrade/board_split_title`, `upgrade/migrate_board_moderators` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
-| `util/cleandir.pl` | Deletes article files not in `.DIR`: only the cache, but it may race with a post being created. Avoid it, or run it with the BBS stopped. |
 
 `util/post`, `util/account`, `util/angel` and `util/lottery` post through
 BoF (`bof_create_post`) and remove the file they wrote if that fails.

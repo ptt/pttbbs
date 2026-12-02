@@ -15,6 +15,17 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## perl: 不再需要 perl
+
+剩下的 perl 都換掉或拿掉了：`util/dailybackup.pl` 改成 `util/dailybackup.sh`（檔名不變，不再備份已經沒有的 `man/boards`），
+產生 `include/var.h` 改用 `mk/parsevar.py`；`cleandir.pl`、`bbsenv.pl`、`boardlist`
+與 `LocalVars.pm` 已移除。更新後：
+
+```bash
+crontab -e                 # bin/dailybackup.pl 改成 bin/dailybackup.sh
+rm -f bin/dailybackup.pl bin/LocalVars.pm bin/BBSFileHeader.pm bin/cleandir.pl bin/bbsenv.pl
+```
+
 ## SYSOP: 不能登入
 
 `CONFIG_SYSOP_ACCOUNT` 移除了：`SYSOP` 帳號不再自動得到站長權限，也不能註冊、

@@ -12,7 +12,7 @@ END :=
 
 # 下面這些程式, 會被 compile 並且和 $(UTIL_OBJS) 聯結
 CPROG_WITH_UTIL := \
-	boardlist	post		poststat	\
+	post		poststat	\
 	account		deluserfile	\
 	expire		broadcast	\
 	topusr		\
@@ -41,7 +41,7 @@ CPROG_WITHOUT_UTIL := \
 
 SCRIPT_PROGS := \
 	backpasswd.sh	\
-	toplazyBM.sh	dailybackup.pl	\
+	toplazyBM.sh	dailybackup.sh	\
 	timecap_expire.sh	\
 	$(END)
 

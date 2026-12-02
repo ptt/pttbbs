@@ -235,8 +235,9 @@ removed them.
 
 ## Backups and restores
 
-gem.svc is all there is of the gem areas: `man/` is no longer written, and the `man.*.tgz` of `util/dailybackup.pl` only hold the
-files as they were before the switch. The data directory
+gem.svc is all there is of the gem areas: `man/` is no longer written
+nor backed up by `util/dailybackup.sh`, and old `man.*.tgz` only hold
+the files as they were before the switch. The data directory
 (`$BBSHOME/db/gem.db/`) has two databases, both needed and only usable
 together, from the same backup:
 
@@ -448,8 +449,8 @@ stays across restarts, and goes with backups taken meanwhile.
   `OPTIONS-*`) in place, which would change the backup too. Never let a
   gem.svc open a directory whose non-table files are hard links into a
   backup; `cp -a` it.
-- **Only an old `man/` is left** (e.g. the `man.*.tgz` of
-  `util/dailybackup.pl` from before the switch): unpack it and `gem.ctl
+- **Only an old `man/` is left** (e.g. the `man.*.tgz` of the daily
+  backup from before the switch): unpack it and `gem.ctl
   import -replace -dir <dir> <board>`, as the first import did.
 
 ## Checking the data

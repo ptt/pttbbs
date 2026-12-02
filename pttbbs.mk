@@ -197,7 +197,7 @@ ENABLE_GEOIP_DB?=	y
 	make CC='~/.vim/bin/cc_args.py clang' clean all
 
 $(SRCROOT)/include/var.h:	$(SRCROOT)/mbbsd/var.c
-	perl $(SRCROOT)/util/parsevar.pl < $(SRCROOT)/mbbsd/var.c > $(SRCROOT)/include/var.h
+	python3 $(SRCROOT)/mk/parsevar.py < $(SRCROOT)/mbbsd/var.c > $(SRCROOT)/include/var.h
 
 
 .PHONY: all .clang_complete ctags

@@ -37,7 +37,7 @@ longer know their boards. Back it up (the backups below always do).
 Not kept by nest.svc, so not in its backups: `.BRD`, the files of the
 boards that are not posts (notes, ACL, polls, ...), mail (`home/`), the
 gem areas (gem.svc, `service/gem`), read marks. Keep backing those up as
-before (`util/dailybackup.pl`, `backpasswd.sh`).
+before (`util/dailybackup.sh`, `backpasswd.sh`).
 
 Other files: socket `$BBSHOME/run/nest.svc.sock`, log
 `$BBSHOME/log/nest.svc.log`. Flags of `nest.svc`: `-bbshome`, `-config`,
@@ -101,7 +101,7 @@ is, e.g.:
 ```
 
 The examples keep the copies in `$BBSHOME/backup/` (relative paths are
-from `$BBSHOME`), next to what `util/dailybackup.pl` and `backpasswd.sh`
+from `$BBSHOME`), next to what `util/dailybackup.sh` and `backpasswd.sh`
 write. If that is on the disk of the data, mount another disk there or
 count on the copies off the host.
 
@@ -508,7 +508,7 @@ A board is kept in several places, each with its own backup:
 | posts, comments, votes, edit history | nest.svc | `nest.ctl daily-backup` (daily) |
 | gem area and its trash | gem.svc | `gem.ctl daily-backup` (daily) |
 | board header: title, moderators, flags | `.BRD` | `backup/BRD.NEW*` of `backpasswd.sh` (daily, 7 days) |
-| other files of the board: notes, ACL, post types, polls, lotteries, modlog, reports, time capsule | `boards/<c>/<name>/` | `board.<c>.tgz` of `util/dailybackup.pl` (each letter once a week) |
+| other files of the board: notes, ACL, post types, polls, lotteries, modlog, reports, time capsule | `boards/<c>/<name>/` | `board.<c>.tgz` of `util/dailybackup.sh` (each letter once a week) |
 
 Read marks and favorites belong to the people, not to the board, and are
 not restored. The backups are taken at different times (the files of the
