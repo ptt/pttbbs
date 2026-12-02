@@ -2652,12 +2652,9 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
           const char *direct GCC_UNUSED)
 {
     assert(is_valid_fileheader(fhdr));
-    if (!IS_ENABLED(CONFIG_OUTJOBSPOOL))
-	return DONOTHING;
 
     char            address[60] = "", cmode = 1;
     char            fname[500], genbuf[PATHLEN];
-    FILE           *fp;
 
     if (!(mbs_strstr(fhdr->title, "熱線") && mbs_strstr(fhdr->title, "記錄"))) {
 	vmsg("必須是 熱線記錄 才能使用水球整理的唷!");
@@ -2670,7 +2667,7 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
     move(b_lines - 8, 0); clrtobot();
     outs(ANSI_COLOR(1;33;45) "★水球整理程式 " ANSI_RESET "\n"
 	 "系統將會按照和不同人丟的水球各自獨立\n"
-	 "於整點的時候 (尖峰時段除外) 將資料整理好寄送給您\n\n\n");
+	 "整理好後寄送給您\n\n\n");
 
     if (address[0]) {
 	getdata(b_lines - 5, 0, TEMPFORMAT(STRLEN, "寄往 [%s] 嗎[Y/n/q]？ ", address),
@@ -2703,14 +2700,6 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
     }
     move(b_lines-4, 0); clrtobot();
 
-    if( strstr(address, ".bbs") && REJECT_OUTTAMAIL(cuser) ){
-	outs("\n您必須要打開接受站外信, 水球整理系統才能寄入結果\n"
-	     "請麻煩到【郵件選單】按大寫 O改成接受站外信 (在右上角)\n"
-	     "再重新執行本功能 :)\n");
-	vmsg("請打開站外信, 再重新執行本功能");
-	return FULLUPDATE;
-    }
-
     //SNPRINTF(fname, "%d\n", cmode);
     outs("系統提供兩種模式: \n"
 	 "模式 0: 精簡模式, 將不含顏色控制碼, 方便以純文字編輯器整理收藏\n"
@@ -2722,19 +2711,13 @@ mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
     }
     cmode = (fname[0] != '0' && fname[0] != '1') ? 1 : fname[0] - '0';
 
-    SNPRINTF(fname, BBSHOME "/jobspool/water.src.%s-%lld",
-	     cuser.userid, (long long)time4_to_time(now));
     if (mail_file(NULL, fhdr, genbuf, sizeof(genbuf)) < 0)
 	setuserfile(genbuf, fhdr->filename);
-    Copy(genbuf, fname);
-    /* dirty code ;x */
-    SNPRINTF(fname, BBSHOME "/jobspool/water.des.%s-%lld",
-	     cuser.userid, (long long)time4_to_time(now));
-    fp = fopen(fname, "wt");
-    assert(fp);
-    fprintf(fp, "%s\n%s\n%d\n", cuser.userid, address, cmode);
-    fclose(fp);
-    vmsg("設定完成, 系統將在下一個整點(尖峰時段除外)將資料寄給您");
+    if (mail_wmsg_log(cuser.userid, address, cmode, genbuf) < 0) {
+	vmsg("水球整理服務暫時無法使用，請稍後再試。");
+	return FULLUPDATE;
+    }
+    vmsg("設定完成, 系統將整理好後寄給您");
     return FULLUPDATE;
 
 }

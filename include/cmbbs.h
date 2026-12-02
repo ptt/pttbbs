@@ -439,6 +439,8 @@ int user_verify_2fa_or_backup(const char *userid, const char *input_code);
 int mail_internet(const char *fpath, const char *title, const char *rcpt,
                   const char *from);
 int mail_ziphome(const char *userid, const char *rcpt);
+int mail_wmsg_log(const char *userid, const char *rcpt, int colored,
+                  const char *fpath);
 int get_mail_user(const char *userid, char *out_userid, int *out_rejects);
 int get_user_firstlogin(const char *userid, uint32_t *out_firstlogin);
 int deliver_home_mail(const char *userid, const char *owner, const char *title,

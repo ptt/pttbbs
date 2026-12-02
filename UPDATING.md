@@ -15,6 +15,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## wmsg: 水球整理改由 mailer.svc 處理
+
+水球整理（信箱裡對「熱線記錄」按 `u`）不再經過 `jobspool/` 與 cron 跑的
+`util/waterball.pl`，改由 mbbsd 直接交給 mailer.svc（`WMSG`），馬上整理寄出。
+mbbsd 與 mailer.svc 要一起更新，然後：
+
+```bash
+crontab -e                 # 刪掉 bin/waterball.pl 那一行
+rm -f bin/waterball.pl jobspool/water.*
+```
+
+`pttbbs.conf` 的 `CONFIG_OUTJOBSPOOL` 不再使用，可以刪掉。
+
 ## mailbox: 信件內容改由檔案快取提供，home 可以只留 .DIR
 
 信件檔（`home/<c>/<id>/M.*`）一封一個檔，佔的空間遠大於 mailbox.svc 的資料庫

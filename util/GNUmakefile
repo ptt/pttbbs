@@ -40,7 +40,7 @@ CPROG_WITHOUT_UTIL := \
 
 SCRIPT_PROGS := \
 	backpasswd.sh	\
-	toplazyBM.sh	dailybackup.pl	waterball.pl	\
+	toplazyBM.sh	dailybackup.pl	\
 	timecap_expire.sh	\
 	$(END)
 

@@ -1,6 +1,6 @@
 # mailer.svc 維護速查
 
-以下都以 bbs 身分在 `$BBSHOME` 下執行。mailer.svc 收寄站外信、打包私人資料；
+以下都以 bbs 身分在 `$BBSHOME` 下執行。mailer.svc 收寄站外信、打包私人資料、整理水球；
 信箱本身（`CONFIG_MAILBOX`）是 mailbox.svc，見
 [../mailbox/RUNBOOK.md](../mailbox/RUNBOOK.md)。
 
@@ -42,6 +42,12 @@
 
 - 大於 `zip-limit`（預設 25 MB）的不寄，使用者會收到站內信說明。
 - 一次打包幾個家目錄是 `zip-workers`（預設 1）。
+
+## 水球整理
+
+- 使用者在信箱對「熱線記錄」按 `u`，mbbsd 送 `WMSG` 過來，依聊天對象一人一封寄出。
+- 寄到 `<id>.bbs@MYHOSTNAME` 的直接放進該信箱，不經 relay；其他走外寄 spool。
+- 寄不出去時 mbbsd 會顯示「水球整理服務暫時無法使用」，看 `log/mailer.svc.log`。
 
 ## 常見狀況
 

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
 
 // Package daemon is mailer.svc: it delivers mails from the Internet to the
-// mailboxes of BBS users, sends mails to the Internet, and packs homes.
+// mailboxes of BBS users, sends mails to the Internet, packs homes, and
+// sorts wmsg logs (see wmsg.go).
 //
 // Two UNIX sockets, so the MTA side can deliver mails in without being
 // able to send mails out:
@@ -32,6 +33,14 @@
 //	User: <BBS user id>\n
 //	Rcpt: <address>\n
 //	\n
+//
+//	WMSG\n
+//	User: <BBS user id>\n
+//	Rcpt: <address; <id>.bbs@MYHOSTNAME goes to that mailbox>\n
+//	Mode: <0 plain text, 1 with colors>\n
+//	Length: <bytes>\n
+//	\n
+//	<the wmsg log, in the storage encoding>
 //
 //	→ OK\n | ERR <why>\n
 //
@@ -330,11 +339,6 @@ func (s *Server) handleOut(conn net.Conn) {
 	}
 	switch cmd {
 	case "SEND":
-		var n int64
-		if _, err := fmt.Sscan(h.Get("Length"), &n); err != nil || n < 0 || n > MaxMailSize {
-			reply(conn, "ERR bad length")
-			return
-		}
 		var textOnly bool
 		switch strings.ToLower(strings.TrimSpace(h.Get("Format"))) {
 		case "":
@@ -344,9 +348,9 @@ func (s *Server) handleOut(conn net.Conn) {
 			reply(conn, "ERR bad format")
 			return
 		}
-		content := make([]byte, n)
-		if _, err := io.ReadFull(tr.R, content); err != nil {
-			reply(conn, "ERR short content")
+		content, err := readContent(h, tr)
+		if err != nil {
+			reply(conn, "ERR %v", err)
 			return
 		}
 		if err := s.out.sendFormat(h.Get("From"), h.Get("Rcpt"),
@@ -361,9 +365,38 @@ func (s *Server) handleOut(conn net.Conn) {
 			return
 		}
 		reply(conn, "OK")
+	case "WMSG":
+		mode := strings.TrimSpace(h.Get("Mode"))
+		if mode != "0" && mode != "1" {
+			reply(conn, "ERR bad mode")
+			return
+		}
+		content, err := readContent(h, tr)
+		if err != nil {
+			reply(conn, "ERR %v", err)
+			return
+		}
+		if err := s.wmsg(h.Get("User"), h.Get("Rcpt"), mode == "1", content); err != nil {
+			reply(conn, "ERR %v", err)
+			return
+		}
+		reply(conn, "OK")
 	default:
 		reply(conn, "ERR unknown command")
 	}
+}
+
+// readContent reads the Length bytes after the header of a request.
+func readContent(h textproto.MIMEHeader, tr *textproto.Reader) ([]byte, error) {
+	var n int64
+	if _, err := fmt.Sscan(h.Get("Length"), &n); err != nil || n < 0 || n > MaxMailSize {
+		return nil, fmt.Errorf("bad length")
+	}
+	content := make([]byte, n)
+	if _, err := io.ReadFull(tr.R, content); err != nil {
+		return nil, fmt.Errorf("short content")
+	}
+	return content, nil
 }
 
 // mailog logs like the old bbsmail did, in etc/mailog.

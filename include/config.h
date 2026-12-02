@@ -688,9 +688,6 @@
 #if defined(MULTI_WELCOME_LOGIN) && !defined(CONFIG_MULTI_WELCOME_LOGIN)
 #define CONFIG_MULTI_WELCOME_LOGIN 1
 #endif
-#if defined(OUTJOBSPOOL) && !defined(CONFIG_OUTJOBSPOOL)
-#define CONFIG_OUTJOBSPOOL 1
-#endif
 #if defined(DYMAX_ACTIVE) && !defined(CONFIG_DYMAX_ACTIVE)
 #define CONFIG_DYMAX_ACTIVE 1
 #endif

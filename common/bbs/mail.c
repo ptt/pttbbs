@@ -64,13 +64,12 @@ fail:
     return -1;
 }
 
-int
-mail_internet(const char *fpath, const char *title, const char *rcpt,
-              const char *from)
+// Opens fpath to send as the content of a request; its size goes to *size.
+static int
+open_content(const char *fpath, off_t *size)
 {
-    char header[1024], t[STRLEN * 2], r[STRLEN * 2], f[STRLEN];
     struct stat st;
-    int fd, ret;
+    int fd;
 
     if ((fd = open(fpath, O_RDONLY)) < 0)
         return -1;
@@ -79,15 +78,53 @@ mail_internet(const char *fpath, const char *title, const char *rcpt,
         close(fd);
         return -1;
     }
+    *size = st.st_size;
+    return fd;
+}
+
+int
+mail_internet(const char *fpath, const char *title, const char *rcpt,
+              const char *from)
+{
+    char header[1024], t[STRLEN * 2], r[STRLEN * 2], f[STRLEN];
+    off_t size;
+    int fd, ret;
+
+    if ((fd = open_content(fpath, &size)) < 0)
+        return -1;
     if (snprintf(header, sizeof(header),
                  "SEND\nRcpt: %s\nFrom: %s\nSubject: %s\nLength: %lld\n\n",
                  one_line(r, sizeof(r), rcpt), one_line(f, sizeof(f), from),
-                 one_line(t, sizeof(t), title), (long long)st.st_size) >=
+                 one_line(t, sizeof(t), title), (long long)size) >=
         (int)sizeof(header)) {
         close(fd);
         return -1;
     }
-    ret = mailsvc_request(header, fd, st.st_size);
+    ret = mailsvc_request(header, fd, size);
+    close(fd);
+    return ret;
+}
+
+/* Has mailer.svc sort the wmsg log in fpath of userid by person and mail
+ * them to rcpt, in plain text or with colors. */
+int
+mail_wmsg_log(const char *userid, const char *rcpt, int colored,
+              const char *fpath)
+{
+    char header[512], r[STRLEN * 2], u[IDLEN + 1];
+    off_t size;
+    int fd, ret;
+
+    if ((fd = open_content(fpath, &size)) < 0)
+        return -1;
+    if (snprintf(header, sizeof(header),
+                 "WMSG\nUser: %s\nRcpt: %s\nMode: %d\nLength: %lld\n\n",
+                 one_line(u, sizeof(u), userid), one_line(r, sizeof(r), rcpt),
+                 colored ? 1 : 0, (long long)size) >= (int)sizeof(header)) {
+        close(fd);
+        return -1;
+    }
+    ret = mailsvc_request(header, fd, size);
     close(fd);
     return ret;
 }
