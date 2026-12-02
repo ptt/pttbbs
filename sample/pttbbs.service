@@ -1,0 +1,26 @@
+# systemd unit for PttBBS; copy to /etc/systemd/system/pttbbs.service.
+# Change User, Group and /home/bbs to the account running the BBS.
+[Unit]
+Description=PttBBS
+After=network-online.target
+Wants=network-online.target
+# If BBSHOME/tmp is a tmpfs:
+#RequiresMountsFor=/home/bbs/tmp
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=bbs
+Group=bbs
+WorkingDirectory=/home/bbs
+# Bind ports below 1024 (e.g. 23) without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStart=/home/bbs/bin/shmctl init
+ExecStart=/home/bbs/bin/mbbsd -d -p 23 -p 3000
+# Stop only the listening mbbsd (as bbsctl stop); connected users and the
+# services stay up.
+ExecStop=/bin/sh -c 'for f in run/mbbsd.*.pid; do [ -f "$$f" ] && kill -KILL "$$(cat "$$f")"; rm -f "$$f"; done'
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

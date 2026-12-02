@@ -35,7 +35,7 @@ CPP_WITH_UTIL := \
 
 # 下面這些程式, 會直接被 compile
 CPROG_WITHOUT_UTIL := \
-	bbsrf		initbbs		merge_board	\
+	initbbs		merge_board	\
 	bbsmail		\
 	$(END)
 

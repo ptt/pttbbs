@@ -1,5 +1,8 @@
 #!/bin/sh
 # WARNING: this script is run by root!!
+# Change BBSUSER and BBSHOME to the account and directory running the BBS.
+BBSUSER=bbs
+BBSHOME=/home/bbs
 
-/usr/bin/su bbsadm -c /home/bbs/bin/shmctl init
-/home/bbs/bin/bbsctl start
+/usr/bin/su "$BBSUSER" -c "$BBSHOME/bin/shmctl init"
+"$BBSHOME/bin/bbsctl" start

@@ -4,7 +4,7 @@
 
 bbsctl 是一個很特別的程式，安裝有點複雜：
 
-1. 先用 bbsadm 的權限在 `util/` 下 `make bbsctl`
+1. 先用跑 BBS 的帳號在 `util/` 下 `make bbsctl`
 2. 改成 root 的權限在 `util/` 下 `make installbbsctl`
 
 如此會把 bbsctl 安裝到 `$(BBSHOME)/bin/bbsctl` 下。
@@ -18,9 +18,9 @@ bbsctl 是一個很特別的程式，安裝有點複雜：
 > [!WARNING]
 > bbsctl 是有 root setuid 的，這可能會有安全上的問題！
 
-其中 bbsctl 設計是只有該帳號有加入 bbsadm 這個 group 的人才能使用
+bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
+以及加入 bbsadm 這個 group 的人才能使用
 （關於如何設定 group 請見 [FAQ](FAQ.md)）。
-您應該至少要將 bbs 和 bbsadm 這兩個帳號加入 bbsadm 這個 group。
 
 您可以直接打 `bbsctl` 來看有什麼功能。主要的功能說明如下：
 
@@ -33,12 +33,12 @@ bbsctl 是一個很特別的程式，安裝有點複雜：
 2. `bbsctl stop`：會將所有正在 listen 的 mbbsd、logind 都砍掉，已連線的使用者不受影響。
 3. `bbsctl restart`：即 `bbsctl stop; bbsctl start`。
    主要是如果程式更新的話，可以透過這個來直接重跑。
-4. `bbsctl bbsadm`：若該使用者有加入 bbsadm 群組，則同於直接 su 成 bbsadm（不須密碼）。
+4. `bbsctl bbsadm`：給另開了 bbsadm 帳號的站用，若該使用者有加入 bbsadm 群組，則同於直接 su 成 bbsadm（不須密碼）。
    如此您可以將某些有管理權限的使用者，透過 `/etc/group` 放進 bbsadm 的群組，
    讓她們在 login 後可以直接用 `bbsctl bbsadm` 來換成 bbsadm 的權限。
 5. `bbsctl STOP`、`nonstopSTOP`：砍掉**所有** mbbsd（連已連線的使用者），
    `fakeSTOP` 只列出會砍哪些；`ipcrm` 清掉所有 msg、shm、sem；
-   `test` 把目前目錄的 `mbbsd` 複製成 `testmbbsd`，以 bbsadm 在 port 9000 跑。
+   `test` 把目前目錄的 `mbbsd` 複製成 `testmbbsd`，以 BBSUID 在 port 9000 跑。
 
 ## shmctl
 
