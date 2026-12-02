@@ -31,7 +31,7 @@ func lockAll(reason string) (func(), error) {
 	}
 	for _, l := range locks {
 		if l.Mailbox == store.AllMailboxes {
-			fmt.Fprintf(os.Stderr, "All mailboxes are locked already (%s); leaving the lock.\n", l.Reason)
+			fmt.Fprintf(os.Stderr, "All mailboxes are locked already (%s); leaving the lock.\n", textToTerm(l.Reason))
 			return func() {}, nil
 		}
 	}
@@ -64,7 +64,7 @@ func printLocks() int {
 		return fail(err)
 	}
 	for _, l := range locks {
-		fmt.Printf("%-12s %s  %s\n", l.Mailbox, time.Unix(l.Since, 0).Format("2006-01-02 15:04"), toTerm([]byte(l.Reason)))
+		fmt.Printf("%-12s %s  %s\n", l.Mailbox, time.Unix(l.Since, 0).Format("2006-01-02 15:04"), textToTerm(l.Reason))
 	}
 	return 0
 }

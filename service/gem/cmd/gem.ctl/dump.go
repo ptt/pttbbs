@@ -20,7 +20,6 @@ import (
 	"sort"
 	"time"
 
-	"pttbbs/big5uao"
 	"pttbbs/gem/storage"
 )
 
@@ -120,7 +119,7 @@ func dump(w io.Writer, st *storage.Store, root string, o dumpOptions) error {
 			d := dumpEntry{
 				Root: root, Path: slices.Clone(path), Index: i, Name: e.Name(),
 				Kind: e.Kind.String(), Owner: e.Header.Owner(), Date: e.Header.Date(),
-				Title: big5uao.Decode(e.Header.Title()), Filemode: e.Header.Filemode(),
+				Title: storageText(e.Header.Title()), Filemode: e.Header.Filemode(),
 				Mtime: e.Mtime, Target: e.Target,
 			}
 			if d.Path == nil {

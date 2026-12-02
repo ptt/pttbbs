@@ -83,7 +83,7 @@ func lockCommunity(args []string) int {
 	if by == "" {
 		by = "nest.ctl"
 	}
-	resp, _, err := sendCmd(strings.TrimRight(fmt.Sprintf("LOCK_COMMUNITY %s %s %s", args[0], by, strings.Join(args[1:], " ")), " ")+"\n", nil)
+	resp, _, err := sendCmd(strings.TrimRight(fmt.Sprintf("LOCK_COMMUNITY %s %s %s", args[0], by, fromTerm(strings.Join(args[1:], " "))), " ")+"\n", nil)
 	if err != nil {
 		return fail("lock-community failed: %v", err)
 	}
@@ -126,7 +126,7 @@ func listCommunityLocks() int {
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
 	fmt.Fprintf(w, "ID\tNAME\tBY\tSINCE\tREASON\n")
-	for _, line := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
 		cols := strings.SplitN(line, "\t", 5)
 		if len(cols) < 5 {
 			continue

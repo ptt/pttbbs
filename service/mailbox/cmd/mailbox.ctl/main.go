@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"pttbbs/bbs"
 	"pttbbs/big5uao"
@@ -66,6 +67,12 @@ Commands:
   verify-backup <dir>            Check a backup read only
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
+
+The database keeps texts in UTF-8. Titles (ls, search-mails but not -tsv),
+lock reasons and the keywords of search-mails are converted from and to
+Big5 when the locale ($LC_ALL, $LC_CTYPE, $LANG) says Big5, or with
+-encoding big5 (otherwise, or with -encoding utf-8: as kept). cat prints
+the bytes, not converted.
 `
 
 var (
@@ -78,30 +85,36 @@ func fail(err error) int {
 	return 1
 }
 
-func localeIsUTF8() bool {
-	for _, v := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if l := os.Getenv(v); l != "" {
-			l = strings.ToLower(l)
-			return strings.Contains(l, "utf-8") || strings.Contains(l, "utf8")
-		}
-	}
-	return false
-}
-
-// toTerm converts text of the BBS (Big5) for the terminal.
-func toTerm(b []byte) string {
-	if termUTF8 {
-		return big5uao.Decode(b)
-	}
-	return string(b)
+// setTermEncoding sets termUTF8 from -encoding (svcctl.TermIsBig5); the
+// database keeps texts in UTF-8.
+func setTermEncoding(enc string) error {
+	big5, err := svcctl.TermIsBig5(enc, false)
+	termUTF8 = !big5
+	return err
 }
 
 // textToTerm converts UTF-8 (as the database keeps texts) for the terminal.
+// Text that is not UTF-8 (e.g. a reason typed in Big5 before) is taken as
+// Big5: converted for UTF-8 terminals and shown as it is on Big5 ones.
 func textToTerm(s string) string {
-	if termUTF8 {
-		return s
+	valid := utf8.ValidString(s)
+	switch {
+	case termUTF8 && !valid:
+		return big5uao.Decode([]byte(s))
+	case !termUTF8 && valid:
+		return string(big5uao.Encode(s))
 	}
-	return string(big5uao.Encode(s))
+	return s
+}
+
+// fromTerm converts what was typed into UTF-8, as the database keeps
+// texts. Only text that is not UTF-8 is taken as Big5, so a locale that
+// does not say UTF-8 cannot garble what was typed in UTF-8.
+func fromTerm(s string) string {
+	if !termUTF8 && !utf8.ValidString(s) {
+		return big5uao.Decode([]byte(s))
+	}
+	return s
 }
 
 // parse parses flags anywhere among the arguments and returns the others.
@@ -124,7 +137,7 @@ func main() { svcctl.Exit(run()) }
 func run() int {
 	bbsHome := bbs.BBSHome()
 	socket := flag.String("socket", client.Socket(bbsHome), "UNIX socket of the mailboxes of mailbox.svc")
-	encoding := flag.String("encoding", "auto", "Terminal encoding of titles: auto (from the locale), utf-8 or big5 (as kept)")
+	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	args := flag.Args()
@@ -132,15 +145,8 @@ func run() int {
 		flag.Usage()
 		return 2
 	}
-	switch strings.ToLower(*encoding) {
-	case "auto", "":
-		termUTF8 = localeIsUTF8()
-	case "utf-8", "utf8":
-		termUTF8 = true
-	case "big5", "raw":
-		termUTF8 = false
-	default:
-		return fail(fmt.Errorf("unknown -encoding %q", *encoding))
+	if err := setTermEncoding(*encoding); err != nil {
+		return fail(err)
 	}
 	cl = &client.Client{Socket: *socket,
 		Codec: store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()}}
@@ -382,7 +388,7 @@ func run() int {
 		if !ok {
 			return 2
 		}
-		if err := cl.Lock(pos[0], strings.Join(pos[1:], " ")); err != nil {
+		if err := cl.Lock(pos[0], fromTerm(strings.Join(pos[1:], " "))); err != nil {
 			return fail(err)
 		}
 

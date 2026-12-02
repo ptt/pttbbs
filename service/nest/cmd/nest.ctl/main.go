@@ -16,7 +16,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode/utf8"
 
 	"pttbbs/bbs"
 	"pttbbs/big5uao"
@@ -24,7 +23,8 @@ import (
 )
 
 var (
-	flagSocket = flag.String("socket", "", "Path to nest.svc UNIX socket (default $BBSHOME/run/nest.svc.sock)")
+	flagSocket   = flag.String("socket", "", "Path to nest.svc UNIX socket (default $BBSHOME/run/nest.svc.sock)")
+	flagEncoding = flag.String("encoding", "auto", svcctl.EncodingUsage)
 )
 
 func getSocketPath() string {
@@ -244,6 +244,9 @@ func run() int {
 		printUsage()
 		return 0
 	}
+	if err := setTermEncoding(*flagEncoding); err != nil {
+		return fail("Error: %v", err)
+	}
 
 	cmd := args[0]
 	switch cmd {
@@ -324,7 +327,7 @@ func run() int {
 			val, _ := strconv.ParseUint(args[5], 10, 64)
 			uid = val
 		}
-		titleB := []byte(args[4])
+		titleB := []byte(fromTerm(args[4]))
 		header := fmt.Sprintf("CREATE_POST_FILE %s %s %s %d 0 0 %d %d\n", args[1], args[2], args[3], uid, time.Now().Unix(), len(titleB))
 		resp, _, err := sendCmd(header, titleB)
 		if err != nil {
@@ -336,8 +339,8 @@ func run() int {
 		if len(args) < 5 {
 			return fail("Usage: nest.ctl add <community> <author> <title> <content>")
 		}
-		titleB := []byte(args[3])
-		contentB := []byte(args[4])
+		titleB := []byte(fromTerm(args[3]))
+		contentB := []byte(fromTerm(args[4]))
 		header := fmt.Sprintf("CREATE_POST %s - %s 0 0 %d 0 %d %d\n", args[1], args[2], time.Now().Unix(), len(titleB), len(contentB))
 		payload := append(titleB, contentB...)
 		resp, _, err := sendCmd(header, payload)
@@ -359,7 +362,7 @@ func run() int {
 			return fail("Usage: nest.ctl comment <post> <author> <content> [ip] [creator_id]")
 		}
 		author := args[nextIdx]
-		contentB := []byte(args[nextIdx+1])
+		contentB := []byte(fromTerm(args[nextIdx+1]))
 		ip := "127.0.0.1"
 		if len(args) > nextIdx+2 {
 			ip = args[nextIdx+2]
@@ -391,7 +394,7 @@ func run() int {
 		}
 		req := []byte("{}")
 		if len(args) > 2 {
-			req = []byte(args[2])
+			req = []byte(fromTerm(args[2]))
 		}
 		resp, payload, err := sendCmd(fmt.Sprintf("API %s %d\n", args[1], len(req)), req)
 		if err != nil {
@@ -418,7 +421,7 @@ func run() int {
 			return fail("get-comment failed: %s", resp)
 		}
 		fmt.Printf("Comment #%s is floor %s of post %s:\n", args[1], parts[2], parts[1])
-		fmt.Print(string(payload))
+		fmt.Print(toTerm(string(payload)))
 
 	case "vote", "vote-file":
 		if len(args) < 3 {
@@ -557,9 +560,10 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		fmt.Println(resp)
+		fmt.Println(toTerm(resp))
 		if len(payload) > 0 {
-			fmt.Println(string(payload))
+			fmt.Print(toTerm(string(payload)))
+			fmt.Println()
 		}
 
 	case "get-content":
@@ -719,7 +723,7 @@ func run() int {
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
 		fmt.Fprintf(w, "ID\tPOST_FILE\tAUTHOR\tDATE\tSCORE\tCOMMENTS\tTITLE\n")
-		lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
+		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
 		for _, line := range lines {
 			if line == "" {
 				continue
@@ -785,11 +789,7 @@ func run() int {
 		}
 
 		if outPath == "-" {
-			if !utf8.Valid(payload) {
-				os.Stdout.WriteString(big5uao.DecodeSGR66(payload))
-			} else {
-				os.Stdout.Write(payload)
-			}
+			os.Stdout.Write(toTermBytes(payload))
 		} else {
 			fmt.Println(resp)
 		}
@@ -1055,8 +1055,8 @@ func run() int {
 		if len(args) < nextIdx+2 {
 			return fail("Usage: nest.ctl update <post> <title> <content> [editor]")
 		}
-		titleB := []byte(args[nextIdx])
-		contentB := []byte(args[nextIdx+1])
+		titleB := []byte(fromTerm(args[nextIdx]))
+		contentB := []byte(fromTerm(args[nextIdx+1]))
 		editor := "sysop"
 		if len(args) >= nextIdx+3 {
 			editor = args[nextIdx+2]
@@ -1085,7 +1085,7 @@ func run() int {
 		if len(args) <= nextIdx {
 			return fail("Usage: nest.ctl update-title <post> <title> [editor]")
 		}
-		titleB := []byte(args[nextIdx])
+		titleB := []byte(fromTerm(args[nextIdx]))
 		editor := "sysop"
 		if len(args) >= nextIdx+2 {
 			editor = args[nextIdx+1]
@@ -1148,7 +1148,7 @@ func run() int {
 			return fail("Usage: nest.ctl update-comment <post> <seq> <content> [editor]")
 		}
 		seq := args[nextIdx]
-		contentB := []byte(args[nextIdx+1])
+		contentB := []byte(fromTerm(args[nextIdx+1]))
 		editor := "sysop"
 		if len(args) > nextIdx+2 {
 			editor = args[nextIdx+2]
@@ -1324,7 +1324,7 @@ func run() int {
 			fmt.Printf("Origin Community : %s\n", cols[0])
 			fmt.Printf("Origin Post File : %s\n", cols[1])
 			fmt.Printf("Original CreatorName  : %s\n", cols[2])
-			fmt.Printf("Original Title   : %s\n", cols[3])
+			fmt.Printf("Original Title   : %s\n", toTerm(cols[3]))
 			fmt.Printf("Crossposted By   : %s\n", cols[4])
 			fmt.Printf("Crossposted At   : %s\n", dateStr)
 		} else {
@@ -1476,7 +1476,7 @@ func run() int {
 			return fail("Usage: nest.ctl remove-community <community> [reason]")
 		}
 		comm := args[1]
-		reason := strings.Join(args[2:], " ")
+		reason := fromTerm(strings.Join(args[2:], " "))
 		cmdLine := fmt.Sprintf("REMOVE_COMMUNITY %s", comm)
 		if reason != "" {
 			cmdLine += " 0 " + reason
@@ -1581,7 +1581,7 @@ func run() int {
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
 		fmt.Fprintf(w, "ID\tNAME\tCATEGORY\tFLAGS\tCREATED\tDELETED\tMODERATORS\tTITLE\n")
-		for _, line := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
 			cols := strings.Split(line, "\t")
 			if len(cols) < 8 {
 				continue
@@ -1609,7 +1609,7 @@ func run() int {
 		if !strings.HasPrefix(resp, "OK") {
 			return fail("community failed: %s", resp)
 		}
-		os.Stdout.Write(payload)
+		fmt.Print(toTerm(string(payload)))
 		if len(payload) > 0 && payload[len(payload)-1] != '\n' {
 			fmt.Println()
 		}
@@ -1680,7 +1680,7 @@ func run() int {
 		}
 		reason := ""
 		if len(args) > nextIdx+1 {
-			reason = strings.Join(args[nextIdx+1:], " ")
+			reason = fromTerm(strings.Join(args[nextIdx+1:], " "))
 		}
 		var cmd string
 		if target.isFile {
@@ -1735,7 +1735,7 @@ func run() int {
 		}
 		reason := ""
 		if len(args) > nextIdx+2 {
-			reason = strings.Join(args[nextIdx+2:], " ")
+			reason = fromTerm(strings.Join(args[nextIdx+2:], " "))
 		}
 		if err := resolveToCommunityFile(&target); err != nil {
 			return fail("Error: %v", err)
@@ -1784,7 +1784,17 @@ Post Identifiers:
     <post_file>@<community>  (e.g. M.1479981956.A.D0D@Marginalman)
     <post_id>                (e.g. 1, 79986)
 
+Encoding:
+  nest.svc keeps text in UTF-8. Titles, contents, comments, reasons and
+  queries typed, and what list, get, comments, history, search-* (but not
+  -tsv/-ids), sql (but not -tsv), render and the like print, are converted
+  from and to Big5 when the locale ($LC_ALL, $LC_CTYPE, $LANG) says Big5,
+  or with -encoding big5 (otherwise, or with -encoding utf-8: as kept).
+  get-content,
+  overwrite-content, api, dump and extract-backup are not converted.
+
 Usage:
+  nest.ctl [-socket path] [-encoding auto|utf-8|big5] <command> [args...]
   nest.ctl ping
   nest.ctl restart [-timeout D] [--] [svc args...]
   nest.ctl stop [-timeout D]   (waits until the nest.svc process has exited)
@@ -1891,6 +1901,9 @@ func printCommentsTable(resp string, payload []byte) {
 		typeVal, _ := strconv.Atoi(cols[4])
 		isDel := (typeVal < 0)
 		reason := cols[5]
+		for i := 7; i < len(cols); i++ {
+			cols[i] = toTerm(cols[i])
+		}
 		content := strings.Join(cols[7:], " / ")
 		status := "ACTIVE"
 		if isDel {
@@ -1899,7 +1912,7 @@ func printCommentsTable(resp string, payload []byte) {
 			status = "DELETED"
 			if reason != "" && reason != "自刪" {
 				status = "REMOVED"
-				content = "[" + reason + "] " + content
+				content = "[" + toTerm(reason) + "] " + content
 			}
 		}
 		fmt.Fprintf(w, "[%s]\t#%s\t%s\t%s\t%s\t%s\t%s\n", seq, commentID, author, dateStr, ip, status, content)
@@ -1915,7 +1928,7 @@ func printPostHistory(resp string, payload []byte, rev int) error {
 	if rev == 0 {
 		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
 		fmt.Fprintf(w, "REV\tEDITED_AT\tEDITOR\tTITLE\n")
-		lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
+		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
 		for _, line := range lines {
 			if line == "" {
 				continue
@@ -1942,7 +1955,7 @@ func printPostHistory(resp string, payload []byte, rev int) error {
 			eTime, _ := strconv.ParseInt(parts[3], 10, 64)
 			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
 			fmt.Printf("[Revision %s by %s at %s]\nTitle: %s\n\n%s\n",
-				parts[2], parts[4], dateStr, string(tBytes), string(cBytes))
+				parts[2], parts[4], dateStr, toTerm(string(tBytes)), toTerm(string(cBytes)))
 		}
 	}
 	return nil
@@ -1955,7 +1968,7 @@ func printCommentHistory(resp string, payload []byte, rev int) error {
 	if rev == 0 {
 		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
 		fmt.Fprintf(w, "REV\tEDITED_AT\tEDITOR\tCONTENT\n")
-		lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
+		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
 		for _, line := range lines {
 			if line == "" {
 				continue
@@ -1980,7 +1993,7 @@ func printCommentHistory(resp string, payload []byte, rev int) error {
 			eTime, _ := strconv.ParseInt(parts[3], 10, 64)
 			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
 			fmt.Printf("[Comment Revision %s by %s at %s]\n%s\n",
-				parts[2], parts[4], dateStr, string(cBytes))
+				parts[2], parts[4], dateStr, toTerm(string(cBytes)))
 		}
 	}
 	return nil

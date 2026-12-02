@@ -89,9 +89,9 @@ func runSearchMails(args []string, stdout io.Writer, now time.Time) int {
 		return 2
 	}
 	r := daemon.SearchMailsRequest{
-		Q: strings.Join(fset.Args(), " "), Mailbox: *mailbox, Creator: *creator,
+		Q: fromTerm(strings.Join(fset.Args(), " ")), Mailbox: *mailbox, Creator: *creator,
 		TitleOnly: *titleOnly, Sort: *sortBy, Page: *page, Limit: *limit,
-		ShowTrash: *trash, Regexp: *re,
+		ShowTrash: *trash, Regexp: fromTerm(*re),
 	}
 	if *del {
 		r.DeleteBy = *by

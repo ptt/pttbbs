@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"pttbbs/bbs"
 	"pttbbs/big5uao"
@@ -42,9 +43,11 @@ Commands:
   cat <root> <path/name>             Print a file (the bytes kept, not converted)
   index <root>                       Table of contents (what mandex wrote to .index)
 
-Titles (ls, mkdir) and the index are converted from and to UTF-8 when the
-locale ($LC_ALL, $LC_CTYPE, $LANG) or -encoding says UTF-8; gem.svc keeps
-the bytes of the BBS (Big5).
+gem.svc keeps the bytes of the BBS, in the storage encoding of the site.
+Titles (ls, mkdir), the index and the like are converted from and to the
+encoding of the terminal when it differs: Big5 when the locale ($LC_ALL,
+$LC_CTYPE, $LANG) says Big5, else UTF-8, or as -encoding says (raw: as
+kept). cat prints the bytes kept.
   import [-replace] [-dir D] <root>...
   import -attach -dir D <root>       Add D to the area as a directory at its top,
                                      titled "[old dir] <name of D>"
@@ -133,35 +136,44 @@ func splitEntry(s string) ([]string, string, error) {
 	return p[:len(p)-1], p[len(p)-1], nil
 }
 
-// termUTF8 tells whether the terminal takes UTF-8: -encoding, else the
-// locale ($LC_ALL, then $LC_CTYPE, then $LANG). gem.svc keeps the bytes of
-// the BBS (Big5), shown as they are on other terminals.
-var termUTF8 bool
+// gem.svc keeps the bytes of the BBS, in the storage encoding of the site
+// (storageBig5); the terminal takes Big5 or UTF-8 (termBig5,
+// svcctl.TermIsBig5). Text is converted only when the two differ.
+var (
+	storageBig5 = bbs.StorageIsBig5()
+	termBig5    bool
+)
 
-func localeIsUTF8() bool {
-	for _, v := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if l := os.Getenv(v); l != "" {
-			l = strings.ToLower(l)
-			return strings.Contains(l, "utf-8") || strings.Contains(l, "utf8")
-		}
-	}
-	return false
-}
-
-// toTerm converts text of the BBS (Big5) for the terminal.
+// toTerm converts text of the BBS for the terminal.
 func toTerm(b []byte) string {
-	if termUTF8 {
+	switch {
+	case storageBig5 && !termBig5:
 		return big5uao.Decode(b)
+	case !storageBig5 && termBig5 && utf8.Valid(b):
+		return string(big5uao.Encode(string(b)))
 	}
 	return string(b)
 }
 
-// fromTerm converts what was typed into text of the BBS.
+// fromTerm converts what was typed into text of the BBS. What is not in
+// the encoding of the terminal (e.g. Big5 typed under a UTF-8 locale) is
+// kept as it is.
 func fromTerm(s string) []byte {
-	if termUTF8 {
+	switch {
+	case storageBig5 && !termBig5 && utf8.ValidString(s):
 		return big5uao.Encode(s)
+	case !storageBig5 && termBig5 && !utf8.ValidString(s):
+		return []byte(big5uao.Decode([]byte(s)))
 	}
 	return []byte(s)
+}
+
+// storageText converts text of the BBS to UTF-8 (e.g. for JSON).
+func storageText(b []byte) string {
+	if storageBig5 {
+		return big5uao.Decode(b)
+	}
+	return string(b)
 }
 
 func title(h *storage.Header) string { return toTerm(h.Title()) }
@@ -202,7 +214,7 @@ func run() int {
 		bbsHome = bbs.BBSHome()
 	}
 	socket := flag.String("socket", config.Socket(bbsHome), "UNIX socket of gem.svc")
-	encoding := flag.String("encoding", "auto", "Terminal encoding for titles and the index: auto (from the locale), utf-8 or big5 (as kept)")
+	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	args := flag.Args()
@@ -210,15 +222,9 @@ func run() int {
 		flag.Usage()
 		return 2
 	}
-	switch strings.ToLower(*encoding) {
-	case "auto", "":
-		termUTF8 = localeIsUTF8()
-	case "utf-8", "utf8":
-		termUTF8 = true
-	case "big5", "raw":
-		termUTF8 = false
-	default:
-		return fail(fmt.Errorf("unknown -encoding %q", *encoding))
+	var encErr error
+	if termBig5, encErr = svcctl.TermIsBig5(*encoding, storageBig5); encErr != nil {
+		return fail(encErr)
 	}
 	cl = &client.Client{Socket: *socket}
 	cmd, args := args[0], args[1:]

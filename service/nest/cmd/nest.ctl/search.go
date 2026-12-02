@@ -84,9 +84,9 @@ func runSearchPosts(args []string, stdout io.Writer, now time.Time) int {
 		return 2
 	}
 	r := daemon.SearchPostsRequest{
-		Q: strings.Join(fset.Args(), " "), CommunityName: *community,
+		Q: fromTerm(strings.Join(fset.Args(), " ")), CommunityName: *community,
 		CreatorName: *author, TitleOnly: *titleOnly, Sort: *sortBy,
-		Page: *page, Limit: *limit, ShowRemoved: *removed, Regexp: *re,
+		Page: *page, Limit: *limit, ShowRemoved: *removed, Regexp: fromTerm(*re),
 	}
 	var err error
 	if r.Since, err = parseWhen(*since, now); err != nil {
@@ -134,7 +134,7 @@ func runSearchPosts(args []string, stdout io.Writer, now time.Time) int {
 			}
 			t, _ := strconv.ParseInt(c[4], 10, 64)
 			c[4] = time.Unix(t, 0).Format("2006-01-02 15:04")
-			fmt.Fprintln(w, strings.Join(c, "\t"))
+			fmt.Fprintln(w, toTerm(strings.Join(c, "\t")))
 		}
 		w.Flush()
 		if len(lines) >= r.Limit {
@@ -175,9 +175,9 @@ func runSearchComments(args []string, stdout io.Writer, now time.Time) int {
 		return 2
 	}
 	r := daemon.SearchCommentsRequest{
-		Q: strings.Join(fset.Args(), " "), CommunityName: *community,
+		Q: fromTerm(strings.Join(fset.Args(), " ")), CommunityName: *community,
 		CreatorName: *author, Sort: *sortBy, Page: *page, Limit: *limit,
-		ShowRemoved: *removed, History: *history, Regexp: *re,
+		ShowRemoved: *removed, History: *history, Regexp: fromTerm(*re),
 	}
 	var err error
 	if r.Since, err = parseWhen(*since, now); err != nil {
@@ -228,7 +228,7 @@ func runSearchComments(args []string, stdout io.Writer, now time.Time) int {
 			if c[8] == "0" {
 				c[8] = "-"
 			}
-			fmt.Fprintln(w, strings.Join(c, "\t"))
+			fmt.Fprintln(w, toTerm(strings.Join(c, "\t")))
 		}
 		w.Flush()
 		if len(lines) >= r.Limit {
@@ -312,6 +312,7 @@ func runQuerySQL(args []string, stdin io.Reader, stdout io.Writer) int {
 		fset.Usage()
 		return 2
 	}
+	query = fromTerm(query)
 	resp, payload, err := sendCmd(fmt.Sprintf("QUERY_SQL %d %d\n", *limit, len(query)), []byte(query))
 	if err != nil {
 		return fail("sql failed: %v", err)
@@ -323,7 +324,7 @@ func runQuerySQL(args []string, stdin io.Reader, stdout io.Writer) int {
 		stdout.Write(payload)
 	} else {
 		w := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-		w.Write(payload)
+		w.Write([]byte(toTerm(string(payload))))
 		w.Flush()
 	}
 	if f := strings.Fields(resp); len(f) >= 4 && f[3] == "1" {
