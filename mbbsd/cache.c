@@ -171,19 +171,19 @@ apply_boards(int (*func) (boardheader_t *))
 }
 
 /* Whether board bid's moderators include the user, by the rules of bof
- * (bof_bbs_is_moderator(): a verified account, in the same slot and with
- * the same first login, unless that was not recorded). */
+ * (bof_bbs_is_moderator_at(): a verified account, in the same slot and
+ * with the same first login, unless that was not recorded). Called for
+ * each group up a chain, so it reads only the moderators. */
 int
 is_board_moderator(int bid) /* bid starts from 1 */
 {
     bof_person_t me;
-    bof_community_t c;
 
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    if (usernum <= 0 || bof_bbs_get_community_at(bid, &c) != BOF_OK)
+    if (usernum <= 0)
 	return 0;
     me = mbbsd_person();
-    return bof_bbs_is_moderator(&me, &c);
+    return bof_bbs_is_moderator_at(&me, bid);
 }
 
 // TODO move this to board.c

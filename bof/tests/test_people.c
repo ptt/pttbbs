@@ -195,6 +195,14 @@ test_rules(void)
     EXPECT_INT(bof_bbs_is_moderator(&mod, &alpha), 1);
     EXPECT_INT(bof_bbs_is_moderator(&other, &alpha), 0);
     EXPECT_INT(bof_bbs_is_moderator(NULL, &alpha), 0);
+    // The same by the place in the board cache.
+    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 1), 1);
+    EXPECT_INT(bof_bbs_is_moderator_at(&other, 1), 0);
+    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 2), 0);
+    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 0), 0);
+    EXPECT_INT(bof_bbs_is_moderator_at(&mod, MAX_BOARD + 1), 0);
+    EXPECT_INT(bof_bbs_is_moderator_at(NULL, 1), 0);
+    EXPECT_INT(bof_bbs_is_moderator_at(&guest, 1), 0);
 
     // Reading: adults only; a hidden board that hides posting too.
     EXPECT_INT(bof_bbs_can_read(&other, &alpha, &rule),

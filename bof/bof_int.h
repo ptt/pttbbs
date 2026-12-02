@@ -41,4 +41,8 @@
 #include "bof_files.h"
 #include "fnv_hash.h"
 
+/* Whether the account of p may be a moderator at all (verified), as
+ * bof_bbs_is_moderator() and bof_bbs_is_moderator_at() check first. */
+int bof_moderator_account(const bof_person_t *p);
+
 #endif /* BOF_BOF_INT_H */

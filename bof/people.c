@@ -98,6 +98,17 @@ moderates(const bof_person_t *p, const boardheader_t *bh)
     return 0;
 }
 
+int
+bof_bbs_is_moderator_at(const bof_person_t *p, int bbs_id)
+{
+    const boardheader_t *bh;
+
+    if (!bof_moderator_account(p) || !SHM || !bcache || bbs_id <= 0 ||
+        bbs_id > MAX_BOARD || !(bh = getbcache(bbs_id))->brdname[0])
+        return 0;
+    return moderates(p, bh);
+}
+
 // Group trees are shallow; a walk up a chain of groups gives up after this
 // many, in case of a cycle (as mbbsd's GROUP_DEPTH_MAX).
 #define BOF_GROUP_DEPTH_MAX 64

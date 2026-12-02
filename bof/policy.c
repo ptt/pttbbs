@@ -45,11 +45,17 @@ allow(bof_bbs_rule_t *rule)
 }
 
 int
-bof_bbs_is_moderator(const bof_person_t *p, const bof_community_t *c)
+bof_moderator_account(const bof_person_t *p)
 {
     // Accounts that have not completed registration moderate nothing.
-    if (!p || !c || !p->bbs_local_user || !has_perm(p, PERM_BASIC) ||
-        !has_perm(p, PERM_LOGINOK))
+    return p && p->bbs_local_user && has_perm(p, PERM_BASIC) &&
+        has_perm(p, PERM_LOGINOK);
+}
+
+int
+bof_bbs_is_moderator(const bof_person_t *p, const bof_community_t *c)
+{
+    if (!c || !bof_moderator_account(p))
         return 0;
     for (int i = 0; i < c->nmoderators; i++) {
         uint64_t m = c->moderators[i];

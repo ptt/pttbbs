@@ -381,6 +381,12 @@ typedef enum bof_bbs_rule_t {
 int bof_bbs_is_moderator(const bof_person_t *person,
                          const bof_community_t *community);
 
+/* PTT: the same for the community at bbs_id in the board cache (as
+ * bof_bbs_get_community_at()), reading only its moderators: for checks
+ * repeated over many boards, such as walking up the groups. 0 if there is
+ * no such community. */
+int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_id);
+
 /* PTT: the groups of boards (a board is in a group, and groups in groups)
  * have moderators too, as Discourse's category moderators (Lemmy has no
  * groups of communities). What person is by moderating a group community
