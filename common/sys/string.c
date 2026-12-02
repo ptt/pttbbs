@@ -796,6 +796,39 @@ stream_width(const char *s)
     return stream_width_n(s, (int)strlen(s));
 }
 
+/*
+ * Returns the bytes of the first row of s[0, len), a line of plain text, in
+ * width columns; at least a character. Like a text box, an English word goes
+ * whole to the next row if the row has a space to break at. vtextarea wraps
+ * with it, and nest.svc the same (model.WrapComment) for comments.
+ */
+int
+mbs_wrap_row(const char *s, int len, int width)
+{
+    int i = 0, w = 0, sp = -1, lastb = 0;
+    while (i < len) {
+        int cw = mb_width(s + i), cb = mb_bytes(s + i);
+        if (cb < 1)
+            cb = 1;
+        if (cb > len - i)
+            cb = len - i;
+        if (w + cw > width) {
+            if (i == 0)
+                return cb;
+            break;
+        }
+        if (s[i] == ' ')
+            sp = i;
+        w += cw;
+        i += cb;
+        lastb = cb;
+    }
+    if (i < len && sp > 0 && lastb == 1 && s[i - 1] != ' ' &&
+        (unsigned char)s[i] < 0x80 && s[i] != ' ')
+        return sp + 1;
+    return i;
+}
+
 /* ----------------------------------------------------- */
 /* DBCS ³B²z¨ç¼Æ                                         */
 /* ----------------------------------------------------- */

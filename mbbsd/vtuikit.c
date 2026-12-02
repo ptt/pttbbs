@@ -1797,23 +1797,7 @@ vta_layout(vta_t *t)
             pend++;
         int a = p;
         do {
-            int i = a, w = 0, sp = -1, lastb = 0;
-            while (i < pend) {
-                int cw = mb_width(s + i), cb = vta_cb(t, i);
-                if (w + cw > t->width)
-                    break;
-                if (s[i] == ' ')
-                    sp = i;
-                w += cw;
-                i += cb;
-                lastb = cb;
-            }
-            if (i == a && i < pend)
-                i += vta_cb(t, i);
-            // Keep an English word whole when there is a space to break at.
-            else if (i < pend && sp > a && lastb == 1 && s[i - 1] != ' ' &&
-                     (unsigned char)s[i] < 0x80 && s[i] != ' ')
-                i = sp + 1;
+            int i = a + mbs_wrap_row(s + a, pend - a, t->width);
             t->start[n] = a;
             t->end[n] = i;
             n++;

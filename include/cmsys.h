@@ -317,6 +317,7 @@ int    mbs_remove_intr_escape(unsigned char *buf, int *len);
 int    mbs_status(const char *s, int pos);
 void   mbs_safe_trim(char *s);
 const char *mbs_nth(const char *s, int nth);
+int    mbs_wrap_row(const char *s, int len, int width);
 char * mbs_strstr(const char *pool, const char *ptr);
 char * mbs_strcasestr(const char *pool, const char *ptr);
 int    mbs_strncasecmp(const char *s1, const char *s2, size_t len);
