@@ -359,9 +359,12 @@ func (s *Store) Close() error {
 	s.wmu.Unlock()
 	s.bg.Wait()
 	s.wmu.Lock()
+	// Sync the WAL rather than flush the memtable: a flush adds an L0
+	// table, which may start a compaction that Close cannot cancel but
+	// waits for. The next Open replays the WAL.
 	var err error
 	if !s.opts.ReadOnly {
-		err = s.db.Flush()
+		err = s.db.LogData(nil, pebble.Sync)
 	}
 	if err2 := s.db.Close(); err == nil {
 		err = err2
