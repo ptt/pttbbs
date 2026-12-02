@@ -306,11 +306,15 @@ set_board(void)
     currmode = (currmode & (MODE_DIRTY | MODE_GROUP_OP | MODE_GROUP_LEAD)) | MODE_STARTED;
     // Group-op and group-lead modes hold only inside the groups giving them.
     groupop_set_board(currbid);
-    if (!HasUserPerm(PERM_NOCITIZEN) &&
-        (HasUserPerm(PERM_BOARDS) ||
-         is_board_moderator(currbid) ||
-         (bp->moderators[0].unum <= 0 && CBRD_IS_GROUP_OP()))) {
-	currmode |= MODE_BM;
+    // The moderator mode is bof's (bof_bbs_may_moderate()): board admins,
+    // the moderators, and on a board with none the ops of the groups above
+    // it, as for any client of bof, not only when entered from their groups.
+    {
+	bof_person_t me = mbbsd_person();
+	bof_community_t c;
+	if (bof_bbs_get_community_at(currbid, &c) == BOF_OK &&
+	    bof_bbs_may_moderate(&me, &c))
+	    currmode |= MODE_BM;
     }
 }
 

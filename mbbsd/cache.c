@@ -170,29 +170,20 @@ apply_boards(int (*func) (boardheader_t *))
     return 0;
 }
 
-/* Whether board bid's moderators include the user. */
+/* Whether board bid's moderators include the user, by the rules of bof
+ * (bof_bbs_is_moderator(): a verified account, in the same slot and with
+ * the same first login, unless that was not recorded). */
 int
 is_board_moderator(int bid) /* bid starts from 1 */
 {
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
+    bof_person_t me;
+    bof_community_t c;
 
-    // quick check
-    if (!HasUserPerm(PERM_BASIC) || !currutmp->uid || currutmp->uid == -1)
+    assert(0<=bid-1 && bid-1<MAX_BOARD);
+    if (usernum <= 0 || bof_bbs_get_community_at(bid, &c) != BOF_OK)
 	return 0;
-    // reject user who haven't complete registration.
-    if (!HasBasicUserPerm(PERM_LOGINOK))
-	return 0;
-    const boardheader_t *bp = getbcache(bid);
-    if (bp) {
-        for (int m = 0; m < MAX_BMs; m++) {
-            if (bp->moderators[m].unum > 0 && bp->moderators[m].unum == currutmp->uid) {
-                if (bp->moderators[m].firstlogin == 0 || bp->moderators[m].firstlogin == cuser.firstlogin) {
-                    return 1;
-                }
-            }
-        }
-    }
-    return 0;
+    me = mbbsd_person();
+    return bof_bbs_is_moderator(&me, &c);
 }
 
 // TODO move this to board.c
