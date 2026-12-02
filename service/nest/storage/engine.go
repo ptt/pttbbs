@@ -409,6 +409,11 @@ func (e *Engine) Close() error {
 		e.syncClosed = true // Close syncs the WALs.
 		e.syncMu.Unlock()
 
+		// No Flush before Close, on purpose: a flush adds an L0 table,
+		// which may start a compaction that Close cannot cancel but
+		// waits for. Pebble's Close syncs the WAL, and the next Open
+		// replays it.
+
 		if err := e.postsDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
