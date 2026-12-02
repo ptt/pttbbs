@@ -6,5 +6,3 @@
 !Makefile
 # The patterns above override the top level ones, so ignore objects again.
 *.[ao]
-*.pyc
-/pyutil/big5_tbl.py
