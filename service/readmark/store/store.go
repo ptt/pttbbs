@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cockroachdb/pebble"
@@ -124,11 +125,14 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	// What the slow requests wait for: stalls and disk ops of 500ms.
 	fs, fsCloser := vfs.WithDiskHealthChecks(vfs.Default, 500*time.Millisecond,
 		func(i vfs.DiskSlowInfo) { log.Printf("[readmark.svc] pebble: slow disk: %s", i) })
+	openFiles := maxOpenFiles()
+	log.Printf("[readmark.svc] pebble: up to %d open files", openFiles)
 	po := &pebble.Options{
 		Comparer:     &cmp,
 		Cache:        cache,
 		FS:           fs,
 		MemTableSize: 64 << 20,
+		MaxOpenFiles: openFiles,
 		Levels:       make([]pebble.LevelOptions, 7),
 		EventListener: &pebble.EventListener{
 			WriteStallBegin: func(i pebble.WriteStallBeginInfo) {
@@ -167,6 +171,17 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	st.persons.init(opts.CacheUsers, opts.CachePersonsMB<<20)
 	go st.syncLoop()
 	return st, nil
+}
+
+// maxOpenFiles keeps every table open (a table reopened reads its index
+// and filter again), leaving room in RLIMIT_NOFILE for the connections.
+func maxOpenFiles() int {
+	const want, spare = 20000, 4096
+	var rl syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl) != nil || rl.Cur <= 2*spare {
+		return 1000 // Pebble's default
+	}
+	return int(min(want, rl.Cur-spare))
 }
 
 func cmpOr(a, b string) string {
