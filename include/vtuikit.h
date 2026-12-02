@@ -220,10 +220,13 @@ typedef struct {
     int max_rows;               // 0 for VTEXTAREA_MAX_ROWS
     int width;                  // columns of a row; 0 for the screen width
     int y, x;                   // top left of the prompt; y 0: from the bottom
+    bool paragraphs;            // give the lines as typed, not the rows
 } vtextarea_opts_t;
 
 // Edits buf (lines split by '\n'); returns its length, 0 if given up.
 int vtextarea(char *buf, size_t bufsz, const vtextarea_opts_t *opts) EXCLUDES_ABORT_BLOCK;
+// The rows text takes in width columns; past VTEXTAREA_MAX_ROWS if too many.
+int vtextarea_rows(const char *text, int width);
 
 // vs_*: formatted and themed virtual screen layout
 void vs_header	(const char *title,   const char *mid, const char *right,

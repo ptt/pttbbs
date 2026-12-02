@@ -3304,6 +3304,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
             .line_prefix = prefix,
             .max_rows = COMMENT_MAX_LINES,
             .width = COMMENT_LINE_LEN,
+            .paragraphs = true, // nest.svc wraps them as the area did
         };
         if (vtextarea(msg, sizeof(msg), &opts) <= 0 || !msg[0])
             return FULLUPDATE;  // (it asks to confirm itself)

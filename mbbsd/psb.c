@@ -3012,21 +3012,12 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     }
     if (!pvcm_allowed(cx->board, cx->fh))
         return 0;
-    // A comment of several lines (kept by nest.svc, or made on the web) is
+    // A comment of several rows (kept by nest.svc, or made on the web) is
     // edited as such, never flattened into one line; one that does not fit
     // the editor is left alone.
-    int lines = 1, width = COMMENT_LINE_LEN;
-    for (const char *p = c->content; *p; ) {
-        const char *eol = strchrnul(p, '\n');
-        if (eol - p > width)
-            width = eol - p;
-        if (!*eol)
-            break;
-        lines++;
-        p = eol + 1;
-    }
-    if (cx->multiline || lines > 1) {
-        if (lines > 16 || width > STRLEN - 3) {
+    int rows = vtextarea_rows(c->content, COMMENT_LINE_LEN);
+    if (cx->multiline || rows > 1) {
+        if (rows > VTEXTAREA_MAX_ROWS) {
             vmsg("這則" COMMENT_STR "太長，無法在這裡修改。");
             return 0;
         }
@@ -3038,8 +3029,9 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
             .prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
                 " (Enter換行, ^X送出, ^C取消)",
             .caption = " 修改" COMMENT_STR " ",
-            .max_rows = lines > COMMENT_MAX_LINES ? lines : COMMENT_MAX_LINES,
-            .width = width,
+            .max_rows = rows > COMMENT_MAX_LINES ? rows : COMMENT_MAX_LINES,
+            .width = COMMENT_LINE_LEN,
+            .paragraphs = true,
         };
         if (vtextarea(msg, sizeof(msg), &opts) <= 0)
             return 0;

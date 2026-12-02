@@ -1771,6 +1771,7 @@ typedef struct {
     int max_rows;
     int nrows;
     int start[VTEXTAREA_MAX_ROWS + 1], end[VTEXTAREA_MAX_ROWS + 1];
+    bool paragraphs;    // output the lines as typed, not the rows
 } vta_t;
 
 static int
@@ -1980,10 +1981,43 @@ vta_draw(const vta_t *t, const char *prompt, const char *caption,
     vs_cmd_bar(VS_FOOTER, cap, layers);
 }
 
+// The lines as typed, without trailing blanks; runs of blank lines as one
+// and none at either end.
+static int
+vta_output_lines(const vta_t *t, char *out_buf)
+{
+    const char *s = t->text, *end = t->text + t->len;
+    int n = 0, blank = 0;
+    while (s < end) {
+        const char *eol = memchr(s, '\n', end - s);
+        if (!eol)
+            eol = end;
+        const char *e = eol;
+        while (e > s && e[-1] == ' ')
+            e--;
+        if (e == s) {
+            blank = n > 0;
+        } else {
+            if (n > 0)
+                out_buf[n++] = '\n';
+            if (blank)
+                out_buf[n++] = '\n';
+            memcpy(out_buf + n, s, e - s);
+            n += e - s;
+            blank = 0;
+        }
+        s = eol + 1;
+    }
+    out_buf[n] = '\0';
+    return n;
+}
+
 // Rows without soft breaks or trailing blanks, joined by '\n'.
 static int
 vta_output(const vta_t *t, char *out_buf)
 {
+    if (t->paragraphs)
+        return vta_output_lines(t, out_buf);
     int end = t->nrows;
     while (end > 0 && t->end[end - 1] == t->start[end - 1])
         end--;
@@ -2084,6 +2118,17 @@ vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
 }
 
 int
+vtextarea_rows(const char *text, int width)
+{
+    vta_t t = {0};
+    t.text = (char *)text;
+    t.len = strlen(text);
+    t.width = width;
+    t.max_rows = VTEXTAREA_MAX_ROWS;
+    return vta_layout(&t);
+}
+
+int
 vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
 {
     static const vtextarea_opts_t defaults = { NULL };
@@ -2135,6 +2180,7 @@ vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
     t.bak = t.text + out_bufsz;
     t.width = line_len;
     t.max_rows = max_lines;
+    t.paragraphs = opts->paragraphs;
     t.goal = -1;
 
     strlcpy(t.text, out_buf, out_bufsz);
