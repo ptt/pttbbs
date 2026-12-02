@@ -2368,16 +2368,23 @@ const (
 	commentDeletedMark = "-"    // deleted by its creator (Lemmy's deleted)
 	commentRemovedMark = "!"    // removed by a moderator (Lemmy's removed)
 	commentMoreMark    = "+"    // a further line of the comment
+	commentContMark    = "\\"   // the row above goes on (a soft wrap)
 )
 
-// commentMoreLine formats a further line of the comment by name, marked if
-// by the OP; it repeats the name so each line can be drawn alone.
-func commentMoreLine(text, name string, op bool) string {
+// commentMoreLine formats a further row of the comment by name, marked if
+// by the OP and if it goes on from the row above (cont); it repeats the
+// name so each line can be drawn alone.
+func commentMoreLine(text, name string, op, cont bool) string {
 	mark := ""
 	if op {
 		mark = commentOPMark
 	}
-	return commentLineMark + mark + commentMoreMark + name + "|" + text + "\n"
+	if cont {
+		mark += commentContMark
+	} else {
+		mark += commentMoreMark
+	}
+	return commentLineMark + mark + name + "|" + text + "\n"
 }
 
 // commentAuthor returns the author field of a comment line: never empty, no
@@ -2393,7 +2400,7 @@ func commentAuthor(name string) string {
 	if name == "" {
 		return "?"
 	}
-	if strings.ContainsRune(commentOPMark+commentDeletedMark+commentRemovedMark+commentMoreMark, rune(name[0])) {
+	if strings.ContainsRune(commentOPMark+commentDeletedMark+commentRemovedMark+commentMoreMark+commentContMark, rune(name[0])) {
 		name = "_" + name[1:]
 	}
 	return name
@@ -2403,11 +2410,13 @@ func commentAuthor(name string) string {
 // (Lemmy and Reddit write no comment files); each line can be drawn alone:
 //
 //	Line 1:  RS[*][-|!]userid|[~]No|MM/DD/YYYY HH:MM|[ip]|comment
-//	Line 2+: RS[*]+userid|comment
+//	Line 2+: RS[*]+userid|comment   or   RS[*]\userid|comment
 //
 // RS (0x1e) cannot be typed, so no article line is taken for a comment.
 // "*" is the OP (IsSubmitter; Reddit "[S]", Lemmy "OP"), "-" deleted, "!"
-// removed, "~" edited, "+" a further line. The fields before the comment
+// removed, "~" edited, "+" a further line. The comment is wrapped into rows
+// (model.WrapComment); "\" starts a row that goes on from the one above,
+// which keeps the blank it broke at. The fields before the comment
 // never have "|", so readers parse them forward and print the comment as it
 // comes. Further lines repeat the userid, as PTT's own "→ userid:" lines.
 func FormatCommentBlock(p *model.Post, c *model.Comment) string {
@@ -2452,28 +2461,16 @@ func FormatCommentBlock(p *model.Post, c *model.Comment) string {
 		return head(marks+commentRemovedMark, msg)
 	}
 
-	rawLines := strings.Split(c.Content, "\n")
-	var cleanLines []string
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			clean := model.StripANSI(trimmed)
-			clean = strings.ReplaceAll(clean, "\t", "  ")
-			if clean != "" {
-				cleanLines = append(cleanLines, clean)
-			}
-		}
-	}
-
-	firstLine := ""
-	if len(cleanLines) > 0 {
-		firstLine = cleanLines[0]
+	rows := model.WrapComment(c.Content, model.CommentWidth)
+	first := ""
+	if len(rows) > 0 {
+		first = rows[0].Text
 	}
 
 	var b strings.Builder
-	b.WriteString(head(marks, firstLine))
-	for i := 1; i < len(cleanLines); i++ {
-		b.WriteString(commentMoreLine(cleanLines[i], author, op))
+	b.WriteString(head(marks, first))
+	for i := 1; i < len(rows); i++ {
+		b.WriteString(commentMoreLine(rows[i].Text, author, op, rows[i].Cont))
 	}
 
 	return b.String()
@@ -2520,17 +2517,10 @@ func (e *Engine) AppendCommentCache(c *model.Comment) error {
 // its further lines (see FormatCommentBlock).
 func FormatMergedCommentLines(p *model.Post, floor *model.Comment, content string) string {
 	op := IsSubmitter(p, floor)
-	rawLines := strings.Split(content, "\n")
+	author := commentAuthor(floor.CreatorName)
 	var b strings.Builder
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			clean := model.StripANSI(trimmed)
-			clean = strings.ReplaceAll(clean, "\t", "  ")
-			if clean != "" {
-				b.WriteString(commentMoreLine(clean, commentAuthor(floor.CreatorName), op))
-			}
-		}
+	for _, r := range model.WrapComment(content, model.CommentWidth) {
+		b.WriteString(commentMoreLine(r.Text, author, op, r.Cont))
 	}
 	return b.String()
 }

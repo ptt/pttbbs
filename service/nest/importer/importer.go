@@ -139,11 +139,12 @@ var (
 
 	// The comments nest.svc writes into the articles (FormatCommentBlock in
 	// storage): a floor is "RS[*][-|!]author|[~]No|MM/DD/YYYY HH:MM|[ip]|text",
-	// its other lines "RS[*]+author|text"; the OP mark "*" is ignored here.
+	// its other lines "RS[*]+author|text", or "RS[*]\author|text" for the
+	// rest of the row above (a soft wrap); the OP mark "*" is ignored here.
 	// The author is a userid, or the name of a non-user owner (e.g.
 	// "[系統安全局]") for the OP's text among the comments.
 	modernHeadRegex = regexp.MustCompile(`^\x1e\*?([-!]?)([^|\s][^|]*)\|(~?)(\d+)\|(\d{2}/\d{2}/\d{4} \d{2}:\d{2})\|([^|]*)\|(.*)$`)
-	modernMoreRegex = regexp.MustCompile(`^\x1e\*?\+[^|]*\|(.*)$`)
+	modernMoreRegex = regexp.MustCompile(`^\x1e\*?([+\\])[^|]*\|(.*)$`)
 )
 
 // spamCommentsRemovedNote is the line mbbsd leaves among the comments where
@@ -576,13 +577,16 @@ func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 	var floor *ParsedComment // the floor of nest.svc being read, for its other lines
 
 	for _, l := range commentRawLines {
-		cleanTrimmed := strings.TrimSpace(model.StripANSI(l))
+		clean := strings.TrimRight(model.StripANSI(l), "\r\n")
+		cleanTrimmed := strings.TrimSpace(clean)
 		if cleanTrimmed == "" {
 			continue
 		}
+		// Rows of nest.svc keep the blank before a soft wrap.
+		row := strings.TrimLeft(clean, " \t")
 
 		// A floor written by nest.svc, then its other lines.
-		if m := modernHeadRegex.FindStringSubmatch(cleanTrimmed); m != nil {
+		if m := modernHeadRegex.FindStringSubmatch(row); m != nil {
 			ts := lastTs
 			if t, err := time.ParseInLocation("01/02/2006 15:04", m[5], time.Local); err == nil {
 				ts = t.Unix()
@@ -618,8 +622,11 @@ func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 			continue
 		}
 		if floor != nil && !floor.Deleted && !floor.Removed {
-			if m := modernMoreRegex.FindStringSubmatch(cleanTrimmed); m != nil {
-				floor.Content += "\n" + m[1]
+			if m := modernMoreRegex.FindStringSubmatch(row); m != nil {
+				if m[1] == "+" {
+					floor.Content = strings.TrimRight(floor.Content, " ") + "\n"
+				}
+				floor.Content += m[2]
 				continue
 			}
 		}
@@ -724,6 +731,12 @@ func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 			CommentType: "white",
 			LegacyType:  model.LegacyTypeArrow,
 		})
+	}
+
+	for _, c := range comments {
+		if c.Floor {
+			c.Content = strings.TrimRight(c.Content, " ")
+		}
 	}
 
 	var mergedComments []*ParsedComment

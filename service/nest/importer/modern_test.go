@@ -99,3 +99,32 @@ func TestSafeDeletedNames(t *testing.T) {
 		}
 	}
 }
+
+// Rows nest.svc wrapped ("\" rows) are joined back into their line as they
+// are, the blank before the wrap included.
+func TestParseModernSoftWrap(t *testing.T) {
+	article := "作者: op (op) 看板: TestBoard\n標題: t\n時間: Sun Oct  4 21:00:00 2026\n\nbody\n\n--\n" +
+		"※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4\n" +
+		"\x1ebob|1|10/04/2026 21:27||" + strings.Repeat("中", 32) + "\n" +
+		"\x1e\\bob|中中\n" +
+		"\x1e+bob|\n" +
+		"\x1e+bob|" + strings.Repeat("word ", 12) + "\n" +
+		"\x1e\\bob|word end  \n" +
+		"\x1e*op|2|10/04/2026 21:28||see \n" +
+		"\x1e*\\op|http://example.com/x\n"
+	base := time.Date(2026, 10, 4, 21, 0, 0, 0, time.Local).Unix()
+	parsed, err := ParseArticleText([]byte(article), "op", base, "TestBoard", "M.1791118800.A.001", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := parsed.Comments
+	if len(cs) != 2 {
+		t.Fatalf("got %d floors, want 2: %+v", len(cs), cs)
+	}
+	if want := strings.Repeat("中", 34) + "\n\n" + strings.Repeat("word ", 12) + "word end"; cs[0].Content != want {
+		t.Errorf("floor 1 = %q, want %q", cs[0].Content, want)
+	}
+	if want := "see http://example.com/x"; cs[1].Content != want {
+		t.Errorf("floor 2 = %q, want %q", cs[1].Content, want)
+	}
+}

@@ -2775,17 +2775,9 @@ func formatTSVComment(c *model.Comment) string {
 		typeVal = -2
 	}
 
-	rawContent := strings.ReplaceAll(c.Content, "\r\n", "\n")
-	rawContent = strings.ReplaceAll(rawContent, "\r", "\n")
-	rawLines := strings.Split(rawContent, "\n")
-	var contentLines []string
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			contentLines = append(contentLines, strings.ReplaceAll(trimmed, "\t", " "))
-		}
-	}
-	contentField := strings.Join(contentLines, "\t")
+	// Its lines (blank ones too) as fields.
+	contentField := strings.ReplaceAll(model.NormalizeComment(c.Content), "\t", " ")
+	contentField = strings.ReplaceAll(contentField, "\n", "\t")
 	if contentField == "" {
 		contentField = " "
 	}
@@ -2818,17 +2810,9 @@ func formatTSVCommentRevision(r *model.CommentRevision) string {
 		cleanReason = "-"
 	}
 
-	rawContent := strings.ReplaceAll(r.Content, "\r\n", "\n")
-	rawContent = strings.ReplaceAll(rawContent, "\r", "\n")
-	rawLines := strings.Split(rawContent, "\n")
-	var contentLines []string
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			contentLines = append(contentLines, strings.ReplaceAll(trimmed, "\t", " "))
-		}
-	}
-	contentField := strings.Join(contentLines, "\t")
+	// Its lines (blank ones too) as fields.
+	contentField := strings.ReplaceAll(model.NormalizeComment(r.Content), "\t", " ")
+	contentField = strings.ReplaceAll(contentField, "\n", "\t")
 	if contentField == "" {
 		contentField = " "
 	}

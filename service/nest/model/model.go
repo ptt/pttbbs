@@ -196,49 +196,14 @@ const (
 	LegacyTypeArrow        uint8 = 3 // PTT1 箭頭 (→)
 )
 
-// MaxCommentLines is the most lines a comment (a floor) has, including the
-// comments merged into it (same author within 3 minutes). PTT-specific:
-// Lemmy, Reddit and Discourse limit a comment by characters (10,000 or more)
-// and merge nothing. 15 keeps a floor within two thirds of a screen (and
+// MaxCommentLines is the most rows (WrapComment) a comment (a floor) has,
+// including the comments merged into it (same author within 3 minutes).
+// PTT-specific: Lemmy, Reddit and Discourse limit a comment by characters
+// (10,000 or more) and merge nothing. 15 keeps a floor within two thirds of a screen (and
 // within what bof and mbbsd hold: BOF_COMMENT_CONTENT_SIZE, vtextarea)
 // while one floor still takes 99.8% of the runs of comments of 2+ lines on
 // C_Chat and Marginalman.
 const MaxCommentLines = 15
-
-// CountCommentLines returns the number of non-empty content lines in a comment
-func CountCommentLines(content string) int {
-	rawLines := strings.Split(content, "\n")
-	cnt := 0
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			cnt++
-		}
-	}
-	if cnt == 0 && strings.TrimSpace(content) != "" {
-		return 1
-	}
-	return cnt
-}
-
-// TruncateCommentLines limits the comment to at most maxLines non-empty lines
-func TruncateCommentLines(content string, maxLines int) string {
-	if maxLines <= 0 {
-		return content
-	}
-	rawLines := strings.Split(content, "\n")
-	var validLines []string
-	for _, l := range rawLines {
-		trimmed := strings.TrimRight(l, "\r ")
-		if trimmed != "" {
-			validLines = append(validLines, trimmed)
-			if len(validLines) >= maxLines {
-				break
-			}
-		}
-	}
-	return strings.Join(validLines, "\n")
-}
 
 // Comment represents a reply / discussion item (decoupled from votes)
 type Comment struct {

@@ -25,6 +25,7 @@ func TestCommentAuthorField(t *testing.T) {
 		{"*star", "_star"},
 		{"!bang", "_bang"},
 		{"+plus", "_plus"},
+		{"\\back", "_back"},
 	} {
 		if got := commentAuthor(tc.in); got != tc.want {
 			t.Errorf("commentAuthor(%q) = %q, want %q", tc.in, got, tc.want)
