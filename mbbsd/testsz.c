@@ -37,7 +37,6 @@ int main()
     CHECK(userinfo_t);
     CHECK(msgque_t);
     CHECK(SHM_t);
-    printf("SHMSIZE = %lu\n", SHMSIZE);
 
     // Data types that need to be checked.
     ENSURE(time4_t, 4);

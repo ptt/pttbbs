@@ -659,12 +659,6 @@ _Static_assert(MEMBER_SIZE(SHM_t, utmp_user) == sizeof(int[2][9][USHM_SIZE]),
 #endif
 #endif
 
-#ifdef SHMALIGNEDSIZE
-#   define SHMSIZE (sizeof(SHM_t)/(SHMALIGNEDSIZE)+1)*SHMALIGNEDSIZE
-#else
-#   define SHMSIZE (sizeof(SHM_t))
-#endif
-
 typedef struct {
     unsigned short oldlen;                /* previous line length */
     unsigned short len;                   /* current length of line */
