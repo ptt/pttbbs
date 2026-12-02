@@ -176,8 +176,9 @@ mbbsd 會讀的畫面檔：
 等待中每 5 秒在 log 寫一行在等什麼：
 
 - `stopping: still waiting for 1 commands: VERIFY fix (2m10s)`：在等命令。
-- `closing: still closing the contents (1 compactions, 300 MB running) after 15s`：
-  在等 Pebble 做完 compaction，通常再等一下就好。
+- `closing: still closing the contents (1 compactions of 300 MB) after 15s`：
+  在等 Pebble 做完 compaction（無法中斷），通常再等一下就好。關閉時只 sync
+  WAL、不 flush memtable，下次啟動由 WAL 補回。
 
 再送一次 `TERM`：把所有 goroutine 的 stack 寫進 log（找它卡在哪）；送第三次：
 直接結束，不關資料庫。Pebble 下次啟動會用 WAL 補回已寫入的資料，但跑到

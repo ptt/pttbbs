@@ -261,6 +261,9 @@ type Store struct {
 	reapDone chan struct{}
 	closed   atomic.Bool
 
+	// What each database is compacting, for Close to tell.
+	dbCompacting, dataCompacting compacting
+
 	lockMu sync.RWMutex
 	locks  map[string]RootLock // lower(root): see lock.go
 }
@@ -317,6 +320,13 @@ func Open(opts Options) (*Store, error) {
 	po.L0CompactionThreshold = 4
 	po.L0StopWritesThreshold = 64
 	po.LBaseMaxBytes = 512 << 20
+	s := &Store{
+		opts:     opts,
+		reapWake: make(chan struct{}, 1),
+		reapStop: make(chan struct{}),
+		reapDone: make(chan struct{}),
+	}
+	po.EventListener = s.dbCompacting.listener()
 	db, err := pebble.Open(opts.Dir, po)
 	if err != nil {
 		return nil, err
@@ -334,19 +344,13 @@ func Open(opts Options) (*Store, error) {
 		dpo.Levels[i].TargetFileSize = 64 << 20
 	}
 	dpo.L0CompactionFileThreshold = 64
+	dpo.EventListener = s.dataCompacting.listener()
 	data, err := pebble.Open(opts.ContentsDir, &dpo)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{
-		db:       db,
-		data:     data,
-		opts:     opts,
-		reapWake: make(chan struct{}, 1),
-		reapStop: make(chan struct{}),
-		reapDone: make(chan struct{}),
-	}
+	s.db, s.data = db, data
 	next := uint64(1)
 	if v, closer, err := db.Get(keyNextID); err == nil {
 		if n, k := binary.Uvarint(v); k > 0 && n > next {
@@ -438,19 +442,21 @@ func (s *Store) Close() error {
 	})
 	closing("waiting for the writer", s.wmu.Lock)
 	defer s.wmu.Unlock()
+	// Sync the WALs rather than flush the memtables: a flush adds an L0
+	// table, which may start a compaction that Close cannot cancel. The
+	// next Open replays the WALs. Contents first, as the index refers to them.
 	if !s.opts.ReadOnly {
-		closing("flushing the contents", func() { keep(s.data.Flush()) })
-		closing("flushing the index", func() { keep(s.db.Flush()) })
+		closing("syncing the contents", func() { keep(s.data.LogData(nil, pebble.Sync)) })
+		closing("syncing the index", func() { keep(s.db.LogData(nil, pebble.Sync)) })
 	}
 	// Pebble waits for the compactions running.
 	for _, d := range []struct {
 		name string
 		db   *pebble.DB
-	}{{"contents", s.data}, {"index", s.db}} {
-		m := d.db.Metrics()
-		what := fmt.Sprintf("closing the %s (%d compactions, %d MB running)",
-			d.name, m.Compact.NumInProgress, m.Compact.InProgressBytes>>20)
-		closing(what, func() { keep(d.db.Close()) })
+		c    *compacting
+	}{{"contents", s.data, &s.dataCompacting}, {"index", s.db, &s.dbCompacting}} {
+		what := func() string { return fmt.Sprintf("closing the %s (%s)", d.name, d.c) }
+		closingf(what, func() { keep(d.db.Close()) })
 	}
 	if d := time.Since(start); d > time.Second {
 		log.Printf("[gem.svc] closed the database in %v", d.Round(time.Millisecond))
@@ -461,7 +467,13 @@ func (s *Store) Close() error {
 // closing runs f, logging every 5 seconds while it runs, and how long it
 // took if over a second.
 func closing(what string, f func()) {
+	closingf(func() string { return what }, f)
+}
+
+// closingf is closing with what asked anew each time it is logged.
+func closingf(what func() string, f func()) {
 	start := time.Now()
+	msg := what()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -473,13 +485,44 @@ func closing(what string, f func()) {
 		select {
 		case <-done:
 			if d := time.Since(start); d > time.Second {
-				log.Printf("[gem.svc] closing: %s took %v", what, d.Round(time.Millisecond))
+				log.Printf("[gem.svc] closing: %s took %v", msg, d.Round(time.Millisecond))
 			}
 			return
 		case <-t.C:
-			log.Printf("[gem.svc] closing: still %s after %v", what, time.Since(start).Round(time.Second))
+			log.Printf("[gem.svc] closing: still %s after %v", what(), time.Since(start).Round(time.Second))
 		}
 	}
+}
+
+// compacting counts the compactions a database runs and the bytes they
+// read, from Pebble's events (Metrics may not be called while it closes).
+type compacting struct {
+	n, bytes atomic.Int64
+}
+
+func (c *compacting) listener() *pebble.EventListener {
+	size := func(info pebble.CompactionInfo) (n int64) {
+		for _, l := range info.Input {
+			for _, t := range l.Tables {
+				n += int64(t.Size)
+			}
+		}
+		return n
+	}
+	return &pebble.EventListener{
+		CompactionBegin: func(info pebble.CompactionInfo) {
+			c.n.Add(1)
+			c.bytes.Add(size(info))
+		},
+		CompactionEnd: func(info pebble.CompactionInfo) {
+			c.n.Add(-1)
+			c.bytes.Add(-size(info))
+		},
+	}
+}
+
+func (c *compacting) String() string {
+	return fmt.Sprintf("%d compactions of %d MB", c.n.Load(), c.bytes.Load()>>20)
 }
 
 // ContentsDir is where the contents are kept, next to the index in dir.
