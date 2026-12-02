@@ -80,6 +80,18 @@ rm_shadow_records(size_t *len)
     return out;
 }
 
+// readmark.svc failed: told once, as bof then counts every post read.
+static void
+rm_tell_down(void)
+{
+    static int told;
+
+    if (!told && bof_bbs_read_marks_unavailable()) {
+        told = 1;
+        vmsg("文章已讀資料服務無法連線，本次登入期間將暫時視同全部文章已讀");
+    }
+}
+
 static void
 brc_person(void)
 {
@@ -99,7 +111,9 @@ brc_initialize(void)
         return r;
     }
     brc_person();
-    return bof_bbs_read_marks_initialize();
+    int r = bof_bbs_read_marks_initialize();
+    rm_tell_down();
+    return r;
 }
 
 void
@@ -146,18 +160,17 @@ brc_initial_board(const char *boardname)
         return r;
     }
     brc_person();
-    if (strcmp(currboard, boardname) == 0) {
-        bof_bbs_read_marks_initialize();
-        return bof_bbs_read_marks_enter(currbid);
+    if (strcmp(currboard, boardname) != 0) {
+        currbid = getbnum(boardname);
+        if (currbid == 0)
+            currbid = getbnum(DEFAULT_BOARD);
+        assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
+        currboard = bcache[currbid - 1].brdname;
+        currbrdattr = bcache[currbid - 1].brdattr;
     }
-
-    currbid = getbnum(boardname);
-    if (currbid == 0)
-        currbid = getbnum(DEFAULT_BOARD);
-    assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
-    currboard = bcache[currbid - 1].brdname;
-    currbrdattr = bcache[currbid - 1].brdattr;
-    return bof_bbs_read_marks_enter(currbid);
+    int n = bof_bbs_read_marks_enter(currbid);
+    rm_tell_down();
+    return n;
 }
 
 void

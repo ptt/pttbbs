@@ -1371,15 +1371,20 @@ int bof_bbs_search_read(int community_id, int32_t ftime, int forward,
 /* PTT: puts readmark.svc under the load of a site still on the read
  * records of mbbsd (CONFIG_READMARK_TEST): asks what a session would
  * (community_id 0: the boards unread, at login; else a board, entering
- * it) and drops the answer. */
+ * it), not waiting for the answer. */
 void bof_bbs_read_marks_probe(const char *userid, int32_t published,
                               int community_id);
 
 /* PTT: merges read records of mbbsd/brc.c into readmark.svc: brc3 is as a
  * .brc3 (per board bid u32, n u16, n * (create u32, modified u32)).
- * Returns 0, or -1 if readmark.svc failed. */
+ * Returns 0 once sent (not waiting for it), or -1 if it cannot be reached. */
 int bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
                                    const void *brc3, size_t len);
+
+/* PTT: whether readmark.svc failed this session (CONFIG_READMARK): every
+ * post then counts as read; what is read is kept and saved at the end if
+ * it answers by then. For the caller to tell the person, once. */
+int bof_bbs_read_marks_unavailable(void);
 
 /* ------------------------------------------------------------------------
  * Reports

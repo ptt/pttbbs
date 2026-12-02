@@ -97,6 +97,9 @@ static unsigned char *rm_bits;
 static uint32_t rm_nbits;
 static rm_time_t rm_t0;
 static int rm_lazy;  // boards are loaded one by one (readmark.svc)
+// readmark.svc failed this session: every post counts as read, what is
+// read is still kept and saved (if it answers by then) at the end.
+static int rm_down;
 
 // Lists the times of the posts of a board at or after lo, newest first, and
 // the time down to which none was missed (0 if all). Tests replace it.
@@ -638,6 +641,31 @@ rm_svc_call(const char *hdr, const char *payload, size_t len, rm_buf_t *resp)
     return 0;
 }
 
+// Sends hdr and payload to readmark.svc and hangs up, not waiting for the
+// answer: it still does the command. -1 if it cannot be reached.
+static int
+rm_svc_send(const char *hdr, const char *payload, size_t len)
+{
+    int s, ok;
+
+    if ((s = svc_connect(rm_sock)) < 0)
+        return -1;
+    ok = svc_write(s, hdr, strlen(hdr)) >= 0 &&
+         (!len || svc_write(s, payload, len) >= 0);
+    close(s);
+    return ok ? 0 : -1;
+}
+
+// Whether a call got no answer (an ERR is one): readmark.svc is down.
+static int
+rm_svc_failed(int rc, const rm_buf_t *r)
+{
+    if (rc != 0 || !r->p || r->len < 2)
+        return 1;
+    return memcmp(r->p, "OK", 2) != 0 &&
+           (r->len < 3 || memcmp(r->p, "ERR", 3) != 0);
+}
+
 // Splits "OK <n>\n<payload>"; the payload or NULL.
 static const char *
 rm_svc_ok(const rm_buf_t *r, size_t *len)
@@ -667,10 +695,14 @@ rm_load(void)
         size_t len;
 
         rm_lazy = 1;
+        if (rm_down)
+            return;
         snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rm_userid,
                  rm_published);
-        if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
-            len >= 8) {
+        int rc = rm_svc_call(hdr, NULL, 0, &r);
+        if (rm_svc_failed(rc, &r))
+            rm_down = 1;
+        else if ((p = rm_svc_ok(&r, &len)) && len >= 8) {
             const unsigned char *u = (const unsigned char *)p;
             uint32_t n = rm_get32(u + 4);
             if ((n + 7) / 8 <= len - 8 && (rm_bits = malloc((n + 7) / 8 + 1))) {
@@ -736,13 +768,16 @@ rm_need(uint32_t bid)
     if (!b || !rm_lazy || b->loaded)
         return b;
     b->loaded = 1;
-    if (!rm_userid[0] || !is_validuserid(rm_userid))
+    if (rm_down || !rm_userid[0] || !is_validuserid(rm_userid))
         return b;
     snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %u\n", rm_userid,
              rm_published, bid);
-    if (rm_svc_call(hdr, NULL, 0, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
-        rm_decode_into(&got, p, len) == 0 && got.n == 1 &&
-        got.v[0].bid == bid) {
+    int rc = rm_svc_call(hdr, NULL, 0, &r);
+    if (rm_svc_failed(rc, &r))
+        rm_down = 1;
+    else if ((p = rm_svc_ok(&r, &len)) &&
+             rm_decode_into(&got, p, len) == 0 && got.n == 1 &&
+             got.v[0].bid == bid) {
         // got is another set: b stays where it is.
         rm_board_merge(b, &got.v[0]);
     }
@@ -1000,7 +1035,7 @@ bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
     rm_time_t t = (rm_time_t)ftime, m = (rm_time_t)modified, seen;
 
     bof_bbs_read_marks_initialize();
-    if (t <= rm_expire)
+    if (t <= rm_expire || rm_down)
         return 0;
     // The last post of a board not touched (the board list): the bits.
     if (rm_lazy && !m && rm_bits && community_id >= 1 &&
@@ -1066,7 +1101,6 @@ bof_bbs_read_marks_probe(const char *userid, int32_t published,
                          int community_id)
 {
     char hdr[80];
-    rm_buf_t r;
 
     if (!userid || !is_validuserid(userid))
         return;
@@ -1076,8 +1110,8 @@ bof_bbs_read_marks_probe(const char *userid, int32_t published,
     else
         snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", userid,
                  (rm_time_t)published);
-    if (rm_svc_call(hdr, NULL, 0, &r) == 0)
-        free(r.p);
+    // The answer is dropped: the session never waits for readmark.svc.
+    rm_svc_send(hdr, NULL, 0);
 }
 
 int
@@ -1085,18 +1119,13 @@ bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
                                const void *brc3, size_t len)
 {
     char hdr[80];
-    rm_buf_t r;
-    size_t n;
-    int ok = -1;
 
     if (!userid || !is_validuserid(userid))
         return -1;
     snprintf(hdr, sizeof(hdr), "IMPORT_BRC3 %s %u %zu\n", userid,
              (rm_time_t)published, len);
-    if (rm_svc_call(hdr, brc3, len, &r) == 0 && rm_svc_ok(&r, &n))
-        ok = 0;
-    free(r.p);
-    return ok;
+    // Not waiting: a session logging out should not wait for readmark.svc.
+    return rm_svc_send(hdr, brc3, len);
 }
 
 // The result is a bound (a time read nearest to ftime); posts are not kept
@@ -1110,7 +1139,16 @@ bof_bbs_search_read(int community_id, int32_t ftime, int forward,
     int i;
 
     bof_bbs_read_marks_initialize();
-    if (!(b = rm_need(community_id)) || (!b->nrange && !b->w))
+    if (!(b = rm_need(community_id)))
+        return -1;
+    if (rm_down) {  // all read: the next post either way
+        if (forward ? t == UINT32_MAX : !t)
+            return 0;
+        if (result)
+            *result = (int32_t)(forward ? t + 1 : t - 1);
+        return 1;
+    }
+    if (!b->nrange && !b->w)
         return -1;
     if (forward) {
         if (t == UINT32_MAX)
@@ -1134,4 +1172,10 @@ bof_bbs_search_read(int community_id, int32_t ftime, int forward,
     if (result)
         *result = (int32_t)r;
     return 1;
+}
+
+int
+bof_bbs_read_marks_unavailable(void)
+{
+    return rm_down;
 }

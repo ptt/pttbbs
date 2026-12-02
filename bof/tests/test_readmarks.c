@@ -353,6 +353,34 @@ test_file_roundtrip(void)
     bof_bbs_read_marks_finalize();
 }
 
+// readmark.svc not there: everything read, what is read still kept.
+static void
+test_svc_down(void)
+{
+    int32_t r = 0;
+
+    rm_svc = 1;
+    rm_sock = "/nonexistent/readmark.svc.sock";
+    rm_down = 0;
+    start("tester");
+    EXPECT_INT(bof_bbs_read_marks_unavailable(), 0);
+    EXPECT_INT(bof_bbs_read_marks_enter(5), 0);
+    EXPECT_INT(bof_bbs_read_marks_unavailable(), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 100, NOW - 50), 0);
+    EXPECT_INT(bof_bbs_search_read(5, NOW - 100, 1, &r), 1);
+    EXPECT_INT(r, NOW - 99);
+    EXPECT_INT(bof_bbs_search_read(5, NOW - 100, 0, &r), 1);
+    EXPECT_INT(r, NOW - 101);
+    read_post(5, NOW - 100, 0);
+    EXPECT_INT(rm_find_in(&rm_marks, 5, NULL)->dirty, 1);
+    // Saving fails quietly.
+    bof_bbs_read_marks_finalize();
+    rm_down = 0;
+    rm_svc = 0;
+    rm_sock = GET_SVC_SOCKET(readmark);
+}
+
 // With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
 static void
 test_svc_roundtrip(void)
@@ -395,8 +423,14 @@ test_svc_roundtrip(void)
                                                   rec, sizeof(rec)), 0);
         bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 0);
         bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 6);
-        start("svctest");
-        EXPECT_INT(bof_bbs_post_unread_time(6, NOW - 300, 0), 0);
+        // Sent, not waited for: readmark.svc merges it soon after.
+        int unread = 1;
+        for (int i = 0; unread && i < 50; i++) {
+            start("svctest");
+            if ((unread = bof_bbs_post_unread_time(6, NOW - 300, 0)))
+                usleep(20000);
+        }
+        EXPECT_INT(unread, 0);
         bof_bbs_read_marks_release();
     }
 
@@ -418,6 +452,7 @@ main(void)
     RUN(test_seen);
     RUN(test_unread_bits);
     RUN(test_file_roundtrip);
+    RUN(test_svc_down);
     RUN(test_svc_roundtrip);
     return bof_test_report();
 }
