@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"pttbbs/svcctl"
 	"testing"
 	"time"
 )
@@ -99,9 +100,9 @@ func TestPruneBackups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, err := pruneBackups(root, 2)
+	n, err := svcctl.PruneBackups(root, 2)
 	if err != nil || n != 1 {
-		t.Fatalf("pruneBackups = %d, %v; want 1", n, err)
+		t.Fatalf("PruneBackups = %d, %v; want 1", n, err)
 	}
 	for name, want := range map[string]bool{
 		"daily-20261101-0400": false, "daily-20261102-0400": true, "daily-20261103-0400": true,

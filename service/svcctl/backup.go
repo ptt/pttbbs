@@ -37,7 +37,7 @@ type Backup struct {
 }
 
 // DefaultBackup is the [backup] section when there is none.
-func DefaultBackup() Backup { return Backup{Keep: 14, KeepLocal: 2, Verify: "never"} }
+func DefaultBackup() Backup { return Backup{Keep: 35, KeepLocal: 2, Verify: "never"} }
 
 // LoadBackup reads the [backup] section of path, for the services whose
 // config is otherwise flags (svcconf); other sections are skipped. A

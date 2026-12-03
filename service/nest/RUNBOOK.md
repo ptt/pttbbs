@@ -13,7 +13,7 @@
 # 或 cross = yes：shard N 備份到 shard N+1 的磁碟
 dest = ~/backup/nest
 # dest 下留幾份
-keep = 14
+keep = 35
 # 哪天順便驗證：sun、1（每月 1 號）、1,15、always、never
 verify = sun
 log = ~/log/nest.backup.log

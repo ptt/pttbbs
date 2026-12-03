@@ -14,7 +14,7 @@ func TestLoad(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "mailbox.svc.conf")
 	c, err := Load(path, home)
-	if err != nil || len(c.Flags) != 0 || c.Backup.Keep != 14 {
+	if err != nil || len(c.Flags) != 0 || c.Backup.Keep != 35 {
 		t.Fatalf("missing file: %v %+v", err, c)
 	}
 	os.WriteFile(path, []byte(`# comment

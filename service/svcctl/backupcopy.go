@@ -180,3 +180,22 @@ func HumanBytes(n int64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
+
+// LatestLink is the symlink in a backup root to the newest good backup,
+// for archiving scripts; daily-backup refuses it as a name.
+const LatestLink = "latest"
+
+// UpdateLatest points root/latest at name (relative, so copies of the
+// root keep it) by an atomic rename.
+func UpdateLatest(root, name string) error {
+	tmp := filepath.Join(root, fmt.Sprintf(".%s.tmp-%d", LatestLink, os.Getpid()))
+	os.Remove(tmp)
+	if err := os.Symlink(name, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(root, LatestLink)); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}

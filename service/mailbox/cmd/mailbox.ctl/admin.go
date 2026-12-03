@@ -177,7 +177,7 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 	if fset.NArg() > 0 {
 		name = fset.Arg(0)
 	}
-	if strings.ContainsAny(name, "/\\ ") || name == "." || name == ".." {
+	if strings.ContainsAny(name, "/\\ ") || name == "." || name == ".." || name == svcctl.LatestLink {
 		fmt.Fprintf(os.Stderr, "daily-backup: invalid name %q\n", name)
 		return 2
 	}
@@ -221,6 +221,16 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 			// Keep everything for inspection; do not prune good old backups.
 			fmt.Fprintf(os.Stderr, "daily-backup: %s does not verify (%v): nothing pruned\n", checkpoint, err)
 			return 1
+		}
+	}
+	// Good: point latest at it, next to the data and in dest.
+	for _, root := range []string{filepath.Dir(checkpoint), *dest} {
+		if root == "" {
+			continue
+		}
+		if err := svcctl.UpdateLatest(root, name); err != nil {
+			fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+			rc = 1
 		}
 	}
 	var errs []error

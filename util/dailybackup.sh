@@ -3,11 +3,23 @@
 # of their names, and the rest of the BBS on Sundays, into backup/ as
 # <kind>.<letter>.new.tgz; those of the week before become *.tgz first.
 #
+# It also archives the backups of the services (<svc>.ctl daily-backup) for
+# longer than their daily-* are kept: each backup/<svc>/ with a latest (or
+# shard-N/latest for nest, which must agree) is tarred into
+# backup/archive/<svc>-YYYYMMDD-HHMM.tar.zst, by the name of the backup it
+# points at, once that is archive_months months (by month) after the last
+# archive; kept for good. Unlike the hard-linked copies, they share no file
+# with backup/<svc>/, so a file deleted or broken there spares them. No lock
+# is taken, as daily-backup fails on a held one; latest is pruned only with
+# keep = 1.
+#
 # Usage: dailybackup.sh [weekday, 0-6]
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
 backup=backup
+archive=$backup/archive    # never inside a backup/<svc>/
+archive_months=1           # months between the archives of a service
 week=${1:-$(date +%w)}
 case $week in
 0) letters="A B C D E F G H" ;;
@@ -43,4 +55,65 @@ if [ "$week" = 0 ]; then
     done
     run tar zcf "$backup/general.new.tgz" "$@"
 fi
-exit 0
+
+# The archives of the services.
+rc=0
+if command -v zstd >/dev/null 2>&1; then
+    ext=tar.zst; compress="zstd -q -T0"
+else
+    ext=tar.gz; compress=gzip
+fi
+
+# months <YYYYMMDD>: the months since year 0, to compare dates by month.
+months() {
+    echo $(( ${1%????} * 12 + $(echo "$1" | cut -c5-6 | sed 's/^0//') ))
+}
+
+# latest_of <root>: the dirs to archive, relative to root; none if no latest.
+latest_of() {
+    if [ -L "$1/latest" ]; then
+        readlink "$1/latest"
+        return
+    fi
+    first=
+    for l in "$1"/shard-*/latest; do
+        [ -L "$l" ] || continue
+        t=$(readlink "$l")
+        [ -z "$first" ] && first=$t
+        if [ "$t" != "$first" ]; then
+            echo "$1: shards disagree on latest ($first, $t)" >&2
+            return 1
+        fi
+        s=${l%/latest}
+        echo "${s##*/}/$t"
+    done
+}
+
+rm -f "$archive"/*.tmp-*    # left by an interrupted run
+for root in "$backup"/*/; do
+    root=${root%/}
+    [ "$root" = "$archive" ] && continue
+    list=$(latest_of "$root") || { rc=1; continue; }
+    [ -n "$list" ] || continue
+    svc=${root##*/}
+    # YYYYMMDD-HHMM of daily-YYYYMMDD-HHMM; others get today before the name.
+    name=$(echo "$list" | head -n 1)
+    name=${name##*/}
+    stamp=$(echo "$name" | sed -n 's/^daily-\([0-9]\{8\}-[0-9]\{4\}\)$/\1/p')
+    [ -n "$stamp" ] || stamp=$(date +%Y%m%d)-$name
+    day=${stamp%%-*}
+    mkdir -p "$archive" || exit 1
+    last=$(ls -1 "$archive" | sed -n "s/^$svc-\([0-9]\{8\}\)-.*\.tar\.[a-z]*$/\1/p" | sort | tail -n 1)
+    if [ -n "$last" ] && [ $(($(months "$day") - $(months "$last"))) -lt "$archive_months" ]; then
+        continue
+    fi
+    out="$archive/$svc-$stamp.$ext"
+    tmp="$out.tmp-$$"
+    # shellcheck disable=SC2086
+    if ! { run tar -I "$compress" -C "$root" -cf "$tmp" $list && mv "$tmp" "$out"; }; then
+        echo "$root: archive failed" >&2
+        rm -f "$tmp"
+        rc=1
+    fi
+done
+exit $rc

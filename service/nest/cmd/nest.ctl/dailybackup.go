@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,7 +108,7 @@ func dailyBackup(args []string) (rc int) {
 	if fset.NArg() > 0 {
 		name = fset.Arg(0)
 	}
-	if !storage.IsValidBackupName(name) {
+	if !storage.IsValidBackupName(name) || name == svcctl.LatestLink {
 		fmt.Fprintf(os.Stderr, "daily-backup: invalid name %q\n", name)
 		return 2
 	}
@@ -220,6 +219,20 @@ func dailyBackup(args []string) (rc int) {
 			rc = 1
 		}
 	}
+	// All good: point latest at it in each root, so the shards' links agree.
+	if rc == 0 {
+		for _, s := range shards {
+			for _, root := range []string{filepath.Dir(s.checkpoint), s.copyRoot} {
+				if root == "" {
+					continue
+				}
+				if err := svcctl.UpdateLatest(root, name); err != nil {
+					fmt.Printf("shard-%d: ERROR: %v\n", s.index, err)
+					rc = 1
+				}
+			}
+		}
+	}
 	if *dest == "" && !*cross {
 		fmt.Println("Note: without -dest or -cross the backups are on the same disks as the data.")
 	}
@@ -256,27 +269,14 @@ func (s *shardBackup) finish(keep, keepLocal int, verify bool, communities strin
 	}
 	var errs []error
 	if s.copyRoot != "" {
-		n, err := pruneBackups(s.copyRoot, keep)
+		n, err := svcctl.PruneBackups(s.copyRoot, keep)
 		s.pruned += n
 		errs = append(errs, err)
 	}
-	n, err := pruneBackups(filepath.Dir(s.checkpoint), keepLocal)
+	n, err := svcctl.PruneBackups(filepath.Dir(s.checkpoint), keepLocal)
 	s.pruned += n
 	errs = append(errs, err)
 	return errors.Join(errs...)
-}
-
-// backupDirs lists the completed daily-* backups in root, oldest first.
-func backupDirs(root string) []os.DirEntry {
-	entries, _ := os.ReadDir(root)
-	var out []os.DirEntry
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), dailyBackupPrefix) && !tmpDirRE.MatchString(e.Name()) {
-			out = append(out, e)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
-	return out
 }
 
 // latestBackupDir returns the newest completed backup in root (any name), or "".
@@ -293,19 +293,6 @@ func latestBackupDir(root string) string {
 		}
 	}
 	return best
-}
-
-func pruneBackups(root string, keep int) (int, error) {
-	dirs := backupDirs(root)
-	pruned := 0
-	var errs []error
-	for len(dirs)-pruned > keep {
-		if err := os.RemoveAll(filepath.Join(root, dirs[pruned].Name())); err != nil {
-			errs = append(errs, err)
-		}
-		pruned++
-	}
-	return pruned, errors.Join(errs...)
 }
 
 // removeStaleTmpDirs removes half-written copies left by interrupted runs.

@@ -15,6 +15,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## backup: latest 與每月封存
+
+`gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup` 成功後，會把
+備份目錄（`dest` 與資料旁的 `backup/`）裡的 `latest` symlink 指到這次的備份；nest 要
+每個 shard 都成功才會更新。`keep` 的預設與範例從 14 改成 35，跨過每月封存的間隔。
+
+`bin/dailybackup.sh` 也會把 `backup/<svc>/latest` (nest 是 `shard-N/latest`) 打包成
+`backup/archive/<svc>-YYYYMMDD-HHMM.tar.zst` (備份的名稱)：距離上一份封存滿
+`archive_months` 個月 (預設 1，在 `bin/dailybackup.sh` 開頭調) 才做，不會自動清掉。
+hard link 的備份共用同一份檔案，壞一個就全壞；封存檔跟它們不共用檔案，不受影響。
+`dest` 不在 `backup/<svc>` 的話不會被封存。更新後 `make -C util install`，並把
+`etc/*.svc.conf` 的 `keep` 調大。
+
 ## readmark: readmark.ctl daily-backup
 
 有開 `CONFIG_READMARK` 的站，readmark.svc 的資料庫 (`db/readmark.db/`) 也跟

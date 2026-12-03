@@ -121,7 +121,7 @@ func TestLoadBackup(t *testing.T) {
 	}
 	os.WriteFile(path, []byte("cache-mb = 64\n-v\n[backup]\ndest = ~/backup/readmark\nkeep-local = 3\nverify = sun\n"), 0644)
 	b, err := LoadBackup(path, "/home/bbs")
-	want := Backup{Dest: "/home/bbs/backup/readmark", Keep: 14, KeepLocal: 3, Verify: "sun"}
+	want := Backup{Dest: "/home/bbs/backup/readmark", Keep: 35, KeepLocal: 3, Verify: "sun"}
 	if err != nil || b != want {
 		t.Fatalf("got %+v, %v, want %+v", b, err, want)
 	}
@@ -130,5 +130,30 @@ func TestLoadBackup(t *testing.T) {
 		if _, err := LoadBackup(path, "/home/bbs"); err == nil {
 			t.Errorf("%q: no error", bad)
 		}
+	}
+}
+
+func TestUpdateLatest(t *testing.T) {
+	root := t.TempDir()
+	for i, name := range []string{"daily-1", "daily-2"} {
+		os.Mkdir(filepath.Join(root, name), 0755)
+		mt := time.Now().Add(time.Duration(i-2) * time.Hour)
+		os.Chtimes(filepath.Join(root, name), mt, mt)
+		if err := UpdateLatest(root, name); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.Readlink(filepath.Join(root, LatestLink)); err != nil || got != name {
+			t.Fatalf("latest -> %q, %v; want %q", got, err, name)
+		}
+	}
+	// Neither a backup to link to nor to prune.
+	if got := LatestBackupDir(root); got != filepath.Join(root, "daily-2") {
+		t.Errorf("LatestBackupDir = %q", got)
+	}
+	if n, err := PruneBackups(root, 1); n != 1 || err != nil {
+		t.Errorf("PruneBackups = %d, %v", n, err)
+	}
+	if ents, _ := os.ReadDir(root); len(ents) != 2 {
+		t.Errorf("left %v", ents)
 	}
 }

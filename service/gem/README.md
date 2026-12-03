@@ -272,7 +272,7 @@ on stderr, so cron mails only failures.
    counts and totals checked (as `verify-backup`). The copy is trusted and
    not read back, as that takes long when `-dest` is on NFS (as it usually
    is); run `verify-backup` on a copy by hand now and then.
-4. Old `daily-*` backups are pruned (`-keep 14` copies under `-dest`,
+4. Old `daily-*` backups are pruned (`-keep 35` copies under `-dest`,
    `-keep-local 2` checkpoints); a backup that does not verify prunes
    nothing (without `-verify` nothing stops the pruning), and other names
    are never pruned.

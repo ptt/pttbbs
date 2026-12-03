@@ -72,7 +72,7 @@ cron mails only failures.
 3. With `-verify`, the copies are opened read only and checked. This
    reads every copy in full, which takes long when `-dest` is on NFS (as
    it usually is): verify once a week (below), and by hand now and then.
-4. Old backups are pruned: `-keep 14` copies per shard under `-dest`,
+4. Old backups are pruned: `-keep 35` copies per shard under `-dest`,
    `-keep-local 2` checkpoints next to the data. Only names starting with
    `daily-` are pruned, and nothing is pruned when the verification fails
    (without `-verify` nothing stops the pruning).

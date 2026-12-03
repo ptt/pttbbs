@@ -81,7 +81,7 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 	if fset.NArg() > 0 {
 		name = fset.Arg(0)
 	}
-	if strings.ContainsAny(name, "/\\ ") || name == "." || name == ".." {
+	if strings.ContainsAny(name, "/\\ ") || name == "." || name == ".." || name == svcctl.LatestLink {
 		fmt.Fprintf(os.Stderr, "daily-backup: invalid name %q\n", name)
 		return 2
 	}
@@ -131,15 +131,25 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 			return 1
 		}
 	}
+	// Good: point latest at it, next to the data and in dest.
+	for _, root := range []string{filepath.Dir(checkpoint), *dest} {
+		if root == "" {
+			continue
+		}
+		if err := svcctl.UpdateLatest(root, name); err != nil {
+			fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+			rc = 1
+		}
+	}
 	var errs []error
 	if *dest != "" {
-		n, err := pruneBackups(*dest, *keep)
+		n, err := svcctl.PruneBackups(*dest, *keep)
 		errs = append(errs, err)
 		if n > 0 {
 			fmt.Printf("Pruned %d old copies.\n", n)
 		}
 	}
-	n, err := pruneBackups(filepath.Dir(checkpoint), *keepLocal)
+	n, err := svcctl.PruneBackups(filepath.Dir(checkpoint), *keepLocal)
 	errs = append(errs, err)
 	if n > 0 {
 		fmt.Printf("Pruned %d old checkpoints.\n", n)
@@ -179,19 +189,6 @@ func verifyBackup(dir string) (bool, error) {
 	return rep.OK(), nil
 }
 
-// backupDirs lists the completed daily-* backups in root, oldest first.
-func backupDirs(root string) []os.DirEntry {
-	entries, _ := os.ReadDir(root)
-	var out []os.DirEntry
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), dailyBackupPrefix) && !tmpDirRE.MatchString(e.Name()) {
-			out = append(out, e)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
-	return out
-}
-
 // latestBackupDir returns the newest completed backup in root (any name), or "".
 func latestBackupDir(root string) string {
 	entries, _ := os.ReadDir(root)
@@ -206,19 +203,6 @@ func latestBackupDir(root string) string {
 		}
 	}
 	return best
-}
-
-func pruneBackups(root string, keep int) (int, error) {
-	dirs := backupDirs(root)
-	pruned := 0
-	var errs []error
-	for len(dirs)-pruned > keep {
-		if err := os.RemoveAll(filepath.Join(root, dirs[pruned].Name())); err != nil {
-			errs = append(errs, err)
-		}
-		pruned++
-	}
-	return pruned, errors.Join(errs...)
 }
 
 // removeStaleTmpDirs removes half-written copies left by interrupted runs.
