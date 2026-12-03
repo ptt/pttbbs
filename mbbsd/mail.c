@@ -2648,81 +2648,6 @@ m_read(void)
 // Optional Features
 
 static int
-mail_wmsg(int ent GCC_UNUSED, fileheader_t * fhdr,
-          const char *direct GCC_UNUSED)
-{
-    assert(is_valid_fileheader(fhdr));
-
-    char            address[60] = "", cmode = 1;
-    char            fname[500], genbuf[PATHLEN];
-
-    if (!(mbs_strstr(fhdr->title, "熱線") && mbs_strstr(fhdr->title, "記錄"))) {
-	vmsg("必須是 熱線記錄 才能使用水球整理的唷!");
-	return 1;
-    }
-
-    if (!address[0])
-	STRLCPY(address, cuser.email);
-
-    move(b_lines - 8, 0); clrtobot();
-    outs(ANSI_COLOR(1;33;45) "★水球整理程式 " ANSI_RESET "\n"
-	 "系統將會按照和不同人丟的水球各自獨立\n"
-	 "整理好後寄送給您\n\n\n");
-
-    if (address[0]) {
-	getdata(b_lines - 5, 0, TEMPFORMAT(STRLEN, "寄往 [%s] 嗎[Y/n/q]？ ", address),
-		fname, 3, LCECHO);
-	if (fname[0] == 'q') {
-	    vmsg("取消處理");
-	    return 1;
-	}
-	if (fname[0] == 'n')
-	    address[0] = '\0';
-    }
-    if (!address[0]) {
-	move(b_lines-4, 0);
-	prints(   "請注意目前只支援寄往標準 e-mail 地址。\n"
-		"若想寄回此信箱請用輸入 %s.bbs@" MYHOSTNAME "\n", cuser.userid);
-
-	getdata(b_lines - 5, 0, "請輸入郵件地址：", fname, 60, DOECHO);
-	if (fname[0] && strchr(fname, '.')) {
-	    STRLCPY(address, fname);
-	} else {
-	    vmsg("地址格式不正確，取消處理");
-	    return 1;
-	}
-    }
-    trim(address);
-    if (invalidaddr(address)) {
-	if (!IS_ENABLED(CONFIG_DEBUG_FWDADDRERR))
-	    vmsg(MSG_FWD_ERR2);
-	return -2;
-    }
-    move(b_lines-4, 0); clrtobot();
-
-    //SNPRINTF(fname, "%d\n", cmode);
-    outs("系統提供兩種模式: \n"
-	 "模式 0: 精簡模式, 將不含顏色控制碼, 方便以純文字編輯器整理收藏\n"
-	 "模式 1: 華麗模式, 包含顏色控制碼等, 方便在 bbs上直接編輯收藏\n");
-    getdata(b_lines - 1, 0, "使用模式(0/1/Q)? [1]", fname, 3, LCECHO);
-    if (fname[0] == 'q') {
-	vmsg("取消處理");
-	return FULLUPDATE;
-    }
-    cmode = (fname[0] != '0' && fname[0] != '1') ? 1 : fname[0] - '0';
-
-    if (mail_file(NULL, fhdr, genbuf, sizeof(genbuf)) < 0)
-	setuserfile(genbuf, fhdr->filename);
-    if (mail_wmsg_log(cuser.userid, address, cmode, genbuf) < 0) {
-	vmsg("水球整理服務暫時無法使用，請稍後再試。");
-	return FULLUPDATE;
-    }
-    vmsg("設定完成, 系統將整理好後寄給您");
-    return FULLUPDATE;
-
-}
-
-static int
 mail_recycle_bin(void) {
     if (IS_ENABLED(CONFIG_MAILBOX))
         return psb_mail_trash(cuser.userid);
@@ -2747,7 +2672,6 @@ DEFINE_READ_ITEM_CMD(mail_cmd_del, mail_del)
 DEFINE_READ_ITEM_CMD(mail_cmd_mark, mail_mark)
 DEFINE_READ_ITEM_CMD(mail_cmd_read, mail_read)
 DEFINE_READ_ITEM_CMD(mail_cmd_save, mail_save)
-DEFINE_READ_ITEM_CMD(mail_cmd_wmsg, mail_wmsg)
 DEFINE_READ_NOITEM_CMD(mail_cmd_read_all, mail_read_all)
 DEFINE_READ_ITEM_CMD(mail_cmd_call_in, b_call_in)
 DEFINE_READ_ITEM_CMD(mail_cmd_forward, m_forward)
@@ -2781,8 +2705,6 @@ static const cmd_t mail_comms[] = {
     { 'c', NULL, "收入信件至私人信件夾", mail_cmd_cite, PERM_BASIC, CMD_PRIO_NONE, true },
     { 'C', NULL, NULL, mail_cmd_cite, PERM_BASIC, CMD_PRIO_NONE, true },
     { 's', NULL, "儲存信件", mail_cmd_save, PERM_MAILLIMIT, CMD_PRIO_NONE, true },
-    { 'u', NULL, "整理訊息記錄後寄回", mail_cmd_wmsg, 0, CMD_PRIO_NONE, true },
-    { 'U', NULL, NULL, mail_cmd_wmsg, 0, CMD_PRIO_NONE, true },
     { 'D', NULL, "指定範圍刪除信件", mail_cmd_del_range, 0, CMD_PRIO_NONE, true },
     { KEY_TAB, NULL, "切換信箱顯示模式", mail_cmd_toggle_mode, 0, CMD_PRIO_NONE },
     { Ctrl('G'), NULL, "重建信箱索引(毀損時才用)", mail_cmd_built_index, PERM_BASIC, CMD_PRIO_NONE },

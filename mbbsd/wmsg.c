@@ -821,9 +821,7 @@ wmsg_show_log(void) {
         grayout(0, b_lines-5, GRAYOUT_DARK);
         move(b_lines - 4, 0);
         clrtobot();
-        outs(ANSI_COLOR(1;33;45) "★訊息整理程式 " ANSI_RESET "\n"
-             "提醒您: 可將訊息存入信箱(M)後, 到【郵件選單】該信件前按 u,\n"
-             "系統會將訊息紀錄重新整理後寄送給您唷! " ANSI_RESET "\n");
+        outs(ANSI_COLOR(1;33;45) "★訊息記錄 " ANSI_RESET "\n");
 
         getdata(b_lines - 1, 0, "清除(C) 存入信箱(M) 保留(R) (C/M/R)?[R]",
                 ans, sizeof(ans), LCECHO);

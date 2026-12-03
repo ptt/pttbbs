@@ -105,30 +105,6 @@ mail_internet(const char *fpath, const char *title, const char *rcpt,
     return ret;
 }
 
-/* Has mailer.svc sort the wmsg log in fpath of userid by person and mail
- * them to rcpt, in plain text or with colors. */
-int
-mail_wmsg_log(const char *userid, const char *rcpt, int colored,
-              const char *fpath)
-{
-    char header[512], r[STRLEN * 2], u[IDLEN + 1];
-    off_t size;
-    int fd, ret;
-
-    if ((fd = open_content(fpath, &size)) < 0)
-        return -1;
-    if (snprintf(header, sizeof(header),
-                 "WMSG\nUser: %s\nRcpt: %s\nMode: %d\nLength: %lld\n\n",
-                 one_line(u, sizeof(u), userid), one_line(r, sizeof(r), rcpt),
-                 colored ? 1 : 0, (long long)size) >= (int)sizeof(header)) {
-        close(fd);
-        return -1;
-    }
-    ret = mailsvc_request(header, fd, size);
-    close(fd);
-    return ret;
-}
-
 int
 mail_ziphome(const char *userid, const char *rcpt)
 {

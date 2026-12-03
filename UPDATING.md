@@ -32,14 +32,14 @@ rm -f bin/dailybackup.pl bin/LocalVars.pm bin/BBSFileHeader.pm bin/cleandir.pl b
 不能登入（這個名字保留給系統信件）。站長請用 `bin/addadmin <帳號>` 指定；還在用
 `SYSOP` 管站的話，更新前先把自己的帳號設為站長。
 
-## wmsg: 水球整理改由 mailer.svc 處理
+## wmsg: 移除水球整理
 
-水球整理（信箱裡對「熱線記錄」按 `u`）不再經過 `jobspool/` 與 cron 跑的
-`util/waterball.pl`，改由 mbbsd 直接交給 mailer.svc（`WMSG`），馬上整理寄出。
-mbbsd 與 mailer.svc 要一起更新，然後：
+水球整理（信箱裡對「熱線記錄」按 `u`，依聊天對象一人一封寄出）移除了：它原本靠 cron
+跑的 `util/waterball.pl`，現在連同 mailer.svc 的 `WMSG` 一起拿掉。水球紀錄與「存入信箱」
+不受影響。更新後：
 
 ```bash
-crontab -e                 # 刪掉 bin/waterball.pl 那一行
+crontab -e                 # 刪掉 bin/waterball.pl 那一行（如果還在）
 rm -f bin/waterball.pl jobspool/water.*
 ```
 
