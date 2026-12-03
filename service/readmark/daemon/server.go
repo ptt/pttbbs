@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // Package daemon serves the read marks on a UNIX socket, one request per
 // connection, as the other services of the BBS:
 //

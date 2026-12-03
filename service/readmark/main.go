@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // readmark.svc keeps the read marks of the BBS (bof/readmarks.c with
 // CONFIG_READMARK) in $BBSHOME/db/readmark.db/.
 package main

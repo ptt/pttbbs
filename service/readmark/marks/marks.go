@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // Package marks is the read marks of a person per board, as bof/readmarks.c
 // keeps them: an "all read up to" time w, ranges of posts read (each with
 // when it was first read), and the newest posts read with the time they

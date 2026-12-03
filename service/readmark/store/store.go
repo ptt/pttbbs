@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // Package store keeps the read marks in Pebble, under
 // $BBSHOME/db/readmark.db/:
 //

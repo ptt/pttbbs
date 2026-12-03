@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // mailbox.ctl talks to the mailboxes of mailbox.svc (CONFIG_MAILBOX): imports
 // them from the files, lists and restores mails, checks the database.
 package main

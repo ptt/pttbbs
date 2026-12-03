@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
-// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+// SPDX-License-Identifier: MIT
 
 // Command rotatelog rotates and archives the logs of the BBS as configured
 // in $BBSHOME/etc/rotatelog.conf (see sample/etc/rotatelog.conf and package

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // Package client talks to mailbox.svc
 // (mailbox.svc.sock, see ../README.md), for mailbox.ctl and other services.
 package client

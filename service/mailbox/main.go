@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
-// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+// SPDX-License-Identifier: MIT
 
 // mailbox.svc keeps the mailboxes of people (CONFIG_MAILBOX) in
 // $BBSHOME/db/mailbox.db/, with home/<c>/<id>/.DIR and its M.* files as the

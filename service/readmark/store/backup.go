@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 package store
 
 // Backups are Pebble checkpoints in <Dir>/backup/<name>, made by the

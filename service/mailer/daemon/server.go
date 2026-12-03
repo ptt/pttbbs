@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
-// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+// SPDX-License-Identifier: MIT
 
 // Package daemon is mailer.svc: it delivers mails from the Internet to the
 // mailboxes of BBS users, sends mails to the Internet, and packs homes.

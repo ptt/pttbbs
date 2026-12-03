@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // readmark.ctl manages the read marks: talks to readmark.svc, and converts
 // the read records of the BBS before (.brc3) into read marks.
 package main

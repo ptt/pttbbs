@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
 // Package store keeps the mailboxes of mailbox.svc (CONFIG_MAILBOX) in a
 // Pebble database, with home/<c>/<id>/.DIR and its M.* files as the cache
 // (see ../README.md).
