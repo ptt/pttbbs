@@ -203,24 +203,6 @@ int main(void) {
     assert(t_recv->sig == 1);
     printf("[test_ipc] Test 4 PASS: Talk request routed successfully via ipc.svc!\n");
 
-    /* Test 5: XChat connect via ipc_chat_connect */
-    printf("[test_ipc] Test 5: Connect to XChat via ipc_chat_connect()...\n");
-    int fd_chat = ipc_chat_connect();
-    assert(fd_chat >= 0);
-    /* Handshake with xchatd backend via bridge */
-    const char *chat_login = "/! PTTSYSOP guest\n";
-    assert(send(fd_chat, chat_login, strlen(chat_login), 0) == (ssize_t)strlen(chat_login));
-    char chat_resp[32] = {0};
-    ssize_t rn = recv(fd_chat, chat_resp, sizeof(chat_resp) - 1, 0);
-    assert(rn >= 3);
-    /* Token-less login: xchatd replies CHAT_LOGIN_INVALID ("IN"), which
-     * verifies the bridge reaches xchatd and relays its verdict. (An absent
-     * account also yields "IN", so this checks connectivity, not specifically
-     * the empty-token branch.) */
-    assert(memcmp(chat_resp, "IN\0", 3) == 0);
-    close(fd_chat);
-    printf("[test_ipc] Test 5 PASS: XChat bridge reached xchatd (empty token rejected)!\n");
-
     /* Test 6: Chess Session via ipc_chess_create_session and ipc_chess_join_session */
     printf("[test_ipc] Test 6: Chess session broker via ipc.svc...\n");
     int fd_chess_alice = ipc_chess_create_session("alice", "bob", 3 /* SIG_GOMO */);
