@@ -11,10 +11,12 @@ ToggleVector(struct Vector *list, int *recipient, const char *listfile, const ch
 
     if ((fp = fopen(listfile, "r"))) {
 	while (fgets(genbuf, sizeof(genbuf), fp)) {
-	    char *space = strpbrk(genbuf, str_space);
-	    if (space) *space = '\0';
-	    if (!genbuf[0])
+	    char id[IDLEN + 1];
+	    uint32_t fl;
+	    if (!userlist_parse(genbuf, id, sizeof(id), &fl, NULL) ||
+		!userlist_valid(id, fl))
 		continue;
+	    strlcpy(genbuf, id, sizeof(genbuf));
 	    if (Vector_search(list, genbuf) < 0) {
 		if (Vector_length(list) < MAX_MULTILIST) {
 		    Vector_add(list, genbuf);

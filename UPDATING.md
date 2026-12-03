@@ -15,6 +15,23 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## userlist: 名單記錄 firstlogin，不再通知過期板友
+
+好友、壞人、上線通知、特別名單，以及看板的可見名單 (`visable`) 與投票名單
+(`can_vote`)，每筆改記成 `<userid>#<firstlogin> [描述]`。帳號過期後被別人重新註冊時，
+firstlogin 對不上，舊的名單就自動不算數，所以拿掉了寄信叫板主清名單的 `util/chkhbf`。
+
+更新 mbbsd 與 friend.svc 後，停站跑一次（需要 SHM）：
+
+```bash
+make -C upgrade stamp_user_lists
+upgrade/stamp_user_lists -n -v     # 先看會移除哪些
+upgrade/stamp_user_lists
+```
+
+沒有 firstlogin 的舊資料以名單檔的 mtime 判斷：帳號在名單最後修改之後才註冊的、
+或帳號已不存在的，直接移除；其餘補上目前的 firstlogin。
+
 ## perl: 不再需要 perl
 
 剩下的 perl 都換掉或拿掉了：`util/dailybackup.pl` 改成 `util/dailybackup.sh`（檔名不變，不再備份已經沒有的 `man/boards`），

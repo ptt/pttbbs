@@ -18,7 +18,7 @@ CPROG_WITH_UTIL := \
 	topusr		\
 	toplazyBM	writemoney	\
 	reaper		mailangel	\
-	chkhbf		userlist	\
+	userlist	\
 	angel		lottery		\
 	buildir		xchatd		\
 	uhash_loader	timecap_buildref showuser	\

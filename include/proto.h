@@ -399,6 +399,7 @@ typedef struct user_list_cfg {
 } user_list_cfg_t;
 
 int edit_user_list(const char *fpath, const user_list_cfg_t *cfg);
+void user_list_show(const char *fpath);
 int user_list_add(const char *fpath, const char *uident, const char *des,
                   const char *desc_prompt, unsigned int max_entries);
 

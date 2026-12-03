@@ -1035,5 +1035,5 @@ is_hidden_board_friend(int bid, int uid)
     if (!userid || !*userid)
 	return 0;
     setbfile(buf, bcache[bid - 1].brdname, FN_VISABLE);
-    return file_exist_entry(buf, userid) ? 1 : 0;
+    return userlist_has(buf, userid);
 }

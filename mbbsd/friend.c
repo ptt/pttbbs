@@ -53,8 +53,9 @@ delete_friend_from_file(const char *file, const char *string, int  case_sensitiv
 	    if ((genbuf[0] > ' ')) {
 		// prevent buffer overflow
 		genbuf[sizeof(genbuf)-1] =0;
-		sscanf(genbuf, " %s", buf);
-		genbuf[sizeof(buf)-1] =0;
+		uint32_t fl;
+		if (!userlist_parse(genbuf, buf, IDLEN + 1, &fl, NULL))
+		    buf[0] = '\0';
 		if (((case_sensitive && strcmp(buf, string)) ||
 		    (!case_sensitive && strcasecmp(buf, string))))
     		    fputs(genbuf, nfp);
@@ -81,7 +82,10 @@ user_list_add(const char *fpath, const char *uident, const char *des,
     if ((unsigned int)file_count_line(fpath) >= max_entries)
 	return 0;
 
-    if ((uident[0] > ' ') && !file_exist_entry(fpath, uident)) {
+    // an entry left for an earlier account of the userid gives way
+    if (userlist_listed(fpath, uident) && !userlist_has(fpath, uident))
+	delete_friend_from_file(fpath, uident, 0);
+    if ((uident[0] > ' ') && !userlist_listed(fpath, uident)) {
 	char buf[MAX_DESC_SIZE] = "", buf2[STRLEN];
 	char t_uident[IDLEN + 1];
 
@@ -95,8 +99,10 @@ user_list_add(const char *fpath, const char *uident, const char *des,
 		getdata_str(2, 0, desc_prompt, buf, sizeof(buf), DOECHO, des);
 	}
 
-    	SNPRINTF(buf2, "%-13s%s", t_uident, buf);
-     	file_append_entry(fpath, buf2);
+	uint32_t fl = 0;
+	get_user_firstlogin(t_uident, &fl);
+	userlist_format(buf2, sizeof(buf2), t_uident, fl, buf);
+	file_append_entry(fpath, buf2);
 	return 1;
     }
     return 0;
@@ -109,16 +115,19 @@ user_list_editdesc(const char *fn, const char *uident, const char *desc_prompt)
     char            genbuf[STRLEN];
     AUTO_STR(fnnew, "%s-", fn);
     if ((fp = fopen(fn, "r")) && (nfp = fopen(fnnew, "w"))) {
-	int             length = strlen(uident);
-
 	while (fgets(genbuf, STRLEN, fp)) {
-	    if ((genbuf[0] > ' ') && strncmp(genbuf, uident, length))
+	    char id[IDLEN + 1], buf[MAX_DESC_SIZE], line[STRLEN];
+	    uint32_t fl;
+
+	    if (!userlist_parse(genbuf, id, sizeof(id), &fl, NULL))
+		continue;
+	    if (strcasecmp(id, uident) != 0) {
 		fputs(genbuf, nfp);
-	    else if (!strncmp(genbuf, uident, length)) {
-		char buf[MAX_DESC_SIZE];
-		getdata(2, 0, desc_prompt, buf, MAX_DESC_SIZE, DOECHO);
-		fprintf(nfp, "%-13s%s\n", uident, buf);
+		continue;
 	    }
+	    getdata(2, 0, desc_prompt, buf, MAX_DESC_SIZE, DOECHO);
+	    userlist_format(line, sizeof(line), id, fl, buf);
+	    fprintf(nfp, "%s\n", line);
 	}
 	Rename(fnnew, fn);
     }
@@ -159,11 +168,12 @@ user_list_validate(const char *fpath, int expire, int badpost)
 	if (genbuf[0] <= ' ')
 	    continue;
 
-	// isolate userid
-	sscanf(genbuf, " %s", buf);
-	chomp(buf);
+	uint32_t fl;
+	if (!userlist_parse(genbuf, buf, IDLEN + 1, &fl, NULL))
+	    continue;
 
-	if (searchuser(buf, NULL))
+	// a later account of the same userid is not who was listed
+	if (searchuser(buf, NULL) && userlist_valid(buf, fl))
 	{
 	    if (expire > 0 || badpost > 0) {
 		userec_t *pu = &u;
@@ -206,6 +216,37 @@ user_list_validate(const char *fpath, int expire, int badpost)
     return 1;
 }
 
+/* Shows a user list without the firstlogin, marking the entries that name
+ * a later account of the same userid. */
+void
+user_list_show(const char *fpath)
+{
+    char line[STRLEN], id[IDLEN + 1], tmp[PATHLEN];
+    const char *desc;
+    uint32_t fl;
+    FILE *fp, *out;
+
+    if (!(fp = fopen(fpath, "r")))
+	return;
+    setuserfile(tmp, "list.show.tmp");
+    if (!(out = fopen(tmp, "w"))) {
+	fclose(fp);
+	return;
+    }
+    while (fgets(line, sizeof(line), fp)) {
+	if (!userlist_parse(line, id, sizeof(id), &fl, &desc))
+	    continue;
+	fprintf(out, "%-13s%s%s", id,
+		userlist_valid(id, fl) ? "" : "(已失效) ", desc);
+	if (!strchr(desc, '\n'))
+	    fputc('\n', out);
+    }
+    fclose(fp);
+    fclose(out);
+    more(tmp, YEA);
+    unlink(tmp);
+}
+
 static void
 user_list_water(const char *fpath, const char *message)
 {				/* 群體水球 added by Ptt */
@@ -217,7 +258,10 @@ user_list_water(const char *fpath, const char *message)
 	    userinfo_t     *uentp;
 	    int             tuid;
 
-	    sscanf(line, "%" toSTR(IDLEN) "s", userid);
+	    uint32_t fl;
+	    if (!userlist_parse(line, userid, sizeof(userid), &fl, NULL) ||
+		!userlist_valid(userid, fl))
+		continue;
 	    if ((tuid = searchuser(userid, NULL)) && tuid != usernum &&
 		(uentp = (userinfo_t *) search_ulist(tuid)) &&
 		isvisible_uid(tuid))
@@ -255,11 +299,11 @@ edit_user_list(const char *fpath, const user_list_cfg_t *cfg)
 	    move(3, 0);
 	    column = 0;
 	    while (fgets(genbuf, STRLEN, fp)) {
-		char *space;
-		if (genbuf[0] <= ' ')
+		char id[IDLEN + 1];
+		uint32_t fl;
+		if (!userlist_parse(genbuf, id, sizeof(id), &fl, NULL))
 		    continue;
-		space = strpbrk(genbuf, str_space);
-		if (space) *space = '\0';
+		strlcpy(genbuf, id, sizeof(genbuf));
 		Vector_add(&namelist, genbuf);
 		prints("%-13s", genbuf);
 		count++;
@@ -343,7 +387,7 @@ edit_user_list(const char *fpath, const user_list_cfg_t *cfg)
 		dirty = 1;
 	    }
 	} else if (uident[0] == 'l' && count) {
-	    more(fpath, YEA);
+	    user_list_show(fpath);
 	} else if (uident[0] == 'k' && count) {
 	    getdata(2, 0, "刪除整份名單,確定嗎 (a/N)?", uident, 3, LCECHO);
 	    if (uident[0] == 'a') {
@@ -379,9 +423,9 @@ is_rejected(const char *userid) {
     if (currutmp && (uentp = search_ulist_userid(userid)) &&
         (friend_stat(currutmp, uentp) & HRM))
         return 1;
-    if (!file_exist_entry(TEMP_HOMEFILE(userid, FN_REJECT), cuser.userid))
+    if (!userlist_has(TEMP_HOMEFILE(userid, FN_REJECT), cuser.userid))
         return 0;
-    return !file_exist_entry(TEMP_HOMEFILE(userid, FN_OVERRIDES), cuser.userid);
+    return !userlist_has(TEMP_HOMEFILE(userid, FN_OVERRIDES), cuser.userid);
 }
 
 void
@@ -530,8 +574,11 @@ friend_append(const char *fpath, unsigned int max_entries, int count)
     if ((fp = fopen(sfile, "r")) != NULL) {
 	while (fgets(buf, sizeof(buf), fp) && (unsigned int)count < max_entries) {
 	    char the_id[IDLEN + 1];
-	    sscanf(buf, "%" toSTR(IDLEN) "s", the_id);
-	    if (!file_exist_entry(fpath, the_id)) {
+	    uint32_t fl;
+	    if (!userlist_parse(buf, the_id, sizeof(the_id), &fl, NULL) ||
+		!userlist_valid(the_id, fl))
+		continue;
+	    if (!userlist_listed(fpath, the_id)) {
 		file_append(fpath, buf);
 		count++;
 		added = 1;

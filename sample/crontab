@@ -78,9 +78,6 @@
 # 每日砍除 ALLPOST
 30	5	*	*	*	/bin/rm boards/A/ALLPOST boards/A/ALLHIDPOST; mkdir boards/A/ALLPOST boards/A/ALLHIDPOST
 
-# 過期板友通知
-#17	7	25	*	*	bin/chkhbf
-
 # utmpfix: utmp.svc 自己定時做, 請設 etc/utmp.svc.conf 的 fix-interval (例如 60s)
 
 # 如果開啟 LOGPOST 的話需順便開這個, 每天 rotate log

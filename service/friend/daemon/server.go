@@ -118,6 +118,9 @@ type BoardVisableCache struct {
 	// Names records the (lowercased) userid each uid was resolved from, so a
 	// uid freed by account deletion and re-assigned is not granted access.
 	Names map[int]string
+	// Firsts records the firstlogin listed for each uid (0 if none), so a
+	// later account of the same userid is not granted access either.
+	Firsts map[int]uint32
 }
 
 type HBFLBoardInfo struct {
@@ -227,6 +230,18 @@ func NewService(bbsHome string, optSocketPath ...string) (*Service, error) {
 			if err != nil {
 				log.Printf("[friend.svc] Warning: failed to attach SHM: %v", err)
 			}
+		}
+	}
+
+	if shmClient != nil {
+		r := bbs.NewUserResolver(shmClient)
+		storage.AccountCheck = func(userid string, firstlogin uint32) bool {
+			uid := shmClient.GetUID(userid)
+			if uid <= 0 {
+				return false
+			}
+			_, cur, ok := r.LookupUsernum(uid)
+			return ok && cur == firstlogin
 		}
 	}
 
@@ -1707,12 +1722,12 @@ func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, fo
 	}
 	s.mu.RUnlock()
 
-	var userIDs []string
+	var userIDs []storage.Entry
 	var modTime time.Time
 	var size int64
 	if fileExists && s.bbsHome != "" {
 		var err error
-		userIDs, modTime, size, fileExists, err = storage.LoadBoardVisableFile(s.bbsHome, brdName)
+		userIDs, modTime, size, fileExists, err = storage.LoadBoardVisableEntries(s.bbsHome, brdName)
 		if err != nil {
 			log.Printf("[friend.svc] Warning: failed to read visable for board %s (bid=%d): %v", brdName, bid, err)
 		}
@@ -1743,10 +1758,12 @@ func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, fo
 
 	newUIDs := make(map[int]struct{}, len(userIDs))
 	newNames := make(map[int]string, len(userIDs))
-	for _, uidStr := range userIDs {
-		if u := s.resolveUIDLocked(uidStr, 0); u > 0 {
+	newFirsts := make(map[int]uint32, len(userIDs))
+	for _, e := range userIDs {
+		if u := s.resolveUIDLocked(e.UserID, 0); u > 0 {
 			newUIDs[u] = struct{}{}
-			newNames[u] = strings.ToLower(uidStr)
+			newNames[u] = strings.ToLower(e.UserID)
+			newFirsts[u] = e.FirstLogin
 		}
 	}
 
@@ -1785,6 +1802,7 @@ func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, fo
 	}
 
 	entry.Names = newNames
+	entry.Firsts = newFirsts
 	entry.Exists = fileExists
 	entry.ModTime = modTime
 	entry.Size = size
@@ -1904,7 +1922,11 @@ func (s *Service) hbflMemberLocked(b *BoardVisableCache, uid int) bool {
 		return true
 	}
 	cur, err := s.shmClient.GetUserID(uid)
-	return err == nil && strings.EqualFold(cur, name)
+	if err != nil || !strings.EqualFold(cur, name) {
+		return false
+	}
+	fl := b.Firsts[uid]
+	return fl == 0 || storage.AccountCheck == nil || storage.AccountCheck(cur, fl)
 }
 
 func (s *Service) HandleHBFLUser(uid int, userID string) Response {

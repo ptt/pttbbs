@@ -664,7 +664,6 @@ friend_descript(const userinfo_t * uentp, char *desc_buf, int desc_buflen)
 {
     char           *space_buf = "", *flag;
     char            fpath[80], name[IDLEN + 2], *desc, *ptr;
-    int             len;
     FILE           *fp;
     char            genbuf[STRLEN];
 
@@ -676,13 +675,13 @@ friend_descript(const userinfo_t * uentp, char *desc_buf, int desc_buflen)
 
     STATINC(STAT_FRIENDDESC_FILE);
     if ((fp = fopen(fpath, "r"))) {
-	SNPRINTF(name, "%s ", uentp->userid);
-	len = strlen(name);
-	desc = genbuf + 13;
-
 	/* TODO maybe none linear search, or fread, or cache */
 	while ((flag = fgets(genbuf, STRLEN, fp))) {
-	    if (!memcmp(genbuf, name, len)) {
+	    uint32_t fl;
+	    const char *d;
+	    if (userlist_parse(genbuf, name, sizeof(name), &fl, &d) &&
+		strcasecmp(name, uentp->userid) == 0) {
+		desc = (char *)d;
 		if ((ptr = strchr(desc, '\n')))
 		    ptr[0] = '\0';
 		break;

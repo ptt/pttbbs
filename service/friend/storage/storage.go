@@ -53,7 +53,7 @@ func extractASCIIUserID(line []byte) string {
 	start := i
 	for i < len(line) {
 		b := line[i]
-		if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b >= 0x80 {
+		if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '#' || b >= 0x80 {
 			break
 		}
 		i++
@@ -73,8 +73,71 @@ func extractASCIIUserID(line []byte) string {
 	return string(token)
 }
 
+// AccountCheck tells whether userid is still the account created at
+// firstlogin; list entries with a firstlogin it rejects (made for an earlier
+// account of the userid) are skipped. nil trusts every entry.
+var AccountCheck func(userid string, firstlogin uint32) bool
+
+// Entry is a line of a user list: "<userid>#<firstlogin> [description]";
+// FirstLogin is 0 on the lines from before it was recorded (a description
+// is after spaces, so a '#' there is not one).
+type Entry struct {
+	UserID     string
+	FirstLogin uint32
+}
+
+// parseFirstLogin gives the "#<firstlogin>" attached to the userid, or 0.
+func parseFirstLogin(line []byte) uint32 {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	for i < len(line) && line[i] != ' ' && line[i] != '\t' && line[i] != '#' {
+		i++
+	}
+	if i+1 >= len(line) || line[i] != '#' {
+		return 0
+	}
+	var v uint64
+	j := i + 1
+	for ; j < len(line) && line[j] >= '0' && line[j] <= '9'; j++ {
+		v = v*10 + uint64(line[j]-'0')
+		if v > 0xffffffff {
+			return 0
+		}
+	}
+	if j == i+1 || (j < len(line) && line[j] != ' ' && line[j] != '\t' &&
+		line[j] != '\r' && line[j] != '\n') {
+		return 0
+	}
+	return uint32(v)
+}
+
+// parseEntry gives the entry on line, if it names a userid that is still
+// the account it was made for.
+func parseEntry(line []byte) (Entry, bool) {
+	id := extractASCIIUserID(line)
+	if id == "" {
+		return Entry{}, false
+	}
+	fl := parseFirstLogin(line)
+	if fl != 0 && AccountCheck != nil && !AccountCheck(id, fl) {
+		return Entry{}, false
+	}
+	return Entry{UserID: id, FirstLogin: fl}, true
+}
+
 // LoadBoardVisableFile reads boards/<c>/<brdname>/visable without the legacy 256 (MAX_FRIEND) cap
 func LoadBoardVisableFile(bbsHome string, brdname string) (targets []string, modTime time.Time, size int64, exists bool, err error) {
+	entries, modTime, size, exists, err := LoadBoardVisableEntries(bbsHome, brdname)
+	for _, e := range entries {
+		targets = append(targets, e.UserID)
+	}
+	return targets, modTime, size, exists, err
+}
+
+// LoadBoardVisableEntries is LoadBoardVisableFile with the firstlogins.
+func LoadBoardVisableEntries(bbsHome string, brdname string) (entries []Entry, modTime time.Time, size int64, exists bool, err error) {
 	filePath, err := GetBoardFile(bbsHome, brdname, "visable")
 	if err != nil {
 		return nil, time.Time{}, 0, false, err
@@ -98,20 +161,20 @@ func LoadBoardVisableFile(bbsHome string, brdname string) (targets []string, mod
 	seen := make(map[string]bool)
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		targetID := extractASCIIUserID(scanner.Bytes())
-		if targetID == "" {
+		e, ok := parseEntry(scanner.Bytes())
+		if !ok {
 			continue
 		}
-		lower := strings.ToLower(targetID)
+		lower := strings.ToLower(e.UserID)
 		if !seen[lower] {
 			seen[lower] = true
-			targets = append(targets, targetID)
+			entries = append(entries, e)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, time.Time{}, 0, false, err
 	}
-	return targets, info.ModTime(), info.Size(), true, nil
+	return entries, info.ModTime(), info.Size(), true, nil
 }
 
 // LoadUserIDListFile reads home/<c>/<userid>/<filename> and returns deduplicated target userids
@@ -134,10 +197,11 @@ func LoadUserIDListFile(bbsHome string, subscriberUserID string, filename string
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		targetID := extractASCIIUserID(scanner.Bytes())
-		if targetID == "" {
+		e, ok := parseEntry(scanner.Bytes())
+		if !ok {
 			continue
 		}
+		targetID := e.UserID
 		lower := strings.ToLower(targetID)
 		if !seen[lower] {
 			seen[lower] = true

@@ -78,3 +78,28 @@ func TestLoadFriendListsBig5Descriptions(t *testing.T) {
 		t.Fatalf("Unexpected parsed friends from Big5 file: %v", friends)
 	}
 }
+
+func TestFirstLoginEntries(t *testing.T) {
+	for line, want := range map[string]uint32{
+		"alice#1712345678 \xa6n\xa4\xcd": 1712345678,
+		"alice#1712345678":               1712345678,
+		"alice        \xa6n\xa4\xcd":     0,
+		"alice        #1234 desc":        0, // a description, not a firstlogin
+		"alice":                          0,
+	} {
+		if got := parseFirstLogin([]byte(line)); got != want {
+			t.Errorf("parseFirstLogin(%q) = %d, want %d", line, got, want)
+		}
+	}
+
+	dir := t.TempDir()
+	f, _ := GetHomeFile(dir, "owner", "overrides")
+	os.MkdirAll(filepath.Dir(f), 0755)
+	os.WriteFile(f, []byte("alice#100\nbob#200 friend\ncarol        #1234\n"), 0644)
+	AccountCheck = func(id string, fl uint32) bool { return id != "bob" }
+	defer func() { AccountCheck = nil }()
+	got, err := LoadUserIDListFile(dir, "owner", "overrides")
+	if err != nil || len(got) != 2 || got[0] != "alice" || got[1] != "carol" {
+		t.Errorf("LoadUserIDListFile = %v, %v; want [alice carol]", got, err)
+	}
+}

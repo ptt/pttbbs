@@ -1125,12 +1125,12 @@ poll_vote_one(const poll_buffer_t *vbuf, const char *bname)
     setbfile(buf, bname, vbuf->limited);	/* Ptt */
     if (dashf(buf)) {
 	setbfile(buf, bname, FN_POLL_VOTERS);
-	if (!file_exist_entry(buf, cuser.userid)) {
+	if (!userlist_has(buf, cuser.userid)) {
 	    vmsg("對不起! 這是私人投票..你並沒有受邀唷!");
 	    return FULLUPDATE;
 	} else {
 	    vmsg("恭喜你受邀此次私人投票.   <檢視此次受邀名單>");
-	    more(buf, YEA);
+	    user_list_show(buf);
 	}
     }
     setbfile(buf, bname, vbuf->limits);
