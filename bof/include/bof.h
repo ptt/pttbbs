@@ -1138,7 +1138,10 @@ bof_error_t bof_create_comment(const bof_actor_t *actor,
 typedef struct bof_comment_t {
     int bbs_floor;           /* 1-based */
     int bbs_vote;            /* +1 (push), -1 (boo) or 0 (arrow) */
-    int removed;             /* only a note of its removal is left */
+    /* Taken down: only a note is left. removed: by a moderator; deleted:
+     * by its creator (nest.svc; in files every note counts as removed). */
+    int removed;
+    int deleted;
     char creator[16];        /* BBS userid */
     /* Without the padding. One line in files; backends that keep comments
      * apart (nest.svc) may give several, separated by '\n'. */
@@ -1260,7 +1263,12 @@ typedef struct bof_comment_revision_t {
     int number;              /* 1-based */
     int32_t edited_at;       /* when it was changed */
     char editor[16];         /* who changed it */
-    int deleted;             /* the change took it out (deleted, removed) */
+    /* What the change did besides editing (PTT: Lemmy keeps no
+     * revisions, Discourse none of takedowns): took it down, by a
+     * moderator (bbs_removed) or its creator; or brought it back. */
+    int bbs_taken_down;
+    int bbs_removed;
+    int bbs_restored;
     char reason[64];         /* why, if it was taken out */
     char content[BOF_COMMENT_CONTENT_SIZE];  /* what it said then */
 } bof_comment_revision_t;

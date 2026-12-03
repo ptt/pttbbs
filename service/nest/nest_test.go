@@ -1477,8 +1477,8 @@ func TestPostAndCommentDeletion(t *testing.T) {
 	if cHist.Content != "廣告推文：買點數卡加Line" {
 		t.Fatalf("expected original comment in history, got %s", cHist.Content)
 	}
-	if cHist.Action != "delete" || cHist.Reason != "違規廣告推文" {
-		t.Fatalf("expected action=delete, reason=違規廣告推文, got %+v", cHist)
+	if cHist.Action != "remove" || cHist.Reason != "違規廣告推文" {
+		t.Fatalf("expected action=remove, reason=違規廣告推文, got %+v", cHist)
 	}
 
 	// Verify rendered text shows tombstone and preserves sequence

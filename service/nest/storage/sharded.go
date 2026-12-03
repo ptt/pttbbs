@@ -607,6 +607,10 @@ func (s *ShardedEngine) UndeleteComment(postID uint64, seq uint32) error {
 	return s.GetEngineByPostID(postID).UndeleteComment(postID, seq)
 }
 
+func (s *ShardedEngine) RestoreComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error) {
+	return s.GetEngineByPostID(postID).RestoreComment(postID, seq, modName, modID, reason)
+}
+
 func (s *ShardedEngine) UndeleteCommentByCommunityFile(community, postFile string, seq uint32) error {
 	return s.GetEngineByCommunity(community).UndeleteCommentByCommunityFile(community, postFile, seq)
 }

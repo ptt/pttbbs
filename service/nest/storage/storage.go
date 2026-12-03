@@ -120,6 +120,9 @@ type Storage interface {
 	// RemoveComment), even if the moderator created it.
 	RemoveComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error)
 	UndeleteComment(postID uint64, seq uint32) error
+	// RestoreComment brings back a comment a moderator removed (Lemmy's
+	// RemoveComment, removed: false), noting it in its history.
+	RestoreComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error)
 	UndeleteCommentByCommunityFile(community, postFile string, seq uint32) error
 	GetPostHistory(postID uint64, rev uint32) (*model.PostRevision, error)
 	ListPostHistory(postID uint64) ([]*model.PostRevision, error)

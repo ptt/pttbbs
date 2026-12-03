@@ -1899,21 +1899,20 @@ func printCommentsTable(resp string, payload []byte) {
 		}
 		ip := cols[3]
 		typeVal, _ := strconv.Atoi(cols[4])
-		isDel := (typeVal < 0)
 		reason := cols[5]
 		for i := 7; i < len(cols); i++ {
 			cols[i] = toTerm(cols[i])
 		}
 		content := strings.Join(cols[7:], " / ")
 		status := "ACTIVE"
-		if isDel {
-			// Taken back by its creator (DeleteComment, no reason), or
-			// removed by a moderator (RemoveComment, with one).
-			status = "DELETED"
-			if reason != "" && reason != "自刪" {
-				status = "REMOVED"
+		switch typeVal {
+		case -1:
+			status = "REMOVED"
+			if reason != "" {
 				content = "[" + toTerm(reason) + "] " + content
 			}
+		case -2:
+			status = "DELETED"
 		}
 		fmt.Fprintf(w, "[%s]\t#%s\t%s\t%s\t%s\t%s\t%s\n", seq, commentID, author, dateStr, ip, status, content)
 	}

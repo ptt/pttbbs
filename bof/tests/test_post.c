@@ -867,6 +867,29 @@ test_get_posts(void)
         close(fd);
 }
 
+// Notes of removed comments written before they said STR_COMMENT_REMOVED_BY.
+static void
+test_old_removed_note(void)
+{
+    fileheader_t recs[64];
+    bof_comment_t cs[4];
+    char buf[1024];
+    int n;
+
+    make_post("M.1700000082.A.082", "kate", "old note", 0);
+    n = read_dir(recs, 64);
+    snprintf(buf, sizeof(buf), "body\n" ANSI_COLOR(1;30) "(boss"
+             STR_COMMENT_REMOVED_BY_OLD "judy" STR_COMMENT_REMOVED_OF "spam)"
+             ANSI_RESET "\n");
+    spit(BDIR "/M.1700000082.A.082", buf);
+    bof_get_comments_t get = { .post = ref(recs, n), .limit = 4 };
+    bof_get_comments_response_t gres = { .comments = cs };
+    EXPECT_OK(bof_get_comments(&get, &gres));
+    EXPECT_INT(gres.count, 1);
+    EXPECT_INT(cs[0].removed, 1);
+    EXPECT_STR(cs[0].creator, "judy");
+}
+
 static void
 test_edit_comment(void)
 {
@@ -1659,6 +1682,7 @@ main(void)
     RUN(test_prune);
     RUN(test_create_post_and_comment);
     RUN(test_remove_comment);
+    RUN(test_old_removed_note);
     RUN(test_edit_post_body);
     RUN(test_replace_post_other_fs);
     RUN(test_mask_post);

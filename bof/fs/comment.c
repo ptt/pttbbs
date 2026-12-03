@@ -333,10 +333,13 @@ parse_comment_line(const char *line, bof_comment_t *c, size_t *coff,
     p = ANSI_COLOR(1;30) "(";
     if (strncmp(line, p, strlen(p)) == 0) {
         const char *by = strstr(line, STR_COMMENT_REMOVED_BY);
+        if (!by && (by = strstr(line, STR_COMMENT_REMOVED_BY_OLD)))
+            by += strlen(STR_COMMENT_REMOVED_BY_OLD);
+        else if (by)
+            by += strlen(STR_COMMENT_REMOVED_BY);
         const char *of = by ? strstr(by, STR_COMMENT_REMOVED_OF) : NULL;
         if (!of || of > end)
             return 0;
-        by += strlen(STR_COMMENT_REMOVED_BY);
         copy_trimmed(c->creator, sizeof(c->creator), by, of - by);
         c->removed = 1;
         return 2;

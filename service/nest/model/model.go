@@ -305,7 +305,7 @@ type CommentRevision struct {
 	EditorID    PersonID `json:"editor_id"`
 	IP          string   `json:"ip"`
 	LegacyType  uint8    `json:"legacy_type"`
-	Action      string   `json:"action,omitempty"` // "update" or "delete"
+	Action      string   `json:"action,omitempty"` // "edit", "delete" (by its creator), "remove" (by a moderator) or "restore"
 	Reason      string   `json:"reason,omitempty"`
 	Content     string   `json:"content"`
 }
@@ -1102,9 +1102,9 @@ func RenderLegacyComment(c *Comment) string {
 			return "\x1b[1;30m[此推文已被刪除]\x1b[m\n"
 		}
 		if cleanReason != "" {
-			return fmt.Sprintf("\x1b[1;30m[此推文已被隱藏: %s]\x1b[m\n", cleanReason)
+			return fmt.Sprintf("\x1b[1;30m[此推文已被移除: %s]\x1b[m\n", cleanReason)
 		}
-		return "\x1b[1;30m[此推文已被隱藏]\x1b[m\n"
+		return "\x1b[1;30m[此推文已被移除]\x1b[m\n"
 	}
 	t := time.Unix(c.CreatedAt, 0)
 	dateStr := t.Format("01/02 15:04")

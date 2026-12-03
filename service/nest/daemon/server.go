@@ -2139,13 +2139,19 @@ func (s *Server) handleIPC(conn net.Conn) {
 		// RECOVER_COMMENT_FILE <community> <post_file> <seq> [<mod_name> <mod_id> [reason...]]
 		// Without a moderator (operators), any comment taken down comes
 		// back; with one (Lemmy's RemoveComment, removed: false), only one a
-		// moderator removed, not one its creator deleted.
+		// moderator removed, not one its creator deleted, noted in its
+		// history (Lemmy's mod_remove_comment); replies OK <rev> then.
 		c, args, ok := s.commentArgs(conn, cmd, parts, 0)
 		if !ok {
 			return
 		}
-		if len(args) >= 2 && !c.Removed {
-			conn.Write([]byte("ERR couldnt_find_comment\n"))
+		if len(args) >= 2 {
+			rev, err := s.storage.RestoreComment(c.PostID, c.Sequence, args[0], model.ParsePersonID(args[1]), reasonArg(args[2:]))
+			if err != nil {
+				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+				return
+			}
+			conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 			return
 		}
 		if err := s.storage.UndeleteComment(c.PostID, c.Sequence); err != nil {
@@ -2751,16 +2757,19 @@ func reasonArg(args []string) string {
 // formatTSVComment formats a comment as one line of GET_COMMENTS:
 // <seq> <creator_name> <created_at>[/<modified_at>] <ip> <type> <reason>
 // <comment_id> <content lines...>, tab-separated, where modified_at is there
-// only if the comment was edited, type is -1 for deleted comments and ip
-// is "-" if unknown (or not given).
+// only if the comment was edited, type is -1 for one a moderator removed
+// and -2 for one its creator deleted, and ip is "-" if unknown (or not
+// given).
 func formatTSVComment(c *model.Comment) string {
 	cleanReason := strings.ReplaceAll(strings.TrimRight(c.Reason, "\r\n"), "\t", " ")
 	if !utf8.ValidString(cleanReason) {
 		cleanReason = big5uao.Decode([]byte(cleanReason))
 	}
 	typeVal := int(c.LegacyType)
-	if c.DeletedOrRemoved() {
+	if c.Removed {
 		typeVal = -1
+	} else if c.Deleted {
+		typeVal = -2
 	}
 
 	rawContent := strings.ReplaceAll(c.Content, "\r\n", "\n")
@@ -2797,6 +2806,10 @@ func formatTSVCommentRevision(r *model.CommentRevision) string {
 	action := r.Action
 	if action == "" {
 		action = "edit"
+	}
+	// Older removals were kept as "delete" too.
+	if action == "delete" && !model.IsCreator(r.CreatorName, r.CreatorID, r.EditorName, r.EditorID) {
+		action = "remove"
 	}
 	cleanReason := strings.ReplaceAll(strings.TrimRight(r.Reason, "\r\n"), "\t", " ")
 	if !utf8.ValidString(cleanReason) {

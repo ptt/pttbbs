@@ -55,3 +55,43 @@ func TestTakeDownKeepsBodies(t *testing.T) {
 		t.Fatalf("put back:\n%s", out)
 	}
 }
+
+// TestRestoreComment checks that a moderator restores only what a
+// moderator removed, noted in the history of the comment.
+func TestRestoreComment(t *testing.T) {
+	e, _ := openTestEngine(t)
+	p := mustCreatePost(t, e, "test", "M.1700000000.A.ABC", "the body\n")
+	for _, who := range []string{"bob", "carol"} {
+		if _, err := e.AddComment(&model.Comment{PostID: p.ID, CreatorName: who, Content: "by " + who, CreatedAt: 1700000100}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.RemoveComment(p.ID, 1, "boss", 7, "spam"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DeleteComment(p.ID, 2, "carol", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.RestoreComment(p.ID, 2, "boss", 7, "appeal"); err != ErrCommentNotRemoved {
+		t.Fatalf("restored one its creator deleted: %v", err)
+	}
+	rev, err := e.RestoreComment(p.ID, 1, "boss", 7, "appeal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.RestoreComment(p.ID, 1, "boss", 7, "again"); err != ErrCommentNotRemoved {
+		t.Fatalf("restored twice: %v", err)
+	}
+	cs, _ := e.GetComments(p.ID, 1, 10)
+	if len(cs) != 2 || cs[0].DeletedOrRemoved() || !cs[1].Deleted {
+		t.Fatalf("comments: %+v", cs)
+	}
+	revs, _ := e.ListCommentHistory(p.ID, 1)
+	if len(revs) != 2 || revs[0].Action != "remove" || revs[1].Revision != rev {
+		t.Fatalf("history: %+v", revs)
+	}
+	if r := revs[1]; r.Action != "restore" || r.EditorName != "boss" || r.EditorID != 7 || r.Reason != "appeal" || r.Content != "by bob" {
+		t.Fatalf("restore revision: %+v", r)
+	}
+}

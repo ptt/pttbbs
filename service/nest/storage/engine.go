@@ -3045,21 +3045,7 @@ func (e *Engine) UpdateComment(postID uint64, seq uint32, newContent, editorName
 	}
 
 	// 1. Determine next revision
-	prefix := model.EncodeCommentHistoryPrefix(postID, seq)
-	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: append(prefix, 0xff),
-	})
-	var nextRev uint32 = 1
-	if err == nil {
-		if iter.Last() {
-			_, _, lastRev, err := model.DecodeCommentHistoryKey(iter.Key())
-			if err == nil {
-				nextRev = lastRev + 1
-			}
-		}
-		iter.Close()
-	}
+	nextRev := e.nextCommentRevision(postID, seq)
 
 	// 2. Archive previous version into historyDB
 	now := time.Now().Unix()
@@ -3145,24 +3131,15 @@ func (e *Engine) takeDownComment(postID uint64, seq uint32, deleterName string, 
 	}
 
 	// 1. Determine next revision
-	prefix := model.EncodeCommentHistoryPrefix(postID, seq)
-	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: append(prefix, 0xff),
-	})
-	var nextRev uint32 = 1
-	if err == nil {
-		if iter.Last() {
-			_, _, lastRev, err := model.DecodeCommentHistoryKey(iter.Key())
-			if err == nil {
-				nextRev = lastRev + 1
-			}
-		}
-		iter.Close()
-	}
+	nextRev := e.nextCommentRevision(postID, seq)
 
-	// 2. Archive previous version into historyDB with Action="delete"
+	// 2. Archive previous version into historyDB, as deleted by its
+	// creator or removed by a moderator (as Deletion.Delete tells them).
 	now := time.Now().Unix()
+	action := "delete"
+	if remove || !model.IsCreator(currentComment.CreatorName, currentComment.CreatorID, deleterName, deleterID) {
+		action = "remove"
+	}
 	revRecord := &model.CommentRevision{
 		PostID:      postID,
 		Sequence:    seq,
@@ -3174,7 +3151,7 @@ func (e *Engine) takeDownComment(postID uint64, seq uint32, deleterName string, 
 		EditorName:  deleterName,
 		EditorID:    deleterID,
 		IP:          currentComment.IP,
-		Action:      "delete",
+		Action:      action,
 		Reason:      reason,
 		Content:     currentComment.Content,
 	}
@@ -3241,6 +3218,79 @@ func (e *Engine) UndeleteComment(postID uint64, seq uint32) error {
 		_ = e.RenderAndSave(p)
 	}
 	return nil
+}
+
+// ErrCommentNotRemoved is returned by RestoreComment for a comment that a
+// moderator has not removed (e.g. one its creator deleted).
+var ErrCommentNotRemoved = errors.New("couldnt_find_comment")
+
+// RestoreComment brings back a comment a moderator removed, as modName /
+// modID for reason (Lemmy's RemoveComment, removed: false), noted in its
+// history as its removal was. One its creator deleted stays deleted.
+func (e *Engine) RestoreComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error) {
+	defer e.forgetCommentLines(postID)
+	cKey := model.EncodeCommentKey(postID, seq)
+	val, closer, err := e.commentsDB.Get(cKey)
+	if err != nil {
+		return 0, fmt.Errorf("comment %d/%d not found: %w", postID, seq, err)
+	}
+	c, err := model.DecodeRFC822Comment(postID, seq, val)
+	closer.Close()
+	if err != nil {
+		return 0, err
+	}
+	if !c.Removed {
+		return 0, ErrCommentNotRemoved
+	}
+
+	rev := e.nextCommentRevision(postID, seq)
+	revRecord := &model.CommentRevision{
+		PostID:      postID,
+		Sequence:    seq,
+		Revision:    rev,
+		CreatorName: c.CreatorName,
+		CreatorID:   c.CreatorID,
+		CreatedAt:   c.CreatedAt,
+		EditedAt:    time.Now().Unix(),
+		EditorName:  modName,
+		EditorID:    modID,
+		IP:          c.IP,
+		Action:      "restore",
+		Reason:      reason,
+		Content:     c.Content,
+	}
+	revKey := model.EncodeCommentHistoryKey(postID, seq, rev)
+	if err := e.historyDB.Set(revKey, model.EncodeRFC822CommentRevision(revRecord), pebble.NoSync); err != nil {
+		return 0, fmt.Errorf("write comment history failed: %w", err)
+	}
+
+	c.Deletion.Restore()
+	if err := e.commentsDB.Set(cKey, model.EncodeRFC822Comment(c), pebble.NoSync); err != nil {
+		return 0, fmt.Errorf("restore comment failed: %w", err)
+	}
+	if p, err := e.GetPost(postID); err == nil && p != nil {
+		_ = e.RenderAndSave(p)
+	}
+	return rev, nil
+}
+
+// nextCommentRevision is the number for the next revision of a comment.
+func (e *Engine) nextCommentRevision(postID uint64, seq uint32) uint32 {
+	prefix := model.EncodeCommentHistoryPrefix(postID, seq)
+	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
+		LowerBound: prefix,
+		UpperBound: append(prefix, 0xff),
+	})
+	if err != nil {
+		return 1
+	}
+	defer iter.Close()
+	if iter.Last() {
+		if _, _, lastRev, err := model.DecodeCommentHistoryKey(iter.Key()); err == nil {
+			return lastRev + 1
+		}
+	}
+	return 1
 }
 
 func (e *Engine) UndeleteCommentByCommunityFile(community, postFile string, seq uint32) error {
@@ -3839,9 +3889,9 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 			}
 		} else {
 			if cleanReason != "" {
-				s = fmt.Sprintf("\x1b[1;30m[此推文已被隱藏: %s]\x1b[m\n", cleanReason)
+				s = fmt.Sprintf("\x1b[1;30m[此推文已被移除: %s]\x1b[m\n", cleanReason)
 			} else {
-				s = "\x1b[1;30m[此推文已被隱藏]\x1b[m\n"
+				s = "\x1b[1;30m[此推文已被移除]\x1b[m\n"
 			}
 		}
 		if asBig5 {

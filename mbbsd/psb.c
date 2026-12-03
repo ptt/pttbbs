@@ -2687,7 +2687,7 @@ pvcd_renderer(int i, PSB_CTX *ctx) {
            (i == curr) ? '>' : ' ',
            i + 1,
            resp->userid,
-           (resp->type >= 0) ? msg : (ANSI_COLOR(0;30;47) "<已刪>" ANSI_RESET));
+           (resp->type >= 0) ? msg : (ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET));
     return 0;
 }
 
@@ -2933,14 +2933,22 @@ pvcm_header(PSB_CTX *ctx) {
     return 0;
 }
 
+// What a comment taken down shows instead: by its creator or a moderator.
+static const char *
+psb_comment_gone(const bof_comment_t *c)
+{
+    return c->deleted ? ANSI_COLOR(0;30;47) "<已刪除>" ANSI_RESET :
+           c->removed ? ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET : NULL;
+}
+
 static int
 pvcm_renderer(int i, PSB_CTX *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->cmd.priv;
     const bof_comment_t *c = &cx->comments[i];
     char line[sizeof(c->content)];
 
-    if (c->removed)
-        strlcpy(line, ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET, sizeof(line));
+    if (psb_comment_gone(c))
+        strlcpy(line, psb_comment_gone(c), sizeof(line));
     else
         psb_comment_line(line, sizeof(line), c->content);
     prints("%c %6d %-12.12s %s", (i == ctx->cmd.curr) ? '>' : ' ',
@@ -2994,8 +3002,8 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     char msg[sizeof(c->content)];
 
     ctx->redraw = true;
-    if (c->removed) {
-        vmsg("已移除的" COMMENT_STR "無法修改。");
+    if (psb_comment_gone(c)) {
+        vmsg("已刪除或移除的" COMMENT_STR "無法修改。");
         return 0;
     }
     if (strcasecmp(c->creator, cuser.userid) != 0) {
@@ -3072,7 +3080,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         break;
     case BOF_ERR_COULDNT_UPDATE_COMMENT:
     case BOF_ERR_COULDNT_FIND_COMMENT:
-        vmsg(COMMENT_STR "已被修改或移除，請重新進入。");
+        vmsg(COMMENT_STR "已被修改、刪除或移除，請重新進入。");
         break;
     default:
         vmsg(bof_fail_msg("修改" COMMENT_STR "失敗。"));
@@ -3088,7 +3096,7 @@ pvcm_cmd_delete(cmd_ctx_t *ctx) {
     const bof_comment_t *c = &cx->comments[ctx->curr];
 
     ctx->redraw = true;
-    if (c->removed || !pvcm_allowed(cx->board, cx->fh))
+    if (psb_comment_gone(c) || !pvcm_allowed(cx->board, cx->fh))
         return 0;
     if (strcasecmp(c->creator, cuser.userid) != 0) {
         vmsg("只能刪除自己的" COMMENT_STR "。");
@@ -3130,7 +3138,7 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     char reason[MODLOG_REASON_LEN] = "", msg[sizeof(c->content)], ans[3];
 
     ctx->redraw = true;
-    if (c->removed || !CBRD_IS_BM())
+    if (psb_comment_gone(c) || !CBRD_IS_BM())
         return 0;
     psb_comment_line(msg, sizeof(msg), c->content);
     int y = modlog_form(cx->board, "移除" COMMENT_STR);
@@ -3186,6 +3194,10 @@ pvcm_cmd_restore(cmd_ctx_t *ctx) {
     ctx->redraw = true;
     if (!CBRD_IS_BM())
         return 0;
+    if (c->deleted) {
+        vmsg("原作者自刪的" COMMENT_STR "無法恢復。");
+        return 0;
+    }
     if (!c->removed) {
         vmsg("此" COMMENT_STR "沒有被移除。");
         return 0;
@@ -3235,7 +3247,7 @@ pvcm_cmd_restore(cmd_ctx_t *ctx) {
         vmsg("本站" COMMENT_STR "只存在文章檔案中，無法恢復。");
         break;
     case BOF_ERR_COULDNT_FIND_COMMENT:
-        vmsg("只能恢復被板主移除的" COMMENT_STR "，原作者自刪的不行。");
+        vmsg(COMMENT_STR "已被恢復或修改，請重新進入。");
         break;
     default:
         vmsg(bof_fail_msg("恢復失敗。"));
@@ -3316,7 +3328,9 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
             len += snprintf(buf + len, cap - len,
                             ANSI_COLOR(1;33) "#%d" ANSI_RESET " %s %s %s%s%s\n"
                             "%s\n\n", r->number, Cdatelite(&t), editor,
-                            r->deleted ? "刪除/移除" : "修改",
+                            r->bbs_removed ? "移除" :
+                            r->bbs_taken_down ? "刪除" :
+                            r->bbs_restored ? "恢復" : "修改",
                             reason[0] ? " 理由: " : "", reason, content);
         }
         more_inmemory(buf, (int)len, YEA);
@@ -3459,15 +3473,15 @@ pvpc_renderer(int i, PSB_CTX *ctx) {
     psb_comment_line(line, sizeof(line), c->content);
     prints("%c %6d %-12.12s %s", (i == ctx->cmd.curr) ? '>' : ' ',
            c->bbs_floor, c->creator,
-           c->removed ? ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET : line);
+           psb_comment_gone(c) ? psb_comment_gone(c) : line);
     return 0;
 }
 
 static int
 pvpc_cmd_pick(cmd_ctx_t *ctx) {
     pvpc_ctx *cx = (pvpc_ctx *)ctx->priv;
-    if (cx->comments[ctx->curr].removed) {
-        vmsg("此" COMMENT_STR "已被移除。");
+    if (psb_comment_gone(&cx->comments[ctx->curr])) {
+        vmsg("此" COMMENT_STR "已被刪除或移除。");
         ctx->redraw = true;
         return 0;
     }

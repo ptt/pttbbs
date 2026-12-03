@@ -658,19 +658,25 @@ test_comment_lines_and_revisions(void)
     };
     bof_get_comment_revisions_response_t rres = { .revisions = revs };
     reply("GET_COMMENT_REVISIONS_FILE",
-          "OK 2\n1\t1700000000\tbob\tedit\t-\told\tlines\n"
-          "2\t1700000100\tboss\tdelete\tspam\tbad");
+          "OK 3\n1\t1700000000\tbob\tedit\t-\told\tlines\n"
+          "2\t1700000100\tboss\tremove\tspam\tbad\n"
+          "3\t1700000200\tboss\trestore\tappeal\tbad");
     forget();
     EXPECT_OK(bof_get_comment_revisions(&rreq, &rres));
     EXPECT(received("GET_COMMENT_REVISIONS_FILE " BOARD " M.600.A.AAA 1"));
-    EXPECT_INT(rres.count, 2);
+    EXPECT_INT(rres.count, 3);
     EXPECT_INT(revs[0].number, 1);
     EXPECT_STR(revs[0].content, "old\nlines");
-    EXPECT_INT(revs[0].deleted, 0);
+    EXPECT_INT(revs[0].bbs_taken_down, 0);
     EXPECT_STR(revs[1].editor, "boss");
-    EXPECT_INT(revs[1].deleted, 1);
+    EXPECT_INT(revs[1].bbs_taken_down, 1);
+    EXPECT_INT(revs[1].bbs_removed, 1);
     EXPECT_STR(revs[1].reason, "spam");
     EXPECT_INT(revs[1].edited_at, 1700000100);
+    EXPECT_INT(revs[2].bbs_taken_down, 0);
+    EXPECT_INT(revs[2].bbs_restored, 1);
+    EXPECT_STR(revs[2].reason, "appeal");
+    EXPECT_STR(revs[2].content, "bad");
 }
 
 static int
@@ -1347,17 +1353,22 @@ test_comment_checks(void)
     EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
                BOF_ERR_COULDNT_FIND_COMMENT);
 
-    // Removed ones say nothing (as in the files); an edited one has the
-    // mark; the room is that of the longest line.
+    // Removed (-1) or deleted (-2) ones say nothing (as in the files); an
+    // edited one has the mark; the room is that of the longest line.
     bof_comment_t cs[4];
     bof_get_comments_t get = { .post = post, .limit = 4 };
     bof_get_comments_response_t gres = { .comments = cs };
     reply("GET_COMMENTS_FILE",
-          "OK 2 2\n1\tbob\t1700000000\t-\t-1\tspam\t5\tbad words\n"
-          "2\talice\t1700000000/1700000100\t-\t3\t\t6\tab\tabcd");
+          "OK 3 3\n1\tbob\t1700000000\t-\t-1\tspam\t5\tbad words\n"
+          "2\talice\t1700000000/1700000100\t-\t3\t\t6\tab\tabcd\n"
+          "3\tcarol\t1700000000\t-\t-2\t\t7\tmine");
     EXPECT_OK(bof_get_comments(&get, &gres));
-    EXPECT_INT(gres.count, 2);
+    EXPECT_INT(gres.count, 3);
     EXPECT_INT(cs[0].removed, 1);
+    EXPECT_INT(cs[0].deleted, 0);
+    EXPECT_INT(cs[2].removed, 0);
+    EXPECT_INT(cs[2].deleted, 1);
+    EXPECT_STR(cs[2].content, "");
     EXPECT_STR(cs[0].creator, "bob");
     EXPECT_STR(cs[0].content, "");
     EXPECT_INT(cs[1].bbs_edited, 1);

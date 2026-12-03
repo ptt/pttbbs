@@ -1450,7 +1450,7 @@ mask_comment(const bof_comment_t *c, void *vctx)
     const char *p = c->content;
     int n = 0;
 
-    if (c->removed)
+    if (c->removed || c->deleted)
         return 0;
     while (*p) {
         size_t len = strcspn(p, "\n");
@@ -1680,7 +1680,8 @@ nest_edit_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (nest_get_comments(NULL, &get, &res) != BOF_OK || res.count < 1 ||
         c.bbs_floor != req->bbs_floor)
         return BOF_ERR_COULDNT_FIND_COMMENT;
-    if (c.removed || strcasecmp(c.creator, req->bbs_creator) != 0 ||
+    if (c.removed || c.deleted ||
+        strcasecmp(c.creator, req->bbs_creator) != 0 ||
         strcmp(c.content, req->bbs_old_content) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMENT;
     if (!send_comment_text(actor, post, req->bbs_floor, req->content))
@@ -1741,7 +1742,7 @@ find_comment(const bof_comment_t *c, void *vctx)
     size_t n = strlen(f->content);
     const char *p = c->content;
 
-    if (c->removed)
+    if (c->removed || c->deleted)
         return 0;
     while (*p) {
         size_t len = strcspn(p, "\n");
@@ -1914,7 +1915,10 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
         // As the files backend gives a removed one (its note in the file):
         // who wrote it, and nothing of what it said.
         if (type < 0) {
-            c->removed = 1;
+            if (type == -2)
+                c->deleted = 1;
+            else
+                c->removed = 1;
             continue;
         }
         c->bbs_vote = type == 1 ? 1 : type == 2 ? -1 : 0;
@@ -1991,8 +1995,11 @@ nest_get_comment_revisions(void *ctx GCC_UNUSED,
         v->number = atoi(f[0]);
         v->edited_at = (int32_t)atoll(f[1]);
         strlcpy(v->editor, f[2], sizeof(v->editor));
-        if (nf >= 6 && (!strcmp(f[3], "edit") || !strcmp(f[3], "delete"))) {
-            v->deleted = !strcmp(f[3], "delete");
+        if (nf >= 6 && (!strcmp(f[3], "edit") || !strcmp(f[3], "delete") ||
+                        !strcmp(f[3], "remove") || !strcmp(f[3], "restore"))) {
+            v->bbs_removed = !strcmp(f[3], "remove");
+            v->bbs_taken_down = v->bbs_removed || !strcmp(f[3], "delete");
+            v->bbs_restored = !strcmp(f[3], "restore");
             if (strcmp(f[4], "-"))
                 SERVICE_TO_MB(f[4], v->reason, sizeof(v->reason));
             start = 5;

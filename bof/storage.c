@@ -387,7 +387,7 @@ check_comment_creator(const bof_actor_t *actor, const bof_post_ref_t *post,
     if (READ(get_comments, &q, &r) != BOF_OK || r.count < 1 ||
         c.bbs_floor != floor)
         return BOF_ERR_COULDNT_FIND_COMMENT;
-    if (c.removed || strcasecmp(c.creator, p->name) != 0)
+    if (c.removed || c.deleted || strcasecmp(c.creator, p->name) != 0)
         return BOF_ERR_NO_COMMENT_EDIT_ALLOWED;
     return BOF_OK;
 }
