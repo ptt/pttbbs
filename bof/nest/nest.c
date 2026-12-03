@@ -1719,7 +1719,7 @@ nest_delete_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 {
     if (!valid(&req->post) || req->bbs_floor <= 0)
         return BOF_ERR_INVALID_BODY_FIELD;
-    // Taking a comment back is not supported yet (RECOVER_COMMENT_FILE).
+    // Only moderators take a comment back (nest_remove_comment()).
     if (!req->deleted)
         return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     return delete_comment(actor, &req->post, req->bbs_floor, NULL, out);
@@ -1769,6 +1769,22 @@ nest_remove_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
     if (!valid(&req->post))
         return BOF_ERR_INVALID_BODY_FIELD;
+    // Restoring: nest.svc refuses one its creator deleted.
+    if (!req->removed) {
+        char *why = NULL;
+        int ok;
+        if (floor <= 0)
+            return BOF_ERR_INVALID_BODY_FIELD;
+        ok = (why = to_svc(req->reason)) &&
+             svc_cmd(NULL, 0, "RECOVER_COMMENT_FILE %s %s %d %s %" PRIu64
+                     " %s\n", req->post.community,
+                     req->post.bbs_header->filename, floor, who(actor),
+                     uid(actor), why);
+        free(why);
+        if (!ok)
+            return BOF_ERR_COULDNT_FIND_COMMENT;
+        return comment_changed(&req->post, out);
+    }
     // Without the floor: all comments by the author, page by page.
     if (floor <= 0 && req->bbs_author && *req->bbs_author &&
         req->bbs_content) {

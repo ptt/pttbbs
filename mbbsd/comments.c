@@ -224,6 +224,7 @@ int CommentsDeleteFromTextFile(void *ctx, int i, const char *reason,
     AUTO_BDIR(dir, c->key.board);
     bof_actor_t me = mbbsd_actor(c->key.board, false);
     bof_remove_comment_t rm = {
+        .removed = 1,
         .post = {
             .community = c->key.board, .bbs_dir = dir,
             .bbs_header = &fh,

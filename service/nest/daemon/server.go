@@ -2134,44 +2134,21 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
-	case "RECOVER_COMMENT":
-		// RECOVER_COMMENT <comment_id>
-		if len(parts) < 2 {
-			conn.Write([]byte("ERR invalid arguments for RECOVER_COMMENT\n"))
-			return
-		}
-		c, ok := s.commentByID(conn, parts[1])
+	case "RECOVER_COMMENT", "RECOVER_COMMENT_FILE":
+		// RECOVER_COMMENT <comment_id> [<mod_name> <mod_id> [reason...]]
+		// RECOVER_COMMENT_FILE <community> <post_file> <seq> [<mod_name> <mod_id> [reason...]]
+		// Without a moderator (operators), any comment taken down comes
+		// back; with one (Lemmy's RemoveComment, removed: false), only one a
+		// moderator removed, not one its creator deleted.
+		c, args, ok := s.commentArgs(conn, cmd, parts, 0)
 		if !ok {
 			return
 		}
+		if len(args) >= 2 && !c.Removed {
+			conn.Write([]byte("ERR couldnt_find_comment\n"))
+			return
+		}
 		if err := s.storage.UndeleteComment(c.PostID, c.Sequence); err != nil {
-			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-			return
-		}
-		conn.Write([]byte("OK\n"))
-
-	case "RECOVER_COMMENT_FILE":
-		// RECOVER_COMMENT_FILE <community> <post_file> <seq>
-		if len(parts) < 4 {
-			conn.Write([]byte("ERR invalid arguments for RECOVER_COMMENT_FILE\n"))
-			return
-		}
-		community := parts[1]
-		postFile := parts[2]
-		seqVal, err := strconv.ParseUint(parts[3], 10, 32)
-		if err != nil {
-			conn.Write([]byte(fmt.Sprintf("ERR invalid seq: %s\n", parts[3])))
-			return
-		}
-		p, err := s.storage.GetPostByCommunityFile(community, postFile)
-		if err != nil || p == nil {
-			p = s.autoImportPost(community, postFile)
-		}
-		if p == nil {
-			conn.Write([]byte(fmt.Sprintf("ERR post not found: %s/%s\n", community, postFile)))
-			return
-		}
-		if err := s.storage.UndeleteComment(p.ID, uint32(seqVal)); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}

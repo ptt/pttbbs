@@ -1321,6 +1321,7 @@ test_comment_checks(void)
     reply("REMOVE_COMMENT_FILE", "OK 1");
     bof_actor_t mod = { .name = "boss", .bbs_local_user = 7 };
     bof_remove_comment_t rm = {
+        .removed = 1,
         .post = post, .bbs_author = "alice", .bbs_content = "third",
         .reason = "spam",
     };
@@ -1329,6 +1330,20 @@ test_comment_checks(void)
     EXPECT(received("GET_COMMENTS_FILE " BOARD " M.540.A.AAA 1 256 alice"));
     EXPECT(received("REMOVE_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 7 spam"));
     rm.bbs_content = "fourth";
+    EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
+               BOF_ERR_COULDNT_FIND_COMMENT);
+
+    // Restored by its floor; nest.svc refuses one its creator deleted.
+    rm.removed = 0;
+    rm.reason = "appeal";
+    EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
+               BOF_ERR_INVALID_BODY_FIELD);
+    rm.bbs_floor = 2;
+    reply("RECOVER_COMMENT_FILE", "OK");
+    forget();
+    EXPECT_OK(bof_remove_comment(&mod, &rm, &res));
+    EXPECT(received("RECOVER_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 7 appeal"));
+    reply("RECOVER_COMMENT_FILE", "ERR couldnt_find_comment");
     EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
                BOF_ERR_COULDNT_FIND_COMMENT);
 

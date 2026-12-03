@@ -780,6 +780,13 @@ func TestServerIPC(t *testing.T) {
 		{fmt.Sprintf("DELETE_COMMENT %d sysop 0", firstCommentID), "ERR no_comment_edit_allowed"},
 		{fmt.Sprintf("REMOVE_COMMENT %d sysop 0 spam", firstCommentID), "OK"},
 		{fmt.Sprintf("RECOVER_COMMENT %d", firstCommentID), "OK"},
+		// A moderator restores only what a moderator removed.
+		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0", firstCommentID), "ERR couldnt_find_comment"},
+		{fmt.Sprintf("REMOVE_COMMENT %d sysop 0 spam", firstCommentID), "OK"},
+		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0 appeal", firstCommentID), "OK"},
+		{fmt.Sprintf("DELETE_COMMENT %d piaip 777111", firstCommentID), "OK"},
+		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0", firstCommentID), "ERR couldnt_find_comment"},
+		{fmt.Sprintf("RECOVER_COMMENT %d", firstCommentID), "OK"},
 		{"REMOVE_COMMENT 999 sysop 0 spam", "ERR"},
 		{"RECOVER_COMMENT x", "ERR"},
 	} {

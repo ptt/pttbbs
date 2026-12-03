@@ -414,6 +414,7 @@ test_remove_comment(void)
     fclose(fp);
 
     bof_remove_comment_t rm = {
+        .removed = 1,
         .post = { .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh },
         .bbs_vote = -1, .bbs_author = "judy", .bbs_content = "bad",
         .reason = "spam",
@@ -439,6 +440,13 @@ test_remove_comment(void)
                BOF_ERR_COULDNT_FIND_COMMENT);
     rm.bbs_vote = 1;
     EXPECT_OK(bof_remove_comment(&mod, &rm, NULL));
+    // Its line is gone: it cannot be restored.
+    rm.removed = 0;
+    rm.bbs_floor = 1;
+    EXPECT_INT(bof_remove_comment(&mod, &rm, NULL),
+               BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    rm.removed = 1;
+    rm.bbs_floor = 0;
 
     strlcpy(fh.filename, "M.1700000022.A.022", sizeof(fh.filename));
     EXPECT_INT(bof_remove_comment(&mod, &rm, NULL), BOF_ERR_COULDNT_FIND_POST);
@@ -906,6 +914,7 @@ test_edit_comment(void)
     // By its floor, which must still be that comment; a removed comment
     // keeps its floor.
     bof_remove_comment_t rm = {
+        .removed = 1,
         .post = ref(recs, n), .bbs_floor = 1, .bbs_vote = 0,
         .bbs_author = "judy", .bbs_content = "second", .reason = "spam",
     };
@@ -1444,6 +1453,7 @@ test_comments_after_origin(void)
     };
     EXPECT(bof_edit_comment(&zed, &ec, NULL) != BOF_OK);
     bof_remove_comment_t rm = {
+        .removed = 1,
         .post = ref(recs, n), .bbs_vote = 1, .bbs_author = "zed",
         .bbs_content = "copied", .reason = "x",
     };

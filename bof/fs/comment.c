@@ -230,6 +230,9 @@ bof_fs_remove_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     int type, i, matched;
     bof_error_t err;
 
+    // The line of a removed comment is gone: nothing to restore.
+    if (!req->removed)
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     if (!post->bbs_dir || !fh || !fh->filename[0] || !req->bbs_author ||
         !req->bbs_author[0] || !req->bbs_content || !actor || !actor->name)
         return BOF_ERR_INVALID_BODY_FIELD;

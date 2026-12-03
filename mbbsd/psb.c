@@ -3151,7 +3151,7 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     // bof also puts it in the modlog.
     bof_actor_t me = mbbsd_actor(cx->board, false);
     bof_remove_comment_t req = {
-        .post = pvcm_ref(cx), .bbs_floor = c->bbs_floor,
+        .post = pvcm_ref(cx), .removed = 1, .bbs_floor = c->bbs_floor,
         .bbs_vote = c->bbs_vote, .bbs_author = c->creator,
         .bbs_content = c->content, .reason = reason, .bbs_modlog = &log,
     };
@@ -3167,6 +3167,78 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
         break;
     default:
         vmsg(bof_fail_msg("移除失敗。"));
+        break;
+    }
+    return 0;
+}
+
+// Lemmy's RemoveComment with removed: false, by the moderators. Only
+// backends that keep comments apart (nest.svc, which also keeps their
+// revisions) can bring one back; a comment its creator deleted cannot.
+static int
+pvcm_cmd_restore(cmd_ctx_t *ctx) {
+    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
+    const bof_comment_t *c = &cx->comments[ctx->curr];
+    char reason[MODLOG_REASON_LEN] = "", ans[3];
+    bof_comment_revision_t *rev;
+    bof_error_t err;
+
+    ctx->redraw = true;
+    if (!CBRD_IS_BM())
+        return 0;
+    if (!c->removed) {
+        vmsg("此" COMMENT_STR "沒有被移除。");
+        return 0;
+    }
+    if (!(rev = calloc(1, sizeof(*rev))))
+        return 0;
+    bof_get_comment_revisions_t probe = {
+        .post = pvcm_ref(cx), .bbs_floor = c->bbs_floor, .limit = 1,
+    };
+    bof_get_comment_revisions_response_t pres = { .revisions = rev };
+    err = bof_get_comment_revisions(&probe, &pres);
+    free(rev);
+    if (err == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED) {
+        vmsg("本站" COMMENT_STR "只存在文章檔案中，無法恢復。");
+        return 0;
+    }
+
+    int y = modlog_form(cx->board, "恢復" COMMENT_STR);
+    mvprints(y, 0, "%-12.12s " COMMENT_STR " #%d", c->creator, c->bbs_floor);
+    if ((y = modlog_ask_reason(cx->board, y + 2, reason, sizeof(reason))) < 0)
+        return 0;
+    bof_modlog_t log;
+    bof_modlog_init(&log, "恢復" COMMENT_STR " (%s)", c->creator);
+    bof_modlog_add_post(&log, cx->fh);
+    y = modlog_preview(y, cx->board, reason, &log) + 1;
+    getdata(y, 0, "確定要恢復嗎？ (y/N) ", ans, sizeof(ans), LCECHO);
+    if (ans[0] != 'y')
+        return 0;
+
+    bof_actor_t me = mbbsd_actor(cx->board, false);
+    bof_remove_comment_t req = {
+        .post = pvcm_ref(cx), .removed = 0, .bbs_floor = c->bbs_floor,
+        .bbs_author = c->creator, .reason = reason, .bbs_modlog = &log,
+    };
+    fileheader_t updated;
+    bof_comment_response_t res = { .bbs_header = &updated };
+    switch (bof_remove_comment(&me, &req, &res)) {
+    case BOF_OK:
+        pvcm_changed(cx, ctx, &updated);
+        vmsg(COMMENT_STR "已恢復。");
+        break;
+    case BOF_ERR_COULDNT_UPDATE_POST:
+        pvcm_changed(cx, ctx, NULL);
+        vmsg(COMMENT_STR "已恢復。");
+        break;
+    case BOF_ERR_BBS_STORAGE_NOT_SUPPORTED:
+        vmsg("本站" COMMENT_STR "只存在文章檔案中，無法恢復。");
+        break;
+    case BOF_ERR_COULDNT_FIND_COMMENT:
+        vmsg("只能恢復被板主移除的" COMMENT_STR "，原作者自刪的不行。");
+        break;
+    default:
+        vmsg(bof_fail_msg("恢復失敗。"));
         break;
     }
     return 0;
@@ -3266,6 +3338,7 @@ static const cmd_t pvcm_user_cmds[] = {
 static const cmd_t pvcm_mod_cmds[] = {
     { 'd', "移除", "移除選取的" COMMENT_STR "並記錄原因", pvcm_cmd_remove, 0, CMD_PRIO_MAX, true },
     { KEY_DEL, NULL, NULL, pvcm_cmd_remove, 0, CMD_PRIO_NONE, true },
+    { 'r', "恢復", "恢復被移除的" COMMENT_STR, pvcm_cmd_restore, 0, CMD_PRIO_HIGH, true },
     { 'U', "快速禁言", "設定該" COMMENT_STR "作者的看板禁言權限", pvcm_cmd_acl, 0, CMD_PRIO_HIGH, true },
     { '~', "歷史", "檢視" COMMENT_STR "修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_HIGH, true },
     { 'h', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },

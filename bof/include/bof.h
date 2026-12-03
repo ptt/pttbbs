@@ -1203,9 +1203,9 @@ bof_error_t bof_edit_comment(const bof_actor_t *actor,
                              bof_comment_response_t *out);
 
 /* Lemmy's DeleteComment, by its creator. Posts in files cannot take a
- * comment back the way nest.svc does (it keeps the comment to restore,
- * deleted: false, and its history), so this backend gives
- * bbs_storage_not_supported; the UI offers it for nest.svc. */
+ * comment back, so this backend gives bbs_storage_not_supported; neither
+ * does nest.svc take one back for its creator (deleted: false), as PTT
+ * lets only moderators restore (see bof_remove_comment_t). */
 typedef struct bof_delete_comment_t {
     bof_post_ref_t post;
     int bbs_floor;
@@ -1225,10 +1225,15 @@ bof_error_t bof_delete_comment(const bof_actor_t *actor,
  * (else couldnt_find_comment); without a floor, the first line of the file
  * that looks like such a comment is it. That line is replaced with a note
  * of who removed it and why, and the file before is kept as a revision in
- * the time capsule. Unlike Lemmy (removed: false), a removed comment
- * cannot be restored: its line is gone. */
+ * the time capsule.
+ *
+ * With removed 0 (Lemmy's removed: false) a moderator restores the comment
+ * at bbs_floor, which must have been removed by a moderator, not deleted
+ * by its creator (else couldnt_find_comment); only nest.svc keeps what it
+ * said, so the files backend gives bbs_storage_not_supported. */
 typedef struct bof_remove_comment_t {
     bof_post_ref_t post;       /* bbs_index is not checked (may be 0) */
+    int removed;               /* 1: remove; 0: restore */
     int bbs_floor;             /* the floor if known; 0: found by the rest */
     int bbs_vote;              /* +1 (push), -1 (boo) or 0 (arrow) */
     const char *bbs_author;    /* the BBS userid who commented */

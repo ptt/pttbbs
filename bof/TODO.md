@@ -43,8 +43,10 @@ what BoF does only in part. See `README.md` for what BoF is.
 - **DeleteComment** (by its creator): gives `bbs_storage_not_supported`
   for posts in files, as a comment taken out of a file can be neither
   restored nor keep its history; works once comments live in nest.svc.
-  The UI is there.
-- **RemoveComment with `removed: false`**: same reason.
+  The UI is there. `deleted: false` is not offered on purpose: only
+  moderators restore comments.
+- **RemoveComment with `removed: false`**: nest.svc only; posts in files
+  give `bbs_storage_not_supported`, as the line is gone.
 
 ### Comments
 - **IDs in files**: post and comment IDs (`bof_post_id_t`,
