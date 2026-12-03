@@ -130,12 +130,18 @@ partitions of the same physical disk; use `-dest` with another disk, or
    The site signatures (origin, address and edit lines) are moved out of
    the bodies, as they are, into the metadata of the posts as they are
    imported (see "Site signatures" in `service/nest/README.md`).
-6. Write the scores and numbers of comments of nest.svc into the `.DIR` of
+6. Import the modlog and the reports of every board (after the posts, so
+   that reports find their posts): `nest.ctl import-moderation --all`.
+   Each board is imported once; `modlog.audit` is the cache of the modlog
+   from then on, and the public `modlog` stays the file moderators edit.
+   Then the bans in the homes (`muted/b_<board>`), once for the site:
+   `nest.ctl import-bans`; those files are the cache of the bans after.
+7. Write the scores and numbers of comments of nest.svc into the `.DIR` of
    every board: `nest.ctl sync-dir --all`. The files backend never kept the
    number of comments in `.DIR`, and with nest.svc the post list shows it
    instead of the score on boards that do not rate posts (see "Comments
    and votes").
-7. Render the articles of every board again from nest.svc:
+8. Render the articles of every board again from nest.svc:
    `nest.ctl render-community --all boards --jobs 8`. The imported
    articles still have their comments in the old format (`推 user: ...`);
    nest.svc writes them as it keeps them (`|user|comment|time|floor`, one
@@ -144,13 +150,13 @@ partitions of the same physical disk; use `-dest` with another disk, or
    without `CONFIG_NEST` serves the boards: it shows the new format as
    it is. It replaces the article files; `--legacy-format` writes the old
    format back, if ever needed.
-8. Enable `CONFIG_NEST` in `pttbbs.conf` (`#define CONFIG_NEST 1`),
+9. Enable `CONFIG_NEST` in `pttbbs.conf` (`#define CONFIG_NEST 1`),
    check that `USE_COMMENTD` is not defined, then rebuild everything (the
    setting is read by `include/config.h`, so `bof/`, `common/`, `mbbsd/`
    and `util/` all change) and install it.
-9. Check a few boards: `nest.ctl sync-dir <board> --dry-run` should report
+10. Check a few boards: `nest.ctl sync-dir <board> --dry-run` should report
    nothing to change.
-10. Start the BBS and the cron jobs again (with the changes below).
+11. Start the BBS and the cron jobs again (with the changes below).
 
 ## Comments and votes
 
@@ -214,7 +220,9 @@ stay files, with either backend:
 - `.BRD` (mirrored into nest.svc by BoF) and the board cache in shared memory.
 - Mail (`home/`). The gem areas (with the board digests) are gem.svc's.
 - Files of a board that are not posts: ACL, post types and samples, notes,
-  polls, lottery tickets, and the modlog and reports.
+  polls, lottery tickets, and the public modlog that moderators edit.
+  nest.svc keeps the modlog and the reports (`modlog.audit` is then its
+  cache): import them with `nest.ctl import-moderation --all` (step 6).
 - The time capsule (`.timecap/`): the versions and deleted posts from
   before nest.svc, part of the cache. nest.svc keeps what is deleted after
   (the recycle bin of the board lists both), and nothing new is archived

@@ -266,6 +266,24 @@ func run() int {
 	case "daily-backup", "inc-backup":
 		return dailyBackup(args[1:])
 
+	case "import-moderation":
+		return importModeration(args[1:])
+
+	case "render-modlog":
+		return renderModlog(args[1:])
+
+	case "reports":
+		return listReports(args[1:])
+
+	case "bans":
+		return listBans(args[1:])
+
+	case "import-bans":
+		return importBans()
+
+	case "render-bans":
+		return renderBans(args[1:])
+
 	case "extract-backup", "export-community":
 		return extractBackup(args[0], args[1:])
 
@@ -1814,6 +1832,12 @@ Usage:
   nest.ctl extract-backup -list <backup_dir>...   (the communities in a backup)
   nest.ctl dump [-comments] [-votes] [-body] [-ip] [-dir DIR[,DIR...]] [community|#id ...]   (JSON Lines of the posts; without -dir, of a temporary checkpoint of nest.svc)
   nest.ctl import-board <board>|--all [--overwrite] [--dry-run] [--workers N] [--jobs N (with --all: boards at a time)] [--limit N] [--offset N] [--no-merge] [--commentd-db PATH] [--re-render [target_dir]] [--legacy-format]
+  nest.ctl import-moderation <board>|--all [--jobs N]   (modlog.audit and reports of the boards into nest.svc, once)
+  nest.ctl render-modlog <board>|--all [--jobs N]   (modlog.audit again from nest.svc)
+  nest.ctl reports <board>|- [-open] [limit [offset]]   (-: those against the rules of the site)
+  nest.ctl bans <board>|- [person]   (the bans in effect)
+  nest.ctl import-bans   (the bans in the homes, muted/b_<board>, into nest.svc, once)
+  nest.ctl render-bans [<board>|--all]   (the muted/b_<board> files of the bans again)
   nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]
   nest.ctl split-site-sig <community>...|--all [--dry-run]   (site signatures out of the bodies kept with them)
   nest.ctl fetch <post> <output_path>      (output under $BBSHOME; relative to it)

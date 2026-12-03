@@ -374,6 +374,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte(r))
 		return
 	}
+	if s.handleModeration(conn, reader, cmd, parts) {
+		return
+	}
 	switch cmd {
 	case "API":
 		// API <method> <json_bytes>\n<json>

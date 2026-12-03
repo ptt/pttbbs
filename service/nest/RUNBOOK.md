@@ -72,6 +72,29 @@ log = ~/log/nest.backup.log
    nest.svc 現在的內容（舊文章的檔案還留著備份之後的推文）。
 7. 開 BBS。備份之後在舊文章上的推文、投票、修改會遺失。
 
+## 管理紀錄（modlog）與檢舉
+
+nest.svc 也保存看板的管理紀錄、檢舉和禁言（`moderation.pebble`），
+放在第一個 engine 的目錄，`backup`、`daily-backup` 會一起備份。看板裡的
+`modlog.audit` 是管理紀錄的 cache；公開的 `modlog` 是板主可以編輯的檔案，
+nest.svc 不會改寫它。
+
+```
+nest.ctl import-moderation --all        # 切換時匯入舊的 modlog.audit 和 reports（每板一次）
+nest.ctl render-modlog <看板>           # modlog.audit 壞了或不見了：從資料庫重寫
+nest.ctl reports <看板> -open           # 未處理的檢舉；- 是違反站規的
+nest.ctl import-bans                    # 切換時匯入家目錄的 muted/b_*（全站一次）
+nest.ctl bans <看板>                    # 禁言中的人；- 是全站
+nest.ctl render-bans --all              # 家目錄的 muted/b_* 壞了或不見了：重寫
+```
+
+家目錄的 `muted/b_<看板>` 是禁言的 cache，mbbsd 和 bof 讀它來擋發文。
+
+- nest.svc 停掉時寫的管理紀錄只會在看板檔案裡（`log/bof_storage.log`
+  有記錄），不會進資料庫；這時不要 `render-modlog` 那些看板。
+- 整個 db 放回備份時，管理紀錄和檢舉也一起回到備份那天；單一看板
+  `restore-community` 不會動它們。
+
 ## 從備份取回（只看，不放回去）
 
 - 列出備份裡的看板：`nest.ctl extract-backup -list backup/nest/daily-<日期>`

@@ -28,11 +28,15 @@ Each engine (one, or one per disk; see "Several disks" in
 | `history.pebble/` | old revisions of edited posts and comments | no |
 | `meta.sqlite3` (`-wal`, `-shm`) | index of `posts.pebble` for listings | yes, from `posts.pebble` |
 | `communities.db` (first engine only) | the boards: ID, name, shard | **no** |
+| `moderation.pebble/` (first engine only) | the modlog, reports and bans of the boards | **no** |
 | `backup/` | local checkpoints (see below) | |
 
 `communities.db` maps the community IDs that the posts keep to board
 names and shards. Nothing else has that mapping: lose it and the posts no
 longer know their boards. Back it up (the backups below always do).
+
+`moderation.pebble` keeps the modlog, the reports and the bans (see "The
+modlog, reports and bans"); the backups have it too.
 
 Not kept by nest.svc, so not in its backups: `.BRD`, the files of the
 boards that are not posts (notes, ACL, polls, ...), mail (`home/`), the
@@ -385,6 +389,78 @@ Posts look the same after it, except those with several edit lines (only
 the last one stays) or edited since nest.svc kept the edit line apart
 (that one replaces those of the body): they are rendered again.
 
+## The modlog, reports and bans
+
+With the nest backend, nest.svc also keeps the modlog of the boards and
+the reports of posts and comments (`storage/moderation.go`), both global
+(IDs of the whole site, as Lemmy's) and left alone when a board is moved
+or restored:
+
+- **modlog**: one record per moderation action. Lemmy keeps a table per
+  kind of action; nest.svc keeps one log with the kind
+  (`mod_remove_post`, `mod_lock_post`, `mod_remove_comment`, ... or
+  `bbs_*` for what Lemmy lacks) and the post or comment, and also the
+  records as mbbsd writes them: the public one and the audit one (who,
+  from where).
+- **reports**: Lemmy's `post_report` and `comment_report`, with
+  `violates_instance_rules` for those against the rules of the site,
+  which only the site's admins get (deliberate deviation: Lemmy also
+  shows them to the moderators).
+  What was reported never changes; whether it is resolved is kept apart,
+  with indexes of the open ones (one open report per person and item)
+  and of who reported when (the rate limits).
+
+- **bans**: Lemmy's `community_person_ban` (`BanFromCommunity`), a person
+  muted in a board until a time (PTT has no ban without an end). Lifting
+  it removes it; the modlog (`mod_ban_from_community`, with who was
+  banned) keeps the history. `muted/b_<board>` in the home of the person
+  is its cache, which nest.svc writes and mbbsd and bof read to check
+  posting, so checks need no IPC.
+
+All are in `moderation.pebble`. Modlog records and what was reported are
+never changed or deleted, so a backup hard-links most of what the last one
+had.
+
+In the board, `modlog.audit` is the cache of the modlog (bof appends each
+record after nest.svc took it; `nest.ctl render-modlog` writes it again),
+and `modlog` is the public one that moderators may edit: bof appends to
+it, nothing else writes it. A record nest.svc did not take (it was down)
+is still appended to both files and logged in `log/bof_storage.log`.
+Removing or locking a post, or removing a comment, resolves its reports,
+as Lemmy does.
+
+| Command | Reply |
+|---|---|
+| `BBS_CREATE_MODLOG <board> <kind or -> <post_file or -> <floor> <mod_person_id> <undo> <bytes>` + mod_name, role, other_person, action, reason, text, audit_text, from (separated by NUL) | `OK <id>` |
+| `BBS_RENDER_MODLOG <board>` | `OK <records> <bytes>`: `modlog.audit` again; `bbs_modlog_not_imported` while the file has records not imported |
+| `CREATE_POST_REPORT <board> <post_file> <creator> <creator_id> <violates_instance_rules> <size> <hash> <rate_max> <rate_window> <bytes>` + title, reason | `OK`, the report; `bbs_already_reported`, `rate_limit_error` |
+| `CREATE_COMMENT_REPORT <board> <post_file> <floor> ...` (as above) + title, comment text, reason | the same |
+| `RESOLVE_POST_REPORT` / `RESOLVE_COMMENT_REPORT <board> <id> <0 or 1> <resolver>` | `OK`, the report; `couldnt_resolve_report` |
+| `BBS_RESOLVE_ITEM_REPORTS <board> <post_file> <floor> <0 or 1> <resolver>` | `OK <n>`: those of the post and its comments (floor 0), or of a comment |
+| `LIST_REPORTS <board or -> <unresolved_only> <offset> <limit>` | `OK <count> <unresolved>`, the reports newest first: of the board but those that violate the rules of the site, or (`-`) those of all boards |
+| `BBS_IMPORT_MODERATION <board>` | `OK <modlog> <reports> <reports without their post>` (`-` if imported before) |
+| `BAN_FROM_COMMUNITY <board> <person> <person_id> <0 or 1> <expires> <mod> <bytes>` + reason | `OK <1 if a ban was in effect>`; writes or removes `muted/b_<board>` |
+| `LIST_COMMUNITY_BANS <board or -> [person]` | `OK <n>`, a line each: board, person, person_id, published, expires, mod, reason |
+| `BBS_IMPORT_BANS` | `OK <bans> <of unknown boards>`: from `muted/b_*` in the homes, once for the site |
+| `BBS_RENDER_BANS <board or ->` | `OK <n>`: the `muted/b_<board>` files of the bans in effect again |
+
+A report is a line of tab-separated fields: type (1 post, 2 comment), id,
+published, updated, resolved, floor, violates_instance_rules, size, hash,
+creator, resolver, board, post_file, title, comment text, reason.
+
+```
+nest.ctl import-moderation <board>|--all [--jobs N]   # from modlog.audit and reports, once
+nest.ctl render-modlog <board>|--all [--jobs N]       # modlog.audit again
+nest.ctl reports <board>|- [-open] [limit [offset]]
+nest.ctl import-bans                                  # from muted/b_* in the homes, once
+nest.ctl bans <board>|- [person]
+nest.ctl render-bans [<board>|--all]
+```
+
+The records of `modlog.audit` from before are imported as they are
+(`bbs_legacy`, with who and from where when the record says so); the
+public `modlog` stays the moderators' file.
+
 ## The recycle bin of a board
 
 With the nest backend of mbbsd, a deleted or removed post stays in
@@ -508,7 +584,10 @@ A board is kept in several places, each with its own backup:
 | posts, comments, votes, edit history | nest.svc | `nest.ctl daily-backup` (daily) |
 | gem area and its trash | gem.svc | `gem.ctl daily-backup` (daily) |
 | board header: title, moderators, flags | `.BRD` | `backup/BRD.NEW*` of `backpasswd.sh` (daily, 7 days) |
-| other files of the board: notes, ACL, post types, polls, lotteries, modlog, reports, time capsule | `boards/<c>/<name>/` | `board.<c>.tgz` of `util/dailybackup.sh` (each letter once a week) |
+| other files of the board: notes, ACL, post types, polls, lotteries, the public modlog, time capsule | `boards/<c>/<name>/` | `board.<c>.tgz` of `util/dailybackup.sh` (each letter once a week) |
+
+The modlog and the reports are not restored with a board: they record
+what happened, the restore included.
 
 Read marks and favorites belong to the people, not to the board, and are
 not restored. The backups are taken at different times (the files of the
