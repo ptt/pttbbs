@@ -2059,7 +2059,10 @@ vta_ask(int y, int x, const char *msg)
 
 typedef struct {
     bool to_area;
+    bool can_grow;  // the area has rows to go on in
+    int width;      // columns of the line
     int cursor;
+    int pending;    // the key that did not fit, typed on in the area
 } vta_line_ctx_t;
 
 static int
@@ -2071,14 +2074,28 @@ vta_line_peek(int key, VGET_RUNTIME *prt, void *instance)
         ctx->cursor = prt ? prt->icurr : -1;
         return VGETCB_END;
     }
+    // Typing past the end of the line goes on in the area.
+    char mb[8];
+    int n;
+    if (ctx->can_grow && prt && vkey_isprint(key) &&
+        (n = mb_from_vkey(key, mb)) > 0) {
+        mb[n] = '\0';
+        if ((int)stream_width(prt->buf) + mb_width(mb) > ctx->width) {
+            ctx->to_area = true;
+            ctx->cursor = prt->icurr;
+            ctx->pending = key;
+            return VGETCB_END;
+        }
+    }
     return VGETCB_NONE;
 }
 
 // The single line mode, a plain vgets (with the input history).
-// Returns 1 to send, 0 to give up, -1 to go on in the text area.
+// Returns 1 to send, 0 to give up, -1 to go on in the text area (*pending:
+// a key to type there first, or 0).
 static int
 vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
-         int y, int x)
+         int y, int x, int *pending)
 {
     char line[SZ_COLS(STRLEN)];
     strlcpy(line, t->text, sizeof(line));
@@ -2099,7 +2116,7 @@ vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
     outs(line_prefix);
     outs(pfx_w > 0 ? " " : "  ");
 
-    vta_line_ctx_t ctx = { false, -1 };
+    vta_line_ctx_t ctx = { false, t->max_rows > 1, t->width, -1, 0 };
     VGET_CALLBACKS cbs = { NULL };
     cbs.peek = vta_line_peek;
     vgetstring_sz(line, sizeof(line), t->width + 1, 0, line, &cbs, &ctx);
@@ -2110,6 +2127,7 @@ vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
     if (ctx.to_area) {
         t->cur = (ctx.cursor >= 0 && ctx.cursor <= t->len) ?
             ctx.cursor : t->len;
+        *pending = ctx.pending;
         return -1;
     }
     if (vta_is_blank(line))
@@ -2210,11 +2228,16 @@ vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
 
     if (opts->line_prompt && *opts->line_prompt && !strchr(t.text, '\n')) {
         const char *lp = opts->line_prompt;
-        int r = vta_line(&t, lp, line_prefix, pfx_w, y, x);
+        int pending = 0;
+        int r = vta_line(&t, lp, line_prefix, pfx_w, y, x, &pending);
         if (r >= 0) {
             ret = r ? vta_output(&t, out_buf) : 0;
             goto done;
         }
+        char mb[8];
+        int n = pending ? mb_from_vkey(pending, mb) : 0;
+        if (n > 0 && vta_splice(&t, t.cur, t.cur, mb, n))
+            t.cur += n;
         // Clean up what the area does not cover.
         if (y < 0 && vta_count_lines(lp) > rows + prompt_lines) {
             vscr_restore(scr);
