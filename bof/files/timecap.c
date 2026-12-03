@@ -7,17 +7,7 @@
 // Author: Hung-Te Lin (piaip)
 // --------------------------------------------------------------------------
 // Copyright (c) 2010 Hung-Te Lin <piaip@csie.ntu.edu.tw>
-// All rights reserved.
-// Distributed under BSD license (GPL compatible).
-//
-// Redistribution and use in source and binary forms, with or without
-// modification, are permitted provided that the following conditions are met:
-//
-//   * Redistributions of source code must retain the above copyright
-//     notice, this list of conditions and the following disclaimer.
-//   * Redistributions in binary form must reproduce the above copyright
-//     notice, this list of conditions and the following disclaimer in the
-//     documentation and/or other materials provided with the distribution.
+// SPDX-License-Identifier: MIT
 // --------------------------------------------------------------------------
 //
 // The Time Capsule provides an interface to "append" objects into a managed

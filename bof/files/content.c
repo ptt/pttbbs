@@ -3,7 +3,7 @@
  * of posts.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The file of a post is its body followed by lines appended later
  * (comments, notes of crossposts or deletion). Lines are appended in

@@ -3,7 +3,7 @@
  * files of a board.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The calls of bof.h on posts, done with the records and files of a board
  * (files/record.c, files/content.c) and the time capsule.

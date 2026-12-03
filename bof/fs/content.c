@@ -3,7 +3,7 @@
  * posts kept in the files of a board.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The body to edit, masking lines and the version of the content, done
  * with files/content.c.

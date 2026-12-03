@@ -3,7 +3,7 @@
  * of posts in other boards.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * New posts of open boards are copied (or noted, with CONFIG_LIVE_ALLPOST)
  * into boards that collect them (ALLPOST, ALLHIDPOST, NEWIDPOST, and

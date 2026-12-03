@@ -5,7 +5,7 @@
  * files backend (bof_fs.h, bof/fs/) and its cache in other backends.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * These are lower level than the Lemmy-shaped API in bof.h. mbbsd still
  * calls some of them directly while it moves onto that API.

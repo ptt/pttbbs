@@ -3,7 +3,7 @@
  * and comments to the moderators of a board.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The reports of a board are records of a fixed size (bof_report_t) in
  * FN_REPORTS of the board directory, in the order made; a report's ID is

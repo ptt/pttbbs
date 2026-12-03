@@ -3,7 +3,7 @@
  * made of it.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The operations of bof_storage_files (bof/fs/): the calls of bof.h of
  * the same names (without bof_fs_), with the context of the backend

@@ -3,7 +3,7 @@
  * posts of a board.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The posts of a board are listed in .DIR, oldest first. Featured
  * (pinned) posts are listed again after them, as PTT shows them at the

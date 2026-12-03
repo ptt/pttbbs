@@ -3,7 +3,7 @@
  * what, for any user interface.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The rules mbbsd kept with the state of its session (HasBoardPerm,
  * postperm_msg, get_board_restriction_reason and those of comment()),

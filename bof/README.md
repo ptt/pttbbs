@@ -252,8 +252,5 @@ BoF is designed and written by [Hung-Te Lin (piaip)](http://github.com/hungte).
 
 ## License
 
-BoF is dual-licensed: you may use it under either the
-[BSD 2-Clause License](LICENSE) or the
-[GNU General Public License, version 2](COPYING.GPL-2), at your choice
-(SPDX: `BSD-2-Clause OR GPL-2.0-only`), every file of it. See
-[LICENSE](LICENSE).
+BoF is licensed under the [MIT License](LICENSE) (SPDX: `MIT`), every
+file of it.

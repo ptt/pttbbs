@@ -3,7 +3,7 @@
  * posts kept in the files of a board.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
- * SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0-only
+ * SPDX-License-Identifier: MIT
  *
  * The comments of a post are lines appended to its file; the record of the
  * post in the list keeps its score (net votes of pushes and boos) and when
