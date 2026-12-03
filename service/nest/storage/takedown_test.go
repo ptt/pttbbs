@@ -95,3 +95,38 @@ func TestRestoreComment(t *testing.T) {
 		t.Fatalf("restore revision: %+v", r)
 	}
 }
+
+// TestMarkOldRemovals checks that takedowns kept as "delete" before
+// creators could delete become "remove", once.
+func TestMarkOldRemovals(t *testing.T) {
+	e, _ := openTestEngine(t)
+	p := mustCreatePost(t, e, "test", "M.1700000000.A.ABC", "the body\n")
+	for _, who := range []string{"bob", "carol"} {
+		if _, err := e.AddComment(&model.Comment{PostID: p.ID, CreatorName: who, Content: "by " + who, CreatedAt: 1700000100}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := &model.CommentRevision{PostID: p.ID, Sequence: 1, Revision: 1, CreatorName: "bob", EditorName: "bob", Action: "delete", Content: "by bob"}
+	if err := e.historyDB.Set(model.EncodeCommentHistoryKey(p.ID, 1, 1), model.EncodeRFC822CommentRevision(old), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.historyDB.Delete(oldRemovalsKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.markOldRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	// A creator's own delete after that stays one.
+	if _, err := e.DeleteComment(p.ID, 2, "carol", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.markOldRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.GetCommentHistory(p.ID, 1, 1); r == nil || r.Action != "remove" || r.Content != "by bob" {
+		t.Fatalf("old takedown: %+v", r)
+	}
+	if r, _ := e.GetCommentHistory(p.ID, 2, 1); r == nil || r.Action != "delete" {
+		t.Fatalf("own delete: %+v", r)
+	}
+}

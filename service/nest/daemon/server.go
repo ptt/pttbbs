@@ -2807,10 +2807,6 @@ func formatTSVCommentRevision(r *model.CommentRevision) string {
 	if action == "" {
 		action = "edit"
 	}
-	// Older removals were kept as "delete" too.
-	if action == "delete" && !model.IsCreator(r.CreatorName, r.CreatorID, r.EditorName, r.EditorID) {
-		action = "remove"
-	}
 	cleanReason := strings.ReplaceAll(strings.TrimRight(r.Reason, "\r\n"), "\t", " ")
 	if !utf8.ValidString(cleanReason) {
 		cleanReason = big5uao.Decode([]byte(cleanReason))

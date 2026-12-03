@@ -293,6 +293,12 @@ func OpenEngine(cfg Config) (*Engine, error) {
 		log.Printf("[nest.svc] %s: meta.sqlite3 rebuilt in %s", cfg.DataDir, time.Since(start).Round(time.Second))
 	}
 
+	if err := e.markOldRemovals(); err != nil {
+		opened = true // e.Close closes the registry.
+		e.Close()
+		return nil, err
+	}
+
 	go e.flusherLoop()
 	opened = true
 	return e, nil
