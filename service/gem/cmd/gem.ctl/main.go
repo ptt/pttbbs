@@ -109,6 +109,11 @@ kept). cat prints the bytes kept.
                                      the areas of a backup; read only, without gem.svc
   sharing <dir>                      What a backup shares: listings and contents kept
                                      once for several places, and directories alike
+  convert -sgr66 <backup_dir|data_dir> <new_data_dir>
+                                     A backup (or db/gem.db with gem.svc stopped)
+                                     copied into a new database, the Big5 characters
+                                     split by colors rewritten as SGR 66 (what is
+                                     shared stays shared)
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
 `
@@ -890,6 +895,9 @@ func run() int {
 
 	case "extract-backup":
 		return extractBackup(args)
+
+	case "convert":
+		return convertDB(args)
 
 	case "dump":
 		return runDump(args)

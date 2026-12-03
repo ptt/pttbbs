@@ -345,6 +345,29 @@ Boards created, renamed or deleted since the backup do not match their
 areas: `gem.ctl rename-root` or `delete-root` those left over; an area
 missing for a new board is made when something is first added at its top.
 
+### Converting the contents (SGR 66)
+
+Imports keep the files as they were, so Big5 characters split by colors
+(the two halves of one character in two colors) stay split, unlike nest.svc
+and mailbox.svc, which keep them as SGR 66 (`big5uao.DecodeSGR66`).
+`convert` copies a database into a new one with every content rewritten
+as `upgrade/convert_sgr_66` does (still Big5; only valid Big5-UAO with such
+a character changes). Listings keep their IDs, so copies stay shared; only
+the files changed and the byte totals above them differ. It needs the space
+of another database, and changes made after its source are lost:
+
+```
+gem.ctl stop                     # or convert a backup, losing what changes after it
+gem.ctl convert -sgr66 $BBSHOME/db/gem.db /home/bbs/gem.new   # verifies the new one
+cd $BBSHOME/db/gem.db
+mkdir old && mv gem.pebble contents.pebble old/
+mv /home/bbs/gem.new/gem.pebble /home/bbs/gem.new/contents.pebble .
+$BBSHOME/bin/gem.svc
+```
+
+mbbsd shows SGR 66 as the split colors (pfterm), on Big5 terminals as before.
+Keep `old/` until the new one is checked; moving it back undoes the switch.
+
 ### Getting entries out of a backup (read only)
 
 `gem.ctl extract-backup` reads a backup directly, read only and without

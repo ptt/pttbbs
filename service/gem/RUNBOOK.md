@@ -52,6 +52,18 @@ log = ~/log/gem.backup.log
    `cp -a $BBSHOME/backup/gem/daily-<日期>/contents contents.pebble`
 4. `bin/gem.svc`，再 `gem.ctl verify`。備份之後的精華區變動全部遺失。
 
+## 一字雙色轉成 SGR 66
+
+匯入時檔案原樣保存，一字雙色仍是拆開的寫法。`convert` 把整個 db 複製成新的一份，
+內容照 `upgrade/convert_sgr_66` 的規則改寫（仍是 Big5），共用的目錄照樣共用：
+
+1. `gem.ctl stop`（或改轉備份，但備份之後的變動會遺失）。
+2. `gem.ctl convert -sgr66 db/gem.db /home/bbs/gem.new`（結束時會自己 verify，
+   要多一份 db 的空間）。
+3. `cd db/gem.db && mkdir old && mv gem.pebble contents.pebble old/`，再把
+   `/home/bbs/gem.new/` 下的 `gem.pebble`、`contents.pebble` 搬進來。
+4. `bin/gem.svc`。有問題就停掉、把 `old/` 搬回來。
+
 ## 從備份取回（只看）
 
 `extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`

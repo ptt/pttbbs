@@ -106,3 +106,83 @@ func DecodeSGR66(buf []byte) string {
 
 	return out.String()
 }
+
+// splitDBCS finds the trail byte of the DBCS character led by buf[i],
+// past any SGR between them: its index and how many SGR were skipped, or
+// -1 when buf ends first.
+func splitDBCS(buf []byte, i int) (j, sgrs int) {
+	j = i + 1
+	for j < len(buf) {
+		n := parseSGR(buf, j)
+		if n == 0 {
+			return j, sgrs
+		}
+		j += n
+		sgrs++
+	}
+	return -1, sgrs
+}
+
+func validUAO(hi, lo byte) bool {
+	b5 := uint16(hi)<<8 | uint16(lo)
+	u := b2uTable[b5]
+	return u != 0 && u != b5
+}
+
+// MergeSGR66 rewrites the Big5-UAO characters split by ANSI colors (two
+// colors in one character) as SGR 66 before the character, keeping Big5.
+// As upgrade/convert_sgr_66, it changes only valid Big5-UAO that is not
+// UTF-8 and has such a character; else it returns buf and false.
+func MergeSGR66(buf []byte) ([]byte, bool) {
+	split := false
+	for i := 0; i < len(buf); i++ {
+		if buf[i] < 0x80 {
+			continue
+		}
+		j, sgrs := splitDBCS(buf, i)
+		if j < 0 || !validUAO(buf[i], buf[j]) {
+			return buf, false
+		}
+		split = split || sgrs > 0
+		i = j
+	}
+	if !split || utf8.Valid(buf) {
+		return buf, false
+	}
+
+	out := make([]byte, 0, len(buf)+64)
+	prevWasSGR := false
+	for i := 0; i < len(buf); {
+		if n := parseSGR(buf, i); n > 0 {
+			out = append(out, buf[i:i+n]...)
+			prevWasSGR = true
+			i += n
+			continue
+		}
+		if buf[i] < 0x80 {
+			out = append(out, buf[i])
+			prevWasSGR = false
+			i++
+			continue
+		}
+		j, sgrs := splitDBCS(buf, i)
+		if sgrs > 0 {
+			if prevWasSGR && out[len(out)-1] == 'm' {
+				out = append(out[:len(out)-1], ";66"...)
+			} else {
+				out = append(out, "\x1b[66"...)
+			}
+			for k := i + 1; k < j; {
+				n := parseSGR(buf, k)
+				out = append(out, ';')
+				out = append(out, buf[k+2:k+n-1]...)
+				k += n
+			}
+			out = append(out, 'm')
+		}
+		out = append(out, buf[i], buf[j])
+		prevWasSGR = false
+		i = j + 1
+	}
+	return out, true
+}

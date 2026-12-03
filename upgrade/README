@@ -13,6 +13,8 @@ files directly, not through BoF, so:
    and import the boards again.
  - After the tools that rewrite .BRD (board_split_title,
    migrate_board_moderators), run `nest.ctl import-boards`.
+ - The gem areas in gem.svc are not files any more: instead of
+   convert_sgr_66, use `gem.ctl convert -sgr66` (see service/gem/README.md).
 
 comment_readonly keeps the comments of the boards with moderators as they
 are (BRD_COMMENT_READONLY: people may neither edit nor delete their own),

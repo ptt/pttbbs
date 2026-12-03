@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package big5uao
+
+import "testing"
+
+func TestMergeSGR66(t *testing.T) {
+	// "\xa4\xa4" is a Big5 character; "\xff\xff" is not one.
+	for _, c := range []struct {
+		in, want string
+		changed  bool
+	}{
+		{"\xa4\x1b[31m\xa4", "\x1b[66;31m\xa4\xa4", true},
+		{"\x1b[1;33m\xa4\x1b[31m\x1b[44m\xa4x", "\x1b[1;33;66;31;44m\xa4\xa4x", true},
+		{"a\xa4\xa4\x1b[m\xa4\x1b[0;32m\xa4", "a\xa4\xa4\x1b[;66;0;32m\xa4\xa4", true}, // as convert_sgr_66
+		{"\xa4\xa4\x1b[31m\xa4\xa4", "", false},                                        // nothing split
+		{"\xa4\x1b[31m\xa4\xff\xff", "", false},                                        // not Big5-UAO
+		{"\xa4\x1b[31m", "", false},                                                    // cut short
+		{"plain", "", false},
+	} {
+		got, changed := MergeSGR66([]byte(c.in))
+		if changed != c.changed {
+			t.Errorf("MergeSGR66(%q) changed=%v, want %v", c.in, changed, c.changed)
+			continue
+		}
+		if !changed {
+			if string(got) != c.in {
+				t.Errorf("MergeSGR66(%q) = %q, want it unchanged", c.in, got)
+			}
+			continue
+		}
+		if string(got) != c.want {
+			t.Errorf("MergeSGR66(%q) = %q, want %q", c.in, got, c.want)
+		}
+		// Same as what DecodeSGR66 makes in UTF-8.
+		if Decode(got) != DecodeSGR66([]byte(c.in)) {
+			t.Errorf("MergeSGR66(%q) decodes to %q, DecodeSGR66 gives %q", c.in, Decode(got), DecodeSGR66([]byte(c.in)))
+		}
+		if again, ch := MergeSGR66(got); ch || string(again) != string(got) {
+			t.Errorf("MergeSGR66(%q) again changed it to %q", got, again)
+		}
+	}
+}
