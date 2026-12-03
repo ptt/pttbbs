@@ -73,19 +73,6 @@ bakuman_get_info(const char *filename,
     return 1;
 }
 
-static int
-bakuman_set_info(const char *filename, time4_t expire, const char *reason) {
-    FILE *fp = fopen(filename, "wt");
-    if (!fp)
-        return 0;
-    if (!reason)
-        reason = "";
-
-    fprintf(fp, "%u\n%s\n", (unsigned)expire, reason);
-    fclose(fp);
-    return 1;
-}
-
 // return if 'who (NULL=self)' is banned by 'object'
 static time4_t
 is_muted_by(const char *who, const char *object, char object_type,
@@ -106,17 +93,6 @@ is_muted_by(const char *who, const char *object, char object_type,
     return expire;
 }
 
-// add 'who (NULL=self)' to the ban list of 'object'
-static int
-mute_user_as(const char *who, const char *object, char object_type,
-            time4_t expire, const char *reason) {
-    char tag_fn[PATHLEN];
-
-    bakuman_make_tag_filename(who, object, object_type,
-                              sizeof(tag_fn), tag_fn, 1);
-    return bakuman_set_info(tag_fn, expire, reason);
-}
-
 int
 get_user_muted_status_by_board(const char *user, const char *board,
                                 size_t szreason, char *reason) {
@@ -134,19 +110,17 @@ is_muted_by_board(const char *board) {
     return is_user_muted_by_board(cuser.userid, board);
 }
 
+// Mutes (or, with expire 0, unmutes) user in board through bof (Lemmy's
+// BanFromCommunity), which also writes log in the modlog.
 int
-mute_user_for_board(const char *user, const char *board,
-                   time4_t expire, const char *reason) {
-    return mute_user_as(user, board, BAKUMAN_OBJECT_TYPE_BOARD, expire, reason);
-}
-
-int
-unmute_user_for_board(const char *user, const char *board) {
-    char tag_fn[PATHLEN];
-
-    bakuman_make_tag_filename(user, board, BAKUMAN_OBJECT_TYPE_BOARD,
-                             sizeof(tag_fn), tag_fn, 0);
-    return unlink(tag_fn) == 0;
+mute_user_for_board(const char *user, const char *board, time4_t expire,
+                    const char *reason, const bof_modlog_t *log) {
+    bof_actor_t me = mbbsd_actor(board, false);
+    bof_ban_from_community_t req = {
+        .community = board, .bbs_person = user, .ban = expire != 0,
+        .expires = expire, .reason = reason, .bbs_modlog = log,
+    };
+    return bof_ban_from_community(&me, &req) == BOF_OK;
 }
 
 static time4_t
@@ -268,7 +242,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
         return -1;
     }
 
-    result = mute_user_for_board(uid, board, expire, reason);
+    result = mute_user_for_board(uid, board, expire, reason, &log);
     AUTO_STR(msg_board, ANSI_COLOR(1) ANSI_COLOR(33) "%s" ANSI_RESET "看板",
              board);
     AUTO_STR(msg_tail,
@@ -278,7 +252,6 @@ ui_mute_user_for_board(const char *uid, const char *board) {
     if (result) {
         mkuserdir(uid);
         log_filef(user_history_log, "%s%s", msg_board, msg_tail);
-        modlog(board, reason, &log);
     }
     if (result) {
         char anti_pettifogger[] =
@@ -354,7 +327,10 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
         return -1;
     }
 
-    unmute_user_for_board(uid, board);
+    if (!mute_user_for_board(uid, board, 0, reason, &log)) {
+        vmsg(bof_fail_msg("解除失敗，請稍後再試。"));
+        return -1;
+    }
     AUTO_STR(msg_board, ANSI_COLOR(1) ANSI_COLOR(33) "%s" ANSI_RESET "看板",
              board);
     AUTO_STR(msg_tail,
@@ -363,7 +339,6 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
               uid, time4_days_remaining(expire, now), reason);
     mkuserdir(uid);
     log_filef(user_history_log, "%s%s", msg_board, msg_tail);
-    modlog(board, reason, &log);
     AUTO_STR(xtitle, "%s 看板提前解除禁言通知", board);
     AUTO_STR(xmsg, "%s 看板已提前解除對您的禁言限制。\n"
              "解除時間: %s (距原期限尚有 %d 天)\n"

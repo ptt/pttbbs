@@ -88,6 +88,35 @@ bof_fs_remove_community(void *ctx GCC_UNUSED,
     return BOF_OK;
 }
 
+// muted/b_<board> in the home of the person: the time the ban ends, then
+// the reason (see bof_bbs_muted_until()).
+bof_error_t
+bof_fs_ban_from_community(void *ctx GCC_UNUSED,
+                          const bof_actor_t *actor GCC_UNUSED,
+                          const bof_ban_from_community_t *req)
+{
+    char path[PATHLEN], reason[STRLEN];
+    FILE *fp;
+
+    sethomefile(path, req->bbs_person, FN_MUTED "/b_");
+    strlcat(path, req->community, sizeof(path));
+    if (!req->ban)
+        return (unlink(path) == 0 || errno == ENOENT) ? BOF_OK :
+            BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+    sethomefile(reason, req->bbs_person, FN_MUTED);
+    if (!dashd(reason) && mkdir(reason, 0755) != 0)
+        return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+    strlcpy(reason, req->reason ? req->reason : "", sizeof(reason));
+    for (char *c = reason; *c; c++)
+        if (*c == '\n' || *c == '\r')
+            *c = ' ';
+    if (!(fp = fopen(path, "w")))
+        return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+    fprintf(fp, "%u\n%s\n", (unsigned)req->expires, reason);
+    fclose(fp);
+    return BOF_OK;
+}
+
 bof_error_t
 bof_fs_rename_community(void *ctx GCC_UNUSED,
                         const bof_actor_t *actor GCC_UNUSED,

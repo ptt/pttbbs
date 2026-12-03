@@ -104,6 +104,9 @@ typedef struct bof_storage_ops_t {
     bof_error_t (*resolve_report)(void *ctx, const bof_actor_t *actor,
                                   const bof_resolve_report_t *req,
                                   bof_report_t *out);
+    bof_error_t (*resolve_item_reports)(
+        void *ctx, const bof_actor_t *actor,
+        const bof_bbs_resolve_item_reports_t *req, int *count);
 
     /* The modlog: 0 or -1. */
     int (*write_modlog)(void *ctx, const char *community,
@@ -176,6 +179,8 @@ typedef struct bof_storage_ops_t {
                                     bof_remove_community_response_t *out);
     bof_error_t (*rename_community)(void *ctx, const bof_actor_t *actor,
                                     const bof_bbs_rename_community_t *req);
+    bof_error_t (*ban_from_community)(void *ctx, const bof_actor_t *actor,
+                                      const bof_ban_from_community_t *req);
     bof_error_t (*merge_communities)(
         void *ctx, const bof_actor_t *actor,
         const bof_bbs_merge_communities_t *req,

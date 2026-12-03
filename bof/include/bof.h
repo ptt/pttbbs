@@ -450,6 +450,25 @@ bof_error_t bof_bbs_can_comment(const bof_person_t *person,
 int32_t bof_bbs_muted_until(const bof_person_t *person,
                             const bof_community_t *community);
 
+/* Lemmy's BanFromCommunity: the person may not post or comment in the
+ * board until expires (PTT mutes; there is no ban without an end), or
+ * may again (ban 0). The files backend keeps it in the home of the person
+ * (muted/b_<board>, what bof_bbs_muted_until() reads); nest.svc keeps it
+ * and writes that file as its cache. bbs_modlog is written with the kind
+ * mod_ban_from_community. For moderators. */
+typedef struct bof_ban_from_community_t {
+    const char *community;
+    const char *bbs_person;          /* the BBS userid */
+    uint64_t bbs_local_user;         /* its account, 0 if not known */
+    int ban;
+    int32_t expires;
+    const char *reason;
+    const struct bof_modlog_t *bbs_modlog;
+} bof_ban_from_community_t;
+
+bof_error_t bof_ban_from_community(const bof_actor_t *actor,
+                                   const bof_ban_from_community_t *req);
+
 /* ------------------------------------------------------------------------
  * Posts
  * ------------------------------------------------------------------------ */
@@ -1416,11 +1435,12 @@ void bof_bbs_read_marks_on_slow(void (*fn)(void));
 
 /* A report of a post or a comment to the moderators of its board (Lemmy's
  * post_report and comment_report, in one list as Lemmy 1.0 lists them).
- * Lemmy numbers reports globally; here they are numbered in their board,
- * 1-based, in the order made. Lemmy keeps the reported text; for a post
- * this keeps its title and the version of its content (the time capsule
- * keeps what edits replace), for a comment what it said. Who reported is
- * for the site's admins: the UI does not show it to moderators. */
+ * The files backend numbers them in their board, 1-based, in the order
+ * made; nest.svc numbers them globally, as Lemmy, apart for each type.
+ * Lemmy keeps the reported text; for a post this keeps its title and the
+ * version of its content (the time capsule keeps what edits replace), for
+ * a comment what it said. Who reported is for the site's admins: the UI
+ * does not show it to moderators. */
 enum {
     BOF_REPORT_POST = 1,
     BOF_REPORT_COMMENT = 2,
@@ -1435,15 +1455,20 @@ typedef struct bof_report_t {
     int32_t updated;               /* resolved or reopened; 0 if never */
     int32_t resolved;
     int32_t bbs_floor;             /* the comment's */
-    int32_t bbs_site_rule;         /* against the rules of the site */
+    int32_t violates_instance_rules; /* for the site's admins only */
     int32_t bbs_reserved;
     char creator[16];              /* who reported */
     char resolver[16];
     char bbs_post_file[BOF_POST_FILE_MAX];  /* the post's file name */
     char original_post_name[80];   /* its title */
     char original_comment_text[256];
-    char reason[128];
+    char reason[512];              /* up to six lines typed, as one */
     char bbs_community[BOF_COMMUNITY_NAME_MAX]; /* the board */
+    /* The lines of the post the reporter marked (1-based, of its body as
+     * then; 0 if none), and what they said (Lemmy's original_post_body,
+     * here only those lines, control codes stripped). */
+    int32_t bbs_line_from, bbs_line_to;
+    char original_post_body[1024];
 } bof_report_t;
 
 /* At most this many reports by a person on a board in this many seconds
@@ -1459,17 +1484,22 @@ typedef struct bof_create_report_t {
     int bbs_floor;                 /* 0: the post */
     const char *bbs_comment_text;  /* the comment's, as read */
     const char *reason;
-    int bbs_site_rule;
+    int violates_instance_rules;
+    /* PTT: the lines of the post marked (1-based, of its body, as
+     * bof_bbs_get_post_body() gives it) and what they say. */
+    int bbs_line_from, bbs_line_to;
+    const char *bbs_lines;
 } bof_create_report_t;
 
 bof_error_t bof_create_report(const bof_actor_t *actor,
                               const bof_create_report_t *req,
                               bof_report_t *out);
 
-/* Lemmy's ListReports: the reports of a board, newest first; or, with
- * no community, those against the rules of the site on all boards, for
- * the site's admins (Lemmy shows every report to admins; these are the
- * ones for them). */
+/* Lemmy's ListReports: the reports of a board, newest first, but those
+ * that violate the rules of the site; or, with no community, those on all
+ * boards, for the site's admins (deliberate deviation: Lemmy also shows
+ * them to the moderators, but PTT's moderators do not judge the rules of
+ * the site). */
 typedef struct bof_list_reports_t {
     const char *community;         /* NULL: the site's */
     int unresolved_only;
@@ -1493,6 +1523,7 @@ bof_error_t bof_list_reports(const bof_actor_t *actor,
  * again). Errors: couldnt_resolve_report (no such report). */
 typedef struct bof_resolve_report_t {
     const char *community;
+    int32_t type;                  /* BOF_REPORT_*: IDs are per type */
     int32_t report_id;
     int resolved;
 } bof_resolve_report_t;
@@ -1500,6 +1531,23 @@ typedef struct bof_resolve_report_t {
 bof_error_t bof_resolve_report(const bof_actor_t *actor,
                                const bof_resolve_report_t *req,
                                bof_report_t *out);
+
+/* PTT: resolves (or opens again) every report of a post and its comments
+ * (bbs_floor 0), or of the comment at bbs_floor; *count (if not NULL) gets
+ * how many changed. Lemmy resolves the reports of what is removed this
+ * way (bof does so after bof_remove_post(), bof_lock_post() and
+ * bof_remove_comment()); PTT also lets moderators resolve those of an item
+ * at once. For moderators. */
+typedef struct bof_bbs_resolve_item_reports_t {
+    const char *community;
+    const char *bbs_post_file;
+    int bbs_floor;
+    int resolved;
+} bof_bbs_resolve_item_reports_t;
+
+bof_error_t bof_bbs_resolve_item_reports(
+    const bof_actor_t *actor, const bof_bbs_resolve_item_reports_t *req,
+    int *count);
 
 /* Whether a post still has the content reported (1), or was edited (0). */
 int bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r);
@@ -1529,6 +1577,16 @@ typedef struct bof_modlog_t {
     /* The action is also recorded in the police log: the reason is only in
      * the audit record. */
     int reason_audit_only;
+    /* For the modlog of nest.svc: Lemmy's kind (mod_remove_post, ...) or
+     * bbs_*, NULL for bbs_other; the post (file name) and floor it is
+     * about; whether it undoes the action (restored, unlocked); and the
+     * person it is about. bof sets them for the calls on posts, comments
+     * and bans. */
+    const char *bbs_kind;
+    const char *bbs_post_file;
+    int bbs_floor;
+    int bbs_undo;
+    const char *bbs_other_person;    /* e.g. who was banned */
 } bof_modlog_t;
 
 /* Format checks (the BBS is built with gcc or clang). */

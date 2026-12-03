@@ -47,6 +47,7 @@ BOF_FS_WRITE(edit_comment, bof_edit_comment_t, bof_comment_response_t);
 BOF_FS_WRITE(remove_comment, bof_remove_comment_t, bof_comment_response_t);
 BOF_FS_WRITE(create_report, bof_create_report_t, bof_report_t);
 BOF_FS_WRITE(resolve_report, bof_resolve_report_t, bof_report_t);
+BOF_FS_WRITE(resolve_item_reports, bof_bbs_resolve_item_reports_t, int);
 BOF_FS_WRITE(create_community, bof_create_community_t,
              bof_create_community_response_t);
 BOF_FS_WRITE(remove_community, bof_remove_community_t,
@@ -56,6 +57,8 @@ BOF_FS_WRITE(merge_communities, bof_bbs_merge_communities_t,
 BOF_FS_WRITE(rebuild_community, bof_bbs_rebuild_community_t,
              bof_bbs_rebuild_community_response_t);
 #undef BOF_FS_WRITE
+bof_error_t bof_fs_ban_from_community(void *ctx, const bof_actor_t *actor,
+                                      const bof_ban_from_community_t *req);
 bof_error_t bof_fs_rename_community(void *ctx, const bof_actor_t *actor,
                                     const bof_bbs_rename_community_t *req);
 bof_error_t bof_fs_edit_community(void *ctx, const bof_actor_t *actor,
@@ -65,6 +68,12 @@ int bof_fs_write_modlog(void *ctx, const char *community,
                         int reason_audit_only, const bof_modlog_t *m);
 int bof_fs_note_modlog_edit(void *ctx, const char *community,
                             const bof_actor_t *actor);
+/* Appends the records of an action to the modlog files of community (the
+ * public one only if msg is not empty), and the record of an edit of the
+ * public modlog by actor (to free()); for the nest backend too. */
+void bof_fs_append_modlog(const char *community, const char *msg,
+                          const char *amsg);
+char *bof_fs_modlog_edit_record(const bof_actor_t *actor);
 bof_error_t bof_fs_get_posts(void *ctx, const bof_get_posts_t *req,
                              bof_get_posts_response_t *out);
 bof_error_t bof_fs_get_post(void *ctx, const bof_get_post_t *req,

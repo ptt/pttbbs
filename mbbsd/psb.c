@@ -3122,45 +3122,45 @@ pvcm_cmd_delete(cmd_ctx_t *ctx) {
     return 0;
 }
 
-// Lemmy's RemoveComment, by the moderators, with the reason in the modlog.
+// Lemmy's RemoveComment of c on the post at ref, by the moderators, with
+// the reason (asked) in the modlog; updated gets the record of the post.
+// Returns BOF_OK, the error, or -1 if given up.
 static int
-pvcm_cmd_remove(cmd_ctx_t *ctx) {
-    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    const bof_comment_t *c = &cx->comments[ctx->curr];
+psb_remove_comment(const bof_post_ref_t *ref, const bof_comment_t *c,
+                   fileheader_t *updated) {
+    const char *board = ref->community;
     char reason[MODLOG_REASON_LEN] = "", msg[sizeof(c->content)], ans[3];
 
-    ctx->redraw = true;
     // As in Lemmy, one its creator deleted may still be removed.
     if (c->removed || !CBRD_IS_BM())
-        return 0;
+        return -1;
     psb_comment_line(msg, sizeof(msg), c->content);
-    int y = modlog_form(cx->board, "移除" COMMENT_STR);
+    int y = modlog_form(board, "移除" COMMENT_STR);
     mvprints(y, 0, "%-12.12s %s", c->creator, msg);
     // The reason is also put in the post.
-    if ((y = modlog_ask_reason(cx->board, y + 2, reason, sizeof(reason))) < 0)
-        return 0;
+    if ((y = modlog_ask_reason(board, y + 2, reason, sizeof(reason))) < 0)
+        return -1;
     bof_modlog_t log;
     bof_modlog_init(&log, "移除" COMMENT_STR " (%s)", c->creator);
-    bof_modlog_add_post(&log, cx->fh);
+    bof_modlog_add_post(&log, ref->bbs_header);
     // What was removed, for the audit record.
     bof_modlog_add_audit(&log, COMMENT_STR, "%s", msg);
-    y = modlog_preview(y, cx->board, reason, &log) + 1;
+    y = modlog_preview(y, board, reason, &log) + 1;
     getdata(y, 0, "確定要移除嗎？ (y/N) ", ans, sizeof(ans), LCECHO);
     if (ans[0] != 'y')
-        return 0;
+        return -1;
 
     // bof also puts it in the modlog.
-    bof_actor_t me = mbbsd_actor(cx->board, false);
+    bof_actor_t me = mbbsd_actor(board, false);
     bof_remove_comment_t req = {
-        .post = pvcm_ref(cx), .removed = 1, .bbs_floor = c->bbs_floor,
+        .post = *ref, .removed = 1, .bbs_floor = c->bbs_floor,
         .bbs_vote = c->bbs_vote, .bbs_author = c->creator,
         .bbs_content = c->content, .reason = reason, .bbs_modlog = &log,
     };
-    fileheader_t updated;
-    bof_comment_response_t res = { .bbs_header = &updated };
-    switch (bof_remove_comment(&me, &req, &res)) {
+    bof_comment_response_t res = { .bbs_header = updated };
+    bof_error_t err = bof_remove_comment(&me, &req, &res);
+    switch (err) {
     case BOF_OK:
-        pvcm_changed(cx, ctx, &updated);
         vmsg(COMMENT_STR "已移除。");
         break;
     case BOF_ERR_COULDNT_FIND_COMMENT:
@@ -3170,6 +3170,18 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
         vmsg(bof_fail_msg("移除失敗。"));
         break;
     }
+    return err;
+}
+
+static int
+pvcm_cmd_remove(cmd_ctx_t *ctx) {
+    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
+    bof_post_ref_t ref = pvcm_ref(cx);
+    fileheader_t updated;
+
+    ctx->redraw = true;
+    if (psb_remove_comment(&ref, &cx->comments[ctx->curr], &updated) == BOF_OK)
+        pvcm_changed(cx, ctx, &updated);
     return 0;
 }
 
@@ -3443,14 +3455,21 @@ psb_has_my_comments(const char *board, const char *direct, int ent,
 
 typedef struct {
     bof_comment_t *comments;    // all of them, to free()
-    int picked;
+    bool *tagged;
+    int ntagged, max;
+    bool done;
 } pvpc_ctx;
 
 static int
-pvpc_header(PSB_CTX *ctx GCC_UNUSED) {
-    vs_draw_hdr2("檢舉" COMMENT_STR, "選擇要檢舉的" COMMENT_STR);
+pvpc_header(PSB_CTX *ctx) {
+    pvpc_ctx *cx = (pvpc_ctx *)ctx->cmd.priv;
+    char mid[STRLEN];
+
+    snprintf(mid, sizeof(mid), "選擇要檢舉的" COMMENT_STR " (已選 %d/%d)",
+             cx->ntagged, cx->max);
+    vs_draw_hdr2("檢舉" COMMENT_STR, mid);
     move(1, 0);
-    vbar(ANSI_REVERSE "  樓 層 | 作  者     | 內  容");
+    vbar(ANSI_REVERSE "   樓 層 | 作  者     | 內  容");
     return 0;
 }
 
@@ -3461,39 +3480,69 @@ pvpc_renderer(int i, PSB_CTX *ctx) {
     char line[sizeof(c->content)];
 
     psb_comment_line(line, sizeof(line), c->content);
-    prints("%c %6d %-12.12s %s", (i == ctx->cmd.curr) ? '>' : ' ',
-           c->bbs_floor, c->creator,
+    prints("%c%c%6d %-12.12s %s", (i == ctx->cmd.curr) ? '>' : ' ',
+           cx->tagged[i] ? '*' : ' ', c->bbs_floor, c->creator,
            psb_comment_gone(c) ? psb_comment_gone(c) : line);
     return 0;
 }
 
+// Tags (or untags) the comment, up to max of them.
+static int
+pvpc_cmd_tag(cmd_ctx_t *ctx) {
+    pvpc_ctx *cx = (pvpc_ctx *)ctx->priv;
+    int i = ctx->curr;
+
+    ctx->redraw = true;
+    if (!cx->tagged[i] && psb_comment_gone(&cx->comments[i])) {
+        vmsg("此" COMMENT_STR "已被刪除或移除。");
+        return 0;
+    }
+    if (!cx->tagged[i] && cx->ntagged >= cx->max) {
+        vmsgf("一次最多檢舉 %d 則" COMMENT_STR "。", cx->max);
+        return 0;
+    }
+    cx->tagged[i] = !cx->tagged[i];
+    cx->ntagged += cx->tagged[i] ? 1 : -1;
+    if (ctx->curr + 1 < ctx->total)
+        ctx->curr++;
+    return 0;
+}
+
+// Reports the tagged comments, or the one at the cursor if none is.
 static int
 pvpc_cmd_pick(cmd_ctx_t *ctx) {
     pvpc_ctx *cx = (pvpc_ctx *)ctx->priv;
-    if (psb_comment_gone(&cx->comments[ctx->curr])) {
-        vmsg("此" COMMENT_STR "已被刪除或移除。");
-        ctx->redraw = true;
-        return 0;
+
+    if (!cx->ntagged) {
+        if (psb_comment_gone(&cx->comments[ctx->curr])) {
+            vmsg("此" COMMENT_STR "已被刪除或移除。");
+            ctx->redraw = true;
+            return 0;
+        }
+        cx->tagged[ctx->curr] = true;
+        cx->ntagged = 1;
     }
-    cx->picked = ctx->curr;
+    cx->done = true;
     ctx->quit = true;
     return 0;
 }
 
 static const cmd_t pvpc_cmds[] = {
-    { KEY_ENTER, "檢舉", "檢舉選取的" COMMENT_STR, pvpc_cmd_pick, 0, CMD_PRIO_MAX, true },
+    { KEY_ENTER, "檢舉", "檢舉標記的" COMMENT_STR " (沒有標記時為選取的)", pvpc_cmd_pick, 0, CMD_PRIO_MAX, true },
+    { ' ', "標記", "標記或取消標記，可一次檢舉多則", pvpc_cmd_tag, 0, CMD_PRIO_HIGH, true },
+    { 't', NULL, NULL, pvpc_cmd_tag, 0, CMD_PRIO_NONE, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
 int
-psb_pick_comment(const char *board, const char *direct, int ent,
-                 const fileheader_t *fh, bof_comment_t *out) {
+psb_pick_comments(const char *board, const char *direct, int ent,
+                  const fileheader_t *fh, bof_comment_t *out, int max) {
     pvpc_ctx *cx = calloc(1, sizeof(*cx));
-    int ok = 0;
+    int n = 0;
 
     if (!cx)
         return 0;
-    cx->picked = -1;
+    cx->max = max;
     bof_post_ref_t ref = {
         .community = board, .bbs_dir = direct, .bbs_index = ent,
         .bbs_header = fh,
@@ -3508,31 +3557,86 @@ psb_pick_comment(const char *board, const char *direct, int ent,
         .renderer = pvpc_renderer,
         .cmds = pvpc_cmds,
     };
-    if (count > 0) {
+    if (count > 0 && (cx->tagged = calloc(count, sizeof(bool)))) {
         ctx.cmd.total = count;
         psb_main(&ctx);
-        if (cx->picked >= 0) {
-            *out = cx->comments[cx->picked];
-            ok = 1;
-        }
-    } else {
+        for (int i = 0; cx->done && i < count && n < max; i++)
+            if (cx->tagged[i])
+                out[n++] = cx->comments[i];
+    } else if (count <= 0) {
         vmsg("此文章沒有" COMMENT_STR "。");
     }
+    free(cx->tagged);
     free(cx->comments);
     free(cx);
-    return ok;
+    return n;
 }
 
 #define PVRQ_MAX (500)
 
+// The reports of one post or comment, listed as one item (as Reddit's
+// modqueue does): the newest is reports[first].
+typedef struct {
+    int first;
+    int count, open;
+} pvrq_item;
+
 typedef struct {
     const char *board;
     int all;            // also the resolved ones
-    int site;           // those against the site rules on all boards
+    int site;           // those that violate the site rules, on all boards
     int show_creator;   // who reported, for the site's admins only
+    int nreports;
     bof_report_t reports[PVRQ_MAX];
+    pvrq_item items[PVRQ_MAX];
 } pvrq_ctx;
 
+static const char *
+pvrq_board(const pvrq_ctx *cx, const bof_report_t *r) {
+    return r->bbs_community[0] ? r->bbs_community : cx->board;
+}
+
+static int
+pvrq_same_item(const bof_report_t *a, const bof_report_t *b) {
+    return a->type == b->type && a->bbs_floor == b->bbs_floor &&
+        strcmp(a->bbs_post_file, b->bbs_post_file) == 0 &&
+        strcmp(a->bbs_community, b->bbs_community) == 0;
+}
+
+// The kind of a reason (REPORT_KIND_*, the words before ": ") into kind,
+// and what was said with it; other reasons are a kind of their own, so the
+// same words (e.g. the presets of Lemmy's clients) are counted together.
+static const char *
+pvrq_kind(const char *reason, char *kind, size_t sz) {
+    static const char * const kinds[] = {
+        REPORT_KIND_RULES, REPORT_KIND_SITE, REPORT_KIND_SPAM,
+    };
+
+    for (size_t i = 0; i < ARRAY_SIZE(kinds); i++) {
+        size_t n = strlen(kinds[i]);
+        if (strncmp(reason, kinds[i], n) == 0 &&
+            (!reason[n] || strncmp(reason + n, ": ", 2) == 0)) {
+            strlcpy(kind, kinds[i], sz);
+            return reason[n] ? reason + n + 2 : "";
+        }
+    }
+    strlcpy(kind, reason, sz);
+    return "";
+}
+
+// The short name of a kind, for the list.
+static const char *
+pvrq_kind_short(const char *kind) {
+    if (strcmp(kind, REPORT_KIND_RULES) == 0)
+        return "板規";
+    if (strcmp(kind, REPORT_KIND_SITE) == 0)
+        return "站規";
+    if (strcmp(kind, REPORT_KIND_SPAM) == 0)
+        return "廣告";
+    return "其他";
+}
+
+// Loads the reports and returns how many items they are about.
 static int
 pvrq_load(pvrq_ctx *cx) {
     bof_list_reports_t req = {
@@ -3541,7 +3645,29 @@ pvrq_load(pvrq_ctx *cx) {
     };
     bof_list_reports_response_t res = { .reports = cx->reports };
     bof_actor_t me = mbbsd_user_actor();
-    return bof_list_reports(&me, &req, &res) == BOF_OK ? res.count : 0;
+    int nitems = 0;
+
+    cx->nreports = bof_list_reports(&me, &req, &res) == BOF_OK ? res.count : 0;
+    for (int i = 0; i < cx->nreports; i++) {
+        const bof_report_t *r = &cx->reports[i];
+        int j;
+        for (j = 0; j < nitems; j++)
+            if (pvrq_same_item(&cx->reports[cx->items[j].first], r))
+                break;
+        if (j == nitems)
+            cx->items[nitems++] = (pvrq_item){ .first = i };
+        cx->items[j].count++;
+        cx->items[j].open += !r->resolved;
+    }
+    return nitems;
+}
+
+static void
+pvrq_reload(pvrq_ctx *cx, cmd_ctx_t *ctx) {
+    ctx->total = pvrq_load(cx);
+    if (ctx->curr >= ctx->total)
+        ctx->curr = ctx->total > 0 ? ctx->total - 1 : 0;
+    ctx->redraw = true;
 }
 
 static int
@@ -3550,75 +3676,614 @@ pvrq_header(PSB_CTX *ctx) {
     vs_draw_hdr2(cx->site ? "檢舉處理 (全站站規)" : "檢舉處理",
                  cx->all ? "全部檢舉" : "未處理檢舉");
     move(1, 0);
-    vbar(ANSI_REVERSE "  編號 狀態   對象       理由 / 標題");
+    vbar(ANSI_REVERSE "  件數 狀態   對象       理由 / 標題");
     return 0;
+}
+
+// Cuts s to cols columns (Big5: one per byte), keeping whole characters;
+// with ellipsis, ends with one when it cut.
+static void
+pvrq_fit(char *s, int cols, bool ellipsis) {
+    static const char dots[] = "…";
+
+    if (cols < 0)
+        cols = 0;
+    if ((int)strlen(s) <= cols)
+        return;
+    if (ellipsis && cols >= (int)sizeof(dots) - 1) {
+        s[cols - (sizeof(dots) - 1)] = '\0';
+        mbs_safe_trim(s);
+        strcat(s, dots);
+    } else {
+        s[cols] = '\0';
+        mbs_safe_trim(s);
+    }
+}
+
+// The lines of a report a reporter may mark at most.
+#define PICK_LINES_MAX (20)
+
+// A small pager of the post at path (control codes stripped, each line cut
+// to the screen) to mark the lines to report: Enter on the first, then on
+// the last. from and to get them (1-based), quote what they say. Returns 1
+// if marked, 0 if given up.
+int
+psb_pick_lines(const char *title, const char *path, int *from, int *to,
+               char *quote, size_t qsz) {
+    char **lines = NULL, buf[ANSILINELEN];
+    int n = 0, cap = 0, cur = 0, top = 0, mark = -1, ret = 0;
+    FILE *fp = fopen(path, "r");
+
+    if (!fp)
+        return 0;
+    while (n < 5000 && fgets(buf, sizeof(buf), fp)) {
+        buf[strcspn(buf, "\r\n")] = '\0';
+        strip_control_sequence(buf, buf);
+        if (n == cap) {
+            char **more = realloc(lines, (cap = cap ? cap * 2 : 256) *
+                                  sizeof(*lines));
+            if (!more)
+                break;
+            lines = more;
+        }
+        if (!(lines[n] = strdup(buf)))
+            break;
+        n++;
+    }
+    fclose(fp);
+    if (!n)
+        vmsg("文章沒有內容。");
+    while (n > 0) {
+        int rows = b_lines - 1;
+        int lo = mark < 0 ? cur : (mark < cur ? mark : cur);
+        int hi = mark < 0 ? cur : (mark < cur ? cur : mark);
+
+        if (cur < top)
+            top = cur;
+        if (cur >= top + rows)
+            top = cur - rows + 1;
+        clear();
+        vs_hdr2("檢舉文章", title);
+        for (int i = 0; i < rows && top + i < n; i++) {
+            int k = top + i;
+            char line[ANSILINELEN];
+            strlcpy(line, lines[k], sizeof(line));
+            pvrq_fit(line, t_columns - 7, false);
+            move(1 + i, 0);
+            if (mark >= 0 && k >= lo && k <= hi)
+                outs(ANSI_REVERSE);
+            prints("%c%4d %s" ANSI_RESET, k == cur ? '>' : ' ', k + 1, line);
+        }
+        vs_footer(" 檢舉 ", mark < 0 ?
+                  " (↑↓)移動 (Enter)從這行開始 (q)取消 " :
+                  " (↑↓)移到結束的行 (Enter)確定 (←)重選開始 (q)取消 ");
+        switch (vkey()) {
+        case KEY_UP: case 'k':
+            if (cur > 0)
+                cur--;
+            break;
+        case KEY_DOWN: case 'j':
+            if (cur < n - 1)
+                cur++;
+            break;
+        case KEY_PGUP:
+            cur = cur > rows ? cur - rows : 0;
+            break;
+        case KEY_PGDN: case ' ':
+            cur = cur + rows < n ? cur + rows : n - 1;
+            break;
+        case KEY_HOME:
+            cur = 0;
+            break;
+        case KEY_END: case '$':
+            cur = n - 1;
+            break;
+        case KEY_ENTER:
+            if (mark < 0) {
+                mark = cur;
+                break;
+            }
+            if (hi - lo + 1 > PICK_LINES_MAX) {
+                vmsgf("一次最多標出 %d 行。", PICK_LINES_MAX);
+                break;
+            }
+            *from = lo + 1;
+            *to = hi + 1;
+            quote[0] = '\0';
+            for (int k = lo; k <= hi; k++) {
+                if (k > lo)
+                    strlcat(quote, "\n", qsz);
+                strlcat(quote, lines[k], qsz);
+            }
+            mbs_safe_trim(quote);
+            ret = 1;
+            goto done;
+        case KEY_LEFT: case KEY_ESC:
+            if (mark < 0)
+                goto done;
+            mark = -1;
+            break;
+        case 'q': case Ctrl('C'):
+            goto done;
+        }
+    }
+done:
+    for (int i = 0; i < n; i++)
+        free(lines[i]);
+    free(lines);
+    return ret;
 }
 
 static int
 pvrq_renderer(int i, PSB_CTX *ctx) {
     pvrq_ctx *cx = (pvrq_ctx *)ctx->cmd.priv;
-    const bof_report_t *r = &cx->reports[i];
-    char target[16], line[ANSILINELEN];
+    const pvrq_item *it = &cx->items[i];
+    const bof_report_t *r = &cx->reports[it->first];
+    char target[16], head[STRLEN], reason[sizeof(r->reason)];
+    char title[sizeof(r->original_post_name)], by[STRLEN];
 
     if (r->type == BOF_REPORT_COMMENT)
         snprintf(target, sizeof(target), COMMENT_STR " #%d", r->bbs_floor);
     else
         strlcpy(target, "文章", sizeof(target));
-    snprintf(line, sizeof(line), "%s%s%s%s / %s%s%s",
-             cx->site ? r->bbs_community : "", cx->site ? " " : "",
-             r->bbs_site_rule ? "[站規] " : "", r->reason,
-             r->original_post_name, cx->show_creator ? " " : "",
+    snprintf(head, sizeof(head), "%s%s%s", cx->site ? r->bbs_community : "",
+             cx->site ? " " : "",
+             r->violates_instance_rules && !cx->site ? "[站規] " : "");
+    snprintf(by, sizeof(by), "%s%s", cx->show_creator ? " " : "",
              cx->show_creator ? r->creator : "");
-    strip_control_sequence(line, line);
-    prints("%c %4d %s %-10s %s", (i == ctx->cmd.curr) ? '>' : ' ', r->id,
-           r->resolved ? "已處理" : ANSI_COLOR(1;31) "未處理" ANSI_RESET,
-           target, line);
+    // Of several reports, how many of each kind, e.g. "板規3 廣告1".
+    if (it->count > 1) {
+        const char *names[4] = { NULL };
+        int counts[4] = { 0 }, n = 0;
+        char kind[sizeof(r->reason)];
+        reason[0] = '\0';
+        for (int k = it->first; k < cx->nreports; k++) {
+            if (!pvrq_same_item(&cx->reports[k], r))
+                continue;
+            pvrq_kind(cx->reports[k].reason, kind, sizeof(kind));
+            const char *s = pvrq_kind_short(kind);
+            int j;
+            for (j = 0; j < n && strcmp(names[j], s) != 0; j++)
+                ;
+            if (j == n)
+                names[n++] = s;
+            counts[j]++;
+        }
+        for (int j = 0; j < n; j++) {
+            char one[16];
+            snprintf(one, sizeof(one), "%s%s%d", j ? " " : "", names[j],
+                     counts[j]);
+            strlcat(reason, one, sizeof(reason));
+        }
+    } else {
+        strip_control_sequence(reason, r->reason);
+    }
+    strip_control_sequence(title, r->original_post_name);
+    // After "> nnnn status target ": the reason up to half of the rest,
+    // then the title.
+    int rest = t_columns - 1 - 25 - (int)strlen(head) - (int)strlen(by);
+    pvrq_fit(reason, (t_columns - 1 - 25) / 2 - (int)strlen(head), true);
+    pvrq_fit(title, rest - (int)strlen(reason) - 3, false);
+    prints("%c %4d %s %-10s %s%s / %s%s", (i == ctx->cmd.curr) ? '>' : ' ',
+           it->count,
+           it->open ? ANSI_COLOR(1;31) "未處理" ANSI_RESET : "已處理",
+           target, head, reason, title, by);
     return 0;
+}
+
+// The record of a post in dir by its file name (M., L. or X., as locking
+// renames it), searched from the newest; its index, or 0.
+static int
+pvrq_find_post(const char *dir, const char *file, fileheader_t *out) {
+    fileheader_t buf[64];
+    int n = get_num_records(dir, sizeof(fileheader_t));
+
+    if (!file[0])
+        return 0;
+    for (int end = n; end > 0; end -= 64) {
+        int start = end > 64 ? end - 63 : 1;
+        int got = get_fileheaders(dir, buf, start, end - start + 1);
+        for (int k = got - 1; k >= 0; k--) {
+            if (buf[k].filename[0] && strcmp(buf[k].filename + 1, file + 1) == 0) {
+                *out = buf[k];
+                return start + k;
+            }
+        }
+    }
+    return 0;
+}
+
+// The content of a post as it was reported, from nest.svc, into path: it
+// keeps a revision when the content is replaced (edited, deleted or
+// removed), at that time, so the content reported is the first revision
+// kept after the report. Returns 1 if so, 0 if none is (the content is as
+// reported), or -1 if it cannot tell.
+static int
+pvrq_reported_version(const char *board, const char *dir,
+                      const bof_report_t *r, char *path, size_t sz) {
+    bof_bbs_post_revision_t revs[64];
+    fileheader_t fh;
+
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.filename, r->bbs_post_file, sizeof(fh.filename));
+    bof_bbs_list_post_revisions_t req = {
+        .post = { .community = board, .bbs_dir = dir, .bbs_header = &fh },
+        .limit = 64,
+    };
+    bof_bbs_list_post_revisions_response_t res = { .revisions = revs };
+    for (;;) {
+        if (bof_bbs_list_post_revisions(&req, &res) != BOF_OK)
+            return -1;
+        for (int k = 0; k < res.count; k++)
+            if (revs[k].edited_at > r->published)
+                return bof_bbs_get_post_revision_file(
+                    &req.post, revs[k].number, path, sz) == BOF_OK ? 1 : -1;
+        req.start += res.count;
+        if (res.count <= 0 || req.start >= res.bbs_total)
+            return 0;
+    }
+}
+
+// The file of the post as it was reported, into path: with nest.svc, the
+// body without comments, as it is if nest.svc kept no revision since, else
+// the first revision it kept after the report (when the content was
+// replaced); without it, the post with its comments while it is unchanged.
+// *tmp: path is to unlink after. Returns 0 with *why if there is none.
+static int
+pvrq_reported_file(const pvrq_ctx *cx, const bof_report_t *r, char *path,
+                   size_t sz, int *tmp, const char **why) {
+    const char *board = pvrq_board(cx, r);
+    char dir[PATHLEN];
+    fileheader_t fh;
+    int ent;
+
+    *tmp = 0;
+    *why = "文章已不存在 (可能已被刪除)。";
+    setbdir(dir, board);
+    ent = pvrq_find_post(dir, r->bbs_post_file, &fh);
+    bof_post_ref_t ref = {
+        .community = board, .bbs_dir = dir, .bbs_index = ent,
+        .bbs_header = &fh,
+    };
+    if (!IS_ENABLED(CONFIG_NEST)) {
+        if (ent <= 0 || bof_bbs_get_post_file(&ref, path, sz) != BOF_OK)
+            return 0;
+        *why = "文章在檢舉後已被修改，無法取得當時的版本；按 L 看最新內容。";
+        return bof_bbs_report_matches_post(dir, r);
+    }
+    int kept = pvrq_reported_version(board, dir, r, path, sz);
+    if (kept > 0)
+        return 1;
+    bof_post_version_t ver;
+    if (kept < 0 || ent <= 0)
+        return 0;
+    scratch_path(path, sz, "report.body");
+    if (bof_bbs_get_post_body(&ref, path, &ver) != BOF_OK)
+        return 0;
+    *tmp = 1;
+    return 1;
+}
+
+// Shows the post as it was reported (see pvrq_reported_file()).
+static void
+pvrq_view_reported(const pvrq_ctx *cx, const bof_report_t *r) {
+    char path[PATHLEN];
+    const char *why;
+    int tmp;
+
+    if (!pvrq_reported_file(cx, r, path, sizeof(path), &tmp, &why)) {
+        vmsg(why);
+        return;
+    }
+    more(path, YEA);
+    if (tmp)
+        unlink(path);
+}
+
+// Shows the post as it is now, with its comments.
+static void
+pvrq_view_latest(const pvrq_ctx *cx, const bof_report_t *r) {
+    const char *board = pvrq_board(cx, r);
+    char dir[PATHLEN], path[PATHLEN];
+    fileheader_t fh;
+    int ent;
+
+    setbdir(dir, board);
+    ent = pvrq_find_post(dir, r->bbs_post_file, &fh);
+    bof_post_ref_t ref = {
+        .community = board, .bbs_dir = dir, .bbs_index = ent,
+        .bbs_header = &fh,
+    };
+    if (ent <= 0 || bof_bbs_get_post_file(&ref, path, sizeof(path)) != BOF_OK) {
+        vmsg("文章已不存在 (可能已被刪除)。");
+        return;
+    }
+    more(path, YEA);
+}
+
+// Resolves all the reports of item i, or opens them again if none is open.
+static void
+pvrq_resolve(pvrq_ctx *cx, int i) {
+    const pvrq_item *it = &cx->items[i];
+    const bof_report_t *first = &cx->reports[it->first];
+    const char *board = pvrq_board(cx, first);
+    bof_actor_t me = mbbsd_actor(board, false);
+    int resolved = it->open > 0, failed = 0;
+
+    // Lemmy resolves them one by one too (as its clients do for a post).
+    for (int k = it->first; k < cx->nreports; k++) {
+        bof_report_t *r = &cx->reports[k];
+        if (!pvrq_same_item(r, first) || !r->resolved == !resolved)
+            continue;
+        bof_resolve_report_t req = {
+            .community = board, .type = r->type, .report_id = r->id,
+            .resolved = resolved,
+        };
+        if (bof_resolve_report(&me, &req, NULL) != BOF_OK)
+            failed++;
+    }
+    if (failed)
+        vmsg("設定失敗，請稍後再試。");
+}
+
+// The record of the post of r, for the actions on it, which work in the
+// board the moderator is in (the list of the site shows other boards).
+// Its index, or 0 (told why).
+static int
+pvrq_post_here(const pvrq_ctx *cx, const bof_report_t *r, char *dir,
+               fileheader_t *fh) {
+    const char *board = pvrq_board(cx, r);
+    int ent;
+
+    if (strcasecmp(board, currboard) != 0) {
+        vmsg("請到該看板處理。");
+        return 0;
+    }
+    if (!CBRD_IS_BM()) {
+        vmsg("只有板主可以處理。");
+        return 0;
+    }
+    setbdir(dir, currboard);
+    if ((ent = pvrq_find_post(dir, r->bbs_post_file, fh)) <= 0)
+        vmsg("文章已不存在 (可能已被刪除)。");
+    return ent;
+}
+
+// The comment reported (by its floor) of the post at ref into c; 0 (told
+// why) if it is not there.
+static int
+pvrq_comment(const bof_post_ref_t *ref, int floor, bof_comment_t *c) {
+    bof_comment_t *all = NULL;
+    int n = psb_load_comments(ref, NULL, &all), found = 0;
+
+    for (int i = 0; i < n && !found; i++)
+        if (all[i].bbs_floor == floor) {
+            *c = all[i];
+            found = 1;
+        }
+    free(all);
+    if (!found)
+        vmsg("找不到這則" COMMENT_STR "。");
+    return found;
+}
+
+// Removes the post or comment reported (which resolves its reports), with
+// the usual forms.
+static void
+pvrq_remove(const pvrq_ctx *cx, const bof_report_t *r) {
+    char dir[PATHLEN];
+    fileheader_t fh, updated;
+    bof_comment_t c;
+    int ent = pvrq_post_here(cx, r, dir, &fh);
+
+    if (ent <= 0)
+        return;
+    if (r->type != BOF_REPORT_COMMENT) {
+        bbs_remove_post(ent, &fh, dir);
+        return;
+    }
+    bof_post_ref_t ref = {
+        .community = currboard, .bbs_dir = dir, .bbs_index = ent,
+        .bbs_header = &fh,
+    };
+    if (!pvrq_comment(&ref, r->bbs_floor, &c))
+        return;
+    if (psb_comment_gone(&c))
+        vmsg("此" COMMENT_STR "已被刪除或移除。");
+    else if (psb_remove_comment(&ref, &c, &updated) == BOF_OK)
+        post_record_changed(dir, ent, &updated);
+}
+
+// Mutes (or unmutes) the author of the post or comment reported.
+static void
+pvrq_mute(const pvrq_ctx *cx, const bof_report_t *r) {
+    char dir[PATHLEN], uid[IDLEN + 1] = "";
+    fileheader_t fh;
+    bof_comment_t c;
+    int ent = pvrq_post_here(cx, r, dir, &fh);
+
+    if (ent <= 0)
+        return;
+    bof_post_ref_t ref = {
+        .community = currboard, .bbs_dir = dir, .bbs_index = ent,
+        .bbs_header = &fh,
+    };
+    if (r->type == BOF_REPORT_COMMENT) {
+        if (!pvrq_comment(&ref, r->bbs_floor, &c))
+            return;
+        strlcpy(uid, c.creator, sizeof(uid));
+    } else if (!(fh.filemode & FILE_ANONYMOUS)) {
+        strlcpy(uid, fh.owner, sizeof(uid));
+    }
+    if (!is_validuserid(uid) || !searchuser(uid, uid))
+        vmsg("找不到作者的帳號 (例如匿名文章)。");
+    else
+        edit_user_acl_for_board(uid, currboard);
+}
+
+// Draws item i from line y: what was reported, and its reports by kind
+// (see pvrq_kind()) with what was said with each. Returns the line below.
+static int
+pvrq_draw_item(const pvrq_ctx *cx, int i, int y) {
+    const pvrq_item *it = &cx->items[i];
+    const bof_report_t *r = &cx->reports[it->first];
+    char line[ANSILINELEN], kind[sizeof(r->reason)], other[sizeof(r->reason)];
+    bool shown[PVRQ_MAX] = { false };
+    int hidden = 0;
+
+    strip_control_sequence(line, r->original_post_name);
+    pvrq_fit(line, t_columns - 8, false);
+    mvprints(y++, 0, "文章: %s", line);
+    if (r->type == BOF_REPORT_COMMENT) {
+        strip_control_sequence(line, r->original_comment_text);
+        pvrq_fit(line, t_columns - 20, false);
+        mvprints(y++, 0, COMMENT_STR " #%d: %s", r->bbs_floor, line);
+    }
+    if (it->open)
+        mvprints(y++, 0, "檢舉 %d 件，%d 件未處理:", it->count, it->open);
+    else
+        mvprints(y++, 0, "檢舉 %d 件，已全部處理:", it->count);
+    for (int k = it->first; k < cx->nreports; k++) {
+        if (shown[k] || !pvrq_same_item(&cx->reports[k], r))
+            continue;
+        pvrq_kind(cx->reports[k].reason, kind, sizeof(kind));
+        int n = 0;
+        for (int j = k; j < cx->nreports; j++) {
+            if (!shown[j] && pvrq_same_item(&cx->reports[j], r)) {
+                pvrq_kind(cx->reports[j].reason, other, sizeof(other));
+                n += strcmp(other, kind) == 0;
+            }
+        }
+        if (y < b_lines - 4) {
+            strip_control_sequence(line, kind);
+            pvrq_fit(line, t_columns - 12, true);
+            mvprints(y++, 2, "%s %d 件", line, n);
+        }
+        // What was said with each, and (for the site's admins) by whom.
+        for (int j = k; j < cx->nreports; j++) {
+            const bof_report_t *o = &cx->reports[j];
+            if (shown[j] || !pvrq_same_item(o, r))
+                continue;
+            const char *said = pvrq_kind(o->reason, other, sizeof(other));
+            if (strcmp(other, kind) != 0)
+                continue;
+            shown[j] = true;
+            if (!*said && !cx->show_creator)
+                continue;
+            if (y >= b_lines - 4) {
+                hidden++;
+                continue;
+            }
+            strip_control_sequence(line, *said ? said : "(未填)");
+            pvrq_fit(line, t_columns - 20, true);
+            mvprints(y++, 6, "%s%s%s%s", o->resolved ? "" : "＊", line,
+                     cx->show_creator ? " - " : "",
+                     cx->show_creator ? o->creator : "");
+        }
+    }
+    if (hidden)
+        mvprints(y++, 2, "... 還有 %d 件", hidden);
+    return y;
+}
+
+// Shows the post as reported from line y to bottom: from its first line,
+// or around the lines marked, which stand out. Without the post as it was,
+// the lines marked as the report kept them.
+static void
+pvrq_draw_preview(const pvrq_ctx *cx, const bof_report_t *r, int y,
+                  int bottom) {
+    char path[PATHLEN], line[ANSILINELEN];
+    const char *why;
+    int tmp, from = r->bbs_line_from, to = r->bbs_line_to, k = 0;
+    FILE *fp;
+
+    move(y++, 0);
+    if (from > 0)
+        prints(ANSI_COLOR(1;30) "────────── 檢舉時的內文 (標出第 %d～%d 行) "
+               "──────────" ANSI_RESET, from, to);
+    else
+        outs(ANSI_COLOR(1;30) "────────── 檢舉時的內文 ──────────" ANSI_RESET);
+    if (!pvrq_reported_file(cx, r, path, sizeof(path), &tmp, &why)) {
+        mvouts(y++, 0, why);
+        for (const char *p = r->original_post_body; from > 0 && *p &&
+             y < bottom;) {
+            size_t len = strcspn(p, "\n");
+            snprintf(line, sizeof(line), "%.*s", (int)len, p);
+            pvrq_fit(line, t_columns - 1, false);
+            move(y++, 0);
+            outs(ANSI_REVERSE);
+            outs(line);
+            outs(ANSI_RESET);
+            p += len + (p[len] == '\n');
+        }
+        return;
+    }
+    // Two lines before the marked ones, for what leads to them.
+    int skip = from > 3 ? from - 3 : 0;
+    if ((fp = fopen(path, "r"))) {
+        while (y < bottom && fgets(line, sizeof(line), fp)) {
+            if (++k <= skip)
+                continue;
+            strip_control_sequence(line, line);
+            line[strcspn(line, "\r\n")] = '\0';
+            pvrq_fit(line, t_columns - 1, false);
+            move(y++, 0);
+            if (from > 0 && k >= from && k <= to)
+                outs(ANSI_REVERSE);
+            outs(line);
+            outs(ANSI_RESET);
+        }
+        fclose(fp);
+    }
+    if (tmp)
+        unlink(path);
+}
+
+// The details of item i and the actions on it, until the moderator goes
+// back.
+static void
+pvrq_detail(pvrq_ctx *cx, int i) {
+    for (;;) {
+        const pvrq_item *it = &cx->items[i];
+        const bof_report_t *r = &cx->reports[it->first];
+        char footer[STRLEN];
+
+        clear();
+        vs_hdr2(r->type == BOF_REPORT_COMMENT ? "檢舉" COMMENT_STR : "檢舉文章",
+                pvrq_board(cx, r));
+        pvrq_draw_preview(cx, r, pvrq_draw_item(cx, i, 2) + 1, b_lines);
+        snprintf(footer, sizeof(footer),
+                 " (V)檢舉時版本 (L)最新內容 (d)移除 (r)%s (m)禁言 (←)返回 ",
+                 it->open ? "結案" : "重新開啟");
+        vs_footer(" 檢舉 ", footer);
+        switch (vkey()) {
+        case 'v': case 'V':
+            pvrq_view_reported(cx, r);
+            break;
+        case 'l': case 'L':
+            pvrq_view_latest(cx, r);
+            break;
+        case 'r':
+            pvrq_resolve(cx, i);
+            return;
+        case 'd':
+            pvrq_remove(cx, r);
+            return;
+        case 'm':
+            pvrq_mute(cx, r);
+            break;
+        case KEY_LEFT: case 'q': case KEY_ESC: case Ctrl('C'):
+            return;
+        }
+    }
 }
 
 static int
 pvrq_cmd_view(cmd_ctx_t *ctx) {
     pvrq_ctx *cx = (pvrq_ctx *)ctx->priv;
-    const bof_report_t *r = &cx->reports[ctx->curr];
-    char path[PATHLEN];
 
-    const char *board = r->bbs_community[0] ? r->bbs_community : cx->board;
-
-    ctx->redraw = true;
-    setbfile(path, board, r->bbs_post_file);
-    if (!dashf(path)) {
-        vmsg("文章已不存在 (可能已被刪除)。");
-        return 0;
-    }
-    if (r->type == BOF_REPORT_COMMENT) {
-        clear();
-        vs_hdr2("檢舉" COMMENT_STR, board);
-        mvprints(2, 0, "文章: %s", r->original_post_name);
-        mvprints(3, 0, COMMENT_STR " #%d (檢舉時的內容):", r->bbs_floor);
-        mvouts(4, 0, r->original_comment_text);
-        mvprints(6, 0, "理由: %s", r->reason);
-        if (vmsg("按 v 看全文，其他鍵返回") != 'v')
-            return 0;
-    } else if (!bof_bbs_report_matches_post(TEMP_BDIR(board), r)) {
-        vmsg("注意: 文章在檢舉後已被修改 (修改前的內容在文章修改記錄)。");
-    }
-    more(path, YEA);
-    return 0;
-}
-
-static int
-pvrq_cmd_resolve(cmd_ctx_t *ctx) {
-    pvrq_ctx *cx = (pvrq_ctx *)ctx->priv;
-    bof_report_t *r = &cx->reports[ctx->curr];
-    const char *board = r->bbs_community[0] ? r->bbs_community : cx->board;
-    bof_actor_t me = mbbsd_actor(board, false);
-    bof_resolve_report_t req = {
-        .community = board, .report_id = r->id, .resolved = !r->resolved,
-    };
-
-    ctx->redraw = true;
-    if (bof_resolve_report(&me, &req, r) != BOF_OK)
-        vmsg("設定失敗，請稍後再試。");
+    pvrq_detail(cx, ctx->curr);
+    pvrq_reload(cx, ctx);
     return 0;
 }
 
@@ -3627,44 +4292,32 @@ pvrq_cmd_all(cmd_ctx_t *ctx) {
     pvrq_ctx *cx = (pvrq_ctx *)ctx->priv;
 
     cx->all = !cx->all;
-    ctx->total = pvrq_load(cx);
     ctx->curr = 0;
-    ctx->redraw = true;
-    return 0;
-}
-
-static int
-pvrq_cmd_site(cmd_ctx_t *ctx) {
-    pvrq_ctx *cx = (pvrq_ctx *)ctx->priv;
-
-    if (!cx->show_creator)
-        return 0;
-    cx->site = !cx->site;
-    ctx->total = pvrq_load(cx);
-    ctx->curr = 0;
-    ctx->redraw = true;
+    pvrq_reload(cx, ctx);
     return 0;
 }
 
 static const cmd_t pvrq_cmds[] = {
-    { KEY_ENTER, "檢視", "檢視被檢舉的文章或" COMMENT_STR, pvrq_cmd_view, 0, CMD_PRIO_MAX, true },
-    { 'r', "處理", "標記為已處理 / 重新開啟", pvrq_cmd_resolve, 0, CMD_PRIO_HIGH, true },
+    { KEY_ENTER, "處理", "檢視這項檢舉與內文，並處理", pvrq_cmd_view, 0, CMD_PRIO_MAX, true },
+    { KEY_RIGHT, NULL, NULL, pvrq_cmd_view, 0, CMD_PRIO_NONE, true },
     { 'a', "全部", "切換顯示全部或未處理", pvrq_cmd_all, 0, CMD_PRIO_HIGH },
-    { 's', "全站", "切換本板或全站違反站規的檢舉", pvrq_cmd_site, PERM_SYSOP | PERM_POLICE, CMD_PRIO_LOW },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
-int
-psb_reports(const char *board) {
+// The reports of board for its moderators, or (board NULL) those that
+// violate the rules of the site, of all boards, for its admins.
+static int
+pvrq_main(const char *board) {
     pvrq_ctx *cx = calloc(1, sizeof(*cx));
 
     if (!cx)
         return FULLUPDATE;
     cx->board = board;
+    cx->site = !board;
     cx->show_creator = HasUserPerm(PERM_SYSOP | PERM_POLICE);
     PSB_CTX ctx = {
         .cmd = { .curr = 0, .total = pvrq_load(cx), .priv = (void *)cx,
-                 .caption = "檢舉處理" },
+                 .caption = board ? "檢舉處理" : "站規檢舉" },
         .header_lines = 2,
         .footer_lines = 2,
         .allow_pbs_version_message = 0,
@@ -3680,9 +4333,23 @@ psb_reports(const char *board) {
     if (ctx.cmd.total > 0)
         psb_main(&ctx);
     else
-        vmsg("本看板沒有檢舉。");
+        vmsg(board ? "本看板沒有檢舉。" : "目前沒有違反站規的檢舉。");
     free(cx);
     return FULLUPDATE;
+}
+
+int
+psb_reports(const char *board) {
+    return pvrq_main(board);
+}
+
+// The site's admins (and police) handle reports against the rules of the
+// site here, out of any board.
+int
+psb_site_reports(void) {
+    if (!HasUserPerm(PERM_SYSOP | PERM_POLICE | PERM_POLICE_MAN))
+        return DONOTHING;
+    return pvrq_main(NULL);
 }
 
 // How many reports of the board are open.

@@ -38,6 +38,7 @@ const bof_storage_ops_t bof_storage_files = {
     .remove_comment = bof_fs_remove_comment,
     .create_report = bof_fs_create_report,
     .resolve_report = bof_fs_resolve_report,
+    .resolve_item_reports = bof_fs_resolve_item_reports,
     .write_modlog = bof_fs_write_modlog,
     .note_modlog_edit = bof_fs_note_modlog_edit,
     .get_posts = bof_fs_get_posts,
@@ -68,6 +69,7 @@ const bof_storage_ops_t bof_storage_files = {
     .create_community = bof_fs_create_community,
     .remove_community = bof_fs_remove_community,
     .rename_community = bof_fs_rename_community,
+    .ban_from_community = bof_fs_ban_from_community,
     .merge_communities = bof_fs_merge_communities,
     .rebuild_community = bof_fs_rebuild_community,
 };

@@ -434,6 +434,29 @@ test_muted(void)
     EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
     EXPECT(access(path, F_OK) != 0);
 
+    // Banned and lifted through bof: the files backend writes the file,
+    // and its folder.
+    rmdir("home/m/muter/" FN_MUTED);
+    bof_storage_reset();
+    bof_storage_set(&bof_storage_files, NULL);
+    bof_actor_t mod = { .name = "boss" };
+    bof_ban_from_community_t ban = {
+        .community = "Alpha", .bbs_person = "muter", .ban = 1,
+        .expires = time4(NULL) + 600, .reason = "ad\nmore",
+    };
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
+    EXPECT(bof_bbs_muted_until(&p, &alpha) > 0);
+    ban.ban = 0;
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
+    EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
+    ban.bbs_person = "../x";
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
+    ban.bbs_person = "muter";
+    ban.ban = 1;
+    ban.expires = 0;
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
+    bof_storage_reset();
+
     if (chdir(cwd) != 0)
         EXPECT(!"chdir back");
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);

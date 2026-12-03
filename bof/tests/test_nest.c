@@ -28,7 +28,7 @@ int bof_test_failures;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char got[64][256];       // the first line of each request
 static int ngot;
-static char replies[32][2][256];    // command -> response
+static char replies[64][2][256];    // command -> response
 static int nreplies;
 static int listen_fd = -1;
 // What nest.svc does besides answering (e.g. writing files), if set; it
@@ -45,6 +45,10 @@ reply(const char *cmd, const char *resp)
             pthread_mutex_unlock(&lock);
             return;
         }
+    if (nreplies >= (int)(sizeof(replies) / sizeof(replies[0]))) {
+        fprintf(stderr, "too many replies\n");
+        abort();
+    }
     strlcpy(replies[nreplies][0], cmd, sizeof(replies[0][0]));
     strlcpy(replies[nreplies][1], resp, sizeof(replies[0][1]));
     nreplies++;
@@ -751,15 +755,6 @@ test_delete_and_remove(void)
     EXPECT_OK(bof_remove_post(&mod, &rm, &res));
     EXPECT(received("REMOVE_POST_FILE " BOARD " M.511.A.AAA boss 7 spam"));
     EXPECT(!received("DELETE_POST_FILE"));
-}
-
-static void
-test_reports_stay_in_files(void)
-{
-    // nest.svc does not keep reports: the files backend serves them.
-    EXPECT(bof_storage_nest.create_report == bof_storage_files.create_report);
-    EXPECT(bof_storage_nest.write_modlog == bof_storage_files.write_modlog);
-    EXPECT_STR(bof_storage_nest.name, "nest");
 }
 
 static void
@@ -1537,6 +1532,214 @@ test_reset_and_mask(void)
     effect = NULL;
 }
 
+// keep_request() with the payload after a NUL (serve() reads into 8192
+// bytes, as large as last_request).
+static void
+keep_raw_request(const char *req, char *resp GCC_UNUSED, size_t sz GCC_UNUSED)
+{
+    memcpy(last_request, req, sizeof(last_request));
+}
+
+// The modlog goes to nest.svc first, then to both files (the audit record
+// is its cache); even if nest.svc does not take it.
+static void
+test_modlog_in_nest(void)
+{
+    bof_actor_t mod = { .name = "boss", .from = "1.2.3.4", .bbs_role = "BM",
+                        .bbs_local_user = 7 };
+    bof_modlog_t m;
+
+    unlink(BDIR "/" FN_MODLOG);
+    unlink(BDIR "/" FN_MODLOG_AUDIT);
+    bof_modlog_init(&m, "act");
+    bof_modlog_add_audit(&m, "secret", "x");
+    reply("BBS_CREATE_MODLOG", "OK 1");
+    effect = keep_raw_request;
+    forget();
+    EXPECT_INT(bof_modlog_write(BOARD, &mod, "why", 0, &m), 0);
+    effect = NULL;
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " - - 0 7 0 "));
+    // mod_name, role, other, action, reason, text, audit_text, from.
+    EXPECT(memmem(last_request, sizeof(last_request), "boss\0BM\0\0act\0why\0",
+                  17) != NULL);
+    EXPECT(strstr(slurp(BDIR "/" FN_MODLOG), "BM act: why\n") != NULL);
+    EXPECT(strstr(slurp(BDIR "/" FN_MODLOG), "secret") == NULL);
+    EXPECT(strstr(slurp(BDIR "/" FN_MODLOG_AUDIT), "secret: x") != NULL);
+
+    // The reason of an action in the police log is not a column.
+    effect = keep_raw_request;
+    EXPECT_INT(bof_modlog_write(BOARD, &mod, "why", 1, &m), 0);
+    effect = NULL;
+    EXPECT(memmem(last_request, sizeof(last_request), "\0act\0\0", 6) != NULL);
+
+    reply("BBS_CREATE_MODLOG", "ERR down");
+    EXPECT_INT(bof_modlog_write(BOARD, &mod, "later", 0, &m), -1);
+    EXPECT(strstr(slurp(BDIR "/" FN_MODLOG), "BM act: later\n") != NULL);
+
+    reply("BBS_CREATE_MODLOG", "OK 2");
+    forget();
+    EXPECT_INT(bof_modlog_note_edit(BOARD, &mod), 0);
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " bbs_edit_modlog - 0 7 0 "));
+    EXPECT(strstr(slurp(BDIR "/" FN_MODLOG_AUDIT), STR_MODLOG_EDITED) != NULL);
+
+    // A ban goes to nest.svc (which writes the file in the home), and its
+    // record names who was banned.
+    bof_ban_from_community_t ban = {
+        .community = BOARD, .bbs_person = "spammer", .ban = 1,
+        .expires = 2000000000, .reason = "ad", .bbs_modlog = &m,
+    };
+    reply("BAN_FROM_COMMUNITY", "OK 0");
+    reply("BBS_CREATE_MODLOG", "OK 3");
+    effect = keep_raw_request;
+    forget();
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
+    effect = NULL;
+    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 0 1 2000000000 boss "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 7 0 "));
+    static const char fields[] = "boss\0BM\0spammer\0act\0ad\0";
+    EXPECT(memmem(last_request, sizeof(last_request), fields,
+                  sizeof(fields) - 1) != NULL);
+    ban.ban = 0;
+    forget();
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
+    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 0 0 0 boss "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 7 1 "));
+    reply("BAN_FROM_COMMUNITY", "ERR down");
+    EXPECT_INT(bof_ban_from_community(&mod, &ban),
+               BOF_ERR_COULDNT_UPDATE_COMMUNITY);
+
+    // bof tells the kind and the post of an action on a post.
+    fileheader_t fh = make_post("M.580.A.AAA"), updated;
+    bof_post_ref_t post = {
+        .community = BOARD, .bbs_dir = DIRPATH,
+        .bbs_index = find_record("M.580.A.AAA", NULL), .bbs_header = &fh,
+    };
+    bof_post_response_t res = { .bbs_header = &updated };
+    effect = like_nest;
+    reply("RESET_POST_SCORE_FILE", "OK");
+    reply("FETCH_POST_FILE", "OK 1700000500 5\nhello");
+    reply("EDIT_POST_FILE", "OK 2 1700000600");
+    reply("RENDER_FILE", "OK");
+    bof_bbs_reset_post_score_t rs = { .post = post, .bbs_modlog = &m };
+    forget();
+    EXPECT_OK(bof_bbs_reset_post_score(&mod, &rs, &res));
+    effect = NULL;
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD
+                    " bbs_reset_post_score M.580.A.AAA 0 7 0 "));
+}
+
+// Reports are nest.svc's (CREATE_*_REPORT, LIST_REPORTS, RESOLVE_*).
+static void
+test_reports_in_nest(void)
+{
+    fileheader_t fh = make_post("M.590.A.AAA");
+    bof_post_ref_t post = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
+    };
+    bof_report_t r, list[4];
+
+    reply("CREATE_POST_REPORT",
+          "OK\n1\t9\t1700000000\t0\t0\t0\t1\t20\t30\talice\t\t" BOARD
+          "\tM.590.A.AAA\thello\t\tspam");
+    bof_create_report_t req = {
+        .post = post, .reason = "spam", .violates_instance_rules = 1,
+    };
+    reply("FETCH_POST_FILE", "OK 1700000500 5\nhello");
+    forget();
+    EXPECT_OK(bof_create_report(&alice, &req, &r));
+    // The version is nest.svc's (the time the content changed).
+    EXPECT(received("CREATE_POST_REPORT " BOARD " M.590.A.AAA alice 42 1 0 "
+                    "1700000500 "));
+    EXPECT_INT(r.id, 9);
+    EXPECT_INT(r.type, BOF_REPORT_POST);
+    EXPECT_INT(r.violates_instance_rules, 1);
+    EXPECT_INT((int)r.bbs_size, 20);
+    EXPECT_STR(r.bbs_post_file, "M.590.A.AAA");
+    EXPECT_STR(r.reason, "spam");
+
+    req.bbs_floor = 3;
+    req.bbs_comment_text = "rude";
+    reply("CREATE_COMMENT_REPORT", "ERR bbs_already_reported");
+    forget();
+    EXPECT_INT(bof_create_report(&alice, &req, NULL),
+               BOF_ERR_BBS_ALREADY_REPORTED);
+    EXPECT(received("CREATE_COMMENT_REPORT " BOARD " M.590.A.AAA 3 alice 42 "));
+    reply("CREATE_COMMENT_REPORT", "ERR rate_limit_error");
+    EXPECT_INT(bof_create_report(&alice, &req, NULL), BOF_ERR_RATE_LIMITED);
+
+    reply("LIST_REPORTS",
+          "OK 2 1\n"
+          "2\t4\t1700000100\t0\t0\t3\t0\t20\t30\talice\t\t" BOARD
+          "\tM.590.A.AAA\thello\trude\tbad\n"
+          "1\t9\t1700000000\t1\t1\t0\t1\t20\t30\talice\tboss\t" BOARD
+          "\tM.590.A.AAA\thello\t\tspam\t2\t3\tl2\\nl\\\\3");
+    bof_list_reports_t lr = { .community = BOARD, .limit = 4 };
+    bof_list_reports_response_t lres = { .reports = list };
+    forget();
+    EXPECT_OK(bof_list_reports(&alice, &lr, &lres));
+    EXPECT(received("LIST_REPORTS " BOARD " 0 0 4"));
+    EXPECT_INT(lres.count, 2);
+    EXPECT_INT(lres.bbs_unresolved, 1);
+    EXPECT_INT(list[0].type, BOF_REPORT_COMMENT);
+    EXPECT_INT(list[0].bbs_floor, 3);
+    EXPECT_STR(list[0].original_comment_text, "rude");
+    EXPECT_STR(list[1].resolver, "boss");
+    // The lines marked, one field escaped.
+    EXPECT_INT(list[1].bbs_line_from, 2);
+    EXPECT_INT(list[1].bbs_line_to, 3);
+    EXPECT_STR(list[1].original_post_body, "l2\nl\\3");
+    lr.community = NULL;
+    lr.limit = 1;
+    forget();
+    EXPECT_OK(bof_list_reports(&alice, &lr, &lres));
+    EXPECT(received("LIST_REPORTS - 0 0 1"));
+    EXPECT_INT(lres.count, 1);
+
+    reply("RESOLVE_COMMENT_REPORT",
+          "OK\n2\t4\t1700000100\t1700000200\t1\t3\t0\t20\t30\talice\tboss\t"
+          BOARD "\tM.590.A.AAA\thello\trude\tbad");
+    bof_actor_t mod = { .name = "boss" };
+    bof_resolve_report_t rr = {
+        .community = BOARD, .type = BOF_REPORT_COMMENT, .report_id = 4,
+        .resolved = 1,
+    };
+    forget();
+    EXPECT_OK(bof_resolve_report(&mod, &rr, &r));
+    EXPECT(received("RESOLVE_COMMENT_REPORT " BOARD " 4 1 boss"));
+    EXPECT_INT(r.resolved, 1);
+    reply("RESOLVE_COMMENT_REPORT", "ERR couldnt_resolve_report");
+    EXPECT_INT(bof_resolve_report(&mod, &rr, NULL),
+               BOF_ERR_COULDNT_RESOLVE_REPORT);
+    rr.type = 0;
+    EXPECT_INT(bof_resolve_report(&mod, &rr, NULL),
+               BOF_ERR_INVALID_BODY_FIELD);
+
+    reply("BBS_RESOLVE_ITEM_REPORTS", "OK 3");
+    bof_bbs_resolve_item_reports_t ir = {
+        .community = BOARD, .bbs_post_file = "M.590.A.AAA", .resolved = 1,
+    };
+    int n = 0;
+    forget();
+    EXPECT_OK(bof_bbs_resolve_item_reports(&mod, &ir, &n));
+    EXPECT(received("BBS_RESOLVE_ITEM_REPORTS " BOARD " M.590.A.AAA 0 1 boss"));
+    EXPECT_INT(n, 3);
+
+    // Locking the post resolves its reports.
+    fileheader_t updated;
+    bof_post_response_t res = { .bbs_header = &updated };
+    reply("LOCK_POST_FILE", "OK");
+    reply("RENDER_FILE", "OK");
+    bof_lock_post_t lk = {
+        .post = { .community = BOARD, .bbs_dir = DIRPATH,
+                  .bbs_index = find_record("M.590.A.AAA", NULL),
+                  .bbs_header = &fh },
+        .locked = 1,
+    };
+    forget();
+    EXPECT_OK(bof_lock_post(&mod, &lk, &res));
+    EXPECT(received("BBS_RESOLVE_ITEM_REPORTS " BOARD " M.590.A.AAA 0 1 boss"));
+}
+
 static int
 dir_exists(const char *path)
 {
@@ -1668,7 +1871,8 @@ main(void)
     RUN(test_purge);
     RUN(test_delete_and_remove);
     RUN(test_comment_lines_and_revisions);
-    RUN(test_reports_stay_in_files);
+    RUN(test_modlog_in_nest);
+    RUN(test_reports_in_nest);
     RUN(test_create_named_and_from_body);
     RUN(test_ids_and_revisions);
     RUN(test_cache_failure_pages_and_addresses);

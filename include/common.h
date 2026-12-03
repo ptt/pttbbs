@@ -151,6 +151,11 @@
 #define STR_MODLOG_BY       "執行"
 #define STR_MODLOG_WHY      "理由"
 #define STR_MODLOG_EDITED   "編輯管理紀錄"
+// The kinds of reports (as Lemmy's clients offer them), the reason's words
+// before ": ", or the whole reason.
+#define REPORT_KIND_RULES   "違反板規"
+#define REPORT_KIND_SITE    "違反站規"
+#define REPORT_KIND_SPAM    "廣告或騷擾"
 #define FN_EDITHISTORY  ".history"
 
 #ifndef SAFE_ARTICLE_DELETE_NUSER

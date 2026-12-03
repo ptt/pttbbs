@@ -16,7 +16,7 @@
 #include "../bof_int.h"
 #include "bof_fs.h"
 
-_Static_assert(sizeof(bof_report_t) == 592, "the size of a report on disk");
+_Static_assert(sizeof(bof_report_t) == 2008, "the size of a report on disk");
 
 // An entry of the site's list of reports.
 typedef struct {
@@ -85,7 +85,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     r.type = req->bbs_floor > 0 ? BOF_REPORT_COMMENT : BOF_REPORT_POST;
     r.published = time4(NULL);
     r.bbs_floor = req->bbs_floor;
-    r.bbs_site_rule = req->bbs_site_rule ? 1 : 0;
+    r.violates_instance_rules = req->violates_instance_rules ? 1 : 0;
     strlcpy(r.creator, actor->name, sizeof(r.creator));
     strlcpy(r.bbs_post_file, fh->filename, sizeof(r.bbs_post_file));
     strlcpy(r.original_post_name, fh->title, sizeof(r.original_post_name));
@@ -93,6 +93,13 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         strlcpy(r.original_comment_text, req->bbs_comment_text,
                 sizeof(r.original_comment_text));
     strlcpy(r.reason, req->reason, sizeof(r.reason));
+    if (!r.bbs_floor && req->bbs_line_from > 0 &&
+        req->bbs_line_to >= req->bbs_line_from) {
+        r.bbs_line_from = req->bbs_line_from;
+        r.bbs_line_to = req->bbs_line_to;
+        strlcpy(r.original_post_body, req->bbs_lines ? req->bbs_lines : "",
+                sizeof(r.original_post_body));
+    }
     strlcpy(r.bbs_community, post->community, sizeof(r.bbs_community));
 
     // The post as reported, by the version of its content.
@@ -140,7 +147,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     }
     close_reports(fd);
 
-    if (r.bbs_site_rule) {
+    if (r.violates_instance_rules) {
         site_report_t e = { .id = r.id, .published = r.published };
         strlcpy(e.community, r.bbs_community, sizeof(e.community));
         if ((fd = OpenCreate(FN_SITE_REPORTS, O_WRONLY | O_APPEND)) >= 0) {
@@ -212,7 +219,8 @@ bof_fs_list_reports(void *ctx GCC_UNUSED, const bof_list_reports_t *req,
         return BOF_OK;  // none yet
     if (fstat(fd, &st) == 0) {
         for (int32_t id = (int32_t)(st.st_size / sizeof(r)); id > 0; id--) {
-            if (!read_report(fd, id, &r))
+            // Those against the rules of the site are for the site only.
+            if (!read_report(fd, id, &r) || r.violates_instance_rules)
                 continue;
             if (!r.resolved)
                 out->bbs_unresolved++;
@@ -237,7 +245,8 @@ bof_fs_resolve_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((fd = open_reports(req->community, O_RDWR)) < 0)
         return BOF_ERR_COULDNT_RESOLVE_REPORT;
-    if (!read_report(fd, req->report_id, &r) || r.id != req->report_id) {
+    if (!read_report(fd, req->report_id, &r) || r.id != req->report_id ||
+        (req->type && r.type != req->type)) {
         close_reports(fd);
         return BOF_ERR_COULDNT_RESOLVE_REPORT;
     }
@@ -255,12 +264,38 @@ bof_fs_resolve_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     return BOF_OK;
 }
 
-int
-bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r)
+bof_error_t
+bof_fs_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                            const bof_bbs_resolve_item_reports_t *req,
+                            int *count)
 {
-    char path[PATHLEN];
-    bof_post_version_t ver = { .size = r->bbs_size, .hash = r->bbs_hash };
+    bof_report_t r;
+    struct stat st;
+    int fd, n = 0;
 
-    setdirpath(path, bbs_dir, r->bbs_post_file);
-    return bof_files_version_matches(path, &ver);
+    if (count)
+        *count = 0;
+    if (!req->community || !req->bbs_post_file || !actor || !actor->name)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if ((fd = open_reports(req->community, O_RDWR)) < 0)
+        return BOF_OK;  // none
+    if (fstat(fd, &st) == 0) {
+        for (int32_t id = 1; id <= (int32_t)(st.st_size / sizeof(r)); id++) {
+            if (!read_report(fd, id, &r) || !r.resolved == !req->resolved ||
+                strcmp(r.bbs_post_file, req->bbs_post_file) != 0 ||
+                (req->bbs_floor > 0 && r.bbs_floor != req->bbs_floor))
+                continue;
+            r.resolved = req->resolved ? 1 : 0;
+            r.updated = time4(NULL);
+            strlcpy(r.resolver, req->resolved ? actor->name : "",
+                    sizeof(r.resolver));
+            if (pwrite(fd, &r, sizeof(r), (off_t)(id - 1) * sizeof(r)) ==
+                (ssize_t)sizeof(r))
+                n++;
+        }
+    }
+    close_reports(fd);
+    if (count)
+        *count = n;
+    return BOF_OK;
 }

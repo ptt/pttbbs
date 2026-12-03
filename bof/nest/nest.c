@@ -13,8 +13,9 @@
  * first (its error is the result), then to the cache: nest.svc writes the
  * article into the board itself on each change, and the records (.DIR) are
  * updated with the files backend (or the article rendered again with
- * RENDER_FILE where it matters). Reports and the modlog, which nest.svc
- * does not keep, stay in the files.
+ * RENDER_FILE where it matters). nest.svc also keeps the reports and the
+ * modlog (moderation.db): the audit record of a board is its cache, and
+ * the public modlog the file that moderators edit.
  *
  * Posts are named by board and file name, as nest.svc keys them (the
  * *_FILE commands, e.g. REMOVE_POST_FILE). Persons are sent by name and by
@@ -2385,6 +2386,348 @@ nest_rebuild_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED
     return rebuild(req->community);
 }
 
+// --------------------------------------------------------------------------
+// The modlog and the reports (moderation.db of nest.svc)
+
+// Sends hdr (without its line break) and the fields, separated by NUL, as
+// its payload, the byte count of which is appended to hdr. Returns the
+// response to free(), or NULL.
+static char *
+svc_call_fields(const char *hdr, char * const *f, int n)
+{
+    char line[512], *buf, *r;
+    size_t len = 0, off = 0;
+
+    for (int i = 0; i < n; i++) {
+        if (!f[i])
+            return NULL;
+        len += strlen(f[i]) + (i ? 1 : 0);
+    }
+    if (!(buf = malloc(len + 1)))
+        return NULL;
+    for (int i = 0; i < n; i++) {
+        if (i)
+            buf[off++] = '\0';
+        memcpy(buf + off, f[i], strlen(f[i]));
+        off += strlen(f[i]);
+    }
+    snprintf(line, sizeof(line), "%s %zu\n", hdr, len);
+    r = svc_call(line, buf, len, NULL, 0);
+    free(buf);
+    return r;
+}
+
+static void
+free_fields(char **f, int n)
+{
+    for (int i = 0; i < n; i++)
+        free(f[i]);
+}
+
+static void
+modlog_failed(const char *community)
+{
+    time4_t now = time4(NULL);
+    file_appendf(BOF_STORAGE_LOG, "%s nest modlog %s: only in the files\n",
+                 Cdatelite(&now), community);
+}
+
+// Keeps the record in nest.svc, then appends it to the files: the public
+// modlog that moderators edit, and the audit record, its cache. A record
+// that nest.svc did not take is still appended (and logged).
+static int
+nest_write_modlog(void *ctx GCC_UNUSED, const char *community,
+                  const bof_actor_t *actor, const char *reason,
+                  int reason_audit_only, const bof_modlog_t *m)
+{
+    char *msg, *amsg, hdr[256];
+    int hidden, ok;
+
+    if (!community || !*community || !actor || !m)
+        return -1;
+    if (bof_modlog_format(actor, reason, reason_audit_only, m, &msg,
+                          &amsg) < 0)
+        return -1;
+    reason_audit_only |= m->reason_audit_only;
+    hidden = actor->bbs_hidden_in_audit;
+    // The reason of an action also in the police log, and who did what
+    // the audit record hides, are only in the texts that keep them.
+    char *f[8] = {
+        to_svc(hidden ? "" : actor->name), to_svc(actor->bbs_role),
+        to_svc(m->bbs_other_person), to_svc(m->action),
+        to_svc(reason_audit_only ? "" : reason), to_svc(msg), to_svc(amsg),
+        to_svc(hidden ? "" : actor->from),
+    };
+    snprintf(hdr, sizeof(hdr), "BBS_CREATE_MODLOG %s %s %s %d %" PRIu64 " %d",
+             community, m->bbs_kind ? m->bbs_kind : "-",
+             m->bbs_post_file && *m->bbs_post_file ? m->bbs_post_file : "-",
+             m->bbs_floor, hidden ? 0 : uid(actor), m->bbs_undo ? 1 : 0);
+    ok = svc_ok(svc_call_fields(hdr, f, 8), NULL, 0);
+    free_fields(f, 8);
+    if (!ok)
+        modlog_failed(community);
+    bof_fs_append_modlog(community, msg, amsg);
+    free(msg);
+    free(amsg);
+    return ok ? 0 : -1;
+}
+
+static int
+nest_note_modlog_edit(void *ctx GCC_UNUSED, const char *community,
+                      const bof_actor_t *actor)
+{
+    char hdr[256], path[PATHLEN], *rec;
+    int ok;
+
+    if (!community || !*community || !actor ||
+        !(rec = bof_fs_modlog_edit_record(actor)))
+        return -1;
+    char *f[8] = {
+        to_svc(actor->name), to_svc(actor->bbs_role), to_svc(""),
+        to_svc(STR_MODLOG_EDITED), to_svc(""), to_svc(""), to_svc(rec),
+        to_svc(actor->from),
+    };
+    snprintf(hdr, sizeof(hdr),
+             "BBS_CREATE_MODLOG %s bbs_edit_modlog - 0 %" PRIu64 " 0",
+             community, uid(actor));
+    ok = svc_ok(svc_call_fields(hdr, f, 8), NULL, 0);
+    free_fields(f, 8);
+    if (!ok)
+        modlog_failed(community);
+    setbfile(path, community, FN_MODLOG_AUDIT);
+    file_append(path, rec);
+    free(rec);
+    return ok ? 0 : -1;
+}
+
+// Undoes escapeLines() of nest.svc: \\, \t and \n, in place.
+static void
+unescape_lines(char *s)
+{
+    char *d = s;
+
+    for (; *s; s++) {
+        if (*s == '\\' && s[1]) {
+            s++;
+            *d++ = *s == 'n' ? '\n' : *s == 't' ? '\t' : *s;
+        } else {
+            *d++ = *s;
+        }
+    }
+    *d = '\0';
+}
+
+// Reads a report from its line (see service/nest/daemon/moderation.go):
+// type id published updated resolved floor violates_instance_rules size
+// hash creator resolver community post_file title comment_text reason
+// line_from line_to lines.
+static int
+parse_report(char *line, bof_report_t *r)
+{
+    char *f[19], *p = line;
+    int n = 0;
+
+    if ((p = strchr(line, '\n')))
+        *p = '\0';
+    p = line;
+    while (n < 19 && p)
+        f[n++] = strsep(&p, "\t");
+    if (n < 16)
+        return 0;
+    memset(r, 0, sizeof(*r));
+    r->type = atoi(f[0]);
+    r->id = atoi(f[1]);
+    r->published = atoi(f[2]);
+    r->updated = atoi(f[3]);
+    r->resolved = atoi(f[4]);
+    r->bbs_floor = atoi(f[5]);
+    r->violates_instance_rules = atoi(f[6]);
+    r->bbs_size = strtoll(f[7], NULL, 10);
+    r->bbs_hash = strtoull(f[8], NULL, 10);
+    strlcpy(r->creator, f[9], sizeof(r->creator));
+    strlcpy(r->resolver, f[10], sizeof(r->resolver));
+    strlcpy(r->bbs_community, f[11], sizeof(r->bbs_community));
+    strlcpy(r->bbs_post_file, f[12], sizeof(r->bbs_post_file));
+    SERVICE_TO_MB(f[13], r->original_post_name, sizeof(r->original_post_name));
+    SERVICE_TO_MB(f[14], r->original_comment_text,
+                  sizeof(r->original_comment_text));
+    SERVICE_TO_MB(f[15], r->reason, sizeof(r->reason));
+    if (n == 19) {
+        r->bbs_line_from = atoi(f[16]);
+        r->bbs_line_to = atoi(f[17]);
+        unescape_lines(f[18]);
+        SERVICE_TO_MB(f[18], r->original_post_body,
+                      sizeof(r->original_post_body));
+    }
+    return r->id > 0;
+}
+
+// The report after the line "OK" of a response, which is freed.
+static int
+report_reply(char *resp, bof_report_t *out)
+{
+    char *nl;
+    int ok = resp && strncmp(resp, "OK\n", 3) == 0 && (nl = strchr(resp, '\n'))
+        && parse_report(nl + 1, out);
+
+    free(resp);
+    return ok;
+}
+
+static bof_error_t
+nest_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                   const bof_create_report_t *req, bof_report_t *out)
+{
+    const bof_post_ref_t *post = &req->post;
+    const fileheader_t *fh = post->bbs_header;
+    char hdr[512], *resp;
+    bof_post_version_t ver = { 0 };
+    bof_report_t r;
+    int comment = req->bbs_floor > 0;
+
+    if (!valid(post) || !actor || !actor->name || !*actor->name ||
+        !req->reason || !*req->reason || req->bbs_floor < 0 ||
+        (comment && !req->bbs_comment_text))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    // The post as reported, by the version of its content in nest.svc
+    // (as nest_post_version_matches() tells it).
+    int32_t modified = 0;
+    if (!fetch_body(post, "-", &modified))
+        return BOF_ERR_COULDNT_FIND_POST;
+    ver.hash = (uint32_t)modified;
+
+    char *f[3] = { to_svc(fh->title), NULL, to_svc(req->reason) };
+    int n = 3;
+    if (comment) {
+        f[1] = to_svc(req->bbs_comment_text);
+        snprintf(hdr, sizeof(hdr), "CREATE_COMMENT_REPORT %s %s %d %s %" PRIu64
+                 " %d %lld %llu %d %d", post->community, fh->filename,
+                 req->bbs_floor, actor->name, uid(actor),
+                 req->violates_instance_rules ? 1 : 0, (long long)ver.size,
+                 (unsigned long long)ver.hash, BOF_REPORT_RATE_MAX,
+                 BOF_REPORT_RATE_WINDOW);
+    } else {
+        int marked = req->bbs_line_from > 0 &&
+            req->bbs_line_to >= req->bbs_line_from;
+        f[1] = f[2];
+        f[2] = to_svc(marked && req->bbs_lines ? req->bbs_lines : "");
+        snprintf(hdr, sizeof(hdr), "CREATE_POST_REPORT %s %s %s %" PRIu64
+                 " %d %lld %llu %d %d %d %d", post->community, fh->filename,
+                 actor->name, uid(actor), req->violates_instance_rules ? 1 : 0,
+                 (long long)ver.size, (unsigned long long)ver.hash,
+                 BOF_REPORT_RATE_MAX, BOF_REPORT_RATE_WINDOW,
+                 marked ? req->bbs_line_from : 0,
+                 marked ? req->bbs_line_to : 0);
+    }
+    resp = svc_call_fields(hdr, f, n);
+    free_fields(f, 3);
+    if (resp && strncmp(resp, "ERR", 3) == 0) {
+        bof_error_t err = strstr(resp, "bbs_already_reported") ?
+            BOF_ERR_BBS_ALREADY_REPORTED : strstr(resp, "rate_limit_error") ?
+            BOF_ERR_RATE_LIMITED : BOF_ERR_COULDNT_CREATE_REPORT;
+        free(resp);
+        return err;
+    }
+    if (!report_reply(resp, &r))
+        return BOF_ERR_COULDNT_CREATE_REPORT;
+    if (out)
+        *out = r;
+    return BOF_OK;
+}
+
+static bof_error_t
+nest_resolve_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                    const bof_resolve_report_t *req, bof_report_t *out)
+{
+    char hdr[256];
+    bof_report_t r;
+
+    if (!req->community || req->report_id <= 0 || !actor || !actor->name ||
+        (req->type != BOF_REPORT_POST && req->type != BOF_REPORT_COMMENT))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    snprintf(hdr, sizeof(hdr), "%s %s %d %d %s\n",
+             req->type == BOF_REPORT_COMMENT ? "RESOLVE_COMMENT_REPORT" :
+             "RESOLVE_POST_REPORT", req->community, req->report_id,
+             req->resolved ? 1 : 0, actor->name);
+    if (!report_reply(svc_call(hdr, NULL, 0, NULL, 0), &r))
+        return BOF_ERR_COULDNT_RESOLVE_REPORT;
+    if (out)
+        *out = r;
+    return BOF_OK;
+}
+
+static bof_error_t
+nest_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                          const bof_bbs_resolve_item_reports_t *req,
+                          int *count)
+{
+    char resp[64];
+    int n = 0;
+
+    if (count)
+        *count = 0;
+    if (!req->community || !req->bbs_post_file || !actor || !actor->name)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (!svc_cmd(resp, sizeof(resp),
+                 "BBS_RESOLVE_ITEM_REPORTS %s %s %d %d %s\n", req->community,
+                 req->bbs_post_file, req->bbs_floor > 0 ? req->bbs_floor : 0,
+                 req->resolved ? 1 : 0, actor->name))
+        return BOF_ERR_COULDNT_RESOLVE_REPORT;
+    sscanf(resp, "OK %d", &n);
+    if (count)
+        *count = n;
+    return BOF_OK;
+}
+
+// The ban in nest.svc, which writes muted/b_<board> in the home of the
+// person itself (its cache).
+static bof_error_t
+nest_ban_from_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                        const bof_ban_from_community_t *req)
+{
+    char hdr[256];
+    char *f[1] = { to_svc(req->reason) };
+
+    snprintf(hdr, sizeof(hdr), "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %d %s",
+             req->community, req->bbs_person, req->bbs_local_user,
+             req->ban ? 1 : 0, req->ban ? (int)req->expires : 0, who(actor));
+    int ok = svc_ok(svc_call_fields(hdr, f, 1), NULL, 0);
+    free_fields(f, 1);
+    return ok ? BOF_OK : BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+}
+
+static bof_error_t
+nest_list_reports(void *ctx GCC_UNUSED, const bof_list_reports_t *req,
+                  bof_list_reports_response_t *out)
+{
+    char hdr[256], *resp, *line, *p;
+    int n = 0, unresolved = 0;
+
+    out->count = 0;
+    out->bbs_unresolved = 0;
+    if (!out->reports || req->limit <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    snprintf(hdr, sizeof(hdr), "LIST_REPORTS %s %d 0 %d\n",
+             req->community ? req->community : "-",
+             req->unresolved_only ? 1 : 0, req->limit);
+    if (!(resp = svc_call(hdr, NULL, 0, NULL, 0)) ||
+        sscanf(resp, "OK %d %d", &n, &unresolved) != 2) {
+        free(resp);
+        return BOF_ERR_UNKNOWN;
+    }
+    p = strchr(resp, '\n');
+    while (p && *++p && out->count < req->limit) {
+        line = p;
+        if ((p = strchr(line, '\n')))
+            *p = '\0';
+        if (parse_report(line, &out->reports[out->count]))
+            out->count++;
+    }
+    out->bbs_unresolved = unresolved;
+    free(resp);
+    return BOF_OK;
+}
+
 static int
 nest_take_community_locked(void *ctx GCC_UNUSED)
 {
@@ -2414,12 +2757,15 @@ const bof_storage_ops_t bof_storage_nest = {
     .edit_comment = nest_edit_comment,
     .delete_comment = nest_delete_comment,
     .remove_comment = nest_remove_comment,
-    // Kept in the files, which nest.svc does not keep.
-    .create_report = bof_fs_create_report,
-    .resolve_report = bof_fs_resolve_report,
-    .write_modlog = bof_fs_write_modlog,
-    .note_modlog_edit = bof_fs_note_modlog_edit,
-    .list_reports = bof_fs_list_reports,
+    // moderation.db of nest.svc; the modlog files are its cache, and the
+    // public one is what moderators edit.
+    .create_report = nest_create_report,
+    .resolve_report = nest_resolve_report,
+    .resolve_item_reports = nest_resolve_item_reports,
+    .ban_from_community = nest_ban_from_community,
+    .write_modlog = nest_write_modlog,
+    .note_modlog_edit = nest_note_modlog_edit,
+    .list_reports = nest_list_reports,
     .list_post_likes = nest_list_post_likes,
     .list_crossposts = nest_list_crossposts,
     .get_crosspost_parent = nest_get_crosspost_parent,

@@ -980,6 +980,9 @@ static const menuitem_t adminlist[] = {
     },
     {search_user_bypwd,
 	PERM_ACCOUNTS|PERM_POLICE_MAN,	"Search User    特殊搜尋使用者"},
+    IF_ENABLED(CONFIG_REPORT_CONTENT,
+    {psb_site_reports,
+	PERM_SYSOP|PERM_POLICE|PERM_POLICE_MAN, "Complaints    站規檢舉"},)
 #ifdef USE_VERIFYDB
     {verifydb_admin_search_display,
 	PERM_ACCOUNTS,			"Verify Search  搜尋認證資料庫"},
@@ -1294,7 +1297,7 @@ static const menuitem_t playlist[] = {
 static const menuitem_t cmdlist[] = {
     {
 	.submenu = adminlist,
-	.level = PERM_SYSOP|PERM_ACCOUNTS|PERM_BOARDS|PERM_VIEWSYSOP|PERM_ACCTREG|PERM_POLICE_MAN,
+	.level = PERM_SYSOP|PERM_ACCOUNTS|PERM_BOARDS|PERM_VIEWSYSOP|PERM_ACCTREG|PERM_POLICE_MAN|PERM_POLICE,
 	.desc = "0Admin       【 系統維護區 】",
 	.mode = M_ADMIN,
 	.status = "系統維護",

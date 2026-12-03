@@ -58,7 +58,8 @@ void gem_tmp_release(const char *path);
 /* acl */
 time4_t is_user_muted_by_board(const char *user, const char *board);
 time4_t is_muted_by_board(const char *board);
-int mute_user_for_board(const char *user, const char *board, time4_t expire, const char *reason);
+int mute_user_for_board(const char *user, const char *board, time4_t expire,
+                        const char *reason, const struct bof_modlog_t *log);
 int edit_muted_list_for_board(const char *board);
 int edit_user_acl_for_board(const char *uid, const char *board);
 /* Modlog (ºÞ²z¬ö¿ý): see docs/modlog.md */
@@ -118,6 +119,8 @@ int edit_title(int ent, fileheader_t *fhdr, const char *direct);
 int whereami(void);
 void set_board(void);
 int do_post(int edflags);
+// Deletes (or, for moderators, removes) a post with the usual forms.
+int bbs_remove_post(int ent, fileheader_t *fhdr, char *direct);
 int ReadSelect(void);
 int board_select(void);
 int enter_digest_at(const char *name);
@@ -301,9 +304,16 @@ int psb_comment_editor(const char *board, const char *direct, int ent,
 void psb_comment_line(char *dst, size_t sz, const char *s);
 int psb_has_my_comments(const char *board, const char *direct, int ent,
                         const fileheader_t *fh);
-int psb_pick_comment(const char *board, const char *direct, int ent,
-                     const fileheader_t *fh, bof_comment_t *out);
+// Up to max comments of the post to report, picked by the user, into out;
+// returns how many.
+int psb_pick_comments(const char *board, const char *direct, int ent,
+                      const struct fileheader_t *fh, struct bof_comment_t *out,
+                      int max);
+// Lets the user mark the lines of the post at path to report.
+int psb_pick_lines(const char *title, const char *path, int *from, int *to,
+                   char *quote, size_t qsz);
 int psb_reports(const char *board);
+int psb_site_reports(void);
 int board_open_reports(const char *board);
 
 /* chc */

@@ -4358,6 +4358,12 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     return FULLUPDATE;
 }
 
+int
+bbs_remove_post(int ent, fileheader_t *fhdr, char *direct)
+{
+    return del_post(ent, fhdr, direct);
+}
+
 static int  // Ptt: 修石頭文
 show_filename(int ent GCC_UNUSED, const fileheader_t * fhdr,
               const char *direct GCC_UNUSED)
@@ -5418,72 +5424,132 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
 static int
 report_post(int ent, fileheader_t *fhdr, const char *direct)
 {
-    bof_comment_t c;
-    char reason[MODLOG_REASON_LEN], full[STRLEN];
+    // The comments to report, each a report of its own with the same
+    // reason (as Lemmy has a report per comment); no more than may be
+    // made at once.
+    bof_comment_t picked[BOF_REPORT_RATE_MAX];
+    int npicked = 0;
+    // The reason, with its kind before it, fits bof_report_t.reason.
+    char reason[sizeof(((bof_report_t *)0)->reason) - 16];
+    char full[sizeof(((bof_report_t *)0)->reason)];
     const char *kind;
-    int site_rule = 0, floor = 0;
+    // The lines of the post marked, and what they say.
+    char lines[sizeof(((bof_report_t *)0)->original_post_body)] = "";
+    int site_rule = 0, y = 2, from = 0, to = 0;
 
     if (currstat == RMAIL || !HasUserPerm(PERM_LOGINOK) ||
         fhdr->filename[0] == '.' || !fhdr->filename[0])
         return DONOTHING;
 
-    int ans = vans("檢舉: [1] 這篇文章 [2] 文章中的" COMMENT_STR " [q] 取消: ");
+    int ans = vans("檢舉: (1)這篇文章 (2)文章中的" COMMENT_STR " [q]取消: ");
     if (ans == '2') {
-        if (!psb_pick_comment(currboard, direct, ent, fhdr, &c))
+        if (!(npicked = psb_pick_comments(currboard, direct, ent, fhdr, picked,
+                                          ARRAY_SIZE(picked))))
             return FULLUPDATE;
-        floor = c.bbs_floor;
-    } else if (ans != '1') {
+    } else if (ans == '1') {
+        // The body as bof gives it, so the lines are counted as the
+        // moderators see them.
+        char body[PATHLEN];
+        bof_post_version_t ver;
+        bof_post_ref_t ref = bof_ref(direct, ent, fhdr);
+        int ok;
+        scratch_path(body, sizeof(body), "report.pick");
+        if (bof_bbs_get_post_body(&ref, body, &ver) != BOF_OK) {
+            vmsg("無法讀取文章。");
+            return FULLUPDATE;
+        }
+        ok = psb_pick_lines(fhdr->title, body, &from, &to, lines,
+                            sizeof(lines));
+        unlink(body);
+        if (!ok)
+            return FULLUPDATE;
+    } else {
         return FULLUPDATE;
     }
 
     clear();
-    vs_hdr2(floor ? "檢舉" COMMENT_STR : "檢舉文章", currboard);
-    mvprints(2, 0, "文章: %.*s", t_columns - 8, fhdr->title);
-    if (floor) {
-        char line[sizeof(c.content)];
-        psb_comment_line(line, sizeof(line), c.content);
-        mvprints(3, 0, COMMENT_STR " #%d %s: %.*s", floor, c.creator,
-                 t_columns > 30 ? t_columns - 30 : 0, line);
+    vs_hdr2(npicked ? "檢舉" COMMENT_STR : "檢舉文章", currboard);
+    mvprints(y++, 0, "文章: %.*s", t_columns - 8, fhdr->title);
+    if (from > 0)
+        mvprints(y++, 0, "標出: 第 %d～%d 行", from, to);
+    for (int i = 0; i < npicked; i++) {
+        char line[sizeof(picked[i].content)];
+        psb_comment_line(line, sizeof(line), picked[i].content);
+        mvprints(y++, 0, COMMENT_STR " #%d %s: %.*s", picked[i].bbs_floor,
+                 picked[i].creator, t_columns > 30 ? t_columns - 30 : 0, line);
     }
-    mvouts(5, 0, "檢舉會送給本看板的板主，板主不會看到檢舉人是誰。\n"
-           "違反站規的檢舉，站方也看得到。請勿濫用。");
-    ans = vans("類別: [1] 違反板規 [2] 違反站規 [3] 其他 [q] 取消: ");
+    mvouts(y + 1, 0, "檢舉會送給本看板的板主，板主不會看到檢舉人是誰；\n"
+           "違反站規的檢舉則只送給站方。請勿濫用。");
+    // The kinds as Lemmy's clients offer them (Breaks Community Rules,
+    // Spam or Abuse, a custom reason), kept as the same words so that the
+    // reports of a post are counted by kind; the site's rules are
+    // violates_instance_rules.
+    ans = vans("類別: (1)違反板規 (2)違反站規 (3)廣告或騷擾 (4)其他 [q]取消: ");
     switch (ans) {
-    case '1': kind = "違反板規"; break;
-    case '2': kind = "違反站規"; site_rule = 1; break;
-    case '3': kind = "其他"; break;
+    case '1': kind = REPORT_KIND_RULES; break;
+    case '2': kind = REPORT_KIND_SITE; site_rule = 1; break;
+    case '3': kind = REPORT_KIND_SPAM; break;
+    case '4': kind = NULL; break;
     default: return FULLUPDATE;
     }
-    if (!getdata(b_lines - 2, 0, "理由: ", reason, sizeof(reason), DOECHO) ||
-        !*reason)
+    reason[0] = '\0';
+    vtextarea_opts_t opts = {
+        .line_prompt = kind ?
+            ANSI_COLOR(1;36) "補充說明" ANSI_RESET " (可不填，直接 Enter 送出；TAB/^O 改為多行)" :
+            ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET " (TAB/^O 改為多行)",
+        .prompt = ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET
+            " (Enter換行, ^X送出, ^C取消)",
+        .caption = " 檢舉理由 ",
+        .max_rows = 6,
+    };
+    // A kind needs no more (an empty one cannot be told from giving up:
+    // the confirmation below is where to give up).
+    if ((vtextarea(reason, sizeof(reason), &opts) <= 0 || !*reason) && !kind)
         return FULLUPDATE;
-    snprintf(full, sizeof(full), "%s: %s", kind, reason);
+    // Kept as one line, as the lists show it.
+    for (char *p = reason; *p; p++)
+        if (*p == '\n')
+            *p = ' ';
+    if (!kind)
+        strlcpy(full, reason, sizeof(full));
+    else if (*reason)
+        snprintf(full, sizeof(full), "%s: %s", kind, reason);
+    else
+        strlcpy(full, kind, sizeof(full));
     if (vans("確定要送出檢舉嗎？[y/N] ") != 'y')
         return FULLUPDATE;
 
     bof_actor_t me = bof_me();
-    bof_create_report_t req = {
-        .post = bof_ref(direct, ent, fhdr), .bbs_floor = floor,
-        .bbs_comment_text = floor ? c.content : NULL, .reason = full,
-        .bbs_site_rule = site_rule,
-    };
-    switch (bof_create_report(&me, &req, NULL)) {
-    case BOF_OK:
-        vmsg("檢舉已送出，謝謝。");
-        break;
-    case BOF_ERR_BBS_ALREADY_REPORTED:
-        vmsg("您已檢舉過，板主尚未處理。");
-        break;
-    case BOF_ERR_RATE_LIMITED:
-        vmsg("檢舉太頻繁，請稍後再試。");
-        break;
-    case BOF_ERR_COULDNT_FIND_POST:
-        vmsg("文章已不存在。");
-        break;
-    default:
-        vmsg("檢舉失敗，請稍後再試。");
-        break;
+    int sent = 0, already = 0;
+    bof_error_t err = BOF_OK;
+    for (int i = 0; i < (npicked ? npicked : 1); i++) {
+        bof_create_report_t req = {
+            .post = bof_ref(direct, ent, fhdr),
+            .bbs_floor = npicked ? picked[i].bbs_floor : 0,
+            .bbs_comment_text = npicked ? picked[i].content : NULL,
+            .reason = full, .violates_instance_rules = site_rule,
+            .bbs_line_from = from, .bbs_line_to = to, .bbs_lines = lines,
+        };
+        bof_error_t e = bof_create_report(&me, &req, NULL);
+        if (e == BOF_OK)
+            sent++;
+        else if (e == BOF_ERR_BBS_ALREADY_REPORTED)
+            already++;
+        else
+            err = e;
     }
+    if (err == BOF_ERR_RATE_LIMITED)
+        vmsgf("已送出 %d 件；檢舉太頻繁，其餘請稍後再試。", sent);
+    else if (err == BOF_ERR_COULDNT_FIND_POST)
+        vmsg("文章已不存在。");
+    else if (err != BOF_OK)
+        vmsgf("已送出 %d 件；其餘檢舉失敗，請稍後再試。", sent);
+    else if (already && !sent)
+        vmsg("您已檢舉過，板主尚未處理。");
+    else if (already)
+        vmsgf("已送出 %d 件 (%d 件您已檢舉過)，謝謝。", sent, already);
+    else
+        vmsg("檢舉已送出，謝謝。");
     return FULLUPDATE;
 }
 

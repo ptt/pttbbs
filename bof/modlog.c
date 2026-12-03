@@ -51,6 +51,9 @@ bof_modlog_init(bof_modlog_t *m, const char *fmt, ...)
     m->first[0] = '\0';
     m->first_lines[0] = '\0';
     m->reason_audit_only = 0;
+    m->bbs_kind = m->bbs_post_file = NULL;
+    m->bbs_floor = m->bbs_undo = 0;
+    m->bbs_other_person = NULL;
     return m;
 }
 

@@ -1029,7 +1029,7 @@ test_reports(void)
 
     // A post, then a comment of it.
     bof_create_report_t creq = {
-        .post = ref(recs, n), .reason = "spam", .bbs_site_rule = 1,
+        .post = ref(recs, n), .reason = "spam",
     };
     EXPECT_OK(bof_create_report(&reader, &creq, &r));
     EXPECT_INT(r.id, 1);
@@ -1040,7 +1040,6 @@ test_reports(void)
     creq.bbs_floor = 2;
     creq.bbs_comment_text = "rude words";
     creq.reason = "abuse";
-    creq.bbs_site_rule = 0;
     EXPECT_OK(bof_create_report(&reader, &creq, &r));
     EXPECT_INT(r.id, 2);
     EXPECT_INT(r.type, BOF_REPORT_COMMENT);
@@ -1052,7 +1051,6 @@ test_reports(void)
     EXPECT_INT(list[0].id, 2);
     EXPECT_STR(list[0].original_comment_text, "rude words");
     EXPECT_STR(list[1].creator, "nina");
-    EXPECT_INT(list[1].bbs_site_rule, 1);
     EXPECT(bof_bbs_report_matches_post(DIRPATH, &list[1]));
 
     // Resolve one; it may be reported again then.
@@ -1076,6 +1074,26 @@ test_reports(void)
     // An edited post no longer has the content reported.
     spit(BDIR "/M.1700000091.A.091", "edited\n");
     EXPECT(!bof_bbs_report_matches_post(DIRPATH, &list[0]));
+
+    // The reports of a comment, then of the post and its comments.
+    bof_bbs_resolve_item_reports_t ireq = {
+        .community = BOARD, .bbs_post_file = "M.1700000091.A.091",
+        .bbs_floor = 2, .resolved = 1,
+    };
+    EXPECT_OK(bof_bbs_resolve_item_reports(&mod, &ireq, &n));
+    EXPECT_INT(n, 1);
+    ireq.bbs_floor = 0;
+    EXPECT_OK(bof_bbs_resolve_item_reports(&mod, &ireq, &n));
+    EXPECT_INT(n, 1);
+    lreq.unresolved_only = 0;
+    EXPECT_OK(bof_list_reports(NULL, &lreq, &lres));
+    EXPECT_INT(lres.bbs_unresolved, 0);
+    ireq.resolved = 0;
+    EXPECT_OK(bof_bbs_resolve_item_reports(&mod, &ireq, &n));
+    EXPECT_INT(n, 3);
+    ireq.bbs_post_file = "../x";
+    EXPECT_INT(bof_bbs_resolve_item_reports(&mod, &ireq, &n),
+               BOF_ERR_INVALID_BODY_FIELD);
 }
 
 static void
@@ -1096,9 +1114,21 @@ test_remove_post_modlog(void)
         .post = ref(recs, n), .removed = 1, .reason = "rules",
         .bbs_modlog = &bad, .bbs_modlog_unarchived = &plain,
     };
+    bof_actor_t reader = { .name = "nina" };
+    bof_create_report_t creq = { .post = ref(recs, n), .reason = "spam" };
+    bof_report_t r;
+    EXPECT_OK(bof_create_report(&reader, &creq, &r));
     EXPECT_OK(bof_remove_post(&mod, &req, &res));
     slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf));
     EXPECT(strstr(buf, " BM badpost one: rules\n") != NULL);
+    // Its reports are resolved, as Lemmy does.
+    bof_report_t list[8];
+    bof_list_reports_t lreq = { .community = BOARD, .limit = 8 };
+    bof_list_reports_response_t lres = { .reports = list };
+    EXPECT_OK(bof_list_reports(NULL, &lreq, &lres));
+    EXPECT_INT(list[0].id, r.id);
+    EXPECT_INT(list[0].resolved, 1);
+    EXPECT_STR(list[0].resolver, "boss");
     EXPECT(strstr(buf, "removed one") == NULL);
 
     // Its content gone already: not archived, so the other record.
@@ -1133,7 +1163,7 @@ test_report_limits(void)
     for (int i = 0; i < BOF_REPORT_RATE_MAX; i++) {
         bof_create_report_t req = {
             .post = ref(recs, n - BOF_REPORT_RATE_MAX + i),
-            .reason = "site", .bbs_site_rule = 1,
+            .reason = "site", .violates_instance_rules = 1,
         };
         EXPECT_OK(bof_create_report(&pest, &req, &r));
         EXPECT_STR(r.bbs_community, BOARD);
@@ -1149,7 +1179,13 @@ test_report_limits(void)
     EXPECT_OK(bof_list_reports(NULL, &lreq, &lres));
     EXPECT(lres.count >= BOF_REPORT_RATE_MAX);
     EXPECT_STR(list[0].bbs_community, BOARD);
-    EXPECT_INT(list[0].bbs_site_rule, 1);
+    EXPECT_INT(list[0].violates_instance_rules, 1);
+
+    // The board's list has none of them: they are for the site.
+    lreq.community = BOARD;
+    EXPECT_OK(bof_list_reports(NULL, &lreq, &lres));
+    for (int i = 0; i < lres.count; i++)
+        EXPECT_INT(list[i].violates_instance_rules, 0);
 }
 
 // The last record archived in the time capsule of the board.

@@ -104,6 +104,48 @@ modlog_done(const char *community, const bof_actor_t *actor,
         modlog_write_all(community, actor, reason, 0, m);
 }
 
+// The same for an action on a post (and floor), of kind (see
+// bof_modlog_t.bbs_kind), unless the caller told already.
+static void
+modlog_done_post(const char *community, const bof_actor_t *actor,
+                 const char *reason, const bof_modlog_t *m, const char *kind,
+                 const char *post_file, int floor, int undo)
+{
+    bof_modlog_t r;
+
+    if (!m || m->bbs_kind) {
+        modlog_done(community, actor, reason, m);
+        return;
+    }
+    r = *m;
+    r.bbs_kind = kind;
+    r.bbs_post_file = post_file;
+    r.bbs_floor = floor;
+    r.bbs_undo = undo;
+    modlog_done(community, actor, reason, &r);
+}
+
+#define POST_FILE(ref) ((ref).bbs_header ? (ref).bbs_header->filename : NULL)
+
+// Resolves the reports of what a moderator took down, as Lemmy does: those
+// of the post and its comments (floor 0), or of the comment. A failure
+// leaves them open, for the moderators to resolve.
+static void
+resolve_reports_of(const bof_actor_t *actor, const char *community,
+                   const char *post_file, int floor)
+{
+    const bof_storage_ops_t *b = get_backend();
+    bof_bbs_resolve_item_reports_t req = {
+        .community = community, .bbs_post_file = post_file,
+        .bbs_floor = floor, .resolved = 1,
+    };
+    int n;
+
+    if (b->resolve_item_reports && actor && actor->name && community &&
+        post_file)
+        b->resolve_item_reports(backend_ctx, actor, &req, &n);
+}
+
 /* ------------------------------------------------------------------------
  * The checks of requests, and of an actor with a person
  *
@@ -446,7 +488,8 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
     }
     bof_error_t err = WRITE(edit_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->post.community, actor, NULL, req->bbs_modlog);
+        modlog_done_post(req->post.community, actor, NULL, req->bbs_modlog,
+                         "bbs_edit_post", POST_FILE(req->post), 0, 0);
     return err;
 }
 
@@ -477,8 +520,12 @@ bof_remove_post(const bof_actor_t *actor, const bof_remove_post_t *req,
             (res->bbs_content_result == DELETE_FILE_CONTENT_FAILED ||
              !res->bbs_archived_path[0]))
             m = req->bbs_modlog_unarchived;
-        modlog_done(req->post.community, actor, req->reason, m);
+        modlog_done_post(req->post.community, actor, req->reason, m,
+                         "mod_remove_post", POST_FILE(req->post), 0, 0);
     }
+    if (err == BOF_OK)
+        resolve_reports_of(actor, req->post.community, POST_FILE(req->post),
+                           0);
     return err;
 }
 
@@ -492,7 +539,8 @@ bof_remove_posts(const bof_actor_t *actor, const bof_remove_posts_t *req,
     bof_error_t err = WRITE(remove_posts, count ? count : &local, actor,
                             req);
     if (err == BOF_OK)
-        modlog_done(req->community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->community, actor, req->reason, req->bbs_modlog,
+                         "mod_remove_post", NULL, 0, 0);
     return err;
 }
 
@@ -520,7 +568,10 @@ bof_bbs_restore_post(const bof_actor_t *actor,
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(restore_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->community, actor, req->reason, req->bbs_modlog,
+                         "mod_remove_post",
+                         req->bbs_archived ? req->bbs_archived->filename : NULL,
+                         0, 1);
     return err;
 }
 
@@ -533,7 +584,12 @@ bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(lock_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->post.community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->post.community, actor, req->reason,
+                         req->bbs_modlog, "mod_lock_post",
+                         POST_FILE(req->post), 0, !req->locked);
+    if (err == BOF_OK && req->locked)
+        resolve_reports_of(actor, req->post.community, POST_FILE(req->post),
+                           0);
     return err;
 }
 
@@ -568,7 +624,9 @@ bof_bbs_reset_post_score(const bof_actor_t *actor,
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(reset_post_score, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->post.community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->post.community, actor, req->reason,
+                         req->bbs_modlog, "bbs_reset_post_score",
+                         POST_FILE(req->post), 0, 0);
     return err;
 }
 
@@ -581,7 +639,9 @@ bof_bbs_mask_post(const bof_actor_t *actor, const bof_bbs_mask_post_t *req,
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(mask_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->post.community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->post.community, actor, req->reason,
+                         req->bbs_modlog, "bbs_mask_post",
+                         POST_FILE(req->post), 0, 0);
     return err;
 }
 
@@ -790,7 +850,18 @@ bof_remove_comment(const bof_actor_t *actor, const bof_remove_comment_t *req,
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(remove_comment, out ? out : &local, actor, req);
     if (err == BOF_OK)
-        modlog_done(req->post.community, actor, req->reason, req->bbs_modlog);
+        modlog_done_post(req->post.community, actor, req->reason,
+                         req->bbs_modlog, "mod_remove_comment",
+                         POST_FILE(req->post),
+                         req->bbs_floor > 0 ? req->bbs_floor :
+                         (out ? out : &local)->bbs_floor, !req->removed);
+    if (err == BOF_OK && req->removed) {
+        int floor = req->bbs_floor > 0 ? req->bbs_floor :
+            (out ? out : &local)->bbs_floor;
+        if (floor > 0)
+            resolve_reports_of(actor, req->post.community,
+                               POST_FILE(req->post), floor);
+    }
     return err;
 }
 
@@ -817,6 +888,64 @@ bof_resolve_report(const bof_actor_t *actor, const bof_resolve_report_t *req,
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     return WRITE(resolve_report, out ? out : &local, actor, req);
+}
+
+bof_error_t
+bof_ban_from_community(const bof_actor_t *actor,
+                       const bof_ban_from_community_t *req)
+{
+    const bof_storage_ops_t *b = get_backend();
+    bof_error_t err;
+
+    if (!req->community || !is_valid_existing_brdname(req->community) ||
+        !req->bbs_person || !is_validuserid(req->bbs_person) ||
+        (req->ban && req->expires <= 0))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    if (!b->ban_from_community)
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+    take_community_locked();
+    err = b->ban_from_community(backend_ctx, actor, req);
+    if (err != BOF_OK && take_community_locked())
+        err = BOF_ERR_BBS_COMMUNITY_LOCKED;
+    last_write_error = err;
+    if (err == BOF_OK && req->bbs_modlog && actor) {
+        bof_modlog_t r = *req->bbs_modlog;
+        if (!r.bbs_kind) {
+            r.bbs_kind = "mod_ban_from_community";
+            r.bbs_other_person = req->bbs_person;
+            r.bbs_undo = !req->ban;
+        }
+        modlog_done(req->community, actor, req->reason, &r);
+    }
+    return err;
+}
+
+bof_error_t
+bof_bbs_resolve_item_reports(const bof_actor_t *actor,
+                             const bof_bbs_resolve_item_reports_t *req,
+                             int *count)
+{
+    int local;
+    if (!req->community || !is_valid_existing_brdname(req->community) ||
+        !req->bbs_post_file || !bof_bbs_valid_post_file(req->bbs_post_file))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    return WRITE(resolve_item_reports, count ? count : &local, actor, req);
+}
+
+int
+bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r)
+{
+    fileheader_t fh;
+    bof_post_version_t ver = { .size = r->bbs_size, .hash = r->bbs_hash };
+
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.filename, r->bbs_post_file, sizeof(fh.filename));
+    bof_post_ref_t post = {
+        .community = r->bbs_community, .bbs_dir = bbs_dir, .bbs_header = &fh,
+    };
+    return bof_bbs_post_version_matches(&post, &ver);
 }
 
 int
