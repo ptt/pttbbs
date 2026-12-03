@@ -40,6 +40,7 @@ import (
 // the backup of the engine whose data dir holds it. Pebble only keeps
 // community IDs, so the names and shards of the communities exist only in
 // communities.db, and no rebuild can recover them: it must be backed up.
+// The modlog and the reports (moderation.pebble) go along.
 //
 // To restore, stop nest.svc, put the Pebble DBs (and communities.db) back in
 // place of the engine's, remove its meta.sqlite3 (with -wal and -shm), and
@@ -139,6 +140,10 @@ func backupEngines(engines []*Engine, dest string, sharded bool) ([]string, erro
 		if err := reg.Backup(filepath.Join(tmpDirs[owner], CommunitiesDBName)); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("backup %s: %w", CommunitiesDBName, err)
+		}
+		if err := reg.Moderation().Backup(tmpDirs[owner]); err != nil {
+			cleanup()
+			return nil, err
 		}
 	}
 	for i, tmp := range tmpDirs {

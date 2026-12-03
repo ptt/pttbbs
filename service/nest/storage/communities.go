@@ -58,6 +58,8 @@ type CommunityRegistry struct {
 
 	locks map[int64]CommunityLock // see communitylock.go
 
+	moderation *ModerationStore // moderation.pebble, next to communities.db
+
 	// assignShard chooses the shard of a new community; nil means 0.
 	assignShard ShardAssigner
 }
@@ -148,6 +150,10 @@ func OpenCommunityRegistry(dataDir string) (*CommunityRegistry, error) {
 		db.Close()
 		return nil, fmt.Errorf("load community registry failed: %w", err)
 	}
+	if r.moderation, err = OpenModerationStore(dataDir); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -213,7 +219,16 @@ func (r *CommunityRegistry) load() error {
 
 // Close closes the registry database.
 func (r *CommunityRegistry) Close() error {
-	return r.db.Close()
+	err := r.moderation.Close()
+	if cerr := r.db.Close(); cerr != nil {
+		err = cerr
+	}
+	return err
+}
+
+// Moderation returns the modlog and the reports (moderation.pebble).
+func (r *CommunityRegistry) Moderation() *ModerationStore {
+	return r.moderation
 }
 
 // Dir returns the directory that holds communities.db.
