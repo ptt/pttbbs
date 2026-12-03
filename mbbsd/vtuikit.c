@@ -1738,10 +1738,16 @@ int
 // is no scrolling or paging. The caller places it (opts y, x; by default it
 // pops up from the bottom). It grows as rows are added and never shrinks,
 // which would have to redraw what is under it.
+//
+// Rows are drawn like ruled paper, width + 1 columns each: the text in
+// reverse, the room left as dim '_'. A soft wrapped row is reverse to its
+// end, a row ended by Enter has one reverse cell (the line break) after its
+// text, and the last row of the text a plain blank (an empty text, a
+// reverse one).
 // -----------------------------------------------------------------------------
 
 #define VTA_MIN_ROWS    (2)
-#define VCLR_TEXTAREA_EMPTY ANSI_COLOR(0;34;47)   // '~' on rows past the text
+#define VCLR_TEXTAREA_BLANK ANSI_COLOR(0;1;30)    // the room left in a row
 
 static const cmd_t multiline_cmds[] = {
     { Ctrl('X'),    "送出", "送出內容",                     NULL, 0, CMD_PRIO_MAX, false },
@@ -1957,20 +1963,31 @@ vta_draw(const vta_t *t, const char *prompt, const char *caption,
         outc(' ');
         if (pfx_w == 0)
             outc(' ');
-        // Like an editor, mark the rows past the end of the text.
-        if (r >= t->nrows) {
-            outs(VCLR_TEXTAREA_EMPTY "~");
-            nblank(t->width - 1);
+        int w = 0, fill = 0;
+        if (r < t->nrows) {
+            outs(VCLR_INPUT_FIELD);
+            if (t->end[r] > t->start[r]) {
+                outns(t->text + t->start[r], t->end[r] - t->start[r]);
+                w = vta_col(t, r, t->end[r]);
+            }
+            if (r + 1 < t->nrows && t->start[r + 1] == t->end[r])
+                fill = t->width + 1 - w;            // goes on in the next
+            else if (t->end[r] < t->len && t->text[t->end[r]] == '\n')
+                fill = 1;                           // the line break
+            else if (!t->len)
+                fill = 1;                           // where to type
+            nblank(fill);
             outs(ANSI_RESET);
-            continue;
+            // The end of the text: a plain blank keeps the rule apart from
+            // it, e.g. when the screen is copied.
+            if (!fill) {
+                outc(' ');
+                fill = 1;
+            }
         }
-        outs(VCLR_INPUT_FIELD);
-        int w = 0;
-        if (t->end[r] > t->start[r]) {
-            outns(t->text + t->start[r], t->end[r] - t->start[r]);
-            w = vta_col(t, r, t->end[r]);
-        }
-        nblank(t->width - w);
+        outs(VCLR_TEXTAREA_BLANK);
+        for (int i = w + fill; i < t->width + 1; i++)
+            outc('_');
         outs(ANSI_RESET);
     }
 
@@ -1998,6 +2015,16 @@ vta_output(const vta_t *t, char *out_buf)
     }
     out_buf[n] = '\0';
     return n;
+}
+
+// Whether s has nothing to send: the output drops blanks and blank lines.
+static bool
+vta_is_blank(const char *s)
+{
+    for (; *s; s++)
+        if (*s != ' ' && *s != '\n')
+            return false;
+    return true;
 }
 
 // Asks on row y (over the line prompt), so the text stays in sight.
@@ -2067,7 +2094,7 @@ vta_line(vta_t *t, const char *prompt, const char *line_prefix, int pfx_w,
             ctx.cursor : t->len;
         return -1;
     }
-    if (!line[0])
+    if (vta_is_blank(line))
         return 0;
     return vta_ask(row - 1, x, "確定要送出嗎？[y/N]: ") == 'y';
 }
@@ -2107,7 +2134,8 @@ vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
 
     int pfx_w = *line_prefix ? stream_width(line_prefix) : 0;
     int text_col = x + (pfx_w > 0 ? pfx_w + 1 : 2);
-    int avail = (t_columns > 0 ? t_columns : 80) - text_col - 1;
+    // A column for the line break of a full row, and the last one left.
+    int avail = (t_columns > 0 ? t_columns : 80) - text_col - 2;
     if (line_len <= 0 || line_len > STRLEN - 3)
         line_len = STRLEN - 3;
     if (line_len > avail)
@@ -2297,12 +2325,12 @@ vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
         }
 
         case KEY_ESC: case Ctrl('C'):
-            if (t.len > 0 && vans("確定要放棄嗎？[y/N]: ") != 'y')
+            if (!vta_is_blank(t.text) && vans("確定要放棄嗎？[y/N]: ") != 'y')
                 break;
             goto done;
 
         case Ctrl('X'): {
-            int ans = t.len <= 0 ? 'q' :
+            int ans = vta_is_blank(t.text) ? 'q' :
                 vans("確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ");
             if (ans == 'q' || ans == 'a')
                 goto done;
