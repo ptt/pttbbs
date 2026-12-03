@@ -905,6 +905,7 @@ import "C"
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"unsafe"
@@ -1307,7 +1308,21 @@ func ScanDirReverse(directPath string, predsRaw []byte, numPreds int, maxMatches
 		return nil, 0, false, fmt.Errorf("invalid predicates buffer")
 	}
 
+	// maxMatches may come from a client; C takes an int.
+	if maxMatches > math.MaxInt32 {
+		maxMatches = math.MaxInt32
+	}
 	maxOut := maxMatches
+	// A scan never yields more matches than the records it visits.
+	if st, err := os.Stat(directPath); err == nil {
+		recs := int(st.Size() / int64(FileheaderSize()))
+		if maxDepth > 0 && maxDepth < recs {
+			recs = maxDepth
+		}
+		if maxOut > recs {
+			maxOut = recs
+		}
+	}
 	if maxOut < 1024 {
 		maxOut = 1024
 	}

@@ -3201,6 +3201,14 @@ func (s *Service) computeAndCache(
 	return indices, nil
 }
 
+// tailWindow returns [lo, hi) of n matches for the page offset (counted from
+// the end) holding up to limit; in int64, as both come from clients.
+func tailWindow(n, offset, limit int32) (int32, int32) {
+	lo := max(0, min(int64(offset)+int64(n), int64(n)))
+	hi := max(lo, min(lo+int64(limit), int64(n)))
+	return int32(lo), int32(hi)
+}
+
 func (s *Service) QueryWebSearchTail(
 	peerInfo, clientComm string, source int32,
 	resolvedDirect string, bid int32,
@@ -3256,18 +3264,8 @@ func (s *Service) queryWebSearchTailInternal(
 			act.searchHits.Add(1)
 
 			total := int32(len(indices))
-			wOffset := offset + total
-			if wOffset < 0 {
-				wOffset = 0
-			}
-			var window []int32
-			if wOffset < total && limit > 0 {
-				end := wOffset + limit
-				if end > total {
-					end = total
-				}
-				window = indices[wOffset:end]
-			}
+			lo, hi := tailWindow(total, offset, limit)
+			window := indices[lo:hi]
 			if s.Verbose() >= 2 {
 				peerPrefix := s.formatPeerPrefix(source, conn, peerInfo)
 				log.Printf("[search.svc] [HIT] QueryWebSearchTail: %sboard=%s bid=%d preds=[%s] matches=%d",
@@ -3279,7 +3277,7 @@ func (s *Service) queryWebSearchTailInternal(
 	s.cacheMu.Unlock()
 
 	// Step 2: Cache miss -> Perform fast Reverse Tail Scan!
-	targetMatches := int(-offset)
+	targetMatches := -int(offset)
 	if targetMatches < int(limit) {
 		targetMatches = int(limit)
 	}
@@ -3305,22 +3303,12 @@ func (s *Service) queryWebSearchTailInternal(
 		for i := 0; i < len(revMatches); i++ {
 			chronMatches[i] = revMatches[len(revMatches)-1-i]
 		}
-		wOffset := offset + totalMatches
-		if wOffset < 0 {
-			wOffset = 0
+		n := totalMatches
+		if n > int32(len(chronMatches)) {
+			n = int32(len(chronMatches))
 		}
-		if wOffset < totalMatches && limit > 0 {
-			end := wOffset + limit
-			if end > totalMatches {
-				end = totalMatches
-			}
-			if end > int32(len(chronMatches)) {
-				end = int32(len(chronMatches))
-			}
-			if wOffset < end {
-				window = chronMatches[wOffset:end]
-			}
-		}
+		lo, hi := tailWindow(n, offset, limit)
+		window = chronMatches[lo:hi]
 	} else {
 		// Stopped early: revMatches contains targetMatches newest matches in reverse chronological order.
 		// Slice requested page from revMatches:
