@@ -789,6 +789,9 @@ func TestServerIPC(t *testing.T) {
 		{fmt.Sprintf("RECOVER_COMMENT %d", firstCommentID), "OK"},
 		{"REMOVE_COMMENT 999 sysop 0 spam", "ERR"},
 		{"RECOVER_COMMENT x", "ERR"},
+		// Blank text, as Lemmy's invalid_body_field.
+		{"CREATE_COMMENT gossiping M.1727800000.A.003 piaip 777111 140.112.1.1 0 2\n ", "ERR invalid_body_field"},
+		{fmt.Sprintf("EDIT_COMMENT %d piaip 777111 3\n \n", firstCommentID), "ERR invalid_body_field"},
 	} {
 		c, _ := net.Dial("unix", sockPath)
 		c.Write([]byte(tc.cmd + "\n"))

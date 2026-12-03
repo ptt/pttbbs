@@ -607,6 +607,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		commentContent := string(contentBytes)
 		commentContent = strings.ReplaceAll(commentContent, "\r\n", "\n")
 		commentContent = strings.ReplaceAll(commentContent, "\r", "\n")
+		if blankComment(conn, commentContent) {
+			return
+		}
 
 		var legType uint8 = model.LegacyTypeArrow
 		if len(parts) >= 9 {
@@ -1660,6 +1663,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 		newContent := string(contentBytes)
 
+		if blankComment(conn, newContent) {
+			return
+		}
 		rev, err := s.storage.UpdateComment(postID, seqVal, newContent, editor, editorID)
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
@@ -1700,6 +1706,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		if p == nil {
 			conn.Write([]byte(fmt.Sprintf("ERR post not found: %s/%s\n", community, postFile)))
+			return
+		}
+		if blankComment(conn, newContent) {
 			return
 		}
 		rev, err := s.storage.UpdateComment(p.ID, uint32(seqVal), newContent, editor, editorID)
@@ -2742,6 +2751,16 @@ func (s *Server) commentArgs(conn net.Conn, cmd string, parts []string, n int) (
 		return nil, nil, false
 	}
 	return c, parts[4:], true
+}
+
+// blankComment answers ERR invalid_body_field (as Lemmy) if content has
+// nothing left once normalized; a comment is taken down, not emptied.
+func blankComment(conn net.Conn, content string) bool {
+	if model.NormalizeComment(content) != "" {
+		return false
+	}
+	conn.Write([]byte("ERR invalid_body_field\n"))
+	return true
 }
 
 // reasonArg is the reason given as the rest of a command (in UTF-8, or in
