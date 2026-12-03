@@ -1094,7 +1094,7 @@ func DecodeRFC822CrosspostOrigin(val []byte) (*CrosspostOrigin, error) {
 func RenderLegacyComment(c *Comment) string {
 	if c.DeletedOrRemoved() {
 		cleanReason := strings.TrimSpace(c.Reason)
-		isSelf := c.Deleted || cleanReason == "自刪"
+		isSelf := !c.Removed && (c.Deleted || cleanReason == "自刪")
 		if isSelf {
 			if cleanReason != "" && cleanReason != "自刪" {
 				return fmt.Sprintf("\x1b[1;30m[此推文已被刪除: %s]\x1b[m\n", cleanReason)

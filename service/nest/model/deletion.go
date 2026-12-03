@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// Deletion is how a post or comment was taken down, as in Lemmy: either
-// deleted by its creator, or removed by a moderator (or the system), who
-// may give a reason.
+// Deletion is how a post or comment was taken down, as in Lemmy: deleted
+// by its creator, removed by a moderator (or the system), who may give a
+// reason, or both; each is undone on its own.
 type Deletion struct {
 	Deleted       bool     `json:"deleted,omitempty"`         // deleted by its creator
 	Removed       bool     `json:"removed,omitempty"`         // removed by a moderator or the system
@@ -40,7 +40,7 @@ func IsCreator(creatorName string, creatorID PersonID, byName string, byID Perso
 // if that is its creator, and as removed (for reason) otherwise.
 func (d *Deletion) Delete(creatorName string, creatorID PersonID, byName string, byID PersonID, reason string, at int64) {
 	if IsCreator(creatorName, creatorID, byName, byID) {
-		*d = Deletion{DeletedAt: at, Deleted: true}
+		d.Deleted, d.DeletedAt = true, at
 		return
 	}
 	d.Remove(byName, byID, reason, at)
@@ -50,11 +50,20 @@ func (d *Deletion) Delete(creatorName string, creatorID PersonID, byName string,
 // system) byName / byID, for reason, even if that is its creator (Lemmy's
 // RemovePost and RemoveComment).
 func (d *Deletion) Remove(byName string, byID PersonID, reason string, at int64) {
-	*d = Deletion{DeletedAt: at, Removed: true}
+	d.Removed, d.DeletedAt = true, at
 	d.ModPersonName, d.ModPersonID, d.Reason = HeaderValue(byName), byID, HeaderValue(reason)
 }
 
-// Restore undoes Delete.
+// Unremove undoes Remove (Lemmy's removed: false); a delete by its creator
+// stays.
+func (d *Deletion) Unremove() {
+	d.Removed, d.ModPersonName, d.ModPersonID, d.Reason = false, "", 0, ""
+	if !d.Deleted {
+		d.DeletedAt = 0
+	}
+}
+
+// Restore undoes both Delete and Remove.
 func (d *Deletion) Restore() {
 	*d = Deletion{}
 }

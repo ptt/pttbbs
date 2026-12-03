@@ -1915,10 +1915,9 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
         // As the files backend gives a removed one (its note in the file):
         // who wrote it, and nothing of what it said.
         if (type < 0) {
-            if (type == -2)
-                c->deleted = 1;
-            else
-                c->removed = 1;
+            // -1 removed, -2 deleted, -3 both.
+            c->removed = type != -2;
+            c->deleted = type == -2 || type == -3;
             continue;
         }
         c->bbs_vote = type == 1 ? 1 : type == 2 ? -1 : 0;
@@ -1997,8 +1996,8 @@ nest_get_comment_revisions(void *ctx GCC_UNUSED,
         strlcpy(v->editor, f[2], sizeof(v->editor));
         if (nf >= 6 && (!strcmp(f[3], "edit") || !strcmp(f[3], "delete") ||
                         !strcmp(f[3], "remove") || !strcmp(f[3], "restore"))) {
-            v->bbs_removed = !strcmp(f[3], "remove");
-            v->bbs_taken_down = v->bbs_removed || !strcmp(f[3], "delete");
+            v->deleted = !strcmp(f[3], "delete");
+            v->removed = !strcmp(f[3], "remove");
             v->bbs_restored = !strcmp(f[3], "restore");
             if (strcmp(f[4], "-"))
                 SERVICE_TO_MB(f[4], v->reason, sizeof(v->reason));

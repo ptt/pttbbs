@@ -667,13 +667,13 @@ test_comment_lines_and_revisions(void)
     EXPECT_INT(rres.count, 3);
     EXPECT_INT(revs[0].number, 1);
     EXPECT_STR(revs[0].content, "old\nlines");
-    EXPECT_INT(revs[0].bbs_taken_down, 0);
+    EXPECT_INT(revs[0].deleted + revs[0].removed, 0);
     EXPECT_STR(revs[1].editor, "boss");
-    EXPECT_INT(revs[1].bbs_taken_down, 1);
-    EXPECT_INT(revs[1].bbs_removed, 1);
+    EXPECT_INT(revs[1].deleted, 0);
+    EXPECT_INT(revs[1].removed, 1);
     EXPECT_STR(revs[1].reason, "spam");
     EXPECT_INT(revs[1].edited_at, 1700000100);
-    EXPECT_INT(revs[2].bbs_taken_down, 0);
+    EXPECT_INT(revs[2].deleted + revs[2].removed, 0);
     EXPECT_INT(revs[2].bbs_restored, 1);
     EXPECT_STR(revs[2].reason, "appeal");
     EXPECT_STR(revs[2].content, "bad");
@@ -1361,9 +1361,12 @@ test_comment_checks(void)
     reply("GET_COMMENTS_FILE",
           "OK 3 3\n1\tbob\t1700000000\t-\t-1\tspam\t5\tbad words\n"
           "2\talice\t1700000000/1700000100\t-\t3\t\t6\tab\tabcd\n"
-          "3\tcarol\t1700000000\t-\t-2\t\t7\tmine");
+          "3\tcarol\t1700000000\t-\t-2\t\t7\tmine\n"
+          "4\tdave\t1700000000\t-\t-3\tevading\t8\tboth");
     EXPECT_OK(bof_get_comments(&get, &gres));
-    EXPECT_INT(gres.count, 3);
+    EXPECT_INT(gres.count, 4);
+    EXPECT_INT(cs[3].removed, 1);
+    EXPECT_INT(cs[3].deleted, 1);
     EXPECT_INT(cs[0].removed, 1);
     EXPECT_INT(cs[0].deleted, 0);
     EXPECT_INT(cs[2].removed, 0);

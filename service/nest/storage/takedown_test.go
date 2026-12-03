@@ -94,6 +94,21 @@ func TestRestoreComment(t *testing.T) {
 	if r := revs[1]; r.Action != "restore" || r.EditorName != "boss" || r.EditorID != 7 || r.Reason != "appeal" || r.Content != "by bob" {
 		t.Fatalf("restore revision: %+v", r)
 	}
+
+	// As in Lemmy, a deleted comment may be removed too; restoring it
+	// leaves it deleted.
+	if _, err := e.RemoveComment(p.ID, 2, "boss", 7, "evading"); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := e.GetComments(p.ID, 1, 10); !cs[1].Deleted || !cs[1].Removed || cs[1].Reason != "evading" {
+		t.Fatalf("deleted and removed: %+v", cs[1])
+	}
+	if _, err := e.RestoreComment(p.ID, 2, "boss", 7, "appeal"); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := e.GetComments(p.ID, 1, 10); !cs[1].Deleted || cs[1].Removed || cs[1].Reason != "" {
+		t.Fatalf("restored, still deleted: %+v", cs[1])
+	}
 }
 
 // TestMarkOldRemovals checks that takedowns kept as "delete" before

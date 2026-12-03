@@ -2933,12 +2933,12 @@ pvcm_header(PSB_CTX *ctx) {
     return 0;
 }
 
-// What a comment taken down shows instead: by its creator or a moderator.
+// What a comment taken down shows instead; removed if also deleted.
 static const char *
 psb_comment_gone(const bof_comment_t *c)
 {
-    return c->deleted ? ANSI_COLOR(0;30;47) "<已刪除>" ANSI_RESET :
-           c->removed ? ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET : NULL;
+    return c->removed ? ANSI_COLOR(0;30;47) "<已移除>" ANSI_RESET :
+           c->deleted ? ANSI_COLOR(0;30;47) "<已刪除>" ANSI_RESET : NULL;
 }
 
 static int
@@ -3138,7 +3138,8 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     char reason[MODLOG_REASON_LEN] = "", msg[sizeof(c->content)], ans[3];
 
     ctx->redraw = true;
-    if (psb_comment_gone(c) || !CBRD_IS_BM())
+    // As in Lemmy, one its creator deleted may still be removed.
+    if (c->removed || !CBRD_IS_BM())
         return 0;
     psb_comment_line(msg, sizeof(msg), c->content);
     int y = modlog_form(cx->board, "移除" COMMENT_STR);
@@ -3194,12 +3195,9 @@ pvcm_cmd_restore(cmd_ctx_t *ctx) {
     ctx->redraw = true;
     if (!CBRD_IS_BM())
         return 0;
-    if (c->deleted) {
-        vmsg("原作者自刪的" COMMENT_STR "無法恢復。");
-        return 0;
-    }
     if (!c->removed) {
-        vmsg("此" COMMENT_STR "沒有被移除。");
+        vmsg(c->deleted ? "原作者自刪的" COMMENT_STR "無法恢復。" :
+                          "此" COMMENT_STR "沒有被移除。");
         return 0;
     }
     if (!(rev = calloc(1, sizeof(*rev))))
@@ -3328,8 +3326,8 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
             len += snprintf(buf + len, cap - len,
                             ANSI_COLOR(1;33) "#%d" ANSI_RESET " %s %s %s%s%s\n"
                             "%s\n\n", r->number, Cdatelite(&t), editor,
-                            r->bbs_removed ? "移除" :
-                            r->bbs_taken_down ? "刪除" :
+                            r->removed ? "移除" :
+                            r->deleted ? "刪除" :
                             r->bbs_restored ? "恢復" : "修改",
                             reason[0] ? " 理由: " : "", reason, content);
         }

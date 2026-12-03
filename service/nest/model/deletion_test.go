@@ -6,7 +6,8 @@ package model
 import "testing"
 
 // Delete is a deletion by the creator, else a removal; Remove is always a
-// removal (Lemmy's RemovePost and RemoveComment), even by the creator.
+// removal (Lemmy's RemovePost and RemoveComment), even by the creator. The
+// two are kept apart, as in Lemmy.
 func TestDeleteAndRemove(t *testing.T) {
 	var d Deletion
 	d.Delete("alice", 1, "alice", 1, "ignored", 100)
@@ -14,13 +15,23 @@ func TestDeleteAndRemove(t *testing.T) {
 		t.Fatalf("Delete by its creator: %+v", d)
 	}
 	d.Delete("alice", 1, "boss", 2, "spam", 200)
-	if d.Deleted || !d.Removed || d.ModPersonName != "boss" || d.ModPersonID != 2 || d.Reason != "spam" {
+	if !d.Deleted || !d.Removed || d.ModPersonName != "boss" || d.ModPersonID != 2 || d.Reason != "spam" {
 		t.Fatalf("Delete by another person: %+v", d)
 	}
+	d.Unremove()
+	if !d.Deleted || d.Removed || d.ModPersonName != "" || d.Reason != "" || d.DeletedAt != 200 {
+		t.Fatalf("Unremove: %+v", d)
+	}
+	d = Deletion{}
 	d.Remove("alice", 1, "own rules", 300)
 	if d.Deleted || !d.Removed || d.ModPersonName != "alice" || d.Reason != "own rules" || d.DeletedAt != 300 {
 		t.Fatalf("Remove by its creator: %+v", d)
 	}
+	d.Unremove()
+	if d.DeletedOrRemoved() || d.DeletedAt != 0 {
+		t.Fatalf("Unremove of a removal: %+v", d)
+	}
+	d.Remove("alice", 1, "own rules", 300)
 	d.Restore()
 	if d.DeletedOrRemoved() {
 		t.Fatalf("Restore: %+v", d)

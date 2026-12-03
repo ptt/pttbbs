@@ -1906,7 +1906,7 @@ func printCommentsTable(resp string, payload []byte) {
 		content := strings.Join(cols[7:], " / ")
 		status := "ACTIVE"
 		switch typeVal {
-		case -1:
+		case -1, -3:
 			status = "REMOVED"
 			if reason != "" {
 				content = "[" + toTerm(reason) + "] " + content

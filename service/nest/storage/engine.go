@@ -2438,8 +2438,9 @@ func FormatCommentBlock(p *model.Post, c *model.Comment) string {
 			cleanReason = big5uao.Decode([]byte(cleanReason))
 		}
 		cleanReason = strings.TrimSpace(cleanReason)
-		// Lemmy's words: deleted by its creator, removed by a moderator.
-		if c.Deleted || cleanReason == "自刪" {
+		// Lemmy's words: deleted by its creator, removed by a moderator
+		// (shown if both).
+		if !c.Removed && (c.Deleted || cleanReason == "自刪") {
 			return head(marks+commentDeletedMark, "留言已刪除")
 		}
 		msg := "留言已移除"
@@ -3129,23 +3130,24 @@ func (e *Engine) takeDownComment(postID uint64, seq uint32, deleterName string, 
 	if err != nil {
 		return 0, err
 	}
-	if currentComment.DeletedOrRemoved() {
-		return 0, nil // Already deleted
-	}
 	if deleterName == "" {
 		deleterName, deleterID = currentComment.CreatorName, currentComment.CreatorID
+	}
+	// Deleted by its creator or removed by a moderator (as Deletion.Delete
+	// tells them); as in Lemmy, a deleted comment may still be removed.
+	action := "delete"
+	if remove || !model.IsCreator(currentComment.CreatorName, currentComment.CreatorID, deleterName, deleterID) {
+		action = "remove"
+	}
+	if (action == "remove" && currentComment.Removed) || (action == "delete" && currentComment.Deleted) {
+		return 0, nil // Already taken down so
 	}
 
 	// 1. Determine next revision
 	nextRev := e.nextCommentRevision(postID, seq)
 
-	// 2. Archive previous version into historyDB, as deleted by its
-	// creator or removed by a moderator (as Deletion.Delete tells them).
+	// 2. Archive previous version into historyDB.
 	now := time.Now().Unix()
-	action := "delete"
-	if remove || !model.IsCreator(currentComment.CreatorName, currentComment.CreatorID, deleterName, deleterID) {
-		action = "remove"
-	}
 	revRecord := &model.CommentRevision{
 		PostID:      postID,
 		Sequence:    seq,
@@ -3232,7 +3234,7 @@ var ErrCommentNotRemoved = errors.New("couldnt_find_comment")
 
 // RestoreComment brings back a comment a moderator removed, as modName /
 // modID for reason (Lemmy's RemoveComment, removed: false), noted in its
-// history as its removal was. One its creator deleted stays deleted.
+// history as its removal was. A delete by its creator stays.
 func (e *Engine) RestoreComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error) {
 	defer e.forgetCommentLines(postID)
 	cKey := model.EncodeCommentKey(postID, seq)
@@ -3270,7 +3272,7 @@ func (e *Engine) RestoreComment(postID uint64, seq uint32, modName string, modID
 		return 0, fmt.Errorf("write comment history failed: %w", err)
 	}
 
-	c.Deletion.Restore()
+	c.Deletion.Unremove()
 	if err := e.commentsDB.Set(cKey, model.EncodeRFC822Comment(c), pebble.NoSync); err != nil {
 		return 0, fmt.Errorf("restore comment failed: %w", err)
 	}
@@ -3885,7 +3887,7 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 			cleanReason = big5uao.Decode([]byte(cleanReason))
 		}
 		cleanReason = strings.TrimSpace(cleanReason)
-		isSelf := c.Deleted || cleanReason == "自刪"
+		isSelf := !c.Removed && (c.Deleted || cleanReason == "自刪")
 		var s string
 		if isSelf {
 			if cleanReason != "" && cleanReason != "自刪" {

@@ -2757,18 +2757,21 @@ func reasonArg(args []string) string {
 // formatTSVComment formats a comment as one line of GET_COMMENTS:
 // <seq> <creator_name> <created_at>[/<modified_at>] <ip> <type> <reason>
 // <comment_id> <content lines...>, tab-separated, where modified_at is there
-// only if the comment was edited, type is -1 for one a moderator removed
-// and -2 for one its creator deleted, and ip is "-" if unknown (or not
-// given).
+// only if the comment was edited, type is -1 for one a moderator removed,
+// -2 for one its creator deleted and -3 for both (Lemmy keeps them apart),
+// and ip is "-" if unknown (or not given).
 func formatTSVComment(c *model.Comment) string {
 	cleanReason := strings.ReplaceAll(strings.TrimRight(c.Reason, "\r\n"), "\t", " ")
 	if !utf8.ValidString(cleanReason) {
 		cleanReason = big5uao.Decode([]byte(cleanReason))
 	}
 	typeVal := int(c.LegacyType)
-	if c.Removed {
+	switch {
+	case c.Removed && c.Deleted:
+		typeVal = -3
+	case c.Removed:
 		typeVal = -1
-	} else if c.Deleted {
+	case c.Deleted:
 		typeVal = -2
 	}
 
