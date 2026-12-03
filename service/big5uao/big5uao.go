@@ -199,14 +199,29 @@ func DecodeString(s string) string {
 
 // Encode converts a Go UTF-8 string to Big5-UAO byte slice (fast path).
 func Encode(s string) []byte {
+	out, _ := EncodeLossy(s)
+	return out
+}
+
+// EncodeLossy is Encode, also telling how many characters (or bytes that
+// are not UTF-8) became '?'.
+func EncodeLossy(s string) ([]byte, int) {
 	if len(s) == 0 {
-		return []byte{}
+		return []byte{}, 0
 	}
+	lost := 0
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); {
+		if c := s[i]; c < 0x80 {
+			// u2bTable has 0 for NUL, as for what Big5-UAO lacks.
+			out = append(out, c)
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			out = append(out, '?')
+			lost++
 			i++
 			continue
 		}
@@ -218,6 +233,7 @@ func Encode(s string) []byte {
 		}
 		if b5 == 0 {
 			b5 = '?'
+			lost++
 		}
 		if b5 > 0xFF {
 			out = append(out, byte(b5>>8), byte(b5&0xFF))
@@ -225,7 +241,7 @@ func Encode(s string) []byte {
 			out = append(out, byte(b5))
 		}
 	}
-	return out
+	return out, lost
 }
 
 // EncodeString converts a Go UTF-8 string to Big5-UAO string.

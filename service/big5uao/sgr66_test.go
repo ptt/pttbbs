@@ -42,3 +42,21 @@ func TestMergeSGR66(t *testing.T) {
 		}
 	}
 }
+
+func TestIsBig5UAOAndEncodeLossy(t *testing.T) {
+	for in, want := range map[string]bool{
+		"\xa4\xa4":          true,
+		"a\xa4\x1b[31m\xa4": true,
+		"plain":             false,
+		"\xe4\xb8\xad":      false, // UTF-8
+		"\xa4\xa4\xff\xff":  false,
+		"\xa4":              false,
+	} {
+		if got := IsBig5UAO([]byte(in)); got != want {
+			t.Errorf("IsBig5UAO(%q) = %v", in, got)
+		}
+	}
+	if out, lost := EncodeLossy("中\U0001F600?x\x00\xff"); string(out) != "\xa4\xa4??x\x00?" || lost != 2 {
+		t.Errorf("EncodeLossy = %q, %d", out, lost)
+	}
+}

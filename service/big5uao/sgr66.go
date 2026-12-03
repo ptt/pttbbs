@@ -129,24 +129,41 @@ func validUAO(hi, lo byte) bool {
 	return u != 0 && u != b5
 }
 
-// MergeSGR66 rewrites the Big5-UAO characters split by ANSI colors (two
-// colors in one character) as SGR 66 before the character, keeping Big5.
-// As upgrade/convert_sgr_66, it changes only valid Big5-UAO that is not
-// UTF-8 and has such a character; else it returns buf and false.
-func MergeSGR66(buf []byte) ([]byte, bool) {
-	split := false
+// scanUAO tells whether buf is Big5-UAO with at least one DBCS character
+// (characters split by SGR allowed) and not UTF-8, and whether any is split.
+func scanUAO(buf []byte) (ok, split bool) {
+	dbcs := false
 	for i := 0; i < len(buf); i++ {
 		if buf[i] < 0x80 {
 			continue
 		}
 		j, sgrs := splitDBCS(buf, i)
 		if j < 0 || !validUAO(buf[i], buf[j]) {
-			return buf, false
+			return false, false
 		}
+		dbcs = true
 		split = split || sgrs > 0
 		i = j
 	}
-	if !split || utf8.Valid(buf) {
+	if !dbcs || utf8.Valid(buf) {
+		return false, false
+	}
+	return true, split
+}
+
+// IsBig5UAO tells whether buf is Big5-UAO text (as upgrade/convert_utf8
+// takes it): valid, with a DBCS character, and not UTF-8.
+func IsBig5UAO(buf []byte) bool {
+	ok, _ := scanUAO(buf)
+	return ok
+}
+
+// MergeSGR66 rewrites the Big5-UAO characters split by ANSI colors (two
+// colors in one character) as SGR 66 before the character, keeping Big5.
+// As upgrade/convert_sgr_66, it changes only valid Big5-UAO that is not
+// UTF-8 and has such a character; else it returns buf and false.
+func MergeSGR66(buf []byte) ([]byte, bool) {
+	if ok, split := scanUAO(buf); !ok || !split {
 		return buf, false
 	}
 
