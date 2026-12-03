@@ -31,7 +31,8 @@ log = ~/log/nest.backup.log
 ```
 
 - 註解要自成一行（`nest.svc.conf` 不認行尾的 `#`）。
-- 驗證會把備份整份讀過，放在 NFS 上很慢，所以只排在 `verify` 指定的日子。
+- 驗證的是本機的 checkpoint（複製完才驗），不讀回 `dest` 的那份（NFS 上很慢，
+  複製視為不會出錯）；會整份讀過，所以只排在 `verify` 指定的日子。
 - 每次執行會先鎖 `run/nest.backup.lock`，不會重複跑；輸出附加在 log，
   前後各有一行 `==== 時間 ...`，結尾是 `done` 或 `FAILED (exit N)`。
 - 成功時沒有輸出；失敗時 stderr 印一行指向 log，cron 會寄信。

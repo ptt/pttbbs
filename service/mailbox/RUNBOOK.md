@@ -45,7 +45,7 @@ log = ~/log/mailbox.backup.log
 
 - 跟 `gem.ctl daily-backup` 一樣：先在 `db/mailbox.db/backup/` 做 checkpoint，
   複製到 `dest`（跟上一份相同的 table 用 hard link），`verify` 指定的日子順便
-  驗證，最後只清 `daily-*`。
+  驗證本機的 checkpoint（不讀回 `dest`，NFS 上很慢），最後只清 `daily-*`。
 - 每次執行會先鎖 `run/mailbox.backup.lock`；輸出附加在 log，前後各有一行
   `==== 時間 ...`，結尾是 `done` 或 `FAILED (exit N)`。成功時沒有輸出，失敗時
   stderr 印一行指向 log，cron 會寄信。

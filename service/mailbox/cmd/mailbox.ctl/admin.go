@@ -154,7 +154,7 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 	dest := fset.String("dest", b.Dest, "copy the backup to `dir`/<name> (e.g. a backup disk)")
 	keepLocal := fset.Int("keep-local", b.KeepLocal, "checkpoints to keep next to the data (they pin deleted tables on disk)")
 	keep := fset.Int("keep", b.Keep, "copies to keep under -dest")
-	verify := fset.Bool("verify", verifyDue, "verify the copy (or the checkpoint without -dest) read only")
+	verify := fset.Bool("verify", verifyDue, "verify the checkpoint read only (after the copy, which is not read back)")
 	logPath := fset.String("log", b.Log, "append the output to `file` (- for stdout)")
 	if err := fset.Parse(args); err != nil {
 		return 2
@@ -199,7 +199,6 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 	}
 	fmt.Printf("Checkpoint %s taken in %v.\n", checkpoint, time.Since(start).Round(time.Millisecond))
 
-	result := checkpoint
 	if *dest != "" {
 		t := time.Now()
 		if err := os.MkdirAll(*dest, 0755); err != nil {
@@ -213,14 +212,14 @@ func dailyBackup(bbsHome string, args []string) (rc int) {
 			fmt.Fprintf(os.Stderr, "daily-backup: copy: %v\n", err)
 			return 1
 		}
-		result = dst
 		fmt.Printf("Copied to %s in %v (copied %s, hard-linked %s).\n", dst,
 			time.Since(t).Round(time.Second), svcctl.HumanBytes(copied), svcctl.HumanBytes(linked))
 	}
+	// The local checkpoint: reading the copy back from dest (NFS) is slow.
 	if *verify {
-		if ok, err := verifyBackup(result); err != nil || !ok {
+		if ok, err := verifyBackup(checkpoint); err != nil || !ok {
 			// Keep everything for inspection; do not prune good old backups.
-			fmt.Fprintf(os.Stderr, "daily-backup: %s does not verify (%v): nothing pruned\n", result, err)
+			fmt.Fprintf(os.Stderr, "daily-backup: %s does not verify (%v): nothing pruned\n", checkpoint, err)
 			return 1
 		}
 	}

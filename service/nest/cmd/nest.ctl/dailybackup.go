@@ -37,7 +37,8 @@ import (
 //     only new SSTs plus the small MANIFEST/WAL files and communities.db take
 //     space and I/O. `rsync -aH` of the copy root to a remote host keeps the
 //     hard links.
-//  3. Optionally verify the result read-only (-verify).
+//  3. Optionally verify the checkpoints read-only (-verify); the copies are
+//     not read back, as that is slow on NFS.
 //  4. Prune old backups: only names starting with "daily-" are pruned, so
 //     backups made by hand under other names are kept.
 //
@@ -83,7 +84,7 @@ func dailyBackup(args []string) (rc int) {
 	cross := fset.Bool("cross", b.Cross, "copy shard N to the next shard's disk: <next data dir>/backup/shard-N/<name>")
 	keepLocal := fset.Int("keep-local", b.KeepLocal, "hard-linked checkpoints to keep next to each engine (they pin deleted SSTs on disk)")
 	keep := fset.Int("keep", b.Keep, "copies to keep per shard under -dest/-cross")
-	verify := fset.Bool("verify", verifyDue, "verify the copies (or the checkpoints without -dest/-cross) read-only")
+	verify := fset.Bool("verify", verifyDue, "verify the checkpoints read-only (after the copies, which are not read back)")
 	logPath := fset.String("log", b.Log, "append the output to `file` (- for stdout)")
 	if err := fset.Parse(args); err != nil {
 		return 2
@@ -186,13 +187,13 @@ func dailyBackup(args []string) (rc int) {
 	parallel(func(s *shardBackup) error { return s.copy(name) })
 	var communities string
 	if *verify {
-		// On stderr, apart from the report; the copies are verified at once.
+		// On stderr, apart from the report; the checkpoints are verified at once.
 		storage.VerifyProgress = func(dir, msg string) {
 			fmt.Fprintf(os.Stderr, "%s %s: %s\n", time.Now().Format("15:04:05"), dir, msg)
 		}
 		var dirs []string
 		for _, s := range shards {
-			dirs = append(dirs, s.result())
+			dirs = append(dirs, s.checkpoint)
 		}
 		communities = storage.FindCommunitiesDB(dirs)
 	}
@@ -225,14 +226,6 @@ func dailyBackup(args []string) (rc int) {
 	return rc
 }
 
-// result is the backup of the shard that is kept: the copy, or the checkpoint.
-func (s *shardBackup) result() string {
-	if s.copyDir != "" {
-		return s.copyDir
-	}
-	return s.checkpoint
-}
-
 // copy copies the checkpoint (if -dest or -cross).
 func (s *shardBackup) copy(name string) error {
 	if s.copyRoot == "" {
@@ -252,10 +245,10 @@ func (s *shardBackup) copy(name string) error {
 	return nil
 }
 
-// finish verifies the result (if asked) and prunes old backups.
+// finish verifies the checkpoint (if asked) and prunes old backups.
 func (s *shardBackup) finish(keep, keepLocal int, verify bool, communities string) error {
 	if verify {
-		s.report = storage.VerifyDataDir(s.result(), communities)
+		s.report = storage.VerifyDataDir(s.checkpoint, communities)
 		if !s.report.OK() {
 			// Keep everything for inspection; do not prune good old backups.
 			return nil

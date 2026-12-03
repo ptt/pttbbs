@@ -90,8 +90,8 @@ Where the copies go:
 | `-cross` | `<data dir N+1>/backup/shard-N/<name>` | the loss of one disk (several engines on different physical disks only) |
 
 With `[backup]` as in the sample (`dest = ~/backup/nest`, `verify = sun`:
-Sundays also verify the copies, which reads them all and is slow on NFS;
-`verify = 1` would be monthly), the crontab of user bbs (from `$BBSHOME`)
+Sundays also verify the checkpoints, which reads them all; the copies are
+not read back, as that is slow on NFS; `verify = 1` would be monthly), the crontab of user bbs (from `$BBSHOME`)
 is, e.g.:
 
 ```
