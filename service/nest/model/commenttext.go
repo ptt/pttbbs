@@ -71,36 +71,27 @@ func commentRuneWidth(r rune) int {
 }
 
 // wrapRow returns the bytes of the first row of line s in width columns,
-// as mbs_wrap_row: at least a character, and an English word goes whole to
-// the next row if the row has a space to break at.
+// as mbs_wrap_row: at least a character, broken anywhere but in a double
+// width character.
 func wrapRow(s string, width int) int {
-	i, w, sp, lastASCII := 0, 0, -1, false
+	i, w := 0, 0
 	for i < len(s) {
 		r, cb := utf8.DecodeRuneInString(s[i:])
-		cw := commentRuneWidth(r)
-		if w+cw > width {
+		if w+commentRuneWidth(r) > width {
 			if i == 0 {
 				return cb
 			}
-			break
+			return i
 		}
-		if r == ' ' {
-			sp = i
-		}
-		w += cw
+		w += commentRuneWidth(r)
 		i += cb
-		lastASCII = r < 0x80
-	}
-	if i < len(s) && sp > 0 && lastASCII && s[i-1] != ' ' &&
-		s[i] < 0x80 && s[i] != ' ' {
-		return sp + 1
 	}
 	return i
 }
 
 // WrapComment returns the rows of content as shown (cleanComment) in width
-// columns. A row before a soft wrap keeps the blank it broke at, so the
-// rows of a line joined as they are give the line back.
+// columns. Nothing is dropped at a soft wrap, so the rows of a line joined
+// as they are give the line back.
 func WrapComment(content string, width int) []CommentRow {
 	content = NormalizeComment(cleanComment(content))
 	if content == "" {

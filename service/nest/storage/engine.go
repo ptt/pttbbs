@@ -2416,7 +2416,7 @@ func commentAuthor(name string) string {
 // "*" is the OP (IsSubmitter; Reddit "[S]", Lemmy "OP"), "-" deleted, "!"
 // removed, "~" edited, "+" a further line. The comment is wrapped into rows
 // (model.WrapComment); "\" starts a row that goes on from the one above,
-// which keeps the blank it broke at. The fields before the comment
+// joined to it as it is. The fields before the comment
 // never have "|", so readers parse them forward and print the comment as it
 // comes. Further lines repeat the userid, as PTT's own "→ userid:" lines.
 func FormatCommentBlock(p *model.Post, c *model.Comment) string {

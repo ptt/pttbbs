@@ -1,8 +1,9 @@
 # Rows of a line wrapped as a text box: mbbsd's mbs_wrap_row() (test_wrap)
 # and nest.svc's model.WrapComment must agree on every case.
 #
-# W<width> starts a case, T|text| is its line (UTF-8), and each R|row|
-# is a row of it in order; the bars keep blanks in sight.
+# A row breaks anywhere, as a terminal does, but never in a double width
+# character. W<width> starts a case, T|text| is its line (UTF-8), and each
+# R|row| is a row of it in order; the bars keep blanks in sight.
 
 W10
 T|hello|
@@ -14,8 +15,8 @@ R||
 
 W10
 T|hello world|
-R|hello |
-R|world|
+R|hello worl|
+R|d|
 
 W5
 T|abcdefghij|
@@ -32,11 +33,15 @@ T|一二三|
 R|一二|
 R|三|
 
+W4
+T|a一二|
+R|a一|
+R|二|
+
 W10
 T|中文 english words|
-R|中文 |
-R|english |
-R|words|
+R|中文 engli|
+R|sh words|
 
 W5
 T|abcde fgh|
@@ -65,9 +70,9 @@ R|bbbb|
 
 W10
 T|see http://example.com/x|
-R|see |
-R|http://exa|
-R|mple.com/x|
+R|see http:/|
+R|/example.c|
+R|om/x|
 
 W8
 T|好，那就 OK 吧|
@@ -78,3 +83,8 @@ W64
 T|今天天氣很好，我們一起去公園散步吧。Today is a fine day, let us walk in the park.|
 R|今天天氣很好，我們一起去公園散步吧。Today is a fine day, let us |
 R|walk in the park.|
+
+W40
+T|今天天氣很好，我們一起去公園散步吧。Today is a fine day.|
+R|今天天氣很好，我們一起去公園散步吧。Toda|
+R|y is a fine day.|

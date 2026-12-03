@@ -582,7 +582,7 @@ func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 		if cleanTrimmed == "" {
 			continue
 		}
-		// Rows of nest.svc keep the blank before a soft wrap.
+		// Rows of nest.svc keep their blanks at a soft wrap.
 		row := strings.TrimLeft(clean, " \t")
 
 		// A floor written by nest.svc, then its other lines.
