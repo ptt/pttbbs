@@ -13,6 +13,9 @@
 //	SAVE <userid> <published> <n> [nosync]\n + n  -> OK 0\n (merged per board)
 //	SYNC\n                                       -> OK 0\n (after nosync saves)
 //	DELETE <userid>\n                            -> OK 0\n
+//	BACKUP [name]\n                              -> OK <n>\n + the directory of a
+//	                                                Pebble checkpoint, under
+//	                                                readmark.db/backup/
 //	PING\n                                       -> OK 0\n
 //
 // Errors are "ERR <reason>\n". The boards are in the marks encoding.
@@ -40,6 +43,8 @@ import (
 const (
 	maxPayload = 8 << 20
 	ioTimeout  = 5 * time.Second
+	// A checkpoint links the tables but copies the WAL and MANIFEST.
+	backupTimeout = 5 * time.Minute
 )
 
 // SocketPath is where readmark.svc listens.
@@ -437,6 +442,32 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, nil)
+	case "BACKUP":
+		if len(f) > 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		name := time.Now().Format("20060102-150405")
+		if len(f) == 2 {
+			name = f[1]
+		}
+		if strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
+			replyErr(w, "bad_request")
+			return
+		}
+		dest := filepath.Join(s.store.BackupDir(), name)
+		if _, err := os.Stat(dest); err == nil {
+			replyErr(w, "backup_exists")
+			return
+		}
+		conn.SetDeadline(time.Now().Add(backupTimeout))
+		if err := s.store.Checkpoint(dest); err != nil {
+			log.Printf("[readmark.svc] BACKUP %s: %v", dest, err)
+			replyErr(w, "couldnt_backup")
+			return
+		}
+		log.Printf("[readmark.svc] backup in %s", dest)
+		reply(w, []byte(dest))
 	default:
 		replyErr(w, "unknown_command")
 	}

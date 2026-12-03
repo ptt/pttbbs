@@ -111,3 +111,15 @@ func TestExpandVerbose(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestParseFileStopsAtSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "readmark.svc.conf")
+	write(t, path, "cache-mb = 64\n[backup]\ndest = ~/backup/readmark\n")
+	args, err := ParseFile(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-cache-mb=64"}; !reflect.DeepEqual(args, want) {
+		t.Errorf("got %v, want %v", args, want)
+	}
+}

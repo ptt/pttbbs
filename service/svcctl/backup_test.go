@@ -112,3 +112,23 @@ func TestStartBackup(t *testing.T) {
 		t.Errorf("log should be appended:\n%s", b)
 	}
 }
+
+func TestLoadBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "readmark.svc.conf")
+	if b, err := LoadBackup(path, "/home/bbs"); err != nil || b != DefaultBackup() {
+		t.Fatalf("missing file: %+v, %v", b, err)
+	}
+	os.WriteFile(path, []byte("cache-mb = 64\n-v\n[backup]\ndest = ~/backup/readmark\nkeep-local = 3\nverify = sun\n"), 0644)
+	b, err := LoadBackup(path, "/home/bbs")
+	want := Backup{Dest: "/home/bbs/backup/readmark", Keep: 14, KeepLocal: 3, Verify: "sun"}
+	if err != nil || b != want {
+		t.Fatalf("got %+v, %v, want %+v", b, err, want)
+	}
+	for _, bad := range []string{"[backup]\nnope = 1\n", "[backup]\nkeep = 0\n", "[backup]\ndest\n"} {
+		os.WriteFile(path, []byte(bad), 0644)
+		if _, err := LoadBackup(path, "/home/bbs"); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+}

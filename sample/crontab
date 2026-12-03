@@ -52,6 +52,10 @@
 #45	4	*	*	*	bin/mailbox.ctl daily-backup
 #20	5	*	*	*	bin/mailbox.ctl purge -days 30
 
+# With CONFIG_READMARK the read marks are kept by readmark.svc: back it up
+# ([backup] of etc/readmark.svc.conf).
+#50	4	*	*	*	bin/readmark.ctl daily-backup
+
 # With CONFIG_NEST the posts are kept by nest.svc, which keeps those deleted
 # or removed (the recycle bin of each board, ~): remove for good what was
 # taken down more than 30 days ago.

@@ -40,6 +40,11 @@ commands:
                        home/<c>/<id>/.brc3) into read marks, merged
                        with those kept: into readmark.svc, or with -files into
                        home/<c>/<id>/.readmark (sites without the service)
+  backup [name]        Pebble checkpoint under db/readmark.db/backup/
+  daily-backup [flags] [name]
+                       for cron: checkpoint, copy, verify, prune
+                       ([backup] of etc/readmark.svc.conf; -h)
+  verify-backup <dir>  checks a backup read only
 `)
 	os.Exit(2)
 }
@@ -92,6 +97,27 @@ func main() {
 		_, err = c.call(fmt.Sprintf("DELETE %s\n", args[1]), nil)
 	case "import-brc3":
 		err = importBRC3(c, *bbsHome, args[1:])
+	case "backup":
+		if len(args) > 2 {
+			usage()
+		}
+		var dir string
+		if dir, err = c.backup(strings.Join(args[1:], "")); err == nil {
+			fmt.Println(dir)
+		}
+	case "daily-backup":
+		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
+	case "verify-backup":
+		if len(args) != 2 {
+			usage()
+		}
+		var ok bool
+		if ok, err = verifyBackup(args[1]); err == nil && !ok {
+			fmt.Println("PROBLEMS FOUND")
+			os.Exit(1)
+		} else if err == nil {
+			fmt.Println("OK")
+		}
 	default:
 		usage()
 	}
@@ -104,12 +130,16 @@ func main() {
 type client struct{ sock string }
 
 func (c client) call(hdr string, payload []byte) ([]byte, error) {
+	return c.callWait(hdr, payload, 30*time.Second)
+}
+
+func (c client) callWait(hdr string, payload []byte, wait time.Duration) ([]byte, error) {
 	conn, err := net.DialTimeout("unix", c.sock, 3*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	conn.SetDeadline(time.Now().Add(wait))
 	if _, err := io.WriteString(conn, hdr); err != nil {
 		return nil, err
 	}

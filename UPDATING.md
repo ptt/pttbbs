@@ -15,6 +15,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## readmark: readmark.ctl daily-backup
+
+有開 `CONFIG_READMARK` 的站，readmark.svc 的資料庫 (`db/readmark.db/`) 也跟
+mailbox、nest、gem 一樣每天備份：`readmark.svc.conf` 加上 `[backup]` (見
+`sample/etc/readmark.svc.conf`)，crontab 加一行：
+
+```bash
+make -C service/readmark install   # readmark.svc 也要重啟，才認得 BACKUP
+bin/readmark.ctl restart
+crontab -e                         # 50 4 * * *  bin/readmark.ctl daily-backup
+```
+
+checkpoint 在 `db/readmark.db/backup/`，複製到 `dest`。還原時要連 wal-dir 裡的舊 WAL
+(`tmp/svc/readmark/*.log`) 一起刪掉，不然會被重放進去。
+
 ## userlist: 名單記錄 firstlogin，不再通知過期板友
 
 好友、壞人、上線通知、特別名單，以及看板的可見名單 (`visable`) 與投票名單

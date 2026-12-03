@@ -103,6 +103,16 @@ func TestProtocol(t *testing.T) {
 	if s, _ := call(t, sock, "DELETE tester\n", nil); s != "OK" {
 		t.Fatalf("DELETE: %s", s)
 	}
+	s, got = call(t, sock, "BACKUP daily-1\n", nil)
+	if s != "OK" || string(got) != filepath.Join(dir, "db", "backup", "daily-1") {
+		t.Fatalf("BACKUP: %s %q", s, got)
+	}
+	if s, _ := call(t, sock, "BACKUP daily-1\n", nil); s != "ERR backup_exists" {
+		t.Fatalf("BACKUP again: %s", s)
+	}
+	if s, _ := call(t, sock, "BACKUP ../x\n", nil); s != "ERR bad_request" {
+		t.Fatalf("BACKUP ../x: %s", s)
+	}
 }
 
 func TestUsec(t *testing.T) {

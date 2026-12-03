@@ -63,6 +63,7 @@ func Dir(bbsHome string) string {
 
 type Store struct {
 	opts    Options
+	dir     string
 	db      *pebble.DB
 	fs      io.Closer
 	locks   [256]sync.Mutex
@@ -119,16 +120,14 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	}
 	cache := pebble.NewCache(int64(opts.CacheMB) << 20)
 	defer cache.Unref()
-	// Keys are whole: the bloom filters tell boards never read (LOAD_BOARD).
-	cmp := *pebble.DefaultComparer
-	cmp.Split = func(k []byte) int { return len(k) }
+	cmp := comparer()
 	// What the slow requests wait for: stalls and disk ops of 500ms.
 	fs, fsCloser := vfs.WithDiskHealthChecks(vfs.Default, 500*time.Millisecond,
 		func(i vfs.DiskSlowInfo) { log.Printf("[readmark.svc] pebble: slow disk: %s", i) })
 	openFiles := maxOpenFiles()
 	log.Printf("[readmark.svc] pebble: up to %d open files", openFiles)
 	po := &pebble.Options{
-		Comparer:     &cmp,
+		Comparer:     cmp,
 		Cache:        cache,
 		FS:           fs,
 		MemTableSize: 64 << 20,
@@ -166,7 +165,7 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 		fsCloser.Close()
 		return nil, err
 	}
-	st := &Store{opts: opts, db: db, fs: fsCloser, now: time.Now,
+	st := &Store{opts: opts, dir: dir, db: db, fs: fsCloser, now: time.Now,
 		stop: make(chan struct{}), stopped: make(chan struct{})}
 	st.persons.init(opts.CacheUsers, opts.CachePersonsMB<<20)
 	go st.syncLoop()

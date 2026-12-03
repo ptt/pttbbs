@@ -39,6 +39,47 @@ type Backup struct {
 // DefaultBackup is the [backup] section when there is none.
 func DefaultBackup() Backup { return Backup{Keep: 14, KeepLocal: 2, Verify: "never"} }
 
+// LoadBackup reads the [backup] section of path, for the services whose
+// config is otherwise flags (svcconf); other sections are skipped. A
+// missing file is the defaults.
+func LoadBackup(path, bbsHome string) (Backup, error) {
+	b := DefaultBackup()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return b, nil
+	}
+	if err != nil {
+		return b, err
+	}
+	section := ""
+	for n, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' || line[0] == ';' || strings.HasPrefix(line, "//") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			continue
+		}
+		if section != "backup" {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			return b, fmt.Errorf("%s:%d: want key = value", path, n+1)
+		}
+		key = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(key)), "-", "_")
+		known, err := b.Set(key, strings.Trim(strings.TrimSpace(val), `"'`), bbsHome)
+		if err != nil {
+			return b, fmt.Errorf("%s:%d: %v", path, n+1, err)
+		}
+		if !known {
+			return b, fmt.Errorf("%s:%d: unknown key %q in [backup]", path, n+1, key)
+		}
+	}
+	return b, nil
+}
+
 // Set sets key of the [backup] section; known is false for an unknown key.
 func (b *Backup) Set(key, val, bbsHome string) (known bool, err error) {
 	switch key {

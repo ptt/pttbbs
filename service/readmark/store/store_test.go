@@ -421,3 +421,46 @@ func TestWALDir(t *testing.T) {
 		t.Fatal("lost flushed boards")
 	}
 }
+
+func TestBackup(t *testing.T) {
+	dir := t.TempDir()
+	db, wal := filepath.Join(dir, "db"), filepath.Join(dir, "wal")
+	s, err := OpenWith(db, Options{WALDir: wal, FlushEvery: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := uint32(time.Now().Unix())
+	if err := s.Save("tester", 1, []marks.Board{{BID: 1, W: now}, {BID: 2, W: now}}); err != nil {
+		t.Fatal(err)
+	}
+	// Not flushed: the checkpoint copies the WAL from its own dir.
+	cp := filepath.Join(s.BackupDir(), "daily-1")
+	if err := s.Checkpoint(cp); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	rep, err := VerifyBackup(cp)
+	if err != nil || !rep.OK() || rep.Persons != 1 || rep.Boards != 2 {
+		t.Fatalf("VerifyBackup: %+v, %v", rep, err)
+	}
+	// The backup inside the database does not bother it.
+	if s, err = OpenWith(db, Options{WALDir: wal}); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	s.Close()
+	// Put back.
+	if s, err = Open(cp); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.LoadBoard("tester", 1, 2); err != nil || b == nil {
+		t.Fatalf("restored board 2: %v, %v", b, err)
+	}
+	s.db.Set([]byte("mbad"), []byte{1}, pebble.Sync)
+	s.Close()
+	if rep, err := VerifyBackup(cp); err != nil || rep.OK() {
+		t.Fatalf("VerifyBackup of a bad row: %+v, %v", rep, err)
+	}
+	if _, err := VerifyBackup(dir); err == nil {
+		t.Fatal("VerifyBackup of no database: no error")
+	}
+}

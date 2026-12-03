@@ -8,7 +8,8 @@
 //
 // with # ; // comments. Keys are lower cased with _ as -; "daemon" or
 // "daemonize" is -d, "debug" is -D. The flags read go before those of the
-// command line, so that the command line wins.
+// command line, so that the command line wins. The flags end at the first
+// [section] (e.g. [backup], see svcctl.LoadBackup).
 package svcconf
 
 import (
@@ -71,6 +72,10 @@ func ParseFile(path string, fix Fix) ([]string, error) {
 		line := strings.TrimSpace(rawLine)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//") {
 			continue
+		}
+		// Sections (e.g. [backup]) are for the .ctl tool, not flags.
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			break
 		}
 
 		if strings.HasPrefix(line, "-") {
