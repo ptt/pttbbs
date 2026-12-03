@@ -6,6 +6,10 @@
  */
 
 #include "bof_test.h"
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 
 // The static functions are tested too.
 #include "../readmarks.c"
@@ -381,6 +385,90 @@ test_svc_down(void)
     rm_sock = GET_SVC_SOCKET(readmark);
 }
 
+static int slow_told;
+static void
+count_slow(void)
+{
+    slow_told++;
+}
+
+// A readmark.svc at path that answers ERR to every call after delay_ms
+// (a child process); 0 if it could not start.
+static pid_t
+slow_svc(const char *path, int delay_ms)
+{
+    struct sockaddr_un sa = { .sun_family = AF_UNIX };
+    int ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    pid_t pid;
+
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    unlink(path);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) || listen(ls, 16))
+        return 0;
+    if ((pid = fork()) == 0) {
+        signal(SIGPIPE, SIG_IGN);
+        for (;;) {
+            int c = accept(ls, NULL, NULL);
+            char buf[256];
+            if (c < 0)
+                _exit(0);
+            usleep(delay_ms * 1000);
+            (void)!read(c, buf, sizeof(buf));
+            (void)!write(c, "ERR slow\n", 9);
+            close(c);
+        }
+    }
+    close(ls);
+    return pid;
+}
+
+// readmark.svc slow: asked again for longer, the person told to wait;
+// down only if that gets no answer either.
+static void
+test_svc_slow(void)
+{
+    char path[64];
+    pid_t pid;
+
+    snprintf(path, sizeof(path), "/tmp/rm_test.%d.sock", (int)getpid());
+    rm_svc = 1;
+    rm_sock = path;
+    rm_svc_timeout = 50;
+    bof_bbs_read_marks_on_slow(count_slow);
+
+    // Answers in 100ms: after the notice, in the longer wait.
+    EXPECT_INT((pid = slow_svc(path, 100)) > 0, 1);
+    rm_svc_slow_timeout = 1000;
+    rm_down = slow_told = 0;
+    start("tester");
+    bof_bbs_read_marks_initialize();
+    EXPECT_INT(slow_told, 1);
+    EXPECT_INT(bof_bbs_read_marks_unavailable(), 0);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+
+    // Answers in 300ms: too late even then.
+    EXPECT_INT((pid = slow_svc(path, 300)) > 0, 1);
+    rm_svc_slow_timeout = 100;
+    rm_down = slow_told = 0;
+    start("tester");
+    bof_bbs_read_marks_initialize();
+    EXPECT_INT(slow_told, 1);
+    EXPECT_INT(bof_bbs_read_marks_unavailable(), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, 0), 0);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+
+    bof_bbs_read_marks_release();
+    unlink(path);
+    bof_bbs_read_marks_on_slow(NULL);
+    rm_down = 0;
+    rm_svc_timeout = RM_SVC_TIMEOUT;
+    rm_svc_slow_timeout = RM_SVC_SLOW_TIMEOUT;
+    rm_svc = 0;
+    rm_sock = GET_SVC_SOCKET(readmark);
+}
+
 // With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
 static void
 test_svc_roundtrip(void)
@@ -453,6 +541,7 @@ main(void)
     RUN(test_unread_bits);
     RUN(test_file_roundtrip);
     RUN(test_svc_down);
+    RUN(test_svc_slow);
     RUN(test_svc_roundtrip);
     return bof_test_report();
 }

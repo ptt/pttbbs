@@ -58,6 +58,7 @@ extern boardheader_t *bcache;
 #define RM_FILE         ".readmark"
 #define RM_LOCK         ".readmark.lock"
 #define RM_SVC_TIMEOUT  (1000)
+#define RM_SVC_SLOW_TIMEOUT (5000)  // asked again, the person told to wait
 #define RM_MAX_PAYLOAD  (8 << 20)
 #define RM_MAX_BYTES    (256 << 10)  // kept of a person, as readmark.svc
 #define RM_HDR_SIZE     (20)
@@ -97,9 +98,13 @@ static unsigned char *rm_bits;
 static uint32_t rm_nbits;
 static rm_time_t rm_t0;
 static int rm_lazy;  // boards are loaded one by one (readmark.svc)
-// readmark.svc failed this session: every post counts as read, what is
-// read is still kept and saved (if it answers by then) at the end.
+// readmark.svc failed this session (unreachable, or no answer even after
+// RM_SVC_SLOW_TIMEOUT): every post counts as read, what is read is still
+// kept and saved (if it answers by then) at the end.
 static int rm_down;
+static int rm_svc_timeout = RM_SVC_TIMEOUT;  // ms; tests shorten them
+static int rm_svc_slow_timeout = RM_SVC_SLOW_TIMEOUT;
+static void (*rm_on_slow)(void);
 
 // Lists the times of the posts of a board at or after lo, newest first, and
 // the time down to which none was missed (0 if all). Tests replace it.
@@ -621,7 +626,8 @@ rm_use_svc(void)
 // Sends hdr and payload to readmark.svc; the whole response (to EOF) into
 // *resp (to free()). -1 if it cannot be reached.
 static int
-rm_svc_call(const char *hdr, const char *payload, size_t len, rm_buf_t *resp)
+rm_svc_call(const char *hdr, const char *payload, size_t len, rm_buf_t *resp,
+            int timeout)
 {
     char buf[8192];
     int s, n;
@@ -634,7 +640,7 @@ rm_svc_call(const char *hdr, const char *payload, size_t len, rm_buf_t *resp)
         close(s);
         return -1;
     }
-    while ((n = svc_read(s, buf, sizeof(buf), RM_SVC_TIMEOUT)) > 0)
+    while ((n = svc_read(s, buf, sizeof(buf), timeout)) > 0)
         if (resp->len + n > RM_MAX_PAYLOAD || rm_put(resp, buf, n) < 0)
             break;
     close(s);
@@ -656,14 +662,32 @@ rm_svc_send(const char *hdr, const char *payload, size_t len)
     return ok ? 0 : -1;
 }
 
-// Whether a call got no answer (an ERR is one): readmark.svc is down.
+// Whether readmark.svc answered (an ERR is an answer).
 static int
-rm_svc_failed(int rc, const rm_buf_t *r)
+rm_svc_answered(const rm_buf_t *r)
 {
-    if (rc != 0 || !r->p || r->len < 2)
-        return 1;
-    return memcmp(r->p, "OK", 2) != 0 &&
-           (r->len < 3 || memcmp(r->p, "ERR", 3) != 0);
+    return r->p && r->len >= 2 &&
+           (memcmp(r->p, "OK", 2) == 0 ||
+            (r->len >= 3 && memcmp(r->p, "ERR", 3) == 0));
+}
+
+// Asks readmark.svc, once more for longer if it is slow (rm_on_slow tells
+// the person). 0 if it answered; else -1, and the session is down.
+static int
+rm_svc_ask(const char *hdr, rm_buf_t *r)
+{
+    int rc = rm_svc_call(hdr, NULL, 0, r, rm_svc_timeout);
+
+    if (rc == 0 && !rm_svc_answered(r)) {
+        free(r->p);
+        if (rm_on_slow)
+            rm_on_slow();
+        rc = rm_svc_call(hdr, NULL, 0, r, rm_svc_slow_timeout);
+    }
+    if (rc == 0 && rm_svc_answered(r))
+        return 0;
+    rm_down = 1;
+    return -1;
 }
 
 // Splits "OK <n>\n<payload>"; the payload or NULL.
@@ -699,10 +723,8 @@ rm_load(void)
             return;
         snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rm_userid,
                  rm_published);
-        int rc = rm_svc_call(hdr, NULL, 0, &r);
-        if (rm_svc_failed(rc, &r))
-            rm_down = 1;
-        else if ((p = rm_svc_ok(&r, &len)) && len >= 8) {
+        if (rm_svc_ask(hdr, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
+            len >= 8) {
             const unsigned char *u = (const unsigned char *)p;
             uint32_t n = rm_get32(u + 4);
             if ((n + 7) / 8 <= len - 8 && (rm_bits = malloc((n + 7) / 8 + 1))) {
@@ -772,12 +794,9 @@ rm_need(uint32_t bid)
         return b;
     snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %u\n", rm_userid,
              rm_published, bid);
-    int rc = rm_svc_call(hdr, NULL, 0, &r);
-    if (rm_svc_failed(rc, &r))
-        rm_down = 1;
-    else if ((p = rm_svc_ok(&r, &len)) &&
-             rm_decode_into(&got, p, len) == 0 && got.n == 1 &&
-             got.v[0].bid == bid) {
+    if (rm_svc_ask(hdr, &r) == 0 && (p = rm_svc_ok(&r, &len)) &&
+        rm_decode_into(&got, p, len) == 0 && got.n == 1 &&
+        got.v[0].bid == bid) {
         // got is another set: b stays where it is.
         rm_board_merge(b, &got.v[0]);
     }
@@ -880,7 +899,8 @@ rm_save_svc(void)
     }
     snprintf(hdr, sizeof(hdr), "SAVE %s %u %zu\n", rm_userid, rm_published,
              o.len);
-    if (rm_svc_call(hdr, o.p, o.len, &r) == 0 && rm_svc_ok(&r, &len))
+    if (rm_svc_call(hdr, o.p, o.len, &r, rm_svc_timeout) == 0 &&
+        rm_svc_ok(&r, &len))
         ok = 0;
     free(r.p);
 out:
@@ -1178,4 +1198,10 @@ int
 bof_bbs_read_marks_unavailable(void)
 {
     return rm_down;
+}
+
+void
+bof_bbs_read_marks_on_slow(void (*fn)(void))
+{
+    rm_on_slow = fn;
 }

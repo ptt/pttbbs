@@ -1401,10 +1401,14 @@ void bof_bbs_read_marks_probe(const char *userid, int32_t published,
 int bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
                                    const void *brc3, size_t len);
 
-/* PTT: whether readmark.svc failed this session (CONFIG_READMARK): every
+/* PTT: whether readmark.svc failed this session (CONFIG_READMARK): it
+ * could not be reached, or gave no answer in 1s and then 5s more. Every
  * post then counts as read; what is read is kept and saved at the end if
  * it answers by then. For the caller to tell the person, once. */
 int bof_bbs_read_marks_unavailable(void);
+/* PTT: fn is called before asking readmark.svc again, for longer, as it
+ * gave no answer in 1s: to tell the person to wait. */
+void bof_bbs_read_marks_on_slow(void (*fn)(void));
 
 /* ------------------------------------------------------------------------
  * Reports

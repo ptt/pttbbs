@@ -80,12 +80,27 @@ rm_shadow_records(size_t *len)
     return out;
 }
 
+static int rm_waiting;  // the person was told to wait for readmark.svc
+
+// readmark.svc slow: bof asks again, for longer.
+static void
+rm_tell_wait(void)
+{
+    rm_waiting = 1;
+    outmsg("正在連線已讀資訊，需時較久請稍候...");
+    refresh();
+}
+
 // readmark.svc failed: told once, as bof then counts every post read.
 static void
 rm_tell_down(void)
 {
     static int told;
 
+    if (rm_waiting) {
+        rm_waiting = 0;
+        outmsg("");
+    }
     if (!told && bof_bbs_read_marks_unavailable()) {
         told = 1;
         vmsg("文章已讀資料服務無法連線，本次登入期間將暫時視同全部文章已讀");
@@ -95,6 +110,7 @@ rm_tell_down(void)
 static void
 brc_person(void)
 {
+    bof_bbs_read_marks_on_slow(rm_tell_wait);
     bof_bbs_read_marks_set_person(cuser.userid, cuser.userlevel != 0,
                                   login_start_time, cuser.firstlogin);
 }
