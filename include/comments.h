@@ -27,6 +27,7 @@ typedef struct {
     const char *name;
     int align;                          /* pad userids to IDLEN */
     int tight_colon;                    /* "userid:text", no space */
+    int op_bare;                        /* OP's lines: the text alone */
     const char *mark_first;             /* before the userid, e.g. a push */
     const char *color_mark_first;
     const char *mark_more;              /* the same on further lines */

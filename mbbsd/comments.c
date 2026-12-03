@@ -267,14 +267,13 @@ static const comment_theme_t comment_themes[] = {
     // PTT's own push lines: "推 userid: text", then "→ userid: text".
     [COMMENT_THEME_CLASSIC] = {
         .name = "經典醒目",
+        .op_bare = 1,       // the OP answers in plain text, as in the body
         .mark_first = "推",
         .color_mark_first = ANSI_COLOR(1;37),
         .mark_more = "→",
         .color_mark_more = ANSI_COLOR(1;31),
         .color_commenter = COLOR_COMMENTER,
-        .color_commenter_op = COLOR_COMMENTER_OP,
         .color_commenter_more = ANSI_COLOR(0;33),
-        .color_commenter_more_op = NULL,   // blank: the OP is well known
         .color_comment_text = COLOR_COMMENT_TEXT,
         .color_comment_text_op = COLOR_COMMENT_TEXT_OP,
         .color_commenter_info = COLOR_COMMENTER_INFO,
@@ -309,7 +308,7 @@ static const comment_theme_t comment_themes[] = {
     [COMMENT_THEME_ALIGNED] = {
         .name = "對齊顯示",
         .align = 1,
-        .color_commenter = ANSI_COLOR(0;33),
+        .color_commenter = COLOR_COMMENTER,
         .color_commenter_op = COLOR_COMMENTER_OP,
         .color_commenter_info = COLOR_COMMENTER_INFO,
     },
@@ -502,6 +501,8 @@ print_more_prefix(const comment_ctx_t *ctx, const comment_more_t *m)
     const comment_theme_t *thm = comment_get_theme(ctx->theme);
     const char *color = m->is_op ? thm->color_commenter_more_op :
                                    thm->color_commenter_more;
+    if (m->is_op && thm->op_bare)
+        return 0;
     int w = print_mark(thm->mark_more, thm->color_mark_more);
     if (color)
         return w + print_commenter(thm, color, m->user, m->user_len);
@@ -573,10 +574,12 @@ comment_render_modern_header(comment_ctx_t *ctx,
     ctx->cur_is_op = h.is_op;
 
     /* Left: the userid, then the text as it comes. */
-    print_mark(thm->mark_first, h.is_tombstone ? ANSI_COLOR(1;30) :
-                                thm->color_mark_first);
-    print_commenter(thm, h.is_op ? thm->color_commenter_op :
-                                   thm->color_commenter, h.user, h.user_len);
+    if (!(h.is_op && thm->op_bare)) {
+        print_mark(thm->mark_first, h.is_tombstone ? ANSI_COLOR(1;30) :
+                                    thm->color_mark_first);
+        print_commenter(thm, h.is_op ? thm->color_commenter_op :
+                                       thm->color_commenter, h.user, h.user_len);
+    }
     const char *eol = comment_render_content(ctx, h.text, end, h.is_op,
                                              h.is_tombstone);
 
