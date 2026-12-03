@@ -22,7 +22,7 @@ func extractBackup(name string, args []string) int {
 		fmt.Fprintf(fset.Output(), "Usage: nest.ctl %s [flags] <community> <backup_dir>...\n", name)
 		fmt.Fprintf(fset.Output(), "       nest.ctl %s -list <backup_dir>...\n", name)
 		fmt.Fprintln(fset.Output(), "  backup_dir: an engine data dir (with posts.pebble) or a dir with shard-N subdirs;")
-		fmt.Fprintln(fset.Output(), "  for daily-backup -dest copies, give every <dest>/shard-*/<name>.")
+		fmt.Fprintln(fset.Output(), "  for daily-backup -dest copies of several engines, give every <dest>/shard-*/<name>.")
 		fset.PrintDefaults()
 	}
 	out := fset.String("o", "", "output `dir` (default ./<community>)")

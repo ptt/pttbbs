@@ -20,7 +20,7 @@ func restoreCommunity(args []string) int {
 	fset := flag.NewFlagSet("restore-community", flag.ContinueOnError)
 	fset.Usage = func() {
 		fmt.Fprintln(fset.Output(), "Usage: nest.ctl restore-community [flags] <community> <backup_dir>...")
-		fmt.Fprintln(fset.Output(), "  backup_dir: as for extract-backup (every <dest>/shard-*/<name> of daily-backup -dest).")
+		fmt.Fprintln(fset.Output(), "  backup_dir: as for extract-backup (<dest>/<name> of daily-backup -dest, every <dest>/shard-*/<name> with several engines).")
 		fset.PrintDefaults()
 	}
 	keep := fset.Bool("keep-newer", false, "keep the posts that the backup does not have (written or moved here since)")

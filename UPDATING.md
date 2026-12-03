@@ -15,13 +15,29 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## nest: 單一 engine 的 daily-backup 不再多一層 shard-0
+
+只有一個 engine 時，`nest.ctl daily-backup` 的 `dest` 副本從
+`backup/nest/shard-0/daily-*` 改成 `backup/nest/daily-*`，跟 gem、mailbox、readmark
+一樣（本機的 checkpoint `<data dir>/backup/` 本來就沒有 `shard-0`）。多個 engine 或
+`cross = yes` 照舊。更新 `nest.ctl` 後，在下次 daily-backup 之前把舊的搬上來（同一個
+檔案系統，hard link 與相對的 `latest` 都不受影響）：
+
+```bash
+mv backup/nest/shard-0/* backup/nest/ && rmdir backup/nest/shard-0
+```
+
+沒搬的話 daily-backup 會報錯不備份（cron 會寄信），以免整份重新複製、舊的又永遠不會
+被清掉。
+
 ## backup: latest 與每月封存
 
 `gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup` 成功後，會把
 備份目錄（`dest` 與資料旁的 `backup/`）裡的 `latest` symlink 指到這次的備份；nest 要
 每個 shard 都成功才會更新。`keep` 的預設與範例從 14 改成 35，跨過每月封存的間隔。
 
-`bin/dailybackup.sh` 也會把 `backup/<svc>/latest` (nest 是 `shard-N/latest`) 打包成
+`bin/dailybackup.sh` 也會把 `backup/<svc>/latest` (多個 engine 的 nest 是
+`shard-N/latest`) 打包成
 `backup/archive/<svc>-YYYYMMDD-HHMM.tar.zst` (備份的名稱)：距離上一份封存滿
 `archive_months` 個月 (預設 1，在 `bin/dailybackup.sh` 開頭調) 才做，不會自動清掉。
 hard link 的備份共用同一份檔案，壞一個就全壞；封存檔跟它們不共用檔案，不受影響。

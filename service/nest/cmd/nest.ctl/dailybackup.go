@@ -79,7 +79,7 @@ func dailyBackup(args []string) (rc int) {
 		fmt.Fprintln(fset.Output(), "  The defaults come from [backup] of nest.svc.conf.")
 		fset.PrintDefaults()
 	}
-	dest := fset.String("dest", b.Dest, "copy shard N to `dir`/shard-N/<name> (e.g. a dedicated backup disk)")
+	dest := fset.String("dest", b.Dest, "copy to `dir`/<name> (one engine) or dir/shard-N/<name> (e.g. a dedicated backup disk)")
 	cross := fset.Bool("cross", b.Cross, "copy shard N to the next shard's disk: <next data dir>/backup/shard-N/<name>")
 	keepLocal := fset.Int("keep-local", b.KeepLocal, "hard-linked checkpoints to keep next to each engine (they pin deleted SSTs on disk)")
 	keep := fset.Int("keep", b.Keep, "copies to keep per shard under -dest/-cross")
@@ -149,19 +149,14 @@ func dailyBackup(args []string) (rc int) {
 	}
 	fmt.Printf("Checkpoints %s taken in %v.\n", name, time.Since(start).Round(time.Millisecond))
 
-	// <data dir>/backup/<name> -> <data dir>
-	dataDir := func(checkpoint string) string { return filepath.Dir(filepath.Dir(checkpoint)) }
+	roots, err := copyRoots(*dest, *cross, checkpoints)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
+		return 1
+	}
 	shards := make([]*shardBackup, len(checkpoints))
 	for i, cp := range checkpoints {
-		s := &shardBackup{index: i, checkpoint: cp}
-		switch {
-		case *dest != "":
-			s.copyRoot = filepath.Join(*dest, fmt.Sprintf("shard-%d", i))
-		case *cross:
-			next := dataDir(checkpoints[(i+1)%len(checkpoints)])
-			s.copyRoot = filepath.Join(next, storage.BackupSubdir, fmt.Sprintf("shard-%d", i))
-		}
-		shards[i] = s
+		shards[i] = &shardBackup{index: i, checkpoint: cp, copyRoot: roots[i]}
 	}
 
 	// The shards live on different disks, so handle them in parallel: first
@@ -237,6 +232,38 @@ func dailyBackup(args []string) (rc int) {
 		fmt.Println("Note: without -dest or -cross the backups are on the same disks as the data.")
 	}
 	return rc
+}
+
+// copyRoots gives where the copies of each checkpoint go ("" for none): a
+// single engine under -dest copies to dest itself, as gem.ctl and the others
+// do; several to dest/shard-N, or with -cross to the next engine's disk.
+func copyRoots(dest string, cross bool, checkpoints []string) ([]string, error) {
+	roots := make([]string, len(checkpoints))
+	switch {
+	case dest != "" && len(checkpoints) == 1:
+		// Copies of the old layout would be copied in full and never pruned.
+		if old := filepath.Join(dest, "shard-0"); isDir(old) {
+			return nil, fmt.Errorf("%s: a single engine copies to %s now; move its backups up first (mv %s/* %s/ && rmdir %s)",
+				old, dest, old, dest, old)
+		}
+		roots[0] = dest
+	case dest != "":
+		for i := range checkpoints {
+			roots[i] = filepath.Join(dest, fmt.Sprintf("shard-%d", i))
+		}
+	case cross:
+		for i := range checkpoints {
+			// <data dir>/backup/<name> -> <data dir>
+			next := filepath.Dir(filepath.Dir(checkpoints[(i+1)%len(checkpoints)]))
+			roots[i] = filepath.Join(next, storage.BackupSubdir, fmt.Sprintf("shard-%d", i))
+		}
+	}
+	return roots, nil
+}
+
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
 }
 
 // copy copies the checkpoint (if -dest or -cross).

@@ -63,11 +63,11 @@ cron mails only failures.
    seconds, while nest.svc keeps serving). `communities.db` is copied last
    into the checkpoint of the first engine, so it knows every board the
    posts refer to. Either every engine gets its checkpoint or none does.
-2. With `-dest DIR`, each checkpoint is copied to
-   `DIR/shard-N/daily-YYYYMMDD-HHMM/` (also `shard-0` with a single
-   engine). The copy is incremental: Pebble tables (`*.sst`) never change,
-   so those the previous copy has are hard-linked to it, and only new
-   tables take space. Each copy is still complete by itself; delete any of
+2. With `-dest DIR`, the checkpoint is copied to
+   `DIR/daily-YYYYMMDD-HHMM/` (with several engines, each to
+   `DIR/shard-N/daily-YYYYMMDD-HHMM/`). The copy is incremental: Pebble
+   tables (`*.sst`) never change, so those the previous copy has are
+   hard-linked to it, and only new tables take space. Each copy is still complete by itself; delete any of
    them freely.
 3. With `-verify`, the copies are opened read only and checked. This
    reads every copy in full, which takes long when `-dest` is on NFS (as
@@ -86,7 +86,7 @@ Where the copies go:
 | Option | Copy of shard N | Survives |
 |---|---|---|
 | (none) | only `<data dir N>/backup/<name>` | a bad change or bug, not a dead disk |
-| `-dest DIR` | `DIR/shard-N/<name>` | the loss of the data disks, if DIR is another disk |
+| `-dest DIR` | `DIR/<name>` (one engine), `DIR/shard-N/<name>` | the loss of the data disks, if DIR is another disk |
 | `-cross` | `<data dir N+1>/backup/shard-N/<name>` | the loss of one disk (several engines on different physical disks only) |
 
 With `[backup]` as in the sample (`dest = ~/backup/nest`, `verify = sun`:
@@ -124,7 +124,7 @@ Take a named backup before anything risky (an upgrade, `merge-community`,
 ## Verifying a backup
 
 ```
-nest.svc -verify $BBSHOME/backup/nest/shard-*/daily-20261128-0415
+nest.svc -verify $BBSHOME/backup/nest/daily-20261128-0415   # several engines: shard-*/daily-...
 nest.svc -verify -quick $BBSHOME/db/nest.db        # live data, e.g. after a crash
 ```
 
@@ -151,8 +151,8 @@ be taken back from the files of the boards).
 1. Choose the backup: the newest one that verifies, the same name for
    every shard.
    ```
-   ls $BBSHOME/backup/nest/shard-0/
-   nest.svc -verify $BBSHOME/backup/nest/shard-*/daily-20261128-0415
+   ls $BBSHOME/backup/nest/
+   nest.svc -verify $BBSHOME/backup/nest/daily-20261128-0415
    ```
 2. Stop the BBS (mbbsd, and the cron jobs that write boards), then
    nest.svc, and make sure nothing starts it again meanwhile:
@@ -169,7 +169,7 @@ be taken back from the files of the boards).
    the `N`th `engine` of `[engines]`; never change their order):
    ```
    mkdir $BBSHOME/db/nest.db
-   cp -a $BBSHOME/backup/nest/shard-0/daily-20261128-0415/. $BBSHOME/db/nest.db/
+   cp -a $BBSHOME/backup/nest/daily-20261128-0415/. $BBSHOME/db/nest.db/
    ls $BBSHOME/db/nest.db       # *.pebble, communities.db; no meta.sqlite3
    ```
    The first engine must have `communities.db`, and no engine may keep an
@@ -191,7 +191,7 @@ be taken back from the files of the boards).
    created or renamed since the backup are known.
 6. See below, then start the BBS.
 
-From a remote copy, `rsync -a backuphost:backup/nest/shard-0/<name>/
+From a remote copy, `rsync -a backuphost:backup/nest/<name>/
 $BBSHOME/db/nest.db/` for step 4 (no `-H` needed for one backup).
 
 ### After a full restore
@@ -239,7 +239,7 @@ With several engines, when one disk is lost and the others are fine:
 copy on another host too.
 
 ```
-B=$BBSHOME/backup/nest/shard-*/daily-20261128-0415
+B=$BBSHOME/backup/nest/daily-20261128-0415   # several engines: shard-*/daily-...
 
 nest.ctl extract-backup -list $B                     # ID, shard, name of every board
 nest.ctl extract-backup -o /tmp/restore/Test Test $B # the posts of Test
@@ -451,7 +451,7 @@ It reads the backup directly (read only, as `extract-backup`), locks the
 board meanwhile, and writes its `.DIR` and article files again.
 
 ```
-B=$BBSHOME/backup/nest/shard-*/daily-20261128-0415
+B=$BBSHOME/backup/nest/daily-20261128-0415   # several engines: shard-*/daily-...
 nest.ctl restore-community -dry-run Test $B        # what it would do
 nest.ctl restore-community Test $B                 # the board as it was then
 nest.ctl restore-community -keep-newer Test $B     # ... keeping the posts written since

@@ -5,8 +5,8 @@
 #
 # It also archives the backups of the services (<svc>.ctl daily-backup) for
 # longer than their daily-* are kept: each backup/<svc>/ with a latest (or
-# shard-N/latest for nest, which must agree) is tarred into
-# backup/archive/<svc>-YYYYMMDD-HHMM.tar.zst, by the name of the backup it
+# shard-N/latest for nest with several engines, which must agree) is tarred
+# into backup/archive/<svc>-YYYYMMDD-HHMM.tar.zst, by the name of the backup it
 # points at, once that is archive_months months (by month) after the last
 # archive; kept for good. Unlike the hard-linked copies, they share no file
 # with backup/<svc>/, so a file deleted or broken there spares them. No lock

@@ -51,7 +51,7 @@ log = ~/log/nest.backup.log
   蓋過設定檔，例如 `-verify`、`-dest DIR`；`-h` 會列出設定檔給的預設值）。
 - `[backup]` 打錯字會直接報錯不備份（cron 會寄信），照訊息修正即可。
 - 現在就驗一次最新的備份：
-  `nest.svc -verify backup/nest/shard-*/daily-<日期>`
+  `nest.svc -verify backup/nest/daily-<日期>`
 - 做大動作前先手動備份：`nest.ctl backup before-xxx`（不會被自動清掉，
   用完記得刪）。
 
@@ -60,8 +60,9 @@ log = ~/log/nest.backup.log
 1. 停 BBS 和會寫看板的 cron，`nest.ctl stop`（等到 nest.svc 真的結束才回來），確認
    `nest.ctl ping` 失敗。
 2. `mv db/nest.db db/nest.db.broken`
-3. `mkdir db/nest.db && cp -a backup/nest/shard-0/daily-<日期>/. db/nest.db/`
-   （多個 engine 時每個 shard 各自複製回去；不能留下舊的 `meta.sqlite3*`）
+3. `mkdir db/nest.db && cp -a backup/nest/daily-<日期>/. db/nest.db/`
+   （多個 engine 時備份在 `backup/nest/shard-N/daily-<日期>`，每個 shard
+   各自複製回去；不能留下舊的 `meta.sqlite3*`）
 4. `bin/nest.svc`（不要用 `nest.ctl restart`，它等不了那麼久）。沒有
    `meta.sqlite3` 時它會自動從 Pebble 重建，`log/nest.svc.log` 每一百萬篇
    印一行進度，出現 `meta.sqlite3 rebuilt in` 才算好，再 `nest.ctl ping`。
@@ -73,15 +74,15 @@ log = ~/log/nest.backup.log
 
 ## 從備份取回（只看，不放回去）
 
-- 列出備份裡的看板：`nest.ctl extract-backup -list backup/nest/shard-*/daily-<日期>`
+- 列出備份裡的看板：`nest.ctl extract-backup -list backup/nest/daily-<日期>`
 - 匯出一個板：
-  `nest.ctl extract-backup -utf8 -o /tmp/Test Test backup/nest/shard-*/daily-<日期>`
+  `nest.ctl extract-backup -utf8 -o /tmp/Test Test backup/nest/daily-<日期>`
   （`-deleted` 連已刪的文章一起匯出；`index.jsonl` 有匿名文的真實作者，
   不要外流）
 - 查壞資料（每篇一行 JSON，給 jq 用）：`nest.ctl dump -comments -votes [看板|#ID ...]`
   （nest.svc 執行中會先叫它做一份 checkpoint 來讀，讀完刪掉；被 `kill -9`
   的話要手動刪 `<data dir>/backup/dump-*`。讀備份用
-  `-dir 'backup/nest/shard-*/daily-<日期>'`。同樣有匿名文的真實作者，不要外流）
+  `-dir 'backup/nest/daily-<日期>'`。同樣有匿名文的真實作者，不要外流）
 
 ## 放回去
 
@@ -93,8 +94,8 @@ log = ~/log/nest.backup.log
 - 整個看板回到某天的樣子（ID、推文、投票、歷史都在）：
   ```
   nest.ctl lock-community Test restoring
-  nest.ctl restore-community -dry-run Test backup/nest/shard-*/daily-<日期>
-  nest.ctl restore-community Test backup/nest/shard-*/daily-<日期>
+  nest.ctl restore-community -dry-run Test backup/nest/daily-<日期>
+  nest.ctl restore-community Test backup/nest/daily-<日期>
   nest.ctl unlock-community Test
   ```
   加 `-keep-newer` 會保留備份之後才有的文章。`.DIR` 和文章檔會自動重寫，

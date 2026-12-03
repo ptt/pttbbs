@@ -98,10 +98,10 @@ cache_size_mb = 1024        # shared by all shards
 
 `nest.ctl backup` and `nest.ctl daily-backup` write a hard-linked checkpoint
 of each shard on its own disk. `daily-backup -cross` copies shard N to the
-disk of shard N+1, and `-dest DIR` copies every shard under `DIR/shard-N/`.
-`-cross` does not help when the shards are partitions of the same physical
-disk; use `-dest` with another disk, or `rsync -aH` the copies to another
-host.
+disk of shard N+1, and `-dest DIR` copies a single engine under `DIR/`,
+several under `DIR/shard-N/`. `-cross` does not help when the shards are
+partitions of the same physical disk; use `-dest` with another disk, or
+`rsync -aH` the copies to another host.
 
 ## Steps
 
