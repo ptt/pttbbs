@@ -36,7 +36,7 @@ type ConvertStats struct {
 	BytesOut uint64 // of the contents written
 	Listings uint64 // listings read
 	Updated  uint64 // listings rewritten
-	Missing  uint64 // contents the backup did not have whole (left to apply)
+	Missing  uint64 // contents not whole: in the backup (left to apply), or in the database (left as they are)
 }
 
 func (s ConvertStats) String() string {

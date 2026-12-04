@@ -1438,6 +1438,7 @@ func (s *Server) dispatch(q *request) error {
 		defer s.applyMu.Unlock()
 		st, err := s.st.DedupeDirs(o)
 		if err != nil {
+			log.Printf("[gem.svc] dedupe: failed: %v (%s)", err, st)
 			return err
 		}
 		q.ok("%s", st)
@@ -1514,6 +1515,8 @@ func applyOnline(st *storage.Store, dir string, o storage.ByRootOptions) (string
 	o.Tries, o.Progress = applyTries, logf
 	stats, err := storage.ApplyPatchByRoot(st, pt, sel, fn, o)
 	if err != nil {
+		// The client may be gone (it waits for hours): the log tells.
+		logf(fmt.Sprintf("failed: %v (%s)", err, stats))
 		return "", err
 	}
 	logf(fmt.Sprintf("done: %s; made after the plan: %s", stats, n))

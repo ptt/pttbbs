@@ -149,6 +149,7 @@ func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOp
 	say("parents of %d listings read (%v)", len(pm.first), time.Since(start).Round(time.Second))
 	c := &converter{s: s, p: p, last: last, skipped: skipped, sel: sel, fn: fn,
 		staged: map[BlobID]uint64{}, changed: map[BlobID]newBlob{}, same: map[BlobID]bool{}}
+	c.say = say
 	defer s.dropStaged(c.staged)
 	if err := c.loadSets(s.db); err != nil {
 		return total, err
@@ -386,6 +387,7 @@ type converter struct {
 
 	mu   sync.Mutex // changed, same, staged
 	fnMu sync.Mutex // fn (a filter is one process)
+	say  func(string, ...any)
 }
 
 func prefixOf(h BlobID) uint64 { return binary.BigEndian.Uint64(h[:8]) }
@@ -479,6 +481,14 @@ func (c *converter) decide(r reader, h BlobID, st *ConvertStats) (newBlob, bool,
 			return stay()
 		}
 		data, err := c.s.readBlob(r, h)
+		if errors.Is(err, ErrCorruptRecord) {
+			// Its chunks are gone (see Store.Checkpoint): left as it is.
+			st.Missing++
+			if c.say != nil {
+				c.say("%v: left as it is", err)
+			}
+			return stay()
+		}
 		if err != nil {
 			return newBlob{}, false, err
 		}
