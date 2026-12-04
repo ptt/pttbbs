@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"pttbbs/filecache"
+	"pttbbs/gem/convspec"
 	"pttbbs/gem/legacy"
 	"pttbbs/gem/protocol"
 	"pttbbs/gem/storage"
@@ -62,6 +63,7 @@ type Server struct {
 	connsMu  sync.Mutex
 	conns    map[net.Conn]struct{}
 	importMu sync.Mutex
+	applyMu  sync.Mutex // one APPLY at a time
 	// homeDirs: BBSHOME and the old ones, for link targets (homes).
 	homesOnce sync.Once
 	homeDirs  []string
@@ -1345,6 +1347,34 @@ func (s *Server) dispatch(q *request) error {
 		q.ok("%d", n)
 		return nil
 
+	case "APPLY":
+		// APPLY <patch dir> -> OK <stats>
+		// A patch of gem.ctl convert-plan, applied while serving
+		// (storage.ApplyPatchOnline); the log tells how far it is.
+		a, err := q.need(1, "APPLY <patch dir>")
+		if err != nil {
+			return err
+		}
+		if !filepath.IsAbs(a[0]) {
+			return badRequest("APPLY: %q is not absolute", a[0])
+		}
+		s.importMu.Lock()
+		running := len(s.imports)
+		s.importMu.Unlock()
+		if running > 0 {
+			return &storage.Error{Code: "bbs_gem_import_running", Detail: "APPLY waits for the imports"}
+		}
+		if !s.applyMu.TryLock() {
+			return &storage.Error{Code: "bbs_gem_apply_running", Detail: "one APPLY at a time"}
+		}
+		defer s.applyMu.Unlock()
+		st, err := applyOnline(s.st, a[0])
+		if err != nil {
+			return err
+		}
+		q.ok("%s", oneLine(st))
+		return nil
+
 	case "BACKUP":
 		// BACKUP [<name> | <absolute path>] -> OK <dir>
 		// A Pebble checkpoint: DataDir/backup/<name> (default: the time).
@@ -1368,4 +1398,39 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 	}
 	return badRequest("unknown command %s", cmd)
+}
+
+// applyTries is how often APPLY starts again when written meanwhile.
+const applyTries = 10
+
+// applyOnline applies the patch in dir to st, converting the contents made
+// after the plan as the patch says.
+func applyOnline(st *storage.Store, dir string) (string, error) {
+	pt, err := storage.OpenPatch(dir, true)
+	if err != nil {
+		return "", err
+	}
+	defer pt.Close()
+	args, err := pt.Spec()
+	if err != nil {
+		return "", err
+	}
+	spec, err := convspec.Parse(args)
+	if err != nil {
+		return "", err
+	}
+	sel, fn, ext, n, err := spec.Build(st)
+	if err != nil {
+		return "", err
+	}
+	if ext != nil {
+		defer ext.Close()
+	}
+	logf := func(msg string) { log.Printf("[gem.svc] apply %s: %s", dir, msg) }
+	stats, err := storage.ApplyPatchOnline(st, pt, sel, fn, applyTries, logf)
+	if err != nil {
+		return "", err
+	}
+	logf(fmt.Sprintf("done: %s; made after the plan: %s", stats, n))
+	return fmt.Sprintf("%s; made after the plan: %s", stats, n), nil
 }

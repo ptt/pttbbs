@@ -521,6 +521,7 @@ func (t *Tx) commit(wo *pebble.WriteOptions) error {
 		if err := b.Commit(wo); err != nil {
 			return err
 		}
+		t.s.gen.Add(1)
 	}
 	if len(t.dropSerials) > 0 {
 		db := t.s.data.NewBatch()

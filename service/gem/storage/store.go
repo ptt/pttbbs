@@ -261,7 +261,8 @@ type Store struct {
 	db       *pebble.DB // the index
 	data     *pebble.DB // the contents
 	opts     Options
-	wmu      sync.Mutex // one writer at a time
+	wmu      sync.Mutex    // one writer at a time
+	gen      atomic.Uint64 // commits of the index under wmu (ApplyPatchOnline)
 	nextID   atomic.Uint64
 	nextBlob atomic.Uint64
 
@@ -456,7 +457,7 @@ func (s *Store) loadEncoding() error {
 	case err == nil:
 		s.encoding = string(v)
 		if want != "" && s.encoding != want {
-			return fmt.Errorf("storage: the database is in %s, the site in %s: gem.ctl convert -to %s", s.encoding, want, want)
+			return fmt.Errorf("storage: the database is in %s, the site stores %s", s.encoding, want)
 		}
 		return nil
 	case !errors.Is(err, pebble.ErrNotFound):
@@ -465,7 +466,7 @@ func (s *Store) loadEncoding() error {
 	s.encoding = EncodingBig5
 	if want != "" && !s.isEmpty() {
 		if want != EncodingBig5 {
-			return fmt.Errorf("storage: the database is in big5, the site in %s: gem.ctl convert -to %s", want, want)
+			return fmt.Errorf("storage: the database is in big5, the site stores %s", want)
 		}
 	} else if want != "" {
 		s.encoding = want

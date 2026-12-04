@@ -52,24 +52,122 @@ log = ~/log/gem.backup.log
    `cp -a $BBSHOME/backup/gem/daily-<日期>/contents contents.pebble`
 4. `bin/gem.svc`，再 `gem.ctl verify`。備份之後的精華區變動全部遺失。
 
-## 一字雙色轉成 SGR 66
+## 轉換或修復內容（convert-plan / convert-apply）
 
-匯入時檔案原樣保存，一字雙色仍是拆開的寫法。`convert` 把整個 db 複製成新的一份，
-內容照 `upgrade/convert_sgr_66` 的規則改寫（仍是 Big5），共用的目錄照樣共用：
+用在：一字雙色轉成 SGR 66（`-sgr66`）、清掉舊硬碟損毀留下的 NUL（`-strip-nul`），
+或任何自己寫的修復（`-filter`）。
 
-1. `gem.ctl stop`（或改轉備份，但備份之後的變動會遺失）。
-2. `gem.ctl convert -sgr66 db/gem.db /home/bbs/gem.new`（結束時會自己 verify，
-   要多一份 db 的空間）。
-3. `cd db/gem.db && mkdir old && mv gem.pebble contents.pebble old/`，再把
-   `/home/bbs/gem.new/` 下的 `gem.pebble`、`contents.pebble` 搬進來。
-4. `bin/gem.svc`。有問題就停掉、把 `old/` 搬回來。
+### 為什麼分兩步
 
-整站換 UTF-8（或換回 Big5）時用 `-to utf8`（`-to big5`），步驟一樣，標題也會轉；
-換好 db 後 gem.svc、mbbsd 要用新編碼 build，否則 gem.svc 會拒絕開 db。輸出的
-`cut` 是轉 UTF-8 後放不下而截短的標題，`lossy` 是轉 Big5 時 UAO 沒有、變成 `?` 的。
+原本的做法是把整個 db 複製一份、每個內容都轉過再寫進新的 db。在 PTT2 實測：
+45,568,677 個內容，跑了 8 小時才讀到 17,400,000 個（每秒約 600 個，已讀
+41.5 GB），全部要 20 小時以上，不可能在關站時做完；而其中真的有改的只有
+670,530 個（約 4%）。所以改成：
 
-轉換預設保留內容裡的 NUL（舊硬碟損毀留下的整塊 0、色碼 ESC 變 0）。加
-`-strip-nul`（可單獨用，或配 `-sgr66`、`-to`）會把文字檔裡的 NUL 去掉，二進位檔不動。
+1. **convert-plan**：站照開，拿備份慢慢讀，只把「有改的內容」存進 patch
+   （以舊內容的 hash 為 key、存新內容）。可以中斷，再跑一次會接著做。
+2. **convert-apply**：關掉 gem.svc，把 patch 直接寫進 prod 的 db：還在的舊內容
+   換成新內容、備份之後才新增的少數內容當場用同樣的方式轉、改寫用到它們的
+   目錄。不必重寫沒改的 96%，也不用多一份 db 的空間。
+
+備份之後 prod 的變動不會被蓋掉：內容是用 hash 找的，改過的內容 hash 已經不同，
+patch 碰不到；備份之後才刪掉的內容就略過。注意 patch 是「改內容」不是「改位置」：
+同一份內容（複製、轉錄）在每個地方都會一起改。
+
+### 步驟
+
+```
+# 1. 站照開，從最新的備份做 patch（可中斷、重跑會接著做）
+gem.ctl convert-plan -sgr66 -strip-nul backup/gem/daily-<日期> /home/bbs/gem.patch
+# 先看要改哪些、改成怎樣
+gem.ctl patch-ls   /home/bbs/gem.patch backup/gem/daily-<日期> | less
+gem.ctl patch-diff /home/bbs/gem.patch backup/gem/daily-<日期> SYSOP D1A2/M.123.A.456
+
+# 2. 關站前一刻：用更新的備份再跑一次，只會讀上次之後新增的內容（很快）
+gem.ctl convert-plan backup/gem/daily-<新日期> /home/bbs/gem.patch
+
+# 3. 套用
+gem.ctl backup pre-convert         # checkpoint，幾秒
+gem.ctl stop
+gem.ctl convert-apply /home/bbs/gem.patch db/gem.db   # 結束時會自己 verify
+bin/gem.svc
+```
+
+- 重跑時不用再給參數，會用 patch 裡記的；給了不一樣的參數會拒絕（換一個 patch 目錄）。
+- `-limit N`：改到 N 個就停，拿來試；這種 patch 不完整，convert-apply 會拒絕，再跑一次
+  （不加 `-limit`）就會補完。
+- 只處理部分內容：`-root SYSOP,Note`（含垃圾桶）、`-match 'regexp'`（Go 語法，對轉成
+  UTF-8 後的內文）、`-min-size`、`-max-size`。
+- convert-apply 失敗或 verify 有問題：照「整個 db 壞掉」換回 `db/gem.db/backup/pre-convert`。
+
+### 量少時不關站：convert-apply -online
+
+```
+gem.ctl backup pre-convert
+gem.ctl convert-apply -online /home/bbs/gem.patch     # 進度在 gem.svc 的 log
+gem.ctl verify
+```
+
+- 由 gem.svc 自己套用（`APPLY`）：先在 snapshot 上算好要改的一切（不拿寫入鎖，讀寫照常），
+  最後才拿鎖、一次 commit；這段期間若有人寫入精華區，就重算（最多 10 次），還是不行就
+  報錯，改在關站時用離線的 convert-apply。
+- 只適合量少的 patch（`patch-ls | wc -l` 幾千以內）：要改寫的目錄全放在一個 batch 裡、
+  一次寫入。PTT2 的 SGR 66（約 180 萬個內容）請關站用離線版。
+- 雖然最後是一次 commit（失敗不會改到一半），還是先 `gem.ctl backup`。
+- patch 目錄要給絕對路徑、gem.svc 的使用者讀得到；有 `-filter` 的話 filter 程式由 gem.svc
+  執行（處理 plan 之後新增的內容），要在 gem.svc 那台機器上、gem.svc 跑得動。
+- 匯入（import）進行中會拒絕；同時只能跑一個 APPLY。
+- 幾個步驟依序做：`-strip-nul`、`-sgr66`、`-filter`。
+- 預設保留 NUL（那是原檔的樣子）；`-strip-nul` 只動文字檔，二進位檔不動。
+
+### 自己寫 filter
+
+`-filter '指令'` 會用 `sh -c` 跑**一個**常駐的程式，所有內容都問它（每個內容 fork 一次
+會跑好幾天）。gem.ctl 從它的 stdin 一次送一個內容，它從 stdout 回答；長度都是 4 bytes
+big-endian：
+
+| 方向 | 格式 |
+|---|---|
+| gem.ctl → filter | `u32 長度` + 內容 |
+| filter → gem.ctl：不改 | 1 byte `0x00` |
+| filter → gem.ctl：改 | 1 byte `0x01` + `u32 長度` + 新內容 |
+
+- 內容是 db 存的原始 bytes（目前是 Big5）；環境變數 `GEM_ENCODING` 是 `big5` 或 `utf8`。
+- stdin 結束（EOF）就結束程式。log 寫 stderr，**不要**寫 stdout。
+- 每回答一個就 flush stdout，不然 gem.ctl 會等不到。
+- 同樣的輸入一定要給同樣的輸出（convert-apply 會用同一個 filter 轉備份之後新增的內容），
+  而且最好轉第二次不會再改（已經改好的回 `0x00`）。apply 發現「A 改成 B、B 又要改」會拒絕。
+- 不用改的就回 `0x00`，不要原樣回 `0x01`。
+- convert-apply 時 filter 也要在、而且是同一個版本（patch 只記指令，不記程式內容）。
+
+範例（`examples/filter.py`，把一段字換成另一段）：
+
+```python
+import os, struct, sys
+enc = 'big5' if os.environ.get('GEM_ENCODING') == 'big5' else 'utf-8'
+old, new = (s.encode(enc) for s in sys.argv[1:3])
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+while True:
+    head = inp.read(4)
+    if len(head) < 4:
+        break
+    data = inp.read(struct.unpack('>I', head)[0])
+    if old in data:
+        data = data.replace(old, new)
+        out.write(b'\x01' + struct.pack('>I', len(data)) + data)
+    else:
+        out.write(b'\x00')
+    out.flush()
+```
+
+```
+gem.ctl convert-plan -filter "$BBSHOME/bin/filter.py 站規 站務規則" -root SYSOP -limit 20 \
+    backup/gem/daily-<日期> /tmp/test.patch
+gem.ctl patch-ls /tmp/test.patch backup/gem/daily-<日期>
+```
+
+Python 的 `big5` 不含 UAO 的字；要精確處理 Big5-UAO 用 Go（`pttbbs/big5uao`）寫比較好。
+外部 filter 每個內容都要來回一次，比內建的慢：先用 `-root`、`-match`、大小縮小範圍。
 
 ## 從備份取回（只看）
 

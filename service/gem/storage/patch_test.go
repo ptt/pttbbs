@@ -1,0 +1,181 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func xxConv(b []byte) ([]byte, bool, error) {
+	if !bytes.Contains(b, []byte("XX")) {
+		return b, false, nil
+	}
+	return bytes.ReplaceAll(b, []byte("XX"), []byte("-")), true, nil
+}
+
+func planOf(t *testing.T, s *Store, p *Patch, sel Select, limit uint64) ConvertStats {
+	t.Helper()
+	bk := t.TempDir() + "/bk"
+	must0(s.Checkpoint(bk))
+	src := must(OpenBackup(bk))
+	defer src.Close()
+	return must(PlanConvert(src, p, sel, xxConv, limit, func(m string) { t.Log(m) }))
+}
+
+func TestPlanApply(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must0(s.CreateRoot("board:B"))
+	must2(s.AddDir("board:A", nil, -1, hdr("D1", "top")))
+	must2(s.AddDir("board:A", p("D1"), -1, hdr("D2", "deep")))
+	must2(s.AddFile("board:A", p("D1/D2"), -1, hdr("M.1.A", "split"), []byte("a XXb XX")))
+	must2(s.AddFile("board:A", p("D1/D2"), -1, hdr("M.2.A", "same"), []byte("plain")))
+	// Becomes the content of M.4.A, stored already.
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.3.A", "merge"), []byte("yXX")))
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.4.A", "kept"), []byte("y-")))
+	must2(s.AddFile("board:A", nil, -1, hdr("M.5.A", "gone"), []byte("XXXX")))
+	must(s.Delete(Ref{"board:A", nil, -1, "M.5.A"}, "SYSOP"))
+	// Changed after the plan: its old content is gone.
+	must2(s.AddFile("board:A", nil, -1, hdr("M.6.A", "edited"), []byte("old XX")))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:B", nil, -1, nil))
+	verifyOK(t, s)
+
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	if st := planOf(t, s, pt, nil, 1); st.Changed != 1 {
+		t.Fatalf("limit: %s", st)
+	}
+	if _, err := ApplyPatch(s, pt, nil, xxConv, nil); err == nil {
+		t.Fatal("applied an incomplete patch")
+	}
+	if st := planOf(t, s, pt, nil, 0); st.Changed != 3 {
+		t.Fatalf("the rest: %s", st) // M.3, M.5, M.6 (M.1 before)
+	}
+
+	// After the plan: an edit, and a new file.
+	must(s.PutFile(Ref{"board:A", nil, -1, "M.6.A"}, []byte("new XX!")))
+	must2(s.AddFile("board:B", nil, -1, hdr("M.7.A", "after"), []byte("late XX")))
+	want := map[string]string{}
+	for _, r := range []string{"board:A", "board:B"} {
+		want[r] = strings.ReplaceAll(dump(t, s, r), "XX", "-")
+	}
+	lists := countPrefix(t, s, pList)
+
+	st, err := ApplyPatch(s, pt, nil, xxConv, func(m string) { t.Log(m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// M.1, M.3 (merged), M.5 from the patch; M.6 and M.7 made after it.
+	if st.Changed != 5 || st.Merged != 1 {
+		t.Errorf("stats %s", st)
+	}
+	verifyOK(t, s)
+	for r, w := range want {
+		if got := dump(t, s, r); got != w {
+			t.Errorf("%s:\n%s\nwant\n%s", r, got, w)
+		}
+	}
+	if got := countPrefix(t, s, pList); got != lists {
+		t.Errorf("%d listings, want %d (still shared)", got, lists)
+	}
+	tl, _ := must2(s.Trash("board:A"))
+	if data, _ := must2(s.ReadFile(TrashRoot("board:A"), nil, -1, tl.Entries[0].Name())); string(data) != "--" {
+		t.Errorf("trash %q", data)
+	}
+
+	// Again: nothing left to change.
+	if st, err := ApplyPatch(s, pt, nil, xxConv, nil); err != nil || st.Changed != 0 {
+		t.Errorf("again: %s %v", st, err)
+	}
+	verifyOK(t, s)
+}
+
+func TestPlanSelect(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must0(s.CreateRoot("board:B"))
+	must2(s.AddFile("board:A", nil, -1, hdr("M.1.A", "a"), []byte("a XX")))
+	must2(s.AddFile("board:B", nil, -1, hdr("M.1.A", "b"), []byte("b XX")))
+	must2(s.AddFile("board:B", nil, -1, hdr("M.2.A", "b2"), []byte("b2 XX")))
+	must(s.Delete(Ref{"board:B", nil, -1, "M.2.A"}, "SYSOP"))
+	in := must(s.RootBlobs([]string{"board:B"}))
+	if len(in) != 2 {
+		t.Fatalf("blobs of B (and its trash): %d", len(in))
+	}
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	sel := func(h BlobID, _ uint64) bool { return in[h] }
+	if st := planOf(t, s, pt, sel, 0); st.Changed != 2 {
+		t.Fatalf("%s", st)
+	}
+	must(ApplyPatch(s, pt, sel, xxConv, nil))
+	verifyOK(t, s)
+	if data, _ := must2(s.ReadFile("board:A", nil, -1, "M.1.A")); string(data) != "a XX" {
+		t.Errorf("A changed: %q", data)
+	}
+	if data, _ := must2(s.ReadFile("board:B", nil, -1, "M.1.A")); string(data) != "b -" {
+		t.Errorf("B: %q", data)
+	}
+}
+
+func TestApplyOnline(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must0(s.CreateRoot("board:B"))
+	must2(s.AddDir("board:A", nil, -1, hdr("D1", "top")))
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.1.A", "split"), []byte("a XX")))
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.2.A", "same"), []byte("plain")))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:B", nil, -1, nil))
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	must2(s.AddFile("board:B", nil, -1, hdr("M.3.A", "after"), []byte("late XX")))
+
+	// A write while the first try works it out: it starts again.
+	wrote := false
+	fn := func(b []byte) ([]byte, bool, error) {
+		if !wrote {
+			wrote = true
+			must2(s.AddFile("board:A", nil, -1, hdr("M.4.A", "meanwhile"), []byte("mid XX")))
+		}
+		return xxConv(b)
+	}
+	st, err := ApplyPatchOnline(s, pt, nil, fn, 3, func(m string) { t.Log(m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Changed != 3 { // M.1, M.3, M.4
+		t.Errorf("stats %s", st)
+	}
+	verifyOK(t, s)
+	for _, c := range []struct{ root, path, name, want string }{
+		{"board:A", "D1", "M.1.A", "a -"},
+		{"board:B", "D1", "M.1.A", "a -"},
+		{"board:B", "", "M.3.A", "late -"},
+		{"board:A", "", "M.4.A", "mid -"},
+		{"board:A", "D1", "M.2.A", "plain"},
+	} {
+		if data, _ := must2(s.ReadFile(c.root, p(c.path), -1, c.name)); string(data) != c.want {
+			t.Errorf("%s %s/%s = %q", c.root, c.path, c.name, data)
+		}
+	}
+
+	// Written on every try: it gives up.
+	pt2 := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt2.Close()
+	planOf(t, s, pt2, nil, 0)
+	must2(s.AddFile("board:A", nil, -1, hdr("M.5.A", "x"), []byte("x XX")))
+	n := 0
+	busy := func(b []byte) ([]byte, bool, error) {
+		n++
+		must2(s.AddFile("board:A", nil, -1, hdr("", "busy"), []byte(strings.Repeat("y", n))))
+		return xxConv(b)
+	}
+	if _, err := ApplyPatchOnline(s, pt2, nil, busy, 2, nil); err == nil {
+		t.Error("committed while written meanwhile")
+	}
+	verifyOK(t, s)
+}

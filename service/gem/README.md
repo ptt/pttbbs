@@ -346,51 +346,44 @@ Boards created, renamed or deleted since the backup do not match their
 areas: `gem.ctl rename-root` or `delete-root` those left over; an area
 missing for a new board is made when something is first added at its top.
 
-### Converting the contents (SGR 66)
+### Converting or repairing the contents
 
-Imports keep the files as they were, so Big5 characters split by colors
-(the two halves of one character in two colors) stay split, unlike nest.svc
-and mailbox.svc, which keep them as SGR 66 (`big5uao.DecodeSGR66`).
-`convert` copies a database into a new one with every content rewritten
-as `upgrade/convert_sgr_66` does (still Big5; only valid Big5-UAO with such
-a character changes). Listings keep their IDs, so copies stay shared; only
-the files changed and the byte totals above them differ. It needs the space
-of another database, and changes made after its source are lost:
+Imports keep the files as they were: Big5 characters split by colors stay
+split (nest.svc and mailbox.svc keep SGR 66), and some old files hold NUL
+bytes of disk damage. The contents are many and few of them change (on
+PTT2 45 million, of which 4% for SGR 66), so a conversion has two steps:
 
-```
-gem.ctl stop                     # or convert a backup, losing what changes after it
-gem.ctl convert -sgr66 $BBSHOME/db/gem.db /home/bbs/gem.new   # verifies the new one
-cd $BBSHOME/db/gem.db
-mkdir old && mv gem.pebble contents.pebble old/
-mv /home/bbs/gem.new/gem.pebble /home/bbs/gem.new/contents.pebble .
-$BBSHOME/bin/gem.svc
-```
+1. `gem.ctl convert-plan` reads a backup while the site runs and keeps, in
+   a patch (a Pebble of its own), the new content of each content that
+   changes, keyed by the hash of the old one. Run again, it goes on where
+   it stopped, also on a newer backup of the same database.
+2. `gem.ctl convert-apply`, with gem.svc stopped, puts the patch into the
+   database in place: the contents it still has take their new content,
+   those made after the plan are converted the same way (the patch keeps
+   its arguments), and the listings that refer to them are rewritten.
+   Listings keep their IDs, so copies stay shared.
+   `convert-apply -online` does it in gem.svc (`APPLY`) while it serves:
+   all is worked out from a snapshot without the writer's lock, which is
+   taken only to commit at once if nothing was written meanwhile (else it
+   starts again, up to 10 times). For small patches: the one batch holds
+   every listing rewritten.
 
-mbbsd shows SGR 66 as the split colors (pfterm), on Big5 terminals as before.
-Keep `old/` until the new one is checked; moving it back undoes the switch.
+A patch is right for the database however it changed since the backup:
+contents are keyed by their hash, and a content changed since has another.
+It changes contents, not places: every file with that content changes.
 
-### Converting between Big5 and UTF-8
+What changes is given by `-strip-nul` (NUL bytes of text contents),
+`-sgr66` (Big5, as `upgrade/convert_sgr_66`) and `-filter CMD` (any
+program, see the RUNBOOK), run in that order, on the contents picked by
+`-match RE`, `-root A,B` (with their trash), `-min-size` and `-max-size`.
+`-limit N` makes a trial patch (incomplete, refused by `convert-apply`) to
+look at with `patch-ls` (the entries it changes) and `patch-diff` (one file).
 
-The text kept is in the storage encoding of the site (`STORAGE_IS_BIG5`),
-which the database records (`M encoding`; one made before is Big5).
-gem.svc refuses a database in another encoding, and the titles it makes
-(the table of contents, the digest, `[舊目錄]`) follow the database.
-`gem.ctl convert -to utf8` (or `-to big5`) converts the contents, the
-titles, owners and dates of the entries and the text of the locks, as
-`upgrade/convert_utf8` converts the files: only valid text of the
-encoding converted from (else it is kept, e.g. binary files), split
-characters as SGR 66. Titles longer than `fileheader_t` holds in UTF-8 are
-cut (counted as `cut`); to Big5, what Big5-UAO lacks becomes `?` (counted
-as `lossy`), and characters Big5 has twice (e.g. `F9F9` and `A2A4`) come
-back as one of them. Switch with the site: the database, then gem.svc and
-mbbsd built for the new encoding.
-
-Conversions keep NUL bytes, as the files had them: in PTT's gem areas they
-are old disk damage (blocks zeroed, the ESC of a color turned NUL). Add
-`-strip-nul` (alone, or with `-sgr66` or `-to`) to drop them from the
-contents that are text without them (valid Big5-UAO or UTF-8; others, e.g.
-binary files, are kept). Header fields end at their first NUL as in C, so
-what follows it is never shown nor converted.
+The database records the encoding of its text (`M encoding`, `big5` or
+`utf8`; one made before is Big5), and gem.svc refuses one that is not the
+storage encoding of the site; the titles it makes (the table of contents,
+the digest, `[舊目錄]`) follow it. Header fields end at their first NUL, as
+in C, so what follows it is neither shown nor converted.
 
 ### Getting entries out of a backup (read only)
 
@@ -605,6 +598,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
+| `APPLY <abs patch dir>` | `OK <stats>` (a patch of `convert-plan`, committed at once; not during imports) |
 | `LOCK_ROOT <root> <by> [reason...]` | `OK` |
 | `UNLOCK_ROOT <root>` | `OK <was locked: 0\|1>` |
 | `LOCKS` | `OK <n>`, then n lines: root, by, when, tab, reason |

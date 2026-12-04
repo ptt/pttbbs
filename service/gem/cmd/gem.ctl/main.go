@@ -109,14 +109,20 @@ kept). cat prints the bytes kept.
                                      the areas of a backup; read only, without gem.svc
   sharing <dir>                      What a backup shares: listings and contents kept
                                      once for several places, and directories alike
-  convert [-sgr66|-to utf8|big5] [-strip-nul] <backup_dir|data_dir> <new_data_dir>
-                                     A backup (or db/gem.db with gem.svc stopped)
-                                     copied into a new database (what is shared stays
-                                     shared): -sgr66 keeps Big5 and rewrites the
-                                     characters split by colors as SGR 66; -to converts
-                                     contents and titles (big5: '?' for what Big5-UAO
-                                     lacks); -strip-nul drops NUL bytes of text
-                                     contents (old disk damage)
+  convert-plan [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B]
+               [-min-size N] [-max-size N] [-limit N] <backup_dir|data_dir> <patch_dir>
+                                     Read a backup while the site runs and keep in a
+                                     patch the contents that change (again: goes on,
+                                     also on a newer backup); see the RUNBOOK
+  convert-apply <patch_dir> <data_dir>
+                                     With gem.svc stopped (and a backup taken), put
+                                     the patch into the database in place
+  convert-apply -online <patch_dir>  The same through gem.svc, committed at once
+                                     (small patches)
+  patch-ls <patch_dir> <backup_dir|data_dir>
+                                     The entries a patch changes
+  patch-diff <patch_dir> <backup_dir|data_dir> <root> <path/name>
+                                     What a patch changes in one file
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
 `
@@ -899,8 +905,17 @@ func run() int {
 	case "extract-backup":
 		return extractBackup(args)
 
-	case "convert":
-		return convertDB(args)
+	case "convert-plan":
+		return convertPlan(args)
+
+	case "convert-apply":
+		return convertApply(args)
+
+	case "patch-ls":
+		return patchLs(args)
+
+	case "patch-diff":
+		return patchDiff(args)
 
 	case "dump":
 		return runDump(args)
