@@ -28,7 +28,7 @@ import (
 	"pttbbs/svcstats"
 )
 
-// oldDirTitle (Big5 "[舊目錄] ") heads the title of a directory that IMPORT
+// oldDirTitle (Big5 "[舊目錄] ", storage.Store.Text) heads the title of a directory that IMPORT
 // attach adds, e.g. one of two directories of a board differing in case.
 var oldDirTitle = []byte{'[', 0xc2, 0xc2, 0xa5, 0xd8, 0xbf, 0xfd, ']', ' '}
 
@@ -951,7 +951,7 @@ func (s *Server) dispatch(q *request) error {
 				return badRequest("IMPORT attach needs a dir and no replace")
 			}
 			var h storage.Header
-			h.SetTitle(append(append([]byte{}, oldDirTitle...), filepath.Base(opts.Dir)...))
+			h.SetTitle(append(s.st.Text(oldDirTitle), filepath.Base(opts.Dir)...))
 			opts.Attach = &h
 		}
 		key := strings.ToLower(opts.Root)

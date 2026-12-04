@@ -109,11 +109,14 @@ kept). cat prints the bytes kept.
                                      the areas of a backup; read only, without gem.svc
   sharing <dir>                      What a backup shares: listings and contents kept
                                      once for several places, and directories alike
-  convert -sgr66 <backup_dir|data_dir> <new_data_dir>
+  convert [-sgr66|-to utf8|big5] [-strip-nul] <backup_dir|data_dir> <new_data_dir>
                                      A backup (or db/gem.db with gem.svc stopped)
-                                     copied into a new database, the Big5 characters
-                                     split by colors rewritten as SGR 66 (what is
-                                     shared stays shared)
+                                     copied into a new database (what is shared stays
+                                     shared): -sgr66 keeps Big5 and rewrites the
+                                     characters split by colors as SGR 66; -to converts
+                                     contents and titles (big5: '?' for what Big5-UAO
+                                     lacks); -strip-nul drops NUL bytes of text
+                                     contents (old disk damage)
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
 `

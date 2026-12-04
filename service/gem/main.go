@@ -157,10 +157,15 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0755); err != nil {
 		log.Fatalf("[gem.svc] %v", err)
 	}
+	enc := storage.EncodingUTF8
+	if bbs.StorageIsBig5() {
+		enc = storage.EncodingBig5
+	}
 	st, err := storage.Open(storage.Options{
-		Dir:     config.PebbleDir(cfg.DataDir),
-		CacheMB: cfg.CacheMB,
-		Limits:  cfg.LimitsFor,
+		Dir:      config.PebbleDir(cfg.DataDir),
+		CacheMB:  cfg.CacheMB,
+		Limits:   cfg.LimitsFor,
+		Encoding: enc,
 	})
 	if err != nil {
 		log.Fatalf("[gem.svc] cannot open %s: %v", cfg.DataDir, err)

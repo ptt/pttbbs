@@ -12,7 +12,7 @@ import (
 
 // The table of contents of a gem area, as util/mandex wrote it to .index
 // (the entry of the area that links to .index shows it). Bytes from
-// util/mandex.c: Big5 and ANSI colors.
+// util/mandex.c: Big5 (storage.Store.Text) and ANSI colors.
 var (
 	indexHeader = []byte("\x1b[1;32m\xa7\xc7\xb8\xb9\t\t\t\xba\xeb\xb5\xd8\xb0\xcf\xa5D\xc3D\x1b[m\n" +
 		"\x1b[36m" + string(bytes.Repeat([]byte("\xa2w"), 38)) + "\x1b[m\n")
@@ -40,7 +40,7 @@ func Index(st *storage.Store, root string) ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	out.Write(indexHeader)
+	out.Write(st.Text(indexHeader))
 	var walk func(l *storage.Listing, level int, numHeader []byte) error
 	walk = func(l *storage.Listing, level int, numHeader []byte) error {
 		for i := range l.Entries {

@@ -6,7 +6,10 @@ package legacy
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"pttbbs/gem/storage"
 )
@@ -84,5 +87,36 @@ func BenchmarkIndex(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.SetBytes(int64(len(text)))
+	}
+}
+
+// The texts gem.svc makes follow the encoding of the database.
+func TestUTF8Texts(t *testing.T) {
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true, Encoding: storage.EncodingUTF8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateRoot("board:U"); err != nil {
+		t.Fatal(err)
+	}
+	text, err := Index(st, "board:U")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.Valid(text) || !strings.Contains(string(text), "精華區主題") {
+		t.Errorf("index %q", text)
+	}
+	var h storage.Header
+	setIndexHeader(st, &h, map[string]bool{})
+	if string(h.Title()) != "◎ 精華區目錄索引" || h.Owner() != "自動更新" {
+		t.Errorf("index entry %q %q", h.Title(), h.Owner())
+	}
+	post := hdr("M.1.A", "標題")
+	if d := digestItemHeader(st, &post, "M.1.A"); string(d.Title()) != "◇ 標題" {
+		t.Errorf("digest item %q", d.Title())
+	}
+	if d := digestDirHeader(st, time.Now()); string(d.Title()) != "◆ [文摘]" {
+		t.Errorf("digest dir %q", d.Title())
 	}
 }

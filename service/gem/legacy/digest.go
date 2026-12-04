@@ -14,7 +14,8 @@ import (
 )
 
 // DigestDir and digest titles match GEM_DIGEST_DIR / GEM_DIGEST_TITLE in
-// include/common.h and digest_item() in common/bbs/gem_digest.c (Big5).
+// include/common.h and digest_item() in common/bbs/gem_digest.c (Big5;
+// storage.Store.Text).
 const DigestDir = "DIGEST"
 
 var (
@@ -54,23 +55,24 @@ func digestBoardDir(bbsHome, board string) string {
 	return filepath.Join(bbsHome, "boards", board[:1], board)
 }
 
-func digestItemHeader(post *storage.Header, name string) storage.Header {
+func digestItemHeader(st *storage.Store, post *storage.Header, name string) storage.Header {
 	var h storage.Header
 	h.SetName(name)
 	h.SetOwner(post.Owner())
 	h.SetDate(post.Date())
-	title := make([]byte, 0, len(digestTitlePrefix)+len(post.Title()))
-	title = append(title, digestTitlePrefix...)
+	prefix := st.Text(digestTitlePrefix)
+	title := make([]byte, 0, len(prefix)+len(post.Title()))
+	title = append(title, prefix...)
 	title = append(title, post.Title()...)
 	h.SetTitle(title)
 	return h
 }
 
-func digestDirHeader(now time.Time) storage.Header {
+func digestDirHeader(st *storage.Store, now time.Time) storage.Header {
 	var h storage.Header
 	h.SetName(DigestDir)
 	h.SetOwner("SYSOP")
-	h.SetTitle(digestDirTitle)
+	h.SetTitle(st.Text(digestDirTitle))
 	h.SetDate(fmt.Sprintf("%2d/%02d", int(now.Month()), now.Day()))
 	return h
 }
@@ -152,14 +154,14 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 			path:  fpath,
 			size:  fi.Size(),
 			mtime: fi.ModTime().Unix(),
-			hdr:   digestItemHeader(&headers[i], name),
+			hdr:   digestItemHeader(st, &headers[i], name),
 		})
 	}
 	if len(jobs) == 0 {
 		return stats, nil
 	}
 
-	dirHdr := digestDirHeader(time.Now())
+	dirHdr := digestDirHeader(st, time.Now())
 	for start := 0; start < len(jobs); {
 		select {
 		case <-opts.Stop:

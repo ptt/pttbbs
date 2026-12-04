@@ -3,11 +3,11 @@
 
 package storage
 
-// Convert copies a database into a new one, passing every content through
-// a function (e.g. big5uao.MergeSGR66). Listings keep their IDs, so trees
-// shared by copies stay shared; only the hashes and sizes of the files and
-// the byte totals above them change. The contents are written in order
-// into the new contents.pebble, as an import writes them.
+// Convert copies a database into a new one, passing every content, header
+// and lock through a Converter (e.g. SGR 66, or Big5 to UTF-8). Listings
+// keep their IDs, so trees shared by copies stay shared; only the files,
+// headers and byte totals above them change. The contents are written in
+// order into the new contents.pebble, as an import writes them.
 
 import (
 	"bytes"
@@ -19,9 +19,16 @@ import (
 	"github.com/cockroachdb/pebble"
 )
 
-// ConvertFunc returns data converted and whether it changed; it may return
-// data itself when not.
-type ConvertFunc func(data []byte) ([]byte, bool)
+// Converter converts what Convert copies; nil funcs leave it as it is.
+type Converter struct {
+	// Content returns data converted and whether it changed; it may return
+	// data itself when not.
+	Content func(data []byte) ([]byte, bool)
+	// Header converts h in place and tells whether it changed it.
+	Header func(h *Header) bool
+	// Text converts the free text of a lock (who, why).
+	Text func(s string) string
+}
 
 // ConvertStats tells what Convert did.
 type ConvertStats struct {
@@ -32,11 +39,12 @@ type ConvertStats struct {
 	BytesOut uint64 // of the contents written
 	Listings uint64 // listings copied
 	Updated  uint64 // listings whose entries or totals changed
+	Headers  uint64 // entries whose header changed
 }
 
 func (s ConvertStats) String() string {
-	return fmt.Sprintf("contents=%d changed=%d merged=%d bytes=%d->%d listings=%d updated=%d",
-		s.Blobs, s.Changed, s.Merged, s.BytesIn, s.BytesOut, s.Listings, s.Updated)
+	return fmt.Sprintf("contents=%d changed=%d merged=%d bytes=%d->%d listings=%d updated=%d headers=%d",
+		s.Blobs, s.Changed, s.Merged, s.BytesIn, s.BytesOut, s.Listings, s.Updated, s.Headers)
 }
 
 // convertBatchSize is when a batch of Convert is committed.
@@ -49,9 +57,9 @@ type newBlob struct {
 }
 
 // Convert copies src (a backup, or a database nobody writes) into dst, a
-// new empty database, with each content as fn makes it. progress, if not
-// nil, is told how far it is.
-func Convert(src, dst *Store, fn ConvertFunc, progress func(string)) (ConvertStats, error) {
+// new empty database, as c converts it. progress, if not nil, is told how
+// far it is.
+func Convert(src, dst *Store, c Converter, progress func(string)) (ConvertStats, error) {
 	var st ConvertStats
 	say := func(format string, args ...any) {
 		if progress != nil {
@@ -68,7 +76,7 @@ func Convert(src, dst *Store, fn ConvertFunc, progress func(string)) (ConvertSta
 	defer dst.wmu.Unlock()
 
 	say("converting the contents")
-	remap, err := convertBlobs(src, dst, fn, &st, say)
+	remap, err := convertBlobs(src, dst, c.Content, &st, say)
 	if err != nil {
 		return st, err
 	}
@@ -78,11 +86,11 @@ func Convert(src, dst *Store, fn ConvertFunc, progress func(string)) (ConvertSta
 		return st, err
 	}
 	say("copying the listings")
-	if err := copyListings(src, dst, remap, deltas, &st, say); err != nil {
+	if err := copyListings(src, dst, c.Header, remap, deltas, &st, say); err != nil {
 		return st, err
 	}
 	say("copying the rest of the index")
-	if err := copyIndexRest(src, dst); err != nil {
+	if err := copyIndexRest(src, dst, c.Text); err != nil {
 		return st, err
 	}
 	if err := dst.data.Flush(); err != nil {
@@ -95,7 +103,7 @@ func Convert(src, dst *Store, fn ConvertFunc, progress func(string)) (ConvertSta
 	return st, dst.loadLocks()
 }
 
-// mustBeEmpty refuses a database holding anything but its layout version.
+// mustBeEmpty refuses a database holding anything but its metadata.
 func (s *Store) mustBeEmpty() error {
 	for _, db := range []*pebble.DB{s.db, s.data} {
 		it, err := db.NewIter(nil)
@@ -103,7 +111,7 @@ func (s *Store) mustBeEmpty() error {
 			return err
 		}
 		for it.First(); it.Valid(); it.Next() {
-			if !bytes.Equal(it.Key(), keyVersion) {
+			if !bytes.Equal(it.Key(), keyVersion) && !bytes.Equal(it.Key(), keyEncoding) {
 				it.Close()
 				return errors.New("storage: convert: the new database is not empty")
 			}
@@ -119,7 +127,7 @@ func (s *Store) mustBeEmpty() error {
 // of their serials (read in order too), and returns what each changed one
 // became. Contents that end up the same are stored once, their references
 // added up.
-func convertBlobs(src, dst *Store, fn ConvertFunc, st *ConvertStats, say func(string, ...any)) (map[BlobID]newBlob, error) {
+func convertBlobs(src, dst *Store, fn func([]byte) ([]byte, bool), st *ConvertStats, say func(string, ...any)) (map[BlobID]newBlob, error) {
 	type oldBlob struct {
 		serial uint64
 		hash   BlobID
@@ -210,7 +218,10 @@ func convertBlobs(src, dst *Store, fn ConvertFunc, st *ConvertStats, say func(st
 			say("%d of %d contents (%s)", n, len(olds), st)
 		}
 
-		out, ok := fn(buf)
+		out, ok := buf, false
+		if fn != nil {
+			out, ok = fn(buf)
+		}
 		h := o.hash
 		if ok {
 			h = HashContent(out)
@@ -371,8 +382,9 @@ func byteDeltas(src *Store, remap map[BlobID]newBlob) (map[ListingID]int64, erro
 }
 
 // copyListings writes the listings of src into dst under the same IDs,
-// with the files remapped and the byte totals moved by deltas.
-func copyListings(src, dst *Store, remap map[BlobID]newBlob, deltas map[ListingID]int64, st *ConvertStats, say func(string, ...any)) error {
+// with the headers converted, the files remapped and the byte totals moved
+// by deltas.
+func copyListings(src, dst *Store, header func(*Header) bool, remap map[BlobID]newBlob, deltas map[ListingID]int64, st *ConvertStats, say func(string, ...any)) error {
 	it, err := src.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
 	if err != nil {
 		return err
@@ -387,7 +399,7 @@ func copyListings(src, dst *Store, remap map[BlobID]newBlob, deltas map[ListingI
 		}
 		id := ListingID(binary.BigEndian.Uint64(it.Key()[1:]))
 		v := it.Value()
-		if len(remap) > 0 {
+		if len(remap) > 0 || header != nil {
 			l, err := decodeListing(v)
 			if err != nil {
 				return errorf(ErrCorruptRecord, "listing %d: %v", id, err)
@@ -399,6 +411,10 @@ func copyListings(src, dst *Store, remap map[BlobID]newBlob, deltas map[ListingI
 			}
 			for i := range l.Entries {
 				e := &l.Entries[i]
+				if header != nil && header(&e.Header) {
+					st.Headers++
+					updated = true
+				}
 				switch e.Kind {
 				case KindFile:
 					if nb, ok := remap[e.Blob]; ok {
@@ -436,8 +452,8 @@ func copyListings(src, dst *Store, remap map[BlobID]newBlob, deltas map[ListingI
 
 // copyIndexRest copies the keys of the index that do not refer to
 // contents (roots, reference counts of listings, trash, locks, the next
-// listing ID) as they are.
-func copyIndexRest(src, dst *Store) error {
+// listing ID) as they are, but the text of locks.
+func copyIndexRest(src, dst *Store, text func(string) string) error {
 	it, err := src.db.NewIter(nil)
 	if err != nil {
 		return err
@@ -453,7 +469,14 @@ func copyIndexRest(src, dst *Store) error {
 		case k[0] == pMeta && !bytes.Equal(k, keyNextID):
 			continue
 		}
-		if err := b.Set(k, it.Value(), nil); err != nil {
+		v := it.Value()
+		if k[0] == pLock && text != nil {
+			if l, ok := decodeLock(v); ok {
+				l.By, l.Reason = text(l.By), text(l.Reason)
+				v = encodeLock(l)
+			}
+		}
+		if err := b.Set(k, v, nil); err != nil {
 			return err
 		}
 		if b.Len() >= convertBatchSize {

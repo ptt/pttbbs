@@ -55,6 +55,7 @@ last changed (the time of its file, which mbbsd shows in the list).
 | `B` sha256 | references to the content, its size, its serial |
 | `C` serial index | content, 256 KB per key (in `contents.pebble`) |
 | `M version` | layout of the keys (3) |
+| `M encoding` | `big5` or `utf8`: the text kept (contents, titles) |
 | `Q` id | listing with no reference left, to free |
 | `K` lower(root) | lock of the area: root, by, reason, when |
 
@@ -367,6 +368,29 @@ $BBSHOME/bin/gem.svc
 
 mbbsd shows SGR 66 as the split colors (pfterm), on Big5 terminals as before.
 Keep `old/` until the new one is checked; moving it back undoes the switch.
+
+### Converting between Big5 and UTF-8
+
+The text kept is in the storage encoding of the site (`STORAGE_IS_BIG5`),
+which the database records (`M encoding`; one made before is Big5).
+gem.svc refuses a database in another encoding, and the titles it makes
+(the table of contents, the digest, `[舊目錄]`) follow the database.
+`gem.ctl convert -to utf8` (or `-to big5`) converts the contents, the
+titles, owners and dates of the entries and the text of the locks, as
+`upgrade/convert_utf8` converts the files: only valid text of the
+encoding converted from (else it is kept, e.g. binary files), split
+characters as SGR 66. Titles longer than `fileheader_t` holds in UTF-8 are
+cut (counted as `cut`); to Big5, what Big5-UAO lacks becomes `?` (counted
+as `lossy`), and characters Big5 has twice (e.g. `F9F9` and `A2A4`) come
+back as one of them. Switch with the site: the database, then gem.svc and
+mbbsd built for the new encoding.
+
+Conversions keep NUL bytes, as the files had them: in PTT's gem areas they
+are old disk damage (blocks zeroed, the ESC of a color turned NUL). Add
+`-strip-nul` (alone, or with `-sgr66` or `-to`) to drop them from the
+contents that are text without them (valid Big5-UAO or UTF-8; others, e.g.
+binary files, are kept). Header fields end at their first NUL as in C, so
+what follows it is never shown nor converted.
 
 ### Getting entries out of a backup (read only)
 

@@ -42,7 +42,7 @@ const IndexName = ".index"
 // record in a .DIR.
 const IndexEntryName = "S.index"
 
-// The title and owner (Big5) of the entry of the table of contents, in
+// The title and owner (Big5; storage.Store.Text) of the entry of the table of contents, in
 // place of what mandex wrote: "◎ 精華區目錄索引" without its size (which
 // changes with every change, and is not kept), and "自動更新" (updated
 // automatically) rather than "每天自動更新" (updated every day): it is made
@@ -60,19 +60,19 @@ func isIndexLink(target string) bool {
 
 // indexEntry makes e (a record of a .DIR) the entry of the table of
 // contents, named IndexEntryName unless taken.
-func indexEntry(e *storage.Entry, taken map[string]bool) {
+func indexEntry(st *storage.Store, e *storage.Entry, taken map[string]bool) {
 	e.Kind = storage.KindIndex
-	setIndexHeader(&e.Header, taken)
+	setIndexHeader(st, &e.Header, taken)
 }
 
 // setIndexHeader names and titles the entry of the table of contents.
-func setIndexHeader(h *storage.Header, taken map[string]bool) {
+func setIndexHeader(st *storage.Store, h *storage.Header, taken map[string]bool) {
 	if !taken[IndexEntryName] {
 		h.SetName(IndexEntryName)
 		taken[IndexEntryName] = true
 	}
-	h.SetTitle(indexTitle)
-	h.SetOwner(indexOwner)
+	h.SetTitle(st.Text(indexTitle))
+	h.SetOwner(string(st.Text([]byte(indexOwner))))
 }
 
 // MaxDepth is how deep an import goes; deeper directories are imported
@@ -259,7 +259,7 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 			if isIndexLink(target) {
 				// The table of contents mandex made: not kept, gem.svc
 				// makes it (INDEX).
-				indexEntry(&e, taken)
+				indexEntry(im.st, &e, taken)
 				im.count(func(s *ImportStats) { s.Indexes++ })
 				break
 			}
@@ -292,7 +292,7 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 		case fi.Mode().IsRegular() && name == IndexName:
 			// The table of contents named as it is (before mandex linked
 			// to it): not kept either.
-			indexEntry(&e, taken)
+			indexEntry(im.st, &e, taken)
 			im.count(func(s *ImportStats) { s.Indexes++ })
 		case fi.Mode().IsRegular():
 			e.Kind = storage.KindFile

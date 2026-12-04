@@ -20,6 +20,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"golang.org/x/sys/unix"
+
+	"pttbbs/big5uao"
 )
 
 // Error is an error a client may act on; Code follows Lemmy's error names
@@ -81,6 +83,14 @@ var (
 	keyNextID   = []byte{pMeta, 'n', 'e', 'x', 't'}
 	keyNextBlob = []byte{pMeta, 'b', 'l', 'o', 'b'}
 	keyVersion  = []byte{pMeta, 'v', 'e', 'r', 's', 'i', 'o', 'n'}
+	keyEncoding = []byte{pMeta, 'e', 'n', 'c', 'o', 'd', 'i', 'n', 'g'}
+)
+
+// Encodings of the text kept (contents, fileheader_t), as the site stores
+// its files (STORAGE_IS_BIG5).
+const (
+	EncodingBig5 = "big5"
+	EncodingUTF8 = "utf8"
 )
 
 // schemaVersion is the layout of the keys. 2: contents keyed by a serial,
@@ -210,6 +220,9 @@ type Options struct {
 	// ReadOnly opens the databases read only (backups); nothing may be
 	// changed, and NoReaper is implied.
 	ReadOnly bool
+	// Encoding the site stores text in; a database in another is refused.
+	// Empty: whatever the database says.
+	Encoding string
 }
 
 // quietLogger drops Pebble's informational messages.
@@ -266,6 +279,8 @@ type Store struct {
 
 	lockMu sync.RWMutex
 	locks  map[string]RootLock // lower(root): see lock.go
+
+	encoding string // EncodingBig5 or EncodingUTF8
 }
 
 // Open opens (creating if needed) the database in opts.Dir.
@@ -368,6 +383,11 @@ func Open(opts Options) (*Store, error) {
 		data.Close()
 		return nil, err
 	}
+	if err := s.loadEncoding(); err != nil {
+		db.Close()
+		data.Close()
+		return nil, err
+	}
 	if err := s.loadLocks(); err != nil {
 		db.Close()
 		data.Close()
@@ -421,6 +441,70 @@ func (s *Store) loadMeta() error {
 		return nil
 	}
 	return s.db.Set(keyVersion, binary.AppendUvarint(nil, schemaVersion), pebble.Sync)
+}
+
+// loadEncoding reads the encoding of the database and checks it against
+// Options.Encoding. Databases made before it was kept are Big5: it is
+// written then, as for a new one.
+func (s *Store) loadEncoding() error {
+	want := s.opts.Encoding
+	if want != "" && want != EncodingBig5 && want != EncodingUTF8 {
+		return fmt.Errorf("storage: unknown encoding %q", want)
+	}
+	v, err := getCopy(s.db, keyEncoding)
+	switch {
+	case err == nil:
+		s.encoding = string(v)
+		if want != "" && s.encoding != want {
+			return fmt.Errorf("storage: the database is in %s, the site in %s: gem.ctl convert -to %s", s.encoding, want, want)
+		}
+		return nil
+	case !errors.Is(err, pebble.ErrNotFound):
+		return err
+	}
+	s.encoding = EncodingBig5
+	if want != "" && !s.isEmpty() {
+		if want != EncodingBig5 {
+			return fmt.Errorf("storage: the database is in big5, the site in %s: gem.ctl convert -to %s", want, want)
+		}
+	} else if want != "" {
+		s.encoding = want
+	}
+	if s.opts.ReadOnly {
+		return nil
+	}
+	return s.db.Set(keyEncoding, []byte(s.encoding), pebble.Sync)
+}
+
+// isEmpty tells whether the index holds no more than its metadata.
+func (s *Store) isEmpty() bool {
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pMeta + 1}})
+	if err != nil {
+		return false
+	}
+	defer it.Close()
+	if it.First() {
+		return false
+	}
+	it, err = s.db.NewIter(&pebble.IterOptions{UpperBound: []byte{pMeta}})
+	if err != nil {
+		return false
+	}
+	defer it.Close()
+	return !it.First()
+}
+
+// Encoding is what the text of the database is in (EncodingBig5 or
+// EncodingUTF8).
+func (s *Store) Encoding() string { return s.encoding }
+
+// Text is a Big5 literal (e.g. a title gem.svc makes) in the encoding of
+// the database, as a new slice.
+func (s *Store) Text(big5 []byte) []byte {
+	if s.encoding == EncodingUTF8 {
+		return []byte(big5uao.Decode(big5))
+	}
+	return append([]byte(nil), big5...)
 }
 
 // Close stops the reaper and closes the database, logging what it waits

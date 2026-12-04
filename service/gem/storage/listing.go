@@ -45,6 +45,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 )
 
 // Kind is what an entry of a listing is.
@@ -118,13 +119,39 @@ func (h *Header) SetName(name string) {
 	copy(h[:MaxNameLen], name)
 }
 
-// Title is fileheader_t.title, in the encoding of the site (Big5).
+// FitText cuts b to at most n bytes without splitting a character (of
+// UTF-8 when b is UTF-8, else of Big5).
+func FitText(b []byte, n int) []byte {
+	if len(b) <= n {
+		return b
+	}
+	if utf8.Valid(b) {
+		for n > 0 && !utf8.RuneStart(b[n]) {
+			n--
+		}
+		return b[:n]
+	}
+	i := 0
+	for i < n {
+		w := 1
+		if b[i] >= 0x80 {
+			w = 2
+		}
+		if i+w > n {
+			break
+		}
+		i += w
+	}
+	return b[:i]
+}
+
+// Title is fileheader_t.title, in the encoding of the database.
 func (h *Header) Title() []byte { return cstr(h[hdrTitleOff : hdrTitleOff+hdrTitleLen]) }
 
-// SetTitle sets fileheader_t.title (truncated to TTLEN bytes).
+// SetTitle sets fileheader_t.title (cut to TTLEN bytes, see FitText).
 func (h *Header) SetTitle(title []byte) {
 	clear(h[hdrTitleOff : hdrTitleOff+hdrTitleLen])
-	copy(h[hdrTitleOff:hdrTitleOff+hdrTitleLen-1], title)
+	copy(h[hdrTitleOff:], FitText(title, hdrTitleLen-1))
 }
 
 // Owner is fileheader_t.owner.
@@ -133,7 +160,7 @@ func (h *Header) Owner() string { return string(cstr(h[hdrOwnerOff : hdrOwnerOff
 // SetOwner sets fileheader_t.owner.
 func (h *Header) SetOwner(owner string) {
 	clear(h[hdrOwnerOff : hdrOwnerOff+hdrOwnerLen])
-	copy(h[hdrOwnerOff:hdrOwnerOff+hdrOwnerLen-1], owner)
+	copy(h[hdrOwnerOff:], FitText([]byte(owner), hdrOwnerLen-1))
 }
 
 // Date is fileheader_t.date ("11/29" or spaces).
@@ -142,7 +169,7 @@ func (h *Header) Date() string { return string(cstr(h[hdrDateOff : hdrDateOff+hd
 // SetDate sets fileheader_t.date ("11/29" or spaces).
 func (h *Header) SetDate(date string) {
 	clear(h[hdrDateOff : hdrDateOff+hdrDateLen])
-	copy(h[hdrDateOff:hdrDateOff+hdrDateLen-1], date)
+	copy(h[hdrDateOff:], FitText([]byte(date), hdrDateLen-1))
 }
 
 // Filemode is fileheader_t.filemode.

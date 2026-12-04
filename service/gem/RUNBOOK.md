@@ -64,6 +64,13 @@ log = ~/log/gem.backup.log
    `/home/bbs/gem.new/` 下的 `gem.pebble`、`contents.pebble` 搬進來。
 4. `bin/gem.svc`。有問題就停掉、把 `old/` 搬回來。
 
+整站換 UTF-8（或換回 Big5）時用 `-to utf8`（`-to big5`），步驟一樣，標題也會轉；
+換好 db 後 gem.svc、mbbsd 要用新編碼 build，否則 gem.svc 會拒絕開 db。輸出的
+`cut` 是轉 UTF-8 後放不下而截短的標題，`lossy` 是轉 Big5 時 UAO 沒有、變成 `?` 的。
+
+轉換預設保留內容裡的 NUL（舊硬碟損毀留下的整塊 0、色碼 ESC 變 0）。加
+`-strip-nul`（可單獨用，或配 `-sgr66`、`-to`）會把文字檔裡的 NUL 去掉，二進位檔不動。
+
 ## 從備份取回（只看）
 
 `extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`

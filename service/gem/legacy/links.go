@@ -170,7 +170,7 @@ func ResolveLinks(st *storage.Store, bbsHome string, oldHomes []string, keep fun
 	opts := storage.ResolveOptions{
 		Target:      LinkTargets(bbsHome, oldHomes),
 		IsIndex:     isIndexLink,
-		IndexHeader: setIndexHeader,
+		IndexHeader: func(h *storage.Header, taken map[string]bool) { setIndexHeader(st, h, taken) },
 		Logf:        logf,
 	}
 	if keep != nil {

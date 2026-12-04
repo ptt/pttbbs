@@ -48,7 +48,7 @@ func TestConvert(t *testing.T) {
 	src := must(OpenBackup(bk))
 	defer src.Close()
 	dst := openTest(t, nil)
-	st, err := Convert(src, dst, conv, func(m string) { t.Log(m) })
+	st, err := Convert(src, dst, Converter{Content: conv}, func(m string) { t.Log(m) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestConvert(t *testing.T) {
 	must2(dst.AddFile("board:A", nil, -1, hdr("M.6.A", "new"), []byte("new")))
 	verifyOK(t, dst)
 
-	if _, err := Convert(src, dst, conv, nil); err == nil {
+	if _, err := Convert(src, dst, Converter{Content: conv}, nil); err == nil {
 		t.Error("converted into a database that is not empty")
 	}
 }
