@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +28,7 @@ import (
 	"pttbbs/nest/lemmy"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
+	"pttbbs/textfix"
 )
 
 type ServerConfig struct {
@@ -1542,6 +1545,31 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("OK %d %d\n", rev, newModified)))
 		}
 
+	case "REPAIR":
+		// REPAIR <dry:0|1> <spec_bytes>\n<spec JSON> -> OK <stats>
+		// Fixes the text of posts (and comments) as nest.ctl repair asks
+		// (storage.Repair, repair.go); the log tells how far it is.
+		if len(parts) < 3 {
+			conn.Write([]byte("ERR invalid arguments for REPAIR\n"))
+			return
+		}
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || n > 1<<20 {
+			conn.Write([]byte("ERR invalid spec length\n"))
+			return
+		}
+		raw := make([]byte, n)
+		if _, err := io.ReadFull(reader, raw); err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR read spec failed: %v\n", err)))
+			return
+		}
+		st, err := s.repair(raw, parts[1] == "1")
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+			return
+		}
+		conn.Write([]byte(fmt.Sprintf("OK %s\n", st)))
+
 	case "SET_POST_CONTENT":
 		// SET_POST_CONTENT <post_id> <touch:0|1> <content_bytes>\n<content>
 		// Replaces the content (UTF-8) as is, for admins (nest.ctl
@@ -2852,4 +2880,67 @@ func hexArg(parts []string, i int) string {
 		return ""
 	}
 	return string(b)
+}
+
+// RepairSpec is what nest.ctl repair asks (REPAIR): the fixes run in this
+// order on each text (UTF-8), on the texts -match picks.
+type RepairSpec struct {
+	Communities []string `json:"communities,omitempty"`
+	Comments    bool     `json:"comments,omitempty"`
+	StripNUL    bool     `json:"strip_nul,omitempty"`
+	Match       string   `json:"match,omitempty"`
+	Filter      string   `json:"filter,omitempty"` // a command, see textfix
+}
+
+func (s *Server) repair(raw []byte, dry bool) (storage.RepairStats, error) {
+	var spec RepairSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return storage.RepairStats{}, err
+	}
+	if !spec.StripNUL && spec.Filter == "" {
+		return storage.RepairStats{}, errors.New("nothing to do: give -strip-nul or -filter")
+	}
+	var re *regexp.Regexp
+	if spec.Match != "" {
+		var err error
+		if re, err = regexp.Compile(spec.Match); err != nil {
+			return storage.RepairStats{}, err
+		}
+	}
+	var ext *textfix.Filter
+	if spec.Filter != "" {
+		var err error
+		if ext, err = textfix.StartFilter(spec.Filter, "utf8"); err != nil {
+			return storage.RepairStats{}, err
+		}
+		defer ext.Close()
+	}
+	fix := func(text string) (string, bool, error) {
+		if re != nil && !re.MatchString(text) {
+			return text, false, nil
+		}
+		b, changed := []byte(text), false
+		if spec.StripNUL {
+			if out, ok := textfix.StripNUL(b); ok {
+				b, changed = out, true
+			}
+		}
+		if ext != nil {
+			out, ok, err := ext.Call(b)
+			if err != nil {
+				return "", false, err
+			}
+			if ok {
+				if !utf8.Valid(out) {
+					return "", false, errors.New("the filter answered text that is not UTF-8")
+				}
+				b, changed = out, true
+			}
+		}
+		return string(b), changed, nil
+	}
+	return s.storage.Repair(storage.RepairOptions{
+		Communities: spec.Communities, Comments: spec.Comments, DryRun: dry, Fix: fix,
+		Progress: func(msg string) { log.Printf("[nest.svc] repair: %s", msg) },
+	})
 }

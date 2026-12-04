@@ -180,6 +180,26 @@ nest.ctl get-content <id> | cat -v | grep -n '\[66'
 - 找全站可能壞掉的文章（`嗎?` 後面接色碼也會中，要人工看）：
   `nest.ctl search-posts -since <開 nest 的日期> -re '\?\x1b\[[0-9;]*m' -limit 10000`
 
+## 大量修復文章（repair）
+
+一次修很多篇（例如清掉舊損毀留下的 NUL，或自己寫程式修某種壞掉的格式）：
+
+```
+nest.ctl backup pre-repair
+nest.ctl repair -n -community Test -strip-nul                  # 只算會改幾篇
+nest.ctl repair -community Test,SYSOP -comments -strip-nul     # 推文也修
+nest.ctl repair -match '某種壞掉的樣子' -filter "$BBSHOME/bin/fix.py"   # 自己寫的修法
+```
+
+- 跟 `overwrite-content` 一樣：不留 revision、不記 modlog，修改時間不變，看板檔案會重寫。
+- 由 nest.svc 做，站照開；進度在 nest.svc 的 log。每篇寫回前會再讀一次，期間被編輯過的
+  就跳過（`skipped=`）。
+- 依序套用 `-strip-nul`、`-filter`；`-match` 只挑內文（Go regexp）符合的。內文是 UTF-8
+  （一字雙色已是 SGR 66）。不給 `-community` 就是全站。
+- filter 的寫法跟 gem 的一樣（`service/gem/RUNBOOK.md` 的「自己寫 filter」，範例
+  `service/gem/examples/filter.py`），只是 `GEM_ENCODING` 是 `utf8`、回傳也要是 UTF-8；
+  filter 由 nest.svc 執行。
+
 ## 站簽（發信站、文章網址、編輯）
 
 站簽存在 posts.pebble 裡文章的 meta（不在 meta.sqlite3，備份和 rebuild 都

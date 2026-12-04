@@ -3308,3 +3308,74 @@ func TestServerSearchPostsAndSQL(t *testing.T) {
 		t.Fatalf("REINDEX_COMMENTS = %q, want OK 1 1", resp)
 	}
 }
+
+func TestServerRepair(t *testing.T) {
+	tmpDir := t.TempDir()
+	bbsHome := filepath.Join(tmpDir, "bbshome")
+	sockPath := filepath.Join(tmpDir, "nest.sock")
+	st, err := storage.OpenEngine(storage.Config{
+		BBSHome:     bbsHome,
+		DataDir:     filepath.Join(tmpDir, "data"),
+		CacheDir:    filepath.Join(tmpDir, "cache"),
+		CacheSizeMB: 16,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	const file = "M.1700000000.A.001"
+	p, err := st.CreatePost(&model.Post{Community: "Test", PostFile: file, Title: "t",
+		CreatorName: "author", Content: "a\x00b old\n", CreatedAt: 1700000000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(bbsHome, "boards", "T", "Test"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	request := func(header string, body []byte) string {
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.Write(append([]byte(header+"\n"), body...))
+		resp, _ := bufio.NewReader(conn).ReadString('\n')
+		return strings.TrimSpace(resp)
+	}
+	// A filter replacing old with new (see textfix).
+	script := filepath.Join(tmpDir, "filter.py")
+	os.WriteFile(script, []byte("import sys, struct\n"+
+		"i, o = sys.stdin.buffer, sys.stdout.buffer\n"+
+		"while True:\n"+
+		"    h = i.read(4)\n"+
+		"    if len(h) < 4:\n"+
+		"        break\n"+
+		"    d = i.read(struct.unpack('>I', h)[0]).replace(b'old', b'new')\n"+
+		"    o.write(b'\\x01' + struct.pack('>I', len(d)) + d)\n"+
+		"    o.flush()\n"), 0644)
+	spec := []byte(fmt.Sprintf(`{"strip_nul":true,"filter":"python3 %s"}`, script))
+	if resp := request(fmt.Sprintf("REPAIR 1 %d", len(spec)), spec); !strings.Contains(resp, "fixed=1") {
+		t.Fatalf("dry run = %q", resp)
+	}
+	if got, _ := st.GetPost(p.ID); got.Content != "a\x00b old\n" {
+		t.Fatalf("a dry run changed it: %q", got.Content)
+	}
+	if resp := request(fmt.Sprintf("REPAIR 0 %d", len(spec)), spec); !strings.HasPrefix(resp, "OK posts=1 fixed=1") {
+		t.Fatalf("REPAIR = %q", resp)
+	}
+	got, _ := st.GetPost(p.ID)
+	if got.Content != "ab new\n" || got.Modified != p.Modified {
+		t.Errorf("content %q modified %d (was %d)", got.Content, got.Modified, p.Modified)
+	}
+	if revs, _ := st.ListPostHistory(p.ID); len(revs) != 0 {
+		t.Errorf("%d revisions", len(revs))
+	}
+	if resp := request("REPAIR 0 2", []byte("{}")); !strings.HasPrefix(resp, "ERR") {
+		t.Errorf("nothing to do = %q", resp)
+	}
+}

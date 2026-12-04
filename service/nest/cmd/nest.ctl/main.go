@@ -605,6 +605,9 @@ func run() int {
 			os.Stdout.Write(body)
 		}
 
+	case "repair":
+		return repair(args[1:])
+
 	case "overwrite-content":
 		pos, opts := splitOpts(args[1:])
 		if len(pos) != 2 {
@@ -1825,6 +1828,9 @@ Usage:
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)
   nest.ctl get <post>
   nest.ctl get-content <post> [file] [-big5]   (the content as kept, UTF-8; for overwrite-content)
+  nest.ctl repair [-n] [-comments] [-community A,B] [-strip-nul] [-match RE] [-filter CMD]
+                                            (fixes the text of posts, as overwrite-content: no revision,
+                                             no modlog, times kept; -filter: a program, see the RUNBOOK)
   nest.ctl overwrite-content <post> <file|-> [-touch] [-big5]   (replaces the content: no revision, no modlog; -touch moves modified)
   nest.ctl render <post> [output] [--legacy-format]
   nest.ctl render-community <community>|--all [output_dir|boards|cache] [--legacy-format] [--jobs N]

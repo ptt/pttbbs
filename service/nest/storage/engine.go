@@ -95,6 +95,7 @@ type Engine struct {
 	historyDB   *pebble.DB
 	metaDB      *sql.DB
 	metaWriteMu sync.Mutex
+	repairMu    sync.Mutex // Repair's compare and write of a text
 	// voteMu makes reading and writing a vote atomic, or two concurrent
 	// votes of one person would both count.
 	voteMu  sync.Mutex
