@@ -100,25 +100,30 @@ bin/gem.svc
   UTF-8 後的內文）、`-min-size`、`-max-size`。
 - convert-apply 失敗或 verify 有問題：照「整個 db 壞掉」換回 `db/gem.db/backup/pre-convert`。
 
-### 量少時不關站：convert-apply -online
+### 不關站：convert-apply -online
 
 ```
 gem.ctl backup pre-convert
-gem.ctl convert-apply -online /home/bbs/gem.patch     # 進度在 gem.svc 的 log
+gem.ctl convert-apply -online -by-root -pause 1s /home/bbs/gem.patch   # 任何大小
+gem.ctl convert-apply -online /home/bbs/gem.patch                      # 量少：一次 commit
 gem.ctl verify
 ```
 
-- 由 gem.svc 自己套用（`APPLY`）：先在 snapshot 上算好要改的一切（不拿寫入鎖，讀寫照常），
-  最後才拿鎖、一次 commit；這段期間若有人寫入精華區，就重算（最多 10 次），還是不行就
-  報錯，改在關站時用離線的 convert-apply。
-- 只適合量少的 patch（`patch-ls | wc -l` 幾千以內）：要改寫的目錄全放在一個 batch 裡、
-  一次寫入。PTT2 的 SGR 66（約 180 萬個內容）請關站用離線版。
-- 雖然最後是一次 commit（失敗不會改到一半），還是先 `gem.ctl backup`。
-- patch 目錄要給絕對路徑、gem.svc 的使用者讀得到；有 `-filter` 的話 filter 程式由 gem.svc
-  執行（處理 plan 之後新增的內容），要在 gem.svc 那台機器上、gem.svc 跑得動。
+進度在 gem.svc 的 log。都由 gem.svc 自己套用（`APPLY`）：先在 snapshot 上算好要改的一切
+（不拿寫入鎖），最後才拿鎖 commit。**讀永遠不受影響**，寫只在每次 commit 那一下等待
+（寫入鎖是全站共用的，所以那一下所有板的精華區寫入都要等）。
+
+- `-by-root`：一個區一個區做，大區依目錄切成每份最多 `-max-entries`（預設 20000）個 entry；
+  每份各自 commit，比對的只有這份要改寫的目錄，別的區有寫入不影響。只改「這個區獨有」的
+  目錄；跟別區共用的（複製來的）留到最後一輪一次處理（那時通常只剩很少）。中斷了重跑即可，
+  已轉好的會自然跳過。`-pause` 讓每份之間休息，讓 compaction 跟得上。
+- 不加 `-by-root`：整個 patch 一次 commit，只適合量少（`patch-ls | wc -l` 幾千以內）。
+- 兩種跑完的結果跟關站的 convert-apply 一樣（新內容依舊內容的順序寫入，不改日期）。
+- 還是先 `gem.ctl backup`。patch 目錄要給絕對路徑、gem.svc 的使用者讀得到；有 `-filter`
+  的話 filter 由 gem.svc 執行（處理 plan 之後新增的內容）。
 - 匯入（import）進行中會拒絕；同時只能跑一個 APPLY。
-- 幾個步驟依序做：`-strip-nul`、`-sgr66`、`-filter`。
-- 預設保留 NUL（那是原檔的樣子）；`-strip-nul` 只動文字檔，二進位檔不動。
+- 舊內容刪掉後，空間要等 Pebble 的 compaction 才真的回收；急的話離峰跑
+  `gem.ctl compact contents`（會重寫整個 contents，很吃 IO）。
 
 ### 自己寫 filter
 

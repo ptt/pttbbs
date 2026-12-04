@@ -97,6 +97,9 @@ kept). cat prints the bytes kept.
   verify [-fix]                      Check reference counts and totals
   pending                            Listings waiting to be freed
   metrics                            Pebble's metrics (levels, compactions, caches)
+  compact [index|contents]           Compact now (both by default), e.g. to give
+                                     back the space of removed contents at once;
+                                     rewrites them (the contents: long, much IO)
   stats                              counts of commands and the file cache since the last stats log line
   backup [name|/abs/path]            Pebble checkpoint (default under db/gem.db/backup)
   daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]
@@ -117,8 +120,10 @@ kept). cat prints the bytes kept.
   convert-apply <patch_dir> <data_dir>
                                      With gem.svc stopped (and a backup taken), put
                                      the patch into the database in place
-  convert-apply -online <patch_dir>  The same through gem.svc, committed at once
-                                     (small patches)
+  convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>
+                                     The same through gem.svc while it serves:
+                                     committed at once (small patches), or area by
+                                     area (-by-root; any size)
   patch-ls <patch_dir> <backup_dir|data_dir>
                                      The entries a patch changes
   patch-diff <patch_dir> <backup_dir|data_dir> <root> <path/name>
@@ -904,6 +909,20 @@ func run() int {
 
 	case "extract-backup":
 		return extractBackup(args)
+
+	case "compact":
+		if !nargs(0, 1) {
+			return 2
+		}
+		line := "COMPACT"
+		if len(args) > 0 {
+			line += " " + strings.TrimPrefix(args[0], "-")
+		}
+		w, err := cl.Simple(line)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("compacted in %ss\n", w[0])
 
 	case "convert-plan":
 		return convertPlan(args)

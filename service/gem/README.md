@@ -366,7 +366,14 @@ PTT2 45 million, of which 4% for SGR 66), so a conversion has two steps:
    all is worked out from a snapshot without the writer's lock, which is
    taken only to commit at once if nothing was written meanwhile (else it
    starts again, up to 10 times). For small patches: the one batch holds
-   every listing rewritten.
+   every listing rewritten. `-online -by-root` takes any size: area by
+   area, big areas by directory (`-max-entries`), each unit committed if
+   the listings it rewrites and their reference counts are as read (writes
+   elsewhere do not matter), references to contents moved one by one. Only
+   the listings an area alone has are rewritten so; the shared ones are
+   left to one last pass as above. Reads never wait, writes only for each
+   commit. The new contents are written in the order of the old ones, so
+   the database ends as `convert-apply` leaves it.
 
 A patch is right for the database however it changed since the backup:
 contents are keyed by their hash, and a content changed since has another.
@@ -598,7 +605,8 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
-| `APPLY <abs patch dir>` | `OK <stats>` (a patch of `convert-plan`, committed at once; not during imports) |
+| `APPLY <abs patch dir> [by-root] [pause=<d>] [max=<n>]` | `OK <stats>` (a patch of `convert-plan`, at once or by area; not during imports) |
+| `COMPACT [index\|contents]` | `OK <seconds>` (Pebble compaction of all keys) |
 | `LOCK_ROOT <root> <by> [reason...]` | `OK` |
 | `UNLOCK_ROOT <root>` | `OK <was locked: 0\|1>` |
 | `LOCKS` | `OK <n>`, then n lines: root, by, when, tab, reason |

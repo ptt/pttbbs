@@ -628,6 +628,22 @@ func (s *Store) Metrics() string {
 	return "index:\n" + s.db.Metrics().String() + "\ncontents:\n" + s.data.Metrics().String()
 }
 
+// Compact compacts the index, the contents or both ("index", "contents",
+// "" for both), e.g. to give back at once the space of what was removed;
+// it rewrites them, which takes long for the contents.
+func (s *Store) Compact(which string) error {
+	start, end := []byte{0}, []byte{0xff, 0xff}
+	if which == "" || which == "index" {
+		if err := s.db.Compact(start, end, true); err != nil {
+			return err
+		}
+	}
+	if which == "" || which == "contents" {
+		return s.data.Compact(start, end, true)
+	}
+	return nil
+}
+
 // Checkpoint writes a backup (Pebble checkpoints) into dest/index and
 // dest/contents, the contents after the index so that all it refers to is
 // there.

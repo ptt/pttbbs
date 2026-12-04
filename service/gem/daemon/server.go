@@ -1348,12 +1348,38 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 
 	case "APPLY":
-		// APPLY <patch dir> -> OK <stats>
-		// A patch of gem.ctl convert-plan, applied while serving
-		// (storage.ApplyPatchOnline); the log tells how far it is.
-		a, err := q.need(1, "APPLY <patch dir>")
-		if err != nil {
-			return err
+		// APPLY <patch dir> [by-root] [pause=<duration>] [max=<entries>]
+		//   -> OK <stats>
+		// A patch of gem.ctl convert-plan, applied while serving: at once
+		// (storage.ApplyPatchOnline) or area by area (ApplyPatchByRoot);
+		// the log tells how far it is.
+		if len(q.args) < 2 {
+			return badRequest("APPLY <patch dir> [by-root] [pause=<duration>] [max=<entries>]")
+		}
+		a := q.args[1:]
+		var o *storage.ByRootOptions
+		for _, x := range a[1:] {
+			if o == nil {
+				o = &storage.ByRootOptions{}
+			}
+			k, v, _ := strings.Cut(x, "=")
+			switch k {
+			case "by-root":
+			case "pause":
+				d, err := time.ParseDuration(v)
+				if err != nil {
+					return badRequest("APPLY: %q", x)
+				}
+				o.Pause = d
+			case "max":
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					return badRequest("APPLY: %q", x)
+				}
+				o.MaxNodes = n
+			default:
+				return badRequest("APPLY: %q", x)
+			}
 		}
 		if !filepath.IsAbs(a[0]) {
 			return badRequest("APPLY: %q is not absolute", a[0])
@@ -1368,11 +1394,27 @@ func (s *Server) dispatch(q *request) error {
 			return &storage.Error{Code: "bbs_gem_apply_running", Detail: "one APPLY at a time"}
 		}
 		defer s.applyMu.Unlock()
-		st, err := applyOnline(s.st, a[0])
+		st, err := applyOnline(s.st, a[0], o)
 		if err != nil {
 			return err
 		}
 		q.ok("%s", oneLine(st))
+		return nil
+
+	case "COMPACT":
+		// COMPACT [index|contents] -> OK <seconds>
+		which := ""
+		if len(q.args) > 1 {
+			which = q.args[1]
+		}
+		if which != "" && which != "index" && which != "contents" {
+			return badRequest("COMPACT [index|contents]")
+		}
+		start := time.Now()
+		if err := s.st.Compact(which); err != nil {
+			return err
+		}
+		q.ok("%d", int(time.Since(start).Seconds()))
 		return nil
 
 	case "BACKUP":
@@ -1403,9 +1445,9 @@ func (s *Server) dispatch(q *request) error {
 // applyTries is how often APPLY starts again when written meanwhile.
 const applyTries = 10
 
-// applyOnline applies the patch in dir to st, converting the contents made
-// after the plan as the patch says.
-func applyOnline(st *storage.Store, dir string) (string, error) {
+// applyOnline applies the patch in dir to st (area by area with o),
+// converting the contents made after the plan as the patch says.
+func applyOnline(st *storage.Store, dir string, o *storage.ByRootOptions) (string, error) {
 	pt, err := storage.OpenPatch(dir, true)
 	if err != nil {
 		return "", err
@@ -1427,7 +1469,13 @@ func applyOnline(st *storage.Store, dir string) (string, error) {
 		defer ext.Close()
 	}
 	logf := func(msg string) { log.Printf("[gem.svc] apply %s: %s", dir, msg) }
-	stats, err := storage.ApplyPatchOnline(st, pt, sel, fn, applyTries, logf)
+	var stats storage.ConvertStats
+	if o != nil {
+		o.Tries, o.Progress = applyTries, logf
+		stats, err = storage.ApplyPatchByRoot(st, pt, sel, fn, *o)
+	} else {
+		stats, err = storage.ApplyPatchOnline(st, pt, sel, fn, applyTries, logf)
+	}
 	if err != nil {
 		return "", err
 	}

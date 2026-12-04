@@ -109,13 +109,25 @@ func convertPlan(args []string) int {
 // convertApply: gem.ctl convert-apply <patch> <data_dir> with gem.svc
 // stopped, or convert-apply -online <patch> through gem.svc.
 func convertApply(args []string) int {
-	if len(args) == 2 && args[0] == "-online" {
-		dir, err := filepath.Abs(args[1])
+	if len(args) > 0 && args[0] == "-online" {
+		fs := flag.NewFlagSet("convert-apply -online", flag.ContinueOnError)
+		byRoot := fs.Bool("by-root", false, "area by area (big areas by directory), each committed at once")
+		pause := fs.Duration("pause", 0, "-by-root: rest between the units that changed something")
+		maxN := fs.Int("max-entries", 20000, "-by-root: entries of a unit at most")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
+			fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>")
+			return 2
+		}
+		dir, err := filepath.Abs(fs.Arg(0))
 		if err != nil {
 			return fail(err)
 		}
+		line := "APPLY " + dir
+		if *byRoot {
+			line += fmt.Sprintf(" by-root pause=%s max=%d", *pause, *maxN)
+		}
 		start := time.Now()
-		w, err := cl.Simple("APPLY " + dir)
+		w, err := cl.Simple(line)
 		if err != nil {
 			return fail(err)
 		}
@@ -124,7 +136,7 @@ func convertApply(args []string) int {
 	}
 	if len(args) != 2 {
 		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply <patch_dir> <data_dir>   (gem.svc stopped; gem.ctl backup first)")
-		fmt.Fprintln(os.Stderr, "       gem.ctl convert-apply -online <patch_dir>      (through gem.svc; small patches)")
+		fmt.Fprintln(os.Stderr, "       gem.ctl convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>")
 		return 2
 	}
 	if ping(cl.Socket) == nil {

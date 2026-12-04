@@ -5,11 +5,14 @@ package storage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cockroachdb/pebble"
 )
 
 func xxConv(b []byte) ([]byte, bool, error) {
@@ -240,5 +243,120 @@ func TestApplyKeepsOrder(t *testing.T) {
 			t.Errorf("%s: serial %d after %d", n, m.serial, last)
 		}
 		last = m.serial
+	}
+}
+
+// serialsStored counts the contents that have chunks.
+func serialsStored(t *testing.T, s *Store) int {
+	t.Helper()
+	it := must(s.data.NewIter(&pebble.IterOptions{LowerBound: []byte{pChunk}, UpperBound: []byte{pChunk + 1}}))
+	defer it.Close()
+	seen := map[uint64]bool{}
+	for it.First(); it.Valid(); it.Next() {
+		seen[binary.BigEndian.Uint64(it.Key()[1:9])] = true
+	}
+	return len(seen)
+}
+
+func TestApplyByRoot(t *testing.T) {
+	s := openTest(t, nil)
+	for _, r := range []string{"board:A", "board:B", "board:C"} {
+		must0(s.CreateRoot(r))
+	}
+	must2(s.AddDir("board:A", nil, -1, hdr("D1", "own")))
+	must2(s.AddDir("board:A", p("D1"), -1, hdr("D11", "deep")))
+	for i := 0; i < 4; i++ {
+		must2(s.AddFile("board:A", p("D1/D11"), -1, hdr(fmt.Sprintf("M.%d.A", i), "f"), []byte(fmt.Sprintf("a%d XX", i))))
+	}
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.9.A", "f"), []byte("plain")))
+	must2(s.AddDir("board:A", nil, -1, hdr("D2", "shared")))
+	must2(s.AddFile("board:A", p("D2"), -1, hdr("M.1.A", "f"), []byte("shared XX")))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D2"}, "board:B", nil, -1, nil))
+	// The same content in two areas, one of them shared.
+	must2(s.AddFile("board:C", nil, -1, hdr("M.1.A", "f"), []byte("shared XX")))
+	must2(s.AddFile("board:C", nil, -1, hdr("M.2.A", "f"), []byte("gone XX")))
+	must(s.Delete(Ref{"board:C", nil, -1, "M.2.A"}, "SYSOP"))
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	must2(s.AddFile("board:B", nil, -1, hdr("M.5.A", "after"), []byte("late XX")))
+
+	want := map[string]string{}
+	mtimes := map[string]int64{}
+	for _, r := range []string{"board:A", "board:B", "board:C"} {
+		want[r] = strings.ReplaceAll(dump(t, s, r), "XX", "-")
+		for _, e := range must(s.List(r, nil)).Entries {
+			mtimes[r+e.Name()] = e.Mtime
+		}
+	}
+	lists := countPrefix(t, s, pList)
+
+	// A write in another area while a unit is worked out.
+	wrote := false
+	fn := func(b []byte) ([]byte, bool, error) {
+		if !wrote {
+			wrote = true
+			must2(s.AddFile("board:C", nil, -1, hdr("M.7.A", "meanwhile"), []byte("plain 2")))
+		}
+		return xxConv(b)
+	}
+	st, err := ApplyPatchByRoot(s, pt, nil, fn, ByRootOptions{MaxNodes: 3, Progress: func(m string) { t.Log(m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(st)
+	verifyOK(t, s)
+	for r, w := range want {
+		got := dump(t, s, r)
+		if r == "board:C" {
+			got = strings.Replace(got, "file M.7.A \"meanwhile\" = \"plain 2\"\n", "", 1)
+		}
+		if got != w {
+			t.Errorf("%s:\n%s\nwant\n%s", r, got, w)
+		}
+		for _, e := range must(s.List(r, nil)).Entries {
+			if m, ok := mtimes[r+e.Name()]; ok && m != e.Mtime {
+				t.Errorf("%s %s: time changed", r, e.Name())
+			}
+		}
+	}
+	if got := countPrefix(t, s, pList); got != lists+0 {
+		t.Errorf("%d listings, want %d", got, lists)
+	}
+	tl, _ := must2(s.Trash("board:C"))
+	if data, _ := must2(s.ReadFile(TrashRoot("board:C"), nil, -1, tl.Entries[0].Name())); string(data) != "gone -" {
+		t.Errorf("trash %q", data)
+	}
+	// Nothing written and left: one chunked content per blob.
+	if n, b := serialsStored(t, s), countPrefix(t, s, pBlob); n != b {
+		t.Errorf("%d contents stored, %d recorded", n, b)
+	}
+}
+
+func TestApplyByRootRetry(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must2(s.AddFile("board:A", nil, -1, hdr("M.1.A", "f"), []byte("a XX")))
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	must2(s.AddFile("board:A", nil, -1, hdr("M.2.A", "f"), []byte("b XX")))
+	// A write in the same area while it is worked out: once.
+	n := 0
+	fn := func(b []byte) ([]byte, bool, error) {
+		if n++; n == 1 {
+			must2(s.AddFile("board:A", nil, -1, hdr("M.3.A", "meanwhile"), []byte("c XX")))
+		}
+		return xxConv(b)
+	}
+	st := must(ApplyPatchByRoot(s, pt, nil, fn, ByRootOptions{}))
+	verifyOK(t, s)
+	for name, want := range map[string]string{"M.1.A": "a -", "M.2.A": "b -", "M.3.A": "c -"} {
+		if data, _ := must2(s.ReadFile("board:A", nil, -1, name)); string(data) != want {
+			t.Errorf("%s = %q (%s)", name, data, st)
+		}
+	}
+	if n, b := serialsStored(t, s), countPrefix(t, s, pBlob); n != b {
+		t.Errorf("%d contents stored, %d recorded", n, b)
 	}
 }

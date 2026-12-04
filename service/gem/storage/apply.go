@@ -251,6 +251,17 @@ func ApplyPatchOnline(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int,
 		return ConvertStats{}, errors.New("storage: apply: the database is read only")
 	}
 	staged := map[BlobID]uint64{}
+	// What a try wrote that the last one did not take (it was found
+	// stored meanwhile, or nothing was committed) is removed.
+	var taken map[BlobID]*blobMeta
+	defer func() {
+		for nh, serial := range staged {
+			if m := taken[nh]; m != nil && m.serial == serial {
+				delete(staged, nh)
+			}
+		}
+		s.dropStaged(staged)
+	}()
 	for try := 1; try <= tries; try++ {
 		var st ConvertStats
 		s.wmu.Lock()
@@ -288,6 +299,7 @@ func ApplyPatchOnline(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int,
 		if err != nil {
 			return st, err
 		}
+		taken = ap.made
 		say("committed %d listings", st.Updated)
 		return st, s.dropChunks(ap)
 	}
