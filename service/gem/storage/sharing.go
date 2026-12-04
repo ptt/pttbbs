@@ -32,10 +32,11 @@ type SharingReport struct {
 	SameDirs, SameDirEntries, EmptyDirs uint64
 }
 
-// Sharing walks every area (in a snapshot, each listing once) and reports
-// what is shared. Directories are told the same by a hash of their entries
-// and of the hashes below (one per listing in memory).
-func (s *Store) Sharing() (*SharingReport, error) {
+// Sharing reports what is shared, from the reference counts; with sameDirs
+// it also walks every area (in a snapshot, each listing once, which takes
+// long) to find the directories alike, by a hash of their entries and of
+// the hashes below (one per listing in memory).
+func (s *Store) Sharing(sameDirs bool) (*SharingReport, error) {
 	snap := s.db.NewSnapshot()
 	defer snap.Close()
 	rep := &SharingReport{}
@@ -99,6 +100,9 @@ func (s *Store) Sharing() (*SharingReport, error) {
 		return nil, err
 	}
 
+	if !sameDirs {
+		return rep, nil
+	}
 	// Directories alike: a hash per listing, bottom up.
 	type info struct {
 		hash    [32]byte

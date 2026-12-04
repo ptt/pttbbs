@@ -166,28 +166,21 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 	return ap, cb.Commit(pebble.Sync)
 }
 
-// writeApply writes the index changes of ap, read from r: the new contents
-// first, then the listings, then the removal of the old contents.
-func (s *Store) writeApply(r reader, w *batcher, ap *applyPlan, st *ConvertStats, say func(string, ...any)) error {
+// writeApply puts the index changes of ap, read from r, into b.
+func (s *Store) writeApply(r reader, b *pebble.Batch, ap *applyPlan, st *ConvertStats, say func(string, ...any)) error {
 	deltas, err := byteDeltas(r, ap.remap)
 	if err != nil {
 		return err
 	}
 	for nh, m := range ap.made {
-		w.b.Set(blobKey(nh), m.encode(), nil)
-	}
-	if err := w.flush(true); err != nil {
-		return err
+		b.Set(blobKey(nh), m.encode(), nil)
 	}
 	say("rewriting the listings")
-	if err := rewriteListings(r, w, ap.remap, deltas, st, say); err != nil {
-		return err
-	}
-	if err := w.flush(true); err != nil {
+	if err := rewriteListings(r, b, ap.remap, deltas, st, say); err != nil {
 		return err
 	}
 	for h := range ap.olds {
-		w.b.Delete(blobKey(h), nil)
+		b.Delete(blobKey(h), nil)
 	}
 	return nil
 }
@@ -209,45 +202,12 @@ func sayer(progress func(string)) func(string, ...any) {
 	}
 }
 
-// ApplyPatch converts s in place with gem.svc stopped (see ApplyPatchOnline
-// for a running one): the contents p changes that s still has take their
-// new content, those made after the plan are converted by fn if sel picks
-// them, and the listings that refer to any are rewritten, in several
-// batches: take a backup before, and restore it if this fails.
-func ApplyPatch(s *Store, p *Patch, sel Select, fn ConvertFunc, progress func(string)) (ConvertStats, error) {
-	var st ConvertStats
-	say := sayer(progress)
-	if s.opts.ReadOnly {
-		return st, errors.New("storage: apply: the database is read only")
-	}
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	snap := s.db.NewSnapshot()
-	defer snap.Close()
-	say("looking up the contents of the patch")
-	ap, err := s.prepareApply(snap, p, sel, fn, map[BlobID]uint64{}, &st, say)
-	if err != nil || len(ap.remap) == 0 {
-		return st, err
-	}
-	w := &batcher{db: s.db, b: s.db.NewBatch()}
-	defer func() { w.b.Close() }()
-	if err := s.writeApply(snap, w, ap, &st, say); err != nil {
-		return st, err
-	}
-	w.b.Set(keyNextBlob, binary.AppendUvarint(nil, s.nextBlob.Load()), nil)
-	if err := w.b.Commit(pebble.Sync); err != nil {
-		return st, err
-	}
-	s.gen.Add(1)
-	return st, s.dropChunks(ap)
-}
-
-// ApplyPatchOnline is ApplyPatch on a running gem.svc. Everything is
-// worked out from a snapshot without the writer's lock, which is then
-// taken only to commit it at once, if nothing was written meanwhile; else
-// it starts again, up to tries times. Meant for small patches: the batch
-// holds every listing rewritten.
-func ApplyPatchOnline(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int, progress func(string)) (ConvertStats, error) {
+// applyAtOnce applies p (what ApplyPatchByRoot left: the listings shared
+// between areas) at once: worked out from a snapshot without the writer's
+// lock, which is then taken only to commit it, if nothing was written
+// meanwhile; else it starts again, up to tries times. The one batch holds
+// every listing rewritten.
+func applyAtOnce(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int, progress func(string)) (ConvertStats, error) {
 	say := sayer(progress)
 	if s.opts.ReadOnly {
 		return ConvertStats{}, errors.New("storage: apply: the database is read only")
@@ -277,27 +237,27 @@ func ApplyPatchOnline(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int,
 			snap.Close()
 			return st, err
 		}
-		w := &batcher{db: s.db, b: s.db.NewBatch(), online: true}
-		err = s.writeApply(snap, w, ap, &st, say)
+		b := s.db.NewBatch()
+		err = s.writeApply(snap, b, ap, &st, say)
 		snap.Close()
 		if err != nil {
-			w.b.Close()
+			b.Close()
 			return st, err
 		}
 		s.wmu.Lock()
 		if s.gen.Load() != gen {
 			s.wmu.Unlock()
-			w.b.Close()
+			b.Close()
 			say("try %d: written meanwhile, again", try)
 			continue
 		}
-		w.b.Set(keyNextBlob, binary.AppendUvarint(nil, s.nextBlob.Load()), nil)
-		err = w.b.Commit(pebble.Sync)
+		b.Set(keyNextBlob, binary.AppendUvarint(nil, s.nextBlob.Load()), nil)
+		err = b.Commit(pebble.Sync)
 		if err == nil {
 			s.gen.Add(1)
 		}
 		s.wmu.Unlock()
-		w.b.Close()
+		b.Close()
 		if err != nil {
 			return st, err
 		}
@@ -305,5 +265,5 @@ func ApplyPatchOnline(s *Store, p *Patch, sel Select, fn ConvertFunc, tries int,
 		say("committed %d listings", st.Updated)
 		return st, s.dropChunks(ap)
 	}
-	return ConvertStats{}, fmt.Errorf("storage: apply: written meanwhile %d times: try again later, or with gem.svc stopped", tries)
+	return ConvertStats{}, fmt.Errorf("storage: apply: written meanwhile %d times: try again later", tries)
 }

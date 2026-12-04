@@ -9,11 +9,12 @@ package storage
 //   - PlanConvert reads a backup while the site runs and keeps only what
 //     changes, keyed by the hash of the old content, in a Patch; it may be
 //     run again on a newer backup to add the contents made since.
-//   - ApplyPatch, with gem.svc stopped, writes those contents into the
-//     database, converts the few made after the plan, and rewrites the
-//     listings that refer to them. Listings keep their IDs, so trees shared
-//     by copies stay shared; only the files and byte totals above them
-//     change.
+//   - ApplyPatchByRoot, through a running gem.svc or on a database nobody
+//     else has open, writes those contents into the database, converts the
+//     few made after the plan, and rewrites the listings that refer to
+//     them, area by area (byroot.go). Listings keep their IDs, so trees
+//     shared by copies stay shared; only the files and byte totals above
+//     them change.
 //
 // Contents are keyed by their hash, so a patch made from a backup is right
 // for the database however it changed since: a content changed since has
@@ -146,29 +147,9 @@ func byteDeltas(r reader, remap map[BlobID]newBlob) (map[ListingID]int64, error)
 	return deltas, nil
 }
 
-// batcher writes into the index in batches; one batch only when online,
-// to commit at once.
-type batcher struct {
-	db     *pebble.DB
-	b      *pebble.Batch
-	online bool
-}
-
-func (w *batcher) flush(force bool) error {
-	if w.online || (!force && w.b.Len() < convertBatchSize) {
-		return nil
-	}
-	if err := w.b.Commit(pebble.Sync); err != nil {
-		return err
-	}
-	w.b.Close()
-	w.b = w.db.NewBatch()
-	return nil
-}
-
 // rewriteListings writes the listings of r whose files remap changes, with
 // the byte totals moved by deltas.
-func rewriteListings(r reader, w *batcher, remap map[BlobID]newBlob, deltas map[ListingID]int64, st *ConvertStats, say func(string, ...any)) error {
+func rewriteListings(r reader, b *pebble.Batch, remap map[BlobID]newBlob, deltas map[ListingID]int64, st *ConvertStats, say func(string, ...any)) error {
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
 	if err != nil {
 		return err
@@ -208,10 +189,7 @@ func rewriteListings(r reader, w *batcher, remap map[BlobID]newBlob, deltas map[
 			continue
 		}
 		st.Updated++
-		if err := w.b.Set(it.Key(), encodeListing(l), nil); err != nil {
-			return err
-		}
-		if err := w.flush(false); err != nil {
+		if err := b.Set(it.Key(), encodeListing(l), nil); err != nil {
 			return err
 		}
 	}

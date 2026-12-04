@@ -1348,23 +1348,17 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 
 	case "APPLY":
-		// APPLY <patch dir> [by-root] [pause=<duration>] [max=<entries>]
-		//   -> OK <stats>
-		// A patch of gem.ctl convert-plan, applied while serving: at once
-		// (storage.ApplyPatchOnline) or area by area (ApplyPatchByRoot);
-		// the log tells how far it is.
+		// APPLY <patch dir> [pause=<duration>] [max=<entries>] -> OK <stats>
+		// A patch of gem.ctl convert-plan, applied area by area while
+		// serving (storage.ApplyPatchByRoot); the log tells how far it is.
 		if len(q.args) < 2 {
-			return badRequest("APPLY <patch dir> [by-root] [pause=<duration>] [max=<entries>]")
+			return badRequest("APPLY <patch dir> [pause=<duration>] [max=<entries>]")
 		}
 		a := q.args[1:]
-		var o *storage.ByRootOptions
+		o := storage.ByRootOptions{}
 		for _, x := range a[1:] {
-			if o == nil {
-				o = &storage.ByRootOptions{}
-			}
 			k, v, _ := strings.Cut(x, "=")
 			switch k {
-			case "by-root":
 			case "pause":
 				d, err := time.ParseDuration(v)
 				if err != nil {
@@ -1445,9 +1439,9 @@ func (s *Server) dispatch(q *request) error {
 // applyTries is how often APPLY starts again when written meanwhile.
 const applyTries = 10
 
-// applyOnline applies the patch in dir to st (area by area with o),
-// converting the contents made after the plan as the patch says.
-func applyOnline(st *storage.Store, dir string, o *storage.ByRootOptions) (string, error) {
+// applyOnline applies the patch in dir to st area by area, converting the
+// contents made after the plan as the patch says.
+func applyOnline(st *storage.Store, dir string, o storage.ByRootOptions) (string, error) {
 	pt, err := storage.OpenPatch(dir, true)
 	if err != nil {
 		return "", err
@@ -1469,13 +1463,8 @@ func applyOnline(st *storage.Store, dir string, o *storage.ByRootOptions) (strin
 		defer ext.Close()
 	}
 	logf := func(msg string) { log.Printf("[gem.svc] apply %s: %s", dir, msg) }
-	var stats storage.ConvertStats
-	if o != nil {
-		o.Tries, o.Progress = applyTries, logf
-		stats, err = storage.ApplyPatchByRoot(st, pt, sel, fn, *o)
-	} else {
-		stats, err = storage.ApplyPatchOnline(st, pt, sel, fn, applyTries, logf)
-	}
+	o.Tries, o.Progress = applyTries, logf
+	stats, err := storage.ApplyPatchByRoot(st, pt, sel, fn, o)
 	if err != nil {
 		return "", err
 	}

@@ -9,7 +9,7 @@ package storage
 // (and their reference counts) are still as they were. Only listings that
 // belong to the area alone (one reference each, down from its root) are
 // rewritten: their parents are known, so their byte totals are. Shared ones
-// are left to a last pass of ApplyPatchOnline, which then has little to
+// are left to a last pass at once (applyAtOnce), which then has little to
 // do. References to contents are moved one by one (the old content may
 // still be used elsewhere), so their counts are read again under the lock.
 
@@ -38,8 +38,8 @@ type unit struct {
 	whole bool
 }
 
-// ApplyPatchByRoot applies p to a running s area by area, then the rest
-// (shared listings) at once.
+// ApplyPatchByRoot applies p to s (gem.svc's, or one nobody else has open)
+// area by area, then the rest (the listings shared between areas) at once.
 func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOptions) (ConvertStats, error) {
 	var total ConvertStats
 	say := sayer(o.Progress)
@@ -91,7 +91,7 @@ func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOp
 	say("areas done (%s); the shared listings at once", total)
 	// The contents the units made are newer than the plan, but converted.
 	last2 := func(h BlobID, size uint64) bool { return !made[h] && (sel == nil || sel(h, size)) }
-	st, err := ApplyPatchOnline(s, p, last2, fn, o.Tries, o.Progress)
+	st, err := applyAtOnce(s, p, last2, fn, o.Tries, o.Progress)
 	addStats(&total, st)
 	return total, err
 }

@@ -317,13 +317,13 @@ func humanBytes(n int64) string {
 
 // sharing prints what the gem areas of the backup dir share (read only,
 // without gem.svc).
-func sharing(dir string) error {
+func sharing(dir string, sameDirs bool) error {
 	st, err := storage.OpenBackup(dir)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	r, err := st.Sharing()
+	r, err := st.Sharing(sameDirs)
 	if err != nil {
 		return err
 	}
@@ -340,8 +340,10 @@ func sharing(dir string) error {
 	fmt.Printf("dirs:      %d listings shared by %d more places (copies)\n", r.SharedListings, r.SharedListingRefs)
 	fmt.Printf("files:     %d contents shared by %d more files, saving %d bytes (%.1f%%)\n",
 		r.SharedBlobs, r.SharedBlobRefs, r.SavedBytes, pct(r.SavedBytes, r.Bytes))
-	fmt.Printf("same dirs: %d listings (%d entries in them) are copies of another kept apart; %d empty\n",
-		r.SameDirs, r.SameDirEntries, r.EmptyDirs)
+	if sameDirs {
+		fmt.Printf("same dirs: %d listings (%d entries in them) are copies of another kept apart; %d empty\n",
+			r.SameDirs, r.SameDirEntries, r.EmptyDirs)
+	}
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -54,7 +55,7 @@ func TestPlanApply(t *testing.T) {
 	if st := planOf(t, s, pt, nil, 1); st.Changed != 1 {
 		t.Fatalf("limit: %s", st)
 	}
-	if _, err := ApplyPatch(s, pt, nil, xxConv, nil); err == nil {
+	if _, err := ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{}); err == nil {
 		t.Fatal("applied an incomplete patch")
 	}
 	if st := planOf(t, s, pt, nil, 0); st.Changed != 3 {
@@ -77,7 +78,7 @@ func TestPlanApply(t *testing.T) {
 	}
 	time.Sleep(1100 * time.Millisecond) // a change now would show
 
-	st, err := ApplyPatch(s, pt, nil, xxConv, func(m string) { t.Log(m) })
+	st, err := ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{Progress: func(m string) { t.Log(m) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestPlanApply(t *testing.T) {
 	}
 
 	// Again: nothing left to change.
-	if st, err := ApplyPatch(s, pt, nil, xxConv, nil); err != nil || st.Changed != 0 {
+	if st, err := ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{}); err != nil || st.Changed != 0 {
 		t.Errorf("again: %s %v", st, err)
 	}
 	verifyOK(t, s)
@@ -131,7 +132,7 @@ func TestPlanSelect(t *testing.T) {
 	if st := planOf(t, s, pt, sel, 0); st.Changed != 2 {
 		t.Fatalf("%s", st)
 	}
-	must(ApplyPatch(s, pt, sel, xxConv, nil))
+	must(ApplyPatchByRoot(s, pt, sel, xxConv, ByRootOptions{}))
 	verifyOK(t, s)
 	if data, _ := must2(s.ReadFile("board:A", nil, -1, "M.1.A")); string(data) != "a XX" {
 		t.Errorf("A changed: %q", data)
@@ -163,7 +164,7 @@ func TestApplyOnline(t *testing.T) {
 		}
 		return xxConv(b)
 	}
-	st, err := ApplyPatchOnline(s, pt, nil, fn, 3, func(m string) { t.Log(m) })
+	st, err := applyAtOnce(s, pt, nil, fn, 3, func(m string) { t.Log(m) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestApplyOnline(t *testing.T) {
 		must2(s.AddFile("board:A", nil, -1, hdr("", "busy"), []byte(strings.Repeat("y", n))))
 		return xxConv(b)
 	}
-	if _, err := ApplyPatchOnline(s, pt2, nil, busy, 2, nil); err == nil {
+	if _, err := applyAtOnce(s, pt2, nil, busy, 2, nil); err == nil {
 		t.Error("committed while written meanwhile")
 	}
 	verifyOK(t, s)
@@ -233,7 +234,7 @@ func TestApplyKeepsOrder(t *testing.T) {
 	pt := must(OpenPatch(t.TempDir()+"/patch", false))
 	defer pt.Close()
 	planOf(t, s, pt, nil, 0)
-	must(ApplyPatch(s, pt, nil, xxConv, nil))
+	must(ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{}))
 	verifyOK(t, s)
 	var last uint64
 	for _, n := range names {
@@ -383,11 +384,32 @@ func TestPlanMissingChunks(t *testing.T) {
 	if _, complete, _ := pt.Progress(); st.Missing != 1 || st.Changed != 1 || !complete {
 		t.Fatalf("plan %s complete=%v", st, complete)
 	}
-	must(ApplyPatch(s, pt, nil, xxConv, nil))
+	must(ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{}))
 	verifyOK(t, s)
 	for name, want := range map[string]string{"M.1.A": "a -", "M.2.A": "b -"} {
 		if data, _ := must2(s.ReadFile("board:A", nil, -1, name)); string(data) != want {
 			t.Errorf("%s = %q", name, data)
 		}
+	}
+}
+
+func TestFindBlobs(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must0(s.CreateRoot("board:B"))
+	must2(s.AddDir("board:A", nil, -1, hdr("D1", "d")))
+	e, _ := must2(s.AddFile("board:A", p("D1"), -1, hdr("M.1.A", "f"), []byte("x")))
+	must2(s.AddFile("board:A", nil, -1, hdr("M.2.A", "f"), []byte("y")))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:B", nil, -1, nil))
+	var got []string
+	must0(s.FindBlobs(map[BlobID]bool{e.Blob: true}, func(places []Place, e *Entry) error {
+		for _, pl := range places {
+			got = append(got, pl.Root+" "+strings.Join(append(pl.Path, e.Name()), "/"))
+		}
+		return nil
+	}))
+	slices.Sort(got)
+	if want := []string{"board:A D1/M.1.A", "board:B D1/M.1.A"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

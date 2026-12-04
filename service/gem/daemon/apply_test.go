@@ -47,11 +47,11 @@ func TestApplyProtocol(t *testing.T) {
 	} else {
 		t.Log(w)
 	}
-	if _, err := c.Simple("APPLY " + dir + " by-root frob"); code(err) != "bbs_gem_bad_request" {
+	if _, err := c.Simple("APPLY " + dir + " frob"); code(err) != "bbs_gem_bad_request" {
 		t.Errorf("bad option: %v", err)
 	}
-	// By area too: nothing left to do.
-	if _, err := c.Simple("APPLY " + dir + " by-root pause=0s max=100"); err != nil {
+	// Again: nothing left to do.
+	if _, err := c.Simple("APPLY " + dir + " pause=0s max=100"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Simple("COMPACT"); err != nil {

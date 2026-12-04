@@ -66,8 +66,8 @@ log = ~/log/gem.backup.log
 
 1. **convert-plan**：站照開，拿備份慢慢讀，只把「有改的內容」存進 patch
    （以舊內容的 hash 為 key、存新內容）。可以中斷，再跑一次會接著做。
-2. **convert-apply**：關掉 gem.svc，把 patch 直接寫進 prod 的 db：還在的舊內容
-   換成新內容、備份之後才新增的少數內容當場用同樣的方式轉、改寫用到它們的
+2. **convert-apply**：站照開（由 gem.svc 套用），把 patch 直接寫進 prod 的 db：還在的
+   舊內容換成新內容、備份之後才新增的少數內容當場用同樣的方式轉、改寫用到它們的
    目錄。不必重寫沒改的 96%，也不用多一份 db 的空間。
 
 備份之後 prod 的變動不會被蓋掉：內容是用 hash 找的，改過的內容 hash 已經不同，
@@ -83,14 +83,13 @@ gem.ctl convert-plan -sgr66 -strip-nul backup/gem/daily-<日期> /home/bbs/gem.p
 gem.ctl patch-ls   /home/bbs/gem.patch backup/gem/daily-<日期> | less
 gem.ctl patch-diff /home/bbs/gem.patch backup/gem/daily-<日期> SYSOP D1A2/M.123.A.456
 
-# 2. 關站前一刻：用更新的備份再跑一次，只會讀上次之後新增的內容（很快）
+# 2. 套用前：用更新的備份再跑一次，只會讀上次之後新增的內容（很快；可省略）
 gem.ctl convert-plan backup/gem/daily-<新日期> /home/bbs/gem.patch
 
-# 3. 套用
+# 3. 套用（站照開）
 gem.ctl backup pre-convert         # checkpoint，幾秒
-gem.ctl stop
-gem.ctl convert-apply /home/bbs/gem.patch db/gem.db   # 結束時會自己 verify
-bin/gem.svc
+gem.ctl convert-apply -pause 1s /home/bbs/gem.patch   # 進度在 gem.svc 的 log
+gem.ctl verify
 ```
 
 - 重跑時不用再給參數，會用 patch 裡記的；給了不一樣的參數會拒絕（換一個 patch 目錄）。
@@ -105,28 +104,24 @@ bin/gem.svc
   有的問題：備份時剛好有內容被刪，index 是刪之前、contents 是刪之後；之後的版本備份時會
   暫停刪除，不會再有。
 
-### 不關站：convert-apply -online
+### convert-apply 怎麼套用
 
-```
-gem.ctl backup pre-convert
-gem.ctl convert-apply -online -by-root -pause 1s /home/bbs/gem.patch   # 任何大小
-gem.ctl convert-apply -online /home/bbs/gem.patch                      # 量少：一次 commit
-gem.ctl verify
-```
+gem.svc 在跑就由它套用（`APPLY`）；沒在跑（`gem.ctl stop` 之後）就由 gem.ctl 直接改
+`db/gem.db`（或給的目錄），做法一樣，結束時自己 verify。
 
-進度在 gem.svc 的 log。都由 gem.svc 自己套用（`APPLY`）：先在 snapshot 上算好要改的一切
-（不拿寫入鎖），最後才拿鎖 commit。**讀永遠不受影響**，寫只在每次 commit 那一下等待
-（寫入鎖是全站共用的，所以那一下所有板的精華區寫入都要等）。
+一個區一個區做，大區依目錄切成每份最多 `-max-entries`（預設 20000）個 entry。每份先在
+snapshot 上算好要改的一切（不拿寫入鎖），最後才拿鎖 commit：
 
-- `-by-root`：一個區一個區做，大區依目錄切成每份最多 `-max-entries`（預設 20000）個 entry；
-  每份各自 commit，比對的只有這份要改寫的目錄，別的區有寫入不影響。只改「這個區獨有」的
-  目錄；跟別區共用的（複製來的）留到最後一輪一次處理（那時通常只剩很少）。中斷了重跑即可，
-  已轉好的會自然跳過。`-pause` 讓每份之間休息，讓 compaction 跟得上。
-- 不加 `-by-root`：整個 patch 一次 commit，只適合量少（`patch-ls | wc -l` 幾千以內）。
-- 兩種跑完的結果跟關站的 convert-apply 一樣（新內容依舊內容的順序寫入，不改日期）。
-- 還是先 `gem.ctl backup`。patch 目錄要給絕對路徑、gem.svc 的使用者讀得到；有 `-filter`
-  的話 filter 由 gem.svc 執行（處理 plan 之後新增的內容）。
-- 匯入（import）進行中會拒絕；同時只能跑一個 APPLY。
+- **讀永遠不受影響**；寫只在每次 commit 那一下等待（寫入鎖全站共用，那一下所有板的
+  精華區寫入都要等）。
+- commit 前只比對這份要改寫的目錄，別的區有寫入不影響；同一區剛好有人寫就重算這份。
+- 只改「這個區獨有」的目錄；跨區共用的（複製來的）留到最後一輪一次處理。PTT2 只有
+  50 個（全部 530 萬個 listing，`gem.ctl sharing` 的 `dirs:`），一次 commit 沒問題。
+- 中斷了重跑即可，已轉好的會自然跳過。`-pause` 讓每份之間休息，讓 compaction 跟得上。
+- 結果跟關站做一樣：新內容依舊內容的順序寫入，不改日期，共用的目錄照樣共用。
+- 還是先 `gem.ctl backup`。patch 目錄要 gem.svc 的使用者讀得到；有 `-filter` 的話
+  filter 由 gem.svc 執行（處理 plan 之後新增的內容）。
+- 匯入（import）進行中會拒絕；同時只能跑一個。
 - 舊內容刪掉後，空間要等 Pebble 的 compaction 才真的回收；急的話離峰跑
   `gem.ctl compact contents`（會重寫整個 contents，很吃 IO）。
 

@@ -228,7 +228,7 @@ func TestSharing(t *testing.T) {
 	must2(s.AddDir("board:A", nil, -1, hdr("D3", "alike")))
 	must2(s.AddFile("board:A", p("D3"), -1, hdr("M.1.A", "one"), []byte("same")))
 	must2(s.AddDir("board:A", nil, -1, hdr("E", "empty")))
-	r, err := s.Sharing()
+	r, err := s.Sharing(true)
 	if err != nil {
 		t.Fatal(err)
 	}

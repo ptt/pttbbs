@@ -110,22 +110,21 @@ kept). cat prints the bytes kept.
   extract-backup [-o DIR] [-trash] <root> <dir> | extract-backup -list <dir>
                                      A gem area of a backup as files (as export), or
                                      the areas of a backup; read only, without gem.svc
-  sharing <dir>                      What a backup shares: listings and contents kept
-                                     once for several places, and directories alike
+  sharing [-same-dirs] <dir>         What a backup shares: listings and contents kept
+                                     once for several places (quick); -same-dirs also
+                                     finds directories alike (walks all, long)
   convert-plan [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B]
                [-min-size N] [-max-size N] [-limit N] <backup_dir|data_dir> <patch_dir>
                                      Read a backup while the site runs and keep in a
                                      patch the contents that change (again: goes on,
                                      also on a newer backup); see the RUNBOOK
-  convert-apply <patch_dir> <data_dir>
-                                     With gem.svc stopped (and a backup taken), put
-                                     the patch into the database in place
-  convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>
-                                     The same through gem.svc while it serves:
-                                     committed at once (small patches), or area by
-                                     area (-by-root; any size)
-  patch-ls <patch_dir> <backup_dir|data_dir>
-                                     The entries a patch changes
+  convert-apply [-max-entries N] [-pause D] <patch_dir> [<data_dir>]
+                                     Put the patch into the database, area by area:
+                                     through gem.svc if it runs (reads never wait,
+                                     writes only for each commit), else on data_dir
+  patch-ls [-root A,B] [-limit N] [-count] <patch_dir> <backup_dir|data_dir>
+                                     The files a patch changes, at each place (or
+                                     how many per area)
   patch-diff <patch_dir> <backup_dir|data_dir> <root> <path/name>
                                      What a patch changes in one file
   ` + svcctl.Usage + `
@@ -928,7 +927,7 @@ func run() int {
 		return convertPlan(args)
 
 	case "convert-apply":
-		return convertApply(args)
+		return convertApply(args, bbsHome)
 
 	case "patch-ls":
 		return patchLs(args)
@@ -940,10 +939,14 @@ func run() int {
 		return runDump(args)
 
 	case "sharing":
+		same := len(args) > 0 && (args[0] == "-same-dirs" || args[0] == "--same-dirs")
+		if same {
+			args = args[1:]
+		}
 		if !need(1) {
 			return 2
 		}
-		if err := sharing(args[0]); err != nil {
+		if err := sharing(args[0], same); err != nil {
 			return fail(err)
 		}
 

@@ -106,43 +106,39 @@ func convertPlan(args []string) int {
 	return 0
 }
 
-// convertApply: gem.ctl convert-apply <patch> <data_dir> with gem.svc
-// stopped, or convert-apply -online <patch> through gem.svc.
-func convertApply(args []string) int {
-	if len(args) > 0 && args[0] == "-online" {
-		fs := flag.NewFlagSet("convert-apply -online", flag.ContinueOnError)
-		byRoot := fs.Bool("by-root", false, "area by area (big areas by directory), each committed at once")
-		pause := fs.Duration("pause", 0, "-by-root: rest between the units that changed something")
-		maxN := fs.Int("max-entries", 20000, "-by-root: entries of a unit at most")
-		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>")
-			return 2
+// convertApply: gem.ctl convert-apply [-max-entries N] [-pause D] <patch>
+// [<data_dir>]: through gem.svc when it runs, else on the data directory.
+func convertApply(args []string, bbsHome string) int {
+	fs := flag.NewFlagSet("convert-apply", flag.ContinueOnError)
+	maxN := fs.Int("max-entries", 20000, "entries of a unit at most (big areas are split by directory)")
+	pause := fs.Duration("pause", 0, "rest between the units that changed something")
+	if err := fs.Parse(args); err != nil || fs.NArg() < 1 || fs.NArg() > 2 {
+		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply [-max-entries N] [-pause D] <patch_dir> [<data_dir>]")
+		fmt.Fprintln(os.Stderr, "  through gem.svc if it runs (gem.ctl backup first), else on data_dir (default db/gem.db)")
+		return 2
+	}
+	dir, err := filepath.Abs(fs.Arg(0))
+	if err != nil {
+		return fail(err)
+	}
+	start := time.Now()
+	if ping(cl.Socket) == nil {
+		if fs.NArg() == 2 {
+			return fail(errors.New("gem.svc is running: it applies the patch to its own database (no data_dir)"))
 		}
-		dir, err := filepath.Abs(fs.Arg(0))
-		if err != nil {
-			return fail(err)
-		}
-		line := "APPLY " + dir
-		if *byRoot {
-			line += fmt.Sprintf(" by-root pause=%s max=%d", *pause, *maxN)
-		}
-		start := time.Now()
-		w, err := cl.Simple(line)
+		w, err := cl.Simple(fmt.Sprintf("APPLY %s pause=%s max=%d", dir, *pause, *maxN))
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Printf("%s applied by gem.svc in %v: %s\n", dir, time.Since(start).Round(time.Second), strings.Join(w, " "))
 		return 0
 	}
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply <patch_dir> <data_dir>   (gem.svc stopped; gem.ctl backup first)")
-		fmt.Fprintln(os.Stderr, "       gem.ctl convert-apply -online [-by-root [-pause D] [-max-entries N]] <patch_dir>")
-		return 2
+
+	dataDir := config.DataDir(bbsHome)
+	if fs.NArg() == 2 {
+		dataDir = fs.Arg(1)
 	}
-	if ping(cl.Socket) == nil {
-		return fail(errors.New("gem.svc is running: stop it first"))
-	}
-	pt, err := storage.OpenPatch(args[0], true)
+	pt, err := storage.OpenPatch(dir, true)
 	if err != nil {
 		return fail(err)
 	}
@@ -155,7 +151,7 @@ func convertApply(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	st, err := storage.Open(storage.Options{Dir: config.PebbleDir(args[1]), NoReaper: true})
+	st, err := storage.Open(storage.Options{Dir: config.PebbleDir(dataDir), NoReaper: true})
 	if err != nil {
 		return fail(err)
 	}
@@ -167,12 +163,12 @@ func convertApply(args []string) int {
 	if ext != nil {
 		defer ext.Close()
 	}
-	start := time.Now()
-	stats, err := storage.ApplyPatch(st, pt, sel, fn, progressLog)
+	stats, err := storage.ApplyPatchByRoot(st, pt, sel, fn, storage.ByRootOptions{
+		MaxNodes: *maxN, Pause: *pause, Progress: progressLog})
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Printf("%s applied to %s in %v: %s\n", args[0], args[1], time.Since(start).Round(time.Second), stats)
+	fmt.Printf("%s applied to %s in %v: %s\n", dir, dataDir, time.Since(start).Round(time.Second), stats)
 	fmt.Printf("steps (contents made after the plan): %s\n", n)
 	storage.VerifyProgress = progressLog
 	defer func() { storage.VerifyProgress = nil }()
@@ -192,60 +188,26 @@ func convertApply(args []string) int {
 	return 0
 }
 
-// walkFiles calls fn for each file of the areas of st and their trash.
-func walkFiles(st *storage.Store, fn func(root string, path []string, e *storage.Entry) error) error {
-	roots, err := st.Roots()
-	if err != nil {
-		return err
-	}
-	sort.Strings(roots)
-	v := st.View()
-	defer v.Close()
-	var walk func(root string, l *storage.Listing, path []string) error
-	walk = func(root string, l *storage.Listing, path []string) error {
-		for i := range l.Entries {
-			e := &l.Entries[i]
-			switch e.Kind {
-			case storage.KindFile:
-				if err := fn(root, path, e); err != nil {
-					return err
-				}
-			case storage.KindDir:
-				sub, err := v.Dir(e)
-				if err != nil {
-					return err
-				}
-				if err := walk(root, sub, append(path, e.Name())); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for _, r := range roots {
-		for _, root := range []string{r, storage.TrashRoot(r)} {
-			l, err := v.List(root, nil)
-			if errors.Is(err, storage.ErrNoRoot) && root != r {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if err := walk(root, l, nil); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// patchLs: gem.ctl patch-ls <patch> <backup|data_dir>.
+// patchLs: gem.ctl patch-ls [-root A,B] [-limit N] [-count] <patch> <backup|data_dir>.
 func patchLs(args []string) int {
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "Usage: gem.ctl patch-ls <patch_dir> <backup_dir|data_dir>")
+	fs := flag.NewFlagSet("patch-ls", flag.ContinueOnError)
+	rootsFlag := fs.String("root", "", "only these `areas` (comma separated; with their trash)")
+	limit := fs.Int("limit", 0, "stop after this many lines")
+	count := fs.Bool("count", false, "only how many files each area has changed")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+		fmt.Fprintln(os.Stderr, "Usage: gem.ctl patch-ls [-root A,B] [-limit N] [-count] <patch_dir> <backup_dir|data_dir>")
 		return 2
 	}
-	pt, err := storage.OpenPatch(args[0], true)
+	var only map[string]bool
+	if *rootsFlag != "" {
+		only = map[string]bool{}
+		for _, r := range strings.Split(*rootsFlag, ",") {
+			r = storage.NormalizeRoot(strings.TrimSpace(r))
+			only[strings.ToLower(r)] = true
+			only[strings.ToLower(storage.TrashRoot(r))] = true
+		}
+	}
+	pt, err := storage.OpenPatch(fs.Arg(0), true)
 	if err != nil {
 		return fail(err)
 	}
@@ -254,7 +216,7 @@ func patchLs(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	st, err := openSource(args[1])
+	st, err := openSource(fs.Arg(1))
 	if err != nil {
 		return fail(err)
 	}
@@ -262,25 +224,47 @@ func patchLs(args []string) int {
 	out := bufio.NewWriter(os.Stdout)
 	defer out.Flush()
 	sizes := map[storage.BlobID]int{}
-	err = walkFiles(st, func(root string, path []string, e *storage.Entry) error {
-		if !hashes[e.Blob] {
-			return nil
-		}
-		n, ok := sizes[e.Blob]
-		if !ok {
-			data, _, err := pt.Get(e.Blob)
-			if err != nil {
-				return err
+	counts := map[string]int{}
+	lines := 0
+	errStop := errors.New("stop")
+	err = st.FindBlobs(hashes, func(places []storage.Place, e *storage.Entry) error {
+		for _, pl := range places {
+			if only != nil && !only[strings.ToLower(pl.Root)] {
+				continue
 			}
-			n = len(data)
-			sizes[e.Blob] = n
+			if *count {
+				counts[pl.Root]++
+				continue
+			}
+			n, ok := sizes[e.Blob]
+			if !ok {
+				data, _, err := pt.Get(e.Blob)
+				if err != nil {
+					return err
+				}
+				n = len(data)
+				sizes[e.Blob] = n
+			}
+			p := strings.Join(append(slices.Clone(pl.Path), e.Name()), "/")
+			fmt.Fprintf(out, "%s %s\t%d -> %d\t%s\n", pl.Root, p, e.Size, n, toTerm(e.Header.Title()))
+			if lines++; *limit > 0 && lines >= *limit {
+				return errStop
+			}
 		}
-		p := strings.Join(append(slices.Clone(path), e.Name()), "/")
-		fmt.Fprintf(out, "%s %s\t%d -> %d\t%s\n", root, p, e.Size, n, toTerm(e.Header.Title()))
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errStop) {
 		return fail(err)
+	}
+	if *count {
+		roots := make([]string, 0, len(counts))
+		for r := range counts {
+			roots = append(roots, r)
+		}
+		sort.Slice(roots, func(i, j int) bool { return counts[roots[i]] > counts[roots[j]] })
+		for _, r := range roots {
+			fmt.Fprintf(out, "%d\t%s\n", counts[r], r)
+		}
 	}
 	return 0
 }
