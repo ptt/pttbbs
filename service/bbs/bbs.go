@@ -812,6 +812,39 @@ func ReadHomeDir(userid string) ([]FileHeader, error) {
 	return fhs[:got], nil
 }
 
+// PostTime is a post of a board: the time in its file name and when it was
+// last changed.
+type PostTime struct{ Create, Modified uint32 }
+
+// BoardPostTimes reads the posts of board bname from its .DIR, newest
+// first (none if missing). The working directory must be BBSHOME.
+func BoardPostTimes(bname string) ([]PostTime, error) {
+	if bname == "" || strings.ContainsAny(bname, "/.") {
+		return nil, fmt.Errorf("bad board name %q", bname)
+	}
+	cb := C.CString(bname)
+	defer C.free(unsafe.Pointer(cb))
+	cf := C.CString(C.FN_DIR)
+	defer C.free(unsafe.Pointer(cf))
+	var dir [C.PATHLEN]C.char
+	C.setbfile(&dir[0], cb, cf)
+	n := int(C.get_num_records(&dir[0], C.sizeof_fileheader_t))
+	if n <= 0 {
+		return nil, nil
+	}
+	fhs := make([]FileHeader, n)
+	got := int(C.get_fileheaders(&dir[0], fhs[0].c(), 1, C.size_t(n)))
+	if got < 0 {
+		return nil, fmt.Errorf("cannot read %s", C.GoString(&dir[0]))
+	}
+	out := make([]PostTime, 0, got)
+	for i := got - 1; i >= 0; i-- {
+		h := fhs[i].c()
+		out = append(out, PostTime{uint32(C.get_fhdr_stamp_ts(&h.filename[0])), uint32(h.modified)})
+	}
+	return out, nil
+}
+
 // findHomeDir is the index (1-based) of filename in fhs, or 0.
 func findHomeDir(fhs []FileHeader, filename string) int {
 	for i := range fhs {

@@ -43,6 +43,11 @@ commands:
                        home/<c>/<id>/.brc3) into read marks, merged
                        with those kept: into readmark.svc, or with -files into
                        home/<c>/<id>/.readmark (sites without the service)
+  export-brc3 [-dry-run] [-brcstore dir] (-percent N | -all | <userid>...)
+                       writes the read marks (from readmark.svc) back as the
+                       .brc3 of brc.c, as much as it holds, to go back to
+                       brc.c: -percent N is the people readmark_percent N
+                       moved (usernum %% 100 < N); run with mbbsd on brc.c
   backup [name]        Pebble checkpoint under db/readmark.db/backup/
   daily-backup [flags] [name]
                        for cron: checkpoint, copy, verify, prune
@@ -100,6 +105,8 @@ func main() {
 		_, err = c.call(fmt.Sprintf("DELETE %s\n", args[1]), nil)
 	case "import-brc3":
 		err = importBRC3(c, *bbsHome, args[1:])
+	case "export-brc3":
+		err = exportBRC3(c, *bbsHome, args[1:])
 	case "backup":
 		if len(args) > 2 {
 			usage()

@@ -184,7 +184,10 @@ bin/readmark.ctl metrics                    # 看負載，再慢慢調高到 100
 > - readmark.svc 的資料在 `$BBSHOME/db/readmark.db/`，每人最多 256KB (最久沒讀的看板先丟)。
 >   之前用舊版 `import-brc3` 匯入過的 (layout 1)，新版 readmark.svc 會拒絕啟動：
 >   先 `mv db/readmark.db db/readmark.db.old` 再重新匯入。
-> - 要退回 brc：`shmctl setglobal readmark_percent 0`，或拿掉 `CONFIG_READMARK`；這段期間的已讀不會寫回 `.brc3`。
+> - 要退回 brc：先 `shmctl setglobal readmark_percent 0`（或拿掉 `CONFIG_READMARK`），等
+>   用 read marks 的連線離站後，再 `readmark.ctl export-brc3 -percent <原本的比例>` 把這段期間的
+>   已讀寫回 `.brc3`（`-dry-run` 先試；也可以 `-all` 或指定帳號）。brc 每板只記 80 篇，更舊的會
+>   算已讀；沒有 read marks 的帳號，原本的 `.brc3` 不動。
 > - 有 `brcstore/` 的帳號只轉 brcstore 的記錄，沒有的才讀家目錄的 `.brc3` (跟 brc.c 一樣)。
 > - 轉換完確認沒問題後，`.brc3` 和 `brcstore/` 可以刪除。
 
