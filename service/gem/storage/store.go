@@ -282,6 +282,8 @@ type Store struct {
 	locks  map[string]RootLock // lower(root): see lock.go
 
 	encoding string // EncodingBig5 or EncodingUTF8
+
+	done []func() // after Close: copies of directories in use (openPebble)
 }
 
 // Open opens (creating if needed) the database in opts.Dir.
@@ -343,10 +345,11 @@ func Open(opts Options) (*Store, error) {
 		reapDone: make(chan struct{}),
 	}
 	po.EventListener = s.dbCompacting.listener()
-	db, err := pebble.Open(opts.Dir, po)
+	db, dbDone, err := openPebble(opts.Dir, po)
 	if err != nil {
 		return nil, err
 	}
+	s.done = append(s.done, dbDone)
 	// The contents are read by iterating their chunks (no Get): no bloom
 	// filters.
 	dpo := *po
@@ -361,12 +364,22 @@ func Open(opts Options) (*Store, error) {
 	}
 	dpo.L0CompactionFileThreshold = 64
 	dpo.EventListener = s.dataCompacting.listener()
-	data, err := pebble.Open(opts.ContentsDir, &dpo)
+	data, dataDone, err := openPebble(opts.ContentsDir, &dpo)
 	if err != nil {
 		db.Close()
+		dbDone()
 		return nil, err
 	}
+	s.done = append(s.done, dataDone)
 	s.db, s.data = db, data
+	fail := func(err error) (*Store, error) {
+		db.Close()
+		data.Close()
+		for _, f := range s.done {
+			f()
+		}
+		return nil, err
+	}
 	next := uint64(1)
 	if v, closer, err := db.Get(keyNextID); err == nil {
 		if n, k := binary.Uvarint(v); k > 0 && n > next {
@@ -374,25 +387,17 @@ func Open(opts Options) (*Store, error) {
 		}
 		closer.Close()
 	} else if !errors.Is(err, pebble.ErrNotFound) {
-		db.Close()
-		data.Close()
-		return nil, err
+		return fail(err)
 	}
 	s.nextID.Store(next)
 	if err := s.loadMeta(); err != nil {
-		db.Close()
-		data.Close()
-		return nil, err
+		return fail(err)
 	}
 	if err := s.loadEncoding(); err != nil {
-		db.Close()
-		data.Close()
-		return nil, err
+		return fail(err)
 	}
 	if err := s.loadLocks(); err != nil {
-		db.Close()
-		data.Close()
-		return nil, err
+		return fail(err)
 	}
 	if opts.NoReaper {
 		close(s.reapDone)
@@ -545,6 +550,9 @@ func (s *Store) Close() error {
 	}
 	if d := time.Since(start); d > time.Second {
 		log.Printf("[gem.svc] closed the database in %v", d.Round(time.Millisecond))
+	}
+	for _, f := range s.done {
+		f()
 	}
 	return err
 }

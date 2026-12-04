@@ -5,8 +5,11 @@ package storage
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func xxConv(b []byte) ([]byte, bool, error) {
@@ -63,6 +66,13 @@ func TestPlanApply(t *testing.T) {
 		want[r] = strings.ReplaceAll(dump(t, s, r), "XX", "-")
 	}
 	lists := countPrefix(t, s, pList)
+	mtimes := map[string]int64{}
+	for _, d := range []string{"", "D1", "D1/D2"} {
+		for _, e := range must(s.List("board:A", p(d))).Entries {
+			mtimes[d+"/"+e.Name()] = e.Mtime
+		}
+	}
+	time.Sleep(1100 * time.Millisecond) // a change now would show
 
 	st, err := ApplyPatch(s, pt, nil, xxConv, func(m string) { t.Log(m) })
 	if err != nil {
@@ -80,6 +90,13 @@ func TestPlanApply(t *testing.T) {
 	}
 	if got := countPrefix(t, s, pList); got != lists {
 		t.Errorf("%d listings, want %d (still shared)", got, lists)
+	}
+	for _, d := range []string{"", "D1", "D1/D2"} {
+		for _, e := range must(s.List("board:A", p(d))).Entries {
+			if m := mtimes[d+"/"+e.Name()]; m != e.Mtime {
+				t.Errorf("%s/%s: time %d, was %d", d, e.Name(), e.Mtime, m)
+			}
+		}
 	}
 	tl, _ := must2(s.Trash("board:A"))
 	if data, _ := must2(s.ReadFile(TrashRoot("board:A"), nil, -1, tl.Entries[0].Name())); string(data) != "--" {
@@ -178,4 +195,25 @@ func TestApplyOnline(t *testing.T) {
 		t.Error("committed while written meanwhile")
 	}
 	verifyOK(t, s)
+}
+
+// A copy of a directory in use opens as it (the lock itself is only seen
+// from another process: see openPebble).
+func TestCloneDir(t *testing.T) {
+	dir := t.TempDir() + "/patch"
+	pt := must(OpenPatch(dir, false))
+	must0(pt.SetSpec([]string{"-sgr66"}))
+	pt.Close()
+	tmp := must(cloneDir(dir))
+	if !strings.Contains(tmp, ".patch.ro-") {
+		t.Errorf("copy %s", tmp)
+	}
+	cp := must(OpenPatch(tmp, true))
+	if spec := must(cp.Spec()); len(spec) != 1 || spec[0] != "-sgr66" {
+		t.Errorf("spec %q", spec)
+	}
+	cp.Close()
+	if !isLocked(fmt.Errorf("lock: %w", syscall.EAGAIN)) {
+		t.Error("EAGAIN is a lock")
+	}
 }

@@ -168,4 +168,3 @@ func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *F
 	}
 	return sel, fn, ext, n, nil
 }
-

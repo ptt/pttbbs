@@ -22,7 +22,8 @@ import (
 // Keys: P + old hash: new content; Mspec: the arguments (JSON); Mlast: the
 // last serial read; Mcomplete: present once a plan read up to the end.
 type Patch struct {
-	db *pebble.DB
+	db   *pebble.DB
+	done func()
 }
 
 var (
@@ -42,15 +43,19 @@ func OpenPatch(dir string, readOnly bool) (*Patch, error) {
 		po.Levels[i].FilterPolicy = bloomFilter
 		po.Levels[i].Compression = pebble.ZstdCompression
 	}
-	db, err := pebble.Open(dir, po)
+	db, done, err := openPebble(dir, po)
 	if err != nil {
 		return nil, err
 	}
-	return &Patch{db: db}, nil
+	return &Patch{db: db, done: done}, nil
 }
 
 // Close closes the patch.
-func (p *Patch) Close() error { return p.db.Close() }
+func (p *Patch) Close() error {
+	err := p.db.Close()
+	p.done()
+	return err
+}
 
 // Spec returns the arguments the patch was made with (nil for a new one).
 func (p *Patch) Spec() ([]string, error) {
