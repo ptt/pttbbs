@@ -3025,7 +3025,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         // One line starts as one line; several go straight to the area.
         vtextarea_opts_t opts = {
             .line_prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
-                " (TAB/^O 改為多行)",
+                " (Tab/Ctrl-I 改為多行)",
             .prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
                 " (Enter換行, ^X送出, ^C取消)",
             .caption = " 修改" COMMENT_STR " ",

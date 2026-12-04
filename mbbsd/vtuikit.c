@@ -1751,7 +1751,7 @@ int
 
 static const cmd_t multiline_cmds[] = {
     { Ctrl('X'),    "送出", "送出內容",                     NULL, 0, CMD_PRIO_MAX, false },
-    { KEY_ENTER,    "換行", "從游標處換行 (TAB 亦可)",       NULL, 0, CMD_PRIO_HIGH, false },
+    { KEY_ENTER,    "換行", "從游標處換行 (Tab/Ctrl-I 亦可)", NULL, 0, CMD_PRIO_HIGH, false },
     { KEY_UP_DOWN,  "移動", "方向鍵、Home/End、PgUp/PgDn 移動游標", NULL, 0, CMD_PRIO_NAV, false },
     { Ctrl('K'),    "刪至行尾", "刪到這段結尾 (在段尾時接上下一段)", NULL, 0, CMD_PRIO_NORM, false },
     { Ctrl('Y'),    "刪段", "刪除游標所在的整段",           NULL, 0, CMD_PRIO_NORM, false },
@@ -2069,7 +2069,7 @@ static int
 vta_line_peek(int key, VGET_RUNTIME *prt, void *instance)
 {
     vta_line_ctx_t *ctx = (vta_line_ctx_t *)instance;
-    if (key == KEY_TAB || key == Ctrl('O')) {
+    if (key == KEY_TAB) {
         ctx->to_area = true;
         ctx->cursor = prt ? prt->icurr : -1;
         return VGETCB_END;

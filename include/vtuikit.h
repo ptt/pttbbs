@@ -214,7 +214,7 @@ int vgetstring(char *_buf, int len, int flags, const char *defstr, const VGET_CA
 
 typedef struct {
     const char *prompt;         // lines above the text; NULL for a default
-    const char *line_prompt;    // if set, start as one line (TAB/^O: the area)
+    const char *line_prompt;    // if set, start as one line (Tab/Ctrl-I: the area)
     const char *caption;        // footer caption, e.g. " пdие "
     const char *line_prefix;    // before the first row, e.g. "userid:"
     int max_rows;               // 0 for VTEXTAREA_MAX_ROWS

@@ -3292,8 +3292,8 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
         vtextarea_opts_t opts = {
             .line_prompt = already_voted ?
                 ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (TAB/^O 改為多行)" :
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (TAB/^O 改為多行)",
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (Tab/Ctrl-I 改為多行)" :
+                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (Tab/Ctrl-I 改為多行)",
             .prompt = already_voted ?
                 ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
                 ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
@@ -5495,8 +5495,8 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
     reason[0] = '\0';
     vtextarea_opts_t opts = {
         .line_prompt = kind ?
-            ANSI_COLOR(1;36) "補充說明" ANSI_RESET " (可不填，直接 Enter 送出；TAB/^O 改為多行)" :
-            ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET " (TAB/^O 改為多行)",
+            ANSI_COLOR(1;36) "補充說明" ANSI_RESET " (可不填，直接 Enter 送出；Tab/Ctrl-I 改為多行)" :
+            ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET " (Tab/Ctrl-I 改為多行)",
         .prompt = ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET
             " (Enter換行, ^X送出, ^C取消)",
         .caption = " 檢舉理由 ",
