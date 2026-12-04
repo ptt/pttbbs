@@ -1,24 +1,33 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package convspec
+package textfix
 
-// An external filter of convert-plan and convert-apply: one process for
-// all the contents (a fork each would take days), asked one content at a
-// time on its stdin, answering on its stdout. Big-endian lengths:
+// Package textfix repairs texts: a filter program of the operator's, and
+// the NUL bytes of disk damage. Used by gem.ctl convert and nest.ctl
+// repair.
+//
+// An external filter is one process for all the texts (a fork each would
+// take days), asked one text at a time on its stdin, answering on its
+// stdout. Big-endian lengths:
 //
 //	request:  u32 length, content
 //	response: u8 0 (keep it), or u8 1, u32 length, new content
 //
-// It gets GEM_ENCODING (big5 or utf8) and exits at the end of its stdin.
+// It gets GEM_ENCODING (big5 or utf8: the encoding of the texts) and
+// exits at the end of its stdin.
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"unicode/utf8"
+
+	"pttbbs/big5uao"
 )
 
 // Filter is a running external filter.
@@ -81,4 +90,17 @@ func (f *Filter) Call(data []byte) ([]byte, bool, error) {
 func (f *Filter) Close() error {
 	f.stdin.Close()
 	return f.cmd.Wait()
+}
+
+// StripNUL drops the NUL bytes of data if it is text without them (valid
+// UTF-8 or Big5-UAO), as old disk damage left in some files.
+func StripNUL(data []byte) ([]byte, bool) {
+	if bytes.IndexByte(data, 0) < 0 {
+		return data, false
+	}
+	out := bytes.ReplaceAll(data, []byte{0}, nil)
+	if !utf8.Valid(out) && !big5uao.IsBig5UAO(out) {
+		return data, false
+	}
+	return out, true
 }

@@ -17,6 +17,7 @@ import (
 
 	"pttbbs/big5uao"
 	"pttbbs/gem/storage"
+	"pttbbs/textfix"
 )
 
 // Spec is how contents are picked and converted, kept in the patch so
@@ -90,7 +91,7 @@ func (n *Counts) String() string {
 
 // Build makes what storage takes from the spec, for the database st: the
 // steps run as -strip-nul, -sgr66, -filter. Close the filter when done.
-func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *Filter, *Counts, error) {
+func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *textfix.Filter, *Counts, error) {
 	if !c.Converts() {
 		return nil, nil, nil, nil, errors.New("nothing to do: give -sgr66, -strip-nul or -filter")
 	}
@@ -122,10 +123,10 @@ func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *F
 			return (in == nil || in[h]) && int64(size) >= c.minSize && (c.maxSize <= 0 || int64(size) <= c.maxSize)
 		}
 	}
-	var ext *Filter
+	var ext *textfix.Filter
 	if c.filter != "" {
 		var err error
-		if ext, err = StartFilter(c.filter, st.Encoding()); err != nil {
+		if ext, err = textfix.StartFilter(c.filter, st.Encoding()); err != nil {
 			return nil, nil, nil, nil, err
 		}
 	}
@@ -143,7 +144,7 @@ func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *F
 		}
 		changed := false
 		if c.stripNUL {
-			if out, ok := storage.StripNUL(data); ok {
+			if out, ok := textfix.StripNUL(data); ok {
 				data, changed = out, true
 				n.Stripped++
 			}

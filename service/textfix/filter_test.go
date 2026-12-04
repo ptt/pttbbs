@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package convspec
+package textfix
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
-	"slices"
 	"testing"
 )
 
@@ -64,10 +63,19 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-func TestSpecArgs(t *testing.T) {
-	c := &Spec{sgr66: true, stripNUL: true, filter: "f x", match: "a.b", roots: "A,user:b", minSize: 3, maxSize: 9}
-	back, err := Parse(c.Args())
-	if err != nil || !slices.Equal(back.Args(), c.Args()) {
-		t.Fatalf("%q -> %+v %v", c.Args(), back, err)
+func TestStripNUL(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		changed  bool
+	}{
+		{"a\x00\x00b", "ab", true},
+		{"\xa4\x00\xa4", "\xa4\xa4", true},
+		{"\xff\x00\xfe", "\xff\x00\xfe", false}, // not text
+		{"plain", "plain", false},
+	} {
+		out, ok := StripNUL([]byte(tc.in))
+		if string(out) != tc.want || ok != tc.changed {
+			t.Errorf("%q -> %q %v, want %q %v", tc.in, out, ok, tc.want, tc.changed)
+		}
 	}
 }

@@ -4,7 +4,6 @@
 package storage
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -303,17 +302,4 @@ func (s *Store) RootBlobs(roots []string) (map[BlobID]bool, error) {
 		}
 	}
 	return out, nil
-}
-
-// StripNUL drops the NUL bytes of data if it is text without them (valid
-// Big5-UAO or UTF-8), as old disk damage left in some files.
-func StripNUL(data []byte) ([]byte, bool) {
-	if bytes.IndexByte(data, 0) < 0 {
-		return data, false
-	}
-	out := bytes.ReplaceAll(data, []byte{0}, nil)
-	if !isText(out) {
-		return data, false
-	}
-	return out, true
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"pttbbs/gem/storage"
+	"pttbbs/textfix"
 )
 
 func TestApplyProtocol(t *testing.T) {
@@ -29,7 +30,7 @@ func TestApplyProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	strip := func(b []byte) ([]byte, bool, error) { out, ok := storage.StripNUL(b); return out, ok, nil }
+	strip := func(b []byte) ([]byte, bool, error) { out, ok := textfix.StripNUL(b); return out, ok, nil }
 	if err := pt.SetSpec([]string{"-strip-nul"}); err != nil {
 		t.Fatal(err)
 	}
