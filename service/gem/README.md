@@ -362,15 +362,19 @@ PTT2 45 million, of which 4% for SGR 66), so a conversion has two steps:
    it is stopped: the contents it still has take their new content, those
    made after the plan are converted the same way (the patch keeps its
    arguments), and the listings that refer to them are rewritten, keeping
-   their IDs (copies stay shared) and times. It goes area by area, big
-   areas by directory (`-max-entries`): each unit is worked out from a
-   snapshot without the writer's lock, then committed if the listings it
-   rewrites and their reference counts are as read (writes elsewhere do not
-   matter), references to contents moved one by one. Only the listings an
-   area alone has are rewritten so; those shared between areas (50 of 5.3
-   million on PTT2) are left to one last pass at once, retried if anything
-   was written meanwhile. Reads never wait, writes only for each commit.
-   The new contents are written in the order of the old ones.
+   their IDs (copies stay shared) and times. It goes in units: the areas,
+   then each listing shared by several places, big ones split by directory
+   (`-max-entries`). Each unit is worked out from a snapshot without the
+   writer's lock, then committed if the listings it rewrites and their
+   reference counts are as read (writes elsewhere do not matter); the byte
+   totals go up through every parent, which a pass over the listings at the
+   start tells (read again if the counts show it changed). References to
+   contents are moved one by one. Reads never wait, writes only for each
+   commit. The new contents are written in the order of the old ones.
+
+`gem.ctl convert` does both in one, without a backup nor a patch to keep:
+it reads every content of the database itself while applying (the same
+units), which reads more while gem.svc serves but needs no second step.
 
 `gem.ctl dedupe-dirs` merges the directories alike (copies pasted in
 `man/`, which an import kept apart: 1.7 million on PTT1 and PTT2) into

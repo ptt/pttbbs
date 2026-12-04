@@ -261,8 +261,7 @@ type Store struct {
 	db   *pebble.DB // the index
 	data *pebble.DB // the contents
 	opts Options
-	wmu  sync.Mutex    // one writer at a time
-	gen  atomic.Uint64 // commits of the index under wmu (applyAtOnce)
+	wmu  sync.Mutex // one writer at a time
 	// dropMu: contents are removed (after the index stops referring to
 	// them) under its read lock, a Checkpoint takes it: else a backup
 	// could have an index from before a removal and contents from after.

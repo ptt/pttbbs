@@ -320,7 +320,6 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		if err := b.Commit(pebble.Sync); err != nil {
 			return rep, err
 		}
-		s.gen.Add(1)
 		rep.Fixed = true
 	}
 	if fix {

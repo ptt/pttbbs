@@ -70,6 +70,22 @@ log = ~/log/gem.backup.log
    舊內容換成新內容、備份之後才新增的少數內容當場用同樣的方式轉、改寫用到它們的
    目錄。不必重寫沒改的 96%，也不用多一份 db 的空間。
 
+### 一步完成：gem.ctl convert
+
+不想等 plan 讀備份（PTT2 要好幾小時）的話，`convert` 把兩步合成一步：直接讀線上 db
+的內容、邊讀邊轉，用法跟 convert-plan 的條件一樣，做法跟 convert-apply 一樣（依區、
+每份 commit、站照開）：
+
+```
+gem.ctl backup pre-convert
+gem.ctl convert -sgr66 -pause 1s      # gem.svc 在跑就由它做；進度在它的 log
+gem.ctl verify
+```
+
+- 不需要備份、也不留 patch；但會在 gem.svc 服務時讀遍所有內容（隨機讀），比較吃 IO。
+  想先看會改哪些、或要在離峰前先算好，還是用 convert-plan / patch-ls / convert-apply。
+- 中斷了重跑即可：已轉好的內容轉第二次不會再改（filter 要冪等）。
+
 備份之後 prod 的變動不會被蓋掉：內容是用 hash 找的，改過的內容 hash 已經不同，
 patch 碰不到；備份之後才刪掉的內容就略過。注意 patch 是「改內容」不是「改位置」：
 同一份內容（複製、轉錄）在每個地方都會一起改。
@@ -115,8 +131,8 @@ snapshot 上算好要改的一切（不拿寫入鎖），最後才拿鎖 commit�
 - **讀永遠不受影響**；寫只在每次 commit 那一下等待（寫入鎖全站共用，那一下所有板的
   精華區寫入都要等）。
 - commit 前只比對這份要改寫的目錄，別的區有寫入不影響；同一區剛好有人寫就重算這份。
-- 只改「這個區獨有」的目錄；跨區共用的（複製來的）留到最後一輪一次處理。PTT2 只有
-  50 個（全部 530 萬個 listing，`gem.ctl sharing` 的 `dirs:`），一次 commit 沒問題。
+- 先做各區，再做被好幾處共用的目錄（複製來的、dedupe-dirs 合併的），每個也是一份；
+  totals 會沿所有上層更新（開始時先循序讀一遍全部目錄，記下誰是誰的上層）。
 - 中斷了重跑即可，已轉好的會自然跳過。`-pause` 讓每份之間休息，讓 compaction 跟得上。
 - 結果跟關站做一樣：新內容依舊內容的順序寫入，不改日期，共用的目錄照樣共用。
 - 還是先 `gem.ctl backup`。patch 目錄要 gem.svc 的使用者讀得到；有 `-filter` 的話
@@ -194,8 +210,7 @@ gem.ctl verify
 - 先走一遍全部的區算 hash（PTT1 約 50 分鐘，不拿寫入鎖），再分批改寫上層目錄、每批 commit；
   這段期間被改過的目錄會跳過（輸出的 `skipped=`），之後再跑一次即可。
 - 被合併掉的目錄由背景回收（`gem.ctl pending` 看剩多少）。
-- 要在 SGR 66 等轉換都套用完之後再做：合併後跨區共用的目錄會變很多，convert-apply 依區
-  處理的效果就差了。
+- 跟 convert-apply 誰先誰後都可以。
 ## 從備份取回（只看）
 
 `extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`

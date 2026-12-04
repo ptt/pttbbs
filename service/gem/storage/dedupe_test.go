@@ -91,3 +91,53 @@ func TestDedupeDirsMeanwhile(t *testing.T) {
 		t.Error("the late file shows in A")
 	}
 }
+
+// After merging, the shared listings are units of their own, their totals
+// moved up through every parent (twice in one area here).
+func TestApplyAfterDedupe(t *testing.T) {
+	s := openTest(t, nil)
+	for _, r := range []string{"board:A", "board:B"} {
+		must0(s.CreateRoot(r))
+		pasted(t, s, r)
+	}
+	// A second copy in A, deeper.
+	must2(s.AddDir("board:A", nil, -1, hdr("D9", "box")))
+	must2(s.Copy(Ref{"board:B", nil, -1, "D1"}, "board:A", p("D9"), -1, nil))
+	must2(s.AddFile("board:A", p("D1/D11"), -1, hdr("M.5.A", "x"), []byte("a XX")))
+	must2(s.AddFile("board:B", p("D1/D11"), -1, hdr("M.5.A", "x"), []byte("a XX")))
+	must(s.DedupeDirs(DedupeOptions{}))
+	must(s.FreeAll())
+	verifyOK(t, s)
+	want := map[string]string{}
+	for _, r := range []string{"board:A", "board:B"} {
+		want[r] = strings.ReplaceAll(dump(t, s, r), "XX", "-")
+	}
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	// Units of 2 entries: the shared listings are met where areas split.
+	st := must(ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{MaxNodes: 2, Progress: func(m string) { t.Log(m) }}))
+	verifyOK(t, s)
+	for r, w := range want {
+		if got := dump(t, s, r); got != w {
+			t.Errorf("%s:\n%s\nwant\n%s (%s)", r, got, w, st)
+		}
+	}
+}
+
+// A direct patch: nothing planned, every content read and converted.
+func TestApplyDirect(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	pasted(t, s, "board:A")
+	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.7.A", "x"), []byte("b XX")))
+	want := strings.ReplaceAll(dump(t, s, "board:A"), "XX", "-")
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	must0(pt.SetDirect())
+	must(ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{}))
+	verifyOK(t, s)
+	if got := dump(t, s, "board:A"); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

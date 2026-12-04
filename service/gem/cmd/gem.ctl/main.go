@@ -127,6 +127,11 @@ kept). cat prints the bytes kept.
                                      into shared listings, as a paste in gem.svc
                                      makes them (times of the one kept); through
                                      gem.svc, or -n on a backup
+  convert [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B] [-min-size N]
+          [-max-size N] [-max-entries N] [-pause D] [<data_dir>]
+                                     convert-plan and convert-apply in one: reads every
+                                     content of the database itself (through gem.svc,
+                                     or on data_dir), no backup nor patch
   patch-ls [-root A,B] [-limit N] [-count] <patch_dir> <backup_dir|data_dir>
                                      The files a patch changes, at each place (or
                                      how many per area)
@@ -936,6 +941,9 @@ func run() int {
 
 	case "convert-apply":
 		return convertApply(args, bbsHome)
+
+	case "convert":
+		return convertDirect(args, bbsHome)
 
 	case "patch-ls":
 		return patchLs(args)

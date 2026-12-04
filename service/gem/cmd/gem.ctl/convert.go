@@ -110,7 +110,7 @@ func convertPlan(args []string) int {
 // [<data_dir>]: through gem.svc when it runs, else on the data directory.
 func convertApply(args []string, bbsHome string) int {
 	fs := flag.NewFlagSet("convert-apply", flag.ContinueOnError)
-	maxN := fs.Int("max-entries", 20000, "entries of a unit at most (big areas are split by directory)")
+	maxN := fs.Int("max-entries", 20000, "entries of a unit at most (big ones are split by directory)")
 	pause := fs.Duration("pause", 0, "rest between the units that changed something")
 	if err := fs.Parse(args); err != nil || fs.NArg() < 1 || fs.NArg() > 2 {
 		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert-apply [-max-entries N] [-pause D] <patch_dir> [<data_dir>]")
@@ -121,22 +121,56 @@ func convertApply(args []string, bbsHome string) int {
 	if err != nil {
 		return fail(err)
 	}
+	return applyPatchDir(dir, fs.Arg(1), *maxN, *pause, bbsHome)
+}
+
+// convertDirect: gem.ctl convert [spec] [-max-entries N] [-pause D]
+// [<data_dir>]: convert-apply of a direct patch (no plan), which reads and
+// converts every content of the database itself.
+func convertDirect(args []string, bbsHome string) int {
+	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
+	spec := &convspec.Spec{}
+	spec.Flags(fs)
+	maxN := fs.Int("max-entries", 20000, "entries of a unit at most (big ones are split by directory)")
+	pause := fs.Duration("pause", 0, "rest between the units that changed something")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || !spec.Converts() {
+		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B] [-min-size N] [-max-size N] [-max-entries N] [-pause D] [<data_dir>]")
+		fmt.Fprintln(os.Stderr, "  convert-plan and convert-apply in one, reading the database itself (no backup, no patch to keep)")
+		return 2
+	}
+	dir, err := os.MkdirTemp("", "gem-convert-")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(dir)
+	pt, err := storage.OpenPatch(dir, false)
+	if err != nil {
+		return fail(err)
+	}
+	err = errors.Join(pt.SetSpec(spec.Args()), pt.SetDirect(), pt.Close())
+	if err != nil {
+		return fail(err)
+	}
+	return applyPatchDir(dir, fs.Arg(0), *maxN, *pause, bbsHome)
+}
+
+// applyPatchDir applies the patch in dir (absolute) through gem.svc, or on
+// dataDir (default that of bbsHome) when gem.svc is stopped.
+func applyPatchDir(dir, dataDir string, maxN int, pause time.Duration, bbsHome string) int {
 	start := time.Now()
 	if ping(cl.Socket) == nil {
-		if fs.NArg() == 2 {
-			return fail(errors.New("gem.svc is running: it applies the patch to its own database (no data_dir)"))
+		if dataDir != "" {
+			return fail(errors.New("gem.svc is running: it converts its own database (no data_dir)"))
 		}
-		w, err := cl.Simple(fmt.Sprintf("APPLY %s pause=%s max=%d", dir, *pause, *maxN))
+		w, err := cl.Simple(fmt.Sprintf("APPLY %s pause=%s max=%d", dir, pause, maxN))
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Printf("%s applied by gem.svc in %v: %s\n", dir, time.Since(start).Round(time.Second), strings.Join(w, " "))
 		return 0
 	}
-
-	dataDir := config.DataDir(bbsHome)
-	if fs.NArg() == 2 {
-		dataDir = fs.Arg(1)
+	if dataDir == "" {
+		dataDir = config.DataDir(bbsHome)
 	}
 	pt, err := storage.OpenPatch(dir, true)
 	if err != nil {
@@ -164,7 +198,7 @@ func convertApply(args []string, bbsHome string) int {
 		defer ext.Close()
 	}
 	stats, err := storage.ApplyPatchByRoot(st, pt, sel, fn, storage.ByRootOptions{
-		MaxNodes: *maxN, Pause: *pause, Progress: progressLog})
+		MaxNodes: maxN, Pause: pause, Progress: progressLog})
 	if err != nil {
 		return fail(err)
 	}

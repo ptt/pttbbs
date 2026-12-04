@@ -84,6 +84,16 @@ func (p *Patch) SetSpec(spec []string) error {
 	return p.db.Set(keyPatchSpec, v, pebble.Sync)
 }
 
+// SetDirect makes a new patch direct: nothing planned, so that applying it
+// converts every content (as if all were made after the plan).
+func (p *Patch) SetDirect() error {
+	b := p.db.NewBatch()
+	defer b.Close()
+	b.Set(keyPatchLast, binary.AppendUvarint(nil, 0), nil)
+	b.Set(keyPatchComplete, []byte{1}, nil)
+	return b.Commit(pebble.Sync)
+}
+
 // Progress is the last serial a plan read, and whether it read all there
 // was then.
 func (p *Patch) Progress() (last uint64, complete bool, err error) {

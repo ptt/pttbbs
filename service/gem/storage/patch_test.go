@@ -142,67 +142,6 @@ func TestPlanSelect(t *testing.T) {
 	}
 }
 
-func TestApplyOnline(t *testing.T) {
-	s := openTest(t, nil)
-	must0(s.CreateRoot("board:A"))
-	must0(s.CreateRoot("board:B"))
-	must2(s.AddDir("board:A", nil, -1, hdr("D1", "top")))
-	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.1.A", "split"), []byte("a XX")))
-	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.2.A", "same"), []byte("plain")))
-	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:B", nil, -1, nil))
-	pt := must(OpenPatch(t.TempDir()+"/patch", false))
-	defer pt.Close()
-	planOf(t, s, pt, nil, 0)
-	must2(s.AddFile("board:B", nil, -1, hdr("M.3.A", "after"), []byte("late XX")))
-
-	// A write while the first try works it out: it starts again.
-	wrote := false
-	fn := func(b []byte) ([]byte, bool, error) {
-		if !wrote {
-			wrote = true
-			must2(s.AddFile("board:A", nil, -1, hdr("M.4.A", "meanwhile"), []byte("mid XX")))
-		}
-		return xxConv(b)
-	}
-	st, err := applyAtOnce(s, pt, nil, fn, 3, func(m string) { t.Log(m) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Changed != 3 { // M.1, M.3, M.4
-		t.Errorf("stats %s", st)
-	}
-	verifyOK(t, s)
-	for _, c := range []struct{ root, path, name, want string }{
-		{"board:A", "D1", "M.1.A", "a -"},
-		{"board:B", "D1", "M.1.A", "a -"},
-		{"board:B", "", "M.3.A", "late -"},
-		{"board:A", "", "M.4.A", "mid -"},
-		{"board:A", "D1", "M.2.A", "plain"},
-	} {
-		if data, _ := must2(s.ReadFile(c.root, p(c.path), -1, c.name)); string(data) != c.want {
-			t.Errorf("%s %s/%s = %q", c.root, c.path, c.name, data)
-		}
-	}
-
-	// Written on every try: it gives up.
-	pt2 := must(OpenPatch(t.TempDir()+"/patch", false))
-	defer pt2.Close()
-	planOf(t, s, pt2, nil, 0)
-	must2(s.AddFile("board:A", nil, -1, hdr("M.5.A", "x"), []byte("x XX")))
-	n := 0
-	busy := func(b []byte) ([]byte, bool, error) {
-		n++
-		must2(s.AddFile("board:A", nil, -1, hdr("", "busy"), []byte(strings.Repeat("y", n))))
-		return xxConv(b)
-	}
-	if _, err := applyAtOnce(s, pt2, nil, busy, 2, nil); err == nil {
-		t.Error("committed while written meanwhile")
-	}
-	verifyOK(t, s)
-}
-
-// A copy of a directory in use opens as it (the lock itself is only seen
-// from another process: see openPebble).
 func TestCloneDir(t *testing.T) {
 	dir := t.TempDir() + "/patch"
 	pt := must(OpenPatch(dir, false))

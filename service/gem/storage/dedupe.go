@@ -321,7 +321,6 @@ func (s *Store) dedupeBatch(snap reader, ids []ListingID, dupOf map[ListingID]Li
 	if err := b.Commit(pebble.Sync); err != nil {
 		return err
 	}
-	s.gen.Add(1)
 	if freed {
 		s.wakeReaper()
 	}

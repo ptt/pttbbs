@@ -3,15 +3,17 @@
 
 package storage
 
-// Applying a patch one area at a time while gem.svc serves. Each unit (an
-// area, or a subtree of a big one) is worked out from a snapshot without
-// the writer's lock, then committed under it if the listings it rewrites
-// (and their reference counts) are still as they were. Only listings that
-// belong to the area alone (one reference each, down from its root) are
-// rewritten: their parents are known, so their byte totals are. Shared ones
-// are left to a last pass at once (applyAtOnce), which then has little to
-// do. References to contents are moved one by one (the old content may
-// still be used elsewhere), so their counts are read again under the lock.
+// Applying a patch while gem.svc serves (or on a database nobody else has
+// open), in units: an area, a listing shared by several places, or a
+// subtree of a big one. A unit is its top listing and what lies below it
+// that only it holds (one reference each); shared listings below are units
+// of their own. Each unit is worked out from a snapshot without the
+// writer's lock, then committed under it if the listings it rewrites (and
+// their reference counts) are still as read: writes elsewhere do not make
+// it start again. The byte totals it changes go up to the top, then above
+// it through every parent (the parents of each listing are read once at
+// the start, again if they changed: the counts tell). References to
+// contents are moved one by one, their counts read again under the lock.
 
 import (
 	"bytes"
@@ -25,21 +27,93 @@ import (
 
 // ByRootOptions control ApplyPatchByRoot.
 type ByRootOptions struct {
-	MaxNodes int           // entries a unit holds at most (big areas are split by directory)
+	MaxNodes int           // entries a unit holds at most (big ones are split by directory)
 	Pause    time.Duration // between units that changed something
-	Tries    int           // per unit, and for the last pass
+	Tries    int           // per unit
 	Progress func(string)
 }
 
-// unit is a directory of an area: its subtree (whole) or itself only.
+// unit is a directory below top (an area's top or a shared listing): its
+// subtree (whole) or itself only.
 type unit struct {
-	root  string
+	top   ListingID
+	name  string // for messages
 	path  []string
 	whole bool
 }
 
+// parentMap is who refers to each listing, as read at some time: a
+// listing has one parent mostly, more if shared.
+type parentMap struct {
+	first map[ListingID]ListingID
+	more  map[ListingID][]ListingID
+	roots map[ListingID]int // references from areas (R keys)
+}
+
+func (pm *parentMap) parents(id ListingID) []ListingID {
+	p, ok := pm.first[id]
+	if !ok {
+		return nil
+	}
+	return append([]ListingID{p}, pm.more[id]...)
+}
+
+// refs is how many references pm knows to id.
+func (pm *parentMap) refs(id ListingID) uint64 {
+	n := uint64(pm.roots[id] + len(pm.more[id]))
+	if _, ok := pm.first[id]; ok {
+		n++
+	}
+	return n
+}
+
+// readParents reads the listings once, in the order kept.
+func (s *Store) readParents() (*parentMap, error) {
+	snap := s.db.NewSnapshot()
+	defer snap.Close()
+	pm := &parentMap{first: map[ListingID]ListingID{}, more: map[ListingID][]ListingID{}, roots: map[ListingID]int{}}
+	it, err := snap.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
+	if err != nil {
+		return nil, err
+	}
+	for it.First(); it.Valid(); it.Next() {
+		id := ListingID(binary.BigEndian.Uint64(it.Key()[1:]))
+		l, err := decodeListing(it.Value())
+		if err != nil {
+			it.Close()
+			return nil, errorf(ErrCorruptRecord, "listing %d: %v", id, err)
+		}
+		for i := range l.Entries {
+			if c := l.Entries[i].Child; l.Entries[i].Kind == KindDir {
+				if _, ok := pm.first[c]; ok {
+					pm.more[c] = append(pm.more[c], id)
+				} else {
+					pm.first[c] = id
+				}
+			}
+		}
+	}
+	if err := it.Close(); err != nil {
+		return nil, err
+	}
+	it, err = snap.NewIter(&pebble.IterOptions{LowerBound: []byte{pRoot}, UpperBound: []byte{pRoot + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		if id, n := binary.Uvarint(it.Value()); n > 0 {
+			pm.roots[ListingID(id)]++
+		}
+	}
+	return pm, it.Error()
+}
+
+// errStale tells that the parents read are no longer right.
+var errStale = errors.New("storage: apply: the parents changed")
+
 // ApplyPatchByRoot applies p to s (gem.svc's, or one nobody else has open)
-// area by area, then the rest (the listings shared between areas) at once.
+// unit by unit: the areas, then the listings shared by several places.
 func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOptions) (ConvertStats, error) {
 	var total ConvertStats
 	say := sayer(o.Progress)
@@ -59,41 +133,77 @@ func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOp
 	if o.Tries <= 0 {
 		o.Tries = 10
 	}
-	roots, err := allRoots(s.db)
+	skipped, err := p.Skipped()
 	if err != nil {
 		return total, err
 	}
-	staged := map[BlobID]uint64{}
-	defer s.dropStaged(staged)
-	made := map[BlobID]bool{}
 	start := time.Now()
-	for i, root := range roots {
-		units, err := s.planUnits(root, o.MaxNodes)
+	pm, err := s.readParents()
+	if err != nil {
+		return total, err
+	}
+	say("parents of %d listings read (%v)", len(pm.first), time.Since(start).Round(time.Second))
+	c := &converter{s: s, p: p, last: last, skipped: skipped, sel: sel, fn: fn,
+		staged: map[BlobID]uint64{}, changed: map[BlobID]newBlob{}, same: map[BlobID]bool{}}
+	defer s.dropStaged(c.staged)
+
+	// The areas first, then each shared listing found below them.
+	var tops []unit
+	queued := map[ListingID]bool{}
+	snap := s.db.NewSnapshot()
+	it, err := snap.NewIter(&pebble.IterOptions{LowerBound: []byte{pRoot}, UpperBound: []byte{pRoot + 1}})
+	if err != nil {
+		snap.Close()
+		return total, err
+	}
+	for it.First(); it.Valid(); it.Next() {
+		if id, n := binary.Uvarint(it.Value()); n > 0 && !queued[ListingID(id)] {
+			queued[ListingID(id)] = true
+			tops = append(tops, unit{top: ListingID(id), name: string(it.Value()[n:])})
+		}
+	}
+	it.Close()
+	snap.Close()
+	nAreas := len(tops)
+	for i := 0; i < len(tops); i++ {
+		t := tops[i]
+		units, below, err := s.planUnits(t, o.MaxNodes)
 		if err != nil {
 			return total, err
 		}
-		var rst ConvertStats
-		for _, u := range units {
-			st, err := s.applyUnit(p, last, sel, fn, u, staged, made, o.Tries)
-			if err != nil {
-				return total, fmt.Errorf("%s %v: %w", root, u.path, err)
+		for _, id := range below {
+			if !queued[id] {
+				queued[id] = true
+				tops = append(tops, unit{top: id, name: fmt.Sprintf("shared listing %d", id)})
 			}
-			addStats(&rst, st)
+		}
+		var tst ConvertStats
+		for _, u := range units {
+			st, shared, err := s.applyUnit(c, &pm, u, o.Tries)
+			if err != nil {
+				return total, fmt.Errorf("%s %v: %w", u.name, u.path, err)
+			}
+			for _, id := range shared {
+				if !queued[id] {
+					queued[id] = true
+					tops = append(tops, unit{top: id, name: fmt.Sprintf("shared listing %d", id)})
+				}
+			}
+			addStats(&tst, st)
 			if st.Updated > 0 && o.Pause > 0 {
 				time.Sleep(o.Pause)
 			}
 		}
-		addStats(&total, rst)
-		if rst.Updated > 0 {
-			say("%d/%d %s: %d units, %s (%v)", i+1, len(roots), root, len(units), rst, time.Since(start).Round(time.Second))
+		addStats(&total, tst)
+		if tst.Updated > 0 {
+			say("%d/%d %s: %d units, %s (%v)", i+1, len(tops), t.name, len(units), tst, time.Since(start).Round(time.Second))
+		}
+		if i+1 == nAreas {
+			say("areas done (%s); %d shared listings", total, len(tops)-nAreas)
 		}
 	}
-	say("areas done (%s); the shared listings at once", total)
-	// The contents the units made are newer than the plan, but converted.
-	last2 := func(h BlobID, size uint64) bool { return !made[h] && (sel == nil || sel(h, size)) }
-	st, err := applyAtOnce(s, p, last2, fn, o.Tries, o.Progress)
-	addStats(&total, st)
-	return total, err
+	say("done: %s (%v)", total, time.Since(start).Round(time.Second))
+	return total, nil
 }
 
 func addStats(t *ConvertStats, s ConvertStats) {
@@ -123,32 +233,39 @@ func allRoots(r reader) ([]string, error) {
 	return out, it.Error()
 }
 
-// planUnits splits root into units of at most max entries, by directory.
-func (s *Store) planUnits(root string, max int) ([]unit, error) {
+// planUnits splits t into units of at most max entries, by directory, and
+// returns the shared listings it met where it split (units of their own).
+func (s *Store) planUnits(t unit, max int) ([]unit, []ListingID, error) {
 	snap := s.db.NewSnapshot()
 	defer snap.Close()
-	id, _, err := readRoot(snap, root)
-	if errors.Is(err, ErrNoRoot) {
-		return nil, nil
+	l, err := readListing(snap, t.top)
+	if errors.Is(err, ErrCorruptRecord) {
+		if _, gerr := getCopy(snap, idKey(pList, t.top)); errors.Is(gerr, pebble.ErrNotFound) {
+			return nil, nil, nil // freed meanwhile
+		}
 	}
 	if err != nil {
-		return nil, err
-	}
-	l, err := readListing(snap, id)
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var units []unit
+	var shared []ListingID
 	var split func(path []string, l *Listing) error
 	split = func(path []string, l *Listing) error {
 		if l.Totals.Nodes() <= uint64(max) {
-			units = append(units, unit{root: root, path: path, whole: true})
+			units = append(units, unit{top: t.top, name: t.name, path: path, whole: true})
 			return nil
 		}
-		units = append(units, unit{root: root, path: path})
+		units = append(units, unit{top: t.top, name: t.name, path: path})
 		for i := range l.Entries {
 			e := &l.Entries[i]
 			if e.Kind != KindDir {
+				continue
+			}
+			if n, err := readUvarint(snap, idKey(pRef, e.Child)); err != nil || n != 1 {
+				if err != nil {
+					return err
+				}
+				shared = append(shared, e.Child)
 				continue
 			}
 			sub, err := readListing(snap, e.Child)
@@ -162,7 +279,8 @@ func (s *Store) planUnits(root string, max int) ([]unit, error) {
 		}
 		return nil
 	}
-	return units, split(nil, l)
+	err = split(nil, l)
+	return units, shared, err
 }
 
 // unitWork is what a unit changes, worked out from a snapshot.
@@ -171,6 +289,7 @@ type unitWork struct {
 	seen     map[string]seenValue   // their keys and reference counts, as read
 	moves    map[BlobID]int         // references taken from each old content
 	adds     map[BlobID]*blobMeta   // references given to each new content (refs, size)
+	shared   []ListingID            // shared listings below (units of their own)
 }
 
 type seenValue struct {
@@ -178,138 +297,161 @@ type seenValue struct {
 	found bool
 }
 
-func (s *Store) applyUnit(p *Patch, last uint64, sel Select, fn ConvertFunc, u unit, staged map[BlobID]uint64, made map[BlobID]bool, tries int) (ConvertStats, error) {
+// converter decides what each content becomes, once per run (contents
+// found the same are remembered up to a bound).
+type converter struct {
+	s       *Store
+	p       *Patch
+	last    uint64
+	skipped map[BlobID]bool
+	sel     Select
+	fn      ConvertFunc
+	staged  map[BlobID]uint64 // written, not yet recorded
+	changed map[BlobID]newBlob
+	same    map[BlobID]bool
+}
+
+const maxSame = 4 << 20
+
+// decide tells what content h becomes (changed false: stays), writing the
+// new content into cb if it is not stored yet.
+func (c *converter) decide(r reader, h BlobID, cb *pebble.Batch, st *ConvertStats) (newBlob, bool, error) {
+	if nb, ok := c.changed[h]; ok {
+		return nb, true, nil
+	}
+	if c.same[h] {
+		return newBlob{}, false, nil
+	}
+	stay := func() (newBlob, bool, error) {
+		if len(c.same) < maxSame {
+			c.same[h] = true
+		}
+		return newBlob{}, false, nil
+	}
+	out, found, err := c.p.Get(h)
+	if err != nil {
+		return newBlob{}, false, err
+	}
+	if !found {
+		v, err := getCopy(r, blobKey(h))
+		if err != nil {
+			return newBlob{}, false, err
+		}
+		m, err := decodeBlobMeta(v)
+		if err != nil {
+			return newBlob{}, false, err
+		}
+		if (m.serial <= c.last && !c.skipped[h]) || (c.sel != nil && !c.sel(h, m.size)) {
+			return stay()
+		}
+		data, err := c.s.readBlob(r, h)
+		if err != nil {
+			return newBlob{}, false, err
+		}
+		st.BytesIn += uint64(len(data))
+		var ok bool
+		if out, ok, err = c.fn(data); err != nil {
+			return newBlob{}, false, err
+		}
+		if !ok {
+			return stay()
+		}
+	}
+	st.Blobs++
+	nh := HashContent(out)
+	if nh == h {
+		return stay()
+	}
+	nb := newBlob{hash: nh, size: uint64(len(out))}
+	st.Changed++
+	if _, ok := c.staged[nh]; !ok {
+		_, err := getCopy(r, blobKey(nh))
+		switch {
+		case errors.Is(err, pebble.ErrNotFound):
+			serial := c.s.nextBlob.Add(1) - 1
+			if err := writeChunks(cb, serial, out); err != nil {
+				return newBlob{}, false, err
+			}
+			c.staged[nh] = serial
+			st.BytesOut += uint64(len(out))
+		case err != nil:
+			return newBlob{}, false, err
+		default:
+			st.Merged++ // stored already
+		}
+	}
+	c.changed[h] = nb
+	c.same[nh] = true // what it became is converted
+	return nb, true, nil
+}
+
+func (s *Store) applyUnit(c *converter, pm **parentMap, u unit, tries int) (ConvertStats, []ListingID, error) {
+	rebuilt := false
 	for try := 1; try <= tries; try++ {
 		var st ConvertStats
 		snap := s.db.NewSnapshot()
-		w, err := s.workUnit(snap, p, last, sel, fn, u, staged, &st)
+		w, err := s.workUnit(snap, c, *pm, u, &st)
 		snap.Close()
-		if err != nil || w == nil {
-			return st, err
+		if errors.Is(err, errStale) && !rebuilt {
+			if *pm, err = s.readParents(); err != nil {
+				return st, nil, err
+			}
+			rebuilt = true
+			continue
 		}
-		ok, err := s.commitUnit(w, staged)
+		if err != nil || w == nil {
+			return st, nil, err
+		}
+		if len(w.listings) == 0 {
+			return st, w.shared, nil
+		}
+		ok, err := s.commitUnit(w, c.staged)
 		if err != nil {
-			return st, err
+			return st, nil, err
 		}
 		if ok {
 			st.Updated = uint64(len(w.listings))
-			for nh := range w.adds {
-				made[nh] = true
-			}
-			return st, nil
+			return st, w.shared, nil
 		}
 	}
-	return ConvertStats{}, fmt.Errorf("written meanwhile %d times", tries)
+	return ConvertStats{}, nil, fmt.Errorf("written meanwhile %d times", tries)
 }
 
-// workUnit works out u from r: nil if it changes nothing, or its directory
-// is gone or not the area's alone (then the last pass does it).
-func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn ConvertFunc, u unit, staged map[BlobID]uint64, st *ConvertStats) (*unitWork, error) {
-	id, _, err := readRoot(r, u.root)
-	if errors.Is(err, ErrNoRoot) {
+// workUnit works out u from r: nil if its directory is gone, or shared now
+// (then it is a unit of its own).
+func (s *Store) workUnit(r reader, c *converter, pm *parentMap, u unit, st *ConvertStats) (*unitWork, error) {
+	refs := func(id ListingID) (uint64, error) { return readUvarint(r, idKey(pRef, id)) }
+	if _, err := getCopy(r, idKey(pList, u.top)); errors.Is(err, pebble.ErrNotFound) {
 		return nil, nil
 	}
+	chain := []ListingID{u.top}
+	l, err := readListing(r, u.top)
 	if err != nil {
 		return nil, err
 	}
-	refs := func(id ListingID) (uint64, error) { return readUvarint(r, idKey(pRef, id)) }
-	chain := []ListingID{id}
-	lists := []*Listing{}
-	l, err := readListing(r, id)
-	if err != nil {
-		return nil, err
-	}
-	lists = append(lists, l)
+	lists := []*Listing{l}
 	for _, name := range u.path {
 		i := l.Find(-1, name)
 		if i < 0 || l.Entries[i].Kind != KindDir {
 			return nil, nil
 		}
-		id = l.Entries[i].Child
+		id := l.Entries[i].Child
+		if n, err := refs(id); err != nil || n != 1 {
+			return nil, err
+		}
 		if l, err = readListing(r, id); err != nil {
 			return nil, err
 		}
 		chain = append(chain, id)
 		lists = append(lists, l)
 	}
-	for _, c := range chain {
-		if n, err := refs(c); err != nil || n != 1 {
-			return nil, err
-		}
-	}
 
-	type decision struct {
-		nb      newBlob
-		changed bool
-	}
-	decided := map[BlobID]*decision{}
-	skipped, err := p.Skipped()
-	if err != nil {
-		return nil, err
-	}
 	cb := s.data.NewBatch()
 	defer cb.Close()
-	decide := func(h BlobID) (*decision, error) {
-		if d := decided[h]; d != nil {
-			return d, nil
-		}
-		d := &decision{}
-		decided[h] = d
-		out, found, err := p.Get(h)
-		if err != nil {
-			return nil, err
-		}
-		if !found {
-			v, err := getCopy(r, blobKey(h))
-			if err != nil {
-				return nil, err
-			}
-			m, err := decodeBlobMeta(v)
-			if err != nil {
-				return nil, err
-			}
-			if (m.serial <= last && !skipped[h]) || (sel != nil && !sel(h, m.size)) {
-				return d, nil
-			}
-			data, err := s.readBlob(r, h)
-			if err != nil {
-				return nil, err
-			}
-			st.BytesIn += uint64(len(data))
-			var ok bool
-			if out, ok, err = fn(data); err != nil || !ok {
-				return d, err
-			}
-		}
-		st.Blobs++
-		nh := HashContent(out)
-		if nh == h {
-			return d, nil
-		}
-		d.changed, d.nb = true, newBlob{hash: nh, size: uint64(len(out))}
-		st.Changed++
-		if _, ok := staged[nh]; !ok {
-			_, err := getCopy(r, blobKey(nh))
-			switch {
-			case errors.Is(err, pebble.ErrNotFound):
-				serial := s.nextBlob.Add(1) - 1
-				if err := writeChunks(cb, serial, out); err != nil {
-					return nil, err
-				}
-				staged[nh] = serial
-				st.BytesOut += uint64(len(out))
-			case err != nil:
-				return nil, err
-			}
-		}
-		return d, nil
-	}
-
 	w := &unitWork{listings: map[ListingID]*Listing{}, seen: map[string]seenValue{},
 		moves: map[BlobID]int{}, adds: map[BlobID]*blobMeta{}}
-	// convert converts the files of listing id, and below it if below
-	// (the subdirectories the area alone has), and returns how its bytes
-	// change.
+	// convert converts the files of listing id, and below it if below (the
+	// subdirectories only it holds), and returns how its bytes change.
 	var convert func(id ListingID, l *Listing, below bool) (int64, error)
 	convert = func(id ListingID, l *Listing, below bool) (int64, error) {
 		st.Listings++
@@ -319,21 +461,21 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 			e := &l.Entries[i]
 			switch e.Kind {
 			case KindFile:
-				dc, err := decide(e.Blob)
+				nb, ok, err := c.decide(r, e.Blob, cb, st)
 				if err != nil {
 					return 0, err
 				}
-				if !dc.changed {
+				if !ok {
 					continue
 				}
 				w.moves[e.Blob]++
-				if a := w.adds[dc.nb.hash]; a != nil {
+				if a := w.adds[nb.hash]; a != nil {
 					a.refs++
 				} else {
-					w.adds[dc.nb.hash] = &blobMeta{refs: 1, size: dc.nb.size}
+					w.adds[nb.hash] = &blobMeta{refs: 1, size: nb.size}
 				}
-				d += int64(dc.nb.size) - int64(e.Size)
-				e.Blob, e.Size = dc.nb.hash, dc.nb.size
+				d += int64(nb.size) - int64(e.Size)
+				e.Blob, e.Size = nb.hash, nb.size
 				changed = true
 			case KindDir:
 				if !below {
@@ -344,6 +486,7 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 					return 0, err
 				}
 				if n != 1 {
+					w.shared = append(w.shared, e.Child)
 					continue
 				}
 				sub, err := readListing(r, e.Child)
@@ -372,16 +515,20 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 	if err != nil {
 		return nil, err
 	}
-	if len(w.listings) == 0 {
-		return nil, cb.Commit(pebble.NoSync)
-	}
-	// Up the chain: each parent keeps the totals of the child.
-	for i := k - 1; i >= 0 && d != 0; i-- {
-		pl := lists[i]
-		j := pl.Find(-1, u.path[i])
-		pl.Entries[j].Sub.Bytes = uint64(int64(pl.Entries[j].Sub.Bytes) + d)
-		pl.Totals.Bytes = uint64(int64(pl.Totals.Bytes) + d)
-		w.listings[chain[i]] = pl
+	if len(w.listings) > 0 {
+		// Up the chain to the top, which holds it alone.
+		for i := k - 1; i >= 0 && d != 0; i-- {
+			pl := lists[i]
+			j := pl.Find(-1, u.path[i])
+			pl.Entries[j].Sub.Bytes = uint64(int64(pl.Entries[j].Sub.Bytes) + d)
+			pl.Totals.Bytes = uint64(int64(pl.Totals.Bytes) + d)
+			w.listings[chain[i]] = pl
+		}
+		if d != 0 {
+			if err := s.upFromTop(r, pm, u.top, d, w); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for id := range w.listings {
 		for _, key := range [][]byte{idKey(pList, id), idKey(pRef, id)} {
@@ -394,6 +541,72 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 	}
 	// Synced: the index will refer to them.
 	return w, cb.Commit(pebble.Sync)
+}
+
+// upFromTop moves the byte totals above top (by d) through every parent,
+// up to the tops of the areas: a listing above it by several ways moves by
+// d for each.
+func (s *Store) upFromTop(r reader, pm *parentMap, top ListingID, d int64, w *unitWork) error {
+	above := map[ListingID]bool{}
+	var climb func(id ListingID) error
+	climb = func(id ListingID) error {
+		n, err := readUvarint(r, idKey(pRef, id))
+		if err != nil {
+			return err
+		}
+		if n != pm.refs(id) {
+			return errStale
+		}
+		for _, p := range pm.parents(id) {
+			if !above[p] {
+				above[p] = true
+				if err := climb(p); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := climb(top); err != nil {
+		return err
+	}
+	moved := map[ListingID]int64{top: d}
+	var delta func(id ListingID) (int64, error)
+	delta = func(id ListingID) (int64, error) {
+		if v, ok := moved[id]; ok {
+			return v, nil
+		}
+		l := w.listings[id]
+		if l == nil {
+			var err error
+			if l, err = readListing(r, id); err != nil {
+				return 0, err
+			}
+		}
+		var sum int64
+		for i := range l.Entries {
+			e := &l.Entries[i]
+			if e.Kind != KindDir || (e.Child != top && !above[e.Child]) {
+				continue
+			}
+			cd, err := delta(e.Child)
+			if err != nil {
+				return 0, err
+			}
+			e.Sub.Bytes = uint64(int64(e.Sub.Bytes) + cd)
+			sum += cd
+		}
+		l.Totals.Bytes = uint64(int64(l.Totals.Bytes) + sum)
+		w.listings[id] = l
+		moved[id] = sum
+		return sum, nil
+	}
+	for id := range above {
+		if _, err := delta(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // commitUnit commits w if the listings it rewrites, and their reference
@@ -474,7 +687,6 @@ func (s *Store) commitUnit(w *unitWork, staged map[BlobID]uint64) (bool, error) 
 	if err := b.Commit(pebble.Sync); err != nil {
 		return fail(err)
 	}
-	s.gen.Add(1)
 	s.wmu.Unlock()
 	for _, nh := range made {
 		delete(staged, nh)
