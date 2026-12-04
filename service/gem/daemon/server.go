@@ -1348,11 +1348,11 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 
 	case "APPLY":
-		// APPLY <patch dir> [pause=<duration>] [max=<entries>] -> OK <stats>
+		// APPLY <patch dir> [pause=<duration>] [max=<entries>] [workers=<n>] -> OK <stats>
 		// A patch of gem.ctl convert-plan, applied area by area while
 		// serving (storage.ApplyPatchByRoot); the log tells how far it is.
 		if len(q.args) < 2 {
-			return badRequest("APPLY <patch dir> [pause=<duration>] [max=<entries>]")
+			return badRequest("APPLY <patch dir> [pause=<duration>] [max=<entries>] [workers=<n>]")
 		}
 		a := q.args[1:]
 		o := storage.ByRootOptions{}
@@ -1371,6 +1371,12 @@ func (s *Server) dispatch(q *request) error {
 					return badRequest("APPLY: %q", x)
 				}
 				o.MaxNodes = n
+			case "workers":
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					return badRequest("APPLY: %q", x)
+				}
+				o.Workers = n
 			default:
 				return badRequest("APPLY: %q", x)
 			}

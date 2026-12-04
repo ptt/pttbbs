@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -139,5 +140,35 @@ func TestApplyDirect(t *testing.T) {
 	verifyOK(t, s)
 	if got := dump(t, s, "board:A"); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Many areas and shared listings with the same parents, by 8 workers.
+func TestApplyParallel(t *testing.T) {
+	s := openTest(t, nil)
+	var roots []string
+	for i := 0; i < 30; i++ {
+		r := fmt.Sprintf("board:B%02d", i)
+		roots = append(roots, r)
+		must0(s.CreateRoot(r))
+		pasted(t, s, r)
+		must2(s.AddFile(r, p("D1/D11"), -1, hdr("M.8.A", "x"), []byte(fmt.Sprintf("n%d XX", i%3))))
+		must2(s.AddFile(r, nil, -1, hdr("M.9.A", "y"), []byte(fmt.Sprintf("top %d XX", i))))
+	}
+	must(s.DedupeDirs(DedupeOptions{}))
+	must(s.FreeAll())
+	want := map[string]string{}
+	for _, r := range roots {
+		want[r] = strings.ReplaceAll(dump(t, s, r), "XX", "-")
+	}
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	must(ApplyPatchByRoot(s, pt, nil, xxConv, ByRootOptions{Workers: 8, MaxNodes: 3}))
+	verifyOK(t, s)
+	for r, w := range want {
+		if got := dump(t, s, r); got != w {
+			t.Errorf("%s:\n%s\nwant\n%s", r, got, w)
+		}
 	}
 }
