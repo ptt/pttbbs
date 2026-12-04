@@ -323,14 +323,8 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		s.gen.Add(1)
 		rep.Fixed = true
 	}
-	if fix && len(drop) > 0 {
-		db := s.data.NewBatch()
-		defer db.Close()
-		for _, serial := range drop {
-			p := chunkPrefix(serial)
-			db.DeleteRange(p, prefixEnd(p), nil)
-		}
-		if err := db.Commit(pebble.Sync); err != nil {
+	if fix {
+		if err := s.dropContents(drop, pebble.Sync); err != nil {
 			return rep, err
 		}
 	}

@@ -35,11 +35,16 @@ type ConvertStats struct {
 	BytesOut uint64 // of the contents written
 	Listings uint64 // listings read
 	Updated  uint64 // listings rewritten
+	Missing  uint64 // contents the backup did not have whole (left to apply)
 }
 
 func (s ConvertStats) String() string {
-	return fmt.Sprintf("contents=%d changed=%d merged=%d bytes=%d->%d listings=%d updated=%d",
+	out := fmt.Sprintf("contents=%d changed=%d merged=%d bytes=%d->%d listings=%d updated=%d",
 		s.Blobs, s.Changed, s.Merged, s.BytesIn, s.BytesOut, s.Listings, s.Updated)
+	if s.Missing > 0 {
+		out += fmt.Sprintf(" missing=%d", s.Missing)
+	}
+	return out
 }
 
 // convertBatchSize is when a batch of a conversion is committed.

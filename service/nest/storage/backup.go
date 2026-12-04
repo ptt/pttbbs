@@ -42,6 +42,10 @@ import (
 // communities.db, and no rebuild can recover them: it must be backed up.
 // The modlog and the reports (moderation.pebble) go along.
 //
+// The DBs of an engine are copied one after another while posts are
+// removed from all four under metaWriteMu, which a backup holds meanwhile;
+// moves and merges between engines wait for a backup of every engine.
+//
 // To restore, stop nest.svc, put the Pebble DBs (and communities.db) back in
 // place of the engine's, remove its meta.sqlite3 (with -wal and -shm), and
 // start nest.svc, which rebuilds meta.sqlite3 before it serves.
@@ -68,6 +72,8 @@ func (e *Engine) Backup(dest string) ([]string, error) {
 
 // Backup writes every shard; see Engine.Backup.
 func (s *ShardedEngine) Backup(dest string) ([]string, error) {
+	s.crossMu.Lock()
+	defer s.crossMu.Unlock()
 	return backupEngines(s.engines, dest, true)
 }
 
@@ -176,6 +182,10 @@ func (e *Engine) backupTo(dir string) error {
 	// Flush the counter deltas, which also writes the counter records.
 	e.FlushDirtyDeltas()
 
+	// The removals of posts write all four DBs under metaWriteMu: else a
+	// copy could have a post from before one and its comments from after.
+	e.metaWriteMu.Lock()
+	defer e.metaWriteMu.Unlock()
 	for _, db := range []struct {
 		name string
 		db   *pebble.DB

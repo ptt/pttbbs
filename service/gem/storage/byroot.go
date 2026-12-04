@@ -104,6 +104,7 @@ func addStats(t *ConvertStats, s ConvertStats) {
 	t.BytesOut += s.BytesOut
 	t.Listings += s.Listings
 	t.Updated += s.Updated
+	t.Missing += s.Missing
 }
 
 // allRoots lists the roots (the areas and their trash), as kept.
@@ -242,6 +243,10 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 		changed bool
 	}
 	decided := map[BlobID]*decision{}
+	skipped, err := p.Skipped()
+	if err != nil {
+		return nil, err
+	}
 	cb := s.data.NewBatch()
 	defer cb.Close()
 	decide := func(h BlobID) (*decision, error) {
@@ -263,7 +268,7 @@ func (s *Store) workUnit(r reader, p *Patch, last uint64, sel Select, fn Convert
 			if err != nil {
 				return nil, err
 			}
-			if m.serial <= last || (sel != nil && !sel(h, m.size)) {
+			if (m.serial <= last && !skipped[h]) || (sel != nil && !sel(h, m.size)) {
 				return d, nil
 			}
 			data, err := s.readBlob(r, h)
@@ -474,28 +479,14 @@ func (s *Store) commitUnit(w *unitWork, staged map[BlobID]uint64) (bool, error) 
 	for _, nh := range made {
 		delete(staged, nh)
 	}
-	if len(drop) > 0 {
-		db := s.data.NewBatch()
-		defer db.Close()
-		for _, serial := range drop {
-			p := chunkPrefix(serial)
-			db.DeleteRange(p, prefixEnd(p), nil)
-		}
-		return true, db.Commit(pebble.Sync)
-	}
-	return true, nil
+	return true, s.dropContents(drop, pebble.Sync)
 }
 
 // dropStaged removes the contents written for a unit that none took.
 func (s *Store) dropStaged(staged map[BlobID]uint64) {
-	if len(staged) == 0 {
-		return
-	}
-	b := s.data.NewBatch()
-	defer b.Close()
+	var serials []uint64
 	for _, serial := range staged {
-		p := chunkPrefix(serial)
-		b.DeleteRange(p, prefixEnd(p), nil)
+		serials = append(serials, serial)
 	}
-	b.Commit(pebble.Sync)
+	s.dropContents(serials, pebble.Sync)
 }

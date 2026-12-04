@@ -360,3 +360,34 @@ func TestApplyByRootRetry(t *testing.T) {
 		t.Errorf("%d contents stored, %d recorded", n, b)
 	}
 }
+
+// A backup that lacks the chunks of a content its index has: the plan goes
+// on, and apply converts that content from the database.
+func TestPlanMissingChunks(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	must2(s.AddFile("board:A", nil, -1, hdr("M.1.A", "f"), []byte("a XX")))
+	e, _ := must2(s.AddFile("board:A", nil, -1, hdr("M.2.A", "f"), []byte("b XX")))
+	bk := t.TempDir() + "/bk"
+	must0(s.Checkpoint(bk))
+	broken := must(Open(Options{Dir: bk + "/index", ContentsDir: bk + "/contents", NoReaper: true}))
+	m := must(decodeBlobMeta(must(getCopy(broken.db, blobKey(e.Blob)))))
+	must0(broken.dropContents([]uint64{m.serial}, pebble.Sync))
+	broken.Close()
+
+	src := must(OpenBackup(bk))
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	st := must(PlanConvert(src, pt, nil, xxConv, 0, nil))
+	src.Close()
+	if _, complete, _ := pt.Progress(); st.Missing != 1 || st.Changed != 1 || !complete {
+		t.Fatalf("plan %s complete=%v", st, complete)
+	}
+	must(ApplyPatch(s, pt, nil, xxConv, nil))
+	verifyOK(t, s)
+	for name, want := range map[string]string{"M.1.A": "a -", "M.2.A": "b -"} {
+		if data, _ := must2(s.ReadFile("board:A", nil, -1, name)); string(data) != want {
+			t.Errorf("%s = %q", name, data)
+		}
+	}
+}

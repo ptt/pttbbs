@@ -99,6 +99,11 @@ bin/gem.svc
 - 只處理部分內容：`-root SYSOP,Note`（含垃圾桶）、`-match 'regexp'`（Go 語法，對轉成
   UTF-8 後的內文）、`-min-size`、`-max-size`。
 - convert-apply 失敗或 verify 有問題：照「整個 db 壞掉」換回 `db/gem.db/backup/pre-convert`。
+- 依序套用：`-strip-nul`、`-sgr66`、`-filter`。
+- plan 讀到備份裡「index 有、內容卻不完整」的 blob（`has 0 of N bytes in the backup`）會記下來
+  繼續跑（輸出的 `missing=`），apply 時改從線上的 db 讀來轉。這是 2026-12-04 以前的備份可能
+  有的問題：備份時剛好有內容被刪，index 是刪之前、contents 是刪之後；之後的版本備份時會
+  暫停刪除，不會再有。
 
 ### 不關站：convert-apply -online
 

@@ -85,6 +85,10 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 	// contents are written in the order of the old ones (their serials),
 	// which an import wrote by area and directory: not by hash.
 	var patched, newer []blobRec
+	skipped, err := p.Skipped()
+	if err != nil {
+		return nil, err
+	}
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pBlob}, UpperBound: []byte{pBlob + 1}})
 	if err != nil {
 		return nil, err
@@ -102,7 +106,7 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 			pit.Close()
 			return nil, err
 		}
-		if rec.meta.serial > last {
+		if rec.meta.serial > last || skipped[rec.hash] {
 			if sel == nil || sel(rec.hash, rec.meta.size) {
 				newer = append(newer, rec)
 			}
@@ -149,7 +153,7 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 			return err
 		}
 		return add(rec, out)
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -190,13 +194,11 @@ func (s *Store) writeApply(r reader, w *batcher, ap *applyPlan, st *ConvertStats
 
 // dropChunks removes the chunks of the contents replaced, after the index.
 func (s *Store) dropChunks(ap *applyPlan) error {
-	b := s.data.NewBatch()
-	defer b.Close()
+	var serials []uint64
 	for _, m := range ap.olds {
-		p := chunkPrefix(m.serial)
-		b.DeleteRange(p, prefixEnd(p), nil)
+		serials = append(serials, m.serial)
 	}
-	return b.Commit(pebble.Sync)
+	return s.dropContents(serials, pebble.Sync)
 }
 
 func sayer(progress func(string)) func(string, ...any) {

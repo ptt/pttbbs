@@ -523,18 +523,8 @@ func (t *Tx) commit(wo *pebble.WriteOptions) error {
 		}
 		t.s.gen.Add(1)
 	}
-	if len(t.dropSerials) > 0 {
-		db := t.s.data.NewBatch()
-		defer db.Close()
-		for _, serial := range t.dropSerials {
-			p := chunkPrefix(serial)
-			if err := db.DeleteRange(p, prefixEnd(p), nil); err != nil {
-				return err
-			}
-		}
-		if err := db.Commit(pebble.NoSync); err != nil {
-			return err
-		}
+	if err := t.s.dropContents(t.dropSerials, pebble.NoSync); err != nil {
+		return err
 	}
 	if t.freed {
 		t.s.wakeReaper()

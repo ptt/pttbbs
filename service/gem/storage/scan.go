@@ -68,8 +68,9 @@ func decodeBlobRec(k, v []byte) (blobRec, error) {
 
 // readInOrder reads the contents recs (sorted by serial) by iterating their
 // chunks once, seeking only over chunks no record has. data is valid only
-// during fn.
-func (s *Store) readInOrder(recs []blobRec, fn func(r *blobRec, data []byte) error) error {
+// during fn. A content whose chunks are not all there goes to bad if not
+// nil, else is an error.
+func (s *Store) readInOrder(recs []blobRec, fn func(r *blobRec, data []byte) error, bad func(r *blobRec, n int) error) error {
 	if len(recs) == 0 {
 		return nil
 	}
@@ -96,7 +97,13 @@ func (s *Store) readInOrder(recs []blobRec, fn func(r *blobRec, data []byte) err
 			return err
 		}
 		if uint64(len(buf)) != r.meta.size {
-			return errorf(ErrCorruptRecord, "blob %s has %d of %d bytes", r.hash, len(buf), r.meta.size)
+			if bad == nil {
+				return errorf(ErrCorruptRecord, "blob %s has %d of %d bytes", r.hash, len(buf), r.meta.size)
+			}
+			if err := bad(r, len(buf)); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := fn(r, buf); err != nil {
 			return err

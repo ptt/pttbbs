@@ -45,6 +45,10 @@ type ShardedEngine struct {
 	usageAt   time.Time
 	avgUsage  int64
 	added     []int64
+
+	// crossMu: moves and merges between engines write several engines one
+	// after another, which a backup (each engine in turn) must not split.
+	crossMu sync.Mutex
 }
 
 // OpenStorage creates either a single Engine or a ShardedEngine based on ServiceConfig
@@ -452,6 +456,8 @@ func (s *ShardedEngine) PurgeCommunity(id int64) (int, int, error) {
 }
 
 func (s *ShardedEngine) MergeCommunity(from, to string) (int, int, error) {
+	s.crossMu.Lock()
+	defer s.crossMu.Unlock()
 	return mergeCommunity(s.reg, from, to, s.GetEngineByCommunityID, s.engines)
 }
 
@@ -462,6 +468,8 @@ func (s *ShardedEngine) MergeCommunity(from, to string) (int, int, error) {
 // comment or vote written to a post in the moment it is copied may be
 // lost, so move a board while it is quiet (or closed).
 func (s *ShardedEngine) MoveCommunity(name string, shard int) (int, error) {
+	s.crossMu.Lock()
+	defer s.crossMu.Unlock()
 	if shard < 0 || shard >= len(s.engines) {
 		return 0, fmt.Errorf("no engine %d: there are %d engines", shard, len(s.engines))
 	}

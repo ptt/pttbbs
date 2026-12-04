@@ -19,8 +19,10 @@ import (
 // old one, and how it was made (the arguments of gem.ctl convert-plan),
 // for ApplyPatch to convert the contents made after it the same way.
 //
-// Keys: P + old hash: new content; Mspec: the arguments (JSON); Mlast: the
-// last serial read; Mcomplete: present once a plan read up to the end.
+// Keys: P + old hash: new content; S + hash: a content the backup did not
+// have whole (ApplyPatch converts it as made after the plan); Mspec: the
+// arguments (JSON); Mlast: the last serial read; Mcomplete: present once a
+// plan read up to the end.
 type Patch struct {
 	db   *pebble.DB
 	done func()
@@ -32,7 +34,10 @@ var (
 	keyPatchComplete = []byte("Mcomplete")
 )
 
-const pPatch = 'P'
+const (
+	pPatch   = 'P'
+	pSkipped = 'S'
+)
 
 func patchKey(h BlobID) []byte { return append([]byte{pPatch}, h[:]...) }
 
@@ -99,6 +104,22 @@ func (p *Patch) Get(h BlobID) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	return v, err == nil, err
+}
+
+// Skipped returns the contents the plan could not read whole.
+func (p *Patch) Skipped() (map[BlobID]bool, error) {
+	out := map[BlobID]bool{}
+	it, err := p.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pSkipped}, UpperBound: []byte{pSkipped + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		var h BlobID
+		copy(h[:], it.Key()[1:])
+		out[h] = true
+	}
+	return out, it.Error()
 }
 
 // Hashes returns the old hashes of what the patch changes.
@@ -206,6 +227,13 @@ func PlanConvert(src *Store, p *Patch, sel Select, fn ConvertFunc, limit uint64,
 			return commit(rec.meta.serial, false)
 		}
 		return nil
+	}, func(rec *blobRec, n int) error {
+		// A backup taken while contents were removed (before 2026-12-04)
+		// may lack the chunks of one its index still has: apply reads it
+		// from the database instead.
+		st.Missing++
+		say("blob %s has %d of %d bytes in the backup: left to convert-apply", rec.hash, n, rec.meta.size)
+		return b.Set(append([]byte{pSkipped}, rec.hash[:]...), nil, nil)
 	})
 	if errors.Is(err, errLimit) {
 		say("stopped after %d changes (-limit); the patch is incomplete", st.Changed)

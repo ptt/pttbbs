@@ -258,11 +258,15 @@ func maxOpenFiles() int {
 // in contents.pebble. Contents are written before what refers to them and
 // removed after, so a crash leaves at worst unreachable contents.
 type Store struct {
-	db       *pebble.DB // the index
-	data     *pebble.DB // the contents
-	opts     Options
-	wmu      sync.Mutex    // one writer at a time
-	gen      atomic.Uint64 // commits of the index under wmu (ApplyPatchOnline)
+	db   *pebble.DB // the index
+	data *pebble.DB // the contents
+	opts Options
+	wmu  sync.Mutex    // one writer at a time
+	gen  atomic.Uint64 // commits of the index under wmu (ApplyPatchOnline)
+	// dropMu: contents are removed (after the index stops referring to
+	// them) under its read lock, a Checkpoint takes it: else a backup
+	// could have an index from before a removal and contents from after.
+	dropMu   sync.RWMutex
 	nextID   atomic.Uint64
 	nextBlob atomic.Uint64
 
@@ -651,10 +655,31 @@ func (s *Store) Checkpoint(dest string) error {
 	if err := os.MkdirAll(dest, 0755); err != nil {
 		return err
 	}
+	s.dropMu.Lock()
+	defer s.dropMu.Unlock()
 	if err := s.db.Checkpoint(filepath.Join(dest, "index"), pebble.WithFlushedWAL()); err != nil {
 		return err
 	}
 	return s.data.Checkpoint(filepath.Join(dest, "contents"), pebble.WithFlushedWAL())
+}
+
+// dropContents removes the chunks of the contents serials, which nothing
+// refers to any more.
+func (s *Store) dropContents(serials []uint64, wo *pebble.WriteOptions) error {
+	if len(serials) == 0 {
+		return nil
+	}
+	s.dropMu.RLock()
+	defer s.dropMu.RUnlock()
+	b := s.data.NewBatch()
+	defer b.Close()
+	for _, serial := range serials {
+		p := chunkPrefix(serial)
+		if err := b.DeleteRange(p, prefixEnd(p), nil); err != nil {
+			return err
+		}
+	}
+	return b.Commit(wo)
 }
 
 // syncContents syncs the WAL of the contents if anything was committed to it
