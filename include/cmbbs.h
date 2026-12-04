@@ -43,6 +43,7 @@ const char* money_level(int money);
 /* string.c */  
 bool is_valid_brdname(const char *brdname);
 bool is_valid_existing_brdname(const char *brdname);
+void brdname_community_name(char *buf, size_t size, const char *brdname);
 const char *subject_ex(const char *title, int *ptype);
 const char *subject(const char *title);
 
@@ -171,6 +172,7 @@ static inline int search_aid_legacy(const char *bfile, aidu_t aidu) {
 void setbtotal(int bid);
 void touchbpostnum(int bid, int delta);
 int  getbnum(const char *bname);
+int  getbnum_by_community_name(const char *bname);
 void buildBMcache(int);
 char *board_format_moderators(const boardheader_t *bh, char *buf, size_t buflen);
 int does_board_have_bm(const boardheader_t *bp);

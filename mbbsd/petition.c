@@ -302,6 +302,8 @@ do_petition(int type)
 		vmsg("不是正確的看板名稱");
 	    else if (getbnum(topic) > 0)
 		vmsg("本名稱已經存在");
+	    else if (getbnum_by_community_name(topic) > 0)
+		vmsg("與現有看板名稱衝突 (不分大小寫, - 視同 _)");
 	    else
 		break;
 	} while (temp > 0);

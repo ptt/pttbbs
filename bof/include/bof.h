@@ -81,6 +81,9 @@ typedef enum bof_error_t {
     /* bbs_mailbox_locked: mailbox.ctl lock, while it is imported or put
      * back; it can be read but not changed. */
     BOF_ERR_BBS_MAILBOX_LOCKED,
+    /* community_already_exists: also when only '-' or the case differ
+     * (brdname_community_name()). */
+    BOF_ERR_COMMUNITY_ALREADY_EXISTS,
     BOF_ERR_MAX
 } bof_error_t;
 

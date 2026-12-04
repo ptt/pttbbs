@@ -849,6 +849,24 @@ getbnum(const char *bname)
     return 0;
 }
 
+// The board whose brdname_community_name() is that of bname, or 0.
+int
+getbnum_by_community_name(const char *bname)
+{
+    char want[IDLEN + 1], name[IDLEN + 1];
+    int i;
+
+    brdname_community_name(want, sizeof(want), bname);
+    for (i = 0; i < SHM->Bnumber; i++) {
+	if (!bcache[i].brdname[0])
+	    continue;
+	brdname_community_name(name, sizeof(name), bcache[i].brdname);
+	if (strcmp(want, name) == 0)
+	    return i + 1;
+    }
+    return 0;
+}
+
 int
 does_board_have_bm(const boardheader_t *bp)
 {

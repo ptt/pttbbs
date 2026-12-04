@@ -853,6 +853,7 @@ b_gen_brdname_validator(const vform_field_t *field GCC_UNUSED, const void *val_p
 {
     const boardheader_t *orig_bh = (const boardheader_t *)priv;
     const char *val = (const char *)val_ptr;
+    int bid;
     if (!val || !*val)
         return "看板名稱不得為空";
     if (orig_bh && orig_bh->brdname[0]) {
@@ -862,7 +863,10 @@ b_gen_brdname_validator(const vform_field_t *field GCC_UNUSED, const void *val_p
     if (getbnum(val))
         return "錯誤: 此新看板名已存在";
     if (!is_valid_brdname(val))
-        return "錯誤: 看板名稱不合規定 (需 3 字以上英數字或 _- 且開頭需為英文字母)";
+        return "錯誤: 看板名稱不合規定 (需 3 字以上英數字或 _- 且開頭需為英數字)";
+    if ((bid = getbnum_by_community_name(val)) &&
+        !(orig_bh && strcasecmp(orig_bh->brdname, getbcache(bid)->brdname) == 0))
+        return "錯誤: 與現有看板名稱衝突 (不分大小寫, - 視同 _)";
     return NULL;
 }
 
@@ -904,7 +908,9 @@ b_new_brdname_validator(const vform_field_t *field GCC_UNUSED, const void *val_p
     if (getbnum(val))
         return "錯誤: 此新看板名已存在";
     if (!is_valid_brdname(val))
-        return "錯誤: 看板名稱不合規定 (需 3 字以上英數字或 _- 且開頭需為英文字母)";
+        return "錯誤: 看板名稱不合規定 (需 3 字以上英數字或 _- 且開頭需為英數字)";
+    if (getbnum_by_community_name(val))
+        return "錯誤: 與現有看板名稱衝突 (不分大小寫, - 視同 _)";
     return NULL;
 }
 

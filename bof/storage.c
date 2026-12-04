@@ -1191,6 +1191,18 @@ valid_header(int bid, const boardheader_t *h)
     return !h->brdname[0] || is_valid_brdname(h->brdname);
 }
 
+// Whether name would share the community name of a board other than bid.
+static int
+community_name_taken(const char *name, int bid)
+{
+    int other;
+
+    if (!SHM || !bcache || !name[0])
+        return 0;
+    other = getbnum_by_community_name(name);
+    return other && other != bid;
+}
+
 bof_error_t
 bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
 {
@@ -1206,6 +1218,10 @@ bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
         !(found && req->bbs_id >= 1 && req->bbs_id <= MAX_BOARD &&
           strcmp(c.name, req->bbs_header->brdname) == 0))
         return BOF_ERR_INVALID_BODY_FIELD;
+    // Only a new name is checked: older boards may already clash.
+    if (!(found && strcmp(c.name, req->bbs_header->brdname) == 0) &&
+        community_name_taken(req->bbs_header->brdname, req->bbs_id))
+        return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     // Its moderators change the settings of a board, and the operators of
     // its groups the rest of it, as admins do.
     if (p) {
@@ -1225,6 +1241,8 @@ bof_create_community(const bof_actor_t *actor,
     if (!req || (req->bbs_id && !valid_header(req->bbs_id, req->bbs_header)) ||
         !req->bbs_header || !is_valid_brdname(req->bbs_header->brdname))
         return BOF_ERR_INVALID_BODY_FIELD;
+    if (community_name_taken(req->bbs_header->brdname, req->bbs_id))
+        return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     CHECK_ADMIN(actor, NULL, 0);
     if (out)
         memset(out, 0, sizeof(*out));
@@ -1296,6 +1314,9 @@ bof_bbs_rename_community(const bof_actor_t *actor,
         !is_valid_existing_brdname(req->community) ||
         !is_valid_brdname(req->new_name))
         return BOF_ERR_INVALID_BODY_FIELD;
+    if (community_name_taken(req->new_name,
+                             SHM && bcache ? getbnum(req->community) : 0))
+        return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     CHECK_ADMIN(actor, req->community, BOF_BBS_GROUP_OP);
     return CALL(rename_community, actor, req);
 }

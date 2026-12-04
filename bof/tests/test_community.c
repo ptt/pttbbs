@@ -104,12 +104,12 @@ test_board_headers(void)
     EXPECT_INT(bof_create_community(&sysop, &cr, &res),
                BOF_ERR_INVALID_BODY_FIELD);
 
-    // An older board whose name the rules no longer allow (a digit first)
-    // keeps it when edited, but may not be renamed to another such name.
+    // An older board whose name the rules no longer allow (a '.') keeps
+    // it when edited, but may not be renamed to another such name.
     memset(&bh, 0, sizeof(bh));
     strlcpy(bh.brdname, "Beta", sizeof(bh.brdname));
     EXPECT_OK(bof_create_community(&sysop, &cr, &res));
-    strlcpy(bh.brdname, "98Old", sizeof(bh.brdname));
+    strlcpy(bh.brdname, "9.Old", sizeof(bh.brdname));
     substitute_record(FN_BOARD, &bh, sizeof(bh), res.bbs_id);
     reset_board(res.bbs_id);
     ed.bbs_id = res.bbs_id;
@@ -117,8 +117,30 @@ test_board_headers(void)
     EXPECT_OK(bof_edit_community(&sysop, &ed));
     EXPECT_INT(slot(res.bbs_id)->brdattr & BRD_COMMENT_READONLY,
                BRD_COMMENT_READONLY);
-    strlcpy(bh.brdname, "99New", sizeof(bh.brdname));
+    strlcpy(bh.brdname, "9.New", sizeof(bh.brdname));
     EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
+
+    // No two boards share a community name: the case, '-' and '_' aside.
+    memset(&bh, 0, sizeof(bh));
+    strlcpy(bh.brdname, "C-Chat", sizeof(bh.brdname));
+    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
+    strlcpy(bh.brdname, "c_chat", sizeof(bh.brdname));
+    EXPECT_INT(bof_create_community(&sysop, &cr, &res),
+               BOF_ERR_COMMUNITY_ALREADY_EXISTS);
+    // Nor by a new name in an edit; the board itself may change its case.
+    EXPECT_INT(bof_edit_community(&sysop, &ed),
+               BOF_ERR_COMMUNITY_ALREADY_EXISTS);
+    ed.bbs_id = res.bbs_id;
+    strlcpy(bh.brdname, "C_CHAT", sizeof(bh.brdname));
+    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    // Older boards that clash still keep their names when edited.
+    memset(&bh, 0, sizeof(bh));
+    strlcpy(bh.brdname, "c.chat", sizeof(bh.brdname));
+    append_record(FN_BOARD, &bh, sizeof(bh));
+    addbrd_touchcache();
+    ed.bbs_id = num_boards();
+    bh.brdattr |= BRD_COMMENT_READONLY;
+    EXPECT_OK(bof_edit_community(&sysop, &ed));
 }
 
 static void
@@ -188,6 +210,11 @@ test_rename(void)
     EXPECT_INT(bof_bbs_rename_community(&sysop, &req),
                BOF_ERR_COULDNT_UPDATE_COMMUNITY);
     EXPECT(board_exists("New"));
+    // Not the community name of another board (C_CHAT, of
+    // test_board_headers()).
+    req.new_name = "c-chat";
+    EXPECT_INT(bof_bbs_rename_community(&sysop, &req),
+               BOF_ERR_COMMUNITY_ALREADY_EXISTS);
     // Not a board name.
     req.new_name = "../x";
     EXPECT_INT(bof_bbs_rename_community(&sysop, &req),
