@@ -1049,10 +1049,10 @@ user_login(void)
     if (!IS_ENABLED(CONFIG_MULTI_WELCOME_LOGIN)) {
 	more("etc/Welcome_login", NA);
     } else {
-	if (SHM->GV2.e.nWelcomes) {
+	if (SHM->GV1.e.nWelcomes) {
 	    more(TEMPFORMAT(80, "etc/Welcome_login.%d",
 			    (int)((uint32_t)login_start_time %
-				  (uint32_t)SHM->GV2.e.nWelcomes)), NA);
+				  (uint32_t)SHM->GV1.e.nWelcomes)), NA);
 	}
     }
 
@@ -1958,9 +1958,9 @@ check_ban_and_load(int fd, struct ProgramOption *option,
 	    overload = 1;
 	else if (SHM->UTMPnumber >= MAX_ACTIVE ||
 		 (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
-		  SHM->GV2.e.dymaxactive > 2000 &&
-		  SHM->UTMPnumber >= SHM->GV2.e.dymaxactive)) {
-	    __atomic_fetch_add(&SHM->GV2.e.toomanyusers, 1, __ATOMIC_RELAXED);
+		  SHM->GV1.e.dymaxactive > 2000 &&
+		  SHM->UTMPnumber >= SHM->GV1.e.dymaxactive)) {
+	    __atomic_fetch_add(&SHM->GV1.e.toomanyusers, 1, __ATOMIC_RELAXED);
 	    overload = 2;
 	} else if(!access(BBSHOME "/" BAN_FILE, R_OK))
 	    banned = 1;

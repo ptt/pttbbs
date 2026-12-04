@@ -765,9 +765,9 @@ p_sysinfo(void)
 	   "½sÄ¶®É¶¡: %s\n",
 	   cpuloadstr, SHM->UTMPnumber,
 	   (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
-	    SHM->GV2.e.dymaxactive > 2000 &&
-	    SHM->GV2.e.dymaxactive < MAX_ACTIVE) ?
-	       SHM->GV2.e.dymaxactive : MAX_ACTIVE,
+	    SHM->GV1.e.dymaxactive > 2000 &&
+	    SHM->GV1.e.dymaxactive < MAX_ACTIVE) ?
+	       SHM->GV1.e.dymaxactive : MAX_ACTIVE,
 #ifdef DETECT_CLIENT
 	   client_code,
 #endif

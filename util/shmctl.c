@@ -92,36 +92,61 @@ int utmpnum(int argc GCC_UNUSED, char **argv GCC_UNUSED)
     return 0;
 }
 
-const char    *GV2str[] = {"dymaxactive", "toomanyusers",
-                           "noonlineuser","deprecated_now",
-                           "nWelcomes", "shutdown",
-                           "readmark_percent",
-                           NULL};
+/* SHM->GV1 is upstream, SHM->GV2 is site local; off is from the start of SHM. */
+#define GV_ENTRY(gv, f) { #gv, #f, offsetof(SHM_t, gv.e.f) + \
+    0 * sizeof(char[sizeof(((SHM_t *)0)->gv.e.f) == sizeof(int) ? 1 : -1]) }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+static const struct {
+    const char  *gv;
+    const char  *name;
+    size_t       off;
+} GVtbl[] = {
+    GV_ENTRY(GV1, dymaxactive),
+    GV_ENTRY(GV1, toomanyusers),
+    GV_ENTRY(GV1, noonlineuser),
+    GV_ENTRY(GV1, deprecated_now),
+    GV_ENTRY(GV1, nWelcomes),
+    GV_ENTRY(GV1, shutdown),
+    GV_ENTRY(GV1, readmark_percent),
+
+    GV_ENTRY(GV2, site_version),
+};
+#pragma GCC diagnostic pop
+#undef GV_ENTRY
+
+_Static_assert(sizeof(((SHM_t *)0)->GV1) == 256 * sizeof(int), "GV1 overflow");
+_Static_assert(sizeof(((SHM_t *)0)->GV2) == 256 * sizeof(int), "GV2 overflow");
+
+static int *gv_var(int i)
+{
+    return (int *)((char *)SHM + GVtbl[i].off);
+}
+
 int showglobal(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
-    int     i;
-    for( i = 0 ; GV2str[i] != NULL ; ++i )
-	printf("GV2.%s = %d\n", GV2str[i], SHM->GV2.v[i]);
+    for (int i = 0; i < (int)ARRAY_SIZE(GVtbl); i++)
+        printf("%s.%s = %d\n", GVtbl[i].gv, GVtbl[i].name, *gv_var(i));
     return 0;
 }
 
 int setglobal(int argc, char **argv)
 {
-    int     where, value;
-    if( argc != 3 ){
-	puts("usage: shmctl setglobal <GV2> newvalue");
-	return 1;
+    int value;
+    if (argc != 3) {
+        puts("usage: shmctl setglobal <name> newvalue");
+        return 1;
     }
     value = atoi(argv[2]);
 
-    for( where = 0 ; GV2str[where] != NULL ; ++where )
-	if( strcmp(GV2str[where], argv[1]) == 0 ){
-	    printf("GV2.%s = %d -> ", GV2str[where], SHM->GV2.v[where]);
-	    printf("%d\n", SHM->GV2.v[where] = value);
-	    return 0;
-	}
+    for (int i = 0; i < (int)ARRAY_SIZE(GVtbl); i++)
+        if (strcmp(GVtbl[i].name, argv[1]) == 0) {
+            int *v = gv_var(i);
+            printf("%s.%s = %d -> ", GVtbl[i].gv, GVtbl[i].name, *v);
+            printf("%d\n", *v = value);
+            return 0;
+        }
     printf("SHM global variable %s not found\n", argv[1]);
-
     return 1;
 }
 
@@ -729,8 +754,8 @@ struct Cmd {
     {testgap,    "testgap",    "test SHM->gap zeroness"},
 
     {dummy,      "\b\b\b\bMisc:", ""},
-    {showglobal, "showglobal", "show GLOBALVAR[]"},
-    {setglobal,  "setglobal",  "set GLOBALVAR[]. Options: [-h: see full usage]"},
+    {showglobal, "showglobal", "show GV1/GV2 variables"},
+    {setglobal,  "setglobal",  "set a GV1/GV2 variable. Options: [-h: see full usage]"},
     {SHMinit,    "init",       "initialize: calling uhash_loader to set up SHM, reload bcache, and start services"},
     {SHMreset,   "reset",      "reset SHM in-place (wipe uinfo/utmp/uhash and re-initialize without recreating SHM)"},
     {SHMrebuild_utmp, "rebuild_utmp", "rebuild utmp_user table in-place from active sessions without kicking users"},

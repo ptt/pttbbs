@@ -102,7 +102,7 @@ int query_online(const char *userid)
     if (!isalnum(*userid))
 	return 0;
 
-    if (strchr(userid, '.') || SHM->GV2.e.noonlineuser)
+    if (strchr(userid, '.') || SHM->GV1.e.noonlineuser)
 	return 0;
 
     uentp = search_ulist_userid(userid);

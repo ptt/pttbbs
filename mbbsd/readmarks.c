@@ -3,7 +3,7 @@
 // The brc_*() calls (proto.h) on the read marks of BoF (bof/readmarks.c)
 // with CONFIG_READMARK, else brc.c has them; these give BoF the user and
 // the board. With CONFIG_READMARK, a session uses the read marks if
-// usernum % 100 is below GV2 readmark_percent (shmctl setglobal) at its
+// usernum % 100 is below GV1 readmark_percent (shmctl setglobal) at its
 // first call, else the read records of brc.c (brc3_*()): a site moves
 // people over a part at a time. With CONFIG_READMARK_TEST, sessions on brc
 // also ask readmark.svc what they would (and drop the answers) and merge
@@ -27,7 +27,7 @@ brc_uses_readmark(void)
     if (!IS_ENABLED(CONFIG_READMARK))
         return 0;
     if (rm_mode < 0 && usernum > 0)
-        rm_mode = usernum % 100 < SHM->GV2.e.readmark_percent;
+        rm_mode = usernum % 100 < SHM->GV1.e.readmark_percent;
     return rm_mode > 0;
 }
 

@@ -1153,7 +1153,7 @@ static void regular_check();
 static int
 is_system_shutdown(void)
 {
-    return (SHM && SHM->GV2.e.shutdown);
+    return (SHM && SHM->GV1.e.shutdown);
 }
 
 static int
@@ -1747,10 +1747,10 @@ regular_check()
     }
     else if (SHM->UTMPnumber >= MAX_ACTIVE ||
              (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
-              SHM->GV2.e.dymaxactive > 2000 &&
-              SHM->UTMPnumber >= SHM->GV2.e.dymaxactive))
+              SHM->GV1.e.dymaxactive > 2000 &&
+              SHM->UTMPnumber >= SHM->GV1.e.dymaxactive))
     {
-        ++SHM->GV2.e.toomanyusers;
+        ++SHM->GV1.e.toomanyusers;
         g_overload = 2;
         fprintf(stderr, LOG_PREFIX "%s: system overload (too many users)\n",
                 Cdate(&now));

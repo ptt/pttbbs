@@ -2,7 +2,7 @@
 #include "daemons.h"
 
 // With CONFIG_READMARK (or _TEST) readmarks.c has the brc_*() calls, and
-// calls these for the persons not on the read marks (GV2 readmark_percent).
+// calls these for the persons not on the read marks (GV1 readmark_percent).
 #if IS_ENABLED(CONFIG_READMARK) || IS_ENABLED(CONFIG_READMARK_TEST)
 #define brc_initialize       brc3_initialize
 #define brc_finalize         brc3_finalize

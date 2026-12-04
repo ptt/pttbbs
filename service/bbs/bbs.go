@@ -221,7 +221,7 @@ func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 	}, true
 }
 
-// IsAlohaSvcEnabled returns true if SHM->GV2.e.aloha_svc is non-zero
+// IsAlohaSvcEnabled reports whether the Aloha service is enabled.
 func (c *SHMClient) IsAlohaSvcEnabled() bool {
 	if c == nil {
 		return false

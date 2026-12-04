@@ -545,6 +545,6 @@ main(/*int argc, char **argv*/)
 	if (access(buf, 0) < 0)
 	    break;
     }
-    printf("%d\n", SHM->GV2.e.nWelcomes = i);
+    printf("%d\n", SHM->GV1.e.nWelcomes = i);
     return 0;
 }

@@ -614,18 +614,23 @@ typedef struct {
 
     /* SHM 中的全域變數, 可用 shmctl 設定或顯示. 供動態調整或測試使用 */
     union {
-	int     v[512];
+	int     v[256];
 	struct {
-	    int     dymaxactive;  /* 動態設定最大人數上限     */
-	    int     toomanyusers; /* 超過人數上限不給進的個數 */
-	    int     noonlineuser; /* 站上使用者不高亮度顯示   */
-            time4_t deprecated_now __attribute__ ((deprecated));
+	    /* upstream variables, 注意, 應保持 align sizeof(int) */
+	    int     dymaxactive;  // 動態設定最大人數上限
+	    int     toomanyusers; // 超過人數上限不給進的個數
+	    int     noonlineuser; // 站上使用者不高亮度顯示
+            int     deprecated_now __attribute__ ((deprecated));
 	    int     nWelcomes;
-	    int     shutdown;     /* shutdown flag */
-	    int     readmark_percent; /* CONFIG_READMARK: usernum % 100 below on read marks */
-            int     gap_var;      /* A simple gap between public defined and local vars */
-
-	    /* 注意, 應保持 align sizeof(int) */
+	    int     shutdown;     // shutdown flag
+	    int     readmark_percent; // CONFIG_READMARK
+	} e;
+    } GV1;
+    union {
+	int     v[256];
+	struct {
+            /* GV2: downstream (site local), must be aligned to sizeof(int) */
+            int     site_version;    // A simple mark for tracking differences.
 	} e;
     } GV2;
     /* statistic */
