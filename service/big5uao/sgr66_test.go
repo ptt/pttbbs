@@ -3,7 +3,10 @@
 
 package big5uao
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestMergeSGR66(t *testing.T) {
 	// "\xa4\xa4" is a Big5 character; "\xff\xff" is not one.
@@ -58,5 +61,36 @@ func TestIsBig5UAOAndEncodeLossy(t *testing.T) {
 	}
 	if out, lost := EncodeLossy("中\U0001F600?x\x00\xff"); string(out) != "\xa4\xa4??x\x00?" || lost != 2 {
 		t.Errorf("EncodeLossy = %q, %d", out, lost)
+	}
+}
+
+func benchContents() [][]byte {
+	plain := bytes.Repeat([]byte("\x1b[1;33m\xa4\xa4\xa4\xe5\x1b[m text\n"), 2000)
+	split := append(append([]byte{}, plain...), "\xa4\x1b[31m\xa4"...)
+	noesc := bytes.Repeat([]byte("\xa4\xa4\xa4\xe5 text\n"), 3000)
+	return [][]byte{plain, split, noesc}
+}
+
+func BenchmarkMergeSGR66(b *testing.B) {
+	cs := benchContents()
+	for i := 0; i < b.N; i++ {
+		for _, c := range cs {
+			MergeSGR66(c)
+		}
+	}
+}
+
+func TestMaySplit(t *testing.T) {
+	for in, want := range map[string]bool{
+		"\xa4\x1b[31m\xa4":       true,
+		"\xa4\xa4\x1b[m":         false, // a whole character before ESC
+		"\xa4@\xa4\x1b[31m\xa4":  true,  // '@' is a trail byte
+		"\xa4\xa4\xa4\x1b[m\xa4": true,
+		"plain \x1b[1m text":     false,
+		"\x1b[m\xa4\xa4":         false,
+	} {
+		if got := maySplit([]byte(in)); got != want {
+			t.Errorf("maySplit(%q) = %v", in, got)
+		}
 	}
 }

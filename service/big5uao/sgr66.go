@@ -158,11 +158,35 @@ func IsBig5UAO(buf []byte) bool {
 	return ok
 }
 
+// maySplit tells whether buf may have a character split by SGR: an ESC
+// right after an odd run of bytes >= 0x80, i.e. a lead byte (a run starts
+// on a character, as no lead byte is below 0x80). Most contents have none
+// and skip the full scan.
+func maySplit(buf []byte) bool {
+	for i := 0; ; i++ {
+		j := bytes.IndexByte(buf[i:], 0x1b)
+		if j < 0 {
+			return false
+		}
+		i += j
+		run := 0
+		for k := i - 1; k >= 0 && buf[k] >= 0x80; k-- {
+			run++
+		}
+		if run%2 == 1 {
+			return true
+		}
+	}
+}
+
 // MergeSGR66 rewrites the Big5-UAO characters split by ANSI colors (two
 // colors in one character) as SGR 66 before the character, keeping Big5.
 // As upgrade/convert_sgr_66, it changes only valid Big5-UAO that is not
 // UTF-8 and has such a character; else it returns buf and false.
 func MergeSGR66(buf []byte) ([]byte, bool) {
+	if !maySplit(buf) {
+		return buf, false
+	}
 	if ok, split := scanUAO(buf); !ok || !split {
 		return buf, false
 	}
