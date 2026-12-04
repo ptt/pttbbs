@@ -81,8 +81,10 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 		return nil
 	}
 
-	// The index and the patch are both in the order of the hashes.
-	var newer []blobRec
+	// The index and the patch are both in the order of the hashes. The new
+	// contents are written in the order of the old ones (their serials),
+	// which an import wrote by area and directory: not by hash.
+	var patched, newer []blobRec
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pBlob}, UpperBound: []byte{pBlob + 1}})
 	if err != nil {
 		return nil, err
@@ -111,16 +113,26 @@ func (s *Store) prepareApply(r reader, p *Patch, sel Select, fn ConvertFunc, sta
 			pok = pit.Next()
 		}
 		if pok && bytes.Equal(pit.Key(), pk) {
-			st.Blobs++
-			if err := add(&rec, pit.Value()); err != nil {
-				it.Close()
-				pit.Close()
-				return nil, err
-			}
+			patched = append(patched, rec)
 		}
 	}
 	if err := errors.Join(it.Error(), pit.Error(), it.Close(), pit.Close()); err != nil {
 		return nil, err
+	}
+	sortBySerial(patched)
+	for i := range patched {
+		rec := &patched[i]
+		out, ok, err := p.Get(rec.hash)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("storage: apply: %s left the patch", rec.hash)
+		}
+		st.Blobs++
+		if err := add(rec, out); err != nil {
+			return nil, err
+		}
 	}
 	say("%d contents from the patch; converting %d made after it", st.Changed, len(newer))
 	sortBySerial(newer)

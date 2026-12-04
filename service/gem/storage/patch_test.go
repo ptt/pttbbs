@@ -217,3 +217,28 @@ func TestCloneDir(t *testing.T) {
 		t.Error("EAGAIN is a lock")
 	}
 }
+
+// The new contents keep the order of the old ones.
+func TestApplyKeepsOrder(t *testing.T) {
+	s := openTest(t, nil)
+	must0(s.CreateRoot("board:A"))
+	names := []string{"M.1.A", "M.2.A", "M.3.A", "M.4.A"}
+	// Contents whose hashes are in another order than they were made.
+	for i, n := range names {
+		must2(s.AddFile("board:A", nil, -1, hdr(n, "t"), []byte(strings.Repeat("z", i+1)+" XX")))
+	}
+	pt := must(OpenPatch(t.TempDir()+"/patch", false))
+	defer pt.Close()
+	planOf(t, s, pt, nil, 0)
+	must(ApplyPatch(s, pt, nil, xxConv, nil))
+	verifyOK(t, s)
+	var last uint64
+	for _, n := range names {
+		e, _ := must2(s.Stat("board:A", nil, -1, n))
+		m := must(decodeBlobMeta(must(getCopy(s.db, blobKey(e.Blob)))))
+		if m.serial <= last {
+			t.Errorf("%s: serial %d after %d", n, m.serial, last)
+		}
+		last = m.serial
+	}
+}
