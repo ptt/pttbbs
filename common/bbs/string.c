@@ -7,11 +7,10 @@
 #include "common.h"
 #include "var.h"
 
-// Board names are letters, digits, '_', '-' and '.'. New names (not
-// existing) must also be BRDNAME_MIN_NEW long or more, begin with a letter
-// or digit and have no '.', as Lemmy's community names (3 or more of
-// [a-zA-Z0-9_]); '-' stays, as a quarter of the boards have it, and
-// brdname_community_name() maps it to '_'.
+// Board names are letters, digits, '_', '-' and '.', a letter or digit
+// first. New names (not existing) must also be BRDNAME_MIN_NEW long or
+// more, as Lemmy's community names (3 or more of [a-zA-Z0-9_]);
+// brdname_community_name() maps '-' and '.' to '_'.
 #define BRDNAME_MIN_NEW 3
 
 static bool
@@ -32,8 +31,7 @@ check_brdname(const char *brdname, bool existing)
 	    if (!isalnum(ch))
 		return false;
 	} else {
-	    if (!isalnum(ch) && ch != '_' && ch != '-' &&
-		!(existing && ch == '.'))
+	    if (!isalnum(ch) && ch != '_' && ch != '-' && ch != '.')
 		return false;
 	}
     }
@@ -41,8 +39,8 @@ check_brdname(const char *brdname, bool existing)
 }
 
 // Whether brdname may name a new board (or the new name of a board):
-// 3 to IDLEN letters, digits, '_' or '-', not '_' or '-' first. It must
-// also not share brdname_community_name() with another board.
+// 3 to IDLEN letters, digits, '_', '-' or '.', a letter or digit first.
+// It must also not share brdname_community_name() with another board.
 bool
 is_valid_brdname(const char *brdname)
 {
@@ -50,9 +48,8 @@ is_valid_brdname(const char *brdname)
 }
 
 // Whether brdname may be the name of a board that exists: as
-// is_valid_brdname(), but older boards may have a '.' (S.H.E) or only 2
-// letters (F4), which the rules of new names no longer allow. Still a
-// single safe path component (never '.' first, nor '/').
+// is_valid_brdname(), but older boards may have only 2 letters (F4).
+// Still a single safe path component (never '.' first, nor '/').
 bool
 is_valid_existing_brdname(const char *brdname)
 {

@@ -157,15 +157,16 @@ test_reads(void)
     EXPECT_STR(a.calls, "get_posts ");
     EXPECT_INT(is_valid_brdname("8words"), 1);
     EXPECT_INT(is_valid_existing_brdname("8words"), 1);
-    // New names: 3 or more, no '.' (as Lemmy), not '_' or '-' first;
-    // older boards keep theirs.
+    // New names: 3 or more (as Lemmy), a letter or digit first; older
+    // boards keep theirs.
     EXPECT_INT(is_valid_brdname("_abc"), 0);
     EXPECT_INT(is_valid_brdname("-abc"), 0);
     EXPECT_INT(is_valid_brdname("Abc"), 1);
     EXPECT_INT(is_valid_brdname("NTU-K8"), 1);
     EXPECT_INT(is_valid_brdname("F4"), 0);
     EXPECT_INT(is_valid_existing_brdname("F4"), 1);
-    EXPECT_INT(is_valid_brdname("S.H.E"), 0);
+    EXPECT_INT(is_valid_brdname("S.H.E"), 1);
+    EXPECT_INT(is_valid_brdname(".SHE"), 0);
     EXPECT_INT(is_valid_existing_brdname("S.H.E"), 1);
     EXPECT_INT(is_valid_existing_brdname(".SHE"), 0);
     EXPECT_INT(is_valid_existing_brdname("A/B"), 0);
