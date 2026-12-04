@@ -174,6 +174,28 @@ gem.ctl patch-ls /tmp/test.patch backup/gem/daily-<日期>
 Python 的 `big5` 不含 UAO 的字；要精確處理 Big5-UAO 用 Go（`pttbbs/big5uao`）寫比較好。
 外部 filter 每個內容都要來回一次，比內建的慢：先用 `-root`、`-match`、大小縮小範圍。
 
+
+## 合併相同的目錄（dedupe-dirs）
+
+`man/` 時代 copy-paste 精華區目錄是整棵樹實際複製，import 後每份都是獨立的目錄（PTT1、PTT2
+各約 170 萬個；`gem.ctl sharing -same-dirs <備份>` 的 `same dirs:`）。`dedupe-dirs` 把內容
+完全相同的目錄改成共用一份，等於當年是用 gem.svc 貼上的；之後有人改其中一處，只會複製那一份。
+
+```
+gem.ctl dedupe-dirs -n backup/gem/daily-<日期>    # 只算：幾組、幾個會被合併
+gem.ctl backup pre-dedupe
+gem.ctl dedupe-dirs -pause 100ms                   # 由 gem.svc 做，站照開；進度在它的 log
+gem.ctl verify
+```
+
+- 相同：每個 entry 的 header（標題、owner、日期字串、filemode）、種類、內容、連結目標都一樣，
+  底下的目錄也相同。entry 的時間（`Mtime`）不比，合併後用留下的那份（最早建立的）的時間。
+- 各區最上層的目錄不合併（空的區還是各一份）。
+- 先走一遍全部的區算 hash（PTT1 約 50 分鐘，不拿寫入鎖），再分批改寫上層目錄、每批 commit；
+  這段期間被改過的目錄會跳過（輸出的 `skipped=`），之後再跑一次即可。
+- 被合併掉的目錄由背景回收（`gem.ctl pending` 看剩多少）。
+- 要在 SGR 66 等轉換都套用完之後再做：合併後跨區共用的目錄會變很多，convert-apply 依區
+  處理的效果就差了。
 ## 從備份取回（只看）
 
 `extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`

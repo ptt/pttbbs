@@ -522,6 +522,11 @@ func (t *Tx) commit(wo *pebble.WriteOptions) error {
 			return err
 		}
 		t.s.gen.Add(1)
+		if t.s.dirtyLog != nil {
+			for id := range t.dirty {
+				t.s.dirtyLog[id] = true
+			}
+		}
 	}
 	if err := t.s.dropContents(t.dropSerials, pebble.NoSync); err != nil {
 		return err

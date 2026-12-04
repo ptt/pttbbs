@@ -122,6 +122,11 @@ kept). cat prints the bytes kept.
                                      Put the patch into the database, area by area:
                                      through gem.svc if it runs (reads never wait,
                                      writes only for each commit), else on data_dir
+  dedupe-dirs [-n] [-batch N] [-pause D] [<backup_dir|data_dir>]
+                                     Merge directories alike (copies pasted in man/)
+                                     into shared listings, as a paste in gem.svc
+                                     makes them (times of the one kept); through
+                                     gem.svc, or -n on a backup
   patch-ls [-root A,B] [-limit N] [-count] <patch_dir> <backup_dir|data_dir>
                                      The files a patch changes, at each place (or
                                      how many per area)
@@ -922,6 +927,9 @@ func run() int {
 			return fail(err)
 		}
 		fmt.Printf("compacted in %ss\n", w[0])
+
+	case "dedupe-dirs":
+		return dedupeDirs(args)
 
 	case "convert-plan":
 		return convertPlan(args)

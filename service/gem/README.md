@@ -372,6 +372,10 @@ PTT2 45 million, of which 4% for SGR 66), so a conversion has two steps:
    was written meanwhile. Reads never wait, writes only for each commit.
    The new contents are written in the order of the old ones.
 
+`gem.ctl dedupe-dirs` merges the directories alike (copies pasted in
+`man/`, which an import kept apart: 1.7 million on PTT1 and PTT2) into
+shared listings, as a paste in gem.svc makes them; see the RUNBOOK.
+
 A patch is right for the database however it changed since the backup:
 contents are keyed by their hash, and a content changed since has another.
 It changes contents, not places: every file with that content changes.
@@ -603,6 +607,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
 | `APPLY <abs patch dir> [pause=<d>] [max=<n>]` | `OK <stats>` (a patch of `convert-plan`, area by area; not during imports) |
+| `DEDUPE [dry] [batch=<n>] [pause=<d>]` | `OK <stats>` (merges directories alike; not during imports) |
 | `COMPACT [index\|contents]` | `OK <seconds>` (Pebble compaction of all keys) |
 | `LOCK_ROOT <root> <by> [reason...]` | `OK` |
 | `UNLOCK_ROOT <root>` | `OK <was locked: 0\|1>` |

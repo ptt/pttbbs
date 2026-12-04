@@ -317,3 +317,54 @@ func patchDiff(args []string) int {
 	cmd.Run()
 	return 0
 }
+
+// dedupeDirs: gem.ctl dedupe-dirs [-n] [-batch N] [-pause D] [<dir>].
+func dedupeDirs(args []string) int {
+	fs := flag.NewFlagSet("dedupe-dirs", flag.ContinueOnError)
+	dry := fs.Bool("n", false, "only count (also on a backup)")
+	batch := fs.Int("batch", 1000, "parents rewritten per commit")
+	pause := fs.Duration("pause", 0, "rest between batches")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "Usage: gem.ctl dedupe-dirs [-n] [-batch N] [-pause D] [<backup_dir|data_dir>]")
+		fmt.Fprintln(os.Stderr, "  without a dir: through gem.svc; with one: -n on a backup, or on a data_dir with gem.svc stopped")
+		return 2
+	}
+	start := time.Now()
+	if fs.NArg() == 0 {
+		line := fmt.Sprintf("DEDUPE batch=%d pause=%s", *batch, *pause)
+		if *dry {
+			line += " dry"
+		}
+		w, err := cl.Simple(line)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("gem.svc in %v: %s\n", time.Since(start).Round(time.Second), strings.Join(w, " "))
+		return 0
+	}
+	var st *storage.Store
+	var err error
+	if *dry {
+		st, err = openSource(fs.Arg(0))
+	} else {
+		if ping(cl.Socket) == nil {
+			return fail(errors.New("gem.svc is running: run without a dir (through gem.svc), or stop it"))
+		}
+		st, err = storage.Open(storage.Options{Dir: config.PebbleDir(fs.Arg(0)), NoReaper: true})
+	}
+	if err != nil {
+		return fail(err)
+	}
+	defer st.Close()
+	stats, err := st.DedupeDirs(storage.DedupeOptions{DryRun: *dry, Batch: *batch, Pause: *pause, Progress: progressLog})
+	if err != nil {
+		return fail(err)
+	}
+	if !*dry {
+		if _, err := st.FreeAll(); err != nil {
+			return fail(err)
+		}
+	}
+	fmt.Printf("%s in %v: %s\n", fs.Arg(0), time.Since(start).Round(time.Second), stats)
+	return 0
+}

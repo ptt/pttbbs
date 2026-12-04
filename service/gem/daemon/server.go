@@ -63,7 +63,7 @@ type Server struct {
 	connsMu  sync.Mutex
 	conns    map[net.Conn]struct{}
 	importMu sync.Mutex
-	applyMu  sync.Mutex // one APPLY at a time
+	applyMu  sync.Mutex // one APPLY or DEDUPE at a time
 	// homeDirs: BBSHOME and the old ones, for link targets (homes).
 	homesOnce sync.Once
 	homeDirs  []string
@@ -1393,6 +1393,48 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%s", oneLine(st))
+		return nil
+
+	case "DEDUPE":
+		// DEDUPE [dry] [batch=<n>] [pause=<duration>] -> OK <stats>
+		// Merges the directories alike (storage.DedupeDirs).
+		o := storage.DedupeOptions{Progress: func(msg string) { log.Printf("[gem.svc] dedupe: %s", msg) }}
+		for _, x := range q.args[1:] {
+			k, v, _ := strings.Cut(x, "=")
+			switch k {
+			case "dry":
+				o.DryRun = true
+			case "batch":
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					return badRequest("DEDUPE: %q", x)
+				}
+				o.Batch = n
+			case "pause":
+				d, err := time.ParseDuration(v)
+				if err != nil {
+					return badRequest("DEDUPE: %q", x)
+				}
+				o.Pause = d
+			default:
+				return badRequest("DEDUPE: %q", x)
+			}
+		}
+		s.importMu.Lock()
+		running := len(s.imports)
+		s.importMu.Unlock()
+		if running > 0 {
+			return &storage.Error{Code: "bbs_gem_import_running", Detail: "DEDUPE waits for the imports"}
+		}
+		if !s.applyMu.TryLock() {
+			return &storage.Error{Code: "bbs_gem_apply_running", Detail: "one APPLY or DEDUPE at a time"}
+		}
+		defer s.applyMu.Unlock()
+		st, err := s.st.DedupeDirs(o)
+		if err != nil {
+			return err
+		}
+		q.ok("%s", st)
 		return nil
 
 	case "COMPACT":

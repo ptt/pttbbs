@@ -266,7 +266,10 @@ type Store struct {
 	// dropMu: contents are removed (after the index stops referring to
 	// them) under its read lock, a Checkpoint takes it: else a backup
 	// could have an index from before a removal and contents from after.
-	dropMu   sync.RWMutex
+	dropMu sync.RWMutex
+	// dirtyLog, while DedupeDirs runs: the listings Txs have written (under
+	// wmu).
+	dirtyLog map[ListingID]bool
 	nextID   atomic.Uint64
 	nextBlob atomic.Uint64
 

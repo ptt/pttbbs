@@ -54,6 +54,15 @@ func TestApplyProtocol(t *testing.T) {
 	if _, err := c.Simple("APPLY " + dir + " pause=0s max=100"); err != nil {
 		t.Fatal(err)
 	}
+	if w, err := c.Simple("DEDUPE dry"); err != nil || len(w) == 0 {
+		t.Fatalf("DEDUPE dry: %q %v", w, err)
+	}
+	if _, err := c.Simple("DEDUPE batch=10 pause=0s"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Simple("DEDUPE frob"); code(err) != "bbs_gem_bad_request" {
+		t.Errorf("DEDUPE frob: %v", err)
+	}
 	if _, err := c.Simple("COMPACT"); err != nil {
 		t.Fatal(err)
 	}
