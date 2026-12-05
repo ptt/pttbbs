@@ -840,7 +840,8 @@ do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle
 
     setutmpmode(SMAIL);
 
-    sethomepath(tmp_fpath, cuser.userid);
+    // Not in the home: save_mailbox() takes home M.* files as mails to copy.
+    STRLCPY(tmp_fpath, scratch_dir());
     stampfile(tmp_fpath, NULL);
     STRLCPY(save_title, title ? title : "");
 
