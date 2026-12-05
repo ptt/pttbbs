@@ -2,6 +2,7 @@
 #include "daemons.h"
 #include <sys/wait.h>
 #include <netinet/tcp.h>
+#include <execinfo.h>
 
 #ifdef __linux__
 #    ifdef __GLIBC__
@@ -353,6 +354,31 @@ abort_block_wait_end(const sigset_t *saved)
 static void abort_bbs_debug(int sig) GCC_NORETURN;
 #endif
 
+extern const char * const build_hash;
+
+#define FN_CRASH_STACK "log/crash.stack.log"
+
+// Appends the stack of a crash to FN_CRASH_STACK. Frames of static functions
+// show as offsets: addr2line -fipe bin/mbbsd.<build> <offset>.
+static void
+crash_log_stack(int sig)
+{
+    void *frames[64];
+    char head[128];
+    int n = backtrace(frames, ARRAY_SIZE(frames));
+    int fd = open(FN_CRASH_STACK, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int len;
+
+    if (fd < 0)
+	return;
+    len = snprintf(head, sizeof(head), "%d %d %d %.12s %s\n",
+		   (int)time4(NULL), getpid(), sig, cuser.userid, build_hash);
+    if (len > 0)
+	write(fd, head, MIN(len, (int)sizeof(head) - 1));
+    backtrace_symbols_fd(frames, n, fd);
+    close(fd);
+}
+
 /* NOTE: It's better to use signal-safe functions. Avoid to call
  * functions with global/static variable -- data may be corrupted */
 static void
@@ -393,6 +419,7 @@ abort_bbs_debug(int sig)
     sigprocmask(SIG_UNBLOCK, &sigset, NULL);
 
     fprintf(stderr, "%d %d %d %.12s\n", (int)time4(NULL), getpid(), sig, cuser.userid);
+    crash_log_stack(sig);
 #define CRASH_MSG ANSI_RESET \
     "\r\n程式異常, 立刻斷線. \r\n" \
     "請洽 " BN_BUGREPORT " 板詳述問題發生經過。\r\n"
@@ -1195,6 +1222,11 @@ start_client(struct ProgramOption *option)
     Signal(SIGTERM, abort_bbs);
     Signal(SIGPIPE, abort_bbs);
 
+    // The first backtrace() loads libgcc_s (and mallocs): not in the handler.
+    {
+	void *frame;
+	backtrace(&frame, 1);
+    }
     Signal(SIGINT, abort_bbs_debug);
     Signal(SIGQUIT, abort_bbs_debug);
     Signal(SIGILL, abort_bbs_debug);

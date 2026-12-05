@@ -108,7 +108,7 @@ ifeq (${OSTYPE},FreeBSD)
 PTT_CFLAGS+=	-I/usr/local/include
 PTT_CXXFLAGS+=	-I/usr/local/include
 PTT_LDFLAGS+=	-L/usr/local/lib
-PTT_LDLIBS+=	-lkvm -liconv
+PTT_LDLIBS+=	-lkvm -liconv -lexecinfo
 endif
 
 # ­Y¦³©w¸q PROFILING
