@@ -2,10 +2,12 @@
 // programs outside mbbsd.
 #include "cmbbs.h"
 #include "common.h"
+#include "mailbox.h"
 #include "uflags.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -259,6 +261,23 @@ deliver_end(home_mail_t *hm, const char *owner, const char *title,
     return 0;
 }
 
+/* With CONFIG_MAILBOX, mailbox.svc alone writes the files of a mailbox:
+ * the mail goes to it (from the system: no creator), which commits it
+ * durably and alerts the user. */
+static int
+deliver_mailbox(const char *userid, const char *owner, const char *title,
+                const char *content, size_t len, int filemode)
+{
+    fileheader_t fh;
+
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.owner, owner, sizeof(fh.owner));
+    strlcpy(fh.title, title, sizeof(fh.title));
+    fh.filemode = filemode;
+    return mailbox_create(userid, NULL, userid, &fh, content, len, NULL, NULL,
+                          NULL) < 0 ? -1 : 0;
+}
+
 /* Puts a mail in the mailbox of userid (as registered) and alerts the user
  * if online. The owner and title are in the memory encoding and content
  * in the storage encoding. Paths are relative to BBSHOME. Returns 0, or -1
@@ -268,7 +287,11 @@ deliver_home_mail(const char *userid, const char *owner, const char *title,
                   const char *content, size_t len)
 {
     home_mail_t hm;
-    FILE *fp = home_mail_begin(&hm, userid);
+    FILE *fp;
+
+    if (IS_ENABLED(CONFIG_MAILBOX))
+        return deliver_mailbox(userid, owner, title, content, len, 0);
+    fp = home_mail_begin(&hm, userid);
 
     if (!fp)
         return -1;
@@ -293,6 +316,28 @@ deliver_home_mail_file(const char *userid, const char *owner,
 
     if (!(in = fopen(src, "r")))
         return -1;
+    if (IS_ENABLED(CONFIG_MAILBOX)) {
+        char *content = NULL, *np;
+        size_t len = 0, cap = 0;
+        int ret = -1;
+
+        do {
+            if (len == cap) {
+                cap = cap ? cap * 2 : sizeof(buf);
+                if (!(np = realloc(content, cap)))
+                    break;
+                content = np;
+            }
+            n = fread(content + len, 1, cap - len, in);
+            len += n;
+        } while (n > 0);
+        if (!ferror(in) && feof(in))
+            ret = deliver_mailbox(userid, owner, title, content, len,
+                                  filemode);
+        fclose(in);
+        free(content);
+        return ret;
+    }
     if (!(fp = home_mail_begin(&hm, userid))) {
         fclose(in);
         return -1;
