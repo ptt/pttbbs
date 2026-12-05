@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -236,6 +238,62 @@ func (s *Store) Drop(mailbox string) (int, error) {
 		return 0, err
 	}
 	return len(recs), s.forgetStates(mailbox)
+}
+
+// Export writes the files of the mails (not of the trash) of every account
+// of userid mailbox into dir that are not there, as the files of a home in
+// the storage encoding: an account deleted, whose home (with only .DIR if
+// mailbox.svc keeps no mail files) is kept as purged before Drop. As Drop,
+// it goes by the userid, the account being gone. It returns the mails and
+// the files written.
+func (s *Store) Export(mailbox, dir string) (int, int, error) {
+	if err := checkMailbox(mailbox); err != nil {
+		return 0, 0, err
+	}
+	if !filepath.IsAbs(dir) {
+		return 0, 0, errorf(ErrBadRequest, "not an absolute path: %s", dir)
+	}
+	unlock := s.lock(mailbox)
+	defer unlock()
+	var recs []*Mail
+	p := append([]byte{pEntry}, lower(mailbox)+"#"...)
+	if err := scanPrefix(s.db, p, func(k, v []byte) error {
+		m, err := decodeMail(v)
+		if err != nil {
+			return errorf(ErrStorage, "record %x: %v", k, err)
+		}
+		recs = append(recs, m)
+		return nil
+	}); err != nil {
+		return 0, 0, err
+	}
+	if len(recs) == 0 {
+		return 0, 0, errorf(ErrNoMailbox, "%s", mailbox)
+	}
+	ms := inbox(recs)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return 0, 0, errorf(ErrStorage, "%v", err)
+	}
+	written := 0
+	for _, m := range ms {
+		name := m.Filename()
+		if name == "" || name[0] == '.' || strings.ContainsRune(name, '/') {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil || !os.IsNotExist(err) {
+			continue
+		}
+		data, err := readContent(s.db, m.Blob, m.Size)
+		if err != nil {
+			return len(ms), written, err
+		}
+		if err := WriteFileAtomic(path, s.opts.Codec.ContentOut(data)); err != nil {
+			return len(ms), written, errorf(ErrStorage, "write %s: %v", path, err)
+		}
+		written++
+	}
+	return len(ms), written, nil
 }
 
 // Rename renames a mailbox (the cache is moved by whoever renames the

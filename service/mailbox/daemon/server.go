@@ -691,6 +691,17 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 		q.ok("%d", n)
 
+	case "BBS_EXPORT_MAILBOX":
+		a, err := q.need(2, "BBS_EXPORT_MAILBOX <mailbox> <dir>")
+		if err != nil {
+			return err
+		}
+		n, written, err := st.Export(a[0], a[1])
+		if err != nil {
+			return err
+		}
+		q.ok("%d %d", n, written)
+
 	case "BBS_RENAME_MAILBOX":
 		a, err := q.need(2, "BBS_RENAME_MAILBOX <from> <to>")
 		if err != nil {

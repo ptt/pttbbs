@@ -556,6 +556,20 @@ mailbox_drop(const char *mailbox)
 }
 
 int
+mailbox_export(const char *mailbox, const char *dir)
+{
+    char hdr[PATHLEN + 64];
+    CHECK_WORD(mailbox);
+    CHECK_WORD(dir);
+    if (dir[0] != '/') {
+        set_error("invalid_body_field dir");
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "BBS_EXPORT_MAILBOX %s %s", mailbox, dir);
+    return slow_count_call(hdr);
+}
+
+int
 mailbox_rename(const char *from, const char *to)
 {
     char hdr[128];

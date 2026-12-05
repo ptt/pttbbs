@@ -180,6 +180,7 @@ struct mail_entry {               /* 216 bytes */
 | `BBS_IMPORT_MAILBOX <mailbox> [replace] [nosync]` | `OK <mails> <missing>`: from the cache files; `bbs_mailbox_exists` unless empty or `replace`; `bbs_couldnt_find_mailbox` if there is no such account; `nosync` commits without a sync (then `BBS_SYNC`) |
 | `BBS_SYNC` | `OK`: the commits so far are durable |
 | `BBS_DROP_MAILBOX <mailbox>` | `OK <n>` (with its trash, for good; of every account of that userid) |
+| `BBS_EXPORT_MAILBOX <mailbox> <dir>` | `OK <mails> <files written>`: the files of the mails (not of the trash) of every account of that userid that are missing in dir (absolute), as in a home; for an account deleted, whose home is kept as purged, before `BBS_DROP_MAILBOX` |
 | `BBS_RENAME_MAILBOX <from> <to>` | `OK <n>` (creator, recipient and deleted_by naming `from` too) |
 | `BBS_MAILBOXES` | `OK <n>`, a mailbox per line |
 | `VERIFY [fix]` | `OK <ok> <records> <blobs> <n>`, n problems |

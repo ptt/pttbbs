@@ -94,6 +94,10 @@ int mailbox_stat(const char *mailbox, int *mails, int *unread,
 int mailbox_render(const char *mailbox);
 int mailbox_import(const char *mailbox, int replace);
 int mailbox_drop(const char *mailbox);
+/* The files of the mails (not of the trash) of every account of the userid
+ * mailbox that are missing in dir (absolute), as in a home: for an account
+ * deleted, before mailbox_drop(). Returns the mails. */
+int mailbox_export(const char *mailbox, const char *dir);
 int mailbox_rename(const char *from, const char *to);
 
 #endif /* INCLUDE_MAILBOX_H */

@@ -417,6 +417,41 @@ func TestImportLarge(t *testing.T) {
 	}
 }
 
+func TestExport(t *testing.T) {
+	e := newEnv(t)
+	a := e.create(t, "Bob", "a", "kept")
+	b := e.create(t, "Bob", "b", "trashed")
+	c := e.create(t, "Bob", "c", "there")
+	e.s.Delete("Bob", "Bob", []string{b.Filename()})
+	dir := filepath.Join(t.TempDir(), "purged", "Bob")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// A file already in the home is left as it is.
+	if err := os.WriteFile(filepath.Join(dir, c.Filename()), []byte("mine"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	n, written, err := e.s.Export("bob", dir)
+	if err != nil || n != 2 || written != 1 {
+		t.Fatalf("export: %v %d %d", err, n, written)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, a.Filename())); string(got) != "kept" {
+		t.Errorf("exported = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, c.Filename())); string(got) != "mine" {
+		t.Errorf("overwritten = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, b.Filename())); err == nil {
+		t.Errorf("the trash was exported")
+	}
+	if _, _, err := e.s.Export("carol", dir); !errors.Is(err, ErrNoMailbox) {
+		t.Errorf("export of none: %v", err)
+	}
+	if _, _, err := e.s.Export("bob", "relative"); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("relative dir: %v", err)
+	}
+}
+
 func TestDropRename(t *testing.T) {
 	e := newEnv(t)
 	a := e.create(t, "Bob", "a", "x")
