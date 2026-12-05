@@ -77,9 +77,23 @@ func TestDailyBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
 	if st, _ := b.Stat("Bob"); st.Mails != 1 {
 		t.Errorf("backup has %+v", st)
+	}
+	b.Close()
+
+	out := filepath.Join(t.TempDir(), "Bob")
+	if rc := extractBackup([]string{"bob", copies[1], "-o", out}); rc != 0 {
+		t.Fatalf("extract-backup: rc %d", rc)
+	}
+	files, _ := filepath.Glob(filepath.Join(out, "M.*"))
+	if d, _ := os.Stat(filepath.Join(out, ".DIR")); d == nil || d.Size() != store.HeaderSize || len(files) != 1 {
+		t.Errorf("extracted .DIR %v, files %v", d, files)
+	} else if c, _ := os.ReadFile(files[0]); string(c) != "hello" {
+		t.Errorf("extracted %q", c)
+	}
+	if rc := extractBackup([]string{"-o", out, "Bob", copies[1]}); rc != 1 {
+		t.Errorf("extract-backup into a dir not empty: rc %d", rc)
 	}
 }
 

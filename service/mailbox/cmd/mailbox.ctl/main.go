@@ -68,6 +68,9 @@ Commands:
   daily-backup [flags] [name]    For cron: checkpoint, copy, verify, prune
                                  ([backup] of etc/mailbox.svc.conf; -h)
   verify-backup <dir>            Check a backup read only
+  extract-backup [-o DIR] [-trash] [-published N] <id> <dir>
+                                 Write a mailbox of a backup as files (.DIR
+                                 and the mails); -list [id] <dir> lists them
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
 
@@ -427,6 +430,9 @@ func run() int {
 
 	case "daily-backup":
 		return dailyBackup(bbsHome, args)
+
+	case "extract-backup":
+		return extractBackup(args)
 
 	case "verify-backup":
 		pos, ok := need(1)

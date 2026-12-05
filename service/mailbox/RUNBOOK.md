@@ -144,6 +144,19 @@ cache 也壞了（例如 `home/` 整個不見）才用備份：
   啟動後 `mailbox.ctl render -all`。這樣會遺失備份之後收到的信（檔案還在，但
   不在 `.DIR` 裡）。
 
+只要找回某人的幾封信（例如誤刪又清了垃圾桶）就不用整個放回：
+`extract-backup` 直接唯讀讀備份，不用開 mailbox.svc，把一個信箱寫成 home 裡
+的樣子（`.DIR`、`M.*`），輸出目錄要是新的或空的：
+
+```
+mailbox.ctl extract-backup -list <id> backup/mailbox/daily-<日期>    # 有幾個信箱、幾封信
+mailbox.ctl extract-backup -o /tmp/restore/<id> <id> backup/mailbox/daily-<日期>
+mailbox.ctl extract-backup -trash -o /tmp/restore/<id>.trash <id> backup/mailbox/daily-<日期>
+```
+
+同一個 id 砍掉重註冊過的話，`-list` 會列出好幾個（`published` 是當時帳號的
+firstlogin），預設取最後一個，要別的用 `-published N`。
+
 ## 第一次開 CONFIG_MAILBOX
 
 步驟見 `UPDATING.md` 的 "mailbox"。`import-all` 會自己鎖住全部信箱，中斷了可以

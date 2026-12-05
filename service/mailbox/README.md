@@ -227,12 +227,18 @@ mailbox.ctl metrics
 mailbox.ctl backup [name]
 mailbox.ctl daily-backup          # for cron, see [backup] of sample/etc/mailbox.svc.conf
 mailbox.ctl verify-backup <dir>
+mailbox.ctl extract-backup -list [id] <dir>
+mailbox.ctl extract-backup [-o DIR] [-trash] [-published N] <id> <dir>
 ```
 
 `etc/mailbox.svc.conf` (`sample/etc/mailbox.svc.conf`) sets the flags of
 mailbox.svc and, in `[backup]`, the defaults of `daily-backup`. A backup is
 a Pebble checkpoint: to put it back, stop mailbox.svc and copy it as
-`db/mailbox.db/mailbox.pebble`.
+`db/mailbox.db/mailbox.pebble`. `extract-backup` reads a backup read only,
+without mailbox.svc (as gem.ctl and nest.ctl do), and writes one mailbox
+(or its trash) as a home has it: `.DIR` and the mail files. A backup has
+no accounts, so an id that had several (deleted and registered again) is
+picked by its firstlogin with `-published` (default the last).
 
 ## Switching
 
