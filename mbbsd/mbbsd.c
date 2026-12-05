@@ -5,6 +5,7 @@
 #include <execinfo.h>
 
 #ifdef __linux__
+#    include <sys/prctl.h>
 #    ifdef __GLIBC__
 #        include <malloc.h>
 #    endif
@@ -379,6 +380,54 @@ crash_log_stack(int sig)
     close(fd);
 }
 
+// Appends what eu-stack (elfutils), if installed, tells of this process to
+// FN_CRASH_STACK: the names and lines of all frames, inlined ones too.
+static void
+crash_run_eu_stack(void)
+{
+#ifdef __linux__
+    static const struct timespec tick = { 0, 100 * 1000 * 1000 };
+    char pid[16];
+    int go[2], i;
+    pid_t child;
+
+    snprintf(pid, sizeof(pid), "%d", (int)getpid());
+    if (pipe(go) < 0)
+	return;
+    if ((child = fork()) < 0) {
+	close(go[0]);
+	close(go[1]);
+	return;
+    }
+    if (child == 0) {
+	char c;
+	int fd = open(FN_CRASH_STACK, O_WRONLY | O_CREAT | O_APPEND, 0644);
+
+	close(go[1]);
+	// Until the parent lets it trace (Yama ptrace_scope 1).
+	if (fd < 0 || read(go[0], &c, 1) < 0)
+	    _exit(1);
+	dup2(fd, STDOUT_FILENO);
+	dup2(fd, STDERR_FILENO);
+	close(STDIN_FILENO);
+	execl("/usr/bin/eu-stack", "eu-stack", "-i", "-s", "-p", pid, NULL);
+	execlp("eu-stack", "eu-stack", "-i", "-s", "-p", pid, NULL);
+	_exit(127);
+    }
+    close(go[0]);
+    prctl(PR_SET_PTRACER, child, 0, 0, 0);
+    close(go[1]);
+    // It may hang on a broken process: at most 10 seconds.
+    for (i = 0; i < 100; i++) {
+	if (waitpid(child, NULL, WNOHANG) != 0)
+	    return;
+	nanosleep(&tick, NULL);
+    }
+    kill(child, SIGKILL);
+    waitpid(child, NULL, 0);
+#endif
+}
+
 /* NOTE: It's better to use signal-safe functions. Avoid to call
  * functions with global/static variable -- data may be corrupted */
 static void
@@ -433,6 +482,8 @@ abort_bbs_debug(int sig)
 	write(1, XCPU_MSG, sizeof(XCPU_MSG));
     else
 	write(1, CRASH_MSG, sizeof(CRASH_MSG));
+
+    crash_run_eu_stack();
 
     sleep(5);
 
