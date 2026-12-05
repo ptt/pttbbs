@@ -10,7 +10,7 @@
  * API v3): the same entities (person, community, post, comment, post_like),
  * the same field and method names (CreatePost, DeletePost, RemovePost,
  * LockPost, ...), and Lemmy's error names. What Lemmy cannot express follows
- * Reddit, then Discourse; PTT-only fields are prefixed with bbs_.
+ * Reddit, then Discourse; BBS-only fields are prefixed with bbs_.
  *
  * The API is in-process C (no IPC), as a telnet UI calls it for every key
  * press. Behind it, a site's data may live in the files of a classic PTT BBS
@@ -121,7 +121,7 @@ typedef struct bof_person_t {
     char display_name[24];     /* the BBS nickname */
     int32_t published;         /* when the account was made (firstlogin) */
     int admin;                 /* Lemmy's admin: a sysop of the BBS */
-    /* PTT: the account (as bof_actor_t.bbs_local_user), its permissions
+    /* BBS: the account (as bof_actor_t.bbs_local_user), its permissions
      * (userlevel) and the counts the rules of boards look at. */
     uint64_t bbs_local_user;
     uint32_t bbs_perms;
@@ -150,7 +150,7 @@ typedef struct bof_actor_t {
     bof_person_id_t person_id; /* 0 until people have IDs */
     const char *name;          /* BBS userid */
     const char *from;          /* where from (host), for logs; may be NULL */
-    /* PTT, for the modlog: how the actor is shown in it (the role, e.g.
+    /* BBS, for the modlog: how the actor is shown in it (the role, e.g.
      * the moderators of the board, rather than the account, as Lemmy does
      * with hide_modlog_mod_names), and whether the account is also hidden
      * in the audit record (police doing police work). */
@@ -185,7 +185,7 @@ typedef struct bof_community_t {
     char title[64];            /* the description of the board */
     int nsfw;                  /* only for adults (BRD_OVER18) */
     int hidden;                /* a hidden board (Lemmy's visibility) */
-    /* PTT: its place in the board cache (bid; taken again by a new board
+    /* BBS: its place in the board cache (bid; taken again by a new board
      * once it is removed), its attributes (brdattr) and the permissions to
      * read it (level), whether the system keeps it read only, and the
      * limits for posting (as the board header keeps them). */
@@ -204,7 +204,7 @@ typedef struct bof_community_t {
  * process of the BBS attaches it). Errors: couldnt_find_community. */
 bof_error_t bof_get_community(const char *name, bof_community_t *out);
 
-/* PTT: the same by its place in the board cache (bbs_id, 1-based), for a
+/* BBS: the same by its place in the board cache (bbs_id, 1-based), for a
  * user interface going through all of them (the lists of boards); its id
  * is left 0, as the backend may have to be asked (bof_bbs_community_id()).
  * Errors: couldnt_find_community. */
@@ -270,7 +270,7 @@ bof_error_t bof_create_community(const bof_actor_t *actor,
                                  const bof_create_community_t *req,
                                  bof_create_community_response_t *out);
 
-/* PTT: takes an account off the moderators of every board, as Lemmy drops
+/* BBS: takes an account off the moderators of every board, as Lemmy drops
  * the moderator rows (AddModToCommunity, added: false) of a deleted
  * person: for an account deleted, whose usernum goes to a new account.
  * They are matched by usernum alone (the account may be gone already);
@@ -292,7 +292,7 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
  * CONFIG_READMARK). Each part is tried; those that fail are noted in usies
  * (FN_USIES) and leave couldnt_update_user. */
 
-/* PTT: an account deleted (purge_user_account() moved its home to
+/* BBS: an account deleted (purge_user_account() moved its home to
  * bbs_home, relative to BBSHOME; NULL: purged/home/<name>), as Lemmy's
  * PurgePerson: what a new account of the userid or of the usernum must not
  * find goes. It is taken off the moderators (as bof_bbs_remove_moderator(),
@@ -308,7 +308,7 @@ typedef struct bof_bbs_purge_person_t {
 bof_error_t bof_bbs_purge_person(const bof_actor_t *actor,
                                  const bof_bbs_purge_person_t *req);
 
-/* PTT: an account renamed (its home moved already): its mail folder,
+/* BBS: an account renamed (its home moved already): its mail folder,
  * mailbox and read marks follow. Lemmy never renames a person. */
 typedef struct bof_bbs_rename_person_t {
     const char *name;
@@ -318,7 +318,7 @@ typedef struct bof_bbs_rename_person_t {
 bof_error_t bof_bbs_rename_person(const bof_actor_t *actor,
                                   const bof_bbs_rename_person_t *req);
 
-/* PTT: an account restored with its home (moved back from purged/home):
+/* BBS: an account restored with its home (moved back from purged/home):
  * the mail folder in it (home/<c>/<id>/man) goes back to gem.svc, and its
  * mails to mailbox.svc. The read marks readmark.svc kept went as it was
  * purged; those in the home (.readmark) come back with it. */
@@ -350,7 +350,7 @@ bof_error_t bof_remove_community(const bof_actor_t *actor,
                                  const bof_remove_community_t *req,
                                  bof_remove_community_response_t *out);
 
-/* PTT: renames a board (its directories, and its community where the
+/* BBS: renames a board (its directories, and its community where the
  * backend keeps one). Lemmy and Reddit never rename a community; Discourse
  * changes the slug of a category. Group operators of the board may do it
  * too. Errors: couldnt_find_community, couldnt_update_community (e.g. the
@@ -363,7 +363,7 @@ typedef struct bof_bbs_rename_community_t {
 bof_error_t bof_bbs_rename_community(const bof_actor_t *actor,
                                      const bof_bbs_rename_community_t *req);
 
-/* PTT: moves the posts of board from into board to (Discourse moves topics
+/* BBS: moves the posts of board from into board to (Discourse moves topics
  * between categories; Lemmy and Reddit cannot), except those whose file
  * name to already has. Both lists are made again. */
 typedef struct bof_bbs_merge_communities_t {
@@ -380,7 +380,7 @@ bof_error_t bof_bbs_merge_communities(
     const bof_actor_t *actor, const bof_bbs_merge_communities_t *req,
     bof_bbs_merge_communities_response_t *out);
 
-/* PTT: makes the list of a board (.DIR) again: from its files, or from the
+/* BBS: makes the list of a board (.DIR) again: from its files, or from the
  * backend where the files are its cache. Errors: couldnt_find_community
  * (the backend does not know the board), couldnt_update_community. */
 typedef struct bof_bbs_rebuild_community_t {
@@ -401,7 +401,7 @@ bof_error_t bof_bbs_rebuild_community(
 
 struct fileheader_t;
 
-/* PTT: which rule of the BBS keeps a person from doing something, so that
+/* BBS: which rule of the BBS keeps a person from doing something, so that
  * the UI can say why in its own words; the calls return the Lemmy error as
  * well. */
 typedef enum bof_bbs_rule_t {
@@ -421,18 +421,18 @@ typedef enum bof_bbs_rule_t {
     BOF_BBS_RULE_ADULTS_ONLY,       /* only for adults */
 } bof_bbs_rule_t;
 
-/* PTT: whether person is a moderator of community (one of its moderators,
+/* BBS: whether person is a moderator of community (one of its moderators,
  * as the same account). */
 int bof_bbs_is_moderator(const bof_person_t *person,
                          const bof_community_t *community);
 
-/* PTT: the same for the community at bbs_id in the board cache (as
+/* BBS: the same for the community at bbs_id in the board cache (as
  * bof_bbs_get_community_at()), reading only its moderators: for checks
  * repeated over many boards, such as walking up the groups. 0 if there is
  * no such community. */
 int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_id);
 
-/* PTT: the groups of boards (a board is in a group, and groups in groups)
+/* BBS: the groups of boards (a board is in a group, and groups in groups)
  * have moderators too, as Discourse's category moderators (Lemmy has no
  * groups of communities). What person is by moderating a group community
  * is in (a group that lists its boards, up the chain): a group operator
@@ -443,7 +443,7 @@ int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_id);
 int bof_bbs_group_roles(const bof_person_t *person,
                         const bof_community_t *community);
 
-/* PTT: whether person may moderate community: an admin (sysop) or board
+/* BBS: whether person may moderate community: an admin (sysop) or board
  * admin (PERM_BOARDS), one of its moderators, or a group operator of it
  * (bof_bbs_group_roles()) while it has no moderators of its own, as the
  * BBS gives the moderator mode. bof checks this for an actor with a
@@ -451,7 +451,7 @@ int bof_bbs_group_roles(const bof_person_t *person,
 int bof_bbs_may_moderate(const bof_person_t *person,
                          const bof_community_t *community);
 
-/* PTT: whether person may read community. Errors: couldnt_find_community
+/* BBS: whether person may read community. Errors: couldnt_find_community
  * (hidden), bbs_not_allowed; *rule (if not NULL) tells which rule. When
  * allowed, *rule is BOF_BBS_RULE_HIDDEN if only because the hidden board
  * does not hide its posts (BRD_HIDE without BRD_POSTMASK; not a friend of
@@ -460,13 +460,13 @@ bof_error_t bof_bbs_can_read(const bof_person_t *person,
                              const bof_community_t *community,
                              bof_bbs_rule_t *rule);
 
-/* PTT: the same for the community at bbs_id in the board cache (as
+/* BBS: the same for the community at bbs_id in the board cache (as
  * bof_bbs_get_community_at()), filling only what the rules read: for
  * the lists of boards, which check every board. */
 bof_error_t bof_bbs_can_read_at(const bof_person_t *person, int bbs_id,
                                 bof_bbs_rule_t *rule);
 
-/* PTT: whether person may post in community, by its permissions (the
+/* BBS: whether person may post in community, by its permissions (the
  * board's attributes and level, muting, tickets) and by the limits of the
  * board (login days, bad posts), which its moderators and sysops pass.
  * Errors: couldnt_find_community, banned_from_community,
@@ -481,7 +481,7 @@ bof_error_t bof_bbs_can_post(const bof_person_t *person,
                              const bof_community_t *community,
                              bof_bbs_rule_t *rule);
 
-/* PTT: whether person may comment on post (its record) in community: as
+/* BBS: whether person may comment on post (its record) in community: as
  * for posting, and only where comments are open (not closed on the post,
  * nor on the board unless it may moderate it or is a group op of it; the
  * post not locked nor deleted). Errors: as
@@ -491,7 +491,7 @@ bof_error_t bof_bbs_can_comment(const bof_person_t *person,
                                 const struct fileheader_t *post,
                                 bof_bbs_rule_t *rule);
 
-/* PTT: until when person is muted in community, or 0 if not. */
+/* BBS: until when person is muted in community, or 0 if not. */
 int32_t bof_bbs_muted_until(const bof_person_t *person,
                             const bof_community_t *community);
 
@@ -577,7 +577,7 @@ typedef struct bof_post_key_t {
     char bbs_post_file[BOF_POST_FILE_MAX];
 } bof_post_key_t;
 
-/* PTT: whether name can be the file name of a post (as the BBS names
+/* BBS: whether name can be the file name of a post (as the BBS names
  * them: a letter, then letters, digits, '.', '_' or '-', up to FNLEN
  * long), e.g. for a key from a gateway. */
 int bof_bbs_valid_post_file(const char *name);
@@ -590,7 +590,7 @@ bof_error_t bof_bbs_get_post_id(const bof_post_ref_t *post, bof_post_id_t *id);
  * bbs_storage_not_supported (the files backend). */
 bof_error_t bof_bbs_get_post_key(bof_post_id_t id, bof_post_key_t *key);
 
-/* PTT: where the post named by key is now: its board's list (bbs_dir),
+/* BBS: where the post named by key is now: its board's list (bbs_dir),
  * its position there (bbs_index) and its record (into *bbs_header, room by
  * the caller), so that a bof_post_ref_t can be made of them, e.g. from an
  * ID (bof_bbs_get_post_key()). Errors: couldnt_find_community,
@@ -604,7 +604,7 @@ typedef struct bof_found_post_t {
 bof_error_t bof_bbs_find_post(const bof_post_key_t *key,
                               bof_found_post_t *out);
 
-/* PTT: the version of the content of a post as read, like an ETag: its
+/* BBS: the version of the content of a post as read, like an ETag: its
  * first size bytes, by their hash. The file of a post is its body followed
  * by lines appended later (comments); a change of the content made from a
  * version checks that those bytes are still there, and keeps the lines
@@ -627,7 +627,7 @@ bof_error_t bof_bbs_get_post_body(const bof_post_ref_t *post,
 typedef struct bof_delete_post_t {
     bof_post_ref_t post;
     int deleted;            /* must be 1: see bof_bbs_restore_post() */
-    /* PTT: keep a record (with bbs_title) in the list instead of dropping
+    /* BBS: keep a record (with bbs_title) in the list instead of dropping
      * it, as boards with many readers do. */
     int bbs_keep_record;
     const char *bbs_title;  /* NULL or "": the default for deleted posts */
@@ -700,7 +700,7 @@ typedef struct bof_create_post_t {
     /* The crosspost is not counted against the limits of crossposts (see
      * bof_check_crosspost()). */
     int bbs_crosspost_exempt;
-    /* PTT: the site signature of bbs_content_path: where it was posted
+    /* BBS: the site signature of bbs_content_path: where it was posted
      * from, as the origin line shows it (e.g. "1.2.3.4 (TW)"), and its web
      * address; NULL: none (the content may have its own). Files get them
      * after "--"; nest.svc keeps them apart, so editing never touches
@@ -741,7 +741,7 @@ typedef struct bof_remove_posts_t {
     uint16_t bbs_keep_modes;
     int bbs_keep_record;
     const char *reason;     /* may be NULL */
-    /* PTT: the record of this action for the modlog of the board, written
+    /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
@@ -855,7 +855,7 @@ bof_error_t bof_get_crosspost_parent(const bof_actor_t *actor,
                                      const bof_get_crosspost_parent_t *req,
                                      bof_post_key_t *out);
 
-/* PTT: whether the actor may crosspost a post to a board, before it is
+/* BBS: whether the actor may crosspost a post to a board, before it is
  * copied (Lemmy and Reddit have no such limits). A crosspost of a crosspost
  * counts as one of the original: one copy per board and none back to the
  * board of the original, for good; and, within a day, at most so many
@@ -879,19 +879,19 @@ bof_error_t bof_check_crosspost(const bof_actor_t *actor,
                                 const bof_check_crosspost_t *req,
                                 bof_check_crosspost_response_t *out);
 
-/* PTT: whether the content of a post is still of version ver (see
+/* BBS: whether the content of a post is still of version ver (see
  * bof_bbs_get_post_body()), to tell early that an edit would fail. */
 int bof_bbs_post_version_matches(const bof_post_ref_t *post,
                                  const bof_post_version_t *ver);
 
-/* PTT: the file to read a post from, up to date, into path (a backend that
+/* BBS: the file to read a post from, up to date, into path (a backend that
  * keeps posts elsewhere writes it first, as a cache of them), so that the
  * UI reads posts without knowing where they are kept. Errors:
  * couldnt_find_post. */
 bof_error_t bof_bbs_get_post_file(const bof_post_ref_t *post, char *path,
                                   size_t sz);
 
-/* PTT: the earlier versions of a post the time capsule keeps (Discourse's
+/* BBS: the earlier versions of a post the time capsule keeps (Discourse's
  * post_revisions; Lemmy keeps none): how many (*count; 1 is the oldest),
  * and the file to read version rev from. Also for a post deleted or
  * removed, by its record in the recycle bin (bof_bbs_list_archived_posts()).
@@ -901,7 +901,7 @@ bof_error_t bof_bbs_get_post_revisions(const bof_post_ref_t *post,
 bof_error_t bof_bbs_get_post_revision_file(const bof_post_ref_t *post,
                                            int rev, char *path, size_t sz);
 
-/* PTT: what is known of those versions, oldest first, from the start-th
+/* BBS: what is known of those versions, oldest first, from the start-th
  * (0 is the oldest) up to limit; bbs_total is how many are kept. As
  * Discourse's post_revisions (and bof_comment_revision_t): its number
  * (as bof_bbs_get_post_revision_file() takes it), when it was saved and
@@ -931,7 +931,7 @@ bof_error_t bof_bbs_list_post_revisions(
     const bof_bbs_list_post_revisions_t *req,
     bof_bbs_list_post_revisions_response_t *out);
 
-/* PTT: the posts deleted or removed from a list (its recycle bin), as the
+/* BBS: the posts deleted or removed from a list (its recycle bin), as the
  * time capsule keeps them (the files backend) or nest.svc does (after
  * those the time capsule archived before it): their records from the
  * start-th (0 is the oldest), up to limit, and how many it keeps
@@ -953,13 +953,13 @@ bof_error_t bof_bbs_list_archived_posts(
     const bof_bbs_list_archived_posts_t *req,
     bof_bbs_list_archived_posts_response_t *out);
 
-/* PTT: names a new post of community before it is created (e.g. to put its
+/* BBS: names a new post of community before it is created (e.g. to put its
  * address, which comes from the name, in its content): its file name and
  * date into fh, the rest of fh kept. The name is taken until
  * bof_create_post() uses it. Errors: couldnt_find_community. */
 bof_error_t bof_bbs_name_post(const char *community, struct fileheader_t *fh);
 
-/* PTT: the header a post of the BBS starts with, as its editor writes it:
+/* BBS: the header a post of the BBS starts with, as its editor writes it:
  * the lines of its author (with nickname) and board (none if community is
  * NULL, as for mails), title and time, each ending with a newline, into buf.
  * Returns the length, or -1 if it does not fit. */
@@ -967,11 +967,11 @@ int bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
                                const char *nickname, const char *community,
                                const char *title, int32_t when);
 
-/* PTT: the line that ends a post of the BBS (after "--"): the site and
+/* BBS: the line that ends a post of the BBS (after "--"): the site and
  * where it was posted from. Returns the length, or -1 if it does not fit. */
 int bof_bbs_format_post_origin(char *buf, size_t sz, const char *from);
 
-/* PTT: puts a deleted or removed post back from the archive (the time
+/* BBS: puts a deleted or removed post back from the archive (the time
  * capsule, or nest.svc; its recycle bin lists the archived records) into
  * its list, in place of its record if only its file was gone, or else in
  * the order of time (a tombstone it left stays).
@@ -1001,7 +1001,7 @@ bof_error_t bof_bbs_restore_post(const bof_actor_t *actor,
                                  const bof_bbs_restore_post_t *req,
                                  bof_post_response_t *out);
 
-/* Lemmy's EditPost: the title, the body, and (PTT) other fields of the
+/* Lemmy's EditPost: the title, the body, and (BBS) other fields of the
  * record. */
 typedef struct bof_edit_post_t {
     bof_post_ref_t post;
@@ -1014,20 +1014,20 @@ typedef struct bof_edit_post_t {
      * nothing changes (couldnt_update_post) and the file stays. */
     const char *bbs_body_path;
     const bof_post_version_t *bbs_body_version;
-    /* PTT, for sysops and the editor: NULL or 0 leaves them unchanged. */
+    /* BBS, for sysops and the editor: NULL or 0 leaves them unchanged. */
     int32_t bbs_modified;      /* when the content was last changed (with a
                                 * body: 0 for when it is saved) */
     const char *bbs_owner;     /* the author shown in the list */
     const char *bbs_date;      /* the date shown in the list */
     const int32_t *bbs_money;  /* fileheader_t.multi */
-    /* PTT: do not keep the old body in the time capsule, for changes made
+    /* BBS: do not keep the old body in the time capsule, for changes made
      * by the system that come often (a petition signed). Lemmy keeps no
      * revisions at all; Discourse (post_revisions) skips them for such
      * changes too. */
     int bbs_no_revision;
-    /* PTT: for a change by moderators, as in bof_lock_post_t (no reason). */
+    /* BBS: for a change by moderators, as in bof_lock_post_t (no reason). */
     const struct bof_modlog_t *bbs_modlog;
-    /* PTT: the "edited by ..." line of the site signature: nest.svc keeps
+    /* BBS: the "edited by ..." line of the site signature: nest.svc keeps
      * it there, apart from the body, in place of those of the edits
      * before; NULL keeps them. Lemmy shows an edit by post.updated alone. */
     const char *bbs_edit_mark;
@@ -1037,7 +1037,7 @@ bof_error_t bof_edit_post(const bof_actor_t *actor,
                           const bof_edit_post_t *req,
                           bof_post_response_t *out);
 
-/* PTT: marks of a post that Lemmy does not have: FILE_MARKED (m, kept),
+/* BBS: marks of a post that Lemmy does not have: FILE_MARKED (m, kept),
  * FILE_SOLVED (L) and FILE_SUSPICIOUS. Discourse has "solved"; none of
  * them is in Lemmy or Reddit. */
 typedef struct bof_bbs_set_post_modes_t {
@@ -1057,7 +1057,7 @@ typedef struct bof_lock_post_t {
     bof_post_ref_t post;
     int locked;
     const char *reason;        /* may be NULL */
-    /* PTT: the record of this action for the modlog of the board, written
+    /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
@@ -1080,13 +1080,13 @@ bof_error_t bof_feature_post(const bof_actor_t *actor,
                              const bof_feature_post_t *req,
                              bof_post_response_t *out);
 
-/* PTT: sets the score of a post (its net votes in the list) back to 0,
+/* BBS: sets the score of a post (its net votes in the list) back to 0,
  * noting who did it at the end of the post. Neither Lemmy nor Reddit lets
  * moderators do this. */
 typedef struct bof_bbs_reset_post_score_t {
     bof_post_ref_t post;
     const char *reason;        /* may be NULL */
-    /* PTT: the record of this action for the modlog of the board, written
+    /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
@@ -1096,7 +1096,7 @@ bof_error_t bof_bbs_reset_post_score(const bof_actor_t *actor,
                                      const bof_bbs_reset_post_score_t *req,
                                      bof_post_response_t *out);
 
-/* PTT: masks the lines of a post that have pattern (at least 2 bytes, in
+/* BBS: masks the lines of a post that have pattern (at least 2 bytes, in
  * the text without color codes), as moderators of some boards may. None of
  * Lemmy, Reddit or Discourse has it; the nearest is Discourse's staff edit
  * with an edit reason. Each such line becomes a mark, a note of who, when
@@ -1108,7 +1108,7 @@ typedef struct bof_bbs_mask_post_t {
     bof_post_ref_t post;       /* bbs_index is not checked (may be 0) */
     const char *pattern;
     const char *reason;        /* may be NULL */
-    /* PTT: the record of this action for the modlog of the board, written
+    /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
@@ -1220,7 +1220,7 @@ typedef struct bof_comment_t {
 
 #define BOF_COMMENT_EDITED_MARK '~'
 
-/* PTT: a comment of the BBS is one line as wide as the screen: its mark
+/* BBS: a comment of the BBS is one line as wide as the screen: its mark
  * (push, boo or arrow by vote: +1, -1, 0), the author as shown
  * (author_shown: the userid, padded for aligned boards, or the nickname
  * of an angel), what was typed, where from (from; NULL if the board does
@@ -1307,7 +1307,7 @@ typedef struct bof_remove_comment_t {
     const char *bbs_author;    /* the BBS userid who commented */
     const char *bbs_content;   /* what the comment says */
     const char *reason;        /* may be NULL */
-    /* PTT: the record of this action for the modlog of the board, written
+    /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
@@ -1443,10 +1443,10 @@ int bof_bbs_post_is_unread(int community_id, const char *fname,
                            int32_t modified);
 int bof_bbs_post_unread_time(int community_id, int32_t ftime,
                              int32_t modified);
-/* PTT: marks a whole board read (or unread), or read up to a time. */
+/* BBS: marks a whole board read (or unread), or read up to a time. */
 void bof_bbs_mark_community_read(int community_id, int is_all_read);
 void bof_bbs_mark_community_read_until(int community_id, int32_t t);
-/* PTT: a time read nearest to ftime, newer (forward) or older, into
+/* BBS: a time read nearest to ftime, newer (forward) or older, into
  * *result: 1 found, 0 none, -1 no marks for the board. Marks are ranges,
  * so the caller looks for the first post read from there. */
 int bof_bbs_search_read(int community_id, int32_t ftime, int forward,
@@ -1465,12 +1465,12 @@ void bof_bbs_read_marks_probe(const char *userid, int32_t published,
 int bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
                                    const void *brc3, size_t len);
 
-/* PTT: whether readmark.svc failed this session (CONFIG_READMARK): it
+/* BBS: whether readmark.svc failed this session (CONFIG_READMARK): it
  * could not be reached, or gave no answer in 1s and then 5s more. Every
  * post then counts as read; what is read is kept and saved at the end if
  * it answers by then. For the caller to tell the person, once. */
 int bof_bbs_read_marks_unavailable(void);
-/* PTT: fn is called before asking readmark.svc again, for longer, as it
+/* BBS: fn is called before asking readmark.svc again, for longer, as it
  * gave no answer in 1s: to tell the person to wait. */
 void bof_bbs_read_marks_on_slow(void (*fn)(void));
 
@@ -1530,7 +1530,7 @@ typedef struct bof_create_report_t {
     const char *bbs_comment_text;  /* the comment's, as read */
     const char *reason;
     int violates_instance_rules;
-    /* PTT: the lines of the post marked (1-based, of its body, as
+    /* BBS: the lines of the post marked (1-based, of its body, as
      * bof_bbs_get_post_body() gives it) and what they say. */
     int bbs_line_from, bbs_line_to;
     const char *bbs_lines;
@@ -1577,7 +1577,7 @@ bof_error_t bof_resolve_report(const bof_actor_t *actor,
                                const bof_resolve_report_t *req,
                                bof_report_t *out);
 
-/* PTT: resolves (or opens again) every report of a post and its comments
+/* BBS: resolves (or opens again) every report of a post and its comments
  * (bbs_floor 0), or of the comment at bbs_floor; *count (if not NULL) gets
  * how many changed. Lemmy resolves the reports of what is removed this
  * way (bof does so after bof_remove_post(), bof_lock_post() and
@@ -1774,7 +1774,7 @@ bof_error_t bof_mark_private_message_as_read(const bof_actor_t *actor,
 bof_error_t bof_bbs_mark_all_private_messages_as_read(const bof_actor_t *actor,
                                                       const char *mailbox);
 
-/* PTT: sets and clears bits of the filemode of a mail (FILE_MARKED,
+/* BBS: sets and clears bits of the filemode of a mail (FILE_MARKED,
  * FILE_REPLIED); the record goes to *bbs_header (if given). */
 bof_error_t bof_bbs_set_private_message_modes(const bof_actor_t *actor,
                                               const bof_private_message_ref_t *pm,
@@ -1788,7 +1788,7 @@ bof_error_t bof_delete_private_message(const bof_actor_t *actor,
                                        const bof_private_message_ref_t *pm,
                                        int deleted);
 
-/* PTT: deletes the mails of a mailbox that bbs_selected() picks (index
+/* BBS: deletes the mails of a mailbox that bbs_selected() picks (index
  * 1-based), but those with bits of bbs_keep_modes; bbs_removed() is told
  * of each. Returns the number deleted in *deleted. */
 bof_error_t bof_bbs_delete_private_messages(
@@ -1813,29 +1813,29 @@ bof_error_t bof_get_private_messages(const bof_get_private_messages_t *req,
                                      bof_private_message_t *out, int *count,
                                      int *total);
 
-/* PTT: the counts of a mailbox: its mails, those unread (Lemmy's
+/* BBS: the counts of a mailbox: its mails, those unread (Lemmy's
  * GetUnreadCount, private_messages) and those in its trash; each only if
  * asked (not NULL). A mailbox never written counts 0. With the files, mails
  * are the records of .DIR, as the limits of mailboxes count them. */
 bof_error_t bof_bbs_get_mailbox_counts(const char *mailbox, int *mails,
                                        int *unread, int *trash);
 
-/* PTT: the content of a mail (also of the trash) into the file path. */
+/* BBS: the content of a mail (also of the trash) into the file path. */
 bof_error_t bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
                                              const char *path);
 
-/* PTT: the content of a mail (as in the home) as a file to read, its path in
+/* BBS: the content of a mail (as in the home) as a file to read, its path in
  * path: the file cache of mailbox.svc or the file in the home (*shared = 1:
  * do not change or remove it), or a copy in tmp/<pid>/ (*shared = 0). */
 bof_error_t bof_bbs_private_message_path(const bof_private_message_ref_t *pm,
                                          char *path, size_t sz, int *shared);
 
-/* PTT: makes the list of a mailbox again (.DIR): from mailbox.svc, or from the
+/* BBS: makes the list of a mailbox again (.DIR): from mailbox.svc, or from the
  * files (bin/buildir). */
 bof_error_t bof_bbs_rebuild_mailbox(const bof_actor_t *actor,
                                     const char *mailbox);
 
-/* PTT: what the API was given, a mail being written to a file first (e.g.
+/* BBS: what the API was given, a mail being written to a file first (e.g.
  * as it is made): bof_bbs_mail_begin() opens it (NULL if it cannot), and
  * bof_bbs_mail_end() creates the mail from it with req (its bbs_file is
  * set) and removes it; bof_bbs_mail_abort() just removes it. */
@@ -1848,7 +1848,7 @@ bof_error_t bof_bbs_mail_end(bof_bbs_mail_t *m, const bof_actor_t *actor,
                              bof_create_private_message_t *req,
                              bof_private_message_t *out);
 void bof_bbs_mail_abort(bof_bbs_mail_t *m);
-/* PTT: bof_bbs_mail_end() into the mailbox of the account recipient (in
+/* BBS: bof_bbs_mail_end() into the mailbox of the account recipient (in
  * any case), from the system: bbs_owner shown, no creator. Returns 0, or -1
  * if it failed (and the file is removed). */
 int bof_bbs_mail_to(bof_bbs_mail_t *m, const char *recipient,
