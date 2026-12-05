@@ -111,6 +111,7 @@ static int rdmk_lazy;  // boards are loaded one by one (readmark.svc)
 // RDMK_SVC_SLOW_TIMEOUT): every post counts as read, what is read is still
 // kept and saved (if it answers by then) at the end.
 static int rdmk_down;
+static rdmk_time_t rdmk_fresh, rdmk_saved;  // when loaded, and last saved
 static int rdmk_svc_timeout = RDMK_SVC_TIMEOUT;  // ms; tests shorten them
 static int rdmk_svc_slow_timeout = RDMK_SVC_SLOW_TIMEOUT;
 static void (*rdmk_on_slow)(void);
@@ -1066,6 +1067,7 @@ bof_bbs_read_marks_initialize(void)
     if (rdmk_loaded)
         return 1;
     rdmk_loaded = 1;
+    rdmk_fresh = (rdmk_time_t)time4(NULL);
     rdmk_load();
     return 0;
 }
@@ -1116,16 +1118,208 @@ bof_bbs_read_marks_enter(int bbs_board_id)
     return b->nrange + (b->w ? 1 : 0) + (b->reset ? 1 : 0);
 }
 
+// --------------------------------------------------------------------------
+// The persons a gateway keeps (bof_bbs_read_marks_cache())
+
+typedef struct {
+    char userid[IDLEN + 1];
+    int savable, loaded, lazy, down;
+    rdmk_time_t login, published, expire, t0, fresh, saved;
+    uint32_t curr, nbits;
+    rdmk_set_t marks;
+    unsigned char *bits;
+} rdmk_session_t;
+
+// Those kept besides the person in session, least recently used first.
+static rdmk_session_t *rdmk_kept;
+static int rdmk_nkept, rdmk_max_kept, rdmk_reload_secs;
+
+// Moves the person in session into *s, leaving none in session.
+static void
+rdmk_stash(rdmk_session_t *s)
+{
+    strlcpy(s->userid, rdmk_userid, sizeof(s->userid));
+    s->savable = rdmk_savable;
+    s->loaded = rdmk_loaded;
+    s->lazy = rdmk_lazy;
+    s->down = rdmk_down;
+    s->login = rdmk_login;
+    s->published = rdmk_published;
+    s->expire = rdmk_expire;
+    s->t0 = rdmk_t0;
+    s->fresh = rdmk_fresh;
+    s->saved = rdmk_saved;
+    s->curr = rdmk_curr;
+    s->nbits = rdmk_nbits;
+    s->marks = rdmk_marks;
+    s->bits = rdmk_bits;
+    rdmk_userid[0] = '\0';
+    rdmk_savable = rdmk_loaded = rdmk_lazy = rdmk_down = 0;
+    rdmk_login = rdmk_published = rdmk_expire = rdmk_t0 = 0;
+    rdmk_fresh = rdmk_saved = 0;
+    rdmk_curr = rdmk_nbits = 0;
+    memset(&rdmk_marks, 0, sizeof(rdmk_marks));
+    rdmk_bits = NULL;
+}
+
+// Makes *s the person in session (none must be).
+static void
+rdmk_unstash(const rdmk_session_t *s)
+{
+    strlcpy(rdmk_userid, s->userid, sizeof(rdmk_userid));
+    rdmk_savable = s->savable;
+    rdmk_loaded = s->loaded;
+    rdmk_lazy = s->lazy;
+    rdmk_down = s->down;
+    rdmk_login = s->login;
+    rdmk_published = s->published;
+    rdmk_expire = s->expire;
+    rdmk_t0 = s->t0;
+    rdmk_fresh = s->fresh;
+    rdmk_saved = s->saved;
+    rdmk_curr = s->curr;
+    rdmk_nbits = s->nbits;
+    rdmk_marks = s->marks;
+    rdmk_bits = s->bits;
+}
+
+// Runs fn with *s as the person in session.
+static void
+rdmk_with(rdmk_session_t *s, void (*fn)(void))
+{
+    rdmk_session_t cur;
+
+    rdmk_stash(&cur);
+    rdmk_unstash(s);
+    fn();
+    rdmk_stash(s);
+    rdmk_unstash(&cur);
+}
+
+static void
+rdmk_save_now(void)
+{
+    rdmk_save();
+    rdmk_saved = (rdmk_time_t)time4(NULL);
+}
+
+// Drops the kept person i, saving what changed.
+static void
+rdmk_drop_kept(int i)
+{
+    rdmk_with(&rdmk_kept[i], bof_bbs_read_marks_finalize);
+    memmove(&rdmk_kept[i], &rdmk_kept[i + 1],
+            (rdmk_nkept - i - 1) * sizeof(rdmk_session_t));
+    rdmk_nkept--;
+}
+
+// Loads the marks again (merged) if kept longer than rdmk_reload_secs, for
+// what other sessions of the person read meanwhile.
+static void
+rdmk_refresh(void)
+{
+    rdmk_time_t now = (rdmk_time_t)time4(NULL);
+
+    if (!rdmk_reload_secs || !rdmk_loaded ||
+        now - rdmk_fresh < (rdmk_time_t)rdmk_reload_secs)
+        return;
+    rdmk_fresh = now;
+    if (rdmk_lazy) {
+        // Boards are asked for again when needed.
+        for (int i = 0; i < rdmk_marks.n; i++)
+            rdmk_marks.v[i].loaded = 0;
+        free(rdmk_bits);
+        rdmk_bits = NULL;
+        rdmk_nbits = 0;
+        rdmk_down = 0;
+    }
+    rdmk_load();
+}
+
+void
+bof_bbs_read_marks_cache(int persons, int reload_secs)
+{
+    rdmk_session_t *v;
+
+    if (persons < 0)
+        persons = 0;
+    while (rdmk_nkept > persons)
+        rdmk_drop_kept(0);
+    if (!persons) {
+        free(rdmk_kept);
+        rdmk_kept = NULL;
+    } else if ((v = realloc(rdmk_kept, persons * sizeof(*v)))) {
+        rdmk_kept = v;
+    } else {
+        persons = rdmk_nkept;
+    }
+    rdmk_max_kept = persons;
+    rdmk_reload_secs = reload_secs > 0 ? reload_secs : 0;
+}
+
+void
+bof_bbs_read_marks_flush(int older_than)
+{
+    rdmk_time_t now = (rdmk_time_t)time4(NULL);
+
+    for (int i = 0; i < rdmk_nkept; i++)
+        if (now - rdmk_kept[i].saved >= (rdmk_time_t)older_than)
+            rdmk_with(&rdmk_kept[i], rdmk_save_now);
+    if (now - rdmk_saved >= (rdmk_time_t)older_than)
+        rdmk_save_now();
+}
+
 void
 bof_bbs_read_marks_switch(const char *userid, int savable,
                           int32_t login_time, int32_t published)
 {
-    if (strcasecmp(rdmk_userid, userid ? userid : "") == 0 &&
-        rdmk_login == (rdmk_time_t)login_time && rdmk_savable == savable &&
-        rdmk_published == (rdmk_time_t)published)
+    const char *id = userid ? userid : "";
+    rdmk_session_t next;
+    int i, found;
+
+    // The same person (with a cache, whatever its login and savable).
+    if (strcasecmp(rdmk_userid, id) == 0 &&
+        rdmk_published == (rdmk_time_t)published &&
+        (rdmk_max_kept || (rdmk_login == (rdmk_time_t)login_time &&
+                           rdmk_savable == savable))) {
+        bof_bbs_read_marks_set_person(userid, savable, login_time, published);
+        rdmk_refresh();
         return;
-    bof_bbs_read_marks_finalize();
-    rdmk_curr = 0;
+    }
+    if (!rdmk_max_kept) {
+        bof_bbs_read_marks_finalize();
+        rdmk_curr = 0;
+        bof_bbs_read_marks_set_person(userid, savable, login_time, published);
+        return;
+    }
+
+    // The next person out of those kept, then the one in session kept.
+    for (i = 0; i < rdmk_nkept; i++)
+        if (strcasecmp(rdmk_kept[i].userid, id) == 0 &&
+            rdmk_kept[i].published == (rdmk_time_t)published)
+            break;
+    if ((found = i < rdmk_nkept)) {
+        next = rdmk_kept[i];
+        memmove(&rdmk_kept[i], &rdmk_kept[i + 1],
+                (rdmk_nkept - i - 1) * sizeof(rdmk_session_t));
+        rdmk_nkept--;
+    }
+    if (rdmk_userid[0]) {
+        if (rdmk_nkept == rdmk_max_kept)
+            rdmk_drop_kept(0);
+        rdmk_stash(&rdmk_kept[rdmk_nkept++]);
+    } else {
+        bof_bbs_read_marks_finalize();
+        rdmk_curr = 0;
+        rdmk_down = 0;
+    }
+    if (found) {
+        rdmk_unstash(&next);
+        rdmk_refresh();
+    } else {
+        rdmk_down = 0;
+        rdmk_saved = (rdmk_time_t)time4(NULL);
+    }
     bof_bbs_read_marks_set_person(userid, savable, login_time, published);
 }
 

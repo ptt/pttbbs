@@ -385,6 +385,81 @@ test_toggles(void)
     free(o.p);
 }
 
+// A gateway keeping the marks of many persons (bof_bbs_read_marks_cache()).
+static void
+test_cache(void)
+{
+    char dir[] = "/tmp/test_readmarks.XXXXXX", cwd[PATHLEN];
+    const int32_t pub = NOW - 1000 * DAY_SECONDS;
+    rdmk_session_t tmp;
+
+    if (!getcwd(cwd, sizeof(cwd)) || !mkdtemp(dir) || chdir(dir) != 0) {
+        EXPECT(!"mkdtemp");
+        return;
+    }
+    mkdir("home", 0755);
+    mkdir("home/t", 0755);
+    mkdir("home/t/tester", 0755);
+    mkdir("home/t/tiger", 0755);
+    mkdir("home/t/toad", 0755);
+    start("tester");
+    bof_bbs_read_marks_cache(1, 60);
+
+    // tester is kept, not saved, when tiger comes.
+    bof_bbs_read_marks_enter(3);
+    read_post(3, NOW - 100, 0);
+    bof_bbs_read_marks_switch("tiger", 1, NOW, pub);
+    EXPECT(access("home/t/tester/.readmark", F_OK) != 0);
+    bof_bbs_read_marks_enter(3);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
+    read_post(3, NOW - 90, 0);
+
+    // Back to tester as it was; then toad drops tiger, the least recently
+    // used, which is saved.
+    bof_bbs_read_marks_switch("tester", 1, NOW, pub);
+    EXPECT_INT(rdmk_curr, 3);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 90, 0), 1);
+    EXPECT_INT(rdmk_nkept, 1);
+    bof_bbs_read_marks_switch("toad", 1, NOW, pub);
+    EXPECT(access("home/t/tiger/.readmark", F_OK) == 0);
+    EXPECT_INT(rdmk_nkept, 1);
+    EXPECT_STR(rdmk_kept[0].userid, "tester");
+
+    // flush saves those kept and the one in session.
+    bof_bbs_read_marks_flush(0);
+    EXPECT(access("home/t/tester/.readmark", F_OK) == 0);
+
+    // Another session of tester (e.g. telnet) reads meanwhile: seen once
+    // the kept marks are older than reload_secs, merged with tester's own.
+    rdmk_stash(&tmp);
+    bof_bbs_read_marks_set_person("tester", 1, NOW, pub);
+    bof_bbs_read_marks_enter(4);
+    read_post(4, NOW - 200, 0);
+    bof_bbs_read_marks_finalize();
+    rdmk_curr = 0;
+    rdmk_userid[0] = '\0';
+    rdmk_unstash(&tmp);
+    bof_bbs_read_marks_switch("tester", 1, NOW, pub);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 1);
+    bof_bbs_read_marks_switch("toad", 1, NOW, pub);
+    rdmk_kept[0].fresh -= 61;
+    bof_bbs_read_marks_switch("tester", 1, NOW, pub);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    // The same person at another login stays in session.
+    bof_bbs_read_marks_switch("tester", 1, NOW + 5, pub);
+    EXPECT_INT(rdmk_nkept, 1);
+    EXPECT_STR(rdmk_userid, "tester");
+
+    // No cache: all saved and dropped.
+    bof_bbs_read_marks_cache(0, 0);
+    EXPECT_INT(rdmk_nkept, 0);
+    bof_bbs_read_marks_finalize();
+    bof_bbs_read_marks_release();
+    EXPECT_INT(chdir(cwd), 0);
+}
+
 static void
 test_search(void)
 {
@@ -736,6 +811,33 @@ test_svc_roundtrip(void)
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
     bof_bbs_read_marks_release();
 
+    // A gateway keeping persons: another session's reads are merged when
+    // a kept person's boards are loaded again.
+    {
+        const int32_t pub = NOW - 1000 * DAY_SECONDS;
+        rdmk_session_t tmp;
+
+        start("svctest");
+        bof_bbs_read_marks_cache(1, 60);
+        bof_bbs_read_marks_enter(5);
+        EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 300, 0), 1);
+        bof_bbs_read_marks_switch("svctest2", 1, NOW, pub);
+        rdmk_stash(&tmp);
+        bof_bbs_read_marks_set_person("svctest", 1, NOW, pub);
+        bof_bbs_read_marks_enter(5);
+        read_post(5, NOW - 300, 0);
+        bof_bbs_read_marks_finalize();
+        rdmk_curr = 0;
+        rdmk_userid[0] = '\0';
+        rdmk_unstash(&tmp);
+        rdmk_kept[0].fresh -= 61;
+        bof_bbs_read_marks_switch("svctest", 1, NOW, pub);
+        EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 300, 0), 0);
+        bof_bbs_read_marks_cache(0, 0);
+        bof_bbs_read_marks_finalize();
+        bof_bbs_read_marks_release();
+    }
+
     // CONFIG_READMARK_TEST: brc records merged, then asked for.
     {
         unsigned char rec[6 + 8];
@@ -774,6 +876,7 @@ main(void)
     RUN(test_merge);
     RUN(test_encode_decode);
     RUN(test_toggles);
+    RUN(test_cache);
     RUN(test_search);
     RUN(test_seen);
     RUN(test_unread_bits);

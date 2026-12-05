@@ -1436,6 +1436,16 @@ int bof_bbs_read_marks_enter(int bbs_board_id);
  * the person; a gateway may keep the calls of one person together. */
 void bof_bbs_read_marks_switch(const char *userid, int savable,
                                int32_t login_time, int32_t published);
+/* For a gateway: keep the marks of up to persons others than the one in
+ * session, so that switching back to one neither saves nor loads them;
+ * what changed is saved when one is dropped (the least recently used) or
+ * by bof_bbs_read_marks_flush(). Marks loaded more than reload_secs ago
+ * are loaded again on a switch (merged, as saving merges too), for what
+ * other sessions of the person read. persons 0 (as at first): none kept. */
+void bof_bbs_read_marks_cache(int persons, int reload_secs);
+/* Saves what changed of the persons kept and the one in session, if last
+ * saved at least older_than seconds ago: on a timer, and with 0 at exit. */
+void bof_bbs_read_marks_flush(int older_than);
 
 /* Lemmy's MarkPostAsRead, for the person in session: the posts post_ids
  * (needs a backend with IDs) or, from a BBS UI, the post bbs_post_file of

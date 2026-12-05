@@ -132,9 +132,11 @@ uses BoF the same way `mbbsd` does:
   session): a server serializes its calls (one lock) or runs them in
   worker processes. The read marks (`readmarks.c`) are those of one
   person at a time: before the calls of a user, a gateway makes them its
-  person with `bof_bbs_read_marks_switch()`, which saves those of the
-  one before (keeping the calls of one person together saves loading
-  them again).
+  person with `bof_bbs_read_marks_switch()`. It saves those of the one
+  before, unless the gateway keeps persons (`bof_bbs_read_marks_cache()`:
+  the least recently used are saved when dropped, the rest by
+  `bof_bbs_read_marks_flush()` on a timer and at exit); calls of one
+  person kept in one worker then rarely load or save them.
 - **IDs.** Lemmy's IDs are nest.svc's, so a gateway needs it as the
   backend. A post ID gives its key (`bof_bbs_get_post_key()`), the key
   where it is now (`bof_bbs_find_post()`), which makes the
