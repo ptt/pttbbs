@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"pttbbs/readmark/marks"
 	"pttbbs/readmark/store"
 	"pttbbs/svcctl"
 )
@@ -160,4 +162,68 @@ func dailyBackup(c client, bbsHome string, args []string) (rc int) {
 		fmt.Println("Note: without -dest the backup is on the same disk as the data.")
 	}
 	return rc
+}
+
+// extractBackup prints the read marks of a person in a backup (or writes
+// them as a .readmark with -o), or lists the persons: read only, without
+// readmark.svc.
+func extractBackup(args []string) error {
+	fset := flag.NewFlagSet("extract-backup", flag.ContinueOnError)
+	fset.Usage = func() {
+		fmt.Fprintln(fset.Output(), "Usage: readmark.ctl extract-backup [-o file] <userid> <backup_dir>")
+		fmt.Fprintln(fset.Output(), "       readmark.ctl extract-backup -list <backup_dir>")
+		fset.PrintDefaults()
+	}
+	out := fset.String("o", "", "write a new .readmark `file` (as home/<c>/<id>/.readmark) instead of printing")
+	list := fset.Bool("list", false, "list the people of the backup instead")
+	if err := fset.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if (*list && fset.NArg() != 1) || (!*list && fset.NArg() != 2) {
+		fset.Usage()
+		os.Exit(2)
+	}
+	bk, err := store.OpenBackup(fset.Arg(fset.NArg() - 1))
+	if err != nil {
+		return err
+	}
+	defer bk.Close()
+	if *list {
+		ps, err := bk.Persons()
+		for _, p := range ps {
+			fmt.Printf("%-12s published %d  %d boards\n", p.ID, p.Published, p.Boards)
+		}
+		return err
+	}
+	p, boards, err := bk.Marks(fset.Arg(0))
+	if err != nil {
+		return err
+	}
+	if len(boards) == 0 {
+		return fmt.Errorf("%s: no read marks in %s", fset.Arg(0), fset.Arg(1))
+	}
+	if *out == "" {
+		fmt.Printf("%s: published %d, %d boards\n", p.ID, p.Published, len(boards))
+		printBoards(boards)
+		return nil
+	}
+	// The format of mergeFile, written new.
+	data := binary.LittleEndian.AppendUint32([]byte("RMK3"), p.Published)
+	boards = marks.Trim(boards, store.MaxBytes)
+	for _, b := range boards {
+		data = b.Append(data)
+	}
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Printf("%d boards of %s written into %s\n", len(boards), p.ID, *out)
+	return nil
 }

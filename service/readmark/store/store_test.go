@@ -475,6 +475,20 @@ func TestBackup(t *testing.T) {
 	if err != nil || !rep.OK() || rep.Persons != 1 || rep.Boards != 2 {
 		t.Fatalf("VerifyBackup: %+v, %v", rep, err)
 	}
+	bk, err := OpenBackup(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps, err := bk.Persons(); err != nil || len(ps) != 1 || ps[0] != (BackupPerson{"tester", 1, 2}) {
+		t.Errorf("Persons: %+v, %v", ps, err)
+	}
+	if p, bs, err := bk.Marks("Tester"); err != nil || p.Published != 1 || len(bs) != 2 || bs[1].BID != 2 {
+		t.Errorf("Marks: %+v %+v, %v", p, bs, err)
+	}
+	if _, bs, err := bk.Marks("nobody"); err != nil || len(bs) != 0 {
+		t.Errorf("Marks(nobody): %+v, %v", bs, err)
+	}
+	bk.Close()
 	// The backup inside the database does not bother it.
 	if s, err = OpenWith(db, Options{WALDir: wal}); err != nil {
 		t.Fatalf("reopen: %v", err)

@@ -54,6 +54,9 @@ commands:
                        for cron: checkpoint, copy, verify, prune
                        ([backup] of etc/readmark.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
+  extract-backup [-o file] <userid> <dir> | -list <dir>
+                       prints the read marks of userid in a backup (as dump),
+                       or writes them as a .readmark; -list lists the people
 `)
 	os.Exit(2)
 }
@@ -123,6 +126,8 @@ func main() {
 		}
 	case "daily-backup":
 		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
+	case "extract-backup":
+		err = extractBackup(args[1:])
 	case "verify-backup":
 		if len(args) != 2 {
 			usage()
@@ -196,6 +201,12 @@ func dump(c client, id string) error {
 	if err != nil {
 		return err
 	}
+	printBoards(boards)
+	return nil
+}
+
+// printBoards prints boards by bid, as dump does.
+func printBoards(boards []marks.Board) {
 	sort.Slice(boards, func(i, j int) bool { return boards[i].BID < boards[j].BID })
 	for _, b := range boards {
 		fmt.Printf("board %d: w=%s reset=%s ranges=%d recent=%d toggles=%d\n",
@@ -207,7 +218,6 @@ func dump(c client, id string) error {
 			fmt.Printf("  %s unread=%v at %s\n", fmtTime(g.Create), g.Unread, fmtTime(g.At))
 		}
 	}
-	return nil
 }
 
 // brc3Files finds the .brc3 of each user: <brcstore>/<xx>/<yy>/brc.<id>,

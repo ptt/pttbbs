@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cockroachdb/pebble"
 
@@ -60,10 +61,7 @@ func (r *Report) OK() bool { return r.NProblems == 0 }
 // VerifyBackup opens a backup read only (without readmark.svc) and checks
 // that every row decodes.
 func VerifyBackup(dir string) (*Report, error) {
-	if _, err := os.Stat(filepath.Join(dir, "CURRENT")); err != nil {
-		return nil, fmt.Errorf("%s: not a database: %w", dir, err)
-	}
-	db, err := pebble.Open(dir, &pebble.Options{ReadOnly: true, Comparer: comparer()})
+	db, err := openBackup(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -114,4 +112,101 @@ func VerifyBackup(dir string) (*Report, error) {
 		rep.problem("no layout")
 	}
 	return rep, nil
+}
+
+func openBackup(dir string) (*pebble.DB, error) {
+	if _, err := os.Stat(filepath.Join(dir, "CURRENT")); err != nil {
+		return nil, fmt.Errorf("%s: not a database: %w", dir, err)
+	}
+	return pebble.Open(dir, &pebble.Options{ReadOnly: true, Comparer: comparer()})
+}
+
+// Backup is a backup opened read only, without readmark.svc
+// (readmark.ctl extract-backup).
+type Backup struct{ db *pebble.DB }
+
+// BackupPerson is a person with marks in a backup; Published is 0 if not
+// known (marks imported from .brc3 before the person came).
+type BackupPerson struct {
+	ID        string
+	Published uint32
+	Boards    int
+}
+
+// OpenBackup opens a backup read only.
+func OpenBackup(dir string) (*Backup, error) {
+	db, err := openBackup(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Backup{db}, nil
+}
+
+func (b *Backup) Close() error { return b.db.Close() }
+
+// Persons lists the persons with marks, by userid.
+func (b *Backup) Persons() ([]BackupPerson, error) {
+	it, err := b.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'m'}, UpperBound: []byte{'m' + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	var out []BackupPerson
+	for it.First(); it.Valid(); it.Next() {
+		k := it.Key()
+		if len(k) < 1+1+4 || k[len(k)-5] != 0 {
+			continue
+		}
+		id := string(k[1 : len(k)-5])
+		if n := len(out); n > 0 && out[n-1].ID == id {
+			out[n-1].Boards++
+			continue
+		}
+		p, err := b.person(id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, BackupPerson{ID: id, Published: p.published, Boards: 1})
+	}
+	return out, it.Error()
+}
+
+func (b *Backup) person(id string) (person, error) {
+	v, closer, err := b.db.Get(personKey(id))
+	if err == pebble.ErrNotFound {
+		return person{bytes: -1}, nil
+	}
+	if err != nil {
+		return person{}, err
+	}
+	defer closer.Close()
+	return decodePerson(v), nil
+}
+
+// Marks returns the boards of userid as kept (none expired or trimmed),
+// with the published of the person.
+func (b *Backup) Marks(id string) (BackupPerson, []marks.Board, error) {
+	if !ValidUser(id) {
+		return BackupPerson{}, nil, ErrBadUser
+	}
+	id = strings.ToLower(id)
+	p, err := b.person(id)
+	if err != nil {
+		return BackupPerson{}, nil, err
+	}
+	pre := boardPrefix(id)
+	it, err := b.db.NewIter(&pebble.IterOptions{LowerBound: pre, UpperBound: prefixEnd(pre)})
+	if err != nil {
+		return BackupPerson{}, nil, err
+	}
+	defer it.Close()
+	var boards []marks.Board
+	for it.First(); it.Valid(); it.Next() {
+		bs, err := marks.Decode(it.Value())
+		if err != nil || len(bs) != 1 {
+			return BackupPerson{}, nil, fmt.Errorf("%s: board key %x does not decode (%v)", id, it.Key(), err)
+		}
+		boards = append(boards, bs[0])
+	}
+	return BackupPerson{ID: id, Published: p.published, Boards: len(boards)}, boards, it.Error()
 }
