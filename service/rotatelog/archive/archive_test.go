@@ -74,6 +74,18 @@ func TestPaths(t *testing.T) {
 	if got := Newest(home, "none"); got != "" {
 		t.Errorf("Newest(none) = %s", got)
 	}
+	rel = nil
+	for _, p := range All(home, "usies") {
+		r, _ := filepath.Rel(home, p)
+		rel = append(rel, r)
+	}
+	want = "adm/2026/usies/usies-20261123 " + want + " adm/2027/usies/usies-20270101.zst"
+	if strings.Join(rel, " ") != want {
+		t.Errorf("All = %v", rel)
+	}
+	if got := All(home, "none"); len(got) != 0 {
+		t.Errorf("All(none) = %v", got)
+	}
 }
 
 func TestOpen(t *testing.T) {

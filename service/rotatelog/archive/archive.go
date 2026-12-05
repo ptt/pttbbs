@@ -139,19 +139,37 @@ func Of(home, name string, day time.Time) []string {
 	return out
 }
 
+// years gives the years under adm/, oldest first.
+func years(home string) []int {
+	ents, err := os.ReadDir(filepath.Join(home, Root))
+	if err != nil {
+		return nil
+	}
+	var ys []int
+	for _, e := range ents {
+		if y, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
+			ys = append(ys, y)
+		}
+	}
+	sort.Ints(ys)
+	return ys
+}
+
+// All gives every archive of name (full paths), oldest first.
+func All(home, name string) []string {
+	var out []string
+	for _, y := range years(home) {
+		for _, e := range list(home, name, y) {
+			out = append(out, e.path)
+		}
+	}
+	return out
+}
+
 // Newest gives the newest archive of name (full path): of the latest day,
 // the last one; "" if there is none.
 func Newest(home, name string) string {
-	ents, err := os.ReadDir(filepath.Join(home, Root))
-	if err != nil {
-		return ""
-	}
-	var years []int
-	for _, e := range ents {
-		if y, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
-			years = append(years, y)
-		}
-	}
+	years := years(home)
 	sort.Sort(sort.Reverse(sort.IntSlice(years)))
 	for _, y := range years {
 		if l := list(home, name, y); len(l) > 0 {
