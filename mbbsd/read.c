@@ -208,7 +208,7 @@ read_view_ensure_window(read_ctx_t *cx, int start_disp_ln, int count)
     if (new_base < 0)
         new_base = 0;
 
-    int bid = (currstat != RMAIL && currboard[0] && currbid > 0) ? currbid : 0;
+    int bid = cx->bid;
     int total = cx->view.total;
     int loaded = search_predicates_window(currdirect, bid,
                                           cx->sr_preds, cx->sr_pred_count,
@@ -486,7 +486,7 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
     }
 
     if((currmode & MODE_SELECT) ||
-	    (currstat == RMAIL))
+	    !(cx->src->caps & READ_CAP_AID))
     {
 	move(21, 0);
 	clrtobot();
@@ -732,7 +732,7 @@ ask_score_predicate(fileheader_predicate_t *pred, int sr_mode)
 
 static int
 ask_filter_predicate(fileheader_predicate_t *pred, int prev_modes, int sr_mode,
-		     const fileheader_t *fh, int *success)
+		     const fileheader_t *fh, unsigned caps, int *success)
 {
     memset(pred, 0, sizeof(*pred));
     char * const keyword = pred->keyword;
@@ -763,10 +763,10 @@ ask_filter_predicate(fileheader_predicate_t *pred, int prev_modes, int sr_mode,
 	}
     } else if ((sr_mode & (RS_SCORE | RS_COMMENTS)) &&
 	       IS_ENABLED(CONFIG_RATING)) {
-	if (currstat == RMAIL || !ask_score_predicate(pred, sr_mode))
+	if (!(caps & READ_CAP_SCORE) || !ask_score_predicate(pred, sr_mode))
 	    return READ_REDRAW;
     } else if (sr_mode & RS_SCORE) {
-	if (currstat == RMAIL ||
+	if (!(caps & READ_CAP_SCORE) ||
 	    !getdata(b_lines, 0, (currmode & MODE_SELECT) ?
 		     "增加條件 推文數: " :
 		     "搜尋推文數高於多少 (<0則搜噓文數) 的文章: ",
@@ -775,7 +775,7 @@ ask_filter_predicate(fileheader_predicate_t *pred, int prev_modes, int sr_mode,
 	    (pred->score = atoi(keyword)) == 0)
 	    return READ_REDRAW;
     } else if (sr_mode & RS_COMMENTS) {
-	if (currstat == RMAIL ||
+	if (!(caps & READ_CAP_SCORE) ||
 	    !getdata(b_lines, 0, (currmode & MODE_SELECT) ?
 		     "增加條件 推文數: " :
 		     "搜尋推文數高於多少的文章: ",
@@ -784,7 +784,7 @@ ask_filter_predicate(fileheader_predicate_t *pred, int prev_modes, int sr_mode,
 	    return READ_REDRAW;
 	pred->score = pred->comments;
     } else if (sr_mode & RS_MONEY) {
-	if (currstat == RMAIL ||
+	if (!(caps & READ_CAP_SCORE) ||
 	    !getdata(b_lines, 0, (currmode & MODE_SELECT) ?
 		      "增加條件 文章價格: ":"搜尋價格高於多少的文章: ",
 		      keyword, 7, NUMECHO) ||
@@ -827,7 +827,8 @@ select_read(read_ctx_t *cx, int sr_mode)
 
     fileheader_predicate_t predicate;
     int success = 0;
-    int ui_ret = ask_filter_predicate(&predicate, cx->sr_mode_mask, sr_mode, fh, &success);
+    int ui_ret = ask_filter_predicate(&predicate, cx->sr_mode_mask, sr_mode, fh,
+                                      cx->src->caps, &success);
     if (!success)
         return ui_ret;
     // 'Z' may have switched between the score and the comments.
@@ -854,7 +855,7 @@ select_read(read_ctx_t *cx, int sr_mode)
         next_pred_count = cx->sr_pred_count + 1;
     }
 
-    int bid = (currstat != RMAIL && currboard[0] && currbid > 0) ? currbid : 0;
+    int bid = cx->bid;
     {
         uint32_t cc = get_client_code();
         int is_exempt = HasUserPerm(ACTIVITY_EXEMPT_PERMS);
@@ -981,7 +982,7 @@ read_view_load_physical_range(read_ctx_t *cx, const char *direct,
                  * in-place edits (soft-delete corpses, rating/mark changes) are handled
                  * by reloading the window and Attempt 1 backfill without nuking board caches. */
                 if (structural_stale) {
-                    int bid = (currstat != RMAIL && currboard[0] && currbid > 0) ? currbid : 0;
+                    int bid = cx->bid;
                     search_svc_invalidate(direct, bid);
                 }
                 cx->view.remap_count = 0;
@@ -1435,12 +1436,8 @@ read_cmd_tag(cmd_ctx_t *ctx) {
     int row = ctx->curr - ctx->base;
     if (row < 0 || row >= cx->entries)
         return 0;
-    if ((currstat & RMAIL && TagBoard != 0) ||
-        (!(currstat & RMAIL) && TagBoard != cx->bid)) {
-        if (currstat & RMAIL)
-            TagBoard = 0;
-        else
-            TagBoard = cx->bid;
+    if (TagBoard != cx->bid) {
+        TagBoard = cx->bid;  // tags are of one list: a board, or 0 the mailbox
         ClearTagList();
     }
     if (ToggleTagItem(&headers[row])) {
@@ -1468,12 +1465,8 @@ read_cmd_tag_thread(cmd_ctx_t *ctx) {
     if (row >= 0 && row < cx->entries) {
         STRLCPY(currtitle, subject(headers[row].title));
     }
-    if ((currstat & RMAIL && TagBoard != 0) ||
-        (!(currstat & RMAIL) && TagBoard != cx->bid)) {
-        if (currstat & RMAIL)
-            TagBoard = 0;
-        else
-            TagBoard = cx->bid;
+    if (TagBoard != cx->bid) {
+        TagBoard = cx->bid;  // tags are of one list: a board, or 0 the mailbox
         ClearTagList();
     }
     read_apply_mode(cx, ctx, TagThreadView(cx, currdirect));
@@ -1721,7 +1714,7 @@ read_loader(PSB_CTX *psbctx)
 
     if (psbctx->cmd.reload) {
         if (currmode & MODE_SELECT) {
-            int bid = (currstat != RMAIL && currboard[0] && currbid > 0) ? currbid : 0;
+            int bid = cx->bid;
             if (!cx->sr_just_selected && cx->sr_pred_count > 0 &&
                 sr_needs_reload_rpc(cx, currdirect, bid)) {
                 int total = 0;
