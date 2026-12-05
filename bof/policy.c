@@ -128,7 +128,7 @@ bof_bbs_can_read(const bof_person_t *p, const bof_community_t *c,
     // Hidden boards: for the friends of the board, unless it only hides
     // posting (as the BBS always did).
     if (c->bbs_attr & BRD_HIDE) {
-        if (usernum_of(p) > 0 && is_hidden_board_friend(c->bbs_id,
+        if (usernum_of(p) > 0 && is_hidden_board_friend(c->bbs_board_id,
                                                         usernum_of(p)))
             return allow(rule);
         if (c->bbs_attr & BRD_POSTMASK)
@@ -169,7 +169,7 @@ bof_bbs_post_permission(const bof_person_t *p, const bof_community_t *c,
     if (c->bbs_attr & BRD_HIDE)
         return allow(rule);
     if ((c->bbs_attr & BRD_RESTRICTEDPOST) &&
-        !is_hidden_board_friend(c->bbs_id, usernum_of(p)))
+        !is_hidden_board_friend(c->bbs_board_id, usernum_of(p)))
         return deny(rule, BOF_BBS_RULE_RESTRICTED, BOF_ERR_BBS_NOT_ALLOWED);
     level = c->bbs_level;
     // With a ticket unpaid, only in the boards about tickets.

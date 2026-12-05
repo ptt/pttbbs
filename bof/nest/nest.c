@@ -2270,7 +2270,7 @@ nest_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     bof_error_t err = bof_fs_edit_community(NULL, actor, req);
 
     if (err == BOF_OK)
-        mirror_slot(req->bbs_id);
+        mirror_slot(req->bbs_board_id);
     return err;
 }
 
@@ -2283,7 +2283,7 @@ nest_create_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     bof_error_t err = bof_fs_create_community(NULL, actor, req, &res);
 
     if (err == BOF_OK)
-        mirror_slot(res.bbs_id);
+        mirror_slot(res.bbs_board_id);
     if (out)
         *out = res;
     return err;

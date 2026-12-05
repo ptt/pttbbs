@@ -217,7 +217,8 @@ int main(void)
                     allbrd[i].brdname, old_bm, new_bm);
 
             // Through BoF: .BRD, the board cache, and the backend.
-            bof_edit_community_t ed = { .bbs_id = i + 1, .bbs_header = &allbrd[i] };
+            bof_edit_community_t ed = {
+                .bbs_board_id = i + 1, .bbs_header = &allbrd[i] };
 	    if (bof_edit_community(NULL, &ed) != BOF_OK) {
 		printf("Update Board Failed: %s\n", allbrd[i].brdname);
 	    }

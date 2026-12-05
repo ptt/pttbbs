@@ -9,7 +9,7 @@
  * `brc` in BBS source repo. The `readmark.ctl import-brc3` can migrate from
  * existing brc records.
  *
- * Per board (community ID) a mark keeps:
+ * Per board (bbs_board_id, its place in the board cache) a mark keeps:
  *   w       every post created at or before w is read (0: none);
  *   ranges  [lo, hi]: every post of the board created in it is read (posts
  *           of other boards in between do not matter); newest first,
@@ -988,16 +988,16 @@ bof_bbs_read_marks_finalize(void)
 }
 
 int
-bof_bbs_read_marks_enter(int community_id)
+bof_bbs_read_marks_enter(int bbs_board_id)
 {
     const rdmk_board_t *b;
 
     bof_bbs_read_marks_initialize();
-    if ((uint32_t)community_id != rdmk_curr) {
+    if ((uint32_t)bbs_board_id != rdmk_curr) {
         bof_bbs_read_marks_update();
-        rdmk_curr = community_id;
+        rdmk_curr = bbs_board_id;
     }
-    if (!(b = rdmk_need(community_id)))
+    if (!(b = rdmk_need(bbs_board_id)))
         return 0;
     return b->nrange + (b->w ? 1 : 0) + (b->reset ? 1 : 0);
 }
@@ -1016,19 +1016,19 @@ bof_bbs_read_marks_switch(const char *userid, int savable,
 }
 
 int
-bof_mark_post_as_read(int community_id, const char *fname, int32_t modified)
+bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
 {
     rdmk_board_t *b;
     rdmk_time_t t;
     int i;
 
-    if ((uint32_t)community_id != rdmk_curr)
+    if ((uint32_t)bbs_board_id != rdmk_curr)
         return -1;
     if (!rdmk_savable)
         return 0;
     bof_bbs_read_marks_initialize();
     t = (rdmk_time_t)get_fhdr_stamp_ts(fname);
-    if (!t || t <= rdmk_expire || !(b = rdmk_need(community_id)))
+    if (!t || t <= rdmk_expire || !(b = rdmk_need(bbs_board_id)))
         return 0;
 
     for (i = 0; i < b->nrecent; i++)
@@ -1056,7 +1056,7 @@ bof_mark_post_as_read(int community_id, const char *fname, int32_t modified)
 }
 
 int
-bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
+bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
 {
     const rdmk_board_t *b;
     rdmk_time_t t = (rdmk_time_t)ftime, m = (rdmk_time_t)modified, seen;
@@ -1065,16 +1065,16 @@ bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
     if (t <= rdmk_expire || rdmk_down)
         return 0;
     // The last post of a board not touched (the board list): the bits.
-    if (rdmk_lazy && !m && rdmk_bits && community_id >= 1 &&
-        (uint32_t)community_id <= rdmk_nbits &&
-        rdmk_last_post(community_id) == t &&
-        !rdmk_find_in(&rdmk_marks, community_id, NULL)) {
-        int i = community_id - 1;
+    if (rdmk_lazy && !m && rdmk_bits && bbs_board_id >= 1 &&
+        (uint32_t)bbs_board_id <= rdmk_nbits &&
+        rdmk_last_post(bbs_board_id) == t &&
+        !rdmk_find_in(&rdmk_marks, bbs_board_id, NULL)) {
+        int i = bbs_board_id - 1;
         if (t >= rdmk_t0)
             return 1;  // made since: not read before
         return (rdmk_bits[i / 8] >> (i % 8)) & 1;
     }
-    if (!(b = rdmk_need(community_id)) || !rdmk_covered_seen(b, t, &seen))
+    if (!(b = rdmk_need(bbs_board_id)) || !rdmk_covered_seen(b, t, &seen))
         return 1;
     if (!m || time4_is_invalid(modified))
         return 0;
@@ -1090,19 +1090,19 @@ bof_bbs_post_unread_time(int community_id, int32_t ftime, int32_t modified)
 }
 
 int
-bof_bbs_post_is_unread(int community_id, const char *fname, int32_t modified)
+bof_bbs_post_is_unread(int bbs_board_id, const char *fname, int32_t modified)
 {
-    return bof_bbs_post_unread_time(community_id, get_fhdr_stamp_ts(fname),
+    return bof_bbs_post_unread_time(bbs_board_id, get_fhdr_stamp_ts(fname),
                                     modified);
 }
 
 static void
-rdmk_reset(int community_id, rdmk_time_t w)
+rdmk_reset(int bbs_board_id, rdmk_time_t w)
 {
     rdmk_board_t *b;
 
     bof_bbs_read_marks_initialize();
-    if (!(b = rdmk_get_in(&rdmk_marks, community_id)))
+    if (!(b = rdmk_get_in(&rdmk_marks, bbs_board_id)))
         return;
     b->reset = (rdmk_time_t)time4(NULL);
     b->w = w;
@@ -1113,28 +1113,28 @@ rdmk_reset(int community_id, rdmk_time_t w)
 }
 
 void
-bof_bbs_mark_community_read(int community_id, int is_all_read)
+bof_bbs_mark_community_read(int bbs_board_id, int is_all_read)
 {
-    rdmk_reset(community_id, is_all_read ? (rdmk_time_t)time4(NULL) : 0);
+    rdmk_reset(bbs_board_id, is_all_read ? (rdmk_time_t)time4(NULL) : 0);
 }
 
 void
-bof_bbs_mark_community_read_until(int community_id, int32_t t)
+bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t)
 {
-    rdmk_reset(community_id, (rdmk_time_t)t);
+    rdmk_reset(bbs_board_id, (rdmk_time_t)t);
 }
 
 void
 bof_bbs_read_marks_probe(const char *userid, int32_t published,
-                         int community_id)
+                         int bbs_board_id)
 {
     char hdr[80];
 
     if (!userid || !is_validuserid(userid))
         return;
-    if (community_id > 0)
+    if (bbs_board_id > 0)
         snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %d\n", userid,
-                 (rdmk_time_t)published, community_id);
+                 (rdmk_time_t)published, bbs_board_id);
     else
         snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", userid,
                  (rdmk_time_t)published);
@@ -1200,7 +1200,7 @@ rdmk_rename_person(const char *from, const char *to)
 // The result is a bound (a time read nearest to ftime); posts are not kept
 // one by one, so the caller looks for the first post read from there.
 int
-bof_bbs_search_read(int community_id, int32_t ftime, int forward,
+bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
                     int32_t *result)
 {
     const rdmk_board_t *b;
@@ -1208,7 +1208,7 @@ bof_bbs_search_read(int community_id, int32_t ftime, int forward,
     int i;
 
     bof_bbs_read_marks_initialize();
-    if (!(b = rdmk_need(community_id)))
+    if (!(b = rdmk_need(bbs_board_id)))
         return -1;
     if (rdmk_down) {  // all read: the next post either way
         if (forward ? t == UINT32_MAX : !t)

@@ -130,7 +130,7 @@ test_communities(void)
     EXPECT_STR(c.title, "the first");
     EXPECT_INT(c.nsfw, 1);
     EXPECT_INT(c.hidden, 0);
-    EXPECT_INT(c.bbs_id, 1);
+    EXPECT_INT(c.bbs_board_id, 1);
     EXPECT_INT(c.bbs_post_limit_logins, 3);
     EXPECT_INT(c.nmoderators, 1);
     EXPECT(c.moderators[0] == ((uint64_t)1700000000 << 32 | 5));
@@ -219,7 +219,7 @@ test_rules(void)
     bof_community_t at;
     EXPECT_OK(bof_bbs_get_community_at(2, &at));
     EXPECT_STR(at.name, "Hidden");
-    EXPECT_INT(at.bbs_id, 2);
+    EXPECT_INT(at.bbs_board_id, 2);
     EXPECT(at.id == 0);
     EXPECT_INT(bof_bbs_get_community_at(0, &at),
                BOF_ERR_COULDNT_FIND_COMMUNITY);

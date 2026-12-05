@@ -29,7 +29,7 @@ bof_error_t
 bof_fs_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                       const bof_edit_community_t *req)
 {
-    return write_header(req->bbs_id, req->bbs_header);
+    return write_header(req->bbs_board_id, req->bbs_header);
 }
 
 bof_error_t
@@ -39,12 +39,12 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
                         bof_create_community_response_t *out)
 {
     boardheader_t bh;
-    int bid = req->bbs_id;
+    int bid = req->bbs_board_id;
 
     if (bid > 0) {
         bof_error_t err = write_header(bid, req->bbs_header);
         if (err == BOF_OK && out)
-            out->bbs_id = bid;
+            out->bbs_board_id = bid;
         return err;
     }
     // After the last slot; the board cache is loaded again.
@@ -55,7 +55,7 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
     addbrd_touchcache();
     bid = num_boards();
     if (out)
-        out->bbs_id = bid;
+        out->bbs_board_id = bid;
     return BOF_OK;
 }
 

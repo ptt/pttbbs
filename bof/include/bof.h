@@ -189,7 +189,7 @@ typedef struct bof_community_t {
      * once it is removed), its attributes (brdattr) and the permissions to
      * read it (level), whether the system keeps it read only, and the
      * limits for posting (as the board header keeps them). */
-    int bbs_id;
+    int bbs_board_id;
     uint32_t bbs_attr;
     uint32_t bbs_level;
     int bbs_read_only;
@@ -204,11 +204,11 @@ typedef struct bof_community_t {
  * process of the BBS attaches it). Errors: couldnt_find_community. */
 bof_error_t bof_get_community(const char *name, bof_community_t *out);
 
-/* BBS: the same by its place in the board cache (bbs_id, 1-based), for a
+/* BBS: the same by its place in the board cache (bbs_board_id, 1-based), for a
  * user interface going through all of them (the lists of boards); its id
  * is left 0, as the backend may have to be asked (bof_bbs_community_id()).
  * Errors: couldnt_find_community. */
-bof_error_t bof_bbs_get_community_at(int bbs_id, bof_community_t *out);
+bof_error_t bof_bbs_get_community_at(int bbs_board_id, bof_community_t *out);
 
 /* Lemmy's ListCommunities, in the order of the board cache, page by page;
  * hidden boards and boards with a reading level only if bbs_all (the
@@ -239,7 +239,7 @@ bof_error_t bof_bbs_community_id(const char *name, bof_community_id_t *id);
 struct boardheader_t;
 
 /* Lemmy's EditCommunity: PTT gives the whole board header (boardheader_t,
- * as the caller made it) of slot bbs_id (1-based) of .BRD, and bof writes
+ * as the caller made it) of slot bbs_board_id (1-based) of .BRD, and bof writes
  * it into .BRD and the board cache, and tells the backend (nest.svc mirrors
  * the slot). The caller keeps what else goes with it (sorting the board
  * cache, ...). The slot may also hold what is not a community: a link to a
@@ -247,7 +247,7 @@ struct boardheader_t;
  * moderators of the board may do it too. Errors: invalid_body_field,
  * couldnt_update_community. */
 typedef struct bof_edit_community_t {
-    int bbs_id;
+    int bbs_board_id;
     const struct boardheader_t *bbs_header;
 } bof_edit_community_t;
 
@@ -255,15 +255,15 @@ bof_error_t bof_edit_community(const bof_actor_t *actor,
                                const bof_edit_community_t *req);
 
 /* Lemmy's CreateCommunity: as bof_edit_community(), into a free slot the
- * caller chose (bbs_id), or with bbs_id 0 into a new slot after the last;
- * *out gets the slot. */
+ * caller chose (bbs_board_id), or with bbs_board_id 0 into a new slot after
+ * the last; *out gets the slot. */
 typedef struct bof_create_community_t {
-    int bbs_id;                /* 0: a new slot */
+    int bbs_board_id;                /* 0: a new slot */
     const struct boardheader_t *bbs_header;
 } bof_create_community_t;
 
 typedef struct bof_create_community_response_t {
-    int bbs_id;
+    int bbs_board_id;
 } bof_create_community_response_t;
 
 bof_error_t bof_create_community(const bof_actor_t *actor,
@@ -426,11 +426,11 @@ typedef enum bof_bbs_rule_t {
 int bof_bbs_is_moderator(const bof_person_t *person,
                          const bof_community_t *community);
 
-/* BBS: the same for the community at bbs_id in the board cache (as
+/* BBS: the same for the community at bbs_board_id in the board cache (as
  * bof_bbs_get_community_at()), reading only its moderators: for checks
  * repeated over many boards, such as walking up the groups. 0 if there is
  * no such community. */
-int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_id);
+int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_board_id);
 
 /* BBS: the groups of boards (a board is in a group, and groups in groups)
  * have moderators too, as Discourse's category moderators (Lemmy has no
@@ -460,10 +460,10 @@ bof_error_t bof_bbs_can_read(const bof_person_t *person,
                              const bof_community_t *community,
                              bof_bbs_rule_t *rule);
 
-/* BBS: the same for the community at bbs_id in the board cache (as
+/* BBS: the same for the community at bbs_board_id in the board cache (as
  * bof_bbs_get_community_at()), filling only what the rules read: for
  * the lists of boards, which check every board. */
-bof_error_t bof_bbs_can_read_at(const bof_person_t *person, int bbs_id,
+bof_error_t bof_bbs_can_read_at(const bof_person_t *person, int bbs_board_id,
                                 bof_bbs_rule_t *rule);
 
 /* BBS: whether person may post in community, by its permissions (the
@@ -1407,12 +1407,12 @@ bof_error_t bof_get_post(const bof_get_post_t *req,
                          bof_get_post_response_t *out);
 
 /* Which posts a person has read (Lemmy's post_read), kept for the person
- * in session (one per process): per board (by its ID, Lemmy's
- * community_id), ranges of posts read and an "all read up to" time (see
- * readmarks.c). Posts made a year before login count as read. They are
- * loaded when first needed and the boards changed are merged into what is
- * kept (readmark.svc with CONFIG_READMARK, else a file in the home) by
- * bof_bbs_read_marks_finalize(). The session is PTT's (Lemmy keeps
+ * in session (one per process): per board (by bbs_board_id, as the files
+ * backend has no community.id), ranges of posts read and an "all read up
+ * to" time (see readmarks.c). Posts made a year before login count as read.
+ * They are loaded when first needed and the boards changed are merged into
+ * what is kept (readmark.svc with CONFIG_READMARK, else a file in the home)
+ * by bof_bbs_read_marks_finalize(). The session is PTT's (Lemmy keeps
  * post_read in its database), hence bbs_. published is the account's
  * (firstlogin; 0 if not known): marks of an older account of the same
  * name are dropped. */
@@ -1423,7 +1423,7 @@ void bof_bbs_read_marks_update(void);     /* done with the board entered */
 void bof_bbs_read_marks_finalize(void);   /* saves and releases */
 void bof_bbs_read_marks_release(void);
 /* Makes community the board read now. Returns 0 if it has no marks. */
-int bof_bbs_read_marks_enter(int community_id);
+int bof_bbs_read_marks_enter(int bbs_board_id);
 /* For a gateway serving many persons one call at a time: makes userid the
  * person in session, saving the marks of the one before (finalize) if it
  * was another; nothing if it is the same. Each switch loads the marks of
@@ -1432,32 +1432,32 @@ void bof_bbs_read_marks_switch(const char *userid, int savable,
                                int32_t login_time, int32_t published);
 
 /* Lemmy's MarkPostAsRead (read: true), for the post with file name fname
- * changed at modified, on the board entered. Returns -1 if community_id is
+ * changed at modified, on the board entered. Returns -1 if bbs_board_id is
  * not that board. */
-int bof_mark_post_as_read(int community_id, const char *fname,
+int bof_mark_post_as_read(int bbs_board_id, const char *fname,
                           int32_t modified);
 /* Whether a post is unread (Lemmy's read: false): 0 read, 1 unread, 2 read
  * but changed since (PTT's; Lemmy has no such state). By its file name, or
  * by the time in it. */
-int bof_bbs_post_is_unread(int community_id, const char *fname,
+int bof_bbs_post_is_unread(int bbs_board_id, const char *fname,
                            int32_t modified);
-int bof_bbs_post_unread_time(int community_id, int32_t ftime,
+int bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime,
                              int32_t modified);
 /* BBS: marks a whole board read (or unread), or read up to a time. */
-void bof_bbs_mark_community_read(int community_id, int is_all_read);
-void bof_bbs_mark_community_read_until(int community_id, int32_t t);
+void bof_bbs_mark_community_read(int bbs_board_id, int is_all_read);
+void bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t);
 /* BBS: a time read nearest to ftime, newer (forward) or older, into
  * *result: 1 found, 0 none, -1 no marks for the board. Marks are ranges,
  * so the caller looks for the first post read from there. */
-int bof_bbs_search_read(int community_id, int32_t ftime, int forward,
+int bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
                         int32_t *result);
 
 /* PTT: puts readmark.svc under the load of a site still on the read
  * records of mbbsd (CONFIG_READMARK_TEST): asks what a session would
- * (community_id 0: the boards unread, at login; else a board, entering
+ * (bbs_board_id 0: the boards unread, at login; else a board, entering
  * it), not waiting for the answer. */
 void bof_bbs_read_marks_probe(const char *userid, int32_t published,
-                              int community_id);
+                              int bbs_board_id);
 
 /* PTT: merges read records of mbbsd/brc.c into readmark.svc: brc3 is as a
  * .brc3 (per board bid u32, n u16, n * (create u32, modified u32)).

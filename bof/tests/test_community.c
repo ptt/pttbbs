@@ -69,14 +69,14 @@ test_board_headers(void)
     boardheader_t bh = { 0 };
     bof_create_community_t cr = { .bbs_header = &bh };
     bof_create_community_response_t res;
-    bof_edit_community_t ed = { .bbs_id = 1, .bbs_header = &bh };
+    bof_edit_community_t ed = { .bbs_board_id = 1, .bbs_header = &bh };
 
     // A new board, after the last slot: in .BRD and the board cache.
     strlcpy(bh.brdname, "Alpha", sizeof(bh.brdname));
     strlcpy(bh.desc, "first", sizeof(bh.desc));
     bh.moderators[0].unum = 7;
     EXPECT_OK(bof_create_community(&sysop, &cr, &res));
-    EXPECT_INT(res.bbs_id, 1);
+    EXPECT_INT(res.bbs_board_id, 1);
     EXPECT_STR(slot(1)->desc, "first");
     EXPECT_STR(getbcache(1)->brdname, "Alpha");
     EXPECT_INT(SHM->Bnumber, 1);
@@ -96,9 +96,9 @@ test_board_headers(void)
     EXPECT_STR(slot(1)->brdname, "");
 
     // Not a slot, nor a board name.
-    ed.bbs_id = 0;
+    ed.bbs_board_id = 0;
     EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
-    ed.bbs_id = 1;
+    ed.bbs_board_id = 1;
     strlcpy(bh.brdname, "../x", sizeof(bh.brdname));
     EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
     EXPECT_INT(bof_create_community(&sysop, &cr, &res),
@@ -110,12 +110,12 @@ test_board_headers(void)
     strlcpy(bh.brdname, "Beta", sizeof(bh.brdname));
     EXPECT_OK(bof_create_community(&sysop, &cr, &res));
     strlcpy(bh.brdname, "Z9", sizeof(bh.brdname));
-    substitute_record(FN_BOARD, &bh, sizeof(bh), res.bbs_id);
-    reset_board(res.bbs_id);
-    ed.bbs_id = res.bbs_id;
+    substitute_record(FN_BOARD, &bh, sizeof(bh), res.bbs_board_id);
+    reset_board(res.bbs_board_id);
+    ed.bbs_board_id = res.bbs_board_id;
     bh.brdattr |= BRD_COMMENT_READONLY;
     EXPECT_OK(bof_edit_community(&sysop, &ed));
-    EXPECT_INT(slot(res.bbs_id)->brdattr & BRD_COMMENT_READONLY,
+    EXPECT_INT(slot(res.bbs_board_id)->brdattr & BRD_COMMENT_READONLY,
                BRD_COMMENT_READONLY);
     strlcpy(bh.brdname, "Z8", sizeof(bh.brdname));
     EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
@@ -130,7 +130,7 @@ test_board_headers(void)
     // Nor by a new name in an edit; the board itself may change its case.
     EXPECT_INT(bof_edit_community(&sysop, &ed),
                BOF_ERR_COMMUNITY_ALREADY_EXISTS);
-    ed.bbs_id = res.bbs_id;
+    ed.bbs_board_id = res.bbs_board_id;
     strlcpy(bh.brdname, "C_CHAT", sizeof(bh.brdname));
     EXPECT_OK(bof_edit_community(&sysop, &ed));
     // Older boards that clash still keep their names when edited.
@@ -138,7 +138,7 @@ test_board_headers(void)
     strlcpy(bh.brdname, "c.chat", sizeof(bh.brdname));
     append_record(FN_BOARD, &bh, sizeof(bh));
     addbrd_touchcache();
-    ed.bbs_id = num_boards();
+    ed.bbs_board_id = num_boards();
     bh.brdattr |= BRD_COMMENT_READONLY;
     EXPECT_OK(bof_edit_community(&sysop, &ed));
 }

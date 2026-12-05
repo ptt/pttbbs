@@ -129,7 +129,7 @@ int
 save_board_header(int bid, const boardheader_t *bh)
 {
     bof_actor_t me = mbbsd_user_actor();
-    bof_edit_community_t req = { .bbs_id = bid, .bbs_header = bh };
+    bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = bh };
     return bof_edit_community(&me, &req) == BOF_OK ? 0 : -1;
 }
 
@@ -139,7 +139,7 @@ int
 create_board_header(int bid, const boardheader_t *bh)
 {
     bof_actor_t me = mbbsd_user_actor();
-    bof_create_community_t req = { .bbs_id = bid, .bbs_header = bh };
+    bof_create_community_t req = { .bbs_board_id = bid, .bbs_header = bh };
     return bof_create_community(&me, &req, NULL) == BOF_OK ? 0 : -1;
 }
 
