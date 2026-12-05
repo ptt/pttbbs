@@ -867,6 +867,76 @@ test_get_posts(void)
         close(fd);
 }
 
+// Lemmy's PostView.read, from the read marks of the person in session.
+static void
+test_get_posts_read(void)
+{
+#if !IS_ENABLED(CONFIG_READMARK)
+    fileheader_t recs[64], got[4];
+    uint8_t rd[4], ch[4];
+    char f[3][32];
+    time4_t now = time4(NULL);
+    FILE *fp;
+    int n;
+
+    for (int i = 0; i < 3; i++) {
+        snprintf(f[i], sizeof(f[i]), "M.%d.A.%03d", (int)now - 300 + i * 100,
+                 900 + i);
+        make_post(f[i], "erin", "read", 0);
+    }
+    n = read_dir(recs, 64);
+    for (int i = n - 3; i < n; i++)
+        recs[i].modified = now - 10;
+    fp = fopen(DIRPATH, "w");
+    fwrite(recs, sizeof(fileheader_t), n, fp);
+    fclose(fp);
+
+    SHM = calloc(1, sizeof(SHM_t));
+    bcache = SHM->bcache;
+    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
+    strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
+    SHM->Bnumber = 1;
+    SHM->bsorted[0][0] = 0;
+    bof_bbs_read_marks_set_person("erin", 1, now, 0);
+    bof_bbs_read_marks_enter(1);
+    // The first read, the second read before it changed, the third not.
+    EXPECT_OK(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+        .bbs_board_id = 1, .bbs_post_file = f[0], .bbs_modified = now - 10,
+        .read = 1 }));
+    EXPECT_OK(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+        .bbs_board_id = 1, .bbs_post_file = f[1], .bbs_modified = now - 20,
+        .read = 1 }));
+
+    bof_get_posts_t req = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_start = n - 2,
+        .limit = 4,
+    };
+    bof_get_posts_response_t res = {
+        .posts = got, .read = rd, .bbs_changed = ch,
+    };
+    EXPECT_OK(bof_get_posts(&req, &res));
+    EXPECT_INT(res.count, 3);
+    EXPECT(rd[0] && !ch[0]);
+    EXPECT(rd[1] && ch[1]);
+    EXPECT(!rd[2] && !ch[2]);
+
+    bof_bbs_read_marks_set_person("erin", 0, now, 0);
+    bof_bbs_read_marks_finalize();
+    // Leave the board as it was for the tests after.
+    fp = fopen(DIRPATH, "w");
+    fwrite(recs, sizeof(fileheader_t), n - 3, fp);
+    fclose(fp);
+    for (int i = 0; i < 3; i++) {
+        char path[PATHLEN];
+        snprintf(path, sizeof(path), BDIR "/%s", f[i]);
+        unlink(path);
+    }
+    free(SHM);
+    SHM = NULL;
+    bcache = NULL;
+#endif
+}
+
 // Notes of removed comments written before they said STR_COMMENT_REMOVED_BY.
 static void
 test_old_removed_note(void)
@@ -1726,6 +1796,7 @@ main(void)
     RUN(test_remove_posts);
     RUN(test_modlog_with_actions);
     RUN(test_get_posts);
+    RUN(test_get_posts_read);
     RUN(test_edit_comment);
     RUN(test_reports);
     RUN(test_remove_post_modlog);

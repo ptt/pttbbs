@@ -1381,6 +1381,12 @@ typedef struct bof_get_posts_response_t {
     struct fileheader_t *posts;  /* room for limit records, by the caller */
     int count;                   /* how many were got */
     int bbs_total;               /* the posts in the list, not featured */
+    /* Lemmy's PostView.read of each, for the person in session (see the
+     * read marks), and BBS: read but changed since (Lemmy's
+     * unread_comments > 0; the BBS cannot count them). Room for limit, by
+     * the caller; NULL: not looked up (it may ask readmark.svc). */
+    uint8_t *read;
+    uint8_t *bbs_changed;
 } bof_get_posts_response_t;
 
 bof_error_t bof_get_posts(const bof_get_posts_t *req,

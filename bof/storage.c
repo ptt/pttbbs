@@ -976,9 +976,24 @@ bof_modlog_note_edit(const char *community, const bof_actor_t *actor)
 bof_error_t
 bof_get_posts(const bof_get_posts_t *req, bof_get_posts_response_t *out)
 {
+    bof_error_t err;
+    int bid;
+
     if (req->bbs_dir && !dir_in_community(req->community, req->bbs_dir))
         return BOF_ERR_INVALID_BODY_FIELD;
-    return READ(get_posts, req, out);
+    if ((err = READ(get_posts, req, out)) != BOF_OK ||
+        (!out->read && !out->bbs_changed))
+        return err;
+    bid = SHM && bcache ? getbnum(req->community) : 0;
+    for (int i = 0; i < out->count; i++) {
+        int v = bid ? bof_bbs_post_is_unread(bid, out->posts[i].filename,
+                                             out->posts[i].modified) : 1;
+        if (out->read)
+            out->read[i] = v != 1;
+        if (out->bbs_changed)
+            out->bbs_changed[i] = v == 2;
+    }
+    return BOF_OK;
 }
 
 bof_error_t
