@@ -140,3 +140,62 @@ func TestHasExpired(t *testing.T) {
 		t.Fatalf("Normalize dropped %+v", c)
 	}
 }
+
+func TestToggles(t *testing.T) {
+	b := Board{BID: 1, Ranges: []Range{{100, 200, 0}},
+		Toggles: []Toggle{{150, 10, true}, {150, 5, false}, {120, 7, false}, {50, 9, true}}}
+	b.Normalize(60, MaxRanges)
+	// The latest toggle of 150 (unread) wins; 50 expired.
+	if len(b.Toggles) != 2 || b.Toggles[0] != (Toggle{150, 10, true}) || b.Toggles[1] != (Toggle{120, 7, false}) {
+		t.Fatalf("toggles = %v", b.Toggles)
+	}
+	if b.Read(150) || !b.Read(120) || !b.Read(151) || b.Read(250) {
+		t.Fatal("Read")
+	}
+
+	// A later read again (another session) wins on merging; a later
+	// unread wins over an earlier read again.
+	other := Board{BID: 1, Ranges: []Range{{150, 150, 0}}, Toggles: []Toggle{{150, 20, false}, {120, 21, true}}}
+	Merge(&b, &other)
+	if !b.Read(150) || b.Read(120) {
+		t.Fatalf("merged toggles = %v", b.Toggles)
+	}
+
+	// A newer reset drops the toggles before it.
+	Merge(&b, &Board{BID: 1, Reset: 30, W: 300})
+	if len(b.Toggles) != 0 || !b.Read(120) {
+		t.Fatalf("after reset: %+v", b)
+	}
+
+	// At most MaxToggles, the latest.
+	b = Board{BID: 1}
+	for i := uint32(0); i < MaxToggles+5; i++ {
+		b.Toggles = append(b.Toggles, Toggle{1000 + i, 100 - i, true})
+	}
+	b.Normalize(0, MaxRanges)
+	if len(b.Toggles) != MaxToggles || b.Toggles[0].Create != 1000+MaxToggles-1 || b.Toggles[MaxToggles-1].Create != 1000 {
+		t.Fatalf("capped = %v", b.Toggles)
+	}
+}
+
+func TestEncodeToggles(t *testing.T) {
+	in := []Board{
+		{BID: 42, W: 100, Toggles: []Toggle{{300, 400, true}, {200, 401, false}}},
+		{BID: 43, W: 5},
+	}
+	p := Encode(in)
+	if len(p) != 20+2+2*9+20 || in[0].Size()+in[1].Size() != len(p) {
+		t.Fatalf("len = %d", len(p))
+	}
+	out, err := Decode(p)
+	if err != nil || len(out) != 2 || len(out[0].Toggles) != 2 || out[0].Toggles[0] != (Toggle{300, 400, true}) ||
+		out[0].Toggles[1] != (Toggle{200, 401, false}) || len(out[1].Toggles) != 0 || out[1].W != 5 {
+		t.Fatalf("got %+v, %v", out, err)
+	}
+	if _, err := Decode(p[:20+2+9]); err == nil {
+		t.Fatal("truncated toggles: no error")
+	}
+	if !out[0].HasExpired(300) || out[0].HasExpired(199) {
+		t.Fatal("HasExpired of toggles")
+	}
+}

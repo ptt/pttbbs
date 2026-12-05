@@ -896,7 +896,7 @@ func (s *Store) Unread(id string, published uint32, last []uint32, t0 uint32) (u
 		if t == 0 || t <= expire {
 			continue
 		}
-		if b := e.boards[uint32(i+1)]; b == nil || !b.Covered(t) {
+		if b := e.boards[uint32(i+1)]; b == nil || !b.Read(t) {
 			bits[i/8] |= 1 << (i % 8)
 		}
 	}

@@ -20,7 +20,10 @@
  *           modified after the seen of their range (so some are told
  *           changed that were not, never the other way);
  *   reset   when the board was last marked unread (or read up to a time):
- *           merging two marks keeps the one with the newer reset whole.
+ *           merging two marks keeps the one with the newer reset whole;
+ *   toggles posts marked unread (or read again) and when, as Lemmy's
+ *           MarkPostAsRead read: false (true): they win over the ranges,
+ *           and merging keeps the later toggle of a post.
  * Reading a post adds [t, t]; leaving the board joins ranges with no post
  * of the board between them (from its .DIR), so reading in order costs one
  * range. Over RDMK_MAX_RANGES the closest two are joined (the posts between
@@ -49,12 +52,14 @@ extern boardheader_t *bcache;
 
 #define RDMK_MAX_RANGES   (96)
 #define RDMK_MAX_RECENT   (80)
+#define RDMK_MAX_TOGGLES  (32)
 // Read past this many ranges only within a board; joined on leaving it.
 #define RDMK_MAX_PENDING  (RDMK_MAX_RANGES * 4)
 // Records of .DIR read (from the end) to join ranges.
 #define RDMK_JOIN_SCAN    (2048)
 #define RDMK_YEAR         (365 * DAY_SECONDS)
-#define RDMK_MAGIC        "RMK2"
+#define RDMK_MAGIC        "RMK3"
+#define RDMK_MAGIC_OLD    "RMK2"  // read only: as RMK3 without toggles
 #define RDMK_FILE         ".readmark"
 #define RDMK_LOCK         ".readmark.lock"
 #define RDMK_SVC_TIMEOUT  (1000)
@@ -64,18 +69,22 @@ extern boardheader_t *bcache;
 #define RDMK_HDR_SIZE     (20)
 #define RDMK_RANGE_SIZE   (12)
 #define RDMK_SEEN_SIZE    (8)
+#define RDMK_TOGGLE_SIZE  (9)
+#define RDMK_HAS_TOGGLES  (0x8000)  // in nrange: toggles follow
 
 typedef uint32_t rdmk_time_t;  // time4_t, compared unsigned as time4_lt()
 
 typedef struct { rdmk_time_t lo, hi, seen; } rdmk_range_t;
 typedef struct { rdmk_time_t create, modified; } rdmk_seen_t;
+typedef struct { rdmk_time_t create, at; int unread; } rdmk_toggle_t;
 
 typedef struct {
     uint32_t bid;
     rdmk_time_t reset, w, wseen;
-    int nrange, caprange, nrecent, caprecent;
+    int nrange, caprange, nrecent, caprecent, ntoggle, captoggle;
     rdmk_range_t *ranges;
     rdmk_seen_t *recent;
+    rdmk_toggle_t *toggles;      // newest create first, one per post
     rdmk_time_t span_lo, span_hi;  // read since last joined; 0: none
     int dirty;
     int loaded;                  // what readmark.svc keeps is merged in
@@ -140,6 +149,7 @@ rdmk_board_clear(rdmk_board_t *b)
 {
     free(b->ranges);
     free(b->recent);
+    free(b->toggles);
     memset(b, 0, sizeof(*b));
 }
 
@@ -177,6 +187,20 @@ rdmk_add_recent(rdmk_board_t *b, rdmk_time_t create, rdmk_time_t modified)
 }
 
 static int
+rdmk_add_toggle(rdmk_board_t *b, rdmk_time_t create, rdmk_time_t at,
+                int unread)
+{
+    if (rdmk_reserve((void **)&b->toggles, &b->captoggle, b->ntoggle + 1,
+                     sizeof(rdmk_toggle_t)) < 0)
+        return -1;
+    b->toggles[b->ntoggle].create = create;
+    b->toggles[b->ntoggle].at = at;
+    b->toggles[b->ntoggle].unread = !!unread;
+    b->ntoggle++;
+    return 0;
+}
+
+static int
 rdmk_cmp_range(const void *a, const void *b)
 {
     rdmk_time_t x = ((const rdmk_range_t *)a)->hi;
@@ -191,6 +215,37 @@ rdmk_cmp_recent(const void *a, const void *b)
     if (x->create != y->create)
         return x->create < y->create ? 1 : -1;
     return x->modified < y->modified ? 1 : x->modified > y->modified ? -1 : 0;
+}
+
+// Newest create first, then the latest; unread wins a tie.
+static int
+rdmk_cmp_toggle(const void *a, const void *b)
+{
+    const rdmk_toggle_t *x = a, *y = b;
+    if (x->create != y->create)
+        return x->create < y->create ? 1 : -1;
+    if (x->at != y->at)
+        return x->at < y->at ? 1 : -1;
+    return y->unread - x->unread;
+}
+
+static int
+rdmk_cmp_toggle_at(const void *a, const void *b)
+{
+    const rdmk_toggle_t *x = a, *y = b;
+    if (x->at != y->at)
+        return x->at < y->at ? 1 : -1;
+    return rdmk_cmp_toggle(a, b);
+}
+
+// Whether the post made at t is marked unread.
+static int
+rdmk_toggled_unread(const rdmk_board_t *b, rdmk_time_t t)
+{
+    for (int i = 0; i < b->ntoggle; i++)
+        if (b->toggles[i].create == t)
+            return b->toggles[i].unread;
+    return 0;
 }
 
 // Whether the post made at t is read; its seen into *seen if so.
@@ -297,13 +352,33 @@ rdmk_normalize(rdmk_board_t *b, rdmk_time_t expire, int max_ranges)
         b->recent[n++] = s;
     }
     b->nrecent = n;
+
+    // The latest toggle of each post, not expired, the latest at most.
+    if (!b->ntoggle)
+        return;
+    qsort(b->toggles, b->ntoggle, sizeof(rdmk_toggle_t), rdmk_cmp_toggle);
+    for (i = n = 0; i < b->ntoggle; i++) {
+        rdmk_toggle_t g = b->toggles[i];
+        if (n && b->toggles[n - 1].create == g.create)
+            continue;
+        if (g.create <= expire || g.at < b->reset)
+            continue;
+        b->toggles[n++] = g;
+    }
+    if (n > RDMK_MAX_TOGGLES) {
+        qsort(b->toggles, n, sizeof(rdmk_toggle_t), rdmk_cmp_toggle_at);
+        n = RDMK_MAX_TOGGLES;
+        qsort(b->toggles, n, sizeof(rdmk_toggle_t), rdmk_cmp_toggle);
+    }
+    b->ntoggle = n;
 }
 
 static size_t
 rdmk_board_size(const rdmk_board_t *b)
 {
     return RDMK_HDR_SIZE + (size_t)b->nrange * RDMK_RANGE_SIZE +
-           (size_t)b->nrecent * RDMK_SEEN_SIZE;
+           (size_t)b->nrecent * RDMK_SEEN_SIZE +
+           (b->ntoggle ? 2 + (size_t)b->ntoggle * RDMK_TOGGLE_SIZE : 0);
 }
 
 static rdmk_time_t
@@ -312,11 +387,14 @@ rdmk_board_newest(const rdmk_board_t *b)
     rdmk_time_t t = b->w > b->reset ? b->w : b->reset;
     if (b->nrange && b->ranges[0].hi > t)
         t = b->ranges[0].hi;
+    for (int i = 0; i < b->ntoggle; i++)
+        if (b->toggles[i].at > t)
+            t = b->toggles[i].at;
     return t;
 }
 
 // Merges src into dst (both of a board): the newer reset wins whole, else
-// what either has read is read.
+// what either has read is read, but for the later toggle of a post.
 static int
 rdmk_board_merge(rdmk_board_t *dst, const rdmk_board_t *src)
 {
@@ -327,7 +405,7 @@ rdmk_board_merge(rdmk_board_t *dst, const rdmk_board_t *src)
     if (src->reset > dst->reset) {
         dst->reset = src->reset;
         dst->w = dst->wseen = 0;
-        dst->nrange = dst->nrecent = 0;
+        dst->nrange = dst->nrecent = dst->ntoggle = 0;
     }
     if (src->w > dst->w)
         dst->w = src->w;
@@ -340,6 +418,10 @@ rdmk_board_merge(rdmk_board_t *dst, const rdmk_board_t *src)
     for (i = 0; i < src->nrecent; i++)
         if (rdmk_add_recent(dst, src->recent[i].create,
                             src->recent[i].modified) < 0)
+            return -1;
+    for (i = 0; i < src->ntoggle; i++)
+        if (rdmk_add_toggle(dst, src->toggles[i].create, src->toggles[i].at,
+                            src->toggles[i].unread) < 0)
             return -1;
     rdmk_normalize(dst, 0, RDMK_MAX_RANGES);
     return 0;
@@ -397,7 +479,9 @@ rdmk_get_in(rdmk_set_t *s, uint32_t bid)
 // Encoding: little endian; a board is
 //   bid u32, reset u32, w u32, wseen u32, nrange u16, nrecent u16,
 //   nrange * (lo u32, hi u32, seen u32), nrecent * (create u32, modified u32)
-// The file is RDMK_MAGIC, published u32 (the account's firstlogin), boards.
+// and, if nrange has RDMK_HAS_TOGGLES, ntoggle u16, ntoggle * (create u32,
+// at u32, unread u8). The file is RDMK_MAGIC, published u32 (the account's
+// firstlogin), boards.
 
 typedef struct {
     char *p;
@@ -450,13 +534,21 @@ rdmk_put_board(rdmk_buf_t *o, const rdmk_board_t *b)
     err |= rdmk_put32(o, b->bid) | rdmk_put32(o, b->reset);
     err |= rdmk_put32(o, b->w);
     err |= rdmk_put32(o, b->wseen);
-    err |= rdmk_put16(o, b->nrange) | rdmk_put16(o, b->nrecent);
+    err |= rdmk_put16(o, b->nrange | (b->ntoggle ? RDMK_HAS_TOGGLES : 0));
+    err |= rdmk_put16(o, b->nrecent);
     for (i = 0; i < b->nrange; i++)
         err |= rdmk_put32(o, b->ranges[i].lo) | rdmk_put32(o, b->ranges[i].hi) |
                rdmk_put32(o, b->ranges[i].seen);
     for (i = 0; i < b->nrecent; i++)
         err |= rdmk_put32(o, b->recent[i].create) |
                rdmk_put32(o, b->recent[i].modified);
+    if (b->ntoggle)
+        err |= rdmk_put16(o, b->ntoggle);
+    for (i = 0; i < b->ntoggle; i++) {
+        unsigned char u = b->toggles[i].unread;
+        err |= rdmk_put32(o, b->toggles[i].create) |
+               rdmk_put32(o, b->toggles[i].at) | rdmk_put(o, &u, 1);
+    }
     return err ? -1 : 0;
 }
 
@@ -468,7 +560,7 @@ rdmk_decode_into(rdmk_set_t *s, const char *p, size_t len)
 
     while (u < end) {
         rdmk_board_t b = { 0 }, *dst;
-        int nrange, nrecent, i;
+        int nrange, nrecent, ntoggle, toggles, i;
 
         if (end - u < RDMK_HDR_SIZE)
             return -1;
@@ -478,6 +570,8 @@ rdmk_decode_into(rdmk_set_t *s, const char *p, size_t len)
         b.wseen = rdmk_get32(u + 12);
         nrange = u[16] | u[17] << 8;
         nrecent = u[18] | u[19] << 8;
+        toggles = nrange & RDMK_HAS_TOGGLES;
+        nrange &= ~RDMK_HAS_TOGGLES;
         u += RDMK_HDR_SIZE;
         if ((size_t)(end - u) <
             (size_t)nrange * RDMK_RANGE_SIZE + (size_t)nrecent * RDMK_SEEN_SIZE)
@@ -489,6 +583,18 @@ rdmk_decode_into(rdmk_set_t *s, const char *p, size_t len)
         for (i = 0; i < nrecent; i++, u += RDMK_SEEN_SIZE)
             if (rdmk_add_recent(&b, rdmk_get32(u), rdmk_get32(u + 4)) < 0)
                 goto fail;
+        if (toggles) {
+            if (end - u < 2)
+                goto fail;
+            ntoggle = u[0] | u[1] << 8;
+            u += 2;
+            if ((size_t)(end - u) < (size_t)ntoggle * RDMK_TOGGLE_SIZE)
+                goto fail;
+            for (i = 0; i < ntoggle; i++, u += RDMK_TOGGLE_SIZE)
+                if (rdmk_add_toggle(&b, rdmk_get32(u), rdmk_get32(u + 4),
+                                    u[8]) < 0)
+                    goto fail;
+        }
         rdmk_normalize(&b, 0, RDMK_MAX_RANGES);
         if (!b.bid || !(dst = rdmk_get_in(s, b.bid)) ||
             rdmk_board_merge(dst, &b) < 0)
@@ -712,6 +818,14 @@ rdmk_svc_ok(const rdmk_buf_t *r, size_t *len)
     return nl + 1;
 }
 
+// Whether f is a .readmark, of this format or the one before.
+static int
+rdmk_file_ok(const rdmk_buf_t *f)
+{
+    return f->len >= 8 && (memcmp(f->p, RDMK_MAGIC, 4) == 0 ||
+                           memcmp(f->p, RDMK_MAGIC_OLD, 4) == 0);
+}
+
 static void
 rdmk_load(void)
 {
@@ -753,7 +867,7 @@ rdmk_load(void)
             if (rdmk_put(&f, buf, n) < 0)
                 break;
         close(fd);
-        if (f.len >= 8 && memcmp(f.p, RDMK_MAGIC, 4) == 0) {
+        if (rdmk_file_ok(&f)) {
             rdmk_time_t pub = rdmk_get32((unsigned char *)f.p + 4);
             // Another account of the same name (deleted and made again).
             if (!pub || !rdmk_published || pub == rdmk_published)
@@ -835,7 +949,7 @@ rdmk_save_file(void)
             if (rdmk_put(&f, buf, n) < 0)
                 break;
         close(fd);
-        if (f.len >= 8 && memcmp(f.p, RDMK_MAGIC, 4) == 0) {
+        if (rdmk_file_ok(&f)) {
             rdmk_time_t was = rdmk_get32((unsigned char *)f.p + 4);
             if (!was || !rdmk_published || was == rdmk_published) {
                 rdmk_decode_into(&kept, f.p + 8, f.len - 8);
@@ -1015,8 +1129,29 @@ bof_bbs_read_marks_switch(const char *userid, int savable,
     bof_bbs_read_marks_set_person(userid, savable, login_time, published);
 }
 
-int
-bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
+// Marks the post made at t unread, or read again if it was.
+static void
+rdmk_toggle(rdmk_board_t *b, rdmk_time_t t, int unread)
+{
+    rdmk_time_t now = (rdmk_time_t)time4(NULL);
+    int i;
+
+    for (i = 0; i < b->ntoggle && b->toggles[i].create != t; i++)
+        ;
+    if (i < b->ntoggle) {
+        // Later than the toggle it replaces, even within a second.
+        b->toggles[i].at = now > b->toggles[i].at ? now : b->toggles[i].at + 1;
+        b->toggles[i].unread = unread;
+    } else if (!unread || rdmk_add_toggle(b, t, now, 1) < 0) {
+        return;
+    }
+    rdmk_normalize(b, rdmk_expire, RDMK_MAX_PENDING);
+    b->dirty = 1;
+}
+
+// Marks the post fname of the board entered read (or unread).
+static int
+rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
 {
     rdmk_board_t *b;
     rdmk_time_t t;
@@ -1029,6 +1164,10 @@ bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
     bof_bbs_read_marks_initialize();
     t = (rdmk_time_t)get_fhdr_stamp_ts(fname);
     if (!t || t <= rdmk_expire || !(b = rdmk_need(bbs_board_id)))
+        return 0;
+    if (!read || b->ntoggle)
+        rdmk_toggle(b, t, !read);
+    if (!read)
         return 0;
 
     for (i = 0; i < b->nrecent; i++)
@@ -1056,6 +1195,12 @@ bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
 }
 
 int
+bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
+{
+    return rdmk_mark(bbs_board_id, fname, modified, 1);
+}
+
+int
 bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
 {
     const rdmk_board_t *b;
@@ -1075,6 +1220,8 @@ bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
         return (rdmk_bits[i / 8] >> (i % 8)) & 1;
     }
     if (!(b = rdmk_need(bbs_board_id)) || !rdmk_covered_seen(b, t, &seen))
+        return 1;
+    if (b->ntoggle && rdmk_toggled_unread(b, t))
         return 1;
     if (!m || time4_is_invalid(modified))
         return 0;
@@ -1107,7 +1254,7 @@ rdmk_reset(int bbs_board_id, rdmk_time_t w)
     b->reset = (rdmk_time_t)time4(NULL);
     b->w = w;
     b->wseen = w ? b->reset : 0;
-    b->nrange = b->nrecent = 0;
+    b->nrange = b->nrecent = b->ntoggle = 0;
     b->span_lo = b->span_hi = 0;
     b->dirty = 1;
 }

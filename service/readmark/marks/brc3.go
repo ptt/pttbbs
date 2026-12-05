@@ -80,7 +80,7 @@ func ToBRC3(boards []Board, posts func(bid uint32) []Post, expire uint32) []byte
 			if len(list) == BRC3MaxNum || p.Create <= expire || p.Create <= b.W {
 				break
 			}
-			if b.Covered(p.Create) {
+			if b.Read(p.Create) {
 				list = append(list, Seen{p.Create, recent[p.Create]})
 			}
 		}

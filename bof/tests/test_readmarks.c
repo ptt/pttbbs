@@ -241,6 +241,136 @@ test_encode_decode(void)
 }
 
 static void
+mark_unread(int bid, rdmk_time_t t)
+{
+    char fn[32];
+    fname_of(fn, sizeof(fn), t);
+    EXPECT_INT(rdmk_mark(bid, fn, 0, 0), 0);
+}
+
+// Posts marked unread (Lemmy's read: false) and read again.
+static void
+test_toggles(void)
+{
+    rdmk_board_t a = { 0 }, c = { 0 }, *b;
+    rdmk_buf_t o = { 0 };
+    rdmk_set_t s = { 0 };
+    char dir[] = "/tmp/test_readmarks.XXXXXX", cwd[PATHLEN];
+
+    // Within a session.
+    start("tester");
+    bof_bbs_read_marks_enter(5);
+    read_post(5, NOW - 100, NOW - 100);
+    read_post(5, NOW - 90, 0);
+    mark_unread(5, NOW - 100);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 100), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 90, 0), 0);
+    read_post(5, NOW - 100, NOW - 100);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 100), 0);
+    b = rdmk_find_in(&rdmk_marks, 5, NULL);
+    EXPECT(b && b->ntoggle == 1 && !b->toggles[0].unread);
+    // Marking the board read drops them.
+    mark_unread(5, NOW - 90);
+    bof_bbs_mark_community_read(5, 1);
+    EXPECT(b && b->ntoggle == 0);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 90, 0), 0);
+
+    // Merging: the later toggle of a post wins; a newer reset drops them.
+    a.bid = c.bid = 1;
+    rdmk_add_range(&a, 100, 200);
+    rdmk_add_toggle(&a, 150, 10, 1);
+    rdmk_add_range(&c, 150, 150);
+    rdmk_add_toggle(&c, 150, 9, 0);
+    rdmk_add_toggle(&c, 120, 11, 1);
+    rdmk_board_merge(&a, &c);
+    EXPECT(rdmk_toggled_unread(&a, 150) && rdmk_toggled_unread(&a, 120));
+    rdmk_board_clear(&c);
+    c.bid = 1;
+    rdmk_add_toggle(&c, 150, 12, 0);
+    rdmk_board_merge(&a, &c);
+    EXPECT(!rdmk_toggled_unread(&a, 150) && rdmk_toggled_unread(&a, 120));
+    c.reset = 13;
+    c.ntoggle = 0;
+    rdmk_board_merge(&a, &c);
+    EXPECT_INT(a.ntoggle, 0);
+    // At most RDMK_MAX_TOGGLES, the latest.
+    for (int i = 0; i < RDMK_MAX_TOGGLES + 5; i++)
+        rdmk_add_toggle(&a, 1000 + i, 100 - i, 1);
+    rdmk_normalize(&a, 0, RDMK_MAX_RANGES);
+    EXPECT_INT(a.ntoggle, RDMK_MAX_TOGGLES);
+    EXPECT_INT(a.toggles[0].create, 1000 + RDMK_MAX_TOGGLES - 1);
+    EXPECT_INT(a.toggles[RDMK_MAX_TOGGLES - 1].create, 1000);
+
+    // Encoding: only boards with toggles get them.
+    rdmk_board_clear(&c);
+    c.bid = 2;
+    c.w = 5;
+    EXPECT_INT(rdmk_put_board(&o, &a), 0);
+    EXPECT_INT(rdmk_put_board(&o, &c), 0);
+    EXPECT_INT(o.len, rdmk_board_size(&a) + RDMK_HDR_SIZE);
+    EXPECT_INT(rdmk_board_size(&a), RDMK_HDR_SIZE + 2 +
+               RDMK_MAX_TOGGLES * RDMK_TOGGLE_SIZE);
+    EXPECT_INT(rdmk_decode_into(&s, o.p, o.len), 0);
+    b = rdmk_find_in(&s, 1, NULL);
+    EXPECT(b && b->ntoggle == RDMK_MAX_TOGGLES && b->toggles[0].unread &&
+           b->toggles[0].at == a.toggles[0].at);
+    b = rdmk_find_in(&s, 2, NULL);
+    EXPECT(b && b->ntoggle == 0 && b->w == 5);
+    EXPECT_INT(rdmk_decode_into(&s, o.p, rdmk_board_size(&a) - 1), -1);
+    rdmk_set_free(&s);
+    rdmk_board_clear(&a);
+    rdmk_board_clear(&c);
+
+    // Sessions saved to the file; an RMK2 file still loads.
+    if (!getcwd(cwd, sizeof(cwd)) || !mkdtemp(dir) || chdir(dir) != 0) {
+        EXPECT(!"mkdtemp");
+        free(o.p);
+        return;
+    }
+    mkdir("home", 0755);
+    mkdir("home/t", 0755);
+    mkdir("home/t/tester", 0755);
+    start("tester");
+    bof_bbs_read_marks_enter(3);
+    read_post(3, NOW - 100, 0);
+    read_post(3, NOW - 90, 0);
+    bof_bbs_read_marks_finalize();
+    start("tester");
+    bof_bbs_read_marks_enter(3);
+    mark_unread(3, NOW - 100);
+    bof_bbs_read_marks_finalize();
+    start("tester");
+    bof_bbs_read_marks_enter(3);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 90, 0), 0);
+    read_post(3, NOW - 100, 0);
+    bof_bbs_read_marks_finalize();
+    start("tester");
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    bof_bbs_read_marks_finalize();
+
+    o.len = 0;
+    c.bid = 4;
+    c.w = NOW - 50;
+    rdmk_put(&o, RDMK_MAGIC_OLD, 4);
+    rdmk_put32(&o, 0);
+    rdmk_put_board(&o, &c);
+    {
+        FILE *fp = fopen("home/t/tester/.readmark", "w");
+        EXPECT(fp && fwrite(o.p, 1, o.len, fp) == o.len);
+        if (fp)
+            fclose(fp);
+    }
+    start("tester");
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 60, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 40, 0), 1);
+    bof_bbs_read_marks_release();
+    EXPECT_INT(chdir(cwd), 0);
+    rdmk_board_clear(&c);
+    free(o.p);
+}
+
+static void
 test_search(void)
 {
     int32_t r = 0;
@@ -577,6 +707,20 @@ test_svc_roundtrip(void)
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, NOW - 80), 2);
     bof_bbs_read_marks_release();
 
+    // Marked unread, then read again, through readmark.svc.
+    start("svctest");
+    bof_bbs_read_marks_enter(3);
+    mark_unread(3, NOW - 100);
+    bof_bbs_read_marks_finalize();
+    start("svctest");
+    bof_bbs_read_marks_enter(3);
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
+    read_post(3, NOW - 100, NOW - 90);
+    bof_bbs_read_marks_finalize();
+    start("svctest");
+    EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
+    bof_bbs_read_marks_release();
+
     // CONFIG_READMARK_TEST: brc records merged, then asked for.
     {
         unsigned char rec[6 + 8];
@@ -614,6 +758,7 @@ main(void)
     RUN(test_normalize);
     RUN(test_merge);
     RUN(test_encode_decode);
+    RUN(test_toggles);
     RUN(test_search);
     RUN(test_seen);
     RUN(test_unread_bits);

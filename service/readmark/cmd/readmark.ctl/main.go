@@ -198,10 +198,13 @@ func dump(c client, id string) error {
 	}
 	sort.Slice(boards, func(i, j int) bool { return boards[i].BID < boards[j].BID })
 	for _, b := range boards {
-		fmt.Printf("board %d: w=%s reset=%s ranges=%d recent=%d\n",
-			b.BID, fmtTime(b.W), fmtTime(b.Reset), len(b.Ranges), len(b.Recent))
+		fmt.Printf("board %d: w=%s reset=%s ranges=%d recent=%d toggles=%d\n",
+			b.BID, fmtTime(b.W), fmtTime(b.Reset), len(b.Ranges), len(b.Recent), len(b.Toggles))
 		for _, r := range b.Ranges {
 			fmt.Printf("  [%s, %s] seen %s\n", fmtTime(r.Lo), fmtTime(r.Hi), fmtTime(r.Seen))
+		}
+		for _, g := range b.Toggles {
+			fmt.Printf("  %s unread=%v at %s\n", fmtTime(g.Create), g.Unread, fmtTime(g.At))
 		}
 	}
 	return nil
@@ -345,7 +348,8 @@ func importBRC3(c client, bbsHome string, args []string) error {
 	return nil
 }
 
-// mergeFile merges boards into a .readmark (RMK2, published u32, boards)
+// mergeFile merges boards into a .readmark (RMK3 or RMK2, published u32,
+// boards)
 // under the lock the BBS takes (.readmark.lock), as readmarks.c does.
 func mergeFile(path string, boards []marks.Board) error {
 	dir := filepath.Dir(path)
@@ -372,7 +376,7 @@ func mergeFile(path string, boards []marks.Board) error {
 
 	kept := map[uint32]*marks.Board{}
 	pub := uint32(0)
-	if data, err := os.ReadFile(path); err == nil && len(data) >= 8 && string(data[:4]) == "RMK2" {
+	if data, err := os.ReadFile(path); err == nil && len(data) >= 8 && (string(data[:4]) == "RMK3" || string(data[:4]) == "RMK2") {
 		pub = binary.LittleEndian.Uint32(data[4:])
 		if bs, err := marks.Decode(data[8:]); err == nil {
 			for i := range bs {
@@ -388,7 +392,7 @@ func mergeFile(path string, boards []marks.Board) error {
 			kept[b.BID] = &b
 		}
 	}
-	out := binary.LittleEndian.AppendUint32([]byte("RMK2"), pub)
+	out := binary.LittleEndian.AppendUint32([]byte("RMK3"), pub)
 	all := make([]marks.Board, 0, len(kept))
 	for _, b := range kept {
 		all = append(all, *b)
