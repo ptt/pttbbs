@@ -2647,29 +2647,52 @@ mail_prune_tags(void)
     return NEWDIRECT;
 }
 
-// The list of the mailbox, for i_read().
+// The list of the mailbox, for i_read(): through bof (GetPrivateMessages),
+// as Lemmy clients read it.
 static int
-mail_read_count(const char *direct, bool fresh GCC_UNUSED)
+mail_read_count(const char *direct GCC_UNUSED, bool fresh GCC_UNUSED)
 {
-    return get_num_records(direct, sizeof(fileheader_t));
+    int mails = 0;
+    bof_bbs_get_mailbox_counts(cuser.userid, &mails, NULL, NULL);
+    return mails;
+}
+
+// Up to n records of the mailbox from start (1-based) into buf.
+static int
+mail_read_list(int start, int n, fileheader_t *buf)
+{
+    bof_private_message_t *pm;
+    int count = 0;
+
+    if (n <= 0 || !(pm = calloc(n, sizeof(*pm))))
+        return 0;
+    for (int i = 0; i < n; i++)
+        pm[i].bbs_header = &buf[i];
+    bof_get_private_messages_t req = {
+        .bbs_mailbox = cuser.userid, .offset = start - 1, .limit = n,
+    };
+    if (bof_get_private_messages(&req, pm, &count, NULL) != BOF_OK)
+        count = 0;
+    free(pm);
+    return count;
 }
 
 static int
-mail_read_load(const char *direct, int start, int n, int total,
+mail_read_load(const char *direct GCC_UNUSED, int start, int n, int total,
                const int32_t *featured GCC_UNUSED, int nfeatured GCC_UNUSED,
                fileheader_t *buf)
 {
     // As many as fit, up to the last line seen of the mailbox.
     if (n > total - start + 1)
         n = total - start + 1;
-    n = n > 0 ? get_fileheaders(direct, buf, start, n) : 0;
-    return n > 0 ? n : 0;
+    return mail_read_list(start, n, buf);
 }
 
 static int
-mail_read_get(const char *direct, int recno, fileheader_t *fh, int *pfd)
+mail_read_get(const char *direct GCC_UNUSED, int recno, fileheader_t *fh,
+              int *pfd GCC_UNUSED)
 {
-    return get_fileheader_keep(direct, fh, recno, pfd) > 0;
+    return recno > 0 && mail_read_list(recno, 1, fh) == 1;
 }
 
 const read_source_t mail_read_source = {
@@ -2696,8 +2719,10 @@ m_read(void)
     }
 
     char currmaildir[PATHLEN];
+    int mails = 0;
     sethomedir(currmaildir, cuser.userid);
-    if (get_num_records(currmaildir, sizeof(fileheader_t))) {
+    bof_bbs_get_mailbox_counts(cuser.userid, &mails, NULL, NULL);
+    if (mails > 0) {
 	back_bid = currbid;
 	currbid = 0;
         cReEntrance++;
