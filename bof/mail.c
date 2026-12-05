@@ -752,6 +752,42 @@ bof_get_private_messages(const bof_get_private_messages_t *req,
 }
 
 bof_error_t
+bof_bbs_get_mailbox_counts(const char *mailbox, int *mails, int *unread,
+                           int *trash)
+{
+    if (mails)
+        *mails = 0;
+    if (unread)
+        *unread = 0;
+    if (trash)
+        *trash = 0;
+    if (!mailbox || !is_validuserid(mailbox))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (use_svc) {
+        if (mailbox_stat(mailbox, mails, unread, NULL, trash) < 0 &&
+            !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+            return svc_error(BOF_ERR_UNKNOWN);
+        return BOF_OK;
+    }
+    // The files: .DIR as it is (records, as the limits always counted).
+    bof_get_private_messages_t req = { .bbs_mailbox = mailbox };
+    if (mails) {
+        char dir[PATHLEN];
+        int n;
+        sethomedir(dir, mailbox);
+        n = get_num_records(dir, sizeof(fileheader_t));
+        *mails = n > 0 ? n : 0;
+    }
+    req.unread_only = 1;
+    if (unread && files_list(&req, NULL, unread) < 0)
+        return BOF_ERR_UNKNOWN;
+    req.unread_only = 0;
+    if (trash && files_list_trash(&req, NULL, trash) < 0)
+        return BOF_ERR_UNKNOWN;
+    return BOF_OK;
+}
+
+bof_error_t
 bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
                                  const char *path)
 {

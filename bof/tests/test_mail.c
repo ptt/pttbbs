@@ -238,6 +238,17 @@ test_list_and_restore(void)
     EXPECT_INT(count, 1);
     EXPECT_INT(total, 3);
     EXPECT(strcmp(fhs[0].filename, ref.bbs_filename) != 0);
+
+    // The counts: of .DIR and its time capsule.
+    int mails = -1, unread = -1, trash = -1;
+    EXPECT_OK(bof_bbs_get_mailbox_counts("bob", &mails, &unread, &trash));
+    EXPECT_INT(mails, nmails("bob"));
+    EXPECT_INT(unread, 0);
+    EXPECT_INT(trash, 3);
+    EXPECT_OK(bof_bbs_get_mailbox_counts("nobody", &mails, NULL, NULL));
+    EXPECT_INT(mails, 0);
+    EXPECT_INT(bof_bbs_get_mailbox_counts("a/b", &mails, NULL, NULL),
+               BOF_ERR_INVALID_BODY_FIELD);
 }
 
 static void

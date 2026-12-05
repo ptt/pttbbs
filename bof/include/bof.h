@@ -1813,6 +1813,13 @@ bof_error_t bof_get_private_messages(const bof_get_private_messages_t *req,
                                      bof_private_message_t *out, int *count,
                                      int *total);
 
+/* PTT: the counts of a mailbox: its mails, those unread (Lemmy's
+ * GetUnreadCount, private_messages) and those in its trash; each only if
+ * asked (not NULL). A mailbox never written counts 0. With the files, mails
+ * are the records of .DIR, as the limits of mailboxes count them. */
+bof_error_t bof_bbs_get_mailbox_counts(const char *mailbox, int *mails,
+                                       int *unread, int *trash);
+
 /* PTT: the content of a mail (also of the trash) into the file path. */
 bof_error_t bof_bbs_get_private_message_file(const bof_private_message_ref_t *pm,
                                              const char *path);

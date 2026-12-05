@@ -253,12 +253,20 @@ mail_send_text(const char *recipient, const char *title, const char *message, co
     return save_mailbox(sender, recipient, title, message, NULL, 0, MAILSEND_FLAG_NONE, NULL) == MAILSEND_OK ? 0 : -1;
 }
 
+// The mails in the mailbox of userid, as its limit counts them (through
+// BoF: mailbox.svc, or the records of .DIR).
+static int
+count_mails(const char *userid)
+{
+    int n = 0;
+    bof_bbs_get_mailbox_counts(userid, &n, NULL, NULL);
+    return n;
+}
+
 static void
 loadmailusage(void)
 {
-    char currmaildir[PATHLEN];
-    sethomedir(currmaildir, cuser.userid);
-    mailkeep = get_num_records(currmaildir,sizeof(fileheader_t));
+    mailkeep = count_mails(cuser.userid);
 }
 
 static int
@@ -295,9 +303,7 @@ setupmailusage(void)
 static int
 get_user_mailbox_usage(const char *userid)
 {
-    char fpath[PATHLEN];
-    sethomedir(fpath, userid);
-    return get_num_records(fpath, sizeof(fileheader_t));
+    return count_mails(userid);
 }
 
 static int

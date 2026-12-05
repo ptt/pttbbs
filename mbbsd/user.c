@@ -256,9 +256,11 @@ user_display(const userec_t * u, int adminmode)
 
     {
 	char mail_quota_buf[32];
+	int nmails = 0;
 	int today_mails = StatGetUserDailyMail(u->userid);
 	if (today_mails < 0)
 	    today_mails = 0;
+	bof_bbs_get_mailbox_counts(u->userid, &nmails, NULL, NULL);
 	if (user_is_mail_quota_exempt(u)) {
 	    snprintf(mail_quota_buf, sizeof(mail_quota_buf), "%d 封", today_mails);
 	} else {
@@ -266,7 +268,7 @@ user_display(const userec_t * u, int adminmode)
 		     today_mails, user_get_daily_free_mail_limit(u));
 	}
 	prints("\t私人信箱: %d 封  (購買信箱: %d 封, 今日寄信: %s)\n",
-	       get_num_records(TEMP_HOMEDIR(u->userid), sizeof(fileheader_t)),
+	       nmails,
 	       u->exmailbox, mail_quota_buf);
     }
     prints("\t使用記錄: " STR_LOGINDAYS " %d " STR_LOGINDAYS_QTY

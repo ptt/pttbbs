@@ -50,10 +50,10 @@ showuser_display(const userec_t * u, int uid)
     printf("\t使用記錄: %s %d " STR_LOGINDAYS_QTY " / 文章 %d 篇\n",
             STR_LOGINDAYS, u->numlogindays, u->numposts);
 
-    sethomedir(genbuf, u->userid);
+    int nmails = 0;
+    bof_bbs_get_mailbox_counts(u->userid, &nmails, NULL, NULL);
     printf("\t私人信箱: %d 封  (購買信箱: %d 封)\n",
-	   get_num_records(genbuf, sizeof(fileheader_t)),
-	   u->exmailbox);
+	   nmails, u->exmailbox);
 
     if (IS_ENABLED(CONFIG_ASSESS))
         printf("\t劣文數目: %u\n", (unsigned int)u->badpost);
