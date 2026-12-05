@@ -1362,12 +1362,23 @@ bof_bbs_purge_person(const bof_actor_t *actor,
         purged_path(home, sizeof(home), DIR_PURGED_HOME, req->name);
     if (archive_mail_folder(req->name, home) != BOF_OK)
         err = BOF_ERR_COULDNT_UPDATE_USER;
-    // The mails went with the home (its files); a new account of the ID
-    // must not find them in mailbox.svc.
-    if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_drop(req->name) < 0 &&
-        !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
-        err = person_fail("MAILBOX_DROP_FAIL", req->name,
-                          mailbox_last_error());
+    // The mails go with the home: their files are written there first,
+    // as mailbox.svc may keep only .DIR (mail_files = false). A new
+    // account of the ID would not find them in mailbox.svc anyway (a
+    // mailbox is of an account, by its firstlogin), so a mailbox not
+    // written out is kept rather than lost.
+    if (IS_ENABLED(CONFIG_MAILBOX)) {
+        char dir[PATHLEN];
+        snprintf(dir, sizeof(dir), BBSHOME "/%s", home);
+        if (mailbox_export(req->name, dir) < 0 &&
+            !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+            err = person_fail("MAILBOX_ARCHIVE_FAIL", req->name,
+                              mailbox_last_error());
+        else if (mailbox_drop(req->name) < 0 &&
+                 !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+            err = person_fail("MAILBOX_DROP_FAIL", req->name,
+                              mailbox_last_error());
+    }
     if (rm_drop_person(req->name) < 0)
         err = person_fail("READMARK_DROP_FAIL", req->name, NULL);
     return err;

@@ -196,8 +196,10 @@ test_person(void)
     }
     EXPECT(strstr(log, "GEM_ARCHIVE_FAIL gone") != NULL);
     EXPECT(strstr(log, "GEM_RENAME_FAIL old") != NULL);
-    EXPECT_INT(!!strstr(log, "MAILBOX_DROP_FAIL gone"),
+    // The mails not written out to the purged home: the mailbox is kept.
+    EXPECT_INT(!!strstr(log, "MAILBOX_ARCHIVE_FAIL gone"),
                IS_ENABLED(CONFIG_MAILBOX));
+    EXPECT(strstr(log, "MAILBOX_DROP_FAIL") == NULL);
     // Nothing to restore in a home without man/ (and no mailbox.svc).
     if (!IS_ENABLED(CONFIG_MAILBOX))
         EXPECT_OK(bof_bbs_restore_person(&sysop, "gone"));
