@@ -121,7 +121,7 @@ post_file_of(const char *board, const fileheader_t *fh, char *path, size_t sz)
 void
 post_record_changed(const char *direct, int ent, const fileheader_t *fhdr)
 {
-    if (currstat != RMAIL && currbid > 0) {
+    if (currbid > 0) {
 	boardheader_t *bp = getbcache(currbid);
 	if (bp) {
 	    syncnow();
@@ -152,8 +152,6 @@ bof_me(void)
 static void
 check_locked(fileheader_t *fhdr)
 {
-    if (currstat == RMAIL)
-	return;
     if (!currboard[0] || currbid <= 0)
 	return;
     if (!(fhdr->filemode & FILE_SOLVED))
@@ -660,9 +658,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     }
 
     // tag should override everything
-    if (((currstat & RMAIL) && TagBoard == 0) ||
-	(!(currstat & RMAIL) && TagBoard == currbid))
-	if (FindTaggedItem(ent))
+    if (TagBoard == currbid && FindTaggedItem(ent))
 	    type = 'D';
 
     // the only special case: ' ' with isunread == 2,
@@ -2501,10 +2497,9 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
             vmsgf("redirect: %s", genbuf);
     } while (0);
 
-    // A post of a board is read from the file bof gives, up to date (a
-    // backend may keep it as a cache of the post), in the board it is read
-    // from; mails are files of their own.
-    if (currstat != RMAIL) {
+    // Read from the file bof gives, up to date (a backend may keep it as a
+    // cache of the post), in the board it is read from.
+    {
         bof_post_ref_t ref = bof_ref(direct, ent, fhdr);
         char refdir[PATHLEN];
         if (bnbuf[0]) {
@@ -2788,9 +2783,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 	return DONOTHING;
 
     // should we allow edit-title here?
-    if (currstat == RMAIL)
-	allow = 0;
-    else if (HasUserPerm(PERM_BOARDS))
+    if (HasUserPerm(PERM_BOARDS))
 	allow = 2;
     else if (strcmp(BN_ALLPOST, currboard) == 0)
         allow = 0;
@@ -3530,7 +3523,7 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
     int vote = 0;
     const char *reason = "權限不足";
 
-    if (!fhdr || !fhdr->filename[0] || currstat == RMAIL || currbid <= 0)
+    if (!fhdr || !fhdr->filename[0] || currbid <= 0)
 	return DONOTHING;
 
     assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
@@ -3631,7 +3624,7 @@ vote_post(int ent, fileheader_t * fhdr, const char *direct)
 {
     boardheader_t *bp;
 
-    if (!fhdr || !fhdr->filename[0] || currstat == RMAIL || currbid <= 0)
+    if (!fhdr || !fhdr->filename[0] || currbid <= 0)
 	return DONOTHING;
     assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
     bp = getbcache(currbid);
@@ -3645,29 +3638,26 @@ vote_post(int ent, fileheader_t * fhdr, const char *direct)
     return vote_post_prompt(ent, fhdr, direct, true);
 }
 
-// Why del_range() skips a record, or NULL to delete it.
+// Why del_range() skips a post, or NULL to remove it.
 static const char *
-del_range_bypass(const fileheader_t *fh, const char *direct, int check_mark,
-                 int is_board)
+del_range_bypass(const fileheader_t *fh, const char *direct)
 {
-    /* FILE_BOTTOM aliases FILE_MULTI in mail. */
-    if (is_board && (fh->filemode & FILE_BOTTOM))
+    if (fh->filemode & FILE_BOTTOM)
         return "置底文章";
-    if (check_mark && fh->filemode & FILE_MARKED)
+    if (fh->filemode & FILE_MARKED)
         return "標記為 m 的項目";
     if (dashd(TEMP_DIRPATH(direct, fh->filename)))
         return "子目錄";
     return NULL;
 }
 
-// How many of the records del_range() deletes.
+// How many of the posts del_range() removes.
 static int
-del_range_count(const fileheader_t *recs, int num, const char *direct,
-                int check_mark, int is_board)
+del_range_count(const fileheader_t *recs, int num, const char *direct)
 {
     int n = 0;
     for (int i = 0; i < num; i++)
-        if (!del_range_bypass(recs + i, direct, check_mark, is_board))
+        if (!del_range_bypass(recs + i, direct))
             n++;
     return n;
 }
@@ -3680,35 +3670,19 @@ del_range_modlog(bof_modlog_t *log, int num1, int num2, int count)
     bof_modlog_add(log, "範圍", "#%d - #%d (%d 篇)", num1, num2, count);
 }
 
-int
-del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
-          const char *direct, const char *backup_direct,
-          const char *modlog_board)
+// Moderators remove a range of posts of the board, with a reason for the
+// modlog.
+static int
+del_range(const char *direct)
 {
-    // When modlog_board is set, a reason is asked and the deletion is put
-    // in the modlog.
     char log_reason[MODLOG_REASON_LEN] = "";
     char            numstr[8];
     int             num1, num2, num, cdeleted = 0;
     fileheader_t *recs = NULL;
     int ret = 0;
-    int check_mark = 1;
-
-    /* 有三種情況會進這裡, 信件, 看板, 精華區 */
-    // 檢查的方法是看 *direct:
-    //  'b' = 看板 boards/%c/%s/*
-    //  'm' = 精華區 man/.../* or man/boards/%c/%s/.../*
-    //  'h' = 信箱 home/%c/%s/* 或信箱精華區 home/%c/%s/man/.../*
-    int is_board = (*direct == 'b'),
-        // is_home = (*direct == 'h'),
-        is_man = (*direct == 'm');
-    char mailbox[PATHLEN];
-    int is_mailbox = currstat == RMAIL &&
-        strcmp(direct, (sethomedir(mailbox, cuser.userid), mailbox)) == 0;
-
     int use_safe_delete = 0;
 
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) && is_board) {
+    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE)) {
         boardheader_t  *bp = getbcache(currbid);
         if (bp->nuser >= SAFE_ARTICLE_DELETE_NUSER)
             use_safe_delete = 1;
@@ -3720,9 +3694,9 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
 	return FULLUPDATE;
     }
 
-    // let's do a full screen delete. Moderators remove posts of others.
+    // let's do a full screen delete.
     clear();
-    vs_hdr(modlog_board ? "移除範圍" : "刪除範圍");
+    vs_hdr("移除範圍");
 
     getdata(2, 0, "起點: ", numstr, 7, DOECHO);
     num1 = atoi(numstr);
@@ -3751,12 +3725,7 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
         .limit = num,
     };
     bof_get_posts_response_t gres = { .posts = recs };
-    // BoF keeps the posts of boards; the mailbox and the announcement
-    // areas are read as they are.
-    if (!recs ||
-        (is_board ? bof_get_posts(&greq, &gres) != BOF_OK ||
-                        gres.count != num :
-                    get_fileheaders(direct, recs, num1, num) != num)) {
+    if (!recs || bof_get_posts(&greq, &gres) != BOF_OK || gres.count != num) {
         free(recs);
         vmsg("無法取得指定範圍的資訊，請退出後稍候再試");
         return FULLUPDATE;
@@ -3767,27 +3736,16 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
                    num1, IDLEN, recs[0].owner, recs[0].title,
                    num2, IDLEN, recs[num-1].owner, recs[num-1].title);
 
-    // HACK: warn if target is man.
-    if (is_man) {
-        outs("(範圍內的子目錄會被自動跳過，請另行用小 d 刪除)\n");
-        // do not check mark in man
-        check_mark = 0;
-    }
-
     // The reason and what will be recorded first, then confirm below it.
-    int y = 10;
-    if (modlog_board) {
-        if ((y = modlog_ask_reason(modlog_board, 9, log_reason,
-                                   sizeof(log_reason))) < 0) {
-            free(recs);
-            return FULLUPDATE;
-        }
-        bof_modlog_t log;
-        del_range_modlog(&log, num1, num2,
-                         del_range_count(recs, num, direct, check_mark,
-                                         is_board));
-        y = modlog_preview(y, modlog_board, log_reason, &log) + 1;
+    int y;
+    if ((y = modlog_ask_reason(currboard, 9, log_reason,
+                               sizeof(log_reason))) < 0) {
+        free(recs);
+        return FULLUPDATE;
     }
+    bof_modlog_t log;
+    del_range_modlog(&log, num1, num2, del_range_count(recs, num, direct));
+    y = modlog_preview(y, currboard, log_reason, &log) + 1;
     getdata(y, 0, MSG_SURE_NY, numstr, 3, LCECHO);
     if (*numstr != 'y') {
         free(recs);
@@ -3797,87 +3755,47 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
     // ready to start.
     outmsg("處理中,請稍後...");
     refresh();
-    ret = 0;
     LOG_IF((LOG_CONF_MASS_DELETE && (num >= 50)),
            log_filef("log/del_range.log",
                      "%s range %d->%d [%s]\n",
                      cuser.userid, num1, num2, direct));
-    do {
-        int id = num1, i;
-        for (i = 0; ret == 0 && i < num; i++) {
-            // first, check if the record is ready for being deleted.
-            fileheader_t *fh = recs + i;
-            const char *bypass = del_range_bypass(fh, direct, check_mark,
-                                                  is_board);
+    for (int i = 0, id = num1; i < num; i++) {
+        fileheader_t *fh = recs + i;
+        const char *bypass = del_range_bypass(fh, direct);
 
-            if (bypass) {
-                id++;
-                mvprints(b_lines-1, 0, "跳過%s: %s\n", bypass, fh->title);
-                doupdate();
-                continue;
-            }
-
-            // Posts of a board are removed through bof (archived in the
-            // board, as backup_direct is direct for boards).
-            if (is_board) {
-                bof_actor_t me = bof_me();
-                bof_remove_post_t req = {
-                    .post = bof_ref(direct, id, fh), .removed = 1,
-                    .bbs_keep_record = use_safe_delete,
-                };
-                bof_post_result_t res;
-                if (bof_remove_post(&me, &req, &res) != BOF_OK) {
-                    ret = -1;
-                    break;
-                }
-                if (res.bbs_record_kept)
-                    id++;
-                if (!IS_DELETE_FILE_CONTENT_OK(res.bbs_content_result)) {
-                    ret = -1;
-                    break;
-                }
-                cdeleted++;
-                continue;
-            }
-
-            // Mails are deleted through bof (to the trash of the mailbox).
-            if (is_mailbox) {
-                bof_actor_t me = bof_me();
-                bof_private_message_ref_t ref = {
-                    .bbs_mailbox = cuser.userid, .bbs_filename = fh->filename,
-                    .bbs_index = id,
-                };
-                if (bof_delete_private_message(&me, &ref, 1) != BOF_OK) {
-                    ret = -1;
-                    break;
-                }
-                cdeleted++;
-                continue;
-            }
-
-            if (delete_fileheader(direct, fh, id) == 0) {
-                // no need to add id
-            } else {
-                ret = -1;
-                break;
-            }
-            if (!IS_DELETE_FILE_CONTENT_OK(
-                        delete_file_content(direct, fh,
-                                            backup_direct, NULL, 0))) {
-                ret = -1;
-                break;
-            }
-            cdeleted++;
+        if (bypass) {
+            id++;
+            mvprints(b_lines-1, 0, "跳過%s: %s\n", bypass, fh->title);
+            doupdate();
+            continue;
         }
-    } while (0);
+
+        // Removed through bof (archived in the board).
+        bof_actor_t me = bof_me();
+        bof_remove_post_t req = {
+            .post = bof_ref(direct, id, fh), .removed = 1,
+            .bbs_keep_record = use_safe_delete,
+        };
+        bof_post_result_t res;
+        if (bof_remove_post(&me, &req, &res) != BOF_OK) {
+            ret = -1;
+            break;
+        }
+        if (res.bbs_record_kept)
+            id++;
+        if (!IS_DELETE_FILE_CONTENT_OK(res.bbs_content_result)) {
+            ret = -1;
+            break;
+        }
+        cdeleted++;
+    }
 
     // clean up
     free(recs);
     fixkeep(direct, num1);
-    if (modlog_board && cdeleted > 0) {
-        bof_modlog_t log;
+    if (cdeleted > 0) {
         del_range_modlog(&log, num1, num2, cdeleted);
-        modlog(modlog_board, log_reason, &log);
+        modlog(currboard, log_reason, &log);
     }
 
     if (ret < 0) {
@@ -3894,7 +3812,8 @@ del_range(int ent GCC_UNUSED, const fileheader_t *fhdr GCC_UNUSED,
 }
 
 static int
-del_range_post(int ent, fileheader_t * fhdr, char *direct)
+del_range_post(int ent GCC_UNUSED, fileheader_t *fhdr GCC_UNUSED,
+               char *direct)
 {
     int ret = 0;
    if (!CBRD_IS_BM())
@@ -3907,8 +3826,7 @@ del_range_post(int ent, fileheader_t * fhdr, char *direct)
             return DONOTHING;
     }
 
-    ret = del_range(ent, fhdr, direct, direct,
-                    currboard);
+    ret = del_range(direct);
     if (ret == DIRCHANGED) {
         setbtotal(currbid);
         if (currbid > 0) {
@@ -4379,9 +4297,6 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
     int i;
     bof_modlog_t log;
     boardheader_t *bp = NULL;
-
-    if (currstat == RMAIL)
-	return DONOTHING;
 
     // SYSOP/POLICE can lock, BM can unlock
     if (!CBRD_IS_BM() && !HasUserPerm(PERM_SYSOP | PERM_POLICE))
@@ -5448,9 +5363,6 @@ mask_post_content(int ent, fileheader_t * fhdr,
     int i, found = 0;
     boardheader_t *bp;
 
-    if (currstat == RMAIL)
-	return DONOTHING;
-
     bp = getbcache(currbid);
     assert(bp);
 
@@ -5564,9 +5476,6 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
              " [V]" COMMENT_STR "管理" : "");
 #endif
 
-    if (currstat == RMAIL)
-        return DONOTHING;
-
     if (!CBRD_IS_BM()) {
         if (HasUserPerm(PERM_POLICE))
             return lock_post(ent, fhdr, direct);
@@ -5636,7 +5545,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
     char lines[sizeof(((bof_report_t *)0)->original_post_body)] = "";
     int site_rule = 0, y = 2, from = 0, to = 0;
 
-    if (currstat == RMAIL || !HasUserPerm(PERM_LOGINOK) ||
+    if (!HasUserPerm(PERM_LOGINOK) ||
         fhdr->filename[0] == '.' || !fhdr->filename[0])
         return DONOTHING;
 

@@ -2610,15 +2610,6 @@ mail_save(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED, const char *direct
 }
 
 static int
-del_range_mail(int ent, fileheader_t * fhdr, char *direct)
-{
-    int ret = del_range(ent, fhdr, direct, direct, NULL);
-    if (ret == DIRCHANGED)
-        setupmailusage();
-    return ret;
-}
-
-static int
 mail_tag_selected(const fileheader_t *fh, int index GCC_UNUSED,
                   void *ctx GCC_UNUSED)
 {
@@ -2702,6 +2693,88 @@ const read_source_t mail_read_source = {
     .get = mail_read_get,
     .prune_tags = mail_prune_tags,
 };
+
+// The range of the mailbox to delete, as it was shown.
+typedef struct {
+    int from, n;
+    const fileheader_t *recs;
+} mail_range_t;
+
+// A mail of the range, unless it moved meanwhile.
+static int
+mail_range_selected(const fileheader_t *fh, int index, void *ctx)
+{
+    const mail_range_t *r = ctx;
+    return index >= r->from && index < r->from + r->n &&
+           strcmp(fh->filename, r->recs[index - r->from].filename) == 0;
+}
+
+// A range of mails to the trash (but those marked m), through bof.
+static int
+del_range_mail(int ent GCC_UNUSED, fileheader_t *fhdr GCC_UNUSED,
+               char *direct)
+{
+    char numstr[8];
+    int num1, num2, num, deleted = 0;
+    fileheader_t *recs;
+
+    if (currmode & MODE_SELECT) {
+	vmsg("請先回到正常模式後再進行刪除...");
+	return FULLUPDATE;
+    }
+    clear();
+    vs_hdr("刪除範圍");
+    getdata(2, 0, "起點: ", numstr, 7, DOECHO);
+    if ((num1 = atoi(numstr)) <= 0) {
+        vmsg("起點有誤");
+        return FULLUPDATE;
+    }
+    getdata(3, 0, "終點: ", numstr, 7, DOECHO);
+    if ((num2 = atoi(numstr)) < num1) {
+        vmsg("終點有誤");
+        return FULLUPDATE;
+    }
+    if ((num = num2 - num1 + 1) > 1000) {
+        vmsg("請勿一次刪除超過 1000 篇。");
+        return FULLUPDATE;
+    }
+    recs = malloc(num * sizeof(fileheader_t));
+    if (!recs || mail_read_list(num1, num, recs) != num) {
+        free(recs);
+        vmsg("無法取得指定範圍的資訊，請退出後稍候再試");
+        return FULLUPDATE;
+    }
+    mvprints(5, 0, "#%06d %-*s %s\n"
+                   " . . .\n"
+                   "#%06d %-*s %s\n"
+                   "(標記為 m 的信件不會刪除)\n",
+                   num1, IDLEN, recs[0].owner, recs[0].title,
+                   num2, IDLEN, recs[num - 1].owner, recs[num - 1].title);
+    getdata(10, 0, MSG_SURE_NY, numstr, 3, LCECHO);
+    if (*numstr != 'y') {
+        free(recs);
+        return FULLUPDATE;
+    }
+    outmsg("處理中,請稍後...");
+    refresh();
+    LOG_IF((LOG_CONF_MASS_DELETE && (num >= 50)),
+           log_filef("log/del_range.log", "%s range %d->%d [%s]\n",
+                     cuser.userid, num1, num2, direct));
+    bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+    mail_range_t range = { num1, num, recs };
+    bof_error_t err = bof_bbs_delete_private_messages(
+        &me, cuser.userid, FILE_MARKED, mail_range_selected, NULL, &range,
+        &deleted);
+    free(recs);
+    fixkeep(direct, num1);
+    if (err != BOF_OK)
+        vmsg(bof_fail_msg("無法刪除。可能有其它人正在同時刪除。"));
+    if (err != BOF_OK || deleted > 0) {
+        setupmailusage();
+        return DIRCHANGED;
+    }
+    return FULLUPDATE;
+}
 
 int
 m_read(void)
