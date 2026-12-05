@@ -16,19 +16,19 @@
 
 int bof_test_failures;
 
-#define rm_add_range(b, lo, hi) rm_add_range_seen(b, lo, hi, 0)
+#define rdmk_add_range(b, lo, hi) rdmk_add_range_seen(b, lo, hi, 0)
 
 // Now: readmark.svc drops marks that are a year old.
-static rm_time_t test_now;
+static rdmk_time_t test_now;
 #define NOW test_now
 
-// The posts of the board for rm_join(), newest first.
-static rm_time_t fake_posts[64];
+// The posts of the board for rdmk_join(), newest first.
+static rdmk_time_t fake_posts[64];
 static int fake_nposts;
 
 static int
-fake_list(uint32_t bid, rm_time_t lo, rm_time_t *out, int max,
-          rm_time_t *verified)
+fake_list(uint32_t bid, rdmk_time_t lo, rdmk_time_t *out, int max,
+          rdmk_time_t *verified)
 {
     int n = 0;
     (void)bid;
@@ -40,7 +40,7 @@ fake_list(uint32_t bid, rm_time_t lo, rm_time_t *out, int max,
 }
 
 static void
-fname_of(char *buf, size_t sz, rm_time_t t)
+fname_of(char *buf, size_t sz, rdmk_time_t t)
 {
     snprintf(buf, sz, "M.%u.A.123", t);
 }
@@ -49,15 +49,15 @@ static void
 start(const char *userid)
 {
     bof_bbs_read_marks_release();
-    rm_loaded = 0;
-    rm_curr = 0;
-    rm_list_posts = fake_list;
+    rdmk_loaded = 0;
+    rdmk_curr = 0;
+    rdmk_list_posts = fake_list;
     fake_nposts = 0;
     bof_bbs_read_marks_set_person(userid, 1, NOW, NOW - 1000 * DAY_SECONDS);
 }
 
 static void
-read_post(int bid, rm_time_t t, rm_time_t modified)
+read_post(int bid, rdmk_time_t t, rdmk_time_t modified)
 {
     char fn[32];
     fname_of(fn, sizeof(fn), t);
@@ -71,7 +71,7 @@ test_unread_basics(void)
     EXPECT_INT(bof_bbs_read_marks_enter(5), 0);
     EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, 0), 1);
     // A year before login: read.
-    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - RM_YEAR, 0), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(5, NOW - RDMK_YEAR, 0), 0);
 
     read_post(5, NOW - 100, NOW - 100);
     EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 100), 0);
@@ -96,8 +96,8 @@ test_unread_basics(void)
 static void
 test_join_by_posts(void)
 {
-    rm_board_t *b;
-    rm_time_t t[] = { NOW - 10, NOW - 20, NOW - 30, NOW - 40, NOW - 50 };
+    rdmk_board_t *b;
+    rdmk_time_t t[] = { NOW - 10, NOW - 20, NOW - 30, NOW - 40, NOW - 50 };
 
     start("tester");
     memcpy(fake_posts, t, sizeof(t));
@@ -109,7 +109,7 @@ test_join_by_posts(void)
     read_post(7, NOW - 30, 0);
     read_post(7, NOW - 10, 0);
     bof_bbs_read_marks_update();
-    b = rm_find_in(&rm_marks, 7, NULL);
+    b = rdmk_find_in(&rdmk_marks, 7, NULL);
     EXPECT(b != NULL);
     if (!b)
         return;
@@ -130,8 +130,8 @@ test_join_by_posts(void)
 static void
 test_join_into_w(void)
 {
-    rm_board_t *b;
-    rm_time_t t[] = { NOW - 10, NOW - 20, NOW - 30 };
+    rdmk_board_t *b;
+    rdmk_time_t t[] = { NOW - 10, NOW - 20, NOW - 30 };
 
     start("tester");
     memcpy(fake_posts, t, sizeof(t));
@@ -140,26 +140,26 @@ test_join_into_w(void)
     bof_bbs_mark_community_read_until(8, NOW - 30);
     read_post(8, NOW - 20, 0);
     bof_bbs_read_marks_update();
-    b = rm_find_in(&rm_marks, 8, NULL);
+    b = rdmk_find_in(&rdmk_marks, 8, NULL);
     EXPECT(b && b->nrange == 0 && b->w == NOW - 20);
 }
 
 static void
 test_normalize(void)
 {
-    rm_board_t b = { 0 };
+    rdmk_board_t b = { 0 };
 
     b.bid = 1;
     b.w = 100;
-    rm_add_range(&b, 300, 400);
-    rm_add_range(&b, 101, 150);   // touches w
-    rm_add_range(&b, 350, 500);   // overlaps
-    rm_add_range(&b, 501, 600);   // touches
-    rm_add_range(&b, 50, 60);     // under w
-    rm_add_recent(&b, 320, 1);
-    rm_add_recent(&b, 320, 5);
-    rm_add_recent(&b, 200, 1);    // not read: dropped
-    rm_normalize(&b, 0, RM_MAX_RANGES);
+    rdmk_add_range(&b, 300, 400);
+    rdmk_add_range(&b, 101, 150);   // touches w
+    rdmk_add_range(&b, 350, 500);   // overlaps
+    rdmk_add_range(&b, 501, 600);   // touches
+    rdmk_add_range(&b, 50, 60);     // under w
+    rdmk_add_recent(&b, 320, 1);
+    rdmk_add_recent(&b, 320, 5);
+    rdmk_add_recent(&b, 200, 1);    // not read: dropped
+    rdmk_normalize(&b, 0, RDMK_MAX_RANGES);
     EXPECT_INT(b.w, 150);
     EXPECT_INT(b.nrange, 1);
     EXPECT_INT(b.ranges[0].lo, 300);
@@ -168,30 +168,30 @@ test_normalize(void)
     EXPECT_INT(b.recent[0].modified, 5);
 
     // Over the limit: the closest join.
-    rm_add_range(&b, 1000, 1000);
-    rm_add_range(&b, 1003, 1003);
-    rm_add_range(&b, 2000, 2000);
-    rm_normalize(&b, 0, 3);
+    rdmk_add_range(&b, 1000, 1000);
+    rdmk_add_range(&b, 1003, 1003);
+    rdmk_add_range(&b, 2000, 2000);
+    rdmk_normalize(&b, 0, 3);
     EXPECT_INT(b.nrange, 3);
     EXPECT_INT(b.ranges[1].lo, 1000);
     EXPECT_INT(b.ranges[1].hi, 1003);
-    rm_normalize(&b, 0, 1);
+    rdmk_normalize(&b, 0, 1);
     EXPECT_INT(b.nrange, 1);
     EXPECT_INT(b.ranges[0].hi, 2000);
-    rm_board_clear(&b);
+    rdmk_board_clear(&b);
 }
 
 static void
 test_merge(void)
 {
-    rm_board_t a = { 0 }, c = { 0 };
+    rdmk_board_t a = { 0 }, c = { 0 };
 
     a.bid = c.bid = 1;
     a.w = 100;
-    rm_add_range(&a, 200, 210);
+    rdmk_add_range(&a, 200, 210);
     c.w = 120;
-    rm_add_range(&c, 300, 300);
-    rm_board_merge(&a, &c);
+    rdmk_add_range(&c, 300, 300);
+    rdmk_board_merge(&a, &c);
     EXPECT_INT(a.w, 120);
     EXPECT_INT(a.nrange, 2);
 
@@ -199,44 +199,44 @@ test_merge(void)
     c.reset = 5;
     c.w = 1;
     c.nrange = 0;
-    rm_board_merge(&a, &c);
+    rdmk_board_merge(&a, &c);
     EXPECT_INT(a.reset, 5);
     EXPECT_INT(a.w, 1);
     EXPECT_INT(a.nrange, 0);
     // An older one is dropped.
     c.reset = 4;
     c.w = 900;
-    rm_board_merge(&a, &c);
+    rdmk_board_merge(&a, &c);
     EXPECT_INT(a.w, 1);
-    rm_board_clear(&a);
-    rm_board_clear(&c);
+    rdmk_board_clear(&a);
+    rdmk_board_clear(&c);
 }
 
 static void
 test_encode_decode(void)
 {
-    rm_board_t b = { 0 };
-    rm_buf_t o = { 0 };
-    rm_set_t s = { 0 };
-    const rm_board_t *got;
+    rdmk_board_t b = { 0 };
+    rdmk_buf_t o = { 0 };
+    rdmk_set_t s = { 0 };
+    const rdmk_board_t *got;
 
     b.bid = 42;
     b.reset = 7;
     b.w = 100;
     b.wseen = 90;
-    rm_add_range_seen(&b, 300, 400, 410);
-    rm_add_recent(&b, 350, 360);
-    EXPECT_INT(rm_put_board(&o, &b), 0);
-    EXPECT_INT(o.len, RM_HDR_SIZE + RM_RANGE_SIZE + RM_SEEN_SIZE);
-    EXPECT_INT(rm_decode_into(&s, o.p, o.len), 0);
-    got = rm_find_in(&s, 42, NULL);
+    rdmk_add_range_seen(&b, 300, 400, 410);
+    rdmk_add_recent(&b, 350, 360);
+    EXPECT_INT(rdmk_put_board(&o, &b), 0);
+    EXPECT_INT(o.len, RDMK_HDR_SIZE + RDMK_RANGE_SIZE + RDMK_SEEN_SIZE);
+    EXPECT_INT(rdmk_decode_into(&s, o.p, o.len), 0);
+    got = rdmk_find_in(&s, 42, NULL);
     EXPECT(got && got->reset == 7 && got->w == 100 && got->nrange == 1 &&
            got->wseen == 90 && got->ranges[0].hi == 400 &&
            got->ranges[0].seen == 410 && got->nrecent == 1 &&
            got->recent[0].modified == 360);
-    EXPECT_INT(rm_decode_into(&s, o.p, o.len - 1), -1);
-    rm_set_free(&s);
-    rm_board_clear(&b);
+    EXPECT_INT(rdmk_decode_into(&s, o.p, o.len - 1), -1);
+    rdmk_set_free(&s);
+    rdmk_board_clear(&b);
     free(o.p);
 }
 
@@ -258,17 +258,17 @@ test_search(void)
     EXPECT_INT(bof_bbs_search_read(9, NOW - 200, 0, &r), 0);
 }
 
-// Posts read before the newest RM_MAX_RECENT: changed if modified after
+// Posts read before the newest RDMK_MAX_RECENT: changed if modified after
 // their range was first read.
 static void
 test_seen(void)
 {
-    rm_time_t later = (rm_time_t)time4(NULL) + 100;
+    rdmk_time_t later = (rdmk_time_t)time4(NULL) + 100;
 
     start("tester");
     bof_bbs_read_marks_enter(7);
     read_post(7, NOW - 500, NOW - 500);
-    for (int i = 0; i < RM_MAX_RECENT + 5; i++)
+    for (int i = 0; i < RDMK_MAX_RECENT + 5; i++)
         read_post(7, NOW - 400 + i, 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, NOW - 500), 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later), 2);
@@ -279,9 +279,9 @@ test_seen(void)
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 2);
 }
 
-static rm_time_t fake_last[8];
+static rdmk_time_t fake_last[8];
 
-static rm_time_t
+static rdmk_time_t
 fake_last_post(int bid)
 {
     return bid >= 1 && bid <= 8 ? fake_last[bid - 1] : 0;
@@ -293,20 +293,21 @@ test_unread_bits(void)
 {
     start("tester");
     bof_bbs_read_marks_initialize();
-    rm_lazy = 1;
-    rm_last_post = fake_last_post;
-    rm_bits = calloc(1, 1);
-    rm_nbits = 3;
-    rm_bits[0] = 0x2;  // board 2 unread
-    rm_t0 = NOW - 10;
+    rdmk_lazy = 1;
+    rdmk_last_post = fake_last_post;
+    rdmk_bits = calloc(1, 1);
+    rdmk_nbits = 3;
+    rdmk_bits[0] = 0x2;  // board 2 unread
+    rdmk_t0 = NOW - 10;
     fake_last[0] = NOW - 100;
     fake_last[1] = NOW - 100;
     fake_last[2] = NOW - 5;   // made after t0
     EXPECT_INT(bof_bbs_post_unread_time(1, NOW - 100, 0), 0);
     EXPECT_INT(bof_bbs_post_unread_time(2, NOW - 100, 0), 1);
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 5, 0), 1);
-    EXPECT(!rm_find_in(&rm_marks, 1, NULL) && !rm_find_in(&rm_marks, 2, NULL));
-    rm_last_post = rm_last_post_shm;
+    EXPECT(!rdmk_find_in(&rdmk_marks, 1, NULL));
+    EXPECT(!rdmk_find_in(&rdmk_marks, 2, NULL));
+    rdmk_last_post = rdmk_last_post_shm;
     bof_bbs_read_marks_release();
 }
 
@@ -363,9 +364,9 @@ test_svc_down(void)
 {
     int32_t r = 0;
 
-    rm_svc = 1;
-    rm_sock = "/nonexistent/readmark.svc.sock";
-    rm_down = 0;
+    rdmk_svc = 1;
+    rdmk_sock = "/nonexistent/readmark.svc.sock";
+    rdmk_down = 0;
     start("tester");
     EXPECT_INT(bof_bbs_read_marks_unavailable(), 0);
     EXPECT_INT(bof_bbs_read_marks_enter(5), 0);
@@ -377,12 +378,12 @@ test_svc_down(void)
     EXPECT_INT(bof_bbs_search_read(5, NOW - 100, 0, &r), 1);
     EXPECT_INT(r, NOW - 101);
     read_post(5, NOW - 100, 0);
-    EXPECT_INT(rm_find_in(&rm_marks, 5, NULL)->dirty, 1);
+    EXPECT_INT(rdmk_find_in(&rdmk_marks, 5, NULL)->dirty, 1);
     // Saving fails quietly.
     bof_bbs_read_marks_finalize();
-    rm_down = 0;
-    rm_svc = 0;
-    rm_sock = GET_SVC_SOCKET(readmark);
+    rdmk_down = 0;
+    rdmk_svc = 0;
+    rdmk_sock = GET_SVC_SOCKET(readmark);
 }
 
 static int slow_told;
@@ -430,16 +431,16 @@ test_svc_slow(void)
     char path[64];
     pid_t pid;
 
-    snprintf(path, sizeof(path), "/tmp/rm_test.%d.sock", (int)getpid());
-    rm_svc = 1;
-    rm_sock = path;
-    rm_svc_timeout = 50;
+    snprintf(path, sizeof(path), "/tmp/rdmk_test.%d.sock", (int)getpid());
+    rdmk_svc = 1;
+    rdmk_sock = path;
+    rdmk_svc_timeout = 50;
     bof_bbs_read_marks_on_slow(count_slow);
 
     // Answers in 100ms: after the notice, in the longer wait.
     EXPECT_INT((pid = slow_svc(path, 100)) > 0, 1);
-    rm_svc_slow_timeout = 1000;
-    rm_down = slow_told = 0;
+    rdmk_svc_slow_timeout = 1000;
+    rdmk_down = slow_told = 0;
     start("tester");
     bof_bbs_read_marks_initialize();
     EXPECT_INT(slow_told, 1);
@@ -449,8 +450,8 @@ test_svc_slow(void)
 
     // Answers in 300ms: too late even then.
     EXPECT_INT((pid = slow_svc(path, 300)) > 0, 1);
-    rm_svc_slow_timeout = 100;
-    rm_down = slow_told = 0;
+    rdmk_svc_slow_timeout = 100;
+    rdmk_down = slow_told = 0;
     start("tester");
     bof_bbs_read_marks_initialize();
     EXPECT_INT(slow_told, 1);
@@ -462,11 +463,11 @@ test_svc_slow(void)
     bof_bbs_read_marks_release();
     unlink(path);
     bof_bbs_read_marks_on_slow(NULL);
-    rm_down = 0;
-    rm_svc_timeout = RM_SVC_TIMEOUT;
-    rm_svc_slow_timeout = RM_SVC_SLOW_TIMEOUT;
-    rm_svc = 0;
-    rm_sock = GET_SVC_SOCKET(readmark);
+    rdmk_down = 0;
+    rdmk_svc_timeout = RDMK_SVC_TIMEOUT;
+    rdmk_svc_slow_timeout = RDMK_SVC_SLOW_TIMEOUT;
+    rdmk_svc = 0;
+    rdmk_sock = GET_SVC_SOCKET(readmark);
 }
 
 // A readmark.svc at path that writes each request to log and answers it
@@ -512,17 +513,17 @@ test_svc_person(void)
     FILE *fp;
     pid_t pid;
 
-    snprintf(path, sizeof(path), "/tmp/rm_test.%d.sock", (int)getpid());
-    snprintf(log, sizeof(log), "/tmp/rm_test.%d.log", (int)getpid());
+    snprintf(path, sizeof(path), "/tmp/rdmk_test.%d.sock", (int)getpid());
+    snprintf(log, sizeof(log), "/tmp/rdmk_test.%d.log", (int)getpid());
     unlink(log);
-    rm_sock = path;
+    rdmk_sock = path;
 
-    rm_svc = 1;
+    rdmk_svc = 1;
     EXPECT_INT((pid = log_svc(path, log, "OK 0\n")) > 0, 1);
-    EXPECT_INT(rm_drop_person("gone"), 0);
-    EXPECT_INT(rm_rename_person("old", "new"), 0);
-    EXPECT_INT(rm_drop_person("a/b"), -1);
-    EXPECT_INT(rm_rename_person("old", NULL), -1);
+    EXPECT_INT(rdmk_drop_person("gone"), 0);
+    EXPECT_INT(rdmk_rename_person("old", "new"), 0);
+    EXPECT_INT(rdmk_drop_person("a/b"), -1);
+    EXPECT_INT(rdmk_rename_person("old", NULL), -1);
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     if ((fp = fopen(log, "r"))) {
@@ -532,18 +533,18 @@ test_svc_person(void)
     EXPECT_STR(got, "DELETE gone\nRENAME old new\n");
 
     EXPECT_INT((pid = log_svc(path, log, "ERR couldnt_delete\n")) > 0, 1);
-    EXPECT_INT(rm_drop_person("gone"), -1);
+    EXPECT_INT(rdmk_drop_person("gone"), -1);
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
     unlink(path);
-    EXPECT_INT(rm_drop_person("gone"), -1);  // not there
+    EXPECT_INT(rdmk_drop_person("gone"), -1);  // not there
 
-    rm_svc = 0;
+    rdmk_svc = 0;
     if (!IS_ENABLED(CONFIG_READMARK_TEST))
-        EXPECT_INT(rm_drop_person("gone"), 0);  // in the home
+        EXPECT_INT(rdmk_drop_person("gone"), 0);  // in the home
 
     unlink(log);
-    rm_sock = GET_SVC_SOCKET(readmark);
+    rdmk_sock = GET_SVC_SOCKET(readmark);
 }
 
 // With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
@@ -556,8 +557,8 @@ test_svc_roundtrip(void)
         printf("(skipped: no READMARK_SVC_SOCK)\n");
         return;
     }
-    rm_svc = 1;
-    rm_sock = sock;
+    rdmk_svc = 1;
+    rdmk_sock = sock;
 
     start("svctest");
     bof_bbs_read_marks_enter(3);
@@ -599,14 +600,14 @@ test_svc_roundtrip(void)
         bof_bbs_read_marks_release();
     }
 
-    rm_svc = 0;
-    rm_sock = GET_SVC_SOCKET(readmark);
+    rdmk_svc = 0;
+    rdmk_sock = GET_SVC_SOCKET(readmark);
 }
 
 int
 main(void)
 {
-    test_now = (rm_time_t)time(NULL);
+    test_now = (rdmk_time_t)time(NULL);
     RUN(test_unread_basics);
     RUN(test_join_by_posts);
     RUN(test_join_into_w);

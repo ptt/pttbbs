@@ -1379,7 +1379,7 @@ bof_bbs_purge_person(const bof_actor_t *actor,
             err = person_fail("MAILBOX_DROP_FAIL", req->name,
                               mailbox_last_error());
     }
-    if (rm_drop_person(req->name) < 0)
+    if (rdmk_drop_person(req->name) < 0)
         err = person_fail("READMARK_DROP_FAIL", req->name, NULL);
     return err;
 }
@@ -1405,7 +1405,7 @@ bof_bbs_rename_person(const bof_actor_t *actor,
         !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
         err = person_fail("MAILBOX_RENAME_FAIL", req->name,
                           mailbox_last_error());
-    if (rm_rename_person(req->name, req->new_name) < 0)
+    if (rdmk_rename_person(req->name, req->new_name) < 0)
         err = person_fail("READMARK_RENAME_FAIL", req->name, NULL);
     return err;
 }

@@ -5,7 +5,7 @@
 // keeps them: an "all read up to" time w, ranges of posts read (each with
 // when it was first read), and the newest posts read with the time they
 // were changed. See readmarks.c for the model; Normalize and Merge here
-// must do as rm_normalize() and rm_board_merge() there.
+// must do as rdmk_normalize() and rdmk_board_merge() there.
 //
 // Encoding (little endian), a board:
 //

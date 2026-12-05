@@ -19,57 +19,58 @@ brc_uses_readmark(void)
 
 #else
 
-static int rm_mode = -1;  // decided once a session: 1 read marks, 0 brc
+static int rdmk_mode = -1;  // decided once a session: 1 read marks, 0 brc
 
 int
 brc_uses_readmark(void)
 {
     if (!IS_ENABLED(CONFIG_READMARK))
         return 0;
-    if (rm_mode < 0 && usernum > 0)
-        rm_mode = usernum % 100 < SHM->GV1.e.readmark_percent;
-    return rm_mode > 0;
+    if (rdmk_mode < 0 && usernum > 0)
+        rdmk_mode = usernum % 100 < SHM->GV1.e.readmark_percent;
+    return rdmk_mode > 0;
 }
 
 // CONFIG_READMARK_TEST: the boards entered this session, merged at the end.
 // More than these: none is sent, the next login merges the whole .brc3.
-#define RM_SHADOW_MAX 64
-static int rm_probed, rm_entered[RM_SHADOW_MAX], rm_nentered, rm_overflow;
+#define RDMK_SHADOW_MAX 64
+static int rdmk_probed, rdmk_entered[RDMK_SHADOW_MAX], rdmk_nentered;
+static int rdmk_overflow;
 
 static int
-rm_shadow(void)
+rdmk_shadow(void)
 {
     return IS_ENABLED(CONFIG_READMARK_TEST) && !brc_uses_readmark() &&
            cuser.userlevel;
 }
 
 static void
-rm_shadow_enter(int bid)
+rdmk_shadow_enter(int bid)
 {
     int i;
 
-    for (i = 0; i < rm_nentered; i++)
-        if (rm_entered[i] == bid)
+    for (i = 0; i < rdmk_nentered; i++)
+        if (rdmk_entered[i] == bid)
             return;
-    if (rm_nentered < RM_SHADOW_MAX)
-        rm_entered[rm_nentered++] = bid;
+    if (rdmk_nentered < RDMK_SHADOW_MAX)
+        rdmk_entered[rdmk_nentered++] = bid;
     else
-        rm_overflow = 1;
+        rdmk_overflow = 1;
     bof_bbs_read_marks_probe(cuser.userid, cuser.firstlogin, bid);
 }
 
 // The records of the boards entered (call before brc3_finalize()).
 static char *
-rm_shadow_records(size_t *len)
+rdmk_shadow_records(size_t *len)
 {
     char *out = NULL;
     int i;
 
     *len = 0;
     brc3_update();
-    for (i = 0; i < rm_nentered; i++) {
+    for (i = 0; i < rdmk_nentered; i++) {
         const char *p;
-        int n = brc3_board_record(rm_entered[i], &p);
+        int n = brc3_board_record(rdmk_entered[i], &p);
         char *np;
         if (n <= 0 || !(np = realloc(out, *len + n)))
             continue;
@@ -80,25 +81,25 @@ rm_shadow_records(size_t *len)
     return out;
 }
 
-static int rm_waiting;  // the person was told to wait for readmark.svc
+static int rdmk_waiting;  // the person was told to wait for readmark.svc
 
 // readmark.svc slow: bof asks again, for longer.
 static void
-rm_tell_wait(void)
+rdmk_tell_wait(void)
 {
-    rm_waiting = 1;
+    rdmk_waiting = 1;
     outmsg("正在連線已讀資訊，需時較久請稍候...");
     refresh();
 }
 
 // readmark.svc failed: told once, as bof then counts every post read.
 static void
-rm_tell_down(void)
+rdmk_tell_down(void)
 {
     static int told;
 
-    if (rm_waiting) {
-        rm_waiting = 0;
+    if (rdmk_waiting) {
+        rdmk_waiting = 0;
         outmsg("");
     }
     if (!told && bof_bbs_read_marks_unavailable()) {
@@ -110,7 +111,7 @@ rm_tell_down(void)
 static void
 brc_person(void)
 {
-    bof_bbs_read_marks_on_slow(rm_tell_wait);
+    bof_bbs_read_marks_on_slow(rdmk_tell_wait);
     bof_bbs_read_marks_set_person(cuser.userid, cuser.userlevel != 0,
                                   login_start_time, cuser.firstlogin);
 }
@@ -120,15 +121,15 @@ brc_initialize(void)
 {
     if (!brc_uses_readmark()) {
         int r = brc3_initialize();
-        if (rm_shadow() && !rm_probed) {
-            rm_probed = 1;
+        if (rdmk_shadow() && !rdmk_probed) {
+            rdmk_probed = 1;
             bof_bbs_read_marks_probe(cuser.userid, cuser.firstlogin, 0);
         }
         return r;
     }
     brc_person();
     int r = bof_bbs_read_marks_initialize();
-    rm_tell_down();
+    rdmk_tell_down();
     return r;
 }
 
@@ -137,7 +138,7 @@ brc_finalize(void)
 {
     if (!brc_uses_readmark()) {
         size_t len = 0;
-        char *recs = rm_shadow() && !rm_overflow ? rm_shadow_records(&len)
+        char *recs = rdmk_shadow() && !rdmk_overflow ? rdmk_shadow_records(&len)
                                                  : NULL;
         brc3_finalize();
         // After the file is written: readmark.svc takes it as merged.
@@ -145,7 +146,7 @@ brc_finalize(void)
             bof_bbs_read_marks_import_brc3(cuser.userid, cuser.firstlogin,
                                            recs, len);
         free(recs);
-        rm_probed = rm_nentered = rm_overflow = 0;
+        rdmk_probed = rdmk_nentered = rdmk_overflow = 0;
         return;
     }
     brc_person();
@@ -171,8 +172,8 @@ brc_initial_board(const char *boardname)
 {
     if (!brc_uses_readmark()) {
         int r = brc3_initial_board(boardname);
-        if (rm_shadow())
-            rm_shadow_enter(currbid);
+        if (rdmk_shadow())
+            rdmk_shadow_enter(currbid);
         return r;
     }
     brc_person();
@@ -185,7 +186,7 @@ brc_initial_board(const char *boardname)
         currbrdattr = bcache[currbid - 1].brdattr;
     }
     int n = bof_bbs_read_marks_enter(currbid);
-    rm_tell_down();
+    rdmk_tell_down();
     return n;
 }
 

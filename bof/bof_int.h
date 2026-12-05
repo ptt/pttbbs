@@ -47,7 +47,7 @@ int bof_moderator_account(const bof_person_t *p);
 
 /* The read marks readmark.svc keeps of an account deleted, or renamed
  * (readmarks.c): 0, or -1 if readmark.svc did not take it. */
-int rm_drop_person(const char *userid);
-int rm_rename_person(const char *from, const char *to);
+int rdmk_drop_person(const char *userid);
+int rdmk_rename_person(const char *from, const char *to);
 
 #endif /* BOF_BOF_INT_H */
