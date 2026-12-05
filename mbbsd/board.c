@@ -3145,8 +3145,8 @@ board_cmd_search_global(cmd_ctx_t *ctx) {
         return 0;
     }
     int saved = groupop_save();
-    if (enter_board(bname) >= 0)
-        Read();
+    if (board_enterable(bname) >= 0)
+        ReadBoard(bname);
     groupop_restore(saved);
     setutmpbid(tmpbid);
     setutmpmode(*cx->newflag ? READNEW : READBRD);

@@ -848,29 +848,11 @@ select_board_to_read(void)
     clrtoeol();
     // bname must be the array itself: CompleteBoard() takes sizeof(bname).
     CompleteBoard(MSG_SELECT_BOARD, bname);
-    // As do_select(), quietly stay if it can't be entered.
+    // As ReadSelect(), quietly stay if it can't be entered.
     if (board_enterable(bname) < 0)
 	return FULLUPDATE;
     STRLCPY(read_next, bname);
     return DOQUIT;
-}
-
-static int
-do_select(void)
-{
-    char            bname[BRDNAME_SIZE];
-
-    setutmpmode(SELECT);
-    move(0, 0);
-    clrtoeol();
-    CompleteBoard(MSG_SELECT_BOARD, bname);
-
-    if(enter_board(bname) < 0)
-	return FULLUPDATE;
-
-    move(1, 0);
-    clrtoeol();
-    return NEWDIRECT;
 }
 
 // Removes the other copy of a deleted post (see bof_bbs_remove_crosspost()):
@@ -5764,13 +5746,13 @@ say_enter_failed(int enter_ret)
 	vmsg("無法建立或進入看板目錄！");
 }
 
+/* Enters board bname and reads it, then restores the mode and board. */
 int
-Read(void)
+ReadBoard(const char *bname)
 {
     int             mode0 = currutmp->mode;
     int             stat0 = currstat, tmpbid = currutmp->brc_id;
 
-    const char *bname = currboard[0] ? currboard : DEFAULT_BOARD;
     int enter_ret = enter_board(bname);
     if (enter_ret < 0) {
 	say_enter_failed(enter_ret);
@@ -5828,16 +5810,29 @@ Read(void)
 }
 
 int
+Read(void)
+{
+    return ReadBoard(currboard[0] ? currboard : DEFAULT_BOARD);
+}
+
+int
 ReadSelect(void)
 {
     int             mode0 = currutmp->mode;
     int             stat0 = currstat;
     int		    changed = 0;
+    char            bname[BRDNAME_SIZE];
 
     currstat = SELECT;
-    if (do_select() == NEWDIRECT)
-    {
-	Read();
+    setutmpmode(SELECT);
+    move(0, 0);
+    clrtoeol();
+    CompleteBoard(MSG_SELECT_BOARD, bname);
+    // Quietly stay if it can't be entered; ReadBoard() enters it.
+    if (board_enterable(bname) >= 0) {
+	move(1, 0);
+	clrtoeol();
+	ReadBoard(bname);
 	changed = 1;
     }
     // need to set utmpbid here...

@@ -109,6 +109,7 @@ int mail_removed_post(const char *author, const char *bname, const char *title, 
 int cmpfowner(fileheader_t *fhdr);
 int b_note_edit_bname(int bid);
 int Read(void);
+int ReadBoard(const char *bname);
 int CheckPostPerm(void);
 void check_new_perm(void);
 int CheckPostRestriction(int);
