@@ -37,23 +37,6 @@ user_info_admin(const char *userid)
     return 0;
 }
 
-// The mail folder that purge_user_account() exported into the home goes
-// back to gem.svc.
-static void
-restore_mail_folder(const char *userid)
-{
-    char man[PATHLEN], root[GEM_ROOT_SIZE];
-
-    sethomeman(man, userid);
-    if (!dashd(man))
-	return;
-    snprintf(root, sizeof(root), "user:%s", userid);
-    if (gem_root_import(root) == 0)
-	RmTree(man);
-    else
-	vmsgf("信件精華區無法匯回: %s", gem_last_error());
-}
-
 static int retrieve_backup(userec_t *user)
 {
     int     uid;
@@ -84,11 +67,12 @@ static int retrieve_backup(userec_t *user)
 	    if (!dashd(src) || Rename(src, dst) != 0)
 		mkuserdir(user->userid);
 	    else {
-		restore_mail_folder(user->userid);
-		// The mails came back with the home: mailbox.svc takes them again.
-		if (IS_ENABLED(CONFIG_MAILBOX) &&
-		    mailbox_import(user->userid, 1) < 0)
-		    vmsgf("mailbox: %s", mailbox_last_error());
+		// The mail folder and mails came back with the home: the
+		// services take them again.
+		bof_actor_t me = mbbsd_user_actor();
+		bof_error_t err = bof_bbs_restore_person(&me, user->userid);
+		if (err != BOF_OK)
+		    vmsgf("restore: %s (see usies)", bof_error_name(err));
 	    }
 	}
 	return 0;

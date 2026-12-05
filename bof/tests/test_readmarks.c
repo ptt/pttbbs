@@ -469,6 +469,83 @@ test_svc_slow(void)
     rm_sock = GET_SVC_SOCKET(readmark);
 }
 
+// A readmark.svc at path that writes each request to log and answers it
+// with reply (a child process); 0 if it could not start.
+static pid_t
+log_svc(const char *path, const char *log, const char *reply)
+{
+    struct sockaddr_un sa = { .sun_family = AF_UNIX };
+    int ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    pid_t pid;
+
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    unlink(path);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) || listen(ls, 16))
+        return 0;
+    if ((pid = fork()) == 0) {
+        signal(SIGPIPE, SIG_IGN);
+        for (;;) {
+            int c = accept(ls, NULL, NULL), n;
+            char buf[256];
+            FILE *fp;
+            if (c < 0)
+                _exit(0);
+            if ((n = read(c, buf, sizeof(buf) - 1)) > 0 &&
+                (fp = fopen(log, "a"))) {
+                fwrite(buf, 1, n, fp);
+                fclose(fp);
+            }
+            (void)!write(c, reply, strlen(reply));
+            close(c);
+        }
+    }
+    close(ls);
+    return pid;
+}
+
+// An account deleted or renamed: readmark.svc is told (and waited for);
+// without it the marks are in the home, nothing to tell.
+static void
+test_svc_person(void)
+{
+    char path[64], log[64], got[256] = "";
+    FILE *fp;
+    pid_t pid;
+
+    snprintf(path, sizeof(path), "/tmp/rm_test.%d.sock", (int)getpid());
+    snprintf(log, sizeof(log), "/tmp/rm_test.%d.log", (int)getpid());
+    unlink(log);
+    rm_sock = path;
+
+    rm_svc = 1;
+    EXPECT_INT((pid = log_svc(path, log, "OK 0\n")) > 0, 1);
+    EXPECT_INT(rm_drop_person("gone"), 0);
+    EXPECT_INT(rm_rename_person("old", "new"), 0);
+    EXPECT_INT(rm_drop_person("a/b"), -1);
+    EXPECT_INT(rm_rename_person("old", NULL), -1);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    if ((fp = fopen(log, "r"))) {
+        got[fread(got, 1, sizeof(got) - 1, fp)] = 0;
+        fclose(fp);
+    }
+    EXPECT_STR(got, "DELETE gone\nRENAME old new\n");
+
+    EXPECT_INT((pid = log_svc(path, log, "ERR couldnt_delete\n")) > 0, 1);
+    EXPECT_INT(rm_drop_person("gone"), -1);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    unlink(path);
+    EXPECT_INT(rm_drop_person("gone"), -1);  // not there
+
+    rm_svc = 0;
+    if (!IS_ENABLED(CONFIG_READMARK_TEST))
+        EXPECT_INT(rm_drop_person("gone"), 0);  // in the home
+
+    unlink(log);
+    rm_sock = GET_SVC_SOCKET(readmark);
+}
+
 // With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
 static void
 test_svc_roundtrip(void)
@@ -542,6 +619,7 @@ main(void)
     RUN(test_file_roundtrip);
     RUN(test_svc_down);
     RUN(test_svc_slow);
+    RUN(test_svc_person);
     RUN(test_svc_roundtrip);
     return bof_test_report();
 }

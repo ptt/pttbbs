@@ -84,6 +84,9 @@ typedef enum bof_error_t {
     /* community_already_exists: also when only '-' or the case differ
      * (brdname_community_name()). */
     BOF_ERR_COMMUNITY_ALREADY_EXISTS,
+    /* couldnt_update_user: what a service keeps of an account did not
+     * follow it (deleted, renamed or restored), see bof_bbs_purge_person(). */
+    BOF_ERR_COULDNT_UPDATE_USER,
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -281,6 +284,45 @@ typedef struct bof_bbs_remove_moderator_t {
 bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
                                      const bof_bbs_remove_moderator_t *req,
                                      int *count);
+
+/* What the services keep of an account apart from its home (its home/<c>/<id>
+ * directory) follows the account through these, so that the BBS calls one
+ * place: the mail folder (the gem area user:<id>, gem.svc), the mailbox
+ * (mailbox.svc, CONFIG_MAILBOX) and the read marks (readmark.svc,
+ * CONFIG_READMARK). Each part is tried; those that fail are noted in usies
+ * (FN_USIES) and leave couldnt_update_user. */
+
+/* PTT: an account deleted (purge_user_account() moved its home to
+ * bbs_home, relative to BBSHOME; NULL: purged/home/<name>), as Lemmy's
+ * PurgePerson: what a new account of the userid or of the usernum must not
+ * find goes. It is taken off the moderators (as bof_bbs_remove_moderator(),
+ * if bbs_usernum > 0), its mail folder is written to bbs_home/man (as it
+ * went with the home before gem.svc), its mailbox (whose files went with
+ * the home) and its read marks are dropped. */
+typedef struct bof_bbs_purge_person_t {
+    const char *name;          /* the BBS userid */
+    int bbs_usernum;
+    const char *bbs_home;
+} bof_bbs_purge_person_t;
+
+bof_error_t bof_bbs_purge_person(const bof_actor_t *actor,
+                                 const bof_bbs_purge_person_t *req);
+
+/* PTT: an account renamed (its home moved already): its mail folder,
+ * mailbox and read marks follow. Lemmy never renames a person. */
+typedef struct bof_bbs_rename_person_t {
+    const char *name;
+    const char *new_name;
+} bof_bbs_rename_person_t;
+
+bof_error_t bof_bbs_rename_person(const bof_actor_t *actor,
+                                  const bof_bbs_rename_person_t *req);
+
+/* PTT: an account restored with its home (moved back from purged/home):
+ * the mail folder in it (home/<c>/<id>/man) goes back to gem.svc, and its
+ * mails to mailbox.svc. The read marks readmark.svc kept went as it was
+ * purged; those in the home (.readmark) come back with it. */
+bof_error_t bof_bbs_restore_person(const bof_actor_t *actor, const char *name);
 
 /* What the board header cannot say goes through the calls below, which
  * change the posts and files of the boards, in the backend first: if it

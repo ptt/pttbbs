@@ -890,9 +890,6 @@ new_register(void)
         sethomepath(home, newuser.userid);
         snprintf(name, sizeof(name), "%s.%u", newuser.userid, (unsigned int)now);
         purged_path(tmp, sizeof(tmp), DIR_PURGED_HOME, name);
-        // What mailbox.svc kept for an old account of the ID goes too.
-        if (IS_ENABLED(CONFIG_MAILBOX))
-            mailbox_drop(newuser.userid);
         if (dashd(home) && Rename(home, tmp) != 0) {
             // failed to active account.
             pwcuBitDisableLevel(PERM_BASIC);
@@ -901,17 +898,19 @@ new_register(void)
             vmsg("抱歉，系統出錯，此帳號已鎖定。");
             exit(0);
         }
-    }
 
-    // The uid may be from a deleted account that was not cleaned up.
-    {
+        // The uid and the ID may be of a deleted account that was not
+        // cleaned up: what the services kept of it goes too, its mail
+        // folder with its home.
         bof_actor_t me = mbbsd_user_actor();
-        bof_bbs_remove_moderator_t req = {
-            .bbs_usernum = searchuser(newuser.userid, NULL),
+        bof_bbs_purge_person_t req = {
             .name = newuser.userid,
+            .bbs_usernum = searchuser(newuser.userid, NULL),
+            .bbs_home = tmp,
         };
-        if (req.bbs_usernum > 0)
-            bof_bbs_remove_moderator(&me, &req, NULL);
+        if (req.bbs_usernum < 0)
+            req.bbs_usernum = 0;
+        bof_bbs_purge_person(&me, &req);
     }
 
     // Mark register complete after the user has been created.

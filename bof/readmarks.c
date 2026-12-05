@@ -1148,6 +1148,47 @@ bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
     return rm_svc_send(hdr, brc3, len);
 }
 
+// What readmark.svc keeps of an account (CONFIG_READMARK, or _TEST, whose
+// sessions merge into it too) changed as the account is: 0 if it took hdr,
+// else -1. Without it the marks are in the home (.readmark), which goes
+// with the account.
+static int
+rm_person_call(const char *hdr)
+{
+    rm_buf_t r;
+    int ok;
+
+    if (!rm_svc && !IS_ENABLED(CONFIG_READMARK_TEST))
+        return 0;
+    if (rm_svc_call(hdr, NULL, 0, &r, rm_svc_slow_timeout) < 0)
+        return -1;
+    ok = r.p && r.len >= 2 && memcmp(r.p, "OK", 2) == 0;
+    free(r.p);
+    return ok ? 0 : -1;
+}
+
+int
+rm_drop_person(const char *userid)
+{
+    char hdr[IDLEN + 16];
+
+    if (!userid || !is_validuserid(userid))
+        return -1;
+    snprintf(hdr, sizeof(hdr), "DELETE %s\n", userid);
+    return rm_person_call(hdr);
+}
+
+int
+rm_rename_person(const char *from, const char *to)
+{
+    char hdr[IDLEN * 2 + 16];
+
+    if (!from || !to || !is_validuserid(from) || !is_validuserid(to))
+        return -1;
+    snprintf(hdr, sizeof(hdr), "RENAME %s %s\n", from, to);
+    return rm_person_call(hdr);
+}
+
 // The result is a bound (a time read nearest to ftime); posts are not kept
 // one by one, so the caller looks for the first post read from there.
 int

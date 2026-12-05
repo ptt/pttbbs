@@ -3,13 +3,14 @@
 #include "bbs.h"
 #include "var.h"
 
-// Takes a deleted account off the moderators of the boards (through BoF),
-// before its uid goes to a new account.
+// Takes a deleted account off the moderators of the boards and drops what
+// the services keep of it (through BoF), before its uid and ID go to new
+// accounts.
 static void
-remove_moderator(int unum, const char *userid)
+purge_person(int unum, const char *userid)
 {
-    bof_bbs_remove_moderator_t req = { .bbs_usernum = unum, .name = userid };
-    bof_bbs_remove_moderator(NULL, &req, NULL);
+    bof_bbs_purge_person_t req = { .name = userid, .bbs_usernum = unum };
+    bof_bbs_purge_person(NULL, &req);
 }
 
 
@@ -92,11 +93,11 @@ int check(void *data GCC_UNUSED, int n, userec_t *u) {
 		{
 		    syslog(LOG_NOTICE, "kill user(%d): %s %s", unum, u->userid, buf);
 		    purge_user_account(unum, u->userid, "CLEAN(EXPIRE)");
-		    remove_moderator(unum, u->userid);
+		    purge_person(unum, u->userid);
 		} else {
 		    syslog(LOG_NOTICE, "clean user(%d): %s %s", n+1, u->userid, buf);
 		    purge_user_account(n+1, u->userid, "CLEAN(CLEAR)");
-		    remove_moderator(n+1, u->userid);
+		    purge_person(n+1, u->userid);
 		}
 	    }
 	}

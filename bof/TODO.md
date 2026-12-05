@@ -93,9 +93,10 @@ what BoF does only in part. See `README.md` for what BoF is.
   (`BOF_STORAGE_LOG`; nest.svc has `sync-dir`).
 - **The read marks** (`readmarks.c`) are kept by BoF for the person in
   session (a gateway switches it, `bof_bbs_read_marks_switch()`), in
-  readmark.svc (`CONFIG_READMARK`) or the homes. Still to do: tell
-  Lemmy's `read` and `unread_comments` from them in a gateway, and drop
-  the marks of deleted accounts (`readmark.ctl delete`).
+  readmark.svc (`CONFIG_READMARK`) or the homes; those of an account
+  deleted or renamed follow it (`bof_bbs_purge_person()`,
+  `bof_bbs_rename_person()`). Still to do: tell Lemmy's `read` and
+  `unread_comments` from them in a gateway.
 - **The UI and the files of posts**: mbbsd reads posts from the file
   `bof_bbs_get_post_file()` gives and writes new ones aside (`tmp/`),
   created by `bof_create_post()`; forwarding, quoting in a mail, copying

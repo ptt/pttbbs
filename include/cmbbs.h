@@ -191,9 +191,10 @@ void passwd_unlock(void);
 int  passwd_update_money(int num);
 int  passwd_update_diff(int num, const userec_t *orig_mem, userec_t *buf);
 int  passwd_update(int num, userec_t *buf);
-// The moderators of boards are not changed: callers take the account off
-// them through BoF (bof_bbs_remove_moderator()), before its uid goes to a
-// new account.
+// The moderators of boards and what the services keep of the account (its
+// mail folder, mailbox and read marks) are not changed: callers purge them
+// through BoF (bof_bbs_purge_person()), before its uid goes to a new
+// account.
 int  purge_user_account(int unum, const char *userid, const char *action_tag);
 void log_account_event(const char *action, int unum, const userec_t *u,
                        const char *from);

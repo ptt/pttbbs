@@ -166,6 +166,56 @@ test_remove_moderator(void)
     EXPECT_INT(count, 0);
 }
 
+// What the services keep of an account: none of them runs here, so each
+// part fails and is noted in usies; the moderators are still taken off.
+static void
+test_person(void)
+{
+    boardheader_t bh = { 0 };
+    bof_create_community_t cr = { .bbs_header = &bh };
+    bof_bbs_purge_person_t req = { .name = "gone", .bbs_usernum = 9 };
+    bof_bbs_rename_person_t rn = { .name = "old", .new_name = "new" };
+    bof_person_t user = { .name = "bob" };
+    bof_actor_t bob = { .name = "bob", .bbs_person = &user };
+    char log[1024] = "";
+    FILE *fp;
+
+    gem_set_socket("/nonexistent/gem.svc.sock");
+    mailbox_set_socket("/nonexistent/mailbox.svc.sock");
+    unlink(FN_USIES);
+
+    strlcpy(bh.brdname, "Purged", sizeof(bh.brdname));
+    bh.moderators[0].unum = 9;
+    EXPECT_OK(bof_create_community(&sysop, &cr, NULL));
+    EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_COULDNT_UPDATE_USER);
+    EXPECT_INT(getbcache(num_boards())->moderators[0].unum, 0);
+    EXPECT_INT(bof_bbs_rename_person(&sysop, &rn), BOF_ERR_COULDNT_UPDATE_USER);
+    if ((fp = fopen(FN_USIES, "r"))) {
+        log[fread(log, 1, sizeof(log) - 1, fp)] = 0;
+        fclose(fp);
+    }
+    EXPECT(strstr(log, "GEM_ARCHIVE_FAIL gone") != NULL);
+    EXPECT(strstr(log, "GEM_RENAME_FAIL old") != NULL);
+    EXPECT_INT(!!strstr(log, "MAILBOX_DROP_FAIL gone"),
+               IS_ENABLED(CONFIG_MAILBOX));
+    // Nothing to restore in a home without man/ (and no mailbox.svc).
+    if (!IS_ENABLED(CONFIG_MAILBOX))
+        EXPECT_OK(bof_bbs_restore_person(&sysop, "gone"));
+
+    // Only admins; and valid userids.
+    EXPECT_INT(bof_bbs_purge_person(&bob, &req), BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_INT(bof_bbs_rename_person(&bob, &rn), BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_INT(bof_bbs_restore_person(&bob, "gone"), BOF_ERR_NOT_AN_ADMIN);
+    req.name = "../x";
+    EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_INVALID_BODY_FIELD);
+    rn.new_name = NULL;
+    EXPECT_INT(bof_bbs_rename_person(&sysop, &rn), BOF_ERR_INVALID_BODY_FIELD);
+    EXPECT_INT(bof_bbs_restore_person(&sysop, ""), BOF_ERR_INVALID_BODY_FIELD);
+
+    gem_set_socket(NULL);
+    mailbox_set_socket(NULL);
+}
+
 static void
 test_remove(void)
 {
@@ -303,6 +353,7 @@ main(void)
 
     RUN(test_board_headers);
     RUN(test_remove_moderator);
+    RUN(test_person);
     RUN(test_remove);
     RUN(test_rename);
     RUN(test_merge);

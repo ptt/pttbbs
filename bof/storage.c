@@ -12,6 +12,8 @@
 
 #include "bof_int.h"
 #include "bof_storage.h"
+#include "gem.h"
+#include "mailbox.h"
 
 // The board cache of the BBS (each process attaches it).
 extern SHM_t *SHM;
@@ -1287,6 +1289,139 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
     if (count)
         *count = changed;
     return BOF_OK;
+}
+
+// --------------------------------------------------------------------------
+// What the services keep of an account (bof_bbs_purge_person() and friends)
+
+// Notes in usies that a part of what the services keep of userid did not
+// follow it: what (e.g. MAILBOX_DROP_FAIL) and why.
+static bof_error_t
+person_fail(const char *what, const char *userid, const char *why)
+{
+    time4_t now_t = (time4_t)time(NULL);
+
+    file_appendf(FN_USIES, "%s %s %-12s %s\n", Cdate(&now_t), what, userid,
+                 why ? why : "");
+    return BOF_ERR_COULDNT_UPDATE_USER;
+}
+
+static void
+person_root(char *root, size_t sz, const char *userid)
+{
+    snprintf(root, sz, "user:%s", userid);
+}
+
+// The mail folder of userid to home/man (home relative to BBSHOME), then
+// out of gem.svc.
+static bof_error_t
+archive_mail_folder(const char *userid, const char *home)
+{
+    char root[GEM_ROOT_SIZE], dir[PATHLEN];
+
+    person_root(root, sizeof(root), userid);
+    if (gem_stat(root, NULL) != 0) {
+        if (gem_last_error_is(GEM_ERR_NO_ROOT))
+            return BOF_OK;
+    } else {
+        // A man/ left from before gem.svc: EXPORT wants an empty dir.
+        snprintf(dir, sizeof(dir), "%s/man", home);
+        if (dashd(dir)) {
+            AUTO_STR(old, "%s.old", dir);
+            RmTree(old);
+            Rename(dir, old);
+        }
+        snprintf(dir, sizeof(dir), BBSHOME "/%s/man", home);
+        if (gem_root_export(root, dir) == 0 && gem_root_delete(root) == 0)
+            return BOF_OK;
+    }
+    return person_fail("GEM_ARCHIVE_FAIL", userid, gem_last_error());
+}
+
+bof_error_t
+bof_bbs_purge_person(const bof_actor_t *actor,
+                     const bof_bbs_purge_person_t *req)
+{
+    bof_error_t err = BOF_OK;
+    char home[PATHLEN];
+
+    if (!req || !req->name || !is_validuserid(req->name) ||
+        req->bbs_usernum < 0 || (req->bbs_home && !*req->bbs_home))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    CHECK_ADMIN(actor, NULL, 0);
+
+    if (req->bbs_usernum > 0) {
+        bof_bbs_remove_moderator_t rm = {
+            .bbs_usernum = req->bbs_usernum, .name = req->name,
+        };
+        bof_bbs_remove_moderator(actor, &rm, NULL);
+    }
+    if (req->bbs_home)
+        strlcpy(home, req->bbs_home, sizeof(home));
+    else
+        purged_path(home, sizeof(home), DIR_PURGED_HOME, req->name);
+    if (archive_mail_folder(req->name, home) != BOF_OK)
+        err = BOF_ERR_COULDNT_UPDATE_USER;
+    // The mails went with the home (its files); a new account of the ID
+    // must not find them in mailbox.svc.
+    if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_drop(req->name) < 0 &&
+        !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+        err = person_fail("MAILBOX_DROP_FAIL", req->name,
+                          mailbox_last_error());
+    if (rm_drop_person(req->name) < 0)
+        err = person_fail("READMARK_DROP_FAIL", req->name, NULL);
+    return err;
+}
+
+bof_error_t
+bof_bbs_rename_person(const bof_actor_t *actor,
+                      const bof_bbs_rename_person_t *req)
+{
+    bof_error_t err = BOF_OK;
+    char from[GEM_ROOT_SIZE], to[GEM_ROOT_SIZE];
+
+    if (!req || !req->name || !req->new_name || !is_validuserid(req->name) ||
+        !is_validuserid(req->new_name))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    CHECK_ADMIN(actor, NULL, 0);
+
+    person_root(from, sizeof(from), req->name);
+    person_root(to, sizeof(to), req->new_name);
+    if (gem_root_rename(from, to) < 0 && !gem_last_error_is(GEM_ERR_NO_ROOT))
+        err = person_fail("GEM_RENAME_FAIL", req->name, gem_last_error());
+    if (IS_ENABLED(CONFIG_MAILBOX) &&
+        mailbox_rename(req->name, req->new_name) < 0 &&
+        !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
+        err = person_fail("MAILBOX_RENAME_FAIL", req->name,
+                          mailbox_last_error());
+    if (rm_rename_person(req->name, req->new_name) < 0)
+        err = person_fail("READMARK_RENAME_FAIL", req->name, NULL);
+    return err;
+}
+
+bof_error_t
+bof_bbs_restore_person(const bof_actor_t *actor, const char *name)
+{
+    bof_error_t err = BOF_OK;
+    char man[PATHLEN], root[GEM_ROOT_SIZE];
+
+    if (!name || !is_validuserid(name))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    CHECK_ADMIN(actor, NULL, 0);
+
+    // The mail folder purge wrote into the home goes back to gem.svc.
+    sethomeman(man, name);
+    if (dashd(man)) {
+        person_root(root, sizeof(root), name);
+        if (gem_root_import(root) == 0)
+            RmTree(man);
+        else
+            err = person_fail("GEM_RESTORE_FAIL", name, gem_last_error());
+    }
+    // The mails came back with the home: mailbox.svc takes them again.
+    if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_import(name, 1) < 0)
+        err = person_fail("MAILBOX_RESTORE_FAIL", name, mailbox_last_error());
+    return err;
 }
 
 bof_error_t

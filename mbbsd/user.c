@@ -24,10 +24,11 @@ kill_user_as(int num, const char *userid, const char *tag)
 {
     if (!userid || num <= 0) return -1;
     int ret = purge_user_account(num, userid, tag);
-    // Its uid will go to a new account, which must not be a moderator.
+    // Its uid will go to a new account, which must not be a moderator, and
+    // its ID too, which must not find its mails or read marks.
     bof_actor_t me = mbbsd_user_actor();
-    bof_bbs_remove_moderator_t req = { .bbs_usernum = num, .name = userid };
-    bof_bbs_remove_moderator(&me, &req, NULL);
+    bof_bbs_purge_person_t req = { .name = userid, .bbs_usernum = num };
+    bof_bbs_purge_person(&me, &req);
     return ret;
 }
 
@@ -1407,8 +1408,14 @@ prompt_again:
 	sethomepath(src, orig_uid);
 	sethomepath(dst, x.userid);
 	Rename(src, dst);
-	if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_rename(orig_uid, x.userid) < 0)
-	    vmsgf("mailbox: %s", mailbox_last_error());
+	{
+	    bof_actor_t me = mbbsd_user_actor();
+	    bof_bbs_rename_person_t req = { .name = orig_uid,
+					    .new_name = x.userid };
+	    bof_error_t err = bof_bbs_rename_person(&me, &req);
+	    if (err != BOF_OK)
+		vmsgf("rename: %s (see usies)", bof_error_name(err));
+	}
 	passwd_lock();
 	setuserid(unum, x.userid);
 	passwd_unlock();
