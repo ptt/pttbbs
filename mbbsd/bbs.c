@@ -5043,17 +5043,216 @@ b_notes(void)
     return FULLUPDATE;
 }
 
-int
-board_select(void)
+// Whether board_prune_tags() removes a post.
+static int
+tag_prune_removes(const fileheader_t *fh)
 {
-    currmode &= ~MODE_SELECT;
-    currsrmode = 0;
-    if (currstat == RMAIL)
-	sethomedir(currdirect, cuser.userid);
+    if (fh->filemode & (FILE_MARKED | FILE_BOTTOM))
+        return 0;
+    return FindTaggedItem(fh) != NULL;
+}
+
+// Moderators mail removed posts back to their authors, up to this many.
+#define TAG_PRUNE_MAIL_MAX (20)
+
+// The tagged posts to remove from a board, for mailing them back and the
+// audit record.
+typedef struct {
+    struct {
+        fileheader_t fh;
+        int recno;
+    } *items;
+    int n, max, recno;
+} tag_prune_list_t;
+
+// What removing the tagged posts puts in the modlog, also previewed before
+// confirming. Returns log.
+static bof_modlog_t *
+tag_prune_modlog(bof_modlog_t *log, int n)
+{
+    bof_modlog_init(log, "移除標記文章 (%d 篇)", n);
+    return log;
+}
+
+static int
+_iter_collect_tagged(void *ptr, void *opt) {
+    const fileheader_t *fh = (const fileheader_t *)ptr;
+    tag_prune_list_t *l = (tag_prune_list_t *)opt;
+
+    l->recno++;
+    if (!tag_prune_removes(fh) || l->n >= l->max)
+        return 0;
+    l->items[l->n].fh = *fh;
+    l->items[l->n].recno = l->recno;
+    l->n++;
+    return 0;
+}
+
+static int
+tag_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx GCC_UNUSED)
+{
+    return FindTaggedItem(fh) != NULL;
+}
+
+// The tagged posts of the board removed by its moderators.
+static int
+board_prune_tags(void)
+{
+    boardheader_t *bp;
+    char direct[PATHLEN];
+
+    if (currbid <= 0 || IsEmptyTagList() || !CBRD_IS_BM())
+        return DONOTHING;
+    bp = getbcache(currbid);
+    if (is_readonly_board(bp->brdname))
+        return DONOTHING;
+    setbdir(direct, bp->brdname);
+
+    // Which posts, to mail them back and for the audit record.
+    tag_prune_list_t list = { NULL, 0, TagCount(), 0 };
+    list.items = calloc(list.max, sizeof(*list.items));
+    if (!list.items) {
+        vmsg("系統忙碌中，請稍後再試。");
+        return FULLUPDATE;
+    }
+    apply_fileheader(direct, _iter_collect_tagged, &list);
+    int ntagged = list.n;
+    int mail_back = list.n <= TAG_PRUNE_MAIL_MAX;
+
+    // Moderators must say why, for the modlog, in a full screen form.
+    char log_reason[MODLOG_REASON_LEN] = "";
+    int y = modlog_form(bp->brdname, "移除標記文章");
+    mvprints(y, 0, "共標記 %d 篇文章。", ntagged);
+    if (mail_back)
+        mvouts(y + 1, 0, ANSI_COLOR(1;32) "移除後，原文會寄回各作者的信箱"
+               "(您自己的或作者帳號已不存在的除外)。" ANSI_RESET);
     else
-	setbdir(currdirect, currboard);
+        mvprints(y + 1, 0, ANSI_COLOR(1;33) "超過 %d 篇，不會寄回原文。"
+                 ANSI_RESET, TAG_PRUNE_MAIL_MAX);
+    if ((y = modlog_ask_reason(bp->brdname, y + 3, log_reason,
+                               sizeof(log_reason))) < 0) {
+        free(list.items);
+        return FULLUPDATE;
+    }
+    bof_modlog_t log;
+    y = modlog_preview(y, bp->brdname, log_reason,
+                       tag_prune_modlog(&log, ntagged)) + 1;
+    char ans[3];
+    getdata(y, 0, "移除所有標記的文章[N]?", ans, sizeof(ans), LCECHO);
+    if (ans[0] != 'y') {
+        free(list.items);
+        return FULLUPDATE;
+    }
+
+    // Mail them back before the files are deleted.
+    int mailed = 0;
+    for (int i = 0; mail_back && i < list.n; i++) {
+        int uid = get_post_author_uid(&list.items[i].fh);
+        if (uid <= 0 || uid == usernum)
+            continue;
+        if (mail_removed_post(getuserid(uid), bp->brdname,
+                              list.items[i].fh.title, log_reason,
+                              TEMP_BFILE(bp->brdname,
+                                         list.items[i].fh.filename)) == 0)
+            mailed++;
+    }
+
+    outmsg("處理中,請稍後...");
+    refresh();
+
+    // Archived and removed by bof, leaving tombstones on boards with many
+    // readers, and put in the modlog; which ones in the audit record only.
+    int nremoved = ntagged;
+    char *posts = list.n > 0 ? malloc((size_t)list.n * ANSILINELEN) : NULL;
+    tag_prune_modlog(&log, ntagged);
+    if (posts) {
+        char *p = posts;
+        *p = '\0';
+        for (int i = 0; i < list.n; i++) {
+            char post[ANSILINELEN - 16];
+            bof_modlog_format_post(post, sizeof(post), &list.items[i].fh);
+            p += snprintf(p, ANSILINELEN, "  文章: %s\n", post);
+        }
+        log.audit_fields = posts;
+    }
+    bof_actor_t me = mbbsd_actor(bp->brdname, false);
+    bof_remove_posts_t req = {
+        .community = bp->brdname, .bbs_dir = direct,
+        .bbs_selected = tag_selected,
+        .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
+        .bbs_keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
+                           bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
+        .reason = log_reason, .bbs_modlog = &log,
+    };
+    if (bof_remove_posts(&me, &req, &nremoved) != BOF_OK)
+        nremoved = -1;
+    free(posts);
+
+    ClearTagList();
+    free(list.items);
+    if (nremoved < 0)
+        vmsg(bof_fail_msg("移除失敗，請重新進入看板後再試一次。"));
+    else if (mailed)
+        vmsgf("已移除 %d 篇文章，並寄回 %d 封原文。", nremoved, mailed);
+    setbtotal(currbid);
+    syncnow();
+    bp->SRexpire = time4_next(bp->SRexpire, now);
+    search_svc_invalidate(currdirect, currbid);
     return NEWDIRECT;
 }
+
+// The list of a board: its posts through bof (read.c reads it as any list).
+static int
+board_read_count(const char *direct GCC_UNUSED, bool fresh)
+{
+    if (fresh)
+        setbtotal(currbid);
+    return getbtotal(currbid);
+}
+
+static int
+board_read_load(const char *direct, int start, int n, int total,
+                const int32_t *featured, int nfeatured, fileheader_t *buf)
+{
+    bof_get_posts_t req = {
+        .community = currboard, .bbs_dir = direct, .bbs_start = start,
+        .limit = n, .bbs_total = total,
+        .bbs_featured = featured, .bbs_nfeatured = nfeatured,
+    };
+    bof_get_posts_response_t res = { .posts = buf };
+    return bof_get_posts(&req, &res) == BOF_OK ? res.count : 0;
+}
+
+static int
+board_read_get(const char *direct, int recno, fileheader_t *fh, int *pfd)
+{
+    bof_get_post_t req = {
+        .community = currboard, .bbs_dir = direct, .bbs_index = recno,
+        .bbs_fd = pfd,
+    };
+    // Not zeroed: called for each record of a list scanned one by one, and
+    // bof sets all of it.
+    bof_get_post_response_t res;
+    res.bbs_header = fh;
+    return bof_get_post(&req, &res) == BOF_OK;
+}
+
+static int
+board_read_bottoms(int32_t *recs)
+{
+    return resolve_board_bottoms(currbid, recs, save_board_header);
+}
+
+const read_source_t board_read_source = {
+    .caption = "文章列表",
+    .select_caption = "系列文章",
+    .caps = READ_CAP_SCORE | READ_CAP_AID,
+    .count = board_read_count,
+    .load = board_read_load,
+    .get = board_read_get,
+    .bottoms = board_read_bottoms,
+    .prune_tags = board_prune_tags,
+};
 
 // Tab: the board digest, a directory of the gem area of the board.
 static int
@@ -5692,7 +5891,8 @@ Read(void)
 		      nreports);
 	}
 	bnote_lastbid = currbid;
-	i_read(READING, currdirect, readtitle, readdoent, read_comms, currbid);
+	i_read(READING, currdirect, readtitle, readdoent, read_comms,
+	       &board_read_source);
 	currmode &= ~MODE_POSTCHECKED;
 	brc_update();
 	// 's' chose another board: read it in a list of its own, or the old

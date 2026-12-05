@@ -32,206 +32,6 @@ TagThread(const char *direct)
     return FULLUPDATE;
 }
 
-// Whether TagPruner() deletes a record.
-static int
-tag_prune_deletes(const fileheader_t *fh)
-{
-    /* FILE_BOTTOM aliases FILE_MULTI in mail. */
-    if ((fh->filemode & FILE_MARKED) ||
-        ((fh->filemode & FILE_BOTTOM) && currstat != RMAIL))
-        return 0;
-    return FindTaggedItem(fh) != NULL;
-}
-
-// Moderators mail removed posts back to their authors, up to this many.
-#define TAG_PRUNE_MAIL_MAX (20)
-
-// The tagged posts to remove from a board, for mailing them back and the
-// audit record.
-typedef struct {
-    struct {
-        fileheader_t fh;
-        int recno;
-    } *items;
-    int n, max, recno;
-} tag_prune_list_t;
-
-// What removing the tagged posts puts in the modlog, also previewed before
-// confirming. Returns log.
-static bof_modlog_t *
-tag_prune_modlog(bof_modlog_t *log, int n)
-{
-    bof_modlog_init(log, "移除標記文章 (%d 篇)", n);
-    return log;
-}
-
-static int
-_iter_collect_tagged(void *ptr, void *opt) {
-    const fileheader_t *fh = (const fileheader_t *)ptr;
-    tag_prune_list_t *l = (tag_prune_list_t *)opt;
-
-    l->recno++;
-    if (!tag_prune_deletes(fh) || l->n >= l->max)
-        return 0;
-    l->items[l->n].fh = *fh;
-    l->items[l->n].recno = l->recno;
-    l->n++;
-    return 0;
-}
-
-static int
-tag_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx GCC_UNUSED)
-{
-    return FindTaggedItem(fh) != NULL;
-}
-
-static int
-TagPruner(int bid)
-{
-    boardheader_t  *bp=NULL;
-    char direct[PATHLEN];
-
-    assert(bid >= 0);   /* bid == 0 means in mailbox */
-    if (bid && currstat != RMAIL){
-	bp = getbcache(bid);
-	if (is_readonly_board(bp->brdname))
-	    return DONOTHING;
-        setbdir(direct, bp->brdname);
-    } else if(currstat == RMAIL) {
-        sethomedir(direct, cuser.userid);
-    } else {
-        vmsg("抱歉，程式異常 - 請至 " BN_BUGREPORT " 報告您剛的詳細步驟。");
-        return FULLUPDATE;
-    }
-
-    if (IsEmptyTagList() || (currstat == READING && !CBRD_IS_BM()))
-        return DONOTHING;
-    int ntagged = TagCount();
-    // On boards: which posts, to mail them back and for the audit record.
-    tag_prune_list_t list = { NULL, 0, 0, 0 };
-    int mail_back = 0;
-    if (bp) {
-        list.max = ntagged;
-        list.items = calloc(ntagged, sizeof(*list.items));
-        if (!list.items) {
-            vmsg("系統忙碌中，請稍後再試。");
-            return FULLUPDATE;
-        }
-        apply_fileheader(direct, _iter_collect_tagged, &list);
-        ntagged = list.n;
-        mail_back = list.n <= TAG_PRUNE_MAIL_MAX;
-    }
-
-    // Moderators must say why, for the modlog, in a full screen form.
-    bool log_it = bp != NULL;
-    char log_reason[MODLOG_REASON_LEN] = "";
-    int y = b_lines;
-    if (log_it) {
-        y = modlog_form(bp->brdname, "移除標記文章");
-        mvprints(y, 0, "共標記 %d 篇文章。", ntagged);
-        if (mail_back)
-            mvouts(y + 1, 0, ANSI_COLOR(1;32) "移除後，原文會寄回各作者的信箱"
-                   "(您自己的或作者帳號已不存在的除外)。" ANSI_RESET);
-        else
-            mvprints(y + 1, 0, ANSI_COLOR(1;33) "超過 %d 篇，不會寄回原文。"
-                     ANSI_RESET, TAG_PRUNE_MAIL_MAX);
-        if ((y = modlog_ask_reason(bp->brdname, y + 3, log_reason,
-                                   sizeof(log_reason))) < 0) {
-            free(list.items);
-            return FULLUPDATE;
-        }
-        bof_modlog_t log;
-        y = modlog_preview(y, bp->brdname, log_reason,
-                           tag_prune_modlog(&log, ntagged)) + 1;
-    }
-    char ans[3];
-    getdata(y, 0, bp ? "移除所有標記的文章[N]?" : "刪除所有標記[N]?", ans,
-            sizeof(ans), LCECHO);
-    if (ans[0] != 'y') {
-        free(list.items);
-        return bp ? FULLUPDATE : READ_REDRAW;
-    }
-
-    // Mail them back before the files are deleted.
-    int mailed = 0;
-    for (int i = 0; mail_back && i < list.n; i++) {
-        int uid = get_post_author_uid(&list.items[i].fh);
-        if (uid <= 0 || uid == usernum)
-            continue;
-        if (mail_removed_post(getuserid(uid), bp->brdname,
-                              list.items[i].fh.title, log_reason,
-                              TEMP_BFILE(bp->brdname,
-                                         list.items[i].fh.filename)) == 0)
-            mailed++;
-    }
-
-    // ready to start.
-    outmsg("處理中,請稍後...");
-    refresh();
-
-    // What was removed, or -1 when it could not be.
-    int nremoved = ntagged;
-    if (bp) {
-        // Posts on a board: archived and removed by bof, leaving tombstones
-        // on boards with many readers, and put in the modlog.
-        bof_modlog_t log;
-        char *posts = NULL;
-        if (log_it) {
-            tag_prune_modlog(&log, ntagged);
-            // Which ones, in the audit record only.
-            posts = list.n > 0 ? malloc((size_t)list.n * ANSILINELEN) : NULL;
-            if (posts) {
-                char *p = posts;
-                *p = '\0';
-                for (int i = 0; i < list.n; i++) {
-                    char post[ANSILINELEN - 16];
-                    bof_modlog_format_post(post, sizeof(post), &list.items[i].fh);
-                    p += snprintf(p, ANSILINELEN, "  文章: %s\n", post);
-                }
-                log.audit_fields = posts;
-            }
-        }
-        bof_actor_t me = mbbsd_actor(bp->brdname, false);
-        bof_remove_posts_t req = {
-            .community = bp->brdname, .bbs_dir = direct,
-            .bbs_selected = tag_selected,
-            .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
-            .bbs_keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-                               bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
-            .reason = log_reason, .bbs_modlog = log_it ? &log : NULL,
-        };
-        if (bof_remove_posts(&me, &req, &nremoved) != BOF_OK)
-            nremoved = -1;
-        free(posts);
-    } else {
-        // The mailbox: the tagged mails to the trash, through bof.
-        bof_actor_t me = { .name = cuser.userid, .from = fromhost };
-        bof_bbs_delete_private_messages(&me, cuser.userid, FILE_MARKED,
-                                        tag_selected, NULL, NULL, &nremoved);
-    }
-
-    ClearTagList();
-    if (bp) {
-        free(list.items);
-        if (nremoved < 0)
-            vmsg(bof_fail_msg("移除失敗，請重新進入看板後再試一次。"));
-        else if (mailed)
-            vmsgf("已移除 %d 篇文章，並寄回 %d 封原文。", nremoved, mailed);
-    }
-    if (bid) {
-        setbtotal(bid);
-        if (bp) {
-            syncnow();
-            bp->SRexpire = time4_next(bp->SRexpire, now);
-        }
-        search_svc_invalidate(currdirect, bid);
-    } else if(currstat == RMAIL)
-        setupmailusage();
-
-    return NEWDIRECT;
-}
-
-
 /* ----------------------------------------------------- */
 /* cursor & reading record position control              */
 /* ----------------------------------------------------- */
@@ -331,7 +131,8 @@ typedef struct {
     keeploc_t       sr_locmem;
     int             cmdmode;
     int             bid;
-    int             bidcache;
+    const read_source_t *src;
+    char            base_dir[PATHLEN];  // the list out of select mode
     int             bottom_line;
     int             entries;
     bool            is_newdirect;
@@ -449,30 +250,13 @@ read_view_real_recno(read_ctx_t *cx, int disp_ln)
     return disp_ln;
 }
 
-// Whether the list read is the posts of the board, read through bof; the
-// mailbox is not and is read directly.
-static bool
-read_is_board(void)
-{
-    return currstat != RMAIL;
-}
-
-// The record at recno of direct (GetPost), keeping the list open in *pfd.
-// Returns 1, or 0 if there is none.
+// The record at recno of direct, keeping the list open in *pfd. Returns 1,
+// or 0 if there is none.
 static int
-read_post_at(const char *direct, int recno, fileheader_t *fh, int *pfd)
+read_post_at(const read_ctx_t *cx, const char *direct, int recno,
+             fileheader_t *fh, int *pfd)
 {
-    if (!read_is_board())
-        return get_fileheader_keep(direct, fh, recno, pfd) > 0;
-    bof_get_post_t req = {
-        .community = currboard, .bbs_dir = direct, .bbs_index = recno,
-        .bbs_fd = pfd,
-    };
-    // Not zeroed: called for each record of a list scanned one by one, and
-    // bof sets all of it.
-    bof_get_post_response_t res;
-    res.bbs_header = fh;
-    return bof_get_post(&req, &res) == BOF_OK;
+    return cx->src->get(direct, recno, fh, pfd);
 }
 
 static int
@@ -485,7 +269,7 @@ TagThreadView(read_ctx_t *cx, const char *direct)
     fileheader_t fh;
     for (int ln = 1; ln <= last_line; ln++) {
         int real_recno = read_view_real_recno(cx, ln);
-        if (read_post_at(direct, real_recno, &fh, &fd) > 0) {
+        if (read_post_at(cx, direct, real_recno, &fh, &fd) > 0) {
             if (_iter_tag_match_title(&fh, currtitle) < 0)
                 break;
         }
@@ -543,7 +327,7 @@ thread(read_ctx_t *cx, int stypen)
 	    break;
 	}
 	int real_recno = read_view_real_recno(cx, new_ln);
-	if (read_post_at(currdirect, real_recno, &fh, &fd) <= 0)
+	if (read_post_at(cx, currdirect, real_recno, &fh, &fd) <= 0)
 	{
 	    new_ln = pos;
 	    break;
@@ -598,7 +382,8 @@ search_read_fh(read_ctx_t *cx, fileheader_t *fh, int ln, int *pfd)
     if (!(currmode & MODE_SELECT) &&
         cx->view.bottom_count > 0 && ln > cx->view.bottom_line)
         return 0;
-    return read_post_at(currdirect, read_view_real_recno(cx, ln), fh, pfd);
+    return read_post_at(cx, currdirect, read_view_real_recno(cx, ln), fh,
+                        pfd);
 }
 
 static int
@@ -1172,7 +957,7 @@ read_view_load_physical_range(read_ctx_t *cx, const char *direct,
             if (attempt == 0) {
                 for (int i = 0; i < count && (recbase + i) <= view->total; i++) {
                     int real_recno = read_view_real_recno(cx, recbase + i);
-                    if (!read_post_at(direct, real_recno, &buf[rv], &fd) ||
+                    if (!read_post_at(cx, direct, real_recno, &buf[rv], &fd) ||
                         !buf[rv].filename[0]) {
                         stale = 1;
                         structural_stale = 1;
@@ -1209,7 +994,7 @@ read_view_load_physical_range(read_ctx_t *cx, const char *direct,
                     offset++;
                     if (real_recno <= 0)
                         continue;
-                    if (!read_post_at(direct, real_recno, &buf[rv], &fd) ||
+                    if (!read_post_at(cx, direct, real_recno, &buf[rv], &fd) ||
                         !buf[rv].filename[0]) {
                         continue;
                     }
@@ -1239,27 +1024,9 @@ read_view_load_physical_range(read_ctx_t *cx, const char *direct,
         return rv;
     }
 
-    int rv;
-    if (!read_is_board()) {
-        // As many as fit, up to the last line seen of the mailbox.
-        int n = view->bottom_line - recbase + 1;
-        if (n > count)
-            n = count;
-        rv = n > 0 ? get_fileheaders(direct, buf, recbase, n) : 0;
-        if (rv < 0)
-            rv = 0;
-        ENDSTAT(STAT_BOARDREC);
-        return rv;
-    }
-
-    // The list, then the pinned posts after it.
-    bof_get_posts_t req = {
-        .community = currboard, .bbs_dir = direct, .bbs_start = recbase,
-        .limit = count, .bbs_total = view->bottom_line,
-        .bbs_featured = view->bottom_recs, .bbs_nfeatured = view->bottom_count,
-    };
-    bof_get_posts_response_t res = { .posts = buf };
-    rv = bof_get_posts(&req, &res) == BOF_OK ? res.count : 0;
+    // The list, then the pinned records after it.
+    int rv = cx->src->load(direct, recbase, count, view->bottom_line,
+                           view->bottom_recs, view->bottom_count, buf);
 
     ENDSTAT(STAT_BOARDREC);
     return rv;
@@ -1350,6 +1117,14 @@ read_cmd_num(cmd_ctx_t *ctx) {
     return 0;
 }
 
+static void
+read_leave_select(read_ctx_t *cx)
+{
+    currmode &= ~MODE_SELECT;
+    currsrmode = 0;
+    STRLCPY(currdirect, cx->base_dir);
+}
+
 static int
 read_cmd_quit(cmd_ctx_t *ctx) {
     read_ctx_t *cx = (read_ctx_t *)ctx->priv;
@@ -1357,15 +1132,14 @@ read_cmd_quit(cmd_ctx_t *ctx) {
     cx->locmem->top_ln = read_view_v2p(&cx->view, ctx->base);
     if (currmode & MODE_SELECT) {
         int real_recno = (cx->view.total > 0 && cx->locmem->crs_ln > 0) ? read_view_real_recno(cx, cx->locmem->crs_ln) : 0;
-        board_select();
+        read_leave_select(cx);
         cx->sr_pred_count = 0;
         cx->sr_mode_mask = 0;
         free(cx->view.remap);
         cx->view.remap = NULL;
         cx->view.remap_base = 0;
         cx->view.remap_count = 0;
-        cx->locmem = getkeep((currstat == RMAIL) ? TEMP_HOMEDIR(cuser.userid) :
-                             TEMP_BDIR(currboard), 0, 1);
+        cx->locmem = getkeep(cx->base_dir, 0, 1);
         if (real_recno > 0) {
             cx->locmem->crs_ln = real_recno;
             int num = cx->locmem->crs_ln - p_lines + 1;
@@ -1714,7 +1488,7 @@ read_cmd_tag_prune(cmd_ctx_t *ctx) {
         vmsg("請先離開搜尋模式(T標記會保留)再刪除檔案。");
         mode = FULLUPDATE;
     } else {
-        mode = TagPruner(cx->bid);
+        mode = cx->src->prune_tags();
     }
     read_apply_mode(cx, ctx, mode);
     return 0;
@@ -1834,13 +1608,11 @@ read_exec_item(read_item_func_t func, cmd_ctx_t *ctx) {
 }
 
 static const char *
-i_read_caption(void)
+i_read_caption(const read_ctx_t *cx)
 {
-    if (currstat == RMAIL)
-        return "信件列表";
-    if (currmode & MODE_SELECT)
-        return "系列文章";
-    return "文章列表";
+    if ((currmode & MODE_SELECT) && cx->src->select_caption)
+        return cx->src->select_caption;
+    return cx->src->caption;
 }
 
 static int
@@ -1873,7 +1645,7 @@ read_footer(PSB_CTX *psbctx)
         { NULL, NULL }
     };
     cmd_set_has_item(last_line > 0);
-    vs_cmd_bar(VS_FOOTER, i_read_caption(), layers);
+    vs_cmd_bar(VS_FOOTER, i_read_caption(cx), layers);
     return 0;
 }
 
@@ -1894,7 +1666,7 @@ read_renderer(int idx, PSB_CTX *psbctx)
         fileheader_t fh = headers[i];   /* display copy only */
         /* Pinned state follows the loaded view, not live SHM counts: rows
          * redrawn without a reload must match what the cursor acts on. */
-        if (cx->bidcache > 0 && !(currmode & MODE_SELECT)) {
+        if (cx->src->bottoms && !(currmode & MODE_SELECT)) {
             if (disp_num > cx->view.bottom_line)
                 fh.filemode |= FILE_BOTTOM;
             else
@@ -1945,7 +1717,7 @@ read_loader(PSB_CTX *psbctx)
     }
 
     setutmpmode(cx->cmdmode);
-    psbctx->cmd.caption = i_read_caption();
+    psbctx->cmd.caption = i_read_caption(cx);
 
     if (psbctx->cmd.reload) {
         if (currmode & MODE_SELECT) {
@@ -1969,21 +1741,6 @@ read_loader(PSB_CTX *psbctx)
             cx->sr_just_selected = false;
             cx->bottom_line = last_line = cx->view.total;
             cx->view.bottom_count = 0;
-        } else if (cx->bidcache > 0) {
-            if (cx->view.remap) {
-                free(cx->view.remap);
-                cx->view.remap = NULL;
-                cx->view.remap_base = 0;
-                cx->view.remap_count = 0;
-                cx->sr_pred_count = 0;
-                cx->sr_mode_mask = 0;
-            }
-            setbtotal(currbid);
-            last_line = getbtotal(currbid);
-            cx->bottom_line = last_line;
-            cx->view.bottom_count = resolve_board_bottoms(
-                currbid, cx->view.bottom_recs, save_board_header);
-            last_line += cx->view.bottom_count;
         } else {
             if (cx->view.remap) {
                 free(cx->view.remap);
@@ -1993,8 +1750,10 @@ read_loader(PSB_CTX *psbctx)
                 cx->sr_pred_count = 0;
                 cx->sr_mode_mask = 0;
             }
-            cx->bottom_line = last_line = get_num_records(currdirect, FHSZ);
-            cx->view.bottom_count = 0;
+            cx->bottom_line = last_line = cx->src->count(currdirect, true);
+            cx->view.bottom_count = cx->src->bottoms ?
+                cx->src->bottoms(cx->view.bottom_recs) : 0;
+            last_line += cx->view.bottom_count;
         }
 
         cx->view.total = last_line;
@@ -2025,12 +1784,11 @@ read_loader(PSB_CTX *psbctx)
         assert(headers);
     }
 
-    if (cx->bidcache > 0 && !(currmode & MODE_SELECT)) {
-        int btotal = getbtotal(currbid);
+    if (cx->src->bottoms && !(currmode & MODE_SELECT)) {
+        int btotal = cx->src->count(currdirect, false);
         /* Always re-resolve: pinned records may have shifted (physical
          * deletion) even when the counts are unchanged. */
-        cx->view.bottom_count = resolve_board_bottoms(
-            currbid, cx->view.bottom_recs, save_board_header);
+        cx->view.bottom_count = cx->src->bottoms(cx->view.bottom_recs);
         int rec_num = btotal + cx->view.bottom_count;
         if (last_line != rec_num || cx->bottom_line != btotal) {
             cx->bottom_line = btotal;
@@ -2061,8 +1819,8 @@ read_loader(PSB_CTX *psbctx)
         psbctx->cmd.total = 0;
         psbctx->cmd.curr = 0;
         psbctx->cmd.base = 0;
-        if (cx->bidcache > 0 && !(currmode & MODE_SELECT))
-            setbtotal(cx->bidcache);
+        if (!(currmode & MODE_SELECT))
+            cx->src->count(currdirect, true);
     }
     /* view.total may also have been changed by commands (e.g. select_by_aid,
      * read_view_ensure_window); always resync psb's total. */
@@ -2088,7 +1846,7 @@ read_loader(PSB_CTX *psbctx)
 void
 i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
        void (*doentry)(int, fileheader_t *, PSB_CTX *), const cmd_t *rcmdlist,
-       int bidcache)
+       const read_source_t *src)
 {
     char            currdirect0[PATHLEN];
     int             last_line0 = last_line;
@@ -2113,7 +1871,7 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
         .locmem = NULL,
         .cmdmode = cmdmode,
         .bid = currbid,
-        .bidcache = bidcache,
+        .src = src,
         .bottom_line = 0,
         .entries = 0,
         .is_newdirect = true,
@@ -2135,7 +1893,7 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
         .cmd = {
             .curr = 0,
             .priv = &cx,
-            .caption = i_read_caption(),
+            .caption = i_read_caption(&cx),
         },
         .header_lines = 3,
         .footer_lines = 1,
@@ -2151,10 +1909,11 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
         .decorate = read_decorate,
     };
 
+    STRLCPY(cx.base_dir, direct);
     psb_main(&psbctx);
 
-    if (currmode & MODE_SELECT)
-        board_select();
+    currmode &= ~MODE_SELECT;
+    currsrmode = 0;
     currmode |= select0;
     currsrmode = srmode0;
     free(cx.view.remap);

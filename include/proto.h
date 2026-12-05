@@ -122,7 +122,6 @@ int do_post(int edflags);
 // Deletes (or, for moderators, removes) a post with the usual forms.
 int bbs_remove_post(int ent, fileheader_t *fhdr, char *direct);
 int ReadSelect(void);
-int board_select(void);
 int enter_digest_at(const char *name);
 int does_board_have_bm(const boardheader_t *bp);
 #define does_board_have_public_bm does_board_have_bm
@@ -833,7 +832,29 @@ int read_exec_noitem(read_noitem_func_t func, cmd_ctx_t *ctx);
         return read_exec_noitem((read_noitem_func_t)(void *)(fn), ctx); \
     }
 struct PSB_CTX;
-void i_read(int cmdmode, const char *direct, void (*dotitle)(struct PSB_CTX *), void (*doentry)(int, fileheader_t *, struct PSB_CTX *), const cmd_t *rcmdlist, int bidcache) EXCLUDES_ABORT_BLOCK;
+/* What i_read() lists (the posts of a board, a mailbox), so that read.c
+ * never asks which; each mode has its own source and key bindings. */
+#define READ_CAP_SCORE  0x01    /* search by score, comments and money */
+#define READ_CAP_AID    0x02    /* search by AID */
+typedef struct read_source_t {
+    const char *caption;
+    const char *select_caption; /* in select mode; NULL: caption */
+    unsigned caps;              /* READ_CAP_* */
+    /* Records in the list; fresh: count again (else as last known). */
+    int (*count)(const char *direct, bool fresh);
+    /* Up to n records from start (1-based) into buf, none past total, then
+     * the pinned ones (positions featured). Returns how many. */
+    int (*load)(const char *direct, int start, int n, int total,
+                const int32_t *featured, int nfeatured, fileheader_t *buf);
+    /* The record at recno, the list kept open in *pfd. Returns 1, or 0. */
+    int (*get)(const char *direct, int recno, fileheader_t *fh, int *pfd);
+    /* The pinned records shown after the list (positions); NULL: none. */
+    int (*bottoms)(int32_t *recs);
+    /* Removes (or deletes) the tagged records. Returns a read mode. */
+    int (*prune_tags)(void);
+} read_source_t;
+extern const read_source_t board_read_source, mail_read_source;
+void i_read(int cmdmode, const char *direct, void (*dotitle)(struct PSB_CTX *), void (*doentry)(int, fileheader_t *, struct PSB_CTX *), const cmd_t *rcmdlist, const read_source_t *src) EXCLUDES_ABORT_BLOCK;
 void fixkeep(const char *s, int first);
 keeploc_t *getkeep(const char *s, int def_topline, int def_cursline);
 void forward_file(const fileheader_t * fhdr, const char *direct) EXCLUDES_ABORT_BLOCK;

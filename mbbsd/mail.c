@@ -2618,6 +2618,68 @@ del_range_mail(int ent, fileheader_t * fhdr, char *direct)
     return ret;
 }
 
+static int
+mail_tag_selected(const fileheader_t *fh, int index GCC_UNUSED,
+                  void *ctx GCC_UNUSED)
+{
+    return FindTaggedItem(fh) != NULL;
+}
+
+// The tagged mails to the trash, through bof.
+static int
+mail_prune_tags(void)
+{
+    char ans[3];
+    int nremoved = 0;
+
+    if (IsEmptyTagList())
+        return DONOTHING;
+    getdata(b_lines, 0, "刪除所有標記[N]?", ans, sizeof(ans), LCECHO);
+    if (ans[0] != 'y')
+        return READ_REDRAW;
+    outmsg("處理中,請稍後...");
+    refresh();
+    bof_actor_t me = { .name = cuser.userid, .from = fromhost };
+    bof_bbs_delete_private_messages(&me, cuser.userid, FILE_MARKED,
+                                    mail_tag_selected, NULL, NULL, &nremoved);
+    ClearTagList();
+    setupmailusage();
+    return NEWDIRECT;
+}
+
+// The list of the mailbox, for i_read().
+static int
+mail_read_count(const char *direct, bool fresh GCC_UNUSED)
+{
+    return get_num_records(direct, sizeof(fileheader_t));
+}
+
+static int
+mail_read_load(const char *direct, int start, int n, int total,
+               const int32_t *featured GCC_UNUSED, int nfeatured GCC_UNUSED,
+               fileheader_t *buf)
+{
+    // As many as fit, up to the last line seen of the mailbox.
+    if (n > total - start + 1)
+        n = total - start + 1;
+    n = n > 0 ? get_fileheaders(direct, buf, start, n) : 0;
+    return n > 0 ? n : 0;
+}
+
+static int
+mail_read_get(const char *direct, int recno, fileheader_t *fh, int *pfd)
+{
+    return get_fileheader_keep(direct, fh, recno, pfd) > 0;
+}
+
+const read_source_t mail_read_source = {
+    .caption = "信件列表",
+    .count = mail_read_count,
+    .load = mail_read_load,
+    .get = mail_read_get,
+    .prune_tags = mail_prune_tags,
+};
+
 int
 m_read(void)
 {
@@ -2639,7 +2701,8 @@ m_read(void)
 	back_bid = currbid;
 	currbid = 0;
         cReEntrance++;
-	i_read(RMAIL, currmaildir, mailtitle, maildoent, mail_comms, -1);
+	i_read(RMAIL, currmaildir, mailtitle, maildoent, mail_comms,
+	       &mail_read_source);
 	currbid = back_bid;
 	setmailalert();
         cReEntrance--;
