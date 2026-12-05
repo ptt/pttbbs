@@ -16,6 +16,8 @@
 //	SAVE <userid> <published> <n> [nosync]\n + n  -> OK 0\n (merged per board)
 //	SYNC\n                                       -> OK 0\n (after nosync saves)
 //	DELETE <userid>\n                            -> OK 0\n
+//	RENAME <from> <to>\n                         -> OK 0\n (an account renamed;
+//	                                                what to had is dropped)
 //	BACKUP [name]\n                              -> OK <n>\n + the directory of a
 //	                                                Pebble checkpoint, under
 //	                                                readmark.db/backup/
@@ -442,6 +444,16 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		if err := s.store.Delete(f[1]); err != nil {
 			replyErr(w, "couldnt_delete")
+			return
+		}
+		reply(w, nil)
+	case "RENAME":
+		if len(f) != 3 {
+			replyErr(w, "bad_request")
+			return
+		}
+		if err := s.store.Rename(f[1], f[2]); err != nil {
+			replyErr(w, "couldnt_rename")
 			return
 		}
 		reply(w, nil)

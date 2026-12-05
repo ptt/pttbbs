@@ -84,6 +84,35 @@ func TestExpiredAndDelete(t *testing.T) {
 	}
 }
 
+func TestRename(t *testing.T) {
+	s := open(t)
+	now := uint32(time.Now().Unix())
+	s.Save("Old", 7, []marks.Board{{BID: 1, W: now}, {BID: 2, W: now - 5}})
+	s.Save("new", 9, []marks.Board{{BID: 3, W: now}}) // dropped by the rename
+	if got, _ := s.Load("old", 7); len(got) != 2 {
+		t.Fatalf("before: %+v", got)
+	}
+	if err := s.Rename("OLD", "New"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Load("old", 7); len(got) != 0 {
+		t.Fatalf("old after rename: %+v", got)
+	}
+	got, _ := s.Load("new", 7)
+	if len(got) != 2 || got[0].BID+got[1].BID != 3 {
+		t.Fatalf("new after rename: %+v", got)
+	}
+	if err := s.Rename("new", "NEW"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Load("new", 7); len(got) != 2 {
+		t.Fatalf("rename to itself: %+v", got)
+	}
+	if err := s.Rename("new", "a/b"); err != ErrBadUser {
+		t.Fatalf("bad userid: %v", err)
+	}
+}
+
 func TestTrim(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

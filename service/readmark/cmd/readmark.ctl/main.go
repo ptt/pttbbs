@@ -38,6 +38,7 @@ commands:
   metrics              counts and times of the requests, Pebble's metrics
   dump <userid>        prints the read marks of userid (from readmark.svc)
   delete <userid>      drops the read marks of userid
+  rename <from> <to>   moves the read marks of from to to (an account renamed)
   import-brc3 [-files] [-brcstore dir] (-all | <userid>...)
                        converts .brc3 (the brcstore directory, else
                        home/<c>/<id>/.brc3) into read marks, merged
@@ -103,6 +104,11 @@ func main() {
 			usage()
 		}
 		_, err = c.call(fmt.Sprintf("DELETE %s\n", args[1]), nil)
+	case "rename":
+		if len(args) != 3 {
+			usage()
+		}
+		_, err = c.call(fmt.Sprintf("RENAME %s %s\n", args[1], args[2]), nil)
 	case "import-brc3":
 		err = importBRC3(c, *bbsHome, args[1:])
 	case "export-brc3":

@@ -103,6 +103,15 @@ func TestProtocol(t *testing.T) {
 	if s, _ := call(t, sock, "NOPE\n", nil); s != "ERR unknown_command" {
 		t.Fatalf("unknown: %s", s)
 	}
+	if s, _ := call(t, sock, "RENAME tester tester2\n", nil); s != "OK" {
+		t.Fatalf("RENAME: %s", s)
+	}
+	if s, _ := call(t, sock, "RENAME tester2\n", nil); s != "ERR bad_request" {
+		t.Fatalf("RENAME short: %s", s)
+	}
+	if s, _ := call(t, sock, "RENAME tester2 tester\n", nil); s != "OK" {
+		t.Fatalf("RENAME back: %s", s)
+	}
 	if s, _ := call(t, sock, "DELETE tester\n", nil); s != "OK" {
 		t.Fatalf("DELETE: %s", s)
 	}

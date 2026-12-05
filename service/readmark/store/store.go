@@ -364,10 +364,12 @@ func ValidUser(id string) bool {
 
 func c0alpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
-func (s *Store) lock(id string) *sync.Mutex {
+func (s *Store) lock(id string) *sync.Mutex { return &s.locks[s.lockIndex(id)] }
+
+func (s *Store) lockIndex(id string) uint32 {
 	h := fnv.New32a()
 	h.Write([]byte(id))
-	return &s.locks[h.Sum32()%uint32(len(s.locks))]
+	return h.Sum32() % uint32(len(s.locks))
 }
 
 func boardPrefix(id string) []byte { return append([]byte{'m'}, append([]byte(id), 0)...) }
@@ -791,6 +793,59 @@ func (s *Store) Delete(id string) error {
 	p := boardPrefix(id)
 	b.DeleteRange(p, prefixEnd(p), nil)
 	b.Delete(personKey(id), nil)
+	return s.commit(b, pebble.Sync)
+}
+
+// Rename moves the marks of userid from to to (an account renamed; its
+// published stays), replacing whatever to had.
+func (s *Store) Rename(from, to string) error {
+	if !ValidUser(from) || !ValidUser(to) {
+		return ErrBadUser
+	}
+	from, to = strings.ToLower(from), strings.ToLower(to)
+	if from == to {
+		return nil
+	}
+	// In the order of the locks, so that two renames never wait on each other.
+	i, j := s.lockIndex(from), s.lockIndex(to)
+	if j < i {
+		i, j = j, i
+	}
+	s.locks[i].Lock()
+	defer s.locks[i].Unlock()
+	if j != i {
+		s.locks[j].Lock()
+		defer s.locks[j].Unlock()
+	}
+	defer s.persons.drop(from)
+	defer s.persons.drop(to)
+
+	b := s.db.NewBatch()
+	defer b.Close()
+	src, dst := boardPrefix(from), boardPrefix(to)
+	b.DeleteRange(dst, prefixEnd(dst), nil)
+	b.Delete(personKey(to), nil)
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: src, UpperBound: prefixEnd(src)})
+	if err != nil {
+		return err
+	}
+	for it.First(); it.Valid(); it.Next() {
+		k := append(append([]byte(nil), dst...), it.Key()[len(src):]...)
+		b.Set(k, it.Value(), nil)
+	}
+	if err := it.Close(); err != nil {
+		return err
+	}
+	v, closer, err := s.db.Get(personKey(from))
+	switch {
+	case err == nil:
+		b.Set(personKey(to), v, nil)
+		closer.Close()
+	case !errors.Is(err, pebble.ErrNotFound):
+		return err
+	}
+	b.DeleteRange(src, prefixEnd(src), nil)
+	b.Delete(personKey(from), nil)
 	return s.commit(b, pebble.Sync)
 }
 
