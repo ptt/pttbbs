@@ -1,4 +1,4 @@
-// Query user (login) records
+// Query user records: logins, registrations, money transfers
 #include "bbs.h"
 #include "vform.h"
 #include <arpa/inet.h>
@@ -7,8 +7,9 @@
 #define UQUERY_MAX_TERMS        (16)  // ID/IPs per entry
 #define UQUERY_PERMS            (PERM_SYSOP | PERM_ACCOUNTS | PERM_POLICE_MAN)
 
-enum { UQ_TYPE_LOGIN = 0, UQ_TYPE_REG };
-static const char * const uq_types[] = { "登入記錄", "註冊記錄" };
+enum { UQ_TYPE_LOGIN = 0, UQ_TYPE_REG, UQ_TYPE_MONEY };
+static const char * const uq_types[] = { "登入記錄", "註冊記錄", "轉帳記錄" };
+static const char * const uq_type_json[] = { "login", "reg", "money" };
 
 enum { UQ_SORT_TIME = 0, UQ_SORT_USERID, UQ_SORT_IP };
 static const char * const uq_sorts[] = { "時間", "ID, 時間", "IP, 時間" };
@@ -121,6 +122,13 @@ uq_is_login(const vform_field_t *field GCC_UNUSED, const void *data,
 }
 
 static bool
+uq_has_ip(const vform_field_t *field GCC_UNUSED, const void *data,
+          void *priv GCC_UNUSED)
+{
+    return ((const uquery_form_t *)data)->type != UQ_TYPE_MONEY;
+}
+
+static bool
 uq_blank(const char *s)
 {
     for (; *s; s++)
@@ -139,11 +147,15 @@ uq_form_validator(const vform_def_t *def GCC_UNUSED, const void *data,
         return "起始日期不可晚於結束日期";
     if (f->type == UQ_TYPE_LOGIN && uq_blank(f->userids) && uq_blank(f->ips))
         return "查詢登入記錄需要指定 ID 或 IP";
+    if (f->type == UQ_TYPE_MONEY && uq_blank(f->userids))
+        return "查詢轉帳記錄需要指定 ID";
+    if (f->type == UQ_TYPE_MONEY && f->sort == UQ_SORT_IP)
+        return "轉帳記錄不能依 IP 排序";
     return NULL;
 }
 
 static const vform_field_t uquery_fields[] = {
-    VFORM_FIELD_SELECT("查詢類型", "登入記錄或註冊記錄",
+    VFORM_FIELD_SELECT("查詢類型", "登入、註冊或轉帳記錄",
                        uquery_form_t, type, uq_types, ARRAY_SIZE(uq_types)),
     VFORM_FIELD_INT("年份", "要查詢的年份", uquery_form_t, year, 2000, 9999, NULL),
     VFORM_FIELD_INT("起始日期", "MMDD (例: 0101 為 1 月 1 日)", uquery_form_t, mds,
@@ -152,8 +164,16 @@ static const vform_field_t uquery_fields[] = {
                     101, 1231, uq_md_validator),
     VFORM_FIELD_TEXT("使用者 ID", "可多個, 以空白或逗號分隔", NULL,
                      uquery_form_t, userids, VGET_ASCII_ONLY, uq_userids_validator),
-    VFORM_FIELD_TEXT("IP", "可多個 IPv4, 以空白或逗號分隔", NULL,
-                     uquery_form_t, ips, VGET_ASCII_ONLY, uq_ips_validator),
+    {
+        .label = "IP",
+        .hint = "可多個 IPv4, 以空白或逗號分隔",
+        .type = VFORM_TEXT,
+        .offset = offsetof(uquery_form_t, ips),
+        .size = MEMBER_SIZE(uquery_form_t, ips),
+        .vget_flags = VGET_ASCII_ONLY,
+        .validator = uq_ips_validator,
+        .is_visible = uq_has_ip,
+    },
     VFORM_FIELD_SELECT("排序", "依序排列的欄位",
                        uquery_form_t, sort, uq_sorts, ARRAY_SIZE(uq_sorts)),
     {
@@ -167,7 +187,7 @@ static const vform_field_t uquery_fields[] = {
 };
 
 static const vform_def_t uquery_form_def = {
-    .title = "查詢使用者登入/註冊記錄",
+    .title = "查詢使用者登入/註冊/轉帳記錄",
     .caption = "查詢記錄",
     .subtitle = "結果會以站內信寄給您, 資料量大時需要一些時間",
     .mode = VFORM_MODE_INPLACE,
@@ -299,8 +319,9 @@ u_query_records(void)
              "{\"action\":\"query\",\"requester\":\"%s\",\"type\":\"%s\","
              "\"year\":%d,\"mds\":%d,\"mde\":%d,\"userids\":[%s],\"ips\":[%s],"
              "\"sort\":[%s],\"related\":\"%s\"}\n",
-             cuser.userid, form.type == UQ_TYPE_REG ? "reg" : "login",
-             form.year, form.mds, form.mde, userids, ips,
+             cuser.userid, uq_type_json[form.type],
+             form.year, form.mds, form.mde, userids,
+             form.type == UQ_TYPE_MONEY ? "" : ips,
              uq_sort_json[form.sort],
              (form.type == UQ_TYPE_LOGIN && form.related) ? "sameip" : "");
 

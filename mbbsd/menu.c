@@ -949,7 +949,7 @@ static const menuitem_t m_admin_user[] = {
                                         "2FA Disable    強制關閉 2FA"},
     IF_ENABLED(CONFIG_UQUERY_SVC,
     {u_query_records, PERM_SYSOP|PERM_ACCOUNTS|PERM_POLICE_MAN,
-                                        "Query Log      查詢登入/註冊記錄"},)
+                                        "Query Log      查詢登入/註冊/轉帳記錄"},)
     {NULL, 0, NULL}
 };
 
