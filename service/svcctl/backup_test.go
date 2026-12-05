@@ -121,7 +121,7 @@ func TestLoadBackup(t *testing.T) {
 	}
 	os.WriteFile(path, []byte("cache-mb = 64\n-v\n[backup]\ndest = ~/backup/readmark\nkeep-local = 3\nverify = sun\n"), 0644)
 	b, err := LoadBackup(path, "/home/bbs")
-	want := Backup{Dest: "/home/bbs/backup/readmark", Keep: 35, KeepLocal: 3, Verify: "sun"}
+	want := Backup{Dest: "/home/bbs/backup/readmark", Keep: 14, KeepLocal: 3, Verify: "sun"}
 	if err != nil || b != want {
 		t.Fatalf("got %+v, %v, want %+v", b, err, want)
 	}

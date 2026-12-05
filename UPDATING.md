@@ -15,6 +15,14 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## backup: keep 預設 14、verify 預設 1,15
+
+`gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup`，`[backup]`
+沒寫時 `keep` 預設從 35 改成 14，`verify` 從 never 改成 `1,15` (每月 1 號與 15 號順便
+驗證)；範例設定也跟著改。已經有 `etc/*.svc.conf` 寫了 `keep`、`verify` 的照舊；沒寫
+`keep` 的，下次 daily-backup 會把 `dest` 裡超過 14 份的 `daily-*` 清掉。更早的備份靠
+`bin/dailybackup.sh` 的每月封存 (`archive_months` 仍是 1)。
+
 ## nest: 單一 engine 的 daily-backup 不再多一層 shard-0
 
 只有一個 engine 時，`nest.ctl daily-backup` 的 `dest` 副本從

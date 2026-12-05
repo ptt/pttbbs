@@ -9,9 +9,9 @@ package svcctl
 //
 //	[backup]
 //	dest       = ~/backup/gem   # relative paths are under BBSHOME
-//	keep       = 7
+//	keep       = 14
 //	keep_local = 2
-//	verify     = sun            # never, always, weekdays and/or days of month
+//	verify     = 1,15           # never, always, weekdays and/or days of month
 //	log        = ~/log/gem.backup.log
 
 import (
@@ -37,7 +37,7 @@ type Backup struct {
 }
 
 // DefaultBackup is the [backup] section when there is none.
-func DefaultBackup() Backup { return Backup{Keep: 35, KeepLocal: 2, Verify: "never"} }
+func DefaultBackup() Backup { return Backup{Keep: 14, KeepLocal: 2, Verify: "1,15"} }
 
 // LoadBackup reads the [backup] section of path, for the services whose
 // config is otherwise flags (svcconf); other sections are skipped. A

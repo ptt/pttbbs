@@ -273,7 +273,7 @@ on stderr, so cron mails only failures.
    counts and totals checked (as `verify-backup`). The copy is trusted and
    not read back, as that takes long when `-dest` is on NFS (as it usually
    is); run `verify-backup` on a copy by hand now and then.
-4. Old `daily-*` backups are pruned (`-keep 35` copies under `-dest`,
+4. Old `daily-*` backups are pruned (`-keep 14` copies under `-dest`,
    `-keep-local 2` checkpoints); a backup that does not verify prunes
    nothing (without `-verify` nothing stops the pruning), and other names
    are never pruned.
@@ -281,8 +281,8 @@ on stderr, so cron mails only failures.
 Without `-dest` the only backup is on the disk of the data; the examples
 use `$BBSHOME/backup/` (relative paths are from `$BBSHOME`), so mount
 another disk there or count on the copies off the host. With `[backup]` as
-in the sample (`dest = ~/backup/gem`, `verify = sun`: Sundays also verify
-the checkpoint, which reads it all; `verify = 1` would be monthly), the crontab of user bbs (from `$BBSHOME`) is, e.g.:
+in the sample (`dest = ~/backup/gem`, `verify = 1,15`: the 1st and the 15th also verify
+the checkpoint, which reads it all; `verify = sun` would be weekly), the crontab of user bbs (from `$BBSHOME`) is, e.g.:
 
 ```
 30 4 * * *    bin/gem.ctl daily-backup

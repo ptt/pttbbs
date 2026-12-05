@@ -33,9 +33,9 @@
 ```ini
 [backup]
 dest = ~/backup/mailbox
-keep = 35
+keep = 14
 keep_local = 2
-verify = sun
+verify = 1,15
 log = ~/log/mailbox.backup.log
 ```
 

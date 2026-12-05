@@ -12,9 +12,9 @@
 [backup]
 dest = ~/backup/gem
 # dest 下留幾份
-keep = 35
+keep = 14
 # 哪天順便驗證：sun、1（每月 1 號）、1,15、always、never
-verify = sun
+verify = 1,15
 log = ~/log/gem.backup.log
 ```
 

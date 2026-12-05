@@ -75,8 +75,8 @@ cron mails only failures.
    them freely.
 3. With `-verify`, the copies are opened read only and checked. This
    reads every copy in full, which takes long when `-dest` is on NFS (as
-   it usually is): verify once a week (below), and by hand now and then.
-4. Old backups are pruned: `-keep 35` copies per shard under `-dest`,
+   it usually is): verify twice a month (below), and by hand now and then.
+4. Old backups are pruned: `-keep 14` copies per shard under `-dest`,
    `-keep-local 2` checkpoints next to the data. Only names starting with
    `daily-` are pruned, and nothing is pruned when the verification fails
    (without `-verify` nothing stops the pruning).
@@ -93,9 +93,9 @@ Where the copies go:
 | `-dest DIR` | `DIR/<name>` (one engine), `DIR/shard-N/<name>` | the loss of the data disks, if DIR is another disk |
 | `-cross` | `<data dir N+1>/backup/shard-N/<name>` | the loss of one disk (several engines on different physical disks only) |
 
-With `[backup]` as in the sample (`dest = ~/backup/nest`, `verify = sun`:
-Sundays also verify the checkpoints, which reads them all; the copies are
-not read back, as that is slow on NFS; `verify = 1` would be monthly), the crontab of user bbs (from `$BBSHOME`)
+With `[backup]` as in the sample (`dest = ~/backup/nest`, `verify = 1,15`:
+the 1st and the 15th also verify the checkpoints, which reads them all; the copies are
+not read back, as that is slow on NFS; `verify = sun` would be weekly), the crontab of user bbs (from `$BBSHOME`)
 is, e.g.:
 
 ```
