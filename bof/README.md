@@ -169,7 +169,7 @@ uses BoF the same way `mbbsd` does:
 | `GET /comment/list`, `POST /comment`, `PUT /comment`, `/comment/delete`, `/comment/remove` | `bof_get_comments()`, `bof_create_comment()`, `bof_edit_comment()`, `bof_delete_comment()`, `bof_remove_comment()` |
 | `POST /post/like` | `bof_create_post_like()` (nest.svc) |
 | `/post/report`, `/comment/report`, `/report/list`, `/*/report/resolve` | `bof_create_report()`, `bof_list_reports()`, `bof_resolve_report()` |
-| `POST /post/mark_as_read` | `bof_mark_post_as_read()` (one person per process) |
+| `POST /post/mark_as_read` | `bof_mark_post_as_read()` with `post_ids` and `read` (for the person of `bof_bbs_read_marks_switch()`) |
 
 ## Status and roadmap
 

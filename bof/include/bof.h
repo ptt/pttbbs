@@ -1431,14 +1431,24 @@ int bof_bbs_read_marks_enter(int bbs_board_id);
 void bof_bbs_read_marks_switch(const char *userid, int savable,
                                int32_t login_time, int32_t published);
 
-/* Lemmy's MarkPostAsRead (read: true), for the post with file name fname
- * changed at modified, on the board entered. Returns -1 if bbs_board_id is
- * not that board. */
-int bof_mark_post_as_read(int bbs_board_id, const char *fname,
-                          int32_t modified);
+/* Lemmy's MarkPostAsRead, for the person in session: the posts post_ids
+ * (needs a backend with IDs) or, from a BBS UI, the post bbs_post_file of
+ * board bbs_board_id changed at bbs_modified, marked read (read 1) or unread. A
+ * board other than the one entered is entered for it, then left again.
+ * Errors: couldnt_find_post, bbs_storage_not_supported, invalid_body_field. */
+typedef struct bof_mark_post_as_read_t {
+    const bof_post_id_t *post_ids;
+    int npost_ids;
+    int bbs_board_id;                 /* BBS: when npost_ids is 0 */
+    const char *bbs_post_file;
+    int32_t bbs_modified;
+    int read;
+} bof_mark_post_as_read_t;
+
+bof_error_t bof_mark_post_as_read(const bof_mark_post_as_read_t *req);
 /* Whether a post is unread (Lemmy's read: false): 0 read, 1 unread, 2 read
- * but changed since (PTT's; Lemmy has no such state). By its file name, or
- * by the time in it. */
+ * but changed since (Lemmy's unread_comments > 0; the BBS cannot count
+ * them). By its file name, or by the time in it. */
 int bof_bbs_post_is_unread(int bbs_board_id, const char *fname,
                            int32_t modified);
 int bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime,

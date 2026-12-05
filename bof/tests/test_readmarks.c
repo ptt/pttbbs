@@ -61,7 +61,9 @@ read_post(int bid, rdmk_time_t t, rdmk_time_t modified)
 {
     char fn[32];
     fname_of(fn, sizeof(fn), t);
-    EXPECT_INT(bof_mark_post_as_read(bid, fn, modified), 0);
+    EXPECT_INT(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+                   .bbs_board_id = bid, .bbs_post_file = fn,
+                   .bbs_modified = modified, .read = 1 }), BOF_OK);
 }
 
 static void
@@ -83,14 +85,25 @@ test_unread_basics(void)
     read_post(5, NOW - 100, NOW - 50);
     EXPECT_INT(bof_bbs_post_unread_time(5, NOW - 100, NOW - 50), 0);
 
-    // Only the board entered.
-    {
-        char fn[32];
-        fname_of(fn, sizeof(fn), NOW - 1000);
-        EXPECT_INT(bof_mark_post_as_read(6, fn, 0), -1);
-    }
-    // Other boards are not affected.
+    // Another board is entered for it, then left again.
+    read_post(6, NOW - 1000, 0);
+    EXPECT_INT(rdmk_curr, 5);
+    EXPECT_INT(bof_bbs_post_unread_time(6, NOW - 1000, 0), 0);
     EXPECT_INT(bof_bbs_post_unread_time(6, NOW - 100, 0), 1);
+
+    // Post IDs need a backend that keeps them.
+    {
+        bof_post_id_t ids[] = { 1, 2 };
+        EXPECT_INT(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+                       .post_ids = ids, .npost_ids = 2, .read = 1 }),
+                   BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+        EXPECT_INT(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+                       .npost_ids = 1, .read = 1 }),
+                   BOF_ERR_INVALID_BODY_FIELD);
+        EXPECT_INT(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+                       .bbs_board_id = 5, .read = 1 }),
+                   BOF_ERR_INVALID_BODY_FIELD);
+    }
 }
 
 static void
@@ -245,7 +258,9 @@ mark_unread(int bid, rdmk_time_t t)
 {
     char fn[32];
     fname_of(fn, sizeof(fn), t);
-    EXPECT_INT(rdmk_mark(bid, fn, 0, 0), 0);
+    EXPECT_INT(bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+                   .bbs_board_id = bid, .bbs_post_file = fn, .read = 0 }),
+               BOF_OK);
 }
 
 // Posts marked unread (Lemmy's read: false) and read again.

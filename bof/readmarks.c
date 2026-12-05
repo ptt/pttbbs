@@ -1194,10 +1194,47 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
     return 0;
 }
 
-int
-bof_mark_post_as_read(int bbs_board_id, const char *fname, int32_t modified)
+// Marks a post of board bid, entering the board if it is not the one.
+static void
+rdmk_mark_at(int bid, const char *fname, int32_t modified, int read)
 {
-    return rdmk_mark(bbs_board_id, fname, modified, 1);
+    if ((uint32_t)bid != rdmk_curr)
+        bof_bbs_read_marks_enter(bid);
+    rdmk_mark(bid, fname, modified, read);
+}
+
+bof_error_t
+bof_mark_post_as_read(const bof_mark_post_as_read_t *req)
+{
+    uint32_t was = rdmk_curr;
+    bof_error_t err = BOF_OK;
+
+    if (!req || req->npost_ids < 0 || (req->npost_ids && !req->post_ids) ||
+        (!req->npost_ids && (req->bbs_board_id < 1 || !req->bbs_post_file)))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (!req->npost_ids)
+        rdmk_mark_at(req->bbs_board_id, req->bbs_post_file, req->bbs_modified,
+                     req->read);
+    for (int i = 0; i < req->npost_ids; i++) {
+        bof_post_key_t key;
+        fileheader_t fh = { 0 };
+        bof_found_post_t found = { .bbs_header = &fh };
+        int bid;
+
+        if ((err = bof_bbs_get_post_key(req->post_ids[i], &key)) != BOF_OK)
+            break;
+        if (!(bid = getbnum(key.community))) {
+            err = BOF_ERR_COULDNT_FIND_POST;
+            break;
+        }
+        // Read: its record tells when it changed (for those changed since).
+        if (req->read && (err = bof_bbs_find_post(&key, &found)) != BOF_OK)
+            break;
+        rdmk_mark_at(bid, key.bbs_post_file, fh.modified, req->read);
+    }
+    if (was && rdmk_curr != was)
+        bof_bbs_read_marks_enter(was);
+    return err;
 }
 
 int

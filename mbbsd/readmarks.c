@@ -220,8 +220,9 @@ brc_addlist(const char *fname, time4_t modified)
         return;
     }
     brc_person();
-    if (bof_mark_post_as_read(currbid, fname, modified) < 0)
-        assert(!"brc_addlist: not on the board entered");
+    bof_mark_post_as_read(&(bof_mark_post_as_read_t){
+        .bbs_board_id = currbid, .bbs_post_file = fname,
+        .bbs_modified = modified, .read = 1 });
 }
 
 int
