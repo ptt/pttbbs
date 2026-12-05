@@ -5,8 +5,7 @@ package svcctl
 
 // The copies of "<service>.ctl daily-backup": a Pebble checkpoint copied to
 // another disk with the tables of the previous copy hard-linked, and the
-// pruning of the daily-* backups (hand-made ones are kept). gem.ctl and
-// nest.ctl still have their own copies of these.
+// pruning of the daily-* backups (hand-made ones are kept).
 
 import (
 	"errors"
