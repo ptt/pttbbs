@@ -32,9 +32,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -199,7 +202,7 @@ func (s *Server) LogStats(period time.Duration) {
 			return
 		}
 		if l := s.stats.line(false); l != "" {
-			log.Printf("[readmark.svc] stats %s:%s %s", period, l, s.cacheLine())
+			log.Printf("[readmark.svc] stats %s:%s %s, %s", period, l, s.cacheLine(), memLine())
 		}
 	}
 }
@@ -210,6 +213,36 @@ func (s *Server) cacheLine() string {
 	return fmt.Sprintf("person cache: unread %d of %d, board %d of %d, %d persons %dMB",
 		s.store.UnreadHits.Load(), s.store.UnreadCalls.Load(),
 		s.store.BoardHits.Load(), s.store.BoardCalls.Load(), n, bytes>>20)
+}
+
+// memLine tells the memory of the process; the Pebble block cache is in rss
+// but not in go.
+func memLine() string {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	limit := "none"
+	if l := debug.SetMemoryLimit(-1); l != math.MaxInt64 {
+		limit = fmt.Sprintf("%dMB", l>>20)
+	}
+	return fmt.Sprintf("memory: rss %s, go %dMB (heap %dMB, goal %dMB, limit %s), %d GCs",
+		rss(), m.Sys>>20, m.HeapAlloc>>20, m.NextGC>>20, limit, m.NumGC)
+}
+
+// rss is the resident size from /proc (Linux), "?" without it.
+func rss() string {
+	b, err := os.ReadFile("/proc/self/statm")
+	if err != nil {
+		return "?"
+	}
+	f := strings.Fields(string(b))
+	if len(f) < 2 {
+		return "?"
+	}
+	pages, err := strconv.ParseInt(f[1], 10, 64)
+	if err != nil {
+		return "?"
+	}
+	return fmt.Sprintf("%dMB", pages*int64(os.Getpagesize())>>20)
 }
 
 // IsSocketOccupied tells whether another instance is listening there.
@@ -391,9 +424,9 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, nil)
 	case "METRICS":
-		text := fmt.Sprintf("up %s\nsince start:%s\n%s\n\n%s",
+		text := fmt.Sprintf("up %s\nsince start:%s\n%s\n%s\n\n%s",
 			time.Since(s.started).Round(time.Second), s.stats.line(true),
-			s.cacheLine(), s.store.Metrics())
+			s.cacheLine(), memLine(), s.store.Metrics())
 		reply(w, []byte(text))
 	case "SAVE":
 		nosync := len(f) == 5 && f[4] == "nosync"
