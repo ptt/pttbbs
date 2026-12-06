@@ -1143,6 +1143,7 @@ void b_suckinfile(FILE *fp, const char *fname);
 void b_suckinfile_invis(FILE * fp, const char *fname, const char *boardname);
 int b_poll_results(void);
 int b_poll(void);
+int poll_has_unvoted(const char *bname);
 int b_poll_maintain(void);
 void auto_close_polls(void);
 

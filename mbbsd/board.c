@@ -2416,6 +2416,27 @@ brdlist_hidden(int newflag, int head, boardstat_t *ptr, const boardheader_t *bh)
     return 0;
 }
 
+#define BRDLIST_POLL_TAG "[§ë²¼¤¤]"
+#define BRDLIST_POLL_TAG_W 8
+
+/* Fills w columns with desc, cut with an ellipsis to leave 9 columns, and
+ * the poll tag in yellow at the right end. */
+static void
+brdlist_format_poll_desc(char *buf, size_t sz, const char *desc, int w)
+{
+    int dw = w - BRDLIST_POLL_TAG_W - 1, cols = stream_width(desc);
+    int off = strlen(desc);
+    const char *ellipsis = "";
+
+    if (cols > dw) {
+        off = stream_col_offset(dw - 2, desc, &cols);
+        ellipsis = VCOL_ELLIPSIS;
+        cols += 2;
+    }
+    snprintf(buf, sz, "%.*s%s%*s" ANSI_COLOR(1;33) BRDLIST_POLL_TAG ANSI_RESET,
+             off, desc, ellipsis, w - BRDLIST_POLL_TAG_W - cols, "");
+}
+
 static int
 brdlist_renderer(int idx, PSB_CTX *ctx)
 {
@@ -2467,11 +2488,16 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
                 SNPRINTF(col_num, "%7dX%s", head, (ptr->myattr & NBRD_TAG) ? "D " : unread[0]);
         }
 
-        char t_desc[SZ_COLS(BTLEN + 1)];
+        char t_desc[SZ_COLS(BTLEN + 1) + 32];
         const char *mb_desc = bh.desc;
         int d_cols = 0;
-        int d_off = stream_col_offset(40, mb_desc, &d_cols);
-        strlcpy(t_desc, mb_desc, d_off + 1);
+        if (should_show_sensitive_info && bh.npolls) {
+            brdlist_format_poll_desc(t_desc, sizeof(t_desc), mb_desc, 40);
+            d_cols = 40;
+        } else {
+            int d_off = stream_col_offset(40, mb_desc, &d_cols);
+            strlcpy(t_desc, mb_desc, d_off + 1);
+        }
 
         char bm_buf[BOARD_MODERATORS_FORMAT_SIZE];
         board_format_moderators(&bh, bm_buf, sizeof(bm_buf));
@@ -2536,8 +2562,14 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
             should_show_sensitive_info ? sym : "");
 
     char col_desc[128];
-    SNPRINTF(col_desc, "%s",
-            should_show_sensitive_info ? bh.desc : "");
+    // Column 4 is the description, as in brdlist_coldefs.
+    int desc_w = psb_col_x(ctx, 5) - psb_col_x(ctx, 4);
+    if (should_show_sensitive_info && bh.npolls &&
+        desc_w > BRDLIST_POLL_TAG_W + 3)
+        brdlist_format_poll_desc(col_desc, sizeof(col_desc), bh.desc, desc_w);
+    else
+        SNPRINTF(col_desc, "%s",
+                should_show_sensitive_info ? bh.desc : "");
 
     char col_nuser[64];
     if (!should_show_sensitive_info)
@@ -2545,7 +2577,7 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
     else if (bh.brdattr & BRD_COOLDOWN)
         SNPRINTF(col_nuser, "ÀR ");
     else if (bh.nuser < 1)
-        SNPRINTF(col_nuser, " %c ", bh.npolls ? 'V' : ' ');
+        SNPRINTF(col_nuser, "   ");
     else if (bh.nuser <= 10)
         SNPRINTF(col_nuser, "%2d ", bh.nuser);
     else if (bh.nuser <= 50)

@@ -121,6 +121,34 @@ poll_count(const char *bname)
     return n;
 }
 
+// Whether the user may vote and has not yet voted in some poll on the board,
+// by the user's byte in each open poll's flags file, as poll_flag() keeps it.
+int
+poll_has_unvoted(const char *bname)
+{
+    poll_buffer_t vbuf;
+    char buf[PATHLEN], flag;
+    int i, fd;
+
+    if (!HasBasicUserPerm(PERM_LOGINOK) || usernum < 1)
+        return 0;
+    for (i = 0; i < MAX_POLL_NR; i++) {
+        pollbuf_init(&vbuf, i);
+        setbfile(buf, bname, vbuf.control);
+        if (dashs(buf) <= 0)
+            continue;
+        setbfile(buf, bname, vbuf.flags);
+        if ((fd = open(buf, O_RDONLY)) < 0)
+            return 1;
+        if (pread(fd, &flag, 1, usernum - 1) != 1)
+            flag = 0;
+        close(fd);
+        if (!flag)
+            return 1;
+    }
+    return 0;
+}
+
 // Sets npolls of board pos from its files, and saves it, when it has
 // drifted from them, as older code could leave it.
 static void
@@ -1377,7 +1405,7 @@ poll_vote(const char *bname)
     boardheader_t  *bh;
     char            buf[STRLEN];
     FILE           *fp;
-    int             i, x = -1;
+    int             i, x = -1, n = 0;
     char            genbuf[STRLEN];
     char            inbuf[80];
     poll_buffer_t   vbuf;
@@ -1412,6 +1440,7 @@ poll_vote(const char *bname)
 	    continue;
 
 	x = i;
+	n++;
 	prints("(%d) ", x);
 
 	setbfile(buf, bname, vbuf.title);
@@ -1428,6 +1457,11 @@ poll_vote(const char *bname)
     if (x < 0) {
 	vmsg("目前並沒有任何投票舉行。");
 	return FULLUPDATE;
+    }
+
+    if (n == 1) {
+	pollbuf_init(&vbuf, x);
+	return poll_vote_one(&vbuf, bname);
     }
 
     getdata(b_lines - 1, 0, TEMPFORMAT(64, "要投幾號投票 [%d] ", x), genbuf, 4, LCECHO);

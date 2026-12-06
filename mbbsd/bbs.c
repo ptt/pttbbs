@@ -531,19 +531,14 @@ readtitle(PSB_CTX *ctx)
 {
     boardheader_t  *bp;
     boardheader_t   bh;
-    const char     *brd_title;
 
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
     bp = getbcache(currbid);
     if (get_boardheader(&bh, currbid) <= 0)
         bh = *bp;
 
-    if(bp->npolls != 2 && bp->npolls)
-	brd_title = "本看板進行投票中";
-    else
-	brd_title = bh.desc;
-
-    redraw_title(currBM, brd_title);
+    redraw_title(currBM, (bp->npolls && poll_has_unvoted(bp->brdname)) ?
+                 ANSI_COLOR(0;30;43) "  本看板投票中,請按 V 投票  " : bh.desc);
     move(vs_row_line(VS_COL_HEADER), 0);
     if (ctx) {
         ctx->cols = BBS_COLS;
