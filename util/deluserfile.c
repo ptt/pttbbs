@@ -45,8 +45,6 @@ void del_file(char *userid)
 		unlink(user_file);
 	    else if (strstr(fname, "ve_"))
 		unlink(user_file);
-	    else if (strstr(fname, "SR."))
-		unlink(user_file);
 	    else if (strstr(fname, ".old"))
 		unlink(user_file);
 	    else if (strstr(fname, "talk_"))

@@ -32,27 +32,6 @@ void callrm(char *s)
 	unlink(s);
 }
 
-void cleanSR(char *brdname)
-{
-    DIR     *dirp;
-    char    dirf[PATHLEN], fpath[PATHLEN];
-    struct  dirent  *ent;
-    int     nDelete = 0;
-    setbpath(dirf, brdname);
-    if( (dirp = opendir(dirf)) == NULL )
-	return;
-
-    while( (ent = readdir(dirp)) != NULL )
-	if( strncmp(ent->d_name, "SR.", 3) == 0 ){
-	    setbfile(fpath, brdname, ent->d_name);
-	    callrm(fpath);
-	    ++nDelete;
-	}
-
-    closedir(dirp);
-    printf("board %s: %d SRs are deleted.\n", brdname, nDelete);
-}
-
 // The posts expire() purges, by their file names (sorted).
 typedef struct {
     char (*names)[FNSIZE];
@@ -103,7 +82,6 @@ void expire(life_t *brd)
 	return;
     }
 #endif
-    cleanSR(brd->bname);
 
     // Which posts expire, then they are purged through bof (Lemmy's
     // PurgePost), which rewrites the list under its lock.

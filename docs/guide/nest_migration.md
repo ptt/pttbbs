@@ -213,8 +213,8 @@ Review the site crontab. In the production crontab:
   boards/S/Security` (posts older than 500 days), which goes through BoF;
   or, to keep a number of posts rather than days, with `bin/expire
   Security` and an entry for `Security` in `etc/expire2.conf`.
-- `find .../boards/ -name "SR.*" ... | xargs rm -f`: search caches only;
-  fine.
+- `find .../boards/ -name "SR.*" ... | xargs rm -f`: search caches of
+  old binaries (search.svc writes none); remove it.
 - Any `buildir`, `mergedir2`, `chkfnlen --repair`, or job that moves,
   creates or deletes files under `boards/` (e.g. recreating `ALLPOST` by
   `mv` and `mkdir`): remove them, or replace them with `nest.ctl` commands.
@@ -234,4 +234,4 @@ stay files, with either backend:
   before nest.svc, part of the cache. nest.svc keeps what is deleted after
   (the recycle bin of the board lists both), and nothing new is archived
   there; it expires as before.
-- Read marks (BRC) and search caches (`SR.*`).
+- Read marks (BRC).
