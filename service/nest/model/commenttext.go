@@ -17,7 +17,7 @@ import (
 
 // CommentWidth is the columns of a row of a comment (mbbsd's
 // COMMENT_LINE_LEN).
-const CommentWidth = 64
+const CommentWidth = 60
 
 // CommentRow is a row of a comment; Cont if it goes on from the row before
 // (a soft wrap) instead of starting a line.

@@ -587,31 +587,29 @@ comment_render_modern_header(comment_ctx_t *ctx,
     const char *eol = comment_render_content(ctx, h.text, end, h.is_op,
                                              h.is_tombstone);
 
-    /* Right: the time if it fits, then the floor. As PTT, "MM/DD HH:MM"
-     * without the year or address: raw mode shows them. */
-    int floor_width = h.floor_len + 2 + h.is_edited;
+    /* Right: " MM/DD HH:MM #12" if it fits, else " #12". As PTT, without
+     * the year or address: raw mode shows them. "#": as most forums. */
+    int floor_width = 1 + h.is_edited + h.floor_len;
     int avail = ctx->max_width - vgetx();
     if (avail >= floor_width + 1) {
         const char *info_color = thm->color_commenter_info ?
                                  thm->color_commenter_info : COLOR_COMMENTER_INFO;
         // "MM/DD HH:MM", after info_mark and a space if any
         const int len = 11 + (thm->info_mark ? strlen(thm->info_mark) + 1 : 0);
-        if (len <= avail - floor_width - 1) {
+        if (len + 1 <= avail - floor_width - 1) {
             prints("%*s", avail - len - 1 - floor_width, "");
             outs(info_color);
             if (thm->info_mark)
                 prints("%s ", thm->info_mark);
             prints("%.5s %.5s", h.date, h.date + 11);
             outs(ANSI_RESET " ");
-        } else if (avail > floor_width) {
-            prints("%*s", avail - floor_width, "");
         } else {
-            outs(" ");
+            prints("%*s", avail - floor_width, "");
         }
-        outs(ANSI_RESET "[");
+        outs(ANSI_RESET "#");
         if (h.is_edited)
             outs(ANSI_COLOR(1;33) "~" ANSI_RESET);
-        prints("%.*s]", h.floor_len, h.floor);
+        prints("%.*s", h.floor_len, h.floor);
     }
 
     if (next_line)

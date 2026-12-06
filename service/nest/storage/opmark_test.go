@@ -58,20 +58,20 @@ func TestCommentOPMark(t *testing.T) {
 func TestCommentSoftWrap(t *testing.T) {
 	at := time.Date(2026, 12, 2, 11, 0, 0, 0, time.Local).Unix()
 	post := &model.Post{CreatorName: "op", CreatorID: 1}
-	long := strings.Repeat("中", 40)              // 80 columns: rows of 32 and 8
-	words := strings.Repeat("word ", 15) + "end" // 78 columns
+	long := strings.Repeat("中", 40)                         // 80 columns: rows of 30 and 10
+	words := "today " + strings.Repeat("word ", 14) + "end" // 79 columns
 	c := &model.Comment{Sequence: 4, CreatorName: "bob", CreatorID: 2, CreatedAt: at,
 		Content: long + "\n\n\n" + words}
-	want := "\x1ebob|4|12/02/2026 11:00||" + strings.Repeat("中", 32) + "\n" +
-		"\x1e\\bob|" + strings.Repeat("中", 8) + "\n" +
+	want := "\x1ebob|4|12/02/2026 11:00||" + strings.Repeat("中", 30) + "\n" +
+		"\x1e\\bob|" + strings.Repeat("中", 10) + "\n" +
 		"\x1e+bob|\n" +
-		"\x1e+bob|" + strings.Repeat("word ", 12) + "word\n" +
-		"\x1e\\bob| word word end\n"
+		"\x1e+bob|today " + strings.Repeat("word ", 10) + "word\n" +
+		"\x1e\\bob| word word word end\n"
 	if got := FormatCommentBlock(post, c); got != want {
 		t.Errorf("FormatCommentBlock = %q, want %q", got, want)
 	}
-	if got, want := FormatMergedCommentLines(post, c, words), "\x1e+bob|"+
-		strings.Repeat("word ", 12)+"word\n\x1e\\bob| word word end\n"; got != want {
+	if got, want := FormatMergedCommentLines(post, c, words), "\x1e+bob|today "+
+		strings.Repeat("word ", 10)+"word\n\x1e\\bob| word word word end\n"; got != want {
 		t.Errorf("merged = %q, want %q", got, want)
 	}
 }
