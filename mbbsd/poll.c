@@ -1327,7 +1327,7 @@ poll_vote_one(const poll_buffer_t *vbuf, const char *bname)
 		    char comments[VTEXTAREA_BUFSZ(3)] = "";
 		    vtextarea_opts_t opts = {
 			.prompt = ANSI_COLOR(1;36) "叫拜眤癸硂Ωщ布Τぐ或腳禥種ǎ"
-			    "(程︽)" ANSI_RESET " (Enter传︽, ^X癳)",
+			    "(程︽)" ANSI_RESET " (Enter传︽, ^Y︽, ^X癳)",
 			.caption = " щ布種ǎ ",
 			.max_rows = 3,
 		    };

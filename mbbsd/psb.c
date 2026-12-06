@@ -3008,7 +3008,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
             .line_prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
                 " (Tab/Ctrl-I 改為多行)",
             .prompt = ANSI_COLOR(1;36) "請編輯" COMMENT_STR "內容" ANSI_RESET
-                " (Enter換行, ^X送出, ^C取消)",
+                " (Enter換行, ^Y刪行, ^X送出, ^C取消)",
             .caption = " 修改" COMMENT_STR " ",
             .max_rows = rows > COMMENT_MAX_LINES ? rows : COMMENT_MAX_LINES,
             .width = COMMENT_LINE_LEN,

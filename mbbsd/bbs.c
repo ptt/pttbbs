@@ -3269,9 +3269,9 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
             .prompt = already_voted ?
                 ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
                 ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
-                " (Enter換行, ^X送出, ^C取消)" :
+                " (Enter換行, ^Y刪行, ^X送出, ^C取消)" :
                 ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
-                " (Enter換行, ^X送出, ^C取消)",
+                " (Enter換行, ^Y刪行, ^X送出, ^C取消)",
             .caption = " " COMMENT_STR " ",
             .line_prefix = prefix,
             .max_rows = COMMENT_MAX_LINES,
@@ -5576,7 +5576,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
             ANSI_COLOR(1;36) "補充說明" ANSI_RESET " (可不填，直接 Enter 送出；Tab/Ctrl-I 改為多行)" :
             ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET " (Tab/Ctrl-I 改為多行)",
         .prompt = ANSI_COLOR(1;36) "請輸入檢舉理由" ANSI_RESET
-            " (Enter換行, ^X送出, ^C取消)",
+            " (Enter換行, ^Y刪行, ^X送出, ^C取消)",
         .caption = " 檢舉理由 ",
         .max_rows = 6,
     };

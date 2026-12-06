@@ -2162,7 +2162,7 @@ vtextarea(char *out_buf, size_t out_bufsz, const vtextarea_opts_t *opts)
         return 0;
     if (!prompt || !*prompt)
         prompt = ANSI_COLOR(1;36) "請輸入內容" ANSI_RESET
-                 " (Enter換行, ^X送出, ^C取消)";
+                 " (Enter換行, ^Y刪行, ^X送出, ^C取消)";
     if (!footer_prefix || !*footer_prefix)
         footer_prefix = " 編輯留言 ";
     if (!line_prefix)
