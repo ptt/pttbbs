@@ -61,7 +61,7 @@ var internalDeleteReasons = map[string]bool{
 	"del_range":     true,
 }
 
-var stampFilenameRegex = regexp.MustCompile(`^[MG]\.(\d+)\.`)
+var stampFilenameRegex = regexp.MustCompile(`^M\.(\d+)\.`)
 
 // ErrUnknownCommunity is returned by SyncDir for a board that nest.svc has
 // no (active) community for, whose .DIR it must not touch.

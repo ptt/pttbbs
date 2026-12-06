@@ -115,7 +115,6 @@ static int opt_scan_boards = 0;
 static int opt_scan_mail = 0;
 static int opt_scan_man = 0;
 static int opt_include_backup = 0;
-static int opt_include_digest = 0;
 static int opt_rename = 0;
 static int opt_prune_missing = 0;
 static int opt_clear_reserved = 0;
@@ -154,7 +153,7 @@ static void print_usage(const char *progname)
     printf("                            2-6 are left alone (to fix by hand) if a file has that name.\n");
     printf("                            With nest.svc, the .DIR of boards (its cache) are not repaired\n");
     printf("      --rename            With -r, give names longer than the threshold the standard\n");
-    printf("                            [MG].<time>.A.<hex> (the hex the AID already has), renaming\n");
+    printf("                            M.<time>.A.<hex> (the hex the AID already has), renaming\n");
     printf("                            the file and fixing the record; another hex (a new AID) if\n");
     printf("                            that name is taken. Other names are only reported.\n");
     printf("                            Backups (.DIR.old, ...) keep the old names.\n");
@@ -173,7 +172,6 @@ static void print_usage(const char *progname)
     printf("      --mail, --home      Scan only home/ (mailboxes) directory\n");
     printf("      --man, --announce   Scan only man/ and man/boards/ directory\n");
     printf("      --include-backup    Also scan backup files (.DIR.old, .DIR.x, .DIR.bak)\n");
-    printf("      --include-digest    Also scan board digest files (.Names)\n");
     printf("  -v, --verbose           Verbose output (print each directory scanned)\n");
     printf("  -q, --quiet             Quiet mode (only print violations and summary)\n");
     printf("  -a, --all               Print all non-empty records encountered\n");
@@ -281,8 +279,6 @@ static int is_dir_file_name(const char *name)
 {
     if (strcmp(name, FN_DIR) == 0)
         return 1;
-    if (opt_include_digest && strcmp(name, ".Names") == 0)
-        return 1;
     if (opt_include_backup) {
         if (strcmp(name, ".DIR.old") == 0 ||
             strcmp(name, ".DIR.x") == 0 ||
@@ -377,7 +373,7 @@ static int cur_dir_has_file(const char *name)
     return lstat(path, &st) == 0;
 }
 
-/* [MG].<time>.A[.<any>] -> [MG].<time>.A.<hex>, keeping the AID's hex
+/* M.<time>.A[.<any>] -> M.<time>.A.<hex>, keeping the AID's hex
  * (get_fhdr_stamp_hex()) unless taken, else the next free one (the AID
  * changes). Returns 0 if fn has another form or no hex is free. */
 static int short_name(const char *fn, char *out, size_t sz, int *aid_changed)
@@ -385,7 +381,7 @@ static int short_name(const char *fn, char *out, size_t sz, int *aid_changed)
     char *end;
 
     *aid_changed = 0;
-    if ((fn[0] != 'M' && fn[0] != 'G') || fn[1] != '.' ||
+    if (fn[0] != 'M' || fn[1] != '.' ||
         !isdigit((unsigned char)fn[2]))
         return 0;
     errno = 0;
@@ -709,7 +705,7 @@ static void process_record(fileheader_t *fh, const char *dir_path, int rec_idx,
         if (!short_name(FH_NAME(fh), short_fn, sizeof(short_fn), &aid_changed)) {
             stats->shorten_skipped++;
             printf("[NO-RENAME] %s #%d\n", dir_path, rec_idx);
-            printf("      current: '%s' (len=%zu): not [MG].<time>.A..., or no free"
+            printf("      current: '%s' (len=%zu): not M.<time>.A..., or no free"
                    " name; fix by hand\n\n", orig_escaped, len);
         } else {
             char old_path[MAX_SCAN_PATH], new_path[MAX_SCAN_PATH];
@@ -1381,7 +1377,6 @@ int main(int argc, char **argv)
         {"man",            no_argument,       0, 1003},
         {"announce",       no_argument,       0, 1003},
         {"include-backup", no_argument,       0, 1004},
-        {"include-digest", no_argument,       0, 1005},
         {"rename",         no_argument,       0, 1006},
         {"prune-missing",  no_argument,       0, 1007},
         {"clear-reserved", no_argument,       0, 1008},
@@ -1419,9 +1414,6 @@ int main(int argc, char **argv)
             break;
         case 1004:
             opt_include_backup = 1;
-            break;
-        case 1005:
-            opt_include_digest = 1;
             break;
         case 1006:
             opt_rename = 1;

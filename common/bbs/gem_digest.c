@@ -10,8 +10,8 @@ digest_item(fileheader_t *h, const fileheader_t *post)
 {
     memset(h, 0, sizeof(*h));
     STRLCPY(h->filename, post->filename);
-    // The copies of the old digest were G.*; locked posts are L.*.
-    if (h->filename[0] == 'G' || h->filename[0] == 'L')
+    // Older locks named posts L.*.
+    if (h->filename[0] == 'L')
         h->filename[0] = 'M';
     STRLCPY(h->owner, post->owner);
     memcpy(h->date, post->date, sizeof(h->date));

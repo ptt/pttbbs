@@ -196,7 +196,7 @@ func parsePostArg(args []string, idx int) (postTarget, int, error) {
 	if idx+1 < len(args) {
 		community := args[idx]
 		postFile := args[idx+1]
-		if strings.HasPrefix(postFile, "M.") || strings.HasPrefix(postFile, "G.") || strings.Contains(postFile, ".") {
+		if strings.Contains(postFile, ".") {
 			return postTarget{
 				community: community,
 				postFile:  postFile,

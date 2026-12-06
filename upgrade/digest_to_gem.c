@@ -108,14 +108,14 @@ convert_board(const char *board)
 
     if (write_mode && remove_old && !failed) {
         // A G.* that .DIR lists too (util/buildir took them in) is a post
-        // there: its file stays (fix_g_posts makes it an M.*).
+        // there: its file stays.
         char dir[PATHLEN];
         setbfile(dir, board, FN_DIR);
         for (int i = 0; i < n; i++) {
             if (ents[i].filename[0] != 'G')
                 continue;
             if (dir_has(dir, ents[i].filename)) {
-                printf("  %s: %s is in .DIR too; kept (run fix_g_posts)\n",
+                printf("  %s: %s is in .DIR too; kept\n",
                        board, ents[i].filename);
                 continue;
             }

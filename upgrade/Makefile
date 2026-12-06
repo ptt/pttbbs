@@ -35,9 +35,6 @@ comment_readonly: comment_readonly.c
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 clean_log_posts: clean_log_posts.c
 digest_to_gem: digest_to_gem.c
-# It purges and puts back posts through BoF.
-fix_g_posts: fix_g_posts.c
-fix_g_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 # It hides the locked posts through BoF.
 hide_locked_posts: hide_locked_posts.c
 hide_locked_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)

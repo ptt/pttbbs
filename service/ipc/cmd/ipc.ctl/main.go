@@ -356,7 +356,7 @@ func resolveBidAndAid(boardStr, fileStr string) (uint32, uint64, error) {
 	}
 
 	var aid uint64
-	if strings.HasPrefix(fileStr, "M.") || strings.HasPrefix(fileStr, "G.") {
+	if strings.HasPrefix(fileStr, "M.") {
 		aid = bbs.Fn2Aidu(fileStr)
 	} else {
 		a, err := strconv.ParseUint(fileStr, 0, 64)

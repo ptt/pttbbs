@@ -518,7 +518,7 @@ static int c_compute_dir_backtrack(const char *direct, int *out_total_recs, int6
     while ((len = read(fd, fhs, sizeof(fhs))) > 0) {
         int n = (int)(len / sizeof(fileheader_t));
         for (int i = 0; i < n && valid_cnt < total; i++) {
-            if ((fhs[i].filename[0] == 'M' || fhs[i].filename[0] == 'G') && fhs[i].owner[0] != '-') {
+            if (fhs[i].filename[0] == 'M' && fhs[i].owner[0] != '-') {
                 ts_buf[valid_cnt++] = get_fhdr_stamp_ts(fhs[i].filename);
             } else {
                 ts_buf[valid_cnt++] = 0;
@@ -667,7 +667,7 @@ static int c_search_aidu_and_compute_backtrack(
                 }
             }
 
-            if (cur->filename[0] == 'M' || cur->filename[0] == 'G') {
+            if (cur->filename[0] == 'M') {
                 ts_buf[valid_cnt++] = get_fhdr_stamp_ts(cur->filename);
             } else {
                 ts_buf[valid_cnt++] = 0;
@@ -774,7 +774,7 @@ static int c_load_dir_aids(const char *direct, uint64_t *out_aids, int max_recs)
     while (recno < total && (len = read(fd, fhs, sizeof(fhs))) > 0) {
         int n = (int)(len / sizeof(fileheader_t));
         for (int i = 0; i < n && recno < total; i++) {
-            if ((fhs[i].filename[0] == 'M' || fhs[i].filename[0] == 'G') && fhs[i].owner[0] != '-') {
+            if (fhs[i].filename[0] == 'M' && fhs[i].owner[0] != '-') {
                 out_aids[recno] = (uint64_t)fn2aidu(fhs[i].filename) & 0x00001FFFFFFFFFFFULL;
             } else {
                 out_aids[recno] = 0;

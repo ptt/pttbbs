@@ -1388,9 +1388,6 @@ func (s *Service) ResolveBoardName(direct string, bid int32) string {
 			bname = direct
 		}
 	}
-	if filepath.Base(direct) == ".Names" || strings.HasSuffix(direct, "/.Names") {
-		return bname + "/digest"
-	}
 	return bname
 }
 
@@ -2625,15 +2622,9 @@ func (s *Service) queryAIDInternal(conn net.Conn, peerInfo, clientComm string, s
 
 	var emptyFH [128]byte
 
-	// Fast check: M. article cannot exist in .Names; G. article cannot exist in .DIR
-	isG := (aidu & aiduTypeG) != 0
-	baseName := filepath.Base(resolvedDirect)
-	if isG && baseName == ".DIR" {
-		act.aidMissBySrc[source].Add(1)
-		s.aidMissBySrc[source].Add(1)
-		return 0, emptyFH, nil
-	}
-	if !isG && (baseName == ".Names" || strings.HasSuffix(resolvedDirect, "/.Names")) {
+	// Fast check: a G-type AID (a copy of the old board digest) is never in
+	// a .DIR.
+	if aidu&aiduTypeG != 0 && filepath.Base(resolvedDirect) == ".DIR" {
 		act.aidMissBySrc[source].Add(1)
 		s.aidMissBySrc[source].Add(1)
 		return 0, emptyFH, nil
