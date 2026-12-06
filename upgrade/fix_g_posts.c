@@ -22,7 +22,8 @@
  * file.
  *
  * A G.* whose M.* (the same name otherwise) is in the list already is a
- * duplicate: it is left alone, or purged with -d.
+ * duplicate: it is left alone, or purged with -d. A G.* whose content is
+ * nowhere is left alone, or purged with -x.
  *
  * The posts get new AIDs (M.* rather than G.*, and a new time if it was
  * wrong); the old #AID of a G.* is still found in the digest.
@@ -30,7 +31,7 @@
  * It writes through BoF, and reads the gem area through gem.svc, which must
  * be running.
  *
- * Usage: make fix_g_posts; ./fix_g_posts [-w] [-d] [-v] [-b BBSHOME] [BOARD...]
+ * Usage: make fix_g_posts; ./fix_g_posts [-w] [-d] [-x] [-v] [-b BBSHOME] [BOARD...]
  *   Dry run unless -w; all boards unless some are given.
  */
 #define _UTIL_C_
@@ -39,7 +40,7 @@
 
 #include <getopt.h>
 
-static int write_mode, drop_dups, verbose;
+static int write_mode, drop_dups, drop_missing, verbose;
 static int nboards, nfixed, nretimed, ndups, nmissing, nfailed;
 
 typedef struct {
@@ -52,13 +53,14 @@ typedef struct {
 static void
 usage(const char *prog)
 {
-    printf("Usage: %s [-w] [-d] [-v] [-b BBSHOME] [BOARD...]\n\n"
+    printf("Usage: %s [-w] [-d] [-x] [-v] [-b BBSHOME] [BOARD...]\n\n"
            "Turns the G.* records of the .DIR of the boards (all boards, or\n"
            "those given) into posts named M.*, from the G.* file, the backend\n"
            "or the copy in the digest of the gem area (\"" GEM_DIGEST_DIR "\"),\n"
            "with the time in the name fixed to be between the records around\n"
            "it. Dry run unless -w (--write); -d (--drop-duplicates) purges the\n"
-           "G.* records whose M.* is in the list already.\n", prog);
+           "G.* records whose M.* is in the list already; -x (--drop-missing)\n"
+           "purges those whose content is nowhere.\n", prog);
 }
 
 static int
@@ -460,8 +462,15 @@ fix_board(const char *board)
         unlink(tmp);
         if (!(from = fetch_content(board, dir, p, tmp))) {
             printf("  %s: %s: no content anywhere (file, backend, digest); "
-                   "skipped\n", board, p->old.filename);
+                   "%s\n", board, p->old.filename,
+                   drop_missing ? "to purge" : "left alone (-x)");
             missing++;
+            if (write_mode && drop_missing &&
+                purge_g(board, dir, p->old.filename) != 0) {
+                fprintf(stderr, "Error: %s: cannot purge %s\n", board,
+                        p->old.filename);
+                failed = 1;
+            }
             continue;
         }
         if (verbose || !write_mode)
@@ -506,6 +515,7 @@ main(int argc, char **argv)
     static struct option opts[] = {
         { "write",           no_argument,       0, 'w' },
         { "drop-duplicates", no_argument,       0, 'd' },
+        { "drop-missing",    no_argument,       0, 'x' },
         { "verbose",         no_argument,       0, 'v' },
         { "bbshome",         required_argument, 0, 'b' },
         { "help",            no_argument,       0, 'h' },
@@ -514,10 +524,11 @@ main(int argc, char **argv)
     const char *bbshome = BBSHOME;
     int c;
 
-    while ((c = getopt_long(argc, argv, "wdvb:h", opts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "wdxvb:h", opts, NULL)) != -1) {
         switch (c) {
         case 'w': write_mode = 1; break;
         case 'd': drop_dups = 1; break;
+        case 'x': drop_missing = 1; break;
         case 'v': verbose++; break;
         case 'b': bbshome = optarg; break;
         case 'h': usage(argv[0]); return 0;
@@ -553,9 +564,10 @@ main(int argc, char **argv)
     }
 
     printf("%s: %d boards with G.* records: %d %s (%d with a new time), "
-           "%d duplicates%s, %d without content, %d boards with errors.\n",
+           "%d duplicates%s, %d without content%s, %d boards with errors.\n",
            write_mode ? "Done" : "Dry run", nboards, nfixed,
            write_mode ? "fixed" : "to fix", nretimed, ndups,
-           drop_dups ? " purged" : "", nmissing, nfailed);
+           drop_dups ? " purged" : "", nmissing,
+           drop_missing ? " purged" : "", nfailed);
     return nfailed ? 1 : 0;
 }

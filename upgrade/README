@@ -59,7 +59,8 @@ M.<time>.A.<hex>, purges the G.* record through BoF and puts the M.* record
 back in its place. The time is kept if it is between those of the records
 around it, else it is the middle of the two, so that the list stays in the
 order of time. G.* records whose M.* is listed too are duplicates, left
-alone unless -d. Dry run unless -w; it writes through BoF (nest.svc
+alone unless -d, and those whose content is nowhere unless -x. Dry
+run unless -w; it writes through BoF (nest.svc
 imports the posts) and reads the gem area through gem.svc.
 
 See docs/guide/nest_migration.md.
