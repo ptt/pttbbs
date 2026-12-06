@@ -48,13 +48,18 @@ removes .Names and its G.* files once a board is done). It writes through
 gem.svc, which must be running. -r keeps the G.* files that .DIR lists
 too.
 
-hide_locked_posts turns the records of locked posts (L.* in .DIR, the file
-X.*) into M.* with FILE_HIDE, as BoF keeps them now (bof_bbs_hide_post()),
-and clears FILE_HIDE from the other records: on boards it was FILE_BID,
-which nothing sets since bidding went away. Locked posts whose content is
-nowhere are hidden too with the files backend, purged with -x, or (with
-CONFIG_NEST, where nest.svc never had them) left for nest.ctl sync-dir
---prune-missing. Run it with the BBS stopped, before the new mbbsd; dry run
-unless -w; it writes through BoF (nest.svc follows).
+hide_locked_posts converts locked posts of older formats (L.* records in
+.DIR with the file X.* or L.*, or M.* records with FILE_HIDE and the file
+X.*) as BoF hides them now (bof_bbs_hide_post()): M.* with FILE_HIDE, the
+content kept as a revision and a placeholder in the file. Posts already
+hidden that way are left alone. It clears FILE_HIDE from the other
+records: on boards it was FILE_BID, which nothing sets since bidding went
+away. Locked posts whose content is nowhere are hidden too with the files
+backend, purged with -x, or (with CONFIG_NEST, where nest.svc never had
+them) left for nest.ctl sync-dir --prune-missing. Run it with the BBS
+stopped, before the new mbbsd; dry run unless -w; it writes through BoF
+(nest.svc follows). -k only clears FILE_BID and purges the locked posts
+without content, leaving the older locks as the old mbbsd keeps them: a
+first pass with the old mbbsd (and the new nest.svc), before the full run.
 
 See docs/guide/nest_migration.md.

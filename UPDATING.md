@@ -15,26 +15,34 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
-## 鎖文改為 FILE_HIDE：紀錄不再改名成 L.*
+## 鎖文改為 FILE_HIDE：原文存進歷史，不再改名成 L.* / X.*
 
-鎖文（BoF 叫隱藏，`bof_bbs_hide_post()`）不再把 `.DIR` 紀錄改名成 `L.<stamp>`，而是保留
-`M.<stamp>` 並設 `FILE_HIDE`（`0x0020`，看板上原本是已經沒在用的 `FILE_BID`）；內容照舊移到
-`X.<stamp>`，照檔名讀檔的程式（ALLPOST、pttweb、沒同步的 mbbsd）讀不到。AID、nest.svc、
-`sync-dir` 都只認 `M.*`。Lemmy 介面把隱藏的文章當成 removed；Lemmy 的 LockPost 之後另外做。
+鎖文（BoF 叫隱藏，`bof_bbs_hide_post()`）不再把 `.DIR` 紀錄改名成 `L.<stamp>`、內容搬到
+`X.<stamp>`，而是保留 `M.<stamp>` 並設 `FILE_HIDE`（`0x0020`，看板上原本是已經沒在用的
+`FILE_BID`）。原文存成一筆歷史版本（檔案 backend 是時光膠囊，nest 是 post history，編輯者記成
+鎖文的人），`M.<stamp>` 只留標頭，本文換成 `etc/locked_post`（沒有這個檔就用預設的
+「※ 本文已被鎖定，無法檢視內容。」）。解鎖時把那筆歷史拉回來。AID、nest.svc、`sync-dir`
+都只認 `M.*`。Lemmy 介面把隱藏的文章當成 removed；Lemmy 的 LockPost 之後另外做。
 
 ```bash
 make -C upgrade hide_locked_posts
-# 停站後：先 dry run 看數量，再 -w
+# 可先在舊 mbbsd 還在跑時（開了 nest 就先換新 nest.svc）清掉 FILE_BID 和沒內容的鎖文，
+# 不動其他舊格式的鎖文：
+upgrade/hide_locked_posts -k -v      # dry run，列出作者和標題
+upgrade/hide_locked_posts -k -w
+# 換 mbbsd 時停站：先 dry run 看數量，再 -w，換上新的 mbbsd 再開站
 upgrade/hide_locked_posts
 upgrade/hide_locked_posts -w
-# 換上新的 mbbsd、nest.svc、nest.ctl 再開站
 ```
 
 > - 一定要在新版 mbbsd 開站前跑：還帶著 `FILE_BID` 的舊紀錄會被當成隱藏，工具會把它們清掉。
-> - 開了 `CONFIG_NEST` 時 nest.svc 要先換新版（`HIDE_POST_FILE`），工具經 BoF 寫入。
-> - 內容已經不見的 `L.*` 紀錄：沒開 nest 時照樣轉換，加 `-x` 則直接清掉；開了 nest 時跳過，
->   用 `nest.ctl sync-dir --prune-missing` 清（或同樣加 `-x`）。
-> - 板主仍然讀不到被鎖文章的內容；鎖文時的全文照舊寄給板主並發到 PoliceLog。
+>   已經用新方式鎖的文章（`M.*` 是佔位文字）工具會跳過，可以重跑。
+> - 開了 `CONFIG_NEST` 時 nest.svc 要先換新版（`HIDE_POST_FILE` 帶執行者），工具經 BoF 寫入；
+>   nest.svc 轉換舊鎖文時，歷史的編輯者記成 modlog 裡最後鎖定它的人。
+> - 內容已經不見的 `L.*` 紀錄：沒開 nest 時照樣轉換（只有佔位文字），加 `-x` 則直接清掉；
+>   開了 nest 時跳過，用 `nest.ctl sync-dir --prune-missing` 清（或同樣加 `-x`）。
+> - 鎖文要站長或警察；板主只能解除鎖定，但可以從編輯歷史看到原文。
+> - 被鎖的文章不能刪除、移除，`expire` 和批次刪除也會跳過，要先解除鎖定；它們會一直佔看板文章數。
 
 ---
 ## 刪文保留記錄只看 SAFE_ARTICLE_DELETE_NUSER
