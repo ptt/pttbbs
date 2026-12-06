@@ -96,8 +96,8 @@ func TestImportPostFromDir(t *testing.T) {
 	if p.Title != "[問題] 測試標題" || p.CreatorName != "userA" || p.CreatorID != model.MakePersonID(1, 1600000000) {
 		t.Errorf("title/creator = %q %q %d", p.Title, p.CreatorName, p.CreatorID)
 	}
-	if p.CreatedAt != 1728000001 || p.Modified != 1728000500 || p.Filemode != model.FileMarked || p.Money != 50 || p.Locked {
-		t.Errorf("record fields: created %d modified %d filemode %d money %d locked %v", p.CreatedAt, p.Modified, p.Filemode, p.Money, p.Locked)
+	if p.CreatedAt != 1728000001 || p.Modified != 1728000500 || p.Filemode != model.FileMarked || p.Money != 50 || p.Hidden {
+		t.Errorf("record fields: created %d modified %d filemode %d money %d locked %v", p.CreatedAt, p.Modified, p.Filemode, p.Money, p.Hidden)
 	}
 	comments, err := engine.GetCommentsByCommunityFileFiltered("ImpBoard", live, 1, 100, "", 0)
 	if err != nil || len(comments) != 1 {
@@ -124,7 +124,7 @@ func TestImportPostFromDir(t *testing.T) {
 	// A locked post, by its L. name (as in .DIR) or its X. file name.
 	for _, name := range []string{model.LockedListName(locked), model.LockedFileName(locked)} {
 		lp, err := ImportPost(engine, opts, name)
-		if err != nil || lp.PostFile != locked || !lp.Locked || lp.Title != "鎖住的文" {
+		if err != nil || lp.PostFile != locked || !lp.Hidden || lp.Title != "鎖住的文" {
 			t.Errorf("ImportPost(%s) = %+v, %v", name, lp, err)
 		}
 	}

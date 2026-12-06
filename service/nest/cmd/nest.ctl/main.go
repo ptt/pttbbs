@@ -1870,7 +1870,7 @@ Usage:
   nest.ctl votes <post>
   nest.ctl comments <post> [start [limit]]
   nest.ctl get-comment <comment_id>
-  nest.ctl api <method> [json]               (Lemmy API: GetPosts, GetPost, GetComments, GetComment, LockPost)
+  nest.ctl api <method> [json]               (Lemmy API: GetPosts, GetPost, GetComments, GetComment)
   nest.ctl comment <post> <author> <content> [ip] [person_id]
   nest.ctl remove-comment <post> <seq> [mod] [reason]
   nest.ctl recover-comment <post> <seq>

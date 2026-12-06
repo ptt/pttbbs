@@ -247,9 +247,9 @@ func setString(rec []byte, off, n int, val []byte) {
 }
 
 // boardFileName returns the name of the board file of p: X.<stamp> while it
-// is locked.
+// is hidden.
 func boardFileName(p *model.Post) string {
-	if p.Locked {
+	if p.Hidden {
 		return model.LockedFileName(p.PostFile)
 	}
 	return p.PostFile
@@ -265,8 +265,9 @@ func setCounts(rec []byte, p *model.Post) {
 // nest.svc does not know (pad2) are kept.
 func fillRecord(rec []byte, p *model.Post, isBig5 bool) {
 	filename, owner, title, modified := p.PostFile, p.CreatorName, p.Title, p.Modified
-	if p.Locked {
-		filename = model.LockedListName(p.PostFile)
+	filemode := p.Filemode &^ model.FileHide
+	if p.Hidden {
+		filemode |= model.FileHide
 	}
 	if p.DeletedOrRemoved() {
 		filename = safeDelPrefix + p.PostFile[min(2, len(p.PostFile)):]
@@ -295,7 +296,7 @@ func fillRecord(rec []byte, p *model.Post, isBig5 bool) {
 	setString(rec, fhdrOffDate, fhdrLenDate, []byte(fhdrDate(created)))
 	setString(rec, fhdrOffTitle, fhdrLenTitle, truncateStorage(titleBytes, fhdrLenTitle-1, isBig5))
 	binary.LittleEndian.PutUint32(rec[fhdrOffMulti:], p.PackMulti())
-	binary.LittleEndian.PutUint16(rec[fhdrOffFilemode:], uint16(p.Filemode))
+	binary.LittleEndian.PutUint16(rec[fhdrOffFilemode:], uint16(filemode))
 	setCounts(rec, p)
 }
 
@@ -615,7 +616,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 			kept = append(kept, entry)
 			continue
 		}
-		job, ok := prepareRecord(rec, boardDir, true)
+		job, ok := prepareRecord(rec, boardDir)
 		if !ok {
 			kept = append(kept, entry)
 			continue
@@ -636,10 +637,10 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 
 // missingRecord returns the .DIR record rec if it is of a post (not marked
 // deleted) whose article file is not in boardDir (see PruneMissing). A
-// locked post (L.* in .DIR) is looked for as X.* and L.*, as prepareRecord
-// does.
+// hidden post (FILE_HIDE, or L.* of an older lock) is looked for as X.* and
+// L.*, as prepareRecord does.
 func missingRecord(st storage.Storage, opts SyncDirOptions, rec []byte, boardDir string) (PrunedRecord, bool) {
-	job, ok := prepareRecord(rec, boardDir, true)
+	job, ok := prepareRecord(rec, boardDir)
 	if !ok || job.deleted {
 		return PrunedRecord{}, false
 	}

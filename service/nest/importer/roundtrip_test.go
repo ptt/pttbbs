@@ -28,14 +28,14 @@ func TestDirRoundTrip(t *testing.T) {
 		{filename: "M.1728000003.A.003", owner: "userA", title: "digest", modified: 1728000013, filemode: 0x0004},
 		{filename: "M.1728000004.A.004", owner: "userA", title: "solved", modified: 1728000014, filemode: 0x0010},
 		{filename: "M.1728000005.A.005", owner: "userA", title: "suspicious", modified: 1728000015, filemode: 0x0100},
-		{filename: "L.1728000006.A.006", owner: "userA", title: "locked", modified: 1728000016},
+		{filename: "M.1728000006.A.006", owner: "userA", title: "hidden (locked)", modified: 1728000016, filemode: 0x0020},
 		{filename: "M.1728000007.A.007", owner: "nick.", title: "anonymous", modified: 1728000017, filemode: 0x0080, multi: 42},
 	}
 	var dir []byte
 	for _, f := range fixtures {
 		dir = append(dir, f.record()...)
 		file := f.filename
-		if file[0] == 'L' {
+		if f.filemode&0x0020 != 0 { // FILE_HIDE: the content is X.<stamp>
 			file = "X" + file[1:]
 		}
 		if err := os.WriteFile(filepath.Join(boardDir, file), []byte(body), 0644); err != nil {

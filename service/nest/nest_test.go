@@ -736,13 +736,16 @@ func TestServerIPC(t *testing.T) {
 	}
 	t.Logf("EDIT_COMMENT and GET_COMMENT_REVISIONS verified: %s", string(cHistPayload))
 
-	// Posts are locked by ID or by their name in .DIR (Lemmy's LockPost).
+	// Posts are hidden (PTT: locked) by ID or by their name in .DIR (L. of
+	// an older lock too); LOCK_POST* are the older names.
 	for _, tc := range []struct{ cmd, want string }{
-		{"LOCK_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
-		{"LOCK_POST_FILE gossiping L.1727800000.A.003 0", "OK"},
-		{fmt.Sprintf("LOCK_POST %d 1", p2.ID), "OK"},
+		{"HIDE_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
+		{"HIDE_POST_FILE gossiping L.1727800000.A.003 0", "OK"},
+		{fmt.Sprintf("HIDE_POST %d 1", p2.ID), "OK"},
 		{fmt.Sprintf("LOCK_POST %d 0", p2.ID), "OK"},
-		{"LOCK_POST_FILE gossiping M.1.A.404 1", "ERR"},
+		{"LOCK_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
+		{"HIDE_POST_FILE gossiping M.1727800000.A.003 0", "OK"},
+		{"HIDE_POST_FILE gossiping M.1.A.404 1", "ERR"},
 	} {
 		c, _ := net.Dial("unix", sockPath)
 		c.Write([]byte(tc.cmd + "\n"))

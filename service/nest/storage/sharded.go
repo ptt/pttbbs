@@ -286,12 +286,12 @@ func (s *ShardedEngine) GetPost(postID uint64) (*model.Post, error) {
 	return s.GetEngineByPostID(postID).GetPost(postID)
 }
 
-func (s *ShardedEngine) LockPost(postID uint64, locked bool) error {
-	return s.GetEngineByPostID(postID).LockPost(postID, locked)
+func (s *ShardedEngine) HidePost(postID uint64, hidden bool) error {
+	return s.GetEngineByPostID(postID).HidePost(postID, hidden)
 }
 
-func (s *ShardedEngine) LockPostByCommunityFile(community, postFile string, locked bool) error {
-	return s.GetEngineByCommunity(community).LockPostByCommunityFile(community, postFile, locked)
+func (s *ShardedEngine) HidePostByCommunityFile(community, postFile string, hidden bool) error {
+	return s.GetEngineByCommunity(community).HidePostByCommunityFile(community, postFile, hidden)
 }
 
 func (s *ShardedEngine) GetPostByCommunityFile(community, postFile string) (*model.Post, error) {

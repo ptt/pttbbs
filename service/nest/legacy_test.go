@@ -206,11 +206,11 @@ func TestServerLegacyPosts(t *testing.T) {
 		t.Errorf("edited comment line %q: want <ctime>/<modified>", rest)
 	}
 
-	// LOCK_POST_FILE on a legacy post imports it, then locks it.
-	if resp, _ := ipc("LOCK_POST_FILE Legacy " + post(2) + " 1"); resp != "OK" {
-		t.Fatalf("LOCK_POST_FILE: %q", resp)
+	// HIDE_POST_FILE on a legacy post imports it, then hides it.
+	if resp, _ := ipc("HIDE_POST_FILE Legacy " + post(2) + " 1"); resp != "OK" {
+		t.Fatalf("HIDE_POST_FILE: %q", resp)
 	}
-	if p := get(2); !p.Locked {
+	if p := get(2); !p.Hidden {
 		t.Errorf("post 2 not locked")
 	}
 	xName, lName := model.LockedFileName(post(2)), model.LockedListName(post(2))

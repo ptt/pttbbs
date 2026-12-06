@@ -326,7 +326,7 @@ func (s *Server) writeRenderOutput(conn net.Conn, p *model.Post, outputPath stri
 // boardFileName returns the name of the board file of p: X.<stamp> while it
 // is locked (see model.CanonicalPostFile).
 func boardFileName(p *model.Post) string {
-	if p.Locked {
+	if p.Hidden {
 		return model.LockedFileName(p.PostFile)
 	}
 	return p.PostFile
@@ -2068,10 +2068,11 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
-	case "LOCK_POST":
-		// LOCK_POST <post_id> <1|0>  (Lemmy's LockPost)
+	case "HIDE_POST", "LOCK_POST":
+		// HIDE_POST <post_id> <1|0>: hides a post (what PTT calls locking
+		// it) or shows it again. LOCK_POST is its older name.
 		if len(parts) < 3 {
-			conn.Write([]byte("ERR invalid arguments for LOCK_POST\n"))
+			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
 			return
 		}
 		postID, err := strconv.ParseUint(parts[1], 10, 64)
@@ -2079,23 +2080,23 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid post_id: %s\n", parts[1])))
 			return
 		}
-		if err := s.storage.LockPost(postID, parts[2] == "1"); err != nil {
+		if err := s.storage.HidePost(postID, parts[2] == "1"); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
 		conn.Write([]byte("OK\n"))
 
-	case "LOCK_POST_FILE":
-		// LOCK_POST_FILE <community> <post_file> <1|0>
-		// post_file may be the M., L. (as in .DIR) or X. name of the post.
+	case "HIDE_POST_FILE", "LOCK_POST_FILE":
+		// HIDE_POST_FILE <community> <post_file> <1|0>
+		// post_file may be the M., L. (of an older lock) or X. name.
 		if len(parts) < 4 {
-			conn.Write([]byte("ERR invalid arguments for LOCK_POST_FILE\n"))
+			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
 			return
 		}
 		if !s.ensurePost(conn, parts[1], parts[2]) {
 			return
 		}
-		if err := s.storage.LockPostByCommunityFile(parts[1], parts[2], parts[3] == "1"); err != nil {
+		if err := s.storage.HidePostByCommunityFile(parts[1], parts[2], parts[3] == "1"); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}

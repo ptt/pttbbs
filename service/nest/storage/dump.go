@@ -73,7 +73,7 @@ type DumpPost struct {
 	ModPersonID   model.PersonID         `json:"mod_person_id,omitempty"`
 	ModPersonName string                 `json:"bbs_mod_person_name,omitempty"`
 	Reason        string                 `json:"reason,omitempty"`
-	Locked        bool                   `json:"locked"`
+	Hidden        bool                   `json:"locked"` // PTT's lock: hidden
 	Filemode      int                    `json:"bbs_filemode"`
 	Money         int                    `json:"bbs_money,omitempty"`
 	Score         int                    `json:"score"`
@@ -326,7 +326,7 @@ func dumpDir(dir string, enc *json.Encoder, names map[int64]string, filter map[i
 			PostFile: p.PostFile, ParentID: p.ParentID, CreatorID: p.CreatorID, CreatorName: p.CreatorName,
 			Title: p.Title, Deleted: p.Deleted, Removed: p.Removed, DeletedAt: dumpTimeOpt(p.DeletedAt),
 			ModPersonID: p.ModPersonID, ModPersonName: p.ModPersonName, Reason: p.Reason,
-			Locked: p.Locked, Filemode: p.Filemode, Money: p.Money, Dir: dir}
+			Hidden: p.Hidden, Filemode: p.Filemode, Money: p.Money, Dir: dir}
 		line.AID, _ = model.PostFileToAID(p.PostFile)
 		line.SiteSigApart = p.BBSSiteSig != ""
 		if opts.IP {

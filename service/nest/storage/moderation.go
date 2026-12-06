@@ -69,7 +69,8 @@ const ModerationDBName = "moderation.pebble"
 const (
 	ModlogRemovePost    = "mod_remove_post"
 	ModlogRemoveComment = "mod_remove_comment"
-	ModlogLockPost      = "mod_lock_post"
+	ModlogHidePost      = "bbs_mod_hide_post" // what PTT calls locking a post
+	ModlogLockPost      = "mod_lock_post"     // older records of hiding a post
 	ModlogOther         = "bbs_other"
 	ModlogEdit          = "bbs_edit_modlog" // the public modlog was edited
 	ModlogLegacy        = "bbs_legacy"      // imported from modlog.audit

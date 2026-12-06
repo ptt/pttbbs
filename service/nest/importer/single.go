@@ -35,18 +35,20 @@ type recordJob struct {
 	fhdr        *FileHeader
 	articlePath string
 	deleted     bool // safe-deleted record; fhdr.Filename is the original name
-	locked      bool // locked (L.<stamp> in .DIR)
+	hidden      bool // hidden (PTT: locked): FILE_HIDE, or L.<stamp> of an older lock
 }
 
 // prepareRecord reads a .DIR record of the board in boardDir for import.
 // It returns false for records that are not posts to import: empty ones,
-// other dot files, and FILE_BID (0x0020) records unless withBid.
-func prepareRecord(buf []byte, boardDir string, withBid bool) (*recordJob, bool) {
+// and other dot files.
+func prepareRecord(buf []byte, boardDir string) (*recordJob, bool) {
 	fhdr, err := UnpackFileHeader(buf)
-	if err != nil || fhdr.Filename == "" || (!withBid && fhdr.Filemode&0x0020 != 0) {
+	if err != nil || fhdr.Filename == "" {
 		return nil, false
 	}
-	job := &recordJob{fhdr: fhdr}
+	// FILE_HIDE is Post.Hidden in nest.svc.
+	job := &recordJob{fhdr: fhdr, hidden: fhdr.Filemode&model.FileHide != 0}
+	fhdr.Filemode &^= model.FileHide
 	if orig, ok := IsSafeDeletedFilename(fhdr.Filename); ok {
 		fhdr.Filename = orig
 		job.deleted = true
@@ -54,13 +56,14 @@ func prepareRecord(buf []byte, boardDir string, withBid bool) (*recordJob, bool)
 		return nil, false
 	}
 	if canon := model.CanonicalPostFile(fhdr.Filename); canon != fhdr.Filename {
-		job.locked = !job.deleted
+		job.hidden = true
 		fhdr.Filename = canon
 	}
+	job.hidden = job.hidden && !job.deleted
 	job.articlePath = filepath.Join(boardDir, fhdr.Filename)
-	if job.locked {
-		// mbbsd keeps the file of a locked post as X.<stamp>
-		// (older locks left it as L.<stamp>).
+	if job.hidden {
+		// The file of a hidden post is X.<stamp> (the oldest locks left
+		// it as L.<stamp>).
 		for _, name := range []string{model.LockedFileName(fhdr.Filename), model.LockedListName(fhdr.Filename)} {
 			if _, err := os.Stat(filepath.Join(boardDir, name)); err == nil {
 				job.articlePath = filepath.Join(boardDir, name)
@@ -237,7 +240,7 @@ func buildRecord(engine storage.Storage, opts ImportBoardOptions, users UserReso
 		Downvotes:   downvotes,
 		NumComments: len(comments),
 		Content:     parsed.BodyContent,
-		Locked:      job.locked,
+		Hidden:      job.hidden,
 	}
 	data = &storage.ImportedPostData{
 		Post:       post,
@@ -288,7 +291,7 @@ func findRecord(boardDir, canon string) (*recordJob, error) {
 			if model.CanonicalPostFile(name) != canon {
 				continue
 			}
-			if job, ok := prepareRecord(rec, boardDir, true); ok {
+			if job, ok := prepareRecord(rec, boardDir); ok {
 				return job, nil
 			}
 		}
@@ -366,7 +369,7 @@ func recordFromFile(boardDir, canon string, isBig5 bool) (*recordJob, error) {
 				Title:    title,
 			},
 			articlePath: path,
-			locked:      name != canon,
+			hidden:      name != canon,
 		}, nil
 	}
 	return nil, nil

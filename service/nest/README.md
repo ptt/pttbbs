@@ -292,7 +292,8 @@ jq -c 'select(.bbs_invalid_utf8)' all.jsonl
 - Each `"post"` line is followed by its `"comment"` lines (`-comments`) and
   `"vote"` lines (`-votes`). Names follow Lemmy (`community_id`,
   `creator_id`, `name` for the title, `published`, `updated`, `deleted`,
-  `removed`, `locked`, `score`, `comments`); BBS-only fields start with
+  `removed`, `locked` (here: hidden, what PTT calls locked), `score`,
+  `comments`); BBS-only fields start with
   `bbs_` (`bbs_post_file`, `bbs_aid`, `bbs_floor`, `bbs_body_length`, ...).
 - Times are RFC 3339 in UTC. Text is UTF-8 as stored; lines with text that
   is not valid UTF-8 have `bbs_invalid_utf8`. `-body` adds the post
@@ -398,7 +399,7 @@ or restored:
 
 - **modlog**: one record per moderation action. Lemmy keeps a table per
   kind of action; nest.svc keeps one log with the kind
-  (`mod_remove_post`, `mod_lock_post`, `mod_remove_comment`, ... or
+  (`mod_remove_post`, `mod_remove_comment`, ... or
   `bbs_*` for what Lemmy lacks) and the post or comment, and also the
   records as mbbsd writes them: the public one and the audit one (who,
   from where).
@@ -426,8 +427,8 @@ record after nest.svc took it; `nest.ctl render-modlog` writes it again),
 and `modlog` is the public one that moderators may edit: bof appends to
 it, nothing else writes it. A record nest.svc did not take (it was down)
 is still appended to both files and logged in `log/bof_storage.log`.
-Removing or locking a post, or removing a comment, resolves its reports,
-as Lemmy does.
+Removing or hiding (PTT: locking) a post, or removing a comment, resolves
+its reports, as Lemmy does.
 
 | Command | Reply |
 |---|---|

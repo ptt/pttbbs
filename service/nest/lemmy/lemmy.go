@@ -3,7 +3,7 @@
 
 // Package lemmy serves nest.svc in the shapes of Lemmy's API (v3): the
 // request and response types of its endpoints (GetPosts, GetPost,
-// GetComments, GetComment, LockPost), and the views (PostView,
+// GetComments, GetComment), and the views (PostView,
 // CommentView) they return, built from nest.svc's storage.
 //
 // nest.svc speaks it over its socket as
@@ -85,11 +85,6 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		var r GetComment
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetComment(r)
-		}
-	case "LockPost":
-		var r LockPost
-		if err = decode(req, &r); err == nil {
-			resp, err = s.LockPost(r)
 		}
 	default:
 		return nil, ErrUnknownMethod
@@ -340,8 +335,8 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 		Name:              p.Title,
 		CreatorID:         creator.ID,
 		CommunityID:       c.ID,
-		Removed:           p.Removed,
-		Locked:            p.Locked,
+		Removed:           p.Removed || p.Hidden, // BBS: hidden (PTT's lock)
+		Locked:            false,                 // Lemmy's lock: not yet (BBS hides posts instead)
 		Published:         Timestamp(p.CreatedAt),
 		Updated:           optTimestamp(p.Modified, p.CreatedAt),
 		Deleted:           p.Deleted,
@@ -353,9 +348,8 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 		BBSParentID:       int64(p.ParentID),
 		BBSMarked:         p.Filemode&model.FileMarked != 0,
 	}
-	// The content of locked (PTT hides it), deleted and removed posts is
-	// not shown.
-	if withBody && !p.Locked && !p.DeletedOrRemoved() {
+	// The content of hidden, deleted and removed posts is not shown.
+	if withBody && !p.Hidden && !p.DeletedOrRemoved() {
 		body := p.Content
 		post.Body = &body
 	}
@@ -623,30 +617,4 @@ func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
 		return nil, ErrCouldntFindCommen
 	}
 	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c)}, nil
-}
-
-// LockPost is Lemmy's LockPost (POST /api/v3/post/lock). The caller is
-// trusted to have checked that the user may lock the post.
-type LockPost struct {
-	PostID int64 `json:"post_id"`
-	Locked bool  `json:"locked"`
-}
-
-// PostResponse is Lemmy's PostResponse.
-type PostResponse struct {
-	PostView PostView `json:"post_view"`
-}
-
-func (s *Service) LockPost(r LockPost) (*PostResponse, error) {
-	if _, _, err := s.post(r.PostID); err != nil {
-		return nil, err
-	}
-	if err := s.Storage.LockPost(uint64(r.PostID), r.Locked); err != nil {
-		return nil, err
-	}
-	p, c, err := s.post(r.PostID)
-	if err != nil {
-		return nil, err
-	}
-	return &PostResponse{PostView: s.postView(p, c, true)}, nil
 }

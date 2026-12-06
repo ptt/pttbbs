@@ -16,12 +16,15 @@ const (
 	FileDigest = 0x0004 // FILE_DIGEST: in the board digest
 	FileBottom = 0x0008 // FILE_BOTTOM: pinned to the bottom of the list (Lemmy featured_community)
 	FileSolved = 0x0010 // FILE_SOLVED
+	// FILE_HIDE: a hidden post (what PTT calls locked), kept as Post.Hidden
+	// rather than in Filemode.
+	FileHide = 0x0020
 )
 
-// CanonicalPostFile returns the name nest.svc keeps a post under. mbbsd
-// locks a post (Lemmy's locked) by renaming it in .DIR to L.<stamp> and
-// its file to X.<stamp>, while nest.svc keeps the M.<stamp> name and the
-// Locked flag, so that the post keeps its key.
+// CanonicalPostFile returns the name nest.svc keeps a post under: the file
+// of a hidden post is X.<stamp>, and older locks named its record
+// L.<stamp>, while nest.svc keeps the M.<stamp> name and Post.Hidden, so
+// that the post keeps its key.
 func CanonicalPostFile(name string) string {
 	if len(name) > 2 && name[1] == '.' && (name[0] == 'L' || name[0] == 'X') {
 		return "M" + name[1:]
@@ -29,7 +32,8 @@ func CanonicalPostFile(name string) string {
 	return name
 }
 
-// LockedListName returns the name of a locked post in .DIR (L.<stamp>).
+// LockedListName returns the name an older lock gave a post in .DIR
+// (L.<stamp>); records now keep M.<stamp> with FILE_HIDE.
 func LockedListName(name string) string {
 	if len(name) > 2 && name[1] == '.' && name[0] == 'M' {
 		return "L" + name[1:]
@@ -37,8 +41,8 @@ func LockedListName(name string) string {
 	return name
 }
 
-// LockedFileName returns the name of the file of a locked post
-// (X.<stamp>), which mbbsd does not show.
+// LockedFileName returns the name of the file of a hidden post
+// (X.<stamp>), which nothing reading the post by its name finds.
 func LockedFileName(name string) string {
 	if len(name) > 2 && name[1] == '.' && name[0] == 'M' {
 		return "X" + name[1:]

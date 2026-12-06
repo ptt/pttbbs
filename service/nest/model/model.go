@@ -116,9 +116,10 @@ type Post struct {
 	Downvotes     int    `json:"downvotes"`      // Downvotes count
 	NumComments   int    `json:"num_comments"`   // Total comments count
 	NumCrossposts int    `json:"num_crossposts"` // Total crossposts count (shares)
-	// Locked as Lemmy's post.locked: no new comments, and (as PTT locks
-	// posts) the content is not shown; see CanonicalPostFile.
-	Locked bool `json:"locked,omitempty"`
+	// Hidden: what PTT calls a locked post; nobody reads or comments on
+	// it, and Lemmy clients see it removed. Not Lemmy's post.locked. Kept
+	// as "locked" (its old name) in the stored meta and JSON.
+	Hidden bool `json:"locked,omitempty"`
 	Deletion
 	Content          string `json:"content"`                      // UTF-8 Post Body
 	DemotedToComment bool   `json:"demoted_to_comment,omitempty"` // True if content was too short and converted to comment
@@ -672,7 +673,7 @@ func EncodeRFC822PostMeta(p *Post) []byte {
 	if p.Money != 0 {
 		b.WriteString(fmt.Sprintf("Money: %d\n", p.Money))
 	}
-	if p.Locked {
+	if p.Hidden {
 		b.WriteString("Locked: true\n")
 	}
 	writeSiteSig(&b, p.BBSSiteSig, p.BBSEditMark)

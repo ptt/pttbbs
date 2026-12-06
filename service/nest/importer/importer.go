@@ -1027,7 +1027,7 @@ func ImportBoard(engine storage.Storage, opts ImportBoardOptions) (*ImportStats,
 				break
 			}
 
-			job, ok := prepareRecord(buf, boardDir, false)
+			job, ok := prepareRecord(buf, boardDir)
 			if !ok {
 				continue
 			}

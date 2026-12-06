@@ -648,7 +648,7 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 	err := e.metaDB.QueryRow(`
 		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
 		FROM posts WHERE id = ?
-	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked)
+	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden)
 	if err != nil {
 		return nil, err
 	}
@@ -684,27 +684,27 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 	return &p, nil
 }
 
-// LockPost locks or unlocks post postID, as Lemmy's LockPost: a locked
-// post takes no new comments and, as PTT locks posts, its board file is
-// renamed to X.<stamp> (which mbbsd does not show) while it is locked.
-func (e *Engine) LockPost(postID uint64, locked bool) error {
+// HidePost hides post postID (what PTT calls locking it) or shows it
+// again: a hidden post takes no comments, and its board file is X.<stamp>
+// (which nothing reading the post by its name finds) while it is hidden.
+func (e *Engine) HidePost(postID uint64, hidden bool) error {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return err
 	}
-	if p.Locked == locked {
+	if p.Hidden == hidden {
 		return nil
 	}
 	from := e.BoardFilePath(p)
-	p.Locked = locked
+	p.Hidden = hidden
 	e.metaWriteMu.Lock()
-	_, err = e.metaDB.Exec(`UPDATE posts SET locked = ? WHERE id = ?`, boolToInt(locked), postID)
+	_, err = e.metaDB.Exec(`UPDATE posts SET locked = ? WHERE id = ?`, boolToInt(hidden), postID)
 	e.metaWriteMu.Unlock()
 	if err != nil {
-		return fmt.Errorf("lock post %d failed: %w", postID, err)
+		return fmt.Errorf("hide post %d failed: %w", postID, err)
 	}
 	if err := putPostMeta(e.postsDB, p); err != nil {
-		return fmt.Errorf("lock post %d failed: %w", postID, err)
+		return fmt.Errorf("hide post %d failed: %w", postID, err)
 	}
 	// mbbsd renames the file itself; do it here for other clients.
 	if to := e.BoardFilePath(p); from != "" && to != "" && from != to {
@@ -715,13 +715,13 @@ func (e *Engine) LockPost(postID uint64, locked bool) error {
 	return nil
 }
 
-// LockPostByCommunityFile locks or unlocks the post postFile of community.
-func (e *Engine) LockPostByCommunityFile(community, postFile string, locked bool) error {
+// HidePostByCommunityFile hides or shows the post postFile of community.
+func (e *Engine) HidePostByCommunityFile(community, postFile string, hidden bool) error {
 	p, err := e.GetPostByCommunityFile(community, postFile)
 	if err != nil {
 		return fmt.Errorf("post not found: %s/%s: %w", community, postFile, err)
 	}
-	return e.LockPost(p.ID, locked)
+	return e.HidePost(p.ID, hidden)
 }
 
 func (e *Engine) GetPostByCommunityFile(community, postFile string) (*model.Post, error) {
@@ -773,7 +773,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -788,6 +788,8 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 // SetPostMeta updates the filemode and money of a post, as mbbsd changes
 // them in .DIR.
 func (e *Engine) SetPostMeta(community, postFile string, filemode, money int) error {
+	// FILE_HIDE is Post.Hidden (HidePost), not a mode.
+	filemode &^= model.FileHide
 	cid, ok := e.reg.Lookup(community)
 	if !ok {
 		return fmt.Errorf("post not found: %s/%s", community, postFile)
@@ -847,7 +849,7 @@ func (e *Engine) ListPosts(community string, limit, offset int) ([]*model.Post, 
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -882,7 +884,7 @@ func (e *Engine) ListDeletedPosts(community string, limit, offset int) ([]*model
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -938,7 +940,7 @@ func (e *Engine) ListTakenDownPosts(community string, limit, offset int) ([]*mod
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
 			return nil, 0, err
 		}
 		if p.Modified == 0 {
@@ -1006,7 +1008,7 @@ func (e *Engine) GetReplies(parentID uint64, limit, offset int) ([]*model.Post, 
 	var replies []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Locked); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -2318,7 +2320,7 @@ func (e *Engine) BoardFilePath(p *model.Post) string {
 		return ""
 	}
 	dir := BoardDir(e.cfg.BBSHome, p.Community)
-	if p.Locked {
+	if p.Hidden {
 		return filepath.Join(dir, model.LockedFileName(p.PostFile))
 	}
 	return filepath.Join(dir, p.PostFile)
@@ -3566,7 +3568,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 					rendered = RenderPostWithComments(it.Post, it.Comments, e.cfg.IsBig5())
 				}
 				name := it.Post.PostFile
-				if it.Post.Locked {
+				if it.Post.Hidden {
 					name = model.LockedFileName(name)
 				}
 				targetPath := filepath.Join(renderTarget, name)
@@ -3620,7 +3622,7 @@ func insertImportedPosts(tx *sql.Tx, batch []*ImportedPostData, nextID func() ui
 			p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes,
 			p.NumComments, p.NumCrossposts,
 			boolToInt(p.Deleted), boolToInt(p.Removed), p.DeletedAt, p.ModPersonName, p.ModPersonID, p.Reason,
-			p.Money, boolToInt(p.Locked)}
+			p.Money, boolToInt(p.Hidden)}
 	}
 	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", importPostParams), ", ") + ")"
 	type fileKey struct {

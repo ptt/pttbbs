@@ -122,14 +122,21 @@ func TestGetPostsAndComments(t *testing.T) {
 		t.Fatalf("GetPosts(Controversial) = %v", err)
 	}
 
-	// GetPost has the body, unless the post is locked.
+	// GetPost has the body, unless the post is hidden (PTT: locked): then it
+	// is removed for Lemmy clients.
 	gp, err := s.GetPost(GetPost{ID: int64(newer.ID)})
 	if err != nil || gp.PostView.Post.Body == nil || *gp.PostView.Post.Body != "body of newer" {
 		t.Fatalf("GetPost = %+v, %v", gp, err)
 	}
-	lp, err := s.LockPost(LockPost{PostID: int64(newer.ID), Locked: true})
-	if err != nil || !lp.PostView.Post.Locked || lp.PostView.Post.Body != nil {
-		t.Fatalf("LockPost = %+v, %v", lp, err)
+	if err := s.Storage.HidePost(newer.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	hp, err := s.GetPost(GetPost{ID: int64(newer.ID)})
+	if err != nil || !hp.PostView.Post.Removed || hp.PostView.Post.Locked || hp.PostView.Post.Body != nil {
+		t.Fatalf("GetPost of a hidden post = %+v, %v", hp, err)
+	}
+	if err := s.Storage.HidePost(newer.ID, false); err != nil {
+		t.Fatal(err)
 	}
 
 	// Comments by floor, or newest first.
