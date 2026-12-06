@@ -32,7 +32,8 @@ upgrade/hide_locked_posts -w
 
 > - 一定要在新版 mbbsd 開站前跑：還帶著 `FILE_BID` 的舊紀錄會被當成隱藏，工具會把它們清掉。
 > - 開了 `CONFIG_NEST` 時 nest.svc 要先換新版（`HIDE_POST_FILE`），工具經 BoF 寫入。
-> - 內容已經不見的 `L.*` 紀錄工具會跳過並列出，用 `nest.ctl sync-dir --prune-missing` 清。
+> - 內容已經不見的 `L.*` 紀錄：沒開 nest 時照樣轉換，加 `-x` 則直接清掉；開了 nest 時跳過，
+>   用 `nest.ctl sync-dir --prune-missing` 清（或同樣加 `-x`）。
 > - 板主仍然讀不到被鎖文章的內容；鎖文時的全文照舊寄給板主並發到 PoliceLog。
 
 ---

@@ -13,13 +13,15 @@
  * is cleared from the other records of the lists (nest.svc never imported
  * them, as it skipped that bit).
  *
- * A locked post whose content is nowhere (no X.* or L.* file) is left
- * alone and counted: nest.svc never had it, so it cannot be hidden there;
- * nest.ctl sync-dir --prune-missing drops such records.
+ * A locked post whose content is nowhere (no X.* or L.* file, and with
+ * CONFIG_NEST not in nest.svc either) is counted apart. With the files
+ * backend it is hidden all the same (nothing else keeps it), or purged with
+ * -x; with CONFIG_NEST it is left alone, as nest.svc never had it, for
+ * nest.ctl sync-dir --prune-missing.
  *
  * Run it with the BBS stopped, before the new mbbsd (and nest.svc) serve.
  *
- * Usage: make hide_locked_posts; ./hide_locked_posts [-w] [-v] [-b BBSHOME] [BOARD...]
+ * Usage: make hide_locked_posts; ./hide_locked_posts [-w] [-x] [-v] [-b BBSHOME] [BOARD...]
  *   Dry run unless -w; all boards unless some are given.
  */
 #define _UTIL_C_
@@ -27,17 +29,19 @@
 
 #include <getopt.h>
 
-static int write_mode, verbose;
+static int write_mode, drop_missing, verbose;
 static int nboards, nlocked, nbids, nmissing, nfailed;
 
 static void
 usage(const char *prog)
 {
-    printf("Usage: %s [-w] [-v] [-b BBSHOME] [BOARD...]\n\n"
+    printf("Usage: %s [-w] [-x] [-v] [-b BBSHOME] [BOARD...]\n\n"
            "Turns the records of locked posts (L.*) in the .DIR of the boards\n"
            "(all boards, or those given) into M.* with FILE_HIDE, and clears\n"
            "FILE_HIDE (once FILE_BID) from the other records. Dry run unless\n"
-           "-w (--write).\n", prog);
+           "-w (--write). Locked posts without content are hidden too with the\n"
+           "files backend, or purged with -x (--drop-missing); with CONFIG_NEST\n"
+           "they are left for nest.ctl sync-dir --prune-missing.\n", prog);
 }
 
 static void
@@ -46,10 +50,12 @@ clear_hide(fileheader_t *fh, const void *ctx GCC_UNUSED)
     fh->filemode &= ~FILE_HIDE;
 }
 
-// Whether the locked post fh in the board directory of dir has its content
-// (X.<stamp>, or L.<stamp> from the oldest locks).
+// Whether the locked post fh (at index of dir) has its content: X.<stamp>
+// (or L.<stamp> from the oldest locks), or with CONFIG_NEST the post in
+// nest.svc, whose files are only its cache.
 static int
-has_content(const char *dir, const fileheader_t *fh)
+has_content(const char *board, const char *dir, int index,
+            const fileheader_t *fh)
 {
     char name[FNLEN + 1], path[PATHLEN];
 
@@ -60,7 +66,37 @@ has_content(const char *dir, const fileheader_t *fh)
         if (dashf(path))
             return 1;
     }
+    if (BOF_FILES_ARE_CACHE) {
+        bof_post_ref_t ref = {
+            .community = board, .bbs_dir = dir, .bbs_index = index,
+            .bbs_header = fh,
+        };
+        bof_post_id_t id;
+        return bof_bbs_get_post_id(&ref, &id) == BOF_OK;
+    }
     return 0;
+}
+
+static int
+cmp_name(const void *a, const void *b)
+{
+    return strncmp((const char *)a, (const char *)b, FNSIZE);
+}
+
+// The records without content to purge (-x), by name (sorted).
+typedef struct {
+    char (*names)[FNSIZE];
+    int n;
+} purge_set_t;
+
+static int
+purge_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+{
+    const purge_set_t *set = ctx;
+    char name[FNSIZE];
+
+    strlcpy(name, fh->filename, sizeof(name));
+    return bsearch(name, set->names, set->n, FNSIZE, cmp_name) != NULL;
 }
 
 static void
@@ -70,38 +106,50 @@ fix_board(const char *board)
     fileheader_t *recs = NULL;
     int n, i, locked = 0, bids = 0, missing = 0, failed = 0;
     bof_actor_t sys = { .name = "system" };
+    purge_set_t purge = { 0 };
 
     setbfile(dir, board, FN_DIR);
     n = get_num_records(dir, sizeof(fileheader_t));
     if (n <= 0)
         return;
     if (!(recs = calloc(n, sizeof(*recs))) ||
+        !(purge.names = calloc(n, FNSIZE)) ||
         (n = get_fileheaders(dir, recs, 1, n)) < 0) {
         fprintf(stderr, "%s: cannot read %s\n", board, dir);
         free(recs);
+        free(purge.names);
         nfailed++;
         return;
     }
     for (i = 0; i < n; i++) {
         fileheader_t *fh = &recs[i];
         int legacy = fh->filename[0] == 'L' && fh->filename[1] == '.';
+        int content = legacy && has_content(board, dir, i + 1, fh);
 
         if (!legacy && !(fh->filemode & FILE_HIDE))
             continue;
-        if (legacy && !has_content(dir, fh)) {
-            if (verbose)
-                printf("  %s: %s locked, without content\n", board,
-                       fh->filename);
-            missing++;
-            continue;
-        }
         if (verbose)
-            printf("  %s: %s %s\n", board, fh->filename,
-                   legacy ? "locked" : "FILE_BID");
-        if (legacy)
-            locked++;
-        else
+            printf("  %s: %s %s %-*.*s %.*s\n", board, fh->filename,
+                   !legacy ? "FILE_BID" :
+                   content ? "locked" :
+                   drop_missing ? "no content, purge" : "no content",
+                   IDLEN, (int)sizeof(fh->owner), fh->owner,
+                   (int)sizeof(fh->title), fh->title);
+        if (!legacy) {
             bids++;
+        } else if (content) {
+            locked++;
+        } else {
+            missing++;
+            if (drop_missing) {
+                strlcpy(purge.names[purge.n++], fh->filename, FNSIZE);
+                continue;
+            }
+            // nest.svc never had it: left for sync-dir --prune-missing.
+            // The files backend keeps nothing else, so it is hidden too.
+            if (BOF_FILES_ARE_CACHE)
+                continue;
+        }
         if (!write_mode)
             continue;
         if (legacy) {
@@ -122,6 +170,24 @@ fix_board(const char *board)
             failed++;
         }
     }
+    // Purged at once, after the records above changed in place.
+    if (write_mode && purge.n > 0) {
+        bof_purge_posts_t req = {
+            .community = board, .bbs_dir = dir,
+            .bbs_selected = purge_selected, .bbs_ctx = &purge,
+            .reason = "hide_locked_posts",
+        };
+        int purged = 0;
+
+        qsort(purge.names, purge.n, FNSIZE, cmp_name);
+        bof_error_t err = bof_purge_posts(&sys, &req, &purged);
+        if (err != BOF_OK || purged != purge.n) {
+            fprintf(stderr, "%s: purged %d of %d without content: %s\n",
+                    board, purged, purge.n, bof_error_name(err));
+            failed++;
+        }
+    }
+    free(purge.names);
     free(recs);
     if (locked || bids || missing) {
         nboards++;
@@ -140,6 +206,7 @@ main(int argc, char **argv)
 {
     static struct option opts[] = {
         { "write",   no_argument,       0, 'w' },
+        { "drop-missing", no_argument,  0, 'x' },
         { "verbose", no_argument,       0, 'v' },
         { "bbshome", required_argument, 0, 'b' },
         { "help",    no_argument,       0, 'h' },
@@ -148,9 +215,10 @@ main(int argc, char **argv)
     const char *bbshome = BBSHOME;
     int c;
 
-    while ((c = getopt_long(argc, argv, "wvb:h", opts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "wxvb:h", opts, NULL)) != -1) {
         switch (c) {
         case 'w': write_mode = 1; break;
+        case 'x': drop_missing = 1; break;
         case 'v': verbose++; break;
         case 'b': bbshome = optarg; break;
         case 'h': usage(argv[0]); return 0;
@@ -184,10 +252,13 @@ main(int argc, char **argv)
         fclose(fp);
     }
 
-    printf("%s: %d boards: %d locked posts %s, %d without content (left), "
+    printf("%s: %d boards: %d locked posts %s, %d without content %s, "
            "%d FILE_BID records %s, %d boards with errors.\n",
            write_mode ? "Done" : "Dry run", nboards, nlocked,
-           write_mode ? "hidden" : "to hide", nmissing, nbids,
-           write_mode ? "cleared" : "to clear", nfailed);
+           write_mode ? "hidden" : "to hide", nmissing,
+           drop_missing ? (write_mode ? "purged" : "to purge") :
+           BOF_FILES_ARE_CACHE ? "(left)" :
+           (write_mode ? "hidden" : "to hide"),
+           nbids, write_mode ? "cleared" : "to clear", nfailed);
     return nfailed ? 1 : 0;
 }
