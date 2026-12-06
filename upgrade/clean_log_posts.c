@@ -133,7 +133,7 @@ usage(const char *prog)
            "are imported into nest.svc.\n"
            "Dry run unless -w (--write); -n handles at most max posts of\n"
            "each board; -l is the zstd level (default %d; gzip takes up to\n"
-           "9).\n", prog, BN_SECURITY, BN_SECURITY, BN_RECORD, level);
+           "9). With CONFIG_NEST, -w needs -N (--before-nest).\n", prog, BN_SECURITY, BN_SECURITY, BN_RECORD, level);
 }
 
 // A post picked to move.
@@ -438,26 +438,36 @@ main(int argc, char **argv)
         { "level",   required_argument, 0, 'l' },
         { "bbshome", required_argument, 0, 'b' },
         { "help",    no_argument,       0, 'h' },
+        { "before-nest", no_argument,   0, 'N' },
         { 0, 0, 0, 0 }
     };
     const char *bbshome = BBSHOME;
+    int before_nest = 0;
     char dir_path[PATHLEN];
     int c, max = -1, archived = 0, skipped = 0, failed = 0, removed = 0;
     fileheader_t fh;
 
-    while ((c = getopt_long(argc, argv, "wvn:l:b:h", opts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "wvn:l:b:hN", opts, NULL)) != -1) {
         switch (c) {
         case 'w': write_mode = 1; break;
         case 'v': verbose++; break;
         case 'n': max = atoi(optarg); break;
         case 'l': level = atoi(optarg); break;
         case 'b': bbshome = optarg; break;
+        case 'N': before_nest = 1; break;
         case 'h': usage(argv[0]); return 0;
         default: usage(argv[0]); return 1;
         }
     }
     if (level < 1 || level > 19) {
         usage(argv[0]);
+        return 1;
+    }
+    // The files of the boards are only the cache of nest.svc there.
+    if (BOF_FILES_ARE_CACHE && write_mode && !before_nest) {
+        fprintf(stderr, "Error: with nest.svc (CONFIG_NEST) the posts change "
+                "only through BoF; -w needs -N (--before-nest): the boards "
+                "are not imported into nest.svc yet.\n");
         return 1;
     }
     zstd = system("command -v zstd >/dev/null 2>&1") == 0;

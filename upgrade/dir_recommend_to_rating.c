@@ -20,6 +20,7 @@ _Static_assert(sizeof(fileheader_t) == RECORD_SIZE, "fileheader_t size mismatch"
 _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 
 static int opt_dry_run = 0;
+static int opt_before_nest = 0;
 static int opt_force = 0;
 static int opt_backup = 0;
 static int opt_verbose = 0;
@@ -284,6 +285,7 @@ usage(const char *prog)
             "  -f, --force       Force conversion even if files appear already converted\n"
             "  -b, --backup      Create .DIR.bak before modifying files\n"
             "  -v, --verbose     Verbose output (show skipped boards and unchanged files)\n"
+            "  -N, --before-nest With CONFIG_NEST: the boards are not imported into nest.svc yet\n"
             "  -h, --help        Show this help message\n\n"
             "If specific board names are provided, only those boards are converted.\n"
             "Otherwise, all boards listed in .BRD are scanned.\n",
@@ -305,6 +307,8 @@ main(int argc, char **argv)
             opt_force = 1;
         } else if (strcmp(argv[argi], "-b") == 0 || strcmp(argv[argi], "--backup") == 0) {
             opt_backup = 1;
+        } else if (strcmp(argv[argi], "-N") == 0 || strcmp(argv[argi], "--before-nest") == 0) {
+            opt_before_nest = 1;
         } else if (strcmp(argv[argi], "-v") == 0 || strcmp(argv[argi], "--verbose") == 0) {
             opt_verbose = 1;
         } else if (strcmp(argv[argi], "-h") == 0 || strcmp(argv[argi], "--help") == 0) {
@@ -329,6 +333,13 @@ main(int argc, char **argv)
             return 1;
         }
         argi++;
+    }
+    // The lists of the boards are only the cache of nest.svc there.
+    if (BOF_FILES_ARE_CACHE && !opt_dry_run && !opt_before_nest) {
+        fprintf(stderr, "Error: with nest.svc (CONFIG_NEST) the lists of the "
+                "boards change only through BoF; use -n (--dry-run), or -N "
+                "(--before-nest) if they are not imported into nest.svc yet.\n");
+        return 1;
     }
 
     char *brd_path = NULL;
