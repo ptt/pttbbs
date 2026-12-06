@@ -15,6 +15,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## 刪文保留記錄只看 SAFE_ARTICLE_DELETE_NUSER
+
+`CONFIG_SAFE_ARTICLE_DELETE` 拿掉了：刪文時要不要在 `.DIR` 留下「已刪除」的記錄
+（tombstone），只看看板當下的人數是否達到 `SAFE_ARTICLE_DELETE_NUSER`，預設從 2
+改成 50。BoF 改文章都會比對檔名，記錄移位不會再改錯文章；留記錄是為了省 I/O
+（原地改一筆，不必重寫整個 `.DIR`）、讓熱門看板的游標不跳動，以及方便顯示刪除理由。
+
+> - `pttbbs.conf` 還有 `CONFIG_SAFE_ARTICLE_DELETE` 會編不過，請拿掉；要每篇都留記錄就設
+>   `#define SAFE_ARTICLE_DELETE_NUSER 0`。
+> - 以前沒開 `CONFIG_SAFE_ARTICLE_DELETE` 的站，人數達 50 的看板現在也會留記錄。
+> - 板主刪文時按 R 改標題，照舊不論人數都會留。
+
+---
 ## nest: CONFIG_NEST 一定會開啟 CONFIG_MAILBOX
 
 `CONFIG_NEST` 現在是全部改用服務的總開關，開了就一定也開 `CONFIG_MAILBOX`（信箱由

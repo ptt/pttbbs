@@ -615,8 +615,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     mbs_sanitize(ent->title, sizeof(ent->title));
 
     // TODO maybe we should also check .filename because admin can't change that
-    char iscorpse = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-	(ent->owner[0] == '-') && (ent->owner[1] == 0);
+    char iscorpse = (ent->owner[0] == '-') && (ent->owner[1] == 0);
 
     if (iscorpse) {
 #ifdef COLORIZED_SAFEDEL
@@ -879,8 +878,7 @@ deleteCrossPost(const fileheader_t *fhdr, const char *bname)
         bof_bbs_remove_crosspost_t req = {
             .community = origin, .bbs_dir = dir,
             .bbs_header = fhdr,
-            .bbs_keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-                               bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
+            .bbs_keep_record = bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
             .reason = "Cross-Post(系統警察刪除)",
         };
         if (bof_bbs_remove_crosspost(&me, &req, &res) == BOF_OK)
@@ -1734,7 +1732,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     if (fhdr->filemode & FILE_PETITION)
 	return DONOTHING;
 
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) && fhdr->filename[0] == '.')
+    if (fhdr->filename[0] == '.')
 	return DONOTHING;
 
     // user and permission check
@@ -3017,8 +3015,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	return FULLUPDATE;
     }
 
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-	(fhdr->filename[0] == '.' || fhdr->owner[0] == '-')) {
+    if (fhdr->filename[0] == '.' || fhdr->owner[0] == '-') {
 	vmsg("本文已刪除");
 	return FULLUPDATE;
     }
@@ -3522,8 +3519,7 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("抱歉, 禁止評分");
 	return FULLUPDATE;
     }
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-	(fhdr->filename[0] == '.' || fhdr->owner[0] == '-')) {
+    if (fhdr->filename[0] == '.' || fhdr->owner[0] == '-') {
 	vmsg("本文已刪除");
 	return FULLUPDATE;
     }
@@ -3662,13 +3658,8 @@ del_range(const char *direct)
     int             num1, num2, num, cdeleted = 0;
     fileheader_t *recs = NULL;
     int ret = 0;
-    int use_safe_delete = 0;
-
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE)) {
-        boardheader_t  *bp = getbcache(currbid);
-        if (bp->nuser >= SAFE_ARTICLE_DELETE_NUSER)
-            use_safe_delete = 1;
-    }
+    int use_safe_delete =
+        getbcache(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
 
     /* rocker.011018: 串接模式下還是不允許刪除比較好 */
     if (currmode & MODE_SELECT) {
@@ -4020,8 +4011,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     // Removing a post of someone else: show the title kept in its place,
     // with the reason. R edits it and removes the post without asking
     // again, as moderators may change the title any time.
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-        not_owned && fhdr->owner[0])
+    if (not_owned && fhdr->owner[0])
     {
 	removed_post_title(newtitle, sizeof(newtitle), fhdr, is_anon,
 			   log_reason);
@@ -4120,9 +4110,10 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
             }
         }
 
-	// Boards with many readers keep a record of the post in the list.
-	int keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-	    (custom_title || bp->nuser >= SAFE_ARTICLE_DELETE_NUSER);
+	// Boards with many readers keep a record of the post in the list (no
+	// rewrite of .DIR, no jumping cursors); a custom title says why.
+	int keep_record =
+	    custom_title || bp->nuser >= SAFE_ARTICLE_DELETE_NUSER;
 	bof_actor_t actor = bof_me();
 	bof_post_ref_t ref = {
 	    .community = currboard, .bbs_dir = direct, .bbs_index = ent,
@@ -5077,8 +5068,7 @@ board_prune_tags(void)
         .community = bp->brdname, .bbs_dir = direct,
         .bbs_selected = tag_selected,
         .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
-        .bbs_keep_record = IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-                           bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
+        .bbs_keep_record = bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
         .reason = log_reason, .bbs_modlog = &log,
     };
     if (bof_remove_posts(&me, &req, &nremoved) != BOF_OK)

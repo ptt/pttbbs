@@ -231,8 +231,7 @@ bof_bbs_can_comment(const bof_person_t *p, const bof_community_t *c,
         return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_BBS_NOT_ALLOWED);
     if ((err = bof_bbs_post_permission(p, c, rule)) != BOF_OK)
         return err;
-    if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-        (post->filename[0] == '.' || post->owner[0] == '-'))
+    if (post->filename[0] == '.' || post->owner[0] == '-')
         return deny(rule, BOF_BBS_RULE_DELETED, BOF_ERR_COULDNT_FIND_POST);
     return bof_bbs_post_restriction(p, c, rule);
 }

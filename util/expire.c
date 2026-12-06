@@ -121,11 +121,10 @@ void expire(life_t *brd)
     while (set.n < total && fread(&head, sizeof(head), 1, fp) == 1) {
                 if (head.owner[0] == '-' ||
                     (!*head.filename) ||
-		    (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) &&
-		     strcmp(head.filename, FN_SAFEDEL) == 0) ||
+		    strcmp(head.filename, FN_SAFEDEL) == 0 ||
                     0)
 		    keep = 0;
-		else if (IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) && safe_delete_only)
+		else if (safe_delete_only)
 		    keep = 1;
 		else if (head.filemode & (FILE_MARKED | FILE_BOTTOM))
 		    keep = 1;
@@ -225,7 +224,7 @@ int main(int argc, char **argv)
     db.maxp = DEF_MAXP;
 
     while( (ch = getopt(argc, argv,
-			IS_ENABLED(CONFIG_SAFE_ARTICLE_DELETE) ? "M:hnD" : "M:hn"
+			"M:hnD"
 			)) != -1 )
 	switch( ch ){
 	case 'D':

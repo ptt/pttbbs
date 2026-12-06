@@ -158,8 +158,11 @@
 #define REPORT_KIND_SPAM    "廣告或騷擾"
 #define FN_EDITHISTORY  ".history"
 
+/* Deleted posts leave a record (tombstone) on boards with at least this
+ * many readers (0: always): it saves rewriting .DIR, keeps cursors from
+ * jumping and shows why the post went. */
 #ifndef SAFE_ARTICLE_DELETE_NUSER
-#define SAFE_ARTICLE_DELETE_NUSER (2)
+#define SAFE_ARTICLE_DELETE_NUSER (50)
 #endif
 
 #define MSG_DEL_CANCEL  "取消刪除"

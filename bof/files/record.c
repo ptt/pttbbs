@@ -7,8 +7,9 @@
  *
  * A board keeps its posts as files (boards/<c>/<board>/M.<stamp>.A.<xxx>)
  * listed in .DIR (fileheader_t records). Deleting a post drops its record
- * or leaves a tombstone record in its place (safe delete), and moves its
- * content into the time capsule.
+ * or leaves a tombstone record in its place (safe delete: written in place,
+ * so the list is neither rewritten nor moves, and its title says why), and
+ * moves its content into the time capsule.
  */
 
 #include "../bof_int.h"

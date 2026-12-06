@@ -628,7 +628,8 @@ typedef struct bof_delete_post_t {
     bof_post_ref_t post;
     int deleted;            /* must be 1: see bof_bbs_restore_post() */
     /* BBS: keep a record (with bbs_title) in the list instead of dropping
-     * it, as boards with many readers do. */
+     * it, as boards with many readers do: one write in place rather than a
+     * rewrite of the list, cursors do not jump, and the title says why. */
     int bbs_keep_record;
     const char *bbs_title;  /* NULL or "": the default for deleted posts */
 } bof_delete_post_t;
