@@ -455,8 +455,6 @@ int userlist_has(const char *fpath, const char *userid);
 int userlist_listed(const char *fpath, const char *userid);
 int deliver_home_mail(const char *userid, const char *owner, const char *title,
                       const char *content, size_t len);
-int deliver_home_mail_file(const char *userid, const char *owner,
-                           const char *title, const char *src, int filemode);
 /* A mail being written to a mailbox, see home_mail_begin(). */
 typedef struct {
     char userid[IDLEN + 1];

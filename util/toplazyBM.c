@@ -264,9 +264,14 @@ int main(void)
 		    ANSI_COLOR(32) "版主自動免職通知" ANSI_RESET " %s 版主 %s",
 		    lostbms[i].title, lostbms[i].bmname);
 
-	deliver_home_mail_file(lostbms[i].bmname, "[" BBSMNAME "警察局]", title,
-			       lostdays <= LAZY_BM_LIMIT_DAYS ? OUTFILE : FIREFILE,
-			       0);
+	bof_actor_t sys = { .name = "[" BBSMNAME "警察局]" };
+	bof_create_private_message_t req = {
+	    .recipient = lostbms[i].bmname, .bbs_title = title,
+	    .bbs_owner = sys.name, .bbs_creator = "",
+	    .bbs_file = lostdays <= LAZY_BM_LIMIT_DAYS ? OUTFILE : FIREFILE,
+	};
+	if (bof_create_private_message(&sys, &req, NULL) != BOF_OK)
+	    fprintf(stderr, "cannot mail %s\n", lostbms[i].bmname);
     }
     return 0;
 }
