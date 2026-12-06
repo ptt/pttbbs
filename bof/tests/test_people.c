@@ -333,9 +333,12 @@ test_rules(void)
     EXPECT(bof_list_reports(&me, &lr, &lres) != BOF_ERR_NOT_AN_ADMIN);
     me.bbs_person = &guest;
 
-    // None of them got to the backend; the moderator does.
+    // None of them got to the backend; only admins and the police hide,
+    // while the moderator shows.
     EXPECT_INT(writes, 0);
     me.bbs_person = &mod;
+    EXPECT_INT(bof_bbs_hide_post(&me, &lock, NULL), BOF_ERR_NOT_AN_ADMIN);
+    lock.hidden = 0;
     EXPECT_OK(bof_bbs_hide_post(&me, &lock, NULL));
     EXPECT_INT(writes, 1);
     bof_community_reset();

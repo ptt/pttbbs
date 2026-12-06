@@ -191,17 +191,16 @@ from(const bof_actor_t *actor)
     return actor && actor->from && *actor->from ? actor->from : "-";
 }
 
-// The file of a post in its board: X.<stamp> for a hidden post, as
-// nest.svc writes it (BoardFilePath) and the files backend moves it
-// (bof_fs_bbs_hide_post()).
+// The file of a post in its board: M.<stamp>, also for the L.<stamp>
+// record of an older lock.
 static void
 post_path(char *path, const bof_post_ref_t *post)
 {
     char name[sizeof(post->bbs_header->filename)];
 
     strlcpy(name, post->bbs_header->filename, sizeof(name));
-    if (bof_bbs_post_hidden(post->bbs_header) && name[1] == '.')
-        name[0] = 'X';
+    if (name[0] == 'L' && name[1] == '.')
+        name[0] = 'M';
     setdirpath(path, post->bbs_dir, name);
 }
 
@@ -1235,11 +1234,12 @@ nest_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
     if (!valid(post))
         return BOF_ERR_INVALID_BODY_FIELD;
-    // nest.svc takes the M. or L. name of the post.
-    if (!svc_cmd(NULL, 0, "HIDE_POST_FILE %s %s %d\n", post->community,
-                 post->bbs_header->filename, req->hidden ? 1 : 0))
+    // nest.svc takes the M. or L. name of the post, and writes its file.
+    if (!svc_cmd(NULL, 0, "HIDE_POST_FILE %s %s %d %s %" PRIu64 "\n",
+                 post->community, post->bbs_header->filename,
+                 req->hidden ? 1 : 0, who(actor), uid(actor)))
         return BOF_ERR_COULDNT_UPDATE_POST;
-    return bof_fs_bbs_hide_post(NULL, actor, req, out);
+    return bof_fs_bbs_hide_record(post, req->hidden, out);
 }
 
 static bof_error_t nest_get_comments(void *ctx, const bof_get_comments_t *req,

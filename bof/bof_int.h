@@ -71,4 +71,7 @@ bof_actor_name(const bof_actor_t *actor)
 int bof_find_mail_record(const bof_private_message_ref_t *pm, char *dir,
                          size_t dirsz, fileheader_t *fh);
 
+/* Whether the post is hidden as its list has it now (storage.c). */
+int bof_post_hidden_now(const bof_post_ref_t *post);
+
 #endif /* BOF_BOF_INT_H */

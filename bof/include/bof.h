@@ -729,9 +729,10 @@ bof_error_t bof_create_post(const bof_actor_t *actor,
  * (destroy_many), as RemovePost does each: the content of each is archived
  * (with reason), then the records are dropped, or replaced with
  * tombstones (bbs_keep_record), in one rewrite of the list. Posts with any
- * of bbs_keep_modes (e.g. marked, pinned) are kept. Posts are chosen
- * by bbs_selected (index is 1-based) rather than by IDs, which posts in
- * files do not have; bbs_removed (if not NULL) is called for each removed.
+ * of bbs_keep_modes (e.g. marked, pinned), and hidden ones, are kept. Posts
+ * are chosen by bbs_selected (index is 1-based) rather than by IDs, which
+ * posts in files do not have; bbs_removed (if not NULL) is called for each
+ * removed.
  * *count gets how many. */
 typedef struct bof_remove_posts_t {
     const char *community;
@@ -762,6 +763,8 @@ typedef struct bof_purge_posts_t {
     int (*bbs_selected)(const struct fileheader_t *fh, int index, void *ctx);
     void *bbs_ctx;
     const char *reason;     /* may be NULL */
+    /* BBS: also hidden posts, which are otherwise never selected. */
+    int bbs_hidden_too;
 } bof_purge_posts_t;
 
 bof_error_t bof_purge_posts(const bof_actor_t *actor,
@@ -1052,13 +1055,15 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
                                    bof_post_response_t *out);
 
 /* BBS: hides a post (what PTT calls locking it) or shows it again: nobody
- * reads or comments on a hidden post, and Lemmy clients see it removed.
- * Not Lemmy's LockPost, which only closes a post to comments. Its record
- * keeps its name and gets FILE_HIDE; its content leaves the name of the
- * post (the files backend keeps it as X.<stamp>), so that nothing reading
- * files by name finds it. Hiding a hidden post (or showing a shown one)
- * does nothing, but turns a record of an older lock (L.<stamp>) into one
- * with FILE_HIDE. */
+ * comments on, edits or deletes a hidden post, and Lemmy clients see it
+ * removed. Not Lemmy's LockPost, which only closes a post to comments.
+ * Hiding keeps the content as a revision (moderators read it in the edit
+ * history) and leaves the header with FN_LOCKED_POST or
+ * STR_HIDDEN_POST_BODY; the record keeps its name and gets FILE_HIDE.
+ * Showing pops that revision back. Hiding is for admins (PERM_SYSOP,
+ * PERM_POLICE), showing for moderators. Hiding a hidden post does nothing,
+ * but converts one of an older lock (an L.<stamp> record, or the content
+ * in X.<stamp>). */
 typedef struct bof_bbs_hide_post_t {
     bof_post_ref_t post;
     int hidden;

@@ -40,6 +40,7 @@
 #define FN_REMOVE_REASONS "remove.reasons"  // 板主自訂的常用移除理由，一行一個
 #define FN_REPORTS "reports"  // reports to the moderators (bof)
 #define FN_SITE_REPORTS "etc/reports"  // reports against the site rules (bof)
+#define FN_LOCKED_POST "etc/locked_post"  // body of locked posts, if any (bof)
 #define FN_USER_MUTED_HISTORY "muted.history"  // 使用者禁言歷史記錄
 #define FN_BADPOST_HISTORY "badpost.history"  // 劣文歷史記錄
 #define FN_POLL_VOTERS  "can_vote"
@@ -229,6 +230,7 @@
 #define STR_AUTHOR2     "發信人:"
 #define STR_POST1       "看板:"
 #define STR_POST2       "站內:"
+#define STR_HIDDEN_POST_BODY "※ 本文已被鎖定，無法檢視內容。"
 // The lines of the header of a post and its origin line (bof writes them
 // as the editor does).
 #define STR_POST_TITLE  "標題:"

@@ -968,7 +968,7 @@ like_nest(const char *req, char *resp, size_t sz)
     sscanf(req, "%63s %63s %63s %255s", cmd, board, file, target);
     snprintf(path, sizeof(path), "boards/%c/%s/%s", board[0], board, file);
     if (file[0] == 'L' || file[0] == 'X')
-        path[strlen(path) - strlen(file)] = 'X';
+        path[strlen(path) - strlen(file)] = 'M';
     if (fail_file && strcmp(file, fail_file) == 0) {
         snprintf(resp, sz, "ERR failed\n");
         return;
@@ -1374,7 +1374,8 @@ test_comment_checks(void)
     EXPECT_INT(cs[1].bbs_width, 4);
 }
 
-// A hidden (locked) post is kept in X.: nothing is written to L. or M.
+// The record of an older lock (L.) and a hidden post (FILE_HIDE) are both
+// rendered into M.: nest.svc writes the placeholder there.
 static void
 test_locked_file(void)
 {
@@ -1390,14 +1391,9 @@ test_locked_file(void)
     forget();
     EXPECT_OK(bof_bbs_get_post_file(&post, path, sizeof(path)));
     EXPECT(received("RENDER_FILE " BOARD " L.800.A.AAA " BDIR
-                    "/X.800.A.AAA modern"));
-    spit(BDIR "/X.800.A.AAA", "locked\n");
-    forget();
-    EXPECT_OK(bof_bbs_get_post_file(&post, path, sizeof(path)));
-    EXPECT(!received("RENDER_FILE"));
+                    "/M.800.A.AAA modern"));
     EXPECT(access(BDIR "/L.800.A.AAA", F_OK) != 0);
 
-    // A hidden post (FILE_HIDE) too: nothing is written to M.
     memset(&fh, 0, sizeof(fh));
     strlcpy(fh.filename, "M.801.A.AAA", sizeof(fh.filename));
     fh.filemode = FILE_HIDE;
@@ -1405,8 +1401,8 @@ test_locked_file(void)
     forget();
     EXPECT_OK(bof_bbs_get_post_file(&post, path, sizeof(path)));
     EXPECT(received("RENDER_FILE " BOARD " M.801.A.AAA " BDIR
-                    "/X.801.A.AAA modern"));
-    EXPECT(access(BDIR "/M.801.A.AAA", F_OK) != 0);
+                    "/M.801.A.AAA modern"));
+    EXPECT(access(BDIR "/X.801.A.AAA", F_OK) != 0);
 }
 
 // Modes go to nest.svc first: if it does not take them, the cache stays.
@@ -1748,6 +1744,9 @@ test_reports_in_nest(void)
     };
     forget();
     EXPECT_OK(bof_bbs_hide_post(&mod, &lk, &res));
+    // The moderator is the editor of the revision nest.svc keeps.
+    EXPECT(received("HIDE_POST_FILE " BOARD " M.590.A.AAA 1 boss "));
+    EXPECT(updated.filemode & FILE_HIDE);
     EXPECT(received("BBS_RESOLVE_ITEM_REPORTS " BOARD " M.590.A.AAA 0 1 boss"));
 }
 

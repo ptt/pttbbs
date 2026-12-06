@@ -57,6 +57,10 @@ BOF_FS_WRITE(merge_communities, bof_bbs_merge_communities_t,
 BOF_FS_WRITE(rebuild_community, bof_bbs_rebuild_community_t,
              bof_bbs_rebuild_community_response_t);
 #undef BOF_FS_WRITE
+/* Only sets or clears FILE_HIDE in the record of post (M.<stamp> for the
+ * L.<stamp> of an older lock), for a backend that changed the content. */
+bof_error_t bof_fs_bbs_hide_record(const bof_post_ref_t *post, int hidden,
+                                   bof_post_response_t *out);
 bof_error_t bof_fs_ban_from_community(void *ctx, const bof_actor_t *actor,
                                       const bof_ban_from_community_t *req);
 bof_error_t bof_fs_rename_community(void *ctx, const bof_actor_t *actor,

@@ -244,41 +244,88 @@ test_edit_post(void)
     EXPECT_INT(FHDR_SCORE(&updated), MAX_DISPLAY_SCORE);
 }
 
-// Records of older locks: L.<stamp>, with the content as X.<stamp> or (the
-// oldest) still L.<stamp>. Hiding them again turns them into M.<stamp> with
-// FILE_HIDE; deleting one archives its content.
+static char *slurp(const char *path, char *buf, size_t sz);
+static void spit(const char *path, const char *text);
+
+#define HIDDEN_BODY STR_HIDDEN_POST_BODY "\n"
+
+// The posts of test_hide_legacy().
+static int
+select_161_to_163(const fileheader_t *fh, int index GCC_UNUSED,
+                  void *ctx GCC_UNUSED)
+{
+    return strncmp(fh->filename + 2, "170000016", 9) == 0;
+}
+
+// Records of older locks: L.<stamp> or M.<stamp> with FILE_HIDE, with the
+// content as X.<stamp> or (the oldest) still L.<stamp>. Hiding them again
+// keeps the content as a revision, under M.<stamp> with FILE_HIDE.
 static void
 test_hide_legacy(void)
 {
     fileheader_t recs[64], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
+    char buf[512], rev[PATHLEN];
     int n;
 
     make_post("L.1700000161.A.161", "pat", "locked", 0);
+    spit(BDIR "/L.1700000161.A.161",
+         STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
+         "title: locked\n\nsecret\n");
     Rename(BDIR "/L.1700000161.A.161", BDIR "/X.1700000161.A.161");
     make_post("L.1700000162.A.162", "pat", "locked long ago", 0);
+    make_post("M.1700000163.A.163", "pat", "hidden early 2026", FILE_HIDE);
+    Rename(BDIR "/M.1700000163.A.163", BDIR "/X.1700000163.A.163");
     n = read_dir(recs, 64);
-    EXPECT(bof_bbs_post_hidden(&recs[n - 2]));
+    EXPECT(bof_bbs_post_hidden(&recs[n - 3]));
 
-    bof_bbs_hide_post_t hide = { .post = ref(recs, n - 1), .hidden = 1 };
+    bof_bbs_hide_post_t hide = { .post = ref(recs, n - 2), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
     EXPECT_STR(updated.filename, "M.1700000161.A.161");
     EXPECT(updated.filemode & FILE_HIDE);
-    EXPECT(exists(BDIR "/X.1700000161.A.161"));
-    hide.post = ref(recs, n);
+    EXPECT(!exists(BDIR "/X.1700000161.A.161"));
+    // The header stays.
+    EXPECT_STR(slurp(BDIR "/M.1700000161.A.161", buf, sizeof(buf)),
+               STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
+               "title: locked\n\n" HIDDEN_BODY);
+    EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000161.A.161"), 1);
+    EXPECT(timecapsule_get_by_revision(BDIR "/M.1700000161.A.161", 1, rev,
+                                       sizeof(rev)));
+    EXPECT(strstr(slurp(rev, buf, sizeof(buf)), "secret") != NULL);
+    hide.post = ref(recs, n - 1);
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
     EXPECT_STR(updated.filename, "M.1700000162.A.162");
     EXPECT(!exists(BDIR "/L.1700000162.A.162"));
-    EXPECT(exists(BDIR "/X.1700000162.A.162"));
+    EXPECT_STR(slurp(BDIR "/M.1700000162.A.162", buf, sizeof(buf)), HIDDEN_BODY);
+    hide.post = ref(recs, n);
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
+    EXPECT(!exists(BDIR "/X.1700000163.A.163"));
+    EXPECT_STR(slurp(BDIR "/M.1700000163.A.163", buf, sizeof(buf)), HIDDEN_BODY);
 
-    // Deleted while hidden: the content is archived under the post's name.
+    // Not deleted, removed or purged while hidden.
     n = read_dir(recs, 64);
     bof_post_result_t out;
     bof_delete_post_t del = { .post = ref(recs, n), .deleted = 1 };
-    EXPECT_OK(bof_delete_post(&me, &del, &out));
-    EXPECT_INT(out.bbs_content_result, DELETE_FILE_CONTENT_SUCCESS);
-    EXPECT(!exists(BDIR "/X.1700000162.A.162"));
+    EXPECT_INT(bof_delete_post(&me, &del, &out), BOF_ERR_LOCKED);
+    bof_remove_post_t rm = { .post = ref(recs, n), .removed = 1 };
+    EXPECT_INT(bof_remove_post(&me, &rm, &out), BOF_ERR_LOCKED);
+    bof_purge_posts_t purge = {
+        .community = BOARD, .bbs_dir = DIRPATH,
+        .bbs_selected = select_161_to_163,
+    };
+    int purged = -1;
+    EXPECT_OK(bof_purge_posts(&me, &purge, &purged));
+    EXPECT_INT(purged, 0);
+    EXPECT_INT(read_dir(recs, 64), n);
+
+    // Shown again: the content comes back from the time capsule.
+    bof_bbs_hide_post_t show = { .post = ref(recs, n - 2), .hidden = 0 };
+    EXPECT_OK(bof_bbs_hide_post(&me, &show, &res));
+    EXPECT(!(updated.filemode & FILE_HIDE));
+    EXPECT(strstr(slurp(BDIR "/M.1700000161.A.161", buf, sizeof(buf)),
+                  "secret") != NULL);
+    EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000161.A.161"), 0);
 }
 
 static void
@@ -287,29 +334,40 @@ test_lock_feature_score(void)
     fileheader_t recs[8], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
+    char buf[256];
 
     EXPECT_INT(read_dir(recs, 8), 4);
     // Hide (lock): the record keeps its name with FILE_HIDE, and the
-    // content leaves it for X.<stamp>.
+    // content is kept as a revision, leaving the placeholder.
     bof_bbs_hide_post_t hide = { .post = ref(recs, 4), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
     EXPECT_STR(updated.filename, "M.1700000005.A.005");
     EXPECT(updated.filemode & FILE_HIDE);
     EXPECT(bof_bbs_post_hidden(&updated));
-    EXPECT(!exists(BDIR "/M.1700000005.A.005"));
-    EXPECT(exists(BDIR "/X.1700000005.A.005"));
+    EXPECT(!exists(BDIR "/X.1700000005.A.005"));
+    EXPECT_STR(slurp(BDIR "/M.1700000005.A.005", buf, sizeof(buf)), HIDDEN_BODY);
+    // A session still holding the record from before cannot comment: the
+    // list is read again.
+    fileheader_t stale = recs[3];
+    bof_post_ref_t stale_ref = ref(recs, 4);
+    stale_ref.bbs_header = &stale;
+    bof_comment_response_t cres = { 0 };
+    bof_create_comment_t late = { .post = stale_ref, .content = "late\n" };
+    EXPECT_INT(bof_create_comment(&me, &late, &cres), BOF_ERR_LOCKED);
+    EXPECT_STR(slurp(BDIR "/M.1700000005.A.005", buf, sizeof(buf)), HIDDEN_BODY);
     EXPECT_INT(read_dir(recs, 8), 4);
     EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
     EXPECT(recs[3].filemode & FILE_HIDE);
     // Hiding again does nothing.
     hide.post = ref(recs, 4);
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
-    EXPECT(exists(BDIR "/X.1700000005.A.005"));
+    EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000005.A.005"), 1);
     // Show it again.
     bof_bbs_hide_post_t show = { .post = ref(recs, 4), .hidden = 0 };
     EXPECT_OK(bof_bbs_hide_post(&me, &show, &res));
-    EXPECT(exists(BDIR "/M.1700000005.A.005"));
-    EXPECT(!exists(BDIR "/X.1700000005.A.005"));
+    EXPECT_STR(slurp(BDIR "/M.1700000005.A.005", buf, sizeof(buf)),
+               "the content of M.1700000005.A.005\n");
+    EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000005.A.005"), 0);
     EXPECT_INT(read_dir(recs, 8), 4);
     EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
     EXPECT(!(recs[3].filemode & FILE_HIDE));

@@ -315,6 +315,29 @@ gate_post(const bof_actor_t *actor, const bof_post_ref_t *in,
     return BOF_OK;
 }
 
+// Whether the post is hidden as its list has it now, not only as the
+// caller saw it: a session may hold a record from before it was hidden.
+int
+bof_post_hidden_now(const bof_post_ref_t *post)
+{
+    const fileheader_t *in = post->bbs_header;
+    fileheader_t fh;
+
+    if (!in)
+        return 0;
+    if (bof_bbs_post_hidden(in))
+        return 1;
+    if (!post->bbs_dir || !in->filename[0])
+        return 0;
+    // At its place, also as L.<stamp> if an older lock renamed it there.
+    if (post->bbs_index > 0 &&
+        get_fileheader(post->bbs_dir, &fh, post->bbs_index) > 0 &&
+        strcmp(fh.filename + 1, in->filename + 1) == 0)
+        return bof_bbs_post_hidden(&fh);
+    return search_dir_by_filename(post->bbs_dir, in->filename, &fh) > 0 &&
+           bof_bbs_post_hidden(&fh);
+}
+
 // Replaces the post field of *req (of type T) with the post gate_post()
 // gives, for the rest of the call.
 #define GATE_POST(T, field) \
@@ -481,6 +504,8 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
     if (req->bbs_body_path && !safe_path(req->bbs_body_path))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->post.community, MAY_EDIT, req->post.bbs_header);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     if (person_of(actor)) {
         // The title and body; the rest of the record is the editor's.
         bof_community_t c;
@@ -508,6 +533,8 @@ bof_delete_post(const bof_actor_t *actor, const bof_delete_post_t *req,
     bof_post_result_t local = { 0 };
     GATE_POST(bof_delete_post_t, post);
     CHECK(actor, req->post.community, MAY_DELETE, req->post.bbs_header);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     return WRITE(delete_post, out ? out : &local, actor, req);
 }
 
@@ -519,6 +546,8 @@ bof_remove_post(const bof_actor_t *actor, const bof_remove_post_t *req,
     bof_post_result_t *res = out ? out : &local;
     GATE_POST(bof_remove_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     bof_error_t err = WRITE(remove_post, res, actor, req);
 
     if (err == BOF_OK && req->bbs_modlog) {
@@ -537,6 +566,20 @@ bof_remove_post(const bof_actor_t *actor, const bof_remove_post_t *req,
     return err;
 }
 
+// The selection of bulk removals without hidden posts, which must be shown
+// before they go.
+typedef struct {
+    int (*selected)(const struct fileheader_t *fh, int index, void *ctx);
+    void *ctx;
+} visible_selection_t;
+
+static int
+visible_selected(const struct fileheader_t *fh, int index, void *ctx)
+{
+    const visible_selection_t *v = ctx;
+    return !bof_bbs_post_hidden(fh) && v->selected(fh, index, v->ctx);
+}
+
 bof_error_t
 bof_remove_posts(const bof_actor_t *actor, const bof_remove_posts_t *req,
                  int *count)
@@ -544,6 +587,13 @@ bof_remove_posts(const bof_actor_t *actor, const bof_remove_posts_t *req,
     int local;
     GATE_DIR(bof_remove_posts_t);
     CHECK(actor, req->community, MAY_MODERATE, NULL);
+    visible_selection_t visible = { req->bbs_selected, req->bbs_ctx };
+    bof_remove_posts_t vreq = *req;
+    if (req->bbs_selected) {
+        vreq.bbs_selected = visible_selected;
+        vreq.bbs_ctx = &visible;
+        req = &vreq;
+    }
     bof_error_t err = WRITE(remove_posts, count ? count : &local, actor,
                             req);
     if (err == BOF_OK)
@@ -561,6 +611,13 @@ bof_purge_posts(const bof_actor_t *actor, const bof_purge_posts_t *req,
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     if (!req->bbs_selected)
         return BOF_ERR_INVALID_BODY_FIELD;
+    visible_selection_t visible = { req->bbs_selected, req->bbs_ctx };
+    bof_purge_posts_t vreq = *req;
+    if (!req->bbs_hidden_too) {
+        vreq.bbs_selected = visible_selected;
+        vreq.bbs_ctx = &visible;
+        req = &vreq;
+    }
     return WRITE(purge_posts, count ? count : &local, actor, req);
 }
 
@@ -590,6 +647,12 @@ bof_bbs_hide_post(const bof_actor_t *actor, const bof_bbs_hide_post_t *req,
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_hide_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    if (req->hidden) {
+        // Only the site (sysop, police) hides; moderators may show again.
+        const bof_person_t *p = person_of(actor);
+        if (p && !p->admin && !(p->bbs_perms & (PERM_SYSOP | PERM_POLICE)))
+            return BOF_ERR_NOT_AN_ADMIN;
+    }
     bof_error_t err = WRITE(hide_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
@@ -674,6 +737,8 @@ bof_create_post_like(const bof_actor_t *actor,
     bof_post_like_response_t local = { 0 };
     GATE_POST(bof_create_post_like_t, post);
     CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     return WRITE(create_post_like, out ? out : &local, actor, req);
 }
 
@@ -773,6 +838,8 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
     char line[STRLEN * 2];
     GATE_POST(bof_create_comment_t, post);
     CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     if (person_of(actor)) {
         // Only what was typed: the line is bof's, with the actor's name;
         // and the file is locked, as it may be being rewritten.
@@ -814,6 +881,8 @@ bof_edit_comment(const bof_actor_t *actor, const bof_edit_comment_t *req,
     bof_error_t err;
     GATE_POST(bof_edit_comment_t, post);
     CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    if (bof_post_hidden_now(&req->post))
+        return BOF_ERR_LOCKED;
     // What every backend needs: plain text that fits; lines apart by '\n'
     // (only nest.svc keeps several; the files backend refuses them).
     if (!req->post.bbs_header || req->bbs_floor <= 0 || !req->bbs_creator ||

@@ -52,6 +52,7 @@ int timecapsule_get_max_archive_number(const char *filename, size_t szrefblob);
 int timecapsule_archive(const char *filename, const void *ref, size_t szref);
 int timecapsule_get_by_revision(const char *filename, int rev, char *rev_path,
                                 size_t sz_rev_path);
+int timecapsule_pop_revision(const char *filename, const char *to);
 int timecapsule_archive_new_revision(const char *filename,
                                      const void *ref, size_t szref,
                                      char *archived_path, size_t sz_archived_path);
@@ -196,6 +197,11 @@ int bof_files_write_post(const char *path, const char *author,
                          const char *nickname, const char *community,
                          const char *title, int32_t when, const char *body,
                          const char *from);
+
+/* Writes what a hidden post shows at dest: the header lines of the post at
+ * src (if any), a blank line, and FN_LOCKED_POST (or STR_HIDDEN_POST_BODY).
+ * Returns 0 or -1. */
+int bof_files_write_hidden(const char *src, const char *dest);
 
 /* The site signature of a new post into buf: the origin line (if from)
  * and the line of its web address (if url), each ending with a newline;

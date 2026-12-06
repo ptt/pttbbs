@@ -301,6 +301,30 @@ timecapsule_get_by_revision(const char *filename, int rev,
     return 1;
 }
 
+// Renames the last revision of filename to to and forgets it. Returns that
+// revision, or 0 if there is none.
+int
+timecapsule_pop_revision(const char *filename, const char *to) {
+    char index[PATHLEN], path[PATHLEN];
+    int rev, fd;
+
+    if (!timecap_solve_revision_index(0, filename, index, sizeof(index)))
+        return 0;
+    fd = open(index, O_WRONLY | O_EXLOCK);
+    if (fd < 0)
+        return 0;
+    rev = timecap_get_max_revision(index);
+    STRLCPY(path, index);
+    if (rev < 1 ||
+        !timecap_convert_revision_filename(rev, path, sizeof(path)) ||
+        rename(path, to) != 0 || ftruncate(fd, rev - 1) != 0) {
+        close(fd);
+        return 0;
+    }
+    close(fd);
+    return rev;
+}
+
 int
 timecapsule_get_archive_blobs(const char *filename, int idx, int nblobs,
                               void *blobsptr, size_t szblob) {

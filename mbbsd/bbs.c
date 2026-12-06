@@ -3911,6 +3911,11 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
         del_post_check_mode(fhdr, FILE_MARKED, 'm', "標記"))
         return DONOTHING;
 
+    if (bof_bbs_post_hidden(fhdr)) {
+        vmsg("鎖定的文章不能刪除，請先解除鎖定");
+        return DONOTHING;
+    }
+
     if (fhdr->owner[0] == '-')
         return DONOTHING;
 

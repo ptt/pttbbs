@@ -353,3 +353,49 @@ bof_files_write_post(const char *path, const char *author,
     bad |= fclose(fp) != 0;
     return bad ? -1 : 0;
 }
+
+int
+bof_files_write_hidden(const char *src, const char *dest)
+{
+    char line[ANSILINELEN], head[ANSILINELEN * 8] = "";
+    FILE *in = fopen(src, "r"), *out, *body;
+    int bad, n, last = '\n';
+    size_t len;
+
+    // The header lines (up to the first blank line) of a BBS post only.
+    if (in && fgets(line, sizeof(line), in) &&
+        (strncmp(line, STR_AUTHOR1, strlen(STR_AUTHOR1)) == 0 ||
+         strncmp(line, STR_AUTHOR2, strlen(STR_AUTHOR2)) == 0)) {
+        for (n = 0; n < 8; n++) {
+            if (strcmp(line, "\n") == 0 || strcmp(line, "\r\n") == 0) {
+                strlcat(head, "\n", sizeof(head));
+                break;
+            }
+            strlcat(head, line, sizeof(head));
+            if (!fgets(line, sizeof(line), in))
+                n = 8;
+        }
+        if (n == 8)
+            head[0] = '\0';
+    }
+    if (in)
+        fclose(in);
+    if (!(out = fopen(dest, "w")))
+        return -1;
+    fputs(head, out);
+    if ((body = fopen(FN_LOCKED_POST, "r")) && dashs(FN_LOCKED_POST) > 0) {
+        while ((len = fread(line, 1, sizeof(line), body)) > 0) {
+            fwrite(line, 1, len, out);
+            last = line[len - 1];
+        }
+        if (last != '\n')
+            fputc('\n', out);
+    } else {
+        fputs(STR_HIDDEN_POST_BODY "\n", out);
+    }
+    if (body)
+        fclose(body);
+    bad = ferror(out);
+    bad |= fclose(out) != 0;
+    return bad ? -1 : 0;
+}

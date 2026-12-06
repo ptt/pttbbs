@@ -43,14 +43,21 @@ append_comment(const char *path, const char *text, const bof_create_comment_t *r
                 return errno == EROFS ? BOF_ERR_BBS_READ_ONLY :
                     BOF_ERR_COULDNT_FIND_POST;
         }
+    } else {
+        // Hiding holds it while the placeholder takes the place of the post.
+        flock(fd, LOCK_EX);
+    }
+    // Hidden since the caller checked: not after the placeholder.
+    if (bof_post_hidden_now(&req->post)) {
+        close(fd);
+        return BOF_ERR_LOCKED;
     }
     if (write(fd, text, len) != (ssize_t)len) {
         close(fd);
         return BOF_ERR_COULDNT_CREATE_COMMENT;
     }
     *size = lseek(fd, 0, SEEK_CUR);
-    if (req->bbs_lock)
-        flock(fd, LOCK_UN);
+    flock(fd, LOCK_UN);
     close(fd);
     return BOF_OK;
 }
