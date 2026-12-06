@@ -15,6 +15,13 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## nest: CONFIG_NEST 一定會開啟 CONFIG_MAILBOX
+
+`CONFIG_NEST` 現在是全部改用服務的總開關，開了就一定也開 `CONFIG_MAILBOX`（信箱由
+mailbox.svc 保管）。還沒開 `CONFIG_MAILBOX` 的站，開 `CONFIG_NEST` 之前要先照下面
+"mailbox" 一節把信箱匯入 mailbox.svc；也可以只開 `CONFIG_MAILBOX`，先換信箱。
+
+---
 ## backup: keep 預設 14、verify 預設 1,15
 
 `gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup`，`[backup]`

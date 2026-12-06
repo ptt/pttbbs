@@ -29,6 +29,10 @@ render or `sync-dir` of nest.svc reverts it, or nest.svc never learns of it.
    comments commentd has can be imported with `--commentd-db` (below).
 4. Plan to stop the cron jobs that write the files of the boards while you
    switch (see "Cron jobs").
+5. Move the mailboxes to mailbox.svc first: `CONFIG_NEST` always turns on
+   `CONFIG_MAILBOX` (`include/config.h`). A site already on
+   `CONFIG_MAILBOX` has nothing to do; else follow "mailbox" in
+   `UPDATING.md` (or `service/mailbox/RUNBOOK.md`) before step 9 below.
 
 ## Several disks (shards)
 

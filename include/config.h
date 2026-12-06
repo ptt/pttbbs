@@ -774,7 +774,12 @@
 /* CONFIG_MAILBOX: mailbox.svc keeps the mailboxes, and their files (home/<c>/
  * <id>/.DIR, M.*) are its cache, which it alone writes: mails change
  * through BoF (bof_*_private_message()). Import first with mailbox.ctl
- * import-all. Off by default. */
+ * import-all. Off by default; always on with CONFIG_NEST, which moves
+ * everything to the services (a site may turn this on first). */
+#if IS_ENABLED(CONFIG_NEST)
+#undef CONFIG_MAILBOX
+#define CONFIG_MAILBOX 1
+#endif
 
 /* CONFIG_READMARK: readmark.svc keeps the read marks of BoF
  * (bof/readmarks.c), which mbbsd uses (mbbsd/readmarks.c) instead of the
