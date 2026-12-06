@@ -653,3 +653,123 @@ func TestTouchDirRecord(t *testing.T) {
 		t.Errorf("no error for a post not in .DIR")
 	}
 }
+
+func TestSyncDirPruneMissingAllPost(t *testing.T) {
+	tempDir := t.TempDir()
+	for _, b := range []string{"A/ALLPOST", "O/Orig"} {
+		if err := os.MkdirAll(filepath.Join(tempDir, "boards", b), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engineDir := filepath.Join(tempDir, "engine")
+	engine, err := storage.OpenEngine(storage.Config{
+		BBSHome:        tempDir,
+		DataDir:        engineDir,
+		CacheDir:       filepath.Join(engineDir, "cache"),
+		FlushSeconds:   1,
+		FilterEncoding: "big5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	for _, p := range []*model.Post{
+		{Community: "Orig", PostFile: "M.1728000020.A.020", Title: "原文", CreatorName: "userA", Content: "本文\n"},
+		{Community: "ALLPOST", PostFile: "M.1728000030.A.030", Title: "自己的 (Other)", CreatorName: "userA", Content: "本文\n"},
+	} {
+		if _, err := engine.CreatePost(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allDir := filepath.Join(tempDir, "boards", "A", "ALLPOST")
+	if err := os.WriteFile(filepath.Join(tempDir, "boards", "O", "Orig", ".DIR"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Live ALLPOST: records without files of their own.
+	dirPath := filepath.Join(allDir, ".DIR")
+	if err := os.WriteFile(dirPath, bytes.Join([][]byte{
+		dirFixture{filename: "M.1728000020.A.020", owner: "userA", title: "原文 (Orig)"}.record(),
+		dirFixture{filename: "M.1728000021.A.021", owner: "userB", title: "刪了 (Orig)"}.record(),
+		dirFixture{filename: "M.1728000030.A.030", owner: "userA", title: "自己的 (Other)"}.record(),
+	}, nil), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(opts SyncDirOptions) *SyncDirStats {
+		t.Helper()
+		opts.BBSHome, opts.Board, opts.IsBig5 = tempDir, "ALLPOST", true
+		stats, err := SyncDir(engine, opts)
+		if err != nil {
+			t.Fatalf("SyncDir(%+v) failed: %v", opts, err)
+		}
+		return stats
+	}
+	// Without AllPost, every record without a file goes.
+	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); len(stats.PrunedMissing) != 2 {
+		t.Errorf("prune-missing without AllPost: %+v, want 2", stats.PrunedMissing)
+	}
+	// With it, only the one whose post is gone from its board.
+	if stats := sync(SyncDirOptions{PruneMissing: true, AllPost: "ALLPOST", DryRun: true}); len(stats.PrunedMissing) != 1 ||
+		stats.PrunedMissing[0].File != "M.1728000021.A.021" {
+		t.Errorf("prune-missing of ALLPOST: %+v", stats.PrunedMissing)
+	}
+	if stats := sync(SyncDirOptions{Rebuild: true, PruneMissing: true, AllPost: "ALLPOST", DryRun: true}); len(stats.PrunedMissing) != 1 ||
+		stats.Kept != 1 {
+		t.Errorf("rebuild prune-missing of ALLPOST: %+v", stats)
+	}
+}
+
+func TestSyncDirPruneMissingLocked(t *testing.T) {
+	tempDir := t.TempDir()
+	boardDir := filepath.Join(tempDir, "boards", "L", "LockBoard")
+	if err := os.MkdirAll(boardDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	engineDir := filepath.Join(tempDir, "engine")
+	engine, err := storage.OpenEngine(storage.Config{
+		BBSHome:        tempDir,
+		DataDir:        engineDir,
+		CacheDir:       filepath.Join(engineDir, "cache"),
+		FlushSeconds:   1,
+		FilterEncoding: "big5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	if _, err := engine.CreatePost(&model.Post{Community: "LockBoard", PostFile: "M.1728000050.A.050", Title: "在", CreatorName: "userA", Content: "本文\n"}); err != nil {
+		t.Fatal(err)
+	}
+	// Locked posts unknown to nest.svc: one with its file kept as X.*, one
+	// without any file.
+	if err := os.WriteFile(filepath.Join(boardDir, "X.1728000040.A.040"), []byte("locked\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dirPath := filepath.Join(boardDir, ".DIR")
+	if err := os.WriteFile(dirPath, bytes.Join([][]byte{
+		dirFixture{filename: "L.1728000040.A.040", owner: "userA", title: "鎖住"}.record(),
+		dirFixture{filename: "L.1728000041.A.041", owner: "userB", title: "鎖住沒檔"}.record(),
+		dirFixture{filename: "M.1728000050.A.050", owner: "userA", title: "在"}.record(),
+	}, nil), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := SyncDir(engine, SyncDirOptions{BBSHome: tempDir, Board: "LockBoard", IsBig5: true, PruneMissing: true, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != (PrunedRecord{"L.1728000041.A.041", "userB", "鎖住沒檔"}) {
+		t.Errorf("prune-missing of locked posts: %+v", stats.PrunedMissing)
+	}
+}
+
+func TestCrosspostOrigin(t *testing.T) {
+	for title, want := range map[string]string{
+		"[問卦] 標題 (Gossiping)": "Gossiping",
+		"沒有看板":                "",
+		"空的 ()":               "",
+		"路徑 (../x)":           "",
+	} {
+		if got := crosspostOrigin(title); got != want {
+			t.Errorf("crosspostOrigin(%q) = %q, want %q", title, got, want)
+		}
+	}
+}

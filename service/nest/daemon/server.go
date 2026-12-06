@@ -46,6 +46,9 @@ type ServerConfig struct {
 	SyncBoardsAtStart bool
 	// Crosspost limits the crossposts that CHECK_CROSSPOST allows.
 	Crosspost storage.CrosspostLimits
+	// AllPost is the board BN_ALLPOST, whose records may have no file of
+	// their own (see importer.SyncDirOptions.AllPost).
+	AllPost string
 }
 
 func (c ServerConfig) IsBig5() bool {
@@ -1204,6 +1207,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			Board:   parts[1],
 			IsBig5:  s.cfg.IsBig5(),
 			Users:   s.users,
+			AllPost: s.cfg.AllPost,
 			DryRun:  len(parts) >= 3 && (parts[2] == "1" || strings.ToLower(parts[2]) == "true" || strings.ToLower(parts[2]) == "dryrun"),
 		}
 		if len(parts) >= 4 && parts[3] != "-" {

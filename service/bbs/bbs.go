@@ -37,6 +37,7 @@ static int read_passwd_user(int unum, char *userid, int sz, int *firstlogin,
 }
 
 static int mailbox_enabled(void) { return IS_ENABLED(CONFIG_MAILBOX); }
+static const char *allpost_board(void) { return BN_ALLPOST; }
 
 // Stamps a new empty mail file in the home of userid (made if needed).
 static int home_mail_stamp(const char *userid, char *path, fileheader_t *fh) {
@@ -722,6 +723,9 @@ func DeliverHomeMail(userid string, owner, title, content []byte) error {
 
 // MailboxEnabled tells if mailbox.svc keeps the mailboxes (CONFIG_MAILBOX).
 func MailboxEnabled() bool { return C.mailbox_enabled() != 0 }
+
+// AllPostBoard is the board that lists the posts of all boards (BN_ALLPOST).
+func AllPostBoard() string { return C.GoString(C.allpost_board()) }
 
 // FileHeader is a fileheader_t in the memory encoding.
 type FileHeader [C.sizeof_fileheader_t]byte

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -99,6 +100,10 @@ type SyncDirOptions struct {
 	// have and whose article file is gone: they can never be imported, and
 	// nest.svc can neither show nor delete them. Deleted ones are Prune's.
 	PruneMissing bool
+	// AllPost names the board (BN_ALLPOST) whose records may have no file
+	// of their own, as they show the post on the board of origin (at the
+	// end of the title): PruneMissing drops them only if that is gone too.
+	AllPost string
 	// Users resolves the authors of the posts that Rebuild imports.
 	Users UserResolver
 }
@@ -394,7 +399,7 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 			continue
 		}
 		if p == nil && opts.PruneMissing {
-			if r, ok := missingRecord(old, boardDir, opts.IsBig5); ok {
+			if r, ok := missingRecord(st, opts, old, boardDir); ok {
 				stats.PrunedMissing = append(stats.PrunedMissing, r)
 				continue
 			}
@@ -596,7 +601,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 		}
 		seen[key] = true
 		if opts.PruneMissing {
-			if r, ok := missingRecord(rec, boardDir, opts.IsBig5); ok {
+			if r, ok := missingRecord(st, opts, rec, boardDir); ok {
 				prunedMissing = append(prunedMissing, r)
 				continue
 			}
@@ -630,20 +635,66 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 }
 
 // missingRecord returns the .DIR record rec if it is of a post (not marked
-// deleted) whose article file is not in boardDir (see PruneMissing).
-func missingRecord(rec []byte, boardDir string, isBig5 bool) (PrunedRecord, bool) {
+// deleted) whose article file is not in boardDir (see PruneMissing). A
+// locked post (L.* in .DIR) is looked for as X.* and L.*, as prepareRecord
+// does.
+func missingRecord(st storage.Storage, opts SyncDirOptions, rec []byte, boardDir string) (PrunedRecord, bool) {
 	job, ok := prepareRecord(rec, boardDir, true)
 	if !ok || job.deleted {
 		return PrunedRecord{}, false
 	}
-	decodeRecord(job.fhdr, isBig5)
+	decodeRecord(job.fhdr, opts.IsBig5)
 	if isDeletedTitle(job.fhdr.Title) {
 		return PrunedRecord{}, false
 	}
 	if _, err := os.Stat(job.articlePath); !os.IsNotExist(err) {
 		return PrunedRecord{}, false
 	}
-	return PrunedRecord{File: job.fhdr.Filename, Owner: job.fhdr.Owner, Title: job.fhdr.Title}, true
+	if opts.AllPost != "" && strings.EqualFold(opts.Board, opts.AllPost) &&
+		originExists(st, opts.BBSHome, crosspostOrigin(job.fhdr.Title), job.fhdr.Filename) {
+		return PrunedRecord{}, false
+	}
+	// The name in .DIR (e.g. L.* of a locked post), as listed.
+	name := cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename])
+	return PrunedRecord{File: name, Owner: job.fhdr.Owner, Title: job.fhdr.Title}, true
+}
+
+// crosspostOrigin returns the board at the end of the title of a record of
+// ALLPOST ("... (board)"), or "" (as bof_bbs_crosspost_origin()).
+func crosspostOrigin(title string) string {
+	if !strings.HasSuffix(title, ")") {
+		return ""
+	}
+	i := strings.LastIndexByte(title, '(')
+	if i < 0 {
+		return ""
+	}
+	board := title[i+1 : len(title)-1]
+	if board == "" || len(board) > 12 || strings.ContainsAny(board, "/. ") {
+		return ""
+	}
+	return board
+}
+
+// originExists tells if the post of file name file still is on board, in
+// nest.svc (not deleted) or as a file.
+func originExists(st storage.Storage, bbsHome, board, file string) bool {
+	if board == "" {
+		return false
+	}
+	if p, err := st.GetPostByCommunityFile(board, file); err == nil && p != nil {
+		return !p.DeletedOrRemoved()
+	}
+	dir, err := LocateBoardDir(bbsHome, board)
+	if err != nil {
+		return false
+	}
+	for _, name := range []string{file, model.LockedFileName(file), model.LockedListName(file)} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // rebuildDir writes .DIR from posts (see SyncDirOptions.Rebuild), plus the

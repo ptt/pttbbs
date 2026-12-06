@@ -282,6 +282,7 @@ func main() {
 			PostMax:      svcConf.CrosspostPostMax,
 			ExemptBoards: svcConf.CrosspostExemptBoards,
 		},
+		AllPost: bbs.AllPostBoard(),
 	}, st)
 
 	if err := srv.Start(); err != nil {

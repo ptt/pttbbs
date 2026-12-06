@@ -630,8 +630,11 @@ board may be days older), so choose the day by the nest.svc backup.
 - **Records without content**: a record of `.DIR` whose article file was
   already gone when the board was imported is not in nest.svc, so nobody
   can read or delete it, and `--rebuild` keeps it. `--prune-missing` drops
-  such records (not those marked deleted) and lists them; check with
-  `--dry-run` first:
+  such records (not those marked deleted) and lists them; a locked post
+  (`L.*`) counts as there if its `X.*` or `L.*` file is. Records of ALLPOST
+  (`BN_ALLPOST`) have no file of their own with a live ALLPOST: they go
+  only if the post on the board at the end of their title is gone too.
+  Check with `--dry-run` first:
   ```
   nest.ctl sync-dir --all --prune-missing --dry-run
   nest.ctl sync-dir --all --prune-missing
