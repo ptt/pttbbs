@@ -23,6 +23,7 @@ void sethomefile(char *buf, const char *userid, const char *fname);
 void setuserhashedfile(char *buf, const char *filename);
 int  bpath_to_brdname(const char *path, char *name, size_t sz);
 int  bfile_to_brdname(const char *file, char *name, size_t sz);
+int  hpath_to_userid(const char *path, char *userid, size_t sz);
 // setuserfile
 
 /* scratch.c: files of this process, in tmp/<pid>/ (see DIR_SCRATCH) */

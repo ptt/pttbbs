@@ -158,6 +158,31 @@ bpath_to_brdname(const char *path, char *name, size_t sz)
 }
 
 /*
+ * As bpath_to_brdname(), for the directory of a mailbox (home/<c>/<userid>):
+ * with mailbox.svc (CONFIG_MAILBOX) its list is the cache of mailbox.svc.
+ * Copies the userid into userid (sz bytes).
+ */
+int
+hpath_to_userid(const char *path, char *userid, size_t sz)
+{
+    char real[PATH_MAX], base[PATH_MAX];
+    const char *p;
+    size_t n;
+
+    if (!realpath(path, real) || !realpath(BBSHOME "/home", base))
+        return 0;
+    n = strlen(base);
+    if (strncmp(real, base, n) != 0 || real[n] != '/')
+        return 0;
+    p = real + n + 1;
+    if (!p[0] || p[1] != '/' || !p[2] || strchr(p + 2, '/'))
+        return 0;
+    if (strlcpy(userid, p + 2, sz) >= sz)
+        return 0;
+    return 1;
+}
+
+/*
  * As bpath_to_brdname(), for a file (that may not exist yet), e.g. a .DIR:
  * whether it is in the directory of a board.
  */

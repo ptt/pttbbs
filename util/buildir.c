@@ -32,6 +32,27 @@ rebuild_board(const char *path)
     return 1;
 }
 
+// With mailbox.svc (CONFIG_MAILBOX), the list of a mailbox is its cache and
+// the mail files may be gone (prune-files): made again from mailbox.svc.
+// Returns 1 if path was a mailbox.
+static int
+rebuild_mailbox(const char *path)
+{
+    char userid[IDLEN + 1];
+    bof_actor_t sys = { .name = "system" };
+    bof_error_t err;
+
+    if (!IS_ENABLED(CONFIG_MAILBOX) ||
+        !hpath_to_userid(path, userid, sizeof(userid)))
+        return 0;
+    if ((err = bof_bbs_rebuild_mailbox(&sys, userid)) != BOF_OK)
+        fprintf(stderr, "%s: could not rebuild the mailbox from mailbox.svc: %s\n",
+                path, bof_error_name(err));
+    else
+        printf("%s: rebuilt from mailbox.svc\n", path);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     int k;
@@ -46,7 +67,7 @@ int main(int argc, char **argv)
 	char *ptr, path[MAXPATHLEN];
 	struct dirent **dirlist;
 	
-	if (rebuild_board(argv[k]))
+	if (rebuild_board(argv[k]) || rebuild_mailbox(argv[k]))
 	    continue;
 	sprintf(path, "%s/.DIR", argv[k]);
 	if((fdir = OpenCreate(path, O_WRONLY | O_TRUNC)) == -1) {

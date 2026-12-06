@@ -472,6 +472,20 @@ static int is_mail_path(const char *path)
     return 0;
 }
 
+/* Whether path is the list of a mailbox (home/X/<userid>/.DIR). */
+static int is_mailbox_dir(const char *path)
+{
+    const char *base = strrchr(path, '/');
+
+    if (!base || strcmp(base + 1, FN_DIR) != 0 || !is_mail_path(path))
+        return 0;
+    for (const char *p = path; (p = strstr(p, "home/")) != NULL; p++)
+        if ((p == path || p[-1] == '/') && p[6] == '/' &&
+            strchr(p + 7, '/') == base)
+            return 1;
+    return 0;
+}
+
 /* Repairs are written at record_offset; *drop (--prune-missing) leaves the
  * record out, and the caller rewrites the .DIR. */
 static void process_record(fileheader_t *fh, const char *dir_path, int rec_idx,
@@ -842,6 +856,11 @@ static void scan_dir_file(const char *dir_path, section_stats_t *stats)
             fprintf(stderr, "[WARN] Cannot stat %s: %s\n", dir_path, strerror(errno));
         return;
     }
+
+    /* With mailbox.svc the list of a mailbox is its cache, keyed by the
+     * file names, and the mail files may be gone (prune-files). */
+    if (IS_ENABLED(CONFIG_MAILBOX) && is_mailbox_dir(dir_path))
+        return;
 
     stats->total_dirs++;
 

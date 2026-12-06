@@ -191,10 +191,10 @@ are comments and the list shows their score.
 | Tool | With nest.svc |
 |---|---|
 | `util/expire` | Purges expired posts through BoF (`bof_purge_posts`), as before. |
-| `util/redir` | Purges the posts of a board through BoF. With `-e`, a post whose file is missing is kept if nest.svc still has it (the file is just not rendered yet). |
-| `util/buildir` | On a board directory, makes the list again from nest.svc (as `nest.ctl sync-dir <board> --rebuild`) instead of from the files. Other directories (mail, gem areas in `man/`) as before. |
+| `util/redir` | Purges the posts of a board through BoF. With `-e`, a post whose file is missing is kept if nest.svc still has it (the file is just not rendered yet). With `CONFIG_MAILBOX` it refuses mailboxes (`home/<c>/<id>`): use `mailbox.ctl search-mails -delete`. |
+| `util/buildir` | On a board directory, makes the list again from nest.svc (as `nest.ctl sync-dir <board> --rebuild`) instead of from the files. With `CONFIG_MAILBOX`, a mailbox (`home/<c>/<id>`) is made again from mailbox.svc (as `mailbox.ctl render <id>`). Other directories (gem areas in `man/`) as before. |
 | `util/buildir2`, `util/mergedir2` | Refuse to write their output into a board directory. To restore posts from a backup, import them into nest.svc (`nest.ctl import-board`) and run `nest.ctl sync-dir <board> --rebuild`. |
-| `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Mail and gem area lists are repaired as before. |
+| `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Gem area lists are repaired as before; with `CONFIG_MAILBOX` the lists of mailboxes are skipped (they are mailbox.svc's cache, and `mailbox.ctl prune-files` removes their files). |
 | `util/viewdir` | Read-only by default when built with `CONFIG_NEST` (`L` does nothing); mbbsd sets FILE_SOLVED through BoF. |
 | `util/initbbs`, `util/merge_board`, `upgrade/board_split_title`, `upgrade/migrate_board_moderators` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
 
