@@ -15,6 +15,27 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## 鎖文改為 FILE_HIDE：紀錄不再改名成 L.*
+
+鎖文（BoF 叫隱藏，`bof_bbs_hide_post()`）不再把 `.DIR` 紀錄改名成 `L.<stamp>`，而是保留
+`M.<stamp>` 並設 `FILE_HIDE`（`0x0020`，看板上原本是已經沒在用的 `FILE_BID`）；內容照舊移到
+`X.<stamp>`，照檔名讀檔的程式（ALLPOST、pttweb、沒同步的 mbbsd）讀不到。AID、nest.svc、
+`sync-dir` 都只認 `M.*`。Lemmy 介面把隱藏的文章當成 removed；Lemmy 的 LockPost 之後另外做。
+
+```bash
+make -C upgrade hide_locked_posts
+# 停站後：先 dry run 看數量，再 -w
+upgrade/hide_locked_posts
+upgrade/hide_locked_posts -w
+# 換上新的 mbbsd、nest.svc、nest.ctl 再開站
+```
+
+> - 一定要在新版 mbbsd 開站前跑：還帶著 `FILE_BID` 的舊紀錄會被當成隱藏，工具會把它們清掉。
+> - 開了 `CONFIG_NEST` 時 nest.svc 要先換新版（`HIDE_POST_FILE`），工具經 BoF 寫入。
+> - 內容已經不見的 `L.*` 紀錄工具會跳過並列出，用 `nest.ctl sync-dir --prune-missing` 清。
+> - 板主仍然讀不到被鎖文章的內容；鎖文時的全文照舊寄給板主並發到 PoliceLog。
+
+---
 ## 刪文保留記錄只看 SAFE_ARTICLE_DELETE_NUSER
 
 `CONFIG_SAFE_ARTICLE_DELETE` 拿掉了：刪文時要不要在 `.DIR` 留下「已刪除」的記錄

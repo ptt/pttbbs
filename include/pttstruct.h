@@ -322,8 +322,7 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
 #define FILE_BOTTOM     0x0008  /* push_bottom,  non-mail */
 #define FILE_MULTI      0x0008  /* multi send,   mail only */
 #define FILE_SOLVED     0x0010  /* problem solved, sysop/BM non-mail only */
-#define FILE_HIDE       0x0020  /* hide,	in announce */
-#define FILE_BID        0x0020  /* bid,		in non-announce */
+#define FILE_HIDE       0x0020  /* hidden: in announce; a locked post */
 #define FILE_BM         0x0040  /* BM only,	in announce */
 #define FILE_PETITION   0x0040  /* for petition, in non-announce */
 #define FILE_ANONYMOUS  0x0080  /* anonymous file */
@@ -333,8 +332,7 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
  * please help verify and finish these.
  */
 /* modes to invalid multi.money */
-#define INVALIDMONEY_MODES (FILE_ANONYMOUS | FILE_DIGEST | \
-                            FILE_PETITION | FILE_BID)
+#define INVALIDMONEY_MODES (FILE_ANONYMOUS | FILE_DIGEST | FILE_PETITION)
 
 
 #define STRLEN     80             /* Length of most string data */

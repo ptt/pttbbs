@@ -345,7 +345,7 @@ GetWebUrl(const boardheader_t *bp, const fileheader_t *fhdr, char *buf,
     ext = "";
 #endif
 
-    if (!fhdr || !*fhdr->filename || *fhdr->filename == 'L' ||
+    if (!fhdr || !*fhdr->filename || bof_bbs_post_hidden(fhdr) ||
         *fhdr->filename == '.')
 	return 0;
 
@@ -670,7 +670,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
 
     title =  subject_ex(ent->title, &title_type);
 
-    if (ent->filename[0] == 'L')
+    if (bof_bbs_post_hidden(ent))
         title_type = SUBJECT_LOCKED;
 
     if (iscorpse)
@@ -1732,7 +1732,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     if (fhdr->filemode & FILE_PETITION)
 	return DONOTHING;
 
-    if (fhdr->filename[0] == '.')
+    if (fhdr->filename[0] == '.' || bof_bbs_post_hidden(fhdr))
 	return DONOTHING;
 
     // user and permission check
@@ -1953,7 +1953,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
 
 int
 forward_post(int ent GCC_UNUSED, fileheader_t * fhdr, const char *direct) {
-    if (fhdr->filename[0] == '.' || fhdr->filename[0] == 'L')
+    if (fhdr->filename[0] == '.' || bof_bbs_post_hidden(fhdr))
         return DONOTHING;
 
 #ifdef QUERY_ARTICLE_URL
@@ -2074,8 +2074,8 @@ cross_post(int ent, fileheader_t * fhdr, const char *direct)
     if (bp && (bp->brdattr & BRD_PETITION) )
 	return DONOTHING;
 
-    // if file is SAFE_DELETED, skip it.
-    if (fhdr->owner[0] == '-')
+    // if file is SAFE_DELETED or hidden, skip it.
+    if (fhdr->owner[0] == '-' || bof_bbs_post_hidden(fhdr))
 	return DONOTHING;
 
     if (fhdr->filemode & FILE_SUSPICIOUS)
@@ -2444,7 +2444,7 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
     int             more_result;
     int             live_bid = currbid;
 
-    if (fhdr->owner[0] == '-' || fhdr->filename[0] == 'L' || !fhdr->filename[0])
+    if (fhdr->owner[0] == '-' || bof_bbs_post_hidden(fhdr) || !fhdr->filename[0])
 	return READ_SKIP;
 
     STATINC(STAT_READPOST);
@@ -2778,7 +2778,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 	bp = getbcache(currbid);
 	if ((bp->brdattr & BRD_PETITION) ||
 	    (fhdr->filemode & FILE_PETITION) ||
-	    fhdr->filename[0] == 'L')		// locked
+	    bof_bbs_post_hidden(fhdr))		// locked
 	    return DONOTHING;
 
 	// owners need the same permission as edit_post
@@ -2992,7 +2992,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
     bp = getbcache(currbid);
 
-    if (fhdr->filename[0] == 'L' ||
+    if (bof_bbs_post_hidden(fhdr) ||
         ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
 	vmsg("抱歉, 禁止" COMMENT_STR);
 	return FULLUPDATE;
@@ -3514,7 +3514,7 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("本板未開放評分");
 	return FULLUPDATE;
     }
-    if (fhdr->filename[0] == 'L' ||
+    if (bof_bbs_post_hidden(fhdr) ||
         ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
 	vmsg("抱歉, 禁止評分");
 	return FULLUPDATE;
@@ -3939,7 +3939,6 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 	return DONOTHING;
     }
 
-    if (fhdr->filename[0]=='L') fhdr->filename[0]='M';
 
     // Ask in a full screen form, below the post to delete.
     show_post_line(modlog_form(currboard, not_owned ? "移除文章" : "刪除文章"),
@@ -4263,8 +4262,9 @@ show_filename(int ent GCC_UNUSED, const fileheader_t * fhdr,
     return PART_REDRAW;
 }
 
+// Locks a post, as PTT calls it: hides it (bof_bbs_hide_post()).
 static int
-lock_post(int ent, fileheader_t * fhdr, const char *direct)
+hide_post(int ent, fileheader_t * fhdr, const char *direct)
 {
     char genbuf[PATHLEN] = "";
     int i;
@@ -4277,7 +4277,7 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
 
     bp = getbcache(currbid);
     assert(bp);
-    /* The record as it is, for bof_lock_post (fhdr gets the new one). */
+    /* The record as it is, for bof_bbs_hide_post (fhdr gets the new one). */
     fileheader_t orig = *fhdr;
 
     // In case idiots do this in ALLPOST...
@@ -4287,7 +4287,8 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
 
-    if (fhdr->filename[0]=='M') {
+    int hidden = bof_bbs_post_hidden(fhdr);
+    if (!hidden) {
 	if (!HasUserPerm(PERM_SYSOP | PERM_POLICE)) {
             vmsg("站長或特殊管理人員才可進行鎖定。板主只能解除鎖定。");
 	    return FULLUPDATE;
@@ -4320,7 +4321,7 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
 
         post_policelog2(currboard, fhdr->title, "鎖文", genbuf, 1, fn1);
 
-    } else if (fhdr->filename[0]=='L') {
+    } else {
 	int y = show_post_line(modlog_form(currboard, "解除鎖定文章"), NULL,
 			       ent, fhdr) + 1;
 	bof_modlog_add_post(bof_modlog_init(&log, "解除鎖定文章"), fhdr);
@@ -4331,21 +4332,18 @@ lock_post(int ent, fileheader_t * fhdr, const char *direct)
 	if (ans[0] != 'y')
 	    return FULLUPDATE;
         post_policelog(currboard, fhdr->title, "鎖文", genbuf, 0);
-    } else {
-        vmsg("無法進行鎖定或解除。");
-        return FULLUPDATE;
     }
-    // bof renames the record (M <-> L) and the file (M <-> X), and puts
-    // it in the modlog (as police, also recorded in BN_POLICELOG).
+    // bof sets FILE_HIDE and moves the content away from the name of the
+    // post, and puts it in the modlog (as police, also in BN_POLICELOG).
     bof_actor_t me = mbbsd_actor(currboard, true);
-    bof_lock_post_t req = {
+    bof_bbs_hide_post_t req = {
         .post = bof_ref(direct, ent, &orig),
-        .locked = orig.filename[0] == 'M',
+        .hidden = !hidden,
         .reason = genbuf,  // "" to unlock
         .bbs_modlog = &log,
     };
     bof_post_response_t res = { .bbs_header = fhdr };
-    if (bof_lock_post(&me, &req, &res) != BOF_OK) {
+    if (bof_bbs_hide_post(&me, &req, &res) != BOF_OK) {
         *fhdr = orig;
         vmsg(bof_fail_msg("無法進行鎖定或解除，請重新進入看板後再試一次。"));
         return FULLUPDATE;
@@ -5195,7 +5193,7 @@ pin_post_feature(const char *direct, int ent, const fileheader_t *old_fhdr,
 static int
 pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
 {
-    if (!CBRD_IS_BM() || old_fhdr->filename[0] == 'L')
+    if (!CBRD_IS_BM() || bof_bbs_post_hidden(old_fhdr))
         return DONOTHING;
 
     assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
@@ -5450,7 +5448,7 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
 
     if (!CBRD_IS_BM()) {
         if (HasUserPerm(PERM_POLICE))
-            return lock_post(ent, fhdr, direct);
+            return hide_post(ent, fhdr, direct);
         else
             return DONOTHING;
     }
@@ -5465,7 +5463,7 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
             break;
 
         case 'e':
-            lock_post(ent, fhdr, direct);
+            hide_post(ent, fhdr, direct);
             break;
 
 #if !IS_ENABLED(CONFIG_COMMENT_EDIT)

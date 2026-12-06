@@ -191,17 +191,16 @@ from(const bof_actor_t *actor)
     return actor && actor->from && *actor->from ? actor->from : "-";
 }
 
-// The file of a post in the board. A locked post (L. in its record) is
-// kept in X.: nest.svc writes it there (BoardFilePath), as the files
-// backend renames it (bof_fs_lock_post()). nest.svc itself takes either
-// name of the post.
+// The file of a post in its board: X.<stamp> for a hidden post, as
+// nest.svc writes it (BoardFilePath) and the files backend moves it
+// (bof_fs_bbs_hide_post()).
 static void
 post_path(char *path, const bof_post_ref_t *post)
 {
     char name[sizeof(post->bbs_header->filename)];
 
     strlcpy(name, post->bbs_header->filename, sizeof(name));
-    if (name[0] == 'L' && name[1] == '.')
+    if (bof_bbs_post_hidden(post->bbs_header) && name[1] == '.')
         name[0] = 'X';
     setdirpath(path, post->bbs_dir, name);
 }
@@ -1229,18 +1228,18 @@ nest_list_archived_posts(void *ctx GCC_UNUSED,
 }
 
 static bof_error_t
-nest_lock_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
-             const bof_lock_post_t *req, bof_post_response_t *out)
+nest_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+               const bof_bbs_hide_post_t *req, bof_post_response_t *out)
 {
     const bof_post_ref_t *post = &req->post;
 
     if (!valid(post))
         return BOF_ERR_INVALID_BODY_FIELD;
     // nest.svc takes the M. or L. name of the post.
-    if (!svc_cmd(NULL, 0, "LOCK_POST_FILE %s %s %d\n", post->community,
-                 post->bbs_header->filename, req->locked ? 1 : 0))
+    if (!svc_cmd(NULL, 0, "HIDE_POST_FILE %s %s %d\n", post->community,
+                 post->bbs_header->filename, req->hidden ? 1 : 0))
         return BOF_ERR_COULDNT_UPDATE_POST;
-    return bof_fs_lock_post(NULL, actor, req, out);
+    return bof_fs_bbs_hide_post(NULL, actor, req, out);
 }
 
 static bof_error_t nest_get_comments(void *ctx, const bof_get_comments_t *req,
@@ -2746,7 +2745,7 @@ const bof_community_ops_t bof_community_nest = {
     .remove_posts = nest_remove_posts,
     .purge_posts = nest_purge_posts,
     .restore_post = nest_restore_post,
-    .lock_post = nest_lock_post,
+    .hide_post = nest_hide_post,
     .feature_post = nest_feature_post,
     .set_post_modes = nest_set_post_modes,
     .reset_post_score = nest_reset_post_score,

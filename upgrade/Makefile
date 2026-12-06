@@ -38,6 +38,9 @@ digest_to_gem: digest_to_gem.c
 # It purges and puts back posts through BoF.
 fix_g_posts: fix_g_posts.c
 fix_g_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
+# It hides the locked posts through BoF.
+hide_locked_posts: hide_locked_posts.c
+hide_locked_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 stamp_user_lists: stamp_user_lists.c
 
 #$(SRCROOT)/include/var.h: $(SRCROOT)/mbbsd/var.c

@@ -641,7 +641,7 @@ typedef struct bof_remove_post_t {
     const char *reason;     /* also appended to the archived post */
     int bbs_keep_record;    /* as in bof_delete_post_t */
     const char *bbs_title;  /* NULL or "": the default for removed posts */
-    /* The record for the modlog (see bof_lock_post_t), and the one to write
+    /* The record for the modlog (see bof_bbs_hide_post_t), and the one to write
      * instead if the content could not be archived (e.g. a bad post is
      * not given then); NULL: bbs_modlog. */
     const struct bof_modlog_t *bbs_modlog;
@@ -995,7 +995,7 @@ typedef struct bof_bbs_restore_post_t {
     const char *bbs_dir;
     const struct fileheader_t *bbs_archived;  /* its record in the archive */
     const char *reason;                       /* may be NULL */
-    const struct bof_modlog_t *bbs_modlog;    /* see bof_lock_post_t */
+    const struct bof_modlog_t *bbs_modlog;    /* see bof_bbs_hide_post_t */
 } bof_bbs_restore_post_t;
 
 bof_error_t bof_bbs_restore_post(const bof_actor_t *actor,
@@ -1026,7 +1026,7 @@ typedef struct bof_edit_post_t {
      * revisions at all; Discourse (post_revisions) skips them for such
      * changes too. */
     int bbs_no_revision;
-    /* BBS: for a change by moderators, as in bof_lock_post_t (no reason). */
+    /* BBS: for a change by moderators, as in bof_bbs_hide_post_t (no reason). */
     const struct bof_modlog_t *bbs_modlog;
     /* BBS: the "edited by ..." line of the site signature: nest.svc keeps
      * it there, apart from the body, in place of those of the edits
@@ -1051,22 +1051,31 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
                                    const bof_bbs_set_post_modes_t *req,
                                    bof_post_response_t *out);
 
-/* Lemmy's LockPost. A locked PTT post takes no comments and its content is
- * hidden: its record is named L.<stamp> and its file X.<stamp>. Locking a
- * locked post (or unlocking an unlocked one) does nothing. */
-typedef struct bof_lock_post_t {
+/* BBS: hides a post (what PTT calls locking it) or shows it again: nobody
+ * reads or comments on a hidden post, and Lemmy clients see it removed.
+ * Not Lemmy's LockPost, which only closes a post to comments. Its record
+ * keeps its name and gets FILE_HIDE; its content leaves the name of the
+ * post (the files backend keeps it as X.<stamp>), so that nothing reading
+ * files by name finds it. Hiding a hidden post (or showing a shown one)
+ * does nothing, but turns a record of an older lock (L.<stamp>) into one
+ * with FILE_HIDE. */
+typedef struct bof_bbs_hide_post_t {
     bof_post_ref_t post;
-    int locked;
+    int hidden;
     const char *reason;        /* may be NULL */
     /* BBS: the record of this action for the modlog of the board, written
      * when it is done (as Lemmy writes a mod_* row with the action), with
      * the reason. NULL: not recorded. */
     const struct bof_modlog_t *bbs_modlog;
-} bof_lock_post_t;
+} bof_bbs_hide_post_t;
 
-bof_error_t bof_lock_post(const bof_actor_t *actor,
-                          const bof_lock_post_t *req,
-                          bof_post_response_t *out);
+bof_error_t bof_bbs_hide_post(const bof_actor_t *actor,
+                              const bof_bbs_hide_post_t *req,
+                              bof_post_response_t *out);
+
+/* BBS: whether the record fh is of a hidden post: FILE_HIDE, or the name
+ * of an older lock (L.<stamp>). */
+int bof_bbs_post_hidden(const struct fileheader_t *fh);
 
 /* Lemmy's FeaturePost, with feature_type Community: PTT's posts pinned to
  * the bottom of a board (FILE_BOTTOM; a pinned post is also marked). This
@@ -1607,7 +1616,7 @@ bof_error_t bof_resolve_report(const bof_actor_t *actor,
 /* BBS: resolves (or opens again) every report of a post and its comments
  * (bbs_floor 0), or of the comment at bbs_floor; *count (if not NULL) gets
  * how many changed. Lemmy resolves the reports of what is removed this
- * way (bof does so after bof_remove_post(), bof_lock_post() and
+ * way (bof does so after bof_remove_post(), bof_bbs_hide_post() and
  * bof_remove_comment()); PTT also lets moderators resolve those of an item
  * at once. For moderators. */
 typedef struct bof_bbs_resolve_item_reports_t {

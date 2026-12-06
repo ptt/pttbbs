@@ -22,8 +22,8 @@ count_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
 }
 
 static bof_error_t
-count_lock_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
-                const bof_lock_post_t *req GCC_UNUSED,
+count_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
+                const bof_bbs_hide_post_t *req GCC_UNUSED,
                 bof_post_response_t *out GCC_UNUSED)
 {
     writes++;
@@ -48,7 +48,7 @@ kept_find_post(void *ctx GCC_UNUSED, const bof_post_key_t *key,
 static const bof_community_ops_t counting_ops = {
     .name = "counting",
     .edit_post = count_edit_post,
-    .lock_post = count_lock_post,
+    .hide_post = count_hide_post,
     .find_post = kept_find_post,
 };
 
@@ -286,10 +286,10 @@ test_rules(void)
     bof_community_set(&counting_ops, NULL);
     writes = 0;
     bof_actor_t me = { .name = "other", .bbs_person = &other };
-    bof_lock_post_t lock = {
-        .post = { .community = "Alpha", .bbs_header = &post }, .locked = 1,
+    bof_bbs_hide_post_t lock = {
+        .post = { .community = "Alpha", .bbs_header = &post }, .hidden = 1,
     };
-    EXPECT_INT(bof_lock_post(&me, &lock, NULL), BOF_ERR_NOT_A_MODERATOR);
+    EXPECT_INT(bof_bbs_hide_post(&me, &lock, NULL), BOF_ERR_NOT_A_MODERATOR);
     bof_edit_post_t edit = { .post = lock.post, .name = "new title" };
     EXPECT_INT(bof_edit_post(&me, &edit, NULL),
                BOF_ERR_NO_POST_EDIT_ALLOWED);
@@ -336,7 +336,7 @@ test_rules(void)
     // None of them got to the backend; the moderator does.
     EXPECT_INT(writes, 0);
     me.bbs_person = &mod;
-    EXPECT_OK(bof_lock_post(&me, &lock, NULL));
+    EXPECT_OK(bof_bbs_hide_post(&me, &lock, NULL));
     EXPECT_INT(writes, 1);
     bof_community_reset();
 }

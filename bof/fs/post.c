@@ -151,46 +151,76 @@ valid_ref(const bof_post_ref_t *post)
     return post->bbs_dir && fh && post->bbs_index > 0 && fh->filename[0];
 }
 
+// Renames the file of the post fh in dir from the first of the names with
+// the prefixes in from that exists to prefix to, unless that exists. *moved
+// gets the old path, or "".
+static int
+move_post_file(const char *dir, const fileheader_t *fh, const char *from,
+               char to, char *moved, size_t sz)
+{
+    char name[FNLEN + 1], src[PATHLEN], dst[PATHLEN];
+
+    *moved = '\0';
+    strlcpy(name, fh->filename, sizeof(name));
+    name[0] = to;
+    setdirpath(dst, dir, name);
+    if (access(dst, F_OK) == 0)
+        return 0;
+    for (; *from; from++) {
+        name[0] = *from;
+        setdirpath(src, dir, name);
+        if (access(src, F_OK) != 0)
+            continue;
+        if (Rename(src, dst) != 0)
+            return -1;
+        strlcpy(moved, src, sz);
+        return 0;
+    }
+    return 0;
+}
+
 bof_error_t
-bof_fs_lock_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
-                 const bof_lock_post_t *req, bof_post_response_t *out)
+bof_fs_bbs_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
+                     const bof_bbs_hide_post_t *req, bof_post_response_t *out)
 {
     const bof_post_ref_t *post = &req->post;
     const fileheader_t *fh = post->bbs_header;
     fileheader_t updated;
-    char from[PATHLEN], to[PATHLEN];
-    int moved = 0;
+    char moved[PATHLEN], back[PATHLEN];
+    int legacy, hidden;
 
     if (!valid_ref(post))
         return BOF_ERR_INVALID_BODY_FIELD;
-    // Already as asked.
-    if ((req->locked && fh->filename[0] == 'L') ||
-        (!req->locked && fh->filename[0] == 'M')) {
+    // An older lock named the record L.<stamp>, and its file X.<stamp> (or
+    // left it as L.<stamp>): it becomes M.<stamp> with FILE_HIDE.
+    legacy = fh->filename[0] == 'L' && fh->filename[1] == '.';
+    hidden = bof_bbs_post_hidden(fh);
+    if (hidden == !!req->hidden && !legacy) {
         if (out && out->bbs_header)
             *out->bbs_header = *fh;
         return BOF_OK;
     }
-    if (fh->filename[0] != (req->locked ? 'M' : 'L'))
+    if (fh->filename[0] != 'M' && !legacy)
         return BOF_ERR_INVALID_BODY_FIELD;
 
-    // The file of a locked post is X.<stamp>: code that doesn't know
-    // locked posts must not read it as L.<stamp> (older locks did not
-    // rename it, so unlocking leaves those alone).
+    // The content of a hidden post is X.<stamp>, so that nothing reading
+    // the post by its name finds it. Moved before the record changes.
+    if (move_post_file(post->bbs_dir, fh, req->hidden ? "ML" : "XL",
+                       req->hidden ? 'X' : 'M', moved, sizeof(moved)) != 0)
+        return BOF_ERR_COULDNT_UPDATE_POST;
     updated = *fh;
-    updated.filename[0] = req->locked ? 'M' : 'X';
-    setdirpath(from, post->bbs_dir, updated.filename);
-    updated.filename[0] = req->locked ? 'X' : 'M';
-    setdirpath(to, post->bbs_dir, updated.filename);
-    if (access(from, F_OK) == 0) {
-        if (Rename(from, to) != 0)
-            return BOF_ERR_COULDNT_UPDATE_POST;
-        moved = 1;
-    }
-    updated.filename[0] = req->locked ? 'L' : 'M';
+    updated.filename[0] = 'M';
+    if (req->hidden)
+        updated.filemode |= FILE_HIDE;
+    else
+        updated.filemode &= ~FILE_HIDE;
     if (substitute_fileheader(post->bbs_dir, fh, &updated,
                               post->bbs_index) != 0) {
-        if (moved)
-            Rename(to, from);
+        if (*moved) {
+            setdirpath(back, post->bbs_dir, fh->filename);
+            back[strlen(back) - strlen(fh->filename)] = req->hidden ? 'X' : 'M';
+            Rename(back, moved);
+        }
         return BOF_ERR_COULDNT_FIND_POST;
     }
     if (out && out->bbs_header)

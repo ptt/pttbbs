@@ -63,4 +63,11 @@ alone unless -d, and those whose content is nowhere unless -x. Dry
 run unless -w; it writes through BoF (nest.svc
 imports the posts) and reads the gem area through gem.svc.
 
+hide_locked_posts turns the records of locked posts (L.* in .DIR, the file
+X.*) into M.* with FILE_HIDE, as BoF keeps them now (bof_bbs_hide_post()),
+and clears FILE_HIDE from the other records: on boards it was FILE_BID,
+which nothing sets since bidding went away. Run it with the BBS stopped,
+before the new mbbsd; dry run unless -w; it writes through BoF (nest.svc
+follows).
+
 See docs/guide/nest_migration.md.

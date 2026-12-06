@@ -33,7 +33,7 @@ BOF_FS_WRITE(remove_post, bof_remove_post_t, bof_post_result_t);
 BOF_FS_WRITE(remove_posts, bof_remove_posts_t, int);
 BOF_FS_WRITE(purge_posts, bof_purge_posts_t, int);
 BOF_FS_WRITE(bbs_restore_post, bof_bbs_restore_post_t, bof_post_response_t);
-BOF_FS_WRITE(lock_post, bof_lock_post_t, bof_post_response_t);
+BOF_FS_WRITE(bbs_hide_post, bof_bbs_hide_post_t, bof_post_response_t);
 BOF_FS_WRITE(feature_post, bof_feature_post_t, bof_post_response_t);
 BOF_FS_WRITE(bbs_set_post_modes, bof_bbs_set_post_modes_t,
              bof_post_response_t);

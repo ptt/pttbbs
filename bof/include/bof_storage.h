@@ -66,8 +66,8 @@ typedef struct bof_community_ops_t {
     bof_error_t (*restore_post)(void *ctx, const bof_actor_t *actor,
                                 const bof_bbs_restore_post_t *req,
                                 bof_post_response_t *out);
-    bof_error_t (*lock_post)(void *ctx, const bof_actor_t *actor,
-                             const bof_lock_post_t *req,
+    bof_error_t (*hide_post)(void *ctx, const bof_actor_t *actor,
+                             const bof_bbs_hide_post_t *req,
                              bof_post_response_t *out);
     bof_error_t (*feature_post)(void *ctx, const bof_actor_t *actor,
                                 const bof_feature_post_t *req,

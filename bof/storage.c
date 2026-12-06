@@ -173,6 +173,13 @@ bof_bbs_valid_post_file(const char *name)
     return n <= FNLEN;
 }
 
+int
+bof_bbs_post_hidden(const fileheader_t *fh)
+{
+    return fh && ((fh->filemode & FILE_HIDE) ||
+                  (fh->filename[0] == 'L' && fh->filename[1] == '.'));
+}
+
 // Whether a file name given by any caller cannot leave its list: no '/',
 // and not one of the files of the list itself (.DIR, ...). "" is a record
 // without a file, FN_SAFEDEL the name tombstones keep.
@@ -577,18 +584,18 @@ bof_bbs_restore_post(const bof_actor_t *actor,
 }
 
 bof_error_t
-bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
-              bof_post_response_t *out)
+bof_bbs_hide_post(const bof_actor_t *actor, const bof_bbs_hide_post_t *req,
+                  bof_post_response_t *out)
 {
     bof_post_response_t local = { 0 };
-    GATE_POST(bof_lock_post_t, post);
+    GATE_POST(bof_bbs_hide_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    bof_error_t err = WRITE(lock_post, out ? out : &local, actor, req);
+    bof_error_t err = WRITE(hide_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
-                         req->bbs_modlog, "mod_lock_post",
-                         POST_FILE(req->post), 0, !req->locked);
-    if (err == BOF_OK && req->locked)
+                         req->bbs_modlog, "bbs_mod_hide_post",
+                         POST_FILE(req->post), 0, !req->hidden);
+    if (err == BOF_OK && req->hidden)
         resolve_reports_of(actor, req->post.community, POST_FILE(req->post),
                            0);
     return err;

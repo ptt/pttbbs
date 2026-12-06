@@ -244,6 +244,43 @@ test_edit_post(void)
     EXPECT_INT(FHDR_SCORE(&updated), MAX_DISPLAY_SCORE);
 }
 
+// Records of older locks: L.<stamp>, with the content as X.<stamp> or (the
+// oldest) still L.<stamp>. Hiding them again turns them into M.<stamp> with
+// FILE_HIDE; deleting one archives its content.
+static void
+test_hide_legacy(void)
+{
+    fileheader_t recs[64], updated;
+    bof_actor_t me = { .name = "sysop" };
+    bof_post_response_t res = { .bbs_header = &updated };
+    int n;
+
+    make_post("L.1700000161.A.161", "pat", "locked", 0);
+    Rename(BDIR "/L.1700000161.A.161", BDIR "/X.1700000161.A.161");
+    make_post("L.1700000162.A.162", "pat", "locked long ago", 0);
+    n = read_dir(recs, 64);
+    EXPECT(bof_bbs_post_hidden(&recs[n - 2]));
+
+    bof_bbs_hide_post_t hide = { .post = ref(recs, n - 1), .hidden = 1 };
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
+    EXPECT_STR(updated.filename, "M.1700000161.A.161");
+    EXPECT(updated.filemode & FILE_HIDE);
+    EXPECT(exists(BDIR "/X.1700000161.A.161"));
+    hide.post = ref(recs, n);
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
+    EXPECT_STR(updated.filename, "M.1700000162.A.162");
+    EXPECT(!exists(BDIR "/L.1700000162.A.162"));
+    EXPECT(exists(BDIR "/X.1700000162.A.162"));
+
+    // Deleted while hidden: the content is archived under the post's name.
+    n = read_dir(recs, 64);
+    bof_post_result_t out;
+    bof_delete_post_t del = { .post = ref(recs, n), .deleted = 1 };
+    EXPECT_OK(bof_delete_post(&me, &del, &out));
+    EXPECT_INT(out.bbs_content_result, DELETE_FILE_CONTENT_SUCCESS);
+    EXPECT(!exists(BDIR "/X.1700000162.A.162"));
+}
+
 static void
 test_lock_feature_score(void)
 {
@@ -252,25 +289,30 @@ test_lock_feature_score(void)
     bof_post_response_t res = { .bbs_header = &updated };
 
     EXPECT_INT(read_dir(recs, 8), 4);
-    // Lock: the record becomes L.<stamp> and the file X.<stamp>.
-    bof_lock_post_t lock = { .post = ref(recs, 4), .locked = 1 };
-    EXPECT_OK(bof_lock_post(&me, &lock, &res));
-    EXPECT_STR(updated.filename, "L.1700000005.A.005");
+    // Hide (lock): the record keeps its name with FILE_HIDE, and the
+    // content leaves it for X.<stamp>.
+    bof_bbs_hide_post_t hide = { .post = ref(recs, 4), .hidden = 1 };
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
+    EXPECT_STR(updated.filename, "M.1700000005.A.005");
+    EXPECT(updated.filemode & FILE_HIDE);
+    EXPECT(bof_bbs_post_hidden(&updated));
     EXPECT(!exists(BDIR "/M.1700000005.A.005"));
     EXPECT(exists(BDIR "/X.1700000005.A.005"));
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_STR(recs[3].filename, "L.1700000005.A.005");
-    // Locking again does nothing.
-    lock.post = ref(recs, 4);
-    EXPECT_OK(bof_lock_post(&me, &lock, &res));
-    EXPECT_STR(updated.filename, "L.1700000005.A.005");
-    // Unlock.
-    bof_lock_post_t unlock = { .post = ref(recs, 4), .locked = 0 };
-    EXPECT_OK(bof_lock_post(&me, &unlock, &res));
+    EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
+    EXPECT(recs[3].filemode & FILE_HIDE);
+    // Hiding again does nothing.
+    hide.post = ref(recs, 4);
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
+    EXPECT(exists(BDIR "/X.1700000005.A.005"));
+    // Show it again.
+    bof_bbs_hide_post_t show = { .post = ref(recs, 4), .hidden = 0 };
+    EXPECT_OK(bof_bbs_hide_post(&me, &show, &res));
     EXPECT(exists(BDIR "/M.1700000005.A.005"));
     EXPECT(!exists(BDIR "/X.1700000005.A.005"));
     EXPECT_INT(read_dir(recs, 8), 4);
     EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
+    EXPECT(!(recs[3].filemode & FILE_HIDE));
 
     // Feature (pin): pinned and marked; unpinning keeps the mark.
     bof_feature_post_t pin = { .post = ref(recs, 4), .featured = 1 };
@@ -780,11 +822,11 @@ test_modlog_with_actions(void)
     n = read_dir(recs, 64);
     bof_modlog_add_post(bof_modlog_init(&log, "lock"), &recs[n - 1]);
     log.reason_audit_only = 1;
-    bof_lock_post_t lock = {
-        .post = ref(recs, n), .locked = 1, .reason = "flame",
+    bof_bbs_hide_post_t lock = {
+        .post = ref(recs, n), .hidden = 1, .reason = "flame",
         .bbs_modlog = &log,
     };
-    EXPECT_OK(bof_lock_post(&mod, &lock, &res));
+    EXPECT_OK(bof_bbs_hide_post(&mod, &lock, &res));
     slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf));
     EXPECT(strstr(buf, " BM lock\n") != NULL);
     EXPECT(strstr(buf, "flame") == NULL);
@@ -795,7 +837,7 @@ test_modlog_with_actions(void)
     // Not recorded when it fails.
     lock.post.bbs_index = n + 10;
     bof_modlog_init(&log, "never");
-    EXPECT(bof_lock_post(&mod, &lock, &res) != BOF_OK);
+    EXPECT(bof_bbs_hide_post(&mod, &lock, &res) != BOF_OK);
     EXPECT(strstr(slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf)), "never") ==
            NULL);
 
@@ -1810,6 +1852,7 @@ main(void)
     RUN(test_ids);
     RUN(test_create_with_content);
     RUN(test_gateway_actor);
+    RUN(test_hide_legacy);
     cleanup();
     return bof_test_report();
 }

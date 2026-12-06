@@ -209,6 +209,22 @@ bof_files_delete_content(const char *direct, const fileheader_t *fh,
 
     // solve source file name
     setdirpath(fpath, direct, fh->filename);
+    // A hidden post keeps its content as X.<stamp> (or, from older locks,
+    // L.<stamp>): back under the name of the post, to be archived as it.
+    if (bof_bbs_post_hidden(fh)) {
+        char name[FNLEN + 1], from[PATHLEN];
+        const char *p;
+
+        strlcpy(name, fh->filename, sizeof(name));
+        name[0] = 'M';
+        setdirpath(fpath, direct, name);
+        for (p = "XL"; *p && !dashf(fpath); p++) {
+            name[0] = *p;
+            setdirpath(from, direct, name);
+            if (dashf(from))
+                Rename(from, fpath);
+        }
+    }
     if (!dashf(fpath))
         return DELETE_FILE_CONTENT_BACKUP_FAILED;
 
@@ -232,6 +248,8 @@ bof_files_delete_content(const char *direct, const fileheader_t *fh,
         strlcpy(backup.date, fh->date, sizeof(backup.date));
         strlcpy(backup.title, fh->title, sizeof(backup.title));
         strlcpy(backup.filename, fh->filename, sizeof(backup.filename));
+        if (backup.filename[0] == 'L' && backup.filename[1] == '.')
+            backup.filename[0] = 'M';
 
         if (backup_direct != direct &&
             strcmp(backup_direct, direct) != 0) {
