@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"pttbbs/nest/importer"
+	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
 
@@ -100,6 +101,46 @@ func (s *Server) lockedPost(id uint64) string {
 	reg := s.storage.Communities()
 	if l, ok := reg.Locked(p.CommunityID); ok {
 		return lockedError(reg.Name(p.CommunityID), l)
+	}
+	return ""
+}
+
+// The writes that a hidden post (PTT: locked) refuses, whatever the caller
+// checked; it must be shown before it is deleted: by its community and file name (the arguments), by its ID (the
+// argument), or by a comment ID in parts[1].
+var (
+	hiddenFileArg = map[string]bool{
+		"CREATE_COMMENT": true, "CREATE_POST_LIKE_FILE": true, "EDIT_POST_FILE": true,
+		"EDIT_POST_TITLE_FILE": true, "EDIT_COMMENT_FILE": true,
+		"PURGE_POST_FILE": true,
+	}
+	hiddenPostArg = map[string]int{
+		"CREATE_POST_LIKE": 2, "EDIT_POST": 1, "SET_POST_CONTENT": 1, "EDIT_POST_TITLE": 1,
+		"PURGE_POST": 1,
+	}
+	hiddenCommentArg = map[string]bool{"EDIT_COMMENT": true}
+)
+
+// hiddenWrite returns the reply refusing write command cmd to a hidden
+// post, or "".
+func (s *Server) hiddenWrite(cmd string, parts []string) string {
+	var p *model.Post
+	switch {
+	case hiddenFileArg[cmd] && len(parts) > 2:
+		p, _ = s.storage.GetPostMetaByCommunityFile(parts[1], parts[2])
+	case hiddenPostArg[cmd] > 0 && len(parts) > hiddenPostArg[cmd]:
+		if id, err := strconv.ParseUint(parts[hiddenPostArg[cmd]], 10, 64); err == nil {
+			p, _ = s.storage.GetPostMeta(id)
+		}
+	case hiddenCommentArg[cmd] && len(parts) > 1:
+		if id, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
+			if c, err := s.storage.GetComment(id); err == nil && c != nil {
+				p, _ = s.storage.GetPostMeta(c.PostID)
+			}
+		}
+	}
+	if p != nil && p.Hidden {
+		return "ERR locked\n"
 	}
 	return ""
 }

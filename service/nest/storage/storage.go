@@ -15,9 +15,12 @@ type Storage interface {
 	CreatePost(p *model.Post) (*model.Post, error)
 	GetPost(postID uint64) (*model.Post, error)
 	GetPostByCommunityFile(community, postFile string) (*model.Post, error)
+	// GetPostMeta* are GetPost* without the content (see Engine.GetPostMeta).
+	GetPostMeta(postID uint64) (*model.Post, error)
+	GetPostMetaByCommunityFile(community, postFile string) (*model.Post, error)
 	// HidePost hides a post (what PTT calls locking it) or shows it again.
-	HidePost(postID uint64, hidden bool) error
-	HidePostByCommunityFile(community, postFile string, hidden bool) error
+	HidePost(postID uint64, hidden bool, editorName string, editorID model.PersonID) error
+	HidePostByCommunityFile(community, postFile string, hidden bool, editorName string, editorID model.PersonID) error
 	CountPosts(community string) (int, error)
 	ListPostMeta(community string) ([]*model.Post, error)
 	SetPostMeta(community, postFile string, filemode, money int) error

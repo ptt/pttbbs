@@ -133,6 +133,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	if cfg.BBSHome == "" {
 		cfg.BBSHome = "/home/bbs"
 	}
+	lockedPostPath.Store(filepath.Join(cfg.BBSHome, LockedPostFile))
 	if cfg.DataDir == "" {
 		cfg.DataDir = config.DataDir(cfg.BBSHome)
 	}
@@ -643,7 +644,10 @@ func (e *Engine) HasPost(postID uint64) bool {
 	return e.metaDB.QueryRow("SELECT 1 FROM posts WHERE id = ?", postID).Scan(&one) == nil
 }
 
-func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
+// GetPostMeta returns post postID without its content (and what only the
+// record in posts.pebble has: the site signature, the details of a
+// deletion): its row in meta.sqlite3, for checks that need no more.
+func (e *Engine) GetPostMeta(postID uint64) (*model.Post, error) {
 	var p model.Post
 	err := e.metaDB.QueryRow(`
 		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
@@ -656,12 +660,20 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 		p.Modified = p.CreatedAt
 	}
 	e.fillCommunity(&p)
+	return &p, nil
+}
+
+func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
+	p, err := e.GetPostMeta(postID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Read content from Pebble
 	meta, body, err := e.readPostRecord(postID)
 	if err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			boardPath := e.BoardFilePath(&p)
+		if errors.Is(err, pebble.ErrNotFound) && !p.Hidden {
+			boardPath := e.BoardFilePath(p)
 			if boardPath != "" {
 				if rawBytes, errR := os.ReadFile(boardPath); errR == nil && len(rawBytes) > 0 {
 					body := string(rawBytes)
@@ -669,8 +681,8 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 						body = big5uao.DecodeSGR66(rawBytes)
 					}
 					p.Content = body
-					_ = putPost(e.postsDB, &p)
-					return &p, nil
+					_ = putPost(e.postsDB, p)
+					return p, nil
 				}
 			}
 		}
@@ -681,62 +693,180 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 	if !p.DeletedOrRemoved() {
 		p.Deletion = model.DeletionFromRFC822(meta)
 	}
-	return &p, nil
+	return p, nil
 }
 
 // HidePost hides post postID (what PTT calls locking it) or shows it
-// again: a hidden post takes no comments, and its board file is X.<stamp>
-// (which nothing reading the post by its name finds) while it is hidden.
-func (e *Engine) HidePost(postID uint64, hidden bool) error {
+// again. Hiding keeps the content as a revision edited by editor and
+// leaves HiddenPostText; showing pops that revision back.
+func (e *Engine) HidePost(postID uint64, hidden bool, editorName string, editorID model.PersonID) error {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return err
 	}
-	if p.Hidden == hidden {
+	placeholder := model.IsHiddenPostText(p.Content)
+	if hidden && p.Hidden && placeholder {
 		return nil
 	}
-	from := e.BoardFilePath(p)
+	if !hidden && !p.Hidden {
+		return nil
+	}
+	// Older locks kept the content: credit whoever hid it then.
+	if hidden && p.Hidden && e.reg != nil && e.reg.Moderation() != nil {
+		if n, id, err := e.reg.Moderation().LastHider(p.CommunityID, postID); err == nil && n != "" {
+			editorName, editorID = n, model.PersonID(id)
+		}
+	}
+	// Readers must not find the old text while it changes.
+	e.removePostFiles(p)
+
+	now := time.Now().Unix()
+	if now <= p.Modified {
+		now = p.Modified + 1
+	}
+	var popped []byte
+	if hidden {
+		rev := e.lastPostRevision(postID) + 1
+		r := &model.PostRevision{
+			PostID:      p.ID,
+			Revision:    rev,
+			CommunityID: p.CommunityID,
+			Community:   p.Community,
+			PostFile:    p.PostFile,
+			Title:       p.Title,
+			CreatorName: p.CreatorName,
+			CreatorID:   p.CreatorID,
+			CreatedAt:   p.CreatedAt,
+			EditedAt:    now,
+			EditorName:  editorName,
+			EditorID:    editorID,
+			BBSSiteSig:  p.BBSSiteSig,
+			BBSEditMark: p.BBSEditMark,
+			Content:     p.Content,
+		}
+		if err := e.historyDB.Set(model.EncodePostHistoryKey(p.ID, rev),
+			model.EncodeRFC822PostRevision(r), pebble.Sync); err != nil {
+			return fmt.Errorf("hide post %d failed: %w", postID, err)
+		}
+		p.Content = model.HiddenPostText(p.Content)
+		p.BBSSiteSig, p.BBSEditMark = "", ""
+	} else if placeholder {
+		if rev := e.lastPostRevision(postID); rev > 0 {
+			r, err := e.GetPostHistory(postID, rev)
+			if err != nil {
+				return fmt.Errorf("show post %d failed: %w", postID, err)
+			}
+			p.Content, p.BBSSiteSig, p.BBSEditMark = r.Content, r.BBSSiteSig, r.BBSEditMark
+			popped = model.EncodePostHistoryKey(p.ID, rev)
+		}
+	}
 	p.Hidden = hidden
+	p.Modified = now
+	if err := putPost(e.postsDB, p); err != nil {
+		return fmt.Errorf("hide post %d failed: %w", postID, err)
+	}
+	if popped != nil {
+		_ = e.historyDB.Delete(popped, pebble.Sync)
+	}
 	e.metaWriteMu.Lock()
-	_, err = e.metaDB.Exec(`UPDATE posts SET locked = ? WHERE id = ?`, boolToInt(hidden), postID)
+	_, err = e.metaDB.Exec(`UPDATE posts SET locked = ?, modified = ? WHERE id = ?`, boolToInt(hidden), p.Modified, postID)
 	e.metaWriteMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("hide post %d failed: %w", postID, err)
 	}
-	if err := putPostMeta(e.postsDB, p); err != nil {
-		return fmt.Errorf("hide post %d failed: %w", postID, err)
-	}
-	// mbbsd renames the file itself; do it here for other clients.
-	if to := e.BoardFilePath(p); from != "" && to != "" && from != to {
-		if _, err := os.Stat(to); os.IsNotExist(err) {
-			_ = os.Rename(from, to)
+	return e.RenderAndSave(p)
+}
+
+// LockedPostFile in BBSHome, if any, is what hidden posts show instead of
+// model.HiddenPostBody (in Big5 or UTF-8).
+const LockedPostFile = "etc/locked_post"
+
+var lockedPostPath atomic.Value // string
+
+// hiddenPostText is what hidden post content shows.
+func hiddenPostText(content string) string {
+	body := model.HiddenPostBody
+	if path, _ := lockedPostPath.Load().(string); path != "" {
+		if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
+			if utf8.Valid(b) {
+				body = string(b)
+			} else {
+				body = big5uao.DecodeSGR66(b)
+			}
 		}
 	}
-	return nil
+	return model.HiddenPostTextWith(content, body)
+}
+
+// removePostFiles removes the rendered files of p, including the X.<stamp>
+// of older locks.
+func (e *Engine) removePostFiles(p *model.Post) {
+	if path := e.CacheFilePath(p); path != "" {
+		_ = os.Remove(path)
+	}
+	if path := e.BoardFilePath(p); path != "" {
+		_ = os.Remove(path)
+		_ = os.Remove(filepath.Join(filepath.Dir(path), model.LockedFileName(p.PostFile)))
+	}
+}
+
+// lastPostRevision returns the last revision in the history of postID (0
+// if none).
+func (e *Engine) lastPostRevision(postID uint64) uint32 {
+	prefix := model.EncodePostHistoryPrefix(postID)
+	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
+		LowerBound: prefix,
+		UpperBound: append(prefix, 0xff),
+	})
+	if err != nil {
+		return 0
+	}
+	defer iter.Close()
+	if iter.Last() {
+		if _, rev, err := model.DecodePostHistoryKey(iter.Key()); err == nil {
+			return rev
+		}
+	}
+	return 0
 }
 
 // HidePostByCommunityFile hides or shows the post postFile of community.
-func (e *Engine) HidePostByCommunityFile(community, postFile string, hidden bool) error {
+func (e *Engine) HidePostByCommunityFile(community, postFile string, hidden bool, editorName string, editorID model.PersonID) error {
 	p, err := e.GetPostByCommunityFile(community, postFile)
 	if err != nil {
 		return fmt.Errorf("post not found: %s/%s: %w", community, postFile, err)
 	}
-	return e.HidePost(p.ID, hidden)
+	return e.HidePost(p.ID, hidden, editorName, editorID)
 }
 
 func (e *Engine) GetPostByCommunityFile(community, postFile string) (*model.Post, error) {
+	id, err := e.postIDByCommunityFile(community, postFile)
+	if err != nil {
+		return nil, err
+	}
+	return e.GetPost(id)
+}
+
+// GetPostMetaByCommunityFile is GetPostMeta of the post postFile of
+// community.
+func (e *Engine) GetPostMetaByCommunityFile(community, postFile string) (*model.Post, error) {
+	id, err := e.postIDByCommunityFile(community, postFile)
+	if err != nil {
+		return nil, err
+	}
+	return e.GetPostMeta(id)
+}
+
+func (e *Engine) postIDByCommunityFile(community, postFile string) (uint64, error) {
 	cid, ok := e.reg.Lookup(community)
 	if !ok {
-		return nil, sql.ErrNoRows
+		return 0, sql.ErrNoRows
 	}
 	var id uint64
 	err := e.metaDB.QueryRow(`
 		SELECT id FROM posts WHERE community_id = ? AND post_file = ?
 	`, cid, model.CanonicalPostFile(postFile)).Scan(&id)
-	if err != nil {
-		return nil, err
-	}
-	return e.GetPost(id)
+	return id, err
 }
 
 func (e *Engine) CountPosts(community string) (int, error) {
@@ -2319,11 +2449,7 @@ func (e *Engine) BoardFilePath(p *model.Post) string {
 	if p.CommunityID != 0 && !e.reg.Active(p.CommunityID) {
 		return ""
 	}
-	dir := BoardDir(e.cfg.BBSHome, p.Community)
-	if p.Hidden {
-		return filepath.Join(dir, model.LockedFileName(p.PostFile))
-	}
-	return filepath.Join(dir, p.PostFile)
+	return filepath.Join(BoardDir(e.cfg.BBSHome, p.Community), p.PostFile)
 }
 
 // CacheFilePath returns the path of the cache file of the post, which is
@@ -2484,6 +2610,9 @@ func (e *Engine) AppendCommentCache(c *model.Comment) error {
 	if err != nil {
 		return err
 	}
+	if p.Hidden {
+		return nil
+	}
 	boardPath := e.BoardFilePath(p)
 	if boardPath != "" {
 		if _, statErr := os.Stat(boardPath); os.IsNotExist(statErr) {
@@ -2628,7 +2757,7 @@ func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) 
 		return []byte(deletedNotice), nil
 	}
 
-	if p.Content == "" && p.PostFile != "" && p.PostFile != "-" {
+	if p.Content == "" && !p.Hidden && p.PostFile != "" && p.PostFile != "-" {
 		// Fallback: reload content from BBS disk file if content was empty upon initial creation
 		var paths []string
 		switch {
@@ -2730,21 +2859,7 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 	}
 
 	// 1. Determine next revision
-	prefix := model.EncodePostHistoryPrefix(postID)
-	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: append(prefix, 0xff),
-	})
-	var nextRev uint32 = 1
-	if err == nil {
-		if iter.Last() {
-			_, lastRev, err := model.DecodePostHistoryKey(iter.Key())
-			if err == nil {
-				nextRev = lastRev + 1
-			}
-		}
-		iter.Close()
-	}
+	nextRev := e.lastPostRevision(postID) + 1
 
 	// 2. Archive previous version into historyDB
 	now := time.Now().Unix()
@@ -2817,21 +2932,7 @@ func (e *Engine) UpdatePostTitle(postID uint64, newTitle, editorName string, edi
 	}
 
 	// 1. Determine next revision
-	prefix := model.EncodePostHistoryPrefix(postID)
-	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: append(prefix, 0xff),
-	})
-	var nextRev uint32 = 1
-	if err == nil {
-		if iter.Last() {
-			_, lastRev, err := model.DecodePostHistoryKey(iter.Key())
-			if err == nil {
-				nextRev = lastRev + 1
-			}
-		}
-		iter.Close()
-	}
+	nextRev := e.lastPostRevision(postID) + 1
 
 	// 2. Archive previous version into historyDB with Action="update_title"
 	now := time.Now().Unix()
@@ -2888,6 +2989,10 @@ func (e *Engine) UpdatePostTitleByCommunityFile(community, postFile, newTitle, e
 	return e.UpdatePostTitle(p.ID, newTitle, editorName, editorID)
 }
 
+// ErrPostHidden refuses to take down a hidden post: its original is only
+// in its history, so it must be shown first.
+var ErrPostHidden = errors.New("locked")
+
 // DeletePost takes the post down on behalf of deleterName / deleterID: as
 // deleted if that is its creator, else as removed (model.Deletion.Delete).
 func (e *Engine) DeletePost(postID uint64, deleterName string, deleterID model.PersonID, reason string) (uint32, error) {
@@ -2908,26 +3013,15 @@ func (e *Engine) takeDownPost(postID uint64, deleterName string, deleterID model
 	if p.DeletedOrRemoved() {
 		return 0, nil // Already deleted
 	}
+	if p.Hidden {
+		return 0, ErrPostHidden
+	}
 	if deleterName == "" {
 		deleterName, deleterID = p.CreatorName, p.CreatorID
 	}
 
 	// 1. Determine next revision
-	prefix := model.EncodePostHistoryPrefix(postID)
-	iter, err := e.historyDB.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: append(prefix, 0xff),
-	})
-	var nextRev uint32 = 1
-	if err == nil {
-		if iter.Last() {
-			_, lastRev, err := model.DecodePostHistoryKey(iter.Key())
-			if err == nil {
-				nextRev = lastRev + 1
-			}
-		}
-		iter.Close()
-	}
+	nextRev := e.lastPostRevision(postID) + 1
 
 	// 2. Archive previous version into historyDB with Action="delete"
 	now := time.Now().Unix()
@@ -3567,11 +3661,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 				} else {
 					rendered = RenderPostWithComments(it.Post, it.Comments, e.cfg.IsBig5())
 				}
-				name := it.Post.PostFile
-				if it.Post.Hidden {
-					name = model.LockedFileName(name)
-				}
-				targetPath := filepath.Join(renderTarget, name)
+				targetPath := filepath.Join(renderTarget, it.Post.PostFile)
 				_ = os.WriteFile(targetPath, rendered, 0644)
 			}(item)
 		}
@@ -3796,7 +3886,13 @@ func (e *Engine) SetPostEditMarkByCommunityFile(community, postFile, mark string
 // RenderPostWithComments renders a post and its comments directly in memory
 func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
 	var buf bytes.Buffer
-	buf.WriteString(p.Text())
+	if p.Hidden {
+		// Even content an older lock kept, or comments that raced it.
+		buf.WriteString(hiddenPostText(p.Content))
+		comments = nil
+	} else {
+		buf.WriteString(p.Text())
+	}
 
 	for _, c := range comments {
 		buf.WriteString(FormatCommentBlock(p, c))
@@ -3979,7 +4075,13 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 // RenderLegacyPostWithComments renders a post and its comments directly in memory in legacy BBS push format
 func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
 	var buf bytes.Buffer
-	buf.WriteString(p.Text())
+	if p.Hidden {
+		// Even content an older lock kept, or comments that raced it.
+		buf.WriteString(hiddenPostText(p.Content))
+		comments = nil
+	} else {
+		buf.WriteString(p.Text())
+	}
 
 	for _, c := range comments {
 		buf.Write(RenderLegacyComment(c, false))
@@ -4067,9 +4169,6 @@ func (e *Engine) RenderCommunity(opts RenderCommunityOptions) (int, error) {
 		var it renderItem
 		var locked bool
 		if err := rows.Scan(&it.id, &it.postFile, &locked); err == nil && it.postFile != "" && it.postFile != "-" {
-			if opts.BoardFiles && locked {
-				it.postFile = model.LockedFileName(it.postFile)
-			}
 			items = append(items, it)
 		}
 	}

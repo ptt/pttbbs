@@ -744,6 +744,8 @@ func TestServerIPC(t *testing.T) {
 		{fmt.Sprintf("HIDE_POST %d 1", p2.ID), "OK"},
 		{fmt.Sprintf("LOCK_POST %d 0", p2.ID), "OK"},
 		{"LOCK_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
+		// A hidden post takes no votes, whatever the caller checked.
+		{"CREATE_POST_LIKE_FILE gossiping M.1727800000.A.003 userX 0 1", "ERR locked"},
 		{"HIDE_POST_FILE gossiping M.1727800000.A.003 0", "OK"},
 		{"HIDE_POST_FILE gossiping M.1.A.404 1", "ERR"},
 	} {

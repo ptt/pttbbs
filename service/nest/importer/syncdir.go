@@ -246,15 +246,6 @@ func setString(rec []byte, off, n int, val []byte) {
 	copy(field, val)
 }
 
-// boardFileName returns the name of the board file of p: X.<stamp> while it
-// is hidden.
-func boardFileName(p *model.Post) string {
-	if p.Hidden {
-		return model.LockedFileName(p.PostFile)
-	}
-	return p.PostFile
-}
-
 func setCounts(rec []byte, p *model.Post) {
 	binary.LittleEndian.PutUint16(rec[fhdrOffUpvote:], uint16(VotesFromCount(p.Upvotes)))
 	binary.LittleEndian.PutUint16(rec[fhdrOffDownvote:], uint16(VotesFromCount(p.Downvotes)))
@@ -430,7 +421,7 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 			}
 			missing = append(missing, dirEntry{rec: rec, ts: ts, changed: true})
 			stats.Added++
-			if _, err := os.Stat(filepath.Join(boardDir, boardFileName(p))); err != nil {
+			if _, err := os.Stat(filepath.Join(boardDir, p.PostFile)); err != nil {
 				stats.AddedNoFile++
 			}
 		}
@@ -732,7 +723,7 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 		if p.DeletedOrRemoved() {
 			continue
 		}
-		path := filepath.Join(boardDir, boardFileName(p))
+		path := filepath.Join(boardDir, p.PostFile)
 		if _, err := os.Stat(path); err == nil {
 			continue
 		}

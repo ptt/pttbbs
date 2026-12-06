@@ -286,16 +286,24 @@ func (s *ShardedEngine) GetPost(postID uint64) (*model.Post, error) {
 	return s.GetEngineByPostID(postID).GetPost(postID)
 }
 
-func (s *ShardedEngine) HidePost(postID uint64, hidden bool) error {
-	return s.GetEngineByPostID(postID).HidePost(postID, hidden)
+func (s *ShardedEngine) HidePost(postID uint64, hidden bool, editorName string, editorID model.PersonID) error {
+	return s.GetEngineByPostID(postID).HidePost(postID, hidden, editorName, editorID)
 }
 
-func (s *ShardedEngine) HidePostByCommunityFile(community, postFile string, hidden bool) error {
-	return s.GetEngineByCommunity(community).HidePostByCommunityFile(community, postFile, hidden)
+func (s *ShardedEngine) HidePostByCommunityFile(community, postFile string, hidden bool, editorName string, editorID model.PersonID) error {
+	return s.GetEngineByCommunity(community).HidePostByCommunityFile(community, postFile, hidden, editorName, editorID)
 }
 
 func (s *ShardedEngine) GetPostByCommunityFile(community, postFile string) (*model.Post, error) {
 	return s.GetEngineByCommunity(community).GetPostByCommunityFile(community, postFile)
+}
+
+func (s *ShardedEngine) GetPostMeta(postID uint64) (*model.Post, error) {
+	return s.GetEngineByPostID(postID).GetPostMeta(postID)
+}
+
+func (s *ShardedEngine) GetPostMetaByCommunityFile(community, postFile string) (*model.Post, error) {
+	return s.GetEngineByCommunity(community).GetPostMetaByCommunityFile(community, postFile)
 }
 
 func (s *ShardedEngine) CountPosts(community string) (int, error) {

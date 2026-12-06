@@ -291,13 +291,11 @@ func (s *Server) writeRenderOutput(conn net.Conn, p *model.Post, outputPath stri
 
 	targetPath := outputPath
 	if fi, err := os.Stat(targetPath); err == nil && fi.IsDir() {
-		targetPath = filepath.Join(targetPath, boardFileName(p))
-	} else if base := filepath.Base(targetPath); base != boardFileName(p) && model.CanonicalPostFile(base) == p.PostFile {
-		// The file of the post under another of its names: mbbsd names a
-		// locked post L.<stamp> in .DIR but keeps its file as X.<stamp>
-		// (bof_fs_lock_post), and asks to render the .DIR name. Write the
-		// file the board has, so no stray L. file appears.
-		targetPath = filepath.Join(filepath.Dir(targetPath), boardFileName(p))
+		targetPath = filepath.Join(targetPath, p.PostFile)
+	} else if base := filepath.Base(targetPath); base != p.PostFile && model.CanonicalPostFile(base) == p.PostFile {
+		// Older locks named the post L.<stamp> or X.<stamp>: write the
+		// M.<stamp> it has, so no stray file appears.
+		targetPath = filepath.Join(filepath.Dir(targetPath), p.PostFile)
 	}
 	if err := s.checkOutputPath(targetPath, false); err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
@@ -323,13 +321,12 @@ func (s *Server) writeRenderOutput(conn net.Conn, p *model.Post, outputPath stri
 	conn.Write([]byte(fmt.Sprintf("OK %d\n", len(rendered))))
 }
 
-// boardFileName returns the name of the board file of p: X.<stamp> while it
-// is locked (see model.CanonicalPostFile).
-func boardFileName(p *model.Post) string {
-	if p.Hidden {
-		return model.LockedFileName(p.PostFile)
+// editorArgs returns the optional <name> <id> arguments of a command.
+func editorArgs(args []string) (string, model.PersonID) {
+	if len(args) < 2 {
+		return "", 0
 	}
-	return p.PostFile
+	return args[0], model.ParsePersonID(args[1])
 }
 
 // decodeText converts text that mbbsd sent in Big5 to UTF-8.
@@ -377,6 +374,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	cmd := strings.ToUpper(parts[0])
 	if r := s.lockedWrite(cmd, parts); r != "" {
+		conn.Write([]byte(r))
+		return
+	}
+	if r := s.hiddenWrite(cmd, parts); r != "" {
 		conn.Write([]byte(r))
 		return
 	}
@@ -2069,8 +2070,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
 	case "HIDE_POST", "LOCK_POST":
-		// HIDE_POST <post_id> <1|0>: hides a post (what PTT calls locking
-		// it) or shows it again. LOCK_POST is its older name.
+		// HIDE_POST <post_id> <1|0> [<mod_name> <mod_id>]: hides a post
+		// (what PTT calls locking it) or shows it again; the moderator is
+		// the editor of the revision kept. LOCK_POST is its older name.
 		if len(parts) < 3 {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
 			return
@@ -2080,14 +2082,15 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid post_id: %s\n", parts[1])))
 			return
 		}
-		if err := s.storage.HidePost(postID, parts[2] == "1"); err != nil {
+		name, id := editorArgs(parts[3:])
+		if err := s.storage.HidePost(postID, parts[2] == "1", name, id); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
 		conn.Write([]byte("OK\n"))
 
 	case "HIDE_POST_FILE", "LOCK_POST_FILE":
-		// HIDE_POST_FILE <community> <post_file> <1|0>
+		// HIDE_POST_FILE <community> <post_file> <1|0> [<mod_name> <mod_id>]
 		// post_file may be the M., L. (of an older lock) or X. name.
 		if len(parts) < 4 {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
@@ -2096,7 +2099,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if !s.ensurePost(conn, parts[1], parts[2]) {
 			return
 		}
-		if err := s.storage.HidePostByCommunityFile(parts[1], parts[2], parts[3] == "1"); err != nil {
+		name, id := editorArgs(parts[4:])
+		if err := s.storage.HidePostByCommunityFile(parts[1], parts[2], parts[3] == "1", name, id); err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}

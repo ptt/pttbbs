@@ -128,15 +128,18 @@ func TestGetPostsAndComments(t *testing.T) {
 	if err != nil || gp.PostView.Post.Body == nil || *gp.PostView.Post.Body != "body of newer" {
 		t.Fatalf("GetPost = %+v, %v", gp, err)
 	}
-	if err := s.Storage.HidePost(newer.ID, true); err != nil {
+	if err := s.Storage.HidePost(newer.ID, true, "sysop", 1); err != nil {
 		t.Fatal(err)
 	}
 	hp, err := s.GetPost(GetPost{ID: int64(newer.ID)})
 	if err != nil || !hp.PostView.Post.Removed || hp.PostView.Post.Locked || hp.PostView.Post.Body != nil {
 		t.Fatalf("GetPost of a hidden post = %+v, %v", hp, err)
 	}
-	if err := s.Storage.HidePost(newer.ID, false); err != nil {
+	if err := s.Storage.HidePost(newer.ID, false, "sysop", 1); err != nil {
 		t.Fatal(err)
+	}
+	if gp, err := s.GetPost(GetPost{ID: int64(newer.ID)}); err != nil || gp.PostView.Post.Body == nil || *gp.PostView.Post.Body != "body of newer" {
+		t.Fatalf("GetPost of a shown post = %+v, %v", gp, err)
 	}
 
 	// Comments by floor, or newest first.

@@ -355,6 +355,25 @@ func (m *ModerationStore) ListModlog(communityID, afterID int64, limit int) ([]M
 	return out, err
 }
 
+// LastHider returns who last hid post postID of community by the modlog
+// ("" if it does not say or the post was shown again since).
+func (m *ModerationStore) LastHider(communityID int64, postID uint64) (string, uint64, error) {
+	var name string
+	var id uint64
+	err := m.each(key('L', communityID), true, func(_, v []byte) bool {
+		var e ModlogEntry
+		if json.Unmarshal(v, &e) != nil || e.PostID != postID ||
+			(e.Kind != ModlogHidePost && e.Kind != ModlogLockPost) {
+			return true
+		}
+		if !e.Undo {
+			name, id = e.ModPersonName, e.ModPersonID
+		}
+		return false
+	})
+	return name, id, err
+}
+
 // ModlogText returns the records of community as its modlog file shows
 // them (the audit record if audit), oldest first, and how many.
 func (m *ModerationStore) ModlogText(communityID int64, audit bool) (string, int, error) {
