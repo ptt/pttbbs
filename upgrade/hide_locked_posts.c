@@ -51,6 +51,19 @@ usage(const char *prog)
            "without content, for a first pass before the new mbbsd.\n", prog);
 }
 
+// Whether nest.svc has the post fh (at index of dir), with CONFIG_NEST.
+static int
+in_nest(const char *board, const char *dir, int index, const fileheader_t *fh)
+{
+    bof_post_ref_t ref = {
+        .community = board, .bbs_dir = dir, .bbs_index = index,
+        .bbs_header = fh,
+    };
+    bof_post_id_t id;
+
+    return BOF_FILES_ARE_CACHE && bof_bbs_get_post_id(&ref, &id) == BOF_OK;
+}
+
 // Whether the locked post fh (at index of dir) has its content: X.<stamp>
 // (or L.<stamp> from the oldest locks), or with CONFIG_NEST the post in
 // nest.svc, whose files are only its cache.
@@ -67,15 +80,7 @@ has_content(const char *board, const char *dir, int index,
         if (dashf(path))
             return 1;
     }
-    if (BOF_FILES_ARE_CACHE) {
-        bof_post_ref_t ref = {
-            .community = board, .bbs_dir = dir, .bbs_index = index,
-            .bbs_header = fh,
-        };
-        bof_post_id_t id;
-        return bof_bbs_get_post_id(&ref, &id) == BOF_OK;
-    }
-    return 0;
+    return in_nest(board, dir, index, fh);
 }
 
 // Whether an older lock left the content of the M.* record fh as X.* or
@@ -212,9 +217,11 @@ fix_board(const char *board)
         }
         if (!write_mode)
             continue;
-        // A record not named as a post (e.g. G.* of the old digest): only
-        // the bit goes.
-        if (!legacy && fh->filename[0] != 'M') {
+        // FILE_BID: only the bit goes, unless nest.svc took the post as
+        // hidden (then it shows it). Showing it in the files would pop the
+        // last revision of an edited post.
+        if (!legacy && (fh->filename[0] != 'M' ||
+                        !in_nest(board, dir, i + 1, fh))) {
             if (bof_files_update_record(dir, i + 1, fh->filename, clear_hide,
                                         NULL, NULL) != 0) {
                 fprintf(stderr, "%s: cannot clear %s\n", board, fh->filename);
@@ -222,8 +229,7 @@ fix_board(const char *board)
             }
             continue;
         }
-        // Hidden (L.*), or shown (FILE_BID: the bit goes, and nest.svc
-        // shows the post if it took it as hidden).
+        // Hidden (an older lock), or shown in nest.svc.
         bof_bbs_hide_post_t req = {
             .post = { .community = board, .bbs_dir = dir,
                       .bbs_index = i + 1, .bbs_header = fh },
