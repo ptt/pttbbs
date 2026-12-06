@@ -159,7 +159,10 @@ partitions of the same physical disk; use `-dest` with another disk, or
    setting is read by `include/config.h`, so `bof/`, `common/`, `mbbsd/`
    and `util/` all change) and install it.
 10. Check a few boards: `nest.ctl sync-dir <board> --dry-run` should report
-   nothing to change.
+   nothing to change. Records whose article file was already gone were not
+   imported (`import-board` counts them as missing files) and nobody can
+   delete them any more: list them with `nest.ctl sync-dir --all
+   --prune-missing --dry-run`, then drop them without `--dry-run`.
 11. Start the BBS and the cron jobs again (with the changes below).
 
 ## Comments and votes

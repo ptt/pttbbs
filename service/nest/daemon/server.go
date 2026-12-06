@@ -1188,8 +1188,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte("OK\n"))
 
 	case "SYNC_DIR":
-		// SYNC_DIR <board> [dryrun:0|1] [modes: comma separated full,prune,add-missing,rebuild, or -]
-		// Replies OK <records> <matched> <updated> <pruned> <added> <added_no_file> <rendered> <imported> <kept>.
+		// SYNC_DIR <board> [dryrun:0|1] [modes: comma separated full,prune,prune-missing,add-missing,rebuild, or -]
+		// Replies OK <records> <matched> <updated> <pruned> <added> <added_no_file> <rendered> <imported> <kept> <pruned_missing>,
+		// then the file names of the records pruned by prune-missing, one per line.
 		// rebuild writes .DIR purely from nest.svc and renders the missing
 		// article files into the board directory; it first imports the
 		// posts of the old records that nest.svc does not have, and keeps
@@ -1214,6 +1215,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 					opts.Prune = true
 				case "add-missing":
 					opts.AddMissing = true
+				case "prune-missing":
+					opts.PruneMissing = true
 				case "rebuild":
 					opts.Rebuild = true
 				case "only-scores", "":
@@ -1231,9 +1234,14 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
-		conn.Write([]byte(fmt.Sprintf("OK %d %d %d %d %d %d %d %d %d\n",
+		var reply bytes.Buffer
+		fmt.Fprintf(&reply, "OK %d %d %d %d %d %d %d %d %d %d\n",
 			stats.Records, stats.Matched, stats.Updated, stats.Pruned, stats.Added, stats.AddedNoFile, stats.Rendered,
-			stats.Imported, stats.Kept)))
+			stats.Imported, stats.Kept, len(stats.PrunedMissing))
+		for _, name := range stats.PrunedMissing {
+			reply.WriteString(name + "\n")
+		}
+		conn.Write(reply.Bytes())
 
 	case "RENDER_FILE":
 		// RENDER_FILE <community> <post_file> <output_path> [format]

@@ -416,6 +416,31 @@ func TestSyncDir(t *testing.T) {
 		t.Errorf("second prune/add-missing: %+v", stats)
 	}
 
+	// --prune-missing drops post 5 (not in nest.svc, no file), but not a
+	// tombstone without a file.
+	tomb := dirFixture{filename: "M.1728000006.A.006", owner: "-", title: "(本文已被刪除) [userF]"}.record()
+	withTomb := append(bytes.Join(readDirRecords(t, dirPath), nil), tomb...)
+	if err := os.WriteFile(dirPath, withTomb, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != "M.1728000005.A.005" {
+		t.Errorf("prune-missing dry-run: %+v, want M.1728000005.A.005", stats)
+	}
+	if got := readDirRecords(t, dirPath); !bytes.Equal(bytes.Join(got, nil), withTomb) {
+		t.Fatal("prune-missing dry-run modified .DIR")
+	}
+	sync(SyncDirOptions{PruneMissing: true})
+	names = nil
+	for _, r := range readDirRecords(t, dirPath) {
+		names = append(names, recFilename(r))
+	}
+	if len(names) != 3 || names[0] != "M.1728000001.A.001" || names[1] != "M.1728000004.A.004" || names[2] != "M.1728000006.A.006" {
+		t.Errorf("after prune-missing: %v", names)
+	}
+	if stats := sync(SyncDirOptions{PruneMissing: true}); len(stats.PrunedMissing) != 0 {
+		t.Errorf("second prune-missing: %+v", stats)
+	}
+
 	// A missing .DIR is rebuilt from what nest.svc has.
 	if err := os.Remove(dirPath); err != nil {
 		t.Fatal(err)
@@ -554,6 +579,22 @@ func TestSyncDirRebuild(t *testing.T) {
 	}
 	if got := names(); len(got) != 3 || got[0] != "M.1728000001.A.001" || got[1] != "M.1728000003.A.003" || got[2] != "M.1728000009.A.009" {
 		t.Errorf("rebuilt .DIR with prune: %v", got)
+	}
+
+	// --rebuild --prune-missing drops the record nest.svc cannot import.
+	before := readDirRecords(t, dirPath)
+	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); stats.Kept != 0 ||
+		len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != "M.1728000009.A.009" {
+		t.Errorf("rebuild prune-missing dry-run: %+v", stats)
+	}
+	if got := readDirRecords(t, dirPath); !bytes.Equal(bytes.Join(got, nil), bytes.Join(before, nil)) {
+		t.Fatal("rebuild prune-missing dry-run modified .DIR")
+	}
+	if stats := sync(SyncDirOptions{Prune: true, PruneMissing: true}); stats.Kept != 0 || len(stats.PrunedMissing) != 1 {
+		t.Errorf("rebuild prune-missing: %+v", stats)
+	}
+	if got := names(); len(got) != 2 || got[0] != "M.1728000001.A.001" || got[1] != "M.1728000003.A.003" {
+		t.Errorf("rebuilt .DIR with prune-missing: %v", got)
 	}
 
 	// A missing .DIR is rebuilt too.

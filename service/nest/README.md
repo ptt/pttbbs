@@ -627,6 +627,15 @@ board may be days older), so choose the day by the nest.svc backup.
   alone, `nest.ctl render-community <board> boards` writes the article
   files again. Never restore board files from an old tarball over a live
   board: nest.svc keeps the posts, and the files are only its cache.
+- **Records without content**: a record of `.DIR` whose article file was
+  already gone when the board was imported is not in nest.svc, so nobody
+  can read or delete it, and `--rebuild` keeps it. `--prune-missing` drops
+  such records (not those marked deleted) and lists them; check with
+  `--dry-run` first:
+  ```
+  nest.ctl sync-dir --all --prune-missing --dry-run
+  nest.ctl sync-dir --all --prune-missing
+  ```
 - **Disk full**: local checkpoints hold on to tables Pebble has since
   compacted away, so they grow with time. Lower `-keep-local` (at least 1),
   or remove old checkpoints in `<data dir>/backup/` (also those left by

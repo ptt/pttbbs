@@ -1434,7 +1434,7 @@ func run() int {
 
 	case "sync-dir":
 		if len(args) < 2 {
-			return fail("Usage: nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]")
+			return fail("Usage: nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--prune-missing] [--add-missing] [--dry-run]")
 		}
 		comm := args[1]
 		dryRun := false
@@ -1451,6 +1451,8 @@ func run() int {
 				modes = append(modes, "prune")
 			case "add-missing":
 				modes = append(modes, "add-missing")
+			case "prune-missing":
+				modes = append(modes, "prune-missing")
 			case "rebuild":
 				modes = append(modes, "rebuild")
 			default:
@@ -1844,7 +1846,7 @@ Usage:
   nest.ctl bans <board>|- [person]   (the bans in effect)
   nest.ctl import-bans   (the bans in the homes, muted/b_<board>, into nest.svc, once)
   nest.ctl render-bans [<board>|--all]   (the muted/b_<board> files of the bans again)
-  nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--add-missing] [--dry-run]
+  nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--prune-missing] [--add-missing] [--dry-run]
   nest.ctl split-site-sig <community>...|--all [--dry-run]   (site signatures out of the bodies kept with them)
   nest.ctl fetch <post> <output_path>      (output under $BBSHOME; relative to it)
   nest.ctl update <post> <title> <content> [editor]
@@ -2031,7 +2033,7 @@ func printCommentHistory(resp string, payload []byte, rev int) error {
 // syncDir sends SYNC_DIR for board comm (dryStr "0" or "1", modeStr the
 // modes or "-") and prints what nest.svc did.
 func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
-	resp, _, err := sendCmd(fmt.Sprintf("SYNC_DIR %s %s %s\n", comm, dryStr, modeStr), nil)
+	resp, payload, err := sendCmd(fmt.Sprintf("SYNC_DIR %s %s %s\n", comm, dryStr, modeStr), nil)
 	if err != nil {
 		return err
 	}
@@ -2039,7 +2041,18 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 	if len(parts) < 8 || parts[0] != "OK" {
 		return fmt.Errorf("%s", strings.TrimSpace(resp))
 	}
-	if strings.Contains(modeStr, "rebuild") {
+	// The records without content (prune-missing), listed before the rest.
+	if hasMode(modeStr, "prune-missing") && len(parts) >= 11 && parts[10] != "0" {
+		verb := "pruned"
+		if dryRun {
+			verb = "would be pruned"
+		}
+		fmt.Printf("[+] '%s': %s records without content (not in nest.svc, no article file) %s\n", comm, parts[10], verb)
+		for _, name := range strings.Fields(string(payload)) {
+			fmt.Printf("    %s\n", name)
+		}
+	}
+	if hasMode(modeStr, "rebuild") {
 		if dryRun {
 			fmt.Printf("[+] Dry-run of rebuilding .DIR of '%s' from nest.svc (nothing written):\n", comm)
 		} else {
@@ -2057,7 +2070,7 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 		return nil
 	}
 	what := "score and comments"
-	if strings.Contains(modeStr, "full") {
+	if hasMode(modeStr, "full") {
 		what = "all fields"
 	}
 	if dryRun {
@@ -2066,16 +2079,26 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 		fmt.Printf("[+] Synced %s of '%s' to .DIR:\n", what, comm)
 	}
 	fmt.Printf("    Records in .DIR:    %s\n    Known by nest.svc:  %s\n    Records updated:    %s\n", parts[1], parts[2], parts[3])
-	if strings.Contains(modeStr, "prune") {
+	if hasMode(modeStr, "prune") {
 		fmt.Printf("    Records pruned:     %s\n", parts[4])
 	}
-	if strings.Contains(modeStr, "add-missing") {
+	if hasMode(modeStr, "add-missing") {
 		fmt.Printf("    Records added:      %s (%s without article file)\n", parts[5], parts[6])
 	}
-	if !dryRun && (strings.Contains(modeStr, "prune") || strings.Contains(modeStr, "add-missing")) {
+	if !dryRun && (hasMode(modeStr, "prune") || hasMode(modeStr, "add-missing") || hasMode(modeStr, "prune-missing")) {
 		fmt.Println("    The previous .DIR is kept as .DIR.bak-<time>.")
 	}
 	return nil
+}
+
+// hasMode tells if the comma separated modeStr has mode.
+func hasMode(modeStr, mode string) bool {
+	for _, m := range strings.Split(modeStr, ",") {
+		if m == mode {
+			return true
+		}
+	}
+	return false
 }
 
 // -----------------------------------------------------------------------------
