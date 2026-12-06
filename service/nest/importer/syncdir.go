@@ -114,8 +114,13 @@ type SyncDirStats struct {
 	Rendered    int // article files rendered (Rebuild)
 	Imported    int // posts imported from old records (Rebuild)
 	Kept        int // old records kept as they are, as they could not be imported (Rebuild)
-	// The file names of the records removed by PruneMissing.
-	PrunedMissing []string
+	// The records removed by PruneMissing.
+	PrunedMissing []PrunedRecord
+}
+
+// PrunedRecord is a record removed by PruneMissing; owner and title in UTF-8.
+type PrunedRecord struct {
+	File, Owner, Title string
 }
 
 // VotesFromCount converts nest.svc's number of upvotes or downvotes to
@@ -344,7 +349,7 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 
 	if opts.Rebuild {
 		var kept []dirEntry
-		var prunedMissing []string
+		var prunedMissing []PrunedRecord
 		imported := 0
 		if !opts.Discard {
 			if kept, prunedMissing, imported, err = importUnknownRecords(st, opts, boardDir, data, byFile); err != nil {
@@ -388,9 +393,11 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 			stats.Pruned++
 			continue
 		}
-		if p == nil && opts.PruneMissing && missingRecord(old, boardDir, opts.IsBig5) {
-			stats.PrunedMissing = append(stats.PrunedMissing, key)
-			continue
+		if p == nil && opts.PruneMissing {
+			if r, ok := missingRecord(old, boardDir, opts.IsBig5); ok {
+				stats.PrunedMissing = append(stats.PrunedMissing, r)
+				continue
+			}
 		}
 		e := dirEntry{rec: rec, ts: stampTime(key), changed: !bytes.Equal(rec, old)}
 		if e.changed {
@@ -547,7 +554,7 @@ func replaceDir(dirPath string, perm os.FileMode, entries []dirEntry) error {
 // returns the records that could not be imported, to be kept as they are
 // (in a dry run, every such record). The records of the same post after
 // the first are dropped, as ImportBoard skips them too.
-func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir string, data []byte, byFile map[string]*model.Post) (kept []dirEntry, prunedMissing []string, imported int, err error) {
+func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir string, data []byte, byFile map[string]*model.Post) (kept []dirEntry, prunedMissing []PrunedRecord, imported int, err error) {
 	importOpts := ImportBoardOptions{
 		BBSHome: opts.BBSHome,
 		Board:   opts.Board,
@@ -588,9 +595,11 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 			continue
 		}
 		seen[key] = true
-		if opts.PruneMissing && missingRecord(rec, boardDir, opts.IsBig5) {
-			prunedMissing = append(prunedMissing, key)
-			continue
+		if opts.PruneMissing {
+			if r, ok := missingRecord(rec, boardDir, opts.IsBig5); ok {
+				prunedMissing = append(prunedMissing, r)
+				continue
+			}
 		}
 		ts := stampTime(key)
 		if ts == 0 {
@@ -620,15 +629,21 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 	return kept, prunedMissing, imported, nil
 }
 
-// missingRecord tells if the .DIR record rec is of a post (not marked
+// missingRecord returns the .DIR record rec if it is of a post (not marked
 // deleted) whose article file is not in boardDir (see PruneMissing).
-func missingRecord(rec []byte, boardDir string, isBig5 bool) bool {
+func missingRecord(rec []byte, boardDir string, isBig5 bool) (PrunedRecord, bool) {
 	job, ok := prepareRecord(rec, boardDir, true)
-	if !ok || job.deleted || isDeletedTitle(decodeHeaderText(job.fhdr.Title, isBig5)) {
-		return false
+	if !ok || job.deleted {
+		return PrunedRecord{}, false
 	}
-	_, err := os.Stat(job.articlePath)
-	return os.IsNotExist(err)
+	decodeRecord(job.fhdr, isBig5)
+	if isDeletedTitle(job.fhdr.Title) {
+		return PrunedRecord{}, false
+	}
+	if _, err := os.Stat(job.articlePath); !os.IsNotExist(err) {
+		return PrunedRecord{}, false
+	}
+	return PrunedRecord{File: job.fhdr.Filename, Owner: job.fhdr.Owner, Title: job.fhdr.Title}, true
 }
 
 // rebuildDir writes .DIR from posts (see SyncDirOptions.Rebuild), plus the

@@ -2048,8 +2048,12 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 			verb = "would be pruned"
 		}
 		fmt.Printf("[+] '%s': %s records without content (not in nest.svc, no article file) %s\n", comm, parts[10], verb)
-		for _, name := range strings.Fields(string(payload)) {
-			fmt.Printf("    %s\n", name)
+		for _, line := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
+			if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
+				fmt.Printf("    %s %-12s %s\n", f[0], toTerm(f[1]), toTerm(f[2]))
+			} else if line != "" {
+				fmt.Printf("    %s\n", line)
+			}
 		}
 	}
 	if hasMode(modeStr, "rebuild") {

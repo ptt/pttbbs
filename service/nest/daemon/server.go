@@ -1190,7 +1190,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 	case "SYNC_DIR":
 		// SYNC_DIR <board> [dryrun:0|1] [modes: comma separated full,prune,prune-missing,add-missing,rebuild, or -]
 		// Replies OK <records> <matched> <updated> <pruned> <added> <added_no_file> <rendered> <imported> <kept> <pruned_missing>,
-		// then the file names of the records pruned by prune-missing, one per line.
+		// then the records pruned by prune-missing, one per line: <file>\t<owner>\t<title> (UTF-8).
 		// rebuild writes .DIR purely from nest.svc and renders the missing
 		// article files into the board directory; it first imports the
 		// posts of the old records that nest.svc does not have, and keeps
@@ -1238,8 +1238,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 		fmt.Fprintf(&reply, "OK %d %d %d %d %d %d %d %d %d %d\n",
 			stats.Records, stats.Matched, stats.Updated, stats.Pruned, stats.Added, stats.AddedNoFile, stats.Rendered,
 			stats.Imported, stats.Kept, len(stats.PrunedMissing))
-		for _, name := range stats.PrunedMissing {
-			reply.WriteString(name + "\n")
+		for _, r := range stats.PrunedMissing {
+			fmt.Fprintf(&reply, "%s\t%s\t%s\n", r.File, oneLine(r.Owner), oneLine(r.Title))
 		}
 		conn.Write(reply.Bytes())
 

@@ -423,7 +423,7 @@ func TestSyncDir(t *testing.T) {
 	if err := os.WriteFile(dirPath, withTomb, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != "M.1728000005.A.005" {
+	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != (PrunedRecord{"M.1728000005.A.005", "userE", "第五篇"}) {
 		t.Errorf("prune-missing dry-run: %+v, want M.1728000005.A.005", stats)
 	}
 	if got := readDirRecords(t, dirPath); !bytes.Equal(bytes.Join(got, nil), withTomb) {
@@ -584,7 +584,7 @@ func TestSyncDirRebuild(t *testing.T) {
 	// --rebuild --prune-missing drops the record nest.svc cannot import.
 	before := readDirRecords(t, dirPath)
 	if stats := sync(SyncDirOptions{PruneMissing: true, DryRun: true}); stats.Kept != 0 ||
-		len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != "M.1728000009.A.009" {
+		len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != (PrunedRecord{"M.1728000009.A.009", "ghost", "不明"}) {
 		t.Errorf("rebuild prune-missing dry-run: %+v", stats)
 	}
 	if got := readDirRecords(t, dirPath); !bytes.Equal(bytes.Join(got, nil), bytes.Join(before, nil)) {
