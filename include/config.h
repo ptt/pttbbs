@@ -798,14 +798,17 @@
 
 /* CONFIG_NEST: nest.svc keeps the posts, comments and votes, and the
  * files of the boards are its cache: BoF uses its backend
- * (bof_storage_nest) unless pttbbs.conf names another. Everything goes
+ * (bof_community_nest) unless pttbbs.conf names another. Everything goes
  * through BoF, which tells nest.svc of the board headers it writes (.BRD).
  * Off by default: the files are all there is. */
 #ifdef CONFIG_NEST_SVC
 #error "CONFIG_NEST_SVC is now CONFIG_NEST: rename it in pttbbs.conf"
 #endif
-#if IS_ENABLED(CONFIG_NEST) && !defined(BOF_DEFAULT_STORAGE)
-#define BOF_DEFAULT_STORAGE bof_storage_nest
+#ifdef BOF_DEFAULT_STORAGE
+#error "BOF_DEFAULT_STORAGE is now BOF_DEFAULT_COMMUNITY (bof_community_*): rename it in pttbbs.conf"
+#endif
+#if IS_ENABLED(CONFIG_NEST) && !defined(BOF_DEFAULT_COMMUNITY)
+#define BOF_DEFAULT_COMMUNITY bof_community_nest
 #endif
 
 /* CONFIG_RATING is always on with CONFIG_NEST: nest.svc keeps votes
@@ -846,20 +849,20 @@
 #error "BN_ONLY_OP_CAN_ADD_COMMENT is gone: close the board to comments instead"
 #endif
 
-/* BOF_DEFAULT_STORAGE: the storage backend of BoF when none is set: the
- * files backend unless pttbbs.conf (or CONFIG_NEST above) names
+/* BOF_DEFAULT_COMMUNITY: the backend of the communities (boards) of BoF
+ * when none is set: the files backend unless pttbbs.conf (or CONFIG_NEST above) names
  * another. */
-#ifndef BOF_DEFAULT_STORAGE
-#define BOF_DEFAULT_STORAGE bof_storage_files
-#define BOF_DEFAULT_STORAGE_IS_FILES 1
+#ifndef BOF_DEFAULT_COMMUNITY
+#define BOF_DEFAULT_COMMUNITY bof_community_files
+#define BOF_DEFAULT_COMMUNITY_IS_FILES 1
 #endif
 
 /* BOF_FILES_ARE_CACHE: 1 when the files of the boards (.DIR, articles) are
  * only the cache of another backend (nest.svc), so nothing but BoF may
  * write them: tools that rebuild or prune them refuse, or go through BoF.
- * A pttbbs.conf that names bof_storage_files itself should also define
- * BOF_DEFAULT_STORAGE_IS_FILES. */
-#ifdef BOF_DEFAULT_STORAGE_IS_FILES
+ * A pttbbs.conf that names bof_community_files itself should also define
+ * BOF_DEFAULT_COMMUNITY_IS_FILES. */
+#ifdef BOF_DEFAULT_COMMUNITY_IS_FILES
 #define BOF_FILES_ARE_CACHE 0
 #else
 #define BOF_FILES_ARE_CACHE 1

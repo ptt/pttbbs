@@ -189,7 +189,7 @@ keeping the BBS working exactly as before:
    uses them with `CONFIG_READMARK`, else its own read records
    (`mbbsd/brc.c`).
 5. **Storage virtualization** -- the files backend behind it *(done)*;
-   `pttbbs.conf` picks the default backend (`BOF_DEFAULT_STORAGE`). The
+   `pttbbs.conf` picks the default backend (`BOF_DEFAULT_COMMUNITY`). The
    `nest.svc` backend (`bof/nest/`) is there, off unless a site turns
    nest.svc on (`CONFIG_NEST`): nest.svc is the database, and the files of the boards are
    its cache, which BoF reads directly.
@@ -235,8 +235,8 @@ The sources are in three parts:
 |---|---|---|
 | `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), the API of the mails and their backend in use (`mail.c`), the read marks (`readmarks.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
 | `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`bof/include/bof_files.h`](include/bof_files.h) |
-| `bof/fs/` | The files backend (`bof_storage_files`): the calls of the API done with the files; and of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`bof/include/bof_fs.h`](include/bof_fs.h) |
-| `bof/nest/` | The nest.svc backend (`bof_storage_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
+| `bof/fs/` | The files backend (`bof_community_files`): the calls of the API done with the files; and of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`bof/include/bof_fs.h`](include/bof_fs.h) |
+| `bof/nest/` | The nest.svc backend (`bof_community_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
 | `bof/mailbox/` | The mailbox.svc backend of the mailboxes (`bof_mailbox_svc`), with the files of the mailboxes as its cache; with `CONFIG_MAILBOX` | [`bof/include/bof_storage.h`](include/bof_storage.h), [`include/mailbox.h`](../include/mailbox.h) |
 
 The headers of BoF are in `bof/include/` (`pttbbs.mk` adds it to the

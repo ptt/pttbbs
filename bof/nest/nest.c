@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: MIT
  *
  * It is not the default backend: a site with nest.svc running chooses it
- * (CONFIG_NEST, or BOF_DEFAULT_STORAGE in pttbbs.conf).
+ * (CONFIG_NEST, or BOF_DEFAULT_COMMUNITY in pttbbs.conf).
  *
  * nest.svc keeps the posts, comments and votes (a database); the files of
  * the board (.DIR, the articles) are a cache of it, compatible with the
@@ -2737,7 +2737,7 @@ nest_take_community_locked(void *ctx GCC_UNUSED)
     return locked;
 }
 
-const bof_storage_ops_t bof_storage_nest = {
+const bof_community_ops_t bof_community_nest = {
     .name = "nest",
     .create_post = nest_create_post,
     .edit_post = nest_edit_post,

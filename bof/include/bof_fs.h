@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * The operations of bof_storage_files (bof/fs/): the calls of bof.h of
+ * The operations of bof_community_files (bof/fs/): the calls of bof.h of
  * the same names (without bof_fs_), with the context of the backend
  * first. A backend that keeps the files of the boards as its cache (as
  * nest.svc's does, bof/nest/) calls them to keep the cache in

@@ -45,7 +45,7 @@ kept_find_post(void *ctx GCC_UNUSED, const bof_post_key_t *key,
     return BOF_OK;
 }
 
-static const bof_storage_ops_t counting_ops = {
+static const bof_community_ops_t counting_ops = {
     .name = "counting",
     .edit_post = count_edit_post,
     .lock_post = count_lock_post,
@@ -83,7 +83,7 @@ count_rename_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED
     return BOF_OK;
 }
 
-static const bof_storage_ops_t board_ops = {
+static const bof_community_ops_t board_ops = {
     .name = "boards",
     .find_post = kept_find_post,
     .list_post_likes = one_post_like,
@@ -284,8 +284,8 @@ test_rules(void)
     }
 
     // The API checks an actor with a person, before any backend.
-    bof_storage_reset();
-    bof_storage_set(&counting_ops, NULL);
+    bof_community_reset();
+    bof_community_set(&counting_ops, NULL);
     writes = 0;
     bof_actor_t me = { .name = "other", .bbs_person = &other };
     bof_lock_post_t lock = {
@@ -340,7 +340,7 @@ test_rules(void)
     me.bbs_person = &mod;
     EXPECT_OK(bof_lock_post(&me, &lock, NULL));
     EXPECT_INT(writes, 1);
-    bof_storage_reset();
+    bof_community_reset();
 }
 
 // Groups: Top (bid 3, right under the root), Sub in it (bid 4), and the
@@ -437,8 +437,8 @@ test_muted(void)
     // Banned and lifted through bof: the files backend writes the file,
     // and its folder.
     rmdir("home/m/muter/" FN_MUTED);
-    bof_storage_reset();
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_reset();
+    bof_community_set(&bof_community_files, NULL);
     bof_actor_t mod = { .name = "boss" };
     bof_ban_from_community_t ban = {
         .community = "Alpha", .bbs_person = "muter", .ban = 1,
@@ -455,7 +455,7 @@ test_muted(void)
     ban.ban = 1;
     ban.expires = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
-    bof_storage_reset();
+    bof_community_reset();
 
     if (chdir(cwd) != 0)
         EXPECT(!"chdir back");
@@ -491,8 +491,8 @@ test_admins_and_privacy(void)
     SHM->bsorted[0][2] = 4;     // Leaf
     SHM->bsorted[0][3] = 3;     // Sub
     SHM->bsorted[0][4] = 2;     // Top
-    bof_storage_reset();
-    bof_storage_set(&board_ops, NULL);
+    bof_community_reset();
+    bof_community_set(&board_ops, NULL);
     writes = 0;
 
     EXPECT_INT(bof_remove_community(&me, &rm, NULL), BOF_ERR_NOT_AN_ADMIN);
@@ -515,7 +515,7 @@ test_admins_and_privacy(void)
     me.bbs_person = &sysop;
     EXPECT_OK(bof_list_post_likes(&me, &lr, &lres));
     EXPECT_STR(like.bbs_from, "10.0.0.9");
-    bof_storage_reset();
+    bof_community_reset();
 }
 
 int

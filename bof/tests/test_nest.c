@@ -471,10 +471,10 @@ test_list_post_likes(void)
                BOF_ERR_COULDNT_FIND_COMMUNITY);
 
     // Votes kept with comments only: not in the files.
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_set(&bof_community_files, NULL);
     EXPECT_INT(bof_list_post_likes(&alice, &req, &res),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
-    bof_storage_set(&bof_storage_nest, NULL);
+    bof_community_set(&bof_community_nest, NULL);
 }
 
 static void
@@ -513,10 +513,10 @@ test_list_crossposts(void)
     EXPECT_STR(cps[0].creator, "carol");
 
     // The files backend notes crossposts in the article.
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_set(&bof_community_files, NULL);
     EXPECT_INT(bof_list_crossposts(&alice, &req, &res),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
-    bof_storage_set(&bof_storage_nest, NULL);
+    bof_community_set(&bof_community_nest, NULL);
 }
 
 static void
@@ -567,10 +567,10 @@ test_check_crosspost(void)
     req.community = "Other";
 
     // The files keep no crossposts: mbbsd allows it.
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_set(&bof_community_files, NULL);
     EXPECT_INT(bof_check_crosspost(&alice, &req, &res),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
-    bof_storage_set(&bof_storage_nest, NULL);
+    bof_community_set(&bof_community_nest, NULL);
 }
 
 static void
@@ -598,10 +598,10 @@ test_crosspost_parent(void)
     EXPECT_INT(bof_get_crosspost_parent(&alice, &req, &key),
                BOF_ERR_COULDNT_FIND_POST);
 
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_set(&bof_community_files, NULL);
     EXPECT_INT(bof_get_crosspost_parent(&alice, &req, &key),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
-    bof_storage_set(&bof_storage_nest, NULL);
+    bof_community_set(&bof_community_nest, NULL);
 }
 
 static void
@@ -1855,8 +1855,8 @@ main(void)
     mkdir("log", 0755);
     start_server();
     bof_nest_set_socket(SOCK);
-    bof_storage_reset();
-    bof_storage_set(&bof_storage_nest, NULL);
+    bof_community_reset();
+    bof_community_set(&bof_community_nest, NULL);
 
     RUN(test_create_post);
     RUN(test_create_post_dual_color);
@@ -1887,7 +1887,7 @@ main(void)
     RUN(test_merged_revisions);
     RUN(test_reset_and_mask);
 
-    bof_storage_reset();
+    bof_community_reset();
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
     if (system(cmd) != 0)
         fprintf(stderr, "could not remove %s\n", dir);

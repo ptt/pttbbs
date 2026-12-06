@@ -5,13 +5,15 @@
  * SPDX-License-Identifier: MIT
  *
  *   mbbsd -> bof API (bof.h) -> storage virtualization -> storage backends
- *                                                          (files, nest.svc)
+ *                     communities (boards, posts, ...): files, nest.svc
+ *                     mailboxes:                        files, mailbox.svc
  *
- * The mailboxes have backends of their own (bof_mailbox_ops_t, the files or
- * mailbox.svc), chosen apart from that of the boards.
+ * Each component has its own table of operations and one backend, chosen
+ * apart from the others, so a site may move one before another.
  *
- * One backend keeps everything (bof_storage_set()): every call of the bof
- * API goes to it, after the API has checked the actor and the request. An
+ * One backend keeps the communities (bof_community_set()): their posts,
+ * comments, votes, reports and modlog. Every call of the bof API about
+ * them goes to it, after the API has checked the actor and the request. An
  * operation the backend does not have (NULL) gives
  * bbs_storage_not_supported. A backend may be made of others: nest.svc's
  * keeps posts in nest.svc and the files of the boards as its cache, by
@@ -39,9 +41,9 @@ extern "C" {
  * (e.g. the cache of nest.svc's), to be synchronized again. */
 #define BOF_STORAGE_LOG "log/bof_storage.log"
 
-/* The operations of a backend; ctx is what it was set with. They
- * are the calls of bof.h of the same names. */
-typedef struct bof_storage_ops_t {
+/* The operations of a backend of the communities; ctx is what it was set
+ * with. They are the calls of bof.h of the same names. */
+typedef struct bof_community_ops_t {
     const char *name;
 
     /* Posts. */
@@ -195,29 +197,29 @@ typedef struct bof_storage_ops_t {
     /* Whether a write since the last call was refused as its community is
      * locked; forgets it. Optional: such writes then keep their own error. */
     int (*bbs_take_community_locked)(void *ctx);
-} bof_storage_ops_t;
+} bof_community_ops_t;
 
 /* The backend of the files of a classic BBS (.DIR, boards/, the time
  * capsule). It is used when no other was set, unless pttbbs.conf defines
- * BOF_DEFAULT_STORAGE as another backend. */
-extern const bof_storage_ops_t bof_storage_files;
+ * BOF_DEFAULT_COMMUNITY as another backend. */
+extern const bof_community_ops_t bof_community_files;
 
 /* The backend of nest.svc (bof/nest/): nest.svc keeps the posts and
  * comments, and the files of the board are a cache of it, written with the
  * files backend (bof_fs.h), so that reading needs no IPC. */
-extern const bof_storage_ops_t bof_storage_nest;
+extern const bof_community_ops_t bof_community_nest;
 
 /* Where the nest.svc backend finds nest.svc (a unix socket); NULL: its
  * usual place in BBSHOME/run. For tests. */
 void bof_nest_set_socket(const char *path);
 
-/* Sets the backend, with the context its operations get; NULL: the
- * default one (BOF_DEFAULT_STORAGE, or the files backend) again, when
- * something is called. */
-void bof_storage_set(const bof_storage_ops_t *ops, void *ctx);
+/* Sets the backend of the communities, with the context its operations
+ * get; NULL: the default one (BOF_DEFAULT_COMMUNITY, or the files backend)
+ * again, when something is called. */
+void bof_community_set(const bof_community_ops_t *ops, void *ctx);
 
-/* As bof_storage_set(NULL, NULL). */
-void bof_storage_reset(void);
+/* As bof_community_set(NULL, NULL). */
+void bof_community_reset(void);
 
 /* The mailboxes (private messages) have backends of their own, chosen
  * apart from that of the boards: the files of the mailbox (home/<c>/<id>/

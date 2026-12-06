@@ -16,11 +16,11 @@
 #include "bof_storage.h"
 
 /* The tests are of the files backend, even where pttbbs.conf names another
- * default backend (BOF_DEFAULT_STORAGE). */
+ * default backend (BOF_DEFAULT_COMMUNITY). */
 __attribute__((constructor)) static void
 bof_test_use_files(void)
 {
-    bof_storage_set(&bof_storage_files, NULL);
+    bof_community_set(&bof_community_files, NULL);
 }
 
 extern int bof_test_failures;

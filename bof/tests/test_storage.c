@@ -90,7 +90,7 @@ mock_get_post_key(void *ctx, bof_post_id_t id, bof_post_key_t *key)
     return BOF_OK;
 }
 
-static const bof_storage_ops_t full_ops = {
+static const bof_community_ops_t full_ops = {
     .name = "full",
     .get_post_id = mock_get_post_id,
     .get_post_key = mock_get_post_key,
@@ -101,7 +101,7 @@ static const bof_storage_ops_t full_ops = {
 };
 
 // Without remove_post (as the files backend is without delete_comment).
-static const bof_storage_ops_t partial_ops = {
+static const bof_community_ops_t partial_ops = {
     .name = "partial",
     .delete_post = mock_delete_post,
     .write_modlog = mock_write_modlog,
@@ -116,8 +116,8 @@ test_one_backend(void)
     bof_post_result_t res;
     bof_delete_post_t req = { .post = { .community = "Test" }, .deleted = 1 };
 
-    bof_storage_reset();
-    bof_storage_set(&full_ops, &a);
+    bof_community_reset();
+    bof_community_set(&full_ops, &a);
     memset(&res, 0, sizeof(res));
     EXPECT_OK(bof_delete_post(&me, &req, &res));
     EXPECT_STR(a.calls, "delete_post ");
@@ -128,7 +128,7 @@ test_one_backend(void)
 
     // Another one set replaces it: there is no fan-out to the one before.
     a.calls[0] = '\0';
-    bof_storage_set(&full_ops, &b);
+    bof_community_set(&full_ops, &b);
     EXPECT_OK(bof_delete_post(&me, &req, &res));
     EXPECT_STR(a.calls, "");
     EXPECT_STR(b.calls, "delete_post ");
@@ -143,8 +143,8 @@ test_reads(void)
     bof_get_posts_t req = { .community = "Test", .bbs_start = 1, .limit = 1 };
     bof_get_posts_response_t res = { .posts = buf };
 
-    bof_storage_reset();
-    bof_storage_set(&full_ops, &a);
+    bof_community_reset();
+    bof_community_set(&full_ops, &a);
     EXPECT_OK(bof_get_posts(&req, &res));
     EXPECT_INT(res.count, 7);
     EXPECT_STR(a.calls, "get_posts ");
@@ -203,14 +203,14 @@ test_not_supported(void)
     req.bbs_modlog = &log;
 
     // Without it: bbs_storage_not_supported, and no modlog.
-    bof_storage_reset();
-    bof_storage_set(&partial_ops, &a);
+    bof_community_reset();
+    bof_community_set(&partial_ops, &a);
     EXPECT_INT(bof_remove_post(&me, &req, NULL),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
     EXPECT_STR(a.calls, "");
 
     // With it: done, then the modlog.
-    bof_storage_set(&full_ops, &b);
+    bof_community_set(&full_ops, &b);
     EXPECT_OK(bof_remove_post(&me, &req, NULL));
     EXPECT_STR(b.calls, "remove_post write_modlog ");
 }
@@ -224,8 +224,8 @@ test_ids(void)
     bof_post_id_t id = 0;
     bof_post_key_t key;
 
-    bof_storage_reset();
-    bof_storage_set(&full_ops, &a);
+    bof_community_reset();
+    bof_community_set(&full_ops, &a);
     EXPECT_OK(bof_bbs_get_post_id(&ref, &id));
     EXPECT_INT(id, 42);
     EXPECT_OK(bof_bbs_get_post_key(42, &key));
@@ -250,10 +250,10 @@ test_files_by_default(void)
     };
 
     // Nothing set: the files backend, which cannot delete comments.
-    bof_storage_reset();
+    bof_community_reset();
     // pttbbs.conf names another default: set the files backend.
-    if (!IS_ENABLED(BOF_DEFAULT_STORAGE_IS_FILES))
-        bof_storage_set(&bof_storage_files, NULL);
+    if (!IS_ENABLED(BOF_DEFAULT_COMMUNITY_IS_FILES))
+        bof_community_set(&bof_community_files, NULL);
     memset(&fh, 0, sizeof(fh));
     strlcpy(fh.filename, "M.42.A.000", sizeof(fh.filename));
     EXPECT_INT(bof_delete_comment(NULL, &req, &res),
@@ -269,7 +269,7 @@ test_files_by_default(void)
     rreq.bbs_floor = 0;
     EXPECT_INT(bof_get_comment_revisions(&rreq, &rres),
                BOF_ERR_INVALID_BODY_FIELD);
-    EXPECT_STR(bof_storage_files.name, "files");
+    EXPECT_STR(bof_community_files.name, "files");
 }
 
 int
@@ -289,7 +289,7 @@ main(void)
     RUN(test_not_supported);
     RUN(test_ids);
     RUN(test_files_by_default);
-    bof_storage_reset();
+    bof_community_reset();
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
     if (system(cmd) != 0)
         fprintf(stderr, "could not remove %s\n", dir);

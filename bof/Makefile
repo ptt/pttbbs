@@ -11,7 +11,7 @@ FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
 		fs/crosspost.c fs/listing.c fs/mail.c fs/modlog.c fs/post.c \
 		fs/report.c
-# The nest.svc backend (bof_storage_nest); the default backend stays
+# The nest.svc backend (bof_community_nest); the default backend stays
 # the files one unless pttbbs.conf says otherwise.
 NEST_SRCS:=	nest/nest.c
 # The mailbox.svc backend of the mailboxes (CONFIG_MAILBOX).

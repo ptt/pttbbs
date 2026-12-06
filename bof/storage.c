@@ -19,31 +19,31 @@ extern SHM_t *SHM;
 extern boardheader_t *bcache;
 
 // The one backend; NULL until set (or first used: the default one).
-static const bof_storage_ops_t *backend;
+static const bof_community_ops_t *backend;
 static void *backend_ctx;
 
 void
-bof_storage_set(const bof_storage_ops_t *ops, void *ctx)
+bof_community_set(const bof_community_ops_t *ops, void *ctx)
 {
     backend = ops;
     backend_ctx = ops ? ctx : NULL;
 }
 
 void
-bof_storage_reset(void)
+bof_community_reset(void)
 {
-    bof_storage_set(NULL, NULL);
+    bof_community_set(NULL, NULL);
 }
 
-// The backend when none was set: BOF_DEFAULT_STORAGE (config.h), the
-// files backend unless pttbbs.conf names another (a bof_storage_ops_t
+// The backend when none was set: BOF_DEFAULT_COMMUNITY (config.h), the
+// files backend unless pttbbs.conf names another (a bof_community_ops_t
 // declared in bof_storage.h).
 
-static const bof_storage_ops_t *
+static const bof_community_ops_t *
 get_backend(void)
 {
     if (!backend)
-        bof_storage_set(&BOF_DEFAULT_STORAGE, NULL);
+        bof_community_set(&BOF_DEFAULT_COMMUNITY, NULL);
     return backend;
 }
 
@@ -51,7 +51,7 @@ get_backend(void)
 // Writes and reads go the same way; they are named apart to show which
 // calls change things.
 #define CALL(op, ...) ({                                                    \
-    const bof_storage_ops_t *b_ = get_backend();                            \
+    const bof_community_ops_t *b_ = get_backend();                            \
     b_->op ? b_->op(backend_ctx, __VA_ARGS__) :                             \
         BOF_ERR_BBS_STORAGE_NOT_SUPPORTED; })
 #define WRITE(op, out, ...) ({                                              \
@@ -75,7 +75,7 @@ bof_last_write_error(void)
 static int
 take_community_locked(void)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
 
     return b->bbs_take_community_locked &&
         b->bbs_take_community_locked(backend_ctx);
@@ -87,7 +87,7 @@ modlog_write_all(const char *community, const bof_actor_t *actor,
                  const char *reason, int reason_audit_only,
                  const bof_modlog_t *m)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
 
     if (!b->write_modlog ||
         b->write_modlog(backend_ctx, community, actor, reason,
@@ -135,7 +135,7 @@ static void
 resolve_reports_of(const bof_actor_t *actor, const char *community,
                    const char *post_file, int floor)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
     bof_bbs_resolve_item_reports_t req = {
         .community = community, .bbs_post_file = post_file,
         .bbs_floor = floor, .resolved = 1,
@@ -895,7 +895,7 @@ bof_error_t
 bof_ban_from_community(const bof_actor_t *actor,
                        const bof_ban_from_community_t *req)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
     bof_error_t err;
 
     if (!req->community || !is_valid_existing_brdname(req->community) ||
@@ -960,7 +960,7 @@ bof_modlog_write(const char *community, const bof_actor_t *actor,
 int
 bof_modlog_note_edit(const char *community, const bof_actor_t *actor)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
 
     if (!b->note_modlog_edit ||
         b->note_modlog_edit(backend_ctx, community, actor) != 0)
@@ -1053,7 +1053,7 @@ int
 bof_bbs_post_version_matches(const bof_post_ref_t *post,
                              const bof_post_version_t *ver)
 {
-    const bof_storage_ops_t *b = get_backend();
+    const bof_community_ops_t *b = get_backend();
     return b->post_version_matches ?
         b->post_version_matches(backend_ctx, post, ver) : 0;
 }

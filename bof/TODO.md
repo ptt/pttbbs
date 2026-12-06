@@ -86,7 +86,7 @@ what BoF does only in part. See `README.md` for what BoF is.
 ## Parts of BoF to finish
 - The aggregate boards (ALLPOST and others) are kept as copies; Lemmy and
   Reddit list such feeds without copies.
-- **The nest.svc backend** (`bof_storage_nest`, `bof/nest/`): done, with
+- **The nest.svc backend** (`bof_community_nest`, `bof/nest/`): done, with
   the files of the boards as its cache (nest.svc writes the articles; the
   backend updates `.DIR` with the files backend, `bof/include/bof_fs.h`). Still to do: tests against a running nest.svc, and
   a tool to bring the cache in step again from what it logs

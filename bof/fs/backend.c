@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * bof_storage_files keeps everything in the files of a classic BBS (.DIR,
+ * bof_community_files keeps everything in the files of a classic BBS (.DIR,
  * boards/, the time capsule). It is the backend when no other is set
  * (see bof_storage.h).
  */
@@ -13,7 +13,7 @@
 #include "bof_fs.h"
 #include "bof_storage.h"
 
-const bof_storage_ops_t bof_storage_files = {
+const bof_community_ops_t bof_community_files = {
     .name = "files",
     .create_post = bof_fs_create_post,
     .edit_post = bof_fs_edit_post,
