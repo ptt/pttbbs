@@ -7,6 +7,9 @@
  *   mbbsd -> bof API (bof.h) -> storage virtualization -> storage backends
  *                                                          (files, nest.svc)
  *
+ * The mailboxes have backends of their own (bof_mailbox_ops_t, the files or
+ * mailbox.svc), chosen apart from that of the boards.
+ *
  * One backend keeps everything (bof_storage_set()): every call of the bof
  * API goes to it, after the API has checked the actor and the request. An
  * operation the backend does not have (NULL) gives
@@ -215,6 +218,76 @@ void bof_storage_set(const bof_storage_ops_t *ops, void *ctx);
 
 /* As bof_storage_set(NULL, NULL). */
 void bof_storage_reset(void);
+
+/* The mailboxes (private messages) have backends of their own, chosen
+ * apart from that of the boards: the files of the mailbox (home/<c>/<id>/
+ * .DIR, M.*) alone, or mailbox.svc with them as its cache (CONFIG_MAILBOX).
+ * The operations are the calls of bof.h of the same names, after the API
+ * checked the mail named and resolved the request (recipient as
+ * registered; bbs_owner, bbs_creator and bbs_recipient set). The files of a
+ * mailbox are read either way. */
+typedef struct bof_mailbox_ops_t {
+    const char *name;
+
+    bof_error_t (*create_private_message)(
+        void *ctx, const bof_actor_t *actor,
+        const bof_create_private_message_t *req, bof_private_message_t *out);
+    bof_error_t (*edit_private_message)(void *ctx, const bof_actor_t *actor,
+                                        const bof_edit_private_message_t *req);
+    bof_error_t (*mark_private_message_as_read)(
+        void *ctx, const bof_actor_t *actor,
+        const bof_private_message_ref_t *pm, int read);
+    bof_error_t (*mark_all_private_messages_as_read)(
+        void *ctx, const bof_actor_t *actor, const char *mailbox);
+    bof_error_t (*set_private_message_modes)(
+        void *ctx, const bof_actor_t *actor,
+        const bof_private_message_ref_t *pm, uint16_t set, uint16_t clear,
+        struct fileheader_t *bbs_header);
+    bof_error_t (*delete_private_message)(void *ctx, const bof_actor_t *actor,
+                                          const bof_private_message_ref_t *pm,
+                                          int deleted);
+    bof_error_t (*delete_private_messages)(
+        void *ctx, const bof_actor_t *actor, const char *mailbox,
+        uint16_t bbs_keep_modes,
+        int (*bbs_selected)(const struct fileheader_t *fh, int index,
+                            void *sctx),
+        void (*bbs_removed)(const struct fileheader_t *fh, void *sctx),
+        void *sctx, int *deleted);
+    bof_error_t (*get_private_messages)(void *ctx,
+                                        const bof_get_private_messages_t *req,
+                                        bof_private_message_t *out,
+                                        int *count, int *total);
+    bof_error_t (*get_mailbox_counts)(void *ctx, const char *mailbox,
+                                      int *mails, int *unread, int *trash);
+    bof_error_t (*get_private_message_file)(
+        void *ctx, const bof_private_message_ref_t *pm, const char *path);
+    /* Optional: a file of the backend's own to read; else the API finds
+     * the file in the home, or a copy. */
+    bof_error_t (*private_message_path)(void *ctx,
+                                        const bof_private_message_ref_t *pm,
+                                        char *path, size_t sz, int *shared);
+    bof_error_t (*rebuild_mailbox)(void *ctx, const bof_actor_t *actor,
+                                   const char *mailbox);
+    /* Optional: what the backend keeps of a mailbox apart from the home,
+     * following its account (bof_bbs_purge_person() and friends; home_dir
+     * is the purged home, a full path). Failures are noted in usies. */
+    bof_error_t (*purge_mailbox)(void *ctx, const char *mailbox,
+                                 const char *home_dir);
+    bof_error_t (*rename_mailbox)(void *ctx, const char *from, const char *to);
+    bof_error_t (*restore_mailbox)(void *ctx, const char *mailbox);
+} bof_mailbox_ops_t;
+
+/* The files of the mailbox (bof/fs/mail.c), with the time capsule of the
+ * mailbox as its trash. */
+extern const bof_mailbox_ops_t bof_mailbox_files;
+
+/* mailbox.svc (bof/mailbox/, include/mailbox.h), which alone writes the
+ * files of the mailbox, as its cache. */
+extern const bof_mailbox_ops_t bof_mailbox_svc;
+
+/* Sets the backend of the mailboxes; NULL: the default one again
+ * (bof_mailbox_svc with CONFIG_MAILBOX, else bof_mailbox_files). */
+void bof_mailbox_set(const bof_mailbox_ops_t *ops, void *ctx);
 
 #ifdef __cplusplus
 }

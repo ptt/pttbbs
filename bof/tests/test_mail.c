@@ -9,7 +9,6 @@
 #include "bof_test.h"
 
 int bof_test_failures;
-void bof_mail_use_svc(int on);
 
 static char test_dir[] = "/tmp/bof_test_mail.XXXXXX";
 
@@ -280,7 +279,7 @@ main(void)
     mkdir("tmp", 0755);
     SHM = calloc(1, sizeof(SHM_t));
     memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
-    bof_mail_use_svc(0);
+    bof_mailbox_set(&bof_mailbox_files, NULL);
 
     RUN(test_create);
     RUN(test_modes);

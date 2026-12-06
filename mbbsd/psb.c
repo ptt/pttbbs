@@ -1944,23 +1944,16 @@ psb_main(PSB_CTX *psbctx)
 #define PVEH_LIMIT_NUMBER   (199)
 #endif
 
-// The versions the time capsule keeps of fh in dir: of a post of a board
-// (community) through bof, or of another file (a mail) in it directly.
+// The versions the time capsule keeps of the post fh of a board.
 static int
 tc_revisions(const char *community, const char *dir, const fileheader_t *fh)
 {
-    char path[PATHLEN];
+    bof_post_ref_t ref = {
+        .community = community, .bbs_dir = dir, .bbs_header = fh,
+    };
     int n = 0;
 
-    if (community) {
-        bof_post_ref_t ref = {
-            .community = community, .bbs_dir = dir, .bbs_header = fh,
-        };
-        return bof_bbs_get_post_revisions(&ref, &n) == BOF_OK ? n : 0;
-    }
-    setdirpath(path, dir, fh->filename);
-    n = timecapsule_get_max_revision_number(path);
-    return n > 0 ? n : 0;
+    return bof_bbs_get_post_revisions(&ref, &n) == BOF_OK ? n : 0;
 }
 
 // The file of version rev (0: the current one) of fh in dir, as above.
@@ -1969,17 +1962,15 @@ tc_revision_file(const char *community, const char *dir,
                  const fileheader_t *fh, int rev, char *fname, size_t sz)
 {
     char path[PATHLEN];
+    bof_post_ref_t ref = {
+        .community = community, .bbs_dir = dir, .bbs_header = fh,
+    };
 
-    if (community) {
-        bof_post_ref_t ref = {
-            .community = community, .bbs_dir = dir, .bbs_header = fh,
-        };
-        if ((rev ? bof_bbs_get_post_revision_file(&ref, rev, fname, sz) :
-                   bof_bbs_get_post_file(&ref, fname, sz)) == BOF_OK)
-            return;
-        // Not there (e.g. an expired revision): by its name, as for the
-        // mailbox below, so it shows as expired.
-    }
+    if ((rev ? bof_bbs_get_post_revision_file(&ref, rev, fname, sz) :
+               bof_bbs_get_post_file(&ref, fname, sz)) == BOF_OK)
+        return;
+    // Not there (e.g. an expired revision): by its name, so it shows as
+    // expired.
     setdirpath(path, dir, fh->filename);
     if (!rev)
         strlcpy(fname, path, sz);
@@ -1989,7 +1980,7 @@ tc_revision_file(const char *community, const char *dir,
 
 typedef struct {
     const char *subject;
-    const char *community;      // NULL: not a board (a mailbox)
+    const char *community;
     const char *dir;
     const fileheader_t *fh;
     int leave_for_recycle_bin;
@@ -2196,7 +2187,7 @@ psb_view_edit_history(const char *community, const char *dir,
     memset(pvehctx.timestamps, 0, sizeof(time4_t) * ctx.cmd.total);
 
     // Of a post, what bof knows of its versions, all at once.
-    if (community && maxrev > pvehctx.rev_base &&
+    if (maxrev > pvehctx.rev_base &&
         (pvehctx.revs = calloc(maxrev - pvehctx.rev_base,
                                sizeof(*pvehctx.revs)))) {
         bof_bbs_list_post_revisions_t req = {
@@ -2225,7 +2216,7 @@ psb_view_edit_history(const char *community, const char *dir,
 #endif
 
 typedef struct {
-    const char *community;      // NULL: not a board (a mailbox)
+    const char *community;
     const char *dirbase;
     const char *subject;
     int viewbase;
@@ -2414,7 +2405,7 @@ static const cmd_t pvrb_cmds[] = {
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
-// The trash of the mailbox kept by mailbox.svc (CONFIG_MAILBOX).
+// The trash of a mailbox, from its backend in BoF (mailbox.svc or the files).
 typedef struct {
     const char *mailbox;
     fileheader_t *records;      // by the time they were deleted, as listed
@@ -2604,12 +2595,8 @@ psb_recycle_bin(const char *community, const char *base, const char *title) {
     };
     fileheader_t one;
     bof_bbs_list_archived_posts_response_t lres = { .posts = &one };
-    if (community)
-        nrecords = bof_bbs_list_archived_posts(&lreq, &lres) == BOF_OK ?
-                   lres.bbs_total : 0;
-    else
-        nrecords = timecapsule_get_max_archive_number(base,
-                                                      sizeof(fileheader_t));
+    nrecords = bof_bbs_list_archived_posts(&lreq, &lres) == BOF_OK ?
+               lres.bbs_total : 0;
     if (nrecords <= 0) {
         vmsg("目前" RECYCLE_BIN_NAME "內無任何內容。");
         return FULLUPDATE;
@@ -2629,18 +2616,12 @@ psb_recycle_bin(const char *community, const char *base, const char *title) {
         vmsgf("內部錯誤，請至" BN_BUGREPORT "看板報告，謝謝");
         return FULLUPDATE;
     }
-    if (community) {
-        lreq.start = viewbase;
-        lreq.limit = nrecords;
-        lres.posts = pvrbctx.records;
-        if (bof_bbs_list_archived_posts(&lreq, &lres) != BOF_OK ||
-            lres.count != nrecords)
-            memset(pvrbctx.records, 0, sizeof(fileheader_t) * nrecords);
-    } else {
-        timecapsule_get_archive_blobs(base, viewbase, nrecords,
-                                      pvrbctx.records, sizeof(fileheader_t));
-        fileheader_storage_to_mem(pvrbctx.records, nrecords);
-    }
+    lreq.start = viewbase;
+    lreq.limit = nrecords;
+    lres.posts = pvrbctx.records;
+    if (bof_bbs_list_archived_posts(&lreq, &lres) != BOF_OK ||
+        lres.count != nrecords)
+        memset(pvrbctx.records, 0, sizeof(fileheader_t) * nrecords);
     psb_main(&ctx);
     free(pvrbctx.records);
     return DIRCHANGED;

@@ -13,7 +13,6 @@
 #include "bof_int.h"
 #include "bof_storage.h"
 #include "gem.h"
-#include "mailbox.h"
 
 // The board cache of the BBS (each process attaches it).
 extern SHM_t *SHM;
@@ -1311,10 +1310,8 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
 // --------------------------------------------------------------------------
 // What the services keep of an account (bof_bbs_purge_person() and friends)
 
-// Notes in usies that a part of what the services keep of userid did not
-// follow it: what (e.g. MAILBOX_DROP_FAIL) and why.
-static bof_error_t
-person_fail(const char *what, const char *userid, const char *why)
+bof_error_t
+bof_person_fail(const char *what, const char *userid, const char *why)
 {
     time4_t now_t = (time4_t)time(NULL);
 
@@ -1352,7 +1349,7 @@ archive_mail_folder(const char *userid, const char *home)
         if (gem_root_export(root, dir) == 0 && gem_root_delete(root) == 0)
             return BOF_OK;
     }
-    return person_fail("GEM_ARCHIVE_FAIL", userid, gem_last_error());
+    return bof_person_fail("GEM_ARCHIVE_FAIL", userid, gem_last_error());
 }
 
 bof_error_t
@@ -1379,25 +1376,17 @@ bof_bbs_purge_person(const bof_actor_t *actor,
         purged_path(home, sizeof(home), DIR_PURGED_HOME, req->name);
     if (archive_mail_folder(req->name, home) != BOF_OK)
         err = BOF_ERR_COULDNT_UPDATE_USER;
-    // The mails go with the home: their files are written there first,
-    // as mailbox.svc may keep only .DIR (mail_files = false). A new
-    // account of the ID would not find them in mailbox.svc anyway (a
-    // mailbox is of an account, by its firstlogin), so a mailbox not
-    // written out is kept rather than lost.
-    if (IS_ENABLED(CONFIG_MAILBOX)) {
+    // The mails go with the home (the backend writes them out there).
+    void *mctx;
+    const bof_mailbox_ops_t *mb = bof_mailbox_get(&mctx);
+    if (mb->purge_mailbox) {
         char dir[PATHLEN];
         snprintf(dir, sizeof(dir), BBSHOME "/%s", home);
-        if (mailbox_export(req->name, dir) < 0 &&
-            !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
-            err = person_fail("MAILBOX_ARCHIVE_FAIL", req->name,
-                              mailbox_last_error());
-        else if (mailbox_drop(req->name) < 0 &&
-                 !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
-            err = person_fail("MAILBOX_DROP_FAIL", req->name,
-                              mailbox_last_error());
+        if (mb->purge_mailbox(mctx, req->name, dir) != BOF_OK)
+            err = BOF_ERR_COULDNT_UPDATE_USER;
     }
     if (rdmk_drop_person(req->name) < 0)
-        err = person_fail("READMARK_DROP_FAIL", req->name, NULL);
+        err = bof_person_fail("READMARK_DROP_FAIL", req->name, NULL);
     return err;
 }
 
@@ -1416,14 +1405,14 @@ bof_bbs_rename_person(const bof_actor_t *actor,
     person_root(from, sizeof(from), req->name);
     person_root(to, sizeof(to), req->new_name);
     if (gem_root_rename(from, to) < 0 && !gem_last_error_is(GEM_ERR_NO_ROOT))
-        err = person_fail("GEM_RENAME_FAIL", req->name, gem_last_error());
-    if (IS_ENABLED(CONFIG_MAILBOX) &&
-        mailbox_rename(req->name, req->new_name) < 0 &&
-        !mailbox_last_error_is(MAILBOX_ERR_NO_MAILBOX))
-        err = person_fail("MAILBOX_RENAME_FAIL", req->name,
-                          mailbox_last_error());
+        err = bof_person_fail("GEM_RENAME_FAIL", req->name, gem_last_error());
+    void *mctx;
+    const bof_mailbox_ops_t *mb = bof_mailbox_get(&mctx);
+    if (mb->rename_mailbox &&
+        mb->rename_mailbox(mctx, req->name, req->new_name) != BOF_OK)
+        err = BOF_ERR_COULDNT_UPDATE_USER;
     if (rdmk_rename_person(req->name, req->new_name) < 0)
-        err = person_fail("READMARK_RENAME_FAIL", req->name, NULL);
+        err = bof_person_fail("READMARK_RENAME_FAIL", req->name, NULL);
     return err;
 }
 
@@ -1444,11 +1433,13 @@ bof_bbs_restore_person(const bof_actor_t *actor, const char *name)
         if (gem_root_import(root) == 0)
             RmTree(man);
         else
-            err = person_fail("GEM_RESTORE_FAIL", name, gem_last_error());
+            err = bof_person_fail("GEM_RESTORE_FAIL", name, gem_last_error());
     }
-    // The mails came back with the home: mailbox.svc takes them again.
-    if (IS_ENABLED(CONFIG_MAILBOX) && mailbox_import(name, 1) < 0)
-        err = person_fail("MAILBOX_RESTORE_FAIL", name, mailbox_last_error());
+    // The mails came back with the home: the backend takes them again.
+    void *mctx;
+    const bof_mailbox_ops_t *mb = bof_mailbox_get(&mctx);
+    if (mb->restore_mailbox && mb->restore_mailbox(mctx, name) != BOF_OK)
+        err = BOF_ERR_COULDNT_UPDATE_USER;
     return err;
 }
 

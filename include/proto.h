@@ -284,7 +284,7 @@ void post_file_of(const char *board, const fileheader_t *fh, char *path, size_t 
 
 /* psb (page and service browser) */
 /* Returns non-zero if the user left for the recycle bin ('~'). */
-// community: the board of dir (through bof), or NULL for a mailbox.
+// community: the board of dir (through bof).
 int psb_view_edit_history(const char *community, const char *dir,
                           const fileheader_t *fh, int maxrev,
                           int current_as_base);

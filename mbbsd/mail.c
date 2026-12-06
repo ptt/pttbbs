@@ -2817,9 +2817,7 @@ m_read(void)
 
 static int
 mail_recycle_bin(void) {
-    if (IS_ENABLED(CONFIG_MAILBOX))
-        return psb_mail_trash(cuser.userid);
-    return psb_recycle_bin(NULL, currdirect, "­Ó¤H«H½c");
+    return psb_mail_trash(cuser.userid);
 }
 
 ////////////////////////////////////////////////////////////////////////

@@ -50,4 +50,25 @@ int bof_moderator_account(const bof_person_t *p);
 int rdmk_drop_person(const char *userid);
 int rdmk_rename_person(const char *from, const char *to);
 
+/* The backend of the mailboxes (mail.c) and the context of its
+ * operations. */
+struct bof_mailbox_ops_t;
+const struct bof_mailbox_ops_t *bof_mailbox_get(void **ctx);
+
+/* Notes in usies that what (e.g. MAILBOX_DROP_FAIL) of what the services
+ * keep of userid did not follow it, and why; couldnt_update_user. */
+bof_error_t bof_person_fail(const char *what, const char *userid,
+                            const char *why);
+
+/* Mails (mail.c). */
+static inline const char *
+bof_actor_name(const bof_actor_t *actor)
+{
+    return (actor && actor->name) ? actor->name : "";
+}
+/* The record of a mail in the .DIR of its mailbox (dir): at pm->bbs_index if
+ * still there, else by its file name. Returns its index, or 0. */
+int bof_find_mail_record(const bof_private_message_ref_t *pm, char *dir,
+                         size_t dirsz, fileheader_t *fh);
+
 #endif /* BOF_BOF_INT_H */
