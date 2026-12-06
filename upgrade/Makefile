@@ -35,6 +35,9 @@ comment_readonly: comment_readonly.c
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 clean_log_posts: clean_log_posts.c
 digest_to_gem: digest_to_gem.c
+# It purges and puts back posts through BoF.
+fix_g_posts: fix_g_posts.c
+fix_g_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 stamp_user_lists: stamp_user_lists.c
 
 #$(SRCROOT)/include/var.h: $(SRCROOT)/mbbsd/var.c

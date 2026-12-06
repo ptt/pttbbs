@@ -45,6 +45,21 @@ which is now the board digest (g adds posts there, Tab enters it). Entries
 are named as the posts, so a run skips what is already there; run it before
 the new mbbsd for the old entries to come first (dry run unless -w; -r also
 removes .Names and its G.* files once a board is done). It writes through
-gem.svc, which must be running.
+gem.svc, which must be running. -r keeps the G.* files that .DIR lists
+too (see fix_g_posts).
+
+fix_g_posts turns the G.* records of the board lists (.DIR) into posts
+named M.*. g never renamed posts: it copied them as G.* into .Names, and
+the posts stayed M.* in .DIR. But util/buildir took the G.* files into the
+.DIR it made (it lists M, D, S, G and H files), so some boards list G.*
+copies of posts long gone, and digest_to_gem -r (before it kept them)
+removed their files. It takes the content from the G.* file, the backend
+(nest.svc) or the copy in the board digest of the gem area, writes it as
+M.<time>.A.<hex>, purges the G.* record through BoF and puts the M.* record
+back in its place. The time is kept if it is between those of the records
+around it, else it is the middle of the two, so that the list stays in the
+order of time. G.* records whose M.* is listed too are duplicates, left
+alone unless -d. Dry run unless -w; it writes through BoF (nest.svc
+imports the posts) and reads the gem area through gem.svc.
 
 See docs/guide/nest_migration.md.

@@ -35,6 +35,21 @@ usage(const char *prog)
            "removes .Names and its G.* files once a board is done.\n", prog);
 }
 
+// Whether the list dir has a record named name.
+static int
+dir_has(const char *dir, const char *name)
+{
+    fileheader_t fh;
+    int fd, found = 0;
+
+    if ((fd = open(dir, O_RDONLY)) < 0)
+        return 0;
+    while (!found && read_fileheader(fd, &fh) == 1)
+        found = strncmp(fh.filename, name, FNSIZE) == 0;
+    close(fd);
+    return found;
+}
+
 // Moves the digest of board; returns -1 if anything failed.
 static int
 convert_board(const char *board)
@@ -92,9 +107,18 @@ convert_board(const char *board)
     nfailed += failed;
 
     if (write_mode && remove_old && !failed) {
+        // A G.* that .DIR lists too (util/buildir took them in) is a post
+        // there: its file stays (fix_g_posts makes it an M.*).
+        char dir[PATHLEN];
+        setbfile(dir, board, FN_DIR);
         for (int i = 0; i < n; i++) {
             if (ents[i].filename[0] != 'G')
                 continue;
+            if (dir_has(dir, ents[i].filename)) {
+                printf("  %s: %s is in .DIR too; kept (run fix_g_posts)\n",
+                       board, ents[i].filename);
+                continue;
+            }
             setbfile(fpath, board, ents[i].filename);
             unlink(fpath);
         }
