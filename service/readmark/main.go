@@ -62,7 +62,8 @@ func main() {
 	syncEvery := flag.Duration("sync-interval", time.Second, "how often saves are synced (below 0: each)")
 	walDir := flag.String("wal-dir", "", "WAL directory, e.g. a tmpfs (default: $BBSHOME/tmp/svc/readmark; none: with the database)")
 	flushEvery := flag.Duration("flush-interval", 5*time.Minute, "flush the memtable this often: what a machine crash may lose with the WAL on a tmpfs (0: when full)")
-	gcPercent := flag.Int("gcpercent", 400, "GOGC: the heap is small, the merges allocate much")
+	gcPercent := flag.Int("gcpercent", 400, "GOGC: the merges allocate much")
+	memLimitMB := flag.Int("memlimit-mb", 0, "Go memory limit in MB, as GOMEMLIMIT; cache-mb is outside it (0: none)")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6061), off if empty")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
@@ -100,6 +101,13 @@ func main() {
 
 	if *gcPercent > 0 {
 		rdebug.SetGCPercent(*gcPercent)
+	}
+	if *memLimitMB > 0 {
+		rdebug.SetMemoryLimit(int64(*memLimitMB) << 20)
+		// Without room for garbage above the persons kept, GC runs nonstop.
+		if *memLimitMB < *cachePersonsMB*3/2 {
+			log.Printf("[readmark.svc] memlimit-mb %d is below 1.5x cache-persons-mb %d", *memLimitMB, *cachePersonsMB)
+		}
 	}
 
 	tmpfs := filepath.Join(*bbsHome, bbs.SvcTmpPath("readmark"))
