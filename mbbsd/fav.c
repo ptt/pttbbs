@@ -52,6 +52,7 @@ static void fav4_read_favrec(FILE *frp, fav_t *fp);
 #endif
 
 static void fav_free_branch(fav_t *fp);
+static int fav_remove(fav_t *fp, fav_type_t *ft);
 
 /**
  * cast_(board|line|folder) 一族用於將 base class 作轉型
@@ -328,6 +329,41 @@ inline void fav_cleanup(void)
       rebuild_fav(get_fav_root());
 }
 
+static void fav_remove_deleted_boards_in(fav_t *fp)
+{
+    int i, bid;
+    fav_type_t *ft;
+
+    for (i = 0; i < fp->DataTail; i++) {
+	ft = &fp->favh[i];
+	if (!valid_item(ft))
+	    continue;
+	switch (get_item_type(ft)) {
+	    case FAVT_FOLDER:
+		if (get_fav_folder(ft))
+		    fav_remove_deleted_boards_in(get_fav_folder(ft));
+		break;
+	    case FAVT_BOARD:
+		bid = cast_board(ft)->bid;
+		if (bid < 1 || bid > MAX_BOARD || !bcache[bid - 1].brdname[0])
+		    fav_remove(fp, ft);
+		break;
+	}
+    }
+}
+
+/**
+ * 移除已刪除看板 (bcache 中空的 slot)。不移除的話會顯示成空白列，而且之後
+ * 新看板拿到同一個 slot 時，會變成別的看板。
+ */
+void fav_remove_deleted_boards(void)
+{
+    // SHM 還沒載入看板時每個 slot 都是空的。
+    if (get_fav_root() == NULL || num_boards() <= 0)
+	return;
+    fav_remove_deleted_boards_in(get_fav_root());
+}
+
 /* sort the fav */
 static int favcmp_by_name(const void *a, const void *b)
 {
@@ -559,6 +595,7 @@ int fav_load(void)
     posix_fadvise(fileno(frp), 0, 0, POSIX_FADV_DONTNEED);
     fclose(frp);
     dirty = 0;
+    fav_remove_deleted_boards();
     return 0;
 }
 

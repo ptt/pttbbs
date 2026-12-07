@@ -1946,6 +1946,8 @@ load_boards(char *key)
                 exit(-1);
             }
 
+            // Boards may be deleted while the user is online.
+            fav_remove_deleted_boards();
             nfav = get_data_number(fav);
 	    if( nfav == 0 ) {
 		nbrdsize = 1;
