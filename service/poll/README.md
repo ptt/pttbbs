@@ -31,10 +31,15 @@ Persons are the packed local_user numbers of nest (usernum and firstlogin).
 ```
 bin/poll.svc                 # daemonizes; log in log/poll.svc.log
 bin/poll.ctl restart|stop|ping|metrics
+bin/poll.ctl running         # open polls of all boards
+bin/poll.ctl all             # every poll (flags: r removed, p private, d report due)
 bin/poll.ctl list <bid>      # open polls of a board
 bin/poll.ctl show <poll_id>  # results
 bin/poll.ctl due             # closed polls whose report is not posted
 ```
+
+poll.ctl prints texts in Big5 when the locale says Big5 (`-encoding` to
+choose).
 
 Back up `db/poll.db/` with the SQLite backup API or while the service is
 stopped (the database is in WAL mode).

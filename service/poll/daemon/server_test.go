@@ -139,6 +139,17 @@ func TestProtocol(t *testing.T) {
 	if st, _ := call(t, sock, withLen("CREATE_POLL 3 77", pl2), pl2); st != "OK" {
 		t.Fatalf("CREATE_POLL = %s", st)
 	}
+	line1 := "1\t3\tTest\tclosed\t-\t1000\t5000\t1000\t1\t123\t投票 test\n"
+	line2 := "2\t3\t-\topen\t-\t1000\t5000\t0\t0\t0\tt2\n"
+	if _, out := call(t, sock, "LIST_POLLS open\n", ""); out != line2 {
+		t.Errorf("LIST_POLLS open = %q", out)
+	}
+	if _, out := call(t, sock, "LIST_POLLS all\n", ""); out != line1+line2 {
+		t.Errorf("LIST_POLLS all = %q", out)
+	}
+	if st, _ := call(t, sock, "LIST_POLLS\n", ""); st != "ERR bad_request" {
+		t.Errorf("LIST_POLLS without mode = %s", st)
+	}
 	if _, out := call(t, sock, "REMOVE_COMMUNITY_POLLS 3\n", ""); out != "1" {
 		t.Errorf("REMOVE_COMMUNITY_POLLS = %q", out)
 	}

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // poll.ctl talks to poll.svc: restart, stop, ping, metrics, and a look at
-// the polls of a board or one poll.
+// the polls (of all boards, of a board, or one).
 package main
 
 import (
@@ -14,8 +14,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
+	"pttbbs/big5uao"
 	"pttbbs/poll/daemon"
 	"pttbbs/svcctl"
 )
@@ -23,16 +25,21 @@ import (
 var defaultBBSHome = "/home/bbs"
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `usage: poll.ctl [-bbshome dir] <command> [args]
+	fmt.Fprintf(os.Stderr, `usage: poll.ctl [-bbshome dir] [-encoding auto|utf-8|big5] <command> [args]
 
 commands:
   ping                 checks that poll.svc answers
   `+svcctl.Usage+`
   `+svcctl.StopUsage+`
   metrics              counts and times of the requests
+  running              the open polls of all boards
+  all                  every poll in the database
   list <community_id>  the open polls of a board (its bid)
   show <poll_id>       the results of a poll
   due                  the closed polls whose report is not posted yet
+
+Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
+counts in show stay those of UTF-8.
 `)
 	os.Exit(2)
 }
@@ -65,8 +72,32 @@ func call(sock, hdr string) ([]byte, error) {
 	return nil, fmt.Errorf("%s", strings.TrimSpace(line))
 }
 
+// table formats the lines of LIST_POLLS, with local times.
+func table(out []byte) []byte {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tBID\tBOARD\tSTATUS\tFLAGS\tPUBLISHED\tCLOSE_AT\tCLOSED\tVOTERS\tPOST\tTITLE")
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		f := strings.SplitN(line, "\t", 11)
+		if len(f) != 11 {
+			continue
+		}
+		for _, i := range []int{5, 6, 7} {
+			if v, err := strconv.ParseInt(f[i], 10, 64); err == nil && v > 0 {
+				f[i] = time.Unix(v, 0).Format("2006-01-02 15:04")
+			} else {
+				f[i] = "-"
+			}
+		}
+		fmt.Fprintln(w, strings.Join(f, "\t"))
+	}
+	w.Flush()
+	return []byte(b.String())
+}
+
 func main() {
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
+	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
 	flag.Usage = usage
 	flag.Parse()
 	if *bbsHome == "" {
@@ -77,6 +108,11 @@ func main() {
 	args := flag.Args()
 	if len(args) == 0 {
 		usage()
+	}
+	termBig5, err := svcctl.TermIsBig5(*encoding, false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		os.Exit(2)
 	}
 	sock := daemon.SocketPath(*bbsHome)
 	opts := svcctl.Options{
@@ -89,7 +125,6 @@ func main() {
 		},
 	}
 	var out []byte
-	var err error
 	switch {
 	case args[0] == "restart":
 		os.Exit(svcctl.Main(opts, args[1:]))
@@ -101,6 +136,11 @@ func main() {
 		}
 	case args[0] == "metrics" && len(args) == 1:
 		out, err = call(sock, "METRICS\n")
+	case (args[0] == "running" || args[0] == "all") && len(args) == 1:
+		mode := map[string]string{"running": "open", "all": "all"}[args[0]]
+		if out, err = call(sock, "LIST_POLLS "+mode+"\n"); err == nil {
+			out = table(out)
+		}
 	case args[0] == "list" && len(args) == 2:
 		out, err = call(sock, fmt.Sprintf("GET_POLLS %s 0\n", args[1]))
 	case args[0] == "show" && len(args) == 2:
@@ -109,6 +149,9 @@ func main() {
 		out, err = call(sock, "LIST_DUE_REPORTS\n")
 	default:
 		usage()
+	}
+	if termBig5 {
+		out = big5uao.Encode(string(out))
 	}
 	os.Stdout.Write(out)
 	if err != nil {

@@ -18,6 +18,7 @@
 //	                                                 polls were cancelled
 //	GET_POLL_RESULTS <poll>\n                      -> OK <n>\n + the results
 //	LIST_DUE_REPORTS\n                             -> OK <n>\n + a poll ID a line
+//	LIST_POLLS <open|all>\n                        -> OK <n>\n + a list line each
 //	ACK_POLL_REPORT <poll> <post_id>\n             -> OK 0\n
 //	METRICS\n, PING\n
 //
@@ -40,6 +41,9 @@
 // same with "option <id>\t<votes>\t<text>", "voters <n>", then a line
 // "voter <person>\t<time>\t<ip>\t<choice,...>" each, with what the poll does
 // not log left empty (the person 0), and "comment <person> <m>" + m bytes.
+// LIST_POLLS (all boards, for operators) sends "<id>\t<community>\t<board>\t
+// <status>\t<flags>\t<published>\t<close_at>\t<closed>\t<voters>\t<post_id>\t
+// <title>", flags being r (removed), p (private), d (report due) or "-".
 package daemon
 
 import (
@@ -353,6 +357,29 @@ func pollLine(p *store.Poll) string {
 		p.PostID, store.OneLine(p.Title))
 }
 
+func listLine(p *store.Poll) string {
+	flags := ""
+	if p.Removed {
+		flags += "r"
+	}
+	if p.Private {
+		flags += "p"
+	}
+	if p.Status == "closed" && !p.Reported {
+		flags += "d"
+	}
+	if flags == "" {
+		flags = "-"
+	}
+	board := store.OneLine(p.Board)
+	if board == "" {
+		board = "-"
+	}
+	return fmt.Sprintf("%d\t%d\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%s\n", p.ID, p.CommunityID,
+		board, p.Status, flags, p.Published, p.CloseAt, p.Closed, p.VoterCount, p.PostID,
+		store.OneLine(p.Title))
+}
+
 func pollHead(b *bytes.Buffer, p *store.Poll) {
 	board := strings.ReplaceAll(store.OneLine(p.Board), " ", "")
 	if board == "" {
@@ -576,6 +603,19 @@ func (s *Server) dispatch(w io.Writer, r *bufio.Reader, f []string) error {
 		var b bytes.Buffer
 		for _, id := range ids {
 			fmt.Fprintf(&b, "%d\n", id)
+		}
+		reply(w, b.Bytes())
+	case "LIST_POLLS":
+		if len(f) != 2 || (f[1] != "open" && f[1] != "all") {
+			return errBadRequest
+		}
+		polls, err := s.store.ListPolls(f[1] == "open")
+		if err != nil {
+			return err
+		}
+		var b bytes.Buffer
+		for _, p := range polls {
+			b.WriteString(listLine(p))
 		}
 		reply(w, b.Bytes())
 	case "ACK_POLL_REPORT":

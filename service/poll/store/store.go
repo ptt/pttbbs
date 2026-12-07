@@ -142,9 +142,10 @@ type Poll struct {
 	Reported         bool
 	ReportPostID     int32
 
-	Options []Option
-	Voted   bool
-	Skipped bool
+	Options    []Option
+	Voted      bool
+	Skipped    bool
+	VoterCount int // only from ListPolls
 }
 
 type Option struct {
@@ -274,13 +275,14 @@ const pollColumns = `id, community_id, bbs_board, post_id, creator_id, title, bo
 
 type scanner interface{ Scan(...any) error }
 
-func scanPoll(r scanner) (*Poll, error) {
+// scanPoll scans pollColumns, then extra.
+func scanPoll(r scanner, extra ...any) (*Poll, error) {
 	var p Poll
 	var creator int64
-	err := r.Scan(&p.ID, &p.CommunityID, &p.Board, &p.PostID, &creator, &p.Title, &p.Body,
-		&p.MaxChoices, &p.Status, &p.Removed, &p.Published, &p.CloseAt, &p.Closed,
+	err := r.Scan(append([]any{&p.ID, &p.CommunityID, &p.Board, &p.PostID, &creator, &p.Title,
+		&p.Body, &p.MaxChoices, &p.Status, &p.Removed, &p.Published, &p.CloseAt, &p.Closed,
 		&p.Private, &p.RegisteredBefore, &p.MinLoginDays, &p.LogVoter, &p.LogIP,
-		&p.LogTime, &p.LogChoice, &p.Reported, &p.ReportPostID)
+		&p.LogTime, &p.LogChoice, &p.Reported, &p.ReportPostID}, extra...)...)
 	p.CreatorID = uint64(creator)
 	return &p, err
 }
@@ -326,6 +328,33 @@ func (s *Store) OpenPolls(community int32, person uint64, now int64) ([]*Poll, e
 		}
 	}
 	return out, nil
+}
+
+// ListPolls lists the polls of all communities (only the open ones if
+// openOnly), oldest first, with their voter counts but no options or body.
+func (s *Store) ListPolls(openOnly bool) ([]*Poll, error) {
+	q := `SELECT ` + pollColumns + `,
+		(SELECT COUNT(*) FROM poll_voter v WHERE v.poll_id = poll.id) FROM poll`
+	if openOnly {
+		q += ` WHERE status = 'open'`
+	}
+	rows, err := s.db.Query(q + ` ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Poll
+	for rows.Next() {
+		var n int
+		p, err := scanPoll(rows, &n)
+		if err != nil {
+			return nil, err
+		}
+		p.VoterCount = n
+		p.Body = ""
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // HasUnvoted tells whether person has neither voted in nor skipped some open

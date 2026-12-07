@@ -179,3 +179,25 @@ func TestCloseAndReports(t *testing.T) {
 		t.Errorf("poll %+v", p)
 	}
 }
+
+func TestListPolls(t *testing.T) {
+	s := open(t)
+	p1 := create(t, s, 3, 1, "a")
+	p2 := create(t, s, 4, 1, "a")
+	if err := s.Vote(p1.ID, 9, []int64{p1.Options[0].ID}, "", "", 200); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClosePoll(p2.ID, 300); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := s.ListPolls(true)
+	if err != nil || len(opened) != 1 || opened[0].ID != p1.ID || opened[0].VoterCount != 1 ||
+		opened[0].Body != "" {
+		t.Fatalf("ListPolls(open) = %+v, %v", opened, err)
+	}
+	all, err := s.ListPolls(false)
+	if err != nil || len(all) != 2 || all[1].ID != p2.ID || all[1].Status != "closed" ||
+		all[1].CommunityID != 4 || all[1].VoterCount != 0 {
+		t.Fatalf("ListPolls(all) = %+v, %v", all, err)
+	}
+}
