@@ -1,6 +1,7 @@
 SRCROOT?=	../..
 include $(SRCROOT)/pttbbs.mk
 
+ABS_SRCROOT:=	$(shell cd $(SRCROOT) && pwd)
 GO_LDFLAGS=	-ldflags "-X main.defaultBBSHome=$(BBSHOME)"
 
 .PHONY: all test install clean poll.svc poll.ctl
@@ -13,8 +14,20 @@ poll.svc:
 poll.ctl:
 	go build $(GO_LDFLAGS) -o poll.ctl ./cmd/poll.ctl
 
-test:
+# The C client (common/bbs/pollsvc.c), run against poll.svc.
+test/test_pollsvc_c_client: test/test_pollsvc_c_client.c $(ABS_SRCROOT)/common/bbs/libcmbbs.a
+	$(CC) $(CFLAGS) -I$(ABS_SRCROOT)/include $< -o $@ \
+		-L$(ABS_SRCROOT)/common/bbs -L$(ABS_SRCROOT)/common/sys \
+		-L$(ABS_SRCROOT)/common/osdep -lcmbbs -lcmsys -losdep $(LDLIBS)
+
+test: poll.svc test/test_pollsvc_c_client
 	go test ./...
+	@d=$$(mktemp -d); \
+	./poll.svc -D -bbshome $$d -conf none > $$d/poll.log 2>&1 & pid=$$!; \
+	for i in 1 2 3 4 5 6 7 8 9 10; do [ -S $$d/run/poll.svc.sock ] && break; sleep 0.2; done; \
+	./test/test_pollsvc_c_client $$d/run/poll.svc.sock; res=$$?; \
+	kill $$pid; wait $$pid 2>/dev/null; \
+	[ $$res = 0 ] || cat $$d/poll.log; rm -rf $$d; exit $$res
 
 install: all
 	install -d $(BBSHOME)/bin/
@@ -24,4 +37,4 @@ install: all
 	[ -f $(BBSHOME)/etc/poll.svc.conf ] || install -c -m 644 $(SRCROOT)/sample/etc/poll.svc.conf $(BBSHOME)/etc/poll.svc.conf
 
 clean:
-	rm -f poll.svc poll.ctl
+	rm -f poll.svc poll.ctl test/test_pollsvc_c_client
