@@ -545,9 +545,11 @@ sort_bcache(void)
     qsort(SHM->bsorted[BRD_GROUP_LL_TYPE_CLASS],
 	  SHM->Bnumber, sizeof(int), cmpboardclass);
 
+    // deprecated_*: still kept for older binaries on the same SHM.
     for (i = 0; i < SHM->Bnumber; i++) {
-	bcache[i].firstchild[BRD_GROUP_LL_TYPE_NAME] = 0;
-	bcache[i].firstchild[BRD_GROUP_LL_TYPE_CLASS] = 0;
+	memset(SHM->bdyn[i].firstchild, 0, sizeof(SHM->bdyn[i].firstchild));
+	memset(bcache[i].deprecated_firstchild, 0,
+	       sizeof(bcache[i].deprecated_firstchild));
     }
     SHM->Bbusystate = 0;
 }
@@ -643,11 +645,13 @@ void
 resolve_board_group(const int gid, const int type)
 {
     boardheader_t  *bptr, *currbptr, *parent;
+    int             curr;
     int             bid, n, childcount = 0;
     int             boardcount;
     assert(0<=type && type<2);
     assert(0<= gid-1 && gid-1<MAX_BOARD);
     currbptr = parent = &bcache[gid - 1];
+    curr = gid;
     boardcount = num_boards();
     assert(0<=boardcount && boardcount<=MAX_BOARD);
     for (n = 0; n < boardcount; ++n) {
@@ -656,21 +660,27 @@ resolve_board_group(const int gid, const int type)
 		|| bptr->brdname[0] == '\0' )
 	    continue;
 	if (bptr->gid == gid) {
-	    if (currbptr == parent)
-		currbptr->firstchild[type] = bid;
-	    else {
-		currbptr->next[type] = bid;
+	    if (currbptr == parent) {
+		getbdyn(curr)->firstchild[type] = bid;
+		currbptr->deprecated_firstchild[type] = bid;
+	    } else {
+		getbdyn(curr)->next[type] = bid;
+		currbptr->deprecated_next[type] = bid;
 		currbptr->parent = gid;
 	    }
 	    childcount++;
 	    currbptr = bptr;
+	    curr = bid;
 	}
     }
     parent->childcount = childcount;
-    if (currbptr == parent) // no child
-	currbptr->firstchild[type] = -1;
-    else // the last child
-	currbptr->next[type] = -1;
+    if (currbptr == parent) { // no child
+	getbdyn(curr)->firstchild[type] = -1;
+	currbptr->deprecated_firstchild[type] = -1;
+    } else { // the last child
+	getbdyn(curr)->next[type] = -1;
+	currbptr->deprecated_next[type] = -1;
+    }
 }
 
 int

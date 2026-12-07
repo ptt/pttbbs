@@ -95,6 +95,7 @@ BanIpList *cached_banip_list(const char *basefile, const char *cachefile);
 /* cache.c */
 #define search_ulist(uid) search_ulistn(uid, 1)
 #define getbcache(bid) (bcache + bid - 1)
+#define getbdyn(bid) (&SHM->bdyn[(bid) - 1])
 #define moneyof(uid) SHM->money[uid - 1]
 #define getbtotal(bid) SHM->total[bid - 1]
 SHM_t *create_shm(int *is_created);

@@ -212,8 +212,8 @@ typedef struct boardheader_t { /* 256 bytes */
     uint32_t level;		    /* 可以看此板的權限 */
     time4_t perm_reload;	    /* 最後設定看板的時間 */
     int32_t gid;		    /* 看板所屬的類別 ID */
-    int32_t next[2];		    /* 在同一個gid下一個看板 動態產生*/
-    int32_t firstchild[2];	    /* 屬於這個看板的第一個子看板 */
+    int32_t deprecated_next[2];	    /* moved to boarddyn_t; still written for old binaries */
+    int32_t deprecated_firstchild[2]; /* moved to boarddyn_t; still written for old binaries */
     int32_t parent;		    /* 這個看板的 parent 看板 bid */
     int32_t childcount;		    /* 有多少個child */
     int32_t nuser;		    /* 多少人在這板 */
@@ -261,6 +261,13 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 
 /* The bit index of a BRD_* flag, e.g. for str_permboard. */
 #define BRD_INDEX(flag)		__builtin_ctz(flag)
+
+/* Per-board values computed only in SHM (SHM->bdyn), never kept in .BRD. */
+typedef struct boarddyn_t { /* 16 bytes, the slot of deprecated_BMcache */
+    int32_t next[2];		    /* next board in the same gid */
+    int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
+} PACKSTRUCT boarddyn_t;
+_Static_assert(sizeof(boarddyn_t) == 16, "boarddyn_t size mismatch");
 
 // Board group linked-list type. Used for array index of firstchild and next.
 #define BRD_GROUP_LL_TYPE_NAME  (0)
@@ -571,7 +578,7 @@ typedef struct {
 
     /* brdshm */
     int     gap_8;
-    int     deprecated_BMcache[MAX_BOARD][4];   /* unused, kept for the SHM layout */
+    boarddyn_t      bdyn[MAX_BOARD];    /* was deprecated_BMcache[MAX_BOARD][4] */
     int     gap_9;
     boardheader_t   bcache[MAX_BOARD];
     int     gap_10;

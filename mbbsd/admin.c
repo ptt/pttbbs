@@ -1689,8 +1689,10 @@ m_newbrd(int whatclass, int recover)
 
     boardheader_t *parent_bh = getbcache(whatclass);
     parent_bh->childcount = 0;
-    parent_bh->firstchild[0] = 0;
-    parent_bh->firstchild[1] = 0;
+    memset(getbdyn(whatclass)->firstchild, 0,
+           sizeof(getbdyn(whatclass)->firstchild));
+    memset(parent_bh->deprecated_firstchild, 0,
+           sizeof(parent_bh->deprecated_firstchild));
     setup_man(&newboard, NULL);
     board_enable_moderator_perms(&newboard);
     outs("\n·sªO¦¨¥ß");

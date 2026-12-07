@@ -2051,7 +2051,7 @@ load_boards(char *key)
 	int bid;
 
 	assert(0<=class_bid-1 && class_bid-1<MAX_BOARD);
-	if (bptr->firstchild[type] == 0 || bptr->childcount==0)
+	if (getbdyn(class_bid)->firstchild[type] == 0 || bptr->childcount==0)
 	    resolve_board_group(class_bid, type);
 	// The list's modes can be out of date: see list_groupop_now(). Its
 	// group can even be gone, its slot now holding a board or link, and
@@ -2067,8 +2067,8 @@ load_boards(char *key)
 	nbrdsize = childcount + 5;
 	nbrd = (boardstat_t *) malloc((childcount+5) * sizeof(boardstat_t));
         // 預留兩個以免大量開板時掛調
-	for (bid = bptr->firstchild[type]; bid > 0 &&
-		brdnum < childcount+5; bid = bptr->next[type]) {
+	for (bid = getbdyn(class_bid)->firstchild[type]; bid > 0 &&
+		brdnum < childcount+5; bid = getbdyn(bid)->next[type]) {
 	    assert(0<=bid-1 && bid-1<MAX_BOARD);
             bptr = getbcache(bid);
 	    state = HasBoardPerm(bptr);
@@ -3399,8 +3399,10 @@ static int
 board_cmd_reset_sort(cmd_ctx_t *ctx) {
     if (!IN_CLASS())
         return 0;
-    getbcache(class_bid)->firstchild[HasUserFlag(UF_BRDSORT)
-        ? BRD_GROUP_LL_TYPE_CLASS : BRD_GROUP_LL_TYPE_NAME] = 0;
+    int type = HasUserFlag(UF_BRDSORT) ? BRD_GROUP_LL_TYPE_CLASS :
+                                         BRD_GROUP_LL_TYPE_NAME;
+    getbdyn(class_bid)->firstchild[type] = 0;
+    getbcache(class_bid)->deprecated_firstchild[type] = 0;
     brdnum = -1;
     ctx->reload = true;
     return 0;

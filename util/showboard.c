@@ -121,10 +121,6 @@ int main(int argc, char *argv[])
 	printf("childcount:\t%d\n", b.childcount);
 	printf("nuser:\t%d\n", b.nuser);
 
-	printf("next[0]:\t%d\n", b.next[0]);
-	printf("next[1]:\t%d\n", b.next[1]);
-	printf("firstchild[0]:\t%d\n", b.firstchild[0]);
-	printf("firstchild[1]:\t%d\n", b.firstchild[1]);
 	/* traverse to find my children */
 	printf("---- children: ---- \n");
 	for (i = 0; i < count; i++) {

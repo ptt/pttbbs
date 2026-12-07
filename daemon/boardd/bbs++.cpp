@@ -79,11 +79,11 @@ std::vector<bid_t> Children(bid_t bid) {
   std::vector<bid_t> bids;
   if (bp.value()->brdattr & BRD_GROUPBOARD) {
     const int type = BRD_GROUP_LL_TYPE_CLASS;
-    if (bp.value()->firstchild[type] == 0) {
+    if (getbdyn(bid)->firstchild[type] == 0) {
       resolve_board_group(bid, type);
     }
-    for (bid = bp.value()->firstchild[type]; bid > 0;
-         bid = bp.value()->next[type]) {
+    for (bid = getbdyn(bid)->firstchild[type]; bid > 0;
+         bid = getbdyn(bid)->next[type]) {
       bp = Get(bid);
       if (!bp) {
         // Invalid linked-list?
