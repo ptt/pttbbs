@@ -480,10 +480,8 @@ main(int argc, char **argv)
                     break;
                 }
             }
-            if (SHM && (i + 1) >= 1 && (i + 1) <= MAX_BOARD) {
+            if (SHM && (i + 1) >= 1 && (i + 1) <= MAX_BOARD)
                 SHM->bcache[i] = new_bh;
-                buildBMcache(i + 1);
-            }
             count_migrated++;
             if (!opt_quiet && (opt_verbose || is_legacy || mods_in_board > 0 || unres_cnt > 0 || changed)) {
                 if (strcmp(bh.moderator_notes, new_bh.moderator_notes) != 0) {

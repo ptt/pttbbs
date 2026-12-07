@@ -14,14 +14,12 @@
 #include "bof_fs.h"
 #include "gem.h"
 
-// Writes the header of slot bid into .BRD and the board cache, with its
-// moderators, as reset_board() would have read it again.
+// Writes the header of slot bid into .BRD and the board cache.
 static bof_error_t
 write_header(int bid, const boardheader_t *bh)
 {
     if (modify_boardheader(bh, bid) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
-    buildBMcache(bid);
     return BOF_OK;
 }
 

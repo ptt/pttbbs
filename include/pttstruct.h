@@ -566,7 +566,7 @@ typedef struct {
 
     /* brdshm */
     int     gap_8;
-    int     deprecated_BMcache[MAX_BOARD][4];   /* Hard-coded as 4 because we'll deprecate this soon */
+    int     deprecated_BMcache[MAX_BOARD][4];   /* unused, kept for the SHM layout */
     int     gap_9;
     boardheader_t   bcache[MAX_BOARD];
     int     gap_10;

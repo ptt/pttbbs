@@ -87,7 +87,7 @@ test_board_headers(void)
     EXPECT_OK(bof_edit_community(&sysop, &ed));
     EXPECT_STR(slot(1)->desc, "changed");
     EXPECT_STR(getbcache(1)->desc, "changed");
-    EXPECT_INT(SHM->deprecated_BMcache[0][0], 8);
+    EXPECT_INT(getbcache(1)->moderators[0].unum, 8);
 
     // Emptied, as when it is deleted (a note may stay).
     memset(&bh, 0, sizeof(bh));

@@ -637,8 +637,6 @@ reset_board(int bid) /* XXXbid: from 1 */
 	    bhdr->bclass[4] = '\0';
     }
     __atomic_store_n(&SHM->busystate_b[bid], 0, __ATOMIC_RELEASE);
-
-    buildBMcache(bid + 1); /* XXXbid */
 }
 
 void
@@ -897,20 +895,6 @@ board_format_moderators(const boardheader_t *bh, char *buf, size_t buflen)
     }
 
     return buf;
-}
-
-void
-buildBMcache(int bid) /* bid starts from 1 */
-{
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-    boardheader_t *bh = getbcache(bid);
-    for (int i = 0; i < MAX_BMs; i++) {
-        if (bh->moderators[i].unum > 0) {
-            SHM->deprecated_BMcache[bid - 1][i] = bh->moderators[i].unum;
-        } else {
-            SHM->deprecated_BMcache[bid - 1][i] = -1;
-        }
-    }
 }
 
 /*
