@@ -31,7 +31,7 @@ int main()
     CHECK(off_t);
     CHECK(int);
     CHECK(long);
-    CHECK(time_t);
+    ENSURE3(time_t, 8, "the code base assumes a 64-bit time_t (Y2038)");
 
     // Per-site data length
     CHECK(userinfo_t);
