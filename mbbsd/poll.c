@@ -1138,7 +1138,7 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
 	    inbuf, 2, LCECHO);
     if (inbuf[0] == 'y') {
 	// Registered before the poll opened, as the files have it.
-	np.registered_before = now;
+	np.registered_before = time4_to_time(now);
 	do {
 	    getdata(6, 0, STR_LOGINDAYS "คUญญ", inbuf, 6, DOECHO);
 	} while (atoi(inbuf) < 0);
@@ -1209,7 +1209,7 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
     np.board = bname;
     np.title = title;
     np.body = body ? body : "";
-    np.close_at = closetime;
+    np.close_at = time4_to_time(closetime);
     np.max_choices = i;
     np.log_voter = logconf.log_id;
     np.log_ip = logconf.log_ip;

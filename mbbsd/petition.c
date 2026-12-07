@@ -61,7 +61,7 @@ petition_sign(const char *srcpath, const char *fpath, unsigned long endtime,
     }
     if (!endtime) {
 	time4_t end4 = time4_add(now, 14 * DAY_SECONDS);
-	fprintf(fo, "連署結束時間: (%d)%s\n\n", end4, Cdate(&end4));
+	fprintf(fo, "連署結束時間: (%u)%s\n\n", (uint32_t)end4, Cdate(&end4));
     }
     fputs(genbuf, fo);
     len = strlen(cuser.userid);
@@ -177,7 +177,7 @@ do_petition_reply(const fileheader_t * fhdr)
 	    // asserted on (abort) or sscanf'd through a NULL pointer.
 	    if (!ptr) continue;
 	    sscanf(ptr + 1, "%lu", &endtime);
-	    // written with %d: keep the low 32 bits as time4_t
+	    // older posts have it with %d: keep the low 32 bits
 	    if (time4_lt(time_to_time4(endtime), now)) {
 		vmsg("連署時間已過");
 		fclose(fi);
@@ -445,7 +445,7 @@ do_petition(int type)
     }
     strcat(genbuf, "連署結束時間: ");
     time4_t end4 = time4_add(now, 14 * DAY_SECONDS);
-    SNPRINTF(topic, "(%d)", end4);
+    SNPRINTF(topic, "(%u)", (uint32_t)end4);
     strcat(genbuf, topic);
     strcat(genbuf, Cdate(&end4));
     strcat(genbuf, "\n\n");
