@@ -25,7 +25,7 @@ CPROG_WITH_UTIL := \
 	redir		permreport	setrole 	update_online \
 	addadmin	\
 	munin		useractive_munin	chkfnlen	manscan	\
-	check_moderators	showboard	checkpolls	\
+	check_moderators	showboard	checkpolls	pollreport	\
 	$(END)
 
 # 下面是 C++ 的程式

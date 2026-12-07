@@ -15,6 +15,27 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## poll: 看板投票改由 poll.svc 保存（`CONFIG_POLL_SVC`，預設關閉）
+
+開了 `CONFIG_POLL_SVC` 之後，新的看板投票存在 poll.svc（`service/poll`，SQLite，
+`$BBSHOME/db/poll.db/poll.sqlite3`），每人一票由資料庫保證，到截止時間由 poll.svc
+自己結算，不再等有人登入才開票。板主開投票時會在看板發一篇「[公告] 投票：標題」。
+投票結束（到期或板主提早開票）時，poll.svc 會執行 `bin/pollreport` 發開票報告
+（同樣是 `[馬路探子]` 的選情報導），也照舊接在看板的 `results` 前面；發不出去的
+每 10 分鐘重試。
+
+```bash
+make -C service/poll install     # poll.svc、poll.ctl、etc/poll.svc.conf
+make -C util install              # 含 bin/pollreport
+bin/poll.svc                     # 先啟動，再換開了 CONFIG_POLL_SVC 的 mbbsd
+```
+
+> - 已經開在檔案裡的投票不轉換，照舊跑到結束（最多 30 天），期間兩種並存，
+>   `npolls` 兩邊一起算。舊投票都結束後才能拿掉檔案的程式。
+> - poll.svc 停掉時，看板的投票清單只剩檔案裡的投票，開新投票會失敗。
+> - `util/checkpolls` 只看檔案，poll.svc 有投票的看板會被它報成 npolls 太高。
+
+---
 ## 鎖文改為 FILE_HIDE：原文存進歷史，不再改名成 L.* / X.*
 
 鎖文（BoF 叫隱藏，`bof_bbs_hide_post()`）不再把 `.DIR` 紀錄改名成 `L.<stamp>`、內容搬到
