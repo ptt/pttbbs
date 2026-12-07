@@ -466,7 +466,6 @@ type OnlineFriendEntry struct {
 type UserSessionInfo struct {
 	SID            int                 `json:"sid"`
 	PID            int                 `json:"pid"`
-	SyncSource     string              `json:"sync_source"`
 	SHMFriendTotal int                 `json:"shm_friendtotal"`
 	OnlineFriends  []OnlineFriendEntry `json:"online_friends,omitempty"`
 }
@@ -616,15 +615,9 @@ func (s *Service) HandleQueryUser(userID string) Response {
 			if len(alohaTargets) == 0 && len(sess.Targets) > 0 {
 				alohaTargets = append([]string(nil), sess.Targets...)
 			}
-			syncSource := "friend.svc"
 			entries := s.sessionFriendsCache[sess.SID]
 			if s.shmClient != nil && sess.SID >= 0 {
 				if detail, ok := s.shmClient.GetSessionDetail(sess.SID); ok && detail.PID == sess.PID {
-					if detail.SyncedBySvc {
-						syncSource = "friend.svc"
-					} else {
-						syncSource = "mbbsd-local"
-					}
 					entries = detail.FriendOnline
 				}
 			}
@@ -635,7 +628,6 @@ func (s *Service) HandleQueryUser(userID string) Response {
 			sessions = append(sessions, UserSessionInfo{
 				SID:            sess.SID,
 				PID:            sess.PID,
-				SyncSource:     syncSource,
 				SHMFriendTotal: len(entries),
 				OnlineFriends:  decoded,
 			})
@@ -650,12 +642,8 @@ func (s *Service) HandleQueryUser(userID string) Response {
 				if uid <= 0 && shmSess.UID > 0 {
 					uid = shmSess.UID
 				}
-				syncSource := "mbbsd-local"
 				var entries []uint32
 				if detail, ok := s.shmClient.GetSessionDetail(shmSess.SID); ok {
-					if detail.SyncedBySvc {
-						syncSource = "friend.svc"
-					}
 					entries = detail.FriendOnline
 				}
 				var decoded []OnlineFriendEntry
@@ -665,7 +653,6 @@ func (s *Service) HandleQueryUser(userID string) Response {
 				sessions = append(sessions, UserSessionInfo{
 					SID:            shmSess.SID,
 					PID:            shmSess.PID,
-					SyncSource:     syncSource,
 					SHMFriendTotal: len(entries),
 					OnlineFriends:  decoded,
 				})

@@ -403,7 +403,7 @@ typedef struct userinfo_t {
     int     friendtotal;              /* 好友比較的cache 大小 */ 
     short   deprecated_nFriends __attribute__ ((deprecated)); /* 下面 friend[] 只用到前幾個,
                                         用來 bsearch */
-    short   friend_svc_flag;         /* 1 if friend_online synced by friend.svc */
+    short   _unused_friend_svc;      /* was: friend_svc_flag */
     int     deprecated_myfriend[MAX_FRIEND] __attribute__ ((deprecated));
     char    gap_1[4];
 #define MAX_FRIEND_ONLINE (MAX_FRIEND + MAX_REJECT)

@@ -185,46 +185,35 @@ modestring(const userinfo_t * uentp, int simple)
 int
 friend_stat(const userinfo_t * me, const userinfo_t * ui)
 {
-    int             i, j;
+    int             j;
     unsigned int    hit = 0;
     /* 看板好友 (在同看板的其它使用者) */
     if (me->brc_id && ui->brc_id == me->brc_id) {
 	hit = IBH;
     }
-    if (me->friend_svc_flag) {
-	int target_slot = (int)(ui - &SHM->uinfo[0]);
-	int total = me->friendtotal;
-	if (VALID_USHM_ENTRY(target_slot) && total > 0) {
-	    if (total > MAX_FRIEND_ONLINE)
-		total = MAX_FRIEND_ONLINE;
-	    int lo = 0, hi = total - 1;
-	    while (lo <= hi) {
-		int mid = lo + ((hi - lo) >> 1);
-		unsigned int entry = me->friend_online[mid];
-		if (!entry) {
-		    hi = mid - 1;
-		    continue;
-		}
-		j = FRIEND_ONLINE_SLOT(entry);
-		if (j == target_slot) {
-		    if (FRIEND_ONLINE_VALID_UID(entry, ui->uid))
-			hit |= FRIEND_ONLINE_STAT(entry);
-		    break;
-		} else if (j < target_slot) {
-		    lo = mid + 1;
-		} else {
-		    hi = mid - 1;
-		}
+    // friend.svc keeps friend_online[] sorted by slot.
+    int target_slot = (int)(ui - &SHM->uinfo[0]);
+    int total = me->friendtotal;
+    if (VALID_USHM_ENTRY(target_slot) && total > 0) {
+	if (total > MAX_FRIEND_ONLINE)
+	    total = MAX_FRIEND_ONLINE;
+	int lo = 0, hi = total - 1;
+	while (lo <= hi) {
+	    int mid = lo + ((hi - lo) >> 1);
+	    unsigned int entry = me->friend_online[mid];
+	    if (!entry) {
+		hi = mid - 1;
+		continue;
 	    }
-	}
-    } else {
-	for (i = 0; i < MAX_FRIEND_ONLINE && me->friend_online[i]; i++) {
-	    unsigned int entry = me->friend_online[i];
 	    j = FRIEND_ONLINE_SLOT(entry);
-	    if (VALID_USHM_ENTRY(j) && ui == &SHM->uinfo[j] &&
-		FRIEND_ONLINE_VALID_UID(entry, ui->uid)) {
-		hit |= FRIEND_ONLINE_STAT(entry);
+	    if (j == target_slot) {
+		if (FRIEND_ONLINE_VALID_UID(entry, ui->uid))
+		    hit |= FRIEND_ONLINE_STAT(entry);
 		break;
+	    } else if (j < target_slot) {
+		lo = mid + 1;
+	    } else {
+		hi = mid - 1;
 	    }
 	}
     }

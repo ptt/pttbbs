@@ -126,7 +126,6 @@ set_online_session_friends(int uslot, int expected_pid, int expected_uid,
         memset(&u->friend_online[count], 0,
                sizeof(unsigned int) * (size_t)(MAX_FRIEND_ONLINE - count));
     }
-    u->friend_svc_flag = 1;
     __sync_synchronize();
     u->friendtotal = count;
     return 1;
@@ -134,7 +133,7 @@ set_online_session_friends(int uslot, int expected_pid, int expected_uid,
 
 int
 get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_userid,
-                          int *out_friend_svc, int *out_friendtotal,
+                          int *out_friendtotal,
                           unsigned int *out_friend_online, int max_online)
 {
     if (!SHM || !VALID_USHM_ENTRY(uslot)) {
@@ -150,8 +149,6 @@ get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_useri
         *out_uid = u->uid;
     if (out_userid)
         strlcpy(out_userid, u->userid, IDLEN + 1);
-    if (out_friend_svc)
-        *out_friend_svc = (int)u->friend_svc_flag;
 
     int ft = u->friendtotal;
     if (ft < 0)

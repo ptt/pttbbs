@@ -173,17 +173,16 @@ type SessionDetail struct {
 	PID          int
 	UID          int
 	UserID       string
-	SyncedBySvc  bool
 	FriendTotal  int
 	FriendOnline []uint32
 }
 
-// GetSessionDetail reads live session details and friend_online sync source from SHM->uinfo[sid]
+// GetSessionDetail reads live session details and friend_online from SHM->uinfo[sid]
 func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 	if c == nil || sid < 0 {
 		return SessionDetail{}, false
 	}
-	var cPID, cUID, cFriendSvc, cFriendTotal C.int
+	var cPID, cUID, cFriendTotal C.int
 	var cUserID [128]C.char
 	var cOnline [512]C.uint
 
@@ -192,7 +191,6 @@ func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 		&cPID,
 		&cUID,
 		&cUserID[0],
-		&cFriendSvc,
 		&cFriendTotal,
 		&cOnline[0],
 		C.int(len(cOnline)),
@@ -216,7 +214,6 @@ func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 		PID:          int(cPID),
 		UID:          int(cUID),
 		UserID:       C.GoString(&cUserID[0]),
-		SyncedBySvc:  cFriendSvc != 0,
 		FriendTotal:  int(cFriendTotal),
 		FriendOnline: online,
 	}, true

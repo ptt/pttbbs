@@ -384,7 +384,7 @@ int get_online_session(int uslot, int *out_pid, int *out_uid, char *out_userid);
 int set_online_session_friends(int uslot, int expected_pid, int expected_uid,
                                const unsigned int *entries, int count);
 int get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_userid,
-                              int *out_friend_svc, int *out_friendtotal,
+                              int *out_friendtotal,
                               unsigned int *out_friend_online, int max_online);
 int get_max_board(void);
 int get_num_boards(void);
