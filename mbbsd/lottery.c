@@ -199,8 +199,8 @@ unlock_ticket(int fd)
 
 /* Closes brdname's open lottery (ticket -> ticket.end) under the lottery
  * lock, so no buyer records into it afterwards: a draw then sees every
- * bet. Returns 0 when it is closed (or already was), -1 if the lock
- * can't be taken or the rename fails. */
+ * bet. Returns 1 when it closes it, 0 when it was not open, -1 if the
+ * lock can't be taken or the rename fails. */
 static int
 close_ticket(const char *brdname)
 {
@@ -212,7 +212,7 @@ close_ticket(const char *brdname)
     int lkfd = lock_ticket(dir);
     if (lkfd < 0)
 	return -1;
-    int r = (rename(fn_ticket, fn_ticket_end) == 0 || errno == ENOENT) ? 0 : -1;
+    int r = rename(fn_ticket, fn_ticket_end) == 0 ? 1 : errno == ENOENT ? 0 : -1;
     unlock_ticket(lkfd);
     return r;
 }
@@ -416,7 +416,7 @@ doesnt_catch_up:
     return -1;
 }
 
-static void lottery_mark(int bid, int on);
+static void lottery_mark(int bid, int state);
 
 int
 openticket(int bid)
@@ -463,7 +463,7 @@ openticket(int bid)
 	// No lottery (any more): drop a leftover ticket.end.
 	setbfile(buf, bh->brdname, FN_TICKET_END);
 	unlink(buf);
-	lottery_mark(bid, 0);
+	lottery_mark(bid, BRD_LOTTERY_NONE);
         //Ptt:	有bug
         return 0;
     }
@@ -579,8 +579,11 @@ stop_gamble(void)
 
     // Past its end, so no buy either way; if the close failed, endgamble
     // stays for the next try.
-    if (close_ticket(currboard) < 0)
+    int r = close_ticket(currboard);
+    if (r < 0)
 	return 1;
+    if (r > 0)
+	lottery_mark(currbid, BRD_LOTTERY_CLOSED);
     if (bp->endgamble) {
 	bp->endgamble = 0;
 	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
@@ -786,16 +789,17 @@ lottery_in_progress(const char *brdname)
     return dashf(fn);
 }
 
-/* Sets the lottery mark of board bid, which x_lotteries() goes by. */
+/* Sets the lottery mark (BRD_LOTTERY_*) of board bid, which x_lotteries()
+ * and the board list go by. */
 static void
-lottery_mark(int bid, int on)
+lottery_mark(int bid, int state)
 {
     boardheader_t *bp = getbcache(bid);
 
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    if (!bp->lottery == !on)
+    if (bp->lottery == state)
 	return;
-    bp->lottery = on ? 1 : 0;
+    bp->lottery = state;
     save_board_header(bid, bp);
 }
 
@@ -832,10 +836,13 @@ hold_lottery(void)
 		"是否要 [截止投注]?(N/y)：", yn, 3, LCECHO);
 	if (yn[0] != 'y')
 	    return FULLUPDATE;
-	if (close_ticket(currboard) < 0) {
+	int r = close_ticket(currboard);
+	if (r < 0) {
 	    vmsg("系統忙碌中，請稍後再試。");
 	    return FULLUPDATE;
 	}
+	if (r > 0)
+	    lottery_mark(currbid, BRD_LOTTERY_CLOSED);
 	bof_modlog_t log;
 	modlog(currboard, NULL, bof_modlog_init(&log, "樂透截止投注"));
 	if (bp->endgamble) {
@@ -950,7 +957,7 @@ hold_lottery(void)
 
     // Marked first: a lottery listed by mistake is checked out, not one
     // missed.
-    lottery_mark(currbid, 1);
+    lottery_mark(currbid, BRD_LOTTERY_OPEN);
     marked = 1;
 
     // Go live under the lottery lock, with the abort signals blocked (no
@@ -1015,7 +1022,7 @@ give_up:
     unlink(fn_setup);
     unlink(tmp);
     if (marked && !lottery_in_progress(currboard))
-	lottery_mark(currbid, 0);
+	lottery_mark(currbid, BRD_LOTTERY_NONE);
     close(lkfd);
     if (why)
 	vmsg(why);

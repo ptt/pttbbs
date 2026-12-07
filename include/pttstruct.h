@@ -200,7 +200,7 @@ typedef struct boardheader_t { /* 256 bytes */
     char    pad1[3];
     uint32_t brdattr;		    /* board的屬性 */
     uint8_t bnote;		    /* show the notes on entering the board (0/1) */
-    uint8_t lottery;		    /* may hold a lottery (open or to draw); set from the ticket files */
+    uint8_t lottery;		    /* BRD_LOTTERY_*; set from the ticket files */
     uint8_t petition_limit_logins;	    /* 連署 : 登入次數下限 */
     uint8_t petition_limit_badpost;	    /* 連署 : 劣文上限 */
     time4_t deprecated_bupdate;     /* replaced by bnote, see upgrade/board_bnote.c */
@@ -265,6 +265,11 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 // Board group linked-list type. Used for array index of firstchild and next.
 #define BRD_GROUP_LL_TYPE_NAME  (0)
 #define BRD_GROUP_LL_TYPE_CLASS (1)
+
+// boardheader_t.lottery
+#define BRD_LOTTERY_NONE	0
+#define BRD_LOTTERY_OPEN	1	/* ticket: taking bets, or being set up */
+#define BRD_LOTTERY_CLOSED	2	/* ticket.end(.lock): awaiting the draw */
 
 #define CBRD_IS_BM()            (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_BM))
 #define CBRD_IS_GROUP_OP()      (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_OP))

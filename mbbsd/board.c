@@ -2419,14 +2419,30 @@ brdlist_hidden(int newflag, int head, boardstat_t *ptr, const boardheader_t *bh)
 }
 
 #define BRDLIST_POLL_TAG "[投票中]"
-#define BRDLIST_POLL_TAG_W 8
+#define BRDLIST_LOTTERY_TAG "[樂透]"
 
-/* Fills w columns with desc, cut with an ellipsis to leave 9 columns, and
- * the poll tag in yellow at the right end. */
-static void
-brdlist_format_poll_desc(char *buf, size_t sz, const char *desc, int w)
+/* The tag shown after the description: an open poll first, then a lottery
+ * still taking bets (stop_gamble() closes it only on the next bet). */
+static const char *
+brdlist_desc_tag(const boardheader_t *bh)
 {
-    int dw = w - BRDLIST_POLL_TAG_W - 1, cols = stream_width(desc);
+    if (bh->npolls)
+        return BRDLIST_POLL_TAG;
+    if (IS_ENABLED(CONFIG_LOTTERY) && bh->lottery == BRD_LOTTERY_OPEN &&
+        !(bh->brdattr & BRD_GROUPBOARD) &&
+        (!bh->endgamble || time4_gt(bh->endgamble, now)))
+        return BRDLIST_LOTTERY_TAG;
+    return NULL;
+}
+
+/* Fills w columns with desc, cut with an ellipsis to leave room, and the
+ * (ASCII and Big5 only) tag in yellow at the right end. */
+static void
+brdlist_format_tag_desc(char *buf, size_t sz, const char *desc, int w,
+                        const char *tag)
+{
+    int tag_w = strlen(tag);
+    int dw = w - tag_w - 1, cols = stream_width(desc);
     int off = strlen(desc);
     const char *ellipsis = "";
 
@@ -2435,8 +2451,8 @@ brdlist_format_poll_desc(char *buf, size_t sz, const char *desc, int w)
         ellipsis = VCOL_ELLIPSIS;
         cols += 2;
     }
-    snprintf(buf, sz, "%.*s%s%*s" ANSI_COLOR(1;33) BRDLIST_POLL_TAG ANSI_RESET,
-             off, desc, ellipsis, w - BRDLIST_POLL_TAG_W - cols, "");
+    snprintf(buf, sz, "%.*s%s%*s" ANSI_COLOR(1;33) "%s" ANSI_RESET,
+             off, desc, ellipsis, w - tag_w - cols, "", tag);
 }
 
 static int
@@ -2493,8 +2509,10 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
         char t_desc[SZ_COLS(BTLEN + 1) + 32];
         const char *mb_desc = bh.desc;
         int d_cols = 0;
-        if (should_show_sensitive_info && bh.npolls) {
-            brdlist_format_poll_desc(t_desc, sizeof(t_desc), mb_desc, 40);
+        const char *tag = should_show_sensitive_info ?
+                          brdlist_desc_tag(&bh) : NULL;
+        if (tag) {
+            brdlist_format_tag_desc(t_desc, sizeof(t_desc), mb_desc, 40, tag);
             d_cols = 40;
         } else {
             int d_off = stream_col_offset(40, mb_desc, &d_cols);
@@ -2566,9 +2584,10 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
     char col_desc[128];
     // Column 4 is the description, as in brdlist_coldefs.
     int desc_w = psb_col_x(ctx, 5) - psb_col_x(ctx, 4);
-    if (should_show_sensitive_info && bh.npolls &&
-        desc_w > BRDLIST_POLL_TAG_W + 3)
-        brdlist_format_poll_desc(col_desc, sizeof(col_desc), bh.desc, desc_w);
+    const char *tag = should_show_sensitive_info ? brdlist_desc_tag(&bh) : NULL;
+    if (tag && desc_w > (int)strlen(tag) + 3)
+        brdlist_format_tag_desc(col_desc, sizeof(col_desc), bh.desc, desc_w,
+                                tag);
     else
         SNPRINTF(col_desc, "%s",
                 should_show_sensitive_info ? bh.desc : "");

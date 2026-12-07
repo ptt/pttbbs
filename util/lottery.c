@@ -21,8 +21,9 @@
  *
  * mbbsd lists the lotteries (X > Hot Topics > Lottery) from the marks in
  * the board cache: hold_lottery() marks a board before its lottery opens,
- * and -o clears the mark after the draw. A board is to be marked while it
- * has ticket, ticket.end or ticket.end.lock. The byte held an unused
+ * closing it marks it closed, and -o clears the mark after the draw. A
+ * board is to be marked open (BRD_LOTTERY_OPEN) while it has ticket, and
+ * closed while it has ticket.end or ticket.end.lock. The byte held an unused
  * petition limit before, so run -f once when upgrading, and again if the
  * marks are suspected to be wrong. Older mbbsd left a ticket.end without
  * ticket.items when a moderator was cut off setting up a lottery.
@@ -401,20 +402,22 @@ draw(const char *board_name, int bet, const char *bm_userid)
     return 0;
 }
 
+// The lottery mark (BRD_LOTTERY_*) brdname should have, from its files.
 static int
-has_lottery(const char *brdname)
+lottery_state(const char *brdname)
 {
-    static const char *const files[] = {
-        FN_TICKET, FN_TICKET_END, FN_TICKET_LOCK,
-    };
     char fn[PATHLEN];
 
-    for (size_t i = 0; i < ARRAY_SIZE(files); i++) {
-        setbfile(fn, brdname, files[i]);
-        if (dashf(fn))
-            return 1;
-    }
-    return 0;
+    setbfile(fn, brdname, FN_TICKET);
+    if (dashf(fn))
+        return BRD_LOTTERY_OPEN;
+    setbfile(fn, brdname, FN_TICKET_END);
+    if (dashf(fn))
+        return BRD_LOTTERY_CLOSED;
+    setbfile(fn, brdname, FN_TICKET_LOCK);
+    if (dashf(fn))
+        return BRD_LOTTERY_CLOSED;
+    return BRD_LOTTERY_NONE;
 }
 
 // Whether a moderator is setting up a lottery: hold_lottery() holds the lock.
@@ -495,10 +498,11 @@ check(int fix)
             }
         }
 
-        want = !(bh.brdattr & BRD_GROUPBOARD) && has_lottery(bh.brdname);
-        marked += want;
+        want = (bh.brdattr & BRD_GROUPBOARD) ? BRD_LOTTERY_NONE :
+               lottery_state(bh.brdname);
+        marked += !!want;
         // A mark set by hold_lottery() before the lottery opens is kept.
-        if (!want == !bh.lottery || (!want && setting_up(bh.brdname)))
+        if (want == bh.lottery || (!want && setting_up(bh.brdname)))
             continue;
         printf("%s: lottery mark %d -> %d\n", bh.brdname, bh.lottery, want);
         wrong++;
