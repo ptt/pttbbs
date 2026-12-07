@@ -30,6 +30,11 @@ make -C util install              # 含 bin/pollreport
 bin/poll.svc                     # 先啟動，再換開了 CONFIG_POLL_SVC 的 mbbsd
 ```
 
+每天備份跟 readmark 一樣：`etc/poll.svc.conf` 加上 `[backup]`（見
+`sample/etc/poll.svc.conf`），crontab 加 `55 4 * * *  bin/poll.ctl daily-backup`。
+備份在 `db/poll.db/backup/`，複製到 `dest`（`~/backup/poll`），`bin/dailybackup.sh`
+每月封存。
+
 > - 已經開在檔案裡的投票不轉換，照舊跑到結束（最多 30 天），期間兩種並存，
 >   `npolls` 兩邊一起算。舊投票都結束後才能拿掉檔案的程式。
 > - poll.svc 停掉時，看板的投票清單只剩檔案裡的投票，開新投票會失敗。

@@ -56,6 +56,10 @@
 # ([backup] of etc/readmark.svc.conf).
 #50	4	*	*	*	bin/readmark.ctl daily-backup
 
+# With CONFIG_POLL_SVC the board polls are kept by poll.svc: back it up
+# ([backup] of etc/poll.svc.conf).
+#55	4	*	*	*	bin/poll.ctl daily-backup
+
 # With CONFIG_NEST the posts are kept by nest.svc, which keeps those deleted
 # or removed (the recycle bin of each board, ~): remove for good what was
 # taken down more than 30 days ago.

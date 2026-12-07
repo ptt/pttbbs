@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// poll.ctl talks to poll.svc: restart, stop, ping, metrics, and a look at
-// the polls (of all boards, of a board, or one).
+// poll.ctl talks to poll.svc: restart, stop, ping, metrics, a look at the
+// polls (of all boards, of a board, or one), and backups.
 package main
 
 import (
@@ -37,6 +37,11 @@ commands:
   list <community_id>  the open polls of a board (its bid)
   show <poll_id>       the results of a poll
   due                  the closed polls whose report is not posted yet
+  backup [name]        a copy of the database under db/poll.db/backup/
+  daily-backup [flags] [name]
+                       for cron: backup, copy, verify, prune
+                       ([backup] of etc/poll.svc.conf; -h)
+  verify-backup <dir>  checks a backup read only
 
 Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
 counts in show stay those of UTF-8.
@@ -44,13 +49,15 @@ counts in show stay those of UTF-8.
 	os.Exit(2)
 }
 
-func call(sock, hdr string) ([]byte, error) {
+func call(sock, hdr string) ([]byte, error) { return callWait(sock, hdr, 10*time.Second) }
+
+func callWait(sock, hdr string, wait time.Duration) ([]byte, error) {
 	c, err := net.DialTimeout("unix", sock, time.Second)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
+	c.SetDeadline(time.Now().Add(wait))
 	if _, err := io.WriteString(c, hdr); err != nil {
 		return nil, err
 	}
@@ -147,6 +154,22 @@ func main() {
 		out, err = call(sock, fmt.Sprintf("GET_POLL_RESULTS %s\n", args[1]))
 	case args[0] == "due" && len(args) == 1:
 		out, err = call(sock, "LIST_DUE_REPORTS\n")
+	case args[0] == "backup" && len(args) <= 2:
+		var dir string
+		if dir, err = backup(sock, strings.Join(args[1:], "")); err == nil {
+			out = []byte(dir + "\n")
+		}
+	case args[0] == "daily-backup":
+		os.Exit(dailyBackup(sock, *bbsHome, args[1:]))
+	case args[0] == "verify-backup" && len(args) == 2:
+		ok, err := verifyBackup(args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		}
+		if err != nil || !ok {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	default:
 		usage()
 	}

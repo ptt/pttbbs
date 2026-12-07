@@ -36,10 +36,16 @@ bin/poll.ctl all             # every poll (flags: r removed, p private, d report
 bin/poll.ctl list <bid>      # open polls of a board
 bin/poll.ctl show <poll_id>  # results
 bin/poll.ctl due             # closed polls whose report is not posted
+bin/poll.ctl daily-backup    # for cron; [backup] of etc/poll.svc.conf
+bin/poll.ctl verify-backup <dir>
 ```
 
 poll.ctl prints texts in Big5 when the locale says Big5 (`-encoding` to
 choose).
 
-Back up `db/poll.db/` with the SQLite backup API or while the service is
-stopped (the database is in WAL mode).
+`poll.ctl backup` and `daily-backup` copy the database with `VACUUM INTO`
+to `db/poll.db/backup/<name>/` while poll.svc runs; `daily-backup` also
+copies it to `dest` and points `latest` at it, which `bin/dailybackup.sh`
+archives monthly. To restore, stop poll.svc, copy the backup's
+`poll.sqlite3` over `db/poll.db/poll.sqlite3`, and remove the `-wal` and
+`-shm` files next to it.

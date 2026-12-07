@@ -96,6 +96,7 @@ func main() {
 		srv.ReportCmd = *reportCmd
 	}
 	srv.ReportDir = *bbsHome
+	srv.BackupDir = filepath.Join(store.Dir(*bbsHome), "backup")
 	if err := srv.Listen(sock); err != nil {
 		st.Close()
 		log.Fatalf("[poll.svc] %v", err)

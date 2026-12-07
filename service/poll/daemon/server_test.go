@@ -156,10 +156,23 @@ func TestProtocol(t *testing.T) {
 	if _, out := call(t, sock, "GET_POLLS 3 0\n", ""); out != "" {
 		t.Errorf("GET_POLLS after REMOVE_COMMUNITY_POLLS = %q", out)
 	}
+	if st, _ := call(t, sock, "BACKUP b1\n", ""); st != "ERR bad_request" {
+		t.Errorf("BACKUP without BackupDir = %s", st)
+	}
+	srv.BackupDir = filepath.Join(t.TempDir(), "backup")
+	if st, out := call(t, sock, "BACKUP b1\n", ""); st != "OK" || out != filepath.Join(srv.BackupDir, "b1") {
+		t.Errorf("BACKUP = %s %q", st, out)
+	} else if _, err := os.Stat(filepath.Join(out, store.FileName)); err != nil {
+		t.Error(err)
+	}
+	for _, name := range []string{"b1", "..", "latest", "a/b"} {
+		if st, _ := call(t, sock, "BACKUP "+name+"\n", ""); st == "OK" {
+			t.Errorf("BACKUP %s = %s", name, st)
+		}
+	}
 	if st, _ := call(t, sock, "NOPE\n", ""); st != "ERR unknown_command" {
 		t.Errorf("unknown = %s", st)
 	}
-	_ = srv
 }
 
 func TestCloseDue(t *testing.T) {

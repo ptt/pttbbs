@@ -20,6 +20,7 @@
 //	LIST_DUE_REPORTS\n                             -> OK <n>\n + a poll ID a line
 //	LIST_POLLS <open|all>\n                        -> OK <n>\n + a list line each
 //	ACK_POLL_REPORT <poll> <post_id>\n             -> OK 0\n
+//	BACKUP [name]\n                               -> OK <n>\n + the backup dir
 //	METRICS\n, PING\n
 //
 // Errors are "ERR <code>\n", with Lemmy's names where it has them. When
@@ -68,6 +69,8 @@ import (
 const (
 	maxPayload = 2 << 20
 	ioTimeout  = 5 * time.Second
+	// backupTimeout bounds a BACKUP, which copies the whole database.
+	backupTimeout = 10 * time.Minute
 )
 
 // SocketPath is where poll.svc listens.
@@ -86,6 +89,8 @@ type Server struct {
 	// ReportDir; "" for none.
 	ReportCmd string
 	ReportDir string
+	// BackupDir holds what BACKUP <name> makes; "" for no BACKUP.
+	BackupDir string
 	Verbose   bool
 	// Now is the clock (tests set it).
 	Now     func() time.Time
@@ -412,6 +417,9 @@ func (s *Server) handle(conn net.Conn) {
 		replyErr(w, errBadRequest)
 		return
 	}
+	if f[0] == "BACKUP" {
+		conn.SetDeadline(time.Now().Add(backupTimeout))
+	}
 	start := time.Now()
 	defer func() { s.record(f[0], time.Since(start)) }()
 	if err := s.dispatch(w, r, f); err != nil {
@@ -627,6 +635,27 @@ func (s *Server) dispatch(w io.Writer, r *bufio.Reader, f []string) error {
 			return err
 		}
 		reply(w, nil)
+	case "BACKUP":
+		if len(f) > 2 || s.BackupDir == "" {
+			return errBadRequest
+		}
+		name := s.Now().Format("20060102-150405")
+		if len(f) == 2 {
+			name = f[1]
+		}
+		if strings.ContainsAny(name, "/\\") || name == "." || name == ".." ||
+			name == "latest" || strings.Contains(name, ".tmp-") {
+			return errBadRequest
+		}
+		dir := filepath.Join(s.BackupDir, name)
+		if err := os.MkdirAll(s.BackupDir, 0755); err != nil {
+			return err
+		}
+		if err := s.store.Backup(dir); err != nil {
+			return err
+		}
+		log.Printf("[poll.svc] backup in %s", dir)
+		reply(w, []byte(dir))
 	default:
 		fmt.Fprintf(w, "ERR unknown_command\n")
 	}
