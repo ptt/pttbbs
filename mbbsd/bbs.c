@@ -3256,17 +3256,28 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
         snprintf(prefix, sizeof(prefix), "%s%.*s:" ANSI_RESET,
                  thm->color_commenter, idlen, myid);
         msg[0] = '\0';
+        // The >>No usage, on the first comment of a session only.
+        static bool ref_hint_shown;
+        const char *voted = already_voted ?
+            ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n" : "";
+        const char *hint = ref_hint_shown ? "" :
+            ANSI_COLOR(1;33)
+            "◆若要回覆前面" COMMENT_STR "，建議可在" COMMENT_STR
+            "最開頭使用 >>No 的方式標註，\n"
+            "  如 >>5 或 >>5-8 (回應5-8號" COMMENT_STR ")、"
+            ">>1, 4, 7 (回應1/4/7號" COMMENT_STR ")。\n"
+            "  此類標註在網頁上會變成連結。" ANSI_RESET "\n";
+        ref_hint_shown = true;
+        char line_prompt[STRLEN * 8], prompt[STRLEN * 8];
+        snprintf(line_prompt, sizeof(line_prompt), "%s%s"
+                 ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
+                 " (Tab/Ctrl-I 改為多行)", voted, hint);
+        snprintf(prompt, sizeof(prompt), "%s%s"
+                 ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
+                 " (Enter換行, ^Y刪行, ^X送出, ^C取消)", voted, hint);
         vtextarea_opts_t opts = {
-            .line_prompt = already_voted ?
-                ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (Tab/Ctrl-I 改為多行)" :
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET " (Tab/Ctrl-I 改為多行)",
-            .prompt = already_voted ?
-                ANSI_COLOR(1;33) "已評分過，使用留言方式" ANSI_RESET "\n"
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
-                " (Enter換行, ^Y刪行, ^X送出, ^C取消)" :
-                ANSI_COLOR(1;36) "請輸入" COMMENT_STR ANSI_RESET
-                " (Enter換行, ^Y刪行, ^X送出, ^C取消)",
+            .line_prompt = line_prompt,
+            .prompt = prompt,
             .caption = " " COMMENT_STR " ",
             .line_prefix = prefix,
             .max_rows = COMMENT_MAX_LINES,
