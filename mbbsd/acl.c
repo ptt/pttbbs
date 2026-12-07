@@ -118,7 +118,7 @@ mute_user_for_board(const char *user, const char *board, time4_t expire,
     bof_actor_t me = mbbsd_actor(board, false);
     bof_ban_from_community_t req = {
         .community = board, .bbs_person = user, .ban = expire != 0,
-        .expires = expire, .reason = reason, .bbs_modlog = log,
+        .expires = (uint32_t)expire, .reason = reason, .bbs_modlog = log,
     };
     return bof_ban_from_community(&me, &req) == BOF_OK;
 }

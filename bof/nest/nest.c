@@ -2687,9 +2687,9 @@ nest_ban_from_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     char hdr[256];
     char *f[1] = { to_svc(req->reason) };
 
-    snprintf(hdr, sizeof(hdr), "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %d %s",
+    snprintf(hdr, sizeof(hdr), "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %" PRId64 " %s",
              req->community, req->bbs_person, req->bbs_local_user,
-             req->ban ? 1 : 0, req->ban ? (int)req->expires : 0, who(actor));
+             req->ban ? 1 : 0, req->ban ? req->expires : 0, who(actor));
     int ok = svc_ok(svc_call_fields(hdr, f, 1), NULL, 0);
     free_fields(f, 1);
     return ok ? BOF_OK : BOF_ERR_COULDNT_UPDATE_COMMUNITY;

@@ -450,6 +450,15 @@ test_muted(void)
     ban.ban = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
     EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
+    // After 2038, up to the end of time4_t in 2106.
+    ban.ban = 1;
+    ban.expires = 4000000000LL;
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
+    EXPECT(bof_bbs_muted_until(&p, &alpha) == 4000000000LL);
+    ban.expires = 0x100000000LL;
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
+    ban.ban = 0;
+    EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
     ban.bbs_person = "../x";
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
     ban.bbs_person = "muter";

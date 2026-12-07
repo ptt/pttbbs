@@ -492,7 +492,7 @@ bof_error_t bof_bbs_can_comment(const bof_person_t *person,
                                 bof_bbs_rule_t *rule);
 
 /* BBS: until when person is muted in community, or 0 if not. */
-int32_t bof_bbs_muted_until(const bof_person_t *person,
+int64_t bof_bbs_muted_until(const bof_person_t *person,
                             const bof_community_t *community);
 
 /* Lemmy's BanFromCommunity: the person may not post or comment in the
@@ -506,7 +506,7 @@ typedef struct bof_ban_from_community_t {
     const char *bbs_person;          /* the BBS userid */
     uint64_t bbs_local_user;         /* its account, 0 if not known */
     int ban;
-    int32_t expires;
+    int64_t expires;                 /* a time4_t, up to 2106 */
     const char *reason;
     const struct bof_modlog_t *bbs_modlog;
 } bof_ban_from_community_t;

@@ -83,7 +83,7 @@ bof_bbs_may_moderate(const bof_person_t *p, const bof_community_t *c)
         (bof_bbs_group_roles(p, c) & BOF_BBS_GROUP_OP) != 0;
 }
 
-int32_t
+int64_t
 bof_bbs_muted_until(const bof_person_t *p, const bof_community_t *c)
 {
     char path[PATHLEN];
@@ -105,7 +105,7 @@ bof_bbs_muted_until(const bof_person_t *p, const bof_community_t *c)
     if (!read_it)
         return 0;
     if (time4_gt((time4_t)expire, now))
-        return (int32_t)expire;
+        return (int64_t)(uint32_t)expire;
     if (time4_gt(now, (time4_t)expire))
         unlink(path);
     return 0;
