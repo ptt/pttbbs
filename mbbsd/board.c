@@ -1897,7 +1897,7 @@ brdstat_is_board(const boardstat_t *ptr)
 static int
 link_target_bid(const boardheader_t *link)
 {
-    int bid = BRD_LINK_TARGET(link);
+    int bid = link->link_target;
     const boardheader_t *bh;
 
     if (bid < 1 || bid > MAX_BOARD)
@@ -3399,7 +3399,7 @@ board_cmd_del_link(cmd_ctx_t *ctx) {
     if (ptr->myattr & NBRD_SYMBOLIC) {
         char name[IDLEN + 1];
         STRLCPY(name, B_BH(ptr)->brdname);
-        int target = BRD_LINK_TARGET(B_BH(ptr));
+        int target = B_BH(ptr)->link_target;
         if (vans("確定刪除連結？[N/y]") != 'y') {
             ctx->redraw = true;
             return 0;
@@ -3410,7 +3410,7 @@ board_cmd_del_link(cmd_ctx_t *ctx) {
         // make_board_link()), so compare the target as well.
         if (!(B_BH(ptr)->brdattr & BRD_SYMBOLIC) ||
             strcmp(B_BH(ptr)->brdname, name) ||
-            BRD_LINK_TARGET(B_BH(ptr)) != target)
+            B_BH(ptr)->link_target != target)
             vmsg("此連結已不存在。");
         // The link itself must be inside a group the user leads.
         else if (!groupop_leads(ptr->bid))

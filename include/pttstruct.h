@@ -217,7 +217,7 @@ typedef struct boardheader_t { /* 256 bytes */
     int32_t parent;		    /* 這個看板的 parent 看板 bid */
     int32_t childcount;		    /* 有多少個child */
     int32_t nuser;		    /* 多少人在這板 */
-    int32_t postexpire;		    /* postexpire */
+    int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */
     time4_t endgamble;
     user_t moderators[MAX_BMs];     /* board moderators (BM) */
     char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
@@ -266,7 +266,6 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 #define BRD_GROUP_LL_TYPE_NAME  (0)
 #define BRD_GROUP_LL_TYPE_CLASS (1)
 
-#define BRD_LINK_TARGET(x)	((x)->postexpire)
 #define CBRD_IS_BM()            (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_BM))
 #define CBRD_IS_GROUP_OP()      (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_OP))
 #define CBRD_IS_GROUP_LEAD()    (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_LEAD))

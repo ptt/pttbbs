@@ -616,7 +616,7 @@ board_delete_blocked(int bid)
     if (!(child = board_first_child(bid)))
         return 0;
     ch = getbcache(child);
-    target = BRD_LINK_TARGET(ch);
+    target = ch->link_target;
     // A link's name is its target's with the last letter turned into '~',
     // which can't be looked up, so name the target while there is one.
     if ((ch->brdattr & BRD_SYMBOLIC) && 0 < target && target <= MAX_BOARD &&
@@ -638,7 +638,7 @@ delete_links_to(int bid)
 
     for (i = 0; i < n; i++) {
 	if ((bcache[i].brdattr & BRD_SYMBOLIC) &&
-	    BRD_LINK_TARGET(&bcache[i]) == bid) {
+	    bcache[i].link_target == bid) {
 	    // delete_board_link() clears the record it is given.
 	    boardheader_t lh = bcache[i];
 	    delete_board_link(&lh, i + 1);
@@ -663,7 +663,7 @@ mod_board_still_allowed(int bid, const boardheader_t *bh, int mode)
     // Links share names, so a link is also known by its target.
     if (strcmp(now->brdname, bh->brdname) ||
 	((bh->brdattr & BRD_SYMBOLIC) &&
-	 BRD_LINK_TARGET(now) != BRD_LINK_TARGET(bh))) {
+	 now->link_target != bh->link_target)) {
 	vmsg("此看板已不存在。");
 	return 0;
     }
@@ -1086,7 +1086,7 @@ m_mod_board(char *bname)
 	prints("\n【設定 [%s] 看板之屬性】\n", newbh.brdname);
 	newbh.brdattr = setperms(newbh.brdattr, str_permboard);
 	// Only make_board_link() makes links, setting their target; here the
-	// flag would make whatever postexpire holds the target, and a link
+	// flag would make whatever link_target holds the target, and a link
 	// can't be edited back here. Links never get this far.
 	if (newbh.brdattr & BRD_SYMBOLIC) {
 	    newbh.brdattr &= ~BRD_SYMBOLIC;
@@ -1526,8 +1526,8 @@ free_board_slot(void)
 	if (0 < bh->gid && bh->gid <= MAX_BOARD)
 	    used[bh->gid] = 1;
 	if ((bh->brdattr & BRD_SYMBOLIC) &&
-	    0 < BRD_LINK_TARGET(bh) && BRD_LINK_TARGET(bh) <= MAX_BOARD)
-	    used[BRD_LINK_TARGET(bh)] = 1;
+	    0 < bh->link_target && bh->link_target <= MAX_BOARD)
+	    used[bh->link_target] = 1;
     }
     for (i = 0; i < n && !bid; i++)
 	if (!bcache[i].brdname[0] && !used[i + 1])
@@ -1731,7 +1731,7 @@ int make_board_link(const char *bname, int gid)
     STRLCPY(newboard.desc, bcache[bid - 1].desc);
 
     newboard.gid = gid;
-    BRD_LINK_TARGET(&newboard) = bid;
+    newboard.link_target = bid;
     newboard.brdattr = BRD_SYMBOLIC;
 
     int added = add_board_record(&newboard);
