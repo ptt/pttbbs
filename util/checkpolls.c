@@ -56,7 +56,7 @@
 // once it is moved, the poll is gone.
 static const char *const poll_files[] = {
     "control", "ballots", "flags", "desc", "comments", "limited",
-    "limits", "vtitle", "vlogs", "logconf", "vlock",
+    "limits", "vtitle", "vlogs", "logconf", "skips", "vlock",
 };
 #define NUM_FILES ((int)ARRAY_SIZE(poll_files))
 

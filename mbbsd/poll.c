@@ -19,6 +19,8 @@ static const char * const STR_bv_logs    = "vlogs";     /* 投票紀錄 */
 static const char * const STR_bv_logconf = "logconf";   /* 投票紀錄設定 */
 
 static const char * const STR_bv_results = "results";
+// Who chose not to be asked about a poll again, laid out as its flags file.
+static const char * const STR_bv_skips   = "skips";
 
 // XXX TODO use macros to sync the length of strings above?
 typedef struct {
@@ -33,6 +35,7 @@ typedef struct {
     char lock    [sizeof("vlockXX\0")   ];
     char logs    [sizeof("vlogsXX\0")   ];
     char logconf [sizeof("logconfXX\0") ];
+    char skips   [sizeof("skipsXX\0")   ];
 } poll_buffer_t;
 
 typedef struct {
@@ -57,6 +60,7 @@ pollbuf_init(poll_buffer_t *vbuf, int n)
     SNPRINTF(vbuf->lock, "%s%d", STR_bv_lock,    n);
     SNPRINTF(vbuf->logs, "%s%d", STR_bv_logs,    n);
     SNPRINTF(vbuf->logconf, "%s%d", STR_bv_logconf, n);
+    SNPRINTF(vbuf->skips, "%s%d", STR_bv_skips, n);
 }
 
 // Removes the files of a poll but its control file and its lock. Callers
@@ -67,7 +71,7 @@ poll_unlink_files(const poll_buffer_t *vbuf, const char *bname)
     const char *names[] = {
         vbuf->flags, vbuf->ballots, vbuf->desc, vbuf->limited,
         vbuf->limits, vbuf->title, vbuf->logs, vbuf->comments,
-        vbuf->logconf,
+        vbuf->logconf, vbuf->skips,
     };
     char buf[PATHLEN];
 
@@ -121,29 +125,69 @@ poll_count(const char *bname)
     return n;
 }
 
-// Whether the user may vote and has not yet voted in some poll on the board,
-// by the user's byte in each open poll's flags file, as poll_flag() keeps it.
+// The user's byte in a per-user file of a poll (flags, skips); reads only,
+// unlike poll_flag().
+static int
+poll_user_byte(const char *bname, const char *fname)
+{
+    char buf[PATHLEN], flag = 0;
+    int fd;
+
+    if (usernum < 1)
+        return 0;
+    setbfile(buf, bname, fname);
+    if ((fd = open(buf, O_RDONLY)) < 0)
+        return 0;
+    if (pread(fd, &flag, 1, usernum - 1) != 1)
+        flag = 0;
+    close(fd);
+    return flag != 0;
+}
+
+static int
+poll_voted(const poll_buffer_t *vbuf, const char *bname)
+{
+    return poll_user_byte(bname, vbuf->flags);
+}
+
+static int
+poll_skipped(const poll_buffer_t *vbuf, const char *bname)
+{
+    return poll_user_byte(bname, vbuf->skips);
+}
+
+// Asks no more about a poll; the user may still vote in it with V.
+static void
+poll_skip(const poll_buffer_t *vbuf, const char *bname)
+{
+    char buf[PATHLEN], flag = 1;
+    int fd;
+
+    if (usernum < 1)
+        return;
+    setbfile(buf, bname, vbuf->skips);
+    if ((fd = OpenCreate(buf, O_WRONLY)) < 0)
+        return;
+    pwrite(fd, &flag, 1, usernum - 1);
+    close(fd);
+}
+
+// Whether the user may vote and has neither voted in nor skipped some poll
+// on the board.
 int
 poll_has_unvoted(const char *bname)
 {
     poll_buffer_t vbuf;
-    char buf[PATHLEN], flag;
-    int i, fd;
+    char buf[PATHLEN];
+    int i;
 
     if (!HasBasicUserPerm(PERM_LOGINOK) || usernum < 1)
         return 0;
     for (i = 0; i < MAX_POLL_NR; i++) {
         pollbuf_init(&vbuf, i);
         setbfile(buf, bname, vbuf.control);
-        if (dashs(buf) <= 0)
-            continue;
-        setbfile(buf, bname, vbuf.flags);
-        if ((fd = open(buf, O_RDONLY)) < 0)
-            return 1;
-        if (pread(fd, &flag, 1, usernum - 1) != 1)
-            flag = 0;
-        close(fd);
-        if (!flag)
+        if (dashs(buf) > 0 && !poll_voted(&vbuf, bname) &&
+            !poll_skipped(&vbuf, bname))
             return 1;
     }
     return 0;
@@ -1398,16 +1442,64 @@ poll_perm_msg(const char *bname)
     return NULL;
 }
 
+// Lists the open polls of a board numbered from 1, and fills in their slots.
+static int
+poll_list(const char *bname, int *slots)
+{
+    poll_buffer_t vbuf;
+    char buf[PATHLEN], inbuf[80];
+    FILE *fp;
+    int i, n = 0;
+
+    clear();
+    outs("本看板正在進行以下投票：\n\n");
+    // Polls are opened in slots [1..MAX_POLL_NR).
+    for (i = 1; i < MAX_POLL_NR; i++) {
+	pollbuf_init(&vbuf, i);
+	// one without items cannot be voted in
+	if (poll_item_count(&vbuf, bname) <= 0)
+	    continue;
+	slots[n++] = i;
+
+	setbfile(buf, bname, vbuf.title);
+	if ((fp = fopen(buf, "r"))) {
+	    if (!fgets(inbuf, sizeof(inbuf), fp))
+		inbuf[0] = '\0';
+	    fclose(fp);
+	    inbuf[strcspn(inbuf, "\r\n")] = '\0';
+	} else {
+	    STRLCPY(inbuf, "無標題");
+	}
+	prints("(%d) %s%s\n", n, inbuf,
+	       poll_voted(&vbuf, bname) ? " [已投票]" :
+	       poll_skipped(&vbuf, bname) ? " [不再詢問]" : "");
+    }
+    return n;
+}
+
+// Asks which of the n listed polls to vote in: its slot, -1 for (s) when
+// may_skip, or 0 to leave.
+static int
+poll_choose(const int *slots, int n, int may_skip)
+{
+    char ans[4];
+    int k;
+
+    getdata(b_lines - 1, 0, may_skip ?
+	    "請輸入要投的項目，(s)不要再問，或是 [N]離開。 " :
+	    "請輸入要投的項目，或是 [N]離開。 ",
+	    ans, sizeof(ans), LCECHO);
+    if (may_skip && ans[0] == 's')
+	return -1;
+    k = atoi(ans);
+    return (k >= 1 && k <= n) ? slots[k - 1] : 0;
+}
+
 static int
 poll_vote(const char *bname)
 {
-    int             bid;
+    int             bid, n, slot, slots[MAX_POLL_NR];
     boardheader_t  *bh;
-    char            buf[STRLEN];
-    FILE           *fp;
-    int             i, x = -1, n = 0;
-    char            genbuf[STRLEN];
-    char            inbuf[80];
     poll_buffer_t   vbuf;
     const char *msg;
 
@@ -1431,53 +1523,53 @@ poll_vote(const char *bname)
         return FULLUPDATE;
     }
 
-    // XXX I think such loop is ineffective...
-    // According to the creation code, the poll is ranged as [1..MAX_POLL_NR]
-    for (i = 1; i < MAX_POLL_NR; i++) {
-	pollbuf_init(&vbuf, i);
-	// one without items cannot be voted in
-	if (poll_item_count(&vbuf, bname) <= 0)
-	    continue;
-
-	x = i;
-	n++;
-	prints("(%d) ", x);
-
-	setbfile(buf, bname, vbuf.title);
-	fp = fopen(buf, "r");
-	if (fp) {
-	    fgets(inbuf, sizeof(inbuf), fp);
-	    fclose(fp);
-	} else {
-	    STRLCPY(inbuf, "無標題");
-	}
-	prints("%s\n", inbuf);
-    }
-
-    if (x < 0) {
+    if ((n = poll_list(bname, slots)) == 0) {
 	vmsg("目前並沒有任何投票舉行。");
 	return FULLUPDATE;
     }
-
-    if (n == 1) {
-	pollbuf_init(&vbuf, x);
-	return poll_vote_one(&vbuf, bname);
-    }
-
-    getdata(b_lines - 1, 0, TEMPFORMAT(64, "要投幾號投票 [%d] ", x), genbuf, 4, LCECHO);
-    i = atoi(genbuf);
-
-    // x: default (max), i: user selection
-    if (i < 1 || i >= MAX_POLL_NR)
-	i = x;
-
-    pollbuf_init(&vbuf, i);
-    // only one of those listed
-    if (poll_item_count(&vbuf, bname) <= 0) {
-	vmsg("沒有這號投票。");
+    slot = (n == 1) ? slots[0] : poll_choose(slots, n, 0);
+    if (!slot)
 	return FULLUPDATE;
-    }
+    pollbuf_init(&vbuf, slot);
     return poll_vote_one(&vbuf, bname);
+}
+
+// After the board's notes, offers the polls the user has neither all voted
+// in nor skipped. (s) skips all the listed ones. Returns 0 when it shows
+// nothing.
+int
+b_notes_poll(void)
+{
+    int i, n, slot = 0, slots[MAX_POLL_NR];
+    char ans[4];
+    poll_buffer_t vbuf;
+
+    if (!getbcache(currbid)->npolls || !poll_has_unvoted(currboard))
+	return 0;
+    if ((n = poll_list(currboard, slots)) == 0)
+	return 0;
+    if (n == 1) {
+	getdata(b_lines - 1, 0,
+		"現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
+		ans, sizeof(ans), LCECHO);
+	if (ans[0] == 'y' || atoi(ans) == 1)
+	    slot = slots[0];
+	else if (ans[0] == 's')
+	    slot = -1;
+    } else {
+	slot = poll_choose(slots, n, 1);
+    }
+    if (slot < 0) {
+	for (i = 0; i < n; i++) {
+	    pollbuf_init(&vbuf, slots[i]);
+	    if (!poll_voted(&vbuf, currboard))
+		poll_skip(&vbuf, currboard);
+	}
+    } else if (slot) {
+	pollbuf_init(&vbuf, slot);
+	poll_vote_one(&vbuf, currboard);
+    }
+    return 1;
 }
 
 static int

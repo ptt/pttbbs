@@ -4935,6 +4935,8 @@ b_notes(void)
 	move(4, 20);
 	outs("本看板尚無進板畫面。");
     }
+    if (b_notes_poll())
+	return FULLUPDATE;
     if(mr != READ_NEXT)
 	    pressanykey();
     return FULLUPDATE;
@@ -5769,7 +5771,7 @@ ReadBoard(const char *bname)
 	    mr = more(TEMP_BFILE(currboard, fn_notes), NA);
 	    if(mr == -1)
 		*board_note_time=0;
-	    else if (mr != READ_NEXT)
+	    else if (!b_notes_poll() && mr != READ_NEXT)
 		pressanykey();
 	}
 	// Moderators are told of open reports once they enter the board.
