@@ -594,12 +594,15 @@ comment_render_modern_header(comment_ctx_t *ctx,
     if (avail >= floor_width + 1) {
         const char *info_color = thm->color_commenter_info ?
                                  thm->color_commenter_info : COLOR_COMMENTER_INFO;
-        // "MM/DD HH:MM", after info_mark and a space if any
-        const int len = 11 + (thm->info_mark ? strlen(thm->info_mark) + 1 : 0);
-        if (len + 1 <= avail - floor_width - 1) {
+        // "MM/DD HH:MM", after info_mark and a space if that fits too.
+        const int room = avail - floor_width - 2;
+        const int mark_w = thm->info_mark ? strlen(thm->info_mark) + 1 : 0;
+        const int show_mark = mark_w && 11 + mark_w <= room;
+        if (11 <= room) {
+            const int len = 11 + (show_mark ? mark_w : 0);
             prints("%*s", avail - len - 1 - floor_width, "");
             outs(info_color);
-            if (thm->info_mark)
+            if (show_mark)
                 prints("%s ", thm->info_mark);
             prints("%.5s %.5s", h.date, h.date + 11);
             outs(ANSI_RESET " ");
