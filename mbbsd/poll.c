@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "pollsvc.h"
 
 // XXX TODO 秨布临琌倒縒ミ utility ┪ daemon 禲ゑ耕
 
@@ -44,6 +45,16 @@ typedef struct {
     int log_date;
     int log_choice;
 } poll_logconf_t;
+
+// A poll listed: a slot of the files, or (slot -1) a poll of poll.svc.
+// The files keep the polls opened before CONFIG_POLL_SVC until they close.
+typedef struct {
+    int     slot;
+    int64_t id;
+    uint8_t voted;
+} poll_ref_t;
+
+#define MAX_POLL_REFS (MAX_POLL_NR * 2)
 
 static void
 pollbuf_init(poll_buffer_t *vbuf, int n)
@@ -125,6 +136,66 @@ poll_count(const char *bname)
     return n;
 }
 
+// The person poll.svc knows the user as.
+static uint64_t
+poll_person(void)
+{
+    return mbbsd_user_actor().bbs_local_user;
+}
+
+// The open polls of a board in poll.svc, -1 if it cannot tell.
+static int
+poll_svc_count(const char *bname)
+{
+    pollsvc_brief_t list[MAX_POLL_NR];
+    int bid;
+
+    if (!IS_ENABLED(CONFIG_POLL_SVC) || (bid = getbnum(bname)) <= 0)
+	return 0;
+    return pollsvc_list(bid, 0, list, MAX_POLL_NR);
+}
+
+// npolls of a board: its polls in the files and in poll.svc. When poll.svc
+// cannot tell, the part of the old npolls beyond the files is kept.
+static int
+poll_total(const boardheader_t *fhp)
+{
+    int files = poll_count(fhp->brdname), svc = poll_svc_count(fhp->brdname);
+
+    if (svc < 0)
+	svc = MAX(0, (int)fhp->npolls - files);
+    return MIN(files + svc, UINT8_MAX);
+}
+
+// Whether the user has some poll of poll.svc on the board to vote in or
+// skip. Kept a while: the title of the board asks on each redraw.
+#define POLL_UNVOTED_CACHE_SECS (60)
+static int unvoted_bid;
+static time4_t unvoted_at;
+static int unvoted;
+
+static int
+poll_svc_has_unvoted(const char *bname)
+{
+    int bid = getbnum(bname);
+
+    if (bid <= 0)
+	return 0;
+    if (bid == unvoted_bid && time4_diff(now, unvoted_at) < POLL_UNVOTED_CACHE_SECS)
+	return unvoted;
+    unvoted = pollsvc_has_unvoted(bid, poll_person()) > 0;
+    unvoted_bid = bid;
+    unvoted_at = now;
+    return unvoted;
+}
+
+// After a vote or a skip.
+static void
+poll_svc_forget(void)
+{
+    unvoted_bid = 0;
+}
+
 // The user's byte in a per-user file of a poll (flags, skips); reads only,
 // unlike poll_flag().
 static int
@@ -190,15 +261,15 @@ poll_has_unvoted(const char *bname)
             !poll_skipped(&vbuf, bname))
             return 1;
     }
-    return 0;
+    return IS_ENABLED(CONFIG_POLL_SVC) && poll_svc_has_unvoted(bname);
 }
 
-// Sets npolls of board pos from its files, and saves it, when it has
+// Sets npolls of board pos from its polls, and saves it, when it has
 // drifted from them, as older code could leave it.
 static void
 poll_repair_count(boardheader_t *fhp, int pos)
 {
-    int n = poll_count(fhp->brdname);
+    int n = poll_total(fhp);
 
     if (fhp->npolls == n)
         return;
@@ -494,9 +565,9 @@ b_result(boardheader_t * fh)
 	if (time4_lt(closetime, now))
 	    b_result_one(&vbuf, fh, &total);
     }
-    // Set npolls from the files once all are closed. This also repairs a
+    // Set npolls from the polls once all are closed. This also repairs a
     // npolls that has drifted too high, as older code could leave it.
-    fh->npolls = poll_count(fh->brdname);
+    fh->npolls = poll_total(fh);
 }
 
 static int
@@ -649,7 +720,7 @@ poll_view(const poll_buffer_t *vbuf, const char *bname)
 	setbfile(buf, bname, vbuf->control);
 	unlink(buf);
 	poll_unlink_files(vbuf, bname);
-	fhp->npolls = poll_count(bname);
+	fhp->npolls = poll_total(fhp);
 
 	if (save_board_header(pos, fhp) == -1)
 	    outs(ERR_BOARD_UPDATE);
@@ -664,7 +735,7 @@ poll_view(const poll_buffer_t *vbuf, const char *bname)
 	bof_modlog_set_field(bof_modlog_init(&log, "矗Ν秨布"), "щ布", "%s", ptitle);
 	modlog(bname, NULL, &log);
 	b_result_one(vbuf, fhp, &total);
-	fhp->npolls = poll_count(bname);
+	fhp->npolls = poll_total(fhp);
 	if (save_board_header(pos, fhp) == -1)
 	    outs(ERR_BOARD_UPDATE);
 
@@ -673,57 +744,167 @@ poll_view(const poll_buffer_t *vbuf, const char *bname)
     return FULLUPDATE;
 }
 
+// What poll_view() shows and does, for a poll of poll.svc: its report is
+// posted by util/pollreport once it is closed.
+static int
+poll_svc_view(int64_t id, const char *bname)
+{
+    pollsvc_poll_t  p;
+    boardheader_t  *fhp;
+    char            genbuf[STRLEN];
+    char            log_reason[MODLOG_REASON_LEN];
+    int             i, num, pos, total = 0;
+    time4_t         closetime;
+
+    memset(&p, 0, sizeof(p));
+    if (pollsvc_results(id, &p) < 0 || p.closed_status) {
+	pollsvc_poll_free(&p);
+	vmsg("⊿Τ硂腹щ布");
+	return FULLUPDATE;
+    }
+    for (i = 0; i < p.noptions; i++)
+	total += p.options[i].votes;
+    closetime = (time4_t)p.b.close_at;
+
+    move(0, 0);
+    clrtobot();
+    prints("\nщ布嘿: %s\n", p.b.title);
+    prints("\n』 箇щ布ㄆ: ヘ玡Τ %d 布,\n"
+	   "セΩщ布盢挡 %s\n", total, Cdate(&closetime));
+    prints("Τ %d щ布\n", p.voters);
+    for (i = num = 0; i < p.noptions; i++, num++) {
+#ifdef RESTRICT_PREVIEW_VOTE_RESULTS
+        if (HasUserPerm(PERM_BOARDS | PERM_GROUP_LEAD))
+#endif
+        {
+            move(num % 15 + 6, num / 15 * 40);
+            prints("  %-32.32s%3d 布", p.options[i].text, p.options[i].votes);
+        }
+	if (num == 29) {
+	    num = -1;
+	    pressanykey();
+	    move(6, 0);
+	    clrtobot();
+	}
+    }
+    pos = getbnum(bname);
+    assert(0<=pos-1 && pos-1<MAX_BOARD);
+    fhp = bcache + pos - 1;
+    move(t_lines - 3, 0);
+    prints("』 ヘ玡羆布计 = %d 布", total);
+    getdata(b_lines - 1, 0, "(A)щ布 (B)矗Ν秨布 (C)膥尿[C] ", genbuf,
+	    4, LCECHO);
+    if (genbuf[0] == 'a') {
+	int y = modlog_form(bname, "щ布");
+	mvprints(y, 0, "щ布嘿: %s (Τ %d 布)", p.b.title, total);
+	if ((y = modlog_ask_reason(bname, y + 2, log_reason,
+				   sizeof(log_reason))) < 0)
+	    goto done;
+	bof_modlog_t log;
+	bof_modlog_init(&log, "щ布");
+	bof_modlog_add(&log, "щ布", "%s (%d 布)", p.b.title, total);
+	y = modlog_preview(y, bname, log_reason, &log) + 1;
+	getdata(y, 0, "叫Ω絋粄щ布 (Y/N) [N] ", genbuf, 4, LCECHO);
+	if (genbuf[0] != 'y')
+	    goto done;
+	if (pollsvc_remove(id) < 0) {
+	    vmsg("╰参岿粇礚猭щ布");
+	    goto done;
+	}
+	fhp->npolls = poll_total(fhp);
+	if (save_board_header(pos, fhp) == -1)
+	    outs(ERR_BOARD_UPDATE);
+	modlog(bname, log_reason, &log);
+    } else if (genbuf[0] == 'b') {
+	getdata(b_lines - 1, 0, "絋﹚璶矗Ν秨布盾秨布礚猭確 (Y/N) [N] ",
+		genbuf, 4, LCECHO);
+	if (genbuf[0] != 'y')
+	    goto done;
+	if (pollsvc_close(id) < 0) {
+	    vmsg("╰参岿粇礚猭秨布");
+	    goto done;
+	}
+	bof_modlog_t log;
+	bof_modlog_set_field(bof_modlog_init(&log, "矗Ν秨布"), "щ布", "%s", p.b.title);
+	modlog(bname, NULL, &log);
+	fhp->npolls = poll_total(fhp);
+	if (save_board_header(pos, fhp) == -1)
+	    outs(ERR_BOARD_UPDATE);
+	vmsg("矗Ν秨布挡狦祔そガ");
+    }
+done:
+    pollsvc_poll_free(&p);
+    return FULLUPDATE;
+}
+
+// The title of the poll in a slot of the files, into buf.
+static void
+poll_file_title(const char *bname, const poll_buffer_t *vbuf, char *buf,
+		size_t sz)
+{
+    char path[PATHLEN];
+    FILE *fp;
+
+    setbfile(path, bname, vbuf->title);
+    if ((fp = fopen(path, "r"))) {
+	if (!fgets(buf, sz, fp))
+	    buf[0] = '\0';
+	fclose(fp);
+	buf[strcspn(buf, "\r\n")] = '\0';
+    } else {
+	strlcpy(buf, "礚夹肈", sz);
+    }
+}
+
 static int
 poll_view_all(const char *bname)
 {
-    int             i;
-    int             x = -1;
-    FILE           *fp, *xfp;
+    int             i, n = 0, bid;
     char            buf[STRLEN], genbuf[STRLEN];
     char            inbuf[80];
     poll_buffer_t   vbuf;
+    poll_ref_t      refs[MAX_POLL_REFS];
 
     vs_hdr2("芠诡щ布", bname);
     move(2, 0);
     for (i = 0; i < MAX_POLL_NR; i++) {
 	pollbuf_init(&vbuf, i);
 	setbfile(buf, bname, vbuf.control);
-	if ((fp = fopen(buf, "r"))) {
-	    prints("(%d) ", i);
-	    x = i;
-	    fclose(fp);
-
-	    setbfile(buf, bname, vbuf.title);
-	    if ((xfp = fopen(buf, "r"))) {
-		fgets(inbuf, sizeof(inbuf), xfp);
-		fclose(xfp);
-	    } else
-		STRLCPY(inbuf, "礚夹肈");
-	    prints("%s\n", inbuf);
+	if (!dashf(buf))
+	    continue;
+	refs[n++] = (poll_ref_t){ .slot = i };
+	poll_file_title(bname, &vbuf, inbuf, sizeof(inbuf));
+	prints("(%d) %s\n", n, inbuf);
+    }
+    if (IS_ENABLED(CONFIG_POLL_SVC) && (bid = getbnum(bname)) > 0) {
+	pollsvc_brief_t list[MAX_POLL_NR];
+	int k = pollsvc_list(bid, 0, list, MAX_POLL_NR);
+	for (i = 0; i < k && n < MAX_POLL_REFS; i++) {
+	    refs[n++] = (poll_ref_t){ .slot = -1, .id = list[i].id };
+	    prints("(%d) %s\n", n, list[i].title);
 	}
     }
 
-    if (x < 0) {
+    if (n == 0) {
 	vmsg("ヘ玡⊿Τщ布");
 	return FULLUPDATE;
     }
 
-    SNPRINTF(buf, "璶碭腹щ布 [%d] ", x);
+    SNPRINTF(buf, "璶碭腹щ布 [%d] ", n);
     getdata(b_lines - 1, 0, buf, genbuf, 4, LCECHO);
 
-    // x: default (the last one listed), i: user selection. Enter alone
-    // gives "", which atoi() reads as poll 0, so take the default for it.
-    // Other text (e.g. q) leaves, as it did. A number must be one of the
-    // polls listed above: the next screen can cancel the poll, so never
-    // show another one instead; poll_view() says when there is none.
+    // Enter alone takes the last one listed; other text (e.g. q) leaves.
+    // The next screen can cancel the poll, so never show another one.
     if (genbuf[0] && !isdigit((unsigned char)genbuf[0]))
 	return FULLUPDATE;
-    i = genbuf[0] ? atoi(genbuf) : x;
-    if (i < 0 || i >= MAX_POLL_NR) {
+    i = genbuf[0] ? atoi(genbuf) : n;
+    if (i < 1 || i > n) {
 	vmsg("⊿Τ硂腹щ布");
 	return FULLUPDATE;
     }
-    pollbuf_init(&vbuf, i);
+    if (refs[i - 1].slot < 0)
+	return poll_svc_view(refs[i - 1].id, bname);
+    pollbuf_init(&vbuf, refs[i - 1].slot);
     return poll_view(&vbuf, bname);
 }
 
@@ -825,6 +1006,239 @@ poll_logconf_print(const poll_logconf_t *logconf) {
     vmsg("冈綷Ч拨叫ヴ種龄膥尿");
 }
 
+// The content of a file, malloc'd and NUL terminated (NULL: none).
+static char *
+poll_read_file(const char *path, size_t *len)
+{
+    FILE *fp = fopen(path, "r");
+    char *buf;
+    off_t sz = dashs(path);
+
+    *len = 0;
+    if (!fp)
+	return NULL;
+    if (sz < 0 || sz > 1024 * 1024 || !(buf = malloc(sz + 1))) {
+	fclose(fp);
+	return NULL;
+    }
+    *len = fread(buf, 1, sz, fp);
+    buf[*len] = '\0';
+    fclose(fp);
+    return buf;
+}
+
+// Posts the announcement of a poll of poll.svc on the board (as a lottery
+// is announced), and records the post in poll.svc.
+static void
+poll_svc_announce(const char *bname, int64_t id, const char *title,
+		  const char *descpath, char (*options)[40], int noptions,
+		  int tickets, time4_t closetime)
+{
+    char fname[PATHLEN], ptitle[TTLEN + 1];
+    fileheader_t fh;
+    FILE *fp;
+    int i, bid;
+
+    SNPRINTF(ptitle, TN_ANNOUNCE " щ布%s", title);
+    post_draft_path(fname, sizeof(fname));
+    if (!(fp = fopen(fname, "w")))
+	return;
+    fprintf(fp, ": %s 狾: %s\n夹肈: %s \n", cuser.userid, bname, ptitle);
+    fprintf(fp, "丁: %s\n\n", ctime4(&now));
+    fprintf(fp, "』 щ布嘿: %s\n』 щ布篒ゎ: %s\n』 –程щ %d 布\n\n",
+	    title, Cdate(&closetime), tickets);
+    fprintf(fp, "』 布匡肈ヘ磞瓃:\n\n");
+    b_suckinfile(fp, descpath);
+    fprintf(fp, "\n』 匡兜:\n\n");
+    for (i = 0; i < noptions; i++)
+	fprintf(fp, "    %3d) %s\n", i + 1, options[i]);
+    fprintf(fp, "\n叫セ狾 V 把籔щ布\n");
+    fclose(fp);
+
+    memset(&fh, 0, sizeof(fh));
+    STRLCPY(fh.title, ptitle);
+    STRLCPY(fh.owner, cuser.userid);
+    if (PostAddRecord(bname, &fh, fname) != -1) {
+	AUTO_BFILE(dir, bname, FN_DIR);
+	bof_post_ref_t ref = {
+	    .community = bname, .bbs_dir = dir, .bbs_header = &fh,
+	};
+	bof_post_id_t pid;
+	if ((bid = getbnum(bname)) > 0)
+	    setbtotal(bid);
+	if (bof_bbs_get_post_id(&ref, &pid) == BOF_OK)
+	    pollsvc_set_post(id, pid);
+    }
+    unlink(fname);
+}
+
+// Opens a poll in poll.svc, asking what poll_maintain() asks for the files.
+static int
+poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
+{
+    char            title[50], inbuf[STRLEN], buf[STRLEN], descpath[PATHLEN];
+    char            (*options)[40] = NULL;
+    const char     *optp[MAX_POLL_PAGE * ITEM_PER_PAGE];
+    int             noptions = 0, num, page, i, done;
+    poll_logconf_t  logconf;
+    pollsvc_new_t   np = {0};
+    char           *body = NULL;
+    int64_t         id;
+    time4_t         closetime;
+
+    if (poll_total(fhp) >= MAX_POLL_NR - 1) {
+	vmsg("ぃ眔羭快筁щ布");
+	return FULLUPDATE;
+    }
+    // Asked already when choosing (M).
+    if (!confirmed) {
+	getdata(b_lines - 1, 0, "絋﹚璶羭快щ布盾 [y/N]: ", inbuf, 4, LCECHO);
+	if (inbuf[0] != 'y')
+	    return FULLUPDATE;
+    }
+
+    vs_hdr2("羭快щ布", bname);
+    getdata(4, 0, "叫块щ布嘿:", title, sizeof(title), DOECHO);
+    if (title[0] == '\0')
+	STRLCPY(title, "ぃ");
+
+    vmsg("ヴ龄秨﹍絪胯Ω [щ布﹙Ξ]");
+    scratch_path(descpath, sizeof(descpath), "poll.desc");
+    unlink(descpath);
+    if (veditfile(descpath) == EDIT_ABORTED) {
+	unlink(descpath);
+	vmsg("Ωщ布");
+	return FULLUPDATE;
+    }
+
+    // Back from the editor.
+    vs_hdr2("羭快щ布", bname);
+    mvprints(2, 0, "щ布: %s", title);
+    getdata(4, 0,
+	    "琌﹚щ布虫(y)絪胯щ布虫[n]ヴщ布:[N]",
+	    inbuf, 2, LCECHO);
+    if (inbuf[0] == 'y') {
+	static const user_list_cfg_t cfg = {
+	    .title = "╬щ布虫",
+	    .desc_prompt = "щ布磞瓃",
+	    .max_entries = MAX_FRIEND,
+	    .allow_wmsg = 0,
+	    .allow_clean = 1,
+	    .import_fn = NULL,
+	};
+	np.is_private = 1;
+	edit_user_list(TEMP_BFILE(bname, FN_POLL_VOTERS), &cfg);
+
+	// Back from the list.
+	vs_hdr2("羭快щ布", bname);
+	mvprints(2, 0, "щ布: %s", title);
+	mvouts(4, 0, "砞﹚щ布虫");
+    }
+    getdata(5, 0, "琌﹚щ布戈(y)щ布戈[n]ぃ砞:[N]",
+	    inbuf, 2, LCECHO);
+    if (inbuf[0] == 'y') {
+	// Registered before the poll opened, as the files have it.
+	np.registered_before = now;
+	do {
+	    getdata(6, 0, STR_LOGINDAYS "", inbuf, 6, DOECHO);
+	} while (atoi(inbuf) < 0);
+	np.min_login_days = atoi(inbuf);
+    }
+
+    if (!poll_logconf_ask(&logconf)) {
+	unlink(descpath);
+	vmsg("Ωщ布");
+	return FULLUPDATE;
+    }
+
+    clear();
+    getdata(0, 0, "Ωщ布秈︽碭ぱ (1~30ぱ)", inbuf, 4, DOECHO);
+    i = atoi(inbuf);
+    i = (i <= 0) ? 1 : (i > 30) ? 30 : i;
+    time4_add_sec(now, (uint64_t)i * DAY_SECONDS, &closetime);
+
+    options = calloc(MAX_POLL_PAGE * ITEM_PER_PAGE, sizeof(*options));
+    if (!options) {
+	unlink(descpath);
+	vmsg("╰参岿粇礚猭羭快щ布");
+	return FULLUPDATE;
+    }
+    outs("\n叫ㄌ块匡兜,  ENTER ЧΘ砞﹚");
+    num = page = done = 0;
+    while (!done && page < MAX_POLL_PAGE) {
+	if (num == 0 && page > 0) {
+	    // A new page of items.
+	    move(1, 0); clrtobot();
+	    prints("材 %d 匡兜 (块 %d 兜),  ENTER ЧΘ砞﹚",
+		   page + 1, page * ITEM_PER_PAGE);
+	}
+	if (num % 15 == 0) {
+	    for (i = num; i < num + 15; ++i) {
+		move((i % 15) + 2, (i / 15) * 40);
+		prints(ANSI_COLOR(1;30) "%c)" ANSI_RESET " ", i + 'A');
+	    }
+	}
+	SNPRINTF(buf, "%c) ", num + 'A');
+	getdata((num % 15) + 2, (num / 15) * 40, buf, inbuf, 37, DOECHO);
+	if (*inbuf) {
+	    strlcpy(options[noptions++], inbuf, sizeof(options[0]));
+	    num++;
+	} else if (noptions > 0) {
+	    done = 1;
+	}
+	if (num == ITEM_PER_PAGE) {
+	    page++;
+	    num = 0;
+	}
+    }
+    if (noptions == 0) {
+	free(options);
+	unlink(descpath);
+	vmsg("Ωщ布");
+	return FULLUPDATE;
+    }
+    SNPRINTF(buf, "叫拜–程щ碭布([1]°%d): ", noptions);
+    getdata(t_lines - 3, 0, buf, inbuf, 3, DOECHO);
+    i = atoi(inbuf);
+    if (i <= 0 || i > noptions)
+	i = 1;
+
+    for (num = 0; num < noptions; num++)
+	optp[num] = options[num];
+    body = poll_read_file(descpath, &np.body_len);
+    np.board = bname;
+    np.title = title;
+    np.body = body ? body : "";
+    np.close_at = closetime;
+    np.max_choices = i;
+    np.log_voter = logconf.log_id;
+    np.log_ip = logconf.log_ip;
+    np.log_time = logconf.log_date;
+    np.log_choice = logconf.log_choice;
+    np.noptions = noptions;
+    np.options = optp;
+    if (pollsvc_create(pos, poll_person(), &np, &id) < 0) {
+	vmsg("╰参岿粇礚猭羭快щ布");
+	goto done;
+    }
+
+    fhp->npolls = poll_total(fhp);
+    if (save_board_header(pos, fhp) == -1)
+	outs(ERR_BOARD_UPDATE);
+    bof_modlog_t log;
+    bof_modlog_set_field(bof_modlog_init(&log, "羭快щ布"), "щ布", "%s", title);
+    modlog(bname, NULL, &log);
+    poll_svc_announce(bname, id, title, descpath, options, noptions, i,
+		      closetime);
+    vmsg("秨﹍щ布");
+
+done:
+    free(body);
+    free(options);
+    unlink(descpath);
+    return FULLUPDATE;
+}
+
 static int
 poll_maintain(const char *bname)
 {
@@ -879,8 +1293,14 @@ poll_maintain(const char *bname)
 		unlink(buf);
 		poll_unlink_files(&vbuf, bname);
 	    }
+	    if (IS_ENABLED(CONFIG_POLL_SVC)) {
+		pollsvc_brief_t list[MAX_POLL_NR];
+		int k = pollsvc_list(pos, 0, list, MAX_POLL_NR);
+		for (i = 0; i < k; i++)
+		    pollsvc_remove(list[i].id);
+	    }
 	    // 0, unless a poll was opened meanwhile
-	    fhp->npolls = poll_count(bname);
+	    fhp->npolls = poll_total(fhp);
 	    if (save_board_header(pos, fhp) == -1)
 		outs(ERR_BOARD_UPDATE);
 	    modlog(bname, log_reason, &log);
@@ -891,6 +1311,8 @@ poll_maintain(const char *bname)
 	}
 	confirmed = true;
     }
+    if (IS_ENABLED(CONFIG_POLL_SVC))
+	return poll_svc_open(bname, fhp, pos, confirmed);
 
     x = 1;
     do {
@@ -1043,7 +1465,7 @@ poll_maintain(const char *bname)
     // Count the poll now: one whose opening is cut off at the items then
     // stays counted, so that b_closepolls(), which skips boards whose npolls
     // is 0, gets to close it.
-    fhp->npolls = poll_count(bname);
+    fhp->npolls = poll_total(fhp);
     if (save_board_header(pos, fhp) == -1)
 	outs(ERR_BOARD_UPDATE);
 
@@ -1091,7 +1513,7 @@ poll_maintain(const char *bname)
     fprintf(fp, "%3d,%3d\n", x * ITEM_PER_PAGE + num, MAX(1, atoi(inbuf)));
     fclose(fp);
 
-    fhp->npolls = poll_count(bname);
+    fhp->npolls = poll_total(fhp);
 
     if (save_board_header(pos, fhp) == -1)
 	outs(ERR_BOARD_UPDATE);
@@ -1425,6 +1847,190 @@ poll_vote_one(const poll_buffer_t *vbuf, const char *bname)
     return FULLUPDATE;
 }
 
+// The ballot screen of a poll of poll.svc, as poll_vote_one() has it:
+// options by letters, a page of ITEM_PER_PAGE at a time. Returns how many
+// were chosen (marked in chosen), 0 if cancelled.
+static int
+poll_select(const pollsvc_poll_t *p, char *chosen)
+{
+    int tickets = p->b.max_choices, n = p->noptions, i = 0, page = 0;
+    int max_page = (n - 1) / ITEM_PER_PAGE + 1, redraw = 1;
+    time4_t closetime = (time4_t)p->b.close_at;
+    char vote[4];
+
+    outs("щ布よΑ絋﹚眤匡拒块ㄤ絏(A, B, C...)\n");
+    prints("Ωщ布щ %1d 布 0 щ布, 1 ЧΘщ布, "
+	   "> , < \nΩщ布盢挡%s \n\n",
+	   tickets, Cdate(&closetime));
+    for (;;) {
+	int base = page * ITEM_PER_PAGE, count = MIN(ITEM_PER_PAGE, n - base);
+	int c, k;
+
+	if (redraw) {
+	    move(5, 0);
+	    clrtobot();
+	    for (k = 0; k < count; k++) {
+		move((k % 15) + 5, (k / 15) * 40);
+		prints("%c%c) %s", chosen[base + k] ? '*' : ' ', 'A' + k,
+		       p->options[base + k].text);
+	    }
+	    redraw = 0;
+	}
+	vote[0] = vote[1] = '\0';
+	move(t_lines - 2, 0);
+	prints("临щ %2d 布   [ ヘ玡┮计 %2d /  %2d  (块 '<' '>' 传) ]",
+	       tickets - i, page + 1, max_page);
+	getdata(t_lines - 4, 0, "块眤匡拒: ", vote, sizeof(vote), DOECHO);
+	c = toupper((unsigned char)vote[0]);
+	if (c == '0' || (!c && !i)) {
+	    outs("癘眔ㄓщ翅!!");
+	    return 0;
+	}
+	if (c == '1' && i)
+	    return i;
+	if (c == '<' && max_page > 1) {
+	    page = (page + max_page - 1) % max_page;
+	    redraw = 1;
+	    continue;
+	}
+	if (c == '>' && max_page > 1) {
+	    page = (page + 1) % max_page;
+	    redraw = 1;
+	    continue;
+	}
+	if (c < 'A' || c >= 'A' + count)
+	    continue;
+	k = c - 'A';
+	move((k % 15) + 5, (k / 15) * 40);
+	if (chosen[base + k]) {
+	    outc(' ');
+	    chosen[base + k] = 0;
+	    i--;
+	} else if (i < tickets) {
+	    outc('*');
+	    chosen[base + k] = 1;
+	    i++;
+	}
+    }
+}
+
+// poll_vote_one() for a poll of poll.svc: the same checks and screens; the
+// ballot is cast once, with the comment, in one call.
+static int
+poll_svc_vote_one(int64_t id, const char *bname)
+{
+    pollsvc_poll_t  p;
+    poll_logconf_t  logconf;
+    char            buf[PATHLEN];
+    char           *chosen = NULL;
+    int64_t        *ids = NULL;
+    const char     *reason = NULL;
+    char            comments[VTEXTAREA_BUFSZ(3)] = "";
+    int             i, n;
+    FILE           *fp;
+
+    if (pollsvc_get(id, poll_person(), &p) < 0) {
+	vmsg(pollsvc_last_error_is(POLLSVC_ERR_UNAVAILABLE) ?
+	     "щ布╰参既礚猭ㄏノ叫祔刚" : "╆簆щ布┪礚");
+	return FULLUPDATE;
+    }
+    if (p.closed_status || p.noptions <= 0) {
+	vmsg("╆簆щ布┪礚");
+	goto done;
+    }
+    if (p.b.is_private) {
+	setbfile(buf, bname, FN_POLL_VOTERS);
+	if (!userlist_has(buf, cuser.userid)) {
+	    vmsg("癸ぃ癬! 硂琌╬щ布..⊿Τ淋!");
+	    goto done;
+	}
+	vmsg("尺淋Ω╬щ布.   <浪跌Ω淋虫>");
+	user_list_show(buf);
+    }
+    if (p.registered_before &&
+	time4_gt(cuser.firstlogin, (time4_t)p.registered_before))
+	reason = "爹丁";
+    else if (cuser.numlogindays < (uint32_t)p.min_login_days)
+	reason = STR_LOGINDAYS;
+    if (reason) {
+	vmsgf("%sゼ笷щ布戈", reason);
+	goto done;
+    }
+    if (p.b.voted) {
+	vmsg("Ωщ布щ筁");
+	goto done;
+    }
+
+    logconf = (poll_logconf_t){ .log_id = p.log_voter, .log_ip = p.log_ip,
+				.log_date = p.log_time, .log_choice = p.log_choice };
+    clear();
+    move(10, 0);
+    prints(" " ANSI_COLOR(1;31)
+	   "叫冈灿綷弄セΩщ布盢癘魁そ秨ぇ戈癟璝ぃ種叫щ布 "
+	   ANSI_RESET "\n");
+    prints(" " ANSI_COLOR(1;31)
+	   "璝眤ЧΘщ布眤種盢眤セΩщ布戈癟そ秨 "
+	   ANSI_RESET "\n");
+    poll_logconf_print(&logconf);
+
+    setutmpmode(VOTING);
+    scratch_path(buf, sizeof(buf), "poll.view");
+    if ((fp = fopen(buf, "w"))) {
+	fputs(p.body, fp);
+	fclose(fp);
+	more(buf, YEA);
+	unlink(buf);
+    }
+
+#ifdef USE_VOTE_CAPTCHA
+    const char *captcha_msg = remote_captcha();
+    if (captcha_msg != NULL) {
+	vmsg(captcha_msg);
+	goto done;
+    }
+#endif
+
+    vs_hdr("щ布絚");
+    chosen = calloc(p.noptions, 1);
+    ids = calloc(p.noptions, sizeof(*ids));
+    if (!chosen || !ids || (n = poll_select(&p, chosen)) <= 0)
+	goto out;
+    for (i = n = 0; i < p.noptions; i++)
+	if (chosen[i])
+	    ids[n++] = p.options[i].id;
+
+    // Asked before the ballot is cast: one dropped here has not voted.
+    if (vans("眤癸硂Ωщ布Τぐ或腳禥種ǎ盾(y/N)[N]: ") == 'y') {
+	vtextarea_opts_t opts = {
+	    .prompt = ANSI_COLOR(1;36) "叫拜眤癸硂Ωщ布Τぐ或腳禥種ǎ"
+		"(程︽)" ANSI_RESET " (Enter传︽, ^Y︽, ^X癳)",
+	    .caption = " щ布種ǎ ",
+	    .max_rows = 3,
+	};
+	if (vtextarea(comments, sizeof(comments), &opts) <= 0)
+	    comments[0] = '\0';
+    }
+    move(b_lines - 1, 0);
+    if (pollsvc_vote(id, poll_person(), ids, n, p.log_ip ? fromhost : NULL,
+		     comments) == 0)
+	outs("ЧΘщ布\n");
+    else if (pollsvc_last_error_is(POLLSVC_ERR_ALREADY_VOTED))
+	outs("狡щ布! ぃぉ璸布");
+    else if (pollsvc_last_error_is(POLLSVC_ERR_CLOSED))
+	outs("╆簆щ布挡");
+    else
+	outs("╰参岿粇щ布ゼЧΘ叫祔刚");
+    poll_svc_forget();
+
+out:
+    free(chosen);
+    free(ids);
+    pressanykey();
+done:
+    pollsvc_poll_free(&p);
+    return FULLUPDATE;
+}
+
 static const char *
 poll_perm_msg(const char *bname)
 {
@@ -1442,14 +2048,14 @@ poll_perm_msg(const char *bname)
     return NULL;
 }
 
-// Lists the open polls of a board numbered from 1, and fills in their slots.
+// Lists the open polls of a board numbered from 1, those of the files
+// first, into refs.
 static int
-poll_list(const char *bname, int *slots)
+poll_list(const char *bname, poll_ref_t *refs)
 {
     poll_buffer_t vbuf;
-    char buf[PATHLEN], inbuf[80];
-    FILE *fp;
-    int i, n = 0;
+    char inbuf[80];
+    int i, n = 0, bid;
 
     clear();
     outs("セ狾タ秈︽щ布\n\n");
@@ -1459,28 +2065,32 @@ poll_list(const char *bname, int *slots)
 	// one without items cannot be voted in
 	if (poll_item_count(&vbuf, bname) <= 0)
 	    continue;
-	slots[n++] = i;
-
-	setbfile(buf, bname, vbuf.title);
-	if ((fp = fopen(buf, "r"))) {
-	    if (!fgets(inbuf, sizeof(inbuf), fp))
-		inbuf[0] = '\0';
-	    fclose(fp);
-	    inbuf[strcspn(inbuf, "\r\n")] = '\0';
-	} else {
-	    STRLCPY(inbuf, "礚夹肈");
-	}
-	prints("(%d) %s%s\n", n, inbuf,
-	       poll_voted(&vbuf, bname) ? " [щ布]" :
+	refs[n] = (poll_ref_t){ .slot = i, .voted = poll_voted(&vbuf, bname) };
+	poll_file_title(bname, &vbuf, inbuf, sizeof(inbuf));
+	prints("(%d) %s%s\n", n + 1, inbuf,
+	       refs[n].voted ? " [щ布]" :
 	       poll_skipped(&vbuf, bname) ? " [ぃ高拜]" : "");
+	n++;
+    }
+    if (IS_ENABLED(CONFIG_POLL_SVC) && (bid = getbnum(bname)) > 0) {
+	pollsvc_brief_t list[MAX_POLL_NR];
+	int k = pollsvc_list(bid, poll_person(), list, MAX_POLL_NR);
+	for (i = 0; i < k && n < MAX_POLL_REFS; i++) {
+	    refs[n] = (poll_ref_t){ .slot = -1, .id = list[i].id,
+				    .voted = list[i].voted };
+	    prints("(%d) %s%s\n", n + 1, list[i].title,
+		   list[i].voted ? " [щ布]" :
+		   list[i].skipped ? " [ぃ高拜]" : "");
+	    n++;
+	}
     }
     return n;
 }
 
-// Asks which of the n listed polls to vote in: its slot, -1 for (s) when
+// Asks which of the n listed polls to vote in: its number, -1 for (s) when
 // may_skip, or 0 to leave.
 static int
-poll_choose(const int *slots, int n, int may_skip)
+poll_choose(int n, int may_skip)
 {
     char ans[4];
     int k;
@@ -1492,15 +2102,40 @@ poll_choose(const int *slots, int n, int may_skip)
     if (may_skip && ans[0] == 's')
 	return -1;
     k = atoi(ans);
-    return (k >= 1 && k <= n) ? slots[k - 1] : 0;
+    return (k >= 1 && k <= n) ? k : 0;
+}
+
+static int
+poll_vote_ref(const poll_ref_t *ref, const char *bname)
+{
+    poll_buffer_t vbuf;
+
+    if (ref->slot < 0)
+	return poll_svc_vote_one(ref->id, bname);
+    pollbuf_init(&vbuf, ref->slot);
+    return poll_vote_one(&vbuf, bname);
+}
+
+static void
+poll_skip_ref(const poll_ref_t *ref, const char *bname)
+{
+    poll_buffer_t vbuf;
+
+    if (ref->slot < 0) {
+	pollsvc_skip(ref->id, poll_person());
+	poll_svc_forget();
+	return;
+    }
+    pollbuf_init(&vbuf, ref->slot);
+    poll_skip(&vbuf, bname);
 }
 
 static int
 poll_vote(const char *bname)
 {
-    int             bid, n, slot, slots[MAX_POLL_NR];
+    int             bid, n, k;
     boardheader_t  *bh;
-    poll_buffer_t   vbuf;
+    poll_ref_t      refs[MAX_POLL_REFS];
     const char *msg;
 
     if ((bid = getbnum(bname)) <= 0)
@@ -1523,15 +2158,14 @@ poll_vote(const char *bname)
         return FULLUPDATE;
     }
 
-    if ((n = poll_list(bname, slots)) == 0) {
+    if ((n = poll_list(bname, refs)) == 0) {
 	vmsg("ヘ玡⊿Τヴщ布羭︽");
 	return FULLUPDATE;
     }
-    slot = (n == 1) ? slots[0] : poll_choose(slots, n, 0);
-    if (!slot)
+    k = (n == 1) ? 1 : poll_choose(n, 0);
+    if (k <= 0)
 	return FULLUPDATE;
-    pollbuf_init(&vbuf, slot);
-    return poll_vote_one(&vbuf, bname);
+    return poll_vote_ref(&refs[k - 1], bname);
 }
 
 // After the board's notes, offers the polls the user has neither all voted
@@ -1540,34 +2174,31 @@ poll_vote(const char *bname)
 int
 b_notes_poll(void)
 {
-    int i, n, slot = 0, slots[MAX_POLL_NR];
+    int i, n, k = 0;
     char ans[4];
-    poll_buffer_t vbuf;
+    poll_ref_t refs[MAX_POLL_REFS];
 
     if (!getbcache(currbid)->npolls || !poll_has_unvoted(currboard))
 	return 0;
-    if ((n = poll_list(currboard, slots)) == 0)
+    if ((n = poll_list(currboard, refs)) == 0)
 	return 0;
     if (n == 1) {
 	getdata(b_lines - 1, 0,
 		"瞷щ布盾 (y)щ布 (s)ぃ璶拜 [N]边翴弧 : ",
 		ans, sizeof(ans), LCECHO);
 	if (ans[0] == 'y' || atoi(ans) == 1)
-	    slot = slots[0];
+	    k = 1;
 	else if (ans[0] == 's')
-	    slot = -1;
+	    k = -1;
     } else {
-	slot = poll_choose(slots, n, 1);
+	k = poll_choose(n, 1);
     }
-    if (slot < 0) {
-	for (i = 0; i < n; i++) {
-	    pollbuf_init(&vbuf, slots[i]);
-	    if (!poll_voted(&vbuf, currboard))
-		poll_skip(&vbuf, currboard);
-	}
-    } else if (slot) {
-	pollbuf_init(&vbuf, slot);
-	poll_vote_one(&vbuf, currboard);
+    if (k < 0) {
+	for (i = 0; i < n; i++)
+	    if (!refs[i].voted)
+		poll_skip_ref(&refs[i], currboard);
+    } else if (k) {
+	poll_vote_ref(&refs[k - 1], currboard);
     }
     return 1;
 }
@@ -1581,6 +2212,14 @@ poll_results(const char *bname)
     if (more(buf, YEA) == -1)
 	vmsg("ヘ玡⊿Τヴщ布挡狦");
     return FULLUPDATE;
+}
+
+// Cancels the open polls of poll.svc on board bid, which is being deleted.
+void
+poll_remove_board(int bid)
+{
+    if (IS_ENABLED(CONFIG_POLL_SVC))
+	pollsvc_remove_community(bid);
 }
 
 int

@@ -752,6 +752,12 @@
 #ifndef CONFIG_UQUERY_SVC
 #define CONFIG_UQUERY_SVC 0
 #endif
+/* CONFIG_POLL_SVC: new board polls are kept by poll.svc (service/poll),
+ * which runs util/pollreport to post their reports. Polls opened before
+ * stay in the files of the boards until they close. Off by default. */
+#ifndef CONFIG_POLL_SVC
+#define CONFIG_POLL_SVC 0
+#endif
 /* CONFIG_EDITOR_DBCS_RAW_MODE: ESC-r in the editor edits bytes rather
  * than DBCS characters (how dual-color characters are typed). On by
  * default. */

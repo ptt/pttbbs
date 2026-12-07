@@ -1387,6 +1387,7 @@ m_mod_board(char *bname)
 		vmsg("系統無法刪除看板，請通知系統管理員");
 		break;
 	    }
+	    poll_remove_board(bid);
 	    // The links to it can be in other groups, so the notice counts them.
 	    int links = delete_links_to(bid);
 	    char note[STRLEN * 2] = "請注意刪除的合法性";
