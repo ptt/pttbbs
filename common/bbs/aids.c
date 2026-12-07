@@ -422,7 +422,7 @@ char *aidu2fn(char *fn, const aidu_t aidu)
 
   if(fn == NULL)
     return NULL;
-  snprintf(fn, FNSIZE, "%c.%d.A.%03X", ((type == 0) ? 'M' : 'G'), (unsigned int)v1, (unsigned int)v2);
+  snprintf(fn, FNSIZE, "%c.%u.A.%03X", ((type == 0) ? 'M' : 'G'), (unsigned int)v1, (unsigned int)v2);
   return fn;
 }
 

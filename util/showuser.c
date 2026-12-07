@@ -18,7 +18,7 @@ showuser_display(const userec_t * u, int uid)
     printf("\t%6s幣: %d " MONEYNAME "\n", BBSMNAME, u->money);
     printf("\t註冊日期: %s (已滿 %d 天)\n",
 	    Cdate(&u->firstlogin),
-	    (int)((time(NULL) - u->firstlogin)/DAY_SECONDS));
+	    time4_days_elapsed(time4(NULL), u->firstlogin));
     printf("\t上次上站: %s (來自 %s)\n",
 	    Cdate(&u->lastlogin), u->lasthost);
     if (IS_ENABLED(CONFIG_ANGEL)) {

@@ -537,8 +537,8 @@ int expireboardsr(int argc, char **argv){
 	time4_t prev_expire = bp->SRexpire;
 	bp->SRexpire = now;
 
-	printf("%s processed: %d -> %d\n", bp->brdname,
-		prev_expire, bp->SRexpire);
+	printf("%s processed: %u -> %u\n", bp->brdname,
+		(uint32_t)prev_expire, (uint32_t)bp->SRexpire);
     }
     return 0;
 }

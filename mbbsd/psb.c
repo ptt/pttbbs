@@ -3896,7 +3896,7 @@ pvrq_reported_version(const char *board, const char *dir,
         if (bof_bbs_list_post_revisions(&req, &res) != BOF_OK)
             return -1;
         for (int k = 0; k < res.count; k++)
-            if (revs[k].edited_at > r->published)
+            if (time4_gt(revs[k].edited_at, r->published))
                 return bof_bbs_get_post_revision_file(
                     &req.post, revs[k].number, path, sz) == BOF_OK ? 1 : -1;
         req.start += res.count;

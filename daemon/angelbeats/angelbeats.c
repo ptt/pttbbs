@@ -542,7 +542,7 @@ void load_state_data() {
         fclose(fp);
         return;
     }
-    fscanf(fp, "%d %d\n", &g_perf.start, &g_perf.samples);
+    fscanf(fp, "%u %d\n", (unsigned *)&g_perf.start, &g_perf.samples);
     // Timestamps are written as %lld, but older versions wrote them as %d
     // (negative after 2038); read them as 64-bit so both forms are
     // accepted, then zero-extend through time4_t.
@@ -586,7 +586,7 @@ void save_state_data() {
     AngelInfo *kanade = g_angel_list;
     if (!fp)
         return;
-    fprintf(fp, "%d\n%d %d\n", ANGEL_STATE_VERSION, g_perf.start,
+    fprintf(fp, "%d\n%u %d\n", ANGEL_STATE_VERSION, (uint32_t)g_perf.start,
             g_perf.samples);
     for (i = 0; i < g_angel_list_size; i++, kanade++) {
         fprintf(fp, "%s %lld %lld %d %d %d %d\n",

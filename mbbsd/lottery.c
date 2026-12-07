@@ -1089,7 +1089,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
 	.price = price,
 	.pool = load_ticket_record(fn, ticket) * price,
 	.end = closed ? 0 : bh->endgamble,
-	.since = since > 0 ? since : 0,
+	.since = time4_is_valid(since) ? since : 0,
     };
     // Past its end: stop_gamble() closes it on the next try to bet.
     if (e->end && !time4_gt(e->end, now)) {

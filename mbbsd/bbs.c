@@ -3314,7 +3314,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 
     STATINC(STAT_COMMENT);
     LOG_IF(LOG_CONF_PUSH, file_appendf("log/push",
-                                    "%s %d %s %s %s\n", cuser.userid, (int)now,
+                                    "%s %u %s %s %s\n", cuser.userid, (uint32_t)now,
                                     currboard, fhdr->filename, msg));
 #ifdef USE_COMMENTD
     if (site_is_commentd_disabled()) {
@@ -3388,8 +3388,8 @@ vote_view_renderer(int idx, PSB_CTX *ctx)
     const bof_post_like_t *v = &cx->votes[idx];
 
     char timestr[32] = "";
-    if (v->published > 0) {
-        time_t t = (time_t)v->published;
+    if (time4_is_valid(v->published)) {
+        time_t t = time4_to_time(v->published);
         struct tm *tm = localtime(&t);
         if (tm)
             strftime(timestr, sizeof(timestr), "%Y/%m/%d %H:%M:%S", tm);
@@ -4906,7 +4906,7 @@ b_note_edit_bname(int bid)
        {
            case 'y':
                // assign a large, max date.
-               fh->bupdate = INT_MAX -1;
+               fh->bupdate = (time4_t)(UINT32_MAX - 1);
                break;
            case 'n':
                fh->bupdate = 0;

@@ -467,7 +467,7 @@ abort_bbs_debug(int sig)
     sigaddset(&sigset, SIGSEGV);
     sigprocmask(SIG_UNBLOCK, &sigset, NULL);
 
-    fprintf(stderr, "%d %d %d %.12s\n", (int)time4(NULL), getpid(), sig, cuser.userid);
+    fprintf(stderr, "%u %d %d %.12s\n", (uint32_t)time4(NULL), getpid(), sig, cuser.userid);
     crash_log_stack(sig);
 #define CRASH_MSG ANSI_RESET \
     "\r\n程式異常, 立刻斷線. \r\n" \

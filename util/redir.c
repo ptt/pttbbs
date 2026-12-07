@@ -104,7 +104,7 @@ should_remove(const char *index_path, int index, const fileheader_t *fh,
 
     // workaround... (some anonymous posts have modified = 0)
     if (remove_modified_days > 0 && modified == 0)
-        modified = atoi(fh->filename + 2);
+        modified = get_fhdr_stamp_ts(fh->filename);
 
     if (remove_modified_days > 0 && modified) {
         if (time4_days_elapsed(now, modified) >= remove_modified_days)

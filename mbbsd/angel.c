@@ -356,7 +356,8 @@ do_changeangel(int force) {
             vmsgf("每次更換小天使最少間隔 %d 分鐘。", duration);
             return 0;
         }
-	if (cuser.timeplayangel < cuser.timesetangel - 15 * 60) {
+	if (time4_lt(cuser.timeplayangel,
+		     time4_add(cuser.timesetangel, -15 * 60))) {
 	    // bad master flooding angel change requests.
 	    static int flood_times = 0;
 	    if (++flood_times > 10) {
