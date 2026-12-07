@@ -1051,9 +1051,13 @@ fterm_reset_mb(void)
 void
 clrtoeol(void)
 {
-    ft.x = ranged(ft.x, 0, ft.cols-1);
     ft.y = ranged(ft.y, 0, ft.rows-1);
+    if (ft.x < 0)
+        ft.x = 0;
     fterm_reset_mb();
+    // Past the last column (no auto wrap): nothing to clear.
+    if (ft.x >= ft.cols)
+        return;
     if (ft.x > 0 && FTCHAR_ISTRAILING(FTC))
         FTCROW[ft.x - 1] = FTCHAR_INVALID_DBCS;
     ftchar_fill(FTPC, FTCHAR_ERASE, ft.cols - ft.x);
