@@ -1,4 +1,4 @@
-SUBDIRS:=	friend ipc mailer mailbox gem nest readmark rotatelog search stat utmp
+SUBDIRS:=	friend ipc mailer mailbox gem nest poll readmark rotatelog search stat utmp
 
 .PHONY: all clean install test $(SUBDIRS)
 
