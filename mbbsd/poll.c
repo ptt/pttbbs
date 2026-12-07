@@ -487,8 +487,8 @@ b_result_one(const poll_buffer_t *vbuf, boardheader_t * fh, int *total)
 	chomp(inbuf);
 	fprintf(tfp, "    %-42s %3d ²¼ %6.2f%%  %6.2f%%\n",
 		strlen(inbuf) > 3 ? inbuf + 3 : "", counts[junk],
-		(float)(counts[junk] * 100) / (float)(people_num),
-		(float)(counts[junk] * 100) / (float)(*total));
+		people_num ? counts[junk] * 100.0 / people_num : 0.0,
+		*total ? counts[junk] * 100.0 / *total : 0.0);
     }
     fclose(cfp);
 
