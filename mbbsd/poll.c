@@ -470,7 +470,6 @@ b_result_one(const poll_buffer_t *vbuf, boardheader_t * fh, int *total)
     }
     fprintf(tfp, "%s\n◆ 投票中止於: %s\n\n\n◆ 票選題目描述:\n\n",
 	    MSG_SEPARATOR, Cdate(&closetime));
-    fh->poll_close_time = now;
 
     // Report: description part
     setbfile(buf, bname, vbuf->desc);

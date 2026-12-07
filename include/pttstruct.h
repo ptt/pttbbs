@@ -208,7 +208,7 @@ typedef struct boardheader_t { /* 256 bytes */
     uint8_t post_limit_logins;	    /* 祇ゅ彻 : 祅Ω计 */
     uint8_t post_limit_badpost;	    /* 祇ゅ彻 : ゅ */
     uint8_t npolls;		    /* タ羭快щ布 (poll) 计 */
-    time4_t poll_close_time;	    /* Poll close time */
+    time4_t deprecated_poll_close_time; /* unused */
     uint32_t level;		    /* 狾舦 */
     time4_t perm_reload;	    /* 程砞﹚狾丁 */
     int32_t gid;		    /* 狾┮妮摸 ID */
