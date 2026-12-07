@@ -97,22 +97,27 @@ func (s *Store) Ensure(mailbox string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Nothing to write (and sync) for those live already: no state is
+	// live too, unless ImportOnUse may import it.
+	if (ok && st.kind == stateLive) || (!ok && !s.opts.ImportOnUse) {
+		s.live.Store(lbox, struct{}{})
+		return false, nil
+	}
 	imported := false
 	reimport := false
 	switch {
-	case ok && st.kind == stateLive:
 	case ok && st.kind == stateImported:
 		mt, sz, _ := s.dirStamp(mailbox)
 		reimport = mt != st.mtime || sz != st.size
 	case ok: // an import cut short
 		reimport = true
-	default:
+	default: // no state, with ImportOnUse
 		recs, err := records(s.db, lbox)
 		if err != nil {
 			return false, err
 		}
 		_, sz, has := s.dirStamp(mailbox)
-		reimport = s.opts.ImportOnUse && len(recs) == 0 && has && sz > 0
+		reimport = len(recs) == 0 && has && sz > 0
 	}
 	if reimport {
 		if _, _, err := s.importLocked(mailbox, lbox, pub, true, false); err != nil {

@@ -773,6 +773,70 @@ func TestOnlineImport(t *testing.T) {
 	e.verify(t)
 }
 
+// After a restart, mailboxes live already (with a state or none) are made
+// live without a write; an imported one still is written live.
+func TestEnsureLiveWritesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.create(t, "Bob", "a", "aaa")
+	writeHome(t, e, "Carol", map[string]string{"M.1600000000.A.001": "one"},
+		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+	if _, _, err := e.s.Import("Carol", false, false); err != nil {
+		t.Fatal(err)
+	}
+	lbox, _, _ := e.s.key("Dave")
+	if err := e.s.setState(lbox, boxState{kind: stateLive}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.live.Clear()
+	walIn := func() uint64 { return e.s.db.Metrics().WAL.BytesIn }
+	before := walIn()
+	for _, box := range []string{"Bob", "Dave"} {
+		if _, err := e.s.Stat(box); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := walIn(); after != before {
+		t.Errorf("live mailboxes wrote %d bytes", after-before)
+	}
+	lbox, _, _ = e.s.key("Bob")
+	if _, ok, _ := readState(e.s.db, lbox); ok {
+		t.Errorf("Bob got a state")
+	}
+	if _, err := e.s.Stat("Carol"); err != nil {
+		t.Fatal(err)
+	}
+	lbox, _, _ = e.s.key("Carol")
+	if st, ok, _ := readState(e.s.db, lbox); !ok || st.kind != stateLive {
+		t.Errorf("Carol: %c %v", st.kind, ok)
+	}
+}
+
+// PurgeOlder skips mailboxes whose counts say the trash is empty, and
+// reads the records of those without counts.
+func TestPurgeOlderByStats(t *testing.T) {
+	e := newEnv(t)
+	for _, box := range []string{"Bob", "Carol"} {
+		m := e.create(t, box, "a", "aaa")
+		if _, err := e.s.Delete(box, box, []string{m.Filename()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.now = e.now.Add(10 * 86400 * time.Second)
+	bob, _, _ := e.s.key("Bob")
+	carol, _, _ := e.s.key("Carol")
+	e.s.db.Set(statsKey(bob), Stats{}.encode(), pebble.Sync)
+	e.s.db.Delete(statsKey(carol), pebble.Sync)
+	if n, err := e.s.PurgeOlder(5); err != nil || n != 1 {
+		t.Fatalf("purge older: %v %d", err, n)
+	}
+	if n, _, _ := e.s.List("Carol", true, false, 0, 0); n != 0 {
+		t.Errorf("Carol's trash: %d", n)
+	}
+	if n, _, _ := e.s.List("Bob", true, false, 0, 0); n != 1 {
+		t.Errorf("Bob's trash (counted empty): %d", n)
+	}
+}
+
 func TestSearch(t *testing.T) {
 	e := newEnv(t)
 	send := func(box, creator, title, body string) *Mail {

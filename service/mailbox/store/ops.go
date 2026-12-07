@@ -569,6 +569,13 @@ func (s *Store) PurgeOlder(days int) (int, error) {
 }
 
 func (s *Store) purgeBox(mailbox, lbox string, cutoff int64) (int, error) {
+	// Most trashes are empty: skip reading their records. A mail trashed
+	// meanwhile is newer than cutoff.
+	if v, err := getCopy(s.db, statsKey(lbox)); err == nil {
+		if st, err := decodeStats(v); err == nil && st.Trash == 0 {
+			return 0, nil
+		}
+	}
 	unlock := s.lock(mailbox)
 	defer unlock()
 	if s.checkLocked(mailbox) != nil {
