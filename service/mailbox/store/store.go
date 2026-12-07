@@ -46,6 +46,8 @@ import (
 	"github.com/cockroachdb/pebble"
 	"github.com/cockroachdb/pebble/bloom"
 	"golang.org/x/sys/unix"
+
+	"pttbbs/pebblecache"
 )
 
 // Error is an error a client may act on, with Lemmy's names (bbs_ for
@@ -106,6 +108,8 @@ var (
 
 var bloomFilter = bloom.FilterPolicy(10)
 
+const memTableSize = 32 << 20
+
 func lower(mailbox string) string { return strings.ToLower(mailbox) }
 
 // boxKey names the mailbox of an account in the keys.
@@ -164,7 +168,7 @@ func prefixEnd(p []byte) []byte {
 type Options struct {
 	// Dir is the Pebble database ($BBSHOME/db/mailbox.db/mailbox.pebble).
 	Dir string
-	// CacheMB is the size of Pebble's block cache (default 64).
+	// CacheMB is the size of Pebble's block cache (default 256).
 	CacheMB int
 	// Cache is the file cache; nil for none (tools reading a backup).
 	Cache Cache
@@ -241,7 +245,7 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	if opts.CacheMB <= 0 {
-		opts.CacheMB = 64
+		opts.CacheMB = 256
 	}
 	if opts.Logf == nil {
 		opts.Logf = log.Printf
@@ -252,7 +256,7 @@ func Open(opts Options) (*Store, error) {
 	if opts.MaxOpenFiles <= 0 {
 		opts.MaxOpenFiles = maxOpenFiles()
 	}
-	cache := pebble.NewCache(int64(opts.CacheMB) << 20)
+	cache := pebblecache.New(int64(opts.CacheMB)<<20, memTableSize)
 	defer cache.Unref()
 	// Keys are whole: Split lets seeks by prefix use the bloom filters.
 	cmp := *pebble.DefaultComparer
@@ -260,7 +264,7 @@ func Open(opts Options) (*Store, error) {
 	po := &pebble.Options{
 		Comparer:                    &cmp,
 		Cache:                       cache,
-		MemTableSize:                32 << 20,
+		MemTableSize:                memTableSize,
 		MemTableStopWritesThreshold: 4,
 		Levels:                      make([]pebble.LevelOptions, 7),
 		MaxOpenFiles:                opts.MaxOpenFiles,

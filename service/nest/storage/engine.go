@@ -27,6 +27,7 @@ import (
 	"pttbbs/big5uao"
 	"pttbbs/nest/config"
 	"pttbbs/nest/model"
+	"pttbbs/pebblecache"
 )
 
 type Config struct {
@@ -203,7 +204,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	// 1. Posts Pebble DB
 	postsPath := filepath.Join(cfg.DataDir, "posts.pebble")
 	postsOpts := zstdOptions(writeHeavyOptions(&pebble.Options{
-		Cache:        pebble.NewCache(int64(cfg.CacheSizeMB/3) * 1024 * 1024),
+		Cache:        pebblecache.New(int64(cfg.CacheSizeMB/3)<<20, 16*1024*1024),
 		MemTableSize: 16 * 1024 * 1024,
 		MaxOpenFiles: maxOpenFiles,
 	}))
@@ -215,7 +216,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	// 2. Comments Pebble DB
 	commentsPath := filepath.Join(cfg.DataDir, "comments.pebble")
 	commentsOpts := zstdOptions(writeHeavyOptions(&pebble.Options{
-		Cache:        pebble.NewCache(int64(cfg.CacheSizeMB/3) * 1024 * 1024),
+		Cache:        pebblecache.New(int64(cfg.CacheSizeMB/3)<<20, 64*1024*1024),
 		MemTableSize: 64 * 1024 * 1024,
 		MaxOpenFiles: maxOpenFiles,
 	}))
@@ -228,7 +229,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	// 3. Votes Pebble DB (Separate DB to enforce 1 vote per user without write amplification)
 	votesPath := filepath.Join(cfg.DataDir, "votes.pebble")
 	votesOpts := writeHeavyOptions(&pebble.Options{
-		Cache:        pebble.NewCache(int64(cfg.CacheSizeMB/3) * 1024 * 1024),
+		Cache:        pebblecache.New(int64(cfg.CacheSizeMB/3)<<20, 16*1024*1024),
 		MemTableSize: 16 * 1024 * 1024,
 		MaxOpenFiles: maxOpenFiles,
 	})
@@ -254,7 +255,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	// 5. History Pebble DB (Old revisions of edited posts and comments)
 	historyPath := filepath.Join(cfg.DataDir, "history.pebble")
 	historyOpts := &pebble.Options{
-		Cache:        pebble.NewCache(int64(cfg.CacheSizeMB/4) * 1024 * 1024),
+		Cache:        pebblecache.New(int64(cfg.CacheSizeMB/4)<<20, 16*1024*1024),
 		MemTableSize: 16 * 1024 * 1024,
 		MaxOpenFiles: maxOpenFiles,
 	}

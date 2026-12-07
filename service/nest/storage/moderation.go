@@ -60,6 +60,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+
+	"pttbbs/pebblecache"
 )
 
 // ModerationDBName is the database of the modlog and the reports.
@@ -150,7 +152,7 @@ func OpenModerationStore(dir string) (*ModerationStore, error) {
 		return nil, err
 	}
 	db, err := pebble.Open(filepath.Join(dir, ModerationDBName), zstdOptions(&pebble.Options{
-		Cache:        pebble.NewCache(8 << 20),
+		Cache:        pebblecache.New(8<<20, 4<<20),
 		MemTableSize: 4 << 20,
 		Logger:       quietLogger{},
 	}))

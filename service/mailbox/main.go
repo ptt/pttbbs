@@ -115,7 +115,7 @@ func main() {
 	confPath := flag.String("conf", config.Path(bbsHome), "Config file (its flags, then [backup] for mailbox.ctl)")
 	socket := flag.String("socket", daemon.SocketPath(bbsHome), "UNIX socket")
 	dataDir := flag.String("datadir", store.DefaultDir(bbsHome), "Directory of the database")
-	cacheMB := flag.Int("cache-mb", 64, "Pebble block cache, in MB")
+	cacheMB := flag.Int("cache-mb", 256, "Pebble block cache, in MB")
 	logPath := flag.String("log", filepath.Join(bbsHome, "log", "mailbox.svc.log"), "Path to log file")
 	debugMode := flag.Bool("D", false, "Debug mode (log to stdout, do not daemonize)")
 	daemonize := flag.Bool("d", true, "Daemonize mode (fork and exit 0 after setup ok)")

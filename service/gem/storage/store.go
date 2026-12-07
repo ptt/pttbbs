@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"pttbbs/big5uao"
+	"pttbbs/pebblecache"
 )
 
 // Error is an error a client may act on; Code follows Lemmy's error names
@@ -292,6 +293,8 @@ type Store struct {
 	done []func() // after Close: copies of directories in use (openPebble)
 }
 
+const memTableSize = 64 << 20
+
 // Open opens (creating if needed) the database in opts.Dir.
 func Open(opts Options) (*Store, error) {
 	if opts.Dir == "" {
@@ -309,7 +312,7 @@ func Open(opts Options) (*Store, error) {
 	if opts.ReadOnly {
 		opts.NoReaper = true
 	}
-	cache := pebble.NewCache(int64(opts.CacheMB) << 20) // shared by both
+	cache := pebblecache.New(int64(opts.CacheMB)<<20, memTableSize) // shared by both
 	defer cache.Unref()
 	// Keys are whole (no prefix of versions): Split says so, which seeks by
 	// prefix (and the bloom filters behind them, see Tx.lookupBlob) need.
@@ -318,7 +321,7 @@ func Open(opts Options) (*Store, error) {
 	po := &pebble.Options{
 		Comparer:                    &cmp,
 		Cache:                       cache,
-		MemTableSize:                64 << 20,
+		MemTableSize:                memTableSize,
 		MemTableStopWritesThreshold: 4,
 		// zstd on every level: imports write in key order and Pebble moves
 		// those tables down without rewriting them, so the flush decides.
