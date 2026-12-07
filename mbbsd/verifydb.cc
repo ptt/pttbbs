@@ -95,7 +95,7 @@ bool is_entry_user_present(const VerifyDb::Entry *entry) {
   if (passwd_load_user(userid, &u) < 0)
     return false;
 
-  return entry->generation() == u.firstlogin;
+  return entry->generation() == time4_to_time(u.firstlogin);
 }
 
 bool verifydb_getuser(const char *userid, int64_t generation, Bytes *buf,

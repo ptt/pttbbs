@@ -1523,7 +1523,7 @@ prompt_again:
 
 #ifdef USE_VERIFYDB
 	// Best effort, errors ignored. We can't rollback.
-	verifydb_change_userid(orig_uid, x.userid, x.firstlogin);
+	verifydb_change_userid(orig_uid, x.userid, time4_to_time(x.firstlogin));
 #endif
     }
 }

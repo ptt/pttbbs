@@ -1108,7 +1108,8 @@ check_register(void)
             // additional parentheses around "ret =" to please compiler
             while ((ret = change_contact_email(0)));
 #ifdef FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN
-        } else if (last_login_time < FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN) {
+        } else if (time4_lt(last_login_time,
+                            FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN)) {
             more("etc/forceupdatecontactemail", NA);
             pressanykey();
 
@@ -1365,7 +1366,8 @@ register_check_and_update_emaildb(const userec_t *u, const char *email)
 #ifdef USE_VERIFYDB
     char lcemail[EMAILSZ];
     str_lower(lcemail, email);
-    if (verifydb_set(u->userid, u->firstlogin, VMETHOD_EMAIL, lcemail, 0) != 0)
+    if (verifydb_set(u->userid, time4_to_time(u->firstlogin), VMETHOD_EMAIL,
+                     lcemail, 0) != 0)
 	return REGISTER_ERR_EMAILDB;
 #endif
 
@@ -1435,8 +1437,9 @@ u_email_verification()
     char email[EMAILSZ] = {};
 
 #ifdef USE_VERIFYDB
-    if (!verifydb_check_vmethod_unused(cuser.userid, cuser.firstlogin,
-		VMETHOD_EMAIL))
+    if (!verifydb_check_vmethod_unused(cuser.userid,
+                                       time4_to_time(cuser.firstlogin),
+                                       VMETHOD_EMAIL))
 	return;
 #endif
     if (cuser.userlevel & PERM_NOREGCODE) {

@@ -277,7 +277,8 @@ void verify_entry_add_popup(const userec_t *u,
     }
     // Create a fake entry for calling edit.
     flatbuffers::FlatBufferBuilder fbb;
-    fbb.Finish(VerifyDb::CreateEntryDirect(fbb, u->userid, u->firstlogin,
+    fbb.Finish(VerifyDb::CreateEntryDirect(fbb, u->userid,
+                                           time4_to_time(u->firstlogin),
                                            VMETHOD_EMAIL, "", 0));
     const auto *entry =
         flatbuffers::GetRoot<VerifyDb::Entry>(fbb.GetBufferPointer());
@@ -296,7 +297,8 @@ void verify_info(const userec_t *u, int adminmode) {
   Bytes buf;
   while (1) {
     if (dirty) {
-      if (!verifydb_getuser(u->userid, u->firstlogin, &buf, &reply) ||
+      if (!verifydb_getuser(u->userid, time4_to_time(u->firstlogin), &buf,
+                            &reply) ||
           !reply->ok()) {
         vmsg("認證系統無法使用，請稍候再試。");
         return;

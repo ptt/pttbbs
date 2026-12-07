@@ -18,9 +18,9 @@ void u_sms_verification();
 
 #define REGISTER_SMS_LOG(ev, fmt, ...) \
   log_filef("log/register_sms.log", \
-      "%ld %s %s %d %s " fmt "\n", \
+      "%ld %s %s %u %s " fmt "\n", \
       time(nullptr), (ev), \
-      cuser.userid, cuser.firstlogin, fromhost, __VA_ARGS__)
+      cuser.userid, (uint32_t)cuser.firstlogin, fromhost, __VA_ARGS__)
 
 namespace {
 
@@ -41,7 +41,7 @@ struct UserRef {
   static UserRef Current() {
     UserRef uref;
     uref.userid = cuser.userid;
-    uref.generation = cuser.firstlogin;
+    uref.generation = time4_to_time(cuser.firstlogin);
     return uref;
   }
 };
@@ -339,7 +339,8 @@ bool SmsValidation::InsertSession() {
 }
 
 void SmsValidation::Run() {
-  if (!verifydb_check_vmethod_unused(cuser.userid, cuser.firstlogin,
+  if (!verifydb_check_vmethod_unused(cuser.userid,
+                                     time4_to_time(cuser.firstlogin),
                                      VMETHOD_SMS))
     return;
   if (cuser.userlevel & PERM_NOREGCODE) {

@@ -65,7 +65,7 @@ bool AccountRecovery::LoadUser(const char *userid) {
 
   UserHandle user;
   user.userid = u.userid;
-  user.generation = u.firstlogin;
+  user.generation = time4_to_time(u.firstlogin);
   user_ = user;
 
   if (IS_ENABLED(CONFIG_USEREC_EMAIL_IS_CONTACT)) {
@@ -129,7 +129,8 @@ bool AccountRecovery::SetPasswd(const UserHandle &user,
   if (unum <= 0)
     return false;
   // Check userid and generation again.
-  if (std::string(u.userid) != user.userid || u.firstlogin != user.generation)
+  if (std::string(u.userid) != user.userid ||
+      time4_to_time(u.firstlogin) != user.generation)
     return false;
   setuser_passwd(&u, new_passwd);
   return 0 == passwd_sync_update(unum, &u);

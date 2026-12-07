@@ -133,7 +133,7 @@ verifydb_bind_args(sqlite3 *db, sqlite3_stmt *stmt, const userec_t *u)
 {
     // vkey (email) will be lower-cased in sql stmt.
     if (sqlite3_bind_text(stmt, 1, u->userid, -1, SQLITE_STATIC) != SQLITE_OK ||
-        sqlite3_bind_int64(stmt, 2, u->firstlogin) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 2, time4_to_time(u->firstlogin)) != SQLITE_OK ||
         sqlite3_bind_int64(stmt, 3, VMETHOD_EMAIL) != SQLITE_OK ||
         sqlite3_bind_text(stmt, 4, u->email, -1, SQLITE_STATIC) != SQLITE_OK ||
         sqlite3_bind_int64(stmt, 5, 0) != SQLITE_OK)
