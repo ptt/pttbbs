@@ -261,8 +261,8 @@ send_body(const bof_actor_t *actor, const bof_post_ref_t *post,
     }
     snprintf(hdr, sizeof(hdr), "EDIT_POST_FILE %s %s %s %" PRIu64
              " %lld %zu %zu\n", post->community, post->bbs_header->filename,
-             who(actor), uid(actor), (long long)modified, strlen(title),
-             strlen(body));
+             who(actor), uid(actor), (long long)(uint32_t)modified,
+             strlen(title), strlen(body));
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
     free(title);
@@ -443,7 +443,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     snprintf(hdr, sizeof(hdr),
              "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s\n",
              req->community, fh->filename, author, author_uid, fh->filemode,
-             money, (long)time4(NULL), strlen(title), strlen(body), sig_hex);
+             money, (long)time(NULL), strlen(title), strlen(body), sig_hex);
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
     free(title);
@@ -461,7 +461,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         svc_cmd(NULL, 0, "CROSSPOST %s %s %s %s %s %" PRIu64 " %ld %d\n",
                 req->bbs_crosspost_community, req->bbs_crosspost_file,
                 req->community, fh->filename, who(actor), uid(actor),
-                (long)time4(NULL), req->bbs_crosspost_exempt ? 1 : 0);
+                (long)time(NULL), req->bbs_crosspost_exempt ? 1 : 0);
 
     // The record in the cache. nest.svc writes the article into the board
     // itself; the content is copied there only if it has not.
@@ -498,7 +498,7 @@ nest_create_post_like(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (!svc_cmd(resp, sizeof(resp), "CREATE_POST_LIKE_FILE %s %s %s %" PRIu64
                  " %d %s %ld\n", post->community, post->bbs_header->filename,
                  who(actor), uid(actor), req->score, from(actor),
-                 (long)time4(NULL)))
+                 (long)time(NULL)))
         return BOF_ERR_COULDNT_UPDATE_POST;
     if (sscanf(resp, "OK %d %d", &up, &down) < 2) {
         up = req->score > 0;
@@ -1605,7 +1605,7 @@ nest_create_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     snprintf(hdr, sizeof(hdr),
              "CREATE_COMMENT %s %s %s %" PRIu64 " %s %ld %zu %d\n",
              post->community, post->bbs_header->filename, who(actor),
-             uid(actor), from(actor), (long)time4(NULL), strlen(msg),
+             uid(actor), from(actor), (long)time(NULL), strlen(msg),
              legtype);
     int ok = svc_ok(svc_call(hdr, msg, strlen(msg), NULL, 0), resp,
                     sizeof(resp));
@@ -2536,9 +2536,9 @@ parse_report(char *line, bof_report_t *r)
     memset(r, 0, sizeof(*r));
     r->type = atoi(f[0]);
     r->id = atoi(f[1]);
-    r->published = atoi(f[2]);
-    r->updated = atoi(f[3]);
-    r->resolved = atoi(f[4]);
+    r->published = (int32_t)strtoll(f[2], NULL, 10);
+    r->updated = (int32_t)strtoll(f[3], NULL, 10);
+    r->resolved = (int32_t)strtoll(f[4], NULL, 10);
     r->bbs_floor = atoi(f[5]);
     r->violates_instance_rules = atoi(f[6]);
     r->bbs_size = strtoll(f[7], NULL, 10);
@@ -2687,7 +2687,8 @@ nest_ban_from_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     char hdr[256];
     char *f[1] = { to_svc(req->reason) };
 
-    snprintf(hdr, sizeof(hdr), "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %" PRId64 " %s",
+    snprintf(hdr, sizeof(hdr),
+             "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %" PRId64 " %s",
              req->community, req->bbs_person, req->bbs_local_user,
              req->ban ? 1 : 0, req->ban ? req->expires : 0, who(actor));
     int ok = svc_ok(svc_call_fields(hdr, f, 1), NULL, 0);

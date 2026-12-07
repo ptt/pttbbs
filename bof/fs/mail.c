@@ -62,7 +62,7 @@ fs_create_private_message(void *ctx GCC_UNUSED,
         out->id = 0;
         strlcpy(out->creator, req->bbs_creator, sizeof(out->creator));
         strlcpy(out->recipient, req->bbs_recipient, sizeof(out->recipient));
-        out->published = hm.fh.modified;
+        out->published = time4_to_time(hm.fh.modified);
         out->read = (hm.fh.filemode & FILE_READ) ? 1 : 0;
         strlcpy(out->bbs_path, hm.fpath, sizeof(out->bbs_path));
         if (out->bbs_header)
@@ -259,14 +259,15 @@ static void
 from_record(bof_private_message_t *out, const char *mailbox,
             const fileheader_t *fh, const char *path, int64_t deleted_at)
 {
-    int64_t stamp = get_fhdr_stamp_ts(fh->filename);
+    time4_t stamp = get_fhdr_stamp_ts(fh->filename);
 
     memset(out->creator, 0, sizeof(out->creator));
     if (is_validuserid(fh->owner))
         strlcpy(out->creator, fh->owner, sizeof(out->creator));
     strlcpy(out->recipient, mailbox, sizeof(out->recipient));
     out->id = 0;
-    out->published = stamp > 0 ? stamp : fh->modified;
+    out->published = time4_to_time(time4_is_valid(stamp) ? stamp :
+                                   fh->modified);
     out->updated = 0;
     out->read = (fh->filemode & FILE_READ) ? 1 : 0;
     out->deleted = deleted_at != 0;
@@ -319,7 +320,7 @@ list_trash(const bof_get_private_messages_t *req, bof_private_message_t *out,
         if (req->limit) {
             time4_t at = dasht4(rev);
             from_record(&out[count], req->bbs_mailbox, &ar[i], rev,
-                        at > 0 ? at : 1);
+                        time4_is_valid(at) ? time4_to_time(at) : 1);
             count++;
         }
     }

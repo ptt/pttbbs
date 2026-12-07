@@ -132,7 +132,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             close_reports(fd);
             return BOF_ERR_BBS_ALREADY_REPORTED;
         }
-        if (r.published - old.published < BOF_REPORT_RATE_WINDOW)
+        if (time4_diff(r.published, old.published) < BOF_REPORT_RATE_WINDOW)
             recent++;
     }
     if (recent >= BOF_REPORT_RATE_MAX) {
