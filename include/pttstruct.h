@@ -199,11 +199,11 @@ typedef struct boardheader_t { /* 256 bytes */
     char    moderator_notes[IDLEN * 3 + 3]; // notes for the moderator list
     char    pad1[3];
     uint32_t brdattr;		    /* board的屬性 */
-    char    deprecated_chesscountry;	    /* deprecated: 棋國 */
+    uint8_t bnote;		    /* show the notes on entering the board (0/1) */
     uint8_t lottery;		    /* may hold a lottery (open or to draw); set from the ticket files */
     uint8_t petition_limit_logins;	    /* 連署 : 登入次數下限 */
     uint8_t petition_limit_badpost;	    /* 連署 : 劣文上限 */
-    time4_t bupdate;		    /* note update time */
+    time4_t deprecated_bupdate;     /* replaced by bnote, see upgrade/board_bnote.c */
     uint8_t fastcomment_pause;      /* 快速連推間隔 */
     uint8_t post_limit_logins;	    /* 發表文章 : 登入次數下限 */
     uint8_t post_limit_badpost;	    /* 發表文章 : 劣文上限 */

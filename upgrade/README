@@ -64,4 +64,10 @@ stopped, before the new mbbsd; dry run unless -w; it writes through BoF
 without content, leaving the older locks as the old mbbsd keeps them: a
 first pass with the old mbbsd (and the new nest.svc), before the full run.
 
+board_bnote copies whether a board shows its notes on entering from
+boardheader_t.deprecated_bupdate (any nonzero time) into bnote, which took
+the place of deprecated_chesscountry. Run it once with the BBS stopped,
+before the new mbbsd (dry run unless -w), then `shmctl reloadbcache`.
+nest.svc does not mirror this field, so no import is needed.
+
 See docs/guide/nest_migration.md.

@@ -235,7 +235,7 @@ post_list_shows_comments(void)
     return board_lists_comments(currbid);
 }
 
-static time4_t  *board_note_time = NULL;
+static uint8_t  *board_bnote = NULL;
 
 void
 set_board(void)
@@ -253,7 +253,7 @@ set_board(void)
     if (BoardPermNeedsSysopOverride(bp))
  	vmsg("進入未經授權看板");
 
-    board_note_time = &bp->bupdate;
+    board_bnote = &bp->bnote;
 
     if (get_boardheader(&bh, currbid) <= 0)
         bh = *bp;
@@ -4900,16 +4900,15 @@ b_note_edit_bname(int bid)
 
        // 設定日期的效果其實很早就不會動了,所以拔掉
        getdata(10, 0, TEMPFORMAT(STRLEN, "要在首次進入看板時顯示進板畫面嗎？ (y/n) [%c]: ",
-	       fh->bupdate ? 'Y' : 'N'), ans, 3, LCECHO);
+	       fh->bnote ? 'Y' : 'N'), ans, 3, LCECHO);
 
        switch(ans[0])
        {
            case 'y':
-               // assign a large, max date.
-               fh->bupdate = (time4_t)(UINT32_MAX - 1);
+               fh->bnote = 1;
                break;
            case 'n':
-               fh->bupdate = 0;
+               fh->bnote = 0;
                break;
            default:
 	       // do nothing
@@ -5765,12 +5764,12 @@ ReadBoard(const char *bname)
 	read_next[0] = 0;
 
 	if (currbid != bnote_lastbid &&
-	    board_note_time && *board_note_time) {
+	    board_bnote && *board_bnote) {
 	    int mr;
 
 	    mr = more(TEMP_BFILE(currboard, fn_notes), NA);
 	    if(mr == -1)
-		*board_note_time=0;
+		*board_bnote = 0;
 	    else if (!b_notes_poll() && mr != READ_NEXT)
 		pressanykey();
 	}

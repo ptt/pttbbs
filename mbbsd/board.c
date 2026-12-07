@@ -3246,9 +3246,7 @@ board_enter_group(boardstat_t *ptr, cmd_ctx_t *ctx) {
     groupop_narrow(ptr->bid);
     list_groupop = groupop_save();
 
-    // INT_MAX - 1: "always" as older mbbsd set it, passed in 2038.
-    if (time4_lt(now, B_BH(ptr)->bupdate) ||
-        B_BH(ptr)->bupdate == INT_MAX - 1) {
+    if (B_BH(ptr)->bnote) {
         int mr = more(TEMP_BFILE(B_BH(ptr)->brdname, fn_notes), NA);
         if (mr != -1 && mr != READ_NEXT)
             pressanykey();
