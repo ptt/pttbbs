@@ -4,33 +4,52 @@
  * into the new uint8_t bnote (0/1), which took the place of
  * deprecated_chesscountry.
  *
- * Any nonzero deprecated_bupdate becomes bnote 1, as ReadBoard() treated
- * it. deprecated_bupdate is kept, so an older mbbsd still works.
+ * Any nonzero deprecated_bupdate becomes bnote 1 for boards; groups only
+ * showed their notes when bupdate had not passed (or was INT_MAX - 1 /
+ * UINT32_MAX - 1), so expired groups stay 0. deprecated_bupdate is kept,
+ * so an older mbbsd still works.
  *
  * Run it once with the BBS stopped, then `shmctl reloadbcache`. Running it
  * again resets bnote from deprecated_bupdate, undoing what moderators set
- * since.
+ * since; --fix-groups only turns off bnote on groups whose bupdate had
+ * already passed.
  */
 #define _UTIL_C_
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bbs.h"
+
+static int
+should_show_bnote(const boardheader_t *bh, time4_t now_time)
+{
+    time4_t bu = bh->deprecated_bupdate;
+    if (!bu)
+        return 0;
+    if (!(bh->brdattr & BRD_GROUPBOARD))
+        return 1;
+    return time4_lt(now_time, bu) ||
+        bu == (time4_t)(INT_MAX - 1) ||
+        bu == (time4_t)(UINT32_MAX - 1);
+}
 
 static void
 usage(const char *prog)
 {
     fprintf(stderr,
-            "Usage: %s [-w] [-v] [--no-backup] [path_to_.BRD]\n"
-            "Copy boardheader_t.deprecated_bupdate (0 or not) into bnote.\n\n"
-            "  -w           write (default: dry run)\n"
-            "  -v           list every board changed\n"
-            "  --no-backup  do not copy .BRD to .BRD.bak first\n\n"
+            "Usage: %s [-w] [-v] [--fix-groups] [--no-backup] [path_to_.BRD]\n"
+            "Copy boardheader_t.deprecated_bupdate into bnote.\n\n"
+            "  -w            write (default: dry run)\n"
+            "  -v            list every board changed\n"
+            "  --fix-groups  only clear bnote on groups with expired bupdate\n"
+            "  --no-backup   do not copy .BRD to .BRD.bak first\n\n"
             "If path_to_.BRD is omitted, " BBSHOME "/" FN_BOARD " is used.\n",
             prog);
 }
@@ -39,13 +58,15 @@ int
 main(int argc, char **argv)
 {
     const char *brd_path = BBSHOME "/" FN_BOARD;
-    int opt_write = 0, opt_verbose = 0, opt_backup = 1;
+    int opt_write = 0, opt_verbose = 0, opt_backup = 1, opt_fix_groups = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-w") == 0) {
             opt_write = 1;
         } else if (strcmp(argv[i], "-v") == 0) {
             opt_verbose = 1;
+        } else if (strcmp(argv[i], "--fix-groups") == 0) {
+            opt_fix_groups = 1;
         } else if (strcmp(argv[i], "--no-backup") == 0) {
             opt_backup = 0;
         } else if (argv[i][0] != '-') {
@@ -82,6 +103,7 @@ main(int argc, char **argv)
         printf("Backup: %s\n", bak);
     }
 
+    time4_t now_time = time_to_time4(time(NULL));
     int total = (int)(st.st_size / sizeof(boardheader_t));
     int changed = 0, shown = 0;
     for (int i = 0; i < total; i++) {
@@ -95,7 +117,10 @@ main(int argc, char **argv)
         if (!bh.brdname[0])
             continue;
 
-        uint8_t bnote = bh.deprecated_bupdate ? 1 : 0;
+        uint8_t want = should_show_bnote(&bh, now_time) ? 1 : 0;
+        uint8_t bnote = opt_fix_groups
+            ? (((bh.brdattr & BRD_GROUPBOARD) && bh.bnote && !want) ? 0 : bh.bnote)
+            : want;
         shown += bnote;
         if (bh.bnote == bnote)
             continue;
