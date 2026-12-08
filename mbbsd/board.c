@@ -2928,10 +2928,10 @@ paste_taged_brds(int gid)
 	    if (!bh->brdname[0])
 		continue;
 	    if (bh->gid != gid) {
-		// Any group op may take a board from BN_LOSTGROUP into a group of
-		// theirs: no group it was in can claim it.
+		// A group lead may take a board from BN_LOSTGROUP into a group
+		// they lead: no group it was in can claim it.
 		if (!unlimited && in_lost_group(bh)) {
-		    if (!(into_roles & MODE_GROUP_OP)) {
+		    if (!(into_roles & MODE_GROUP_LEAD)) {
 			denied++;
 			continue;
 		    }
