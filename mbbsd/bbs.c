@@ -789,9 +789,9 @@ whereami(void)
     bh = getbcache(bid);
     p[0] = bh;
     for (i = 0, total_boards = num_boards();
-         i+1 < WHEREAMI_LEVEL && p[i]->parent>1 && p[i]->parent < total_boards;
+         i+1 < WHEREAMI_LEVEL && p[i]->gid > 1 && p[i]->gid <= total_boards;
          i++)
-	p[i + 1] = getbcache(p[i]->parent);
+	p[i + 1] = getbcache(p[i]->gid);
     j = i;
     char bm_buf[BOARD_MODERATORS_FORMAT_SIZE];
     prints("§Ú¦b­þ?\n%-40.40s %.13s\n", p[j]->desc, board_format_moderators(p[j], bm_buf, sizeof(bm_buf)));

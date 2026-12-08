@@ -222,7 +222,7 @@ int listbrd(int argc, char **argv)
         printf("post_limit_badpost:\t%d\n", b.post_limit_badpost);
         printf("level:\t%d\n", b.level);
         printf("gid:\t%d\n", b.gid);
-        printf("parent:\t%d\n", b.parent);
+        printf("deprecated_parent:\t%d\n", b.deprecated_parent);
         printf("childcount:\t%d\n", getbrt(di)->childcount);
         printf("nuser:\t%d\n", getbrt(di)->nuser);
 

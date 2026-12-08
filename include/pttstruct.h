@@ -214,7 +214,7 @@ typedef struct boardheader_t { /* 256 bytes */
     int32_t gid;		    /* 看板所屬的類別 ID */
     int32_t deprecated_next[2];	    /* moved to boardrt_t; still written for old binaries */
     int32_t deprecated_firstchild[2]; /* moved to boardrt_t; still written for old binaries */
-    int32_t parent;		    /* 這個看板的 parent 看板 bid */
+    int32_t deprecated_parent;	    /* unreliable; still written for old binaries, use gid */
     int32_t deprecated_childcount;  /* moved to boardrt_t; still written for old binaries */
     int32_t deprecated_nuser;	    /* moved to boardrt_t; still written for old binaries */
     int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */

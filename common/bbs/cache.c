@@ -753,7 +753,7 @@ resolve_board_group(const int gid, const int type)
 		set_group_link(curr, type, true, bid);
 	    } else {
 		set_group_link(curr, type, false, bid);
-		currbptr->parent = gid;
+		currbptr->deprecated_parent = gid;
 	    }
 	    childcount++;
 	    currbptr = bptr;
