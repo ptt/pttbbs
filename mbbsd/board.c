@@ -2076,20 +2076,22 @@ load_boards(char *key)
 	    if ( !(state || list_op) || TITLE_MATCH(bptr, storage_key) )
 		continue;
 
+	    // Listed as its target, but the walk goes on in this group.
+	    int shown = bid;
 	    if (bptr->brdattr & BRD_SYMBOLIC) {
 		/* Only SYSOP/GroupLead knows a board is a link or not. */
 		if (list_lead)
 		    state |= NBRD_SYMBOLIC;
 		else {
-		    bid = link_target_bid(bptr);
-		    if (!bid) {
+		    shown = link_target_bid(bptr);
+		    if (!shown) {
 			vmsg("連結已損毀，請至 SYSOP 回報此問題。");
 			continue;
 		    }
 		}
 	    }
-	    assert(0<=bid-1 && bid-1<MAX_BOARD);
-	    addnewbrdstat(bid-1, state);
+	    assert(0<=shown-1 && shown-1<MAX_BOARD);
+	    addnewbrdstat(shown-1, state);
 	}
         if(childcount < brdnum) {
 	    //Ptt: dirty fix fix soon
