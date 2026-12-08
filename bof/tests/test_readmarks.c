@@ -298,12 +298,14 @@ test_toggles(void)
     rdmk_add_toggle(&c, 150, 9, 0);
     rdmk_add_toggle(&c, 120, 11, 1);
     rdmk_board_merge(&a, &c);
-    EXPECT(rdmk_toggled_unread(&a, 150) && rdmk_toggled_unread(&a, 120));
+    EXPECT(rdmk_find_toggle(&a, 150) && rdmk_find_toggle(&a, 150)->unread &&
+           rdmk_find_toggle(&a, 120) && rdmk_find_toggle(&a, 120)->unread);
     rdmk_board_clear(&c);
     c.bid = 1;
     rdmk_add_toggle(&c, 150, 12, 0);
     rdmk_board_merge(&a, &c);
-    EXPECT(!rdmk_toggled_unread(&a, 150) && rdmk_toggled_unread(&a, 120));
+    EXPECT(rdmk_find_toggle(&a, 150) && !rdmk_find_toggle(&a, 150)->unread &&
+           rdmk_find_toggle(&a, 120) && rdmk_find_toggle(&a, 120)->unread);
     c.reset = 13;
     c.ntoggle = 0;
     rdmk_board_merge(&a, &c);
@@ -492,11 +494,20 @@ test_seen(void)
         read_post(7, NOW - 400 + i, 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, NOW - 500), 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later), 2);
+    // Re-reading an old post pushed out of recent clears unread.
+    read_post(7, NOW - 500, later);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later + 10), 2);
+    read_post(7, NOW - 500, later + 10);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later + 10), 0);
     // Marked read: seen then.
     bof_bbs_mark_community_read_until(7, NOW - 1000);
     read_post(7, NOW - 1100, 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, NOW - 1200), 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 2);
+    read_post(7, NOW - 1200, later);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 0);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later + 10), 2);
 }
 
 static rdmk_time_t fake_last[8];

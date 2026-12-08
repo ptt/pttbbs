@@ -239,14 +239,13 @@ rdmk_cmp_toggle_at(const void *a, const void *b)
     return rdmk_cmp_toggle(a, b);
 }
 
-// Whether the post made at t is marked unread.
-static int
-rdmk_toggled_unread(const rdmk_board_t *b, rdmk_time_t t)
+static const rdmk_toggle_t *
+rdmk_find_toggle(const rdmk_board_t *b, rdmk_time_t t)
 {
     for (int i = 0; i < b->ntoggle; i++)
         if (b->toggles[i].create == t)
-            return b->toggles[i].unread;
-    return 0;
+            return &b->toggles[i];
+    return NULL;
 }
 
 // Whether the post made at t is read; its seen into *seen if so.
@@ -1323,20 +1322,25 @@ bof_bbs_read_marks_switch(const char *userid, int savable,
     bof_bbs_read_marks_set_person(userid, savable, login_time, published);
 }
 
-// Marks the post made at t unread, or read again if it was.
+// Sets the toggle of post t; when !unread && !force, only updates an existing
+// one.
 static void
-rdmk_toggle(rdmk_board_t *b, rdmk_time_t t, int unread)
+rdmk_toggle_at(rdmk_board_t *b, rdmk_time_t t, rdmk_time_t at, int unread,
+               int force)
 {
-    rdmk_time_t now = (rdmk_time_t)time4(NULL);
     int i;
 
+    if (at < b->reset)
+        at = b->reset;
     for (i = 0; i < b->ntoggle && b->toggles[i].create != t; i++)
         ;
     if (i < b->ntoggle) {
+        if (!unread && !b->toggles[i].unread && b->toggles[i].at >= at)
+            return;
         // Later than the toggle it replaces, even within a second.
-        b->toggles[i].at = now > b->toggles[i].at ? now : b->toggles[i].at + 1;
+        b->toggles[i].at = at > b->toggles[i].at ? at : b->toggles[i].at + 1;
         b->toggles[i].unread = unread;
-    } else if (!unread || rdmk_add_toggle(b, t, now, 1) < 0) {
+    } else if ((!unread && !force) || rdmk_add_toggle(b, t, at, unread) < 0) {
         return;
     }
     rdmk_normalize(b, rdmk_expire, RDMK_MAX_PENDING);
@@ -1348,7 +1352,7 @@ static int
 rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
 {
     rdmk_board_t *b;
-    rdmk_time_t t;
+    rdmk_time_t t, now, at;
     int i;
 
     if ((uint32_t)bbs_board_id != rdmk_curr)
@@ -1359,8 +1363,12 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
     t = (rdmk_time_t)get_fhdr_stamp_ts(fname);
     if (!t || t <= rdmk_expire || !(b = rdmk_need(bbs_board_id)))
         return 0;
+    now = (rdmk_time_t)time4(NULL);
+    at = read && !time4_is_invalid(modified) && (rdmk_time_t)modified > now
+             ? (rdmk_time_t)modified
+             : now;
     if (!read || b->ntoggle)
-        rdmk_toggle(b, t, !read);
+        rdmk_toggle_at(b, t, at, !read, 0);
     if (!read)
         return 0;
 
@@ -1373,7 +1381,7 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
         b->recent[i].modified = modified;
     } else {
         if (!rdmk_covered(b, t)) {
-            if (rdmk_add_range_seen(b, t, t, (rdmk_time_t)time4(NULL)) < 0)
+            if (rdmk_add_range_seen(b, t, t, now) < 0)
                 return 0;
             if (!b->span_hi || t > b->span_hi)
                 b->span_hi = t;
@@ -1383,6 +1391,20 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
         if (rdmk_add_recent(b, t, modified) < 0)
             return 0;
         rdmk_normalize(b, rdmk_expire, RDMK_MAX_PENDING);
+        // Old posts pushed out of recent still check modified > seen; record
+        // read-at in toggles so re-reading them clears unread.
+        if (!time4_is_invalid(modified) && modified) {
+            int in_recent = 0;
+            for (i = 0; i < b->nrecent; i++)
+                if (b->recent[i].create == t) {
+                    in_recent = 1;
+                    break;
+                }
+            rdmk_time_t seen = 0;
+            if (!in_recent && rdmk_covered_seen(b, t, &seen) &&
+                seen && (rdmk_time_t)modified > seen)
+                rdmk_toggle_at(b, t, at, 0, 1);
+        }
     }
     b->dirty = 1;
     return 0;
@@ -1452,7 +1474,8 @@ bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
     }
     if (!(b = rdmk_need(bbs_board_id)) || !rdmk_covered_seen(b, t, &seen))
         return 1;
-    if (b->ntoggle && rdmk_toggled_unread(b, t))
+    const rdmk_toggle_t *g = b->ntoggle ? rdmk_find_toggle(b, t) : NULL;
+    if (g && g->unread)
         return 1;
     if (!m || time4_is_invalid(modified))
         return 0;
@@ -1464,6 +1487,8 @@ bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
             return 0;
         return m > was ? 2 : 0;
     }
+    if (g && seen && g->at > seen)
+        seen = g->at;
     return seen && m > seen ? 2 : 0;
 }
 
