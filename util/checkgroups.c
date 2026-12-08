@@ -15,6 +15,8 @@
  * a broken gid, and takes BRD_TOP off boards that are not groups, through
  * BoF as the site runs. Loops and links with a broken target are left to
  * be fixed by hand.
+ *
+ * -d deletes empty groups inside LOST_GROUP through BoF.
  */
 #include "bbs.h"
 
@@ -310,21 +312,104 @@ fix(void)
     return failed ? -1 : 0;
 }
 
+static int
+has_children_or_links(int target_bid)
+{
+    int i, n = num_boards();
+
+    for (i = 0; i < n; i++) {
+        const boardheader_t *b = &bcache[i];
+        if (!b->brdname[0] || i + 1 == target_bid)
+            continue;
+        if (b->gid == target_bid)
+            return 1;
+        if ((b->brdattr & BRD_SYMBOLIC) && b->link_target == target_bid)
+            return 1;
+    }
+    return 0;
+}
+
+// Deletes empty groups inside LOST_GROUP through BoF.
+static int
+delete_empty_lost_groups(void)
+{
+    bof_actor_t sys = { .name = "system" };
+    int lost = getbnum(LOST_GROUP);
+    int bid, n = num_boards(), done = 0, failed = 0;
+
+    if (lost <= 0 || !(getbcache(lost)->brdattr & BRD_GROUPBOARD)) {
+        printf("no %s group\n", LOST_GROUP);
+        return 0;
+    }
+    for (bid = 2; bid <= n; bid++) {
+        boardheader_t bh;
+        char bname[BRDNAME_SIZE];
+        bof_remove_community_t rm = { .community = bname, .removed = 1 };
+        bof_remove_community_response_t res;
+        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
+        bof_error_t err;
+
+        if (bid == lost || get_boardheader(&bh, bid) <= 0)
+            continue;
+        if (bh.gid != lost || !(bh.brdattr & BRD_GROUPBOARD) ||
+            (bh.brdattr & (BRD_SYMBOLIC | BRD_TOP)))
+            continue;
+        if (has_children_or_links(bid))
+            continue;
+        STRLCPY(bname, bh.brdname);
+        if ((err = bof_remove_community(&sys, &rm, &res)) != BOF_OK) {
+            fprintf(stderr, "%s: %s\n", bname, bof_error_name(err));
+            failed++;
+            continue;
+        }
+        memset(&bh, 0, sizeof(bh));
+        snprintf(bh.desc, sizeof(bh.desc), "%s deleted by checkgroups", bname);
+        if ((err = bof_edit_community(&sys, &ed)) != BOF_OK) {
+            fprintf(stderr, "%s: %s\n", bname, bof_error_name(err));
+            failed++;
+        } else {
+            printf("%5d %-13s empty group deleted\n", bid, bname);
+            done++;
+        }
+    }
+    if (done)
+        sort_bcache();
+    printf("%d empty groups deleted, %d failed\n", done, failed);
+    return failed ? -1 : 0;
+}
+
 int
 main(int argc, char **argv)
 {
-    int do_fix = argc > 1 && strcmp(argv[1], "-f") == 0;
+    int opt, do_fix = 0, do_del = 0;
 
-    if (argc > 2 || (argc == 2 && !do_fix)) {
-        fprintf(stderr, "usage: %s [-f]\n", argv[0]);
+    while ((opt = getopt(argc, argv, "fd")) != -1) {
+        switch (opt) {
+        case 'f':
+            do_fix = 1;
+            break;
+        case 'd':
+            do_del = 1;
+            break;
+        default:
+            fprintf(stderr, "usage: %s [-f] [-d]\n", argv[0]);
+            return 2;
+        }
+    }
+    if (optind < argc) {
+        fprintf(stderr, "usage: %s [-f] [-d]\n", argv[0]);
         return 2;
     }
     if (load_brd() < 0)
         return 2;
     check();
-    if (!do_fix)
+    if (!do_fix && !do_del)
         return problems ? 1 : 0;
     chdir(BBSHOME);
     attach_SHM();
-    return fix() < 0 ? 1 : 0;
+    if (do_fix && fix() < 0)
+        return 1;
+    if (do_del && delete_empty_lost_groups() < 0)
+        return 1;
+    return 0;
 }
