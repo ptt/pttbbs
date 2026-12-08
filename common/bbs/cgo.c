@@ -191,8 +191,8 @@ get_brc_paths(const char *userid, char *store, char *home)
     sethomefile(home, userid, ".brc3");
 }
 
-// Copies the time of the last post of each board (SHM->lastposttime, bid 1
-// first) into out; returns how many.
+// Copies the time of the last post of each board (bid 1 first) into out;
+// returns how many.
 int
 get_last_post_times(uint32_t *out, int max)
 {
@@ -204,7 +204,7 @@ get_last_post_times(uint32_t *out, int max)
     if (n > max)
         n = max;
     for (int i = 0; i < n; i++)
-        out[i] = (uint32_t)SHM->lastposttime[i];
+        out[i] = (uint32_t)time_to_time4(SHM->brt[i].lastposttime);
     return n;
 }
 
@@ -233,7 +233,7 @@ get_board_nuser(int bid)
     if (!SHM || bid <= 0 || bid > MAX_BOARD) {
         return 0;
     }
-    return SHM->bcache[bid - 1].nuser;
+    return getbrt(bid)->nuser;
 }
 
 int
@@ -342,7 +342,8 @@ utmp_update(void)
 
         for (i = 0; i < SHM->Bnumber; i++) {
             if (SHM->bcache[i].brdname[0] != 0) {
-                SHM->bcache[i].nuser = nusers[i];
+                SHM->brt[i].nuser = nusers[i];
+                SHM->bcache[i].deprecated_nuser = nusers[i];
                 if (nusers[i] > 1 &&
                     (top < MAX_HOTBOARDS || nusers[i] > last) &&
                     IS_BOARD(&SHM->bcache[i]) &&
@@ -350,7 +351,7 @@ utmp_update(void)
                     IS_OPENBRD(&SHM->bcache[i])) {
                     for (k = top - 1; k >= 0; --k)
                         if (hot_bids[k] >= 0 &&
-                            nusers[i] < SHM->bcache[hot_bids[k]].nuser)
+                            nusers[i] < SHM->brt[hot_bids[k]].nuser)
                             break;
                     if (top < MAX_HOTBOARDS)
                         ++top;

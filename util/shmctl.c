@@ -1,6 +1,7 @@
 #include "bbs.h"
 #include <sys/wait.h>
 #include <string.h>
+#include <inttypes.h>
 
 extern SHM_t   *SHM;
 
@@ -222,13 +223,13 @@ int listbrd(int argc, char **argv)
         printf("level:\t%d\n", b.level);
         printf("gid:\t%d\n", b.gid);
         printf("parent:\t%d\n", b.parent);
-        printf("childcount:\t%d\n", b.childcount);
-        printf("nuser:\t%d\n", b.nuser);
+        printf("childcount:\t%d\n", getbrt(di)->childcount);
+        printf("nuser:\t%d\n", getbrt(di)->nuser);
 
-        printf("next[0]:\t%d\n", SHM->bdyn[di - 1].next[0]);
-        printf("next[1]:\t%d\n", SHM->bdyn[di - 1].next[1]);
-        printf("firstchild[0]:\t%d\n", SHM->bdyn[di - 1].firstchild[0]);
-        printf("firstchild[1]:\t%d\n", SHM->bdyn[di - 1].firstchild[1]);
+        printf("next[0]:\t%d\n", getbrt(di)->next[0]);
+        printf("next[1]:\t%d\n", getbrt(di)->next[1]);
+        printf("firstchild[0]:\t%d\n", getbrt(di)->firstchild[0]);
+        printf("firstchild[1]:\t%d\n", getbrt(di)->firstchild[1]);
         printf("---- children: ---- \n");
         for (i = 0; i < MAX_BOARD; i++)
         {
@@ -415,15 +416,15 @@ int hotboard(int argc, char **argv)
 
     brd = (struct bs *)malloc(sizeof(struct bs) * topn);
     brd[0].b = &SHM->bcache[0];
-    brd[0].nusers = brd[0].b->brdname[0] ? brd[0].b->nuser : 0;
+    brd[0].nusers = brd[0].b->brdname[0] ? SHM->brt[0].nuser : 0;
     nbrds = 1;
 
     for( i = 1 ; i < MAX_BOARD ; ++i )
 	if( (isvisiableboard(&SHM->bcache[i])) &&
 	    (nbrds != topn ||
-	     SHM->bcache[i].nuser > brd[nbrds - 1].nusers) ){
+	     SHM->brt[i].nuser > brd[nbrds - 1].nusers) ){
 
-	    nusers = SHM->bcache[i].nuser; // no race ?
+	    nusers = SHM->brt[i].nuser; // no race ?
 	    // insert after the last entry with more users
 	    for( k = nbrds - 1 ; k >= 0 ; --k )
 		if( brd[k].nusers > nusers )
@@ -525,7 +526,7 @@ int expireboardsr(int argc, char **argv){
 	return 0;
     }
 
-    time4_t now = time(NULL);
+    time_t now = time(NULL);
     for(i = 1; i < argc; ++i){
 	int bid = getbnum(argv[i]);
 	boardheader_t *bp;
@@ -534,11 +535,11 @@ int expireboardsr(int argc, char **argv){
 	    continue;
 	}
 
-	time4_t prev_expire = bp->SRexpire;
-	bp->SRexpire = now;
+	int64_t prev_expire = board_sr_version(bid);
+	board_touch_sr(bid, now);
 
-	printf("%s processed: %u -> %u\n", bp->brdname,
-		(uint32_t)prev_expire, (uint32_t)bp->SRexpire);
+	printf("%s processed: %" PRId64 " -> %" PRId64 "\n", bp->brdname,
+		prev_expire, board_sr_version(bid));
     }
     return 0;
 }
@@ -733,7 +734,7 @@ struct Cmd {
     {dummy,      "\b\b\b\bBuild cache/fix tool:", ""},
     {torb,       "reloadbcache", "reload bcache"},
     {fixbcache,  "fixbcache",  "fix bcache"},
-    {expireboardsr, "expireboardsr", "set board SRexpire to now"},
+    {expireboardsr, "expireboardsr", "expire the search results cached for boards"},
     {rlfcache,   "reloadfcache", "reload fcache"},
     {rlpttcache, "reloadpttcache", "reload pttcache"},
     {bBMC,       "bBMC",       "build BM cache (deprecated, no-op)"},

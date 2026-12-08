@@ -122,11 +122,8 @@ void
 post_record_changed(const char *direct, int ent, const fileheader_t *fhdr)
 {
     if (currbid > 0) {
-	boardheader_t *bp = getbcache(currbid);
-	if (bp) {
-	    syncnow();
-	    bp->SRexpire = time4_next(bp->SRexpire, now);
-	}
+	syncnow();
+	board_touch_sr(currbid, time4_to_time(now));
 	search_svc_hint_comment(direct, currbid, ent, fhdr);
     }
 }
@@ -372,11 +369,10 @@ check_new_perm(void)
 int
 CheckModifyPerm(const char **preason)
 {
-    static time4_t last_chk_time = 0x0BAD0BB5; /* any magic number */
+    static int64_t last_chk_time = 0x0BAD0BB5; /* any magic number */
     static int last_board_index = 0; /* for speed up */
     static const char *last_reason = NULL;
     int valid_index = 0;
-    boardheader_t *bp = NULL;
 
     assert(preason);
 
@@ -403,20 +399,15 @@ CheckModifyPerm(const char **preason)
 	    valid_index = 1;
 	}
 	assert(0<=last_board_index-1 && last_board_index-1<MAX_BOARD);
-	bp = getbcache(last_board_index);
-
-	if(bp->perm_reload != last_chk_time)
+	if (getbrt(last_board_index)->perm_reload != last_chk_time)
 	    currmode &= ~MODE_POSTCHECKED;
     }
 
     if (!(currmode & MODE_POSTCHECKED))
     {
 	if(!valid_index)
-	{
 	    last_board_index = getbnum(currboard);
-	    bp = getbcache(last_board_index);
-	}
-	last_chk_time = bp->perm_reload;
+	last_chk_time = getbrt(last_board_index)->perm_reload;
 	currmode |= MODE_POSTCHECKED;
 
 	// vmsg("reload board postperm");
@@ -552,7 +543,7 @@ readtitle(PSB_CTX *ctx)
         if (bp->brdattr & BRD_COOLDOWN) {
             SNPRINTF(ctx->col_header_right, "[靜] ");
         } else {
-            int nuser = SHM->bcache[currbid - 1].nuser;
+            int nuser = getbrt(currbid)->nuser;
             if (nuser < 1) nuser = 1;
             SNPRINTF(ctx->col_header_right, "人氣:%d ", nuser);
         }
@@ -873,7 +864,7 @@ deleteCrossPost(const fileheader_t *fhdr, const char *bname)
         bof_bbs_remove_crosspost_t req = {
             .community = origin, .bbs_dir = dir,
             .bbs_header = fhdr,
-            .bbs_keep_record = bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
+            .bbs_keep_record = getbrt(bid)->nuser >= SAFE_ARTICLE_DELETE_NUSER,
             .reason = "Cross-Post(系統警察刪除)",
         };
         if (bof_bbs_remove_crosspost(&me, &req, &res) == BOF_OK)
@@ -996,7 +987,7 @@ log_crosspost_in_allpost(const char *brd, const fileheader_t *postfile) {
     SNPRINTF(fh.title, "%s %-*.*s(%s)", str_forward, len, len, genbuf, brd);
 
     if (PostAddRecord(BN_ALLPOST, &fh, NULL) != -1) {
-	SHM->lastposttime[bid - 1] = now;
+	board_set_lastposttime(bid, time4_to_time(now));
 	touchbpostnum(bid, 1);
     }
 }
@@ -1065,7 +1056,7 @@ do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
     if ((!IS_ENABLED(CONFIG_LIVE_ALLPOST) || strcmp(brd, BN_ALLPOST) != 0 ?
          PostAddRecordSig(brd, &fh, fpath, from, url) :
          PostAddRecord(brd, &fh, NULL)) != -1) {
-	SHM->lastposttime[bid - 1] = now;
+	board_set_lastposttime(bid, time4_to_time(now));
 	touchbpostnum(bid, 1);
     }
 }
@@ -3665,7 +3656,7 @@ del_range(const char *direct)
     fileheader_t *recs = NULL;
     int ret = 0;
     int use_safe_delete =
-        getbcache(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
+        getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
 
     /* rocker.011018: 串接模式下還是不允許刪除比較好 */
     if (currmode & MODE_SELECT) {
@@ -3809,9 +3800,8 @@ del_range_post(int ent GCC_UNUSED, fileheader_t *fhdr GCC_UNUSED,
     if (ret == DIRCHANGED) {
         setbtotal(currbid);
         if (currbid > 0) {
-            boardheader_t *bp = getbcache(currbid);
             syncnow();
-            bp->SRexpire = time4_next(bp->SRexpire, now);
+            board_touch_sr(currbid, time4_to_time(now));
         }
     }
     return ret;
@@ -4026,7 +4016,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 	removed_post_title(newtitle, sizeof(newtitle), fhdr, is_anon,
 			   log_reason);
 	move(y, 0); clrtobot();
-	if (bp->nuser >= SAFE_ARTICLE_DELETE_NUSER) {
+	if (getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER) {
 	    outs("預計移除後的標題：\n  ");
 	    outs(newtitle);
 	} else {
@@ -4123,7 +4113,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 	// Boards with many readers keep a record of the post in the list (no
 	// rewrite of .DIR, no jumping cursors); a custom title says why.
 	int keep_record =
-	    custom_title || bp->nuser >= SAFE_ARTICLE_DELETE_NUSER;
+	    custom_title || getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
 	bof_actor_t actor = bof_me();
 	bof_post_ref_t ref = {
 	    .community = currboard, .bbs_dir = direct, .bbs_index = ent,
@@ -4237,7 +4227,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 	    }
             if (currbid > 0) {
                 syncnow();
-                bp->SRexpire = time4_next(bp->SRexpire, now);
+                board_touch_sr(currbid, time4_to_time(now));
             }
             if (*mailpath)
                 unlink(mailpath);
@@ -4360,7 +4350,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
     syncnow();
-    bp->SRexpire = time4_next(bp->SRexpire, now);
+    board_touch_sr(currbid, time4_to_time(now));
     return FULLUPDATE;
 }
 
@@ -4448,11 +4438,8 @@ comment_cancel(int ent, fileheader_t * fhdr, const char *direct)
     if (bof_bbs_reset_post_score(&me, &req, &res) != BOF_OK)
         return FULLUPDATE;
     if (currbid > 0) {
-	boardheader_t *bp = getbcache(currbid);
-	if (bp) {
-	    syncnow();
-	    bp->SRexpire = time4_next(bp->SRexpire, now);
-	}
+	syncnow();
+	board_touch_sr(currbid, time4_to_time(now));
     }
     return FULLUPDATE;
 }
@@ -5078,7 +5065,7 @@ board_prune_tags(void)
         .community = bp->brdname, .bbs_dir = direct,
         .bbs_selected = tag_selected,
         .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
-        .bbs_keep_record = bp->nuser >= SAFE_ARTICLE_DELETE_NUSER,
+        .bbs_keep_record = getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER,
         .reason = log_reason, .bbs_modlog = &log,
     };
     if (bof_remove_posts(&me, &req, &nremoved) != BOF_OK)
@@ -5093,7 +5080,7 @@ board_prune_tags(void)
         vmsgf("已移除 %d 篇文章，並寄回 %d 封原文。", nremoved, mailed);
     setbtotal(currbid);
     syncnow();
-    bp->SRexpire = time4_next(bp->SRexpire, now);
+    board_touch_sr(currbid, time4_to_time(now));
     search_svc_invalidate(currdirect, currbid);
     return NEWDIRECT;
 }
@@ -5270,7 +5257,7 @@ pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
     save_board_header(currbid, bp);
     setbottomtotal(currbid);
     syncnow();
-    bp->SRexpire = time4_next(bp->SRexpire, now);
+    board_touch_sr(currbid, time4_to_time(now));
     return DIRCHANGED;
 }
 

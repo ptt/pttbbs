@@ -134,7 +134,7 @@ enum {
 static int64_t c_get_board_srexpire(int bid) {
     if (SHM == NULL || bid < 1 || bid > MAX_BOARD)
         return 0;
-    return (int64_t)time4_to_time(SHM->bcache[bid - 1].SRexpire);
+    return board_sr_version(bid);
 }
 
 static const char *c_get_board_name(int bid) {
@@ -942,7 +942,7 @@ func FileheaderSize() int {
 	return int(C.c_fhdr_size())
 }
 
-// SHMReady reports whether SHM (and thus bcache[].SRexpire) is available.
+// SHMReady reports whether SHM (and thus the boards' SRexpire) is available.
 func SHMReady() bool {
 	return C.c_shm_ready() != 0
 }

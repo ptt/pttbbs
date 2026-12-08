@@ -652,7 +652,7 @@ func IsSocketOccupied(socketPath string) bool {
 	return false
 }
 
-// NewService creates the service. SHM is required: without bcache[].SRexpire
+// NewService creates the service. SHM is required: without the boards' SRexpire
 // the cache cannot detect in-place edits and would serve stale results.
 func NewService(bbsHome, socketPath string) (*Service, error) {
 	shm, err := bbs.AttachSHM()

@@ -89,7 +89,7 @@ Board AsBoard(int bid, const boardheader_t *bp) {
   char bm_buf[BOARD_MODERATORS_FORMAT_SIZE];
   b.set_raw_moderators(strings::b2u(board_format_moderators(bp, bm_buf, sizeof(bm_buf))));
   b.set_parent(bp->parent);
-  b.set_num_users(bp->nuser);
+  b.set_num_users(getbrt(bid)->nuser);
   b.set_num_posts(
       records::Count<fileheader_t>(paths::bfile(bp->brdname, FN_DIR)));
   b.set_attributes(bp->brdattr);

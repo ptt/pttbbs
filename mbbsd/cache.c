@@ -150,7 +150,7 @@ invalid_board_permission_cache(const char *board) {
 
     assert(0<=bid-1 && bid-1<MAX_BOARD);
     bp = getbcache(bid);
-    bp->perm_reload = now;
+    board_touch_perm(bid, time4_to_time(now));
     save_board_header(bid, bp);
 }
 

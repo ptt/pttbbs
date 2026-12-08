@@ -136,7 +136,7 @@ typedef struct {
     int             bottom_line;
     int             entries;
     bool            is_newdirect;
-    time4_t         enter_time;
+    int64_t         enter_time;
     void          (*dotitle)(PSB_CTX *);
     void          (*doentry)(int, fileheader_t *, PSB_CTX *);
     read_view_t     view;
@@ -146,15 +146,14 @@ typedef struct {
     bool            sr_just_selected;
     bool            sr_force_reload;
     off_t           sr_last_dir_size;
-    time4_t         sr_last_srexpire;
+    int64_t         sr_last_srexpire;
 } read_ctx_t;
 
 static void
 sr_record_sync_state(read_ctx_t *cx, const char *direct, int bid)
 {
     cx->sr_last_dir_size = direct ? dashs(direct) : (off_t)-1;
-    boardheader_t *bp = (bid > 0) ? getbcache(bid) : NULL;
-    cx->sr_last_srexpire = bp ? bp->SRexpire : 0;
+    cx->sr_last_srexpire = (bid > 0) ? board_sr_version(bid) : 0;
     cx->sr_force_reload = false;
 }
 
@@ -170,9 +169,7 @@ sr_needs_reload_rpc(const read_ctx_t *cx, const char *direct, int bid)
     if (cx->sr_mode_mask & (RS_SCORE | RS_MARK | RS_SOLVED | RS_MONEY)) {
         if (bid <= 0)
             return true;
-        boardheader_t *bp = getbcache(bid);
-        time4_t cur_sr = bp ? bp->SRexpire : 0;
-        if (cur_sr != cx->sr_last_srexpire)
+        if (board_sr_version(bid) != cx->sr_last_srexpire)
             return true;
     }
     return false;
@@ -1698,13 +1695,13 @@ read_loader(PSB_CTX *psbctx)
     read_ctx_t *cx = (read_ctx_t *)psbctx->cmd.priv;
     const size_t FHSZ = sizeof(fileheader_t);
 
-    if (currbid > 0 && time4_gt(getbcache(currbid)->perm_reload, cx->enter_time)) {
+    if (currbid > 0 && getbrt(currbid)->perm_reload > cx->enter_time) {
         boardheader_t *bp = getbcache(currbid);
         if (!HasBoardPerm(bp)) {
             psbctx->cmd.quit = true;
             return -1;
         }
-        cx->enter_time = bp->perm_reload;
+        cx->enter_time = getbrt(currbid)->perm_reload;
     }
 
     setutmpmode(cx->cmdmode);
@@ -1866,7 +1863,7 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
         .bottom_line = 0,
         .entries = 0,
         .is_newdirect = true,
-        .enter_time = now,
+        .enter_time = time4_to_time(now),
         .dotitle = dotitle,
         .doentry = doentry,
         .view = { .total = 0, .bottom_line = 0, .reverse_order = false },

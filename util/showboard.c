@@ -118,8 +118,6 @@ int main(int argc, char *argv[])
 	printf("level:\t%d\n", b.level);
 	printf("gid:\t%d\n", b.gid);
 	printf("parent:\t%d\n", b.parent);
-	printf("childcount:\t%d\n", b.childcount);
-	printf("nuser:\t%d\n", b.nuser);
 
 	/* traverse to find my children */
 	printf("---- children: ---- \n");

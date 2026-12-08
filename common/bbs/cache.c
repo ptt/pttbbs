@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -496,10 +497,84 @@ deumoney_if_enough(int uid, int money)
 /*
  * section - board cache
  */
+// The board's post count, also kept where older binaries read it.
+static void
+set_btotal(int bid, int n)
+{
+    getbrt(bid)->total = n;
+    SHM->deprecated_total[bid - 1] = n;
+}
+
+void
+board_set_lastposttime(int bid, time_t t)
+{
+    if (bid < 1 || bid > MAX_BOARD)
+        return;
+    getbrt(bid)->lastposttime = t;
+    SHM->deprecated_lastposttime[bid - 1] = time_to_time4(t);
+}
+
+static void
+set_bottomtotal(int bid, int n)
+{
+    getbrt(bid)->n_bottom = n;
+    SHM->deprecated_n_bottom[bid - 1] = n;
+}
+
 void touchbtotal(int bid) {
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    SHM->total[bid - 1] = 0;
-    SHM->lastposttime[bid - 1] = 0;
+    set_btotal(bid, 0);
+    board_set_lastposttime(bid, 0);
+}
+
+_Static_assert(offsetof(SHM_t, brt) + sizeof(((SHM_t *)0)->brt) <=
+               offsetof(SHM_t, hotboards) +
+               sizeof(int) * MAX_BOARD * (MAX_FRIEND + 1),
+               "brt does not fit in the space of deprecated_hbfl");
+
+#define BRT_READY 0x31545242	/* "BRT1" */
+#define BRT_BUSY  0x30545242	/* "BRT0" */
+
+/*
+ * Sets up SHM->brt once per SHM, from the fields it replaces: it takes the
+ * space of the hidden board friend lists, which may still hold their data.
+ */
+void
+board_rt_init(void)
+{
+    uint32_t state;
+    int i;
+
+    for (i = 0; i < 50; i++) {
+        state = __atomic_load_n(&SHM->brt_state, __ATOMIC_ACQUIRE);
+        if (state == BRT_READY)
+            return;
+        if (state != BRT_BUSY &&
+            __atomic_compare_exchange_n(&SHM->brt_state, &state, BRT_BUSY,
+                                        false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE))
+            break;
+        usleep(100000);
+    }
+    // Taken over after 5s from a process that died setting it up.
+    if (__atomic_load_n(&SHM->brt_state, __ATOMIC_ACQUIRE) == BRT_READY)
+        return;
+    memset(SHM->brt, 0, sizeof(SHM->brt));
+    for (i = 0; i < MAX_BOARD; i++) {
+        boardrt_t *rt = &SHM->brt[i];
+        const boardheader_t *bh = &bcache[i];
+        rt->lastposttime = time4_to_time(SHM->deprecated_lastposttime[i]);
+        rt->SRexpire = time4_to_time(bh->deprecated_SRexpire);
+        rt->perm_reload = time4_to_time(bh->deprecated_perm_reload);
+        memcpy(rt->next, SHM->deprecated_bdyn[i].next, sizeof(rt->next));
+        memcpy(rt->firstchild, SHM->deprecated_bdyn[i].firstchild,
+               sizeof(rt->firstchild));
+        rt->childcount = bh->deprecated_childcount;
+        rt->nuser = bh->deprecated_nuser;
+        rt->total = SHM->deprecated_total[i];
+        rt->n_bottom = SHM->deprecated_n_bottom[i];
+    }
+    __atomic_store_n(&SHM->brt_state, BRT_READY, __ATOMIC_RELEASE);
 }
 
 /**
@@ -546,11 +621,8 @@ sort_bcache(void)
 	  SHM->Bnumber, sizeof(int), cmpboardclass);
 
     // deprecated_*: still kept for older binaries on the same SHM.
-    for (i = 0; i < SHM->Bnumber; i++) {
-	memset(SHM->bdyn[i].firstchild, 0, sizeof(SHM->bdyn[i].firstchild));
-	memset(bcache[i].deprecated_firstchild, 0,
-	       sizeof(bcache[i].deprecated_firstchild));
-    }
+    for (i = 0; i < SHM->Bnumber; i++)
+	board_clear_group(i + 1);
     SHM->Bbusystate = 0;
 }
 
@@ -575,8 +647,8 @@ reload_bcache(void)
 	    SHM->Bnumber = n / sizeof(boardheader_t);
 	close(fd);
     }
-    memset(SHM->lastposttime, 0, MAX_BOARD * sizeof(time4_t));
-    memset(SHM->total, 0, MAX_BOARD * sizeof(int));
+    for (i = 0; i < MAX_BOARD; ++i)
+        touchbtotal(i + 1);
     for (i = 0; i < MAX_BOARD; ++i)
         setbottomtotal(i + 1);
 
@@ -641,6 +713,23 @@ reset_board(int bid) /* XXXbid: from 1 */
     __atomic_store_n(&SHM->busystate_b[bid], 0, __ATOMIC_RELEASE);
 }
 
+// Sets firstchild (or next) of bid, also where older binaries read it.
+static void
+set_group_link(int bid, int type, bool first, int to)
+{
+    boardheader_t *bh = getbcache(bid);
+
+    if (first) {
+        getbrt(bid)->firstchild[type] = to;
+        SHM->deprecated_bdyn[bid - 1].firstchild[type] = to;
+        bh->deprecated_firstchild[type] = to;
+    } else {
+        getbrt(bid)->next[type] = to;
+        SHM->deprecated_bdyn[bid - 1].next[type] = to;
+        bh->deprecated_next[type] = to;
+    }
+}
+
 void
 resolve_board_group(const int gid, const int type)
 {
@@ -661,11 +750,9 @@ resolve_board_group(const int gid, const int type)
 	    continue;
 	if (bptr->gid == gid) {
 	    if (currbptr == parent) {
-		getbdyn(curr)->firstchild[type] = bid;
-		currbptr->deprecated_firstchild[type] = bid;
+		set_group_link(curr, type, true, bid);
 	    } else {
-		getbdyn(curr)->next[type] = bid;
-		currbptr->deprecated_next[type] = bid;
+		set_group_link(curr, type, false, bid);
 		currbptr->parent = gid;
 	    }
 	    childcount++;
@@ -673,14 +760,29 @@ resolve_board_group(const int gid, const int type)
 	    curr = bid;
 	}
     }
-    parent->childcount = childcount;
-    if (currbptr == parent) { // no child
-	getbdyn(curr)->firstchild[type] = -1;
-	currbptr->deprecated_firstchild[type] = -1;
-    } else { // the last child
-	getbdyn(curr)->next[type] = -1;
-	currbptr->deprecated_next[type] = -1;
-    }
+    board_set_childcount(gid, childcount);
+    // -1: no child, or the last child.
+    set_group_link(curr, type, currbptr == parent, -1);
+}
+
+void
+board_set_childcount(int bid, int n)
+{
+    getbrt(bid)->childcount = n;
+    getbcache(bid)->deprecated_childcount = n;
+}
+
+// Makes the group resolved again on its next listing.
+void
+board_clear_group(int bid)
+{
+    boardheader_t *bh = getbcache(bid);
+
+    memset(getbrt(bid)->firstchild, 0, sizeof(getbrt(bid)->firstchild));
+    memset(SHM->deprecated_bdyn[bid - 1].firstchild, 0,
+           sizeof(SHM->deprecated_bdyn[bid - 1].firstchild));
+    memset(bh->deprecated_firstchild, 0, sizeof(bh->deprecated_firstchild));
+    board_set_childcount(bid, 0);
 }
 
 int
@@ -688,7 +790,7 @@ getbottomtotal(int bid)
 {
     if (bid < 1 || bid > MAX_BOARD)
         return 0;
-    return SHM->n_bottom[bid - 1];
+    return getbrt(bid)->n_bottom;
 }
 
 /*
@@ -764,7 +866,7 @@ resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],
         if (!save || save(bid, &nb) != 0)
             memcpy(bh->bottom, new_slots, sizeof(bh->bottom));
     }
-    SHM->n_bottom[bid - 1] = valid_cnt;
+    set_bottomtotal(bid, valid_cnt);
     return valid_cnt;
 }
 
@@ -781,7 +883,7 @@ setbottomtotal(int bid)
         if (aidu_raw(bh->bottom[i]) != 0)
             n++;
     }
-    SHM->n_bottom[bid - 1] = n;
+    set_bottomtotal(bid, n);
 }
 
 void
@@ -795,23 +897,50 @@ setbtotal(int bid)
     assert(0<=bid-1 && bid-1<MAX_BOARD);
     setbfile(genbuf, bh->brdname, FN_DIR);
     if ((fd = open(genbuf, O_RDONLY)) < 0) {
-        SHM->total[bid - 1] = 0;
-        SHM->lastposttime[bid - 1] = 0;
+        touchbtotal(bid);
         return;
     }
     fstat(fd, &st);
     num = st.st_size / sizeof(fileheader_t);
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    SHM->total[bid - 1] = num;
+    set_btotal(bid, num);
 
     if (num > 0) {
 	lseek(fd, (off_t) (num - 1) * sizeof(fileheader_t), SEEK_SET);
 	if (read(fd, genbuf, FNSIZE) >= 0) {
-	    SHM->lastposttime[bid - 1] = get_fhdr_stamp_ts(genbuf);
+	    board_set_lastposttime(bid,
+				   time4_to_time(get_fhdr_stamp_ts(genbuf)));
 	}
     } else
-	SHM->lastposttime[bid - 1] = 0;
+	board_set_lastposttime(bid, 0);
     close(fd);
+}
+
+// Expires the search results (SR) cached for the board: SRexpire only has
+// to change.
+void
+board_touch_sr(int bid, time_t now_time)
+{
+    boardrt_t *rt;
+    boardheader_t *bp;
+
+    if (bid < 1 || bid > MAX_BOARD)
+        return;
+    rt = getbrt(bid);
+    rt->SRexpire = now_time > rt->SRexpire ? now_time : rt->SRexpire + 1;
+    bp = getbcache(bid);
+    bp->deprecated_SRexpire = time4_next(bp->deprecated_SRexpire,
+                                         time_to_time4(now_time));
+}
+
+// Tells sessions in the board to check its permissions again.
+void
+board_touch_perm(int bid, time_t now_time)
+{
+    if (bid < 1 || bid > MAX_BOARD)
+        return;
+    getbrt(bid)->perm_reload = now_time;
+    getbcache(bid)->deprecated_perm_reload = time_to_time4(now_time);
 }
 
 void
@@ -820,18 +949,20 @@ touchbpostnum(int bid, int delta)
     if (bid <= 0 || bid > MAX_BOARD)
         return;
     assert(0 <= bid - 1 && bid - 1 < MAX_BOARD);
-    int old_val;
+    int old_val, new_val;
+    int32_t *total = &getbrt(bid)->total;
     do {
-        old_val = __atomic_load_n(&SHM->total[bid - 1], __ATOMIC_ACQUIRE);
+        old_val = __atomic_load_n(total, __ATOMIC_ACQUIRE);
         if (old_val <= 0)
             return;
-        int new_val = old_val + delta;
+        new_val = old_val + delta;
         if (new_val < 0)
             new_val = 0;
-        if (__atomic_compare_exchange_n(&SHM->total[bid - 1], &old_val, new_val,
+        if (__atomic_compare_exchange_n(total, &old_val, new_val,
                                         false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
             break;
     } while (1);
+    __atomic_store_n(&SHM->deprecated_total[bid - 1], new_val, __ATOMIC_RELEASE);
 }
 
 int

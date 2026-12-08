@@ -360,6 +360,7 @@ attach_check_SHM(void)
         SHM->Btouchtime = 1;
     }
     bcache = SHM->bcache;
+    board_rt_init();
 
     if (SHM->Ptouchtime == 0) {
         SHM->Ptouchtime = 1;

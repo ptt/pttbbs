@@ -15,8 +15,8 @@
 
 #define TITLE_MATCH(bptr, key)     ((key)[0] && !strcasestr((bptr)->desc, (key)) && !strcasestr((bptr)->bclass, (key)))
 
-#define B_TOTAL(bptr)        (SHM->total[(bptr)->bid - 1])
-#define B_LASTPOSTTIME(bptr) (SHM->lastposttime[(bptr)->bid - 1])
+#define B_TOTAL(bptr)        (getbrt((bptr)->bid)->total)
+#define B_LASTPOSTTIME(bptr) (getbrt((bptr)->bid)->lastposttime)
 #define B_BH(bptr)           (&bcache[(bptr)->bid - 1])
 
 #define HasFavEditPerm() HasUserPerm(PERM_BASIC)
@@ -848,7 +848,7 @@ bcfg_set_hide(cmd_ctx_t *ctx)
         bp->brdattr |= BRD_POSTMASK;
     }
     hbflreload(currbid);
-    bp->perm_reload = now;
+    board_touch_perm(currbid, time4_to_time(now));
     cx->touched = 1;
     vmsg((bp->brdattr & BRD_HIDE) ? " 注意: 看板已隱形" : " 注意: 看板已解除隱形");
     return 0;
@@ -1850,7 +1850,7 @@ check_newpost(boardstat_t * ptr)
     // 造成未讀符號永遠不會消失。 又，在這邊的 now 其實是非同步的，
     // 所以若有人在進入這裡面卡很久(ex, system overload)那就會非常容易
     // 變成 ftime > now.
-    ftime = B_LASTPOSTTIME(ptr);
+    ftime = time_to_time4(B_LASTPOSTTIME(ptr));
 
     if (brc_unread_time(ptr->bid, ftime, 0))
 	ptr->myattr |= NBRD_UNREAD;
@@ -2051,7 +2051,8 @@ load_boards(char *key)
 	int bid;
 
 	assert(0<=class_bid-1 && class_bid-1<MAX_BOARD);
-	if (getbdyn(class_bid)->firstchild[type] == 0 || bptr->childcount==0)
+	if (getbrt(class_bid)->firstchild[type] == 0 ||
+	    getbrt(class_bid)->childcount == 0)
 	    resolve_board_group(class_bid, type);
 	// The list's modes can be out of date: see list_groupop_now(). Its
 	// group can even be gone, its slot now holding a board or link, and
@@ -2062,13 +2063,13 @@ load_boards(char *key)
 	int list_op = list_modes & MODE_GROUP_OP;
 	int list_lead = list_modes & MODE_GROUP_LEAD;
 
-        childcount = bptr->childcount;  // Ptt: child count after resolve_board_group
+        childcount = getbrt(class_bid)->childcount;  // Ptt: child count after resolve_board_group
 
 	nbrdsize = childcount + 5;
 	nbrd = (boardstat_t *) malloc((childcount+5) * sizeof(boardstat_t));
         // 預留兩個以免大量開板時掛調
-	for (bid = getbdyn(class_bid)->firstchild[type]; bid > 0 &&
-		brdnum < childcount+5; bid = getbdyn(bid)->next[type]) {
+	for (bid = getbrt(class_bid)->firstchild[type]; bid > 0 &&
+		brdnum < childcount+5; bid = getbrt(bid)->next[type]) {
 	    assert(0<=bid-1 && bid-1<MAX_BOARD);
             bptr = getbcache(bid);
 	    state = HasBoardPerm(bptr);
@@ -2092,7 +2093,7 @@ load_boards(char *key)
 	}
         if(childcount < brdnum) {
 	    //Ptt: dirty fix fix soon
-	    getbcache(class_bid)->childcount = 0;
+	    board_set_childcount(class_bid, 0);
 	}
 
 
@@ -2593,23 +2594,24 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
                 should_show_sensitive_info ? bh.desc : "");
 
     char col_nuser[64];
+    int nuser = getbrt(ptr->bid)->nuser;
     if (!should_show_sensitive_info)
         SNPRINTF(col_nuser, "   ");
     else if (bh.brdattr & BRD_COOLDOWN)
         SNPRINTF(col_nuser, "靜 ");
-    else if (bh.nuser < 1)
+    else if (nuser < 1)
         SNPRINTF(col_nuser, "   ");
-    else if (bh.nuser <= 10)
-        SNPRINTF(col_nuser, "%2d ", bh.nuser);
-    else if (bh.nuser <= 50)
-        SNPRINTF(col_nuser, ANSI_COLOR(1;33) "%2d" ANSI_RESET " ", bh.nuser);
-    else if (bh.nuser >= 1000)
+    else if (nuser <= 10)
+        SNPRINTF(col_nuser, "%2d ", nuser);
+    else if (nuser <= 50)
+        SNPRINTF(col_nuser, ANSI_COLOR(1;33) "%2d" ANSI_RESET " ", nuser);
+    else if (nuser >= 1000)
         SNPRINTF(col_nuser, ESC_STR "[1;3%cm" "爆!" ANSI_RESET,
-                 hot_count_color(bh.nuser, 1000));
-    else if (bh.nuser >= 100)
+                 hot_count_color(nuser, 1000));
+    else if (nuser >= 100)
         SNPRINTF(col_nuser, ANSI_COLOR(1) "HOT" ANSI_RESET);
     else
-        SNPRINTF(col_nuser, ANSI_COLOR(1;31) "%2d" ANSI_RESET " ", bh.nuser);
+        SNPRINTF(col_nuser, ANSI_COLOR(1;31) "%2d" ANSI_RESET " ", nuser);
 
     char bm_buf[BOARD_MODERATORS_FORMAT_SIZE];
     board_format_moderators(&bh, bm_buf, sizeof(bm_buf));
@@ -3399,10 +3401,7 @@ static int
 board_cmd_reset_sort(cmd_ctx_t *ctx) {
     if (!IN_CLASS())
         return 0;
-    int type = HasUserFlag(UF_BRDSORT) ? BRD_GROUP_LL_TYPE_CLASS :
-                                         BRD_GROUP_LL_TYPE_NAME;
-    getbdyn(class_bid)->firstchild[type] = 0;
-    getbcache(class_bid)->deprecated_firstchild[type] = 0;
+    board_clear_group(class_bid);
     brdnum = -1;
     ctx->reload = true;
     return 0;

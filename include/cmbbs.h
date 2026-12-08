@@ -95,9 +95,9 @@ BanIpList *cached_banip_list(const char *basefile, const char *cachefile);
 /* cache.c */
 #define search_ulist(uid) search_ulistn(uid, 1)
 #define getbcache(bid) (bcache + bid - 1)
-#define getbdyn(bid) (&SHM->bdyn[(bid) - 1])
+#define getbrt(bid) (&SHM->brt[(bid) - 1])
 #define moneyof(uid) SHM->money[uid - 1]
-#define getbtotal(bid) SHM->total[bid - 1]
+#define getbtotal(bid) (getbrt(bid)->total)
 SHM_t *create_shm(int *is_created);
 SHM_t *attach_shm(void);
 SHM_t *attach_check_SHM(void);
@@ -124,6 +124,7 @@ userinfo_t *search_ulist_userid(const char *userid);
 int  setumoney(int uid, int money);
 int  deumoney(int uid, int money);
 int  deumoney_if_enough(int uid, int money);
+void board_rt_init(void);
 void touchbtotal(int bid);
 void sort_bcache(void);
 void reload_bcache(void);
@@ -132,6 +133,9 @@ int  num_boards(void);
 void addbrd_touchcache(void);
 void reset_board(int bid);
 void resolve_board_group(int gid, int type);
+void board_clear_group(int bid);
+void board_set_childcount(int bid, int n);
+void board_set_lastposttime(int bid, time_t t);
 int  getbottomtotal(int bid);
 int  resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],
                            int (*save)(int bid, const boardheader_t *bh));
@@ -173,6 +177,10 @@ static inline int search_aid_legacy(const char *bfile, aidu_t aidu) {
 }
 void setbtotal(int bid);
 void touchbpostnum(int bid, int delta);
+void board_touch_sr(int bid, time_t now_time);
+void board_touch_perm(int bid, time_t now_time);
+// Changes whenever the search results cached for the board expire.
+#define board_sr_version(bid) (getbrt(bid)->SRexpire)
 int  getbnum(const char *bname);
 int  getbnum_by_community_name(const char *bname);
 char *board_format_moderators(const boardheader_t *bh, char *buf, size_t buflen);

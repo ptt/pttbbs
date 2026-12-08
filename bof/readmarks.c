@@ -892,7 +892,7 @@ static rdmk_time_t
 rdmk_last_post_shm(int bid)
 {
     return SHM && bid >= 1 && bid <= MAX_BOARD ?
-           (rdmk_time_t)SHM->lastposttime[bid - 1] : 0;
+           (rdmk_time_t)time_to_time4(getbrt(bid)->lastposttime) : 0;
 }
 static rdmk_time_t (*rdmk_last_post)(int bid) = rdmk_last_post_shm;
 

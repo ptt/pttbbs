@@ -210,18 +210,18 @@ typedef struct boardheader_t { /* 256 bytes */
     uint8_t npolls;		    /* タ羭快щ布 (poll) 计 */
     time4_t deprecated_poll_close_time; /* unused */
     uint32_t level;		    /* 狾舦 */
-    time4_t perm_reload;	    /* 程砞﹚狾丁 */
+    time4_t deprecated_perm_reload; /* moved to boardrt_t; still written for old binaries */
     int32_t gid;		    /* 狾┮妮摸 ID */
-    int32_t deprecated_next[2];	    /* moved to boarddyn_t; still written for old binaries */
-    int32_t deprecated_firstchild[2]; /* moved to boarddyn_t; still written for old binaries */
+    int32_t deprecated_next[2];	    /* moved to boardrt_t; still written for old binaries */
+    int32_t deprecated_firstchild[2]; /* moved to boardrt_t; still written for old binaries */
     int32_t parent;		    /* 硂狾 parent 狾 bid */
-    int32_t childcount;		    /* Τぶchild */
-    int32_t nuser;		    /* ぶ硂狾 */
+    int32_t deprecated_childcount;  /* moved to boardrt_t; still written for old binaries */
+    int32_t deprecated_nuser;	    /* moved to boardrt_t; still written for old binaries */
     int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */
     time4_t endgamble;
     user_t moderators[MAX_BMs];     /* board moderators (BM) */
     char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
-    time4_t SRexpire;		    /* SR Records expire time */
+    time4_t deprecated_SRexpire;    /* moved to boardrt_t; still written for old binaries */
     aidu_t  bottom[MAX_BOTTOM_POSTS]; /* 5 * 8 = 40 bytes */
 } PACKSTRUCT boardheader_t;
 _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
@@ -262,12 +262,28 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 /* The bit index of a BRD_* flag, e.g. for str_permboard. */
 #define BRD_INDEX(flag)		__builtin_ctz(flag)
 
-/* Per-board values computed only in SHM (SHM->bdyn), never kept in .BRD. */
+/* The board group links that older binaries read, as in boardrt_t. */
 typedef struct boarddyn_t { /* 16 bytes, the slot of deprecated_BMcache */
     int32_t next[2];		    /* next board in the same gid */
     int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
 } PACKSTRUCT boarddyn_t;
 _Static_assert(sizeof(boarddyn_t) == 16, "boarddyn_t size mismatch");
+
+/* Per-board values computed only in SHM (SHM->brt), never kept in .BRD.
+ * Aligned to 4 so that it fits in the 4-aligned union of SHM_t it lives in. */
+typedef struct boardrt_t { /* 64 bytes */
+    int64_t lastposttime;	    /* time of the last post */
+    int64_t SRexpire;		    /* SR version, see board_touch_sr() */
+    int64_t perm_reload;	    /* when the board's permissions last changed */
+    int32_t next[2];		    /* next board in the same gid */
+    int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
+    int32_t childcount;		    /* children of a group, by resolve_board_group() */
+    int32_t nuser;		    /* users in the board */
+    int32_t total;		    /* posts in .DIR; 0: to count */
+    uint8_t n_bottom;		    /* pinned posts */
+    uint8_t reserved[11];
+} __attribute__ ((packed, aligned(4))) boardrt_t;
+_Static_assert(sizeof(boardrt_t) == 64, "boardrt_t size mismatch");
 
 // Board group linked-list type. Used for array index of firstchild and next.
 #define BRD_GROUP_LL_TYPE_NAME  (0)
@@ -578,7 +594,7 @@ typedef struct {
 
     /* brdshm */
     int     gap_8;
-    boarddyn_t      bdyn[MAX_BOARD];    /* was deprecated_BMcache[MAX_BOARD][4] */
+    boarddyn_t      deprecated_bdyn[MAX_BOARD]; /* moved to brt; still written for old binaries */
     int     gap_9;
     boardheader_t   bcache[MAX_BOARD];
     int     gap_10;
@@ -587,16 +603,20 @@ typedef struct {
     int     gap_12;
     time4_t busystate_b[MAX_BOARD];
     int     gap_13;
-    int     total[MAX_BOARD];
+    int     deprecated_total[MAX_BOARD];  /* moved to brt; still written for old binaries */
     int     gap_14;
-    unsigned char  n_bottom[MAX_BOARD]; /* number of bottom */
+    unsigned char  deprecated_n_bottom[MAX_BOARD]; /* moved to brt; still written for old binaries */
     int     gap_15;
     union {
         int     deprecated_hbfl[MAX_BOARD][MAX_FRIEND + 1] __attribute__ ((deprecated));
-        hotboards_t hotboards;
-    }; /* hidden board friend list, 0: load time, 1-MAX_FRIEND: uid */
+        struct {
+            hotboards_t hotboards;
+            uint32_t    brt_state;	/* BRT_READY once brt is set up */
+            boardrt_t   brt[MAX_BOARD];
+        };
+    }; /* brt: free since hidden board friends moved to friend.svc */
     int     gap_16;
-    time4_t lastposttime[MAX_BOARD];
+    time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt; still written for old binaries */
     int     gap_17;
     time4_t Buptime;
     time4_t Btouchtime;
