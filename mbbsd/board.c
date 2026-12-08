@@ -2046,14 +2046,10 @@ load_boards(char *key)
 	    }
 	}
     } else { /* load boards of a subclass */
-	boardheader_t  *bptr = getbcache(class_bid);
-	int childcount;
-	int bid;
+	boardheader_t  *bptr;
+	int bid, n, *kids;
 
 	assert(0<=class_bid-1 && class_bid-1<MAX_BOARD);
-	if (getbrt(class_bid)->firstchild[type] == 0 ||
-	    getbrt(class_bid)->childcount == 0)
-	    resolve_board_group(class_bid, type);
 	// The list's modes can be out of date: see list_groupop_now(). Its
 	// group can even be gone, its slot now holding a board or link, and
 	// group_modes_covering() would go by the group that one is in.
@@ -2063,20 +2059,23 @@ load_boards(char *key)
 	int list_op = list_modes & MODE_GROUP_OP;
 	int list_lead = list_modes & MODE_GROUP_LEAD;
 
-        childcount = getbrt(class_bid)->childcount;  // Ptt: child count after resolve_board_group
-
-	nbrdsize = childcount + 5;
-	nbrd = (boardstat_t *) malloc((childcount+5) * sizeof(boardstat_t));
-        // 預留兩個以免大量開板時掛調
-	for (bid = getbrt(class_bid)->firstchild[type]; bid > 0 &&
-		brdnum < childcount+5; bid = getbrt(bid)->next[type]) {
+	n = board_children(class_bid, type, NULL, 0);
+	kids = (int *)malloc(sizeof(int) * (n + 1));
+	// The group may have changed in between: never more than n.
+	int got = board_children(class_bid, type, kids, n);
+	if (got < n)
+	    n = got;
+	nbrdsize = n + 1;
+	nbrd = (boardstat_t *) malloc(nbrdsize * sizeof(boardstat_t));
+	for (i = 0; i < n; i++) {
+	    bid = kids[i];
 	    assert(0<=bid-1 && bid-1<MAX_BOARD);
             bptr = getbcache(bid);
 	    state = HasBoardPerm(bptr);
 	    if ( !(state || list_op) || TITLE_MATCH(bptr, storage_key) )
 		continue;
 
-	    // Listed as its target, but the walk goes on in this group.
+	    // A link is listed as its target to those who do not lead.
 	    int shown = bid;
 	    if (bptr->brdattr & BRD_SYMBOLIC) {
 		/* Only SYSOP/GroupLead knows a board is a link or not. */
@@ -2093,12 +2092,7 @@ load_boards(char *key)
 	    assert(0<=shown-1 && shown-1<MAX_BOARD);
 	    addnewbrdstat(shown-1, state);
 	}
-        if(childcount < brdnum) {
-	    //Ptt: dirty fix fix soon
-	    board_set_childcount(class_bid, 0);
-	}
-
-
+	free(kids);
     }
 }
 
@@ -3405,7 +3399,7 @@ static int
 board_cmd_reset_sort(cmd_ctx_t *ctx) {
     if (!IN_CLASS())
         return 0;
-    board_clear_group(class_bid);
+    sort_bcache();
     brdnum = -1;
     ctx->reload = true;
     return 0;

@@ -497,6 +497,8 @@ deumoney_if_enough(int uid, int money)
 /*
  * section - board cache
  */
+static void build_board_children(void);
+
 // The board's post count, also kept where older binaries read it.
 static void
 set_btotal(int bid, int n)
@@ -527,7 +529,7 @@ void touchbtotal(int bid) {
     board_set_lastposttime(bid, 0);
 }
 
-_Static_assert(offsetof(SHM_t, brt) + sizeof(((SHM_t *)0)->brt) <=
+_Static_assert(offsetof(SHM_t, bchildren) + sizeof(board_children_t) <=
                offsetof(SHM_t, hotboards) +
                sizeof(int) * MAX_BOARD * (MAX_FRIEND + 1),
                "brt does not fit in the space of deprecated_hbfl");
@@ -566,10 +568,11 @@ board_rt_init(void)
         rt->lastposttime = time4_to_time(SHM->deprecated_lastposttime[i]);
         rt->SRexpire = time4_to_time(bh->deprecated_SRexpire);
         rt->perm_reload = time4_to_time(bh->deprecated_perm_reload);
-        memcpy(rt->next, SHM->deprecated_bdyn[i].next, sizeof(rt->next));
-        memcpy(rt->firstchild, SHM->deprecated_bdyn[i].firstchild,
-               sizeof(rt->firstchild));
-        rt->childcount = bh->deprecated_childcount;
+        memcpy(rt->deprecated_next, SHM->deprecated_bdyn[i].next,
+               sizeof(rt->deprecated_next));
+        memcpy(rt->deprecated_firstchild, SHM->deprecated_bdyn[i].firstchild,
+               sizeof(rt->deprecated_firstchild));
+        rt->deprecated_childcount = bh->deprecated_childcount;
         rt->nuser = bh->deprecated_nuser;
         rt->total = SHM->deprecated_total[i];
         rt->n_bottom = SHM->deprecated_n_bottom[i];
@@ -620,9 +623,10 @@ sort_bcache(void)
     qsort(SHM->bsorted[BRD_GROUP_LL_TYPE_CLASS],
 	  SHM->Bnumber, sizeof(int), cmpboardclass);
 
-    // deprecated_*: still kept for older binaries on the same SHM.
+    // Older binaries on the same SHM resolve their group links again.
     for (i = 0; i < SHM->Bnumber; i++)
-	board_clear_group(i + 1);
+	board_reset_legacy_group(i + 1);
+    build_board_children();
     SHM->Bbusystate = 0;
 }
 
@@ -713,76 +717,119 @@ reset_board(int bid) /* XXXbid: from 1 */
     __atomic_store_n(&SHM->busystate_b[bid], 0, __ATOMIC_RELEASE);
 }
 
-// Sets firstchild (or next) of bid, also where older binaries read it.
-static void
-set_group_link(int bid, int type, bool first, int to)
+// Makes older binaries resolve the group links of bid again (each of them
+// keeps its own copy, in brt, deprecated_bdyn or bcache).
+void
+board_reset_legacy_group(int bid)
 {
+    boardrt_t *rt = getbrt(bid);
     boardheader_t *bh = getbcache(bid);
 
-    if (first) {
-        getbrt(bid)->firstchild[type] = to;
-        SHM->deprecated_bdyn[bid - 1].firstchild[type] = to;
-        bh->deprecated_firstchild[type] = to;
-    } else {
-        getbrt(bid)->next[type] = to;
-        SHM->deprecated_bdyn[bid - 1].next[type] = to;
-        bh->deprecated_next[type] = to;
-    }
-}
-
-void
-resolve_board_group(const int gid, const int type)
-{
-    boardheader_t  *bptr, *currbptr, *parent;
-    int             curr;
-    int             bid, n, childcount = 0;
-    int             boardcount;
-    assert(0<=type && type<2);
-    assert(0<= gid-1 && gid-1<MAX_BOARD);
-    currbptr = parent = &bcache[gid - 1];
-    curr = gid;
-    boardcount = num_boards();
-    assert(0<=boardcount && boardcount<=MAX_BOARD);
-    for (n = 0; n < boardcount; ++n) {
-	bid = SHM->bsorted[type][n]+1;
-	if( bid<=0 || !(bptr = getbcache(bid))
-		|| bptr->brdname[0] == '\0' )
-	    continue;
-	if (bptr->gid == gid) {
-	    if (currbptr == parent) {
-		set_group_link(curr, type, true, bid);
-	    } else {
-		set_group_link(curr, type, false, bid);
-		currbptr->deprecated_parent = gid;
-	    }
-	    childcount++;
-	    currbptr = bptr;
-	    curr = bid;
-	}
-    }
-    board_set_childcount(gid, childcount);
-    // -1: no child, or the last child.
-    set_group_link(curr, type, currbptr == parent, -1);
-}
-
-void
-board_set_childcount(int bid, int n)
-{
-    getbrt(bid)->childcount = n;
-    getbcache(bid)->deprecated_childcount = n;
-}
-
-// Makes the group resolved again on its next listing.
-void
-board_clear_group(int bid)
-{
-    boardheader_t *bh = getbcache(bid);
-
-    memset(getbrt(bid)->firstchild, 0, sizeof(getbrt(bid)->firstchild));
+    memset(rt->deprecated_firstchild, 0, sizeof(rt->deprecated_firstchild));
+    rt->deprecated_childcount = 0;
     memset(SHM->deprecated_bdyn[bid - 1].firstchild, 0,
            sizeof(SHM->deprecated_bdyn[bid - 1].firstchild));
     memset(bh->deprecated_firstchild, 0, sizeof(bh->deprecated_firstchild));
-    board_set_childcount(bid, 0);
+    bh->deprecated_childcount = 0;
+}
+
+// Whether bid is listed in its group: a board can't be in itself.
+static int
+in_group(int bid, const boardheader_t *bh)
+{
+    return bh->brdname[0] && 1 <= bh->gid && bh->gid <= MAX_BOARD &&
+        bh->gid != bid;
+}
+
+/*
+ * Rebuilds SHM->bchildren from bsorted, under Bbusystate. Readers see gen
+ * odd while it runs, as in a seqlock.
+ */
+#define BCHILDREN_MAGIC 0x31484342	/* "BCH1" */
+
+static void
+build_board_children(void)
+{
+    board_children_t *c = &SHM->bchildren;
+    int n = SHM->Bnumber, type, k;
+    uint32_t gen = __atomic_load_n(&c->gen, __ATOMIC_ACQUIRE) | 1;
+
+    if (n < 0 || n > MAX_BOARD)
+        n = 0;
+    __atomic_store_n(&c->gen, gen, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    for (type = 0; type < 2; type++) {
+        int32_t *start = c->start[type], *bids = c->bids[type];
+
+        // Count into start[g + 1], sum up, then fill moving start[g] on to
+        // where g + 1 begins, and shift it back.
+        memset(c->start[type], 0, sizeof(c->start[type]));
+        for (k = 0; k < n; k++) {
+            int bid = SHM->bsorted[type][k] + 1;
+            const boardheader_t *bh = &bcache[bid - 1];
+            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh))
+                start[bh->gid + 1]++;
+        }
+        for (k = 1; k <= MAX_BOARD + 1; k++)
+            start[k] += start[k - 1];
+        for (k = 0; k < n; k++) {
+            int bid = SHM->bsorted[type][k] + 1;
+            boardheader_t *bh = &bcache[bid - 1];
+            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh)) {
+                bids[start[bh->gid]++] = bid;
+                bh->deprecated_parent = bh->gid;
+            }
+        }
+        memmove(start + 1, start, sizeof(c->start[type]) - sizeof(*start));
+        start[0] = 0;
+    }
+    c->bnumber = SHM->Bnumber;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    __atomic_store_n(&c->gen, gen + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&c->magic, BCHILDREN_MAGIC, __ATOMIC_RELEASE);
+}
+
+/*
+ * Copies the boards in group gid, in the order of type
+ * (BRD_GROUP_LL_TYPE_*), into out (at most max); returns how many there are,
+ * which may be more than max.
+ */
+int
+board_children(int gid, int type, int *out, int max)
+{
+    board_children_t *c = &SHM->bchildren;
+    int tries, count = 0;
+
+    if (gid < 1 || gid > MAX_BOARD || type < 0 || type > 1)
+        return 0;
+    // Built on the first use (the space may hold the hidden board friend
+    // lists before), or again after an older binary added boards.
+    if ((__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC ||
+         c->bnumber != SHM->Bnumber) &&
+        __sync_bool_compare_and_swap(&SHM->Bbusystate, 0, 1)) {
+        build_board_children();
+        SHM->Bbusystate = 0;
+    }
+    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC)
+        return 0;
+    for (tries = 0; tries < 1000; tries++) {
+        uint32_t gen = __atomic_load_n(&c->gen, __ATOMIC_ACQUIRE);
+        if (gen & 1) {
+            usleep(1000);
+            continue;
+        }
+        int s = c->start[type][gid], e = c->start[type][gid + 1];
+        if (s < 0 || e < s || e > MAX_BOARD)
+            s = e = 0;
+        count = e - s;
+        if (out && max > 0)
+            memcpy(out, &c->bids[type][s],
+                   sizeof(*out) * (count < max ? count : max));
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&c->gen, __ATOMIC_RELAXED) == gen)
+            break;
+    }
+    return count;
 }
 
 int

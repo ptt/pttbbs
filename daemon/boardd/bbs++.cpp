@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <regex>
 #include <string>
 #include <vector>
@@ -79,16 +80,14 @@ std::vector<bid_t> Children(bid_t bid) {
   std::vector<bid_t> bids;
   if (bp.value()->brdattr & BRD_GROUPBOARD) {
     const int type = BRD_GROUP_LL_TYPE_CLASS;
-    if (getbrt(bid)->firstchild[type] == 0) {
-      resolve_board_group(bid, type);
-    }
-    for (bid = getbrt(bid)->firstchild[type]; bid > 0;
-         bid = getbrt(bid)->next[type]) {
+    std::vector<int> kids(board_children(bid, type, nullptr, 0));
+    kids.resize(std::min<size_t>(
+        kids.size(), board_children(bid, type, kids.data(), kids.size())));
+    for (int kid : kids) {
+      bid = kid;
       bp = Get(bid);
       if (!bp) {
-        // Invalid linked-list?
-        // TODO: Log error.
-        break;
+        continue;  // deleted since the list was built
       }
       if (IsPublic(bp.value())) {
         bids.push_back(bid);

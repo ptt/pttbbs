@@ -275,9 +275,10 @@ typedef struct boardrt_t { /* 64 bytes */
     int64_t lastposttime;	    /* time of the last post */
     int64_t SRexpire;		    /* SR version, see board_touch_sr() */
     int64_t perm_reload;	    /* when the board's permissions last changed */
-    int32_t next[2];		    /* next board in the same gid */
-    int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
-    int32_t childcount;		    /* children of a group, by resolve_board_group() */
+    /* Group links of binaries from 0805e2e7f; see board_children(). */
+    int32_t deprecated_next[2];
+    int32_t deprecated_firstchild[2];
+    int32_t deprecated_childcount;
     int32_t nuser;		    /* users in the board */
     int32_t total;		    /* posts in .DIR; 0: to count */
     uint8_t n_bottom;		    /* pinned posts */
@@ -285,9 +286,20 @@ typedef struct boardrt_t { /* 64 bytes */
 } __attribute__ ((packed, aligned(4))) boardrt_t;
 _Static_assert(sizeof(boardrt_t) == 64, "boardrt_t size mismatch");
 
-// Board group linked-list type. Used for array index of firstchild and next.
+// The order of SHM->bsorted and of board_children().
 #define BRD_GROUP_LL_TYPE_NAME  (0)
 #define BRD_GROUP_LL_TYPE_CLASS (1)
+
+/* The boards in each group (by gid), rebuilt by sort_bcache(): those of
+ * group g, in the order of type, are bids[type][start[type][g] ..
+ * start[type][g + 1]). Read with board_children(). */
+typedef struct board_children_t {
+    uint32_t magic;		    /* BCHILDREN_MAGIC once built */
+    uint32_t gen;		    /* odd while rebuilt */
+    int32_t  bnumber;		    /* SHM->Bnumber when built */
+    int32_t  start[2][MAX_BOARD + 2];
+    int32_t  bids[2][MAX_BOARD];
+} board_children_t;
 
 // boardheader_t.lottery
 #define BRD_LOTTERY_NONE	0
@@ -613,6 +625,7 @@ typedef struct {
             hotboards_t hotboards;
             uint32_t    brt_state;	/* BRT_READY once brt is set up */
             boardrt_t   brt[MAX_BOARD];
+            board_children_t bchildren;
         };
     }; /* brt: free since hidden board friends moved to friend.svc */
     int     gap_16;

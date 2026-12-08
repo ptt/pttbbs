@@ -1671,7 +1671,7 @@ m_newbrd(int whatclass, int recover)
 	return -1;
     }
 
-    board_clear_group(whatclass);
+    board_reset_legacy_group(whatclass);
     setup_man(&newboard, NULL);
     board_enable_moderator_perms(&newboard);
     outs("\n·sªO¦¨¥ß");

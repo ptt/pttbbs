@@ -132,9 +132,8 @@ void resolve_boards(void);
 int  num_boards(void);
 void addbrd_touchcache(void);
 void reset_board(int bid);
-void resolve_board_group(int gid, int type);
-void board_clear_group(int bid);
-void board_set_childcount(int bid, int n);
+int  board_children(int gid, int type, int *out, int max);
+void board_reset_legacy_group(int bid);
 void board_set_lastposttime(int bid, time_t t);
 int  getbottomtotal(int bid);
 int  resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],

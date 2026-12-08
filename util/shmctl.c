@@ -223,13 +223,9 @@ int listbrd(int argc, char **argv)
         printf("level:\t%d\n", b.level);
         printf("gid:\t%d\n", b.gid);
         printf("deprecated_parent:\t%d\n", b.deprecated_parent);
-        printf("childcount:\t%d\n", getbrt(di)->childcount);
+        printf("children:\t%d\n",
+               board_children(di, BRD_GROUP_LL_TYPE_NAME, NULL, 0));
         printf("nuser:\t%d\n", getbrt(di)->nuser);
-
-        printf("next[0]:\t%d\n", getbrt(di)->next[0]);
-        printf("next[1]:\t%d\n", getbrt(di)->next[1]);
-        printf("firstchild[0]:\t%d\n", getbrt(di)->firstchild[0]);
-        printf("firstchild[1]:\t%d\n", getbrt(di)->firstchild[1]);
         printf("---- children: ---- \n");
         for (i = 0; i < MAX_BOARD; i++)
         {
