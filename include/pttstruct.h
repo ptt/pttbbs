@@ -197,8 +197,7 @@ typedef struct boardheader_t { /* 256 bytes */
     char    pad_symbol[2];	    /* deprecated symbol */
     char    desc[BTLEN + 1];	    /* board title/desc (42 bytes) */
     char    moderator_notes[IDLEN + 1]; // notes for the moderator list
-    char    deprecated_moderator_notes[IDLEN * 2 + 2]; // may hold old data
-    char    pad1[3];
+    char    deprecated_pad1[29];    // Clear before use.
     uint32_t brdattr;		    /* boardªºÄÝ©Ê */
     uint8_t bnote;		    /* show the notes on entering the board (0/1) */
     uint8_t lottery;		    /* BRD_LOTTERY_*; set from the ticket files */
@@ -619,8 +618,8 @@ typedef struct {
     int     gap_16;
     time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt; still written for old binaries */
     int     gap_17;
-    time4_t Buptime;
-    time4_t Btouchtime;
+    time4_t deprecated_Buptime;     /* only make resolve_boards() load once */
+    time4_t deprecated_Btouchtime;  /* never touched after attach */
     int     Bnumber;
     int     Bbusystate;
     time4_t close_poll_time;
@@ -681,9 +680,9 @@ typedef struct {
 
     int     max_user;
     time4_t max_time;
-    time4_t Fuptime;
-    time4_t Ftouchtime;
-    int     Fbusystate;
+    time4_t deprecated_Fuptime;     /* the fcache only resets max_user, */
+    time4_t deprecated_Ftouchtime;  /* once per SHM */
+    int     deprecated_Fbusystate;
 
 } SHM_t;
 

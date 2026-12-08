@@ -653,7 +653,7 @@ reload_bcache(void)
         setbottomtotal(i + 1);
 
     /* 等所有 boards 資料更新後再設定 uptime */
-    SHM->Buptime = SHM->Btouchtime;
+    SHM->deprecated_Buptime = SHM->deprecated_Btouchtime;
     // log_usies("CACHE", "reload bcache");
     fprintf(stderr, "cache: reload bcache\r\n");
     SHM->Bbusystate = 0;
@@ -662,7 +662,7 @@ reload_bcache(void)
 
 void resolve_boards(void)
 {
-    while (time4_lt(SHM->Buptime, SHM->Btouchtime)) {
+    while (time4_lt(SHM->deprecated_Buptime, SHM->deprecated_Btouchtime)) {
 	reload_bcache();
     }
 }
@@ -1129,24 +1129,24 @@ resolve_garbage(void)
 void
 reload_fcache(void)
 {
-    if (SHM->Fbusystate)
+    if (SHM->deprecated_Fbusystate)
 	sleep(1);
     else {
-	SHM->Fbusystate = 1;
+	SHM->deprecated_Fbusystate = 1;
 	SHM->max_user = 0;
 
 	/* 等所有資料更新後再設定 uptime */
-	SHM->Fuptime = SHM->Ftouchtime;
+	SHM->deprecated_Fuptime = SHM->deprecated_Ftouchtime;
 	// log_usies("CACHE", "reload fcache");
 	fprintf(stderr, "cache: reload from cache\r\n");
-	SHM->Fbusystate = 0;
+	SHM->deprecated_Fbusystate = 0;
     }
 }
 
 void
 resolve_fcache(void)
 {
-    while (time4_lt(SHM->Fuptime, SHM->Ftouchtime))
+    while (time4_lt(SHM->deprecated_Fuptime, SHM->deprecated_Ftouchtime))
 	reload_fcache();
 }
 

@@ -328,7 +328,7 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
             SHM->UTMPbusystate = 0;
             SHM->Bbusystate = 0;
             SHM->Pbusystate = 0;
-            SHM->Fbusystate = 0;
+            SHM->deprecated_Fbusystate = 0;
             memset(SHM->uinfo, 0, sizeof(SHM->uinfo));
             SHM->UTMPnumber = 0;
             SHM->UTMPneedupdate = 0;

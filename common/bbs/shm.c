@@ -356,8 +356,8 @@ attach_check_SHM(void)
         return NULL;
     }
 
-    if (SHM->Btouchtime == 0) {
-        SHM->Btouchtime = 1;
+    if (SHM->deprecated_Btouchtime == 0) {
+        SHM->deprecated_Btouchtime = 1;
     }
     bcache = SHM->bcache;
     board_rt_init();
@@ -366,8 +366,8 @@ attach_check_SHM(void)
         SHM->Ptouchtime = 1;
     }
 
-    if (SHM->Ftouchtime == 0) {
-        SHM->Ftouchtime = 1;
+    if (SHM->deprecated_Ftouchtime == 0) {
+        SHM->deprecated_Ftouchtime = 1;
     }
 
     return SHM;
