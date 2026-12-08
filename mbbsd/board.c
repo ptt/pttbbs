@@ -2888,6 +2888,15 @@ groupop_may_edit(int bid, int mode)
     return (currmode & mode) && (group_roles_above(bid) & mode);
 }
 
+// Whether bh is right in BN_LOSTGROUP.
+static int
+in_lost_group(const boardheader_t *bh)
+{
+    return bh->gid >= 1 && bh->gid <= MAX_BOARD &&
+        strcmp(getbcache(bh->gid)->brdname, BN_LOSTGROUP) == 0 &&
+        IS_GROUP(getbcache(bh->gid));
+}
+
 static int
 paste_taged_brds(int gid)
 {
@@ -2919,7 +2928,14 @@ paste_taged_brds(int gid)
 	    if (!bh->brdname[0])
 		continue;
 	    if (bh->gid != gid) {
-		if (!unlimited) {
+		// Any group op may take a board from BN_LOSTGROUP into a group of
+		// theirs: no group it was in can claim it.
+		if (!unlimited && in_lost_group(bh)) {
+		    if (!(into_roles & MODE_GROUP_OP)) {
+			denied++;
+			continue;
+		    }
+		} else if (!unlimited) {
 		    int from_roles = group_roles_above(bid);
 		    if (!(into_roles & from_roles & MODE_GROUP_OP)) {
 			denied++;

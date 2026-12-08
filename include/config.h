@@ -199,6 +199,11 @@
 #define BN_JUNK "junk"
 #endif 
 
+/* The group for boards that lost theirs; see util/checkgroups. */
+#ifndef BN_LOSTGROUP
+#define BN_LOSTGROUP "ZLostGroup"
+#endif
+
 #ifndef BN_POLICELOG
 #define BN_POLICELOG    "PoliceLog"
 #endif

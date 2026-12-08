@@ -26,6 +26,7 @@ CPROG_WITH_UTIL := \
 	addadmin	\
 	munin		useractive_munin	chkfnlen	manscan	\
 	check_moderators	showboard	checkpolls	pollreport	\
+	checkgroups	\
 	$(END)
 
 # 下面是 C++ 的程式
