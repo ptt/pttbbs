@@ -656,19 +656,10 @@ reload_bcache(void)
     for (i = 0; i < MAX_BOARD; ++i)
         setbottomtotal(i + 1);
 
-    /* 单┮Τ boards 戈穝砞﹚ uptime */
-    SHM->deprecated_Buptime = SHM->deprecated_Btouchtime;
     // log_usies("CACHE", "reload bcache");
     fprintf(stderr, "cache: reload bcache\r\n");
     SHM->Bbusystate = 0;
     sort_bcache();
-}
-
-void resolve_boards(void)
-{
-    while (time4_lt(SHM->deprecated_Buptime, SHM->deprecated_Btouchtime)) {
-	reload_bcache();
-    }
 }
 
 int num_boards(void)
@@ -1169,32 +1160,12 @@ resolve_garbage(void)
     }
 }
 
-/*
- * section - from host (deprecated by fromd / logind?)
- * cache for from host 籔程絬计 
- */
+/* Resets the peak number of users online (SHM->max_user). */
 void
-reload_fcache(void)
+reset_max_user(void)
 {
-    if (SHM->deprecated_Fbusystate)
-	sleep(1);
-    else {
-	SHM->deprecated_Fbusystate = 1;
-	SHM->max_user = 0;
-
-	/* 单┮Τ戈穝砞﹚ uptime */
-	SHM->deprecated_Fuptime = SHM->deprecated_Ftouchtime;
-	// log_usies("CACHE", "reload fcache");
-	fprintf(stderr, "cache: reload from cache\r\n");
-	SHM->deprecated_Fbusystate = 0;
-    }
-}
-
-void
-resolve_fcache(void)
-{
-    while (time4_lt(SHM->deprecated_Fuptime, SHM->deprecated_Ftouchtime))
-	reload_fcache();
+    SHM->max_user = 0;
+    fprintf(stderr, "cache: reset max_user\r\n");
 }
 
 /*

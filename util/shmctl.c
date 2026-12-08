@@ -324,7 +324,6 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
             SHM->UTMPbusystate = 0;
             SHM->Bbusystate = 0;
             SHM->Pbusystate = 0;
-            SHM->deprecated_Fbusystate = 0;
             memset(SHM->uinfo, 0, sizeof(SHM->uinfo));
             SHM->UTMPnumber = 0;
             SHM->UTMPneedupdate = 0;
@@ -542,8 +541,8 @@ int expireboardsr(int argc, char **argv){
 
 int rlfcache(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
-    reload_fcache();
-    puts("fcache reloaded");
+    reset_max_user();
+    puts("max_user reset");
     return 0;
 }
 
@@ -731,7 +730,7 @@ struct Cmd {
     {torb,       "reloadbcache", "reload bcache"},
     {fixbcache,  "fixbcache",  "fix bcache"},
     {expireboardsr, "expireboardsr", "expire the search results cached for boards"},
-    {rlfcache,   "reloadfcache", "reload fcache"},
+    {rlfcache,   "reloadfcache", "reset the peak of users online"},
     {rlpttcache, "reloadpttcache", "reload pttcache"},
     {bBMC,       "bBMC",       "build BM cache (deprecated, no-op)"},
     {utmpfix,    "utmpfix",    "clear dead userlist entry & kick idle user. Options: [-h: see full usage]"},
@@ -785,10 +784,7 @@ int main(int argc, char **argv)
     bool do_init = (cmd[i].func == SHMinit || cmd[i].func == SHMreset);
     if (!do_init) {
 	attach_SHM();
-	/* shmctl doesn't need resolve_boards() first */
-	//resolve_boards();
 	resolve_garbage();
-	resolve_fcache();
     }
     return cmd[i].func(argc - 1, &argv[1]);
 }

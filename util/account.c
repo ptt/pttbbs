@@ -295,7 +295,6 @@ update_history(struct tm *ptime, int peak_hour, int peak_hour_login, int day_log
     if ((fp1 = fopen("etc/history", "a")) == NULL)
 	goto out;
 
-    resolve_fcache();
     peak_online = SHM->max_user;
     printf("此時段最多同時上線:%d 過去:%d\n", peak_online, max_online);
 
@@ -534,7 +533,6 @@ main(/*int argc, char **argv*/)
     update_holiday(&tm_now);
 
     SHM->Puptime = 0;
-    resolve_fcache();
     reset_garbage();
     printf("動態看板資訊: last_usong=%d, last_film=%d\n", 
 	    SHM->last_usong, SHM->last_film);

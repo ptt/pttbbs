@@ -433,7 +433,6 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    resolve_boards();
     if (passwd_init() != 0) {
         fprintf(stderr, "Error: Failed to initialize passwd subsystem.\n");
         return 1;

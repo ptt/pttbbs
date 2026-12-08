@@ -356,18 +356,11 @@ attach_check_SHM(void)
         return NULL;
     }
 
-    if (SHM->deprecated_Btouchtime == 0) {
-        SHM->deprecated_Btouchtime = 1;
-    }
     bcache = SHM->bcache;
     board_rt_init();
 
     if (SHM->Ptouchtime == 0) {
         SHM->Ptouchtime = 1;
-    }
-
-    if (SHM->deprecated_Ftouchtime == 0) {
-        SHM->deprecated_Ftouchtime = 1;
     }
 
     return SHM;

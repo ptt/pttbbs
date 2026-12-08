@@ -681,7 +681,6 @@ main(int argc, char **argv)
         return 1;
     }
     attach_SHM();
-    resolve_boards();
 
     if (!strcmp(mode, "-o"))
         return draw(argv[2], atoi(argv[3]), argc > 4 ? argv[4] : "");

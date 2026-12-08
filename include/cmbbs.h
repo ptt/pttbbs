@@ -128,7 +128,6 @@ void board_rt_init(void);
 void touchbtotal(int bid);
 void sort_bcache(void);
 void reload_bcache(void);
-void resolve_boards(void);
 int  num_boards(void);
 void addbrd_touchcache(void);
 void reset_board(int bid);
@@ -185,10 +184,9 @@ int  getbnum_by_community_name(const char *bname);
 char *board_format_moderators(const boardheader_t *bh, char *buf, size_t buflen);
 int does_board_have_bm(const boardheader_t *bp);
 #define does_board_have_public_bm does_board_have_bm
-void reload_fcache(void);
+void reset_max_user(void);
 void reload_pttcache(void);
 void resolve_garbage(void);
-void resolve_fcache(void);
 void hbflreload(int bid);
 int is_hidden_board_friend(int bid, int uid);
 

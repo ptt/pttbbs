@@ -47,7 +47,6 @@ int main(int argc, char **argv)
     FILE *fp;
 
     attach_SHM();
-    resolve_boards();
     if(argc != 5) {
 	printf("usage: %s <board name> <title> <owner> <file>\n", argv[0]);
 	return 0;

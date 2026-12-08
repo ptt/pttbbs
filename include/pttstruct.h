@@ -631,8 +631,8 @@ typedef struct {
     int     gap_16;
     time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt; still written for old binaries */
     int     gap_17;
-    time4_t deprecated_Buptime;     /* only make resolve_boards() load once */
-    time4_t deprecated_Btouchtime;  /* never touched after attach */
+    time4_t deprecated_Buptime;     /* unused; older binaries read them */
+    time4_t deprecated_Btouchtime;
     int     Bnumber;
     int     Bbusystate;
     time4_t close_poll_time;
@@ -693,8 +693,8 @@ typedef struct {
 
     int     max_user;
     time4_t max_time;
-    time4_t deprecated_Fuptime;     /* the fcache only resets max_user, */
-    time4_t deprecated_Ftouchtime;  /* once per SHM */
+    time4_t deprecated_Fuptime;     /* unused; older binaries read them */
+    time4_t deprecated_Ftouchtime;
     int     deprecated_Fbusystate;
 
 } SHM_t;

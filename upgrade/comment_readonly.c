@@ -79,7 +79,6 @@ main(int argc, char **argv)
                 "BBS (is it set up?)\n");
         return 1;
     }
-    resolve_boards();
 
     int nboards = num_boards();
     if (nboards <= 0 || nboards > MAX_BOARD)

@@ -82,7 +82,6 @@ int main(void)
     if (chdir(BBSHOME) != 0)
 	exit(1);
     attach_SHM();
-    resolve_boards();
     numboards = num_boards();
 
     if(passwd_init())
