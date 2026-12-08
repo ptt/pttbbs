@@ -1509,7 +1509,8 @@ rdmk_reset(int bbs_board_id, rdmk_time_t w)
         return;
     b->reset = (rdmk_time_t)time4(NULL);
     b->w = w;
-    b->wseen = w ? b->reset : 0;
+    // Do not track later edits on posts covered by marking read.
+    b->wseen = 0;
     b->nrange = b->nrecent = b->ntoggle = 0;
     b->span_lo = b->span_hi = 0;
     b->dirty = 1;

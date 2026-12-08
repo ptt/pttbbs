@@ -500,14 +500,13 @@ test_seen(void)
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later + 10), 2);
     read_post(7, NOW - 500, later + 10);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later + 10), 0);
-    // Marked read: seen then.
+    // Marked read: do not track edits on older posts.
     bof_bbs_mark_community_read_until(7, NOW - 1000);
     read_post(7, NOW - 1100, 0);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, NOW - 1200), 0);
-    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 2);
-    read_post(7, NOW - 1200, later);
     EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later), 0);
-    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 1200, later + 10), 2);
+    bof_bbs_mark_community_read(7, 1);
+    EXPECT_INT(bof_bbs_post_unread_time(7, NOW - 500, later), 0);
 }
 
 static rdmk_time_t fake_last[8];
