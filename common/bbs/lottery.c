@@ -1,13 +1,15 @@
 /*
  * The state of a board lottery, which is kept in files of the board
  * directory: ticket (open), ticket.end (closed, to draw) or ticket.end.lock
- * (being drawn), with ticket.items ("price [generation]" and the items),
+ * (being drawn), with ticket.items ("price [generation [end]]" and the
+ * items; end is when betting stops, 0 for never),
  * ticket.data (the tickets of each item) and ticket.user (the bets).
  *
  * mbbsd (lottery.c) runs a lottery, and util/lottery draws it and checks
  * the boards; what both need to agree on is here.
  */
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -39,6 +41,47 @@ lottery_price(const char *brdname)
     fclose(fp);
     return (price >= LOTTERY_MIN_PRICE && price <= LOTTERY_MAX_PRICE) ?
         price : 0;
+}
+
+/* Parses ticket.items' first line: returns the price, or 0 if it is missing
+ * or out of range. *gen is 0 for a lottery from before generations, *end -1
+ * for one from before end times were kept here (in .BRD). */
+int
+lottery_parse_header(const char *line, unsigned *gen, int64_t *end)
+{
+    int price = 0;
+    unsigned g = 0;
+    int64_t e = -1;
+    int n = sscanf(line, "%d %u %" SCNd64, &price, &g, &e);
+
+    if (n < 1)
+        price = 0;
+    if (n < 3 || e < 0)
+        e = -1;
+    if (gen)
+        *gen = g;
+    if (end)
+        *end = e;
+    return (price >= LOTTERY_MIN_PRICE && price <= LOTTERY_MAX_PRICE) ?
+        price : 0;
+}
+
+/* When betting on the board's lottery stops, or 0 for no end time (or no
+ * lottery). Lotteries held by older binaries have it in .BRD only. */
+time_t
+lottery_end(const boardheader_t *bh)
+{
+    char fn[PATHLEN], line[STRLEN];
+    int64_t end = -1;
+    FILE *fp;
+
+    setbfile(fn, bh->brdname, FN_TICKET_ITEMS);
+    if (!(fp = fopen(fn, "r")))
+        return 0;
+    if (fgets(line, sizeof(line), fp))
+        lottery_parse_header(line, NULL, &end);
+    fclose(fp);
+    return end >= 0 ? end : time4_to_time(bh->deprecated_endgamble);
 }
 
 int

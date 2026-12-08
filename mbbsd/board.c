@@ -2430,9 +2430,11 @@ brdlist_desc_tag(const boardheader_t *bh)
     if (bh->npolls)
         return BRDLIST_POLL_TAG;
     if (IS_ENABLED(CONFIG_LOTTERY) && bh->lottery == BRD_LOTTERY_OPEN &&
-        !(bh->brdattr & BRD_GROUPBOARD) &&
-        (!bh->endgamble || time4_gt(bh->endgamble, now)))
-        return BRDLIST_LOTTERY_TAG;
+        !(bh->brdattr & BRD_GROUPBOARD)) {
+        time_t end = lottery_end(bh);
+        if (!end || end > time4_to_time(now))
+            return BRDLIST_LOTTERY_TAG;
+    }
     return NULL;
 }
 

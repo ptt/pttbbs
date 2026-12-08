@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include "bbs.h"
 
 #define MAX_ITEM	8	//程 眒ㄩ兜ヘ(item) 计
@@ -30,21 +31,12 @@ load_ticket_record(const char *direct, bignum_t ticket[])
     return total;
 }
 
-/* Parses ticket.items' first line, "price [generation]". Returns the
- * price, or 0 if it is missing or outside what hold_lottery() allows: a
- * broken file, with no lottery to buy into or draw. *gen, if given, gets
- * the generation, 0 for a lottery from before it was recorded. */
+/* The price in ticket.items' first line, or 0 for a broken file, with no
+ * lottery to buy into or draw. *gen, if given, gets the generation. */
 static int
 parse_ticket_header(const char *line, unsigned *gen)
 {
-    int price = 0;
-    unsigned g = 0;
-
-    if (sscanf(line, "%d %u", &price, &g) < 1)
-	price = 0;
-    if (gen)
-	*gen = g;
-    return (price >= LOTTERY_MIN_PRICE && price <= LOTTERY_MAX_PRICE) ? price : 0;
+    return lottery_parse_header(line, gen, NULL);
 }
 
 /* Shows a lottery: returns its item count, negated once betting is closed,
@@ -63,9 +55,9 @@ show_ticket_data(char betname[MAX_ITEM][MAX_ITEM_SIZE],
     clear();
     if (bh) {
 	SNPRINTF(genbuf, "%s 贾硓", bh->brdname);
-	if (bh->endgamble && time4_lt(now, bh->endgamble) &&
-	    time4_diff(bh->endgamble, now) < 3600) {
-	    showtitle(genbuf, TEMPFORMAT(25, "篒ゎ计 %d ", (int)time4_diff(bh->endgamble, now)));
+	time_t end = lottery_end(bh), cur = time4_to_time(now);
+	if (end > cur && end - cur < 3600) {
+	    showtitle(genbuf, TEMPFORMAT(25, "篒ゎ计 %d ", (int)(end - cur)));
 	} else
 	    showtitle(genbuf, BBSNAME);
     } else
@@ -574,18 +566,19 @@ stop_gamble(void)
 {
     boardheader_t  *bp = getbcache(currbid);
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-    if (!bp->endgamble || time4_gt(bp->endgamble, now))
+    time_t end = lottery_end(bp);
+    if (!end || end > time4_to_time(now))
 	return 0;
 
-    // Past its end, so no buy either way; if the close failed, endgamble
-    // stays for the next try.
+    // Past its end, so no buy either way; if the close failed, the next
+    // try closes it.
     int r = close_ticket(currboard);
     if (r < 0)
 	return 1;
     if (r > 0)
 	lottery_mark(currbid, BRD_LOTTERY_CLOSED);
-    if (bp->endgamble) {
-	bp->endgamble = 0;
+    if (bp->deprecated_endgamble) {
+	bp->deprecated_endgamble = 0;
 	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 	save_board_header(currbid, bp);
     }
@@ -845,8 +838,8 @@ hold_lottery(void)
 	    lottery_mark(currbid, BRD_LOTTERY_CLOSED);
 	bof_modlog_t log;
 	modlog(currboard, NULL, bof_modlog_init(&log, "贾硓篒ゎщ猔"));
-	if (bp->endgamble) {
-	    bp->endgamble = 0;
+	if (bp->deprecated_endgamble) {
+	    bp->deprecated_endgamble = 0;
 	    assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 	    save_board_header(currbid, bp);
 
@@ -910,8 +903,8 @@ hold_lottery(void)
     }
     // No lottery, so no end time: a past one left behind could close this
     // lottery as it goes live.
-    if (bp->endgamble) {
-	bp->endgamble = 0;
+    if (bp->deprecated_endgamble) {
+	bp->deprecated_endgamble = 0;
 	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 	save_board_header(currbid, bp);
     }
@@ -939,7 +932,8 @@ hold_lottery(void)
     unsigned gen = arc4random();
     if (!gen)
 	gen = 1;
-    fprintf(fp, "%d %u\n", form.price, gen);
+    fprintf(fp, "%d %u %" PRId64 "\n", form.price, gen,
+	    endgamble ? (int64_t)time4_to_time(endgamble) : (int64_t)0);
     for (i = 0; i < MAX_ITEM; i++) {
 	if (form.items[i][0])
 	    fprintf(fp, "%s\n", form.items[i]);
@@ -992,8 +986,8 @@ hold_lottery(void)
     if (live) {
 	unlink(fn_setup);
 	// The end time only once live.
-	if (bp->endgamble != endgamble) {
-	    bp->endgamble = endgamble;
+	if (bp->deprecated_endgamble != endgamble) {
+	    bp->deprecated_endgamble = endgamble;
 	    assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 	    save_board_header(currbid, bp);
 	}
@@ -1083,11 +1077,14 @@ lottery_entry_load(int bid, lottery_entry_t *e)
     setbfile(fn, bh->brdname, FN_TICKET_ITEMS);
     if (!(fp = fopen(fn, "r")))
 	return 0;
+    int64_t end = -1;
     if (fgets(line, sizeof(line), fp))
-	price = parse_ticket_header(line, NULL);
+	price = lottery_parse_header(line, NULL, &end);
     fclose(fp);
     if (!price)
 	return 0;
+    if (end < 0)
+	end = time4_to_time(bh->deprecated_endgamble);
 
     setbpath(fn, bh->brdname);
     *e = (lottery_entry_t) {
@@ -1095,7 +1092,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
 	.closed = closed,
 	.price = price,
 	.pool = load_ticket_record(fn, ticket) * price,
-	.end = closed ? 0 : bh->endgamble,
+	.end = closed ? 0 : time_to_time4(end),
 	.since = time4_is_valid(since) ? since : 0,
     };
     // Past its end: stop_gamble() closes it on the next try to bet.

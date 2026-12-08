@@ -479,6 +479,8 @@ int home_mail_end(home_mail_t *hm, const char *owner, const char *title,
 /* lottery.c: the files of a board lottery */
 /* ticket.items' price, or 0 if missing or outside the allowed range */
 int lottery_price(const char *brdname);
+int lottery_parse_header(const char *line, unsigned *gen, int64_t *end);
+time_t lottery_end(const boardheader_t *bh);
 int lottery_has_bets(const char *brdname);
 /* The flock a draw holds on ticket.end.lock: an fd to keep, or -1 */
 int lottery_lock_draw(const char *brdname);

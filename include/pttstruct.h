@@ -218,7 +218,7 @@ typedef struct boardheader_t { /* 256 bytes */
     int32_t deprecated_childcount;  /* moved to boardrt_t; still written for old binaries */
     int32_t deprecated_nuser;	    /* moved to boardrt_t; still written for old binaries */
     int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */
-    time4_t endgamble;
+    time4_t deprecated_endgamble;   /* moved to ticket.items; still written for old binaries */
     user_t moderators[MAX_BMs];     /* board moderators (BM) */
     char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
     time4_t deprecated_SRexpire;    /* moved to boardrt_t; still written for old binaries */
