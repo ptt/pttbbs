@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>個人信箱備份</title>
+<style>
+:root {
+	--bg: #121417;
+	--panel: #1b1f24;
+	--border: #2d333b;
+	--text: #e6edf3;
+	--muted: #8b949e;
+	--accent: #58a6ff;
+	--row-hover: #242930;
+	--row-active: #1f334d;
+	--mark: #f0883e;
+	--unread: #3fb950;
+}
+* { box-sizing: border-box; }
+html, body {
+	margin: 0;
+	padding: 0;
+	height: 100%;
+	background: var(--bg);
+	color: var(--text);
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+	font-size: 14px;
+}
+.app {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+}
+header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 14px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+}
+header h1 {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	margin-right: auto;
+}
+.meta {
+	color: var(--muted);
+	font-size: 12px;
+}
+.controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+input[type="search"], select, button {
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	padding: 5px 9px;
+	font-size: 13px;
+}
+input[type="search"] { width: 220px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+
+.main {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+.list-pane {
+	width: 46%;
+	min-width: 340px;
+	display: flex;
+	flex-direction: column;
+	border-right: 1px solid var(--border);
+}
+.list-wrap {
+	flex: 1;
+	overflow-y: auto;
+}
+table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+thead th {
+	position: sticky;
+	top: 0;
+	background: var(--panel);
+	color: var(--muted);
+	font-weight: 500;
+	font-size: 12px;
+	text-align: left;
+	padding: 7px 8px;
+	border-bottom: 1px solid var(--border);
+}
+tbody tr {
+	border-bottom: 1px solid #21262d;
+	cursor: pointer;
+}
+tbody tr:hover { background: var(--row-hover); }
+tbody tr.active { background: var(--row-active); }
+tbody td {
+	padding: 7px 8px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.col-no { width: 54px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.col-flag { width: 32px; text-align: center; font-weight: 700; }
+.col-date { width: 92px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.col-owner { width: 108px; }
+.flag-m { color: var(--mark); }
+.flag-u { color: var(--unread); }
+tr.unread td.col-title { font-weight: 600; color: #ffffff; }
+
+.pager {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	background: var(--panel);
+	border-top: 1px solid var(--border);
+	font-size: 12px;
+	color: var(--muted);
+}
+.pager-btns { display: flex; align-items: center; gap: 5px; }
+
+.view-pane {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	background: #000;
+}
+.view-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 9px 14px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+}
+.view-info { min-width: 0; }
+.view-title {
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.view-sub {
+	margin-top: 2px;
+	font-size: 12px;
+	color: var(--muted);
+}
+.view-open {
+	color: var(--accent);
+	text-decoration: none;
+	white-space: nowrap;
+	font-size: 13px;
+}
+.view-open:hover { text-decoration: underline; }
+iframe#viewer {
+	flex: 1;
+	width: 100%;
+	border: 0;
+	background: #000;
+}
+.empty {
+	padding: 28px;
+	text-align: center;
+	color: var(--muted);
+}
+
+@media (max-width: 860px) {
+	.main { flex-direction: column; }
+	.list-pane { width: 100%; height: 48%; min-width: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+	.view-pane { height: 52%; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+	<header>
+		<div>
+			<h1 id="heading">個人信箱備份</h1>
+			<div class="meta" id="meta"></div>
+		</div>
+		<div class="controls">
+			<input id="q" type="search" placeholder="搜尋標題或寄件者...">
+			<select id="filter">
+				<option value="all">全部信件</option>
+				<option value="marked">已標記 (m)</option>
+				<option value="unread">未讀</option>
+			</select>
+			<select id="sort">
+				<option value="desc">最新優先</option>
+				<option value="asc">最舊優先</option>
+			</select>
+			<select id="pageSize">
+				<option value="25">25 筆/頁</option>
+				<option value="50" selected>50 筆/頁</option>
+				<option value="100">100 筆/頁</option>
+			</select>
+		</div>
+	</header>
+
+	<div class="main">
+		<section class="list-pane">
+			<div class="list-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th class="col-no">#</th>
+							<th class="col-flag"></th>
+							<th class="col-date">日期</th>
+							<th class="col-owner">寄件者</th>
+							<th>標題</th>
+						</tr>
+					</thead>
+					<tbody id="tbody"></tbody>
+				</table>
+				<div class="empty" id="empty" hidden>沒有符合條件的信件</div>
+			</div>
+			<div class="pager">
+				<span id="pageInfo"></span>
+				<div class="pager-btns">
+					<button id="firstBtn" type="button">首頁</button>
+					<button id="prevBtn" type="button">上一頁</button>
+					<button id="nextBtn" type="button">下一頁</button>
+					<button id="lastBtn" type="button">末頁</button>
+				</div>
+			</div>
+		</section>
+
+		<section class="view-pane">
+			<div class="view-header">
+				<div class="view-info">
+					<div class="view-title" id="viewTitle">請從左側選擇信件</div>
+					<div class="view-sub" id="viewSub"></div>
+				</div>
+				<a class="view-open" id="openLink" href="#" target="_blank" hidden>在新分頁開啟</a>
+			</div>
+			<iframe id="viewer" title="信件內容"></iframe>
+		</section>
+	</div>
+</div>
+
+<script>
+/*__MAIL_DATA__*/
+(function () {
+	var meta = window.MAIL_META || {};
+	var all = window.MAIL_INDEX || [];
+	var state = {
+		q: "",
+		filter: "all",
+		sort: "desc",
+		pageSize: 50,
+		page: 1,
+		selected: null,
+		filtered: []
+	};
+
+	var $ = function (id) { return document.getElementById(id); };
+	var tbody = $("tbody");
+	var viewer = $("viewer");
+	var openLink = $("openLink");
+
+	function fmtTime(ts, fallback) {
+		if (!ts) return fallback || "";
+		var d = new Date(ts * 1000);
+		var pad = function (n) { return n < 10 ? "0" + n : "" + n; };
+		return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+	}
+
+	function fmtFullTime(ts, fallback) {
+		if (!ts) return fallback || "";
+		var d = new Date(ts * 1000);
+		var pad = function (n) { return n < 10 ? "0" + n : "" + n; };
+		return fmtTime(ts) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+	}
+
+	if (meta.user) {
+		document.title = meta.user + " 的信箱備份";
+		$("heading").textContent = meta.user + " 的信箱備份";
+	}
+	$("meta").textContent = "共 " + all.length + " 封信" +
+		(meta.exported ? " ・ 匯出時間 " + fmtFullTime(meta.exported, "") : "");
+
+	function applyFilter() {
+		var q = state.q.trim().toLowerCase();
+		var items = all.filter(function (m) {
+			if (state.filter === "marked" && !m.m) return false;
+			if (state.filter === "unread" && m.r) return false;
+			if (!q) return true;
+			return (m.s && m.s.toLowerCase().indexOf(q) !== -1) ||
+				(m.o && m.o.toLowerCase().indexOf(q) !== -1);
+		});
+		if (state.sort === "desc") {
+			items = items.slice().reverse();
+		}
+		state.filtered = items;
+		var maxPage = Math.max(1, Math.ceil(items.length / state.pageSize));
+		if (state.page > maxPage) state.page = maxPage;
+		render();
+	}
+
+	function selectMail(m) {
+		state.selected = m ? m.i : null;
+		if (!m) {
+			$("viewTitle").textContent = "請從左側選擇信件";
+			$("viewSub").textContent = "";
+			openLink.hidden = true;
+			viewer.removeAttribute("src");
+			return;
+		}
+		var url = "mails/" + m.f;
+		$("viewTitle").textContent = m.s || "(無標題)";
+		$("viewSub").textContent = "寄件者: " + (m.o || "-") + " ・ 日期: " + fmtFullTime(m.t, m.d);
+		openLink.href = url;
+		openLink.hidden = false;
+		viewer.src = url;
+		var rows = tbody.querySelectorAll("tr");
+		for (var i = 0; i < rows.length; i++) {
+			rows[i].classList.toggle("active", Number(rows[i].dataset.seq) === m.i);
+		}
+	}
+
+	function render() {
+		var items = state.filtered;
+		var total = items.length;
+		var maxPage = Math.max(1, Math.ceil(total / state.pageSize));
+		var start = (state.page - 1) * state.pageSize;
+		var slice = items.slice(start, start + state.pageSize);
+
+		tbody.textContent = "";
+		$("empty").hidden = total > 0;
+
+		slice.forEach(function (m) {
+			var tr = document.createElement("tr");
+			tr.dataset.seq = m.i;
+			if (!m.r) tr.classList.add("unread");
+			if (state.selected === m.i) tr.classList.add("active");
+
+			var tdNo = document.createElement("td");
+			tdNo.className = "col-no";
+			tdNo.textContent = m.i;
+
+			var tdFlag = document.createElement("td");
+			tdFlag.className = "col-flag";
+			if (m.m) {
+				tdFlag.textContent = "m";
+				tdFlag.classList.add("flag-m");
+			} else if (!m.r) {
+				tdFlag.textContent = "+";
+				tdFlag.classList.add("flag-u");
+			} else if (m.re) {
+				tdFlag.textContent = "R";
+			}
+
+			var tdDate = document.createElement("td");
+			tdDate.className = "col-date";
+			tdDate.textContent = fmtTime(m.t, m.d);
+
+			var tdOwner = document.createElement("td");
+			tdOwner.className = "col-owner";
+			tdOwner.textContent = m.o || "";
+
+			var tdTitle = document.createElement("td");
+			tdTitle.className = "col-title";
+			tdTitle.textContent = m.s || "(無標題)";
+
+			tr.appendChild(tdNo);
+			tr.appendChild(tdFlag);
+			tr.appendChild(tdDate);
+			tr.appendChild(tdOwner);
+			tr.appendChild(tdTitle);
+			tr.addEventListener("click", function () { selectMail(m); });
+			tbody.appendChild(tr);
+		});
+
+		$("pageInfo").textContent = total
+			? "第 " + state.page + " / " + maxPage + " 頁（顯示 " + (start + 1) + "-" + (start + slice.length) + "，共 " + total + " 封）"
+			: "0 封";
+		$("firstBtn").disabled = state.page <= 1;
+		$("prevBtn").disabled = state.page <= 1;
+		$("nextBtn").disabled = state.page >= maxPage;
+		$("lastBtn").disabled = state.page >= maxPage;
+	}
+
+	$("q").addEventListener("input", function (e) {
+		state.q = e.target.value;
+		state.page = 1;
+		applyFilter();
+	});
+	$("filter").addEventListener("change", function (e) {
+		state.filter = e.target.value;
+		state.page = 1;
+		applyFilter();
+	});
+	$("sort").addEventListener("change", function (e) {
+		state.sort = e.target.value;
+		state.page = 1;
+		applyFilter();
+	});
+	$("pageSize").addEventListener("change", function (e) {
+		state.pageSize = Number(e.target.value) || 50;
+		state.page = 1;
+		render();
+	});
+	$("firstBtn").addEventListener("click", function () { state.page = 1; render(); });
+	$("prevBtn").addEventListener("click", function () { state.page = Math.max(1, state.page - 1); render(); });
+	$("nextBtn").addEventListener("click", function () {
+		var maxPage = Math.max(1, Math.ceil(state.filtered.length / state.pageSize));
+		state.page = Math.min(maxPage, state.page + 1);
+		render();
+	});
+	$("lastBtn").addEventListener("click", function () {
+		state.page = Math.max(1, Math.ceil(state.filtered.length / state.pageSize));
+		render();
+	});
+
+	document.addEventListener("keydown", function (e) {
+		if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+		var items = state.filtered;
+		if (!items.length) return;
+		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+			e.preventDefault();
+			var idx = -1;
+			for (var i = 0; i < items.length; i++) {
+				if (items[i].i === state.selected) { idx = i; break; }
+			}
+			if (idx === -1) {
+				idx = (state.page - 1) * state.pageSize;
+			} else {
+				idx += (e.key === "ArrowDown" ? 1 : -1);
+			}
+			if (idx < 0) idx = 0;
+			if (idx >= items.length) idx = items.length - 1;
+			var targetPage = Math.floor(idx / state.pageSize) + 1;
+			if (targetPage !== state.page) {
+				state.page = targetPage;
+				render();
+			}
+			selectMail(items[idx]);
+		} else if (e.key === "ArrowLeft") {
+			if (state.page > 1) { state.page--; render(); }
+		} else if (e.key === "ArrowRight") {
+			var maxPage = Math.max(1, Math.ceil(items.length / state.pageSize));
+			if (state.page < maxPage) { state.page++; render(); }
+		}
+	});
+
+	applyFilter();
+	if (state.filtered.length > 0) {
+		selectMail(state.filtered[0]);
+	}
+})();
+</script>
+</body>
+</html>

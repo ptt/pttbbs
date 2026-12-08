@@ -78,6 +78,31 @@ func TestLoneEscape(t *testing.T) {
 	}
 }
 
+func TestMailHTMLNestComments(t *testing.T) {
+	in := "作者: SYSOP (站長)\n標題: 測試\n時間: Mon Dec  8 22:30:00 2026\n\n內文\n" +
+		"\x1ealice|1|12/08/2026 22:31|1.2.3.4|第一推\n" +
+		"\x1e+alice|第二行\n" +
+		"\x1e*SYSOP|~2|12/08/2026 22:32|127.0.0.1|原PO回覆\n" +
+		"\x1e-bob|3|12/08/2026 22:33|1.2.3.5|(已被刪除)\n"
+	got := mailHTML("測試", in)
+	for _, want := range []string{
+		`href="mail.css"`,
+		`<div class="pmore-hdr">`,
+		`<span class="pmore-lbl"> 作者 </span><span class="pmore-val">SYSOP (站長)</span>`,
+		`<div class="nest-comments">`,
+		`<div class="c-row"><span class="c-user">alice</span><span class="c-body">第一推<br>第二行</span><span class="c-meta">12/08 22:31 #1</span></div>`,
+		`<div class="c-row c-op"><span class="c-user">SYSOP</span><span class="c-body">原PO回覆</span><span class="c-meta">12/08 22:32 #<span class="c-edit">~</span>2</span></div>`,
+		`<div class="c-row c-del"><span class="c-user">bob</span>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("mailHTML missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "<script") {
+		t.Errorf("mailHTML should not contain script tags:\n%s", got)
+	}
+}
+
 func FuzzANSI(f *testing.F) {
 	for _, s := range []string{"\x1b[1;31m紅\x1b[m", "\x1b可", "\x1b*s", "\x1b[", "\xe5\x1b\x8f▋—"} {
 		f.Add([]byte(s))

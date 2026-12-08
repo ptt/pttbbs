@@ -1,0 +1,115 @@
+/* Styles for exported BBS mails */
+body.mail-view {
+	margin: 0;
+	padding: 0;
+	background-color: #000000;
+	color: #c0c0c0;
+	font-family: MingLiU, '細明體', 'Noto Sans Mono CJK TC', 'Sarasa Mono TC', 'WenQuanYi Zen Hei Mono', monospace;
+	font-size: 15px;
+	line-height: 1.15;
+}
+
+.pmore-hdr {
+	margin: 8px 16px 0 16px;
+	border-bottom: 2px solid #000080;
+}
+
+.pmore-row {
+	display: flex;
+	align-items: stretch;
+	width: 100%;
+	background-color: #000080;
+	color: #ffffff;
+}
+
+.pmore-lbl {
+	flex: 0 0 auto;
+	background-color: #c0c0c0;
+	color: #000080;
+	padding: 2px 6px;
+	white-space: pre;
+}
+
+.pmore-val {
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: 2px 8px;
+	background-color: #000080;
+	color: #ffffff;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.pmore-board-val {
+	flex: 0 0 auto;
+	padding: 2px 8px;
+	background-color: #000080;
+	color: #ffffff;
+	white-space: pre;
+}
+
+pre.ansi {
+	margin: 0;
+	padding: 12px 16px;
+	color: #c0c0c0;
+	background-color: #000000;
+	font-family: inherit;
+	font-size: inherit;
+	line-height: 1.05;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.w {
+	display: inline-block;
+	width: 2ch;
+}
+
+/* Aligned theme for nest.svc comments */
+.nest-comments {
+	margin: 4px 16px 12px 16px;
+}
+
+.c-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 2px 0;
+}
+
+.c-user {
+	flex: 0 0 13ch;
+	color: #ffff00;
+	font-weight: bold;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.c-row.c-op .c-user {
+	color: #ffffff;
+}
+
+.c-row.c-del .c-user,
+.c-row.c-del .c-body {
+	color: #808080;
+}
+
+.c-body {
+	flex: 1 1 auto;
+	min-width: 0;
+	color: #c0c0c0;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.c-meta {
+	flex: 0 0 auto;
+	color: #808080;
+	white-space: nowrap;
+	margin-left: 8px;
+}
+
+.c-edit {
+	color: #ffff00;
+}

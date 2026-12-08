@@ -4,10 +4,9 @@
 package daemon
 
 import (
-	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"pttbbs/big5uao"
+	mbstore "pttbbs/mailbox/store"
 )
 
 type delivered struct {
@@ -439,16 +439,20 @@ func TestRetry(t *testing.T) {
 func makeHome(t *testing.T, s *Server) {
 	t.Helper()
 	home := filepath.Join(s.cfg.BBSHome, "home", "T", "Tester")
-	os.MkdirAll(filepath.Join(home, "sub"), 0755)
-	for name, data := range map[string]string{
-		".DIR":      "dir",
-		".DIR.old":  "old",
-		"buf.1":     "buf",
-		"sub/M.1.A": strings.Repeat("mail ", 100),
-	} {
-		os.WriteFile(filepath.Join(home, name), []byte(data), 0644)
-	}
-	os.WriteFile(filepath.Join(s.cfg.BBSHome, zipExcludeFile), []byte(".DIR.old\nbuf.*\n"), 0644)
+	os.MkdirAll(home, 0755)
+
+	var h mbstore.Header
+	h.SetFilename("M.1700000000.A.123")
+	h.SetOwner("Sender")
+	h.SetDate("12/08")
+	h.SetModified(1700000000)
+	h.SetTitle(big5uao.Encode("測試信件"))
+	h.SetFilemode(mbstore.FileMarked)
+
+	os.WriteFile(filepath.Join(home, ".DIR"), h[:], 0644)
+	body := big5uao.Encode("\x1b[1;32m彩色\x1b[m " + strings.Repeat("mail ", 100))
+	os.WriteFile(filepath.Join(home, "M.1700000000.A.123"), body, 0644)
+	os.WriteFile(filepath.Join(home, "plans"), []byte("secret plan"), 0644)
 }
 
 func TestZipHome(t *testing.T) {
@@ -484,37 +488,50 @@ func TestZipHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.FileName() != "home.Tester.tgz" {
+	if p.FileName() != "mail.Tester.zip" {
 		t.Errorf("file name %q", p.FileName())
 	}
-	gz, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, p))
+	zipBytes, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, p))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if err != nil {
-			break
-		}
-		names = append(names, h.Name)
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := "home/T/Tester/ home/T/Tester/.DIR home/T/Tester/sub/ home/T/Tester/sub/M.1.A"
+	files := make(map[string]string)
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		files[f.Name] = string(b)
+	}
+	want := "mails/mail.css mails/0001.html index.html"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("packed %q, want %q", got, want)
+	}
+	if !strings.Contains(files["index.html"], `"測試信件"`) || !strings.Contains(files["index.html"], `"Sender"`) {
+		t.Errorf("unexpected index.html: %s", files["index.html"])
+	}
+	if !strings.Contains(files["mails/0001.html"], `href="mail.css"`) || !strings.Contains(files["mails/0001.html"], "彩色") {
+		t.Errorf("unexpected 0001.html: %s", files["mails/0001.html"])
 	}
 
 	// Too large: told in a BBS mail
 	s.cfg.ZipLimit = 100
 	s.zip.run(zipJob{user: "Tester", rcpt: "me@example.com"})
-	if m := bbs.last(t); m.title != "私人資料打包過大，無法寄出" || m.owner != "SYSOP" {
+	if m := bbs.last(t); m.title != "個人信箱打包過大，無法寄出" || m.owner != "SYSOP" {
 		t.Errorf("notice %+v", m)
 	}
 	if s.out.flush() != 0 {
 		t.Errorf("a too large backup is sent")
 	}
-	leftovers, _ := filepath.Glob(filepath.Join(s.cfg.SpoolDir, "*.tgz"))
+	leftovers, _ := filepath.Glob(filepath.Join(s.cfg.SpoolDir, "*.zip"))
 	if len(leftovers) != 0 {
 		t.Errorf("left %v", leftovers)
 	}

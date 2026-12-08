@@ -9,6 +9,7 @@ package daemon
 import (
 	"fmt"
 	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -157,10 +158,278 @@ func plainText(s string) string {
 	return sb.String()
 }
 
-// htmlText renders a BBS article as HTML, with the colors on a black
-// background like a BBS terminal.
-func htmlText(s string) string {
+const wideSpan = `<span style="display:inline-block;width:2ch">`
+
+const commentLineMark = 0x1e
+
+type nestComment struct {
+	user      string
+	floor     string
+	date      string // "MM/DD HH:MM"
+	isOP      bool
+	isDeleted bool
+	isEdited  bool
+	lines     []nestCommentLine
+}
+
+type nestCommentLine struct {
+	text string
+	cont bool // '\' soft wrap continuation
+}
+
+func parseNestHeader(line string) (nestComment, bool) {
+	var c nestComment
+	if line == "" || line[0] != commentLineMark {
+		return c, false
+	}
+	p := line[1:]
+	if strings.HasPrefix(p, "*") {
+		c.isOP = true
+		p = p[1:]
+	}
+	if strings.HasPrefix(p, "-") || strings.HasPrefix(p, "!") {
+		c.isDeleted = true
+		p = p[1:]
+	}
+	user, rest, ok := strings.Cut(p, "|")
+	if !ok || user == "" || user[0] == ' ' {
+		return c, false
+	}
+	c.user = user
+
+	floorPart, rest, ok := strings.Cut(rest, "|")
+	if !ok || floorPart == "" {
+		return c, false
+	}
+	if strings.HasPrefix(floorPart, "~") {
+		c.isEdited = true
+		floorPart = floorPart[1:]
+	}
+	if floorPart == "" {
+		return c, false
+	}
+	for i := 0; i < len(floorPart); i++ {
+		if floorPart[i] < '0' || floorPart[i] > '9' {
+			return c, false
+		}
+	}
+	c.floor = floorPart
+
+	datePart, rest, ok := strings.Cut(rest, "|")
+	if !ok || len(datePart) != 16 { // "MM/DD/YYYY HH:MM"
+		return c, false
+	}
+	c.date = datePart[:5] + " " + datePart[11:16]
+
+	_, text, ok := strings.Cut(rest, "|")
+	if !ok {
+		return c, false
+	}
+	c.lines = []nestCommentLine{{text: text}}
+	return c, true
+}
+
+func parseNestMore(line string) (user string, isOP, cont bool, text string, ok bool) {
+	if line == "" || line[0] != commentLineMark {
+		return "", false, false, "", false
+	}
+	p := line[1:]
+	if strings.HasPrefix(p, "*") {
+		isOP = true
+		p = p[1:]
+	}
+	if strings.HasPrefix(p, "+") {
+		p = p[1:]
+	} else if strings.HasPrefix(p, `\`) {
+		cont = true
+		p = p[1:]
+	} else {
+		return "", false, false, "", false
+	}
+	user, text, ok = strings.Cut(p, "|")
+	if !ok || user == "" {
+		return "", false, false, "", false
+	}
+	return user, isOP, cont, text, true
+}
+
+func writeNestCommentsHTML(sb *strings.Builder, lines []string, wideTag string) {
+	var comments []nestComment
+	for _, l := range lines {
+		if c, ok := parseNestHeader(l); ok {
+			comments = append(comments, c)
+			continue
+		}
+		if user, isOP, cont, text, ok := parseNestMore(l); ok {
+			if len(comments) > 0 && comments[len(comments)-1].user == user {
+				comments[len(comments)-1].lines = append(comments[len(comments)-1].lines, nestCommentLine{text: text, cont: cont})
+				continue
+			}
+			comments = append(comments, nestComment{
+				user:  user,
+				isOP:  isOP,
+				lines: []nestCommentLine{{text: text}},
+			})
+			continue
+		}
+		// Fallback for unexpected RS lines
+		writeANSIHTML(sb, l+"\n", wideTag)
+	}
+	if len(comments) == 0 {
+		return
+	}
+	sb.WriteString(`<div class="nest-comments">`)
+	for _, c := range comments {
+		cls := "c-row"
+		if c.isOP {
+			cls += " c-op"
+		}
+		if c.isDeleted {
+			cls += " c-del"
+		}
+		sb.WriteString(`<div class="` + cls + `"><span class="c-user">` + html.EscapeString(c.user) + `</span><span class="c-body">`)
+		for i, cl := range c.lines {
+			if i > 0 && !cl.cont {
+				sb.WriteString("<br>")
+			}
+			writeANSIHTML(sb, cl.text, wideTag)
+		}
+		sb.WriteString(`</span>`)
+		if c.floor != "" {
+			sb.WriteString(`<span class="c-meta">`)
+			if c.date != "" {
+				sb.WriteString(html.EscapeString(c.date) + " ")
+			}
+			sb.WriteString("#")
+			if c.isEdited {
+				sb.WriteString(`<span class="c-edit">~</span>`)
+			}
+			sb.WriteString(html.EscapeString(c.floor) + `</span>`)
+		}
+		sb.WriteString("</div>\n")
+	}
+	sb.WriteString("</div>\n")
+}
+
+var (
+	pmoreReAuthor = regexp.MustCompile(`^(作者|寄信者|發信人)\s*:\s*(.*)$`)
+	pmoreReBoard  = regexp.MustCompile(`^(.*?)\s+(?:看板|站內)\s*:\s*(\S+)\s*$`)
+	pmoreReTitle  = regexp.MustCompile(`^標題\s*:\s*(.*)$`)
+	pmoreReTime   = regexp.MustCompile(`^時間\s*:\s*(.*)$`)
+	pmoreReSep    = regexp.MustCompile(`^[─━=\-\s]{10,}$`)
+)
+
+func writePmoreRow(sb *strings.Builder, label, val, board string) {
+	sb.WriteString(`<div class="pmore-row"><span class="pmore-lbl"> `)
+	sb.WriteString(html.EscapeString(label))
+	sb.WriteString(` </span><span class="pmore-val">`)
+	sb.WriteString(html.EscapeString(val))
+	sb.WriteString(`</span>`)
+	if board != "" {
+		sb.WriteString(`<span class="pmore-lbl">看板</span><span class="pmore-board-val">`)
+		sb.WriteString(html.EscapeString(board))
+		sb.WriteString(`</span>`)
+	}
+	sb.WriteString("</div>\n")
+}
+
+// extractPmoreHeader strips plain BBS header lines from the top of s and
+// returns the rendered pmore header HTML and the remaining body.
+func extractPmoreHeader(s string) (hdrHTML, rest string) {
+	lines := strings.SplitN(s, "\n", 5)
+	if len(lines) < 3 {
+		return "", s
+	}
+	m1 := pmoreReAuthor.FindStringSubmatch(plainText(lines[0]))
+	m2 := pmoreReTitle.FindStringSubmatch(plainText(lines[1]))
+	m3 := pmoreReTime.FindStringSubmatch(plainText(lines[2]))
+	if m1 == nil || m2 == nil || m3 == nil {
+		return "", s
+	}
+
+	authorVal := strings.TrimRight(m1[2], " \t")
+	boardVal := ""
+	if bm := pmoreReBoard.FindStringSubmatch(authorVal); bm != nil {
+		authorVal = strings.TrimRight(bm[1], " \t")
+		boardVal = bm[2]
+	}
+
+	drop := 3
+	if len(lines) > 3 && pmoreReSep.MatchString(plainText(lines[3])) {
+		drop = 4
+	}
+	cut := 0
+	for i := 0; i < drop; i++ {
+		cut += len(lines[i]) + 1
+	}
+	if cut >= len(s) {
+		rest = ""
+	} else {
+		rest = s[cut:]
+	}
+
 	var sb strings.Builder
+	sb.WriteString(`<div class="pmore-hdr">`)
+	writePmoreRow(&sb, m1[1], authorVal, boardVal)
+	writePmoreRow(&sb, "標題", strings.TrimRight(m2[1], " \t"), "")
+	writePmoreRow(&sb, "時間", strings.TrimRight(m3[1], " \t"), "")
+	sb.WriteString("</div>\n")
+	return sb.String(), rest
+}
+
+// mailHTML renders a BBS mail as a standalone UTF-8 HTML file styled by
+// mail.css, for mailbox zip exports.
+func mailHTML(title, s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	const wideTag = `<span class="w">`
+	var sb strings.Builder
+
+	hdr, body := extractPmoreHeader(s)
+	sb.WriteString(hdr)
+
+	if !strings.ContainsRune(body, commentLineMark) {
+		sb.WriteString(`<pre class="ansi">`)
+		writeANSIHTML(&sb, body, wideTag)
+		sb.WriteString("</pre>")
+	} else {
+		lines := strings.Split(body, "\n")
+		var textBuf strings.Builder
+		flushText := func() {
+			if textBuf.Len() == 0 {
+				return
+			}
+			sb.WriteString(`<pre class="ansi">`)
+			writeANSIHTML(&sb, textBuf.String(), wideTag)
+			sb.WriteString("</pre>\n")
+			textBuf.Reset()
+		}
+		for i := 0; i < len(lines); {
+			if len(lines[i]) > 0 && lines[i][0] == commentLineMark {
+				flushText()
+				j := i + 1
+				for j < len(lines) && len(lines[j]) > 0 && lines[j][0] == commentLineMark {
+					j++
+				}
+				writeNestCommentsHTML(&sb, lines[i:j], wideTag)
+				i = j
+				continue
+			}
+			if textBuf.Len() > 0 {
+				textBuf.WriteByte('\n')
+			}
+			textBuf.WriteString(lines[i])
+			i++
+		}
+		flushText()
+	}
+
+	return `<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>` + html.EscapeString(title) + `</title><link rel="stylesheet" href="mail.css"></head>
+<body class="mail-view">` + sb.String() + `</body></html>
+`
+}
+
+func writeANSIHTML(sb *strings.Builder, s, wideTag string) {
 	state := defaultANSI()
 	open := "" // the style of the open span
 	scanANSI(s, func(t string) {
@@ -169,15 +438,22 @@ func htmlText(s string) string {
 				sb.WriteString("</span>")
 			}
 			if st != "" {
-				fmt.Fprintf(&sb, `<span style="%s">`, st)
+				fmt.Fprintf(sb, `<span style="%s">`, st)
 			}
 			open = st
 		}
-		writeColumns(&sb, t)
+		writeColumns(sb, t, wideTag)
 	}, func(p string) { state.apply(p) })
 	if open != "" {
 		sb.WriteString("</span>")
 	}
+}
+
+// htmlText renders a BBS article as HTML, with the colors on a black
+// background like a BBS terminal.
+func htmlText(s string) string {
+	var sb strings.Builder
+	writeANSIHTML(&sb, s, wideSpan)
 
 	// Mail programs drop <style> and some ignore the background of <div>,
 	// so it is an inline styled table with bgcolor.
@@ -188,13 +464,6 @@ func htmlText(s string) string {
 <pre style="margin:0;color:#c0c0c0;background-color:#000000;font-family:MingLiU,'細明體','Noto Sans Mono CJK TC','Sarasa Mono TC','WenQuanYi Zen Hei Mono',monospace;font-size:15px;line-height:1;white-space:pre-wrap;word-break:break-all">` +
 		sb.String() + "</pre>\n</td></tr></table>\n</body></html>\n"
 }
-
-// wideSpan keeps a character in two columns, as BBS terminals show the
-// characters of Big5. Without it, fonts show the East Asian ambiguous
-// width ones (box drawing, blocks, Greek, ...) in one column and break
-// the art. There is no CSS to make them wide, so each takes a box of two
-// columns ("ch" is the width of a column in monospace fonts).
-const wideSpan = `<span style="display:inline-block;width:2ch">`
 
 // isNarrowWide tells if r is in two columns in BBS terminals, but may be
 // in one with the fonts of mail programs.
@@ -211,7 +480,7 @@ func isNarrowWide(r rune) bool {
 
 // writeColumns writes text as HTML, with the characters that should be
 // in two columns kept so.
-func writeColumns(sb *strings.Builder, t string) {
+func writeColumns(sb *strings.Builder, t, wideTag string) {
 	start := 0
 	for i := 0; i < len(t); {
 		r, size := utf8.DecodeRuneInString(t[i:])
@@ -220,7 +489,7 @@ func writeColumns(sb *strings.Builder, t string) {
 			continue
 		}
 		sb.WriteString(html.EscapeString(t[start:i]))
-		sb.WriteString(wideSpan)
+		sb.WriteString(wideTag)
 		sb.WriteString(html.EscapeString(t[i : i+size]))
 		sb.WriteString("</span>")
 		i += size
