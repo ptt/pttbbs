@@ -11,9 +11,10 @@
  * is found.
  *
  * -f moves the boards with a broken gid into LOST_GROUP (made in the first
- * group of the class root if missing), and takes BRD_TOP off boards that
- * are not groups, through BoF as the site runs. Loops and links are left
- * to be fixed by hand.
+ * group of the class root if missing), deletes links (BRD_SYMBOLIC) with
+ * a broken gid, and takes BRD_TOP off boards that are not groups, through
+ * BoF as the site runs. Loops and links with a broken target are left to
+ * be fixed by hand.
  */
 #include "bbs.h"
 
@@ -22,7 +23,12 @@
 #define LOST_DESC  "\xbf\xf2\xa5\xa2\xb8\x73\xb2\xd5\xb8\xea\xb0\x54" \
                    "\xaa\xba\xac\xdd\xaa\x4f" /* boards that lost their group */
 
-enum { FIX_NONE, FIX_GID, FIX_TOP };
+enum {
+    FIX_NONE = 0,
+    FIX_GID = 1 << 0,
+    FIX_TOP = 1 << 1,
+    FIX_DEL_LINK = 1 << 2,
+};
 
 static boardheader_t *brd;
 static int nbrd, problems;
@@ -139,14 +145,15 @@ check(void)
                 report(bid, "has BRD_TOP but is not a group; gid", gid,
                        FIX_TOP);
         }
+        int gid_fix = (bh->brdattr & BRD_SYMBOLIC) ? FIX_DEL_LINK : FIX_GID;
         if (gid == bid)
-            report(bid, "gid is itself:", gid, FIX_GID);
+            report(bid, "gid is itself:", gid, gid_fix);
         else if (gid < 1 || gid > nbrd)
-            report(bid, "gid is out of range:", gid, FIX_GID);
+            report(bid, "gid is out of range:", gid, gid_fix);
         else if (!brd[gid - 1].brdname[0])
-            report(bid, "gid is an empty slot:", gid, FIX_GID);
+            report(bid, "gid is an empty slot:", gid, gid_fix);
         else if (!is_group(gid))
-            report(bid, "gid is not a group:", gid, FIX_GID);
+            report(bid, "gid is not a group:", gid, gid_fix);
         else if (in_loop(bid))
             report(bid, "is in a loop of groups, through", gid, FIX_NONE);
         else if (!reaches_root(bid))
@@ -251,6 +258,7 @@ fix(void)
         int changed = 0;
 
         if (!fixes[bid - 1] || bid == lost ||
+            (fixes[bid - 1] & FIX_DEL_LINK) ||
             get_boardheader(&bh, bid) <= 0 ||
             strcmp(bh.brdname, brd[bid - 1].brdname) != 0)
             continue;
@@ -269,6 +277,29 @@ fix(void)
             continue;
         if ((err = bof_edit_community(&sys, &req)) != BOF_OK) {
             fprintf(stderr, "%s: %s\n", bh.brdname, bof_error_name(err));
+            failed++;
+        } else {
+            done++;
+        }
+    }
+    // Delete links after boards pointing to them have been moved.
+    for (bid = 2; bid <= nbrd; bid++) {
+        boardheader_t bh;
+        bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = &bh };
+        bof_error_t err;
+        char bname[BRDNAME_SIZE];
+
+        if (!(fixes[bid - 1] & FIX_DEL_LINK) || bid == lost ||
+            get_boardheader(&bh, bid) <= 0 ||
+            !(bh.brdattr & BRD_SYMBOLIC) ||
+            strcmp(bh.brdname, brd[bid - 1].brdname) != 0 ||
+            bh.gid != brd[bid - 1].gid)
+            continue;
+        STRLCPY(bname, bh.brdname);
+        printf("%5d %-13s link removed (gid %d)\n", bid, bname, bh.gid);
+        memset(&bh, 0, sizeof(bh));
+        if ((err = bof_edit_community(&sys, &req)) != BOF_OK) {
+            fprintf(stderr, "%s: %s\n", bname, bof_error_name(err));
             failed++;
         } else {
             done++;
