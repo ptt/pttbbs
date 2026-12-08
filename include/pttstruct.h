@@ -196,7 +196,8 @@ typedef struct boardheader_t { /* 256 bytes */
     char    bclass[BCLEN + 1];	    /* 4 bytes class + \0 */
     char    pad_symbol[2];	    /* deprecated symbol */
     char    desc[BTLEN + 1];	    /* board title/desc (42 bytes) */
-    char    moderator_notes[IDLEN * 3 + 3]; // notes for the moderator list
+    char    moderator_notes[IDLEN + 1]; // notes for the moderator list
+    char    deprecated_moderator_notes[IDLEN * 2 + 2]; // may hold old data
     char    pad1[3];
     uint32_t brdattr;		    /* boardªºÄÝ©Ê */
     uint8_t bnote;		    /* show the notes on entering the board (0/1) */

@@ -31,7 +31,7 @@ const (
 	bhBrdname              = 0   // char brdname[BRDNAME_SIZE = 13]
 	bhBclass               = 13  // char bclass[BCLEN + 1 = 5]
 	bhDesc                 = 20  // char desc[BTLEN + 1 = 42]
-	bhModeratorNotes       = 62  // char moderator_notes[IDLEN * 3 + 3 = 39]
+	bhModeratorNotes       = 62  // char moderator_notes[IDLEN + 1 = 13]
 	bhBrdattr              = 104 // uint32_t brdattr
 	bhPetitionLimitLogins  = 110 // uint8_t
 	bhPetitionLimitBadpost = 111 // uint8_t
@@ -82,7 +82,7 @@ func ParseBoardHeader(buf []byte, bid int) (*BoardHeader, error) {
 		Name:                 string(cBytes(buf[bhBrdname : bhBrdname+13])),
 		Class:                cBytes(buf[bhBclass : bhBclass+5]),
 		Desc:                 cBytes(buf[bhDesc : bhDesc+42]),
-		ModeratorNotes:       cBytes(buf[bhModeratorNotes : bhModeratorNotes+39]),
+		ModeratorNotes:       cBytes(buf[bhModeratorNotes : bhModeratorNotes+13]),
 		Attr:                 le.Uint32(buf[bhBrdattr:]),
 		PetitionLimitLogins:  buf[bhPetitionLimitLogins],
 		PetitionLimitBadpost: buf[bhPetitionLimitBadpost],

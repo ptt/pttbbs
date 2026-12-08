@@ -679,25 +679,15 @@ mod_board_still_allowed(int bid, const boardheader_t *bh, int mode)
 
 typedef struct {
     user_t  moderator[MAX_BMs];
-    char    notes[IDLEN + 1];
+    char    notes[MEMBER_SIZE(boardheader_t, moderator_notes)];
 } b_mod_form_t;
-
-static const char *
-b_mod_notes_validator(const vform_field_t *field GCC_UNUSED, const void *val_ptr, void *priv GCC_UNUSED)
-{
-    const char *val = (const char *)val_ptr;
-    if (val && (int)strlen(val) > IDLEN) {
-        return "板主名單彩蛋長度不可超過 12 位元組/字元";
-    }
-    return NULL;
-}
 
 static const vform_field_t b_mod_fields[] = {
     VFORM_FIELD_USER("板主 1", "請輸入第 1 位板主 ID (編輯時按空白鍵可補完ID，留空表示無)", NULL, b_mod_form_t, moderator[0], NULL),
     VFORM_FIELD_USER("板主 2", "請輸入第 2 位板主 ID (編輯時按空白鍵可補完ID，留空表示無)", NULL, b_mod_form_t, moderator[1], NULL),
     VFORM_FIELD_USER("板主 3", "請輸入第 3 位板主 ID (編輯時按空白鍵可補完ID，留空表示無)", NULL, b_mod_form_t, moderator[2], NULL),
     VFORM_FIELD_USER("板主 4", "請輸入第 4 位板主 ID (編輯時按空白鍵可補完ID，留空表示無)", NULL, b_mod_form_t, moderator[3], NULL),
-    VFORM_FIELD_TEXT("名單彩蛋", "板主名單彩蛋/備註 (最多 12 字)", NULL, b_mod_form_t, notes, 0, b_mod_notes_validator),
+    VFORM_FIELD_TEXT("名單彩蛋", "板主名單彩蛋/備註 (最多 12 字)", NULL, b_mod_form_t, notes, 0, NULL),
 };
 
 static const char *
@@ -737,9 +727,6 @@ edit_board_moderators_form(boardheader_t *bh)
         form.moderator[i] = bh->moderators[i];
     }
     strlcpy(form.notes, bh->moderator_notes, sizeof(form.notes));
-    if ((int)strlen(form.notes) > IDLEN) {
-        form.notes[IDLEN] = '\0';
-    }
     mbs_safe_trim(form.notes);
 
     if (vform_run(&b_mod_form_def, &form, NULL) <= 0)
@@ -751,9 +738,6 @@ edit_board_moderators_form(boardheader_t *bh)
         if (form.moderator[i].unum > 0) {
             bh->moderators[count++] = form.moderator[i];
         }
-    }
-    if ((int)strlen(form.notes) > IDLEN) {
-        form.notes[IDLEN] = '\0';
     }
     mbs_safe_trim(form.notes);
     int l = strlen(form.notes);
