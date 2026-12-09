@@ -21,7 +21,6 @@ import (
 	"cmp"
 	"encoding/binary"
 	"errors"
-	"math"
 	"slices"
 	"sort"
 )
@@ -121,8 +120,8 @@ func (b *Board) Newest() uint32 {
 }
 
 // Normalize sorts, joins what overlaps or touches, folds into W what
-// reaches it, drops what expired, then keeps at most maxRanges (joining the
-// closest) and MaxRecent.
+// reaches it, drops what expired, then keeps at most maxRanges (folding the
+// oldest into W) and MaxRecent.
 func (b *Board) Normalize(expire uint32, maxRanges int) {
 	slices.SortStableFunc(b.Ranges, func(x, y Range) int { return cmp.Compare(y.Hi, x.Hi) })
 	out := b.Ranges[:0]
@@ -151,23 +150,13 @@ func (b *Board) Normalize(expire uint32, maxRanges int) {
 		b.Ranges = b.Ranges[:n-1]
 	}
 
-	for len(b.Ranges) > maxRanges {
-		best, bestGap := -1, uint64(math.MaxUint64)
-		for i := 0; i+1 < len(b.Ranges); i++ {
-			if gap := uint64(b.Ranges[i].Lo) - uint64(b.Ranges[i+1].Hi); gap < bestGap {
-				best, bestGap = i, gap
-			}
+	for n := len(b.Ranges); n > maxRanges; n = len(b.Ranges) {
+		r := b.Ranges[n-1]
+		if r.Hi > b.W {
+			b.W = r.Hi
 		}
-		n := len(b.Ranges)
-		if gap := uint64(b.Ranges[n-1].Lo) - uint64(b.W); b.W != 0 && gap < bestGap {
-			b.W = b.Ranges[n-1].Hi
-			b.WSeen = MinSeen(b.WSeen, b.Ranges[n-1].Seen)
-			b.Ranges = b.Ranges[:n-1]
-			continue
-		}
-		b.Ranges[best].Lo = b.Ranges[best+1].Lo
-		b.Ranges[best].Seen = MinSeen(b.Ranges[best].Seen, b.Ranges[best+1].Seen)
-		b.Ranges = append(b.Ranges[:best+1], b.Ranges[best+2:]...)
+		b.WSeen = MinSeen(b.WSeen, r.Seen)
+		b.Ranges = b.Ranges[:n-1]
 	}
 
 	slices.SortStableFunc(b.Recent, func(x, y Seen) int {

@@ -22,12 +22,12 @@ func TestNormalize(t *testing.T) {
 	}
 	b.Ranges = append(b.Ranges, Range{1000, 1000, 0}, Range{1003, 1003, 0}, Range{2000, 2000, 0})
 	b.Normalize(0, 3)
-	if len(b.Ranges) != 3 || b.Ranges[1] != (Range{1000, 1003, 0}) {
-		t.Fatalf("ranges = %v", b.Ranges)
+	if b.W != 600 || len(b.Ranges) != 3 || b.Ranges[1] != (Range{1003, 1003, 0}) || b.Covered(1001) {
+		t.Fatalf("w=%d ranges = %v", b.W, b.Ranges)
 	}
 	b.Normalize(0, 1)
-	if len(b.Ranges) != 1 || b.Ranges[0].Hi != 2000 {
-		t.Fatalf("ranges = %v", b.Ranges)
+	if b.W != 1003 || len(b.Ranges) != 1 || b.Ranges[0].Hi != 2000 {
+		t.Fatalf("w=%d ranges = %v", b.W, b.Ranges)
 	}
 	// Expired ranges go.
 	b = Board{BID: 1, Ranges: []Range{{10, 20, 0}, {30, 40, 0}}}
@@ -107,11 +107,11 @@ func TestSeen(t *testing.T) {
 	if b.W != 150 || b.WSeen != 600 {
 		t.Fatalf("fold: %+v", b)
 	}
-	// Joining the closest when over the limit.
+	// Folding the oldest into W when over the limit.
 	b = Board{BID: 1, Ranges: []Range{{500, 500, 5}, {300, 300, 3}, {290, 290, 9}}}
 	b.Normalize(0, 2)
-	if len(b.Ranges) != 2 || b.Ranges[1] != (Range{290, 300, 3}) {
-		t.Fatalf("join: %+v", b)
+	if b.W != 290 || b.WSeen != 9 || len(b.Ranges) != 2 || b.Ranges[1] != (Range{300, 300, 3}) {
+		t.Fatalf("fold: %+v", b)
 	}
 }
 

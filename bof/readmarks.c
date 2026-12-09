@@ -26,8 +26,8 @@
  *           and merging keeps the later toggle of a post.
  * Reading a post adds [t, t]; leaving the board joins ranges with no post
  * of the board between them (from its .DIR), so reading in order costs one
- * range. Over RDMK_MAX_RANGES the closest two are joined (the posts between
- * then count as read). Posts made a year before login count as read.
+ * range. Over RDMK_MAX_RANGES the oldest are folded into w (posts up to
+ * them then count as read). Posts made a year before login count as read.
  *
  * Deviation from Lemmy (post_read, a row per post read, and read_comments
  * per post): ranges, as Discourse's last_read_post_number, so that the
@@ -293,8 +293,8 @@ rdmk_join_at(rdmk_board_t *b, int i)
 }
 
 // Sorts, joins what overlaps or touches, folds into w what reaches it, and
-// drops what expired; then keeps at most max_ranges (joining the closest)
-// and RDMK_MAX_RECENT. Readmark.svc does the same (marks.Normalize).
+// drops what expired; then keeps at most max_ranges (folding the oldest
+// into w) and RDMK_MAX_RECENT. Readmark.svc does the same (marks.Normalize).
 static void
 rdmk_normalize(rdmk_board_t *b, rdmk_time_t expire, int max_ranges)
 {
@@ -322,22 +322,8 @@ rdmk_normalize(rdmk_board_t *b, rdmk_time_t expire, int max_ranges)
     while (b->nrange && b->ranges[b->nrange - 1].hi <= expire)
         b->nrange--;
 
-    while (b->nrange > max_ranges) {
-        int best = -1;
-        uint64_t gap, best_gap = UINT64_MAX;
-
-        for (i = 0; i + 1 < b->nrange; i++) {
-            gap = (uint64_t)b->ranges[i].lo - b->ranges[i + 1].hi;
-            if (gap < best_gap)
-                best_gap = gap, best = i;
-        }
-        gap = (uint64_t)b->ranges[b->nrange - 1].lo - b->w;
-        if (b->w && gap < best_gap) {
-            rdmk_fold_oldest(b);
-            continue;
-        }
-        rdmk_join_at(b, best);
-    }
+    while (b->nrange > max_ranges)
+        rdmk_fold_oldest(b);
 
     qsort(b->recent, b->nrecent, sizeof(rdmk_seen_t), rdmk_cmp_recent);
     for (i = n = 0; i < b->nrecent; i++) {

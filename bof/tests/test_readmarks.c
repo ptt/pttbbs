@@ -180,15 +180,18 @@ test_normalize(void)
     EXPECT_INT(b.nrecent, 1);
     EXPECT_INT(b.recent[0].modified, 5);
 
-    // Over the limit: the closest join.
+    // Over the limit: the oldest fold into w, newest ranges stay disjoint.
     rdmk_add_range(&b, 1000, 1000);
     rdmk_add_range(&b, 1003, 1003);
     rdmk_add_range(&b, 2000, 2000);
     rdmk_normalize(&b, 0, 3);
+    EXPECT_INT(b.w, 600);
     EXPECT_INT(b.nrange, 3);
-    EXPECT_INT(b.ranges[1].lo, 1000);
-    EXPECT_INT(b.ranges[1].hi, 1003);
+    EXPECT_INT(b.ranges[1].lo, 1003);
+    EXPECT_INT(b.ranges[2].hi, 1000);
+    EXPECT(!rdmk_covered(&b, 1001));
     rdmk_normalize(&b, 0, 1);
+    EXPECT_INT(b.w, 1003);
     EXPECT_INT(b.nrange, 1);
     EXPECT_INT(b.ranges[0].hi, 2000);
     rdmk_board_clear(&b);
