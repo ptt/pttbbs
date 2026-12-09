@@ -198,6 +198,7 @@ int searchnewuser(int mode);
 int count_logins(int uid, int show);
 void invalid_board_permission_cache(const char *board);
 int save_board_header(int bid, const boardheader_t *bh);
+int save_board_header_sys(int bid, const boardheader_t *bh);
 int create_board_header(int bid, const boardheader_t *bh);
 int is_board_moderator(int);
 int apply_boards(int (*func)(boardheader_t *));

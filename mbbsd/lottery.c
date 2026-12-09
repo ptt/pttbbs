@@ -561,6 +561,8 @@ openticket(int bid)
     return 0;
 }
 
+/* Closes the board's lottery if its deadline has passed. Returns 0 if not due,
+ * 1 if closed, or -1 if closing failed. */
 static int
 stop_gamble(void)
 {
@@ -574,13 +576,13 @@ stop_gamble(void)
     // try closes it.
     int r = close_ticket(currboard);
     if (r < 0)
-	return 1;
+	return -1;
     if (r > 0)
 	lottery_mark(currbid, BRD_LOTTERY_CLOSED);
     if (bp->deprecated_endgamble) {
 	bp->deprecated_endgamble = 0;
 	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-	save_board_header(currbid, bp);
+	save_board_header_sys(currbid, bp);
     }
     return 1;
 }
@@ -594,8 +596,8 @@ join_gamble(int eng GCC_UNUSED, const fileheader_t * fhdr GCC_UNUSED,
 
     if (!HasBasicUserPerm(PERM_LOGINOK))
 	return DONOTHING;
-    if (stop_gamble()) {
-	vmsg("目前未舉辦或樂透已開獎");
+    if (stop_gamble() < 0) {
+	vmsg("系統忙碌中，請稍後再試。");
 	return DONOTHING;
     }
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
@@ -793,7 +795,7 @@ lottery_mark(int bid, int state)
     if (bp->lottery == state)
 	return;
     bp->lottery = state;
-    save_board_header(bid, bp);
+    save_board_header_sys(bid, bp);
 }
 
 int

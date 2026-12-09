@@ -125,12 +125,26 @@ getutmpmode(void)
 
 // Writes the board header of slot bid (.BRD and the board cache) through
 // BoF, which also tells the backend. 0, or -1.
+static int
+save_board_header_as(const bof_actor_t *actor, int bid, const boardheader_t *bh)
+{
+    bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = bh };
+    return bof_edit_community(actor, &req) == BOF_OK ? 0 : -1;
+}
+
 int
 save_board_header(int bid, const boardheader_t *bh)
 {
     bof_actor_t me = mbbsd_user_actor();
-    bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = bh };
-    return bof_edit_community(&me, &req) == BOF_OK ? 0 : -1;
+    return save_board_header_as(&me, bid, bh);
+}
+
+// Same as save_board_header(), without actor permission checks for system
+// state transitions (e.g. closing an expired lottery).
+int
+save_board_header_sys(int bid, const boardheader_t *bh)
+{
+    return save_board_header_as(NULL, bid, bh);
 }
 
 // The same for a new board: into the free slot bid, or with bid 0 after
