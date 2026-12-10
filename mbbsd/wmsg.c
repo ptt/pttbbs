@@ -16,12 +16,9 @@
 // As a result, the prompts should be less than IDLEN + 3.
 #define PROMPT_OFO          "丟%s:"
 #define PROMPT_STD          "丟%s:"
-#define PROMPT_ANGEL_AGAIN  "再問一次: "
-#define PROMPT_ANGEL_ANSWER "回答小主人: "
 #define PROMPT_TO           "訊息傳過去: "
 // PROMPT_VERIFY is apparently longer, so we'll do a safe trim.
 #define PROMPT_VERIFY       "丟%s: %s [Y/n]: "
-#define STR_ANGEL           "小天使"
 
 #define ERR_TARGET_NOT_ONLINE "糟糕! 對方已落跑了(不在站上)! "
 
@@ -65,17 +62,48 @@ iswritable_stat(const userinfo_t * uentp, int fri_stat)
             (fri_stat & HFM || uentp->wmsg != WMSG_FRIENDONLY));
 }
 
+/* Recipients whose water balls are not plain user to user (BBS: the
+ * angel), registered at start. */
+#define WMSG_MAX_RESOLVERS 4
+static const wmsg_resolver_t *wmsg_resolvers[WMSG_MAX_RESOLVERS];
+static int wmsg_nresolvers;
+
+void
+wmsg_register_resolver(const wmsg_resolver_t *r)
+{
+    assert(wmsg_nresolvers < WMSG_MAX_RESOLVERS);
+    if (wmsg_nresolvers < WMSG_MAX_RESOLVERS)
+        wmsg_resolvers[wmsg_nresolvers++] = r;
+}
+
+static const wmsg_resolver_t *
+resolver_by_flag(int flag)
+{
+    for (int i = 0; i < wmsg_nresolvers; i++)
+        if (wmsg_resolvers[i]->flag_msgmode(flag) >= 0)
+            return wmsg_resolvers[i];
+    return NULL;
+}
+
+static const wmsg_resolver_t *
+resolver_by_msgmode(int msgmode)
+{
+    for (int i = 0; i < wmsg_nresolvers; i++)
+        if (wmsg_resolvers[i]->owns_msgmode(msgmode))
+            return wmsg_resolvers[i];
+    return NULL;
+}
+
 /* Formats a wmsg as shown on the screen (one line with ANSI colors). */
 static void
 format_msg(char *buf, size_t sz, const msgque_t *msg)
 {
-    if (IS_ENABLED(CONFIG_ANGEL) && msg->msgmode == MSGMODE_TOANGEL) {
-        snprintf(buf, sz, ANSI_COLOR(1;37;46) "★%s" ANSI_COLOR(37;45)
-                 " %s " ANSI_RESET, msg->userid, msg->last_call_in);
-    } else {
-        snprintf(buf, sz, ANSI_COLOR(1;33;46) "★%s" ANSI_COLOR(37;45)
-                 " %s " ANSI_RESET, msg->userid, msg->last_call_in);
-    }
+    const wmsg_resolver_t *r = resolver_by_msgmode(msg->msgmode);
+    const char *color = r ? r->color(msg->msgmode) : NULL;
+
+    snprintf(buf, sz, "%s★%s" ANSI_COLOR(37;45) " %s " ANSI_RESET,
+             color ? color : ANSI_COLOR(1;33;46), msg->userid,
+             msg->last_call_in);
 }
 
 static void
@@ -168,12 +196,6 @@ wmsg_render_history_section(const water_t *w, int start_row, int max_rows, int s
     }
 }
 
-static inline int
-is_angel_msgmode(int mode)
-{
-    return (mode == MSGMODE_FROMANGEL || mode == MSGMODE_TOANGEL);
-}
-
 static userinfo_t *
 resolve_msg_sender(const msgque_t *msg)
 {
@@ -181,11 +203,9 @@ resolve_msg_sender(const msgque_t *msg)
         return NULL;
 
     const char *expected_id = msg->userid;
-    if (IS_ENABLED(CONFIG_ANGEL) && msg->msgmode == MSGMODE_FROMANGEL) {
-        if (!cuser.myangel[0])
-            return NULL;
-        expected_id = cuser.myangel;
-    }
+    const wmsg_resolver_t *r = resolver_by_msgmode(msg->msgmode);
+    if (r && !(expected_id = r->sender_userid(msg)))
+        return NULL;
 
     if (VALID_USHM_ENTRY(msg->uslot)) {
         userinfo_t *u = &SHM->uinfo[msg->uslot];
@@ -211,7 +231,7 @@ wmsg_render_tab_item(const water_t *w, bool is_selected, bool is_vertical)
     }
 
     userinfo_t *uin = w->uin;
-    if (uin && (w->pid != uin->pid || (!is_angel_msgmode(w->msg[0].msgmode) && w->userid[0] != uin->userid[0])))
+    if (uin && (w->pid != uin->pid || (!resolver_by_msgmode(w->msg[0].msgmode) && w->userid[0] != uin->userid[0])))
         uin = NULL;
     if (!uin && w->count > 0) {
         int last_idx = (w->top - 1 + MAX_REVIEW) % MAX_REVIEW;
@@ -226,11 +246,11 @@ wmsg_render_tab_item(const water_t *w, bool is_selected, bool is_vertical)
     char online_mark = uin ? ' ' : (is_vertical ? 'x' : '#');
 
     char dispname[STRLEN];
-    if (IS_ENABLED(CONFIG_ANGEL) && is_angel_msgmode(w->msg[0].msgmode) && !mbs_strstr(w->userid, STR_ANGEL)) {
-        snprintf(dispname, sizeof(dispname), "★小主人 %s", w->userid);
-    } else {
+    const wmsg_resolver_t *r = resolver_by_msgmode(w->msg[0].msgmode);
+    if (r)
+        r->tab_name(w, dispname, sizeof(dispname));
+    else
         STRLCPY(dispname, w->userid);
-    }
 
     if (is_vertical) {
         const char *color = is_selected ? ANSI_COLOR(1;45) : ANSI_COLOR(1;44);
@@ -253,11 +273,11 @@ ofo_water_scr(const water_t *tw, int which, char type)
 
     move(0, 0);
     clrtoeol();
-    if (IS_ENABLED(CONFIG_ANGEL) && is_angel_msgmode(tw->msg[0].msgmode)) {
-        if (mbs_strstr(tw->userid, STR_ANGEL))
-            outs(PROMPT_ANGEL_AGAIN);
-        else
-            outs(PROMPT_ANGEL_ANSWER);
+    const wmsg_resolver_t *r = resolver_by_msgmode(tw->msg[0].msgmode);
+    if (r) {
+        const char *prompt;
+        r->reply(tw->msg[0].msgmode, tw->userid, true, &prompt);
+        outs(prompt);
     } else {
         prints(PROMPT_OFO, tw->userid);
     }
@@ -282,7 +302,7 @@ ofo_init_screen(void)
 
         if (swater[i]->uin &&
             (swater[i]->pid != swater[i]->uin->pid ||
-             (!is_angel_msgmode(swater[i]->msg[0].msgmode) &&
+             (!resolver_by_msgmode(swater[i]->msg[0].msgmode) &&
               swater[i]->userid[0] != swater[i]->uin->userid[0])))
             swater[i]->uin = NULL;
         if (!swater[i]->uin && swater[i]->count > 0) {
@@ -328,14 +348,12 @@ ofo_switch_user(int delta)
 static int
 ofo_get_confirm_mode(const water_t *tw, char *genbuf, size_t sz)
 {
-    if (IS_ENABLED(CONFIG_ANGEL) && is_angel_msgmode(tw->msg[0].msgmode)) {
-        if (mbs_strstr(tw->userid, STR_ANGEL)) {
-            strlcpy(genbuf, PROMPT_ANGEL_AGAIN, sz);
-            return WMSG_CONFIRM_ANGEL;
-        } else {
-            strlcpy(genbuf, PROMPT_ANGEL_ANSWER, sz);
-            return WMSG_CONFIRM_ANSWER;
-        }
+    const wmsg_resolver_t *r = resolver_by_msgmode(tw->msg[0].msgmode);
+    if (r) {
+        const char *prompt;
+        int flag = r->reply(tw->msg[0].msgmode, tw->userid, true, &prompt);
+        strlcpy(genbuf, prompt, sz);
+        return flag;
     }
     snprintf(genbuf, sz, PROMPT_OFO, tw->userid);
     return WMSG_CONFIRM;
@@ -433,30 +451,15 @@ ofo_my_write(void)
  *               flag = WMSG_PREEDIT, 1 otherwise
  * 5. 丟訊息     flag = WMSG_GENERAL, 0
  * 6. ofo_my_write  flag = WMSG_CONFIRM, 4 (pre-edit but confirm)
- * 7. (when IS_ENABLED(CONFIG_ANGEL))
- *    呼叫小天使 flag = WMSG_ANGEL,   5 (id = STR_ANGEL)
- * 8. (when IS_ENABLED(CONFIG_ANGEL))
- *    回答小主人 flag = WMSG_ANSWER,  6 (隱藏 id)
- * 9. (when IS_ENABLED(CONFIG_ANGEL))
- *    呼叫小天使 flag = WMSG_CONFIRM_ANGEL, 7 (pre-edit)
- * 10. (when IS_ENABLED(CONFIG_ANGEL))
- *    回答小主人 flag = WMSG_CONFIRM_ANSWER, 8 (pre-edit)
+ * 7. the flags of a resolver (wmsg_resolver_t, e.g. the angel)
  */
 static inline int
 wmsg_flag_to_msgmode(int flag)
 {
-    switch (flag) {
-    case WMSG_ANGEL:
-    case WMSG_CONFIRM_ANGEL:
-        return IS_ENABLED(CONFIG_ANGEL) ? MSGMODE_TOANGEL : MSGMODE_WRITE;
-    case WMSG_ANSWER:
-    case WMSG_CONFIRM_ANSWER:
-        return IS_ENABLED(CONFIG_ANGEL) ? MSGMODE_FROMANGEL : MSGMODE_WRITE;
-    case WMSG_ALOHA:
-        return MSGMODE_ALOHA;
-    default:
-        return MSGMODE_WRITE;
-    }
+    const wmsg_resolver_t *r = resolver_by_flag(flag);
+    if (r)
+        return r->flag_msgmode(flag);
+    return flag == WMSG_ALOHA ? MSGMODE_ALOHA : MSGMODE_WRITE;
 }
 
 static void
@@ -508,14 +511,10 @@ my_write_get_input(const char *prompt, char *msg, size_t msg_size,
         int i = (water_which->top - watermode + MAX_REVIEW) % MAX_REVIEW;
         userinfo_t *sender = resolve_msg_sender(&water_which->msg[i]);
         *uin_out = sender;
-        if (IS_ENABLED(CONFIG_ANGEL)) {
-            if (water_which->msg[i].msgmode == MSGMODE_FROMANGEL)
-                *flag_out = WMSG_ANGEL;
-            else if (water_which->msg[i].msgmode == MSGMODE_TOANGEL)
-                *flag_out = WMSG_ANSWER;
-            else
-                *flag_out = WMSG_GENERAL;
-        }
+        int mode = water_which->msg[i].msgmode;
+        const wmsg_resolver_t *r = resolver_by_msgmode(mode);
+        const char *unused;
+        *flag_out = r ? r->reply(mode, NULL, false, &unused) : WMSG_GENERAL;
         strlcpy(destid, water_which->msg[i].userid, IDLEN + 1);
     }
     return true;
@@ -524,11 +523,8 @@ my_write_get_input(const char *prompt, char *msg, size_t msg_size,
 static bool
 my_write_confirm_send(int flag, const char *destid, const char *msg, userinfo_t *uin)
 {
-    bool is_confirm_needed = (
-        flag == WMSG_GENERAL || flag == WMSG_CONFIRM ||
-        (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_ANSWER ||
-                       flag == WMSG_CONFIRM_ANGEL || flag == WMSG_CONFIRM_ANSWER))
-    );
+    bool is_confirm_needed = (flag == WMSG_GENERAL || flag == WMSG_CONFIRM ||
+                              resolver_by_flag(flag));
 
     if (is_confirm_needed && uin && *uin->userid) {
         // The PROMPT_VERIFY could be longer so we should truncate.
@@ -551,17 +547,10 @@ my_write_validate_recipient(int flag, const char *destid, const userinfo_t *uin)
     if (!uin || !*uin->userid)
         return false;
 
-    if (strcasecmp(destid, uin->userid) != 0) {
-        if (!IS_ENABLED(CONFIG_ANGEL) || (flag != WMSG_ANGEL && flag != WMSG_CONFIRM_ANGEL))
-            return false;
-    }
-
-    if (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_CONFIRM_ANGEL)) {
-        if (strcasecmp(cuser.myangel, uin->userid) != 0 || uin->angelpause >= ANGELPAUSE_REJALL)
-            return false;
-    }
-
-    return true;
+    const wmsg_resolver_t *r = resolver_by_flag(flag);
+    if (r)
+        return r->valid(flag, destid, uin);
+    return strcasecmp(destid, uin->userid) == 0;
 }
 
 static bool
@@ -582,16 +571,11 @@ my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
 {
     if (flag == WMSG_ALOHA)
         return false;
-    if (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_CONFIRM_ANGEL)) {
-        if (angel_reject_me(uin))
-            return true;
-    }
+    const wmsg_resolver_t *r = resolver_by_flag(flag);
+    if (r)
+        return r->rejected(flag, uin);
 
     if (HasUserPerm(PERM_SYSOP))
-        return false;
-
-    if (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_ANSWER ||
-                      flag == WMSG_CONFIRM_ANGEL || flag == WMSG_CONFIRM_ANSWER))
         return false;
 
     if (uin->wmsg == WMSG_ANTIWB || uin->wmsg == WMSG_DISABLE)
@@ -614,14 +598,11 @@ my_write_deliver(int flag, const char *msg, userinfo_t *uin)
         return;
 
     char from_id[IDLEN + 1];
-    if (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANSWER || flag == WMSG_CONFIRM_ANSWER)) {
-        angel_load_my_fullnick(from_id, sizeof(from_id));
-    } else {
+    const wmsg_resolver_t *r = resolver_by_flag(flag);
+    if (r)
+        r->from_id(flag, from_id, sizeof(from_id));
+    else
         STRLCPY(from_id, cuser.userid);
-    }
-
-    if (IS_ENABLED(CONFIG_ANGEL) && flag == WMSG_ANGEL)
-        angel_log_msg_to_angel();
 
     int my_slot = currutmp ? get_utmp_slot(currutmp) : -1;
     int msgmode = wmsg_flag_to_msgmode(flag);
@@ -630,8 +611,8 @@ my_write_deliver(int flag, const char *msg, userinfo_t *uin)
     if (flag == WMSG_ALOHA)
         return;
 
-    if (res >= 0 && msgmode == MSGMODE_TOANGEL)
-        angel_notify_activity(uin->uid);
+    if (r)
+        r->sent(flag, uin, res);
 
     if (res < 0) {
         if (res == -5 || !ipc_is_connected()) {
@@ -654,11 +635,9 @@ int
 my_write(pid_t pid, const char *prompt, const char *id, int flag, userinfo_t *puin)
 {
     userinfo_t *uin = puin;
-    if (!uin && IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_CONFIRM_ANGEL)) {
-        userinfo_t *cand = search_ulist_userid(cuser.myangel);
-        if (cand && (pid <= 0 || cand->pid == pid))
-            uin = cand;
-    }
+    const wmsg_resolver_t *r = resolver_by_flag(flag);
+    if (!uin && r)
+        uin = r->find(flag, pid);
     if (!uin && id && *id) {
         userinfo_t *cand = search_ulist_userid(id);
         if (cand && (pid <= 0 || cand->pid == pid))
@@ -668,8 +647,7 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag, userinfo_t *pu
     STRLCPY(destid, id);
     check_water_init();
 
-    bool is_interactive = (flag == WMSG_GENERAL ||
-                           (IS_ENABLED(CONFIG_ANGEL) && (flag == WMSG_ANGEL || flag == WMSG_ANSWER)));
+    bool is_interactive = (flag == WMSG_GENERAL || (r && r->interactive(flag)));
 
     if (is_interactive &&
         !ipc_is_connected() && ipc_check_reconnect() < 0) {
@@ -956,18 +934,9 @@ wmsg_handle_ctrl_r_default(int ch)
         const char *prompt = NULL;
         int flag = WMSG_GENERAL;
 
-        if (IS_ENABLED(CONFIG_ANGEL)) {
-            switch (msgmode) {
-            case MSGMODE_FROMANGEL:
-                prompt = PROMPT_ANGEL_AGAIN;
-                flag = WMSG_ANGEL;
-                break;
-            case MSGMODE_TOANGEL:
-                prompt = PROMPT_ANGEL_ANSWER;
-                flag = WMSG_ANSWER;
-                break;
-            }
-        }
+        const wmsg_resolver_t *r = resolver_by_msgmode(msgmode);
+        if (r)
+            flag = r->reply(msgmode, NULL, false, &prompt);
 
         if (!prompt)
             prompt = PROMPT_TO;
@@ -1119,22 +1088,13 @@ is_swater_compatible(const water_t *w, const msgque_t *msg)
     if (w->pid != msg->pid)
         return 0;
 
-    if (!IS_ENABLED(CONFIG_ANGEL))
-        return 1;
-
     if (w->count == 0 && w->msg[0].msgmode == 0)
         return 1;
 
-    if (is_angel_msgmode(w->msg[0].msgmode) != is_angel_msgmode(msg->msgmode))
+    const wmsg_resolver_t *r = resolver_by_msgmode(w->msg[0].msgmode);
+    if (r != resolver_by_msgmode(msg->msgmode))
         return 0;
-
-    if (is_angel_msgmode(msg->msgmode)) {
-        bool w_is_master_side = (mbs_strstr(w->userid, STR_ANGEL) != NULL);
-        bool msg_is_master_side = (mbs_strstr(msg->userid, STR_ANGEL) != NULL);
-        return w_is_master_side == msg_is_master_side;
-    }
-
-    return 1;
+    return r ? r->same_session(w, msg) : 1;
 }
 
 /* Locate or allocate a swater session slot, promoting it to swater[0] */

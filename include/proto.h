@@ -31,15 +31,13 @@ int a_angelmsg2(void);
 int a_angelreport(void);
 int a_angelreload(void);
 
-int angel_reject_me(userinfo_t * uin);
 void angel_register_new(const char *userid);
-void angel_notify_activity(int angel_uid);
 void angel_log_order_song(const char *angel_nick);
-void angel_log_msg_to_angel(void);
 const char *angel_order_song(char *receiver, size_t sz_receiver);
 void CallAngel(void);
 void angel_toggle_pause();
 void angel_load_my_fullnick(char *buf, int szbuf); // full nick!
+void angel_init_hooks(void);
 const char *angel_get_nick();
 void pressanykey_or_callangel(void) EXCLUDES_ABORT_BLOCK;
 #define PRESSANYKEY() pressanykey_or_callangel()
@@ -446,6 +444,29 @@ void oend_frame(void);
 
 // wmsg hotkeys processor
 void wmsg_init_hooks(void);
+
+/* BBS: a kind of recipient whose water balls are not plain user to user
+ * (the angel: angel.c). It owns its WMSG_* flags and msgmodes; wmsg.c asks
+ * it wherever those differ. Every hook must be set. */
+typedef struct wmsg_resolver_t {
+    int (*flag_msgmode)(int flag);       /* sent as; -1: not its flag */
+    bool (*owns_msgmode)(int msgmode);
+    bool (*interactive)(int flag);       /* asks for the text */
+    /* Replying to msgmode (by the session's userid; NULL: by msgmode
+     * alone): the flag, and the prompt. */
+    int (*reply)(int msgmode, const char *userid, bool confirm,
+                 const char **prompt);
+    const char *(*sender_userid)(const msgque_t *msg);  /* NULL: unknown */
+    const char *(*color)(int msgmode);   /* NULL: as any wmsg */
+    void (*tab_name)(const water_t *w, char *buf, size_t sz);
+    bool (*same_session)(const water_t *w, const msgque_t *msg);
+    userinfo_t *(*find)(int flag, pid_t pid);  /* NULL: by userid */
+    bool (*valid)(int flag, const char *destid, const userinfo_t *uin);
+    bool (*rejected)(int flag, userinfo_t *uin);
+    void (*from_id)(int flag, char *buf, size_t sz);  /* shown as */
+    void (*sent)(int flag, userinfo_t *uin, int res);
+} wmsg_resolver_t;
+void wmsg_register_resolver(const wmsg_resolver_t *r);
 void talk_init_hooks(void);
 
 #include "ipc.h"

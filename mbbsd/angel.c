@@ -76,7 +76,7 @@ angel_register_new(const char *userid) {
 }
 
 // The master (me) sent a message to angel angel_uid.
-void
+static void
 angel_notify_activity(int angel_uid) {
     static time4_t t = 0;
     time4_t tick;
@@ -475,7 +475,7 @@ angel_log_order_song(const char *angel_nick) {
     pwcuPlayAngel();
 }
 
-void
+static void
 angel_log_msg_to_angel(void) {
     if (time4_gt(cuser.timeplayangel, cuser.timesetangel)) {
         // Try to avoid mass logs
@@ -564,7 +564,7 @@ int a_angelreport() {
     return 0;
 }
 
-inline int
+static int
 angel_reject_me(userinfo_t * uin){
     if (!currutmp || !uin)
         return 0;
@@ -926,18 +926,169 @@ pressanykey_or_callangel(){
     clrtoeol();
 }
 
+/////////////////////////////////////////////////////////////////////////////
+// Water balls to and from the angel (wmsg_resolver_t)
+
+// As the master sees the angel: its nick and STR_ANGEL (angel_load_my_fullnick).
+#define STR_ANGEL           "小天使"
+#define PROMPT_ANGEL_AGAIN  "再問一次: "
+#define PROMPT_ANGEL_ANSWER "回答小主人: "
+
+static bool
+angel_wmsg_to_angel(int flag)
+{
+    return flag == WMSG_ANGEL || flag == WMSG_CONFIRM_ANGEL;
+}
+
+static int
+angel_wmsg_flag_msgmode(int flag)
+{
+    switch (flag) {
+    case WMSG_ANGEL:
+    case WMSG_CONFIRM_ANGEL:
+        return MSGMODE_TOANGEL;
+    case WMSG_ANSWER:
+    case WMSG_CONFIRM_ANSWER:
+        return MSGMODE_FROMANGEL;
+    }
+    return -1;
+}
+
+static bool
+angel_wmsg_owns_msgmode(int msgmode)
+{
+    return msgmode == MSGMODE_FROMANGEL || msgmode == MSGMODE_TOANGEL;
+}
+
+static bool
+angel_wmsg_interactive(int flag)
+{
+    return flag == WMSG_ANGEL || flag == WMSG_ANSWER;
+}
+
+// The master's session holds the angel's nick (with STR_ANGEL).
+static int
+angel_wmsg_reply(int msgmode, const char *userid, bool confirm,
+                 const char **prompt)
+{
+    bool to_angel = userid ? mbs_strstr(userid, STR_ANGEL) != NULL
+                           : msgmode == MSGMODE_FROMANGEL;
+    *prompt = to_angel ? PROMPT_ANGEL_AGAIN : PROMPT_ANGEL_ANSWER;
+    if (to_angel)
+        return confirm ? WMSG_CONFIRM_ANGEL : WMSG_ANGEL;
+    return confirm ? WMSG_CONFIRM_ANSWER : WMSG_ANSWER;
+}
+
+// From the angel: the nick is shown, my angel is who sent it.
+static const char *
+angel_wmsg_sender_userid(const msgque_t *msg)
+{
+    if (msg->msgmode != MSGMODE_FROMANGEL)
+        return msg->userid;
+    return cuser.myangel[0] ? cuser.myangel : NULL;
+}
+
+static const char *
+angel_wmsg_color(int msgmode)
+{
+    return msgmode == MSGMODE_TOANGEL ? ANSI_COLOR(1;37;46) : NULL;
+}
+
+static void
+angel_wmsg_tab_name(const water_t *w, char *buf, size_t sz)
+{
+    if (!mbs_strstr(w->userid, STR_ANGEL))
+        snprintf(buf, sz, "★小主人 %s", w->userid);
+    else
+        strlcpy(buf, w->userid, sz);
+}
+
+// The master's and the angel's sides of one pid stay apart.
+static bool
+angel_wmsg_same_session(const water_t *w, const msgque_t *msg)
+{
+    return (mbs_strstr(w->userid, STR_ANGEL) != NULL) ==
+           (mbs_strstr(msg->userid, STR_ANGEL) != NULL);
+}
+
+static userinfo_t *
+angel_wmsg_find(int flag, pid_t pid)
+{
+    userinfo_t *cand;
+
+    if (!angel_wmsg_to_angel(flag))
+        return NULL;
+    cand = search_ulist_userid(cuser.myangel);
+    return cand && (pid <= 0 || cand->pid == pid) ? cand : NULL;
+}
+
+// To the angel destid is its nick, not its userid.
+static bool
+angel_wmsg_valid(int flag, const char *destid, const userinfo_t *uin)
+{
+    if (angel_wmsg_to_angel(flag))
+        return strcasecmp(cuser.myangel, uin->userid) == 0 &&
+               uin->angelpause < ANGELPAUSE_REJALL;
+    return strcasecmp(destid, uin->userid) == 0;
+}
+
+// The angel's pager does not apply, only its blacklist.
+static bool
+angel_wmsg_rejected(int flag, userinfo_t *uin)
+{
+    return angel_wmsg_to_angel(flag) && angel_reject_me(uin);
+}
+
+static void
+angel_wmsg_from_id(int flag, char *buf, size_t sz)
+{
+    if (flag == WMSG_ANSWER || flag == WMSG_CONFIRM_ANSWER)
+        angel_load_my_fullnick(buf, (int)sz);
+    else
+        strlcpy(buf, cuser.userid, sz);
+}
+
+static void
+angel_wmsg_sent(int flag, userinfo_t *uin, int res)
+{
+    if (flag == WMSG_ANGEL)
+        angel_log_msg_to_angel();
+    if (res >= 0 && angel_wmsg_to_angel(flag))
+        angel_notify_activity(uin->uid);
+}
+
+static const wmsg_resolver_t angel_wmsg = {
+    .flag_msgmode = angel_wmsg_flag_msgmode,
+    .owns_msgmode = angel_wmsg_owns_msgmode,
+    .interactive = angel_wmsg_interactive,
+    .reply = angel_wmsg_reply,
+    .sender_userid = angel_wmsg_sender_userid,
+    .color = angel_wmsg_color,
+    .tab_name = angel_wmsg_tab_name,
+    .same_session = angel_wmsg_same_session,
+    .find = angel_wmsg_find,
+    .valid = angel_wmsg_valid,
+    .rejected = angel_wmsg_rejected,
+    .from_id = angel_wmsg_from_id,
+    .sent = angel_wmsg_sent,
+};
+
+void
+angel_init_hooks(void)
+{
+    wmsg_register_resolver(&angel_wmsg);
+}
+
 #else  // !CONFIG_ANGEL
 
-int angel_reject_me(userinfo_t *uin GCC_UNUSED) { return 0; }
 void angel_register_new(const char *userid GCC_UNUSED) { }
-void angel_notify_activity(int angel_uid GCC_UNUSED) { }
 void angel_log_order_song(const char *angel_nick GCC_UNUSED) { }
-void angel_log_msg_to_angel(void) {}
 const char *angel_order_song(char *receiver GCC_UNUSED, size_t sz_receiver GCC_UNUSED) {
     return ""; }
 void CallAngel(void) {}
 void angel_toggle_pause(void) {}
 void angel_load_my_fullnick(char *buf GCC_UNUSED, int szbuf GCC_UNUSED) { }
+void angel_init_hooks(void) { }
 const char *angel_get_nick(void) { return ""; }
 void pressanykey_or_callangel(void){ pressanykey(); }
 
