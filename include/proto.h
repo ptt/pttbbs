@@ -170,21 +170,6 @@ void brc_addlist(const char* fname, time4_t modified);
 void brc_update(void);
 void brc_toggle_all_read(int bid, int is_all_read);
 void brc_toggle_read(int bid, time4_t newtime);
-int brc_uses_readmark(void);
-#if IS_ENABLED(CONFIG_READMARK) || IS_ENABLED(CONFIG_READMARK_TEST)
-/* brc.c, for the persons not on the read marks */
-int brc3_board_record(int bid, const char **p);
-int brc3_initialize(void);
-void brc3_finalize(void);
-int brc3_initial_board(const char *boardname);
-int brc3_unread(int bid, const char *fname, time4_t modified);
-int brc3_unread_time(int bid, time4_t ftime, time4_t modified);
-int brc3_search_read(int bid, time4_t ftime, int forward, time4_t *result);
-void brc3_addlist(const char *fname, time4_t modified);
-void brc3_update(void);
-void brc3_toggle_all_read(int bid, int is_all_read);
-void brc3_toggle_read(int bid, time4_t newtime);
-#endif
 
 /* cache */
 unsigned int getutmpmode(void);

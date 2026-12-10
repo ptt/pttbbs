@@ -15,11 +15,11 @@
 // at most MaxBytes: a save drops the boards read least lately beyond. The
 // boards of the persons seen lately are kept in memory (personCache), as
 // people come back often. Saves are synced every Options.SyncEvery, as
-// brc.c never syncs. The WAL may be on a tmpfs (Options.WALDir) so that
-// other writers to the disk do not stall commits; the memtable is then
-// flushed every Options.FlushEvery, bounding what a machine crash loses. The read records of brc.c (.brc3) newer than those
-// merged are merged as a person comes (Unread, Load), so people move
-// between the two at any time.
+// the old .brc3 never synced. The WAL may be on a tmpfs (Options.WALDir)
+// so that other writers to the disk do not stall commits; the memtable is
+// then flushed every Options.FlushEvery, bounding what a machine crash
+// loses. The old read records (.brc3) newer than those merged are merged
+// as a person comes (Unread, Load), for a site moving over.
 package store
 
 import (
@@ -94,7 +94,7 @@ type Options struct {
 	OldWALDirs []string
 	// FlushEvery flushes the memtable if written (0: when full only).
 	FlushEvery time.Duration
-	// BRCFile is the .brc3 of userid (as registered) that brc.c reads, ""
+	// BRCFile is the old .brc3 of userid (as registered), ""
 	// if none; nil merges none.
 	BRCFile func(userid string) string
 	// OnBRCMerge, if not nil, is told each .brc3 merged as a person comes:
@@ -594,17 +594,8 @@ func (s *Store) Import(id string, published uint32, boards []marks.Board) error 
 	return s.save(id, published, boards, pebble.NoSync, 0)
 }
 
-// ImportBRC3 merges read records of brc.c (as a .brc3), counted as the
-// .brc3 of now so that the file is not merged again. Not synced: the
-// .brc3 is the original, merged again if a crash loses this.
-// It returns the boards merged.
-func (s *Store) ImportBRC3(id string, published uint32, brc3 []byte) (int, error) {
-	boards := marks.FromBRC3(brc3, s.expire())
-	return len(boards), s.save(id, published, boards, pebble.NoSync, uint32(s.now().Unix()))
-}
-
-// syncBRC merges the .brc3 of userid if newer than the one merged last
-// (not synced, as ImportBRC3).
+// syncBRC merges the .brc3 of userid if newer than the one merged last.
+// Not synced: the .brc3 is the original, merged again if a crash loses it.
 func (s *Store) syncBRC(id string, published uint32) error {
 	if s.opts.BRCFile == nil || !ValidUser(id) {
 		return nil

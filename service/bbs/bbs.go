@@ -357,8 +357,9 @@ func SvcTmpPath(name string) string {
 	return C.GoString(C.get_dir_svc_tmp()) + "/" + name
 }
 
-// BRCPaths returns where mbbsd/brc.c keeps the read records of userid (as
-// registered): in BRCSTORE_DIR, and in the home; relative to BBSHOME.
+// BRCPaths returns where the old read records (.brc3, before the read
+// marks) of userid (as registered) are: in BRCSTORE_DIR, and in the home;
+// relative to BBSHOME.
 func BRCPaths(userid string) (store, home string) {
 	cid := C.CString(userid)
 	defer C.free(unsafe.Pointer(cid))

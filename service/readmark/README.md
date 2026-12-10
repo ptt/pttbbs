@@ -1,12 +1,12 @@
 # readmark.svc
 
-readmark.svc keeps the read marks of people with `CONFIG_READMARK`: which
-posts of each board a person has read (Lemmy's `post_read`), and which
-were changed (commented) since. The model and the session side are in
-BoF (`bof/readmarks.c`); readmark.svc stores and merges them in a Pebble
-database under `$BBSHOME/db/readmark.db/`. Without `CONFIG_READMARK` the
-BBS keeps its old read records (`mbbsd/brc.c`, `.brc3`); the steps to move
-over (and back) are in `UPDATING.md` ("readmark").
+readmark.svc keeps the read marks of the BBS: which posts of each board a
+person has read (Lemmy's `post_read`), and which were changed (commented)
+since. The model and the session side are in BoF (`bof/readmarks.c`);
+readmark.svc stores and merges them in a Pebble database under
+`$BBSHOME/db/readmark.db/`. The BBS needs it (`shmctl init` starts it);
+moving a site over from the old read records (`.brc3`) is in
+`UPDATING.md` ("readmark").
 
 It is a service rather than a file in each home so that sessions of one
 person merge instead of overwriting each other, the board list needs only
@@ -90,7 +90,6 @@ One request per connection on `$BBSHOME/run/readmark.svc.sock`; errors are
 | `LOAD_BOARD <userid> <published> <bid>` | `OK <n>` + the board (`n` 0: none) |
 | `UNREAD_BOARDS <userid> <published>` | `OK <n>` + `t0`, `nboards`, the bits |
 | `SAVE <userid> <published> <n> [nosync]` + n | `OK 0` (merged per board) |
-| `IMPORT_BRC3 <userid> <published> <n>` + n | `OK 0` (a `.brc3`, merged) |
 | `SYNC` | `OK 0` (after `nosync` saves) |
 | `DELETE <userid>` | `OK 0` (an account purged) |
 | `RENAME <from> <to>` | `OK 0` (what `to` had is dropped) |
@@ -99,16 +98,13 @@ One request per connection on `$BBSHOME/run/readmark.svc.sock`; errors are
 
 `published` 0 is "not known": it neither checks nor drops.
 
-## brc (`.brc3`)
+## The old read records (`.brc3`)
 
-`readmark.ctl import-brc3` converts the read records of `brc.c` into read
-marks. While a site moves over (`readmark_percent`), readmark.svc also
-merges a person's `.brc3` (brcstore first) when it is newer than the one
-merged last, as the person comes, so people may move between the two at
-any time. `export-brc3` writes the read marks back as `.brc3` to go back.
-With `CONFIG_READMARK_TEST`, sessions on brc ask readmark.svc what they
-would (and drop the answers) and merge their boards into it at the end,
-to try the load first.
+`readmark.ctl import-brc3` converts the read records of the old mbbsd
+(`.brc3`, brcstore first) into read marks. readmark.svc also merges a
+person's `.brc3` when it is newer than the one merged last, as the person
+comes, so what an old mbbsd wrote after the import is not lost. There is
+no way back to `.brc3`.
 
 ## readmark.ctl
 
@@ -116,8 +112,7 @@ to try the load first.
 readmark.ctl ping | metrics
 readmark.ctl dump <userid>              # from readmark.svc
 readmark.ctl delete <userid>; readmark.ctl rename <from> <to>
-readmark.ctl import-brc3 [-files] [-brcstore dir] (-all | <userid>...)
-readmark.ctl export-brc3 [-dry-run] [-brcstore dir] (-percent N | -all | <userid>...)
+readmark.ctl import-brc3 [-brcstore dir] (-all | <userid>...)
 readmark.ctl backup [name]
 readmark.ctl daily-backup              # for cron, see [backup] of sample/etc/readmark.svc.conf
 readmark.ctl verify-backup <dir>
@@ -154,8 +149,7 @@ account of that userid.
 - **Lost reads.** A session saves when it ends: a session killed without
   ending loses what it read. With the WAL on a tmpfs, a machine crash
   loses up to `flush-interval` of saves; otherwise up to `sync-interval`.
-- **brc.** `.brc3` keeps 80 posts a board, so going back to brc
-  (`export-brc3`) counts older posts as read. Read marks do not read a
-  `.brc3` unless readmark.svc merges it (above) or it is imported.
+- **.brc3.** Read marks do not read a `.brc3` unless readmark.svc
+  merges it (above) or it is imported.
 - **One layout.** A database of an older layout is refused at start: move
   it away and import again (`UPDATING.md`).

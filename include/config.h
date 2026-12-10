@@ -792,21 +792,6 @@
 #define CONFIG_MAILBOX 1
 #endif
 
-/* CONFIG_READMARK: readmark.svc keeps the read marks of BoF
- * (bof/readmarks.c), which mbbsd uses (mbbsd/readmarks.c) instead of the
- * read records of mbbsd/brc.c (.brc3, BRCSTORE). Convert first with
- * readmark.ctl import-brc3. Off by default. Only the sessions whose
- * usernum % 100 is below the SHM variable readmark_percent use it (shmctl
- * setglobal readmark_percent <0-100>), READMARK_PERCENT when SHM is made. */
-#ifndef READMARK_PERCENT
-#define READMARK_PERCENT 100
-#endif
-
-/* CONFIG_READMARK_TEST: the sessions on the read records of brc.c also ask
- * readmark.svc what they would with the read marks, dropping the answers,
- * and merge the boards they entered into it at the end: readmark.svc gets
- * the load (and up to date marks) before people use it. */
-
 /* CONFIG_NEST: nest.svc keeps the posts, comments and votes, and the
  * files of the boards are its cache: BoF uses its backend
  * (bof_community_nest) unless pttbbs.conf names another. Everything goes

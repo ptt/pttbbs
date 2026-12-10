@@ -186,8 +186,7 @@ keeping the BBS working exactly as before:
    digest is a directory of the gem area (gem.svc), as Lemmy has none.
 3. **Comments, reports, modlog** *(done)*.
 4. **Listings** -- the post list and the read marks *(done)*; mbbsd
-   uses them with `CONFIG_READMARK`, else its own read records
-   (`mbbsd/brc.c`).
+   uses them (readmark.svc keeps the marks).
 5. **Storage virtualization** -- the files backend behind it *(done)*;
    `pttbbs.conf` picks the default backend (`BOF_DEFAULT_COMMUNITY`). The
    `nest.svc` backend (`bof/nest/`) is there, off unless a site turns

@@ -8,7 +8,7 @@ SCRIPT_DIR := $(SRCROOT)/mk
 #######################################################################
 
 PROG      := mbbsd
-COREOBJS  := bbs.o gem.o read.o board.o brc.o readmarks.o mail.o record.o fav.o \
+COREOBJS  := bbs.o gem.o read.o board.o readmarks.o mail.o record.o fav.o \
 	     livepost.o
 ABUSEOBJS := captcha.o contentcheck.o
 ACCOBJS   := user.o acl.o register.o passwd.o emaildb.o
@@ -97,7 +97,7 @@ OBJS     += recover.o register_sms.o \
 	    verifydb.o verifydb_info.o verifydb_search.o
 endif
 
-TEST_PROGS = test_brc test_pfterm test_mime test_wrap
+TEST_PROGS = test_pfterm test_mime test_wrap
 
 #######################################################################
 # variables

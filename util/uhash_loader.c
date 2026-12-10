@@ -33,7 +33,6 @@ void load_uhash(void) {
         SHM->number = SHM->loaded = 0;
         SHM->version = SHM_VERSION;
         SHM->size    = sizeof(SHM_t);
-        SHM->GV1.e.readmark_percent = READMARK_PERCENT;
 
         // Always initialize the mutex, even if without USE_PTHREAD_MUTEX_PASSWD
         pthread_mutexattr_t attr;

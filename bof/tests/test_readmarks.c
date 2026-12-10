@@ -39,6 +39,131 @@ fake_list(uint32_t bid, rdmk_time_t lo, rdmk_time_t *out, int max,
     return n;
 }
 
+static size_t
+rdmk_board_size(const rdmk_board_t *b)
+{
+    return RDMK_HDR_SIZE + (size_t)b->nrange * RDMK_RANGE_SIZE +
+           (size_t)b->nrecent * RDMK_SEEN_SIZE +
+           (b->ntoggle ? 2 + (size_t)b->ntoggle * RDMK_TOGGLE_SIZE : 0);
+}
+
+// readmark.svc in the process: the boards of each person, merged on SAVE.
+#define FAKE_MAX 8
+static struct {
+    char id[IDLEN + 1];
+    rdmk_time_t pub;
+    rdmk_set_t marks;
+} fake_kept[FAKE_MAX];
+static int fake_nkept;
+
+static void
+fake_reset(void)
+{
+    for (int i = 0; i < fake_nkept; i++)
+        rdmk_set_free(&fake_kept[i].marks);
+    memset(fake_kept, 0, sizeof(fake_kept));
+    fake_nkept = 0;
+}
+
+static int
+fake_find(const char *id)
+{
+    for (int i = 0; i < fake_nkept; i++)
+        if (strcasecmp(fake_kept[i].id, id) == 0)
+            return i;
+    return -1;
+}
+
+static void
+fake_drop(const char *id)
+{
+    int i = fake_find(id);
+    if (i < 0)
+        return;
+    rdmk_set_free(&fake_kept[i].marks);
+    fake_kept[i] = fake_kept[--fake_nkept];
+    memset(&fake_kept[fake_nkept], 0, sizeof(fake_kept[0]));
+}
+
+// As readmark.svc: another account of the userid drops the old one's.
+static rdmk_set_t *
+fake_person(const char *id, rdmk_time_t pub, int make)
+{
+    int i = fake_find(id);
+
+    if (i >= 0 && pub && fake_kept[i].pub && pub != fake_kept[i].pub) {
+        fake_drop(id);
+        i = -1;
+    }
+    if (i < 0) {
+        if (!make || fake_nkept == FAKE_MAX)
+            return NULL;
+        i = fake_nkept++;
+        strlcpy(fake_kept[i].id, id, sizeof(fake_kept[i].id));
+        fake_kept[i].pub = pub;
+    }
+    return &fake_kept[i].marks;
+}
+
+static int
+fake_saved(const char *id)
+{
+    int i = fake_find(id);
+    return i >= 0 && fake_kept[i].marks.n > 0;
+}
+
+static int
+fake_svc(const char *hdr, const char *payload, size_t len, rdmk_buf_t *resp,
+         int timeout)
+{
+    char cmd[32] = "", id[IDLEN + 1] = "", a1[16] = "", a2[16] = "", h[32];
+    rdmk_time_t pub;
+    rdmk_buf_t o = { 0 };
+    rdmk_set_t *s, got = { 0 };
+    rdmk_board_t *b;
+    const char *err = NULL;
+
+    (void)timeout;
+    memset(resp, 0, sizeof(*resp));
+    sscanf(hdr, "%31s %12s %15s %15s", cmd, id, a1, a2);
+    pub = (rdmk_time_t)strtoul(a1, NULL, 10);
+    if (strcmp(cmd, "UNREAD_BOARDS") == 0) {
+        fake_person(id, pub, 0);
+        rdmk_put32(&o, 0);  // t0, and no boards
+        rdmk_put32(&o, 0);
+    } else if (strcmp(cmd, "LOAD_BOARD") == 0) {
+        s = fake_person(id, pub, 0);
+        if (s && (b = rdmk_find_in(s, (uint32_t)strtoul(a2, NULL, 10), NULL)))
+            rdmk_put_board(&o, b);
+    } else if (strcmp(cmd, "SAVE") == 0) {
+        if (!(s = fake_person(id, pub, 1)) ||
+            rdmk_decode_into(&got, payload, len) < 0)
+            err = "couldnt_save";
+        for (int i = 0; s && i < got.n; i++)
+            if ((b = rdmk_get_in(s, got.v[i].bid)))
+                rdmk_board_merge(b, &got.v[i]);
+        rdmk_set_free(&got);
+    } else if (strcmp(cmd, "DELETE") == 0) {
+        fake_drop(id);
+    } else if (strcmp(cmd, "RENAME") == 0) {
+        int i;
+        fake_drop(a1);
+        if ((i = fake_find(id)) >= 0)
+            strlcpy(fake_kept[i].id, a1, sizeof(fake_kept[i].id));
+    } else {
+        err = "bad_request";
+    }
+    if (err)
+        snprintf(h, sizeof(h), "ERR %s\n", err);
+    else
+        snprintf(h, sizeof(h), "OK %zu\n", o.len);
+    rdmk_put(resp, h, strlen(h));
+    if (!err && o.len)
+        rdmk_put(resp, o.p, o.len);
+    free(o.p);
+    return 0;
+}
+
 static void
 fname_of(char *buf, size_t sz, rdmk_time_t t)
 {
@@ -273,7 +398,6 @@ test_toggles(void)
     rdmk_board_t a = { 0 }, c = { 0 }, *b;
     rdmk_buf_t o = { 0 };
     rdmk_set_t s = { 0 };
-    char dir[] = "/tmp/test_readmarks.XXXXXX", cwd[PATHLEN];
 
     // Within a session.
     start("tester");
@@ -341,15 +465,8 @@ test_toggles(void)
     rdmk_board_clear(&a);
     rdmk_board_clear(&c);
 
-    // Sessions saved to the file; an RMK2 file still loads.
-    if (!getcwd(cwd, sizeof(cwd)) || !mkdtemp(dir) || chdir(dir) != 0) {
-        EXPECT(!"mkdtemp");
-        free(o.p);
-        return;
-    }
-    mkdir("home", 0755);
-    mkdir("home/t", 0755);
-    mkdir("home/t/tester", 0755);
+    // Sessions saved one after the other.
+    fake_reset();
     start("tester");
     bof_bbs_read_marks_enter(3);
     read_post(3, NOW - 100, 0);
@@ -368,25 +485,6 @@ test_toggles(void)
     start("tester");
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
     bof_bbs_read_marks_finalize();
-
-    o.len = 0;
-    c.bid = 4;
-    c.w = NOW - 50;
-    rdmk_put(&o, RDMK_MAGIC_OLD, 4);
-    rdmk_put32(&o, 0);
-    rdmk_put_board(&o, &c);
-    {
-        FILE *fp = fopen("home/t/tester/.readmark", "w");
-        EXPECT(fp && fwrite(o.p, 1, o.len, fp) == o.len);
-        if (fp)
-            fclose(fp);
-    }
-    start("tester");
-    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 60, 0), 0);
-    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 40, 0), 1);
-    bof_bbs_read_marks_release();
-    EXPECT_INT(chdir(cwd), 0);
-    rdmk_board_clear(&c);
     free(o.p);
 }
 
@@ -394,19 +492,10 @@ test_toggles(void)
 static void
 test_cache(void)
 {
-    char dir[] = "/tmp/test_readmarks.XXXXXX", cwd[PATHLEN];
     const int32_t pub = NOW - 1000 * DAY_SECONDS;
     rdmk_session_t tmp;
 
-    if (!getcwd(cwd, sizeof(cwd)) || !mkdtemp(dir) || chdir(dir) != 0) {
-        EXPECT(!"mkdtemp");
-        return;
-    }
-    mkdir("home", 0755);
-    mkdir("home/t", 0755);
-    mkdir("home/t/tester", 0755);
-    mkdir("home/t/tiger", 0755);
-    mkdir("home/t/toad", 0755);
+    fake_reset();
     start("tester");
     bof_bbs_read_marks_cache(1, 60);
 
@@ -414,7 +503,7 @@ test_cache(void)
     bof_bbs_read_marks_enter(3);
     read_post(3, NOW - 100, 0);
     bof_bbs_read_marks_switch("tiger", 1, NOW, pub);
-    EXPECT(access("home/t/tester/.readmark", F_OK) != 0);
+    EXPECT(!fake_saved("tester"));
     bof_bbs_read_marks_enter(3);
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 1);
     read_post(3, NOW - 90, 0);
@@ -425,15 +514,16 @@ test_cache(void)
     EXPECT_INT(rdmk_curr, 3);
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 100, 0), 0);
     EXPECT_INT(bof_bbs_post_unread_time(3, NOW - 90, 0), 1);
+    EXPECT_INT(bof_bbs_post_unread_time(4, NOW - 200, 0), 1);  // loaded
     EXPECT_INT(rdmk_nkept, 1);
     bof_bbs_read_marks_switch("toad", 1, NOW, pub);
-    EXPECT(access("home/t/tiger/.readmark", F_OK) == 0);
+    EXPECT(fake_saved("tiger"));
     EXPECT_INT(rdmk_nkept, 1);
     EXPECT_STR(rdmk_kept[0].userid, "tester");
 
     // flush saves those kept and the one in session.
     bof_bbs_read_marks_flush(0);
-    EXPECT(access("home/t/tester/.readmark", F_OK) == 0);
+    EXPECT(fake_saved("tester"));
 
     // Another session of tester (e.g. telnet) reads meanwhile: seen once
     // the kept marks are older than reload_secs, merged with tester's own.
@@ -462,7 +552,6 @@ test_cache(void)
     EXPECT_INT(rdmk_nkept, 0);
     bof_bbs_read_marks_finalize();
     bof_bbs_read_marks_release();
-    EXPECT_INT(chdir(cwd), 0);
 }
 
 static void
@@ -528,6 +617,7 @@ test_unread_bits(void)
     bof_bbs_read_marks_initialize();
     rdmk_lazy = 1;
     rdmk_last_post = fake_last_post;
+    free(rdmk_bits);
     rdmk_bits = calloc(1, 1);
     rdmk_nbits = 3;
     rdmk_bits[0] = 0x2;  // board 2 unread
@@ -545,17 +635,9 @@ test_unread_bits(void)
 }
 
 static void
-test_file_roundtrip(void)
+test_roundtrip(void)
 {
-    char dir[] = "/tmp/test_readmarks.XXXXXX";
-
-    if (!mkdtemp(dir) || chdir(dir) != 0) {
-        EXPECT(!"mkdtemp");
-        return;
-    }
-    mkdir("home", 0755);
-    mkdir("home/t", 0755);
-    mkdir("home/t/tester", 0755);
+    fake_reset();
 
     // Two sessions, saved one after the other: both are kept.
     start("tester");
@@ -597,8 +679,8 @@ test_svc_down(void)
 {
     int32_t r = 0;
 
-    rdmk_svc = 1;
-    rdmk_sock = "/nonexistent/readmark.svc.sock";
+    rdmk_svc_call = rdmk_svc_connect;
+    rdmk_set_socket("/nonexistent/readmark.svc.sock");
     rdmk_down = 0;
     start("tester");
     EXPECT_INT(bof_bbs_read_marks_unavailable(), 0);
@@ -615,8 +697,8 @@ test_svc_down(void)
     // Saving fails quietly.
     bof_bbs_read_marks_finalize();
     rdmk_down = 0;
-    rdmk_svc = 0;
-    rdmk_sock = GET_SVC_SOCKET(readmark);
+    rdmk_svc_call = fake_svc;
+    rdmk_set_socket(NULL);
 }
 
 static int slow_told;
@@ -665,8 +747,8 @@ test_svc_slow(void)
     pid_t pid;
 
     snprintf(path, sizeof(path), "/tmp/rdmk_test.%d.sock", (int)getpid());
-    rdmk_svc = 1;
-    rdmk_sock = path;
+    rdmk_svc_call = rdmk_svc_connect;
+    rdmk_set_socket(path);
     rdmk_svc_timeout = 50;
     bof_bbs_read_marks_on_slow(count_slow);
 
@@ -699,8 +781,8 @@ test_svc_slow(void)
     rdmk_down = 0;
     rdmk_svc_timeout = RDMK_SVC_TIMEOUT;
     rdmk_svc_slow_timeout = RDMK_SVC_SLOW_TIMEOUT;
-    rdmk_svc = 0;
-    rdmk_sock = GET_SVC_SOCKET(readmark);
+    rdmk_svc_call = fake_svc;
+    rdmk_set_socket(NULL);
 }
 
 // A readmark.svc at path that writes each request to log and answers it
@@ -737,8 +819,7 @@ log_svc(const char *path, const char *log, const char *reply)
     return pid;
 }
 
-// An account deleted or renamed: readmark.svc is told (and waited for);
-// without it the marks are in the home, nothing to tell.
+// An account deleted or renamed: readmark.svc is told (and waited for).
 static void
 test_svc_person(void)
 {
@@ -749,9 +830,9 @@ test_svc_person(void)
     snprintf(path, sizeof(path), "/tmp/rdmk_test.%d.sock", (int)getpid());
     snprintf(log, sizeof(log), "/tmp/rdmk_test.%d.log", (int)getpid());
     unlink(log);
-    rdmk_sock = path;
+    rdmk_svc_call = rdmk_svc_connect;
+    rdmk_set_socket(path);
 
-    rdmk_svc = 1;
     EXPECT_INT((pid = log_svc(path, log, "OK 0\n")) > 0, 1);
     EXPECT_INT(rdmk_drop_person("gone"), 0);
     EXPECT_INT(rdmk_rename_person("old", "new"), 0);
@@ -772,12 +853,9 @@ test_svc_person(void)
     unlink(path);
     EXPECT_INT(rdmk_drop_person("gone"), -1);  // not there
 
-    rdmk_svc = 0;
-    if (!IS_ENABLED(CONFIG_READMARK_TEST))
-        EXPECT_INT(rdmk_drop_person("gone"), 0);  // in the home
-
     unlink(log);
-    rdmk_sock = GET_SVC_SOCKET(readmark);
+    rdmk_svc_call = fake_svc;
+    rdmk_set_socket(NULL);
 }
 
 // With a readmark.svc at $READMARK_SVC_SOCK: the same through it.
@@ -790,8 +868,8 @@ test_svc_roundtrip(void)
         printf("(skipped: no READMARK_SVC_SOCK)\n");
         return;
     }
-    rdmk_svc = 1;
-    rdmk_sock = sock;
+    rdmk_svc_call = rdmk_svc_connect;
+    rdmk_set_socket(sock);
 
     start("svctest");
     bof_bbs_read_marks_enter(3);
@@ -851,37 +929,15 @@ test_svc_roundtrip(void)
         bof_bbs_read_marks_release();
     }
 
-    // CONFIG_READMARK_TEST: brc records merged, then asked for.
-    {
-        unsigned char rec[6 + 8];
-        uint32_t bid = 6, t = NOW - 300;
-        memcpy(rec, &bid, 4);
-        rec[4] = 1, rec[5] = 0;
-        memcpy(rec + 6, &t, 4);
-        memcpy(rec + 10, &t, 4);
-        EXPECT_INT(bof_bbs_read_marks_import_brc3("svctest", NOW - 1000 * DAY_SECONDS,
-                                                  rec, sizeof(rec)), 0);
-        bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 0);
-        bof_bbs_read_marks_probe("svctest", NOW - 1000 * DAY_SECONDS, 6);
-        // Sent, not waited for: readmark.svc merges it soon after.
-        int unread = 1;
-        for (int i = 0; unread && i < 50; i++) {
-            start("svctest");
-            if ((unread = bof_bbs_post_unread_time(6, NOW - 300, 0)))
-                usleep(20000);
-        }
-        EXPECT_INT(unread, 0);
-        bof_bbs_read_marks_release();
-    }
-
-    rdmk_svc = 0;
-    rdmk_sock = GET_SVC_SOCKET(readmark);
+    rdmk_svc_call = fake_svc;
+    rdmk_set_socket(NULL);
 }
 
 int
 main(void)
 {
     test_now = (rdmk_time_t)time(NULL);
+    rdmk_svc_call = fake_svc;
     RUN(test_unread_basics);
     RUN(test_join_by_posts);
     RUN(test_join_into_w);
@@ -893,10 +949,11 @@ main(void)
     RUN(test_search);
     RUN(test_seen);
     RUN(test_unread_bits);
-    RUN(test_file_roundtrip);
+    RUN(test_roundtrip);
     RUN(test_svc_down);
     RUN(test_svc_slow);
     RUN(test_svc_person);
     RUN(test_svc_roundtrip);
+    fake_reset();
     return bof_test_report();
 }

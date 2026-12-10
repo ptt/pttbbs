@@ -239,11 +239,6 @@ func TestSyncBRC(t *testing.T) {
 	if merges != 2 {
 		t.Fatalf("merges = %d", merges)
 	}
-	// Merged once: a change made later is not undone by the file.
-	s.ImportBRC3("tester", 1, brc3(6, now-20))
-	if b, _ := s.LoadBoard("tester", 1, 6); b == nil || !b.Covered(now-20) {
-		t.Fatalf("import: %+v", b)
-	}
 }
 
 func TestSaveSkipsUnchanged(t *testing.T) {

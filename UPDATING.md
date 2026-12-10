@@ -15,6 +15,39 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## readmark: 已讀記錄一定由 readmark.svc 保存（拿掉 brc 與 `CONFIG_READMARK`）
+
+mbbsd 的已讀記錄只剩 BoF 的 read marks（`bof/readmarks.c`），由 readmark.svc 保存；
+`mbbsd/brc.c`（`.brc3`、`brcstore/`）、`CONFIG_READMARK`、`CONFIG_READMARK_TEST`、
+`READMARK_PERCENT` 和 SHM 變數 `readmark_percent` 都拿掉了，`shmctl init` 一定會啟動
+readmark.svc。`readmark.ctl export-brc3` 和 `import-brc3 -files` 也拿掉了：換過去之後
+不能再退回 `.brc3`。
+
+- 已經全部用 read marks 的站（`CONFIG_READMARK`，`readmark_percent` 100）：重新編譯安裝即可，
+  `pttbbs.conf` 裡的 `CONFIG_READMARK`、`READMARK_PERCENT`、`CONFIG_READMARK_TEST` 可以刪掉
+  （留著也沒作用）。
+- 還有人在 brc 的站（`readmark_percent` 小於 100 或開著 `CONFIG_READMARK_TEST`）：直接換新的
+  mbbsd；這些人上站時 readmark.svc 會把比上次合併還新的 `.brc3` 合併進來。
+- 還沒用過 read marks 的站：先轉換，不然大家的已讀記錄會從頭開始（一年內的文章變未讀）。
+  在 PTT 的規模（幾百萬個帳號的 `.brc3`）要跑上好幾個小時，所以在舊 mbbsd 還在跑時線上轉換，
+  不用停站：
+
+```bash
+make -C service/readmark install     # readmark.svc 和 readmark.ctl
+bin/readmark.svc                     # 先啟動（之後 shmctl init 會啟動它）
+bin/readmark.ctl import-brc3 -all    # 舊 mbbsd 照跑；可以重跑，會合併
+# 跑完後換上新的 mbbsd
+```
+
+> - 轉換後舊 mbbsd 再寫的 `.brc3`，在那個人下次上站時由 readmark.svc 合併（比上次合併的新才合併），
+>   所以換 mbbsd 前後都不會掉。小站可以停站跑完再開，幾分鐘就好。
+> - `brcstore/` 不是預設位置時用 `import-brc3 -brcstore <dir>`。
+> - 換上新 mbbsd、舊的連線都離站一陣子之後，`.brc3` 和 `brcstore/` 可以刪除。
+> - readmark.svc 沒在跑或沒回應時，連線會把所有文章當成已讀（並告訴使用者），讀過的照樣在離站時存回去。
+> - SHM 裡原本 `readmark_percent` 的位置空著不再使用，不用重建 SHM；`shmctl setglobal readmark_percent`
+>   不再接受。
+
+---
 ## poll: 看板投票改由 poll.svc 保存（`CONFIG_POLL_SVC`，預設關閉）
 
 開了 `CONFIG_POLL_SVC` 之後，新的看板投票存在 poll.svc（`service/poll`，SQLite，
@@ -235,6 +268,9 @@ bin/gem.ctl import-all -users       # 從 man/ 匯入看板、站台與個人信
 
 ---
 ## readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)
+
+> 已過時：`CONFIG_READMARK`、分批開放 (`readmark_percent`)、`CONFIG_READMARK_TEST`、退回 brc
+> (`export-brc3`) 都已拿掉，見上面「readmark: 已讀記錄一定由 readmark.svc 保存」。
 
 `mbbsd/brc.c` 的舊已讀記錄 (brc v3) 仍是預設。在 `pttbbs.conf` 設
 `#define CONFIG_READMARK 1` 會改用 BoF 的 read marks (`bof/readmarks.c`)，由

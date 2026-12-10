@@ -179,8 +179,9 @@ get_num_boards(void)
     return num_boards();
 }
 
-// The read records of mbbsd/brc.c of userid (as registered): the file in
-// BRCSTORE_DIR and the one in the home, relative to BBSHOME.
+// The old read records (.brc3, before the read marks) of userid (as
+// registered): the file in BRCSTORE_DIR and the one in the home, relative
+// to BBSHOME.
 void
 get_brc_paths(const char *userid, char *store, char *home)
 {

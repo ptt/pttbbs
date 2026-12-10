@@ -288,8 +288,8 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
 /* What the services keep of an account apart from its home (its home/<c>/<id>
  * directory) follows the account through these, so that the BBS calls one
  * place: the mail folder (the gem area user:<id>, gem.svc), the mailbox
- * (mailbox.svc, CONFIG_MAILBOX) and the read marks (readmark.svc,
- * CONFIG_READMARK). Each part is tried; those that fail are noted in usies
+ * (mailbox.svc, CONFIG_MAILBOX) and the read marks (readmark.svc).
+ * Each part is tried; those that fail are noted in usies
  * (FN_USIES) and leave couldnt_update_user. */
 
 /* BBS: an account deleted (purge_user_account() moved its home to
@@ -1432,8 +1432,7 @@ bof_error_t bof_get_post(const bof_get_post_t *req,
  * backend has no community.id), ranges of posts read and an "all read up
  * to" time (see readmarks.c). Posts made a year before login count as read.
  * They are loaded when first needed and the boards changed are merged into
- * what is kept (readmark.svc with CONFIG_READMARK, else a file in the home)
- * by bof_bbs_read_marks_finalize(). The session is PTT's (Lemmy keeps
+ * what readmark.svc keeps by bof_bbs_read_marks_finalize(). The session is PTT's (Lemmy keeps
  * post_read in its database), hence bbs_. published is the account's
  * (firstlogin; 0 if not known): marks of an older account of the same
  * name are dropped. */
@@ -1493,20 +1492,7 @@ void bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t);
 int bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
                         int32_t *result);
 
-/* PTT: puts readmark.svc under the load of a site still on the read
- * records of mbbsd (CONFIG_READMARK_TEST): asks what a session would
- * (bbs_board_id 0: the boards unread, at login; else a board, entering
- * it), not waiting for the answer. */
-void bof_bbs_read_marks_probe(const char *userid, int32_t published,
-                              int bbs_board_id);
-
-/* PTT: merges read records of mbbsd/brc.c into readmark.svc: brc3 is as a
- * .brc3 (per board bid u32, n u16, n * (create u32, modified u32)).
- * Returns 0 once sent (not waiting for it), or -1 if it cannot be reached. */
-int bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
-                                   const void *brc3, size_t len);
-
-/* BBS: whether readmark.svc failed this session (CONFIG_READMARK): it
+/* BBS: whether readmark.svc failed this session: it
  * could not be reached, or gave no answer in 1s and then 5s more. Every
  * post then counts as read; what is read is kept and saved at the end if
  * it answers by then. For the caller to tell the person, once. */

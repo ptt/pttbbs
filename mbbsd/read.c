@@ -422,11 +422,7 @@ reload_fh: GCC_UNUSED;
     /* given the ftime to resolve the read article */
     ret = brc_search_read(bid, ftime, forward, &result );
     if( ret < 0 ) {
-        /* No read record is found. Try to traverse from last article to
-         * the first until a read article is found (via brc_unread()).
-         * Note that this is O(n) since the brc_unread() returns at
-         * either (ftime <= brc_expire_time) or (bnum <= 0).
-         */
+        /* No read mark: the last post read, from the end (O(n)). */
         int i;
 
         for( i = last_line; i >= 1; --i ) {
@@ -444,8 +440,7 @@ reload_fh: GCC_UNUSED;
          * cursor there. */
         int i;
 
-        for( i = !brc_uses_readmark() ? pos : pos + step;
-             i >= 1 && i <= last_line; i += step ) {
+        for( i = pos + step; i >= 1 && i <= last_line; i += step ) {
             rk = search_read_fh(cx, &fh, i, &fd);
             if (rk < 0) return pos;
             if (rk == 0) continue;
@@ -453,9 +448,7 @@ reload_fh: GCC_UNUSED;
                 /* 這篇文章已被刪除, 跳過, 試試下一篇 */
                 continue;
             }
-            if( !brc_uses_readmark() ?
-                get_fhdr_stamp_ts(fh.filename) == result :
-                0 == brc_unread( bid, fh.filename, 0 ) ) {
+            if( 0 == brc_unread( bid, fh.filename, 0 ) ) {
                 pos = i;
                 return pos;
             }

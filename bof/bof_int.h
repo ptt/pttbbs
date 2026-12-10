@@ -49,6 +49,8 @@ int bof_moderator_account(const bof_person_t *p);
  * (readmarks.c): 0, or -1 if readmark.svc did not take it. */
 int rdmk_drop_person(const char *userid);
 int rdmk_rename_person(const char *from, const char *to);
+/* Where readmark.svc is; NULL: the default. For tests. */
+void rdmk_set_socket(const char *path);
 
 /* The backend of the mailboxes (mail.c) and the context of its
  * operations. */

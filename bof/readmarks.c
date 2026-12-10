@@ -34,14 +34,12 @@
  * marks of a person stay small; a post is keyed by the time in its file
  * name (unique in a board), which both the files and nest.svc keep.
  *
- * With CONFIG_READMARK readmark.svc keeps them, else
- * home/<c>/<id>/.readmark does; either way the boards changed in a session
- * are merged into what is kept, so sessions of a person do not overwrite
- * each other, and at most RDMK_MAX_BYTES (boards read least lately go). With
- * readmark.svc only which boards have their last post unread (a bit per
- * board, as of a time t0; posts made since are unread) is loaded at first,
- * for the board list; a board is loaded when needed. The format is in
- * rdmk_put_board() (readmark.svc has the same).
+ * readmark.svc keeps them: the boards changed in a session are merged into
+ * what it keeps, so sessions of a person do not overwrite each other. Only
+ * which boards have their last post unread (a bit per board, as of a time
+ * t0; posts made since are unread) is loaded at first, for the board list;
+ * a board is loaded when needed. The format is in rdmk_put_board()
+ * (readmark.svc has the same).
  */
 
 #include "bof_int.h"
@@ -58,14 +56,9 @@ extern boardheader_t *bcache;
 // Records of .DIR read (from the end) to join ranges.
 #define RDMK_JOIN_SCAN    (2048)
 #define RDMK_YEAR         (365 * DAY_SECONDS)
-#define RDMK_MAGIC        "RMK3"
-#define RDMK_MAGIC_OLD    "RMK2"  // read only: as RMK3 without toggles
-#define RDMK_FILE         ".readmark"
-#define RDMK_LOCK         ".readmark.lock"
 #define RDMK_SVC_TIMEOUT  (1000)
 #define RDMK_SVC_SLOW_TIMEOUT (5000)  // asked again, the person told to wait
 #define RDMK_MAX_PAYLOAD  (8 << 20)
-#define RDMK_MAX_BYTES    (256 << 10)  // kept of a person, as readmark.svc
 #define RDMK_HDR_SIZE     (20)
 #define RDMK_RANGE_SIZE   (12)
 #define RDMK_SEEN_SIZE    (8)
@@ -106,7 +99,7 @@ static rdmk_set_t rdmk_marks;
 static unsigned char *rdmk_bits;
 static uint32_t rdmk_nbits;
 static rdmk_time_t rdmk_t0;
-static int rdmk_lazy;  // boards are loaded one by one (readmark.svc)
+static int rdmk_lazy;  // boards are loaded one by one, as needed
 // readmark.svc failed this session (unreachable, or no answer even after
 // RDMK_SVC_SLOW_TIMEOUT): every post counts as read, what is read is still
 // kept and saved (if it answers by then) at the end.
@@ -359,26 +352,6 @@ rdmk_normalize(rdmk_board_t *b, rdmk_time_t expire, int max_ranges)
     b->ntoggle = n;
 }
 
-static size_t
-rdmk_board_size(const rdmk_board_t *b)
-{
-    return RDMK_HDR_SIZE + (size_t)b->nrange * RDMK_RANGE_SIZE +
-           (size_t)b->nrecent * RDMK_SEEN_SIZE +
-           (b->ntoggle ? 2 + (size_t)b->ntoggle * RDMK_TOGGLE_SIZE : 0);
-}
-
-static rdmk_time_t
-rdmk_board_newest(const rdmk_board_t *b)
-{
-    rdmk_time_t t = b->w > b->reset ? b->w : b->reset;
-    if (b->nrange && b->ranges[0].hi > t)
-        t = b->ranges[0].hi;
-    for (int i = 0; i < b->ntoggle; i++)
-        if (b->toggles[i].at > t)
-            t = b->toggles[i].at;
-    return t;
-}
-
 // Merges src into dst (both of a board): the newer reset wins whole, else
 // what either has read is read, but for the later toggle of a post.
 static int
@@ -466,8 +439,7 @@ rdmk_get_in(rdmk_set_t *s, uint32_t bid)
 //   bid u32, reset u32, w u32, wseen u32, nrange u16, nrecent u16,
 //   nrange * (lo u32, hi u32, seen u32), nrecent * (create u32, modified u32)
 // and, if nrange has RDMK_HAS_TOGGLES, ntoggle u16, ntoggle * (create u32,
-// at u32, unread u8). The file is RDMK_MAGIC, published u32 (the account's
-// firstlogin), boards.
+// at u32, unread u8).
 
 typedef struct {
     char *p;
@@ -710,20 +682,18 @@ rdmk_join(rdmk_board_t *b)
 // --------------------------------------------------------------------------
 // Where they are kept
 
-// Tests point these elsewhere.
-static int rdmk_svc = IS_ENABLED(CONFIG_READMARK);
 static const char *rdmk_sock = GET_SVC_SOCKET(readmark);
 
-static int
-rdmk_use_svc(void)
+void
+rdmk_set_socket(const char *path)
 {
-    return rdmk_svc;
+    rdmk_sock = path ? path : GET_SVC_SOCKET(readmark);
 }
 
 // Sends hdr and payload to readmark.svc; the whole response (to EOF) into
 // *resp (to free()). -1 if it cannot be reached.
 static int
-rdmk_svc_call(const char *hdr, const char *payload, size_t len,
+rdmk_svc_connect(const char *hdr, const char *payload, size_t len,
               rdmk_buf_t *resp, int timeout)
 {
     char buf[8192];
@@ -744,20 +714,9 @@ rdmk_svc_call(const char *hdr, const char *payload, size_t len,
     return 0;
 }
 
-// Sends hdr and payload to readmark.svc and hangs up, not waiting for the
-// answer: it still does the command. -1 if it cannot be reached.
-static int
-rdmk_svc_send(const char *hdr, const char *payload, size_t len)
-{
-    int s, ok;
-
-    if ((s = svc_connect(rdmk_sock)) < 0)
-        return -1;
-    ok = svc_write(s, hdr, strlen(hdr)) >= 0 &&
-         (!len || svc_write(s, payload, len) >= 0);
-    close(s);
-    return ok ? 0 : -1;
-}
+// Tests replace it with a readmark.svc of their own.
+static int (*rdmk_svc_call)(const char *hdr, const char *payload, size_t len,
+                            rdmk_buf_t *resp, int timeout) = rdmk_svc_connect;
 
 // Whether readmark.svc answered (an ERR is an answer).
 static int
@@ -804,71 +763,33 @@ rdmk_svc_ok(const rdmk_buf_t *r, size_t *len)
     return nl + 1;
 }
 
-// Whether f is a .readmark, of this format or the one before.
-static int
-rdmk_file_ok(const rdmk_buf_t *f)
-{
-    return f->len >= 8 && (memcmp(f->p, RDMK_MAGIC, 4) == 0 ||
-                           memcmp(f->p, RDMK_MAGIC_OLD, 4) == 0);
-}
-
 static void
 rdmk_load(void)
 {
     if (!rdmk_userid[0] || !is_validuserid(rdmk_userid))
         return;
-    if (rdmk_use_svc()) {
-        char hdr[64];
-        rdmk_buf_t r;
-        const char *p;
-        size_t len;
+    char hdr[64];
+    rdmk_buf_t r;
+    const char *p;
+    size_t len;
 
-        rdmk_lazy = 1;
-        if (rdmk_down)
-            return;
-        snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rdmk_userid,
-                 rdmk_published);
-        if (rdmk_svc_ask(hdr, &r) == 0 && (p = rdmk_svc_ok(&r, &len)) &&
-            len >= 8) {
-            const unsigned char *u = (const unsigned char *)p;
-            uint32_t n = rdmk_get32(u + 4);
-            if ((n + 7) / 8 <= len - 8 &&
-                (rdmk_bits = malloc((n + 7) / 8 + 1))) {
-                memcpy(rdmk_bits, u + 8, (n + 7) / 8);
-                rdmk_nbits = n;
-                rdmk_t0 = rdmk_get32(u);
-            }
+    rdmk_lazy = 1;
+    if (rdmk_down)
+        return;
+    snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rdmk_userid,
+             rdmk_published);
+    if (rdmk_svc_ask(hdr, &r) == 0 && (p = rdmk_svc_ok(&r, &len)) &&
+        len >= 8) {
+        const unsigned char *u = (const unsigned char *)p;
+        uint32_t n = rdmk_get32(u + 4);
+        if ((n + 7) / 8 <= len - 8 &&
+            (rdmk_bits = malloc((n + 7) / 8 + 1))) {
+            memcpy(rdmk_bits, u + 8, (n + 7) / 8);
+            rdmk_nbits = n;
+            rdmk_t0 = rdmk_get32(u);
         }
-        free(r.p);
-    } else {
-        char path[PATHLEN];
-        rdmk_buf_t f = { 0 };
-        char buf[8192];
-        int fd, n;
-
-        sethomefile(path, rdmk_userid, RDMK_FILE);
-        if ((fd = open(path, O_RDONLY)) < 0)
-            return;
-        while ((n = read(fd, buf, sizeof(buf))) > 0)
-            if (rdmk_put(&f, buf, n) < 0)
-                break;
-        close(fd);
-        if (rdmk_file_ok(&f)) {
-            rdmk_time_t pub = rdmk_get32((unsigned char *)f.p + 4);
-            // Another account of the same name (deleted and made again).
-            if (!pub || !rdmk_published || pub == rdmk_published)
-                rdmk_decode_into(&rdmk_marks, f.p + 8, f.len - 8);
-        }
-        free(f.p);
     }
-}
-
-static int
-rdmk_cmp_newest(const void *a, const void *b)
-{
-    rdmk_time_t x = rdmk_board_newest(*(rdmk_board_t *const *)a),
-              y = rdmk_board_newest(*(rdmk_board_t *const *)b);
-    return x < y ? 1 : x > y ? -1 : 0;
+    free(r.p);
 }
 
 // The time of the last post of a board (as the board list shows), 0 if
@@ -911,83 +832,6 @@ rdmk_need(uint32_t bid)
     return b;
 }
 
-// Merges the boards changed into home/<c>/<id>/.readmark, under a lock.
-static int
-rdmk_save_file(void)
-{
-    char path[PATHLEN], tmp[PATHLEN], lock[PATHLEN];
-    rdmk_set_t kept = { 0 };
-    rdmk_buf_t f = { 0 }, o = { 0 };
-    rdmk_time_t pub = rdmk_published;
-    rdmk_board_t **order = NULL;
-    size_t total = 0;
-    char buf[8192];
-    int fd, lfd, n, i, ok = -1;
-
-    sethomefile(path, rdmk_userid, RDMK_FILE);
-    sethomefile(lock, rdmk_userid, RDMK_LOCK);
-    snprintf(tmp, sizeof(tmp), "%s.%d", path, (int)getpid());
-    if ((lfd = OpenCreate(lock, O_RDWR)) < 0)
-        return -1;
-    flock(lfd, LOCK_EX);
-    if ((fd = open(path, O_RDONLY)) >= 0) {
-        while ((n = read(fd, buf, sizeof(buf))) > 0)
-            if (rdmk_put(&f, buf, n) < 0)
-                break;
-        close(fd);
-        if (rdmk_file_ok(&f)) {
-            rdmk_time_t was = rdmk_get32((unsigned char *)f.p + 4);
-            if (!was || !rdmk_published || was == rdmk_published) {
-                rdmk_decode_into(&kept, f.p + 8, f.len - 8);
-                if (!pub)
-                    pub = was;
-            }
-        }
-    }
-    for (i = 0; i < rdmk_marks.n; i++) {
-        rdmk_board_t *dst;
-        if (!rdmk_marks.v[i].dirty)
-            continue;
-        if (!(dst = rdmk_get_in(&kept, rdmk_marks.v[i].bid)) ||
-            rdmk_board_merge(dst, &rdmk_marks.v[i]) < 0)
-            goto out;
-    }
-    if (rdmk_put(&o, RDMK_MAGIC, 4) < 0 || rdmk_put32(&o, pub) < 0)
-        goto out;
-    // The boards read most lately first, up to RDMK_MAX_BYTES.
-    if (kept.n && !(order = malloc(kept.n * sizeof(*order))))
-        goto out;
-    for (i = 0; i < kept.n; i++)
-        order[i] = &kept.v[i];
-    qsort(order, kept.n, sizeof(*order), rdmk_cmp_newest);
-    for (i = 0; i < kept.n; i++) {
-        rdmk_board_t *b = order[i];
-        if (rdmk_board_newest(b) <= rdmk_expire)
-            continue;
-        if ((total += rdmk_board_size(b)) > RDMK_MAX_BYTES)
-            break;
-        if (rdmk_put_board(&o, b) < 0)
-            goto out;
-    }
-    if ((fd = OpenCreate(tmp, O_WRONLY | O_TRUNC)) < 0)
-        goto out;
-    if (write(fd, o.p, o.len) == (ssize_t)o.len && close(fd) == 0 &&
-        Rename(tmp, path) == 0)
-        ok = 0;
-    else {
-        close(fd);
-        unlink(tmp);
-    }
-out:
-    flock(lfd, LOCK_UN);
-    close(lfd);
-    free(order);
-    rdmk_set_free(&kept);
-    free(f.p);
-    free(o.p);
-    return ok;
-}
-
 static int
 rdmk_save_svc(void)
 {
@@ -1027,7 +871,7 @@ rdmk_save(void)
     }
     if (!any)
         return;
-    if ((rdmk_use_svc() ? rdmk_save_svc() : rdmk_save_file()) == 0)
+    if (rdmk_save_svc() == 0)
         for (i = 0; i < rdmk_marks.n; i++)
             rdmk_marks.v[i].dirty = 0;
 }
@@ -1514,50 +1358,14 @@ bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t)
     rdmk_reset(bbs_board_id, (rdmk_time_t)t);
 }
 
-void
-bof_bbs_read_marks_probe(const char *userid, int32_t published,
-                         int bbs_board_id)
-{
-    char hdr[80];
-
-    if (!userid || !is_validuserid(userid))
-        return;
-    if (bbs_board_id > 0)
-        snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %d\n", userid,
-                 (rdmk_time_t)published, bbs_board_id);
-    else
-        snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", userid,
-                 (rdmk_time_t)published);
-    // The answer is dropped: the session never waits for readmark.svc.
-    rdmk_svc_send(hdr, NULL, 0);
-}
-
-int
-bof_bbs_read_marks_import_brc3(const char *userid, int32_t published,
-                               const void *brc3, size_t len)
-{
-    char hdr[80];
-
-    if (!userid || !is_validuserid(userid))
-        return -1;
-    snprintf(hdr, sizeof(hdr), "IMPORT_BRC3 %s %u %zu\n", userid,
-             (rdmk_time_t)published, len);
-    // Not waiting: a session logging out should not wait for readmark.svc.
-    return rdmk_svc_send(hdr, brc3, len);
-}
-
-// What readmark.svc keeps of an account (CONFIG_READMARK, or _TEST, whose
-// sessions merge into it too) changed as the account is: 0 if it took hdr,
-// else -1. Without it the marks are in the home (.readmark), which goes
-// with the account.
+// What readmark.svc keeps of an account changed as the account is: 0 if it
+// took hdr, else -1.
 static int
 rdmk_person_call(const char *hdr)
 {
     rdmk_buf_t r;
     int ok;
 
-    if (!rdmk_svc && !IS_ENABLED(CONFIG_READMARK_TEST))
-        return 0;
     if (rdmk_svc_call(hdr, NULL, 0, &r, rdmk_svc_slow_timeout) < 0)
         return -1;
     ok = r.p && r.len >= 2 && memcmp(r.p, "OK", 2) == 0;

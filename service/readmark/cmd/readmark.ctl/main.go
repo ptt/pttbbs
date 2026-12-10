@@ -7,7 +7,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"pttbbs/readmark/daemon"
@@ -39,16 +37,10 @@ commands:
   dump <userid>        prints the read marks of userid (from readmark.svc)
   delete <userid>      drops the read marks of userid
   rename <from> <to>   moves the read marks of from to to (an account renamed)
-  import-brc3 [-files] [-brcstore dir] (-all | <userid>...)
-                       converts .brc3 (the brcstore directory, else
-                       home/<c>/<id>/.brc3) into read marks, merged
-                       with those kept: into readmark.svc, or with -files into
-                       home/<c>/<id>/.readmark (sites without the service)
-  export-brc3 [-dry-run] [-brcstore dir] (-percent N | -all | <userid>...)
-                       writes the read marks (from readmark.svc) back as the
-                       .brc3 of brc.c, as much as it holds, to go back to
-                       brc.c: -percent N is the people readmark_percent N
-                       moved (usernum %% 100 < N); run with mbbsd on brc.c
+  import-brc3 [-brcstore dir] (-all | <userid>...)
+                       converts the old read records (.brc3: the brcstore
+                       directory, else home/<c>/<id>/.brc3) into read marks,
+                       merged into those readmark.svc keeps
   backup [name]        Pebble checkpoint under db/readmark.db/backup/
   daily-backup [flags] [name]
                        for cron: checkpoint, copy, verify, prune
@@ -114,8 +106,6 @@ func main() {
 		_, err = c.call(fmt.Sprintf("RENAME %s %s\n", args[1], args[2]), nil)
 	case "import-brc3":
 		err = importBRC3(c, *bbsHome, args[1:])
-	case "export-brc3":
-		err = exportBRC3(c, *bbsHome, args[1:])
 	case "backup":
 		if len(args) > 2 {
 			usage()
@@ -221,7 +211,7 @@ func printBoards(boards []marks.Board) {
 }
 
 // brc3Files finds the .brc3 of each user: <brcstore>/<xx>/<yy>/brc.<id>,
-// else home/<c>/<id>/.brc3, as brc.c reads them.
+// else home/<c>/<id>/.brc3, as the old mbbsd read them.
 func brc3Files(bbsHome, brcstore string, ids []string) (map[string][]string, error) {
 	out := map[string][]string{}
 	add := func(id, path string) {
@@ -278,7 +268,6 @@ func homeFile(bbsHome, id, name string) string {
 
 func importBRC3(c client, bbsHome string, args []string) error {
 	fs := flag.NewFlagSet("import-brc3", flag.ExitOnError)
-	toFiles := fs.Bool("files", false, "write home/<c>/<id>/.readmark instead of readmark.svc")
 	brcstore := fs.String("brcstore", "", "the brcstore directory (default: $BBSHOME/brcstore)")
 	all := fs.Bool("all", false, "every user with a .brc3")
 	fs.Parse(args)
@@ -333,12 +322,8 @@ func importBRC3(c client, bbsHome string, args []string) error {
 		if len(boards) == 0 {
 			continue
 		}
-		if *toFiles {
-			err = mergeFile(homeFile(bbsHome, id, ".readmark"), boards)
-		} else {
-			enc := marks.Encode(boards)
-			_, err = c.call(fmt.Sprintf("SAVE %s 0 %d nosync\n", id, len(enc)), enc)
-		}
+		enc := marks.Encode(boards)
+		_, err = c.call(fmt.Sprintf("SAVE %s 0 %d nosync\n", id, len(enc)), enc)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", id, err)
 			failed++
@@ -346,7 +331,7 @@ func importBRC3(c client, bbsHome string, args []string) error {
 		}
 		done++
 	}
-	if !*toFiles && done > 0 {
+	if done > 0 {
 		if _, err := c.call("SYNC\n", nil); err != nil {
 			return fmt.Errorf("sync: %v", err)
 		}
@@ -356,64 +341,4 @@ func importBRC3(c client, bbsHome string, args []string) error {
 		return fmt.Errorf("%d failed", failed)
 	}
 	return nil
-}
-
-// mergeFile merges boards into a .readmark (RMK3 or RMK2, published u32,
-// boards)
-// under the lock the BBS takes (.readmark.lock), as readmarks.c does.
-func mergeFile(path string, boards []marks.Board) error {
-	dir := filepath.Dir(path)
-	st, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
-	owner := func(p string) {
-		if s, ok := st.Sys().(*syscall.Stat_t); ok {
-			os.Lchown(p, int(s.Uid), int(s.Gid))
-		}
-	}
-	lockPath := filepath.Join(dir, ".readmark.lock")
-	lf, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0644)
-	if err != nil {
-		return err
-	}
-	defer lf.Close()
-	owner(lockPath)
-	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
-
-	kept := map[uint32]*marks.Board{}
-	pub := uint32(0)
-	if data, err := os.ReadFile(path); err == nil && len(data) >= 8 && (string(data[:4]) == "RMK3" || string(data[:4]) == "RMK2") {
-		pub = binary.LittleEndian.Uint32(data[4:])
-		if bs, err := marks.Decode(data[8:]); err == nil {
-			for i := range bs {
-				kept[bs[i].BID] = &bs[i]
-			}
-		}
-	}
-	for i := range boards {
-		if dst, ok := kept[boards[i].BID]; ok {
-			marks.Merge(dst, &boards[i])
-		} else {
-			b := boards[i]
-			kept[b.BID] = &b
-		}
-	}
-	out := binary.LittleEndian.AppendUint32([]byte("RMK3"), pub)
-	all := make([]marks.Board, 0, len(kept))
-	for _, b := range kept {
-		all = append(all, *b)
-	}
-	for _, b := range marks.Trim(all, store.MaxBytes) {
-		out = b.Append(out)
-	}
-	tmp := fmt.Sprintf("%s.%d", path, os.Getpid())
-	if err := os.WriteFile(tmp, out, 0644); err != nil {
-		return err
-	}
-	owner(tmp)
-	return os.Rename(tmp, path)
 }

@@ -665,7 +665,7 @@ typedef struct {
             int     deprecated_now __attribute__ ((deprecated));
 	    int     nWelcomes;
 	    int     shutdown;     // shutdown flag
-	    int     readmark_percent; // CONFIG_READMARK
+	    int     unused_readmark_percent; // not reused: old SHM may hold it
 	} e;
     } GV1;
     union {

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// readmark.svc keeps the read marks of the BBS (bof/readmarks.c with
-// CONFIG_READMARK) in $BBSHOME/db/readmark.db/.
+// readmark.svc keeps the read marks of the BBS (bof/readmarks.c) in
+// $BBSHOME/db/readmark.db/.
 package main
 
 import (
@@ -171,7 +171,7 @@ func main() {
 	st.Close()
 }
 
-// brcFile finds the .brc3 that brc.c reads: in BRCSTORE_DIR, else the home.
+// brcFile finds the old .brc3 of a person: in BRCSTORE_DIR, else the home.
 func brcFile(bbsHome string) func(string) string {
 	return func(userid string) string {
 		store, home := bbs.BRCPaths(userid)

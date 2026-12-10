@@ -7,6 +7,12 @@
 
 #include "bbs.h"
 #include "bof_test.h"
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+
+void rdmk_set_socket(const char *path);  // bof_int.h
 
 int bof_test_failures;
 
@@ -967,17 +973,50 @@ test_get_posts(void)
         close(fd);
 }
 
+// A readmark.svc at path that keeps nothing (a child process); 0 if it
+// could not start.
+static pid_t
+empty_readmark(const char *path)
+{
+    struct sockaddr_un sa = { .sun_family = AF_UNIX };
+    int ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    pid_t pid;
+
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    unlink(path);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) || listen(ls, 16))
+        return 0;
+    if ((pid = fork()) == 0) {
+        signal(SIGPIPE, SIG_IGN);
+        for (;;) {
+            int c = accept(ls, NULL, NULL);
+            char buf[512];
+            if (c < 0)
+                _exit(0);
+            (void)!read(c, buf, sizeof(buf));
+            (void)!write(c, "OK 0\n", 5);
+            close(c);
+        }
+    }
+    close(ls);
+    return pid;
+}
+
 // Lemmy's PostView.read, from the read marks of the person in session.
 static void
 test_get_posts_read(void)
 {
-#if !IS_ENABLED(CONFIG_READMARK)
     fileheader_t recs[64], got[4];
     uint8_t rd[4], ch[4];
-    char f[3][32];
+    char f[3][32], sock[64];
     time4_t now = time4(NULL);
     FILE *fp;
+    pid_t pid;
     int n;
+
+    snprintf(sock, sizeof(sock), "/tmp/test_post.%d.sock", (int)getpid());
+    EXPECT_INT((pid = empty_readmark(sock)) > 0, 1);
+    rdmk_set_socket(sock);
 
     for (int i = 0; i < 3; i++) {
         snprintf(f[i], sizeof(f[i]), "M.%d.A.%03d", (int)now - 300 + i * 100,
@@ -1034,7 +1073,10 @@ test_get_posts_read(void)
     free(SHM);
     SHM = NULL;
     bcache = NULL;
-#endif
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    unlink(sock);
+    rdmk_set_socket(NULL);
 }
 
 // Notes of removed comments written before they said STR_COMMENT_REMOVED_BY.

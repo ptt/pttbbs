@@ -9,6 +9,8 @@
 #include "bbs.h"
 #include "bof_test.h"
 
+void rdmk_set_socket(const char *path);  // bof_int.h
+
 int bof_test_failures;
 
 static void
@@ -182,6 +184,7 @@ test_person(void)
 
     gem_set_socket("/nonexistent/gem.svc.sock");
     mailbox_set_socket("/nonexistent/mailbox.svc.sock");
+    rdmk_set_socket("/nonexistent/readmark.svc.sock");
     unlink(FN_USIES);
 
     strlcpy(bh.brdname, "Purged", sizeof(bh.brdname));
@@ -196,6 +199,8 @@ test_person(void)
     }
     EXPECT(strstr(log, "GEM_ARCHIVE_FAIL gone") != NULL);
     EXPECT(strstr(log, "GEM_RENAME_FAIL old") != NULL);
+    EXPECT(strstr(log, "READMARK_DROP_FAIL gone") != NULL);
+    EXPECT(strstr(log, "READMARK_RENAME_FAIL old") != NULL);
     // The mails not written out to the purged home: the mailbox is kept.
     EXPECT_INT(!!strstr(log, "MAILBOX_ARCHIVE_FAIL gone"),
                IS_ENABLED(CONFIG_MAILBOX));
@@ -216,6 +221,7 @@ test_person(void)
 
     gem_set_socket(NULL);
     mailbox_set_socket(NULL);
+    rdmk_set_socket(NULL);
 }
 
 static void

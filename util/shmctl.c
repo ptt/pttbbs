@@ -109,7 +109,6 @@ static const struct {
     GV_ENTRY(GV1, deprecated_now),
     GV_ENTRY(GV1, nWelcomes),
     GV_ENTRY(GV1, shutdown),
-    GV_ENTRY(GV1, readmark_percent),
 
     GV_ENTRY(GV2, site_version),
 };
@@ -285,7 +284,7 @@ int start_services()
         IF_ENABLED(CONFIG_NEST, "nest",)
         CONDITIONAL_SVC(POLL, "poll")
         "gem",
-        IF_ENABLED(CONFIG_READMARK, "readmark",)
+        "readmark",
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(services); i++) {
