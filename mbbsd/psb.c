@@ -3291,7 +3291,6 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
         // Newest first.
         for (n = res.count - 1; n >= 0; n--) {
             const bof_comment_revision_t *r = &revs[n];
-            time4_t t = r->edited_at;
             // What the backend gives, without control codes.
             char editor[sizeof(r->editor)], reason[sizeof(r->reason)];
             char content[sizeof(r->content)];
@@ -3310,7 +3309,7 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
             }
             len += snprintf(buf + len, cap - len,
                             ANSI_COLOR(1;33) "#%d" ANSI_RESET " %s %s %s%s%s\n"
-                            "%s\n\n", r->number, Cdatelite(&t), editor,
+                            "%s\n\n", r->number, Cdatelite_t((time_t)r->edited_at), editor,
                             r->removed ? "²¾°£" :
                             r->deleted ? "§R°£" :
                             r->bbs_restored ? "«ì´_" : "­×§ï",
@@ -3896,7 +3895,7 @@ pvrq_reported_version(const char *board, const char *dir,
         if (bof_bbs_list_post_revisions(&req, &res) != BOF_OK)
             return -1;
         for (int k = 0; k < res.count; k++)
-            if (time4_gt(revs[k].edited_at, r->published))
+            if (revs[k].edited_at > r->published)
                 return bof_bbs_get_post_revision_file(
                     &req.post, revs[k].number, path, sz) == BOF_OK ? 1 : -1;
         req.start += res.count;

@@ -70,7 +70,7 @@ bof_fs_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
 // The record of post at its position, changed as asked; out gets it.
 static bof_error_t
-change_record(const bof_post_ref_t *post, int32_t modified,
+change_record(const bof_post_ref_t *post, int64_t modified,
               const char *title, const char *owner,
               const char *date, const int32_t *money,
               uint16_t enable, uint16_t disable,
@@ -99,7 +99,7 @@ bof_fs_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                  const bof_edit_post_t *req, bof_post_response_t *out)
 {
     const bof_post_ref_t *post = &req->post;
-    int32_t modified = req->bbs_modified;
+    int64_t modified = req->bbs_modified;
 
     if (out)
         out->bbs_body_saved = 0;

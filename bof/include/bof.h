@@ -119,7 +119,7 @@ typedef struct bof_person_t {
     bof_person_id_t id;        /* 0 until people have IDs */
     char name[16];             /* the BBS userid */
     char display_name[24];     /* the BBS nickname */
-    int32_t published;         /* when the account was made (firstlogin) */
+    int64_t published;         /* when the account was made (firstlogin) */
     int admin;                 /* Lemmy's admin: a sysop of the BBS */
     /* BBS: the account (as bof_actor_t.bbs_local_user), its permissions
      * (userlevel) and the counts the rules of boards look at. */
@@ -801,7 +801,7 @@ typedef struct bof_post_like_t {
     char creator[16];          /* the BBS userid (Lemmy's creator.name) */
     uint64_t bbs_local_user;   /* the account (see bof_actor_t) */
     int score;                 /* +1, -1, or 0: taken back */
-    int32_t published;         /* when */
+    int64_t published;         /* when */
     char bbs_from[40];         /* where from (an IP) */
 } bof_post_like_t;
 
@@ -828,7 +828,7 @@ typedef struct bof_crosspost_t {
     char community[16];        /* the board it went to; "" if hidden */
     char bbs_file[32];         /* the file of the copy there */
     char creator[16];          /* who crossposted it */
-    int32_t published;         /* when */
+    int64_t published;         /* when */
 } bof_crosspost_t;
 
 typedef struct bof_list_crossposts_t {
@@ -914,7 +914,7 @@ bof_error_t bof_bbs_get_post_revision_file(const bof_post_ref_t *post,
  * that of the file kept. */
 typedef struct bof_bbs_post_revision_t {
     int number;              /* 1-based */
-    int32_t edited_at;       /* 0 if not known */
+    int64_t edited_at;       /* 0 if not known */
     char editor[16];         /* "" if not kept */
     char name[80];           /* "" if not kept */
 } bof_bbs_post_revision_t;
@@ -969,7 +969,7 @@ bof_error_t bof_bbs_name_post(const char *community, struct fileheader_t *fh);
  * Returns the length, or -1 if it does not fit. */
 int bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
                                const char *nickname, const char *community,
-                               const char *title, int32_t when);
+                               const char *title, int64_t when);
 
 /* BBS: the line that ends a post of the BBS (after "--"): the site and
  * where it was posted from. Returns the length, or -1 if it does not fit. */
@@ -1019,7 +1019,7 @@ typedef struct bof_edit_post_t {
     const char *bbs_body_path;
     const bof_post_version_t *bbs_body_version;
     /* BBS, for sysops and the editor: NULL or 0 leaves them unchanged. */
-    int32_t bbs_modified;      /* when the content was last changed (with a
+    int64_t bbs_modified;      /* when the content was last changed (with a
                                 * body: 0 for when it is saved) */
     const char *bbs_owner;     /* the author shown in the list */
     const char *bbs_date;      /* the date shown in the list */
@@ -1245,7 +1245,7 @@ typedef struct bof_comment_t {
 int bof_bbs_comment_width(const char *author_shown, int show_from);
 void bof_bbs_format_comment(char *buf, size_t sz, int vote,
                             const char *author_shown, const char *text,
-                            const char *from, int32_t when);
+                            const char *from, int64_t when);
 
 
 /* Lemmy's GetComments, for one post, in order. */
@@ -1341,7 +1341,7 @@ bof_error_t bof_remove_comment(const bof_actor_t *actor,
  * post): there, it is bbs_storage_not_supported. */
 typedef struct bof_comment_revision_t {
     int number;              /* 1-based */
-    int32_t edited_at;       /* when it was changed */
+    int64_t edited_at;       /* when it was changed */
     char editor[16];         /* who changed it */
     /* What the change did besides editing, in Lemmy's words (Lemmy keeps
      * no revisions): deleted by its creator, removed by a moderator, or
@@ -1437,7 +1437,7 @@ bof_error_t bof_get_post(const bof_get_post_t *req,
  * (firstlogin; 0 if not known): marks of an older account of the same
  * name are dropped. */
 void bof_bbs_read_marks_set_person(const char *userid, int savable,
-                                   int32_t login_time, int32_t published);
+                                   int64_t login_time, int64_t published);
 int bof_bbs_read_marks_initialize(void);  /* 1 if it was already */
 void bof_bbs_read_marks_update(void);     /* done with the board entered */
 void bof_bbs_read_marks_finalize(void);   /* saves and releases */
@@ -1449,7 +1449,7 @@ int bof_bbs_read_marks_enter(int bbs_board_id);
  * was another; nothing if it is the same. Each switch loads the marks of
  * the person; a gateway may keep the calls of one person together. */
 void bof_bbs_read_marks_switch(const char *userid, int savable,
-                               int32_t login_time, int32_t published);
+                               int64_t login_time, int64_t published);
 /* For a gateway: keep the marks of up to persons others than the one in
  * session, so that switching back to one neither saves nor loads them;
  * what changed is saved when one is dropped (the least recently used) or
@@ -1471,7 +1471,7 @@ typedef struct bof_mark_post_as_read_t {
     int npost_ids;
     int bbs_board_id;                 /* BBS: when npost_ids is 0 */
     const char *bbs_post_file;
-    int32_t bbs_modified;
+    int64_t bbs_modified;
     int read;
 } bof_mark_post_as_read_t;
 
@@ -1480,17 +1480,17 @@ bof_error_t bof_mark_post_as_read(const bof_mark_post_as_read_t *req);
  * but changed since (Lemmy's unread_comments > 0; the BBS cannot count
  * them). By its file name, or by the time in it. */
 int bof_bbs_post_is_unread(int bbs_board_id, const char *fname,
-                           int32_t modified);
-int bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime,
-                             int32_t modified);
+                           int64_t modified);
+int bof_bbs_post_unread_time(int bbs_board_id, int64_t ftime,
+                             int64_t modified);
 /* BBS: marks a whole board read (or unread), or read up to a time. */
 void bof_bbs_mark_community_read(int bbs_board_id, int is_all_read);
-void bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t);
+void bof_bbs_mark_community_read_until(int bbs_board_id, int64_t t);
 /* BBS: a time read nearest to ftime, newer (forward) or older, into
  * *result: 1 found, 0 none, -1 no marks for the board. Marks are ranges,
  * so the caller looks for the first post read from there. */
-int bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
-                        int32_t *result);
+int bof_bbs_search_read(int bbs_board_id, int64_t ftime, int forward,
+                        int64_t *result);
 
 /* BBS: whether readmark.svc failed this session: it
  * could not be reached, or gave no answer in 1s and then 5s more. Every
@@ -1523,8 +1523,8 @@ typedef struct bof_report_t {
     uint64_t bbs_hash;
     int32_t id;
     int32_t type;                  /* BOF_REPORT_* */
-    int32_t published;
-    int32_t updated;               /* resolved or reopened; 0 if never */
+    int64_t published;
+    int64_t updated;               /* resolved or reopened; 0 if never */
     int32_t resolved;
     int32_t bbs_floor;             /* the comment's */
     int32_t violates_instance_rules; /* for the site's admins only */

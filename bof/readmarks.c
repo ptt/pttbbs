@@ -881,7 +881,7 @@ rdmk_save(void)
 
 void
 bof_bbs_read_marks_set_person(const char *userid, int savable,
-                              int32_t login_time, int32_t published)
+                              int64_t login_time, int64_t published)
 {
     strlcpy(rdmk_userid, userid ? userid : "", sizeof(rdmk_userid));
     rdmk_savable = savable;
@@ -1100,7 +1100,7 @@ bof_bbs_read_marks_flush(int older_than)
 
 void
 bof_bbs_read_marks_switch(const char *userid, int savable,
-                          int32_t login_time, int32_t published)
+                          int64_t login_time, int64_t published)
 {
     const char *id = userid ? userid : "";
     rdmk_session_t next;
@@ -1179,10 +1179,10 @@ rdmk_toggle_at(rdmk_board_t *b, rdmk_time_t t, rdmk_time_t at, int unread,
 
 // Marks the post fname of the board entered read (or unread).
 static int
-rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
+rdmk_mark(int bbs_board_id, const char *fname, int64_t modified, int read)
 {
     rdmk_board_t *b;
-    rdmk_time_t t, now, at;
+    rdmk_time_t t, now, at, mod = modified > 0 ? (rdmk_time_t)modified : 0;
     int i;
 
     if ((uint32_t)bbs_board_id != rdmk_curr)
@@ -1194,9 +1194,7 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
     if (!t || t <= rdmk_expire || !(b = rdmk_need(bbs_board_id)))
         return 0;
     now = (rdmk_time_t)time4(NULL);
-    at = read && !time4_is_invalid(modified) && (rdmk_time_t)modified > now
-             ? (rdmk_time_t)modified
-             : now;
+    at = read && mod && mod > now ? mod : now;
     if (!read || b->ntoggle)
         rdmk_toggle_at(b, t, at, !read, 0);
     if (!read)
@@ -1206,9 +1204,9 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
         if (b->recent[i].create == t)
             break;
     if (i < b->nrecent) {
-        if ((rdmk_time_t)modified <= b->recent[i].modified)
+        if (mod <= b->recent[i].modified)
             return 0;
-        b->recent[i].modified = modified;
+        b->recent[i].modified = mod;
     } else {
         if (!rdmk_covered(b, t)) {
             if (rdmk_add_range_seen(b, t, t, now) < 0)
@@ -1218,12 +1216,12 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
             if (!b->span_lo || t < b->span_lo)
                 b->span_lo = t;
         }
-        if (rdmk_add_recent(b, t, modified) < 0)
+        if (rdmk_add_recent(b, t, mod) < 0)
             return 0;
         rdmk_normalize(b, rdmk_expire, RDMK_MAX_PENDING);
         // Old posts pushed out of recent still check modified > seen; record
         // read-at in toggles so re-reading them clears unread.
-        if (!time4_is_invalid(modified) && modified) {
+        if (mod) {
             int in_recent = 0;
             for (i = 0; i < b->nrecent; i++)
                 if (b->recent[i].create == t) {
@@ -1232,7 +1230,7 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
                 }
             rdmk_time_t seen = 0;
             if (!in_recent && rdmk_covered_seen(b, t, &seen) &&
-                seen && (rdmk_time_t)modified > seen)
+                seen && mod > seen)
                 rdmk_toggle_at(b, t, at, 0, 1);
         }
     }
@@ -1242,7 +1240,7 @@ rdmk_mark(int bbs_board_id, const char *fname, int32_t modified, int read)
 
 // Marks a post of board bid, entering the board if it is not the one.
 static void
-rdmk_mark_at(int bid, const char *fname, int32_t modified, int read)
+rdmk_mark_at(int bid, const char *fname, int64_t modified, int read)
 {
     if ((uint32_t)bid != rdmk_curr)
         bof_bbs_read_marks_enter(bid);
@@ -1276,7 +1274,9 @@ bof_mark_post_as_read(const bof_mark_post_as_read_t *req)
         // Read: its record tells when it changed (for those changed since).
         if (req->read && (err = bof_bbs_find_post(&key, &found)) != BOF_OK)
             break;
-        rdmk_mark_at(bid, key.bbs_post_file, fh.modified, req->read);
+        rdmk_mark_at(bid, key.bbs_post_file,
+                     fh.modified ? (int64_t)time4_to_time(fh.modified) : 0,
+                     req->read);
     }
     if (was && rdmk_curr != was)
         bof_bbs_read_marks_enter(was);
@@ -1284,10 +1284,12 @@ bof_mark_post_as_read(const bof_mark_post_as_read_t *req)
 }
 
 int
-bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
+bof_bbs_post_unread_time(int bbs_board_id, int64_t ftime, int64_t modified)
 {
     const rdmk_board_t *b;
-    rdmk_time_t t = (rdmk_time_t)ftime, m = (rdmk_time_t)modified, seen;
+    rdmk_time_t t = ftime > 0 ? (rdmk_time_t)ftime : 0;
+    rdmk_time_t m = modified > 0 ? (rdmk_time_t)modified : 0;
+    rdmk_time_t seen;
 
     bof_bbs_read_marks_initialize();
     if (t <= rdmk_expire || rdmk_down)
@@ -1307,13 +1309,13 @@ bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
     const rdmk_toggle_t *g = b->ntoggle ? rdmk_find_toggle(b, t) : NULL;
     if (g && g->unread)
         return 1;
-    if (!m || time4_is_invalid(modified))
+    if (!m)
         return 0;
     for (int i = 0; i < b->nrecent; i++) {
         rdmk_time_t was = b->recent[i].modified;
         if (b->recent[i].create != t)
             continue;
-        if (!was || time4_is_invalid((time4_t)was))
+        if (!was)
             return 0;
         return m > was ? 2 : 0;
     }
@@ -1323,9 +1325,11 @@ bof_bbs_post_unread_time(int bbs_board_id, int32_t ftime, int32_t modified)
 }
 
 int
-bof_bbs_post_is_unread(int bbs_board_id, const char *fname, int32_t modified)
+bof_bbs_post_is_unread(int bbs_board_id, const char *fname, int64_t modified)
 {
-    return bof_bbs_post_unread_time(bbs_board_id, get_fhdr_stamp_ts(fname),
+    time4_t ts = get_fhdr_stamp_ts(fname);
+    return bof_bbs_post_unread_time(bbs_board_id,
+                                    ts ? (int64_t)time4_to_time(ts) : 0,
                                     modified);
 }
 
@@ -1353,9 +1357,9 @@ bof_bbs_mark_community_read(int bbs_board_id, int is_all_read)
 }
 
 void
-bof_bbs_mark_community_read_until(int bbs_board_id, int32_t t)
+bof_bbs_mark_community_read_until(int bbs_board_id, int64_t t)
 {
-    rdmk_reset(bbs_board_id, (rdmk_time_t)t);
+    rdmk_reset(bbs_board_id, t > 0 ? (rdmk_time_t)t : 0);
 }
 
 // What readmark.svc keeps of an account changed as the account is: 0 if it
@@ -1398,11 +1402,11 @@ rdmk_rename_person(const char *from, const char *to)
 // The result is a bound (a time read nearest to ftime); posts are not kept
 // one by one, so the caller looks for the first post read from there.
 int
-bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
-                    int32_t *result)
+bof_bbs_search_read(int bbs_board_id, int64_t ftime, int forward,
+                    int64_t *result)
 {
     const rdmk_board_t *b;
-    rdmk_time_t t = (rdmk_time_t)ftime, r = 0;
+    rdmk_time_t t = ftime > 0 ? (rdmk_time_t)ftime : 0, r = 0;
     int i;
 
     bof_bbs_read_marks_initialize();
@@ -1412,7 +1416,7 @@ bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
         if (forward ? t == UINT32_MAX : !t)
             return 0;
         if (result)
-            *result = (int32_t)(forward ? t + 1 : t - 1);
+            *result = (int64_t)(forward ? t + 1 : t - 1);
         return 1;
     }
     if (!b->nrange && !b->w)
@@ -1437,7 +1441,7 @@ bof_bbs_search_read(int bbs_board_id, int32_t ftime, int forward,
     if (!r)
         return 0;
     if (result)
-        *result = (int32_t)r;
+        *result = (int64_t)r;
     return 1;
 }
 

@@ -557,7 +557,7 @@ test_cache(void)
 static void
 test_search(void)
 {
-    int32_t r = 0;
+    int64_t r = 0;
 
     start("tester");
     EXPECT_INT(bof_bbs_search_read(9, NOW, 1, &r), -1);
@@ -677,7 +677,7 @@ test_roundtrip(void)
 static void
 test_svc_down(void)
 {
-    int32_t r = 0;
+    int64_t r = 0;
 
     rdmk_svc_call = rdmk_svc_connect;
     rdmk_set_socket("/nonexistent/readmark.svc.sock");

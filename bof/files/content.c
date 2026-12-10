@@ -246,11 +246,11 @@ bof_files_rewrite_post(const char *path,
 int
 bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
                            const char *nickname, const char *community,
-                           const char *title, int32_t when)
+                           const char *title, int64_t when)
 {
     // Each line as the editor writes it, within its margin.
-    char line[WRAPMARGIN];
-    time4_t t = when;
+    char line[WRAPMARGIN], tbuf[32];
+    time_t t = (time_t)when;
     size_t len = 0;
 
     if (!buf || !sz)
@@ -266,7 +266,14 @@ bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
     len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
     snprintf(line, sizeof(line), STR_POST_TITLE " %s", title ? title : "");
     len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
-    snprintf(line, sizeof(line), STR_POST_TIME " %s", ctime4(&t));
+    if (!ctime_r(&t, tbuf))
+        tbuf[0] = '\0';
+    else {
+        size_t tl = strlen(tbuf);
+        if (tl > 0 && tbuf[tl - 1] == '\n')
+            tbuf[tl - 1] = '\0';
+    }
+    snprintf(line, sizeof(line), STR_POST_TIME " %s", tbuf);
     len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
     return len < sz ? (int)len : -1;
 }
@@ -326,7 +333,7 @@ bof_files_append_site_sig(const char *path, const char *from,
 int
 bof_files_write_post(const char *path, const char *author,
                      const char *nickname, const char *community,
-                     const char *title, int32_t when, const char *body,
+                     const char *title, int64_t when, const char *body,
                      const char *from)
 {
     char head[WRAPMARGIN * 3 + 4], origin[WRAPMARGIN];

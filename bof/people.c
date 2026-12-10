@@ -227,7 +227,7 @@ bof_get_person(const char *name, bof_person_t *out)
     memset(out, 0, sizeof(*out));
     strlcpy(out->name, u.userid, sizeof(out->name));
     strlcpy(out->display_name, u.nickname, sizeof(out->display_name));
-    out->published = u.firstlogin;
+    out->published = u.firstlogin ? (int64_t)time4_to_time(u.firstlogin) : 0;
     out->admin = (u.userlevel & PERM_SYSOP) != 0;
     user_t acct = { .unum = unum, .firstlogin = u.firstlogin };
     out->bbs_local_user = local_user(&acct);

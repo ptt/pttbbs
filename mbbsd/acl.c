@@ -590,7 +590,7 @@ mbbsd_person(void)
     bof_person_t p = { 0 };
     STRLCPY(p.name, cuser.userid);
     STRLCPY(p.display_name, cuser.nickname);
-    p.published = cuser.firstlogin;
+    p.published = cuser.firstlogin ? (int64_t)time4_to_time(cuser.firstlogin) : 0;
     p.admin = HasUserPerm(PERM_SYSOP);
     p.bbs_local_user = mbbsd_user_actor().bbs_local_user;
     p.bbs_perms = cuser.userlevel;

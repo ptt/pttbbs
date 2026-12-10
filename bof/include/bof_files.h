@@ -70,7 +70,7 @@ struct fileheader_t;
  * bits to enable and disable. out (if not NULL) gets the updated record.
  * Returns 0, or -1 if the record there is not that post. */
 int bof_files_modify_record(const char *direct, int ent,
-                            const char *fhdr_name, int32_t modified,
+                            const char *fhdr_name, int64_t modified,
                             const char *title, const char *owner,
                             const char *date, int upvote_delta,
                             int downvote_delta, const void *multi,
@@ -91,7 +91,7 @@ int bof_files_update_record(const char *direct, int ent,
  * (within int16_t) and the count of comments by comments_delta. out (if
  * not NULL) gets the updated record. Returns 0, or -1. */
 int bof_files_count_comments(const char *direct, int ent,
-                             const char *fhdr_name, time4_t modified,
+                             const char *fhdr_name, int64_t modified,
                              int upvote_delta, int downvote_delta,
                              int comments_delta, struct fileheader_t *out);
 
@@ -195,7 +195,7 @@ int bof_files_rewrite_post(const char *path,
  * a blank line, the body, and the origin line after "--". Returns 0 or -1. */
 int bof_files_write_post(const char *path, const char *author,
                          const char *nickname, const char *community,
-                         const char *title, int32_t when, const char *body,
+                         const char *title, int64_t when, const char *body,
                          const char *from);
 
 /* Writes what a hidden post shows at dest: the header lines of the post at

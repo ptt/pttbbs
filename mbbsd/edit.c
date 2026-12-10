@@ -2006,6 +2006,8 @@ write_header(FILE * fp,  const char *mytitle, bool allow_anon)
         *nl = '\0';
         edit_fprintf_line(fp, line);
     }
+    // Readers (pmore, quoting) find the end of the header by a blank line.
+    edit_fprintf_line(fp, "");
 
     // Warn the receivers of mails from new accounts (e.g. of frauds).
     if (currstat == SMAIL && is_new_account(&cuser) &&

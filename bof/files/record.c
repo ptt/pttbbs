@@ -100,12 +100,13 @@ apply_record_changes(fileheader_t *fhdr, const void *ctx)
 
 int
 bof_files_count_comments(const char *direct, int ent, const char *fhdr_name,
-                         time4_t modified, int upvote_delta,
+                         int64_t modified, int upvote_delta,
                          int downvote_delta, int comments_delta,
                          fileheader_t *out)
 {
     struct record_changes c = {
-        .modified = modified, .upvote_delta = upvote_delta,
+        .modified = modified ? time_to_time4((time_t)modified) : 0,
+        .upvote_delta = upvote_delta,
         .downvote_delta = downvote_delta,
         .comments_delta = comments_delta,
     };
@@ -115,14 +116,15 @@ bof_files_count_comments(const char *direct, int ent, const char *fhdr_name,
 
 int
 bof_files_modify_record(const char *direct, int ent, const char *fhdr_name,
-                        time4_t modified, const char *title,
+                        int64_t modified, const char *title,
                         const char *owner, const char *date, int upvote_delta,
                         int downvote_delta, const void *multi,
                         uint16_t enable_modes, uint16_t disable_modes,
                         fileheader_t *out)
 {
     struct record_changes c = {
-        .modified = modified, .title = title, .owner = owner, .date = date,
+        .modified = modified ? time_to_time4((time_t)modified) : 0,
+        .title = title, .owner = owner, .date = date,
         .upvote_delta = upvote_delta, .downvote_delta = downvote_delta,
         .multi = multi,
         .enable_modes = enable_modes, .disable_modes = disable_modes,

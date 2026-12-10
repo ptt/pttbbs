@@ -3379,8 +3379,8 @@ vote_view_renderer(int idx, PSB_CTX *ctx)
     const bof_post_like_t *v = &cx->votes[idx];
 
     char timestr[32] = "";
-    if (time4_is_valid(v->published)) {
-        time_t t = time4_to_time(v->published);
+    if (v->published > 0) {
+        time_t t = (time_t)v->published;
         struct tm *tm = localtime(&t);
         if (tm)
             strftime(timestr, sizeof(timestr), "%Y/%m/%d %H:%M:%S", tm);
@@ -4582,11 +4582,10 @@ show_crossposts(const char *direct, int ent, const fileheader_t *fhdr)
         prints(ANSI_COLOR(1) "  %-14s %-14s %s" ANSI_RESET "\n",
                "看板", "轉錄者", "時間");
         for (i = first; i < last; i++) {
-            time4_t t = cps[i].published;
             move(2 + i - first, 0);
             prints("  %-14s %-14s %s\n",
                    cps[i].community[0] ? cps[i].community : "(某隱形看板)",
-                   cps[i].creator, Cdatelite(&t));
+                   cps[i].creator, Cdatelite_t((time_t)cps[i].published));
         }
         // In the message bar, so a full page does not hide it.
         if (last < count) {

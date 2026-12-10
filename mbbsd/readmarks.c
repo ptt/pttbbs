@@ -34,8 +34,10 @@ static void
 brc_person(void)
 {
     bof_bbs_read_marks_on_slow(rdmk_tell_wait);
-    bof_bbs_read_marks_set_person(cuser.userid, cuser.userlevel != 0,
-                                  login_start_time, cuser.firstlogin);
+    bof_bbs_read_marks_set_person(
+        cuser.userid, cuser.userlevel != 0,
+        login_start_time ? (int64_t)time4_to_time(login_start_time) : 0,
+        cuser.firstlogin ? (int64_t)time4_to_time(cuser.firstlogin) : 0);
 }
 
 int
@@ -92,7 +94,8 @@ void
 brc_toggle_read(int bid, time4_t newtime)
 {
     brc_person();
-    bof_bbs_mark_community_read_until(bid, newtime);
+    bof_bbs_mark_community_read_until(
+        bid, newtime ? (int64_t)time4_to_time(newtime) : 0);
 }
 
 void
@@ -101,26 +104,38 @@ brc_addlist(const char *fname, time4_t modified)
     brc_person();
     bof_mark_post_as_read(&(bof_mark_post_as_read_t){
         .bbs_board_id = currbid, .bbs_post_file = fname,
-        .bbs_modified = modified, .read = 1 });
+        .bbs_modified = modified ? (int64_t)time4_to_time(modified) : 0,
+        .read = 1 });
 }
 
 int
 brc_unread_time(int bid, time4_t ftime, time4_t modified)
 {
     brc_person();
-    return bof_bbs_post_unread_time(bid, ftime, modified);
+    return bof_bbs_post_unread_time(
+        bid, ftime ? (int64_t)time4_to_time(ftime) : 0,
+        modified ? (int64_t)time4_to_time(modified) : 0);
 }
 
 int
 brc_unread(int bid, const char *fname, time4_t modified)
 {
     brc_person();
-    return bof_bbs_post_is_unread(bid, fname, modified);
+    return bof_bbs_post_is_unread(
+        bid, fname, modified ? (int64_t)time4_to_time(modified) : 0);
 }
 
 int
 brc_search_read(int bid, time4_t ftime, int forward, time4_t *result)
 {
+    int64_t r = 0;
+    int found;
+
     brc_person();
-    return bof_bbs_search_read(bid, ftime, forward, result);
+    found = bof_bbs_search_read(
+        bid, ftime ? (int64_t)time4_to_time(ftime) : 0, forward,
+        result ? &r : NULL);
+    if (found > 0 && result)
+        *result = time_to_time4((time_t)r);
+    return found;
 }

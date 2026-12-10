@@ -51,10 +51,11 @@ bof_bbs_comment_width(const char *author_shown, int show_from)
 void
 bof_bbs_format_comment(char *buf, size_t sz, int vote,
                        const char *author_shown, const char *text,
-                       const char *from, int32_t when)
+                       const char *from, int64_t when)
 {
-    char said[STRLEN], tail[STRLEN];
-    time4_t t = when;
+    char said[STRLEN], tail[STRLEN], tbuf[16];
+    time_t t = (time_t)when;
+    struct tm tm;
     int width = bof_bbs_comment_width(author_shown, from != NULL);
     int i, n = 0;
 
@@ -73,10 +74,15 @@ bof_bbs_format_comment(char *buf, size_t sz, int vote,
         said[n++] = c < ' ' || c == 0x7f ? ' ' : c;
     }
     said[n] = 0;
-    if (from)
-        snprintf(tail, sizeof(tail), "%15s %s", from, Cdate_mdHM(&t));
+    if (localtime_r(&t, &tm))
+        snprintf(tbuf, sizeof(tbuf), "%02d/%02d %02d:%02d",
+                 tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
     else
-        snprintf(tail, sizeof(tail), " %s", Cdate_mdHM(&t));
+        strlcpy(tbuf, "00/00 00:00", sizeof(tbuf));
+    if (from)
+        snprintf(tail, sizeof(tail), "%15s %s", from, tbuf);
+    else
+        snprintf(tail, sizeof(tail), " %s", tbuf);
     bof_files_format_comment(buf, sz, vote > 0 ? RECTYPE_GOOD :
                              vote < 0 ? RECTYPE_BAD : RECTYPE_ARROW,
                              author_shown ? author_shown : "", width, said,

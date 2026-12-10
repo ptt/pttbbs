@@ -231,7 +231,7 @@ render_post(const bof_post_ref_t *post)
 // Gets the body of a post (without comments) into path; *modified gets
 // its time in nest.svc (the version of the content).
 static int
-fetch_body(const bof_post_ref_t *post, const char *path, int32_t *modified)
+fetch_body(const bof_post_ref_t *post, const char *path, int64_t *modified)
 {
     char resp[128];
     long long m = 0;
@@ -240,7 +240,7 @@ fetch_body(const bof_post_ref_t *post, const char *path, int32_t *modified)
                  post->community, post->bbs_header->filename, path))
         return 0;
     sscanf(resp, "OK %lld", &m);
-    *modified = (int32_t)m;
+    *modified = (int64_t)m;
     return 1;
 }
 
@@ -248,7 +248,7 @@ fetch_body(const bof_post_ref_t *post, const char *path, int32_t *modified)
 // it is still at the version modified; 1 if OK.
 static int
 send_body(const bof_actor_t *actor, const bof_post_ref_t *post,
-          const char *path, int32_t modified)
+          const char *path, int64_t modified)
 {
     char hdr[512], *title = to_svc(post->bbs_header->title);
     char *body = file_to_svc(path);
@@ -260,8 +260,8 @@ send_body(const bof_actor_t *actor, const bof_post_ref_t *post,
         return 0;
     }
     snprintf(hdr, sizeof(hdr), "EDIT_POST_FILE %s %s %s %" PRIu64
-             " %lld %zu %zu\n", post->community, post->bbs_header->filename,
-             who(actor), uid(actor), (long long)(uint32_t)modified,
+             " %" PRId64 " %zu %zu\n", post->community, post->bbs_header->filename,
+             who(actor), uid(actor), modified,
              strlen(title), strlen(body));
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
@@ -312,7 +312,7 @@ cache_failed(const char *op, const char *community, const char *file,
 // Records in the cache
 
 struct record_update {
-    int32_t modified;       // 0: unchanged
+    int64_t modified;       // 0: unchanged
     int upvote_delta, downvote_delta;
     int comments_delta;
 };
@@ -330,7 +330,7 @@ apply_update(fileheader_t *fh, const void *ctx)
     int v;
 
     if (u->modified)
-        fh->modified = u->modified;
+        fh->modified = time_to_time4((time_t)u->modified);
     // nest.svc keeps the whole counts; the score is shown capped.
     fh->upvote = clamp_int16(fh->upvote + u->upvote_delta);
     fh->downvote = clamp_int16(fh->downvote + u->downvote_delta);
@@ -339,7 +339,7 @@ apply_update(fileheader_t *fh, const void *ctx)
 }
 
 static int
-update_record(const bof_post_ref_t *post, int32_t modified, int upvote_delta,
+update_record(const bof_post_ref_t *post, int64_t modified, int upvote_delta,
               int downvote_delta, int comments_delta, fileheader_t *out)
 {
     struct record_update u = { modified, upvote_delta, downvote_delta,
@@ -550,7 +550,7 @@ nest_list_post_likes(void *ctx GCC_UNUSED, const bof_list_post_likes_t *req,
                 strlcpy(v->creator, name, sizeof(v->creator));
                 v->bbs_local_user = id;
                 v->score = score;
-                v->published = (int32_t)when;
+                v->published = (int64_t)when;
                 strlcpy(v->bbs_from, from, sizeof(v->bbs_from));
                 out->count++;
             }
@@ -598,7 +598,7 @@ nest_list_crossposts(void *ctx GCC_UNUSED, const bof_list_crossposts_t *req,
                 strlcpy(c->community, board, sizeof(c->community));
                 strlcpy(c->bbs_file, file, sizeof(c->bbs_file));
                 strlcpy(c->creator, name, sizeof(c->creator));
-                c->published = (int32_t)when;
+                c->published = (int64_t)when;
                 out->count++;
             }
         }
@@ -677,7 +677,7 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     const fileheader_t *fh = post->bbs_header;
     const char *name = req->name && *req->name ? req->name : fh->title;
     char path[PATHLEN], resp[128], hdr[1024];
-    int32_t modified = req->bbs_modified;
+    int64_t modified = req->bbs_modified;
     fileheader_t updated;
     bof_post_response_t res = { .bbs_header = &updated };
     bof_edit_post_t rec;
@@ -737,7 +737,7 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             cache_failed("edit_post", post->community, fh->filename,
                          BOF_ERR_UNKNOWN);
         if (!modified)
-            modified = m > 0 ? (int32_t)m : dasht4(path);
+            modified = m > 0 ? (int64_t)m : (int64_t)dasht(path);
     } else if (req->name && *req->name && strcmp(req->name, fh->title)) {
         char *title = to_svc(req->name);
         int ok;
@@ -1320,7 +1320,7 @@ note_body(const bof_actor_t *actor, const bof_post_ref_t *post,
           const char *note)
 {
     char tmp[PATHLEN];
-    int32_t modified;
+    int64_t modified;
     int ok;
 
     snprintf(tmp, sizeof(tmp), "%s.note%d", post->bbs_dir, (int)getpid());
@@ -1486,7 +1486,7 @@ nest_mask_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     char src[PATHLEN], dst[PATHLEN], line[ANSILINELEN], text[ANSILINELEN];
     time4_t now = time4(NULL);
     mask_ctx m = { actor, post, req->pattern, 1, 0 };
-    int32_t modified;
+    int64_t modified;
     int matched = 0, ok;
     FILE *in, *outf;
 
@@ -1620,7 +1620,7 @@ nest_create_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // (nest.svc has written the article again itself).
     fileheader_t updated;
     char path[PATHLEN];
-    if (update_record(post, ctime > 0 ? (int32_t)ctime : time4(NULL), 0, 0,
+    if (update_record(post, ctime > 0 ? (int64_t)ctime : (int64_t)time(NULL), 0, 0,
                       merged ? 0 : 1, &updated) != 0)
         return BOF_ERR_COULDNT_UPDATE_POST;
     if (out) {
@@ -1806,7 +1806,7 @@ static bof_error_t
 nest_get_post_body(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
                  const char *dest_path, bof_post_version_t *ver)
 {
-    int32_t modified = 0;
+    int64_t modified = 0;
 
     if (!valid(post) || !dest_path || !ver)
         return BOF_ERR_INVALID_BODY_FIELD;
@@ -1814,7 +1814,7 @@ nest_get_post_body(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
         return BOF_ERR_COULDNT_FIND_POST;
     // The version is the time of the content in nest.svc.
     ver->size = 0;
-    ver->hash = (uint64_t)(uint32_t)modified;
+    ver->hash = (uint64_t)modified;
     return BOF_OK;
 }
 
@@ -1822,12 +1822,12 @@ static int
 nest_post_version_matches(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
                         const bof_post_version_t *ver)
 {
-    int32_t modified = 0;
+    int64_t modified = 0;
 
     // Only the version: nest.svc writes nothing for the target "-".
     if (!valid(post) || !ver || !fetch_body(post, "-", &modified))
         return 0;
-    return (uint64_t)(uint32_t)modified == ver->hash;
+    return (uint64_t)modified == ver->hash;
 }
 
 // nest.svc writes the article again into the board on each change
@@ -1992,7 +1992,7 @@ nest_get_comment_revisions(void *ctx GCC_UNUSED,
         bof_comment_revision_t *v = &out->revisions[out->count++];
         memset(v, 0, sizeof(*v));
         v->number = atoi(f[0]);
-        v->edited_at = (int32_t)atoll(f[1]);
+        v->edited_at = (int64_t)atoll(f[1]);
         strlcpy(v->editor, f[2], sizeof(v->editor));
         if (nf >= 6 && (!strcmp(f[3], "edit") || !strcmp(f[3], "delete") ||
                         !strcmp(f[3], "remove") || !strcmp(f[3], "restore"))) {
@@ -2121,7 +2121,7 @@ svc_revisions(const bof_post_ref_t *post, int *revs,
                 memset(&info[n], 0, sizeof(info[n]));
                 info[n].number = n + 1;
                 if (f[1])
-                    info[n].edited_at = (int32_t)atoll(f[1]);
+                    info[n].edited_at = (int64_t)atoll(f[1]);
                 if (f[2])
                     strlcpy(info[n].editor, f[2], sizeof(info[n].editor));
                 if (f[3])
@@ -2536,8 +2536,8 @@ parse_report(char *line, bof_report_t *r)
     memset(r, 0, sizeof(*r));
     r->type = atoi(f[0]);
     r->id = atoi(f[1]);
-    r->published = (int32_t)strtoll(f[2], NULL, 10);
-    r->updated = (int32_t)strtoll(f[3], NULL, 10);
+    r->published = (int64_t)strtoll(f[2], NULL, 10);
+    r->updated = (int64_t)strtoll(f[3], NULL, 10);
     r->resolved = (int32_t)strtoll(f[4], NULL, 10);
     r->bbs_floor = atoi(f[5]);
     r->violates_instance_rules = atoi(f[6]);
@@ -2590,10 +2590,10 @@ nest_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     // The post as reported, by the version of its content in nest.svc
     // (as nest_post_version_matches() tells it).
-    int32_t modified = 0;
+    int64_t modified = 0;
     if (!fetch_body(post, "-", &modified))
         return BOF_ERR_COULDNT_FIND_POST;
-    ver.hash = (uint32_t)modified;
+    ver.hash = (uint64_t)modified;
 
     char *f[3] = { to_svc(fh->title), NULL, to_svc(req->reason) };
     int n = 3;

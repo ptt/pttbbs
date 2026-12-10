@@ -16,7 +16,30 @@
 #include "../bof_int.h"
 #include "bof_fs.h"
 
-_Static_assert(sizeof(bof_report_t) == 2008, "the size of a report on disk");
+// On-disk report record (2008 bytes, 32-bit unsigned timestamps until 2106).
+typedef struct {
+    int64_t bbs_size;
+    uint64_t bbs_hash;
+    int32_t id;
+    int32_t type;
+    int32_t published;
+    int32_t updated;
+    int32_t resolved;
+    int32_t bbs_floor;
+    int32_t violates_instance_rules;
+    int32_t bbs_reserved;
+    char creator[16];
+    char resolver[16];
+    char bbs_post_file[BOF_POST_FILE_MAX];
+    char original_post_name[80];
+    char original_comment_text[256];
+    char reason[512];
+    char bbs_community[BOF_COMMUNITY_NAME_MAX];
+    int32_t bbs_line_from, bbs_line_to;
+    char original_post_body[1024];
+} fs_report_t;
+
+_Static_assert(sizeof(fs_report_t) == 2008, "the size of a report on disk");
 
 // An entry of the site's list of reports.
 typedef struct {
@@ -24,6 +47,64 @@ typedef struct {
     int32_t id;
     int32_t published;
 } site_report_t;
+
+static void
+report_from_disk(const fs_report_t *d, bof_report_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->bbs_size = d->bbs_size;
+    r->bbs_hash = d->bbs_hash;
+    r->id = d->id;
+    r->type = d->type;
+    r->published = d->published ? (int64_t)time4_to_time(d->published) : 0;
+    r->updated = d->updated ? (int64_t)time4_to_time(d->updated) : 0;
+    r->resolved = d->resolved;
+    r->bbs_floor = d->bbs_floor;
+    r->violates_instance_rules = d->violates_instance_rules;
+    r->bbs_reserved = d->bbs_reserved;
+    memcpy(r->creator, d->creator, sizeof(r->creator));
+    memcpy(r->resolver, d->resolver, sizeof(r->resolver));
+    memcpy(r->bbs_post_file, d->bbs_post_file, sizeof(r->bbs_post_file));
+    memcpy(r->original_post_name, d->original_post_name,
+           sizeof(r->original_post_name));
+    memcpy(r->original_comment_text, d->original_comment_text,
+           sizeof(r->original_comment_text));
+    memcpy(r->reason, d->reason, sizeof(r->reason));
+    memcpy(r->bbs_community, d->bbs_community, sizeof(r->bbs_community));
+    r->bbs_line_from = d->bbs_line_from;
+    r->bbs_line_to = d->bbs_line_to;
+    memcpy(r->original_post_body, d->original_post_body,
+           sizeof(r->original_post_body));
+}
+
+static void
+report_to_disk(const bof_report_t *r, fs_report_t *d)
+{
+    memset(d, 0, sizeof(*d));
+    d->bbs_size = r->bbs_size;
+    d->bbs_hash = r->bbs_hash;
+    d->id = r->id;
+    d->type = r->type;
+    d->published = r->published ? time_to_time4((time_t)r->published) : 0;
+    d->updated = r->updated ? time_to_time4((time_t)r->updated) : 0;
+    d->resolved = r->resolved;
+    d->bbs_floor = r->bbs_floor;
+    d->violates_instance_rules = r->violates_instance_rules;
+    d->bbs_reserved = r->bbs_reserved;
+    memcpy(d->creator, r->creator, sizeof(d->creator));
+    memcpy(d->resolver, r->resolver, sizeof(d->resolver));
+    memcpy(d->bbs_post_file, r->bbs_post_file, sizeof(d->bbs_post_file));
+    memcpy(d->original_post_name, r->original_post_name,
+           sizeof(d->original_post_name));
+    memcpy(d->original_comment_text, r->original_comment_text,
+           sizeof(d->original_comment_text));
+    memcpy(d->reason, r->reason, sizeof(d->reason));
+    memcpy(d->bbs_community, r->bbs_community, sizeof(d->bbs_community));
+    d->bbs_line_from = r->bbs_line_from;
+    d->bbs_line_to = r->bbs_line_to;
+    memcpy(d->original_post_body, r->original_post_body,
+           sizeof(d->original_post_body));
+}
 
 static void
 reports_path(const char *community, char *path)
@@ -59,8 +140,21 @@ close_reports(int fd)
 static int
 read_report(int fd, int32_t id, bof_report_t *r)
 {
-    return pread(fd, r, sizeof(*r), (off_t)(id - 1) * sizeof(*r)) ==
-        (ssize_t)sizeof(*r);
+    fs_report_t d;
+    if (pread(fd, &d, sizeof(d), (off_t)(id - 1) * sizeof(d)) !=
+        (ssize_t)sizeof(d))
+        return 0;
+    report_from_disk(&d, r);
+    return 1;
+}
+
+static int
+write_report(int fd, int32_t id, const bof_report_t *r)
+{
+    fs_report_t d;
+    report_to_disk(r, &d);
+    return pwrite(fd, &d, sizeof(d), (off_t)(id - 1) * sizeof(d)) ==
+        (ssize_t)sizeof(d);
 }
 
 bof_error_t
@@ -83,7 +177,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
     memset(&r, 0, sizeof(r));
     r.type = req->bbs_floor > 0 ? BOF_REPORT_COMMENT : BOF_REPORT_POST;
-    r.published = time4(NULL);
+    r.published = (int64_t)time(NULL);
     r.bbs_floor = req->bbs_floor;
     r.violates_instance_rules = req->violates_instance_rules ? 1 : 0;
     strlcpy(r.creator, actor->name, sizeof(r.creator));
@@ -119,7 +213,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         close_reports(fd);
         return BOF_ERR_COULDNT_CREATE_REPORT;
     }
-    n = (int32_t)(st.st_size / sizeof(r));
+    n = (int32_t)(st.st_size / sizeof(fs_report_t));
     // One open report per person per post or comment, and only so many
     // in a while.
     int recent = 0;
@@ -132,7 +226,7 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             close_reports(fd);
             return BOF_ERR_BBS_ALREADY_REPORTED;
         }
-        if (time4_diff(r.published, old.published) < BOF_REPORT_RATE_WINDOW)
+        if (r.published - old.published < BOF_REPORT_RATE_WINDOW)
             recent++;
     }
     if (recent >= BOF_REPORT_RATE_MAX) {
@@ -140,15 +234,16 @@ bof_fs_create_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_RATE_LIMITED;
     }
     r.id = n + 1;
-    if (pwrite(fd, &r, sizeof(r), (off_t)n * sizeof(r)) !=
-        (ssize_t)sizeof(r)) {
+    if (!write_report(fd, r.id, &r)) {
         close_reports(fd);
         return BOF_ERR_COULDNT_CREATE_REPORT;
     }
     close_reports(fd);
 
     if (r.violates_instance_rules) {
-        site_report_t e = { .id = r.id, .published = r.published };
+        site_report_t e = {
+            .id = r.id, .published = time_to_time4((time_t)r.published),
+        };
         strlcpy(e.community, r.bbs_community, sizeof(e.community));
         if ((fd = OpenCreate(FN_SITE_REPORTS, O_WRONLY | O_APPEND)) >= 0) {
             flock(fd, LOCK_EX);
@@ -218,7 +313,7 @@ bof_fs_list_reports(void *ctx GCC_UNUSED, const bof_list_reports_t *req,
     if ((fd = open_reports(req->community, O_RDONLY)) < 0)
         return BOF_OK;  // none yet
     if (fstat(fd, &st) == 0) {
-        for (int32_t id = (int32_t)(st.st_size / sizeof(r)); id > 0; id--) {
+        for (int32_t id = (int32_t)(st.st_size / sizeof(fs_report_t)); id > 0; id--) {
             // Those against the rules of the site are for the site only.
             if (!read_report(fd, id, &r) || r.violates_instance_rules)
                 continue;
@@ -251,10 +346,9 @@ bof_fs_resolve_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_COULDNT_RESOLVE_REPORT;
     }
     r.resolved = req->resolved ? 1 : 0;
-    r.updated = time4(NULL);
+    r.updated = (int64_t)time(NULL);
     strlcpy(r.resolver, req->resolved ? actor->name : "", sizeof(r.resolver));
-    if (pwrite(fd, &r, sizeof(r), (off_t)(r.id - 1) * sizeof(r)) !=
-        (ssize_t)sizeof(r)) {
+    if (!write_report(fd, r.id, &r)) {
         close_reports(fd);
         return BOF_ERR_COULDNT_RESOLVE_REPORT;
     }
@@ -280,17 +374,16 @@ bof_fs_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if ((fd = open_reports(req->community, O_RDWR)) < 0)
         return BOF_OK;  // none
     if (fstat(fd, &st) == 0) {
-        for (int32_t id = 1; id <= (int32_t)(st.st_size / sizeof(r)); id++) {
+        for (int32_t id = 1; id <= (int32_t)(st.st_size / sizeof(fs_report_t)); id++) {
             if (!read_report(fd, id, &r) || !r.resolved == !req->resolved ||
                 strcmp(r.bbs_post_file, req->bbs_post_file) != 0 ||
                 (req->bbs_floor > 0 && r.bbs_floor != req->bbs_floor))
                 continue;
             r.resolved = req->resolved ? 1 : 0;
-            r.updated = time4(NULL);
+            r.updated = (int64_t)time(NULL);
             strlcpy(r.resolver, req->resolved ? actor->name : "",
                     sizeof(r.resolver));
-            if (pwrite(fd, &r, sizeof(r), (off_t)(id - 1) * sizeof(r)) ==
-                (ssize_t)sizeof(r))
+            if (write_report(fd, id, &r))
                 n++;
         }
     }

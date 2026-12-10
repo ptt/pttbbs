@@ -390,7 +390,7 @@ is_post_creator(const bof_person_t *p, const fileheader_t *post)
         return 0;
     if (p->published) {
         time4_t ts = get_fhdr_stamp_ts(post->filename);
-        if (!ts || !time4_ge(ts, p->published))
+        if (!ts || (int64_t)time4_to_time(ts) < p->published)
             return 0;
     }
     return 1;
@@ -865,7 +865,7 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
                                req->bbs_text,
                                (attr & BRD_COMMENT_SHOWIP) ?
                                (actor->from ? actor->from : "") : NULL,
-                               (int32_t)time(NULL));
+                               (int64_t)time(NULL));
         made = *req;
         made.content = line;
         req = &made;
