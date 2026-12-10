@@ -306,6 +306,16 @@ match_url_continuation(const char *str, int max_len)
     while (p < max_len && is_url_char(str[p]))
         p++;
 
+    // Reject if continuation runs directly into non-ASCII or invalid URL chars
+    // without whitespace (allow closing delimiters like ']', '>', '"').
+    if (p < max_len)
+    {
+        unsigned char next = (unsigned char)str[p];
+        if (next >= 0x7f ||
+            (next > ' ' && next != '"' && next != '>' && next != ']'))
+            return 0;
+    }
+
     // Trim trailing punctuation commonly used in sentences
     int len = p;
     while (len > 0)
@@ -397,6 +407,28 @@ match_url(const char *str, int max_len, int *out_url_len)
 }
 
 /*
+ * Check if a URL segment ends with a well-known file extension.
+ */
+static bool
+url_ends_with_known_ext(const char *p, int len)
+{
+    static const char * const exts[] = {
+        ".html", ".htm", ".php", ".asp", ".aspx", ".jsp",
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif",
+        ".mp4", ".mp3", ".webm", ".mov", ".avi", ".mkv", ".wav", ".m4a",
+        ".pdf", ".txt", ".xml", ".json", ".md",
+        ".zip", ".tar", ".gz", ".7z", ".rar", ".apk", ".exe", ".dmg",
+    };
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++)
+    {
+        int elen = (int)strlen(exts[i]);
+        if (len > elen && strncasecmp(p + len - elen, exts[i], elen) == 0)
+            return true;
+    }
+    return false;
+}
+
+/*
  * Initialize a url_tracker_t starting at a matched URL at `p` of length `first_len`.
  * Scans forward across line breaks to stitch multi-line URL continuations into `st->url`.
  */
@@ -440,6 +472,13 @@ url_tracker_init(url_tracker_t *st, const char *p, int first_len,
         const char *cptr = chk;
         if (cptr + 2 <= buf_end && (*cptr == ':' || *cptr == '>') && *(cptr + 1) == ' ')
             cptr += 2;
+
+        if (cptr >= buf_end)
+            break;
+
+        if (url_ends_with_known_ext(cur_p, cur_len) &&
+            *cptr != '?' && *cptr != '#')
+            break;
 
         int clen = match_url_continuation(cptr, (int)(buf_end - cptr));
         if (clen <= 0)

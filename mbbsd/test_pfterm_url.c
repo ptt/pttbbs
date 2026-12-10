@@ -421,6 +421,59 @@ static void test_url_matching(void) {
     assert(trk.cont_next_line == false);
     assert(strcmp(trk.url, "https://ptt.cc/search?q=123&") == 0);
 
+    // Continuation running directly into non-ASCII or invalid URL chars should be rejected
+    assert(match_url_continuation("2026\xa6\x7e", 6) == 0);
+    assert(match_url_continuation("foo[1]", 6) == 0);
+    assert(match_url_continuation("foo\\bar", 7) == 0);
+    assert(match_url_continuation("foo]", 4) == 3);
+
+    // Known extension ending should not stitch unless next line starts with '?' or '#'
+    const char *s_jpg_text =
+        "https://images.chinatimes.com/newsphoto/2026-12-09/1024/20261209004716.jpg\n"
+        "2026\xa6\x7e" "12\xa4\xeb" "7\xa4\xe9\n";
+    int jpg_ulen = 0;
+    assert(match_url(s_jpg_text, strlen(s_jpg_text), &jpg_ulen));
+    assert(jpg_ulen == 74);
+    assert(url_tracker_init(&trk, s_jpg_text, jpg_ulen, s_jpg_text + strlen(s_jpg_text), 0));
+    assert(trk.cont_next_line == false);
+    assert(strcmp(trk.url, "https://images.chinatimes.com/newsphoto/2026-12-09/1024/20261209004716.jpg") == 0);
+
+    const char *s_html_text =
+        "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html\n"
+        "NextWord here\n";
+    int html_ulen = 0;
+    assert(match_url(s_html_text, strlen(s_html_text), &html_ulen));
+    assert(url_tracker_init(&trk, s_html_text, html_ulen, s_html_text + strlen(s_html_text), 0));
+    assert(trk.cont_next_line == false);
+    assert(strcmp(trk.url, "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html") == 0);
+
+    const char *s_html_query =
+        "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html\n"
+        "?page=2\n";
+    assert(match_url(s_html_query, strlen(s_html_query), &html_ulen));
+    assert(url_tracker_init(&trk, s_html_query, html_ulen, s_html_query + strlen(s_html_query), 0));
+    assert(trk.cont_next_line == true);
+    assert(strcmp(trk.url, "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html?page=2") == 0);
+
+    const char *s_html_frag =
+        "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html\n"
+        "#sec2\n";
+    assert(match_url(s_html_frag, strlen(s_html_frag), &html_ulen));
+    assert(url_tracker_init(&trk, s_html_frag, html_ulen, s_html_frag + strlen(s_html_frag), 0));
+    assert(trk.cont_next_line == true);
+    assert(strcmp(trk.url, "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefgh.html#sec2") == 0);
+
+    // Non-extension 74-char URL followed by ASCII+non-ASCII should also not stitch
+    const char *s_noext_cjk =
+        "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefghijklm\n"
+        "2026\xa6\x7e\n";
+    int noext_ulen = 0;
+    assert(match_url(s_noext_cjk, strlen(s_noext_cjk), &noext_ulen));
+    assert(noext_ulen == 74);
+    assert(url_tracker_init(&trk, s_noext_cjk, noext_ulen, s_noext_cjk + strlen(s_noext_cjk), 0));
+    assert(trk.cont_next_line == false);
+    assert(strcmp(trk.url, "https://example.com/newsphoto/2026-12-09/1024/20261209004716_abcdefghijklm") == 0);
+
     printf("  -> PASS\n");
 }
 
