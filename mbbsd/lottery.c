@@ -460,6 +460,7 @@ openticket(int bid)
         return 0;
     }
     lockreturn0(TICKET, LOCK_MULTI);
+    int has_bets = lottery_has_bets(bh->brdname);
 
     do {
         const char *betname_sel = "取消退費";
@@ -473,15 +474,20 @@ openticket(int bid)
 	    return 0;
 	}
         if (bet == 99) {
-            reload_money();
-            if (cuser.money < price * 10) {
+            if (has_bets) {
+                reload_money();
+                if (cuser.money < price * 10) {
+                    move(22, 0); clrtoeol();
+                    vmsg("現金不足以支付取消退費手續費！");
+                    continue;
+                }
                 move(22, 0); clrtoeol();
-                vmsg("現金不足以支付取消退費手續費！");
-                continue;
+                prints(ANSI_COLOR(1;31) "請注意: 取消要扣手續費 $%d (您目前有 $%d)" ANSI_RESET,
+                        price * 10, cuser.money);
+            } else {
+                move(22, 0); clrtoeol();
+                prints(ANSI_COLOR(1;32) "目前無人投注，取消免收手續費" ANSI_RESET);
             }
-            move(22, 0); clrtoeol();
-            prints(ANSI_COLOR(1;31) "請注意: 取消要扣手續費 $%d (您目前有 $%d)" ANSI_RESET,
-                    price * 10, cuser.money);
         } else {
             betname_sel = betname[bet - 1];
         }
@@ -504,7 +510,7 @@ openticket(int bid)
         move(21, 0); clrtoeol();
     } while (bet != atoi(buf));
 
-    if (bet == 99) {
+    if (bet == 99 && has_bets) {
         reload_money();
         if (cuser.money < price * 10) {
             unlockutmpmode();

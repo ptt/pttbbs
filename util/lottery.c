@@ -244,7 +244,7 @@ draw(const char *board_name, int bet, const char *bm_userid)
         money = ticket[win_idx] ? (bignum_t)(money * 0.95 / ticket[win_idx]) : 9999999;
     } else {
         money = price;
-        int fee = price * 10;
+        int fee = lottery_has_bets(brdname) ? price * 10 : 0;
         if (fee > 0 && bm_userid && *bm_userid) {
             int bmuid = searchuser((char *)bm_userid, NULL);
             // Debit atomically: a check then deumoney(), which stops at zero,
