@@ -283,6 +283,7 @@ int start_services()
         CONDITIONAL_SVC(CONTENT, "content")
         CONDITIONAL_SVC(UQUERY, "uquery")
         IF_ENABLED(CONFIG_NEST, "nest",)
+        CONDITIONAL_SVC(POLL, "poll")
         "gem",
         IF_ENABLED(CONFIG_READMARK, "readmark",)
     };

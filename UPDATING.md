@@ -30,6 +30,8 @@ make -C util install              # 含 bin/pollreport
 bin/poll.svc                     # 先啟動，再換開了 CONFIG_POLL_SVC 的 mbbsd
 ```
 
+開了 `CONFIG_POLL_SVC` 的站，`shmctl init` 也會啟動 poll.svc（跟其他 service 一起）。
+
 每天備份跟 readmark 一樣：`etc/poll.svc.conf` 加上 `[backup]`（見
 `sample/etc/poll.svc.conf`），crontab 加 `55 4 * * *  bin/poll.ctl daily-backup`。
 備份在 `db/poll.db/backup/`，複製到 `dest`（`~/backup/poll`），`bin/dailybackup.sh`
