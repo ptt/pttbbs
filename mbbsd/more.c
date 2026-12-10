@@ -412,10 +412,10 @@ int more(const char *fpath, int promptend)
     return more_ex(fpath, promptend, NULL);
 }
 
-int
-more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
+// Pages fp, a file or text in memory (run->fpath NULL); leaves it open.
+static int
+minimore(FILE *fp, pager_run_t *run, int promptend)
 {
-    FILE *fp = fopen(fpath, "rt");
     int  lineno = 0, lines = 0, oldlineno = -1;
     int  i = 0, abort = 0, showall = 0, colorize = 0, vk = 0;
     int  lpos[PAGER_MAXLINES] = {0}; // line position
@@ -423,7 +423,6 @@ more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
     bool from_end = (promptend & MORE_FROM_END) != 0;
 
     promptend &= ~MORE_FROM_END;
-    if (!fp) return -1;
     clear();
 
     if (promptend == NA) {	    // quick print one page
@@ -432,10 +431,8 @@ more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
 		break;
 	    else
 		outs(TEMP_STORAGE_TO_MB(buf));
-	fclose(fp);
 	return 0;
     }
-    pager_run_t run = { .fpath = fpath, .hooks = hooks };
 
     // YEA mode: pre-read
     while (lines < PAGER_MAXLINES-1 &&
@@ -509,8 +506,8 @@ more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
 	    " (→↓[PgUp][PgDn][Home][End])游標移動\t(←/q)結束");
 	}
 	// process key
-	run.at_top = (lineno == 0);
-	run.at_end = showall;
+	run->at_top = (lineno == 0);
+	run->at_end = showall;
 	vk = vkey();
 	pager_ctx_t cx = {
 	    .retval = 0,
@@ -523,18 +520,18 @@ more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
 	    { NULL, NULL }
 	};
 	cmd_layer_t layers[PAGER_MAX_LAYERS];
-	pager_get_layers(&run, layers, ARRAY_SIZE(layers), extra);
+	pager_get_layers(run, layers, ARRAY_SIZE(layers), extra);
 	cmd_ctx_t cctx = {
 	    .key = vk,
 	    .curr = lineno,
 	    .total = lines,
-	    .priv = &run,
+	    .priv = run,
 	};
 	cmd_dispatch_layers(layers, &cctx, " 文章瀏覽 ");
 	if (cx.retval != 0)
 	    abort = cx.retval;
 	if (cctx.quit)
-	    abort = run.retval ? run.retval : FULLUPDATE;
+	    abort = run->retval ? run->retval : FULLUPDATE;
 	if (cctx.redraw)
 	    oldlineno = -1;
 	if (lineno + (t_lines-1) >= lines)
@@ -542,9 +539,32 @@ more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
 	if (lineno < 0)
 	    lineno = 0;
     }
+    return abort > 0 ? abort : 0;
+}
+
+int
+more_ex(const char *fpath, int promptend, const more_hooks_t *hooks)
+{
+    pager_run_t run = { .fpath = fpath, .hooks = hooks };
+    FILE *fp = fopen(fpath, "rt");
+    if (!fp) return -1;
+    int r = minimore(fp, &run, promptend);
     fclose(fp);
     pager_run_action(run.action, fpath);
-    return abort > 0 ? abort : 0;
+    return r;
+}
+
+// As in pmore: no file for the pager's actions, and none shown if empty
+// (which fmemopen() may refuse).
+int
+more_inmemory(void *content, int size, int promptend)
+{
+    pager_run_t run = { 0 };
+    FILE *fp = size > 0 ? fmemopen(content, size, "r") : NULL;
+    if (!fp) return -1;
+    int r = minimore(fp, &run, promptend);
+    fclose(fp);
+    return r;
 }
 
 #else	// USE_PMORE ////////////////////////////////////////////////////////
