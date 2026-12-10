@@ -101,7 +101,7 @@ struct ChatUser
     ChatRoom *room;
     UserList *ignore;
     int sock;                     /* user socket */
-    int userno;			  /* userno 是 PASSWD 來的 unum, 幾乎是唯一的 */
+    uint32_t userno;		  /* person.svc 的 person ID，唯一 */
     int uflag;
     int isize;                    /* current size of ibuf */
     time_t tconnect;              /* when the connection was accepted */
@@ -183,10 +183,34 @@ chat_safe_trim(char *s, int size)
 /* acct_load for check acct                              */
 /* ----------------------------------------------------- */
 
-/* userid only guards against a stale uid; mbbsd is trusted. */
+/* After a failed or slow person.svc call, logins skip it for a while (only
+ * the details are missing) rather than stall every room. */
+#define SVC_BACKOFF_SEC (60)
+#define SVC_SLOW_MS     (500)
+static time_t svc_backoff_until;
+
 static int
-acct_load(ACCT *acct, const char *userid, int uid)
+svc_account(uint32_t person, ACCT *acct)
 {
+    struct timespec t0, t1;
+    int r;
+
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    r = person_svc_account(person, acct);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    if (r != 0 || (int64_t)(t1.tv_sec - t0.tv_sec) * 1000 +
+	(t1.tv_nsec - t0.tv_nsec) / 1000000 > SVC_SLOW_MS)
+	svc_backoff_until = time(NULL) + SVC_BACKOFF_SEC;
+    return r;
+}
+
+/* userid only guards against a stale person ID; mbbsd is trusted. */
+static int
+acct_load(ACCT *acct, const char *userid, uint32_t person)
+{
+    person_shm_entry_t e;
+    int svc_ok;
+
 #ifdef SELFTEST
     memset(acct, 0, sizeof(ACCT));
     STRLCPY(acct->userid, userid);
@@ -195,10 +219,19 @@ acct_load(ACCT *acct, const char *userid, int uid)
     if(arc4random_uniform(8)==0) acct->userlevel |= PERM_SYSOP;
     return 0;
 #endif
-    if (uid < 1 || uid > MAX_USERS ||
-	get_record(FN_PASSWD, acct, sizeof(ACCT), uid) != 1 ||
-	strcasecmp(acct->userid, userid) != 0)
+    if (!person)
 	return -1;
+    svc_ok = time(NULL) >= svc_backoff_until &&
+	     svc_account(person, acct) == 0 &&
+	     strcasecmp(acct->userid, userid) == 0;
+    if (svc_ok)
+	return 0;
+    /* The userid and permissions are in the person SHM. */
+    memset(acct, 0, sizeof(ACCT));
+    if (!person_shm_get(person, &e) || strcasecmp(e.userid, userid) != 0)
+	return -1;
+    STRLCPY(acct->userid, e.userid);
+    acct->userlevel = e.bbs_userlevel;
     return 0;
 }
 
@@ -1372,7 +1405,7 @@ print_user_counts(ChatUser *cuser)
 static int
 login_user(ChatUser *cu, char *msg)
 {
-    int uid;
+    uint32_t uid;
 
     char *userid;
     char *chatid;
@@ -1383,7 +1416,7 @@ login_user(ChatUser *cu, char *msg)
     /* /! userid chatid uid: 只有 mbbsd 連得到 XCHATD_ADDR，直接信任。 */
     userid = nextword(&msg);
     chatid = nextword(&msg);
-    uid = atoi(nextword(&msg));
+    uid = (uint32_t)strtoul(nextword(&msg), NULL, 10);
 #ifdef SELFTEST
     uid = atoi(userid) + 1;
 #endif
@@ -2857,6 +2890,8 @@ main(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 
     boot_time = time(0);
     log_init();
+    // One event loop: a stuck person.svc must not stall every room.
+    person_svc_set_timeout_ms(SVC_SLOW_MS);
 
 //    Signal(SIGBUS, SIG_IGN);
 //    Signal(SIGSEGV, SIG_IGN);

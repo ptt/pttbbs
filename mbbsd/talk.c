@@ -10,7 +10,7 @@ static char * const sig_descriptions[] = {
     [SIG_CHC] = "象棋",
 };
 static const char *MODE_STRING[] = {
-    "故鄉", "好友描述", "五子棋戰績", "象棋戰績", "象棋等級分",
+    "故鄉", "好友描述",
 };
 static const char * const MSG_PICKUP_WAY[] = {
     "朋友", "來源",
@@ -112,6 +112,14 @@ int query_online(const char *userid)
     return 1;
 }
 
+// The userid of the person uentp talks with, "" if gone.
+static const char *
+dest_userid(const userinfo_t *uentp)
+{
+    const char *id = getuserid((int)uentp->destperson);
+    return id ? id : "";
+}
+
 const char           *
 modestring(const userinfo_t * uentp, int simple)
 {
@@ -134,14 +142,14 @@ modestring(const userinfo_t * uentp, int simple)
 	return notonline;
     else if (mode == EDITING) {
 	SNPRINTF(modestr, "E:%s",
-		ModeTypeTable[uentp->destunum < EDITING ? uentp->destunum :
+		ModeTypeTable[uentp->destmode < EDITING ? uentp->destmode :
 			      EDITING]);
 	word = modestr;
     } else if (!mode && uentp->chat_state == CHAT_STATE_REPLYING) {
 	if (!simple)
 	    SNPRINTF(modestr, "回應 %s",
-		    isvisible_uid(uentp->destunum) ?
-		    getuserid(uentp->destunum) : "空氣");
+		    isvisible_person(uentp->destperson) ?
+		    dest_userid(uentp) : "空氣");
 	else
 	    SNPRINTF(modestr, "回應呼叫");
     }
@@ -154,30 +162,30 @@ modestring(const userinfo_t * uentp, int simple)
 	    SNPRINTF(modestr, "收到%d則訊息", (int)uentp->msgcount);
     }
     else if (!mode)
-	return (uentp->destunum == 6) ? uentp->chatid : "發呆中";
+	return (uentp->destmode == 6) ? uentp->chatid : "發呆中";
 
     else if (simple)
 	return word;
     else if (mode == CHATING && uentp->chatid[0])
 	SNPRINTF(modestr, "%s (%s)", word, uentp->chatid);
     else if (mode == CHATMSG) {
-	// destunum: the peer of the tab shown, 0 for none (or an angel).
-	if (!uentp->destunum || !isvisible_uid(uentp->destunum))
+	// destperson: the peer of the tab shown, 0 for none (or an angel).
+	if (!uentp->destperson || !isvisible_person(uentp->destperson))
 	    return word;
-	SNPRINTF(modestr, "%s %s", word, getuserid(uentp->destunum));
+	SNPRINTF(modestr, "%s %s", word, getuserid((int)uentp->destperson));
     } else if (mode == M_FIVE || mode == CHC || mode == UMODE_GO
 	    || mode == DARK || mode == M_CONN6) {
-	if (!isvisible_uid(uentp->destunum))	/* Leeym 對方(紫色)隱形 */
+	if (!isvisible_person(uentp->destperson))	/* Leeym 對方(紫色)隱形 */
 	    SNPRINTF(modestr, "%s 空氣", word);
 	/* Leeym * 大家自己發揮吧！ */
 	else
-	    SNPRINTF(modestr, "%s %s", word, getuserid(uentp->destunum));
+	    SNPRINTF(modestr, "%s %s", word, dest_userid(uentp));
     } else if (mode == CHESSWATCHING) {
 	SNPRINTF(modestr, "觀棋");
     } else if (mode != PAGE && mode != TQUERY)
 	return word;
     else
-	SNPRINTF(modestr, "%s %s", word, getuserid(uentp->destunum));
+	SNPRINTF(modestr, "%s %s", word, dest_userid(uentp));
 
     return (modestr);
 }
@@ -207,7 +215,7 @@ friend_stat(const userinfo_t * me, const userinfo_t * ui)
 	    }
 	    j = FRIEND_ONLINE_SLOT(entry);
 	    if (j == target_slot) {
-		if (FRIEND_ONLINE_VALID_UID(entry, ui->uid))
+		if (FRIEND_ONLINE_VALID_UID(entry, ui->person_id))
 		    hit |= FRIEND_ONLINE_STAT(entry);
 		break;
 	    } else if (j < target_slot) {
@@ -223,11 +231,11 @@ friend_stat(const userinfo_t * me, const userinfo_t * ui)
 }
 
 int
-isvisible_uid(int tuid)
+isvisible_person(uint32_t person)
 {
     userinfo_t     *uentp;
 
-    if (!tuid || !(uentp = search_ulist(tuid)))
+    if (!person || !(uentp = utmp_person(person, 1)))
 	return 1;
     return isvisible(currutmp, uentp);
 }
@@ -279,10 +287,10 @@ my_query(const char *uident)
 	clrtobot();
 	move(1, 0);
 	setutmpmode(TQUERY);
-	currutmp->destunum = tuid;
+	currutmp->destperson = tuid;
 	reload_money();
 
-	if ((uentp = (userinfo_t *) search_ulist(tuid)))
+	if ((uentp = utmp_person(tuid, 1)))
 	    fri_stat = friend_stat(currutmp, uentp);
 	if (strcmp(muser.userid, cuser.userid) == 0)
 	    is_self =1;
@@ -394,7 +402,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
     if (ipc_is_connected()) {
 	sock = ipc_chess_create_session(currutmp->userid, uin->userid, sig);
 	if (sock >= 0)
-	    currutmp->destunum = uin->uid;
+	    currutmp->destperson = uin->person_id;
     }
     if (sock < 0) {
 	vmsg(MSG_IPC_ERR);
@@ -426,7 +434,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 	} else { // if (ch == I_TIMEOUT) {
 	    ch = uin->mode;
 	    if (!ch && uin->chat_state == CHAT_STATE_REPLYING &&
-		    uin->destunum == currutmp->uid) {
+		    uin->destperson == currutmp->person_id) {
 		bell();
 		outmsg("對方回應中...");
 		refresh();
@@ -437,7 +445,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 			     uin->chat_state == CHAT_STATE_WRITING))) {
 		vkey_detach();
 		close(sock);
-		currutmp->destunum = 0;
+		currutmp->destperson = 0;
 		vmsg("人家在忙啦");
 		return -1;
 	    } else {
@@ -454,7 +462,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 		}
 		if (!sent_ipc) {
 		    close(sock);
-		    currutmp->destunum = 0;
+		    currutmp->destperson = 0;
 		    vkey_detach();
 		    vmsg(MSG_IPC_ERR);
 		    return -1;
@@ -468,7 +476,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 	if (ch == Ctrl('D')) {
 	    vkey_detach();
 	    close(sock);
-	    currutmp->destunum = 0;
+	    currutmp->destperson = 0;
 	    return -1;
 	}
     }
@@ -478,7 +486,7 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 	if (rn <= 0 || strncmp(rdy, "READY", 5) != 0) {
 	    vkey_detach();
 	    close(sock);
-	    currutmp->destunum = 0;
+	    currutmp->destperson = 0;
 	    if (!ipc_is_connected())
 		vmsg(MSG_IPC_ERR);
 	    else
@@ -629,7 +637,7 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 	}
     }
     currutmp->mode = mode0;
-    currutmp->destunum = 0;
+    currutmp->destperson = 0;
     if (locked)
 	unlockutmpmode();
     pressanykey();
@@ -690,18 +698,6 @@ descript(int show_mode, const userinfo_t * uentp, int diff, char *description, i
 	return (diff || HasUserPerm(PERM_SYSOP)) ? uentp->from : "*";
     case 1:
 	return friend_descript(uentp, description, len);
-    case 2:
-	snprintf(description, len, "%4d/%4d/%2d",
-                 uentp->five_win, uentp->five_lose, uentp->five_tie);
-	return description;
-    case 3:
-	snprintf(description, len, "%4d/%4d/%2d",
-                 uentp->chc_win, uentp->chc_lose, uentp->chc_tie);
-	return description;
-    case 4:
-	snprintf(description, len,
-		 "%4d", uentp->chess_elo_rating);
-	return description;
 
     default:
         return "";
@@ -793,7 +789,7 @@ pickup_myfriend(pickup_t * friends,
 	where = FRIEND_ONLINE_SLOT(entry);
 	if (VALID_USHM_ENTRY(where) &&
 	    (uentp = &SHM->uinfo[where]) && uentp->pid &&
-	    FRIEND_ONLINE_VALID_UID(entry, uentp->uid) &&
+	    FRIEND_ONLINE_VALID_UID(entry, uentp->person_id) &&
 	    uentp != currutmp &&
 	    isvisible_stat(currutmp, uentp,
 			   frstate =
@@ -1054,8 +1050,10 @@ userlist_renderer(int idx, PSB_CTX *ctx)
     if (uentp->userlevel & PERM_VIOLATELAW)
         mind = ANSI_COLOR(1;31) "違規";
 
-    SNPRINTF(num, "%d ",
-             (IS_ENABLED(CONFIG_SHOWUID) && *cx->show_uid) ? uentp->uid : ch);
+    if (IS_ENABLED(CONFIG_SHOWUID) && *cx->show_uid)
+        SNPRINTF(num, "%u ", uentp->person_id);
+    else
+        SNPRINTF(num, "%d ", ch);
 
     pager[0] = (friend & HRM) ? 'X' : pagerchar[uentp->chatmsg % 5];
     pager[1] = (uentp->invisible ? ')' : ' ');
@@ -1211,7 +1209,7 @@ userlist_broadcast(void)
                 if (!VALID_USHM_ENTRY(where))
                     continue;
                 uentp = &SHM->uinfo[where];
-                if (!uentp || !uentp->pid || !FRIEND_ONLINE_VALID_UID(entry, uentp->uid))
+                if (!uentp || !uentp->pid || !FRIEND_ONLINE_VALID_UID(entry, uentp->person_id))
                     continue;
                 frstate = FRIEND_ONLINE_STAT(entry);
                 if (!(frstate & IFH))
@@ -1866,7 +1864,8 @@ userlist(void)
 int
 t_users(void)
 {
-    int             destunum0 = currutmp->destunum;
+    uint32_t        destperson0 = currutmp->destperson;
+    int             destmode0 = currutmp->destmode;
     int             mode0 = currutmp->mode;
     int             stat0 = currstat;
 
@@ -1890,7 +1889,8 @@ t_users(void)
     setutmpmode(LUSERS);
     userlist();
     currutmp->mode = mode0;
-    currutmp->destunum = destunum0;
+    currutmp->destperson = destperson0;
+    currutmp->destmode = destmode0;
     currstat = stat0;
     return 0;
 }
@@ -1912,6 +1912,7 @@ t_talk(void)
 {
     char            uident[16];
     int             tuid, unum, ucount;
+    uint32_t        person;
     userinfo_t     *uentp;
     char            genbuf[4];
     vs_hdr("打開話匣子");
@@ -1927,9 +1928,10 @@ t_talk(void)
     }
     /* multi-login check */
     unum = 1;
-    while ((ucount = count_logins(tuid, 0)) > 1) {
+    person = person_find(uident, NULL);
+    while ((ucount = count_person_logins(person, 0)) > 1) {
 	outs("(0) 不想 talk 了...\n");
-	count_logins(tuid, 1);
+	count_person_logins(person, 1);
 	getdata(1, 33, "請選擇一個交談對象 [0]：", genbuf, 4, DOECHO);
 	unum = atoi(genbuf);
 	if (unum == 0)
@@ -1940,7 +1942,7 @@ t_talk(void)
 	    break;
     }
 
-    if ((uentp = (userinfo_t *) search_ulistn(tuid, unum)))
+    if ((uentp = utmp_person(person, unum)))
 	my_talk(uentp, friend_stat(currutmp, uentp), 0);
 
     return 0;
@@ -1996,7 +1998,7 @@ talkreply(void)
         return;
     }
     uip = &SHM->uinfo[talk_req_uslot];
-    currutmp->destunum = uip->uid;
+    currutmp->destperson = uip->person_id;
     currstat = REPLY;		/* 避免出現動畫 */
 
     is_chess = (sig == SIG_CHC || sig == SIG_GOMO);

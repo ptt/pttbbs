@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pttbbs/nest/model"
 )
 
 func openTestModeration(t *testing.T) *ModerationStore {
@@ -140,6 +142,24 @@ func TestConvertLockPost(t *testing.T) {
 	}
 	if ModlogKind("mod_lock_post") != ModlogHidePost || ModlogKind("x") != "x" {
 		t.Error("ModlogKind")
+	}
+}
+
+// A record not yet converted is listed, and found, by the person ID.
+func TestGetModlogOldPerson(t *testing.T) {
+	old, pid := model.MakePersonID(3, 1600000000), model.PersonOf(42)
+	model.SetPersonForms(testForms{old: pid})
+	defer model.SetPersonForms(nil)
+	m := openTestModeration(t)
+	if _, err := m.AddModlog(&ModlogEntry{CommunityID: 1, Kind: ModlogRemovePost, ModPersonID: uint64(old)}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.GetModlog(ModlogQuery{ModPersonID: uint64(pid)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ModPersonID != uint64(pid) {
+		t.Errorf("GetModlog by person ID = %+v, want the record with %d", rows, uint64(pid))
 	}
 }
 

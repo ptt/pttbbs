@@ -570,7 +570,7 @@ getotherlogin(int num)
 {
     userinfo_t *ui;
     do {
-	if (!(ui = (userinfo_t *) search_ulistn(usernum, num)))
+	if (!(ui = utmp_person(usernum, num)))
 	    return NULL;		/* user isn't logged in */
 
 	/* skip sleeping process, this is slow if lots */
@@ -760,41 +760,52 @@ load_current_user(const char *uid)
     return 1;
 }
 
-/* Checks if the user can pass 2FA. Returns 1 on success and 0 on failure.
- * If the user's 2FA record is broken then it's 2 with 2FA UFlag disabled.
- */
+/* person.svc checks the password and 2FA, sharing the failures of the
+ * account with the web: 1 ok, 0 a wrong password, -1 a failed 2FA, -2 the
+ * account locked or person.svc not answering (told here). */
 static int
-checkuser_2fa(int lineno, const userec_t *u)
+person_login(int lineno, char *passbuf)
 {
-    user_2fa_t tfa_check;
-    if (!user_load_2fa(u->userid, &tfa_check) || !tfa_check.enabled) {
-        // Auto-heal: u_2fa enabled but .otpauth file missing or disabled
-        mvouts(lineno, 0, ANSI_COLOR(1;33)
-               "[系統提示] 找不到 2FA 設定檔，已自動重設 2FA 狀態。" ANSI_RESET);
-        pwcuSet2FA(0);
-        move(lineno + 1, 0); clrtoeol();
-        return 2;
-    }
+    char nonce[65], code[TFA_INPUT_LEN + 1];
+    const char *err;
+    int r;
+    uint32_t id = 0;
 
-    if (u->u_2fa == U_2FA_NEWIP && strcmp(u->lasthost, fromhost) == 0) {
-        return 1;
-    }
-
-    char totp_code[TFA_INPUT_LEN + 1];
-    mvouts(lineno + 1, 0, "此帳號需要兩階段驗證。");
-    for (int err = 0; err < 5; err++) {
-        getdata(lineno, 0, "請輸入兩階段(2FA)驗證碼(6位限時數字 或 8位救援碼):",
-                totp_code, sizeof(totp_code), DOECHO);
-        if (user_verify_2fa_or_backup(cuser.userid, totp_code)) {
-            mvouts(lineno, 0, "2FA 兩階段驗證成功。");
-            move(lineno + 1, 0); clrtoeol();
-            return 1;
+    r = person_svc_check_login(cuser.userid, passbuf, fromhost, &id,
+                               nonce, sizeof(nonce));
+    explicit_bzero(passbuf, strlen(passbuf));
+    if (r == PERSON_LOGIN_2FA) {
+        mvouts(lineno + 1, 0, "此帳號需要兩階段驗證。");
+        for (int i = 0; i < 5; i++) {
+            getdata(lineno, 0, "請輸入兩階段(2FA)驗證碼(6位限時數字 或 8位救援碼):",
+                    code, sizeof(code), DOECHO);
+            r = person_svc_check_totp(nonce, code, &id);
+            explicit_bzero(code, sizeof(code));
+            if (r == PERSON_LOGIN_OK) {
+                mvouts(lineno, 0, "2FA 兩階段驗證成功。");
+                move(lineno + 1, 0); clrtoeol();
+                break;
+            }
+            if (strcmp(person_svc_last_error(), "incorrect_totp_token") != 0)
+                break;
+            mvouts(lineno + 1, 0, ANSI_COLOR(1;31) "驗證碼錯誤。請確定在時限前輸入完畢。" ANSI_RESET);
         }
-        mvouts(lineno+1, 0, ANSI_COLOR(1;31) "驗證碼錯誤。請確定在時限前輸入完畢。" ANSI_RESET);
     }
-    mvouts(lineno, 0, ANSI_COLOR(1;31) "兩階段驗證失敗次數過多。" ANSI_RESET);
+    if (r == PERSON_LOGIN_OK)
+        return id == (uint32_t)usernum;
+    err = person_svc_last_error();
+    if (strcmp(err, "incorrect_login") == 0)
+        return 0;
+    if (strcmp(err, "incorrect_totp_token") == 0 || strcmp(err, "not_logged_in") == 0) {
+        mvouts(lineno, 0, ANSI_COLOR(1;31) "兩階段驗證失敗次數過多。" ANSI_RESET);
+        move(lineno + 1, 0); clrtoeol();
+        return -1;
+    }
     move(lineno + 1, 0); clrtoeol();
-    return 0;
+    outs(strcmp(err, "bbs_account_locked") == 0 ?
+         ANSI_COLOR(1;31) "密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。" ANSI_RESET :
+         ANSI_COLOR(1;31) "帳號系統維護中，暫時無法登入，請稍後再試。" ANSI_RESET);
+    return -2;
 }
 
 static void
@@ -898,17 +909,28 @@ login_query(char *ruid)
 	    /* prepare for later */
 	    clrtoeol();
 
-            if (!valid_user || !checkuser_passwd(cuser_ref, passbuf)) {
+            int ok;
+            if (!valid_user)
+                ok = 0;
+            else
+                ok = person_login(21, passbuf);
+
+            if (ok == 0) {
 
 		if(is_validuserid(cuser.userid))
 		    logattempt(cuser.userid , '-', login_start_time, fromhost);
 		sleep(1);
 		outs(ERR_PASSWD);
 
-	    } else if (cuser.u_2fa && !checkuser_2fa(21, cuser_ref)) {
+	    } else if (ok == -1) {
 
                 logattempt(cuser.userid, '2', login_start_time, fromhost);
                 // error message was printed by checkuser_2fa.
+                refresh();
+                sleep(1);
+
+            } else if (ok == -2) {
+
                 refresh();
                 sleep(1);
 
@@ -936,7 +958,7 @@ setup_utmp(int mode)
     /* NOTE, 在 getnewutmpent 之前不應該有任何 slow/blocking function */
     userinfo_t      uinfo = {0};
     uinfo.pid	    = currpid = getpid();
-    uinfo.uid	    = usernum;
+    uinfo.person_id = usernum;
     uinfo.mode	    = currstat = mode;
 
     uinfo.userlevel = cuser.userlevel;
@@ -949,13 +971,6 @@ setup_utmp(int mode)
     STRLCPY(uinfo.nickname, cuser.nickname);
     STRLCPY(uinfo.from, fromhost);
 
-    uinfo.five_win  = cuser.five_win;
-    uinfo.five_lose = cuser.five_lose;
-    uinfo.five_tie  = cuser.five_tie;
-    uinfo.chc_win   = cuser.chc_win;
-    uinfo.chc_lose  = cuser.chc_lose;
-    uinfo.chc_tie   = cuser.chc_tie;
-    uinfo.chess_elo_rating = cuser.chess_elo_rating;
     uinfo.invisible = (cuser.invisible % 2) && (!HasUserPerm(PERM_VIOLATELAW));
     uinfo.chatmsg	    = CHATMSG_NORMALIZE(cuser.chatmsg);
 

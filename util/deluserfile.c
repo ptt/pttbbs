@@ -79,6 +79,7 @@ int main(void)
     printf("new version, deleting\n");
 
     attach_SHM();
+    require_person_svc();
     chdir(BBSHOME);
 
     for (ch = 'A'; ch <= 'z'; ch++)
@@ -103,6 +104,11 @@ int main(void)
 		if (!(count++ % 300))
 		    printf(".\n");
 
+		// Not found only means gone while the person SHM is built.
+		if (!person_shm_ready()) {
+		    fprintf(stderr, "person SHM not ready: aborted\n");
+		    exit(1);
+		}
 		if (!searchuser(userid, NULL)) {
 		    // user doesn't exist
 		    mv_user_home(userid);

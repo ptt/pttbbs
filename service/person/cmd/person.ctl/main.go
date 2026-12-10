@@ -1,0 +1,212 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+// person.ctl talks to person.svc.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"pttbbs/person/client"
+	"pttbbs/person/daemon"
+	"pttbbs/svcctl"
+)
+
+var defaultBBSHome = "/home/bbs"
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage: person.ctl [-bbshome dir] <command> [args]
+
+commands:
+  ping                 checks that person.svc answers
+  `+svcctl.Usage+`
+  metrics              the next person ID, Pebble's metrics
+  get <id>             prints person <id>
+  who <userid>         prints the person of the account userid
+  backup [name]        Pebble checkpoint of core/ (and legacy_slots) under
+                       db/person.db/backup/
+  daily-backup [flags] [name]
+                       for cron: backup, copy, verify, prune
+                       ([backup] of etc/person.svc.conf; -h)
+  verify-backup <dir>  checks a backup read only
+  login <userid> [totp]
+                       logs in (the password is read from stdin) and
+                       prints the JWT, as the web would
+  auth                 tells who the JWT read from stdin is of
+  logout               ends the login of the JWT read from stdin
+  logins <userid>      lists the logins of userid
+  revoke <userid>      ends all the logins of userid
+`)
+	os.Exit(2)
+}
+
+func main() {
+	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
+	flag.Usage = usage
+	flag.Parse()
+	if *bbsHome == "" {
+		if *bbsHome = os.Getenv("BBSHOME"); *bbsHome == "" {
+			*bbsHome = defaultBBSHome
+		}
+	}
+	args := flag.Args()
+	if len(args) == 0 {
+		usage()
+	}
+	c := ctlClient{sock: daemon.SocketPath(*bbsHome)}
+	pc := client.New(c.sock)
+	var out []byte
+	var err error
+	switch args[0] {
+	case "restart":
+		os.Exit(svcctl.Main(svcctl.Options{
+			Name:   "person.svc",
+			Socket: c.sock,
+			Args:   []string{"-bbshome", *bbsHome},
+			Ping: func(sock string) error {
+				_, err := ctlClient{sock: sock}.call("PING\n", 5*time.Second)
+				return err
+			},
+		}, args[1:]))
+	case "ping":
+		if _, err = c.call("PING\n", 5*time.Second); err == nil {
+			fmt.Println("OK")
+		}
+	case "metrics":
+		out, err = c.call("METRICS\n", 30*time.Second)
+	case "get":
+		if len(args) != 2 {
+			usage()
+		}
+		out, err = c.call(fmt.Sprintf("PERSON %s\n", args[1]), 5*time.Second)
+	case "who":
+		if len(args) != 2 {
+			usage()
+		}
+		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
+			if string(out) == "0" {
+				err = errors.New("no such account")
+			} else {
+				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
+			}
+		}
+	case "login":
+		if len(args) != 2 && len(args) != 3 {
+			usage()
+		}
+		totp := ""
+		if len(args) == 3 {
+			totp = args[2]
+		}
+		var tok string
+		if tok, err = pc.Login(args[1], readLine(), totp, "person.ctl", "person.ctl"); err == nil {
+			out = []byte(tok)
+		}
+	case "auth":
+		var who *client.Who
+		if who, err = pc.Auth(readLine()); err == nil {
+			out, _ = json.Marshal(who)
+		}
+	case "logout":
+		err = pc.Logout(readLine())
+	case "logins", "revoke":
+		if len(args) != 2 {
+			usage()
+		}
+		var id int64
+		if id, err = pc.ByName(args[1]); err == nil && id == 0 {
+			err = errors.New("no such account")
+		}
+		if err == nil && args[0] == "revoke" {
+			var n int
+			if n, err = pc.RevokeAll(id); err == nil {
+				out = []byte(fmt.Sprintf("%d logins ended", n))
+			}
+		} else if err == nil {
+			var ls []client.LoginView
+			if ls, err = pc.ListLogins(id); err == nil {
+				for _, l := range ls {
+					out = fmt.Appendf(out, "%s  last %s  %s  %s\n", fmtTime(l.Published), fmtTime(l.LastUsed), l.IP, l.UserAgent)
+				}
+			}
+		}
+	case "backup":
+		if len(args) > 2 {
+			usage()
+		}
+		var dir string
+		if dir, err = c.backup(*bbsHome, strings.Join(args[1:], "")); err == nil {
+			out = []byte(dir)
+		}
+	case "daily-backup":
+		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
+	case "verify-backup":
+		if len(args) != 2 {
+			usage()
+		}
+		var ok bool
+		if ok, err = verifyBackup(args[1]); err == nil && !ok {
+			os.Exit(1)
+		}
+	default:
+		usage()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "person.ctl %s: %v\n", args[0], err)
+		os.Exit(1)
+	}
+	if len(out) > 0 {
+		os.Stdout.Write(out)
+		if out[len(out)-1] != '\n' {
+			fmt.Println()
+		}
+	}
+}
+
+// readLine reads a line from stdin (a password or a JWT).
+func readLine() string {
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.TrimRight(line, "\r\n")
+}
+
+func fmtTime(t int64) string { return time.Unix(t, 0).Format("2006-01-02 15:04") }
+
+type ctlClient struct{ sock string }
+
+func (c ctlClient) call(hdr string, wait time.Duration) ([]byte, error) {
+	conn, err := net.DialTimeout("unix", c.sock, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(wait))
+	if _, err := io.WriteString(conn, hdr); err != nil {
+		return nil, err
+	}
+	r := bufio.NewReader(conn)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	f := strings.Fields(line)
+	if len(f) != 2 || f[0] != "OK" {
+		return nil, errors.New(strings.TrimSpace(line))
+	}
+	n, err := strconv.Atoi(f[1])
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, n)
+	_, err = io.ReadFull(r, buf)
+	return buf, err
+}

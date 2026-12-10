@@ -6,8 +6,8 @@
 case "$1" in
 start)
 	# 初始化 shared-memory, 載入 uhash, utmpsortd, timed(if necessary)
-	# 如果使用 USE_HUGETLB, 請先保留 huge page 並設定好權限
-	# (hugetlbfs 掛載點需可被 bbs 寫入), 詳見 pttbbs.conf 的 USE_HUGETLB 說明
+	# 如果使用 CONFIG_HUGEPAGES, 請先保留 huge page 並設定好權限
+	# (Linux 的 hugetlbfs 掛載點需可被 bbs 寫入), 詳見 docs/INSTALL.md
 	/usr/bin/su -fm bbs -c '/home/bbs/bin/shmctl init'
 
 	# 啟動 port 23 (port 23須使用 root 才能進行 bind ) 以其他

@@ -76,34 +76,47 @@ int grep_by_name(void *name, int n, userec_t *u) {
 	return 0;
 
     if (strncmp((const char *)name, u->realname, IDLEN) == 0)
-	showuser_display(u, n - 1);
+	showuser_display(u, n);
 
     return 0;
 }
 
 void
-list_uhash(const char *userid)
-{
-    int             h, p, times;
-    h = StringHash(userid)%(1<<HASH_BITS);
-    p = SHM->hash_head[h];
-
-    printf("hash = %d\n", h);
-    for (times = 0; times < MAX_USERS && p != -1 && p < MAX_USERS ; ++times) {
-	if (strcasecmp(SHM->userid[p], userid) == 0) {
-	    printf("shm uhash: %d\n", p + 1);
-	}
-	p = SHM->next_in_hash[p];
-    }
-}
-
-void
 showuser_display2(const userec_t * u, int uid)
 {
+    person_shm_entry_t e;
     printf("passwd userid: %s\n", u->userid);
-    printf("shm userid: %s\n", SHM->userid[uid - 1]);
-    list_uhash(u->userid);
+    if (person_shm_get((uint32_t)uid, &e))
+	printf("person %d, person SHM userid: %s\n", uid, e.userid);
+    else
+	printf("person %d: not in the person SHM\n", uid);
     showuser_display(u, uid);
+}
+
+// Every record, as stored, into a file of userec_t (a backup, which the
+// admins' retrieve_backup reads).
+static int
+dump_accounts(const char *fn)
+{
+    passwd_iter_t *it = passwd_iter_open();
+    userec_t u;
+    int id, r, n = 0;
+    FILE *fp = fopen(fn, "wb");
+
+    if (!fp || !it) {
+	perror(fn);
+	return 1;
+    }
+    while ((r = passwd_iter_next(it, &id, &u)) > 0) {
+	fwrite(&u, sizeof(u), 1, fp);
+	n++;
+    }
+    passwd_iter_close(it);
+    if (fclose(fp) != 0 || r < 0) {
+	fprintf(stderr, "%s: failed after %d accounts\n", fn, n);
+	return 1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -111,17 +124,18 @@ int main(int argc, char **argv)
     if(argc == 2 &&
 	    (strncmp("-h", argv[1], 3) == 0 ||
 	     strncmp("--help", argv[1], 7) == 0)) {
-	fprintf(stderr, "usage: %s userid +uid ...\n"
-		"usage: %s --name <name>\n", argv[0], argv[0]);
+	fprintf(stderr, "usage: %s userid +person_id ...\n"
+		"usage: %s --name <name>\n"
+		"usage: %s --dump <file>\n", argv[0], argv[0], argv[0]);
 	return 0;
     }
 
     chdir(BBSHOME);
     attach_SHM();
+    require_person_svc();
 
-    if(passwd_init())
-	exit(1);
-
+    if (argc == 3 && strcmp("--dump", argv[1]) == 0)
+	return dump_accounts(argv[2]);
     if(argc <= 1) {
 	passwd_fast_apply(NULL, check);
     } else if (argc == 3 && strcmp("--name", argv[1]) == 0) {

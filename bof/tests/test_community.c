@@ -150,20 +150,20 @@ test_remove_moderator(void)
 {
     boardheader_t bh = { 0 };
     bof_create_community_t cr = { .bbs_header = &bh };
-    bof_bbs_remove_moderator_t req = { .bbs_usernum = 7, .name = "gone" };
+    bof_bbs_remove_moderator_t req = { .bbs_person = 7, .name = "gone" };
     int count = -1;
 
     strlcpy(bh.brdname, "Mods", sizeof(bh.brdname));
-    bh.moderators[0].unum = 7;
-    bh.moderators[1].unum = 8;
-    bh.moderators[2].unum = 7;
+    bh.moderators[0].unum = (int)(PERSON_TAG | 7);
+    bh.moderators[1].unum = (int)(PERSON_TAG | 8);
+    bh.moderators[2].unum = (int)(PERSON_TAG | 7);
     EXPECT_OK(bof_create_community(&sysop, &cr, NULL));
     EXPECT_OK(bof_bbs_remove_moderator(&sysop, &req, &count));
     EXPECT_INT(count, 1);
     // The others move up, in .BRD and the board cache.
-    EXPECT_INT(getbcache(num_boards())->moderators[0].unum, 8);
+    EXPECT_INT(getbcache(num_boards())->moderators[0].unum, (int)(PERSON_TAG | 8));
     EXPECT_INT(getbcache(num_boards())->moderators[1].unum, 0);
-    EXPECT_INT(slot(num_boards())->moderators[0].unum, 8);
+    EXPECT_INT(slot(num_boards())->moderators[0].unum, (int)(PERSON_TAG | 8));
     EXPECT_OK(bof_bbs_remove_moderator(&sysop, &req, &count));
     EXPECT_INT(count, 0);
 }
@@ -175,7 +175,7 @@ test_person(void)
 {
     boardheader_t bh = { 0 };
     bof_create_community_t cr = { .bbs_header = &bh };
-    bof_bbs_purge_person_t req = { .name = "gone", .bbs_usernum = 9 };
+    bof_bbs_purge_person_t req = { .name = "gone", .bbs_person = 9 };
     bof_bbs_rename_person_t rn = { .name = "old", .new_name = "new" };
     bof_person_t user = { .name = "bob" };
     bof_actor_t bob = { .name = "bob", .bbs_person = &user };
@@ -188,7 +188,7 @@ test_person(void)
     unlink(FN_USIES);
 
     strlcpy(bh.brdname, "Purged", sizeof(bh.brdname));
-    bh.moderators[0].unum = 9;
+    bh.moderators[0].unum = (int)(PERSON_TAG | 9);
     EXPECT_OK(bof_create_community(&sysop, &cr, NULL));
     EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_COULDNT_UPDATE_USER);
     EXPECT_INT(getbcache(num_boards())->moderators[0].unum, 0);
@@ -339,7 +339,7 @@ test_board_links(void)
 {
     memset(SHM->bcache, 0, sizeof(SHM->bcache));
     SHM->Bnumber = 6;
-    // 1: root, 2: RootGroupA (lead=unum 10), 3: SubGroupA (gid=2, op=unum 11),
+    // 1: root, 2: RootGroupA (lead=person 10), 3: SubGroupA (gid=2, op=person 11),
     // 4: RootGroupB (gid=1), 5: BoardInA (gid=3), 6: BoardInB (gid=4).
     strlcpy(bcache[0].brdname, "ClassRoot", sizeof(bcache[0].brdname));
     bcache[0].brdattr = BRD_GROUPBOARD;
@@ -347,12 +347,12 @@ test_board_links(void)
     strlcpy(bcache[1].brdname, "GroupA", sizeof(bcache[1].brdname));
     bcache[1].brdattr = BRD_GROUPBOARD;
     bcache[1].gid = 1;
-    bcache[1].moderators[0].unum = 10;
+    bcache[1].moderators[0].unum = (int)(PERSON_TAG | 10);
 
     strlcpy(bcache[2].brdname, "SubA", sizeof(bcache[2].brdname));
     bcache[2].brdattr = BRD_GROUPBOARD;
     bcache[2].gid = 2;
-    bcache[2].moderators[0].unum = 11;
+    bcache[2].moderators[0].unum = (int)(PERSON_TAG | 11);
 
     strlcpy(bcache[3].brdname, "GroupB", sizeof(bcache[3].brdname));
     bcache[3].brdattr = BRD_GROUPBOARD;
@@ -368,11 +368,13 @@ test_board_links(void)
 
     bof_person_t lead_p = {
         .name = "lead",
+        .id = 10,
         .bbs_local_user = 10,
         .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_LEAD,
     };
     bof_person_t op_p = {
         .name = "op",
+        .id = 11,
         .bbs_local_user = 11,
         .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_OP,
     };

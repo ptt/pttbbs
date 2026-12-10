@@ -15,7 +15,9 @@
 //   - Who may vote in a private poll is the board's list (as Discourse's
 //     groups), checked by the caller; only bbs_private is kept here.
 //
-// Persons are the packed local_user of nest (usernum and firstlogin).
+// Persons are the person IDs of person.svc (Lemmy's person_id). Databases
+// made before kept packed user_t (firstlogin << 32 | usernum) instead:
+// ConvertPersons rewrites them, offline, and marks the database so.
 package store
 
 import (
@@ -49,6 +51,12 @@ var (
 	ErrAlreadyVoted = errors.New("already_voted")
 	ErrBadChoice    = errors.New("bbs_poll_bad_choice")
 	ErrInvalid      = errors.New("bad_request")
+	// ErrOldPersons: the database still keeps packed user_t (poll.ctl
+	// convert-persons, with poll.svc stopped).
+	ErrOldPersons = errors.New("persons not converted: run poll.ctl convert-persons")
+	// ErrNoneResolved is ConvertPersons resolving no person at all (a
+	// wrong or missing table of slots), unless forced.
+	ErrNoneResolved = errors.New("no person resolved (wrong table of slots?); -force converts anyway")
 )
 
 // Dir is the directory of the database under bbsHome.
@@ -115,7 +123,15 @@ CREATE TABLE IF NOT EXISTS bbs_poll_skip (
   person_id INTEGER NOT NULL,
   PRIMARY KEY (poll_id, person_id)
 );
+
+-- persons: "person_id" once the persons are person IDs.
+CREATE TABLE IF NOT EXISTS bbs_meta (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL
+);
 `
+
+const metaPersons, personsConverted = "persons", "person_id"
 
 // Poll is a poll; Voted and Skipped are those of the person asked about.
 type Poll struct {
@@ -176,8 +192,26 @@ type Store struct {
 	mu sync.Mutex
 }
 
-// Open opens (and creates) the database at path.
+// Open opens (and creates) the database at path; ErrOldPersons if its
+// persons are not converted yet.
 func Open(path string) (*Store, error) {
+	s, err := OpenForConvert(path)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := s.personsConverted()
+	if err == nil && !ok {
+		err = ErrOldPersons
+	}
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// OpenForConvert opens the database as Open does, converted or not.
+func OpenForConvert(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
@@ -622,4 +656,134 @@ func (s *Store) Results(id int64) (*Results, error) {
 		}
 	}
 	return r, rows.Err()
+}
+
+// personsConverted tells whether the persons are person IDs; an empty
+// database is marked so at once.
+func (s *Store) personsConverted() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var v string
+	err := s.db.QueryRow(`SELECT v FROM bbs_meta WHERE k = ?`, metaPersons).Scan(&v)
+	if err == nil {
+		return v == personsConverted, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	var any int
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM poll)`).Scan(&any); err != nil {
+		return false, err
+	}
+	if any != 0 {
+		return false, nil
+	}
+	_, err = s.db.Exec(`INSERT INTO bbs_meta (k, v) VALUES (?, ?)`, metaPersons, personsConverted)
+	return err == nil, err
+}
+
+// ConvertStats tells what ConvertPersons did.
+type ConvertStats struct {
+	Persons  int // distinct packed values
+	Resolved int
+	Unknown  int // nobody's: kept above any person ID
+	Rows     int64
+}
+
+// personColumns are the columns that keep persons.
+var personColumns = [][2]string{
+	{"poll", "creator_id"}, {"poll_voter", "person_id"},
+	{"poll_vote", "person_id"}, {"bbs_poll_skip", "person_id"},
+}
+
+// ConvertPersons rewrites every packed user_t (firstlogin << 32 | usernum)
+// to the person ID resolve gives, in one transaction, and marks the
+// database converted. resolve gives 0 for an account it does not know:
+// such values are kept. Without force, resolving none is ErrNoneResolved.
+// A converted database is left alone; with dryRun nothing is written.
+func (s *Store) ConvertPersons(resolve func(usernum int, firstlogin uint32) (uint64, error),
+	dryRun, force bool) (ConvertStats, error) {
+	var st ConvertStats
+	if ok, err := s.personsConverted(); err != nil || ok {
+		return st, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return st, err
+	}
+	defer tx.Rollback()
+	var olds []int64
+	q := `SELECT creator_id FROM poll UNION SELECT person_id FROM poll_voter
+		UNION SELECT person_id FROM poll_vote UNION SELECT person_id FROM bbs_poll_skip`
+	rows, err := tx.Query(q)
+	if err != nil {
+		return st, err
+	}
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return st, err
+		}
+		olds = append(olds, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	if _, err := tx.Exec(`CREATE TEMP TABLE conv (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)`); err != nil {
+		return st, err
+	}
+	for _, v := range olds {
+		usernum, firstlogin := int(int32(uint32(v))), uint32(uint64(v)>>32)
+		if usernum <= 0 {
+			continue
+		}
+		st.Persons++
+		if firstlogin == 0 {
+			// Kept as is it would read as person ID usernum: move it above
+			// any person ID (firstlogin 1, which no account has).
+			st.Unknown++
+			if _, err := tx.Exec(`INSERT INTO conv (old, new) VALUES (?, ?)`, v, int64(1<<32|uint64(uint32(usernum)))); err != nil {
+				return st, err
+			}
+			continue
+		}
+		id, err := resolve(usernum, firstlogin)
+		if err != nil {
+			return st, fmt.Errorf("person of %d (usernum %d): %w", v, usernum, err)
+		}
+		if id == 0 {
+			st.Unknown++
+			continue
+		}
+		st.Resolved++
+		if _, err := tx.Exec(`INSERT INTO conv (old, new) VALUES (?, ?)`, v, int64(id)); err != nil {
+			return st, err
+		}
+	}
+	for _, c := range personColumns {
+		res, err := tx.Exec(fmt.Sprintf(`UPDATE %[1]s SET %[2]s = (SELECT new FROM conv WHERE old = %[2]s)
+			WHERE %[2]s IN (SELECT old FROM conv)`, c[0], c[1]))
+		if err != nil {
+			return st, fmt.Errorf("%s.%s: %w", c[0], c[1], err)
+		}
+		n, _ := res.RowsAffected()
+		st.Rows += n
+	}
+	if st.Persons > 0 && st.Resolved == 0 && !force {
+		return st, ErrNoneResolved
+	}
+	if _, err := tx.Exec(`DROP TABLE conv`); err != nil {
+		return st, err
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO bbs_meta (k, v) VALUES (?, ?)`, metaPersons, personsConverted); err != nil {
+		return st, err
+	}
+	if dryRun {
+		return st, nil
+	}
+	return st, tx.Commit()
 }

@@ -40,7 +40,7 @@ is_playing(int unmode)
 	uentp = &(SHM->uinfo[p]);
 	if (uentp->mode == DEBUGSLEEPING)
 	    continue;
-	if (uentp->uid == usernum &&
+	if (uentp->person_id == currutmp->person_id &&
 	    uentp->lockmode == unmode)
 	    return 1;
     }
@@ -102,15 +102,9 @@ do_pay(int uid, int money, int require_funds, const char *reason)
     // instead clamps a short debit to 0 and still reports success, which
     // lets two racing sessions both pass an earlier balance check and
     // double-spend the same coins.
-    if (require_funds) {
-        newm = deumoney_if_enough(uid, -money);
-        // The balance it started from, even if a racing session changed
-        // it a moment before. (A clamped deumoney() can't tell.)
-        oldm = newm + money;
-    } else {
-        oldm = moneyof(uid);
-        newm = deumoney(uid, -money);
-    }
+    // The balance it started from comes back with it, even if a racing
+    // session changed it a moment before.
+    newm = deumoney_why(uid, -money, !require_funds, reason, &oldm);
     // Reloaded on failure too: cuser.money still holds what the caller
     // checked, before the other session spent it.
     if (uid == usernum)
@@ -118,15 +112,23 @@ do_pay(int uid, int money, int require_funds, const char *reason)
     if (require_funds && newm < 0)
         return -1;
 
-    {
-        char buf[PATHLEN];
-        sethomefile(buf, userid, FN_RECENTPAY);
-        rotate_text_logfile(buf, SZ_RECENTPAY, 0.2);
-        syncnow();
-        log_payment(buf, money, oldm, newm, reason, now);
-    }
-
+    log_recent_pay(uid, money, oldm, newm, reason);
     return newm;
+}
+
+// Logs a payment of uid in its recent payments (FN_RECENTPAY).
+void
+log_recent_pay(int uid, int money, int oldm, int newm, const char *reason)
+{
+    char buf[PATHLEN];
+    const char *userid = getuserid(uid);
+
+    if (!userid || !*userid)
+        return;
+    sethomefile(buf, userid, FN_RECENTPAY);
+    rotate_text_logfile(buf, SZ_RECENTPAY, 0.2);
+    syncnow();
+    log_payment(buf, money, oldm, newm, reason, now);
 }
 
 static int pay_vfmt(int uid, int money, int require_funds, const char *item,
@@ -492,28 +494,49 @@ give_money_ui_list(struct Vector *namelist)
     // edit, so it can't be edited out; the alert is sent in the region.
     char edit_fpath[PATHLEN] = "";
 
-    // 實際給予金錢：一律先扣發錢者總額，再逐一發給收款人
-    int paid;
-    if (valid_count == 1) {
-        if (strcasecmp(myid, cuser.userid) != 0)
-            paid = pay_if_enough(m, "以 %s 的名義轉帳給 %s (稅後 $%d)", myid, first_valid_id, m - mtax);
-        else
-            paid = pay_if_enough(m, "轉帳給 %s (稅後 $%d)", first_valid_id, m - mtax);
-    } else {
-        paid = pay_if_enough((int)total_cost, "多人紅包給 %s 等 %d 人 (每人稅後 $%d, 詳見信箱明細)",
-            first_valid_id, valid_count, m - mtax);
+    // 實際給予金錢：扣發錢者總額與發給每位收款人在同一筆交易
+    char why[STRLEN * 2];
+    if (valid_count == 1 && strcasecmp(myid, cuser.userid) != 0)
+        snprintf(why, sizeof(why), "以 %s 的名義轉帳給 %s (稅後 $%d)", myid, first_valid_id, m - mtax);
+    else if (valid_count == 1)
+        snprintf(why, sizeof(why), "轉帳給 %s (稅後 $%d)", first_valid_id, m - mtax);
+    else
+        snprintf(why, sizeof(why), "多人紅包給 %s 等 %d 人 (每人稅後 $%d, 詳見信箱明細)",
+                 first_valid_id, valid_count, m - mtax);
+    // The balances before and after: the payer's, then each recipient's.
+    bof_person_ref_t *to = calloc(valid_count, sizeof(*to));
+    int64_t *bal_before = calloc(valid_count + 1, sizeof(int64_t));
+    int64_t *bal_after = calloc(valid_count + 1, sizeof(int64_t));
+    bof_error_t err = BOF_ERR_UNKNOWN;
+    if (to && bal_before && bal_after) {
+        for (i = 0, valid_count = 0; i < count; i++)
+            if (uids[i] > 0)
+                to[valid_count++].name = Vector_get(namelist, i);
+        bof_bbs_transfer_t treq = {
+            .from.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin),
+            .debit = total_cost, .credit = m - mtax, .count = valid_count,
+            .to = to, .reason = why };
+        err = bof_bbs_transfer(NULL, &treq, bal_before, bal_after);
     }
-
-    if (paid < 0) {
-        // Lost the race: another session spent the balance first. Abort
-        // before opening the receipt or money log, so nothing is written
-        // (and no receipt is filed) for a transfer that never happened.
+    free(to);
+    reload_money();
+    if (err != BOF_OK) {
+        // Lost the race (another session spent the balance first) or no
+        // answer: nothing moved, so no receipt or money log is written.
         free(uids);
+        free(bal_before);
+        free(bal_after);
         restore_abort_signals(&old_set);
-        outs(ANSI_COLOR(1;31) "錢不夠了，交易失敗！" ANSI_RESET "\n");
-        vmsg("錢不夠了，交易失敗。");
+        if (err == BOF_ERR_BBS_INSUFFICIENT_MONEY) {
+            outs(ANSI_COLOR(1;31) "錢不夠了，交易失敗！" ANSI_RESET "\n");
+            vmsg("錢不夠了，交易失敗。");
+        } else {
+            outs(ANSI_COLOR(1;31) "交易失敗！" ANSI_RESET "\n");
+            vmsgf("交易失敗: %s", bof_error_name(err));
+        }
         return -1;
     }
+    log_recent_pay(usernum, (int)total_cost, (int)bal_before[0], (int)bal_after[0], why);
 
     FILE *fp_money = fopen(FN_MONEY, "a");
     FILE *fp_receipt = NULL;
@@ -541,27 +564,20 @@ give_money_ui_list(struct Vector *namelist)
         }
     }
 
-    for (i = 0; i < count; i++) {
+    for (i = 0, valid_count = 0; i < count; i++) {
         const char *id = Vector_get(namelist, i);
-        if (uids[i] <= 0 ||
-            pay_as_uid(uids[i], -(m - mtax), "來自 %s 的轉帳 (稅前 $%d)", myid, m) < 0) {
-            if (uids[i] > 0)
-                pay(-m, "退還發錢失敗款項 (%s)", id);
-            if (count == 1) {
-                if (fp_money)
-                    fclose(fp_money);
-                free(uids);
-                restore_abort_signals(&old_set);
-                outs(ANSI_COLOR(1;31) "交易失敗！" ANSI_RESET "\n");
-                vmsg("交易失敗。");
-                return -1;
-            }
+        if (uids[i] <= 0) {
             if (fp_receipt) {
                 fprintf(fp_receipt, "%-12s: 發錢失敗\n", id);
                 fflush(fp_receipt);
             }
             continue;
         }
+        valid_count++;
+        char got[STRLEN];
+        snprintf(got, sizeof(got), "來自 %s 的轉帳 (稅前 $%d)", myid, m);
+        log_recent_pay(uids[i], -(m - mtax), (int)bal_before[valid_count],
+                       (int)bal_after[valid_count], got);
 
         if (fp_money)
             fprintf(fp_money, "%-12s 給 %-12s %d\t(稅後 %d)\t%s\n",
@@ -650,6 +666,8 @@ give_money_ui_list(struct Vector *namelist)
     }
 
     free(uids);
+    free(bal_before);
+    free(bal_after);
 
     outs(ANSI_COLOR(1;33) "交易完成！" ANSI_RESET "\n");
 #ifdef USE_RECENTPAY

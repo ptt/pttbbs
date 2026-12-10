@@ -89,7 +89,7 @@ func TestRepairDamagedRecord(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.CreatorID != model.MakePersonID(3, 1000000000) || p.Filemode != 0 || p.Money != 0 || p.Modified != p.CreatedAt {
+		if p.CreatorID != model.PersonOf(3) || p.Filemode != 0 || p.Money != 0 || p.Modified != p.CreatedAt {
 			t.Errorf("%s: creator %d filemode %#x money %d modified %d (created %d)", n, p.CreatorID, p.Filemode, p.Money, p.Modified, p.CreatedAt)
 		}
 	}
@@ -97,7 +97,7 @@ func TestRepairDamagedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.CreatorID != model.MakePersonID(7, 1000000000) || p.Filemode != model.FileAnonymous || p.CreatorName != "匿名者." {
+	if p.CreatorID != model.PersonOf(7) || p.Filemode != model.FileAnonymous || p.CreatorName != "匿名者." {
 		t.Errorf("anonymous: creator %q %d filemode %#x", p.CreatorName, p.CreatorID, p.Filemode)
 	}
 }

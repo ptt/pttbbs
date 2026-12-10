@@ -1013,7 +1013,6 @@ test_get_posts_read(void)
 
     SHM = calloc(1, sizeof(SHM_t));
     bcache = SHM->bcache;
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
     strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
     SHM->Bnumber = 1;
     SHM->bsorted[0][0] = 0;
@@ -1782,7 +1781,6 @@ test_gateway_actor(void)
     // The board in the board cache, as the BBS keeps it.
     SHM = calloc(1, sizeof(SHM_t));
     bcache = SHM->bcache;
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
     strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
     SHM->Bnumber = 1;
     SHM->bsorted[0][0] = 0;

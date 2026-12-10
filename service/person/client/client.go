@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+// Package client talks to person.svc (see service/person/README.md) for
+// other services, e.g. nest.svc for the person IDs it shows.
+package client
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// SocketPath is where person.svc listens.
+func SocketPath(bbsHome string) string {
+	return filepath.Join(bbsHome, "run", "person.svc.sock")
+}
+
+// Error is a reason person.svc gave, a Lemmy error name.
+type Error string
+
+func (e Error) Error() string { return string(e) }
+
+// ErrNotFound is person.svc's couldnt_find_person.
+const ErrNotFound = Error("couldnt_find_person")
+
+// Person is a person as person.svc gives it.
+type Person struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       int    `json:"bbs_kind"` // 0 account, 1 anonymous, 2 legacy
+	Firstlogin uint32 `json:"bbs_firstlogin,omitempty"`
+	Published  int64  `json:"published"`
+	Deleted    int64  `json:"deleted,omitempty"`
+	Updated    int64  `json:"updated,omitempty"`
+}
+
+const (
+	KindAccount   = 0
+	KindAnonymous = 1
+	KindLegacy    = 2
+)
+
+type Client struct {
+	Socket  string
+	Timeout time.Duration // 0: 3s
+}
+
+func New(socket string) *Client { return &Client{Socket: socket} }
+
+// Call sends hdr (a line) and payload, and returns the reply payload.
+func (c *Client) Call(hdr string, payload []byte) ([]byte, error) {
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	conn, err := net.DialTimeout("unix", c.Socket, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("person.svc: %w", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := io.WriteString(conn, hdr+"\n"); err != nil {
+		return nil, err
+	}
+	if len(payload) > 0 {
+		if _, err := conn.Write(payload); err != nil {
+			return nil, err
+		}
+	}
+	r := bufio.NewReader(conn)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("person.svc: %w", err)
+	}
+	f := strings.Fields(line)
+	if len(f) == 2 && f[0] == "ERR" {
+		return nil, Error(f[1])
+	}
+	if len(f) != 2 || f[0] != "OK" {
+		return nil, fmt.Errorf("person.svc: bad reply %q", strings.TrimSpace(line))
+	}
+	n, err := strconv.Atoi(f[1])
+	if err != nil || n < 0 || n > 1<<20 {
+		return nil, fmt.Errorf("person.svc: bad reply %q", strings.TrimSpace(line))
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+func (c *Client) id(hdr string, payload []byte) (int64, error) {
+	out, err := c.Call(hdr, payload)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(string(out), 10, 64)
+}
+
+func word(s string) bool { return s != "" && !strings.ContainsAny(s, " \t\r\n") }
+
+// Anonymous is the person of the nickname of anonymous posts.
+func (c *Client) Anonymous(nickname string) (int64, error) {
+	if nickname == "" || strings.ContainsAny(nickname, "\r\n") {
+		return 0, errors.New("invalid_name")
+	}
+	return c.id(fmt.Sprintf("ANONYMOUS %d", len(nickname)), []byte(nickname))
+}
+
+// Legacy is the person of a userid whose account cannot be told any more.
+func (c *Client) Legacy(name string) (int64, error) {
+	if !word(name) {
+		return 0, errors.New("invalid_name")
+	}
+	return c.id("LEGACY "+name, nil)
+}
+
+// ByName is the account named name, 0 if none.
+func (c *Client) ByName(name string) (int64, error) {
+	if !word(name) {
+		return 0, errors.New("invalid_name")
+	}
+	return c.id("BY_NAME "+name, nil)
+}
+
+// Person returns person id.
+func (c *Client) Person(id int64) (*Person, error) {
+	out, err := c.Call(fmt.Sprintf("PERSON %d", id), nil)
+	if err != nil {
+		return nil, err
+	}
+	var p Person
+	if err := json.Unmarshal(out, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// Who is the person behind a login (AUTH).
+type Who struct {
+	PersonID   int64  `json:"person_id"`
+	Name       string `json:"name"`
+	Firstlogin uint32 `json:"bbs_firstlogin"`
+	Userlevel  uint32 `json:"bbs_userlevel"`
+}
+
+// LoginView is a login of a person (Lemmy's LoginToken).
+type LoginView struct {
+	Published int64  `json:"published"`
+	LastUsed  int64  `json:"last_used"`
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
+}
+
+// Login checks userid and password (and totp, "" if none), returning a JWT.
+func (c *Client) Login(userid, password, totp, ip, userAgent string) (string, error) {
+	for _, s := range []string{userid, password, totp, ip, userAgent} {
+		if strings.ContainsRune(s, 0) {
+			return "", errors.New("bad_request")
+		}
+	}
+	payload := []byte(strings.Join([]string{userid, password, totp, ip, userAgent}, "\x00"))
+	defer clear(payload)
+	out, err := c.Call(fmt.Sprintf("LOGIN %d", len(payload)), payload)
+	return string(out), err
+}
+
+// Auth tells who a JWT is of, if it is still good.
+func (c *Client) Auth(token string) (*Who, error) {
+	out, err := c.Call(fmt.Sprintf("AUTH %d", len(token)), []byte(token))
+	if err != nil {
+		return nil, err
+	}
+	var w Who
+	if err := json.Unmarshal(out, &w); err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+// Logout ends the login of a JWT.
+func (c *Client) Logout(token string) error {
+	_, err := c.Call(fmt.Sprintf("LOGOUT %d", len(token)), []byte(token))
+	return err
+}
+
+// ListLogins returns the logins of person id, newest first.
+func (c *Client) ListLogins(id int64) ([]LoginView, error) {
+	out, err := c.Call(fmt.Sprintf("LIST_LOGINS %d", id), nil)
+	if err != nil {
+		return nil, err
+	}
+	var ls []LoginView
+	err = json.Unmarshal(out, &ls)
+	return ls, err
+}
+
+// RevokeAll ends all the logins of person id, returning how many.
+func (c *Client) RevokeAll(id int64) (int, error) {
+	n, err := c.id(fmt.Sprintf("REVOKE_ALL %d", id), nil)
+	return int(n), err
+}

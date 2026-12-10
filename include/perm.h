@@ -51,6 +51,10 @@
                          PERM_SEECLOAK | PERM_XEMPT | PERM_SYSOPHIDE |    \
                          PERM_BM | PERM_ACCOUNTS | PERM_CHATROOM |        \
                          PERM_BOARDS | PERM_SYSOP | PERM_BBSADM)
+/* What taking an admin away removes: not what every user has. */
+#define PERM_ADMIN_ONLY (PERM_SITE_ADMIN & ~(PERM_DEFAULT | PERM_POST |     \
+                                             PERM_LOGINOK | PERM_MAILLIMIT | \
+                                             PERM_BM))
 #define PERM_SEEULEVELS (PERM_SYSOP)
 #define PERM_SEEBLEVELS (PERM_SYSOP | PERM_BM)
 #define PERM_NOTIMEOUT  (PERM_SYSOP)

@@ -16,15 +16,26 @@ typedef struct {
     int top_group_boards;
     int boards_cleaned;
     int invalid_mods_removed;
-    int firstlogin_backfilled;
     int unique_managers;
     int distinct_bms;
     int distinct_group_ops;
     int distinct_group_leads;
 } board_stats_t;
 
+// The roles of the moderators, by person ID: added as found, then sorted
+// and merged (role_map_finish()) to be looked up.
 typedef struct {
-    const uint8_t *user_roles;
+    uint32_t person;
+    uint8_t roles;
+} user_role_t;
+
+typedef struct {
+    user_role_t *v;
+    int n, cap;
+} role_map_t;
+
+typedef struct {
+    const role_map_t *user_roles;
     int write_mode;
     int verbose;
     int quiet;
@@ -49,25 +60,23 @@ static void print_usage(const char *progname)
     printf("Usage: %s [options]\n\n", progname);
     printf("Maintain board moderators and user permissions in PTT BBS:\n");
     printf("  1. Scans all boards in .BRD and removes invalid moderators:\n");
-    printf("     - Missing or deleted accounts in .PASSWDS\n");
+    printf("     - Missing or deleted accounts\n");
     printf("     - Re-registered accounts (firstlogin mismatch)\n");
-    printf("     - Out-of-range uids\n");
-    printf("     - Backfills missing firstlogin for valid moderators\n");
-    printf("  2. Scans all accounts in .PASSWDS and synchronizes permissions:\n");
+    printf("  2. Scans all accounts and synchronizes permissions:\n");
     printf("     - Adds PERM_BM, PERM_GROUP_OP, PERM_GROUP_LEAD for active roles\n");
     printf("     - Removes obsolete permissions from users who no longer hold positions\n\n");
-    printf("By default, %s runs in DRY-RUN mode and does not modify .BRD or .PASSWDS.\n", progname);
+    printf("By default, %s runs in DRY-RUN mode and does not modify .BRD or the accounts.\n", progname);
     printf("Use -w or --write to apply changes.\n\n");
     printf("Options:\n");
-    printf("  -w, --write            Apply changes to .BRD and .PASSWDS (default: dry-run)\n");
+    printf("  -w, --write            Apply changes to .BRD and the accounts (default: dry-run)\n");
     printf("  -f, --force            Alias for -w / --write\n");
     printf("  -n, --dry-run          Explicitly run in dry-run mode (inspection only)\n");
     printf("  -v, --verbose          Verbose output (show boards, moderators, and details)\n");
     printf("  -q, --quiet            Quiet mode (suppress per-item output, print summary only)\n");
     printf("  -s, --include-sysop    Check and modify SYSOP / PERM_BOARDS accounts (default: skip)\n");
     printf("  -0, --no-role-only     Only clear permissions for users holding NO roles at all\n");
-    printf("      --prune-only       Only prune board moderators (do not modify .PASSWDS)\n");
-    printf("      --perm-only        Only update .PASSWDS permissions (do not modify .BRD)\n");
+    printf("      --prune-only       Only prune board moderators (do not modify the accounts)\n");
+    printf("      --perm-only        Only update the permissions of accounts (do not modify .BRD)\n");
     printf("  -b, --bbshome <dir>    Set BBS home directory (default: BBSHOME)\n");
     printf("  -h, --help             Display this help message and exit\n");
 }
@@ -79,27 +88,58 @@ static char *format_moderators_array(const user_t *mods, char *buf, size_t bufle
 
     buf[0] = '\0';
     for (int m = 0; m < MAX_BMs; m++) {
-        int uid = mods[m].unum;
-        if (uid <= 0 || uid > MAX_USERS)
+        char name[IDLEN + 1];
+        if (user_name(&mods[m], name, sizeof(name)) != 0 || !name[0])
             continue;
-
-        const char *name = getuserid(uid);
-        if (!name || !name[0]) {
-            userec_t u;
-            if (passwd_query(uid, &u) == 0 && u.userid[0])
-                name = u.userid;
-        }
-
-        if (name && name[0]) {
-            if (buf[0] != '\0')
-                strlcat(buf, "/", buflen);
-            strlcat(buf, name, buflen);
-        }
+        if (buf[0] != '\0')
+            strlcat(buf, "/", buflen);
+        strlcat(buf, name, buflen);
     }
     return buf;
 }
 
-static void scan_and_clean_boards(uint8_t *user_roles, board_stats_t *stats,
+static int cmp_user_role(const void *a, const void *b)
+{
+    uint32_t x = ((const user_role_t *)a)->person, y = ((const user_role_t *)b)->person;
+    return (x > y) - (x < y);
+}
+
+static void role_map_add(role_map_t *m, uint32_t person, uint8_t roles)
+{
+    if (m->n == m->cap) {
+        m->cap = m->cap ? m->cap * 2 : 1024;
+        if (!(m->v = realloc(m->v, sizeof(*m->v) * m->cap))) {
+            fprintf(stderr, "Error: Failed to allocate memory for user roles.\n");
+            exit(1);
+        }
+    }
+    m->v[m->n++] = (user_role_t){ person, roles };
+}
+
+static void role_map_finish(role_map_t *m)
+{
+    int k = 0;
+    if (m->n)
+        qsort(m->v, m->n, sizeof(*m->v), cmp_user_role);
+    for (int i = 0; i < m->n; i++) {
+        if (k && m->v[k - 1].person == m->v[i].person)
+            m->v[k - 1].roles |= m->v[i].roles;
+        else
+            m->v[k++] = m->v[i];
+    }
+    m->n = k;
+}
+
+static uint8_t role_map_get(const role_map_t *m, uint32_t person)
+{
+    user_role_t key = { person, 0 }, *r;
+    if (!m->n)
+        return 0;
+    r = bsearch(&key, m->v, m->n, sizeof(*m->v), cmp_user_role);
+    return r ? r->roles : 0;
+}
+
+static void scan_and_clean_boards(role_map_t *user_roles, board_stats_t *stats,
                                   int write_mode, int verbose, int quiet)
 {
     int nboards = num_boards();
@@ -139,21 +179,35 @@ static void scan_and_clean_boards(uint8_t *user_roles, board_stats_t *stats,
         format_moderators_array(bh.moderators, old_bm, sizeof(old_bm));
 
         for (int m = 0; m < MAX_BMs; m++) {
-            int uid = bh.moderators[m].unum;
-            if (uid <= 0)
+            if (bh.moderators[m].unum == 0)
                 continue;
 
             const char *remove_reason = NULL;
+            uint32_t person = user_person(&bh.moderators[m]);
+            int uid = (int)person;
             userec_t u;
             memset(&u, 0, sizeof(u));
 
-            if (uid > MAX_USERS) {
-                remove_reason = "uid out of range";
+            // Only an account surely gone is removed: person.svc or its
+            // SHM failing aborts the run before this board is written.
+            if (!person_shm_ready()) {
+                fprintf(stderr, "person SHM not ready: aborted at %s\n",
+                        bh.brdname);
+                exit(1);
+            }
+            if (!((uint32_t)bh.moderators[m].unum & PERSON_TAG)) {
+                fprintf(stderr, "%s: a moderator by slot: run "
+                        "upgrade/convert_persons first; aborted\n", bh.brdname);
+                exit(1);
+            }
+            if (!person) {
+                remove_reason = "account gone (or re-registered)";
+            } else if (!person_shm_get(person, NULL)) {
+                remove_reason = "account not found";
             } else if (passwd_query(uid, &u) != 0 || !u.userid[0]) {
-                remove_reason = "account not found in passwd";
-            } else if (bh.moderators[m].firstlogin != 0 &&
-                       u.firstlogin != bh.moderators[m].firstlogin) {
-                remove_reason = "firstlogin mismatch (re-registered account)";
+                fprintf(stderr, "person.svc: %s: aborted at %s\n",
+                        person_svc_last_error(), bh.brdname);
+                exit(1);
             }
 
             if (remove_reason) {
@@ -161,32 +215,20 @@ static void scan_and_clean_boards(uint8_t *user_roles, board_stats_t *stats,
                 mods_removed_in_board++;
                 stats->invalid_mods_removed++;
                 if (!quiet) {
-                    const char *uname = u.userid[0] ? u.userid : getuserid(uid);
-                    printf("[%s-BOARD] %-15s slot %d: removed invalid moderator '%s' (uid=%d): %s\n",
+                    char uname[IDLEN + 1] = "(unknown)";
+                    if (u.userid[0])
+                        strlcpy(uname, u.userid, sizeof(uname));
+                    printf("[%s-BOARD] %-15s slot %d: removed invalid moderator '%s' (%#x): %s\n",
                            write_mode ? "CLEAN" : "DRYRUN",
-                           bh.brdname, m + 1, uname ? uname : "(unknown)", uid, remove_reason);
+                           bh.brdname, m + 1, uname,
+                           (unsigned)bh.moderators[m].unum, remove_reason);
                 }
                 continue;
             }
 
-            // Valid moderator
-            new_mods[new_m_count].unum = uid;
-            if (bh.moderators[m].firstlogin == 0 && u.firstlogin != 0) {
-                new_mods[new_m_count].firstlogin = u.firstlogin;
-                stats->firstlogin_backfilled++;
-                board_changed = 1;
-                if (verbose > 1) {
-                    printf("  [BACKFILL] %-15s slot %d: backfilled firstlogin for '%s' (uid=%d)\n",
-                           bh.brdname, m + 1, u.userid, uid);
-                }
-            } else {
-                new_mods[new_m_count].firstlogin = bh.moderators[m].firstlogin;
-            }
-            new_m_count++;
+            new_mods[new_m_count++] = bh.moderators[m];
 
-            if (!user_roles[uid])
-                stats->unique_managers++;
-            user_roles[uid] |= role_bit;
+            role_map_add(user_roles, person, role_bit);
 
             if (verbose > 1) {
                 printf("  Board %-15s Role: %-10s User: %-12s (uid=%d)\n",
@@ -229,20 +271,21 @@ static void scan_and_clean_boards(uint8_t *user_roles, board_stats_t *stats,
         }
     }
 
-    for (int uid = 1; uid <= MAX_USERS; uid++) {
-        if (user_roles[uid] & ROLE_HAS_BM)
+    role_map_finish(user_roles);
+    stats->unique_managers = user_roles->n;
+    for (int i = 0; i < user_roles->n; i++) {
+        if (user_roles->v[i].roles & ROLE_HAS_BM)
             stats->distinct_bms++;
-        if (user_roles[uid] & ROLE_HAS_GROUP_OP)
+        if (user_roles->v[i].roles & ROLE_HAS_GROUP_OP)
             stats->distinct_group_ops++;
-        if (user_roles[uid] & ROLE_HAS_GROUP_LEAD)
+        if (user_roles->v[i].roles & ROLE_HAS_GROUP_LEAD)
             stats->distinct_group_leads++;
     }
 }
 
-static int check_user(void *ctx, int idx, userec_t *u)
+static int check_user(void *ctx, int unum, userec_t *u)
 {
     scan_ctx_t *s = (scan_ctx_t *)ctx;
-    int unum = idx + 1;
 
     if (!u || !u->userid[0])
         return 0;
@@ -258,7 +301,7 @@ static int check_user(void *ctx, int idx, userec_t *u)
         }
     }
 
-    uint8_t roles = s->user_roles[unum];
+    uint8_t roles = role_map_get(s->user_roles, (uint32_t)unum);
 
     uint32_t expected_perms = 0;
     if (roles & ROLE_HAS_BM)
@@ -320,13 +363,10 @@ static int check_user(void *ctx, int idx, userec_t *u)
     }
 
     if (s->write_mode) {
-        passwd_lock();
-        userec_t cur;
-        if (passwd_query(unum, &cur) == 0) {
-            cur.userlevel = (cur.userlevel | add_bits) & ~clear_bits;
-            passwd_update(unum, &cur);
-        }
-        passwd_unlock();
+        bof_bbs_set_perms_t req = {
+            .person.bbs_local_user = bof_bbs_local_user(unum, u->firstlogin),
+            .set = add_bits, .clear = clear_bits, .reason = "check_moderators" };
+        bof_bbs_set_perms(NULL, &req, NULL);
 
         char log_str[128] = "";
         if (add_bits & PERM_BM) strlcat(log_str, "+PERM_BM ", sizeof(log_str));
@@ -432,22 +472,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "Please verify that BBS daemon is running.\n");
         return 1;
     }
+    require_person_svc();
 
-    if (passwd_init() != 0) {
-        fprintf(stderr, "Error: Failed to initialize passwd subsystem.\n");
-        return 1;
-    }
-
-    if (access(FN_PASSWD, R_OK) != 0) {
-        fprintf(stderr, "Error: Cannot open %s: %s\n", FN_PASSWD, strerror(errno));
-        return 1;
-    }
-
-    uint8_t *user_roles = (uint8_t *)calloc(MAX_USERS + 1, sizeof(uint8_t));
-    if (!user_roles) {
-        fprintf(stderr, "Error: Failed to allocate memory for user roles.\n");
-        return 1;
-    }
+    role_map_t roles = { 0 }, *user_roles = &roles;
 
     board_stats_t bstats;
     memset(&bstats, 0, sizeof(bstats));
@@ -464,9 +491,9 @@ int main(int argc, char **argv)
         printf("Boards scanned: %d (regular: %d, sub-group: %d, top-group: %d)\n",
                bstats.boards_scanned, bstats.regular_boards,
                bstats.sub_group_boards, bstats.top_group_boards);
-        if (bstats.invalid_mods_removed > 0 || bstats.firstlogin_backfilled > 0) {
-            printf("Board modifications: %d boards (invalid mods removed: %d, backfilled firstlogin: %d)\n",
-                   bstats.boards_cleaned, bstats.invalid_mods_removed, bstats.firstlogin_backfilled);
+        if (bstats.invalid_mods_removed > 0) {
+            printf("Board modifications: %d boards (invalid mods removed: %d)\n",
+                   bstats.boards_cleaned, bstats.invalid_mods_removed);
         }
         printf("Active managers: %d unique users (BM: %d, GroupOP: %d, GroupLead: %d)\n\n",
                bstats.unique_managers, bstats.distinct_bms,
@@ -484,12 +511,12 @@ int main(int argc, char **argv)
 
     if (!prune_only) {
         if (!quiet) {
-            printf("Scanning user accounts in %s...\n", FN_PASSWD);
+            printf("Scanning user accounts...\n");
         }
 
         if (passwd_apply(&ctx, check_user) != 0) {
-            fprintf(stderr, "Error: Failed while scanning %s\n", FN_PASSWD);
-            free(user_roles);
+            fprintf(stderr, "Error: Failed while scanning the accounts\n");
+            free(roles.v);
             return 1;
         }
     }
@@ -505,7 +532,6 @@ int main(int argc, char **argv)
         printf("  Board modifications:\n");
         printf("    - Boards cleaned:        %d\n", bstats.boards_cleaned);
         printf("    - Invalid mods removed:  %d\n", bstats.invalid_mods_removed);
-        printf("    - Firstlogin backfilled: %d\n", bstats.firstlogin_backfilled);
         printf("  Active managers:           %d unique users (BM: %d, GroupOP: %d, GroupLead: %d)\n",
                bstats.unique_managers, bstats.distinct_bms,
                bstats.distinct_group_ops, bstats.distinct_group_leads);
@@ -534,6 +560,6 @@ int main(int argc, char **argv)
         }
     }
 
-    free(user_roles);
+    free(roles.v);
     return 0;
 }

@@ -11,9 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ipc.h>
 #include <sys/mman.h>
-#include <sys/shm.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -21,12 +19,6 @@
 #include "cmbbs.h"
 #include "common.h"
 #include "var.h"
-
-#ifdef USE_POSIX_SHM
-static const bool use_posix_shm = true;
-#else
-static const bool use_posix_shm = false;
-#endif
 
 #if IS_ENABLED(CONFIG_HUGEPAGES)
 #define HUGEPAGE_DEFAULT_ALIGN (2UL * 1024 * 1024)
@@ -143,7 +135,7 @@ bbs_shm_map(int fd, size_t size, int prot)
 }
 
 static SHM_t *
-posix_open_shm(const char *name, int *is_created)
+open_main_shm(const char *name, int *is_created)
 {
     int create = !!is_created;
     int is_new = 0;
@@ -204,7 +196,7 @@ posix_open_shm(const char *name, int *is_created)
 }
 
 static void
-posix_shm_error(void)
+shm_error(void)
 {
     fprintf(stderr,
             "Shared Memory [name: %s, version: %d] ERROR!!\n"
@@ -212,82 +204,29 @@ posix_shm_error(void)
             SHM_NAME, SHM_VERSION);
 }
 
-static SHM_t *
-sysv_open_shm(int shmkey, int *is_created)
-{
-    void *shmptr = NULL;
-    int shmid = -1;
-    int is_new = 0;
-    int create = !!is_created;
-
-    int flags = 0;
-
-#if IS_ENABLED(CONFIG_HUGEPAGES)
-    flags |= SHM_HUGETLB;
-#endif
-
-    if (create) {
-        flags |= 0600 | IPC_CREAT;
-        shmid = shmget(shmkey, sizeof(SHM_t), flags | IPC_EXCL);
-        if (shmid >= 0) {
-            is_new = 1;
-        } else if (errno == EEXIST) {
-            shmid = shmget(shmkey, sizeof(SHM_t), flags);
-        }
-    } else {
-        shmid = shmget(shmkey, sizeof(SHM_t), flags);
-    }
-
-    if (shmid < 0) {
-        fprintf(stderr, "[shmget error] key = 0x%x (%d), size = %zu, errno = %d: %s\n",
-                shmkey, shmkey, sizeof(SHM_t), errno, strerror(errno));
-        return NULL;
-    }
-
-    if (is_created) {
-        *is_created = is_new;
-    }
-
-    shmptr = shmat(shmid, NULL, 0);
-    if (shmptr == (void *)-1) {
-        fprintf(stderr, "[shmat error] key = 0x%x (%d), shmid = %d, errno = %d: %s\n",
-                shmkey, shmkey, shmid, errno, strerror(errno));
-        return NULL;
-    }
-    return (SHM_t *)shmptr;
-}
-
-static void
-sysv_shm_error(void)
-{
-    fprintf(stderr,
-            "Shared Memory [key: 0x%x (%d), version: %d] ERROR!!\n"
-            "System is not initialized. Run initbbs first.\n",
-            SHM_KEY, SHM_KEY, SHM_VERSION);
-}
-
-static void
-shm_error(void)
-{
-    if (use_posix_shm) {
-        posix_shm_error();
-        return;
-    }
-    sysv_shm_error();
-}
-
 SHM_t *
 create_shm(int *is_created)
 {
-    if (use_posix_shm)
-        return posix_open_shm(SHM_NAME, is_created);
-    return sysv_open_shm(SHM_KEY, is_created);
+    return open_main_shm(SHM_NAME, is_created);
 }
 
 SHM_t *
 attach_shm(void)
 {
     return create_shm(NULL);
+}
+
+int shm_check_person_svc = 1;
+
+void
+check_person_svc(void)
+{
+    // Programs from before person.svc kept the accounts set it 0.
+    if (SHM && shm_check_person_svc && SHM->GV1.e.person_svc != 1) {
+        fprintf(stderr, "SHM person_svc is %d: made for programs without "
+                "person.svc; aborted.\n", SHM->GV1.e.person_svc);
+        abort();
+    }
 }
 
 SHM_t *
@@ -303,6 +242,7 @@ attach_check_SHM(void)
         return NULL;
     }
 
+    check_person_svc();
     bcache = SHM->bcache;
     board_rt_init();
 

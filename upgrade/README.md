@@ -33,3 +33,18 @@ make -C upgrade comment_readonly
 upgrade/comment_readonly        # dry run
 upgrade/comment_readonly -w
 ```
+
+## purge_pruned
+
+person.svc leaves some old accounts out when it imports `.PASSWDS` (see
+`UPDATING.md`); their IDs and emails are free at once, but their homes and
+what the services keep of them stay. `purge_pruned` moves each home to
+`purged/home/<userid>.pruned` and drops the rest through BoF, as for a
+deleted account. Run it with the site up (dry run unless `-w`; `-s LINE`
+resumes).
+
+```bash
+make -C upgrade purge_pruned
+upgrade/purge_pruned        # dry run
+upgrade/purge_pruned -w
+```

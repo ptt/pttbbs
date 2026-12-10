@@ -252,6 +252,13 @@ check_and_expire_account(int uid, const userec_t * urec, int expireRange,
 	// 不然就 return 0
 	if (-val > expireRange)
 	{
+	    userec_t fresh;
+	    // urec may be from a page read long ago: it may have logged in since.
+	    if (passwd_query(uid, &fresh) != 0 ||
+		strcasecmp(fresh.userid, urec->userid) != 0)
+		return 0;
+	    if (-(val = compute_user_value(&fresh, now)) <= expireRange)
+		return val > 0 ? val : 0;
 	    log_usies("DATED", genbuf);
 	    // log_usies("CLEAN", genbuf);
 	    kill_user_as(uid, urec->userid, why);
@@ -302,7 +309,7 @@ setupnewuser(const userec_t *user)
     clock = time4_to_time(now);
 
     /* Lazy method : 先找尋已經清除的過期帳號 */
-    if ((uid = dosearchuser("", NULL)) == 0) {
+    if (person_shm_count() >= MAX_USERS) {
 	/* 每 1 個小時，清理 user 帳號一次 */
 	if ((stat(fn_fresh, &st) == -1) || (st.st_mtime < clock - 3600)) {
 	    if ((fd = OpenCreate(fn_fresh, O_RDWR)) == -1)
@@ -314,48 +321,35 @@ setupnewuser(const userec_t *user)
 	    fprintf(stdout, "尋找新帳號中, 請稍待片刻...\n\r");
 
 	    /* 不曉得為什麼要從 2 開始... Ptt:因為SYSOP在1 */
-	    for (uid = 2; uid <= MAX_USERS; uid++) {
-		passwd_sync_query(uid, &utmp);
+	    passwd_iter_t *it = passwd_iter_open();
+	    int r = -1;
+	    while (it && (r = passwd_iter_next(it, &uid, &utmp)) > 0) {
+		if (strcasecmp(utmp.userid, str_sysop) == 0)
+		    continue;
 		// tolerate for one year.
 		check_and_expire_account(uid, &utmp, 365*12*60, "EXPIRE");
 	    }
+	    passwd_iter_close(it);
+	    if (r < 0)
+		log_usies("CLEAN", "dated users: stopped, person.svc failed");
 	}
     }
 
-    /* initialize passwd semaphores */
-    if (passwd_init())
-	exit(1);
-
-    passwd_lock();
-
-    // Checked under the lock, or two registrations could both take it.
-    if (dosearchuser(user->userid, NULL)) {
-	passwd_unlock();
-	vmsg("手腳不夠快，別人已經搶走了！");
-	exit(1);
-    }
-
-    uid = dosearchuser("", NULL);
-    if ((uid <= 0) || (uid > MAX_USERS)) {
-	passwd_unlock();
-	vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
+    // The backend of the accounts (person.svc) makes it.
+    bof_error_t err = bof_bbs_register(NULL, user, fromhost, &uid);
+    if (err != BOF_OK) {
+	if (err == BOF_ERR_USER_ALREADY_EXISTS)
+	    vmsg("手腳不夠快，別人已經搶走了！");
+	else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
+	    vmsg("今日註冊人數已達上限，請明天再試。");
+	else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
+	    vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
+	else
+	    vmsg("註冊系統暫時無法使用，請稍後再試。");
 	exit(1);
     }
-
-    setuserid(uid, user->userid);
     log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
     log_account_event("CREATE", uid, user, fromhost);
-
-    SHM->money[uid - 1] = user->money;
-
-    if (passwd_sync_update(uid, (userec_t *)user) == -1) {
-	passwd_unlock();
-	vmsg("客滿了，再見！");
-	exit(1);
-    }
-
-    passwd_unlock();
-
     return uid;
 }
 
@@ -900,11 +894,9 @@ new_register(void)
         bof_actor_t me = mbbsd_user_actor();
         bof_bbs_purge_person_t req = {
             .name = newuser.userid,
-            .bbs_usernum = searchuser(newuser.userid, NULL),
+            .bbs_person = person_find(newuser.userid, NULL),
             .bbs_home = tmp,
         };
-        if (req.bbs_usernum < 0)
-            req.bbs_usernum = 0;
         bof_bbs_purge_person(&me, &req);
     }
 
@@ -1173,8 +1165,9 @@ check_register(void)
 	// parse reference
 	if (buf[0] == '#')
 	{
-	    xun = atoi(buf+1);
-	    if (xun <= 0 || xun > MAX_USERS ||
+	    // #P<person ID> (old #<slot> ones were converted at the upgrade).
+	    xun = buf[1] == 'P' ? atoi(buf + 2) : 0;
+	    if (xun <= 0 ||
 		passwd_sync_query(xun, &u) < 0 ||
 		!(u.userlevel & (PERM_ACCOUNTS | PERM_ACCTREG)))
 		memset(&u, 0, sizeof(u));
@@ -1989,16 +1982,20 @@ regform_accept(const char *userid, const char *justify)
     muser.userlevel |= (PERM_LOGINOK | PERM_POST);
     STRLCPY(muser.justify, justify);
     // userec.email is the contact email: a manual accept keeps it.
+    bof_bbs_set_registration_t r = {
+	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
+	.set = BOF_BBS_REG_JUSTIFY,
+	.justify = justify, .reason = "registered",
+	.perm_set = PERM_LOGINOK | PERM_POST };
+    if (bof_bbs_set_registration(NULL, &r, NULL) != BOF_OK)
+	return;
 
     // handle files
     sethomefile(buf, muser.userid, FN_REJECT_NOTIFY);
     unlink(buf);
 
-    // update password file
-    passwd_sync_update(unum, &muser);
-
     // alert online users?
-    if (search_ulist(unum))
+    if (utmp_person(unum, 1))
     {
 	kick_all(muser.userid);
     }
@@ -2028,14 +2025,14 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
 	return; // invalid user
 
     muser.userlevel &= ~(PERM_LOGINOK | PERM_POST);
-
-    // handle files
-
-    // update password file
-    passwd_sync_update(unum, &muser);
+    bof_bbs_set_perms_t req = {
+	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
+	.clear = PERM_LOGINOK | PERM_POST, .reason = "registration rejected" };
+    if (bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+	return;
 
     // alert online users?
-    if (search_ulist(unum))
+    if (utmp_person(unum, 1))
     {
 	sendalert(muser.userid,  ALERT_PWD_PERM); // force to reload perm
 	kick_all(muser.userid);
@@ -2049,7 +2046,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     syncnow();
 
     // log reference for mail-reply.
-    fprintf(fp, "#%010d\n\n", usernum);
+    fprintf(fp, "#P%010d\n\n", usernum);
 
     if(pre) print_regform_entry_localized(pre, fp);
     fprintf(fp, "%s 註冊失敗。\n", Cdate4(&now));
@@ -2245,7 +2242,7 @@ regfrm_load(const char *userid, RegformEntry *pre)
     // (deprecated in current version, we use real user data now)
 
     // fill RegformEntry data
-    pre->online = search_ulist(unum) ? 1 : 0;
+    pre->online = utmp_person(unum, 1) ? 1 : 0;
 
     return 1;
 }

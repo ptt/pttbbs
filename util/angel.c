@@ -54,23 +54,41 @@ typedef struct {
     int masters_period;
 } AngelRecord;
 
-int buildMasterInfo(AngelRecord *rec, int num_recs) {
+static int cmpAngelRecordUid(const void *pa, const void *pb) {
+    const AngelRecord *a = (const AngelRecord *)pa,
+          *b = (const AngelRecord *)pb;
+    return (a->uid > b->uid) - (a->uid < b->uid);
+}
+
+typedef struct {
+    int angel_uid;
+    time4_t timeplayangel;
+} MasterLink;
+
+// Every account by its person ID (sorted, into *out, *nrecs of them), with
+// the masters of each angel; returns how many are angels.
+int buildMasterInfo(AngelRecord **out, int *nrecs) {
     userec_t user;
     int uid = 0, angel_uid;
-    FILE *fp;
-    int count = 0;
+    passwd_iter_t *it;
+    int count = 0, n = 0, cap = 0, nlinks = 0, caplinks = 0, r;
+    AngelRecord *rec = NULL;
+    MasterLink *links = NULL;
     time4_t now = time4(NULL);
 
-    memset(rec, 0, sizeof(*rec) * num_recs);
-
-    fp = fopen(FN_PASSWD, "rb");
-    while (fread(&user, sizeof(user), 1, fp) == 1) {
-        AngelRecord *r = rec + uid, *angel = NULL;
-        uid++;
+    *out = NULL;
+    *nrecs = 0;
+    if (!(it = passwd_iter_open()))
+        return 0;
+    while ((r = passwd_iter_next(it, &uid, &user)) > 0) {
+        if (n == cap) {
+            cap = cap ? cap * 2 : 4096;
+            rec = (AngelRecord *)realloc(rec, sizeof(*rec) * cap);
+            assert(rec);
+        }
+        AngelRecord *r = rec + n++;
+        memset(r, 0, sizeof(*r));
         r->uid = uid;
-        assert(uid <= num_recs);
-        if (!*user.userid)
-            continue;
         if (user.role & ROLE_ANGEL_ACTIVITY)
             continue;
         if (user.userlevel & PERM_ANGEL) {
@@ -82,20 +100,43 @@ int buildMasterInfo(AngelRecord *rec, int num_recs) {
         angel_uid = searchuser(user.myangel, NULL);
         if (!angel_uid)
             continue;
-        angel = rec + (angel_uid - 1);
+        if (nlinks == caplinks) {
+            caplinks = caplinks ? caplinks * 2 : 4096;
+            links = (MasterLink *)realloc(links, sizeof(*links) * caplinks);
+            assert(links);
+        }
+        links[nlinks].angel_uid = angel_uid;
+        links[nlinks++].timeplayangel = user.timeplayangel;
+    }
+    passwd_iter_close(it);
+    // A partial report would look complete.
+    if (r < 0)
+        die("Failed to read the accounts: %s\n", person_svc_last_error());
+
+    // Person IDs are not in the order of the slots.
+    if (n)
+        qsort(rec, n, sizeof(*rec), cmpAngelRecordUid);
+    for (int i = 0; i < nlinks; i++) {
+        AngelRecord key = { .uid = links[i].angel_uid }, *angel;
+        time4_t t = links[i].timeplayangel;
+        if (!n || !(angel = (AngelRecord *)bsearch(&key, rec, n, sizeof(*rec),
+                                                   cmpAngelRecordUid)))
+            continue;
         angel->masters++;
-        if (time4_diff(now, user.timeplayangel) < DAY_SECONDS * 7)
+        if (time4_diff(now, t) < DAY_SECONDS * 7)
             angel->masters_week++;
-        if (time4_diff(now, user.timeplayangel) < DAY_SECONDS * 30)
+        if (time4_diff(now, t) < DAY_SECONDS * 30)
             angel->masters_month++;
-        if (time4_diff(now, user.timeplayangel) < DAY_SECONDS * 90)
+        if (time4_diff(now, t) < DAY_SECONDS * 90)
             angel->masters_quarter++;
-        if (time4_diff(now, user.timeplayangel) < DAY_SECONDS * 120)
+        if (time4_diff(now, t) < DAY_SECONDS * 120)
             angel->masters_season++;
-        if (time4_diff(now, user.timeplayangel) < DAY_SECONDS * 180)
+        if (time4_diff(now, t) < DAY_SECONDS * 180)
             angel->masters_period++;
     }
-    fclose(fp);
+    free(links);
+    *out = rec;
+    *nrecs = n;
     return count;
 }
 
@@ -121,9 +162,10 @@ int generateReport(FILE *fp, AngelRecord *rec, int num_recs, int delete_file) {
             "  的活躍小主人數(在該段時間內有傳送訊息給任一小天使的主人)\n"
 	    "  但注意目前活躍小主人僅統計「主人有送訊息」，無法得知小天使\n"
 	    "  是否掛站 - 所以請配合抽查結果評估。)\n");
-    for (i = 0; i < num_recs; i++)
+    for (i = 0; i < num_recs; i++) {
+        const char *userid = getuserid(rec[i].uid);
         fprintf(fp, "%15s | %6d | %6d | %6d | %6d | %6d | %6d\n",
-                getuserid(rec[i].uid),
+                userid ? userid : "",
                 rec[i].masters,
                 rec[i].masters_week,
                 rec[i].masters_month,
@@ -131,6 +173,7 @@ int generateReport(FILE *fp, AngelRecord *rec, int num_recs, int delete_file) {
                 rec[i].masters_season,
 		rec[i].masters_period
 		);
+    }
     fputs("\n", fp);
 
     appendLogFile(fp, "log/angel_perf.txt",
@@ -163,7 +206,7 @@ int main(int argc, char *argv[]){
     if (!IS_ENABLED(CONFIG_ANGEL))
         return 0;
     AngelRecord *rec, *angels;
-    int count, i, iangel;
+    int count, i, iangel, nrecs;
     int bid;
     const char *myname = argv[0];
     const char *target = NULL;
@@ -176,6 +219,7 @@ int main(int argc, char *argv[]){
 
     chdir(BBSHOME);
     attach_SHM();
+    require_person_svc();
 
     while (argc > 2) {
         if (strcmp(argv[1], "-m") == 0) {
@@ -204,6 +248,9 @@ int main(int argc, char *argv[]){
     if (argc != 1)
         usage(myname);
 
+    // Before the output: it may die.
+    count = buildMasterInfo(&rec, &nrecs);
+
     if (target && target_is_user) {
         if (!(fp = bof_bbs_mail_begin(&hm)))
             die("Failed to mail to: %s\n", target);
@@ -214,14 +261,11 @@ int main(int argc, char *argv[]){
             die("Failed to create: %s\n", output_path);
     }
 
-    rec = (AngelRecord *)malloc(sizeof(AngelRecord) * MAX_USERS);
-    assert(rec);
-    count = buildMasterInfo(rec, MAX_USERS);
     // TODO remove expired angels.
 
-    angels = (AngelRecord *)malloc(sizeof(AngelRecord) * count);
+    angels = (AngelRecord *)malloc(sizeof(AngelRecord) * (count ? count : 1));
     assert(angels);
-    for (i = 0, iangel = 0; i < MAX_USERS; i++) {
+    for (i = 0, iangel = 0; i < nrecs; i++) {
         if (!rec[i].is_angel)
             continue;
         memcpy(angels + iangel, rec + i, sizeof(AngelRecord));

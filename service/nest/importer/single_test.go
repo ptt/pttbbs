@@ -93,7 +93,7 @@ func TestImportPostFromDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportPost(%s): %v", live, err)
 	}
-	if p.Title != "[問題] 測試標題" || p.CreatorName != "userA" || p.CreatorID != model.MakePersonID(1, 1600000000) {
+	if p.Title != "[問題] 測試標題" || p.CreatorName != "userA" || p.CreatorID != model.PersonOf(1) {
 		t.Errorf("title/creator = %q %q %d", p.Title, p.CreatorName, p.CreatorID)
 	}
 	if p.CreatedAt != 1728000001 || p.Modified != 1728000500 || p.Filemode != model.FileMarked || p.Money != 50 || p.Hidden {
@@ -106,7 +106,7 @@ func TestImportPostFromDir(t *testing.T) {
 	if y := time.Unix(comments[0].CreatedAt, 0).Year(); y != 2024 {
 		t.Errorf("comment time %d is in %d, want 2024", comments[0].CreatedAt, y)
 	}
-	if comments[0].CreatorID != model.MakePersonID(2, 1600000000) || comments[0].LegacyType != model.LegacyTypePush {
+	if comments[0].CreatorID != model.PersonOf(2) || comments[0].LegacyType != model.LegacyTypePush {
 		t.Errorf("comment = %+v", comments[0])
 	}
 	if p.Upvotes != 1 || p.Downvotes != 0 {

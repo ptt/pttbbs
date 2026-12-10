@@ -32,9 +32,9 @@ int chatmsg_send_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
     STRLCPY(to_id, uentp->userid);
     if (!*to_id)
         return -2;
-    int r = ipc_chatmsg_send(to_id, pid, (uint32_t)uentp->uid, 0, from_id,
-                             from_pid > 0 ? from_pid : pid, from_uslot, msgmode,
-                             text ? text : "");
+    int r = ipc_chatmsg_send(to_id, pid, uentp->person_id, 0, from_id,
+                          from_pid > 0 ? from_pid : pid, from_uslot, msgmode,
+                          text ? text : "");
     if (r >= 0)
         return 0;
     return (r == IPC_CHATMSG_OFFLINE || r == IPC_CHATMSG_FULL) ? r : -5;

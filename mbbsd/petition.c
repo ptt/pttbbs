@@ -380,7 +380,7 @@ do_petition(int type)
             int unum = searchuser(topic, NULL);
             const boardheader_t *bp = &bcache[temp - 1];
             for (int m = 0; m < MAX_BMs; m++) {
-                if (unum > 0 && bp->moderators[m].unum == unum) {
+                if (unum > 0 && user_person(&bp->moderators[m]) == (uint32_t)unum) {
                     is_bm = 1;
                     break;
                 }

@@ -97,12 +97,12 @@ bof_fs_ban_from_community(void *ctx GCC_UNUSED,
     char path[PATHLEN], reason[STRLEN];
     FILE *fp;
 
-    sethomefile(path, req->bbs_person, FN_MUTED "/b_");
+    sethomefile(path, req->person.name, FN_MUTED "/b_");
     strlcat(path, req->community, sizeof(path));
     if (!req->ban)
         return (unlink(path) == 0 || errno == ENOENT) ? BOF_OK :
             BOF_ERR_COULDNT_UPDATE_COMMUNITY;
-    sethomefile(reason, req->bbs_person, FN_MUTED);
+    sethomefile(reason, req->person.name, FN_MUTED);
     if (!dashd(reason) && mkdir(reason, 0755) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     strlcpy(reason, req->reason ? req->reason : "", sizeof(reason));

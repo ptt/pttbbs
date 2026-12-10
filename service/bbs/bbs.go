@@ -15,25 +15,12 @@ package bbs
 #include "common.h"
 #include "ipc.h"
 
-// Reads the userid, firstlogin and nickname (if nick is not NULL) of the
-// account in slot unum of .PASSWDS.
-static int read_passwd_user(int unum, char *userid, int sz, int *firstlogin,
-                            char *nick, int nicksz) {
+// The nickname of the account of person id, as stored; -1 if none.
+static int person_nickname(uint32_t id, char *nick, int nicksz) {
     userec_t u;
-    int fd;
-    ssize_t n;
-    if (unum < 1 || unum > MAX_USERS)
+    if (person_svc_account(id, &u) != 0 || !u.userid[0])
         return -1;
-    if ((fd = open(FN_PASSWD, O_RDONLY)) < 0)
-        return -1;
-    n = pread(fd, &u, sizeof(u), (off_t)sizeof(u) * (unum - 1));
-    close(fd);
-    if (n != (ssize_t)sizeof(u) || !u.userid[0])
-        return -1;
-    strlcpy(userid, u.userid, sz);
-    *firstlogin = (int)u.firstlogin;
-    if (nick)
-        strlcpy(nick, u.nickname, nicksz);
+    strlcpy(nick, u.nickname, nicksz);
     return 0;
 }
 
@@ -97,6 +84,7 @@ import (
 
 	"pttbbs/big5uao"
 	"pttbbs/fhdr"
+	"pttbbs/person/legacyslots"
 )
 
 // BBSHome returns the BBSHOME path, respecting the BBSHOME environment variable
@@ -129,27 +117,76 @@ func AttachSHM() (*SHMClient, error) {
 	return &SHMClient{}, nil
 }
 
-// GetUserID resolves a 1-indexed UID (unum) to userid string
-func (c *SHMClient) GetUserID(uid int) (string, error) {
-	cStr := C.get_userid_by_uid(C.int(uid))
-	if cStr == nil {
-		return "", errors.New("invalid UID range")
-	}
-	return C.GoString(cStr), nil
+// Person is an account in the person SHM (include/person_shm.h).
+type Person struct {
+	ID         uint32
+	UserID     string
+	Firstlogin uint32
 }
 
-// GetUID resolves a userid string to its 1-indexed UID (unum), or 0 if not found
-func (c *SHMClient) GetUID(userid string) int {
+// LookupPerson finds the account userid in the person SHM, which
+// person.svc keeps; false if none, or the SHM is not there.
+func LookupPerson(userid string) (Person, bool) {
+	if userid == "" {
+		return Person{}, false
+	}
+	cs := C.CString(userid)
+	defer C.free(unsafe.Pointer(cs))
+	var e C.person_shm_entry_t
+	if C.person_shm_find_name(cs, &e) == 0 {
+		return Person{}, false
+	}
+	return personOf(&e), true
+}
+
+// LookupPersonID finds the account of person ID id in the person SHM.
+func LookupPersonID(id uint32) (Person, bool) {
+	var e C.person_shm_entry_t
+	if id == 0 || C.person_shm_get(C.uint32_t(id), &e) == 0 {
+		return Person{}, false
+	}
+	return personOf(&e), true
+}
+
+func personOf(e *C.person_shm_entry_t) Person {
+	return Person{ID: uint32(e.person_id), UserID: C.GoString(&e.userid[0]),
+		Firstlogin: uint32(e.published)}
+}
+
+// EachPerson calls fn with every account in the person SHM, in no order,
+// until fn returns false.
+func EachPerson(fn func(Person) bool) {
+	var pos C.uint32_t
+	var e C.person_shm_entry_t
+	for C.person_shm_next(&pos, &e) != 0 {
+		if !fn(personOf(&e)) {
+			return
+		}
+	}
+}
+
+// GetPersonKey resolves a userid to its person ID, or 0 if not found.
+func (c *SHMClient) GetPersonKey(userid string) int {
 	if c == nil || userid == "" {
 		return 0
 	}
 	cStr := C.CString(userid)
 	defer C.free(unsafe.Pointer(cStr))
-	return int(C.get_uid_by_userid(cStr))
+	return int(C.get_person_by_userid(cStr))
+}
+
+// UserIDOfPerson resolves a person key to its userid.
+func (c *SHMClient) UserIDOfPerson(person int) (string, error) {
+	var buf [C.IDLEN + 1]C.char
+	if person <= 0 || person > 0xFFFFFFFF ||
+		C.get_userid_by_person(C.uint(person), &buf[0], C.int(len(buf))) != 0 {
+		return "", errors.New("no such person")
+	}
+	return C.GoString(&buf[0]), nil
 }
 
 // SetSessionFriends updates SHM->uinfo[sid].friend_online[] and friendtotal as the single writer
-func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedUID int, entries []uint32) bool {
+func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedPerson int, entries []uint32) bool {
 	if c == nil || sid < 0 {
 		return false
 	}
@@ -160,7 +197,7 @@ func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedUID int,
 	res := C.set_online_session_friends(
 		C.int(sid),
 		C.int(expectedPID),
-		C.int(expectedUID),
+		C.uint(expectedPerson),
 		ptr,
 		C.int(len(entries)),
 	)
@@ -170,7 +207,7 @@ func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedUID int,
 type SessionDetail struct {
 	SID          int
 	PID          int
-	UID          int
+	Person       int
 	UserID       string
 	FriendTotal  int
 	FriendOnline []uint32
@@ -181,14 +218,15 @@ func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 	if c == nil || sid < 0 {
 		return SessionDetail{}, false
 	}
-	var cPID, cUID, cFriendTotal C.int
+	var cPID, cFriendTotal C.int
+	var cPerson C.uint
 	var cUserID [128]C.char
 	var cOnline [512]C.uint
 
 	res := C.get_online_session_detail(
 		C.int(sid),
 		&cPID,
-		&cUID,
+		&cPerson,
 		&cUserID[0],
 		&cFriendTotal,
 		&cOnline[0],
@@ -211,7 +249,7 @@ func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 	return SessionDetail{
 		SID:          sid,
 		PID:          int(cPID),
-		UID:          int(cUID),
+		Person:       int(cPerson),
 		UserID:       C.GoString(&cUserID[0]),
 		FriendTotal:  int(cFriendTotal),
 		FriendOnline: online,
@@ -264,7 +302,7 @@ func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID str
 type OnlineSession struct {
 	SID    int
 	PID    int
-	UID    int
+	Person int
 	UserID string
 }
 
@@ -276,14 +314,15 @@ func (c *SHMClient) GetOnlineSessions() []OnlineSession {
 
 	total := int(C.get_ushm_size())
 	for i := 0; i < total; i++ {
-		var pid, uid C.int
+		var pid C.int
+		var person C.uint
 		var cBuf [128]C.char
-		if C.get_online_session(C.int(i), &pid, &uid, &cBuf[0]) != 0 {
+		if C.get_online_session(C.int(i), &pid, &person, &cBuf[0]) != 0 {
 			userID := C.GoString(&cBuf[0])
 			sessions = append(sessions, OnlineSession{
 				SID:    i,
 				PID:    int(pid),
-				UID:    int(uid),
+				Person: int(person),
 				UserID: userID,
 			})
 		}
@@ -522,7 +561,7 @@ func (c *SHMClient) GetHotBoardBIDs(max int) []int {
 type UtmpCandidate struct {
 	Slot          int
 	PID           int
-	UID           int
+	Person        int
 	UserID        string
 	LastAct       time.Time
 	IdleSec       int
@@ -554,7 +593,7 @@ func (c *SHMClient) GetUtmpCandidates() []UtmpCandidate {
 		res[i] = UtmpCandidate{
 			Slot:          int(cand.slot),
 			PID:           int(cand.pid),
-			UID:           int(cand.uid),
+			Person:        int(cand.person),
 			UserID:        C.GoString(&cand.userid[0]),
 			LastAct:       time.Unix(int64(cand.lastact), 0),
 			IdleSec:       int(cand.idle_sec),
@@ -582,10 +621,12 @@ func Aidu2Fn(aid uint64) string {
 	return C.GoString(&buf[0])
 }
 
-// UserResolver looks up accounts by user ID (in SHM) or by usernum (in
-// .PASSWDS), for resolving the UIDs of the users named in legacy records.
+// UserResolver looks up accounts by user ID or person ID (in the person
+// SHM), and those old records name by slot (Slots, the table of legacy
+// slots, nil once none are kept), for the users named in legacy records.
 type UserResolver struct {
-	shm *SHMClient
+	shm   *SHMClient
+	Slots *legacyslots.Table
 }
 
 // NewUserResolver returns a UserResolver using the attached SHM.
@@ -593,45 +634,50 @@ func NewUserResolver(c *SHMClient) *UserResolver {
 	return &UserResolver{shm: c}
 }
 
-// LookupUsernum returns the userid and firstlogin of the account in slot
-// usernum.
-func (r *UserResolver) LookupUsernum(usernum int) (string, uint32, bool) {
-	var buf [C.IDLEN + 1]C.char
-	var firstlogin C.int
-	if C.read_passwd_user(C.int(usernum), &buf[0], C.int(len(buf)), &firstlogin, nil, 0) != 0 {
-		return "", 0, false
-	}
-	return C.GoString(&buf[0]), uint32(firstlogin), true
-}
-
-// LookupAccount returns the userid and nickname (in UTF-8) of the account
-// in slot usernum, if it is still the account created at firstlogin.
-func (r *UserResolver) LookupAccount(usernum int, firstlogin uint32) (string, string, bool) {
-	var buf [C.IDLEN + 1]C.char
-	var nick [64]C.char
-	var fl C.int
-	if C.read_passwd_user(C.int(usernum), &buf[0], C.int(len(buf)), &fl, &nick[0], C.int(len(nick))) != 0 ||
-		uint32(fl) != firstlogin {
+// LookupAccount returns the userid and nickname (in UTF-8) of the live
+// account of person id.
+func (r *UserResolver) LookupAccount(id uint32) (string, string, bool) {
+	p, ok := LookupPersonID(id)
+	if !ok {
 		return "", "", false
+	}
+	var nick [64]C.char
+	if C.person_nickname(C.uint32_t(id), &nick[0], C.int(len(nick))) != 0 {
+		return p.UserID, "", true
 	}
 	nickname := C.GoString(&nick[0])
 	if StorageIsBig5() {
 		nickname = Big5ToUTF8([]byte(nickname))
 	}
-	return C.GoString(&buf[0]), nickname, true
+	return p.UserID, nickname, true
 }
 
-// LookupUserid returns the usernum and firstlogin of the account userid.
-func (r *UserResolver) LookupUserid(userid string) (int, uint32, bool) {
-	usernum := r.shm.GetUID(userid)
-	if usernum <= 0 {
-		return 0, 0, false
+// PersonOfAccount returns the person ID of the account made in old slot
+// usernum at firstlogin, deleted accounts too.
+func (r *UserResolver) PersonOfAccount(usernum int, firstlogin uint32) (uint32, bool) {
+	if firstlogin == 0 {
+		return 0, false
 	}
-	id, firstlogin, ok := r.LookupUsernum(usernum)
-	if !ok || !strings.EqualFold(id, userid) {
-		return 0, 0, false
+	return r.Slots.Person(usernum, firstlogin)
+}
+
+// PersonAt returns the person who had old slot usernum at time t.
+func (r *UserResolver) PersonAt(usernum int, t int64) (uint32, bool) {
+	return r.Slots.PersonAt(usernum, t)
+}
+
+// LookupPersonName returns the userid of the account of person id.
+func (r *UserResolver) LookupPersonName(id uint32) (string, bool) {
+	p, ok := LookupPersonID(id)
+	return p.UserID, ok
+}
+
+// LookupUserid returns the person ID and firstlogin of the account userid.
+func (r *UserResolver) LookupUserid(userid string) (uint32, uint32, bool) {
+	if p, ok := LookupPerson(userid); ok {
+		return p.ID, p.Firstlogin, true
 	}
-	return usernum, firstlogin, true
+	return 0, 0, false
 }
 
 // StorageIsBig5 tells if files on disk are in Big5 (UAO); otherwise UTF-8.
@@ -665,7 +711,7 @@ func BBSEName() string {
 	return C.GoString(C.get_bbsename())
 }
 
-// LoadMailUser finds userid (case insensitive). It returns the uid (0 if
+// LoadMailUser finds userid (case insensitive). It returns the person ID (0 if
 // there is no such user), the userid as registered, and if the user
 // rejects mails from outside. SHM must be attached.
 func LoadMailUser(userid string) (int, string, bool) {

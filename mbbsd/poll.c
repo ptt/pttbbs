@@ -18,7 +18,7 @@ typedef struct {
 static uint64_t
 poll_person(void)
 {
-    return mbbsd_user_actor().bbs_local_user;
+    return usernum > 0 ? (uint64_t)usernum : 0;
 }
 
 // The open polls of a board in poll.svc, -1 if it cannot tell.

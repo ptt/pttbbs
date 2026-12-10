@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Package daemon serves the board polls on a UNIX socket, one request per
-// connection, as the other services of the BBS. Persons are packed
-// local_user numbers (0: nobody); times are Unix seconds; text is UTF-8.
+// connection, as the other services of the BBS. Persons are person IDs of
+// person.svc (0: nobody); times are Unix seconds; text is UTF-8.
 //
 //	CREATE_POLL <community> <creator> <n>\n + n   -> OK <n>\n + the poll ID
 //	SET_POLL_POST <poll> <post_id>\n               -> OK 0\n

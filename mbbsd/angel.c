@@ -270,6 +270,8 @@ select_angel() {
         int uid = list.uids[i];
         const char *userid = getuserid(uid);
         FILE *fp = NULL;
+        if (!userid)
+            userid = "";
         userinfo_t *uinfo = search_ulist_userid(userid);
         const char *pause_msg = "";
 
@@ -302,7 +304,12 @@ select_angel() {
             return 0;
         }
         // No need to tell AngelBeats since this is only for ROLE_ANGEL_CIA.
-        pwcuSetMyAngel(getuserid(list.uids[idx - 1]));
+        const char *angel_id = getuserid(list.uids[idx - 1]);
+        if (!angel_id) {
+            vmsg(ERR_UID);
+            return 0;
+        }
+        pwcuSetMyAngel(angel_id);
 	log_filef(BBSHOME "/log/changeangel.log",
                   "品管 %s 抽測 %s 小天使\n",
                   cuser.userid, cuser.myangel);
@@ -543,7 +550,8 @@ int a_angelreport() {
         if (rpt.last_assigned_master > 0) {
             // TODO check if last_assigned is already invalid.
             prints("\t 你最後收到的新小主人是 %s (%s)\n",
-                   getuserid(rpt.last_assigned_master),
+                   getuserid(rpt.last_assigned_master) ?
+                   getuserid(rpt.last_assigned_master) : "?",
                    Cdatelite4(&rpt.last_assigned));
            prints("\n"
                   "\t (很多新的小主人可能是誤按或洗天使總之都不會送訊息，\n"
@@ -725,7 +733,7 @@ FindAngel(void){
         if (angel_uid < 0)  // connection failure
             return -1;
         if (angel_uid > 0)
-            angel = search_ulist(angel_uid);
+            angel = utmp_person(angel_uid, 1);
     } while ((retries-- < 1) && !(angel && (angel->userlevel & PERM_ANGEL)));
 
     if (angel) {
@@ -1087,7 +1095,7 @@ angel_chatmsg_sent(int flag, userinfo_t *uin, int res)
     if (flag == CHATMSG_SEND_ANGEL)
         angel_log_msg_to_angel();
     if (res >= 0 && angel_chatmsg_to_angel(flag))
-        angel_notify_activity(uin->uid);
+        angel_notify_activity(uin->person_id);
 }
 
 static const chat_resolver_t angel_chatmsg = {

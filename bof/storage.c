@@ -381,9 +381,12 @@ typedef enum {
 // Whether p created post (Lemmy's Post::is_post_creator): the author shown
 // in the list, and not an older account of the same name, as mbbsd's
 // is_file_owner() checks (posts made before the account are not its own).
+// An anonymous post is its author's, kept but not shown.
 static int
 is_post_creator(const bof_person_t *p, const fileheader_t *post)
 {
+    if (post && (post->filemode & FILE_ANONYMOUS))
+        return p->id > 0 && anon_post_author(post) == (uint32_t)p->id;
     if (!post || strcasecmp(post->owner, p->name) != 0)
         return 0;
     if (p->published) {
@@ -755,6 +758,10 @@ bof_list_post_likes(const bof_actor_t *actor,
     CHECK(actor, req->post.community, MAY_READ, NULL);
     if ((err = READ(list_post_likes, req, out)) != BOF_OK)
         return err;
+    for (int i = 0; i < out->count; i++)
+        if (!out->post_likes[i].creator_id)
+            out->post_likes[i].creator_id =
+                bof_bbs_person_id(out->post_likes[i].bbs_local_user);
     // Where the votes came from is private.
     if (p && !p->admin && !(p->bbs_perms & PERM_SYSOP))
         for (int i = 0; i < out->count; i++)
@@ -967,15 +974,24 @@ bof_resolve_report(const bof_actor_t *actor, const bof_resolve_report_t *req,
 
 bof_error_t
 bof_ban_from_community(const bof_actor_t *actor,
-                       const bof_ban_from_community_t *req)
+                       const bof_ban_from_community_t *in)
 {
     const bof_community_ops_t *b = get_backend();
+    bof_ban_from_community_t resolved, *req = &resolved;
+    bof_person_t who;
     bof_error_t err;
 
-    if (!req->community || !is_valid_existing_brdname(req->community) ||
-        !req->bbs_person || !is_validuserid(req->bbs_person) ||
-        (req->ban && req->expires <= 0))
+    if (!in || !in->community || !is_valid_existing_brdname(in->community) ||
+        (in->ban && in->expires <= 0))
         return BOF_ERR_INVALID_BODY_FIELD;
+    // The backends get the person whole, however it was named.
+    if ((err = bof_bbs_resolve_person(&in->person, &who)) != BOF_OK)
+        return err;
+    if (who.deleted)
+        return BOF_ERR_COULDNT_FIND_PERSON;
+    resolved = *in;
+    resolved.person = (bof_person_ref_t){ .id = who.id, .name = who.name,
+                                          .bbs_local_user = who.bbs_local_user };
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     if (!b->ban_from_community)
         return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
@@ -988,7 +1004,7 @@ bof_ban_from_community(const bof_actor_t *actor,
         bof_modlog_t r = *req->bbs_modlog;
         if (!r.bbs_kind) {
             r.bbs_kind = "mod_ban_from_community";
-            r.bbs_other_person = req->bbs_person;
+            r.bbs_other_person = req->person.name;
             r.bbs_undo = !req->ban;
         }
         modlog_done(req->community, actor, req->reason, &r);
@@ -1359,13 +1375,20 @@ bof_create_community(const bof_actor_t *actor,
     return WRITE(create_community, out ? out : &local, actor, req);
 }
 
+// Whether moderator entry u is the account of req.
+static int
+moderator_is(const user_t *u, const bof_bbs_remove_moderator_t *req)
+{
+    return user_person(u) == req->bbs_person;
+}
+
 bof_error_t
 bof_bbs_remove_moderator(const bof_actor_t *actor,
                          const bof_bbs_remove_moderator_t *req, int *count)
 {
     int changed = 0;
 
-    if (!req || req->bbs_usernum <= 0)
+    if (!req || !req->bbs_person)
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK_ADMIN(actor, NULL, 0);
     for (int bid = 1; SHM && bid <= num_boards(); bid++) {
@@ -1376,12 +1399,12 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
         if (!bh.brdname[0])
             continue;
         for (m = 0; m < MAX_BMs && !found; m++)
-            found = bh.moderators[m].unum == req->bbs_usernum;
+            found = moderator_is(&bh.moderators[m], req);
         if (!found)
             continue;
         for (m = 0; m < MAX_BMs; m++) {
-            if (bh.moderators[m].unum <= 0 ||
-                bh.moderators[m].unum == req->bbs_usernum)
+            if (bh.moderators[m].unum == 0 ||
+                moderator_is(&bh.moderators[m], req))
                 continue;
             if (kept != m)
                 bh.moderators[kept] = bh.moderators[m];
@@ -1450,13 +1473,13 @@ bof_bbs_purge_person(const bof_actor_t *actor,
     char home[PATHLEN];
 
     if (!req || !req->name || !is_validuserid(req->name) ||
-        req->bbs_usernum < 0 || (req->bbs_home && !*req->bbs_home))
+        (req->bbs_home && !*req->bbs_home))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK_ADMIN(actor, NULL, 0);
 
-    if (req->bbs_usernum > 0) {
+    if (req->bbs_person) {
         bof_bbs_remove_moderator_t rm = {
-            .bbs_usernum = req->bbs_usernum, .name = req->name,
+            .bbs_person = req->bbs_person, .name = req->name,
         };
         bof_bbs_remove_moderator(actor, &rm, NULL);
     }

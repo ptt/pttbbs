@@ -9,6 +9,50 @@
 #include "bbs.h"
 #include "bof_test.h"
 #include "bof_files.h"
+#include "bof_storage.h"
+
+// Accounts for bof (bof_accounts_set()), instead of the person SHM: at
+// slots 1 to 8.
+static userec_t test_accounts[8];
+
+static int
+test_account_search(const char *userid)
+{
+    for (int i = 0; i < 8; i++)
+        if (test_accounts[i].userid[0] && !strcasecmp(test_accounts[i].userid, userid))
+            return (int)test_accounts[i].person_id;
+    return 0;
+}
+
+static int
+test_account_query(int id, userec_t *out)
+{
+    for (int i = 0; i < 8; i++)
+        if (test_accounts[i].userid[0] && (int)test_accounts[i].person_id == id) {
+            *out = test_accounts[i];
+            return 0;
+        }
+    return -1;
+}
+
+static const bof_accounts_ops_t test_accounts_ops = {
+    test_account_search, test_account_query,
+};
+
+static void
+add_test_account(int unum, const char *userid, uint32_t firstlogin,
+                 uint32_t person_id)
+{
+    userec_t *u = &test_accounts[unum - 1];
+    memset(u, 0, sizeof(*u));
+    strlcpy(u->userid, userid, sizeof(u->userid));
+    u->firstlogin = (time4_t)firstlogin;
+    u->person_id = person_id;
+    u->userlevel = PERM_BASIC;
+    bof_accounts_set(&test_accounts_ops);
+    // No person.svc in tests.
+    person_svc_set_socket("/nonexistent/person.svc.sock");
+}
 #include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -223,7 +267,7 @@ test_create_post(void)
     forget();
     reply("CREATE_POST", "OK 1");
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
-    EXPECT(received("CREATE_POST " BOARD " M.100.A.AAA alice 42 "));
+    EXPECT(received("CREATE_POST " BOARD " M.100.A.AAA alice 9223372036854775850 "));
     EXPECT(received_ending("CREATE_POST " BOARD " M.100.A.AAA ", " -"));
     EXPECT_INT(read_dir(recs, 4), 1);
     EXPECT_STR(recs[0].filename, "M.100.A.AAA");
@@ -235,14 +279,14 @@ test_create_post(void)
     reply("CROSSPOST", "OK");
     forget();
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
-    EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.101.A.BBB alice 42 ", " 0"));
+    EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.101.A.BBB alice 9223372036854775850 ", " 0"));
 
     // An exempt one says so.
     strlcpy(fh.filename, "M.102.A.DDD", sizeof(fh.filename));
     req.bbs_crosspost_exempt = 1;
     forget();
     EXPECT_OK(bof_create_post(&alice, &req, NULL));
-    EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.102.A.DDD alice 42 ", " 1"));
+    EXPECT(received_ending("CROSSPOST Other M.99.A.CCC " BOARD " M.102.A.DDD alice 9223372036854775850 ", " 1"));
 
     // The site signature goes apart from the content, in hex.
     strlcpy(fh.filename, "M.103.A.EEE", sizeof(fh.filename));
@@ -319,7 +363,7 @@ test_comments(void)
     reply("CREATE_COMMENT", "OK 3 1700000000 1 NEW 99");
     EXPECT_OK(bof_create_comment(&alice, &req, &res));
     EXPECT(received("CREATE_COMMENT " BOARD
-                    " M.200.A.AAA alice 42 127.0.0.1 "));
+                    " M.200.A.AAA alice 9223372036854775850 127.0.0.1 "));
     EXPECT_INT(res.bbs_floor, 3);
     EXPECT_INT(res.bbs_merged, 0);
     EXPECT_INT(updated.comments, 1);
@@ -395,7 +439,7 @@ test_votes(void)
     reply("CREATE_POST_LIKE_FILE", "OK 1 0");
     EXPECT_OK(bof_create_post_like(&alice, &req, &res));
     EXPECT(received("CREATE_POST_LIKE_FILE " BOARD
-                    " M.300.A.AAA alice 42 1 127.0.0.1 "));
+                    " M.300.A.AAA alice 9223372036854775850 1 127.0.0.1 "));
     EXPECT_INT(res.bbs_upvote_delta, 1);
     EXPECT_INT(res.bbs_downvote_delta, 0);
     EXPECT_INT(updated.upvote, 1);
@@ -442,18 +486,23 @@ test_list_post_likes(void)
     forget();
     reply("LIST_POST_LIKES_FILE", "OK 3\n"
           "alice\t42\t1\t1700000000\t10.0.0.1\n"
-          "bob\t43\t-1\t1700000001\t10.0.0.2\n"
+          "spammer\t9223372036854775907\t-1\t1700000001\t10.0.0.2\n"
           "carol\t44\t0\t1700000002\t-");
     EXPECT_OK(bof_list_post_likes(&alice, &req, &res));
     EXPECT(received("LIST_POST_LIKES_FILE " BOARD " M.310.A.AAA"));
     EXPECT_INT(res.bbs_total, 3);
     EXPECT_INT(res.count, 2);
     EXPECT_STR(likes[0].creator, "alice");
-    EXPECT_INT(likes[0].bbs_local_user, 42);
+    // nest.svc gives person IDs; an old form it could not tell is nobody.
+    EXPECT_INT(likes[0].bbs_local_user, 0);
     EXPECT_INT(likes[0].score, 1);
     EXPECT_INT(likes[0].published, 1700000000);
     EXPECT_STR(likes[0].bbs_from, "10.0.0.1");
     EXPECT_INT(likes[1].score, -1);
+    // Lemmy's creator_id: the person ID of the account, where known.
+    EXPECT_INT(likes[0].creator_id, 0);
+    EXPECT_INT(likes[1].creator_id, 99);
+    EXPECT(bof_bbs_person_id(likes[1].bbs_local_user) == 99);
 
     // The second page.
     req.page = 2;
@@ -555,11 +604,11 @@ test_check_crosspost(void)
         EXPECT_INT(bof_check_crosspost(&alice, &req, &res), cases[i].err);
         EXPECT_INT(res.bbs_limit, cases[i].limit);
     }
-    EXPECT(received("CHECK_CROSSPOST " BOARD " M.312.A.AAA Other alice 42 0"));
+    EXPECT(received("CHECK_CROSSPOST " BOARD " M.312.A.AAA Other alice 9223372036854775850 0"));
     req.bbs_exempt = 1;
     forget();
     EXPECT_INT(bof_check_crosspost(&alice, &req, NULL), BOF_ERR_UNKNOWN);
-    EXPECT(received("CHECK_CROSSPOST " BOARD " M.312.A.AAA Other alice 42 1"));
+    EXPECT(received("CHECK_CROSSPOST " BOARD " M.312.A.AAA Other alice 9223372036854775850 1"));
 
     req.community = "bad board";
     EXPECT_INT(bof_check_crosspost(&alice, &req, &res),
@@ -739,8 +788,8 @@ test_delete_and_remove(void)
         .deleted = 1,
     };
     EXPECT_OK(bof_delete_post(&alice, &del, &res));
-    EXPECT(received("DELETE_POST_FILE " BOARD " M.510.A.AAA alice 42"));
-    EXPECT(!received("DELETE_POST_FILE " BOARD " M.510.A.AAA alice 42 "));
+    EXPECT(received("DELETE_POST_FILE " BOARD " M.510.A.AAA alice 9223372036854775850"));
+    EXPECT(!received("DELETE_POST_FILE " BOARD " M.510.A.AAA alice 9223372036854775850 "));
     EXPECT(!received("REMOVE_POST_FILE"));
 
     forget();
@@ -753,7 +802,7 @@ test_delete_and_remove(void)
         .removed = 1, .reason = "spam",
     };
     EXPECT_OK(bof_remove_post(&mod, &rm, &res));
-    EXPECT(received("REMOVE_POST_FILE " BOARD " M.511.A.AAA boss 7 spam"));
+    EXPECT(received("REMOVE_POST_FILE " BOARD " M.511.A.AAA boss 9223372036854775815 spam"));
     EXPECT(!received("DELETE_POST_FILE"));
 }
 
@@ -779,7 +828,7 @@ test_create_named_and_from_body(void)
     reply("CREATE_POST", "OK 2");
     EXPECT_OK(bof_create_post(&alice, &req, &res));
     EXPECT(strncmp(got.filename, "M.", 2) == 0);
-    snprintf(buf, sizeof(buf), "CREATE_POST " BOARD " %s alice 42 ",
+    snprintf(buf, sizeof(buf), "CREATE_POST " BOARD " %s alice 9223372036854775850 ",
              got.filename);
     EXPECT(received(buf));
     snprintf(path, sizeof(path), BDIR "/%s", got.filename);
@@ -807,10 +856,10 @@ test_ids_and_revisions(void)
 
     // Post IDs and their keys are nest.svc's.
     reply("GET_POST_FILE",
-          "OK 42 0 " BOARD " M.700.A.AAA alice 42 1 0 0 0 0 5 9");
+          "OK 42 0 " BOARD " M.700.A.AAA alice 9223372036854775850 1 0 0 0 0 5 9");
     EXPECT_OK(bof_bbs_get_post_id(&post, &id));
     EXPECT_INT(id, 42);
-    reply("GET_POST", "OK 42 0 " BOARD " M.700.A.AAA alice 42 1 0 0 0 0 5 9");
+    reply("GET_POST", "OK 42 0 " BOARD " M.700.A.AAA alice 9223372036854775850 1 0 0 0 0 5 9");
     EXPECT_OK(bof_bbs_get_post_key(42, &key));
     EXPECT_STR(key.community, BOARD);
     EXPECT_STR(key.bbs_post_file, "M.700.A.AAA");
@@ -865,7 +914,6 @@ test_cache_failure_pages_and_addresses(void)
     // The board in the board cache, as the BBS keeps it.
     SHM = calloc(1, sizeof(SHM_t));
     bcache = SHM->bcache;
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
     strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
     SHM->Bnumber = 1;
     SHM->bsorted[0][0] = 0;
@@ -1282,7 +1330,7 @@ test_comment_checks(void)
     };
     forget();
     EXPECT_OK(bof_edit_comment(&alice, &ed, &res));
-    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.540.A.AAA 1 alice 42 3"));
+    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.540.A.AAA 1 alice 9223372036854775850 3"));
     // It said something else meanwhile.
     ed.bbs_old_content = "older";
     forget();
@@ -1311,7 +1359,7 @@ test_comment_checks(void)
     ed.content = "two\nlines";
     forget();
     EXPECT_OK(bof_edit_comment(&alice, &ed, &res));
-    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.540.A.AAA 1 alice 42 9"));
+    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.540.A.AAA 1 alice 9223372036854775850 9"));
 
     // Without its floor: a line of a comment merged of several.
     reply("GET_COMMENTS_FILE",
@@ -1327,7 +1375,7 @@ test_comment_checks(void)
     forget();
     EXPECT_OK(bof_remove_comment(&mod, &rm, &res));
     EXPECT(received("GET_COMMENTS_FILE " BOARD " M.540.A.AAA 1 256 alice"));
-    EXPECT(received("REMOVE_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 7 spam"));
+    EXPECT(received("REMOVE_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 9223372036854775815 spam"));
     rm.bbs_content = "fourth";
     EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
                BOF_ERR_COULDNT_FIND_COMMENT);
@@ -1341,7 +1389,7 @@ test_comment_checks(void)
     reply("RECOVER_COMMENT_FILE", "OK");
     forget();
     EXPECT_OK(bof_remove_comment(&mod, &rm, &res));
-    EXPECT(received("RECOVER_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 7 appeal"));
+    EXPECT(received("RECOVER_COMMENT_FILE " BOARD " M.540.A.AAA 2 boss 9223372036854775815 appeal"));
     reply("RECOVER_COMMENT_FILE", "ERR couldnt_find_comment");
     EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
                BOF_ERR_COULDNT_FIND_COMMENT);
@@ -1506,7 +1554,7 @@ test_reset_and_mask(void)
     forget();
     EXPECT_OK(bof_bbs_reset_post_score(&mod, &rs, &res));
     EXPECT(received("RESET_POST_SCORE_FILE " BOARD " M.570.A.AAA"));
-    EXPECT(received("EDIT_POST_FILE " BOARD " M.570.A.AAA boss 7 1700000500 "));
+    EXPECT(received("EDIT_POST_FILE " BOARD " M.570.A.AAA boss 9223372036854775815 1700000500 "));
     EXPECT_INT(updated.upvote, 0);
     EXPECT_INT(updated.downvote, 0);
     // The cache does not get the note (nest.svc writes the article).
@@ -1518,8 +1566,8 @@ test_reset_and_mask(void)
     bof_bbs_mask_post_t mk = { .post = post, .pattern = "secret" };
     forget();
     EXPECT_OK(bof_bbs_mask_post(&mod, &mk, &res));
-    EXPECT(received("EDIT_POST_FILE " BOARD " M.570.A.AAA boss 7 1700000500 "));
-    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.570.A.AAA 2 boss 7 "));
+    EXPECT(received("EDIT_POST_FILE " BOARD " M.570.A.AAA boss 9223372036854775815 1700000500 "));
+    EXPECT(received("EDIT_COMMENT_FILE " BOARD " M.570.A.AAA 2 boss 9223372036854775815 "));
     EXPECT(!received("EDIT_COMMENT_FILE " BOARD " M.570.A.AAA 1 "));
     mk.pattern = "nowhere";
     EXPECT_INT(bof_bbs_mask_post(&mod, &mk, &res), BOF_ERR_NOT_FOUND);
@@ -1553,7 +1601,7 @@ test_modlog_in_nest(void)
     forget();
     EXPECT_INT(bof_modlog_write(BOARD, &mod, "why", 0, &m), 0);
     effect = NULL;
-    EXPECT(received("BBS_CREATE_MODLOG " BOARD " - - 0 7 0 "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " - - 0 9223372036854775815 0 "));
     // mod_name, role, other, action, reason, text, audit_text, from.
     EXPECT(memmem(last_request, sizeof(last_request), "boss\0BM\0\0act\0why\0",
                   17) != NULL);
@@ -1574,13 +1622,13 @@ test_modlog_in_nest(void)
     reply("BBS_CREATE_MODLOG", "OK 2");
     forget();
     EXPECT_INT(bof_modlog_note_edit(BOARD, &mod), 0);
-    EXPECT(received("BBS_CREATE_MODLOG " BOARD " bbs_edit_modlog - 0 7 0 "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " bbs_edit_modlog - 0 9223372036854775815 0 "));
     EXPECT(strstr(slurp(BDIR "/" FN_MODLOG_AUDIT), STR_MODLOG_EDITED) != NULL);
 
-    // A ban goes to nest.svc (which writes the file in the home), and its
-    // record names who was banned.
+    // A ban goes to nest.svc (which writes the file in the home) with the
+    // account bof found, and its record names who was banned.
     bof_ban_from_community_t ban = {
-        .community = BOARD, .bbs_person = "spammer", .ban = 1,
+        .community = BOARD, .person = { .name = "spammer" }, .ban = 1,
         .expires = 2000000000, .reason = "ad", .bbs_modlog = &m,
     };
     reply("BAN_FROM_COMMUNITY", "OK 0");
@@ -1589,16 +1637,16 @@ test_modlog_in_nest(void)
     forget();
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
     effect = NULL;
-    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 0 1 2000000000 boss "));
-    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 7 0 "));
+    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 9223372036854775907 1 2000000000 boss "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 9223372036854775815 0 "));
     static const char fields[] = "boss\0BM\0spammer\0act\0ad\0";
     EXPECT(memmem(last_request, sizeof(last_request), fields,
                   sizeof(fields) - 1) != NULL);
     ban.ban = 0;
     forget();
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 0 0 0 boss "));
-    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 7 1 "));
+    EXPECT(received("BAN_FROM_COMMUNITY " BOARD " spammer 9223372036854775907 0 0 boss "));
+    EXPECT(received("BBS_CREATE_MODLOG " BOARD " mod_ban_from_community - 0 9223372036854775815 1 "));
     reply("BAN_FROM_COMMUNITY", "ERR down");
     EXPECT_INT(bof_ban_from_community(&mod, &ban),
                BOF_ERR_COULDNT_UPDATE_COMMUNITY);
@@ -1620,7 +1668,7 @@ test_modlog_in_nest(void)
     EXPECT_OK(bof_bbs_reset_post_score(&mod, &rs, &res));
     effect = NULL;
     EXPECT(received("BBS_CREATE_MODLOG " BOARD
-                    " bbs_reset_post_score M.580.A.AAA 0 7 0 "));
+                    " bbs_reset_post_score M.580.A.AAA 0 9223372036854775815 0 "));
 }
 
 // GetModlog reads nest.svc's modlog (GET_MODLOG).
@@ -1694,7 +1742,7 @@ test_reports_in_nest(void)
     forget();
     EXPECT_OK(bof_create_report(&alice, &req, &r));
     // The version is nest.svc's (the time the content changed).
-    EXPECT(received("CREATE_POST_REPORT " BOARD " M.590.A.AAA alice 42 1 0 "
+    EXPECT(received("CREATE_POST_REPORT " BOARD " M.590.A.AAA alice 9223372036854775850 1 0 "
                     "1700000500 "));
     EXPECT_INT(r.id, 9);
     EXPECT_INT(r.type, BOF_REPORT_POST);
@@ -1709,7 +1757,7 @@ test_reports_in_nest(void)
     forget();
     EXPECT_INT(bof_create_report(&alice, &req, NULL),
                BOF_ERR_BBS_ALREADY_REPORTED);
-    EXPECT(received("CREATE_COMMENT_REPORT " BOARD " M.590.A.AAA 3 alice 42 "));
+    EXPECT(received("CREATE_COMMENT_REPORT " BOARD " M.590.A.AAA 3 alice 9223372036854775850 "));
     reply("CREATE_COMMENT_REPORT", "ERR rate_limit_error");
     EXPECT_INT(bof_create_report(&alice, &req, NULL), BOF_ERR_RATE_LIMITED);
 
@@ -1864,7 +1912,7 @@ test_communities(void)
     reply("REMOVE_COMMUNITY", "OK 9");
     rm.reason = "closed";
     EXPECT_OK(bof_remove_community(&alice, &rm, &rmres));
-    EXPECT(received("REMOVE_COMMUNITY Gone 42 closed"));
+    EXPECT(received("REMOVE_COMMUNITY Gone 9223372036854775850 closed"));
     EXPECT_INT(rmres.bbs_posts_kept, 1);
     EXPECT(!dir_exists("boards/G/Gone"));
 
@@ -1902,6 +1950,7 @@ main(void)
     mkdir("boards/T", 0755);
     mkdir(BDIR, 0755);
     mkdir("log", 0755);
+    add_test_account(2, "spammer", 1600000000, 99);
     start_server();
     bof_nest_set_socket(SOCK);
     bof_community_reset();

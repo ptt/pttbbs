@@ -54,16 +54,16 @@ int friend_svc_reload(const char *userid) {
     return send_friendd_req(payload);
 }
 
-int friend_svc_sync(const char *userid, int uid, pid_t pid, int sid) {
-    if (!userid || !*userid || uid <= 0 || pid <= 0 || sid < 0) {
+int friend_svc_sync(const char *userid, uint32_t person, pid_t pid, int sid) {
+    if (!userid || !*userid || !person || pid <= 0 || sid < 0) {
         return -1;
     }
-    AUTO_STR(payload, "{\"action\":\"friend_sync\",\"userid\":\"%s\",\"uid\":%d,\"pid\":%d,\"sid\":%d}\n",
-             userid, uid, (int)pid, sid);
+    AUTO_STR(payload, "{\"action\":\"friend_sync\",\"userid\":\"%s\",\"uid\":%u,\"pid\":%d,\"sid\":%d}\n",
+             userid, person, (int)pid, sid);
     return send_friendd_req_retry(payload);
 }
 
-static int     hbfl_cached_uid = 0;
+static uint32_t hbfl_cached_uid = 0;
 static int     hbfl_cached_gen = -1;
 static time4_t hbfl_cached_time = 0;
 static time4_t hbfl_fail_time = 0;
@@ -87,8 +87,8 @@ int friend_svc_hbfl_reload(int bid) {
     return send_friendd_req_retry(payload);
 }
 
-static int friend_svc_hbfl_query_user(int uid) {
-    AUTO_STR(payload, "{\"action\":\"hbfl_user\",\"uid\":%d}\n", uid);
+static int friend_svc_hbfl_query_user(uint32_t person) {
+    AUTO_STR(payload, "{\"action\":\"hbfl_user\",\"uid\":%u}\n", person);
 
     char resp[16384];
     if (svc_request(GET_SVC_SOCKET(friend), payload, resp, sizeof(resp)) < 0) {
@@ -143,8 +143,8 @@ static int friend_svc_hbfl_query_user(int uid) {
     return 0;
 }
 
-int friend_svc_is_hidden_board_friend(int bid, int uid) {
-    if (bid <= 0 || bid > MAX_BOARD || uid <= 0) {
+int friend_svc_is_hidden_board_friend(int bid, uint32_t uid) {
+    if (bid <= 0 || bid > MAX_BOARD || !uid) {
         return 0;
     }
     int shm_gen = get_hbfl_generation();

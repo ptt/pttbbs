@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,7 +19,9 @@ import (
 	"time"
 
 	"pttbbs/big5uao"
+	"pttbbs/person/legacyslots"
 	"pttbbs/poll/daemon"
+	"pttbbs/poll/store"
 	"pttbbs/svcctl"
 )
 
@@ -42,6 +45,9 @@ commands:
                        for cron: backup, copy, verify, prune
                        ([backup] of etc/poll.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
+  convert-persons [-dry-run] [-force]
+                       rewrites the persons of an old database (packed
+                       user_t) to person IDs; poll.svc stopped, after person.svc imported
 
 Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
 counts in show stay those of UTF-8.
@@ -161,6 +167,8 @@ func main() {
 		}
 	case args[0] == "daily-backup":
 		os.Exit(dailyBackup(sock, *bbsHome, args[1:]))
+	case args[0] == "convert-persons":
+		os.Exit(convertPersons(sock, *bbsHome, args[1:]))
 	case args[0] == "verify-backup" && len(args) == 2:
 		ok, err := verifyBackup(args[1])
 		if err != nil {
@@ -181,4 +189,42 @@ func main() {
 		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// convertPersons runs store.ConvertPersons on the database of bbsHome,
+// by the table of legacy slots person.svc wrote at its import.
+func convertPersons(sock, bbsHome string, args []string) int {
+	fs := flag.NewFlagSet("convert-persons", flag.ExitOnError)
+	dryRun := fs.Bool("dry-run", false, "resolve, but write nothing")
+	force := fs.Bool("force", false, "convert even with no table of slots or no person resolved")
+	fs.Parse(args)
+	if _, err := call(sock, "PING\n"); err == nil {
+		fmt.Fprintln(os.Stderr, "poll.ctl: stop poll.svc first")
+		return 1
+	}
+	st, err := store.OpenForConvert(store.Path(bbsHome))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		return 1
+	}
+	defer st.Close()
+	// What each slot of .PASSWDS held, as person.svc imported it.
+	slots, err := legacyslots.Load(legacyslots.Path(bbsHome))
+	if err != nil && !(*force && errors.Is(err, os.ErrNotExist)) {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v (has person.svc imported .PASSWDS?)\n", err)
+		return 1
+	}
+	start := time.Now()
+	res, err := st.ConvertPersons(func(usernum int, firstlogin uint32) (uint64, error) {
+		id, _ := slots.Person(usernum, firstlogin)
+		return uint64(id), nil
+	}, *dryRun, *force)
+	fmt.Printf("persons %d: resolved %d, unknown %d (kept); rows %d; %s%s\n",
+		res.Persons, res.Resolved, res.Unknown, res.Rows, time.Since(start).Round(time.Millisecond),
+		map[bool]string{true: " (dry run)"}[*dryRun])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		return 1
+	}
+	return 0
 }

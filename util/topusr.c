@@ -107,18 +107,15 @@ int main(int argc, char **argv)
 	num = 30;
 
     attach_SHM();
-    if(passwd_init())
-    {
-	printf("Sorry, the data is not ready.\n");
-	exit(0);
-    }
+    require_person_svc();
     for(i=0; i<TYPE_COUNT; i++)
     {
 	allman[i]=malloc(sizeof(manrec) * num);
 	memset(allman[i],0,sizeof(manrec) * num);    
     }
-    for(j = 1; j <= MAX_USERS; j++) {
-	passwd_query(j, &aman);
+    passwd_iter_t *it = passwd_iter_open();
+    int r = -1;
+    while (it && (r = passwd_iter_next(it, &j, &aman)) > 0) {
         aman.userid[IDLEN]=0;
         aman.nickname[22]=0;
 	if((aman.userlevel & PERM_NOTOP) || !aman.userid[0] || 
@@ -148,7 +145,12 @@ int main(int argc, char **argv)
 	     }
 	}
     }
-    
+    passwd_iter_close(it);
+    // Keep the old list rather than a partial one.
+    if (r < 0) {
+	fprintf(stderr, "accounts: %s\n", person_svc_last_error());
+	return 1;
+    }
 
     if ((fp = fopen(argv[2], "w")) == NULL)
     {

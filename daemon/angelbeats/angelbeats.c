@@ -61,7 +61,9 @@ static int debug = IS_ENABLED(CONFIG_DEBUG);
 #ifndef ANGEL_STATE_FILE
 #define ANGEL_STATE_FILE  BBSHOME "/log/angel_state.txt"
 #endif
-#define ANGEL_STATE_VERSION   (2)
+// 3: masters by person ID (2, by slot of .PASSWDS, is converted at the
+// upgrade).
+#define ANGEL_STATE_VERSION   (3)
 
 //////////////////////////////////////////////////////////////////////////////
 // AngelInfo list operation
@@ -97,9 +99,9 @@ typedef struct {
     PerfData perf;
     time_t last_activity;   // last known activity from master
     time_t last_assigned;   // last time being assigned with new master
-    int last_assigned_master; // uid of last new master
+    int last_assigned_master; // person ID of last new master
     int missed_assign;      // how many times this angel was not assigned.
-    int uid;
+    int uid;                // person ID
     int masters;            // counter of who have this one as angel
     char userid[IDLEN+1];
 } AngelInfo;
@@ -223,12 +225,11 @@ int get_angel_state(const AngelInfo *kanade,
                     int *p_logins) {
     userinfo_t *astat;
     int is_pause = 0, logins = 0;
+    uint32_t person = person_find(kanade->userid, NULL);
 
     // we have to take care of multi-login sessions,
     // so it's better to reject if any of the sessions wants to reject.
-    for (astat = search_ulistn(kanade->uid, 1); 
-         astat && strcasecmp(astat->userid, kanade->userid) == 0; 
-         astat++) {
+    for (int n = 1; person && (astat = utmp_person(person, n)); n++) {
         // ignore all dead processes
         if (astat->mode == DEBUGSLEEPING)
             continue;
@@ -355,6 +356,14 @@ touch_angel_activity(int uid) {
     return 1;
 }
 
+// The userid of a person ID, "(unknown)" if none.
+static const char *
+userid_of(int id)
+{
+    const char *uid = getuserid(id);
+    return uid ? uid : "(unknown)";
+}
+
 static int
 _getuser(const char *userid, userec_t *xuser) {
     int uid;
@@ -366,9 +375,9 @@ _getuser(const char *userid, userec_t *xuser) {
 }
 
 int 
-init_angel_list_callback(void *ctx GCC_UNUSED, int uidx, userec_t *u) {
+init_angel_list_callback(void *ctx GCC_UNUSED, int id, userec_t *u) {
     AngelInfo *kanade = NULL;
-    int unum = uidx + 1;
+    int unum = id;
 
     if (!u->userid[0])
         return 0;
@@ -452,7 +461,7 @@ create_angel_report(int myuid, angel_beats_report *prpt) {
                 (long long)kanade->last_activity,
                 (long long)kanade->last_assigned,
                 kanade->last_assigned_master > 0 ?
-                getuserid(kanade->last_assigned_master) :
+                userid_of(kanade->last_assigned_master) :
                 "(unknown)");
             if (is_pause)
                 log(" [PAUSE %d]", is_pause);
@@ -537,7 +546,7 @@ void load_state_data() {
         return;
 
     if (fscanf(fp, "%d\n", &version) != 1 ||
-        (version != ANGEL_STATE_VERSION)) {
+        version != ANGEL_STATE_VERSION) {
         error("Invalid state file (version=%d)\n", version);
         fclose(fp);
         return;
@@ -562,10 +571,8 @@ void load_state_data() {
             kanade->last_assigned_master = assigned_master;
         } else if (assigned > kanade->last_assigned &&
                    kanade->last_assigned_master != assigned_master) {
-            const char *uid1 = getuserid(kanade->last_assigned_master),
-                       *uid2 = getuserid(assigned_master);
-            if (!uid1) uid1 = "(unknown)";
-            if (!uid2) uid2 = "(unknown)";
+            const char *uid1 = userid_of(kanade->last_assigned_master),
+                       *uid2 = userid_of(assigned_master);
             log("warn: angel state data inconsistent with passwd: %s "
                 "(master: [pw]%s vs [state]%s)\n",
                 kanade->userid, uid1, uid2);
@@ -693,8 +700,7 @@ client_cb(int fd, short event, void *arg) {
             data.angel_uid = suggest_online_angel(data.master_uid);
             if (data.angel_uid > 0) {
                 inc_angel_master(data.angel_uid, data.master_uid);
-                uid = getuserid(data.angel_uid);
-                STRLCPY(angel_uid, uid);
+                STRLCPY(angel_uid, userid_of(data.angel_uid));
                 angel_list_sort();
             }
             log("result: [%s]\n", data.angel_uid > 0 ?  angel_uid : "<none>");

@@ -1051,7 +1051,7 @@ isvisible_man(const gmenu_t * me)
     if (fhdr->filemode & FILE_HIDE)
     {
 	if (currstat == ANNOUNCE ||
-	    !is_hidden_board_friend(me->m.bid, currutmp->uid))
+	    !is_hidden_board_friend(me->m.bid, currutmp->person_id))
 	    return 0;
     }
     return 1;

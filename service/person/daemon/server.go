@@ -1,0 +1,1007 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+// Package daemon serves the persons on a UNIX socket, one request per
+// connection, as the other services of the BBS:
+//
+//	PERSON <id>\n                       -> OK <n>\n + the person (JSON)
+//	BY_NAME <name>\n                    -> OK <n>\n + the ID of the account (0: none)
+//	ANONYMOUS <n>\n + nickname          -> OK <n>\n + the ID of the nickname
+//	LEGACY <name>\n                     -> OK <n>\n + the ID of the old userid
+//	REGISTER <n> [ip]\n + userec_t      -> OK <n>\n + the ID of a new account,
+//	                                       if under the registration limits
+//	SET_PASSWORD <id> <userid> <n>\n + pw_fhash and pw_bhash of userec_t
+//	                                    -> OK <n>\n + the ID; ends its logins
+//	NAME_HISTORY <name>\n               -> OK <n>\n + who had it when (JSON)
+//	WHO_HAD <name> <time>\n             -> OK <n>\n + the ID then (0: none)
+//	PURGE <id> <userid>\n               -> OK <n>\n + the archive of the account
+//	                                       (JSON)
+//	RENAME <id> <from> <to>\n           -> OK <n>\n + the ID
+//	GET_ACCOUNT <id>\n                  -> OK <n>\n + its userec_t
+//	LIST_ACCOUNTS <from> <n>\n          -> OK <n>\n + up to n accounts from
+//	                                       person from on: ID (u32) + userec_t
+//	BACKUP [name]\n                     -> OK <n>\n + the directory of a checkpoint
+//	METRICS\n, PING\n
+//
+// and the logins (login.go, telnet.go) and money (money.go).
+//
+// Errors are "ERR <reason>\n", reasons named as Lemmy's errors.
+package daemon
+
+import (
+	"bufio"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"pttbbs/person/legacyslots"
+	"pttbbs/person/store"
+)
+
+const (
+	maxPayload    = 1 << 20
+	ioTimeout     = 5 * time.Second
+	backupTimeout = 5 * time.Minute
+	// Accounts imported at once (one sync of person.db).
+	assignBatch = 5000
+)
+
+// SocketPath is where person.svc listens.
+func SocketPath(bbsHome string) string {
+	return filepath.Join(bbsHome, "run", "person.svc.sock")
+}
+
+// Fields are what person.svc reads of a userec_t.
+type Fields struct {
+	UserID     string
+	Firstlogin uint32
+	PersonID   uint32
+	Userlevel  uint32
+	Role       uint32
+	TwoFA      uint8  // u_2fa
+	PasswordFP string // tells the password apart
+	LastHost   string // where the last login came from
+	Money      int32  // the copy in the record
+	// The counters as the record has them, for an account person.svc has
+	// none of yet.
+	Counters     store.Counters
+	Registration store.Registration
+	Settings     store.Settings
+	Extra        store.Extra
+}
+
+// Accounts is the records of the accounts, by person ID, and the person
+// SHM made from them (passwd.Passwd).
+type Accounts interface {
+	Register(id uint32, rec []byte) error
+	// Import keeps rec, as stored (from .PASSWDS), as the record of id.
+	Import(id uint32, rec []byte) error
+	Read(id uint32) ([]byte, error)
+	// Scan and List walk the records in order of person ID.
+	Scan(fn func(id uint32, rec []byte) error) error
+	List(from uint32, fn func(id uint32, rec []byte) bool) error
+	// ScanDisk reads the accounts of .PASSWDS of an older site, by slot
+	// (an error wrapping os.ErrNotExist if there is no .PASSWDS).
+	ScanDisk(fn func(uid int, rec []byte) error) error
+	SetPassword(id uint32, hashes []byte) error
+	SetMoney(id uint32, money int32) error
+	SetCounters(id uint32, c *store.Counters) error
+	SetUserlevel(id uint32, level uint32) error
+	SetTwoFA(id uint32, mode uint8) error
+	SetRole(id uint32, role uint32) error
+	SetUserID(id uint32, userid string) error
+	// Authority tells whether person.svc keeps the accounts (the SHM
+	// variable person_svc).
+	Authority() bool
+	// The most accounts there may be, and how many the person SHM has.
+	Capacity() int
+	Count() int
+	// The person SHM, which person.svc writes for readers: made again for
+	// capacity accounts and filled (ShmPut, then ShmReady), changed
+	// (ShmRemove, ShmRename; the setters above keep it) or dropped.
+	ShmMake(capacity int) error
+	ShmPut(rec []byte) error
+	ShmReady()
+	ShmRetire()
+	ShmRemove(id uint32)
+	ShmRename(id uint32, to string)
+	SetRegistration(id uint32, r *store.Registration) error
+	SetSettings(id uint32, st *store.Settings, x *store.Extra) error
+	CheckPassword(rec, password []byte) bool
+	// The copy of the 2FA in the home of userid (.otpauth): read, written
+	// (nil: removed); and whether code is the TOTP code of secret now.
+	LoadTOTP(userid string) (*store.TOTP, bool)
+	SaveTOTP(userid string, t *store.TOTP) error
+	CheckTOTP(secret string, code []byte) bool
+	LogAttempt(userid string, ok bool, host string)
+}
+
+type Server struct {
+	store    *store.Store
+	sess     *store.Sessions
+	accts    Accounts
+	parse    func([]byte) Fields
+	recSize  int
+	listener net.Listener
+	wg       sync.WaitGroup
+	acct     sync.Mutex // REGISTER, PURGE, RENAME and SYNC, one at a time
+	// A change of the store and its copy in the record, per account.
+	acctLocks [64]sync.Mutex
+	Verbose   bool
+	started   time.Time
+	// Logins: the key of the JWTs and their iss, the userlevels that must
+	// have 2FA to log in, and the clock (nil: time.Now).
+	JWTKey    []byte
+	Issuer    string
+	TOTPPerms uint32
+	Now       func() time.Time
+	// Registrations at most a day, an hour, and a day from one IP (0: no
+	// limit).
+	RegisterDailyMax, RegisterHourlyMax, RegisterIPDailyMax int
+	// Money requests answered lately, by request_id.
+	requests requests
+	// Telnet logins waiting for a 2FA code, by nonce.
+	mu         sync.Mutex
+	challenges map[string]*challenge
+	// The table of legacy slots Import writes.
+	LegacySlots string
+	// ImportForce marks .PASSWDS imported even if accounts could not be,
+	// or there is none while person.db has persons.
+	ImportForce bool
+	// Prune leaves accounts out of Import (nil: none), listed in
+	// LegacySlots+PrunedSuffix.
+	Prune *Prune
+	// Entries of the person SHM (0: the capacity of accounts).
+	ShmCapacity int
+	// Whether it kept the accounts when last looked (authority()).
+	authMu    sync.Mutex
+	authKnown bool
+	authWas   bool
+}
+
+// NewServer serves st and its logins sess, with accts (recSize bytes a
+// record, read by parse).
+func NewServer(st *store.Store, sess *store.Sessions, accts Accounts, recSize int, parse func([]byte) Fields) *Server {
+	return &Server{store: st, sess: sess, accts: accts, parse: parse, recSize: recSize,
+		started: time.Now()}
+}
+
+// IsSocketOccupied tells whether another instance is listening there.
+func IsSocketOccupied(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return true
+	}
+	return false
+}
+
+func (s *Server) Listen(path string) error {
+	if IsSocketOccupied(path) {
+		return fmt.Errorf("another person.svc is listening on %s", path)
+	}
+	os.MkdirAll(filepath.Dir(path), 0755)
+	os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	os.Chmod(path, 0660)
+	s.listener = l
+	return nil
+}
+
+var errNotAuthority = errors.New("bbs_person_not_authority")
+
+// ownCommands change or read what person.svc keeps of the accounts only
+// while it keeps them; IDs, names, SYNC and BACKUP work either way.
+var ownCommands = map[string]bool{}
+
+func init() {
+	for _, c := range strings.Fields(`REGISTER SET_PASSWORD PURGE RENAME VERIFY_2FA
+		LOGIN AUTH LOGOUT LIST_LOGINS REVOKE_ALL CHECK_LOGIN CHECK_TOTP
+		MONEY ADD_MONEY SET_MONEY TRANSFER RESTORE ADJUST COUNTERS PERMS SET_2FA SET_ROLE
+		SET_REGISTRATION SET_SETTINGS`) {
+		ownCommands[c] = true
+	}
+}
+
+// authority tells (errNotAuthority) whether person.svc keeps the accounts
+// now. Taking them again ends every login; the records stay.
+func (s *Server) authority() error {
+	on := s.accts.Authority()
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if !s.authKnown {
+		was, err := s.store.Authority()
+		if err != nil {
+			return err
+		}
+		s.authKnown, s.authWas = true, was
+	}
+	if on != s.authWas {
+		if err := s.store.SetAuthority(on); err != nil {
+			return err
+		}
+		if on {
+			if err := s.sess.DropAll(); err != nil {
+				return err
+			}
+		}
+		s.authWas = on
+		if on {
+			go s.BuildShm()
+		} else {
+			s.accts.ShmRetire()
+		}
+		log.Printf("[person.svc] person_svc %v: %s", on,
+			map[bool]string{true: "keeping the accounts", false: "not keeping the accounts"}[on])
+	}
+	if !on {
+		return errNotAuthority
+	}
+	return nil
+}
+
+// WatchAuthority looks at person_svc every interval, so that a turn off
+// and on again between two requests is not missed.
+func (s *Server) WatchAuthority(interval time.Duration) {
+	if s.accts.Authority() {
+		go s.BuildShm()
+	}
+	go func() {
+		for range time.Tick(interval) {
+			s.authority()
+		}
+	}()
+}
+
+// BuildShm makes the person SHM again from the records, then lets readers
+// use it.
+func (s *Server) BuildShm() error {
+	capacity := s.ShmCapacity
+	if capacity <= 0 {
+		capacity = s.accts.Capacity()
+	}
+	start := time.Now()
+	if err := s.accts.ShmMake(capacity); err != nil {
+		log.Printf("[person.svc] person SHM: %v", err)
+		return err
+	}
+	n := 0
+	err := s.accts.Scan(func(id uint32, rec []byte) error {
+		if f := s.parse(rec); f.UserID != "" && f.PersonID == id {
+			n++
+			return s.accts.ShmPut(rec)
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("[person.svc] person SHM: %v", err)
+		s.accts.ShmRetire()
+		return err
+	}
+	s.accts.ShmReady()
+	log.Printf("[person.svc] person SHM: %d accounts (%s)", n, time.Since(start).Round(time.Millisecond))
+	return nil
+}
+
+func (s *Server) Serve() error {
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				break
+			}
+			log.Printf("[person.svc] accept: %v", err)
+			continue
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.handle(conn)
+		}()
+	}
+	s.wg.Wait()
+	return nil
+}
+
+func (s *Server) Stop() {
+	if s.listener != nil {
+		addr := s.listener.Addr().String()
+		s.listener.Close()
+		os.Remove(addr)
+	}
+}
+
+func reply(w io.Writer, payload []byte) {
+	fmt.Fprintf(w, "OK %d\n", len(payload))
+	w.Write(payload)
+}
+
+func replyErr(w io.Writer, reason string) { fmt.Fprintf(w, "ERR %s\n", reason) }
+
+// reason names err for the wire: the errors of store are Lemmy's names.
+func reason(err error) string {
+	for _, e := range []error{store.ErrNotFound, store.ErrNameTaken,
+		store.ErrDeleted, store.ErrFull, store.ErrBadName, errTooManyUsers, errNotSame, errRegLimit,
+		store.ErrInsufficient, errNotAuthority, errNo2FA, errBadRequest, errIncorrectTOTP,
+		errLocked, errBusy} {
+		if errors.Is(err, e) {
+			return e.Error()
+		}
+	}
+	return "bbs_person_unavailable"
+}
+
+var (
+	errTooManyUsers = errors.New("bbs_too_many_users")
+	errNotSame      = errors.New("bbs_account_changed")
+	errRegLimit     = errors.New("bbs_registration_limit")
+)
+
+func parseU32(s string) (uint32, bool) {
+	v, err := strconv.ParseUint(s, 10, 32)
+	return uint32(v), err == nil
+}
+
+func readPayload(r *bufio.Reader, f string) ([]byte, bool) {
+	n, err := strconv.Atoi(f)
+	if err != nil || n < 0 || n > maxPayload {
+		return nil, false
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return nil, false
+	}
+	return buf, true
+}
+
+func idPayload(id uint32) []byte { return []byte(strconv.FormatUint(uint64(id), 10)) }
+
+func (s *Server) handle(conn net.Conn) {
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(ioTimeout))
+	r := bufio.NewReader(conn)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return
+	}
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		replyErr(conn, "bad_request")
+		return
+	}
+	w := bufio.NewWriter(conn)
+	defer w.Flush()
+	start := time.Now()
+	fail := func(cmd string, err error) {
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrNameTaken) {
+			if s.Verbose {
+				log.Printf("[person.svc] %s: %v", cmd, err)
+			}
+		} else {
+			log.Printf("[person.svc] %s: %v", cmd, err)
+		}
+		replyErr(w, reason(err))
+	}
+	defer func() {
+		if s.Verbose {
+			log.Printf("[person.svc] %s (%s)", strings.TrimSpace(line), time.Since(start))
+		}
+	}()
+
+	if ownCommands[f[0]] {
+		if err := s.authority(); err != nil {
+			replyErr(w, reason(err))
+			return
+		}
+	}
+	switch f[0] {
+	case "PING":
+		reply(w, nil)
+	case "METRICS":
+		next, _ := s.store.NextID()
+		reply(w, []byte(fmt.Sprintf("up %s\nnext person id %d\n\n%s",
+			time.Since(s.started).Round(time.Second), next, s.store.Metrics())))
+	case "PERSON":
+		id, ok := uint32(0), len(f) == 2
+		if ok {
+			id, ok = parseU32(f[1])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		p, err := s.store.Get(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		v, _ := json.Marshal(p)
+		reply(w, v)
+	case "GET_ACCOUNT":
+		id, ok := uint32(0), len(f) == 2
+		if ok {
+			id, ok = parseU32(f[1])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		rec, err := s.Account(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, rec)
+	case "LIST_ACCOUNTS":
+		from, ok := uint32(0), len(f) == 3
+		n := 0
+		if ok {
+			from, ok = parseU32(f[1])
+			n, err = strconv.Atoi(f[2])
+			ok = ok && err == nil && n > 0
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		out, err := s.ListAccounts(from, n)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, out)
+	case "BY_NAME":
+		if len(f) != 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.store.ByName(f[1])
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "ANONYMOUS":
+		if len(f) != 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		nick, ok := readPayload(r, f[1])
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.store.Anonymous(string(nick))
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "LEGACY":
+		if len(f) != 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.store.Legacy(f[1])
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "REGISTER":
+		if len(f) != 2 && len(f) != 3 {
+			replyErr(w, "bad_request")
+			return
+		}
+		rec, ok := readPayload(r, f[1])
+		if !ok || len(rec) != s.recSize {
+			replyErr(w, "bad_request")
+			return
+		}
+		ip := ""
+		if len(f) == 3 {
+			ip = f[2]
+		}
+		id, err := s.Register(rec, ip)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, []byte(fmt.Sprintf("%d", id)))
+	case "SET_PASSWORD":
+		if len(f) != 4 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pid, ok := parseU32(f[1])
+		b, ok2 := readPayload(r, f[3])
+		if !ok || !ok2 || pid == 0 {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.SetPassword(pid, f[2], b)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "NAME_HISTORY":
+		if len(f) != 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		uses, err := s.store.NameHistory(f[1])
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		v, _ := json.Marshal(uses)
+		reply(w, v)
+	case "WHO_HAD":
+		t, err := strconv.ParseInt(safeField(f, 2), 10, 64)
+		if len(f) != 3 || err != nil {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.store.WhoHad(f[1], t)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "PURGE":
+		if len(f) != 3 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pid, ok := parseU32(f[1])
+		if !ok || pid == 0 {
+			replyErr(w, "bad_request")
+			return
+		}
+		archive, err := s.Purge(pid, f[2])
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, archive)
+	case "RENAME":
+		if len(f) != 4 {
+			replyErr(w, "bad_request")
+			return
+		}
+		pid, ok := parseU32(f[1])
+		if !ok || pid == 0 {
+			replyErr(w, "bad_request")
+			return
+		}
+		id, err := s.Rename(pid, f[2], f[3])
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(id))
+	case "BACKUP":
+		if len(f) > 2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		name := time.Now().Format("20060102-150405")
+		if len(f) == 2 {
+			name = f[1]
+		}
+		if strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
+			replyErr(w, "bad_request")
+			return
+		}
+		dest := filepath.Join(s.store.BackupDir(), name)
+		if _, err := os.Stat(dest); err == nil {
+			replyErr(w, "backup_exists")
+			return
+		}
+		conn.SetDeadline(time.Now().Add(backupTimeout))
+		if err := s.store.Checkpoint(dest); err != nil {
+			log.Printf("[person.svc] BACKUP %s: %v", dest, err)
+			replyErr(w, "couldnt_backup")
+			return
+		}
+		log.Printf("[person.svc] backup in %s", dest)
+		reply(w, []byte(dest))
+	default:
+		if !s.handleLogin(f, r, w) && !s.handleTelnet(f, r, w) && !s.handleMoney(f, r, w) {
+			replyErr(w, "unknown_command")
+		}
+	}
+}
+
+// Register makes the account rec (a userec_t in memory encoding, from the
+// registration of mbbsd from ip) and returns its person ID.
+func (s *Server) Register(rec []byte, ip string) (uint32, error) {
+	f := s.parse(rec)
+	if f.UserID == "" {
+		return 0, store.ErrBadName
+	}
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	if err := s.underLimits(ip); err != nil {
+		return 0, err
+	}
+	if s.idOfName(f.UserID) != 0 {
+		return 0, store.ErrNameTaken
+	}
+	if s.accts.Count() >= s.accts.Capacity() {
+		return 0, errTooManyUsers
+	}
+	p, err := s.store.CreateAccount(f.UserID, f.Firstlogin, nil)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.accts.Register(p.ID, rec); err != nil {
+		// The ID is spent; its person is deleted at once.
+		if _, _, perr := s.store.Purge(p.ID); perr != nil {
+			log.Printf("[person.svc] REGISTER %s: purge #%d: %v", f.UserID, p.ID, perr)
+		}
+		return 0, err
+	}
+	if _, err := s.store.SetMoney(p.ID, int64(f.Money)); err != nil {
+		log.Printf("[person.svc] REGISTER %s: money: %v", f.UserID, err)
+	}
+	if err := s.store.AddRegistration(s.clock().Unix(), p.ID, ip); err != nil {
+		log.Printf("[person.svc] REGISTER %s: count: %v", f.UserID, err)
+	}
+	log.Printf("[person.svc] REGISTER %s: #%d from %s", f.UserID, p.ID, ip)
+	return p.ID, nil
+}
+
+// idOfName is the person ID of live account userid (any case), 0 if none.
+func (s *Server) idOfName(userid string) uint32 {
+	id, err := s.store.ByName(userid)
+	if err != nil || id == 0 {
+		return 0
+	}
+	p, err := s.store.Get(id)
+	if err != nil || p.Kind != store.KindAccount || p.Deleted != 0 {
+		return 0
+	}
+	return id
+}
+
+// underLimits tells whether one more may register (from ip).
+func (s *Server) underLimits(ip string) error {
+	now := s.clock().Unix()
+	day, fromIP, err := s.store.Registrations(now-86400, ip)
+	if err != nil {
+		return err
+	}
+	hour, _, err := s.store.Registrations(now-3600, "")
+	if err != nil {
+		return err
+	}
+	over := func(n, max int) bool { return max > 0 && n >= max }
+	switch {
+	case over(day, s.RegisterDailyMax):
+		log.Printf("[person.svc] REGISTER: %d today, the daily limit", day)
+	case over(hour, s.RegisterHourlyMax):
+		log.Printf("[person.svc] REGISTER: %d this hour, the hourly limit", hour)
+	case ip != "" && over(fromIP, s.RegisterIPDailyMax):
+		log.Printf("[person.svc] REGISTER: %d today from %s, the limit of an IP", fromIP, ip)
+	default:
+		return nil
+	}
+	return errRegLimit
+}
+
+// SetPassword writes the password hashes of account id, named userid, and
+// ends its logins.
+func (s *Server) SetPassword(id uint32, userid string, hashes []byte) (uint32, error) {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	f, err := s.accountRec(id)
+	if err != nil {
+		return 0, err
+	}
+	if !strings.EqualFold(f.UserID, userid) {
+		return 0, store.ErrNotFound
+	}
+	if err := s.accts.SetPassword(id, hashes); err != nil {
+		return 0, err
+	}
+	n, err := s.sess.DeleteTokens(id)
+	if err != nil {
+		log.Printf("[person.svc] SET_PASSWORD %s: logins: %v", userid, err)
+	}
+	log.Printf("[person.svc] SET_PASSWORD %s: #%d, %d logins ended", f.UserID, id, n)
+	return id, nil
+}
+
+func safeField(f []string, i int) string {
+	if i < len(f) {
+		return f[i]
+	}
+	return ""
+}
+
+// ListAccounts returns up to n accounts from person from on, in order of
+// person ID: each its ID (u32 LE) and its userec_t, as GET_ACCOUNT.
+func (s *Server) ListAccounts(from uint32, n int) ([]byte, error) {
+	n = min(n, (maxPayload-64)/(4+s.recSize))
+	var out []byte
+	err := s.accts.List(max(from, 1), func(id uint32, rec []byte) bool {
+		if f := s.parse(rec); f.UserID == "" || f.PersonID != id {
+			return true
+		}
+		out = binary.LittleEndian.AppendUint32(out, id)
+		out = append(out, rec...)
+		n--
+		return n > 0
+	})
+	return out, err
+}
+
+// Account returns the userec_t of account id, as the BBS stores it.
+func (s *Server) Account(id uint32) ([]byte, error) {
+	rec, _, err := s.record(id)
+	return rec, err
+}
+
+// Archive is what is kept of a purged account, for the archive of its
+// home (the purged homes, see purge_user_account()).
+type Archive struct {
+	Person *store.Person `json:"person"`
+	Money  int64         `json:"bbs_money"`
+	// The userec_t as stored.
+	Userec []byte `json:"bbs_userec"`
+}
+
+// Purge deletes account id, named userid, and returns its archive.
+func (s *Server) Purge(id uint32, userid string) ([]byte, error) {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	// No copy into the record may come after it is dropped.
+	defer s.lockAccts(id)()
+	rec, f, err := s.record(id)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(f.UserID, userid) {
+		return nil, store.ErrNotFound
+	}
+	money, _, _ := s.store.Money(id)
+	p, _, err := s.store.Purge(id)
+	if err != nil {
+		return nil, err
+	}
+	s.accts.ShmRemove(id)
+	if _, err := s.sess.DeleteTokens(id); err != nil {
+		log.Printf("[person.svc] PURGE %s: logins of #%d: %v", f.UserID, id, err)
+	}
+	log.Printf("[person.svc] PURGE %s: #%d", f.UserID, id)
+	return json.Marshal(Archive{Person: p, Money: money, Userec: rec})
+}
+
+// Rename renames account id from from to to, before the BBS does.
+func (s *Server) Rename(id uint32, from, to string) (uint32, error) {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	f, err := s.accountRec(id)
+	if err != nil {
+		return 0, err
+	}
+	if !strings.EqualFold(f.UserID, from) {
+		return 0, store.ErrNotFound
+	}
+	if other := s.idOfName(to); other != 0 && other != id {
+		return 0, store.ErrNameTaken
+	}
+	if _, err := s.store.Rename(id, to); err != nil {
+		return 0, err
+	}
+	// The record too.
+	if err := s.accts.SetUserID(id, to); err != nil {
+		log.Printf("[person.svc] RENAME %s: record of #%d: %v", f.UserID, id, err)
+		s.accts.ShmRename(id, to)
+	}
+	log.Printf("[person.svc] RENAME %s -> %s: #%d", f.UserID, to, id)
+	return id, nil
+}
+
+// Import imports the accounts of .PASSWDS of an older site, once: each
+// gets a person (oldest firstlogin first) and its record, and the table of
+// legacy slots (LegacySlots) gets what each slot held, with the holders
+// person.db of layout 4 kept; then person.db is marked imported and
+// .PASSWDS is never read again. Persons kept from an earlier run (by name
+// and firstlogin) are taken again. Accounts that could not be imported
+// stop it (written to LegacySlots.problems), unless ImportForce.
+func (s *Server) Import() error {
+	if done, err := s.store.Imported(); err != nil || done {
+		return err
+	}
+	start := time.Now()
+	var todo []candidate
+	var pruned []string
+	err := s.accts.ScanDisk(func(uid int, rec []byte) error {
+		f := s.parse(rec)
+		if f.UserID == "" {
+			return nil
+		}
+		if why := s.pruneWhy(f); why != "" {
+			pruned = append(pruned, fmt.Sprintf("%d %s %s", uid, f.UserID, why))
+			return nil
+		}
+		todo = append(todo, candidate{uid, f.UserID, f.Firstlogin, append([]byte(nil), rec...)})
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		// A new site; else .PASSWDS is missing (wrong BBSHOME, not restored).
+		if next, err := s.store.NextID(); err != nil {
+			return err
+		} else if next > 1 && !s.ImportForce {
+			return errors.New("no .PASSWDS, but person.db has persons: put .PASSWDS back, or -import-force")
+		}
+		log.Printf("[person.svc] IMPORT: no .PASSWDS, nothing to import")
+		return s.store.SetImported()
+	}
+	if err != nil {
+		return err
+	}
+	sort.Slice(todo, func(i, j int) bool {
+		if todo[i].firstlogin != todo[j].firstlogin {
+			return todo[i].firstlogin < todo[j].firstlogin
+		}
+		return todo[i].uid < todo[j].uid
+	})
+	slots := 0
+	for _, c := range todo {
+		slots = max(slots, c.uid)
+	}
+	table := make([]legacyslots.Entry, slots)
+	var problems []string
+	for i := 0; i < len(todo); i += assignBatch {
+		if err := s.importBatch(todo[i:min(i+assignBatch, len(todo))], table, &problems); err != nil {
+			return err
+		}
+	}
+	var history []legacyslots.Holder
+	if err := s.store.SlotHistory(func(slot, fl, id uint32) {
+		if slot == 0 {
+			return
+		}
+		if e := (legacyslots.Entry{PersonID: id, Firstlogin: fl}); int(slot) > len(table) || table[slot-1] != e {
+			history = append(history, legacyslots.Holder{Slot: int(slot), Entry: e})
+		}
+	}); err != nil {
+		return err
+	}
+	if len(problems) > 0 && s.LegacySlots != "" {
+		path := s.LegacySlots + ".problems"
+		if err := os.WriteFile(path, []byte(strings.Join(problems, "\n")+"\n"), 0644); err != nil {
+			log.Printf("[person.svc] IMPORT: %s: %v", path, err)
+		}
+	}
+	if len(problems) > 0 && !s.ImportForce {
+		return fmt.Errorf("%d accounts not imported (see the log, or %s.problems): fix .PASSWDS and start again, or -import-force to leave them out",
+			len(problems), s.LegacySlots)
+	}
+	if s.LegacySlots != "" && s.Prune != nil {
+		path := s.LegacySlots + PrunedSuffix
+		if err := os.WriteFile(path, []byte(strings.Join(append(pruned, ""), "\n")), 0644); err != nil {
+			return err
+		}
+	}
+	if slots > 0 && s.LegacySlots != "" {
+		if err := legacyslots.Write(s.LegacySlots, table); err != nil {
+			return err
+		}
+		if len(history) > 0 {
+			err = legacyslots.WriteHistory(s.LegacySlots, history)
+		} else if err = os.Remove(s.LegacySlots + legacyslots.HistorySuffix); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.store.SetImported(); err != nil {
+		return err
+	}
+	if err := s.store.DropSlotHistory(); err != nil {
+		log.Printf("[person.svc] IMPORT: slot history: %v", err)
+	}
+	log.Printf("[person.svc] IMPORT: %d accounts of .PASSWDS, %d left out, %d other holders of slots, %d problems (%s)",
+		len(todo), len(pruned), len(history), len(problems), time.Since(start).Round(time.Second))
+	return nil
+}
+
+// pruneWhy tells why Import leaves out account f (Prune), or "". One
+// with a person from an earlier run of Import stays.
+func (s *Server) pruneWhy(f Fields) string {
+	if s.Prune == nil {
+		return ""
+	}
+	why := s.Prune.Drop(f)
+	if why != "" {
+		if id, err := s.store.ByName(f.UserID); err != nil || id != 0 {
+			return ""
+		}
+	}
+	return why
+}
+
+type candidate struct {
+	uid        int
+	userid     string
+	firstlogin uint32
+	rec        []byte
+}
+
+// importBatch gives persons and records to the accounts todo and puts
+// them in table; those it could not go to problems. An error stops all.
+func (s *Server) importBatch(todo []candidate, table []legacyslots.Entry, problems *[]string) error {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	problem := func(c candidate, err error) {
+		log.Printf("[person.svc] IMPORT: slot %d %s: %v", c.uid, c.userid, err)
+		*problems = append(*problems, fmt.Sprintf("slot %d %s: %v", c.uid, c.userid, err))
+	}
+	ids := make([]uint32, len(todo))
+	for i, c := range todo {
+		id, err := s.store.ByName(c.userid)
+		if err == nil && id != 0 {
+			if p, err2 := s.store.Get(id); err2 != nil || p.Firstlogin != c.firstlogin {
+				err = fmt.Errorf("the name is #%d's", id)
+			}
+		} else if err == nil {
+			var p *store.Person
+			if p, err = s.store.ImportAccount(c.userid, c.firstlogin, nil); err == nil {
+				id = p.ID
+			}
+		}
+		if err != nil {
+			problem(c, err)
+			continue
+		}
+		ids[i] = id
+	}
+	if err := s.store.Flush(); err != nil {
+		return fmt.Errorf("flush: %w", err)
+	}
+	for i, c := range todo {
+		if ids[i] == 0 {
+			continue
+		}
+		table[c.uid-1] = legacyslots.Entry{PersonID: ids[i], Firstlogin: c.firstlogin}
+		if _, err := s.accts.Read(ids[i]); !errors.Is(err, store.ErrNotFound) {
+			continue // its own record wins
+		}
+		if err := s.accts.Import(ids[i], c.rec); err != nil {
+			problem(c, fmt.Errorf("record of #%d: %w", ids[i], err))
+		}
+	}
+	return nil
+}
+
+// ArchiveText formats an archive for people (person.ctl).
+func ArchiveText(a []byte) string {
+	var ar Archive
+	if json.Unmarshal(a, &ar) != nil || ar.Person == nil {
+		return string(a)
+	}
+	return fmt.Sprintf("#%d %s firstlogin %d, userec %d bytes (%s...)",
+		ar.Person.ID, ar.Person.Name, ar.Person.Firstlogin,
+		len(ar.Userec), base64.StdEncoding.EncodeToString(ar.Userec[:min(len(ar.Userec), 12)]))
+}

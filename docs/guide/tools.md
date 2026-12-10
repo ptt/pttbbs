@@ -45,11 +45,11 @@ bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
 這隻程式主要是外部用來輔助 shared-memory 正常運作的，直接打 `shmctl` 會列出所有指令。
 
 1. `shmctl init`：開機後第一次執行（或手動清除 shm 後）用。
-   先清掉 `tmp/` 裡已結束的 process 留下的暫存目錄（`tmp/<pid>/`），再載入 uhash（`uhash_loader`）與 bcache，再啟動 BBS 的服務：
+   先清掉 `tmp/` 裡已結束的 process 留下的暫存目錄（`tmp/<pid>/`），再建好 SHM、載入 bcache，再啟動 BBS 的服務：
    utmp、friend、search、stat、ipc、mail、gem 這幾個 `*.svc`，以及依 `pttbbs.conf`
    啟用的 entropy、activity、content、uquery、nest（`CONFIG_NEST`）。每個服務印一個記號：`+` 已啟動（或本來就在跑），
    `-` 沒有 `bin/<名稱>.svc`，`!`、`?` 啟動失敗。
-2. `shmctl reset`：不重建 shm，直接清掉 uinfo/utmp/uhash 再重新初始化（同 init）。
+2. `shmctl reset`：不重建 shm，直接清掉 uinfo/utmp 再重新初始化（同 init）。
    `shmctl rebuild_utmp`：從目前的連線重建 utmp 表，不踢人。
 3. utmp 相關的指令現在都交給 utmp.svc（`service/utmp`）：
    - `shmctl utmpfix` 即 `utmp.ctl fix`：清掉已經不存在的 process 留下的 utmp

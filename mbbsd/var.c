@@ -117,7 +117,7 @@ const char * const str_pager_modes[CHATMSG_MODES] =
     [CHATMSG_FRIENDONLY] = "¦n¤Í",
 };
 
-int             usernum;
+int             usernum;	/* the person ID of cuser */
 int             currmode = 0;
 int             abort_block_depth = 0;
 int             currsrmode = 0;

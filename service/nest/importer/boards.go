@@ -97,7 +97,7 @@ func ParseBoardHeader(buf []byte, bid int) (*BoardHeader, error) {
 		off := bhModerators + 8*i
 		unum := int32(le.Uint32(buf[off:]))
 		firstlogin := le.Uint32(buf[off+4:])
-		bh.Moderators[i] = model.MakePersonID(int(unum), firstlogin)
+		bh.Moderators[i] = model.NormPerson(model.MakePersonID(int(unum), firstlogin))
 	}
 	return bh, nil
 }
@@ -157,7 +157,7 @@ func (bh *BoardHeader) Community(headers []*BoardHeader, users UserResolver, isB
 		}
 		m := model.CommunityModerator{PersonID: pid}
 		if users != nil {
-			if userid, firstlogin, ok := users.LookupUsernum(pid.Usernum()); ok && firstlogin == pid.Firstlogin() {
+			if userid, ok := PersonName(users, pid); ok {
 				m.PersonName = userid
 			}
 		}

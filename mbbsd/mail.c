@@ -206,10 +206,10 @@ sendalert(const char *userid, int alert) {
 }
 
 int
-sendalert_uid(int uid, int alert) {
-    const char *userid = getuserid(uid);
+sendalert_person(uint32_t person, int alert) {
+    char userid[IDLEN + 1];
 
-    if (!userid || !*userid)
+    if (!person || person_userid(person, userid, sizeof(userid)) != 0)
 	return -1;
     return sendalert(userid, alert);
 }

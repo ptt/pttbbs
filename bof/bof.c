@@ -47,6 +47,15 @@ static const char *const bof_error_names[BOF_ERR_MAX] = {
     [BOF_ERR_COMMUNITY_ALREADY_EXISTS] = "community_already_exists",
     [BOF_ERR_COULDNT_UPDATE_USER] = "couldnt_update_user",
     [BOF_ERR_BBS_LINK_ALREADY_EXISTS] = "bbs_link_already_exists",
+    [BOF_ERR_USER_ALREADY_EXISTS] = "user_already_exists",
+    [BOF_ERR_BBS_REGISTRATION_LIMIT] = "bbs_registration_limit",
+    [BOF_ERR_BBS_TOO_MANY_USERS] = "bbs_too_many_users",
+    [BOF_ERR_INCORRECT_LOGIN] = "incorrect_login",
+    [BOF_ERR_PASSWORDS_DONT_MATCH] = "passwords_dont_match",
+    [BOF_ERR_INCORRECT_TOTP_TOKEN] = "incorrect_totp_token",
+    [BOF_ERR_BBS_NO_2FA] = "bbs_no_2fa",
+    [BOF_ERR_BBS_PERSON_UNAVAILABLE] = "bbs_person_unavailable",
+    [BOF_ERR_BBS_INSUFFICIENT_MONEY] = "bbs_insufficient_money",
 };
 
 const char *

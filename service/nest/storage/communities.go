@@ -208,7 +208,7 @@ func (r *CommunityRegistry) load() error {
 		if err := mrows.Scan(&m.CommunityID, &pid, &m.PersonName, &m.Published); err != nil {
 			return err
 		}
-		m.PersonID = model.PersonID(uint64(pid))
+		m.PersonID = model.NormPerson(model.PersonID(uint64(pid)))
 		if c, ok := r.byID[m.CommunityID]; ok {
 			c.Moderators = append(c.Moderators, m)
 		}
@@ -690,7 +690,7 @@ func (r *CommunityRegistry) ModRemoveCommunities(id int64) ([]ModRemoveCommunity
 		if err := rows.Scan(&m.ID, &mod, &m.CommunityID, &m.Reason, &removed, &m.Published); err != nil {
 			return nil, err
 		}
-		m.ModPersonID = model.PersonID(mod)
+		m.ModPersonID = model.NormPerson(model.PersonID(mod))
 		m.Removed = removed != 0
 		list = append(list, m)
 	}

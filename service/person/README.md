@@ -1,0 +1,302 @@
+# person.svc
+
+person.svc keeps the persons of the BBS: Lemmy's `person` (an ID never
+reused, the name, whether deleted) and `local_user` (the account), in a
+Pebble database under `$BBSHOME/db/person.db/`. It always gives the person
+IDs, and keeps the accounts (every site runs it): every change goes
+through it, and the BBS reads them from it and from the person SHM. The
+SHM variable `person_svc` must be 1 (set when SHM is made); programs built
+otherwise abort on attaching SHM, and while it is 0 person.svc answers
+`bbs_person_not_authority` to the commands that change or read accounts.
+
+Accounts are named by person ID alone. A person ID is given once and never
+again; a deleted account keeps its person (ID, name and firstlogin), so
+that what it did still shows who did it, as Lemmy keeps deleted persons.
+`.PASSWDS` (by slot, "usernum", whose slots went to new accounts) is no
+longer written: person.svc reads it once, to import the accounts of an
+older site (see Import), and writes down what each slot held then.
+
+## Model
+
+| Kind | What | Made by |
+|---|---|---|
+| account | a BBS account; `userec_t.person_id` has its ID | `REGISTER`, the import (accounts from before) |
+| anonymous | the nickname of anonymous posts; never leads to the author, which only nest.svc keeps | `ANONYMOUS` |
+| legacy | the userid of an account that cannot be told any more | `LEGACY` |
+
+Old stored values name an account as `user_t` (its old slot and
+firstlogin) or by slot alone. person.svc does not resolve them: the
+converters of the upgrade (`upgrade/convert_persons`, `poll.ctl
+convert-persons`, nest.svc's online conversion) read the table of legacy
+slots instead.
+
+## Storage
+
+Two Pebble databases under `$BBSHOME/db/person.db/`:
+
+```
+core/        the persons and accounts: synced, backed up (BACKUP)
+  's'                              -> the next person ID (u32 BE)
+  'p' id(u32 BE)                   -> a person (JSON)
+  'n' lower(name)                  -> id: accounts not deleted
+  'a' nickname                     -> id: anonymous persons
+  'g' lower(name)                  -> id: legacy persons
+  'l' id                           -> local_user: version 1, the userec_t
+  'I'                              -> when .PASSWDS was imported
+  'H' lower(name) 0x00 id          -> since, until: who had a userid when
+  '$' id                           -> the balance (BBS-only money)
+  'b' id                           -> moderation: bad posts, violations and
+                                      their times (synced)
+  'c' id                           -> activity: login days, posts, last
+                                      login and where from (not synced alone)
+  'w' id                           -> permissions: userlevel, role, u_2fa (synced)
+  'r' id                           -> registration: email, justify, ... (synced)
+  'o' id                           -> settings: nickname, uflag, ... (synced)
+  'x' id                           -> extra: angel, mailboxes, chess (synced)
+  'z' id                           -> 2FA: TOTP secret, backup codes (synced)
+  'R' time id                      -> ip: registrations of the last week
+  'v'                              -> layout (u32 LE)
+sessions/    the logins: not backed up, may be dropped at any time
+  't' sha256(jwt)                  -> a login (JSON)
+  'T' id sha256(jwt)               -> '': the logins of a person
+  'f' id                           -> failed logins in a row, locked until
+```
+
+The logins are apart so that a backup of `core/` put back never brings
+back logins ended since; dropping `sessions/` only makes everyone log in
+again. Only ending logins is synced there.
+
+For now `local_user` is the whole `userec_t`, as stored: the record of the
+account. Each change is made to it (synced) and to the person SHM.
+
+## The person SHM
+
+While it keeps the accounts, person.svc also writes a read-only SHM of
+them (`PERSON_SHM_NAME`, `include/person_shm.h`) for everyone else: each
+live account's person ID, userid (Lemmy's name, up to 20 characters),
+published, permissions and role: what Lemmy shows of every author.
+They are found by userid or person ID (`person_shm_find_name()`,
+`person_shm_get()`) without asking person.svc; the rest (money, counters,
+nickname, settings) is asked of it. It is made again at start (from
+`local_user`, about 7 seconds for 2 million accounts; `-shm-capacity`, 64
+bytes an account, about 160 MB in all) and changed with every
+write; an old one is marked retired so readers map the new one.
+
+Many processes read it at random, so it asks for 2 MB pages (fewer page
+tables and TLB misses): with `CONFIG_HUGEPAGES` it uses huge pages
+(hugetlbfs under `HUGEPAGES_PATH` on Linux — reserve huge pages for two
+copies, about 162, as person.svc makes a new one before the old goes —
+or `shm_create_largepage` on FreeBSD 13+), else it asks for transparent
+huge pages (`MADV_HUGEPAGE` on Linux, which `/dev/shm` gives if mounted
+with `huge=advise` or `within_size`; `MAP_ALIGNED_SUPER` on FreeBSD).
+
+## The BBS
+
+The BBS reaches person.svc through bof (`bof_bbs_register()`,
+`bof_bbs_adjust()`, `bof_bbs_set_password()`, `bof_bbs_rename_account()`,
+`bof_bbs_set_perms()` and the like), whose person.svc backend
+(`bof/person/`) sends these requests. Money (`deumoney()`), purging
+(`purge_user_account()`) and logins call it from libcmbbs.
+
+- Registering (`setupnewuser()`): `REGISTER` with the new `userec_t`;
+  person.svc gives a person ID and keeps the record, up to `MAX_USERS`
+  accounts. Without an answer, nobody can register.
+- Purging (`purge_user_account()`, which the reaper and the admins use):
+  `PURGE` first; the person is marked deleted and its `local_user` dropped.
+  The archive it returns (the person and the record) goes into the purged
+  home as `person.json` (mode 600: it has the password hashes and the
+  email), for the archive of adm. Without an answer, the account stays.
+- Renaming (the user editor of admins): `RENAME`.
+- Passwords (the user editor): `SET_PASSWORD` with the new hashes, which
+  ends the logins of the web.
+- Registrations are limited: at most `register-daily-max` (1000) a day,
+  `register-hourly-max` (200) an hour and `register-ip-daily-max` (10) a
+  day from one IP; then `bbs_registration_limit`.
+- Money (`moneyof()`, `deumoney()`, `deumoney_if_enough()`, `setumoney()`,
+  `pay()`) goes to person.svc: each change is one
+  synced write, and a `request_id` answered again as before, so asking
+  again after a timeout does not pay twice. Only the balance is kept, not
+  its history: transfers go to `etc/money` (into MySQL by uquery), each
+  account's recent payments to its home; a ledger service may come later.
+  The record gets the balance too. An account gets its balance from its
+  record the first time it is asked. Without an answer, money cannot
+  change and reads 0.
+- Restoring an account from a backup of its record (the admins'
+  `retrieve_backup`, from old copies of `.PASSWDS`) puts back its money, counters, permissions, role,
+  registration and settings in one write (`RESTORE`,
+  `bof_bbs_restore_account()`); its password and 2FA stay as they are.
+- Red envelopes (`give_money`) take from the payer and give to every
+  recipient in one write (`TRANSFER`, `bof_bbs_transfer()`): all or
+  nothing, no refunds of half-done transfers.
+- The counters (bad posts, violations, posts, login days, last login and
+  host) change through `ADJUST`, with the money at once: a post deleted
+  as bad takes one post and its fee in one write. The BBS asks it from
+  `pwcuIncNumPost()`, `pwcuDecNumPost()`, `pwcuViolateLaw()`,
+  `pwcuCancelBadpost()`, `pwcuLoginSave()`, `inc_badpost()`, the editors
+  of admins, tickets, `util/update_online` and `util/reaper`.
+- Permissions (userlevel) change by bits set and cleared at once
+  (`PERMS`, `bof_bbs_set_perms()`), so that two changes at a time do
+  not undo each other as rewriting a record read before did: pwcu,
+  tickets, registration forms, moderators, the editor of admins,
+  `check_moderators`, `toplazyBM`, `addadmin`.
+- So is the registration: email (Lemmy's `local_user.email`) and the
+  BBS-only justify, real name, address, career and user agreement
+  version (`'r'`, `SET_REGISTRATION`, `bof_bbs_set_registration()`),
+  changed with the permissions in one write when a registration is
+  accepted or rejected. Text is kept as the BBS gives it (Big5).
+- So are the personal settings: the nickname (Lemmy's
+  `person.display_name`), `show_nsfw` (Lemmy's; the BBS's over 18), flags, login view, signature, comment theme,
+  pager and invisibility (`'o'`), and the BBS-only extra: angel, bought
+  mailboxes, chess records (`'x'`); `SET_SETTINGS`,
+  `bof_bbs_save_settings()`. Flags are set and cleared, counts added, so
+  that two sessions do not undo each other.
+- So is the 2FA: its mode (`SET_2FA`, `bof_bbs_set_2fa()`; 0 drops the
+  secret) and its TOTP secret and backup codes (`'z'`, `SET_2FA` with a
+  payload, `bof_bbs_enable_2fa()`), with `.otpauth` in the home as its
+  copy; codes are checked by person.svc (`VERIFY_2FA`,
+  `bof_bbs_verify_2fa()`, and the logins), a backup code used up at once.
+  A secret given with mode 0 is kept but not on (Lemmy's
+  GenerateTotpSecret; UpdateTotp turns it on after a code checks). An
+  account set up before gets its secret from `.otpauth` when first used. Changing the 2FA ends the web logins of the account.
+- Who had a userid when (`NAME_HISTORY`, `WHO_HAD`) tells the account of
+  an old post or list entry kept by userid, across renames and accounts
+  of the same userid made again.
+
+## Protocol
+
+One request per connection on `$BBSHOME/run/person.svc.sock`; replies are
+`OK <n>` and n bytes, or `ERR <reason>` (Lemmy's error names, e.g.
+`user_already_exists`, `couldnt_find_person`). Accounts are named by
+person ID; a deleted one is `couldnt_find_person`.
+
+| Request | Reply |
+|---|---|
+| `PERSON <id>` | the person (JSON) |
+| `GET_ACCOUNT <id>` | the userec_t of the account, as stored (`passwd_query()`) |
+| `LIST_ACCOUNTS <from id> <n>` | up to n accounts from that person ID on, in order: each its ID (u32 LE) and userec_t (`passwd_apply()`) |
+| `BY_NAME <name>` | the ID of the account, 0 if none |
+| `ANONYMOUS <n>` + nickname | the ID of the nickname |
+| `LEGACY <name>` | the ID of the old userid |
+| `REGISTER <n> [ip]` + userec_t | the ID; `bbs_registration_limit`, `bbs_too_many_users` |
+| `PURGE <id> <userid>` | the archive (JSON) |
+| `RENAME <id> <from> <to>` | the ID |
+| `SET_PASSWORD <id> <userid> <n>` + `pw_fhash` and `pw_bhash` | the ID |
+| `NAME_HISTORY <name>` | who had it when (JSON) |
+| `MONEY <id>` | the balance |
+| `ADD_MONEY <id> <delta> <clamp> <request_id> <n>` + reason | `<before> <after>`; `bbs_insufficient_money` |
+| `SET_MONEY <id> <balance> <request_id> <n>` + reason | `<before> <after>` |
+| `TRANSFER <from id> <debit> <credit> <request_id> <n>` + `<to> ...` NUL reason | `<before> <after>` of from, then of each of to; `bbs_insufficient_money` |
+| `ADJUST <id> <request_id> <n>` + adjustment (JSON) NUL reason | the counters (JSON); `bbs_insufficient_money` changes nothing |
+| `COUNTERS <id>` | the counters (JSON) |
+| `PERMS <id> <set> <clear> <request_id> <n>` + reason | `<before> <after>` |
+| `SET_ROLE <id> <set> <clear>` | `<before> <after>` |
+| `SET_2FA <id> <mode> [<n>]` [+ TOTP (JSON)] | |
+| `VERIFY_2FA <id> <n>` + code | `incorrect_totp_token` |
+| `RESTORE <id> <n>` + userec_t | the account as the backup has it, but password and 2FA |
+| `SET_SETTINGS <id> <n>` + change (JSON) | |
+| `SET_REGISTRATION <id> <n>` + change (JSON) NUL reason | `<before> <after>` userlevel |
+| `WHO_HAD <name> <time>` | the ID then, 0 if none |
+| `BACKUP [name]` | the directory of a Pebble checkpoint |
+| `METRICS`, `PING` | |
+
+## Import
+
+The first start of person.svc (no `'I'` in person.db) imports the
+accounts of `.PASSWDS` of an older site, before it serves: each gets a
+person, oldest (firstlogin) first (about 4 minutes for 2M accounts, in
+batches synced to person.db), and its record. A person kept from an earlier
+run that stopped (the same name and firstlogin) is taken again. Then it
+writes the table of legacy slots and marks person.db imported; `.PASSWDS`
+is never read again. An account that cannot be imported (a bad or taken
+name) stops person.svc: it is logged and written to
+`legacy_slots.problems`; fix `.PASSWDS` and start again, or start with
+`-import-force` to leave such accounts out. A site without `.PASSWDS` only
+gets the mark if person.db has no persons yet (a new site); else it is
+refused (wrong BBSHOME, `.PASSWDS` not put back) unless `-import-force`.
+
+The table (`$BBSHOME/db/person.db/legacy_slots`, package `legacyslots`,
+read in C by `common/bbs/legacy_slots.c`) is frozen: a header ("PTTSLOTS",
+version, count) and, for each slot from 1, the person ID and firstlogin it
+held (8 bytes; about 16 MB for 2M slots). Only converters read it: an old
+`user_t` is the person of its slot if the firstlogin is the same; what
+keeps only the slot (an anonymous post) is the person of the slot if made
+by then. person.db of layout 4 kept every holder of a slot (`'u'`):
+those the table does not have (deleted accounts whose slot was reused)
+go to `legacy_slots.history`, which the Go readers (package
+`legacyslots`) take too, before `'u'` is dropped.
+
+## Logins
+
+The web logs in through person.svc (Lemmy's `Login` and `login_token`):
+`LOGIN` checks the password and the 2FA as the BBS does (libcmbbs) and
+returns a JWT (HS256, key in `etc/person.svc.key`, made if none); `AUTH`
+tells whose a JWT is. Deviations from Lemmy:
+
+- `sub` is the person ID; there is no local_user ID of its own.
+- Only the SHA-256 of a JWT is kept, so a copy of person.db logs nobody in.
+- A login ends when the password changes, the account is purged, banned
+  (no userlevel) or given to another person, or after 90 days unused.
+- 2FA is asked at login only; the web has no `U_2FA_NEWIP`. The staff
+  (`PERM_SYSOP`, `PERM_ACCOUNTS`, `PERM_BOARDS`, `PERM_BBSADM`,
+  `PERM_POLICE_MAN`, `PERM_ACCTREG`) must have 2FA (`bbs_totp_required`).
+- 10 failures in a row lock the account for 15 minutes
+  (`bbs_account_locked`), wherever they come from (`VERIFY_2FA` too); a
+  try is counted before it is checked, so tries at once cannot pass it.
+  Limits by IP are for the API server in front.
+- Logins are written to `logins.bad` as those of telnet.
+
+| Request | Reply |
+|---|---|
+| `LOGIN <n>` + userid NUL password NUL totp NUL ip NUL user_agent | the JWT; `incorrect_login`, `missing_totp_token`, `incorrect_totp_token`, `site_ban`, `bbs_account_locked`, `bbs_totp_required` |
+| `AUTH <n>` + jwt | who (JSON); `not_logged_in` |
+| `LOGOUT <n>` + jwt | |
+| `LIST_LOGINS <id>` | the logins (JSON) |
+| `REVOKE_ALL <id>` | how many ended |
+
+### Telnet
+
+logind and mbbsd check passwords and 2FA codes through person.svc too, so failures on telnet and the web lock the same
+account; without an answer from person.svc nobody logs in. They log the
+attempts themselves (no JWT). Telnet keeps `U_2FA_NEWIP` and does not ask
+the staff for 2FA. Checks of the password inside a session (e.g. before
+changing settings) stay in mbbsd.
+
+| Request | Reply |
+|---|---|
+| `CHECK_LOGIN <n>` + userid NUL password NUL ip | `ok <id>`, or `2fa <nonce>`; `incorrect_login`, `bbs_account_locked` |
+| `CHECK_TOTP <nonce> <n>` + code | `ok <id>`; `incorrect_totp_token`, `not_logged_in` (nonce unknown, used up or older than 5 minutes) |
+
+## person.ctl
+
+```
+person.ctl ping | metrics
+person.ctl get <id>; person.ctl who <userid>
+person.ctl backup [name]; person.ctl verify-backup <dir>
+person.ctl daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]
+person.ctl login <userid> [totp] < password; person.ctl auth < jwt
+person.ctl logins <userid>; person.ctl revoke <userid>
+person.ctl restart
+```
+
+## Backup
+
+`core/` holds the accounts, the most important data of the site; it is
+backed up daily as the other services are. `sessions/` is not (by design:
+see Storage).
+
+```
+40 4 * * *  bin/person.ctl daily-backup      # crontab, [backup] of etc/person.svc.conf
+```
+
+`daily-backup` asks person.svc for a Pebble checkpoint of `core/` (`BACKUP
+daily-YYYYMMDD-HHMM`, online) in `db/person.db/backup/`, adds a copy of
+`legacy_slots` (frozen, outside `core/`), copies it to `dest` with the
+tables of the last copy hard-linked, verifies it on the days of `verify`
+(read only: the persons decode, the layout, the name indexes and records
+and legacy slots point at persons of the right kind), points `latest` at
+it and prunes the daily-* backups (`keep`, `keep_local`).
+`util/dailybackup.sh` archives `backup/person/latest` monthly.
+
+To put one back: stop person.svc, move `db/person.db/core` away, copy the
+backup as `db/person.db/core`, move `legacy_slots` out of it (into
+`db/person.db/` if that has none), start person.svc. The logins stay.

@@ -1078,7 +1078,6 @@ static void
 ChessInitUser(ChessInfo* info)
 {
     char	      userid[2][IDLEN + 1];
-    const userinfo_t* uinfo;
     userec_t          urec;
 
     switch (info->mode) {
@@ -1090,7 +1089,7 @@ ChessInitUser(ChessInfo* info)
 	case CHESS_MODE_VERSUS:
 	    STRLCPY(userid[0], cuser.userid);
 	    {
-		const char *mate = getuserid(currutmp->destunum);
+		const char *mate = getuserid(currutmp->destperson);
 		STRLCPY(userid[1], mate ? mate : "");
 	    }
 	    break;
@@ -1099,16 +1098,10 @@ ChessInitUser(ChessInfo* info)
 	    return;
     }
 
-    uinfo = search_ulist_userid(userid[0]);
-    if (uinfo)
-	info->actions->init_user(uinfo, &info->user1);
-    else if (getuser(userid[0], &urec))
+    if (getuser(userid[0], &urec))
 	info->actions->init_user_rec(&urec, &info->user1);
 
-    uinfo = search_ulist_userid(userid[1]);
-    if (uinfo)
-	info->actions->init_user(uinfo, &info->user2);
-    else if (getuser(userid[1], &urec))
+    if (getuser(userid[1], &urec))
 	info->actions->init_user_rec(&urec, &info->user2);
 }
 

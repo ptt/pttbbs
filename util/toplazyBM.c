@@ -82,10 +82,9 @@ int main(void)
     if (chdir(BBSHOME) != 0)
 	exit(1);
     attach_SHM();
+    require_person_svc();
     numboards = num_boards();
 
-    if(passwd_init())
-	exit(1);      
 
     memcpy(allbrd,bcache,numboards*sizeof(boardheader_t));
 
@@ -128,13 +127,11 @@ int main(void)
 	   ) continue;
 
 	for (int m = 0; m < MAX_BMs; m++) {
-	    int uid = allbrd[i].moderators[m].unum;
-	    if (uid <= 0 || uid > MAX_USERS)
+	    uint32_t person = user_person(&allbrd[i].moderators[m]);
+	    int uid = (int)person;
+	    if (uid <= 0)
 		continue;
 	    if (passwd_query(uid, &xuser) != 0)
-		continue;
-	    if (allbrd[i].moderators[m].firstlogin != 0 &&
-		xuser.firstlogin != allbrd[i].moderators[m].firstlogin)
 		continue;
 
 	    const char *mid = xuser.userid[0] ? xuser.userid : getuserid(uid);
@@ -164,7 +161,10 @@ int main(void)
 		    bms[index].flag = 1;
 		    flag = 1;
                     // NOTE: 好像不改也無所謂，目前拔 BM 是自動的。
-		    passwd_update(bmid, &xuser);
+		    bof_bbs_set_perms_t req = {
+			.person.bbs_local_user = bof_bbs_local_user(bmid, xuser.firstlogin),
+			.clear = PERM_BM, .reason = "toplazyBM" };
+		    bof_bbs_set_perms(NULL, &req, NULL);
 		}
 		j++;
 	    }
@@ -190,8 +190,9 @@ int main(void)
 	    // Remove lazy BMs from moderators array
 	    int mod_idx = 0;
 	    for (int m = 0; m < MAX_BMs; m++) {
-		if (allbrd[i].moderators[m].unum > 0) {
-		    const char *uname = getuserid(allbrd[i].moderators[m].unum);
+		// Entries by person ID have PERSON_TAG (unum < 0).
+		if (allbrd[i].moderators[m].unum != 0) {
+		    const char *uname = getuserid(user_person(&allbrd[i].moderators[m]));
 		    int removed = 0;
 		    for (k = 0; k < index; k++) {
 			if (bms[k].flag && uname && strcasecmp(uname, bms[k].bmname) == 0) {

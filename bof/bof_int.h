@@ -62,6 +62,19 @@ const struct bof_mailbox_ops_t *bof_mailbox_get(void **ctx);
 bof_error_t bof_person_fail(const char *what, const char *userid,
                             const char *why);
 
+/* The person ID of p, what the utmp, friend.svc and the moderators of
+ * boards know it by; 0 if none. Callers that fill only bbs_local_user
+ * (mbbsd once did) still name the account by its low 32 bits. */
+static inline uint32_t
+bof_person_key(const bof_person_t *p)
+{
+    if (!p)
+        return 0;
+    if (p->id > 0)
+        return (uint32_t)p->id;
+    return (uint32_t)(p->bbs_local_user & 0xffffffffu);
+}
+
 /* Mails (mail.c). */
 static inline const char *
 bof_actor_name(const bof_actor_t *actor)
@@ -75,5 +88,8 @@ int bof_find_mail_record(const bof_private_message_ref_t *pm, char *dir,
 
 /* Whether the post is hidden as its list has it now (storage.c). */
 int bof_post_hidden_now(const bof_post_ref_t *post);
+
+// The counters of the record u (bof_bbs_counters_into() backwards).
+void bof_counters_of(const userec_t *u, bof_bbs_counters_t *c);
 
 #endif /* BOF_BOF_INT_H */

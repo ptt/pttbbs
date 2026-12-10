@@ -119,7 +119,7 @@ mail_ziphome(const char *userid, const char *rcpt)
     return mailsvc_request(header, -1, 0);
 }
 
-/* Returns the uid (> 0) of userid, or < 1 if there is no such user. The
+/* Returns the person ID (> 0) of userid, or < 1 if there is no such user. The
  * userid as registered goes to out_userid (IDLEN + 1 bytes), and whether
  * the user rejects mails from outside to out_rejects. */
 int
@@ -136,12 +136,22 @@ get_mail_user(const char *userid, char *out_userid, int *out_rejects)
 }
 
 /* Finds the firstlogin of the account of userid, which tells it from the
- * accounts of that userid before; returns the uid as get_mail_user(). */
+ * accounts of that userid before; returns as get_mail_user(). */
 int
 get_user_firstlogin(const char *userid, uint32_t *out_firstlogin)
 {
     userec_t xuser;
-    int uid = passwd_load_user(userid, &xuser);
+    person_shm_entry_t e;
+    int uid;
+
+    // published is firstlogin: no person.svc call when the SHM has it.
+    if ((uid = (int)person_shm_find_name(userid, &e)) > 0) {
+        *out_firstlogin = (uint32_t)e.published;
+        return uid;
+    }
+    if (person_shm_ready())
+        return 0;
+    uid = passwd_load_user(userid, &xuser);
 
     if (uid < 1)
         return uid;

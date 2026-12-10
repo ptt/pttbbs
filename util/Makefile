@@ -16,12 +16,12 @@ CPROG_WITH_UTIL := \
 	account		deluserfile	\
 	expire		broadcast	\
 	topusr		\
-	toplazyBM	writemoney	\
+	toplazyBM	\
 	reaper		mailangel	\
 	userlist	\
 	angel		lottery		\
 	buildir		xchatd		\
-	uhash_loader	timecap_buildref showuser	\
+	timecap_buildref showuser	\
 	redir		permreport	setrole 	update_online \
 	addadmin	\
 	munin		useractive_munin	manscan	\

@@ -13,12 +13,12 @@ import (
 // foldUsers looks up user IDs case-insensitively, as the SHM does.
 type foldUsers fakeUsers
 
-func (f foldUsers) LookupUserid(userid string) (int, uint32, bool) {
+func (f foldUsers) LookupUserid(userid string) (uint32, uint32, bool) {
 	return fakeUsers(f).LookupUserid(strings.ToLower(userid))
 }
 
-func (f foldUsers) LookupUsernum(usernum int) (string, uint32, bool) {
-	return fakeUsers(f).LookupUsernum(usernum)
+func (f foldUsers) LookupPersonName(id uint32) (string, bool) {
+	return fakeUsers(f).LookupPersonName(id)
 }
 
 func TestConvertParsedCommentsCaseChangedID(t *testing.T) {

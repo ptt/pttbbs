@@ -1,8 +1,7 @@
 #include "bbs.h"
 
 
-int total[MAX_USERS + 1];
-int *list;
+char (*list)[IDLEN + 1];    /* the userids of the angels */
 int count;
 char *mailto = NULL;
 char *mailfile = NULL;
@@ -37,40 +36,38 @@ int main(int argc, char* argv[]){
 }
 
 void readData(){
-    int i, j;
+    int id, cap = 0, r;
     userec_t user;
-    FILE* fp;
+    passwd_iter_t *it;
 
     attach_SHM();
+    require_person_svc();
 
-    fp = fopen(FN_PASSWD, "rb");
-    j = count = 0;
-    while (fread(&user, sizeof(userec_t), 1, fp) == 1) {
-	++j; /* j == uid */
-	if (user.userlevel & PERM_ANGEL) {
-	    ++count;
-	    ++total[j]; /* make all angel have total > 0 */
-	} else { /* don't have PERM_ANGEL */
-	    total[j] = INT_MIN;
+    if (!(it = passwd_iter_open()))
+	exit(1);
+    count = 0;
+    while ((r = passwd_iter_next(it, &id, &user)) > 0) {
+	if (!(user.userlevel & PERM_ANGEL))
+	    continue;
+	if (count == cap) {
+	    cap = cap ? cap * 2 : 1024;
+	    if (!(list = realloc(list, cap * sizeof(*list))))
+		exit(1);
 	}
+	strlcpy(list[count++], user.userid, sizeof(list[0]));
     }
-    fclose(fp);
-
-    list = (int *) malloc(count * sizeof(int));
-    j = 0;
-    for (i = 1; i <= MAX_USERS; ++i)
-	if (total[i] > 0) {
-	    list[j] = i;
-	    ++j;
-	}
+    passwd_iter_close(it);
+    // Not only some of the angels.
+    if (r < 0) {
+	fprintf(stderr, "accounts: %s\n", person_svc_last_error());
+	exit(1);
+    }
 }
 
 void sendResult(){
     int i;
-    for (i = 0; i < count; ++i) {
-	mailUser(SHM->userid[list[i] - 1]);
-//	printf("%s\n", SHM->userid[list[i] - 1]);
-    }
+    for (i = 0; i < count; ++i)
+	mailUser(list[i]);
 }
 
 void mailUser(char *userid)

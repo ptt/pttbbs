@@ -4,12 +4,12 @@
 #include "var.h"
 
 // Takes a deleted account off the moderators of the boards and drops what
-// the services keep of it (through BoF), before its uid and ID go to new
-// accounts.
+// the services keep of it (through BoF), before its userid goes to a new
+// account.
 static void
-purge_person(int unum, const char *userid)
+purge_person(int id, const userec_t *u)
 {
-    bof_bbs_purge_person_t req = { .name = userid, .bbs_usernum = unum };
+    bof_bbs_purge_person_t req = { .name = u->userid, .bbs_person = (uint32_t)id };
     bof_bbs_purge_person(NULL, &req);
 }
 
@@ -29,79 +29,44 @@ int check_free(void *data GCC_UNUSED, int n GCC_UNUSED, userec_t *u)
     return 0;
 }
 
-int check(void *data GCC_UNUSED, int n, userec_t *u) {
-    int64_t d;
-    char buf[256];
+// Whether u is a guest account not logged in for MAX_GUEST_LIFE.
+static int
+expired(const userec_t *u)
+{
+    // ignore regged, violate-law, sysop and exempt accounts.
+    if (u->userlevel & (PERM_LOGINOK | PERM_VIOLATELAW | PERM_SYSOP | PERM_XEMPT))
+	return 0;
+    return time4_diff(now, u->lastlogin) > MAX_GUEST_LIFE;
+}
 
-    if (u->userid[0] == 0 && u->userid[1])
-    {
-	// expired user, clean record!
-	syslog(LOG_ERR, "reset record (%d)", n+1);
-	memset(u, 0, sizeof(userec_t));
-	passwd_update(n+1, u);
+int check(void *data GCC_UNUSED, int n, userec_t *u) {
+    char buf[256];
+    userec_t fresh;
+    int unum;
+
+    if (u->userid[0] == '\0')
+	return 0;
+    if (!is_validuserid(u->userid)) {
+	syslog(LOG_ERR, "bad userid(%d): %s", n, u->userid);
 	return 0;
     }
+    if (!expired(u))
+	return 0;
 
-    if(u->userid[0] != '\0') {
-	if(!is_validuserid(u->userid)) {
-	    syslog(LOG_ERR, "bad userid(%d): %s", n, u->userid);
-	    u->userid[0] = '\0';
-	} else {
-	    // test PASSWD synchronization
-	    /*
-	    int unum = searchuser(u->userid, u->userid);
-	    if (unum == 0)
-	    {
-		STRLCPY(buf, ctime4(&u->lastlogin));
-		syslog(LOG_NOTICE, "invalid user record (%d): %s (%s) %s", n+1, 
-			u->userid, (u->userlevel & PERM_LOGINOK) ? "regok" : "unreg",
-			buf
-			);
-		u->userid[0] = '\0';
-		passwd_update(n+1, u);
-	    }
-	    return 0;
-	    */
-
-	    d = time4_diff(now, u->lastlogin);
-
-	    // ignore regged accounts now.
-	    if (u->userlevel & PERM_LOGINOK)
-		return 0;
-            // ignore violate-law accounts
-	    if (u->userlevel & PERM_VIOLATELAW)
-		return 0;
-	    if (u->userlevel & PERM_SYSOP)
-		return 0;
-	    if (u->userlevel & PERM_XEMPT)
-		return 0;
-
-	    // if((d > MAX_GUEST_LIFE && (u->userlevel & PERM_LOGINOK) == 0) 
-	    // || (d > MAX_LIFE && (u->userlevel & PERM_XEMPT) == 0)) {
-	    if(d > MAX_GUEST_LIFE) {
-		/* expired */
-		int unum;
-		
-		unum = searchuser(u->userid, u->userid);
-		STRLCPY(buf, ctime4(&u->lastlogin));
-		if (unum != n+1)
-		{
-		    syslog(LOG_NOTICE, "out-of-sync user(%d/%d): %s %s", unum, n, 
-			    u->userid, buf);
-		} 
-		else if (unum != 0)
-		{
-		    syslog(LOG_NOTICE, "kill user(%d): %s %s", unum, u->userid, buf);
-		    purge_user_account(unum, u->userid, "CLEAN(EXPIRE)");
-		    purge_person(unum, u->userid);
-		} else {
-		    syslog(LOG_NOTICE, "clean user(%d): %s %s", n+1, u->userid, buf);
-		    purge_user_account(n+1, u->userid, "CLEAN(CLEAR)");
-		    purge_person(n+1, u->userid);
-		}
-	    }
-	}
+    unum = searchuser(u->userid, u->userid);
+    STRLCPY(buf, ctime4(&u->lastlogin));
+    if (unum != n) {
+	syslog(LOG_NOTICE, "out-of-sync user(%d/%d): %s %s", unum, n,
+	       u->userid, buf);
+	return 0;
     }
+    // u is from a page read long ago: it may have logged in since.
+    if (passwd_query(n, &fresh) != 0 ||
+	strcasecmp(fresh.userid, u->userid) != 0 || !expired(&fresh))
+	return 0;
+    syslog(LOG_NOTICE, "kill user(%d): %s %s", n, u->userid, buf);
+    if (purge_user_account(n, u->userid, "CLEAN(EXPIRE)") == 0)
+	purge_person(n, u);
     return 0;
 }
 
@@ -139,8 +104,11 @@ int check_last_login(void *data GCC_UNUSED, int n, userec_t *u) {
 
         printf(" 已修正登入日期為: %s\n", ctime4(&u->lastlogin));
 
-        // flush
-        passwd_update(n+1, u);
+        bof_bbs_adjust_t a = {
+            .person.bbs_local_user = bof_bbs_local_user(n, u->firstlogin),
+            .set = BOF_BBS_SET_LASTLOGIN,
+            .lastlogin = time4_to_time(u->lastlogin) };
+        bof_bbs_adjust(NULL, &a, NULL);
     }
 
     return 0;
@@ -154,9 +122,11 @@ int main(void)
     chdir(BBSHOME);
 
     attach_SHM();
-    if(passwd_init())
-	exit(1);
-    passwd_apply(NULL, check);
+    require_person_svc();
+    if (passwd_apply(NULL, check) < 0) {
+	syslog(LOG_ERR, "accounts: %s", person_svc_last_error());
+	return 1;
+    }
     // passwd_apply(NULL, check_free);
     // printf("free accounts=%d\n", free_accs);
     

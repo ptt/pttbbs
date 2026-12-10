@@ -1,0 +1,298 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package store
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.now = func() time.Time { return time.Unix(2000000000, 0) }
+	return s
+}
+
+func TestAccountLifecycle(t *testing.T) {
+	s := open(t)
+	a, err := s.CreateAccount("Alice", 100, []byte("rec-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID != 1 {
+		t.Fatalf("first id %d", a.ID)
+	}
+	if _, err := s.CreateAccount("alice", 200, nil); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("same name: %v", err)
+	}
+	if id, _ := s.ByName("ALICE"); id != a.ID {
+		t.Fatalf("by name %d", id)
+	}
+	if rec, _ := s.Local(a.ID); string(rec) != "rec-a" {
+		t.Fatalf("local %q", rec)
+	}
+
+	if _, err := s.Rename(a.ID, "Alicia"); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := s.ByName("alice"); id != 0 {
+		t.Fatalf("old name still %d", id)
+	}
+
+	old, rec, err := s.Purge(a.ID)
+	if err != nil || old.Name != "Alicia" || string(rec) != "rec-a" {
+		t.Fatalf("purge %+v %q %v", old, rec, err)
+	}
+	p, _ := s.Get(a.ID)
+	if p.Deleted == 0 {
+		t.Fatal("not deleted")
+	}
+	if rec, _ := s.Local(a.ID); rec != nil {
+		t.Fatal("local kept")
+	}
+	// The name is free again, and IDs are not reused.
+	b, err := s.CreateAccount("Alicia", 300, nil)
+	if err != nil || b.ID != 2 {
+		t.Fatalf("again %+v %v", b, err)
+	}
+	if _, _, err := s.Purge(a.ID); !errors.Is(err, ErrDeleted) {
+		t.Fatalf("purge twice: %v", err)
+	}
+}
+
+func TestAnonymousLegacy(t *testing.T) {
+	s := open(t)
+	if _, err := s.CreateAccount("someone", 70, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAccount("other", 80, nil); err != nil {
+		t.Fatal(err)
+	}
+	n1, _ := s.Anonymous("nick name")
+	n2, _ := s.Anonymous("nick name")
+	l1, _ := s.Legacy("OldOne")
+	l2, _ := s.Legacy("oldone")
+	if n1 == 0 || n1 != n2 || l1 == 0 || l1 != l2 || n1 == l1 {
+		t.Fatalf("anonymous %d %d legacy %d %d", n1, n2, l1, l2)
+	}
+	var kinds []Kind
+	s.Persons(func(p *Person) bool { kinds = append(kinds, p.Kind); return true })
+	if len(kinds) != 4 || kinds[2] != KindAnonymous || kinds[3] != KindLegacy {
+		t.Fatalf("persons %v", kinds)
+	}
+}
+
+func TestReopen(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CreateAccount("a", 1, nil)
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if next, _ := s.NextID(); next != 2 {
+		t.Fatalf("next %d", next)
+	}
+}
+
+func TestNameHistory(t *testing.T) {
+	s := open(t)
+	clock := int64(2000000000)
+	s.now = func() time.Time { return time.Unix(clock, 0) }
+	a, _ := s.CreateAccount("neo", 1900000000, nil)
+	clock += 100
+	s.Rename(a.ID, "TheOne")
+	clock += 100
+	b, _ := s.CreateAccount("neo", uint32(clock), nil)
+	clock += 100
+	s.Purge(b.ID)
+
+	uses, err := s.NameHistory("NEO")
+	if err != nil || len(uses) != 2 {
+		t.Fatalf("history %+v %v", uses, err)
+	}
+	if uses[0].ID != a.ID || uses[0].Since != 1900000000 || uses[0].Until != 2000000100 {
+		t.Fatalf("first %+v", uses[0])
+	}
+	if uses[1].ID != b.ID || uses[1].Until != 2000000300 {
+		t.Fatalf("second %+v", uses[1])
+	}
+	for _, c := range []struct {
+		t    int64
+		want uint32
+	}{{1800000000, 0}, {1950000000, a.ID}, {2000000150, 0}, {2000000250, b.ID}, {2000000400, 0}} {
+		if got, _ := s.WhoHad("neo", c.t); got != c.want {
+			t.Errorf("WhoHad(neo, %d) = %d, want %d", c.t, got, c.want)
+		}
+	}
+	if got, _ := s.WhoHad("theone", 2000000500); got != a.ID {
+		t.Errorf("WhoHad(theone) = %d", got)
+	}
+}
+
+func TestRegistrations(t *testing.T) {
+	s := open(t)
+	s.AddRegistration(100, 1, "1.1.1.1")
+	s.AddRegistration(200, 2, "1.1.1.1")
+	s.AddRegistration(300, 3, "2.2.2.2")
+	if all, ip, _ := s.Registrations(150, "1.1.1.1"); all != 2 || ip != 1 {
+		t.Fatalf("since 150: %d %d", all, ip)
+	}
+	s.PruneRegistrations(250)
+	if all, _, _ := s.Registrations(0, ""); all != 1 {
+		t.Fatalf("after prune: %d", all)
+	}
+}
+
+func TestMoney(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("rich", 1, nil)
+	if _, ok, _ := s.Money(a.ID); ok {
+		t.Fatal("balance before any")
+	}
+	s.SetMoney(a.ID, 100)
+	if old, now, err := s.AddMoney(a.ID, -30, false); err != nil || old != 100 || now != 70 {
+		t.Fatalf("debit %d %d %v", old, now, err)
+	}
+	if _, now, err := s.AddMoney(a.ID, -100, false); !errors.Is(err, ErrInsufficient) || now != 70 {
+		t.Fatalf("short debit %d %v", now, err)
+	}
+	if _, now, _ := s.AddMoney(a.ID, -100, true); now != 0 {
+		t.Fatalf("clamped %d", now)
+	}
+	s.Purge(a.ID)
+	if _, ok, _ := s.Money(a.ID); ok {
+		t.Fatal("balance kept after purge")
+	}
+}
+
+func TestAdjust(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("bad", 1, nil)
+	from := &Counters{Money: 100, Moderation: Moderation{Badpost: 2}, Activity: Activity{NumPosts: 10, NumLoginDays: 5}}
+	// A bad post and its fine at once.
+	adj := &Adjustment{Money: -50, Badpost: 1, NumPosts: -1}
+	now := int64(2000000000)
+	adj.Set.TimeRemoveBadpost = &now
+	c, err := s.Adjust(a.ID, adj, from)
+	if err != nil || c.Money != 50 || c.Badpost != 3 || c.NumPosts != 9 || c.NumLoginDays != 5 || c.TimeRemoveBadpost != now {
+		t.Fatalf("adjust %+v %v", c, err)
+	}
+	// Too large a fine changes nothing, not even the bad post.
+	if _, err := s.Adjust(a.ID, &Adjustment{Money: -500, Badpost: 1}, nil); !errors.Is(err, ErrInsufficient) {
+		t.Fatalf("short fine: %v", err)
+	}
+	c, _ = s.Counters(a.ID, nil)
+	if c.Badpost != 3 || c.Money != 50 {
+		t.Fatalf("after short %+v", c)
+	}
+	// Counters stay in range; from is used only the first time.
+	c, _ = s.Adjust(a.ID, &Adjustment{Badpost: 1000, NumPosts: -100}, &Counters{Money: 9999})
+	if c.Badpost != 255 || c.NumPosts != 0 || c.Money != 50 {
+		t.Fatalf("range %+v", c)
+	}
+}
+
+func TestRegistrationText(t *testing.T) {
+	s := open(t)
+	e := Text("a\xa4\xa4@b")
+	r, b, a, err := s.ChangeRegistration(7, &RegistrationChange{Email: &e, Clear: 010}, &Registration{Realname: Text("\xa7d")}, 011)
+	if err != nil || b != 011 || a != 001 {
+		t.Fatalf("change %o %o %v", b, a, err)
+	}
+	got, _ := s.Registration(7, nil)
+	if string(got.Email) != string(e) || string(got.Realname) != "\xa7d" || string(r.Email) != string(e) {
+		t.Fatalf("round trip %q %q", got.Email, got.Realname)
+	}
+}
+
+func TestLayoutDropsLedger(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db.Set(append(idKey('L', 1), 0, 0, 0, 0), []byte("old"), nil)
+	s.db.Set(idKey('l', 1), []byte{localVersion, 'x'}, nil)
+	s.db.Set(append(idKey('u', 5), 0, 0, 0, 1), []byte{0, 0, 0, 1}, nil)
+	s.db.Set([]byte{'v'}, []byte{2, 0, 0, 0}, nil)
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, closer, err := s.db.Get(append(idKey('L', 1), 0, 0, 0, 0)); err == nil {
+		closer.Close()
+		t.Fatal("ledger kept")
+	}
+	if rec, _ := s.Local(1); rec != nil {
+		t.Fatal("record of layout 2 kept")
+	}
+	// Who held the slots stays until the import has written it down.
+	var got []uint32
+	s.SlotHistory(func(slot, fl, id uint32) { got = append(got, slot, fl, id) })
+	if fmt.Sprint(got) != "[5 1 1]" {
+		t.Fatalf("slot history %v", got)
+	}
+	if err := s.DropSlotHistory(); err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	s.SlotHistory(func(slot, fl, id uint32) { got = append(got, slot) })
+	if got != nil {
+		t.Fatal("slot history kept")
+	}
+}
+
+func TestImported(t *testing.T) {
+	s := open(t)
+	if ok, err := s.Imported(); ok || err != nil {
+		t.Fatalf("new %v %v", ok, err)
+	}
+	s.SetImported()
+	if ok, _ := s.Imported(); !ok {
+		t.Fatal("not marked")
+	}
+}
+
+func TestAdjustMoneyBeforeZero(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("poor", 1, nil)
+	c, err := s.Adjust(a.ID, &Adjustment{Money: 5}, &Counters{})
+	if err != nil || c.MoneyBefore == nil || *c.MoneyBefore != 0 || c.Money != 5 {
+		t.Fatalf("adjust %+v %v", c, err)
+	}
+}
+
+func TestTransfer(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("payer", 1, nil)
+	b, _ := s.CreateAccount("bob", 1, nil)
+	c, _ := s.CreateAccount("carol", 1, nil)
+	s.SetMoney(a.ID, 100)
+	if _, _, err := s.Transfer(a.ID, 101, []uint32{b.ID}, 90); !errors.Is(err, ErrInsufficient) {
+		t.Fatalf("short: %v", err)
+	}
+	before, after, err := s.Transfer(a.ID, 100, []uint32{b.ID, c.ID, b.ID}, 45)
+	if err != nil || before[0] != 100 || after[0] != 0 || after[3] != 90 || before[3] != 45 {
+		t.Fatalf("transfer %v %v %v", before, after, err)
+	}
+	if m, _, _ := s.Money(b.ID); m != 90 {
+		t.Fatalf("bob %d", m)
+	}
+	if m, _, _ := s.Money(c.ID); m != 45 {
+		t.Fatalf("carol %d", m)
+	}
+}

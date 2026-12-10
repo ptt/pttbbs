@@ -108,7 +108,8 @@ int main(int argc, char *argv[])
         assert(list.cb == sizeof(list));
         printf("angels=%d\n", list.angels);
         for (i = 0; i < list.angels; i++) {
-            printf("%3d. %s\n", i + 1, getuserid(list.uids[i]));
+            const char *id = getuserid(list.uids[i]);
+            printf("%3d. %s\n", i + 1, id ? id : "(unknown)");
         }
     } else {
         if (toread(fd, &req, sizeof(req)) != sizeof(req)) {

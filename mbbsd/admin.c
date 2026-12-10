@@ -44,13 +44,33 @@ static int retrieve_backup(userec_t *user)
     char    dst[PATHLEN];
     char    ans;
 
+    // BBS: only a sysop gives PERM_SYSOP back (or takes it away).
+    if ((user->userlevel & PERM_SYSOP) && !HasUserPerm(PERM_SYSOP)) {
+	vmsg("只有站長能還原站長權限");
+	return -1;
+    }
+
     if ((uid = searchuser(user->userid, user->userid))) {
-	userec_t orig;
-	passwd_sync_query(uid, &orig);
-	STRLCPY(user->pw_fhash, orig.pw_fhash);
-	STRLCPY(user->pw_bhash, orig.pw_bhash);
-	setumoney(uid, user->money);
-	passwd_sync_update(uid, user);
+	userec_t cur;
+
+	// A backup of an older account of the same name (0: from before IDs).
+	if (user->person_id && user->person_id != (uint32_t)uid) {
+	    vmsg("備份的帳號不是現在這個帳號");
+	    return -1;
+	}
+	if (!HasUserPerm(PERM_SYSOP) && passwd_query(uid, &cur) == 0 &&
+	    (cur.userlevel & PERM_SYSOP)) {
+	    vmsg("只有站長能還原站長權限");
+	    return -1;
+	}
+	// The backup, but the password and 2FA of now, through bof.
+	bof_actor_t me = mbbsd_user_actor();
+	bof_person_ref_t ref = { .name = user->userid };
+	bof_error_t err = bof_bbs_restore_account(&me, &ref, user);
+	if (err != BOF_OK) {
+	    vmsgf("無法還原: %s", bof_error_name(err));
+	    return -1;
+	}
 	return 0;
     }
 
@@ -336,22 +356,42 @@ get_userec_filter(int row, userec_filter_t *uf)
 
 #define MAX_USEREC_FILTERS (5)
 
+// The next record of the accounts (it; *unum its person ID) or of a backup
+// of .PASSWDS (fp1; *unum its slot).
+static int
+next_user(FILE *fp1, passwd_iter_t *it, userec_t *u, int *unum)
+{
+    if (it)
+        return passwd_iter_next(it, unum, u) > 0;
+    return fread(u, sizeof(*u), 1, fp1) > 0 && (*unum)++ < MAX_USERS;
+}
+
+static void
+close_users(FILE *fp1, passwd_iter_t *it)
+{
+    if (fp1)
+        fclose(fp1);
+    passwd_iter_close(it);
+}
+
 static int
 search_key_user(const char *passwdfile, int mode)
 {
     userec_t        user;
     int             ch;
-    int             unum = 0;
-    FILE            *fp1 = fopen(passwdfile, "r");
+    int             unum = 0, count = 0;
+    int             current = (strcmp(passwdfile, FN_PASSWD) == 0);
+    passwd_iter_t   *it = current ? passwd_iter_open() : NULL;
+    FILE            *fp1 = current ? NULL : fopen(passwdfile, "r");
     char            friendfile[PATHLEN]="";
     const char	    *keymatch = NULL;
     int	            isCurrentPwd;
     userec_filter_t ufs[MAX_USEREC_FILTERS];
     size_t	    num_ufs = 0;
 
-    assert(fp1);
+    assert(fp1 || it);
 
-    isCurrentPwd = (strcmp(passwdfile, FN_PASSWD) == 0);
+    isCurrentPwd = current;
     clear();
     if (!mode) {
 	userec_filter_t *uf = &ufs[0];
@@ -370,22 +410,22 @@ search_key_user(const char *passwdfile, int mode)
     }
 
     if (!num_ufs) {
-	fclose(fp1);
+	close_users(fp1, it);
 	return 0;
     }
     const char *desc = ufs[0].desc(&ufs[0]);
     vs_hdr(desc);
 
     // <= or < ? I'm not sure...
-    while ((fread(&user, sizeof(user), 1, fp1)) > 0 && unum++ < MAX_USERS) {
+    while (next_user(fp1, it, &user, &unum)) {
 
 	// skip empty records
 	if (!user.userid[0])
 	    continue;
 
-	if (!(unum & 0xFF)) {
+	if (!(++count & 0xFF)) {
 	    vs_hdr(desc);
-	    prints("第 [%d] 筆資料\n", unum);
+	    prints("第 [%d] 筆資料\n", count);
 	    refresh();
 	}
 
@@ -400,7 +440,7 @@ search_key_user(const char *passwdfile, int mode)
 	}
         while (keymatch) {
 	    vs_hdr(desc);
-	    prints("第 [%d] 筆資料\n", unum);
+	    prints("第 [%d] 筆資料\n", count);
 	    refresh();
 
 	    user_display(&user, 1);
@@ -449,12 +489,12 @@ search_key_user(const char *passwdfile, int mode)
 	    if (ch == ' ')
 		break;
 	    if (ch == 'q' || ch == 'Q') {
-		fclose(fp1);
+		close_users(fp1, it);
 		return 0;
 	    }
 	    if (ch == 's' && !mode) {
 		if (retrieve_backup(&user) >= 0) {
-		    fclose(fp1);
+		    close_users(fp1, it);
 		    vmsg("已成功取用備份資料。");
 		    return 0;
 		} else {
@@ -464,7 +504,7 @@ search_key_user(const char *passwdfile, int mode)
 	}
     }
 
-    fclose(fp1);
+    close_users(fp1, it);
     return 0;
 }
 
@@ -675,10 +715,11 @@ b_mod_form_validator(const vform_def_t *def GCC_UNUSED, const void *data, void *
 {
     const b_mod_form_t *form = (const b_mod_form_t *)data;
     for (int i = 0; i < MAX_BMs; i++) {
-        if (form->moderator[i].unum <= 0)
+        // Entries by person ID have PERSON_TAG (unum < 0).
+        if (form->moderator[i].unum == 0)
             continue;
         for (int j = i + 1; j < MAX_BMs; j++) {
-            if (form->moderator[j].unum > 0 &&
+            if (form->moderator[j].unum != 0 &&
                 form->moderator[i].unum == form->moderator[j].unum) {
                 return "板主名單不可重複設定相同使用者";
             }
@@ -715,7 +756,7 @@ edit_board_moderators_form(boardheader_t *bh)
     memset(bh->moderators, 0, sizeof(bh->moderators));
     int count = 0;
     for (int i = 0; i < MAX_BMs; i++) {
-        if (form.moderator[i].unum > 0) {
+        if (form.moderator[i].unum != 0) {
             bh->moderators[count++] = form.moderator[i];
         }
     }
@@ -741,25 +782,20 @@ board_enable_moderator_perms(const boardheader_t *bh)
         (bh->gid == 1 ? PERM_GROUP_LEAD : PERM_GROUP_OP) : PERM_BM;
 
     for (int m = 0; m < MAX_BMs; m++) {
-        int uid = bh->moderators[m].unum;
+        uint32_t person = user_person(&bh->moderators[m]);
+        int uid = (int)person;
         userec_t u;
-        if (uid <= 0 || uid > MAX_USERS)
+        if (uid <= 0)
             continue;
 
-        // Go by the record on disk, also for the user's own: the session's
+        // Go by the stored record, also for the user's own: the session's
         // copy can differ (the SYSOP account's session-only permissions, or
         // check_moderators clearing the bit).
-        passwd_lock();
         if (passwd_query(uid, &u) != 0 || !u.userid[0] ||
-            // the entry of a deleted account whose uid was given to another
-            (bh->moderators[m].firstlogin &&
-             bh->moderators[m].firstlogin != u.firstlogin)) {
-            passwd_unlock();
+            u.person_id != person)
             continue;
-        }
 
-        if (currutmp && uid == currutmp->uid) {
-            passwd_unlock();
+        if (currutmp && person == currutmp->person_id) {
             // pwcu sets it in this session's copy too.
             int had = (u.userlevel & mask) != 0;
             if (pwcuBitEnableLevel(mask) != 0 || had)
@@ -770,13 +806,13 @@ board_enable_moderator_perms(const boardheader_t *bh)
             continue;
         }
 
-        if (u.userlevel & mask) {
-            passwd_unlock();
+        if (u.userlevel & mask)
             continue;
-        }
-        u.userlevel |= mask;
-        passwd_update(uid, &u);
-        passwd_unlock();
+        bof_bbs_set_perms_t req = {
+            .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+            .set = mask, .reason = bh->brdname };
+        if (bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+            continue;
         sendalert(u.userid, ALERT_PWD_PERM);
         post_auto_enable_perm(u.userid, mask, bh->brdname);
     }
@@ -1784,11 +1820,12 @@ give_money(void)
 
     vs_hdr("發錢中...");
     if (to_all) {
-	int             i, unum;
-	for (unum = SHM->number, i = 0; i < unum; i++) {
-	    if (bad_user_id(SHM->userid[i]))
+	uint32_t        pos = 0;
+	person_shm_entry_t e;
+	while (person_shm_next(&pos, &e)) {
+	    if (bad_user_id(e.userid))
 		continue;
-	    id = SHM->userid[i];
+	    id = e.userid;
 	    adm_give_id_money(id, money, tt);
             fprintf(fp2,"給 %s : %d\n", id, money);
             count++;

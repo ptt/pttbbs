@@ -15,7 +15,6 @@ getuser(const char *userid, userec_t *xuser)
 
     if ((uid = searchuser(userid, NULL))) {
 	passwd_sync_query(uid, xuser);
-	xuser->money = moneyof(uid);
     }
     return uid;
 }
@@ -37,7 +36,7 @@ getnewutmpent(const userinfo_t * up)
 	    memcpy(uentp, up, sizeof(userinfo_t));
 	    uentp->pid = up->pid;
 	    currutmp = uentp;
-	    add_to_utmp_user(p, uentp->uid);
+	    add_to_utmp_user(p, uentp->person_id);
 	    return;
 	}
     }
@@ -79,10 +78,10 @@ _count_logins_cb(userinfo_t *u, void *arg)
 }
 
 int
-count_logins(int uid, int show)
+count_person_logins(uint32_t person, int show)
 {
     count_logins_ctx_t ctx = { show, 0 };
-    utmp_apply_user(uid, _count_logins_cb, &ctx);
+    utmp_apply_person(person, _count_logins_cb, &ctx);
     return ctx.count;
 }
 
@@ -93,9 +92,8 @@ purge_utmp(userinfo_t * uentp)
         return;
     logout_friend_online(uentp);
     int uslot = get_utmp_slot(uentp);
-    int uid = uentp->uid;
-    if (uslot >= 0 && uid > 0)
-        remove_from_utmp_user(uslot, uid);
+    if (uslot >= 0)
+        remove_from_utmp_user(uslot, uentp->person_id);
     memset(uentp, 0, sizeof(userinfo_t));
     SHM->UTMPneedupdate = 1;
 }

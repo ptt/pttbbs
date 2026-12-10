@@ -28,18 +28,37 @@ type testUsers map[string]struct {
 	firstlogin uint32
 }
 
-func (u testUsers) LookupUserid(userid string) (int, uint32, bool) {
-	e, ok := u[userid]
-	return e.usernum, e.firstlogin, ok
+func (f testUsers) LookupUserid(userid string) (uint32, uint32, bool) {
+	u, ok := f[userid]
+	return uint32(u.usernum), u.firstlogin, ok
 }
 
-func (u testUsers) LookupUsernum(usernum int) (string, uint32, bool) {
-	for name, e := range u {
-		if e.usernum == usernum {
-			return name, e.firstlogin, true
+// The fake's person IDs are its old slots.
+func (f testUsers) LookupPersonName(id uint32) (string, bool) {
+	for name, u := range f {
+		if uint32(u.usernum) == id {
+			return name, true
 		}
 	}
-	return "", 0, false
+	return "", false
+}
+
+func (f testUsers) PersonOfAccount(usernum int, firstlogin uint32) (uint32, bool) {
+	for _, u := range f {
+		if u.usernum == usernum && u.firstlogin == firstlogin {
+			return uint32(usernum), true
+		}
+	}
+	return 0, false
+}
+
+func (f testUsers) PersonAt(usernum int, t int64) (uint32, bool) {
+	for _, u := range f {
+		if u.usernum == usernum && int64(u.firstlogin) <= t {
+			return uint32(usernum), true
+		}
+	}
+	return 0, false
 }
 
 // legacyRecord is a fileheader_t record as mbbsd writes it to .DIR.
@@ -168,7 +187,7 @@ func TestServerLegacyPosts(t *testing.T) {
 		t.Errorf("FETCH_POST_FILE - wrote a file")
 	}
 	p1 := get(1)
-	if p1.CreatorName != "userA" || p1.CreatorID != model.MakePersonID(1, 1600000000) || p1.CreatedAt != 1728000001 {
+	if p1.CreatorName != "userA" || p1.CreatorID != model.PersonOf(1) || p1.CreatedAt != 1728000001 {
 		t.Errorf("imported post 1: %+v", p1)
 	}
 	// Targets outside BBSHOME (or not regular files) are refused.

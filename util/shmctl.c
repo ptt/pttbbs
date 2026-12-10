@@ -96,7 +96,6 @@ int utmpnum(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 /* SHM->GV1 is upstream, SHM->GV2 is site local; off is from the start of SHM. */
 #define GV_ENTRY(gv, f) { #gv, #f, offsetof(SHM_t, gv.e.f) + \
     0 * sizeof(char[sizeof(((SHM_t *)0)->gv.e.f) == sizeof(int) ? 1 : -1]) }
-#pragma GCC diagnostic push
 static const struct {
     const char  *gv;
     const char  *name;
@@ -107,13 +106,14 @@ static const struct {
     GV_ENTRY(GV1, noonlineuser),
     GV_ENTRY(GV1, nWelcomes),
     GV_ENTRY(GV1, shutdown),
+    GV_ENTRY(GV1, person_svc),
 
     GV_ENTRY(GV2, site_version),
 };
 #undef GV_ENTRY
 
-_Static_assert(sizeof(((SHM_t *)0)->GV1) == 256 * sizeof(int), "GV1 overflow");
-_Static_assert(sizeof(((SHM_t *)0)->GV2) == 256 * sizeof(int), "GV2 overflow");
+_Static_assert(sizeof(((SHM_t *)0)->GV1) == 16 * sizeof(int), "GV1 overflow");
+_Static_assert(sizeof(((SHM_t *)0)->GV2) == 16 * sizeof(int), "GV2 overflow");
 
 static int *gv_var(int i)
 {
@@ -276,6 +276,7 @@ int start_services()
 {
     int err = 0;
     const char *services[] = {
+        "person",  // first: the others ask it about accounts
         "utmp", "friend", "search", "stat", "ipc",
         // Before mailer.svc, which delivers into it.
         IF_ENABLED(CONFIG_MAILBOX, "mailbox",)
@@ -318,6 +319,40 @@ int start_services()
     return err;
 }
 
+// Creates the SHM, or checks the one there; the person SHM is person.svc's.
+static void
+setup_shm(void)
+{
+    int is_new = 0;
+    SHM = create_shm(&is_new);
+    if (!SHM) {
+        fprintf(stderr, "Error: cannot create or attach SHM.\n");
+        exit(1);
+    }
+
+    // version 0: the SHM exists but was never initialized
+    if (is_new || SHM->version == 0) {
+        SHM->loaded = 0;
+        SHM->version = SHM_VERSION;
+        SHM->size    = sizeof(SHM_t);
+        SHM->GV1.e.person_svc = 1;  // person.svc keeps the accounts
+    }
+
+    if (SHM->version != SHM_VERSION || SHM->size != sizeof(SHM_t)) {
+        fprintf(stderr, "Error: SHM version %d size %d, want %d size %d.\n"
+                "Stop the BBS and remove the old SHM (%s) first.\n",
+                SHM->version, SHM->size, SHM_VERSION, (int)sizeof(SHM_t),
+                SHM_NAME);
+        exit(1);
+    }
+
+    if (!SHM->loaded) {
+        SHM->today_is[0] = '\0';
+        init_utmp_user();
+        SHM->loaded = 1;
+    }
+}
+
 static int
 do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
@@ -332,7 +367,6 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
             SHM->UTMPnumber = 0;
             SHM->UTMPneedupdate = 0;
             init_utmp_user();
-            SHM->number = 0;
             SHM->loaded = 0;
             SHM->today_is[0] = '\0';
         }
@@ -341,9 +375,8 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
     // The scratch of processes gone (tmp/ is only for scratch).
     printf("cleaning tmp/: %d removed\n", scratch_purge(stdout));
 
-    puts("loading uhash...");
-    system("bin/uhash_loader");
-
+    puts("setting up SHM...");
+    setup_shm();
     attach_SHM();
     init_utmp_user();
 
@@ -557,47 +590,6 @@ int rlpttcache(int argc GCC_UNUSED, char **argv GCC_UNUSED)
     return 0;
 }
 
-int iszero(void *addr, int size)
-{
-    char *a=(char*)addr;
-    int i;
-    for(i=0;i<size;i++)
-	if(a[i]!=0) return 0;
-    return 1;
-}
-
-#define TESTZERO(x,i) do { if(!iszero((&x), sizeof(x))) printf("%s is dirty(i=%d)\n",#x,i); } while(0);
-int testgap(int argc GCC_UNUSED, char **argv GCC_UNUSED)
-{
-    int i;
-    TESTZERO(SHM->gap_1,0);
-    TESTZERO(SHM->gap_2,0);
-    TESTZERO(SHM->gap_3,0);
-    TESTZERO(SHM->gap_4,0);
-    TESTZERO(SHM->gap_5,0);
-    TESTZERO(SHM->gap_6,0);
-    TESTZERO(SHM->gap_7,0);
-    TESTZERO(SHM->gap_8,0);
-    TESTZERO(SHM->gap_9,0);
-    TESTZERO(SHM->gap_10,0);
-    TESTZERO(SHM->gap_11,0);
-    TESTZERO(SHM->gap_12,0);
-    TESTZERO(SHM->gap_13,0);
-    TESTZERO(SHM->gap_14,0);
-    TESTZERO(SHM->gap_15,0);
-    TESTZERO(SHM->gap_16,0);
-    TESTZERO(SHM->gap_17,0);
-    TESTZERO(SHM->gap_18,0);
-    TESTZERO(SHM->gap_19,0);
-    for(i=0; i<USHM_SIZE; i++) {
-	TESTZERO(SHM->uinfo[i].gap_1,i);
-	TESTZERO(SHM->uinfo[i].gap_2,i);
-	TESTZERO(SHM->uinfo[i].gap_3,i);
-	TESTZERO(SHM->uinfo[i].gap_4,i);
-    }
-    return 0;
-}
-
 int showstat(int argc GCC_UNUSED, char *argv[])
 {
     int i;
@@ -742,7 +734,7 @@ struct Cmd {
     {utmpwatch,  "utmpwatch",  "to see if busystate is always 1 then fix it"},
 
     {dummy,      "\b\b\b\bShow info:", ""},
-    {utmpnum,    "utmpnum",    "print SHM->number for snmpd"},
+    {utmpnum,    "utmpnum",    "print the number of online users for snmpd"},
     {utmpstatus, "utmpstatus", "list utmpstatus"},
     {listpid,    "listpid",    "list all pids of mbbsd"},
     {listbrd,    "listbrd",    "list board info in SHM. Options: [board-id]"},
@@ -751,12 +743,11 @@ struct Cmd {
     {usermode,   "usermode",   "list #users in the same mode"},
     {showstat,   "showstat",   "show statistics. Options: [-c: clear stats]"},
     {showfilms,  "showfilms",  "list the films of the moving board (* last_usong). Options: [n: show film n]"},
-    {testgap,    "testgap",    "test SHM->gap zeroness"},
 
     {dummy,      "\b\b\b\bMisc:", ""},
     {showglobal, "showglobal", "show GV1/GV2 variables"},
     {setglobal,  "setglobal",  "set a GV1/GV2 variable. Options: [-h: see full usage]"},
-    {SHMinit,    "init",       "initialize: calling uhash_loader to set up SHM, reload bcache, and start services"},
+    {SHMinit,    "init",       "initialize: set up SHM, reload bcache, and start services"},
     {SHMreset,   "reset",      "reset SHM in-place (wipe uinfo/utmp/uhash and re-initialize without recreating SHM)"},
     {SHMrebuild_utmp, "rebuild_utmp", "rebuild utmp_user table in-place from active sessions without kicking users"},
     {NULL, NULL, NULL}
@@ -786,6 +777,9 @@ int main(int argc, char **argv)
     }
 
     bool do_init = (cmd[i].func == SHMinit || cmd[i].func == SHMreset);
+    // These fix or show person_svc of SHM made for other programs.
+    if (cmd[i].func == setglobal || cmd[i].func == showglobal)
+	shm_check_person_svc = 0;
     if (!do_init) {
 	attach_SHM();
 	resolve_garbage();

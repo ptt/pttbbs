@@ -740,7 +740,7 @@ func (e *Engine) lastHider(p *model.Post) (string, model.PersonID) {
 	if err != nil {
 		return "", 0
 	}
-	return n, model.PersonID(id)
+	return n, model.NormPerson(model.PersonID(id))
 }
 
 // hidePost is HidePost of p as read under e.hideMu.
@@ -2183,7 +2183,15 @@ func (e *Engine) VotePost(postID uint64, personName string, personID model.Perso
 	defer e.voteMu.Unlock()
 	key := model.EncodeVoteKey(postID, personID, personName)
 	val, closer, err := e.votesDB.Get(key)
+	// A vote kept before under the old form of the person (its account),
+	// or under its name, is its vote.
 	var legacyKey []byte
+	if old := model.OldPerson(personID); err != nil && old != 0 {
+		legacyKey = model.EncodeVoteKey(postID, old, personName)
+		if val, closer, err = e.votesDB.Get(legacyKey); err != nil {
+			legacyKey = nil
+		}
+	}
 	if err != nil && personID != 0 && personName != "" {
 		legacyKey = model.EncodeVoteKey(postID, 0, personName)
 		val, closer, err = e.votesDB.Get(legacyKey)
@@ -2275,6 +2283,7 @@ func readVotes(db *pebble.DB, postID uint64) ([]*model.VoteRecord, error) {
 		if err != nil || (vType != model.VoteUp && vType != model.VoteDown) {
 			continue
 		}
+		personID = model.NormPerson(personID)
 		votes = append(votes, &model.VoteRecord{
 			PostID:     pID,
 			PersonName: user,
@@ -3554,6 +3563,9 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 			}
 			key := model.EncodeVoteKey(p.ID, v.PersonID, v.PersonName)
 			_ = voteBatch.Set(key, model.EncodeVoteValue(v.Vote, v.PersonID, v.PersonName, v.CreatedAt, v.IP), nil)
+			if old := model.OldPerson(v.PersonID); old != 0 {
+				_ = voteBatch.Delete(model.EncodeVoteKey(p.ID, old, v.PersonName), nil)
+			}
 		}
 
 		// Crossposts. A post imported again keeps the records it has (of

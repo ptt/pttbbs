@@ -469,7 +469,7 @@ static const char *c_get_userid_by_pid(pid_t pid) {
     if (SHM == NULL || pid <= 0)
         return "";
     for (int i = 0; i < USHM_SIZE; i++) {
-        if (SHM->utmp_user.session_user[i] <= 0)
+        if (SHM->utmp_user.session_user[i] == 0)
             continue;
         if (SHM->uinfo[i].pid == pid && SHM->uinfo[i].userid[0] != '\0')
             return SHM->uinfo[i].userid;

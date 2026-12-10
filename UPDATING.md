@@ -16,6 +16,120 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Keep accounts in person.svc
+
+**person: 帳號由 person.svc 保存，以不重用的 person ID 認人（必要服務）**
+
+帳號改由 person.svc（`service/person`，Pebble，`$BBSHOME/db/person.db/`）保存，每個站都要跑。
+它配發 person ID（Lemmy 的 person.id，永不重用），全站程式、SHM、各 service 和 bof 都改用
+person ID 認人，不再有 usernum（`.PASSWDS` 的 slot）。註冊、刪除、改 ID、改密碼、P 幣、
+計數、權限、role、2FA、註冊資料、個人設定都經過它，讀帳號也向它要；它沒回應就做不了，
+也不能登入。`.PASSWDS` 不再寫入，person.svc 只在第一次啟動時把它匯入一次。
+
+這次要一次升級：程式、SHM、資料格式都變了，新舊程式不能混用。
+
+```bash
+# 0. 帳號清理：person.svc 第一次匯入時不轉入下列帳號，ID 與 email 都釋出（帳號不再過期，
+#    這是最後一次清理），名單寫在 db/person.db/legacy_slots.pruned：
+#    - 未認證、30 天以上沒上站（-import-prune-unreg-days）或沒有 email 的；
+#    - 已認證、沒有 email（regmaild 的 emaildb.db 也查不到）、照 PTT 的保留天數已過期的
+#      （120 天；登入超過 730 天的，多 5 天加 1 天，最多 730 天）。
+#    站長、PERM_XEMPT、guest、違規、註冊單還在等審核（reg.wait）的都保留。
+#    量：PTT1 約 76 萬、PTT2 約 14 萬個帳號。要全部轉入就加 -import-prune=false。
+#    emaildb.db 留在 $BBSHOME（之後 person.ctl import-regmaild 也要讀）。
+
+# 1. 編好全部的新程式（含 daemon/logind、daemon/angelbeats、各 service、
+#    service-private 的服務，例如 uquery），先不要安裝。
+make -C upgrade convert_persons purge_pruned
+
+# 2. 停站：mbbsd、logind、所有 service、crontab 裡的 util 都停掉。
+#    刪掉舊的 SHM（SysV 舊站用 ipcrm；POSIX SHM 刪 /dev/shm 下的 bbs_*）。
+
+# 3. 安裝全部新程式（各 service 的 make install 會補上缺的 etc/*.svc.conf）。
+
+# 4. 建 SHM 並啟動服務；person.svc 第一個啟動，先把 .PASSWDS 的帳號全部匯入一次
+#    （配 person ID，舊的先；200 萬帳號約 5 分鐘，匯入完才開始服務），寫下每個 slot
+#    當時是誰（db/person.db/legacy_slots，約 16 MB），之後不再讀 .PASSWDS。
+bin/shmctl init
+grep IMPORT log/person.svc.log      # 帳號數對、problems 0 才繼續
+# 有帳號匯入失敗時 person.svc 不會啟動，失敗的帳號列在 db/person.db/legacy_slots.problems；
+# 確認後可加 -import-force 照匯。person.db 已有帳號卻找不到 .PASSWDS 時也一樣拒絕。
+
+# 5. 停站中的轉換（幾分鐘；留下 $BBSHOME/.persons_converted，不會跑第二次）：
+#    .BRD 的版主、每個看板 .DIR 裡匿名文的作者、log/angel_state.txt、
+#    家目錄的 justify.reject，都從 slot 換成 person ID。
+#    person.svc 還沒匯入完就跑會報錯，不留 marker。
+cp .BRD .BRD.before-persons
+upgrade/convert_persons -n && upgrade/convert_persons
+# poll.svc（認出舊資料庫會拒絕啟動；沒有 legacy_slots 或一筆都解不出來時 poll.ctl
+# 會拒絕，要 -force 才照轉）：
+bin/poll.ctl convert-persons -dry-run && bin/poll.ctl convert-persons && bin/poll.svc
+
+# 6. 開站。
+
+# 7. 開站後的線上轉換（可停可續）：
+bin/nest.ctl convert-persons start          # nest.svc 的舊紀錄，數小時，見 service/nest/README.md
+bin/nest.ctl convert-persons status
+# 被略過的帳號：家目錄搬到 purged/home/<id>.pruned，清掉各服務的資料（數小時，-s 可續跑）
+upgrade/purge_pruned && upgrade/purge_pruned -w
+```
+
+> - **SHM**：拿掉 user hash（`userid[]`、`hash_head`、`next_in_hash`）和 `money[]`，找帳號、
+>   列帳號用 person SHM，P 幣向 person.svc 要；`uhash_loader` 和 `writemoney` 刪掉了，
+>   `shmctl init` 自己建 SHM 並先啟動 person.svc。utmp 改以 person ID 認人（`person_id`、
+>   `destperson`/`destmode`），`utmp_user` 的 hash 跟 `USHM_SIZE` 成比例。SHM 的
+>   `person_svc` 由 `shmctl init` 設成 1，是 0 的 SHM（舊程式的）新程式會拒絕 attach。
+> - **person SHM**：person.svc 另外建一份唯讀的 person SHM（`/dev/shm` 下的
+>   `PERSON_SHM_NAME`，每個帳號 64 bytes，200 萬帳號約 160 MB），`/dev/shm` 要留這些空間。
+>   要 2 MB 頁的話開 `CONFIG_HUGEPAGES`（見 `docs/INSTALL.md`）或把 `/dev/shm` 掛成
+>   `huge=advise`。person 和 utmp SHM 的 header 記著 layout，不符（例如舊程式建的）
+>   或上次寫到一半當掉時不重用，由 person.svc、utmp.svc 重建。
+> - **移除 SysV SHM**：一律使用 POSIX SHM（不再支援 `SHM_KEY` 與 `USE_POSIX_SHM` 切換）；
+>   強制大頁開關改名為 `CONFIG_HUGEPAGES`（舊的 `USE_HUGETLB` 仍相容）。
+> - **`.PASSWDS`**：留著不動，可以當最後的備份。帳號沒有 slot 了，註冊上限是 `MAX_USERS`
+>   個帳號。`util/backpasswd.sh` 改用 `bin/showuser --dump` 從 person.svc 匯出每日備份
+>   （`PASSWDS.NEW*`，給站長的「從備份救回」用）。`userec_t` 的 `_unused1` 改成
+>   `person_id`，匯入時一律覆寫（以前放過「習慣 2」）。
+> - **person.db**：分成 `core/`（帳號，要備份）和 `sessions/`（web 登入，不備份）。刪除帳號
+>   時，person.svc 交回的資料存成 purged home 裡的 `person.json`（權限 600，含密碼雜湊與
+>   email）；帳號刪除後仍留著它的 person（ID、名稱），舊文章才對得到人。
+> - **備份**：`etc/person.svc.conf` 加上 `[backup]`（見 `sample/etc/person.svc.conf`），
+>   crontab 加 `40 4 * * *  bin/person.ctl daily-backup`：每天備份 `core/`（連同
+>   `legacy_slots`，不含 `sessions/`）到 `dest`，`util/dailybackup.sh` 每月封存一份。
+> - **工具**：要用帳號的 util（`showuser`、`reaper`、`check_moderators`、`deluserfile`、
+>   `lottery` 等）在 person SHM 沒建好或 person.svc 不回應時直接結束（exit 1），像以前
+>   attach SHM 失敗一樣，不會把查不到當成帳號已刪。
+> - **登入**：logind 和 mbbsd 由 person.svc 檢查密碼與 2FA，telnet 和 web 的失敗一起算，
+>   連續 10 次鎖 15 分鐘；改密碼、改 2FA 會登出該帳號所有 web 登入。註冊有上限：每日
+>   1000、每小時 200、同一 IP 每日 10（`etc/person.svc.conf`）。2FA 的金鑰和救援碼也由
+>   person.svc 保存，第一次用到時從家目錄的 `.otpauth` 匯入。
+> - **P 幣**：person.svc 只存餘額，轉帳記錄仍在 `etc/money`。劣文和扣稿酬、紅包都在同一筆
+>   交易。
+> - **舊資料裡用 slot 指的帳號**在停站時一次轉換（`upgrade/convert_persons`，用匯入時寫下的
+>   `legacy_slots`），程式只認新格式：`.BRD` 版主與匿名文 `anon_uid` 存 `PERSON_TAG`
+>   加 person ID，`justify.reject` 寫 `#P...`，angel 狀態檔是版本 3，nest.svc 存
+>   `model.PersonOf`。量：dev 上 1.8 萬個看板的 `.DIR` 共約 6 GB（4870 萬篇），讀一遍、
+>   只改匿名文，幾分鐘內；其他都更小。版主帳號已刪除的拿掉；匿名文作者查不到的（發文後
+>   slot 換了人）改成 0，照樣是匿名文，只是沒人能改刪。只有 nest.svc 量太大，邊上線邊轉；
+>   它轉完以前要留著 `legacy_slots` 和 `legacy_slots.history`（slot 被重用前的舊主人；
+>   nest.svc、`poll.ctl convert-persons`、`convert_persons` 讀它們，person.svc 不再查
+>   舊 slot）。
+> - **匿名文**不再顯示「匿名管理編號」，`etc/anonid.key` 可以刪掉；作者仍可修改、刪除。
+> - **nest.svc** 以 person.svc 的 person ID 認人（`etc/nest.svc.conf` 的 `person_svc`，
+>   預設 `~/run/person.svc.sock`；原本 nest 自己編號的 person 會清掉重建）。轉換完成前，
+>   nest.svc 讀到舊紀錄會當成 person ID（一人一票、改刪自己的舊推文、版主都照常）。
+>   PTT 規模估計要 5 到 8 小時以上，可用 `stop`、`start` 只在離峰跑。
+> - **投票**：poll.svc 的資料改存 person ID，舊帳號（`legacy_slots` 查不到的）保留原值，
+>   開票報告顯示 `?`。
+> - **聊天室**：mbbsd 登入 xchatd 時送 person ID，`xchatd` 照它向 person.svc 讀帳號
+>   （不讀 `.PASSWDS`）；person.svc 慢或不在時改用 person SHM（暱稱等暫時空白）。
+> - **開發者**：程式裡代表帳號的值都是 person ID（`searchuser()`、`getuser()`、
+>   `passwd_query()`、`moneyof()`、`purge_user_account()`、mbbsd 的 `usernum` 等），
+>   `passwd_apply()` 依 person ID 順序走；`passwd_update()`、`passwd_lock()`、
+>   `dosearchuser()`、`setuserid()` 都拿掉了。bof 的 `bbs_local_user` 低 32 bit 是
+>   person ID。
+
+---
 ## feat(register): Mail no code to domains without MX
 
 **register: 網域沒有 MX 紀錄的信箱不寄認證碼**
@@ -912,6 +1026,9 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 ## 2026-11-14: [fix(bbs): Derive the anonymous ID from a site key, board and post day](https://github.com/ptt/pttbbs/commit/7a09d9b14bcc5eb0c61d3da62a622515c96d7db4)
 
 **anonid: 匿名管理編號的站台 key**
+
+> [!NOTE]
+> 已移除：person 那一節起不再顯示匿名管理編號。
 
 文章資訊 (`Q`) 的「匿名管理編號」改用站台 key `etc/anonid.key` 計算：
 同一人同一天在同一個看板發的文，每個人看到的編號都一樣；沒有 key

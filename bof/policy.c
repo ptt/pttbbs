@@ -23,11 +23,7 @@ has_perm(const bof_person_t *p, uint32_t perms)
     return p && (p->bbs_perms & perms) != 0;
 }
 
-static int
-usernum_of(const bof_person_t *p)
-{
-    return p ? (int)(uint32_t)(p->bbs_local_user & 0xffffffffu) : 0;
-}
+
 
 static bof_error_t
 deny(bof_bbs_rule_t *rule, bof_bbs_rule_t why, bof_error_t err)
@@ -58,13 +54,10 @@ bof_bbs_is_moderator(const bof_person_t *p, const bof_community_t *c)
 {
     if (!c || !bof_moderator_account(p))
         return 0;
-    for (int i = 0; i < c->nmoderators; i++) {
-        uint64_t m = c->moderators[i];
-        // The same slot; the same account unless it was not recorded.
-        if ((uint32_t)m == (uint32_t)p->bbs_local_user &&
-            ((m >> 32) == 0 || m == p->bbs_local_user))
+    uint32_t me = bof_person_key(p);
+    for (int i = 0; i < c->nmoderators; i++)
+        if (me && c->moderators[i] == me)
             return 1;
-    }
     return 0;
 }
 
@@ -129,8 +122,8 @@ bof_bbs_can_read(const bof_person_t *p, const bof_community_t *c,
     // Hidden boards: for the friends of the board, unless it only hides
     // posting (as the BBS always did).
     if (c->bbs_attr & BRD_HIDE) {
-        if (usernum_of(p) > 0 && is_hidden_board_friend(c->bbs_board_id,
-                                                        usernum_of(p)))
+        if (bof_person_key(p) && is_hidden_board_friend(c->bbs_board_id,
+                                                       bof_person_key(p)))
             return allow(rule);
         if (c->bbs_attr & BRD_POSTMASK)
             return deny(rule, BOF_BBS_RULE_HIDDEN,
@@ -138,7 +131,7 @@ bof_bbs_can_read(const bof_person_t *p, const bof_community_t *c,
         // Allowed, but told: the lists of the BBS treat it apart.
         return deny(rule, BOF_BBS_RULE_HIDDEN, BOF_OK);
     }
-    if ((c->bbs_attr & BRD_OVER18) && !(p && p->bbs_over_18))
+    if ((c->bbs_attr & BRD_OVER18) && !(p && p->show_nsfw))
         return deny(rule, BOF_BBS_RULE_ADULTS_ONLY, BOF_ERR_BBS_NOT_ALLOWED);
     if (c->bbs_level && !(c->bbs_attr & BRD_POSTMASK) &&
         !has_perm(p, c->bbs_level))
@@ -170,7 +163,7 @@ bof_bbs_post_permission(const bof_person_t *p, const bof_community_t *c,
     if (c->bbs_attr & BRD_HIDE)
         return allow(rule);
     if ((c->bbs_attr & BRD_RESTRICTEDPOST) &&
-        !is_hidden_board_friend(c->bbs_board_id, usernum_of(p)))
+        !is_hidden_board_friend(c->bbs_board_id, bof_person_key(p)))
         return deny(rule, BOF_BBS_RULE_RESTRICTED, BOF_ERR_BBS_NOT_ALLOWED);
     level = c->bbs_level;
     // With a ticket unpaid, only in the boards about tickets.

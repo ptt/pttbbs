@@ -22,7 +22,6 @@ typedef struct {
 typedef char board_t[BRDSIZ][BRDSIZ];
 typedef char (*board_p)[BRDSIZ];
 
-static void gomo_init_user(const userinfo_t* uinfo, ChessUser* user);
 static void gomo_init_user_userec(const userec_t* urec, ChessUser* user);
 static void gomo_init_board(board_t board);
 static void gomo_drawline(const ChessInfo* info, int line);
@@ -39,7 +38,6 @@ static int  gomo_check_step(const gomo_step_t* step);
 static void gomo_start_versus(ChessInfo* info);
 
 static const ChessActions gomo_actions = {
-    &gomo_init_user,
     &gomo_init_user_userec,
     (void (*)(void*)) &gomo_init_board,
     &gomo_drawline,
@@ -253,15 +251,6 @@ gomo_getstep(const gomo_step_t* step, char buf[])
     strcpy(buf + ansi_length + 4, ANSI_RESET);
 
     return buf;
-}
-
-static void
-gomo_init_user(const userinfo_t* uinfo, ChessUser* user)
-{
-    STRLCPY(user->userid, uinfo->userid);
-    user->win  = uinfo->five_win;
-    user->lose = uinfo->five_lose;
-    user->tie  = uinfo->five_tie;
 }
 
 static void

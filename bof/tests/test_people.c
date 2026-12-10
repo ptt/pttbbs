@@ -9,6 +9,49 @@
 #include "bof_test.h"
 #include "bof_storage.h"
 
+// Accounts for bof (bof_accounts_set()), instead of the person SHM: at
+// slots 1 to 8, found by person ID.
+static userec_t test_accounts[8];
+
+static int
+test_account_search(const char *userid)
+{
+    for (int i = 0; i < 8; i++)
+        if (test_accounts[i].userid[0] && !strcasecmp(test_accounts[i].userid, userid))
+            return (int)test_accounts[i].person_id;
+    return 0;
+}
+
+static int
+test_account_query(int id, userec_t *out)
+{
+    for (int i = 0; i < 8; i++)
+        if (test_accounts[i].userid[0] && (int)test_accounts[i].person_id == id) {
+            *out = test_accounts[i];
+            return 0;
+        }
+    return -1;
+}
+
+static const bof_accounts_ops_t test_accounts_ops = {
+    test_account_search, test_account_query,
+};
+
+static void
+add_test_account(int unum, const char *userid, uint32_t firstlogin,
+                 uint32_t person_id)
+{
+    userec_t *u = &test_accounts[unum - 1];
+    memset(u, 0, sizeof(*u));
+    strlcpy(u->userid, userid, sizeof(u->userid));
+    u->firstlogin = (time4_t)firstlogin;
+    u->person_id = person_id;
+    u->userlevel = PERM_BASIC;
+    bof_accounts_set(&test_accounts_ops);
+    // No person.svc in tests.
+    person_svc_set_socket("/nonexistent/person.svc.sock");
+}
+
 // A backend that only counts what it is asked to write.
 static int writes;
 
@@ -103,14 +146,12 @@ setup_boards(void)
         exit(1);
     }
     bcache = SHM->bcache;
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
 
     strlcpy(bcache[0].brdname, "Alpha", sizeof(bcache[0].brdname));
     strlcpy(bcache[0].desc, "the first", sizeof(bcache[0].desc));
     bcache[0].brdattr = BRD_OVER18;
     bcache[0].post_limit_logins = 3;
-    bcache[0].moderators[1].unum = 5;
-    bcache[0].moderators[1].firstlogin = 1700000000;
+    bcache[0].moderators[1].unum = (int)(PERSON_TAG | 17);
 
     strlcpy(bcache[1].brdname, "Hidden", sizeof(bcache[1].brdname));
     bcache[1].brdattr = BRD_HIDE;
@@ -133,7 +174,13 @@ test_communities(void)
     EXPECT_INT(c.bbs_board_id, 1);
     EXPECT_INT(c.bbs_post_limit_logins, 3);
     EXPECT_INT(c.nmoderators, 1);
-    EXPECT(c.moderators[0] == ((uint64_t)1700000000 << 32 | 5));
+    EXPECT_INT(c.moderators[0], 17);
+    // An old entry (a slot; converted at the upgrade) is nobody.
+    bcache[0].moderators[1] = (user_t){ .unum = 5, .firstlogin = 1700000000 };
+    EXPECT_OK(bof_get_community("alpha", &c));
+    EXPECT_INT(c.nmoderators, 1);
+    EXPECT_INT(c.moderators[0], 0);
+    bcache[0].moderators[1] = (user_t){ .unum = (int)(PERSON_TAG | 17) };
     EXPECT_INT(c.id, 0);        // no IDs in the files
     EXPECT_INT(bof_get_community("Nothing", &c),
                BOF_ERR_COULDNT_FIND_COMMUNITY);
@@ -164,14 +211,60 @@ test_persons(void)
     EXPECT_INT(bof_get_person("nobody", &p), BOF_ERR_COULDNT_FIND_PERSON);
 }
 
-// A person with the permissions given, of account slot 5.
+// Persons are named by ID, userid or account; deleted ones too.
+static void
+test_resolve_person(void)
+{
+    bof_person_t p;
+    bof_person_ref_t ref = { .name = "Alice" };
+
+    add_test_account(3, "alice", 1600000000, 42);
+    EXPECT_OK(bof_bbs_resolve_person(&ref, &p));
+    EXPECT_INT(p.id, 42);
+    EXPECT(!strcmp(p.name, "alice") && !p.deleted);
+    EXPECT(p.bbs_local_user == ((uint64_t)1600000000 << 32 | 42));
+    ref = (bof_person_ref_t){ .bbs_local_user = p.bbs_local_user };
+    EXPECT_OK(bof_bbs_resolve_person(&ref, &p));
+    EXPECT(!strcmp(p.name, "alice"));
+    EXPECT_INT(bof_bbs_person_id(p.bbs_local_user), 42);
+
+    // All that is given must be the same person.
+    ref = (bof_person_ref_t){ .name = "alice", .id = 7 };
+    EXPECT_INT(bof_bbs_resolve_person(&ref, &p), BOF_ERR_INVALID_BODY_FIELD);
+    ref = (bof_person_ref_t){ .name = "alice",
+                              .bbs_local_user = (uint64_t)1600000000 << 32 | 4 };
+    EXPECT_INT(bof_bbs_resolve_person(&ref, &p), BOF_ERR_INVALID_BODY_FIELD);
+    ref = (bof_person_ref_t){ 0 };
+    EXPECT_INT(bof_bbs_resolve_person(&ref, &p), BOF_ERR_INVALID_BODY_FIELD);
+    ref = (bof_person_ref_t){ .name = "nobody" };
+    EXPECT_INT(bof_bbs_resolve_person(&ref, &p), BOF_ERR_COULDNT_FIND_PERSON);
+
+    // An account gone: deleted, known by the name given (person.svc would
+    // tell it).
+    ref = (bof_person_ref_t){ .name = "gone",
+                              .bbs_local_user = (uint64_t)1500000000 << 32 | 3 };
+    EXPECT_OK(bof_bbs_resolve_person(&ref, &p));
+    EXPECT(p.deleted && !strcmp(p.name, "gone") && p.id == 3);
+    EXPECT_INT(bof_bbs_person_id(ref.bbs_local_user), 3);
+    // A person ID of an account; one gone needs person.svc, not there.
+    ref = (bof_person_ref_t){ .id = 42 };
+    EXPECT_OK(bof_bbs_resolve_person(&ref, &p));
+    EXPECT(!strcmp(p.name, "alice") && !p.deleted);
+    ref = (bof_person_ref_t){ .id = 43 };
+    EXPECT(bof_bbs_resolve_person(&ref, &p) != BOF_OK);
+
+}
+
+// A person with the permissions given; its ID goes by firstlogin (17 for
+// 1700000000).
 static bof_person_t
 person(const char *name, uint32_t perms, uint32_t firstlogin)
 {
     bof_person_t p = { 0 };
+    p.id = (bof_person_id_t)(firstlogin / 100000000);
     strlcpy(p.name, name, sizeof(p.name));
     p.bbs_perms = perms;
-    p.bbs_local_user = (uint64_t)firstlogin << 32 | 5;
+    p.bbs_local_user = bof_bbs_local_user(p.id, firstlogin);
     p.bbs_numlogindays = 100;
     return p;
 }
@@ -203,12 +296,17 @@ test_rules(void)
     EXPECT_INT(bof_bbs_is_moderator_at(&mod, MAX_BOARD + 1), 0);
     EXPECT_INT(bof_bbs_is_moderator_at(NULL, 1), 0);
     EXPECT_INT(bof_bbs_is_moderator_at(&guest, 1), 0);
+    // Known by its account alone (no person ID filled in), as mbbsd's was.
+    bof_person_t mod_by_account = mod;
+    mod_by_account.id = 0;
+    EXPECT_INT(bof_bbs_is_moderator(&mod_by_account, &alpha), 1);
+    EXPECT_INT(bof_bbs_is_moderator_at(&mod_by_account, 1), 1);
 
     // Reading: adults only; a hidden board that hides posting too.
     EXPECT_INT(bof_bbs_can_read(&other, &alpha, &rule),
                BOF_ERR_BBS_NOT_ALLOWED);
     EXPECT_INT(rule, BOF_BBS_RULE_ADULTS_ONLY);
-    other.bbs_over_18 = 1;
+    other.show_nsfw = 1;
     EXPECT_OK(bof_bbs_can_read(&other, &alpha, &rule));
     EXPECT_OK(bof_bbs_can_read(&mod, &alpha, NULL));
     EXPECT_INT(rule, BOF_BBS_RULE_NONE);
@@ -359,12 +457,11 @@ test_group_roles(void)
     strlcpy(bcache[2].brdname, "Top", sizeof(bcache[2].brdname));
     bcache[2].brdattr = BRD_GROUPBOARD;
     bcache[2].gid = 1;
-    bcache[2].moderators[0].unum = 5;
-    bcache[2].moderators[0].firstlogin = 1700000000;
+    bcache[2].moderators[0].unum = (int)(PERSON_TAG | 17);
     strlcpy(bcache[3].brdname, "Sub", sizeof(bcache[3].brdname));
     bcache[3].brdattr = BRD_GROUPBOARD;
     bcache[3].gid = 3;
-    bcache[3].moderators[0].unum = 6;
+    bcache[3].moderators[0].unum = (int)(PERSON_TAG | 16);
     strlcpy(bcache[4].brdname, "Leaf", sizeof(bcache[4].brdname));
     bcache[4].gid = 4;
     EXPECT_OK(bof_bbs_get_community_at(5, &leaf));
@@ -379,7 +476,7 @@ test_group_roles(void)
     EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 1);
     EXPECT_INT(bof_bbs_may_moderate(&lead, &leaf), 1);
     EXPECT_INT(bof_bbs_may_moderate(&admin, &leaf), 1);
-    bcache[4].moderators[0].unum = 8;
+    bcache[4].moderators[0].unum = (int)(PERSON_TAG | 8);
     EXPECT_OK(bof_bbs_get_community_at(5, &leaf));
     EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 0);
     EXPECT_INT(bof_bbs_may_moderate(&admin, &leaf), 1);
@@ -436,12 +533,13 @@ test_muted(void)
 
     // Banned and lifted through bof: the files backend writes the file,
     // and its folder.
+    add_test_account(5, "muter", 1600000000, 77);
     rmdir("home/m/muter/" FN_MUTED);
     bof_community_reset();
     bof_community_set(&bof_community_files, NULL);
     bof_actor_t mod = { .name = "boss" };
     bof_ban_from_community_t ban = {
-        .community = "Alpha", .bbs_person = "muter", .ban = 1,
+        .community = "Alpha", .person = { .name = "muter" }, .ban = 1,
         .expires = time4(NULL) + 600, .reason = "ad\nmore",
     };
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
@@ -461,9 +559,9 @@ test_muted(void)
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
     ban.ban = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    ban.bbs_person = "../x";
+    ban.person = (bof_person_ref_t){ .name = "../x" };
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
-    ban.bbs_person = "muter";
+    ban.person = (bof_person_ref_t){ .name = "muter" };
     ban.ban = 1;
     ban.expires = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
@@ -495,6 +593,7 @@ test_admins_and_privacy(void)
     bof_list_post_likes_response_t lres = { .post_likes = &like };
 
     op.bbs_local_user = (uint64_t)1600000000 << 32 | 6;
+    user.id = 99;       // not op, made at the same time
     sysop.admin = 1;
     bcache[3].brdattr = BRD_GROUPBOARD;
     bcache[4].moderators[0].unum = 0;
@@ -530,16 +629,112 @@ test_admins_and_privacy(void)
     bof_community_reset();
 }
 
+// A backend of the accounts that keeps what it was asked.
+static int acct_unum;
+static uint32_t acct_set, acct_clear;
+static char acct_name[32];
+
+static bof_error_t
+acct_set_perms(void *ctx, const bof_person_t *p, uint32_t set, uint32_t clear,
+               const char *reason, uint32_t *after)
+{
+    (void)ctx; (void)reason;
+    acct_unum = (int)(uint32_t)p->bbs_local_user, acct_set = set, acct_clear = clear;
+    if (after)
+        *after = (PERM_BASIC | set) & ~clear;
+    return BOF_OK;
+}
+
+static bof_error_t
+acct_save_settings(void *ctx, const bof_person_t *p,
+                   const bof_bbs_save_settings_t *req)
+{
+    (void)ctx;
+    acct_unum = (int)(uint32_t)p->bbs_local_user;
+    strlcpy(acct_name, req->display_name ? req->display_name : "", sizeof(acct_name));
+    return BOF_OK;
+}
+
+static const bof_person_ops_t acct_ops = {
+    .name = "test", .set_perms = acct_set_perms,
+    .save_settings = acct_save_settings,
+};
+
+static void
+test_account_changes(void)
+{
+    uint32_t after = 0;
+    add_test_account(3, "changer", 1600000000, 33);
+    bof_person_set(&acct_ops, NULL);
+
+    bof_bbs_set_perms_t req = { .person.name = "changer", .set = PERM_POST };
+    EXPECT_OK(bof_bbs_set_perms(NULL, &req, &after));
+    EXPECT_INT(acct_unum, 33);
+    EXPECT_INT(after, PERM_BASIC | PERM_POST);
+
+    // By the account; not with another firstlogin.
+    req.person = (bof_person_ref_t){
+        .bbs_local_user = bof_bbs_local_user(33, 1600000000) };
+    EXPECT_OK(bof_bbs_set_perms(NULL, &req, NULL));
+    req.person.bbs_local_user = bof_bbs_local_user(33, 1500000000);
+    EXPECT(bof_bbs_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
+    req.person = (bof_person_ref_t){ .name = "nobody" };
+    EXPECT(bof_bbs_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
+
+    bof_bbs_save_settings_t st = { .person.name = "changer",
+        .set = BOF_BBS_ST_DISPLAY_NAME, .display_name = "nick" };
+    EXPECT_OK(bof_bbs_save_settings(NULL, &st));
+    EXPECT_STR(acct_name, "nick");
+    // With a person, bof checks the actor.
+    bof_person_t self = { .bbs_local_user = bof_bbs_local_user(33, 1600000000),
+                          .bbs_perms = PERM_BASIC };
+    bof_person_t staff = { .bbs_perms = PERM_BASIC | PERM_ACCOUNTS };
+    bof_person_t sysop = { .admin = 1, .bbs_perms = PERM_SYSOP };
+    bof_actor_t me = { .bbs_person = &self, .bbs_local_user = self.bbs_local_user };
+    bof_actor_t acct = { .bbs_person = &staff }, root = { .bbs_person = &sysop };
+    EXPECT(bof_bbs_save_settings(&me, &st) == BOF_OK);
+    req.person = (bof_person_ref_t){ .name = "changer" };
+    EXPECT(bof_bbs_set_perms(&me, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_OK(bof_bbs_set_perms(&acct, &req, NULL));
+    req.set = PERM_SYSOP;
+    EXPECT(bof_bbs_set_perms(&acct, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_OK(bof_bbs_set_perms(&root, &req, NULL));
+    st.exmailbox = 5;
+    EXPECT(bof_bbs_save_settings(&me, &st) == BOF_ERR_NOT_AN_ADMIN);
+    st.exmailbox = 0;
+    add_test_account(4, "other", 1600000001, 44);
+    bof_bbs_save_settings_t other = { .person.name = "other",
+        .set = BOF_BBS_ST_DISPLAY_NAME, .display_name = "x" };
+    EXPECT(bof_bbs_save_settings(&me, &other) == BOF_ERR_NOT_AN_ADMIN);
+    bof_save_user_settings_t sus = { .display_name = "mine" };
+    EXPECT_OK(bof_save_user_settings(&me, &sus));
+    EXPECT_STR(acct_name, "mine");
+    EXPECT_INT(acct_unum, 33);
+    bof_add_admin_t aa = { .person.name = "changer", .added = 1 };
+    EXPECT(bof_add_admin(&acct, &aa) == BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_OK(bof_add_admin(&root, &aa));
+    bof_change_password_t cp = { .new_password = "a", .new_password_verify = "b",
+                                 .old_password = "c" };
+    EXPECT(bof_change_password(&me, &cp) == BOF_ERR_PASSWORDS_DONT_MATCH);
+
+    // What the backend does not have.
+    bof_person_ref_t ref = { .name = "changer" };
+    EXPECT(bof_bbs_set_2fa(NULL, &ref, 1) == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    bof_person_set(NULL, NULL);
+}
+
 int
 main(void)
 {
     setup_boards();
     RUN(test_communities);
     RUN(test_persons);
+    RUN(test_resolve_person);
     RUN(test_rules);
     RUN(test_muted);
     RUN(test_group_roles);
     RUN(test_admins_and_privacy);
+    RUN(test_account_changes);
     free(SHM);
     return bof_test_report();
 }
