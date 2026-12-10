@@ -1,20 +1,22 @@
+/*
+ * shm.c - POSIX SHM helpers (Linux + FreeBSD, optional CONFIG_HUGEPAGES)
+ *         and main BBS SHM attach/create.
+ */
+
 #include <assert.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include <signal.h>
-#include <sys/types.h>
-#include <sys/stat.h>
 #include <sys/ipc.h>
-#include <sys/shm.h>
-#include <unistd.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <sys/mman.h>
-#ifdef __linux__
-#include <sys/vfs.h>
-#endif
+#include <sys/shm.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 #include "cmsys.h"
 #include "cmbbs.h"
 #include "common.h"
@@ -26,234 +28,179 @@ static const bool use_posix_shm = true;
 static const bool use_posix_shm = false;
 #endif
 
-#if defined(USE_POSIX_SHM) && defined(USE_HUGETLB)
+#if IS_ENABLED(CONFIG_HUGEPAGES)
 #define HUGEPAGE_DEFAULT_ALIGN (2UL * 1024 * 1024)
 
-/* Where hugetlbfs is mounted (Linux). */
-#ifndef HUGETLBFS_PATH
-#define HUGETLBFS_PATH "/dev/hugepages"
+#if defined(__linux__)
+#include <sys/vfs.h>
+#ifndef HUGEPAGES_PATH
+#define HUGEPAGES_PATH "/dev/hugepages"
 #endif
-
 #ifndef HUGETLBFS_MAGIC
 #define HUGETLBFS_MAGIC 0x958458f6
 #endif
 
-static inline size_t
-round_up_align(size_t sz, size_t align)
+static const char *
+hugetlb_path(const char *name, char *buf, size_t sz)
 {
-    if (align == 0)
-        return sz;
-    return ((sz + align - 1) / align) * align;
-}
-
-static void
-hugetlb_error(const char *what, const char *path, size_t page_size, int err)
-{
-    size_t pages = page_size ? round_up_align(sizeof(SHM_t), page_size) / page_size : 0;
-    fprintf(stderr, "[hugetlb %s error] name = %s, size = %zu, page = %zu, "
-            "pages = %zu, errno = %d: %s\n",
-            what, path, sizeof(SHM_t), page_size, pages, err, strerror(err));
-}
-
-/*
- * USE_HUGETLB never falls back to regular pages: hugetlbfs (Linux) and
- * largepage objects (FreeBSD) live in a different namespace from the
- * generic POSIX SHM, so a fallback would let creators and attachers end up
- * on different segments.
- */
-#if defined(__linux__)
-static SHM_t *
-hugetlb_open_shm(const char *name, int *is_created)
-{
-    void *shmptr;
-    int create = !!is_created;
-    int is_new = 0;
-    autoclose int fd = -1;
-    size_t page_size = 0, map_size;
-    struct statfs sfs;
-    struct stat st;
-    char real_path[PATHLEN];
-
-    snprintf(real_path, sizeof(real_path), "%s/%s", HUGETLBFS_PATH,
+    snprintf(buf, sz, "%s/%s", HUGEPAGES_PATH,
              name[0] == '/' ? name + 1 : name);
-
-    if (create) {
-        fd = open(real_path, O_CREAT | O_EXCL | O_RDWR, 0666);
-        if (fd >= 0)
-            is_new = 1;
-        else if (errno == EEXIST)
-            fd = open(real_path, O_RDWR);
-    } else {
-        fd = open(real_path, O_RDWR);
-    }
-    if (fd < 0) {
-        hugetlb_error("open", real_path, 0, errno);
-        fprintf(stderr, "USE_HUGETLB needs hugetlbfs mounted on %s and "
-                "writable by the BBS user.\n", HUGETLBFS_PATH);
-        return NULL;
-    }
-
-    autounlink_guard unlinker = { .path = real_path, .active = is_new };
-
-    if (fstatfs(fd, &sfs) < 0) {
-        hugetlb_error("fstatfs", real_path, 0, errno);
-        return NULL;
-    }
-    if ((unsigned long)sfs.f_type != (unsigned long)HUGETLBFS_MAGIC ||
-        sfs.f_bsize <= 0) {
-        fprintf(stderr, "[hugetlb error] %s is not on hugetlbfs "
-                "(f_type = 0x%lx). Mount hugetlbfs on %s.\n",
-                real_path, (unsigned long)sfs.f_type, HUGETLBFS_PATH);
-        return NULL;
-    }
-    page_size = (size_t)sfs.f_bsize;
-    map_size = round_up_align(sizeof(SHM_t), page_size);
-
-    if (is_new) {
-        if (ftruncate(fd, (off_t)map_size) < 0) {
-            hugetlb_error("ftruncate", real_path, page_size, errno);
-            return NULL;
-        }
-    } else if (fstat(fd, &st) < 0) {
-        hugetlb_error("fstat", real_path, page_size, errno);
-        return NULL;
-    } else if (st.st_size < (off_t)sizeof(SHM_t)) {
-        fprintf(stderr, "[hugetlb error] %s is too small (%lld < %zu). "
-                "Remove it and run shmctl init again.\n",
-                real_path, (long long)st.st_size, sizeof(SHM_t));
-        return NULL;
-    }
-
-    shmptr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (shmptr == MAP_FAILED) {
-        hugetlb_error("mmap", real_path, page_size, errno);
-        fprintf(stderr, "Check HugePages_Free in /proc/meminfo "
-                "(vm.nr_hugepages).\n");
-        return NULL;
-    }
-    unlinker.active = 0;
-    if (is_created)
-        *is_created = is_new;
-    return (SHM_t *)shmptr;
+    return buf;
 }
 #elif defined(__FreeBSD__)
 #ifndef SHM_LARGEPAGE_ALLOC_DEFAULT
-#error "USE_HUGETLB with USE_POSIX_SHM needs largepage SHM (FreeBSD 13+)."
+#error "CONFIG_HUGEPAGES needs largepage SHM (FreeBSD 13+)."
 #endif
-static SHM_t *
-hugetlb_open_shm(const char *name, int *is_created)
+#else
+#error "CONFIG_HUGEPAGES is only supported on Linux and FreeBSD."
+#endif
+#endif /* CONFIG_HUGEPAGES */
+
+int
+bbs_shm_open(const char *name, int flags, mode_t mode)
 {
-    void *shmptr;
-    int create = !!is_created;
-    int is_new = 0;
-    autoclose int fd = -1;
-    int flags = MAP_SHARED;
-    size_t page_size = HUGEPAGE_DEFAULT_ALIGN;
-    size_t map_size = round_up_align(sizeof(SHM_t), page_size);
-    struct stat st;
+#if IS_ENABLED(CONFIG_HUGEPAGES)
+#if defined(__linux__)
+    char path[PATHLEN];
+    struct statfs sfs;
 
-    if (create) {
-        fd = shm_create_largepage(name, O_CREAT | O_EXCL | O_RDWR,
-                                  1 /* 2MB superpage */,
-                                  SHM_LARGEPAGE_ALLOC_DEFAULT, 0666);
-        if (fd >= 0)
-            is_new = 1;
-        else if (errno == EEXIST)
-            fd = shm_open(name, O_RDWR, 0);
-    } else {
-        fd = shm_open(name, O_RDWR, 0);
-    }
+    hugetlb_path(name, path, sizeof(path));
+    int fd = open(path, flags, mode);
     if (fd < 0) {
-        hugetlb_error("shm_open", name, page_size, errno);
-        return NULL;
+        if ((flags & O_CREAT) && errno != EEXIST)
+            fprintf(stderr, "[shm] CONFIG_HUGEPAGES needs hugetlbfs mounted on "
+                    "%s and writable by the BBS user: %s\n",
+                    HUGEPAGES_PATH, strerror(errno));
+        return -1;
     }
-
-    autoshm_unlink_guard unlinker = { .name = name, .active = is_new };
-
-    if (is_new) {
-        if (ftruncate(fd, (off_t)map_size) < 0) {
-            hugetlb_error("ftruncate", name, page_size, errno);
-            return NULL;
-        }
-    } else if (fstat(fd, &st) < 0) {
-        hugetlb_error("fstat", name, page_size, errno);
-        return NULL;
-    } else if (st.st_size < (off_t)sizeof(SHM_t)) {
-        fprintf(stderr, "[hugetlb error] %s is too small (%lld < %zu). "
-                "Remove it and run shmctl init again.\n",
-                name, (long long)st.st_size, sizeof(SHM_t));
-        return NULL;
+    if (fstatfs(fd, &sfs) < 0 ||
+        (unsigned long)sfs.f_type != (unsigned long)HUGETLBFS_MAGIC ||
+        sfs.f_bsize <= 0) {
+        int saved = errno;
+        fprintf(stderr, "[shm] %s is not on hugetlbfs (mount hugetlbfs on %s)\n",
+                path, HUGEPAGES_PATH);
+        close(fd);
+        if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
+            unlink(path);
+        errno = saved ? saved : EINVAL;
+        return -1;
     }
+    return fd;
+#elif defined(__FreeBSD__)
+    if (flags & O_CREAT)
+        return shm_create_largepage(name, flags, 1 /* 2MB superpage */,
+                                    SHM_LARGEPAGE_ALLOC_DEFAULT, mode);
+    return shm_open(name, flags, mode);
+#endif
+#else
+    return shm_open(name, flags, mode);
+#endif
+}
 
+int
+bbs_shm_unlink(const char *name)
+{
+#if IS_ENABLED(CONFIG_HUGEPAGES) && defined(__linux__)
+    char path[PATHLEN];
+    return unlink(hugetlb_path(name, path, sizeof(path)));
+#else
+    return shm_unlink(name);
+#endif
+}
+
+size_t
+bbs_shm_round(int fd, size_t size)
+{
+#if IS_ENABLED(CONFIG_HUGEPAGES)
+    size_t page = HUGEPAGE_DEFAULT_ALIGN;
+#ifdef __linux__
+    struct statfs sfs;
+    if (fd >= 0 && fstatfs(fd, &sfs) == 0 && sfs.f_bsize > 0)
+        page = (size_t)sfs.f_bsize;
+#else
+    (void)fd;
+#endif
+    return ((size + page - 1) / page) * page;
+#else
+    (void)fd;
+    return size;
+#endif
+}
+
+void *
+bbs_shm_map(int fd, size_t size, int prot)
+{
+    int flags = MAP_SHARED;
 #ifdef MAP_ALIGNED_SUPER
     flags |= MAP_ALIGNED_SUPER;
 #endif
-    shmptr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, flags, fd, 0);
-    if (shmptr == MAP_FAILED) {
-        hugetlb_error("mmap", name, page_size, errno);
+    void *p = mmap(NULL, size, prot, flags, fd, 0);
+#if !IS_ENABLED(CONFIG_HUGEPAGES) && defined(MADV_HUGEPAGE)
+    if (p != MAP_FAILED)
+        madvise(p, size, MADV_HUGEPAGE);
+#endif
+    return p;
+}
+
+static SHM_t *
+posix_open_shm(const char *name, int *is_created)
+{
+    int create = !!is_created;
+    int is_new = 0;
+    autoclose int fd = -1;
+    size_t map_size;
+    struct stat st;
+
+    if (create) {
+        fd = bbs_shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0666);
+        if (fd >= 0)
+            is_new = 1;
+        else if (errno == EEXIST)
+            fd = bbs_shm_open(name, O_RDWR, 0);
+    } else {
+        fd = bbs_shm_open(name, O_RDWR, 0);
+    }
+    if (fd < 0) {
+        fprintf(stderr, "[shm open error] name = %s, errno = %d: %s\n",
+                name, errno, strerror(errno));
         return NULL;
     }
-    unlinker.active = 0;
+
+    map_size = bbs_shm_round(fd, sizeof(SHM_t));
+    if (is_new) {
+        if (ftruncate(fd, (off_t)map_size) < 0) {
+            fprintf(stderr, "[shm ftruncate error] name = %s, size = %zu, "
+                    "errno = %d: %s\n", name, map_size, errno, strerror(errno));
+            bbs_shm_unlink(name);
+            return NULL;
+        }
+    } else if (fstat(fd, &st) < 0) {
+        fprintf(stderr, "[shm fstat error] name = %s, errno = %d: %s\n",
+                name, errno, strerror(errno));
+        return NULL;
+    } else if (st.st_size < (off_t)sizeof(SHM_t)) {
+        fprintf(stderr, "[shm error] %s is too small (%lld < %zu). "
+                "Remove it and run shmctl init again.\n",
+                name, (long long)st.st_size, sizeof(SHM_t));
+        return NULL;
+    } else {
+        map_size = (size_t)st.st_size;
+    }
+
+    void *shmptr = bbs_shm_map(fd, map_size, PROT_READ | PROT_WRITE);
+    if (shmptr == MAP_FAILED) {
+        fprintf(stderr, "[shm mmap error] name = %s, size = %zu, errno = %d: %s\n",
+                name, map_size, errno, strerror(errno));
+        if (IS_ENABLED(CONFIG_HUGEPAGES))
+            fprintf(stderr, "Check HugePages_Free in /proc/meminfo "
+                    "(vm.nr_hugepages) or FreeBSD largepage availability.\n");
+        if (is_new)
+            bbs_shm_unlink(name);
+        return NULL;
+    }
     if (is_created)
         *is_created = is_new;
     return (SHM_t *)shmptr;
-}
-#else
-#error "USE_HUGETLB with USE_POSIX_SHM is only supported on Linux and FreeBSD."
-#endif
-#endif /* USE_POSIX_SHM && USE_HUGETLB */
-
-static SHM_t *
-posix_open_shm(const char *path, int *is_created)
-{
-#if defined(USE_POSIX_SHM) && defined(USE_HUGETLB)
-    return hugetlb_open_shm(path, is_created);
-#else
-    void *shmptr = NULL;
-    int is_new = 0;
-    int fd = -1;
-    int create = !!is_created;
-    size_t map_size = sizeof(SHM_t);
-
-    if (create) {
-        fd = shm_open(path, O_CREAT | O_EXCL | O_RDWR, 0666);
-        if (fd >= 0) {
-            is_new = 1;
-        } else if (errno == EEXIST) {
-            fd = shm_open(path, O_RDWR, 0666);
-        }
-    } else {
-        fd = shm_open(path, O_RDWR, 0666);
-    }
-    if (fd < 0) {
-        fprintf(stderr, "[shm_open error] name = %s, errno = %d: %s\n",
-                path, errno, strerror(errno));
-        return NULL;
-    }
-
-    if (create && is_new) {
-        if (ftruncate(fd, (off_t)map_size) < 0) {
-            fprintf(stderr, "[ftruncate error] name = %s, size = %zu, errno = %d: %s\n",
-                    path, map_size, errno, strerror(errno));
-            close(fd);
-            return NULL;
-        }
-    }
-
-    if (is_created) {
-        *is_created = is_new;
-    }
-
-    shmptr = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    close(fd);
-
-    if (shmptr == MAP_FAILED) {
-        fprintf(stderr, "[mmap error] name = %s, size = %zu, errno = %d: %s\n",
-                path, map_size, errno, strerror(errno));
-        return NULL;
-    }
-    return (SHM_t *)shmptr;
-#endif
 }
 
 static void
@@ -275,7 +222,7 @@ sysv_open_shm(int shmkey, int *is_created)
 
     int flags = 0;
 
-#ifdef USE_HUGETLB
+#if IS_ENABLED(CONFIG_HUGEPAGES)
     flags |= SHM_HUGETLB;
 #endif
 

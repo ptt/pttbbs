@@ -128,6 +128,10 @@
 #define SHM_KEY         1228
 #endif
 
+#if defined(USE_HUGETLB) && !defined(CONFIG_HUGEPAGES)
+#define CONFIG_HUGEPAGES 1
+#endif
+
 #ifndef SHM_NAME
 #define SHM_NAME        "/bbs_" BBSMNAME
 #endif

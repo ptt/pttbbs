@@ -98,6 +98,11 @@ BanIpList *cached_banip_list(const char *basefile, const char *cachefile);
 #define getbrt(bid) (&SHM->brt[(bid) - 1])
 #define moneyof(uid) SHM->money[uid - 1]
 #define getbtotal(bid) (getbrt(bid)->total)
+/* shm.c: POSIX SHM helpers (with optional CONFIG_HUGEPAGES) and main SHM. */
+int bbs_shm_open(const char *name, int flags, mode_t mode);
+int bbs_shm_unlink(const char *name);
+size_t bbs_shm_round(int fd, size_t size);
+void *bbs_shm_map(int fd, size_t size, int prot);
 SHM_t *create_shm(int *is_created);
 SHM_t *attach_shm(void);
 SHM_t *attach_check_SHM(void);
