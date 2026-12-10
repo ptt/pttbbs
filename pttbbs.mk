@@ -39,6 +39,11 @@ DEF_CHECK=	$(if $(filter $1,$(PTT_CONF_ON)),YES)
 
 BBSHOME?=	$(if $(CONF_BBSHOME),$(CONF_BBSHOME),$(HOME))
 
+# Go caches cgo builds without watching include/ or the C libraries; a
+# hash of them in CGO_CFLAGS (-DPTT_CGO_DEPS) builds them again on change.
+CGO_DEPS_HASH=	$(shell cat $(SRCROOT)/pttbbs.conf $(SRCROOT)/include/*.h \
+		$(SRCROOT)/common/*/lib*.a 2>/dev/null | cksum | cut -d' ' -f1)
+
 ifeq ($(MB_IS_UTF8),)
 MB_IS_UTF8:=	$(if $(call DEF_CHECK,MB_IS_UTF8),1,)
 endif

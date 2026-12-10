@@ -2,7 +2,7 @@
 SRCROOT:=	.
 include pttbbs.mk
 
-SUBDIRS:=	common bof mbbsd util service
+SUBDIRS:=	common bof service util mbbsd
 
 # Local services
 SUBDIRS+=$(wildcard service-private)
