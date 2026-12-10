@@ -47,6 +47,9 @@ type ServiceConfig struct {
 	// SiteURL (e.g. https://www.ptt.cc) makes the ActivityPub IDs (ap_id,
 	// actor_id) in the Lemmy API.
 	SiteURL string `json:"site_url,omitempty"`
+	// PersonSvc is the socket of person.svc, which numbers the persons
+	// of the BBS; "" (person_svc = none, tests only): nest.svc numbers its own.
+	PersonSvc string `json:"person_svc,omitempty"`
 	// Engines lists the shards. The community registry (communities.db,
 	// shared by all shards) is kept in the DataDir of the first one.
 	Engines []EngineLocation `json:"engines"`
@@ -87,6 +90,7 @@ func DefaultConfig(bbshome string) *ServiceConfig {
 	return &ServiceConfig{
 		BBSHome:        bbshome,
 		UnixSocket:     filepath.Join(bbshome, "run", "nest.svc.sock"),
+		PersonSvc:      filepath.Join(bbshome, "run", "person.svc.sock"),
 		LogPath:        filepath.Join(bbshome, "log", "nest.svc.log"),
 		CacheSizeMB:    256,
 		FlushSeconds:   2,
@@ -255,6 +259,12 @@ func LoadConfigFile(path string, bbshome string) (*ServiceConfig, error) {
 				}
 			case "site_url":
 				cfg.SiteURL = strings.TrimRight(strings.TrimSpace(val), "/")
+			case "person_svc":
+				if v := strings.TrimSpace(val); v != "" && v != "none" {
+					cfg.PersonSvc = expandPath(v, bbshome)
+				} else {
+					cfg.PersonSvc = ""
+				}
 			case "filter_encoding", "encoding":
 				cfg.FilterEncoding = strings.TrimSpace(val)
 			case "max_open_files", "max_files":

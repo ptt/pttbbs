@@ -5,11 +5,6 @@
  * relying on the magic SYSOP account. Takes effect on the next login. */
 #include "bbs.h"
 
-/* What -r takes away: the admin powers, not what every user has. */
-#define PERM_ADMIN_ONLY (PERM_SITE_ADMIN & ~(PERM_DEFAULT | PERM_POST |     \
-                                             PERM_LOGINOK | PERM_MAILLIMIT | \
-                                             PERM_BM))
-
 int main(int argc, char *argv[])
 {
     userec_t usr;
@@ -28,16 +23,16 @@ int main(int argc, char *argv[])
 
     chdir(BBSHOME);
     attach_SHM();
+    require_person_svc();
 
     if ((unum = passwd_load_user(userid, &usr)) < 1) {
         fprintf(stderr, "no such user: %s\n", userid);
         return 1;
     }
-    if (added)
-        usr.userlevel |= PERM_SITE_ADMIN;
-    else
-        usr.userlevel &= ~PERM_ADMIN_ONLY;
-    if (passwd_update(unum, &usr) < 0) {
+    bof_add_admin_t req = {
+        .person.bbs_local_user = bof_bbs_local_user(unum, usr.firstlogin),
+        .added = added };
+    if (bof_add_admin(NULL, &req) != BOF_OK) {
         fprintf(stderr, "cannot update %s\n", usr.userid);
         return 1;
     }

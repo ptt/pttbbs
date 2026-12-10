@@ -181,10 +181,11 @@ void setutmpmode(unsigned int mode);
 void purge_utmp(userinfo_t *uentp);
 void getnewutmpent(const userinfo_t *up);
 int  apply_ulist(int (*fptr)(const userinfo_t *));
-char*getuserid(int num);
+char*getuserid(int id);
+/* The record of userid into xuser; its person ID, or 0. */
 int  getuser(const char *userid, userec_t *xuser);
 int searchnewuser(int mode);
-int count_logins(int uid, int show);
+int count_person_logins(uint32_t person, int show);
 void invalid_board_permission_cache(const char *board);
 int save_board_header(int bid, const boardheader_t *bh);
 int save_board_header_sys(int bid, const boardheader_t *bh);
@@ -199,6 +200,7 @@ const char *muted_msg(const char *bname);
 const char* money_level(int money);
 int pay(int money, const char *item, ...) GCC_CHECK_FORMAT(2,3); 
 int pay_if_enough(int money, const char *item, ...) GCC_CHECK_FORMAT(2,3);
+void log_recent_pay(int uid, int money, int oldm, int newm, const char *reason);
 int pay_as_uid(int uid, int money, const char *item,...)GCC_CHECK_FORMAT(3,4);
 /* The mode lock (currutmp->lockmode), which keeps a game, the lottery or a
  * song order from being entered twice at once, as a capability for the
@@ -549,7 +551,7 @@ int x_love(void);
 bool HasSendMailUserPerm(void);
 int load_mailalert(const char *userid);
 int sendalert(const char *userid, int alert);
-int sendalert_uid(int uid, int alert);
+int sendalert_person(uint32_t person, int alert);
 // The alerts (ALERT_*) of this session, from sendalert() of any session.
 int  alerts_get(void);
 void alerts_add(int alert);
@@ -1057,7 +1059,7 @@ int t_query(void);
 int t_talk(void);
 int t_chat(void);
 int my_query(const char *uident);
-int isvisible_uid(int tuid);
+int isvisible_person(uint32_t person);
 int friend_stat(const userinfo_t *me, const userinfo_t * ui);
 int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout);
 int query_online(const char *userid);
@@ -1081,8 +1083,8 @@ int  topsong(void);
 int u_query_records(void);
 
 /* user */
-int kill_user(int num, const char *userid);
-int kill_user_as(int num, const char *userid, const char *tag);
+int kill_user(int id, const char *userid);
+int kill_user_as(int id, const char *userid, const char *tag);
 bool is_new_account(const userec_t *u);
 int u_set_mind();
 void user_display(const userec_t *u, int real);
@@ -1159,8 +1161,7 @@ int RcyRecycleBin(void);
 /* passwd */
 int  initcuser		(const char *userid);
 void passwd_force_update(int flag);
-int  passwd_sync_update (int num, userec_t * buf);
-int  passwd_sync_query  (int num, userec_t * buf);
+int  passwd_sync_query  (int id, userec_t * buf);
 
 // current user help utilities
 #define reload_money()  pwcuReloadMoney()
@@ -1173,7 +1174,6 @@ int pwcuSetGoodPost	(unsigned int newgp);
 int pwcuViolateLaw	(void);
 int pwcuSaveViolateLaw	(void);
 int pwcuCancelBadpost	(void);
-int pwcuAddExMailBox	(int m);
 int pwcuToggleOutMail	(void);
 int pwcuSetLoginView	(unsigned int bits);
 int pwcuSetMyAngel	(const char *angel_uid);
@@ -1199,6 +1199,7 @@ int pwcuToggleFriendList(void);
 int pwcuToggleUserFlag	(unsigned int mask);	// not saved until pwcuSaveUserFlags
 int pwcuToggleUserFlag2	(unsigned int mask);	// not saved until pwcuSaveUserFlags
 int pwcuSet2FA		(uint8_t val);
+int pwcuReload2FA	(void);
 int pwcuSetCommentTheme	(uint8_t theme);
 
 // session management

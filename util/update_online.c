@@ -19,34 +19,52 @@ day_base(time4_t firstlogin)
     return time_to_time4(mktime(&tm));
 }
 
+// Whether person is in seen (n sorted); adds it if not.
+static int
+seen_person(uint32_t *seen, int *n, uint32_t person)
+{
+    int lo = 0, hi = *n;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (seen[mid] < person)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo < *n && seen[lo] == person)
+        return 1;
+    memmove(seen + lo + 1, seen + lo, sizeof(*seen) * (*n - lo));
+    seen[lo] = person;
+    (*n)++;
+    return 0;
+}
+
 void fastcheck()
 {
-    int i;
-    static char seen_uid[MAX_USERS + 1];
+    int i, nseen = 0;
+    static uint32_t seen[USHM_SIZE];
     userec_t urec;
     userinfo_t u;
     time4_t base;
-
-    memset(seen_uid, 0, sizeof(seen_uid));
 
     for (i = 0; i < USHM_SIZE; i++) {
         memcpy(&u, SHM->uinfo + i, sizeof(u));
         if (!u.userid[0])
             continue;
         if (verbose > 2)
-            fprintf(stderr, "scanning: %s (UID:%d, PID:%d)\n", u.userid, u.uid, u.pid);
+            fprintf(stderr, "scanning: %s (person %u, PID:%d)\n", u.userid, u.person_id, u.pid);
         if (u.mode == DEBUGSLEEPING ||
             (u.userlevel & PERM_VIOLATELAW) ||
             !(u.userlevel & PERM_LOGINOK) ||
             u.pid <= 0 ||
             kill(u.pid, 0) != 0)
             continue;
-        if (u.uid <= 0 || u.uid > MAX_USERS || seen_uid[u.uid])
+        int unum = (int)u.person_id;
+        if (unum <= 0 || seen_person(seen, &nseen, u.person_id))
             continue;
-        seen_uid[u.uid] = 1;
 
         // Found new online user.
-        passwd_query(u.uid, &urec);
+        passwd_query(unum, &urec);
         if (strcmp(urec.userid, u.userid) != 0) {
             if (verbose)
                 fprintf(stderr, "warning: UTMP (%s) does not match PW(%s).\n",
@@ -67,11 +85,19 @@ void fastcheck()
             fprintf(stderr, "update: %s (%s, %d) ->", urec.userid,
                     Cdatelite4(&urec.lastlogin), urec.numlogindays);
         /* user still online, let's mock it. */
-        urec.lastlogin = now;
-        urec.numlogindays++;
+        bof_bbs_adjust_t a = {
+            .person.bbs_local_user = bof_bbs_local_user(unum, urec.firstlogin),
+            .numlogindays = 1, .set = BOF_BBS_SET_LASTLOGIN,
+            .lastlogin = time4_to_time(now) };
+        bof_bbs_counters_t c;
+        bof_error_t err = bof_bbs_adjust(NULL, &a, &c);
+        if (err != BOF_OK) {
+            fprintf(stderr, "%s: %s\n", urec.userid, bof_error_name(err));
+            continue;
+        }
+        bof_bbs_counters_into(&c, &urec);
         if (verbose)
             fprintf(stderr, "(%s, %d).\n", Cdatelite4(&urec.lastlogin), urec.numlogindays);
-        passwd_update(u.uid, &urec);
     }
 }
 
@@ -91,6 +117,7 @@ int main(int argc GCC_UNUSED, char **argv GCC_UNUSED)
     chdir(BBSHOME);
 
     attach_SHM();
+    require_person_svc();
     fastcheck();
     return 0;
 }

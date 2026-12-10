@@ -48,11 +48,10 @@ board_lists_comments(int bid)
  */
 int
 is_file_owner(const fileheader_t *fhdr, const userec_t *usr) {
-    // XXX there are two known issues here:
-    //  1. Anonymous post don't work anymore.
-    //  2. People cross-posting (^X) very old post can't own it.
-    // Since ptt.cc does not have anonymous boards anymore, these issues are in
-    // low priority.  Sites using anonymous boards can fix on your own.
+    // XXX People cross-posting (^X) very old post can't own it.
+    // An anonymous post is its author's, who is kept but never shown.
+    if (fhdr->filemode & FILE_ANONYMOUS)
+        return usr->person_id && anon_post_author(fhdr) == usr->person_id;
     if (strcmp(fhdr->owner, usr->userid) != EQUSTR)
         return 0;
 
@@ -81,9 +80,14 @@ get_post_author_uid(const fileheader_t *fhdr)
 {
     userec_t xuser;
     time4_t posted = get_fhdr_stamp_ts(fhdr->filename);
-    // An anonymous post keeps its author in multi.anon_uid.
-    int uid = (fhdr->filemode & FILE_ANONYMOUS) ?
-        (int)fhdr->multi.anon_uid : searchuser(fhdr->owner, NULL);
+    uint32_t person;
+    int uid;
+
+    // Only if its account is still there.
+    if (fhdr->filemode & FILE_ANONYMOUS)
+        return (person = anon_post_author(fhdr)) && person_shm_get(person, NULL) ?
+               (int)person : 0;
+    uid = searchuser(fhdr->owner, NULL);
 
     if (uid <= 0 || passwd_query(uid, &xuser) < 0 || !xuser.userid[0] ||
         !posted || time4_lt(posted, xuser.firstlogin))
@@ -1381,7 +1385,8 @@ do_post_article(int edflags, const edit_quote_t *quote)
     // also drop for anonymos/bid posts
     if (ifuseanony) {
         postfile.filemode |= FILE_ANONYMOUS;
-        postfile.multi.anon_uid = currutmp->uid;
+        // The person, never shown.
+        postfile.multi.anon_uid = (int)(PERSON_TAG | currutmp->person_id);
     }
     else
     {
@@ -1602,7 +1607,7 @@ b_call_in(int ent GCC_UNUSED, const fileheader_t * fhdr,
 {
     userinfo_t *u;
 
-    u = search_ulist(searchuser(fhdr->owner, NULL));
+    u = search_ulist_userid(fhdr->owner);
     if (u) {
 	int             fri_stat;
 	fri_stat = friend_stat(currutmp, u);
@@ -4156,21 +4161,20 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 		// not owner case
 		if (tusernum)
 		{
-		    userec_t xuser;
 		    assert(tusernum != usernum);
-		    // TODO we're doing redundant i/o here... merge and refine someday
-		    if (passwd_sync_query(tusernum, &xuser) == 0) {
-			if (xuser.numposts > 0)
-			    xuser.numposts--;
-			passwd_sync_update(tusernum, &xuser);
-		    }
-
-                    pay_as_uid(tusernum, del_fee,
-                            "%s 看板 文章「%s」被%s，扣除稿酬%s%s",
-                            currboard, log_title,
-                            as_badpost ? "退回" : "移除",
-                            log_reason[0] ? "。原因: " : "", log_reason);
-                    sendalert_uid(tusernum, ALERT_PWD_PERM);
+		    char why[STRLEN * 2];
+		    snprintf(why, sizeof(why), "%s 看板 文章「%s」被%s，扣除稿酬%s%s",
+			     currboard, log_title, as_badpost ? "退回" : "移除",
+			     log_reason[0] ? "。原因: " : "", log_reason);
+		    // One post less and the fee at once.
+		    bof_bbs_adjust_t a = { .person.name = getuserid(tusernum),
+					   .numposts = -1, .money = -del_fee,
+					   .clamp = 1, .reason = why };
+		    bof_bbs_counters_t c;
+		    if (bof_bbs_adjust(NULL, &a, &c) == BOF_OK)
+			log_recent_pay(tusernum, del_fee, (int)c.money_before,
+				       (int)c.money, why);
+                    sendalert_person(tusernum, ALERT_PWD_PERM);
 		}
 	    }
 	    else
@@ -4267,12 +4271,9 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
         post_file_of(currboard, fhdr, fn1, sizeof(fn1));
 
 	for (i = 0; i < MAX_BMs; i++) {
-            int uid = bp->moderators[i].unum;
-            if (uid > 0 && uid <= MAX_USERS) {
-                const char *mid = getuserid(uid);
-                if (mid)
-                    mail_send_file(mid, genbuf, fn1, "[鎖文通知]");
-            }
+            char mid[IDLEN + 1];
+            if (user_name(&bp->moderators[i], mid, sizeof(mid)) == 0)
+                mail_send_file(mid, genbuf, fn1, "[鎖文通知]");
         }
 
         post_policelog2(currboard, fhdr->title, "鎖文", genbuf, 1, fn1);
@@ -4412,81 +4413,6 @@ mark_suspicious(int ent, fileheader_t * fhdr, const char *direct)
     modlog(currboard, NULL, &log);
 
    return change_post_mode(ent, fhdr, direct, FILE_SUSPICIOUS);
-}
-
-#define ANONID_KEY_LEN 16
-
-// Reads the site key of the anonymous IDs, creating it on first use.
-static bool
-load_anonid_key(uint8_t key[ANONID_KEY_LEN])
-{
-    static bool logged;
-    int fd = open(FN_ANONID_KEY, O_RDONLY), err, cerr = 0;
-    ssize_t n = -1;
-
-    if (fd < 0 && errno == ENOENT) {
-	char tmp[] = FN_ANONID_KEY ".XXXXXX";
-
-	// Synced aside and linked in, so readers (even after a crash) see all
-	// of it or none. mkstemp() creates it with mode 0600.
-	if ((fd = mkstemp(tmp)) < 0) {
-	    cerr = errno;
-	} else {
-	    must_getrandom(key, ANONID_KEY_LEN);
-	    errno = EIO;  // for a short write
-	    if (write(fd, key, ANONID_KEY_LEN) != ANONID_KEY_LEN ||
-		fsync(fd) != 0 ||
-		// EEXIST: another session won
-		(link(tmp, FN_ANONID_KEY) != 0 && errno != EEXIST))
-		cerr = errno;
-	    close(fd);
-	    unlink(tmp);
-	}
-	fd = open(FN_ANONID_KEY, O_RDONLY);
-    }
-    if (fd >= 0) {
-	n = read(fd, key, ANONID_KEY_LEN);
-	err = errno;
-	close(fd);
-    } else {
-	err = cerr ? cerr : errno;
-    }
-    if (n == ANONID_KEY_LEN)
-	return true;
-    // Not replaced here: a new key would change every ID.
-    if (!logged) {
-	logged = true;
-	log_filef("log/anonid.log", "%s: %s\n", FN_ANONID_KEY,
-		  n < 0 ? strerror(err) : "too short");
-    }
-    return false;
-}
-
-// The ID of an anonymous author in 'Q': every viewer sees the same ID for
-// one author's posts on one board and day. Without the site key it can't
-// be linked across boards or days, or traced to the author.
-static bool
-anon_display_id(const fileheader_t *fhdr, int bid, uint32_t *id)
-{
-    static uint8_t key[ANONID_KEY_LEN];
-    static bool has_key;
-    time4_t posted = get_fhdr_stamp_ts(fhdr->filename);
-    struct tm tm;
-    char msg[64];
-    uint8_t mac[20];
-    int len;
-
-    if (!has_key && !(has_key = load_anonid_key(key)))
-	return false;
-    // The day it was posted, not the day it is read.
-    localtime4_r(&posted, &tm);
-    len = snprintf(msg, sizeof(msg), "%u %d %04d%02d%02d",
-		   (unsigned)fhdr->multi.anon_uid, bid,
-		   tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
-    hmac_sha1(key, sizeof(key), (const uint8_t *)msg, len, mac);
-    *id = (uint32_t)mac[0] << 24 | (uint32_t)mac[1] << 16 |
-	  (uint32_t)mac[2] << 8 | mac[3];
-    return true;
 }
 
 // The crossposts of the post fhdr at ent of direct (bof_list_crossposts(),
@@ -4656,14 +4582,8 @@ view_postinfo(int ent, const fileheader_t * fhdr,
 #endif
 
     if(fhdr->filemode & FILE_ANONYMOUS) {
-	uint32_t id;
-
-	/* When the file is anonymous posted, fhdr->multi.anon_uid is author.
-	 * see do_post_article() */
-	if (anon_display_id(fhdr, currbid, &id))
-	    prints("│ 匿名管理編號: %u (同一人同一天在本板發文，號碼會一樣)", id);
-	else
-	    prints("│ 匿名管理編號: 無法取得");
+	// Its author is kept (to edit or delete it) but never shown.
+	prints("│ 匿名文章");
     } else if (fhdr->filemode & FILE_PETITION) {
         const boardheader_t *brd = getbcache(currbid);
         uint32_t bp = brd ? brd->petition_limit_badpost : 0,

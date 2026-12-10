@@ -362,7 +362,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 				matched = append(matched, CleanDetail{
 					Slot:    cand.Slot,
 					PID:     cand.PID,
-					UID:     cand.UID,
+					Person:  cand.Person,
 					UserID:  cand.UserID,
 					Reason:  "kicked by operator",
 					IdleSec: cand.IdleSec,

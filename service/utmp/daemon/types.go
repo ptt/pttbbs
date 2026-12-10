@@ -28,7 +28,7 @@ type UTMPStatus struct {
 type CleanDetail struct {
 	Slot    int    `json:"slot"`
 	PID     int    `json:"pid"`
-	UID     int    `json:"uid"`
+	Person  int    `json:"person_id"`
 	UserID  string `json:"userid"`
 	Reason  string `json:"reason"`
 	IdleSec int    `json:"idle_sec"`

@@ -1569,7 +1569,7 @@ msg_ui_active_peer(const chat_msg_ext_t *ext)
 
 /* The uid shown with CHATMSG in the user list; never an angel's. */
 static int
-msg_ui_peer_uid(const chat_peer_t *p)
+msg_ui_peer_person(const chat_peer_t *p)
 {
     if (!p || !p->userid[0] || resolver_by_msgmode(p->msgmode))
         return 0;
@@ -1591,8 +1591,8 @@ msg_ui_sync_tab(CHAT_UI_CTX *ctx)
         STRLCPY(ctx->store_key, p->key);
         STRLCPY(active_msg_key, p->key);
     }
-    currutmp->destunum = ext->tab_idx > 0 ?
-        msg_ui_peer_uid(&chat_peers[ext->tab_idx - 1]) : 0;
+    currutmp->destperson = ext->tab_idx > 0 ?
+        msg_ui_peer_person(&chat_peers[ext->tab_idx - 1]) : 0;
     ctx->view_floor = 0;
     ctx->scroll_offset = 0;
     ctx->selected_idx = -1;
@@ -2057,7 +2057,8 @@ chat_ui_message_run(const char *focus_key)
 
     in_msg_ui = true;
     unsigned char mode0 = currutmp->mode;
-    int currstat0 = currstat, destunum0 = currutmp->destunum;
+    int currstat0 = currstat, destmode0 = currutmp->destmode;
+    uint32_t destperson0 = currutmp->destperson;
     setutmpmode(CHATMSG);
     VREFSCR scr = vscr_save();
     int saved_fd = vkey_detach();
@@ -2135,8 +2136,8 @@ chat_ui_message_run(const char *focus_key)
     if (saved_fd >= 0)
         vkey_attach(saved_fd);
     vscr_restore(scr);
-    /* destunum also keeps the mode under EDITING; restore it. */
-    currutmp->destunum = destunum0;
+    currutmp->destperson = destperson0;
+    currutmp->destmode = destmode0;
     currutmp->mode = mode0;
     currstat = currstat0;
     in_msg_ui = false;
@@ -2666,7 +2667,7 @@ chat_ui_chatroom(int fd)
             STRLCPY(chatid, cuser.userid);
         mbs_safe_trim(chatid);
 
-        // xchatd reads the account at usernum (see login_user()).
+        // xchatd reads the account of the person ID (see login_user()).
         SNPRINTF(cmd, "/! %s %s %d", cuser.userid, chatid, usernum);
         chatroom_send_raw(&ctx, cmd);
         if (recv(ctx.fd, cmd, 3, 0) != 3) {

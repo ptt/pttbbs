@@ -141,6 +141,9 @@ type Storage interface {
 	RebuildSQLiteFromPebble() (int, int, error)
 	// RecountPosts corrects the post counters from the comments and votes.
 	RecountPosts() (int, error)
+	// ConvertPersons rewrites the persons kept before person IDs, online
+	// (see convertpersons.go), until done or ctx ends.
+	ConvertPersons(ctx context.Context, o ConvertOptions) (ConvertStatus, error)
 	Backup(dest string) ([]string, error)
 	// Sync makes the writes so far durable (they are committed without
 	// sync); nest.svc also does it every FlushSeconds.

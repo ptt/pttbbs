@@ -30,7 +30,7 @@ func TestDirRoundTrip(t *testing.T) {
 		{filename: "M.1728000004.A.004", owner: "userA", title: "solved", modified: 1728000014, filemode: 0x0010},
 		{filename: "M.1728000005.A.005", owner: "userA", title: "suspicious", modified: 1728000015, filemode: 0x0100},
 		{filename: "M.1728000006.A.006", owner: "userA", title: "hidden (locked)", modified: 1728000016, filemode: 0x0020},
-		{filename: "M.1728000007.A.007", owner: "nick.", title: "anonymous", modified: 1728000017, filemode: 0x0080, multi: 42},
+		{filename: "M.1728000007.A.007", owner: "nick.", title: "anonymous", modified: 1728000017, filemode: 0x0080, multi: 0x80000000 | 42}, // PERSON_TAG
 	}
 	var dir []byte
 	for _, f := range fixtures {

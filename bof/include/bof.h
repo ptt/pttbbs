@@ -89,6 +89,21 @@ typedef enum bof_error_t {
     BOF_ERR_COULDNT_UPDATE_USER,
     /* bbs_link_already_exists: the group already links to this board. */
     BOF_ERR_BBS_LINK_ALREADY_EXISTS,
+    /* bbs_person_unavailable: person.svc, which keeps the accounts, did
+     * not answer. */
+    BOF_ERR_BBS_PERSON_UNAVAILABLE,
+    /* bbs_insufficient_money: a debit larger than the balance, without
+     * clamp; nothing changed. */
+    BOF_ERR_BBS_INSUFFICIENT_MONEY,
+    BOF_ERR_USER_ALREADY_EXISTS,    /* user_already_exists */
+    /* bbs_registration_limit: too many accounts made today, this hour, or
+     * from the IP (person.svc). */
+    BOF_ERR_BBS_REGISTRATION_LIMIT,
+    BOF_ERR_BBS_TOO_MANY_USERS,     /* bbs_too_many_users: no free slot */
+    BOF_ERR_INCORRECT_LOGIN,        /* incorrect_login */
+    BOF_ERR_PASSWORDS_DONT_MATCH,   /* passwords_dont_match */
+    BOF_ERR_INCORRECT_TOTP_TOKEN,   /* incorrect_totp_token */
+    BOF_ERR_BBS_NO_2FA,             /* bbs_no_2fa: no secret set up */
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -107,18 +122,17 @@ bof_error_t bof_last_write_error(void);
  * People
  * ------------------------------------------------------------------------ */
 
-/* A person (Lemmy's person.id, an int32 serial). 0 means unknown or the
- * system. People get their IDs when accounts move to a database; until
- * then, bof knows a person by the BBS userid in bof_actor_t. The BBS
- * account behind a person (Lemmy's local_user) is its usernum and
- * firstlogin, as usernums of deleted accounts are reused. */
+/* A person (Lemmy's person.id, an int32 serial never reused), given by
+ * person.svc (userec_t.person_id). 0 means unknown, the system, or not
+ * given yet. The BBS account behind a person (Lemmy's local_user) is its
+ * person ID and firstlogin (bof_bbs_local_user()). */
 typedef int32_t bof_person_id_t;
 
 /* A person as Lemmy shows one (GetPersonDetails), with what the rules of
  * the BBS need (bof_bbs_can_*()); nothing private (no mail address, real
  * name, IP or money). Texts are in the encoding of the files. */
 typedef struct bof_person_t {
-    bof_person_id_t id;        /* 0 until people have IDs */
+    bof_person_id_t id;        /* from person.svc; 0 if not given yet */
     char name[16];             /* the BBS userid */
     char display_name[24];     /* the BBS nickname */
     int64_t published;         /* when the account was made (firstlogin) */
@@ -130,12 +144,44 @@ typedef struct bof_person_t {
     int bbs_numlogindays;
     int bbs_numposts;
     int bbs_badpost;
-    int bbs_over_18;
+    int show_nsfw;              /* Lemmy's local_user: the BBS's over 18 */
+    /* Lemmy's deleted: the account is gone; then only id, name and
+     * bbs_local_user may be known. */
+    int deleted;
 } bof_person_t;
 
 /* Lemmy's GetPersonDetails (the person only): from the BBS accounts.
  * Errors: couldnt_find_person. */
 bof_error_t bof_get_person(const char *name, bof_person_t *out);
+
+/* A person a request names, as Lemmy names one by its person ID; the BBS
+ * may name it by its userid or account instead. Give any of them; those
+ * given must be the same person. */
+typedef struct bof_person_ref_t {
+    bof_person_id_t id;
+    const char *name;           /* BBS userid */
+    uint64_t bbs_local_user;    /* BBS: the account (bof_bbs_local_user()) */
+} bof_person_ref_t;
+
+/* BBS: the person ref names, from the accounts (person SHM), or person.svc
+ * for a person ID or a deleted account (then out->deleted). Errors:
+ * invalid_body_field (nothing given, or not one person),
+ * couldnt_find_person, bbs_storage_not_supported (a person ID without
+ * person.svc). */
+bof_error_t bof_bbs_resolve_person(const bof_person_ref_t *ref,
+                                   bof_person_t *out);
+
+/* BBS: the person ID of an account (bbs_local_user); 0 if none. */
+bof_person_id_t bof_bbs_person_id(uint64_t bbs_local_user);
+
+/* BBS: the account of person_id made at firstlogin, as bbs_local_user
+ * names it. */
+static inline uint64_t
+bof_bbs_local_user(int person_id, uint32_t firstlogin)
+{
+    return (uint64_t)firstlogin << 32 | (uint32_t)person_id;
+}
+
 
 /* Who calls bof (Lemmy's authenticated local user). With bbs_person, bof
  * checks that the actor may do what it asks (as Lemmy does): the rules of
@@ -149,7 +195,7 @@ bof_error_t bof_get_person(const char *name, bof_person_t *out);
  * the caller has checked. For any caller, file names and lists must stay
  * in their board (invalid_body_field). */
 typedef struct bof_actor_t {
-    bof_person_id_t person_id; /* 0 until people have IDs */
+    bof_person_id_t person_id; /* from person.svc; 0 if not given yet */
     const char *name;          /* BBS userid */
     const char *from;          /* where from (host), for logs; may be NULL */
     /* BBS, for the modlog: how the actor is shown in it (the role, e.g.
@@ -158,14 +204,246 @@ typedef struct bof_actor_t {
      * in the audit record (police doing police work). */
     const char *bbs_role;
     int bbs_hidden_in_audit;
-    /* The BBS account (Lemmy's local_user): its usernum and firstlogin,
-     * packed as nest.svc takes them; 0 for the system or unknown. */
+    /* The BBS account (Lemmy's local_user): bof_bbs_local_user() of its
+     * person ID and firstlogin; 0 for the system or unknown. */
     uint64_t bbs_local_user;
     /* The person, for bof to check the rules (bof_bbs_can_*()) itself, as
      * Lemmy does for each call; NULL: the caller has checked them (mbbsd,
      * which also posts for the system where the user could not). */
     const struct bof_person_t *bbs_person;
 } bof_actor_t;
+
+/* Lemmy's calls about the actor's own account (with bbs_local_user or
+ * name), done through the bof_bbs_* calls below. */
+typedef struct bof_save_user_settings_t {
+    const char *display_name;   /* NULL: unchanged */
+    const int *show_nsfw;       /* NULL: unchanged */
+} bof_save_user_settings_t;
+bof_error_t bof_save_user_settings(const bof_actor_t *actor,
+                                   const bof_save_user_settings_t *req);
+
+/* Errors: passwords_dont_match, incorrect_login (the old one). */
+typedef struct bof_change_password_t {
+    const char *new_password, *new_password_verify, *old_password;
+} bof_change_password_t;
+bof_error_t bof_change_password(const bof_actor_t *actor,
+                                const bof_change_password_t *req);
+
+/* Lemmy's GenerateTotpSecret: a new 2FA secret for the actor's account,
+ * kept but not on until bof_update_totp(); totp_secret_url is for the
+ * authenticator (otpauth://), with the secret and the (BBS) backup codes
+ * to show. Errors: bbs_not_allowed (2FA is on already). */
+#define BOF_BBS_BACKUP_CODES 10
+typedef struct bof_totp_secret_t {
+    char totp_secret_url[256];
+    char bbs_secret[17];
+    char bbs_backup_codes[BOF_BBS_BACKUP_CODES][9];
+} bof_totp_secret_t;
+bof_error_t bof_generate_totp_secret(const bof_actor_t *actor,
+                                     bof_totp_secret_t *out);
+
+/* Lemmy's UpdateTotp: with a code of the secret (totp_token), turns 2FA on
+ * (in bbs_mode: U_2FA_ALWAYS if 0) or off. Errors: incorrect_totp_token,
+ * bbs_no_2fa (no secret generated). */
+typedef struct bof_update_totp_t {
+    const char *totp_token;
+    int enabled;
+    uint8_t bbs_mode;
+} bof_update_totp_t;
+bof_error_t bof_update_totp(const bof_actor_t *actor,
+                            const bof_update_totp_t *req);
+
+/* Lemmy's AddAdmin: only a sysop (with bbs_person) makes or unmakes one. */
+typedef struct bof_add_admin_t {
+    bof_person_ref_t person;
+    int added;
+} bof_add_admin_t;
+bof_error_t bof_add_admin(const bof_actor_t *actor, const bof_add_admin_t *req);
+
+/* BBS: changes of an account (Lemmy's local_user and what the BBS keeps
+ * beyond it), by the backend of the accounts (bof_person_ops_t): person.svc.
+ * Each is done at once: bits are set
+ * and cleared, counts added, so that two sessions do not undo each other.
+ * The account must exist (couldnt_find_person). With bbs_person, the actor
+ * must be an account admin (a sysop, or PERM_ACCOUNTS; PERM_SYSOP only by
+ * a sysop) or, for its own settings, password, 2FA and contact details,
+ * the person itself (not_an_admin); without it, the caller has checked.
+ * Errors also: couldnt_update_user, bbs_person_unavailable. */
+
+/* The permissions (userlevel) or the roles; *after (may be NULL) gets them
+ * as they are then. */
+typedef struct bof_bbs_set_perms_t {
+    bof_person_ref_t person;
+    uint32_t set, clear;
+    const char *reason;         /* for the log; may be NULL */
+} bof_bbs_set_perms_t;
+bof_error_t bof_bbs_set_perms(const bof_actor_t *actor,
+                              const bof_bbs_set_perms_t *req, uint32_t *after);
+bof_error_t bof_bbs_set_roles(const bof_actor_t *actor,
+                              const bof_bbs_set_perms_t *req, uint32_t *after);
+
+/* The 2FA mode (U_2FA_*): 0 turns 2FA off and drops its secret, others
+ * need one set up (bbs_no_2fa); person.svc also ends the web logins. */
+bof_error_t bof_bbs_set_2fa(const bof_actor_t *actor,
+                            const bof_person_ref_t *person, uint8_t mode);
+
+/* 2FA with a new secret (base32, Lemmy's totp_2fa_secret) and its backup
+ * codes (BBS), in mode; for admins and tools (users: bof_update_totp()). */
+typedef struct bof_bbs_enable_2fa_t {
+    bof_person_ref_t person;
+    uint8_t mode;
+    const char *totp_secret;
+    const char *bbs_backup_codes[BOF_BBS_BACKUP_CODES];
+} bof_bbs_enable_2fa_t;
+bof_error_t bof_bbs_enable_2fa(const bof_actor_t *actor,
+                               const bof_bbs_enable_2fa_t *req);
+
+/* Checks a 2FA code of the account: a TOTP code, or a backup code (used
+ * up then). Errors: incorrect_totp_token. */
+bof_error_t bof_bbs_verify_2fa(const bof_actor_t *actor,
+                               const bof_person_ref_t *person,
+                               const char *code);
+
+/* The registration: email (Lemmy's local_user.email) and how the account
+ * was verified, the fields in set (BOF_BBS_REG_*) with the permission
+ * bits at once (accepting or rejecting a registration). */
+typedef struct bof_bbs_set_registration_t {
+    bof_person_ref_t person;
+    unsigned set;
+    const char *email, *justify, *realname, *address, *career;
+    uint8_t ua_version;
+    uint32_t perm_set, perm_clear;
+    const char *reason;
+} bof_bbs_set_registration_t;
+#define BOF_BBS_REG_EMAIL      (1u << 0)
+#define BOF_BBS_REG_JUSTIFY    (1u << 1)
+#define BOF_BBS_REG_REALNAME   (1u << 2)
+#define BOF_BBS_REG_ADDRESS    (1u << 3)
+#define BOF_BBS_REG_CAREER     (1u << 4)
+#define BOF_BBS_REG_UA_VERSION (1u << 6)
+bof_error_t bof_bbs_set_registration(const bof_actor_t *actor,
+                                     const bof_bbs_set_registration_t *req,
+                                     uint32_t *level_after);
+
+/* The personal settings (Lemmy's SaveUserSettings: the nickname is the
+ * display_name) and the BBS extra: the fields in set (BOF_BBS_ST_*), the
+ * flags, and deltas (results below 0 are 0). */
+typedef struct bof_bbs_save_settings_t {
+    bof_person_ref_t person;
+    unsigned set;
+    const char *display_name, *myangel;
+    uint32_t uflag_set, uflag_clear, loginview;
+    uint8_t show_nsfw, signature, comment_theme, pager, invisible;
+    int64_t timesetangel, timeplayangel;
+    uint16_t chess_elo_rating;
+    int exmailbox, five[3], chc[3];     /* deltas; chess: win, lose, tie */
+} bof_bbs_save_settings_t;
+#define BOF_BBS_ST_DISPLAY_NAME  (1u << 0)
+#define BOF_BBS_ST_LOGINVIEW     (1u << 1)
+#define BOF_BBS_ST_SIGNATURE     (1u << 2)
+#define BOF_BBS_ST_COMMENT_THEME (1u << 3)
+#define BOF_BBS_ST_PAGER         (1u << 4)
+#define BOF_BBS_ST_INVISIBLE     (1u << 5)
+#define BOF_BBS_ST_MYANGEL       (1u << 6)
+#define BOF_BBS_ST_TIMESETANGEL  (1u << 7)
+#define BOF_BBS_ST_TIMEPLAYANGEL (1u << 8)
+#define BOF_BBS_ST_ELO           (1u << 9)
+#define BOF_BBS_ST_SHOW_NSFW     (1u << 10)
+bof_error_t bof_bbs_save_settings(const bof_actor_t *actor,
+                                  const bof_bbs_save_settings_t *req);
+
+/* The counters of an account (Lemmy's person_aggregates and what the BBS
+ * counts beyond it) and its money; times are Unix seconds. */
+typedef struct bof_bbs_counters_t {
+    int64_t money;
+    int64_t money_before;       /* what bof_bbs_adjust() started from */
+    int badpost, vl_count;
+    int64_t numposts, numlogindays;
+    int64_t timeviolatelaw, timeremovebadpost, lastlogin, lastseen;
+    char lasthost[32];
+} bof_bbs_counters_t;
+
+/* Changes counters and money at once (a bad post and its fine): deltas,
+ * then the values of the fields in set (BOF_BBS_SET_*). A debit larger
+ * than the balance takes it to 0 with clamp, else changes nothing
+ * (bbs_insufficient_money). *out (may be NULL) gets them after. */
+typedef struct bof_bbs_adjust_t {
+    bof_person_ref_t person;
+    int64_t money;
+    int clamp;
+    int badpost, vl_count;
+    int64_t numposts, numlogindays;
+    unsigned set;
+    int64_t money_v;
+    int badpost_v, vl_count_v;
+    int64_t numposts_v, numlogindays_v;
+    int64_t timeviolatelaw, timeremovebadpost, lastlogin, lastseen;
+    const char *lasthost;
+    const char *reason;         /* of the money, for the logs */
+} bof_bbs_adjust_t;
+#define BOF_BBS_SET_MONEY             (1u << 0)
+#define BOF_BBS_SET_BADPOST           (1u << 1)
+#define BOF_BBS_SET_VL_COUNT          (1u << 2)
+#define BOF_BBS_SET_NUMPOSTS          (1u << 3)
+#define BOF_BBS_SET_NUMLOGINDAYS      (1u << 4)
+#define BOF_BBS_SET_TIMEVIOLATELAW    (1u << 5)
+#define BOF_BBS_SET_TIMEREMOVEBADPOST (1u << 6)
+#define BOF_BBS_SET_LASTLOGIN         (1u << 7)
+#define BOF_BBS_SET_LASTSEEN          (1u << 8)
+#define BOF_BBS_SET_LASTHOST          (1u << 9)
+bof_error_t bof_bbs_adjust(const bof_actor_t *actor,
+                           const bof_bbs_adjust_t *req,
+                           bof_bbs_counters_t *out);
+bof_error_t bof_bbs_get_counters(const bof_person_ref_t *person,
+                                 bof_bbs_counters_t *out);
+/* BBS: the counters into the userec_t u. */
+struct userec_t;
+void bof_bbs_counters_into(const bof_bbs_counters_t *c, struct userec_t *u);
+
+/* BBS: a new account (Lemmy's Register), the userec_t u made by the BBS,
+ * registering from ip; *person_id gets its person ID. Errors:
+ * user_already_exists, bbs_registration_limit, bbs_too_many_users. */
+bof_error_t bof_bbs_register(const bof_actor_t *actor, const struct userec_t *u,
+                             const char *ip, int *person_id);
+
+/* BBS: the account as backup (a record of it from a backup of the
+ * accounts) has it, but its password and 2FA, at once. Only an account
+ * admin, with bbs_person. */
+bof_error_t bof_bbs_restore_account(const bof_actor_t *actor,
+                                    const bof_person_ref_t *person,
+                                    const struct userec_t *backup);
+
+/* BBS: money from one account to others (red envelopes): debit from from,
+ * credit to each of the count persons of to, all or nothing. A debit
+ * larger than the balance changes nothing (bbs_insufficient_money). With
+ * bbs_person the actor must be from or an account admin. before and after
+ * (count + 1 each, may be NULL) get the balances, of from first. */
+typedef struct bof_bbs_transfer_t {
+    bof_person_ref_t from;
+    int64_t debit, credit;
+    int count;
+    const bof_person_ref_t *to;
+    const char *reason;         /* of the payer, for the logs */
+} bof_bbs_transfer_t;
+bof_error_t bof_bbs_transfer(const bof_actor_t *actor,
+                             const bof_bbs_transfer_t *req,
+                             int64_t *before, int64_t *after);
+
+/* The password (Lemmy's ChangePassword), as its hashes (pw_fhash and
+ * pw_bhash, as userec_t keeps them); person.svc also ends the web logins. */
+typedef struct bof_bbs_set_password_t {
+    bof_person_ref_t person;
+    const char *bbs_fhash, *bbs_bhash;
+} bof_bbs_set_password_t;
+bof_error_t bof_bbs_set_password(const bof_actor_t *actor,
+                                 const bof_bbs_set_password_t *req);
+
+/* The userid of an account (person.svc keeps the names it had); then
+ * bof_bbs_rename_person() for what follows it.
+ * user_already_exists if another account has it. */
+bof_error_t bof_bbs_rename_account(const bof_actor_t *actor,
+                                   const bof_person_ref_t *person,
+                                   const char *new_name);
 
 /* ------------------------------------------------------------------------
  * Communities
@@ -197,8 +475,9 @@ typedef struct bof_community_t {
     int bbs_read_only;
     int bbs_post_limit_logins;
     int bbs_post_limit_badpost;
-    /* Its moderators, as accounts (see bof_actor_t.bbs_local_user). */
-    uint64_t moderators[BOF_MODERATORS_MAX];
+    /* Its moderators (Lemmy's community_moderator), as person IDs (0: an
+     * entry whose account is gone). */
+    uint32_t moderators[BOF_MODERATORS_MAX];
     int nmoderators;
 } bof_community_t;
 
@@ -274,12 +553,11 @@ bof_error_t bof_create_community(const bof_actor_t *actor,
 
 /* BBS: takes an account off the moderators of every board, as Lemmy drops
  * the moderator rows (AddModToCommunity, added: false) of a deleted
- * person: for an account deleted, whose usernum goes to a new account.
- * They are matched by usernum alone (the account may be gone already);
+ * person. They are matched by person ID (the account may be gone already);
  * each board changed is written as bof_edit_community() does, and noted in
  * log/removebm.log with name. *count (if not NULL) gets how many. */
 typedef struct bof_bbs_remove_moderator_t {
-    int bbs_usernum;
+    uint32_t bbs_person;       /* its person ID */
     const char *name;          /* the BBS userid, for the log */
 } bof_bbs_remove_moderator_t;
 
@@ -296,14 +574,14 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
 
 /* BBS: an account deleted (purge_user_account() moved its home to
  * bbs_home, relative to BBSHOME; NULL: purged/home/<name>), as Lemmy's
- * PurgePerson: what a new account of the userid or of the usernum must not
- * find goes. It is taken off the moderators (as bof_bbs_remove_moderator(),
- * if bbs_usernum > 0), its mail folder is written to bbs_home/man (as it
+ * PurgePerson: what a new account of the userid must not find goes. It is
+ * taken off the moderators (as bof_bbs_remove_moderator()), its mail
+ * folder is written to bbs_home/man (as it
  * went with the home before gem.svc), its mailbox (whose files went with
  * the home) and its read marks are dropped. */
 typedef struct bof_bbs_purge_person_t {
     const char *name;          /* the BBS userid */
-    int bbs_usernum;
+    uint32_t bbs_person;       /* its person ID, taken before it was deleted */
     const char *bbs_home;
 } bof_bbs_purge_person_t;
 
@@ -525,8 +803,7 @@ int64_t bof_bbs_muted_until(const bof_person_t *person,
  * mod_ban_from_community. For moderators. */
 typedef struct bof_ban_from_community_t {
     const char *community;
-    const char *bbs_person;          /* the BBS userid */
-    uint64_t bbs_local_user;         /* its account, 0 if not known */
+    bof_person_ref_t person;         /* Lemmy's person_id; not deleted */
     int ban;
     int64_t expires;                 /* Unix timestamp (seconds) */
     const char *reason;
@@ -820,6 +1097,7 @@ bof_error_t bof_create_post_like(const bof_actor_t *actor,
  * (bbs_from) is private, for admins only (left empty for an actor with a
  * person who is not one). */
 typedef struct bof_post_like_t {
+    bof_person_id_t creator_id; /* 0 if not known */
     char creator[16];          /* the BBS userid (Lemmy's creator.name) */
     uint64_t bbs_local_user;   /* the account (see bof_actor_t) */
     int score;                 /* +1, -1, or 0: taken back */

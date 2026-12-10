@@ -56,7 +56,7 @@ func RunFix(shm *bbs.SHMClient) FixResult {
 		cleanedDetails = append(cleanedDetails, CleanDetail{
 			Slot:    cand.Slot,
 			PID:     cand.PID,
-			UID:     cand.UID,
+			Person:  cand.Person,
 			UserID:  cand.UserID,
 			Reason:  cleanReason,
 			IdleSec: cand.IdleSec,

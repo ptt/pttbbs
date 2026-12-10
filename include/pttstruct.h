@@ -41,7 +41,7 @@ typedef struct userec_t {
     char	pad_1;
 
     uint32_t    uflag;		/* 習慣, see uflags.h */
-    uint32_t    _unused1;	/* 從前放習慣2, 使用前請先清0 */
+    uint32_t    person_id;	/* Lemmy person.id, 由 person.svc 配發 (0: 未配) */
     uint32_t    userlevel;	/* 權限 */
     uint32_t    numlogindays;	/* 上線資歷 (每日最多+1的登入次數) */
     uint32_t    numposts;	/* 文章篇數 */
@@ -180,9 +180,12 @@ static inline aidu_t aidu_with_idx(aidu_t a, int idx) {
 
 /* A unique user tracking identifier. */
 typedef struct {
-    int unum;                    // 1-based index in PASSWD, same as usernum
+    int unum;                    // a slot of .PASSWDS, or PERSON_TAG below
     time4_t firstlogin;         // Should be used as a verification token.
 } PACKSTRUCT user_t;
+/* BBS: a user_t (or anon_uid) whose unum has this bit holds a person ID
+ * instead of a slot of .PASSWDS; old ones without it are read too. */
+#define PERSON_TAG 0x80000000u
 _Static_assert(sizeof(user_t) == 8, "user_t size mismatch");
 
 // TODO(hungte): Increase to 5 when possible.
@@ -262,27 +265,15 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 /* The bit index of a BRD_* flag, e.g. for str_permboard. */
 #define BRD_INDEX(flag)		__builtin_ctz(flag)
 
-/* Unused; kept for the SHM layout (was deprecated_BMcache). */
-typedef struct boarddyn_t { /* 16 bytes, the slot of deprecated_BMcache */
-    int32_t next[2];		    /* next board in the same gid */
-    int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
-} PACKSTRUCT boarddyn_t;
-_Static_assert(sizeof(boarddyn_t) == 16, "boarddyn_t size mismatch");
-
-/* Per-board values computed only in SHM (SHM->brt), never kept in .BRD.
- * Aligned to 4 so that it fits in the 4-aligned union of SHM_t it lives in. */
+/* Per-board values computed only in SHM (SHM->brt), never kept in .BRD. */
 typedef struct boardrt_t { /* 64 bytes */
     int64_t lastposttime;	    /* time of the last post */
     int64_t SRexpire;		    /* SR version, see board_touch_sr() */
     int64_t perm_reload;	    /* when the board's permissions last changed */
-    /* Unused; kept for the boardrt_t layout. */
-    int32_t deprecated_next[2];
-    int32_t deprecated_firstchild[2];
-    int32_t deprecated_childcount;
     int32_t nuser;		    /* users in the board */
     int32_t total;		    /* posts in .DIR; 0: to count */
     uint8_t n_bottom;		    /* pinned posts */
-    uint8_t reserved[11];
+    uint8_t reserved[31];
 } __attribute__ ((packed, aligned(4))) boardrt_t;
 _Static_assert(sizeof(boardrt_t) == 64, "boardrt_t size mismatch");
 
@@ -356,7 +347,7 @@ typedef struct fileheader_t { /* 128 bytes */
 	int anon_uid;
 	/* Petitions (FILE_PETITION) used to keep their limits here; they now
 	 * follow the board's petition_limit_* instead. */
-    }	    multi;
+    }	    multi;          /* anon_uid: see PERSON_TAG */
     /* XXX dirty, split into flag and money if money of each file is less than 16bit? */
     uint16_t  filemode;         /* was uint8_t, must be last field @ boards.c */
     uint16_t comments;
@@ -382,6 +373,8 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
 #define FILE_BM         0x0040  /* BM only,	in announce */
 #define FILE_PETITION   0x0040  /* for petition, in non-announce */
 #define FILE_ANONYMOUS  0x0080  /* anonymous file */
+/* BBS: multi.anon_uid of an anonymous post is PERSON_TAG | the person ID
+ * of its author, never shown; old ones hold the usernum (anon_post_author()). */
 #define FILE_SUSPICIOUS 0x0100    /* marked as suspicious */
 
 /* TODO multi.money is a mess.
@@ -429,11 +422,9 @@ typedef struct msgque_t {
 #define CHAT_STATE_WRITING   (3)   // writing a chat message
 
 /* user data in shm */
-/* use GAP to detect and avoid data overflow and overriding */
 typedef struct userinfo_t {
-    int     uid;                  /* Used to find user name in passwd file */
+    uint32_t person_id;           /* the person (its account) */
     pid_t   pid;                  /* kill() to notify user of talk request */
-    int     deprecated_sockaddr;
 
     /* user data */
     unsigned int    userlevel;
@@ -441,51 +432,26 @@ typedef struct userinfo_t {
     char    nickname[24];
     char    from[27];               /* machine name the user called in from */
     in_addr_t	from_ip;	    // was: int     from_alias;
-    uint16_t _unused_dark_win;
-    uint16_t _unused_dark_lose;
-    char    gap_0;
-    unsigned char angelpause;       // TODO move to somewhere else in future.
-    uint16_t _unused_dark_tie;
 
     /* friends */
     int     friendtotal;              /* 好友比較的cache 大小 */ 
-    short   deprecated_nFriends __attribute__ ((deprecated)); /* 下面 friend[] 只用到前幾個,
-                                        用來 bsearch */
-    short   _unused_friend_svc;      /* was: friend_svc_flag */
-    int     deprecated_myfriend[MAX_FRIEND] __attribute__ ((deprecated));
-    char    gap_1[4];
 #define MAX_FRIEND_ONLINE (MAX_FRIEND + MAX_REJECT)
     unsigned int friend_online[MAX_FRIEND_ONLINE];/* point到線上好友 utmpshm的位置 */
 			          /* 好友比較的cache 前兩個bit是狀態 */
-    char    gap_2[4];
-    char    gap_3[4];
 
     /* messages */
     char    msgcount; /* unacknowledged water balls while idle; owner-written */
-    char    _unused4[3];
-    msgque_t        deprecated_msgs[MAX_MSGS];
-    char    gap_4[sizeof(msgque_t)];   /* avoid msgs racing and overflow */
 
     /* user status */
-    char    birth;                   /* 是否是生日 Ptt*/
-    unsigned char   deprecated_active; /* Deprecated/Unused legacy field; PTT BBS uses pid != 0 */
     unsigned char   invisible;      /* Used by cloaking function in Xyz menu */
     unsigned char   mode;           /* UL/DL, Talk Mode, Chat Mode, ... */
     unsigned char   chatmsg;        /* CHATMSG_*: who may send water balls */
-    char    _unused5;
-    uint16_t _unused_conn6_win;
+    unsigned char   destmode;       /* EDITING: the mode edited from */
+    unsigned char   angelpause;     /* ANGELPAUSE_* */
     time4_t lastact;               /* 上次使用者動的時間 */
-    char    deprecated_alerts;
-    char    _unused_mind;
-    uint16_t _unused_conn6_lose;
-    char    _unused_mind2;
 
-    /* chatroom/talk/games calling */
-    unsigned char   deprecated_sig;
-    uint16_t _unused_conn6_tie;
-    int     destunum;              /* talk uses this to identify who called */
-    int     deprecated_destuslot;
-    unsigned char   deprecated_sockactive;
+    /* talk/games calling */
+    uint32_t destperson;           /* talk: the person called or calling */
 
     /* chat */
     unsigned char   chat_state;     /* CHAT_STATE_*, shown in the user list */
@@ -493,24 +459,8 @@ typedef struct userinfo_t {
 
     /* games */
     unsigned char   lockmode;       /* 不准 multi_login 玩的東西 */
-    char    deprecated_turn;
-    char    deprecated_mateid[IDLEN + 1];
-    char    color;                   /* 暗棋 顏色 */
-
-    /* game record */
-    uint16_t five_win;
-    uint16_t five_lose;
-    uint16_t five_tie;
-    uint16_t chc_win;
-    uint16_t chc_lose;
-    uint16_t chc_tie;
-    uint16_t chess_elo_rating;
-    uint16_t unused_go_win;
-    uint16_t unused_go_lose;
-    uint16_t unused_go_tie;
 
     /* misc */
-    unsigned int    deprecated_withme;
     unsigned int    brc_id;
 
 } userinfo_t;
@@ -574,41 +524,33 @@ _Static_assert((ST_FRIEND | ST_SUPER | ST_REJECT) <= FRIEND_ONLINE_STAT_MASK,
  * 會造成找 shm 空位的無窮迴圈.
  * 又, 因 USHM 中用 hash, 空間稍大時效率較好. */
 
-// TODO
-// 哪天請好心人整理 shm:
-// (2) userinfo_t 可以移掉一些已不用的
+/* utmp sessions are hashed by person ID; a power of two >= 2 * USHM_SIZE. */
+#if USHM_SIZE <= 4096
+#define UTMP_HEADS 8192
+#elif USHM_SIZE <= 16384
+#define UTMP_HEADS 32768
+#elif USHM_SIZE <= 65536
+#define UTMP_HEADS 131072
+#elif USHM_SIZE <= 262144
+#define UTMP_HEADS 524288
+#else
+#define UTMP_HEADS 2097152
+#endif
 
-#define SHM_VERSION 4842
+#define SHM_VERSION 4845
 typedef struct {
     int   version;  // SHM_VERSION   for verification
     int   size;     // sizeof(SHM_t) for verification
 
-    /* uhash */
-    /* uhash is a userid->uid hash table -- jochang */
-    char    userid[MAX_USERS][IDLEN + 1];
-    char    gap_1[IDLEN+1];
-    int     next_in_hash[MAX_USERS];
-    int     gap_2;
-    int     money[MAX_USERS];
-    int     gap_3;
-    int     gap_4;
-    int     hash_head[1 << HASH_BITS];
-    int     gap_5;
-    int     number;				/* # of users total */
-    int     loaded;				/* .PASSWD has been loaded? */
+    int     loaded;				/* set by shmctl init */
 
     /* utmpshm */
     userinfo_t      uinfo[USHM_SIZE];
-    userinfo_t      gap_6;
     struct {
-        int     user_head[MAX_USERS + 1];
+        int     user_head[UTMP_HEADS];
         int     next_session[USHM_SIZE];
         int     session_user[USHM_SIZE];
-#if ((2 * 9 * USHM_SIZE * 4) > ((MAX_USERS + 1 + 2 * USHM_SIZE) * 4))
-        char    _pad_remaining[(2 * 9 * USHM_SIZE * sizeof(int)) - ((MAX_USERS + 1 + 2 * USHM_SIZE) * sizeof(int))];
-#endif
     } utmp_user;
-    int     gap_7;
     int     currsorted;
     time4_t UTMPuptime;
     int     UTMPnumber;
@@ -616,105 +558,58 @@ typedef struct {
     char    UTMPbusystate;
 
     /* brdshm */
-    int     gap_8;
-    boarddyn_t      deprecated_bdyn[MAX_BOARD]; /* moved to brt, unused */
-    int     gap_9;
     boardheader_t   bcache[MAX_BOARD];
-    int     gap_10;
     int     bsorted[2][MAX_BOARD]; /* 0: by name 1: by class */ /* 裡頭存的是 bid-1 */
-    int     gap_11;
-    int     gap_12;
     time4_t busystate_b[MAX_BOARD];
-    int     gap_13;
-    int     deprecated_total[MAX_BOARD];  /* moved to brt, unused */
-    int     gap_14;
-    unsigned char  deprecated_n_bottom[MAX_BOARD]; /* moved to brt, unused */
-    int     gap_15;
-    union {
-        int     deprecated_hbfl[MAX_BOARD][MAX_FRIEND + 1] __attribute__ ((deprecated));
-        struct {
-            hotboards_t hotboards;
-            uint32_t    brt_state;	/* BRT_READY once brt is set up */
-            boardrt_t   brt[MAX_BOARD];
-            board_children_t bchildren;
-        };
-    }; /* brt: free since hidden board friends moved to friend.svc */
-    int     gap_16;
-    time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt, unused */
-    int     gap_17;
-    time4_t deprecated_Buptime;     /* unused; older binaries read them */
-    time4_t deprecated_Btouchtime;
+    hotboards_t hotboards;
+    uint32_t    brt_state;	/* BRT_READY once brt is set up */
+    boardrt_t   brt[MAX_BOARD];
+    board_children_t bchildren;
     int     Bnumber;
     int     Bbusystate;
     time4_t deprecated_close_poll_time; /* unused, kept for the SHM layout */
 
     /* pttcache */
     char    notes[MAX_ADBANNER][256*MAX_ADBANNER_HEIGHT];
-    int     gap_18;
     char    today_is[20];
-    // FIXME remove it
-    int     __never_used__n_notes[MAX_ADBANNER_SECTION];      /* 一節中有幾個 看板 */
-    int     gap_19;
-    // FIXME remove it
-    int     __never_used__next_refresh[MAX_ADBANNER_SECTION]; /* 下一次要refresh的 看板 */
-    int     gap_20;
-    msgque_t unused_loginmsg;
     int     last_film;
     int     last_usong;
+    int     max_user;
+    int     hbfl_generation;  /* generation of the hidden board friend lists */
+
+    time4_t max_time;
     time4_t Puptime;
     time4_t Ptouchtime;
     int     Pbusystate;
 
+    /* statistic */
+    unsigned int    statistic[STAT_MAX];
+
     /* SHM 中的全域變數, 可用 shmctl 設定或顯示. 供動態調整或測試使用 */
     union {
-	int     v[256];
+	int     v[16];
 	struct {
 	    /* upstream variables, 注意, 應保持 align sizeof(int) */
 	    int     dymaxactive;  // 動態設定最大人數上限
 	    int     toomanyusers; // 超過人數上限不給進的個數
 	    int     noonlineuser; // 站上使用者不高亮度顯示
-            int     deprecated_now __attribute__ ((deprecated));
 	    int     nWelcomes;
 	    int     shutdown;     // shutdown flag
-	    int     unused_readmark_percent; // not reused: old SHM may hold it
+	    int     person_svc;       // 1: person.svc keeps the accounts
 	} e;
     } GV1;
     union {
-	int     v[256];
+	int     v[16];
 	struct {
             /* GV2: downstream (site local), must be aligned to sizeof(int) */
             int     site_version;    // A simple mark for tracking differences.
 	} e;
     } GV2;
-    /* statistic */
-    unsigned int    statistic[STAT_MAX];
-
-    /* SHM dynamic variables (formerly _deprecated_home_*, 12004 bytes / 3001 ints) */
-    union {
-        int unused_home[MAX_FROM * 10 + 1];
-        struct {
-            // Only used if USE_PTHREAD_MUTEX_PASSWD is set, but we always keep
-            // it to prevent changing SHM size.
-            // Note: this has different sizes on different platforms,
-            // for example 40 bytes on Linux and 8 on FreeBSD, 64 on Darwin.
-            pthread_mutex_t passwd_mutex;
-	    int     hbfl_generation;  /* generation counter for hidden board friend list */
-        } e;
-    } __attribute__((packed)) GV3;
-
-    int     max_user;
-    time4_t max_time;
-    time4_t deprecated_Fuptime;     /* unused; older binaries read them */
-    time4_t deprecated_Ftouchtime;
-    int     deprecated_Fbusystate;
 
 } SHM_t;
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-#if ((2 * 9 * USHM_SIZE * 4) >= ((MAX_USERS + 1 + 2 * USHM_SIZE) * 4))
-_Static_assert(MEMBER_SIZE(SHM_t, utmp_user) == sizeof(int[2][9][USHM_SIZE]),
-               "utmp_user must match sorted array capacity when padded");
-#endif
+_Static_assert(UTMP_HEADS >= 2 * USHM_SIZE, "UTMP_HEADS too small for USHM_SIZE");
 #endif
 
 typedef struct {

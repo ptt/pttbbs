@@ -65,6 +65,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
+	"pttbbs/nest/model"
 	"pttbbs/pebblecache"
 )
 
@@ -446,6 +447,8 @@ func (m *ModerationStore) GetModlog(q ModlogQuery) ([]ModlogEntry, error) {
 		before = 1<<63 - 1
 	}
 	add := func(e *ModlogEntry) bool {
+		// Records not yet converted name the mod by the old form.
+		e.ModPersonID = uint64(model.NormPerson(model.PersonID(e.ModPersonID)))
 		if q.match(e) {
 			out = append(out, *e)
 		}

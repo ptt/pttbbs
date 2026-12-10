@@ -7,6 +7,7 @@ int main(int argc, char **argv) {
     int i, counter;
 
     attach_SHM();
+    require_person_svc();
 
     if(argc == 2) {
 	/* list specific id */
@@ -19,7 +20,7 @@ int main(int argc, char **argv) {
 		continue;
 	    printf(
 		    "id=%s money=%d\n",
-		    f->userid, SHM->money[f->uid - 1]);
+		    f->userid, moneyof(f->person_id));
 	}
     } 
     else 
@@ -34,7 +35,7 @@ int main(int argc, char **argv) {
 		    ++counter, i, f->chatmsg, f->invisible, f->userid,
 		    f->nickname, f->from, f->mode, (long long)time4_to_time(f->lastact));
 	    }
-	printf("\nTotal: %d(%d)\n", counter, SHM->number);
+	printf("\nTotal: %d(%d)\n", counter, (int)person_shm_count());
     }
     return 0;
 }

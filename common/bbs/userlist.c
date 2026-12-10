@@ -53,11 +53,15 @@ userlist_parse(const char *line, char *userid, size_t sz, uint32_t *firstlogin,
 int
 userlist_valid(const char *userid, uint32_t firstlogin)
 {
-    uint32_t cur;
+    person_shm_entry_t e;
 
-    if (get_user_firstlogin(userid, &cur) < 1)
+    // Unknown (no person SHM) counts as valid: callers drop invalid
+    // entries from lists, and a reject list must still reject.
+    if (!person_shm_ready())
+        return 1;
+    if (!person_shm_find_name(userid, &e))
         return 0;
-    return firstlogin != 0 && firstlogin == cur;
+    return firstlogin != 0 && firstlogin == (uint32_t)e.published;
 }
 
 void

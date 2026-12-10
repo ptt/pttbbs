@@ -29,23 +29,9 @@ PttCurrent 或 github 上去抓取並套用你的修改 - 這也是 Open Source 
 
 ## 3. 加大 shared-memory
 
-請在 `/etc/sysctl.conf` 裡面加入
-
-in FreeBSD:
-
-```
-kern.ipc.shmmax=104857600
-kern.ipc.shmall=25600
-```
-
-in Linux:
-
-```
-kernel.shmmax=104857600
-kernel.shmall=25600
-```
-
-這兩個數值可視須要調整，在重新開機後會生效。
+PttBBS 現已改用 POSIX SHM（不再使用 SysV SHM 的 `shmmax` / `shmall`）。
+`/dev/shm` 大小調整與 `CONFIG_HUGEPAGES`（2 MB 大頁）的設定方式請見
+[INSTALL.md](../INSTALL.md)。
 
 ## 4. 設定 group
 

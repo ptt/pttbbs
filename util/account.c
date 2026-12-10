@@ -24,6 +24,7 @@ reset_garbage(void)
 {
     if (SHM == NULL) {
 	attach_SHM();
+	require_person_svc();
 	if (SHM->Ptouchtime == 0)
 	    SHM->Ptouchtime = 1;
     }
@@ -322,11 +323,11 @@ update_history(struct tm *ptime, int peak_hour, int peak_hour_login, int day_log
 		    ptime->tm_mon + 1, ptime->tm_mday, ptime->tm_year % 100, day_login);
 	    max_day_login = day_login;
 	}
-	if (SHM->number > max_reg + max_reg / 10) {
+	if ((int)person_shm_count() > max_reg + max_reg / 10) {
 	    fprintf(fp1, "★ 【%02d/%02d/%02d】      "
 		    ANSI_COLOR(1;32) "總註冊人數" ANSI_RESET "提升到 " ANSI_COLOR(1;31) "%d" ANSI_RESET " 人\n",
-		    ptime->tm_mon + 1, ptime->tm_mday, ptime->tm_year % 100, SHM->number);
-	    max_reg = SHM->number;
+		    ptime->tm_mon + 1, ptime->tm_mday, ptime->tm_year % 100, (int)person_shm_count());
+	    max_reg = (int)person_shm_count();
 	}
     }
 
@@ -447,6 +448,7 @@ main(/*int argc, char **argv*/)
     struct tm       tm_now, tm_adjusted;
 
     attach_SHM();
+    require_person_svc();
     nice(10);
     chdir(BBSHOME);
 

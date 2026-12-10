@@ -18,21 +18,12 @@
 #define MAX_POLL_NR (20)
 #define MAX_DUE     (256)
 
-// The userid of a packed local_user, "?" if the account is gone (or is
-// another one by now).
+// The userid of a person ID, "?" if its account is gone.
 static const char *
-person_userid(uint64_t person, char *buf, size_t sz)
+person_name(uint64_t person, char *buf, size_t sz)
 {
-    user_t u;
-    userec_t rec;
-
-    _Static_assert(sizeof(u) == sizeof(person), "user_t");
-    memcpy(&u, &person, sizeof(u));
-    if (u.unum <= 0 || passwd_query(u.unum, &rec) < 0 || !rec.userid[0] ||
-        rec.firstlogin != u.firstlogin)
+    if (person > INT32_MAX || person_userid((uint32_t)person, buf, sz) != 0)
         strlcpy(buf, "?", sz);
-    else
-        strlcpy(buf, rec.userid, sz);
     return buf;
 }
 
@@ -78,7 +69,7 @@ write_report(FILE *fp, const pollsvc_poll_t *p)
         char *s = p->comments[i].text, *nl;
         fprintf(fp, ANSI_COLOR(36) "○使用者" ANSI_COLOR(1;36) " %s "
                 ANSI_COLOR(;36) "的建議：" ANSI_RESET "\n",
-                person_userid(p->comments[i].person, userid, sizeof(userid)));
+                person_name(p->comments[i].person, userid, sizeof(userid)));
         for (; *s; s = nl ? nl + 1 : s + strlen(s)) {
             nl = strchr(s, '\n');
             fprintf(fp, "  %.*s\n", nl ? (int)(nl - s) : (int)strlen(s), s);
@@ -95,7 +86,7 @@ write_report(FILE *fp, const pollsvc_poll_t *p)
             int head = 0;
             if (p->log_voter) {
                 fprintf(fp, "投票人 %-12s ",
-                        person_userid(v->person, userid, sizeof(userid)));
+                        person_name(v->person, userid, sizeof(userid)));
                 head = 1;
             }
             if (p->log_ip) {
@@ -276,6 +267,7 @@ main(int argc, char **argv)
         return 1;
     }
     attach_SHM();
+    require_person_svc();
     if ((n = pollsvc_due_reports(ids, MAX_DUE)) < 0) {
         fprintf(stderr, "pollreport: %s\n", pollsvc_last_error());
         return 1;

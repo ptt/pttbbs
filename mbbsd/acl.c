@@ -118,7 +118,7 @@ mute_user_for_board(const char *user, const char *board, time_t expire,
                     const char *reason, const bof_modlog_t *log) {
     bof_actor_t me = mbbsd_actor(board, false);
     bof_ban_from_community_t req = {
-        .community = board, .bbs_person = user, .ban = expire != 0,
+        .community = board, .person = { .name = user }, .ban = expire != 0,
         .expires = (int64_t)expire, .reason = reason, .bbs_modlog = log,
     };
     return bof_ban_from_community(&me, &req) == BOF_OK;
@@ -598,6 +598,7 @@ bof_person_t
 mbbsd_person(void)
 {
     bof_person_t p = { 0 };
+    p.id = (bof_person_id_t)cuser.person_id;
     STRLCPY(p.name, cuser.userid);
     STRLCPY(p.display_name, cuser.nickname);
     p.published = cuser.firstlogin ? (int64_t)time4_to_time(cuser.firstlogin) : 0;
@@ -607,19 +608,17 @@ mbbsd_person(void)
     p.bbs_numlogindays = cuser.numlogindays;
     p.bbs_numposts = cuser.numposts;
     p.bbs_badpost = cuser.badpost;
-    p.bbs_over_18 = cuser.over_18;
+    p.show_nsfw = cuser.over_18;
     return p;
 }
 
 bof_actor_t
 mbbsd_user_actor(void)
 {
-    user_t me = { .unum = usernum, .firstlogin = cuser.firstlogin };
-    bof_actor_t actor = { .name = cuser.userid, .from = fromhost };
-    // The account, packed as nest.svc keys it.
-    _Static_assert(sizeof(me) == sizeof(actor.bbs_local_user), "user_t");
+    bof_actor_t actor = { .person_id = (bof_person_id_t)cuser.person_id,
+                          .name = cuser.userid, .from = fromhost };
     if (usernum > 0)
-        memcpy(&actor.bbs_local_user, &me, sizeof(me));
+        actor.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin);
     return actor;
 }
 

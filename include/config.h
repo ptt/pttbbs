@@ -120,10 +120,6 @@
 #define DEFAULT_FILE_CREATE_PERM (0644)
 #endif
 
-#ifndef SHM_KEY
-#define SHM_KEY         1228
-#endif
-
 #if defined(USE_HUGETLB) && !defined(CONFIG_HUGEPAGES)
 #define CONFIG_HUGEPAGES 1
 #endif
@@ -131,9 +127,8 @@
 #ifndef SHM_NAME
 #define SHM_NAME        "/bbs_" BBSMNAME
 #endif
-
-#ifndef PASSWDSEM_KEY
-#define PASSWDSEM_KEY   2010    /* semaphore key */
+#ifndef PERSON_SHM_NAME     /* the persons, written by person.svc */
+#define PERSON_SHM_NAME SHM_NAME "_person"
 #endif
 
 #ifndef SYSLOG_FACILITY
@@ -251,9 +246,6 @@
 #define MAX_BOARD         (8192)         /* 最大開板個數 */
 #endif
 
-#ifndef HASH_BITS
-#define HASH_BITS         (16)           /* userid->uid hashing bits */
-#endif
 
 #ifndef USERLIST_SNAPSHOT_EXPIRE_SECS
 #define USERLIST_SNAPSHOT_EXPIRE_SECS (10)       /* seconds before userlist snapshot is refreshed */

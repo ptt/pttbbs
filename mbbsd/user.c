@@ -20,22 +20,25 @@ ban_usermail(const userec_t *u, const char *reason) {
 // Deletes an account; tag tells why, in usies and the log of accounts
 // posted to Security (FN_ACCOUNT_EVENTS).
 int
-kill_user_as(int num, const char *userid, const char *tag)
+kill_user_as(int id, const char *userid, const char *tag)
 {
-    if (!userid || num <= 0) return -1;
-    int ret = purge_user_account(num, userid, tag);
-    // Its uid will go to a new account, which must not be a moderator, and
-    // its ID too, which must not find its mails or read marks.
+    if (!userid || id <= 0) return -1;
+    int ret = purge_user_account(id, userid, tag);
+    // Kept (e.g. person.svc did not answer): so are its mails and marks.
+    if (ret)
+	return ret;
+    // Its userid will go to a new account, which must not be a moderator
+    // or find its mails or read marks.
     bof_actor_t me = mbbsd_user_actor();
-    bof_bbs_purge_person_t req = { .name = userid, .bbs_usernum = num };
+    bof_bbs_purge_person_t req = { .name = userid, .bbs_person = (uint32_t)id };
     bof_bbs_purge_person(&me, &req);
     return ret;
 }
 
 int
-kill_user(int num, const char *userid)
+kill_user(int id, const char *userid)
 {
-    return kill_user_as(num, userid, "KILL");
+    return kill_user_as(id, userid, "KILL");
 }
 
 // New accounts get fewer free mails and stricter content checks.
@@ -97,7 +100,7 @@ int u_cancelbadpost(void)
 
    // early check for race condition
    // XXX 由於帳號API已同步化 (pwcuAPI*) 所以這個 check 可有可無
-   if(search_ulistn(usernum,2)) {
+   if(utmp_person(currutmp->person_id, 2)) {
        vmsg("請登出其他視窗, 否則不受理.");
        return 0;
    }
@@ -153,16 +156,13 @@ int u_cancelbadpost(void)
 }
 
 static int
-is_user_board_moderator(const boardheader_t *bhdr, int unum, time4_t firstlogin)
+is_user_board_moderator(const boardheader_t *bhdr, const userec_t *u GCC_UNUSED, int id)
 {
-    if (!bhdr || !bhdr->brdname[0] || unum <= 0)
+    if (!bhdr || !bhdr->brdname[0] || id <= 0)
         return 0;
-    for (int m = 0; m < MAX_BMs; m++) {
-        if (bhdr->moderators[m].unum == unum &&
-            (bhdr->moderators[m].firstlogin == 0 || bhdr->moderators[m].firstlogin == firstlogin)) {
+    for (int m = 0; m < MAX_BMs; m++)
+        if (user_person(&bhdr->moderators[m]) == (uint32_t)id)
             return 1;
-        }
-    }
     return 0;
 }
 
@@ -198,9 +198,11 @@ reauth_password_and_2fa(const char *nochange)
     }
     if (u.u_2fa) {
 	char code_in[TFA_INPUT_LEN + 1];
+	bof_person_ref_t me = {
+	    .bbs_local_user = bof_bbs_local_user(usernum, u.firstlogin) };
 	if (!getdata(4, 0, "請輸入當前 6 位數 2FA 驗證碼: ", code_in,
 		     sizeof(code_in), DOECHO) ||
-	    !user_verify_2fa_or_backup(u.userid, code_in)) {
+	    bof_bbs_verify_2fa(NULL, &me, code_in) != BOF_OK) {
 	    vmsgf("驗證碼錯誤，%s。", nochange);
 	    return -1;
 	}
@@ -289,7 +291,7 @@ user_display(const userec_t * u, int adminmode)
 
 	int unum = searchuser(u->userid, NULL);
 	for (i = num_boards(), bhdr = bcache; i > 0; i--, bhdr++) {
-	    if (is_user_board_moderator(bhdr, unum, u->firstlogin))
+	    if (is_user_board_moderator(bhdr, u, unum))
 		total++;
 	}
 
@@ -303,7 +305,7 @@ user_display(const userec_t * u, int adminmode)
 	    outs("	擔任板主: ");
 
 	    for (i = num_boards(), bhdr = bcache; i > 0; i--, bhdr++) {
-		if (!is_user_board_moderator(bhdr, unum, u->firstlogin))
+		if (!is_user_board_moderator(bhdr, u, unum))
 		    continue;
 
 		int blen = strlen(bhdr->brdname);
@@ -360,7 +362,7 @@ user_display(const userec_t * u, int adminmode)
 void
 kick_all(const char *user)
 {
-    int num = searchuser(user, NULL);
+    uint32_t person = person_find(user, NULL);
     bool mine = false;
     userinfo_t *ui;
 
@@ -370,7 +372,7 @@ kick_all(const char *user)
 	pid_t pid;
 	int n = 1;
 
-	while ((ui = search_ulistn(num, n)) && ui == currutmp) {
+	while (person && (ui = utmp_person(person, n)) && ui == currutmp) {
 	    mine = true;
 	    n++;
 	}
@@ -378,7 +380,7 @@ kick_all(const char *user)
 	    break;
 	pid = ui->pid;
 	// Gone since the search, maybe for someone else's login: look again.
-	if (pid <= 0 || ui->uid != num)
+	if (pid <= 0 || ui->person_id != person)
 	    continue;
 	log_usies("KICK ALL", user);
 	if (kill(pid, SIGHUP) == 0) {
@@ -711,25 +713,6 @@ static void set_chess(const char *name, int y,
     *p_tie = atoi(p);
 }
 
-// Copy from src to dst the fields that option ans of uinfo_query() lets
-// users change in their own record. Keep this in sync with those options:
-// uinfo_query() refuses to save a self-edit that changed anything else.
-static void
-uinfo_copy_self_edit(userec_t *dst, const userec_t *src, int ans)
-{
-    switch (ans) {
-    case '1':
-	memcpy(dst->nickname, src->nickname, sizeof(dst->nickname));
-	dst->over_18 = src->over_18;
-	break;
-    case '2':
-	// The two hashes are one password, so always save them together.
-	memcpy(dst->pw_fhash, src->pw_fhash, sizeof(dst->pw_fhash));
-	memcpy(dst->pw_bhash, src->pw_bhash, sizeof(dst->pw_bhash));
-	break;
-    }
-}
-
 static bool
 uinfo_is_admin_field(const vform_field_t *field, const void *data, void *priv)
 {
@@ -789,14 +772,13 @@ user_browse_bm(const char *userid)
 	return;
 
     int unum = searchuser(userid, NULL);
-    userec_t u;
-    time4_t firstlogin = 0;
-    if (unum > 0 && passwd_query(unum, &u) == 0)
-        firstlogin = u.firstlogin;
+    userec_t u = {0};
+    if (unum > 0 && passwd_query(unum, &u) != 0)
+        memset(&u, 0, sizeof(u));
 
     int count = 0;
     for (int i = 0; i < nboards; i++) {
-	if (is_user_board_moderator(&bcache[i], unum, firstlogin))
+	if (is_user_board_moderator(&bcache[i], &u, unum))
 	    bm_list[count++] = &bcache[i];
     }
 
@@ -891,6 +873,7 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
     int perm_changed;
     int money_changed;
     int mail_exempt_changed = 0;
+    int pw_changed = 0;
     int new_mail_exempt = 0;
     bool update_emaildb = false;
     int tokill = 0;
@@ -948,7 +931,7 @@ prompt_again:
 
     if (adminmode &&
 	((ans >= '1' && ans <= '5') || ans == '7' || ans == '8') &&
-	search_ulist(unum))
+	utmp_person(unum, 1))
     {
 	if (vans("使用者目前正在線上，修改資料會先踢下線。確定要繼續嗎？ (y/N): ")
 		!= 'y')
@@ -1209,6 +1192,7 @@ prompt_again:
 	    fail++;
 	    break;
 	}
+	pw_changed = 1;
 
 	// for admin mode, do verify after.
 	if (adminmode)
@@ -1386,6 +1370,16 @@ prompt_again:
 
     // now confirmed. do everything directly.
 
+    const bof_person_ref_t xref = {
+	.bbs_local_user = bof_bbs_local_user(unum, x_orig.firstlogin) };
+    bof_error_t berr;
+    // person.svc renames the account.
+    if (strcmp(orig_uid, x.userid) &&
+	(berr = bof_bbs_rename_account(NULL, &xref, x.userid)) != BOF_OK) {
+	vmsgf("無法變更 ID: %s", bof_error_name(berr));
+	return;
+    }
+
     // perm_changed is by sysop only.
     if (perm_changed) {
 	sendalert(x.userid,  ALERT_PWD_PERM); // force to reload perm
@@ -1412,10 +1406,6 @@ prompt_again:
 	    if (err != BOF_OK)
 		vmsgf("rename: %s (see usies)", bof_error_name(err));
 	}
-	passwd_lock();
-	setuserid(unum, x.userid);
-	passwd_unlock();
-
 	// Do this later.
 	update_emaildb = true;
 
@@ -1472,32 +1462,98 @@ prompt_again:
 	setumoney(unum, x.money);
     }
 
-    if (!adminmode) {
-	// x was loaded before the prompts above, and other sessions may have
-	// changed the record since (badpost, numposts, ...). Reload it and
-	// save only the fields this option lets the user change.
-	userec_t latest = x_orig;
-
-	// Check that the option changed nothing uinfo_copy_self_edit() would
-	// drop, so a newly editable field fails here instead of being lost.
-	uinfo_copy_self_edit(&latest, &x, ans);
-	if (memcmp(&latest, &x, sizeof(latest)) != 0) {
-	    vmsg("系統錯誤: 修改的資料無法儲存。請至 " BN_BUGREPORT "報告。");
+    // The permissions and the counters admins may set here, through bof.
+    if (adminmode &&
+	x.userlevel != x_orig.userlevel) {
+	bof_bbs_set_perms_t req = { .person = xref,
+	    .set = x.userlevel & ~x_orig.userlevel,
+	    .clear = x_orig.userlevel & ~x.userlevel, .reason = cuser.userid };
+	if ((berr = bof_bbs_set_perms(NULL, &req, NULL)) != BOF_OK) {
+	    vmsgf("無法修改權限: %s", bof_error_name(berr));
 	    return;
 	}
-
-	passwd_lock();
-	if (passwd_sync_query(unum, &latest) != 0 ||
-	    strcmp(latest.userid, x.userid) != 0) {
-	    passwd_unlock();
-	    vmsg("系統錯誤: 使用者 ID 記錄不合。請至 " BN_BUGREPORT "報告。");
+    }
+    if (adminmode) {
+	bof_bbs_adjust_t a = { 0 };
+	if (x.numlogindays != x_orig.numlogindays)
+	    a.set |= BOF_BBS_SET_NUMLOGINDAYS, a.numlogindays_v = x.numlogindays;
+	if (x.numposts != x_orig.numposts)
+	    a.set |= BOF_BBS_SET_NUMPOSTS, a.numposts_v = x.numposts;
+	if (x.vl_count != x_orig.vl_count)
+	    a.set |= BOF_BBS_SET_VL_COUNT, a.vl_count_v = x.vl_count;
+	if (x.lastlogin != x_orig.lastlogin)
+	    a.set |= BOF_BBS_SET_LASTLOGIN, a.lastlogin = time4_to_time(x.lastlogin);
+	if (strcmp(x.lasthost, x_orig.lasthost) != 0)
+	    a.set |= BOF_BBS_SET_LASTHOST, a.lasthost = x.lasthost;
+	a.person = xref;
+	if (a.set && (berr = bof_bbs_adjust(NULL, &a, NULL)) != BOF_OK) {
+	    vmsgf("無法修改: %s", bof_error_name(berr));
 	    return;
 	}
-	uinfo_copy_self_edit(&latest, &x, ans);
-	passwd_sync_update(unum, &latest);
-	passwd_unlock();
-    } else
-	passwd_sync_update(unum, &x);
+    }
+
+    {
+	bof_bbs_set_registration_t r = { .person = xref,
+	    .reason = adminmode ? cuser.userid : NULL,
+	    .email = x.email, .justify = x.justify,
+	    .realname = x.realname, .address = x.address, .career = x.career };
+#define REG(bit, f) if (strcmp(x.f, x_orig.f) != 0) r.set |= bit
+	REG(BOF_BBS_REG_EMAIL, email);
+	REG(BOF_BBS_REG_JUSTIFY, justify);
+	REG(BOF_BBS_REG_REALNAME, realname);
+	REG(BOF_BBS_REG_ADDRESS, address);
+	REG(BOF_BBS_REG_CAREER, career);
+#undef REG
+	if (r.set && (berr = bof_bbs_set_registration(NULL, &r, NULL)) != BOF_OK) {
+	    vmsgf("無法修改: %s", bof_error_name(berr));
+	    return;
+	}
+    }
+
+    {
+	bof_bbs_save_settings_t s = { .person = xref,
+	    .display_name = x.nickname, .myangel = x.myangel,
+	    .uflag_set = x.uflag & ~x_orig.uflag,
+	    .uflag_clear = x_orig.uflag & ~x.uflag, .loginview = x.loginview,
+	    .signature = x.signature, .comment_theme = x.comment_theme,
+	    .pager = x.chatmsg, .invisible = x.invisible, .show_nsfw = x.over_18,
+	    .timesetangel = time4_to_time(x.timesetangel),
+	    .chess_elo_rating = x.chess_elo_rating,
+	    .exmailbox = (int)x.exmailbox - (int)x_orig.exmailbox,
+	    .five = { x.five_win - x_orig.five_win, x.five_lose - x_orig.five_lose,
+		      x.five_tie - x_orig.five_tie },
+	    .chc = { x.chc_win - x_orig.chc_win, x.chc_lose - x_orig.chc_lose,
+		     x.chc_tie - x_orig.chc_tie } };
+#define ST(bit, cond) if (cond) s.set |= bit
+	ST(BOF_BBS_ST_DISPLAY_NAME, strcmp(x.nickname, x_orig.nickname) != 0);
+	ST(BOF_BBS_ST_MYANGEL, strcmp(x.myangel, x_orig.myangel) != 0);
+	ST(BOF_BBS_ST_LOGINVIEW, x.loginview != x_orig.loginview);
+	ST(BOF_BBS_ST_SIGNATURE, x.signature != x_orig.signature);
+	ST(BOF_BBS_ST_COMMENT_THEME, x.comment_theme != x_orig.comment_theme);
+	ST(BOF_BBS_ST_PAGER, x.chatmsg != x_orig.chatmsg);
+	ST(BOF_BBS_ST_INVISIBLE, x.invisible != x_orig.invisible);
+	ST(BOF_BBS_ST_TIMESETANGEL, x.timesetangel != x_orig.timesetangel);
+	ST(BOF_BBS_ST_ELO, x.chess_elo_rating != x_orig.chess_elo_rating);
+	ST(BOF_BBS_ST_SHOW_NSFW, x.over_18 != x_orig.over_18);
+#undef ST
+	int changed = s.set || s.uflag_set || s.uflag_clear || s.exmailbox;
+	for (int i = 0; i < 3; i++)
+	    changed |= s.five[i] || s.chc[i];
+	if (changed && (berr = bof_bbs_save_settings(NULL, &s)) != BOF_OK) {
+	    vmsgf("無法修改: %s", bof_error_name(berr));
+	    return;
+	}
+    }
+
+    // person.svc writes the password (and ends the logins of the web).
+    if (pw_changed) {
+	bof_bbs_set_password_t pw = { .person = xref, .bbs_fhash = x.pw_fhash,
+				      .bbs_bhash = x.pw_bhash };
+	if ((berr = bof_bbs_set_password(NULL, &pw)) != BOF_OK) {
+	    vmsgf("無法修改密碼: %s", bof_error_name(berr));
+	    return;
+	}
+    }
 
     if (adminmode)
 	kick_all(x.userid);
@@ -1763,7 +1819,7 @@ u_list(void)
 
     setutmpmode(LAUSERS);
     ctx->u_list_special = ctx->usercounter = 0;
-    ctx->totalusers = SHM->number;
+    ctx->totalusers = person_shm_count();
     if (HasUserPerm(PERM_SEEULEVELS)) {
 	getdata(b_lines - 1, 0, "觀看 [1]特殊等級 (2)全部？",
 		genbuf, 3, DOECHO);
@@ -1808,13 +1864,14 @@ int u_setup_2fa(void)
             }
             y += 2;
             getdata(y, 0, "請輸入當前 6 位數 2FA 驗證碼: ", code_in, sizeof(code_in), DOECHO);
-            if (!user_verify_2fa_or_backup(cuser.userid, code_in)) {
+            bof_person_ref_t me = {
+                .bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+            if (bof_bbs_verify_2fa(NULL, &me, code_in) != BOF_OK) {
                 outs("\n" ANSI_COLOR(1;31) "驗證碼錯誤！無法停用 2FA。" ANSI_RESET "\n");
                 pressanykey();
                 return 0;
             }
-            pwcuSet2FA(cuser.u_2fa ? 0 : 1);
-            user_delete_2fa(cuser.userid);
+            pwcuSet2FA(0);      // drops the secret too
             outs("\n" ANSI_COLOR(1;32) "已成功停用 2FA 雙重驗證！" ANSI_RESET "\n");
             log_user_security(cuser.userid, "%s 2FA Disabled.\n", fromhost);
             pressanykey();
@@ -1844,45 +1901,46 @@ int u_setup_2fa(void)
     } while (mode_ans[0] && strcmp(mode_ans, "1") && strcmp(mode_ans, "2"));
     uint8_t init_mode = (mode_ans[0] == '1') ? U_2FA_ALWAYS : U_2FA_NEWIP;
 
-    user_2fa_t tfa;
-    memset(&tfa, 0, sizeof(tfa));
-    tfa.enabled = true;
-    generate_2fa_secret(tfa.secret);
-    for (int i = 0; i < MAX_BACKUP_CODES; i++) {
-        generate_backup_code(tfa.backup_codes[i]);
-        tfa.backup_used[i] = 0;
+    // GenerateTotpSecret: kept but not on until a code checks (UpdateTotp).
+    bof_actor_t me = { .name = cuser.userid, .from = fromhost,
+        .bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+    bof_totp_secret_t tfa;
+    bof_error_t err = bof_generate_totp_secret(&me, &tfa);
+    if (err != BOF_OK) {
+        vmsgf("系統錯誤，無法設定 2FA: %s", bof_error_name(err));
+        return 0;
     }
-    char lc_secret[sizeof(tfa.secret)];
-    memcpy(lc_secret, tfa.secret, sizeof(lc_secret));
-    str_lower(lc_secret, tfa.secret);
+    char lc_secret[sizeof(tfa.bbs_secret)];
+    memcpy(lc_secret, tfa.bbs_secret, sizeof(lc_secret));
+    str_lower(lc_secret, tfa.bbs_secret);
 
     vs_hdr("2FA 雙重驗證設定");
     outs("本系統使用標準 otpauth:// 驗證方法，您可使用任何相容的驗證器來登入。\n\n");
 #ifdef TFA_URL
     outs("請開啟下列網址，並在驗證器選擇掃描QR圖碼:\n");
     prints(ANSI_COLOR(1;33) TFA_URL "#secret=%s&account=%s" ANSI_RESET "\n",
-           tfa.secret, cuser.userid);
+           tfa.bbs_secret, cuser.userid);
 #else
     outs("金鑰的超鏈結形式提供如下 (部份系統可直接點選或複製貼上):\n");
     prints(ANSI_COLOR(1;33)"otpauth://totp/%s?secret=%s&issuer=%s" ANSI_RESET "\n",
-           cuser.userid, tfa.secret, BBSMNAME);
+           cuser.userid, tfa.bbs_secret, BBSMNAME);
 #endif
     prints("\n如果需要手動輸入，以 Google Authenticator 為例，請按App右下角的 +，選擇\n"
            "「輸入設定金鑰」，帳戶名稱「%s@" BBSMNAME "」(可自行修改)，\n"
            "在「您的金鑰」(Secret Key)輸入: " ANSI_COLOR(1;36) "%s" ANSI_RESET
            " (小寫: " ANSI_COLOR(36) "%s" ANSI_RESET ")\n"
            "金鑰類形是「根據時間」，然後按下新增。\n\n",
-           cuser.userid, tfa.secret, lc_secret);
+           cuser.userid, tfa.bbs_secret, lc_secret);
     explicit_bzero(lc_secret, sizeof(lc_secret));
 
     outs(ANSI_COLOR(1;35) "[緊急備用救援碼]: (8位數，各可使用一次)" ANSI_RESET "\n");
 
     const int lines = 5;
     for (int i = 0; i < lines; i++) {
-        for (int idx = i; idx < MAX_BACKUP_CODES; idx += lines) {
+        for (int idx = i; idx < BOF_BBS_BACKUP_CODES; idx += lines) {
             prints("  救援碼 %02d: " ANSI_COLOR(1;33) "%s" ANSI_RESET,
-                   idx + 1, tfa.backup_codes[idx]);
-            if (idx + lines < MAX_BACKUP_CODES)
+                   idx + 1, tfa.bbs_backup_codes[idx]);
+            if (idx + lines < BOF_BBS_BACKUP_CODES)
                 prints("%10s", "");
         }
         outs("\n");
@@ -1901,16 +1959,14 @@ int u_setup_2fa(void)
         if (!*input_code)
             break;
 
-        if (verify_2fa(tfa.secret, input_code, 1)) {
-            if (!user_save_2fa(cuser.userid, &tfa)) {
+        bof_update_totp_t up = { .totp_token = input_code, .enabled = 1,
+                                 .bbs_mode = init_mode };
+        if ((err = bof_update_totp(&me, &up)) != BOF_ERR_INCORRECT_TOTP_TOKEN) {
+            if (err != BOF_OK) {
                 mvouts(b_lines - 2, 0, ANSI_COLOR(1;31) "[失敗] 系統錯誤，無法儲存設定。" ANSI_RESET "\n");
                 break;
             }
-            if (pwcuSet2FA(init_mode) != 0) {
-                user_delete_2fa(cuser.userid);
-                mvouts(b_lines - 2, 0, ANSI_COLOR(1;31) "[失敗] 系統錯誤，無法儲存設定。" ANSI_RESET "\n");
-                break;
-            }
+            pwcuReload2FA();
             // say the mode: it was asked on an earlier screen. Clear the
             // line above too, which may hold a wrong-code message.
             move(b_lines - 2, 0); clrtoeol();
@@ -1924,6 +1980,7 @@ int u_setup_2fa(void)
             mvouts(b_lines - 2, 0, ANSI_COLOR(1;31) "[失敗] 驗證碼錯誤，請重新輸入。" ANSI_RESET "\n");
         }
     }
+    explicit_bzero(&tfa, sizeof(tfa));
     if (cuser.u_2fa)
         pressanykey();
     else
@@ -1958,9 +2015,13 @@ int u_admin_disable_2fa(void) {
     if (vans(TEMPFORMAT(STRLEN, "確定要強制關閉使用者 %s 的 2FA 雙重驗證嗎？(y/N): ", target_id)) != 'y')
         return -1;
 
-    target_user.u_2fa = 0;
-    passwd_sync_update(uid, &target_user);
-    user_delete_2fa(target_id);
+    bof_person_ref_t tref = {
+        .bbs_local_user = bof_bbs_local_user(uid, target_user.firstlogin) };
+    bof_error_t berr = bof_bbs_set_2fa(NULL, &tref, 0);
+    if (berr != BOF_OK) {
+        vmsgf("無法關閉 2FA: %s", bof_error_name(berr));
+        return -1;
+    }
 
     log_usies("Remove2FA", target_id);
     log_user_security(target_id, "2FA Disabled by Admin.\n");

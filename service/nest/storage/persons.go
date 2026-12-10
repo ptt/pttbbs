@@ -4,6 +4,9 @@
 package storage
 
 import (
+	"cmp"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -25,7 +28,9 @@ import (
 //
 // Anonymous persons (the nicknames of anonymous posts) and legacy persons
 // (userids of accounts that cannot be told any more) have no local_user.
-// A person is registered the first time it is shown.
+// A person is registered the first time it is shown. With person.svc
+// (SetPersonIDs) the IDs are its own, as it numbers every person of the
+// BBS; these tables then only keep what nest.svc shows of them.
 //
 // Deviation from Lemmy: posts, comments and votes keep the BBS account
 // (model.PersonID, what mbbsd sends) of their creator rather than the
@@ -50,7 +55,22 @@ const personSchema = `
 		person_id INTEGER NOT NULL UNIQUE,
 		bbs_user INTEGER NOT NULL UNIQUE
 	);
+
+	-- person_ids: "person.svc" once the IDs come from it.
+	CREATE TABLE IF NOT EXISTS person_meta (
+		k TEXT PRIMARY KEY,
+		v TEXT NOT NULL
+	);
 `
+
+// PersonIDs gives the person IDs of the BBS (person.svc): of an account
+// (user_t; name for one it does not know), of the nickname of anonymous
+// posts, and of a userid whose account cannot be told any more.
+type PersonIDs interface {
+	Account(user model.PersonID, name string) (int64, error)
+	Anonymous(nickname string) (int64, error)
+	Legacy(name string) (int64, error)
+}
 
 // PersonLookup tells the userid and nickname of the BBS account user, and
 // whether it still exists.
@@ -67,6 +87,7 @@ type personTable struct {
 	legacy map[string]int64 // lower-cased name of legacy persons
 	byNick map[string]int64 // nickname of anonymous persons
 	lookup PersonLookup
+	ids    PersonIDs
 }
 
 func (t *personTable) init() {
@@ -121,20 +142,91 @@ func (r *CommunityRegistry) SetPersonLookup(lookup PersonLookup) {
 	r.persons.lookup = lookup
 }
 
+const metaPersonIDs = "person_ids"
+
+// SetPersonIDs takes the person IDs from ids (person.svc), or back from
+// this registry with nil. The persons numbered the other way are dropped,
+// to be registered again as they are shown.
+func (r *CommunityRegistry) SetPersonIDs(ids PersonIDs) error {
+	t := &r.persons
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	want := ""
+	if ids != nil {
+		want = "person.svc"
+	}
+	var have string
+	err := r.db.QueryRow(`SELECT v FROM person_meta WHERE k = ?`, metaPersonIDs).Scan(&have)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if have != want {
+		tx, err := r.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, q := range []string{`DELETE FROM local_user`, `DELETE FROM person`} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO person_meta (k, v) VALUES (?, ?)`, metaPersonIDs, want); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		lookup := t.lookup
+		t.init()
+		t.lookup = lookup
+	}
+	t.ids = ids
+	return nil
+}
+
+// newID asks person.svc for the ID of p, before it is registered here.
+func (t *personTable) newID(p *model.Person) (int64, error) {
+	switch {
+	case p.Anonymous:
+		return t.ids.Anonymous(p.DisplayName)
+	case p.User != 0:
+		return t.ids.Account(p.User, p.Name)
+	default:
+		return t.ids.Legacy(p.Name)
+	}
+}
+
 // insertPerson registers p (and its local_user, if it has an account).
 func (r *CommunityRegistry) insertPerson(p *model.Person) error {
+	t := &r.persons
+	if t.ids != nil {
+		id, err := t.newID(p)
+		if err != nil {
+			return fmt.Errorf("person ID of %s: %w", cmp.Or(p.Name, p.DisplayName), err)
+		}
+		p.ID = id
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO person (name, display_name, bbs_anonymous, deleted, published, updated) VALUES (?, ?, ?, ?, ?, ?)`,
-		p.Name, p.DisplayName, p.Anonymous, p.Deleted, p.Published, p.Updated)
-	if err != nil {
-		return fmt.Errorf("register person %s failed: %w", p.Name, err)
-	}
-	if p.ID, err = res.LastInsertId(); err != nil {
-		return err
+	if p.ID != 0 {
+		_, err = tx.Exec(`INSERT OR REPLACE INTO person (id, name, display_name, bbs_anonymous, deleted, published, updated) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.Name, p.DisplayName, p.Anonymous, p.Deleted, p.Published, p.Updated)
+		if err != nil {
+			return fmt.Errorf("register person %s failed: %w", p.Name, err)
+		}
+	} else {
+		res, err := tx.Exec(`INSERT INTO person (name, display_name, bbs_anonymous, deleted, published, updated) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.Name, p.DisplayName, p.Anonymous, p.Deleted, p.Published, p.Updated)
+		if err != nil {
+			return fmt.Errorf("register person %s failed: %w", p.Name, err)
+		}
+		if p.ID, err = res.LastInsertId(); err != nil {
+			return err
+		}
 	}
 	if p.Anonymous {
 		p.Name = fmt.Sprintf("anon%d", p.ID)
@@ -143,7 +235,7 @@ func (r *CommunityRegistry) insertPerson(p *model.Person) error {
 		}
 	}
 	if p.User != 0 {
-		if _, err := tx.Exec(`INSERT INTO local_user (person_id, bbs_user) VALUES (?, ?)`, p.ID, int64(p.User)); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO local_user (person_id, bbs_user) VALUES (?, ?)`, p.ID, int64(p.User)); err != nil {
 			return fmt.Errorf("register account of person %s failed: %w", p.Name, err)
 		}
 	}

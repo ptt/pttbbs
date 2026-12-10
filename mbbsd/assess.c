@@ -23,10 +23,19 @@ inc_badpost(const char *userid, int num) {
     if (uid <= 0)
         return 0;
 
-    xuser.timeremovebadpost = adjust_badpost_time(xuser.timeremovebadpost);
-    xuser.badpost += num;
+    bof_person_ref_t ref = {
+        .bbs_local_user = bof_bbs_local_user(uid, xuser.firstlogin) };
+    bof_bbs_counters_t c;
+    if (bof_bbs_get_counters(&ref, &c) != BOF_OK)
+        return 0;
+    bof_bbs_counters_into(&c, &xuser);
+    bof_bbs_adjust_t a = { .person = ref, .badpost = num,
+        .set = BOF_BBS_SET_TIMEREMOVEBADPOST,
+        .timeremovebadpost = time4_to_time(adjust_badpost_time(xuser.timeremovebadpost)) };
+    if (bof_bbs_adjust(NULL, &a, &c) != BOF_OK)
+        return 0;
+    bof_bbs_counters_into(&c, &xuser);
     site_on_inc_badpost(&xuser);
-    passwd_sync_update(uid, &xuser);
     return xuser.badpost;
 }
 
@@ -41,7 +50,7 @@ apply_badpost(const char *userid, const fileheader_t *fhdr,
     int tusernum = searchuser(userid, NULL);
 
     // The account may be gone since the caller looked it up.
-    if (tusernum <= 0 || tusernum >= MAX_USERS)
+    if (tusernum <= 0)
         return;
     STRLCPY(rptpath, newpath);
 
@@ -142,7 +151,14 @@ reassign_badpost(const char *userid) {
     post_msg(BN_SECURITY, title, msg, "[系統安全局]");
     mail_send_text(u.userid, "[系統通知] 退文變更", msg,
                    "[系統安全局]");
-    passwd_sync_update(uid, &u);
+    bof_bbs_adjust_t a = {
+        .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+        .set = BOF_BBS_SET_BADPOST | BOF_BBS_SET_TIMEREMOVEBADPOST,
+        .badpost_v = u.badpost,
+        .timeremovebadpost = time4_to_time(u.timeremovebadpost) };
+    bof_error_t err = bof_bbs_adjust(NULL, &a, NULL);
+    if (err != BOF_OK)
+        vmsgf("錯誤: %s", bof_error_name(err));
     kick_all(u.userid);
 
     return 0;

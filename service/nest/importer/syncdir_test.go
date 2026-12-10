@@ -99,7 +99,9 @@ func TestMultiPacking(t *testing.T) {
 	}{
 		{model.Post{Money: 1234}, 1234},
 		{model.Post{Money: -1}, 0xffffffff},
-		{model.Post{Filemode: model.FileAnonymous, CreatorID: personID, Money: 5}, 42},
+		// A bare slot is nobody's in .DIR; a person ID is tagged.
+		{model.Post{Filemode: model.FileAnonymous, CreatorID: personID, Money: 5}, 0},
+		{model.Post{Filemode: model.FileAnonymous, CreatorID: model.PersonOf(42)}, 0x80000000 | 42},
 		{model.Post{Filemode: model.FilePetition, Money: 5}, 0},
 	} {
 		if got := c.post.PackMulti(); got != c.want {
@@ -117,30 +119,49 @@ type fakeUsers map[string]struct {
 	firstlogin uint32
 }
 
-func (f fakeUsers) LookupUserid(userid string) (int, uint32, bool) {
+func (f fakeUsers) LookupUserid(userid string) (uint32, uint32, bool) {
 	u, ok := f[userid]
-	return u.usernum, u.firstlogin, ok
+	return uint32(u.usernum), u.firstlogin, ok
 }
 
-func (f fakeUsers) LookupUsernum(usernum int) (string, uint32, bool) {
-	for id, u := range f {
-		if u.usernum == usernum {
-			return id, u.firstlogin, true
+// The fake's person IDs are its old slots.
+func (f fakeUsers) LookupPersonName(id uint32) (string, bool) {
+	for name, u := range f {
+		if uint32(u.usernum) == id {
+			return name, true
 		}
 	}
-	return "", 0, false
+	return "", false
+}
+
+func (f fakeUsers) PersonOfAccount(usernum int, firstlogin uint32) (uint32, bool) {
+	for _, u := range f {
+		if u.usernum == usernum && u.firstlogin == firstlogin {
+			return uint32(usernum), true
+		}
+	}
+	return 0, false
+}
+
+func (f fakeUsers) PersonAt(usernum int, t int64) (uint32, bool) {
+	for _, u := range f {
+		if u.usernum == usernum && int64(u.firstlogin) <= t {
+			return uint32(usernum), true
+		}
+	}
+	return 0, false
 }
 
 func TestResolveUID(t *testing.T) {
 	users := fakeUsers{"userA": {1, 1600000000}, "reborn": {2, 1750000000}}
-	if got := ResolvePersonID(users, "userA", 0, 1728000000); got != model.MakePersonID(1, 1600000000) {
+	if got := ResolvePersonID(users, "userA", 0, 1728000000); got != model.PersonOf(1) {
 		t.Errorf("userA: %d", got)
 	}
 	// The account was created after the post: it is not the author.
 	if got := ResolvePersonID(users, "reborn", 0, 1728000000); got != 0 {
 		t.Errorf("reborn: %d, want 0", got)
 	}
-	if got := ResolvePersonID(users, "", 2, 1760000000); got != model.MakePersonID(2, 1750000000) {
+	if got := ResolvePersonID(users, "", 2, 1760000000); got != model.PersonOf(2) {
 		t.Errorf("usernum 2: %d", got)
 	}
 	if got := ResolvePersonID(users, "gone", 0, 1728000000); got != 0 {
@@ -255,7 +276,7 @@ func TestSyncDir(t *testing.T) {
 		"userC":    {3, 1600000000},
 		"realuser": {7, 1700000000},
 	}
-	uidOf := func(id string) model.PersonID { return model.MakePersonID(users[id].usernum, users[id].firstlogin) }
+	uidOf := func(id string) model.PersonID { return model.PersonOf(uint32(users[id].usernum)) }
 	importStats, err := ImportBoard(engine, ImportBoardOptions{BBSHome: tempDir, Board: "SyncBoard", IsBig5: true, Users: users})
 	if err != nil {
 		t.Fatalf("ImportBoard failed: %v", err)
@@ -404,8 +425,11 @@ func TestSyncDir(t *testing.T) {
 	if len(names) != 3 || names[0] != "M.1728000001.A.001" || names[1] != "M.1728000004.A.004" || names[2] != "M.1728000005.A.005" {
 		t.Errorf("after prune/add-missing: %v", names)
 	}
-	if !bytes.Equal(recs[1], original[3]) {
-		t.Errorf("added post 4:\n got %q\nwant %q", recs[1], original[3])
+	// Its author is written back by person ID (PERSON_TAG), not the slot.
+	want4 := append([]byte(nil), original[3]...)
+	binary.LittleEndian.PutUint32(want4[fhdr.MultiOff:], 0x80000000|7)
+	if !bytes.Equal(recs[1], want4) {
+		t.Errorf("added post 4:\n got %q\nwant %q", recs[1], want4)
 	}
 	baks, _ := filepath.Glob(dirPath + ".bak-*")
 	if len(baks) != 1 {

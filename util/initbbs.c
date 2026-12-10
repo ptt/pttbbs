@@ -45,19 +45,6 @@ static void initBoardsDIR() {
     }
 }
 
-static void initPasswds() {
-    int i;
-    userec_t u;
-    FILE *fp = fopen(".PASSWDS", "w");
-    
-    memset(&u, 0, sizeof(u));
-    if(fp) {
-	for(i = 0; i < MAX_USERS; i++)
-	    fwrite(&u, sizeof(u), 1, fp);
-	fclose(fp);
-    }
-}
-
 // The boards made, whose gem areas initGem() creates.
 static char made[16][IDLEN + 1];
 static int nmade;
@@ -275,7 +262,6 @@ int main(int argc, char **argv)
     initDir();
     initHome();
     initBoardsDIR();
-    initPasswds();
     initBoards();
     initHistory();
     if (initGem() < 0) {

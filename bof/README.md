@@ -82,7 +82,11 @@ flowchart LR
   user interface does not know or care which backend it is. The
   mailboxes have backends of their own (`bof_mailbox_ops_t`: the files, or
   mailbox.svc), chosen apart from that of the boards, so a site may move
-  one before the other.
+  one before the other. The accounts are person.svc's
+  (`bof_person_ops_t`, `bof_person_svc`), named by person ID
+  (`bbs_local_user` packs it with firstlogin), as nest.svc and poll.svc
+  keep them; old slot values are only read
+  (`bof_bbs_from_legacy_user()`).
 - **Private stays private.** The real person behind an anonymous post,
   IP addresses and hidden boards are never exposed through BoF views.
 
@@ -105,7 +109,7 @@ if (err != BOF_OK)
 | Area | Lemmy | BoF |
 |---|---|---|
 | Errors | `couldnt_find_post`, ... | `bof_error_t`, `bof_error_name()` |
-| People | `person`, `local_user`, `GetPersonDetails` | `bof_person_id_t`, `bof_actor_t`, `bof_person_t`, `bof_get_person()` |
+| People | `person`, `local_user`, `GetPersonDetails`, `person_id` in requests | `bof_person_id_t` (from person.svc), `bof_actor_t`, `bof_person_t`, `bof_get_person()`; `bof_person_ref_t` names a person by ID, userid or account, and `bof_bbs_resolve_person()` finds it (deleted ones too); `bof_bbs_person_id()` gives the person ID of an account for replies (`creator_id`); `SaveUserSettings`, `ChangePassword`, `GenerateTotpSecret`, `UpdateTotp` and `AddAdmin` are `bof_save_user_settings()`, `bof_change_password()`, `bof_generate_totp_secret()`, `bof_update_totp()` and `bof_add_admin()`; changes of an account (checked against the actor: account admins, or the person for its own settings): `bof_bbs_set_perms()`, `bof_bbs_set_roles()`, `bof_bbs_set_2fa()`, `bof_bbs_set_registration()`, `bof_bbs_save_settings()` (`SaveUserSettings`) |
 | Communities | `community`, `GetCommunity`, `ListCommunities`, `CreateCommunity`, `EditCommunity`, `RemoveCommunity` | `bof_community_t`, `bof_get_community()`, `bof_list_communities()`, `bof_bbs_community_id()`, `bof_create_community()` and `bof_edit_community()` (with the whole board header, `boardheader_t`), `bof_remove_community()`; renaming, merging and rebuilding boards: `bof_bbs_rename_community()` (as Discourse renames a category), `bof_bbs_merge_communities()` (as Discourse moves topics), `bof_bbs_rebuild_community()` |
 | Rules | checked in each call (bans, hidden posts, moderators) | `bof_bbs_can_read()` (`bof_bbs_can_read_at()` for the lists of boards), `bof_bbs_can_post()`, `bof_bbs_can_comment()`, `bof_bbs_is_moderator()`, `bof_bbs_may_moderate()` (with Discourse's category moderators: `bof_bbs_group_roles()`); checked by the API for an actor with `bbs_person` |
 | IDs | `post.id`, `comment.id` (nest.svc's: a serial; the post and floor) | `bof_post_id_t`, `bof_comment_id()`, `bof_bbs_get_post_id()`, `bof_bbs_get_post_key()`, `bof_bbs_find_post()` |
@@ -233,11 +237,12 @@ The sources are in three parts:
 
 | Directory | What | Header |
 |---|---|---|
-| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), the API of the mails and their backend in use (`mail.c`), the read marks (`readmarks.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
+| `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), changes of the accounts and their backend in use (`accounts.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), the API of the mails and their backend in use (`mail.c`), the read marks (`readmarks.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
 | `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`bof/include/bof_files.h`](include/bof_files.h) |
-| `bof/fs/` | The files backend (`bof_community_files`): the calls of the API done with the files; and of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`bof/include/bof_fs.h`](include/bof_fs.h) |
+| `bof/fs/` | The files backend (`bof_community_files`): the calls of the API done with the files; of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`bof/include/bof_fs.h`](include/bof_fs.h) |
 | `bof/nest/` | The nest.svc backend (`bof_community_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
 | `bof/mailbox/` | The mailbox.svc backend of the mailboxes (`bof_mailbox_svc`), with the files of the mailboxes as its cache; with `CONFIG_MAILBOX` | [`bof/include/bof_storage.h`](include/bof_storage.h), [`include/mailbox.h`](../include/mailbox.h) |
+| `bof/person/` | The person.svc backend of the accounts (`bof_person_svc`) | [`bof/include/bof_storage.h`](include/bof_storage.h), [`include/cmbbs.h`](../include/cmbbs.h) |
 
 The headers of BoF are in `bof/include/` (`pttbbs.mk` adds it to the
 include path), so everything of BoF is under `bof/`.

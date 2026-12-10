@@ -19,7 +19,8 @@ typedef struct {
 } check_item;
 
 int main(void) {
-    int     fd, i;
+    int     num, i, r;
+    passwd_iter_t *it;
     userec_t usr;
     check_item checks[] = {
         PERMCHECK(PERM_BBSADM),
@@ -45,14 +46,15 @@ int main(void) {
 
     chdir(BBSHOME);
     attach_SHM();
+    require_person_svc();
 
-    if ((fd = open(".PASSWDS", O_RDONLY)) < 0) {
-	perror(".PASSWDS");
+    if (!(it = passwd_iter_open())) {
+	perror("accounts");
 	return 1;
     }
 
     // new version
-    while (read(fd, &usr, sizeof(usr)) == sizeof(usr)) {
+    while ((r = passwd_iter_next(it, &num, &usr)) > 0) {
         if (!*usr.userid)
             continue;
         if (!usr.userlevel && !usr.role)
@@ -94,6 +96,11 @@ int main(void) {
         }
     }
 
+    if (r < 0) {
+	fprintf(stderr, "accounts: %s\n", person_svc_last_error());
+	return 1;
+    }
+
     // Now, iterate through all permissions and print out list.
     for (i = 0; checks[i].mask; i++) {
         if (!IS_ENABLED(CONFIG_ANGEL) && strncmp(checks[i].desc, "ROLE_ANGEL_", 11) == 0)
@@ -103,6 +110,6 @@ int main(void) {
                checks[i].list ? checks[i].list : "",
                checks[i].count);
     }
-    close(fd);
+    passwd_iter_close(it);
     return 0;
 }

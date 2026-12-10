@@ -178,8 +178,12 @@ user_list_validate(const char *fpath, int expire, int badpost)
 	{
 	    if (expire > 0 || badpost > 0) {
 		userec_t *pu = &u;
-		// drop user if (now-lastlogin) longer than expire*month
-		getuser(buf, &u);
+		// drop user if (now-lastlogin) longer than expire*month;
+		// kept if the account can not be read now.
+		if (!getuser(buf, &u) || !u.userid[0]) {
+		    fputs(genbuf, nfp);
+		    continue;
+		}
 
 		if (expire > 0)
 		{
@@ -257,15 +261,16 @@ user_list_water(const char *fpath, const char *message)
     if ((fp = fopen(fpath, "r"))) {
 	while (fgets(line, STRLEN, fp)) {
 	    userinfo_t     *uentp;
-	    int             tuid;
+	    uint32_t person;
 
 	    uint32_t fl;
 	    if (!userlist_parse(line, userid, sizeof(userid), &fl, NULL) ||
 		!userlist_valid(userid, fl))
 		continue;
-	    if ((tuid = searchuser(userid, NULL)) && tuid != usernum &&
-		(uentp = (userinfo_t *) search_ulist(tuid)) &&
-		isvisible_uid(tuid))
+	    if ((person = person_find(userid, NULL)) &&
+		person != currutmp->person_id &&
+		(uentp = utmp_person(person, 1)) &&
+		isvisible(currutmp, uentp))
 		chatmsg_write(uentp->pid, message, uentp->userid, CHATMSG_SEND_PREEDIT, NULL);
 	}
 	fclose(fp);
@@ -706,7 +711,7 @@ void friend_load(void)
     if (!currutmp || !currutmp->userid[0])
         return;
 
-    if (friend_svc_sync(currutmp->userid, currutmp->uid, currutmp->pid,
+    if (friend_svc_sync(currutmp->userid, currutmp->person_id, currutmp->pid,
 		        get_utmp_slot(currutmp)) != 0) {
         if (has_friend_or_reject_file()) {
             vs_hdr("系統通知");

@@ -267,7 +267,7 @@ func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
 			return
 		}
 	}
-	q.ModPersonID, _ = strconv.ParseUint(parts[3], 10, 64)
+	q.ModPersonID = uint64(model.ParsePersonID(parts[3]))
 	q.PostID, _ = strconv.ParseUint(parts[5], 10, 64)
 	q.CommentID, _ = strconv.ParseUint(parts[6], 10, 64)
 	q.BeforeID, _ = strconv.ParseInt(parts[7], 10, 64)

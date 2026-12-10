@@ -304,6 +304,8 @@ func run() int {
 
 	case "convert-hidden":
 		return convertHidden(args[1:])
+	case "convert-persons":
+		return convertPersons(args[1:])
 
 	case "sql":
 		return querySQL(args[1:])
@@ -1838,6 +1840,9 @@ Usage:
   nest.ctl reindex-comments [-since T | -days N]   (backfills the comment time index for search-comments)
   nest.ctl convert-hidden [start|stop|status] [--dry-run] [--wait] [--list]
                                             (online: posts hidden before their text went into the history)
+  nest.ctl convert-persons start [batch [pause_ms [seconds]]] | stop | status
+                                            (rewrites the persons kept before person IDs, online;
+                                             goes on where it stopped)
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)
   nest.ctl get <post>
   nest.ctl get-content <post> [file] [-big5]   (the content as kept, UTF-8; for overwrite-content)
@@ -2116,3 +2121,20 @@ func hasMode(modeStr, mode string) bool {
 
 // -----------------------------------------------------------------------------
 // Legacy Man (精華區) Importer
+
+// convertPersons asks nest.svc to start, stop or tell the conversion of
+// the persons kept before person IDs (CONVERT_PERSONS).
+func convertPersons(args []string) int {
+	if len(args) == 0 || (args[0] != "start" && args[0] != "stop" && args[0] != "status") {
+		return fail("Usage: nest.ctl convert-persons start [batch [pause_ms [seconds]]] | stop | status")
+	}
+	resp, rest, err := sendCmd("CONVERT_PERSONS "+strings.Join(args, " "), nil)
+	if err != nil {
+		return fail("convert-persons failed: %v", err)
+	}
+	if !strings.HasPrefix(resp, "OK") {
+		return fail("convert-persons failed: %s", resp)
+	}
+	os.Stdout.Write(rest)
+	return 0
+}

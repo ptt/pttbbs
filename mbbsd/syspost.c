@@ -214,10 +214,16 @@ violatelaw_ticket(const char *userid, const char *police, const char *reason,
     kick_all(userid);
     if (passwd_sync_query(uid, &u) != 0)
 	return -1;
-    u.userlevel |= PERM_VIOLATELAW;
-    u.timeviolatelaw = now;
-    u.vl_count++;
-    passwd_sync_update(uid, &u);
+    // The counters first, as pwcuViolateLaw().
+    bof_bbs_set_perms_t req = {
+	.person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+	.set = PERM_VIOLATELAW, .reason = police };
+    bof_bbs_adjust_t a = { .person = req.person, .vl_count = 1,
+			   .set = BOF_BBS_SET_TIMEVIOLATELAW,
+			   .timeviolatelaw = time4_to_time(now) };
+    if (bof_bbs_adjust(NULL, &a, NULL) != BOF_OK ||
+	bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+	return -1;
     violatelaw_post(userid, police, reason, result, memo);
     violatelaw_mail(userid, police, reason, result, memo);
     return 0;

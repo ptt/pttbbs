@@ -24,6 +24,8 @@ import (
 	"pttbbs/nest/importer"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
+	personclient "pttbbs/person/client"
+	"pttbbs/person/legacyslots"
 )
 
 var (
@@ -236,11 +238,29 @@ func main() {
 		log.Printf("[nest.svc]   Communities: %s", filepath.Join(svcConf.Engines[0].DataDir, storage.CommunitiesDBName))
 	}
 
+	// Records written before person IDs name accounts (user_t): reading
+	// gives person IDs (by the table of legacy slots person.svc wrote)
+	// until ConvertPersons has rewritten them all.
+	slots, err := legacyslots.LoadIfAny(legacyslots.Path(svcConf.BBSHome))
+	if err != nil {
+		log.Fatalf("[nest.svc] %v", err)
+	}
+	if slots != nil {
+		model.SetPersonForms(newPersonForms(slots))
+	}
 	st, err := storage.OpenStorage(svcConf)
 	if err != nil {
 		log.Fatalf("[nest.svc] Failed to open storage: %v", err)
 	}
 	defer st.Close()
+	if done, err := st.Communities().PersonsConverted(); err != nil {
+		log.Fatalf("[nest.svc] persons converted: %v", err)
+	} else if done {
+		model.SetPersonForms(nil)
+		slots = nil
+	} else if slots != nil {
+		log.Printf("[nest.svc] records with old persons are read as person IDs (nest.ctl convert-persons)")
+	}
 
 	if *flagRebuild {
 		log.Printf("[nest.svc] Starting disaster recovery rebuild of SQLite from Pebble...")
@@ -267,13 +287,30 @@ func main() {
 	var users importer.UserResolver
 	if shm, err := bbs.AttachSHM(); err == nil {
 		resolver := bbs.NewUserResolver(shm)
+		resolver.Slots = slots
 		users = resolver
 		// Persons shown by the Lemmy API get their BBS userid and nickname.
 		st.Communities().SetPersonLookup(func(user model.PersonID) (string, string, bool) {
-			return resolver.LookupAccount(user.Usernum(), user.Firstlogin())
+			if id, ok := user.Person(); ok {
+				p, ok := bbs.LookupPersonID(id)
+				return p.UserID, "", ok
+			}
+			id, ok := resolver.PersonOfAccount(user.Usernum(), user.Firstlogin())
+			if !ok {
+				return "", "", false
+			}
+			return resolver.LookupAccount(id)
 		})
 	} else {
 		log.Printf("[nest.svc] Warning: %v; person IDs of legacy authors will not be resolved", err)
+	}
+	if svcConf.PersonSvc != "" {
+		if err := st.Communities().SetPersonIDs(personIDs{personclient.New(svcConf.PersonSvc), slots}); err != nil {
+			log.Fatalf("[nest.svc] person IDs from person.svc: %v", err)
+		}
+		log.Printf("[nest.svc] person IDs from person.svc (%s)", svcConf.PersonSvc)
+	} else if err := st.Communities().SetPersonIDs(nil); err != nil {
+		log.Fatalf("[nest.svc] person IDs: %v", err)
 	}
 
 	srv := daemon.NewServer(daemon.ServerConfig{
@@ -349,3 +386,28 @@ func runVerify(args []string, quick bool) int {
 	}
 	return rc
 }
+
+// personIDs gives the person IDs of person.svc to the community registry;
+// an account of an old form by the table of legacy slots, else as the
+// userid of an account that cannot be told any more.
+type personIDs struct {
+	c     *personclient.Client
+	slots *legacyslots.Table
+}
+
+func (p personIDs) Account(user model.PersonID, name string) (int64, error) {
+	if id, ok := user.Person(); ok {
+		return int64(id), nil
+	}
+	if id, ok := p.slots.Person(user.Usernum(), user.Firstlogin()); ok && user.Firstlogin() != 0 {
+		return int64(id), nil
+	}
+	if name == "" {
+		return 0, personclient.ErrNotFound
+	}
+	return p.c.Legacy(name)
+}
+
+func (p personIDs) Anonymous(nickname string) (int64, error) { return p.c.Anonymous(nickname) }
+
+func (p personIDs) Legacy(name string) (int64, error) { return p.c.Legacy(name) }

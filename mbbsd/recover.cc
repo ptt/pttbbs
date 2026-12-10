@@ -131,7 +131,12 @@ bool AccountRecovery::SetPasswd(const UserHandle &user,
       time4_to_time(u.firstlogin) != user.generation)
     return false;
   setuser_passwd(&u, new_passwd);
-  return 0 == passwd_sync_update(unum, &u);
+  // person.svc keeps it (and ends the web logins of the account).
+  bof_bbs_set_password_t pw = {};
+  pw.person.bbs_local_user = bof_bbs_local_user(unum, u.firstlogin);
+  pw.bbs_fhash = u.pw_fhash;
+  pw.bbs_bhash = u.pw_bhash;
+  return bof_bbs_set_password(NULL, &pw) == BOF_OK;
 }
 
 

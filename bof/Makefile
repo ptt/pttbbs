@@ -5,7 +5,8 @@ include $(SRCROOT)/pttbbs.mk
 # See README.md. The core (the API, its checks, communities, persons and
 # rules), the files of a BBS (files/) and the files backend (fs/).
 
-CORE_SRCS:=	bof.c mail.c modlog.c people.c policy.c readmarks.c storage.c
+CORE_SRCS:=	accounts.c bof.c mail.c modlog.c people.c policy.c readmarks.c \
+		storage.c
 FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
 		files/record.c files/timecap.c
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
@@ -16,7 +17,10 @@ FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
 NEST_SRCS:=	nest/nest.c
 # The mailbox.svc backend of the mailboxes (CONFIG_MAILBOX).
 MAILBOX_SRCS:=	mailbox/mail.c
-SRCS:=	$(CORE_SRCS) $(FILES_SRCS) $(FS_SRCS) $(NEST_SRCS) $(MAILBOX_SRCS)
+# The person.svc backend of the accounts.
+PERSON_SRCS:=	person/person.c
+SRCS:=	$(CORE_SRCS) $(FILES_SRCS) $(FS_SRCS) $(NEST_SRCS) $(MAILBOX_SRCS) \
+	$(PERSON_SRCS)
 LIB:=	libbof.a
 # For programs other than the BBS (gateways): BoF, a way to open it, and
 # the globals of the BBS (SHM, ...), as util has them.

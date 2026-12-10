@@ -299,6 +299,62 @@ extern const bof_mailbox_ops_t bof_mailbox_svc;
  * (bof_mailbox_svc with CONFIG_MAILBOX, else bof_mailbox_files). */
 void bof_mailbox_set(const bof_mailbox_ops_t *ops, void *ctx);
 
+/* The operations of a backend of the accounts: the changes of
+ * bof_bbs_set_perms() and the like, of the same names. Each gets the live
+ * account resolved (person.svc goes by its id). */
+typedef struct bof_person_ops_t {
+    const char *name;
+    bof_error_t (*set_perms)(void *ctx, const struct bof_person_t *p, uint32_t set,
+                             uint32_t clear, const char *reason,
+                             uint32_t *after);
+    bof_error_t (*set_roles)(void *ctx, const struct bof_person_t *p, uint32_t set,
+                             uint32_t clear, uint32_t *after);
+    bof_error_t (*set_2fa)(void *ctx, const struct bof_person_t *p, uint8_t mode);
+    bof_error_t (*set_registration)(void *ctx, const struct bof_person_t *p,
+                                    const bof_bbs_set_registration_t *req,
+                                    uint32_t *level_after);
+    bof_error_t (*save_settings)(void *ctx, const struct bof_person_t *p,
+                                 const bof_bbs_save_settings_t *req);
+    bof_error_t (*adjust)(void *ctx, const struct bof_person_t *p, const bof_bbs_adjust_t *req,
+                          bof_bbs_counters_t *out);
+    bof_error_t (*get_counters)(void *ctx, const struct bof_person_t *p, bof_bbs_counters_t *out);
+    bof_error_t (*set_password)(void *ctx, const struct bof_person_t *p, const char *userid,
+                                const char *fhash, const char *bhash);
+    bof_error_t (*rename_account)(void *ctx, const struct bof_person_t *p, const char *from,
+                                  const char *to);
+    bof_error_t (*register_account)(void *ctx, const struct userec_t *u,
+                                    const char *ip, int *person_id);
+    bof_error_t (*enable_2fa)(void *ctx, const struct bof_person_t *p, const char *userid,
+                              const bof_bbs_enable_2fa_t *req);
+    bof_error_t (*verify_2fa)(void *ctx, const struct bof_person_t *p, const char *userid,
+                              const char *code);
+    bof_error_t (*restore_account)(void *ctx, const struct bof_person_t *p,
+                                   const struct userec_t *backup);
+    bof_error_t (*transfer)(void *ctx, const struct bof_person_t *from,
+                            const struct bof_person_t *to, int count,
+                            const bof_bbs_transfer_t *req, int64_t *before,
+                            int64_t *after);
+} bof_person_ops_t;
+
+/* person.svc (bof/person/). */
+extern const bof_person_ops_t bof_person_svc;
+
+/* Sets the backend of the accounts (tests); NULL: bof_person_svc again. */
+void bof_person_set(const bof_person_ops_t *ops, void *ctx);
+
+/* Where bof finds accounts for persons (bof_get_person(),
+ * bof_bbs_resolve_person()): the person ID of a userid (0: none) and the
+ * record of a person ID (0 if read). By default the person SHM and
+ * person.svc. */
+struct userec_t;
+typedef struct bof_accounts_ops_t {
+    int (*search)(const char *userid);
+    int (*query)(int person_id, struct userec_t *out);
+} bof_accounts_ops_t;
+
+/* Sets where accounts are found; NULL: the default again. */
+void bof_accounts_set(const bof_accounts_ops_t *ops);
+
 #ifdef __cplusplus
 }
 #endif

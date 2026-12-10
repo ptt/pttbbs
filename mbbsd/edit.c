@@ -3874,7 +3874,7 @@ typedef struct {
     char *title;
     int flags;
     int mode0;
-    int destunum0;
+    int destmode0;
     bool finished;
     int retval;
 } edit_ctx_t;
@@ -3893,7 +3893,7 @@ edit_cmd_save(cmd_ctx_t *ctx)
     }
 
     currutmp->mode = ec->mode0;
-    currutmp->destunum = ec->destunum0;
+    currutmp->destmode = ec->destmode0;
 
     exit_edit_buffer();
 
@@ -3912,7 +3912,7 @@ edit_cmd_abort(cmd_ctx_t *ctx)
     ch = vmsg("結束但不儲存 [y/N]? ");
     if (ch == 'y' || ch == 'Y') {
         currutmp->mode = ec->mode0;
-        currutmp->destunum = ec->destunum0;
+        currutmp->destmode = ec->destmode0;
         exit_edit_buffer();
         ec->finished = true;
         ec->retval = -1;
@@ -4508,11 +4508,11 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
     ec.title = title;
     ec.flags = flags;
     ec.mode0 = currutmp->mode;
-    ec.destunum0 = currutmp->destunum;
+    ec.destmode0 = currutmp->destmode;
 
     STATINC(STAT_VEDIT);
     currutmp->mode = EDITING;
-    currutmp->destunum = currstat;
+    currutmp->destmode = currstat;
 
     mbcs_mode = ISDBCSAWARE();
 
@@ -4527,7 +4527,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 	    // into whatever runs next.
 	    exit_edit_buffer();
 	    currutmp->mode = ec.mode0;
-	    currutmp->destunum = ec.destunum0;
+	    currutmp->destmode = ec.destmode0;
 	    return tmp;
 	}
     }

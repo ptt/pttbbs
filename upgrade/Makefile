@@ -32,6 +32,8 @@ $(UPGRADE_PROGS): %: $(OBJDIR)/%.o
 convert_sgr_66 convert_utf8: $(OBJDIR)/sgr66.o $(OBJDIR)/common.o
 # It writes the board headers through BoF.
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
+# It drops what the services keep of the accounts through BoF.
+purge_pruned: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 
 clean:
 	rm -rf $(CLEANOBJS) $(UPGRADE_PROGS)

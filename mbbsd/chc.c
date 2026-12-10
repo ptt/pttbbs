@@ -36,7 +36,6 @@ typedef struct {
 } chc_tag_data_t;
 
 /* chess framework action functions */
-static void chc_init_user(const userinfo_t *uinfo, ChessUser *user);
 static void chc_init_user_userec(const userec_t *urec, ChessUser *user);
 static void chc_init_board(board_t board);
 static void chc_drawline(const ChessInfo* info, int line);
@@ -91,7 +90,6 @@ static const char * const chess_brd[BRD_ROW * 2 - 1] = {
 };
 
 static const ChessActions chc_actions = {
-    &chc_init_user,
     &chc_init_user_userec,
     (void (*) (void*)) &chc_init_board,
     &chc_drawline,
@@ -657,19 +655,6 @@ chc_ischeck(board_t board, int turn)
  */
 
 static void
-chc_init_user(const userinfo_t *uinfo, ChessUser *user)
-{
-    STRLCPY(user->userid, uinfo->userid);
-    user->win    = uinfo->chc_win;
-    user->lose   = uinfo->chc_lose;
-    user->tie    = uinfo->chc_tie;
-    user->rating = uinfo->chess_elo_rating;
-    if(user->rating == 0)
-	user->rating = 1500; /* ELO initial value */
-    user->orig_rating = user->rating;
-}
-
-static void
 chc_init_user_userec(const userec_t *urec, ChessUser *user)
 {
     STRLCPY(user->userid, urec->userid);
@@ -897,7 +882,6 @@ chc_gameend(ChessInfo* info, ChessGameResult result)
 	} else {
 	    count_chess_elo_rating(user1, user2, 0.5);
 	}
-	currutmp->chess_elo_rating = user1->rating;
 	pwcuSetChessEloRating(user1->rating);
     }
     // Replay-mode board/tag are freed once by DeleteChessInfo, the single

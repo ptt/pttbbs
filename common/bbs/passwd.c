@@ -1,14 +1,10 @@
 
 #include <assert.h>
-#include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
-#include <sys/ipc.h>
-#include <sys/shm.h>
-#include <sys/sem.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,165 +28,38 @@
 #define abort_bbs YOU_FAILED
 #define log_usies YOU_FAILED
 
-#ifndef SEM_R
-#define SEM_R 0400
-#endif
+// userec_t
 
-#ifndef SEM_A
-#define SEM_A 0200
-#endif
+#define REG_FIELDS(F) F(email) F(justify) F(realname) F(address) F(career) \
+                      F(ua_version)
+#define SETTINGS_FIELDS(F) F(nickname) F(over_18) F(uflag) F(loginview) F(signature) \
+    F(comment_theme) F(chatmsg) F(invisible) F(myangel) F(timesetangel) \
+    F(timeplayangel) F(exmailbox) F(five_win) F(five_lose) F(five_tie) \
+    F(chc_win) F(chc_lose) F(chc_tie) F(chess_elo_rating)
+#define COUNTER_FIELDS(F) F(numlogindays) F(numposts) F(badpost) F(vl_count) \
+    F(timeviolatelaw) F(timeremovebadpost) F(lastlogin) F(lastseen) \
+    F(lasthost) F(money)
 
-#if !defined( __FreeBSD__ ) &&  !__DARWIN_UNIX03
-#include <sys/sem.h>
-union semun {
-    int             val;	/* value for SETVAL */
-    struct semid_ds *buf;	/* buffer for IPC_STAT & IPC_SET */
-    unsigned short  *array;	/* array for GETALL & SETALL */
-    struct seminfo *__buf;	/* buffer for IPC_INFO */
-};
-#endif
-
-#ifdef USE_PTHREAD_MUTEX_PASSWD
-#define PWD_USE_PTHREAD (1)
-#else
-#define PWD_USE_PTHREAD (0)
-#endif
-
-static int
-passwd_init_pthread(void)
+// person.svc keeps the records; these copy one part of src into dst.
+#define COPY_FIELD(x) memcpy(&dst->x, &src->x, sizeof(dst->x));
+void
+userec_copy_registration(userec_t *dst, const userec_t *src)
 {
-    // Must be already done in uhash_loader.c to the SHM variable
-    return 0;
-}
-
-/* passwd_lock_pthread() returns holding the mutex and passwd_unlock_pthread()
- * releases it, for passwd_lock()'s and passwd_unlock()'s callers. The
- * analysis checks one function at a time and would report both, where the
- * system marks the mutex functions (FreeBSD's pthread.h does), so they are
- * left out. */
-static void TSA_NO_ANALYSIS
-passwd_lock_pthread(void)
-{
-    int rc = pthread_mutex_lock(&SHM->GV3.e.passwd_mutex);
-    if (rc == EOWNERDEAD) {
-        pthread_mutex_consistent(&SHM->GV3.e.passwd_mutex);
-    } else if (rc != 0) {
-        fprintf(stderr, "[passwd_lock error] pthread_mutex_lock failed: %s\n", strerror(rc));
-        exit(1);
-    }
-}
-
-static void TSA_NO_ANALYSIS
-passwd_unlock_pthread(void)
-{
-    int rc = pthread_mutex_unlock(&SHM->GV3.e.passwd_mutex);
-    if (rc != 0) {
-        fprintf(stderr, "[passwd_unlock error] pthread_mutex_unlock failed: %s\n", strerror(rc));
-        exit(1);
-    }
-}
-
-// semaphore based PASSWD locking
-
-static int      semid = -1;
-
-static int
-passwd_init_sysv(void)
-{
-    semid = semget(PASSWDSEM_KEY, 1, SEM_R | SEM_A | IPC_CREAT | IPC_EXCL);
-    if (semid == -1) {
-	if (errno == EEXIST) {
-	    semid = semget(PASSWDSEM_KEY, 1, SEM_R | SEM_A);
-	    if (semid == -1) {
-		perror("semget");
-		exit(1);
-	    }
-	} else {
-	    perror("semget");
-	    exit(1);
-	}
-    } else {
-	union semun     s;
-
-	s.val = 1;
-	if (semctl(semid, 0, SETVAL, s) == -1) {
-	    perror("semctl");
-	    exit(1);
-	}
-    }
-
-    return 0;
-}
-
-static void
-passwd_lock_sysv(void)
-{
-    struct sembuf   buf = {0, -1, SEM_UNDO};
-
-    if (semid == -1)
-        passwd_init();
-
-    if (semop(semid, &buf, 1)) {
-	perror("semop");
-	exit(1);
-    }
-}
-
-static void
-passwd_unlock_sysv(void)
-{
-    struct sembuf   buf = {0, 1, SEM_UNDO};
-
-    if (semop(semid, &buf, 1)) {
-	perror("semop");
-	exit(1);
-    }
-}
-
-int
-passwd_init(void) {
-    if (PWD_USE_PTHREAD)
-        return passwd_init_pthread();
-    else
-        return passwd_init_sysv();
+    REG_FIELDS(COPY_FIELD)
 }
 
 void
-passwd_lock(void) {
-    if (PWD_USE_PTHREAD)
-        passwd_lock_pthread();
-    else
-        passwd_lock_sysv();
+userec_copy_settings(userec_t *dst, const userec_t *src)
+{
+    SETTINGS_FIELDS(COPY_FIELD)
 }
 
 void
-passwd_unlock(void) {
-    if (PWD_USE_PTHREAD)
-        passwd_unlock_pthread();
-    else
-        passwd_unlock_sysv();
-}
-
-// updateing passwd/userec_t
-
-int
-passwd_update_money(int num)
-/* update money only 
-   Ptt: don't call it directly, call deumoney() */
+userec_copy_counters(userec_t *dst, const userec_t *src)
 {
-    int  pwdfd;
-    int  money=moneyof(num);
-    if (num < 1 || num > MAX_USERS)
-        return -1;
-
-    if ((pwdfd = open(FN_PASSWD, O_WRONLY)) < 0)
-        exit(1);
-    lseek(pwdfd, sizeof(userec_t) * (num - 1) + offsetof(userec_t, money),
-	  SEEK_SET);
-    write(pwdfd, &money, sizeof(int));
-    close(pwdfd);
-    return 0;
+    COUNTER_FIELDS(COPY_FIELD)
 }
+#undef COPY_FIELD
 
 static void
 userec_storage_to_mem(userec_t *u)
@@ -207,79 +76,19 @@ userec_storage_to_mem(userec_t *u)
 #undef CONV_FROM_S
 }
 
-static inline void
-conv_to_s_diff(char *dst, const char *orig_d, const char *orig_m, size_t sz)
+// u (memory encoding) as stored.
+void
+userec_mem_to_storage(userec_t *u)
 {
-    int changed = 1;
-    if (orig_m) {
-        changed = (memcmp(orig_m, dst, sz) != 0);
-    } else if (orig_d) {
-        char orig_mb[STRLEN];
-        assert(sz <= sizeof(orig_mb));
-        storage_to_mb(orig_d, orig_mb, sz);
-        changed = (strcmp(dst, orig_mb) != 0);
-    }
-    if (!changed && orig_d)
-        memcpy(dst, orig_d, sz);
-    else
-        mb_to_storage(dst, dst, sz);
-}
-
-static void
-userec_mem_to_storage_diff(userec_t *disk_buf, const userec_t *orig_disk,
-                           const userec_t *orig_mem)
-{
-    if (!NEED_STORAGE_CONV || !disk_buf)
+    if (!NEED_STORAGE_CONV || !u)
         return;
-#define CONV_TO_S_DIFF(field) \
-    conv_to_s_diff(disk_buf->field, \
-                   orig_disk ? orig_disk->field : NULL, \
-                   orig_mem ? orig_mem->field : NULL, \
-                   sizeof(disk_buf->field))
-    CONV_TO_S_DIFF(realname);
-    CONV_TO_S_DIFF(nickname);
-    CONV_TO_S_DIFF(address);
-    CONV_TO_S_DIFF(career);
-    CONV_TO_S_DIFF(justify);
-#undef CONV_TO_S_DIFF
-}
-
-int
-passwd_update_diff(int num, const userec_t *orig_mem, userec_t *buf)
-{
-    int pwdfd;
-    userec_t disk_buf, orig_disk;
-    const userec_t *wptr = buf;
-    off_t offset;
-    if (num < 1 || num > MAX_USERS)
-	return -1;
-
-    offset = (off_t)sizeof(userec_t) * (num - 1);
-    if ((pwdfd = open(FN_PASSWD, NEED_STORAGE_CONV ? O_RDWR : O_WRONLY)) < 0)
-	exit(1);
-
-    if (NEED_STORAGE_CONV && buf) {
-        const userec_t *orig_disk_ptr = NULL;
-        if (lseek(pwdfd, offset, SEEK_SET) == offset &&
-            read(pwdfd, &orig_disk, sizeof(userec_t)) == sizeof(userec_t)) {
-            orig_disk_ptr = &orig_disk;
-        }
-        disk_buf = *buf;
-        userec_mem_to_storage_diff(&disk_buf, orig_disk_ptr, orig_mem);
-        wptr = &disk_buf;
-    }
-
-    lseek(pwdfd, offset, SEEK_SET);
-    write(pwdfd, wptr, sizeof(userec_t));
-    close(pwdfd);
-
-    return 0;
-}
-
-int
-passwd_update(int num, userec_t * buf)
-{
-    return passwd_update_diff(num, NULL, buf);
+#define CONV_TO_S(field) mb_to_storage(u->field, u->field, sizeof(u->field))
+    CONV_TO_S(realname);
+    CONV_TO_S(nickname);
+    CONV_TO_S(address);
+    CONV_TO_S(career);
+    CONV_TO_S(justify);
+#undef CONV_TO_S
 }
 
 // Formats t as YYYY/MM/DD HH:MM for the log of accounts, "-" if unset.
@@ -312,7 +121,7 @@ account_event_time(char *buf, size_t sz, time4_t t)
 // The second line is the first and last login, where from (the last login,
 // or where a new account registers from) and the email.
 void
-log_account_event(const char *action, int unum, const userec_t *u,
+log_account_event(const char *action, int id, const userec_t *u,
                   const char *from)
 {
     char now[8], first[20], last[20];
@@ -328,7 +137,7 @@ log_account_event(const char *action, int unum, const userec_t *u,
     file_appendf(FN_ACCOUNT_EVENTS,
                  "%s %-15s %-12s #%-7d %s days=%-5u posts=%u\n"
                  "      %-16s - %-16s %-15s %s\n",
-                 now, action, u->userid, unum,
+                 now, action, u->userid, id,
                  (u->userlevel & PERM_LOGINOK) ? "regok" : "unreg",
                  u->numlogindays, u->numposts,
                  account_event_time(first, sizeof(first), u->firstlogin),
@@ -337,47 +146,33 @@ log_account_event(const char *action, int unum, const userec_t *u,
 }
 
 /**
- * Safely purge/delete a user account and clean up home directory,
- * SHM hash table, audit logs, and .PASSWDS file.
+ * Purge a user account: person.svc deletes it; then the audit logs and the
+ * archive of its home.
  *
- * @param unum User ID number (1-indexed)
+ * @param id The person ID of the account
  * @param userid User ID string
  * @param action_tag Action description tag for audit logging (e.g. "KILL", "CLEAN(EXPIRE)", "CLEAN(CLEAR)")
  * @return 0 on success, -1 on failure
  */
 int
-purge_user_account(int unum, const char *userid, const char *action_tag)
+purge_user_account(int id, const char *userid, const char *action_tag)
 {
-    userec_t u = {0}, old = {0};
+    userec_t old = {0};
     char src[PATH_MAX];
-    const char *uid_shm;
-    int ret;
+    char *archive = NULL;
+    int narchive = 0;
 
-    if (!userid || !*userid || unum <= 0 || unum > MAX_USERS)
+    if (!userid || !*userid || id <= 0)
         return -1;
 
-    // Acquire lock to guarantee atomic check, SHM clearing, and .PASSWDS update
-    passwd_lock();
-
-    // Verify unum matches expected userid in SHM if present
-    uid_shm = getuserid(unum);
-    if (uid_shm && *uid_shm && strcasecmp(uid_shm, userid) != 0) {
-        passwd_unlock();
+    // The record as it was, for the log.
+    if (passwd_query(id, &old) != 0 || strcasecmp(old.userid, userid) != 0)
+        memset(&old, 0, sizeof(old));
+    if ((narchive = person_svc_purge((uint32_t)id, userid, &archive)) < 0) {
+        file_appendf(FN_USIES, "%s PURGE-FAIL %-12s person.svc: %s\n",
+                     Cdate(time(NULL)), userid, person_svc_last_error());
         return -1;
     }
-
-    // The record as it was, for the log of accounts.
-    if (passwd_query(unum, &old) != 0 || strcasecmp(old.userid, userid) != 0)
-        memset(&old, 0, sizeof(old));
-
-    // Clear user hash table mapping and money in memory SHM
-    setumoney(unum, 0);
-    setuserid(unum, "");
-
-    // Zero out user record and update .PASSWDS file
-    ret = passwd_update(unum, &u);
-
-    passwd_unlock();
 
     // Audit log entry to USIES log
     if (!action_tag || !*action_tag)
@@ -385,12 +180,11 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
 
     time_t now_t = time(NULL);
     file_appendf(FN_USIES, "%s %s %-12s\n", Cdate(now_t), action_tag, userid);
-    if (ret == 0)
-        log_account_event(action_tag, unum, &old, NULL);
+    log_account_event(action_tag, id, &old, NULL);
 
-    // Archive or remove user home directory
+    // Archive or remove user home directory, with what person.svc kept.
     sethomepath(src, userid);
-    if (dashd(src)) {
+    if (dashd(src) || archive) {
         char dst[PATHLEN];
         purged_path(dst, sizeof(dst), DIR_PURGED_HOME, userid);
         // One removed before (not yet packed by rotatelog) steps aside.
@@ -398,49 +192,63 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
             AUTO_STR(aside, "%s.%u", dst, (unsigned int)now_t);
             Rename(dst, aside);
         }
-        if (Rename(src, dst) != 0) {
+        if (dashd(src) && Rename(src, dst) != 0) {
             RmTree(src);
+        }
+        if (archive) {
+            int fd;
+            AUTO_STR(fn, "%s/person.json", dst);
+            if (!dashd(dst))
+                Mkdir(dst);
+            // It has the password hashes and the email.
+            if ((fd = open(fn, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >= 0) {
+                write(fd, archive, narchive);
+                close(fd);
+            }
+            free(archive);
         }
     }
 
     // What the services keep of the account (its mail folder, mailbox and
     // read marks) is the caller's: bof_bbs_purge_person().
-    return ret;
-}
-
-int
-passwd_query(int num, userec_t * buf)
-{
-    int             pwdfd;
-    if (num < 1 || num > MAX_USERS)
-	return -1;
-    if ((pwdfd = open(FN_PASSWD, O_RDONLY)) < 0)
-	exit(1);
-    posix_fadvise(pwdfd, sizeof(userec_t) * (num - 1), sizeof(userec_t), POSIX_FADV_RANDOM);
-    lseek(pwdfd, sizeof(userec_t) * (num - 1), SEEK_SET);
-    read(pwdfd, buf, sizeof(userec_t));
-    close(pwdfd);
-
-    userec_storage_to_mem(buf);
-
     return 0;
 }
+
+// Accounts are read from person.svc, not the file; one not in the person
+// SHM is an error (buf zeroed), as person.svc failing.
+int
+passwd_query(int id, userec_t *buf)
+{
+    memset(buf, 0, sizeof(*buf));
+    if (id <= 0)
+	return -1;
+    if (!person_shm_ready())
+        return -1;
+    if (!person_shm_get((uint32_t)id, NULL))
+        return -1;
+    if (person_svc_account((uint32_t)id, buf) != 0) {
+        memset(buf, 0, sizeof(*buf));
+        return -1;
+    }
+    userec_storage_to_mem(buf);
+    return 0;
+}
+
 
 int 
 passwd_load_user(const char *userid, userec_t *buf)
 {
-    int unum = 0;
+    int id = 0;
 
    if( !userid ||
        !userid[0] ||
-       !(unum = searchuser(userid, NULL)) || 
-       unum > MAX_USERS)
+       !(id = searchuser(userid, NULL)))
       return -1;
 
-   if (passwd_query(unum, buf) != 0)
+   if (passwd_query(id, buf) != 0 || !buf->userid[0])
        return -1;
 
-   return unum;
+   return id;
 }
 
 int
@@ -449,22 +257,72 @@ passwd_apply(void *ctx, int (*fptr) (void *ctx, int, userec_t *))
     return passwd_fast_apply(ctx, fptr);
 }
 
+// The accounts in the order of their person IDs, from person.svc page by
+// page. Records as stored.
+enum { ITER_PAGE = 2000 };
+struct passwd_iter_t {
+    uint32_t next;              // the first person ID of the next page
+    int n, k, done;             // the page from person.svc
+    uint32_t ids[ITER_PAGE];
+    userec_t recs[ITER_PAGE];
+};
+
+passwd_iter_t *
+passwd_iter_open(void)
+{
+    passwd_iter_t *it = calloc(1, sizeof(*it));
+    if (!it)
+        return NULL;
+    it->next = 1;
+    return it;
+}
+
+int
+passwd_iter_next(passwd_iter_t *it, int *id, userec_t *u)
+{
+    do {
+        if (it->k == it->n) {
+            if (it->done)
+                return 0;
+            if ((it->n = person_svc_list_accounts(it->next, ITER_PAGE,
+                                                  it->ids, it->recs)) < 0)
+                return -1;
+            it->k = 0;
+            if (!it->n || it->ids[it->n - 1] == UINT32_MAX) {
+                it->done = 1;
+                if (!it->n)
+                    return 0;
+            } else
+                it->next = it->ids[it->n - 1] + 1;
+        }
+        *u = it->recs[it->k++];
+    } while (!u->userid[0] || !u->person_id);
+    *id = (int)u->person_id;
+    return 1;
+}
+
+void
+passwd_iter_close(passwd_iter_t *it)
+{
+    free(it);
+}
+
 int
 passwd_fast_apply(void *ctx, int(*fptr)(void *ctx, int, userec_t *))
 {
-    int i, fd;
+    passwd_iter_t *it = passwd_iter_open();
     userec_t user;
-    if ((fd = open(FN_PASSWD, O_RDONLY)) < 0)
+    int id, r, ret = 0;
+
+    if (!it)
         exit(1);
-    for (i = 0; i < MAX_USERS; i++) {
-        memset(&user, 0, sizeof(user));
-        if (read(fd, &user, sizeof(user)) != sizeof(user))
-            return -1;
-	if ((*fptr) (ctx, i, &user) < 0)
-	    return -1;
-    }
-    close(fd);
-    return 0;
+    while ((r = passwd_iter_next(it, &id, &user)) > 0)
+        if ((*fptr)(ctx, id, &user) < 0) {
+            ret = -1;
+            break;
+        }
+    passwd_iter_close(it);
+    return r < 0 ? -1 : ret;
 }
 
 int

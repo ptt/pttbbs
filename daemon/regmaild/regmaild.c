@@ -171,11 +171,50 @@ static initemaildb_ops verifydb_ops = {
 };
 
 #define TRANSCATION_PERIOD (4096)
+
+// The accounts given to the database, one by one (passwd_fast_apply()).
+typedef struct {
+    sqlite3 *db;
+    sqlite3_stmt *stmt, *tran_start, *tran_end;
+    const initemaildb_ops *ops;
+    int seen, valids, error;
+} init_ctx_t;
+
+static int
+init_user(void *arg, int n GCC_UNUSED, userec_t *xuser)
+{
+    init_ctx_t *c = arg;
+
+    if (!xuser->userid[0])
+        return 0;
+    c->seen++;
+    if (!c->ops->filter_user(xuser))
+        return 0;
+    if (!c->ops->bind_args(c->db, c->stmt, xuser)) {
+        c->error = 1;
+        return -1;
+    }
+    if (sqlite3_step(c->stmt) != SQLITE_DONE) {
+        c->error = 1;
+        fprintf(stderr, "cannot execute statement: %s\n", sqlite3_errmsg(c->db));
+        return -1;
+    }
+    sqlite3_reset(c->stmt);
+
+    c->valids++;
+    if (c->valids % 10 == 0)
+        fprintf(stderr, "%d (valid: %d)\r", c->seen, c->valids);
+    if (c->valids % TRANSCATION_PERIOD == 0) {
+        sqlite3_step(c->tran_end);
+        sqlite3_step(c->tran_start);
+        sqlite3_reset(c->tran_end);
+        sqlite3_reset(c->tran_start);
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
-    int fd = 0;
-    userec_t xuser;
-    off_t sz = 0, i = 0, valids = 0;
     sqlite3 *Db = NULL;
     sqlite3_stmt *Stmt = NULL, *tranStart = NULL, *tranEnd = NULL;
     const char *fpath = EMAILDB_PATH;
@@ -198,16 +237,6 @@ int main(int argc, char *argv[])
     if (argc > 2)
         fpath = argv[2];
 
-    // init passwd
-    sz = dashs(FN_PASSWD);
-    fd = open(FN_PASSWD, O_RDONLY);
-    if (fd < 0 || sz <= 0)
-    {
-        fprintf(stderr, "cannot open %s.\n", FN_PASSWD);
-        return 1;
-    }
-    sz /= sizeof(userec_t);
-
     // init emaildb
     if (regmaildb_open(&Db, fpath) != SQLITE_OK)
     {
@@ -225,43 +254,15 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    int error = 0;
+    init_ctx_t c = { .db = Db, .stmt = Stmt, .tran_start = tranStart,
+                     .tran_end = tranEnd, .ops = ops };
     sqlite3_step(tranStart);
     sqlite3_reset(tranStart);
-    while (read(fd, &xuser, sizeof(xuser)) == sizeof(xuser))
-    {
-        i++;
-        // got a record
-        if (!ops->filter_user(&xuser))
-            continue;
-
-        if (!ops->bind_args(Db, Stmt, &xuser))
-        {
-            error = 1;
-            break;
-        }
-
-        if (sqlite3_step(Stmt) != SQLITE_DONE)
-        {
-            error = 1;
-            fprintf(stderr, "cannot execute statement: %s\n",
-                    sqlite3_errmsg(Db));
-            break;
-        }
-        sqlite3_reset(Stmt);
-
-        valids++;
-        if (valids % 10 == 0)
-            fprintf(stderr, "%d/%d (valid: %d)\r",
-                    (int)i, (int)sz, (int)valids);
-        if (valids % TRANSCATION_PERIOD == 0)
-        {
-            sqlite3_step(tranEnd);
-            sqlite3_step(tranStart);
-            sqlite3_reset(tranEnd);
-            sqlite3_reset(tranStart);
-        }
+    if (passwd_fast_apply(&c, init_user) < 0 && !c.error) {
+        fprintf(stderr, "cannot read the accounts.\n");
+        c.error = 1;
     }
+    int error = c.error, valids = c.valids;
 
     if (valids % TRANSCATION_PERIOD)
         sqlite3_step(tranEnd);
@@ -269,13 +270,11 @@ int main(int argc, char *argv[])
     if (Stmt != NULL)
         sqlite3_finalize(Stmt);
 
-    fprintf(stderr, "%d/%d (valid: %d)\n",
-            (int)i, (int)sz, (int)valids);
+    fprintf(stderr, "%d (valid: %d)\n", c.seen, valids);
 
     if (Db != NULL)
         sqlite3_close(Db);
 
-    close(fd);
     return error;
 }
 
@@ -451,7 +450,9 @@ print_amb_ulist(AmbUserList *ulist, const char *prefix)
 void
 reload_unambiguous_user_list()
 {
-    int i, ivalid = 0;
+    int ivalid = 0;
+    uint32_t pos = 0;
+    person_shm_entry_t e;
     char xuid[IDLEN+1];
     time_t now = time(NULL);
 
@@ -463,10 +464,10 @@ reload_unambiguous_user_list()
     // rebuild both list
     unamb_ulist.num = 0;
     orig_ulist.num  = 0;
-    for (i = 0; i < MAX_USERS-1; i++)
+    while (person_shm_next(&pos, &e))
     {
-        const char *uid = SHM->userid[i];
-        if (*uid) ivalid ++;
+        const char *uid = e.userid;
+        ivalid ++;
         if (!uid[strcspn(uid, ambchars)])
             continue;
 
@@ -545,7 +546,8 @@ find_ambiguous_userid(const char *userid)
 {
     size_t uidlen = 0, iamb;
     char ambuid[IDLEN+1], shmuid[IDLEN+1];
-    int i;
+    uint32_t pos = 0;
+    person_shm_entry_t e;
 
     assert(userid && *userid);
 
@@ -558,9 +560,9 @@ find_ambiguous_userid(const char *userid)
     uidlen = STRLCPY(ambuid, userid);
     build_unambiguous_userid(ambuid);
 
-    for (i = 0; i < MAX_USERS; i++)
+    while (person_shm_next(&pos, &e))
     {
-	const char *ruid = SHM->userid[i];
+	const char *ruid = e.userid;
 
 	// quick test: same non-amb prefix, and remote uid has amb characters
 	if (iamb > 0 && tolower(*ruid) != tolower(*ambuid))

@@ -278,7 +278,6 @@ main(void)
     mkdir("home/c", 0755);
     mkdir("tmp", 0755);
     SHM = calloc(1, sizeof(SHM_t));
-    memset(SHM->hash_head, 0xff, sizeof(SHM->hash_head));
     bof_mailbox_set(&bof_mailbox_files, NULL);
 
     RUN(test_create);

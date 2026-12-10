@@ -536,7 +536,7 @@ static int
 has_moderators(const boardheader_t *bh)
 {
     for (int m = 0; m < MAX_BMs; m++)
-        if (bh->moderators[m].unum > 0)
+        if (bh->moderators[m].unum != 0)     // PERSON_TAG ones are < 0
             return 1;
     return 0;
 }
@@ -671,6 +671,7 @@ main(int argc, char **argv)
         return 1;
     }
     attach_SHM();
+    require_person_svc();
 
     if (!strcmp(mode, "-o"))
         return draw(argv[2], atoi(argv[3]), argc > 4 ? argv[4] : "");

@@ -190,6 +190,8 @@ enum {
     LOGIN_HANDLE_START_AUTH,
     LOGIN_HANDLE_CANCEL_2FA,
 
+    AUTH_RESULT_UNAVAILABLE   = -10, // person.svc did not answer
+    AUTH_RESULT_LOCKED        = -9,  // too many failures (person.svc)
     AUTH_RESULT_ACTIVITY_WAIT      = -8,
     AUTH_RESULT_FAIL_2FA      = -7,
     AUTH_RESULT_NEED_2FA      = -6,
@@ -225,6 +227,7 @@ typedef struct {
     char pad3;  // for safety
     char totp   [TFA_INPUT_LEN+1]; // 9
     char pad4;
+    char tfa_nonce[65];     // of person.svc, for the 2FA code
     // buffer for extra connection data
     conn_data cdata;
     int       cdata_len;
@@ -421,7 +424,8 @@ login_ctx_handle(login_ctx *ctx, int c)
                 // check an empty password instead.
                 if (!l)
                     return LOGIN_HANDLE_CANCEL_2FA;
-                ctx->state = LOGIN_STATE_AUTH;
+                // Stays LOGIN_STATE_2FA: auth_user_challenge() checks the
+                // code by it (the password is gone by now).
                 return LOGIN_HANDLE_START_AUTH;
             }
             if (c == KEY_BS)
@@ -881,6 +885,8 @@ DEBUG_IO(int fd, const char *msg) {
 #define USERID_EMPTY_MSG    ANSI_RESET "請重新輸入。"
 #define USERID_EMPTY_YX     PASSWD_PROMPT_YX
 #define SERVICE_FAIL_MSG    ANSI_COLOR(0;1;31) "抱歉，部份系統正在維護中，請稍候再試。 " ANSI_RESET
+#define ACCOUNT_LOCKED_MSG  ANSI_RESET ANSI_COLOR(1;31) "密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。" ANSI_RESET
+#define PERSON_FAIL_MSG     ANSI_RESET ANSI_COLOR(1;31) "帳號系統維護中，暫時無法登入，請稍後再試。" ANSI_RESET
 #define SERVICE_FAIL_YX     BOTTOM_YX
 #define OVERLOAD_CPU_MSG    ANSI_RESET " 系統過載, 請稍後再來... \r\n"
 #define OVERLOAD_CPU_YX     BOTTOM_YX
@@ -1338,6 +1344,20 @@ draw_2fa_fail(login_conn_ctx *conn)
 {
     _mt_move_yx(conn, TFA_FAIL_YX); _mt_clrtoeol(conn);
     _text_write(conn, TFA_FAIL_MSG, sizeof(TFA_FAIL_MSG)-1);
+}
+
+static void
+draw_account_locked(login_conn_ctx *conn)
+{
+    _mt_move_yx(conn, AUTH_FAIL_YX); _mt_clrtoeol(conn);
+    _text_write(conn, ACCOUNT_LOCKED_MSG, sizeof(ACCOUNT_LOCKED_MSG)-1);
+}
+
+static void
+draw_person_unavailable(login_conn_ctx *conn)
+{
+    _mt_move_yx(conn, AUTH_FAIL_YX); _mt_clrtoeol(conn);
+    _text_write(conn, PERSON_FAIL_MSG, sizeof(PERSON_FAIL_MSG)-1);
 }
 
 static void
@@ -1908,7 +1928,7 @@ auth_user_challenge(login_ctx *ctx)
     char *uid = ctx->userid,
          *passbuf = ctx->passwd;
     const char *free_uid = auth_is_free_userid(uid);
-    userec_t user = {0};
+    person_shm_entry_t user = {0};
 
     if (free_uid)
     {
@@ -1921,52 +1941,55 @@ auth_user_challenge(login_ctx *ctx)
         return AUTH_RESULT_INVALID_ID;
     }
 
-    int unum = passwd_load_user(uid, &user);
-    if (unum < 1 || !user.userid[0])
-    {
-        if (user.userid[0])
-            strlcpy(uid, user.userid, IDLEN + 1);
+    // The person SHM, not a GET_ACCOUNT that could hold this only thread.
+    if (!person_shm_ready())
+        return AUTH_RESULT_UNAVAILABLE;
+    uint32_t unum = person_shm_find_name(uid, &user);
+    if (!unum || !user.userid[0])
         return AUTH_RESULT_FAIL;
-    }
 
     // normalize user id
     strlcpy(uid, user.userid, IDLEN + 1);
 
-    if (ctx->state == LOGIN_STATE_2FA || ctx->totp[0] != '\0')
+    // person.svc checks the password and 2FA, and counts the failures.
+    int r;
+    uint32_t svc_id = 0;
+
+    if (ctx->state == LOGIN_STATE_2FA)
     {
-        int ok = user_verify_2fa_or_backup(uid, ctx->totp);
+        r = person_svc_check_totp(ctx->tfa_nonce, ctx->totp, &svc_id);
         memset(ctx->totp, 0, sizeof(ctx->totp));
-        if (ok)
-            goto authenticated;
+    }
+    else
+    {
+        r = person_svc_check_login(uid, passbuf, ctx->hostip,
+                                   &svc_id, ctx->tfa_nonce, sizeof(ctx->tfa_nonce));
+        explicit_bzero(passbuf, strlen(passbuf));
+        if (r == PERSON_LOGIN_2FA && ctx->totp[0])
+        {
+            r = person_svc_check_totp(ctx->tfa_nonce, ctx->totp, &svc_id);
+            memset(ctx->totp, 0, sizeof(ctx->totp));
+        }
+        else if (r == PERSON_LOGIN_2FA)
+            return AUTH_RESULT_NEED_2FA;
+    }
+    if (r == PERSON_LOGIN_OK && svc_id == unum)
+        goto authenticated;
+    if (r == PERSON_LOGIN_OK)
+        return AUTH_RESULT_FAIL;    // another account of the name meanwhile
+    const char *err = person_svc_last_error();
+    if (strcmp(err, "incorrect_totp_token") == 0)
         return AUTH_RESULT_FAIL_2FA;
-    }
-
-    if (!checkuser_passwd(&user, passbuf))
-    {
+    if (strcmp(err, "bbs_account_locked") == 0)
+        return AUTH_RESULT_LOCKED;
+    if (strcmp(err, "incorrect_login") == 0 || strcmp(err, "not_logged_in") == 0)
         return AUTH_RESULT_FAIL;
-    }
-
-    if (user.u_2fa)
-    {
-        user_2fa_t tfa_check;
-        if (!user_load_2fa(uid, &tfa_check) || !tfa_check.enabled)
-        {
-            // Auto-heal: u_2fa enabled but .otpauth file missing or disabled
-            user.u_2fa = U_2FA_OFF;
-            passwd_update(unum, &user);
-            log_user_security(user.userid, "%s 2FA credential corrupted (force disabled).\n", ctx->hostip);
-            goto authenticated;
-        }
-        if (user.u_2fa == U_2FA_NEWIP && strcmp(user.lasthost, ctx->hostip) == 0)
-        {
-            goto authenticated;
-        }
-        return AUTH_RESULT_NEED_2FA;
-    }
+    fprintf(stderr, LOG_PREFIX "person.svc: %s\n", err);
+    return AUTH_RESULT_UNAVAILABLE;
 
 authenticated:
     // Only the account that has just authenticated decides the exemption.
-    ctx->is_exempt = (user.userlevel & ACTIVITY_EXEMPT_PERMS) != 0;
+    ctx->is_exempt = (user.bbs_userlevel & ACTIVITY_EXEMPT_PERMS) != 0;
     return AUTH_RESULT_OK;
 }
 
@@ -2186,6 +2209,14 @@ auth_start(int fd, login_conn_ctx *conn)
 
         case AUTH_RESULT_INVALID_ID:
             prompt = draw_empty_userid_warn;
+            break;
+
+        case AUTH_RESULT_LOCKED:
+            prompt = draw_account_locked;
+            break;
+
+        case AUTH_RESULT_UNAVAILABLE:
+            prompt = draw_person_unavailable;
             break;
 
         case AUTH_RESULT_FAIL:

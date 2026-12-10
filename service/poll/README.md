@@ -24,7 +24,13 @@ columns and tables have a `bbs_` prefix. Deviations:
   Discourse's groups), checked by mbbsd.
 - `bbs_poll_skip` keeps who chose not to be asked about a poll again.
 
-Persons are the packed local_user numbers of nest (usernum and firstlogin).
+Persons are person IDs of person.svc. Databases made before kept packed
+user_t (firstlogin << 32 | usernum); poll.svc refuses them until
+`poll.ctl convert-persons` (poll.svc stopped, after person.svc imported
+`.PASSWDS`) rewrites them by person.svc's table of legacy slots; accounts
+it does not know (and values without a firstlogin) are kept above any
+person ID, so they match nobody. It refuses to run without the table, or
+when it resolves nobody, unless given `-force`.
 
 ## Operation
 

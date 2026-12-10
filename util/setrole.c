@@ -26,7 +26,9 @@ void list_roles(struct userec_t *pusr) {
     printf("\n");
 }
 
-void toggle_role(struct userec_t *pusr, const char *role) {
+// Toggles role in pusr->role and tells which bits to set and clear.
+void toggle_role(struct userec_t *pusr, const char *role, uint32_t *set,
+                 uint32_t *clear) {
     int i;
     for (i = 0; known_roles[i].role; i++) {
         if (strcasecmp(role, known_roles[i].name) == 0)
@@ -37,6 +39,10 @@ void toggle_role(struct userec_t *pusr, const char *role) {
         exit(1);
     }
     pusr->role ^= known_roles[i].role;
+    if (pusr->role & known_roles[i].role)
+        *set |= known_roles[i].role, *clear &= ~known_roles[i].role;
+    else
+        *clear |= known_roles[i].role, *set &= ~known_roles[i].role;
 }
 
 int main(int argc, char *argv[]) {
@@ -54,6 +60,7 @@ int main(int argc, char *argv[]) {
 
     chdir(BBSHOME);
     attach_SHM();
+    require_person_svc();
 
     unum = passwd_load_user(userid, &usr);
     if (unum < 1) {
@@ -62,9 +69,17 @@ int main(int argc, char *argv[]) {
     }
 
     if (argc > 1) {
+        uint32_t set = 0, clear = 0;
         while (argc-- > 1)
-            toggle_role(&usr, *++argv);
-        passwd_update(unum, &usr);
+            toggle_role(&usr, *++argv, &set, &clear);
+        bof_bbs_set_perms_t req = {
+            .person.bbs_local_user = bof_bbs_local_user(unum, usr.firstlogin),
+            .set = set, .clear = clear };
+        if (bof_bbs_set_roles(NULL, &req, &usr.role) != BOF_OK) {
+            fprintf(stderr, "cannot change the roles of %s\n", userid);
+            return 1;
+        }
+        list_roles(&usr);
     } else {
         list_roles(&usr);
     }

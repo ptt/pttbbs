@@ -155,6 +155,7 @@ enum ANGELBEATS_OPERATIONS {
     ANGELBEATS_REQ_MAX,
 };
 
+// Accounts are person IDs (userec_t.person_id) here.
 typedef struct {
     short cb;           // size of current structure
     short operation;

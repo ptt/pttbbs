@@ -27,15 +27,7 @@ read_only_board(const char *name)
            strcasecmp(name, BN_ALLPOST) == 0;
 }
 
-static uint64_t
-local_user(const user_t *u)
-{
-    uint64_t v = 0;
-    _Static_assert(sizeof(*u) == sizeof(v), "user_t");
-    if (u->unum > 0)
-        memcpy(&v, u, sizeof(v));
-    return v;
-}
+static uint32_t moderator_key(const user_t *u);
 
 // What the rules of reading (bof_bbs_can_read()) look at, into out
 // (zeroed by the caller): no names, which the lists of boards do not
@@ -50,10 +42,11 @@ fill_community_access(int bid, const boardheader_t *bh,
     out->bbs_attr = bh->brdattr;
     out->bbs_level = bh->level;
     _Static_assert(MAX_BMs <= BOF_MODERATORS_MAX, "BOF_MODERATORS_MAX");
+    // One whose account is gone still counts, as 0 (nobody).
     for (int i = 0; i < MAX_BMs; i++)
-        if (bh->moderators[i].unum > 0)
+        if (bh->moderators[i].unum)
             out->moderators[out->nmoderators++] =
-                local_user(&bh->moderators[i]);
+                moderator_key(&bh->moderators[i]);
 }
 
 static void
@@ -89,12 +82,10 @@ bof_get_community(const char *name, bof_community_t *out)
 static int
 moderates(const bof_person_t *p, const boardheader_t *bh)
 {
-    for (int i = 0; i < MAX_BMs; i++) {
-        uint64_t m = local_user(&bh->moderators[i]);
-        if (m && (uint32_t)m == (uint32_t)p->bbs_local_user &&
-            ((m >> 32) == 0 || m == p->bbs_local_user))
+    uint32_t me = bof_person_key(p);
+    for (int i = 0; i < MAX_BMs; i++)
+        if (me && moderator_key(&bh->moderators[i]) == me)
             return 1;
-    }
     return 0;
 }
 
@@ -223,27 +214,137 @@ bof_list_communities(const bof_list_communities_t *req,
     return BOF_OK;
 }
 
+static void
+fill_person(const userec_t *u, bof_person_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->id = (bof_person_id_t)u->person_id;
+    strlcpy(out->name, u->userid, sizeof(out->name));
+    strlcpy(out->display_name, u->nickname, sizeof(out->display_name));
+    out->published = u->firstlogin ? (int64_t)time4_to_time(u->firstlogin) : 0;
+    out->admin = (u->userlevel & PERM_SYSOP) != 0;
+    out->bbs_local_user = bof_bbs_local_user((int)u->person_id, u->firstlogin);
+    out->bbs_perms = u->userlevel;
+    out->bbs_numlogindays = u->numlogindays;
+    out->bbs_numposts = u->numposts;
+    out->bbs_badpost = u->badpost;
+    out->show_nsfw = u->over_18;
+}
+
+static int
+passwd_search(const char *userid)
+{
+    return searchuser(userid, NULL);
+}
+
+static const bof_accounts_ops_t passwd_accounts = {
+    passwd_search, passwd_query,
+};
+static const bof_accounts_ops_t *accounts = &passwd_accounts;
+
+// The person ID of a moderator entry.
+static uint32_t
+moderator_key(const user_t *u)
+{
+    return user_person(u);
+}
+
+void
+bof_accounts_set(const bof_accounts_ops_t *ops)
+{
+    accounts = ops ? ops : &passwd_accounts;
+}
+
+// The account named userid, into u; its person ID, or 0.
+static int
+load_account(const char *userid, userec_t *u)
+{
+    int id = accounts->search(userid);
+    if (id < 1 || accounts->query(id, u) != 0 || !u->userid[0])
+        return 0;
+    return id;
+}
+
+// The account of person id if it is still the one made at firstlogin.
+static int
+live_account(int id, uint32_t firstlogin, userec_t *u)
+{
+    if (id < 1 || accounts->query(id, u) != 0)
+        return 0;
+    return u->userid[0] && (int)u->person_id == id &&
+           (uint32_t)u->firstlogin == firstlogin;
+}
+
+bof_error_t
+bof_bbs_resolve_person(const bof_person_ref_t *ref, bof_person_t *out)
+{
+    char name[IDLEN + 1] = "";
+    uint32_t firstlogin = 0;
+    int id = 0, deleted = 0;
+    userec_t u;
+
+    if (!ref || !out || (!ref->id && !ref->name && !ref->bbs_local_user) ||
+        ref->id < 0 || (ref->name && !is_validuserid(ref->name)))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    // The account first, then the userid: an ID gone needs person.svc.
+    if (ref->bbs_local_user) {
+        id = (int)(uint32_t)ref->bbs_local_user;
+        firstlogin = (uint32_t)(ref->bbs_local_user >> 32);
+    } else if (ref->name) {
+        if ((id = load_account(ref->name, &u)) <= 0)
+            return BOF_ERR_COULDNT_FIND_PERSON;
+        firstlogin = (uint32_t)u.firstlogin;
+    } else {
+        id = ref->id;
+        if (accounts->query(id, &u) == 0 && u.userid[0] &&
+            (int)u.person_id == id)
+            firstlogin = (uint32_t)u.firstlogin;
+        else if (person_svc_person((uint32_t)id, &firstlogin, name,
+                                   sizeof(name), &deleted) < 0)
+            return BOF_ERR_COULDNT_FIND_PERSON;
+    }
+
+    if (!deleted && live_account(id, firstlogin, &u)) {
+        fill_person(&u, out);
+    } else {
+        // Gone: what person.svc keeps of it, if anything.
+        if (!firstlogin || id <= 0)
+            return BOF_ERR_COULDNT_FIND_PERSON;
+        memset(out, 0, sizeof(*out));
+        out->deleted = 1;
+        out->bbs_local_user = bof_bbs_local_user(id, firstlogin);
+        out->published = (int64_t)firstlogin;
+        out->id = id;
+        strlcpy(out->name, name[0] ? name : (ref->name ? ref->name : ""),
+                sizeof(out->name));
+        // A userid given that another account has now is not this one.
+        if (ref->name && load_account(ref->name, &u) > 0)
+            return BOF_ERR_INVALID_BODY_FIELD;
+    }
+    // What was given must all be this person.
+    if ((ref->id && out->id && ref->id != out->id) ||
+        (ref->name && strcasecmp(ref->name, out->name) != 0) ||
+        (ref->bbs_local_user && ref->bbs_local_user != out->bbs_local_user))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    return BOF_OK;
+}
+
+bof_person_id_t
+bof_bbs_person_id(uint64_t bbs_local_user)
+{
+    uint32_t id = (uint32_t)bbs_local_user;
+    return id <= INT32_MAX ? (bof_person_id_t)id : 0;
+}
+
 bof_error_t
 bof_get_person(const char *name, bof_person_t *out)
 {
     userec_t u;
-    int unum;
 
     if (!name || !out || !is_validuserid(name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    if ((unum = passwd_load_user(name, &u)) <= 0)
+    if (load_account(name, &u) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    memset(out, 0, sizeof(*out));
-    strlcpy(out->name, u.userid, sizeof(out->name));
-    strlcpy(out->display_name, u.nickname, sizeof(out->display_name));
-    out->published = u.firstlogin ? (int64_t)time4_to_time(u.firstlogin) : 0;
-    out->admin = (u.userlevel & PERM_SYSOP) != 0;
-    user_t acct = { .unum = unum, .firstlogin = u.firstlogin };
-    out->bbs_local_user = local_user(&acct);
-    out->bbs_perms = u.userlevel;
-    out->bbs_numlogindays = u.numlogindays;
-    out->bbs_numposts = u.numposts;
-    out->bbs_badpost = u.badpost;
-    out->bbs_over_18 = u.over_18;
+    fill_person(&u, out);
     return BOF_OK;
 }

@@ -362,6 +362,40 @@ nest.ctl sql "SELECT p.id, cm.name, p.post_file, p.title FROM posts p
 - Bodies and comments are in Pebble, not SQL: use `search-posts` or
   `dump` for them.
 
+## Persons: person IDs (`nest.ctl convert-persons`)
+
+Records name persons by the person ID of person.svc, with the top bit set
+(`model.PersonOf`: `creator_id` 9223372036854775850 is person 42).
+Records written before person IDs name the BBS account instead (user_t:
+firstlogin << 32 | its old slot of `.PASSWDS`). nest.svc reads those as
+person IDs by the table of legacy slots person.svc wrote at its import
+(`db/person.db/legacy_slots`, loaded until the conversion is done), so
+that one vote per person,
+editing or deleting one's own old comments and the moderators work while
+both forms are kept; a vote kept under the old form is taken over when its
+person votes again.
+
+The conversion rewrites the old forms while nest.svc serves (posts,
+comments, history, votes, meta.sqlite3, the moderators and the moderation
+store), a batch at a time, in key order, and goes on where it stopped:
+
+```
+nest.ctl convert-persons start [batch [pause_ms [seconds]]]   # in the background
+nest.ctl convert-persons status
+nest.ctl convert-persons stop      # after the current batch; start goes on
+```
+
+`seconds` ends a run after that long (to measure it, or to run it at quiet
+hours). When every engine is done, `person_meta` of `communities.db` says
+`persons = person_id` and nest.svc stops normalizing. Accounts person.svc
+does not know keep their old form. The author of a legacy anonymous post
+(only the slot kept) is whoever held the slot when it was posted; `.DIR`
+written by sync-dir gets the tagged person ID, or 0, never a bare slot. If person.svc does not answer, the run
+stops with the error (nothing is taken as final); start it again. A write
+landing on a record between the converter's second read and its write
+(microseconds) would be lost: the converter skips records that changed
+since it read them.
+
 ## Site signatures
 
 The lines after the body and its last `--` (`※ 發信站: ..., 來自: ...`,

@@ -87,8 +87,8 @@ telnet localhost 3000
 bin/addadmin <您的帳號>                # 取消站長：bin/addadmin -r <帳號>
 ```
 
-`shmctl init` 出現 `shmget error` 等錯誤時，多半是系統的 shared memory 上限不夠，
-請看 [guide/FAQ.md](guide/FAQ.md)。
+`shmctl init` 出現 `[shm open error]`、`[shm ftruncate error]` 或 `[shm mmap error]`
+等錯誤時，請檢查下方的「Shared Memory」設定。
 
 ## 開機自動啟動
 
@@ -139,6 +139,80 @@ tmpfs  /home/bbs/tmp  tmpfs  rw,nosuid,noexec,size=2g,mode=0755,uid=bbs,gid=bbs 
 ```
 
 用 systemd 時，記得取消 `pttbbs.service` 裡 `RequiresMountsFor=` 的註解。
+
+### Shared Memory（POSIX SHM 與大頁設定）
+
+PttBBS 一律使用 POSIX SHM，共三份：主 SHM（`SHM_NAME`，約 8 MB）、utmp SHM
+（`UTMP_SHM_NAME`，PTT 規模約 240 MB）與 person SHM（`PERSON_SHM_NAME`，200 萬
+帳號約 160 MB；`person.svc` / `utmp.svc` 重啟重建期間新舊兩份會短暫共存）。
+
+**預設模式（未定義 `CONFIG_HUGEPAGES`）**
+
+- **Linux**：SHM 檔放在 `/dev/shm`（tmpfs）。預設大小為實體記憶體的 50%；若空間
+  不夠或想讓 `MADV_HUGEPAGE` 啟用 transparent huge pages（THP），可在 `/etc/fstab`
+  調整並重新掛載：
+
+  ```fstab
+  tmpfs  /dev/shm  tmpfs  defaults,size=2G,huge=advise  0  0
+  ```
+
+  ```sh
+  sudo systemctl daemon-reload
+  sudo mount -o remount /dev/shm
+  ```
+
+- **FreeBSD**：使用內建 POSIX SHM，搭配 `MAP_ALIGNED_SUPER` 與預設開啟的
+  superpage promotion（`vm.pmap.pg_ps_enabled=1`）自動升格為 2 MB 頁，通常不需
+  額外設定。
+
+**強制 2 MB 大頁模式（在 `pttbbs.conf` 定義 `#define CONFIG_HUGEPAGES 1`）**
+
+適合大量 `mbbsd` 同時連線的大站，可固定使用 2 MB 頁以減少 page table 記憶體與
+TLB miss；拿不到大頁時不會退回一般頁，`shmctl init` 會直接失敗。
+
+- **Linux（`hugetlbfs`）**：SHM 改放在 `/dev/hugepages`（可用 `HUGEPAGES_PATH`
+  更改），需預留足夠的 2 MB 頁（含重建期間新舊兩份，例如主 SHM + 2×utmp +
+  2×person，約 `4 + 226 + 156 = 386` 頁，建議留 `400` 頁以上）並讓 BBS 帳號可寫入掛載點：
+
+  1. 預留 huge pages（寫進 `/etc/sysctl.d/99-pttbbs.conf` 開機自動套用）：
+
+     ```ini
+     vm.nr_hugepages = 400
+     ```
+
+     ```sh
+     sudo sysctl --system
+     grep HugePages_ /proc/meminfo   # 確認 HugePages_Total / HugePages_Free 達到預期
+     ```
+
+     > [!NOTE]
+     > `vm.nr_hugepages` 雖可動態調整，但系統跑久了記憶體碎片化時，動態調大可能湊
+     > 不滿目標頁數；建議開機即套用（或在 kernel boot 參數加上 `hugepages=400`）。
+
+  2. 在 `/etc/fstab` 掛載 `hugetlbfs` 讓 BBS 帳號（下例為 `bbs`）可讀寫：
+
+     ```fstab
+     hugetlbfs  /dev/hugepages  hugetlbfs  rw,uid=bbs,gid=bbs,mode=0755,x-mount.mkdir  0  0
+     ```
+
+     ```sh
+     sudo mkdir -p /dev/hugepages
+     sudo systemctl daemon-reload
+     sudo mount /dev/hugepages       # 已掛載則改用 sudo mount -o remount /dev/hugepages
+     ```
+
+- **FreeBSD 13+**：使用 `shm_create_largepage()` 建立 2 MB largepage POSIX SHM，
+  不需掛載 `hugetlbfs`。
+
+**檢視與清理 SHM**
+
+- 清理時請先停站，再刪除 `/dev/shm/bbs_*`（開 `CONFIG_HUGEPAGES` 時改刪
+  `/dev/hugepages/bbs_*`）；不再使用 SysV 的 `ipcrm`。
+- 檢查哪些行程仍在使用特定 SHM（含已刪除但尚未 `munmap` 的舊份）：
+
+  ```sh
+  sudo lsof | grep '/dev/shm/bbs_'        # CONFIG_HUGEPAGES 時改查 /dev/hugepages/bbs_
+  ```
 
 ## 更新
 

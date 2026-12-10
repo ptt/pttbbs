@@ -225,7 +225,7 @@ func NewService(bbsHome string, optSocketPath ...string) (*Service, error) {
 
 	var shmClient *bbs.SHMClient
 	if bbsHome != "" {
-		if _, err := os.Stat(filepath.Join(bbsHome, ".PASSWDS")); err == nil {
+		if _, err := os.Stat(filepath.Join(bbsHome, ".BRD")); err == nil {
 			shmClient, err = bbs.AttachSHM()
 			if err != nil {
 				log.Printf("[friend.svc] Warning: failed to attach SHM: %v", err)
@@ -236,11 +236,7 @@ func NewService(bbsHome string, optSocketPath ...string) (*Service, error) {
 	if shmClient != nil {
 		r := bbs.NewUserResolver(shmClient)
 		storage.AccountCheck = func(userid string, firstlogin uint32) bool {
-			uid := shmClient.GetUID(userid)
-			if uid <= 0 {
-				return false
-			}
-			_, cur, ok := r.LookupUsernum(uid)
+			_, cur, ok := r.LookupUserid(userid)
 			return ok && cur == firstlogin
 		}
 	}
@@ -528,7 +524,7 @@ func (s *Service) lookupUserIDByUIDLocked(uid int) string {
 		return ""
 	}
 	if s.shmClient != nil {
-		if id, err := s.shmClient.GetUserID(uid); err == nil && id != "" {
+		if id, err := s.shmClient.UserIDOfPerson(uid); err == nil && id != "" {
 			return id
 		}
 	}
@@ -557,7 +553,7 @@ func (s *Service) decodeOnlineEntryLocked(entry uint32) OnlineFriendEntry {
 	var peerUserID string
 	if s.shmClient != nil {
 		if detail, ok := s.shmClient.GetSessionDetail(slot); ok {
-			peerUID = detail.UID
+			peerUID = detail.Person
 			peerUserID = detail.UserID
 		}
 	}
@@ -593,7 +589,7 @@ func (s *Service) HandleQueryUser(userID string) Response {
 	lower := strings.ToLower(userID)
 	var uid int
 	if s.shmClient != nil {
-		uid = s.shmClient.GetUID(userID)
+		uid = s.shmClient.GetPersonKey(userID)
 	}
 	if uid <= 0 {
 		uid = s.testUserToUID[lower]
@@ -639,8 +635,8 @@ func (s *Service) HandleQueryUser(userID string) Response {
 	if s.shmClient != nil {
 		for _, shmSess := range s.shmClient.GetOnlineSessions() {
 			if strings.EqualFold(shmSess.UserID, userID) && !seenSIDs[shmSess.SID] {
-				if uid <= 0 && shmSess.UID > 0 {
-					uid = shmSess.UID
+				if uid <= 0 && shmSess.Person > 0 {
+					uid = shmSess.Person
 				}
 				var entries []uint32
 				if detail, ok := s.shmClient.GetSessionDetail(shmSess.SID); ok {
@@ -793,7 +789,7 @@ func (s *Service) resolveUIDLocked(userID string, hintUID int) int {
 		if lower == "" {
 			return 0
 		}
-		return s.shmClient.GetUID(userID)
+		return s.shmClient.GetPersonKey(userID)
 	}
 	if hintUID > 0 {
 		if lower != "" {
@@ -821,7 +817,7 @@ func (s *Service) loadSessionFriendData(userID string, hintUID int, pid int, sid
 	if uid <= 0 && s.shmClient != nil && sid >= 0 {
 		if detail, ok := s.shmClient.GetSessionDetail(sid); ok {
 			if pid <= 0 || detail.PID == pid {
-				uid = detail.UID
+				uid = detail.Person
 			}
 		}
 	}
@@ -1289,7 +1285,7 @@ func (s *Service) ScanOnlineSessions() int {
 	count := 0
 	for _, sess := range sessions {
 		if sess.UserID != "" && sess.PID > 0 {
-			s.registerSubscriberFull(sess.UserID, sess.UID, sess.PID, sess.SID, false)
+			s.registerSubscriberFull(sess.UserID, sess.Person, sess.PID, sess.SID, false)
 			count++
 		}
 	}
@@ -1553,7 +1549,7 @@ func (s *Service) ReconcileOnlineSessions() (added int, removed int) {
 		if sess.UserID != "" && sess.PID > 0 {
 			activeSHM[sess.PID] = shmSessInfo{
 				userID: sess.UserID,
-				uid:    sess.UID,
+				uid:    sess.Person,
 				sid:    sess.SID,
 			}
 		}
@@ -1908,7 +1904,7 @@ func (s *Service) hbflMemberLocked(b *BoardVisableCache, uid int) bool {
 	if s.shmClient == nil || !ok {
 		return true
 	}
-	cur, err := s.shmClient.GetUserID(uid)
+	cur, err := s.shmClient.UserIDOfPerson(uid)
 	if err != nil || !strings.EqualFold(cur, name) {
 		return false
 	}

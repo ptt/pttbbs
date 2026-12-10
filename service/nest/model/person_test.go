@@ -27,3 +27,22 @@ func TestPersonIDMatchesUserT(t *testing.T) {
 		t.Error("unknown user must be 0")
 	}
 }
+
+func TestPersonTag(t *testing.T) {
+	tagged := uint32(0x80000000 | 1234)
+	p := MakePersonID(int(int32(tagged)), 1700000000)
+	if id, ok := p.Person(); !ok || id != 1234 || p.Usernum() != 0 || p.Firstlogin() != 0 {
+		t.Fatalf("tagged %x: %d %v %d %d", uint64(p), id, ok, p.Usernum(), p.Firstlogin())
+	}
+	if p != PersonOf(1234) {
+		t.Fatalf("PersonOf %x != %x", uint64(PersonOf(1234)), uint64(p))
+	}
+	old := MakePersonID(5, 1700000000)
+	if _, ok := old.Person(); ok || old.Usernum() != 5 || old.Firstlogin() != 1700000000 {
+		t.Fatalf("account %x", uint64(old))
+	}
+	post := &Post{Filemode: FileAnonymous, CreatorID: p}
+	if m := post.PackMulti(); m != 0x80000000|1234 {
+		t.Fatalf("multi %x", m)
+	}
+}

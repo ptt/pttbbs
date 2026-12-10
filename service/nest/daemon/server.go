@@ -80,6 +80,7 @@ type Server struct {
 	handlers sync.WaitGroup
 
 	hiddenConv hiddenConversion
+	conv       converter // CONVERT_PERSONS
 }
 
 func NewServer(cfg ServerConfig, st storage.Storage) *Server {
@@ -956,6 +957,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	case "BBS_CONVERT_HIDDEN_POSTS":
 		s.handleConvertHidden(conn, parts)
+	case "CONVERT_PERSONS":
+		s.handleConvertPersons(conn, parts)
 
 	case "QUERY_SQL":
 		s.handleQuerySQL(conn, reader, parts)
@@ -2024,7 +2027,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		// mbbsd sends only the person IDs of the moderators.
 		if s.users != nil {
 			for i, m := range c.Moderators {
-				if userid, firstlogin, ok := s.users.LookupUsernum(m.PersonID.Usernum()); ok && firstlogin == m.PersonID.Firstlogin() {
+				if userid, ok := importer.PersonName(s.users, m.PersonID); ok {
 					c.Moderators[i].PersonName = userid
 				}
 			}

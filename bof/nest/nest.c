@@ -19,7 +19,7 @@
  *
  * Posts are named by board and file name, as nest.svc keys them (the
  * *_FILE commands, e.g. REMOVE_POST_FILE). Persons are sent by name and by
- * their account (bof_actor_t.bbs_local_user).
+ * their person ID as nest.svc keeps it (nest_person()).
  */
 
 #include "../bof_int.h"
@@ -179,10 +179,53 @@ who(const bof_actor_t *actor)
     return actor && actor->name && *actor->name ? actor->name : "system";
 }
 
+// A person as nest.svc keeps it (model.PersonOf): the top bit tells a
+// person ID from the user_t of records written before.
+#define NEST_PERSON_TAG (1ull << 63)
+
+static uint64_t
+nest_person(uint64_t bbs_local_user)
+{
+    bof_person_id_t id = bof_bbs_person_id(bbs_local_user);
+    return id > 0 ? NEST_PERSON_TAG | (uint32_t)id : 0;
+}
+
+// The account of a person nest.svc gives; an old form it could not tell
+// (nest.svc gives person IDs for the rest) is nobody.
+static uint64_t
+nest_local_user(uint64_t v)
+{
+    if (v & NEST_PERSON_TAG)
+        return bof_bbs_local_user((int)(uint32_t)v, 0);
+    return 0;
+}
+
 static uint64_t
 uid(const bof_actor_t *actor)
 {
-    return actor ? actor->bbs_local_user : 0;
+    return actor ? nest_person(actor->bbs_local_user) : 0;
+}
+
+// The author of an anonymous post editing or deleting it goes by the
+// post's anonymous name: nest.svc shows the editor name in the history and
+// the recycle bin (the person ID still lets it check the author).
+static int
+anon_author_acts(const bof_actor_t *actor, const fileheader_t *fh)
+{
+    uint32_t author = anon_post_author(fh);
+    return author && actor &&
+        bof_bbs_person_id(actor->bbs_local_user) == (bof_person_id_t)author;
+}
+
+static const char *
+editor_name(const bof_actor_t *actor, const fileheader_t *fh)
+{
+    if (!anon_author_acts(actor, fh))
+        return who(actor);
+    for (const char *s = fh->owner; *s; s++)
+        if ((unsigned char)*s <= ' ' || (unsigned char)*s >= 0x7f)
+            return "-";
+    return fh->owner[0] ? fh->owner : "-";
 }
 
 static const char *
@@ -542,7 +585,7 @@ nest_list_post_likes(void *ctx GCC_UNUSED, const bof_list_post_likes_t *req,
                        &score, &when, from) >= 4) {
                 memset(v, 0, sizeof(*v));
                 strlcpy(v->creator, name, sizeof(v->creator));
-                v->bbs_local_user = id;
+                v->bbs_local_user = nest_local_user(id);
                 v->score = score;
                 v->published = (int64_t)when;
                 strlcpy(v->bbs_from, from, sizeof(v->bbs_from));
@@ -707,7 +750,8 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         hex_word(mark, sizeof(mark), req->bbs_edit_mark);
         snprintf(hdr, sizeof(hdr), "EDIT_POST_FILE %s %s %s %" PRIu64
                  " %lld %zu %zu %s\n", post->community, fh->filename,
-                 who(actor), uid(actor), (long long)expected, strlen(title),
+                 editor_name(actor, fh), uid(actor),
+                 (long long)expected, strlen(title),
                  strlen(body), mark);
         svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)), resp,
                sizeof(resp));
@@ -738,8 +782,8 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         if (!title)
             goto failed;
         snprintf(hdr, sizeof(hdr), "EDIT_POST_TITLE_FILE %s %s %s %" PRIu64
-                 " %zu\n", post->community, fh->filename, who(actor),
-                 uid(actor), strlen(title));
+                 " %zu\n", post->community, fh->filename,
+                 editor_name(actor, fh), uid(actor), strlen(title));
         ok = svc_ok(svc_call(hdr, title, strlen(title), NULL, 0), NULL, 0);
         free(title);
         if (!ok)
@@ -807,7 +851,7 @@ drop_post(const bof_actor_t *actor, const bof_post_ref_t *post,
     if (!reason)
         ok = svc_cmd(NULL, 0, "DELETE_POST_FILE %s %s %s %" PRIu64 "\n",
                      post->community, post->bbs_header->filename,
-                     who(actor), uid(actor));
+                     editor_name(actor, post->bbs_header), uid(actor));
     else
         ok = (why = to_svc(reason)) &&
              svc_cmd(NULL, 0, "REMOVE_POST_FILE %s %s %s %" PRIu64 " %s\n",
@@ -2724,7 +2768,8 @@ nest_ban_from_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
     snprintf(hdr, sizeof(hdr),
              "BAN_FROM_COMMUNITY %s %s %" PRIu64 " %d %" PRId64 " %s",
-             req->community, req->bbs_person, req->bbs_local_user,
+             req->community, req->person.name,
+             nest_person(req->person.bbs_local_user),
              req->ban ? 1 : 0, req->ban ? req->expires : 0, who(actor));
     int ok = svc_ok(svc_call_fields(hdr, f, 1), NULL, 0);
     free_fields(f, 1);

@@ -109,13 +109,11 @@ vform_format_field(const vform_field_t *field, const void *data,
         case VFORM_USER: {
             if (field->size == sizeof(user_t)) {
                 const user_t *u = (const user_t *)vform_field_cptr(field, data);
-                if (u && u->unum > 0 && u->unum <= MAX_USERS) {
-                    const char *name = getuserid(u->unum);
-                    strlcpy(buf, name ? name : "", bufsz);
-                }
+                if (u && user_name(u, buf, bufsz) != 0)
+                    buf[0] = '\0';
             } else if (field->size == sizeof(int)) {
                 int uid = (int)vform_get_int_val(field, data);
-                if (uid > 0 && uid <= MAX_USERS) {
+                if (uid > 0) {
                     const char *name = getuserid(uid);
                     strlcpy(buf, name ? name : "", bufsz);
                 }
@@ -153,13 +151,11 @@ vform_validate_field(const vform_field_t *field, const void *data, void *priv)
         char inbuf[IDLEN + 1] = "";
         if (field->size == sizeof(user_t)) {
             const user_t *u = (const user_t *)vform_field_cptr(field, data);
-            if (u && u->unum > 0 && u->unum <= MAX_USERS) {
-                const char *name = getuserid(u->unum);
-                if (name) strlcpy(inbuf, name, sizeof(inbuf));
-            }
+            if (u && user_name(u, inbuf, sizeof(inbuf)) != 0)
+                inbuf[0] = '\0';
         } else if (field->size == sizeof(int)) {
             int uid = (int)vform_get_int_val(field, data);
-            if (uid > 0 && uid <= MAX_USERS) {
+            if (uid > 0) {
                 const char *name = getuserid(uid);
                 if (name) strlcpy(inbuf, name, sizeof(inbuf));
             }
@@ -325,13 +321,11 @@ vform_run_wizard(const vform_def_t *def, void *data, void *priv)
             char defbuf[IDLEN + 1] = "";
             if (f->size == sizeof(user_t)) {
                 const user_t *u = (const user_t *)vform_field_cptr(f, data);
-                if (u && u->unum > 0 && u->unum <= MAX_USERS) {
-                    const char *name = getuserid(u->unum);
-                    if (name) strlcpy(defbuf, name, sizeof(defbuf));
-                }
+                if (u && user_name(u, defbuf, sizeof(defbuf)) != 0)
+                    defbuf[0] = '\0';
             } else if (f->size == sizeof(int)) {
                 int uid = (int)vform_get_int_val(f, data);
-                if (uid > 0 && uid <= MAX_USERS) {
+                if (uid > 0) {
                     const char *name = getuserid(uid);
                     if (name) strlcpy(defbuf, name, sizeof(defbuf));
                 }
@@ -384,18 +378,7 @@ vform_run_wizard(const vform_def_t *def, void *data, void *priv)
 
             if (f->size == sizeof(user_t)) {
                 user_t *target = (user_t *)vform_field_ptr(f, data);
-                if (uid > 0) {
-                    userec_t u;
-                    if (passwd_query(uid, &u) == 0) {
-                        target->unum = uid;
-                        target->firstlogin = u.firstlogin;
-                    } else {
-                        target->unum = uid;
-                        target->firstlogin = 0;
-                    }
-                } else {
-                    memset(target, 0, sizeof(user_t));
-                }
+                user_set_person(target, uid > 0 ? person_find(exact_id, NULL) : 0);
             } else if (f->size == sizeof(int)) {
                 vform_set_int_val(f, data, uid);
             } else {
@@ -727,7 +710,7 @@ vform_is_field_empty(const vform_field_t *f, const void *data)
     if (f->type == VFORM_USER) {
         if (f->size == sizeof(user_t)) {
             const user_t *u = (const user_t *)vform_field_cptr(f, data);
-            return (!u || u->unum <= 0);
+            return (!u || u->unum == 0);
         } else if (f->size == sizeof(int)) {
             return (vform_get_int_val(f, data) <= 0);
         } else {
@@ -1475,13 +1458,11 @@ vform_cmd_enter(cmd_ctx_t *cctx)
         char defbuf[IDLEN + 1] = "";
         if (cur_f->size == sizeof(user_t)) {
             const user_t *u = (const user_t *)vform_field_cptr(cur_f, cx->data);
-            if (u && u->unum > 0 && u->unum <= MAX_USERS) {
-                const char *name = getuserid(u->unum);
-                if (name) strlcpy(defbuf, name, sizeof(defbuf));
-            }
+            if (u && user_name(u, defbuf, sizeof(defbuf)) != 0)
+                defbuf[0] = '\0';
         } else if (cur_f->size == sizeof(int)) {
             int uid = (int)vform_get_int_val(cur_f, cx->data);
-            if (uid > 0 && uid <= MAX_USERS) {
+            if (uid > 0) {
                 const char *name = getuserid(uid);
                 if (name) strlcpy(defbuf, name, sizeof(defbuf));
             }
@@ -1524,18 +1505,7 @@ vform_cmd_enter(cmd_ctx_t *cctx)
 
         if (cur_f->size == sizeof(user_t)) {
             user_t *target = (user_t *)vform_field_ptr(cur_f, cx->data);
-            if (uid > 0) {
-                userec_t u;
-                if (passwd_query(uid, &u) == 0) {
-                    target->unum = uid;
-                    target->firstlogin = u.firstlogin;
-                } else {
-                    target->unum = uid;
-                    target->firstlogin = 0;
-                }
-            } else {
-                memset(target, 0, sizeof(user_t));
-            }
+            user_set_person(target, uid > 0 ? person_find(exact_id, NULL) : 0);
         } else if (cur_f->size == sizeof(int)) {
             vform_set_int_val(cur_f, cx->data, uid);
         } else {

@@ -71,3 +71,74 @@ func TestPersons(t *testing.T) {
 		t.Fatalf("account not mapped to its person after reopening: %+v", got)
 	}
 }
+
+// fakePersonIDs numbers persons from 1000, as person.svc would.
+type fakePersonIDs struct {
+	next  int64
+	known map[string]int64
+}
+
+func (f *fakePersonIDs) get(key string) (int64, error) {
+	if id, ok := f.known[key]; ok {
+		return id, nil
+	}
+	f.next++
+	f.known[key] = f.next
+	return f.next, nil
+}
+
+func (f *fakePersonIDs) Account(user model.PersonID, name string) (int64, error) {
+	return f.get(fmt.Sprintf("u%d", uint64(user)))
+}
+func (f *fakePersonIDs) Anonymous(nick string) (int64, error) { return f.get("a" + nick) }
+func (f *fakePersonIDs) Legacy(name string) (int64, error)    { return f.get("g" + name) }
+
+func TestPersonIDsFromPersonSvc(t *testing.T) {
+	dir := t.TempDir()
+	reg, err := OpenCommunityRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := model.MakePersonID(5, 1600000000)
+	old, _ := reg.Person(alice, "alice")
+	if old.ID != 1 {
+		t.Fatalf("own numbering: %+v", old)
+	}
+
+	ids := &fakePersonIDs{next: 999, known: map[string]int64{}}
+	if err := reg.SetPersonIDs(ids); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.GetPerson(old.ID); ok {
+		t.Fatal("person numbered by nest.svc kept")
+	}
+	a, err := reg.Person(alice, "alice")
+	if err != nil || a.ID != 1000 || a.User != alice {
+		t.Fatalf("Person(alice) = %+v, %v", a, err)
+	}
+	n, _ := reg.AnonymousPerson("anon nick")
+	l, _ := reg.Person(0, "olduser")
+	if n.ID != 1001 || n.Name != "anon1001" || l.ID != 1002 || !l.Deleted {
+		t.Fatalf("anonymous %+v legacy %+v", n, l)
+	}
+
+	// Kept across a restart, and not dropped by setting person.svc again.
+	reg.Close()
+	if reg, err = OpenCommunityRegistry(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if err := reg.SetPersonIDs(ids); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := reg.GetPerson(1000); !ok || p.Name != "alice" {
+		t.Fatalf("after restart: %+v %v", p, ok)
+	}
+	// Back to its own numbering: the persons of person.svc are dropped.
+	if err := reg.SetPersonIDs(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.GetPerson(1000); ok {
+		t.Fatal("person of person.svc kept")
+	}
+}

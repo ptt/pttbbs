@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <limits.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -36,147 +37,50 @@
 #define log_usies YOU_FAILED
 
 /*
- * section - user cache(including uhash)
+ * section - user cache
  */
-
-/* uhash ****************************************** */
-/*
- * the design is this: we use another stand-alone program to create and load
- * data into the hash. (that program could be run in rc-scripts or something
- * like that) after loading completes, the stand-alone program sets loaded to
- * 1 and exits.
- * 
- * the bbs exits if it can't attach to the shared memory or the hash is not
- * loaded yet.
- */
-
-void
-add_to_uhash(int n, const char *id)
-{
-    if (!SHM || n < 0 || n >= MAX_USERS || !id)
-        return;
-
-    int h = StringHash(id) % (1 << HASH_BITS);
-    STRLCPY(SHM->userid[n], id);
-
-    int old_head;
-    do {
-        old_head = __atomic_load_n(&SHM->hash_head[h], __ATOMIC_ACQUIRE);
-        __atomic_store_n(&SHM->next_in_hash[n], old_head, __ATOMIC_RELEASE);
-    } while (!__atomic_compare_exchange_n(&SHM->hash_head[h], &old_head, n,
-                                          false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE));
-}
-
-void
-remove_from_uhash(int n)
-{
-/*
- * note: after remove_from_uhash(), you should add_to_uhash() (likely with a
- * different name)
- */
-    if (!SHM || n < 0 || n >= MAX_USERS)
-        return;
-
-    int h = StringHash(SHM->userid[n]) % (1 << HASH_BITS);
-
-    while (1) {
-        int head = __atomic_load_n(&SHM->hash_head[h], __ATOMIC_ACQUIRE);
-        if (head == -1 || head >= MAX_USERS || head < 0)
-            return;
-
-        if (head == n) {
-            int next = __atomic_load_n(&SHM->next_in_hash[n], __ATOMIC_ACQUIRE);
-            if (__atomic_compare_exchange_n(&SHM->hash_head[h], &head, next,
-                                            false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
-                return;
-            continue;
-        }
-
-        int prev = head;
-        int restart = 0;
-        for (int times = 0; times < MAX_USERS && prev != -1 && prev >= 0 && prev < MAX_USERS; ++times) {
-            int next = __atomic_load_n(&SHM->next_in_hash[prev], __ATOMIC_ACQUIRE);
-            if (next == n) {
-                int succ = __atomic_load_n(&SHM->next_in_hash[n], __ATOMIC_ACQUIRE);
-                if (!__atomic_compare_exchange_n(&SHM->next_in_hash[prev], &next, succ,
-                                                 false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
-                    restart = 1;
-                    break;
-                }
-                return;
-            }
-            prev = next;
-        }
-        if (!restart)
-            return;
-    }
-}
-
-#if !defined(SKIP_HASH_BITS_CHECK) && ((1<<HASH_BITS)*10 < MAX_USERS)
-// Changing HASH_BITS will change SHM size so we may skip this value if
-// that's already decided.
-#warning "Suggest to use bigger HASH_BITS for better searchuser() performance,"
-#warning "searchuser() average chaining MAX_USERS/(1<<HASH_BITS) times."
-#endif
-
-int
-dosearchuser(const char *userid, char *rightid)
-{
-    int             h, p, times;
-    STATINC(STAT_SEARCHUSER);
-    h = StringHash(userid) % (1 << HASH_BITS);
-    p = __atomic_load_n(&SHM->hash_head[h], __ATOMIC_ACQUIRE);
-
-    for (times = 0; times < MAX_USERS && p != -1 && p >= 0 && p < MAX_USERS; ++times) {
-	if (strcasecmp(SHM->userid[p], userid) == 0) {
-	    if (userid[0] && rightid) strlcpy(rightid, SHM->userid[p], IDLEN + 1);
-	    return p + 1;
-	}
-	p = __atomic_load_n(&SHM->next_in_hash[p], __ATOMIC_ACQUIRE);
-    }
-
-    return 0;
-}
 
 int
 searchuser(const char *userid, char *rightid)
 {
-    if(userid[0]=='\0')
+    if (!userid || !userid[0])
 	return 0;
-    return dosearchuser(userid, rightid);
+    return (int)person_find(userid, rightid);
 }
+
+// Callers may hold a few userids at once (e.g. two in one printf).
+#define GETUSERID_RING 8
 
 char           *
-getuserid(int num)
+getuserid(int id)
 {
-    if (SHM && --num >= 0 && num < MAX_USERS)
-	return ((char *)SHM->userid[num]);
-    return NULL;
+    static __thread char ring[GETUSERID_RING][IDLEN + 1];
+    static __thread unsigned int next;
+    char *buf;
+
+    if (id <= 0)
+	return NULL;
+    buf = ring[next++ % GETUSERID_RING];
+    if (person_userid((uint32_t)id, buf, IDLEN + 1) != 0)
+	return NULL;
+    return buf;
 }
 
-void
-setuserid(int num, const char *userid)
+/* utmp sessions by person (Lock-Free Harris CAS): user_head[] is a hash of
+ * person IDs; a list may hold sessions of other persons,
+ * which session_user[] tells apart. */
+
+static int
+utmp_bucket(uint32_t person)
 {
-    if (num > 0 && num <= MAX_USERS) {
-/*  Ptt: it may cause problems
-	if (num > SHM->number)
-	    SHM->number = num;
-	else
-*/
-        remove_from_uhash(num - 1);
-	add_to_uhash(num - 1, userid);
-    }
+    return (int)(person % UTMP_HEADS);
 }
-
-
-/* utmp user direct mapping functions (Lock-Free Harris CAS) */
-
 
 static void
-clean_marked_nodes(int unum)
+clean_marked_nodes(int b)
 {
     for (int attempts = 0; attempts < USHM_SIZE; attempts++) {
-        int head = __atomic_load_n(&SHM->utmp_user.user_head[unum], __ATOMIC_ACQUIRE);
+        int head = __atomic_load_n(&SHM->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
         if (!VALID_USHM_ENTRY(head))
             return;
 
@@ -184,11 +88,11 @@ clean_marked_nodes(int unum)
         if (UTMP_IS_DELETED(head_next)) {
             int next = UTMP_DECODE_SLOT(head_next);
             if (next == head || !VALID_USHM_ENTRY(next)) {
-                __atomic_compare_exchange_n(&SHM->utmp_user.user_head[unum], &head, -1,
+                __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, -1,
                                             false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
                 return;
             }
-            __atomic_compare_exchange_n(&SHM->utmp_user.user_head[unum], &head, next,
+            __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, next,
                                         false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
             continue;
         }
@@ -235,20 +139,21 @@ init_utmp_user(void)
     memset(SHM->utmp_user.next_session, 0, sizeof(SHM->utmp_user.next_session));
     memset(SHM->utmp_user.session_user, 0, sizeof(SHM->utmp_user.session_user));
     for (int i = 0; i < USHM_SIZE; i++) {
-        if (SHM->uinfo[i].pid > 0 && SHM->uinfo[i].uid > 0 && SHM->uinfo[i].uid <= MAX_USERS) {
-            int uid = SHM->uinfo[i].uid;
-            int old_head = SHM->utmp_user.user_head[uid];
+        uint32_t person = SHM->uinfo[i].person_id;
+        if (SHM->uinfo[i].pid > 0 && person) {
+            int b = utmp_bucket(person);
+            int old_head = SHM->utmp_user.user_head[b];
             SHM->utmp_user.next_session[i] = UTMP_ENCODE_NEXT(old_head);
-            SHM->utmp_user.user_head[uid] = i;
-            SHM->utmp_user.session_user[i] = uid;
+            SHM->utmp_user.user_head[b] = i;
+            SHM->utmp_user.session_user[i] = (int)person;
         }
     }
 }
 
 void
-remove_from_utmp_user(int uslot, int unum)
+remove_from_utmp_user(int uslot, uint32_t person)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot) || unum <= 0 || unum > MAX_USERS)
+    if (!SHM || !VALID_USHM_ENTRY(uslot) || !person)
         return;
 
     __atomic_store_n(&SHM->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
@@ -265,31 +170,31 @@ remove_from_utmp_user(int uslot, int unum)
                                           __ATOMIC_RELEASE,
                                           __ATOMIC_ACQUIRE));
 
-    clean_marked_nodes(unum);
+    clean_marked_nodes(utmp_bucket(person));
 }
 
 void
-add_to_utmp_user(int uslot, int unum)
+add_to_utmp_user(int uslot, uint32_t person)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot) || unum <= 0 || unum > MAX_USERS)
+    if (!SHM || !VALID_USHM_ENTRY(uslot) || !person)
         return;
 
-    int old_uid = __atomic_load_n(&SHM->utmp_user.session_user[uslot], __ATOMIC_ACQUIRE);
-    if (old_uid > 0 && old_uid <= MAX_USERS) {
-        remove_from_utmp_user(uslot, old_uid);
-    }
+    uint32_t old = (uint32_t)__atomic_load_n(&SHM->utmp_user.session_user[uslot], __ATOMIC_ACQUIRE);
+    if (old)
+        remove_from_utmp_user(uslot, old);
 
-    __atomic_store_n(&SHM->utmp_user.session_user[uslot], unum, __ATOMIC_RELEASE);
-    clean_marked_nodes(unum);
+    int b = utmp_bucket(person);
+    __atomic_store_n(&SHM->utmp_user.session_user[uslot], (int)person, __ATOMIC_RELEASE);
+    clean_marked_nodes(b);
 
     int old_head;
     do {
-        old_head = __atomic_load_n(&SHM->utmp_user.user_head[unum], __ATOMIC_ACQUIRE);
+        old_head = __atomic_load_n(&SHM->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
         if (old_head == uslot) {
             return;
         }
         __atomic_store_n(&SHM->utmp_user.next_session[uslot], UTMP_ENCODE_NEXT(old_head), __ATOMIC_RELEASE);
-    } while (!__atomic_compare_exchange_n(&SHM->utmp_user.user_head[unum],
+    } while (!__atomic_compare_exchange_n(&SHM->utmp_user.user_head[b],
                                           &old_head,
                                           uslot,
                                           false,
@@ -298,22 +203,21 @@ add_to_utmp_user(int uslot, int unum)
 }
 
 int
-utmp_apply_user(int unum, int (*callback)(userinfo_t *uentp, void *arg), void *arg)
+utmp_apply_person(uint32_t person, int (*callback)(userinfo_t *uentp, void *arg), void *arg)
 {
-    if (!SHM || unum <= 0 || unum > MAX_USERS)
+    if (!SHM || !person)
         return 0;
-    int uslot = __atomic_load_n(&SHM->utmp_user.user_head[unum], __ATOMIC_ACQUIRE);
-    for (int count = 0; count < 32 && VALID_USHM_ENTRY(uslot); count++) {
+    int uslot = __atomic_load_n(&SHM->utmp_user.user_head[utmp_bucket(person)], __ATOMIC_ACQUIRE);
+    for (int count = 0; count < USHM_SIZE && VALID_USHM_ENTRY(uslot); count++) {
         int next_val = __atomic_load_n(&SHM->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
         int next_slot = UTMP_DECODE_SLOT(next_val);
         if (!UTMP_IS_DELETED(next_val)) {
+            // Others of the same bucket are skipped.
             userinfo_t *uentp = &SHM->uinfo[uslot];
-            if (uentp->uid == unum && uentp->pid > 0) {
+            if (uentp->person_id == person && uentp->pid > 0) {
                 int ret = callback(uentp, arg);
                 if (ret != 0)
                     return ret;
-            } else {
-                break;
             }
         }
         if (next_slot == uslot)
@@ -339,22 +243,16 @@ _find_nth_cb(userinfo_t *uentp, void *arg)
 }
 
 userinfo_t *
-search_ulistn(int uid, int unum)
+utmp_person(uint32_t person, int n)
 {
-    if (unum <= 0)
+    if (n <= 0)
         return NULL;
     struct {
         int n;
         userinfo_t *res;
-    } ctx = { unum, NULL };
-    utmp_apply_user(uid, _find_nth_cb, &ctx);
+    } ctx = { n, NULL };
+    utmp_apply_person(person, _find_nth_cb, &ctx);
     return ctx.res;
-}
-
-userinfo_t *
-utmp_find(int unum)
-{
-    return search_ulistn(unum, 1);
 }
 
 userinfo_t *
@@ -362,10 +260,8 @@ search_ulist_userid(const char *userid)
 {
     if (!userid || !*userid)
         return NULL;
-    int unum = searchuser(userid, NULL);
-    if (unum <= 0)
-        return NULL;
-    return search_ulist(unum);
+    uint32_t person = person_find(userid, NULL);
+    return person ? utmp_person(person, 1) : NULL;
 }
 
 static int
@@ -389,14 +285,14 @@ search_ulist_userid_pid(const char *userid, pid_t pid)
 {
     if (!userid || !*userid)
         return NULL;
-    int unum = searchuser(userid, NULL);
-    if (unum <= 0)
+    uint32_t person = person_find(userid, NULL);
+    if (!person)
         return NULL;
     struct {
         pid_t pid;
         userinfo_t *res;
     } ctx = { pid, NULL };
-    utmp_apply_user(unum, _find_pid_cb, &ctx);
+    utmp_apply_person(person, _find_pid_cb, &ctx);
     return ctx.res;
 }
 
@@ -471,47 +367,47 @@ free_utmp_snapshot(int *slots)
 /*
  * section - money cache
  */
-int
-setumoney(int uid, int money)
-{
-    if (uid <= 0 || uid > MAX_USERS)
-        return -1;
-    __atomic_store_n(&SHM->money[uid - 1], money, __ATOMIC_RELEASE);
-    passwd_update_money(uid);
-    return money;
-}
-
-// Adds money to uid's balance in one atomic step. A debit (money < 0)
-// larger than the balance clamps it to 0 with clamp set, or otherwise
-// changes nothing and returns -1.
 static int
-deumoney_cas(int uid, int money, int clamp, const char *fn)
+clamp_int(int64_t v)
 {
-    if (uid <= 0 || uid > MAX_USERS) {
-	fprintf(stderr, "internal error: %s(%d, %d)\r\n", fn, uid, money);
-	return -1;
-    }
+    return v > INT_MAX ? INT_MAX : v < INT_MIN ? INT_MIN : (int)v;
+}
 
-    int old_m, new_m;
-    do {
-        old_m = __atomic_load_n(&SHM->money[uid - 1], __ATOMIC_ACQUIRE);
-        if (money < 0 && old_m < -money) {
-            if (!clamp)
-                return -1;
-            new_m = 0;
-        } else
-            new_m = old_m + money;
-    } while (!__atomic_compare_exchange_n(&SHM->money[uid - 1], &old_m, new_m,
-                                          false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE));
-
-    passwd_update_money(uid);
-    return new_m;
+// The balance is asked of person.svc (0 if it does not answer).
+int
+moneyof(int id)
+{
+    int64_t balance = 0;
+    if (id <= 0)
+        return 0;
+    return person_svc_money((uint32_t)id, &balance) == 0 ?
+           clamp_int(balance) : 0;
 }
 
 int
-deumoney(int uid, int money)
+setumoney(int id, int money)
 {
-    return deumoney_cas(uid, money, 1, "deumoney");
+    if (id <= 0)
+        return -1;
+    return person_svc_set_money((uint32_t)id, money, "bbs: setumoney") < 0 ? -1 : money;
+}
+
+int
+deumoney_why(int id, int money, int clamp, const char *reason, int *before)
+{
+    int64_t b = 0, a = 0;
+    int r = id <= 0 ? -1 :
+        person_svc_add_money((uint32_t)id, money, clamp, reason ? reason : "",
+                             &b, &a);
+    if (before)
+        *before = clamp_int(b);
+    return r < 0 ? -1 : clamp_int(a);
+}
+
+int
+deumoney(int id, int money)
+{
+    return deumoney_why(id, money, 1, NULL, NULL);
 }
 
 // Like deumoney(), but when a debit (money < 0) is larger than the balance
@@ -521,9 +417,9 @@ deumoney(int uid, int money)
 // and abort when it fails; that also closes the double-spend race that two
 // deumoney() debits allow after a separate, non-atomic balance check.
 int
-deumoney_if_enough(int uid, int money)
+deumoney_if_enough(int id, int money)
 {
-    return deumoney_cas(uid, money, 0, "deumoney_if_enough");
+    return deumoney_why(id, money, 0, NULL, NULL);
 }
 
 /*
@@ -557,17 +453,10 @@ void touchbtotal(int bid) {
     board_set_lastposttime(bid, 0);
 }
 
-_Static_assert(offsetof(SHM_t, bchildren) + sizeof(board_children_t) <=
-               offsetof(SHM_t, hotboards) +
-               sizeof(int) * MAX_BOARD * (MAX_FRIEND + 1),
-               "brt does not fit in the space of deprecated_hbfl");
-
 #define BRT_READY 0x31545242	/* "BRT1" */
 #define BRT_BUSY  0x30545242	/* "BRT0" */
 
-/*
- * Clears SHM->brt once per SHM (the union space may hold older data).
- */
+// Clears SHM->brt once per SHM.
 void
 board_rt_init(void)
 {
@@ -1097,7 +986,7 @@ getbnum_by_community_name(const char *bname)
 int
 does_board_have_bm(const boardheader_t *bp)
 {
-    return bp && (bp->moderators[0].unum > 0);
+    return bp && bp->moderators[0].unum != 0;
 }
 
 char *
@@ -1109,17 +998,11 @@ board_format_moderators(const boardheader_t *bh, char *buf, size_t buflen)
     buf[0] = '\0';
 
     for (int m = 0; m < MAX_BMs; m++) {
-        int uid = bh->moderators[m].unum;
-        if (uid > 0 && uid <= MAX_USERS) {
-            /* The firstlogin check is removed for performance, but invalid BMs
-             * will be moved out weekly by util/check_moderators. This can be
-             * added back if we have firstlogin in SHM. */
-            const char *uid_name = getuserid(uid);
-            if (uid_name && uid_name[0]) {
-                if (buf[0] != '\0')
-                    strlcat(buf, "/", buflen);
-                strlcat(buf, uid_name, buflen);
-            }
+        char name[IDLEN + 1];
+        if (user_name(&bh->moderators[m], name, sizeof(name)) == 0 && *name) {
+            if (buf[0] != '\0')
+                strlcat(buf, "/", buflen);
+            strlcat(buf, name, buflen);
         }
     }
 
@@ -1230,20 +1113,19 @@ hbflreload(int bid)
 
 /* 是否通過板友測試. 如果在板友名單中的話傳回 1, 否則為 0 */
 int
-is_hidden_board_friend(int bid, int uid)
+is_hidden_board_friend(int bid, uint32_t person)
 {
     int             i;
     char            buf[PATHLEN];
-    const char     *userid;
+    char            userid[IDLEN + 1];
 
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    if (uid <= 0)
+    if (!person)
 	return 0;
-    i = friend_svc_is_hidden_board_friend(bid, uid);
+    i = friend_svc_is_hidden_board_friend(bid, person);
     if (i >= 0)
 	return i;
-    userid = getuserid(uid);
-    if (!userid || !*userid)
+    if (person_userid(person, userid, sizeof(userid)) != 0 || !*userid)
 	return 0;
     setbfile(buf, bcache[bid - 1].brdname, FN_VISABLE);
     return userlist_has(buf, userid);

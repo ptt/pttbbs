@@ -4,8 +4,8 @@
  *
  * Strings are in the encoding of mbbsd (titles, options, IPs) or of the
  * files (bodies, comments: they may carry ANSI); the client converts them
- * from and to the UTF-8 of the service. Persons are packed local_user
- * numbers (0: nobody), as in bof_actor_t.bbs_local_user.
+ * from and to the UTF-8 of the service. Persons are person IDs (0:
+ * nobody).
  *
  * Calls return 0 (or a count) on success and -1 on failure;
  * pollsvc_last_error() is then the error of poll.svc ("already_voted", ...)

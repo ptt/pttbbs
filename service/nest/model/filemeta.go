@@ -29,7 +29,11 @@ func (p *Post) PackMulti() uint32 {
 	case p.Filemode&FilePetition != 0:
 		return 0
 	case p.Filemode&FileAnonymous != 0:
-		return uint32(p.CreatorID.Usernum())
+		if id, ok := NormPersonAt(p.CreatorID, p.CreatedAt).Person(); ok {
+			return userPersonTag | id
+		}
+		// A bare slot is no longer read as the author (anon_post_author).
+		return 0
 	default:
 		return uint32(int32(p.Money))
 	}

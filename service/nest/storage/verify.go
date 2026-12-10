@@ -984,7 +984,7 @@ func comparePost(r *VerifyReport, row *metaRow, val []byte, a postAggregate) {
 		diff("modified", row.modified, modified)
 	}
 	if row.communityID != num("CommunityID") || row.postFile != h["PostFile"] || row.creatorName != h["CreatorName"] ||
-		row.parentID != uint64(num("ParentID")) || row.creatorID != int64(model.ParsePersonID(h["CreatorID"])) || row.createdAt != createdAt {
+		row.parentID != uint64(num("ParentID")) || int64(model.NormPerson(model.PersonID(uint64(row.creatorID)))) != int64(model.ParsePersonID(h["CreatorID"])) || row.createdAt != createdAt {
 		diff("identity fields", fmt.Sprintf("#%d/%s by %s(%d) at %d parent %d", row.communityID, row.postFile, row.creatorName, row.creatorID, row.createdAt, row.parentID),
 			fmt.Sprintf("#%s/%s by %s(%s) at %d parent %s", h["CommunityID"], h["PostFile"], h["CreatorName"], h["CreatorID"], createdAt, h["ParentID"]))
 	}
@@ -992,7 +992,7 @@ func comparePost(r *VerifyReport, row *metaRow, val []byte, a postAggregate) {
 		diff("filemode/money", fmt.Sprint(row.filemode, "/", row.money), fmt.Sprint(num("Filemode"), "/", num("Money")))
 	}
 	if row.deleted != del.Deleted || row.removed != del.Removed || row.deletedAt != del.DeletedAt ||
-		row.modPersonName != del.ModPersonName || row.modPersonID != int64(del.ModPersonID) || row.reason != del.Reason {
+		row.modPersonName != del.ModPersonName || int64(model.NormPerson(model.PersonID(uint64(row.modPersonID)))) != int64(del.ModPersonID) || row.reason != del.Reason {
 		diff("deletion", fmt.Sprint(row.deleted, row.removed, row.deletedAt, row.modPersonName, row.reason),
 			fmt.Sprint(del.Deleted, del.Removed, del.DeletedAt, del.ModPersonName, del.Reason))
 	}

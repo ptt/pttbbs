@@ -715,7 +715,13 @@ usercomplete_hooks(const char *prompt, char *data, const char *defval,
 		   const complete_hooks_t *hooks, int *out_exit_key)
 {
     struct Vector namelist;
-    Vector_init_const(&namelist, SHM->userid[0], MAX_USERS, IDLEN + 1);
+    // A snapshot of the userids, in no order.
+    uint32_t pos = 0, n = 0, cap = person_shm_count() + 64;
+    char *names = calloc(cap, IDLEN + 1);
+    person_shm_entry_t e;
+    while (names && n < cap && person_shm_next(&pos, &e))
+	strlcpy(names + (size_t)(n++) * (IDLEN + 1), e.userid, IDLEN + 1);
+    Vector_init_const(&namelist, names, (int)n, IDLEN + 1);
     vec_ctx_t vec_ctx = {
 	.base = &namelist,
 	.is_usercomplete = true,
@@ -724,6 +730,7 @@ usercomplete_hooks(const char *prompt, char *data, const char *defval,
     int exit_key = KEY_ENTER;
     complete_engine(prompt, data, IDLEN + 1, defval, flags, &vec_ops, &vec_ctx,
 		    hooks, &exit_key);
+    free(names);
     if (out_exit_key)
 	*out_exit_key = exit_key;
     return exit_key;

@@ -19,32 +19,14 @@ initcuser(const char *userid)
 }
 
 int
-passwd_sync_update(int num, userec_t * buf)
+passwd_sync_query(int id, userec_t * buf)
 {
-    if (num < 1 || num > MAX_USERS)
+    if (passwd_query(id, buf) < 0)
 	return -1;
 
-    // money update should be done before everything.
-    buf->money = moneyof(num);
-    if (passwd_update(num, buf) != 0)
-	return -1;
-
-    if (num == usernum)
-	cuser.money = moneyof(num);
-
-    return 0;
-}
-
-int
-passwd_sync_query(int num, userec_t * buf)
-{
-    if (passwd_query(num, buf) < 0)
-	return -1;
-
-    buf->money = moneyof(num);
-
-    if (num == usernum)
-	cuser.money = moneyof(num);
+    // person.svc's record has the balance.
+    if (id == usernum)
+	cuser.money = buf->money;
 
     return 0;
 }
@@ -54,7 +36,7 @@ passwd_sync_query(int num, userec_t * buf)
 static int
 pwcuInitCUser(userec_t *u)
 {
-    assert(usernum > 0 && usernum <= MAX_USERS);
+    assert(usernum > 0);
     if (passwd_sync_query(usernum, u) != 0)
 	return -1;
     if (IS_ENABLED(CONFIG_DEBUG))
@@ -66,208 +48,238 @@ pwcuInitCUser(userec_t *u)
     return 0;
 }
 
-static int
-pwcuFinalCUser(const userec_t *u_orig, userec_t *u)
+// The current user, for bof.
+static bof_person_ref_t
+pwcu_me(void)
 {
-    assert(usernum > 0 && usernum <= MAX_USERS);
-    assert(strcmp(u->userid, cuser.userid) == 0);
-    if (IS_ENABLED(CONFIG_DEBUG))
-	log_filef("log/pwcu_exitsave.log", "%s FinalCUser invoked\n",
-		cuser.userid);
-    u->money = moneyof(usernum);
-    if (passwd_update_diff(usernum, u_orig, u) != 0)
+    return (bof_person_ref_t){
+	.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+}
+
+// The counters of the current user as bof has them, into u.
+static int
+pwcu_counters(userec_t *u)
+{
+    bof_bbs_counters_t c;
+    bof_person_ref_t me = pwcu_me();
+    if (bof_bbs_get_counters(&me, &c) != BOF_OK)
 	return -1;
-    cuser.money = moneyof(usernum);
+    bof_bbs_counters_into(&c, u);
     return 0;
 }
 
-#ifdef   DISABLE_AGGRESSIVE_PWCU_CACHE
-# define PWCU_START()	userec_t u, u_orig; do { if(pwcuInitCUser (&u) != 0) return -1; memcpy(&u_orig, &u, sizeof(u)); } while(0)
-# define PWCU_END()	if (pwcuFinalCUser(&u_orig, &u) != 0) return -1; return 0
-#else
-# define PWCU_START()	userec_t u, u_orig; do { if(pwcuInitCUser (&u) != 0) return -1; memcpy(&u_orig, &u, sizeof(u)); } while(0)
-# define PWCU_END()	do { if (memcmp(&u_orig, &u, sizeof(u)) != 0 && pwcuFinalCUser(&u_orig, &u) != 0) return -1; return 0; } while(0)
-#endif
+// The permissions of the current user through bof, and cuser with them.
+static int
+pwcu_level(unsigned int set, unsigned int clear)
+{
+    uint32_t after;
+    bof_bbs_set_perms_t req = { .person = pwcu_me(), .set = set, .clear = clear };
+    if (bof_bbs_set_perms(NULL, &req, &after) != BOF_OK)
+	return -1;
+    cuser.userlevel = after;
+    return 0;
+}
 
-#define _ENABLE_BIT( var,mask) var |=  (mask)
-#define _DISABLE_BIT(var,mask) var &= ~(mask)
-#define _SETBY_BIT(var,mask,val) if (val) { _ENABLE_BIT(var, (mask)); } else { _DISABLE_BIT(var, (mask)); }
+// The registration of the current user through bof; the caller copies
+// the fields to cuser.
+static int
+pwcu_registration(bof_bbs_set_registration_t *r)
+{
+    uint32_t after;
+    r->person = pwcu_me();
+    if (bof_bbs_set_registration(NULL, r, &after) != BOF_OK)
+	return -1;
+    cuser.userlevel = after;
+    return 0;
+}
+
+// The settings of the current user through bof, and cuser with them; not
+// the fields saved at exit.
+static int
+pwcu_settings(bof_bbs_save_settings_t *s)
+{
+    userec_t u;
+    s->person = pwcu_me();
+    if (bof_bbs_save_settings(NULL, s) != BOF_OK || passwd_query(usernum, &u) != 0)
+	return -1;
+    STRLCPY(cuser.nickname, u.nickname);
+    STRLCPY(cuser.myangel, u.myangel);
+    cuser.uflag = u.uflag;
+    cuser.loginview = u.loginview;
+    cuser.comment_theme = u.comment_theme;
+    cuser.timesetangel = u.timesetangel;
+    cuser.timeplayangel = u.timeplayangel;
+    cuser.exmailbox = u.exmailbox;
+    cuser.five_win = u.five_win;
+    cuser.five_lose = u.five_lose;
+    cuser.five_tie = u.five_tie;
+    cuser.chc_win = u.chc_win;
+    cuser.chc_lose = u.chc_lose;
+    cuser.chc_tie = u.chc_tie;
+    cuser.chess_elo_rating = u.chess_elo_rating;
+    return 0;
+}
 
 int pwcuBitEnableLevel	(unsigned int mask)
 {
-    PWCU_START();
-    _ENABLE_BIT(    u.userlevel, mask);
-    _ENABLE_BIT(cuser.userlevel, mask);
-    PWCU_END();
+    return pwcu_level(mask, 0);
 }
 
 int pwcuBitDisableLevel	(unsigned int mask)
 {
-    PWCU_START();
-    _DISABLE_BIT(    u.userlevel, mask);
-    _DISABLE_BIT(cuser.userlevel, mask);
-    PWCU_END();
+    return pwcu_level(0, mask);
+}
+
+// Changes counters of the current user through bof, and cuser with them.
+static int
+pwcu_adjust(bof_bbs_adjust_t *a, const char *reason)
+{
+    bof_bbs_counters_t c;
+    userec_t u = cuser;
+    a->person = pwcu_me();
+    a->reason = reason;
+    if (bof_bbs_adjust(NULL, a, &c) != BOF_OK)
+	return -1;
+    bof_bbs_counters_into(&c, &u);
+    cuser.money = u.money;
+    cuser.badpost = u.badpost;
+    cuser.vl_count = u.vl_count;
+    cuser.numposts = u.numposts;
+    cuser.numlogindays = u.numlogindays;
+    cuser.timeviolatelaw = u.timeviolatelaw;
+    cuser.timeremovebadpost = u.timeremovebadpost;
+    cuser.lastlogin = u.lastlogin;
+    cuser.lastseen = u.lastseen;
+    STRLCPY(cuser.lasthost, u.lasthost);
+    return 0;
 }
 
 int
 pwcuIncNumPost()
 {
-    PWCU_START();
-    cuser.numposts =  ++u.numposts;
-    PWCU_END();
+    bof_bbs_adjust_t a = { .numposts = 1 };
+    return pwcu_adjust(&a, NULL);
 }
 
 int
 pwcuDecNumPost()
 {
-    PWCU_START();
-    if (u.numposts > 0)
-	u.numposts--;
-    cuser.numposts = u.numposts;
-    PWCU_END();
+    bof_bbs_adjust_t a = { .numposts = -1 };
+    return pwcu_adjust(&a, NULL);
 }
 
 int
 pwcuViolateLaw	()
 {
-    PWCU_START();
-    _ENABLE_BIT(    u.userlevel, PERM_VIOLATELAW);
-    _ENABLE_BIT(cuser.userlevel, PERM_VIOLATELAW);
-    u.timeviolatelaw     = now;
-    cuser.timeviolatelaw = u.timeviolatelaw;
-    u.vl_count++;
-    cuser.vl_count = u.vl_count;
-    PWCU_END();
+    bof_bbs_adjust_t a = { .vl_count = 1, .set = BOF_BBS_SET_TIMEVIOLATELAW,
+			   .timeviolatelaw = time4_to_time(now) };
+    // The counters first: the perm alone would let the ticket be paid at once.
+    if (pwcu_adjust(&a, NULL) < 0)
+	return -1;
+    return pwcu_level(PERM_VIOLATELAW, 0);
 }
 
 int
 pwcuSaveViolateLaw()
 {
-    PWCU_START();
-    _DISABLE_BIT(    u.userlevel, PERM_VIOLATELAW);
-    _DISABLE_BIT(cuser.userlevel, PERM_VIOLATELAW);
-    PWCU_END();
+    return pwcu_level(0, PERM_VIOLATELAW);
 }
 
 int
 pwcuCancelBadpost()
 {
-    int day;
-    PWCU_START();
-
+    userec_t c = cuser;
+    if (pwcu_counters(&c) < 0)
+	return -1;
     // no matter what, reload the timebomb
-    cuser.badpost = u.badpost;
-    cuser.timeremovebadpost = u.timeremovebadpost;
-
-    // check timebomb again
-    day = time4_days_elapsed(now, u.timeremovebadpost);
-    if (day < BADPOST_CLEAR_DURATION)
+    cuser.badpost = c.badpost;
+    cuser.timeremovebadpost = c.timeremovebadpost;
+    if (time4_days_elapsed(now, c.timeremovebadpost) < BADPOST_CLEAR_DURATION ||
+	c.badpost < 1)
 	return -1;
-    if (u.badpost < 1)
-	return -1;
-
-    cuser.badpost = --u.badpost;
-    cuser.timeremovebadpost = u.timeremovebadpost = now;
-
-    PWCU_END();
-}
-
-int
-pwcuAddExMailBox(int m)
-{
-    PWCU_START();
-    u.exmailbox    += m;
-    cuser.exmailbox = u.exmailbox;
-    PWCU_END();
+    bof_bbs_adjust_t a = { .badpost = -1, .set = BOF_BBS_SET_TIMEREMOVEBADPOST,
+			   .timeremovebadpost = time4_to_time(now) };
+    return pwcu_adjust(&a, NULL);
 }
 
 int pwcuSetMyAngel	(const char *angel_uid)
 {
-    PWCU_START();
-    strlcpy(    u.myangel, angel_uid, sizeof(    u.myangel));
-    STRLCPY(cuser.myangel, angel_uid);
     syncnow();
-    cuser.timesetangel = u.timesetangel = now;
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_MYANGEL | BOF_BBS_ST_TIMESETANGEL,
+    .myangel = angel_uid, .timesetangel = time4_to_time(now) };
+    return pwcu_settings(&s);
 }
 
 int pwcuPlayAngel       (void)
 {
     syncnow();
-    PWCU_START();
-    u.timeplayangel = cuser.timeplayangel = now;
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_TIMEPLAYANGEL,
+    .timeplayangel = time4_to_time(now) };
+    return pwcu_settings(&s);
 }
 
 int pwcuSetNickname	(const char *nickname)
 {
-    PWCU_START();
-    strlcpy(    u.nickname, nickname, sizeof(    u.nickname));
-    STRLCPY(cuser.nickname, nickname);
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_DISPLAY_NAME, .display_name = nickname };
+    return pwcu_settings(&s);
 }
 
 int
 pwcuToggleOutMail()
 {
-    PWCU_START();
-    u.uflag     ^=  UF_REJ_OUTTAMAIL;
-    _SETBY_BIT(cuser.uflag, UF_REJ_OUTTAMAIL,
-	    u.uflag & UF_REJ_OUTTAMAIL);
-    PWCU_END();
+    return pwcuToggleUserFlag(UF_REJ_OUTTAMAIL);
 }
 
 int
 pwcuSetLoginView(unsigned int bits)
 {
-    PWCU_START();
-    u.loginview     = bits;
-    cuser.loginview = u.loginview;
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_LOGINVIEW, .loginview = bits };
+    return pwcu_settings(&s);
 }
 
 int
 pwcuSetEmail(const char *email)
 {
-    PWCU_START();
-    STRLCPY(u.email, email);
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_EMAIL, .email = email };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     STRLCPY(cuser.email, email);
-    PWCU_END();
+    return 0;
 }
 
 int
 pwcuRegCompleteJustify(const char *justify)
 {
-    PWCU_START();
-    STRLCPY(u.justify, justify);
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY, .justify = justify,
+    .perm_set = PERM_POST | PERM_LOGINOK };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     STRLCPY(cuser.justify, justify);
-    _ENABLE_BIT(    u.userlevel, (PERM_POST | PERM_LOGINOK));
-    _ENABLE_BIT(cuser.userlevel, (PERM_POST | PERM_LOGINOK));
-    PWCU_END();
+    return 0;
 }
 
 int
 pwcuRegCompleteEmailJustify(const char *email, const char *justify)
 {
-    PWCU_START();
-    STRLCPY(u.email, email);
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_EMAIL | BOF_BBS_REG_JUSTIFY,
+    .email = email, .justify = justify,
+    .perm_set = PERM_POST | PERM_LOGINOK };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     STRLCPY(cuser.email, email);
-    STRLCPY(u.justify, justify);
     STRLCPY(cuser.justify, justify);
-    _ENABLE_BIT(    u.userlevel, (PERM_POST | PERM_LOGINOK));
-    _ENABLE_BIT(cuser.userlevel, (PERM_POST | PERM_LOGINOK));
-    PWCU_END();
+    return 0;
 }
 
 int
 pwcuRegSetTemporaryJustify(const char *justify)
 {
-    PWCU_START();
-    STRLCPY(u.justify, justify);
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY,
+    .justify = justify, .perm_clear = PERM_POST | PERM_LOGINOK };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     STRLCPY(cuser.justify, justify);
-    _DISABLE_BIT(    u.userlevel, (PERM_POST | PERM_LOGINOK));
-    _DISABLE_BIT(cuser.userlevel, (PERM_POST | PERM_LOGINOK));
-    PWCU_END();
+    return 0;
 }
 
 int pwcuRegisterSetInfo (const char *rname,
@@ -275,141 +287,83 @@ int pwcuRegisterSetInfo (const char *rname,
 			 const char *career,
 			 uint8_t     is_foreign)
 {
-    PWCU_START();
-    STRLCPY(u.realname, rname);
-    STRLCPY(u.address, addr);
-    STRLCPY(u.career, career);
-    _SETBY_BIT(u.uflag, UF_FOREIGN, is_foreign);
-
-    // duplicate to cuser
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_REALNAME |
+    BOF_BBS_REG_ADDRESS | BOF_BBS_REG_CAREER,
+    .realname = rname, .address = addr, .career = career };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     STRLCPY(cuser.realname, rname);
     STRLCPY(cuser.address, addr);
     STRLCPY(cuser.career, career);
-    _SETBY_BIT(cuser.uflag, UF_FOREIGN, is_foreign);
-
-    PWCU_END();
+    bof_bbs_save_settings_t s = { 0 };
+    if (is_foreign)
+	s.uflag_set = UF_FOREIGN;
+    else
+	s.uflag_clear = UF_FOREIGN;
+    return pwcu_settings(&s);
 }
 
 int pwcuSetUserAgreementVersion(uint8_t version)
 {
-    PWCU_START();
+    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_UA_VERSION,
+    .ua_version = version };
+    if (pwcu_registration(&r) < 0)
+	return -1;
     cuser.ua_version = version;
-    u.ua_version = version;
-    PWCU_END();
+    return 0;
 }
 
 #include "chess.h"
 int
 pwcuChessResult(int sigType, ChessGameResult r)
 {
-    uint16_t *utmp_win = NULL, *cuser_win = NULL, *u_win = NULL,
-	     *utmp_lose= NULL, *cuser_lose= NULL, *u_lose= NULL,
-	     *utmp_tie = NULL, *cuser_tie = NULL, *u_tie = NULL;
-
-    PWCU_START();
-
-    // verify variable size
-    assert(sizeof(* utmp_win) == sizeof(currutmp->chc_win));
-    assert(sizeof(*cuser_lose)== sizeof(   cuser.five_lose));
-
-    // determine variables
-    switch(sigType)
-    {
-	case SIG_CHC:
-	    utmp_win  = &(currutmp->chc_win);
-	    utmp_lose = &(currutmp->chc_lose);
-	    utmp_tie  = &(currutmp->chc_tie);
-	    cuser_win = &(    cuser.chc_win);
-	    cuser_lose= &(    cuser.chc_lose);
-	    cuser_tie = &(    cuser.chc_tie);
-	    u_win     = &(        u.chc_win);
-	    u_lose    = &(        u.chc_lose);
-	    u_tie     = &(        u.chc_tie);
-	    break;
-
-	case SIG_GOMO:
-	    utmp_win  = &(currutmp->five_win);
-	    utmp_lose = &(currutmp->five_lose);
-	    utmp_tie  = &(currutmp->five_tie);
-	    cuser_win = &(    cuser.five_win);
-	    cuser_lose= &(    cuser.five_lose);
-	    cuser_tie = &(    cuser.five_tie);
-	    u_win     = &(        u.five_win);
-	    u_lose    = &(        u.five_lose);
-	    u_tie     = &(        u.five_tie);
-	    break;
-
-	default:
-	    assert(!"unknown sigtype");
-	    break;
-    }
-
-    // perform action
-    switch(r)
-    {
-	case CHESS_RESULT_WIN:
-	    *utmp_win = *cuser_win =
-		++(*u_win);
-	    // recover init lose
-	    if (*u_lose > 0)
-		*utmp_lose = *cuser_lose =
-		    --(*u_lose);
-	    break;
-
-	case CHESS_RESULT_TIE:
-	    *utmp_tie = *cuser_tie =
-		++*u_tie;
-	    // recover init lose
-	    if (*u_lose > 0)
-		*utmp_lose = *cuser_lose =
-		    --(*u_lose);
-	    break;
-
-	case CHESS_RESULT_LOST:
-	    *utmp_lose = *cuser_lose =
-		++(*u_lose);
-	    break;
-
-	default:
-	    assert(!"unknown result");
-	    return -1;
-    }
-
-    PWCU_END();
+    // A win or tie takes back the loss counted when the game began.
+    bof_bbs_save_settings_t s = { 0 };
+    int *d = sigType == SIG_CHC ? s.chc : s.five;
+    if (r == CHESS_RESULT_WIN)
+	d[0] = 1, d[1] = -1;
+    else if (r == CHESS_RESULT_TIE)
+	d[2] = 1, d[1] = -1;
+    else
+	d[1] = 1;
+    return pwcu_settings(&s) < 0 ? -1 : 0;
 }
 
 int
 pwcuSetChessEloRating(uint16_t elo_rating)
 {
-    PWCU_START();
-    cuser.chess_elo_rating = u.chess_elo_rating = elo_rating;
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_ELO, .chess_elo_rating = elo_rating };
+    return pwcu_settings(&s);
 }
 
 int
 pwcuToggleUserFlag	(unsigned int mask)
 {
-    PWCU_START();
-    u.uflag ^= mask;
-    _SETBY_BIT(cuser.uflag,  mask,
-	           u.uflag & mask);
-    PWCU_END();
+    // Set or clear, not toggle: asking twice must not undo it.
+    bof_bbs_save_settings_t s = { 0 };
+    if (cuser.uflag & mask)
+	s.uflag_clear = mask;
+    else
+	s.uflag_set = mask;
+    return pwcu_settings(&s);
 }
 
 int
 pwcuSet2FA(uint8_t val)
 {
-    PWCU_START();
-    cuser.u_2fa = u.u_2fa = val;
-    PWCU_END();
+    bof_person_ref_t me = pwcu_me();
+    if (bof_bbs_set_2fa(NULL, &me, val) != BOF_OK)
+	return -1;
+    cuser.u_2fa = val;
+    return 0;
 }
+
 
 int
 pwcuSetCommentTheme(uint8_t theme)
 {
-    PWCU_START();
-    cuser.comment_theme = u.comment_theme = theme;
-    PWCU_END();
+    bof_bbs_save_settings_t s = { .set = BOF_BBS_ST_COMMENT_THEME, .comment_theme = theme };
+    return pwcu_settings(&s);
 }
 
 int
@@ -463,7 +417,9 @@ int pwcuLoginSave	()
     struct tm baseref_tm = {0};
 
     // XXX one more read here... can we avoid it?
-    PWCU_START();
+    userec_t u;
+    if (pwcuInitCUser(&u) != 0 || pwcu_counters(&u) < 0)
+	return -1;
 
     // new host from 'fromhost'
     strlcpy(    u.lasthost, fromhost, sizeof(    u.lasthost));
@@ -506,7 +462,15 @@ int pwcuLoginSave	()
     if (!PERM_HIDE(currutmp))
 	cuser.lastseen = u.lastseen = reftime;
 
-    PWCU_END();
+    bof_bbs_adjust_t a = {
+	.set = BOF_BBS_SET_NUMLOGINDAYS | BOF_BBS_SET_LASTLOGIN |
+	       BOF_BBS_SET_LASTSEEN | BOF_BBS_SET_LASTHOST,
+	.numlogindays_v = u.numlogindays,
+	.lastlogin = time4_to_time(u.lastlogin),
+	.lastseen = time4_to_time(u.lastseen),
+	.lasthost = u.lasthost,
+	};
+	return pwcu_adjust(&a, NULL);
 }
 
 // XXX this is a little different - only invoked at exist,
@@ -519,26 +483,16 @@ pwcuExitSave	()
 	cuser.chatmsg	!= currutmp->chatmsg  ||
 	cuser.invisible != currutmp->invisible)
     {
-	// maybe dirty, let's work harder.
-	PWCU_START();
 	pwcu_dirty = 1;
-
-	// XXX we may work harder to determine if this is a real
-	// dirty cache, however maybe it's not that important.
-
-	// configure new utmp values
-	u.chatmsg      = currutmp->chatmsg;
-	u.invisible = currutmp->invisible;
-
-	// configure those changed by 'not important variables' API
-	u.signature	= cuser.signature;
-	// u.money		= moneyof(usernum); // should be already updated by deumoney
-
 	if (IS_ENABLED(CONFIG_DEBUG))
 	    log_filef("log/pwcu_exitsave.log", "%s exit %s\n",
 		    cuser.userid, pwcu_dirty ? "DIRTY" : "CLEAN");
-	PWCU_END();
-	// XXX return 0 here (PWCU_END), following code is not executed.
+	// The pager and invisibility of the session, the signature of cuser.
+	bof_bbs_save_settings_t s = { .person = pwcu_me(),
+	    .set = BOF_BBS_ST_PAGER | BOF_BBS_ST_INVISIBLE | BOF_BBS_ST_SIGNATURE,
+	    .pager = currutmp->chatmsg, .invisible = currutmp->invisible,
+	    .signature = cuser.signature };
+	return bof_bbs_save_settings(NULL, &s) == BOF_OK ? 0 : -1;
     }
 	if (IS_ENABLED(CONFIG_DEBUG))
 	    log_filef("log/pwcu_exitsave.log", "%s exit %s\n",
@@ -549,10 +503,25 @@ pwcuExitSave	()
 int
 pwcuReload	()
 {
-    // XXX TODO verify cuser structure?
-    int r = passwd_sync_query(usernum, &cuser);
+    userec_t u;
+    // cuser stays if person.svc fails or has another account there.
+    if (passwd_sync_query(usernum, &u) != 0 || !u.userid[0] ||
+	strcasecmp(u.userid, cuser.userid) != 0)
+	return -1;
+    cuser = u;
     pwcu_dirty = 0;
-    return r;
+    return 0;
+}
+
+// Only the 2FA mode, as bof set it (pwcuReload() would drop pwcu_dirty).
+int
+pwcuReload2FA(void)
+{
+    userec_t u;
+    if (passwd_query(usernum, &u) != 0)
+	return -1;
+    cuser.u_2fa = u.u_2fa;
+    return 0;
 }
 
 int

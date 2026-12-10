@@ -28,15 +28,6 @@ get_dir_svc_tmp(void)
     return DIR_SVC_TMP;
 }
 
-const char *
-get_userid_by_uid(int uid)
-{
-    if (!SHM || uid <= 0 || uid > MAX_USERS) {
-        return NULL;
-    }
-    return SHM->userid[uid - 1];
-}
-
 int
 get_ushm_size(void)
 {
@@ -44,7 +35,7 @@ get_ushm_size(void)
 }
 
 int
-get_online_session(int uslot, int *out_pid, int *out_uid, char *out_userid)
+get_online_session(int uslot, int *out_pid, unsigned int *out_person, char *out_userid)
 {
     if (!SHM || !VALID_USHM_ENTRY(uslot)) {
         return 0;
@@ -64,8 +55,8 @@ get_online_session(int uslot, int *out_pid, int *out_uid, char *out_userid)
     if (out_pid) {
         *out_pid = (int)pid;
     }
-    if (out_uid) {
-        *out_uid = u->uid;
+    if (out_person) {
+        *out_person = u->person_id;
     }
     if (out_userid) {
         strlcpy(out_userid, u->userid, IDLEN + 1);
@@ -74,18 +65,23 @@ get_online_session(int uslot, int *out_pid, int *out_uid, char *out_userid)
 }
 
 
-int
-get_uid_by_userid(const char *userid)
+unsigned int
+get_person_by_userid(const char *userid)
 {
-    if (!SHM || !userid || !*userid) {
+    if (!userid || !*userid)
         return 0;
-    }
-    return searchuser(userid, NULL);
+    return person_find(userid, NULL);
+}
+
+int
+get_userid_by_person(unsigned int person, char *buf, int sz)
+{
+    return person_userid(person, buf, (size_t)sz);
 }
 
 
 int
-set_online_session_friends(int uslot, int expected_pid, int expected_uid,
+set_online_session_friends(int uslot, int expected_pid, unsigned int expected_person,
                            const unsigned int *entries, int count)
 {
     if (!SHM || !VALID_USHM_ENTRY(uslot)) {
@@ -98,7 +94,7 @@ set_online_session_friends(int uslot, int expected_pid, int expected_uid,
     if (expected_pid > 0 && (int)u->pid != expected_pid) {
         return 0;
     }
-    if (expected_uid > 0 && u->uid != expected_uid) {
+    if (expected_person && u->person_id != expected_person) {
         return 0;
     }
     if (count < 0) {
@@ -132,7 +128,7 @@ set_online_session_friends(int uslot, int expected_pid, int expected_uid,
 }
 
 int
-get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_userid,
+get_online_session_detail(int uslot, int *out_pid, unsigned int *out_person, char *out_userid,
                           int *out_friendtotal,
                           unsigned int *out_friend_online, int max_online)
 {
@@ -145,8 +141,8 @@ get_online_session_detail(int uslot, int *out_pid, int *out_uid, char *out_useri
     }
     if (out_pid)
         *out_pid = (int)u->pid;
-    if (out_uid)
-        *out_uid = u->uid;
+    if (out_person)
+        *out_person = u->person_id;
     if (out_userid)
         strlcpy(out_userid, u->userid, IDLEN + 1);
 
@@ -239,7 +235,7 @@ get_hbfl_generation(void)
     if (!SHM) {
         return 0;
     }
-    return __sync_fetch_and_add(&SHM->GV3.e.hbfl_generation, 0);
+    return __sync_fetch_and_add(&SHM->hbfl_generation, 0);
 }
 
 int
@@ -248,7 +244,7 @@ bump_hbfl_generation(void)
     if (!SHM) {
         return 0;
     }
-    return __sync_add_and_fetch(&SHM->GV3.e.hbfl_generation, 1);
+    return __sync_add_and_fetch(&SHM->hbfl_generation, 1);
 }
 
 void
@@ -257,12 +253,12 @@ set_hbfl_generation(int gen)
     if (!SHM) {
         return;
     }
-    int cur = __sync_fetch_and_add(&SHM->GV3.e.hbfl_generation, 0);
+    int cur = __sync_fetch_and_add(&SHM->hbfl_generation, 0);
     while (gen > cur) {
-        if (__sync_bool_compare_and_swap(&SHM->GV3.e.hbfl_generation, cur, gen)) {
+        if (__sync_bool_compare_and_swap(&SHM->hbfl_generation, cur, gen)) {
             break;
         }
-        cur = __sync_fetch_and_add(&SHM->GV3.e.hbfl_generation, 0);
+        cur = __sync_fetch_and_add(&SHM->hbfl_generation, 0);
     }
 }
 
@@ -273,7 +269,7 @@ purge_utmp_slot(int uslot)
         return;
     userinfo_t *uentp = &SHM->uinfo[uslot];
     logout_friend_online(uentp);
-    int uid = uentp->uid;
+    uint32_t person = uentp->person_id;
     __atomic_store_n(&SHM->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
     int next_val;
     do {
@@ -286,12 +282,13 @@ purge_utmp_slot(int uslot)
                                           false,
                                           __ATOMIC_RELEASE,
                                           __ATOMIC_ACQUIRE));
-    if (uid > 0 && uid <= MAX_USERS) {
+    if (person) {
+        int b = (int)(person % UTMP_HEADS);
         int head = uslot;
         int next_slot = UTMP_DECODE_SLOT(next_val);
         if (next_slot == uslot || !VALID_USHM_ENTRY(next_slot))
             next_slot = -1;
-        __atomic_compare_exchange_n(&SHM->utmp_user.user_head[uid], &head, next_slot,
+        __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, next_slot,
                                     false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
     }
     memset(uentp, 0, sizeof(userinfo_t));
@@ -440,11 +437,12 @@ fix_utmp_user_table(void)
             changeflag = 1;
         }
     }
-    for (int i = 1; i <= MAX_USERS; ++i) {
+    for (int i = 0; i < UTMP_HEADS; ++i) {
         int h = SHM->utmp_user.user_head[i];
         if (VALID_USHM_ENTRY(h)) {
-            if (SHM->utmp_user.session_user[h] != i ||
-                SHM->uinfo[h].uid != i ||
+            uint32_t person = SHM->uinfo[h].person_id;
+            if (!person || SHM->utmp_user.session_user[h] != (int)person ||
+                person % UTMP_HEADS != (uint32_t)i ||
                 SHM->uinfo[h].pid <= 0) {
                 SHM->utmp_user.user_head[i] = -1;
                 changeflag = 1;
@@ -479,7 +477,7 @@ get_utmp_candidates(cgo_utmp_candidate_t *out_candidates, int max_candidates, in
         cgo_utmp_candidate_t *c = &out_candidates[count++];
         c->slot = i;
         c->pid = (int)u->pid;
-        c->uid = u->uid;
+        c->person = u->person_id;
         strlcpy(c->userid, u->userid, sizeof(c->userid));
         c->lastact = time4_to_time(u->lastact);
         {

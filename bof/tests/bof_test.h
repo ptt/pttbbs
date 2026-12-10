@@ -15,12 +15,16 @@
 #include "bof.h"
 #include "bof_storage.h"
 
+void person_shm_set_name(const char *name);
+
 /* The tests are of the files backend, even where pttbbs.conf names another
- * default backend (BOF_DEFAULT_COMMUNITY). */
+ * default backend (BOF_DEFAULT_COMMUNITY), and never of the site's person
+ * SHM. */
 __attribute__((constructor)) static void
 bof_test_use_files(void)
 {
     bof_community_set(&bof_community_files, NULL);
+    person_shm_set_name("_bof_test_none");
 }
 
 extern int bof_test_failures;

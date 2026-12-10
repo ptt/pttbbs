@@ -66,6 +66,12 @@ what BoF does only in part. See `README.md` for what BoF is.
 - **Alerts** to moderators online when a report comes; they are told
   when they enter the board.
 - **Private message reports** (`CreatePrivateMessageReport`): mail.
+- **Anonymous authors together** (asked by users): reports, and the
+  posts and comments they are about, grouped by the hidden author of
+  anonymous posts (`anon_post_author()`, the person ID), so moderators
+  list one author's anonymous posts together and ban that author at
+  once, without the person ID or the userid ever being shown (an opaque
+  per-board key at most).
 
 ### Others
 - **GetSiteMetadata** (previews of links): not for a terminal BBS.
