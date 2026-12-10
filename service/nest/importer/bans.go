@@ -63,11 +63,11 @@ func readMutedFile(path string, isBig5 bool) (storage.CommunityBan, bool) {
 	if !sc.Scan() {
 		return b, false
 	}
-	exp, err := strconv.ParseUint(strings.TrimSpace(sc.Text()), 10, 32)
-	if err != nil {
+	exp, err := strconv.ParseInt(strings.TrimSpace(sc.Text()), 10, 64)
+	if err != nil || exp <= 0 {
 		return b, false
 	}
-	b.Expires = int64(exp)
+	b.Expires = exp
 	if sc.Scan() {
 		b.Reason = decodeHeaderText(strings.TrimRight(sc.Text(), "\r"), isBig5)
 	}

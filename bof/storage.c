@@ -976,7 +976,7 @@ bof_ban_from_community(const bof_actor_t *actor,
 
     if (!req->community || !is_valid_existing_brdname(req->community) ||
         !req->bbs_person || !is_validuserid(req->bbs_person) ||
-        (req->ban && (req->expires <= 0 || req->expires > UINT32_MAX)))
+        (req->ban && req->expires <= 0))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     if (!b->ban_from_community)

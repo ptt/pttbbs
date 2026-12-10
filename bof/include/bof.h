@@ -506,7 +506,7 @@ typedef struct bof_ban_from_community_t {
     const char *bbs_person;          /* the BBS userid */
     uint64_t bbs_local_user;         /* its account, 0 if not known */
     int ban;
-    int64_t expires;                 /* a time4_t, up to 2106 */
+    int64_t expires;                 /* Unix timestamp (seconds) */
     const char *reason;
     const struct bof_modlog_t *bbs_modlog;
 } bof_ban_from_community_t;

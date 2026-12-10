@@ -206,10 +206,11 @@ muted_msg(const char *bname)
 {
     // static is bad, but this is faster...
     static char mute_msg[40];
-    time4_t expire = is_muted_by_board(bname);
-    if (time4_gt(expire, now)) {
+    time_t expire = is_muted_by_board(bname);
+    time_t now_t = time4_to_time(now);
+    if (expire > now_t) {
         SNPRINTF(mute_msg, "使用者不可發言(尚有%d天)",
-                time4_days_remaining(expire, now));
+                time_days_remaining(expire, now_t));
         return mute_msg;
     }
     return NULL;

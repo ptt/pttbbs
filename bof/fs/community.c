@@ -11,6 +11,7 @@
  */
 
 #include "../bof_int.h"
+#include <inttypes.h>
 #include "bof_fs.h"
 #include "gem.h"
 
@@ -110,7 +111,7 @@ bof_fs_ban_from_community(void *ctx GCC_UNUSED,
             *c = ' ';
     if (!(fp = fopen(path, "w")))
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
-    fprintf(fp, "%u\n%s\n", (unsigned)req->expires, reason);
+    fprintf(fp, "%" PRId64 "\n%s\n", req->expires, reason);
     fclose(fp);
     return BOF_OK;
 }

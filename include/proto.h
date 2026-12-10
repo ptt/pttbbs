@@ -54,13 +54,13 @@ int Announce(void);
 void gem_tmp_release(const char *path);
 
 /* acl */
-time4_t is_user_muted_by_board(const char *user, const char *board);
-time4_t is_muted_by_board(const char *board);
-int mute_user_for_board(const char *user, const char *board, time4_t expire,
+time_t is_user_muted_by_board(const char *user, const char *board);
+time_t is_muted_by_board(const char *board);
+int mute_user_for_board(const char *user, const char *board, time_t expire,
                         const char *reason, const struct bof_modlog_t *log);
 int edit_muted_list_for_board(const char *board);
 int edit_user_acl_for_board(const char *uid, const char *board);
-/* Modlog (ºŞ²z¬ö¿ı): see docs/modlog.md */
+/* Modlog (ç®¡ç†ç´€éŒ„): see docs/modlog.md */
 #define MODLOG_REASON_LEN (50)
 // Records are built with bof_modlog_*() (bof.h); these write them as the
 // current user.
@@ -1158,7 +1158,7 @@ int b_poll_maintain(void);
 void auto_close_polls(void);
 
 /* petition */
-#define PETITION_LIMITS_NOTICE "¡° ¥Ø«e¬İªO©Ò¦³¶i¦æ¤¤§ë²¼¸ò³s¸p·|¤@°_§ïÅÜ"
+#define PETITION_LIMITS_NOTICE "â€» ç›®å‰çœ‹æ¿æ‰€æœ‰é€²è¡Œä¸­æŠ•ç¥¨è·Ÿé€£ç½²æœƒä¸€èµ·æ”¹è®Š"
 int do_petition(int);
 void do_petition_reply(const fileheader_t *fhdr);
 

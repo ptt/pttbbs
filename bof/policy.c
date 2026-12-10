@@ -15,6 +15,7 @@
  */
 
 #include "bof_int.h"
+#include <inttypes.h>
 
 static int
 has_perm(const bof_person_t *p, uint32_t perms)
@@ -87,7 +88,7 @@ int64_t
 bof_bbs_muted_until(const bof_person_t *p, const bof_community_t *c)
 {
     char path[PATHLEN];
-    unsigned int expire = 0;
+    int64_t expire = 0;
     FILE *fp;
 
     if (!p || !c || !is_validuserid(p->name))
@@ -99,14 +100,14 @@ bof_bbs_muted_until(const bof_person_t *p, const bof_community_t *c)
     strlcat(path, c->name, sizeof(path));
     if (!(fp = fopen(path, "r")))
         return 0;
-    int read_it = fscanf(fp, "%u", &expire) == 1;
+    int read_it = fscanf(fp, "%" SCNd64, &expire) == 1;
     fclose(fp);
-    time4_t now = time4(NULL);
-    if (!read_it)
+    int64_t now = (int64_t)time(NULL);
+    if (!read_it || expire <= 0)
         return 0;
-    if (time4_gt((time4_t)expire, now))
-        return (int64_t)(uint32_t)expire;
-    if (time4_gt(now, (time4_t)expire))
+    if (expire > now)
+        return expire;
+    if (now > expire)
         unlink(path);
     return 0;
 }

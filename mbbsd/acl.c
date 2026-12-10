@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include <inttypes.h>
 
 // Access Control List
 // Holder of all access / permission related stuff
@@ -44,9 +45,9 @@ bakuman_make_tag_filename(const char *who, const char *object, char object_type,
 
 static int
 bakuman_get_info(const char *filename,
-                 time4_t *pexpire, size_t szreason, char *reason) {
+                 time_t *pexpire, size_t szreason, char *reason) {
     FILE *fp = fopen(filename, "rt");
-    uint32_t ts = 0;
+    int64_t ts = 0;
     char buf[STRLEN];
 
     if(!fp)
@@ -57,9 +58,8 @@ bakuman_get_info(const char *filename,
     //  Line 2: REASON
     buf[0] = 0;
     if (fgets(buf, sizeof(buf), fp)) {
-        sscanf(buf, "%u", &ts);
-        if (pexpire) {
-            *pexpire = (time4_t) ts;
+        if (sscanf(buf, "%" SCNd64, &ts) == 1 && pexpire) {
+            *pexpire = ts > 0 ? (time_t)ts : 0;
         }
     }
     buf[0] = 0;
@@ -74,11 +74,11 @@ bakuman_get_info(const char *filename,
 }
 
 // return if 'who (NULL=self)' is banned by 'object'
-static time4_t
+static time_t
 is_muted_by(const char *who, const char *object, char object_type,
              size_t szreason, char *reason) {
     char tag_fn[PATHLEN];
-    time4_t expire = 0;
+    time_t expire = 0;
 
     bakuman_make_tag_filename(who, object, object_type,
                               sizeof(tag_fn), tag_fn, 0);
@@ -86,26 +86,27 @@ is_muted_by(const char *who, const char *object, char object_type,
         return 0;
 
     // check expire
-    if (bakuman_get_info(tag_fn, &expire, szreason, reason) && time4_gt(now, expire)) {
+    if (bakuman_get_info(tag_fn, &expire, szreason, reason) &&
+        time4_to_time(now) > expire) {
         unlink(tag_fn);
         return 0;
     }
     return expire;
 }
 
-int
+time_t
 get_user_muted_status_by_board(const char *user, const char *board,
                                 size_t szreason, char *reason) {
     return is_muted_by(user, board, BAKUMAN_OBJECT_TYPE_BOARD,
                         szreason, reason);
 }
 
-time4_t
+time_t
 is_user_muted_by_board(const char *user, const char *board) {
     return is_muted_by(user, board, BAKUMAN_OBJECT_TYPE_BOARD, 0, NULL);
 }
 
-time4_t
+time_t
 is_muted_by_board(const char *board) {
     return is_user_muted_by_board(cuser.userid, board);
 }
@@ -113,26 +114,27 @@ is_muted_by_board(const char *board) {
 // Mutes (or, with expire 0, unmutes) user in board through bof (Lemmy's
 // BanFromCommunity), which also writes log in the modlog.
 int
-mute_user_for_board(const char *user, const char *board, time4_t expire,
+mute_user_for_board(const char *user, const char *board, time_t expire,
                     const char *reason, const bof_modlog_t *log) {
     bof_actor_t me = mbbsd_actor(board, false);
     bof_ban_from_community_t req = {
         .community = board, .bbs_person = user, .ban = expire != 0,
-        .expires = (uint32_t)expire, .reason = reason, .bbs_modlog = log,
+        .expires = (int64_t)expire, .reason = reason, .bbs_modlog = log,
     };
     return bof_ban_from_community(&me, &req) == BOF_OK;
 }
 
-static time4_t
+static time_t
 ui_print_user_muted_status_for_board(const char *uid, const char *board) {
     char reason[STRLEN];
-    time4_t expire = get_user_muted_status_by_board(
+    time_t expire = get_user_muted_status_by_board(
         uid, board, sizeof(reason), reason);
+    time_t now_t = time4_to_time(now);
 
-    if (time4_gt(expire, now)) {
+    if (expire > now_t) {
         prints("暫停使用者 %s 發言，解除時間尚有 %d 天: %s\n理由:%s",
-               uid, time4_days_remaining(expire, now),
-               Cdatelite(&expire), reason);
+               uid, time_days_remaining(expire, now_t),
+               Cdatelite_t(expire), reason);
     } else {
         prints("使用者 %s 目前不在禁言名單中。\n",
                uid);
@@ -143,7 +145,7 @@ ui_print_user_muted_status_for_board(const char *uid, const char *board) {
 
 static int
 ui_mute_user_for_board(const char *uid, const char *board) {
-    time4_t expire = now;
+    time_t expire = time4_to_time(now);
     int y;
     int result;
     char ans[3];
@@ -155,7 +157,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
     y = vgety();
     if ((expire = is_user_muted_by_board(uid, board))) {
         vmsgf("使用者之前已被禁言，尚有 %d 天；詳情可用(S)或(L)查看",
-              time4_days_remaining(expire, now));
+              time_days_remaining(expire, time4_to_time(now)));
         return -1;
     }
     // Keep the whole form on the screen, or asking the reason would move
@@ -195,13 +197,14 @@ ui_mute_user_for_board(const char *uid, const char *board) {
             vmsg("日期格式輸入錯誤或是小於一天無法處理。");
             return -1;
         }
-        if (time4_add_sec(now, (uint64_t)val * DAY_SECONDS, &expire) < 0) {
+        if ((int64_t)val > (INT64_MAX - (int64_t)time4_to_time(now)) / DAY_SECONDS) {
             vmsg("日期過大或無法處理，請重新輸入。");
             return -1;
         }
+        expire = time4_to_time(now) + (time_t)val * DAY_SECONDS;
         move(y+2, 0); clrtobot();
         snprintf(datebuf, sizeof(datebuf), "%d天", val);
-        prints("期限將設定為 %s之後: %s\n", datebuf, Cdatelite(&expire));
+        prints("期限將設定為 %s之後: %s\n", datebuf, Cdatelite_t(expire));
         days = val;
     }
 
@@ -292,7 +295,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
 
 static int
 ui_unmute_user_for_board(const char *uid, const char *board) {
-    time4_t expire = now;
+    time_t expire;
     int y;
     char ans[3];
     char reason[STRLEN];
@@ -307,15 +310,15 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
     if (y > b_lines - UNMUTE_CONFIRM_LINES)
         y = b_lines - UNMUTE_CONFIRM_LINES;
     move(y, 0); clrtobot();
+    int days_rem = time_days_remaining(expire, time4_to_time(now));
     prints("提前解除使用者 %s 於看板 %s 的禁言限制 (尚有 %d 天)。",
-           uid, board, time4_days_remaining(expire, now));
+           uid, board, days_rem);
     assert(sizeof(reason) >= BAKUMAN_REASON_LEN);
     int yr = modlog_ask_reason(board, y+1, reason, BAKUMAN_REASON_LEN);
     if (yr < 0)
         return -1;
     bof_modlog_t log;
-    bof_modlog_init(&log, MODLOG_UNMUTE ": %s 原剩%d天", uid,
-                time4_days_remaining(expire, now));
+    bof_modlog_init(&log, MODLOG_UNMUTE ": %s 原剩%d天", uid, days_rem);
     int yc = modlog_preview(yr, board, reason, &log);
     mvouts(yc + 1, 0, ANSI_COLOR(1;32) "會寄信通知使用者" ANSI_RESET);
 
@@ -477,7 +480,7 @@ edit_muted_list_for_board(const char *board) {
 
 int
 edit_user_acl_for_board(const char *uid, const char *board) {
-    time4_t expire;
+    time_t expire;
     int finished = 0;
 
 #define LNACLEDIT (10)

@@ -86,11 +86,15 @@ static inline time4_t time4_next(time4_t last, time4_t now_time) {
     return time4_ge(last, now_time) ? time4_add(last, 1) : now_time;
 }
 
+static inline int time_days_remaining(time_t expire, time_t now_time) {
+    if (expire <= now_time)
+        return 0;
+    return (int)((expire - now_time) / 86400 + 1);
+}
+
 // Remaining checks for ceil, usually used by checking if things expired.
 static inline int time4_days_remaining(time4_t expire, time4_t now_time) {
-    if (!time4_gt(expire, now_time))
-        return 0;
-    return (int)(time4_diff(expire, now_time) / 86400 + 1);
+    return time_days_remaining(time4_to_time(expire), time4_to_time(now_time));
 }
 
 /* Elapsed days calculation (floor, e.g. age, account registration days) */
@@ -355,6 +359,7 @@ int is_leap_year(int year);
 int getHoroscope(int m, int d);
 const char* Cdate(const time4_t *clock);
 const char* Cdatelite(const time4_t *clock);
+const char* Cdatelite_t(time_t clock);
 const char* CdateHM(const time4_t *clock);
 const char* Cdatedate(const time4_t * clock);
 const char * Cdate_md(const time4_t * clock);
