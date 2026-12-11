@@ -168,7 +168,6 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 
 #define SIG_PK          0
 #define SIG_TALK        1
-#define SIG_BROADCAST   2
 #define SIG_GOMO        3
 #define SIG_CHC         4
 #define SIG_DARK        5
@@ -180,7 +179,6 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define WMSG_GENERAL        0
 #define WMSG_PREEDIT        1
 #define WMSG_ALOHA          2
-#define WMSG_SYSOP          3
 #define WMSG_CONFIRM        4
 #define WMSG_ANGEL          5
 #define WMSG_ANSWER         6

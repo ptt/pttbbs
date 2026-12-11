@@ -438,8 +438,7 @@ ofo_my_write(void)
  * 1. 丟群組訊息 flag = WMSG_PREEDIT, 1 (pre-edit)
  * 2. 回訊息     flag = WMSG_GENERAL, 0
  * 3. 上站aloha  flag = WMSG_ALOHA,   2 (pre-edit)
- * 4. 廣播       flag = WMSG_SYSOP,   3 if SYSOP
- *               flag = WMSG_PREEDIT, 1 otherwise
+ * 4. 廣播       flag = WMSG_PREEDIT, 1
  * 5. 丟訊息     flag = WMSG_GENERAL, 0
  * 6. ofo_my_write  flag = WMSG_CONFIRM, 4 (pre-edit but confirm)
  * 7. the flags of a resolver (wmsg_resolver_t, e.g. the angel)
@@ -708,17 +707,7 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag, userinfo_t *pu
         }
     }
 
-    if (flag == WMSG_SYSOP && uin->msgcount) {
-        uin->destuslot = get_utmp_slot(currutmp);
-        uin->sig = 2;
-        int sent_ipc = 0;
-        if (ipc_is_connected()) {
-            sent_ipc = (ipc_talk_send(uin->userid, currutmp->userid, getpid(), get_utmp_slot(currutmp), 2, 1) == 0);
-        }
-        if (!sent_ipc) {
-            outmsg(ANSI_COLOR(1;33;41) MSG_IPC_ERR ANSI_RESET);
-        }
-    } else if (my_write_is_rejected(flag, uin, fri_stat)) {
+    if (my_write_is_rejected(flag, uin, fri_stat)) {
         outmsg(ANSI_COLOR(1;33;41) "糟糕! 對方拒收了! " ANSI_COLOR(37) "~>_<~" ANSI_RESET);
     } else {
         my_write_deliver(flag, msg, uin);
@@ -1030,9 +1019,7 @@ talk_request(int sig GCC_UNUSED)
         const char *sender_name = VALID_USHM_ENTRY(currutmp->destuslot) ?
             SHM->uinfo[currutmp->destuslot].userid : currutmp->msgs[0].userid;
         prints(ANSI_COLOR(33;41) "★%s" ANSI_COLOR(34;47) " [%s] %s " ANSI_RESET,
-               sender_name, Cdatelite(&now),
-               (currutmp->sig == 2) ? "有急事!(按Ctrl-U,l 可看訊息)"
-               : "呼叫、呼叫，聽到請回答");
+               sender_name, Cdatelite(&now), "呼叫、呼叫，聽到請回答");
         refresh();
     } else {
         unsigned char   mode0 = currutmp->mode;
