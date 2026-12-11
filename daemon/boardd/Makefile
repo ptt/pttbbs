@@ -4,7 +4,7 @@ include $(SRCROOT)/pttbbs.mk
 .SUFFIXES: .proto .pb.cc .pb.h .grpc.pb.cc .grpc.pb.h
 
 UTILDIR=	$(SRCROOT)/util
-UTILOBJ=	$(UTILDIR)/util_var.o
+UTILOBJ=	$(UTILDIR)/$(OBJDIR)/util_var.o
 
 COMMONFLAGS= -I$(SRCROOT) -I.
 CXXFLAGS+=	-std=c++17 $(COMMONFLAGS)
@@ -23,10 +23,10 @@ LDADD:=  $(UTILOBJ) \
 
 GEN_SRCS=board.pb.cc board.grpc.pb.cc
 GEN_HDRS=board.pb.h board.grpc.pb.h
-GEN_OBJS=board.pb.o board.grpc.pb.o
+GEN_OBJS=$(addprefix $(OBJDIR)/,board.pb.o board.grpc.pb.o)
 
-BOARDC_OBJS=	boardc.o
-BOARDD_OBJS=	boardd.o convert.o article.o strings.o board_service_impl.o bbs++.o evbuffer.o
+BOARDC_OBJS=	$(OBJDIR)/boardc.o
+BOARDD_OBJS=	$(addprefix $(OBJDIR)/,boardd.o convert.o article.o strings.o board_service_impl.o bbs++.o evbuffer.o)
 
 $(GEN_SRCS) $(GEN_HDRS): board.proto
 	protoc -I. --cpp_out=. --grpc_out=. --plugin=protoc-gen-grpc=/usr/bin/grpc_cpp_plugin board.proto
@@ -38,8 +38,10 @@ boardd: $(GEN_OBJS) $(BOARDD_OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $(GEN_OBJS) $(BOARDD_OBJS) $(LDFLAGS) $(LDADD)
 
 clean:
-	rm -f $(BOARDC_OBJS) $(BOARDD_OBJS) $(GEN_SRCS) $(GEN_HDRS) $(GEN_OBJS) boardc boardd
+	rm -rf $(CLEANOBJS) $(GEN_SRCS) $(GEN_HDRS) boardc boardd
 
 .PHONY: all clean
 
 all: boardc boardd
+
+-include $(DEPFILES)

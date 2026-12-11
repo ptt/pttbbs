@@ -3,7 +3,7 @@ include $(SRCROOT)/pttbbs.mk
 
 PROGRAMS=	angelbeats abc
 UTILDIR=	$(SRCROOT)/util
-UTILOBJ=	$(UTILDIR)/util_var.o
+UTILOBJ=	$(UTILDIR)/$(OBJDIR)/util_var.o
 
 LDLIBS:=$(SRCROOT)/common/bbs/libcmbbs.a \
 	$(SRCROOT)/common/sys/libcmsys.a \
@@ -14,16 +14,10 @@ LDLIBS:=$(SRCROOT)/common/bbs/libcmbbs.a \
 
 all:	${PROGRAMS}
 
-.SUFFIXES: .c .cpp .o
-.c.o:
-	$(CC) $(CFLAGS) -c $*.c
-.cpp.o:
-	$(CXX) $(CXXFLAGS) -c $*.cpp
-
-angelbeats: angelbeats.o 
+angelbeats: $(OBJDIR)/angelbeats.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(UTILOBJ) $(LDLIBS)
 
-abc: abc.o 
+abc: $(OBJDIR)/abc.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(UTILOBJ) $(LDLIBS)
 
 install: $(PROGRAMS)
@@ -33,4 +27,6 @@ install: $(PROGRAMS)
 	ln -sv $(BBSHOME)/bin/angelbeats.`date '+%Y%m%d%H%M'` $(BBSHOME)/bin/angelbeats
 
 clean:
-	rm -f *~ ${PROGRAMS} angelbeats.o abc.o
+	rm -rf *~ ${PROGRAMS} $(CLEANOBJS)
+
+-include $(DEPFILES)

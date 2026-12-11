@@ -34,7 +34,7 @@ SITE_OBJS := $(SITE_SRCS:.c=.o)
 OBJS += $(SITE_OBJS)
 # A site may only define hooks (declared in proto.h) and static functions,
 # so a misspelled or renamed hook fails instead of being silently ignored.
-$(SITE_OBJS): CFLAGS += -Werror=missing-prototypes
+$(addprefix $(OBJDIR)/,$(SITE_OBJS)): CFLAGS += -Werror=missing-prototypes
 endif
 
 # reduce .bss align overhead
@@ -99,6 +99,8 @@ endif
 
 TEST_PROGS = test_pfterm test_mime test_wrap
 
+OBJS := $(addprefix $(OBJDIR)/,$(OBJS))
+
 #######################################################################
 # variables
 #######################################################################
@@ -111,9 +113,6 @@ DATETIME := $(shell date '+%Y%m%d%H%M')
 
 .PHONY: all ctags test install clean
 
-%.o: %.c $(SRCROOT)/include/var.h
-	$(CC) $(CFLAGS) -c $< -o $@
-
 all: $(PROG)
 
 # The libraries it links, so that it is linked again when one changes.
@@ -122,7 +121,7 @@ LIB_DEPS := $(SRCROOT)/bof/libbof.a \
 	    $(SRCROOT)/common/sys/libcmsys.a \
 	    $(SRCROOT)/common/osdep/libosdep.a
 
-$(PROG): testsz $(OBJS) $(SRCROOT)/util/newvers.sh $(LIB_DEPS)
+$(PROG): $(OBJDIR)/testsz $(OBJS) $(SRCROOT)/util/newvers.sh $(LIB_DEPS)
 	sh $(SRCROOT)/util/newvers.sh
 	@printf "\033[0;1;32m"
 	@[ -z "$(DEBUG)" ] || printf "\033[31m+DEBUG \033[32m"
@@ -133,17 +132,17 @@ $(PROG): testsz $(OBJS) $(SRCROOT)/util/newvers.sh $(LIB_DEPS)
 	@printf "\033[m"
 	$(CC) vers.c -o $(PROG) $(OBJS) $(LDFLAGS) $(LDLIBS)
 
-testsz: $(SRCROOT)/pttbbs.conf $(wildcard $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h) testsz.c
-	$(CC) $(CFLAGS) testsz.c -o testsz $(LDFLAGS) $(LDLIBS)
+$(OBJDIR)/testsz: $(OBJDIR)/testsz.o
+	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(LDLIBS)
 	@printf "\033[0;1;33mChecking configuration data sizes...\033[m\n"
-	@./testsz
+	@$(OBJDIR)/testsz
 	@printf "\033[0;1;32mData size configuration OK\033[m\n"
 
-test_%: test_%.c
+$(filter-out test_pfterm,$(TEST_PROGS)): test_%: $(OBJDIR)/test_%.o
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LDLIBS)
 	@./$@
 
-test_pfterm: test_pfterm_url.c pfterm.o
+test_pfterm: $(OBJDIR)/test_pfterm_url.o $(OBJDIR)/pfterm.o
 	$(CC) $(CFLAGS) $^ -o test_pfterm $(LDFLAGS) $(LDLIBS)
 	@./$@
 
@@ -169,4 +168,6 @@ install: $(PROG)
 	@[ -x "$(SCRIPT_DIR)/mkdiff" ] && $(SCRIPT_DIR)/mkdiff $(SRCROOT)/diff
 
 clean:
-	rm -f $(OBJS) $(PROG) testsz vers.c $(TEST_PROGS) site/*.o
+	rm -rf $(CLEANOBJS) $(PROG) vers.c $(TEST_PROGS) testsz
+
+-include $(DEPFILES)

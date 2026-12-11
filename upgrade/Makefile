@@ -7,7 +7,7 @@ CFLAGS+= -DPTTBBS_UTIL
 
 BBSBASE=	$(SRCROOT)/include/var.h
 
-UTIL_OBJS=	../util/util_var.o
+UTIL_OBJS=	../util/$(OBJDIR)/util_var.o
 
 LDLIBS:=  $(UTIL_OBJS) \
 	  $(SRCROOT)/common/bbs/libcmbbs.a \
@@ -15,31 +15,32 @@ LDLIBS:=  $(UTIL_OBJS) \
 	  $(SRCROOT)/common/osdep/libosdep.a \
 	  $(LDLIBS)
 
-.PHONY: all
+.PHONY: all clean
 
 all:
 	@echo "Usually you won't build everything for upgrading, "
 	@echo "        so we let you decide what to run."
 	@echo "Please type make rDDDD_XXXX to build your upgrade program."
 
-convert_sgr_66: convert_sgr_66.c sgr66.o common.o
-convert_utf8: convert_utf8.c sgr66.o common.o
-fix_2026h: fix_2026h.c common.o
-board_split_title: board_split_title.c
-board_bnote: board_bnote.c
-board_posttype_to_file: board_posttype_to_file.c
-dir_recommend_to_rating: dir_recommend_to_rating.c
-migrate_board_moderators: migrate_board_moderators.c
+# A program from each <name>.c but the shared objects (listed with users).
+SHARED_SRCS:=	common.c sgr66.c
+UPGRADE_PROGS:=	$(basename $(filter-out $(SHARED_SRCS),$(wildcard *.c)))
+
+$(UPGRADE_PROGS): %: $(OBJDIR)/%.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+convert_sgr_66 convert_utf8: $(OBJDIR)/sgr66.o $(OBJDIR)/common.o
+fix_2026h: $(OBJDIR)/common.o
 migreate_board_moderators: migrate_board_moderators
-comment_readonly: comment_readonly.c
 # It writes the board headers through BoF.
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
-clean_log_posts: clean_log_posts.c
-digest_to_gem: digest_to_gem.c
 # It hides the locked posts through BoF.
-hide_locked_posts: hide_locked_posts.c
 hide_locked_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
-stamp_user_lists: stamp_user_lists.c
+
+clean:
+	rm -rf $(CLEANOBJS) $(UPGRADE_PROGS)
 
 #$(SRCROOT)/include/var.h: $(SRCROOT)/mbbsd/var.c
 #	cd $(SRCROOT)/mbbsd; $(MAKE) $(SRCROOT)/include/var.h
+
+-include $(DEPFILES)

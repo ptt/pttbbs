@@ -6,7 +6,7 @@ SRCS:=	daemon.c file.c lock.c log.c net.c sort.c string.c time.c \
 	utf8.c wcwidth.c big5.c buffer.c thttp.c 2fa.c
 
 LIB:=	libcmsys.a
-OBJS:=	$(SRCS:.c=.o)
+OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 .PHONY: all clean install
 
@@ -18,10 +18,9 @@ $(LIB): $(OBJS)
 big5.c: big5data.tar.bz2 big5_gen.py
 	./big5_gen.py > big5.c
 
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
-
 install:
 
 clean:
-	rm -f $(OBJS) $(LIB)
+	rm -rf $(CLEANOBJS) $(LIB)
+
+-include $(DEPFILES)

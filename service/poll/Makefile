@@ -15,8 +15,8 @@ poll.ctl:
 	go build $(GO_LDFLAGS) -o poll.ctl ./cmd/poll.ctl
 
 # The C client (common/bbs/pollsvc.c), run against poll.svc.
-test/test_pollsvc_c_client: test/test_pollsvc_c_client.c $(ABS_SRCROOT)/common/bbs/libcmbbs.a
-	$(CC) $(CFLAGS) -I$(ABS_SRCROOT)/include $< -o $@ \
+test/test_pollsvc_c_client: $(OBJDIR)/test/test_pollsvc_c_client.o $(ABS_SRCROOT)/common/bbs/libcmbbs.a
+	$(CC) $(CFLAGS) $< -o $@ \
 		-L$(ABS_SRCROOT)/common/bbs -L$(ABS_SRCROOT)/common/sys \
 		-L$(ABS_SRCROOT)/common/osdep -lcmbbs -lcmsys -losdep $(LDLIBS)
 
@@ -37,4 +37,6 @@ install: all
 	[ -f $(BBSHOME)/etc/poll.svc.conf ] || install -c -m 644 $(SRCROOT)/sample/etc/poll.svc.conf $(BBSHOME)/etc/poll.svc.conf
 
 clean:
-	rm -f poll.svc poll.ctl test/test_pollsvc_c_client
+	rm -rf $(CLEANOBJS) poll.svc poll.ctl test/test_pollsvc_c_client
+
+-include $(DEPFILES)

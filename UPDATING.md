@@ -15,6 +15,24 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## build: `.o` 改放 `.obj/`，改了 header 會重新編譯用到它的程式（`-MMD -MP`）
+
+C 程式的 `.o` 不再跟 `.c` 放在一起，改放各目錄的 `.obj/`（例如 `mbbsd/.obj/board.o`，
+`util/.obj/util_var.o`）；util 和 upgrade 的程式也先編成 `.obj/` 裡的 `.o` 再 link。
+編譯時會在每個 `.o` 旁邊寫一個 `.d`，記下它讀了哪些 header，makefile 會讀進來：改了
+`include/*.h`、`bof/include/*.h` 或 `pttbbs.conf`，用到的檔案都會重編。以前只看 `.c`
+（mbbsd 另外看 `var.h`），像 `bof_person_t` 變大時舊的 `board.o` 沒重編，mbbsd 一進看板
+列表就 crash。
+
+更新到這版之後先整個重編一次（`make clean` 也會刪掉以前留在原始碼旁的 `.o`）：
+
+```bash
+make clean && make && make install
+```
+
+自己的 Makefile 若連結 `util/util_var.o`，要改成 `util/.obj/util_var.o`。
+
+---
 ## readmark: 已讀記錄一定由 readmark.svc 保存（拿掉 brc 與 `CONFIG_READMARK`）
 
 mbbsd 的已讀記錄只剩 BoF 的 read marks（`bof/readmarks.c`），由 readmark.svc 保存；

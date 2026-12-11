@@ -4,7 +4,7 @@ include $(SRCROOT)/pttbbs.mk
 PROGS=          logind
 PROGRAMS=	logind loginc
 UTILDIR=	$(SRCROOT)/util
-UTILOBJ=	$(UTILDIR)/util_var.o
+UTILOBJ=	$(UTILDIR)/$(OBJDIR)/util_var.o
 
 LDLIBS+=$(SRCROOT)/common/bbs/libcmbbs.a \
 	$(SRCROOT)/common/sys/libcmsys.a \
@@ -17,16 +17,12 @@ DATETIME:=	$(shell date '+%Y%m%d%H%M')
 
 all:	${PROGRAMS}
 
-.SUFFIXES: .c .cpp .o
-.c.o:
-	$(CC) -DWORKAROUND_CJKWIDTH=1 $(CFLAGS) -c $*.c
-.cpp.o:
-	$(CXX) $(CXXFLAGS) -c $*.cpp
+$(OBJDIR)/%.o: CFLAGS += -DWORKAROUND_CJKWIDTH=1
 
-logind: logind.o convert.o
+logind: $(OBJDIR)/logind.o $(OBJDIR)/convert.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(UTILOBJ) $(LDLIBS)
 
-loginc: loginc.o 
+loginc: $(OBJDIR)/loginc.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(LDLIBS)
 
 install: $(PROGS)
@@ -37,4 +33,6 @@ install: $(PROGS)
 	@ln -sfv logind.$(DATETIME) $(BBSHOME)/bin/logind
 
 clean:
-	rm -f *~ ${PROGRAMS} logind.o loginc.o convert.o
+	rm -rf *~ ${PROGRAMS} $(CLEANOBJS)
+
+-include $(DEPFILES)

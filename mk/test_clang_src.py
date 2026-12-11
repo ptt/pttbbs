@@ -9,7 +9,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from mk.clang_src import (
     big5_to_big5_c,
     big5_to_utf8_c,
+    dep_opts_for,
     parse_and_strip_charset_flags,
+    split_dep_opts,
     transcode_c,
     utf8_to_big5_c,
 )
@@ -227,6 +229,62 @@ class TestCompilerWrapper(unittest.TestCase):
             with open(obj, "rb") as f:
                 d = f.read()
             self.assertIn("氣功".encode("utf-8"), d)
+
+    def test_dependency_file_names_source(self):
+        import shutil
+        import subprocess
+        import tempfile
+
+        if not shutil.which("clang"):
+            self.skipTest("clang not found")
+
+        wrapper = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "clang_src.py"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "h.h"), "w") as f:
+                f.write("int h(void);\n")
+            src = os.path.join(td, "a.c")
+            # A Big5 0x5C trail byte, so that big5 -> big5 compiles a copy.
+            with open(src, "wb") as f:
+                f.write(b'#include "h.h"\nconst char *s = "\xa5\x5c";\n'
+                        b"int main(void) { return 0; }\n")
+            for exec_charset in ("big5", "utf8"):
+                for obj, extra in (("a.o", ["-c"]), ("prog", [])):
+                    out = os.path.join(td, obj)
+                    dep = os.path.splitext(out)[0] + ".d"
+                    cmd = [sys.executable, wrapper, "clang",
+                           "-finput-charset=big5",
+                           f"-fexec-charset={exec_charset}",
+                           "-MMD", "-MP"] + extra + [src, "-o", out]
+                    p = subprocess.run(cmd, capture_output=True)
+                    self.assertEqual(p.returncode, 0, p.stderr.decode("latin1"))
+                    with open(dep) as f:
+                        rule = f.read()
+                    self.assertTrue(rule.startswith(out + ": " + src), rule)
+                    self.assertIn("h.h", rule)
+                    self.assertNotIn(".clang_src.", rule)
+                    os.unlink(dep)
+
+
+class TestDependencyOptions(unittest.TestCase):
+    def test_split(self):
+        args = ["-c", "-MMD", "-MP", "-MF", "x.d", "-MTt", "-O2", None]
+        self.assertEqual(split_dep_opts(args),
+                         (["-c", "-O2", None], ["-MMD", "-MP", "-MF", "x.d", "-MTt"]))
+
+    def test_defaults_from_output(self):
+        self.assertEqual(dep_opts_for(["-MMD", "-MP"], "dir/a.o"),
+                         ["-MMD", "-MP", "-MF", "dir/a.d", "-MT", "dir/a.o"])
+        self.assertEqual(dep_opts_for(["-MD"], "prog"),
+                         ["-MD", "-MF", "prog.d", "-MT", "prog"])
+
+    def test_keeps_given_file_and_targets(self):
+        self.assertEqual(dep_opts_for(["-MMD", "-MFx.d", "-MQ", "t"], "a.o"),
+                         ["-MMD", "-MF", "x.d", "-MQ", "t"])
+
+    def test_none_asked(self):
+        self.assertEqual(dep_opts_for(["-MP", "-MF", "x.d"], "a.o"), [])
 
 
 if __name__ == "__main__":

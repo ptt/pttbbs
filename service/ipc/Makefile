@@ -15,8 +15,12 @@ ipc.svc:
 ipc.ctl:
 	$(GO_ENV) go build -o ipc.ctl ./cmd/ipc.ctl
 
-test/test_ipc_c_client: test/test_ipc_c_client.c
-	$(CC) $(CFLAGS) -Wno-invalid-source-encoding -DBBSHOME=\"$(BBSHOME)\" -I$(ABS_SRCROOT)/include -I$(ABS_SRCROOT)/common/bbs -L$(ABS_SRCROOT)/common/bbs -L$(ABS_SRCROOT)/common/sys -L$(ABS_SRCROOT)/common/osdep $< -o $@ -lcmbbs -lcmsys -losdep -lrt -pthread
+# The C client: its object and .d go to $(OBJDIR), as the C programs'.
+$(OBJDIR)/test/test_ipc_c_client.o: CFLAGS += -Wno-invalid-source-encoding \
+	-I$(ABS_SRCROOT)/common/bbs
+
+test/test_ipc_c_client: $(OBJDIR)/test/test_ipc_c_client.o
+	$(CC) $(CFLAGS) $< -o $@ -L$(ABS_SRCROOT)/common/bbs -L$(ABS_SRCROOT)/common/sys -L$(ABS_SRCROOT)/common/osdep -lcmbbs -lcmsys -losdep -lrt -pthread
 
 test: ipc.svc ipc.ctl test/test_ipc_c_client
 	$(GO_ENV) go test -v ./...
@@ -37,4 +41,6 @@ install: all
 	install -c -m 755 ipc.ctl $(BBSHOME)/bin/
 
 clean:
-	rm -f ipc.svc ipc.ctl test/test_ipc_c_client
+	rm -rf $(CLEANOBJS) ipc.svc ipc.ctl test/test_ipc_c_client
+
+-include $(DEPFILES)

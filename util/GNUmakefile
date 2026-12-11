@@ -6,7 +6,7 @@ CXXFLAGS += -std=c++11
 
 BBSBASE := $(SRCROOT)/include/var.h
 
-UTIL_OBJS := util_var.o
+UTIL_OBJS := $(OBJDIR)/util_var.o
 
 END :=
 
@@ -75,20 +75,18 @@ $(COMPILED_PROGS): $(LIB_DEPS)
 
 all: $(BBSBASE) $(PROGS)
 
-$(CPROG_WITH_UTIL_BUILD): %: %.c $(BBSBASE) $(UTIL_OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(UTIL_OBJS) $< $(LDLIBS)
-
-$(CPP_WITH_UTIL_BUILD): %: %.cc $(BBSBASE) $(UTIL_OBJS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $(UTIL_OBJS) $< $(LDLIBS)
-
-util_var.o: $(BBSBASE) $(SRCROOT)/mbbsd/var.c
-	$(CC) $(CFLAGS) -D_BBS_UTIL_C_ -c -o $@ $(SRCROOT)/mbbsd/var.c
-
-shmctl: shmctl.c $(BBSBASE) $(UTIL_OBJS)
+$(CPROG_WITH_UTIL_BUILD) shmctl bbsmail: %: $(OBJDIR)/%.o $(UTIL_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
 
-bbsmail: bbsmail.c $(BBSBASE) $(UTIL_OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
+$(CPP_WITH_UTIL_BUILD): %: $(OBJDIR)/%.o $(UTIL_OBJS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
+
+$(filter-out bbsmail,$(CPROG_WITHOUT_UTIL_BUILD)) bbsctl: %: $(OBJDIR)/%.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+$(OBJDIR)/util_var.o: $(SRCROOT)/mbbsd/var.c $(BBSBASE)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -D_BBS_UTIL_C_ -c -o $@ $<
 
 install: $(PROGS)
 	install -d $(BBSHOME)/bin/
@@ -96,14 +94,13 @@ install: $(PROGS)
 	chmod 4755 $(BBSHOME)/bin/post
 
 clean:
-	rm -f *.o $(COMPILED_PROGS)
+	rm -rf $(CLEANOBJS) $(COMPILED_PROGS)
 
 # for bbsctl. bbsctl should be compiled with bbs and installed with root
-bbsctl: bbsctl.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
-
 installbbsctl: bbsctl
 	rm -f $(BBSHOME)/bin/bbsctl
 	cp $(SRCROOT)/util/bbsctl $(BBSHOME)/bin/bbsctl
 	chown root $(BBSHOME)/bin/bbsctl
 	chmod 4755 $(BBSHOME)/bin/bbsctl
+
+-include $(DEPFILES)

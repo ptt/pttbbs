@@ -4,7 +4,7 @@ include $(SRCROOT)/pttbbs.mk
 PROGS=          regmaild
 PROGRAMS=	regmaild regmailc initemaildb
 UTILDIR=	$(SRCROOT)/util
-UTILOBJ=	$(UTILDIR)/util_var.o
+UTILOBJ=	$(UTILDIR)/$(OBJDIR)/util_var.o
 
 LDLIBS+=$(SRCROOT)/common/bbs/libcmbbs.a \
 	$(SRCROOT)/common/sys/libcmsys.a \
@@ -20,18 +20,24 @@ CXXFLAGS+=-std=c++17 \
 
 all:	${PROGRAMS}
 
-regmaild: regmaild.o verifydb_handler.o
+regmaild: $(OBJDIR)/regmaild.o $(OBJDIR)/verifydb_handler.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(UTILOBJ) $(LDLIBS)
 
-regmailc: regmailc.o verifydb_client.o
+regmailc: $(OBJDIR)/regmailc.o $(OBJDIR)/verifydb_client.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(LDLIBS)
 
 install: $(PROGS)
 	install -d $(BBSHOME)/bin/
 	install -c -m 755 $(PROGS) $(BBSHOME)/bin/
 
-initemaildb: regmaild.c
-	$(CC) -DINIT_MAIN $(CFLAGS) $(LDFLAGS) -o initemaildb regmaild.c $(LDLIBS)
+$(OBJDIR)/initemaildb.o: regmaild.c
+	@mkdir -p $(@D)
+	$(CC) -DINIT_MAIN $(CFLAGS) -c $< -o $@
+
+initemaildb: $(OBJDIR)/initemaildb.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
 clean:
-	rm -f ${PROGRAMS} *.o
+	rm -rf ${PROGRAMS} $(CLEANOBJS)
+
+-include $(DEPFILES)

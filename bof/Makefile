@@ -21,7 +21,7 @@ LIB:=	libbof.a
 # For programs other than the BBS (gateways): BoF, a way to open it, and
 # the globals of the BBS (SHM, ...), as util has them.
 GATEWAY_LIB:=	libbof_gateway.a
-OBJS:=	$(SRCS:.c=.o)
+OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 TESTS:=	tests/test_bof tests/test_post tests/test_modlog tests/test_readmarks \
 		tests/test_storage tests/test_people tests/test_gateway \
@@ -38,30 +38,22 @@ $(LIB): $(OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(GATEWAY_LIB): $(OBJS) gateway.o gateway_var.o
+$(GATEWAY_LIB): $(OBJS) $(OBJDIR)/gateway.o $(OBJDIR)/gateway_var.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
-gateway.o: gateway.c bof_int.h $(SRCROOT)/bof/include/bof.h $(SRCROOT)/bof/include/bof_gateway.h
-	$(CC) $(CFLAGS) -c $< -o $@
-
-gateway_var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)/include/var.h
+# The globals of the BBS (SHM, ...), as util has them.
+$(OBJDIR)/gateway_var.o $(OBJDIR)/tests/var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)/include/var.h
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -D_BBS_UTIL_C_ -c -o $@ $<
 
 # Links with the gateway library alone.
-tests/test_gateway: tests/test_gateway.c $(GATEWAY_LIB)
+tests/test_gateway: $(OBJDIR)/tests/test_gateway.o $(GATEWAY_LIB)
 	$(CC) $(CFLAGS) $< -o $@ -L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 		-L$(SRCROOT)/common/osdep -lbof_gateway -lcmbbs -lcmsys -losdep $(LDLIBS)
 
-%.o: %.c bof_int.h $(SRCROOT)/bof/include/bof.h $(SRCROOT)/include/mailbox.h $(SRCROOT)/bof/include/bof_files.h $(SRCROOT)/bof/include/bof_fs.h $(SRCROOT)/bof/include/bof_storage.h
-	$(CC) $(CFLAGS) -c $< -o $@
-
-# The globals of the BBS (SHM, ...), as util has them.
-tests/var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)/include/var.h
-	$(CC) $(CFLAGS) -D_BBS_UTIL_C_ -c -o $@ $<
-
-tests/test_%: tests/test_%.c tests/bof_test.h tests/var.o $(LIB)
-	$(CC) $(CFLAGS) -Itests $< tests/var.o -o $@ $(TEST_LDFLAGS) $(TEST_LDLIBS)
+$(filter-out tests/test_gateway,$(TESTS)): tests/test_%: $(OBJDIR)/tests/test_%.o $(OBJDIR)/tests/var.o $(LIB)
+	$(CC) $(CFLAGS) $< $(OBJDIR)/tests/var.o -o $@ $(TEST_LDFLAGS) $(TEST_LDLIBS)
 
 test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; ./$$t || exit 1; done
@@ -69,4 +61,6 @@ test: $(TESTS)
 install:
 
 clean:
-	rm -f $(OBJS) $(LIB) $(GATEWAY_LIB) gateway.o gateway_var.o $(TESTS) tests/var.o
+	rm -rf $(CLEANOBJS) $(LIB) $(GATEWAY_LIB) $(TESTS)
+
+-include $(DEPFILES)

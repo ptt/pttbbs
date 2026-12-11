@@ -21,17 +21,13 @@ endif
 
 all:	${PROGRAMS}
 
-.SUFFIXES: .c .cpp .o
-.c.o:
-	$(CC) $(CFLAGS) -c $*.c
-.cpp.o:
-	$(CXX) $(CXXFLAGS) -c $*.cpp
-
-fromd: fromd.o ip_desc_db.o country_names.o
+fromd: $(addprefix $(OBJDIR)/,fromd.o ip_desc_db.o country_names.o)
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(LDLIBS) $(FROMD_LDFLAGS)
 
-fromc: fromc.o
+fromc: $(OBJDIR)/fromc.o
 	${CC} ${CFLAGS} ${LDFLAGS} -o $@ $^ $(LDLIBS)
 
 clean:
-	rm -f *~ ${PROGRAMS} fromd.o fromc.o ip_desc_db.o country_names.o
+	rm -rf *~ ${PROGRAMS} $(CLEANOBJS)
+
+-include $(DEPFILES)

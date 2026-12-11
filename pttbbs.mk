@@ -59,11 +59,20 @@ EXT_CXXFLAGS+=	-finput-charset=big5 -fexec-charset=$(EXEC_CHARSET)
 
 # Common build flags
 
+# Objects go to .obj/ of each directory (OBJDIR, by the rules at the end).
+# Each compile also writes the headers it read into <output>.d, which the
+# makefiles include (DEPFILES): a changed header rebuilds what uses it.
+OBJDIR:=	.obj
+PTT_DEPFLAGS:=	-MMD -MP
+DEPFILES=	$(wildcard $(OBJDIR)/*.d $(OBJDIR)/*/*.d)
+# For clean: also what older builds left next to the sources.
+CLEANOBJS=	$(OBJDIR) $(wildcard *.o */*.o *.d */*.d)
+
 PTT_WARN:=	-Wall -Wextra -Wformat=2 -Werror=vla -Werror=alloca \
 		-Wno-missing-field-initializers -Wno-address-of-packed-member
-PTT_CFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong \
+PTT_CFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong $(PTT_DEPFLAGS) \
 		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
-PTT_CXXFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong \
+PTT_CXXFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong $(PTT_DEPFLAGS) \
 		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
 PTT_LDFLAGS:=	-Wl,--as-needed
 
@@ -201,3 +210,16 @@ $(SRCROOT)/include/var.h:	$(SRCROOT)/mbbsd/var.c
 
 
 .PHONY: all .clang_complete ctags
+
+# var.h first: generated, and most sources include it.
+$(OBJDIR)/%.o: %.c | $(SRCROOT)/include/var.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/%.o: %.cc | $(SRCROOT)/include/var.h
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OBJDIR)/%.o: %.cpp | $(SRCROOT)/include/var.h
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@

@@ -164,13 +164,13 @@ def compile_copy(cc_prefix: list[str], args: list[str], src_idx: int,
     path; and as old as the source, as ccache distrusts files changed just
     now."""
     src = args[src_idx]
-    head = args[:src_idx]
+    head, head_deps = split_dep_opts(args[:src_idx])
+    tail, tail_deps = split_dep_opts(args[src_idx + 1:])
     out = output_path(args)
     if out is None:
-        # What the compiler would name it after the source.
-        stem = os.path.splitext(os.path.basename(src))[0]
-        out = stem + ".o" if "-c" in args else stem + ".s" if "-S" in args else "a.out"
+        out = default_output(args, src)
         head = head + ["-o", out]
+    deps = dep_opts_for(head_deps + tail_deps, out)
     # Unique to the output, as sources can share a directory and outputs a
     # name (cgo's), and the same each build.
     tag = hashlib.sha1(os.path.relpath(out, os.path.dirname(src) or ".").encode())
@@ -191,12 +191,91 @@ def compile_copy(cc_prefix: list[str], args: list[str], src_idx: int,
     st = os.stat(src)
     os.utime(copy, ns=(st.st_atime_ns, st.st_mtime_ns))
     try:
-        return subprocess.run(
-            cc_prefix + head +
+        rc = subprocess.run(
+            cc_prefix + head + deps +
             ["-Xclang", "-main-file-name", "-Xclang", os.path.basename(src), copy] +
-            args[src_idx + 1:]).returncode
+            tail).returncode
+        if rc == 0 and deps:
+            fix_dep_file(deps, src, copy)
+        return rc
     finally:
         os.unlink(copy)
+
+
+# Options that write a dependency file (make's, for header changes).
+DEP_FLAGS = ("-MD", "-MMD", "-MP")
+DEP_VALUE_OPTS = ("-MF", "-MT", "-MQ")
+
+
+def split_dep_opts(args: list) -> tuple[list, list[str]]:
+    """args without the options of the dependency file, and those."""
+    rest, deps, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        if a in DEP_VALUE_OPTS and i + 1 < len(args):
+            deps += [a, args[i + 1]]
+            i += 1
+        elif isinstance(a, str) and (a in DEP_FLAGS or
+                                     (a[:3] in DEP_VALUE_OPTS and len(a) > 3)):
+            deps.append(a)
+        else:
+            rest.append(a)
+        i += 1
+    return rest, deps
+
+
+def dep_opts_for(deps: list[str], out: str) -> list[str]:
+    """deps with the file and target the compiler would take from out, so
+    that they follow neither our copy nor our object; [] if no dependency
+    file is asked for."""
+    if "-MD" not in deps and "-MMD" not in deps:
+        return []
+    opts = ["-MMD" if "-MMD" in deps else "-MD"]
+    if "-MP" in deps:
+        opts.append("-MP")
+    depfile, targets, i = None, [], 0
+    while i < len(deps):
+        a = deps[i]
+        if a in DEP_VALUE_OPTS:
+            value = deps[i + 1]
+            i += 1
+        elif a[:3] in DEP_VALUE_OPTS and len(a) > 3:
+            a, value = a[:3], a[3:]
+        else:
+            value = None
+        if a == "-MF":
+            depfile = value
+        elif value is not None:
+            targets += [a, value]
+        i += 1
+    return opts + ["-MF", depfile or os.path.splitext(out)[0] + ".d"] + \
+        (targets or ["-MT", out])
+
+
+def fix_dep_file(deps: list[str], src: str, copy: str | None = None) -> None:
+    """Names src in the dependency file of deps (from dep_opts_for): in
+    place of copy, the file compiled for it, or first (read from stdin)."""
+    path = deps[deps.index("-MF") + 1]
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        return
+    if copy:
+        text = text.replace(copy, src)
+    else:
+        head, sep, rest = text.partition(":")
+        if not sep:
+            return
+        text = head + ": " + src + rest
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def default_output(args: list[str], src: str) -> str:
+    """What the compiler names its output after the source, without -o."""
+    stem = os.path.splitext(os.path.basename(src))[0]
+    return stem + ".o" if "-c" in args else stem + ".s" if "-S" in args else "a.out"
 
 
 def c_string(s: str) -> bytes:
@@ -270,6 +349,13 @@ def main() -> int:
     if input_charset == "big5" and exec_charset == "big5" and len(src_indices) == 1:
         return compile_big5(cc_prefix, args, src_indices[0])
 
+    # The dependency file comes from the `-E` step, which reads the headers:
+    # the compiling step reads them inlined in its copy.
+    src_file = args[src_indices[0]]
+    out = output_path(args) or default_output(args, src_file)
+    args, deps = split_dep_opts(args)
+    deps = dep_opts_for(deps, out)
+
     # Extract preprocessor/compiler flags for the `-E` step.
     pp_flags = []
     skip_next = False
@@ -292,8 +378,7 @@ def main() -> int:
             continue
         pp_flags.append(a)
 
-    src_idx = src_indices[0]
-    src_file = args[src_idx]
+    src_idx = args.index(src_file)
     is_cxx = src_file.endswith((".cc", ".cpp")) or raw_compiler.endswith("++")
     src_lang = "c++" if is_cxx else "c"
 
@@ -326,10 +411,12 @@ def main() -> int:
             "-Wno-macro-redefined",
         ] + pp_flags + [src_file]
 
-    pp_proc = subprocess.run(pp_cmd, input=pp_input, capture_output=True)
+    pp_proc = subprocess.run(pp_cmd + deps, input=pp_input, capture_output=True)
     if pp_proc.returncode != 0:
         sys.stderr.buffer.write(pp_proc.stderr.replace(b"<stdin>", src_file.encode()))
         return pp_proc.returncode
+    if deps and pp_input is not None:
+        fix_dep_file(deps, src_file)
 
     # Step 2: Transcode source according to input & exec charset
     if input_charset == "big5" and exec_charset == "big5":
@@ -397,6 +484,10 @@ def compile_then_link(args: list[str], src_idx: int, raw_compiler: str,
         return None
     cc, ld = parts
     out = output_path(args) or "a.out"
+    # The dependency file is the program's, not that of our object.
+    cc, deps = split_dep_opts(cc)
+    cc += dep_opts_for(deps, out)
+    ld, _ = split_dep_opts(ld)
     obj = os.path.join(os.path.dirname(out), ".clang_src." + os.path.basename(out) + ".o")
     try:
         rc = subprocess.run(

@@ -7,7 +7,7 @@ SRCS:=	log.c money.c names.c path.c time.c string.c fhdr_stamp.c cache.c \
 	mail.c mailbox.c userinfo.c gem.c gem_digest.c lottery.c pollsvc.c \
 	scratch.c userlist.c
 LIB:=	libcmbbs.a
-OBJS:=	$(SRCS:.c=.o)
+OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 .PHONY: all clean install
 
@@ -17,10 +17,9 @@ $(LIB): $(OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
-
 install:
 
 clean:
-	rm -f $(OBJS) $(LIB)
+	rm -rf $(CLEANOBJS) $(LIB)
+
+-include $(DEPFILES)

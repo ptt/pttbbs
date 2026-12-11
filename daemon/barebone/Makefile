@@ -3,7 +3,7 @@ include $(SRCROOT)/pttbbs.mk
 
 PROG=	server
 SRCS=	server.c
-OBJS=	server.o
+OBJS=	$(OBJDIR)/server.o
 MAN=
 
 CFLAGS+=	$(LIBEVENT_CFLAGS)
@@ -19,6 +19,8 @@ $(PROG): $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDADD)
 
 clean:
-	rm -f $(PROG) $(OBJS)
+	rm -rf $(PROG) $(CLEANOBJS)
 
 install:
+
+-include $(DEPFILES)
