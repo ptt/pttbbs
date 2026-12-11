@@ -425,6 +425,12 @@ typedef struct msgque_t {
 #define ANGELPAUSE_REJALL   (2) // reject all requests
 #define ANGELPAUSE_MODES    (3)	// max value, used as (angelpause % ANGELPAUSE_MODES)
 
+// userinfo_t.wbstate values, while mode is 0 (IDLE)
+#define WBSTATE_NONE      (0)
+#define WBSTATE_REPLYING  (1)   // answering a talk request
+#define WBSTATE_HIT       (2)   // showing water balls received
+#define WBSTATE_WRITING   (3)   // writing a water ball
+
 /* user data in shm */
 /* use GAP to detect and avoid data overflow and overriding */
 typedef struct userinfo_t {
@@ -485,7 +491,7 @@ typedef struct userinfo_t {
     unsigned char   sockactive;     /* Used to coordinate talk requests */
 
     /* chat */
-    unsigned char   in_chat;        /* for in_chat commands   */
+    unsigned char   wbstate;        /* WBSTATE_*, shown in the user list */
     char    chatid[11];             /* chat id, if in chat mode */
 
     /* games */

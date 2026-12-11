@@ -545,9 +545,9 @@ record_outgoing_wmsg(const char *destid, pid_t pid, int uslot,
 }
 
 static void
-my_write_restore_state(char c0, unsigned char mode0, int currstat0)
+my_write_restore_state(unsigned char wb0, unsigned char mode0, int currstat0)
 {
-    currutmp->chatid[0] = c0;
+    currutmp->wbstate = wb0;
     currutmp->mode = mode0;
     currstat = currstat0;
 }
@@ -745,22 +745,22 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
         return 0;
 
     int currstat0 = currstat;
-    char c0 = currutmp->chatid[0];
+    unsigned char wb0 = currutmp->wbstate;
     unsigned char mode0 = currutmp->mode;
 
     currutmp->mode = 0;
-    currutmp->chatid[0] = 3;
+    currutmp->wbstate = WBSTATE_WRITING;
     currstat = DBACK;
 
     char msg[STRLEN];
     if (is_interactive) {
         if (!my_write_check_wmsg_status(false)) {
-            my_write_restore_state(c0, mode0, currstat0);
+            my_write_restore_state(wb0, mode0, currstat0);
             return 0;
         }
         int len = getdata(0, 0, prompt, msg, WMSG_INPUT_SIZE, DOECHO);
         if (!len) {
-            my_write_restore_state(c0, mode0, currstat0);
+            my_write_restore_state(wb0, mode0, currstat0);
             return 0;
         }
     } else {
@@ -770,14 +770,14 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
     strip_control_sequence(msg, msg);
 
     if (!my_write_confirm_send(flag, destid, msg, uin)) {
-        my_write_restore_state(c0, mode0, currstat0);
+        my_write_restore_state(wb0, mode0, currstat0);
         return 0;
     }
 
     if (!my_write_validate_recipient(flag, destid, uin)) {
         bell();
         vmsg(ERR_TARGET_NOT_ONLINE);
-        my_write_restore_state(c0, mode0, currstat0);
+        my_write_restore_state(wb0, mode0, currstat0);
         return 0;
     }
 
@@ -786,13 +786,13 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
     if (content_check(CONTENT_KIND_WMSG, destid,
                       (fri_stat & HFM) ? CONTENT_F_FRIEND : 0, 0, NULL, NULL,
                       msg)) {
-        my_write_restore_state(c0, mode0, currstat0);
+        my_write_restore_state(wb0, mode0, currstat0);
         return 0;
     }
 
     if (flag != WMSG_ALOHA) {
         if (!my_write_log_to_file(destid, msg)) {
-            my_write_restore_state(c0, mode0, currstat0);
+            my_write_restore_state(wb0, mode0, currstat0);
             return 0;
         }
     }
@@ -804,7 +804,7 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
     }
 
     clrtoeol();
-    my_write_restore_state(c0, mode0, currstat0);
+    my_write_restore_state(wb0, mode0, currstat0);
     return 1;
 }
 
@@ -877,15 +877,15 @@ talk_request(int sig GCC_UNUSED)
         refresh();
     } else {
         unsigned char   mode0 = currutmp->mode;
-        char            c0 = currutmp->chatid[0];
+        unsigned char   wb0 = currutmp->wbstate;
         screen_backup_t old_screen;
 
         currutmp->mode = 0;
-        currutmp->chatid[0] = 1;
+        currutmp->wbstate = WBSTATE_REPLYING;
         scr_dump(&old_screen);
         talkreply();
         currutmp->mode = mode0;
-        currutmp->chatid[0] = c0;
+        currutmp->wbstate = wb0;
         scr_restore(&old_screen);
     }
     bell();
@@ -982,13 +982,13 @@ chat_on_write_deliver(const ipc_wmsg_t *w)
         return 1;
     }
 
-    char c0 = currutmp->chatid[0];
+    unsigned char wb0 = currutmp->wbstate;
     int currstat0 = currstat;
     unsigned char mode0 = currutmp->mode;
 
     in_write_alert = true;
     currutmp->mode = 0;
-    currutmp->chatid[0] = 2;
+    currutmp->wbstate = WBSTATE_HIT;
     currutmp->msgcount = 1;
     currstat = HIT;
 
@@ -996,7 +996,7 @@ chat_on_write_deliver(const ipc_wmsg_t *w)
     vkey();
 
     currutmp->msgcount = 0;
-    currutmp->chatid[0] = c0;
+    currutmp->wbstate = wb0;
     currutmp->mode = mode0;
     currstat = currstat0;
     in_write_alert = false;
@@ -2690,7 +2690,6 @@ chat_ui_chatroom(int fd)
     }
 
     setutmpmode(CHATING);
-    currutmp->in_chat = YEA;
     STRLCPY(currutmp->chatid, chatid);
 
     STRLCPY(ctx.store_key, CHAT_KEY_ROOM);
@@ -2706,7 +2705,7 @@ chat_ui_chatroom(int fd)
 
     vkey_detach();
     close(fd);
-    currutmp->in_chat = currutmp->chatid[0] = 0;
+    currutmp->chatid[0] = 0;
 
     chat_log_close_prompt(ctx.store_key, banner, "·|Ä³°O¿ý", false, true);
     return 0;

@@ -16,6 +16,16 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## refactor(utmp): Split water ball state from chatid
+
+**mbbsd: 水球、回應呼叫的狀態改放 `userinfo_t.wbstate`**
+
+`userinfo_t` 原本借用 `chatid[0]`（1、2、3）表示回應呼叫、中水球、寫水球，`in_chat`
+表示在聊天室；現在狀態放在原本 `in_chat` 位置的 `wbstate`，`chatid` 只放文字。SHM
+大小與佈局不變，不用重建 SHM，但新舊 mbbsd 會看錯彼此的狀態（使用者列表、忙碌判斷），
+請一次換掉所有 mbbsd。
+
+---
 ## feat(gem): Keep text in UTF-8 as fields
 
 **gem.svc: 精華區改存 UTF-8，項目存成欄位，要升級 db**

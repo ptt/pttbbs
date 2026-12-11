@@ -138,7 +138,7 @@ modestring(const userinfo_t * uentp, int simple)
 		ModeTypeTable[uentp->destunum < EDITING ? uentp->destunum :
 			      EDITING]);
 	word = modestr;
-    } else if (!mode && *uentp->chatid == 1) {
+    } else if (!mode && uentp->wbstate == WBSTATE_REPLYING) {
 	if (!simple)
 	    SNPRINTF(modestr, "回應 %s",
 		    isvisible_uid(uentp->destunum) ?
@@ -146,9 +146,9 @@ modestring(const userinfo_t * uentp, int simple)
 	else
 	    SNPRINTF(modestr, "回應呼叫");
     }
-    else if (!mode && *uentp->chatid == 3)
+    else if (!mode && uentp->wbstate == WBSTATE_WRITING)
 	SNPRINTF(modestr, "水球準備中");
-    else if (!mode && *uentp->chatid == 2) {
+    else if (!mode && uentp->wbstate == WBSTATE_HIT) {
 	if (uentp->msgcount <= 1)
 	    SNPRINTF(modestr, "中了水球");
 	else
@@ -159,7 +159,7 @@ modestring(const userinfo_t * uentp, int simple)
 
     else if (simple)
 	return word;
-    else if (uentp->in_chat && mode == CHATING)
+    else if (mode == CHATING && uentp->chatid[0])
 	SNPRINTF(modestr, "%s (%s)", word, uentp->chatid);
     else if (mode == TALK || mode == M_FIVE || mode == CHC || mode == UMODE_GO
 	    || mode == DARK || mode == M_CONN6) {
@@ -421,7 +421,7 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 	    ch = vkey();
 	} else { // if (ch == I_TIMEOUT) {
 	    ch = uin->mode;
-	    if (!ch && uin->chatid[0] == 1 &&
+	    if (!ch && uin->wbstate == WBSTATE_REPLYING &&
 		    uin->destuslot == get_utmp_slot(currutmp)) {
 		bell();
 		outmsg("對方回應中...");
@@ -429,8 +429,8 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 	    } else if (ch == EDITING || ch == TALK || ch == CHATING ||
 		    ch == PAGE || ch == MAILALL || ch == MONITOR ||
 		    ch == M_FIVE || ch == CHC || ch == M_CONN6 ||
-		    (!ch && (uin->chatid[0] == 1 ||
-			     uin->chatid[0] == 3))) {
+		    (!ch && (uin->wbstate == WBSTATE_REPLYING ||
+			     uin->wbstate == WBSTATE_WRITING))) {
 		vkey_detach();
 		close(sock);
 		currutmp->sockactive = currutmp->destunum = 0;
@@ -513,7 +513,7 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
     if (ch == EDITING || ch == TALK || ch == CHATING || ch == PAGE ||
 	ch == MAILALL || ch == MONITOR || ch == M_FIVE || ch == CHC ||
 	ch == CHESSWATCHING  ||
-		(!ch && (uin->chatid[0] == 1 || uin->chatid[0] == 3)) ||
+		(!ch && (uin->wbstate == WBSTATE_REPLYING || uin->wbstate == WBSTATE_WRITING)) ||
 	uin->lockmode == M_FIVE || uin->lockmode == M_CONN6 || uin->lockmode == CHC) {
 	outs("人家在忙啦");
     } else if (!HasUserPerm(PERM_SYSOP) &&
