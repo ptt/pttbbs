@@ -1239,6 +1239,54 @@ mail_ui_send(const char *userid, const char *title)
     return ret;
 }
 
+// mail_ui_send() for an address out of the site (a reply to a mail from the
+// Internet): edited in tmp/, confirmed, then given to mailer.svc.
+static int
+mail_ui_send_internet(const char *address, const char *title)
+{
+    char            fpath[PATHLEN];
+    char            save_title[STRLEN];
+    int             ret;
+
+    STATINC(STAT_DOSEND);
+    if (!site_can_forward_to(address))
+	return MAILSEND_ERR_NOPERM;
+    if (content_precheck(CONTENT_KIND_MAIL, NULL))
+	return MAILSEND_ERR_CANCEL;
+
+    STRLCPY(save_title, title ? title : "");
+    setutmpmode(SMAIL);
+    STRLCPY(fpath, scratch_dir());
+    stampfile(fpath, NULL);
+    if (vedit2(fpath, NA, save_title,
+	       EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL) == EDIT_ABORTED) {
+	unlink(fpath);
+	clear();
+	return MAILSEND_ERR_CANCEL;
+    }
+    clear();
+    prints("信件即將寄給 %s\n標題為：%s\n確定要寄出嗎? (Y/N) [Y]",
+	   address, save_title);
+    switch (vkey()) {
+    case 'N':
+    case 'n':
+	ret = MAILSEND_ERR_CANCEL;
+	break;
+    default:
+	outs("Y\n請稍候, 信件傳遞中...\n");
+	LOG_IF(LOG_CONF_INTERNETMAIL,
+	       log_filef("log/internet_mail.log", "[%s] %s -> %s: %s\n",
+			 __FUNCTION__, cuser.userid, address, save_title));
+	ret = bsmtp(fpath, save_title, address, NULL);
+	if (ret == MAILSEND_OK && hold_mail(fpath, address, save_title))
+	    ret = 1;
+	break;
+    }
+    unlink(fpath);
+    clear();
+    return ret;
+}
+
 // Shows the result of mail_ui_send() to userid at the bottom, where it is
 // not overwritten by the prompt to continue.
 static void
@@ -2261,6 +2309,7 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
     char            genbuf[512];
     int		    oent = ent;
     char save_title[STRLEN];
+    bool internet = false;
 
     // do not allow users without basic permission to use this
     if (!HasUserPerm(PERM_BASIC))
@@ -2298,9 +2347,16 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
 	}
 	t = strtok_r(genbuf, str_space, &strtok_pos);
 	if (t && (strcmp(t, STR_AUTHOR1)==0 || strcmp(t, STR_AUTHOR2)==0)
-		&& (t=strtok_r(NULL, str_space, &strtok_pos)) != NULL)
-	    STRLCPY(uid, t);
-	else {
+		&& (t=strtok_r(NULL, str_space, &strtok_pos)) != NULL) {
+	    char local[IDLEN + 1];
+	    // From the Internet (mailer.svc), unless it is our own address.
+	    if (parse_mail_address(t, local, sizeof(local)))
+		STRLCPY(uid, local);
+	    else {
+		STRLCPY(uid, t);
+		internet = true;
+	    }
+	} else {
 	    vmsg("錯誤: 找不到作者。");
 	    quote_user[0]='\0';
 	    quote_file[0]='\0';
@@ -2343,7 +2399,8 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
     prints("\n收信人: %s\n標  題: %s\n", uid, save_title);
 
     /* edit, then send the mail */
-    int mail_ret = mail_ui_send(uid, save_title);
+    int mail_ret = internet ? mail_ui_send_internet(uid, save_title) :
+			      mail_ui_send(uid, save_title);
     if ((mail_ret == 0 || mail_ret == 1) &&
 	direct &&	/* for board, no direct */
 	!(fhdr->filemode & FILE_REPLIED))
