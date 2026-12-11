@@ -11,18 +11,6 @@
 #endif
 #define NOTE_GEM_ROOT  "board:" BN_NOTE
 
-// A directory of the gem area of BN_NOTE as a path of man/ (what a_menu()
-// takes, and gem_path_parse() maps), in a static buffer.
-static const char *
-note_path(const char *dir)
-{
-    static char path[PATHLEN];
-    char apath[PATHLEN];
-    setapath(apath, BN_NOTE);
-    snprintf(path, sizeof(path), "%s/%s", apath, dir);
-    return path;
-}
-
 static int
 order_song_append(const char *fpath, const fileheader_t *fh)
 {
@@ -204,7 +192,7 @@ do_order_song(void)
 	if (ans[0] == '1')
 	    break;
 	else if (ans[0] == '2') {
-	    a_menu("留言範本", note_path(ORDERSONG_BOOK), 0, 0, NULL, NULL);
+	    a_menu("留言範本", AUTO_AFILE(BN_NOTE, ORDERSONG_BOOK), 0, 0, NULL, NULL);
 	    clear();
 	}
 	else if (ans[0] == '3') {
@@ -238,7 +226,7 @@ do_order_song(void)
     SNPRINTF(save_title, "%s:%s", sender, say);
 
     vmsg("接著要選範本囉...");
-    a_menu("留言範本", note_path(ORDERSONG_BOOK), 0, 0, trans_buffer, NULL);
+    a_menu("留言範本", AUTO_AFILE(BN_NOTE, ORDERSONG_BOOK), 0, 0, trans_buffer, NULL);
     if (!trans_buffer[0] ||
 	!(fp = fopen(trans_buffer, "r"))) {
 	unlockutmpmode();
