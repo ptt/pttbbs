@@ -153,7 +153,7 @@
 #endif
 
 #ifndef XCHATD_ADDR
-#define XCHATD_ADDR     ":3838"
+#define XCHATD_ADDR     BBSHOME "/run/xchatd.sock"
 #endif
 
 /////////////////////////////////////////////////////////////////////////////

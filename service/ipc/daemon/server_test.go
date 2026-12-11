@@ -227,8 +227,8 @@ func TestXChatServerIntegration(t *testing.T) {
 	sockPath := filepath.Join(tempDir, "ipc.svc.sock")
 	xchatSock := filepath.Join(tempDir, "xchat.ipc.sock")
 
-	// Start a mock backend xchatd TCP server
-	mockBackend, err := net.Listen("tcp", "127.0.0.1:0")
+	// Start a mock backend xchatd on a UNIX socket
+	mockBackend, err := net.Listen("unix", filepath.Join(tempDir, "xchatd.sock"))
 	if err != nil {
 		t.Fatalf("Failed to listen on mock backend: %v", err)
 	}

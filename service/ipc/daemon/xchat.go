@@ -37,13 +37,17 @@ type XChatBridge struct {
 type XChatServer = XChatBridge
 
 func NewXChatServer(socketPath string, verbose int) *XChatBridge {
-	return NewXChatBridge(socketPath, "127.0.0.1:3838", verbose)
+	return NewXChatBridge(socketPath, "", verbose)
 }
 
+// backendAddr is xchatd's UNIX socket (XCHATD_ADDR); empty means the default.
 func NewXChatBridge(socketPath string, backendAddr string, verbose int) *XChatBridge {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
 		bbsHome = bbs.BBSHome()
+	}
+	if backendAddr == "" {
+		backendAddr = filepath.Join(bbsHome, "run", "xchatd.sock")
 	}
 	return &XChatBridge{
 		socketPath:  socketPath,
@@ -125,7 +129,7 @@ func (s *XChatBridge) dialBackend() (net.Conn, error) {
 	backend := s.backendAddr
 	s.mu.Unlock()
 
-	conn, err := net.DialTimeout("tcp", backend, 200*time.Millisecond)
+	conn, err := net.DialTimeout("unix", backend, 200*time.Millisecond)
 	if err == nil {
 		return conn, nil
 	}
@@ -141,7 +145,7 @@ func (s *XChatBridge) dialBackend() (net.Conn, error) {
 		// Wait for xchatd to bind
 		for i := 0; i < 15; i++ {
 			time.Sleep(50 * time.Millisecond)
-			if retryConn, retryErr := net.DialTimeout("tcp", backend, 200*time.Millisecond); retryErr == nil {
+			if retryConn, retryErr := net.DialTimeout("unix", backend, 200*time.Millisecond); retryErr == nil {
 				return retryConn, nil
 			}
 		}

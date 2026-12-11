@@ -30,9 +30,9 @@
 //#define SELFTESTER
 
 #ifdef SELFTEST
-// 另開 port
-#undef NEW_CHATPORT
-#define NEW_CHATPORT 12333
+// 另開 socket
+#undef XCHATD_ADDR
+#define XCHATD_ADDR BBSHOME "/run/xchatd.selftest.sock"
 // only test 100 secs
 #undef CHAT_INTERVAL
 #define CHAT_INTERVAL 100
@@ -2626,7 +2626,11 @@ start_daemon()
 	close(fd);
     }
 
-    fd = tobind(XCHATD_ADDR);
+    {
+	mode_t old_mask = umask(077);
+	fd = tobind(XCHATD_ADDR);
+	umask(old_mask);
+    }
 
     ld.l_onoff = ld.l_linger = 0;
     if (setsockopt(fd, SOL_SOCKET, SO_LINGER, (char *) &ld, sizeof(ld)) == -1)
@@ -2733,26 +2737,9 @@ reaper()
 
 int selftest_connect(void)
 {
-    struct sockaddr_in sin;
-    struct hostent *h;
-    int cfd;
-
-    if (!(h = gethostbyname("localhost"))) {
-	perror("gethostbyname");
-	return -1;
-    }
-    memset(&sin, 0, sizeof sin);
-#ifdef __FreeBSD__
-    sin.sin_len = sizeof(sin);
-#endif
-    sin.sin_family = PF_INET;
-    memcpy(&sin.sin_addr, h->h_addr, h->h_length);
-    sin.sin_port = htons(NEW_CHATPORT);
-    cfd = socket(sin.sin_family, SOCK_STREAM, 0);
-    if (connect(cfd, (struct sockaddr *) & sin, sizeof sin) != 0) {
+    int cfd = toconnect(XCHATD_ADDR);
+    if (cfd < 0)
 	perror("connect");
-	return -1;
-    }
     return cfd;
 }
 
