@@ -222,23 +222,22 @@ gem_fail(const char *what)
 }
 
 // The directory of this process in tmp/ for the files of gem.svc that the
-// readers, editors and forwarders take.
-static char gem_tmp[PATHLEN];
-
+// readers, editors and forwarders take. Not cached: a forked child has its own.
 static const char *
-gem_tmpdir(void)
+gem_tmpdir_in(char *buf)
 {
-    if (!gem_tmp[0])
-	snprintf(gem_tmp, sizeof(gem_tmp), "%s/gem", scratch_dir());
-    Mkdir(gem_tmp);
-    return gem_tmp;
+    snprintf(buf, _TEMP_PATH_SZ, "%s/gem", scratch_dir());
+    Mkdir(buf);
+    return buf;
 }
+#define gem_tmpdir() gem_tmpdir_in(_TEMP_PATH_BUF)
 
 void
 gem_tmp_release(const char *path)
 {
-    size_t n = strlen(gem_tmp);
-    if (n && strncmp(path, gem_tmp, n) == 0 && path[n] == '/')
+    const char *dir = gem_tmpdir();
+    size_t n = strlen(dir);
+    if (strncmp(path, dir, n) == 0 && path[n] == '/')
 	unlink(path);
 }
 
