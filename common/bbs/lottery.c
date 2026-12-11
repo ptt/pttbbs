@@ -67,7 +67,7 @@ lottery_parse_header(const char *line, unsigned *gen, int64_t *end)
 }
 
 /* When betting on the board's lottery stops, or 0 for no end time (or no
- * lottery). Lotteries held by older binaries have it in .BRD only. */
+ * lottery). */
 time_t
 lottery_end(const boardheader_t *bh)
 {
@@ -81,7 +81,7 @@ lottery_end(const boardheader_t *bh)
     if (fgets(line, sizeof(line), fp))
         lottery_parse_header(line, NULL, &end);
     fclose(fp);
-    return end >= 0 ? end : time4_to_time(bh->deprecated_endgamble);
+    return end > 0 ? end : 0;
 }
 
 int

@@ -531,12 +531,10 @@ deumoney_if_enough(int uid, int money)
  */
 static void build_board_children(void);
 
-// The board's post count, also kept where older binaries read it.
 static void
 set_btotal(int bid, int n)
 {
     getbrt(bid)->total = n;
-    SHM->deprecated_total[bid - 1] = n;
 }
 
 void
@@ -545,14 +543,12 @@ board_set_lastposttime(int bid, time_t t)
     if (bid < 1 || bid > MAX_BOARD)
         return;
     getbrt(bid)->lastposttime = t;
-    SHM->deprecated_lastposttime[bid - 1] = time_to_time4(t);
 }
 
 static void
 set_bottomtotal(int bid, int n)
 {
     getbrt(bid)->n_bottom = n;
-    SHM->deprecated_n_bottom[bid - 1] = n;
 }
 
 void touchbtotal(int bid) {
@@ -570,8 +566,7 @@ _Static_assert(offsetof(SHM_t, bchildren) + sizeof(board_children_t) <=
 #define BRT_BUSY  0x30545242	/* "BRT0" */
 
 /*
- * Sets up SHM->brt once per SHM, from the fields it replaces: it takes the
- * space of the hidden board friend lists, which may still hold their data.
+ * Clears SHM->brt once per SHM (the union space may hold older data).
  */
 void
 board_rt_init(void)
@@ -594,21 +589,6 @@ board_rt_init(void)
     if (__atomic_load_n(&SHM->brt_state, __ATOMIC_ACQUIRE) == BRT_READY)
         return;
     memset(SHM->brt, 0, sizeof(SHM->brt));
-    for (i = 0; i < MAX_BOARD; i++) {
-        boardrt_t *rt = &SHM->brt[i];
-        const boardheader_t *bh = &bcache[i];
-        rt->lastposttime = time4_to_time(SHM->deprecated_lastposttime[i]);
-        rt->SRexpire = time4_to_time(bh->deprecated_SRexpire);
-        rt->perm_reload = time4_to_time(bh->deprecated_perm_reload);
-        memcpy(rt->deprecated_next, SHM->deprecated_bdyn[i].next,
-               sizeof(rt->deprecated_next));
-        memcpy(rt->deprecated_firstchild, SHM->deprecated_bdyn[i].firstchild,
-               sizeof(rt->deprecated_firstchild));
-        rt->deprecated_childcount = bh->deprecated_childcount;
-        rt->nuser = bh->deprecated_nuser;
-        rt->total = SHM->deprecated_total[i];
-        rt->n_bottom = SHM->deprecated_n_bottom[i];
-    }
     __atomic_store_n(&SHM->brt_state, BRT_READY, __ATOMIC_RELEASE);
 }
 
@@ -655,9 +635,6 @@ sort_bcache(void)
     qsort(SHM->bsorted[BRD_GROUP_LL_TYPE_CLASS],
 	  SHM->Bnumber, sizeof(int), cmpboardclass);
 
-    // Older binaries on the same SHM resolve their group links again.
-    for (i = 0; i < SHM->Bnumber; i++)
-	board_reset_legacy_group(i + 1);
     build_board_children();
     SHM->Bbusystate = 0;
 }
@@ -740,22 +717,6 @@ reset_board(int bid) /* XXXbid: from 1 */
     __atomic_store_n(&SHM->busystate_b[bid], 0, __ATOMIC_RELEASE);
 }
 
-// Makes older binaries resolve the group links of bid again (each of them
-// keeps its own copy, in brt, deprecated_bdyn or bcache).
-void
-board_reset_legacy_group(int bid)
-{
-    boardrt_t *rt = getbrt(bid);
-    boardheader_t *bh = getbcache(bid);
-
-    memset(rt->deprecated_firstchild, 0, sizeof(rt->deprecated_firstchild));
-    rt->deprecated_childcount = 0;
-    memset(SHM->deprecated_bdyn[bid - 1].firstchild, 0,
-           sizeof(SHM->deprecated_bdyn[bid - 1].firstchild));
-    memset(bh->deprecated_firstchild, 0, sizeof(bh->deprecated_firstchild));
-    bh->deprecated_childcount = 0;
-}
-
 // Whether bid is listed in its group: a board can't be in itself.
 static int
 in_group(int bid, const boardheader_t *bh)
@@ -797,11 +758,9 @@ build_board_children(void)
             start[k] += start[k - 1];
         for (k = 0; k < n; k++) {
             int bid = SHM->bsorted[type][k] + 1;
-            boardheader_t *bh = &bcache[bid - 1];
-            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh)) {
+            const boardheader_t *bh = &bcache[bid - 1];
+            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh))
                 bids[start[bh->gid]++] = bid;
-                bh->deprecated_parent = bh->gid;
-            }
         }
         memmove(start + 1, start, sizeof(c->start[type]) - sizeof(*start));
         start[0] = 0;
@@ -992,15 +951,11 @@ void
 board_touch_sr(int bid, time_t now_time)
 {
     boardrt_t *rt;
-    boardheader_t *bp;
 
     if (bid < 1 || bid > MAX_BOARD)
         return;
     rt = getbrt(bid);
     rt->SRexpire = now_time > rt->SRexpire ? now_time : rt->SRexpire + 1;
-    bp = getbcache(bid);
-    bp->deprecated_SRexpire = time4_next(bp->deprecated_SRexpire,
-                                         time_to_time4(now_time));
 }
 
 // Tells sessions in the board to check its permissions again.
@@ -1010,7 +965,6 @@ board_touch_perm(int bid, time_t now_time)
     if (bid < 1 || bid > MAX_BOARD)
         return;
     getbrt(bid)->perm_reload = now_time;
-    getbcache(bid)->deprecated_perm_reload = time_to_time4(now_time);
 }
 
 void
@@ -1032,7 +986,6 @@ touchbpostnum(int bid, int delta)
                                         false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
             break;
     } while (1);
-    __atomic_store_n(&SHM->deprecated_total[bid - 1], new_val, __ATOMIC_RELEASE);
 }
 
 int

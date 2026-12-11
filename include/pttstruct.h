@@ -210,18 +210,18 @@ typedef struct boardheader_t { /* 256 bytes */
     uint8_t npolls;		    /* 正舉辦投票 (poll) 數 */
     time4_t deprecated_poll_close_time; /* unused */
     uint32_t level;		    /* 可以看此板的權限 */
-    time4_t deprecated_perm_reload; /* moved to boardrt_t; still written for old binaries */
+    time4_t deprecated_perm_reload; /* moved to boardrt_t, unused */
     int32_t gid;		    /* 看板所屬的類別 ID */
-    int32_t deprecated_next[2];	    /* moved to boardrt_t; still written for old binaries */
-    int32_t deprecated_firstchild[2]; /* moved to boardrt_t; still written for old binaries */
-    int32_t deprecated_parent;	    /* unreliable; still written for old binaries, use gid */
-    int32_t deprecated_childcount;  /* moved to boardrt_t; still written for old binaries */
-    int32_t deprecated_nuser;	    /* moved to boardrt_t; still written for old binaries */
+    int32_t deprecated_next[2];	    /* moved to boardrt_t, unused */
+    int32_t deprecated_firstchild[2]; /* moved to boardrt_t, unused */
+    int32_t deprecated_parent;	    /* unreliable, unused; use gid */
+    int32_t deprecated_childcount;  /* moved to boardrt_t, unused */
+    int32_t deprecated_nuser;	    /* moved to boardrt_t, unused */
     int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */
-    time4_t deprecated_endgamble;   /* moved to ticket.items; still written for old binaries */
+    time4_t deprecated_endgamble;   /* moved to ticket.items, unused */
     user_t moderators[MAX_BMs];     /* board moderators (BM) */
     char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
-    time4_t deprecated_SRexpire;    /* moved to boardrt_t; still written for old binaries */
+    time4_t deprecated_SRexpire;    /* moved to boardrt_t, unused */
     aidu_t  bottom[MAX_BOTTOM_POSTS]; /* 5 * 8 = 40 bytes */
 } PACKSTRUCT boardheader_t;
 _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
@@ -262,7 +262,7 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 /* The bit index of a BRD_* flag, e.g. for str_permboard. */
 #define BRD_INDEX(flag)		__builtin_ctz(flag)
 
-/* The board group links that older binaries read, as in boardrt_t. */
+/* Unused; kept for the SHM layout (was deprecated_BMcache). */
 typedef struct boarddyn_t { /* 16 bytes, the slot of deprecated_BMcache */
     int32_t next[2];		    /* next board in the same gid */
     int32_t firstchild[2];	    /* first child board; 0: to resolve, -1: none */
@@ -275,7 +275,7 @@ typedef struct boardrt_t { /* 64 bytes */
     int64_t lastposttime;	    /* time of the last post */
     int64_t SRexpire;		    /* SR version, see board_touch_sr() */
     int64_t perm_reload;	    /* when the board's permissions last changed */
-    /* Group links of binaries from 0805e2e7f; see board_children(). */
+    /* Unused; kept for the boardrt_t layout. */
     int32_t deprecated_next[2];
     int32_t deprecated_firstchild[2];
     int32_t deprecated_childcount;
@@ -606,7 +606,7 @@ typedef struct {
 
     /* brdshm */
     int     gap_8;
-    boarddyn_t      deprecated_bdyn[MAX_BOARD]; /* moved to brt; still written for old binaries */
+    boarddyn_t      deprecated_bdyn[MAX_BOARD]; /* moved to brt, unused */
     int     gap_9;
     boardheader_t   bcache[MAX_BOARD];
     int     gap_10;
@@ -615,9 +615,9 @@ typedef struct {
     int     gap_12;
     time4_t busystate_b[MAX_BOARD];
     int     gap_13;
-    int     deprecated_total[MAX_BOARD];  /* moved to brt; still written for old binaries */
+    int     deprecated_total[MAX_BOARD];  /* moved to brt, unused */
     int     gap_14;
-    unsigned char  deprecated_n_bottom[MAX_BOARD]; /* moved to brt; still written for old binaries */
+    unsigned char  deprecated_n_bottom[MAX_BOARD]; /* moved to brt, unused */
     int     gap_15;
     union {
         int     deprecated_hbfl[MAX_BOARD][MAX_FRIEND + 1] __attribute__ ((deprecated));
@@ -629,7 +629,7 @@ typedef struct {
         };
     }; /* brt: free since hidden board friends moved to friend.svc */
     int     gap_16;
-    time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt; still written for old binaries */
+    time4_t deprecated_lastposttime[MAX_BOARD]; /* moved to brt, unused */
     int     gap_17;
     time4_t deprecated_Buptime;     /* unused; older binaries read them */
     time4_t deprecated_Btouchtime;

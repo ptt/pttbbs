@@ -138,7 +138,6 @@ int  num_boards(void);
 void addbrd_touchcache(void);
 void reset_board(int bid);
 int  board_children(int gid, int type, int *out, int max);
-void board_reset_legacy_group(int bid);
 void board_set_lastposttime(int bid, time_t t);
 int  getbottomtotal(int bid);
 int  resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],

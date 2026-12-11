@@ -117,7 +117,6 @@ int main(int argc, char *argv[])
 	printf("post_limit_badpost:\t%d\n", b.post_limit_badpost);
 	printf("level:\t%d\n", b.level);
 	printf("gid:\t%d\n", b.gid);
-	printf("deprecated_parent:\t%d\n", b.deprecated_parent);
 
 	/* traverse to find my children */
 	printf("---- children: ---- \n");

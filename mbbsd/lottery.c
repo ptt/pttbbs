@@ -585,11 +585,6 @@ stop_gamble(void)
 	return -1;
     if (r > 0)
 	lottery_mark(currbid, BRD_LOTTERY_CLOSED);
-    if (bp->deprecated_endgamble) {
-	bp->deprecated_endgamble = 0;
-	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-	save_board_header_sys(currbid, bp);
-    }
     return 1;
 }
 
@@ -846,12 +841,6 @@ hold_lottery(void)
 	    lottery_mark(currbid, BRD_LOTTERY_CLOSED);
 	bof_modlog_t log;
 	modlog(currboard, NULL, bof_modlog_init(&log, "樂透截止投注"));
-	if (bp->deprecated_endgamble) {
-	    bp->deprecated_endgamble = 0;
-	    assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-	    save_board_header(currbid, bp);
-
-	}
 	return FULLUPDATE;
     }
     if (dashf(fn_ticket_end)) {
@@ -908,13 +897,6 @@ hold_lottery(void)
     if (lottery_in_progress(currboard)) {
 	why = "其他板主已在處理樂透，請稍後再試";
 	goto give_up;
-    }
-    // No lottery, so no end time: a past one left behind could close this
-    // lottery as it goes live.
-    if (bp->deprecated_endgamble) {
-	bp->deprecated_endgamble = 0;
-	assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-	save_board_header(currbid, bp);
     }
     lottery_form_t form = { .price = 100 };
     if (vform_run(&lottery_form_def, &form, NULL) <= 0)
@@ -993,12 +975,6 @@ hold_lottery(void)
     /* 設定完才把檔名改過來 */
     if (live) {
 	unlink(fn_setup);
-	// The end time only once live.
-	if (bp->deprecated_endgamble != endgamble) {
-	    bp->deprecated_endgamble = endgamble;
-	    assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-	    save_board_header(currbid, bp);
-	}
 	bof_modlog_t log;
 	modlog(currboard, NULL, bof_modlog_init(&log, "舉辦樂透"));
     }
@@ -1092,7 +1068,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
     if (!price)
 	return 0;
     if (end < 0)
-	end = time4_to_time(bh->deprecated_endgamble);
+	end = 0;
 
     setbpath(fn, bh->brdname);
     *e = (lottery_entry_t) {

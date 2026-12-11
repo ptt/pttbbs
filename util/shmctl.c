@@ -97,7 +97,6 @@ int utmpnum(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 #define GV_ENTRY(gv, f) { #gv, #f, offsetof(SHM_t, gv.e.f) + \
     0 * sizeof(char[sizeof(((SHM_t *)0)->gv.e.f) == sizeof(int) ? 1 : -1]) }
 #pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 static const struct {
     const char  *gv;
     const char  *name;
@@ -106,13 +105,11 @@ static const struct {
     GV_ENTRY(GV1, dymaxactive),
     GV_ENTRY(GV1, toomanyusers),
     GV_ENTRY(GV1, noonlineuser),
-    GV_ENTRY(GV1, deprecated_now),
     GV_ENTRY(GV1, nWelcomes),
     GV_ENTRY(GV1, shutdown),
 
     GV_ENTRY(GV2, site_version),
 };
-#pragma GCC diagnostic pop
 #undef GV_ENTRY
 
 _Static_assert(sizeof(((SHM_t *)0)->GV1) == 256 * sizeof(int), "GV1 overflow");
@@ -221,7 +218,6 @@ int listbrd(int argc, char **argv)
         printf("post_limit_badpost:\t%d\n", b.post_limit_badpost);
         printf("level:\t%d\n", b.level);
         printf("gid:\t%d\n", b.gid);
-        printf("deprecated_parent:\t%d\n", b.deprecated_parent);
         printf("children:\t%d\n",
                board_children(di, BRD_GROUP_LL_TYPE_NAME, NULL, 0));
         printf("nuser:\t%d\n", getbrt(di)->nuser);

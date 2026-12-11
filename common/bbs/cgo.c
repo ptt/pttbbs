@@ -344,7 +344,6 @@ utmp_update(void)
         for (i = 0; i < SHM->Bnumber; i++) {
             if (SHM->bcache[i].brdname[0] != 0) {
                 SHM->brt[i].nuser = nusers[i];
-                SHM->bcache[i].deprecated_nuser = nusers[i];
                 if (nusers[i] > 1 &&
                     (top < MAX_HOTBOARDS || nusers[i] > last) &&
                     IS_BOARD(&SHM->bcache[i]) &&
