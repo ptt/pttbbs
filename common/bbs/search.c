@@ -98,14 +98,18 @@ typedef struct {
 static int
 in_bbshome(void)
 {
-    static struct stat home;
+    static dev_t home_dev;
+    static ino_t home_ino;
     static int known;
-    struct stat cwd;
+    struct stat st;
 
-    if (!known)
-        known = stat(BBSHOME, &home) == 0 ? 1 : -1;
-    return known > 0 && stat(".", &cwd) == 0 &&
-        cwd.st_dev == home.st_dev && cwd.st_ino == home.st_ino;
+    if (!known) {
+        known = stat(BBSHOME, &st) == 0 ? 1 : -1;
+        home_dev = st.st_dev;
+        home_ino = st.st_ino;
+    }
+    return known > 0 && stat(".", &st) == 0 &&
+        st.st_dev == home_dev && st.st_ino == home_ino;
 }
 
 /*
