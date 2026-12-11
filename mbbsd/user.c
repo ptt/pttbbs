@@ -562,9 +562,6 @@ static const CustomItem items[] = { {
         .flag =  UF_MOUSE,
 #endif
     }, {
-        .desc = "PAGER      使用OFO水球模式",
-        .flag =  UF_WMSG_OFO,
-    }, {
         .desc = "COMMENT    留言色彩主題",
         .getter = comment_theme_getter,
         .setter = comment_theme_setter,

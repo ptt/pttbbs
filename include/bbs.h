@@ -56,6 +56,7 @@ extern "C" {
 #include "gem.h"
 #include "mailbox.h"
 #include "proto.h"
+#include "chat.h"
 #include "fnv_hash.h"
 #include "convert.h"
 

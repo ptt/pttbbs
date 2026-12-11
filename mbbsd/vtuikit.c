@@ -1486,7 +1486,7 @@ vgetstring_sz(char *_buf, size_t bufsz, int len, int flags, const char *defstr, 
 	    // XXX make this call only once? or not?
 	    clrtoeol();
 	}
-	c = vkey();
+	c = (flags & VGET_EV_WMSG) ? vkey_ex(VKEY_EV_WMSG) : vkey();
 
 	// callback: peek
 	if (_vgetcbhandler(cb.peek, &abort, c, &rt, instance))

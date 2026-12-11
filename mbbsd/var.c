@@ -275,24 +275,6 @@ int             automargins = 1;
 /* io.c */
 time4_t         now;
 int             KEY_ESC_arg;
-int             watermode = -1;
-int             wmofo = NOTREPLYING;
-/*
- * WMSG_UI_IS(WMSG_UI_NEW):
- * ????????????????????
- * Ptt 水球回顧   (FIXME: guessed by scw)
- * watermode = -1 沒在回水球
- *           = 0   在回上一顆水球  (Ctrl-R)
- *           > 0   在回前 n 顆水球 (Ctrl-R Ctrl-R)
- *
- * WMSG_UI_IS(WMSG_UI_OFO)  by in2
- * wmofo     = NOTREPLYING     沒在回水球
- *           = REPLYING        正在回水球
- *           = RECVINREPLYING  回水球間又接到水球
- *
- * wmofo     >=0  時收到水球將只顯示, 不會到water[]裡,
- *                待回完水球的時候一次寫入.
- */
 
 
 /* cache.c */
@@ -311,10 +293,8 @@ char            real_name[IDLEN + 1];
 /* mbbsd.c */
 char            fromhost[STRLEN] = "\0";
 char            from_cc[STRLEN] = "\0";
-char            water_usies = 0;
 char            is_first_login_of_today = 0;
 char            is_login_ready = 0;
-water_t         *water, *swater[WB_OFO_USER_NUM], *water_which;
 
 /* screen.c */
 #define SCR_COLS        ANSILINELEN

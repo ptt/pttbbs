@@ -194,10 +194,6 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 
 #define WMSG_MODES 	(5)
 
-#define WMSG_UI_NEW	    0x00000000  // default (merged WMSG_UI_ORIG into WMSG_UI_NEW)
-#define WMSG_UI_LEGACY	    0x00000001  // legacy value (was: NEW) that should be removed soon.
-#define WMSG_UI_OFO	    0x00000002
-
 /* stuff.c: show_file */
 #define SHOWFILE_RAW	     (0x00)
 #define SHOWFILE_ALLOW_COLOR (0x01) // ESC [ ... m

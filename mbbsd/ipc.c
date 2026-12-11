@@ -10,7 +10,7 @@ mbbsd_ipc_handler(const ipc_hdr_t *hdr, const void *payload)
 
     switch (hdr->type) {
     case IPC_TYPE_WMSG_DELIVER:
-        return wmsg_on_deliver((const ipc_wmsg_t *)payload);
+        return chat_on_write_deliver((const ipc_wmsg_t *)payload);
 
     case IPC_TYPE_LIVE_COMMENT: {
         const ipc_pubsub_t *ps = (const ipc_pubsub_t *)payload;

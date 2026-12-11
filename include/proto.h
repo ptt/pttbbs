@@ -228,10 +228,6 @@ char *get_restriction_reason(
         unsigned int limits_badpost,
         size_t sz_msg, char *msg);
 
-/* ccw (common chat window) */
-int ccw_talk(int fd, int destunum);	// common chat window: private talk
-int ccw_chat(int fd);			// common chat window: chatroom
-
 /* comments */
 #ifdef USE_COMMENTD
 struct CommentsBodyReq;
@@ -450,31 +446,6 @@ void oflush(void);
 void obegin_frame(void);
 void oend_frame(void);
 
-// wmsg hotkeys processor
-void wmsg_init_hooks(void);
-
-/* BBS: a kind of recipient whose water balls are not plain user to user
- * (the angel: angel.c). It owns its WMSG_* flags and msgmodes; wmsg.c asks
- * it wherever those differ. Every hook must be set. */
-typedef struct wmsg_resolver_t {
-    int (*flag_msgmode)(int flag);       /* sent as; -1: not its flag */
-    bool (*owns_msgmode)(int msgmode);
-    bool (*interactive)(int flag);       /* asks for the text */
-    /* Replying to msgmode (by the session's userid; NULL: by msgmode
-     * alone): the flag, and the prompt. */
-    int (*reply)(int msgmode, const char *userid, bool confirm,
-                 const char **prompt);
-    const char *(*sender_userid)(const msgque_t *msg);  /* NULL: unknown */
-    const char *(*color)(int msgmode);   /* NULL: as any wmsg */
-    void (*tab_name)(const water_t *w, char *buf, size_t sz);
-    bool (*same_session)(const water_t *w, const msgque_t *msg);
-    userinfo_t *(*find)(int flag, pid_t pid);  /* NULL: by userid */
-    bool (*valid)(int flag, const char *destid, const userinfo_t *uin);
-    bool (*rejected)(int flag, userinfo_t *uin);
-    void (*from_id)(int flag, char *buf, size_t sz);  /* shown as */
-    void (*sent)(int flag, userinfo_t *uin, int res);
-} wmsg_resolver_t;
-void wmsg_register_resolver(const wmsg_resolver_t *r);
 void talk_init_hooks(void);
 
 #include "ipc.h"
@@ -651,14 +622,7 @@ bool parse_mail_address(const char *addr, char *out_userid, size_t out_userid_le
 
 /* mbbsd */
 uint32_t get_client_code(void);
-void show_msg(int save, const msgque_t *msg);
-void wmsg_queue_clear(void);
-void write_request (int sig);
 int  mbbsd_ipc_handler(const ipc_hdr_t *hdr, const void *payload);
-int  wmsg_on_deliver(const ipc_wmsg_t *w);
-void wmsg_set_nonmodal(bool on);
-unsigned wmsg_history_seq(void);
-bool wmsg_history_next(unsigned *seq, char *buf, size_t sz);
 int  talk_on_request(const ipc_talk_t *t);
 void ipc_init(const char *userid, pid_t pid, int uslot);
 void mkuserdir(const char *userid);
@@ -688,7 +652,6 @@ void abort_block_wait_end(const sigset_t *saved) GCC_NONNULL(1);
 	    abort_block_violation("input", __FILE__, __LINE__); \
     } while (0)
 void u_exit(const char *mode);
-void talk_request(int sig);
 int establish_talk_connection(const userinfo_t *uip);
 void my_talk(userinfo_t * uin, int fri_stat, char defact);
 int query_file_money(const fileheader_t *pfh);
@@ -1076,25 +1039,16 @@ int TagCount();
 #define isvisible(me, uentp) \
         (isvisible_stat(currutmp, uentp, friend_stat(me, uentp)))
      
-int iswritable_stat(const userinfo_t *uentp, int fri_stat);
-int can_send_wmsg(void);
 int isvisible_stat(const userinfo_t * me, const userinfo_t * uentp, int fri_stat);
-int cmpwatermtime(const void *a, const void *b);
-void ofo_my_write(void);
-void check_water_init(void);
 const char *modestring(const userinfo_t * uentp, int simple);
 int t_users(void);
-int my_write(pid_t pid, const char *hint, const char *id, int flag, userinfo_t *) EXCLUDES_ABORT_BLOCK;
 void talkreply(void);
-int wmsg_toggle_mode(void);
 int t_query(void);
 int t_talk(void);
 int t_chat(void);
-int wmsg_show_log(void);
 int my_query(const char *uident);
 int isvisible_uid(int tuid);
 int friend_stat(const userinfo_t *me, const userinfo_t * ui);
-int call_in(const userinfo_t *uentp, int fri_stat);
 int make_connection_to_somebody(userinfo_t *uin, int timeout);
 int query_online(const char *userid);
 

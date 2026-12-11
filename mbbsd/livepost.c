@@ -320,7 +320,7 @@ live_flush_wmsg(live_view_t *v)
 {
     char buf[ANSILINELEN];
 
-    while (wmsg_history_next(&v->wmsg_seq, buf, sizeof(buf))) {
+    while (chat_history_next(&v->wmsg_seq, buf, sizeof(buf))) {
         live_next_row(v);
         outs(buf);
         outs(ANSI_RESET);
@@ -425,8 +425,8 @@ live_run(const live_ctx_t *live, const char *fpath,
     v.synced = shown;
     v.cmt = live->cmt;
     /* Only wmsg from now on; they are not modal while we are here. */
-    v.wmsg_seq = wmsg_history_seq();
-    wmsg_set_nonmodal(true);
+    v.wmsg_seq = chat_history_seq();
+    chat_set_nonmodal(true);
     syncnow();
     v.start = now;
     live_print_banner(&v);
@@ -501,7 +501,7 @@ live_run(const live_ctx_t *live, const char *fpath,
         }
     }
 
-    wmsg_set_nonmodal(false);
+    chat_set_nonmodal(false);
     ipc_unsub(s_live.bid, aidu_raw(s_live.aid));
     s_live.active = false;
     live_provider_free();

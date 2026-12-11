@@ -13,7 +13,7 @@ COREOBJS  := bbs.o gem.o read.o board.o readmarks.o mail.o record.o fav.o \
 ABUSEOBJS := captcha.o contentcheck.o
 ACCOBJS   := user.o acl.o register.o passwd.o emaildb.o
 NETOBJS   := mbbsd.o io.o term.o telnet.o ipc.o
-TALKOBJS  := friend.o talk.o ccw.o wmsg.o
+TALKOBJS  := friend.o talk.o chat.o
 UTILOBJS  := stuff.o kaede.o convert.o name.o syspost.o cache.o cal.o tag.o \
 	     site.o
 UIOBJS    := menu.o vtuikit.o psb.o vform.o

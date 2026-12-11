@@ -1039,7 +1039,7 @@ static const menuitem_t talklist[] = {
 	.default_enter = 'L',
     },
 #endif
-    {wmsg_show_log, 0,          "Display       顯示上幾次熱訊"},
+    {chat_show_log, 0,          "Display       顯示上幾次熱訊"},
     {NULL, 0, NULL}
 };
 

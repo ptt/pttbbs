@@ -600,7 +600,7 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 		break;
 	    case SIG_TALK:
 	    default:
-		ccw_talk(msgsock, currutmp->destunum);
+		chat_ui_talk(msgsock, currutmp->destunum);
 		setutmpmode(XINFO);
 		break;
 	    }
@@ -1572,14 +1572,14 @@ userlist_cmd_query_input(cmd_ctx_t *ctx) {
 
 static int
 userlist_cmd_review(cmd_ctx_t *ctx) {
-    wmsg_show_log();
+    chat_show_log();
     ctx->reload = true;
     return 0;
 }
 
 static int
 userlist_cmd_pager(cmd_ctx_t *ctx) {
-    wmsg_toggle_mode();
+    chat_toggle_mode();
     ctx->reload = true;
     return 0;
 }
@@ -1968,7 +1968,7 @@ establish_talk_connection(const userinfo_t *uip)
 {
     int                    a = -1;
 
-    wmsg_queue_clear();
+    chat_queue_clear();
     if (!ipc_is_connected()) {
         ipc_check_reconnect();
     }
@@ -2082,7 +2082,7 @@ talkreply(void)
 	    break;
 	case SIG_TALK:
 	default:
-	    ccw_talk(a, currutmp->destunum);
+	    chat_ui_talk(a, currutmp->destunum);
 	    setutmpmode(XINFO);
 	    break;
 	}
@@ -2141,7 +2141,7 @@ t_chat(void)
     syncnow();
     lastEnter = now;
 
-    return ccw_chat(fd);
+    return chat_ui_chatroom(fd);
 }
 
 /* ----------------------------------------------------- */

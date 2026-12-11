@@ -222,7 +222,7 @@ bbs_cmd_ctrl_u(cmd_ctx_t *ctx) {
 
 static int
 bbs_cmd_ctrl_r(cmd_ctx_t *ctx) {
-    ofo_my_write();
+    chat_ui_write();
     ctx->redraw = true;
     return 0;
 }

@@ -511,15 +511,6 @@ typedef struct userinfo_t {
 
 } userinfo_t;
 
-typedef struct water_t {
-    pid_t   pid;
-    char    userid[IDLEN + 1];
-    int     top, count;
-    msgque_t        msg[MAX_REVIEW];
-    char            last_write[STRLEN]; // "To xxx: ..." sent last, kept out of msg[]
-    userinfo_t      *uin;     // Ptt:這可以取代alive
-} water_t;
-
 /* What scr_dump() saved and scr_restore() puts back and frees. A capability
  * for the analysis (thread_safety_analysis.h), so a backup restored twice
  * (a double free) or not at all (a leak) on some path doesn't compile. */

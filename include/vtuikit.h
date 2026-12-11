@@ -107,6 +107,7 @@ extern struct abort_block_cap abort_block;
 #define VGET_ASCII_ONLY		(0x10)
 #define VGET_NO_NAV_EDIT	(0x40)	// disable LEFT/RIGHT/HOME/END/DEL
 #define VGET_PASSWORD           (0x80)  // show only '*'
+#define VGET_EV_WMSG            (0x100) // wake up on I_EV_WMSG via vkey_ex()
 
 #define VGETSET_DUMB_TERM		(VGET_NO_NAV_EDIT)
 #define VGETSET_NOECHO		        (VGET_NOECHO | VGET_ASCII_ONLY | VGETSET_DUMB_TERM)
