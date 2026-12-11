@@ -216,14 +216,10 @@ func TestSearchServiceEndToEnd(t *testing.T) {
 	if incTotal != 4 || !reflect.DeepEqual(incIndices, expectedInc) {
 		t.Fatalf("Incremental tail scan mismatch: got total=%d indices=%v, want %v", incTotal, incIndices, expectedInc)
 	}
-	// Incremental reuse requires SHM (SRexpire) to detect in-place edits.
-	if wantInc := int64(0); SHMReady() {
-		wantInc = 1
-		if svc.incrementalUpdates.Load() != wantInc {
-			t.Fatalf("Expected incrementalUpdates=%d, got %d", wantInc, svc.incrementalUpdates.Load())
-		}
-	} else if svc.incrementalUpdates.Load() != wantInc {
-		t.Fatalf("Expected incrementalUpdates=1, got %d", svc.incrementalUpdates.Load())
+	// Keywords do not need SRexpire (predsRequireSRExpire), so the tail is
+	// scanned onto the cached result with or without SHM.
+	if got := svc.incrementalUpdates.Load(); got != 1 {
+		t.Fatalf("Expected incrementalUpdates=1, got %d", got)
 	}
 
 	// 6. AID Lookup Cache: positive lookup (M.1700000005.A.005 -> recno 5)
