@@ -87,8 +87,7 @@ void modlog_police(const char *bname, const char *reason, const bof_modlog_t *m)
 int modlog_ask_reason(const char *bname, int y, char *reason, size_t sz) EXCLUDES_ABORT_BLOCK;
 int modlog_police_ask_reason(const char *bname, int y, char *reason, size_t sz) EXCLUDES_ABORT_BLOCK;
 int modlog_ask_reason_list(const char *bname, int y, char *reason, size_t sz,
-                           const char *title, const char *fn,
-                           const char * const *defaults,
+                           const char *fn, const char * const *defaults,
                            int ndefaults) EXCLUDES_ABORT_BLOCK;
 int modlog_preview(int y, const char *bname, const char *reason,
                    const bof_modlog_t *m);

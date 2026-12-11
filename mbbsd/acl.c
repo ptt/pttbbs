@@ -219,7 +219,6 @@ ui_mute_user_for_board(const char *uid, const char *board) {
     // maybe race condition here, but fine.
     if (modlog_ask_reason_list(
             board, y+4, reason, BAKUMAN_REASON_LEN,
-            "請選取理由：(在選項上按e可修改預設值, 也可按o輸入一次性理由)",
             FN_MUTE_REASONS, mute_reasons_default,
             ARRAY_SIZE(mute_reasons_default)) < 0)
         return -1;
@@ -847,11 +846,15 @@ modlog_ask_reason(const char *bname, int y, char *reason, size_t sz)
 
 // The usual reasons a board keeps in a file, one per line, for
 // modlog_ask_reason_list() to pick by number. Lines past these are kept
-// but not shown.
+// but not shown, except a MODLOG_LIST_MODE line: whether to start with
+// the list ("menu") or with typing one ("line", also when there is none).
 #define MODLOG_LIST_MAX (9)
-// A blank line, the title, the reasons, the line to type another, a blank
-// line and what will be recorded.
-#define MODLOG_LIST_LINES (2 + MODLOG_LIST_MAX + 2 + 3)
+#define MODLOG_LIST_MODE "#mode="
+#define MODLOG_LIST_MENU "menu"
+#define MODLOG_LIST_LINE "line"
+// A blank line, the prompt, the reasons, a blank line and what will be
+// recorded.
+#define MODLOG_LIST_LINES (2 + MODLOG_LIST_MAX + 1 + 3)
 
 // Makes s one line without colors, as bof_modlog_*() do with values.
 static void
@@ -864,11 +867,12 @@ modlog_strip(char *s)
     }
 }
 
-// Reads the first MODLOG_LIST_MAX lines of path into reasons. Returns
-// false if there is no such file.
+// Reads the first MODLOG_LIST_MAX lines of path into reasons, and the
+// mode into *menu. Returns false if there is no such file.
 static bool
 modlog_read_reasons(const char *path,
-                    char reasons[MODLOG_LIST_MAX][MODLOG_REASON_LEN])
+                    char reasons[MODLOG_LIST_MAX][MODLOG_REASON_LEN],
+                    bool *menu)
 {
     char line[ANSILINELEN];
     FILE *fp = fopen(path, "r");
@@ -876,12 +880,18 @@ modlog_read_reasons(const char *path,
 
     if (!fp)
         return false;
-    while (i < MODLOG_LIST_MAX && fgets(line, sizeof(line), fp)) {
+    while (fgets(line, sizeof(line), fp)) {
         // The rest of a line too long for the buffer.
         if (!strchr(line, '\n')) {
             int c;
             while ((c = fgetc(fp)) != EOF && c != '\n')
                 ;
+        }
+        if (i >= MODLOG_LIST_MAX) {
+            if (!strncmp(line, MODLOG_LIST_MODE, strlen(MODLOG_LIST_MODE)))
+                *menu = !strncmp(line + strlen(MODLOG_LIST_MODE),
+                                 MODLOG_LIST_MENU, strlen(MODLOG_LIST_MENU));
+            continue;
         }
         storage_to_mb(line, line, sizeof(line));
         modlog_strip(line);
@@ -894,15 +904,17 @@ modlog_read_reasons(const char *path,
     return true;
 }
 
-// Writes reasons to path as its first MODLOG_LIST_MAX lines, keeping the
-// lines after them. Returns 0 on success.
+// Writes reasons to path as its first MODLOG_LIST_MAX lines and the mode
+// after them, keeping the other lines after them. Returns 0 on success.
 static int
 modlog_write_reasons(const char *path,
-                     char reasons[MODLOG_LIST_MAX][MODLOG_REASON_LEN])
+                     char reasons[MODLOG_LIST_MAX][MODLOG_REASON_LEN],
+                     bool menu)
 {
     char tmp[PATHLEN], line[ANSILINELEN];
     FILE *in, *out;
-    int n, skipped = 0, ret = 0;
+    int skipped = 0, ret = 0;
+    bool bol = true, skip = false;
 
     snprintf(tmp, sizeof(tmp), "%s.%d", path, (int)getpid());
     if (!(out = fopen(tmp, "w")))
@@ -914,22 +926,20 @@ modlog_write_reasons(const char *path,
                 skipped++;
         }
     }
-    // All of them if lines follow, to keep their places; otherwise up to
-    // the last one given.
-    int c = in ? fgetc(in) : EOF;
-    if (c != EOF) {
-        ungetc(c, in);
-        n = MODLOG_LIST_MAX;
-    } else {
-        for (n = MODLOG_LIST_MAX; n > 0 && !*reasons[n - 1]; n--)
-            ;
-    }
-    for (int i = 0; i < n; i++) {
+    // All of them, empty or not, for the mode to be past them.
+    for (int i = 0; i < MODLOG_LIST_MAX; i++) {
         mb_to_storage(reasons[i], line, sizeof(line));
         fprintf(out, "%s\n", line);
     }
-    while (in && fgets(line, sizeof(line), in))
-        fputs(line, out);
+    fprintf(out, MODLOG_LIST_MODE "%s\n",
+            menu ? MODLOG_LIST_MENU : MODLOG_LIST_LINE);
+    while (in && fgets(line, sizeof(line), in)) {
+        if (bol)
+            skip = !strncmp(line, MODLOG_LIST_MODE, strlen(MODLOG_LIST_MODE));
+        bol = strchr(line, '\n') != NULL;
+        if (!skip)
+            fputs(line, out);
+    }
     if (in)
         fclose(in);
     if (fclose(out) != 0 || Rename(tmp, path) != 0)
@@ -947,7 +957,9 @@ typedef struct {
     size_t sz;
     int cur;            // the reason highlighted
     int yp;             // the line of the first reason
-    int yo;             // the line to type another
+    bool menu;          // picking from the list, not typing one
+    bool saved_menu;    // the mode in the file
+    bool to_line;       // asked to type one instead
 } reason_list_t;
 
 static int
@@ -987,8 +999,10 @@ reason_list_cmd_edit(cmd_ctx_t *ctx)
     trim(buf);
     if (strcmp(buf, r) != 0) {
         strlcpy(r, buf, MODLOG_REASON_LEN);
-        if (modlog_write_reasons(rl->path, rl->reasons) != 0)
+        if (modlog_write_reasons(rl->path, rl->reasons, rl->menu) != 0)
             vmsg("無法儲存理由，請稍候再試。");
+        else
+            rl->saved_menu = rl->menu;
     }
     return 0;
 }
@@ -1006,12 +1020,10 @@ reason_list_cmd_pick(cmd_ctx_t *ctx)
 }
 
 static int
-reason_list_cmd_other(cmd_ctx_t *ctx)
+reason_list_cmd_line(cmd_ctx_t *ctx)
 {
     reason_list_t *rl = (reason_list_t *)ctx->priv;
-    getdata(rl->yo, 0, "請輸入理由(空白返回): ", rl->reason, rl->sz, DOECHO);
-    trim(rl->reason);
-    move(rl->yo, 0); clrtoeol();
+    rl->to_line = true;
     return 0;
 }
 
@@ -1050,12 +1062,14 @@ static const cmd_t reason_list_cmds[] = {
     { KEY_ENTER, "確定", "使用反白的理由(空的則編輯)", reason_list_cmd_pick, 0,
       CMD_PRIO_MAX },
     { KEY_LF, NULL, NULL, reason_list_cmd_pick, 0, CMD_PRIO_NONE },
-    { 'e', "編輯並儲存", "編輯反白的理由，存為看板的常用理由",
+    { Ctrl('E'), "編輯並儲存", "編輯反白的理由，存為看板的常用理由",
       reason_list_cmd_edit, 0, CMD_PRIO_HIGH },
+    { 'e', NULL, NULL, reason_list_cmd_edit, 0, CMD_PRIO_NONE },
     { 'E', NULL, NULL, reason_list_cmd_edit, 0, CMD_PRIO_NONE },
-    { 'o', "其他(不儲存)", "輸入只用這一次的理由", reason_list_cmd_other, 0,
-      CMD_PRIO_HIGH },
-    { 'O', NULL, NULL, reason_list_cmd_other, 0, CMD_PRIO_NONE },
+    { KEY_TAB, "手動輸入", "改為直接輸入理由(不儲存)", reason_list_cmd_line,
+      0, CMD_PRIO_HIGH },
+    { 'o', NULL, NULL, reason_list_cmd_line, 0, CMD_PRIO_NONE },
+    { 'O', NULL, NULL, reason_list_cmd_line, 0, CMD_PRIO_NONE },
     { '1', "選擇", "反白第 1-9 個理由", reason_list_cmd_num, 0,
       CMD_PRIO_NAV },
     { '2', NULL, NULL, reason_list_cmd_num, 0, CMD_PRIO_NONE },
@@ -1081,66 +1095,118 @@ static const cmd_t reason_list_cmds[] = {
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
-// Asks for the reason of a moderation action on the board like
-// modlog_ask_reason(), picking one of the usual reasons the board keeps
-// in its file fn (or defaults if there is none), listed below title.
-// Moderators may edit them, which is saved to fn, or type another for
-// this time only. The keys are in the action bar, with h for help.
-// Returns the line for modlog_preview(), or -1 if no reason was given.
-int
-modlog_ask_reason_list(const char *bname, int y, char *reason, size_t sz,
-                       const char *title, const char *fn,
-                       const char * const *defaults, int ndefaults)
+static int
+reason_line_peek(int key, VGET_RUNTIME *prt GCC_UNUSED, void *instance)
+{
+    if (key != KEY_TAB)
+        return VGETCB_NONE;
+    *(bool *)instance = true;
+    return VGETCB_END;
+}
+
+// Asks to type the reason, at line y; typed is kept for coming back.
+// Returns true if asked for the list instead.
+static bool
+reason_list_line(reason_list_t *rl, int y, const char *bname, char *typed)
+{
+    VGET_CALLBACKS cbs = { .peek = reason_line_peek };
+    char def[MODLOG_REASON_LEN];
+    bool to_menu = false;
+
+    move(y, 0); clrtobot();
+    mvouts(y + 1, 0, "請輸入理由：（可按 TAB 進入選單模式）");
+    modlog_print_how(y + 4, bname, false, false);
+    strlcpy(def, typed, sizeof(def));
+    move(y + 2, 2);
+    vgetstring_sz(typed, MODLOG_REASON_LEN, rl->sz, VGET_DEFAULT, def, &cbs,
+                  &to_menu);
+    if (!to_menu) {
+        strlcpy(rl->reason, typed, rl->sz);
+        trim(rl->reason);
+    }
+    return to_menu;
+}
+
+// Asks to pick the reason from the list, below line y. Returns true if
+// asked to type one instead.
+static bool
+reason_list_menu(reason_list_t *rl, int y, const char *bname)
 {
     static const cmd_layer_t layers[] = {
         { reason_list_cmds, NULL },
         { NULL, NULL }
     };
     static const char caption[] = "選擇理由";
+    char (*reasons)[MODLOG_REASON_LEN] = rl->reasons;
+
+    move(y, 0); clrtobot();
+    mvouts(y + 1, 0, "請選取理由：（可按 ^E 編輯選項，TAB 改為直接手動輸入）");
+    rl->yp = y + 2;
+    modlog_print_how(rl->yp + MODLOG_LIST_MAX + 1, bname, false, false);
+
+    rl->to_line = false;
+    while (!*rl->reason) {
+        for (int i = 0; i < MODLOG_LIST_MAX; i++) {
+            // Also marked with '>', for monochrome terminals.
+            move(rl->yp + i, 0); clrtoeol();
+            prints(i == rl->cur ? ANSI_REVERSE "> %d. %s " ANSI_RESET :
+                   "  %d. %s ", i + 1, *reasons[i] ? reasons[i] : "(空)");
+        }
+        vs_cmd_bar(VS_FOOTER, caption, layers);
+        move(rl->yp + rl->cur, 0);
+
+        cmd_ctx_t cctx = {
+            .key = vkey(),
+            .curr = rl->cur,
+            .total = MODLOG_LIST_MAX,
+            .header_lines = rl->yp,
+            .visible_rows = MODLOG_LIST_MAX,
+            .on_select = reason_list_on_select,
+            .priv = rl,
+        };
+        cmd_dispatch_layers(layers, &cctx, caption);
+        if (rl->to_line)
+            return true;
+        if (cctx.quit)
+            break;
+    }
+    return false;
+}
+
+// Asks for the reason of a moderation action on the board like
+// modlog_ask_reason(), either typed or picked from the usual reasons the
+// board keeps in its file fn (or defaults if there is none); Tab switches.
+// Moderators may edit the reasons, which is saved to fn, as is which way
+// was used last. The keys of the list are in the action bar, h for help.
+// Returns the line for modlog_preview(), or -1 if no reason was given.
+int
+modlog_ask_reason_list(const char *bname, int y, char *reason, size_t sz,
+                       const char *fn, const char * const *defaults,
+                       int ndefaults)
+{
     char reasons[MODLOG_LIST_MAX][MODLOG_REASON_LEN] = {{0}};
-    char path[PATHLEN];
-    reason_list_t rl = { reasons, path, reason, sz, 0, 0, 0 };
+    char path[PATHLEN], typed[MODLOG_REASON_LEN] = "";
+    reason_list_t rl = { .reasons = reasons, .path = path, .reason = reason,
+                         .sz = sz };
 
     if (sz > MODLOG_REASON_LEN)
         rl.sz = sz = MODLOG_REASON_LEN;
     setbfile(path, bname, fn);
-    if (!modlog_read_reasons(path, reasons)) {
+    if (!modlog_read_reasons(path, reasons, &rl.menu)) {
         for (int i = 0; i < ndefaults && i < MODLOG_LIST_MAX; i++)
             strlcpy(reasons[i], defaults[i], sizeof(reasons[i]));
     }
+    rl.saved_menu = rl.menu;
 
     // Above the action bar.
     y = modlog_ask_fit(y, MODLOG_LIST_LINES, b_lines - 1);
-    move(y, 0); clrtobot();
-    mvouts(y + 1, 0, title);
-    rl.yp = y + 2;
-    rl.yo = rl.yp + MODLOG_LIST_MAX;
-    modlog_print_how(rl.yo + 2, bname, false, false);
-
     reason[0] = '\0';
-    while (!*reason) {
-        for (int i = 0; i < MODLOG_LIST_MAX; i++) {
-            // Also marked with '>', for monochrome terminals.
-            move(rl.yp + i, 0); clrtoeol();
-            prints(i == rl.cur ? ANSI_REVERSE "> %d. %s " ANSI_RESET :
-                   "  %d. %s ", i + 1, *reasons[i] ? reasons[i] : "(空)");
-        }
-        vs_cmd_bar(VS_FOOTER, caption, layers);
-        move(rl.yp + rl.cur, 0);
-
-        cmd_ctx_t cctx = {
-            .key = vkey(),
-            .curr = rl.cur,
-            .total = MODLOG_LIST_MAX,
-            .header_lines = rl.yp,
-            .visible_rows = MODLOG_LIST_MAX,
-            .on_select = reason_list_on_select,
-            .priv = &rl,
-        };
-        cmd_dispatch_layers(layers, &cctx, caption);
-        if (cctx.quit)
-            break;
-    }
+    while (rl.menu ? reason_list_menu(&rl, y, bname) :
+           reason_list_line(&rl, y, bname, typed))
+        rl.menu = !rl.menu;
+    // Saving the reasons edited in the list saved the mode too.
+    if (rl.menu != rl.saved_menu)
+        modlog_write_reasons(path, reasons, rl.menu);
 
     // Only the reason picked is left, with how it will be recorded.
     move(y, 0); clrtobot();

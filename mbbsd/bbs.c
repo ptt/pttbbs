@@ -3962,9 +3962,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
         // Picked from the usual reasons the board keeps (like the removal
         // reasons of Reddit), or else remove_reasons_default.
         y = modlog_ask_reason_list(bp->brdname, y, log_reason,
-                                   sizeof(log_reason),
-                                   "請選取理由：(在選項上按e可修改預設值, 也可按o輸入一次性理由)" ,
-                                   FN_REMOVE_REASONS, remove_reasons_default,
+                                   sizeof(log_reason), FN_REMOVE_REASONS,
+                                   remove_reasons_default,
                                    ARRAY_SIZE(remove_reasons_default));
         if (y < 0)
             return FULLUPDATE;
