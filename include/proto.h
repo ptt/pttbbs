@@ -652,7 +652,8 @@ bool parse_mail_address(const char *addr, char *out_userid, size_t out_userid_le
 
 /* mbbsd */
 uint32_t get_client_code(void);
-void show_call_in(int save, int which);
+void show_msg(int save, const msgque_t *msg);
+void wmsg_queue_clear(void);
 void write_request (int sig);
 int  mbbsd_ipc_handler(const ipc_hdr_t *hdr, const void *payload);
 int  wmsg_on_deliver(const ipc_wmsg_t *w);

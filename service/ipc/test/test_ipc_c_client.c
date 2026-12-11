@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <poll.h>
+#include <pthread.h>
 
 #include "ipc.h"
 #include "cmbbs.h"
@@ -20,6 +21,17 @@ static int wait_readable(int fd, int timeout_ms) {
     int r = poll(&pfd, 1, timeout_ms);
     return (r > 0 && (pfd.revents & POLLIN)) ? 1 : 0;
 }
+
+// Reads a DELIVER on a raw fd (not the library's, which has one link).
+static int read_deliver(int fd, ipc_hdr_t *hdr, ipc_wmsg_t *w) {
+    if (!wait_readable(fd, 2000) || recv(fd, hdr, sizeof(*hdr), MSG_WAITALL) != sizeof(*hdr) ||
+        hdr->type != IPC_TYPE_WMSG_DELIVER || hdr->len != sizeof(*w) ||
+        recv(fd, w, sizeof(*w), MSG_WAITALL) != (ssize_t)sizeof(*w))
+        return -1;
+    return 0;
+}
+
+static ipc_wmsg_t bob_got;
 
 static const uint32_t s_test_bid = 10;
 static const aidu_t   s_test_aid = 0x1730000000ULL;
@@ -78,23 +90,25 @@ int main(void) {
     assert(ack_payload.code == 0);
     printf("[test_ipc] Bob registered\n");
 
-    /* Test 1: wmsg Alice -> Bob */
+    /* Test 1: wmsg Alice -> Bob; ipc.svc ACKs immediately on enqueue. */
     printf("[test_ipc] Test 1: Alice sends wmsg to Bob...\n");
-    r = ipc_wmsg_send("bob", "alice", 11111, 10, 0, "Hello Bob! This is wmsg from Alice!");
+    r = ipc_wmsg_send("bob", 22222, 2, 0, "alice", 11111, 10, 0, "Hello Bob! This is wmsg from Alice!");
     assert(r == 0);
-
-    /* Bob receives wmsg */
-    assert(wait_readable(fd_bob, 1000));
-    char buf[1024];
-    int n = ipc_read_packet(fd_bob, &hdr, buf, sizeof(buf));
-    assert(n > 0);
-    assert(hdr.type == IPC_TYPE_WMSG_DELIVER);
-    ipc_wmsg_t *w = (ipc_wmsg_t *)buf;
+    assert(read_deliver(fd_bob, &hdr, &bob_got) == 0);
+    ipc_wmsg_t *w = &bob_got;
     printf("[test_ipc] Bob received wmsg from %s (pid=%d): '%s'\n", w->from_userid, w->from_pid, w->text);
     assert(strcmp(w->from_userid, "alice") == 0);
     assert(w->from_pid == 11111);
     assert(strcmp(w->text, "Hello Bob! This is wmsg from Alice!") == 0);
-    printf("[test_ipc] Test 1 PASS: wmsg routed successfully!\n");
+    assert(w->to_pid == 22222 && w->to_person == 2);
+
+    /* Another pid of bob is not online; neither is a stranger. */
+    assert(ipc_wmsg_send("bob", 33333, 2, 0, "alice", 11111, 10, 0, "x") == IPC_WMSG_OFFLINE);
+    assert(ipc_wmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == IPC_WMSG_OFFLINE);
+    printf("[test_ipc] Test 1 PASS: wmsg routed and ACKed immediately!\n");
+
+    char buf[1024];
+    int n;
 
     /* Test 2: Live Post PubSub */
     printf("[test_ipc] Test 2: PubSub Live post target...\n");

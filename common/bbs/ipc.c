@@ -400,18 +400,24 @@ ipc_register(const char *userid, pid_t pid, int uslot)
 }
 
 int
-ipc_wmsg_send(const char *to_userid, const char *from_userid,
-              pid_t from_pid, int from_uslot, int msgmode, const char *text)
+ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+              uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+              int msgmode, const char *text)
 {
     if (!to_userid || !*to_userid || !text)
         return -1;
 
-    if (g_ipc_fd < 0 && ipc_check_reconnect() < 0)
+    // Tools without a session (e.g. broadcast) send on a plain link.
+    if (g_ipc_fd < 0 &&
+        (ipc_reconnect_enabled() ? ipc_check_reconnect() : ipc_connect()) < 0)
         return -1;
 
     ipc_wmsg_t wmsg;
     memset(&wmsg, 0, sizeof(wmsg));
     STRLCPY(wmsg.to_userid, to_userid);
+    wmsg.to_pid = (uint32_t)to_pid;
+    wmsg.to_person = to_person;
+    wmsg.flags = flags;
     if (from_userid)
         STRLCPY(wmsg.from_userid, from_userid);
     wmsg.from_pid = (uint32_t)from_pid;

@@ -94,6 +94,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -228,6 +229,8 @@ func (c *SHMClient) IsAlohaSvcEnabled() bool {
 }
 
 // SendAlohaMessage sends an Aloha notification wmsg to a target online session in SHM
+var alohaMu sync.Mutex
+
 func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID string) error {
 	if c == nil {
 		return errors.New("null SHM client")
@@ -236,7 +239,10 @@ func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID str
 	cFrom := C.CString(fromID)
 	defer C.free(unsafe.Pointer(cFrom))
 
+	// The IPC link of libcmbbs is one per process, not for many goroutines.
+	alohaMu.Lock()
 	res := C.send_aloha_message(C.int(sid), C.pid_t(toPID), C.pid_t(fromPID), cFrom)
+	alohaMu.Unlock()
 	if res != 0 {
 		var reason string
 		switch res {
@@ -249,7 +255,7 @@ func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID str
 		case -4:
 			reason = fmt.Sprintf("sid %d pid mismatch (expected %d)", sid, toPID)
 		default:
-			reason = fmt.Sprintf("kill signal USR2 failed (code %d)", res)
+			reason = fmt.Sprintf("ipc.svc did not deliver it (code %d)", res)
 		}
 		return fmt.Errorf("failed to send aloha message to sid %d: %s", sid, reason)
 	}

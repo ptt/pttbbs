@@ -124,6 +124,53 @@ func TestIPCServerWmsgPubSubAndTalk(t *testing.T) {
 		t.Fatalf("Delivered wmsg mismatch: from=%s, text=%s", receivedWmsg.FromUserIDString(), receivedWmsg.TextString())
 	}
 
+	// A wmsg for one session: ACKed immediately once enqueued to that pid;
+	// another pid returns WmsgOffline.
+	sendWmsg := func(pid uint32) {
+		t.Helper()
+		wmsg.ToPID, wmsg.ToPerson, wmsg.Flags = pid, 2, 0
+		enc := wmsg.Encode()
+		pkt := append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeWmsgSend, Seq: 11, Len: uint32(len(enc))}).Encode(), enc...)
+		if _, err := connA.Write(pkt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readAck := func() int32 {
+		t.Helper()
+		h, err := ReadHeader(connA)
+		if err != nil || h.Type != IPCTypeAck || h.Seq != 11 {
+			t.Fatalf("ack %v %+v", err, h)
+		}
+		buf := make([]byte, h.Len)
+		io.ReadFull(connA, buf)
+		ack, err := DecodeAckPayload(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ack.Code
+	}
+	readDeliver := func() {
+		t.Helper()
+		h, err := ReadHeader(connB)
+		if err != nil || h.Type != IPCTypeWmsgDeliver {
+			t.Fatalf("deliver %v %+v", err, h)
+		}
+		buf := make([]byte, h.Len)
+		io.ReadFull(connB, buf)
+		if got, err := DecodeWmsgPayload(buf); err != nil || got.ToPID != 1002 || got.ToPerson != 2 {
+			t.Fatalf("delivered %+v %v", got, err)
+		}
+	}
+	sendWmsg(9999)
+	if code := readAck(); code != WmsgOffline {
+		t.Fatalf("another pid: %d", code)
+	}
+	sendWmsg(1002)
+	if code := readAck(); code != 0 {
+		t.Fatalf("delivered: %d, want 0", code)
+	}
+	readDeliver()
+
 	// 4. Test Talk Request via ipc.svc: Alice pages Bob
 	talk := &TalkPayload{
 		FromPID:   1001,

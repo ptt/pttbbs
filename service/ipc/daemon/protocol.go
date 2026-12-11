@@ -184,6 +184,11 @@ func (p *AckPayload) MessageString() string {
 	return cstrToString(p.Message[:])
 }
 
+// WmsgPayload is a whole water ball, for the session of ToPID (every
+// session of ToUserID if 0). That session answers the DELIVER with a
+// WmsgResult, relayed as the ACK of the SEND: the unread count once
+// queued, WmsgFull, WmsgOffline, or WmsgFailed without an answer. With
+// ToPID 0 or WmsgNoWait the ACK is 0 once delivered.
 type WmsgPayload struct {
 	FromUserID [IPCUserIDLen]byte
 	ToUserID   [IPCUserIDLen]byte
@@ -192,9 +197,19 @@ type WmsgPayload struct {
 	MsgMode    int32
 	Timestamp  uint32
 	Text       [IPCTextLen]byte
+	ToPID      uint32
+	ToPerson   uint32
+	Flags      uint32
 }
 
-const WmsgPayloadSize = 16 + 16 + 4 + 4 + 4 + 4 + 128 // 176 bytes
+const WmsgPayloadSize = 16 + 16 + 4 + 4 + 4 + 4 + 128 + 4 + 4 + 4 // 188 bytes
+
+// The ACK codes of IPCTypeWmsgSend besides 0, as write_message_full's.
+const (
+	WmsgOffline int32 = -2 // no such session registered
+	WmsgFull    int32 = -3 // target queue is full
+	WmsgFailed  int32 = -5 // not delivered
+)
 
 func DecodeWmsgPayload(data []byte) (*WmsgPayload, error) {
 	if len(data) < WmsgPayloadSize {
@@ -208,6 +223,9 @@ func DecodeWmsgPayload(data []byte) (*WmsgPayload, error) {
 	p.MsgMode = int32(binary.LittleEndian.Uint32(data[40:44]))
 	p.Timestamp = binary.LittleEndian.Uint32(data[44:48])
 	copy(p.Text[:], data[48:48+IPCTextLen])
+	p.ToPID = binary.LittleEndian.Uint32(data[176:180])
+	p.ToPerson = binary.LittleEndian.Uint32(data[180:184])
+	p.Flags = binary.LittleEndian.Uint32(data[184:188])
 	return p, nil
 }
 
@@ -220,6 +238,9 @@ func (p *WmsgPayload) Encode() []byte {
 	binary.LittleEndian.PutUint32(buf[40:44], uint32(p.MsgMode))
 	binary.LittleEndian.PutUint32(buf[44:48], p.Timestamp)
 	copy(buf[48:48+IPCTextLen], p.Text[:])
+	binary.LittleEndian.PutUint32(buf[176:180], p.ToPID)
+	binary.LittleEndian.PutUint32(buf[180:184], p.ToPerson)
+	binary.LittleEndian.PutUint32(buf[184:188], p.Flags)
 	return buf
 }
 
@@ -281,7 +302,7 @@ func (p *PubSubPayload) Encode() []byte {
 	buf := make([]byte, PubSubPayloadSize)
 	binary.LittleEndian.PutUint32(buf[0:4], p.Bid)
 	binary.LittleEndian.PutUint32(buf[4:8], p.Timestamp)
-	binary.LittleEndian.PutUint64(buf[8:16], p.Aid & AiduRawMask)
+	binary.LittleEndian.PutUint64(buf[8:16], p.Aid&AiduRawMask)
 	copy(buf[16:16+IPCTextLen], p.Text[:])
 	binary.LittleEndian.PutUint64(buf[PubSubPayloadMinSize:PubSubPayloadSize], p.FSize)
 	return buf

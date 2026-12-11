@@ -148,15 +148,11 @@ modestring(const userinfo_t * uentp, int simple)
     }
     else if (!mode && *uentp->chatid == 3)
 	SNPRINTF(modestr, "水球準備中");
-    else if ((!mode) && *uentp->chatid == 2) {
-        // TODO(hungte) The msgcount is not reliable and we're seeing 'zero
-        // messages'. Before that is fixed, have a workaround without numbers.
-        if (uentp->msgcount == 0) {
-            SNPRINTF(modestr, "中了水球");
-        } else if (uentp->msgcount > 0 && uentp->msgcount < MAX_MSGS) {
-            SNPRINTF(modestr, "中%d顆水球", (int)uentp->msgcount);
-        } else
-            SNPRINTF(modestr, "不行了 @_@");
+    else if (!mode && *uentp->chatid == 2) {
+	if (uentp->msgcount <= 1)
+	    SNPRINTF(modestr, "中了水球");
+	else
+	    SNPRINTF(modestr, "中%d顆水球", (int)uentp->msgcount);
     }
     else if (!mode)
 	return (uentp->destunum == 6) ? uentp->chatid : "發呆中";
@@ -1972,7 +1968,7 @@ establish_talk_connection(const userinfo_t *uip)
 {
     int                    a = -1;
 
-    currutmp->msgcount = 0;
+    wmsg_queue_clear();
     if (!ipc_is_connected()) {
         ipc_check_reconnect();
     }
@@ -2034,11 +2030,12 @@ talkreply(void)
     prints("       (F) " ANSI_COLOR(1;33) "<自行輸入理由>..." ANSI_RESET "\n\n");
 
     getuser(uip->userid, &xuser);
-    currutmp->msgs[0].pid = uip->pid;
-    STRLCPY(currutmp->msgs[0].userid, uip->userid);
-    STRLCPY(currutmp->msgs[0].last_call_in, "呼叫、呼叫，聽到請回答 (Ctrl-R)");
-    currutmp->msgs[0].msgmode = MSGMODE_TALK;
-    currutmp->msgs[0].uslot = get_utmp_slot(uip);
+    msgque_t call = {0};
+    call.pid = uip->pid;
+    STRLCPY(call.userid, uip->userid);
+    STRLCPY(call.last_call_in, "呼叫、呼叫，聽到請回答 (Ctrl-R)");
+    call.msgmode = MSGMODE_TALK;
+    call.uslot = get_utmp_slot(uip);
     prints("對方來自 [%s]，" STR_LOGINDAYS " %d " STR_LOGINDAYS_QTY "，文章共 %d 篇\n",
 	    uip->from, xuser.numlogindays, xuser.numposts);
 
@@ -2046,7 +2043,7 @@ talkreply(void)
 	ChessShowRequest();
     else {
 	showplans(uip->userid);
-	show_call_in(0, 0);
+	show_msg(0, &call);
     }
 
     SNPRINTF(genbuf, "你想跟 %s (%s) %s嗎？請選擇[N]: ",

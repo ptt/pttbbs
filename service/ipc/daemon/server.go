@@ -180,13 +180,13 @@ func IsSocketOccupied(socketPath string) bool {
 
 func NewService(socketPath string, opts ...ServiceOption) (*Service, error) {
 	s := &Service{
-		socketPath: socketPath,
-		clients:    make(map[*Client]struct{}),
-		byUser:     make(map[string][]*Client),
-		byPid:      make(map[uint32]*Client),
-		topics:     make(map[TopicKey]map[*Client]struct{}),
-		startTime:  time.Now(),
-		stopChan:   make(chan struct{}),
+		socketPath:  socketPath,
+		clients:     make(map[*Client]struct{}),
+		byUser:      make(map[string][]*Client),
+		byPid:       make(map[uint32]*Client),
+		topics:      make(map[TopicKey]map[*Client]struct{}),
+		startTime: time.Now(),
+		stopChan:  make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -413,18 +413,25 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 			return err
 		}
 
+		// The session of ToPID alone; every session of the user if 0.
 		targetUser := strings.ToLower(wmsg.ToUserIDString())
+		var targetList []*Client
 		s.mu.RLock()
-		targets, ok := s.byUser[targetUser]
-		targetList := make([]*Client, len(targets))
-		copy(targetList, targets)
+		if wmsg.ToPID != 0 {
+			if c := s.byPid[wmsg.ToPID]; c != nil && c.userid == targetUser {
+				targetList = []*Client{c}
+			}
+		} else {
+			targetList = append(targetList, s.byUser[targetUser]...)
+		}
 		s.mu.RUnlock()
 
-		if !ok || len(targetList) == 0 {
+		// Never log the text, nor more of the sender than given (angels).
+		if len(targetList) == 0 {
 			if s.verbose > 0 {
-				log.Printf("[ipc.svc] WMSG_SEND: target %s offline or not connected", wmsg.ToUserIDString())
+				log.Printf("[ipc.svc] WMSG_SEND: %s (pid %d) not connected", wmsg.ToUserIDString(), wmsg.ToPID)
 			}
-			return client.SendAck(hdr.Seq, -1, "target not online")
+			return client.SendAck(hdr.Seq, WmsgOffline, "target not online")
 		}
 
 		deliverPkt := EncodePacket(&Header{
@@ -432,16 +439,16 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 			Version: IPCVersion,
 			Type:    IPCTypeWmsgDeliver,
 			Seq:     hdr.Seq,
-		}, payload)
+		}, payload[:WmsgPayloadSize])
 		delivered := fanout(targetList, deliverPkt)
-
-		atomic.AddInt64(&s.stats.TotalWmsgSent, 1)
-
 		if s.verbose > 0 {
-			log.Printf("[ipc.svc] WMSG_DELIVER: %s -> %s (%d sessions notified): %s",
-				wmsg.FromUserIDString(), wmsg.ToUserIDString(), delivered, wmsg.TextString())
+			log.Printf("[ipc.svc] WMSG_DELIVER: %s -> %s (pid %d, %d sessions)",
+				wmsg.FromUserIDString(), wmsg.ToUserIDString(), wmsg.ToPID, delivered)
 		}
-
+		if delivered == 0 {
+			return client.SendAck(hdr.Seq, WmsgFailed, "not delivered")
+		}
+		atomic.AddInt64(&s.stats.TotalWmsgSent, 1)
 		return client.SendAck(hdr.Seq, 0, "delivered")
 
 	case IPCTypeTalkReq:

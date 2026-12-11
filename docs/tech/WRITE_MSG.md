@@ -12,9 +12,9 @@
 1. **多進程架構 (Multi-process Architecture)**：
    每個連線到 BBS 的使用者由獨立的 `mbbsd` 進程處理。
 2. **共享記憶體 (Shared Memory, SHM)**：
-   所有線上使用者的狀態（包含 PID、呼叫器狀態、未讀水球佇列）皆儲存在全域共享記憶體 `SHM->uinfo[]` (型別為 `userinfo_t`) 中。
-3. **UNIX 訊號通知 (`SIGUSR2`)**：
-   當發送端丟水球給接收端時，發送端透過 `write_message()` 將訊息寫入接收端在 SHM 中的訊息佇列 `msgs[]`，並向接收端的進程發送 `SIGUSR2` 訊號。接收端收到訊號後觸發 `write_request()` 訊號處理函式，進行音效提示、畫面繪製或寫入歷史紀錄。
+   所有線上使用者的狀態（PID、呼叫器狀態等）在 `SHM->uinfo[]` (`userinfo_t`)；水球內容**不在** SHM，只在接收端進程自己的記憶體（`msgq[]`），`msgcount` 也僅由接收端自己更新。
+3. **經由 ipc.svc 交付**：
+   發送端的 `write_message()` 把整則水球（含接收端的 pid 與 person ID）用 `IPC_TYPE_WMSG_SEND` 交給 ipc.svc，ipc.svc 只送給註冊了該 pid 的連線（若 pid 為 0 則送給該帳號所有連線，`IPC_TYPE_WMSG_DELIVER`），放進目標連線的發送佇列就立刻回 ACK（0 成功、-2 不在線上、-5 無法送達），不等待對方行程回覆。沒有人寫別人的 utmp。
 
 ```
  [ 發送端 mbbsd (使用者 A) ]                       [ 接收端 mbbsd (使用者 B) ]
@@ -22,10 +22,9 @@
   1. my_write() 觸發
   2. 檢查發送權限 & 訊息輸入
   3. 檢查接收端狀態 (WMSG_ON?)
-  4. 呼叫 write_message() ---------( SHM 原子 CAS 寫入 )----> uin->msgs[pos]
-  5. 發送 UNIX 訊號 -----------------( SIGUSR2 )-------------> 6. 觸發 write_request(SIGUSR2)
-                                                                 7. show_call_in() 顯示水球
-                                                                 8. add_history() 寫入歷史
+  4. write_message() --( WMSG_SEND )--> ipc.svc --( WMSG_DELIVER, 指定 pid )--> 5. wmsg_on_deliver()
+     <----( 立即 ACK: 0 / -2 / -5 )---- ipc.svc                                    6. write_request() 顯示水球
+                                                                                   7. add_history() 寫入歷史
 ```
 
 ---
@@ -48,8 +47,7 @@ typedef struct msgque_t {
 位於 SHM `utmpshm->uinfo[]` 中，包含使用者的線上即時狀態：
 - `pid_t pid`: 該連線的進程 ID。
 - `unsigned char wmsg`: 呼叫器狀態（`WMSG_ON` / `WMSG_OFF` / `WMSG_DISABLE` / `WMSG_ANTIWB` / `WMSG_FRIENDONLY`）。
-- `int msgcount`: 當前未讀水球數量。
-- `msgque_t msgs[MAX_MSGS]`: 接收水球的緩衝佇列（預設 `MAX_MSGS = 10`）。
+未讀水球的佇列（`msgque_t msgq[MAX_MSGS]`，預設 `MAX_MSGS = 10`）在接收端 mbbsd 自己的記憶體裡；發送端不再寫別人的 SHM，`userinfo_t.msgcount` 僅由接收端自己更新（用於線上名單顯示「中 N 顆水球」）。
 
 ---
 
@@ -77,11 +75,10 @@ typedef struct msgque_t {
 7. **訊息交付與發送 Signal (`my_write_deliver` ➔ `write_message`)**：
    - 轉換發送者 ID (處理 Angel 小天使稱號) 與水球模式 (`msgmode`)。
    - 呼叫通用底層寫入函式 `write_message(uip, uin->pid, currpid, from_id, msg, msgmode)`：
-     - 使用原子 Compare-And-Swap (`__sync_bool_compare_and_swap`) 在接收端 SHM (`uentp->msgs[]`) 獨佔可用槽位。
-     - 填寫 `pid`, `userid`, `last_call_in`, `msgmode` 等欄位。
-     - 以原子方式更新訊息筆數 (`uentp->msgcount`)。
-     - 發送 UNIX 訊號: 執行 `kill(uentp->pid, SIGUSR2)` 喚醒接收端。
-   - 根據 `write_message()` 回傳值顯示 ANSI 提示訊息（如 「水球砸過去了! *^o^*」 或 「對方不行了!」）。
+     - 經 `ipc_wmsg_send()` 把整則水球交給 ipc.svc，送到接收端那個 pid 的連線；沒連上 ipc.svc 時先 `ipc_check_reconnect()` 一次。
+     - ipc.svc 放進目標連線的發送佇列後立刻回 ACK，不等待對方行程回覆。
+     - 回傳 0（已交給目標連線）；-1 slot 不對、-2 不在線上、-4 pid 不符、-5 沒送成。
+   - 依回傳值顯示 ANSI 提示訊息：「訊息砸過去了!」（0）、「糟糕! 沒打中!」（-2）或 IPC 錯誤訊息（-5）。
 8. **恢復發送者狀態 (`my_write_restore_state`)**：
    恢復發送者原本的 `currstat`, `chatid` 與 `mode`。
 
@@ -91,12 +88,7 @@ typedef struct msgque_t {
 
 ### 4.1 訊號註冊與觸發 (`write_request`)
 
-在 `mbbsd.c` 初始化時，進程註冊了 `SIGUSR2` 的 Signal Handler：
-```c
-signal_restart(SIGUSR2, write_request);
-```
-
-當接收端收到 `SIGUSR2` 訊號時，系統呼叫 `write_request(sig)`：
+ipc.svc 送來 `IPC_TYPE_WMSG_DELIVER` 時，主迴圈的 `mbbsd_ipc_handler()` 交給 `wmsg_on_deliver()` 放進 `msgq[]` 並呼叫 `write_request(SIGUSR2)`：
 
 1. **判斷目前 UI 模式**：
    - `WMSG_UI_OFO`: 執行 `write_request_ofo(sig)`。
@@ -106,7 +98,7 @@ signal_restart(SIGUSR2, write_request);
 3. **畫面繪製與音效 (`show_call_in`)**：
    若允許彈出，在螢幕頂端繪製 Top Water Bar（顯示發送者 ID 與訊息），並響鈴提示。
 4. **將訊息移入歷史水庫 (`add_history`)**：
-   將 `msgs[]` 中的訊息寫入歷史紀錄 `water[]`，並清理/重置 SHM 中的 `msgcount`。
+   將 `msgq[]` 中的訊息寫入歷史紀錄 `water[]`，並清空佇列。
 
 ---
 
@@ -164,7 +156,6 @@ signal_restart(SIGUSR2, write_request);
 - 身分驗證：`my_write_validate_recipient()` 會校驗目標是否為使用者當前的小天使 (`cuser.myangel`)。
 - 水球抬頭會特化顯示為 `★小天使: ` 或 `★答小天使: `。
 
-### 7.2 併發寫入與原子 CAS (Atomic Concurrency Control)
-- 水球寫入已統一透過 `write_message()` 處理。`write_message()` 採用原子 Compare-And-Swap (`__sync_bool_compare_and_swap`) 機制進行無鎖 slot 搶佔與筆數更新：
-  1. 多進程（如多個 `mbbsd` 或 Go 服務 `aloha.svc`）同時寫入時，透過 CPU 級原子指令搶佔 `msgs[i].pid` 槽位，確保不同發送者絕不會搶佔到同一 slot 或發生資料覆蓋。
-  2. 填寫完欄位後，再透過 CAS 原子更新 `msgcount` 筆數並發送 `SIGUSR2` 訊號，徹底解決多發送者併發寫入時的競態條件。
+### 7.2 併發寫入 (Concurrency)
+- 只有接收端自己的進程動它的水球佇列（`msgq[]`），由 ipc.svc 依序送達，不需要跨進程的 CAS；多個發送者同時丟水球時由 ipc.svc 的連線排隊。
+- ipc.svc 的 verbose 紀錄只寫發送者（照給定的 from，小天使就是稱號）、接收者與 pid，不寫水球內容。

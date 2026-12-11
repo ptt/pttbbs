@@ -457,9 +457,9 @@ typedef struct userinfo_t {
     char    gap_3[4];
 
     /* messages */
-    char    msgcount;
+    char    msgcount; /* unacknowledged water balls while idle; owner-written */
     char    _unused4[3];
-    msgque_t        msgs[MAX_MSGS];
+    msgque_t        deprecated_msgs[MAX_MSGS];
     char    gap_4[sizeof(msgque_t)];   /* avoid msgs racing and overflow */
 
     /* user status */

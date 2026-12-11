@@ -82,7 +82,10 @@ typedef struct {
     char     message[64];
 } __attribute__((packed)) ipc_ack_t;
 
-/* wmsg payload (IPC_TYPE_WMSG_SEND, IPC_TYPE_WMSG_DELIVER) */
+/* wmsg payload (IPC_TYPE_WMSG_SEND, IPC_TYPE_WMSG_DELIVER): the whole
+ * message, routed to the session of to_pid (or all sessions of to_userid
+ * if to_pid == 0). ipc.svc ACKs immediately once enqueued to the target
+ * session (0), or returns IPC_WMSG_OFFLINE / IPC_WMSG_FAILED. */
 typedef struct {
     char     from_userid[IPC_USERID_SIZE];
     char     to_userid[IPC_USERID_SIZE];
@@ -91,7 +94,14 @@ typedef struct {
     int32_t  msgmode;
     uint32_t timestamp;
     char     text[IPC_TEXT_SIZE];
+    uint32_t to_pid;
+    uint32_t to_person;
+    uint32_t flags;         /* reserved */
 } __attribute__((packed)) ipc_wmsg_t;
+
+#define IPC_WMSG_OFFLINE    (-2)    /* no such session registered */
+#define IPC_WMSG_FULL       (-3)    /* target queue is full */
+#define IPC_WMSG_FAILED     (-5)    /* not delivered */
 
 /* PubSub payload (IPC_TYPE_SUB, IPC_TYPE_UNSUB, IPC_TYPE_PUB, IPC_TYPE_LIVE_COMMENT) */
 typedef struct {
@@ -173,8 +183,9 @@ int  ipc_try_reconnect(void);
 int  ipc_check_reconnect(void);
 int  ipc_register(const char *userid, pid_t pid, int uslot);
 int  ipc_has_pending(void);
-int  ipc_wmsg_send(const char *to_userid, const char *from_userid,
-                   pid_t from_pid, int from_uslot, int msgmode, const char *text);
+int  ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                   uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+                   int msgmode, const char *text);
 int  ipc_talk_send(const char *to_userid, const char *from_userid,
                    pid_t from_pid, int from_uslot, int sig, int is_urgent);
 int  ipc_sub(uint32_t bid, aidu_t aid);

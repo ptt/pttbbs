@@ -363,8 +363,9 @@ int  ipc_reconnect_enabled(void);
 int  ipc_try_reconnect(void);
 int  ipc_check_reconnect(void);
 int  ipc_register(const char *userid, pid_t pid, int uslot);
-int  ipc_wmsg_send(const char *to_userid, const char *from_userid,
-                   pid_t from_pid, int from_uslot, int msgmode, const char *text);
+int  ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                   uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+                   int msgmode, const char *text);
 int  ipc_talk_send(const char *to_userid, const char *from_userid,
                    pid_t from_pid, int from_uslot, int sig, int is_urgent);
 int  ipc_chat_connect(void);

@@ -25,6 +25,11 @@
 const int WMSG_TABS = WB_OFO_USER_NUM;
 static char     t_last_write[STRLEN];
 
+/* The water balls received and not read yet, delivered by ipc.svc; at
+ * most MAX_MSGS, as senders are told (wmsg_queue_deliver). */
+static msgque_t msgq[MAX_MSGS];
+static int      msgq_count;
+
 /* Non-modal: incoming wmsgs are not drawn nor wait for a key; instead
  * VKEY_EV_WMSG is posted (e.g. live mode puts them in its comment stream). */
 static bool     wmsg_nonmodal = false;
@@ -106,7 +111,7 @@ format_msg(char *buf, size_t sz, const msgque_t *msg)
              msg->last_call_in);
 }
 
-static void
+void
 show_msg(int save, const msgque_t *msg)
 {
     char buf[ANSILINELEN];
@@ -577,18 +582,21 @@ my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
     return false;
 }
 
-static void
+static int
 my_write_deliver(int flag, const char *msg, userinfo_t *uin)
 {
     if (!uin)
-        return;
+        return -2;
 
     int uslot = get_utmp_slot(uin);
     if (uslot < 0)
-        return;
+        return -1;
 
     char from_id[IDLEN + 1];
     const wmsg_resolver_t *r = resolver_by_flag(flag);
+    // Fail closed so an angel reply never falls back to cuser.userid.
+    if (!r && (flag == WMSG_ANSWER || flag == WMSG_CONFIRM_ANSWER))
+        return -5;
     if (r)
         r->from_id(flag, from_id, sizeof(from_id));
     else
@@ -599,7 +607,7 @@ my_write_deliver(int flag, const char *msg, userinfo_t *uin)
     int res = write_message_full(uslot, uin->pid, currpid, my_slot, from_id, msg, msgmode);
 
     if (flag == WMSG_ALOHA)
-        return;
+        return res;
 
     if (r)
         r->sent(flag, uin, res);
@@ -612,11 +620,10 @@ my_write_deliver(int flag, const char *msg, userinfo_t *uin)
         } else {
             outmsg(ANSI_COLOR(1;33;41) "糟糕! 沒打中! " ANSI_COLOR(37) "~>_<~" ANSI_RESET);
         }
-    } else if (uin->msgcount == 1) {
+    } else {
         outmsg(ANSI_COLOR(1;33;44) "訊息砸過去了! " ANSI_COLOR(37) "*^o^*" ANSI_RESET);
-    } else if (uin->msgcount > 1 && uin->msgcount < MAX_MSGS) {
-        outmsg(ANSI_COLOR(1;33;44) "再補上一粒! " ANSI_COLOR(37) "*^o^*" ANSI_RESET);
     }
+    return res;
 }
 
 static water_t *swater_get_slot(const msgque_t *msg);
@@ -1013,11 +1020,11 @@ void
 talk_request(int sig GCC_UNUSED)
 {
     STATINC(STAT_TALKREQUEST);
-    if (currutmp->msgcount) {
+    if (msgq_count) {
         move(0, 0);
         clrtoeol();
         const char *sender_name = VALID_USHM_ENTRY(currutmp->destuslot) ?
-            SHM->uinfo[currutmp->destuslot].userid : currutmp->msgs[0].userid;
+            SHM->uinfo[currutmp->destuslot].userid : msgq[0].userid;
         prints(ANSI_COLOR(33;41) "★%s" ANSI_COLOR(34;47) " [%s] %s " ANSI_RESET,
                sender_name, Cdatelite(&now), "呼叫、呼叫，聽到請回答");
         refresh();
@@ -1038,10 +1045,16 @@ talk_request(int sig GCC_UNUSED)
     bell();
 }
 
-void
+static void
 show_call_in(int save, int which)
 {
-    show_msg(save, &currutmp->msgs[which]);
+    show_msg(save, &msgq[which]);
+}
+
+void
+wmsg_queue_clear(void)
+{
+    msgq_count = 0;
 }
 
 static int
@@ -1147,7 +1160,7 @@ can_pop_wmsg_ui(void)
     return currutmp->mode != 0 &&
            currutmp->wmsg != WMSG_OFF &&
            cuser.userlevel != 0 &&
-           currutmp->msgcount != 0 &&
+           msgq_count != 0 &&
            currutmp->mode != TALK &&
            currutmp->mode != EDITING &&
            currutmp->mode != CHATING &&
@@ -1169,20 +1182,20 @@ write_request_ofo(int sig)
         if (wmofo == REPLYING)
             wmofo = RECVINREPLYING;
 
-        for (; alreadyshow < currutmp->msgcount && alreadyshow < MAX_MSGS; ++alreadyshow) {
+        for (; alreadyshow < msgq_count && alreadyshow < MAX_MSGS; ++alreadyshow) {
             show_call_in(1, alreadyshow);
             bell();
         }
     }
 
     /* Flush pending messages from currutmp->msg to water[] when NOTREPLYING */
-    if (wmofo == NOTREPLYING && (msgcount = currutmp->msgcount) > 0) {
+    if (wmofo == NOTREPLYING && (msgcount = msgq_count) > 0) {
         for (i = 0; i < msgcount; ++i) {
-            add_history(&currutmp->msgs[i]);
-            currutmp->msgs[i].pid = 0;
+            add_history(&msgq[i]);
+            msgq[i].pid = 0;
         }
-        if ((currutmp->msgcount -= msgcount) < 0)
-            currutmp->msgcount = 0;
+        if ((msgq_count -= msgcount) < 0)
+            msgq_count = 0;
         alreadyshow = 0;
     }
 }
@@ -1193,14 +1206,14 @@ write_request_default(void)
     int i, msgcount;
 
     if (wmsg_nonmodal || !can_pop_wmsg_ui()) {
-        msgcount = currutmp->msgcount;
+        msgcount = msgq_count;
         for (i = 0; i < msgcount; ++i) {
             show_call_in(1, i);
             bell();
-            add_history(&currutmp->msgs[i]);
-            currutmp->msgs[i].pid = 0;
+            add_history(&msgq[i]);
+            msgq[i].pid = 0;
         }
-        currutmp->msgcount = 0;
+        msgq_count = 0;
         refresh();
         return;
     }
@@ -1212,22 +1225,22 @@ write_request_default(void)
     currutmp->mode = 0;
     currutmp->chatid[0] = 2;
     currstat = HIT;
-    msgcount = currutmp->msgcount;
+    msgcount = msgq_count;
 
     for (i = 0; i < msgcount; ++i) {
         show_call_in(1, 0);
         bell();
-        add_history(&currutmp->msgs[0]);
+        add_history(&msgq[0]);
 
-        if ((--currutmp->msgcount) < 0)
+        if ((--msgq_count) < 0)
             break;
 
-        if (currutmp->msgcount > 0) {
-            memmove(&currutmp->msgs[0],
-                    &currutmp->msgs[1],
-                    sizeof(msgque_t) * currutmp->msgcount);
+        if (msgq_count > 0) {
+            memmove(&msgq[0],
+                    &msgq[1],
+                    sizeof(msgque_t) * msgq_count);
         }
-        currutmp->msgs[(int)currutmp->msgcount].pid = 0;
+        msgq[msgq_count].pid = 0;
         vkey();
     }
 
@@ -1296,25 +1309,18 @@ wmsg_on_deliver(const ipc_wmsg_t *w)
 {
     if (!currutmp || !w)
         return 0;
-
-    int found = 0;
-    int count = (int)currutmp->msgcount;
-    for (int i = 0; i < count && i < MAX_MSGS; i++) {
-        if (currutmp->msgs[i].pid == (pid_t)w->from_pid &&
-            strcmp(currutmp->msgs[i].last_call_in, w->text) == 0) {
-            found = 1;
-            break;
-        }
-    }
-    if (!found && count < MAX_MSGS) {
-        msgque_t *m = &currutmp->msgs[count];
+    if (w->to_pid && w->to_pid != (uint32_t)currpid)
+        return 0;
+    if (msgq_count < MAX_MSGS) {
+        msgque_t *m = &msgq[msgq_count];
+        memset(m, 0, sizeof(*m));
         m->pid = (pid_t)w->from_pid;
         STRLCPY(m->userid, w->from_userid);
         STRLCPY(m->last_call_in, w->text);
         m->msgmode = w->msgmode;
         m->uslot = w->from_uslot;
-        currutmp->msgcount++;
+        msgq_count++;
     }
     write_request(SIGUSR2);
-    return 1; /* Consumed event, screen updated */
+    return 1;
 }
