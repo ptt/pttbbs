@@ -4,11 +4,13 @@
 package importer
 
 import (
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -211,7 +213,68 @@ func ImportBoards(st storage.Storage, opts ImportBoardsOptions) (*ImportBoardsSt
 		}
 		stats.Upserted++
 	}
+	if !opts.DryRun {
+		if _, err := ImportBoardLinks(st, opts.BBSHome); err != nil {
+			stats.Errors = append(stats.Errors, fmt.Sprintf(".BRD.links: %v", err))
+		}
+	}
 	return stats, nil
+}
+
+// ReadBoardLinks parses $BBSHOME/.BRD.links ("group_bid\ttarget_bid\tcreated_at").
+// A missing file returns an empty slice and no error.
+func ReadBoardLinks(path string) ([]storage.CommunityLink, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	var links []storage.CommunityLink
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		g, err1 := strconv.Atoi(fields[0])
+		t, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil || g < 1 || t < 1 || g == t {
+			continue
+		}
+		var ts int64
+		if len(fields) >= 3 {
+			ts, _ = strconv.ParseInt(fields[2], 10, 64)
+			if ts < 0 {
+				ts = 0
+			}
+		}
+		links = append(links, storage.CommunityLink{
+			GroupBID:  g,
+			TargetBID: t,
+			Published: ts,
+		})
+	}
+	return links, sc.Err()
+}
+
+// ImportBoardLinks mirrors $BBSHOME/.BRD.links into the community registry.
+func ImportBoardLinks(st storage.Storage, bbsHome string) (int, error) {
+	links, err := ReadBoardLinks(filepath.Join(bbsHome, ".BRD.links"))
+	if err != nil {
+		return 0, err
+	}
+	if err := st.Communities().ReplaceLinks(links); err != nil {
+		return 0, err
+	}
+	return len(links), nil
 }
 
 // readBoardHeaderAt reads record bid (1-based) of .BRD; nil if there is

@@ -797,8 +797,7 @@ int
 completeboard_permission(int where)
 {
     boardheader_t *bptr = &bcache[SHM->bsorted[0][where]];
-    return (!(bptr->brdattr & BRD_SYMBOLIC) &&
-	    !(bptr->brdattr & BRD_GROUPBOARD) &&
+    return (!(bptr->brdattr & BRD_GROUPBOARD) &&
 	    (HasBoardPerm(bptr) || groupop_covers(bptr - bcache + 1)));
 }
 
@@ -806,8 +805,7 @@ int
 complete_board_and_group_permission(int where)
 {
     boardheader_t *bptr = &bcache[SHM->bsorted[0][where]];
-    return (!(bptr->brdattr & BRD_SYMBOLIC) &&
-	    (HasBoardPerm(bptr) || groupop_covers(bptr - bcache + 1)));
+    return (HasBoardPerm(bptr) || groupop_covers(bptr - bcache + 1));
 
 }
 

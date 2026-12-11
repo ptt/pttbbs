@@ -70,4 +70,11 @@ the place of deprecated_chesscountry. Run it once with the BBS stopped,
 before the new mbbsd (dry run unless -w), then `shmctl reloadbcache`.
 nest.svc does not mirror this field, so no import is needed.
 
+migrate_board_links extracts BRD_SYMBOLIC records from .BRD into .BRD.links
+(group_bid, target_bid, created_at) and clears their .BRD slots, dropping
+links in ZLostGroup, broken links, links to groups, same-group redundant
+links and duplicates. Run it once with the BBS stopped before starting the
+new mbbsd (dry run unless -w), then `shmctl reloadbcache` (and
+`nest.ctl import-boards` with CONFIG_NEST).
+
 See docs/guide/nest_migration.md.

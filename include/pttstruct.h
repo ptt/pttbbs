@@ -217,7 +217,7 @@ typedef struct boardheader_t { /* 256 bytes */
     int32_t deprecated_parent;	    /* unreliable, unused; use gid */
     int32_t deprecated_childcount;  /* moved to boardrt_t, unused */
     int32_t deprecated_nuser;	    /* moved to boardrt_t, unused */
-    int32_t link_target;	    /* BRD_SYMBOLIC: bid of the board it links to */
+    int32_t deprecated_link_target; /* was BRD_SYMBOLIC target; see .BRD.links */
     time4_t deprecated_endgamble;   /* moved to ticket.items, unused */
     user_t moderators[MAX_BMs];     /* board moderators (BM) */
     char    pad[8];                 /* unused; may hold old data, change to more BMs in future */
@@ -242,7 +242,7 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 #define BRD_NO_COMMENTS		0x00001000	/* 不可推薦 */
 #define BRD_ANGELANONYMOUS	0x00002000	/* 小天使可匿名 */
 #define BRD_BMCOUNT		0x00004000	/* 板主設定列入記錄 */
-#define BRD_SYMBOLIC		0x00008000	/* symbolic link to board */
+#define BRD_SYMBOLIC		0x00008000	/* deprecated; see .BRD.links */
 #define BRD_NO_DOWNVOTE		0x00010000	/* 不可噓 */
 //#define BRD_LOCALSAVE		0x00020000	/* 預設 Local Save */
 #define BRD_RESTRICTEDPOST	0x00040000	/* 板友才能發文 */
@@ -290,15 +290,31 @@ _Static_assert(sizeof(boardrt_t) == 64, "boardrt_t size mismatch");
 #define BRD_GROUP_LL_TYPE_NAME  (0)
 #define BRD_GROUP_LL_TYPE_CLASS (1)
 
-/* The boards in each group (by gid), rebuilt by sort_bcache(): those of
- * group g, in the order of type, are bids[type][start[type][g] ..
- * start[type][g + 1]). Read with board_children(). */
+#ifndef MAX_BOARD_LINKS
+#define MAX_BOARD_LINKS 4096
+#endif
+
+typedef struct board_link_t {
+    int32_t group_bid;
+    int32_t target_bid;
+    int64_t created_at;
+} board_link_t;
+
+// Flag bit in board_children_t.bids[] entries marking a board link.
+#define BCHILD_LINK       (1 << 30)
+#define BCHILD_BID(x)     ((x) & ~BCHILD_LINK)
+#define BCHILD_IS_LINK(x) (((x) & BCHILD_LINK) != 0)
+
+/* The boards in each group (by gid and .BRD.links), rebuilt by sort_bcache():
+ * those of group g, in the order of type, are bids[type][start[type][g] ..
+ * start[type][g + 1]). Links have BCHILD_LINK set. Read with
+ * board_children() / board_children_raw(). */
 typedef struct board_children_t {
     uint32_t magic;		    /* BCHILDREN_MAGIC once built */
     uint32_t gen;		    /* odd while rebuilt */
     int32_t  bnumber;		    /* SHM->Bnumber when built */
     int32_t  start[2][MAX_BOARD + 2];
-    int32_t  bids[2][MAX_BOARD];
+    int32_t  bids[2][MAX_BOARD + MAX_BOARD_LINKS];
 } board_children_t;
 
 // boardheader_t.lottery

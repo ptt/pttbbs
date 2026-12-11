@@ -1583,3 +1583,72 @@ bof_bbs_rebuild_community(const bof_actor_t *actor,
         memset(out, 0, sizeof(*out));
     return WRITE(rebuild_community, out ? out : &local, actor, req);
 }
+
+static bof_error_t
+check_group_lead(const bof_actor_t *actor, int group_bid)
+{
+    const bof_person_t *p = person_of(actor);
+
+    if (!p || p->admin || (p->bbs_perms & (PERM_SYSOP | PERM_BOARDS)))
+        return BOF_OK;
+    if (bof_bbs_group_roles_at(p, group_bid) & BOF_BBS_GROUP_LEAD)
+        return BOF_OK;
+    return BOF_ERR_NOT_AN_ADMIN;
+}
+
+bof_error_t
+bof_bbs_create_community_link(const bof_actor_t *actor,
+                              const bof_bbs_community_link_t *req)
+{
+    if (!req || req->bbs_group_id < 1 || req->bbs_group_id > MAX_BOARD ||
+        req->bbs_target_id < 1 || req->bbs_target_id > MAX_BOARD ||
+        req->bbs_group_id == req->bbs_target_id)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (SHM && bcache) {
+        const boardheader_t *gh = getbcache(req->bbs_group_id);
+        const boardheader_t *th = getbcache(req->bbs_target_id);
+        if (req->bbs_group_id != 1 && !GROUP_LISTS_BOARDS(gh))
+            return BOF_ERR_COULDNT_FIND_COMMUNITY;
+        if (!th->brdname[0])
+            return BOF_ERR_COULDNT_FIND_COMMUNITY;
+        if ((th->brdattr & BRD_GROUPBOARD) || th->gid == req->bbs_group_id)
+            return BOF_ERR_INVALID_BODY_FIELD;
+    }
+    bof_error_t err = check_group_lead(actor, req->bbs_group_id);
+    if (err != BOF_OK)
+        return err;
+    return CALL(create_community_link, actor, req);
+}
+
+bof_error_t
+bof_bbs_delete_community_link(const bof_actor_t *actor,
+                              const bof_bbs_community_link_t *req)
+{
+    if (!req || req->bbs_group_id < 1 || req->bbs_group_id > MAX_BOARD ||
+        req->bbs_target_id < 1 || req->bbs_target_id > MAX_BOARD ||
+        req->bbs_group_id == req->bbs_target_id)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    bof_error_t err = check_group_lead(actor, req->bbs_group_id);
+    if (err != BOF_OK)
+        return err;
+    return CALL(delete_community_link, actor, req);
+}
+
+bof_error_t
+bof_bbs_remove_community_links(const bof_actor_t *actor, int bbs_board_id,
+                               int *count)
+{
+    const bof_person_t *p = person_of(actor);
+    bof_community_t c;
+
+    if (bbs_board_id < 1 || bbs_board_id > MAX_BOARD)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (p && !p->admin && !(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
+        if (bof_bbs_get_community_at(bbs_board_id, &c) != BOF_OK ||
+            !(bof_bbs_group_roles(p, &c) & BOF_BBS_GROUP_LEAD))
+            return BOF_ERR_NOT_AN_ADMIN;
+    }
+    if (count)
+        *count = 0;
+    return CALL(remove_community_links, actor, bbs_board_id, count);
+}

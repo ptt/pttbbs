@@ -46,6 +46,7 @@ static const char *const bof_error_names[BOF_ERR_MAX] = {
     [BOF_ERR_BBS_MAILBOX_LOCKED] = "bbs_mailbox_locked",
     [BOF_ERR_COMMUNITY_ALREADY_EXISTS] = "community_already_exists",
     [BOF_ERR_COULDNT_UPDATE_USER] = "couldnt_update_user",
+    [BOF_ERR_BBS_LINK_ALREADY_EXISTS] = "bbs_link_already_exists",
 };
 
 const char *

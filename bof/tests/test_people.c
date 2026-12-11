@@ -391,7 +391,7 @@ test_group_roles(void)
     EXPECT_INT(bof_bbs_group_roles(&op, &leaf), 0);
     EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 0);
     // A group that does not list its boards ends the chain.
-    bcache[3].brdattr |= BRD_SYMBOLIC;
+    bcache[3].brdattr |= BRD_TOP;
     EXPECT_INT(bof_bbs_group_roles(&lead, &leaf), 0);
 }
 

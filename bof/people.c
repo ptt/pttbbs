@@ -114,22 +114,15 @@ bof_bbs_is_moderator_at(const bof_person_t *p, int bbs_board_id)
 #define BOF_GROUP_DEPTH_MAX 64
 
 int
-bof_bbs_group_roles(const bof_person_t *p, const bof_community_t *c)
+bof_bbs_group_roles_at(const bof_person_t *p, int bbs_group_id)
 {
     const boardheader_t *bh;
-    int gid, roles = 0;
+    int gid = bbs_group_id, roles = 0;
 
-    // As mbbsd's group_roles_above(): none for those who may not be
-    // moderators, or before the account is verified.
-    if (!p || !c || !SHM || !bcache || c->bbs_board_id <= 0 ||
-        c->bbs_board_id > MAX_BOARD || !p->bbs_local_user ||
+    if (!p || !SHM || !bcache || !p->bbs_local_user ||
         (p->bbs_perms & PERM_NOCITIZEN) || !(p->bbs_perms & PERM_BASIC) ||
         !(p->bbs_perms & PERM_LOGINOK))
         return 0;
-    gid = getbcache(c->bbs_board_id)->gid;
-    if (gid == c->bbs_board_id)       // a few old groups are in themselves
-        return 0;
-    // Up the chain, through groups that list their boards; 1 is the root.
     for (int depth = 0; depth < BOF_GROUP_DEPTH_MAX && 1 < gid &&
          gid <= MAX_BOARD; depth++) {
         bh = getbcache(gid);
@@ -138,9 +131,25 @@ bof_bbs_group_roles(const bof_person_t *p, const bof_community_t *c)
         if (moderates(p, bh))
             roles |= bh->gid == 1 ? BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD :
                                     BOF_BBS_GROUP_OP;
+        if (bh->gid == gid)
+            break;
         gid = bh->gid;
     }
     return roles;
+}
+
+int
+bof_bbs_group_roles(const bof_person_t *p, const bof_community_t *c)
+{
+    int gid;
+
+    if (!p || !c || !SHM || !bcache || c->bbs_board_id <= 0 ||
+        c->bbs_board_id > MAX_BOARD)
+        return 0;
+    gid = getbcache(c->bbs_board_id)->gid;
+    if (gid == c->bbs_board_id)       // a few old groups are in themselves
+        return 0;
+    return bof_bbs_group_roles_at(p, gid);
 }
 
 bof_error_t

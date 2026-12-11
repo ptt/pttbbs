@@ -138,6 +138,7 @@ int  num_boards(void);
 void addbrd_touchcache(void);
 void reset_board(int bid);
 int  board_children(int gid, int type, int *out, int max);
+int  board_children_raw(int gid, int type, int *out, int max);
 void board_set_lastposttime(int bid, time_t t);
 int  getbottomtotal(int bid);
 int  resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],
@@ -243,6 +244,13 @@ void boardheader_mem_to_storage(boardheader_t *bh);
 int get_boardheader(boardheader_t *bh, int bid);
 int get_boardheader_by_name(boardheader_t *bh, const char *brdname);
 int modify_boardheader(const boardheader_t *bh, int bid);
+
+/* boardlinks.c */
+int board_links_load(const char *path, board_link_t *out, int max);
+int board_links_save(const char *path, const board_link_t *links, int count);
+int board_links_add(int group_bid, int target_bid, int64_t created_at);
+int board_links_delete(int group_bid, int target_bid);
+int board_links_remove_board(int bid, int *removed_targets, int *removed_groups);
 
 /* search.c */
 #define MAX_SEARCH_PREDICATES   8

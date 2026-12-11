@@ -5,16 +5,15 @@
  * A board is in the group its gid names; the class root is bid 1. This
  * reports gids that are out of range, name an empty slot, a board that is
  * not a group, or the board itself; groups that never reach the root (a
- * loop, or a broken gid above); links (BRD_SYMBOLIC) whose target is gone
- * or is a link; and BRD_TOP on boards that are not groups. Such boards are
- * listed in no group. Without -f it only reads .BRD. Exits 1 if anything
- * is found.
+ * loop, or a broken gid above); broken or redundant links in .BRD.links;
+ * and BRD_TOP on boards that are not groups. Such boards are
+ * listed in no group. Without -f it only reads .BRD and .BRD.links. Exits 1
+ * if anything is found.
  *
  * -f moves the boards with a broken gid into LOST_GROUP (made in the first
- * group of the class root if missing), deletes links (BRD_SYMBOLIC) with
- * a broken gid, and takes BRD_TOP off boards that are not groups, through
- * BoF as the site runs. Loops and links with a broken target are left to
- * be fixed by hand.
+ * group of the class root if missing), deletes broken or redundant links
+ * from .BRD.links, and takes BRD_TOP off boards that are not groups, through
+ * BoF as the site runs. Loops are left to be fixed by hand.
  *
  * -d deletes empty groups inside LOST_GROUP through BoF.
  */
@@ -29,12 +28,13 @@ enum {
     FIX_NONE = 0,
     FIX_GID = 1 << 0,
     FIX_TOP = 1 << 1,
-    FIX_DEL_LINK = 1 << 2,
 };
 
 static boardheader_t *brd;
 static int nbrd, problems;
 static unsigned char *fixes;
+static board_link_t *bad_links;
+static int n_bad_links;
 
 static const char *
 name_of(int bid)
@@ -147,28 +147,52 @@ check(void)
                 report(bid, "has BRD_TOP but is not a group; gid", gid,
                        FIX_TOP);
         }
-        int gid_fix = (bh->brdattr & BRD_SYMBOLIC) ? FIX_DEL_LINK : FIX_GID;
         if (gid == bid)
-            report(bid, "gid is itself:", gid, gid_fix);
+            report(bid, "gid is itself:", gid, FIX_GID);
         else if (gid < 1 || gid > nbrd)
-            report(bid, "gid is out of range:", gid, gid_fix);
+            report(bid, "gid is out of range:", gid, FIX_GID);
         else if (!brd[gid - 1].brdname[0])
-            report(bid, "gid is an empty slot:", gid, gid_fix);
+            report(bid, "gid is an empty slot:", gid, FIX_GID);
         else if (!is_group(gid))
-            report(bid, "gid is not a group:", gid, gid_fix);
+            report(bid, "gid is not a group:", gid, FIX_GID);
         else if (in_loop(bid))
             report(bid, "is in a loop of groups, through", gid, FIX_NONE);
         else if (!reaches_root(bid))
             unreachable++;
 
-        if (bh->brdattr & BRD_SYMBOLIC) {
-            int to = bh->link_target;
-            if (to < 1 || to > nbrd || !brd[to - 1].brdname[0])
-                report(bid, "link to a board that is gone:", to, FIX_NONE);
-            else if (brd[to - 1].brdattr & BRD_SYMBOLIC)
-                report(bid, "link to a link:", to, FIX_NONE);
+        if (bh->brdattr & BRD_SYMBOLIC)
+            report(bid, "legacy BRD_SYMBOLIC in .BRD (run migrate_board_links); gid",
+                   gid, FIX_NONE);
+    }
+
+    // Check .BRD.links for broken or redundant entries.
+    char lfn[PATHLEN];
+    snprintf(lfn, sizeof(lfn), BBSHOME "/" FN_BOARD_LINKS);
+    board_link_t *links = calloc(MAX_BOARD_LINKS, sizeof(board_link_t));
+    bad_links = calloc(MAX_BOARD_LINKS, sizeof(board_link_t));
+    int nlinks = links ? board_links_load(lfn, links, MAX_BOARD_LINKS) : 0;
+    if (nlinks > MAX_BOARD_LINKS)
+        nlinks = MAX_BOARD_LINKS;
+    for (int i = 0; i < nlinks; i++) {
+        int g = links[i].group_bid, t = links[i].target_bid;
+        const char *why = NULL;
+        if (g < 1 || g > nbrd || (g != 1 && (!is_group(g) || (brd[g - 1].brdattr & BRD_TOP))))
+            why = "link group is invalid";
+        else if (t < 1 || t > nbrd || !brd[t - 1].brdname[0])
+            why = "link target is gone";
+        else if (brd[t - 1].brdattr & BRD_GROUPBOARD)
+            why = "link target is a group";
+        else if (brd[t - 1].gid == g)
+            why = "link is redundant (target already in group)";
+        if (why) {
+            problems++;
+            printf(" link %5d (%-12s) -> %5d (%-12s) %s\n",
+                   g, name_of(g), t, name_of(t), why);
+            if (bad_links && n_bad_links < MAX_BOARD_LINKS)
+                bad_links[n_bad_links++] = links[i];
         }
     }
+    free(links);
     if (tops > 1)
         printf("%d boards have BRD_TOP (the hot board group)\n", tops);
     if (unreachable)
@@ -186,8 +210,7 @@ first_root_group(void)
     n = board_children(1, BRD_GROUP_LL_TYPE_CLASS, kids, n);
     for (i = 0; i < n && !bid; i++) {
         const boardheader_t *bh = getbcache(kids[i]);
-        if ((bh->brdattr & BRD_GROUPBOARD) &&
-            !(bh->brdattr & (BRD_TOP | BRD_SYMBOLIC)))
+        if ((bh->brdattr & BRD_GROUPBOARD) && !(bh->brdattr & BRD_TOP))
             bid = kids[i];
     }
     free(kids);
@@ -260,7 +283,6 @@ fix(void)
         int changed = 0;
 
         if (!fixes[bid - 1] || bid == lost ||
-            (fixes[bid - 1] & FIX_DEL_LINK) ||
             get_boardheader(&bh, bid) <= 0 ||
             strcmp(bh.brdname, brd[bid - 1].brdname) != 0)
             continue;
@@ -284,36 +306,29 @@ fix(void)
             done++;
         }
     }
-    // Delete links after boards pointing to them have been moved.
-    for (bid = 2; bid <= nbrd; bid++) {
-        boardheader_t bh;
-        bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = &bh };
-        bof_error_t err;
-        char bname[BRDNAME_SIZE];
-
-        if (!(fixes[bid - 1] & FIX_DEL_LINK) || bid == lost ||
-            get_boardheader(&bh, bid) <= 0 ||
-            !(bh.brdattr & BRD_SYMBOLIC) ||
-            strcmp(bh.brdname, brd[bid - 1].brdname) != 0 ||
-            bh.gid != brd[bid - 1].gid)
-            continue;
-        STRLCPY(bname, bh.brdname);
-        printf("%5d %-13s link removed (gid %d)\n", bid, bname, bh.gid);
-        memset(&bh, 0, sizeof(bh));
-        if ((err = bof_edit_community(&sys, &req)) != BOF_OK) {
-            fprintf(stderr, "%s: %s\n", bname, bof_error_name(err));
+    for (int i = 0; i < n_bad_links; i++) {
+        bof_bbs_community_link_t req = {
+            .bbs_group_id = bad_links[i].group_bid,
+            .bbs_target_id = bad_links[i].target_bid,
+        };
+        bof_error_t err = bof_bbs_delete_community_link(&sys, &req);
+        if (err != BOF_OK && err != BOF_ERR_NOT_FOUND) {
+            fprintf(stderr, "link %d -> %d: %s\n",
+                    req.bbs_group_id, req.bbs_target_id, bof_error_name(err));
             failed++;
         } else {
+            printf(" link %5d -> %5d removed\n",
+                   req.bbs_group_id, req.bbs_target_id);
             done++;
         }
     }
     sort_bcache();
-    printf("%d boards fixed, %d failed\n", done, failed);
+    printf("%d items fixed, %d failed\n", done, failed);
     return failed ? -1 : 0;
 }
 
 static int
-has_children_or_links(int target_bid)
+has_children(int target_bid)
 {
     int i, n = num_boards();
 
@@ -322,8 +337,6 @@ has_children_or_links(int target_bid)
         if (!b->brdname[0] || i + 1 == target_bid)
             continue;
         if (b->gid == target_bid)
-            return 1;
-        if ((b->brdattr & BRD_SYMBOLIC) && b->link_target == target_bid)
             return 1;
     }
     return 0;
@@ -352,9 +365,9 @@ delete_empty_lost_groups(void)
         if (bid == lost || get_boardheader(&bh, bid) <= 0)
             continue;
         if (bh.gid != lost || !(bh.brdattr & BRD_GROUPBOARD) ||
-            (bh.brdattr & (BRD_SYMBOLIC | BRD_TOP)))
+            (bh.brdattr & BRD_TOP))
             continue;
-        if (has_children_or_links(bid))
+        if (has_children(bid))
             continue;
         STRLCPY(bname, bh.brdname);
         if ((err = bof_remove_community(&sys, &rm, &res)) != BOF_OK) {
@@ -362,6 +375,7 @@ delete_empty_lost_groups(void)
             failed++;
             continue;
         }
+        bof_bbs_remove_community_links(&sys, bid, NULL);
         memset(&bh, 0, sizeof(bh));
         snprintf(bh.desc, sizeof(bh.desc), "%s deleted by checkgroups", bname);
         if ((err = bof_edit_community(&sys, &ed)) != BOF_OK) {

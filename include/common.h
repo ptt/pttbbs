@@ -53,6 +53,8 @@
 #define GEM_DIGEST_DIR  "DIGEST"        /* 看板文摘: a directory of the gem area */
 #define GEM_DIGEST_TITLE "◆ [文摘]"
 #define FN_BOARD        ".BRD"          /* board list */
+#define FN_BOARD_LINKS  ".BRD.links"    /* board links: group_bid target_bid created_at */
+#define FN_BOARD_LINKS_LOCK ".BRD.links.lock"
 #define FN_USEBOARD     "usboard"       /* 看板統計 */
 #define FN_TOPSONG      "etc/topsong"
 

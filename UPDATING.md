@@ -82,6 +82,26 @@ bin/readmark.ctl import-brc3 -all    # 舊 mbbsd 照跑；可以重跑，會合�
 >   不再接受。
 
 ---
+## board links: 看板連結改存 `.BRD.links`，不再使用 `.BRD` 的 `BRD_SYMBOLIC`
+
+看板連結不再於 `.BRD` 建立假的 `boardheader_t`（`BRD_SYMBOLIC` 與 `~` 結尾板名），改存於獨立關聯表 `$BBSHOME/.BRD.links`（每行 `<group_bid>\t<target_bid>\t<created_at>`），並於 `sort_bcache()` 時直接整合進 `SHM->bchildren`（`BCHILDREN_MAGIC` 升為 `BCH2`）。
+
+群組長（`PERM_GROUP_LEAD`）對該群組有管理權限即可按 `L` 新增、按 `D` 刪除連結，列表中仍以 `＠` 標示連結列（且顯示真實板名、人數與未讀狀態）；看板本身的群組權限仍完全依主歸屬 `gid` 鏈決定。刪除看板或群組時會自動移除相關連結。
+
+換新版 `mbbsd` 前請停站執行離線轉換（約 < 1 秒）：
+
+```bash
+make -C upgrade migrate_board_links
+upgrade/migrate_board_links          # dry run，檢視遷移與丟棄統計
+upgrade/migrate_board_links -w       # 寫出 .BRD.links 並清空舊 BRD_SYMBOLIC slot
+```
+
+轉換完成後換上新版 `mbbsd`、`boardd`、`nest.svc` 與 `util`，執行 `shmctl reloadbcache`（開了 `CONFIG_NEST` 時亦執行 `nest.ctl import-boards` 或重啟 `nest.svc`）再開站。
+
+> - `ZLostGroup` 內的舊連結、斷鏈、指向群組的連結、同小組內冗餘連結與重複連結會在轉換時自動清除。
+> - `BRD_SYMBOLIC` 與 `boardheader_t.deprecated_link_target` 均已標為停用。
+
+---
 ## poll: 看板投票改由 poll.svc 保存（`CONFIG_POLL_SVC`，預設關閉）
 
 開了 `CONFIG_POLL_SVC` 之後，新的看板投票存在 poll.svc（`service/poll`，SQLite，

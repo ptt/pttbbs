@@ -1204,7 +1204,7 @@ int updatenewfav(int mode)
 	    if(brd[i] == BRD_NEW){
 		/* check the permission if the board exsits */
 		if(bcache[i].brdname[0] && HasBoardPerm(&bcache[i])){
-		    if(mode && !(bcache[i].brdattr & BRD_SYMBOLIC)) {
+		    if(mode) {
 			fav_add_board(i + 1);
 			count++;
 		    }
@@ -1220,7 +1220,7 @@ int updatenewfav(int mode)
 	if( i < brdnum) { // the board number may change
 	    for(; i < brdnum; ++i){
 		if(bcache[i].brdname[0] && HasBoardPerm(&bcache[i])){
-		    if(mode && !(bcache[i].brdattr & BRD_SYMBOLIC)) {
+		    if(mode) {
 			fav_add_board(i + 1);
 			count++;
 		    }

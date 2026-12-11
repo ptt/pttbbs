@@ -113,6 +113,14 @@ const communitySchema = `
 		published INTEGER NOT NULL,
 		PRIMARY KEY (community_id, person_id)
 	);
+
+	-- BBS: symbolic links of boards into other groups, mirrored from .BRD.links.
+	CREATE TABLE IF NOT EXISTS bbs_community_link (
+		group_bid INTEGER NOT NULL,
+		target_bid INTEGER NOT NULL,
+		published INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (group_bid, target_bid)
+	);
 `
 
 const communityColumns = `id, name, title, description, category, flags, bid, group_bid, group_name,
@@ -740,4 +748,55 @@ func (r *CommunityRegistry) List() []model.Community {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list
+}
+
+// CommunityLink is a board link (group_bid -> target_bid), mirrored from
+// $BBSHOME/.BRD.links.
+type CommunityLink struct {
+	GroupBID  int
+	TargetBID int
+	Published int64
+}
+
+// ReplaceLinks replaces all mirrored board links in one transaction.
+func (r *CommunityRegistry) ReplaceLinks(links []CommunityLink) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM bbs_community_link`); err != nil {
+		return err
+	}
+	for _, l := range links {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO bbs_community_link (group_bid, target_bid, published) VALUES (?, ?, ?)`,
+			l.GroupBID, l.TargetBID, l.Published); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListLinks returns all mirrored board links ordered by (group_bid, target_bid).
+func (r *CommunityRegistry) ListLinks() ([]CommunityLink, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	rows, err := r.db.Query(`SELECT group_bid, target_bid, published FROM bbs_community_link ORDER BY group_bid, target_bid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []CommunityLink
+	for rows.Next() {
+		var l CommunityLink
+		if err := rows.Scan(&l.GroupBID, &l.TargetBID, &l.Published); err != nil {
+			return nil, err
+		}
+		list = append(list, l)
+	}
+	return list, rows.Err()
 }

@@ -1047,7 +1047,7 @@ lottery_entry_load(int bid, lottery_entry_t *e)
     FILE *fp;
 
     if (!bh->brdname[0] ||
-	(bh->brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC)) ||
+	(bh->brdattr & BRD_GROUPBOARD) ||
 	!HasBoardPerm(bh))
 	return 0;
     setbfile(fn, bh->brdname, FN_TICKET);

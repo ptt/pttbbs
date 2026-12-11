@@ -67,6 +67,12 @@ bof_error_t bof_fs_rename_community(void *ctx, const bof_actor_t *actor,
                                     const bof_bbs_rename_community_t *req);
 bof_error_t bof_fs_edit_community(void *ctx, const bof_actor_t *actor,
                                   const bof_edit_community_t *req);
+bof_error_t bof_fs_create_community_link(void *ctx, const bof_actor_t *actor,
+                                         const bof_bbs_community_link_t *req);
+bof_error_t bof_fs_delete_community_link(void *ctx, const bof_actor_t *actor,
+                                         const bof_bbs_community_link_t *req);
+bof_error_t bof_fs_remove_community_links(void *ctx, const bof_actor_t *actor,
+                                          int bbs_board_id, int *count);
 int bof_fs_write_modlog(void *ctx, const char *community,
                         const bof_actor_t *actor, const char *reason,
                         int reason_audit_only, const bof_modlog_t *m);

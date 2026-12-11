@@ -572,19 +572,30 @@ setup_man(const boardheader_t * board, const boardheader_t * oldboard GCC_UNUSED
     gem_root_create(genbuf);
 }
 
-void delete_board_link(boardheader_t *bh, int bid)
+void delete_board_link(int gid, int target_bid)
 {
-    char bname[BRDNAME_SIZE];
-
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-    STRLCPY(bname, bh->brdname);
-    memset(bh, 0, sizeof(boardheader_t));
-    save_board_header(bid, bh);
+    bof_actor_t me = mbbsd_user_actor();
+    bof_bbs_community_link_t req = {
+        .bbs_group_id = gid,
+        .bbs_target_id = target_bid,
+    };
+    bof_error_t err = bof_bbs_delete_community_link(&me, &req);
+    if (err == BOF_ERR_NOT_FOUND) {
+        vmsg("此連結已不存在。");
+        return;
+    }
+    if (err != BOF_OK) {
+        vmsg("刪除看板連結失敗。");
+        return;
+    }
     sort_bcache();
-    log_usies("DelLink", bname);
+    const char *tname = (1 <= target_bid && target_bid <= MAX_BOARD &&
+                         getbcache(target_bid)->brdname[0]) ?
+                        getbcache(target_bid)->brdname : "?";
+    log_usies("DelLink", tname);
 }
 
-/* A board or link that still has board bid as its group, or 0. */
+/* A board that still has board bid as its group, or 0. */
 static int
 board_first_child(int bid)
 {
@@ -597,73 +608,43 @@ board_first_child(int bid)
 }
 
 /* Whether group bid can't be deleted because boards are still in it, and if
- * so says which. Deleting it would leave them listed nowhere.
- *
- * Bid 1, the class root, counts as such a group even where initbbs makes it
- * the SYSOP board. Other boards and links can have boards in them only when
- * they took the slot of a group deleted with boards in it, and the hot board
- * group shows hot boards instead of its own. Boards in those are listed
- * nowhere already, and free_board_slot() keeps the slot from being used
- * again, so deleting such a board changes nothing for them. */
+ * so says which. Links in bid are removed automatically on delete. */
 static int
 board_delete_blocked(int bid)
 {
-    int child, target;
-    const boardheader_t *ch;
+    int child;
 
     if (!group_exists(bid))
         return 0;
     if (!(child = board_first_child(bid)))
         return 0;
-    ch = getbcache(child);
-    target = ch->link_target;
-    // A link's name is its target's with the last letter turned into '~',
-    // which can't be looked up, so name the target while there is one.
-    if ((ch->brdattr & BRD_SYMBOLIC) && 0 < target && target <= MAX_BOARD &&
-        getbcache(target)->brdname[0])
-        vmsgf("連到 %s 的看板連結等仍在其中，請先移走再刪除。",
-              getbcache(target)->brdname);
-    else
-        vmsgf("%s 等看板仍在其中，請先移走再刪除。", ch->brdname);
+    vmsgf("%s 等看板仍在其中，請先移走再刪除。", getbcache(child)->brdname);
     return 1;
 }
 
-/* Deletes the links to board bid, which is being deleted: they would keep its
- * slot from being used again, and lead nowhere. Returns how many it deleted.
- */
+/* Removes every link pointing to or from bid (when bid is deleted). */
 static int
-delete_links_to(int bid)
+delete_links_of(int bid)
 {
-    int i, n = num_boards(), deleted = 0;
+    bof_actor_t me = mbbsd_user_actor();
+    int removed = 0;
 
-    for (i = 0; i < n; i++) {
-	if ((bcache[i].brdattr & BRD_SYMBOLIC) &&
-	    bcache[i].link_target == bid) {
-	    // delete_board_link() clears the record it is given.
-	    boardheader_t lh = bcache[i];
-	    delete_board_link(&lh, i + 1);
-	    deleted++;
-	}
-    }
-    return deleted;
+    if (bof_bbs_remove_community_links(&me, bid, &removed) != BOF_OK)
+        return 0;
+    return removed;
 }
 
 #define MSG_LINK_BY_L "看板連結請在群組列表按 L 建立。"
 
 /* Checks, once m_mod_board()'s prompts are answered, that board bid, read as
  * bh before them, is still that board and that the user may still change it
- * with group mode `mode` (see groupop_may_edit()), saying why not. While the
- * prompts wait, another session can move it out of the user's groups, or
- * delete it and let a new board take its slot. */
+ * with group mode `mode` (see groupop_may_edit()), saying why not. */
 static int
 mod_board_still_allowed(int bid, const boardheader_t *bh, int mode)
 {
     const boardheader_t *now = getbcache(bid);
 
-    // Links share names, so a link is also known by its target.
-    if (strcmp(now->brdname, bh->brdname) ||
-	((bh->brdattr & BRD_SYMBOLIC) &&
-	 now->link_target != bh->link_target)) {
+    if (strcmp(now->brdname, bh->brdname)) {
 	vmsg("此看板已不存在。");
 	return 0;
     }
@@ -753,7 +734,7 @@ edit_board_moderators_form(boardheader_t *bh)
 void
 board_enable_moderator_perms(const boardheader_t *bh)
 {
-    if (!bh || !bh->brdname[0] || (bh->brdattr & BRD_SYMBOLIC))
+    if (!bh || !bh->brdname[0])
         return;
 
     // auto enable permission corresponding to board type
@@ -1036,29 +1017,14 @@ m_mod_board(char *bname)
            bh.moderator_notes);
     move(8, 0);
     clrtoeol();
-    if (bh.brdattr & BRD_SYMBOLIC) {
-        prints("[看板連結] (D)刪除");
-    } else {
-        prints("(E)一般設定 (M)板主%s%s",
-               HasUserPerm(PERM_BOARDS) ? " (A)屬性 (P)權限 (S)救回 (C)合併 (G)樂透解卡" : "",
-               (HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()) ? " (D)刪除" : "");
-    }
+    prints("(E)一般設定 (M)板主%s%s",
+           HasUserPerm(PERM_BOARDS) ? " (A)屬性 (P)權限 (S)救回 (C)合併 (G)樂透解卡" : "",
+           (HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()) ? " (D)刪除" : "");
     move(9, 0);
     clrtoeol();
     getdata(9, 0, "[Q]取消? ", ans, 3, LCECHO);
     if (isascii(*ans))
         *ans = tolower(*ans);
-
-    if ((bh.brdattr & BRD_SYMBOLIC) && *ans) {
-        switch (*ans) {
-            case 'd':
-            case 'q':
-                break;
-            default:
-                vmsg("禁止更動連結看板，請直接修正原看板");
-                return 0;
-        }
-    }
 
     switch (*ans) {
     case 'a':
@@ -1069,9 +1035,6 @@ m_mod_board(char *bname)
 	clrtobot();
 	prints("\n【設定 [%s] 看板之屬性】\n", newbh.brdname);
 	newbh.brdattr = setperms(newbh.brdattr, str_permboard);
-	// Only make_board_link() makes links, setting their target; here the
-	// flag would make whatever link_target holds the target, and a link
-	// can't be edited back here. Links never get this far.
 	if (newbh.brdattr & BRD_SYMBOLIC) {
 	    newbh.brdattr &= ~BRD_SYMBOLIC;
 	    vmsg(MSG_LINK_BY_L);
@@ -1355,10 +1318,6 @@ m_mod_board(char *bname)
 	    break;
 	else if (board_delete_blocked(bid))
 	    break;
-	else if (bh.brdattr & BRD_SYMBOLIC) {
-	    delete_board_link(&bh, bid);
-	    vmsg("看板連結已刪除");
-	}
 	else {
 	    strlcpy(bname, bh.brdname, sizeof(bh.brdname));
 	    // Through BoF (Lemmy's RemoveCommunity): its files go, and a backend
@@ -1372,12 +1331,11 @@ m_mod_board(char *bname)
 		break;
 	    }
 	    poll_remove_board(bid);
-	    // The links to it can be in other groups, so the notice counts them.
-	    int links = delete_links_to(bid);
+	    int links = delete_links_of(bid);
 	    char note[STRLEN * 2] = "請注意刪除的合法性";
 	    if (links)
 		snprintf(note, sizeof(note), "請注意刪除的合法性\n"
-			 "一併刪除連到此看板的連結 %d 個。", links);
+			 "一併刪除相關看板連結 %d 個。", links);
 	    if (res.bbs_posts_kept)
 		strlcat(note, "\n系統仍保留文章紀錄。", sizeof(note));
 	    memset(&bh, 0, sizeof(bh));
@@ -1509,9 +1467,6 @@ free_board_slot(void)
 	    continue;
 	if (0 < bh->gid && bh->gid <= MAX_BOARD)
 	    used[bh->gid] = 1;
-	if ((bh->brdattr & BRD_SYMBOLIC) &&
-	    0 < bh->link_target && bh->link_target <= MAX_BOARD)
-	    used[bh->link_target] = 1;
     }
     for (i = 0; i < n && !bid; i++)
 	if (!bcache[i].brdname[0] && !used[i + 1])
@@ -1682,41 +1637,34 @@ m_newbrd(int whatclass, int recover)
     return getbnum(newboard.brdname);
 }
 
+#define ADD_LINK_EXISTS     (-3)
+#define ADD_LINK_GROUP_TGT  (-4)
+#define ADD_LINK_SAME_GROUP (-5)
+
 int make_board_link(const char *bname, int gid)
 {
-    boardheader_t   newboard;
-    int bid;
+    int bid = getbnum(bname);
+    if (bid <= 0)
+	return -1;
+    assert(0 <= bid - 1 && bid - 1 < MAX_BOARD);
+    if (!group_exists(gid))
+	return ADD_BOARD_GROUP_GONE;
+    if (bcache[bid - 1].brdattr & BRD_GROUPBOARD)
+	return ADD_LINK_GROUP_TGT;
+    if (bcache[bid - 1].gid == gid)
+	return ADD_LINK_SAME_GROUP;
 
-    bid = getbnum(bname);
-    if(bid==0) return -1;
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-    memset(&newboard, 0, sizeof(newboard));
-
-    /*
-     * known issue:
-     *   These two stuff will be used for sorting.  But duplicated brdnames
-     *   may cause wrong binary-search result.  So I replace the last
-     *   letters of brdname to '~'(ascii code 126) in order to correct the
-     *   resuilt, thought I think it's a dirty solution.
-     *
-     *   Duplicate entry with same brdname may cause wrong result, if
-     *   searching by key brdname.  But people don't need to know a board
-     *   is a link, so just let SYSOP know it. You may want to read
-     *   board.c:load_boards().
-     */
-
-    STRLCPY(newboard.brdname, bname);
-    newboard.brdname[strlen(bname) - 1] = '~';
-    STRLCPY(newboard.bclass, bcache[bid - 1].bclass);
-    STRLCPY(newboard.desc, bcache[bid - 1].desc);
-
-    newboard.gid = gid;
-    newboard.link_target = bid;
-    newboard.brdattr = BRD_SYMBOLIC;
-
-    int added = add_board_record(&newboard);
-    if (added < 0)
-	return added;
+    bof_actor_t me = mbbsd_user_actor();
+    bof_bbs_community_link_t req = {
+	.bbs_group_id = gid,
+	.bbs_target_id = bid,
+    };
+    bof_error_t err = bof_bbs_create_community_link(&me, &req);
+    if (err == BOF_ERR_BBS_LINK_ALREADY_EXISTS)
+	return ADD_LINK_EXISTS;
+    if (err != BOF_OK)
+	return -1;
+    sort_bcache();
     return bid;
 }
 
@@ -1753,7 +1701,16 @@ int make_board_link_interactively(int gid)
     }
     int made = make_board_link(buf, gid);
     if (made < 0) {
-	vmsg(made == ADD_BOARD_GROUP_GONE ? MSG_GROUP_GONE : "看板連結建立失敗");
+	if (made == ADD_BOARD_GROUP_GONE)
+	    vmsg(MSG_GROUP_GONE);
+	else if (made == ADD_LINK_EXISTS)
+	    vmsg("此群組已有連到此看板的連結。");
+	else if (made == ADD_LINK_GROUP_TGT)
+	    vmsg("不能建立連到群組目錄的連結。");
+	else if (made == ADD_LINK_SAME_GROUP)
+	    vmsg("此看板已在此群組內，不需建立連結。");
+	else
+	    vmsg("看板連結建立失敗");
 	return -1;
     }
     log_usies("NewSymbolic", buf);

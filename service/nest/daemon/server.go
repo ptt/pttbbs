@@ -1938,6 +1938,16 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", id)))
 
+	case "SYNC_BOARD_LINKS":
+		// SYNC_BOARD_LINKS
+		// Mirrors $BBSHOME/.BRD.links into communities.db. Replies OK <count>.
+		n, err := importer.ImportBoardLinks(s.storage, s.cfg.BBSHome)
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+			return
+		}
+		conn.Write([]byte(fmt.Sprintf("OK %d\n", n)))
+
 	case "UPSERT_COMMUNITY":
 		// UPSERT_COMMUNITY <community> <bytes>\n<RFC 822 community>
 		// Mirrors a board header (see model.EncodeRFC822Community): sets

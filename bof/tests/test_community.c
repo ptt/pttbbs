@@ -334,6 +334,106 @@ test_rebuild_and_checks(void)
     EXPECT_INT(res.in_background, 1);
 }
 
+static void
+test_board_links(void)
+{
+    memset(SHM->bcache, 0, sizeof(SHM->bcache));
+    SHM->Bnumber = 6;
+    // 1: root, 2: RootGroupA (lead=unum 10), 3: SubGroupA (gid=2, op=unum 11),
+    // 4: RootGroupB (gid=1), 5: BoardInA (gid=3), 6: BoardInB (gid=4).
+    strlcpy(bcache[0].brdname, "ClassRoot", sizeof(bcache[0].brdname));
+    bcache[0].brdattr = BRD_GROUPBOARD;
+
+    strlcpy(bcache[1].brdname, "GroupA", sizeof(bcache[1].brdname));
+    bcache[1].brdattr = BRD_GROUPBOARD;
+    bcache[1].gid = 1;
+    bcache[1].moderators[0].unum = 10;
+
+    strlcpy(bcache[2].brdname, "SubA", sizeof(bcache[2].brdname));
+    bcache[2].brdattr = BRD_GROUPBOARD;
+    bcache[2].gid = 2;
+    bcache[2].moderators[0].unum = 11;
+
+    strlcpy(bcache[3].brdname, "GroupB", sizeof(bcache[3].brdname));
+    bcache[3].brdattr = BRD_GROUPBOARD;
+    bcache[3].gid = 1;
+
+    strlcpy(bcache[4].brdname, "AlphaBrd", sizeof(bcache[4].brdname));
+    strlcpy(bcache[4].bclass, "AAA", sizeof(bcache[4].bclass));
+    bcache[4].gid = 3;
+
+    strlcpy(bcache[5].brdname, "BetaBrd", sizeof(bcache[5].brdname));
+    strlcpy(bcache[5].bclass, "BBB", sizeof(bcache[5].bclass));
+    bcache[5].gid = 4;
+
+    bof_person_t lead_p = {
+        .name = "lead",
+        .bbs_local_user = 10,
+        .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_LEAD,
+    };
+    bof_person_t op_p = {
+        .name = "op",
+        .bbs_local_user = 11,
+        .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_OP,
+    };
+    bof_actor_t lead = { .name = "lead", .bbs_person = &lead_p };
+    bof_actor_t op = { .name = "op", .bbs_person = &op_p };
+
+    EXPECT_INT(bof_bbs_group_roles_at(&lead_p, 2),
+               BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD);
+    EXPECT_INT(bof_bbs_group_roles_at(&lead_p, 3),
+               BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD);
+    EXPECT_INT(bof_bbs_group_roles_at(&op_p, 3), BOF_BBS_GROUP_OP);
+
+    // Group op cannot create links; group lead can, even cross-group.
+    bof_bbs_community_link_t req = {
+        .bbs_group_id = 3, .bbs_target_id = 6, .published = 2500000000LL,
+    };
+    EXPECT_INT(bof_bbs_create_community_link(&op, &req), BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_OK(bof_bbs_create_community_link(&lead, &req));
+    // Duplicate rejected.
+    EXPECT_INT(bof_bbs_create_community_link(&lead, &req),
+               BOF_ERR_BBS_LINK_ALREADY_EXISTS);
+    // Group lead cannot link into another group they do not lead.
+    bof_bbs_community_link_t other = { .bbs_group_id = 4, .bbs_target_id = 5 };
+    EXPECT_INT(bof_bbs_create_community_link(&lead, &other),
+               BOF_ERR_NOT_AN_ADMIN);
+    // Target cannot be a group board, nor already in the same group.
+    bof_bbs_community_link_t grp_tgt = { .bbs_group_id = 2, .bbs_target_id = 4 };
+    EXPECT_INT(bof_bbs_create_community_link(&lead, &grp_tgt),
+               BOF_ERR_INVALID_BODY_FIELD);
+    bof_bbs_community_link_t same = { .bbs_group_id = 3, .bbs_target_id = 5 };
+    EXPECT_INT(bof_bbs_create_community_link(&lead, &same),
+               BOF_ERR_INVALID_BODY_FIELD);
+
+    // SHM->bchildren integrates links sorted alongside real children.
+    sort_bcache();
+    int raw[8], plain[8];
+    int nraw = board_children_raw(3, BRD_GROUP_LL_TYPE_NAME, raw, 8);
+    EXPECT_INT(nraw, 2);
+    EXPECT_INT(BCHILD_BID(raw[0]), 5);
+    EXPECT_INT(BCHILD_IS_LINK(raw[0]), 0);
+    EXPECT_INT(BCHILD_BID(raw[1]), 6);
+    EXPECT_INT(BCHILD_IS_LINK(raw[1]), 1);
+    int nplain = board_children(3, BRD_GROUP_LL_TYPE_NAME, plain, 8);
+    EXPECT_INT(nplain, 2);
+    EXPECT_INT(plain[0], 5);
+    EXPECT_INT(plain[1], 6);
+
+    // Group lead deletes link; deleting again gives NOT_FOUND.
+    EXPECT_OK(bof_bbs_delete_community_link(&lead, &req));
+    EXPECT_INT(bof_bbs_delete_community_link(&lead, &req), BOF_ERR_NOT_FOUND);
+
+    // Remove all links for a deleted board (both as target and as group).
+    EXPECT_OK(bof_bbs_create_community_link(&sysop, &req));
+    EXPECT_OK(bof_bbs_create_community_link(&sysop, &other));
+    int removed = 0;
+    EXPECT_OK(bof_bbs_remove_community_links(&sysop, 6, &removed));
+    EXPECT_INT(removed, 1);
+    EXPECT_OK(bof_bbs_remove_community_links(&sysop, 4, &removed));
+    EXPECT_INT(removed, 1);
+}
+
 int
 main(void)
 {
@@ -366,6 +466,7 @@ main(void)
     RUN(test_rename);
     RUN(test_merge);
     RUN(test_rebuild_and_checks);
+    RUN(test_board_links);
 
     free(SHM);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);

@@ -87,6 +87,8 @@ typedef enum bof_error_t {
     /* couldnt_update_user: what a service keeps of an account did not
      * follow it (deleted, renamed or restored), see bof_bbs_purge_person(). */
     BOF_ERR_COULDNT_UPDATE_USER,
+    /* bbs_link_already_exists: the group already links to this board. */
+    BOF_ERR_BBS_LINK_ALREADY_EXISTS,
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -395,6 +397,24 @@ bof_error_t bof_bbs_rebuild_community(
     const bof_actor_t *actor, const bof_bbs_rebuild_community_t *req,
     bof_bbs_rebuild_community_response_t *out);
 
+/* BBS: a symbolic link of board bbs_target_id into group bbs_group_id,
+ * stored in .BRD.links and merged into SHM->bchildren. Group leads of
+ * bbs_group_id (or admins) may add and remove links; target permissions
+ * stay with the target's own gid chain. */
+typedef struct bof_bbs_community_link_t {
+    int bbs_group_id;
+    int bbs_target_id;
+    int64_t published;         /* 0: now */
+} bof_bbs_community_link_t;
+
+bof_error_t bof_bbs_create_community_link(const bof_actor_t *actor,
+                                          const bof_bbs_community_link_t *req);
+bof_error_t bof_bbs_delete_community_link(const bof_actor_t *actor,
+                                          const bof_bbs_community_link_t *req);
+/* BBS: removes every link to or from bbs_board_id (when it is deleted). */
+bof_error_t bof_bbs_remove_community_links(const bof_actor_t *actor,
+                                           int bbs_board_id, int *count);
+
 /* ------------------------------------------------------------------------
  * The rules of the BBS (who may do what)
  * ------------------------------------------------------------------------ */
@@ -442,6 +462,8 @@ int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_board_id);
 #define BOF_BBS_GROUP_LEAD  (2)
 int bof_bbs_group_roles(const bof_person_t *person,
                         const bof_community_t *community);
+/* BBS: the group roles covering bbs_group_id itself and its ancestors. */
+int bof_bbs_group_roles_at(const bof_person_t *person, int bbs_group_id);
 
 /* BBS: whether person may moderate community: an admin (sysop) or board
  * admin (PERM_BOARDS), one of its moderators, or a group operator of it

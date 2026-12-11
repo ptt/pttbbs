@@ -1834,7 +1834,7 @@ check_newpost(boardstat_t * ptr)
     time4_t         ftime;
 
     ptr->myattr &= ~NBRD_UNREAD;
-    if (B_BH(ptr)->brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC) ||
+    if (B_BH(ptr)->brdattr & BRD_GROUPBOARD ||
 	    ptr->myattr & (NBRD_LINE | NBRD_FOLDER))
 	return 0;
 
@@ -1890,22 +1890,6 @@ static int
 brdstat_is_board(const boardstat_t *ptr)
 {
     return !(ptr->myattr & (NBRD_LINE | NBRD_FOLDER));
-}
-
-/* The bid a link leads to, or 0 when its target is gone. Deleting the target
- * empties its slot, and a new link can take the slot. */
-static int
-link_target_bid(const boardheader_t *link)
-{
-    int bid = link->link_target;
-    const boardheader_t *bh;
-
-    if (bid < 1 || bid > MAX_BOARD)
-        return 0;
-    bh = getbcache(bid);
-    if (!bh->brdname[0] || (bh->brdattr & BRD_SYMBOLIC))
-        return 0;
-    return bid;
 }
 
 
@@ -2038,7 +2022,7 @@ load_boards(char *key)
 		if (bptr == NULL)
 		    continue;
 		if (!bptr->brdname[0] ||
-		    (bptr->brdattr & (BRD_GROUPBOARD | BRD_SYMBOLIC)) ||
+		    (bptr->brdattr & BRD_GROUPBOARD) ||
 		    !((state = HasBoardPerm(bptr)) || CBRD_IS_GROUP_OP()) ||
 		    TITLE_MATCH(bptr, storage_key))
 		    continue;
@@ -2059,38 +2043,27 @@ load_boards(char *key)
 	int list_op = list_modes & MODE_GROUP_OP;
 	int list_lead = list_modes & MODE_GROUP_LEAD;
 
-	n = board_children(class_bid, type, NULL, 0);
+	n = board_children_raw(class_bid, type, NULL, 0);
 	kids = (int *)malloc(sizeof(int) * (n + 1));
 	// The group may have changed in between: never more than n.
-	int got = board_children(class_bid, type, kids, n);
+	int got = board_children_raw(class_bid, type, kids, n);
 	if (got < n)
 	    n = got;
 	nbrdsize = n + 1;
 	nbrd = (boardstat_t *) malloc(nbrdsize * sizeof(boardstat_t));
 	for (i = 0; i < n; i++) {
-	    bid = kids[i];
+	    int is_link = BCHILD_IS_LINK(kids[i]);
+	    bid = BCHILD_BID(kids[i]);
 	    assert(0<=bid-1 && bid-1<MAX_BOARD);
-            bptr = getbcache(bid);
+	    bptr = getbcache(bid);
 	    state = HasBoardPerm(bptr);
 	    if ( !(state || list_op) || TITLE_MATCH(bptr, storage_key) )
 		continue;
 
-	    // A link is listed as its target to those who do not lead.
-	    int shown = bid;
-	    if (bptr->brdattr & BRD_SYMBOLIC) {
-		/* Only SYSOP/GroupLead knows a board is a link or not. */
-		if (list_lead)
-		    state |= NBRD_SYMBOLIC;
-		else {
-		    shown = link_target_bid(bptr);
-		    if (!shown) {
-			vmsg("連結已損毀，請至 SYSOP 回報此問題。");
-			continue;
-		    }
-		}
-	    }
-	    assert(0<=shown-1 && shown-1<MAX_BOARD);
-	    addnewbrdstat(shown-1, state);
+	    /* Only SYSOP/GroupLead sees a link marker on the row. */
+	    if (is_link && list_lead)
+		state |= NBRD_SYMBOLIC;
+	    addnewbrdstat(bid - 1, state);
 	}
 	free(kids);
     }
@@ -2571,7 +2544,7 @@ brdlist_renderer(int idx, PSB_CTX *ctx)
               getboard(ptr->bid) != NULL))?  HILIGHT_COLOR : "",
             bh.brdname);
 
-    const char *sym = (bh.brdattr & BRD_SYMBOLIC) ? "☆" :
+    const char *sym = (ptr->myattr & NBRD_SYMBOLIC) ? "＠" :
                       (bh.brdattr & BRD_GROUPBOARD) ? "Σ" : "◎";
 
     char col_class[64];
@@ -2660,26 +2633,6 @@ set_menu_group_op(const boardheader_t *bp)
     currmode |= MODE_GROUP_OP;
     if (bp->gid == 1)
         currmode |= MODE_GROUP_LEAD;
-}
-
-/* For a link row, copies the row to target with the link's target in place
- * of the link, and returns target, so that the row itself stays the link.
- * Returns ptr for other rows, and NULL when the link's target is gone. */
-static boardstat_t *
-follow_link(boardstat_t *ptr, boardstat_t *target)
-{
-    // Ask the board: My Favorites rows never have NBRD_SYMBOLIC.
-    if (!brdstat_is_board(ptr) || !(B_BH(ptr)->brdattr & BRD_SYMBOLIC))
-        return ptr;
-    *target = *ptr;
-    target->bid = link_target_bid(B_BH(ptr));
-    if (!target->bid)
-        return NULL;
-    target->myattr &= ~NBRD_SYMBOLIC;
-    // A link has no unread state; take the target's, so that new-post mode
-    // starts at its first unread post.
-    check_newpost(target);
-    return target;
 }
 
 /* Group trees are shallow, so walks up a gid chain give up after this many
@@ -3099,6 +3052,10 @@ board_cmd_tag(cmd_ctx_t *ctx) {
     ptr = &nbrd[num];
     if (IS_LISTING_FAV()) {
         fav_tag(ptr->bid, get_fav_type(ptr), EXCH);
+    } else if (ptr->myattr & NBRD_SYMBOLIC) {
+        vmsg("看板連結不可搬移，請按 D 刪除後於目標群組按 L 重建。");
+        ctx->redraw = true;
+        return 0;
     } else if (HasUserPerm(PERM_SYSOP) ||
                HasUserPerm(PERM_GROUP_LEAD) ||
                HasUserPerm(PERM_GROUP_OP) ||
@@ -3164,14 +3121,12 @@ static int
 board_cmd_mark_read(cmd_ctx_t *ctx) {
     int num = ctx->curr;
     int ch = ctx->key;
-    boardstat_t *ptr, target;
+    boardstat_t *ptr;
     assert(0 <= num && num < nbrdsize);
     ptr = &nbrd[num];
     if (nbrd[num].bid < 0 || !brdstat_is_board(ptr))
         return 0;
-    // A link marks the board it leads to.
-    ptr = follow_link(ptr, &target);
-    if (ptr == NULL || !HasBoardPerm(B_BH(ptr)))
+    if (!HasBoardPerm(B_BH(ptr)))
         return 0;
     if (ch == 'v') {
         ptr->myattr &= ~NBRD_UNREAD;
@@ -3313,7 +3268,6 @@ board_cmd_select(cmd_ctx_t *ctx) {
     int num = ctx->curr;
     assert(0 <= num && num < nbrdsize);
     boardstat_t *ptr = &nbrd[num];
-    boardstat_t target;
 
     if (IS_LISTING_FAV()) {
         if (ptr->myattr & NBRD_LINE)
@@ -3322,12 +3276,6 @@ board_cmd_select(cmd_ctx_t *ctx) {
             board_enter_fav_folder(ptr, ctx);
             return 0;
         }
-    }
-    ptr = follow_link(ptr, &target);
-    if (ptr == NULL) {
-        vmsg("此連結的看板已不存在。");
-        ctx->redraw_footer_lines = 1;
-        return 0;
     }
 
     assert(0 <= ptr->bid - 1 && ptr->bid - 1 < MAX_BOARD);
@@ -3423,32 +3371,23 @@ board_cmd_reset_sort(cmd_ctx_t *ctx) {
 
 static int
 board_cmd_del_link(cmd_ctx_t *ctx) {
-    if (ctx->total <= 0)
+    if (ctx->total <= 0 || !IN_CLASS())
         return 0;
     int num = ctx->curr;
     assert(0 <= num && num < nbrdsize);
     boardstat_t *ptr = &nbrd[num];
     if (ptr->myattr & NBRD_SYMBOLIC) {
-        char name[IDLEN + 1];
-        STRLCPY(name, B_BH(ptr)->brdname);
-        int target = B_BH(ptr)->link_target;
+        int target = ptr->bid;
         if (vans("確定刪除連結？[N/y]") != 'y') {
             ctx->redraw = true;
             return 0;
         }
-        // Checked once confirmed, as the list may be older than the record:
-        // another session can delete the link, and a new board or link take
-        // its slot, while the prompt waits. Links share names (see
-        // make_board_link()), so compare the target as well.
-        if (!(B_BH(ptr)->brdattr & BRD_SYMBOLIC) ||
-            strcmp(B_BH(ptr)->brdname, name) ||
-            B_BH(ptr)->link_target != target)
-            vmsg("此連結已不存在。");
-        // The link itself must be inside a group the user leads.
-        else if (!groupop_leads(ptr->bid))
+        if (!group_exists(class_bid))
+            vmsg(MSG_GROUP_GONE);
+        else if (!groupop_leads(class_bid))
             vmsg("此連結不在您擔任群組長的群組內。");
         else
-            delete_board_link(getbcache(ptr->bid), ptr->bid);
+            delete_board_link(class_bid, target);
     }
     brdnum = -1;
     ctx->reload = true;
@@ -3464,6 +3403,11 @@ board_cmd_edit_board(cmd_ctx_t *ctx) {
     boardstat_t *ptr = &nbrd[num];
     if (!brdstat_is_board(ptr))
         return 0;
+    if (ptr->myattr & NBRD_SYMBOLIC) {
+        vmsg("這是看板連結，請按 D 刪除或至原群組修改。");
+        ctx->redraw = true;
+        return 0;
+    }
     // The row may be a link target or a hot board outside the user's groups.
     // A group's settings, BM list included, belong to the groups above it,
     // so go by those, not by the row.

@@ -240,3 +240,43 @@ bof_fs_rebuild_community(void *ctx GCC_UNUSED,
         out->in_background = 1;
     return BOF_OK;
 }
+
+bof_error_t
+bof_fs_create_community_link(void *ctx GCC_UNUSED,
+                             const bof_actor_t *actor GCC_UNUSED,
+                             const bof_bbs_community_link_t *req)
+{
+    int ret = board_links_add(req->bbs_group_id, req->bbs_target_id,
+                              req->published);
+    if (ret == 0)
+        return BOF_OK;
+    if (ret == 1)
+        return BOF_ERR_BBS_LINK_ALREADY_EXISTS;
+    return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+}
+
+bof_error_t
+bof_fs_delete_community_link(void *ctx GCC_UNUSED,
+                             const bof_actor_t *actor GCC_UNUSED,
+                             const bof_bbs_community_link_t *req)
+{
+    int ret = board_links_delete(req->bbs_group_id, req->bbs_target_id);
+    if (ret == 0)
+        return BOF_OK;
+    if (ret == 1)
+        return BOF_ERR_NOT_FOUND;
+    return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+}
+
+bof_error_t
+bof_fs_remove_community_links(void *ctx GCC_UNUSED,
+                              const bof_actor_t *actor GCC_UNUSED,
+                              int bbs_board_id, int *count)
+{
+    int removed = board_links_remove_board(bbs_board_id, NULL, NULL);
+    if (removed < 0)
+        return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+    if (count)
+        *count = removed;
+    return BOF_OK;
+}

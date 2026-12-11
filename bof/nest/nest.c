@@ -2262,6 +2262,48 @@ mirror_slot(int bid)
     community_cmd(NULL, 0, NEST_TIMEOUT_MS, "EDIT_COMMUNITY %d\n", bid);
 }
 
+static void
+mirror_links(void)
+{
+    community_cmd(NULL, 0, NEST_TIMEOUT_MS, "SYNC_BOARD_LINKS\n");
+}
+
+static bof_error_t
+nest_create_community_link(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                           const bof_bbs_community_link_t *req)
+{
+    bof_error_t err = bof_fs_create_community_link(NULL, actor, req);
+
+    if (err == BOF_OK)
+        mirror_links();
+    return err;
+}
+
+static bof_error_t
+nest_delete_community_link(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                           const bof_bbs_community_link_t *req)
+{
+    bof_error_t err = bof_fs_delete_community_link(NULL, actor, req);
+
+    if (err == BOF_OK)
+        mirror_links();
+    return err;
+}
+
+static bof_error_t
+nest_remove_community_links(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                            int bbs_board_id, int *count)
+{
+    int removed = 0;
+    bof_error_t err = bof_fs_remove_community_links(NULL, actor, bbs_board_id,
+                                                    &removed);
+    if (count)
+        *count = removed;
+    if (err == BOF_OK && removed > 0)
+        mirror_links();
+    return err;
+}
+
 static bof_error_t
 nest_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                   const bof_edit_community_t *req)
@@ -2794,5 +2836,8 @@ const bof_community_ops_t bof_community_nest = {
     .rename_community = nest_rename_community,
     .merge_communities = nest_merge_communities,
     .rebuild_community = nest_rebuild_community,
+    .create_community_link = nest_create_community_link,
+    .delete_community_link = nest_delete_community_link,
+    .remove_community_links = nest_remove_community_links,
     .bbs_take_community_locked = nest_take_community_locked,
 };

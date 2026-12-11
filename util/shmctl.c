@@ -218,19 +218,27 @@ int listbrd(int argc, char **argv)
         printf("post_limit_badpost:\t%d\n", b.post_limit_badpost);
         printf("level:\t%d\n", b.level);
         printf("gid:\t%d\n", b.gid);
-        printf("children:\t%d\n",
-               board_children(di, BRD_GROUP_LL_TYPE_NAME, NULL, 0));
+        int nkids = board_children_raw(di, BRD_GROUP_LL_TYPE_NAME, NULL, 0);
+        printf("children:\t%d\n", nkids);
         printf("nuser:\t%d\n", getbrt(di)->nuser);
         printf("---- children: ---- \n");
-        for (i = 0; i < MAX_BOARD; i++)
-        {
-            if(bcache[i].gid == di && bcache[i].brdname[0]) {
+        if (nkids > 0) {
+            int *kids = calloc(nkids, sizeof(int));
+            int got = kids ? board_children_raw(di, BRD_GROUP_LL_TYPE_NAME, kids, nkids) : 0;
+            if (got > nkids)
+                got = nkids;
+            for (i = 0; i < got; i++) {
+                int cbid = BCHILD_BID(kids[i]);
+                int is_link = BCHILD_IS_LINK(kids[i]);
+                if (cbid < 1 || cbid > MAX_BOARD || !bcache[cbid - 1].brdname[0])
+                    continue;
                 char bm_buf[BOARD_MODERATORS_FORMAT_SIZE];
-                board_format_moderators(&bcache[i], bm_buf, sizeof(bm_buf));
-                printf("%4d %-13s%-5.5s %-25.25s%s\n",
-                        i+1, bcache[i].brdname, bcache[i].bclass,
-                        bm_buf, bcache[i].desc);
+                board_format_moderators(&bcache[cbid - 1], bm_buf, sizeof(bm_buf));
+                printf("%4d %-13s%-5.5s %-25.25s%s%s\n",
+                        cbid, bcache[cbid - 1].brdname, bcache[cbid - 1].bclass,
+                        bm_buf, is_link ? "[link] " : "", bcache[cbid - 1].desc);
             }
+            free(kids);
         }
     } else
     for( i = 0 ; i < MAX_BOARD ; ++i )

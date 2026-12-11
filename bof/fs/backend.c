@@ -72,4 +72,7 @@ const bof_community_ops_t bof_community_files = {
     .ban_from_community = bof_fs_ban_from_community,
     .merge_communities = bof_fs_merge_communities,
     .rebuild_community = bof_fs_rebuild_community,
+    .create_community_link = bof_fs_create_community_link,
+    .delete_community_link = bof_fs_delete_community_link,
+    .remove_community_links = bof_fs_remove_community_links,
 };

@@ -726,20 +726,51 @@ in_group(int bid, const boardheader_t *bh)
 }
 
 /*
- * Rebuilds SHM->bchildren from bsorted, under Bbusystate. Readers see gen
- * odd while it runs, as in a seqlock.
+ * Rebuilds SHM->bchildren from bsorted and .BRD.links, under Bbusystate.
+ * Readers see gen odd while it runs, as in a seqlock.
  */
-#define BCHILDREN_MAGIC 0x31484342	/* "BCH1" */
+#define BCHILDREN_MAGIC 0x32484342	/* "BCH2" */
 
 static void
 build_board_children(void)
 {
     board_children_t *c = &SHM->bchildren;
     int n = SHM->Bnumber, type, k;
+    int cap = MAX_BOARD + MAX_BOARD_LINKS;
     uint32_t gen = __atomic_load_n(&c->gen, __ATOMIC_ACQUIRE) | 1;
 
     if (n < 0 || n > MAX_BOARD)
         n = 0;
+
+    // Index valid links by target_bid so the bsorted scan emits them in order.
+    board_link_t *links = malloc(sizeof(board_link_t) * MAX_BOARD_LINKS);
+    int *lhead = malloc(sizeof(int) * (MAX_BOARD + 1));
+    int *lnext = malloc(sizeof(int) * MAX_BOARD_LINKS);
+    int nlinks = 0;
+    if (links && lhead && lnext) {
+        for (k = 0; k <= MAX_BOARD; k++)
+            lhead[k] = -1;
+        nlinks = board_links_load(NULL, links, MAX_BOARD_LINKS);
+        if (nlinks < 0)
+            nlinks = 0;
+        if (nlinks > MAX_BOARD_LINKS)
+            nlinks = MAX_BOARD_LINKS;
+        for (k = nlinks - 1; k >= 0; k--) {
+            int g = links[k].group_bid, t = links[k].target_bid;
+            if (g < 1 || g > n || t < 1 || t > n || g == t)
+                continue;
+            const boardheader_t *gh = &bcache[g - 1];
+            const boardheader_t *th = &bcache[t - 1];
+            if (g != 1 && !GROUP_LISTS_BOARDS(gh))
+                continue;
+            if (!th->brdname[0] || (th->brdattr & BRD_GROUPBOARD) ||
+                th->gid == g)
+                continue;
+            lnext[k] = lhead[t];
+            lhead[t] = k;
+        }
+    }
+
     __atomic_store_n(&c->gen, gen, __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (type = 0; type < 2; type++) {
@@ -750,17 +781,32 @@ build_board_children(void)
         memset(c->start[type], 0, sizeof(c->start[type]));
         for (k = 0; k < n; k++) {
             int bid = SHM->bsorted[type][k] + 1;
+            if (bid < 1 || bid > MAX_BOARD)
+                continue;
             const boardheader_t *bh = &bcache[bid - 1];
-            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh))
+            if (in_group(bid, bh))
                 start[bh->gid + 1]++;
+            if (lhead) {
+                for (int li = lhead[bid]; li >= 0; li = lnext[li])
+                    start[links[li].group_bid + 1]++;
+            }
         }
         for (k = 1; k <= MAX_BOARD + 1; k++)
             start[k] += start[k - 1];
         for (k = 0; k < n; k++) {
             int bid = SHM->bsorted[type][k] + 1;
+            if (bid < 1 || bid > MAX_BOARD)
+                continue;
             const boardheader_t *bh = &bcache[bid - 1];
-            if (bid >= 1 && bid <= MAX_BOARD && in_group(bid, bh))
+            if (in_group(bid, bh) && start[bh->gid] < cap)
                 bids[start[bh->gid]++] = bid;
+            if (lhead) {
+                for (int li = lhead[bid]; li >= 0; li = lnext[li]) {
+                    int g = links[li].group_bid;
+                    if (start[g] < cap)
+                        bids[start[g]++] = bid | BCHILD_LINK;
+                }
+            }
         }
         memmove(start + 1, start, sizeof(c->start[type]) - sizeof(*start));
         start[0] = 0;
@@ -769,23 +815,26 @@ build_board_children(void)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     __atomic_store_n(&c->gen, gen + 1, __ATOMIC_RELEASE);
     __atomic_store_n(&c->magic, BCHILDREN_MAGIC, __ATOMIC_RELEASE);
+
+    free(links);
+    free(lhead);
+    free(lnext);
 }
 
 /*
- * Copies the boards in group gid, in the order of type
- * (BRD_GROUP_LL_TYPE_*), into out (at most max); returns how many there are,
- * which may be more than max.
+ * Copies the boards and links in group gid, in the order of type
+ * (BRD_GROUP_LL_TYPE_*), into out (at most max); links have BCHILD_LINK set.
+ * Returns how many there are, which may be more than max.
  */
 int
-board_children(int gid, int type, int *out, int max)
+board_children_raw(int gid, int type, int *out, int max)
 {
     board_children_t *c = &SHM->bchildren;
     int tries, count = 0;
+    int cap = MAX_BOARD + MAX_BOARD_LINKS;
 
     if (gid < 1 || gid > MAX_BOARD || type < 0 || type > 1)
         return 0;
-    // Built on the first use (the space may hold the hidden board friend
-    // lists before), or again after an older binary added boards.
     if ((__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC ||
          c->bnumber != SHM->Bnumber) &&
         __sync_bool_compare_and_swap(&SHM->Bbusystate, 0, 1)) {
@@ -801,7 +850,7 @@ board_children(int gid, int type, int *out, int max)
             continue;
         }
         int s = c->start[type][gid], e = c->start[type][gid + 1];
-        if (s < 0 || e < s || e > MAX_BOARD)
+        if (s < 0 || e < s || e > cap)
             s = e = 0;
         count = e - s;
         if (out && max > 0)
@@ -810,6 +859,23 @@ board_children(int gid, int type, int *out, int max)
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&c->gen, __ATOMIC_RELAXED) == gen)
             break;
+    }
+    return count;
+}
+
+/*
+ * Copies the boards in group gid (plain bids, without BCHILD_LINK), in the
+ * order of type (BRD_GROUP_LL_TYPE_*), into out (at most max); returns how
+ * many there are, which may be more than max.
+ */
+int
+board_children(int gid, int type, int *out, int max)
+{
+    int count = board_children_raw(gid, type, out, max);
+    if (out && max > 0) {
+        int n = count < max ? count : max;
+        for (int i = 0; i < n; i++)
+            out[i] = BCHILD_BID(out[i]);
     }
     return count;
 }
