@@ -126,6 +126,7 @@ int  searchuser(const char *userid, char *rightid);
 void setuserid(int num, const char *userid);
 userinfo_t *search_ulistn(int uid, int unum);
 userinfo_t *search_ulist_userid(const char *userid);
+userinfo_t *search_ulist_userid_pid(const char *userid, pid_t pid);
 int  setumoney(int uid, int money);
 int  deumoney(int uid, int money);
 int  deumoney_if_enough(int uid, int money);

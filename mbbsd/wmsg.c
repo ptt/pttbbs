@@ -213,11 +213,8 @@ resolve_msg_sender(const msgque_t *msg)
             return u;
     }
 
-    if (expected_id && expected_id[0]) {
-        userinfo_t *u = search_ulist_userid(expected_id);
-        if (u && u->pid == msg->pid)
-            return u;
-    }
+    if (expected_id && expected_id[0])
+        return search_ulist_userid_pid(expected_id, msg->pid);
 
     return NULL;
 }
@@ -237,11 +234,8 @@ wmsg_render_tab_item(const water_t *w, bool is_selected, bool is_vertical)
         int last_idx = (w->top - 1 + MAX_REVIEW) % MAX_REVIEW;
         uin = resolve_msg_sender(&w->msg[last_idx]);
     }
-    if (!uin && w->userid[0]) {
-        userinfo_t *cand = search_ulist_userid(w->userid);
-        if (cand && cand->pid == w->pid)
-            uin = cand;
-    }
+    if (!uin && w->userid[0])
+        uin = search_ulist_userid_pid(w->userid, w->pid);
 
     char online_mark = uin ? ' ' : (is_vertical ? 'x' : '#');
 
@@ -309,11 +303,8 @@ ofo_init_screen(void)
             int last_idx = (swater[i]->top - 1 + MAX_REVIEW) % MAX_REVIEW;
             swater[i]->uin = resolve_msg_sender(&swater[i]->msg[last_idx]);
         }
-        if (!swater[i]->uin && swater[i]->userid[0]) {
-            userinfo_t *cand = search_ulist_userid(swater[i]->userid);
-            if (cand && cand->pid == swater[i]->pid)
-                swater[i]->uin = cand;
-        }
+        if (!swater[i]->uin && swater[i]->userid[0])
+            swater[i]->uin = search_ulist_userid_pid(swater[i]->userid, swater[i]->pid);
 
         ofo_water_scr(swater[i], i, 0);
     }
@@ -638,11 +629,8 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag, userinfo_t *pu
     const wmsg_resolver_t *r = resolver_by_flag(flag);
     if (!uin && r)
         uin = r->find(flag, pid);
-    if (!uin && id && *id) {
-        userinfo_t *cand = search_ulist_userid(id);
-        if (cand && (pid <= 0 || cand->pid == pid))
-            uin = cand;
-    }
+    if (!uin && id && *id)
+        uin = search_ulist_userid_pid(id, pid);
     char destid[IDLEN + 1];
     STRLCPY(destid, id);
     check_water_init();

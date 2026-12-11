@@ -368,6 +368,38 @@ search_ulist_userid(const char *userid)
     return search_ulist(unum);
 }
 
+static int
+_find_pid_cb(userinfo_t *uentp, void *arg)
+{
+    struct {
+        pid_t pid;
+        userinfo_t *res;
+    } *ctx = arg;
+    if (uentp->mode == DEBUGSLEEPING)
+        return 0;
+    if (ctx->pid <= 0 || uentp->pid == ctx->pid) {
+        ctx->res = uentp;
+        return 1;
+    }
+    return 0;
+}
+
+userinfo_t *
+search_ulist_userid_pid(const char *userid, pid_t pid)
+{
+    if (!userid || !*userid)
+        return NULL;
+    int unum = searchuser(userid, NULL);
+    if (unum <= 0)
+        return NULL;
+    struct {
+        pid_t pid;
+        userinfo_t *res;
+    } ctx = { pid, NULL };
+    utmp_apply_user(unum, _find_pid_cb, &ctx);
+    return ctx.res;
+}
+
 /*
  * section - utmp snapshot
  */

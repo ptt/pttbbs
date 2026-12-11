@@ -1014,12 +1014,9 @@ angel_wmsg_same_session(const water_t *w, const msgque_t *msg)
 static userinfo_t *
 angel_wmsg_find(int flag, pid_t pid)
 {
-    userinfo_t *cand;
-
     if (!angel_wmsg_to_angel(flag))
         return NULL;
-    cand = search_ulist_userid(cuser.myangel);
-    return cand && (pid <= 0 || cand->pid == pid) ? cand : NULL;
+    return search_ulist_userid_pid(cuser.myangel, pid);
 }
 
 // To the angel destid is its nick, not its userid.
