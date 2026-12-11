@@ -1843,7 +1843,8 @@ Usage:
   nest.ctl extract-backup -list <backup_dir>...   (the communities in a backup)
   nest.ctl dump [-comments] [-votes] [-body] [-ip] [-dir DIR[,DIR...]] [community|#id ...]   (JSON Lines of the posts; without -dir, of a temporary checkpoint of nest.svc)
   nest.ctl import-board <board>|--all [--overwrite] [--dry-run] [--workers N] [--jobs N (with --all: boards at a time)] [--limit N] [--offset N] [--no-merge] [--commentd-db PATH] [--re-render [target_dir]] [--legacy-format]
-  nest.ctl import-moderation <board>|--all [--jobs N]   (modlog.audit and reports of the boards into nest.svc, once)
+  nest.ctl import-moderation <board>|--all [--jobs N] [--reset]   (modlog.audit and reports of the boards into nest.svc, once;
+                                            --reset: the modlog again, e.g. after old records were moved into modlog.audit)
   nest.ctl render-modlog <board>|--all [--jobs N]   (modlog.audit again from nest.svc)
   nest.ctl reports <board>|- [-open] [limit [offset]]   (-: those against the rules of the site)
   nest.ctl modlog <board>|- [kind|-] [limit [before_id]]   (newest first; -: all boards)

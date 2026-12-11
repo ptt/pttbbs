@@ -15,6 +15,26 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## nest.svc: 重新匯入看板管理紀錄，禁言紀錄有被禁言者與到期時間
+
+nest.svc 的 modlog 裡，禁言紀錄（`mod_ban_from_community`）現在會記被禁言者與到期
+時間 `expires`；從 `modlog.audit` 匯入的舊紀錄也會從動作文字（「暫停發言: ID N天」
+「開放發言: ID 原剩N天」）補上。已經匯入過的站，或是在
+`migrate_muted_history_to_modlog.py`、`convert_modlog_audit_mutes.py` 之前就跑了
+`import-moderation` 的站（每板只匯入一次，0 筆也算），請整個重新匯入：
+
+```bash
+make -C service/nest install
+# 重開 nest.svc 後（可以在開站時跑，重跑也安全）
+nest.ctl import-moderation --all --reset
+```
+
+> - 依 `modlog.audit` 重建每板的 modlog：nest.svc 已有的紀錄（比對稽核內文）保留它
+>   知道的欄位（種類、文章、執行者帳號），檔案裡沒有的也保留，全部依時間重新編號。
+> - 到期時間：還在禁言中、且是這筆紀錄設的，用禁言資料的；其他用紀錄時間加天數，
+>   舊紀錄只記到分鐘，最多差不到一分鐘。reports 不受影響。
+
+---
 ## xchatd: 改聽 UNIX socket，不再用 SHM
 
 `xchatd` 預設改聽 `$BBSHOME/run/xchatd.sock`（`XCHATD_ADDR`，權限只限 BBS 帳號），

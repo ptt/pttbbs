@@ -33,7 +33,11 @@ func eachModerationBoard(name string, args []string, cmd string, report func(res
 		return fail("Usage: nest.ctl %s <board>|--all [--jobs N]", name)
 	}
 	run := func(board, _ string, _ io.Writer) (func(io.Writer), error) {
-		resp, _, err := sendCmd(fmt.Sprintf("%s %s\n", cmd, board), nil)
+		c := strings.Replace(cmd, "<board>", board, 1)
+		if c == cmd {
+			c += " " + board
+		}
+		resp, _, err := sendCmd(c+"\n", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -69,8 +73,19 @@ func eachModerationBoard(name string, args []string, cmd string, report func(res
 	return 0
 }
 
+// importModeration imports the modlog and reports of boards, once; with
+// --reset, the modlog again (see BBS_IMPORT_MODERATION).
 func importModeration(args []string) int {
-	return eachModerationBoard("import-moderation", args, "BBS_IMPORT_MODERATION", func(resp string) string {
+	cmd := "BBS_IMPORT_MODERATION"
+	var rest []string
+	for _, a := range args {
+		if a == "--reset" || a == "-reset" {
+			cmd = "BBS_IMPORT_MODERATION <board> reset"
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return eachModerationBoard("import-moderation", rest, cmd, func(resp string) string {
 		f := strings.Fields(resp) // OK <modlog> <reports> <without post>
 		if len(f) < 4 {
 			return resp

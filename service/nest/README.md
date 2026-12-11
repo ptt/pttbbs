@@ -419,8 +419,8 @@ or restored:
   posting, so checks need no IPC.
 
 All are in `moderation.pebble`. Modlog records and what was reported are
-never changed or deleted, so a backup hard-links most of what the last one
-had.
+never changed or deleted (but by `import-moderation --reset`), so a backup
+hard-links most of what the last one had.
 
 In the board, `modlog.audit` is the cache of the modlog (bof appends each
 record after nest.svc took it; `nest.ctl render-modlog` writes it again),
@@ -440,7 +440,7 @@ its reports, as Lemmy does.
 | `RESOLVE_POST_REPORT` / `RESOLVE_COMMENT_REPORT <board> <id> <0 or 1> <resolver>` | `OK`, the report; `couldnt_resolve_report` |
 | `BBS_RESOLVE_ITEM_REPORTS <board> <post_file> <floor> <0 or 1> <resolver>` | `OK <n>`: those of the post and its comments (floor 0), or of a comment |
 | `LIST_REPORTS <board or -> <unresolved_only> <offset> <limit>` | `OK <count> <unresolved>`, the reports newest first: of the board but those that violate the rules of the site, or (`-`) those of all boards |
-| `BBS_IMPORT_MODERATION <board>` | `OK <modlog> <reports> <reports without their post>` (`-` if imported before) |
+| `BBS_IMPORT_MODERATION <board> [reset]` | `OK <modlog> <reports> <reports without their post>` (`-` if imported before); `reset`: the modlog of the board again from `modlog.audit` (e.g. old records moved in after the import): records nest.svc has (by their audit text) keep what it knew, those the file lacks stay, all in time order with new IDs |
 | `BAN_FROM_COMMUNITY <board> <person> <person_id> <0 or 1> <expires> <mod> <bytes>` + reason | `OK <1 if a ban was in effect>`; writes or removes `muted/b_<board>` |
 | `LIST_COMMUNITY_BANS <board or -> [person]` | `OK <n>`, a line each: board, person, person_id, published, expires, mod, reason |
 | `BBS_IMPORT_BANS` | `OK <bans> <of unknown boards>`: from `muted/b_*` in the homes, once for the site |
@@ -452,6 +452,7 @@ creator, resolver, board, post_file, title, comment text, reason.
 
 ```
 nest.ctl import-moderation <board>|--all [--jobs N]   # from modlog.audit and reports, once
+nest.ctl import-moderation <board>|--all --reset      # the modlog again from modlog.audit
 nest.ctl render-modlog <board>|--all [--jobs N]       # modlog.audit again
 nest.ctl modlog <board>|- [kind|-] [limit [before_id]] # newest first
 nest.ctl reports <board>|- [-open] [limit [offset]]
@@ -461,8 +462,9 @@ nest.ctl render-bans [<board>|--all]
 ```
 
 The records of `modlog.audit` from before are imported as they are
-(`bbs_legacy`, with who and from where when the record says so); the
-public `modlog` stays the moderators' file.
+(`bbs_legacy`, with who and from where when the record says so; those
+of muting and unmuting as `mod_ban_from_community`, with the person and
+when it ends: the time of the record and the days); the public `modlog` stays the moderators' file.
 
 ## The recycle bin of a board
 

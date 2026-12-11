@@ -6,9 +6,9 @@ package storage
 // The modlog and the reports of the communities, in moderation.pebble next
 // to communities.db (the data dir of the first engine), opened and backed
 // up with it. Both are global: their IDs are serials of the whole site, as
-// Lemmy's, and moving or restoring a community leaves them alone. Neither
-// is ever rewritten, only added to, so a checkpoint (backup) hard-links
-// what the last one had.
+// Lemmy's, and moving or restoring a community leaves them alone. Both
+// are only added to (but ResetModlog, when importing again), so a
+// checkpoint (backup) hard-links what the last one had.
 //
 // modlog: Lemmy's modlog, which keeps a table per kind of action
 // (mod_remove_post, mod_lock_post, ...). Deliberate deviation: one log,
@@ -16,8 +16,9 @@ package storage
 // lotteries) have no Lemmy table and GetModlog lists them together anyway.
 // Each record also keeps the texts mbbsd shows (Text for the public
 // modlog, AuditText for the audit record), as the fields of many PTT
-// actions have no column. Records are never changed or deleted. The public
-// modlog that moderators may edit is a file of the board, not this log.
+// actions have no column. Records are never changed or deleted, but by
+// importing a board again (ResetModlog). The public modlog that moderators
+// may edit is a file of the board, not this log.
 //
 // reports: Lemmy's post_report and comment_report (a comment by its post
 // ID and floor), listed together newest first as Lemmy 1.0 does. What was
@@ -55,6 +56,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -856,6 +858,72 @@ func (m *ModerationStore) ImportModlog(communityID int64, entries []ModlogEntry)
 		}
 		return nil
 	})
+}
+
+// ResetModlog replaces the records of community with entries (imported
+// from its file again, oldest first) and those it has that entries lack
+// (by their audit text; e.g. not written to the file), in the order of
+// their times. A record it has keeps what it knew (kind, post, mod, texts)
+// over what the file tells. fix (if not nil) is called on each first. They
+// all get new IDs; the old ones are gone. Returns how many there are.
+func (m *ModerationStore) ResetModlog(communityID int64, entries []ModlogEntry, fix func(*ModlogEntry)) (int, error) {
+	if communityID <= 0 {
+		return 0, fmt.Errorf("invalid community: %d", communityID)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	norm := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\r", ""), "\n") }
+	have := map[string][]ModlogEntry{}
+	var old []ModlogEntry
+	if err := m.eachModlog(communityID, 0, func(e *ModlogEntry) bool {
+		old = append(old, *e)
+		k := norm(e.AuditText)
+		have[k] = append(have[k], *e)
+		return true
+	}); err != nil {
+		return 0, err
+	}
+	used := map[int64]bool{}
+	var out []ModlogEntry
+	for _, e := range entries {
+		k := norm(e.AuditText)
+		if l := have[k]; len(l) > 0 {
+			e, have[k] = l[0], l[1:]
+			used[e.ID] = true
+		}
+		out = append(out, e)
+	}
+	// Those not in the file, among them by their times.
+	for _, e := range old {
+		if used[e.ID] {
+			continue
+		}
+		i := sort.Search(len(out), func(i int) bool { return out[i].Published > e.Published })
+		out = append(out[:i], append([]ModlogEntry{e}, out[i:]...)...)
+	}
+	last := m.lastID
+	b := m.db.NewBatch()
+	defer b.Close()
+	for _, e := range old {
+		b.Delete(modlogKey(communityID, e.ID), nil)
+		b.Delete(modlogIndexKey(e.ID), nil)
+	}
+	for i := range out {
+		out[i].CommunityID = communityID
+		if fix != nil {
+			fix(&out[i])
+		}
+		if err := m.addModlog(b, &out[i]); err != nil {
+			m.lastID = last
+			return 0, err
+		}
+	}
+	b.Set(key('X', communityID, "modlog"), []byte(fmt.Sprintf("%d %d", len(out), time.Now().Unix())), nil)
+	if err := b.Commit(pebble.Sync); err != nil {
+		m.lastID = last
+		return 0, err
+	}
+	return len(out), nil
 }
 
 // ImportReports adds the reports imported from the files of community, all

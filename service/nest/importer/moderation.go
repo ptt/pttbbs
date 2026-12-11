@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,49 @@ const (
 
 var modlogHead = regexp.MustCompile(`^(\d\d/\d\d/\d{4} \d\d:\d\d) (\S*) ?(.*)$`)
 
+// The actions of muting and unmuting (MODLOG_MUTE and MODLOG_UNMUTE of
+// mbbsd/acl.c, also what upgrade/convert_modlog_audit_mutes.py wrote).
+var (
+	muteAction   = regexp.MustCompile(`^暫停發言: (\S+) (\d+)天`)
+	unmuteAction = regexp.MustCompile(`^開放發言: (\S+) 原剩-?\d+天`)
+)
+
+// FillModlogBan makes a record of muting or unmuting (told by its action;
+// bbs_legacy if imported, bbs_other if made before bof told the kind) a
+// mod_ban_from_community one with the person and, for muting, when it
+// ends: that of the ban in effect if this record made it (ban may be nil),
+// or else the time of the record and the days (off by under a minute, as
+// legacy records keep minutes). Returns whether e changed.
+func FillModlogBan(e *storage.ModlogEntry, ban func(person string) *storage.CommunityBan) bool {
+	if e.Kind != storage.ModlogLegacy && e.Kind != storage.ModlogOther && e.Kind != storage.ModlogBanFromCommunity {
+		return false
+	}
+	var person string
+	undo, expires := false, e.Expires
+	if m := muteAction.FindStringSubmatch(e.Action); m != nil {
+		person = m[1]
+		if expires == 0 && ban != nil {
+			if b := ban(person); b != nil && b.Published-e.Published <= 120 && e.Published-b.Published <= 120 {
+				expires = b.Expires
+			}
+		}
+		if days, _ := strconv.Atoi(m[2]); expires == 0 && e.Published > 0 && days > 0 {
+			expires = e.Published + int64(days)*24*60*60
+		}
+	} else if m := unmuteAction.FindStringSubmatch(e.Action); m != nil {
+		person, undo = m[1], true
+	} else {
+		return false
+	}
+	if e.OtherPersonName == "" {
+		e.OtherPersonName = person
+	} else if e.Kind == storage.ModlogBanFromCommunity && e.Undo == undo && e.Expires == expires {
+		return false
+	}
+	e.Kind, e.Undo, e.Expires = storage.ModlogBanFromCommunity, undo, expires
+	return true
+}
+
 // ModerationImport tells what ImportModeration did. Modlog and Reports
 // are -1 if they had been imported before.
 type ModerationImport struct {
@@ -64,7 +108,7 @@ func BoardFile(bbsHome, board, file string) string {
 
 // ImportModeration imports modlog.audit and reports of board, each only
 // once; a board without them is marked imported with nothing.
-func ImportModeration(st storage.Storage, bbsHome, board string, isBig5 bool) (ModerationImport, error) {
+func ImportModeration(st storage.Storage, bbsHome, board string, isBig5, reset bool) (ModerationImport, error) {
 	res := ModerationImport{Modlog: -1, Reports: -1}
 	if board == "" {
 		return res, fmt.Errorf("no board")
@@ -77,13 +121,22 @@ func ImportModeration(st storage.Storage, bbsHome, board string, isBig5 bool) (M
 
 	if done, err := m.Imported(cid, "modlog"); err != nil {
 		return res, err
-	} else if !done {
+	} else if !done || reset {
 		b, err := os.ReadFile(BoardFile(bbsHome, board, "modlog.audit"))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return res, err
 		}
 		entries := ParseLegacyModlog(b, isBig5)
-		if err := m.ImportModlog(cid, entries); err != nil && !errors.Is(err, storage.ErrAlreadyImported) {
+		if reset {
+			if res.Modlog, err = m.ResetModlog(cid, entries, func(e *storage.ModlogEntry) {
+				FillModlogBan(e, func(person string) *storage.CommunityBan {
+					b, _ := m.GetCommunityBan(cid, person)
+					return b
+				})
+			}); err != nil {
+				return res, fmt.Errorf("modlog: %w", err)
+			}
+		} else if err := m.ImportModlog(cid, entries); err != nil && !errors.Is(err, storage.ErrAlreadyImported) {
 			return res, fmt.Errorf("modlog: %w", err)
 		} else if err == nil {
 			res.Modlog = len(entries)
@@ -132,6 +185,7 @@ func ParseLegacyModlog(b []byte, isBig5 bool) []storage.ModlogEntry {
 	flush := func() {
 		if cur != nil {
 			cur.AuditText = strings.Join(lines, "\n") + "\n"
+			FillModlogBan(cur, nil)
 			out = append(out, *cur)
 		}
 		cur, lines = nil, nil

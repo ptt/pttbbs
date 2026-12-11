@@ -446,15 +446,18 @@ func (s *Server) handleListReports(conn net.Conn, parts []string) {
 	conn.Write([]byte(b.String()))
 }
 
-// BBS_IMPORT_MODERATION <community>: imports modlog.audit and reports of
-// the board, each once. Replies OK <modlog> <reports> <reports_without_post>,
+// BBS_IMPORT_MODERATION <community> [reset]: imports modlog.audit and
+// reports of the board, each once; with reset, the modlog again from
+// modlog.audit (storage.ResetModlog), e.g. for old records moved into it
+// after the import. Replies OK <modlog> <reports> <reports_without_post>,
 // - for what was imported before.
 func (s *Server) handleImportModeration(conn net.Conn, parts []string) {
 	if len(parts) < 2 || parts[1] == "" {
 		conn.Write([]byte("ERR invalid arguments for BBS_IMPORT_MODERATION\n"))
 		return
 	}
-	res, err := importer.ImportModeration(s.storage, s.cfg.BBSHome, parts[1], s.cfg.IsBig5())
+	res, err := importer.ImportModeration(s.storage, s.cfg.BBSHome, parts[1], s.cfg.IsBig5(),
+		len(parts) > 2 && parts[2] == "reset")
 	if err != nil {
 		conn.Write([]byte(moderationError(err)))
 		return

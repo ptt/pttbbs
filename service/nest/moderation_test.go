@@ -202,6 +202,10 @@ func TestServerModeration(t *testing.T) {
 		!strings.Contains(body, "\tmod1\t廣告\n") || !strings.Contains(body, "\told\t") {
 		t.Errorf("LIST_COMMUNITY_BANS = %q, %q", resp, body)
 	}
+	// A record of muting made before bof told the kind.
+	if resp, _ := ipc("BBS_CREATE_MODLOG Test - - 0 0 0", "mod1", "板主", "", "暫停發言: older 3天", "x", "pub\n", "audit\n", ""); !strings.HasPrefix(resp, "OK ") {
+		t.Fatalf("BBS_CREATE_MODLOG older = %q", resp)
+	}
 	// The record of the ban has its end, from the ban.
 	if resp, _ := ipc("BBS_CREATE_MODLOG Test mod_ban_from_community - 0 0 0",
 		"mod1", "板主", "spammer", "禁言", "廣告", "pub\n", "audit\n", ""); !strings.HasPrefix(resp, "OK ") {
@@ -211,6 +215,34 @@ func TestServerModeration(t *testing.T) {
 		!strings.HasSuffix(body, fmt.Sprintf("\t%d\n", until)) {
 		t.Errorf("GET_MODLOG ban = %q, %q", resp, body)
 	}
+	// Importing again: old records moved into the file after the import come
+	// in, those nest.svc has keep what it knew, older mutes get their ends.
+	b, _ := os.ReadFile(filepath.Join(boardDir, "modlog.audit"))
+	moved := "12/13/2011 12:16 管理人員 暫停發言: pcgay 3650天: 轉錄\n  執行: ply\n"
+	os.WriteFile(filepath.Join(boardDir, "modlog.audit"), append(big5uao.Encode(moved), b...), 0644)
+	for i := 0; i < 2; i++ {
+		if resp, _ := ipc("BBS_IMPORT_MODERATION Test reset"); resp != "OK 5 - 0" {
+			t.Errorf("import reset = %q", resp)
+		}
+	}
+	all, _ := st.Communities().Moderation().ListModlog(0, 0, 0)
+	byAction := map[string]storage.ModlogEntry{}
+	for _, e := range all {
+		byAction[e.Action] = e
+	}
+	if len(all) != 5 || all[0].OtherPersonName != "pcgay" || all[0].Expires != all[0].Published+3650*86400 {
+		t.Errorf("reset = %+v", all)
+	}
+	if e := byAction["鎖定文章"]; e.Kind != storage.ModlogLockPost || e.PostID != p.ID || e.From != "5.6.7.8" {
+		t.Errorf("kept = %+v", e)
+	}
+	if e := byAction["暫停發言: older 3天"]; e.Kind != storage.ModlogBanFromCommunity || e.OtherPersonName != "older" || e.Expires != e.Published+3*86400 {
+		t.Errorf("older mute = %+v", e)
+	}
+	if e := byAction["禁言"]; e.Expires != until {
+		t.Errorf("ban = %+v", e)
+	}
+	os.WriteFile(filepath.Join(boardDir, "modlog.audit"), b, 0644)
 	if resp, _ := ipc("BAN_FROM_COMMUNITY Test ../x 0 1 1 mod1", "r"); !strings.HasPrefix(resp, "ERR") {
 		t.Errorf("a path as the person = %q", resp)
 	}

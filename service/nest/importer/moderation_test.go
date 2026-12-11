@@ -31,8 +31,9 @@ func TestParseLegacyModlog(t *testing.T) {
 	if got[2].Kind != storage.ModlogEdit {
 		t.Errorf("edit = %+v", got[2])
 	}
-	if r := got[3]; r.ModPersonName != "YU0121" || r.From != "" {
-		t.Errorf("without from = %+v", r)
+	if r := got[3]; r.ModPersonName != "YU0121" || r.From != "" || r.Kind != storage.ModlogBanFromCommunity ||
+		r.OtherPersonName != "u" || r.Undo || r.Expires != r.Published+7*86400 {
+		t.Errorf("mute = %+v", r)
 	}
 	if ParseLegacyModlog(nil, true) != nil {
 		t.Error("empty file has records")
@@ -62,5 +63,43 @@ func TestParseLegacyReportsSize(t *testing.T) {
 	if r, err := ParseLegacyReports(rec, false); err != nil || len(r) != 1 || r[0].LineFrom != 3 ||
 		r[0].LineTo != 4 || r[0].OriginalPostBody != "line 3\nline 4" {
 		t.Errorf("a record with lines = %+v, %v", r, err)
+	}
+}
+
+func TestFillModlogBan(t *testing.T) {
+	ban := func(person string) *storage.CommunityBan {
+		if person == "now" {
+			return &storage.CommunityBan{PersonName: "now", Published: 1000, Expires: 9999}
+		}
+		return nil
+	}
+	for _, c := range []struct {
+		in      storage.ModlogEntry
+		changed bool
+		want    storage.ModlogEntry
+	}{
+		// The ban in effect made by this record gives the end.
+		{storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 1001, OtherPersonName: "now", Action: "暫停發言: now 3天"},
+			true, storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 1001, OtherPersonName: "now", Expires: 9999}},
+		// A ban made long after this record does not.
+		{storage.ModlogEntry{Kind: storage.ModlogLegacy, Published: 100, Action: "暫停發言: now 1天: 理由"},
+			true, storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 100, OtherPersonName: "now", Expires: 100 + 86400}},
+		{storage.ModlogEntry{Kind: storage.ModlogLegacy, Published: 100, Action: "開放發言: old 原剩-1天"},
+			true, storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 100, OtherPersonName: "old", Undo: true}},
+		// Filled already, or not about muting.
+		{storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 100, OtherPersonName: "old", Expires: 5, Action: "暫停發言: old 1天"},
+			false, storage.ModlogEntry{Kind: storage.ModlogBanFromCommunity, Published: 100, OtherPersonName: "old", Expires: 5}},
+		{storage.ModlogEntry{Kind: storage.ModlogLegacy, Action: "刪除文章: 暫停發言: x 1天"}, false, storage.ModlogEntry{Kind: storage.ModlogLegacy}},
+		{storage.ModlogEntry{Kind: storage.ModlogRemovePost, Action: "暫停發言: x 1天"}, false, storage.ModlogEntry{Kind: storage.ModlogRemovePost}},
+	} {
+		e := c.in
+		changed := FillModlogBan(&e, ban)
+		c.want.Action = c.in.Action
+		if changed != c.changed || e != c.want {
+			t.Errorf("FillModlogBan(%+v) = %v, %+v", c.in, changed, e)
+		}
+		if changed && FillModlogBan(&e, ban) {
+			t.Errorf("FillModlogBan(%+v) changed it again", c.in)
+		}
 	}
 }
