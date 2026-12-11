@@ -1635,6 +1635,55 @@ test_modlog_in_nest(void)
                     " bbs_reset_post_score M.580.A.AAA 0 7 0 "));
 }
 
+// GetModlog reads nest.svc's modlog (GET_MODLOG).
+static void
+test_get_modlog_in_nest(void)
+{
+    bof_actor_t sys = { .name = "boss" };
+    static bof_modlog_entry_t list[3];
+    bof_get_modlog_t req = {
+        .community = BOARD, .type_ = "mod_ban_from_community",
+        .bbs_other_person = "spammer", .bbs_before_id = 9, .limit = 3,
+        .bbs_audit = 1,
+    };
+    bof_get_modlog_response_t res = { .entries = list };
+
+    reply("GET_MODLOG",
+          "OK 2\n"
+          "8\tmod_ban_from_community\t1700000100\t" BOARD
+          "\t1\t7\tboss\tBM\tspammer\t0\t0\tunmute\tok\\tnow\tpub\\n\t"
+          "aud\\n  by: boss (1.2.3.4)\\n\t1.2.3.4\n"
+          "5\tmod_remove_comment\t1700000000\t" BOARD
+          "\t0\t0\t\tBM\t\t12\t786435\tremove\t\t\t\t\n");
+    forget();
+    EXPECT_OK(bof_get_modlog(&sys, &req, &res));
+    EXPECT(received("GET_MODLOG " BOARD " mod_ban_from_community 0 spammer "
+                    "0 0 9 3 1"));
+    EXPECT_INT(res.count, 2);
+    EXPECT_INT((int)list[0].id, 8);
+    EXPECT_INT(list[0].bbs_undo, 1);
+    EXPECT_INT((int)list[0].mod_person_id, 7);
+    EXPECT_STR(list[0].mod_person_name, "boss");
+    EXPECT_STR(list[0].other_person_name, "spammer");
+    EXPECT_STR(list[0].reason, "ok\tnow");
+    EXPECT_STR(list[0].bbs_text, "pub\n");
+    EXPECT_STR(list[0].bbs_audit_text, "aud\n  by: boss (1.2.3.4)\n");
+    EXPECT_STR(list[0].bbs_from, "1.2.3.4");
+    EXPECT_INT(list[1].post_id, 12);
+    EXPECT_INT((int)list[1].comment_id, (int)bof_comment_id(12, 3));
+    EXPECT_STR(list[1].mod_person_name, "");
+
+    // Words that would break the command line.
+    req.bbs_other_person = "a b";
+    EXPECT_INT(bof_get_modlog(&sys, &req, &res), BOF_ERR_INVALID_BODY_FIELD);
+    req.bbs_other_person = NULL;
+    reply("GET_MODLOG", "ERR couldnt_find_community nowhere");
+    EXPECT_INT(bof_get_modlog(&sys, &req, &res),
+               BOF_ERR_COULDNT_FIND_COMMUNITY);
+    req.limit = 0;
+    EXPECT_INT(bof_get_modlog(&sys, &req, &res), BOF_ERR_INVALID_BODY_FIELD);
+}
+
 // Reports are nest.svc's (CREATE_*_REPORT, LIST_REPORTS, RESOLVE_*).
 static void
 test_reports_in_nest(void)
@@ -1882,6 +1931,7 @@ main(void)
     RUN(test_delete_and_remove);
     RUN(test_comment_lines_and_revisions);
     RUN(test_modlog_in_nest);
+    RUN(test_get_modlog_in_nest);
     RUN(test_reports_in_nest);
     RUN(test_create_named_and_from_body);
     RUN(test_ids_and_revisions);

@@ -1737,6 +1737,60 @@ int bof_modlog_note_edit(const char *community, const bof_actor_t *actor);
 void bof_get_modlog_path(const char *community, int audit, char *path,
                          size_t sz);
 
+/* A record of the modlog as the backend keeps it (Lemmy's modlog views, all
+ * kinds in one list as Lemmy 1.0 lists them). PTT's records also keep the
+ * texts of the files; texts are in the encoding of the files, cut to fit. */
+typedef struct bof_modlog_entry_t {
+    int64_t id;                    /* a serial of the whole site */
+    int64_t published;
+    bof_comment_id_t comment_id;   /* 0 if not about a comment */
+    uint64_t mod_person_id;        /* the account; 0 if hidden */
+    bof_post_id_t post_id;         /* 0 if not about a post */
+    int32_t bbs_undo;              /* restored, unlocked, unmuted */
+    char kind[32];                 /* mod_remove_post, ..., or bbs_* */
+    char bbs_community[BOF_COMMUNITY_NAME_MAX];
+    char mod_person_name[16];      /* "" if hidden */
+    char bbs_mod_role[32];         /* shown instead of the mod */
+    char other_person_name[16];    /* e.g. who was banned */
+    char bbs_action[80];
+    char reason[512];
+    char bbs_text[2048];           /* of the public modlog; "" for none */
+    char bbs_audit_text[4096];     /* bbs_audit only */
+    char bbs_from[64];             /* bbs_audit only */
+} bof_modlog_entry_t;
+
+/* Lemmy's GetModlog: the records of a board (or all boards), newest first,
+ * those matching every filter given. Deliberate deviations: the other
+ * person is by name (records keep names, as the BBS does), and pages go
+ * back by ID (bbs_before_id, as Lemmy 1.0's cursor). */
+typedef struct bof_get_modlog_t {
+    const char *community;         /* NULL: all boards, for the site's */
+    const char *type_;             /* a kind; NULL: all */
+    uint64_t mod_person_id;
+    const char *bbs_other_person;
+    bof_post_id_t post_id;
+    bof_comment_id_t comment_id;
+    int64_t bbs_before_id;         /* 0: from the newest */
+    int limit;                     /* room in entries */
+    /* BBS: also who did it and from where (bbs_audit_text, bbs_from, and
+     * the mod where a role is shown), for moderators. */
+    int bbs_audit;
+} bof_get_modlog_t;
+
+typedef struct bof_get_modlog_response_t {
+    bof_modlog_entry_t *entries;   /* by the caller */
+    int count;
+} bof_get_modlog_response_t;
+
+/* Anyone who may read the board, as Lemmy's modlog is public (but hidden
+ * boards); bbs_audit for its moderators (not_a_moderator). All boards for
+ * the site's admins and the police (not_an_admin), as some are hidden.
+ * Errors: bbs_storage_not_supported (the files backend: the audit record
+ * is the file of bof_get_modlog_path()). */
+bof_error_t bof_get_modlog(const bof_actor_t *actor,
+                           const bof_get_modlog_t *req,
+                           bof_get_modlog_response_t *out);
+
 /* ------------------------------------------------------------------------
  * Private messages (mails)
  *

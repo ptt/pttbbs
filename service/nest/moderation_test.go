@@ -130,8 +130,28 @@ func TestServerModeration(t *testing.T) {
 		t.Errorf("legacy row = %+v", rows)
 	}
 
-	resp, body := ipc("LIST_REPORTS Test 0 0 0")
+	// GET_MODLOG, newest first; who and from where only for the audit.
+	first, _ := st.Communities().Moderation().ListModlog(0, 0, 1)
+	resp, body := ipc("GET_MODLOG Test - 0 - 0 0 0 10 1")
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8",
+		first[0].Published, p.ID)
+	if resp != "OK 2" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\tbbs_legacy\t") || lines[1] != want {
+		t.Errorf("GET_MODLOG = %q, %q", resp, body)
+	}
+	resp, body = ipc(fmt.Sprintf("GET_MODLOG Test mod_lock_post 0 - %d 0 0 10 0", p.ID))
+	if want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
+		t.Errorf("GET_MODLOG public = %q, %q", resp, body)
+	}
+	if resp, body := ipc("GET_MODLOG - - 0 - 0 0 2 0 1"); resp != "OK 1" || !strings.HasPrefix(body, "1\t") {
+		t.Errorf("GET_MODLOG before 2 = %q, %q", resp, body)
+	}
+	if resp, _ := ipc("GET_MODLOG Nowhere - 0 - 0 0 0 0 1"); !strings.HasPrefix(resp, "ERR couldnt_find_community") {
+		t.Errorf("GET_MODLOG unknown board = %q", resp)
+	}
+
+	resp, body = ipc("LIST_REPORTS Test 0 0 0")
+	lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
 	if resp != "OK 2 1" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\t1\t1727800200\t0\t0\t2\t0\t123\t456\tbob\t\tTest\t") ||
 		!strings.HasSuffix(lines[0], "\t標題\t留言\t人身攻擊\t0\t0\t") {
 		t.Errorf("LIST_REPORTS = %q, %q", resp, body)

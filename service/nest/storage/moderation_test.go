@@ -5,6 +5,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,6 +49,52 @@ func TestModlogText(t *testing.T) {
 	all, _ := m.ListModlog(0, 1, 0)
 	if len(all) != 2 || all[0].CommunityID != 2 || all[1].ID != 3 {
 		t.Errorf("ListModlog(all, after 1) = %+v", all)
+	}
+}
+
+func TestGetModlog(t *testing.T) {
+	m := openTestModeration(t)
+	for _, e := range []ModlogEntry{
+		{CommunityID: 1, Kind: ModlogRemovePost, ModPersonID: 7, PostID: 10},
+		{CommunityID: 2, Kind: "mod_ban_from_community", OtherPersonName: "Spammer"},
+		{CommunityID: 1, Kind: ModlogLockPost, PostID: 10},
+		{CommunityID: 1, Kind: ModlogHidePost, PostID: 11},
+		{CommunityID: 1, Kind: "mod_ban_from_community", OtherPersonName: "spammer", Undo: true},
+	} {
+		if _, err := m.AddModlog(&e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(q ModlogQuery) []int64 {
+		t.Helper()
+		rows, err := m.GetModlog(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, e := range rows {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		q    ModlogQuery
+		want string
+	}{
+		{ModlogQuery{}, "[5 4 3 2 1]"},
+		{ModlogQuery{Limit: 2}, "[5 4]"},
+		{ModlogQuery{BeforeID: 4, Limit: 2}, "[3 2]"},
+		{ModlogQuery{CommunityID: 1}, "[5 4 3 1]"},
+		{ModlogQuery{CommunityID: 1, BeforeID: 3}, "[1]"},
+		{ModlogQuery{Kind: ModlogHidePost}, "[4 3]"},
+		{ModlogQuery{OtherPersonName: "SPAMMER"}, "[5 2]"},
+		{ModlogQuery{CommunityID: 1, PostID: 10}, "[3 1]"},
+		{ModlogQuery{ModPersonID: 7}, "[1]"},
+		{ModlogQuery{CommunityID: 3}, "[]"},
+	} {
+		if got := fmt.Sprint(ids(c.q)); got != c.want {
+			t.Errorf("GetModlog(%+v) = %s, want %s", c.q, got, c.want)
+		}
 	}
 }
 

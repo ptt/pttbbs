@@ -149,6 +149,47 @@ func listReports(args []string) int {
 	return 0
 }
 
+// listModlog shows the modlog of a board, or of the site (-), newest first.
+func listModlog(args []string) int {
+	if len(args) < 1 {
+		return fail("Usage: nest.ctl modlog <board>|- [kind|-] [limit [before_id]]")
+	}
+	kind, limit, before := "-", 50, int64(0)
+	if len(args) > 1 {
+		kind = args[1]
+	}
+	if len(args) > 2 {
+		limit, _ = strconv.Atoi(args[2])
+	}
+	if len(args) > 3 {
+		before, _ = strconv.ParseInt(args[3], 10, 64)
+	}
+	resp, payload, err := sendCmd(fmt.Sprintf("GET_MODLOG %s %s 0 - 0 0 %d %d 1\n", args[0], kind, before, limit), nil)
+	if err != nil {
+		return fail("modlog failed: %v", err)
+	}
+	if !strings.HasPrefix(resp, "OK") {
+		return fail("modlog failed: %s", resp)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
+	fmt.Fprintf(w, "ID\tPUBLISHED\tBOARD\tKIND\tMOD\tOTHER\tACTION\tREASON\n")
+	for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
+		c := strings.Split(line, "\t")
+		if len(c) < 16 {
+			continue
+		}
+		at, _ := strconv.ParseInt(c[2], 10, 64)
+		kind := c[1]
+		if c[4] == "1" {
+			kind += " (undo)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c[0], time.Unix(at, 0).Format("2006-01-02 15:04"),
+			c[3], kind, c[6], c[8], c[11], strings.ReplaceAll(c[12], `\n`, " "))
+	}
+	w.Flush()
+	return 0
+}
+
 // listBans shows the bans in effect in a board (- for all), or of a person.
 func listBans(args []string) int {
 	if len(args) < 1 {

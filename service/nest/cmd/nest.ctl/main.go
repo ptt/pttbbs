@@ -275,6 +275,9 @@ func run() int {
 	case "reports":
 		return listReports(args[1:])
 
+	case "modlog":
+		return listModlog(args[1:])
+
 	case "bans":
 		return listBans(args[1:])
 
@@ -1843,6 +1846,7 @@ Usage:
   nest.ctl import-moderation <board>|--all [--jobs N]   (modlog.audit and reports of the boards into nest.svc, once)
   nest.ctl render-modlog <board>|--all [--jobs N]   (modlog.audit again from nest.svc)
   nest.ctl reports <board>|- [-open] [limit [offset]]   (-: those against the rules of the site)
+  nest.ctl modlog <board>|- [kind|-] [limit [before_id]]   (newest first; -: all boards)
   nest.ctl bans <board>|- [person]   (the bans in effect)
   nest.ctl import-bans   (the bans in the homes, muted/b_<board>, into nest.svc, once)
   nest.ctl render-bans [<board>|--all]   (the muted/b_<board> files of the bans again)

@@ -357,6 +357,88 @@ func (m *ModerationStore) ListModlog(communityID, afterID int64, limit int) ([]M
 	return out, err
 }
 
+// ModlogQuery is what GetModlog lists, as Lemmy's GetModlog: zero values
+// match all. BeforeID pages back (Lemmy 1.0 pages with a cursor).
+type ModlogQuery struct {
+	CommunityID     int64
+	Kind            string
+	ModPersonID     uint64
+	OtherPersonName string
+	PostID          uint64
+	CommentID       uint64
+	BeforeID        int64
+	Limit           int
+}
+
+func (q *ModlogQuery) match(e *ModlogEntry) bool {
+	if q.Kind != "" && e.Kind != q.Kind &&
+		!(q.Kind == ModlogHidePost && e.Kind == ModlogLockPost) {
+		return false
+	}
+	return (q.ModPersonID == 0 || e.ModPersonID == q.ModPersonID) &&
+		(q.OtherPersonName == "" || strings.EqualFold(e.OtherPersonName, q.OtherPersonName)) &&
+		(q.PostID == 0 || e.PostID == q.PostID) &&
+		(q.CommentID == 0 || e.CommentID == q.CommentID)
+}
+
+// GetModlog returns the records q asks for, newest first.
+func (m *ModerationStore) GetModlog(q ModlogQuery) ([]ModlogEntry, error) {
+	var out []ModlogEntry
+	before := q.BeforeID
+	if before <= 0 {
+		before = 1<<63 - 1
+	}
+	add := func(e *ModlogEntry) bool {
+		if q.match(e) {
+			out = append(out, *e)
+		}
+		return q.Limit <= 0 || len(out) < q.Limit
+	}
+	if q.CommunityID <= 0 {
+		it, err := m.db.NewIter(&pebble.IterOptions{LowerBound: modlogIndexKey(1), UpperBound: modlogIndexKey(before)})
+		if err != nil {
+			return nil, err
+		}
+		defer it.Close()
+		for it.Last(); it.Valid(); it.Prev() {
+			id := int64(binary.BigEndian.Uint64(it.Key()[1:]))
+			cid := int64(binary.BigEndian.Uint64(it.Value()))
+			v, closer, err := m.db.Get(modlogKey(cid, id))
+			if err != nil {
+				return nil, err
+			}
+			var e ModlogEntry
+			err = json.Unmarshal(v, &e)
+			closer.Close()
+			if err != nil {
+				return nil, err
+			}
+			if !add(&e) {
+				break
+			}
+		}
+		return out, it.Error()
+	}
+	it, err := m.db.NewIter(&pebble.IterOptions{
+		LowerBound: modlogKey(q.CommunityID, 1),
+		UpperBound: modlogKey(q.CommunityID, before),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.Last(); it.Valid(); it.Prev() {
+		var e ModlogEntry
+		if err := json.Unmarshal(it.Value(), &e); err != nil {
+			return nil, err
+		}
+		if !add(&e) {
+			break
+		}
+	}
+	return out, it.Error()
+}
+
 // LastHider returns who last hid post postID of community by the modlog
 // ("" if it does not say or the post was shown again since).
 func (m *ModerationStore) LastHider(communityID int64, postID uint64) (string, uint64, error) {

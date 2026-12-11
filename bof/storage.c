@@ -1125,6 +1125,24 @@ bof_list_reports(const bof_actor_t *actor, const bof_list_reports_t *req,
     return READ(list_reports, req, out);
 }
 
+bof_error_t
+bof_get_modlog(const bof_actor_t *actor, const bof_get_modlog_t *req,
+               bof_get_modlog_response_t *out)
+{
+    const bof_person_t *p = actor ? actor->bbs_person : NULL;
+
+    if (!req || !out || !out->entries || req->limit <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    out->count = 0;
+    if (req->community)
+        CHECK(actor, req->community, req->bbs_audit ? MAY_MODERATE : MAY_READ,
+              NULL);
+    else if (p && !p->admin &&
+             !(p->bbs_perms & (PERM_SYSOP | PERM_POLICE)))
+        return BOF_ERR_NOT_AN_ADMIN;
+    return READ(get_modlog, req, out);
+}
+
 int
 bof_bbs_post_version_matches(const bof_post_ref_t *post,
                              const bof_post_version_t *ver)

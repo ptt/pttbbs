@@ -2770,6 +2770,90 @@ nest_list_reports(void *ctx GCC_UNUSED, const bof_list_reports_t *req,
     return BOF_OK;
 }
 
+// Reads a modlog record from its line (see service/nest/daemon/moderation.go):
+// id kind published community undo mod_person_id mod_name role
+// other_person post_id comment_id action reason text audit_text from.
+static int
+parse_modlog(char *line, bof_modlog_entry_t *e)
+{
+    char *f[16], *p = line;
+    int n = 0;
+
+    while (n < 16 && p)
+        f[n++] = strsep(&p, "\t");
+    if (n < 16)
+        return 0;
+    memset(e, 0, sizeof(*e));
+    e->id = strtoll(f[0], NULL, 10);
+    strlcpy(e->kind, f[1], sizeof(e->kind));
+    e->published = strtoll(f[2], NULL, 10);
+    strlcpy(e->bbs_community, f[3], sizeof(e->bbs_community));
+    e->bbs_undo = atoi(f[4]);
+    e->mod_person_id = strtoull(f[5], NULL, 10);
+    strlcpy(e->mod_person_name, f[6], sizeof(e->mod_person_name));
+    SERVICE_TO_MB(f[7], e->bbs_mod_role, sizeof(e->bbs_mod_role));
+    strlcpy(e->other_person_name, f[8], sizeof(e->other_person_name));
+    e->post_id = (bof_post_id_t)strtol(f[9], NULL, 10);
+    e->comment_id = strtoll(f[10], NULL, 10);
+    SERVICE_TO_MB(f[11], e->bbs_action, sizeof(e->bbs_action));
+    unescape_lines(f[12]);
+    SERVICE_TO_MB(f[12], e->reason, sizeof(e->reason));
+    unescape_lines(f[13]);
+    SERVICE_TO_MB(f[13], e->bbs_text, sizeof(e->bbs_text));
+    unescape_lines(f[14]);
+    SERVICE_TO_MB(f[14], e->bbs_audit_text, sizeof(e->bbs_audit_text));
+    strlcpy(e->bbs_from, f[15], sizeof(e->bbs_from));
+    return e->id > 0;
+}
+
+// Whether s can be a word of a command line ("" for -).
+static int
+svc_word(const char *s)
+{
+    return !s || (strlen(s) < 64 && !strpbrk(s, " \t\r\n"));
+}
+
+static bof_error_t
+nest_get_modlog(void *ctx GCC_UNUSED, const bof_get_modlog_t *req,
+                bof_get_modlog_response_t *out)
+{
+    char hdr[512], *resp, *line, *p;
+    int n = 0;
+
+    if (!svc_word(req->type_) || !svc_word(req->bbs_other_person) ||
+        (req->type_ && !*req->type_) ||
+        (req->bbs_other_person && !*req->bbs_other_person))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    snprintf(hdr, sizeof(hdr),
+             "GET_MODLOG %s %s %" PRIu64 " %s %d %" PRId64 " %" PRId64
+             " %d %d\n",
+             req->community ? req->community : "-",
+             req->type_ ? req->type_ : "-", req->mod_person_id,
+             req->bbs_other_person ? req->bbs_other_person : "-",
+             req->post_id > 0 ? req->post_id : 0,
+             req->comment_id > 0 ? req->comment_id : 0,
+             req->bbs_before_id > 0 ? req->bbs_before_id : 0, req->limit,
+             req->bbs_audit ? 1 : 0);
+    if (!(resp = svc_call(hdr, NULL, 0, NULL, 0)))
+        return BOF_ERR_UNKNOWN;
+    if (sscanf(resp, "OK %d", &n) != 1) {
+        bof_error_t err = strncmp(resp, "ERR couldnt_find_community", 26) ?
+            BOF_ERR_UNKNOWN : BOF_ERR_COULDNT_FIND_COMMUNITY;
+        free(resp);
+        return err;
+    }
+    p = strchr(resp, '\n');
+    while (p && *++p && out->count < req->limit) {
+        line = p;
+        if ((p = strchr(line, '\n')))
+            *p = '\0';
+        if (parse_modlog(line, &out->entries[out->count]))
+            out->count++;
+    }
+    free(resp);
+    return BOF_OK;
+}
+
 static int
 nest_take_community_locked(void *ctx GCC_UNUSED)
 {
@@ -2808,6 +2892,7 @@ const bof_community_ops_t bof_community_nest = {
     .write_modlog = nest_write_modlog,
     .note_modlog_edit = nest_note_modlog_edit,
     .list_reports = nest_list_reports,
+    .get_modlog = nest_get_modlog,
     .list_post_likes = nest_list_post_likes,
     .list_crossposts = nest_list_crossposts,
     .get_crosspost_parent = nest_get_crosspost_parent,

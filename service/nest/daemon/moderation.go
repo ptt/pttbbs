@@ -98,6 +98,8 @@ func (s *Server) handleModeration(conn net.Conn, reader *bufio.Reader, cmd strin
 		s.handleCreateModlog(conn, reader, parts)
 	case "BBS_RENDER_MODLOG":
 		s.handleRenderModlog(conn, parts)
+	case "GET_MODLOG":
+		s.handleGetModlog(conn, parts)
 	case "CREATE_POST_REPORT", "CREATE_COMMENT_REPORT":
 		s.handleCreateReport(conn, reader, cmd, parts)
 	case "RESOLVE_POST_REPORT", "RESOLVE_COMMENT_REPORT":
@@ -226,6 +228,65 @@ func (s *Server) handleRenderModlog(conn net.Conn, parts []string) {
 	}
 	conn.Write([]byte(fmt.Sprintf("OK %d %d\n", n, len(data))))
 }
+
+// GET_MODLOG <community|-> <kind|-> <mod_person_id> <other_person|-> <post_id>
+// <comment_id> <before_id> <limit> <audit>: Lemmy's GetModlog (0 or -
+// matches all), newest first, before_id paging back. Replies OK <n>, then
+// a line each:
+//
+//	id kind published community undo mod_person_id mod_name role
+//	other_person post_id comment_id action reason text audit_text from
+//
+// texts escaped as escapeLines does. Without audit (who did it and from
+// where, for moderators), audit_text and from are empty, and so is the mod
+// where the record shows a role (Lemmy's hide_modlog_mod_names).
+func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
+	if len(parts) < 10 {
+		conn.Write([]byte("ERR invalid arguments for GET_MODLOG\n"))
+		return
+	}
+	q := storage.ModlogQuery{Kind: dash(parts[2]), OtherPersonName: dash(parts[4])}
+	if parts[1] != "-" {
+		var err error
+		if q.CommunityID, err = s.resolveCommunityRef(parts[1]); err != nil {
+			conn.Write([]byte(moderationError(err)))
+			return
+		}
+	}
+	q.ModPersonID, _ = strconv.ParseUint(parts[3], 10, 64)
+	q.PostID, _ = strconv.ParseUint(parts[5], 10, 64)
+	q.CommentID, _ = strconv.ParseUint(parts[6], 10, 64)
+	q.BeforeID, _ = strconv.ParseInt(parts[7], 10, 64)
+	q.Limit, _ = strconv.Atoi(parts[8])
+	if q.Limit <= 0 || q.Limit > maxModlogLimit {
+		q.Limit = maxModlogLimit
+	}
+	audit := parts[9] == "1"
+	list, err := s.storage.Communities().Moderation().GetModlog(q)
+	if err != nil {
+		conn.Write([]byte(moderationError(err)))
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "OK %d\n", len(list))
+	for _, e := range list {
+		if !audit {
+			e.AuditText, e.From = "", ""
+			if e.ModRole != "" {
+				e.ModPersonName, e.ModPersonID = "", 0
+			}
+		}
+		fmt.Fprintf(&b, "%d\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+			e.ID, tsvField(e.Kind), e.Published, tsvField(s.storage.Communities().Name(e.CommunityID)),
+			b2i(e.Undo), e.ModPersonID, tsvField(e.ModPersonName), tsvField(e.ModRole),
+			tsvField(e.OtherPersonName), e.PostID, e.CommentID, tsvField(e.Action),
+			escapeLines(e.Reason), escapeLines(e.Text), escapeLines(e.AuditText), tsvField(e.From))
+	}
+	conn.Write([]byte(b.String()))
+}
+
+// maxModlogLimit is the most records GET_MODLOG gives at once.
+const maxModlogLimit = 500
 
 // CREATE_POST_REPORT <community> <post_file> <creator> <creator_id>
 // <violates_instance_rules> <size> <hash> <rate_max> <rate_window>

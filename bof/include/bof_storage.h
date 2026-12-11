@@ -135,6 +135,8 @@ typedef struct bof_community_ops_t {
         bof_get_comment_revisions_response_t *out);
     bof_error_t (*list_reports)(void *ctx, const bof_list_reports_t *req,
                                 bof_list_reports_response_t *out);
+    bof_error_t (*get_modlog)(void *ctx, const bof_get_modlog_t *req,
+                              bof_get_modlog_response_t *out);
     bof_error_t (*list_post_likes)(void *ctx,
                                    const bof_list_post_likes_t *req,
                                    bof_list_post_likes_response_t *out);

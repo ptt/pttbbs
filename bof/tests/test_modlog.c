@@ -80,6 +80,13 @@ test_write(void)
     slurp(path, buf, sizeof(buf));
     EXPECT(strstr(buf, STR_MODLOG_EDITED) != NULL);
     EXPECT(strstr(buf, "alice (here)") != NULL);
+
+    // The files have no records to query: the audit record is the file.
+    bof_modlog_entry_t e;
+    bof_get_modlog_t q = { .community = "Test", .limit = 1 };
+    bof_get_modlog_response_t res = { .entries = &e };
+    EXPECT_INT(bof_get_modlog(NULL, &q, &res),
+               BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
 }
 
 int
