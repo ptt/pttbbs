@@ -1218,8 +1218,8 @@ ccw_chat(int fd)
         // safe truncate
         mbs_safe_trim(chatid);
 
-        // login format: /! UserID ChatID password
-        SNPRINTF(cmd, "/! %s %s %u", cuser.userid, chatid, (unsigned int)cuser.firstlogin);
+        // login format: /! UserID ChatID uid (xchatd trusts mbbsd)
+        SNPRINTF(cmd, "/! %s %s %d", cuser.userid, chatid, usernum);
         ccw_chat_send(&ctx, cmd);
         if (recv(ctx.fd, cmd, 3, 0) != 3) {
             close(ctx.fd);

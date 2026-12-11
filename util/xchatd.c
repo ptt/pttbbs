@@ -131,7 +131,6 @@ struct ChatRoom
 struct UserList
 {
     struct UserList *next;
-    int userno;
     char userid[IDLEN + 1];
 };
 
@@ -184,20 +183,23 @@ chat_safe_trim(char *s, int size)
 /* acct_load for check acct                              */
 /* ----------------------------------------------------- */
 
-int
-acct_load(ACCT *acct, char *userid)
+/* userid only guards against a stale uid; mbbsd is trusted. */
+static int
+acct_load(ACCT *acct, const char *userid, int uid)
 {
-    int id;
 #ifdef SELFTEST
     memset(acct, 0, sizeof(ACCT));
+    STRLCPY(acct->userid, userid);
     acct->userlevel |= PERM_BASIC|PERM_CHAT;
     if(arc4random_uniform(4)==0) acct->userlevel |= PERM_CHATROOM;
     if(arc4random_uniform(8)==0) acct->userlevel |= PERM_SYSOP;
-    return atoi(userid);
+    return 0;
 #endif
-    if((id=searchuser(userid, NULL))<0)
+    if (uid < 1 || uid > MAX_USERS ||
+	get_record(FN_PASSWD, acct, sizeof(ACCT), uid) != 1 ||
+	strcasecmp(acct->userid, userid) != 0)
 	return -1;
-    return get_record(FN_PASSWD, acct, sizeof(ACCT), id);  
+    return 0;
 }
 
 /* ----------------------------------------------------- */
@@ -425,18 +427,12 @@ static int
 list_add_id(UserList **list, const char *id)
 {
     UserList *node;
-    int uid = 0;
-    if (!id[0])
-	return 0;
-
-    uid = searchuser(id, NULL);
-    if (uid < 1 || uid >= MAX_USERS)
+    if (!is_validuserid(id))
 	return 0;
 
     if((node = (UserList *) malloc(sizeof(UserList)))) {
 	/* Thor: 防止空間不夠 */
 	STRLCPY(node->userid, id);
-	node->userno = uid;
 	node->next = *list;
 	*list = node;
 	return 1;
@@ -452,7 +448,6 @@ list_add(UserList **list, ChatUser *user)
     if((node = (UserList *) malloc(sizeof(UserList)))) {
 	/* Thor: 防止空間不夠 */
 	STRLCPY(node->userid, user->userid);
-	node->userno = user->userno;
 	node->next = *list;
 	*list = node;
     }
@@ -479,19 +474,7 @@ list_delete(UserList **list, char *userid)
 
 
 static int
-list_belong(UserList *list, int userno)
-{
-    while (list)
-    {
-	if (userno == list->userno)
-	    return 1;
-	list = list->next;
-    }
-    return 0;
-}
-
-static int
-list_belong_id(UserList *list, const char *userid)
+list_belong(UserList *list, const char *userid)
 {
     while (list)
     {
@@ -546,7 +529,7 @@ Xdo_send(int nfds, fd_set *wset, char *msg)
 
 
 static void
-send_to_room(ChatRoom *room, char *msg, int userno, int number)
+send_to_room(ChatRoom *room, char *msg, const char *from, int number)
 {
     ChatUser *cu;
     fd_set wset, *wptr;
@@ -564,7 +547,7 @@ send_to_room(ChatRoom *room, char *msg, int userno, int number)
 	    continue;
 	if (room == cu->room || room == ROOM_ALL)
 	{
-	    if (!userno || !list_belong(cu->ignore, userno))
+	    if (!from || !list_belong(cu->ignore, from))
 	    {
 		sock = cu->sock;
 		FD_SET(sock, wptr);
@@ -594,13 +577,13 @@ send_to_room(ChatRoom *room, char *msg, int userno, int number)
 
 
 static void
-send_to_user(ChatUser *user, char *msg, int userno, int number)
+send_to_user(ChatUser *user, char *msg, const char *from, int number)
 {
     // BBS clients does not take non MSG_MESSAGE
     if (number && number != MSG_MESSAGE)
 	return;
 
-    if (!userno || !list_belong(user->ignore, userno))
+    if (!from || !list_belong(user->ignore, from))
     {
 	fd_set wset, *wptr;
 	int sock;
@@ -679,14 +662,14 @@ exit_room(ChatUser *user, int mode, char *msg)
 		break;
 	}
 	if (!CLOAK(user))         /* Thor: 聊天室隱身術 */
-	    send_to_room(room, chatbuf, user->userno, MSG_MESSAGE);
+	    send_to_room(room, chatbuf, user->userid, MSG_MESSAGE);
 
-	if (list_belong(room->invite, user->userno)) {
+	if (list_belong(room->invite, user->userid)) {
 	    list_delete(&(room->invite), user->userid);
 	}
 
 	SNPRINTF(chatbuf, "- %s", user->userid);
-	send_to_room(room, chatbuf, user->userno, MSG_USERNOTIFY);
+	send_to_room(room, chatbuf, user->userid, MSG_USERNOTIFY);
 	room_changed(room);
 
 	return;
@@ -798,8 +781,8 @@ chat_nick(ChatUser *cu, char *msg)
 
 #ifdef REJECT_NICK_BY_USERID
     // Having chatid same as other's real id may be confusing.
-    if (is_validuserid(chatid) && searchuser(chatid, NULL) > 0 &&
-        strcasecmp(chatid, cu->userid) != 0) {
+    // Only users in chat are checked; xchatd has no user index.
+    if ((xuser = cuser_by_userid(chatid)) != NULL && xuser != cu) {
 	send_to_user(cu, "※ 此代號與站內其它使用者 ID 重複，"
                      "為避免爭議建議不要使用", 0, MSG_MESSAGE);
 	return;
@@ -808,7 +791,7 @@ chat_nick(ChatUser *cu, char *msg)
 
     SNPRINTF(chatbuf, "※ %s 將聊天代號改為 " ANSI_COLOR(1;33) "%s" ANSI_RESET, cu->chatid, chatid);
     if (!CLOAK(cu))               /* Thor: 聊天室隱身術 */
-	send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
 
     STRLCPY(cu->chatid, chatid);
     user_changed(cu);
@@ -1113,9 +1096,8 @@ chat_private(ChatUser *cu, char *msg)
 {
     char *recipient;
     ChatUser *xuser;
-    int userno;
+    const char *from = NULL;
 
-    userno = 0;
     recipient = nextword(&msg);
     xuser = (ChatUser *) fuzzy_cuser_by_chatid(recipient);
     if (xuser == NULL)
@@ -1133,7 +1115,7 @@ chat_private(ChatUser *cu, char *msg)
     }
     else if (*msg)
     {
-	userno = cu->userno;
+	from = cu->userid;
 
 	// XXX valid size: 對方輸入時要在 NICK: /m MYNICK MSG
 	// 所以輸入的 MSG 最大為 80-NICKLEN(8)*2-5
@@ -1141,7 +1123,7 @@ chat_private(ChatUser *cu, char *msg)
 
 	SNPRINTF(chatbuf, COLOR_PRIVATEMSG "*%s (%s)*" ANSI_RESET " ", cu->chatid, cu->userid);
 	STRLCAT(chatbuf, msg);
-	send_to_user(xuser, chatbuf, userno, MSG_MESSAGE);
+	send_to_user(xuser, chatbuf, from, MSG_MESSAGE);
 
 	SNPRINTF(chatbuf, COLOR_PRIVATEMSG "%s" ANSI_RESET "> ", xuser->chatid);
 	STRLCAT(chatbuf, msg);
@@ -1150,7 +1132,7 @@ chat_private(ChatUser *cu, char *msg)
     {
 	SNPRINTF(chatbuf, "※ 您想對 %s 說什麼話呢？", xuser->chatid);
     }
-    send_to_user(cu, chatbuf, userno, MSG_MESSAGE);       /* Thor: userno 要改成 0
+    send_to_user(cu, chatbuf, from, MSG_MESSAGE);       /* Thor: userno 要改成 0
 							   * 嗎? */
 }
 
@@ -1230,7 +1212,7 @@ arrive_room(ChatUser *cuser, ChatRoom *room)
 	    ANSI_COLOR(1;33) "[%s]" ANSI_RESET " 包廂",
 	    cuser->chatid, cuser->userid, rname);
     if (!CLOAK(cuser))            /* Thor: 聊天室隱身術 */
-	send_to_room(room, chatbuf, cuser->userno, MSG_MESSAGE);
+	send_to_room(room, chatbuf, cuser->userid, MSG_MESSAGE);
 }
 
 
@@ -1286,8 +1268,8 @@ enter_room(ChatUser *cuser, char *rname, char *msg)
 	}
 
 	if (!CHATSYSOP(cuser) && 
-	    (list_belong(room->ban, cuser->userno) ||
-	     (LOCKED(room) && !list_belong(room->invite, cuser->userno))))
+	    (list_belong(room->ban, cuser->userid) ||
+	     (LOCKED(room) && !list_belong(room->invite, cuser->userid))))
 	{
 	    send_to_user(cuser, "※ 內有惡犬，非請莫入", 0, MSG_MESSAGE);
 	    return 0;
@@ -1390,35 +1372,28 @@ print_user_counts(ChatUser *cuser)
 static int
 login_user(ChatUser *cu, char *msg)
 {
-    int utent;
+    int uid;
 
-    char *token;
     char *userid;
     char *chatid;
 
     ACCT acct;
     int level;
 
-    /*
-     * Thor.0819: SECURED_CHATROOM : /! userid chatid passwd , userno
-     * el 在check完passwd後取得
-     */
-    /* Xshadow.0915: common client support : /-! userid chatid password */
-
-    /* 傳參數：userlevel, userid, chatid */
-
-    /* client/server 版本依據 userid 抓 .PASSWDS 判斷 userlevel */
-
+    /* /! userid chatid uid: 只有 mbbsd 連得到 XCHATD_ADDR，直接信任。 */
     userid = nextword(&msg);
     chatid = nextword(&msg);
-    token = nextword(&msg);
+    uid = atoi(nextword(&msg));
+#ifdef SELFTEST
+    uid = atoi(userid) + 1;
+#endif
 
     chat_safe_trim(chatid, sizeof(cu->chatid));
 
     if (IS_ENABLED(CONFIG_DEBUG))
         logit("ENTER", userid);
     /* Thor.0729: load acct */
-    if (!*userid || (acct_load(&acct, userid) < 0))
+    if (!*userid || acct_load(&acct, userid, uid) < 0)
     {
 
 	if (IS_ENABLED(CONFIG_DEBUG))
@@ -1428,31 +1403,9 @@ login_user(ChatUser *cu, char *msg)
 
 	return -1;
     }
-    /* The token is the account's firstlogin timestamp. Reject a login
-     * with no token -- the old `*token &&` short-circuit let any userid,
-     * SYSOP included, log in with none -- and reject an account whose
-     * firstlogin is 0: it has no valid credential, and get_fhdr_stamp_ts()
-     * maps "0" (and any non-numeric token) to 0, so "/! id x 0" would
-     * otherwise authenticate it. */
-    else if (!*token || acct.firstlogin == 0 ||
-             get_fhdr_stamp_ts(token) != acct.firstlogin)
-    {
-	if (IS_ENABLED(CONFIG_DEBUG))
-	    logit("renewed", chatid);
-
-	send_to_user(cu, CHAT_LOGIN_INVALID, 0, 0);
-	return -1;
-    }
 
     /* Thor.0729: if ok, read level.  */
     level = acct.userlevel;
-    /* Thor.0819: read userno for client/server bbs */
-#ifdef SELFTEST
-    utent = atoi(userid)+1;
-#else
-    utent = searchuser(acct.userid, NULL);
-#endif
-    assert(utent);
 
     if (!valid_chatid(chatid))
     {
@@ -1474,10 +1427,10 @@ login_user(ChatUser *cu, char *msg)
 	return 0;
     }
 
-    cu->userno = utent;
+    cu->userno = uid;
     cu->uflag = level & ~(PERM_ROOMOP | PERM_CLOAK | PERM_HANDUP | PERM_SAY);
     /* Thor: 進來先清空ROOMOP(同PERM_CHAT), CLOAK */
-    STRLCPY(cu->userid, userid);
+    STRLCPY(cu->userid, acct.userid);
     STRLCPY(cu->chatid, chatid);
     // fill user information from acct
     STRLCPY(cu->nickname, acct.nickname);
@@ -1505,7 +1458,7 @@ chat_act(ChatUser *cu, char *msg)
     if (*msg && (!RHANDUP(cu->room) || SAY(cu) || ROOMOP(cu)))
     {
 	SNPRINTF(chatbuf, "%s " ANSI_COLOR(36) "%s" ANSI_RESET, cu->chatid, msg);
-	send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
     }
 }
 
@@ -1529,7 +1482,7 @@ chat_ignore(ChatUser *cu, char *msg)
 	    xuser = cuser_by_userid(ignoree);
 	    if (!xuser) xuser = cuser_by_chatid(ignoree);
 
-	    if (list_belong_id(cu->ignore, ignoree))
+	    if (list_belong(cu->ignore, ignoree))
 	    {
 		SNPRINTF(chatbuf, "※ %s 已經被凍結了", ignoree);
 	    } 
@@ -1551,7 +1504,7 @@ chat_ignore(ChatUser *cu, char *msg)
 	    else
 	    {
 
-		if (list_belong(cu->ignore, xuser->userno))
+		if (list_belong(cu->ignore, xuser->userid))
 		{
 		    SNPRINTF(chatbuf, "※ %s (%s) 已經被凍結了", 
 			    xuser->chatid, xuser->userid);
@@ -1808,7 +1761,7 @@ chat_invite(ChatUser *cu, char *msg)
     assert(room);
     list = &(room->invite);
 
-    if (list_belong(*list, xuser->userno))
+    if (list_belong(*list, xuser->userid))
     {
 	SNPRINTF(chatbuf, "※ %s 已經接受過邀請了", xuser->chatid);
 	send_to_user(cu, chatbuf, 0, MSG_MESSAGE);
@@ -1830,7 +1783,6 @@ chat_ban(ChatUser *cu, char *msg)
     ChatUser *xuser;
     ChatRoom *room;
     UserList **list;
-    int unum = 0;
 
     banned = nextword(&msg);
 
@@ -1874,12 +1826,7 @@ chat_ban(ChatUser *cu, char *msg)
     }
     xuser = cuser_by_chatid(banned);
 
-    if (!xuser)
-	unum = searchuser(banned, NULL);
-    else
-	unum = xuser->userno;
-
-    if (!unum)
+    if (!xuser && !is_validuserid(banned))
     {
 	SNPRINTF(chatbuf, msg_no_such_id, banned);
 	send_to_user(cu, chatbuf, 0, MSG_MESSAGE);
@@ -1890,7 +1837,7 @@ chat_ban(ChatUser *cu, char *msg)
     assert(room);
     list = &(room->ban);
 
-    if (list_belong(*list, unum))
+    if (list_belong(*list, xuser ? xuser->userid : banned))
     {
 	SNPRINTF(chatbuf, "※ %s 已經在黑名單內了", banned);
 	send_to_user(cu, chatbuf, 0, MSG_MESSAGE);
@@ -2093,7 +2040,7 @@ party_action(ChatUser *cu, char *cmd, char *party)
 	}
 	SNPRINTF(chatbuf, ANSI_COLOR(1;32) "%s " ANSI_COLOR(31) "%s" ANSI_COLOR(33) " %s " ANSI_COLOR(31) "%s" ANSI_RESET,
 		cu->chatid, cap->part1_msg, party, cap->part2_msg);
-	send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
 	return 0;
     }
     return 1;
@@ -2150,7 +2097,7 @@ speak_action(ChatUser *cu, char *cmd, char *msg)
 	    continue;
 	SNPRINTF(chatbuf, ANSI_COLOR(1;32) "%s " ANSI_COLOR(31) "%s：" ANSI_COLOR(33) " %s" ANSI_RESET,
 		cu->chatid, cap->part1_msg, msg);
-	send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
 	return 0;
     }
     return 1;
@@ -2227,7 +2174,7 @@ condition_action(ChatUser *cu, char *cmd)
 	{
 	    SNPRINTF(chatbuf, ANSI_COLOR(1;32) "%s " ANSI_COLOR(31) "%s" ANSI_RESET,
 		    cu->chatid, cap->part1_msg);
-	    send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	    send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
 	    return 1;
 	}
     }
@@ -2426,7 +2373,7 @@ command_execute(ChatUser *cu)
 	SNPRINTF(buf, "%s:", cu->chatid);
 	SNPRINTF(chatbuf, "%-10s%s", buf, msg);
 	if (!CLOAK(cu))           /* Thor: 聊天室隱身術 */
-	    send_to_room(cu->room, chatbuf, cu->userno, MSG_MESSAGE);
+	    send_to_room(cu->room, chatbuf, cu->userid, MSG_MESSAGE);
 	return 0;
     }
 
@@ -2588,9 +2535,6 @@ start_daemon()
 
     setsid();
 
-#ifndef SELFTEST
-    attach_SHM();
-#endif
     /* --------------------------------------------------- */
     /* adjust the resource limit                           */
     /* --------------------------------------------------- */
@@ -2764,8 +2708,7 @@ void selftest_testing(void)
     while(1) {
 	SNPRINTF(userid, "%ld",
                  arc4random_uniform(MAXTESTUSER * 2));
-	SNPRINTF(buf, "/%s! %s %s %s", arc4random_uniform(4)==0?"-":"",userid,
-                userid, "passwd");
+	SNPRINTF(buf, "/! %s %s %d", userid, userid, atoi(userid) + 1);
 	selftest_send(cfd, buf);
 	if (recv(cfd, inbuf, 3, 0) != 3) {
 	    close(cfd);

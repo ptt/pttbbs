@@ -15,6 +15,22 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## xchatd: 改聽 UNIX socket，不再用 SHM
+
+`xchatd` 預設改聽 `$BBSHOME/run/xchatd.sock`（`XCHATD_ADDR`，權限只限 BBS 帳號），
+不再開 TCP 3838；ipc.svc 的聊天室 bridge 也改連這個 socket。登入格式改成
+`/! userid chatid uid`，`xchatd` 直接信任 mbbsd，照 uid 讀 `.PASSWDS`，不再需要 SHM。
+
+```bash
+make -C util install && make -C mbbsd install && make -C service/ipc install
+# 關掉舊的 xchatd，重開 ipc.svc 與所有 mbbsd（xchatd 會由 ipc.svc 自動帶起）
+```
+
+> - `pttbbs.conf` 若自訂了 `XCHATD_ADDR` 為 TCP 位址，請改成 socket 路徑或拿掉。
+> - 不在聊天室裡的人，`/ignore`、`/ban` 只檢查 ID 格式，不再確認帳號存在；
+>   `/nick` 也只擋聊天室裡其他人的 ID。
+
+---
 ## build: `.o` 改放 `.obj/`，改了 header 會重新編譯用到它的程式（`-MMD -MP`）
 
 C 程式的 `.o` 不再跟 `.c` 放在一起，改放各目錄的 `.obj/`（例如 `mbbsd/.obj/board.o`，
