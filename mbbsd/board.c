@@ -127,7 +127,7 @@ int enter_board(const char *boardname)
     setutmpbid(currbid);
 
     set_board();
-    setbdir(currdirect, currboard);
+    set_currdirect(TEMP_BDIR(currboard));
 
     {
         uint32_t cc = get_client_code();

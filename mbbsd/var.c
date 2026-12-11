@@ -305,7 +305,7 @@ userinfo_t     *currutmp;
 /* read.c */
 int		TagBoard = -1;		/* TagBoard = 0 : user's mailbox */
                                         /* TagBoard > 0 : bid where last taged */
-char            currdirect[64];		/* XXX TODO change this to PATHLEN? */
+char            currdirect[64];		/* boards/x/<board>/.DIR or home/x/<id>/.DIR */
 
 /* bbs.c */
 char            real_name[IDLEN + 1];

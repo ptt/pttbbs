@@ -862,6 +862,7 @@ typedef struct read_source_t {
     int (*prune_tags)(void);
 } read_source_t;
 extern const read_source_t board_read_source, mail_read_source;
+void set_currdirect(const char *path);
 void i_read(int cmdmode, const char *direct, void (*dotitle)(struct PSB_CTX *), void (*doentry)(int, fileheader_t *, struct PSB_CTX *), const cmd_t *rcmdlist, const read_source_t *src) EXCLUDES_ABORT_BLOCK;
 void fixkeep(const char *s, int first);
 keeploc_t *getkeep(const char *s, int def_topline, int def_cursline);

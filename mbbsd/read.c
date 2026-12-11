@@ -1106,12 +1106,21 @@ read_cmd_num(cmd_ctx_t *ctx) {
     return 0;
 }
 
+// currdirect is small (only .DIR paths of a board or mailbox): a cut path
+// would silently list another file.
+void
+set_currdirect(const char *path)
+{
+    size_t n GCC_UNUSED = STRLCPY(currdirect, path);
+    assert(n < sizeof(currdirect));
+}
+
 static void
 read_leave_select(read_ctx_t *cx)
 {
     currmode &= ~MODE_SELECT;
     currsrmode = 0;
-    STRLCPY(currdirect, cx->base_dir);
+    set_currdirect(cx->base_dir);
 }
 
 static int
@@ -1845,7 +1854,7 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
     headers_size = p_lines;
     headers = (fileheader_t *)calloc(headers_size, FHSZ);
     assert(headers != NULL);
-    STRLCPY(currdirect, direct);
+    set_currdirect(direct);
 
     read_ctx_t cx = {
         .rcmdlist = rcmdlist,
@@ -1902,5 +1911,5 @@ i_read(int cmdmode, const char *direct, void (*dotitle)(PSB_CTX *),
     last_line = last_line0;
     headers = headers0;
     headers_size = headers_size0;
-    STRLCPY(currdirect, currdirect0);
+    set_currdirect(currdirect0);
 }
