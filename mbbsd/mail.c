@@ -823,7 +823,8 @@ mail_charge_quota(int count, const char *desc)
 }
 
 int
-do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle)
+do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle,
+             const edit_quote_t *quote)
 {
     char            _mfpath[PATHLEN];
     char            tmp_fpath[PATHLEN];
@@ -850,6 +851,8 @@ do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle
         setutmpmode(oldstat);
         return MAILSEND_ERR_CANCEL;
     }
+    if (quote)
+        edit_quote_into(tmp_fpath, quote, EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL);
     content_set_context(CONTENT_KIND_MAIL, userid, 0, 1);
     int edit_ret = vedit2(tmp_fpath, YEA, save_title,
                           EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL);
@@ -1196,7 +1199,7 @@ hold_mail(const char *fpath, const char *receiver, const char *title)
 }
 
 int
-mail_ui_send(const char *userid, const char *title)
+mail_ui_send(const char *userid, const char *title, const edit_quote_t *quote)
 {
     char            fpath[PATHLEN];
     int             ret;
@@ -1229,7 +1232,7 @@ mail_ui_send(const char *userid, const char *title)
 	STRLCPY(save_title, tmp_title);
     }
 
-    ret = do_innersend(userid, fpath, save_title, save_title);
+    ret = do_innersend(userid, fpath, save_title, save_title, quote);
     if (ret == 0) { // success
 	if (hold_mail(fpath, userid, save_title))
 	    ret = 1;
@@ -1242,7 +1245,8 @@ mail_ui_send(const char *userid, const char *title)
 // mail_ui_send() for an address out of the site (a reply to a mail from the
 // Internet): edited in tmp/, confirmed, then given to mailer.svc.
 static int
-mail_ui_send_internet(const char *address, const char *title)
+mail_ui_send_internet(const char *address, const char *title,
+		      const edit_quote_t *quote)
 {
     char            fpath[PATHLEN];
     char            save_title[STRLEN];
@@ -1258,6 +1262,8 @@ mail_ui_send_internet(const char *address, const char *title)
     setutmpmode(SMAIL);
     STRLCPY(fpath, scratch_dir());
     stampfile(fpath, NULL);
+    if (quote)
+	edit_quote_into(fpath, quote, EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL);
     if (vedit2(fpath, NA, save_title,
 	       EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL) == EDIT_ABORTED) {
 	unlink(fpath);
@@ -1315,7 +1321,7 @@ mail_ui_send_result(int ret, const char *userid)
 void
 my_send(const char *uident)
 {
-    mail_ui_send_result(mail_ui_send(uident, NULL), uident);
+    mail_ui_send_result(mail_ui_send(uident, NULL, NULL), uident);
 }
 
 int
@@ -1329,7 +1335,7 @@ m_send(void)
     showplans(uident);
     if (uident[0])
     {
-	int ret = mail_ui_send(uident, NULL);
+	int ret = mail_ui_send(uident, NULL, NULL);
 	mail_ui_send_result(ret, uident);
 	if (ret == 1 || strcasecmp(uident, cuser.userid) == 0)
 	    return DIRCHANGED;
@@ -1340,7 +1346,7 @@ m_send(void)
 
 /* 群組寄信、回信 : multi_send, (multi_)reply */
 static void
-multi_send(const char *title)
+multi_send(const char *title, const edit_quote_t *quote)
 {
     FILE           *fp;
     char            fpath[TTLEN], *ptr;
@@ -1352,10 +1358,10 @@ multi_send(const char *title)
 
     Vector_init(&namelist, IDLEN+1);
     listing = recipient = 0;
-    if (*quote_file) {
-	Vector_add(&namelist, quote_user);
+    if (quote) {
+	Vector_add(&namelist, quote->author);
 	recipient = 1;
-	fp = fopen(quote_file, "r");
+	fp = fopen(quote->file, "r");
 	assert(fp);
 	while (fgets(genbuf, sizeof(genbuf), fp)) {
 	    if (!IS_POST_MARK(genbuf)) {
@@ -1438,6 +1444,8 @@ multi_send(const char *title)
 	    Vector_delete(&namelist);
 	    return;
 	}
+	if (quote)
+	    edit_quote_into(fpath, quote, EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL);
 	content_set_context(CONTENT_KIND_MAIL,
 			    Vector_length(&namelist) ?
 			    Vector_get(&namelist, 0) : NULL,
@@ -1531,13 +1539,13 @@ mailbox_reply(int ent, fileheader_t * fhdr, const char *direct)
     if (!use_multi)
 	return mail_reply(ent, fhdr, direct);
 
-    if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0 || !dashf(quote_file)) {
+    char qfile[PATHLEN];
+    if (mail_file(NULL, fhdr, qfile, sizeof(qfile)) < 0 || !dashf(qfile)) {
 	vmsg("原信件已消失。");
     } else {
-        STRLCPY(quote_user, fhdr->owner);
-        multi_send(fhdr->title);
+	const edit_quote_t q = { qfile, fhdr->owner };
+	multi_send(fhdr->title, &q);
     }
-    *quote_user = *quote_file = 0;
     return FULLUPDATE;
 }
 
@@ -1549,7 +1557,7 @@ mail_list(void)
         return DONOTHING;
 
     vs_hdr("群組作業");
-    multi_send(NULL);
+    multi_send(NULL, NULL);
     return 0;
 }
 
@@ -1755,28 +1763,26 @@ m_forward(int ent GCC_UNUSED, fileheader_t * fhdr, const char *direct GCC_UNUSED
 {
     char            uid[STRLEN];
     char save_title[STRLEN];
+    char qfile[PATHLEN];
+    const edit_quote_t q = { qfile, fhdr->owner };
 
     vs_hdr("轉達信件");
     usercomplete(MSG_UID, uid);
     if (uid[0] == '\0')
 	return FULLUPDATE;
 
-    if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0) {
-	quote_file[0] = '\0';
+    if (mail_file(NULL, fhdr, qfile, sizeof(qfile)) < 0) {
 	vmsg("原信件已消失。");
 	return FULLUPDATE;
     }
-    STRLCPY(quote_user, fhdr->owner);
     SNPRINTF(save_title, "%.64s (fwd)", fhdr->title);
     move(1, 0);
     clrtobot();
     prints("轉信給: %s\n標  題: %s\n", uid, save_title);
     showplans(uid);
 
-    int mail_ret = mail_ui_send(uid, save_title);
+    int mail_ret = mail_ui_send(uid, save_title, &q);
     mail_ui_send_result(mail_ret, uid);
-    quote_user[0]='\0';
-    quote_file[0]='\0';
     if (mail_ret == 1 || strcasecmp(uid, cuser.userid) == 0)
 	return DIRCHANGED;
     return FULLUPDATE;
@@ -2309,6 +2315,8 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
     char            genbuf[512];
     int		    oent = ent;
     char save_title[STRLEN];
+    char qfile[PATHLEN];
+    const edit_quote_t q = { qfile, fhdr ? fhdr->owner : "" };
     bool internet = false;
 
     // do not allow users without basic permission to use this
@@ -2330,18 +2338,17 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
 
     /* Trick: mail 回信時 ent/direct=0, currstat = RMAIL. */
     if (currstat == RMAIL) {
-	if (mail_file(NULL, fhdr, quote_file, PATHLEN) < 0)
-	    setuserfile(quote_file, fhdr->filename);
+	if (mail_file(NULL, fhdr, qfile, sizeof(qfile)) < 0)
+	    setuserfile(qfile, fhdr->filename);
     } else
-	post_file_of(currboard, fhdr, quote_file, sizeof(quote_file));
+	post_file_of(currboard, fhdr, qfile, sizeof(qfile));
 
     /* find the author */
-    STRLCPY(quote_user, fhdr->owner);
-    if (strchr(quote_user, '.')) {
+    if (strchr(fhdr->owner, '.')) {
 	char           *t;
 	char *strtok_pos;
 	genbuf[0] = '\0';
-	if ((fp = fopen(quote_file, "r"))) {
+	if ((fp = fopen(qfile, "r"))) {
 	    fgets(genbuf, sizeof(genbuf), fp);
 	    fclose(fp);
 	}
@@ -2358,13 +2365,11 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
 	    }
 	} else {
 	    vmsg("錯誤: 找不到作者。");
-	    quote_user[0]='\0';
-	    quote_file[0]='\0';
 	    return FULLUPDATE;
 	}
     } else {
         int abort = 0;
-	STRLCPY(uid, quote_user);
+	STRLCPY(uid, fhdr->owner);
         if (searchuser(uid, NULL) <= 0) {
             mvouts(2, 0, "已找不到此使用者。\n");
             abort = 1;
@@ -2387,8 +2392,6 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
             }
         }
         if (abort) {
-            quote_user[0]='\0';
-            quote_file[0]='\0';
             vmsg("放棄寄信。");
             return FULLUPDATE;
         }
@@ -2399,8 +2402,8 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
     prints("\n收信人: %s\n標  題: %s\n", uid, save_title);
 
     /* edit, then send the mail */
-    int mail_ret = internet ? mail_ui_send_internet(uid, save_title) :
-			      mail_ui_send(uid, save_title);
+    int mail_ret = internet ? mail_ui_send_internet(uid, save_title, &q) :
+			      mail_ui_send(uid, save_title, &q);
     if ((mail_ret == 0 || mail_ret == 1) &&
 	direct &&	/* for board, no direct */
 	!(fhdr->filemode & FILE_REPLIED))
@@ -2412,8 +2415,6 @@ mail_reply(int ent, fileheader_t * fhdr, const char *direct)
 	fhdr->filemode |= FILE_REPLIED;
     }
     mail_ui_send_result(mail_ret, uid);
-    quote_user[0]='\0';
-    quote_file[0]='\0';
     if (mail_ret == 1 || strcasecmp(uid, cuser.userid) == 0)
 	return DIRCHANGED;
     return FULLUPDATE;

@@ -1169,7 +1169,7 @@ calc_post_money(const char *userid, const char *board, const char *fpath)
 }
 
 static int
-do_post_article(int edflags)
+do_post_article(int edflags, const edit_quote_t *quote)
 {
     fileheader_t    postfile;
     char            fpath[PATHLEN];
@@ -1232,7 +1232,7 @@ do_post_article(int edflags)
     if (content_precheck(CONTENT_KIND_POST, NULL))
 	return FULLUPDATE;
 
-    if (quote_file[0])
+    if (quote)
         do_reply_title(20, currtitle, str_reply, save_title,
                        sizeof(save_title));
     else {
@@ -1328,6 +1328,8 @@ do_post_article(int edflags)
 	if (dashf(sample_path))
 	    Copy(sample_path, fpath);
     }
+    if (quote)
+	edit_quote_into(fpath, quote, edflags);
 
     edflags |= EDITFLAG_ALLOWTITLE | EDITFLAG_SITESIG_APART;
     edflags |= solveEdFlagByBoard(currboard, edflags);
@@ -1489,18 +1491,20 @@ do_post_article(int edflags)
 
 	/* 回應到原作者信箱 */
         if (edflags & EDITFLAG_KIND_SENDMAIL) {
-	    char *str, *msg = NULL;
+	    const char *author = quote ? quote->author : "";
+	    char addr[512] = "";
+	    const char *msg = NULL;
 
 	    genbuf[0] = 0;
-	    // XXX quote_user may contain invalid user, like '-' (deleted).
-	    if (is_validuserid(quote_user))
+	    // XXX author may be an invalid user, like '-' (deleted).
+	    if (is_validuserid(author))
 	    {
-		sethomepath(genbuf, quote_user);
+		sethomepath(genbuf, author);
 		if (!dashd(genbuf))
 		{
 		    genbuf[0] = 0;
 		    msg = ERR_UID;
-		} else if(is_rejected(quote_user)) {
+		} else if(is_rejected(author)) {
                     genbuf[0] = 0;
                     msg = "作者拒收";
                 }
@@ -1510,18 +1514,21 @@ do_post_article(int edflags)
 	    if (genbuf[0])
 	    {
                 msg = "回應至作者信箱";
-                if (save_mailbox(cuser.userid, quote_user, save_title, NULL,
+                if (save_mailbox(cuser.userid, author, save_title, NULL,
                                  fpath, 0, MAILSEND_FLAG_USER_CONTENT,
                                  NULL) != MAILSEND_OK)
 		    msg = ERR_UID;
-	    } else if ((str = strchr(quote_user, '.'))) {
+	    } else if (strchr(author, '.')) {
+		// From the Internet: the address is in the header.
+		if (quote_author(quote->file, addr, sizeof(addr)))
+		    addr[strcspn(addr, " ")] = '\0';
                 LOG_IF(LOG_CONF_INTERNETMAIL,
                        log_filef("log/internet_mail.log",
                                  "[%s (%s)] %s -> %s: %s\n",
                                  __FUNCTION__,
-                                 currboard, cuser.userid, str + 1, save_title));
+                                 currboard, cuser.userid, addr, save_title));
                 msg = "回應至作者外部信箱";
-		if ( bsmtp(fpath, save_title, str + 1, NULL) < 0)
+		if ( bsmtp(fpath, save_title, addr, NULL) < 0)
 		    msg = "作者無法收信";
 	    } else {
 		// unknown user id
@@ -1542,11 +1549,11 @@ do_post_article(int edflags)
 }
 
 int new_post() {
-    return do_post(EDITFLAG_KIND_NEWPOST);
+    return do_post(EDITFLAG_KIND_NEWPOST, NULL);
 }
 
 int
-do_post(int edflags)
+do_post(int edflags, const edit_quote_t *quote)
 {
     boardheader_t  *bp;
     STATINC(STAT_DOPOST);
@@ -1555,7 +1562,7 @@ do_post(int edflags)
     if (bp->brdattr & BRD_PETITION)
 	return do_petition(0);
     else if (!(bp->brdattr & BRD_GROUPBOARD))
-	return do_post_article(edflags);
+	return do_post_article(edflags, quote);
     return 0;
 }
 
@@ -1566,10 +1573,11 @@ do_post_petition(void)
 }
 
 static void
-do_generalboardreply(/*const*/ fileheader_t * fhdr)
+do_generalboardreply(/*const*/ fileheader_t * fhdr, const char *qfile)
 {
     char            genbuf[3];
     int edflags = EDITFLAG_KIND_REPLYPOST;
+    const edit_quote_t q = { qfile, fhdr->owner };
 
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 
@@ -1597,8 +1605,7 @@ do_generalboardreply(/*const*/ fileheader_t * fhdr)
 
 	    default:
 		STRLCPY(currtitle, fhdr->title);
-		STRLCPY(quote_user, fhdr->owner);
-		do_post(edflags);
+		do_post(edflags, &q);
 	}
     } else {
 	getdata(b_lines - 1, 0,
@@ -1615,11 +1622,9 @@ do_generalboardreply(/*const*/ fileheader_t * fhdr)
                 edflags |= EDITFLAG_KIND_SENDMAIL;
 	    default:
 		STRLCPY(currtitle, fhdr->title);
-		STRLCPY(quote_user, fhdr->owner);
-		do_post(edflags);
+		do_post(edflags, &q);
 	}
     }
-    *quote_file = 0;
 }
 
 int
@@ -1643,6 +1648,7 @@ static int
 do_reply(/*const*/ fileheader_t * fhdr)
 {
     boardheader_t  *bp;
+    char            qfile[PATHLEN];
     if (!fhdr || !fhdr->filename[0] || fhdr->owner[0] == '-')
 	return DONOTHING;
 
@@ -1669,12 +1675,11 @@ do_reply(/*const*/ fileheader_t * fhdr)
 	    return FULLUPDATE;
     }
 
-    post_file_of(bp->brdname, fhdr, quote_file, sizeof(quote_file));
+    post_file_of(bp->brdname, fhdr, qfile, sizeof(qfile));
     if (bp->brdattr & BRD_PETITION || (fhdr->filemode & FILE_PETITION))
 	do_petition_reply(fhdr);
     else
-	do_generalboardreply(fhdr);
-    *quote_file = 0;
+	do_generalboardreply(fhdr, qfile);
     return FULLUPDATE;
 }
 

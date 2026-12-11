@@ -1733,97 +1733,95 @@ quote_strip_ansi_inline(unsigned char *is)
     *os = 0;
 }
 
+const char *
+quote_author(const char *file, char *buf, size_t sz)
+{
+    char            line[512], *ptr;
+    FILE           *fp = fopen(file, "r");
+
+    if (!fp)
+	return NULL;
+    ptr = edit_fgets_line(line, sizeof(line), fp);
+    fclose(fp);
+    if (!ptr)
+	return NULL;
+    if ((ptr = strrchr(line, ')')))
+	ptr[1] = '\0';
+    else if ((ptr = strrchr(line, '\n')))
+	ptr[0] = '\0';
+    if (!(ptr = strchr(line, ':')))
+	return NULL;
+    while (*(++ptr) == ' ');
+    strlcpy(buf, ptr, sz);
+    return buf;
+}
+
+// Writes the editor text s to fp in the storage encoding, as saved files are.
 static void
-do_quote(void)
+quote_put(FILE *fp, const char *s)
+{
+    char            buf[1024];
+
+    mb_to_storage(s, buf, sizeof(buf));
+    fputs(buf, fp);
+}
+
+static void
+quote_put_line(FILE *fp, char *s)
+{
+    quote_strip_ansi_inline((unsigned char *)s);
+    quote_put(fp, ": ");
+    quote_put(fp, s);
+}
+
+void
+edit_quote_into(const char *fpath, const edit_quote_t *q, int edflags)
 {
     int             op;
-    char            buf[512];
+    char            buf[512], name[512];
+    FILE           *inf, *out;
 
     getdata(b_lines - 1, 0, "請問要引用原文嗎(Y/N/All/Repost)？[Y] ",
 	    buf, 3, LCECHO);
     op = buf[0];
+    if (op == 'n' || !(inf = fopen(q->file, "r")))
+	return;
+    if (!(out = fopen(fpath, "a"))) {
+	fclose(inf);
+	return;
+    }
 
-    if (op != 'n') {
-	FILE           *inf;
+    if (!quote_author(q->file, name, sizeof(name)))
+	strlcpy(name, q->author ? q->author : "", sizeof(name));
+    edit_fgets_line(buf, sizeof(buf), inf);	/* the header line */
+    snprintf(buf, sizeof(buf), STR_POST_MARK "引述《%s》之銘言：\n", name);
+    quote_put(out, buf);
 
-	if ((inf = fopen(quote_file, "r"))) {
-	    char           *ptr;
-	    bool            indent_mode0 = curr_buf->indent_mode;
+    /* FIXME: a header not followed by an empty line hides the text. */
+    if (op != 'a')
+	while (edit_fgets_line(buf, sizeof(buf), inf) && buf[0] != '\n');
 
-	    edit_fgets_line(buf, sizeof(buf), inf);
-	    if ((ptr = strrchr(buf, ')')))
-		ptr[1] = '\0';
-	    else if ((ptr = strrchr(buf, '\n')))
-		ptr[0] = '\0';
-
-	    if ((ptr = strchr(buf, ':'))) {
-		char           *str;
-
-		while (*(++ptr) == ' ');
-
-		/*
-		 * 順手牽羊，取得 author's address
-		 * 這只有用在 do_post_article() 中偵測回信給外部貼文者。
-		 * '.' 前面是什麼不重要，只要 '.' 後面是原作者信箱即可。
-		 */
-		if ((curr_buf->flags & EDITFLAG_KIND_SENDMAIL) &&
-                    (curr_buf->flags & EDITFLAG_KIND_REPLYPOST) &&
-                    (str = strchr(quote_user, '.'))) {
-		    quote_user[0] = '.';
-		    strlcpy(quote_user + 1, ptr, sizeof(quote_user) - 1);
-		    str = strchr(quote_user, ' ');
-		    if (str)
-			str[0] = '\0';
-		}
-	    } else
-		ptr = quote_user;
-
-	    curr_buf->indent_mode = false;
-	    insert_string(STR_POST_MARK "引述《");
-	    insert_string(ptr);
-	    insert_string("》之銘言：\n");
-
-	    if (op != 'a')	/* 去掉 header */
-		while (edit_fgets_line(buf, sizeof(buf), inf) && buf[0] != '\n');
-	    /* FIXME by MH:
-	         如果 header 到內文中間沒有空行分隔，會造成 All 以外的模式
-	         都引不到內文。
-	     */
-
-	    if (op == 'a')
-		while (edit_fgets_line(buf, sizeof(buf), inf)) {
-		    insert_char(':');
-		    insert_char(' ');
-		    quote_strip_ansi_inline((unsigned char *)buf);
-		    insert_string(buf);
-		}
-	    else if (op == 'r')
-		while (edit_fgets_line(buf, sizeof(buf), inf)) {
-		    /* repost, keep anything */
-		    // quote_strip_ansi_inline((unsigned char *)buf);
-		    insert_string(buf);
-		}
-	    else {
-                /* 去掉 mail list 之 header */
-		if (curr_buf->flags & EDITFLAG_KIND_MAILLIST)
-		    while (edit_fgets_line(buf, sizeof(buf), inf) && IS_POST_MARK(buf));
-		while (edit_fgets_line(buf, sizeof(buf), inf)) {
-		    if (!strcmp(buf, "--\n"))
-			break;
-		    if (!garbage_line(buf)) {
-			insert_char(':');
-			insert_char(' ');
-			quote_strip_ansi_inline((unsigned char *)buf);
-			insert_string(buf);
-		    }
-		}
-	    }
-	    curr_buf->indent_mode = indent_mode0;
-	    fclose(inf);
+    if (op == 'a') {
+	while (edit_fgets_line(buf, sizeof(buf), inf))
+	    quote_put_line(out, buf);
+    } else if (op == 'r') {
+	/* repost, keep anything */
+	while (edit_fgets_line(buf, sizeof(buf), inf))
+	    quote_put(out, buf);
+    } else {
+	/* 去掉 mail list 之 header */
+	if (edflags & EDITFLAG_KIND_MAILLIST)
+	    while (edit_fgets_line(buf, sizeof(buf), inf) && IS_POST_MARK(buf));
+	while (edit_fgets_line(buf, sizeof(buf), inf)) {
+	    if (!strcmp(buf, "--\n"))
+		break;
+	    if (!garbage_line(buf))
+		quote_put_line(out, buf);
 	}
     }
+    fclose(inf);
+    fclose(out);
 }
-
 /**
  * 審查 user 引言的使用
  */
@@ -4498,7 +4496,6 @@ int
 vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 {
     int             ch, tmp;
-    bool            quoted = false;
     edit_ctx_t      ec = {0};
     const cmd_layer_t edit_layers[] = {
         { edit_cmds, &ec },
@@ -4525,20 +4522,13 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 	int tmp = read_file(fpath, (flags & EDITFLAG_TEXTONLY) != 0);
 
 	if (tmp < 0) {
-	    // Undo enter_edit_buffer(), the mode and a pending quote: left
-	    // behind, they leak into whatever runs next.
-	    *quote_file = '\0';
+	    // Undo enter_edit_buffer() and the mode: left behind, they leak
+	    // into whatever runs next.
 	    exit_edit_buffer();
 	    currutmp->mode = ec.mode0;
 	    currutmp->destunum = ec.destunum0;
 	    return tmp;
 	}
-    }
-
-    if (*quote_file) {
-	do_quote();
-	*quote_file = '\0';
-	quoted = true;
     }
 
     if (curr_buf->firstline)
@@ -4557,12 +4547,6 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
     /* No matter you quote or not, just start the cursor from (0,0) */
     curr_buf->currpnt = curr_buf->currln = curr_buf->curr_window_line =
     curr_buf->edit_margin = curr_buf->last_margin = 0;
-
-    /* if quote, move to end of file. */
-    if (quoted)
-    {
-	/* maybe do this in future. */
-    }
 
     while (1) {
 	edit_check_healthy();

@@ -4,6 +4,13 @@
 #include "osdep.h"
 #include "psb.h"
 
+/* What a reply quotes: the original, and its author for when the header
+ * of the original does not say. */
+typedef struct edit_quote_t {
+    const char *file;
+    const char *author;
+} edit_quote_t;
+
 /* admin */
 int m_mod_board(char *bname);
 int m_newbrd(int whatclass, int recover);
@@ -116,7 +123,7 @@ void outgo_post(const fileheader_t *fh, const char *board, const char *userid, c
 int edit_title(int ent, fileheader_t *fhdr, const char *direct);
 int whereami(void);
 void set_board(void);
-int do_post(int edflags);
+int do_post(int edflags, const edit_quote_t *quote);
 // Deletes (or, for moderators, removes) a post with the usual forms.
 int bbs_remove_post(int ent, fileheader_t *fhdr, char *direct);
 int ReadSelect(void);
@@ -311,6 +318,10 @@ int dice_main(void);
 /* edit */
 int vedit(const char *fpath, int saveheader, char save_title[STRLEN]) EXCLUDES_ABORT_BLOCK;
 int vedit2(const char *fpath, int saveheader, char save_title[STRLEN], int flags) EXCLUDES_ABORT_BLOCK;
+// Asks how to quote q, then appends the quote to fpath, before it is edited.
+void edit_quote_into(const char *fpath, const edit_quote_t *q, int edflags);
+// The author in the header line of file (after its first ':'), or NULL.
+const char *quote_author(const char *file, char *buf, size_t sz);
 // The "edited" line for an edit of a post by the user now, into buf; by
 // anon_name, if not NULL (an anonymous post).
 void reedit_mark(char *buf, size_t sz, const char *anon_name);
@@ -625,9 +636,9 @@ typedef enum {
     MAILSEND_FLAG_FORWARD_CHECKED  = (1 << 4),
 } MailSendFlag;
 
-int mail_ui_send(const char *userid, const char *title) EXCLUDES_ABORT_BLOCK;
+int mail_ui_send(const char *userid, const char *title, const edit_quote_t *quote) EXCLUDES_ABORT_BLOCK;
 int mail_check_recipient(const char *userid);
-int do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle) EXCLUDES_ABORT_BLOCK;
+int do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle, const edit_quote_t *quote) EXCLUDES_ABORT_BLOCK;
 void my_send(const char *uident) EXCLUDES_ABORT_BLOCK;
 void setupmailusage(void);
 MailSendResult save_mailbox(const char *sender, const char *recipient, const char *title,

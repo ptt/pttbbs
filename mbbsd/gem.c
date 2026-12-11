@@ -1526,7 +1526,6 @@ announce_cmd_edit(cmd_ctx_t *ctx)
     announce_sync_pos(ctx);
     if (cur_kind(me) == GEM_KIND_FILE && m->level >= MANAGER) {
         int edflags = 0;
-        *quote_file = 0;
 #ifdef BN_BBSMOVIE
         if (m->bid && strcmp(getbcache(m->bid)->brdname, BN_BBSMOVIE) == 0) {
             edflags |= EDITFLAG_UPLOAD;

@@ -1178,20 +1178,19 @@ check_register(void)
 		    abort = 1;
 		    break;
 
-		case 'r':
+		case 'r': {
 		    if (!u.userid[0])
 			break;
 
 		    // mail to user
-		    setuserfile(quote_file, FN_REJECT_NOTIFY);
-		    STRLCPY(quote_user, "[退註通知]");
+		    const edit_quote_t q = { TEMP_USERFILE(FN_REJECT_NOTIFY),
+					     "[退註通知]" };
 		    clear();
-		    do_innersend(u.userid, NULL, "[註冊問題] 退註相關問題", NULL);
-		    abort = 1;
+		    do_innersend(u.userid, NULL, "[註冊問題] 退註相關問題", NULL, &q);
 		    // quick return to avoid confusing user
 		    unlink(fn);
 		    return;
-		    break;
+		}
 
 		default:
 		    bell();

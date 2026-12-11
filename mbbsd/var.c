@@ -122,8 +122,6 @@ int             currmode = 0;
 int             abort_block_depth = 0;
 int             currsrmode = 0;
 int             currbid;
-char            quote_file[PATHLEN] = "\0";
-char            quote_user[80] = "\0";
 char            currtitle[TTLEN + 1] = "\0";
 const char     *currboard = "\0";
 char            currBM[(IDLEN + 1) * 4 + 5];
