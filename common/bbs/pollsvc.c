@@ -10,7 +10,7 @@
 #define POLLSVC_TIMEOUT_MS  (3000)
 #define POLLSVC_MAX_REPLY   (4 << 20)
 
-static char last_error[256];
+static char last_error[128];  // only read right after the failed call
 static const char *poll_socket = GET_SVC_SOCKET(poll);
 
 void

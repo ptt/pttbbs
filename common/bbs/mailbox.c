@@ -13,7 +13,7 @@
 #define MAILBOX_MAX_CONTENT      (64 << 20)
 
 static int timeout_ms = MAILBOX_TIMEOUT_MS;
-static char last_error[256];
+static char last_error[128];  // only read right after the failed call
 static const char *box_socket = BBSHOME "/run/mailbox.svc.sock";
 
 void

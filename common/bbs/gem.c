@@ -12,7 +12,7 @@
 
 static int timeout_ms = GEM_TIMEOUT_MS;
 
-static char last_error[256];
+static char last_error[128];  // only read right after the failed call
 static const char *gem_socket = GET_SVC_SOCKET(gem);
 
 void
