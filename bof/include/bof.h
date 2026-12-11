@@ -1747,6 +1747,7 @@ typedef struct bof_modlog_entry_t {
     uint64_t mod_person_id;        /* the account; 0 if hidden */
     bof_post_id_t post_id;         /* 0 if not about a post */
     int32_t bbs_undo;              /* restored, unlocked, unmuted */
+    int64_t expires;               /* of a ban; 0 if none or not kept */
     char kind[32];                 /* mod_remove_post, ..., or bbs_* */
     char bbs_community[BOF_COMMUNITY_NAME_MAX];
     char mod_person_name[16];      /* "" if hidden */

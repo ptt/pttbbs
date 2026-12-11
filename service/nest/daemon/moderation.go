@@ -166,7 +166,15 @@ func (s *Server) handleCreateModlog(conn net.Conn, reader *bufio.Reader, parts [
 			}
 		}
 	}
-	id, err := s.storage.Communities().Moderation().AddModlog(e)
+	m := s.storage.Communities().Moderation()
+	// The end of a ban is that of the ban just made (BAN_FROM_COMMUNITY
+	// comes first), as Lemmy's mod_ban_from_community.expires.
+	if e.Kind == storage.ModlogBanFromCommunity && !e.Undo && e.OtherPersonName != "" {
+		if b, err := m.GetCommunityBan(cid, e.OtherPersonName); err == nil && b != nil {
+			e.Expires = b.Expires
+		}
+	}
+	id, err := m.AddModlog(e)
 	if err != nil {
 		conn.Write([]byte(moderationError(err)))
 		return
@@ -236,6 +244,7 @@ func (s *Server) handleRenderModlog(conn net.Conn, parts []string) {
 //
 //	id kind published community undo mod_person_id mod_name role
 //	other_person post_id comment_id action reason text audit_text from
+//	expires
 //
 // texts escaped as escapeLines does. Without audit (who did it and from
 // where, for moderators), audit_text and from are empty, and so is the mod
@@ -276,11 +285,11 @@ func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
 				e.ModPersonName, e.ModPersonID = "", 0
 			}
 		}
-		fmt.Fprintf(&b, "%d\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(&b, "%d\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%d\n",
 			e.ID, tsvField(e.Kind), e.Published, tsvField(s.storage.Communities().Name(e.CommunityID)),
 			b2i(e.Undo), e.ModPersonID, tsvField(e.ModPersonName), tsvField(e.ModRole),
 			tsvField(e.OtherPersonName), e.PostID, e.CommentID, tsvField(e.Action),
-			escapeLines(e.Reason), escapeLines(e.Text), escapeLines(e.AuditText), tsvField(e.From))
+			escapeLines(e.Reason), escapeLines(e.Text), escapeLines(e.AuditText), tsvField(e.From), e.Expires)
 	}
 	conn.Write([]byte(b.String()))
 }

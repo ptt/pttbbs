@@ -1652,7 +1652,7 @@ test_get_modlog_in_nest(void)
           "OK 2\n"
           "8\tmod_ban_from_community\t1700000100\t" BOARD
           "\t1\t7\tboss\tBM\tspammer\t0\t0\tunmute\tok\\tnow\tpub\\n\t"
-          "aud\\n  by: boss (1.2.3.4)\\n\t1.2.3.4\n"
+          "aud\\n  by: boss (1.2.3.4)\\n\t1.2.3.4\t2000000000\n"
           "5\tmod_remove_comment\t1700000000\t" BOARD
           "\t0\t0\t\tBM\t\t12\t786435\tremove\t\t\t\t\n");
     forget();
@@ -1669,6 +1669,8 @@ test_get_modlog_in_nest(void)
     EXPECT_STR(list[0].bbs_text, "pub\n");
     EXPECT_STR(list[0].bbs_audit_text, "aud\n  by: boss (1.2.3.4)\n");
     EXPECT_STR(list[0].bbs_from, "1.2.3.4");
+    EXPECT(list[0].expires == 2000000000);
+    EXPECT(list[1].expires == 0);
     EXPECT_INT(list[1].post_id, 12);
     EXPECT_INT((int)list[1].comment_id, (int)bof_comment_id(12, 3));
     EXPECT_STR(list[1].mod_person_name, "");

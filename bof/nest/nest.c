@@ -2772,14 +2772,15 @@ nest_list_reports(void *ctx GCC_UNUSED, const bof_list_reports_t *req,
 
 // Reads a modlog record from its line (see service/nest/daemon/moderation.go):
 // id kind published community undo mod_person_id mod_name role
-// other_person post_id comment_id action reason text audit_text from.
+// other_person post_id comment_id action reason text audit_text from
+// expires.
 static int
 parse_modlog(char *line, bof_modlog_entry_t *e)
 {
-    char *f[16], *p = line;
+    char *f[17], *p = line;
     int n = 0;
 
-    while (n < 16 && p)
+    while (n < 17 && p)
         f[n++] = strsep(&p, "\t");
     if (n < 16)
         return 0;
@@ -2803,6 +2804,8 @@ parse_modlog(char *line, bof_modlog_entry_t *e)
     unescape_lines(f[14]);
     SERVICE_TO_MB(f[14], e->bbs_audit_text, sizeof(e->bbs_audit_text));
     strlcpy(e->bbs_from, f[15], sizeof(e->bbs_from));
+    if (n > 16)
+        e->expires = strtoll(f[16], NULL, 10);
     return e->id > 0;
 }
 

@@ -69,13 +69,14 @@ const ModerationDBName = "moderation.pebble"
 
 // Kinds of modlog records: Lemmy's tables where there is one, else bbs_*.
 const (
-	ModlogRemovePost    = "mod_remove_post"
-	ModlogRemoveComment = "mod_remove_comment"
-	ModlogHidePost      = "bbs_mod_hide_post" // what PTT calls locking a post
-	ModlogLockPost      = "mod_lock_post"     // older records of hiding a post
-	ModlogOther         = "bbs_other"
-	ModlogEdit          = "bbs_edit_modlog" // the public modlog was edited
-	ModlogLegacy        = "bbs_legacy"      // imported from modlog.audit
+	ModlogRemovePost       = "mod_remove_post"
+	ModlogRemoveComment    = "mod_remove_comment"
+	ModlogBanFromCommunity = "mod_ban_from_community"
+	ModlogHidePost         = "bbs_mod_hide_post" // what PTT calls locking a post
+	ModlogLockPost         = "mod_lock_post"     // older records of hiding a post
+	ModlogOther            = "bbs_other"
+	ModlogEdit             = "bbs_edit_modlog" // the public modlog was edited
+	ModlogLegacy           = "bbs_legacy"      // imported from modlog.audit
 )
 
 // ModlogEntry is a record of the modlog.
@@ -91,6 +92,7 @@ type ModlogEntry struct {
 	PostID          uint64 `json:"post_id,omitempty"`
 	CommentID       uint64 `json:"comment_id,omitempty"`
 	Undo            bool   `json:"bbs_undo,omitempty"` // restored, unlocked: Lemmy's removed/locked false
+	Expires         int64  `json:"expires,omitempty"`  // of a ban (mod_ban_from_community)
 	Reason          string `json:"reason,omitempty"`
 	Action          string `json:"bbs_action,omitempty"`
 	Text            string `json:"bbs_text,omitempty"` // the public record; "" for none

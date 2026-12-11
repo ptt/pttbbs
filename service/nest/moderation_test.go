@@ -134,13 +134,13 @@ func TestServerModeration(t *testing.T) {
 	first, _ := st.Communities().Moderation().ListModlog(0, 0, 1)
 	resp, body := ipc("GET_MODLOG Test - 0 - 0 0 0 10 1")
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-	want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8",
+	want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8\t0",
 		first[0].Published, p.ID)
 	if resp != "OK 2" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\tbbs_legacy\t") || lines[1] != want {
 		t.Errorf("GET_MODLOG = %q, %q", resp, body)
 	}
 	resp, body = ipc(fmt.Sprintf("GET_MODLOG Test mod_lock_post 0 - %d 0 0 10 0", p.ID))
-	if want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
+	if want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\t0\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
 		t.Errorf("GET_MODLOG public = %q, %q", resp, body)
 	}
 	if resp, body := ipc("GET_MODLOG - - 0 - 0 0 2 0 1"); resp != "OK 1" || !strings.HasPrefix(body, "1\t") {
@@ -201,6 +201,15 @@ func TestServerModeration(t *testing.T) {
 	if resp, body := ipc("LIST_COMMUNITY_BANS Test"); resp != "OK 2" || !strings.Contains(body, "Test\tspammer\t0\t") ||
 		!strings.Contains(body, "\tmod1\t廣告\n") || !strings.Contains(body, "\told\t") {
 		t.Errorf("LIST_COMMUNITY_BANS = %q, %q", resp, body)
+	}
+	// The record of the ban has its end, from the ban.
+	if resp, _ := ipc("BBS_CREATE_MODLOG Test mod_ban_from_community - 0 0 0",
+		"mod1", "板主", "spammer", "禁言", "廣告", "pub\n", "audit\n", ""); !strings.HasPrefix(resp, "OK ") {
+		t.Fatalf("BBS_CREATE_MODLOG ban = %q", resp)
+	}
+	if resp, body := ipc("GET_MODLOG Test mod_ban_from_community 0 SPAMMER 0 0 0 1 0"); resp != "OK 1" ||
+		!strings.HasSuffix(body, fmt.Sprintf("\t%d\n", until)) {
+		t.Errorf("GET_MODLOG ban = %q, %q", resp, body)
 	}
 	if resp, _ := ipc("BAN_FROM_COMMUNITY Test ../x 0 1 1 mod1", "r"); !strings.HasPrefix(resp, "ERR") {
 		t.Errorf("a path as the person = %q", resp)

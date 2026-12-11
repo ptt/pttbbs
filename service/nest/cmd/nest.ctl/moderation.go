@@ -183,6 +183,10 @@ func listModlog(args []string) int {
 		if c[4] == "1" {
 			kind += " (undo)"
 		}
+		if len(c) > 16 && c[16] != "0" {
+			until, _ := strconv.ParseInt(c[16], 10, 64)
+			kind += " (until " + time.Unix(until, 0).Format("2006-01-02") + ")"
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c[0], time.Unix(at, 0).Format("2006-01-02 15:04"),
 			c[3], kind, c[6], c[8], c[11], strings.ReplaceAll(c[12], `\n`, " "))
 	}
