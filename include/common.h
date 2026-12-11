@@ -38,6 +38,7 @@
 #define FN_MODLOG "modlog"  // 管理紀錄 (板主可編輯)
 #define FN_MODLOG_AUDIT "modlog.audit"  // 管理稽核紀錄 (板主不可修改)
 #define FN_REMOVE_REASONS "remove.reasons"  // 板主自訂的常用移除理由，一行一個
+#define FN_MUTE_REASONS "mute.reasons"  // 板主自訂的常用禁言理由，一行一個
 #define FN_REPORTS "reports"  // reports to the moderators (bof)
 #define FN_SITE_REPORTS "etc/reports"  // reports against the site rules (bof)
 #define FN_LOCKED_POST "etc/locked_post"  // body of locked posts, if any (bof)

@@ -13,8 +13,8 @@
 #define BAKUMAN_OBJECT_TYPE_BOARD    'b'
 #define BAKUMAN_REASON_LEN          (BTLEN)
 // Lines below the start of the mute form: the title, the period, the
-// note, the period set, and the reason with what will be recorded.
-#define MUTE_FORM_LINES             (11)
+// note, the reason list (MODLOG_LIST_LINES) and the action bar.
+#define MUTE_FORM_LINES             (21)
 // Lines below the start of the mute and unmute confirmations: the summary
 // or the reason, the modlog preview (up to 6 lines), the notes and the
 // prompt.
@@ -143,6 +143,11 @@ ui_print_user_muted_status_for_board(const char *uid, const char *board) {
     return expire;
 }
 
+// The usual reasons of muting users, for boards without FN_MUTE_REASONS.
+static const char * const mute_reasons_default[] = {
+    "違反板規", "廣告", "鬧板",
+};
+
 static int
 ui_mute_user_for_board(const char *uid, const char *board) {
     time_t expire = time4_to_time(now);
@@ -212,7 +217,11 @@ ui_mute_user_for_board(const char *uid, const char *board) {
     mvouts(y+3, 0, ANSI_COLOR(1;31)
            "請注意輸入的理由會由信件通知使用者也會在看板管理紀錄自動公告。" ANSI_RESET);
     // maybe race condition here, but fine.
-    if (modlog_ask_reason(board, y+4, reason, BAKUMAN_REASON_LEN) < 0)
+    if (modlog_ask_reason_list(
+            board, y+4, reason, BAKUMAN_REASON_LEN,
+            "請選取理由：(在選項上按e可修改預設值, 也可按o輸入一次性理由)",
+            FN_MUTE_REASONS, mute_reasons_default,
+            ARRAY_SIZE(mute_reasons_default)) < 0)
         return -1;
 
     // The summary, the modlog preview and the confirmation.
@@ -992,6 +1001,7 @@ reason_list_cmd_pick(cmd_ctx_t *ctx)
     if (!*rl->reasons[rl->cur])
         return reason_list_cmd_edit(ctx);
     strlcpy(rl->reason, rl->reasons[rl->cur], rl->sz);
+    mbs_safe_trim(rl->reason);
     return 0;
 }
 
