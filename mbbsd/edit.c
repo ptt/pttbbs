@@ -1733,7 +1733,8 @@ quote_strip_ansi_inline(unsigned char *is)
     *os = 0;
 }
 
-const char *
+// The author in the header line of file (after its first ':'), or NULL.
+static const char *
 quote_author(const char *file, char *buf, size_t sz)
 {
     char            line[512], *ptr;

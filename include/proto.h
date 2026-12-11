@@ -320,8 +320,6 @@ int vedit(const char *fpath, int saveheader, char save_title[STRLEN]) EXCLUDES_A
 int vedit2(const char *fpath, int saveheader, char save_title[STRLEN], int flags) EXCLUDES_ABORT_BLOCK;
 // Asks how to quote q, then appends the quote to fpath, before it is edited.
 void edit_quote_into(const char *fpath, const edit_quote_t *q, int edflags);
-// The author in the header line of file (after its first ':'), or NULL.
-const char *quote_author(const char *file, char *buf, size_t sz);
 // The "edited" line for an edit of a post by the user now, into buf; by
 // anon_name, if not NULL (an anonymous post).
 void reedit_mark(char *buf, size_t sz, const char *anon_name);

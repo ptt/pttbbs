@@ -1492,7 +1492,6 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	/* 回應到原作者信箱 */
         if (edflags & EDITFLAG_KIND_SENDMAIL) {
 	    const char *author = quote ? quote->author : "";
-	    char addr[512] = "";
 	    const char *msg = NULL;
 
 	    genbuf[0] = 0;
@@ -1518,18 +1517,6 @@ do_post_article(int edflags, const edit_quote_t *quote)
                                  fpath, 0, MAILSEND_FLAG_USER_CONTENT,
                                  NULL) != MAILSEND_OK)
 		    msg = ERR_UID;
-	    } else if (strchr(author, '.')) {
-		// From the Internet: the address is in the header.
-		if (quote_author(quote->file, addr, sizeof(addr)))
-		    addr[strcspn(addr, " ")] = '\0';
-                LOG_IF(LOG_CONF_INTERNETMAIL,
-                       log_filef("log/internet_mail.log",
-                                 "[%s (%s)] %s -> %s: %s\n",
-                                 __FUNCTION__,
-                                 currboard, cuser.userid, addr, save_title));
-                msg = "回應至作者外部信箱";
-		if ( bsmtp(fpath, save_title, addr, NULL) < 0)
-		    msg = "作者無法收信";
 	    } else {
 		// unknown user id
                 if (!msg)
