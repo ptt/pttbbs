@@ -96,12 +96,16 @@ typedef struct {
     char     text[IPC_TEXT_SIZE];
     uint32_t to_pid;
     uint32_t to_person;
-    uint32_t flags;         /* reserved */
+    uint32_t flags;         /* IPC_WMSG_ALERT */
 } __attribute__((packed)) ipc_wmsg_t;
 
 #define IPC_WMSG_OFFLINE    (-2)    /* no such session registered */
 #define IPC_WMSG_FULL       (-3)    /* target queue is full */
 #define IPC_WMSG_FAILED     (-5)    /* not delivered */
+
+/* ipc_wmsg_t.flags: not a water ball but alerts (ALERT_* in msgmode, no
+ * text) for every session of to_userid but from_pid's. */
+#define IPC_WMSG_ALERT      (0x01)
 
 /* PubSub payload (IPC_TYPE_SUB, IPC_TYPE_UNSUB, IPC_TYPE_PUB, IPC_TYPE_LIVE_COMMENT) */
 typedef struct {
@@ -186,6 +190,7 @@ int  ipc_has_pending(void);
 int  ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
                    uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
                    int msgmode, const char *text);
+int  ipc_alert_send(const char *to_userid, int alert, pid_t from_pid);
 int  ipc_talk_send(const char *to_userid, const char *from_userid,
                    pid_t from_pid, int from_uslot, int sig, int is_urgent);
 int  ipc_sub(uint32_t bid, aidu_t aid);

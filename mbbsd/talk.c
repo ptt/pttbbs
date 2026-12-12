@@ -323,7 +323,7 @@ my_query(const char *uident)
 	       (uentp && isvisible_stat(currutmp, uentp, fri_stat)) ?
 		   modestring(uentp, 0) : "不在站上");
 
-	if ((uentp && ISNEWMAIL(uentp)) || load_mailalert(muser.userid))
+	if (load_mailalert(muser.userid))
 	    outs("《私人信箱》有新進信件還沒看\n");
 	else
 	    outs("《私人信箱》最近無新信件\n");

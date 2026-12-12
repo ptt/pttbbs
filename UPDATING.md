@@ -16,6 +16,17 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(ipc): Send alerts through ipc.svc
+
+**mbbsd: 新信、權限改變的通知改經 ipc.svc 送達**
+
+寄信、站長改權限等原本直接改所有 session 的 `userinfo_t.alerts`；現在經 ipc.svc 送一個
+alert 水球（`ipc_alert_send()`），各 mbbsd 自己記，`alerts` 改名為 `deprecated_alerts`，
+之後清理 SHM 時再拿掉。SHM 大小與佈局不變，不用重建 SHM。ipc.svc 一定要跑，否則線上的人
+要等自己讀信才看到新信。舊的 mbbsd 看不懂新程式送的通知（可能顯示成空的水球）；service（例如
+mailbox、bbs）、util 和 mbbsd 請一起換。
+
+---
 ## refactor(utmp): Keep talk handshake out of utmp
 
 **mbbsd: talk、下棋呼叫的狀態不再寫進對方的 `userinfo_t`**

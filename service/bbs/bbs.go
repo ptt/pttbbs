@@ -13,6 +13,7 @@ package bbs
 #include <unistd.h>
 #include "cmbbs.h"
 #include "common.h"
+#include "ipc.h"
 
 // Reads the userid, firstlogin and nickname (if nick is not NULL) of the
 // account in slot unum of .PASSWDS.
@@ -77,11 +78,7 @@ static int home_dir_write(const char *userid, const fileheader_t *fhs, int n) {
 
 // Alerts all the sessions of userid of a new mail, as home_mail_end().
 static void home_mail_alert(const char *userid) {
-    userinfo_t *uentp;
-    int uid, i;
-    if ((uid = searchuser(userid, NULL)) > 0)
-        for (i = 1; (uentp = search_ulistn(uid, i)); i++)
-            uentp->alerts |= ALERT_NEW_MAIL;
+    ipc_alert_send(userid, ALERT_NEW_MAIL, 0);
 }
 */
 import "C"

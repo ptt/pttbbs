@@ -107,6 +107,14 @@ int main(void) {
     assert(ipc_wmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == IPC_WMSG_OFFLINE);
     printf("[test_ipc] Test 1 PASS: wmsg routed and ACKed immediately!\n");
 
+    /* Alerts reach every session of the user, whatever the case. */
+    assert(ipc_alert_send("BOB", ALERT_NEW_MAIL, 11111) == 0);
+    assert(read_deliver(fd_bob, &hdr, &bob_got) == 0);
+    assert(bob_got.flags & IPC_WMSG_ALERT);
+    assert(bob_got.msgmode == ALERT_NEW_MAIL && bob_got.from_pid == 11111);
+    assert(ipc_alert_send("nobody", ALERT_PWD_PERM, 0) == 0);
+    printf("[test_ipc] Alert PASS\n");
+
     char buf[1024];
     int n;
 

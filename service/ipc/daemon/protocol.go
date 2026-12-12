@@ -211,6 +211,10 @@ const (
 	WmsgFailed  int32 = -5 // not delivered
 )
 
+// WmsgAlert in Flags: alerts (ALERT_* in MsgMode) rather than a water ball;
+// routed as one.
+const WmsgAlert uint32 = 0x01
+
 func DecodeWmsgPayload(data []byte) (*WmsgPayload, error) {
 	if len(data) < WmsgPayloadSize {
 		return nil, fmt.Errorf("payload too short for wmsg: %d bytes (need %d)", len(data), WmsgPayloadSize)

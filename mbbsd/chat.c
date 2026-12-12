@@ -950,6 +950,12 @@ chat_on_write_deliver(const ipc_wmsg_t *w)
 {
     if (!currutmp || !w)
         return 0;
+    if (w->flags & IPC_WMSG_ALERT) {
+        // sendalert() already set the sender's own.
+        if (w->from_pid != (uint32_t)currpid)
+            alerts_add(w->msgmode);
+        return 0;
+    }
     if (w->to_pid && w->to_pid != (uint32_t)currpid)
         return 0;
 

@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "ipc.h"
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
@@ -764,11 +765,7 @@ board_enable_moderator_perms(const boardheader_t *bh)
             if (pwcuBitEnableLevel(mask) != 0 || had)
                 continue;
             // the account's other sessions pick it up (check_new_perm)
-            for (int i = 1, n = count_logins(uid, 0); i <= n; i++) {
-                userinfo_t *uentp = (userinfo_t *)search_ulistn(uid, i);
-                if (uentp && uentp != currutmp)
-                    uentp->alerts |= ALERT_PWD_PERM;
-            }
+            ipc_alert_send(cuser.userid, ALERT_PWD_PERM, currpid);
             post_auto_enable_perm(cuser.userid, mask, bh->brdname);
             continue;
         }

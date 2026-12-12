@@ -1145,7 +1145,6 @@ user_login(void)
     }
 
     refresh();
-    currutmp->alerts |= load_mailalert(cuser.userid);
 
     nowusers = SHM->UTMPnumber;
     int cur_max = __atomic_load_n(&SHM->max_user, __ATOMIC_ACQUIRE);

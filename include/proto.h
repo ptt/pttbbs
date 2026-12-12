@@ -550,6 +550,14 @@ bool HasSendMailUserPerm(void);
 int load_mailalert(const char *userid);
 int sendalert(const char *userid, int alert);
 int sendalert_uid(int uid, int alert);
+// The alerts (ALERT_*) of this session, from sendalert() of any session.
+int  alerts_get(void);
+void alerts_add(int alert);
+void alerts_clear(int alert);
+#define ISNEWMAIL(utmp)              (alerts_get() & ALERT_NEW_MAIL)
+#define CLEAR_ALERT_NEWMAIL(utmp)    alerts_clear(ALERT_NEW_MAIL)
+#define ISNEWPERM(utmp)              (alerts_get() & ALERT_PWD_PERM)
+#define CLEAR_ALERT_NEWPERM(utmp)    alerts_clear(ALERT_PWD_PERM)
 int mail_muser(const userec_t muser, const char *title, const char *filename);
 int mail_send_file(const char *recipient, const char *title, const char *src_file, const char *sender);
 /* The file of a mail to read, in buf: of the mailbox of direct (home/<c>/<id>

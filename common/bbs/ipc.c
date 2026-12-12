@@ -444,6 +444,39 @@ ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
     return ipc_read_ack(g_ipc_fd, seq, 50);
 }
 
+/* Sends alert (ALERT_*) to the sessions of to_userid on a link of its own,
+ * so tools and threaded services may call it. 0 once sent, else -1. */
+int
+ipc_alert_send(const char *to_userid, int alert, pid_t from_pid)
+{
+    if (!to_userid || !*to_userid || !alert)
+        return -1;
+
+    int fd = toconnect3(GET_SVC_SOCKET(ipc), 0, 50000);
+    if (fd < 0)
+        return -1;
+
+    ipc_wmsg_t wmsg;
+    memset(&wmsg, 0, sizeof(wmsg));
+    STRLCPY(wmsg.to_userid, to_userid);
+    wmsg.from_pid = (uint32_t)from_pid;
+    wmsg.msgmode = alert;
+    wmsg.timestamp = (uint32_t)time(NULL);
+    wmsg.flags = IPC_WMSG_ALERT;
+
+    ipc_hdr_t hdr = {
+        .magic = IPC_MAGIC,
+        .version = IPC_VERSION,
+        .type = IPC_TYPE_WMSG_SEND,
+        .len = (uint32_t)sizeof(wmsg),
+    };
+    // ipc.svc reads it even after the close; no need to wait for the ACK.
+    int r = (ipc_write_exact(fd, &hdr, sizeof(hdr), 100) == 0 &&
+             ipc_write_exact(fd, &wmsg, sizeof(wmsg), 100) == 0) ? 0 : -1;
+    close(fd);
+    return r;
+}
+
 int
 ipc_talk_send(const char *to_userid, const char *from_userid,
               pid_t from_pid, int from_uslot, int sig, int is_urgent)

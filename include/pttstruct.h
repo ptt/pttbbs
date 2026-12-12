@@ -412,12 +412,9 @@ typedef struct msgque_t {
     int     uslot;
 } msgque_t;
 
+// Alerts for the sessions of a person, sent through ipc.svc (sendalert()).
 #define ALERT_NEW_MAIL        (0x01)
-#define ISNEWMAIL(utmp)       (utmp->alerts & ALERT_NEW_MAIL)
-#define CLEAR_ALERT_NEWMAIL(utmp)    { utmp->alerts &= ~ALERT_NEW_MAIL; }
 #define ALERT_PWD_PERM	      (0x02)
-#define ISNEWPERM(utmp)	      (utmp->alerts & ALERT_PWD_PERM)
-#define CLEAR_ALERT_NEWPERM(utmp)    { utmp->alerts &= ~ALERT_PWD_PERM; }
 
 // userinfo_t.angelpause values 
 #define ANGELPAUSE_NONE	    (0)	// reject none (accept all)
@@ -478,7 +475,7 @@ typedef struct userinfo_t {
     char    _unused5;
     uint16_t _unused_conn6_win;
     time4_t lastact;               /* 上次使用者動的時間 */
-    char    alerts;             /* mail alert, passwd update... */
+    char    deprecated_alerts;
     char    _unused_mind;
     uint16_t _unused_conn6_lose;
     char    _unused_mind2;

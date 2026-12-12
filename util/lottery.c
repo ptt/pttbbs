@@ -34,14 +34,6 @@
 #define NARROW_ITEM_WIDTH 10
 typedef long long bignum_t;
 
-int sendalert_uid(int uid, int alert)
-{
-    userinfo_t *uentp = NULL;
-    if ((uentp = (userinfo_t *)search_ulistn(uid, 1)))
-        uentp->alerts |= alert;
-    return 0;
-}
-
 // The bets of a lottery (ticket.user: "<userid> <item> <count>" lines) are
 // kept in log/lottery_bets.log, which bin/rotatelog archives in adm/YYYY/,
 // a line each: "<time> <board> <userid> <count> <item name>". They used to

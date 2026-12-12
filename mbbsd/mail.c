@@ -1,6 +1,7 @@
 #include "bbs.h"
 #include "activity.h"
 #include "content.h"
+#include "ipc.h"
 
 ////////////////////////////////////////////////////////////////////////
 // Build configuration
@@ -167,27 +168,50 @@ load_mailalert(const char *userid)
     return 0;
 }
 
+// -1: not loaded yet (the new-mail alert is looked up on first use).
+static int my_alerts = -1;
+
+int
+alerts_get(void)
+{
+    if (my_alerts < 0) {
+	if (!cuser.userid[0])
+	    return 0;
+	my_alerts = load_mailalert(cuser.userid);
+    }
+    return my_alerts;
+}
+
+void
+alerts_add(int alert)
+{
+    my_alerts = alerts_get() | alert;
+}
+
+void
+alerts_clear(int alert)
+{
+    my_alerts = alerts_get() & ~alert;
+}
+
+// Alerts every session of userid: this one at once, the others (and those
+// on other hosts of the same ipc.svc) through ipc.svc.
 int
 sendalert(const char *userid, int alert) {
-    int tuid;
-
-    if ((tuid = searchuser(userid, NULL)) == 0)
+    if (!userid || !*userid)
 	return -1;
-
-    return sendalert_uid(tuid, alert);
+    if (cuser.userid[0] && strcasecmp(userid, cuser.userid) == 0)
+	alerts_add(alert);
+    return ipc_alert_send(userid, alert, currpid);
 }
 
 int
 sendalert_uid(int uid, int alert) {
-    userinfo_t *uentp = NULL;
-    int n, i;
+    const char *userid = getuserid(uid);
 
-    n = count_logins(uid, 0);
-    for (i = 1; i <= n; i++)
-	if ((uentp = (userinfo_t *) search_ulistn(uid, i)))
-	    uentp->alerts |= alert;
-
-    return 0;
+    if (!userid || !*userid)
+	return -1;
+    return sendalert(userid, alert);
 }
 
 // The current user, as BoF takes them for the mailbox.
@@ -236,9 +260,9 @@ mail_file(const char *direct, const fileheader_t *fhdr, char *buf, size_t sz)
 void setmailalert()
 {
     if(load_mailalert(cuser.userid))
-           currutmp->alerts |= ALERT_NEW_MAIL;
+           alerts_add(ALERT_NEW_MAIL);
     else
-           currutmp->alerts &= ~ALERT_NEW_MAIL;
+           alerts_clear(ALERT_NEW_MAIL);
 }
 
 int
@@ -2301,7 +2325,7 @@ static int
 mail_read_all(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED,
               const char *direct GCC_UNUSED)
 {
-    currutmp->alerts &= ~ALERT_NEW_MAIL;
+    alerts_clear(ALERT_NEW_MAIL);
     bof_bbs_mark_all_private_messages_as_read(bof_me_mail(), cuser.userid);
     return DIRCHANGED;
 }

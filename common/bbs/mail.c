@@ -2,6 +2,7 @@
 // programs outside mbbsd.
 #include "cmbbs.h"
 #include "common.h"
+#include "ipc.h"
 #include "uflags.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -203,8 +204,6 @@ home_mail_end(home_mail_t *hm, const char *owner, const char *title,
               int filemode)
 {
     char dir[PATHLEN];
-    userinfo_t *uentp;
-    int uid, i;
 
     if (home_mail_close(hm) < 0)
         return -1;
@@ -218,12 +217,10 @@ home_mail_end(home_mail_t *hm, const char *owner, const char *title,
         return -1;
     }
 
-    // All the sessions, as sendalert_uid() of mbbsd does; a read mail (e.g.
-    // a copy kept by the sender) is not new.
-    if (!(hm->fh.filemode & FILE_READ) &&
-        (uid = searchuser(hm->userid, NULL)) > 0)
-        for (i = 1; (uentp = search_ulistn(uid, i)); i++)
-            uentp->alerts |= ALERT_NEW_MAIL;
+    // All the sessions, as sendalert() of mbbsd does; a read mail (e.g. a
+    // copy kept by the sender) is not new.
+    if (!(hm->fh.filemode & FILE_READ))
+        ipc_alert_send(hm->userid, ALERT_NEW_MAIL, 0);
     return 0;
 }
 
