@@ -19,7 +19,7 @@ render or `sync-dir` of nest.svc reverts it, or nest.svc never learns of it.
    (`--datadir`, or `engine` in `etc/nest.svc.conf`, to put them
    elsewhere; see "Several disks" to spread them over several disks).
 2. Run the upgrade tools your site still needs (`upgrade/`, see
-   `upgrade/README`) **before** importing. The ones that rewrite posts
+   `upgrade/README.md`) **before** importing. The ones that rewrite posts
    (`convert_utf8`, `convert_sgr_66`) write the files directly; once
    nest.svc keeps the posts, their changes would be reverted.
 3. Turn off `USE_COMMENTD` in `pttbbs.conf`. commentd keeps a copy of each

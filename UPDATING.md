@@ -10,7 +10,7 @@ This file is encoded in UTF-8.
 > - 最新的版本目前是放在 GitHub 上：[https://github.com/ptt/pttbbs](https://github.com/ptt/pttbbs)
 > - 每則記錄的標題都寫了它對應的 commit（push 之後附上 GitHub 連結）。比你目前執行的版本新的每一則都要做，由舊到新（由下往上）依序處理。
 > - `rXXXX` 的版號是 SVN 時代的，目前已沒有簡單方法對應回去。
-> - 升級時的檔案很多在 `upgrade/` 目錄底下，若是有 `*.c` 的，多半用 `make XXXX` 就可以編譯出來，如：
+> - 升級時的檔案很多在 `upgrade/` 目錄底下（說明見 `upgrade/README.md`），若是有 `*.c` 的，多半用 `make XXXX` 就可以編譯出來，如：
 >   ```bash
 >   make convert_utf8
 >   ```
