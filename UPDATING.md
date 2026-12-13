@@ -16,7 +16,7 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
-## cleanup(poll): Drop file polls and CONFIG_POLL_SVC
+## 2026-12-13: [cleanup(poll): Drop file polls and CONFIG_POLL_SVC](https://github.com/ptt/pttbbs/commit/c6db5f488a08e0c830c087245666baac87f15b0f)
 
 **poll: 拿掉檔案投票與 `CONFIG_POLL_SVC`，投票一律存在 poll.svc**
 
@@ -38,7 +38,7 @@ cd ~bbs && find boards -regextype posix-extended -regex \
 > - `results`（R 看的歷次開票結果）和 `can_vote`（私人投票名單）還在用，不要刪。
 
 ---
-## cleanup(lottery): Drop old header and lock guards
+## 2026-12-13: [cleanup(lottery): Drop old header and lock guards](https://github.com/ptt/pttbbs/commit/98b7935daf75c0dae0b79f52dc5c7cecb72ce13d)
 
 **lottery: `ticket.items` 第一行一定要有三個欄位**
 
@@ -52,7 +52,7 @@ cd ~bbs && awk 'FNR==1 && NF<3 {print FILENAME}' boards/*/*/ticket.items
 有印出的就把第一行補成三個欄位（沒有截止時間的話，截止時間寫 `0`）。
 
 ---
-## cleanup(readmark): Drop .brc3 import and merge
+## 2026-12-13: [cleanup(readmark): Drop .brc3 import and merge](https://github.com/ptt/pttbbs/commit/bbe69838c4559e025422e01c5abbc6cd184477dd)
 
 **readmark: 拿掉 `.brc3` 的合併與 `readmark.ctl import-brc3`**
 

@@ -4,12 +4,12 @@
 package store
 
 // Mailboxes move to mailbox.svc while the site runs: imported from their
-// files while the old mbbsd still writes them (Import records the state of
-// .DIR then), and made live by the first command that touches each
-// (Ensure), which imports it again if its .DIR changed since; with
-// ImportOnUse, one never imported is imported then. mailbox.svc changes
-// live mailboxes only. A mailbox with no state is live (imported before
-// states were kept, or new).
+// files while mbbsd without CONFIG_MAILBOX still writes them (Import
+// records the state of .DIR then), and made live by the first command
+// that touches each (Ensure), which imports it again if its .DIR changed
+// since; with ImportOnUse, one never imported is imported then.
+// mailbox.svc changes live mailboxes only. A mailbox with no state is live
+// (imported before states were kept, or new).
 
 import (
 	"encoding/binary"
