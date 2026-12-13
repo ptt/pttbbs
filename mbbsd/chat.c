@@ -1019,6 +1019,7 @@ typedef struct CHAT_UI_CTX {
     /* storage */
     char store_key[CHAT_KEY_SIZE];
     int  scroll_offset;         /* 0 = at bottom (live), >0 = scrolled up */
+    int  view_floor;            /* first record index shown (set by /clear) */
     int  selected_idx;          /* >=0: highlighted record index in store_key */
     int  shown_count;           /* record count in store_key last drawn */
     bool rendering_selected;
@@ -1223,15 +1224,21 @@ chat_ui_redraw_history(CHAT_UI_CTX *ctx)
 
     int total = chat_store_count(ctx->store_key);
     ctx->shown_count = total;
+    int floor = ctx->view_floor;
+    if (floor < 0)
+        floor = 0;
+    if (floor > total)
+        floor = total;
+    int vis = total - floor;
     int off = ctx->scroll_offset;
     if (off < 0)
         off = 0;
-    if (total > 0 && off >= total)
-        off = total - 1;
+    if (vis > 0 && off >= vis)
+        off = vis - 1;
     int end = total - off;
     int start = end - max_rows;
-    if (start < 0)
-        start = 0;
+    if (start < floor)
+        start = floor;
 
     int n = chat_store_read(ctx->store_key, start, recs, end - start);
     for (int i = 0; i < n; i++) {
@@ -1303,8 +1310,14 @@ static void
 chat_ui_scroll(CHAT_UI_CTX *ctx, int delta)
 {
     int total = chat_store_count(ctx->store_key);
+    int floor = ctx->view_floor;
+    if (floor < 0)
+        floor = 0;
+    if (floor > total)
+        floor = total;
+    int vis = total - floor;
     int max_rows = CCW_STOP_LINE - CCW_INIT_LINE;
-    int max_off = (total > max_rows) ? (total - max_rows) : 0;
+    int max_off = (vis > max_rows) ? (vis - max_rows) : 0;
 
     int next = ctx->scroll_offset + delta;
     if (next < 0)
@@ -2005,8 +2018,16 @@ talk_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local)
         return 0;
     if (chat_partial_match(buf, TALK_CMD_HELP)) {
         chat_ui_print_sysmsg(ctx,
-            "[說明] 可輸入 " TALK_CMD_PREFIX_STR TALK_CMD_BYE " 離開。",
+            "[說明] 可輸入 " TALK_CMD_PREFIX_STR "clear 清除畫面或 "
+            TALK_CMD_PREFIX_STR TALK_CMD_BYE " 離開。",
             false);
+        return 1;
+    }
+    if (chat_partial_match(buf, "clear") ||
+        chat_partial_match(buf, "cls")) {
+        ctx->view_floor = chat_store_count(ctx->store_key);
+        ctx->scroll_offset = 0;
+        ctx->reset_scr = 1;
         return 1;
     }
     return 0;
@@ -2434,6 +2455,7 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
             "[//]help", "MUD-like 社交動詞",
             "[/a]ct <msg>", "做一個動作",
             "[/b]ye [msg]", "道別",
+            "[/c]lear", "清除畫面",
             "[/j]oin <room>", "建立或加入" CHAT_CAP_CHATROOM,
             "[/l]ist [room]", "列出" CHAT_CAP_CHATROOM "使用者",
             "[/m]sg <id> <msg>", "跟 <id> 說悄悄話",
@@ -2460,6 +2482,13 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
             chat_ui_print_sysmsg(ctx, msg, false);
             p += 2;
         }
+        return 1;
+    }
+    if (chat_partial_match(buf, "clear") ||
+        chat_partial_match(buf, "cls")) {
+        ctx->view_floor = chat_store_count(ctx->store_key);
+        ctx->scroll_offset = 0;
+        ctx->reset_scr = 1;
         return 1;
     }
     if (chat_partial_match(buf, "date")) {
