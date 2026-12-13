@@ -127,10 +127,6 @@ func main() {
 		CacheUsers:     *cacheUsers,
 		CachePersonsMB: *cachePersonsMB,
 		SyncEvery:      *syncEvery,
-		BRCFile:        brcFile(*bbsHome),
-		OnBRCMerge: func(d time.Duration, boards, bytes int) {
-			srv.Record("brc_merge", d, boards, bytes)
-		},
 	})
 	if err != nil {
 		log.Fatalf("[readmark.svc] open %s: %v", store.Dir(*bbsHome), err)
@@ -169,22 +165,6 @@ func main() {
 	go srv.LogStats(time.Minute)
 	srv.Serve()
 	st.Close()
-}
-
-// brcFile finds the old .brc3 of a person: in BRCSTORE_DIR, else the home.
-func brcFile(bbsHome string) func(string) string {
-	return func(userid string) string {
-		store, home := bbs.BRCPaths(userid)
-		for _, p := range []string{store, home} {
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(bbsHome, p)
-			}
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-		return ""
-	}
 }
 
 func forkDaemon() error {

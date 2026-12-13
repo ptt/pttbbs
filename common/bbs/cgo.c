@@ -179,19 +179,6 @@ get_num_boards(void)
     return num_boards();
 }
 
-// The old read records (.brc3, before the read marks) of userid (as
-// registered): the file in BRCSTORE_DIR and the one in the home, relative
-// to BBSHOME.
-void
-get_brc_paths(const char *userid, char *store, char *home)
-{
-    unsigned hash = StringHash(userid) & 0xffff;
-
-    snprintf(store, PATHLEN, BRCSTORE_DIR "/%02x/%02x/brc.%s",
-             (hash >> 8) & 0xff, hash & 0xff, userid);
-    sethomefile(home, userid, ".brc3");
-}
-
 // Copies the time of the last post of each board (bid 1 first) into out;
 // returns how many.
 int

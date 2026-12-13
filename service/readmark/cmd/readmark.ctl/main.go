@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// readmark.ctl manages the read marks: talks to readmark.svc, and converts
-// the read records of the BBS before (.brc3) into read marks.
+// readmark.ctl manages the read marks: talks to readmark.svc, and reads
+// its backups.
 package main
 
 import (
@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +20,6 @@ import (
 
 	"pttbbs/readmark/daemon"
 	"pttbbs/readmark/marks"
-	"pttbbs/readmark/store"
 	"pttbbs/svcctl"
 )
 
@@ -37,18 +35,14 @@ commands:
   dump <userid>        prints the read marks of userid (from readmark.svc)
   delete <userid>      drops the read marks of userid
   rename <from> <to>   moves the read marks of from to to (an account renamed)
-  import-brc3 [-brcstore dir] (-all | <userid>...)
-                       converts the old read records (.brc3: the brcstore
-                       directory, else home/<c>/<id>/.brc3) into read marks,
-                       merged into those readmark.svc keeps
   backup [name]        Pebble checkpoint under db/readmark.db/backup/
   daily-backup [flags] [name]
                        for cron: checkpoint, copy, verify, prune
                        ([backup] of etc/readmark.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
-  extract-backup [-o file] <userid> <dir> | -list <dir>
-                       prints the read marks of userid in a backup (as dump),
-                       or writes them as a .readmark; -list lists the people
+  extract-backup <userid> <dir> | -list <dir>
+                       prints the read marks of userid in a backup (as dump);
+                       -list lists the people
 `)
 	os.Exit(2)
 }
@@ -104,8 +98,6 @@ func main() {
 			usage()
 		}
 		_, err = c.call(fmt.Sprintf("RENAME %s %s\n", args[1], args[2]), nil)
-	case "import-brc3":
-		err = importBRC3(c, *bbsHome, args[1:])
 	case "backup":
 		if len(args) > 2 {
 			usage()
@@ -208,137 +200,4 @@ func printBoards(boards []marks.Board) {
 			fmt.Printf("  %s unread=%v at %s\n", fmtTime(g.Create), g.Unread, fmtTime(g.At))
 		}
 	}
-}
-
-// brc3Files finds the .brc3 of each user: <brcstore>/<xx>/<yy>/brc.<id>,
-// else home/<c>/<id>/.brc3, as the old mbbsd read them.
-func brc3Files(bbsHome, brcstore string, ids []string) (map[string][]string, error) {
-	out := map[string][]string{}
-	add := func(id, path string) {
-		if store.ValidUser(id) {
-			out[strings.ToLower(id)] = append(out[strings.ToLower(id)], path)
-		}
-	}
-	if len(ids) == 0 {
-		stored, _ := filepath.Glob(filepath.Join(brcstore, "*", "*", "brc.*"))
-		for _, p := range stored {
-			add(strings.TrimPrefix(filepath.Base(p), "brc."), p)
-		}
-		homes, _ := filepath.Glob(filepath.Join(bbsHome, "home", "*", "*", ".brc3"))
-		for _, p := range homes {
-			if id := filepath.Base(filepath.Dir(p)); out[strings.ToLower(id)] == nil {
-				add(id, p)
-			}
-		}
-		return out, nil
-	}
-	for _, id := range ids {
-		if !store.ValidUser(id) {
-			return nil, fmt.Errorf("bad userid %q", id)
-		}
-		stored, _ := filepath.Glob(filepath.Join(brcstore, "*", "*", "brc."+id))
-		for _, p := range stored {
-			add(id, p)
-		}
-		if p := homeFile(bbsHome, id, ".brc3"); len(stored) == 0 && exists(p) {
-			add(id, p)
-		}
-	}
-	return out, nil
-}
-
-func exists(p string) bool { _, err := os.Stat(p); return err == nil }
-
-// homeFile finds the home of id (its directory name keeps the case of the
-// account, which a lower case id may not).
-func homeFile(bbsHome, id, name string) string {
-	dir := filepath.Join(bbsHome, "home", id[:1], id)
-	if !exists(dir) {
-		for _, c := range []string{strings.ToUpper(id[:1]), strings.ToLower(id[:1])} {
-			entries, _ := os.ReadDir(filepath.Join(bbsHome, "home", c))
-			for _, e := range entries {
-				if strings.EqualFold(e.Name(), id) {
-					return filepath.Join(bbsHome, "home", c, e.Name(), name)
-				}
-			}
-		}
-	}
-	return filepath.Join(dir, name)
-}
-
-func importBRC3(c client, bbsHome string, args []string) error {
-	fs := flag.NewFlagSet("import-brc3", flag.ExitOnError)
-	brcstore := fs.String("brcstore", "", "the brcstore directory (default: $BBSHOME/brcstore)")
-	all := fs.Bool("all", false, "every user with a .brc3")
-	fs.Parse(args)
-	if *brcstore == "" {
-		*brcstore = filepath.Join(bbsHome, "brcstore")
-	}
-	if *all == (fs.NArg() > 0) {
-		return errors.New("give -all or userids")
-	}
-	files, err := brc3Files(bbsHome, *brcstore, fs.Args())
-	if err != nil {
-		return err
-	}
-	expire := uint32(0)
-	if now := time.Now().Unix(); now > store.Keep {
-		expire = uint32(now - store.Keep)
-	}
-	done, failed, seen := 0, 0, 0
-	start := time.Now()
-	fmt.Fprintf(os.Stderr, "%d users with .brc3\n", len(files))
-	// In key order, with one sync at the end: a sync per user is slow.
-	ids := make([]string, 0, len(files))
-	for id := range files {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		paths := files[id]
-		if seen++; seen%1000 == 0 {
-			fmt.Fprintf(os.Stderr, "%d/%d users (%d imported, %d failed, %s)\n", seen, len(files),
-				done, failed, time.Since(start).Round(time.Second))
-		}
-		merged := map[uint32]*marks.Board{}
-		for _, p := range paths {
-			data, err := os.ReadFile(p)
-			if err != nil {
-				continue
-			}
-			for _, b := range marks.FromBRC3(data, expire) {
-				b := b
-				if dst, ok := merged[b.BID]; ok {
-					marks.Merge(dst, &b)
-				} else {
-					merged[b.BID] = &b
-				}
-			}
-		}
-		var boards []marks.Board
-		for _, b := range merged {
-			boards = append(boards, *b)
-		}
-		if len(boards) == 0 {
-			continue
-		}
-		enc := marks.Encode(boards)
-		_, err = c.call(fmt.Sprintf("SAVE %s 0 %d nosync\n", id, len(enc)), enc)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", id, err)
-			failed++
-			continue
-		}
-		done++
-	}
-	if done > 0 {
-		if _, err := c.call("SYNC\n", nil); err != nil {
-			return fmt.Errorf("sync: %v", err)
-		}
-	}
-	fmt.Printf("imported %d users, %d failed in %s\n", done, failed, time.Since(start).Round(time.Second))
-	if failed > 0 {
-		return fmt.Errorf("%d failed", failed)
-	}
-	return nil
 }

@@ -198,49 +198,6 @@ func TestBytes(t *testing.T) {
 	}
 }
 
-func brc3(bid uint32, times ...uint32) []byte {
-	le := binary.LittleEndian
-	p := le.AppendUint32(nil, bid)
-	p = le.AppendUint16(p, uint16(len(times)))
-	for _, t := range times {
-		p = le.AppendUint32(p, t)
-		p = le.AppendUint32(p, t)
-	}
-	return p
-}
-
-func TestSyncBRC(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "brc.tester")
-	merges := 0
-	s, err := OpenWith(filepath.Join(dir, "db"), Options{
-		BRCFile:    func(string) string { return file },
-		OnBRCMerge: func(_ time.Duration, boards, bytes int) { merges++ },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	now := uint32(time.Now().Unix())
-	os.WriteFile(file, brc3(5, now-100), 0644)
-	os.Chtimes(file, time.Now(), time.Unix(int64(now-10), 0))
-	last := []uint32{0, 0, 0, 0, now - 100}
-	if _, _, bits, err := s.Unread("tester", 1, last, now); err != nil || bits[0] != 0 {
-		t.Fatalf("merged: %b %v", bits, err)
-	}
-	// Read more on brc (a newer file), and through readmark.svc meanwhile.
-	s.Save("tester", 1, []marks.Board{{BID: 5, Ranges: []marks.Range{{Lo: now - 50, Hi: now - 50}}}})
-	os.WriteFile(file, brc3(5, now-100, now-30), 0644)
-	os.Chtimes(file, time.Now(), time.Unix(int64(now-5), 0))
-	got, err := s.Load("tester", 1)
-	if err != nil || len(got) != 1 || !got[0].Covered(now-30) || !got[0].Covered(now-50) {
-		t.Fatalf("got %+v %v", got, err)
-	}
-	if merges != 2 {
-		t.Fatalf("merges = %d", merges)
-	}
-}
-
 func TestSaveSkipsUnchanged(t *testing.T) {
 	s := open(t)
 	now := uint32(time.Now().Unix())

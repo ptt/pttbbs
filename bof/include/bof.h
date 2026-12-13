@@ -323,7 +323,7 @@ bof_error_t bof_bbs_rename_person(const bof_actor_t *actor,
 /* BBS: an account restored with its home (moved back from purged/home):
  * the mail folder in it (home/<c>/<id>/man) goes back to gem.svc, and its
  * mails to mailbox.svc. The read marks readmark.svc kept went as it was
- * purged; those in the home (.readmark) come back with it. */
+ * purged and do not come back. */
 bof_error_t bof_bbs_restore_person(const bof_actor_t *actor, const char *name);
 
 /* What the board header cannot say goes through the calls below, which

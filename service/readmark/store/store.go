@@ -7,19 +7,18 @@
 //	'm' userid 0x00 bid(u32 BE) -> a board (marks encoding)
 //	'p' userid                  -> published, bytes, brc (u32 LE each): the
 //	                               account's, the size of its boards, and
-//	                               the time of the .brc3 merged last
+//	                               (no longer used) the time of the .brc3
+//	                               merged last
 //	'v'                         -> layout (u32 LE)
 //
 // userid is lower case. A board is a row of its own so that a save merges
 // only the boards changed, and a load is one prefix scan. A person keeps
 // at most MaxBytes: a save drops the boards read least lately beyond. The
 // boards of the persons seen lately are kept in memory (personCache), as
-// people come back often. Saves are synced every Options.SyncEvery, as
-// the old .brc3 never synced. The WAL may be on a tmpfs (Options.WALDir)
-// so that other writers to the disk do not stall commits; the memtable is
-// then flushed every Options.FlushEvery, bounding what a machine crash
-// loses. The old read records (.brc3) newer than those merged are merged
-// as a person comes (Unread, Load), for a site moving over.
+// people come back often. Saves are synced every Options.SyncEvery. The
+// WAL may be on a tmpfs (Options.WALDir) so that other writers to the disk
+// do not stall commits; the memtable is then flushed every
+// Options.FlushEvery, bounding what a machine crash loses.
 package store
 
 import (
@@ -94,12 +93,6 @@ type Options struct {
 	OldWALDirs []string
 	// FlushEvery flushes the memtable if written (0: when full only).
 	FlushEvery time.Duration
-	// BRCFile is the old .brc3 of userid (as registered), ""
-	// if none; nil merges none.
-	BRCFile func(userid string) string
-	// OnBRCMerge, if not nil, is told each .brc3 merged as a person comes:
-	// how long it took, its boards and bytes.
-	OnBRCMerge func(d time.Duration, boards, bytes int)
 }
 
 // Open opens the database in dir with the default options.
@@ -384,7 +377,7 @@ func personKey(id string) []byte { return append([]byte{'p'}, id...) }
 type person struct {
 	published uint32
 	bytes     int
-	brc       uint32
+	brc       uint32 // unused, kept: an older readmark.svc reads it
 }
 
 func (p person) encode() []byte {
@@ -520,9 +513,6 @@ func (s *Store) begin(id string, published uint32) (string, person, func(), erro
 // Load returns the marks of userid, dropping those expired, at most
 // MaxBytes of them.
 func (s *Store) Load(id string, published uint32) ([]marks.Board, error) {
-	if err := s.syncBRC(id, published); err != nil {
-		return nil, err
-	}
 	id, _, unlock, err := s.begin(id, published)
 	if err != nil {
 		return nil, err
@@ -586,57 +576,19 @@ func (s *Store) LoadBoard(id string, published, bid uint32) (*marks.Board, error
 
 // Save merges boards into the marks of userid.
 func (s *Store) Save(id string, published uint32, boards []marks.Board) error {
-	return s.save(id, published, boards, s.saveOpts(), 0)
+	return s.save(id, published, boards, s.saveOpts())
 }
 
 // Import is Save without a sync, for bulk imports that call Sync at the end.
 func (s *Store) Import(id string, published uint32, boards []marks.Board) error {
-	return s.save(id, published, boards, pebble.NoSync, 0)
-}
-
-// syncBRC merges the .brc3 of userid if newer than the one merged last.
-// Not synced: the .brc3 is the original, merged again if a crash loses it.
-func (s *Store) syncBRC(id string, published uint32) error {
-	if s.opts.BRCFile == nil || !ValidUser(id) {
-		return nil
-	}
-	path := s.opts.BRCFile(id)
-	if path == "" {
-		return nil
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return nil
-	}
-	mtime := uint32(st.ModTime().Unix())
-	v, closer, err := s.db.Get(personKey(strings.ToLower(id)))
-	if err == nil {
-		p := decodePerson(v)
-		closer.Close()
-		if mtime <= p.brc {
-			return nil
-		}
-	} else if err != pebble.ErrNotFound {
-		return err
-	}
-	start := time.Now()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	boards := marks.FromBRC3(data, s.expire())
-	err = s.save(id, published, boards, pebble.NoSync, mtime)
-	if s.opts.OnBRCMerge != nil {
-		s.opts.OnBRCMerge(time.Since(start), len(boards), len(data))
-	}
-	return err
+	return s.save(id, published, boards, pebble.NoSync)
 }
 
 // Sync makes the writes so far durable.
 func (s *Store) Sync() error { return s.db.LogData(nil, pebble.Sync) }
 
-// save merges boards; brc, if not 0, is the time of the .brc3 they are.
-func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebble.WriteOptions, brc uint32) error {
+// save merges boards.
+func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebble.WriteOptions) error {
 	id, p, unlock, err := s.begin(id, published)
 	if err != nil {
 		return err
@@ -659,13 +611,12 @@ func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebb
 			s.persons.changed(e)
 		}
 	}()
-	p.brc = max(p.brc, brc)
 	if p.bytes < 0 {
 		if p.bytes, err = s.size(id); err != nil {
 			return err
 		}
 	}
-	// Many boards (a .brc3): one scan of the person beats a Get each.
+	// Many boards: one scan of the person beats a Get each.
 	var kept map[uint32][]byte
 	if len(boards) > scanBoards {
 		if kept, err = s.loadRaw(id); err != nil {
@@ -707,8 +658,8 @@ func (s *Store) save(id string, published uint32, boards []marks.Board, wo *pebb
 		saved[src.BID] = dst
 		enc := dst.Append(nil)
 		p.bytes += len(enc)
-		// Most boards of a .brc3 merged are as kept: rewriting them all
-		// costs a write amplification (and CPU) of compactions.
+		// Boards saved as kept are not rewritten: that costs a write
+		// amplification (and CPU) of compactions.
 		if old != nil && bytes.Equal(old, enc) {
 			continue
 		}
@@ -850,9 +801,6 @@ func (s *Store) Unread(id string, published uint32, last []uint32, t0 uint32) (u
 	s.UnreadCalls.Add(1)
 	if !ValidUser(id) {
 		return 0, 0, nil, ErrBadUser
-	}
-	if err := s.syncBRC(id, published); err != nil {
-		return 0, 0, nil, err
 	}
 	if t, n, bits, ok := s.persons.unread(strings.ToLower(id), published, t0); ok {
 		s.UnreadHits.Add(1)

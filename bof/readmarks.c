@@ -6,8 +6,7 @@
  * SPDX-License-Identifier: MIT
  *
  * Designed with a new data model and written from scratch, not based on the
- * `brc` in BBS source repo. The `readmark.ctl import-brc3` can migrate from
- * existing brc records.
+ * `brc` in BBS source repo.
  *
  * Per board (bbs_board_id, its place in the board cache) a mark keeps:
  *   w       every post created at or before w is read (0: none);

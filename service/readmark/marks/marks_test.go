@@ -3,10 +3,7 @@
 
 package marks
 
-import (
-	"encoding/binary"
-	"testing"
-)
+import "testing"
 
 func TestNormalize(t *testing.T) {
 	b := Board{BID: 1, W: 100,
@@ -70,29 +67,6 @@ func TestEncodeDecode(t *testing.T) {
 	}
 	if _, err := Decode(p[:len(p)-1]); err == nil {
 		t.Fatal("truncated: no error")
-	}
-}
-
-func TestFromBRC3(t *testing.T) {
-	le := binary.LittleEndian
-	var p []byte
-	p = le.AppendUint32(p, 9)
-	p = le.AppendUint16(p, 3)
-	for _, c := range []uint32{500, 400, 100} {
-		p = le.AppendUint32(p, c)
-		p = le.AppendUint32(p, c+1)
-	}
-	p = append(p, 1, 2, 3) // dangling
-	bs := FromBRC3(p, 0)
-	if len(bs) != 1 {
-		t.Fatalf("got %d boards", len(bs))
-	}
-	b := bs[0]
-	if b.BID != 9 || b.W != 100 || len(b.Ranges) != 2 || !b.Covered(400) || b.Covered(450) || !b.Covered(50) {
-		t.Fatalf("got %+v", b)
-	}
-	if len(b.Recent) != 3 || b.Recent[0] != (Seen{500, 501}) {
-		t.Fatalf("recent = %v", b.Recent)
 	}
 }
 

@@ -15,6 +15,18 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## cleanup(readmark): Drop .brc3 import and merge
+
+**readmark: 拿掉 `.brc3` 的合併與 `readmark.ctl import-brc3`**
+
+readmark.svc 上站時不再合併 `.brc3`，`readmark.ctl import-brc3` 和
+`extract-backup -o`（寫出沒人讀的 `.readmark`）也拿掉了。還沒跑過
+`import-brc3 -all` 的站，請先用舊版的 `readmark.ctl` 跑完再更新。
+
+> - 現在可以刪掉 `home/<c>/<id>/.brc3` 和 `brcstore/`。
+> - `etc/ziphome.exclude` 已經沒人讀，也可以刪掉。
+
+---
 ## nest.svc: 重新匯入看板管理紀錄，禁言紀錄有被禁言者與到期時間
 
 nest.svc 的 modlog 裡，禁言紀錄（`mod_ban_from_community`）現在會記被禁言者與到期
@@ -70,6 +82,8 @@ make clean && make && make install
 
 ---
 ## readmark: 已讀記錄一定由 readmark.svc 保存（拿掉 brc 與 `CONFIG_READMARK`）
+
+> （註：此升級工具（`readmark.ctl import-brc3`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 mbbsd 的已讀記錄只剩 BoF 的 read marks（`bof/readmarks.c`），由 readmark.svc 保存；
 `mbbsd/brc.c`（`.brc3`、`brcstore/`）、`CONFIG_READMARK`、`CONFIG_READMARK_TEST`、
@@ -342,6 +356,8 @@ bin/gem.ctl import-all -users       # 從 man/ 匯入看板、站台與個人信
 
 ---
 ## readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)
+
+> （註：此升級工具（`readmark.ctl import-brc3`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 > 已過時：`CONFIG_READMARK`、分批開放 (`readmark_percent`)、`CONFIG_READMARK_TEST`、退回 brc
 > (`export-brc3`) 都已拿掉，見上面「readmark: 已讀記錄一定由 readmark.svc 保存」。

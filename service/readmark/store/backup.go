@@ -126,7 +126,7 @@ func openBackup(dir string) (*pebble.DB, error) {
 type Backup struct{ db *pebble.DB }
 
 // BackupPerson is a person with marks in a backup; Published is 0 if not
-// known (marks imported from .brc3 before the person came).
+// known.
 type BackupPerson struct {
 	ID        string
 	Published uint32

@@ -10,7 +10,7 @@ FILES=	Welcome		Welcome_login	\
 	ve.hlp		board.help	boardlist.help	\
 	editable	expire2.conf	domain_name_query.cidr	\
 	passwdchanged	emailchanged	\
-	banemail	whitemail	whitemail.notice ziphome.exclude
+	banemail	whitemail	whitemail.notice
 
 all:
 

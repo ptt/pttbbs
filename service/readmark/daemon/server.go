@@ -104,12 +104,6 @@ func (st *stats) get(cmd string) *stat {
 	return c
 }
 
-// Record counts a request done elsewhere (e.g. a .brc3 merged).
-func (s *Server) Record(cmd string, d time.Duration, boards, bytes int) {
-	s.stats.add(cmd, d)
-	s.stats.size(cmd, boards, bytes)
-}
-
 // size counts the boards and bytes a request carried.
 func (st *stats) size(cmd string, boards, bytes int) {
 	st.mu.Lock()

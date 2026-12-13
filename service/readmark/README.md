@@ -4,9 +4,7 @@ readmark.svc keeps the read marks of the BBS: which posts of each board a
 person has read (Lemmy's `post_read`), and which were changed (commented)
 since. The model and the session side are in BoF (`bof/readmarks.c`);
 readmark.svc stores and merges them in a Pebble database under
-`$BBSHOME/db/readmark.db/`. The BBS needs it (`shmctl init` starts it);
-moving a site over from the old read records (`.brc3`) is in
-`UPDATING.md` ("readmark").
+`$BBSHOME/db/readmark.db/`. The BBS needs it (`shmctl init` starts it).
 
 It is a service rather than a file in each home so that sessions of one
 person merge instead of overwriting each other, the board list needs only
@@ -68,15 +66,15 @@ kept, and saved at the end if readmark.svc answers by then.
 the boards changed and a load is one prefix scan. The person row has the
 firstlogin of the account (`published`): a call with another one (the
 userid deleted and registered again) drops the marks of the old account
-first. `bytes` is the size of the boards; `brc` is the time of the
-`.brc3` merged last.
+first. `bytes` is the size of the boards; `brc` (the time of the old
+`.brc3` merged last) is no longer used but kept.
 
 The boards of the persons seen lately are kept in memory (`cache-users`,
 `cache-persons-mb`), as most logins are people back within the hour.
 Saves are synced every `sync-interval` (1s). The WAL is best on a tmpfs
-(`wal-dir`, default `$BBSHOME/tmp/svc/readmark`), so that imports and
-backups on the disk do not stall commits behind a slow fsync; the memtable
-is then flushed every `flush-interval` (5m). See
+(`wal-dir`, default `$BBSHOME/tmp/svc/readmark`), so that backups on the
+disk do not stall commits behind a slow fsync; the memtable is then
+flushed every `flush-interval` (5m). See
 `sample/etc/readmark.svc.conf`.
 
 ## Protocol
@@ -98,35 +96,25 @@ One request per connection on `$BBSHOME/run/readmark.svc.sock`; errors are
 
 `published` 0 is "not known": it neither checks nor drops.
 
-## The old read records (`.brc3`)
-
-`readmark.ctl import-brc3` converts the read records of the old mbbsd
-(`.brc3`, brcstore first) into read marks. readmark.svc also merges a
-person's `.brc3` when it is newer than the one merged last, as the person
-comes, so what an old mbbsd wrote after the import is not lost. There is
-no way back to `.brc3`.
-
 ## readmark.ctl
 
 ```
 readmark.ctl ping | metrics
 readmark.ctl dump <userid>              # from readmark.svc
 readmark.ctl delete <userid>; readmark.ctl rename <from> <to>
-readmark.ctl import-brc3 [-brcstore dir] (-all | <userid>...)
 readmark.ctl backup [name]
 readmark.ctl daily-backup              # for cron, see [backup] of sample/etc/readmark.svc.conf
 readmark.ctl verify-backup <dir>
-readmark.ctl extract-backup [-o file] <userid> <dir> | -list <dir>
+readmark.ctl extract-backup <userid> <dir> | -list <dir>
 ```
 
 A backup is a Pebble checkpoint (`db/readmark.db/backup/`, copied to the
 `dest` of `[backup]`). To put one back, stop readmark.svc, copy it as
 `db/readmark.db` and remove the WALs left in `wal-dir`, or they are
 replayed over it. `extract-backup` reads a backup read only, without
-readmark.svc: it prints a person's marks (as `dump`) or writes them as a
-`.readmark` (`-o`). It does not put them back into readmark.svc, as a
-`SAVE` with the `published` of the backup would drop the marks of a newer
-account of that userid.
+readmark.svc: it prints a person's marks (as `dump`). It does not put
+them back into readmark.svc, as a `SAVE` with the `published` of the
+backup would drop the marks of a newer account of that userid.
 
 ## Limits
 
@@ -149,7 +137,5 @@ account of that userid.
 - **Lost reads.** A session saves when it ends: a session killed without
   ending loses what it read. With the WAL on a tmpfs, a machine crash
   loses up to `flush-interval` of saves; otherwise up to `sync-interval`.
-- **.brc3.** Read marks do not read a `.brc3` unless readmark.svc
-  merges it (above) or it is imported.
-- **One layout.** A database of an older layout is refused at start: move
-  it away and import again (`UPDATING.md`).
+- **One layout.** A database of an older layout is refused at start
+  (`UPDATING.md`).

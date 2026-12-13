@@ -4,8 +4,6 @@
 package main
 
 import (
-	"encoding/binary"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -37,19 +35,5 @@ func TestExtractBackup(t *testing.T) {
 	}
 	if err := extractBackup([]string{"nobody", cp}); err == nil {
 		t.Error("a person without marks: want an error")
-	}
-	out := filepath.Join(dir, ".readmark")
-	if err := extractBackup([]string{"-o", out, "tester", cp}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(out)
-	if err != nil || len(data) < 8 || string(data[:4]) != "RMK3" || binary.LittleEndian.Uint32(data[4:]) != 7 {
-		t.Fatalf(".readmark: %v %q", err, data)
-	}
-	if bs, err := marks.Decode(data[8:]); err != nil || len(bs) != 2 {
-		t.Errorf(".readmark boards: %+v, %v", bs, err)
-	}
-	if err := extractBackup([]string{"-o", out, "tester", cp}); err == nil {
-		t.Error("-o onto a file: want an error")
 	}
 }

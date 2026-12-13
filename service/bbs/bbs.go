@@ -363,17 +363,6 @@ func SvcTmpPath(name string) string {
 	return C.GoString(C.get_dir_svc_tmp()) + "/" + name
 }
 
-// BRCPaths returns where the old read records (.brc3, before the read
-// marks) of userid (as registered) are: in BRCSTORE_DIR, and in the home;
-// relative to BBSHOME.
-func BRCPaths(userid string) (store, home string) {
-	cid := C.CString(userid)
-	defer C.free(unsafe.Pointer(cid))
-	var s, h [C.PATHLEN]C.char
-	C.get_brc_paths(cid, &s[0], &h[0])
-	return C.GoString(&s[0]), C.GoString(&h[0])
-}
-
 // LastPostTimes returns the time of the last post of each board, bid 1
 // first (as the board list shows unread boards).
 func (c *SHMClient) LastPostTimes() []uint32 {
