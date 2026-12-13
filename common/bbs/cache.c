@@ -80,19 +80,19 @@ static void
 clean_marked_nodes(int b)
 {
     for (int attempts = 0; attempts < USHM_SIZE; attempts++) {
-        int head = __atomic_load_n(&SHM->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
+        int head = __atomic_load_n(&UTMP->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
         if (!VALID_USHM_ENTRY(head))
             return;
 
-        int head_next = __atomic_load_n(&SHM->utmp_user.next_session[head], __ATOMIC_ACQUIRE);
+        int head_next = __atomic_load_n(&UTMP->utmp_user.next_session[head], __ATOMIC_ACQUIRE);
         if (UTMP_IS_DELETED(head_next)) {
             int next = UTMP_DECODE_SLOT(head_next);
             if (next == head || !VALID_USHM_ENTRY(next)) {
-                __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, -1,
+                __atomic_compare_exchange_n(&UTMP->utmp_user.user_head[b], &head, -1,
                                             false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
                 return;
             }
-            __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, next,
+            __atomic_compare_exchange_n(&UTMP->utmp_user.user_head[b], &head, next,
                                         false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
             continue;
         }
@@ -100,7 +100,7 @@ clean_marked_nodes(int b)
         int prev = head;
         int restart = 0;
         for (int count = 0; count < USHM_SIZE && VALID_USHM_ENTRY(prev); count++) {
-            int prev_next = __atomic_load_n(&SHM->utmp_user.next_session[prev], __ATOMIC_ACQUIRE);
+            int prev_next = __atomic_load_n(&UTMP->utmp_user.next_session[prev], __ATOMIC_ACQUIRE);
             if (UTMP_IS_DELETED(prev_next)) {
                 restart = 1;
                 break;
@@ -109,13 +109,13 @@ clean_marked_nodes(int b)
             if (!VALID_USHM_ENTRY(curr) || curr == prev)
                 break;
 
-            int curr_next = __atomic_load_n(&SHM->utmp_user.next_session[curr], __ATOMIC_ACQUIRE);
+            int curr_next = __atomic_load_n(&UTMP->utmp_user.next_session[curr], __ATOMIC_ACQUIRE);
             if (UTMP_IS_DELETED(curr_next)) {
                 int succ = UTMP_DECODE_SLOT(curr_next);
                 if (succ == curr || succ == prev)
                     succ = -1;
                 int expected = UTMP_ENCODE_NEXT(curr);
-                if (!__atomic_compare_exchange_n(&SHM->utmp_user.next_session[prev], &expected,
+                if (!__atomic_compare_exchange_n(&UTMP->utmp_user.next_session[prev], &expected,
                                                  UTMP_ENCODE_NEXT(succ),
                                                  false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
                     restart = 1;
@@ -133,19 +133,19 @@ clean_marked_nodes(int b)
 void
 init_utmp_user(void)
 {
-    if (!SHM)
+    if (!utmp_shm_ready())
         return;
-    memset(SHM->utmp_user.user_head, 0xff, sizeof(SHM->utmp_user.user_head));
-    memset(SHM->utmp_user.next_session, 0, sizeof(SHM->utmp_user.next_session));
-    memset(SHM->utmp_user.session_user, 0, sizeof(SHM->utmp_user.session_user));
+    memset(UTMP->utmp_user.user_head, 0xff, sizeof(UTMP->utmp_user.user_head));
+    memset(UTMP->utmp_user.next_session, 0, sizeof(UTMP->utmp_user.next_session));
+    memset(UTMP->utmp_user.session_user, 0, sizeof(UTMP->utmp_user.session_user));
     for (int i = 0; i < USHM_SIZE; i++) {
-        uint32_t person = SHM->uinfo[i].person_id;
-        if (SHM->uinfo[i].pid > 0 && person) {
+        uint32_t person = UTMP->uinfo[i].person_id;
+        if (UTMP->uinfo[i].pid > 0 && person) {
             int b = utmp_bucket(person);
-            int old_head = SHM->utmp_user.user_head[b];
-            SHM->utmp_user.next_session[i] = UTMP_ENCODE_NEXT(old_head);
-            SHM->utmp_user.user_head[b] = i;
-            SHM->utmp_user.session_user[i] = (int)person;
+            int old_head = UTMP->utmp_user.user_head[b];
+            UTMP->utmp_user.next_session[i] = UTMP_ENCODE_NEXT(old_head);
+            UTMP->utmp_user.user_head[b] = i;
+            UTMP->utmp_user.session_user[i] = (int)person;
         }
     }
 }
@@ -153,17 +153,17 @@ init_utmp_user(void)
 void
 remove_from_utmp_user(int uslot, uint32_t person)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot) || !person)
+    if (!utmp_shm_ready() || !VALID_USHM_ENTRY(uslot) || !person)
         return;
 
-    __atomic_store_n(&SHM->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&UTMP->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
 
     int next_val;
     do {
-        next_val = __atomic_load_n(&SHM->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
+        next_val = __atomic_load_n(&UTMP->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
         if (UTMP_IS_DELETED(next_val))
             break;
-    } while (!__atomic_compare_exchange_n(&SHM->utmp_user.next_session[uslot],
+    } while (!__atomic_compare_exchange_n(&UTMP->utmp_user.next_session[uslot],
                                           &next_val,
                                           UTMP_MARK_DELETED(next_val),
                                           false,
@@ -176,25 +176,25 @@ remove_from_utmp_user(int uslot, uint32_t person)
 void
 add_to_utmp_user(int uslot, uint32_t person)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot) || !person)
+    if (!utmp_shm_ready() || !VALID_USHM_ENTRY(uslot) || !person)
         return;
 
-    uint32_t old = (uint32_t)__atomic_load_n(&SHM->utmp_user.session_user[uslot], __ATOMIC_ACQUIRE);
+    uint32_t old = (uint32_t)__atomic_load_n(&UTMP->utmp_user.session_user[uslot], __ATOMIC_ACQUIRE);
     if (old)
         remove_from_utmp_user(uslot, old);
 
     int b = utmp_bucket(person);
-    __atomic_store_n(&SHM->utmp_user.session_user[uslot], (int)person, __ATOMIC_RELEASE);
+    __atomic_store_n(&UTMP->utmp_user.session_user[uslot], (int)person, __ATOMIC_RELEASE);
     clean_marked_nodes(b);
 
     int old_head;
     do {
-        old_head = __atomic_load_n(&SHM->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
+        old_head = __atomic_load_n(&UTMP->utmp_user.user_head[b], __ATOMIC_ACQUIRE);
         if (old_head == uslot) {
             return;
         }
-        __atomic_store_n(&SHM->utmp_user.next_session[uslot], UTMP_ENCODE_NEXT(old_head), __ATOMIC_RELEASE);
-    } while (!__atomic_compare_exchange_n(&SHM->utmp_user.user_head[b],
+        __atomic_store_n(&UTMP->utmp_user.next_session[uslot], UTMP_ENCODE_NEXT(old_head), __ATOMIC_RELEASE);
+    } while (!__atomic_compare_exchange_n(&UTMP->utmp_user.user_head[b],
                                           &old_head,
                                           uslot,
                                           false,
@@ -205,15 +205,15 @@ add_to_utmp_user(int uslot, uint32_t person)
 int
 utmp_apply_person(uint32_t person, int (*callback)(userinfo_t *uentp, void *arg), void *arg)
 {
-    if (!SHM || !person)
+    if (!utmp_shm_ready() || !person)
         return 0;
-    int uslot = __atomic_load_n(&SHM->utmp_user.user_head[utmp_bucket(person)], __ATOMIC_ACQUIRE);
+    int uslot = __atomic_load_n(&UTMP->utmp_user.user_head[utmp_bucket(person)], __ATOMIC_ACQUIRE);
     for (int count = 0; count < USHM_SIZE && VALID_USHM_ENTRY(uslot); count++) {
-        int next_val = __atomic_load_n(&SHM->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
+        int next_val = __atomic_load_n(&UTMP->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
         int next_slot = UTMP_DECODE_SLOT(next_val);
         if (!UTMP_IS_DELETED(next_val)) {
             // Others of the same bucket are skipped.
-            userinfo_t *uentp = &SHM->uinfo[uslot];
+            userinfo_t *uentp = &UTMP->uinfo[uslot];
             if (uentp->person_id == person && uentp->pid > 0) {
                 int ret = callback(uentp, arg);
                 if (ret != 0)
@@ -304,7 +304,7 @@ cmputmp_snapshot_userid(const void *i, const void *j)
 {
     int uslot_a = *(const int *)i;
     int uslot_b = *(const int *)j;
-    return strcasecmp(SHM->uinfo[uslot_a].userid, SHM->uinfo[uslot_b].userid);
+    return strcasecmp(UTMP->uinfo[uslot_a].userid, UTMP->uinfo[uslot_b].userid);
 }
 
 static int
@@ -312,18 +312,18 @@ cmputmp_snapshot_from(const void *i, const void *j)
 {
     int uslot_a = *(const int *)i;
     int uslot_b = *(const int *)j;
-    return memcmp(&(SHM->uinfo[uslot_a].from_ip), &(SHM->uinfo[uslot_b].from_ip),
-                  sizeof(SHM->uinfo[0].from_ip));
+    return memcmp(&(UTMP->uinfo[uslot_a].from_ip), &(UTMP->uinfo[uslot_b].from_ip),
+                  sizeof(UTMP->uinfo[0].from_ip));
 }
 
 int
 refresh_utmp_snapshot(int *slots)
 {
-    if (!slots || !SHM)
+    if (!slots || !utmp_shm_ready())
         return 0;
     int count = 0;
     for (int i = 0; i < USHM_SIZE; i++) {
-        if (SHM->uinfo[i].pid > 0 && SHM->uinfo[i].userid[0])
+        if (UTMP->uinfo[i].pid > 0 && UTMP->uinfo[i].userid[0])
             slots[count++] = i;
     }
     return count;

@@ -213,6 +213,15 @@ func main() {
 		}
 	}
 
+	// Attach and reuse the utmp SHM if compatible, else make a new one.
+	if _, err := bbs.AttachSHM(); err != nil {
+		log.Printf("[utmp.svc] No SHM (%v): utmp SHM not made", err)
+	} else if err := bbs.MakeUtmpSHM(); err != nil {
+		log.Fatalf("[utmp.svc] %v", err)
+	} else {
+		log.Printf("[utmp.svc] utmp SHM ready")
+	}
+
 	var opts []daemon.ServiceOption
 	opts = append(opts, daemon.WithInterval(*interval))
 	opts = append(opts, daemon.WithVerbose(int(verbose)))

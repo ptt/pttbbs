@@ -37,6 +37,18 @@ int main()
     CHECK(userinfo_t);
     CHECK(msgque_t);
     CHECK(SHM_t);
+    CHECK(utmp_shm_t);
+    {
+        const size_t hp = 2UL * 1024 * 1024;
+        size_t pshm = person_shm_size(MAX_USERS);
+        size_t p_main = (sizeof(SHM_t) + hp - 1) / hp;
+        size_t p_utmp = (sizeof(utmp_shm_t) + hp - 1) / hp;
+        size_t p_person = (pshm + hp - 1) / hp;
+        size_t steady = p_main + p_utmp + p_person;
+        printf("person_shm(MAX_USERS=%d): %zu\n", MAX_USERS, pshm);
+        printf("SHM hugepages (2MB): vm.nr_hugepages >= %zu (%zu+%zu+%zu)\n",
+               steady, p_main, p_utmp, p_person);
+    }
 
     // Data types that need to be checked.
     ENSURE(time4_t, 4);

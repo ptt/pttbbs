@@ -21,7 +21,7 @@ int chatmsg_send_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
     if (!VALID_USHM_ENTRY(uslot))
         return -1;
 
-    userinfo_t *uentp = &(SHM->uinfo[uslot]);
+    userinfo_t *uentp = &(UTMP->uinfo[uslot]);
     pid_t pid = uentp->pid;
     if (!pid)
         return -2;

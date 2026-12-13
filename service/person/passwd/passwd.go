@@ -332,6 +332,25 @@ type Passwd struct {
 	shmOn bool
 	local Local
 	recMu sync.Mutex // a change reads and writes a whole record
+	// While the SHM is made again (ShmMake to ShmPrune): the IDs put or
+	// removed since, which the scan must not overwrite and prune keeps.
+	building bool
+	seen     []byte
+}
+
+// mark notes id as seen by the build; p.shmMu is held.
+func (p *Passwd) mark(id uint32) {
+	if !p.building {
+		return
+	}
+	if i := int(id >> 3); i >= len(p.seen) {
+		p.seen = append(p.seen, make([]byte, max(i+1-len(p.seen), len(p.seen)))...)
+	}
+	p.seen[id>>3] |= 1 << (id & 7)
+}
+
+func (p *Passwd) isSeen(id uint32) bool {
+	return int(id>>3) < len(p.seen) && p.seen[id>>3]&(1<<(id&7)) != 0
 }
 
 // SetLocal makes l the records.
@@ -369,11 +388,12 @@ func (p *Passwd) SetUserID(id uint32, userid string) error {
 func (p *Passwd) ShmMake(capacity int) error {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
+	p.building, p.seen = false, nil
 	if C.person_shm_make(C.uint32_t(capacity)) != 0 {
 		p.shmOn = false
 		return errors.New("cannot make the person SHM")
 	}
-	p.shmOn = true
+	p.shmOn, p.building = true, true
 	return nil
 }
 
@@ -387,6 +407,27 @@ func (p *Passwd) ShmPut(rec []byte) error {
 	if !p.shmOn {
 		return nil
 	}
+	p.mark(binary.LittleEndian.Uint32(rec[offPersonID:]))
+	return p.shmPut(rec)
+}
+
+// ShmFill puts rec, read by the scan of a build, unless its account was
+// put or removed since the build began (then that is newer).
+func (p *Passwd) ShmFill(rec []byte) error {
+	if len(rec) != RecordSize {
+		return ErrRecordSize
+	}
+	p.shmMu.Lock()
+	defer p.shmMu.Unlock()
+	id := binary.LittleEndian.Uint32(rec[offPersonID:])
+	if !p.shmOn || p.isSeen(id) {
+		return nil
+	}
+	p.mark(id)
+	return p.shmPut(rec)
+}
+
+func (p *Passwd) shmPut(rec []byte) error {
 	if C.p_shm_put(unsafe.Pointer(&rec[0]), nil) != 0 {
 		return errors.New("person SHM full")
 	}
@@ -397,7 +438,9 @@ func (p *Passwd) ShmPut(rec []byte) error {
 func (p *Passwd) ShmReady() {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
-	C.person_shm_set_ready(1)
+	if p.shmOn {
+		C.person_shm_set_ready(1)
+	}
 }
 
 // ShmRetire drops the person SHM (person.svc no longer keeps the accounts).
@@ -405,7 +448,7 @@ func (p *Passwd) ShmRetire() {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	C.person_shm_retire()
-	p.shmOn = false
+	p.shmOn, p.building, p.seen = false, false, nil
 }
 
 // ShmRemove takes person id out of the person SHM (purged).
@@ -413,8 +456,26 @@ func (p *Passwd) ShmRemove(id uint32) {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	if p.shmOn {
+		p.mark(id)
 		C.person_shm_remove(C.uint32_t(id))
 	}
+}
+
+// ShmPrune ends a build: it removes the entries of the person SHM not put
+// (or removed) since ShmMake.
+func (p *Passwd) ShmPrune() int {
+	p.shmMu.Lock()
+	defer p.shmMu.Unlock()
+	seen, building := p.seen, p.building
+	p.building, p.seen = false, nil
+	if !p.shmOn || !building {
+		return 0
+	}
+	var ptr *C.uint8_t
+	if len(seen) > 0 {
+		ptr = (*C.uint8_t)(unsafe.Pointer(&seen[0]))
+	}
+	return int(C.person_shm_prune(ptr, C.size_t(len(seen))))
 }
 
 // ShmRename names account id to in the person SHM.
@@ -428,6 +489,7 @@ func (p *Passwd) ShmRename(id uint32, to string) {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	if p.shmOn {
+		p.mark(id)
 		C.p_shm_put(unsafe.Pointer(&rec[0]), cs)
 	}
 }

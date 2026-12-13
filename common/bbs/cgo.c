@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
+// The utmp SHM, mapped again if utmp.svc made it again.
+#define HAVE_UTMP() (SHM && utmp_shm_ready())
+
 const char *
 get_bbshome(void)
 {
@@ -37,10 +40,10 @@ get_ushm_size(void)
 int
 get_online_session(int uslot, int *out_pid, unsigned int *out_person, char *out_userid)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot)) {
+    if (!HAVE_UTMP() || !VALID_USHM_ENTRY(uslot)) {
         return 0;
     }
-    userinfo_t *u = &SHM->uinfo[uslot];
+    userinfo_t *u = &UTMP->uinfo[uslot];
     pid_t pid = u->pid;
     if (pid <= 0 || u->userid[0] == '\0') {
         return 0;
@@ -48,7 +51,7 @@ get_online_session(int uslot, int *out_pid, unsigned int *out_person, char *out_
     if (kill(pid, 0) == -1 && errno == ESRCH) {
         if (u->pid == pid) {
             memset(u, 0, sizeof(userinfo_t));
-            SHM->UTMPneedupdate = 1;
+            UTMP->UTMPneedupdate = 1;
         }
         return 0;
     }
@@ -84,10 +87,10 @@ int
 set_online_session_friends(int uslot, int expected_pid, unsigned int expected_person,
                            const unsigned int *entries, int count)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot)) {
+    if (!HAVE_UTMP() || !VALID_USHM_ENTRY(uslot)) {
         return 0;
     }
-    userinfo_t *u = &SHM->uinfo[uslot];
+    userinfo_t *u = &UTMP->uinfo[uslot];
     if (u->pid <= 0 || u->userid[0] == '\0') {
         return 0;
     }
@@ -132,10 +135,10 @@ get_online_session_detail(int uslot, int *out_pid, unsigned int *out_person, cha
                           int *out_friendtotal,
                           unsigned int *out_friend_online, int max_online)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot)) {
+    if (!HAVE_UTMP() || !VALID_USHM_ENTRY(uslot)) {
         return 0;
     }
-    userinfo_t *u = &SHM->uinfo[uslot];
+    userinfo_t *u = &UTMP->uinfo[uslot];
     if (u->pid <= 0 || u->userid[0] == '\0') {
         return 0;
     }
@@ -265,18 +268,18 @@ set_hbfl_generation(int gen)
 void
 purge_utmp_slot(int uslot)
 {
-    if (!SHM || !VALID_USHM_ENTRY(uslot))
+    if (!HAVE_UTMP() || !VALID_USHM_ENTRY(uslot))
         return;
-    userinfo_t *uentp = &SHM->uinfo[uslot];
+    userinfo_t *uentp = &UTMP->uinfo[uslot];
     logout_friend_online(uentp);
     uint32_t person = uentp->person_id;
-    __atomic_store_n(&SHM->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&UTMP->utmp_user.session_user[uslot], 0, __ATOMIC_RELEASE);
     int next_val;
     do {
-        next_val = __atomic_load_n(&SHM->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
+        next_val = __atomic_load_n(&UTMP->utmp_user.next_session[uslot], __ATOMIC_ACQUIRE);
         if (UTMP_IS_DELETED(next_val))
             break;
-    } while (!__atomic_compare_exchange_n(&SHM->utmp_user.next_session[uslot],
+    } while (!__atomic_compare_exchange_n(&UTMP->utmp_user.next_session[uslot],
                                           &next_val,
                                           UTMP_MARK_DELETED(next_val),
                                           false,
@@ -288,28 +291,28 @@ purge_utmp_slot(int uslot)
         int next_slot = UTMP_DECODE_SLOT(next_val);
         if (next_slot == uslot || !VALID_USHM_ENTRY(next_slot))
             next_slot = -1;
-        __atomic_compare_exchange_n(&SHM->utmp_user.user_head[b], &head, next_slot,
+        __atomic_compare_exchange_n(&UTMP->utmp_user.user_head[b], &head, next_slot,
                                     false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
     }
     memset(uentp, 0, sizeof(userinfo_t));
-    SHM->UTMPneedupdate = 1;
+    UTMP->UTMPneedupdate = 1;
 }
 
 void
 utmp_update(void)
 {
-    if (!SHM)
+    if (!HAVE_UTMP())
         return;
     userinfo_t *uentp;
     int count = 0, i;
     int nusers[MAX_BOARD];
 
-    SHM->UTMPbusystate = 1;
-    SHM->UTMPuptime = time(NULL);
+    UTMP->UTMPbusystate = 1;
+    UTMP->UTMPuptime = time(NULL);
 
     memset(nusers, 0, sizeof(nusers));
     for (i = 0; i < USHM_SIZE; ++i) {
-        uentp = &SHM->uinfo[i];
+        uentp = &UTMP->uinfo[i];
         if (uentp->pid) {
             count++;
             if (uentp->mode != DEBUGSLEEPING &&
@@ -317,7 +320,7 @@ utmp_update(void)
                 ++nusers[uentp->brc_id - 1];
         }
     }
-    SHM->UTMPnumber = count;
+    UTMP->UTMPnumber = count;
 
     {
         int k, r, last = 0, top = 0;
@@ -349,62 +352,62 @@ utmp_update(void)
         memcpy(SHM->hotboards.bids, hot_bids, sizeof(hot_bids));
         SHM->hotboards.num = top;
     }
-    SHM->UTMPbusystate = 0;
+    UTMP->UTMPbusystate = 0;
 }
 
 void
 get_utmp_status(time_t *out_uptime, int *out_number, int *out_busystate, int *out_needupdate)
 {
-    if (!SHM) {
+    if (!HAVE_UTMP()) {
         if (out_uptime) *out_uptime = 0;
         if (out_number) *out_number = 0;
         if (out_busystate) *out_busystate = 0;
         if (out_needupdate) *out_needupdate = 0;
         return;
     }
-    if (out_uptime) *out_uptime = time4_to_time(SHM->UTMPuptime);
-    if (out_number) *out_number = SHM->UTMPnumber;
-    if (out_busystate) *out_busystate = (int)SHM->UTMPbusystate;
-    if (out_needupdate) *out_needupdate = (int)SHM->UTMPneedupdate;
+    if (out_uptime) *out_uptime = time4_to_time(UTMP->UTMPuptime);
+    if (out_number) *out_number = UTMP->UTMPnumber;
+    if (out_busystate) *out_busystate = (int)UTMP->UTMPbusystate;
+    if (out_needupdate) *out_needupdate = (int)UTMP->UTMPneedupdate;
 }
 
 void
 reset_utmp_busystate(void)
 {
-    if (SHM)
-        SHM->UTMPbusystate = 0;
+    if (HAVE_UTMP())
+        UTMP->UTMPbusystate = 0;
 }
 
 int
 get_utmp_busystate(void)
 {
-    return SHM ? (int)SHM->UTMPbusystate : 0;
+    return HAVE_UTMP() ? (int)UTMP->UTMPbusystate : 0;
 }
 
 void
 set_utmp_busystate(int val)
 {
-    if (SHM)
-        SHM->UTMPbusystate = (char)val;
+    if (HAVE_UTMP())
+        UTMP->UTMPbusystate = (char)val;
 }
 
 int
 get_utmp_needupdate(void)
 {
-    return SHM ? (int)SHM->UTMPneedupdate : 0;
+    return HAVE_UTMP() ? (int)UTMP->UTMPneedupdate : 0;
 }
 
 void
 set_utmp_needupdate(int val)
 {
-    if (SHM)
-        SHM->UTMPneedupdate = (char)val;
+    if (HAVE_UTMP())
+        UTMP->UTMPneedupdate = (char)val;
 }
 
 int
 get_utmp_number(void)
 {
-    return SHM ? SHM->UTMPnumber : 0;
+    return HAVE_UTMP() ? UTMP->UTMPnumber : 0;
 }
 
 int
@@ -426,29 +429,29 @@ get_hotboards(int *out_bids, int max_boards)
 int
 fix_utmp_user_table(void)
 {
-    if (!SHM)
+    if (!HAVE_UTMP())
         return 0;
     int changeflag = 0;
     for (int i = 0; i < USHM_SIZE; ++i) {
-        int next_val = SHM->utmp_user.next_session[i];
+        int next_val = UTMP->utmp_user.next_session[i];
         int next_slot = UTMP_DECODE_SLOT(next_val);
         if (next_slot == i) {
-            SHM->utmp_user.next_session[i] = 0;
+            UTMP->utmp_user.next_session[i] = 0;
             changeflag = 1;
         }
     }
     for (int i = 0; i < UTMP_HEADS; ++i) {
-        int h = SHM->utmp_user.user_head[i];
+        int h = UTMP->utmp_user.user_head[i];
         if (VALID_USHM_ENTRY(h)) {
-            uint32_t person = SHM->uinfo[h].person_id;
-            if (!person || SHM->utmp_user.session_user[h] != (int)person ||
+            uint32_t person = UTMP->uinfo[h].person_id;
+            if (!person || UTMP->utmp_user.session_user[h] != (int)person ||
                 person % UTMP_HEADS != (uint32_t)i ||
-                SHM->uinfo[h].pid <= 0) {
-                SHM->utmp_user.user_head[i] = -1;
+                UTMP->uinfo[h].pid <= 0) {
+                UTMP->utmp_user.user_head[i] = -1;
                 changeflag = 1;
             }
         } else if (h != -1) {
-            SHM->utmp_user.user_head[i] = -1;
+            UTMP->utmp_user.user_head[i] = -1;
             changeflag = 1;
         }
     }
@@ -464,14 +467,14 @@ rebuild_utmp_user(void)
 int
 get_utmp_candidates(cgo_utmp_candidate_t *out_candidates, int max_candidates, int *out_count)
 {
-    if (!SHM || !out_candidates || max_candidates <= 0) {
+    if (!HAVE_UTMP() || !out_candidates || max_candidates <= 0) {
         if (out_count) *out_count = 0;
         return 0;
     }
     time_t now = time(NULL);
     int count = 0;
     for (int i = 0; i < USHM_SIZE && count < max_candidates; i++) {
-        userinfo_t *u = &SHM->uinfo[i];
+        userinfo_t *u = &UTMP->uinfo[i];
         if (u->pid <= 0)
             continue;
         cgo_utmp_candidate_t *c = &out_candidates[count++];

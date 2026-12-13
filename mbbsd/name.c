@@ -835,7 +835,7 @@ completeutmp_compar(int where, const char *str, int len)
 {
     if (!gnc_utmp.slots || where < 0 || where >= gnc_utmp.count)
         return 1;
-    userinfo_t *u = &SHM->uinfo[gnc_utmp.slots[where]];
+    userinfo_t *u = &UTMP->uinfo[gnc_utmp.slots[where]];
     return strncasecmp(u->userid, str, len);
 }
 
@@ -844,7 +844,7 @@ completeutmp_permission(int where)
 {
     if (!gnc_utmp.slots || where < 0 || where >= gnc_utmp.count)
         return 0;
-    userinfo_t *u = &SHM->uinfo[gnc_utmp.slots[where]];
+    userinfo_t *u = &UTMP->uinfo[gnc_utmp.slots[where]];
     return (unlikely(HasUserPerm(PERM_SYSOP)) ||
 	    unlikely(HasUserPerm(PERM_SEECLOAK)) ||
 	    isvisible(currutmp, u));
@@ -855,7 +855,7 @@ completeutmp_getname(int where)
 {
     if (!gnc_utmp.slots || where < 0 || where >= gnc_utmp.count)
         return "";
-    return SHM->uinfo[gnc_utmp.slots[where]].userid;
+    return UTMP->uinfo[gnc_utmp.slots[where]].userid;
 }
 
 int

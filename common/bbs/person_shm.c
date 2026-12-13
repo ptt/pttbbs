@@ -26,6 +26,8 @@ typedef struct {
 } mapping_t;
 
 static mapping_t rd, wr;
+// No new try to map for the reader before this, after one failed.
+static time_t rd_retry;
 
 void
 person_shm_set_name(const char *name)
@@ -34,6 +36,42 @@ person_shm_set_name(const char *name)
     if (rd.h)
         munmap(rd.h, rd.size);
     rd.h = NULL;
+    rd_retry = 0;
+}
+
+void
+person_shm_retry(void)
+{
+    rd_retry = 0;
+}
+
+// FNV-1a of the sizes and offsets: a layout change without a version bump.
+static uint32_t
+layout_hash(void)
+{
+    static const size_t f[] = {
+        sizeof(person_shm_header_t), sizeof(person_shm_entry_t),
+        offsetof(person_shm_header_t, capacity),
+        offsetof(person_shm_header_t, buckets),
+        offsetof(person_shm_header_t, size),
+        offsetof(person_shm_header_t, count),
+        offsetof(person_shm_header_t, ready),
+        offsetof(person_shm_header_t, retired),
+        offsetof(person_shm_header_t, free_head),
+        offsetof(person_shm_header_t, made),
+        offsetof(person_shm_header_t, layout),
+        offsetof(person_shm_header_t, dirty),
+        offsetof(person_shm_entry_t, person_id),
+        offsetof(person_shm_entry_t, published),
+        offsetof(person_shm_entry_t, free_next),
+        offsetof(person_shm_entry_t, bbs_userlevel),
+        offsetof(person_shm_entry_t, bbs_role),
+        offsetof(person_shm_entry_t, userid),
+    };
+    uint32_t v = 2166136261u;
+    for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++)
+        v = (v ^ (uint32_t)f[i]) * 16777619u;
+    return v;
 }
 
 static person_shm_entry_t *
@@ -83,22 +121,32 @@ reader(void)
     }
     if (!rd.h) {
         struct stat st;
-        int fd = bbs_shm_open(shm_name, O_RDONLY, 0);
-        if (fd < 0)
+        time_t t = time(NULL);
+        // Without person.svc, try at most once a second, not every lookup.
+        if (t < rd_retry)
             return NULL;
-        if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(person_shm_header_t)) {
-            void *p = bbs_shm_map(fd, st.st_size, PROT_READ);
-            if (p != MAP_FAILED) {
-                rd.h = p;
-                rd.size = st.st_size;
+        int fd = bbs_shm_open(shm_name, O_RDONLY, 0);
+        if (fd >= 0) {
+            if (fstat(fd, &st) == 0 &&
+                (size_t)st.st_size >= sizeof(person_shm_header_t)) {
+                void *p = bbs_shm_map(fd, st.st_size, PROT_READ);
+                if (p != MAP_FAILED) {
+                    rd.h = p;
+                    rd.size = st.st_size;
+                }
             }
+            close(fd);
         }
-        close(fd);
         if (rd.h && (rd.h->version != PERSON_SHM_VERSION ||
                      rd.h->entry_size != sizeof(person_shm_entry_t) ||
+                     rd.h->layout != layout_hash() ||
                      rd.h->size > rd.size)) {
             munmap(rd.h, rd.size);
             rd.h = NULL;
+        }
+        if (!rd.h) {
+            rd_retry = t + 1;
+            return NULL;
         }
     }
     return rd.h && __atomic_load_n(&rd.h->ready, __ATOMIC_ACQUIRE) ? rd.h : NULL;
@@ -284,6 +332,18 @@ retire(void)
     }
 }
 
+// Whether at most a quarter of the buckets are deleted ones (they slow
+// down misses); else the SHM is made again.
+static int
+few_deleted(person_shm_header_t *h)
+{
+    const uint32_t *hash = name_hash(h);
+    uint64_t gone = 0;
+    for (uint64_t b = 0; b < 2 * (uint64_t)h->buckets; b++)
+        gone += hash[b] == PSHM_GONE;
+    return gone <= h->buckets / 2;
+}
+
 int
 person_shm_make(uint32_t capacity)
 {
@@ -295,10 +355,11 @@ person_shm_make(uint32_t capacity)
         capacity = 16;
     while (buckets < capacity * 2u)
         buckets <<= 1;
-    size_t size = sizeof(*h) + (size_t)capacity * sizeof(person_shm_entry_t) +
-                  2 * (size_t)buckets * sizeof(uint32_t);
+    size_t size = person_shm_size(capacity);
 
-    // The old one stays for its readers until they see it retired.
+    rd_retry = 0;  // a reader in this process may map it at once
+    // Reuse the existing SHM in-place if its layout and capacity match;
+    // otherwise retire it for its readers and make a new one.
     if (!wr.h && (fd = bbs_shm_open(shm_name, O_RDWR, 0)) >= 0) {
         struct stat st;
         if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(*h)) {
@@ -309,6 +370,17 @@ person_shm_make(uint32_t capacity)
             }
         }
         close(fd);
+    }
+    if (wr.h && wr.size >= size &&
+        wr.h->version == PERSON_SHM_VERSION &&
+        wr.h->entry_size == sizeof(person_shm_entry_t) &&
+        wr.h->layout == layout_hash() &&
+        wr.h->capacity == capacity &&
+        wr.h->buckets == buckets &&
+        wr.h->size == size &&
+        !wr.h->dirty && few_deleted(wr.h) &&
+        !__atomic_load_n(&wr.h->retired, __ATOMIC_ACQUIRE)) {
+        return 0;
     }
     bbs_shm_unlink(shm_name);
     retire();
@@ -333,6 +405,7 @@ person_shm_make(uint32_t capacity)
     h->buckets = buckets;
     h->size = size;
     h->made = (uint64_t)time(NULL);
+    h->layout = layout_hash();
     wr.h = h;
     wr.size = fsize;
     return 0;
@@ -395,7 +468,7 @@ unhash(person_shm_header_t *h, uint32_t i)
 static void
 write_entry(person_shm_entry_t *e, const person_shm_entry_t *v)
 {
-    uint32_t s = e->seq;
+    uint32_t s = (e->seq + 1) & ~1u;    // even, if a writer crashed in here
     __atomic_store_n(&e->seq, s + 1, __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     memcpy((char *)e + sizeof(e->seq), (const char *)v + sizeof(v->seq),
@@ -403,16 +476,41 @@ write_entry(person_shm_entry_t *e, const person_shm_entry_t *v)
     __atomic_store_n(&e->seq, s + 2, __ATOMIC_RELEASE);
 }
 
+// Marks the SHM dirty while it changes: a crash leaves it so.
+static void
+begin_change(person_shm_header_t *h)
+{
+    __atomic_store_n(&h->dirty, 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+static int
+end_change(person_shm_header_t *h, int r)
+{
+    __atomic_store_n(&h->dirty, 0, __ATOMIC_RELEASE);
+    return r;
+}
+
+static int put(person_shm_header_t *h, const person_shm_entry_t *v);
+
 int
 person_shm_put(const person_shm_entry_t *v)
 {
     person_shm_header_t *h = wr.h;
+
+    if (!h || !v || !v->person_id || !v->userid[0])
+        return -1;
+    begin_change(h);
+    return end_change(h, put(h, v));
+}
+
+static int
+put(person_shm_header_t *h, const person_shm_entry_t *v)
+{
     person_shm_entry_t old;
     uint32_t mask, i;
     int64_t b;
 
-    if (!h || !v || !v->person_id || !v->userid[0])
-        return -1;
     mask = h->buckets - 1;
     // Find it by its ID: the entries of the ID's buckets.
     i = UINT32_MAX;
@@ -487,11 +585,32 @@ person_shm_remove(uint32_t person_id)
     }
     if (i == UINT32_MAX)
         return -1;
+    begin_change(h);
     unhash(h, i);
     memset(&empty, 0, sizeof(empty));
     empty.free_next = h->free_head;
     write_entry(&entries(h)[i], &empty);
     h->free_head = i + 1;
     h->count--;
-    return 0;
+    return end_change(h, 0);
+}
+
+int
+person_shm_prune(const uint8_t *seen, size_t seen_bytes)
+{
+    person_shm_header_t *h = wr.h;
+    int removed = 0;
+
+    if (!h)
+        return 0;
+    for (uint32_t i = 0; i < h->capacity; i++) {
+        uint32_t id = entries(h)[i].person_id;
+        if (!id)
+            continue;
+        size_t byte = id >> 3;
+        int keep = seen && byte < seen_bytes && (seen[byte] & (1u << (id & 7)));
+        if (!keep && person_shm_remove(id) == 0)
+            removed++;
+    }
+    return removed;
 }

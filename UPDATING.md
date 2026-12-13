@@ -79,6 +79,16 @@ upgrade/purge_pruned && upgrade/purge_pruned -w
 >   `shmctl init` 自己建 SHM 並先啟動 person.svc。utmp 改以 person ID 認人（`person_id`、
 >   `destperson`/`destmode`），`utmp_user` 的 hash 跟 `USHM_SIZE` 成比例。SHM 的
 >   `person_svc` 由 `shmctl init` 設成 1，是 0 的 SHM（舊程式的）新程式會拒絕 attach。
+> - **utmp SHM**：線上使用者（`uinfo[]`、`utmp_user` 等）搬出 SHM，改放在 utmp.svc 啟動時
+>   建立的 POSIX SHM（`/dev/shm` 下的 `UTMP_SHM_NAME`，即 SHM 名稱加 `_utmp`）；SHM 本身
+>   只剩約 8 MB。PTT 設定（`MAX_ACTIVE` 175000）下 utmp SHM 約 235 MB（每個 session 約 1.3
+>   KB，以前的 `userinfo_t` 是 3480 bytes），`/dev/shm` 要留這些空間（`CONFIG_HUGEPAGES`
+>   時在 hugetlbfs）。`shmctl init` 依序啟動 person.svc、utmp.svc 再啟動其他服務。
+>   person.svc、utmp.svc 重啟時原地重用相容的 SHM（線上的人不斷線），只有容量或版本
+>   改變才建新的；`shmctl reset` 讓 utmp SHM 退役並移除（線上的人斷線），由重啟的
+>   utmp.svc 建新的。utmp.svc 或 person.svc 沒在跑時 mbbsd 不讓人登入（`mbbsd -d`
+>   啟動時最多等它們 30 秒，等不到就結束）。聊天訊息和新信、權限改變的通知只經 ipc.svc
+>   交付，ipc.svc 一定要跑。
 > - **person SHM**：person.svc 另外建一份唯讀的 person SHM（`/dev/shm` 下的
 >   `PERSON_SHM_NAME`，每個帳號 64 bytes，200 萬帳號約 160 MB），`/dev/shm` 要留這些空間。
 >   要 2 MB 頁的話開 `CONFIG_HUGEPAGES`（見 `docs/INSTALL.md`）或把 `/dev/shm` 掛成

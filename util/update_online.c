@@ -19,36 +19,28 @@ day_base(time4_t firstlogin)
     return time_to_time4(mktime(&tm));
 }
 
-// Whether person is in seen (n sorted); adds it if not.
+typedef struct {
+    uint32_t person;
+    char userid[IDLEN + 1];
+} online_t;
+
 static int
-seen_person(uint32_t *seen, int *n, uint32_t person)
+cmp_online(const void *a, const void *b)
 {
-    int lo = 0, hi = *n;
-    while (lo < hi) {
-        int mid = (lo + hi) / 2;
-        if (seen[mid] < person)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    if (lo < *n && seen[lo] == person)
-        return 1;
-    memmove(seen + lo + 1, seen + lo, sizeof(*seen) * (*n - lo));
-    seen[lo] = person;
-    (*n)++;
-    return 0;
+    uint32_t x = ((const online_t *)a)->person, y = ((const online_t *)b)->person;
+    return x < y ? -1 : x > y;
 }
 
 void fastcheck()
 {
-    int i, nseen = 0;
-    static uint32_t seen[USHM_SIZE];
+    int i, n = 0;
+    static online_t online[USHM_SIZE];
     userec_t urec;
     userinfo_t u;
     time4_t base;
 
     for (i = 0; i < USHM_SIZE; i++) {
-        memcpy(&u, SHM->uinfo + i, sizeof(u));
+        memcpy(&u, UTMP->uinfo + i, sizeof(u));
         if (!u.userid[0])
             continue;
         if (verbose > 2)
@@ -59,16 +51,25 @@ void fastcheck()
             u.pid <= 0 ||
             kill(u.pid, 0) != 0)
             continue;
-        int unum = (int)u.person_id;
-        if (unum <= 0 || seen_person(seen, &nseen, u.person_id))
+        if ((int)u.person_id <= 0)
+            continue;
+        online[n].person = u.person_id;
+        STRLCPY(online[n].userid, u.userid);
+        n++;
+    }
+    // Each person once, however many sessions.
+    qsort(online, n, sizeof(*online), cmp_online);
+
+    for (i = 0; i < n; i++) {
+        int unum = (int)online[i].person;
+        if (i > 0 && online[i - 1].person == online[i].person)
             continue;
 
-        // Found new online user.
         passwd_query(unum, &urec);
-        if (strcmp(urec.userid, u.userid) != 0) {
+        if (strcmp(urec.userid, online[i].userid) != 0) {
             if (verbose)
                 fprintf(stderr, "warning: UTMP (%s) does not match PW(%s).\n",
-                        u.userid, urec.userid);
+                        online[i].userid, urec.userid);
             continue;
         }
         if (verbose > 1)
@@ -118,6 +119,7 @@ int main(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 
     attach_SHM();
     require_person_svc();
+    require_utmp_shm();
     fastcheck();
     return 0;
 }

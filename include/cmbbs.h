@@ -112,6 +112,7 @@ SHM_t *attach_check_SHM(void);
 extern int shm_check_person_svc;
 void check_person_svc(void);
 #include "person_shm.h"
+#include "utmp_shm.h"
 #define UTMP_DELETED_BIT (1U << 31)
 #define UTMP_ENCODE_NEXT(slot) ((slot) + 1)
 #define UTMP_DECODE_SLOT(v) ((int)(((unsigned int)(v) & ~UTMP_DELETED_BIT) - 1))

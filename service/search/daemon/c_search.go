@@ -466,13 +466,13 @@ static int c_filter_candidates(const char *direct,
 }
 
 static const char *c_get_userid_by_pid(pid_t pid) {
-    if (SHM == NULL || pid <= 0)
+    if (SHM == NULL || pid <= 0 || !utmp_shm_ready())
         return "";
     for (int i = 0; i < USHM_SIZE; i++) {
-        if (SHM->utmp_user.session_user[i] == 0)
+        if (UTMP->utmp_user.session_user[i] == 0)
             continue;
-        if (SHM->uinfo[i].pid == pid && SHM->uinfo[i].userid[0] != '\0')
-            return SHM->uinfo[i].userid;
+        if (UTMP->uinfo[i].pid == pid && UTMP->uinfo[i].userid[0] != '\0')
+            return UTMP->uinfo[i].userid;
     }
     return "";
 }

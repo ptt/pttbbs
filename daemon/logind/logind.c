@@ -1024,7 +1024,7 @@ screen_extent_add_to_evbuffer(screen_extent_t *ext, struct evbuffer *evb)
             break;
 
         case 'u':   // current online users
-            r = evbuffer_add_printf(evb, "%d", SHM->UTMPnumber);
+            r = evbuffer_add_printf(evb, "%d", utmp_shm_ready() ? UTMP->UTMPnumber : 0);
             break;
 
         default:
@@ -1230,7 +1230,7 @@ screen_new(const char *data)
         return NULL;
 
     // XXX Because the text file may contain a very small subset of escape sequence
-    // *t[Cdate] and *u[SHM->UTMPnumber], we implement a tiny version of
+    // *t[Cdate] and *u[UTMP->UTMPnumber], we implement a tiny version of
     // expand_esc_star here.
     const char *ps, *pe;
     ps = pe = data;
@@ -1787,10 +1787,11 @@ regular_check()
         // Don't leave overload state unless the load is halved.
         g_overload = 1;
     }
-    else if (SHM->UTMPnumber >= MAX_ACTIVE ||
-             (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
-              SHM->GV1.e.dymaxactive > 2000 &&
-              SHM->UTMPnumber >= SHM->GV1.e.dymaxactive))
+    else if (utmp_shm_ready() &&
+             (UTMP->UTMPnumber >= MAX_ACTIVE ||
+              (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
+               SHM->GV1.e.dymaxactive > 2000 &&
+               UTMP->UTMPnumber >= SHM->GV1.e.dymaxactive)))
     {
         ++SHM->GV1.e.toomanyusers;
         g_overload = 2;

@@ -537,25 +537,14 @@ _Static_assert((ST_FRIEND | ST_SUPER | ST_REJECT) <= FRIEND_ONLINE_STAT_MASK,
 #define UTMP_HEADS 2097152
 #endif
 
-#define SHM_VERSION 4845
+#define SHM_VERSION 4846
 typedef struct {
     int   version;  // SHM_VERSION   for verification
     int   size;     // sizeof(SHM_t) for verification
 
     int     loaded;				/* set by shmctl init */
 
-    /* utmpshm */
-    userinfo_t      uinfo[USHM_SIZE];
-    struct {
-        int     user_head[UTMP_HEADS];
-        int     next_session[USHM_SIZE];
-        int     session_user[USHM_SIZE];
-    } utmp_user;
-    int     currsorted;
-    time4_t UTMPuptime;
-    int     UTMPnumber;
-    char    UTMPneedupdate;
-    char    UTMPbusystate;
+    /* The sessions online are in the utmp SHM (utmp_shm.h). */
 
     /* brdshm */
     boardheader_t   bcache[MAX_BOARD];

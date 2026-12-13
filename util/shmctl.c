@@ -27,6 +27,7 @@ int utmpsortd(int argc GCC_UNUSED, char **argv GCC_UNUSED)
         puts("Starting utmp.svc...");
         return system("bin/utmp.svc");
     }
+    require_utmp_shm();
     utmp_update();
     puts("utmp_update done (utmp.svc not found)");
     return 0;
@@ -43,15 +44,16 @@ int utmpstatus(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     if (dashf("bin/utmp.ctl"))
         return system("bin/utmp.ctl status");
+    require_utmp_shm();
     time_t  now;
     char    upbuf[64], nowbuf[64];
     now = time(NULL);
-    CTIMEx(upbuf,  SHM->UTMPuptime);
+    CTIMEx(upbuf,  UTMP->UTMPuptime);
     CTIMEx(nowbuf, now);
     printf("now:        %s\n", nowbuf);
     printf("uptime:     %s\n", upbuf);
-    printf("number:     %d\n", SHM->UTMPnumber);
-    printf("busystate:  %d\n", SHM->UTMPbusystate);
+    printf("number:     %d\n", UTMP->UTMPnumber);
+    printf("busystate:  %d\n", UTMP->UTMPbusystate);
     return 0;
 }
 
@@ -59,7 +61,8 @@ int utmpreset(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     if (dashf("bin/utmp.ctl"))
         return system("bin/utmp.ctl reset");
-    SHM->UTMPbusystate=0;
+    require_utmp_shm();
+    UTMP->UTMPbusystate=0;
     utmpstatus(0, NULL);
     return 0;
 }
@@ -69,17 +72,18 @@ int utmpwatch(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     if (dashf("bin/utmp.ctl"))
         return system("bin/utmp.ctl watch");
+    require_utmp_shm();
     int     i;
     while( 1 ){
 	for( i = 0 ; i < TIMES ; ++i ){
 	    usleep(300);
-	    if( !SHM->UTMPbusystate )
+	    if( !UTMP->UTMPbusystate )
 		break;
 	    puts("busying...");
 	}
 	if( i == TIMES ){
 	    puts("reset!");
-	    SHM->UTMPbusystate = 0;
+	    UTMP->UTMPbusystate = 0;
 	}
     }
     return 0;
@@ -89,7 +93,8 @@ int utmpnum(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     if (dashf("bin/utmp.ctl"))
         return system("bin/utmp.ctl num");
-    printf("%d.0\n", SHM->UTMPnumber);
+    require_utmp_shm();
+    printf("%d.0\n", UTMP->UTMPnumber);
     return 0;
 }
 
@@ -150,9 +155,10 @@ int setglobal(int argc, char **argv)
 int listpid(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     int     i;
+    require_utmp_shm();
     for( i = 0 ; i < USHM_SIZE ; ++i )
-	if( SHM->uinfo[i].pid > 0 )
-	    printf("%d\n", SHM->uinfo[i].pid);
+	if( UTMP->uinfo[i].pid > 0 )
+	    printf("%d\n", UTMP->uinfo[i].pid);
     return 0;
 }
 
@@ -348,7 +354,6 @@ setup_shm(void)
 
     if (!SHM->loaded) {
         SHM->today_is[0] = '\0';
-        init_utmp_user();
         SHM->loaded = 1;
     }
 }
@@ -360,13 +365,8 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
         puts("resetting existing SHM in-place...");
         attach_SHM();
         if (SHM) {
-            SHM->UTMPbusystate = 0;
             SHM->Bbusystate = 0;
             SHM->Pbusystate = 0;
-            memset(SHM->uinfo, 0, sizeof(SHM->uinfo));
-            SHM->UTMPnumber = 0;
-            SHM->UTMPneedupdate = 0;
-            init_utmp_user();
             SHM->loaded = 0;
             SHM->today_is[0] = '\0';
         }
@@ -378,12 +378,21 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
     puts("setting up SHM...");
     setup_shm();
     attach_SHM();
-    init_utmp_user();
 
     puts("loading bcache...");
     reload_bcache();
 
-    /* utmp.svc is started via start_services() */
+    if (force_reset) {
+        // Retired, not cleared in-place: the sessions on it must end.
+        puts("retiring utmp SHM (sessions dropped)...");
+        if (!utmp_shm_reset())
+            puts("no utmp SHM; start_services starts utmp.svc.");
+        if (dashf("bin/utmp.ctl")) {
+            puts("restarting utmp.svc...");
+            if (system("bin/utmp.ctl restart >/dev/null") != 0)
+                fputs("utmp.svc did not restart; start_services starts it.\n", stderr);
+        }
+    }
 
     puts("\nstarting BBS services...");
     start_services();
@@ -405,7 +414,8 @@ int SHMrebuild_utmp(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     if (dashf("bin/utmp.ctl"))
         return system("bin/utmp.ctl rebuild");
-    printf("Rebuilding utmp_user table in-place from active sessions (%d online)...\n", SHM->UTMPnumber);
+    require_utmp_shm();
+    printf("Rebuilding utmp_user table in-place from active sessions (%d online)...\n", UTMP->UTMPnumber);
     init_utmp_user();
     puts("Done. utmp_user table rebuilt cleanly.");
     return 0;
@@ -482,9 +492,10 @@ int usermode(int argc GCC_UNUSED, char **argv GCC_UNUSED)
 {
     int     i, modes[MAX_MODES];
     memset(modes, 0, sizeof(modes));
+    require_utmp_shm();
     for( i = 0 ; i < USHM_SIZE ; ++i )
-	if( SHM->uinfo[i].userid[0] )
-	    ++modes[ (int)SHM->uinfo[i].mode ];
+	if( UTMP->uinfo[i].userid[0] )
+	    ++modes[ (int)UTMP->uinfo[i].mode ];
 
     for( i = 0 ; i < MODE_MAX ; ++i )
 	printf("%03d|%05d|%s\n", i, modes[i], ModeTypeTable[i]);
@@ -748,7 +759,7 @@ struct Cmd {
     {showglobal, "showglobal", "show GV1/GV2 variables"},
     {setglobal,  "setglobal",  "set a GV1/GV2 variable. Options: [-h: see full usage]"},
     {SHMinit,    "init",       "initialize: set up SHM, reload bcache, and start services"},
-    {SHMreset,   "reset",      "reset SHM in-place (wipe uinfo/utmp/uhash and re-initialize without recreating SHM)"},
+    {SHMreset,   "reset",      "reset SHM in-place and restart utmp.svc (a new utmp SHM: sessions dropped)"},
     {SHMrebuild_utmp, "rebuild_utmp", "rebuild utmp_user table in-place from active sessions without kicking users"},
     {NULL, NULL, NULL}
 };

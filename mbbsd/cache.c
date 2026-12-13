@@ -29,7 +29,7 @@ getnewutmpent(const userinfo_t * up)
     for (i = 0; i < USHM_SIZE; i++, p++) {
 	if (p == USHM_SIZE)
 	    p = 0;
-	uentp = &(SHM->uinfo[p]);
+	uentp = &(UTMP->uinfo[p]);
 	pid_t zero = 0;
 	if (__atomic_compare_exchange_n(&uentp->pid, &zero, up->pid,
 	                                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -50,7 +50,7 @@ apply_ulist(int (*fptr) (const userinfo_t *))
     register int    i, state;
 
     for (i = 0; i < USHM_SIZE; i++) {
-	uentp = &(SHM->uinfo[i]);
+	uentp = &(UTMP->uinfo[i]);
 	if (uentp->pid && (PERM_HIDE(currutmp) || !PERM_HIDE(uentp)))
 	    if ((state = (*fptr) (uentp)))
 		return state;
@@ -95,7 +95,7 @@ purge_utmp(userinfo_t * uentp)
     if (uslot >= 0)
         remove_from_utmp_user(uslot, uentp->person_id);
     memset(uentp, 0, sizeof(userinfo_t));
-    SHM->UTMPneedupdate = 1;
+    UTMP->UTMPneedupdate = 1;
 }
 
 void

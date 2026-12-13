@@ -245,6 +245,9 @@ attach_check_SHM(void)
     check_person_svc();
     bcache = SHM->bcache;
     board_rt_init();
+    // Not there before services start: callers re-check when needed.
+    attach_utmp_shm();
+    person_shm_ready();
 
     if (SHM->Ptouchtime == 0) {
         SHM->Ptouchtime = 1;
@@ -267,9 +270,9 @@ attach_SHM(void)
 int
 get_utmp_slot(const userinfo_t *uentp)
 {
-    if (!uentp)
+    if (!uentp || !UTMP)
         return -1;
-    return (int)(uentp - &SHM->uinfo[0]);
+    return (int)(uentp - &UTMP->uinfo[0]);
 }
 
 #ifdef CPU_STATS

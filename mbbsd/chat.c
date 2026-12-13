@@ -512,7 +512,7 @@ resolve_peer_userinfo(const chat_peer_t *p)
         return NULL;
 
     if (VALID_USHM_ENTRY(p->uslot)) {
-        userinfo_t *u = &SHM->uinfo[p->uslot];
+        userinfo_t *u = &UTMP->uinfo[p->uslot];
         if ((p->pid <= 0 || u->pid == p->pid) &&
             strcasecmp(u->userid, uid) == 0)
             return u;
@@ -908,7 +908,7 @@ talk_request(int sig GCC_UNUSED)
         move(0, 0);
         clrtoeol();
         const char *sender_name = VALID_USHM_ENTRY(talk_req_uslot) ?
-            SHM->uinfo[talk_req_uslot].userid :
+            UTMP->uinfo[talk_req_uslot].userid :
             (chat_peer_count > 0 ? chat_peers[0].userid : "");
         prints(ANSI_COLOR(33;41) "★%s" ANSI_COLOR(34;47) " [%s] %s " ANSI_RESET,
                sender_name, Cdatelite4(&now), "呼叫、呼叫，聽到請回答");
