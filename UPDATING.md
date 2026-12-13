@@ -594,6 +594,8 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 ---
 ## modlog: 舊禁言紀錄改為 modlog 格式
 
+> （註：此升級工具（`upgrade/convert_modlog_audit_mutes.py`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 從舊看板禁言歷史 (`muted.history`) 搬進 `modlog.audit` 的紀錄，改寫成 modlog 的格式，
 讓整份稽核紀錄格式一致。禁言名單的 (L) 會從 `modlog.audit` 挑出禁言紀錄，重新產生
 `boards/B/BOARD/muted.history` 來顯示 (`modlog.audit` 較新時才重做)，沒有轉換的舊紀錄也會照原樣列出。
@@ -610,6 +612,8 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 
 ---
 ## modlog: 看板管理紀錄
+
+> （註：此升級工具（`upgrade/migrate_muted_history_to_modlog.py`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 板主、小組長、站長在看板上的管理動作與看板設定變更，改記入看板目錄下的
 `modlog` (公開，板主可編輯) 與 `modlog.audit` (稽核紀錄，不可編輯)。

@@ -48,7 +48,7 @@ const (
 var modlogHead = regexp.MustCompile(`^(\d\d/\d\d/\d{4} \d\d:\d\d) (\S*) ?(.*)$`)
 
 // The actions of muting and unmuting (MODLOG_MUTE and MODLOG_UNMUTE of
-// mbbsd/acl.c, also what upgrade/convert_modlog_audit_mutes.py wrote).
+// mbbsd/acl.c).
 var (
 	muteAction   = regexp.MustCompile(`^暫停發言: (\S+) (\d+)天`)
 	unmuteAction = regexp.MustCompile(`^開放發言: (\S+) 原剩-?\d+天`)

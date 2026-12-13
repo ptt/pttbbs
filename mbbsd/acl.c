@@ -1242,8 +1242,7 @@ modlog_view(const char *bname, int secure)
 // The board mute history (FN_MUTED_HISTORY) is made from the audit record
 // (FN_MODLOG_AUDIT): only the records of muting and unmuting, colored like
 // the mute history used to be. It is made again when the audit record is
-// newer. Records from before the modlog (if not converted by
-// upgrade/convert_modlog_audit_mutes.py) are copied as they are.
+// newer.
 
 // The action of the modlog record started by line ("MM/DD/YYYY HH:MM role
 // action..."), or NULL if line does not start one.
@@ -1260,18 +1259,6 @@ modlog_record_action(const char *line)
     }
     p = strchr(line + sizeof(shape) - 1, ' ');
     return p ? p + 1 : NULL;
-}
-
-// Whether line starts a record of muting or unmuting from the mute history
-// before the modlog, e.g. "date ID 暫停 UID 發言，期限為 7 天" (colored).
-static bool
-is_legacy_mute_record(const char *line)
-{
-    char s[ANSILINELEN];
-
-    strlcpy(s, line, sizeof(s));
-    strip_control_sequence(s, s);
-    return strstr(s, " 發言，期限為 ") || strstr(s, " 的禁言限制 (距原期限");
 }
 
 // Writes the line of a record to out, with the account after the action
@@ -1342,9 +1329,8 @@ muted_history_update(const char *bname, char *path)
             muted_history_put(out, line,
                               mute ? MODLOG_MUTE ": " : MODLOG_UNMUTE ": ",
                               mute ? ANSI_COLOR(1;31) : ANSI_COLOR(1;32));
-        } else if ((keep = is_legacy_mute_record(line))) {
-            n++;
-            fputs(line, out);
+        } else {
+            keep = false;
         }
     }
     fclose(in);
