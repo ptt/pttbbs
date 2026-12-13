@@ -501,6 +501,8 @@ bin/mailbox.ctl verify
 ---
 ## digest: 看板文摘改放在精華區
 
+> （註：此升級工具（`upgrade/digest_to_gem`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 看板文摘不再是看板裡另一份清單 (`boards/B/BOARD/.Names` 和 `G.*` 複本)，
 而是看板精華區裡名為 `DIGEST` 的目錄「◆ [文摘]」：板主按 `g` 把文章複製進去
 (不再設 FILE_DIGEST)，`Tab` 直接進入這個目錄。
@@ -644,6 +646,8 @@ bin/mail.svc -h               # 其他選項（-zip-limit、-max-age ...）
 
 ---
 ## poll: Count npolls from the polls' control files
+
+> （註：此升級工具（`util/checkpolls`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 看板的投票數 `npolls`（`boardheader_t`）改為依各投票的 control 檔（`controlN`）
 重新計算，不再在舉辦、結算、取消投票時加減。舊程式會讓 npolls 跟實際的投票脫節，

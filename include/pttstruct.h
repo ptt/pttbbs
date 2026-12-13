@@ -203,7 +203,7 @@ typedef struct boardheader_t { /* 256 bytes */
     uint8_t lottery;		    /* BRD_LOTTERY_*; set from the ticket files */
     uint8_t petition_limit_logins;	    /* 連署 : 登入次數下限 */
     uint8_t petition_limit_badpost;	    /* 連署 : 劣文上限 */
-    time4_t deprecated_bupdate;     /* replaced by bnote, see upgrade/board_bnote.c */
+    time4_t deprecated_bupdate;     /* replaced by bnote; kept for layout */
     uint8_t fastcomment_pause;      /* 快速連推間隔 */
     uint8_t post_limit_logins;	    /* 發表文章 : 登入次數下限 */
     uint8_t post_limit_badpost;	    /* 發表文章 : 劣文上限 */

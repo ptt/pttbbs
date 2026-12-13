@@ -25,7 +25,7 @@ CPROG_WITH_UTIL := \
 	redir		permreport	setrole 	update_online \
 	addadmin	\
 	munin		useractive_munin	chkfnlen	manscan	\
-	check_moderators	showboard	checkpolls	pollreport	\
+	check_moderators	showboard	pollreport	\
 	checkgroups	\
 	$(END)
 
