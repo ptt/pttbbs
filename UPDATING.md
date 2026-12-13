@@ -8,6 +8,7 @@ This file is encoded in UTF-8.
 
 > [!NOTE]
 > - 最新的版本目前是放在 GitHub 上：[https://github.com/ptt/pttbbs](https://github.com/ptt/pttbbs)
+> - 每則記錄的標題都寫了它對應的 commit（push 之後附上 GitHub 連結）。比你目前執行的版本新的每一則都要做，由舊到新（由下往上）依序處理。
 > - `rXXXX` 的版號是 SVN 時代的，目前已沒有簡單方法對應回去。
 > - 升級時的檔案很多在 `upgrade/` 目錄底下，若是有 `*.c` 的，多半用 `make XXXX` 就可以編譯出來，如：
 >   ```bash
@@ -63,7 +64,9 @@ readmark.svc 上站時不再合併 `.brc3`，`readmark.ctl import-brc3` 和
 > - `etc/ziphome.exclude` 已經沒人讀，也可以刪掉。
 
 ---
-## nest.svc: 重新匯入看板管理紀錄，禁言紀錄有被禁言者與到期時間
+## 2026-12-11: [feat(nest): Import a board's modlog again](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)
+
+**nest.svc: 重新匯入看板管理紀錄，禁言紀錄有被禁言者與到期時間**
 
 nest.svc 的 modlog 裡，禁言紀錄（`mod_ban_from_community`）現在會記被禁言者與到期
 時間 `expires`；從 `modlog.audit` 匯入的舊紀錄也會從動作文字（「暫停發言: ID N天」
@@ -83,7 +86,9 @@ nest.ctl import-moderation --all --reset
 >   舊紀錄只記到分鐘，最多差不到一分鐘。reports 不受影響。
 
 ---
-## xchatd: 改聽 UNIX socket，不再用 SHM
+## 2026-12-11: [feat(xchatd): Trust mbbsd and drop SHM](https://github.com/ptt/pttbbs/commit/35adaedc875e73193e1652bc767257286de15d91)
+
+**xchatd: 改聽 UNIX socket，不再用 SHM**
 
 `xchatd` 預設改聽 `$BBSHOME/run/xchatd.sock`（`XCHATD_ADDR`，權限只限 BBS 帳號），
 不再開 TCP 3838；ipc.svc 的聊天室 bridge 也改連這個 socket。登入格式改成
@@ -99,7 +104,9 @@ make -C util install && make -C mbbsd install && make -C service/ipc install
 >   `/nick` 也只擋聊天室裡其他人的 ID。
 
 ---
-## build: `.o` 改放 `.obj/`，改了 header 會重新編譯用到它的程式（`-MMD -MP`）
+## 2026-12-11: [build: Keep objects in .obj, track header deps](https://github.com/ptt/pttbbs/commit/8c8157f187233d179158930657f0e6b98e4c6c86)
+
+**build: `.o` 改放 `.obj/`，改了 header 會重新編譯用到它的程式（`-MMD -MP`）**
 
 C 程式的 `.o` 不再跟 `.c` 放在一起，改放各目錄的 `.obj/`（例如 `mbbsd/.obj/board.o`，
 `util/.obj/util_var.o`）；util 和 upgrade 的程式也先編成 `.obj/` 裡的 `.o` 再 link。
@@ -117,7 +124,9 @@ make clean && make && make install
 自己的 Makefile 若連結 `util/util_var.o`，要改成 `util/.obj/util_var.o`。
 
 ---
-## readmark: 已讀記錄一定由 readmark.svc 保存（拿掉 brc 與 `CONFIG_READMARK`）
+## 2026-12-10: [feat(readmark): Make readmark.svc required](https://github.com/ptt/pttbbs/commit/e0f8b7c8dce63d0f989a4c6cdea1c14851d566b8)
+
+**readmark: 已讀記錄一定由 readmark.svc 保存（拿掉 brc 與 `CONFIG_READMARK`）**
 
 > （註：此升級工具（`readmark.ctl import-brc3`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -152,7 +161,9 @@ bin/readmark.ctl import-brc3 -all    # 舊 mbbsd 照跑；可以重跑，會合�
 >   不再接受。
 
 ---
-## board links: 看板連結改存 `.BRD.links`，不再使用 `.BRD` 的 `BRD_SYMBOLIC`
+## 2026-12-11: [refactor(board): Move board links out of .BRD](https://github.com/ptt/pttbbs/commit/d1df0f75dfc05e52c145777ad955f1f875fe9210)
+
+**board links: 看板連結改存 `.BRD.links`，不再使用 `.BRD` 的 `BRD_SYMBOLIC`**
 
 > （註：此升級工具（`upgrade/migrate_board_links`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -174,7 +185,11 @@ upgrade/migrate_board_links -w       # 寫出 .BRD.links 並清空舊 BRD_SYMBOL
 > - `BRD_SYMBOLIC` 與 `boardheader_t.deprecated_link_target` 均已標為停用。
 
 ---
-## poll: 看板投票改由 poll.svc 保存（`CONFIG_POLL_SVC`，預設關閉）
+## 2026-12-07: [feat(poll): Open new polls in poll.svc](https://github.com/ptt/pttbbs/commit/4e64d2ab184a879ecd831787a4b561618ca623b5)
+
+**poll: 看板投票改由 poll.svc 保存（`CONFIG_POLL_SVC`，預設關閉）**
+
+另見 [feat(poll): Post poll.svc reports with pollreport](https://github.com/ptt/pttbbs/commit/7bcbd075827cef489b0f9ad6f3257092dca41e46)
 
 開了 `CONFIG_POLL_SVC` 之後，新的看板投票存在 poll.svc（`service/poll`，SQLite，
 `$BBSHOME/db/poll.db/poll.sqlite3`），每人一票由資料庫保證，到截止時間由 poll.svc
@@ -202,7 +217,11 @@ bin/poll.svc                     # 先啟動，再換開了 CONFIG_POLL_SVC 的 
 > - `util/checkpolls` 只看檔案，poll.svc 有投票的看板會被它報成 npolls 太高。
 
 ---
-## 鎖文改為 FILE_HIDE：原文存進歷史，不再改名成 L.* / X.*
+## 2026-12-06: [refactor(bof): Hide posts with FILE_HIDE](https://github.com/ptt/pttbbs/commit/12655e0a1033d1509ad36bccf7a99471a1736425)
+
+**鎖文改為 FILE_HIDE：原文存進歷史，不再改名成 L.* / X.***
+
+另見 [feat(upgrade): Convert older locks to history](https://github.com/ptt/pttbbs/commit/8e76e636421f44db254fdfbcfa89027c47df2f6a)
 
 > （註：此升級工具（`upgrade/hide_locked_posts`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -234,7 +253,9 @@ upgrade/hide_locked_posts -w
 > - 被鎖的文章不能刪除、移除，`expire` 和批次刪除也會跳過，要先解除鎖定；它們會一直佔看板文章數。
 
 ---
-## 刪文保留記錄只看 SAFE_ARTICLE_DELETE_NUSER
+## 2026-12-06: [refactor: Keep tombstones by board readers alone](https://github.com/ptt/pttbbs/commit/731ff8f075c8db26ce2b0aba68ceab4f0d38d863)
+
+**刪文保留記錄只看 SAFE_ARTICLE_DELETE_NUSER**
 
 `CONFIG_SAFE_ARTICLE_DELETE` 拿掉了：刪文時要不要在 `.DIR` 留下「已刪除」的記錄
 （tombstone），只看看板當下的人數是否達到 `SAFE_ARTICLE_DELETE_NUSER`，預設從 2
@@ -247,14 +268,18 @@ upgrade/hide_locked_posts -w
 > - 板主刪文時按 R 改標題，照舊不論人數都會留。
 
 ---
-## nest: CONFIG_NEST 一定會開啟 CONFIG_MAILBOX
+## 2026-12-06: [feat(config): CONFIG_NEST turns on CONFIG_MAILBOX](https://github.com/ptt/pttbbs/commit/c32e2eba2e5c46e68dc3e53d6697922a090b9ab3)
+
+**nest: CONFIG_NEST 一定會開啟 CONFIG_MAILBOX**
 
 `CONFIG_NEST` 現在是全部改用服務的總開關，開了就一定也開 `CONFIG_MAILBOX`（信箱由
 mailbox.svc 保管）。還沒開 `CONFIG_MAILBOX` 的站，開 `CONFIG_NEST` 之前要先照下面
 "mailbox" 一節把信箱匯入 mailbox.svc；也可以只開 `CONFIG_MAILBOX`，先換信箱。
 
 ---
-## backup: keep 預設 14、verify 預設 1,15
+## 2026-12-05: [feat(svc): Keep 14 daily backups, verify 1,15](https://github.com/ptt/pttbbs/commit/2fbf7296f39d783f573664699572fc05aad877fb)
+
+**backup: keep 預設 14、verify 預設 1,15**
 
 `gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup`，`[backup]`
 沒寫時 `keep` 預設從 35 改成 14，`verify` 從 never 改成 `1,15` (每月 1 號與 15 號順便
@@ -262,7 +287,9 @@ mailbox.svc 保管）。還沒開 `CONFIG_MAILBOX` 的站，開 `CONFIG_NEST` �
 `keep` 的，下次 daily-backup 會把 `dest` 裡超過 14 份的 `daily-*` 清掉。更早的備份靠
 `bin/dailybackup.sh` 的每月封存 (`archive_months` 仍是 1)。
 
-## nest: 單一 engine 的 daily-backup 不再多一層 shard-0
+## 2026-12-03: [feat(nest): Copy a single engine to dest itself](https://github.com/ptt/pttbbs/commit/2a9faa3466e794dcebd573d5e4fb8c89646058d5)
+
+**nest: 單一 engine 的 daily-backup 不再多一層 shard-0**
 
 只有一個 engine 時，`nest.ctl daily-backup` 的 `dest` 副本從
 `backup/nest/shard-0/daily-*` 改成 `backup/nest/daily-*`，跟 gem、mailbox、readmark
@@ -277,7 +304,9 @@ mv backup/nest/shard-0/* backup/nest/ && rmdir backup/nest/shard-0
 沒搬的話 daily-backup 會報錯不備份（cron 會寄信），以免整份重新複製、舊的又永遠不會
 被清掉。
 
-## backup: latest 與每月封存
+## 2026-12-03: [feat(svc): Point latest at good backups, archive](https://github.com/ptt/pttbbs/commit/c2f627187abc7572eb277b0a1c9c9f9d25d3f67e)
+
+**backup: latest 與每月封存**
 
 `gem.ctl`、`nest.ctl`、`mailbox.ctl`、`readmark.ctl` 的 `daily-backup` 成功後，會把
 備份目錄（`dest` 與資料旁的 `backup/`）裡的 `latest` symlink 指到這次的備份；nest 要
@@ -291,7 +320,9 @@ hard link 的備份共用同一份檔案，壞一個就全壞；封存檔跟它�
 `dest` 不在 `backup/<svc>` 的話不會被封存。更新後 `make -C util install`，並把
 `etc/*.svc.conf` 的 `keep` 調大。
 
-## readmark: readmark.ctl daily-backup
+## 2026-12-03: [feat(readmark): Add readmark.ctl daily-backup](https://github.com/ptt/pttbbs/commit/ff558a9f415bffc6d722814ca6c78933edc52e77)
+
+**readmark: readmark.ctl daily-backup**
 
 有開 `CONFIG_READMARK` 的站，readmark.svc 的資料庫 (`db/readmark.db/`) 也跟
 mailbox、nest、gem 一樣每天備份：`readmark.svc.conf` 加上 `[backup]` (見
@@ -306,7 +337,9 @@ crontab -e                         # 50 4 * * *  bin/readmark.ctl daily-backup
 checkpoint 在 `db/readmark.db/backup/`，複製到 `dest`。還原時要連 wal-dir 裡的舊 WAL
 (`tmp/svc/readmark/*.log`) 一起刪掉，不然會被重放進去。
 
-## userlist: 名單記錄 firstlogin，不再通知過期板友
+## 2026-12-03: [feat(friend): Record firstlogin in user lists](https://github.com/ptt/pttbbs/commit/806ee59169f974f24fcb38d8ef27d926d79554cd)
+
+**userlist: 名單記錄 firstlogin，不再通知過期板友**
 
 > （註：此升級工具（`upgrade/stamp_user_lists`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -325,7 +358,9 @@ upgrade/stamp_user_lists
 沒有 firstlogin 的舊資料以名單檔的 mtime 判斷：帳號在名單最後修改之後才註冊的、
 或帳號已不存在的，直接移除；其餘補上目前的 firstlogin。
 
-## perl: 不再需要 perl
+## 2026-12-02: [build: Drop perl](https://github.com/ptt/pttbbs/commit/68d6776802a861baca5d7fa7d0652bdbfd185b3c)
+
+**perl: 不再需要 perl**
 
 剩下的 perl 都換掉或拿掉了：`util/dailybackup.pl` 改成 `util/dailybackup.sh`（檔名不變，不再備份已經沒有的 `man/boards`），
 產生 `include/var.h` 改用 `mk/parsevar.py`；`cleandir.pl`、`bbsenv.pl`、`boardlist`
@@ -336,13 +371,17 @@ crontab -e                 # bin/dailybackup.pl 改成 bin/dailybackup.sh
 rm -f bin/dailybackup.pl bin/LocalVars.pm bin/BBSFileHeader.pm bin/cleandir.pl bin/bbsenv.pl
 ```
 
-## SYSOP: 不能登入
+## 2026-12-03: [feat(util): Add addadmin and drop the SYSOP account](https://github.com/ptt/pttbbs/commit/89dea59a3385ce2603a81a0a05748946e9a1aac8)
+
+**SYSOP: 不能登入**
 
 `CONFIG_SYSOP_ACCOUNT` 移除了：`SYSOP` 帳號不再自動得到站長權限，也不能註冊、
 不能登入（這個名字保留給系統信件）。站長請用 `bin/addadmin <帳號>` 指定；還在用
 `SYSOP` 管站的話，更新前先把自己的帳號設為站長。
 
-## wmsg: 移除水球整理
+## 2026-12-03: [feat(mbbsd): Remove sorting wmsg logs](https://github.com/ptt/pttbbs/commit/e849f8374dbb2f4be92d49d7b8b55ab1ba1b630e)
+
+**wmsg: 移除水球整理**
 
 水球整理（信箱裡對「熱線記錄」按 `u`，依聊天對象一人一封寄出）移除了：它原本靠 cron
 跑的 `util/waterball.pl`，現在連同 mailer.svc 的 `WMSG` 一起拿掉。水球紀錄與「存入信箱」
@@ -355,7 +394,9 @@ rm -f bin/waterball.pl jobspool/water.*
 
 `pttbbs.conf` 的 `CONFIG_OUTJOBSPOOL` 不再使用，可以刪掉。
 
-## mailbox: 信件內容改由檔案快取提供，home 可以只留 .DIR
+## 2026-11-30: [feat(mbbsd): Read mails through the mailbox cache](https://github.com/ptt/pttbbs/commit/6ed385116a678f9d39101a7679dcd1b7f4de98f3)
+
+**mailbox: 信件內容改由檔案快取提供，home 可以只留 .DIR**
 
 信件檔（`home/<c>/<id>/M.*`）一封一個檔，佔的空間遠大於 mailbox.svc 的資料庫
 （ptt2：檔案 92G、資料庫 25G）。信件寄出後內容不會變，所以改成跟精華區一樣：
@@ -379,7 +420,9 @@ mailbox.ctl prune-files -all -j 8
 大一些。
 
 ---
-## gem: 精華區只由 gem.svc 保存 (拿掉 CONFIG_GEM)
+## 2026-11-30: [refactor(gem): Keep the gem areas only in gem.svc](https://github.com/ptt/pttbbs/commit/74023bbecba8ad1f774f9244a33050f4514440f9)
+
+**gem: 精華區只由 gem.svc 保存 (拿掉 CONFIG_GEM)**
 
 `CONFIG_GEM` 拿掉了：精華區一律由 gem.svc 保存，`mbbsd/announce.c` (直接讀寫 `man/`) 和
 `util/mandex` 都移除了，`shmctl init` 一定會啟動 gem.svc。還在用 `man/` 的站要先匯入：
@@ -397,7 +440,9 @@ bin/gem.ctl import-all -users       # 從 man/ 匯入看板、站台與個人信
 > - 匯入後 `man/` 不再使用；維護見 `service/gem/RUNBOOK.md`。
 
 ---
-## readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)
+## 2026-11-30: [feat(mbbsd): Use read marks with CONFIG_READMARK](https://github.com/ptt/pttbbs/commit/8b6d85bdca4e450d85f99776e95e8a9da9c0893b)
+
+**readmark: 已讀記錄可改用 readmark.svc 的 read marks (CONFIG_READMARK)**
 
 > （註：此升級工具（`readmark.ctl import-brc3`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -446,7 +491,9 @@ bin/readmark.ctl metrics                    # 看負載，再慢慢調高到 100
 > - 轉換完確認沒問題後，`.brc3` 和 `brcstore/` 可以刪除。
 
 ---
-## mailbox: mailbox.svc 改存 UTF-8、信箱綁定帳號 (資料庫 layout 3)
+## 2026-11-30: [feat(mailbox): Keep mails in UTF-8, by account](https://github.com/ptt/pttbbs/commit/500a1d54b384bc47cf96f221d1a81d0653ef76a1)
+
+**mailbox: mailbox.svc 改存 UTF-8、信箱綁定帳號 (資料庫 layout 3)**
 
 mailbox.svc 的資料庫改存 UTF-8 (跟 nest.svc 一樣，以後才能直接給 Lemmy)，已讀、標記等
 也改成獨立欄位，並記下每個信箱的計數。家目錄裡的 `.DIR` 和 `M.*` 照舊是 Big5；開了
@@ -476,7 +523,9 @@ bin/mailbox.ctl verify
 > - 確認沒問題後可以刪掉 `db/mailbox.db.old`。
 
 ---
-## tmp: 只放暫存檔；刪除的帳號、看板改放 purged/
+## 2026-11-30: [refactor: Keep only scratch files in tmp/](https://github.com/ptt/pttbbs/commit/9e5b9741771d6f529338c179b75720465e6be1c5)
+
+**tmp: 只放暫存檔；刪除的帳號、看板改放 purged/**
 
 `tmp/` 以前混著各 process 的暫存檔、快取和要留著的東西（被刪帳號的 home、
 被刪看板的 tgz、ussong），rotatelog 每週把整個 `tmp/` 打包。現在：
@@ -511,7 +560,9 @@ mount /home/bbs/tmp && findmnt /home/bbs/tmp
 ```
 
 ---
-## mailbox: 信箱改由 mailbox.svc 保管 (CONFIG_MAILBOX)
+## 2026-11-30: [feat(mbbsd): Change mailboxes through BoF](https://github.com/ptt/pttbbs/commit/31fa50584700f2bb68348af54eaa9b4309d098e2)
+
+**mailbox: 信箱改由 mailbox.svc 保管 (CONFIG_MAILBOX)**
 
 開了 `CONFIG_MAILBOX` 之後，信箱由新的 `mailbox.svc` 存在 `$BBSHOME/db/mailbox.db/`，
 `home/<c>/<id>/.DIR` 和 `M.*` 變成它的 cache，只有 mailbox.svc 會寫。mbbsd 和
@@ -537,7 +588,9 @@ bin/mailbox.ctl verify
 > - 維護速查見 `service/mailbox/RUNBOOK.md`。
 
 ---
-## digest: 看板文摘改放在精華區
+## 2026-11-30: [feat(gem): Move the board digest to the gem area](https://github.com/ptt/pttbbs/commit/c0ce95bf9670452a37374102d0de20a1984c0a7c)
+
+**digest: 看板文摘改放在精華區**
 
 > （註：此升級工具（`upgrade/digest_to_gem`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -559,7 +612,9 @@ make -C upgrade digest_to_gem
 > - 用 `#` 搜尋 AID 時，看板上找不到的文章 (包括舊文摘複本 `G.*` 的 AID) 若在看板文摘裡，會直接進入看板文摘並打開那篇。
 
 ---
-## mailer: mail.svc 改名為 mailer.svc
+## 2026-11-30: [refactor(mailer): Rename mail.svc to mailer.svc](https://github.com/ptt/pttbbs/commit/17737f528eedc8fa042d8bafa8105346247a8842)
+
+**mailer: mail.svc 改名為 mailer.svc**
 
 收寄站外信、打包私人資料的 `mail.svc` 改名為 `mailer.svc`（`service/mailer`），
 名字跟它做的事一致，也跟之後保管信箱的服務分開。socket、設定檔、spool、log 都跟著改名，
@@ -580,7 +635,9 @@ bin/mailer.svc                              # 或 bin/shmctl init
 > - `rotatelog.conf` 裡的 `log/mail.svc.log` 改成 `log/mailer.svc.log`。
 
 ---
-## lottery: 進行中的樂透清單 (X > T > L)，`util/openticket` 改為 `util/lottery`
+## 2026-11-29: [feat(mbbsd): List the lotteries in progress](https://github.com/ptt/pttbbs/commit/4cf130fcc3ba006d8b024482b1799338bf1c5193)
+
+**lottery: 進行中的樂透清單 (X > T > L)，`util/openticket` 改為 `util/lottery`**
 
 看板的 header 多了樂透標記 (`boardheader_t.lottery`，原本停用的連署文章篇數下限)，
 清單只看 SHM 裡有標記的看板。舉辦樂透時 mbbsd 設標記，開獎完清掉。
@@ -604,7 +661,9 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 >   `ticket.items` 又沒人下注的 `ticket.end` 改名為 `ticket.end.bad`。有人下注的不動。
 
 ---
-## anonid: 匿名管理編號的站台 key
+## 2026-11-14: [fix(bbs): Derive the anonymous ID from a site key, board and post day](https://github.com/ptt/pttbbs/commit/7a09d9b14bcc5eb0c61d3da62a622515c96d7db4)
+
+**anonid: 匿名管理編號的站台 key**
 
 文章資訊 (`Q`) 的「匿名管理編號」改用站台 key `etc/anonid.key` 計算：
 同一人同一天在同一個看板發的文，每個人看到的編號都一樣；沒有 key
@@ -616,7 +675,9 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 > - 讀不到 key 時 `Q` 會顯示「無法取得」，原因記在 `log/anonid.log`。
 
 ---
-## modlog: 舊禁言紀錄改為 modlog 格式
+## 2026-11-15: [feat(upgrade): Convert the old mute records in modlog.audit](https://github.com/ptt/pttbbs/commit/695816f905fdb5ac2b779c8c7d10723ef183715a)
+
+**modlog: 舊禁言紀錄改為 modlog 格式**
 
 > （註：此升級工具（`upgrade/convert_modlog_audit_mutes.py`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -635,7 +696,9 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 > - `--keep` 會把原檔留成 `modlog.audit.orig`；可重複執行，已轉換的不會再動。
 
 ---
-## modlog: 看板管理紀錄
+## 2026-11-10: [feat(upgrade): Move board muted.history to modlog.audit](https://github.com/ptt/pttbbs/commit/53ad724cb6503f4fda3967d6b063712b70efd096)
+
+**modlog: 看板管理紀錄**
 
 > （註：此升級工具（`upgrade/migrate_muted_history_to_modlog.py`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -655,7 +718,9 @@ bin/lottery -p 365 -a   # 連有板主的看板上、沒人下注的投注中樂
 > - 公開的 `modlog` 不會有舊紀錄，板主若需要可以自己把內容搬過去。
 
 ---
-## mail.svc: Mail service for bbsmail, outmail and Zip UserHome
+## 2026-11-06: [feat(mail): Integrate `mail.svc` into mbbsd](https://github.com/ptt/pttbbs/commit/0e6cb8ab65bd6087c659f95a1a22564182a7a59b)
+
+**mail.svc: Mail service for bbsmail, outmail and Zip UserHome**
 
 > 後來改名為 `mailer.svc`，見上面的 "mailer"；以下照當時的名稱。
 
@@ -687,7 +752,11 @@ bin/mail.svc -h               # 其他選項（-zip-limit、-max-age ...）
 ```
 
 ---
-## poll: Count npolls from the polls' control files
+## 2026-10-30: [fix(vote): Count bvote from the votes' control files](https://github.com/ptt/pttbbs/commit/8913a6b2433bde1a86f907e66bd0b17d2d8d4d5b)
+
+**poll: Count npolls from the polls' control files**
+
+另見 [refactor(poll): Rename the board vote to poll](https://github.com/ptt/pttbbs/commit/490bf5f2fd7ea0d2042736454cfcfbcb4c5e5ce8)
 
 > （註：此升級工具（`util/checkpolls`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -734,7 +803,9 @@ control 檔讀不到截止時間的，看它的修改時間。封存方式是把
 - `-v` 會列出所有有投票或 npolls 不為 0 的看板。BBSHOME 可以當最後一個參數指定。
 
 ---
-## board, cache: Migrate boardheader_t BM to numeric user_t index
+## 2026-10-26: [feat(board): Migrate BM to numeric user_t](https://github.com/ptt/pttbbs/commit/cc10b9cca7f7c65bbd8b2e00fc8b2a2a4ba8d1ab)
+
+**board, cache: Migrate boardheader_t BM to numeric user_t index**
 
 > （註：此升級工具（`upgrade/board_posttype_to_file`、`upgrade/migrate_board_moderators`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -774,7 +845,11 @@ shmctl reload
 注意若你原有使用，需要關站、重設SHM (`bbsctl ipcrm; shmctl init`) 或重開機
 
 ---
-## fileheader, board: Combine pad and recommend into int16_t rating
+## 2026-10-23: [refactor(fileheader_t): Extend recommend to rating](https://github.com/ptt/pttbbs/commit/b500faf76a46378beef152c59c66b43e5ec502e5)
+
+**fileheader, board: Combine pad and recommend into int16_t rating**
+
+另見 [feat(upgrade): Add dir_recommend_to_rating conversion tool](https://github.com/ptt/pttbbs/commit/bca34a369ed49b3a9453c3417f8cc32cc18cd511)
 
 > （註：此升級工具（`upgrade/dir_recommend_to_rating`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -800,7 +875,9 @@ make -C upgrade dir_recommend_to_rating
 已轉換的看板會自動略過以避免重複轉換。完成全站轉檔後再重啟 BBS 服務。
 
 ---
-## board, mbbsd: Move posttype to per-board files
+## 2026-10-02: [refactor(board): Move posttype to per-board file](https://github.com/ptt/pttbbs/commit/3de6ba6c2537d72ce252e279a6be8c54aa7ae701)
+
+**board, mbbsd: Move posttype to per-board files**
 
 > （註：此升級工具（`upgrade/board_posttype_to_file`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -811,7 +888,9 @@ make -C upgrade dir_recommend_to_rating
 `./upgrade/board_posttype_to_file`
 
 ---
-## board, cache: Split boardheader_t title
+## 2026-10-02: [refactor(board): Split boardheader_t title](https://github.com/ptt/pttbbs/commit/0d74c0b74957b3937bd532202603c71622ddd869)
+
+**board, cache: Split boardheader_t title**
 
 > （註：此升級工具（`upgrade/board_split_title`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
@@ -826,26 +905,34 @@ make -C upgrade dir_recommend_to_rating
 7 不變。 昇級時請先關閉所有舊的 `mbbsd` 與相關 daemon，執行
 `upgrade/board_split_title`, 再 `shmctl reload` 重載 cache 後重啟 BBS 服務。
 
-## shm, util, mbbsd: Replace sorted utmp with direct user session table
+## 2026-09-26: [shm, util, mbbsd: Replace sorted utmp with direct user session table](https://github.com/ptt/pttbbs/commit/082637f628574961b5eb7ad11a4290dfd91cf669)
+
+**shm, util, mbbsd: Replace sorted utmp with direct user session table**
 
 把原本 SHM->sorted 的 UTMP tables 改為以 UID 直接定址的反向查表（`utmp_user`）
 ，不需全表排序。這個 patch 需要關站停止所有舊的 `mbbsd`，砍掉執行中的
 `utmpsortd`（`killall -9 shmctl`）並重設 UTMP 的 SHM（`shmctl reset` 或
 `shmctl init`）。
 
-## read, bbs, search: Replace SR.* and refer with `search.svc`
+## 2026-09-26: [read, bbs, search: Replace SR.* and refer with `search.svc`](https://github.com/ptt/pttbbs/commit/5b5ea525ce7deddc39c5890d02871b68639b9f3f)
+
+**read, bbs, search: Replace SR.* and refer with `search.svc`**
 
 停用搜尋快取的 .DIR，改用獨立的 `search.svc` 管理。
 `*.svc` 在 `shmctl init` 時會被叫起來，但如果要不關站昇級，請記得
 要另外執行它。
 
-## bbs, cache: Replace .DIR.bottom with boardheader_t
+## 2026-09-26: [bbs, cache: Replace .DIR.bottom with boardheader_t](https://github.com/ptt/pttbbs/commit/27031078a21e3e332ad76214005b653dfc8c47f0)
+
+**bbs, cache: Replace .DIR.bottom with boardheader_t**
 
 把置底 `.DIR.bottom` 改成只追蹤 index, 用 AID 的方式記在 boardheader_t 內。
 請關站轉換(或起碼停掉所有舊 mbbsd)。轉換程式 `upgrade/dir_bottom_to_bh` 已移除，
 尚未轉換的站台請從 git 歷史 (27031078a) 取回使用。
 
-## service/friend, talk, bbs: Offload friend_online
+## 2026-09-26: [service/friend, talk, bbs: Offload friend_online](https://github.com/ptt/pttbbs/commit/ac36e788da05ae873962bcd9cc521e298b6b629b)
+
+**service/friend, talk, bbs: Offload friend_online**
 
 把好友的計算移出 mbbsd 之外，有點像加強版的 UTMPD。
 一樣因為是獨立的 `friend.svc`, 如果不重跑 `shmctl init` 請手動執行該 svc。
