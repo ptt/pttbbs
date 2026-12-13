@@ -58,7 +58,7 @@ kept, and saved at the end if readmark.svc answers by then.
 
 ```
 'm' userid 0x00 bid(u32 BE) -> a board (marks encoding)
-'p' userid                  -> published, bytes, brc (u32 LE each)
+'p' userid                  -> published, bytes (u32 LE each)
 'v'                         -> layout (u32 LE)
 ```
 
@@ -66,8 +66,8 @@ kept, and saved at the end if readmark.svc answers by then.
 the boards changed and a load is one prefix scan. The person row has the
 firstlogin of the account (`published`): a call with another one (the
 userid deleted and registered again) drops the marks of the old account
-first. `bytes` is the size of the boards; `brc` (the time of the old
-`.brc3` merged last) is no longer used but kept.
+first. `bytes` is the size of the boards. Rows written before have a
+third u32 (the time of the old `.brc3` merged last), which is ignored.
 
 The boards of the persons seen lately are kept in memory (`cache-users`,
 `cache-persons-mb`), as most logins are people back within the hour.

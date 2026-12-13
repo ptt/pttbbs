@@ -5,10 +5,9 @@
 // $BBSHOME/db/readmark.db/:
 //
 //	'm' userid 0x00 bid(u32 BE) -> a board (marks encoding)
-//	'p' userid                  -> published, bytes, brc (u32 LE each): the
-//	                               account's, the size of its boards, and
-//	                               (no longer used) the time of the .brc3
-//	                               merged last
+//	'p' userid                  -> published, bytes (u32 LE each): the
+//	                               account's and the size of its boards
+//	                               (older rows have a third u32, ignored)
 //	'v'                         -> layout (u32 LE)
 //
 // userid is lower case. A board is a row of its own so that a save merges
@@ -377,13 +376,11 @@ func personKey(id string) []byte { return append([]byte{'p'}, id...) }
 type person struct {
 	published uint32
 	bytes     int
-	brc       uint32 // unused, kept: an older readmark.svc reads it
 }
 
 func (p person) encode() []byte {
 	v := binary.LittleEndian.AppendUint32(nil, p.published)
-	v = binary.LittleEndian.AppendUint32(v, uint32(int32(p.bytes))) // -1: not known
-	return binary.LittleEndian.AppendUint32(v, p.brc)
+	return binary.LittleEndian.AppendUint32(v, uint32(int32(p.bytes))) // -1: not known
 }
 
 func decodePerson(v []byte) person {
@@ -393,9 +390,6 @@ func decodePerson(v []byte) person {
 	}
 	if len(v) >= 8 {
 		p.bytes = int(int32(binary.LittleEndian.Uint32(v[4:])))
-	}
-	if len(v) >= 12 {
-		p.brc = binary.LittleEndian.Uint32(v[8:])
 	}
 	return p
 }
