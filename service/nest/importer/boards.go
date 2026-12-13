@@ -120,10 +120,10 @@ func ReadBoardHeaders(path string) ([]*BoardHeader, error) {
 	return headers, nil
 }
 
-// IsCommunity reports whether the record is a board of its own: not an
-// empty (deleted) slot, and not a link to another board.
+// IsCommunity reports whether the record is a board: not an empty
+// (deleted) slot.
 func (bh *BoardHeader) IsCommunity() bool {
-	return bh.Name != "" && bh.Attr&model.BrdSymbolic == 0
+	return bh.Name != ""
 }
 
 func decodeBoardText(b []byte, isBig5 bool) string {
@@ -184,7 +184,7 @@ type ImportBoardsOptions struct {
 type ImportBoardsStats struct {
 	Records  int // records in .BRD
 	Upserted int // communities upserted (or that would be, in a dry run)
-	Skipped  int // empty slots and links
+	Skipped  int // empty slots
 	Failed   int // boards that could not be upserted (see Errors)
 	Errors   []string
 }

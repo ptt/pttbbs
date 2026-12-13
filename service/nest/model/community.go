@@ -18,7 +18,6 @@ const (
 	BrdHide             uint32 = 0x00000010 // BRD_HIDE: only members can see it
 	BrdAnonymous        uint32 = 0x00000040 // BRD_ANONYMOUS
 	BrdNoComments       uint32 = 0x00001000 // BRD_NO_COMMENTS
-	BrdSymbolic         uint32 = 0x00008000 // BRD_SYMBOLIC: a link to another board
 	BrdNoDownvote       uint32 = 0x00010000 // BRD_NO_DOWNVOTE
 	BrdRestrictedPost   uint32 = 0x00040000 // BRD_RESTRICTEDPOST: only members can post
 	BrdOver18           uint32 = 0x01000000 // BRD_OVER18

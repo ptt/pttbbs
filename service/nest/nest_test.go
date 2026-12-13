@@ -3018,8 +3018,7 @@ func TestServerSyncBoards(t *testing.T) {
 	}
 
 	// What was written while nest.svc was down: mirrored when it starts.
-	write(record("Alpha", "first", 0), make([]byte, importer.BoardHeaderSize),
-		record("Link", "a link", model.BrdSymbolic))
+	write(record("Alpha", "first", 0), make([]byte, importer.BoardHeaderSize))
 	sockPath := filepath.Join(tmpDir, "post.sock")
 	srv := daemon.NewServer(daemon.ServerConfig{
 		BBSHome: bbsHome, UnixSocket: sockPath, SyncBoardsAtStart: true,
@@ -3042,9 +3041,6 @@ func TestServerSyncBoards(t *testing.T) {
 	c, ok := st.Communities().GetByName("Alpha")
 	if !ok || c.Title != "first" || c.BID != 1 {
 		t.Fatalf("Alpha after start: %+v", c)
-	}
-	if _, ok := st.Communities().GetByName("Link"); ok {
-		t.Fatalf("a link became a community")
 	}
 
 	// Nothing changed: nothing is rewritten.

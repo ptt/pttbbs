@@ -44,7 +44,6 @@ func TestImportBoards(t *testing.T) {
 	brd = append(brd, boardRecord("Gossiping", "綜合", "◎[八卦] 八卦板", model.BrdOver18|model.BrdNoDownvote, 1,
 		[2]uint32{1, 1600000000}, [2]uint32{2, 1700000000}, [2]uint32{9, 1700000000})...)
 	brd = append(brd, make([]byte, BoardHeaderSize)...) // a deleted board
-	brd = append(brd, boardRecord("GossipLink", "綜合", "link", model.BrdSymbolic, 1)...)
 	if err := os.WriteFile(filepath.Join(tempDir, ".BRD"), brd, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,7 @@ func TestImportBoards(t *testing.T) {
 	users := fakeUsers{"sysop": {1, 1600000000}, "userB": {2, 1750000000}}
 	opts := ImportBoardsOptions{BBSHome: tempDir, IsBig5: true, Users: users, DryRun: true}
 	stats, err := ImportBoards(engine, opts)
-	if err != nil || stats.Records != 4 || stats.Upserted != 2 || stats.Skipped != 2 {
+	if err != nil || stats.Records != 3 || stats.Upserted != 2 || stats.Skipped != 1 {
 		t.Fatalf("dry run: %+v, %v", stats, err)
 	}
 	if len(engine.Communities().List()) != 0 {
@@ -87,9 +86,6 @@ func TestImportBoards(t *testing.T) {
 	}
 	if g, ok := engine.Communities().GetByName("LifeGroup"); !ok || !g.IsGroup {
 		t.Fatalf("group board: %+v", g)
-	}
-	if _, ok := engine.Communities().GetByName("GossipLink"); ok {
-		t.Fatalf("a link was imported as a community")
 	}
 
 	// A board renamed in .BRD without nest.svc fails alone.

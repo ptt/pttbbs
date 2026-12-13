@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,22 +11,20 @@ import (
 )
 
 // import-board --all imports the boards of .BRD that have posts of their
-// own: not empty slots, links (BRD_SYMBOLIC) or boards without .DIR.
+// own: not empty slots or boards without .DIR.
 func TestBoardsToImport(t *testing.T) {
 	bbsHome := t.TempDir()
-	record := func(name string, attr uint32) []byte {
+	record := func(name string) []byte {
 		b := make([]byte, brdRecordSize)
 		copy(b, name)
-		binary.LittleEndian.PutUint32(b[brdAttrOff:], attr)
 		return b
 	}
 	var brd []byte
 	for _, r := range [][]byte{
-		record("Alpha", 0),
+		record("Alpha"),
 		make([]byte, brdRecordSize), // deleted slot
-		record("Link", brdSymbolic),
-		record("Group", 0x8), // no .DIR
-		record("Beta", 0),
+		record("Group"),             // no .DIR
+		record("Beta"),
 	} {
 		brd = append(brd, r...)
 	}
@@ -35,7 +32,7 @@ func TestBoardsToImport(t *testing.T) {
 	if err := os.WriteFile(brdPath, brd, 0644); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Alpha", "Beta", "Link"} {
+	for _, name := range []string{"Alpha", "Beta"} {
 		dir := filepath.Join(bbsHome, "boards", name[:1], name)
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)

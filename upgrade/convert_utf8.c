@@ -666,9 +666,6 @@ handle_brd_file(const char *src_brd, const char *dest)
             continue;
         }
 
-        if (bh.brdattr & BRD_SYMBOLIC)
-            continue;
-
         char src_bdir[PATH_MAX];
         int n1 = snprintf(src_bdir, sizeof(src_bdir), "%s/boards/%c/%s",
                           src_root, bname[0], bname);

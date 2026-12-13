@@ -242,7 +242,7 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 #define BRD_NO_COMMENTS		0x00001000	/* 不可推薦 */
 #define BRD_ANGELANONYMOUS	0x00002000	/* 小天使可匿名 */
 #define BRD_BMCOUNT		0x00004000	/* 板主設定列入記錄 */
-#define BRD_SYMBOLIC		0x00008000	/* deprecated; see .BRD.links */
+#define BRD_SYMBOLIC		0x00008000	/* reserved, unused: was board links */
 #define BRD_NO_DOWNVOTE		0x00010000	/* 不可噓 */
 //#define BRD_LOCALSAVE		0x00020000	/* 預設 Local Save */
 #define BRD_RESTRICTEDPOST	0x00040000	/* 板友才能發文 */

@@ -87,7 +87,7 @@ main(int argc, char **argv)
         boardheader_t bh;
 
         if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0] ||
-            (bh.brdattr & (BRD_SYMBOLIC | BRD_GROUPBOARD)))
+            (bh.brdattr & BRD_GROUPBOARD))
             continue;
         scanned++;
         if (!has_moderators(&bh))

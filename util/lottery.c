@@ -466,8 +466,7 @@ check(int fix)
         char fn[PATHLEN];
         int want;
 
-        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0] ||
-            (bh.brdattr & BRD_SYMBOLIC))
+        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0])
             continue;
         if (lottery_draw_stuck(bh.brdname)) {
             printf("%s: a draw that died\n", bh.brdname);
@@ -586,8 +585,7 @@ prune(int days, int all_open, int dry)
         char tk[PATHLEN], end[PATHLEN], lock[PATHLEN], fn[PATHLEN];
         int fd, is_open;
 
-        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0] ||
-            (bh.brdattr & BRD_SYMBOLIC))
+        if (get_boardheader(&bh, bid) <= 0 || !bh.brdname[0])
             continue;
         setbfile(tk, bh.brdname, FN_TICKET);
         setbfile(end, bh.brdname, FN_TICKET_END);

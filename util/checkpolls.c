@@ -517,8 +517,7 @@ main(int argc, char **argv)
 
     while (read(brd_fd, &bh, sizeof(bh)) == sizeof(bh)) {
         bid++;
-        // links have no poll files of their own
-        if (!bh.brdname[0] || (bh.brdattr & BRD_SYMBOLIC))
+        if (!bh.brdname[0])
             continue;
         bh.brdname[sizeof(bh.brdname) - 1] = '\0';
         check_board(bid, &bh, verbose, &tot);

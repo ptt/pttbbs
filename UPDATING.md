@@ -118,6 +118,8 @@ bin/readmark.ctl import-brc3 -all    # 舊 mbbsd 照跑；可以重跑，會合�
 ---
 ## board links: 看板連結改存 `.BRD.links`，不再使用 `.BRD` 的 `BRD_SYMBOLIC`
 
+> （註：此升級工具（`upgrade/migrate_board_links`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 看板連結不再於 `.BRD` 建立假的 `boardheader_t`（`BRD_SYMBOLIC` 與 `~` 結尾板名），改存於獨立關聯表 `$BBSHOME/.BRD.links`（每行 `<group_bid>\t<target_bid>\t<created_at>`），並於 `sort_bcache()` 時直接整合進 `SHM->bchildren`（`BCHILDREN_MAGIC` 升為 `BCH2`）。
 
 群組長（`PERM_GROUP_LEAD`）對該群組有管理權限即可按 `L` 新增、按 `D` 刪除連結，列表中仍以 `＠` 標示連結列（且顯示真實板名、人數與未讀狀態）；看板本身的群組權限仍完全依主歸屬 `gid` 鏈決定。刪除看板或群組時會自動移除相關連結。

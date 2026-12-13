@@ -110,7 +110,7 @@ static void scan_and_clean_boards(uint8_t *user_roles, board_stats_t *stats,
         boardheader_t bh;
         if (get_boardheader(&bh, bid) <= 0)
             continue;
-        if (!bh.brdname[0] || (bh.brdattr & BRD_SYMBOLIC))
+        if (!bh.brdname[0])
             continue;
 
         stats->boards_scanned++;

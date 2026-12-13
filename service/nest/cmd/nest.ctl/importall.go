@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -17,18 +16,15 @@ import (
 )
 
 // Layout of boardheader_t (include/pttstruct.h) that import-board --all
-// reads: sizeof(boardheader_t), brdname[BRDNAME_SIZE] and brdattr.
+// reads: sizeof(boardheader_t) and brdname[BRDNAME_SIZE].
 const (
 	brdRecordSize = 256
 	brdNameLen    = 13
-	brdAttrOff    = 104
-	brdSymbolic   = 0x00008000 // BRD_SYMBOLIC: a link to another board
 )
 
 // boardsToImport returns the boards in the .BRD at brdPath that have posts
-// of their own to import, in .BRD order: not empty (deleted) slots, not
-// links to other boards (BRD_SYMBOLIC), and with a .DIR under
-// bbsHome/boards (group boards have none).
+// of their own to import, in .BRD order: not empty (deleted) slots, and
+// with a .DIR under bbsHome/boards (group boards have none).
 func boardsToImport(bbsHome, brdPath string) (boards, skipped []string, err error) {
 	data, err := os.ReadFile(brdPath)
 	if err != nil {
@@ -40,7 +36,7 @@ func boardsToImport(bbsHome, brdPath string) (boards, skipped []string, err erro
 		if i := strings.IndexByte(name, 0); i >= 0 {
 			name = name[:i]
 		}
-		if name == "" || binary.LittleEndian.Uint32(rec[brdAttrOff:])&brdSymbolic != 0 {
+		if name == "" {
 			continue
 		}
 		if !hasDir(bbsHome, name) {

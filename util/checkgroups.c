@@ -159,10 +159,6 @@ check(void)
             report(bid, "is in a loop of groups, through", gid, FIX_NONE);
         else if (!reaches_root(bid))
             unreachable++;
-
-        if (bh->brdattr & BRD_SYMBOLIC)
-            report(bid, "legacy BRD_SYMBOLIC in .BRD (run migrate_board_links); gid",
-                   gid, FIX_NONE);
     }
 
     // Check .BRD.links for broken or redundant entries.

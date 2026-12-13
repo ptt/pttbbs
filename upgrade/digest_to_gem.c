@@ -173,7 +173,7 @@ main(int argc, char **argv)
             return 1;
         }
         while (fread(&bh, sizeof(bh), 1, fp) == 1) {
-            if (!bh.brdname[0] || (bh.brdattr & BRD_SYMBOLIC))
+            if (!bh.brdname[0])
                 continue;
             convert_board(bh.brdname);
         }

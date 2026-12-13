@@ -634,8 +634,6 @@ delete_links_of(int bid)
     return removed;
 }
 
-#define MSG_LINK_BY_L "看板連結請在群組列表按 L 建立。"
-
 /* Checks, once m_mod_board()'s prompts are answered, that board bid, read as
  * bh before them, is still that board and that the user may still change it
  * with group mode `mode` (see groupop_may_edit()), saying why not. */
@@ -1035,10 +1033,8 @@ m_mod_board(char *bname)
 	clrtobot();
 	prints("\n【設定 [%s] 看板之屬性】\n", newbh.brdname);
 	newbh.brdattr = setperms(newbh.brdattr, str_permboard);
-	if (newbh.brdattr & BRD_SYMBOLIC) {
-	    newbh.brdattr &= ~BRD_SYMBOLIC;
-	    vmsg(MSG_LINK_BY_L);
-	}
+	// Reserved: older tools still skip boards with it.
+	newbh.brdattr &= ~BRD_SYMBOLIC;
 
 	getdata(b_lines - 1, 0, "請您確定(Y/N)？[Y]", genbuf, 4, LCECHO);
 	if ((*genbuf != 'n') && memcmp(&newbh, &bh, sizeof(bh))) {
@@ -1570,11 +1566,7 @@ m_newbrd(int whatclass, int recover)
 	move(1, 0);
 	clrtobot();
 	newboard.brdattr = setperms(newboard.brdattr, str_permboard);
-	// Only make_board_link() makes links, as in m_mod_board().
-	if (newboard.brdattr & BRD_SYMBOLIC) {
-	    newboard.brdattr &= ~BRD_SYMBOLIC;
-	    vmsg(MSG_LINK_BY_L);
-	}
+	newboard.brdattr &= ~BRD_SYMBOLIC; // reserved, as in m_mod_board()
 	move(1, 0);
 	clrtobot();
     }
