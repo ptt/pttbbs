@@ -145,20 +145,22 @@ show_ticket_data(char betname[MAX_ITEM][MAX_ITEM_SIZE],
     return count;
 }
 
-static unsigned
-current_ticket_generation(const char *direct)
+// Whether the lottery in ticket.items is valid and of generation gen.
+static int
+is_ticket_generation(const char *direct, unsigned gen)
 {
     FILE *fp;
     char genbuf[256];
-    unsigned gen = 0;
+    unsigned cur = 0;
+    int price = 0;
 
     SNPRINTF(genbuf, "%s/" FN_TICKET_ITEMS, direct);
     if ((fp = fopen(genbuf, "r"))) {
 	if (fgets(genbuf, sizeof(genbuf), fp))
-	    parse_ticket_header(genbuf, &gen);
+	    price = parse_ticket_header(genbuf, &cur);
 	fclose(fp);
     }
-    return gen;
+    return price && cur == gen;
 }
 
 // Serialize a buyer recording a bet against a BM installing or clearing a
@@ -239,24 +241,18 @@ append_ticket_record(const char *direct, int ch, int n, int count,
     // ticket.items, so a changed id (even one that reused the same price)
     // means the ticket would be settled by a different lottery than it was
     // bought in -- the caller refunds instead of recording it.
-    if (current_ticket_generation(direct) != paid_gen)
+    if (!is_ticket_generation(direct, paid_gen))
 	goto out;
 
     SNPRINTF(genbuf, "%s/" FN_TICKET_RECORD, direct);
 
-    if (!dashf(genbuf)) {
-	// Not creat(), which truncates: during a rolling restart an old
-	// binary may have just created and written it.
-	int cfd = open(genbuf, O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR);
-	if (cfd >= 0)
-	    close(cfd);
-    }
-
-    if (!(fp = fopen(genbuf, "r+")))
+    int dfd = open(genbuf, O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    if (dfd < 0)
 	goto out;
-    // ticket.data's own flock too, which is all binaries from before the
-    // board lock take: during a rolling restart they still buy.
-    flock(fileno(fp), LOCK_EX);
+    if (!(fp = fdopen(dfd, "r+"))) {
+	close(dfd);
+	goto out;
+    }
 
     // ticket.user only once ticket.data is open: a buyer listed there is
     // paid at the draw, so a refunded one must not be.
@@ -277,7 +273,7 @@ append_ticket_record(const char *direct, int ch, int n, int count,
 	fprintf(fp, "%lld ", ticket[i]);
     fflush(fp);
 
-    fclose(fp);  // and its flock
+    fclose(fp);
     ret = 0;
 out:
     unlock_ticket(lkfd);
@@ -919,10 +915,7 @@ hold_lottery(void)
 	why = "系統錯誤，無法舉辦樂透";
 	goto give_up;
     }
-    unsigned gen = arc4random();
-    if (!gen)
-	gen = 1;
-    fprintf(fp, "%d %u %" PRId64 "\n", form.price, gen,
+    fprintf(fp, "%d %u %" PRId64 "\n", form.price, arc4random(),
 	    endgamble ? (int64_t)time4_to_time(endgamble) : (int64_t)0);
     for (i = 0; i < MAX_ITEM; i++) {
 	if (form.items[i][0])
@@ -946,7 +939,6 @@ hold_lottery(void)
 
     // Go live under the lottery lock, with the abort signals blocked (no
     // input until the restore), so a disconnect can't leave it half done.
-    // Checked again: an older binary doesn't take the setup lock.
     char tkpath[PATHLEN];
     setbpath(tkpath, currboard);
     int tkfd = lock_ticket(tkpath);
@@ -956,12 +948,6 @@ hold_lottery(void)
     }
     sigset_t old_set;
     block_abort_signals(&old_set);
-    if (lottery_in_progress(currboard)) {
-	unlock_ticket(tkfd);
-	restore_abort_signals(&old_set);
-	why = "其他板主已在處理樂透，請稍後再試";
-	goto give_up;
-    }
     // No lottery is open, so no bet is recorded into these.
     setbfile(genbuf, currboard, FN_TICKET_RECORD);
     unlink(genbuf); // Ptt: 防堵利用不同id同時舉辦樂透
@@ -970,7 +956,7 @@ hold_lottery(void)
 
     setbfile(genbuf, currboard, FN_TICKET_ITEMS);
     /* Tim 控制CS, 以免正在玩的user把資料已經寫進來 */
-    // link() fails rather than replace a "ticket" an older binary just made.
+    // link() never replaces a ticket, should one be there.
     int live = (Rename(tmp, genbuf) == 0 && link(fn_setup, fn_ticket) == 0);
     /* 設定完才把檔名改過來 */
     if (live) {
@@ -1061,14 +1047,12 @@ lottery_entry_load(int bid, lottery_entry_t *e)
     setbfile(fn, bh->brdname, FN_TICKET_ITEMS);
     if (!(fp = fopen(fn, "r")))
 	return 0;
-    int64_t end = -1;
+    int64_t end = 0;
     if (fgets(line, sizeof(line), fp))
 	price = lottery_parse_header(line, NULL, &end);
     fclose(fp);
     if (!price)
 	return 0;
-    if (end < 0)
-	end = 0;
 
     setbpath(fn, bh->brdname);
     *e = (lottery_entry_t) {

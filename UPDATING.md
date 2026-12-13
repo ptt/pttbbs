@@ -15,6 +15,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## cleanup(lottery): Drop old header and lock guards
+
+**lottery: `ticket.items` 第一行一定要有三個欄位**
+
+看板樂透的 `ticket.items` 第一行（`價格 代號 截止時間`）少於三個欄位的，現在會被當成
+設定有誤，不能投注也不能開獎。更新前請先確認每個進行中的樂透都已是三個欄位，例如：
+
+```bash
+cd ~bbs && awk 'FNR==1 && NF<3 {print FILENAME}' boards/*/*/ticket.items
+```
+
+有印出的就把第一行補成三個欄位（沒有截止時間的話，截止時間寫 `0`）。
+
+---
 ## cleanup(readmark): Drop .brc3 import and merge
 
 **readmark: 拿掉 `.brc3` 的合併與 `readmark.ctl import-brc3`**

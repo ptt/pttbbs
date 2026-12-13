@@ -811,7 +811,7 @@ build_board_children(void)
         memmove(start + 1, start, sizeof(c->start[type]) - sizeof(*start));
         start[0] = 0;
     }
-    c->bnumber = SHM->Bnumber;
+    c->bnumber = SHM->Bnumber;  // older binaries rebuild if it differs
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     __atomic_store_n(&c->gen, gen + 1, __ATOMIC_RELEASE);
     __atomic_store_n(&c->magic, BCHILDREN_MAGIC, __ATOMIC_RELEASE);
@@ -835,8 +835,7 @@ board_children_raw(int gid, int type, int *out, int max)
 
     if (gid < 1 || gid > MAX_BOARD || type < 0 || type > 1)
         return 0;
-    if ((__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC ||
-         c->bnumber != SHM->Bnumber) &&
+    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC &&
         __sync_bool_compare_and_swap(&SHM->Bbusystate, 0, 1)) {
         build_board_children();
         SHM->Bbusystate = 0;

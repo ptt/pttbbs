@@ -1,7 +1,7 @@
 /*
  * The state of a board lottery, which is kept in files of the board
  * directory: ticket (open), ticket.end (closed, to draw) or ticket.end.lock
- * (being drawn), with ticket.items ("price [generation [end]]" and the
+ * (being drawn), with ticket.items ("price generation end" and the
  * items; end is when betting stops, 0 for never),
  * ticket.data (the tickets of each item) and ticket.user (the bets).
  *
@@ -20,8 +20,8 @@
 #include "cmsys.h"
 #include "common.h"
 
-// A draw that took longer than this is taken as dead (older draws take no
-// flock): a rename sets the ctime, so it counts from the draw's start.
+// A ticket.end.lock without a flock this old is a dead draw: the flock is
+// taken only after the rename (which sets the ctime) and the exec.
 #ifndef LOTTERY_DRAW_TIMEOUT
 #define LOTTERY_DRAW_TIMEOUT (60 * 60)
 #endif
@@ -36,28 +36,25 @@ lottery_price(const char *brdname)
     setbfile(fn, brdname, FN_TICKET_ITEMS);
     if (!(fp = fopen(fn, "r")))
         return 0;
-    if (!fgets(line, sizeof(line), fp) || sscanf(line, "%d", &price) != 1)
-        price = 0;
+    if (fgets(line, sizeof(line), fp))
+        price = lottery_parse_header(line, NULL, NULL);
     fclose(fp);
-    return (price >= LOTTERY_MIN_PRICE && price <= LOTTERY_MAX_PRICE) ?
-        price : 0;
+    return price;
 }
 
-/* Parses ticket.items' first line: returns the price, or 0 if it is missing
- * or out of range. *gen is 0 for a lottery from before generations, *end -1
- * for one from before end times were kept here (in .BRD). */
+/* Parses ticket.items' first line, "price gen end": returns the price, or 0
+ * if the line is broken or the price out of range. *end is 0 for no end. */
 int
 lottery_parse_header(const char *line, unsigned *gen, int64_t *end)
 {
     int price = 0;
     unsigned g = 0;
-    int64_t e = -1;
-    int n = sscanf(line, "%d %u %" SCNd64, &price, &g, &e);
+    int64_t e = 0;
 
-    if (n < 1)
+    if (sscanf(line, "%d %u %" SCNd64, &price, &g, &e) < 3)
         price = 0;
-    if (n < 3 || e < 0)
-        e = -1;
+    if (e < 0)
+        e = 0;
     if (gen)
         *gen = g;
     if (end)
@@ -72,7 +69,7 @@ time_t
 lottery_end(const boardheader_t *bh)
 {
     char fn[PATHLEN], line[STRLEN];
-    int64_t end = -1;
+    int64_t end = 0;
     FILE *fp;
 
     setbfile(fn, bh->brdname, FN_TICKET_ITEMS);

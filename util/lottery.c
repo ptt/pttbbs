@@ -23,10 +23,8 @@
  * the board cache: hold_lottery() marks a board before its lottery opens,
  * closing it marks it closed, and -o clears the mark after the draw. A
  * board is to be marked open (BRD_LOTTERY_OPEN) while it has ticket, and
- * closed while it has ticket.end or ticket.end.lock. The byte held an unused
- * petition limit before, so run -f once when upgrading, and again if the
- * marks are suspected to be wrong. Older mbbsd left a ticket.end without
- * ticket.items when a moderator was cut off setting up a lottery.
+ * closed while it has ticket.end or ticket.end.lock. Run -f if the marks
+ * are suspected to be wrong.
  */
 #define _UTIL_C_
 #include "bbs.h"
@@ -130,6 +128,7 @@ static int send_winner_mail(const char *userid, const char *title, const char *b
     return bof_bbs_mail_to(&hm, userid, BBSMNAME "±m¨é", title, FILE_READ);
 }
 
+// The item count, or 0 if ticket.items is missing or its header broken.
 static int load_ticket_items_data(const char *direct, char betname[MAX_ITEM][MAX_ITEM_SIZE], int *pPrice)
 {
     char genbuf[PATHLEN];
@@ -137,12 +136,13 @@ static int load_ticket_items_data(const char *direct, char betname[MAX_ITEM][MAX
     int i;
     int count = 0;
 
-    *pPrice = 100;
+    *pPrice = 0;
     snprintf(genbuf, sizeof(genbuf), "%s/" FN_TICKET_ITEMS, direct);
     if ((fp = fopen(genbuf, "r"))) {
-        if (fgets(genbuf, sizeof(genbuf), fp) && *genbuf)
-            *pPrice = atoi(genbuf);
-        for (i = 0; i < MAX_ITEM && fgets(betname[i], MAX_ITEM_SIZE, fp); i++) {
+        if (fgets(genbuf, sizeof(genbuf), fp))
+            *pPrice = lottery_parse_header(genbuf, NULL, NULL);
+        for (i = 0; *pPrice && i < MAX_ITEM &&
+             fgets(betname[i], MAX_ITEM_SIZE, fp); i++) {
             chomp(betname[i]);
             count++;
         }
@@ -195,11 +195,11 @@ draw(const char *board_name, int bet, const char *bm_userid)
     }
 
     char betname[MAX_ITEM][MAX_ITEM_SIZE] = {{0}};
-    int price = 100;
+    int price = 0;
     int count = load_ticket_items_data(path, betname, &price);
     if (count <= 0 || ((bet < 1 || bet > count) && bet != 99)) {
         if (count <= 0)
-            fprintf(stderr, "Error: no ticket items on board '%s'.\n", brdname);
+            fprintf(stderr, "Error: no valid ticket items on board '%s'.\n", brdname);
         else
             fprintf(stderr, "Error: invalid winning bet %d (valid: 1..%d, or 99 for refund).\n", bet, count);
         // Not drawn: to be drawn again, not left as a draw in progress.
