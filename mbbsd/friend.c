@@ -100,7 +100,8 @@ user_list_add(const char *fpath, const char *uident, const char *des,
 	}
 
 	uint32_t fl = 0;
-	get_user_firstlogin(t_uident, &fl);
+	if (get_user_firstlogin(t_uident, &fl) < 1 || !fl)
+	    return 0;
 	userlist_format(buf2, sizeof(buf2), t_uident, fl, buf);
 	file_append_entry(fpath, buf2);
 	return 1;

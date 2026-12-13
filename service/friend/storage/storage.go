@@ -75,12 +75,12 @@ func extractASCIIUserID(line []byte) string {
 
 // AccountCheck tells whether userid is still the account created at
 // firstlogin; list entries with a firstlogin it rejects (made for an earlier
-// account of the userid) are skipped. nil trusts every entry.
+// account of the userid) or with none are skipped. nil trusts every entry.
 var AccountCheck func(userid string, firstlogin uint32) bool
 
 // Entry is a line of a user list: "<userid>#<firstlogin> [description]";
-// FirstLogin is 0 on the lines from before it was recorded (a description
-// is after spaces, so a '#' there is not one).
+// FirstLogin is 0 on a line without one, which grants nothing (a
+// description is after spaces, so a '#' there is not one).
 type Entry struct {
 	UserID     string
 	FirstLogin uint32
@@ -121,7 +121,7 @@ func parseEntry(line []byte) (Entry, bool) {
 		return Entry{}, false
 	}
 	fl := parseFirstLogin(line)
-	if fl != 0 && AccountCheck != nil && !AccountCheck(id, fl) {
+	if AccountCheck != nil && (fl == 0 || !AccountCheck(id, fl)) {
 		return Entry{}, false
 	}
 	return Entry{UserID: id, FirstLogin: fl}, true

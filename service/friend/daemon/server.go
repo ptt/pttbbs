@@ -1913,7 +1913,7 @@ func (s *Service) hbflMemberLocked(b *BoardVisableCache, uid int) bool {
 		return false
 	}
 	fl := b.Firsts[uid]
-	return fl == 0 || storage.AccountCheck == nil || storage.AccountCheck(cur, fl)
+	return storage.AccountCheck == nil || (fl != 0 && storage.AccountCheck(cur, fl))
 }
 
 func (s *Service) HandleHBFLUser(uid int, userID string) Response {

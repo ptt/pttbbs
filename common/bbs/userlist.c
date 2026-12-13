@@ -7,7 +7,7 @@
  * of the same userid (registered again after it expired), which the entry
  * must not grant anything to. It is attached to the userid, which no older
  * line has (a description is after spaces, and may well start with '#').
- * Lines from before have no firstlogin and are trusted. */
+ * A line without a firstlogin grants nothing. */
 #include "cmbbs.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -57,7 +57,7 @@ userlist_valid(const char *userid, uint32_t firstlogin)
 
     if (get_user_firstlogin(userid, &cur) < 1)
         return 0;
-    return firstlogin == 0 || firstlogin == cur;
+    return firstlogin != 0 && firstlogin == cur;
 }
 
 void
@@ -65,13 +65,9 @@ userlist_format(char *buf, size_t sz, const char *userid, uint32_t firstlogin,
                 const char *desc)
 {
     size_t n;
-
     char id[IDLEN + 16];
 
-    if (firstlogin)
-        snprintf(id, sizeof(id), "%s#%u", userid, (unsigned)firstlogin);
-    else
-        snprintf(id, sizeof(id), "%s", userid);
+    snprintf(id, sizeof(id), "%s#%u", userid, (unsigned)firstlogin);
     snprintf(buf, sz, "%-13s %s", id, desc ? desc : "");
     for (n = strlen(buf); n > 0 && isspace((unsigned char)buf[n - 1]); n--)
         buf[n - 1] = '\0';

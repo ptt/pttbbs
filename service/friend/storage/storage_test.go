@@ -99,7 +99,7 @@ func TestFirstLoginEntries(t *testing.T) {
 	AccountCheck = func(id string, fl uint32) bool { return id != "bob" }
 	defer func() { AccountCheck = nil }()
 	got, err := LoadUserIDListFile(dir, "owner", "overrides")
-	if err != nil || len(got) != 2 || got[0] != "alice" || got[1] != "carol" {
-		t.Errorf("LoadUserIDListFile = %v, %v; want [alice carol]", got, err)
+	if err != nil || len(got) != 1 || got[0] != "alice" {
+		t.Errorf("LoadUserIDListFile = %v, %v; want [alice]", got, err)
 	}
 }
