@@ -302,6 +302,9 @@ func run() int {
 	case "reindex-comments":
 		return reindexComments(args[1:])
 
+	case "convert-hidden":
+		return convertHidden(args[1:])
+
 	case "sql":
 		return querySQL(args[1:])
 
@@ -1830,6 +1833,8 @@ Usage:
   nest.ctl search-posts [-community B] [-author U] [-since T] [-until T] [-days N] [-re RE] [-title-only] [-removed] [-sort S] [-limit N] [-page N] [-ids|-tsv] [keyword...]
   nest.ctl search-comments [-community B] [-author U] [-since T] [-until T] [-days N] [-re RE] [-removed] [-history] [-sort New|Old] [-limit N] [-page N] [-ids|-tsv] [keyword...]
   nest.ctl reindex-comments [-since T | -days N]   (backfills the comment time index for search-comments)
+  nest.ctl convert-hidden [start|stop|status] [--dry-run] [--wait] [--list]
+                                            (online: posts hidden before their text went into the history)
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)
   nest.ctl get <post>
   nest.ctl get-content <post> [file] [-big5]   (the content as kept, UTF-8; for overwrite-content)

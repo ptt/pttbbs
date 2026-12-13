@@ -67,6 +67,15 @@ func HiddenPostTextWith(content, body string) string {
 	return header + strings.TrimRight(body, "\n") + "\n"
 }
 
+// ShownContent is the content of p that readers may get: HiddenPostText
+// if p is hidden, even when an older lock kept the text.
+func (p *Post) ShownContent() string {
+	if p.Hidden {
+		return HiddenPostText(p.Content)
+	}
+	return p.Content
+}
+
 // IsHiddenPostText reports whether content is already HiddenPostText.
 func IsHiddenPostText(content string) bool {
 	return content == HiddenPostText(content)

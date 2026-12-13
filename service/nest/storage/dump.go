@@ -336,6 +336,9 @@ func dumpDir(dir string, enc *json.Encoder, names map[int64]string, filter map[i
 		key := model.EncodePostKey(id)
 		if bodies.SeekGE(key) && bytes.Equal(bodies.Key(), key) {
 			body := bodies.Value()
+			if p.Hidden { // even text an older lock kept
+				body = []byte(model.HiddenPostText(string(body)))
+			}
 			line.BodyLength = len(body)
 			line.InvalidUTF8 = !utf8.Valid(body)
 			if opts.Body {

@@ -75,6 +75,8 @@ type Server struct {
 	connsMu  sync.Mutex
 	conns    map[net.Conn]struct{}
 	handlers sync.WaitGroup
+
+	hiddenConv hiddenConversion
 }
 
 func NewServer(cfg ServerConfig, st storage.Storage) *Server {
@@ -843,7 +845,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			return
 		}
 		titleB := []byte(p.Title)
-		contentB := []byte(p.Content)
+		contentB := []byte(p.ShownContent())
 		conn.Write([]byte(fmt.Sprintf("OK %d %d %s %s %s %d %d %d %d %d %d %d %d\n",
 			p.ID, p.ParentID, p.Community, p.PostFile, p.CreatorName, p.CreatorID,
 			p.CreatedAt, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments,
@@ -864,7 +866,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			return
 		}
 		titleB := []byte(p.Title)
-		contentB := []byte(p.Content)
+		contentB := []byte(p.ShownContent())
 		conn.Write([]byte(fmt.Sprintf("OK %d %d %s %s %s %d %d %d %d %d %d %d %d\n",
 			p.ID, p.ParentID, p.Community, p.PostFile, p.CreatorName, p.CreatorID,
 			p.CreatedAt, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments,
@@ -916,6 +918,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	case "REINDEX_COMMENTS":
 		s.handleReindexComments(conn, parts)
+
+	case "BBS_CONVERT_HIDDEN_POSTS":
+		s.handleConvertHidden(conn, parts)
 
 	case "QUERY_SQL":
 		s.handleQuerySQL(conn, reader, parts)
@@ -1383,7 +1388,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 
 		if !noFile {
-			content := p.Content
+			content := p.ShownContent()
 			if content == "" && p.PostFile != "" && p.PostFile != "-" {
 				rawBytes := s.readDiskPostFile(community, postFile)
 				if len(rawBytes) > 0 {

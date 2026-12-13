@@ -21,6 +21,8 @@ type Storage interface {
 	// HidePost hides a post (what PTT calls locking it) or shows it again.
 	HidePost(postID uint64, hidden bool, editorName string, editorID model.PersonID) error
 	HidePostByCommunityFile(community, postFile string, hidden bool, editorName string, editorID model.PersonID) error
+	// ConvertHiddenPosts converts posts hidden before dbe073bd7, online.
+	ConvertHiddenPosts(ctx context.Context, dryRun bool, step func(ConvertHiddenStep)) error
 	CountPosts(community string) (int, error)
 	ListPostMeta(community string) ([]*model.Post, error)
 	SetPostMeta(community, postFile string, filemode, money int) error

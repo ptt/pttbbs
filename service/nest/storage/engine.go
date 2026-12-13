@@ -97,6 +97,7 @@ type Engine struct {
 	metaDB      *sql.DB
 	metaWriteMu sync.Mutex
 	repairMu    sync.Mutex // Repair's compare and write of a text
+	hideMu      sync.Mutex // HidePost and ConvertHiddenPosts: read, then write
 	// voteMu makes reading and writing a vote atomic, or two concurrent
 	// votes of one person would both count.
 	voteMu  sync.Mutex
@@ -700,6 +701,8 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 // again. Hiding keeps the content as a revision edited by editor and
 // leaves HiddenPostText; showing pops that revision back.
 func (e *Engine) HidePost(postID uint64, hidden bool, editorName string, editorID model.PersonID) error {
+	e.hideMu.Lock()
+	defer e.hideMu.Unlock()
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return err
@@ -712,11 +715,29 @@ func (e *Engine) HidePost(postID uint64, hidden bool, editorName string, editorI
 		return nil
 	}
 	// Older locks kept the content: credit whoever hid it then.
-	if hidden && p.Hidden && e.reg != nil && e.reg.Moderation() != nil {
-		if n, id, err := e.reg.Moderation().LastHider(p.CommunityID, postID); err == nil && n != "" {
-			editorName, editorID = n, model.PersonID(id)
+	if hidden && p.Hidden {
+		if n, id := e.lastHider(p); n != "" {
+			editorName, editorID = n, id
 		}
 	}
+	return e.hidePost(p, hidden, placeholder, editorName, editorID)
+}
+
+// lastHider returns who the modlog says last hid p ("" if unknown).
+func (e *Engine) lastHider(p *model.Post) (string, model.PersonID) {
+	if e.reg == nil || e.reg.Moderation() == nil {
+		return "", 0
+	}
+	n, id, err := e.reg.Moderation().LastHider(p.CommunityID, p.ID)
+	if err != nil {
+		return "", 0
+	}
+	return n, model.PersonID(id)
+}
+
+// hidePost is HidePost of p as read under e.hideMu.
+func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName string, editorID model.PersonID) error {
+	postID := p.ID
 	// Readers must not find the old text while it changes.
 	e.removePostFiles(p)
 
@@ -769,7 +790,7 @@ func (e *Engine) HidePost(postID uint64, hidden bool, editorName string, editorI
 		_ = e.historyDB.Delete(popped, pebble.Sync)
 	}
 	e.metaWriteMu.Lock()
-	_, err = e.metaDB.Exec(`UPDATE posts SET locked = ?, modified = ? WHERE id = ?`, boolToInt(hidden), p.Modified, postID)
+	_, err := e.metaDB.Exec(`UPDATE posts SET locked = ?, modified = ? WHERE id = ?`, boolToInt(hidden), p.Modified, postID)
 	e.metaWriteMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("hide post %d failed: %w", postID, err)

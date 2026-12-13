@@ -319,6 +319,9 @@ func (e *Engine) SearchPosts(q PostSearch) ([]*model.Post, error) {
 			return false
 		}
 		_, body, err := e.readPostRecord(p.ID)
+		if p.Hidden { // even text an older lock kept
+			body = model.HiddenPostText(body)
+		}
 		return err == nil && ok(p.Title+"\n"+body)
 	}
 	var found []*model.Post

@@ -16,6 +16,29 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(nest): Convert old hidden posts online
+
+**nest.svc: 轉換舊方式鎖定（隱藏）的文章，原文改存到編輯歷史**
+
+dbe073bd7 之前 nest.svc 鎖文只設 `locked`，原文還留在文章裡。新的 nest.svc 讀取時
+（`GET_POST`、`FETCH_POST_FILE`、`dump -body`、`search-posts`）已不再給出這些原文；
+換上新版 nest.svc 後請在開站時轉換一次，作法和重新鎖定一樣（原文存成一筆歷史，
+編輯者記成 modlog 裡最後鎖定的人，本文換成佔位文字並重新產生看板檔案）：
+
+```bash
+make -C service/nest install
+# 重開 nest.svc 後（開站時跑；可以中途停止，再 start 會接著做）
+nest.ctl convert-hidden start --dry-run   # 先列出要轉換的文章
+nest.ctl convert-hidden start
+nest.ctl convert-hidden status            # stop 可以暫停
+```
+
+> - 只讀 `meta.sqlite3` 的 metadata 掃過所有文章（4800 萬篇約數分鐘到十幾分鐘），
+>   只有被鎖的文章才讀內容。做完再 start 會從頭重掃，重跑也安全。
+> - 正在 `lock-community`（例如 restore）的看板會跳過（status 的 skipped），解鎖後再跑一次。
+> - 退回舊版 nest.svc 沒問題：轉換過的文章就是新方式鎖定的格式。
+
+---
 ## 2026-12-13: [cleanup(poll): Drop file polls and CONFIG_POLL_SVC](https://github.com/ptt/pttbbs/commit/c6db5f488a08e0c830c087245666baac87f15b0f)
 
 **poll: 拿掉檔案投票與 `CONFIG_POLL_SVC`，投票一律存在 poll.svc**
