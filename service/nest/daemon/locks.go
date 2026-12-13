@@ -28,7 +28,7 @@ var (
 		"CREATE_POST_LIKE_FILE": {1}, "CREATE_POST_LIKE": {1}, "RESET_POST_SCORE_FILE": {1},
 		"SET_META_FILE": {1}, "EDIT_POST_FILE": {1}, "EDIT_POST_TITLE_FILE": {1},
 		"EDIT_COMMENT_FILE": {1}, "PURGE_POST_FILE": {1}, "DELETE_POST_FILE": {1},
-		"REMOVE_POST_FILE": {1}, "HIDE_POST_FILE": {1}, "LOCK_POST_FILE": {1},
+		"REMOVE_POST_FILE": {1}, "HIDE_POST_FILE": {1},
 		"RECOVER_POST_FILE":   {1},
 		"DELETE_COMMENT_FILE": {1}, "REMOVE_COMMENT_FILE": {1}, "RECOVER_COMMENT_FILE": {1},
 		"CHECK_CROSSPOST": {3}, "CROSSPOST": {1, 3},
@@ -38,7 +38,7 @@ var (
 	}
 	lockPostArg = map[string]bool{
 		"EDIT_POST": true, "SET_POST_CONTENT": true, "EDIT_POST_TITLE": true, "PURGE_POST": true,
-		"DELETE_POST": true, "REMOVE_POST": true, "HIDE_POST": true, "LOCK_POST": true,
+		"DELETE_POST": true, "REMOVE_POST": true, "HIDE_POST": true,
 		"RECOVER_POST": true,
 	}
 	lockCommentArg = map[string]bool{

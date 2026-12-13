@@ -2075,10 +2075,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
-	case "HIDE_POST", "LOCK_POST":
+	case "HIDE_POST":
 		// HIDE_POST <post_id> <1|0> [<mod_name> <mod_id>]: hides a post
 		// (what PTT calls locking it) or shows it again; the moderator is
-		// the editor of the revision kept. LOCK_POST is its older name.
+		// the editor of the revision kept.
 		if len(parts) < 3 {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
 			return
@@ -2095,7 +2095,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte("OK\n"))
 
-	case "HIDE_POST_FILE", "LOCK_POST_FILE":
+	case "HIDE_POST_FILE":
 		// HIDE_POST_FILE <community> <post_file> <1|0> [<mod_name> <mod_id>]
 		if len(parts) < 4 {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
