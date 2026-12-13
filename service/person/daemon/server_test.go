@@ -65,10 +65,12 @@ type fakeAccounts struct {
 	role         uint32 // the last SetRole
 	notAuthority bool   // person_svc 0
 	shm          map[uint32]bool
+	shmSeen      map[uint32]bool // put or removed since ShmMake
 	shmReady     bool
 	shmRemoved   []uint32
 	shmRenamed   string
 	settings     map[uint32]store.Settings
+	onFill       func() // called by ShmFill, as if during the scan
 	extra        map[uint32]store.Extra
 }
 
@@ -118,20 +120,51 @@ func (f *fakeAccounts) Capacity() int { return f.capacity }
 func (f *fakeAccounts) Count() int    { return len(f.recs) }
 
 func (f *fakeAccounts) ShmMake(capacity int) error {
-	f.shm = map[uint32]bool{}
+	if f.shm == nil {
+		f.shm = map[uint32]bool{}
+	}
+	f.shmSeen = map[uint32]bool{}
 	return nil
 }
 func (f *fakeAccounts) ShmPut(rec []byte) error {
 	if f.shm != nil {
-		f.shm[fakeParse(rec).PersonID] = true
+		id := fakeParse(rec).PersonID
+		f.shm[id] = true
+		if f.shmSeen != nil {
+			f.shmSeen[id] = true
+		}
 	}
 	return nil
+}
+func (f *fakeAccounts) ShmFill(rec []byte) error {
+	if f.onFill != nil {
+		f.onFill()
+	}
+	if f.shmSeen[fakeParse(rec).PersonID] {
+		return nil
+	}
+	return f.ShmPut(rec)
 }
 func (f *fakeAccounts) ShmReady()  { f.shmReady = true }
 func (f *fakeAccounts) ShmRetire() { f.shm, f.shmReady = nil, false }
 func (f *fakeAccounts) ShmRemove(id uint32) {
 	f.shmRemoved = append(f.shmRemoved, id)
 	delete(f.recs, id) // as person.db drops its record
+	delete(f.shm, id)
+	if f.shmSeen != nil {
+		f.shmSeen[id] = true
+	}
+}
+func (f *fakeAccounts) ShmPrune() int {
+	n := 0
+	for id := range f.shm {
+		if !f.shmSeen[id] {
+			delete(f.shm, id)
+			n++
+		}
+	}
+	f.shmSeen = nil
+	return n
 }
 func (f *fakeAccounts) ShmRename(id uint32, to string) { f.shmRenamed = to }
 
@@ -210,9 +243,14 @@ func (f *fakeAccounts) ids() []uint32 {
 	return ids
 }
 
+// Scan reads a snapshot, as a Pebble iterator does.
 func (f *fakeAccounts) Scan(fn func(uint32, []byte) error) error {
+	snap := map[uint32][]byte{}
+	for id, r := range f.recs {
+		snap[id] = append([]byte(nil), r...)
+	}
 	for _, id := range f.ids() {
-		if err := fn(id, append([]byte(nil), f.recs[id]...)); err != nil {
+		if err := fn(id, snap[id]); err != nil {
 			return err
 		}
 	}
@@ -548,5 +586,36 @@ func TestRequestOnce(t *testing.T) {
 	s.once(&out, "TRANSFER", "r1", insufficient, func() (string, error) { return "x", nil })
 	if out.String() != "OK 1\nx" {
 		t.Fatalf("other command: %q", out.String())
+	}
+}
+
+func TestBuildShmWhileChanged(t *testing.T) {
+	s, f, _ := newServer(t, 5)
+	for _, n := range []string{"a", "b", "c"} {
+		if _, err := s.Register(fakeRec(n, 100), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.shm = map[uint32]bool{1: true, 2: true, 3: true, 9: true} // 9: gone
+	once := false
+	f.onFill = func() {
+		if once {
+			return
+		}
+		once = true
+		// During the scan: one registers, one is purged.
+		if _, err := s.Register(fakeRec("d", 200), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Purge(3, "c"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.BuildShm(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[uint32]bool{1: true, 2: true, 4: true}
+	if fmt.Sprint(f.shm) != fmt.Sprint(want) {
+		t.Fatalf("SHM %v, want %v", f.shm, want)
 	}
 }

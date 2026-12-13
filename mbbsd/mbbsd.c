@@ -4,6 +4,7 @@
 #include <sys/wait.h>
 #include <netinet/tcp.h>
 #include <execinfo.h>
+#include <poll.h>
 
 #ifdef __linux__
 #    include <sys/prctl.h>
@@ -760,6 +761,9 @@ load_current_user(const char *uid)
     return 1;
 }
 
+#define MSG_PERSON_UNAVAILABLE \
+    ANSI_COLOR(1;31) "帳號系統維護中，暫時無法登入，請稍後再試。" ANSI_RESET
+
 /* person.svc checks the password and 2FA, sharing the failures of the
  * account with the web: 1 ok, 0 a wrong password, -1 a failed 2FA, -2 the
  * account locked or person.svc not answering (told here). */
@@ -804,7 +808,7 @@ person_login(int lineno, char *passbuf)
     move(lineno + 1, 0); clrtoeol();
     outs(strcmp(err, "bbs_account_locked") == 0 ?
          ANSI_COLOR(1;31) "密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。" ANSI_RESET :
-         ANSI_COLOR(1;31) "帳號系統維護中，暫時無法登入，請稍後再試。" ANSI_RESET);
+         MSG_PERSON_UNAVAILABLE);
     return -2;
 }
 
@@ -892,11 +896,16 @@ login_query(char *ruid)
 	} else if (is_validuserid(uid)) {
 	    /* normal user */
 
-            int valid_user = 1;
+            int valid_user = 1, unavailable = 0;
 
             /* load the user record */
-            if (initcuser(uid) < 1 || !cuser.userid[0])
+            if (initcuser(uid) < 1 || !cuser.userid[0]) {
                 valid_user = 0;
+                // In the person SHM (or no SHM) but not read: person.svc
+                // failed, which is not a wrong password.
+                unavailable = !person_shm_ready() ||
+                    person_shm_find_name(uid, NULL) != 0;
+            }
 
             /* ask user for password, even the user does not exists. */
 	    getdata(21, 0, MSG_PASSWD,
@@ -910,7 +919,10 @@ login_query(char *ruid)
 	    clrtoeol();
 
             int ok;
-            if (!valid_user)
+            if (unavailable) {
+                outs(MSG_PERSON_UNAVAILABLE);
+                ok = -2;
+            } else if (!valid_user)
                 ok = 0;
             else
                 ok = person_login(21, passbuf);
@@ -974,6 +986,9 @@ setup_utmp(int mode)
     uinfo.invisible = (cuser.invisible % 2) && (!HasUserPerm(PERM_VIOLATELAW));
     uinfo.chatmsg	    = CHATMSG_NORMALIZE(cuser.chatmsg);
 
+    // Our entry stays in this utmp SHM; a new one ends the session.
+    require_utmp_shm();
+    utmp_shm_follow = 0;
     getnewutmpent(&uinfo);
 
     //////////////////////////////////////////////////////////////////
@@ -981,7 +996,7 @@ setup_utmp(int mode)
     //////////////////////////////////////////////////////////////////
 
     currmode = MODE_STARTED;
-    SHM->UTMPneedupdate = 1;
+    UTMP->UTMPneedupdate = 1;
 
     mbs_sanitize(currutmp->nickname, sizeof(currutmp->nickname));
 
@@ -1161,7 +1176,7 @@ user_login(void)
 
     refresh();
 
-    nowusers = SHM->UTMPnumber;
+    nowusers = UTMP->UTMPnumber;
     int cur_max = __atomic_load_n(&SHM->max_user, __ATOMIC_ACQUIRE);
     while (nowusers > cur_max) {
 	if (__atomic_compare_exchange_n(&SHM->max_user, &cur_max, nowusers,
@@ -1425,6 +1440,13 @@ static int      check_ban_and_load(int fd, struct ProgramOption *option,
                                    BanIpList *list, IPv4 addr,
                                    const char *override_ip);
 
+// Without the utmp or person SHM (utmp.svc, person.svc down) nobody can log in.
+#define MSG_NOSHM "系統維護中, 請稍後再來\r\n"
+#define CHECK_NOSHM (-2)        /* check_ban_and_load(): no SHM */
+// Refused connections stay open a while: closed at once, clients reconnect.
+#define REFUSE_HOLD_SECS 5
+#define REFUSE_HOLD_MAX  256
+
 static void init(void)
 {
     start_time = time(NULL);
@@ -1676,6 +1698,24 @@ bool parse_argv(int argc, char *argv[], struct ProgramOption *option)
     return true;
 }
 
+// A listener without utmp.svc or person.svc would take connections and
+// refuse every login: wait a little for them at start (shmctl init does
+// not wait for person.svc to build its SHM), else exit as without SHM.
+static void
+require_services_at_start(void)
+{
+    for (int i = 0; i < 30; i++) {
+        if (utmp_shm_ready() && person_shm_ready() && person_svc_ping() == 0)
+            return;
+        sleep(1);
+        utmp_shm_retry();
+        person_shm_retry();
+    }
+    fprintf(stderr, "utmp.svc or person.svc is not up (%s): exit.\n",
+            person_svc_last_error());
+    exit(1);
+}
+
 int
 main(int argc, char *argv[], char *envp[])
 {
@@ -1692,6 +1732,8 @@ main(int argc, char *argv[], char *envp[])
     initsetproctitle(argc, argv, envp);
 
     attach_SHM();
+    if (option->daemon_mode)
+	require_services_at_start();
 
     if (!option->daemon_mode)
 	oklogin = shell_login (argv[0], option);
@@ -1701,6 +1743,16 @@ main(int argc, char *argv[], char *envp[])
 	oklogin = daemon_login(argv[0], option);
 
     if (!oklogin) {
+	free_program_option(option);
+	return 0;
+    }
+
+    // The listener's failed tries (inherited) must not delay ours.
+    utmp_shm_retry();
+    person_shm_retry();
+    if (!utmp_shm_ready() || !person_shm_ready()) {
+	write(1, MSG_NOSHM, sizeof(MSG_NOSHM) - 1);
+	sleep(REFUSE_HOLD_SECS);
 	free_program_option(option);
 	return 0;
     }
@@ -1909,6 +1961,8 @@ daemon_login(char *argv0, struct ProgramOption *option)
 #endif
     BanIpList      *banip = NULL;
     struct sockaddr_in xsin;
+    struct { int fd; time_t until; } held[REFUSE_HOLD_MAX];
+    int             nheld = 0;
     xsin.sin_family = AF_INET;
 
     /* setup standalone */
@@ -1967,6 +2021,25 @@ daemon_login(char *argv0, struct ProgramOption *option)
 
     /* main loop */
     while( 1 ){
+	// Wake at least once a second to let held connections go.
+	if (nheld) {
+	    struct pollfd pfd = { .fd = msock, .events = POLLIN };
+	    time_t t;
+	    int i, j;
+
+	    poll(&pfd, 1, 1000);
+	    t = time(NULL);
+	    for (i = j = 0; i < nheld; i++) {
+		if (held[i].until <= t)
+		    close(held[i].fd);
+		else
+		    held[j++] = held[i];
+	    }
+	    nheld = j;
+	    if (!(pfd.revents & POLLIN))
+		continue;
+	}
+
 	len_of_sock_addr = sizeof(xsin);
 	if ( (csock = accept(msock, (struct sockaddr *)&xsin,
 			(socklen_t *)&len_of_sock_addr)) < 0 ) {
@@ -1978,6 +2051,15 @@ daemon_login(char *argv0, struct ProgramOption *option)
         overloading = check_ban_and_load(csock, option, banip,
                                          xsin.sin_addr.s_addr,
                                          NULL);
+	if (overloading == CHECK_NOSHM) {
+	    if (nheld == REFUSE_HOLD_MAX) {
+		close(held[0].fd);
+		memmove(held, held + 1, sizeof(held[0]) * --nheld);
+	    }
+	    held[nheld].fd = csock;
+	    held[nheld++].until = time(NULL) + REFUSE_HOLD_SECS;
+	    continue;
+	}
 #if OVERLOADBLOCKFDS
 	if( (!overloading && nblocked) ||
 	    (overloading && nblocked == OVERLOADBLOCKFDS) ){
@@ -2014,6 +2096,9 @@ daemon_login(char *argv0, struct ProgramOption *option)
     setproctitle("%s: ...login wait... ", margs);
 #endif
     close(msock);
+    // Not the session's: they would stay open as long as it does.
+    while (nheld > 0)
+	close(held[--nheld].fd);
     dup2(csock, 0);
     close(csock);
     dup2(0, 1);
@@ -2028,7 +2113,8 @@ daemon_login(char *argv0, struct ProgramOption *option)
 
 /*
  * check if we're banning login and if the load is too high. if login is
- * permitted, return 0; else return -1; approriate message is output to fd.
+ * permitted, return 0; else CHECK_NOSHM without the SHMs, or -1; approriate
+ * message is output to fd.
  */
 static int
 check_ban_and_load(int fd, struct ProgramOption *option,
@@ -2039,6 +2125,7 @@ check_ban_and_load(int fd, struct ProgramOption *option,
     static int      overload = 0;	/* overload or banned, update every 1
 					 * sec  */
     static int      banned = 0;
+    static int      noshm = 0;
 
     if (banip) {
         const char *msg = override_ip ? in_banip_list(banip, override_ip) :
@@ -2060,13 +2147,16 @@ check_ban_and_load(int fd, struct ProgramOption *option,
     if ((time(0) - time4_to_time(chkload_time)) > 1) {
 	overload = 0;
 	banned = 0;
+	noshm = !utmp_shm_ready() || !person_shm_ready();
 
-	if(cpuload(NULL) > MAX_CPULOAD)
+	if (noshm)
+	    ;
+	else if(cpuload(NULL) > MAX_CPULOAD)
 	    overload = 1;
-	else if (SHM->UTMPnumber >= MAX_ACTIVE ||
+	else if (UTMP->UTMPnumber >= MAX_ACTIVE ||
 		 (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
 		  SHM->GV1.e.dymaxactive > 2000 &&
-		  SHM->UTMPnumber >= SHM->GV1.e.dymaxactive)) {
+		  UTMP->UTMPnumber >= SHM->GV1.e.dymaxactive)) {
 	    __atomic_fetch_add(&SHM->GV1.e.toomanyusers, 1, __ATOMIC_RELAXED);
 	    overload = 2;
 	} else if(!access(BBSHOME "/" BAN_FILE, R_OK))
@@ -2083,7 +2173,9 @@ check_ban_and_load(int fd, struct ProgramOption *option,
         overload = 0;
 #endif
 
-    if(overload == 1)
+    if (noshm)
+	write(fd, MSG_NOSHM, sizeof(MSG_NOSHM) - 1);
+    else if(overload == 1)
 	write(fd, "系統過載, 請稍後再來\r\n", 22);
     else if(overload == 2)
 	write(fd, "由於人數過多，請您稍後再來。", 28);
@@ -2094,6 +2186,8 @@ check_ban_and_load(int fd, struct ProgramOption *option,
 	fclose(fp);
     }
 
+    if (noshm)
+	return CHECK_NOSHM;
     if (banned || overload)
 	return -1;
 

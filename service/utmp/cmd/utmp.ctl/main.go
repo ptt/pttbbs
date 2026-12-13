@@ -105,7 +105,7 @@ func printUsage() {
 	fmt.Println("  status                Show UTMP status, uptime, online users and hotboards")
 	fmt.Println("  num                   Print online number for snmpd (<number>.0)")
 	fmt.Println("  update                Trigger immediate utmp_update and recalculate hotboards")
-	fmt.Println("  reset                 Reset SHM->UTMPbusystate = 0")
+	fmt.Println("  reset                 Reset UTMP->UTMPbusystate = 0")
 	fmt.Println("  rebuild               Rebuild utmp_user table in-place from active sessions")
 	fmt.Println("  fix                   Clear dead userlist entries and fix broken table links")
 	fmt.Println("  kick <userid|pid>     Kick a specific online user session")

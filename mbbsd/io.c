@@ -268,6 +268,9 @@ draw_80x24() {
 static int
 system_key_hook(int ch)
 {
+    // BBS: utmp.svc made the utmp SHM again (a reset): sessions end.
+    if (utmp_shm_retired())
+        abort_bbs(0);
     if (currutmp && ch != KEY_INCOMPLETE) {
         static time4_t lastact;
         syncnow();

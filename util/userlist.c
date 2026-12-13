@@ -8,12 +8,13 @@ int main(int argc, char **argv) {
 
     attach_SHM();
     require_person_svc();
+    require_utmp_shm();
 
     if(argc == 2) {
 	/* list specific id */
 	for (i = 0; i < USHM_SIZE; i++)
 	{
-	    userinfo_t *f = &SHM->uinfo[i];
+	    userinfo_t *f = &UTMP->uinfo[i];
 	    if(!f->pid)
 		continue;
 	    if(strcmp(f->userid, argv[1]) != 0)
@@ -26,10 +27,10 @@ int main(int argc, char **argv) {
     else 
     {
 	for(i = counter = 0; i < USHM_SIZE; i++)
-	    if(SHM->uinfo[i].pid) {
+	    if(UTMP->uinfo[i].pid) {
 		userinfo_t *f;
 		
-		f = &SHM->uinfo[i];
+		f = &UTMP->uinfo[i];
 		printf(
 		    "%4d(%d) p[%d] i[%d] u[%s] n[%s] f[%s] m[%d] t[%lld]\n",
 		    ++counter, i, f->chatmsg, f->invisible, f->userid,

@@ -80,12 +80,15 @@ They are found by userid or person ID (`person_shm_find_name()`,
 nickname, settings) is asked of it. It is made again at start (from
 `local_user`, about 7 seconds for 2 million accounts; `-shm-capacity`, 64
 bytes an account, about 160 MB in all) and changed with every
-write; an old one is marked retired so readers map the new one.
+write. A restart refills a compatible one in place (dropping deleted
+accounts; one refill at a time, and accounts changed or registered while
+it scans keep their change); only a change of capacity or version makes a new one, the old
+marked retired so readers map the new one.
 
 Many processes read it at random, so it asks for 2 MB pages (fewer page
 tables and TLB misses): with `CONFIG_HUGEPAGES` it uses huge pages
-(hugetlbfs under `HUGEPAGES_PATH` on Linux — reserve huge pages for two
-copies, about 162, as person.svc makes a new one before the old goes —
+(hugetlbfs under `HUGEPAGES_PATH` on Linux — about 78 pages; two copies
+while a change of capacity makes a new one before the old goes —
 or `shm_create_largepage` on FreeBSD 13+), else it asks for transparent
 huge pages (`MADV_HUGEPAGE` on Linux, which `/dev/shm` gives if mounted
 with `huge=advise` or `within_size`; `MAP_ALIGNED_SUPER` on FreeBSD).

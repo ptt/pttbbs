@@ -109,13 +109,17 @@ type Accounts interface {
 	Capacity() int
 	Count() int
 	// The person SHM, which person.svc writes for readers: made again for
-	// capacity accounts and filled (ShmPut, then ShmReady), changed
-	// (ShmRemove, ShmRename; the setters above keep it) or dropped.
+	// capacity accounts and filled (ShmFill, ShmPrune, then ShmReady),
+	// changed (ShmPut, ShmRemove, ShmRename; the setters above keep it) or
+	// dropped. ShmFill skips accounts changed since ShmMake, and ShmPrune
+	// keeps them.
 	ShmMake(capacity int) error
 	ShmPut(rec []byte) error
+	ShmFill(rec []byte) error
 	ShmReady()
 	ShmRetire()
 	ShmRemove(id uint32)
+	ShmPrune() int
 	ShmRename(id uint32, to string)
 	SetRegistration(id uint32, r *store.Registration) error
 	SetSettings(id uint32, st *store.Settings, x *store.Extra) error
@@ -137,6 +141,7 @@ type Server struct {
 	listener net.Listener
 	wg       sync.WaitGroup
 	acct     sync.Mutex // REGISTER, PURGE, RENAME and SYNC, one at a time
+	buildMu  sync.Mutex // one BuildShm at a time
 	// A change of the store and its copy in the record, per account.
 	acctLocks [64]sync.Mutex
 	Verbose   bool
@@ -271,6 +276,8 @@ func (s *Server) WatchAuthority(interval time.Duration) {
 // BuildShm makes the person SHM again from the records, then lets readers
 // use it.
 func (s *Server) BuildShm() error {
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
 	capacity := s.ShmCapacity
 	if capacity <= 0 {
 		capacity = s.accts.Capacity()
@@ -281,10 +288,12 @@ func (s *Server) BuildShm() error {
 		return err
 	}
 	n := 0
+	// The scan reads a snapshot: what changes meanwhile is put by its
+	// change, and neither overwritten (ShmFill) nor pruned.
 	err := s.accts.Scan(func(id uint32, rec []byte) error {
 		if f := s.parse(rec); f.UserID != "" && f.PersonID == id {
 			n++
-			return s.accts.ShmPut(rec)
+			return s.accts.ShmFill(rec)
 		}
 		return nil
 	})
@@ -293,8 +302,13 @@ func (s *Server) BuildShm() error {
 		s.accts.ShmRetire()
 		return err
 	}
+	pruned := s.accts.ShmPrune()
 	s.accts.ShmReady()
-	log.Printf("[person.svc] person SHM: %d accounts (%s)", n, time.Since(start).Round(time.Millisecond))
+	if pruned > 0 {
+		log.Printf("[person.svc] person SHM: %d accounts, %d pruned (%s)", n, pruned, time.Since(start).Round(time.Millisecond))
+	} else {
+		log.Printf("[person.svc] person SHM: %d accounts (%s)", n, time.Since(start).Round(time.Millisecond))
+	}
 	return nil
 }
 

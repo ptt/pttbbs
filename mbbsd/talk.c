@@ -200,7 +200,7 @@ friend_stat(const userinfo_t * me, const userinfo_t * ui)
 	hit = IBH;
     }
     // friend.svc keeps friend_online[] sorted by slot.
-    int target_slot = (int)(ui - &SHM->uinfo[0]);
+    int target_slot = (int)(ui - &UTMP->uinfo[0]);
     int total = me->friendtotal;
     if (VALID_USHM_ENTRY(target_slot) && total > 0) {
 	if (total > MAX_FRIEND_ONLINE)
@@ -769,7 +769,7 @@ pickup_maxpages(int pickupway, int nfriends)
     if (HasUserFlag(UF_FRIEND))
 	number = nfriends;
     else
-	number = SHM->UTMPnumber +
+	number = UTMP->UTMPnumber +
 	    (pickupway == 0 ? nfriends : 0);
     return (number - 1) / nPickups + 1;
 }
@@ -788,7 +788,7 @@ pickup_myfriend(pickup_t * friends,
 	unsigned int entry = currutmp->friend_online[i];
 	where = FRIEND_ONLINE_SLOT(entry);
 	if (VALID_USHM_ENTRY(where) &&
-	    (uentp = &SHM->uinfo[where]) && uentp->pid &&
+	    (uentp = &UTMP->uinfo[where]) && uentp->pid &&
 	    FRIEND_ONLINE_VALID_UID(entry, uentp->person_id) &&
 	    uentp != currutmp &&
 	    isvisible_stat(currutmp, uentp,
@@ -825,7 +825,7 @@ partition_bfriend(int *slots, int count)
 
     int left = 0, right = count - 1;
     while (left <= right) {
-        userinfo_t *u = &SHM->uinfo[slots[left]];
+        userinfo_t *u = &UTMP->uinfo[slots[left]];
         /* Friends on this board are listed here too (and also in the
          * friend section above), as pickup_bfriend() always did. */
         bool is_bf = (u->brc_id == currutmp->brc_id && u != currutmp &&
@@ -914,7 +914,7 @@ pickup(userlist_ctx_t *cx)
             if (b_idx < 0)
                 b_idx = 0;
             for (; b_idx < cx->bfriend_count && size < nPickups; b_idx++) {
-                currpickup[size].ui = &SHM->uinfo[cx->snapshot_slots[b_idx]];
+                currpickup[size].ui = &UTMP->uinfo[cx->snapshot_slots[b_idx]];
                 currpickup[size++].friend = IBH;
             }
         }
@@ -931,7 +931,7 @@ pickup(userlist_ctx_t *cx)
             gen_which = 0;
 
         for (; gen_start + gen_which < total_users && size < nPickups; gen_which++) {
-            u = &SHM->uinfo[cx->snapshot_slots[gen_start + gen_which]];
+            u = &UTMP->uinfo[cx->snapshot_slots[gen_start + gen_which]];
             int friend = friend_stat(currutmp, u);
             if ((pickup_way || (currutmp != u && !(friend & ST_FRIEND))) &&
                 isvisible(currutmp, u)) {
@@ -976,7 +976,7 @@ userlist_header(PSB_CTX *ctx)
            ANSI_COLOR(33) "與我為友:%d "
            ANSI_COLOR(36) "板友:%d "
            ANSI_COLOR(31) "壞人:%d" ANSI_RESET,
-           MSG_PICKUP_WAY[*cx->pickup_way], SHM->UTMPnumber,
+           MSG_PICKUP_WAY[*cx->pickup_way], UTMP->UTMPnumber,
            cx->myfriend, cx->friendme, currutmp->brc_id ? cx->bfriend : 0, cx->badfriend);
     if (IS_ENABLED(CONFIG_ANGEL) && HasUserPerm(PERM_ANGEL) && currutmp) {
         static const char *modestr[ANGELPAUSE_MODES] = {
@@ -1138,7 +1138,7 @@ userlist_search_online_user(userlist_ctx_t *cx)
                     found = true;
                     break;
                 }
-                userinfo_t *u = &SHM->uinfo[uslot];
+                userinfo_t *u = &UTMP->uinfo[uslot];
                 int fr = friend_stat(currutmp, u);
                 if (currutmp != u && !(fr & ST_FRIEND) && isvisible(currutmp, u))
                     gen_idx++;
@@ -1156,7 +1156,7 @@ userlist_search_online_user(userlist_ctx_t *cx)
                     found = true;
                     break;
                 }
-                if (isvisible(currutmp, &SHM->uinfo[uslot]))
+                if (isvisible(currutmp, &UTMP->uinfo[uslot]))
                     vis_idx++;
             }
             if (found)
@@ -1195,7 +1195,7 @@ userlist_broadcast(void)
 
             AUTO_STR(msgbuf, "[廣播]%s", genbuf);
             for (int uslot = 0; uslot < USHM_SIZE; ++uslot) {
-                userinfo_t *uentp = &SHM->uinfo[uslot];
+                userinfo_t *uentp = &UTMP->uinfo[uslot];
                 if (uentp->pid && kill(uentp->pid, 0) != -1) {
                     chatmsg_send(uslot, uentp->pid, currpid, cuser.userid, msgbuf, MSGMODE_WRITE);
                 }
@@ -1208,7 +1208,7 @@ userlist_broadcast(void)
                 where = FRIEND_ONLINE_SLOT(entry);
                 if (!VALID_USHM_ENTRY(where))
                     continue;
-                uentp = &SHM->uinfo[where];
+                uentp = &UTMP->uinfo[where];
                 if (!uentp || !uentp->pid || !FRIEND_ONLINE_VALID_UID(entry, uentp->person_id))
                     continue;
                 frstate = FRIEND_ONLINE_STAT(entry);
@@ -1382,7 +1382,7 @@ userlist_cmd_num(cmd_ctx_t *ctx) {
     userlist_ctx_t *cx = (userlist_ctx_t *)ctx->priv;
     int ch = ctx->key;
     int tmp;
-    if ((tmp = search_num(ch, SHM->UTMPnumber)) >= 0) {
+    if ((tmp = search_num(ch, UTMP->UTMPnumber)) >= 0) {
         cx->page = tmp / nPickups;
         cx->offset = tmp % nPickups;
         ctx->reload = true;
@@ -1997,7 +1997,7 @@ talkreply(void)
         currstat = currstat0;
         return;
     }
-    uip = &SHM->uinfo[talk_req_uslot];
+    uip = &UTMP->uinfo[talk_req_uslot];
     currutmp->destperson = uip->person_id;
     currstat = REPLY;		/* 避免出現動畫 */
 

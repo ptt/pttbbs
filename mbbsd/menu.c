@@ -314,7 +314,7 @@ show_status(int menu_index, const char *cmdtitle)
 	     cuser.userid);
     snprintf(lbuf + n, sizeof(lbuf) - n,
 	     " | 線上" ANSI_COLOR(1;31;47) "%d" ANSI_COLOR(0;30;47) "人",
-	     SHM->UTMPnumber);
+	     UTMP->UTMPnumber);
 
     static const char nav_back_str[] = ANSI_COLOR(31) "(←)" ANSI_COLOR(30) "回到上層 ";
     static const char nav_help_str[] = ANSI_COLOR(31) "(h)" ANSI_COLOR(30) "說明 ";

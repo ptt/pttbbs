@@ -50,6 +50,22 @@ empty_buckets(const char *name)
     return n;
 }
 
+// The header of the SHM name, mapped read-write (unmap with sz).
+static person_shm_header_t *
+map_rw(const char *name, size_t *sz)
+{
+    struct stat st;
+    void *p = MAP_FAILED;
+    int fd = bbs_shm_open(name, O_RDWR, 0);
+    if (fd < 0)
+        return NULL;
+    if (fstat(fd, &st) == 0)
+        p = bbs_shm_map(fd, st.st_size, PROT_READ | PROT_WRITE);
+    close(fd);
+    *sz = st.st_size;
+    return p == MAP_FAILED ? NULL : p;
+}
+
 int
 main(void)
 {
@@ -100,7 +116,20 @@ main(void)
         CHECK(n == 16 && sum == 17 * 18 / 2 - 3);
     }
 
-    // Made again: readers map the new one.
+    // Same capacity: reused in-place, and prune drops stale entries.
+    CHECK(person_shm_make(16) == 0);
+    CHECK(person_shm_find_name("newcomer", &out) == 17);
+    {
+        uint8_t seen[4] = { 0 };
+        seen[7 >> 3] |= 1u << (7 & 7);
+        seen[17 >> 3] |= 1u << (17 & 7);
+        CHECK(person_shm_prune(seen, sizeof(seen)) == 14);
+        CHECK(person_shm_count() == 2);
+        CHECK(person_shm_get(7, NULL) == 7 && person_shm_get(17, NULL) == 17);
+        CHECK(person_shm_get(16, NULL) == 0);
+    }
+
+    // Different capacity: made again, readers map the new one.
     CHECK(person_shm_make(100) == 0);
     person_shm_set_ready(1);
     CHECK(person_shm_find_name("newcomer", NULL) == 0);
@@ -119,6 +148,29 @@ main(void)
         CHECK(ok);
         CHECK(person_shm_find_name("fresh", NULL) == 99);
         CHECK(empty_buckets(name) > 1000);  // misses still stop early
+    }
+
+    // A writer crashed: odd seq is made even, a dirty SHM made again.
+    {
+        size_t sz;
+        person_shm_header_t *h = map_rw(name, &sz);
+        CHECK(h != NULL);
+        if (h) {
+            person_shm_entry_t *ent = (person_shm_entry_t *)(h + 1);
+            for (uint32_t i = 0; i < h->capacity; i++)
+                if (ent[i].person_id == 99)
+                    ent[i].seq |= 1;
+            e = entry(99, "fresh");
+            e.bbs_userlevel = 5;
+            CHECK(person_shm_put(&e) == 0);
+            CHECK(person_shm_get(99, &out) == 99 && out.bbs_userlevel == 5);
+            CHECK(!h->dirty);
+            h->dirty = 1;
+            munmap(h, sz);
+        }
+        CHECK(person_shm_make(100) == 0);
+        person_shm_set_ready(1);
+        CHECK(person_shm_get(99, NULL) == 0);
     }
 
     person_shm_retire();

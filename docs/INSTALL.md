@@ -171,13 +171,14 @@ PttBBS 一律使用 POSIX SHM，共三份：主 SHM（`SHM_NAME`，約 8 MB）�
 TLB miss；拿不到大頁時不會退回一般頁，`shmctl init` 會直接失敗。
 
 - **Linux（`hugetlbfs`）**：SHM 改放在 `/dev/hugepages`（可用 `HUGEPAGES_PATH`
-  更改），需預留足夠的 2 MB 頁（含重建期間新舊兩份，例如主 SHM + 2×utmp +
-  2×person，約 `4 + 226 + 156 = 386` 頁，建議留 `400` 頁以上）並讓 BBS 帳號可寫入掛載點：
+  更改），需預留足夠的 2 MB 頁（`person.svc` 與 `utmp.svc` 重啟會原地重用既有 SHM，
+  以 PTT 規模計算主 SHM + utmp + person 約 `4 + 113 + 78 = 195` 頁，建議留 `220` 頁
+  以上；編譯時 `testsz` 會直接印出您站台設定所需的頁數）並讓 BBS 帳號可寫入掛載點：
 
   1. 預留 huge pages（寫進 `/etc/sysctl.d/99-pttbbs.conf` 開機自動套用）：
 
      ```ini
-     vm.nr_hugepages = 400
+     vm.nr_hugepages = 220
      ```
 
      ```sh
@@ -187,7 +188,7 @@ TLB miss；拿不到大頁時不會退回一般頁，`shmctl init` 會直接失�
 
      > [!NOTE]
      > `vm.nr_hugepages` 雖可動態調整，但系統跑久了記憶體碎片化時，動態調大可能湊
-     > 不滿目標頁數；建議開機即套用（或在 kernel boot 參數加上 `hugepages=400`）。
+     > 不滿目標頁數；建議開機即套用（或在 kernel boot 參數加上 `hugepages=220`）。
 
   2. 在 `/etc/fstab` 掛載 `hugetlbfs` 讓 BBS 帳號（下例為 `bbs`）可讀寫：
 

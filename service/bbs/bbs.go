@@ -117,6 +117,15 @@ func AttachSHM() (*SHMClient, error) {
 	return &SHMClient{}, nil
 }
 
+// MakeUtmpSHM makes the utmp SHM (include/utmp_shm.h) again, retiring the
+// one there and so ending its sessions; for utmp.svc alone.
+func MakeUtmpSHM() error {
+	if C.utmp_shm_make() != 0 {
+		return errors.New("cannot make the utmp SHM")
+	}
+	return nil
+}
+
 // Person is an account in the person SHM (include/person_shm.h).
 type Person struct {
 	ID         uint32
@@ -185,7 +194,7 @@ func (c *SHMClient) UserIDOfPerson(person int) (string, error) {
 	return C.GoString(&buf[0]), nil
 }
 
-// SetSessionFriends updates SHM->uinfo[sid].friend_online[] and friendtotal as the single writer
+// SetSessionFriends updates UTMP->uinfo[sid].friend_online[] and friendtotal as the single writer
 func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedPerson int, entries []uint32) bool {
 	if c == nil || sid < 0 {
 		return false
@@ -213,7 +222,7 @@ type SessionDetail struct {
 	FriendOnline []uint32
 }
 
-// GetSessionDetail reads live session details and friend_online from SHM->uinfo[sid]
+// GetSessionDetail reads live session details and friend_online from UTMP->uinfo[sid]
 func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
 	if c == nil || sid < 0 {
 		return SessionDetail{}, false
@@ -446,7 +455,7 @@ func (c *SHMClient) UtmpUpdate() {
 	C.utmp_update()
 }
 
-// ResetUtmpBusystate sets SHM->UTMPbusystate = 0
+// ResetUtmpBusystate sets UTMP->UTMPbusystate = 0
 func (c *SHMClient) ResetUtmpBusystate() {
 	if c == nil {
 		return
@@ -454,7 +463,7 @@ func (c *SHMClient) ResetUtmpBusystate() {
 	C.reset_utmp_busystate()
 }
 
-// GetUtmpBusystate returns SHM->UTMPbusystate
+// GetUtmpBusystate returns UTMP->UTMPbusystate
 func (c *SHMClient) GetUtmpBusystate() int {
 	if c == nil {
 		return 0
@@ -462,7 +471,7 @@ func (c *SHMClient) GetUtmpBusystate() int {
 	return int(C.get_utmp_busystate())
 }
 
-// SetUtmpBusystate sets SHM->UTMPbusystate
+// SetUtmpBusystate sets UTMP->UTMPbusystate
 func (c *SHMClient) SetUtmpBusystate(val int) {
 	if c == nil {
 		return
@@ -470,7 +479,7 @@ func (c *SHMClient) SetUtmpBusystate(val int) {
 	C.set_utmp_busystate(C.int(val))
 }
 
-// GetUtmpNeedUpdate returns SHM->UTMPneedupdate
+// GetUtmpNeedUpdate returns UTMP->UTMPneedupdate
 func (c *SHMClient) GetUtmpNeedUpdate() int {
 	if c == nil {
 		return 0
@@ -478,7 +487,7 @@ func (c *SHMClient) GetUtmpNeedUpdate() int {
 	return int(C.get_utmp_needupdate())
 }
 
-// SetUtmpNeedUpdate sets SHM->UTMPneedupdate
+// SetUtmpNeedUpdate sets UTMP->UTMPneedupdate
 func (c *SHMClient) SetUtmpNeedUpdate(val int) {
 	if c == nil {
 		return
@@ -486,7 +495,7 @@ func (c *SHMClient) SetUtmpNeedUpdate(val int) {
 	C.set_utmp_needupdate(C.int(val))
 }
 
-// GetUtmpNumber returns SHM->UTMPnumber
+// GetUtmpNumber returns UTMP->UTMPnumber
 func (c *SHMClient) GetUtmpNumber() int {
 	if c == nil {
 		return 0

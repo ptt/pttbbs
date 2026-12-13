@@ -52,7 +52,9 @@ typedef struct person_shm_header_t {
     uint32_t retired;           /* made again: map the new one */
     uint32_t free_head;         /* index + 1 of a free entry (0: none) */
     uint64_t made;              /* when made (Unix seconds) */
-    char     _reserved[64 - 48];
+    uint32_t layout;            /* hash of the struct layouts: reused if same */
+    uint32_t dirty;             /* being changed: not reused (writer crashed) */
+    char     _reserved[64 - 56];
 } person_shm_header_t;
 _Static_assert(sizeof(person_shm_header_t) == 64, "person_shm_header_t");
 
@@ -87,14 +89,31 @@ uint32_t anon_post_author(const fileheader_t *fh);
 int      person_shm_ready(void);
 /* Another name for the SHM (tests); NULL: PERSON_SHM_NAME. */
 void     person_shm_set_name(const char *name);
+/* Lets the next lookup map the SHM at once (a forked child). */
+void     person_shm_retry(void);
+/* Byte size of a person SHM holding capacity accounts. */
+static inline size_t
+person_shm_size(uint32_t capacity)
+{
+    uint32_t cap = capacity < 16 ? 16 : capacity;
+    uint32_t buckets = 1024;
+    while (buckets < cap * 2u)
+        buckets <<= 1;
+    return sizeof(person_shm_header_t) +
+           (size_t)cap * sizeof(person_shm_entry_t) +
+           2 * (size_t)buckets * sizeof(uint32_t);
+}
 
 /* The writer (person.svc alone, one at a time). */
-/* Makes the SHM again for capacity accounts, not ready until marked so;
- * the one before is retired. */
+/* Makes the SHM for capacity accounts, reusing the existing one in-place
+ * when its layout and capacity match and it was not left half changed;
+ * otherwise retires the old one. */
 int      person_shm_make(uint32_t capacity);
 /* Puts or updates the entry of e->person_id (a rename moves its name). */
 int      person_shm_put(const person_shm_entry_t *e);
 int      person_shm_remove(uint32_t person_id);
+/* Removes any entry whose person_id bit is not set in seen; returns count. */
+int      person_shm_prune(const uint8_t *seen, size_t seen_bytes);
 void     person_shm_set_ready(int ready);
 /* Retires the SHM (person.svc no longer keeps the accounts). */
 void     person_shm_retire(void);

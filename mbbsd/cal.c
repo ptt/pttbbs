@@ -37,7 +37,7 @@ is_playing(int unmode)
     for (i = 0; i < USHM_SIZE; i++, p++) { // XXX linear search
 	if (p == USHM_SIZE)
 	    p = 0;
-	uentp = &(SHM->uinfo[p]);
+	uentp = &(UTMP->uinfo[p]);
 	if (uentp->mode == DEBUGSLEEPING)
 	    continue;
 	if (uentp->person_id == currutmp->person_id &&
@@ -781,7 +781,7 @@ p_sysinfo(void)
 #endif
 	   "起始時間: %s\n"
 	   "編譯時間: %s\n",
-	   cpuloadstr, SHM->UTMPnumber,
+	   cpuloadstr, UTMP->UTMPnumber,
 	   (IS_ENABLED(CONFIG_DYMAX_ACTIVE) &&
 	    SHM->GV1.e.dymaxactive > 2000 &&
 	    SHM->GV1.e.dymaxactive < MAX_ACTIVE) ?

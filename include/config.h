@@ -130,6 +130,9 @@
 #ifndef PERSON_SHM_NAME     /* the persons, written by person.svc */
 #define PERSON_SHM_NAME SHM_NAME "_person"
 #endif
+#ifndef UTMP_SHM_NAME       /* the sessions online, made by utmp.svc */
+#define UTMP_SHM_NAME   SHM_NAME "_utmp"
+#endif
 
 #ifndef SYSLOG_FACILITY
 #define SYSLOG_FACILITY   LOG_LOCAL0

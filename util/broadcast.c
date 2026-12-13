@@ -44,13 +44,14 @@ int main(int argc, char *argv[])
 	return 0;
 
     attach_SHM();
+    require_utmp_shm();
 
     char msgbuf[PATHLEN];
     SNPRINTF(msgbuf, "[¼s¼½]%s", argv[optind]);
 
     for (i = 0, j = 0; i < USHM_SIZE; ++i) {
 	int uslot = i;
-	uentp = &SHM->uinfo[uslot];
+	uentp = &UTMP->uinfo[uslot];
 	if (uentp->pid && kill(uentp->pid, 0) != -1){
 	    chatmsg_send(uslot, uentp->pid, getpid(), owner, msgbuf, MSGMODE_WRITE);
 	    ++j;

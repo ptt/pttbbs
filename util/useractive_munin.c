@@ -10,9 +10,10 @@ static int run()
     maxidle_time = now;
 
     attach_SHM();
+    require_utmp_shm();
     for (i = 0; i < USHM_SIZE; ++i) {
-	if (SHM->uinfo[i].pid) {
-	    time_t lastact = time4_to_time(SHM->uinfo[i].lastact);
+	if (UTMP->uinfo[i].pid) {
+	    time_t lastact = time4_to_time(UTMP->uinfo[i].lastact);
 
 	    ++total;
 	    if (lastact >= t60) {

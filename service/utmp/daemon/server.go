@@ -176,7 +176,7 @@ func (s *Service) startSortUtmpWorker() {
 			if s.shmClient.GetUtmpBusystate() != 0 {
 				s.busystateCount++
 				if s.busystateCount >= 5 {
-					log.Printf("[utmp.svc] Watchdog: SHM->UTMPbusystate stuck at 1 for %d checks, resetting to 0", s.busystateCount)
+					log.Printf("[utmp.svc] Watchdog: UTMP->UTMPbusystate stuck at 1 for %d checks, resetting to 0", s.busystateCount)
 					s.shmClient.ResetUtmpBusystate()
 					s.busystateCount = 0
 				}
