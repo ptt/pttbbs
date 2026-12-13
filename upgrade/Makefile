@@ -30,8 +30,6 @@ $(UPGRADE_PROGS): %: $(OBJDIR)/%.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 convert_sgr_66 convert_utf8: $(OBJDIR)/sgr66.o $(OBJDIR)/common.o
-fix_2026h: $(OBJDIR)/common.o
-migreate_board_moderators: migrate_board_moderators
 # It writes the board headers through BoF.
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 

@@ -11,7 +11,7 @@ This file is encoded in UTF-8.
 > - `rXXXX` 的版號是 SVN 時代的，目前已沒有簡單方法對應回去。
 > - 升級時的檔案很多在 `upgrade/` 目錄底下，若是有 `*.c` 的，多半用 `make XXXX` 就可以編譯出來，如：
 >   ```bash
->   make r5858_birth
+>   make convert_utf8
 >   ```
 
 ---
@@ -285,6 +285,8 @@ checkpoint 在 `db/readmark.db/backup/`，複製到 `dest`。還原時要連 wal
 (`tmp/svc/readmark/*.log`) 一起刪掉，不然會被重放進去。
 
 ## userlist: 名單記錄 firstlogin，不再通知過期板友
+
+> （註：此升級工具（`upgrade/stamp_user_lists`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 好友、壞人、上線通知、特別名單，以及看板的可見名單 (`visable`) 與投票名單
 (`can_vote`)，每筆改記成 `<userid>#<firstlogin> [描述]`。帳號過期後被別人重新註冊時，
@@ -712,6 +714,8 @@ control 檔讀不到截止時間的，看它的修改時間。封存方式是把
 ---
 ## board, cache: Migrate boardheader_t BM to numeric user_t index
 
+> （註：此升級工具（`upgrade/board_posttype_to_file`、`upgrade/migrate_board_moderators`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 為將看板板主（BM）改為數值索引追蹤，`boardheader_t` 擴充支援數值化的板主結構：
 - `moderators[MAX_BMs]`: 每個板主以 `user_t`（8 bytes，內含 1-based 使用者編號
   `int unum` 與註冊時間驗證 `time4_t firstlogin`）記錄，最多支援 4 位板主。
@@ -750,6 +754,8 @@ shmctl reload
 ---
 ## fileheader, board: Combine pad and recommend into int16_t rating
 
+> （註：此升級工具（`upgrade/dir_recommend_to_rating`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 為擴充推噓評價數值範圍並清理無用欄位，`fileheader_t` 將原本的 `char pad`（1 byte）
 與 `char recommend`（1 byte）整合成 16 位元的 `int16_t rating`（2 bytes，佔用 offset 32..33）。
 
@@ -774,6 +780,8 @@ make -C upgrade dir_recommend_to_rating
 ---
 ## board, mbbsd: Move posttype to per-board files
 
+> （註：此升級工具（`upgrade/board_posttype_to_file`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 將原本固定存在 `boardheader_t` 內的 `posttype` 與 `posttype_f`
 改為直接讀寫各看板目錄下的檔案 `boards/<B>/<board>/posttype`。
 
@@ -782,6 +790,8 @@ make -C upgrade dir_recommend_to_rating
 
 ---
 ## board, cache: Split boardheader_t title
+
+> （註：此升級工具（`upgrade/board_split_title`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 把原本混合類別、符號與主題的 `boardheader_t.title` 拆分成：
 - `bclass`: 4 bytes 看板類別名稱 + `\0` (5 bytes)
@@ -907,6 +917,8 @@ deleted 跟 junk 只剩保存刪除的精華區目錄所用，暫時還沒有替
 為避免誤砍，設定檔也同時改名為 `expire2.conf`。請自行調整。
 
 ## r5858: `[birthday]`
+
+> （註：此升級工具（`upgrade/r5858_birth`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
 
 不再要求輸入生日，直接要求輸入是否已滿十八歲，減少儲存的使用者個資。
 請跑一下 `upgrade/r5858_birth` 用已知生日重建是否滿十八歲的資料。

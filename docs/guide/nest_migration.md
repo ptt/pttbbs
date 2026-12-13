@@ -19,10 +19,9 @@ render or `sync-dir` of nest.svc reverts it, or nest.svc never learns of it.
    (`--datadir`, or `engine` in `etc/nest.svc.conf`, to put them
    elsewhere; see "Several disks" to spread them over several disks).
 2. Run the upgrade tools your site still needs (`upgrade/`, see
-   `upgrade/README`) **before** importing. The ones that rewrite posts or
-   `.DIR` (`convert_utf8`, `convert_sgr_66`, `fix_2026h`,
-   `dir_recommend_to_rating`) write the files directly; once nest.svc keeps
-   the posts, their changes would be reverted.
+   `upgrade/README`) **before** importing. The ones that rewrite posts
+   (`convert_utf8`, `convert_sgr_66`) write the files directly; once
+   nest.svc keeps the posts, their changes would be reverted.
 3. Turn off `USE_COMMENTD` in `pttbbs.conf`. commentd keeps a copy of each
    comment and is never told of edits, deletes or removes; nest.svc keeps the
    comments itself. `include/config.h` refuses to build with both. The
@@ -196,7 +195,7 @@ are comments and the list shows their score.
 | `util/buildir2`, `util/mergedir2` | Refuse to write their output into a board directory. To restore posts from a backup, import them into nest.svc (`nest.ctl import-board`) and run `nest.ctl sync-dir <board> --rebuild`. |
 | `util/chkfnlen --repair` | Inspects the lists of the boards but does not repair them (renaming file names would part them from nest.svc). Gem area lists are repaired as before; with `CONFIG_MAILBOX` the lists of mailboxes are skipped (they are mailbox.svc's cache, and `mailbox.ctl prune-files` removes their files). |
 | `util/viewdir` | Read-only by default when built with `CONFIG_NEST` (`L` does nothing); mbbsd sets FILE_SOLVED through BoF. |
-| `util/initbbs`, `util/merge_board`, `upgrade/board_split_title`, `upgrade/migrate_board_moderators` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
+| `util/initbbs`, `util/merge_board` | Write `.BRD` directly: run `nest.ctl import-boards` afterwards. |
 
 `util/post`, `util/account`, `util/angel` and `util/lottery` post through
 BoF (`bof_create_post`) and remove the file they wrote if that fails.

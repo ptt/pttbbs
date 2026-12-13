@@ -7,8 +7,7 @@
  * of the same userid (registered again after it expired), which the entry
  * must not grant anything to. It is attached to the userid, which no older
  * line has (a description is after spaces, and may well start with '#').
- * Lines from before have no firstlogin and are trusted until
- * upgrade/stamp_user_lists stamps or drops them. */
+ * Lines from before have no firstlogin and are trusted. */
 #include "cmbbs.h"
 #include <ctype.h>
 #include <stdio.h>
