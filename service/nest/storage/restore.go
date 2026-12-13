@@ -132,7 +132,7 @@ func (e *Engine) restoreCommunity(opts RestoreCommunityOptions, cid int64, looku
 		found, err := forCommunityPosts(b.posts, res.BackupID, nil, func(id uint64, meta map[string]string) error {
 			ids = append(ids, id)
 			backupIDs[id] = true
-			backupFiles[model.CanonicalPostFile(meta["PostFile"])] = true
+			backupFiles[meta["PostFile"]] = true
 			return nil
 		})
 		if err != nil {

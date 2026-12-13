@@ -494,7 +494,6 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 		p.Modified = p.CreatedAt
 	}
 	p.Title = model.HeaderValue(p.Title)
-	p.PostFile = model.CanonicalPostFile(p.PostFile)
 	if err := e.resolveCommunity(p); err != nil {
 		return nil, err
 	}
@@ -799,15 +798,13 @@ func hiddenPostText(content string) string {
 	return model.HiddenPostTextWith(content, body)
 }
 
-// removePostFiles removes the rendered files of p, including the X.<stamp>
-// of older locks.
+// removePostFiles removes the rendered files of p.
 func (e *Engine) removePostFiles(p *model.Post) {
 	if path := e.CacheFilePath(p); path != "" {
 		_ = os.Remove(path)
 	}
 	if path := e.BoardFilePath(p); path != "" {
 		_ = os.Remove(path)
-		_ = os.Remove(filepath.Join(filepath.Dir(path), model.LockedFileName(p.PostFile)))
 	}
 }
 
@@ -866,7 +863,7 @@ func (e *Engine) postIDByCommunityFile(community, postFile string) (uint64, erro
 	var id uint64
 	err := e.metaDB.QueryRow(`
 		SELECT id FROM posts WHERE community_id = ? AND post_file = ?
-	`, cid, model.CanonicalPostFile(postFile)).Scan(&id)
+	`, cid, postFile).Scan(&id)
 	return id, err
 }
 
@@ -926,7 +923,7 @@ func (e *Engine) SetPostMeta(community, postFile string, filemode, money int) er
 		return fmt.Errorf("post not found: %s/%s", community, postFile)
 	}
 	var id uint64
-	if err := e.metaDB.QueryRow(`SELECT id FROM posts WHERE community_id = ? AND post_file = ?`, cid, model.CanonicalPostFile(postFile)).Scan(&id); err != nil {
+	if err := e.metaDB.QueryRow(`SELECT id FROM posts WHERE community_id = ? AND post_file = ?`, cid, postFile).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("post not found: %s/%s", community, postFile)
 		}
@@ -1185,7 +1182,6 @@ func (e *Engine) addCrosspostAt(srcID uint64, targetCommunity, targetPostFile, c
 	if err != nil {
 		return nil, 0, err
 	}
-	targetPostFile = model.CanonicalPostFile(targetPostFile)
 
 	// 1. Insert into SQLite crossposts table
 	e.metaWriteMu.Lock()
@@ -1275,7 +1271,7 @@ func (e *Engine) GetOriginPost(targetCommunity, targetPostFile string) (*model.P
 	err := e.metaDB.QueryRow(`
 		SELECT id, source_post_id, target_community_id, target_post_file, creator_name, creator_id, created_at, bbs_exempt
 		FROM crossposts WHERE target_community_id = ? AND target_post_file = ?
-	`, targetID, model.CanonicalPostFile(targetPostFile)).Scan(&r.ID, &r.SourcePostID, &r.TargetCommunityID, &r.TargetPostFile, &r.CreatorName, &r.CreatorID, &r.CreatedAt, &r.BBSExempt)
+	`, targetID, targetPostFile).Scan(&r.ID, &r.SourcePostID, &r.TargetCommunityID, &r.TargetPostFile, &r.CreatorName, &r.CreatorID, &r.CreatedAt, &r.BBSExempt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil, nil
@@ -3498,7 +3494,6 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 	for _, item := range batch {
 		item.Comments = foldComments(item.Comments)
 		p := item.Post
-		p.PostFile = model.CanonicalPostFile(p.PostFile)
 		if err := e.resolveCommunity(p); err != nil {
 			return err
 		}

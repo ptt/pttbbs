@@ -151,25 +151,6 @@ valid_ref(const bof_post_ref_t *post)
     return post->bbs_dir && fh && post->bbs_index > 0 && fh->filename[0];
 }
 
-// An older lock left the content of the post name (M.<stamp>) in dir as
-// X.<stamp> or L.<stamp>: moves it back over M.<stamp>. Returns 1 if moved,
-// 0 if none, -1 on errors.
-static int
-restore_locked_file(const char *dir, const char *name)
-{
-    char old[FNLEN + 1], src[PATHLEN], dst[PATHLEN];
-
-    setdirpath(dst, dir, name);
-    strlcpy(old, name, sizeof(old));
-    for (const char *p = "XL"; *p; p++) {
-        old[0] = *p;
-        setdirpath(src, dir, old);
-        if (access(src, F_OK) == 0)
-            return Rename(src, dst) == 0 ? 1 : -1;
-    }
-    return 0;
-}
-
 bof_error_t
 bof_fs_bbs_hide_record(const bof_post_ref_t *post, int hidden,
                        bof_post_response_t *out)
@@ -180,8 +161,6 @@ bof_fs_bbs_hide_record(const bof_post_ref_t *post, int hidden,
     if (!valid_ref(post))
         return BOF_ERR_INVALID_BODY_FIELD;
     updated = *fh;
-    if (updated.filename[0] == 'L' && updated.filename[1] == '.')
-        updated.filename[0] = 'M';
     if (hidden)
         updated.filemode |= FILE_HIDE;
     else
@@ -204,22 +183,16 @@ bof_fs_bbs_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
 {
     const bof_post_ref_t *post = &req->post;
     const fileheader_t *fh = post->bbs_header;
-    char name[FNLEN + 1], path[PATHLEN], tmp[PATHLEN];
-    int legacy, moved, fd = -1, rev = 0;
+    char path[PATHLEN], tmp[PATHLEN];
+    int fd = -1, rev = 0;
     bof_error_t err;
 
     if (!valid_ref(post))
         return BOF_ERR_INVALID_BODY_FIELD;
-    // An older lock named the record L.<stamp>, and its file X.<stamp>.
-    legacy = fh->filename[0] == 'L' && fh->filename[1] == '.';
-    if (fh->filename[0] != 'M' && !legacy)
+    if (fh->filename[0] != 'M')
         return BOF_ERR_INVALID_BODY_FIELD;
-    strlcpy(name, fh->filename, sizeof(name));
-    name[0] = 'M';
-    setdirpath(path, post->bbs_dir, name);
-    if ((moved = restore_locked_file(post->bbs_dir, name)) < 0)
-        return BOF_ERR_COULDNT_UPDATE_POST;
-    if (bof_bbs_post_hidden(fh) == !!req->hidden && !legacy && !moved) {
+    setdirpath(path, post->bbs_dir, fh->filename);
+    if (bof_bbs_post_hidden(fh) == !!req->hidden) {
         if (out && out->bbs_header)
             *out->bbs_header = *fh;
         return BOF_OK;
@@ -238,7 +211,7 @@ bof_fs_bbs_hide_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                 close(fd);
             return BOF_ERR_COULDNT_UPDATE_POST;
         }
-    } else if (!moved) {
+    } else {
         // None if it never had content: then only the flag goes.
         timecapsule_pop_revision(path, path);
     }

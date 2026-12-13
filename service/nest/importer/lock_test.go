@@ -28,10 +28,9 @@ func readString(t *testing.T, path string) string {
 	return string(b)
 }
 
-// A hidden (PTT: locked) post keeps its M. name in nest.svc and is found by
-// the L. name of an older lock. Hiding keeps the content as a revision and
-// leaves a placeholder (no comments); showing pops the revision back. .DIR
-// gets it as M. with FILE_HIDE.
+// A hidden (what PTT calls locked) post keeps its name. Hiding keeps the
+// content as a revision and leaves a placeholder (no comments); showing
+// pops the revision back. .DIR gets it with FILE_HIDE.
 func TestHidePost(t *testing.T) {
 	tempDir := t.TempDir()
 	boardDir := filepath.Join(tempDir, "boards", "L", "LockBoard")
@@ -52,8 +51,6 @@ func TestHidePost(t *testing.T) {
 
 	const (
 		mName = "M.1728000001.A.001"
-		lName = "L.1728000001.A.001"
-		xName = "X.1728000001.A.001"
 		head  = "作者: userA (A)\n看板: LockBoard\n標題: t\n時間: Thu Oct  3 00:00:00 2024\n\n"
 		body  = head + "secret body\n"
 	)
@@ -66,15 +63,15 @@ func TestHidePost(t *testing.T) {
 		t.Fatalf("board file not rendered")
 	}
 
-	if err := engine.HidePostByCommunityFile("LockBoard", lName, true, "sysop", 1); err != nil {
-		t.Fatalf("HidePostByCommunityFile by the L. name: %v", err)
+	if err := engine.HidePostByCommunityFile("LockBoard", mName, true, "sysop", 1); err != nil {
+		t.Fatalf("HidePostByCommunityFile: %v", err)
 	}
-	got, err := engine.GetPostByCommunityFile("LockBoard", lName)
+	got, err := engine.GetPostByCommunityFile("LockBoard", mName)
 	if err != nil || got.ID != p.ID || !got.Hidden || got.PostFile != mName {
-		t.Fatalf("locked post by its L. name = %+v, %v", got, err)
+		t.Fatalf("locked post = %+v, %v", got, err)
 	}
 	placeholder := head + model.HiddenPostBody + "\n"
-	if got.Content != placeholder || exists(filepath.Join(boardDir, xName)) || readString(t, mPath) != placeholder {
+	if got.Content != placeholder || readString(t, mPath) != placeholder {
 		t.Fatalf("locked post content %q, file %q", got.Content, readString(t, mPath))
 	}
 	revs, err := engine.ListPostHistory(p.ID)
@@ -111,10 +108,9 @@ func TestHidePost(t *testing.T) {
 		t.Fatalf("site placeholder rendered %q", readString(t, mPath))
 	}
 	_ = os.Remove(filepath.Join(tempDir, storage.LockedPostFile))
-	// mbbsd syncs filemode by the name in .DIR (with FILE_HIDE, which stays
-	// Post.Hidden).
-	if err := engine.SetPostMeta("LockBoard", lName, model.FileMarked|model.FileHide, 0); err != nil {
-		t.Fatalf("SetPostMeta by the L. name: %v", err)
+	// mbbsd syncs filemode with FILE_HIDE, which stays Post.Hidden.
+	if err := engine.SetPostMeta("LockBoard", mName, model.FileMarked|model.FileHide, 0); err != nil {
+		t.Fatalf("SetPostMeta: %v", err)
 	}
 
 	stats, err := SyncDir(engine, SyncDirOptions{BBSHome: tempDir, Board: "LockBoard", Rebuild: true})
@@ -145,44 +141,17 @@ func TestHidePost(t *testing.T) {
 		t.Fatalf("unlocked post %+v, %d revisions, file %q", got, len(revs), readString(t, mPath))
 	}
 
-	// Importing a board with a locked post (L. in .DIR, X. file).
+	// Importing a hidden post (FILE_HIDE) whose file still has the content,
+	// as hidden before the placeholder: hiding it again converts it.
 	importDir := filepath.Join(tempDir, "boards", "I", "ImportLock")
 	if err := os.MkdirAll(importDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	article := "作者: userA (A)\n看板: ImportLock\n標題: locked\n時間: Thu Oct  3 00:00:00 2024\n\nhidden body\n"
-	if err := os.WriteFile(filepath.Join(importDir, "X.1728000002.A.002"), []byte(article), 0644); err != nil {
+	article := "作者: userA (A)\n看板: ImportLock\n標題: hidden\n時間: Thu Oct  3 00:00:00 2024\n\nhidden body\n"
+	if err := os.WriteFile(filepath.Join(importDir, "M.1728000003.A.003"), []byte(article), 0644); err != nil {
 		t.Fatal(err)
 	}
-	dir := dirFixture{filename: "L.1728000002.A.002", owner: "userA", title: "locked"}.record()
-	if err := os.WriteFile(filepath.Join(importDir, ".DIR"), dir, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ImportBoard(engine, ImportBoardOptions{BBSHome: tempDir, Board: "ImportLock", Overwrite: true}); err != nil {
-		t.Fatal(err)
-	}
-	ip, err := engine.GetPostByCommunityFile("ImportLock", "M.1728000002.A.002")
-	if err != nil || !ip.Hidden || ip.PostFile != "M.1728000002.A.002" {
-		t.Fatalf("imported locked post = %+v, %v", ip, err)
-	}
-	if m := filepath.Join(importDir, "M.1728000002.A.002"); exists(m) && strings.Contains(readString(t, m), "hidden body") {
-		t.Fatalf("importing a locked post rendered its body")
-	}
-	// The older lock kept the content: hiding it again converts it.
-	if err := engine.HidePost(ip.ID, true, "tool", 0); err != nil {
-		t.Fatal(err)
-	}
-	ip, _ = engine.GetPost(ip.ID)
-	if revs, _ := engine.ListPostHistory(ip.ID); !model.IsHiddenPostText(ip.Content) || len(revs) != 1 ||
-		!strings.Contains(revs[0].Content, "hidden body") {
-		t.Fatalf("converted older lock = %q, %+v", ip.Content, revs)
-	}
-
-	// And a hidden post as records keep it now: M. with FILE_HIDE, X. file.
-	if err := os.WriteFile(filepath.Join(importDir, "X.1728000003.A.003"), []byte(article), 0644); err != nil {
-		t.Fatal(err)
-	}
-	dir = append(dir, dirFixture{filename: "M.1728000003.A.003", owner: "userA", title: "hidden", filemode: model.FileHide}.record()...)
+	dir := dirFixture{filename: "M.1728000003.A.003", owner: "userA", title: "hidden", filemode: model.FileHide}.record()
 	if err := os.WriteFile(filepath.Join(importDir, ".DIR"), dir, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -192,5 +161,13 @@ func TestHidePost(t *testing.T) {
 	hp, err := engine.GetPostByCommunityFile("ImportLock", "M.1728000003.A.003")
 	if err != nil || !hp.Hidden || hp.Filemode&model.FileHide != 0 || hp.Content == "" {
 		t.Fatalf("imported hidden post = %+v, %v", hp, err)
+	}
+	if err := engine.HidePost(hp.ID, true, "tool", 0); err != nil {
+		t.Fatal(err)
+	}
+	hp, _ = engine.GetPost(hp.ID)
+	if revs, _ := engine.ListPostHistory(hp.ID); !model.IsHiddenPostText(hp.Content) || len(revs) != 1 ||
+		!strings.Contains(revs[0].Content, "hidden body") {
+		t.Fatalf("converted hidden post = %q, %+v", hp.Content, revs)
 	}
 }

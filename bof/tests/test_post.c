@@ -255,7 +255,7 @@ static void spit(const char *path, const char *text);
 
 #define HIDDEN_BODY STR_HIDDEN_POST_BODY "\n"
 
-// The posts of test_hide_legacy().
+// The posts of test_hide_kept().
 static int
 select_161_to_163(const fileheader_t *fh, int index GCC_UNUSED,
                   void *ctx GCC_UNUSED)
@@ -263,11 +263,10 @@ select_161_to_163(const fileheader_t *fh, int index GCC_UNUSED,
     return strncmp(fh->filename + 2, "170000016", 9) == 0;
 }
 
-// Records of older locks: L.<stamp> or M.<stamp> with FILE_HIDE, with the
-// content as X.<stamp> or (the oldest) still L.<stamp>. Hiding them again
-// keeps the content as a revision, under M.<stamp> with FILE_HIDE.
+// Hiding keeps the content as a revision, also of a post without a file;
+// hidden posts are kept.
 static void
-test_hide_legacy(void)
+test_hide_kept(void)
 {
     fileheader_t recs[64], updated;
     bof_actor_t me = { .name = "sysop" };
@@ -275,22 +274,19 @@ test_hide_legacy(void)
     char buf[512], rev[PATHLEN];
     int n;
 
-    make_post("L.1700000161.A.161", "pat", "locked", 0);
-    spit(BDIR "/L.1700000161.A.161",
+    make_post("M.1700000161.A.161", "pat", "locked", 0);
+    spit(BDIR "/M.1700000161.A.161",
          STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
          "title: locked\n\nsecret\n");
-    Rename(BDIR "/L.1700000161.A.161", BDIR "/X.1700000161.A.161");
-    make_post("L.1700000162.A.162", "pat", "locked long ago", 0);
-    make_post("M.1700000163.A.163", "pat", "hidden early 2026", FILE_HIDE);
-    Rename(BDIR "/M.1700000163.A.163", BDIR "/X.1700000163.A.163");
+    make_post("M.1700000162.A.162", "pat", "no content", 0);
+    unlink(BDIR "/M.1700000162.A.162");
+    make_post("M.1700000163.A.163", "pat", "plain", 0);
     n = read_dir(recs, 64);
-    EXPECT(bof_bbs_post_hidden(&recs[n - 3]));
 
     bof_bbs_hide_post_t hide = { .post = ref(recs, n - 2), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
     EXPECT_STR(updated.filename, "M.1700000161.A.161");
     EXPECT(updated.filemode & FILE_HIDE);
-    EXPECT(!exists(BDIR "/X.1700000161.A.161"));
     // The header stays.
     EXPECT_STR(slurp(BDIR "/M.1700000161.A.161", buf, sizeof(buf)),
                STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
@@ -301,12 +297,9 @@ test_hide_legacy(void)
     EXPECT(strstr(slurp(rev, buf, sizeof(buf)), "secret") != NULL);
     hide.post = ref(recs, n - 1);
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
-    EXPECT_STR(updated.filename, "M.1700000162.A.162");
-    EXPECT(!exists(BDIR "/L.1700000162.A.162"));
     EXPECT_STR(slurp(BDIR "/M.1700000162.A.162", buf, sizeof(buf)), HIDDEN_BODY);
     hide.post = ref(recs, n);
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
-    EXPECT(!exists(BDIR "/X.1700000163.A.163"));
     EXPECT_STR(slurp(BDIR "/M.1700000163.A.163", buf, sizeof(buf)), HIDDEN_BODY);
 
     // Not deleted, removed or purged while hidden.
@@ -1952,7 +1945,7 @@ main(void)
     RUN(test_ids);
     RUN(test_create_with_content);
     RUN(test_gateway_actor);
-    RUN(test_hide_legacy);
+    RUN(test_hide_kept);
     cleanup();
     return bof_test_report();
 }

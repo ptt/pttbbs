@@ -736,11 +736,11 @@ func TestServerIPC(t *testing.T) {
 	}
 	t.Logf("EDIT_COMMENT and GET_COMMENT_REVISIONS verified: %s", string(cHistPayload))
 
-	// Posts are hidden (PTT: locked) by ID or by their name in .DIR (L. of
-	// an older lock too); LOCK_POST* are the older names.
+	// Posts are hidden (what PTT calls locked) by ID or by their name in
+	// .DIR; LOCK_POST* are the older names.
 	for _, tc := range []struct{ cmd, want string }{
 		{"HIDE_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
-		{"HIDE_POST_FILE gossiping L.1727800000.A.003 0", "OK"},
+		{"HIDE_POST_FILE gossiping M.1727800000.A.003 0", "OK"},
 		{fmt.Sprintf("HIDE_POST %d 1", p2.ID), "OK"},
 		{fmt.Sprintf("LOCK_POST %d 0", p2.ID), "OK"},
 		{"LOCK_POST_FILE gossiping M.1727800000.A.003 1", "OK"},

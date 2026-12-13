@@ -171,7 +171,7 @@ func (f dirFixture) record() []byte {
 	binary.LittleEndian.PutUint16(rec[fhdrOffUpvote:], uint16(f.upvote))
 	copy(rec[fhdrOffOwner:], f.owner)
 	orig, _ := IsSafeDeletedFilename(f.filename)
-	copy(rec[fhdrOffDate:], fhdrDate(stampTime(model.CanonicalPostFile(orig))))
+	copy(rec[fhdrOffDate:], fhdrDate(stampTime(orig)))
 	copy(rec[fhdrOffTitle:], big5uao.Encode(f.title))
 	binary.LittleEndian.PutUint32(rec[fhdrOffMulti:], f.multi)
 	binary.LittleEndian.PutUint16(rec[fhdrOffFilemode:], f.filemode)
@@ -739,15 +739,14 @@ func TestSyncDirPruneMissingLocked(t *testing.T) {
 	if _, err := engine.CreatePost(&model.Post{Community: "LockBoard", PostFile: "M.1728000050.A.050", Title: "在", CreatorName: "userA", Content: "本文\n"}); err != nil {
 		t.Fatal(err)
 	}
-	// Locked posts unknown to nest.svc: one with its file kept as X.*, one
-	// without any file.
-	if err := os.WriteFile(filepath.Join(boardDir, "X.1728000040.A.040"), []byte("locked\n"), 0644); err != nil {
+	// Hidden posts unknown to nest.svc: one with its file, one without.
+	if err := os.WriteFile(filepath.Join(boardDir, "M.1728000040.A.040"), []byte("locked\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	dirPath := filepath.Join(boardDir, ".DIR")
 	if err := os.WriteFile(dirPath, bytes.Join([][]byte{
-		dirFixture{filename: "L.1728000040.A.040", owner: "userA", title: "鎖住"}.record(),
-		dirFixture{filename: "L.1728000041.A.041", owner: "userB", title: "鎖住沒檔"}.record(),
+		dirFixture{filename: "M.1728000040.A.040", owner: "userA", title: "鎖住", filemode: model.FileHide}.record(),
+		dirFixture{filename: "M.1728000041.A.041", owner: "userB", title: "鎖住沒檔", filemode: model.FileHide}.record(),
 		dirFixture{filename: "M.1728000050.A.050", owner: "userA", title: "在"}.record(),
 	}, nil), 0644); err != nil {
 		t.Fatal(err)
@@ -756,7 +755,7 @@ func TestSyncDirPruneMissingLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != (PrunedRecord{"L.1728000041.A.041", "userB", "鎖住沒檔"}) {
+	if len(stats.PrunedMissing) != 1 || stats.PrunedMissing[0] != (PrunedRecord{"M.1728000041.A.041", "userB", "鎖住沒檔"}) {
 		t.Errorf("prune-missing of locked posts: %+v", stats.PrunedMissing)
 	}
 }

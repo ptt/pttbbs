@@ -260,10 +260,9 @@ test_rules(void)
     strlcpy(post.filename, "M.1700000000.A.000", sizeof(post.filename));
     strlcpy(post.owner, "someone", sizeof(post.owner));
     EXPECT_OK(bof_bbs_can_comment(&other, &alpha, &post, &rule));
-    post.filename[0] = 'L';
+    post.filemode = FILE_HIDE;
     EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
                BOF_ERR_LOCKED);
-    post.filename[0] = 'M';
     post.filemode = FILE_MARKED | FILE_SOLVED;
     EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
                BOF_ERR_BBS_NOT_ALLOWED);

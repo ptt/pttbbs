@@ -23,34 +23,6 @@ const (
 	FileHide = 0x0020
 )
 
-// CanonicalPostFile returns the name nest.svc keeps a post under: older
-// locks named the record L.<stamp> or the file X.<stamp>, while nest.svc
-// keeps the M.<stamp> name and Post.Hidden, so that the post keeps its key.
-func CanonicalPostFile(name string) string {
-	if len(name) > 2 && name[1] == '.' && (name[0] == 'L' || name[0] == 'X') {
-		return "M" + name[1:]
-	}
-	return name
-}
-
-// LockedListName returns the name an older lock gave a post in .DIR
-// (L.<stamp>); records now keep M.<stamp> with FILE_HIDE.
-func LockedListName(name string) string {
-	if len(name) > 2 && name[1] == '.' && name[0] == 'M' {
-		return "L" + name[1:]
-	}
-	return name
-}
-
-// LockedFileName returns the name older locks gave the file of a hidden
-// post (X.<stamp>); a hidden post now keeps M.<stamp> with HiddenPostText.
-func LockedFileName(name string) string {
-	if len(name) > 2 && name[1] == '.' && name[0] == 'M' {
-		return "X" + name[1:]
-	}
-	return name
-}
-
 // PackMulti returns fileheader_t.multi for a post.
 func (p *Post) PackMulti() uint32 {
 	switch {

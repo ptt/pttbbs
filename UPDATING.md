@@ -168,6 +168,8 @@ bin/poll.svc                     # 先啟動，再換開了 CONFIG_POLL_SVC 的 
 ---
 ## 鎖文改為 FILE_HIDE：原文存進歷史，不再改名成 L.* / X.*
 
+> （註：此升級工具（`upgrade/hide_locked_posts`）已移除。請先 `git checkout a9cb22a63`（[a9cb22a63](https://github.com/ptt/pttbbs/commit/a9cb22a63447fab99c78f309b959210dd334674c)）跑完這一步的升級，再更新到新版。）
+
 鎖文（BoF 叫隱藏，`bof_bbs_hide_post()`）不再把 `.DIR` 紀錄改名成 `L.<stamp>`、內容搬到
 `X.<stamp>`，而是保留 `M.<stamp>` 並設 `FILE_HIDE`（`0x0020`，看板上原本是已經沒在用的
 `FILE_BID`）。原文存成一筆歷史版本（檔案 backend 是時光膠囊，nest 是 post history，編輯者記成

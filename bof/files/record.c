@@ -234,8 +234,6 @@ bof_files_delete_content(const char *direct, const fileheader_t *fh,
         strlcpy(backup.date, fh->date, sizeof(backup.date));
         strlcpy(backup.title, fh->title, sizeof(backup.title));
         strlcpy(backup.filename, fh->filename, sizeof(backup.filename));
-        if (backup.filename[0] == 'L' && backup.filename[1] == '.')
-            backup.filename[0] = 'M';
 
         if (backup_direct != direct &&
             strcmp(backup_direct, direct) != 0) {

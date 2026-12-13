@@ -191,17 +191,11 @@ from(const bof_actor_t *actor)
     return actor && actor->from && *actor->from ? actor->from : "-";
 }
 
-// The file of a post in its board: M.<stamp>, also for the L.<stamp>
-// record of an older lock.
+// The file of a post in its board.
 static void
 post_path(char *path, const bof_post_ref_t *post)
 {
-    char name[sizeof(post->bbs_header->filename)];
-
-    strlcpy(name, post->bbs_header->filename, sizeof(name));
-    if (name[0] == 'L' && name[1] == '.')
-        name[0] = 'M';
-    setdirpath(path, post->bbs_dir, name);
+    setdirpath(path, post->bbs_dir, post->bbs_header->filename);
 }
 
 static int

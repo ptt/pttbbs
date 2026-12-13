@@ -30,12 +30,12 @@ var ErrPostNotFound = errors.New("post not found")
 var ErrMissingFile = errors.New("article file missing")
 
 // recordJob is a .DIR record to import. fhdr.Filename is the name nest.svc
-// keeps the post under (M.<stamp>, see model.CanonicalPostFile).
+// keeps the post under.
 type recordJob struct {
 	fhdr        *FileHeader
 	articlePath string
 	deleted     bool // safe-deleted record; fhdr.Filename is the original name
-	hidden      bool // hidden (PTT: locked): FILE_HIDE, or L.<stamp> of an older lock
+	hidden      bool // hidden (what PTT calls locked): FILE_HIDE
 }
 
 // prepareRecord reads a .DIR record of the board in boardDir for import.
@@ -55,22 +55,8 @@ func prepareRecord(buf []byte, boardDir string) (*recordJob, bool) {
 	} else if strings.HasPrefix(fhdr.Filename, ".") {
 		return nil, false
 	}
-	if canon := model.CanonicalPostFile(fhdr.Filename); canon != fhdr.Filename {
-		job.hidden = true
-		fhdr.Filename = canon
-	}
 	job.hidden = job.hidden && !job.deleted
 	job.articlePath = filepath.Join(boardDir, fhdr.Filename)
-	if job.hidden {
-		// The file of a hidden post is X.<stamp> (the oldest locks left
-		// it as L.<stamp>).
-		for _, name := range []string{model.LockedFileName(fhdr.Filename), model.LockedListName(fhdr.Filename)} {
-			if _, err := os.Stat(filepath.Join(boardDir, name)); err == nil {
-				job.articlePath = filepath.Join(boardDir, name)
-				break
-			}
-		}
-	}
 	return job, true
 }
 
@@ -260,7 +246,7 @@ func buildRecord(engine storage.Storage, opts ImportBoardOptions, users UserReso
 	return data, false, nil
 }
 
-// findRecord looks for the .DIR record of the post canon (an M. name) in
+// findRecord looks for the .DIR record of the post canon in
 // boardDir, from the end of .DIR (where recent posts are). It returns nil
 // if .DIR has no such record.
 func findRecord(boardDir, canon string) (*recordJob, error) {
@@ -288,7 +274,7 @@ func findRecord(boardDir, canon string) (*recordJob, error) {
 		for i := end - start - 1; i >= 0; i-- {
 			rec := chunk[i*FileHeaderSize : (i+1)*FileHeaderSize]
 			name, _ := IsSafeDeletedFilename(cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename]))
-			if model.CanonicalPostFile(name) != canon {
+			if name != canon {
 				continue
 			}
 			if job, ok := prepareRecord(rec, boardDir); ok {
@@ -347,35 +333,30 @@ func ArticleHeader(raw []byte, isBig5 bool) (owner, title string) {
 
 // recordFromFile makes up the record of a post that is on disk but not in
 // .DIR (e.g. not yet added to it) from the headers of its article: owner,
-// title, and the time of the file as modified. The file may be the M.,
-// X. or L. one (the latter two of a locked post).
+// title, and the time of the file as modified.
 func recordFromFile(boardDir, canon string, isBig5 bool) (*recordJob, error) {
-	for _, name := range []string{canon, model.LockedFileName(canon), model.LockedListName(canon)} {
-		path := filepath.Join(boardDir, name)
-		fi, err := os.Stat(path)
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		raw, err := ReadArticleFile(path)
-		if err != nil {
-			return nil, err
-		}
-		owner, title := ArticleHeader(raw, isBig5)
-		return &recordJob{
-			fhdr: &FileHeader{
-				Filename: canon,
-				Modified: uint32(fi.ModTime().Unix()),
-				Owner:    owner,
-				Title:    title,
-			},
-			articlePath: path,
-			hidden:      name != canon,
-		}, nil
+	path := filepath.Join(boardDir, canon)
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, nil
 	}
-	return nil, nil
+	raw, err := ReadArticleFile(path)
+	if err != nil {
+		return nil, err
+	}
+	owner, title := ArticleHeader(raw, isBig5)
+	return &recordJob{
+		fhdr: &FileHeader{
+			Filename: canon,
+			Modified: uint32(fi.ModTime().Unix()),
+			Owner:    owner,
+			Title:    title,
+		},
+		articlePath: path,
+	}, nil
 }
 
-// ImportPost imports the post postFile (its M., L. or X. name) of board
+// ImportPost imports the post postFile of board
 // opts.Board the way ImportBoard imports it, from its .DIR record (or, if
 // .DIR does not have it, from the headers of its article), and returns it.
 // A post that nest.svc already has is returned as it is. The article file
@@ -394,23 +375,22 @@ func ImportRestoredPost(engine storage.Storage, opts ImportBoardOptions, postFil
 }
 
 func importPost(engine storage.Storage, opts ImportBoardOptions, postFile string, restored bool) (*model.Post, error) {
-	canon := model.CanonicalPostFile(postFile)
-	if canon == "" || strings.ContainsAny(canon, "/\x00") || strings.HasPrefix(canon, ".") {
+	if postFile == "" || strings.ContainsAny(postFile, "/\x00") || strings.HasPrefix(postFile, ".") {
 		return nil, fmt.Errorf("%w: invalid post file %q", ErrPostNotFound, postFile)
 	}
-	if p, err := engine.GetPostByCommunityFile(opts.Board, canon); err == nil && p != nil {
+	if p, err := engine.GetPostByCommunityFile(opts.Board, postFile); err == nil && p != nil {
 		return p, nil
 	}
 	boardDir, err := LocateBoardDir(opts.BBSHome, opts.Board)
 	if err != nil {
 		return nil, err
 	}
-	job, err := findRecord(boardDir, canon)
+	job, err := findRecord(boardDir, postFile)
 	if err != nil {
 		return nil, err
 	}
 	if job == nil || (restored && job.deleted) {
-		if job, err = recordFromFile(boardDir, canon, opts.IsBig5); err != nil {
+		if job, err = recordFromFile(boardDir, postFile, opts.IsBig5); err != nil {
 			return nil, err
 		}
 	}
@@ -436,5 +416,5 @@ func importPost(engine storage.Storage, opts ImportBoardOptions, postFile string
 	if err := engine.ImportPostBatch([]*storage.ImportedPostData{data}, ""); err != nil {
 		return nil, err
 	}
-	return engine.GetPostByCommunityFile(opts.Board, canon)
+	return engine.GetPostByCommunityFile(opts.Board, postFile)
 }

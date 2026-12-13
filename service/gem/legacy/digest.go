@@ -138,7 +138,7 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 			continue
 		}
 		name := orig
-		if name[0] == 'G' || name[0] == 'L' {
+		if name[0] == 'G' {
 			name = "M" + name[1:]
 		}
 		if !storage.ValidName(name) {

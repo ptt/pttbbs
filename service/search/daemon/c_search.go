@@ -592,8 +592,7 @@ static inline int match_fhdr_stamp_hex(const fileheader_t *fh, char prefix_ch,
 {
     if (!fh->filename[0] || fh->filename[0] == '.')
         return 0;
-    if (prefix_ch && fh->filename[0] != prefix_ch &&
-        !(prefix_ch == 'M' && fh->filename[0] == 'L' && (required_mode & FILE_BOTTOM)))
+    if (prefix_ch && fh->filename[0] != prefix_ch)
         return 0;
     if (required_mode) {
         if (fh->owner[0] == '-')

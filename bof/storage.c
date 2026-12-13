@@ -176,8 +176,7 @@ bof_bbs_valid_post_file(const char *name)
 int
 bof_bbs_post_hidden(const fileheader_t *fh)
 {
-    return fh && ((fh->filemode & FILE_HIDE) ||
-                  (fh->filename[0] == 'L' && fh->filename[1] == '.'));
+    return fh && (fh->filemode & FILE_HIDE);
 }
 
 // Whether a file name given by any caller cannot leave its list: no '/',
@@ -329,10 +328,9 @@ bof_post_hidden_now(const bof_post_ref_t *post)
         return 1;
     if (!post->bbs_dir || !in->filename[0])
         return 0;
-    // At its place, also as L.<stamp> if an older lock renamed it there.
     if (post->bbs_index > 0 &&
         get_fileheader(post->bbs_dir, &fh, post->bbs_index) > 0 &&
-        strcmp(fh.filename + 1, in->filename + 1) == 0)
+        strcmp(fh.filename, in->filename) == 0)
         return bof_bbs_post_hidden(&fh);
     return search_dir_by_filename(post->bbs_dir, in->filename, &fh) > 0 &&
            bof_bbs_post_hidden(&fh);

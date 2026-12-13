@@ -60,16 +60,16 @@ func TestImportPostFromDir(t *testing.T) {
 	)
 	recs := [][]byte{
 		dirFixture{filename: live, owner: "userA", title: "[問題] 測試標題", modified: 1728000500, filemode: model.FileMarked, multi: 50}.record(),
-		dirFixture{filename: model.LockedListName(locked), owner: "userA", title: "鎖住的文", modified: 1728000600}.record(),
+		dirFixture{filename: locked, owner: "userA", title: "鎖住的文", modified: 1728000600, filemode: model.FileHide}.record(),
 		dirFixture{filename: ".d1728000003.A.003", owner: "-", title: "(本文已被刪除) [userA]", modified: 1728000700}.record(),
 	}
 	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), bytes.Join(recs, nil), 0644); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
-		live:                         legacyArticle("userA", "[問題] 測試標題"),
-		model.LockedFileName(locked): legacyArticle("userA", "鎖住的文"),
-		noDir:                        legacyArticle("userC", "還沒進 .DIR"),
+		live:   legacyArticle("userA", "[問題] 測試標題"),
+		locked: legacyArticle("userA", "鎖住的文"),
+		noDir:  legacyArticle("userC", "還沒進 .DIR"),
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(boardDir, name), content, 0644); err != nil {
@@ -121,12 +121,9 @@ func TestImportPostFromDir(t *testing.T) {
 		t.Errorf("ImportPost changed the article file")
 	}
 
-	// A locked post, by its L. name (as in .DIR) or its X. file name.
-	for _, name := range []string{model.LockedListName(locked), model.LockedFileName(locked)} {
-		lp, err := ImportPost(engine, opts, name)
-		if err != nil || lp.PostFile != locked || !lp.Hidden || lp.Title != "鎖住的文" {
-			t.Errorf("ImportPost(%s) = %+v, %v", name, lp, err)
-		}
+	// A hidden (locked) post.
+	if lp, err := ImportPost(engine, opts, locked); err != nil || lp.PostFile != locked || !lp.Hidden || lp.Title != "鎖住的文" {
+		t.Errorf("ImportPost(%s) = %+v, %v", locked, lp, err)
 	}
 
 	// A safe-deleted post is not imported on demand.

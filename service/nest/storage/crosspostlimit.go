@@ -89,7 +89,6 @@ type postAt struct {
 
 func findPostAt(set engineSet, community, file string) (postAt, bool) {
 	eng := set.engineOf(community)
-	file = model.CanonicalPostFile(file)
 	id, ok := eng.sourcePostID(community, file)
 	if !ok {
 		return postAt{}, false

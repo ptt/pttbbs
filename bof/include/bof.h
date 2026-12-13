@@ -1083,9 +1083,8 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
  * history) and leaves the header with FN_LOCKED_POST or
  * STR_HIDDEN_POST_BODY; the record keeps its name and gets FILE_HIDE.
  * Showing pops that revision back. Hiding is for admins (PERM_SYSOP,
- * PERM_POLICE), showing for moderators. Hiding a hidden post does nothing,
- * but converts one of an older lock (an L.<stamp> record, or the content
- * in X.<stamp>). */
+ * PERM_POLICE), showing for moderators. Hiding a hidden post does
+ * nothing. */
 typedef struct bof_bbs_hide_post_t {
     bof_post_ref_t post;
     int hidden;
@@ -1100,8 +1099,7 @@ bof_error_t bof_bbs_hide_post(const bof_actor_t *actor,
                               const bof_bbs_hide_post_t *req,
                               bof_post_response_t *out);
 
-/* BBS: whether the record fh is of a hidden post: FILE_HIDE, or the name
- * of an older lock (L.<stamp>). */
+/* BBS: whether the record fh is of a hidden post (FILE_HIDE). */
 int bof_bbs_post_hidden(const struct fileheader_t *fh);
 
 /* Lemmy's FeaturePost, with feature_type Community: PTT's posts pinned to

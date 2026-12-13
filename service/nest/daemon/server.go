@@ -292,10 +292,6 @@ func (s *Server) writeRenderOutput(conn net.Conn, p *model.Post, outputPath stri
 	targetPath := outputPath
 	if fi, err := os.Stat(targetPath); err == nil && fi.IsDir() {
 		targetPath = filepath.Join(targetPath, p.PostFile)
-	} else if base := filepath.Base(targetPath); base != p.PostFile && model.CanonicalPostFile(base) == p.PostFile {
-		// Older locks named the post L.<stamp> or X.<stamp>: write the
-		// M.<stamp> it has, so no stray file appears.
-		targetPath = filepath.Join(filepath.Dir(targetPath), p.PostFile)
 	}
 	if err := s.checkOutputPath(targetPath, false); err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
@@ -2101,7 +2097,6 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	case "HIDE_POST_FILE", "LOCK_POST_FILE":
 		// HIDE_POST_FILE <community> <post_file> <1|0> [<mod_name> <mod_id>]
-		// post_file may be the M., L. (of an older lock) or X. name.
 		if len(parts) < 4 {
 			conn.Write([]byte(fmt.Sprintf("ERR invalid arguments for %s\n", cmd)))
 			return

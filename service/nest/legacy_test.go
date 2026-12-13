@@ -220,19 +220,8 @@ func TestServerLegacyPosts(t *testing.T) {
 	if resp, _ := ipc("PURGE_POST_FILE Legacy " + post(2)); resp != "ERR locked" {
 		t.Errorf("PURGE_POST_FILE of a locked post: %q", resp)
 	}
-	xName, lName := model.LockedFileName(post(2)), model.LockedListName(post(2))
 	if b, err := os.ReadFile(filepath.Join(boardDir, post(2))); err != nil || !strings.Contains(big5uao.Decode(b), model.HiddenPostBody) {
 		t.Errorf("locked file %s: %q, %v", post(2), b, err)
-	}
-	// mbbsd of an older lock renders it by its .DIR name (L.): M. is
-	// written, and no stray L. or X. file appears.
-	if resp, _ := ipc("RENDER_FILE Legacy " + lName + " " + filepath.Join(boardDir, lName) + " modern"); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("RENDER_FILE of a locked post: %q", resp)
-	}
-	for _, name := range []string{lName, xName} {
-		if _, err := os.Stat(filepath.Join(boardDir, name)); err == nil {
-			t.Errorf("RENDER_FILE wrote a stray %s", name)
-		}
 	}
 
 	// The creator of an imported post whose account cannot be resolved

@@ -34,8 +34,6 @@ fix_2026h: $(OBJDIR)/common.o
 migreate_board_moderators: migrate_board_moderators
 # It writes the board headers through BoF.
 comment_readonly: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
-# It hides the locked posts through BoF.
-hide_locked_posts: LDLIBS := $(SRCROOT)/bof/libbof.a $(LDLIBS)
 
 clean:
 	rm -rf $(CLEANOBJS) $(UPGRADE_PROGS)

@@ -373,7 +373,6 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 		stats.Records++
 		old := data[off : off+FileHeaderSize]
 		key, safeDeleted := IsSafeDeletedFilename(cString(old[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename]))
-		key = model.CanonicalPostFile(key)
 		seen[key] = true
 		p := byFile[key]
 
@@ -587,7 +586,6 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 		rec := data[off : off+FileHeaderSize]
 		name := cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename])
 		key, _ := IsSafeDeletedFilename(name)
-		key = model.CanonicalPostFile(key)
 		if byFile[key] != nil || seen[key] {
 			continue
 		}
@@ -627,9 +625,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 }
 
 // missingRecord returns the .DIR record rec if it is of a post (not marked
-// deleted) whose article file is not in boardDir (see PruneMissing). A
-// hidden post (FILE_HIDE, or L.* of an older lock) is looked for as X.* and
-// L.*, as prepareRecord does.
+// deleted) whose article file is not in boardDir (see PruneMissing).
 func missingRecord(st storage.Storage, opts SyncDirOptions, rec []byte, boardDir string) (PrunedRecord, bool) {
 	job, ok := prepareRecord(rec, boardDir)
 	if !ok || job.deleted {
@@ -646,9 +642,7 @@ func missingRecord(st storage.Storage, opts SyncDirOptions, rec []byte, boardDir
 		originExists(st, opts.BBSHome, crosspostOrigin(job.fhdr.Title), job.fhdr.Filename) {
 		return PrunedRecord{}, false
 	}
-	// The name in .DIR (e.g. L.* of a locked post), as listed.
-	name := cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename])
-	return PrunedRecord{File: name, Owner: job.fhdr.Owner, Title: job.fhdr.Title}, true
+	return PrunedRecord{File: job.fhdr.Filename, Owner: job.fhdr.Owner, Title: job.fhdr.Title}, true
 }
 
 // crosspostOrigin returns the board at the end of the title of a record of
@@ -681,12 +675,8 @@ func originExists(st storage.Storage, bbsHome, board, file string) bool {
 	if err != nil {
 		return false
 	}
-	for _, name := range []string{file, model.LockedFileName(file), model.LockedListName(file)} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return true
-		}
-	}
-	return false
+	_, err = os.Stat(filepath.Join(dir, file))
+	return err == nil
 }
 
 // rebuildDir writes .DIR from posts (see SyncDirOptions.Rebuild), plus the
@@ -698,7 +688,7 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 	for off := 0; off < len(data); off += FileHeaderSize {
 		stats.Records++
 		key, _ := IsSafeDeletedFilename(cString(data[off+fhdrOffFilename : off+fhdrOffFilename+fhdrLenFilename]))
-		old[model.CanonicalPostFile(key)] = true
+		old[key] = true
 	}
 
 	var entries []dirEntry
