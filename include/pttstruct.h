@@ -436,7 +436,7 @@ typedef struct msgque_t {
 typedef struct userinfo_t {
     int     uid;                  /* Used to find user name in passwd file */
     pid_t   pid;                  /* kill() to notify user of talk request */
-    int     sockaddr;             /* ... */
+    int     deprecated_sockaddr;
 
     /* user data */
     unsigned int    userlevel;
@@ -484,11 +484,11 @@ typedef struct userinfo_t {
     char    _unused_mind2;
 
     /* chatroom/talk/games calling */
-    unsigned char   sig;            /* signal type */
+    unsigned char   deprecated_sig;
     uint16_t _unused_conn6_tie;
     int     destunum;              /* talk uses this to identify who called */
-    int     destuslot;              /* dest index in utmpshm->uinfo[] */
-    unsigned char   sockactive;     /* Used to coordinate talk requests */
+    int     deprecated_destuslot;
+    unsigned char   deprecated_sockactive;
 
     /* chat */
     unsigned char   wbstate;        /* WBSTATE_*, shown in the user list */
@@ -496,8 +496,8 @@ typedef struct userinfo_t {
 
     /* games */
     unsigned char   lockmode;       /* 不准 multi_login 玩的東西 */
-    char    turn;                    /* 遊戲的先後 */
-    char    mateid[IDLEN + 1];       /* 遊戲對手的 id */
+    char    deprecated_turn;
+    char    deprecated_mateid[IDLEN + 1];
     char    color;                   /* 暗棋 顏色 */
 
     /* game record */

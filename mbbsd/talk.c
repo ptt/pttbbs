@@ -375,21 +375,22 @@ my_query(const char *uident)
 
 #define lockreturn(unmode, state) if(lockutmpmode(unmode, state)) return
 
+/* Who paged us last and for what (SIG_*), as ipc.svc told. */
+int talk_req_uslot = -1;
+static int talk_req_sig;
+
 /* Pages uin and waits for the answer: the socket, or -1 if it failed or was
  * cancelled. The caller releases any lockutmpmode() it took, see my_talk(). */
-int make_connection_to_somebody(userinfo_t *uin, int timeout){
+int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
     int sock = -1, ch;
 
     if (!ipc_is_connected()) {
         ipc_check_reconnect();
     }
     if (ipc_is_connected()) {
-	sock = ipc_chess_create_session(currutmp->userid, uin->userid, uin->sig);
-	if (sock >= 0) {
-	    currutmp->sockactive = YEA;
-	    currutmp->sockaddr = 0;
+	sock = ipc_chess_create_session(currutmp->userid, uin->userid, sig);
+	if (sock >= 0)
 	    currutmp->destunum = uin->uid;
-	}
     }
     if (sock < 0) {
 	vmsg(MSG_IPC_ERR);
@@ -401,10 +402,9 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
     // so, let's temporary break currstat here.
     currstat = IDLE;
     setutmpmode(PAGE);
-    uin->destuslot = get_utmp_slot(currutmp);
     int sent_ipc = 0;
     if (ipc_is_connected()) {
-	sent_ipc = (ipc_talk_send(uin->userid, currutmp->userid, getpid(), get_utmp_slot(currutmp), uin->sig, 0) == 0);
+	sent_ipc = (ipc_talk_send(uin->userid, currutmp->userid, getpid(), get_utmp_slot(currutmp), sig, 0) == 0);
     }
     if (!sent_ipc) {
 	close(sock);
@@ -422,7 +422,7 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 	} else { // if (ch == I_TIMEOUT) {
 	    ch = uin->mode;
 	    if (!ch && uin->wbstate == WBSTATE_REPLYING &&
-		    uin->destuslot == get_utmp_slot(currutmp)) {
+		    uin->destunum == currutmp->uid) {
 		bell();
 		outmsg("對方回應中...");
 		refresh();
@@ -433,7 +433,7 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 			     uin->wbstate == WBSTATE_WRITING))) {
 		vkey_detach();
 		close(sock);
-		currutmp->sockactive = currutmp->destunum = 0;
+		currutmp->destunum = 0;
 		vmsg("人家在忙啦");
 		return -1;
 	    } else {
@@ -444,14 +444,13 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 		bell();
 		refresh();
 
-		uin->destuslot = get_utmp_slot(currutmp);
 		sent_ipc = 0;
 		if (ipc_is_connected()) {
-		    sent_ipc = (ipc_talk_send(uin->userid, currutmp->userid, getpid(), get_utmp_slot(currutmp), uin->sig, 0) == 0);
+		    sent_ipc = (ipc_talk_send(uin->userid, currutmp->userid, getpid(), get_utmp_slot(currutmp), sig, 0) == 0);
 		}
 		if (!sent_ipc) {
 		    close(sock);
-		    currutmp->sockactive = currutmp->destunum = 0;
+		    currutmp->destunum = 0;
 		    vkey_detach();
 		    vmsg(MSG_IPC_ERR);
 		    return -1;
@@ -465,7 +464,7 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 	if (ch == Ctrl('D')) {
 	    vkey_detach();
 	    close(sock);
-	    currutmp->sockactive = currutmp->destunum = 0;
+	    currutmp->destunum = 0;
 	    return -1;
 	}
     }
@@ -475,7 +474,7 @@ int make_connection_to_somebody(userinfo_t *uin, int timeout){
 	if (rn <= 0 || strncmp(rdy, "READY", 5) != 0) {
 	    vkey_detach();
 	    close(sock);
-	    currutmp->sockactive = currutmp->destunum = 0;
+	    currutmp->destunum = 0;
 	    if (!ipc_is_connected())
 		vmsg(MSG_IPC_ERR);
 	    else
@@ -501,6 +500,7 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
     // was opened from (Ctrl-U in the lottery, a song order or a game)
     // is theirs.
     bool            locked = false;
+    int             sig;
 
     genbuf[0] = defact;
     ch = uin->mode;
@@ -535,28 +535,24 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 	switch (*genbuf) {
 	case 'y':
 	case 't':
-	    uin->sig = SIG_TALK;
+	    sig = SIG_TALK;
 	    break;
 	case 'f':
 	    lockreturn(M_FIVE, LOCK_THIS);
 	    locked = true;
-	    uin->sig = SIG_GOMO;
+	    sig = SIG_GOMO;
 	    break;
 	case 'c':
 	    lockreturn(CHC, LOCK_THIS);
 	    locked = true;
-	    uin->sig = SIG_CHC;
+	    sig = SIG_CHC;
 	    break;
 	default:
 	    return;
 	}
 
-	uin->turn = 1;
-	currutmp->turn = 0;
-	STRLCPY(uin->mateid, currutmp->userid);
-	STRLCPY(currutmp->mateid, uin->userid);
-
-	sock = make_connection_to_somebody(uin, 5);
+	chess_versus_turn = 0;
+	sock = make_connection_to_somebody(uin, sig, 5);
 	if (sock == -1) {
 	    if (locked)
 		unlockutmpmode();
@@ -565,9 +561,8 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 
 	vkey_detach();
 	msgsock = sock;
-	currutmp->sockactive = NA;
 
-	if (uin->sig == SIG_CHC || uin->sig == SIG_GOMO)
+	if (sig == SIG_CHC || sig == SIG_GOMO)
 	    ChessEstablishRequest(msgsock);
 
 	vkey_attach(msgsock);
@@ -588,7 +583,7 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
         bell();
 
 	if (c == 'y') {
-	    switch (uin->sig) {
+	    switch (sig) {
 	    case SIG_GOMO:
 		gomoku(msgsock, CHESS_MODE_VERSUS);
 		break;
@@ -616,13 +611,13 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 		    // The callee sends 60 bytes; it may hang up before that.
 		    len = read(msgsock, msgbuf, sizeof(msgbuf) - 1);
 		    msgbuf[len > 0 ? len : 0] = '\0';
-		    prints("我現在不方便 %s，因為\n", get_sig_des(uin->sig));
+		    prints("我現在不方便 %s，因為\n", get_sig_des(sig));
 		    move(10, 18);
 		    outs(msgbuf);
 		}
 		break;
 	    default:
-		prints("我現在不方便 %s .....:)", get_sig_des(uin->sig));
+		prints("我現在不方便 %s .....:)", get_sig_des(sig));
 	    }
 	    close(msgsock);
 	}
@@ -1983,18 +1978,18 @@ talkreply(void)
 {
     char            buf[4];
     char            genbuf[200];
-    int             a, sig = currutmp->sig;
+    int             a, sig = talk_req_sig;
     int             currstat0 = currstat;
     int             r;
     int             is_chess;
     userec_t        xuser;
     void          (*sig_pipe_handle)(int);
 
-    if (!VALID_USHM_ENTRY(currutmp->destuslot)) {
+    if (!VALID_USHM_ENTRY(talk_req_uslot)) {
         currstat = currstat0;
         return;
     }
-    uip = &SHM->uinfo[currutmp->destuslot];
+    uip = &SHM->uinfo[talk_req_uslot];
     currutmp->destunum = uip->uid;
     currstat = REPLY;		/* 避免出現動畫 */
 
@@ -2066,7 +2061,7 @@ talkreply(void)
 	return;
     }
 
-    uip->destuslot = get_utmp_slot(currutmp);
+    chess_versus_turn = 1;
     if (buf[0] == 'y')
 	switch (sig) {
 	case SIG_GOMO:
@@ -2189,9 +2184,8 @@ talk_on_request(const ipc_talk_t *t)
     if (!currutmp || !t)
         return 0;
 
-    if (t->from_uslot >= 0)
-        currutmp->destuslot = t->from_uslot;
-    currutmp->sig = t->sig;
+    talk_req_uslot = t->from_uslot >= 0 ? t->from_uslot : -1;
+    talk_req_sig = t->sig;
     talk_request(0);
     return 1;
 }

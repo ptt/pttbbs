@@ -91,6 +91,8 @@ int  chat_show_log(void) EXCLUDES_ABORT_BLOCK;
 
 void show_msg(int save, const msgque_t *msg);
 void talk_request(int sig);
+/* The utmp slot of who paged us last (ipc_talk_t.from_uslot), or -1. */
+extern int talk_req_uslot;
 int  chat_on_write_deliver(const ipc_wmsg_t *w);
 void chat_queue_clear(void);
 

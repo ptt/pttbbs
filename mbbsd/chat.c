@@ -869,8 +869,8 @@ talk_request(int sig GCC_UNUSED)
     if (currutmp->msgcount) {
         move(0, 0);
         clrtoeol();
-        const char *sender_name = VALID_USHM_ENTRY(currutmp->destuslot) ?
-            SHM->uinfo[currutmp->destuslot].userid :
+        const char *sender_name = VALID_USHM_ENTRY(talk_req_uslot) ?
+            SHM->uinfo[talk_req_uslot].userid :
             (chat_peer_count > 0 ? chat_peers[0].userid : "");
         prints(ANSI_COLOR(33;41) "★%s" ANSI_COLOR(34;47) " [%s] %s " ANSI_RESET,
                sender_name, Cdatelite4(&now), "呼叫、呼叫，聽到請回答");

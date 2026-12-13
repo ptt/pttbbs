@@ -537,7 +537,6 @@ gomoku(int s, ChessGameMode mode)
     info->cursor.c = 7;
 
     setutmpmode(M_FIVE);
-    currutmp->sig = SIG_GOMO;
 
     ChessPlay(info);
 
@@ -547,7 +546,7 @@ gomoku(int s, ChessGameMode mode)
 int
 gomoku_main(void)
 {
-    return ChessStartGame('f', SIG_GOMO, "五子棋");
+    return ChessStartGame('f', "五子棋");
 }
 
 int

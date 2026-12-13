@@ -831,7 +831,6 @@ chc(int s, ChessGameMode mode)
     info->tag   = &tag;
 
     setutmpmode(CHC);
-    currutmp->sig = SIG_CHC;
 
     ChessPlay(info);
 
@@ -909,7 +908,7 @@ chc_gameend(ChessInfo* info, ChessGameResult result)
 int
 chc_main(void)
 {
-    return ChessStartGame('c', SIG_CHC, "·¡ªeº~¬É¤§ª§");
+    return ChessStartGame('c', "·¡ªeº~¬É¤§ª§");
 }
 
 int

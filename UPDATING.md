@@ -16,6 +16,16 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## refactor(utmp): Keep talk handshake out of utmp
+
+**mbbsd: talk、下棋呼叫的狀態不再寫進對方的 `userinfo_t`**
+
+呼叫方原本把種類、先後手、對手 ID 寫進被呼叫者的 utmp 欄位（`sig`、`turn`、`mateid`、
+`destuslot`），這些 ipc.svc 的 talk 請求本來就有；現在各 mbbsd 自己記，那幾個欄位和沒人
+讀的 `sockaddr`、`sockactive` 改名為 `deprecated_*`，之後清理 SHM 時再拿掉。SHM 大小與
+佈局不變，不用重建 SHM，但新舊 mbbsd 互相呼叫下棋時先後手會錯，請一次換掉所有 mbbsd。
+
+---
 ## refactor(utmp): Split water ball state from chatid
 
 **mbbsd: 水球、回應呼叫的狀態改放 `userinfo_t.wbstate`**

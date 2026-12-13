@@ -167,7 +167,9 @@ void ChessHistoryAppend(ChessInfo* info, void* step);
 const void* ChessHistoryRetrieve(ChessInfo* info, int n);
 
 void ChessPlay(ChessInfo* info);
-int ChessStartGame(char func_char, int sig, const char* title);
+int ChessStartGame(char func_char, const char* title);
+/* Our side in a versus game: 0 if we paged (we move first), 1 if paged. */
+extern int chess_versus_turn;
 int ChessReplayGame(const char* fname);
 
 ChessInfo* NewChessInfo(const ChessActions* actions,

@@ -942,11 +942,10 @@ ChessPlay(ChessInfo* info)
     if (info->mode != CHESS_MODE_REPLAY)
 	ChessGenLog(info, game_result);
 
-    // currutmp->sig = -1;
 }
 
 static userinfo_t*
-ChessSearchUser(int sig, const char* title)
+ChessSearchUser(const char* title)
 {
     char            uident[16];
     userinfo_t	   *uin;
@@ -959,23 +958,19 @@ ChessSearchUser(int sig, const char* title)
     if ((uin = search_ulist_userid(uident)) == NULL)
 	return NULL;
 
-    if (sig >= 0)
-	uin->sig = sig;
     return uin;
 }
 
+int chess_versus_turn;
+
 int
-ChessStartGame(char func_char, int sig, const char* title)
+ChessStartGame(char func_char, const char* title)
 {
     userinfo_t     *uin;
     char buf[4];
 
-    if ((uin = ChessSearchUser(sig, title)) == NULL)
+    if ((uin = ChessSearchUser(title)) == NULL)
 	return -1;
-    uin->turn = 1;
-    currutmp->turn = 0;
-    STRLCPY(uin->mateid, currutmp->userid);
-    STRLCPY(currutmp->mateid, uin->userid);
 
     vs_hdr(title);
     buf[0] = 0;
@@ -1094,7 +1089,10 @@ ChessInitUser(ChessInfo* info)
 
 	case CHESS_MODE_VERSUS:
 	    STRLCPY(userid[0], cuser.userid);
-	    STRLCPY(userid[1], currutmp->mateid);
+	    {
+		const char *mate = getuserid(currutmp->destunum);
+		STRLCPY(userid[1], mate ? mate : "");
+	    }
 	    break;
 
 	case CHESS_MODE_REPLAY:
@@ -1142,9 +1140,6 @@ NewChessInfo(const ChessActions* actions, const ChessConstants* constants,
     ChessInfo* info =
 	(ChessInfo*) calloc(1, sizeof(ChessInfo) + constants->step_entry_size);
 
-    if (mode == CHESS_MODE_PERSONAL)
-	STRLCPY(currutmp->mateid, cuser.userid);
-
     /* compiler don't know it's actually const... */
     info->actions   = (ChessActions*)   actions;
     info->constants = (ChessConstants*) constants;
@@ -1152,7 +1147,7 @@ NewChessInfo(const ChessActions* actions, const ChessConstants* constants,
     info->sock      = sock;
 
     if (mode == CHESS_MODE_VERSUS)
-	info->myturn = currutmp->turn;
+	info->myturn = chess_versus_turn;
     else if (mode == CHESS_MODE_PERSONAL)
 	info->myturn = 1;
     else if (mode == CHESS_MODE_REPLAY)

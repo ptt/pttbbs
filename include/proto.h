@@ -1049,7 +1049,7 @@ int t_chat(void);
 int my_query(const char *uident);
 int isvisible_uid(int tuid);
 int friend_stat(const userinfo_t *me, const userinfo_t * ui);
-int make_connection_to_somebody(userinfo_t *uin, int timeout);
+int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout);
 int query_online(const char *userid);
 
 /* term */
