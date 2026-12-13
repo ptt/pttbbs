@@ -56,7 +56,7 @@
 # ([backup] of etc/readmark.svc.conf).
 #50	4	*	*	*	bin/readmark.ctl daily-backup
 
-# With CONFIG_POLL_SVC the board polls are kept by poll.svc: back it up
+# The board polls are kept by poll.svc: back it up
 # ([backup] of etc/poll.svc.conf).
 #55	4	*	*	*	bin/poll.ctl daily-backup
 

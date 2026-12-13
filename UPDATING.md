@@ -15,6 +15,28 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## cleanup(poll): Drop file polls and CONFIG_POLL_SVC
+
+**poll: 拿掉檔案投票與 `CONFIG_POLL_SVC`，投票一律存在 poll.svc**
+
+看板投票只剩 poll.svc（`service/poll`）一種：`mbbsd` 不再讀寫看板目錄裡的投票檔，
+登入時也不再開票。`CONFIG_POLL_SVC` 拿掉了，`pttbbs.conf` 裡還有的話會被忽略。
+更新前請確認 poll.svc 在執行（`shmctl init` 會啟動它）且裝了 `bin/pollreport`；
+poll.svc 停掉時，看板上看不到也開不了投票。
+
+可以跟舊版程式同時跑（SHM、`.BRD` 與 poll.svc 協定都沒變）。看板目錄裡留下的舊投票檔
+（`controlN`、`descN`、`ballotsN`、`flagsN`、`commentsN`、`limitedN`、`limitsN`、
+`vtitleN`、`vlockN`、`vlogsN`、`logconfN`、`skipsN`）和 `$BBSHOME/.polling` 都可以刪掉：
+
+```bash
+cd ~bbs && find boards -regextype posix-extended -regex \
+  '.*/(control|desc|ballots|flags|comments|limited|limits|vtitle|vlock|vlogs|logconf|skips)[0-9]+(\.new[0-9]+)?' \
+  -print    # 確認後把 -print 換成 -delete
+```
+
+> - `results`（R 看的歷次開票結果）和 `can_vote`（私人投票名單）還在用，不要刪。
+
+---
 ## cleanup(lottery): Drop old header and lock guards
 
 **lottery: `ticket.items` 第一行一定要有三個欄位**

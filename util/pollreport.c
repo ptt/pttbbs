@@ -1,12 +1,11 @@
 /*
- * pollreport: posts the reports of the board polls poll.svc has closed
- * (CONFIG_POLL_SVC). poll.svc runs it when polls close; it may also be run
- * by hand:
+ * pollreport: posts the reports of the board polls poll.svc has closed.
+ * poll.svc runs it when polls close; it may also be run by hand:
  *
  *   pollreport [-n]
  *
  * For each closed poll whose report is due it writes the report as mbbsd
- * did for the polls in files, posts it on the board as [馬路探子], puts it
+ * did for the old polls in files, posts it on the board as [馬路探子], puts it
  * before the board's old results (the file R shows), sets the board's
  * npolls from its polls, and tells poll.svc the report is posted. A report
  * that fails is tried again on the next run. -n prints the reports
@@ -194,25 +193,17 @@ keep_results(const char *bname, const char *fname)
         unlink(tmp);
 }
 
-// Sets npolls of the board from its polls: those in its files (as
-// poll_count() of mbbsd counts them) and in poll.svc.
+// Sets npolls of the board from its polls in poll.svc.
 static void
 update_npolls(int bid, const char *bname)
 {
     pollsvc_brief_t list[MAX_POLL_NR];
     boardheader_t bh;
-    char path[PATHLEN], name[32];
-    int i, n = 0, svc;
+    int n;
 
-    for (i = 0; i < MAX_POLL_NR; i++) {
-        snprintf(name, sizeof(name), "control%d", i);
-        setbfile(path, bname, name);
-        if (dashs(path) > 0)
-            n++;
-    }
-    if ((svc = pollsvc_list(bid, 0, list, MAX_POLL_NR)) < 0)
+    if ((n = pollsvc_list(bid, 0, list, MAX_POLL_NR)) < 0)
         return;
-    n = MIN(n + svc, UINT8_MAX);
+    n = MIN(n, UINT8_MAX);
     if (get_boardheader(&bh, bid) <= 0 || bh.npolls == n)
         return;
     bh.npolls = n;

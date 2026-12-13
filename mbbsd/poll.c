@@ -1,43 +1,11 @@
 #include "bbs.h"
 #include "pollsvc.h"
 
-// XXX TODO 秨布临琌倒縒ミ utility ┪ daemon 禲ゑ耕
-
 #define MAX_POLL_NR	(20)
 #define MAX_POLL_PAGE	(5)
 #define ITEM_PER_PAGE	(30)
 
-static const char * const STR_bv_control = "control";	/* щ布ら戳 匡兜 */
-static const char * const STR_bv_desc    = "desc";	/* щ布ヘ */
-static const char * const STR_bv_ballots = "ballots";	/* щ布 (per byte) */
-static const char * const STR_bv_flags   = "flags";
-static const char * const STR_bv_comments= "comments";	/* щ布某 */
-static const char * const STR_bv_limited = "limited";	/* ╬щ布 */
-static const char * const STR_bv_limits  = "limits";	/* щ布戈 */
-static const char * const STR_bv_title   = "vtitle";
-static const char * const STR_bv_lock    = "vlock";
-static const char * const STR_bv_logs    = "vlogs";     /* щ布魁 */
-static const char * const STR_bv_logconf = "logconf";   /* щ布魁砞﹚ */
-
 static const char * const STR_bv_results = "results";
-// Who chose not to be asked about a poll again, laid out as its flags file.
-static const char * const STR_bv_skips   = "skips";
-
-// XXX TODO use macros to sync the length of strings above?
-typedef struct {
-    char control [sizeof("controlXX\0") ];
-    char desc    [sizeof("descXX\0")    ];
-    char ballots [sizeof("ballotsXX\0") ];
-    char flags   [sizeof("flagsXX\0")   ];
-    char comments[sizeof("commentsXX\0")];
-    char limited [sizeof("limitedXX\0") ];
-    char limits  [sizeof("limitsXX\0")  ];
-    char title   [sizeof("vtitleXX\0")  ];
-    char lock    [sizeof("vlockXX\0")   ];
-    char logs    [sizeof("vlogsXX\0")   ];
-    char logconf [sizeof("logconfXX\0") ];
-    char skips   [sizeof("skipsXX\0")   ];
-} poll_buffer_t;
 
 typedef struct {
     int log_id;
@@ -45,96 +13,6 @@ typedef struct {
     int log_date;
     int log_choice;
 } poll_logconf_t;
-
-// A poll listed: a slot of the files, or (slot -1) a poll of poll.svc.
-// The files keep the polls opened before CONFIG_POLL_SVC until they close.
-typedef struct {
-    int     slot;
-    int64_t id;
-    uint8_t voted;
-} poll_ref_t;
-
-#define MAX_POLL_REFS (MAX_POLL_NR * 2)
-
-static void
-pollbuf_init(poll_buffer_t *vbuf, int n)
-{
-    assert(vbuf);
-    SNPRINTF(vbuf->ballots, "%s%d", STR_bv_ballots, n);
-    SNPRINTF(vbuf->control, "%s%d", STR_bv_control, n);
-    SNPRINTF(vbuf->desc, "%s%d", STR_bv_desc,    n);
-    SNPRINTF(vbuf->flags, "%s%d", STR_bv_flags,   n);
-    SNPRINTF(vbuf->comments, "%s%d", STR_bv_comments,n);
-    SNPRINTF(vbuf->limited, "%s%d", STR_bv_limited, n);
-    SNPRINTF(vbuf->limits, "%s%d", STR_bv_limits,  n);
-    SNPRINTF(vbuf->title, "%s%d", STR_bv_title,   n);
-    SNPRINTF(vbuf->lock, "%s%d", STR_bv_lock,    n);
-    SNPRINTF(vbuf->logs, "%s%d", STR_bv_logs,    n);
-    SNPRINTF(vbuf->logconf, "%s%d", STR_bv_logconf, n);
-    SNPRINTF(vbuf->skips, "%s%d", STR_bv_skips, n);
-}
-
-// Removes the files of a poll but its control file and its lock. Callers
-// remove the control file first, so that the poll is gone before the rest.
-static void
-poll_unlink_files(const poll_buffer_t *vbuf, const char *bname)
-{
-    const char *names[] = {
-        vbuf->flags, vbuf->ballots, vbuf->desc, vbuf->limited,
-        vbuf->limits, vbuf->title, vbuf->logs, vbuf->comments,
-        vbuf->logconf, vbuf->skips,
-    };
-    char buf[PATHLEN];
-
-    for (size_t i = 0; i < ARRAY_SIZE(names); i++) {
-        setbfile(buf, bname, names[i]);
-        unlink(buf);
-    }
-}
-
-// The number of items in a poll's control file: 0 when it has none, or its
-// head cannot be read as poll_vote_one() reads it, as for an opening not
-// done or cut off at the items.
-static int
-poll_item_count(const poll_buffer_t *vbuf, const char *bname)
-{
-    char buf[PATHLEN];
-    short n = 0, tickets;
-    int closetime;
-    FILE *fp;
-
-    setbfile(buf, bname, vbuf->control);
-    if (!(fp = fopen(buf, "r")))
-        return 0;
-    if (fscanf(fp, "%hd,%hd\n%d\n", &n, &tickets, &closetime) != 3)
-        n = 0;
-    fclose(fp);
-    return n > 0 ? n : 0;
-}
-
-// The number of polls on a board: the slots with a control file, as
-// b_result() closes them and poll_view_all() lists them. npolls is set to
-// this rather than counted up and down, so that it follows the files: an
-// opening cut off before npolls++ left a poll that b_result_one() then
-// counted down. Two counts at once can still leave a stale one, until the
-// next. An empty control file is not counted: older mbbsd, still running
-// during an upgrade, keeps it so while the items are typed, and counts the
-// poll only when they are in.
-static int
-poll_count(const char *bname)
-{
-    poll_buffer_t vbuf;
-    char buf[PATHLEN];
-    int i, n = 0;
-
-    for (i = 0; i < MAX_POLL_NR; i++) {
-        pollbuf_init(&vbuf, i);
-        setbfile(buf, bname, vbuf.control);
-        if (dashs(buf) > 0)
-            n++;
-    }
-    return n;
-}
 
 // The person poll.svc knows the user as.
 static uint64_t
@@ -150,21 +28,21 @@ poll_svc_count(const char *bname)
     pollsvc_brief_t list[MAX_POLL_NR];
     int bid;
 
-    if (!IS_ENABLED(CONFIG_POLL_SVC) || (bid = getbnum(bname)) <= 0)
+    if ((bid = getbnum(bname)) <= 0)
 	return 0;
     return pollsvc_list(bid, 0, list, MAX_POLL_NR);
 }
 
-// npolls of a board: its polls in the files and in poll.svc. When poll.svc
-// cannot tell, the part of the old npolls beyond the files is kept.
+// npolls of a board: its polls in poll.svc, or the old npolls when poll.svc
+// cannot tell.
 static int
 poll_total(const boardheader_t *fhp)
 {
-    int files = poll_count(fhp->brdname), svc = poll_svc_count(fhp->brdname);
+    int svc = poll_svc_count(fhp->brdname);
 
     if (svc < 0)
-	svc = MAX(0, (int)fhp->npolls - files);
-    return MIN(files + svc, UINT8_MAX);
+	return fhp->npolls;
+    return MIN(svc, UINT8_MAX);
 }
 
 // Whether the user has some poll of poll.svc on the board to vote in or
@@ -196,72 +74,14 @@ poll_svc_forget(void)
     unvoted_bid = 0;
 }
 
-// The user's byte in a per-user file of a poll (flags, skips); reads only,
-// unlike poll_flag().
-static int
-poll_user_byte(const char *bname, const char *fname)
-{
-    char buf[PATHLEN], flag = 0;
-    int fd;
-
-    if (usernum < 1)
-        return 0;
-    setbfile(buf, bname, fname);
-    if ((fd = open(buf, O_RDONLY)) < 0)
-        return 0;
-    if (pread(fd, &flag, 1, usernum - 1) != 1)
-        flag = 0;
-    close(fd);
-    return flag != 0;
-}
-
-static int
-poll_voted(const poll_buffer_t *vbuf, const char *bname)
-{
-    return poll_user_byte(bname, vbuf->flags);
-}
-
-static int
-poll_skipped(const poll_buffer_t *vbuf, const char *bname)
-{
-    return poll_user_byte(bname, vbuf->skips);
-}
-
-// Asks no more about a poll; the user may still vote in it with V.
-static void
-poll_skip(const poll_buffer_t *vbuf, const char *bname)
-{
-    char buf[PATHLEN], flag = 1;
-    int fd;
-
-    if (usernum < 1)
-        return;
-    setbfile(buf, bname, vbuf->skips);
-    if ((fd = OpenCreate(buf, O_WRONLY)) < 0)
-        return;
-    pwrite(fd, &flag, 1, usernum - 1);
-    close(fd);
-}
-
 // Whether the user may vote and has neither voted in nor skipped some poll
 // on the board.
 int
 poll_has_unvoted(const char *bname)
 {
-    poll_buffer_t vbuf;
-    char buf[PATHLEN];
-    int i;
-
     if (!HasBasicUserPerm(PERM_LOGINOK) || usernum < 1)
         return 0;
-    for (i = 0; i < MAX_POLL_NR; i++) {
-        pollbuf_init(&vbuf, i);
-        setbfile(buf, bname, vbuf.control);
-        if (dashs(buf) > 0 && !poll_voted(&vbuf, bname) &&
-            !poll_skipped(&vbuf, bname))
-            return 1;
-    }
-    return IS_ENABLED(CONFIG_POLL_SVC) && poll_svc_has_unvoted(bname);
+    return poll_svc_has_unvoted(bname);
 }
 
 // Sets npolls of board pos from its polls, and saves it, when it has
@@ -276,14 +96,6 @@ poll_repair_count(boardheader_t *fhp, int pos)
     fhp->npolls = n;
     if (save_board_header(pos, fhp) == -1)
         outs(ERR_BOARD_UPDATE);
-}
-
-// A file for the report of a poll, aside (it is posted through bof).
-static int
-poll_stampfile(char *filepath, const char *boardname GCC_UNUSED)
-{
-    post_draft_path(filepath, PATHLEN);
-    return 0;
 }
 
 void
@@ -336,415 +148,8 @@ b_suckinfile_invis(FILE * fp, const char *fname, const char *boardname)
     }
 }
 
-static void
-b_count(const char *buf, int counts[], short item_num, int *total)
-{
-    short	    choice;
-    int             fd;
-
-    memset(counts, 0, item_num * sizeof(counts[0]));
-    *total = 0;
-    if ((fd = open(buf, O_RDONLY)) != -1) {
-	flock(fd, LOCK_EX);	/* Thor: ňゎ衡 */
-	while (read(fd, &choice, sizeof(short)) == sizeof(short)) {
-	    if (choice >= item_num)
-		continue;
-	    counts[choice]++;
-	    (*total)++;
-	}
-	flock(fd, LOCK_UN);
-	close(fd);
-    }
-}
-
-static int
-b_nonzeroNum(const char *buf)
-{
-    int             i = 0;
-    char            inchar;
-    int             fd;
-
-    if ((fd = open(buf, O_RDONLY)) != -1) {
-	while (read(fd, &inchar, 1) == 1)
-	    if (inchar)
-		i++;
-	close(fd);
-    }
-    return i;
-}
-
-static void
-poll_report(const char *bname, const char *post_bname, const char *fname)
-{
-    int bid;
-    fileheader_t header;
-
-    memset(&header, 0, sizeof(header));
-    STRLCPY(header.owner, "[皑隔贝]");
-    SNPRINTF(header.title, "[%s] 狾 匡薄厨旧", bname);
-
-    // The report itself is the content; bof copies it into the board.
-    if (PostAddRecord(post_bname, &header, fname) >= 0)
-	if ((bid = getbnum(post_bname)) > 0)
-	    touchbtotal(bid);
-}
-
-static void
-b_result_one(const poll_buffer_t *vbuf, boardheader_t * fh, int *total)
-{
-    FILE           *cfp, *tfp, *xfp;
-    int             lockfd;
-    char           *bname;
-    char            inbuf[ANSILINELEN];
-    int            *counts;
-    int             people_num;
-    short	    item_num = 0, junk = 0;
-    char            b_control   [PATHLEN];
-    char            b_report    [PATHLEN];
-    char            buf		[PATHLEN];
-    time4_t         closetime;
-
-    bname = fh->brdname;
-
-    setbfile(buf, bname, vbuf->lock);
-    if((lockfd = OpenCreate(buf, O_EXCL)) < 0)
-	return;
-    close(lockfd);
-
-    // XXX TODO backup poll files?
-
-    // Read in the control file
-    setbfile(b_control, bname, vbuf->control);
-    cfp = fopen(b_control, "r");
-    if (!cfp) {
-	// cancelled since the caller looked
-	setbfile(buf, bname, vbuf->lock);
-	unlink(buf);
-	return;
-    }
-    unlink(b_control);
-    if (!fgets(inbuf, sizeof(inbuf), cfp))
-	inbuf[0] = '\0';
-    sscanf(inbuf, "%hd,%hd", &item_num, &junk);
-    if (!fgets(inbuf, sizeof(inbuf), cfp) ||
-	sscanf(inbuf, "%d", &closetime) != 1)
-	closetime = now;	// closed now
-
-    // A poll without items, as an opening cut off at the items leaves:
-    // nothing to report, so drop it with its files and the lock.
-    if (item_num <= 0) {
-	fclose(cfp);
-	poll_unlink_files(vbuf, bname);
-	setbfile(buf, bname, vbuf->lock);
-	unlink(buf);
-	return;
-    }
-
-    counts = (int *)malloc(item_num * sizeof(int));
-
-    // Flags file is used to track who had voted
-    setbfile(buf, bname, vbuf->flags);
-    people_num = b_nonzeroNum(buf);
-    unlink(buf);
-
-    // Ballots file is used to collect all votes
-    setbfile(buf, bname, vbuf->ballots);
-    b_count(buf, counts, item_num, total);
-    unlink(buf);
-
-    // Start of the report
-    // Create a temp file to hold the poll report
-    if (poll_stampfile(b_report, bname) < 0 ||
-	(tfp = fopen(b_report, "w")) == NULL) {
-	free(counts);
-	fclose(cfp);
-	return;
-    }
-
-    // Report: title part
-    setbfile(buf, bname, vbuf->title);
-    if ((xfp = fopen(buf, "r"))) {
-	fgets(inbuf, sizeof(inbuf), xfp);
-	fprintf(tfp, "%s\n』 щ布嘿: %s\n\n", MSG_SEPARATOR, inbuf);
-	fclose(xfp);
-    }
-    fprintf(tfp, "%s\n』 щ布いゎ: %s\n\n\n』 布匡肈ヘ磞瓃:\n\n",
-	    MSG_SEPARATOR, Cdate(&closetime));
-
-    // Report: description part
-    setbfile(buf, bname, vbuf->desc);
-    b_suckinfile(tfp, buf);
-    unlink(buf);
-
-    // Report: result part
-    fprintf(tfp, "\n』щ布挡狦:(Τ %d щ布,–程щ %hd 布)\n",
-	    people_num, junk);
-    fprintf(tfp, "    匡    兜                                   羆布计  眔布瞯  眔布だガ\n");
-    for (junk = 0; junk < item_num; junk++) {
-	if (!fgets(inbuf, sizeof(inbuf), cfp))
-	    inbuf[0] = '\0';
-	chomp(inbuf);
-	fprintf(tfp, "    %-42s %3d 布 %6.2f%%  %6.2f%%\n",
-		strlen(inbuf) > 3 ? inbuf + 3 : "", counts[junk],
-		people_num ? counts[junk] * 100.0 / people_num : 0.0,
-		*total ? counts[junk] * 100.0 / *total : 0.0);
-    }
-    fclose(cfp);
-
-    free(counts);
-
-    // Report: comments part
-    fprintf(tfp, "%s\n』 ㄏノ某\n\n", MSG_SEPARATOR);
-    setbfile(buf, bname, vbuf->comments);
-    b_suckinfile(tfp, buf);
-    unlink(buf);
-
-    fprintf(tfp, "%s\n』 羆布计 = %d 布\n\n", MSG_SEPARATOR, *total);
-
-    // Report: logs part
-    setbfile(buf, bname, vbuf->logs);
-    if (dashf(buf)) {
-	fprintf(tfp, "%s\n』 щ布魁 (度ㄑ把σ) \n\n", MSG_SEPARATOR);
-	b_suckinfile(tfp, buf);
-	unlink(buf);
-    }
-
-    setbfile(buf, bname, vbuf->logconf);
-    unlink(buf);
-
-    // End of the report
-    fclose(tfp);
-
-    // Post to boards
-    // On the board only: it used to be copied to Record too (unless hidden
-    // or not counted), the same post twice.
-    poll_report(bname, bname, b_report);
-
-    // Reuse the report file, and append old results after it.
-    tfp = fopen(b_report, "a");
-    setbfile(buf, bname, STR_bv_results);
-    b_suckinfile(tfp, buf);
-    fclose(tfp);
-    Rename(b_report, buf);
-
-    // and the files not taken in above: title, limited, limits
-    poll_unlink_files(vbuf, bname);
-
-    // Remove the lock file
-    setbfile(buf, bname, vbuf->lock);
-    unlink(buf);
-}
-
-static void
-b_result(boardheader_t * fh)
-{
-    FILE           *cfp;
-    time4_t         closetime;
-    int             i, total;
-    char            buf[STRLEN];
-    char            temp[STRLEN];
-    poll_buffer_t   vbuf;
-
-    for (i = 0; i < MAX_POLL_NR; i++) {
-	pollbuf_init(&vbuf, i);
-	setbfile(buf, fh->brdname, vbuf.control);
-	cfp = fopen(buf, "r");
-	if (!cfp)
-	    continue;
-	// A control file without a close time closes a day after it was
-	// last written: an opening by older mbbsd keeps its control file
-	// empty until the items are in. closetime must not carry over from
-	// the slot before.
-	if (!fgets(temp, sizeof(temp), cfp) ||
-	    fscanf(cfp, "%d\n", &closetime) != 1) {
-	    if (time4_add_sec(dasht4(buf), DAY_SECONDS, &closetime) < 0)
-		closetime = (time4_t)UINT32_MAX;
-	}
-	fclose(cfp);
-	if (time4_lt(closetime, now))
-	    b_result_one(&vbuf, fh, &total);
-    }
-    // Set npolls from the polls once all are closed. This also repairs a
-    // npolls that has drifted too high, as older code could leave it.
-    fh->npolls = poll_total(fh);
-}
-
-static int
-b_close(boardheader_t * fh)
-{
-    b_result(fh);
-    return 1;
-}
-
-static int
-b_closepolls(void)
-{
-    boardheader_t  *fhp;
-    int             pos;
-    int             total;
-
-#ifndef BARRIER_HAS_BEEN_IN_SHM
-    char    *fn_polling = ".polling";
-    unsigned long  last;
-    FILE           *cfp;
-    /* XXX necessary to lock ? */
-    if ((cfp = fopen(fn_polling, "r"))) {
-	char timebuf[100];
-	fgets(timebuf, sizeof(timebuf), cfp);
-	sscanf(timebuf, "%lu", &last);
-	fclose(cfp);
-	// written with %d: keep the low 32 bits as time4_t
-	if (time4_diff(now, time_to_time4(last)) <= 3600)
-	    return 0;
-    }
-    if ((cfp = fopen(fn_polling, "w")) == NULL)
-	return 0;
-    fprintf(cfp, "%d\n%s\n\n", now, Cdate(&now));
-    fclose(cfp);
-#endif
-
-    for (fhp = bcache, pos = 1, total = num_boards(); pos <= total; fhp++, pos++) {
-	if (fhp->npolls && b_close(fhp)) {
-	    if (save_board_header(pos, fhp) == -1)
-		outs(ERR_BOARD_UPDATE);
-	}
-    }
-
-    return 0;
-}
-
-void
-auto_close_polls(void)
-{
-    /* 程ぱ秨布Ω */
-    if (time4_diff(now, SHM->close_poll_time) > DAY_SECONDS) {
-	b_closepolls();
-	SHM->close_poll_time = now;
-    }
-}
-
-static int
-poll_view(const poll_buffer_t *vbuf, const char *bname)
-{
-    boardheader_t  *fhp;
-    FILE           *fp;
-    char            buf[STRLEN], genbuf[STRLEN], inbuf[STRLEN];
-    short	    item_num = 0, i;
-    int             num = 0, pos, *counts, total;
-    time4_t         closetime = 0;
-    char            ptitle[STRLEN] = "";
-    char            log_reason[MODLOG_REASON_LEN];
-
-    setbfile(buf, bname, vbuf->ballots);
-    if ((num = dashs(buf)) < 0) /* file size */
-	num = 0;
-
-    setbfile(buf, bname, vbuf->title);
-    move(0, 0);
-    clrtobot();
-
-    if ((fp = fopen(buf, "r"))) {
-	fgets(inbuf, sizeof(inbuf), fp);
-	prints("\nщ布嘿: %s", inbuf);
-	STRLCPY(ptitle, inbuf);
-	chomp(ptitle);
-	fclose(fp);
-    }
-    setbfile(buf, bname, vbuf->control);
-    fp = fopen(buf, "r");
-
-    // closed or cancelled since the caller looked
-    if (!fp) {
-	vmsg("⊿Τ硂腹щ布");
-	return FULLUPDATE;
-    }
-    fscanf(fp, "%hd,%hd\n%d\n", &item_num, &i, &closetime);
-    counts = (int *)malloc(item_num * sizeof(int));
-
-    prints("\n』 箇щ布ㄆ: ヘ玡Τ %d 布,\n"
-	   "セΩщ布盢挡 %s\n", (int)(num / sizeof(short)),
-	   Cdate(&closetime));
-
-    /* Thor: 秨 布计 箇 */
-    setbfile(buf, bname, vbuf->flags);
-    prints("Τ %d щ布\n", b_nonzeroNum(buf));
-
-    setbfile(buf, bname, vbuf->ballots);
-    b_count(buf, counts, item_num, &total);
-
-    total = 0;
-
-    for (i = num = 0; i < item_num; i++, num++) {
-	fgets(inbuf, sizeof(inbuf), fp);
-	chomp(inbuf);
-	inbuf[30] = '\0';	/* truncate */
-#ifdef RESTRICT_PREVIEW_VOTE_RESULTS
-        if (HasUserPerm(PERM_BOARDS | PERM_GROUP_LEAD))
-#endif
-        {
-            move(num % 15 + 6, num / 15 * 40);
-            prints("  %-32s%3d 布", inbuf, counts[i]);
-        }
-	total += counts[i];
-	if (num == 29) {
-	    num = -1;
-	    pressanykey();
-	    move(6, 0);
-	    clrtobot();
-	}
-    }
-    fclose(fp);
-    free(counts);
-    pos = getbnum(bname);
-    assert(0<=pos-1 && pos-1<MAX_BOARD);
-    fhp = bcache + pos - 1;
-    move(t_lines - 3, 0);
-    prints("』 ヘ玡羆布计 = %d 布", total);
-    getdata(b_lines - 1, 0, "(A)щ布 (B)矗Ν秨布 (C)膥尿[C] ", genbuf,
-	    4, LCECHO);
-    if (genbuf[0] == 'a') {
-	int y = modlog_form(bname, "щ布");
-	mvprints(y, 0, "щ布嘿: %s (Τ %d 布)", ptitle, total);
-	if ((y = modlog_ask_reason(bname, y + 2, log_reason,
-				   sizeof(log_reason))) < 0)
-	    return FULLUPDATE;
-	bof_modlog_t log;
-	bof_modlog_init(&log, "щ布");
-	bof_modlog_add(&log, "щ布", "%s (%d 布)", ptitle, total);
-	y = modlog_preview(y, bname, log_reason, &log) + 1;
-	getdata(y, 0, "叫Ω絋粄щ布 (Y/N) [N] ", genbuf, 4, LCECHO);
-	if (genbuf[0] != 'y')
-	    return FULLUPDATE;
-
-	setbfile(buf, bname, vbuf->control);
-	unlink(buf);
-	poll_unlink_files(vbuf, bname);
-	fhp->npolls = poll_total(fhp);
-
-	if (save_board_header(pos, fhp) == -1)
-	    outs(ERR_BOARD_UPDATE);
-	modlog(bname, log_reason, &log);
-    } else if (genbuf[0] == 'b') {
-	getdata(b_lines - 1, 0, "絋﹚璶矗Ν秨布盾秨布礚猭確 (Y/N) [N] ",
-		genbuf, 4, LCECHO);
-	if (genbuf[0] != 'y')
-	    return FULLUPDATE;
-
-	bof_modlog_t log;
-	bof_modlog_set_field(bof_modlog_init(&log, "矗Ν秨布"), "щ布", "%s", ptitle);
-	modlog(bname, NULL, &log);
-	b_result_one(vbuf, fhp, &total);
-	fhp->npolls = poll_total(fhp);
-	if (save_board_header(pos, fhp) == -1)
-	    outs(ERR_BOARD_UPDATE);
-
-	vmsg("矗Ν秨布");
-    }
-    return FULLUPDATE;
-}
-
-// What poll_view() shows and does, for a poll of poll.svc: its report is
-// posted by util/pollreport once it is closed.
+// Shows a poll to a moderator, who may cancel it or close it early;
+// util/pollreport posts the report once it is closed.
 static int
 poll_svc_view(int64_t id, const char *bname)
 {
@@ -836,58 +241,25 @@ done:
     return FULLUPDATE;
 }
 
-// The title of the poll in a slot of the files, into buf.
-static void
-poll_file_title(const char *bname, const poll_buffer_t *vbuf, char *buf,
-		size_t sz)
-{
-    char path[PATHLEN];
-    FILE *fp;
-
-    setbfile(path, bname, vbuf->title);
-    if ((fp = fopen(path, "r"))) {
-	if (!fgets(buf, sz, fp))
-	    buf[0] = '\0';
-	fclose(fp);
-	buf[strcspn(buf, "\r\n")] = '\0';
-    } else {
-	strlcpy(buf, "礚夹肈", sz);
-    }
-}
-
 static int
 poll_view_all(const char *bname)
 {
     int             i, n = 0, bid;
     char            buf[STRLEN], genbuf[STRLEN];
-    char            inbuf[80];
-    poll_buffer_t   vbuf;
-    poll_ref_t      refs[MAX_POLL_REFS];
+    pollsvc_brief_t list[MAX_POLL_NR];
 
     vs_hdr2("芠诡щ布", bname);
     move(2, 0);
-    for (i = 0; i < MAX_POLL_NR; i++) {
-	pollbuf_init(&vbuf, i);
-	setbfile(buf, bname, vbuf.control);
-	if (!dashf(buf))
-	    continue;
-	refs[n++] = (poll_ref_t){ .slot = i };
-	poll_file_title(bname, &vbuf, inbuf, sizeof(inbuf));
-	prints("(%d) %s\n", n, inbuf);
-    }
-    if (IS_ENABLED(CONFIG_POLL_SVC) && (bid = getbnum(bname)) > 0) {
-	pollsvc_brief_t list[MAX_POLL_NR];
-	int k = pollsvc_list(bid, 0, list, MAX_POLL_NR);
-	for (i = 0; i < k && n < MAX_POLL_REFS; i++) {
-	    refs[n++] = (poll_ref_t){ .slot = -1, .id = list[i].id };
-	    prints("(%d) %s\n", n, list[i].title);
-	}
-    }
+    if ((bid = getbnum(bname)) > 0)
+	n = MAX(0, pollsvc_list(bid, 0, list, MAX_POLL_NR));
+    for (i = 0; i < n; i++)
+	prints("(%d) %s\n", i + 1, list[i].title);
 
     if (n == 0) {
 	vmsg("ヘ玡⊿Τщ布");
 	return FULLUPDATE;
     }
+
 
     SNPRINTF(buf, "璶碭腹щ布 [%d] ", n);
     getdata(b_lines - 1, 0, buf, genbuf, 4, LCECHO);
@@ -901,10 +273,7 @@ poll_view_all(const char *bname)
 	vmsg("⊿Τ硂腹щ布");
 	return FULLUPDATE;
     }
-    if (refs[i - 1].slot < 0)
-	return poll_svc_view(refs[i - 1].id, bname);
-    pollbuf_init(&vbuf, refs[i - 1].slot);
-    return poll_view(&vbuf, bname);
+    return poll_svc_view(list[i - 1].id, bname);
 }
 
 static void
@@ -948,37 +317,6 @@ static int
 poll_logconf_ask(poll_logconf_t *logconf) {
     poll_logconf_init(logconf);
     return vform_run(&poll_logconf_form, logconf, NULL);
-}
-
-static int
-poll_logconf_save(const poll_logconf_t *logconf, const char *fpath) {
-    FILE *fp = fopen(fpath, "w");
-
-    if (!fp)
-	return 0;
-
-    fprintf(fp, "%d %d %d %d", logconf->log_id, logconf->log_ip,
-	    logconf->log_date, logconf->log_choice);
-    fclose(fp);
-    return 1;
-}
-
-static int
-poll_logconf_load(const char *fpath, poll_logconf_t *logconf) {
-    poll_logconf_init(logconf);
-
-    FILE *fp = fopen(fpath, "r");
-    if (!fp)
-	return 0;
-
-    if (fscanf(fp, "%d%d%d%d", &logconf->log_id, &logconf->log_ip,
-    		&logconf->log_date, &logconf->log_choice) != 4) {
-	poll_logconf_init(logconf);
-	fclose(fp);
-	return 0;
-    }
-    fclose(fp);
-    return 1;
 }
 
 static void
@@ -1071,7 +409,7 @@ poll_svc_announce(const char *bname, int64_t id, const char *title,
     unlink(fname);
 }
 
-// Opens a poll in poll.svc, asking what poll_maintain() asks for the files.
+// Opens a poll in poll.svc.
 static int
 poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
 {
@@ -1136,7 +474,7 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
     getdata(5, 0, "琌﹚щ布戈(y)щ布戈[n]ぃ砞:[N]",
 	    inbuf, 2, LCECHO);
     if (inbuf[0] == 'y') {
-	// Registered before the poll opened, as the files have it.
+	// Registered before the poll opened.
 	np.registered_before = time4_to_time(now);
 	do {
 	    getdata(6, 0, STR_LOGINDAYS "", inbuf, 6, DOECHO);
@@ -1241,15 +579,11 @@ done:
 static int
 poll_maintain(const char *bname)
 {
-    FILE           *fp = NULL;
-    char            inbuf[STRLEN], buf[STRLEN];
-    int             num = 0, aborted, pos, x, i;
-    time4_t         closetime;
+    int             pos, i;
     boardheader_t  *fhp;
     char            genbuf[4];
-    poll_buffer_t   vbuf;
     bool            confirmed = false;
-    char            ptitle[STRLEN];
+
 
     if (!CBRD_IS_BM())
 	return 0;
@@ -1286,13 +620,7 @@ poll_maintain(const char *bname)
             // What was there when it was done.
             bof_modlog_init(&log, "┮Τщ布 (%d )", (int)fhp->npolls);
 
-	    for (i = 0; i < MAX_POLL_NR; i++) {
-		pollbuf_init(&vbuf, i);
-		setbfile(buf, bname, vbuf.control);
-		unlink(buf);
-		poll_unlink_files(&vbuf, bname);
-	    }
-	    if (IS_ENABLED(CONFIG_POLL_SVC)) {
+	    {
 		pollsvc_brief_t list[MAX_POLL_NR];
 		int k = pollsvc_list(pos, 0, list, MAX_POLL_NR);
 		for (i = 0; i < k; i++)
@@ -1310,545 +638,12 @@ poll_maintain(const char *bname)
 	}
 	confirmed = true;
     }
-    if (IS_ENABLED(CONFIG_POLL_SVC))
-	return poll_svc_open(bname, fhp, pos, confirmed);
-
-    x = 1;
-    do {
-	pollbuf_init(&vbuf, x);
-	setbfile(buf, bname, vbuf.control);
-	x++;
-    } while (dashf(buf) && x <= MAX_POLL_NR);
-
-    --x;
-    if (x >= MAX_POLL_NR) {
-	vmsg("ぃ眔羭快筁щ布");
-	return FULLUPDATE;
-    }
-
-    // Asked already when choosing (M).
-    if (!confirmed) {
-	getdata(b_lines - 1, 0,
-		"絋﹚璶羭快щ布盾 [y/N]: ",
-		inbuf, 4, LCECHO);
-	if (inbuf[0] != 'y')
-	    return FULLUPDATE;
-    }
-
-    pollbuf_init(&vbuf, x);
-    // A slot without a control file may still hold files of an earlier
-    // poll, as one closed without items left them: they are not this one's.
-    poll_unlink_files(&vbuf, bname);
-    setbfile(buf, bname, vbuf.lock);
-    unlink(buf);
-
-    vs_hdr2("羭快щ布", bname);
-    mvprints(2, 0, "材 %d 腹щ布", x);
-    setbfile(buf, bname, vbuf.title);
-    getdata(4, 0, "叫块щ布嘿:", inbuf, 50, DOECHO);
-    if (inbuf[0] == '\0')
-	STRLCPY(inbuf, "ぃ");
-    STRLCPY(ptitle, inbuf);
-    fp = fopen(buf, "w");
-    assert(fp);
-    fputs(inbuf, fp);
-    fclose(fp);
-
-    vmsg("ヴ龄秨﹍絪胯Ω [щ布﹙Ξ]");
-    setbfile(buf, bname, vbuf.desc);
-    aborted = veditfile(buf);
-    if (aborted == EDIT_ABORTED) {
-	vmsg("Ωщ布");
-	return FULLUPDATE;
-    }
-    aborted = 0;
-    setbfile(buf, bname, vbuf.flags);
-    unlink(buf);
-
-    // Back from the editor.
-    vs_hdr2("羭快щ布", bname);
-    mvprints(2, 0, "材 %d 腹щ布: %s", x, ptitle);
-
-    getdata(4, 0,
-	    "琌﹚щ布虫(y)絪胯щ布虫[n]ヴщ布:[N]",
-	    inbuf, 2, LCECHO);
-    setbfile(buf, bname, vbuf.limited);
-    if (inbuf[0] == 'y') {
-	fp = fopen(buf, "w");
-	assert(fp);
-	//fprintf(fp, "Ωщ布砞");
-	fclose(fp);
-	static const user_list_cfg_t cfg = {
-	    .title = "╬щ布虫",
-	    .desc_prompt = "щ布磞瓃",
-	    .max_entries = MAX_FRIEND,
-	    .allow_wmsg = 0,
-	    .allow_clean = 1,
-	    .import_fn = NULL,
-	};
-	edit_user_list(TEMP_BFILE(bname, FN_POLL_VOTERS), &cfg);
-
-	// Back from the list.
-	vs_hdr2("羭快щ布", bname);
-	mvprints(2, 0, "材 %d 腹щ布: %s", x, ptitle);
-	mvouts(4, 0, "砞﹚щ布虫");
-    } else {
-	if (dashf(buf))
-	    unlink(buf);
-    }
-    getdata(5, 0,
-	    "琌﹚щ布戈(y)щ布戈[n]ぃ砞:[N]",
-	    inbuf, 2, LCECHO);
-    setbfile(buf, bname, vbuf.limits);
-    if (inbuf[0] == 'y') {
-	fp = fopen(buf, "w");
-        // TODO regtime 蛤 LOGINDAYS ㄤ龟ㄖ
-	assert(fp);
-        // 爹丁 (る虫deprecated)
-	fprintf(fp, "%d\n", now - (MONTH_SECONDS * 0));
-	closetime = 0;
-	do {
-	    getdata(6, 0, STR_LOGINDAYS "", inbuf, 6, DOECHO);
-	    closetime = atoi(inbuf);	// borrow variable
-	} while (closetime < 0);
-	fprintf(fp, "%d\n", closetime);
-	fprintf(fp, "%d\n", 0); // legacy record: numpost limit.
-	fclose(fp);
-    } else {
-	if (dashf(buf))
-	    unlink(buf);
-    }
-
-    setbfile(buf, bname, vbuf.logconf);
-
-    {
-	poll_logconf_t logconf;
-	if (!poll_logconf_ask(&logconf)) {
-	    // Nothing is counted before the control file.
-	    poll_unlink_files(&vbuf, bname);
-	    vmsg("Ωщ布");
-	    return FULLUPDATE;
-	}
-	poll_logconf_save(&logconf, buf);
-    }
-
-    clear();
-    getdata(0, 0, "Ωщ布秈︽碭ぱ (1~30ぱ)", inbuf, 4, DOECHO);
-
-    closetime = atoi(inbuf);
-    if (closetime <= 0)
-	closetime = 1;
-    else if (closetime > 30)
-	closetime = 30;
-
-    time4_add_sec(now, (uint64_t)closetime * DAY_SECONDS, &closetime);
-    // Write the control file's head to a temp file and link it in place,
-    // so that the control file is never seen without its close time; the
-    // items then go on in the same file. A link, unlike a rename, does not
-    // replace a poll another opening has put in this slot meanwhile.
-    char tmpctl[PATHLEN];
-    setbfile(buf, bname, vbuf.control);
-    snprintf(tmpctl, sizeof(tmpctl), "%s.new%d", buf, (int)currpid);
-    fp = fopen(tmpctl, "w");
-    assert(fp);
-    fprintf(fp, "000,000\n%d\n", closetime);
-    if (fflush(fp) != 0 || link(tmpctl, buf) != 0) {
-	int taken = (errno == EEXIST);
-	fclose(fp);
-	unlink(tmpctl);
-	vmsg(taken ? "щ布砆ㄤ狾ミ叫穝羭快" :
-	     "╰参岿粇礚猭羭快щ布");
-	return FULLUPDATE;
-    }
-    unlink(tmpctl);
-    // Count the poll now: one whose opening is cut off at the items then
-    // stays counted, so that b_closepolls(), which skips boards whose npolls
-    // is 0, gets to close it.
-    fhp->npolls = poll_total(fhp);
-    if (save_board_header(pos, fhp) == -1)
-	outs(ERR_BOARD_UPDATE);
-
-    outs("\n叫ㄌ块匡兜,  ENTER ЧΘ砞﹚");
-    num = 0;
-    x = 0;	/* x is the page number */
-    while (!aborted) {
-	if (num == 0 && x > 0) {
-	    // A new page of items.
-	    move(1, 0); clrtobot();
-	    prints("材 %d 匡兜 (块 %d 兜),  ENTER ЧΘ砞﹚",
-		   x + 1, x * ITEM_PER_PAGE);
-	}
-	if( num % 15 == 0 ){
-	    for( i = num ; i < num + 15 ; ++i ){
-		move((i % 15) + 2, (i / 15) * 40);
-		prints(ANSI_COLOR(1;30) "%c)" ANSI_RESET " ", i + 'A');
-	    }
-	}
-	SNPRINTF(buf, "%c) ", num + 'A');
-	getdata((num % 15) + 2, (num / 15) * 40, buf,
-		inbuf, 37, DOECHO);
-	if (*inbuf) {
-	    fprintf(fp, "%1c) %s\n", (num + 'A'), inbuf);
-	    num++;
-	}
-	// Also done at the start of a new page.
-	if ((*inbuf == '\0' && (num >= 1 || x > 0)) || x == MAX_POLL_PAGE)
-	    aborted = 1;
-	if (num == ITEM_PER_PAGE) {
-	    x++;
-	    num = 0;
-	}
-    }
-    SNPRINTF(buf, "叫拜–程щ碭布([1]°%d): ", x * ITEM_PER_PAGE + num);
-
-    getdata(t_lines - 3, 0, buf, inbuf, 3, DOECHO);
-
-    if (atoi(inbuf) <= 0 || atoi(inbuf) > (x * ITEM_PER_PAGE + num)) {
-	inbuf[0] = '1';
-	inbuf[1] = 0;
-    }
-
-    rewind(fp);
-    fprintf(fp, "%3d,%3d\n", x * ITEM_PER_PAGE + num, MAX(1, atoi(inbuf)));
-    fclose(fp);
-
-    fhp->npolls = poll_total(fhp);
-
-    if (save_board_header(pos, fhp) == -1)
-	outs(ERR_BOARD_UPDATE);
-    bof_modlog_t log;
-    bof_modlog_set_field(bof_modlog_init(&log, "羭快щ布"), "щ布", "%s", ptitle);
-    modlog(bname, NULL, &log);
-    vmsg("秨﹍щ布");
-
-    return FULLUPDATE;
+    return poll_svc_open(bname, fhp, pos, confirmed);
 }
 
-static int
-poll_flag(const poll_buffer_t *vbuf, const char *bname, char val)
-{
-    char            buf[256], flag;
-    int             fd, num, size;
-
-    num = usernum - 1;
-    setbfile(buf, bname, vbuf->flags);
-    if ((fd = OpenCreate(buf, O_RDWR)) == -1)
-	return -1;
-    size = lseek(fd, 0, SEEK_END);
-    memset(buf, 0, sizeof(buf));
-    while (size <= num) {
-	write(fd, buf, sizeof(buf));
-	size += sizeof(buf);
-    }
-    lseek(fd, num, SEEK_SET);
-    read(fd, &flag, 1);
-    if (flag == 0 && val != 0) {
-	lseek(fd, num, SEEK_SET);
-	write(fd, &val, 1);
-    }
-    close(fd);
-    return flag;
-}
-
-static int
-maybe_log_poll_vote(const poll_logconf_t *logconf, const char *chosen, int nitems,
-	       const char *logfile)
-{
-    if (!logconf->log_id && !logconf->log_ip && !logconf->log_date &&
-    	!logconf->log_choice)
-    	return 0;
-
-    int i;
-    char genbuf[300], tmpbuf[64];
-
-    genbuf[0] = 0;
-
-    if (logconf->log_id) {
-	SNPRINTF(tmpbuf, "щ布 %-12s ", cuser.userid);
-	STRLCAT(genbuf, tmpbuf);
-    }
-    if (logconf->log_ip) {
-	SNPRINTF(tmpbuf, "щ布ㄓ方 %-15s ", cuser.lasthost);
-	STRLCAT(genbuf, tmpbuf);
-    }
-    if (logconf->log_date) {
-	SNPRINTF(tmpbuf, "щ布丁 %-23s ", Cdate(&now));
-	STRLCAT(genbuf, tmpbuf);
-    }
-    if (genbuf[0])
-	STRLCAT(genbuf, "\n");
-
-    if (logconf->log_choice) {
-	STRLCAT(genbuf, "щ布匡兜 ");
-	for (i = 0; i < nitems; i++)
-	    if (chosen[i]) {
-		SNPRINTF(tmpbuf, "%d ", i + 1);
-		STRLCAT(genbuf, tmpbuf);
-	    }
-	STRLCAT(genbuf, "\n");
-    }
-
-    file_append(logfile, genbuf);
-    return 0;
-}
-
-static int
-poll_vote_one(const poll_buffer_t *vbuf, const char *bname)
-{
-    FILE           *cfp;
-    char            buf[STRLEN], redo;
-    short	    count, tickets;
-    short	    curr_page, item_num, max_page;
-    char            inbuf[80], choices[ITEM_PER_PAGE+1], vote[4], *chosen;
-    time4_t         closetime;
-    poll_logconf_t  logconf;
-
-    poll_logconf_init(&logconf);
-
-    // bid = boaord id, must be at least one int.
-    // fd should be int.
-    int		    bid = 0, i = 0;
-    int		    fd = 0;
-
-    // initialize board info
-    if ((bid = getbnum(bname)) <= 0)
-	return 0;
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-
-    setbfile(buf, bname, vbuf->limited);	/* Ptt */
-    if (dashf(buf)) {
-	setbfile(buf, bname, FN_POLL_VOTERS);
-	if (!userlist_has(buf, cuser.userid)) {
-	    vmsg("癸ぃ癬! 硂琌╬щ布..⊿Τ淋!");
-	    return FULLUPDATE;
-	} else {
-	    vmsg("尺淋Ω╬щ布.   <浪跌Ω淋虫>");
-	    user_list_show(buf);
-	}
-    }
-    setbfile(buf, bname, vbuf->limits);
-    if (dashf(buf)) {
-	int limits_logins, limits_posts;
-	FILE * lfp = fopen(buf, "r");
-        const char *reason = NULL;
-	assert(lfp);
-	fscanf(lfp, "%d%d%d", &closetime, &limits_logins, &limits_posts);
-	fclose(lfp);
-	// XXX if this is a private poll (limited), I think we don't need to check limits?
-	if (time4_gt(cuser.firstlogin, closetime))
-            reason = "爹丁";
-        else if (cuser.numlogindays < (uint32_t)limits_logins)
-            reason = STR_LOGINDAYS;
-
-        if (reason)
-        {
-	    vmsgf("%sゼ笷щ布戈", reason);
-	    return FULLUPDATE;
-	}
-    }
-    if (poll_flag(vbuf, bname, '\0')) {
-	vmsg("Ωщ布щ筁");
-	return FULLUPDATE;
-    }
-
-    setbfile(buf, bname, vbuf->logconf);
-    if (dashf(buf) && !poll_logconf_load(buf, &logconf)) {
-	vmsg("щ布砞﹚穕反, 叫 " BN_SYSOP " 厨!");
-	return FULLUPDATE;
-    }
-
-    clear();
-    move(10, 0);
-    prints(" " ANSI_COLOR(1;31)
-	   "叫冈灿綷弄セΩщ布盢癘魁そ秨ぇ戈癟璝ぃ種叫щ布 "
-	   ANSI_RESET "\n");
-    prints(" " ANSI_COLOR(1;31)
-	   "璝眤ЧΘщ布眤種盢眤セΩщ布戈癟そ秨 "
-	   ANSI_RESET "\n");
-    poll_logconf_print(&logconf);
-
-    setutmpmode(VOTING);
-    setbfile(buf, bname, vbuf->desc);
-    more(buf, YEA);
-
-#ifdef USE_VOTE_CAPTCHA
-    const char *captcha_msg = remote_captcha();
-    if (captcha_msg != NULL) {
-	vmsg(captcha_msg);
-	return FULLUPDATE;
-    }
-#endif
-
-    vs_hdr("щ布絚");
-
-    setbfile(buf, bname, vbuf->control);
-    cfp = fopen(buf, "r");
-    if (!cfp)
-    {
-	vmsg("╆簆щ布┪礚");
-	return FULLUPDATE;
-    }
-
-    assert(cfp);
-    // Read again: the poll may have been cancelled and its slot taken by
-    // an opening not done, while the user read the description.
-    if (fscanf(cfp, "%hd,%hd\n%d\n", &item_num, &tickets, &closetime) != 3 ||
-	item_num <= 0) {
-	fclose(cfp);
-	vmsg("╆簆щ布┪礚");
-	return FULLUPDATE;
-    }
-    chosen = (char *)malloc(item_num+100); // XXX dirty fix 狾糤匡兜拜肈
-    memset(chosen, 0, item_num+100);
-    memset(choices, 0, sizeof(choices));
-    max_page = (item_num - 1)/ ITEM_PER_PAGE + 1;
-
-    outs("щ布よΑ絋﹚眤匡拒块ㄤ絏(A, B, C...)\n");
-    prints("Ωщ布щ %1hd 布 0 щ布, 1 ЧΘщ布, "
-	    "> , < \nΩщ布盢挡%s \n\n",
-	   tickets, Cdate(&closetime));
-
-#define REDO_DRAW	1
-#define REDO_SCAN	2
-    redo = REDO_DRAW;
-    curr_page = 0;
-    while (1) {
-
-	if (redo) {
-	    int i, j;
-	    move(5, 0);
-	    clrtobot();
-
-	    /* 稱ぃよ猭 ぃ稱俱弄秈 memory
-	     * τ场だщ布ぃ穦禬筁 ┮眖郎 scan */
-	    /* XXX щ狾糤匡兜玥 chosen び */
-	    if (redo & REDO_SCAN) {
-		for (i = 0; i < curr_page; i++)
-		    for (j = 0; j < ITEM_PER_PAGE; j++)
-			fgets(inbuf, sizeof(inbuf), cfp);
-	    }
-
-	    count = 0;
-	    for (i = 0; i < ITEM_PER_PAGE && fgets(inbuf, sizeof(inbuf), cfp); i++) {
-		chomp(inbuf);
-		move((count % 15) + 5, (count / 15) * 40);
-		prints("%c%s", chosen[curr_page * ITEM_PER_PAGE + i] ? '*' : ' ',
-			inbuf);
-		choices[count % ITEM_PER_PAGE] = inbuf[0];
-		count++;
-	    }
-	    redo = 0;
-	}
-
-	vote[0] = vote[1] = '\0';
-	move(t_lines - 2, 0);
-	prints("临щ %2d 布   [ ヘ玡┮计 %2d /  %2d  (块 '<' '>' 传) ]", tickets - i, curr_page + 1, max_page);
-	getdata(t_lines - 4, 0, "块眤匡拒: ", vote, sizeof(vote), DOECHO);
-	*vote = toupper(*vote);
-
-#define CURRENT_CHOICE \
-    chosen[curr_page * ITEM_PER_PAGE + vote[0] - 'A']
-	if (vote[0] == '0' || (!vote[0] && !i)) {
-	    outs("癘眔ㄓщ翅!!");
-	    break;
-	} else if (vote[0] == '1' && i);
-	else if (!vote[0])
-	    continue;
-	else if (vote[0] == '<' && max_page > 1) {
-	    curr_page = (curr_page + max_page - 1) % max_page;
-    	    rewind(cfp);
-	    fgets(inbuf, sizeof(inbuf), cfp);
-    	    fgets(inbuf, sizeof(inbuf), cfp);
-	    redo = REDO_DRAW | REDO_SCAN;
-	    continue;
-	}
-	else if (vote[0] == '>' && max_page > 1) {
-	    curr_page = (curr_page + 1) % max_page;
-	    if (curr_page == 0) {
-		rewind(cfp);
-		fgets(inbuf, sizeof(inbuf), cfp);
-		fgets(inbuf, sizeof(inbuf), cfp);
-	    }
-	    redo = REDO_DRAW;
-	    continue;
-	}
-	else if (index(choices, vote[0]) == NULL)	/* 礚 */
-	    continue;
-	else if ( CURRENT_CHOICE ) { /* 匡 */
-	    move(((vote[0] - 'A') % 15) + 5, (((vote[0] - 'A')) / 15) * 40);
-	    outc(' ');
-	    CURRENT_CHOICE = 0;
-	    i--;
-	    continue;
-	} else {
-	    if (i == tickets)
-		continue;
-	    move(((vote[0] - 'A') % 15) + 5, (((vote[0] - 'A')) / 15) * 40);
-	    outc('*');
-	    CURRENT_CHOICE = 1;
-	    i++;
-	    continue;
-	}
-
-	if (poll_flag(vbuf, bname, vote[0]) != 0)
-	    outs("狡щ布! ぃぉ璸布");
-	else {
-	    setbfile(buf, bname, vbuf->ballots);
-	    if ((fd = OpenCreate(buf, O_WRONLY | O_APPEND)) < 0)
-		outs("礚猭щ布詏\n");
-	    else {
-		struct stat     statb;
-		char            b_comments[STRLEN];
-
-		flock(fd, LOCK_EX);
-		for (count = 0; count < item_num; count++) {
-		    if (chosen[count])
-			write(fd, &count, sizeof(short));
-		}
-		flock(fd, LOCK_UN);
-		fstat(fd, &statb);
-		close(fd);
-
-		/* log this vote, before asking anything: dropping the
-		 * connection at the prompts below must not keep a vote out
-		 * of the log. */
-		char b_logs[STRLEN];
-		setbfile(b_logs, bname, vbuf->logs);
-		maybe_log_poll_vote(&logconf, chosen, item_num, b_logs);
-
-		if (vans("眤癸硂Ωщ布Τぐ或腳禥種ǎ盾(y/N)[N]: ") == 'y') {
-		    char comments[VTEXTAREA_BUFSZ(3)] = "";
-		    vtextarea_opts_t opts = {
-			.prompt = ANSI_COLOR(1;36) "叫拜眤癸硂Ωщ布Τぐ或腳禥種ǎ"
-			    "(程︽)" ANSI_RESET " (Enter传︽, ^Y︽, ^X癳)",
-			.caption = " щ布種ǎ ",
-			.max_rows = 3,
-		    };
-		    if (vtextarea(comments, sizeof(comments), &opts) > 0) {
-			setbfile(b_comments, bname, vbuf->comments);
-			file_appendf(b_comments,
-				ANSI_COLOR(36) "〕ㄏノ" ANSI_COLOR(1;36) " %s "
-				ANSI_COLOR(;36) "某" ANSI_RESET "\n",
-				cuser.userid);
-			file_append_multiline(b_comments, "  ", comments);
-			file_append(b_comments, "\n");
-		    }
-		}
-		move(b_lines - 1, 0);
-		outs("ЧΘщ布\n");
-	    }
-	}
-	break;
-    }
-    free(chosen);
-    fclose(cfp);
-    pressanykey();
-    return FULLUPDATE;
-}
-
-// The ballot screen of a poll of poll.svc, as poll_vote_one() has it:
-// options by letters, a page of ITEM_PER_PAGE at a time. Returns how many
-// were chosen (marked in chosen), 0 if cancelled.
+// The ballot screen of a poll: options by letters, a page of ITEM_PER_PAGE
+// at a time. Returns how many were chosen (marked in chosen), 0 if
+// cancelled.
 static int
 poll_select(const pollsvc_poll_t *p, char *chosen)
 {
@@ -1913,8 +708,8 @@ poll_select(const pollsvc_poll_t *p, char *chosen)
     }
 }
 
-// poll_vote_one() for a poll of poll.svc: the same checks and screens; the
-// ballot is cast once, with the comment, in one call.
+// Votes in a poll of poll.svc; the ballot is cast once, with the comment,
+// in one call.
 static int
 poll_svc_vote_one(int64_t id, const char *bname)
 {
@@ -2047,42 +842,20 @@ poll_perm_msg(const char *bname)
     return NULL;
 }
 
-// Lists the open polls of a board numbered from 1, those of the files
-// first, into refs.
+// Lists the open polls of a board numbered from 1, into list.
 static int
-poll_list(const char *bname, poll_ref_t *refs)
+poll_list(const char *bname, pollsvc_brief_t *list)
 {
-    poll_buffer_t vbuf;
-    char inbuf[80];
     int i, n = 0, bid;
 
     clear();
     outs("セ狾タ秈︽щ布\n\n");
-    // Polls are opened in slots [1..MAX_POLL_NR).
-    for (i = 1; i < MAX_POLL_NR; i++) {
-	pollbuf_init(&vbuf, i);
-	// one without items cannot be voted in
-	if (poll_item_count(&vbuf, bname) <= 0)
-	    continue;
-	refs[n] = (poll_ref_t){ .slot = i, .voted = poll_voted(&vbuf, bname) };
-	poll_file_title(bname, &vbuf, inbuf, sizeof(inbuf));
-	prints("(%d) %s%s\n", n + 1, inbuf,
-	       refs[n].voted ? " [щ布]" :
-	       poll_skipped(&vbuf, bname) ? " [ぃ高拜]" : "");
-	n++;
-    }
-    if (IS_ENABLED(CONFIG_POLL_SVC) && (bid = getbnum(bname)) > 0) {
-	pollsvc_brief_t list[MAX_POLL_NR];
-	int k = pollsvc_list(bid, poll_person(), list, MAX_POLL_NR);
-	for (i = 0; i < k && n < MAX_POLL_REFS; i++) {
-	    refs[n] = (poll_ref_t){ .slot = -1, .id = list[i].id,
-				    .voted = list[i].voted };
-	    prints("(%d) %s%s\n", n + 1, list[i].title,
-		   list[i].voted ? " [щ布]" :
-		   list[i].skipped ? " [ぃ高拜]" : "");
-	    n++;
-	}
-    }
+    if ((bid = getbnum(bname)) > 0)
+	n = MAX(0, pollsvc_list(bid, poll_person(), list, MAX_POLL_NR));
+    for (i = 0; i < n; i++)
+	prints("(%d) %s%s\n", i + 1, list[i].title,
+	       list[i].voted ? " [щ布]" :
+	       list[i].skipped ? " [ぃ高拜]" : "");
     return n;
 }
 
@@ -2105,36 +878,11 @@ poll_choose(int n, int may_skip)
 }
 
 static int
-poll_vote_ref(const poll_ref_t *ref, const char *bname)
-{
-    poll_buffer_t vbuf;
-
-    if (ref->slot < 0)
-	return poll_svc_vote_one(ref->id, bname);
-    pollbuf_init(&vbuf, ref->slot);
-    return poll_vote_one(&vbuf, bname);
-}
-
-static void
-poll_skip_ref(const poll_ref_t *ref, const char *bname)
-{
-    poll_buffer_t vbuf;
-
-    if (ref->slot < 0) {
-	pollsvc_skip(ref->id, poll_person());
-	poll_svc_forget();
-	return;
-    }
-    pollbuf_init(&vbuf, ref->slot);
-    poll_skip(&vbuf, bname);
-}
-
-static int
 poll_vote(const char *bname)
 {
     int             bid, n, k;
     boardheader_t  *bh;
-    poll_ref_t      refs[MAX_POLL_REFS];
+    pollsvc_brief_t refs[MAX_POLL_NR];
     const char *msg;
 
     if ((bid = getbnum(bname)) <= 0)
@@ -2164,7 +912,7 @@ poll_vote(const char *bname)
     k = (n == 1) ? 1 : poll_choose(n, 0);
     if (k <= 0)
 	return FULLUPDATE;
-    return poll_vote_ref(&refs[k - 1], bname);
+    return poll_svc_vote_one(refs[k - 1].id, bname);
 }
 
 // After the board's notes, offers the polls the user has neither all voted
@@ -2175,7 +923,7 @@ b_notes_poll(void)
 {
     int i, n, k = 0;
     char ans[4];
-    poll_ref_t refs[MAX_POLL_REFS];
+    pollsvc_brief_t refs[MAX_POLL_NR];
 
     if (!getbcache(currbid)->npolls || !poll_has_unvoted(currboard))
 	return 0;
@@ -2195,9 +943,10 @@ b_notes_poll(void)
     if (k < 0) {
 	for (i = 0; i < n; i++)
 	    if (!refs[i].voted)
-		poll_skip_ref(&refs[i], currboard);
+		pollsvc_skip(refs[i].id, poll_person());
+	poll_svc_forget();
     } else if (k) {
-	poll_vote_ref(&refs[k - 1], currboard);
+	poll_svc_vote_one(refs[k - 1].id, currboard);
     }
     return 1;
 }
@@ -2217,8 +966,7 @@ poll_results(const char *bname)
 void
 poll_remove_board(int bid)
 {
-    if (IS_ENABLED(CONFIG_POLL_SVC))
-	pollsvc_remove_community(bid);
+    pollsvc_remove_community(bid);
 }
 
 int

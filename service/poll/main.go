@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// poll.svc keeps the board polls (mbbsd/poll.c with CONFIG_POLL_SVC) in
+// poll.svc keeps the board polls (mbbsd/poll.c) in
 // $BBSHOME/db/poll.db/, closes each when its time is up, and runs
 // bin/pollreport to post the reports.
 package main

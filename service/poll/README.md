@@ -1,7 +1,7 @@
 # poll.svc
 
 Keeps the board polls in SQLite (`$BBSHOME/db/poll.db/poll.sqlite3`) and
-closes them when their time is up. mbbsd (`CONFIG_POLL_SVC`) opens polls,
+closes them when their time is up. mbbsd opens polls,
 votes and lists them through it. When polls close (on time, or early by a
 moderator) poll.svc runs `$BBSHOME/bin/pollreport` (`util/pollreport`,
 `-report-cmd`), which posts the reports through bof and acknowledges them;

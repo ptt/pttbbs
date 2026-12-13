@@ -49,7 +49,7 @@ done
 
 if [ "$week" = 0 ]; then
     set --
-    for f in .BRD .PASSWDS .act .note .polling .post .post.old adm bin cron \
+    for f in .BRD .PASSWDS .act .note .post .post.old adm bin cron \
              etc log note.ans note.dat pttbbs register.log ussong; do
         [ -e "$f" ] && set -- "$@" "$f"
     done

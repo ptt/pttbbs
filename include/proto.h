@@ -1119,7 +1119,6 @@ int poll_has_unvoted(const char *bname);
 void poll_remove_board(int bid);
 int b_notes_poll(void);
 int b_poll_maintain(void);
-void auto_close_polls(void);
 
 /* petition */
 #define PETITION_LIMITS_NOTICE "※ 目前看板所有進行中投票跟連署會一起改變"

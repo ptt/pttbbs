@@ -642,7 +642,7 @@ typedef struct {
     time4_t deprecated_Btouchtime;
     int     Bnumber;
     int     Bbusystate;
-    time4_t close_poll_time;
+    time4_t deprecated_close_poll_time; /* unused, kept for the SHM layout */
 
     /* pttcache */
     char    notes[MAX_ADBANNER][256*MAX_ADBANNER_HEIGHT];

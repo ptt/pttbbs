@@ -1316,7 +1316,6 @@ start_client(struct ProgramOption *option)
 
     // user_login includes viewing files via pager so it could take a long time.
     user_login();
-    auto_close_polls();		/* 自動開票 */
 
     return 0;
 }
