@@ -2043,11 +2043,11 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 		return err
 	}
 	parts := strings.Fields(resp)
-	if len(parts) < 8 || parts[0] != "OK" {
+	if len(parts) < 11 || parts[0] != "OK" {
 		return fmt.Errorf("%s", strings.TrimSpace(resp))
 	}
 	// The records without content (prune-missing), listed before the rest.
-	if hasMode(modeStr, "prune-missing") && len(parts) >= 11 && parts[10] != "0" {
+	if hasMode(modeStr, "prune-missing") && parts[10] != "0" {
 		verb := "pruned"
 		if dryRun {
 			verb = "would be pruned"
@@ -2056,8 +2056,6 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 		for _, line := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
 			if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
 				fmt.Printf("    %s %-12s %s\n", f[0], toTerm(f[1]), toTerm(f[2]))
-			} else if line != "" {
-				fmt.Printf("    %s\n", line)
 			}
 		}
 	}
@@ -2068,9 +2066,7 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 			fmt.Printf("[+] Rebuilt .DIR of '%s' from nest.svc:\n", comm)
 		}
 		fmt.Printf("    Records before:     %s (%s known by nest.svc, %s dropped)\n", parts[1], parts[2], parts[4])
-		if len(parts) >= 10 {
-			fmt.Printf("    Legacy posts:       %s imported first, %s records kept as they are\n", parts[8], parts[9])
-		}
+		fmt.Printf("    Legacy posts:       %s imported first, %s records kept as they are\n", parts[8], parts[9])
 		fmt.Printf("    Records written:    %s (%s new)\n", parts[3], parts[5])
 		fmt.Printf("    Articles rendered:  %s (%s failed)\n", parts[7], parts[6])
 		if !dryRun {

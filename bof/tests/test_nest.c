@@ -1642,7 +1642,7 @@ test_get_modlog_in_nest(void)
           "\t1\t7\tboss\tBM\tspammer\t0\t0\tunmute\tok\\tnow\tpub\\n\t"
           "aud\\n  by: boss (1.2.3.4)\\n\t1.2.3.4\t2000000000\n"
           "5\tmod_remove_comment\t1700000000\t" BOARD
-          "\t0\t0\t\tBM\t\t12\t786435\tremove\t\t\t\t\n");
+          "\t0\t0\t\tBM\t\t12\t786435\tremove\t\t\t\t\t0\n");
     forget();
     EXPECT_OK(bof_get_modlog(&sys, &req, &res));
     EXPECT(received("GET_MODLOG " BOARD " mod_ban_from_community 0 spammer "

@@ -2776,7 +2776,7 @@ parse_modlog(char *line, bof_modlog_entry_t *e)
 
     while (n < 17 && p)
         f[n++] = strsep(&p, "\t");
-    if (n < 16)
+    if (n < 17)
         return 0;
     memset(e, 0, sizeof(*e));
     e->id = strtoll(f[0], NULL, 10);
@@ -2798,8 +2798,7 @@ parse_modlog(char *line, bof_modlog_entry_t *e)
     unescape_lines(f[14]);
     SERVICE_TO_MB(f[14], e->bbs_audit_text, sizeof(e->bbs_audit_text));
     strlcpy(e->bbs_from, f[15], sizeof(e->bbs_from));
-    if (n > 16)
-        e->expires = strtoll(f[16], NULL, 10);
+    e->expires = strtoll(f[16], NULL, 10);
     return e->id > 0;
 }
 
