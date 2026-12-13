@@ -42,6 +42,7 @@ package storage
 //	W <type> <id>              an open one that violates the site rules
 //	B <community> <person>     a ban from the community (JSON)
 //	D <person> <community>     the same, by person
+//	M <name>                   a conversion of the records done (its time)
 //
 // bans: Lemmy's community_person_ban (BanFromCommunity), a person muted in
 // a board until a time; lifting or the end of it removes it, and the modlog
@@ -54,6 +55,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,7 +77,6 @@ const (
 	ModlogRemoveComment    = "mod_remove_comment"
 	ModlogBanFromCommunity = "mod_ban_from_community"
 	ModlogHidePost         = "bbs_mod_hide_post" // what PTT calls locking a post
-	ModlogLockPost         = "mod_lock_post"     // older records of hiding a post
 	ModlogOther            = "bbs_other"
 	ModlogEdit             = "bbs_edit_modlog" // the public modlog was edited
 	ModlogLegacy           = "bbs_legacy"      // imported from modlog.audit
@@ -170,7 +171,62 @@ func OpenModerationStore(dir string) (*ModerationStore, error) {
 	} else if v != nil {
 		m.lastID = int64(binary.BigEndian.Uint64(v))
 	}
+	if err := m.convertLockPost(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return m, nil
+}
+
+// ModlogKind is kind as stored: older clients may still ask for
+// mod_lock_post, the kind of hiding a post before bbs_mod_hide_post.
+func ModlogKind(kind string) string {
+	if kind == "mod_lock_post" {
+		return ModlogHidePost
+	}
+	return kind
+}
+
+// convertLockPost gives the records of kind mod_lock_post kind
+// bbs_mod_hide_post, once (marked by M).
+func (m *ModerationStore) convertLockPost() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mark := key('M', ModlogHidePost)
+	if v, err := m.get(mark); err != nil || v != nil {
+		return err
+	}
+	b := m.db.NewBatch()
+	defer b.Close()
+	n := 0
+	var bad error
+	err := m.each([]byte{'L'}, false, func(k, v []byte) bool {
+		// As json.Marshal writes it; the rest is kept byte for byte.
+		nv := bytes.Replace(v, []byte(`"kind":"mod_lock_post"`), []byte(`"kind":"`+ModlogHidePost+`"`), 1)
+		if len(nv) == len(v) {
+			return true
+		}
+		var e ModlogEntry
+		if err := json.Unmarshal(nv, &e); err != nil || e.Kind != ModlogHidePost {
+			bad = fmt.Errorf("convert modlog %q: %v", k, err)
+			return false
+		}
+		b.Set(k, nv, nil)
+		n++
+		return true
+	})
+	if err == nil {
+		err = bad
+	}
+	if err != nil {
+		return err
+	}
+	b.Set(mark, []byte(fmt.Sprint(time.Now().Unix())), nil)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return err
+	}
+	log.Printf("[nest.svc] %s: %d modlog records of mod_lock_post now %s", ModerationDBName, n, ModlogHidePost)
+	return nil
 }
 
 // Close closes moderation.pebble.
@@ -375,11 +431,8 @@ type ModlogQuery struct {
 }
 
 func (q *ModlogQuery) match(e *ModlogEntry) bool {
-	if q.Kind != "" && e.Kind != q.Kind &&
-		!(q.Kind == ModlogHidePost && e.Kind == ModlogLockPost) {
-		return false
-	}
-	return (q.ModPersonID == 0 || e.ModPersonID == q.ModPersonID) &&
+	return (q.Kind == "" || e.Kind == q.Kind) &&
+		(q.ModPersonID == 0 || e.ModPersonID == q.ModPersonID) &&
 		(q.OtherPersonName == "" || strings.EqualFold(e.OtherPersonName, q.OtherPersonName)) &&
 		(q.PostID == 0 || e.PostID == q.PostID) &&
 		(q.CommentID == 0 || e.CommentID == q.CommentID)
@@ -451,7 +504,7 @@ func (m *ModerationStore) LastHider(communityID int64, postID uint64) (string, u
 	err := m.each(key('L', communityID), true, func(_, v []byte) bool {
 		var e ModlogEntry
 		if json.Unmarshal(v, &e) != nil || e.PostID != postID ||
-			(e.Kind != ModlogHidePost && e.Kind != ModlogLockPost) {
+			e.Kind != ModlogHidePost {
 			return true
 		}
 		if !e.Undo {

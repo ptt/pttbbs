@@ -145,7 +145,7 @@ func (s *Server) handleCreateModlog(conn net.Conn, reader *bufio.Reader, parts [
 	}
 	floor, _ := strconv.Atoi(parts[4])
 	e := &storage.ModlogEntry{
-		Kind:            dash(parts[2]),
+		Kind:            storage.ModlogKind(dash(parts[2])),
 		CommunityID:     cid,
 		ModPersonID:     uint64(model.ParsePersonID(parts[5])),
 		Undo:            parts[6] == "1",
@@ -254,7 +254,7 @@ func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
 		conn.Write([]byte("ERR invalid arguments for GET_MODLOG\n"))
 		return
 	}
-	q := storage.ModlogQuery{Kind: dash(parts[2]), OtherPersonName: dash(parts[4])}
+	q := storage.ModlogQuery{Kind: storage.ModlogKind(dash(parts[2])), OtherPersonName: dash(parts[4])}
 	if parts[1] != "-" {
 		var err error
 		if q.CommunityID, err = s.resolveCommunityRef(parts[1]); err != nil {

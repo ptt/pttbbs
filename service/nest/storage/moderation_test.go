@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,7 +58,7 @@ func TestGetModlog(t *testing.T) {
 	for _, e := range []ModlogEntry{
 		{CommunityID: 1, Kind: ModlogRemovePost, ModPersonID: 7, PostID: 10},
 		{CommunityID: 2, Kind: "mod_ban_from_community", OtherPersonName: "Spammer"},
-		{CommunityID: 1, Kind: ModlogLockPost, PostID: 10},
+		{CommunityID: 1, Kind: ModlogHidePost, PostID: 10},
 		{CommunityID: 1, Kind: ModlogHidePost, PostID: 11},
 		{CommunityID: 1, Kind: "mod_ban_from_community", OtherPersonName: "spammer", Undo: true},
 	} {
@@ -95,6 +96,50 @@ func TestGetModlog(t *testing.T) {
 		if got := fmt.Sprint(ids(c.q)); got != c.want {
 			t.Errorf("GetModlog(%+v) = %s, want %s", c.q, got, c.want)
 		}
+	}
+}
+
+// Records of mod_lock_post become bbs_mod_hide_post once, at the first open.
+func TestConvertLockPost(t *testing.T) {
+	dir := t.TempDir()
+	m, err := OpenModerationStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.AddModlog(&ModlogEntry{CommunityID: 1, Kind: ModlogRemovePost, PostID: 9})
+	m.AddModlog(&ModlogEntry{CommunityID: 1, Kind: ModlogHidePost, PostID: 10, ModPersonName: "mod1"})
+	m.AddModlog(&ModlogEntry{CommunityID: 1, Kind: ModlogHidePost, PostID: 10, Undo: true})
+	// As older nest.svc wrote them, before the mark.
+	old := `{"id":2,"kind":"mod_lock_post","published":1,"community_id":1,"mod_person_name":"mod1","post_id":10,"bbs_text":"x"}`
+	m.db.Set(modlogKey(1, 2), []byte(old), nil)
+	m.db.Set(modlogKey(1, 3), []byte(`{"id":3,"kind":"mod_lock_post","published":2,"community_id":1,"post_id":10,"bbs_undo":true}`), nil)
+	m.db.Delete(key('M', ModlogHidePost), nil)
+	m.Close()
+
+	if m, err = OpenModerationStore(dir); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := m.get(modlogKey(1, 2)); string(v) != strings.Replace(old, "mod_lock_post", ModlogHidePost, 1) {
+		t.Errorf("converted = %s", v)
+	}
+	if rows, _ := m.GetModlog(ModlogQuery{Kind: ModlogHidePost}); len(rows) != 2 {
+		t.Errorf("hidden = %+v", rows)
+	}
+	if v, _ := m.get(modlogKey(1, 1)); !strings.Contains(string(v), `"kind":"mod_remove_post"`) {
+		t.Errorf("other = %s", v)
+	}
+	// Only once: a later one stays (no client writes it any more).
+	m.db.Set(modlogKey(1, 3), []byte(`{"id":3,"kind":"mod_lock_post","community_id":1}`), nil)
+	m.Close()
+	if m, err = OpenModerationStore(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if v, _ := m.get(modlogKey(1, 3)); !strings.Contains(string(v), "mod_lock_post") {
+		t.Errorf("converted again = %s", v)
+	}
+	if ModlogKind("mod_lock_post") != ModlogHidePost || ModlogKind("x") != "x" {
+		t.Error("ModlogKind")
 	}
 }
 

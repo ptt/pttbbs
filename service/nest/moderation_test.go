@@ -98,13 +98,14 @@ func TestServerModeration(t *testing.T) {
 		legacyReport(2, 2, 1727800200, 0, 2, "bob", p.PostFile, "標題", "留言", "人身攻擊")...)
 	os.WriteFile(filepath.Join(boardDir, "reports"), reports, 0644)
 
+	// The older kind, from older clients, is stored as bbs_mod_hide_post.
 	resp, _ := ipc("BBS_CREATE_MODLOG Test mod_lock_post "+p.PostFile+" 0 0 0",
 		"mod1", "板主", "", "鎖定文章", "違規", "pub\n", "audit\n  執行: mod1 (5.6.7.8)\n", "5.6.7.8")
 	if resp != "OK 1" {
 		t.Fatalf("BBS_CREATE_MODLOG = %q", resp)
 	}
 	rows, _ := st.Communities().Moderation().ListModlog(0, 0, 0)
-	if len(rows) != 1 || rows[0].PostID != p.ID || rows[0].Kind != storage.ModlogLockPost || rows[0].From != "5.6.7.8" {
+	if len(rows) != 1 || rows[0].PostID != p.ID || rows[0].Kind != storage.ModlogHidePost || rows[0].From != "5.6.7.8" {
 		t.Errorf("modlog = %+v", rows)
 	}
 	if resp, _ := ipc("BBS_RENDER_MODLOG Test"); resp != "ERR bbs_modlog_not_imported" {
@@ -134,13 +135,13 @@ func TestServerModeration(t *testing.T) {
 	first, _ := st.Communities().Moderation().ListModlog(0, 0, 1)
 	resp, body := ipc("GET_MODLOG Test - 0 - 0 0 0 10 1")
 	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-	want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8\t0",
+	want := fmt.Sprintf("1\tbbs_mod_hide_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8\t0",
 		first[0].Published, p.ID)
 	if resp != "OK 2" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\tbbs_legacy\t") || lines[1] != want {
 		t.Errorf("GET_MODLOG = %q, %q", resp, body)
 	}
 	resp, body = ipc(fmt.Sprintf("GET_MODLOG Test mod_lock_post 0 - %d 0 0 10 0", p.ID))
-	if want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\t0\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
+	if want := fmt.Sprintf("1\tbbs_mod_hide_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\t0\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
 		t.Errorf("GET_MODLOG public = %q, %q", resp, body)
 	}
 	if resp, body := ipc("GET_MODLOG - - 0 - 0 0 2 0 1"); resp != "OK 1" || !strings.HasPrefix(body, "1\t") {
@@ -233,7 +234,7 @@ func TestServerModeration(t *testing.T) {
 	if len(all) != 5 || all[0].OtherPersonName != "pcgay" || all[0].Expires != all[0].Published+3650*86400 {
 		t.Errorf("reset = %+v", all)
 	}
-	if e := byAction["鎖定文章"]; e.Kind != storage.ModlogLockPost || e.PostID != p.ID || e.From != "5.6.7.8" {
+	if e := byAction["鎖定文章"]; e.Kind != storage.ModlogHidePost || e.PostID != p.ID || e.From != "5.6.7.8" {
 		t.Errorf("kept = %+v", e)
 	}
 	if e := byAction["暫停發言: older 3天"]; e.Kind != storage.ModlogBanFromCommunity || e.OtherPersonName != "older" || e.Expires != e.Published+3*86400 {
