@@ -2225,17 +2225,13 @@ func inspectScorePredicates(predsRaw []byte, predSize int, score int32) (hasScor
 	return hasScore, allScore, allScoreMatch
 }
 
-// handleHintComment takes the votes from fh, the record after the change;
-// older mbbsd sent only the score, kept as upvotes.
+// handleHintComment takes the votes from fh, the record after the change.
 func (s *Service) handleHintComment(conn net.Conn, peerInfo, direct string, bid, recno int32, score int32, fh *[128]byte) {
-	if direct == "" || recno <= 0 {
+	if direct == "" || recno <= 0 || fh == nil || fh[0] == 0 {
 		return
 	}
 
-	up, down := int16(score), int16(0)
-	if fh != nil && fh[0] != 0 {
-		up, down = FileheaderVotes(fh)
-	}
+	up, down := FileheaderVotes(fh)
 	s.aidMu.Lock()
 	for _, e := range s.aidByRec[boardRecKey{direct: direct, recno: recno}] {
 		SetFileheaderVotes(&e.fhBytes, up, down)
@@ -2361,15 +2357,12 @@ func (s *Service) resolveHintDirect(raw [256]byte, bid int32) string {
 		directStr = string(raw[:])
 	}
 	if directStr == "" && bid > 0 {
-		directStr = BoardName(bid)
+		if name := BoardName(bid); name != "" {
+			return filepath.Join(s.bbsHome, "boards", name[:1], name, ".DIR")
+		}
 	}
 	if directStr == "" {
 		return ""
-	}
-	// Backward compatibility: older mbbsd passed currboard (e.g. "Gossiping")
-	// instead of "boards/G/Gossiping/.DIR" in HINT_TYPE_COMMENT.
-	if !strings.ContainsRune(directStr, '/') {
-		return filepath.Join(s.bbsHome, "boards", string(directStr[0]), directStr, ".DIR")
 	}
 	if !filepath.IsAbs(directStr) {
 		return filepath.Join(s.bbsHome, directStr)

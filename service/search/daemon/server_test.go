@@ -455,6 +455,8 @@ func TestSearchServiceEndToEnd(t *testing.T) {
 	commentHint.Bid = 1
 	commentHint.Recno = 8
 	commentHint.Data = 99
+	copy(commentHint.Fh[:], "M.1655888888.A.111")
+	SetFileheaderVotes(&commentHint.Fh, 99, 0)
 	copy(commentHint.Direct[:], relDir)
 	_ = binary.Write(hintConn2, binary.LittleEndian, &commentHint)
 	_ = binary.Read(hintConn2, binary.LittleEndian, &hintStatus)
@@ -1310,6 +1312,8 @@ func sendHintCommentClient(t *testing.T, socketPath string, bid int32, direct st
 	req.Bid = bid
 	req.Recno = recno
 	req.Data = score
+	copy(req.Fh[:], "M.0.A.000")
+	SetFileheaderVotes(&req.Fh, int16(score), 0)
 	copy(req.Direct[:], direct)
 	if err := binary.Write(conn, binary.LittleEndian, &req); err != nil {
 		t.Fatalf("write hint: %v", err)
@@ -1407,9 +1411,9 @@ func TestSRExpireGraceAndHintCommentRating(t *testing.T) {
 	}
 	missesAfterInit := svc.misses.Load()
 
-	// Push recno 2 from 5 -> 12 using LEGACY currboard ("TestBoard") hint, and boo recno 1 from 10 -> 8 using relDir.
+	// Push recno 2 from 5 -> 12 and boo recno 1 from 10 -> 8.
 	overwriteFileheaderRatingOnDisk(t, dirPath, 2, 12)
-	sendHintCommentClient(t, socketPath, 99999, "TestBoard", 2, 12)
+	sendHintCommentClient(t, socketPath, 99999, relDir, 2, 12)
 	overwriteFileheaderRatingOnDisk(t, dirPath, 1, 8)
 	sendHintCommentClient(t, socketPath, 99999, relDir, 1, 8)
 
@@ -1422,7 +1426,7 @@ func TestSRExpireGraceAndHintCommentRating(t *testing.T) {
 		t.Fatalf("expected 0 misses during srexpire-grace, got %d -> %d", missesAfterInit, svc.misses.Load())
 	}
 
-	// Verify O(1) aidByRec updated cached fhBytes score for recno 2 (even though AID was cached with bid=0 and hint passed "TestBoard").
+	// Verify O(1) aidByRec updated cached fhBytes score for recno 2 (even though AID was cached with bid=0).
 	_, fh2, err := svc.QueryAID(dirPath, 0, aidu2, 0)
 	if err != nil || FileheaderScore(&fh2) != 12 {
 		t.Fatalf("expected cached AID fh score=12, got %d (err=%v)", FileheaderScore(&fh2), err)
