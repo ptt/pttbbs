@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## cleanup(allpost): Drop the copies in ALLPOST
+
+**ALLPOST 一律只存紀錄（原本的 `USE_LIVE_ALLPOST`），不再複製文章內容**
+
+ALLPOST 只記一筆紀錄，讀的時候顯示原看板的文章；不再有「每篇文章複製一份內容到
+ALLPOST」的模式。`pttbbs.conf` 的 `USE_LIVE_ALLPOST` / `CONFIG_LIVE_ALLPOST` 不再
+有作用，留著也沒關係。原本就有定義它的站（例如 PTT）不用做任何事。
+
+> - 原本沒定義的站：換上新版後 ALLPOST 的新紀錄沒有內容檔；舊紀錄照樣讀得到（改顯示
+>   原文），舊的副本檔在每天 crontab 清掉 ALLPOST 時就沒了。
+> - 用 nest.svc 又沒定義的站：nest.svc 裡留下的 ALLPOST 舊文章不再被用到，只是佔空間。
+> - ALLHIDPOST、NEWIDPOST、UnAnonymous 不變，仍是複製。
+
+---
 ## feat(nest): Convert old hidden posts online
 
 **nest.svc: 轉換舊方式鎖定（隱藏）的文章，原文改存到編輯歷史**

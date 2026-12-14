@@ -840,9 +840,9 @@ select_board_to_read(void)
     return DOQUIT;
 }
 
-// Removes the other copy of a deleted post (see bof_bbs_remove_crosspost()):
-// the original when sysops delete a copy in an aggregate board (e.g. for
-// crossposting against the rules), or else the copy in ALLPOST.
+// Removes the original of a copy that sysops delete in an aggregate board
+// (e.g. for crossposting against the rules; see bof_bbs_remove_crosspost()).
+// ALLPOST keeps no copies: its records show the originals.
 static void
 deleteCrossPost(const fileheader_t *fhdr, const char *bname)
 {
@@ -869,15 +869,6 @@ deleteCrossPost(const fileheader_t *fhdr, const char *bname)
         };
         if (bof_bbs_remove_crosspost(&me, &req, &res) == BOF_OK)
             setbtotal(bid);
-    } else if (!IS_ENABLED(CONFIG_LIVE_ALLPOST)) {
-        // Only the file: the record goes when ALLPOST is cleared by cron.
-        // With CONFIG_LIVE_ALLPOST there are no files.
-        AUTO_BDIR(dir, BN_ALLPOST);
-        bof_bbs_remove_crosspost_t req = {
-            .community = BN_ALLPOST, .bbs_dir = dir,
-            .bbs_header = fhdr, .bbs_content_only = 1,
-        };
-        bof_bbs_remove_crosspost(&me, &req, &res);
     }
 }
 
@@ -885,8 +876,6 @@ void
 delete_allpost(const char *userid)
 {
     fileheader_t recs[64];
-    bof_actor_t me = bof_me();
-    bof_post_result_t res;
 
     if(!userid) return;
 
@@ -902,15 +891,6 @@ delete_allpost(const char *userid)
             if (strcmp(recs[i].owner, userid))
                 continue;
             deleteCrossPost(&recs[i], BN_ALLPOST);
-            // Only the content; the record goes when ALLPOST is cleared
-            // weekly. With CONFIG_LIVE_ALLPOST there are no files.
-            if (IS_ENABLED(CONFIG_LIVE_ALLPOST))
-                continue;
-            bof_bbs_remove_crosspost_t rm = {
-                .community = BN_ALLPOST, .bbs_dir = bdir,
-                .bbs_header = &recs[i], .bbs_content_only = 1,
-            };
-            bof_bbs_remove_crosspost(&me, &rm, &res);
         }
         req.bbs_start += got.count;
     }
@@ -1051,9 +1031,9 @@ do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
 
     fh.filemode = FILE_LOCAL;
     fh.modified = now;
-    // The same file name in brd, with the content of fpath (none in a live
+    // The same file name in brd, with the content of fpath (none in
     // ALLPOST, which shows the original).
-    if ((!IS_ENABLED(CONFIG_LIVE_ALLPOST) || strcmp(brd, BN_ALLPOST) != 0 ?
+    if ((strcmp(brd, BN_ALLPOST) != 0 ?
          PostAddRecordSig(brd, &fh, fpath, from, url) :
          PostAddRecord(brd, &fh, NULL)) != -1) {
 	board_set_lastposttime(bid, time4_to_time(now));
@@ -2430,7 +2410,7 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
     // The board of the post read, if it is not the current one.
     char bnbuf[BRDNAME_SIZE] = "";
 
-    if (IS_ENABLED(CONFIG_LIVE_ALLPOST)) do {
+    do {
         char allpost_dir[PATHLEN];
 
         setbdir(allpost_dir, BN_ALLPOST);
@@ -4140,9 +4120,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
 
             del_ret = res.bbs_content_result;
             STRLCPY(newpath, res.bbs_archived_path);
-            // delete the file reference in BN_ALLPOST, or delete all related
-            // posts if we (SYSOP) are working in a special board like
-            // BN_NEWIDPOST.
+            // A copy deleted in an aggregate board (e.g. BN_NEWIDPOST, by
+            // sysops) takes its original along.
             deleteCrossPost(fhdr, bp->brdname);
 
             // Below the post shown on line 2, as the questions are done.
@@ -4273,8 +4252,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
     fileheader_t orig = *fhdr;
 
     // In case idiots do this in ALLPOST...
-    if (IS_ENABLED(CONFIG_LIVE_ALLPOST) &&
-        strcmp(bp->brdname, BN_ALLPOST) == 0) {
+    if (strcmp(bp->brdname, BN_ALLPOST) == 0) {
         vmsgf("請至原看板鎖定。%s 會自動更新。", BN_ALLPOST);
         return FULLUPDATE;
     }

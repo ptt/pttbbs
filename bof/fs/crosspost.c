@@ -5,9 +5,10 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * New posts of open boards are copied (or noted, with CONFIG_LIVE_ALLPOST)
- * into boards that collect them (ALLPOST, ALLHIDPOST, NEWIDPOST, and
- * UnAnonymous for anonymous posts), with the same file name and the
+ * New posts of open boards are noted in ALLPOST (a record, which shows
+ * the original) and copied into the other boards that collect them
+ * (ALLHIDPOST, NEWIDPOST, and UnAnonymous for anonymous posts), with the
+ * same file name and the
  * origin board at the end of the title. Lemmy and Reddit show such
  * listings (r/all) without copies, so these are PTT's; a crosspost by a
  * user (Reddit's crosspost_parent) is a new post and not handled here.
@@ -32,10 +33,6 @@ bof_fs_bbs_remove_crosspost(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (!req->bbs_dir || !fh || !fh->filename[0])
         return BOF_ERR_INVALID_BODY_FIELD;
     setdirpath(path, req->bbs_dir, fh->filename);
-    if (req->bbs_content_only) {
-        unlink(path);
-        return BOF_OK;
-    }
 
     // Found by its AID (search_dir_by_filename()), into found, so fh stays
     // as given.

@@ -1163,18 +1163,14 @@ int bof_bbs_is_aggregate(const char *community);
 int bof_bbs_crosspost_origin(const struct fileheader_t *fh, char *board,
                              size_t sz);
 
-/* PTT: removes the other copy of a deleted post, which has the same file
- * name: the original in its board (when the copy in an aggregate board was
- * deleted) or the copy in ALLPOST (bbs_content_only: its record stays
- * until the board is cleared). The record is found by the time in its file
- * name; its content is archived with reason and removed even if the record
- * is not found (couldnt_find_post); with bbs_content_only it is only
- * removed, not archived. out must not be NULL. */
+/* PTT: removes the original of a post whose copy in an aggregate board was
+ * deleted; it has the same file name. The record is found by the time in
+ * its file name; its content is archived with reason and removed even if
+ * the record is not found (couldnt_find_post). out must not be NULL. */
 typedef struct bof_bbs_remove_crosspost_t {
     const char *community;                  /* the board with the copy */
     const char *bbs_dir;                    /* its list */
     const struct fileheader_t *bbs_header;  /* the deleted post */
-    int bbs_content_only;
     int bbs_keep_record;    /* leave a tombstone, as in bof_remove_post_t */
     const char *reason;
 } bof_bbs_remove_crosspost_t;

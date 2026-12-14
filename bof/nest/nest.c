@@ -386,7 +386,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     // Aggregate boards that only list the posts of others (live ALLPOST)
     // have no posts of their own in nest.svc.
-    if (IS_ENABLED(CONFIG_LIVE_ALLPOST) && bof_bbs_is_aggregate(req->community))
+    if (bof_bbs_is_aggregate(req->community))
         return bof_fs_create_post(NULL, actor, req, out);
 
     // Named here if not yet: nest.svc keys posts by board and file name.
@@ -1007,7 +1007,7 @@ nest_purge_posts(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 
     if (!req->bbs_dir || !req->bbs_selected || !req->community)
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (IS_ENABLED(CONFIG_LIVE_ALLPOST) && bof_bbs_is_aggregate(req->community))
+    if (bof_bbs_is_aggregate(req->community))
         return bof_fs_purge_posts(NULL, actor, req, count);
     if ((fd = open(req->bbs_dir, O_RDONLY)) < 0)
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
@@ -1136,7 +1136,7 @@ nest_restore_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 // those the time capsule archived before nest.svc kept them first, then
 // those nest.svc keeps taken down (GET_DELETED_POSTS_FILE), the first
 // taken down first. A board that nest.svc does not keep (the aggregate
-// ones, with CONFIG_LIVE_ALLPOST) has only the time capsule.
+// ones) has only the time capsule.
 static int
 svc_deleted_posts(const char *community, int start, int limit,
                   fileheader_t *posts, int *total)
@@ -1198,7 +1198,7 @@ nest_list_archived_posts(void *ctx GCC_UNUSED,
     if ((err = bof_fs_list_archived_posts(NULL, req, out)) != BOF_OK)
         return err;
     if (!req->community ||
-        (IS_ENABLED(CONFIG_LIVE_ALLPOST) && bof_bbs_is_aggregate(req->community)))
+        bof_bbs_is_aggregate(req->community))
         return BOF_OK;
     old = out->bbs_total;
     // What the time capsule should have given: if it could not, the rest
@@ -1542,9 +1542,9 @@ nest_remove_crosspost(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 {
     // A copy nest.svc keeps goes as a post it takes down (to the recycle
     // bin of its board there); the cache follows, archived nowhere. One it
-    // does not keep (the aggregate boards with CONFIG_LIVE_ALLPOST) goes
-    // to the time capsule, as with the files backend.
-    if (!req->bbs_content_only && req->community && req->bbs_dir &&
+    // does not keep (the aggregate boards) goes to the time capsule, as
+    // with the files backend.
+    if (req->community && req->bbs_dir &&
         req->bbs_header && req->bbs_header->filename[0]) {
         bof_post_ref_t post = {
             .community = req->community, .bbs_dir = req->bbs_dir,

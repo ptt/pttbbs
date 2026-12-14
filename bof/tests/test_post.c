@@ -767,18 +767,6 @@ test_crosspost(void)
     EXPECT_INT(res.bbs_record_kept, 1);
     EXPECT_INT(read_dir(recs, 64), n);
     EXPECT(!exists(BDIR "/M.1700000052.A.052"));
-
-    // Only the file of a copy.
-    make_post("M.1700000053.A.053", "mallory", "copy", 0);
-    n = read_dir(recs, 64);
-    copy = recs[n - 1];
-    bof_bbs_remove_crosspost_t only = {
-        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &copy,
-        .bbs_content_only = 1,
-    };
-    EXPECT_OK(bof_bbs_remove_crosspost(&sysop, &only, &res));
-    EXPECT_INT(read_dir(recs, 64), n);
-    EXPECT(!exists(BDIR "/M.1700000053.A.053"));
 }
 
 static int

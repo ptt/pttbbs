@@ -707,13 +707,6 @@
 #if defined(SAFE_ARTICLE_DELETE) || defined(CONFIG_SAFE_ARTICLE_DELETE)
 #error "CONFIG_SAFE_ARTICLE_DELETE is gone: SAFE_ARTICLE_DELETE_NUSER alone decides (0: always keep a record); remove it from pttbbs.conf"
 #endif
-#ifndef CONFIG_LIVE_ALLPOST
-# ifdef USE_LIVE_ALLPOST
-#  define CONFIG_LIVE_ALLPOST 1
-# else
-#  define CONFIG_LIVE_ALLPOST 0
-# endif
-#endif
 #ifndef CONFIG_ASSESS
 # ifdef ASSESS
 #  define CONFIG_ASSESS 1
