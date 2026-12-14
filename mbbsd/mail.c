@@ -194,6 +194,21 @@ alerts_clear(int alert)
     my_alerts = alerts_get() & ~alert;
 }
 
+// After ipc.svc came back: alerts sent while away may be lost, so look at
+// the mailbox again, and at the permissions in the person SHM (no call to
+// person.svc: every session does this at once).
+void
+alerts_resync(void)
+{
+    person_shm_entry_t e;
+
+    if (my_alerts < 0 || !cuser.userid[0])
+	return;
+    my_alerts |= load_mailalert(cuser.userid);
+    if (person_shm_get(cuser.person_id, &e) && e.bbs_userlevel != cuser.userlevel)
+	my_alerts |= ALERT_PWD_PERM;
+}
+
 // Alerts every session of userid: this one at once, the others (and those
 // on other hosts of the same ipc.svc) through ipc.svc.
 int

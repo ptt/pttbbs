@@ -58,6 +58,7 @@ mbbsd_ipc_reconnect_cb(int new_fd GCC_UNUSED)
     vkey_sync_ipc();
     vkey_set_ipc_handler(mbbsd_ipc_handler);
     live_resubscribe();
+    alerts_resync();
 }
 
 void

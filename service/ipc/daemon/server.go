@@ -154,6 +154,8 @@ type Service struct {
 	byUser      map[string][]*Client
 	byPid       map[uint32]*Client
 	topics      map[TopicKey]map[*Client]struct{}
+	held        map[string][]*heldChatMsg // by userid, see holdChatMsg
+	nheld       int
 	verbose     int
 	stats       Stats
 	startTime   time.Time
@@ -185,6 +187,7 @@ func NewService(socketPath string, opts ...ServiceOption) (*Service, error) {
 		byUser:     make(map[string][]*Client),
 		byPid:      make(map[uint32]*Client),
 		topics:     make(map[TopicKey]map[*Client]struct{}),
+		held:       make(map[string][]*heldChatMsg),
 		startTime:  time.Now(),
 		stopChan:   make(chan struct{}),
 	}
@@ -227,9 +230,27 @@ func (s *Service) Start() error {
 		return fmt.Errorf("failed to start chess server: %w", err)
 	}
 
-	s.wg.Add(1)
+	s.wg.Add(2)
 	go s.acceptLoop()
+	go s.sweepHeld()
 	return nil
+}
+
+// sweepHeld drops held messages nobody came for.
+func (s *Service) sweepHeld() {
+	defer s.wg.Done()
+	t := time.NewTicker(heldTTL / 2)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stopChan:
+			return
+		case now := <-t.C:
+			s.mu.Lock()
+			s.expireHeldLocked("", now)
+			s.mu.Unlock()
+		}
+	}
 }
 
 func (s *Service) Stop() {
@@ -375,7 +396,9 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 		if s.verbose > 0 {
 			log.Printf("[ipc.svc] REGISTER: user=%s, pid=%d, slot=%d", rawUID, reg.PID, reg.USlot)
 		}
-		return client.SendAck(hdr.Seq, 0, "registered")
+		err = client.SendAck(hdr.Seq, 0, "registered")
+		s.releaseHeld(client)
+		return err
 
 	case IPCTypeUnregister:
 		s.removeClient(client)
@@ -426,20 +449,26 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 		}
 		s.mu.RUnlock()
 
-		// Never log the text, nor more of the sender than given (angels).
-		if len(targetList) == 0 {
-			if s.verbose > 0 {
-				log.Printf("[ipc.svc] CHATMSG_SEND: %s (pid %d) not connected", chatmsg.ToUserIDString(), chatmsg.ToPID)
-			}
-			return client.SendAck(hdr.Seq, ChatMsgOffline, "target not online")
-		}
-
 		deliverPkt := EncodePacket(&Header{
 			Magic:   IPCMagic,
 			Version: IPCVersion,
 			Type:    IPCTypeChatMsgDeliver,
 			Seq:     hdr.Seq,
 		}, payload[:ChatMsgPayloadSize])
+
+		// Never log the text, nor more of the sender than given (angels).
+		if len(targetList) == 0 {
+			if s.holdChatMsg(targetUser, chatmsg.ToPID, deliverPkt) {
+				if s.verbose > 0 {
+					log.Printf("[ipc.svc] CHATMSG_SEND: %s (pid %d) not connected: held", chatmsg.ToUserIDString(), chatmsg.ToPID)
+				}
+				return client.SendAck(hdr.Seq, 0, "held")
+			}
+			if s.verbose > 0 {
+				log.Printf("[ipc.svc] CHATMSG_SEND: %s (pid %d) not connected", chatmsg.ToUserIDString(), chatmsg.ToPID)
+			}
+			return client.SendAck(hdr.Seq, ChatMsgOffline, "target not online")
+		}
 		delivered := fanout(targetList, deliverPkt)
 		if s.verbose > 0 {
 			log.Printf("[ipc.svc] CHATMSG_DELIVER: %s -> %s (pid %d, %d sessions)",
@@ -711,5 +740,104 @@ func (s *Service) StatsPayload() *StatsPayload {
 		TotalTalk:       uint64(atomic.LoadInt64(&s.stats.TotalTalkReqs)),
 		TotalLive:       uint64(atomic.LoadInt64(&s.stats.TotalLiveComments)),
 		UptimeSec:       uptime,
+	}
+}
+
+// Chat messages and alerts for a session not registered are held a while:
+// mbbsd sends only to sessions online in utmp, so one not registered is
+// reconnecting (after ipc.svc restarted, every session reconnects over
+// several seconds). They go out when it registers.
+const (
+	heldTTL     = 60 * time.Second
+	heldPerUser = 32
+	heldMax     = 100000
+)
+
+type heldChatMsg struct {
+	pid     uint32 // the session; 0: every session of the user
+	pkt     []byte
+	expires time.Time
+	sent    map[uint32]bool // pid 0: the sessions that got it
+}
+
+// holdChatMsg keeps pkt for pid of userid; false if full.
+func (s *Service) holdChatMsg(userid string, pid uint32, pkt []byte) bool {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireHeldLocked(userid, now)
+	if s.nheld >= heldMax || len(s.held[userid]) >= heldPerUser {
+		return false
+	}
+	s.held[userid] = append(s.held[userid], &heldChatMsg{pid: pid, pkt: pkt, expires: now.Add(heldTTL)})
+	s.nheld++
+	return true
+}
+
+// expireHeldLocked drops what expired for userid ("" for everyone).
+func (s *Service) expireHeldLocked(userid string, now time.Time) {
+	if userid != "" {
+		if list, ok := s.held[userid]; ok {
+			s.expireHeldOf(userid, list, now)
+		}
+		return
+	}
+	for u, list := range s.held {
+		s.expireHeldOf(u, list, now)
+	}
+}
+
+func (s *Service) expireHeldOf(u string, list []*heldChatMsg, now time.Time) {
+	kept := list[:0]
+	for _, h := range list {
+		if now.Before(h.expires) {
+			kept = append(kept, h)
+		}
+	}
+	s.nheld -= len(list) - len(kept)
+	if len(kept) == 0 {
+		delete(s.held, u)
+	} else {
+		s.held[u] = kept
+	}
+}
+
+// releaseHeld sends a session that registered what is held for it; held
+// for every session, it stays (marked sent) until it expires.
+func (s *Service) releaseHeld(c *Client) {
+	var out [][]byte
+	now := time.Now()
+	s.mu.Lock()
+	s.expireHeldLocked(c.userid, now)
+	list := s.held[c.userid]
+	kept := list[:0]
+	for _, h := range list {
+		switch {
+		case h.pid != 0 && h.pid == c.pid:
+			out = append(out, h.pkt)
+			s.nheld--
+			continue
+		case h.pid == 0 && !h.sent[c.pid]:
+			if h.sent == nil {
+				h.sent = make(map[uint32]bool)
+			}
+			h.sent[c.pid] = true
+			out = append(out, h.pkt)
+		}
+		kept = append(kept, h)
+	}
+	if len(kept) == 0 {
+		delete(s.held, c.userid)
+	} else {
+		s.held[c.userid] = kept
+	}
+	s.mu.Unlock()
+	for _, pkt := range out {
+		if c.Enqueue(pkt) == nil {
+			atomic.AddInt64(&s.stats.TotalChatMsgSent, 1)
+		}
+	}
+	if len(out) > 0 && s.verbose > 0 {
+		log.Printf("[ipc.svc] CHATMSG_DELIVER: %d held for %s (pid %d)", len(out), c.displayUserid, c.pid)
 	}
 }
