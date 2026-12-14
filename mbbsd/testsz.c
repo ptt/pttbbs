@@ -73,7 +73,7 @@ int main()
         fprintf(stderr, "Y2038 verification failed for Year 2040!\n");
         return 1;
     }
-    printf("Y2038 Year 2040 test passed: %s\n", Cdate(&t2040));
+    printf("Y2038 Year 2040 test passed: %s\n", Cdate4(&t2040));
 
     time4_t t2100 = (time4_t)4102444800U; // 2100-01-01 00:00:00 UTC
     struct tm *tm2100 = localtime4(&t2100);
@@ -81,7 +81,7 @@ int main()
         fprintf(stderr, "Y2038 verification failed for Year 2100!\n");
         return 1;
     }
-    printf("Y2038 Year 2100 test passed: %s\n", Cdate(&t2100));
+    printf("Y2038 Year 2100 test passed: %s\n", Cdate4(&t2100));
 
     return 0;
 }

@@ -77,7 +77,7 @@ void mailUser(char *userid)
 {
     int count;
     FILE *fp, *fp2;
-    time4_t t;
+    time_t t;
     bof_bbs_mail_t hm;
     char buf[512];
 
@@ -98,7 +98,7 @@ void mailUser(char *userid)
     fprintf(fp, "作者: 小天使系統\n"
 	    "標題: 給小天使的一封信\n"
 	    "時間: %s\n",
-	    ctime4(&t));
+	    ctime(&t));
 
     while ((count = fread(buf, 1, sizeof(buf), fp2))) {
 	fwrite(buf, 1, count, fp);

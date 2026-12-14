@@ -231,7 +231,7 @@ bof_modlog_add_post(bof_modlog_t *m, const fileheader_t *fh)
 // the first line if they fit there, else as fields: the reason as the last
 // of the fields for both records. Returns a buffer to free(), or NULL.
 static char *
-modlog_record(time4_t now, const char *role, const bof_modlog_t *m,
+modlog_record(time_t now, const char *role, const bof_modlog_t *m,
               const char *why, bool audit, const char *by)
 {
     const char *by_label = MODLOG_INDENT STR_MODLOG_BY ": ";
@@ -242,7 +242,7 @@ modlog_record(time4_t now, const char *role, const bof_modlog_t *m,
     size_t len;
     char *s;
 
-    strlcpy(date, CdateHM(&now), sizeof(date));
+    strlcpy(date, CdateHM(now), sizeof(date));
     // The first line takes what fits: both, the reason, or the change.
     size_t head = strlen(date) + strlen(role) + strlen(m->action) + 2;
     size_t wlen = why[0] ? strlen(": ") + strlen(why) : 0;
@@ -281,7 +281,7 @@ bof_modlog_format(const bof_actor_t *actor, const char *reason,
     char why[ANSILINELEN] = "", by[IDLEN + STRLEN + 4];
     const char *role = actor->bbs_role ? actor->bbs_role : "";
     // Both records of the same moment.
-    time4_t now = time4(NULL);
+    time_t now = time(NULL);
 
     if (reason && *reason) {
         strlcpy(why, reason, sizeof(why));

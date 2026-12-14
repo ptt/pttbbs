@@ -216,12 +216,12 @@ static int mlog;		/* main room logs */
 static void
 logit(char *key, char *msg)
 {
-    time4_t now;
+    time_t now;
     struct tm *p;
     char buf[512];
 
-    now = (time4_t)time(NULL);
-    p = localtime4(&now);
+    now = time(NULL);
+    p = localtime(&now);
     SNPRINTF(buf, "%02d/%02d %02d:%02d:%02d %-13s%s\n",
 	    p->tm_mon + 1, p->tm_mday,
 	    p->tm_hour, p->tm_min, p->tm_sec, key, msg);
@@ -236,7 +236,7 @@ log_init()
     logit("START", "chat daemon");
 #ifdef CHAT_MSG_LOGFILE
     {
-	const char *dtstr = Cdate(&boot_time);
+	const char *dtstr = Cdate4(&boot_time);
 	const char *prefix = "\n- xchatd restart: ";
 	mlog = OpenCreate(CHAT_MSG_LOGFILE, O_WRONLY | O_APPEND);
 	write(mlog, prefix, strlen(prefix));
@@ -563,8 +563,8 @@ send_to_room(ChatRoom *room, char *msg, const char *from, int number)
 #ifdef CHAT_MSG_LOGFILE
     if (room && strcmp(room->name, MAIN_NAME) == 0)
     {
-	time4_t now = time(0);
-	const char *dtstr = Cdate_mdHM(&now);
+	time_t now = time(0);
+	const char *dtstr = Cdate_mdHM(now);
 	write(mlog, dtstr, strlen(dtstr));
 	write(mlog, " ", 1);
 	write(mlog, msg, strlen(msg));

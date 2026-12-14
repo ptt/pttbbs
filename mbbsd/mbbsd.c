@@ -177,12 +177,12 @@ log_usies(const char *mode, const char *mesg)
     if (!mesg)
         file_appendf(FN_USIES,
                  "%s %s %-12s Stay:%d\n",
-                 Cdate(&now), mode, cuser.userid ,
+                 Cdate4(&now), mode, cuser.userid ,
                  (int)(time4_diff(now, login_start_time) / 60));
     else
         file_appendf(FN_USIES,
                  "%s %s %-12s %s\n",
-                 Cdate(&now), mode, cuser.userid, mesg);
+                 Cdate4(&now), mode, cuser.userid, mesg);
 
     /* °lÂÜ¨Ï¥ÎªÌ */
     if (HasUserPerm(PERM_LOGUSER))
@@ -1086,7 +1086,7 @@ static void append_log_recent_login()
     // them as fixed-size records left a broken line at the top.
     setuserfile(logfn, FN_RECENTLOGIN);
     rotate_text_logfile(logfn, SZ_RECENTLOGIN, 0.25);
-    file_appendf(logfn, "%s %-15s\n", Cdatelite(&login_start_time), fromhost);
+    file_appendf(logfn, "%s %-15s\n", Cdatelite4(&login_start_time), fromhost);
 }
 
 static void check_mailbox_quota(void)

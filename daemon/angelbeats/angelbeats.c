@@ -253,7 +253,7 @@ perf_angels() {
     time4_t clk = time4(0);
     AngelInfo *kanade = g_angel_list;
 
-    debug("%s %s\n", Cdatelite(&clk), __func__);
+    debug("%s %s\n", Cdatelite4(&clk), __func__);
     if (!g_perf.start)
         g_perf.start = clk;
     g_perf.samples++;
@@ -605,9 +605,9 @@ void export_perf_data(FILE *fp) {
     size_t i = 0;
     time4_t clk = time4(0);
     AngelInfo *kanade = g_angel_list;
-    fprintf(fp, "# Angel Performance Data (%s)\n", Cdatelite(&clk));
+    fprintf(fp, "# Angel Performance Data (%s)\n", Cdatelite4(&clk));
     fprintf(fp, "# Start: %s, Duration: %ld, Count: %d\n",
-            Cdatelite(&g_perf.start), g_perf_timer_duration.tv_sec,
+            Cdatelite4(&g_perf.start), g_perf_timer_duration.tv_sec,
             g_perf.samples);
     fprintf(fp, "# No. %-*s Sample Pause1 Pause2\n# ", IDLEN, "UserID");
     print_dash(fp, 70, "# ");
@@ -641,7 +641,7 @@ static struct event ev_listen, ev_sighup;
 static void
 sighup_cb(int signal GCC_UNUSED, short event GCC_UNUSED, void *arg GCC_UNUSED) {
     time4_t clk = time4(0);
-    log("%s %s: reload (HUP)\n", Cdatelite(&clk), __func__);
+    log("%s %s: reload (HUP)\n", Cdatelite4(&clk), __func__);
     init_angel_list();
 }
 
@@ -663,7 +663,7 @@ client_cb(int fd, short event, void *arg) {
     if (data.cb != sizeof(data))
         return;
 
-    debug("%s request: op=%d, mid=%d, aid=%d\n", Cdatelite(&clk),
+    debug("%s request: op=%d, mid=%d, aid=%d\n", Cdatelite4(&clk),
           data.operation, data.master_uid, data.angel_uid);
 
     // solve user ids
@@ -676,20 +676,20 @@ client_cb(int fd, short event, void *arg) {
     switch(data.operation) {
         case ANGELBEATS_REQ_INVALID:
             error("%s invalid request [%s/%s]\n", 
-                  Cdatelite(&clk), master_uid, angel_uid);
+                  Cdatelite4(&clk), master_uid, angel_uid);
             break;
         case ANGELBEATS_REQ_RELOAD:
-            log("%s reload\n", Cdatelite(&clk));
+            log("%s reload\n", Cdatelite4(&clk));
             init_angel_list();
             break;
         case ANGELBEATS_REQ_SAVE_STATE:
-            log("%s save\n", Cdatelite(&clk));
+            log("%s save\n", Cdatelite4(&clk));
             save_state_data();
             break;
 
         case ANGELBEATS_REQ_SUGGEST_AND_LINK:
             log("%s master [%s] request suggest&link, ", 
-                Cdatelite(&clk), master_uid);
+                Cdatelite4(&clk), master_uid);
             data.angel_uid = suggest_online_angel(data.master_uid);
             if (data.angel_uid > 0) {
                 inc_angel_master(data.angel_uid, data.master_uid);
@@ -701,19 +701,19 @@ client_cb(int fd, short event, void *arg) {
             break;
         case ANGELBEATS_REQ_REMOVE_LINK:
             log("%s master [%s] request remove link with angel [%s]\n",
-                Cdatelite(&clk), master_uid, angel_uid);
+                Cdatelite4(&clk), master_uid, angel_uid);
             if (dec_angel_master(data.angel_uid))
                 angel_list_sort();
             break;
         case ANGELBEATS_REQ_HEARTBEAT:
             log("%s master [%s] update angel activity with angel [%s]\n",
-                Cdatelite(&clk), master_uid, angel_uid);
+                Cdatelite4(&clk), master_uid, angel_uid);
             if (touch_angel_activity(data.angel_uid))
                 angel_list_sort();
             break;
         case ANGELBEATS_REQ_REG_NEW:
             log("%s admin [%s] register new angel [%s]\n",
-                Cdatelite(&clk), master_uid, angel_uid);
+                Cdatelite4(&clk), master_uid, angel_uid);
             // Note: Angel permission may be not set yet.
             if (*angel_uid) {
                 angel_list_add(angel_uid, data.angel_uid);
@@ -721,7 +721,7 @@ client_cb(int fd, short event, void *arg) {
             }
             break;
         case ANGELBEATS_REQ_EXPORT_PERF:
-            log("%s export_perf_data\n", Cdatelite(&clk));
+            log("%s export_perf_data\n", Cdatelite4(&clk));
             {
                 FILE *fp = fopen(ANGELBEATS_PERF_OUTPUT_FILE, "at");
                 if (fp) {
@@ -731,14 +731,14 @@ client_cb(int fd, short event, void *arg) {
                     save_state_data();
                 } else {
                     error("%s cannot output perf: %s\n",
-                          Cdatelite(&clk), ANGELBEATS_PERF_OUTPUT_FILE);
+                          Cdatelite4(&clk), ANGELBEATS_PERF_OUTPUT_FILE);
                 }
             }
             break;
 
         case ANGELBEATS_REQ_REPORT:
             log("%s angel [%s] request for report\n",
-                Cdatelite(&clk), master_uid);
+                Cdatelite4(&clk), master_uid);
             {
                 angel_beats_report rpt = {0};
                 rpt.cb = sizeof(rpt);
@@ -749,7 +749,7 @@ client_cb(int fd, short event, void *arg) {
             }
             break;
         case ANGELBEATS_REQ_GET_ONLINE_LIST:
-            log("%s get_online_uid_list\n", Cdatelite(&clk));
+            log("%s get_online_uid_list\n", Cdatelite4(&clk));
             {
                 angel_beats_uid_list list = {0};
                 list.cb = sizeof(list);
@@ -761,7 +761,7 @@ client_cb(int fd, short event, void *arg) {
             }
             break;
         default:
-            error("%s UNKNOWN REQUEST (%d)\n", Cdatelite(&clk),
+            error("%s UNKNOWN REQUEST (%d)\n", Cdatelite4(&clk),
                   data.operation);
             break;
     }

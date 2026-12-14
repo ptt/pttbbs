@@ -17,15 +17,15 @@ showuser_display(const userec_t * u, int uid)
     printf("\t電子信箱: %s\n", u->email);
     printf("\t%6s幣: %d " MONEYNAME "\n", BBSMNAME, u->money);
     printf("\t註冊日期: %s (已滿 %d 天)\n",
-	    Cdate(&u->firstlogin),
+	    Cdate4(&u->firstlogin),
 	    time4_days_elapsed(time4(NULL), u->firstlogin));
     printf("\t上次上站: %s (來自 %s)\n",
-	    Cdate(&u->lastlogin), u->lasthost);
+	    Cdate4(&u->lastlogin), u->lasthost);
     if (IS_ENABLED(CONFIG_ANGEL)) {
         printf("\t 小天使 : %s (上次呼叫: %s, 得到天使: %s)\n",
                 *u->myangel ? u->myangel : "[無]",
-                u->timeplayangel ?  Cdate(&u->timeplayangel) : "[無]",
-                u->timesetangel ? Cdate(&u->timesetangel) : "[無]");
+                u->timeplayangel ?  Cdate4(&u->timeplayangel) : "[無]",
+                u->timesetangel ? Cdate4(&u->timesetangel) : "[無]");
     }
     userlevel_str(u->userlevel, genbuf);
     printf("\t帳號權限: %s %#x\n\t%*s", genbuf, u->userlevel, 9, "");

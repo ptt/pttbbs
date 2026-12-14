@@ -8,6 +8,6 @@ const char *
 Now()
 {
 	syncnow();
-	return Cdate(&now);
+	return Cdate4(&now);
 }
 

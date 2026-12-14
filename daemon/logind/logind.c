@@ -503,13 +503,13 @@ ackq_add(login_conn_ctx *ctx)
 
     if (++g_ack_queue.size > g_ack_queue.capacity)
     {
-        time4_t tnow = time(NULL);
+        time_t tnow = time(NULL);
         g_ack_queue.capacity *= 2;
         if (g_ack_queue.capacity < ACK_QUEUE_DEFAULT_CAPACITY)
             g_ack_queue.capacity = ACK_QUEUE_DEFAULT_CAPACITY;
 
         fprintf(stderr, LOG_PREFIX "%s: resize ack queue to: %u (%u in use)\n",
-                Cdate(&tnow),
+                Cdate(tnow),
                 (unsigned int)g_ack_queue.capacity, (unsigned int)g_ack_queue.size);
 
         g_ack_queue.queue = (login_conn_ctx**) realloc (g_ack_queue.queue,
@@ -817,7 +817,7 @@ _set_bind_ip_port_opt(int sock)
 void
 DEBUG_IO(int fd, const char *msg) {
     int nread = 0, nwrite = 0, sndbuf = 0, rcvbuf = 0, len;
-    time4_t now;
+    time_t now;
 
     ioctl(fd, FIONREAD, &nread);
     ioctl(fd, FIONWRITE, &nwrite);
@@ -835,7 +835,7 @@ DEBUG_IO(int fd, const char *msg) {
 #endif
     now = time(NULL);
     fprintf(stderr, LOG_PREFIX "%s: %s fd(%d): FION READ:%d/%d WRITE:%d/%d\n",
-            Cdate(&now), msg, fd, nread, rcvbuf, nwrite, sndbuf);
+            Cdate(now), msg, fd, nread, rcvbuf, nwrite, sndbuf);
 }
 #else
 #define DEBUG_IO(fd, msg) {}
@@ -1014,7 +1014,7 @@ screen_extent_add_to_evbuffer(screen_extent_t *ext, struct evbuffer *evb)
 
         case 't':   // current time
             now = time(0);
-            r = evbuffer_add_printf(evb, "%s", Cdate(&now));
+            r = evbuffer_add_printf(evb, "%s", Cdate4(&now));
             break;
 
         case 'u':   // current online users
@@ -1722,14 +1722,14 @@ regular_check()
     static time_t last_check_time = 0;
     static int last_shutdown = 0;
     int shutdown_now = is_system_shutdown();
-    time4_t now = time(0);
+    time_t now = time(0);
 
     if (shutdown_now == last_shutdown &&
-        time4_diff(now, last_check_time) < LOGIND_REGULAR_CHECK_DURATION)
+        now - last_check_time < LOGIND_REGULAR_CHECK_DURATION)
         return;
 
     int was_overload = g_overload;
-    last_check_time = time4_to_time(now);
+    last_check_time = now;
     last_shutdown = shutdown_now;
     g_overload = 0;
     g_banned   = shutdown_now ? 1 : 0;
@@ -1738,7 +1738,7 @@ regular_check()
     if (cpu > MAX_CPULOAD)
     {
         g_overload = 1;
-        fprintf(stderr, LOG_PREFIX "%s: system overload (cpu)\n", Cdate(&now));
+        fprintf(stderr, LOG_PREFIX "%s: system overload (cpu)\n", Cdate(now));
     }
     else if (was_overload == 1 && cpu > MAX_CPULOAD / 2)
     {
@@ -1753,12 +1753,12 @@ regular_check()
         ++SHM->GV1.e.toomanyusers;
         g_overload = 2;
         fprintf(stderr, LOG_PREFIX "%s: system overload (too many users)\n",
-                Cdate(&now));
+                Cdate(now));
     }
     else if (was_overload)
     {
         fprintf(stderr, LOG_PREFIX "%s: system leaves overload state.\n",
-                Cdate(&now));
+                Cdate(now));
     }
 
     if (dashf(FN_BAN))
@@ -1806,7 +1806,7 @@ is_tunnel_available() {
     if (ackq_size() > LOGIND_ACKQUEUE_BOUND)
     {
         fprintf(stderr, LOG_PREFIX "%s: ackq size = %d > %d\n",
-                Cdate(&now), (int) ackq_size(), LOGIND_ACKQUEUE_BOUND);
+                Cdate4(&now), (int) ackq_size(), LOGIND_ACKQUEUE_BOUND);
         return 0;
     }
 
@@ -1818,9 +1818,9 @@ is_tunnel_available() {
         ioctl(g_tunnel, FIONWRITE, &nwrite);
         if (sndbuf > 0 && sndbuf >= nwrite && (sndbuf - nwrite) < LOGIND_TUNNEL_BUFFER_BOUND)
         {
-            time4_t now = time(NULL);
+            time_t now = time(NULL);
             fprintf(stderr, LOG_PREFIX "%s: tunnel buffer is full (%d/%d), ack queue size %d\n",
-                    Cdate(&now), nwrite, sndbuf, (int) ackq_size());
+                    Cdate(now), nwrite, sndbuf, (int) ackq_size());
             return 0;
         }
     }
@@ -2455,12 +2455,12 @@ client_cb(int fd, short event, void *arg)
         if (g_verbose || g_report_timeout)
         {
             time4_t tnow = time(NULL);
-            strlcpy((char*)buf, Cdate(&tnow), sizeof(buf));
+            strlcpy((char*)buf, Cdate4(&tnow), sizeof(buf));
 
             fprintf(stderr, LOG_PREFIX
                     "timeout: %-16s [%s -> %s : %-4ds] %08X %s%s\n",
                      conn->ctx.hostip,
-                     Cdate(&conn->enter),
+                     Cdate4(&conn->enter),
                      buf,
                      (int)time4_diff(tnow, conn->enter),
                     (unsigned int)conn->ctx.client_code,
@@ -3481,9 +3481,9 @@ main(int argc, char *argv[], char *envp[])
 
     // warning: after daemonize, the directory was changed to root (/)...
     {
-        time4_t tnow = time(0);
+        time_t tnow = time(0);
         fprintf(stderr, LOG_PREFIX "%s: start event dispatch.\n",
-                Cdate(&tnow));
+                Cdate(tnow));
     }
     event_dispatch();
 

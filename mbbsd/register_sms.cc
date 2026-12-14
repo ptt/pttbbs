@@ -260,7 +260,7 @@ bool SmsValidation::CompleteVerification() {
   } else {
     // Update PASSWD, send inner mail, and ask to relogin.
     char justify[sizeof(cuser.justify)];
-    snprintf(justify, sizeof(justify), "<SMS>: %s", Cdate(&now));
+    snprintf(justify, sizeof(justify), "<SMS>: %s", Cdate4(&now));
     pwcuRegCompleteJustify(justify);
 
     register_mail_complete_and_exit();

@@ -1711,7 +1711,7 @@ zipped_home_mark(const char *rcpt)
 
     setuserfile(tagname, ".zipped_home");
     last = dasht4(tagname);
-    log_filef(tagname, "%s %s\n", Cdatelite(&now), rcpt);
+    log_filef(tagname, "%s %s\n", Cdatelite4(&now), rcpt);
     rotate_text_logfile(tagname, SZ_RECENTLOGIN, 0.2);
     return last;
 }

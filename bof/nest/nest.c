@@ -299,7 +299,7 @@ cache_failed(const char *op, const char *community, const char *file,
 {
     time4_t now = time4(NULL);
     file_appendf(BOF_STORAGE_LOG, "%s nest cache %s %s/%s: %s\n",
-                 Cdatelite(&now), op, community, file, bof_error_name(err));
+                 Cdatelite4(&now), op, community, file, bof_error_name(err));
 }
 
 // --------------------------------------------------------------------------
@@ -829,7 +829,7 @@ drop_post(const bof_actor_t *actor, const bof_post_ref_t *post,
         file_appendf(copy, "\n" STR_POST_MARK "Deleted by: %s (%s) %s\n",
                      actor && actor->name ? actor->name : "",
                      actor && actor->from ? actor->from : "",
-                     Cdatelite(&now));
+                     Cdatelite4(&now));
         strlcpy(out->bbs_archived_path, copy, sizeof(out->bbs_archived_path));
     }
     return BOF_OK;
@@ -1352,7 +1352,7 @@ nest_reset_post_score(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // Readers of the post see who did it, as with the files backend
     // (bof_fs_bbs_reset_post_score()), but in the body kept by nest.svc.
     snprintf(note, sizeof(note), STR_REF_MARK STR_SCORE_RESET_NOTE,
-             actor && actor->name ? actor->name : "", Cdatelite(&now));
+             actor && actor->name ? actor->name : "", Cdatelite4(&now));
     if (!note_body(actor, post, note))
         cache_failed("reset_post_score note", post->community,
                      post->bbs_header->filename, BOF_ERR_COULDNT_UPDATE_POST);
@@ -1517,7 +1517,7 @@ nest_mask_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // The body with the note of who did it (even if only comments had
     // it), at the version read: if it changed meanwhile, nothing is done.
     file_appendf(dst, STR_POST_MARK STR_MASK_NOTE, who(actor),
-                 Cdatelite(&now), req->reason ? req->reason : "");
+                 Cdatelite4(&now), req->reason ? req->reason : "");
     ok = send_body(actor, post, dst, modified);
     unlink(dst);
     if (!ok)
@@ -1899,7 +1899,7 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
         }
         bof_comment_t *c = &out->comments[out->count++];
         char text[sizeof(c->content) * 3] = "";
-        time4_t t = (time4_t)atoll(f[2]);
+        time_t t = (time_t)strtoll(f[2], NULL, 10);
         const char *edited = strchr(f[2], '/');
         int type = atoi(f[4]);
 
@@ -1930,11 +1930,11 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
         if (show_ip && *f[3] && strcmp(f[3], "-") != 0)
             snprintf(c->bbs_tail, sizeof(c->bbs_tail), " %s%c%s", f[3],
                      c->bbs_edited ? BOF_COMMENT_EDITED_MARK : ' ',
-                     Cdate_mdHM(&t));
+                     Cdate_mdHM(t));
         else
             snprintf(c->bbs_tail, sizeof(c->bbs_tail), "%c%s",
                      c->bbs_edited ? BOF_COMMENT_EDITED_MARK : ' ',
-                     Cdate_mdHM(&t));
+                     Cdate_mdHM(t));
         // The room of its longest line.
         for (const char *p = c->content; *p;) {
             int len = (int)strcspn(p, "\n");
@@ -2236,7 +2236,7 @@ community_cmd(char *resp, size_t sz, int timeout_ms, const char *fmt, ...)
         const char *why = r && *r ? r : "no response";
         time4_t now = time4(NULL);
         file_appendf(BOF_STORAGE_LOG, "%s nest %.*s: %.*s\n",
-                     Cdatelite(&now), (int)strcspn(cmd, "\r\n"), cmd,
+                     Cdatelite4(&now), (int)strcspn(cmd, "\r\n"), cmd,
                      (int)strcspn(why, "\r\n"), why);
     }
     if (resp && sz) {
@@ -2464,7 +2464,7 @@ modlog_failed(const char *community)
 {
     time4_t now = time4(NULL);
     file_appendf(BOF_STORAGE_LOG, "%s nest modlog %s: only in the files\n",
-                 Cdatelite(&now), community);
+                 Cdatelite4(&now), community);
 }
 
 // Keeps the record in nest.svc, then appends it to the files: the public

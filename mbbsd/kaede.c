@@ -14,7 +14,7 @@ expand_esc_star(char *buf, const char *src, int szbuf)
         // secure content
         //
         case 't':   // current time
-            strlcpy(buf, Cdate(&now), szbuf);
+            strlcpy(buf, Cdate4(&now), szbuf);
             return 1;
         case 'u':   // current online users
             snprintf(buf, szbuf, "%d", SHM->UTMPnumber);

@@ -62,7 +62,7 @@ archive_bets(const char *brdname, char betname[MAX_ITEM][MAX_ITEM_SIZE],
         return;
     }
     while (fscanf(in, "%12s %d %d\n", userid, &item, &num) == 3)
-        fprintf(out, "%s %s %s %d %s\n", Cdate(&now), brdname, userid, num,
+        fprintf(out, "%s %s %s %d %s\n", Cdate4(&now), brdname, userid, num,
                 item >= 0 && item < count ? betname[item] : "?");
     fclose(in);
     fclose(out);
@@ -76,7 +76,7 @@ static int post_result_file(const char *bname, const char *title, const char *fi
     fileheader_t fhdr;
     char dirfn[PATHLEN];
     char buf[512];
-    time4_t now = (time4_t)time(NULL);
+    time_t now = time(NULL);
 
     fin = fopen(filename, "r");
     if (!fin)
@@ -90,7 +90,7 @@ static int post_result_file(const char *bname, const char *title, const char *fi
         return -1;
     }
 
-    fprintf(fp, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", author, bname, title, ctime4(&now));
+    fprintf(fp, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", author, bname, title, ctime(&now));
     while (fgets(buf, sizeof(buf), fin))
         fputs(buf, fp);
     fclose(fin);
@@ -117,11 +117,11 @@ static int send_winner_mail(const char *userid, const char *title, const char *b
 {
     bof_bbs_mail_t hm;
     FILE *out = bof_bbs_mail_begin(&hm);
-    time4_t now = (time4_t)time(NULL);
+    time_t now = time(NULL);
 
     if (!out)
         return -1;
-    fprintf(out, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", BBSMNAME "彩券", "Mail", title, ctime4(&now));
+    fprintf(out, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", BBSMNAME "彩券", "Mail", title, ctime(&now));
     if (body_text)
         fputs(body_text, out);
     fputc('\n', out);
@@ -299,17 +299,17 @@ draw(const char *board_name, int bet, const char *bm_userid)
                     "投注總額: %lld\n"
                     "中獎比例: %lld張/%lld張  (%f)\n"
                     "每張中獎彩券可得 %lld " MONEYNAME "\n\n",
-                    Cdatelite(&now), betname[win_idx],
+                    Cdatelite4(&now), betname[win_idx],
                     total * price,
                     ticket[win_idx], total,
                     total ? (double)ticket[win_idx] / total : (double)0,
                     money);
 
             fprintf(fp, "%s 開出:%s 總額:%lld 彩金/張:%lld 機率:%1.2f\n\n",
-                    Cdatelite(&now), betname[win_idx], total * price, money,
+                    Cdatelite4(&now), betname[win_idx], total * price, money,
                     total ? (double)ticket[win_idx] / total : (double)0);
         } else {
-            fprintf(fp, "樂透取消退回: %s\n\n", Cdatelite(&now));
+            fprintf(fp, "樂透取消退回: %s\n\n", Cdatelite4(&now));
         }
     }
     fclose(fp_lock);
@@ -397,7 +397,7 @@ draw(const char *board_name, int bet, const char *bm_userid)
     unlink(buf);
 
     log_filef("log/openticket.log", "[%s] Board %s ticket opened by %s: bet=%d, total=%lld\n",
-              Cdatelite(&now), brdname, bm_userid, bet, total);
+              Cdatelite4(&now), brdname, bm_userid, bet, total);
 
     return 0;
 }

@@ -227,7 +227,7 @@ bof_files_delete_content(const char *direct, const fileheader_t *fh,
                          reason);
         file_appendf(fpath, "\n" STR_POST_MARK "Deleted by: %s (%s) %s\n",
                      deleter ? deleter : "", host ? host : "",
-                     Cdatelite(&now));
+                     Cdatelite4(&now));
 
         // TODO or only memcpy(&backup, fh, sizeof(backup)); ?
         strlcpy(backup.owner, fh->owner, sizeof(backup.owner));
@@ -505,7 +505,7 @@ bof_files_restore_content(const char *direct, const fileheader_t *ar,
     }
     file_appendf(tmp, "\n" STR_POST_MARK "Restored by: %s (%s) %s\n",
                  restorer ? restorer : "", host ? host : "",
-                 Cdatelite(&now));
+                 Cdatelite4(&now));
     i = link(tmp, path);
     unlink(tmp);
     if (i != 0)

@@ -678,9 +678,9 @@ lottery_format_days(const vform_field_t *field GCC_UNUSED, const void *data,
     if (!t)
         strlcpy(buf, "0 (不自動截止)", bufsz);
     else if (form->days)
-        snprintf(buf, bufsz, "%d 天後 (%s)", form->days, CdateHM(&t));
+        snprintf(buf, bufsz, "%d 天後 (%s)", form->days, CdateHM4(&t));
     else
-        snprintf(buf, bufsz, "今天 (%s)", CdateHM(&t));
+        snprintf(buf, bufsz, "今天 (%s)", CdateHM4(&t));
 }
 
 static void
@@ -928,7 +928,7 @@ hold_lottery(void)
 	     "一張 %d " MONEYNAME " (%s)\n%s%s\n",
 	     currboard, form.price, lottery_price_class(form.price),
 	     endgamble ? "樂透結束時間: " : "",
-	     endgamble ? Cdate(&endgamble) : ""
+	     endgamble ? Cdate4(&endgamble) : ""
 	     );
     strcat(msg, genbuf);
 
@@ -1143,7 +1143,7 @@ x_lotteries(void)
 		    e->closed ? ANSI_COLOR(1;31) "待開獎" ANSI_RESET
 			      : ANSI_COLOR(1;32) "投注中" ANSI_RESET,
 		    lottery_age(e->since, age, sizeof(age)), e->price, e->pool,
-		    e->closed ? "" : e->end ? CdateHM(&e->end) : "板主決定");
+		    e->closed ? "" : e->end ? CdateHM4(&e->end) : "板主決定");
 	}
     }
     fclose(fp);

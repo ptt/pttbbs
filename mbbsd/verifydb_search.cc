@@ -101,7 +101,7 @@ int EntryBrowser::Renderer(int i, int curr) {
   }
 
   const auto *entry = entries_[i];
-  time4_t ts = entry->timestamp();
+  time_t ts = entry->timestamp();
 
   outs("   ");
   // clang-format off
@@ -111,7 +111,7 @@ int EntryBrowser::Renderer(int i, int curr) {
 
   auto disp = FormatVerify(entry->vmethod(), entry->vkey());
   prints("%-12s%s %-38s %s", entry->userid()->c_str(), ANSI_RESET,
-         disp ? disp->c_str() : "?", ts ? Cdate(&ts) : "(無時間紀錄)");
+         disp ? disp->c_str() : "?", ts ? Cdate(ts) : "(無時間紀錄)");
   return 0;
 }
 

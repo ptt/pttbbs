@@ -13,7 +13,7 @@ log_filev(const char *fn, const char *fmt, va_list ap)
 {
     time4_t now = (time4_t)time(NULL);
     AUTO_VSTR(msg, fmt, ap);
-    AUTO_STR(logline, "%s %s", Cdatelite(&now), msg);
+    AUTO_STR(logline, "%s %s", Cdatelite4(&now), msg);
     return file_append_len(fn, logline, logline_len);
 }
 

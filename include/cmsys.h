@@ -357,13 +357,17 @@ void must_getrandom(void *buf, size_t len);
 /* time.c */
 int is_leap_year(int year);
 int getHoroscope(int m, int d);
-const char* Cdate(const time4_t *clock);
-const char* Cdatelite(const time4_t *clock);
-const char* Cdatelite_t(time_t clock);
-const char* CdateHM(const time4_t *clock);
+/* The ones taking a time_t are for new code; *4() for legacy time4_t fields. */
+const char* Cdate4(const time4_t *clock);
+const char* Cdate(time_t clock);
+const char* Cdatelite4(const time4_t *clock);
+const char* Cdatelite(time_t clock);
+const char* CdateHM4(const time4_t *clock);
+const char* CdateHM(time_t clock);
 const char* Cdatedate(const time4_t * clock);
 const char * Cdate_md(const time4_t * clock);
-const char * Cdate_mdHM(const time4_t * clock);
+const char * Cdate_mdHM4(const time4_t * clock);
+const char * Cdate_mdHM(time_t clock);
 const char * Cdate_mdHMS(const time4_t * clock);
 
 struct tm*	localtime4(const time4_t *);

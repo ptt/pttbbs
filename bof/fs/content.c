@@ -82,7 +82,7 @@ bof_fs_bbs_mask_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     setdirpath(path, post->bbs_dir, post->bbs_header->filename);
     snprintf(note, sizeof(note), STR_POST_MARK STR_MASK_NOTE,
-             actor->name, Cdatelite(&now), reason);
+             actor->name, Cdatelite4(&now), reason);
     snprintf(rev_note, sizeof(rev_note), "%s" STR_POST_MARK STR_MASK_PATTERN,
              note, req->pattern);
     err = bof_files_rewrite_post(path, mask_line, (void *)req->pattern, note,

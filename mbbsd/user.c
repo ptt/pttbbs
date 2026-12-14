@@ -245,7 +245,7 @@ user_display(const userec_t * u, int adminmode)
     prints("\t是否成年: %s滿18歲\n", u->over_18 ? "已" : "未");
 
     prints("\t註冊日期: %s (已滿 %d 天)\n",
-	    Cdate(&u->firstlogin), time4_days_elapsed(now, u->firstlogin));
+	    Cdate4(&u->firstlogin), time4_days_elapsed(now, u->firstlogin));
 
     // See comment above
     if (adminmode && HasUserPerm(PERM_ACCOUNTS | PERM_ACCTREG)) {
@@ -277,7 +277,7 @@ user_display(const userec_t * u, int adminmode)
 
     if (adminmode) {
         prints("\t最後上線: %s (掛站時每日增加) / %s\n",
-               Cdate(&u->lastlogin), u->lasthost);
+               Cdate4(&u->lastlogin), u->lasthost);
     } else {
 	diff = (int)(time4_diff(now, login_start_time) / 60);
 	prints("\t停留期間: %d 小時 %2d 分\n",
@@ -1758,7 +1758,7 @@ u_list_CB(void *data, int num GCC_UNUSED, userec_t * uentp)
     if (level & (PERM_CLOAK | PERM_SEECLOAK))
 	permstr[3] = 'C';
 
-    ptr = (char *)Cdate(&uentp->lastlogin);
+    ptr = (char *)Cdate4(&uentp->lastlogin);
     ptr[18] = '\0';
     prints("%-14s %-27.27s%5d %5d  %s  %s\n",
 	   uentp->userid,

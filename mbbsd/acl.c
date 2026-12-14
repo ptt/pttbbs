@@ -134,7 +134,7 @@ ui_print_user_muted_status_for_board(const char *uid, const char *board) {
     if (expire > now_t) {
         prints("暫停使用者 %s 發言，解除時間尚有 %d 天: %s\n理由:%s",
                uid, time_days_remaining(expire, now_t),
-               Cdatelite_t(expire), reason);
+               Cdatelite(expire), reason);
     } else {
         prints("使用者 %s 目前不在禁言名單中。\n",
                uid);
@@ -209,7 +209,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
         expire = time4_to_time(now) + (time_t)val * DAY_SECONDS;
         move(y+2, 0); clrtobot();
         snprintf(datebuf, sizeof(datebuf), "%d天", val);
-        prints("期限將設定為 %s之後: %s\n", datebuf, Cdatelite_t(expire));
+        prints("期限將設定為 %s之後: %s\n", datebuf, Cdatelite(expire));
         days = val;
     }
 
@@ -290,7 +290,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
                  "開始時間: %s (期限 %s，此為執行時間，非原始犯規時間)\n"
                  "原因: %s\n"
                  "其它資訊請洽該看板板規與公告。\n\n%s",
-                 board, Cdatelite(&now), datebuf,
+                 board, Cdatelite4(&now), datebuf,
                  reason, anti_pettifogger);
         mail_send_text(uid,  xtitle,  xmsg,  "[系統通知]");
         sendalert(uid, ALERT_NEW_MAIL);
@@ -355,7 +355,7 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
              "解除時間: %s (距原期限尚有 %d 天)\n"
              "原因: %s\n\n"
              "最晚於您重新上站後生效。\n",
-             board, Cdatelite(&now), time4_days_remaining(expire, now),
+             board, Cdatelite4(&now), time4_days_remaining(expire, now),
              reason);
     mail_send_text(uid, xtitle, xmsg, "[系統通知]");
     sendalert(uid, ALERT_NEW_MAIL);

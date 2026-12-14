@@ -2072,7 +2072,7 @@ addforwardsignature(FILE *fp, const char *host) {
     fputc('\n', fp);
     edit_fprintf_line(fp, STR_POST_MARK "發信站: " BBSNAME "(" MYHOSTNAME ")");
     snprintf(sbuf, sizeof(sbuf), STR_POST_MARK "轉錄者: %s (%s), %s",
-             cuser.userid, host, Cdatelite(&now));
+             cuser.userid, host, Cdatelite4(&now));
     edit_fprintf_line(fp, sbuf);
 }
 
@@ -2358,7 +2358,7 @@ reedit_mark(char *buf, size_t sz, const char *anon_name)
                  from_cc[0] ? " " : "", from_cc);
     snprintf(buf, sz, STR_POST_MARK "編輯: %s (%s), %s",
              anon_name ? anon_name : cuser.userid, from,
-             Cdatelite(&now));
+             Cdatelite4(&now));
 }
 
 static bool

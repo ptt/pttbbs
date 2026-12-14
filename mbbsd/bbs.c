@@ -360,7 +360,7 @@ check_new_perm(void)
     if (IS_ENABLED(CONFIG_DEBUG))
 	file_appendf("log/newperm.log",
 		"%-13s: reloaded perm %s\n",
-		cuser.userid, Cdate(&now));
+		cuser.userid, Cdate4(&now));
     currmode &= ~MODE_POSTCHECKED;
     pwcuReload();
     CLEAR_ALERT_NEWPERM(currutmp);
@@ -2263,7 +2263,7 @@ cross_post(int ent, fileheader_t * fhdr, const char *direct)
 	    } else {
 		maxlength += (15 - 6);
 		SNPRINTF(tail, " %s",
-			Cdate_mdHM(&now));
+			Cdate_mdHM4(&now));
 	    }
 	    SNPRINTF(buf, // ANSI_COLOR(32) <- system will add green
 		    STR_POST_MARK ANSI_COLOR(1;32) "%s"
@@ -4556,7 +4556,7 @@ show_crossposts(const char *direct, int ent, const fileheader_t *fhdr)
             move(2 + i - first, 0);
             prints("  %-14s %-14s %s\n",
                    cps[i].community[0] ? cps[i].community : "(¬YÁô§Î¬ÝªO)",
-                   cps[i].creator, Cdatelite_t((time_t)cps[i].published));
+                   cps[i].creator, Cdatelite((time_t)cps[i].published));
         }
         // In the message bar, so a full page does not hide it.
         if (last < count) {

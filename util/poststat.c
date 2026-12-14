@@ -274,7 +274,7 @@ int main(
     int argc,
     char *argv[])
 {
-    time4_t now;
+    time_t now;
     struct tm *ptime;
 
     attach_SHM();
@@ -290,8 +290,8 @@ int main(
 	poststat(atoi(argv[2]));
 	return (0);
     }
-    now = (time4_t)time(NULL);
-    ptime = localtime4(&now);
+    now = time(NULL);
+    ptime = localtime(&now);
     if (ptime->tm_hour == 0)
     {
 	if (ptime->tm_mday == 1)

@@ -263,7 +263,7 @@ bof_fs_remove_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     setdirpath(path, post->bbs_dir, fh->filename);
     c.from = comments_offset_of(path);
     snprintf(rev_note, sizeof(rev_note),
-             "\n" STR_POST_MARK STR_COMMENT_REMOVED_NOTE, Cdatelite(&now),
+             "\n" STR_POST_MARK STR_COMMENT_REMOVED_NOTE, Cdatelite4(&now),
              actor->name, reason, req->bbs_author, req->bbs_content);
     err = bof_files_rewrite_post(path, remove_line, &c, NULL, rev_note,
                                  &matched);
@@ -497,7 +497,7 @@ bof_fs_edit_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     setdirpath(path, post->bbs_dir, fh->filename);
     x.from = comments_offset_of(path);
     snprintf(rev_note, sizeof(rev_note),
-             "\n" STR_POST_MARK STR_COMMENT_EDITED_NOTE, Cdatelite(&now),
+             "\n" STR_POST_MARK STR_COMMENT_EDITED_NOTE, Cdatelite4(&now),
              actor->name, req->bbs_creator, req->bbs_old_content);
     err = bof_files_rewrite_post(path, edit_line, &x, NULL, rev_note,
                                  &matched);

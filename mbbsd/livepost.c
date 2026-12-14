@@ -342,7 +342,7 @@ live_draw_status(const live_view_t *v, bool can_comment)
             sign, elapsed / 60, elapsed % 60, v->received);
     AUTO_STR(part2, " %s(B)鈴聲%s (T/M/S)調時 (←/q)離開\t%s",
             can_comment ? "(X)" COMMENT_STR " " : "",
-            s_live_bell ? "[打開]" : "[關閉]", Cdate_mdHM(&now));
+            s_live_bell ? "[打開]" : "[關閉]", Cdate_mdHM4(&now));
     vs_footer(part1, part2);
 }
 

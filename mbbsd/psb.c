@@ -2046,7 +2046,7 @@ pveh_renderer(int i, PSB_CTX *ctx) {
     // need to worry if time4_is_valid considered -1 as ok or not.
     bool ts_is_valid = time4_is_valid(ftime) && (ftime != INVALID_TS);
     if (ts_is_valid)
-        subject = Cdate(&ftime);
+        subject = Cdate4(&ftime);
     else
         subject = "(記錄已過保留期限/已清除)";
 
@@ -3309,7 +3309,7 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
             }
             len += snprintf(buf + len, cap - len,
                             ANSI_COLOR(1;33) "#%d" ANSI_RESET " %s %s %s%s%s\n"
-                            "%s\n\n", r->number, Cdatelite_t((time_t)r->edited_at), editor,
+                            "%s\n\n", r->number, Cdatelite((time_t)r->edited_at), editor,
                             r->removed ? "移除" :
                             r->deleted ? "刪除" :
                             r->bbs_restored ? "恢復" : "修改",

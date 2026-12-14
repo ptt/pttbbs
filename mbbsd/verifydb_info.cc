@@ -36,9 +36,9 @@ void verify_display(const userec_t *u, const VerifyDb::GetReply *reply) {
           FormatVerify(entry->vmethod(), entry->vkey(), /* ansi_color */ true);
       if (disp) {
         mvprints(i++, 0, "[%d] %s", num, disp->c_str());
-        time4_t ts = entry->timestamp();
+        time_t ts = entry->timestamp();
         if (ts)
-          mvprints(i++, 4 + 11, "%s", Cdate(&ts));
+          mvprints(i++, 4 + 11, "%s", Cdate(ts));
       } else {
         mvprints(i++, 0, "[%d] (未知的認證方式)", num);
       }
@@ -225,9 +225,9 @@ void verify_entry_edit_popup(const VerifyDb::Entry *entry, bool *dirty) {
       FormatVerify(entry->vmethod(), entry->vkey(), /* ansi_color */ true);
   if (disp) {
     mvprints(y++, 2, "%s", disp->c_str());
-    time4_t ts = entry->timestamp();
+    time_t ts = entry->timestamp();
     if (ts)
-      mvprints(y++, 2 + 11, "%s", Cdate(&ts));
+      mvprints(y++, 2 + 11, "%s", Cdate(ts));
   } else {
     mvprints(y++, 2, "(未知的認證方式)");
   }

@@ -49,11 +49,11 @@ char *
 bof_fs_modlog_edit_record(const bof_actor_t *actor)
 {
     char *s = NULL;
-    time4_t now = time4(NULL);
+    time_t now = time(NULL);
 
     if (asprintf(&s, "%s %s " STR_MODLOG_EDITED "\n"
                  MODLOG_INDENT STR_MODLOG_BY ": %s (%s)\n",
-                 CdateHM(&now), actor->bbs_role ? actor->bbs_role : "",
+                 CdateHM(now), actor->bbs_role ? actor->bbs_role : "",
                  actor->name ? actor->name : "",
                  actor->from ? actor->from : "") < 0)
         return NULL;

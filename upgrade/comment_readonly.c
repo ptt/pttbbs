@@ -120,6 +120,6 @@ main(int argc, char **argv)
     if (write_mode && changed)
         log_filef("log/comment_readonly.log",
                   "%s set BRD_COMMENT_READONLY on %d boards with moderators\n",
-                  Cdatelite(&now), changed);
+                  Cdatelite4(&now), changed);
     return failed ? 1 : 0;
 }

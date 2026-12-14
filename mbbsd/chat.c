@@ -223,13 +223,13 @@ chat_format_rec_text(const chat_rec_t *rec, char *buf, size_t sz)
     } else if (rec->flags & CHAT_REC_OUTGOING) {
         if (rec->target[0])
             snprintf(buf, sz, "[%s] To %s: %s",
-                     Cdatelite(&ts), rec->target, rec->text);
+                     Cdatelite4(&ts), rec->target, rec->text);
         else
             snprintf(buf, sz, "[%s] %s: %s",
-                     Cdatelite(&ts), cuser.userid, rec->text);
+                     Cdatelite4(&ts), cuser.userid, rec->text);
     } else {
         snprintf(buf, sz, "[%s] %s: %s",
-                 Cdatelite(&ts), rec->sender, rec->text);
+                 Cdatelite4(&ts), rec->sender, rec->text);
     }
 }
 
@@ -450,7 +450,7 @@ show_msg(int save, const msgque_t *msg)
     if (save && msg->msgmode != MSGMODE_ALOHA) {
         char fpath[PATHLEN];
         file_appendf(get_writelog_path(fpath), "%s [%s]\n",
-                     buf, Cdatelite(&now));
+                     buf, Cdatelite4(&now));
     }
 }
 
@@ -514,7 +514,7 @@ record_incoming_wmsg(const ipc_wmsg_t *w)
         format_write_alert(alert, sizeof(alert), w->from_userid, w->text,
                            w->msgmode);
         file_appendf(get_writelog_path(fpath), "%s [%s]\n",
-                     alert, Cdatelite(&now));
+                     alert, Cdatelite4(&now));
     }
 }
 
@@ -624,7 +624,7 @@ my_write_log_to_file(const char *destid, const char *msg)
 {
     char fpath[PATHLEN];
     if (file_appendf(get_writelog_path(fpath), "To %s: %s [%s]\n",
-                     destid, msg, Cdatelite(&now)) < 0) {
+                     destid, msg, Cdatelite4(&now)) < 0) {
         vmsg("抱歉，目前系統異常，暫時無法傳送資料。");
         return false;
     }
@@ -873,7 +873,7 @@ talk_request(int sig GCC_UNUSED)
             SHM->uinfo[currutmp->destuslot].userid :
             (chat_peer_count > 0 ? chat_peers[0].userid : "");
         prints(ANSI_COLOR(33;41) "★%s" ANSI_COLOR(34;47) " [%s] %s " ANSI_RESET,
-               sender_name, Cdatelite(&now), "呼叫、呼叫，聽到請回答");
+               sender_name, Cdatelite4(&now), "呼叫、呼叫，聽到請回答");
         refresh();
     } else {
         unsigned char   mode0 = currutmp->mode;
@@ -2128,7 +2128,7 @@ chat_ui_talk(int fd, int destunum)
 
     char banner[128];
     snprintf(banner, sizeof(banner), "[%s] 與 %s 開始" CHAT_CAP_TALK,
-             Cdatelite(&now), remote_id);
+             Cdatelite4(&now), remote_id);
     chat_rec_t sep;
     memset(&sep, 0, sizeof(sep));
     sep.ts = now;
@@ -2491,7 +2491,7 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
     if (chat_partial_match(buf, "date")) {
         char genbuf[STRLEN];
         syncnow();
-        SNPRINTF(genbuf, "◆ " BBSNAME "標準時間: %s", Cdate(&now));
+        SNPRINTF(genbuf, "◆ " BBSNAME "標準時間: %s", Cdate4(&now));
         chat_ui_print_sysmsg(ctx, genbuf, true);
         return 1;
     }
@@ -2631,7 +2631,7 @@ chat_ui_chatroom(int fd)
     char banner[128];
     syncnow();
     snprintf(banner, sizeof(banner), "[%s] 進入" CHAT_CAP_CHAT ":",
-             Cdatelite(&now));
+             Cdatelite4(&now));
 
     vkey_attach(fd);
     chat_ui_run(&ctx);

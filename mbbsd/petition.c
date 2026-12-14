@@ -61,7 +61,7 @@ petition_sign(const char *srcpath, const char *fpath, unsigned long endtime,
     }
     if (!endtime) {
 	time4_t end4 = time4_add(now, 14 * DAY_SECONDS);
-	fprintf(fo, "連署結束時間: (%u)%s\n\n", (uint32_t)end4, Cdate(&end4));
+	fprintf(fo, "連署結束時間: (%u)%s\n\n", (uint32_t)end4, Cdate4(&end4));
     }
     fputs(genbuf, fo);
     len = strlen(cuser.userid);
@@ -447,7 +447,7 @@ do_petition(int type)
     time4_t end4 = time4_add(now, 14 * DAY_SECONDS);
     SNPRINTF(topic, "(%u)", (uint32_t)end4);
     strcat(genbuf, topic);
-    strcat(genbuf, Cdate(&end4));
+    strcat(genbuf, Cdate4(&end4));
     strcat(genbuf, "\n\n");
     strcat(genbuf, PETITION_DIVIDER "支持" PETITION_DIVIDER "\n");
     strcat(genbuf, PETITION_DIVIDER "反對" PETITION_DIVIDER "\n");

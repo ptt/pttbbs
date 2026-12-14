@@ -312,7 +312,7 @@ do_order_song(void)
     if (!appended) {
         // The mail still goes; say the moving board will not show it.
         const char *why = gem_last_error();
-        log_filef("log/osong.err", "%s %s: %s\n", Cdatelite(&now), cuser.userid, why);
+        log_filef("log/osong.err", "%s %s: %s\n", Cdatelite4(&now), cuser.userid, why);
         vmsgf("留言無法放上動態看板 (%s)，請到 " BN_BUGREPORT " 板回報", why);
     }
     if (appended) {

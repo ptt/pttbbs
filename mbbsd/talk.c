@@ -334,7 +334,7 @@ my_query(const char *uident)
         } else {
             prints("《上次上站》%-28.28s《上次故鄉》",
                    (muser.userlevel & PERM_SYSOPHIDE) ? "秘密" :
-                   Cdate(muser.lastseen ? &muser.lastseen : &muser.lastlogin));
+                   Cdate4(muser.lastseen ? &muser.lastseen : &muser.lastlogin));
             // print out muser.lasthost
             outs(muser.lasthost[0] ? muser.lasthost : "(不詳)");
             outs("\n");

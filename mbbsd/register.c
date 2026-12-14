@@ -243,7 +243,7 @@ check_and_expire_account(int uid, const userec_t * urec, int expireRange,
     int             val;
     if ((val = compute_user_value(urec, now)) < 0) {
 	SNPRINTF(genbuf, "#%d %-12s %s %d %d %d",
-		 uid, urec->userid, Cdatelite(&(urec->lastlogin)),
+		 uid, urec->userid, Cdatelite4(&(urec->lastlogin)),
 		 urec->numlogindays, urec->numposts, val);
 
 	// 若超過 expireRange 則砍人，
@@ -918,7 +918,7 @@ new_register(void)
 	if (register_check_and_update_emaildb(&newuser, newuser.email) ==
 		REGISTER_OK) {
 	    char justify[sizeof(newuser.justify)];
-	    SNPRINTF(justify, "<E-Mail>: %s", Cdate(&now));
+	    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
 	    pwcuRegCompleteJustify(justify);
 	} else {
 	    vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
@@ -1487,7 +1487,7 @@ u_email_verification()
 
     // Update passwd.
     char justify[sizeof(cuser.justify)];
-    SNPRINTF(justify, "<E-Mail>: %s", Cdate(&now));
+    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
     if (pwcuRegCompleteEmailJustify(email, justify) != 0) {
 	log_user_security(cuser.userid,
 			  "%s (EmailVerify) saving %s to passwd failed\n",
@@ -1851,7 +1851,7 @@ append_regform(const RegformEntry *pre, const char *logfn, const char *ext)
     if (ext)
     {
 	syncnow();
-	fprintf(fout, "Date: %s\n", Cdate(&now));
+	fprintf(fout, "Date: %s\n", Cdate4(&now));
 	if (*ext)
 	    fputs(ext, fout);
     }
@@ -1931,7 +1931,7 @@ regform_log2file(const RegformEntry *pre GCC_UNUSED, char accepted GCC_UNUSED,
     char msg[ANSILINELEN * REJECT_REASONS + REGFORM_LOCALIZED_ENTRIES_BUFSIZE];
 
     SNPRINTF(msg, "%s\n%s: %s (%s: %s)\n",
-            Cdate(&now),
+            Cdate4(&now),
 	    accepted ? "○通過":"╳退回", pre->u.userid,
 	    priority ? "指定審核" : "審核者",
 	    cuser.userid);
@@ -2024,7 +2024,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     fprintf(fp, "#%010d\n\n", usernum);
 
     if(pre) print_regform_entry_localized(pre, fp);
-    fprintf(fp, "%s 註冊失敗。\n", Cdate(&now));
+    fprintf(fp, "%s 註冊失敗。\n", Cdate4(&now));
 
     // multiple abbrev loop
     regform_print_reasons(reason, fp);
@@ -2280,7 +2280,7 @@ regfrm_accept(RegformEntry *pre, int priority)
     sethomefile(fn, pre->u.userid, FN_REGFORM);
 
     // build justify string
-    SNPRINTF(justify, "[%s] %s", cuser.userid, Cdate(&now));
+    SNPRINTF(justify, "[%s] %s", cuser.userid, Cdate4(&now));
 
     // call handler
     regform_accept(pre->u.userid, justify);
@@ -2957,7 +2957,7 @@ regform2_validate_page(int dryrun)
 		char justify[REGLEN+1];
 		if (ans[i] == 'y')
 		    SNPRINTF(justify, // build justify string
-			    "%s %s", cuser.userid, Cdate(&now));
+			    "%s %s", cuser.userid, Cdate4(&now));
 
 		prints("%2d. %-12s - %c %s\n", i+1, forms[i].u.userid, ans[i],
 			ans[i] == 'n' ? rejects[i] :

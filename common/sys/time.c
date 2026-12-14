@@ -5,7 +5,7 @@
 static char cdate_buffer[32];
 
 /**
- * ¶|¦~
+ * é–å¹´
  */
 int is_leap_year(int year)
 {
@@ -13,7 +13,7 @@ int is_leap_year(int year)
 }
 
 /**
- * µ¹¤é´Á¨D¬P®y
+ * çµ¦æ—¥æœŸæ±‚æ˜Ÿåº§
  *
  * @return	1..12
  */
@@ -22,7 +22,7 @@ int getHoroscope(int m, int d)
     if (m > 12 || m < 1)
 	return 1;
 
-    // ¼¯½~ ¤ô²~ Âù³½ ¨d¦Ï ª÷¤û Âù¤l ¥¨ÃÉ ·à¤l ³B¤k ¤Ñ¯¯ ¤ÑÃÈ ®g¤â
+    // æ‘©ç¾¯ æ°´ç“¶ é›™é­š ç‰¡ç¾Š é‡‘ç‰› é›™å­ å·¨èŸ¹ ç…å­ è™•å¥³ å¤©ç§¤ å¤©è  å°„æ‰‹
     const int firstday[12] = {
 	// Reference: http://zh.wikipedia.org/wiki/%E6%98%9F%E5%BA%A7
 	/* Jan. */ 20, 19, 21, 20, 21, 22, 23, 23, 24, 24, 22, 22
@@ -41,21 +41,26 @@ int getHoroscope(int m, int d)
  * 23+1 bytes, "12/31/2007 00:00:00 Mon\0"
  */
 const char*
-Cdate(const time4_t *clock)
+Cdate(time_t clock)
 {
-    time_t          temp = time4_to_time(*clock);
     struct tm       mytm;
 
-    localtime_r(&temp, &mytm);
+    localtime_r(&clock, &mytm);
     strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d/%Y %T %a", &mytm);
     return cdate_buffer;
+}
+
+const char*
+Cdate4(const time4_t *clock)
+{
+    return Cdate(time4_to_time(*clock));
 }
 
 /**
  * 19+1 bytes, "12/31/2007 00:00:00\0"
  */
 const char*
-Cdatelite_t(time_t clock)
+Cdatelite(time_t clock)
 {
     struct tm       mytm;
 
@@ -65,23 +70,28 @@ Cdatelite_t(time_t clock)
 }
 
 const char*
-Cdatelite(const time4_t *clock)
+Cdatelite4(const time4_t *clock)
 {
-    return Cdatelite_t(time4_to_time(*clock));
+    return Cdatelite(time4_to_time(*clock));
 }
 
 /**
  * 16+1 bytes, "12/31/2007 00:00\0"
  */
 const char*
-CdateHM(const time4_t *clock)
+CdateHM(time_t clock)
 {
-    time_t          temp = time4_to_time(*clock);
     struct tm       mytm;
 
-    localtime_r(&temp, &mytm);
+    localtime_r(&clock, &mytm);
     strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d/%Y %H:%M", &mytm);
     return cdate_buffer;
+}
+
+const char*
+CdateHM4(const time4_t *clock)
+{
+    return CdateHM(time4_to_time(*clock));
 }
 
 /**
@@ -116,14 +126,19 @@ Cdate_md(const time4_t * clock)
  * 11+1 bytes, "12/31 10:01\0"
  */
 const char*
-Cdate_mdHM(const time4_t * clock)
+Cdate_mdHM(time_t clock)
 {
-    time_t          temp = time4_to_time(*clock);
     struct tm       mytm;
 
-    localtime_r(&temp, &mytm);
+    localtime_r(&clock, &mytm);
     strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d %H:%M", &mytm);
     return cdate_buffer;
+}
+
+const char*
+Cdate_mdHM4(const time4_t *clock)
+{
+    return Cdate_mdHM(time4_to_time(*clock));
 }
 
 /**

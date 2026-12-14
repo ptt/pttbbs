@@ -444,7 +444,7 @@ int angel_check_master(void) {
                    time4_days_remaining(now, xuser.timesetangel));
         if (xuser.timeplayangel && time4_gt(xuser.timeplayangel, xuser.timesetangel))
             prints("小主人最後與天使互動(hh成功呼叫或點歌)的時間: %s\n",
-                   Cdatelite(&xuser.timeplayangel));
+                   Cdatelite4(&xuser.timeplayangel));
         else if (xuser.timesetangel)
             prints("但小主人似乎從來沒與你互動(成功呼叫或點歌)過\n"
                    " (常見於洗天使或誤按的主人)。\n");
@@ -516,7 +516,7 @@ int a_angelreport() {
             "\t 現在時間: %s\n"
             "\t 系統內已登記的天使為 %d 位。\n"
             "\t 目前有 %d 位天使在線上，其中 %d 位神諭呼叫器為設定開放；\n",
-            Cdatelite(&now),
+            Cdatelite4(&now),
             rpt.total_angels,
             rpt.total_online_angels,
             rpt.total_active_angels);
@@ -544,7 +544,7 @@ int a_angelreport() {
             // TODO check if last_assigned is already invalid.
             prints("\t 你最後收到的新小主人是 %s (%s)\n",
                    getuserid(rpt.last_assigned_master),
-                   Cdatelite(&rpt.last_assigned));
+                   Cdatelite4(&rpt.last_assigned));
            prints("\n"
                   "\t (很多新的小主人可能是誤按或洗天使總之都不會送訊息，\n"
                   "\t  如果你等很久都沒看到新主人的訊息，就可以明白為何之前\n"
@@ -553,7 +553,7 @@ int a_angelreport() {
        {
 	   time4_t assign_time = dasht(ANGEL_ASSIGN_DOCUMENT);
 	   prints("\n\t 查看分配機制說明(最後更新: %s)請按 [a]\n",
-		   Cdatelite(&assign_time));
+		   Cdatelite4(&assign_time));
        }
     }
     close(fd);
@@ -594,7 +594,7 @@ angel_display_message(const char *template_fn,
     fclose(fp);
     move(date_row, date_col);
     outs(ANSI_RESET);
-    outs(Cdatelite(&ts));
+    outs(Cdatelite4(&ts));
 }
 
 enum ANGEL_MSG_FORMAT {

@@ -116,7 +116,7 @@ bof_fs_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
         // The revision kept tells when the content it has was made.
         oldmt = dasht4(path);
         snprintf(note, sizeof(note), "\n" STR_POST_MARK "Last modified: %s",
-                 Cdatelite(&oldmt));
+                 Cdatelite4(&oldmt));
         err = bof_files_replace_post(path, req->bbs_body_path,
                                      req->bbs_body_version,
                                      !req->bbs_no_revision, note, &saved);
@@ -263,7 +263,7 @@ bof_fs_bbs_reset_post_score(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (dashf(path))
         file_appendf(path, STR_REF_MARK STR_SCORE_RESET_NOTE,
                      actor && actor->name ? actor->name : "",
-                     Cdatelite(&now));
+                     Cdatelite4(&now));
     return BOF_OK;
 }
 

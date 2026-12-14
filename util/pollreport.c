@@ -57,14 +57,13 @@ static void
 write_report(FILE *fp, const pollsvc_poll_t *p)
 {
     char userid[IDLEN + 1];
-    time4_t closed = (time4_t)p->closed;
     int i, total = 0;
 
     for (i = 0; i < p->noptions; i++)
         total += p->options[i].votes;
     fprintf(fp, "%s\n◆ 投票名稱: %s\n\n", MSG_SEPARATOR, p->b.title);
     fprintf(fp, "%s\n◆ 投票中止於: %s\n\n\n◆ 票選題目描述:\n\n",
-            MSG_SEPARATOR, Cdate(&closed));
+            MSG_SEPARATOR, Cdate(p->closed));
     fputs(p->body, fp);
     fprintf(fp, "\n◆投票結果:(共有 %d 人投票,每人最多可投 %d 票)\n",
             p->voters, p->b.max_choices);
@@ -104,7 +103,7 @@ write_report(FILE *fp, const pollsvc_poll_t *p)
                 head = 1;
             }
             if (p->log_time) {
-                fprintf(fp, "投票時間 %-23s ", Cdate(&t));
+                fprintf(fp, "投票時間 %-23s ", Cdate4(&t));
                 head = 1;
             }
             if (head)
@@ -126,7 +125,7 @@ post_report(const char *bname, const char *fname, int32_t *pid)
 {
     char path[PATHLEN], dirfn[PATHLEN], buf[512];
     fileheader_t fh;
-    time4_t now = (time4_t)time(NULL);
+    time_t now = time(NULL);
     FILE *fp, *in;
     int bid;
 
@@ -142,7 +141,7 @@ post_report(const char *bname, const char *fname, int32_t *pid)
     SNPRINTF(fh.title, "[%s] 看板 選情報導", bname);
     STRLCPY(fh.owner, "[馬路探子]");
     fprintf(fp, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", fh.owner, bname,
-            fh.title, ctime4(&now));
+            fh.title, ctime(&now));
     while (fgets(buf, sizeof(buf), in))
         fputs(buf, fp);
     fclose(in);

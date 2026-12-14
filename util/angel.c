@@ -109,11 +109,11 @@ int sortAngelRecord(const void *pb, const void *pa) {
 }
 
 int generateReport(FILE *fp, AngelRecord *rec, int num_recs, int delete_file) {
-    time4_t t = time4(NULL);
+    time_t t = time(NULL);
     int i;
 
     fprintf(fp, "作者: %s\n標題: %s\n時間: %s\n",
-            REPORT_AUTHOR, REPORT_SUBJECT, ctime4(&t));
+            REPORT_AUTHOR, REPORT_SUBJECT, ctime(&t));
 
     fprintf(fp, "現在全站小天使有 %d 位:\n", num_recs);
     fprintf(fp,

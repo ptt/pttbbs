@@ -383,8 +383,8 @@ purge_user_account(int unum, const char *userid, const char *action_tag)
     if (!action_tag || !*action_tag)
         action_tag = "CLEAN(PURGE)";
 
-    time4_t now_t = (time4_t)time(NULL);
-    file_appendf(FN_USIES, "%s %s %-12s\n", Cdate(&now_t), action_tag, userid);
+    time_t now_t = time(NULL);
+    file_appendf(FN_USIES, "%s %s %-12s\n", Cdate(now_t), action_tag, userid);
     if (ret == 0)
         log_account_event(action_tag, unum, &old, NULL);
 
@@ -565,17 +565,17 @@ logattempt(const char *uid, char type, time4_t now, const char *loghost)
 
     // log to public (BBSHOME)
     file_appendf(FN_BADLOGIN, "%c%-12s[%s] ?@%s\n", type, uid,
-	    Cdate(&now), loghost);
+	    Cdate4(&now), loghost);
 
     // log to user private log
     if (type == '-') {
 	sethomefile(fname, uid, FN_BADLOGIN);
-	file_appendf(fname, "[%s] %s\n", Cdate(&now), loghost);
+	file_appendf(fname, "[%s] %s\n", Cdate4(&now), loghost);
 	// A history that the user can not clear, for investigations.
 	if (LOG_CONF_BADLOGIN_HISTORY) {
 	    sethomefile(fname, uid, FN_BADLOGIN ".history");
 	    rotate_text_logfile(fname, SZ_BADLOGIN_HISTORY, 0.5);
-	    file_appendf(fname, "[%s] %s\n", Cdate(&now), loghost);
+	    file_appendf(fname, "[%s] %s\n", Cdate4(&now), loghost);
 	}
     }
 }

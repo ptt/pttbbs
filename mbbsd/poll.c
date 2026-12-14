@@ -174,7 +174,7 @@ poll_svc_view(int64_t id, const char *bname)
     clrtobot();
     prints("\nщ布嘿: %s\n", p.b.title);
     prints("\n』 箇щ布ㄆ: ヘ玡Τ %d 布,\n"
-	   "セΩщ布盢挡 %s\n", total, Cdate(&closetime));
+	   "セΩщ布盢挡 %s\n", total, Cdate4(&closetime));
     prints("Τ %d щ布\n", p.voters);
     for (i = num = 0; i < p.noptions; i++, num++) {
 #ifdef RESTRICT_PREVIEW_VOTE_RESULTS
@@ -383,7 +383,7 @@ poll_svc_announce(const char *bname, int64_t id, const char *title,
     fprintf(fp, ": %s 狾: %s\n夹肈: %s \n", cuser.userid, bname, ptitle);
     fprintf(fp, "丁: %s\n\n", ctime4(&now));
     fprintf(fp, "』 щ布嘿: %s\n』 щ布篒ゎ: %s\n』 –程щ %d 布\n\n",
-	    title, Cdate(&closetime), tickets);
+	    title, Cdate4(&closetime), tickets);
     fprintf(fp, "』 布匡肈ヘ磞瓃:\n\n");
     b_suckinfile(fp, descpath);
     fprintf(fp, "\n』 匡兜:\n\n");
@@ -655,7 +655,7 @@ poll_select(const pollsvc_poll_t *p, char *chosen)
     outs("щ布よΑ絋﹚眤匡拒块ㄤ絏(A, B, C...)\n");
     prints("Ωщ布щ %1d 布 0 щ布, 1 ЧΘщ布, "
 	   "> , < \nΩщ布盢挡%s \n\n",
-	   tickets, Cdate(&closetime));
+	   tickets, Cdate4(&closetime));
     for (;;) {
 	int base = page * ITEM_PER_PAGE, count = MIN(ITEM_PER_PAGE, n - base);
 	int c, k;

@@ -54,7 +54,7 @@ void fastcheck()
             continue;
         }
         if (verbose > 1)
-            fprintf(stderr, "checking: %s (%s)\n", urec.userid, Cdatelite(&urec.lastlogin));
+            fprintf(stderr, "checking: %s (%s)\n", urec.userid, Cdatelite4(&urec.lastlogin));
 
         // Count a day once, like logins do (pwcuLoginSave): only if the
         // last login (or update) was on an earlier day. So it doesn't matter
@@ -65,12 +65,12 @@ void fastcheck()
 
         if (verbose)
             fprintf(stderr, "update: %s (%s, %d) ->", urec.userid,
-                    Cdatelite(&urec.lastlogin), urec.numlogindays);
+                    Cdatelite4(&urec.lastlogin), urec.numlogindays);
         /* user still online, let's mock it. */
         urec.lastlogin = now;
         urec.numlogindays++;
         if (verbose)
-            fprintf(stderr, "(%s, %d).\n", Cdatelite(&urec.lastlogin), urec.numlogindays);
+            fprintf(stderr, "(%s, %d).\n", Cdatelite4(&urec.lastlogin), urec.numlogindays);
         passwd_update(u.uid, &urec);
     }
 }

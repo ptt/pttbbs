@@ -115,7 +115,7 @@ int check_last_login(void *data GCC_UNUSED, int n, userec_t *u) {
     if (u->userlevel & PERM_XEMPT)
         return 0;
 
-    STRLCPY(buf, Cdate(&u->firstlogin));
+    STRLCPY(buf, Cdate4(&u->firstlogin));
 
     if (time4_diff(u->lastlogin, now) > 86400) // should not be newer than now plus one day.
     {

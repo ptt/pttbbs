@@ -1405,9 +1405,7 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
 bof_error_t
 bof_person_fail(const char *what, const char *userid, const char *why)
 {
-    time4_t now_t = (time4_t)time(NULL);
-
-    file_appendf(FN_USIES, "%s %s %-12s %s\n", Cdate(&now_t), what, userid,
+    file_appendf(FN_USIES, "%s %s %-12s %s\n", Cdate(time(NULL)), what, userid,
                  why ? why : "");
     return BOF_ERR_COULDNT_UPDATE_USER;
 }

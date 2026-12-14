@@ -529,7 +529,7 @@ give_money_ui_list(struct Vector *namelist)
                                 "  每人金額：稅前 $%d / 稅後實得 $%d\n"
                                 "  預計人數：共 %d 人 (總計支出 $%lld)\n",
                     cuser.userid, first_valid_id, valid_count,
-                    ctime4(&now), Cdate(&now), m, m - mtax,
+                    ctime4(&now), Cdate4(&now), m, m - mtax,
                     valid_count, (long long)total_cost);
             if (custom_msg[0])
                 fprintf(fp_receipt, "  紅包附言：%s\n", custom_msg);
@@ -565,7 +565,7 @@ give_money_ui_list(struct Vector *namelist)
 
         if (fp_money)
             fprintf(fp_money, "%-12s 給 %-12s %d\t(稅後 %d)\t%s\n",
-                    cuser.userid, id, m, m - mtax, Cdate(&now));
+                    cuser.userid, id, m, m - mtax, Cdate4(&now));
 
         if (!can_send_mail || is_rejected(id)) {
             if (fp_receipt) {
@@ -604,7 +604,7 @@ give_money_ui_list(struct Vector *namelist)
         fclose(fp_money);
 
     if (fp_receipt) {
-        fprintf(fp_receipt, "\n-- 發送作業完成 (%s) --\n", Cdate(&now));
+        fprintf(fp_receipt, "\n-- 發送作業完成 (%s) --\n", Cdate4(&now));
         bof_actor_t me = { .name = cuser.userid, .from = fromhost };
         bof_create_private_message_t req = {
             .recipient = cuser.userid, .bbs_title = receipt_title,
@@ -771,7 +771,7 @@ p_sysinfo(void)
 #ifdef DETECT_CLIENT
 	   client_code,
 #endif
-           Cdatelite(&start_time),
+           Cdatelite4(&start_time),
 	   build_time);
     if (*build_remote) {
       prints("編譯版本: %s %s %s\n", build_remote, build_origin, build_hash);
