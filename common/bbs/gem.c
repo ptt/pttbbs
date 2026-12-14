@@ -836,6 +836,33 @@ gem_user_folder_exists(const char *userid)
 }
 
 int
+gem_roots(char (**out)[GEM_ROOT_SIZE])
+{
+    reply_t r;
+
+    *out = NULL;
+    if (call(&r, "ROOTS", NULL, 0, NULL, 0) < 0)
+        return -1;
+    long long n = word(&r, 0);
+    if (n < 0 || n > INT_MAX / GEM_ROOT_SIZE ||
+        (n > 0 && !(*out = malloc((size_t)n * GEM_ROOT_SIZE)))) {
+        set_error("bbs_gem_unavailable out of memory");
+        reply_close(&r);
+        return -1;
+    }
+    for (long long i = 0; i < n; i++) {
+        if (read_line(&r, (*out)[i], GEM_ROOT_SIZE) < 0) {
+            free(*out);
+            *out = NULL;
+            reply_close(&r);
+            return -1;
+        }
+    }
+    reply_close(&r);
+    return (int)n;
+}
+
+int
 gem_root_create(const char *root)
 {
     char hdr[GEM_ROOT_SIZE + 16];

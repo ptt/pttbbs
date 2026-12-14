@@ -901,7 +901,7 @@ func (s *Store) HasRoot(board string) bool {
 	return err == nil
 }
 
-// Boards lists the boards with a gem area, by their names.
+// Roots lists the gem areas (not their trashes), as roots.
 func (s *Store) Roots() ([]string, error) {
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pRoot}, UpperBound: []byte{pRoot + 1}})
 	if err != nil {

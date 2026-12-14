@@ -175,6 +175,10 @@ int gem_stat(const char *root, gem_totals_t *totals);
 int gem_root_exists(const char *root);
 int gem_user_folder_exists(const char *userid);
 
+/* All the areas ("board:<name>", "user:<id>", "site"; not the trashes)
+ * into *out (to free()); returns how many, or -1. */
+int gem_roots(char (**out)[GEM_ROOT_SIZE]);
+
 /* Areas: made empty, removed (with all in them), renamed. */
 int gem_root_create(const char *root);
 int gem_root_delete(const char *root);
