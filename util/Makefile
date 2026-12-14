@@ -24,7 +24,8 @@ CPROG_WITH_UTIL := \
 	uhash_loader	timecap_buildref showuser	\
 	redir		permreport	setrole 	update_online \
 	addadmin	\
-	munin		useractive_munin	chkfnlen	manscan	\
+	munin		useractive_munin	manscan	\
+	fhdr_checker	\
 	check_moderators	showboard	pollreport	\
 	checkgroups	\
 	$(END)

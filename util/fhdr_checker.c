@@ -1,5 +1,20 @@
+/*
+ * fhdr_checker: checks the fileheader_t records of .DIR files (was chkfnlen).
+ *
+ * - filename: lengths, bad names, and repairs of them (-r);
+ * - multi: as money, anon_uid (FILE_ANONYMOUS) or old petition limits
+ *   (FILE_PETITION, not in man/), to see what smaller types would keep;
+ * - title: lengths and validity (NUL within title[], no control characters
+ *   but ESC, no Big5 character cut off), to see what a shorter TTLEN cuts;
+ * - spare space: the bytes no record sets.
+ *
+ * The .DIR of mailboxes with mailbox.svc (its cache), the gem areas read
+ * from gem.svc (--gem) and records from stdin ("-") are only counted for
+ * multi and title.
+ */
 #define _UTIL_C_
 #include "bbs.h"
+#include "gem.h"
 
 #include <getopt.h>
 #include <inttypes.h>
@@ -18,6 +33,23 @@
 #define NAME_SPAN ((int)offsetof(fileheader_t, downvote))
 #define RESERVED_SIZE ((int)sizeof(((fileheader_t *)0)->reserved))
 #define FH_NAME(fh) ((char *)(fh)->filename)
+#define TITLE_SIZE ((int)sizeof(((fileheader_t *)0)->title))
+#define EXAMPLE_LEN 320
+
+/* multi as money, by the smallest type that keeps it. */
+enum {
+    MB_NEG, MB_ZERO, MB_VALID, MB_INT8, MB_UINT8, MB_INT16, MB_UINT16,
+    MB_INT24, MB_LARGE, MB_COUNT
+};
+static const char *const mb_names[MB_COUNT] = {
+    "< 0", "0", "1..VALID_POST_MONEY", "..127 (int8)", "..255 (uint8)",
+    "..32767 (int16)", "..65535 (uint16)", "..2^23-1 (int24)", "larger",
+};
+
+typedef struct {
+    int64_t value;
+    char where[EXAMPLE_LEN];    /* "path #idx" */
+} extreme_t;
 
 typedef struct {
     uint64_t total_dirs;
@@ -58,6 +90,19 @@ typedef struct {
     int max_owner_len;
     int max_date_len;
     int max_title_len;
+
+    /* Records counted only for multi and title (mailbox caches, stdin). */
+    uint64_t fields_only_dirs, fields_only_records;
+    /* multi */
+    uint64_t money_records, money_bucket[MB_COUNT];
+    extreme_t money_max, money_min;
+    uint64_t anon_records, anon_bad;    /* anon_uid <= 0 or > MAX_USERS */
+    extreme_t anon_max;
+    uint64_t petition_records;
+    /* title */
+    uint64_t title_len[TITLE_SIZE + 1];   /* [TITLE_SIZE]: no NUL */
+    uint64_t title_invalid, title_ctrl, title_cut_big5;
+    extreme_t title_valid_max, title_trim_max;
 } section_stats_t;
 
 /* The first record seen with each byte of fileheader_t not 0, as
@@ -114,6 +159,7 @@ static int opt_repair = 0;
 static int opt_scan_boards = 0;
 static int opt_scan_mail = 0;
 static int opt_scan_man = 0;
+static int opt_scan_gem = 0;
 static int opt_include_backup = 0;
 static int opt_rename = 0;
 static int opt_prune_missing = 0;
@@ -126,13 +172,16 @@ static char cur_dirname[MAX_SCAN_PATH];
 /* Whether the .DIR being scanned may be pruned: an announce list or a
  * mailbox, where entries are deleted rather than left as tombstones. */
 static int cur_prunable;
+/* Whether the .DIR being scanned is in an announce (man) tree. */
+static int cur_announce;
 static char (*cur_names)[NAME_SPAN];
 static size_t cur_nnames, cur_cap;
 
 static void print_usage(const char *progname)
 {
     printf("Usage: %s [options] [path1 [path2 ...]]\n\n", progname);
-    printf("Scan BBS .DIR files to detect filename lengths and optionally repair invalid filenames.\n");
+    printf("Check the fileheader_t records of BBS .DIR files: filename lengths (and repair\n");
+    printf("invalid filenames), what multi keeps (money, anon_uid) and how long titles are.\n");
     printf("Also reports the spare space in fileheader_t: the bytes no record sets, and how\n");
     printf("far filename[] could shrink; and warns of a legacy outgoing mail queue (out/.DIR).\n\n");
     printf("Options:\n");
@@ -171,6 +220,7 @@ static void print_usage(const char *progname)
     printf("      --boards            Scan only boards/ directory\n");
     printf("      --mail, --home      Scan only home/ (mailboxes) directory\n");
     printf("      --man, --announce   Scan only man/ and man/boards/ directory\n");
+    printf("      --gem               Scan only the gem areas in gem.svc (multi and title)\n");
     printf("      --include-backup    Also scan backup files (.DIR.old, .DIR.x, .DIR.bak)\n");
     printf("  -v, --verbose           Verbose output (print each directory scanned)\n");
     printf("  -q, --quiet             Quiet mode (only print violations and summary)\n");
@@ -178,7 +228,9 @@ static void print_usage(const char *progname)
     printf("  -h, --help              Display this help message and exit\n\n");
     printf("Arguments:\n");
     printf("  [path ...]              Optional specific paths or .DIR files to scan.\n");
-    printf("                          If omitted, scans boards/, home/, and man/ under BBS home.\n");
+    printf("                          If omitted, scans boards/, home/, man/ under BBS home and\n");
+    printf("                          the gem areas in gem.svc.\n");
+    printf("                          - reads raw records from stdin (multi and title only).\n");
 }
 
 static void escape_str(char *dest, size_t dest_size, const char *src, size_t src_len)
@@ -230,6 +282,54 @@ static void init_stats(section_stats_t *s)
 {
     memset(s, 0, sizeof(*s));
     s->max_len = -1;
+    s->money_max.value = INT64_MIN;
+    s->money_min.value = INT64_MAX;
+    s->anon_max.value = INT64_MIN;
+    s->title_valid_max.value = -1;
+    s->title_trim_max.value = -1;
+}
+
+static void keep_max(extreme_t *e, int64_t v, const char *path, int idx)
+{
+    if (v > e->value) {
+        e->value = v;
+        snprintf(e->where, sizeof(e->where), "%s #%d", path, idx);
+    }
+}
+
+static void keep_min(extreme_t *e, int64_t v, const char *path, int idx)
+{
+    if (v < e->value) {
+        e->value = v;
+        snprintf(e->where, sizeof(e->where), "%s #%d", path, idx);
+    }
+}
+
+static void merge_fields(section_stats_t *d, const section_stats_t *s)
+{
+    d->fields_only_dirs += s->fields_only_dirs;
+    d->fields_only_records += s->fields_only_records;
+    d->money_records += s->money_records;
+    for (int i = 0; i < MB_COUNT; i++)
+        d->money_bucket[i] += s->money_bucket[i];
+    if (s->money_max.value > d->money_max.value)
+        d->money_max = s->money_max;
+    if (s->money_min.value < d->money_min.value)
+        d->money_min = s->money_min;
+    d->anon_records += s->anon_records;
+    d->anon_bad += s->anon_bad;
+    if (s->anon_max.value > d->anon_max.value)
+        d->anon_max = s->anon_max;
+    d->petition_records += s->petition_records;
+    for (int i = 0; i <= TITLE_SIZE; i++)
+        d->title_len[i] += s->title_len[i];
+    d->title_invalid += s->title_invalid;
+    d->title_ctrl += s->title_ctrl;
+    d->title_cut_big5 += s->title_cut_big5;
+    if (s->title_valid_max.value > d->title_valid_max.value)
+        d->title_valid_max = s->title_valid_max;
+    if (s->title_trim_max.value > d->title_trim_max.value)
+        d->title_trim_max = s->title_trim_max;
 }
 
 static void merge_stats(section_stats_t *dst, const section_stats_t *src)
@@ -254,6 +354,7 @@ static void merge_stats(section_stats_t *dst, const section_stats_t *src)
     dst->bad_name_file_exists += src->bad_name_file_exists;
     dst->need_prune += src->need_prune;
     dst->pruned += src->pruned;
+    merge_fields(dst, src);
 
     for (int i = 0; i <= NAME_SPAN; i++) {
         dst->len_hist[i] += src->len_hist[i];
@@ -434,7 +535,7 @@ static void make_tombstone(fileheader_t *fh)
         !memchr(fh->owner, '\0', sizeof(fh->owner)))
         title = STR_SAFEREMOVE_TITLE;
     memset(FH_NAME(fh), 0, NAME_SPAN);  /* reserved too */
-    bof_files_set_tombstone(fh, title, "chkfnlen");
+    bof_files_set_tombstone(fh, title, "fhdr_checker");
 }
 
 /* Whether path is in an announce (man) tree: it has a "man" directory that
@@ -486,6 +587,168 @@ static int is_mailbox_dir(const char *path)
     return 0;
 }
 
+/* The bucket (MB_*) of multi as money. */
+static int money_bucket(int64_t m)
+{
+    static const int64_t upto[] = {
+        -1, 0, VALID_POST_MONEY, INT8_MAX, UINT8_MAX, INT16_MAX, UINT16_MAX,
+        (1 << 23) - 1,
+    };
+    for (int i = 0; i < (int)(sizeof(upto) / sizeof(upto[0])); i++)
+        if (m <= upto[i])
+            return i;
+    return MB_LARGE;
+}
+
+/* Bytes of t below 0x20 (but ESC) or DEL. */
+static int has_ctrl(const unsigned char *t, int len)
+{
+    for (int i = 0; i < len; i++)
+        if ((t[i] < 0x20 && t[i] != ESC_CHR) || t[i] == 0x7f)
+            return 1;
+    return 0;
+}
+
+/* Whether t ends inside a Big5 character, or has a bad trail byte. */
+static int big5_cut(const unsigned char *t, int len)
+{
+    for (int i = 0; i < len; i++) {
+        if (t[i] < 0x81 || t[i] == 0xff)
+            continue;
+        if (++i >= len)
+            return 1;
+        if (!((t[i] >= 0x40 && t[i] <= 0x7e) || (t[i] >= 0xa1 && t[i] <= 0xfe)))
+            return 1;
+    }
+    return 0;
+}
+
+/* multi and title; announce: 0x0040 is FILE_BM there, not FILE_PETITION. */
+static void check_fields(const fileheader_t *fh, int announce,
+                         const char *path, int idx, section_stats_t *s)
+{
+    int32_t multi;
+    memcpy(&multi, &fh->multi, sizeof(multi));
+    if (fh->filemode & FILE_ANONYMOUS) {
+        s->anon_records++;
+        if (multi <= 0 || multi > MAX_USERS)
+            s->anon_bad++;
+        keep_max(&s->anon_max, multi, path, idx);
+    } else if (!announce && (fh->filemode & FILE_PETITION)) {
+        s->petition_records++;
+    } else {
+        s->money_records++;
+        s->money_bucket[money_bucket(multi)]++;
+        keep_max(&s->money_max, multi, path, idx);
+        keep_min(&s->money_min, multi, path, idx);
+    }
+
+    const unsigned char *t = (const unsigned char *)fh->title;
+    int len = (int)strnlen(fh->title, TITLE_SIZE);
+    s->title_len[len]++;
+    if (len > s->max_title_len)
+        s->max_title_len = len;
+    if (len >= TITLE_SIZE) {
+        s->title_invalid++;
+        return;
+    }
+    int ctrl = has_ctrl(t, len), cut = big5_cut(t, len);
+    s->title_ctrl += ctrl;
+    s->title_cut_big5 += cut;
+    if (ctrl || cut) {
+        s->title_invalid++;
+        return;
+    }
+    keep_max(&s->title_valid_max, len, path, idx);
+    while (len > 0 && t[len - 1] == ' ')
+        len--;
+    keep_max(&s->title_trim_max, len, path, idx);
+}
+
+/* Records only counted by check_fields, from fd until EOF. */
+static void scan_fields_only(int fd, const char *path, int announce,
+                             section_stats_t *s)
+{
+    fileheader_t buf[CHUNK_RECORDS];
+    size_t have = 0;    /* bytes in buf: a pipe may give part of a record */
+    ssize_t n;
+    int idx = 0;
+
+    s->fields_only_dirs++;
+    while ((n = read(fd, (char *)buf + have, sizeof(buf) - have)) > 0) {
+        have += (size_t)n;
+        size_t count = have / sizeof(fileheader_t);
+        for (size_t i = 0; i < count; i++) {
+            s->fields_only_records++;
+            check_fields(&buf[i], announce, path, ++idx, s);
+        }
+        have -= count * sizeof(fileheader_t);
+        memmove(buf, buf + count, have);
+    }
+    if (n < 0)
+        fprintf(stderr, "[WARN] %s: %s\n", path, strerror(errno));
+    if (have) {
+        s->invalid_size_dirs++;
+        fprintf(stderr, "[WARN] %s: %zu bytes after the last whole record\n",
+                path, have);
+    }
+}
+
+/* Every entry of a gem area below root/sub ("" for the top), recursively. */
+static void scan_gem_dir(const char *root, const char *sub, int depth,
+                         section_stats_t *s)
+{
+    gem_entry_t *ents = NULL;
+    char where[MAX_SCAN_PATH];
+    int n;
+
+    if (depth > MAX_RECURSE_DEPTH) {
+        fprintf(stderr, "[WARN] gem %s/%s: too deep\n", root, sub);
+        return;
+    }
+    if ((n = gem_list_all(root, sub, NULL, &ents, NULL)) < 0) {
+        fprintf(stderr, "[WARN] gem %s/%s: %s\n", root, sub, gem_last_error());
+        return;
+    }
+    snprintf(where, sizeof(where), "gem %s%s%s", root, *sub ? "/" : "", sub);
+    s->fields_only_dirs++;
+    for (int i = 0; i < n; i++) {
+        s->fields_only_records++;
+        check_fields(&ents[i].header, 1, where, i + 1, s);
+    }
+    for (int i = 0; i < n; i++) {
+        char child[PATHLEN];
+        if (ents[i].kind != GEM_KIND_DIR)
+            continue;
+        if (snprintf(child, sizeof(child), "%s%s%.*s", sub, *sub ? "/" : "",
+                     (int)sizeof(ents[i].header.filename),
+                     ents[i].header.filename) >= (int)sizeof(child)) {
+            fprintf(stderr, "[WARN] gem %s/%s: path too long\n", root, sub);
+            continue;
+        }
+        scan_gem_dir(root, child, depth + 1, s);
+    }
+    free(ents);
+}
+
+/* All the gem areas of gem.svc. */
+static void scan_gem(section_stats_t *s)
+{
+    char (*roots)[GEM_ROOT_SIZE] = NULL;
+    int n = gem_roots(&roots);
+
+    if (n < 0) {
+        fprintf(stderr, "[WARN] Cannot list the gem areas: %s\n", gem_last_error());
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (opt_verbose)
+            printf("  Scanning gem %s\n", roots[i]);
+        scan_gem_dir(roots[i], "", 0, s);
+    }
+    free(roots);
+}
+
 /* Repairs are written at record_offset; *drop (--prune-missing) leaves the
  * record out, and the caller rewrites the .DIR. */
 static void process_record(fileheader_t *fh, const char *dir_path, int rec_idx,
@@ -509,9 +772,7 @@ static void process_record(fileheader_t *fh, const char *dir_path, int rec_idx,
     slen = (int)strnlen(fh->date, sizeof(fh->date));
     if (slen > stats->max_date_len)
         stats->max_date_len = slen;
-    slen = (int)strnlen(fh->title, sizeof(fh->title));
-    if (slen > stats->max_title_len)
-        stats->max_title_len = slen;
+    check_fields(fh, cur_announce, dir_path, rec_idx, stats);
 
     /* Save original filename for logging/diff */
     char orig_fn[NAME_SPAN + 1];
@@ -858,9 +1119,18 @@ static void scan_dir_file(const char *dir_path, section_stats_t *stats)
     }
 
     /* With mailbox.svc the list of a mailbox is its cache, keyed by the
-     * file names, and the mail files may be gone (prune-files). */
-    if (IS_ENABLED(CONFIG_MAILBOX) && is_mailbox_dir(dir_path))
+     * file names, and the mail files may be gone (prune-files): names are
+     * not checked, multi and title are. */
+    if (IS_ENABLED(CONFIG_MAILBOX) && is_mailbox_dir(dir_path)) {
+        int fd = open(dir_path, O_RDONLY);
+        if (fd < 0) {
+            fprintf(stderr, "[WARN] Cannot open %s: %s\n", dir_path, strerror(errno));
+            return;
+        }
+        scan_fields_only(fd, dir_path, 0, stats);
+        close(fd);
         return;
+    }
 
     stats->total_dirs++;
 
@@ -922,7 +1192,8 @@ static void scan_dir_file(const char *dir_path, section_stats_t *stats)
         cur_names_load(fd);
 
     /* Pruning moves kept records down and truncates: whole records only. */
-    cur_prunable = is_announce_path(dir_path) || is_mail_path(dir_path);
+    cur_announce = is_announce_path(dir_path);
+    cur_prunable = cur_announce || is_mail_path(dir_path);
     if (opt_prune_missing && cur_prunable &&
         st.st_size % (off_t)sizeof(fileheader_t) != 0) {
         fprintf(stderr, "[WARN] %s: not pruned: not a whole number of records\n",
@@ -1345,6 +1616,73 @@ static void print_space_report(const section_stats_t *s)
     printf("================================================================================\n");
 }
 
+static void print_extreme(const char *label, const extreme_t *e, int64_t none)
+{
+    if (e->value != none)
+        printf("  %-20s %12" PRId64 "  %s\n", label, e->value, e->where);
+}
+
+/* multi and title, a column per section. */
+static void print_fields_report(const section_stats_t *const sec[], int nsec,
+                                const char *const names[])
+{
+    const section_stats_t *all = sec[nsec - 1];
+    char b[32];
+
+    if (!all->money_records && !all->anon_records && !all->petition_records)
+        return;
+
+    printf("\n================================================================================\n");
+    printf("                       fileheader_t.multi AND title\n");
+    printf("================================================================================\n");
+    if (all->fields_only_records)
+        printf("Including %s records only counted here (mailbox caches, gem.svc, stdin).\n\n",
+               fmt_num(all->fields_only_records, b));
+
+    printf("%-22s", "multi as money");
+    for (int k = 0; k < nsec; k++)
+        printf(" %11s", names[k]);
+    printf("\n");
+    for (int i = 0; i < MB_COUNT; i++) {
+        if (!all->money_bucket[i])
+            continue;
+        printf("  %-20s", mb_names[i]);
+        for (int k = 0; k < nsec; k++)
+            printf(" %11s", fmt_num(sec[k]->money_bucket[i], b));
+        printf("\n");
+    }
+    print_extreme("max", &all->money_max, INT64_MIN);
+    print_extreme("min", &all->money_min, INT64_MAX);
+    printf("Petitions (old limits in multi, skipped): %s\n",
+           fmt_num(all->petition_records, b));
+    printf("multi as anon_uid: %s records, ", fmt_num(all->anon_records, b));
+    printf("%s not a usernum (<= 0 or > MAX_USERS %d)\n",
+           fmt_num(all->anon_bad, b), MAX_USERS);
+    print_extreme("max", &all->anon_max, INT64_MIN);
+
+    printf("\ntitle[%d] (TTLEN %d): %s invalid: ", TITLE_SIZE, TTLEN,
+           fmt_num(all->title_invalid, b));
+    printf("%s without NUL, ", fmt_num(all->title_len[TITLE_SIZE], b));
+    printf("%s control chars, ", fmt_num(all->title_ctrl, b));
+    printf("%s cut Big5\n", fmt_num(all->title_cut_big5, b));
+    print_extreme("max (valid)", &all->title_valid_max, -1);
+    print_extreme("max (valid, rtrim)", &all->title_trim_max, -1);
+    /* "Longer": what TTLEN = length would cut. */
+    printf("  %-6s", "length");
+    for (int k = 0; k < nsec; k++)
+        printf(" %11s", names[k]);
+    printf(" %11s\n", "longer");
+    uint64_t longer = all->title_len[TITLE_SIZE];
+    for (int len = TITLE_SIZE - 1; len >= 40; len--) {
+        printf("  %-6d", len);
+        for (int k = 0; k < nsec; k++)
+            printf(" %11s", fmt_num(sec[k]->title_len[len], b));
+        printf(" %11s%s\n", fmt_num(longer, b), len == TTLEN ? "  <- TTLEN" : "");
+        longer += all->title_len[len];
+    }
+    printf("================================================================================\n");
+}
+
 /* A leftover pre-mailer.svc queue (out/.DIR of MailQueue) holds filepath
  * "out/M.<time>.<pid>.A" (up to 26 chars), which a shorter FNSIZE broke. */
 #define LEGACY_MAILQUEUE_SIZE 216   /* sizeof(MailQueue) on 64-bit */
@@ -1395,6 +1733,7 @@ int main(int argc, char **argv)
         {"home",           no_argument,       0, 1002},
         {"man",            no_argument,       0, 1003},
         {"announce",       no_argument,       0, 1003},
+        {"gem",            no_argument,       0, 1009},
         {"include-backup", no_argument,       0, 1004},
         {"rename",         no_argument,       0, 1006},
         {"prune-missing",  no_argument,       0, 1007},
@@ -1431,6 +1770,9 @@ int main(int argc, char **argv)
         case 1003:
             opt_scan_man = 1;
             break;
+        case 1009:
+            opt_scan_gem = 1;
+            break;
         case 1004:
             opt_include_backup = 1;
             break;
@@ -1463,10 +1805,11 @@ int main(int argc, char **argv)
         }
     }
 
-    section_stats_t boards_stats, mail_stats, man_stats, custom_stats, overall_stats;
+    section_stats_t boards_stats, mail_stats, man_stats, gem_stats, custom_stats, overall_stats;
     init_stats(&boards_stats);
     init_stats(&mail_stats);
     init_stats(&man_stats);
+    init_stats(&gem_stats);
     init_stats(&custom_stats);
     init_stats(&overall_stats);
 
@@ -1479,6 +1822,10 @@ int main(int argc, char **argv)
             if (!opt_quiet) {
                 printf("==> Scanning path: %s ...\n", argv[i]);
                 fflush(stdout);
+            }
+            if (strcmp(argv[i], "-") == 0) {
+                scan_fields_only(STDIN_FILENO, "(stdin)", 0, &custom_stats);
+                continue;
             }
             crawl_path_recursive(argv[i], &custom_stats, 0);
         }
@@ -1499,11 +1846,12 @@ int main(int argc, char **argv)
             }
         }
 
-        /* Default to scanning boards, mail, and man if none selected */
-        if (!opt_scan_boards && !opt_scan_mail && !opt_scan_man) {
+        /* Default to scanning all if none selected */
+        if (!opt_scan_boards && !opt_scan_mail && !opt_scan_man && !opt_scan_gem) {
             opt_scan_boards = 1;
             opt_scan_mail = 1;
             opt_scan_man = 1;
+            opt_scan_gem = 1;
         }
 
         if (!opt_quiet) {
@@ -1568,12 +1916,39 @@ int main(int argc, char **argv)
                        fmt_num(man_stats.total_records, s_rec));
             }
         }
+        if (opt_scan_gem) {
+            char sock[MAX_SCAN_PATH];
+            snprintf(sock, sizeof(sock), "%s/run/gem.svc.sock", opt_bbshome);
+            gem_set_socket(sock);
+            if (!opt_quiet) {
+                printf("==> Scanning Gem areas (%s) ...\n", sock);
+                fflush(stdout);
+            }
+            scan_gem(&gem_stats);
+            merge_stats(&overall_stats, &gem_stats);
+            if (!opt_quiet) {
+                char s_dir[32], s_rec[32];
+                printf("    Scanned %s directories, %s entries.\n",
+                       fmt_num(gem_stats.fields_only_dirs, s_dir),
+                       fmt_num(gem_stats.fields_only_records, s_rec));
+            }
+        }
         if (!opt_quiet)
             printf("\n");
     }
 
     print_summary_table(&boards_stats, &mail_stats, &man_stats, &custom_stats, &overall_stats);
     print_space_report(&overall_stats);
+    {
+        const section_stats_t *sec[] = {
+            &boards_stats, &mail_stats, &man_stats, &gem_stats, &custom_stats,
+            &overall_stats,
+        };
+        const char *const names[] = {
+            "boards", "mail", "man", "gem", "paths", "total",
+        };
+        print_fields_report(sec, 6, names);
+    }
     if (optind >= argc)
         check_legacy_mailqueue(opt_bbshome);
     clock_gettime(CLOCK_MONOTONIC, &t1);
