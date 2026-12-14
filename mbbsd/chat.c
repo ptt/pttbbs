@@ -643,6 +643,10 @@ my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
         return r->rejected(flag, uin);
     if (HasUserPerm(PERM_SYSOP))
         return false;
+    // On the recipient's reject list: the user list hides them, but a
+    // reply (Ctrl-R) to their earlier water ball comes here too.
+    if (fri_stat & HRM)
+        return true;
     if (uin->wmsg == WMSG_ANTIWB || uin->wmsg == WMSG_DISABLE)
         return true;
     if (uin->wmsg == WMSG_FRIENDONLY && !(fri_stat & HFM))
