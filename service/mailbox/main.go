@@ -140,6 +140,10 @@ func main() {
 	if err := flag.CommandLine.Parse(append(args, os.Args[1:]...)); err != nil {
 		os.Exit(2)
 	}
+	if err := bbs.CheckFileheader(); err != nil {
+		fmt.Fprintf(os.Stderr, "[mailbox.svc] %v\n", err)
+		os.Exit(1)
+	}
 
 	if *debugMode {
 		*daemonize = false

@@ -338,6 +338,7 @@ typedef struct board_children_t {
 // In artitlcle list, the normal length is (80-34)=46.
 #define DISP_TTLEN  46
 
+/* Go reads and writes it by service/fhdr: update both. */
 typedef struct fileheader_t { /* 128 bytes */
     char    filename[FNSIZE];        /* M.1120582370.A.1EA [18+1], create time */
     char    reserved[LEGACY_FNSIZE - FNSIZE - 2]; /* 0; was the end of filename */

@@ -33,3 +33,9 @@ func TestSvcTmpPath(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCheckFileheader(t *testing.T) {
+	if err := CheckFileheader(); err != nil {
+		t.Fatal(err)
+	}
+}

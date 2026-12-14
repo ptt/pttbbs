@@ -24,12 +24,13 @@ import (
 	"github.com/syndtr/goleveldb/leveldb/opt"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
 
 const (
-	FileHeaderSize = 128
+	FileHeaderSize = fhdr.Size
 
 	// Filemode flags in legacy announce (.DIR)
 	FileHide uint16 = 0x0020 // FILE_HIDE: hide, in announce
@@ -67,16 +68,17 @@ func UnpackFileHeader(buf []byte) (*FileHeader, error) {
 	if len(buf) < FileHeaderSize {
 		return nil, io.ErrUnexpectedEOF
 	}
-	fn := cString(buf[0:22]) // FNSIZE; 22..26 are reserved
-	downvote := int16(binary.LittleEndian.Uint16(buf[26:28]))
-	mod := binary.LittleEndian.Uint32(buf[28:32])
-	upvote := int16(binary.LittleEndian.Uint16(buf[32:34]))
-	owner := cString(buf[34:48])
-	date := cString(buf[48:54])
-	title := cString(buf[54:119])
-	multi := binary.LittleEndian.Uint32(buf[120:124])
-	fmode := binary.LittleEndian.Uint16(buf[124:126])
-	comments := binary.LittleEndian.Uint16(buf[126:128])
+	le := binary.LittleEndian
+	fn := string(fhdr.Field(buf, fhdrOffFilename, fhdrLenFilename))
+	downvote := int16(le.Uint16(buf[fhdrOffDownvote:]))
+	mod := le.Uint32(buf[fhdrOffModified:])
+	upvote := int16(le.Uint16(buf[fhdrOffUpvote:]))
+	owner := string(fhdr.Field(buf, fhdrOffOwner, fhdrLenOwner))
+	date := string(fhdr.Field(buf, fhdrOffDate, fhdrLenDate))
+	title := string(fhdr.Field(buf, fhdrOffTitle, fhdrLenTitle))
+	multi := le.Uint32(buf[fhdrOffMulti:])
+	fmode := le.Uint16(buf[fhdrOffFilemode:])
+	comments := le.Uint16(buf[fhdrOffComments:])
 
 	return &FileHeader{
 		Filename: fn,

@@ -59,6 +59,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"pttbbs/fhdr"
 )
 
 const (
@@ -69,8 +71,8 @@ const (
 	inTimeout   = 60 * time.Second
 	outTimeout  = 30 * time.Second
 	sysopOwner  = "SYSOP"
-	idLen       = 12 // IDLEN
-	ttLen       = 64 // TTLEN
+	idLen       = fhdr.IDLen
+	ttLen       = fhdr.TitleLen - 1 // TTLEN
 	ownerLen    = idLen + 1
 	mailLogPath = "etc/mailog"
 )

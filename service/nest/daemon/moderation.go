@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/importer"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
@@ -548,7 +549,7 @@ func (s *Server) handleBanFromCommunity(conn net.Conn, reader *bufio.Reader, par
 
 // isUserID tells whether s may be a BBS userid (a name for a path).
 func isUserID(s string) bool {
-	if s == "" || len(s) > 12 {
+	if s == "" || len(s) > fhdr.IDLen {
 		return false
 	}
 	for _, c := range s {

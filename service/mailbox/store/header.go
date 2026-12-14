@@ -8,23 +8,25 @@ import (
 	"encoding/binary"
 	"strconv"
 	"strings"
+
+	"pttbbs/fhdr"
 )
 
 // HeaderSize is sizeof(fileheader_t).
-const HeaderSize = 128
+const HeaderSize = fhdr.Size
 
-// Offsets in fileheader_t (include/pttstruct.h).
+// Offsets in fileheader_t (package fhdr).
 const (
-	hdrFilenameLen = 22 // FNSIZE
-	hdrModifiedOff = 28
-	hdrOwnerOff    = 34
-	hdrOwnerLen    = 14
-	hdrDateOff     = 48
-	hdrDateLen     = 6
-	hdrTitleOff    = 54
-	hdrTitleLen    = 65 // TTLEN + 1
-	hdrMultiOff    = 120
-	hdrFilemodeOff = 124
+	hdrFilenameLen = fhdr.FilenameLen
+	hdrModifiedOff = fhdr.ModifiedOff
+	hdrOwnerOff    = fhdr.OwnerOff
+	hdrOwnerLen    = fhdr.OwnerLen
+	hdrDateOff     = fhdr.DateOff
+	hdrDateLen     = fhdr.DateLen
+	hdrTitleOff    = fhdr.TitleOff
+	hdrTitleLen    = fhdr.TitleLen
+	hdrMultiOff    = fhdr.MultiOff
+	hdrFilemodeOff = fhdr.FilemodeOff
 )
 
 // Filemode bits of mails.
@@ -100,7 +102,7 @@ func (h *Header) SetFilemode(m uint16) { binary.LittleEndian.PutUint16(h[hdrFile
 
 // ValidMailbox tells whether name is a BBS userid (is_validuserid()).
 func ValidMailbox(name string) bool {
-	if len(name) < 2 || len(name) > 12 || !isAlpha(name[0]) {
+	if len(name) < 2 || len(name) > fhdr.IDLen || !isAlpha(name[0]) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {

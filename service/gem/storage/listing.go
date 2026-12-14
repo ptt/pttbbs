@@ -46,6 +46,8 @@ import (
 	"errors"
 	"fmt"
 	"unicode/utf8"
+
+	"pttbbs/fhdr"
 )
 
 // Kind is what an entry of a listing is.
@@ -76,18 +78,18 @@ func (k Kind) String() string {
 }
 
 // HeaderSize is sizeof(fileheader_t).
-const HeaderSize = 128
+const HeaderSize = fhdr.Size
 
-// Offsets in fileheader_t (include/pttstruct.h).
+// Offsets in fileheader_t (package fhdr).
 const (
-	hdrFilenameLen = 22 // FNSIZE; the 6 bytes after are reserved (0)
-	hdrOwnerOff    = 34
-	hdrOwnerLen    = 14
-	hdrDateOff     = 48
-	hdrDateLen     = 6
-	hdrTitleOff    = 54
-	hdrTitleLen    = 65 // TTLEN + 1
-	hdrFilemodeOff = 124
+	hdrFilenameLen = fhdr.FilenameLen
+	hdrOwnerOff    = fhdr.OwnerOff
+	hdrOwnerLen    = fhdr.OwnerLen
+	hdrDateOff     = fhdr.DateOff
+	hdrDateLen     = fhdr.DateLen
+	hdrTitleOff    = fhdr.TitleOff
+	hdrTitleLen    = fhdr.TitleLen
+	hdrFilemodeOff = fhdr.FilemodeOff
 )
 
 // Filemode bits of the gem area (include/pttstruct.h).

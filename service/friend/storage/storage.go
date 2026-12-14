@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"pttbbs/fhdr"
 )
 
 // GetHomeFile constructs the path home/<c>/<userid>/<filename> compatible with pttbbs
@@ -42,7 +44,7 @@ func GetBoardFile(bbsHome string, brdname string, filename string) (string, erro
 	return filepath.Join(bbsHome, "boards", firstChar, brdname, filename), nil
 }
 
-// extractASCIIUserID extracts the leading ASCII userid token (up to IDLEN=12 chars)
+// extractASCIIUserID extracts the leading ASCII userid token (up to IDLEN chars)
 // from a raw line in Big5-encoded PTT list files (overrides, reject, alohaed, visable),
 // ignoring any trailing Big5 description/comment without UTF-8 decoding.
 func extractASCIIUserID(line []byte) string {
@@ -62,7 +64,7 @@ func extractASCIIUserID(line []byte) string {
 		return ""
 	}
 	token := line[start:i]
-	if len(token) > 12 {
+	if len(token) > fhdr.IDLen {
 		return ""
 	}
 	for _, b := range token {

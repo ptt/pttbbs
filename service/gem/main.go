@@ -102,6 +102,10 @@ func raiseFDLimit() {
 
 func main() {
 	flag.Parse()
+	if err := bbs.CheckFileheader(); err != nil {
+		fmt.Fprintf(os.Stderr, "[gem.svc] %v\n", err)
+		os.Exit(1)
+	}
 	raiseFDLimit()
 	bbsHome := *flagBBSHome
 	if bbsHome == "" {

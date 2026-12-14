@@ -120,6 +120,10 @@ func raiseFDLimit() {
 
 func main() {
 	flag.Parse()
+	if err := bbs.CheckFileheader(); err != nil {
+		fmt.Fprintf(os.Stderr, "[nest.svc] %v\n", err)
+		os.Exit(1)
+	}
 	if *flagVerify {
 		os.Exit(runVerify(flag.Args(), *flagQuick))
 	}

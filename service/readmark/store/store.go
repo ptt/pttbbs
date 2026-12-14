@@ -40,6 +40,7 @@ import (
 	"github.com/cockroachdb/pebble/bloom"
 	"github.com/cockroachdb/pebble/vfs"
 
+	"pttbbs/fhdr"
 	"pttbbs/readmark/marks"
 )
 
@@ -342,7 +343,7 @@ func (s *Store) Close() error {
 
 // ValidUser tells whether id can be a userid (as is_validuserid()).
 func ValidUser(id string) bool {
-	if len(id) < 2 || len(id) > 12 {
+	if len(id) < 2 || len(id) > fhdr.IDLen {
 		return false
 	}
 	for i := 0; i < len(id); i++ {

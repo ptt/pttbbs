@@ -20,26 +20,27 @@ import (
 	"unicode/utf8"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
 
-// Layout of fileheader_t (include/pttstruct.h).
+// Layout of fileheader_t (package fhdr).
 const (
-	fhdrOffFilename = 0
-	fhdrLenFilename = 22 // FNSIZE; then 4 reserved bytes and downvote
-	fhdrOffDownvote = 26
-	fhdrOffModified = 28
-	fhdrOffUpvote   = 32
-	fhdrOffOwner    = 34
-	fhdrLenOwner    = 14 // IDLEN + 2
-	fhdrOffDate     = 48
-	fhdrLenDate     = 6
-	fhdrOffTitle    = 54
-	fhdrLenTitle    = 65 // TTLEN + 1
-	fhdrOffMulti    = 120
-	fhdrOffFilemode = 124
-	fhdrOffComments = 126
+	fhdrOffFilename = fhdr.FilenameOff
+	fhdrLenFilename = fhdr.FilenameLen
+	fhdrOffDownvote = fhdr.DownvoteOff
+	fhdrOffModified = fhdr.ModifiedOff
+	fhdrOffUpvote   = fhdr.UpvoteOff
+	fhdrOffOwner    = fhdr.OwnerOff
+	fhdrLenOwner    = fhdr.OwnerLen
+	fhdrOffDate     = fhdr.DateOff
+	fhdrLenDate     = fhdr.DateLen
+	fhdrOffTitle    = fhdr.TitleOff
+	fhdrLenTitle    = fhdr.TitleLen
+	fhdrOffMulti    = fhdr.MultiOff
+	fhdrOffFilemode = fhdr.FilemodeOff
+	fhdrOffComments = fhdr.CommentsOff
 )
 
 // What mbbsd writes to .DIR when it safe-deletes a post (set_safedel_fhdr
