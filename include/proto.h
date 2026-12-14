@@ -556,6 +556,7 @@ int sendalert_person(uint32_t person, int alert);
 int  alerts_get(void);
 void alerts_add(int alert);
 void alerts_clear(int alert);
+void alerts_resync(void);
 #define ISNEWMAIL(utmp)              (alerts_get() & ALERT_NEW_MAIL)
 #define CLEAR_ALERT_NEWMAIL(utmp)    alerts_clear(ALERT_NEW_MAIL)
 #define ISNEWPERM(utmp)              (alerts_get() & ALERT_PWD_PERM)

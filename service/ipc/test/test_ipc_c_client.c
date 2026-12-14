@@ -102,9 +102,9 @@ int main(void) {
     assert(strcmp(w->text, "Hello Bob! This is chatmsg from Alice!") == 0);
     assert(w->to_pid == 22222 && w->to_person == 2);
 
-    /* Another pid of bob is not online; neither is a stranger. */
-    assert(ipc_chatmsg_send("bob", 33333, 2, 0, "alice", 11111, 10, 0, "x") == IPC_CHATMSG_OFFLINE);
-    assert(ipc_chatmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == IPC_CHATMSG_OFFLINE);
+    /* A session not registered (reconnecting) is held for: 0. */
+    assert(ipc_chatmsg_send("bob", 33333, 2, 0, "alice", 11111, 10, 0, "x") == 0);
+    assert(ipc_chatmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == 0);
     printf("[test_ipc] Test 1 PASS: chatmsg routed and ACKed immediately!\n");
 
     /* Alerts reach every session of the user, whatever the case. */

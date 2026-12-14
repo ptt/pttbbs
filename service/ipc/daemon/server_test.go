@@ -161,9 +161,10 @@ func TestIPCServerChatMsgPubSubAndTalk(t *testing.T) {
 			t.Fatalf("delivered %+v %v", got, err)
 		}
 	}
+	// A session not registered (reconnecting): held, 0.
 	sendChatMsg(9999)
-	if code := readAck(); code != ChatMsgOffline {
-		t.Fatalf("another pid: %d", code)
+	if code := readAck(); code != 0 {
+		t.Fatalf("another pid: %d, want 0 (held)", code)
 	}
 	sendChatMsg(1002)
 	if code := readAck(); code != 0 {
@@ -855,5 +856,105 @@ func TestIPCAiduNormalization(t *testing.T) {
 	}
 	if ps.Aid != baseAid {
 		t.Fatalf("Expected normalized aid 0x%x, got 0x%x", baseAid, ps.Aid)
+	}
+}
+
+// A chat message for a session that has not registered (yet) is held, and
+// goes out when it registers; one for every session reaches each session
+// that registers, once.
+func TestIPCChatMsgHeldUntilRegister(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "ipc.svc.sock")
+	svc, err := NewService(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop()
+
+	dial := func() net.Conn {
+		t.Helper()
+		c, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	read := func(c net.Conn) (*Header, []byte) {
+		t.Helper()
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		h, err := ReadHeader(c)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		buf := make([]byte, h.Len)
+		if _, err := io.ReadFull(c, buf); err != nil {
+			t.Fatal(err)
+		}
+		return h, buf
+	}
+	register := func(c net.Conn, user string, pid uint32) {
+		t.Helper()
+		reg := &RegisterPayload{PID: pid}
+		stringToCstr(user, reg.UserID[:])
+		enc := reg.Encode()
+		c.Write(append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeRegister, Seq: 1, Len: uint32(len(enc))}).Encode(), enc...))
+		if h, _ := read(c); h.Type != IPCTypeAck {
+			t.Fatalf("register: %+v", h)
+		}
+	}
+	send := func(c net.Conn, to string, pid uint32, text string, flags uint32) int32 {
+		t.Helper()
+		w := &ChatMsgPayload{FromPID: 1, ToPID: pid, Flags: flags}
+		stringToCstr("alice", w.FromUserID[:])
+		stringToCstr(to, w.ToUserID[:])
+		stringToCstr(text, w.Text[:])
+		enc := w.Encode()
+		c.Write(append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeChatMsgSend, Seq: 7, Len: uint32(len(enc))}).Encode(), enc...))
+		h, buf := read(c)
+		if h.Type != IPCTypeAck {
+			t.Fatalf("ack: %+v", h)
+		}
+		ack, err := DecodeAckPayload(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ack.Code
+	}
+	expect := func(c net.Conn, text string) {
+		t.Helper()
+		h, buf := read(c)
+		w, err := DecodeChatMsgPayload(buf)
+		if h.Type != IPCTypeChatMsgDeliver || err != nil || w.TextString() != text {
+			t.Fatalf("deliver %+v %v %q, want %q", h, err, w.TextString(), text)
+		}
+	}
+
+	alice := dial()
+	defer alice.Close()
+	register(alice, "alice", 1)
+	if code := send(alice, "bob", 42, "to pid 42", 0); code != 0 {
+		t.Fatalf("held: %d", code)
+	}
+	if code := send(alice, "bob", 0, "to every session", ChatMsgAlert); code != 0 {
+		t.Fatalf("held: %d", code)
+	}
+
+	bob42 := dial()
+	defer bob42.Close()
+	register(bob42, "Bob", 42)
+	expect(bob42, "to pid 42")
+	expect(bob42, "to every session")
+
+	bob43 := dial()
+	defer bob43.Close()
+	register(bob43, "bob", 43)
+	expect(bob43, "to every session")
+	// Not again for 42 when it registers again.
+	register(bob42, "bob", 42)
+	bob42.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err := ReadHeader(bob42); err == nil {
+		t.Fatal("held message delivered twice")
 	}
 }
