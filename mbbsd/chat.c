@@ -424,8 +424,7 @@ iswritable_stat(const userinfo_t *uentp, int fri_stat)
         return 1;
     if (!can_send_wmsg())
         return 0;
-    return (uentp->wmsg != WMSG_ANTIWB &&
-            (fri_stat & HFM || uentp->wmsg != WMSG_FRIENDONLY));
+    return WMSG_ACCEPTS(uentp->wmsg, fri_stat);
 }
 
 static void
@@ -557,8 +556,7 @@ static bool
 my_write_check_wmsg_status(bool quiet_prompt)
 {
     switch (currutmp->wmsg) {
-    case WMSG_DISABLE:
-    case WMSG_ANTIWB:
+    case WMSG_OFF:
         if (HasUserPerm(PERM_SYSOP | PERM_ACCOUNTS | PERM_BOARDS)) {
             if (!quiet_prompt) {
                 move(1, 0);
@@ -647,11 +645,7 @@ my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
     // reply (Ctrl-R) to their earlier water ball comes here too.
     if (fri_stat & HRM)
         return true;
-    if (uin->wmsg == WMSG_ANTIWB || uin->wmsg == WMSG_DISABLE)
-        return true;
-    if (uin->wmsg == WMSG_FRIENDONLY && !(fri_stat & HFM))
-        return true;
-    return false;
+    return !WMSG_ACCEPTS(uin->wmsg, fri_stat);
 }
 
 /*
@@ -828,7 +822,7 @@ call_in(const userinfo_t *uentp, int fri_stat)
 int
 chat_toggle_mode(void)
 {
-    currutmp->wmsg = (currutmp->wmsg + 1) % WMSG_MODES;
+    currutmp->wmsg = WMSG_NEXT(currutmp->wmsg);
     return 0;
 }
 
@@ -909,7 +903,6 @@ static inline int
 can_pop_wmsg_ui(void)
 {
     return currutmp->mode != 0 &&
-           currutmp->wmsg != WMSG_OFF &&
            cuser.userlevel != 0 &&
            currutmp->mode != TALK &&
            currutmp->mode != EDITING &&
@@ -2504,7 +2497,7 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
     }
     if (chat_partial_match(buf, "pager")) {
         char genbuf[STRLEN];
-        currutmp->wmsg = (currutmp->wmsg + 1) % WMSG_MODES;
+        currutmp->wmsg = WMSG_NEXT(currutmp->wmsg);
         SNPRINTF(genbuf, "◆ 您的呼叫器已設為: [%s]",
                  str_pager_modes[currutmp->wmsg]);
         chat_ui_print_sysmsg(ctx, genbuf, true);

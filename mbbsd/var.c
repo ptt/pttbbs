@@ -112,8 +112,8 @@ const char * const str_pager_modes[WMSG_MODES] =
 {
     [WMSG_OFF]        = "關閉",
     [WMSG_ON]         = "開啟",
-    [WMSG_DISABLE]    = "拔掉",
-    [WMSG_ANTIWB]     = "防水",
+    [2]                  = "關閉",
+    [3]                  = "關閉",
     [WMSG_FRIENDONLY] = "好友",
 };
 

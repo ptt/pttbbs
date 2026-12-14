@@ -185,14 +185,21 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define WMSG_CONFIRM_ANGEL  7
 #define WMSG_CONFIRM_ANSWER 8
 
-/* wmsg.c, talk.c: water ball (pager) modes */
-#define WMSG_OFF	(0)
-#define WMSG_ON	(1)
-#define WMSG_DISABLE	(2)
-#define WMSG_ANTIWB	(3)
-#define WMSG_FRIENDONLY	(4)
+/* chat.c, talk.c: pager modes, who may send messages and game requests */
+#define WMSG_OFF		(0)	/* nobody */
+#define WMSG_ON		(1)	/* everybody but the reject list */
+/* 2 and 3 were DISABLE and ANTIWB; old accounts read them as OFF. */
+#define WMSG_FRIENDONLY	(4)	/* friends only */
 
-#define WMSG_MODES 	(5)
+#define WMSG_MODES		(5)	/* bound of the stored values */
+#define WMSG_NORMALIZE(m) \
+    ((m) == WMSG_ON || (m) == WMSG_FRIENDONLY ? (m) : WMSG_OFF)
+#define WMSG_NEXT(m) \
+    ((m) == WMSG_ON ? WMSG_FRIENDONLY : \
+     (m) == WMSG_FRIENDONLY ? WMSG_OFF : WMSG_ON)
+/* Whether a user with pager mode m takes messages and games from us. */
+#define WMSG_ACCEPTS(m, fri_stat) \
+    ((m) == WMSG_ON || ((m) == WMSG_FRIENDONLY && ((fri_stat) & HFM)))
 
 /* stuff.c: show_file */
 #define SHOWFILE_RAW	     (0x00)

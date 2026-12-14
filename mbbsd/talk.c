@@ -517,13 +517,10 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 	uin->lockmode == M_FIVE || uin->lockmode == M_CONN6 || uin->lockmode == CHC) {
 	outs("人家在忙啦");
     } else if (!HasUserPerm(PERM_SYSOP) &&
-	       ((fri_stat & HRM) || ((!uin->wmsg) && !(fri_stat & HFM)))) {
+	       ((fri_stat & HRM) || uin->wmsg == WMSG_OFF)) {
 	outs("對方關掉呼叫器了");
     } else if (!HasUserPerm(PERM_SYSOP) &&
-	       ((fri_stat & HRM) || uin->wmsg == WMSG_DISABLE)) {
-	outs("對方拔掉呼叫器了");
-    } else if (!HasUserPerm(PERM_SYSOP) &&
-	       !(fri_stat & HFM) && uin->wmsg == WMSG_FRIENDONLY) {
+	       !WMSG_ACCEPTS(uin->wmsg, fri_stat)) {
 	outs("對方只接受好友的呼叫");
     } else if (!(pid = uin->pid) /* || (kill(pid, 0) == -1) */ ) {
 	//resetutmpent();
@@ -689,8 +686,7 @@ descript(int show_mode, const userinfo_t * uentp, int diff, char *description, i
     // Map to MODE_STRING
     switch (show_mode) {
     case 0:
-	return (((uentp->wmsg != WMSG_DISABLE && uentp->wmsg != WMSG_ANTIWB && diff) ||
-		 HasUserPerm(PERM_SYSOP)) ?  uentp->from : "*");
+	return (diff || HasUserPerm(PERM_SYSOP)) ? uentp->from : "*";
     case 1:
 	return friend_descript(uentp, description, len);
     case 2:
@@ -1008,7 +1004,7 @@ userlist_renderer(int idx, PSB_CTX *ctx)
     userlist_ctx_t *cx = (userlist_ctx_t *)ctx->cmd.priv;
     int i = idx - ctx->cmd.base;
     int ch = idx + 1;
-    char pagerchar[6] = "* -Wf";
+    char pagerchar[6] = "* **f";
     userinfo_t *uentp;
     int state, friend;
     char pager[3];
@@ -1073,7 +1069,8 @@ userlist_renderer(int idx, PSB_CTX *ctx)
                    pager,
                    fcolor[state] ? xuid : uentp->userid,
                    uentp->nickname,
-                   descript(*cx->show_mode, uentp, uentp->wmsg & !(friend & HRM),
+                   descript(*cx->show_mode, uentp,
+                            uentp->wmsg == WMSG_ON && !(friend & HRM),
                             description, sizeof(description)),
                    (IS_ENABLED(CONFIG_SHOWBOARD) && IS_ENABLED(CONFIG_DEBUG) &&
                     *cx->show_board) ? (uentp->brc_id == 0 ? "" :
@@ -1220,9 +1217,7 @@ userlist_broadcast(void)
                     continue;
                 if (!isvisible_stat(currutmp, uentp, frstate))
                     continue;
-                if (uentp->wmsg == WMSG_ANTIWB)
-                    continue;
-                if (uentp->wmsg == WMSG_FRIENDONLY && !(frstate & HFM))
+                if (!WMSG_ACCEPTS(uentp->wmsg, frstate))
                     continue;
                 if (frstate & HRM)
                     continue;
