@@ -847,7 +847,7 @@ static void
 deleteCrossPost(const fileheader_t *fhdr, const char *bname)
 {
     char origin[IDLEN + 1];
-    bof_actor_t me = bof_me();
+    bof_actor_t me;
     bof_post_result_t res;
 
     if (!fhdr || !fhdr->filename[0])
@@ -860,6 +860,8 @@ deleteCrossPost(const fileheader_t *fhdr, const char *bname)
         if (!bof_bbs_crosspost_origin(fhdr, origin, sizeof(origin)) ||
             (bid = getbnum(origin)) <= 0 || !(bp = getbcache(bid)))
             return;
+        // The modlog of origin gets it: the role there, not here.
+        me = mbbsd_actor(origin, false);
         AUTO_BDIR(dir, origin);
         bof_bbs_remove_crosspost_t req = {
             .community = origin, .bbs_dir = dir,

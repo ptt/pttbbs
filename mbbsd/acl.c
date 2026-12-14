@@ -573,11 +573,13 @@ modlog_role(const char *bname, bool anonymous)
 
     if (anonymous)
         return MODLOG_POLICE_NAME;
-    if (is_board_moderator(bid))
+    // No board (e.g. none entered yet) has no moderator.
+    if (bid > 0 && is_board_moderator(bid))
         return "ªO¥D";
     // Sysops and board admins get the group modes in any group, so they are
     // shown as themselves. Group leads have both modes.
-    if (!HasUserPerm(PERM_SYSOP | PERM_BOARDS)) {
+    // currmode has the group modes of the current board only.
+    if (bid > 0 && bid == currbid && !HasUserPerm(PERM_SYSOP | PERM_BOARDS)) {
         if (currmode & MODE_GROUP_LEAD)
             return "¸s²Õªø";
         if (currmode & MODE_GROUP_OP)
