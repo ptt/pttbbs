@@ -1,5 +1,6 @@
 #include "bbs.h"
 #include "daemons.h"
+#include "activity.h"
 #include <sys/wait.h>
 #include <netinet/tcp.h>
 #include <execinfo.h>
@@ -545,6 +546,9 @@ signal_xcpu_handler(int sig)
 	give_more_time = false;
 
     if (!give_more_time) {
+	// Kills are what activity.svc bans on (e.g. bots flooding Ctrl-L).
+	activity_xcpu(cuser.userid, cuser.firstlogin, fromhost,
+		      get_client_code(), HasUserPerm(ACTIVITY_EXEMPT_PERMS));
 	abort_bbs_debug(sig);
 	assert(0); // shout not reach here
     }

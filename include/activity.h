@@ -37,6 +37,9 @@
 //                                               before a post (bid > 0) or mail (bid 0)
 //                                               is cross-posted to board xbid; expects a
 //                                               verdict
+//   xcpu <userid> <firstlogin> <ip> <client_hex> <exempt>
+//                                               mbbsd is killed for using up its
+//                                               CPU limit (SIGXCPU); no reply
 //   <firstlogin> is an opaque user token (userec_t.firstlogin as a signed
 //   int32): the service only compares it to tell a recycled account, never
 //   uses it as a time.
@@ -181,5 +184,11 @@ int activity_crosspost(const char *userid, int32_t user_token,
                        const char *hostip, uint32_t client_code, int is_exempt,
                        int bid, const char *filename, int xbid,
                        char *msg, size_t msgsz);
+
+// mbbsd: reports being killed for its CPU limit ("xcpu"), from the SIGXCPU
+// handler; never waits. Sent for exempt accounts too (the service only logs
+// them).
+void activity_xcpu(const char *userid, int32_t user_token,
+                   const char *hostip, uint32_t client_code, int is_exempt);
 
 #endif // INCLUDE_ACTIVITY_H
