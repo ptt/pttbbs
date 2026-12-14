@@ -2944,7 +2944,7 @@ static const cmd_t mail_comms[] = {
     { 'O', "站外信", "設定是否接受站外信", mail_cmd_nooutmail, PERM_LOGINOK, CMD_PRIO_LOW },
     { 'v', "全部已讀", "將所有信件標記為已讀", mail_cmd_read_all, 0, CMD_PRIO_HIGH, true },
     { 'V', NULL, NULL, mail_cmd_read_all, 0, CMD_PRIO_NONE, true },
-    { 'w', "丟水球", "丟水球給寄件者", mail_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
+    { 'w', "傳送訊息", "傳送訊息給寄件者", mail_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
     { 'W', NULL, NULL, mail_cmd_call_in, PERM_LOGINOK, CMD_PRIO_NONE, true },
     { 'F', NULL, "轉寄信件至站外信箱", mail_cmd_internet_forward, PERM_FORWARD, CMD_PRIO_NONE, true },
     { Ctrl('X'), NULL, "轉錄信件至看板", mail_cmd_cross_post, PERM_LOGINOK, CMD_PRIO_NONE, true },

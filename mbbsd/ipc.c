@@ -9,8 +9,8 @@ mbbsd_ipc_handler(const ipc_hdr_t *hdr, const void *payload)
         return 0;
 
     switch (hdr->type) {
-    case IPC_TYPE_WMSG_DELIVER:
-        return chat_on_write_deliver((const ipc_wmsg_t *)payload);
+    case IPC_TYPE_CHATMSG_DELIVER:
+        return chat_on_msg_deliver((const ipc_chatmsg_t *)payload);
 
     case IPC_TYPE_LIVE_COMMENT: {
         const ipc_pubsub_t *ps = (const ipc_pubsub_t *)payload;
@@ -46,7 +46,7 @@ mbbsd_ipc_reconnect_cb(int new_fd GCC_UNUSED)
         if (ipc_register(currutmp->userid, currutmp->pid,
                          get_utmp_slot(currutmp)) != 0) {
             /* Not registered (timeout / rejected / I/O error): an
-             * unregistered link silently loses wmsgs and talk requests,
+             * unregistered link silently loses chatmsgs and talk requests,
              * so drop it and let the library retry with backoff. The register
              * call may already have closed the fd itself. */
             if (ipc_is_connected())

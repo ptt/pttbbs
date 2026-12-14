@@ -52,7 +52,7 @@ int main(int argc, char *argv[])
 	int uslot = i;
 	uentp = &SHM->uinfo[uslot];
 	if (uentp->pid && kill(uentp->pid, 0) != -1){
-	    write_message(uslot, uentp->pid, getpid(), owner, msgbuf, MSGMODE_WRITE);
+	    chatmsg_send(uslot, uentp->pid, getpid(), owner, msgbuf, MSGMODE_WRITE);
 	    ++j;
 	    if (j == num_per_loop) {
 	        fprintf(stderr, "processed: %d/%d\n", i + 1, USHM_SIZE);

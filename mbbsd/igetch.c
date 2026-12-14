@@ -177,7 +177,7 @@ igetch(void)
     {
 	int ch = dogetch();
 	if (ch == I_TIMEOUT || ch == I_OTHERDATA || ch == I_EV_PUBSUB ||
-	    ch == I_EV_WMSG)
+	    ch == I_EV_CHATMSG)
 	    return ch;
 
 	ch = vkey_decode(pvin, ch);

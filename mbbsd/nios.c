@@ -546,7 +546,7 @@ vkey_poll_impl(int timeout)
             continue;
         }
         if (r & CIN_POLL_IPCFD) {
-            /* Handlers consume the packets themselves (e.g. wmsg shown,
+            /* Handlers consume the packets themselves (e.g. chatmsg shown,
              * live comment queued); only a posted event that the current
              * caller asked for interrupts the wait. */
             if (vkey_process_ipc() > 0)
@@ -697,7 +697,7 @@ vkey_purge()
     VKEY_RESET_PEEK();
 
     // Reset only the input state. vkey_init() would also wipe the IPC
-    // handler (after which every wmsg, talk request and live comment read
+    // handler (after which every chatmsg, talk request and live comment read
     // from ipc.svc is silently dropped until the next login), the attached
     // fd and the pending events.
     cin_init();

@@ -29,7 +29,7 @@
     - [`FAQ.md`](docs/guide/FAQ.md)：常見問題（如 shared memory、group 設定等）
     - [`nest_migration.md`](docs/guide/nest_migration.md)：切換到 nest.svc
     - [`register.md`](docs/guide/register.md)：帳號註冊與認證設定
-  - [`tech/`](docs/tech/)：技術資訊與規格（AID、BRC、我的最愛、pfterm 與連線程式相容性、pmore 動畫、水球、功能鍵；[`proto/`](docs/tech/proto/) 從 `mbbsd/` 原始碼產生函式說明的工具）
+  - [`tech/`](docs/tech/)：技術資訊與規格（AID、BRC、我的最愛、pfterm 與連線程式相容性、pmore 動畫、聊天訊息、功能鍵；[`proto/`](docs/tech/proto/) 從 `mbbsd/` 原始碼產生函式說明的工具）
   - [`outdated/`](docs/outdated/)：已過時、僅供參考的舊文件（2002 年架站隨筆、OpenPtt）
 
 ---

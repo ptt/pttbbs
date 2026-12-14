@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func TestIPCServerWmsgPubSubAndTalk(t *testing.T) {
+func TestIPCServerChatMsgPubSubAndTalk(t *testing.T) {
 	tempDir := t.TempDir()
 	sockPath := filepath.Join(tempDir, "ipc.svc.sock")
 
@@ -78,59 +78,59 @@ func TestIPCServerWmsgPubSubAndTalk(t *testing.T) {
 		t.Fatalf("Read regB ack payload failed: %v", err)
 	}
 
-	// 3. Alice sends wmsg to Bob
-	wmsg := &WmsgPayload{
+	// 3. Alice sends chatmsg to Bob
+	chatmsg := &ChatMsgPayload{
 		FromPID:   1001,
 		FromUSlot: 1,
 		MsgMode:   0,
 		Timestamp: uint32(time.Now().Unix()),
 	}
-	stringToCstr("Alice", wmsg.FromUserID[:])
-	stringToCstr("Bob", wmsg.ToUserID[:])
-	stringToCstr("Hello Bob from Alice!", wmsg.Text[:])
+	stringToCstr("Alice", chatmsg.FromUserID[:])
+	stringToCstr("Bob", chatmsg.ToUserID[:])
+	stringToCstr("Hello Bob from Alice!", chatmsg.Text[:])
 
-	wmsgEncoded := wmsg.Encode()
-	wmsgPkt := append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeWmsgSend, Seq: 10, Len: uint32(len(wmsgEncoded))}).Encode(), wmsgEncoded...)
-	if _, err := connA.Write(wmsgPkt); err != nil {
-		t.Fatalf("Write wmsg failed: %v", err)
+	chatMsgEncoded := chatmsg.Encode()
+	chatMsgPkt := append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeChatMsgSend, Seq: 10, Len: uint32(len(chatMsgEncoded))}).Encode(), chatMsgEncoded...)
+	if _, err := connA.Write(chatMsgPkt); err != nil {
+		t.Fatalf("Write chatmsg failed: %v", err)
 	}
 
 	// Alice receives ACK
 	hdrAck, err := ReadHeader(connA)
 	if err != nil || hdrAck.Type != IPCTypeAck {
-		t.Fatalf("Read wmsg ack failed: %v, hdr=%+v", err, hdrAck)
+		t.Fatalf("Read chatmsg ack failed: %v, hdr=%+v", err, hdrAck)
 	}
 	if hdrAck.Len > 0 {
 		ackBuf := make([]byte, hdrAck.Len)
 		if _, err := io.ReadFull(connA, ackBuf); err != nil {
-			t.Fatalf("Read wmsg ack payload failed: %v", err)
+			t.Fatalf("Read chatmsg ack payload failed: %v", err)
 		}
 	}
 
-	// Bob receives WMSG_DELIVER
+	// Bob receives CHATMSG_DELIVER
 	hdrDeliv, err := ReadHeader(connB)
-	if err != nil || hdrDeliv.Type != IPCTypeWmsgDeliver {
-		t.Fatalf("Bob read wmsg deliver failed: %v, hdr=%+v", err, hdrDeliv)
+	if err != nil || hdrDeliv.Type != IPCTypeChatMsgDeliver {
+		t.Fatalf("Bob read chatmsg deliver failed: %v, hdr=%+v", err, hdrDeliv)
 	}
 	delivPayload := make([]byte, hdrDeliv.Len)
 	if _, err := io.ReadFull(connB, delivPayload); err != nil {
-		t.Fatalf("Bob read wmsg payload failed: %v", err)
+		t.Fatalf("Bob read chatmsg payload failed: %v", err)
 	}
-	receivedWmsg, err := DecodeWmsgPayload(delivPayload)
+	receivedChatMsg, err := DecodeChatMsgPayload(delivPayload)
 	if err != nil {
-		t.Fatalf("Decode delivered wmsg failed: %v", err)
+		t.Fatalf("Decode delivered chatmsg failed: %v", err)
 	}
-	if receivedWmsg.FromUserIDString() != "Alice" || receivedWmsg.TextString() != "Hello Bob from Alice!" {
-		t.Fatalf("Delivered wmsg mismatch: from=%s, text=%s", receivedWmsg.FromUserIDString(), receivedWmsg.TextString())
+	if receivedChatMsg.FromUserIDString() != "Alice" || receivedChatMsg.TextString() != "Hello Bob from Alice!" {
+		t.Fatalf("Delivered chatmsg mismatch: from=%s, text=%s", receivedChatMsg.FromUserIDString(), receivedChatMsg.TextString())
 	}
 
-	// A wmsg for one session: ACKed immediately once enqueued to that pid;
-	// another pid returns WmsgOffline.
-	sendWmsg := func(pid uint32) {
+	// A chatmsg for one session: ACKed immediately once enqueued to that pid;
+	// another pid returns ChatMsgOffline.
+	sendChatMsg := func(pid uint32) {
 		t.Helper()
-		wmsg.ToPID, wmsg.ToPerson, wmsg.Flags = pid, 2, 0
-		enc := wmsg.Encode()
-		pkt := append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeWmsgSend, Seq: 11, Len: uint32(len(enc))}).Encode(), enc...)
+		chatmsg.ToPID, chatmsg.ToPerson, chatmsg.Flags = pid, 2, 0
+		enc := chatmsg.Encode()
+		pkt := append((&Header{Magic: IPCMagic, Version: IPCVersion, Type: IPCTypeChatMsgSend, Seq: 11, Len: uint32(len(enc))}).Encode(), enc...)
 		if _, err := connA.Write(pkt); err != nil {
 			t.Fatal(err)
 		}
@@ -152,20 +152,20 @@ func TestIPCServerWmsgPubSubAndTalk(t *testing.T) {
 	readDeliver := func() {
 		t.Helper()
 		h, err := ReadHeader(connB)
-		if err != nil || h.Type != IPCTypeWmsgDeliver {
+		if err != nil || h.Type != IPCTypeChatMsgDeliver {
 			t.Fatalf("deliver %v %+v", err, h)
 		}
 		buf := make([]byte, h.Len)
 		io.ReadFull(connB, buf)
-		if got, err := DecodeWmsgPayload(buf); err != nil || got.ToPID != 1002 || got.ToPerson != 2 {
+		if got, err := DecodeChatMsgPayload(buf); err != nil || got.ToPID != 1002 || got.ToPerson != 2 {
 			t.Fatalf("delivered %+v %v", got, err)
 		}
 	}
-	sendWmsg(9999)
-	if code := readAck(); code != WmsgOffline {
+	sendChatMsg(9999)
+	if code := readAck(); code != ChatMsgOffline {
 		t.Fatalf("another pid: %d", code)
 	}
-	sendWmsg(1002)
+	sendChatMsg(1002)
 	if code := readAck(); code != 0 {
 		t.Fatalf("delivered: %d, want 0", code)
 	}

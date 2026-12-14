@@ -874,10 +874,10 @@ TalkToAngel(){
     }
 
     // if success, record uent.
-    if (my_write(uent->pid,
+    if (chatmsg_write(uent->pid,
 		 TEMPFORMAT(IDLEN * 2, "問%s小天使: ", _myangel_nick),
 		 TEMPFORMAT(IDLEN + 1, "%s小天使", _myangel_nick),
-		 WMSG_ANGEL, uent)) {
+		 CHATMSG_SEND_ANGEL, uent)) {
 	lastuent = uent;
     }
 }
@@ -927,41 +927,41 @@ pressanykey_or_callangel(){
 }
 
 /////////////////////////////////////////////////////////////////////////////
-// Water balls to and from the angel (wmsg_resolver_t)
+// Water balls to and from the angel (chat_resolver_t)
 
 #define PROMPT_ANGEL_AGAIN  "再問一次: "
 #define PROMPT_ANGEL_ANSWER "回答小主人: "
 
 static bool
-angel_wmsg_to_angel(int flag)
+angel_chatmsg_to_angel(int flag)
 {
-    return flag == WMSG_ANGEL || flag == WMSG_CONFIRM_ANGEL;
+    return flag == CHATMSG_SEND_ANGEL || flag == CHATMSG_SEND_CONFIRM_ANGEL;
 }
 
 static int
-angel_wmsg_flag_msgmode(int flag)
+angel_chatmsg_flag_msgmode(int flag)
 {
     switch (flag) {
-    case WMSG_ANGEL:
-    case WMSG_CONFIRM_ANGEL:
+    case CHATMSG_SEND_ANGEL:
+    case CHATMSG_SEND_CONFIRM_ANGEL:
         return MSGMODE_TOANGEL;
-    case WMSG_ANSWER:
-    case WMSG_CONFIRM_ANSWER:
+    case CHATMSG_SEND_ANSWER:
+    case CHATMSG_SEND_CONFIRM_ANSWER:
         return MSGMODE_FROMANGEL;
     }
     return -1;
 }
 
 static bool
-angel_wmsg_owns_msgmode(int msgmode)
+angel_chatmsg_owns_msgmode(int msgmode)
 {
     return msgmode == MSGMODE_FROMANGEL || msgmode == MSGMODE_TOANGEL;
 }
 
 static bool
-angel_wmsg_interactive(int flag)
+angel_chatmsg_interactive(int flag)
 {
-    return flag == WMSG_ANGEL || flag == WMSG_ANSWER;
+    return flag == CHATMSG_SEND_ANGEL || flag == CHATMSG_SEND_ANSWER;
 }
 
 // Normalize a message's msgmode into the peer's canonical role (always
@@ -969,7 +969,7 @@ angel_wmsg_interactive(int flag)
 //   MSGMODE_FROMANGEL = peer is my angel
 //   MSGMODE_TOANGEL   = peer is my master
 static int
-angel_wmsg_peer_msgmode(int msgmode, bool is_incoming)
+angel_chatmsg_peer_msgmode(int msgmode, bool is_incoming)
 {
     if (is_incoming)
         return msgmode;
@@ -978,20 +978,20 @@ angel_wmsg_peer_msgmode(int msgmode, bool is_incoming)
 
 // msgmode is the peer's canonical msgmode (MSGMODE_FROMANGEL = my angel).
 static int
-angel_wmsg_reply(int msgmode, const char *userid GCC_UNUSED, bool confirm,
+angel_chatmsg_reply(int msgmode, const char *userid GCC_UNUSED, bool confirm,
                  const char **prompt)
 {
     bool to_angel = (msgmode == MSGMODE_FROMANGEL);
     *prompt = to_angel ? PROMPT_ANGEL_AGAIN : PROMPT_ANGEL_ANSWER;
     if (to_angel)
-        return confirm ? WMSG_CONFIRM_ANGEL : WMSG_ANGEL;
-    return confirm ? WMSG_CONFIRM_ANSWER : WMSG_ANSWER;
+        return confirm ? CHATMSG_SEND_CONFIRM_ANGEL : CHATMSG_SEND_ANGEL;
+    return confirm ? CHATMSG_SEND_CONFIRM_ANSWER : CHATMSG_SEND_ANSWER;
 }
 
 // From the angel (MSGMODE_FROMANGEL): target is cuser.myangel; from a master
 // (MSGMODE_TOANGEL): target is msg->userid.
 static const char *
-angel_wmsg_sender_userid(const msgque_t *msg)
+angel_chatmsg_sender_userid(const msgque_t *msg)
 {
     if (msg->msgmode == MSGMODE_FROMANGEL)
         return cuser.myangel[0] ? cuser.myangel : NULL;
@@ -999,19 +999,19 @@ angel_wmsg_sender_userid(const msgque_t *msg)
 }
 
 static const char *
-angel_wmsg_color(int msgmode)
+angel_chatmsg_color(int msgmode)
 {
     return msgmode == MSGMODE_TOANGEL ? ANSI_COLOR(1;37;46) : NULL;
 }
 
 static const char *
-angel_wmsg_chat_color(int peer_msgmode)
+angel_chatmsg_chat_color(int peer_msgmode)
 {
     return peer_msgmode == MSGMODE_TOANGEL ? ANSI_COLOR(1;31) : NULL;
 }
 
 static void
-angel_wmsg_peer_key(int peer_msgmode, const char *userid, char *buf, size_t sz)
+angel_chatmsg_peer_key(int peer_msgmode, const char *userid, char *buf, size_t sz)
 {
     if (peer_msgmode == MSGMODE_FROMANGEL)
         strlcpy(buf, "_angel", sz);
@@ -1020,7 +1020,7 @@ angel_wmsg_peer_key(int peer_msgmode, const char *userid, char *buf, size_t sz)
 }
 
 static void
-angel_wmsg_tab_name(const char *key, const char *userid, char *buf, size_t sz)
+angel_chatmsg_tab_name(const char *key, const char *userid, char *buf, size_t sz)
 {
     if (strncmp(key, "_master_", 8) == 0)
         snprintf(buf, sz, "★小主人%s", userid);
@@ -1029,7 +1029,7 @@ angel_wmsg_tab_name(const char *key, const char *userid, char *buf, size_t sz)
 }
 
 static void
-angel_wmsg_display_name(int peer_msgmode, const char *userid, char *buf, size_t sz)
+angel_chatmsg_display_name(int peer_msgmode, const char *userid, char *buf, size_t sz)
 {
     if (peer_msgmode == MSGMODE_TOANGEL)
         snprintf(buf, sz, "小主人%s", userid);
@@ -1037,19 +1037,29 @@ angel_wmsg_display_name(int peer_msgmode, const char *userid, char *buf, size_t 
         strlcpy(buf, userid, sz);
 }
 
-static userinfo_t *
-angel_wmsg_find(int flag, pid_t pid)
+// To my master I am anonymous.
+static bool
+angel_chatmsg_title(int peer_msgmode, const char *userid, char *buf, size_t sz)
 {
-    if (!angel_wmsg_to_angel(flag))
+    if (peer_msgmode != MSGMODE_TOANGEL)
+        return false;
+    snprintf(buf, sz, "小天使 → 小主人 %s", userid);
+    return true;
+}
+
+static userinfo_t *
+angel_chatmsg_find(int flag, pid_t pid)
+{
+    if (!angel_chatmsg_to_angel(flag))
         return NULL;
     return search_ulist_userid_pid(cuser.myangel, pid);
 }
 
 // To the angel destid is its nick, not its userid.
 static bool
-angel_wmsg_valid(int flag, const char *destid, const userinfo_t *uin)
+angel_chatmsg_valid(int flag, const char *destid, const userinfo_t *uin)
 {
-    if (angel_wmsg_to_angel(flag))
+    if (angel_chatmsg_to_angel(flag))
         return strcasecmp(cuser.myangel, uin->userid) == 0 &&
                uin->angelpause < ANGELPAUSE_REJALL;
     return strcasecmp(destid, uin->userid) == 0;
@@ -1057,52 +1067,53 @@ angel_wmsg_valid(int flag, const char *destid, const userinfo_t *uin)
 
 // The angel's pager does not apply, only its blacklist.
 static bool
-angel_wmsg_rejected(int flag, userinfo_t *uin)
+angel_chatmsg_rejected(int flag, userinfo_t *uin)
 {
-    return angel_wmsg_to_angel(flag) && angel_reject_me(uin);
+    return angel_chatmsg_to_angel(flag) && angel_reject_me(uin);
 }
 
 static void
-angel_wmsg_from_id(int flag, char *buf, size_t sz)
+angel_chatmsg_from_id(int flag, char *buf, size_t sz)
 {
-    if (flag == WMSG_ANSWER || flag == WMSG_CONFIRM_ANSWER)
+    if (flag == CHATMSG_SEND_ANSWER || flag == CHATMSG_SEND_CONFIRM_ANSWER)
         angel_load_my_fullnick(buf, (int)sz);
     else
         strlcpy(buf, cuser.userid, sz);
 }
 
 static void
-angel_wmsg_sent(int flag, userinfo_t *uin, int res)
+angel_chatmsg_sent(int flag, userinfo_t *uin, int res)
 {
-    if (flag == WMSG_ANGEL)
+    if (flag == CHATMSG_SEND_ANGEL)
         angel_log_msg_to_angel();
-    if (res >= 0 && angel_wmsg_to_angel(flag))
+    if (res >= 0 && angel_chatmsg_to_angel(flag))
         angel_notify_activity(uin->uid);
 }
 
-static const chat_resolver_t angel_wmsg = {
-    .flag_msgmode = angel_wmsg_flag_msgmode,
-    .owns_msgmode = angel_wmsg_owns_msgmode,
-    .interactive = angel_wmsg_interactive,
-    .reply = angel_wmsg_reply,
-    .sender_userid = angel_wmsg_sender_userid,
-    .color = angel_wmsg_color,
-    .chat_color = angel_wmsg_chat_color,
-    .peer_msgmode = angel_wmsg_peer_msgmode,
-    .peer_key = angel_wmsg_peer_key,
-    .tab_name = angel_wmsg_tab_name,
-    .display_name = angel_wmsg_display_name,
-    .find = angel_wmsg_find,
-    .valid = angel_wmsg_valid,
-    .rejected = angel_wmsg_rejected,
-    .from_id = angel_wmsg_from_id,
-    .sent = angel_wmsg_sent,
+static const chat_resolver_t angel_chatmsg = {
+    .flag_msgmode = angel_chatmsg_flag_msgmode,
+    .owns_msgmode = angel_chatmsg_owns_msgmode,
+    .interactive = angel_chatmsg_interactive,
+    .reply = angel_chatmsg_reply,
+    .sender_userid = angel_chatmsg_sender_userid,
+    .color = angel_chatmsg_color,
+    .chat_color = angel_chatmsg_chat_color,
+    .peer_msgmode = angel_chatmsg_peer_msgmode,
+    .peer_key = angel_chatmsg_peer_key,
+    .tab_name = angel_chatmsg_tab_name,
+    .display_name = angel_chatmsg_display_name,
+    .title = angel_chatmsg_title,
+    .find = angel_chatmsg_find,
+    .valid = angel_chatmsg_valid,
+    .rejected = angel_chatmsg_rejected,
+    .from_id = angel_chatmsg_from_id,
+    .sent = angel_chatmsg_sent,
 };
 
 void
 angel_init_hooks(void)
 {
-    chat_register_resolver(&angel_wmsg);
+    chat_register_resolver(&angel_chatmsg);
 }
 
 #else  // !CONFIG_ANGEL

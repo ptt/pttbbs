@@ -3,10 +3,10 @@
 #include "bbs.h"
 
 /* Like UNIX 'write' command, directly write on the target user's screen. */
-int write_message(int uslot, pid_t to_pid, pid_t from_pid, const char *from_id,
-                  const char *text, int msgmode)
+int chatmsg_send(int uslot, pid_t to_pid, pid_t from_pid, const char *from_id,
+                 const char *text, int msgmode)
 {
-    return write_message_full(uslot, to_pid, from_pid, -1, from_id, text, msgmode);
+    return chatmsg_send_full(uslot, to_pid, from_pid, -1, from_id, text, msgmode);
 }
 
 /*
@@ -15,8 +15,8 @@ int write_message(int uslot, pid_t to_pid, pid_t from_pid, const char *from_id,
  * Returns 0 on success, or -1 bad slot, -2 not online, -3 queue full,
  * -4 another pid, -5 not delivered.
  */
-int write_message_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
-                       const char *from_id, const char *text, int msgmode) {
+int chatmsg_send_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
+                      const char *from_id, const char *text, int msgmode) {
     assert(SHM);
     if (!VALID_USHM_ENTRY(uslot))
         return -1;
@@ -32,10 +32,10 @@ int write_message_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
     STRLCPY(to_id, uentp->userid);
     if (!*to_id)
         return -2;
-    int r = ipc_wmsg_send(to_id, pid, (uint32_t)uentp->uid, 0, from_id,
-                          from_pid > 0 ? from_pid : pid, from_uslot, msgmode,
-                          text ? text : "");
+    int r = ipc_chatmsg_send(to_id, pid, (uint32_t)uentp->uid, 0, from_id,
+                             from_pid > 0 ? from_pid : pid, from_uslot, msgmode,
+                             text ? text : "");
     if (r >= 0)
         return 0;
-    return (r == IPC_WMSG_OFFLINE || r == IPC_WMSG_FULL) ? r : -5;
+    return (r == IPC_CHATMSG_OFFLINE || r == IPC_CHATMSG_FULL) ? r : -5;
 }

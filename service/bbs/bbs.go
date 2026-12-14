@@ -225,7 +225,7 @@ func (c *SHMClient) IsAlohaSvcEnabled() bool {
 	return C.is_aloha_svc_enabled() != 0
 }
 
-// SendAlohaMessage sends an Aloha notification wmsg to a target online session in SHM
+// SendAlohaMessage sends an Aloha notification chatmsg to a target online session in SHM
 var alohaMu sync.Mutex
 
 func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID string) error {

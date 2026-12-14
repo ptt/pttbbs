@@ -57,7 +57,7 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define MONITOR         23
 #define PAGE            24
 #define TQUERY          25
-#define TALK            26
+#define CHATMSG         26      /* chat message UI (was TALK) */
 #define EDITPLAN        27      /* user menu */
 #define EDITSIG         28
 #define VOTING          29
@@ -167,7 +167,7 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define AUTHOR_PREV     (RS_AUTHOR)
 
 #define SIG_PK          0
-#define SIG_TALK        1
+// #define SIG_TALK     1       // talk is the chat message UI now
 #define SIG_GOMO        3
 #define SIG_CHC         4
 #define SIG_DARK        5
@@ -176,30 +176,30 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define SIG_CONN6	8
 
 /* talk.c ¤¤ªº¼Ò¦¡ */
-#define WMSG_GENERAL        0
-#define WMSG_PREEDIT        1
-#define WMSG_ALOHA          2
-#define WMSG_CONFIRM        4
-#define WMSG_ANGEL          5
-#define WMSG_ANSWER         6
-#define WMSG_CONFIRM_ANGEL  7
-#define WMSG_CONFIRM_ANSWER 8
+#define CHATMSG_SEND_GENERAL        0
+#define CHATMSG_SEND_PREEDIT        1
+#define CHATMSG_SEND_ALOHA          2
+#define CHATMSG_SEND_CONFIRM        4
+#define CHATMSG_SEND_ANGEL          5
+#define CHATMSG_SEND_ANSWER         6
+#define CHATMSG_SEND_CONFIRM_ANGEL  7
+#define CHATMSG_SEND_CONFIRM_ANSWER 8
 
 /* chat.c, talk.c: pager modes, who may send messages and game requests */
-#define WMSG_OFF		(0)	/* nobody */
-#define WMSG_ON		(1)	/* everybody but the reject list */
+#define CHATMSG_OFF		(0)	/* nobody */
+#define CHATMSG_ON		(1)	/* everybody but the reject list */
 /* 2 and 3 were DISABLE and ANTIWB; old accounts read them as OFF. */
-#define WMSG_FRIENDONLY	(4)	/* friends only */
+#define CHATMSG_FRIENDONLY	(4)	/* friends only */
 
-#define WMSG_MODES		(5)	/* bound of the stored values */
-#define WMSG_NORMALIZE(m) \
-    ((m) == WMSG_ON || (m) == WMSG_FRIENDONLY ? (m) : WMSG_OFF)
-#define WMSG_NEXT(m) \
-    ((m) == WMSG_ON ? WMSG_FRIENDONLY : \
-     (m) == WMSG_FRIENDONLY ? WMSG_OFF : WMSG_ON)
+#define CHATMSG_MODES		(5)	/* bound of the stored values */
+#define CHATMSG_NORMALIZE(m) \
+    ((m) == CHATMSG_ON || (m) == CHATMSG_FRIENDONLY ? (m) : CHATMSG_OFF)
+#define CHATMSG_NEXT(m) \
+    ((m) == CHATMSG_ON ? CHATMSG_FRIENDONLY : \
+     (m) == CHATMSG_FRIENDONLY ? CHATMSG_OFF : CHATMSG_ON)
 /* Whether a user with pager mode m takes messages and games from us. */
-#define WMSG_ACCEPTS(m, fri_stat) \
-    ((m) == WMSG_ON || ((m) == WMSG_FRIENDONLY && ((fri_stat) & HFM)))
+#define CHATMSG_ACCEPTS(m, fri_stat) \
+    ((m) == CHATMSG_ON || ((m) == CHATMSG_FRIENDONLY && ((fri_stat) & HFM)))
 
 /* stuff.c: show_file */
 #define SHOWFILE_RAW	     (0x00)

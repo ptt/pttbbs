@@ -6,7 +6,6 @@
 #define QCAST   int (*)(const void *, const void *)
 
 static char * const sig_descriptions[] = {
-    [SIG_TALK] = "交談",
     [SIG_GOMO] ="五子棋",
     [SIG_CHC] = "象棋",
 };
@@ -138,7 +137,7 @@ modestring(const userinfo_t * uentp, int simple)
 		ModeTypeTable[uentp->destunum < EDITING ? uentp->destunum :
 			      EDITING]);
 	word = modestr;
-    } else if (!mode && uentp->wbstate == WBSTATE_REPLYING) {
+    } else if (!mode && uentp->chat_state == CHAT_STATE_REPLYING) {
 	if (!simple)
 	    SNPRINTF(modestr, "回應 %s",
 		    isvisible_uid(uentp->destunum) ?
@@ -146,13 +145,13 @@ modestring(const userinfo_t * uentp, int simple)
 	else
 	    SNPRINTF(modestr, "回應呼叫");
     }
-    else if (!mode && uentp->wbstate == WBSTATE_WRITING)
-	SNPRINTF(modestr, "水球準備中");
-    else if (!mode && uentp->wbstate == WBSTATE_HIT) {
+    else if (!mode && uentp->chat_state == CHAT_STATE_WRITING)
+	SNPRINTF(modestr, "傳送訊息中");
+    else if (!mode && uentp->chat_state == CHAT_STATE_HIT) {
 	if (uentp->msgcount <= 1)
-	    SNPRINTF(modestr, "中了水球");
+	    SNPRINTF(modestr, "收到訊息");
 	else
-	    SNPRINTF(modestr, "中%d顆水球", (int)uentp->msgcount);
+	    SNPRINTF(modestr, "收到%d則訊息", (int)uentp->msgcount);
     }
     else if (!mode)
 	return (uentp->destunum == 6) ? uentp->chatid : "發呆中";
@@ -161,7 +160,12 @@ modestring(const userinfo_t * uentp, int simple)
 	return word;
     else if (mode == CHATING && uentp->chatid[0])
 	SNPRINTF(modestr, "%s (%s)", word, uentp->chatid);
-    else if (mode == TALK || mode == M_FIVE || mode == CHC || mode == UMODE_GO
+    else if (mode == CHATMSG) {
+	// destunum: the peer of the tab shown, 0 for none (or an angel).
+	if (!uentp->destunum || !isvisible_uid(uentp->destunum))
+	    return word;
+	SNPRINTF(modestr, "%s %s", word, getuserid(uentp->destunum));
+    } else if (mode == M_FIVE || mode == CHC || mode == UMODE_GO
 	    || mode == DARK || mode == M_CONN6) {
 	if (!isvisible_uid(uentp->destunum))	/* Leeym 對方(紫色)隱形 */
 	    SNPRINTF(modestr, "%s 空氣", word);
@@ -421,16 +425,16 @@ int make_connection_to_somebody(userinfo_t *uin, int sig, int timeout){
 	    ch = vkey();
 	} else { // if (ch == I_TIMEOUT) {
 	    ch = uin->mode;
-	    if (!ch && uin->wbstate == WBSTATE_REPLYING &&
+	    if (!ch && uin->chat_state == CHAT_STATE_REPLYING &&
 		    uin->destunum == currutmp->uid) {
 		bell();
 		outmsg("對方回應中...");
 		refresh();
-	    } else if (ch == EDITING || ch == TALK || ch == CHATING ||
+	    } else if (ch == EDITING || ch == CHATMSG || ch == CHATING ||
 		    ch == PAGE || ch == MAILALL || ch == MONITOR ||
 		    ch == M_FIVE || ch == CHC || ch == M_CONN6 ||
-		    (!ch && (uin->wbstate == WBSTATE_REPLYING ||
-			     uin->wbstate == WBSTATE_WRITING))) {
+		    (!ch && (uin->chat_state == CHAT_STATE_REPLYING ||
+			     uin->chat_state == CHAT_STATE_WRITING))) {
 		vkey_detach();
 		close(sock);
 		currutmp->destunum = 0;
@@ -510,33 +514,37 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
         return;
     }
 
-    if (ch == EDITING || ch == TALK || ch == CHATING || ch == PAGE ||
+    if (!defact) {
+	showplans(uin->userid);
+	getdata(4, 0, "要和對方 (T)水球訊息聊天(F)五子棋(C)象棋(N)取消?[N] ",
+		genbuf, 4, LCECHO);
+    }
+    // Talk is the write UI now; only games page the other side.
+    if (*genbuf == 'y' || *genbuf == 't') {
+	chat_ui_talk(uin);
+	return;
+    }
+    if (*genbuf != 'f' && *genbuf != 'c')
+	return;
+
+    move(5, 0);
+    if (ch == EDITING || ch == CHATMSG || ch == CHATING || ch == PAGE ||
 	ch == MAILALL || ch == MONITOR || ch == M_FIVE || ch == CHC ||
 	ch == CHESSWATCHING  ||
-		(!ch && (uin->wbstate == WBSTATE_REPLYING || uin->wbstate == WBSTATE_WRITING)) ||
+		(!ch && (uin->chat_state == CHAT_STATE_REPLYING || uin->chat_state == CHAT_STATE_WRITING)) ||
 	uin->lockmode == M_FIVE || uin->lockmode == M_CONN6 || uin->lockmode == CHC) {
 	outs("人家在忙啦");
     } else if (!HasUserPerm(PERM_SYSOP) &&
-	       ((fri_stat & HRM) || uin->wmsg == WMSG_OFF)) {
+	       ((fri_stat & HRM) || uin->chatmsg == CHATMSG_OFF)) {
 	outs("對方關掉呼叫器了");
     } else if (!HasUserPerm(PERM_SYSOP) &&
-	       !WMSG_ACCEPTS(uin->wmsg, fri_stat)) {
+	       !CHATMSG_ACCEPTS(uin->chatmsg, fri_stat)) {
 	outs("對方只接受好友的呼叫");
     } else if (!(pid = uin->pid) /* || (kill(pid, 0) == -1) */ ) {
 	//resetutmpent();
 	outs(MSG_USR_LEFT);
     } else {
-	if (!defact) {
-	    showplans(uin->userid);
-	    getdata(4, 0, "要和對方 (T)談天(F)五子棋(C)象棋(N)取消?[N] ",
-                    genbuf, 4, LCECHO);
-	}
-
 	switch (*genbuf) {
-	case 'y':
-	case 't':
-	    sig = SIG_TALK;
-	    break;
 	case 'f':
 	    lockreturn(M_FIVE, LOCK_THIS);
 	    locked = true;
@@ -590,10 +598,8 @@ my_talk(userinfo_t * uin, int fri_stat, char defact)
 	    case SIG_CHC:
 		chc(msgsock, CHESS_MODE_VERSUS);
 		break;
-	    case SIG_TALK:
 	    default:
-		chat_ui_talk(msgsock, currutmp->destunum);
-		setutmpmode(XINFO);
+		close(msgsock);
 		break;
 	    }
 	} else {
@@ -1051,7 +1057,7 @@ userlist_renderer(int idx, PSB_CTX *ctx)
     SNPRINTF(num, "%d ",
              (IS_ENABLED(CONFIG_SHOWUID) && *cx->show_uid) ? uentp->uid : ch);
 
-    pager[0] = (friend & HRM) ? 'X' : pagerchar[uentp->wmsg % 5];
+    pager[0] = (friend & HRM) ? 'X' : pagerchar[uentp->chatmsg % 5];
     pager[1] = (uentp->invisible ? ')' : ' ');
     pager[2] = 0;
 
@@ -1065,7 +1071,7 @@ userlist_renderer(int idx, PSB_CTX *ctx)
                    fcolor[state] ? xuid : uentp->userid,
                    uentp->nickname,
                    descript(*cx->show_mode, uentp,
-                            uentp->wmsg == WMSG_ON && !(friend & HRM),
+                            uentp->chatmsg == CHATMSG_ON && !(friend & HRM),
                             description, sizeof(description)),
                    (IS_ENABLED(CONFIG_SHOWBOARD) && IS_ENABLED(CONFIG_DEBUG) &&
                     *cx->show_board) ? (uentp->brc_id == 0 ? "" :
@@ -1193,7 +1199,7 @@ userlist_broadcast(void)
             for (int uslot = 0; uslot < USHM_SIZE; ++uslot) {
                 userinfo_t *uentp = &SHM->uinfo[uslot];
                 if (uentp->pid && kill(uentp->pid, 0) != -1) {
-                    write_message(uslot, uentp->pid, currpid, cuser.userid, msgbuf, MSGMODE_WRITE);
+                    chatmsg_send(uslot, uentp->pid, currpid, cuser.userid, msgbuf, MSGMODE_WRITE);
                 }
             }
         } else {
@@ -1212,13 +1218,13 @@ userlist_broadcast(void)
                     continue;
                 if (!isvisible_stat(currutmp, uentp, frstate))
                     continue;
-                if (!WMSG_ACCEPTS(uentp->wmsg, frstate))
+                if (!CHATMSG_ACCEPTS(uentp->chatmsg, frstate))
                     continue;
                 if (frstate & HRM)
                     continue;
                 if (kill(uentp->pid, 0) == -1)
                     continue;
-                my_write(uentp->pid, genbuf, uentp->userid, WMSG_PREEDIT, NULL);
+                chatmsg_write(uentp->pid, genbuf, uentp->userid, CHATMSG_SEND_PREEDIT, NULL);
             }
         }
     }
@@ -1616,7 +1622,7 @@ static const cmd_t userlist_cmds[] = {
     { KEY_LEFT, "離開", "離開使用者名單", userlist_cmd_quit, 0, CMD_PRIO_QUIT },
     { 'e', NULL, NULL, userlist_cmd_quit, 0, CMD_PRIO_NONE },
     { 'E', NULL, NULL, userlist_cmd_quit, 0, CMD_PRIO_NONE },
-    { 'w', "丟水球", "發送水球給選取的使用者", userlist_cmd_write, PERM_LOGINOK, CMD_PRIO_HIGH, true },
+    { 'w', "傳送訊息", "傳送訊息給選取的使用者", userlist_cmd_write, PERM_LOGINOK, CMD_PRIO_HIGH, true },
     { 'W', NULL, NULL, userlist_cmd_write, PERM_LOGINOK, CMD_PRIO_NONE, true },
     { 'q', "查詢", "查詢選取的使用者名片檔", userlist_cmd_query, 0, CMD_PRIO_HIGH, true },
     { KEY_RIGHT, "聊天", "邀請選取的使用者聊天", userlist_cmd_talk, PERM_LOGINOK, CMD_PRIO_HIGH, true },
@@ -1669,7 +1675,7 @@ static const cmd_t userlist_cmds[] = {
     { '#', NULL, IS_ENABLED(CONFIG_SHOWPID) ? "顯示使用者 PID" : NULL,
       IS_ENABLED(CONFIG_SHOWPID) ? userlist_cmd_showpid : NULL,
       PERM_SYSOP, CMD_PRIO_NONE },
-    { 'b', "廣播", "發送好友廣播水球", userlist_cmd_broadcast, 0, CMD_PRIO_NORM },
+    { 'b', "廣播", "傳送好友廣播訊息", userlist_cmd_broadcast, 0, CMD_PRIO_NORM },
     { 'B', NULL, NULL, userlist_cmd_broadcast, 0, CMD_PRIO_NONE },
     { 'S', "顯示切換", "切換故鄉/描述/戰績顯示模式", userlist_cmd_showmode, 0, CMD_PRIO_NORM },
     { 'u', "查改資料", "查詢或修改使用者帳號資料", userlist_cmd_edituser, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_LOW, true },
@@ -1689,7 +1695,7 @@ static const cmd_t userlist_cmds[] = {
 
 
     { 'Q', "查指定人", "輸入帳號查詢使用者", userlist_cmd_query_input, 0, CMD_PRIO_NORM, true },
-    { 'l', "回顧水球", "檢視水球歷史記錄", userlist_cmd_review, PERM_LOGINOK, CMD_PRIO_LOW },
+    { 'l', "回顧訊息", "檢視訊息歷史記錄", userlist_cmd_review, PERM_LOGINOK, CMD_PRIO_LOW },
     { 'L', NULL, NULL, userlist_cmd_review, PERM_LOGINOK, CMD_PRIO_NONE },
     { 'p', "呼叫器", "切換呼叫器開關模式", userlist_cmd_pager, PERM_BASIC, CMD_PRIO_NORM },
     { Ctrl('P'), "神諭呼叫", "切換小天使暫停狀態", userlist_cmd_angel_pause, PERM_ANGEL, CMD_PRIO_LOW },
@@ -2070,10 +2076,8 @@ talkreply(void)
 	case SIG_CHC:
 	    chc(a, CHESS_MODE_VERSUS);
 	    break;
-	case SIG_TALK:
 	default:
-	    chat_ui_talk(a, currutmp->destunum);
-	    setutmpmode(XINFO);
+	    close(a);
 	    break;
 	}
     else

@@ -459,7 +459,7 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
 	    .title = "私人投票名單",
 	    .desc_prompt = "投票者描述：",
 	    .max_entries = MAX_FRIEND,
-	    .allow_wmsg = 0,
+	    .allow_chatmsg = 0,
 	    .allow_clean = 1,
 	    .import_fn = NULL,
 	};

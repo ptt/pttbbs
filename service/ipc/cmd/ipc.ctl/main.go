@@ -44,18 +44,18 @@ func run() int {
 		return svcctl.Main(svcctl.Options{Name: "ipc.svc", Socket: *sockPath, Ping: ping}, args[1:])
 	case "ping":
 		err = doPing(*sockPath)
-	case "wmsg":
+	case "chatmsg":
 		if len(args) < 3 {
-			fmt.Fprintf(os.Stderr, "Usage: ipc.ctl wmsg <to_userid> <message>\n")
+			fmt.Fprintf(os.Stderr, "Usage: ipc.ctl chatmsg <to_userid> <message>\n")
 			return 1
 		}
-		err = doWmsg(*sockPath, args[1], args[2])
+		err = doChatMsg(*sockPath, args[1], args[2])
 	case "talk":
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "Usage: ipc.ctl talk <to_userid> [sig]\n")
 			return 1
 		}
-		sig := 1
+		sig := 3
 		if len(args) >= 3 {
 			if s, err := strconv.Atoi(args[2]); err == nil {
 				sig = s
@@ -121,8 +121,8 @@ func printUsage() {
 	fmt.Printf("Usage: ipc.ctl [options] <command> [arguments]\n\n")
 	fmt.Printf("Commands:\n")
 	fmt.Printf("  ping                        Check connectivity to ipc.svc\n")
-	fmt.Printf("  wmsg <to_userid> <msg>      Send a test wmsg\n")
-	fmt.Printf("  talk <to_userid> [sig]      Send a test talk/page request (sig: 1=Talk, 2=Gomo/Urgent, 3=CHC)\n")
+	fmt.Printf("  chatmsg <to_userid> <msg>   Send a test chat message\n")
+	fmt.Printf("  talk <to_userid> [sig]      Send a test talk/page request (sig: 3=Gomoku, 4=CHC)\n")
 	fmt.Printf("  live-pub <topic> <comment>  Publish a live comment to a topic\n")
 	fmt.Printf("  live-sub <topic>            Subscribe and stream live comments for a topic\n")
 	fmt.Printf("  conns                       Query active connections count\n")
@@ -197,7 +197,7 @@ func ping(sockPath string) error {
 	return nil
 }
 
-func doWmsg(sockPath string, toUser, msg string) error {
+func doChatMsg(sockPath string, toUser, msg string) error {
 	conn, err := connect(sockPath)
 	if err != nil {
 		return err
@@ -224,28 +224,28 @@ func doWmsg(sockPath string, toUser, msg string) error {
 	ackBuf := make([]byte, ackHdr.Len)
 	_, _ = io.ReadFull(conn, ackBuf)
 
-	// 2. Send WMSG
-	wmsg := &daemon.WmsgPayload{
+	// 2. Send CHATMSG
+	chatmsg := &daemon.ChatMsgPayload{
 		FromPID:   uint32(os.Getpid()),
 		FromUSlot: 0,
 		MsgMode:   0,
 		Timestamp: uint32(time.Now().Unix()),
 	}
-	copy(wmsg.FromUserID[:], "SYSOP_CTL")
-	copy(wmsg.ToUserID[:], toUser)
-	copy(wmsg.Text[:], msg)
+	copy(chatmsg.FromUserID[:], "SYSOP_CTL")
+	copy(chatmsg.ToUserID[:], toUser)
+	copy(chatmsg.Text[:], msg)
 
-	wmsgEncoded := wmsg.Encode()
-	wmsgPkt := append((&daemon.Header{
+	chatMsgEncoded := chatmsg.Encode()
+	chatMsgPkt := append((&daemon.Header{
 		Magic:   daemon.IPCMagic,
 		Version: daemon.IPCVersion,
-		Type:    daemon.IPCTypeWmsgSend,
+		Type:    daemon.IPCTypeChatMsgSend,
 		Seq:     2,
-		Len:     uint32(len(wmsgEncoded)),
-	}).Encode(), wmsgEncoded...)
+		Len:     uint32(len(chatMsgEncoded)),
+	}).Encode(), chatMsgEncoded...)
 
-	if _, err := conn.Write(wmsgPkt); err != nil {
-		return fmt.Errorf("Send wmsg error: %w", err)
+	if _, err := conn.Write(chatMsgPkt); err != nil {
+		return fmt.Errorf("Send chatmsg error: %w", err)
 	}
 
 	respHdr, err := daemon.ReadHeader(conn)
@@ -257,7 +257,7 @@ func doWmsg(sockPath string, toUser, msg string) error {
 	_, _ = io.ReadFull(conn, payload)
 	ack, _ := daemon.DecodeAckPayload(payload)
 	if ack.Code == 0 {
-		fmt.Printf("Success: wmsg sent to %s: \"%s\"\n", toUser, msg)
+		fmt.Printf("Success: chatmsg sent to %s: \"%s\"\n", toUser, msg)
 	} else {
 		fmt.Printf("Failed: Code=%d, Message=%s\n", ack.Code, ack.MessageString())
 	}
@@ -575,7 +575,7 @@ func doStatus(sockPath string) error {
 	fmt.Printf("  Active Live topics:    %d\n", stats.ActiveTopics)
 	fmt.Printf("  Active chess games:    %d\n", stats.ActiveChess)
 	fmt.Printf("  XChat bridge clients:  %d (backend: xchatd)\n", stats.ActiveXChat)
-	fmt.Printf("  Total wmsg:           %d\n", stats.TotalWmsg)
+	fmt.Printf("  Total chat messages:   %d\n", stats.TotalChatMsg)
 	fmt.Printf("  Total talk requests:   %d\n", stats.TotalTalk)
 	fmt.Printf("  Total live comments:   %d\n", stats.TotalLive)
 	fmt.Printf("xchat bridge is active on %s (backend: xchatd)\n", xchatSock)

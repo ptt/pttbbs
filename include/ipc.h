@@ -30,9 +30,9 @@ enum {
     IPC_TYPE_STATS_REQ      = 0x0006,   /* Query service stats */
     IPC_TYPE_STATS_RESP     = 0x0007,   /* Service stats response */
 
-    /* 0x0010 - 0x001F: wmsg */
-    IPC_TYPE_WMSG_SEND      = 0x0010,   /* Client -> Service (Send wmsg) */
-    IPC_TYPE_WMSG_DELIVER   = 0x0011,   /* Service -> Target Client (Deliver wmsg) */
+    /* 0x0010 - 0x001F: chatmsg */
+    IPC_TYPE_CHATMSG_SEND   = 0x0010,   /* Client -> Service (Send chatmsg) */
+    IPC_TYPE_CHATMSG_DELIVER = 0x0011,  /* Service -> Target Client (Deliver chatmsg) */
 
     /* 0x0020 - 0x002F: PubSub (Live Post & Channels) */
     IPC_TYPE_SUB            = 0x0020,   /* Client -> Service (Subscribe to topic) */
@@ -82,10 +82,10 @@ typedef struct {
     char     message[64];
 } __attribute__((packed)) ipc_ack_t;
 
-/* wmsg payload (IPC_TYPE_WMSG_SEND, IPC_TYPE_WMSG_DELIVER): the whole
+/* chatmsg payload (IPC_TYPE_CHATMSG_SEND, IPC_TYPE_CHATMSG_DELIVER): the whole
  * message, routed to the session of to_pid (or all sessions of to_userid
  * if to_pid == 0). ipc.svc ACKs immediately once enqueued to the target
- * session (0), or returns IPC_WMSG_OFFLINE / IPC_WMSG_FAILED. */
+ * session (0), or returns IPC_CHATMSG_OFFLINE / IPC_CHATMSG_FAILED. */
 typedef struct {
     char     from_userid[IPC_USERID_SIZE];
     char     to_userid[IPC_USERID_SIZE];
@@ -96,16 +96,16 @@ typedef struct {
     char     text[IPC_TEXT_SIZE];
     uint32_t to_pid;
     uint32_t to_person;
-    uint32_t flags;         /* IPC_WMSG_ALERT */
-} __attribute__((packed)) ipc_wmsg_t;
+    uint32_t flags;         /* IPC_CHATMSG_ALERT */
+} __attribute__((packed)) ipc_chatmsg_t;
 
-#define IPC_WMSG_OFFLINE    (-2)    /* no such session registered */
-#define IPC_WMSG_FULL       (-3)    /* target queue is full */
-#define IPC_WMSG_FAILED     (-5)    /* not delivered */
+#define IPC_CHATMSG_OFFLINE (-2)    /* no such session registered */
+#define IPC_CHATMSG_FULL    (-3)    /* target queue is full */
+#define IPC_CHATMSG_FAILED  (-5)    /* not delivered */
 
-/* ipc_wmsg_t.flags: not a water ball but alerts (ALERT_* in msgmode, no
+/* ipc_chatmsg_t.flags: not a water ball but alerts (ALERT_* in msgmode, no
  * text) for every session of to_userid but from_pid's. */
-#define IPC_WMSG_ALERT      (0x01)
+#define IPC_CHATMSG_ALERT      (0x01)
 
 /* PubSub payload (IPC_TYPE_SUB, IPC_TYPE_UNSUB, IPC_TYPE_PUB, IPC_TYPE_LIVE_COMMENT) */
 typedef struct {
@@ -164,7 +164,7 @@ typedef struct {
     uint32_t active_topics;     /* Active pubsub topics */
     uint32_t active_chess;      /* Active chess games */
     uint32_t active_xchat;      /* Active xchat bridge connections */
-    uint64_t total_wmsg;        /* Total wmsgs routed */
+    uint64_t total_chatmsg;     /* Total chatmsgs routed */
     uint64_t total_talk;        /* Total talk requests routed */
     uint64_t total_live;        /* Total live comments delivered */
     uint32_t uptime_sec;        /* Service uptime in seconds */
@@ -187,9 +187,9 @@ int  ipc_try_reconnect(void);
 int  ipc_check_reconnect(void);
 int  ipc_register(const char *userid, pid_t pid, int uslot);
 int  ipc_has_pending(void);
-int  ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
-                   uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
-                   int msgmode, const char *text);
+int  ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                      uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+                      int msgmode, const char *text);
 int  ipc_alert_send(const char *to_userid, int alert, pid_t from_pid);
 int  ipc_talk_send(const char *to_userid, const char *from_userid,
                    pid_t from_pid, int from_uslot, int sig, int is_urgent);

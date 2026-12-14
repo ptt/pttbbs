@@ -57,7 +57,7 @@ typedef struct userec_t {
     uint8_t     _unused_birth[3]; /* 生日 月日年 */
     uint8_t     over_18;        /* 是否已滿18歲 */
     uint8_t	deprecated_wmsg_ui_type;	/* 呼叫器界面類別,移入 UF_CHAT_OFO */
-    uint8_t	wmsg;		/* 呼叫器狀態 */
+    uint8_t	chatmsg;		/* 呼叫器狀態 */
     uint8_t	invisible;	/* 隱形狀態 */
     uint8_t	u_2fa;		/* 雙重驗證 2FA */
     uint8_t	comment_theme;	/* 留言色彩主題 */
@@ -422,11 +422,11 @@ typedef struct msgque_t {
 #define ANGELPAUSE_REJALL   (2) // reject all requests
 #define ANGELPAUSE_MODES    (3)	// max value, used as (angelpause % ANGELPAUSE_MODES)
 
-// userinfo_t.wbstate values, while mode is 0 (IDLE)
-#define WBSTATE_NONE      (0)
-#define WBSTATE_REPLYING  (1)   // answering a talk request
-#define WBSTATE_HIT       (2)   // showing water balls received
-#define WBSTATE_WRITING   (3)   // writing a water ball
+// userinfo_t.chat_state values, while mode is 0 (IDLE)
+#define CHAT_STATE_NONE      (0)
+#define CHAT_STATE_REPLYING  (1)   // answering a game request
+#define CHAT_STATE_HIT       (2)   // showing chat messages received
+#define CHAT_STATE_WRITING   (3)   // writing a chat message
 
 /* user data in shm */
 /* use GAP to detect and avoid data overflow and overriding */
@@ -471,7 +471,7 @@ typedef struct userinfo_t {
     unsigned char   deprecated_active; /* Deprecated/Unused legacy field; PTT BBS uses pid != 0 */
     unsigned char   invisible;      /* Used by cloaking function in Xyz menu */
     unsigned char   mode;           /* UL/DL, Talk Mode, Chat Mode, ... */
-    unsigned char   wmsg;           /* WMSG_*: who may send water balls */
+    unsigned char   chatmsg;        /* CHATMSG_*: who may send water balls */
     char    _unused5;
     uint16_t _unused_conn6_win;
     time4_t lastact;               /* 上次使用者動的時間 */
@@ -488,7 +488,7 @@ typedef struct userinfo_t {
     unsigned char   deprecated_sockactive;
 
     /* chat */
-    unsigned char   wbstate;        /* WBSTATE_*, shown in the user list */
+    unsigned char   chat_state;     /* CHAT_STATE_*, shown in the user list */
     char    chatid[11];             /* chat id, if in chat mode */
 
     /* games */

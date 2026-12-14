@@ -71,7 +71,7 @@ private:
   int ret_ = SQLITE_OK;
 };
 
-void write_message(int fd, const flatbuffers::DetachedBuffer &buf) {
+void chatmsg_send(int fd, const flatbuffers::DetachedBuffer &buf) {
   size_t len = buf.size();
   // Write header.
   verifydb_message_t rep = {};
@@ -248,12 +248,12 @@ void verifydb_message_handler(const verifydb_message_t *vm, int fd) {
 
   switch (message->message_type()) {
   case VerifyDb::AnyMessage_GetRequest:
-    write_message(fd, verifydb_message_get_request_handler(
+    chatmsg_send(fd, verifydb_message_get_request_handler(
                           message->message_as_GetRequest()));
     break;
 
   case VerifyDb::AnyMessage_PutRequest:
-    write_message(fd, verifydb_message_put_request_handler(
+    chatmsg_send(fd, verifydb_message_put_request_handler(
                           message->message_as_PutRequest()));
     break;
 

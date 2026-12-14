@@ -400,9 +400,9 @@ ipc_register(const char *userid, pid_t pid, int uslot)
 }
 
 int
-ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
-              uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
-              int msgmode, const char *text)
+ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                 uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+                 int msgmode, const char *text)
 {
     if (!to_userid || !*to_userid || !text)
         return -1;
@@ -412,31 +412,31 @@ ipc_wmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
         (ipc_reconnect_enabled() ? ipc_check_reconnect() : ipc_connect()) < 0)
         return -1;
 
-    ipc_wmsg_t wmsg;
-    memset(&wmsg, 0, sizeof(wmsg));
-    STRLCPY(wmsg.to_userid, to_userid);
-    wmsg.to_pid = (uint32_t)to_pid;
-    wmsg.to_person = to_person;
-    wmsg.flags = flags;
+    ipc_chatmsg_t chatmsg;
+    memset(&chatmsg, 0, sizeof(chatmsg));
+    STRLCPY(chatmsg.to_userid, to_userid);
+    chatmsg.to_pid = (uint32_t)to_pid;
+    chatmsg.to_person = to_person;
+    chatmsg.flags = flags;
     if (from_userid)
-        STRLCPY(wmsg.from_userid, from_userid);
-    wmsg.from_pid = (uint32_t)from_pid;
-    wmsg.from_uslot = (int32_t)from_uslot;
-    wmsg.msgmode = msgmode;
-    wmsg.timestamp = (uint32_t)time(NULL);
-    STRLCPY(wmsg.text, text);
+        STRLCPY(chatmsg.from_userid, from_userid);
+    chatmsg.from_pid = (uint32_t)from_pid;
+    chatmsg.from_uslot = (int32_t)from_uslot;
+    chatmsg.msgmode = msgmode;
+    chatmsg.timestamp = (uint32_t)time(NULL);
+    STRLCPY(chatmsg.text, text);
 
     uint32_t seq = ++g_ipc_seq;
     ipc_hdr_t hdr = {
         .magic = IPC_MAGIC,
         .version = IPC_VERSION,
-        .type = IPC_TYPE_WMSG_SEND,
+        .type = IPC_TYPE_CHATMSG_SEND,
         .seq = seq,
-        .len = (uint32_t)sizeof(wmsg),
+        .len = (uint32_t)sizeof(chatmsg),
     };
 
     if (ipc_write_exact(g_ipc_fd, &hdr, sizeof(hdr), 100) != 0 ||
-        ipc_write_exact(g_ipc_fd, &wmsg, sizeof(wmsg), 100) != 0) {
+        ipc_write_exact(g_ipc_fd, &chatmsg, sizeof(chatmsg), 100) != 0) {
         ipc_disconnect();
         return -1;
     }
@@ -456,23 +456,23 @@ ipc_alert_send(const char *to_userid, int alert, pid_t from_pid)
     if (fd < 0)
         return -1;
 
-    ipc_wmsg_t wmsg;
-    memset(&wmsg, 0, sizeof(wmsg));
-    STRLCPY(wmsg.to_userid, to_userid);
-    wmsg.from_pid = (uint32_t)from_pid;
-    wmsg.msgmode = alert;
-    wmsg.timestamp = (uint32_t)time(NULL);
-    wmsg.flags = IPC_WMSG_ALERT;
+    ipc_chatmsg_t chatmsg;
+    memset(&chatmsg, 0, sizeof(chatmsg));
+    STRLCPY(chatmsg.to_userid, to_userid);
+    chatmsg.from_pid = (uint32_t)from_pid;
+    chatmsg.msgmode = alert;
+    chatmsg.timestamp = (uint32_t)time(NULL);
+    chatmsg.flags = IPC_CHATMSG_ALERT;
 
     ipc_hdr_t hdr = {
         .magic = IPC_MAGIC,
         .version = IPC_VERSION,
-        .type = IPC_TYPE_WMSG_SEND,
-        .len = (uint32_t)sizeof(wmsg),
+        .type = IPC_TYPE_CHATMSG_SEND,
+        .len = (uint32_t)sizeof(chatmsg),
     };
     // ipc.svc reads it even after the close; no need to wait for the ACK.
     int r = (ipc_write_exact(fd, &hdr, sizeof(hdr), 100) == 0 &&
-             ipc_write_exact(fd, &wmsg, sizeof(wmsg), 100) == 0) ? 0 : -1;
+             ipc_write_exact(fd, &chatmsg, sizeof(chatmsg), 100) == 0) ? 0 : -1;
     close(fd);
     return r;
 }

@@ -32,9 +32,9 @@ const (
 	IPCTypeStatsReq   uint16 = 0x0006
 	IPCTypeStatsResp  uint16 = 0x0007
 
-	// 0x0010 - 0x001F: wmsg
-	IPCTypeWmsgSend    uint16 = 0x0010
-	IPCTypeWmsgDeliver uint16 = 0x0011
+	// 0x0010 - 0x001F: chatmsg
+	IPCTypeChatMsgSend    uint16 = 0x0010
+	IPCTypeChatMsgDeliver uint16 = 0x0011
 
 	// 0x0020 - 0x002F: PubSub (Live Post & Channels)
 	IPCTypeSub         uint16 = 0x0020
@@ -184,12 +184,12 @@ func (p *AckPayload) MessageString() string {
 	return cstrToString(p.Message[:])
 }
 
-// WmsgPayload is a whole water ball, for the session of ToPID (every
+// ChatMsgPayload is a whole water ball, for the session of ToPID (every
 // session of ToUserID if 0). That session answers the DELIVER with a
-// WmsgResult, relayed as the ACK of the SEND: the unread count once
-// queued, WmsgFull, WmsgOffline, or WmsgFailed without an answer. With
-// ToPID 0 or WmsgNoWait the ACK is 0 once delivered.
-type WmsgPayload struct {
+// ChatMsgResult, relayed as the ACK of the SEND: the unread count once
+// queued, ChatMsgFull, ChatMsgOffline, or ChatMsgFailed without an answer. With
+// ToPID 0 or ChatMsgNoWait the ACK is 0 once delivered.
+type ChatMsgPayload struct {
 	FromUserID [IPCUserIDLen]byte
 	ToUserID   [IPCUserIDLen]byte
 	FromPID    uint32
@@ -202,24 +202,24 @@ type WmsgPayload struct {
 	Flags      uint32
 }
 
-const WmsgPayloadSize = 16 + 16 + 4 + 4 + 4 + 4 + 128 + 4 + 4 + 4 // 188 bytes
+const ChatMsgPayloadSize = 16 + 16 + 4 + 4 + 4 + 4 + 128 + 4 + 4 + 4 // 188 bytes
 
-// The ACK codes of IPCTypeWmsgSend besides 0, as write_message_full's.
+// The ACK codes of IPCTypeChatMsgSend besides 0, as chatmsg_send_full's.
 const (
-	WmsgOffline int32 = -2 // no such session registered
-	WmsgFull    int32 = -3 // target queue is full
-	WmsgFailed  int32 = -5 // not delivered
+	ChatMsgOffline int32 = -2 // no such session registered
+	ChatMsgFull    int32 = -3 // target queue is full
+	ChatMsgFailed  int32 = -5 // not delivered
 )
 
-// WmsgAlert in Flags: alerts (ALERT_* in MsgMode) rather than a water ball;
-// routed as one.
-const WmsgAlert uint32 = 0x01
+// ChatMsgAlert in Flags: alerts (ALERT_* in MsgMode) rather than a chat
+// message; routed as one.
+const ChatMsgAlert uint32 = 0x01
 
-func DecodeWmsgPayload(data []byte) (*WmsgPayload, error) {
-	if len(data) < WmsgPayloadSize {
-		return nil, fmt.Errorf("payload too short for wmsg: %d bytes (need %d)", len(data), WmsgPayloadSize)
+func DecodeChatMsgPayload(data []byte) (*ChatMsgPayload, error) {
+	if len(data) < ChatMsgPayloadSize {
+		return nil, fmt.Errorf("payload too short for chatmsg: %d bytes (need %d)", len(data), ChatMsgPayloadSize)
 	}
-	p := &WmsgPayload{}
+	p := &ChatMsgPayload{}
 	copy(p.FromUserID[:], data[0:16])
 	copy(p.ToUserID[:], data[16:32])
 	p.FromPID = binary.LittleEndian.Uint32(data[32:36])
@@ -233,8 +233,8 @@ func DecodeWmsgPayload(data []byte) (*WmsgPayload, error) {
 	return p, nil
 }
 
-func (p *WmsgPayload) Encode() []byte {
-	buf := make([]byte, WmsgPayloadSize)
+func (p *ChatMsgPayload) Encode() []byte {
+	buf := make([]byte, ChatMsgPayloadSize)
 	copy(buf[0:16], p.FromUserID[:])
 	copy(buf[16:32], p.ToUserID[:])
 	binary.LittleEndian.PutUint32(buf[32:36], p.FromPID)
@@ -248,15 +248,15 @@ func (p *WmsgPayload) Encode() []byte {
 	return buf
 }
 
-func (p *WmsgPayload) FromUserIDString() string {
+func (p *ChatMsgPayload) FromUserIDString() string {
 	return cstrToString(p.FromUserID[:])
 }
 
-func (p *WmsgPayload) ToUserIDString() string {
+func (p *ChatMsgPayload) ToUserIDString() string {
 	return cstrToString(p.ToUserID[:])
 }
 
-func (p *WmsgPayload) TextString() string {
+func (p *ChatMsgPayload) TextString() string {
 	return cstrToString(p.Text[:])
 }
 
@@ -440,7 +440,7 @@ type StatsPayload struct {
 	ActiveTopics    uint32
 	ActiveChess     uint32
 	ActiveXChat     uint32
-	TotalWmsg       uint64
+	TotalChatMsg    uint64
 	TotalTalk       uint64
 	TotalLive       uint64
 	UptimeSec       uint32
@@ -455,7 +455,7 @@ func (s *StatsPayload) Encode() []byte {
 	binary.LittleEndian.PutUint32(buf[12:16], s.ActiveTopics)
 	binary.LittleEndian.PutUint32(buf[16:20], s.ActiveChess)
 	binary.LittleEndian.PutUint32(buf[20:24], s.ActiveXChat)
-	binary.LittleEndian.PutUint64(buf[24:32], s.TotalWmsg)
+	binary.LittleEndian.PutUint64(buf[24:32], s.TotalChatMsg)
 	binary.LittleEndian.PutUint64(buf[32:40], s.TotalTalk)
 	binary.LittleEndian.PutUint64(buf[40:48], s.TotalLive)
 	binary.LittleEndian.PutUint32(buf[48:52], s.UptimeSec)
@@ -474,7 +474,7 @@ func DecodeStatsPayload(data []byte) (*StatsPayload, error) {
 		ActiveTopics:    binary.LittleEndian.Uint32(data[12:16]),
 		ActiveChess:     binary.LittleEndian.Uint32(data[16:20]),
 		ActiveXChat:     binary.LittleEndian.Uint32(data[20:24]),
-		TotalWmsg:       binary.LittleEndian.Uint64(data[24:32]),
+		TotalChatMsg:    binary.LittleEndian.Uint64(data[24:32]),
 		TotalTalk:       binary.LittleEndian.Uint64(data[32:40]),
 		TotalLive:       binary.LittleEndian.Uint64(data[40:48]),
 		UptimeSec:       binary.LittleEndian.Uint32(data[48:52]),

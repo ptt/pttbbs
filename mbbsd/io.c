@@ -378,7 +378,7 @@ vkey_set_ipc_handler(vkey_ipc_handler_t handler)
 }
 
 /* Re-sync the IPC fd we poll on with the IPC client library, which owns the
- * connection. Any library call (ipc_sub, ipc_wmsg_send, a failed reconnect
+ * connection. Any library call (ipc_sub, ipc_chatmsg_send, a failed reconnect
  * registration...) may close the socket via ipc_disconnect(); polling the
  * stale fd number would make select() fail with EBADF (abort_bbs, kicking the
  * user) or, once the number is reused by another open(), read garbage from an
@@ -406,7 +406,7 @@ vkey_process_ipc(void)
         return 0;
 
     int result = 0;
-    // For the handlers (e.g. the time shown with a wmsg), once for the batch.
+    // For the handlers (e.g. the time shown with a chatmsg), once for the batch.
     syncnow();
     for (int i = 0; i < VKEY_IPC_MAX_BATCH; i++) {
         int fd = vkey_sync_ipc();
@@ -465,9 +465,9 @@ vkey_take_event(void)
         ctx->ev_pending &= ~VKEY_EV_PUBSUB;
         return I_EV_PUBSUB;
     }
-    if (ev & VKEY_EV_WMSG) {
-        ctx->ev_pending &= ~VKEY_EV_WMSG;
-        return I_EV_WMSG;
+    if (ev & VKEY_EV_CHATMSG) {
+        ctx->ev_pending &= ~VKEY_EV_CHATMSG;
+        return I_EV_CHATMSG;
     }
     return 0;
 }
@@ -506,7 +506,7 @@ vkey_decode(VBUF *inbuf, int raw_ch)
  * - vkey events (I_EV_*) are never requested, so never delivered here.
  * - I_OTHERDATA: the attached fd (talk/chat/chess peer) is detached while
  *   waiting, so its data stays queued in the socket for the owner of the fd
- *   to read afterwards (same as the wmsg reply modal). Merely ignoring
+ *   to read afterwards (same as the chatmsg reply modal). Merely ignoring
  *   it would busy-loop, since the unread fd stays readable.
  */
 int

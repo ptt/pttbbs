@@ -273,7 +273,7 @@
 
 
 #ifndef MAX_MSGS
-#define MAX_MSGS          (10)           /* 水球(熱訊)忍耐上限 */
+#define MAX_MSGS          (10)           /* 訊息忍耐上限 */
 #endif
 
 #ifndef MAX_ADBANNER
@@ -408,7 +408,7 @@
 #define DAILY_POST_MIN_MONEY (0)
 #endif
 
-/* 從使用者名單丟水球後暫停幾秒 */
+/* 從使用者名單傳送訊息後暫停幾秒 */
 #ifndef USERLIST_WRITE_DELAY
 #define USERLIST_WRITE_DELAY (0)
 #endif
@@ -497,7 +497,7 @@
 #endif
 
 #ifndef MAX_REVIEW
-#define MAX_REVIEW        (7)           /* 最多水球回顧 */
+#define MAX_REVIEW        (7)           /* 最多訊息回顧 */
 #endif
 
 #ifndef NUMVIEWFILE

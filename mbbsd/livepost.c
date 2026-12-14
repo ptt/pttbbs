@@ -7,7 +7,7 @@
 // Pressing 'v' in the post reader shows the last page and leaves the pager;
 // read_post() then runs live_run(), which owns the screen: new comments of
 // the article (IPC PubSub) are printed below the last page and scrolled up
-// once the screen is full, with a dedicated status bar. wmsg received
+// once the screen is full, with a dedicated status bar. chatmsg received
 // meanwhile are put in the same stream (instead of a modal popup that the
 // status bar would overwrite). 'q'/'Q' or LEFT leaves live mode.
 ////////////////////////////////////////////////////////////////////////////
@@ -16,7 +16,7 @@
 #define LIVE_CATCHUP_MAX        (16 * 1024) // max bytes of missed comments to replay
 #define LIVE_STATUS_REFRESH_MS  1000
 #define LIVE_TIMER_MAX_SEC      (8 * 60 * 60)   // timer range: +/- 8 hours
-#define LIVE_EVENTS             (VKEY_EV_PUBSUB | VKEY_EV_WMSG)
+#define LIVE_EVENTS             (VKEY_EV_PUBSUB | VKEY_EV_CHATMSG)
 
 // After a user opened the same article this many times in a row within
 // LIVE_AUTO_PROMPT_SECS (likely re-entering to refresh new comments), offer
@@ -157,7 +157,7 @@ typedef struct {
     off_t   synced;     // file bytes already on screen (0: unknown)
     bool    countdown;  // timer is negative: counting down to the event
     comment_ctx_t cmt;  // state of the new format comment being printed
-    unsigned wmsg_seq;  // wmsg history already shown (wmsg_history_seq)
+    unsigned chatmsg_seq;  // chatmsg history already shown (chat_history_seq)
 } live_view_t;
 
 /* Move to the row for the next line, scrolling once the screen is full. */
@@ -314,13 +314,13 @@ live_flush(live_view_t *v)
     }
 }
 
-/* wmsg received since the last call: print them like comments. */
+/* chatmsg received since the last call: print them like comments. */
 static void
-live_flush_wmsg(live_view_t *v)
+live_flush_chatmsg(live_view_t *v)
 {
     char buf[ANSILINELEN];
 
-    while (chat_history_next(&v->wmsg_seq, buf, sizeof(buf))) {
+    while (chat_history_next(&v->chatmsg_seq, buf, sizeof(buf))) {
         live_next_row(v);
         outs(buf);
         outs(ANSI_RESET);
@@ -424,8 +424,8 @@ live_run(const live_ctx_t *live, const char *fpath,
     v.row = rows;
     v.synced = shown;
     v.cmt = live->cmt;
-    /* Only wmsg from now on; they are not modal while we are here. */
-    v.wmsg_seq = chat_history_seq();
+    /* Only chatmsg from now on; they are not modal while we are here. */
+    v.chatmsg_seq = chat_history_seq();
     chat_set_nonmodal(true);
     syncnow();
     v.start = now;
@@ -447,8 +447,8 @@ live_run(const live_ctx_t *live, const char *fpath,
             live_flush(&v);
             break;
 
-        case I_EV_WMSG:
-            live_flush_wmsg(&v);
+        case I_EV_CHATMSG:
+            live_flush_chatmsg(&v);
             break;
 
         case EOF:

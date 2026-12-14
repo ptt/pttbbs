@@ -196,7 +196,7 @@ int is_aloha_svc_enabled(void) {
 int send_aloha_message(int sid, pid_t to_pid, pid_t from_pid, const char *from_id) {
     time4_t now = time4(NULL);
     AUTO_STR(msg, "<<上站通知>> -- 我來啦! [%s]", Cdatelite4(&now));
-    return write_message(sid, to_pid, from_pid, from_id, msg, MSGMODE_ALOHA);
+    return chatmsg_send(sid, to_pid, from_pid, from_id, msg, MSGMODE_ALOHA);
 }
 
 /* Deregister the session from friend.svc. Peers' friend_online[] entries are

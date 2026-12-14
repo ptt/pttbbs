@@ -32,7 +32,7 @@ void del_file(char *userid)
 		bof_actor_t sys = { .name = "[備.忘.錄]" };
 		bof_create_private_message_t req = {
 		    .recipient = userid, .bbs_file = log_filename,
-		    .bbs_title = "熱線記錄", .bbs_creator = "",
+		    .bbs_title = "訊息記錄", .bbs_creator = "",
 		    .bbs_filemode = FILE_READ,
 		};
 		if (bof_create_private_message(&sys, &req, NULL) == BOF_OK)

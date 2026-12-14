@@ -137,7 +137,7 @@ func (c *Client) SendAck(seq uint32, code int32, msg string) error {
 type Stats struct {
 	TotalClients      int64
 	ActiveClients     int64
-	TotalWmsgSent     int64
+	TotalChatMsgSent  int64
 	TotalTalkReqs     int64
 	TotalLiveComments int64
 	TotalPublishes    int64
@@ -180,13 +180,13 @@ func IsSocketOccupied(socketPath string) bool {
 
 func NewService(socketPath string, opts ...ServiceOption) (*Service, error) {
 	s := &Service{
-		socketPath:  socketPath,
-		clients:     make(map[*Client]struct{}),
-		byUser:      make(map[string][]*Client),
-		byPid:       make(map[uint32]*Client),
-		topics:      make(map[TopicKey]map[*Client]struct{}),
-		startTime: time.Now(),
-		stopChan:  make(chan struct{}),
+		socketPath: socketPath,
+		clients:    make(map[*Client]struct{}),
+		byUser:     make(map[string][]*Client),
+		byPid:      make(map[uint32]*Client),
+		topics:     make(map[TopicKey]map[*Client]struct{}),
+		startTime:  time.Now(),
+		stopChan:   make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -406,19 +406,19 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 		}
 		return client.Send(respHdr, payload)
 
-	case IPCTypeWmsgSend:
-		wmsg, err := DecodeWmsgPayload(payload)
+	case IPCTypeChatMsgSend:
+		chatmsg, err := DecodeChatMsgPayload(payload)
 		if err != nil {
-			_ = client.SendAck(hdr.Seq, -1, "invalid wmsg payload")
+			_ = client.SendAck(hdr.Seq, -1, "invalid chatmsg payload")
 			return err
 		}
 
 		// The session of ToPID alone; every session of the user if 0.
-		targetUser := strings.ToLower(wmsg.ToUserIDString())
+		targetUser := strings.ToLower(chatmsg.ToUserIDString())
 		var targetList []*Client
 		s.mu.RLock()
-		if wmsg.ToPID != 0 {
-			if c := s.byPid[wmsg.ToPID]; c != nil && c.userid == targetUser {
+		if chatmsg.ToPID != 0 {
+			if c := s.byPid[chatmsg.ToPID]; c != nil && c.userid == targetUser {
 				targetList = []*Client{c}
 			}
 		} else {
@@ -429,26 +429,26 @@ func (s *Service) dispatch(client *Client, hdr *Header, payload []byte) error {
 		// Never log the text, nor more of the sender than given (angels).
 		if len(targetList) == 0 {
 			if s.verbose > 0 {
-				log.Printf("[ipc.svc] WMSG_SEND: %s (pid %d) not connected", wmsg.ToUserIDString(), wmsg.ToPID)
+				log.Printf("[ipc.svc] CHATMSG_SEND: %s (pid %d) not connected", chatmsg.ToUserIDString(), chatmsg.ToPID)
 			}
-			return client.SendAck(hdr.Seq, WmsgOffline, "target not online")
+			return client.SendAck(hdr.Seq, ChatMsgOffline, "target not online")
 		}
 
 		deliverPkt := EncodePacket(&Header{
 			Magic:   IPCMagic,
 			Version: IPCVersion,
-			Type:    IPCTypeWmsgDeliver,
+			Type:    IPCTypeChatMsgDeliver,
 			Seq:     hdr.Seq,
-		}, payload[:WmsgPayloadSize])
+		}, payload[:ChatMsgPayloadSize])
 		delivered := fanout(targetList, deliverPkt)
 		if s.verbose > 0 {
-			log.Printf("[ipc.svc] WMSG_DELIVER: %s -> %s (pid %d, %d sessions)",
-				wmsg.FromUserIDString(), wmsg.ToUserIDString(), wmsg.ToPID, delivered)
+			log.Printf("[ipc.svc] CHATMSG_DELIVER: %s -> %s (pid %d, %d sessions)",
+				chatmsg.FromUserIDString(), chatmsg.ToUserIDString(), chatmsg.ToPID, delivered)
 		}
 		if delivered == 0 {
-			return client.SendAck(hdr.Seq, WmsgFailed, "not delivered")
+			return client.SendAck(hdr.Seq, ChatMsgFailed, "not delivered")
 		}
-		atomic.AddInt64(&s.stats.TotalWmsgSent, 1)
+		atomic.AddInt64(&s.stats.TotalChatMsgSent, 1)
 		return client.SendAck(hdr.Seq, 0, "delivered")
 
 	case IPCTypeTalkReq:
@@ -658,7 +658,7 @@ func (s *Service) removeClient(c *Client) {
 	c.topics = make(map[TopicKey]struct{})
 }
 
-func (s *Service) GetStats() (onlineUsers int, activeTopics int, wmsgSent int64, talkReqs int64, liveComments int64, chatRooms int, chatUsers int) {
+func (s *Service) GetStats() (onlineUsers int, activeTopics int, chatMsgSent int64, talkReqs int64, liveComments int64, chatRooms int, chatUsers int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -667,7 +667,7 @@ func (s *Service) GetStats() (onlineUsers int, activeTopics int, wmsgSent int64,
 		cRooms, cUsers = s.xchatServer.GetStats()
 	}
 
-	return len(s.byUser), len(s.topics), atomic.LoadInt64(&s.stats.TotalWmsgSent), atomic.LoadInt64(&s.stats.TotalTalkReqs), atomic.LoadInt64(&s.stats.TotalLiveComments), cRooms, cUsers
+	return len(s.byUser), len(s.topics), atomic.LoadInt64(&s.stats.TotalChatMsgSent), atomic.LoadInt64(&s.stats.TotalTalkReqs), atomic.LoadInt64(&s.stats.TotalLiveComments), cRooms, cUsers
 }
 
 func (s *Service) GetChessStats() (activeGames int, totalMoves int64) {
@@ -707,7 +707,7 @@ func (s *Service) StatsPayload() *StatsPayload {
 		ActiveTopics:    uint32(len(s.topics)),
 		ActiveChess:     uint32(activeChess),
 		ActiveXChat:     uint32(activeXChat),
-		TotalWmsg:       uint64(atomic.LoadInt64(&s.stats.TotalWmsgSent)),
+		TotalChatMsg:    uint64(atomic.LoadInt64(&s.stats.TotalChatMsgSent)),
 		TotalTalk:       uint64(atomic.LoadInt64(&s.stats.TotalTalkReqs)),
 		TotalLive:       uint64(atomic.LoadInt64(&s.stats.TotalLiveComments)),
 		UptimeSec:       uptime,

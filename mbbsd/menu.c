@@ -1021,8 +1021,8 @@ static const menuitem_t angelmenu[] GCC_UNUSED = {
 static const menuitem_t talklist[] = {
     {t_users, 0,            "Users         線上使用者列表"},
     {t_query, 0,            "Query         查詢網友"},
-    // PERM_PAGE - 水球都要 PERM_LOGIN 了
-    // 沒道理可以 talk 不能水球。
+    // PERM_PAGE - 訊息都要 PERM_LOGIN 了
+    // 沒道理可以 talk 不能傳訊息。
     {t_talk, PERM_LOGINOK,  "Talk          找人聊聊"},
     // PERM_CHAT 非 login 也有，會有人用此吵別人。
     {t_chat, PERM_LOGINOK,  "Chat          多人聊天室"},
@@ -1039,7 +1039,7 @@ static const menuitem_t talklist[] = {
 	.default_enter = 'L',
     },
 #endif
-    {chat_show_log, 0,          "Display       顯示上幾次熱訊"},
+    {chat_show_log, 0,          "Display       顯示訊息記錄"},
     {NULL, 0, NULL}
 };
 

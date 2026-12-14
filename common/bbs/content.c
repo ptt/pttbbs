@@ -11,7 +11,7 @@
 
 static const char * const kind_names[] = {
     [CONTENT_KIND_COMMENT] = "comment",
-    [CONTENT_KIND_WMSG]    = "wmsg",
+    [CONTENT_KIND_CHATMSG] = "chatmsg",
     [CONTENT_KIND_TITLE]   = "title",
     [CONTENT_KIND_POST]    = "post",
     [CONTENT_KIND_MAIL]    = "mail",

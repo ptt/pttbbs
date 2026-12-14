@@ -1,13 +1,14 @@
 /*
- * chat.c - Unified Chat Module (write, talk, chatroom)
+ * chat.c - Unified Chat Module (chat messages, chatroom)
  *
- * Consolidates the three real-time chat message types under one storage model
- * (tmp/<pid>/chat_<key>) and one full-screen CCW window UI:
- *   - WRITE_MSG    (UI: write)    - instant messages / waterballs
- *   - TALK_MSG     (UI: talk)     - 1-on-1 interactive dialog
- *   - CHATROOM_MSG (UI: chatroom) - multi-user chatroom (xchatd)
+ * One storage model (tmp/<pid>/chat_<key>) and one full-screen CCW window
+ * UI for the real-time chats:
+ *   - CHAT_MSG     (UI: chat message) - 1:1 chat messages (chatmsg, water balls)
+ *   - CHATROOM_MSG (UI: chatroom)     - multi-user chatroom (xchatd)
+ * talk opens the chat message UI on one peer; it has no socket session
+ * (the paging handshake is left to the games).
  *
- * Based on Common Chat Window (CCW) by Hung-Te Lin (piaip) and wmsg.c.
+ * Based on Common Chat Window (CCW) by Hung-Te Lin (piaip) and chat.c.
  */
 
 #include "bbs.h"
@@ -19,14 +20,13 @@
 /* ------------------------------------------------------------------------- */
 
 /* Match comment length: 60 chars + NUL (also fits HH:MM userid: msg in 80 cols). */
-#define WMSG_INPUT_SIZE     (61)
+#define CHAT_INPUT_SIZE     (61)
 
-#define PROMPT_STD          "丟%s:"
-#define PROMPT_VERIFY       "丟%s: %s [Y/n]: "
+#define PROMPT_STD          "傳給%s:"
+#define PROMPT_VERIFY       "傳給%s: %s [Y/n]: "
 #define ERR_TARGET_NOT_ONLINE "對方已不在站上了。"
 
-#define CHAT_CAP_WRITE      "訊息對話"
-#define CHAT_CAP_TALK       "交談"
+#define CHAT_CAP_MESSAGE    "聊天訊息"
 #define CHAT_CAP_CHAT       "聊天室"
 #define CHAT_CAP_CHATROOM   "聊天室"
 
@@ -39,13 +39,10 @@
 #define CCW_STOP_LINE       (t_lines - 3)
 
 #define CHAT_ID_LEN         (8)
+#define CHAT_CMD_PREFIX     '/'
 #define CHAT_ROOM_LEN       (IDLEN)
 #define CHAT_TOPIC_LEN      (48)
 
-#define TALK_CMD_PREFIX     '/'
-#define TALK_CMD_PREFIX_STR "/"
-#define TALK_CMD_BYE        "bye"
-#define TALK_CMD_HELP       "help"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0x00
@@ -92,12 +89,12 @@ resolver_by_msgmode(int msgmode)
 }
 
 static inline int
-wmsg_flag_to_msgmode(int flag)
+chatmsg_flag_to_msgmode(int flag)
 {
     const chat_resolver_t *r = resolver_by_flag(flag);
     if (r)
         return r->flag_msgmode(flag);
-    return flag == WMSG_ALOHA ? MSGMODE_ALOHA : MSGMODE_WRITE;
+    return flag == CHATMSG_SEND_ALOHA ? MSGMODE_ALOHA : MSGMODE_WRITE;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -159,7 +156,7 @@ chat_store_path(const char *key, char *path, size_t sz)
     scratch_path(path, sz, fname);
 }
 
-static unsigned chat_write_seq = 0;
+static unsigned chat_msg_seq = 0;
 
 static int
 chat_store_append(const char *key, const chat_rec_t *rec)
@@ -172,8 +169,44 @@ chat_store_append(const char *key, const chat_rec_t *rec)
     size_t n = fwrite(rec, sizeof(*rec), 1, fp);
     fclose(fp);
     if (n == 1 && strcmp(key, CHAT_KEY_ALL) == 0)
-        chat_write_seq++;
+        chat_msg_seq++;
     return n == 1 ? 0 : -1;
+}
+
+/* chat_<key>.mark: the record count already mailed by Ctrl-S. */
+static void
+chat_mark_path(const char *key, char *path, size_t sz)
+{
+    char fname[CHAT_KEY_SIZE + 16];
+    snprintf(fname, sizeof(fname), "chat_%s.mark", key);
+    scratch_path(path, sz, fname);
+}
+
+static int
+chat_mark_get(const char *key)
+{
+    char path[PATHLEN];
+    int n = 0;
+    chat_mark_path(key, path, sizeof(path));
+    FILE *fp = fopen(path, "r");
+    if (fp) {
+        if (fscanf(fp, "%d", &n) != 1 || n < 0)
+            n = 0;
+        fclose(fp);
+    }
+    return n;
+}
+
+static void
+chat_mark_set(const char *key, int n)
+{
+    char path[PATHLEN];
+    chat_mark_path(key, path, sizeof(path));
+    FILE *fp = fopen(path, "w");
+    if (fp) {
+        fprintf(fp, "%d\n", n);
+        fclose(fp);
+    }
 }
 
 static void
@@ -181,6 +214,8 @@ chat_store_clear(const char *key)
 {
     char path[PATHLEN];
     chat_store_path(key, path, sizeof(path));
+    unlink(path);
+    chat_mark_path(key, path, sizeof(path));
     unlink(path);
 }
 
@@ -217,24 +252,24 @@ chat_store_read(const char *key, int start_idx, chat_rec_t *out, int max_n)
 static void
 chat_format_rec_text(const chat_rec_t *rec, char *buf, size_t sz)
 {
-    time4_t ts = rec->ts ? rec->ts : now;
+    time_t ts = rec->published ? rec->published : time4_to_time(now);
     if (rec->type == CHATROOM_MSG || (rec->flags & CHAT_REC_SYSTEM)) {
-        snprintf(buf, sz, "%s", rec->text);
+        snprintf(buf, sz, "%s", rec->content);
     } else if (rec->flags & CHAT_REC_OUTGOING) {
-        if (rec->target[0])
+        if (rec->recipient[0])
             snprintf(buf, sz, "[%s] To %s: %s",
-                     Cdatelite4(&ts), rec->target, rec->text);
+                     Cdatelite(ts), rec->recipient, rec->content);
         else
             snprintf(buf, sz, "[%s] %s: %s",
-                     Cdatelite4(&ts), cuser.userid, rec->text);
+                     Cdatelite(ts), cuser.userid, rec->content);
     } else {
         snprintf(buf, sz, "[%s] %s: %s",
-                 Cdatelite4(&ts), rec->sender, rec->text);
+                 Cdatelite(ts), rec->creator, rec->content);
     }
 }
 
 static int
-chat_store_export_text(const char *key, const char *out_fpath,
+chat_store_export_text(const char *key, int start, const char *out_fpath,
                        const char *header_line)
 {
     char src_path[PATHLEN];
@@ -242,6 +277,11 @@ chat_store_export_text(const char *key, const char *out_fpath,
     FILE *in = fopen(src_path, "rb");
     if (!in)
         return -1;
+    if (start > 0 &&
+        fseeko(in, (off_t)start * (off_t)sizeof(chat_rec_t), SEEK_SET) != 0) {
+        fclose(in);
+        return -1;
+    }
     FILE *out = fopen(out_fpath, "w");
     if (!out) {
         fclose(in);
@@ -270,7 +310,7 @@ chat_log_close_prompt(const char *key, const char *header_line,
 {
     char tmp_fpath[PATHLEN];
     scratch_path(tmp_fpath, sizeof(tmp_fpath), "chat_export");
-    if (chat_store_export_text(key, tmp_fpath, header_line) < 0)
+    if (chat_store_export_text(key, 0, tmp_fpath, header_line) < 0)
         return 0;
 
     more(tmp_fpath, NA);
@@ -319,24 +359,23 @@ typedef struct chat_peer_t {
     pid_t   pid;
     int     uslot;
     int     msgmode;
-    time4_t last_ts;
     int     unread;
 } chat_peer_t;
 
 static chat_peer_t *chat_peers = NULL;
 static int chat_peer_count = 0;
 
-/* Non-modal WRITE_MSG state (used by livepost.c and write UI) */
+/* Non-modal chat message state (used by livepost.c and the message UI) */
 static bool     chat_nonmodal = false;
-static bool     in_write_ui = false;
-static bool     in_write_alert = false;
-static char     active_write_key[CHAT_KEY_SIZE] = "";
-static char     last_write_key[CHAT_KEY_SIZE] = "";
+static bool     in_msg_ui = false;
+static bool     in_msg_alert = false;
+static char     active_msg_key[CHAT_KEY_SIZE] = "";
+static char     last_msg_key[CHAT_KEY_SIZE] = "";
 static char     last_incoming_key[CHAT_KEY_SIZE] = "";
 
 static chat_peer_t *
 chat_peer_touch(const char *key, const char *userid, pid_t pid,
-                int uslot, int msgmode, time4_t ts, bool is_incoming)
+                int uslot, int msgmode, bool is_incoming)
 {
     if (!chat_peers) {
         chat_peers = (chat_peer_t *)calloc(CHAT_MAX_PEERS, sizeof(chat_peer_t));
@@ -378,12 +417,11 @@ chat_peer_touch(const char *key, const char *userid, pid_t pid,
         entry.uslot = uslot;
     if (msgmode > 0)
         entry.msgmode = msgmode;
-    entry.last_ts = ts;
     if (is_incoming) {
         STRLCPY(last_incoming_key, key);
-        bool viewing = in_write_ui &&
-                       (strcmp(active_write_key, CHAT_KEY_ALL) == 0 ||
-                        strcmp(active_write_key, key) == 0);
+        bool viewing = in_msg_ui &&
+                       (strcmp(active_msg_key, CHAT_KEY_ALL) == 0 ||
+                        strcmp(active_msg_key, key) == 0);
         if (!viewing)
             entry.unread++;
     }
@@ -404,11 +442,11 @@ chat_peer_tab_name(const chat_peer_t *p, char *buf, size_t sz)
 }
 
 /* ------------------------------------------------------------------------- */
-/* WRITE_MSG Permissions, Formatting, Delivery & Sync Log                    */
+/* CHAT_MSG Permissions, Formatting, Delivery & Sync Log                    */
 /* ------------------------------------------------------------------------- */
 
 int
-can_send_wmsg(void)
+can_send_chatmsg(void)
 {
     if (HasUserPerm(PERM_SYSOP))
         return 1;
@@ -416,19 +454,19 @@ can_send_wmsg(void)
 }
 
 int
-iswritable_stat(const userinfo_t *uentp, int fri_stat)
+chatmsg_writable_stat(const userinfo_t *uentp, int fri_stat)
 {
     if (uentp == currutmp)
         return 0;
     if (HasUserPerm(PERM_SYSOP))
         return 1;
-    if (!can_send_wmsg())
+    if (!can_send_chatmsg())
         return 0;
-    return WMSG_ACCEPTS(uentp->wmsg, fri_stat);
+    return CHATMSG_ACCEPTS(uentp->chatmsg, fri_stat);
 }
 
 static void
-format_write_alert(char *buf, size_t sz, const char *sender,
+format_msg_alert(char *buf, size_t sz, const char *sender,
                    const char *text, int msgmode)
 {
     const chat_resolver_t *r = resolver_by_msgmode(msgmode);
@@ -442,7 +480,7 @@ void
 show_msg(int save, const msgque_t *msg)
 {
     char buf[ANSILINELEN];
-    format_write_alert(buf, sizeof(buf), msg->userid, msg->last_call_in,
+    format_msg_alert(buf, sizeof(buf), msg->userid, msg->last_call_in,
                        msg->msgmode);
     if (!chat_nonmodal)
         outmsg(buf);
@@ -485,7 +523,7 @@ resolve_peer_userinfo(const chat_peer_t *p)
 }
 
 static void
-record_incoming_wmsg(const ipc_wmsg_t *w)
+record_incoming_msg(const ipc_chatmsg_t *w)
 {
     syncnow();
     int pmode = chat_peer_msgmode(w->msgmode, true);
@@ -495,23 +533,23 @@ record_incoming_wmsg(const ipc_wmsg_t *w)
 
     chat_rec_t rec;
     memset(&rec, 0, sizeof(rec));
-    rec.ts = now;
+    rec.published = time4_to_time(now);
     rec.peer_pid = (pid_t)w->from_pid;
-    rec.type = WRITE_MSG;
+    rec.type = CHAT_MSG;
     rec.flags = CHAT_REC_INCOMING;
     rec.msgmode = (int16_t)w->msgmode;
-    STRLCPY(rec.sender, w->from_userid);
-    STRLCPY(rec.text, w->text);
+    STRLCPY(rec.creator, w->from_userid);
+    STRLCPY(rec.content, w->text);
 
     chat_store_append(CHAT_KEY_ALL, &rec);
     chat_store_append(key, &rec);
 
     chat_peer_touch(key, w->from_userid, (pid_t)w->from_pid, w->from_uslot,
-                    pmode, now, true);
+                    pmode, true);
 
     if (w->msgmode != MSGMODE_ALOHA) {
         char alert[ANSILINELEN], fpath[PATHLEN];
-        format_write_alert(alert, sizeof(alert), w->from_userid, w->text,
+        format_msg_alert(alert, sizeof(alert), w->from_userid, w->text,
                            w->msgmode);
         file_appendf(get_writelog_path(fpath), "%s [%s]\n",
                      alert, Cdatelite4(&now));
@@ -519,7 +557,7 @@ record_incoming_wmsg(const ipc_wmsg_t *w)
 }
 
 static void
-record_outgoing_wmsg(const char *destid, pid_t pid, int uslot,
+record_outgoing_msg(const char *destid, pid_t pid, int uslot,
                      int msgmode, const char *text)
 {
     syncnow();
@@ -529,34 +567,34 @@ record_outgoing_wmsg(const char *destid, pid_t pid, int uslot,
 
     chat_rec_t rec;
     memset(&rec, 0, sizeof(rec));
-    rec.ts = now;
+    rec.published = time4_to_time(now);
     rec.peer_pid = pid;
-    rec.type = WRITE_MSG;
+    rec.type = CHAT_MSG;
     rec.flags = CHAT_REC_OUTGOING;
     rec.msgmode = (int16_t)msgmode;
-    STRLCPY(rec.sender, cuser.userid);
-    STRLCPY(rec.target, destid);
-    STRLCPY(rec.text, text);
+    STRLCPY(rec.creator, cuser.userid);
+    STRLCPY(rec.recipient, destid);
+    STRLCPY(rec.content, text);
 
     chat_store_append(CHAT_KEY_ALL, &rec);
     chat_store_append(key, &rec);
 
-    chat_peer_touch(key, destid, pid, uslot, pmode, now, false);
+    chat_peer_touch(key, destid, pid, uslot, pmode, false);
 }
 
 static void
-my_write_restore_state(unsigned char wb0, unsigned char mode0, int currstat0)
+chatmsg_restore_state(unsigned char cs0, unsigned char mode0, int currstat0)
 {
-    currutmp->wbstate = wb0;
+    currutmp->chat_state = cs0;
     currutmp->mode = mode0;
     currstat = currstat0;
 }
 
 static bool
-my_write_check_wmsg_status(bool quiet_prompt)
+chatmsg_check_own_pager(bool quiet_prompt)
 {
-    switch (currutmp->wmsg) {
-    case WMSG_OFF:
+    switch (currutmp->chatmsg) {
+    case CHATMSG_OFF:
         if (HasUserPerm(PERM_SYSOP | PERM_ACCOUNTS | PERM_BOARDS)) {
             if (!quiet_prompt) {
                 move(1, 0);
@@ -568,11 +606,11 @@ my_write_check_wmsg_status(bool quiet_prompt)
         } else if (!quiet_prompt) {
             if ('n' == vans("您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:"))
                 return false;
-            currutmp->wmsg = WMSG_ON;
+            currutmp->chatmsg = CHATMSG_ON;
         }
         break;
 
-    case WMSG_FRIENDONLY:
+    case CHATMSG_FRIENDONLY:
         if (!quiet_prompt) {
             move(1, 0);
             clrtoeol();
@@ -586,10 +624,10 @@ my_write_check_wmsg_status(bool quiet_prompt)
 }
 
 static bool
-my_write_confirm_send(int flag, const char *destid, const char *msg,
-                      userinfo_t *uin)
+chatmsg_confirm_send(int flag, const char *destid, const char *msg,
+                     userinfo_t *uin)
 {
-    bool is_confirm_needed = (flag == WMSG_GENERAL || flag == WMSG_CONFIRM ||
+    bool is_confirm_needed = (flag == CHATMSG_SEND_GENERAL || flag == CHATMSG_SEND_CONFIRM ||
                               resolver_by_flag(flag));
 
     if (is_confirm_needed && uin && *uin->userid) {
@@ -608,8 +646,8 @@ my_write_confirm_send(int flag, const char *destid, const char *msg,
 }
 
 static bool
-my_write_validate_recipient(int flag, const char *destid,
-                            const userinfo_t *uin)
+chatmsg_validate_recipient(int flag, const char *destid,
+                           const userinfo_t *uin)
 {
     if (!uin || !*uin->userid)
         return false;
@@ -620,7 +658,7 @@ my_write_validate_recipient(int flag, const char *destid,
 }
 
 static bool
-my_write_log_to_file(const char *destid, const char *msg)
+chatmsg_log_to_file(const char *destid, const char *msg)
 {
     char fpath[PATHLEN];
     if (file_appendf(get_writelog_path(fpath), "To %s: %s [%s]\n",
@@ -632,9 +670,9 @@ my_write_log_to_file(const char *destid, const char *msg)
 }
 
 static bool
-my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
+chatmsg_is_rejected(int flag, userinfo_t *uin, int fri_stat)
 {
-    if (flag == WMSG_ALOHA)
+    if (flag == CHATMSG_SEND_ALOHA)
         return false;
     const chat_resolver_t *r = resolver_by_flag(flag);
     if (r)
@@ -645,16 +683,16 @@ my_write_is_rejected(int flag, userinfo_t *uin, int fri_stat)
     // reply (Ctrl-R) to their earlier water ball comes here too.
     if (fri_stat & HRM)
         return true;
-    return !WMSG_ACCEPTS(uin->wmsg, fri_stat);
+    return !CHATMSG_ACCEPTS(uin->chatmsg, fri_stat);
 }
 
 /*
- * Core WRITE_MSG delivery. Returns 0 on success, <0 on error.
+ * Core CHAT_MSG delivery. Returns 0 on success, <0 on error.
  * If errbuf is provided, writes a human-readable error message instead of
- * calling outmsg() directly (used by the full-screen write UI).
+ * calling outmsg() directly (used by the full-screen message UI).
  */
 static int
-chat_write_deliver(int flag, const char *destid, const char *msg,
+chat_msg_deliver(int flag, const char *destid, const char *msg,
                    userinfo_t *uin, char *errbuf, size_t errsz)
 {
     if (!uin) {
@@ -673,19 +711,19 @@ chat_write_deliver(int flag, const char *destid, const char *msg,
     char from_id[IDLEN + 1];
     const chat_resolver_t *r = resolver_by_flag(flag);
     /* Fail closed so an angel reply never falls back to cuser.userid. */
-    if (!r && (flag == WMSG_ANSWER || flag == WMSG_CONFIRM_ANSWER))
-        return IPC_WMSG_FAILED;
+    if (!r && (flag == CHATMSG_SEND_ANSWER || flag == CHATMSG_SEND_CONFIRM_ANSWER))
+        return IPC_CHATMSG_FAILED;
     if (r)
         r->from_id(flag, from_id, sizeof(from_id));
     else
         STRLCPY(from_id, cuser.userid);
 
     int my_slot = currutmp ? get_utmp_slot(currutmp) : -1;
-    int msgmode = wmsg_flag_to_msgmode(flag);
-    int res = write_message_full(uslot, uin->pid, currpid, my_slot,
-                                 from_id, msg, msgmode);
+    int msgmode = chatmsg_flag_to_msgmode(flag);
+    int res = chatmsg_send_full(uslot, uin->pid, currpid, my_slot,
+                                from_id, msg, msgmode);
 
-    if (flag == WMSG_ALOHA)
+    if (flag == CHATMSG_SEND_ALOHA)
         return res;
 
     if (r)
@@ -698,7 +736,7 @@ chat_write_deliver(int flag, const char *destid, const char *msg,
         else if (res == -3)
             emsg = "糟糕! 對方不行了! (收到太多訊息) @_@";
         else
-            emsg = "糟糕! 沒打中! ~>_<~";
+            emsg = "糟糕! 沒送到! ~>_<~";
         if (errbuf)
             strlcpy(errbuf, emsg, errsz);
         else
@@ -707,16 +745,16 @@ chat_write_deliver(int flag, const char *destid, const char *msg,
         return res;
     }
 
-    record_outgoing_wmsg(destid, uin->pid, uslot, msgmode, msg);
+    record_outgoing_msg(destid, uin->pid, uslot, msgmode, msg);
 
     if (!errbuf)
-        outmsg(ANSI_COLOR(1;33;44) "訊息砸過去了! " ANSI_COLOR(37) "*^o^*" ANSI_RESET);
+        outmsg(ANSI_COLOR(1;33;44) "訊息送出去了! " ANSI_COLOR(37) "*^o^*" ANSI_RESET);
     return 0;
 }
 
 int
-my_write(pid_t pid, const char *prompt, const char *id, int flag,
-         userinfo_t *puin)
+chatmsg_write(pid_t pid, const char *prompt, const char *id, int flag,
+              userinfo_t *puin)
 {
     userinfo_t *uin = puin;
     const chat_resolver_t *r = resolver_by_flag(flag);
@@ -728,7 +766,7 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
     char destid[IDLEN + 1];
     STRLCPY(destid, id ? id : "");
 
-    bool is_interactive = (flag == WMSG_GENERAL || (r && r->interactive(flag)));
+    bool is_interactive = (flag == CHATMSG_SEND_GENERAL || (r && r->interactive(flag)));
 
     if (is_interactive &&
         !ipc_is_connected() && ipc_check_reconnect() < 0) {
@@ -741,26 +779,26 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
         return 0;
     }
 
-    if (is_interactive && content_precheck(CONTENT_KIND_WMSG, destid))
+    if (is_interactive && content_precheck(CONTENT_KIND_CHATMSG, destid))
         return 0;
 
     int currstat0 = currstat;
-    unsigned char wb0 = currutmp->wbstate;
+    unsigned char cs0 = currutmp->chat_state;
     unsigned char mode0 = currutmp->mode;
 
     currutmp->mode = 0;
-    currutmp->wbstate = WBSTATE_WRITING;
+    currutmp->chat_state = CHAT_STATE_WRITING;
     currstat = DBACK;
 
     char msg[STRLEN];
     if (is_interactive) {
-        if (!my_write_check_wmsg_status(false)) {
-            my_write_restore_state(wb0, mode0, currstat0);
+        if (!chatmsg_check_own_pager(false)) {
+            chatmsg_restore_state(cs0, mode0, currstat0);
             return 0;
         }
-        int len = getdata(0, 0, prompt, msg, WMSG_INPUT_SIZE, DOECHO);
+        int len = getdata(0, 0, prompt, msg, CHAT_INPUT_SIZE, DOECHO);
         if (!len) {
-            my_write_restore_state(wb0, mode0, currstat0);
+            chatmsg_restore_state(cs0, mode0, currstat0);
             return 0;
         }
     } else {
@@ -769,51 +807,51 @@ my_write(pid_t pid, const char *prompt, const char *id, int flag,
 
     strip_control_sequence(msg, msg);
 
-    if (!my_write_confirm_send(flag, destid, msg, uin)) {
-        my_write_restore_state(wb0, mode0, currstat0);
+    if (!chatmsg_confirm_send(flag, destid, msg, uin)) {
+        chatmsg_restore_state(cs0, mode0, currstat0);
         return 0;
     }
 
-    if (!my_write_validate_recipient(flag, destid, uin)) {
+    if (!chatmsg_validate_recipient(flag, destid, uin)) {
         bell();
         vmsg(ERR_TARGET_NOT_ONLINE);
-        my_write_restore_state(wb0, mode0, currstat0);
+        chatmsg_restore_state(cs0, mode0, currstat0);
         return 0;
     }
 
     int fri_stat = friend_stat(currutmp, uin);
 
-    if (content_check(CONTENT_KIND_WMSG, destid,
+    if (content_check(CONTENT_KIND_CHATMSG, destid,
                       (fri_stat & HFM) ? CONTENT_F_FRIEND : 0, 0, NULL, NULL,
                       msg)) {
-        my_write_restore_state(wb0, mode0, currstat0);
+        chatmsg_restore_state(cs0, mode0, currstat0);
         return 0;
     }
 
-    if (flag != WMSG_ALOHA) {
-        if (!my_write_log_to_file(destid, msg)) {
-            my_write_restore_state(wb0, mode0, currstat0);
+    if (flag != CHATMSG_SEND_ALOHA) {
+        if (!chatmsg_log_to_file(destid, msg)) {
+            chatmsg_restore_state(cs0, mode0, currstat0);
             return 0;
         }
     }
 
-    if (my_write_is_rejected(flag, uin, fri_stat)) {
+    if (chatmsg_is_rejected(flag, uin, fri_stat)) {
         outmsg(ANSI_COLOR(1;33;41) "糟糕! 對方拒收了! " ANSI_COLOR(37) "~>_<~" ANSI_RESET);
     } else {
-        chat_write_deliver(flag, destid, msg, uin, NULL, 0);
+        chat_msg_deliver(flag, destid, msg, uin, NULL, 0);
     }
 
     clrtoeol();
-    my_write_restore_state(wb0, mode0, currstat0);
+    chatmsg_restore_state(cs0, mode0, currstat0);
     return 1;
 }
 
 int
 call_in(const userinfo_t *uentp, int fri_stat)
 {
-    if (iswritable_stat(uentp, fri_stat)) {
-        my_write(uentp->pid, TEMPFORMAT(STRLEN, PROMPT_STD, uentp->userid),
-                 uentp->userid, WMSG_GENERAL, NULL);
+    if (chatmsg_writable_stat(uentp, fri_stat)) {
+        chatmsg_write(uentp->pid, TEMPFORMAT(STRLEN, PROMPT_STD, uentp->userid),
+                      uentp->userid, CHATMSG_SEND_GENERAL, NULL);
         return 1;
     }
     return 0;
@@ -822,7 +860,7 @@ call_in(const userinfo_t *uentp, int fri_stat)
 int
 chat_toggle_mode(void)
 {
-    currutmp->wmsg = WMSG_NEXT(currutmp->wmsg);
+    currutmp->chatmsg = CHATMSG_NEXT(currutmp->chatmsg);
     return 0;
 }
 
@@ -843,7 +881,7 @@ chat_show_log(void)
     getdata(b_lines - 1, 0, "清除(C) 存入信箱(M) 保留(R) (C/M/R)?[R]",
             ans, sizeof(ans), LCECHO);
     if (*ans == 'm') {
-        if (mail_send_file(cuser.userid, "熱線記錄", fpath, "[備.忘.錄]") == 0)
+        if (mail_send_file(cuser.userid, "訊息記錄", fpath, "[備.忘.錄]") == 0)
             unlink(fpath);
         else
             vmsg("信箱儲存失敗。");
@@ -859,7 +897,7 @@ chat_show_log(void)
 }
 
 /* ------------------------------------------------------------------------- */
-/* Request Handlers (write_request, talk_request, IPC delivery, non-modal)   */
+/* Request Handlers (talk_request, IPC delivery, non-modal)                  */
 /* ------------------------------------------------------------------------- */
 
 void
@@ -877,15 +915,15 @@ talk_request(int sig GCC_UNUSED)
         refresh();
     } else {
         unsigned char   mode0 = currutmp->mode;
-        unsigned char   wb0 = currutmp->wbstate;
+        unsigned char   cs0 = currutmp->chat_state;
         screen_backup_t old_screen;
 
         currutmp->mode = 0;
-        currutmp->wbstate = WBSTATE_REPLYING;
+        currutmp->chat_state = CHAT_STATE_REPLYING;
         scr_dump(&old_screen);
         talkreply();
         currutmp->mode = mode0;
-        currutmp->wbstate = wb0;
+        currutmp->chat_state = cs0;
         scr_restore(&old_screen);
     }
     bell();
@@ -900,11 +938,11 @@ chat_queue_clear(void)
 }
 
 static inline int
-can_pop_wmsg_ui(void)
+can_pop_msg_ui(void)
 {
     return currutmp->mode != 0 &&
            cuser.userlevel != 0 &&
-           currutmp->mode != TALK &&
+           currutmp->mode != CHATMSG &&
            currutmp->mode != EDITING &&
            currutmp->mode != CHATING &&
            currutmp->mode != PAGE &&
@@ -924,21 +962,21 @@ chat_set_nonmodal(bool on)
 unsigned
 chat_history_seq(void)
 {
-    return chat_write_seq;
+    return chat_msg_seq;
 }
 
 bool
 chat_history_next(unsigned *seq, char *buf, size_t sz)
 {
-    while (*seq < chat_write_seq) {
+    while (*seq < chat_msg_seq) {
         chat_rec_t rec;
         if (chat_store_read(CHAT_KEY_ALL, (int)*seq, &rec, 1) != 1) {
-            *seq = chat_write_seq;
+            *seq = chat_msg_seq;
             return false;
         }
         (*seq)++;
         if (rec.flags & CHAT_REC_INCOMING) {
-            format_write_alert(buf, sz, rec.sender, rec.text, rec.msgmode);
+            format_msg_alert(buf, sz, rec.creator, rec.content, rec.msgmode);
             return true;
         }
     }
@@ -946,11 +984,11 @@ chat_history_next(unsigned *seq, char *buf, size_t sz)
 }
 
 int
-chat_on_write_deliver(const ipc_wmsg_t *w)
+chat_on_msg_deliver(const ipc_chatmsg_t *w)
 {
     if (!currutmp || !w)
         return 0;
-    if (w->flags & IPC_WMSG_ALERT) {
+    if (w->flags & IPC_CHATMSG_ALERT) {
         // sendalert() already set the sender's own.
         if (w->from_pid != (uint32_t)currpid)
             alerts_add(w->msgmode);
@@ -960,57 +998,57 @@ chat_on_write_deliver(const ipc_wmsg_t *w)
         return 0;
 
     STATINC(STAT_WRITEREQUEST);
-    record_incoming_wmsg(w);
+    record_incoming_msg(w);
 
     if (chat_nonmodal) {
         bell();
-        vkey_post_event(VKEY_EV_WMSG);
+        vkey_post_event(VKEY_EV_CHATMSG);
         return 1;
     }
 
     char buf[ANSILINELEN];
-    format_write_alert(buf, sizeof(buf), w->from_userid, w->text, w->msgmode);
+    format_msg_alert(buf, sizeof(buf), w->from_userid, w->text, w->msgmode);
     outmsg(buf);
     bell();
 
     /* Already sitting in an unacknowledged alert waiting for any user key:
-     * bump our own msgcount (shown as "中N顆水球" in userlist) without
+     * bump our own msgcount (shown as "收到N則訊息" in userlist) without
      * nesting vkey(). */
-    if (in_write_alert) {
+    if (in_msg_alert) {
         if (currutmp->msgcount < 99)
             currutmp->msgcount++;
         refresh();
         return 1;
     }
 
-    if (!can_pop_wmsg_ui()) {
+    if (!can_pop_msg_ui()) {
         refresh();
         return 1;
     }
 
-    unsigned char wb0 = currutmp->wbstate;
+    unsigned char cs0 = currutmp->chat_state;
     int currstat0 = currstat;
     unsigned char mode0 = currutmp->mode;
 
-    in_write_alert = true;
+    in_msg_alert = true;
     currutmp->mode = 0;
-    currutmp->wbstate = WBSTATE_HIT;
+    currutmp->chat_state = CHAT_STATE_HIT;
     currutmp->msgcount = 1;
     currstat = HIT;
 
-    /* Wait for any user input; while idle here, userlist shows "中N顆水球". */
+    /* Wait for any user input; while idle here, userlist shows "收到N則訊息". */
     vkey();
 
     currutmp->msgcount = 0;
-    currutmp->wbstate = wb0;
+    currutmp->chat_state = cs0;
     currutmp->mode = mode0;
     currstat = currstat0;
-    in_write_alert = false;
+    in_msg_alert = false;
     return 1;
 }
 
 /* ------------------------------------------------------------------------- */
-/* Unified Full-Screen Chat Window Engine (write / talk / chatroom)          */
+/* Unified Full-Screen Chat Window Engine (chat message / chatroom)          */
 /* ------------------------------------------------------------------------- */
 
 typedef struct CHAT_UI_CTX {
@@ -1037,12 +1075,12 @@ typedef struct CHAT_UI_CTX {
     /* input */
     const int MAX_INPUT_LEN;
     int  vget_flags;
-    bool exit_on_empty;         /* true for write UI */
-    bool confirm_ctrl_c;        /* true for talk/chatroom */
+    bool exit_on_empty;         /* true for the message UI */
+    bool confirm_ctrl_c;        /* true for chatroom */
 
     /* network & identities */
     int  local_echo;
-    int  fd;                    /* -1 for write UI */
+    int  fd;                    /* -1 for the message UI */
     char *remote_id;
     char *local_id;
 
@@ -1140,27 +1178,27 @@ chat_ui_prompt(CHAT_UI_CTX *ctx)
 static void
 chat_ui_default_render_rec(CHAT_UI_CTX *ctx, const chat_rec_t *rec)
 {
-    time4_t ts = rec->ts ? rec->ts : now;
+    time_t ts = rec->published ? rec->published : time4_to_time(now);
     struct tm tm;
     char tbuf[8];
-    localtime4_r(&ts, &tm);
+    localtime_r(&ts, &tm);
     snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tm.tm_hour, tm.tm_min);
 
     if (rec->flags & CHAT_REC_SYSTEM) {
-        prints(ANSI_COLOR(1;30) "%s " ANSI_RESET "%s", tbuf, rec->text);
+        prints(ANSI_COLOR(1;30) "%s " ANSI_RESET "%s", tbuf, rec->content);
     } else if (rec->flags & CHAT_REC_OUTGOING) {
         bool show_target = (ctx && strcmp(ctx->store_key, CHAT_KEY_ALL) == 0 &&
-                            rec->target[0]);
+                            rec->recipient[0]);
         char disp_target[IDLEN + 16] = "";
         if (show_target) {
             int pmode = chat_peer_msgmode(rec->msgmode, false);
             const chat_resolver_t *r = resolver_by_msgmode(pmode);
             if (r && r->display_name)
-                r->display_name(pmode, rec->target, disp_target, sizeof(disp_target));
+                r->display_name(pmode, rec->recipient, disp_target, sizeof(disp_target));
             else
-                STRLCPY(disp_target, rec->target);
+                STRLCPY(disp_target, rec->recipient);
         }
-        int w = (int)stream_width(rec->text) + 6; /* " HH:MM" */
+        int w = (int)stream_width(rec->content) + 6; /* " HH:MM" */
         if (show_target)
             w += 2 + (int)stream_width(disp_target) + 2; /* "→target: " */
         int col = t_columns - 1 - w;
@@ -1177,29 +1215,29 @@ chat_ui_default_render_rec(CHAT_UI_CTX *ctx, const chat_rec_t *rec)
             outs(": ");
         }
         outs(ANSI_COLOR(1;37));
-        outs(rec->text);
+        outs(rec->content);
         prints(ANSI_COLOR(1;30) " %s" ANSI_RESET, tbuf);
     } else {
         int pmode = chat_peer_msgmode(rec->msgmode, true);
         const chat_resolver_t *r = resolver_by_msgmode(pmode);
         char disp_sender[IDLEN + 16];
         if (r && r->display_name)
-            r->display_name(pmode, rec->sender, disp_sender, sizeof(disp_sender));
+            r->display_name(pmode, rec->creator, disp_sender, sizeof(disp_sender));
         else
-            STRLCPY(disp_sender, rec->sender);
+            STRLCPY(disp_sender, rec->creator);
 
         if (ctx && ctx->rendering_selected) {
             outs(ANSI_COLOR(7));
-            prints("%s %s: %s", tbuf, disp_sender, rec->text);
+            prints("%s %s: %s", tbuf, disp_sender, rec->content);
             outs(ANSI_RESET);
         } else {
-            const char *color = (rec->type == WRITE_MSG && r && r->chat_color)
+            const char *color = (rec->type == CHAT_MSG && r && r->chat_color)
                                     ? r->chat_color(pmode) : NULL;
             prints(ANSI_COLOR(1;30) "%s ", tbuf);
             outs(color ? color : ANSI_COLOR(1;33));
             outs(disp_sender);
             outs(": " ANSI_RESET);
-            outs(rec->text);
+            outs(rec->content);
             outs(ANSI_RESET);
         }
     }
@@ -1286,10 +1324,10 @@ chat_ui_print_sysmsg(CHAT_UI_CTX *ctx, const char *text, bool store)
 {
     chat_rec_t rec;
     memset(&rec, 0, sizeof(rec));
-    rec.ts = now;
+    rec.published = time4_to_time(now);
     rec.type = (uint8_t)ctx->type;
     rec.flags = CHAT_REC_SYSTEM | (store ? 0 : CHAT_REC_TRANSIENT);
-    STRLCPY(rec.text, text);
+    STRLCPY(rec.content, text);
 
     if (ctx->store_key[0])
         chat_store_append(ctx->store_key, &rec);
@@ -1312,6 +1350,11 @@ chat_ui_reset_scr(CHAT_UI_CTX *ctx)
 static void
 chat_ui_scroll(CHAT_UI_CTX *ctx, int delta)
 {
+    /* /clear only cleared the screen: scrolling back shows it all again. */
+    bool unclear = (delta > 0 && ctx->view_floor > 0);
+    if (unclear)
+        ctx->view_floor = 0;
+
     int total = chat_store_count(ctx->store_key);
     int floor = ctx->view_floor;
     if (floor < 0)
@@ -1328,7 +1371,7 @@ chat_ui_scroll(CHAT_UI_CTX *ctx, int delta)
     if (next > max_off)
         next = max_off;
 
-    if (next == ctx->scroll_offset)
+    if (next == ctx->scroll_offset && !unclear)
         return;
 
     int y, x;
@@ -1337,6 +1380,56 @@ chat_ui_scroll(CHAT_UI_CTX *ctx, int delta)
     chat_ui_separators(ctx);
     chat_ui_redraw_history(ctx);
     move(y, x);
+}
+
+/* Ctrl-S: mail what came since the last Ctrl-S (/clear or not) to ourselves. */
+static void
+chat_ui_save_mail(CHAT_UI_CTX *ctx)
+{
+    if (!ctx->store_key[0])
+        return;
+    int total = chat_store_count(ctx->store_key);
+    int start = chat_mark_get(ctx->store_key);
+    if (start > total)
+        start = 0;
+    /* Transient notices (help, our own "saved") don't count as new. */
+    bool any = false;
+    chat_rec_t rec;
+    for (int i = start; !any && i < total; i++)
+        any = chat_store_read(ctx->store_key, i, &rec, 1) == 1 &&
+              !(rec.flags & CHAT_REC_TRANSIENT);
+    if (!any) {
+        chat_ui_print_sysmsg(ctx, "◆ 上次存檔後沒有新的對話。", false);
+        return;
+    }
+
+    char name[IDLEN + 16] = "", subj[STRLEN], header[STRLEN];
+    if (ctx->type == CHATROOM_MSG) {
+        snprintf(subj, sizeof(subj), CHAT_CAP_CHATROOM "記錄 [%s]",
+                 ctx->remote_id ? ctx->remote_id : "");
+    } else {
+        for (int i = 0; i < chat_peer_count; i++) {
+            if (strcmp(chat_peers[i].key, ctx->store_key) == 0) {
+                chat_peer_tab_name(&chat_peers[i], name, sizeof(name));
+                break;
+            }
+        }
+        snprintf(subj, sizeof(subj), CHAT_CAP_MESSAGE "記錄 (%s)",
+                 name[0] ? name : "全部");
+    }
+    syncnow();
+    snprintf(header, sizeof(header), "[%s] %s", Cdatelite4(&now), subj);
+
+    char fpath[PATHLEN];
+    scratch_path(fpath, sizeof(fpath), "chat_export");
+    int r = chat_store_export_text(ctx->store_key, start, fpath, header);
+    if (r == 0)
+        r = mail_send_file(cuser.userid, subj, fpath, "[備.忘.錄]");
+    unlink(fpath);
+    if (r == 0)
+        chat_mark_set(ctx->store_key, total);
+    chat_ui_print_sysmsg(ctx, r == 0 ? "◆ 對話內容已存入信箱。" :
+                                       "◆ 錯誤: 無法存入信箱。", false);
 }
 
 static int
@@ -1363,6 +1456,10 @@ chat_ui_vgetcb_peek(int key, VGET_RUNTIME *prt, void *instance)
 
     case KEY_PGDN:
         chat_ui_scroll(ctx, -page);
+        return VGETCB_NEXT;
+
+    case Ctrl('S'):
+        chat_ui_save_mail(ctx);
         return VGETCB_NEXT;
 
     case Ctrl('C'):
@@ -1442,17 +1539,17 @@ chat_ui_run(CHAT_UI_CTX *ctx)
 }
 
 /* ------------------------------------------------------------------------- */
-/* UI 1: write (WRITE_MSG) - Full-Screen Multi-Peer Waterball Window         */
+/* UI 1: chat message (CHAT_MSG) - Full-Screen Multi-Peer Window            */
 /* ------------------------------------------------------------------------- */
 
-typedef struct chat_write_ext_t {
+typedef struct chat_msg_ext_t {
     int      tab_idx;           /* 0 = _all, 1..chat_peer_count = peer */
     char     selected_key[CHAT_KEY_SIZE]; /* Ctrl-R selected peer in [all] */
     bool     ofo_selecting;     /* UF_CHAT_OFO: picking the target, not typing */
-} chat_write_ext_t;
+} chat_msg_ext_t;
 
 static chat_peer_t *
-write_ui_active_peer(const chat_write_ext_t *ext)
+msg_ui_active_peer(const chat_msg_ext_t *ext)
 {
     if (chat_peer_count <= 0)
         return NULL;
@@ -1470,46 +1567,63 @@ write_ui_active_peer(const chat_write_ext_t *ext)
     return &chat_peers[ext->tab_idx - 1];
 }
 
-static void
-write_ui_sync_tab(CHAT_UI_CTX *ctx)
+/* The uid shown with CHATMSG in the user list; never an angel's. */
+static int
+msg_ui_peer_uid(const chat_peer_t *p)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    if (!p || !p->userid[0] || resolver_by_msgmode(p->msgmode))
+        return 0;
+    return searchuser(p->userid, NULL);
+}
+
+static void
+msg_ui_sync_tab(CHAT_UI_CTX *ctx)
+{
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     if (ext->tab_idx > chat_peer_count)
         ext->tab_idx = chat_peer_count;
     if (ext->tab_idx <= 0) {
         STRLCPY(ctx->store_key, CHAT_KEY_ALL);
-        STRLCPY(active_write_key, CHAT_KEY_ALL);
+        STRLCPY(active_msg_key, CHAT_KEY_ALL);
     } else {
         chat_peer_t *p = &chat_peers[ext->tab_idx - 1];
         p->unread = 0;
         STRLCPY(ctx->store_key, p->key);
-        STRLCPY(active_write_key, p->key);
+        STRLCPY(active_msg_key, p->key);
     }
+    currutmp->destunum = ext->tab_idx > 0 ?
+        msg_ui_peer_uid(&chat_peers[ext->tab_idx - 1]) : 0;
+    ctx->view_floor = 0;
     ctx->scroll_offset = 0;
     ctx->selected_idx = -1;
     ext->selected_key[0] = '\0';
 }
 
 static void
-write_ui_header(CHAT_UI_CTX *ctx)
+msg_ui_header(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     char right[64];
     if (ext->tab_idx <= 0) {
-        snprintf(right, sizeof(right), "全部訊息 (%d 位對象)", chat_peer_count);
+        snprintf(right, sizeof(right), "%s → 全部 (%d 位對象)",
+                 cuser.userid, chat_peer_count);
     } else {
         chat_peer_t *p = &chat_peers[ext->tab_idx - 1];
-        char name[IDLEN + 16];
-        chat_peer_tab_name(p, name, sizeof(name));
-        snprintf(right, sizeof(right), "%s", name);
+        const chat_resolver_t *r = resolver_by_msgmode(p->msgmode);
+        if (!r || !r->title ||
+            !r->title(p->msgmode, p->userid, right, sizeof(right))) {
+            char name[IDLEN + 16];
+            chat_peer_tab_name(p, name, sizeof(name));
+            snprintf(right, sizeof(right), "%s → %s", cuser.userid, name);
+        }
     }
-    vs_draw_hdr2(CHAT_CAP_WRITE, right);
+    vs_draw_hdr2(CHAT_CAP_MESSAGE, right);
 }
 
 static void
-write_ui_top_bar(CHAT_UI_CTX *ctx)
+msg_ui_top_bar(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     int col = 0;
 
     /* Tab 0: 全部 */
@@ -1542,23 +1656,23 @@ write_ui_top_bar(CHAT_UI_CTX *ctx)
 }
 
 static void
-write_ui_footer(CHAT_UI_CTX *ctx)
+msg_ui_footer(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     if (ext->ofo_selecting) {
-        vs_footer(CHAT_CAP_WRITE,
+        vs_footer(CHAT_CAP_MESSAGE,
                   " (^R/↓)下一位 (^T/↑)上一位 (Enter)開始輸入\t(←/^C)離開 ");
         return;
     }
-    vs_footer(CHAT_CAP_WRITE,
+    vs_footer(CHAT_CAP_MESSAGE,
               " (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明\t(^C/空行)離開 ");
 }
 
 static void
-write_ui_prompt(CHAT_UI_CTX *ctx)
+msg_ui_prompt(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
-    chat_peer_t *p = write_ui_active_peer(ext);
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
+    chat_peer_t *p = msg_ui_active_peer(ext);
     if (!p) {
         outs("無對話對象: ");
         return;
@@ -1574,22 +1688,22 @@ write_ui_prompt(CHAT_UI_CTX *ctx)
 }
 
 static void
-write_ui_switch_tab(CHAT_UI_CTX *ctx, int delta)
+msg_ui_switch_tab(CHAT_UI_CTX *ctx, int delta)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     int total_tabs = chat_peer_count + 1;
     if (total_tabs <= 1)
         return;
     ext->tab_idx = (ext->tab_idx + delta + total_tabs) % total_tabs;
-    write_ui_sync_tab(ctx);
+    msg_ui_sync_tab(ctx);
     ctx->reset_scr = 1;
     ctx->abort_vget = 1;
 }
 
 static void
-write_ui_handle_incoming(CHAT_UI_CTX *ctx)
+msg_ui_handle_incoming(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
 
     /* Preserve selected peer across MRU reorder if we were on a specific peer */
     char prev_key[CHAT_KEY_SIZE];
@@ -1610,7 +1724,7 @@ write_ui_handle_incoming(CHAT_UI_CTX *ctx)
     chat_ui_header(ctx);
     move(1, 0);
     clrtoeol();
-    write_ui_top_bar(ctx);
+    msg_ui_top_bar(ctx);
 
     /* If we are at the bottom, display newly arrived records for active view */
     bool active_updated = false;
@@ -1623,7 +1737,7 @@ write_ui_handle_incoming(CHAT_UI_CTX *ctx)
     }
 
     /* When viewing a specific peer tab and a message arrives from another tab,
-     * show the standard 1-line write alert at the bottom without switching. */
+     * show the standard 1-line alert at the bottom without switching. */
     if (!active_updated && ext->tab_idx > 0 && last_incoming_key[0] &&
         strcmp(last_incoming_key, ctx->store_key) != 0) {
         int n = chat_store_count(last_incoming_key);
@@ -1631,7 +1745,7 @@ write_ui_handle_incoming(CHAT_UI_CTX *ctx)
         if (n > 0 && chat_store_read(last_incoming_key, n - 1, &rec, 1) == 1 &&
             (rec.flags & CHAT_REC_INCOMING)) {
             char alert[ANSILINELEN];
-            format_write_alert(alert, sizeof(alert), rec.sender, rec.text,
+            format_msg_alert(alert, sizeof(alert), rec.creator, rec.content,
                                rec.msgmode);
             outmsg(alert);
         }
@@ -1646,9 +1760,9 @@ write_ui_handle_incoming(CHAT_UI_CTX *ctx)
 }
 
 static void
-write_ui_select_prev_incoming(CHAT_UI_CTX *ctx)
+msg_ui_select_prev_incoming(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     int total = chat_store_count(CHAT_KEY_ALL);
     if (total <= 0)
         return;
@@ -1673,7 +1787,7 @@ write_ui_select_prev_incoming(CHAT_UI_CTX *ctx)
 
     ctx->selected_idx = found;
     chat_make_peer_key(chat_peer_msgmode(rec.msgmode, true),
-                       rec.sender, rec.peer_pid,
+                       rec.creator, rec.peer_pid,
                        ext->selected_key, sizeof(ext->selected_key));
 
     int max_rows = CCW_STOP_LINE - CCW_INIT_LINE;
@@ -1699,22 +1813,22 @@ write_ui_select_prev_incoming(CHAT_UI_CTX *ctx)
 }
 
 static void
-write_ui_ofo_switch(CHAT_UI_CTX *ctx, int delta)
+msg_ui_ofo_switch(CHAT_UI_CTX *ctx, int delta)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     if (chat_peer_count <= 0)
         return;
     int i = ext->tab_idx > 0 ? ext->tab_idx - 1 : 0;
     ext->tab_idx = (i + delta + chat_peer_count) % chat_peer_count + 1;
-    write_ui_sync_tab(ctx);
+    msg_ui_sync_tab(ctx);
     ctx->reset_scr = 1;
     ctx->abort_vget = 1;
 }
 
 static void
-write_ui_ofo_done(CHAT_UI_CTX *ctx)
+msg_ui_ofo_done(CHAT_UI_CTX *ctx)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
     int y, x;
     ext->ofo_selecting = false;
     getyx(&y, &x);
@@ -1724,17 +1838,17 @@ write_ui_ofo_done(CHAT_UI_CTX *ctx)
 
 /* Like the old OFO UI: ^R and arrows pick the peer, Enter starts typing. */
 static int
-write_ui_ofo_peek_key(CHAT_UI_CTX *ctx, int key)
+msg_ui_ofo_peek_key(CHAT_UI_CTX *ctx, int key)
 {
     switch (key) {
     case Ctrl('R'):
     case KEY_DOWN:
-        write_ui_ofo_switch(ctx, 1);
+        msg_ui_ofo_switch(ctx, 1);
         return 1;
 
     case Ctrl('T'):
     case KEY_UP:
-        write_ui_ofo_switch(ctx, -1);
+        msg_ui_ofo_switch(ctx, -1);
         return 1;
 
     case KEY_LEFT:
@@ -1742,36 +1856,36 @@ write_ui_ofo_peek_key(CHAT_UI_CTX *ctx, int key)
         return 1;
 
     case KEY_ENTER:
-        write_ui_ofo_done(ctx);
+        msg_ui_ofo_done(ctx);
         return ctx->input_empty;
     }
     if (vkey_isprint(key))
-        write_ui_ofo_done(ctx);
+        msg_ui_ofo_done(ctx);
     return 0;
 }
 
 static int
-write_ui_peek_key(CHAT_UI_CTX *ctx, int key)
+msg_ui_peek_key(CHAT_UI_CTX *ctx, int key)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
-    if (ext->ofo_selecting && key != I_EV_WMSG &&
-        write_ui_ofo_peek_key(ctx, key))
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
+    if (ext->ofo_selecting && key != I_EV_CHATMSG &&
+        msg_ui_ofo_peek_key(ctx, key))
         return 1;
 
     switch (key) {
-    case I_EV_WMSG:
-        write_ui_handle_incoming(ctx);
+    case I_EV_CHATMSG:
+        msg_ui_handle_incoming(ctx);
         return 1;
 
     case Ctrl('R'):
         if (ext->tab_idx <= 0) {
-            write_ui_select_prev_incoming(ctx);
+            msg_ui_select_prev_incoming(ctx);
         } else if (last_incoming_key[0]) {
             for (int i = 0; i < chat_peer_count; i++) {
                 if (strcmp(chat_peers[i].key, last_incoming_key) == 0) {
                     if (ext->tab_idx != i + 1) {
                         ext->tab_idx = i + 1;
-                        write_ui_sync_tab(ctx);
+                        msg_ui_sync_tab(ctx);
                         ctx->reset_scr = 1;
                         ctx->abort_vget = 1;
                     }
@@ -1783,12 +1897,12 @@ write_ui_peek_key(CHAT_UI_CTX *ctx, int key)
 
     case KEY_TAB:
     case Ctrl('F'):
-        write_ui_switch_tab(ctx, 1);
+        msg_ui_switch_tab(ctx, 1);
         return 1;
 
     case KEY_STAB:
     case Ctrl('G'):
-        write_ui_switch_tab(ctx, -1);
+        msg_ui_switch_tab(ctx, -1);
         return 1;
 
     case Ctrl('Z'):
@@ -1812,6 +1926,9 @@ write_ui_peek_key(CHAT_UI_CTX *ctx, int key)
             "◆ 通知：在[全部]或對話對象來訊會直接顯示，其它對象訊息顯示在底部。",
             false);
         chat_ui_print_sysmsg(ctx,
+            "◆ /clear (/c) 清除畫面 (PgUp 可再看到)；Ctrl-S 把上次存後的對話寄回信箱。",
+            false);
+        chat_ui_print_sysmsg(ctx,
             "◆ 離開：輸入空行（直接按Enter）就可以離開，或是按 Ctrl-C。",
             false);
         return 1;
@@ -1819,11 +1936,27 @@ write_ui_peek_key(CHAT_UI_CTX *ctx, int key)
     return 0;
 }
 
-static void
-write_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
+/* /clear (/c, /cls) only hides what is on screen; the store is kept. */
+static int
+msg_ui_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
 {
-    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
-    chat_peer_t *p = write_ui_active_peer(ext);
+    if (buf[0] != CHAT_CMD_PREFIX)
+        return 0;
+    buf++;
+    if (chat_partial_match(buf, "clear") || chat_partial_match(buf, "cls")) {
+        ctx->view_floor = chat_store_count(ctx->store_key);
+        ctx->scroll_offset = 0;
+        ctx->reset_scr = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static void
+msg_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
+{
+    chat_msg_ext_t *ext = (chat_msg_ext_t *)ctx->arg;
+    chat_peer_t *p = msg_ui_active_peer(ext);
     if (!p) {
         chat_ui_print_sysmsg(ctx, "◆ 目前沒有可回覆的對象。", false);
         return;
@@ -1834,16 +1967,16 @@ write_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
         return;
     }
 
-    if (!my_write_check_wmsg_status(true))
+    if (!chatmsg_check_own_pager(true))
         return;
 
     const chat_resolver_t *r = resolver_by_msgmode(p->msgmode);
     const char *unused_prompt = NULL;
     int flag = r ? r->reply(p->msgmode, p->userid, false, &unused_prompt)
-                 : WMSG_GENERAL;
+                 : CHATMSG_SEND_GENERAL;
 
     userinfo_t *uin = resolve_peer_userinfo(p);
-    if (!my_write_validate_recipient(flag, p->userid, uin)) {
+    if (!chatmsg_validate_recipient(flag, p->userid, uin)) {
         bell();
         chat_ui_print_sysmsg(ctx, "◆ " ERR_TARGET_NOT_ONLINE, false);
         return;
@@ -1856,19 +1989,19 @@ write_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
         return;
 
     int fri_stat = friend_stat(currutmp, uin);
-    if (content_check(CONTENT_KIND_WMSG, p->userid,
+    if (content_check(CONTENT_KIND_CHATMSG, p->userid,
                       (fri_stat & HFM) ? CONTENT_F_FRIEND : 0, 0, NULL, NULL,
                       msg)) {
         ctx->reset_scr = 1;
         return;
     }
 
-    if (my_write_is_rejected(flag, uin, fri_stat)) {
+    if (chatmsg_is_rejected(flag, uin, fri_stat)) {
         chat_ui_print_sysmsg(ctx, "◆ 對方拒收。", false);
         return;
     }
 
-    if (!my_write_log_to_file(p->userid, msg)) {
+    if (!chatmsg_log_to_file(p->userid, msg)) {
         ctx->reset_scr = 1;
         return;
     }
@@ -1876,7 +2009,7 @@ write_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
     char errbuf[128] = "";
     char destid[IDLEN + 1];
     STRLCPY(destid, p->userid);
-    int res = chat_write_deliver(flag, destid, msg, uin,
+    int res = chat_msg_deliver(flag, destid, msg, uin,
                                  errbuf, sizeof(errbuf));
     if (res < 0) {
         chat_ui_print_sysmsg(ctx, errbuf[0] ? errbuf : "◆ 傳送失敗。", false);
@@ -1896,36 +2029,36 @@ write_ui_on_input(CHAT_UI_CTX *ctx, const char *buf)
     if (ctx->scroll_offset == 0) {
         chat_rec_t rec;
         memset(&rec, 0, sizeof(rec));
-        rec.ts = now;
+        rec.published = time4_to_time(now);
         rec.peer_pid = uin->pid;
-        rec.type = WRITE_MSG;
+        rec.type = CHAT_MSG;
         rec.flags = CHAT_REC_OUTGOING;
-        rec.msgmode = (int16_t)wmsg_flag_to_msgmode(flag);
-        STRLCPY(rec.sender, cuser.userid);
-        STRLCPY(rec.target, destid);
-        STRLCPY(rec.text, msg);
+        rec.msgmode = (int16_t)chatmsg_flag_to_msgmode(flag);
+        STRLCPY(rec.creator, cuser.userid);
+        STRLCPY(rec.recipient, destid);
+        STRLCPY(rec.content, msg);
         chat_ui_print_rec(ctx, &rec);
     }
 
     /* Re-sync tab index in case peer moved to MRU slot 0 */
     if (ext->tab_idx > 0) {
         ext->tab_idx = 1;
-        write_ui_sync_tab(ctx);
+        msg_ui_sync_tab(ctx);
         move(1, 0);
         clrtoeol();
-        write_ui_top_bar(ctx);
+        msg_ui_top_bar(ctx);
     }
 }
 
-void
-chat_ui_write(void)
+/* focus_key: open on that peer's tab (talk), else on unread or last tab. */
+static void
+chat_ui_message_run(const char *focus_key)
 {
-    if (in_write_ui || !currutmp || !can_send_wmsg())
-        return;
-    if (chat_peer_count == 0 && chat_store_count(CHAT_KEY_ALL) == 0)
-        return;
 
-    in_write_ui = true;
+    in_msg_ui = true;
+    unsigned char mode0 = currutmp->mode;
+    int currstat0 = currstat, destunum0 = currutmp->destunum;
+    setutmpmode(CHATMSG);
     VREFSCR scr = vscr_save();
     int saved_fd = vkey_detach();
     bool prev_nonmodal = chat_set_nonmodal(true);
@@ -1935,19 +2068,26 @@ chat_ui_write(void)
 
     int init_tab = (chat_peer_count > 0) ? 1 : 0;
     bool has_unread = false;
-    for (int i = 0; i < chat_peer_count; i++) {
+    for (int i = 0; focus_key && i < chat_peer_count; i++) {
+        if (strcmp(chat_peers[i].key, focus_key) == 0) {
+            init_tab = i + 1;
+            has_unread = true; /* skip the fallbacks below */
+            break;
+        }
+    }
+    for (int i = 0; !has_unread && i < chat_peer_count; i++) {
         if (chat_peers[i].unread > 0) {
             init_tab = i + 1;
             has_unread = true;
             break;
         }
     }
-    if (!has_unread && last_write_key[0]) {
-        if (strcmp(last_write_key, CHAT_KEY_ALL) == 0) {
+    if (!has_unread && last_msg_key[0]) {
+        if (strcmp(last_msg_key, CHAT_KEY_ALL) == 0) {
             init_tab = 0;
         } else {
             for (int i = 0; i < chat_peer_count; i++) {
-                if (strcmp(chat_peers[i].key, last_write_key) == 0) {
+                if (strcmp(chat_peers[i].key, last_msg_key) == 0) {
                     init_tab = i + 1;
                     break;
                 }
@@ -1959,17 +2099,17 @@ chat_ui_write(void)
     if (ofo && !has_unread)
         init_tab = 1;   /* the most recent peer, as the old OFO UI */
 
-    chat_write_ext_t ext = {
+    chat_msg_ext_t ext = {
         .tab_idx  = init_tab,
         .ofo_selecting = ofo,
     };
 
     CHAT_UI_CTX ctx = {
-        .type           = WRITE_MSG,
+        .type           = CHAT_MSG,
         .selected_idx   = -1,
         .arg            = &ext,
-        .MAX_INPUT_LEN  = WMSG_INPUT_SIZE,
-        .vget_flags     = VGET_TRANSPARENT | VGET_EV_WMSG,
+        .MAX_INPUT_LEN  = CHAT_INPUT_SIZE,
+        .vget_flags     = VGET_TRANSPARENT | VGET_EV_CHATMSG,
         .exit_on_empty  = true,
         .confirm_ctrl_c = false,
         .local_echo     = YEA,
@@ -1977,28 +2117,83 @@ chat_ui_write(void)
         .local_id       = local_id,
         .sep_msg        = " ^Z 說明 ^C 離開 ",
 
-        .header         = write_ui_header,
-        .top_bar        = write_ui_top_bar,
-        .footer         = write_ui_footer,
-        .prompt         = write_ui_prompt,
-        .peek_key       = write_ui_peek_key,
-        .on_input       = write_ui_on_input,
+        .header         = msg_ui_header,
+        .top_bar        = msg_ui_top_bar,
+        .footer         = msg_ui_footer,
+        .prompt         = msg_ui_prompt,
+        .peek_key       = msg_ui_peek_key,
+        .peek_cmd       = msg_ui_peek_cmd,
+        .on_input       = msg_ui_on_input,
     };
 
-    write_ui_sync_tab(&ctx);
+    msg_ui_sync_tab(&ctx);
     chat_ui_run(&ctx);
 
-    STRLCPY(last_write_key, ctx.store_key);
-    active_write_key[0] = '\0';
+    STRLCPY(last_msg_key, ctx.store_key);
+    active_msg_key[0] = '\0';
     chat_set_nonmodal(prev_nonmodal);
     if (saved_fd >= 0)
         vkey_attach(saved_fd);
     vscr_restore(scr);
-    in_write_ui = false;
+    /* destunum also keeps the mode under EDITING; restore it. */
+    currutmp->destunum = destunum0;
+    currutmp->mode = mode0;
+    currstat = currstat0;
+    in_msg_ui = false;
+}
+
+void
+chat_ui_message(void)
+{
+    if (in_msg_ui || !currutmp || !can_send_chatmsg())
+        return;
+    if (chat_peer_count == 0 && chat_store_count(CHAT_KEY_ALL) == 0)
+        return;
+    chat_ui_message_run(NULL);
+}
+
+/*
+ * talk: the message UI on uin's session, under the chat message pager
+ * rules. Unlike the old talk there is no request to accept and no
+ * session: it works as any other chat message.
+ */
+int
+chat_ui_talk(userinfo_t *uin)
+{
+    if (in_msg_ui || !currutmp)
+        return 0;
+    if (!uin || !uin->pid || !*uin->userid) {
+        vmsg(ERR_TARGET_NOT_ONLINE);
+        return 0;
+    }
+    if (!ipc_is_connected() && ipc_check_reconnect() < 0) {
+        vmsg(MSG_IPC_ERR);
+        return 0;
+    }
+    int fri_stat = friend_stat(currutmp, uin);
+    if (!chatmsg_writable_stat(uin, fri_stat) ||
+        chatmsg_is_rejected(CHATMSG_SEND_GENERAL, uin, fri_stat)) {
+        vmsg("對方不接受訊息。");
+        return 0;
+    }
+    if (content_precheck(CONTENT_KIND_CHATMSG, uin->userid))
+        return 0;
+    if (!chatmsg_check_own_pager(false))
+        return 0;
+
+    char userid[IDLEN + 1], key[CHAT_KEY_SIZE];
+    STRLCPY(userid, uin->userid);
+    chat_make_peer_key(MSGMODE_WRITE, userid, uin->pid, key, sizeof(key));
+    chat_peer_touch(key, userid, uin->pid, get_utmp_slot(uin), MSGMODE_WRITE,
+                    false);
+
+    STATINC(STAT_DOTALK);
+    chat_ui_message_run(key);
+    return 1;
 }
 
 /* ------------------------------------------------------------------------- */
-/* Global Key Hook (Ctrl-R -> write UI)                                      */
+/* Global Key Hook (Ctrl-R -> chat message UI)                               */
 /* ------------------------------------------------------------------------- */
 
 static int
@@ -2007,221 +2202,20 @@ chat_global_key_hook(int ch)
     if (ch != Ctrl('R'))
         return ch;
 
-    if (!is_login_ready || !currutmp || in_write_ui || !can_send_wmsg())
+    if (!is_login_ready || !currutmp || in_msg_ui || !can_send_chatmsg())
         return ch;
 
     if (chat_peer_count == 0 && chat_store_count(CHAT_KEY_ALL) == 0)
         return ch;
 
-    chat_ui_write();
+    chat_ui_message();
     return KEY_INCOMPLETE;
 }
 
 void
 chat_init_hooks(void)
 {
-    vkey_register_hook(VKEY_HOOK_PRIO_WMSG, chat_global_key_hook);
-}
-
-/* ------------------------------------------------------------------------- */
-/* UI 2: talk (TALK_MSG) - 1-on-1 Dialog (shares chat_<userid> with write!)  */
-/* ------------------------------------------------------------------------- */
-
-static ssize_t
-talk_send_raw(CHAT_UI_CTX *ctx, const char *msg)
-{
-    char len = (char)strlen(msg);
-    assert(len >= 0 && (size_t)(int)len == strlen(msg));
-    if (len < 1)
-        return 0;
-    if (tosend(ctx->fd, &len, sizeof(len), MSG_NOSIGNAL) != sizeof(len))
-        return -1;
-    if (tosend(ctx->fd, msg, len, MSG_NOSIGNAL) != len)
-        return -1;
-    return len;
-}
-
-static ssize_t
-talk_recv_raw(CHAT_UI_CTX *ctx, char *buf, size_t szbuf)
-{
-    unsigned char len = 0;
-    buf[0] = 0;
-    if (toread(ctx->fd, &len, sizeof(len)) < 0)
-        return -1;
-    if ((size_t)len >= szbuf)
-        return -1;
-    if (toread(ctx->fd, buf, len) < 0)
-        return -1;
-    buf[(size_t)len] = 0;
-    return len;
-}
-
-static void
-talk_end_session(CHAT_UI_CTX *ctx)
-{
-    talk_send_raw(ctx, TALK_CMD_PREFIX_STR TALK_CMD_BYE);
-}
-
-static void
-talk_header(CHAT_UI_CTX *ctx)
-{
-    vs_draw_hdr2(CHAT_CAP_TALK, ctx->remote_id);
-}
-
-static void
-talk_footer(CHAT_UI_CTX *ctx GCC_UNUSED)
-{
-    vs_footer("雙人聊天", " (PgUp/PgDn)回顧訊息記錄\t(Ctrl-C)離開 ");
-}
-
-static int
-talk_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local)
-{
-    if (buf[0] != TALK_CMD_PREFIX)
-        return 0;
-    buf++;
-
-    if (chat_partial_match(buf, TALK_CMD_BYE)) {
-        ctx->abort = 1;
-        return 1;
-    }
-    if (!is_local)
-        return 0;
-    if (chat_partial_match(buf, TALK_CMD_HELP)) {
-        chat_ui_print_sysmsg(ctx,
-            "[說明] 可輸入 " TALK_CMD_PREFIX_STR "clear 清除畫面或 "
-            TALK_CMD_PREFIX_STR TALK_CMD_BYE " 離開。",
-            false);
-        return 1;
-    }
-    if (chat_partial_match(buf, "clear") ||
-        chat_partial_match(buf, "cls")) {
-        ctx->view_floor = chat_store_count(ctx->store_key);
-        ctx->scroll_offset = 0;
-        ctx->reset_scr = 1;
-        return 1;
-    }
-    return 0;
-}
-
-static void
-talk_on_input(CHAT_UI_CTX *ctx, const char *buf)
-{
-    if (talk_send_raw(ctx, buf) <= 0) {
-        ctx->abort = 1;
-        return;
-    }
-    syncnow();
-    chat_rec_t rec;
-    memset(&rec, 0, sizeof(rec));
-    rec.ts = now;
-    rec.type = TALK_MSG;
-    rec.flags = CHAT_REC_OUTGOING;
-    STRLCPY(rec.sender, ctx->local_id);
-    STRLCPY(rec.target, ctx->remote_id);
-    STRLCPY(rec.text, buf);
-
-    chat_store_append(ctx->store_key, &rec);
-    if (ctx->scroll_offset == 0)
-        chat_ui_print_rec(ctx, &rec);
-}
-
-static int
-talk_peek_key(CHAT_UI_CTX *ctx, int key)
-{
-    if (key == I_OTHERDATA) {
-        char buf[STRLEN];
-        if (talk_recv_raw(ctx, buf, sizeof(buf)) < 1) {
-            ctx->abort = YEA;
-            return 1;
-        }
-        if (talk_peek_cmd(ctx, buf, 0))
-            return 1;
-
-        syncnow();
-        chat_rec_t rec;
-        memset(&rec, 0, sizeof(rec));
-        rec.ts = now;
-        rec.type = TALK_MSG;
-        rec.flags = CHAT_REC_INCOMING;
-        STRLCPY(rec.sender, ctx->remote_id);
-        STRLCPY(rec.text, buf);
-
-        chat_store_append(ctx->store_key, &rec);
-        if (ctx->scroll_offset == 0)
-            chat_ui_print_rec(ctx, &rec);
-        return 1;
-    }
-    return 0;
-}
-
-int
-chat_ui_talk(int fd, int destunum)
-{
-    char remote_id[IDLEN + 1], local_id[IDLEN + 1];
-
-#ifdef SO_NOSIGPIPE
-    int on = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, (void *)&on, sizeof(on));
-#endif
-
-    STATINC(STAT_DOTALK);
-    setutmpmode(TALK);
-
-    assert(getuserid(destunum));
-    STRLCPY(remote_id, getuserid(destunum));
-    STRLCPY(local_id, cuser.userid);
-    assert(remote_id[0]);
-    assert(local_id[0]);
-
-    CHAT_UI_CTX ctx = {
-        .type           = TALK_MSG,
-        .selected_idx   = -1,
-        .fd             = fd,
-        .local_echo     = YEA,
-        .MAX_INPUT_LEN  = STRLEN - IDLEN - 5,
-        .vget_flags     = VGET_TRANSPARENT,
-        .exit_on_empty  = false,
-        .confirm_ctrl_c = true,
-        .remote_id      = remote_id,
-        .local_id       = local_id,
-        .sep_msg        = " /b 離開 ",
-
-        .header         = talk_header,
-        .footer         = talk_footer,
-        .peek_key       = talk_peek_key,
-        .peek_cmd       = talk_peek_cmd,
-        .on_input       = talk_on_input,
-        .end_session    = talk_end_session,
-    };
-
-    /* Share chat_<userid> with WRITE_MSG! */
-    chat_sanitize_key(remote_id, ctx.store_key, sizeof(ctx.store_key));
-    syncnow();
-    chat_peer_touch(ctx.store_key, remote_id, 0, -1, MSGMODE_WRITE, now, false);
-
-    char banner[128];
-    snprintf(banner, sizeof(banner), "[%s] 與 %s 開始" CHAT_CAP_TALK,
-             Cdatelite4(&now), remote_id);
-    chat_rec_t sep;
-    memset(&sep, 0, sizeof(sep));
-    sep.ts = now;
-    sep.type = TALK_MSG;
-    sep.flags = CHAT_REC_SYSTEM;
-    STRLCPY(sep.text, banner);
-    chat_store_append(ctx.store_key, &sep);
-
-    vkey_attach(fd);
-    chat_ui_run(&ctx);
-
-    vkey_detach();
-    close(fd);
-
-    char subj[64];
-    snprintf(subj, sizeof(subj), "對話記錄 (%s)", remote_id);
-    /* Keep chat_<userid> in scratch so WRITE_MSG history stays intact */
-    chat_log_close_prompt(ctx.store_key, banner, subj, true, false);
-    return 0;
+    vkey_register_hook(VKEY_HOOK_PRIO_CHATMSG, chat_global_key_hook);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2371,7 +2365,7 @@ chatroom_print_highlights(CHAT_UI_CTX *ctx, const char *s)
 static void
 chatroom_render_rec(CHAT_UI_CTX *ctx GCC_UNUSED, const chat_rec_t *rec)
 {
-    const char *buf = rec->text;
+    const char *buf = rec->content;
 #ifdef EXP_CHAT_HIGHLIGHTS
     size_t szid;
     if ((rec->flags & CHAT_REC_SYSTEM) || buf[0] == ' ' ||
@@ -2414,10 +2408,10 @@ chatroom_recv(CHAT_UI_CTX *ctx)
             if (*bptr != '>' || PERM_HIDE(currutmp)) {
                 chat_rec_t rec;
                 memset(&rec, 0, sizeof(rec));
-                rec.ts = now;
+                rec.published = time4_to_time(now);
                 rec.type = CHATROOM_MSG;
                 rec.flags = CHAT_REC_INCOMING;
-                STRLCPY(rec.text, bptr);
+                STRLCPY(rec.content, bptr);
                 chat_store_append(ctx->store_key, &rec);
                 if (ctx->scroll_offset == 0)
                     chat_ui_print_rec(ctx, &rec);
@@ -2527,6 +2521,7 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
             "[/a]ct <msg>", "做一個動作",
             "[/b]ye [msg]", "道別",
             "[/c]lear", "清除畫面",
+            " Ctrl-S", "把上次存後的對話寄回信箱",
             "[/j]oin <room>", "建立或加入" CHAT_CAP_CHATROOM,
             "[/l]ist [room]", "列出" CHAT_CAP_CHATROOM "使用者",
             "[/m]sg <id> <msg>", "跟 <id> 說悄悄話",
@@ -2571,9 +2566,9 @@ chatroom_peek_cmd(CHAT_UI_CTX *ctx, const char *buf, int is_local GCC_UNUSED)
     }
     if (chat_partial_match(buf, "pager")) {
         char genbuf[STRLEN];
-        currutmp->wmsg = WMSG_NEXT(currutmp->wmsg);
+        currutmp->chatmsg = CHATMSG_NEXT(currutmp->chatmsg);
         SNPRINTF(genbuf, "◆ 您的呼叫器已設為: [%s]",
-                 str_pager_modes[currutmp->wmsg]);
+                 str_pager_modes[currutmp->chatmsg]);
         chat_ui_print_sysmsg(ctx, genbuf, true);
         return 1;
     }

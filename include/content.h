@@ -10,7 +10,7 @@
 // Client -> service: a header line, then the title and text bytes.
 //   check <kind> <userid> <ip> <board> <target> <flags> <extra> <path> <title_len> <text_len>\n
 //   <title><text>
-//     kind     CONTENT_KIND_* name ("comment", "wmsg", "title", "post", "mail")
+//     kind     CONTENT_KIND_* name ("comment", "chatmsg", "title", "post", "mail")
 //     board    current board, "-" if none
 //     target   receiver of a mail or message, "-" if none
 //     flags    CONTENT_F_* in hex
@@ -52,7 +52,7 @@
 // (header, body and signature), so users can fix them and save again.
 enum {
     CONTENT_KIND_COMMENT = 1,  // text: the comment
-    CONTENT_KIND_WMSG,         // text: the message (wmsg); target
+    CONTENT_KIND_CHATMSG,      // text: the message (chatmsg); target
     CONTENT_KIND_TITLE,        // title: the title of a new post, before editing
     CONTENT_KIND_POST,         // path: a new or edited post; title
     CONTENT_KIND_MAIL,         // path: the mail; title; target (first); extra

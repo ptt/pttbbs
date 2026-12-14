@@ -144,7 +144,7 @@ int main(int argc, char **argv)
 		    STRLCPY(fhdr.title, "會議記錄");
 		} else if(strncmp(buf, "\33[1;33;46m★", 12) == 0||
 			  strncmp(buf, "To", 2) == 0) {
-		    STRLCPY(fhdr.title, "熱線記錄");
+		    STRLCPY(fhdr.title, "訊息記錄");
 		}
 //		if(!fhdr.title[0])
 //		    STRLCPY(fhdr.title, dirlist[count]->d_name);

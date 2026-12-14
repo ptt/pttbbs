@@ -16,6 +16,25 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(chat): Merge talk into chat messages
+
+**chat: 水球改叫聊天訊息 (chatmsg)，ipc.svc、content.svc 與 mbbsd 要一起更新**
+
+水球在程式與協定裡改名為 chatmsg：ipc.svc 的 IPC 名稱、`ipc.ctl chatmsg`（原本的
+`ipc.ctl wmsg`），以及送給 content.svc 的內容種類 `"chatmsg"`（原本是 `"wmsg"`）。
+聊天 (talk) 也不再走呼叫與 socket，只是打開聊天訊息視窗，所以舊版 mbbsd 的 talk 呼叫
+不再有人回應。IPC 編號、payload、SHM 與 `.PASSWDS` 的版面都沒變，但請整個關站，
+同時換上新的 mbbsd、ipc.svc 與 content.svc（service-private），不要和舊版 mbbsd 混跑：
+
+```bash
+make -C service/ipc install && make -C service-private/content install
+# etc/content/board_rules 裡種類寫 wmsg 的規則改成 chatmsg（舊的不會再符合任何內容）
+sed -i 's/^wmsg\([[:space:]]\)/chatmsg\1/' ~bbs/etc/content/board_rules
+```
+> - 使用者的水球紀錄檔 `writelog` 檔名不變。
+> - utmp 的 mode 26 改名為「聊天訊息」（`CHATMSG`，原本的 `TALK`）。
+
+---
 ## feat(ipc): Send alerts through ipc.svc
 
 **mbbsd: 新信、權限改變的通知改經 ipc.svc 送達**

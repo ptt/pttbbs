@@ -108,13 +108,13 @@ const char * const str_permboard[NUMPERMS] = {
 };
 
 /* modes.h */
-const char * const str_pager_modes[WMSG_MODES] =
+const char * const str_pager_modes[CHATMSG_MODES] =
 {
-    [WMSG_OFF]        = "關閉",
-    [WMSG_ON]         = "開啟",
+    [CHATMSG_OFF]        = "關閉",
+    [CHATMSG_ON]         = "開啟",
     [2]                  = "關閉",
     [3]                  = "關閉",
-    [WMSG_FRIENDONLY] = "好友",
+    [CHATMSG_FRIENDONLY] = "好友",
 };
 
 int             usernum;
@@ -204,15 +204,15 @@ char           * const ModeTypeTable[MODE_MAX] = {
     [MONITOR]          = "追蹤站友",
     [PAGE]             = "呼叫",
     [TQUERY]           = "查詢",
-    [TALK]             = "交談",
+    [CHATMSG]          = "聊天訊息",
     [EDITPLAN]         = "編名片檔",
     [EDITSIG]          = "編簽名檔",
     [VOTING]           = "投票中",
     [XINFO]            = "設定資料",
     [MSYSOP]           = "寄給站長",
     [REPLY]            = "回應",
-    [HIT]              = "被水球打中",
-    [DBACK]            = "水球準備中",
+    [HIT]              = "收到訊息",
+    [DBACK]            = "傳送訊息中",
     [NOTE]             = "筆記本",
     [EDITING]          = "編輯文章",
     [MAILALL]          = "發系統通告",

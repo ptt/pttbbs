@@ -250,7 +250,7 @@ user_list_show(const char *fpath)
 
 static void
 user_list_water(const char *fpath, const char *message)
-{				/* 群體水球 added by Ptt */
+{				/* 群體訊息 added by Ptt */
     char            line[STRLEN], userid[IDLEN + 1];
     FILE           *fp;
 
@@ -266,7 +266,7 @@ user_list_water(const char *fpath, const char *message)
 	    if ((tuid = searchuser(userid, NULL)) && tuid != usernum &&
 		(uentp = (userinfo_t *) search_ulist(tuid)) &&
 		isvisible_uid(tuid))
-		my_write(uentp->pid, message, uentp->userid, WMSG_PREEDIT, NULL);
+		chatmsg_write(uentp->pid, message, uentp->userid, CHATMSG_SEND_PREEDIT, NULL);
 	}
 	fclose(fp);
     }
@@ -323,7 +323,7 @@ edit_user_list(const char *fpath, const user_list_cfg_t *cfg)
 		     (cfg->desc_prompt && *cfg->desc_prompt) ? "(E)修改" : "",
 		     cfg->import_fn ? "(P)引入" : "",
 		     cfg->allow_clean ? "(C)整理有效名單" : "",
-		     (cfg->allow_wmsg && can_send_wmsg()) ? "(W)水球" : "");
+		     (cfg->allow_chatmsg && can_send_chatmsg()) ? "(W)訊息" : "");
 	} else {
 	    snprintf(prompt, sizeof(prompt),
 		     "(A)增加 %s(Q)結束?[Q] ",
@@ -395,13 +395,13 @@ edit_user_list(const char *fpath, const user_list_cfg_t *cfg)
 		unlink(fpath);
 		dirty = 1;
 	    }
-	} else if (uident[0] == 'w' && count && cfg->allow_wmsg &&
-		   can_send_wmsg()) {
+	} else if (uident[0] == 'w' && count && cfg->allow_chatmsg &&
+		   can_send_chatmsg()) {
 	    char            wall[60];
 	    char            ans[4];
-	    if (!getdata(0, 0, "群體水球:", wall, sizeof(wall), DOECHO))
+	    if (!getdata(0, 0, "群體訊息:", wall, sizeof(wall), DOECHO))
 		continue;
-	    if (getdata(0, 0, "確定丟出群體水球? [Y]", ans, sizeof(ans), LCECHO) &&
+	    if (getdata(0, 0, "確定傳送群體訊息? [Y]", ans, sizeof(ans), LCECHO) &&
 		*ans == 'n')
 		continue;
 	    user_list_water(fpath, wall);
@@ -643,7 +643,7 @@ edit_special_list(void)
 	.title = title_buf,
 	.desc_prompt = "描述一下：",
 	.max_entries = MAX_NAMELIST,
-	.allow_wmsg = 1,
+	.allow_chatmsg = 1,
 	.allow_clean = 1,
 	.import_fn = friend_append,
     };
@@ -673,7 +673,7 @@ friend_edit(int type)
 	.title = friend_list[type],
 	.desc_prompt = friend_desc[type],
 	.max_entries = friend_max[type],
-	.allow_wmsg = 1,
+	.allow_chatmsg = 1,
 	.allow_clean = 1,
 	.import_fn = friend_append,
     };

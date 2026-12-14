@@ -5648,7 +5648,7 @@ const cmd_t read_comms[] = {
     { 'd', "刪除", "刪除選取的文章", bbs_cmd_del_post, 0, CMD_PRIO_HIGH, true },
     { 'E', "編輯", "編輯文章內容", bbs_cmd_edit_post, 0, CMD_PRIO_LOW, true },
     { 'v', "已讀/未讀", "切換文章已讀或未讀狀態", bbs_cmd_mark_read, 0, CMD_PRIO_LOW, true },
-    { 'w', "丟水球", "丟水球給文章作者", bbs_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
+    { 'w', "傳送訊息", "傳送訊息給文章作者", bbs_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
     { 'W', NULL, NULL, bbs_cmd_call_in, PERM_LOGINOK, CMD_PRIO_NONE, true },
     { Ctrl('Y'), NULL, "查詢目前位置", bbs_cmd_whereami, 0, CMD_PRIO_NONE },
     { Ctrl('W'), NULL, NULL, bbs_cmd_whereami, 0, CMD_PRIO_NONE },

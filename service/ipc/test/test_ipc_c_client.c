@@ -23,15 +23,15 @@ static int wait_readable(int fd, int timeout_ms) {
 }
 
 // Reads a DELIVER on a raw fd (not the library's, which has one link).
-static int read_deliver(int fd, ipc_hdr_t *hdr, ipc_wmsg_t *w) {
+static int read_deliver(int fd, ipc_hdr_t *hdr, ipc_chatmsg_t *w) {
     if (!wait_readable(fd, 2000) || recv(fd, hdr, sizeof(*hdr), MSG_WAITALL) != sizeof(*hdr) ||
-        hdr->type != IPC_TYPE_WMSG_DELIVER || hdr->len != sizeof(*w) ||
+        hdr->type != IPC_TYPE_CHATMSG_DELIVER || hdr->len != sizeof(*w) ||
         recv(fd, w, sizeof(*w), MSG_WAITALL) != (ssize_t)sizeof(*w))
         return -1;
     return 0;
 }
 
-static ipc_wmsg_t bob_got;
+static ipc_chatmsg_t bob_got;
 
 static const uint32_t s_test_bid = 10;
 static const aidu_t   s_test_aid = 0x1730000000ULL;
@@ -90,27 +90,27 @@ int main(void) {
     assert(ack_payload.code == 0);
     printf("[test_ipc] Bob registered\n");
 
-    /* Test 1: wmsg Alice -> Bob; ipc.svc ACKs immediately on enqueue. */
-    printf("[test_ipc] Test 1: Alice sends wmsg to Bob...\n");
-    r = ipc_wmsg_send("bob", 22222, 2, 0, "alice", 11111, 10, 0, "Hello Bob! This is wmsg from Alice!");
+    /* Test 1: chatmsg Alice -> Bob; ipc.svc ACKs immediately on enqueue. */
+    printf("[test_ipc] Test 1: Alice sends chatmsg to Bob...\n");
+    r = ipc_chatmsg_send("bob", 22222, 2, 0, "alice", 11111, 10, 0, "Hello Bob! This is chatmsg from Alice!");
     assert(r == 0);
     assert(read_deliver(fd_bob, &hdr, &bob_got) == 0);
-    ipc_wmsg_t *w = &bob_got;
-    printf("[test_ipc] Bob received wmsg from %s (pid=%d): '%s'\n", w->from_userid, w->from_pid, w->text);
+    ipc_chatmsg_t *w = &bob_got;
+    printf("[test_ipc] Bob received chatmsg from %s (pid=%d): '%s'\n", w->from_userid, w->from_pid, w->text);
     assert(strcmp(w->from_userid, "alice") == 0);
     assert(w->from_pid == 11111);
-    assert(strcmp(w->text, "Hello Bob! This is wmsg from Alice!") == 0);
+    assert(strcmp(w->text, "Hello Bob! This is chatmsg from Alice!") == 0);
     assert(w->to_pid == 22222 && w->to_person == 2);
 
     /* Another pid of bob is not online; neither is a stranger. */
-    assert(ipc_wmsg_send("bob", 33333, 2, 0, "alice", 11111, 10, 0, "x") == IPC_WMSG_OFFLINE);
-    assert(ipc_wmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == IPC_WMSG_OFFLINE);
-    printf("[test_ipc] Test 1 PASS: wmsg routed and ACKed immediately!\n");
+    assert(ipc_chatmsg_send("bob", 33333, 2, 0, "alice", 11111, 10, 0, "x") == IPC_CHATMSG_OFFLINE);
+    assert(ipc_chatmsg_send("nobody", 0, 0, 0, "alice", 11111, 10, 0, "x") == IPC_CHATMSG_OFFLINE);
+    printf("[test_ipc] Test 1 PASS: chatmsg routed and ACKed immediately!\n");
 
     /* Alerts reach every session of the user, whatever the case. */
     assert(ipc_alert_send("BOB", ALERT_NEW_MAIL, 11111) == 0);
     assert(read_deliver(fd_bob, &hdr, &bob_got) == 0);
-    assert(bob_got.flags & IPC_WMSG_ALERT);
+    assert(bob_got.flags & IPC_CHATMSG_ALERT);
     assert(bob_got.msgmode == ALERT_NEW_MAIL && bob_got.from_pid == 11111);
     assert(ipc_alert_send("nobody", ALERT_PWD_PERM, 0) == 0);
     printf("[test_ipc] Alert PASS\n");
@@ -208,7 +208,7 @@ int main(void) {
 
     /* Test 4: Talk Request via IPC (Alice pages Bob) */
     printf("[test_ipc] Test 4: Talk request via ipc.svc...\n");
-    r = ipc_talk_send("bob", "alice", 11111, 10, 1 /* SIG_TALK */, 0);
+    r = ipc_talk_send("bob", "alice", 11111, 10, 3 /* SIG_GOMO */, 0);
     assert(r == 0);
 
     /* Bob receives talk request */
@@ -222,7 +222,7 @@ int main(void) {
     assert(strcmp(t_recv->from_userid, "alice") == 0);
     assert(t_recv->from_pid == 11111);
     assert(t_recv->from_uslot == 10);
-    assert(t_recv->sig == 1);
+    assert(t_recv->sig == 3);
     printf("[test_ipc] Test 4 PASS: Talk request routed successfully via ipc.svc!\n");
 
     /* Test 6: Chess Session via ipc_chess_create_session and ipc_chess_join_session */
@@ -364,14 +364,14 @@ int main(void) {
     printf("  registered_users: %u\n", stats.registered_users);
     printf("  active_sessions:  %u\n", stats.active_sessions);
     printf("  active_topics:    %u\n", stats.active_topics);
-    printf("  total_wmsg:       %lu\n", (unsigned long)stats.total_wmsg);
+    printf("  total_chatmsg:    %lu\n", (unsigned long)stats.total_chatmsg);
     printf("  total_talk:       %lu\n", (unsigned long)stats.total_talk);
     printf("  total_live:       %lu\n", (unsigned long)stats.total_live);
     printf("  uptime_sec:       %u\n", stats.uptime_sec);
     assert(stats.active_clients >= 2);
     assert(stats.registered_users >= 2);
     assert(stats.active_sessions >= 2);
-    assert(stats.total_wmsg >= 1);
+    assert(stats.total_chatmsg >= 1);
     assert(stats.total_talk >= 1);
     assert(stats.total_live >= 1);
     printf("[test_ipc] Test 8 PASS: Active connection counts and stats verified!\n");

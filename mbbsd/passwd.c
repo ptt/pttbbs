@@ -521,7 +521,7 @@ pwcuExitSave	()
 {
     // determine dirty
     if (pwcu_dirty	||
-	cuser.wmsg	!= currutmp->wmsg  ||
+	cuser.chatmsg	!= currutmp->chatmsg  ||
 	cuser.invisible != currutmp->invisible)
     {
 	// maybe dirty, let's work harder.
@@ -532,7 +532,7 @@ pwcuExitSave	()
 	// dirty cache, however maybe it's not that important.
 
 	// configure new utmp values
-	u.wmsg      = currutmp->wmsg;
+	u.chatmsg      = currutmp->chatmsg;
 	u.invisible = currutmp->invisible;
 
 	// configure those changed by 'not important variables' API

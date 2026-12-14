@@ -957,7 +957,7 @@ setup_utmp(int mode)
     uinfo.chc_tie   = cuser.chc_tie;
     uinfo.chess_elo_rating = cuser.chess_elo_rating;
     uinfo.invisible = (cuser.invisible % 2) && (!HasUserPerm(PERM_VIOLATELAW));
-    uinfo.wmsg	    = WMSG_NORMALIZE(cuser.wmsg);
+    uinfo.chatmsg	    = CHATMSG_NORMALIZE(cuser.chatmsg);
 
     getnewutmpent(&uinfo);
 

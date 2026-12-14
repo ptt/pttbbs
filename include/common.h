@@ -377,17 +377,6 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 
 
 /* ----------------------------------------------------- */
-/* 水球模式 邊界定義                                     */
-/* ----------------------------------------------------- */
-#define WB_OFO_USER_TOP		1
-#define WB_OFO_USER_NUM		5
-#define WB_OFO_USER_BOTTOM	(WB_OFO_USER_TOP + WB_OFO_USER_NUM - 1)
-#define WB_OFO_USER_LEFT	28
-#define WB_OFO_MSG_TOP		7
-#define WB_OFO_MSG_BOTTOM	14
-#define WB_OFO_MSG_LEFT		4
-
-/* ----------------------------------------------------- */
 /* 標題類形                                              */
 /* ----------------------------------------------------- */
 #define SUBJECT_NORMAL      0

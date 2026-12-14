@@ -391,7 +391,7 @@ typedef struct user_list_cfg {
     const char   *title;
     const char   *desc_prompt;
     unsigned int  max_entries;
-    int           allow_wmsg;
+    int           allow_chatmsg;
     int           allow_clean;
     int         (*import_fn)(const char *fpath, unsigned int max_entries, int count);
 } user_list_cfg_t;
@@ -482,7 +482,7 @@ int  vkey_any(void) EXCLUDES_ABORT_BLOCK;         // like vkey() but only return
 // and vkey_poll() (and any nested call, e.g. from a key hook) never see them;
 // events stay pending until a caller that wants them comes along.
 #define VKEY_EV_PUBSUB  (1 << 0)    // -> I_EV_PUBSUB (live post comments)
-#define VKEY_EV_WMSG    (1 << 1)    // -> I_EV_WMSG (see wmsg_set_nonmodal)
+#define VKEY_EV_CHATMSG (1 << 1)    // -> I_EV_CHATMSG (see chat_set_nonmodal)
 void vkey_post_event(int ev);       // mark event(s) pending
 int  vkey_has_event(void);          // pending & wanted by current caller?
 int  vkey_take_event(void);         // pop a wanted event as I_EV_* or 0
@@ -515,9 +515,9 @@ ssize_t vbuf_from_tty(VBUF *v);
 
 typedef enum {
     VKEY_HOOK_PRIO_SYSTEM = 0, // System-level hotkeys (e.g., Ctrl-L redraw)
-    VKEY_HOOK_PRIO_MODAL,      // Modal dialogs/popups (e.g., active wmsg list)
-    VKEY_HOOK_PRIO_WMSG,       // Global wmsg hotkeys (e.g., Ctrl-R)
-#define VKEY_HOOK_PRIO_PAGER VKEY_HOOK_PRIO_WMSG
+    VKEY_HOOK_PRIO_MODAL,      // Modal dialogs/popups (e.g., active chatmsg list)
+    VKEY_HOOK_PRIO_CHATMSG,    // Global chatmsg hotkeys (e.g., Ctrl-R)
+#define VKEY_HOOK_PRIO_PAGER VKEY_HOOK_PRIO_CHATMSG
     VKEY_HOOK_PRIO_NORMAL,     // Normal screen handlers (e.g., Ctrl-U userlist)
     VKEY_HOOK_PRIO_MAX
 } VKeyHookPriority;
@@ -1043,7 +1043,7 @@ int TagCount();
 
 /* talk */
 #define iswritable(uentp)    \
-        (iswritable_stat(uentp, friend_stat(currutmp, uentp)))
+        (chatmsg_writable_stat(uentp, friend_stat(currutmp, uentp)))
 #define isvisible(me, uentp) \
         (isvisible_stat(currutmp, uentp, friend_stat(me, uentp)))
      
