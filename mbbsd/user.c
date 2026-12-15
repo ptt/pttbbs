@@ -562,6 +562,9 @@ static const CustomItem items[] = { {
         .flag =  UF_MOUSE,
 #endif
     }, {
+        .desc = "PAGER      OFO水球: ^R 先選對象再按 Enter 輸入",
+        .flag =  UF_CHAT_OFO,
+    }, {
         .desc = "COMMENT    留言色彩主題",
         .getter = comment_theme_getter,
         .setter = comment_theme_setter,

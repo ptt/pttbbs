@@ -56,7 +56,7 @@ typedef struct userec_t {
     char	justify[REGLEN+1];/* 審核資料 */
     uint8_t     _unused_birth[3]; /* 生日 月日年 */
     uint8_t     over_18;        /* 是否已滿18歲 */
-    uint8_t	deprecated_wmsg_ui_type;	/* 呼叫器界面類別,移入 UF_WMSG_OFO */
+    uint8_t	deprecated_wmsg_ui_type;	/* 呼叫器界面類別,移入 UF_CHAT_OFO */
     uint8_t	wmsg;		/* 呼叫器狀態 */
     uint8_t	invisible;	/* 隱形狀態 */
     uint8_t	u_2fa;		/* 雙重驗證 2FA */

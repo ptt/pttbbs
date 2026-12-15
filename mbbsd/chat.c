@@ -1442,6 +1442,7 @@ chat_ui_run(CHAT_UI_CTX *ctx)
 typedef struct chat_write_ext_t {
     int      tab_idx;           /* 0 = _all, 1..chat_peer_count = peer */
     char     selected_key[CHAT_KEY_SIZE]; /* Ctrl-R selected peer in [all] */
+    bool     ofo_selecting;     /* UF_CHAT_OFO: picking the target, not typing */
 } chat_write_ext_t;
 
 static chat_peer_t *
@@ -1535,8 +1536,14 @@ write_ui_top_bar(CHAT_UI_CTX *ctx)
 }
 
 static void
-write_ui_footer(CHAT_UI_CTX *ctx GCC_UNUSED)
+write_ui_footer(CHAT_UI_CTX *ctx)
 {
+    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    if (ext->ofo_selecting) {
+        vs_footer(CHAT_CAP_WRITE,
+                  " (^R/↓)下一位 (^T/↑)上一位 (Enter)開始輸入\t(←/^C)離開 ");
+        return;
+    }
     vs_footer(CHAT_CAP_WRITE,
               " (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明\t(^C/空行)離開 ");
 }
@@ -1685,10 +1692,66 @@ write_ui_select_prev_incoming(CHAT_UI_CTX *ctx)
     ctx->abort_vget = 1;
 }
 
+static void
+write_ui_ofo_switch(CHAT_UI_CTX *ctx, int delta)
+{
+    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    if (chat_peer_count <= 0)
+        return;
+    int i = ext->tab_idx > 0 ? ext->tab_idx - 1 : 0;
+    ext->tab_idx = (i + delta + chat_peer_count) % chat_peer_count + 1;
+    write_ui_sync_tab(ctx);
+    ctx->reset_scr = 1;
+    ctx->abort_vget = 1;
+}
+
+static void
+write_ui_ofo_done(CHAT_UI_CTX *ctx)
+{
+    chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    int y, x;
+    ext->ofo_selecting = false;
+    getyx(&y, &x);
+    chat_ui_footer(ctx);
+    move(y, x);
+}
+
+/* Like the old OFO UI: ^R and arrows pick the peer, Enter starts typing. */
+static int
+write_ui_ofo_peek_key(CHAT_UI_CTX *ctx, int key)
+{
+    switch (key) {
+    case Ctrl('R'):
+    case KEY_DOWN:
+        write_ui_ofo_switch(ctx, 1);
+        return 1;
+
+    case Ctrl('T'):
+    case KEY_UP:
+        write_ui_ofo_switch(ctx, -1);
+        return 1;
+
+    case KEY_LEFT:
+        ctx->abort = 1;
+        return 1;
+
+    case KEY_ENTER:
+        write_ui_ofo_done(ctx);
+        return ctx->input_empty;
+    }
+    if (vkey_isprint(key))
+        write_ui_ofo_done(ctx);
+    return 0;
+}
+
 static int
 write_ui_peek_key(CHAT_UI_CTX *ctx, int key)
 {
     chat_write_ext_t *ext = (chat_write_ext_t *)ctx->arg;
+    if (ext->ofo_selecting && key != I_EV_WMSG &&
+        write_ui_ofo_peek_key(ctx, key))
+        return 1;
+
     switch (key) {
     case I_EV_WMSG:
         write_ui_handle_incoming(ctx);
@@ -1886,8 +1949,13 @@ chat_ui_write(void)
         }
     }
 
+    bool ofo = HasUserFlag(UF_CHAT_OFO) && chat_peer_count > 0;
+    if (ofo && !has_unread)
+        init_tab = 1;   /* the most recent peer, as the old OFO UI */
+
     chat_write_ext_t ext = {
         .tab_idx  = init_tab,
+        .ofo_selecting = ofo,
     };
 
     CHAT_UI_CTX ctx = {
