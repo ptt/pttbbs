@@ -534,6 +534,34 @@ func TestVerifyProgress(t *testing.T) {
 	e.verify(t)
 }
 
+func TestVerifyChunks(t *testing.T) {
+	e := newEnv(t)
+	e.create(t, "Bob", "a", "x")
+	big := e.create(t, "Bob", "b", strings.Repeat("y", 2*ChunkSize+10))
+	c := e.create(t, "Amy", "c", "z")
+	e.create(t, "Amy", "d", "x")
+	e.verify(t)
+	meta := func(h BlobID) blobMeta {
+		m, _, _ := readBlobMeta(e.s.db, h)
+		return m
+	}
+	e.s.db.Delete(chunkKey(meta(big.Blob).id, 1), pebble.Sync)
+	e.s.db.Delete(chunkKey(meta(c.Blob).id, 0), pebble.Sync)
+	rep, err := e.s.Verify(false)
+	if err != nil || rep.OK || len(rep.Problems) != 2 {
+		t.Fatalf("verify: %v %+v", err, rep)
+	}
+	got := strings.Join(rep.Problems, "\n")
+	for _, want := range []string{
+		fmt.Sprintf("content %s has %d of %d bytes", big.Blob, ChunkSize+10, 2*ChunkSize+10),
+		fmt.Sprintf("content %s has 0 of 1 bytes", c.Blob),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("problems %q, want %q", got, want)
+		}
+	}
+}
+
 func TestIDSet(t *testing.T) {
 	ids := idSet{}
 	for _, id := range []uint64{0, 63, 64, 65535, 65536, 1 << 62} {

@@ -303,9 +303,12 @@ func Open(opts Options) (*Store, error) {
 	return s, nil
 }
 
+// backupCacheMB is the block cache of a backup: verify-backup reads it all.
+const backupCacheMB = 1024
+
 // OpenBackup opens a backup made by Checkpoint read only.
 func OpenBackup(dir string) (*Store, error) {
-	return Open(Options{Dir: dir, ReadOnly: true})
+	return Open(Options{Dir: dir, ReadOnly: true, CacheMB: backupCacheMB})
 }
 
 func (s *Store) loadMeta() error {

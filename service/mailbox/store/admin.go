@@ -5,11 +5,13 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -679,7 +681,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 
 	// Contents: references and sizes. What is left in uses is gone.
 	prog.begin("contents")
-	var blobErr error
+	var want []chunkWant
 	if err := scan(r, pBlob, func(k, v []byte) {
 		prog.tick()
 		if len(k) != 33 {
@@ -711,23 +713,39 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 				b.Set(k, meta.encode(), nil)
 			}
 		}
-		if _, err := readChunks(r, h, meta.id, meta.size); err != nil {
-			var e *Error
-			if !errors.As(err, &e) {
-				blobErr = err
-			}
-			rep.problem("content %s: %v", h, err)
-		}
+		want = append(want, chunkWant{meta.id, meta.size})
 	}); err != nil {
 		return nil, err
-	}
-	if blobErr != nil {
-		return nil, blobErr
 	}
 	for h, u := range uses {
 		rep.problem("content %s used %d times is gone", h, u.refs)
 	}
 	prog.end()
+
+	// The chunks in key (content id) order: reading them by content hash
+	// would make each content a random read.
+	prog.begin("chunks")
+	slices.SortFunc(want, func(a, b chunkWant) int { return cmp.Compare(a.id, b.id) })
+	bad, err := checkChunks(r, want, prog)
+	if err != nil {
+		return nil, err
+	}
+	want = nil
+	prog.end()
+	if len(bad) > 0 {
+		if err := scan(r, pBlob, func(k, v []byte) {
+			id := decodeBlobMeta(&decoder{b: v}).id
+			if msg, ok := bad[id]; ok && len(k) == 33 {
+				rep.problem("content %x %s", k[1:], msg)
+				delete(bad, id)
+			}
+		}); err != nil {
+			return nil, err
+		}
+		for id, msg := range bad {
+			rep.problem("content id %d %s", id, msg)
+		}
+	}
 	if s.searchReady.Load() {
 		prog.begin("time keys")
 		if err := scan(r, pTime, func(k, _ []byte) {
@@ -765,6 +783,47 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 		}
 	}
 	return rep, nil
+}
+
+type chunkWant struct{ id, size uint64 }
+
+// checkChunks scans all the chunks and returns, by content id, what is
+// wrong with the contents of want (sorted by id).
+func checkChunks(r reader, want []chunkWant, prog *verifyProgress) (map[uint64]string, error) {
+	bad := map[uint64]string{}
+	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pChunk}, UpperBound: []byte{pChunk + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	i, got := 0, uint64(0)
+	done := func() {
+		if w := want[i]; got != w.size {
+			bad[w.id] = fmt.Sprintf("has %d of %d bytes", got, w.size)
+		}
+		i, got = i+1, 0
+	}
+	for it.First(); it.Valid(); it.Next() {
+		prog.tick()
+		k := it.Key()
+		if len(k) != 13 {
+			continue
+		}
+		id := binary.BigEndian.Uint64(k[1:9])
+		for i < len(want) && want[i].id < id {
+			done()
+		}
+		if i < len(want) && want[i].id == id {
+			got += uint64(len(it.Value()))
+		}
+	}
+	if err := it.Error(); err != nil {
+		return nil, err
+	}
+	for i < len(want) {
+		done()
+	}
+	return bad, nil
 }
 
 // scanPrefix calls fn with the keys starting with p and their values,
