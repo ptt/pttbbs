@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+
+	"pttbbs/progress"
 )
 
 // Render writes .DIR again from the database (the inbox, by id) and
@@ -442,28 +444,45 @@ func (ids idSet) has(id uint64) bool {
 	return p != nil && p[id>>6&1023]&(1<<(id&63)) != 0
 }
 
-// verifyProgress logs a stage of Verify when it ends, and every minute.
+// verifyProgress logs a stage of Verify when it ends, and every minute
+// with how far it is through the keys of the stage, by their disk usage.
 type verifyProgress struct {
 	logf        func(format string, args ...any)
+	db          *pebble.DB
 	stage       string
+	disk        *progress.Disk
 	n           int
 	start, last time.Time
 }
 
-func (p *verifyProgress) begin(stage string) {
-	p.stage, p.n = stage, 0
+func (p *verifyProgress) begin(stage string, prefix byte) {
+	p.stage, p.n, p.disk = stage, 0, nil
+	if p.db != nil {
+		p.disk = progress.NewDisk(p.db, []byte{prefix}, []byte{prefix + 1})
+	}
 	p.start = time.Now()
 	p.last = p.start
 }
 
-func (p *verifyProgress) tick() {
+func (p *verifyProgress) tick(k []byte) {
 	if p.n++; p.logf == nil || p.n&4095 != 0 {
 		return
 	}
-	if now := time.Now(); now.Sub(p.last) >= time.Minute {
-		p.last = now
-		p.logf("verify: %s: %d so far (%v)", p.stage, p.n, now.Sub(p.start).Round(time.Second))
+	now := time.Now()
+	if now.Sub(p.last) < time.Minute {
+		return
 	}
+	p.last = now
+	took := now.Sub(p.start)
+	p.logf("verify: %s: %d so far (%v%s)", p.stage, p.n, took.Round(time.Second), p.estimate(k, took))
+}
+
+// estimate is ", x%, about y left", or "".
+func (p *verifyProgress) estimate(k []byte, took time.Duration) string {
+	if s := p.disk.ETA(k, took); s != "" {
+		return ", " + s
+	}
+	return ""
 }
 
 func (p *verifyProgress) end() {
@@ -495,7 +514,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 		b = s.db.NewBatch()
 		defer b.Close()
 	}
-	prog := &verifyProgress{logf: logf}
+	prog := &verifyProgress{logf: logf, db: s.db}
 	type blobUse struct {
 		refs uint64
 		size uint64
@@ -550,13 +569,13 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 		}
 		return nil
 	}
-	prog.begin("records")
+	prog.begin("records", pEntry)
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
 	if err != nil {
 		return nil, err
 	}
 	for it.First(); it.Valid(); it.Next() {
-		prog.tick()
+		prog.tick(it.Key())
 		k := it.Key()
 		m, err := decodeMail(it.Value())
 		i := bytes.IndexByte(k, 0)
@@ -610,9 +629,9 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 	prog.end()
 
 	// File keys naming no record.
-	prog.begin("file keys")
+	prog.begin("file keys", pFile)
 	if err := scan(r, pFile, func(k, v []byte) {
-		prog.tick()
+		prog.tick(k)
 		i := bytes.IndexByte(k, 0)
 		if i < 0 || len(v) != 8 {
 			rep.problem("file key %q names no record", k)
@@ -637,9 +656,9 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 	}
 	prog.end()
 	// The id keys a record has were checked with the records.
-	prog.begin("id keys")
+	prog.begin("id keys", pID)
 	if err := scan(r, pID, func(k, v []byte) {
-		prog.tick()
+		prog.tick(k)
 		if len(k) != 9 {
 			rep.problem("bad id key %x", k)
 			return
@@ -656,13 +675,13 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 	prog.end()
 
 	// Counts of mailboxes with no mail (the others were checked with them).
-	prog.begin("counts")
+	prog.begin("counts", pStats)
 	eit, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
 	if err != nil {
 		return nil, err
 	}
 	err = scan(r, pStats, func(k, v []byte) {
-		prog.tick()
+		prog.tick(k)
 		p := entryPrefix(string(k[1:]))
 		if !eit.SeekGE(p) || !bytes.HasPrefix(eit.Key(), p) {
 			rep.problem("counts of %s, which has no mail", k[1:])
@@ -680,10 +699,10 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 	prog.end()
 
 	// Contents: references and sizes. What is left in uses is gone.
-	prog.begin("contents")
+	prog.begin("contents", pBlob)
 	var want []chunkWant
 	if err := scan(r, pBlob, func(k, v []byte) {
-		prog.tick()
+		prog.tick(k)
 		if len(k) != 33 {
 			rep.problem("bad content key %x", k)
 			return
@@ -724,7 +743,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 
 	// The chunks in key (content id) order: reading them by content hash
 	// would make each content a random read.
-	prog.begin("chunks")
+	prog.begin("chunks", pChunk)
 	slices.SortFunc(want, func(a, b chunkWant) int { return cmp.Compare(a.id, b.id) })
 	bad, err := checkChunks(r, want, prog)
 	if err != nil {
@@ -747,9 +766,9 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 		}
 	}
 	if s.searchReady.Load() {
-		prog.begin("time keys")
+		prog.begin("time keys", pTime)
 		if err := scan(r, pTime, func(k, _ []byte) {
-			prog.tick()
+			prog.tick(k)
 			id := timeKeyID(k)
 			if !ids.has(id) {
 				rep.problem("orphan time key for id %d", id)
@@ -761,9 +780,9 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 			return nil, err
 		}
 		prog.end()
-		prog.begin("creator keys")
+		prog.begin("creator keys", pCreator)
 		if err := scan(r, pCreator, func(k, _ []byte) {
-			prog.tick()
+			prog.tick(k)
 			id := creatorKeyID(k)
 			if !ids.has(id) {
 				rep.problem("orphan creator key for id %d", id)
@@ -804,7 +823,7 @@ func checkChunks(r reader, want []chunkWant, prog *verifyProgress) (map[uint64]s
 		i, got = i+1, 0
 	}
 	for it.First(); it.Valid(); it.Next() {
-		prog.tick()
+		prog.tick(it.Key())
 		k := it.Key()
 		if len(k) != 13 {
 			continue

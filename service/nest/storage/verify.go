@@ -19,6 +19,7 @@ import (
 	"github.com/cockroachdb/pebble"
 
 	"pttbbs/nest/model"
+	"pttbbs/progress"
 )
 
 // Verification of a backup (or any stopped engine data dir).
@@ -46,6 +47,9 @@ type VerifyReport struct {
 	Examples []string       // a few examples of the warnings
 
 	start time.Time // for the progress lines
+	// The first post ticked and when: how far the posts are.
+	tickFrom time.Time
+	tickID   uint64
 }
 
 // VerifyProgress, if set, gets a line now and then while dir is verified,
@@ -62,11 +66,29 @@ func (r *VerifyReport) step(format string, args ...any) {
 	}
 }
 
-// tick tells of the n posts checked so far, every verifyProgressEvery.
+// tick tells of the n posts checked so far (in ID order, up to maxID),
+// every verifyProgressEvery.
 func (r *VerifyReport) tick(n int, id, maxID uint64) {
-	if VerifyProgress != nil && n%verifyProgressEvery == 0 {
-		r.step("%s", progressLine(n, id, maxID, time.Since(r.start)))
+	if r.tickFrom.IsZero() {
+		r.tickFrom, r.tickID = time.Now(), id
 	}
+	if VerifyProgress == nil || n%verifyProgressEvery != 0 {
+		return
+	}
+	took := time.Since(r.tickFrom)
+	msg := fmt.Sprintf("%d posts, at post #%d", n, id)
+	if maxID > 0 {
+		msg += fmt.Sprintf(" of #%d", maxID)
+	}
+	if id >= r.tickID && maxID > r.tickID {
+		if s := progress.ETA(float64(id-r.tickID), float64(maxID-r.tickID), took); s != "" {
+			msg += ", " + s
+		}
+	}
+	if m := took.Minutes(); m > 0 {
+		msg += fmt.Sprintf(", %.0f posts/min", float64(n)/m)
+	}
+	r.step("%s", msg)
 }
 
 // lastPostID returns the largest post ID in posts.pebble db, or 0.
@@ -487,11 +509,22 @@ func scanAll(r *VerifyReport, db *pebble.DB, bounds *pebble.IterOptions, what st
 	if err != nil {
 		return 0, err
 	}
+	var disk *progress.Disk
+	if bounds != nil {
+		disk = progress.NewDisk(db, bounds.LowerBound, bounds.UpperBound)
+	} else {
+		disk = progress.NewDisk(db, nil, nil)
+	}
+	stage := time.Now()
 	n := 0
 	for it.First(); it.Valid(); it.Next() {
 		_ = it.Value()
 		if n++; n%verifyProgressEvery == 0 {
-			r.step("reading %s: %d keys in %v", what, n, time.Since(r.start).Round(time.Second))
+			msg := fmt.Sprintf("reading %s: %d keys in %v", what, n, time.Since(r.start).Round(time.Second))
+			if s := disk.ETA(it.Key(), time.Since(stage)); s != "" {
+				msg += ", " + s
+			}
+			r.step("%s", msg)
 		}
 	}
 	if err := it.Error(); err != nil {

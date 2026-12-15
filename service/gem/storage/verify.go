@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+
+	"pttbbs/progress"
 )
 
 // VerifyProgress, if set, gets a line now and then while Verify runs, for
@@ -24,6 +26,22 @@ func verifyStep(start time.Time, format string, args ...any) {
 	if VerifyProgress != nil {
 		VerifyProgress(fmt.Sprintf(format, args...) + fmt.Sprintf(" (%v)", time.Since(start).Round(time.Second)))
 	}
+}
+
+// eta is ", x%, about y left" for a stage begun at stage, or "".
+func eta(done, total float64, stage time.Time) string {
+	if s := progress.ETA(done, total, time.Since(stage)); s != "" {
+		return ", " + s
+	}
+	return ""
+}
+
+// diskETA is eta for a scan of the keys of d now at k.
+func diskETA(d *progress.Disk, k []byte, stage time.Time) string {
+	if s := d.ETA(k, time.Since(stage)); s != "" {
+		return ", " + s
+	}
+	return ""
 }
 
 // VerifyReport is what Verify found.
@@ -71,6 +89,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	// Listing IDs are handed out in order: about how many there are.
 	maxListing := s.nextID.Load() - 1
 	verifyStep(start, "walking the gem areas")
+	stage := start
 
 	refs := map[ListingID]uint32{}
 	blobs := map[BlobID]uint32{}
@@ -139,11 +158,8 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		}
 		rep.Listings++
 		if rep.Listings%verifyProgressEvery == 0 {
-			pct := uint64(0)
-			if maxListing > 0 {
-				pct = uint64(rep.Listings) * 100 / maxListing
-			}
-			verifyStep(start, "%d listings of about %d (%d%%)", rep.Listings, maxListing, pct)
+			verifyStep(start, "%d listings of about %d%s", rep.Listings, maxListing,
+				eta(float64(rep.Listings), float64(maxListing), stage))
 		}
 		rep.Entries += uint64(len(l.Entries))
 		stored := l.Totals
@@ -180,12 +196,17 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	// Reference counts of listings.
 	verifyStep(start, "%d listings walked; checking their reference counts", rep.Listings)
 	seen := map[ListingID]bool{}
+	stage, nrefs := time.Now(), 0
+	disk := progress.NewDisk(db, []byte{pRef}, []byte{pRef + 1})
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pRef}, UpperBound: []byte{pRef + 1}})
 	if err != nil {
 		return nil, err
 	}
 	for it.First(); it.Valid(); it.Next() {
 		id := ListingID(binary.BigEndian.Uint64(it.Key()[1:]))
+		if nrefs++; nrefs%verifyProgressEvery == 0 {
+			verifyStep(start, "%d reference counts%s", nrefs, diskETA(disk, it.Key(), stage))
+		}
 		n, _ := binary.Uvarint(it.Value())
 		seen[id] = true
 		if want := refs[id]; uint64(want) != n {
@@ -220,12 +241,17 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	verifyStep(start, "looking for unreachable listings")
 	// Unreachable listings. Freeing one drops the references it holds,
 	// which were not counted above: they are deleted as they are.
+	stage, nlists := time.Now(), 0
+	disk = progress.NewDisk(db, []byte{pList}, []byte{pList + 1})
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
 	if err != nil {
 		return nil, err
 	}
 	for it.First(); it.Valid(); it.Next() {
 		id := ListingID(binary.BigEndian.Uint64(it.Key()[1:]))
+		if nlists++; nlists%verifyProgressEvery == 0 {
+			verifyStep(start, "%d listings%s", nlists, diskETA(disk, it.Key(), stage))
+		}
 		if !visited[id] {
 			rep.Orphans++
 			rep.problem("listing %d is unreachable", id)
@@ -239,6 +265,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 	verifyStep(start, "checking the reference counts of %d contents", len(blobs))
 	seenBlob := map[BlobID]bool{}
 	nblobs := 0
+	stage = time.Now()
 	it, err = db.NewIter(&pebble.IterOptions{LowerBound: []byte{pBlob}, UpperBound: []byte{pBlob + 1}})
 	if err != nil {
 		return nil, err
@@ -247,7 +274,7 @@ func (s *Store) Verify(fix bool) (*VerifyReport, error) {
 		var h BlobID
 		copy(h[:], it.Key()[1:])
 		if nblobs++; nblobs%verifyProgressEvery == 0 {
-			verifyStep(start, "%d contents of %d", nblobs, len(blobs))
+			verifyStep(start, "%d contents of %d%s", nblobs, len(blobs), eta(float64(nblobs), float64(len(blobs)), stage))
 		}
 		m, _ := decodeBlobMeta(it.Value())
 		n, size := m.refs, m.size

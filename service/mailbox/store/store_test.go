@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -559,6 +560,34 @@ func TestVerifyChunks(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("problems %q, want %q", got, want)
 		}
+	}
+}
+
+func TestVerifyEstimate(t *testing.T) {
+	e := newEnv(t)
+	var ms []*Mail
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for range 200 {
+		b := make([]byte, 16<<10)
+		for i := range b {
+			b[i] = 'a' + byte(rnd.IntN(26))
+		}
+		ms = append(ms, e.create(t, "Bob", "a", string(b)))
+	}
+	if err := e.s.db.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	p := &verifyProgress{db: e.s.db}
+	p.begin("chunks", pChunk)
+	meta, _, _ := readBlobMeta(e.s.db, ms[100].Blob)
+	got := p.estimate(chunkKey(meta.id, 0), time.Minute)
+	if !strings.HasPrefix(got, ", ") || !strings.Contains(got, "%, about ") {
+		t.Fatalf("estimate = %q", got)
+	}
+	var pct float64
+	fmt.Sscanf(got, ", %f%%", &pct)
+	if pct < 30 || pct > 70 {
+		t.Errorf("estimate = %q", got)
 	}
 }
 
