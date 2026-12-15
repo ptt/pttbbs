@@ -206,12 +206,17 @@ cur_kind(const gmenu_t *pm)
     return e ? e->kind : 0;
 }
 
+// gem.svc not running (e.g. stopped for an upgrade).
+#define GEM_MSG_UNAVAILABLE "精華區暫時無法使用，請稍後再試。"
+
 // Tells of a failed call of gem.svc.
 static void
 gem_fail(const char *what)
 {
     if (gem_last_error_is(GEM_ERR_LOCKED))
 	vmsgf("%s失敗：精華區維護中，暫時無法修改，請稍後再試。", what);
+    else if (gem_last_error_is(GEM_ERR_UNAVAILABLE))
+	vmsgf("%s失敗：%s", what, GEM_MSG_UNAVAILABLE);
     else if (gem_last_error_is(GEM_ERR_QUOTA))
 	vmsgf("%s失敗：超過精華區的限制 (%s)", what,
 	      gem_last_error() + strlen(GEM_ERR_QUOTA));
@@ -1938,6 +1943,12 @@ a_menu_rec(const char *maintitle, const char *path,
     if (trans_buffer)
 	trans_buffer[0] = '\0';
 
+    int num = 0, listed = gem_list(me.root, me.sub, 0, 0, NULL, &num, NULL);
+    if (listed < 0 && gem_last_error_is(GEM_ERR_UNAVAILABLE)) {
+	vmsg(GEM_MSG_UNAVAILABLE);
+	return returnvalue;
+    }
+
     if (parent)
     {
 	parent->next = &me.m;
@@ -1953,10 +1964,9 @@ a_menu_rec(const char *maintitle, const char *path,
     me.ents = (gem_entry_t *) calloc(me.m.header_size, sizeof(gem_entry_t));
     me.m.path = path;
     STRLCPY(me.m.mtitle, maintitle);
-    if (gem_list(me.root, me.sub, 0, 0, NULL, &me.m.num, NULL) < 0) {
+    me.m.num = num;
+    if (listed < 0)
 	vmsgf("無法讀取精華區: %s", gem_last_error());
-	me.m.num = 0;
-    }
     me.m.bid = lastbid;
 
     /* 精華區-tree 中部份結構屬於 cuser ==> BM */
