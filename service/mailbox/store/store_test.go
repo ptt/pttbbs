@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -509,6 +510,48 @@ func TestVerifyFix(t *testing.T) {
 		t.Fatalf("fix: %v %+v", err, rep)
 	}
 	e.verify(t)
+}
+
+func TestVerifyProgress(t *testing.T) {
+	e := newEnv(t)
+	a := e.create(t, "Bob", "a", "x")
+	e.create(t, "Amy", "b", "y")
+	// An id key naming another mailbox, counts of a mailbox with no mail.
+	e.s.db.Set(idKey(a.ID), []byte(boxKey("amy", 0)), pebble.Sync)
+	e.s.db.Set(statsKey(boxKey("cat", 0)), Stats{Mails: 1}.encode(), pebble.Sync)
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	rep, err := e.s.VerifyProgress(false, logf)
+	if err != nil || rep.OK || len(rep.Problems) != 2 {
+		t.Fatalf("verify: %v %+v", err, rep)
+	}
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "verify: records: 2 in ") {
+		t.Errorf("progress: %q", lines)
+	}
+	if rep, err = e.s.Verify(true); err != nil || rep.OK {
+		t.Fatalf("fix: %v %+v", err, rep)
+	}
+	e.verify(t)
+}
+
+func TestIDSet(t *testing.T) {
+	ids := idSet{}
+	for _, id := range []uint64{0, 63, 64, 65535, 65536, 1 << 62} {
+		ids.add(id)
+	}
+	for _, id := range []uint64{0, 63, 64, 65535, 65536, 1 << 62} {
+		if !ids.has(id) {
+			t.Errorf("has(%d) = false", id)
+		}
+	}
+	for _, id := range []uint64{1, 62, 65537, 1<<62 + 1} {
+		if ids.has(id) {
+			t.Errorf("has(%d) = true", id)
+		}
+	}
+	if len(ids) != 3 {
+		t.Errorf("%d pages", len(ids))
+	}
 }
 
 func TestBackupReopen(t *testing.T) {

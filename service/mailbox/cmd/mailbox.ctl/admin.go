@@ -119,7 +119,9 @@ func verifyBackup(dir string) (bool, error) {
 		return false, err
 	}
 	defer st.Close()
-	rep, err := st.Verify(false)
+	rep, err := st.VerifyProgress(false, func(format string, args ...any) {
+		fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+	})
 	if err != nil {
 		return false, err
 	}

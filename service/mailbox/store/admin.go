@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -418,6 +419,61 @@ func (r *Report) problem(format string, args ...any) {
 // fix, it repairs keys and counts and drops those mailboxes (holding all
 // commits meanwhile). Records whose content is gone are only told.
 func (s *Store) Verify(fix bool) (*Report, error) {
+	return s.VerifyProgress(fix, nil)
+}
+
+// idSet is a set of ids, in pages of 64K ids so that it follows the ids in
+// use rather than the largest one.
+type idSet map[uint64]*[1024]uint64
+
+func (ids idSet) add(id uint64) {
+	p := ids[id>>16]
+	if p == nil {
+		p = new([1024]uint64)
+		ids[id>>16] = p
+	}
+	p[id>>6&1023] |= 1 << (id & 63)
+}
+
+func (ids idSet) has(id uint64) bool {
+	p := ids[id>>16]
+	return p != nil && p[id>>6&1023]&(1<<(id&63)) != 0
+}
+
+// verifyProgress logs a stage of Verify when it ends, and every minute.
+type verifyProgress struct {
+	logf        func(format string, args ...any)
+	stage       string
+	n           int
+	start, last time.Time
+}
+
+func (p *verifyProgress) begin(stage string) {
+	p.stage, p.n = stage, 0
+	p.start = time.Now()
+	p.last = p.start
+}
+
+func (p *verifyProgress) tick() {
+	if p.n++; p.logf == nil || p.n&4095 != 0 {
+		return
+	}
+	if now := time.Now(); now.Sub(p.last) >= time.Minute {
+		p.last = now
+		p.logf("verify: %s: %d so far (%v)", p.stage, p.n, now.Sub(p.start).Round(time.Second))
+	}
+}
+
+func (p *verifyProgress) end() {
+	if p.logf != nil {
+		p.logf("verify: %s: %d in %v", p.stage, p.n, time.Since(p.start).Round(time.Second))
+	}
+}
+
+// VerifyProgress is Verify, logging its progress with logf (if not nil).
+// It keeps one mailbox at a time; what it holds for the whole run is a
+// set of the record ids and the references of each content.
+func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) (*Report, error) {
 	var r reader
 	if fix {
 		if s.opts.ReadOnly {
@@ -437,20 +493,69 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		b = s.db.NewBatch()
 		defer b.Close()
 	}
+	prog := &verifyProgress{logf: logf}
 	type blobUse struct {
 		refs uint64
 		size uint64
 	}
-	uses := map[BlobID]*blobUse{}
-	ids := map[uint64]string{}
-	boxes := map[string][]*Mail{}
+	uses := map[BlobID]blobUse{}
+	ids := idSet{}
+	gone := 0
 
+	// The records, a mailbox at a time (keys are sorted by mailbox).
+	var lbox string
+	var ms []*Mail
+	endBox := func() error {
+		if len(ms) == 0 {
+			return nil
+		}
+		defer func() {
+			clear(ms)
+			ms = ms[:0]
+		}()
+		if s.gone(ms[0].Mailbox, lbox) {
+			// An account gone (whose drop failed).
+			gone++
+			rep.problem("%s: %d mails of an account gone", lbox, len(ms))
+			if !fix {
+				return nil
+			}
+			for _, m := range ms {
+				b.Delete(entryKey(lbox, m.ID), nil)
+				b.Delete(fileKey(lbox, m.Filename()), nil)
+				b.Delete(idKey(m.ID), nil)
+				b.Delete(timeKey(m.Published, m.ID), nil)
+				if m.Creator != "" {
+					b.Delete(creatorKey(m.Creator, m.Published, m.ID), nil)
+				}
+				if u, ok := uses[m.Blob]; ok {
+					if u.refs--; u.refs == 0 {
+						delete(uses, m.Blob)
+					} else {
+						uses[m.Blob] = u
+					}
+				}
+			}
+			return b.Delete(statsKey(lbox), nil)
+		}
+		want := count(ms)
+		v, err := getCopy(r, statsKey(lbox))
+		if got, derr := decodeStats(v); err != nil || derr != nil || got != want {
+			rep.problem("%s: counts %+v, not %+v", lbox, got, want)
+			if fix {
+				return b.Set(statsKey(lbox), want.encode(), nil)
+			}
+		}
+		return nil
+	}
+	prog.begin("records")
 	it, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
 	if err != nil {
 		return nil, err
 	}
 	for it.First(); it.Valid(); it.Next() {
-		k := append([]byte(nil), it.Key()...)
+		prog.tick()
+		k := it.Key()
 		m, err := decodeMail(it.Value())
 		i := bytes.IndexByte(k, 0)
 		if err != nil || i < 0 || len(k) != i+9 {
@@ -458,14 +563,20 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 			continue
 		}
 		rep.Records++
-		lbox := string(k[1:i])
+		if string(k[1:i]) != lbox {
+			if err := endBox(); err != nil {
+				it.Close()
+				return nil, err
+			}
+			lbox = string(k[1:i])
+		}
 		id := binary.BigEndian.Uint64(k[i+1:])
 		if id != m.ID || m.box() != lbox {
 			rep.problem("record %x is %s %d", k, m.Mailbox, m.ID)
 			continue
 		}
-		ids[id] = lbox
-		boxes[lbox] = append(boxes[lbox], m)
+		ids.add(id)
+		ms = append(ms, m)
 		if v, err := getCopy(r, fileKey(lbox, m.Filename())); err != nil || len(v) != 8 || binary.BigEndian.Uint64(v) != id {
 			rep.problem("%s %s: file key does not name %d", m.Mailbox, m.Filename(), id)
 			if fix {
@@ -478,12 +589,12 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 				b.Set(idKey(id), []byte(lbox), nil)
 			}
 		}
-		u := uses[m.Blob]
-		if u == nil {
-			u = &blobUse{size: m.Size}
-			uses[m.Blob] = u
+		u, ok := uses[m.Blob]
+		if !ok {
+			u.size = m.Size
 		}
 		u.refs++
+		uses[m.Blob] = u
 		if u.size != m.Size {
 			rep.problem("%s %s: size %d, content has %d", m.Mailbox, m.Filename(), m.Size, u.size)
 		}
@@ -491,39 +602,17 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 	if err := it.Close(); err != nil {
 		return nil, err
 	}
-
-	// Mailboxes of accounts gone (whose drop failed).
-	gone := map[string]bool{}
-	for lbox, ms := range boxes {
-		if !s.gone(ms[0].Mailbox, lbox) {
-			continue
-		}
-		gone[lbox] = true
-		rep.problem("%s: %d mails of an account gone", lbox, len(ms))
-		if !fix {
-			continue
-		}
-		for _, m := range ms {
-			b.Delete(entryKey(lbox, m.ID), nil)
-			b.Delete(fileKey(lbox, m.Filename()), nil)
-			b.Delete(idKey(m.ID), nil)
-			b.Delete(timeKey(m.Published, m.ID), nil)
-			if m.Creator != "" {
-				b.Delete(creatorKey(m.Creator, m.Published, m.ID), nil)
-			}
-			if u := uses[m.Blob]; u != nil {
-				if u.refs--; u.refs == 0 {
-					delete(uses, m.Blob)
-				}
-			}
-		}
-		b.Delete(statsKey(lbox), nil)
+	if err := endBox(); err != nil {
+		return nil, err
 	}
+	prog.end()
 
 	// File keys naming no record.
+	prog.begin("file keys")
 	if err := scan(r, pFile, func(k, v []byte) {
+		prog.tick()
 		i := bytes.IndexByte(k, 0)
-		if i < 0 || len(v) != 8 || ids[binary.BigEndian.Uint64(v)] != string(k[1:i]) {
+		if i < 0 || len(v) != 8 {
 			rep.problem("file key %q names no record", k)
 			if fix {
 				b.Delete(k, nil)
@@ -531,21 +620,29 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 			return
 		}
 		m, err := readMail(r, entryKey(string(k[1:i]), binary.BigEndian.Uint64(v)))
-		if err != nil || m.Filename() != string(k[i+1:]) {
+		if errors.Is(err, pebble.ErrNotFound) || (err == nil && !ids.has(m.ID)) {
+			rep.problem("file key %q names no record", k)
+		} else if err != nil || m.Filename() != string(k[i+1:]) {
 			rep.problem("file key %q names another record", k)
-			if fix {
-				b.Delete(k, nil)
-			}
+		} else {
+			return
+		}
+		if fix {
+			b.Delete(k, nil)
 		}
 	}); err != nil {
 		return nil, err
 	}
+	prog.end()
+	// The id keys a record has were checked with the records.
+	prog.begin("id keys")
 	if err := scan(r, pID, func(k, v []byte) {
+		prog.tick()
 		if len(k) != 9 {
 			rep.problem("bad id key %x", k)
 			return
 		}
-		if lbox, ok := ids[binary.BigEndian.Uint64(k[1:])]; !ok || lbox != string(v) {
+		if !ids.has(binary.BigEndian.Uint64(k[1:])) {
 			rep.problem("id key %d names no record", binary.BigEndian.Uint64(k[1:]))
 			if fix {
 				b.Delete(k, nil)
@@ -554,58 +651,59 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 	}); err != nil {
 		return nil, err
 	}
+	prog.end()
 
-	// The counts of each mailbox.
-	if err := scan(r, pStats, func(k, v []byte) {
-		if _, ok := boxes[string(k[1:])]; !ok {
+	// Counts of mailboxes with no mail (the others were checked with them).
+	prog.begin("counts")
+	eit, err := r.NewIter(&pebble.IterOptions{LowerBound: []byte{pEntry}, UpperBound: []byte{pEntry + 1}})
+	if err != nil {
+		return nil, err
+	}
+	err = scan(r, pStats, func(k, v []byte) {
+		prog.tick()
+		p := entryPrefix(string(k[1:]))
+		if !eit.SeekGE(p) || !bytes.HasPrefix(eit.Key(), p) {
 			rep.problem("counts of %s, which has no mail", k[1:])
 			if fix {
 				b.Delete(k, nil)
 			}
 		}
-	}); err != nil {
+	})
+	if cerr := eit.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return nil, err
 	}
-	for lbox, ms := range boxes {
-		if gone[lbox] {
-			continue
-		}
-		want := count(ms)
-		v, err := getCopy(r, statsKey(lbox))
-		if got, derr := decodeStats(v); err != nil || derr != nil || got != want {
-			rep.problem("%s: counts %+v, not %+v", lbox, got, want)
-			if fix {
-				b.Set(statsKey(lbox), want.encode(), nil)
-			}
-		}
-	}
+	prog.end()
 
-	// Contents: references and sizes.
-	seen := map[BlobID]bool{}
+	// Contents: references and sizes. What is left in uses is gone.
+	prog.begin("contents")
 	var blobErr error
 	if err := scan(r, pBlob, func(k, v []byte) {
+		prog.tick()
 		if len(k) != 33 {
 			rep.problem("bad content key %x", k)
 			return
 		}
 		var h BlobID
 		copy(h[:], k[1:])
-		seen[h] = true
 		rep.Blobs++
 		d := &decoder{b: v}
 		meta := decodeBlobMeta(d)
-		u := uses[h]
-		if u == nil {
+		u, ok := uses[h]
+		if !ok {
 			if fix {
 				b.Delete(k, nil)
 				p := chunkPrefix(meta.id)
 				b.DeleteRange(p, prefixEnd(p), nil)
 			}
-			if len(gone) == 0 {
+			if gone == 0 {
 				rep.problem("content %s: %d references, none used", h, meta.refs)
 			}
 			return
 		}
+		delete(uses, h)
 		if d.err != nil || meta.refs != u.refs {
 			rep.problem("content %s: %d references, %d used", h, meta.refs, u.refs)
 			if fix {
@@ -627,14 +725,15 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		return nil, blobErr
 	}
 	for h, u := range uses {
-		if !seen[h] {
-			rep.problem("content %s used %d times is gone", h, u.refs)
-		}
+		rep.problem("content %s used %d times is gone", h, u.refs)
 	}
+	prog.end()
 	if s.searchReady.Load() {
+		prog.begin("time keys")
 		if err := scan(r, pTime, func(k, _ []byte) {
+			prog.tick()
 			id := timeKeyID(k)
-			if _, ok := ids[id]; !ok {
+			if !ids.has(id) {
 				rep.problem("orphan time key for id %d", id)
 				if fix {
 					b.Delete(k, nil)
@@ -643,9 +742,12 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		}); err != nil {
 			return nil, err
 		}
+		prog.end()
+		prog.begin("creator keys")
 		if err := scan(r, pCreator, func(k, _ []byte) {
+			prog.tick()
 			id := creatorKeyID(k)
-			if _, ok := ids[id]; !ok {
+			if !ids.has(id) {
 				rep.problem("orphan creator key for id %d", id)
 				if fix {
 					b.Delete(k, nil)
@@ -654,6 +756,7 @@ func (s *Store) Verify(fix bool) (*Report, error) {
 		}); err != nil {
 			return nil, err
 		}
+		prog.end()
 	}
 	rep.OK = len(rep.Problems) == 0
 	if fix && !b.Empty() {

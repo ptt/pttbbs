@@ -725,7 +725,9 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 
 	case "VERIFY":
 		fix := len(q.args) > 1 && strings.EqualFold(q.args[1], "fix")
-		rep, err := st.Verify(fix)
+		rep, err := st.VerifyProgress(fix, func(format string, args ...any) {
+			log.Printf("[mailbox.svc] "+format, args...)
+		})
 		if err != nil {
 			return err
 		}
