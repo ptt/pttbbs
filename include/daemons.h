@@ -61,6 +61,10 @@ typedef struct {
 ///////////////////////////////////////////////////////////////////////
 // Login Daemon (logind)
 
+// Program name of the client (User-Agent or SSH identification string), at
+// most LOGIN_UA_NAME_LEN - 1 bytes and a NUL.
+#define LOGIN_UA_NAME_LEN (16)
+
 typedef struct login_data
 {
     // size of current structure
@@ -80,6 +84,8 @@ typedef struct login_data
     // connection information
     uint32_t flags;
 
+    char ua_name[LOGIN_UA_NAME_LEN]; // conn_data.ua_name, sanitized; "": none
+
 }   login_data;
 
 typedef struct conn_data
@@ -98,9 +104,14 @@ typedef struct conn_data
                             // User-Agent (taken when the client sends no
                             // telnet negotiation), bbs-sshd from the SSH
                             // identification string (always taken); 0: none
+    // Added later (cb = CONN_DATA_V2_SIZE without it): the program name the
+    // client_code is the CRC-32 of, NUL padded; kept when telnet negotiation
+    // replaces client_code.
+    char     ua_name[LOGIN_UA_NAME_LEN];
 } PACKSTRUCT conn_data;
 
 #define CONN_DATA_V1_SIZE offsetof(conn_data, client_code)
+#define CONN_DATA_V2_SIZE offsetof(conn_data, ua_name)
 
 #define CONN_FLAG_SECURE    (1 << 0)
 #define CONN_FLAG_WEBSOCKET (1 << 1)  // From wsproxy

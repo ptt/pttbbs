@@ -1446,7 +1446,8 @@ static Fnv32_t
 login_ctx_client_code(login_ctx *ctx)
 {
     Fnv32_t cc = ctx->client_code;
-    int whole = login_ctx_has_conn_data(ctx) && ctx->cdata.cb == sizeof(ctx->cdata);
+    int whole = login_ctx_has_conn_data(ctx) &&
+                ctx->cdata.cb >= CONN_DATA_V2_SIZE;
 
     if (login_ctx_transport(ctx) == ACTIVITY_TRANSPORT_SSH) {
         // SSH: the negotiation is bbs-sshd's own (the window size), so the
@@ -1462,6 +1463,24 @@ login_ctx_client_code(login_ctx *ctx)
         cc = ctx->cdata.client_code;
     }
     return cc;
+}
+
+// The sender's ua_name, cut at the first byte that is not printable ASCII
+// or is a space, so it stays one field in usies.
+static void
+login_ctx_ua_name(login_ctx *ctx, char *out, size_t sz)
+{
+    size_t i, n = 0;
+
+    if (ctx->cdata.cb >= sizeof(ctx->cdata))
+        for (; n < sizeof(ctx->cdata.ua_name) && n + 1 < sz; n++) {
+            unsigned char c = ctx->cdata.ua_name[n];
+            if (c <= ' ' || c > '~')
+                break;
+        }
+    for (i = 0; i < n; i++)
+        out[i] = ctx->cdata.ua_name[i];
+    out[n] = '\0';
 }
 
 static int
@@ -2005,8 +2024,10 @@ start_service(int fd, login_conn_ctx *conn)
         ld.t_lines = ctx->t_lines;
     if (ctx->t_cols > ld.t_cols)
         ld.t_cols = ctx->t_cols;
-    if (login_ctx_has_conn_data(ctx))
+    if (login_ctx_has_conn_data(ctx)) {
         ld.flags = ctx->cdata.flags;
+        login_ctx_ua_name(ctx, ld.ua_name, sizeof(ld.ua_name));
+    }
 
     if (g_verbose > VERBOSE_INFO)
         fprintf(stderr, LOG_PREFIX "start new service: %s@%s:%s #%d\n",
@@ -2552,13 +2573,15 @@ login_conn_handle_conndata(login_conn_ctx *conn, int fd, unsigned char *buf, int
 
     login_ctx *ctx = &conn->ctx;
     uint8_t *p = (uint8_t *) &ctx->cdata;
-    // cb first: it tells how long the rest is (CONN_DATA_V1_SIZE from
-    // senders that predate client_code, or the whole struct).
+    // cb first: it tells how long the rest is (CONN_DATA_V1_SIZE or
+    // CONN_DATA_V2_SIZE from older senders, or the whole struct).
     int want = sizeof(ctx->cdata.cb);
     if (ctx->cdata_len >= want)
     {
         want = ctx->cdata.cb;
-        if (want != (int) CONN_DATA_V1_SIZE && want != (int) sizeof(ctx->cdata))
+        if (want != (int) CONN_DATA_V1_SIZE &&
+            want != (int) CONN_DATA_V2_SIZE &&
+            want != (int) sizeof(ctx->cdata))
         {
             login_conn_remove(conn, fd, 0);
             return -1;
@@ -2602,12 +2625,14 @@ login_conn_handle_conndata(login_conn_ctx *conn, int fd, unsigned char *buf, int
 
         if (g_verbose >= VERBOSE_DEBUG)
         {
+            char ua[LOGIN_UA_NAME_LEN];
+            login_ctx_ua_name(ctx, ua, sizeof(ua));
             fprintf(stderr, LOG_PREFIX "conn activate: "
                     "encoding=%d hostip=%s rport=%u lport=%u flags=%08x "
-                    "client_code=%08X\n",
+                    "client_code=%08X ua_name=%s\n",
                     ctx->cdata.encoding, ctx->hostip, ctx->cdata.rport,
                     ctx->cdata.lport, ctx->cdata.flags,
-                    (unsigned int) ctx->cdata.client_code);
+                    (unsigned int) ctx->cdata.client_code, ua);
         }
 
         conn->state = LOGIN_CONN_STATE_TERMINAL;

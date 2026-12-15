@@ -92,6 +92,9 @@ get_client_code(void)
 #endif
 }
 
+// Program name of the client from logind (login_data.ua_name), "" if none.
+static char client_ua_name[LOGIN_UA_NAME_LEN];
+
 /* set signal handler, which won't be reset once signal comes */
 static void
 signal_restart(int signum, void (*handler) (int))
@@ -1112,10 +1115,11 @@ user_login(void)
     /* log usies */
     STATINC(STAT_MBBSD_ENTER);
     {
-        // The client code goes after the address, so the parsers that
-        // take the address as the first field after the user id
+        // The client code and name go after the address, so the parsers
+        // that take the address as the first field after the user id
         // (saveloginptt.pl, uquery.svc) still work.
-        AUTO_STR(mesg, "%s cc=%08x", fromhost, get_client_code());
+        AUTO_STR(mesg, "%s cc=%08x%s%s", fromhost, get_client_code(),
+                 client_ua_name[0] ? " ua=" : "", client_ua_name);
         log_usies("ENTER", mesg ? mesg : fromhost);
     }
 #ifndef VALGRIND
@@ -1857,6 +1861,7 @@ tunnel_login(char *argv0, struct ProgramOption *option)
 
     STRLCPY(option->flag_user, dat.userid);
     STRLCPY(fromhost, dat.hostip);
+    STRLCPY(client_ua_name, dat.ua_name);
     listen_port = atoi(dat.port);
     option->term_width  = dat.t_cols;
     option->term_height = dat.t_lines;
