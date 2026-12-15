@@ -355,7 +355,7 @@ activity_login_failed(const char *userid, const char *hostip)
 
 uint32_t
 activity_login_query(const char *userid, const char *hostip, int is_exempt,
-                     int transport, uint32_t client_code)
+                     int transport, uint32_t client_code, const char *ua)
 {
     if (!IS_ENABLED(CONFIG_ACTIVITY_SVC))
         return 0;
@@ -375,9 +375,9 @@ activity_login_query(const char *userid, const char *hostip, int is_exempt,
         via = transports[transport];
     if (++g_reqid == 0)
         g_reqid = 1;
-    if (act_send("login %u %s %s %d %s %x", g_reqid, userid,
+    if (act_send("login %u %s %s %d %s %x %s", g_reqid, userid,
                  act_norm_ip(hostip, ip, sizeof(ip)), is_exempt ? 1 : 0,
-                 via, client_code) < 0)
+                 via, client_code, act_field_ok(ua) ? ua : "-") < 0)
         return 0;
     return g_reqid;
 }

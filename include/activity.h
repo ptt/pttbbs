@@ -114,11 +114,13 @@ enum {
 };
 
 // logind: asks for a verdict on an authenticated login that came in over
-// transport (ACTIVITY_TRANSPORT_*) from client client_code. Returns a request
+// transport (ACTIVITY_TRANSPORT_*) from client client_code, program name ua
+// (conn_data.ua_name; NULL or "" if none). Returns a request
 // id (> 0) whose verdict arrives through activity_client_dispatch(), or 0 if
 // the login should be accepted right away (service unavailable).
 uint32_t activity_login_query(const char *userid, const char *hostip, int is_exempt,
-                              int transport, uint32_t client_code);
+                              int transport, uint32_t client_code,
+                              const char *ua);
 
 // logind: socket to watch for readability, or -1.
 int activity_client_fd(void);

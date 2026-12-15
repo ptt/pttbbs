@@ -1710,13 +1710,16 @@ activity_start_query(login_conn_ctx *conn, int fd)
 {
     struct timeval tv = { 0, ACTIVITY_SVC_VERDICT_MS * 1000 };
     uint32_t reqid;
+    char ua[LOGIN_UA_NAME_LEN] = "";
 
     if (!conn->ctx.userid[0] || is_activity_check_paused())
         return 0;
+    if (login_ctx_has_conn_data(&conn->ctx))
+        login_ctx_ua_name(&conn->ctx, ua, sizeof(ua));
     activity_unwatch();
     reqid = activity_login_query(conn->ctx.userid, conn->ctx.hostip,
                             conn->ctx.is_exempt, login_ctx_transport(&conn->ctx),
-                            login_ctx_client_code(&conn->ctx));
+                            login_ctx_client_code(&conn->ctx), ua);
     activity_watch();
     if (!reqid)
         return 0;
