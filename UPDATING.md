@@ -16,6 +16,36 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(gem): Keep text in UTF-8 as fields
+
+**gem.svc: 精華區改存 UTF-8，項目存成欄位，要升級 db（離線）**
+
+gem.svc 的 db 改成一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目存成
+`fileheader_t` 的各個欄位（不再存 128 bytes 原樣），`.DIR` 用到時再組出來
+（`gem.ctl render`、`gem.ctl export`）。跟 mbbsd 之間照舊用站台的編碼，協定、
+`common/bbs/gem.c` 與 mbbsd 都沒變。新版 gem.svc 不開舊的 db（layout 3），要先
+離線轉一次：
+
+```bash
+bin/gem.ctl backup before-upgrade    # 還在跑舊版 gem.svc 時先備份
+bin/gem.ctl stop                     # 確認 bin/gem.ctl ping 失敗
+make -C service/gem install
+bin/gem.ctl upgrade                  # 中斷了就再跑一次，會接著做；最後會 verify
+bin/gem.svc
+```
+
+> - 先改寫所有目錄（PTT 約 360 萬個，幾分鐘），再把 Big5 的內容轉成 UTF-8（每份內容
+>   讀寫一次，約 124 GB，還沒實測，估計要好幾個小時）。這段期間精華區不能用，站可以照開。
+> - 不是 Big5-UAO 文字的 bytes（圖檔、損毀的檔案）存成 escape，送給 mbbsd 時還原成
+>   原本的 bytes（輸出的 `escaped=`）；`-strip-nul` 會先清掉文字檔裡的 NUL。
+> - mbbsd 送來不是站台編碼的標題、內文（例如之前 mbbsd 出錯送 UTF-8）也照收，存成
+>   escape，gem.svc 的 log 會記下是哪個指令。
+> - `convert`、`convert-plan` 的 `-sgr66` 拿掉了（匯入、升級時就轉好）；舊的 patch 不能
+>   再用。`cache/gem/` 裡舊的快取檔不會再用到，可以在 gem.svc 停著時刪掉。
+> - 失敗或 verify 有問題：照 `service/gem/RUNBOOK.md` 的「整個 db 壞掉」換回
+>   `before-upgrade`，再換回舊版程式。
+
+---
 ## cleanup(allpost): Drop the copies in ALLPOST
 
 **ALLPOST 一律只存紀錄（原本的 `USE_LIVE_ALLPOST`），不再複製文章內容**

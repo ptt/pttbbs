@@ -267,12 +267,12 @@ func (t *Tx) PutBlobHashed(h BlobID, data []byte) (BlobID, error) {
 }
 
 // FileEntry makes the entry of a file with content data (stored in t).
-func (t *Tx) FileEntry(h Header, data []byte) (Entry, error) {
+func (t *Tx) FileEntry(m Meta, data []byte) (Entry, error) {
 	id, err := t.PutBlob(data)
 	if err != nil {
 		return Entry{}, err
 	}
-	return Entry{Header: h, Kind: KindFile, Size: uint64(len(data)), Blob: id}, nil
+	return Entry{Meta: m, Kind: KindFile, Size: uint64(len(data)), Blob: id}, nil
 }
 
 // NewListing stores a listing of entries made in this Tx or before (their

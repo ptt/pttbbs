@@ -41,7 +41,7 @@ type ResolveOptions struct {
 	// entry whose header IndexHeader sets (it may rename it away from
 	// taken). Both may be nil.
 	IsIndex     func(target string) bool
-	IndexHeader func(h *Header, taken map[string]bool)
+	IndexHeader func(m *Meta, taken map[string]bool)
 	Logf        func(format string, args ...any)
 	// Keep tells a link that stays a link, to a file outside the gem
 	// areas that root may link to, and its target as kept. May be nil.
@@ -150,9 +150,9 @@ func (r *resolver) listing(id ListingID, root string, path []string) (resolved, 
 						taken[entries[j].Name()] = true
 					}
 				}
-				*e = Entry{Header: e.Header, Kind: KindIndex, Mtime: e.Mtime}
+				*e = Entry{Meta: e.Meta, Kind: KindIndex, Mtime: e.Mtime}
 				if r.opts.IndexHeader != nil {
-					r.opts.IndexHeader(&e.Header, taken)
+					r.opts.IndexHeader(&e.Meta, taken)
 				}
 				r.stats.Indexes++
 				continue
@@ -185,7 +185,7 @@ func (r *resolver) link(e *Entry, root string, dir []string) error {
 	broken := func(why string) {
 		r.logf("%s -> %s: %s", where, e.Target, why)
 		// The target is kept to tell what it was (gem.ctl dump).
-		*e = Entry{Header: e.Header, Kind: KindMissing, Target: e.Target, Mtime: e.Mtime}
+		*e = Entry{Meta: e.Meta, Kind: KindMissing, Target: e.Target, Mtime: e.Mtime}
 	}
 	lroot, ldir, target := root, dir, e.Target
 	for hop := 0; ; hop++ {
@@ -226,11 +226,11 @@ func (r *resolver) link(e *Entry, root string, dir []string) error {
 		case KindDir:
 			return r.toDir(e, te.Child, troot, tpath, broken)
 		case KindFile:
-			*e = Entry{Header: e.Header, Kind: KindFile, Size: te.Size, Blob: te.Blob, Mtime: e.Mtime}
+			*e = Entry{Meta: e.Meta, Kind: KindFile, Size: te.Size, Blob: te.Blob, Mtime: e.Mtime}
 			r.stats.Files++
 			return nil
 		case KindIndex:
-			*e = Entry{Header: e.Header, Kind: KindIndex, Mtime: e.Mtime}
+			*e = Entry{Meta: e.Meta, Kind: KindIndex, Mtime: e.Mtime}
 			r.stats.Indexes++
 			return nil
 		case KindLink:
@@ -254,7 +254,7 @@ func (r *resolver) toDir(e *Entry, id ListingID, root string, path []string, bro
 	if err != nil {
 		return err
 	}
-	*e = Entry{Header: e.Header, Kind: KindDir, Child: res.id, Sub: res.tot, Mtime: e.Mtime}
+	*e = Entry{Meta: e.Meta, Kind: KindDir, Child: res.id, Sub: res.tot, Mtime: e.Mtime}
 	r.stats.Dirs++
 	return nil
 }

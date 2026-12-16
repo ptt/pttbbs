@@ -64,7 +64,7 @@ func runDump(args []string) int {
 	backup := fs.String("backup", "", "Read this backup (a checkpoint directory) instead of a new checkpoint")
 	var o dumpOptions
 	fs.BoolVar(&o.trash, "trash", false, "Also the trash of each area")
-	fs.BoolVar(&o.raw, "raw", false, "Also the header bytes (bbs_header, hex)")
+	fs.BoolVar(&o.raw, "raw", false, "Also the fileheader_t as .DIR has it (bbs_header, hex)")
 	fs.BoolVar(&o.blob, "blob", false, "Also the content hash of files")
 	fs.Parse(args)
 
@@ -118,8 +118,8 @@ func dump(w io.Writer, st *storage.Store, root string, o dumpOptions) error {
 			e := &l.Entries[i]
 			d := dumpEntry{
 				Root: root, Path: slices.Clone(path), Index: i, Name: e.Name(),
-				Kind: e.Kind.String(), Owner: e.Header.Owner(), Date: e.Header.Date(),
-				Title: storageText(e.Header.Title()), Filemode: e.Header.Filemode(),
+				Kind: e.Kind.String(), Owner: e.Meta.Owner, Date: e.Meta.ListDate(),
+				Title: e.Meta.Title, Filemode: e.Meta.Filemode,
 				Mtime: e.Mtime, Target: e.Target,
 			}
 			if d.Path == nil {
@@ -143,7 +143,8 @@ func dump(w io.Writer, st *storage.Store, root string, o dumpOptions) error {
 				}
 			}
 			if o.raw {
-				d.Header = hex.EncodeToString(e.Header[:])
+				h := e.Meta.Header(siteCodec)
+				d.Header = hex.EncodeToString(h[:])
 			}
 			if err := enc.Encode(&d); err != nil {
 				return err

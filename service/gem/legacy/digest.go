@@ -15,7 +15,7 @@ import (
 
 // DigestDir and digest titles match GEM_DIGEST_DIR / GEM_DIGEST_TITLE in
 // include/common.h and digest_item() in common/bbs/gem_digest.c (Big5;
-// storage.Store.Text).
+// storage.Text).
 const DigestDir = "DIGEST"
 
 var (
@@ -31,6 +31,7 @@ type ImportDigestOptions struct {
 	Workers int
 	Logf    func(format string, args ...any)
 	Stop    <-chan struct{}
+	Codec   storage.Codec // of .Names and the files
 }
 
 // DigestStats counts the outcome of ImportDigest.
@@ -55,26 +56,19 @@ func digestBoardDir(bbsHome, board string) string {
 	return filepath.Join(bbsHome, "boards", board[:1], board)
 }
 
-func digestItemHeader(st *storage.Store, post *storage.Header, name string) storage.Header {
-	var h storage.Header
-	h.SetName(name)
-	h.SetOwner(post.Owner())
-	h.SetDate(post.Date())
-	prefix := st.Text(digestTitlePrefix)
-	title := make([]byte, 0, len(prefix)+len(post.Title()))
-	title = append(title, prefix...)
-	title = append(title, post.Title()...)
-	h.SetTitle(title)
-	return h
+func digestItemMeta(post *storage.Header, name string, c storage.Codec) storage.Meta {
+	m := storage.ImportMeta(post, c)
+	return storage.Meta{Name: name, Owner: m.Owner, Date: m.Date, Published: m.Published,
+		Title: storage.Text(digestTitlePrefix) + m.Title}
 }
 
-func digestDirHeader(st *storage.Store, now time.Time) storage.Header {
-	var h storage.Header
-	h.SetName(DigestDir)
-	h.SetOwner("SYSOP")
-	h.SetTitle(st.Text(digestDirTitle))
-	h.SetDate(fmt.Sprintf("%2d/%02d", int(now.Month()), now.Day()))
-	return h
+func digestDirMeta(now time.Time) storage.Meta {
+	return storage.Meta{
+		Name:  DigestDir,
+		Owner: "SYSOP",
+		Title: storage.Text(digestDirTitle),
+		Date:  fmt.Sprintf("%2d/%02d", int(now.Month()), now.Day()),
+	}
 }
 
 // ImportDigest imports a board's legacy digest (.Names and its G.*/M.* files)
@@ -116,7 +110,7 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 		path  string
 		size  int64
 		mtime int64
-		hdr   storage.Header
+		meta  storage.Meta
 		data  []byte
 		hash  storage.BlobID
 		err   error
@@ -127,7 +121,7 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 	var jobs []*job
 
 	for i := range headers {
-		orig := headers[i].Name()
+		orig := headers[i].Filename()
 		if orig == "" {
 			continue
 		}
@@ -154,14 +148,14 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 			path:  fpath,
 			size:  fi.Size(),
 			mtime: fi.ModTime().Unix(),
-			hdr:   digestItemHeader(st, &headers[i], name),
+			meta:  digestItemMeta(&headers[i], name, opts.Codec),
 		})
 	}
 	if len(jobs) == 0 {
 		return stats, nil
 	}
 
-	dirHdr := digestDirHeader(st, time.Now())
+	dirMeta := digestDirMeta(time.Now())
 	for start := 0; start < len(jobs); {
 		select {
 		case <-opts.Stop:
@@ -188,8 +182,8 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 					j.err = err
 					return
 				}
-				j.data = b
-				j.hash = storage.HashContent(b)
+				j.data, _ = opts.Codec.EscapeContent(b)
+				j.hash = storage.HashContent(j.data)
 			}(j)
 		}
 		wg.Wait()
@@ -205,7 +199,7 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 				}
 				continue
 			}
-			entries = append(entries, storage.Entry{Header: j.hdr, Kind: storage.KindFile, Mtime: j.mtime})
+			entries = append(entries, storage.Entry{Meta: j.meta, Kind: storage.KindFile, Mtime: j.mtime})
 			hashes = append(hashes, j.hash)
 			datas = append(datas, j.data)
 			stats.Bytes += int64(len(j.data))
@@ -215,7 +209,7 @@ func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, err
 			if err != nil {
 				return stats, err
 			}
-			added, existing, err := st.AppendStagedFiles(root, DigestDir, dirHdr, entries, staged, datas)
+			added, existing, err := st.AppendStagedFiles(root, DigestDir, dirMeta, entries, staged, datas)
 			if err != nil {
 				return stats, err
 			}

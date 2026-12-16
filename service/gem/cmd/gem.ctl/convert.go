@@ -46,7 +46,7 @@ func progressLog(msg string) {
 func convertPlan(args []string) int {
 	fs := flag.NewFlagSet("convert-plan", flag.ContinueOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: gem.ctl convert-plan [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B] [-min-size N] [-max-size N] [-limit N] <backup_dir|data_dir> <patch_dir>")
+		fmt.Fprintln(fs.Output(), "Usage: gem.ctl convert-plan [-strip-nul] [-filter CMD] [-match RE] [-root A,B] [-min-size N] [-max-size N] [-limit N] <backup_dir|data_dir> <patch_dir>")
 		fs.PrintDefaults()
 	}
 	spec := &convspec.Spec{}
@@ -136,7 +136,7 @@ func convertDirect(args []string, bbsHome string) int {
 	pause := fs.Duration("pause", 0, "rest between the units that changed something")
 	workers := fs.Int("workers", 8, "units worked out at once (reads in parallel; commits take turns)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || !spec.Converts() {
-		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B] [-min-size N] [-max-size N] [-max-entries N] [-pause D] [<data_dir>]")
+		fmt.Fprintln(os.Stderr, "Usage: gem.ctl convert [-strip-nul] [-filter CMD] [-match RE] [-root A,B] [-min-size N] [-max-size N] [-max-entries N] [-pause D] [<data_dir>]")
 		fmt.Fprintln(os.Stderr, "  convert-plan and convert-apply in one, reading the database itself (no backup, no patch to keep)")
 		return 2
 	}
@@ -282,7 +282,7 @@ func patchLs(args []string) int {
 				sizes[e.Blob] = n
 			}
 			p := strings.Join(append(slices.Clone(pl.Path), e.Name()), "/")
-			fmt.Fprintf(out, "%s %s\t%d -> %d\t%s\n", pl.Root, p, e.Size, n, toTerm(e.Header.Title()))
+			fmt.Fprintf(out, "%s %s\t%d -> %d\t%s\n", pl.Root, p, e.Size, n, utf8ToTerm(e.Meta.Title))
 			if lines++; *limit > 0 && lines >= *limit {
 				return errStop
 			}
@@ -344,7 +344,7 @@ func patchDiff(args []string) int {
 			return fail(err)
 		}
 		defer os.Remove(f.Name())
-		f.WriteString(toTerm(data))
+		f.WriteString(utf8ToTerm(string(data)))
 		f.Close()
 		files = append(files, f.Name())
 	}

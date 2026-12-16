@@ -42,7 +42,7 @@ const IndexName = ".index"
 // record in a .DIR.
 const IndexEntryName = "S.index"
 
-// The title and owner (Big5; storage.Store.Text) of the entry of the table of contents, in
+// The title and owner (Big5; storage.Text) of the entry of the table of contents, in
 // place of what mandex wrote: "◎ 精華區目錄索引" without its size (which
 // changes with every change, and is not kept), and "自動更新" (updated
 // automatically) rather than "每天自動更新" (updated every day): it is made
@@ -60,19 +60,19 @@ func isIndexLink(target string) bool {
 
 // indexEntry makes e (a record of a .DIR) the entry of the table of
 // contents, named IndexEntryName unless taken.
-func indexEntry(st *storage.Store, e *storage.Entry, taken map[string]bool) {
+func indexEntry(e *storage.Entry, taken map[string]bool) {
 	e.Kind = storage.KindIndex
-	setIndexHeader(st, &e.Header, taken)
+	setIndexMeta(&e.Meta, taken)
 }
 
-// setIndexHeader names and titles the entry of the table of contents.
-func setIndexHeader(st *storage.Store, h *storage.Header, taken map[string]bool) {
+// setIndexMeta names and titles the entry of the table of contents.
+func setIndexMeta(m *storage.Meta, taken map[string]bool) {
 	if !taken[IndexEntryName] {
-		h.SetName(IndexEntryName)
+		m.Name = IndexEntryName
 		taken[IndexEntryName] = true
 	}
-	h.SetTitle(st.Text(indexTitle))
-	h.SetOwner(string(st.Text([]byte(indexOwner))))
+	m.Title = storage.Text(indexTitle)
+	m.Owner = storage.Text([]byte(indexOwner))
 }
 
 // MaxDepth is how deep an import goes; deeper directories are imported
@@ -91,9 +91,11 @@ type ImportOptions struct {
 	Root    string // see storage.SplitRoot
 	// Replace an area the root already has (else ErrRootExists).
 	Replace bool
-	// Attach, if set, adds Dir as a directory with this header at the end
+	// Attach, if set, adds Dir as a directory with these fields at the end
 	// of the area of Root, which must exist, instead of making the area.
-	Attach *storage.Header
+	Attach *storage.Meta
+	// Codec reads .DIR and the files (the encodings of the BBS).
+	Codec storage.Codec
 	// Workers read the files of a directory in parallel (default 8).
 	Workers int
 	// Logf reports problems (files that cannot be read); may be nil.
@@ -228,11 +230,11 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 	// to a name no other record has.
 	taken := map[string]bool{}
 	for i := range headers {
-		taken[headers[i].Name()] = true
+		taken[headers[i].Filename()] = true
 	}
-	for _, h := range headers {
-		name := h.Name()
-		e := storage.Entry{Header: h, Kind: storage.KindMissing}
+	for i := range headers {
+		name := headers[i].Filename()
+		e := storage.Entry{Meta: storage.ImportMeta(&headers[i], im.opts.Codec), Kind: storage.KindMissing}
 		// Records with no or bad names are kept as they are (missing), so
 		// that the .DIR comes back the same.
 		if !storage.ValidName(name) {
@@ -259,7 +261,7 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 			if isIndexLink(target) {
 				// The table of contents mandex made: not kept, gem.svc
 				// makes it (INDEX).
-				indexEntry(im.st, &e, taken)
+				indexEntry(&e, taken)
 				im.count(func(s *ImportStats) { s.Indexes++ })
 				break
 			}
@@ -292,7 +294,7 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 		case fi.Mode().IsRegular() && name == IndexName:
 			// The table of contents named as it is (before mandex linked
 			// to it): not kept either.
-			indexEntry(im.st, &e, taken)
+			indexEntry(&e, taken)
 			im.count(func(s *ImportStats) { s.Indexes++ })
 		case fi.Mode().IsRegular():
 			e.Kind = storage.KindFile
@@ -404,15 +406,16 @@ func (im *importer) readFiles(group []*fileJob) {
 			// One buffer of the size of the file (io.ReadAll grows and
 			// copies its own, most of the garbage of an import).
 			var err error
-			f.data, err = os.ReadFile(f.path)
+			raw, err := os.ReadFile(f.path)
 			if err != nil {
 				f.err = err
 				im.logf("read %s: %v", f.path, err)
 				im.count(func(s *ImportStats) { s.Errors++ })
 				return
 			}
+			f.data, _ = im.opts.Codec.EscapeContent(raw)
 			f.hash = storage.HashContent(f.data)
-			im.count(func(s *ImportStats) { s.Files++; s.Bytes += int64(len(f.data)) })
+			im.count(func(s *ImportStats) { s.Files++; s.Bytes += int64(len(raw)) })
 		}(f)
 	}
 	wg.Wait()

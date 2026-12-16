@@ -124,7 +124,7 @@ func (s *Store) Sharing(sameDirs bool) (*SharingReport, error) {
 		for i := range l.Entries {
 			e := &l.Entries[i]
 			n++
-			h.Write(e.Header[:])
+			h.Write(appendMeta(nil, &e.Meta))
 			h.Write([]byte{byte(e.Kind)})
 			switch e.Kind {
 			case KindFile:

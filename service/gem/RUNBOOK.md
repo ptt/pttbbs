@@ -52,10 +52,38 @@ log = ~/log/gem.backup.log
    `cp -a $BBSHOME/backup/gem/daily-<日期>/contents contents.pebble`
 4. `bin/gem.svc`，再 `gem.ctl verify`。備份之後的精華區變動全部遺失。
 
+## 升級到 layout 4（UTF-8）
+
+新版 gem.svc 的 db 一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目
+存成 `fileheader_t` 的各個欄位，`.DIR` 要用時再組出來（`gem.ctl render`、export）；
+跟 mbbsd 之間照舊用站台的編碼（Big5-UAO），協定與 C 端都沒變。舊的 db（layout 3，
+存 BBS 原本的 bytes）新版 gem.svc 不會開，要離線轉一次：
+
+```
+gem.ctl backup before-upgrade        # 還在用舊版 gem.svc 時先備份
+gem.ctl stop                         # 確認 gem.ctl ping 失敗
+make -C service/gem install          # 換上新版 gem.svc、gem.ctl
+gem.ctl upgrade                      # 進度印在 stderr；最後會 verify
+bin/gem.svc
+```
+
+- 先改寫所有目錄（PTT 約 360 萬個，幾分鐘），再把 Big5 的內容轉成 UTF-8（每份內容都
+  讀寫一次，約 124 GB，還沒實測，估計要好幾個小時）。這段期間精華區不能用（mbbsd 會說精華區
+  暫時無法使用），站可以照開。
+- 中斷了（Ctrl-C、當機）直接再跑一次 `gem.ctl upgrade` 會接著做，不會轉兩次；沒跑完
+  之前 gem.svc 不會開這個 db。
+- 不是合法 Big5-UAO 的 bytes（圖檔、損毀的檔案）存成 escape（U+F0000 加上該 byte），
+  送給 mbbsd 時還原成原本的 bytes（輸出的 `escaped=` 是有這種 bytes 的檔案數）；
+  加 `-strip-nul` 會先清掉文字檔裡的 NUL。
+- 失敗或 verify 有問題：照下面「整個 db 壞掉」換回 `before-upgrade`，回報問題。
+- 標題不再被 `fileheader_t` 的 64 bytes 切掉：db 裡存完整的，只有送給 mbbsd 時才切
+  （Big5 沒有的字變 `?`）；mbbsd 只改別的欄位時原本的完整標題會留著。
+- `cache/gem/` 裡舊的快取檔不會再用到，會慢慢被淘汰；想立刻清就在 gem.svc 停著時刪掉。
+
 ## 轉換或修復內容（convert-plan / convert-apply）
 
-用在：一字雙色轉成 SGR 66（`-sgr66`）、清掉舊硬碟損毀留下的 NUL（`-strip-nul`），
-或任何自己寫的修復（`-filter`）。
+用在：清掉舊硬碟損毀留下的 NUL（`-strip-nul`），或任何自己寫的修復（`-filter`）。
+（一字雙色在匯入、升級時就已經轉成 SGR 66，不用再轉。）
 
 ### 為什麼分兩步
 
@@ -78,7 +106,7 @@ log = ~/log/gem.backup.log
 
 ```
 gem.ctl backup pre-convert
-gem.ctl convert -sgr66 -pause 1s      # gem.svc 在跑就由它做；進度在它的 log
+gem.ctl convert -strip-nul -pause 1s  # gem.svc 在跑就由它做；進度在它的 log
 gem.ctl verify
 ```
 
@@ -94,7 +122,7 @@ patch 碰不到；備份之後才刪掉的內容就略過。注意 patch 是「�
 
 ```
 # 1. 站照開，從最新的備份做 patch（可中斷、重跑會接著做）
-gem.ctl convert-plan -sgr66 -strip-nul backup/gem/daily-<日期> /home/bbs/gem.patch
+gem.ctl convert-plan -strip-nul backup/gem/daily-<日期> /home/bbs/gem.patch
 # 先看要改哪些、改成怎樣
 gem.ctl patch-ls   /home/bbs/gem.patch backup/gem/daily-<日期> | less
 gem.ctl patch-diff /home/bbs/gem.patch backup/gem/daily-<日期> SYSOP D1A2/M.123.A.456
@@ -111,10 +139,10 @@ gem.ctl verify
 - 重跑時不用再給參數，會用 patch 裡記的；給了不一樣的參數會拒絕（換一個 patch 目錄）。
 - `-limit N`：改到 N 個就停，拿來試；這種 patch 不完整，convert-apply 會拒絕，再跑一次
   （不加 `-limit`）就會補完。
-- 只處理部分內容：`-root SYSOP,Note`（含垃圾桶）、`-match 'regexp'`（Go 語法，對轉成
-  UTF-8 後的內文）、`-min-size`、`-max-size`。
+- 只處理部分內容：`-root SYSOP,Note`（含垃圾桶）、`-match 'regexp'`（Go 語法，對
+  db 裡的 UTF-8 內文）、`-min-size`、`-max-size`。
 - convert-apply 失敗或 verify 有問題：照「整個 db 壞掉」換回 `db/gem.db/backup/pre-convert`。
-- 依序套用：`-strip-nul`、`-sgr66`、`-filter`。
+- 依序套用：`-strip-nul`、`-filter`。
 - plan 讀到備份裡「index 有、內容卻不完整」的 blob（`has 0 of N bytes in the backup`）會記下來
   繼續跑（輸出的 `missing=`），apply 時改從線上的 db 讀來轉。這是 2026-12-04 以前的備份可能
   有的問題：備份時剛好有內容被刪，index 是刪之前、contents 是刪之後；之後的版本備份時會
@@ -156,7 +184,7 @@ big-endian：
 | filter → gem.ctl：不改 | 1 byte `0x00` |
 | filter → gem.ctl：改 | 1 byte `0x01` + `u32 長度` + 新內容 |
 
-- 內容是 db 存的原始 bytes（目前是 Big5）；環境變數 `GEM_ENCODING` 是 `big5` 或 `utf8`。
+- 內容是 db 存的樣子：UTF-8（不是文字的 bytes 是 escape，U+F0000 加上該 byte）；環境變數 `GEM_ENCODING` 是 `utf8`。
 - stdin 結束（EOF）就結束程式。log 寫 stderr，**不要**寫 stdout。
 - 每回答一個就 flush stdout，不然 gem.ctl 會等不到。
 - 同樣的輸入一定要給同樣的輸出（convert-apply 會用同一個 filter 轉備份之後新增的內容），
@@ -190,7 +218,6 @@ gem.ctl convert-plan -filter "$BBSHOME/bin/filter.py 站規 站務規則" -root 
 gem.ctl patch-ls /tmp/test.patch backup/gem/daily-<日期>
 ```
 
-Python 的 `big5` 不含 UAO 的字；要精確處理 Big5-UAO 用 Go（`pttbbs/big5uao`）寫比較好。
 外部 filter 每個內容都要來回一次，比內建的慢：先用 `-root`、`-match`、大小縮小範圍。
 
 
@@ -207,7 +234,7 @@ gem.ctl dedupe-dirs -pause 100ms                   # 由 gem.svc 做，站照開
 gem.ctl verify
 ```
 
-- 相同：每個 entry 的 header（標題、owner、日期字串、filemode）、種類、內容、連結目標都一樣，
+- 相同：每個 entry 的欄位（標題、owner、日期字串、filemode 等）、種類、內容、連結目標都一樣，
   底下的目錄也相同。entry 的時間（`Mtime`）不比，合併後用留下的那份（最早建立的）的時間。
 - 各區最上層的目錄不合併（空的區還是各一份）。
 - 先走一遍全部的區算 hash（PTT1 約 50 分鐘，不拿寫入鎖），再分批改寫上層目錄、每批 commit；
@@ -217,7 +244,7 @@ gem.ctl verify
 ## 從備份取回（只看）
 
 `extract-backup` 直接唯讀讀備份，不用開 gem.svc，寫出來的檔案跟 `export`
-一樣（`.DIR`、`M.*`、`D*/`，Big5）：
+一樣（`.DIR`、`M.*`、`D*/`，站台的編碼，通常是 Big5）：
 
 ```
 gem.ctl extract-backup -list backup/gem/daily-<日期>                     # 備份裡有哪些精華區
@@ -229,12 +256,13 @@ gem.ctl extract-backup -trash -o /tmp/restore/Test.trash Test backup/gem/daily-<
 
 ## 查壞資料
 
-`gem.ctl dump` 把每個項目寫成一行 JSON（標題轉成 UTF-8），給 jq 或 script 用。
+`gem.ctl dump` 把每個項目寫成一行 JSON（標題是 db 裡的 UTF-8），給 jq 或 script 用。
 不加 `-backup` 時會請 gem.svc 做一個 checkpoint，讀完就刪，不碰線上資料：
 
 ```
 gem.ctl dump > /tmp/gem.jsonl                                    # 全部
-gem.ctl dump -trash -raw Test                                    # 一個區、連垃圾桶、原始 header
+gem.ctl dump -trash -raw Test                                    # 一個區、連垃圾桶、組出來的 header
+gem.ctl render Test D1A2 | xxd | less                            # 某個目錄組出來的 .DIR
 gem.ctl dump -backup backup/gem/daily-<日期> | jq -c 'select(.kind=="missing")'
 ```
 

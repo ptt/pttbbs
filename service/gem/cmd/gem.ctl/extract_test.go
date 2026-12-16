@@ -23,9 +23,7 @@ func TestExtractBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"M.1.A", "M.2.A"} {
-		var h storage.Header
-		h.SetName(name)
-		h.SetTitle([]byte(name))
+		h := storage.Meta{Name: name, Title: name}
 		if _, _, err := st.AddFile("board:Test", nil, -1, h, []byte("body of "+name)); err != nil {
 			t.Fatal(err)
 		}

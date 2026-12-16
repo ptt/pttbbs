@@ -4,7 +4,6 @@
 package legacy
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,9 +28,10 @@ func (s ExportStats) String() string {
 
 // ExportRoot writes the gem area root as files under dest (which must not
 // exist, or be empty): a .DIR in each directory and one file per article,
-// with their times, as man/ has them. Copies are written in full. Link
-// targets starting with HomePrefix are written under bbsHome.
-func ExportRoot(st *storage.Store, board, dest, bbsHome string) (ExportStats, error) {
+// with their times, as man/ has them, in the encodings of c. Copies are
+// written in full. Link targets starting with HomePrefix are written under
+// bbsHome.
+func ExportRoot(st *storage.Store, board, dest, bbsHome string, c storage.Codec) (ExportStats, error) {
 	var stats ExportStats
 	if des, err := os.ReadDir(dest); err == nil && len(des) > 0 {
 		return stats, fmt.Errorf("%s is not empty", dest)
@@ -39,7 +39,7 @@ func ExportRoot(st *storage.Store, board, dest, bbsHome string) (ExportStats, er
 	if !st.HasRoot(board) {
 		return stats, &storage.Error{Code: storage.ErrNoRoot.Code, Detail: board}
 	}
-	err := exportDir(st, board, nil, dest, bbsHome, &stats)
+	err := exportDir(st, board, nil, dest, bbsHome, c, &stats)
 	return stats, err
 }
 
@@ -50,7 +50,7 @@ func setTime(p string, mtime int64) {
 	}
 }
 
-func exportDir(st *storage.Store, board string, path []string, dest, bbsHome string, stats *ExportStats) error {
+func exportDir(st *storage.Store, board string, path []string, dest, bbsHome string, c storage.Codec, stats *ExportStats) error {
 	l, err := st.List(board, path)
 	if err != nil {
 		return err
@@ -66,11 +66,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 	if err != nil {
 		return err
 	}
-	w := bufio.NewWriter(f)
-	for i := range l.Entries {
-		w.Write(l.Entries[i].Header[:])
-	}
-	if err := w.Flush(); err != nil {
+	if _, err := f.Write(storage.RenderDIR(l.Entries, c)); err != nil {
 		f.Close()
 		return err
 	}
@@ -91,6 +87,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 			if err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
+			data = c.EncodeContent(data)
 			if err := os.WriteFile(p, data, 0644); err != nil {
 				return err
 			}
@@ -98,7 +95,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 			stats.Files++
 			stats.Bytes += int64(len(data))
 		case storage.KindDir:
-			if err := exportDir(st, board, append(slices.Clone(path), name), p, bbsHome, stats); err != nil {
+			if err := exportDir(st, board, append(slices.Clone(path), name), p, bbsHome, c, stats); err != nil {
 				return err
 			}
 			setTime(p, e.Mtime)
@@ -110,6 +107,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 			if err != nil {
 				return err
 			}
+			data = c.EncodeContent(data)
 			if err := os.WriteFile(p, data, 0644); err != nil {
 				return err
 			}

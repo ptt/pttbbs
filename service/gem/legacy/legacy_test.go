@@ -17,11 +17,17 @@ import (
 
 func hdr(name, title string) storage.Header {
 	var h storage.Header
-	h.SetName(name)
+	h.SetFilename(name)
 	h.SetTitle([]byte(title))
 	h.SetOwner("SYSOP")
 	h.SetFilemode(storage.FileBM)
 	return h
+}
+
+// meta is the fields of hdr, as an import keeps them.
+func meta(name, title string) storage.Meta {
+	h := hdr(name, title)
+	return storage.ImportMeta(&h, storage.Codec{})
 }
 
 // writeDir writes a .DIR of headers into dir.
@@ -147,8 +153,8 @@ func testImportExport(t *testing.T) {
 	}
 	for _, i := range []int{3, 7} {
 		e := &top.Entries[i]
-		if e.Kind != storage.KindIndex || !bytes.Equal(e.Header.Title(), indexTitle) || e.Header.Owner() != indexOwner {
-			t.Fatalf("entry %d: %s %q %q", i, e.Kind, e.Header.Title(), e.Header.Owner())
+		if e.Kind != storage.KindIndex || e.Meta.Title != storage.Text(indexTitle) || e.Meta.Owner != storage.Text([]byte(indexOwner)) {
+			t.Fatalf("entry %d: %s %q %q", i, e.Kind, e.Meta.Title, e.Meta.Owner)
 		}
 	}
 	if n := top.Entries[3].Name(); n != IndexEntryName {
@@ -169,7 +175,7 @@ func testImportExport(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "out")
-	if _, err := ExportRoot(st, "board:Test", out, ""); err != nil {
+	if _, err := ExportRoot(st, "board:Test", out, "", storage.Codec{}); err != nil {
 		t.Fatal(err)
 	}
 	// The export has what .DIR lists (the empty record too, and the record
@@ -189,7 +195,8 @@ func testImportExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{IndexEntryName, IndexName} {
-		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || !bytes.Equal(data, index) {
+		// Written in Big5, as the files of man/.
+		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || !bytes.Equal(data, storage.Codec{}.EncodeContent(index)) {
 			t.Fatalf("%s: %q %v, want %q", name, data, err, index)
 		}
 	}
@@ -198,8 +205,8 @@ func testImportExport(t *testing.T) {
 		t.Fatalf(".DIR: %d records %v", len(hs), err)
 	}
 	for i := range hs {
-		if hs[i] != top.Entries[i].Header {
-			t.Fatalf(".DIR record %d: %q", i, hs[i].Name())
+		if hs[i] != top.Entries[i].Meta.Header(storage.Codec{}) {
+			t.Fatalf(".DIR record %d: %q", i, hs[i].Filename())
 		}
 	}
 
@@ -247,8 +254,7 @@ func TestImportAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	var h storage.Header
-	h.SetTitle([]byte("[old] old"))
+	h := storage.Meta{Title: "[old] old"}
 	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test", Dir: old, Attach: &h}); err == nil {
 		t.Fatal("attached to an area that is not there")
 	}
@@ -263,11 +269,11 @@ func TestImportAttach(t *testing.T) {
 		t.Fatalf("list: %v, %v", l, err)
 	}
 	d := l.Entries[1]
-	if d.Kind != storage.KindDir || string(d.Header.Title()) != "[old] old" || d.Name() == "" {
+	if d.Kind != storage.KindDir || d.Meta.Title != "[old] old" || d.Name() == "" {
 		t.Fatalf("attached = %+v", d)
 	}
 	in, err := st.List("board:Test", []string{d.Name()})
-	if err != nil || len(in.Entries) != 1 || string(in.Entries[0].Header.Title()) != "older" {
+	if err != nil || len(in.Entries) != 1 || in.Entries[0].Meta.Title != "older" {
 		t.Fatalf("inside: %v, %v", in, err)
 	}
 	if rep, err := st.Verify(false); err != nil || !rep.OK() {

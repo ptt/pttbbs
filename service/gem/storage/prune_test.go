@@ -12,7 +12,7 @@ func TestPruneMissing(t *testing.T) {
 	must2(s.AddFile("board:Test", p("D1"), -1, hdr("M.1.A", "kept"), []byte("one")))
 	addMissing := func(path []string, name string) {
 		must0(s.Update(func(tx *Tx) error {
-			_, _, err := tx.add("board:Test", path, -1, Entry{Header: hdr(name, "gone"), Kind: KindMissing})
+			_, _, err := tx.add("board:Test", path, -1, Entry{Meta: hdr(name, "gone"), Kind: KindMissing})
 			return err
 		}))
 	}
@@ -32,7 +32,7 @@ func TestPruneMissing(t *testing.T) {
 	}))
 	// A shared copy of D1: each place loses its own.
 	h := hdr("D2", "copy")
-	must2(s.Copy(Ref{"board:Test", nil, -1, "D1"}, "board:Test", nil, -1, &h))
+	must2(s.Copy(Ref{"board:Test", nil, -1, "D1"}, "board:Test", nil, -1, set(h)))
 	if got := names(t, s, "board:Test"); got != "D1 S1 D2" {
 		t.Fatalf("top: %s", got)
 	}

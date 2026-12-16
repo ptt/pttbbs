@@ -7,12 +7,14 @@
 // # Model
 //
 // A directory of a gem area is a listing: the entries of its .DIR, in order.
-// Each entry keeps the 128 bytes of its fileheader_t as they are (title,
-// owner, date, filemode: mbbsd shows and edits them as before) and what the
-// entry is:
+// Each entry keeps the fields of its fileheader_t (Meta: name, owner,
+// title, date, filemode...), texts in UTF-8, from which the fileheader_t of
+// the wire and of .DIR is rendered in the encodings of the BBS (Codec), and
+// what the entry is:
 //
-//   - a file: the content, kept once per distinct content (a blob, keyed by
-//     its SHA-256) however many entries have it;
+//   - a file: the content (UTF-8 text, or the bytes of what is not text),
+//     kept once per distinct content (a blob, keyed by its SHA-256) however
+//     many entries have it;
 //   - a directory: the listing of the directory;
 //   - a symbolic link: its target, as readlink(2) gave it;
 //   - the table of contents of the gem area (util/mandex wrote it to .index
@@ -41,13 +43,11 @@
 package storage
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"unicode/utf8"
 
-	"pttbbs/fhdr"
+	"pttbbs/recenc"
 )
 
 // Kind is what an entry of a listing is.
@@ -75,113 +75,6 @@ func (k Kind) String() string {
 		return "index"
 	}
 	return fmt.Sprintf("kind(%d)", uint8(k))
-}
-
-// HeaderSize is sizeof(fileheader_t).
-const HeaderSize = fhdr.Size
-
-// Offsets in fileheader_t (package fhdr).
-const (
-	hdrFilenameLen = fhdr.FilenameLen
-	hdrOwnerOff    = fhdr.OwnerOff
-	hdrOwnerLen    = fhdr.OwnerLen
-	hdrDateOff     = fhdr.DateOff
-	hdrDateLen     = fhdr.DateLen
-	hdrTitleOff    = fhdr.TitleOff
-	hdrTitleLen    = fhdr.TitleLen
-	hdrFilemodeOff = fhdr.FilemodeOff
-)
-
-// Filemode bits of the gem area (include/pttstruct.h).
-const (
-	FileHide = 0x0020 // FILE_HIDE
-	FileBM   = 0x0040 // FILE_BM
-)
-
-// MaxNameLen is the longest name: fileheader_t.filename holds FNSIZE (22)
-// bytes with its NUL.
-const MaxNameLen = hdrFilenameLen - 1
-
-// Header is a fileheader_t as kept in .DIR.
-type Header [HeaderSize]byte
-
-func cstr(b []byte) []byte {
-	if i := bytes.IndexByte(b, 0); i >= 0 {
-		return b[:i]
-	}
-	return b
-}
-
-// Name is fileheader_t.filename.
-func (h *Header) Name() string { return string(cstr(h[:hdrFilenameLen])) }
-
-// SetName sets fileheader_t.filename (truncated to MaxNameLen bytes).
-func (h *Header) SetName(name string) {
-	clear(h[:hdrFilenameLen])
-	copy(h[:MaxNameLen], name)
-}
-
-// FitText cuts b to at most n bytes without splitting a character (of
-// UTF-8 when b is UTF-8, else of Big5).
-func FitText(b []byte, n int) []byte {
-	if len(b) <= n {
-		return b
-	}
-	if utf8.Valid(b) {
-		for n > 0 && !utf8.RuneStart(b[n]) {
-			n--
-		}
-		return b[:n]
-	}
-	i := 0
-	for i < n {
-		w := 1
-		if b[i] >= 0x80 {
-			w = 2
-		}
-		if i+w > n {
-			break
-		}
-		i += w
-	}
-	return b[:i]
-}
-
-// Title is fileheader_t.title, in the encoding of the database.
-func (h *Header) Title() []byte { return cstr(h[hdrTitleOff : hdrTitleOff+hdrTitleLen]) }
-
-// SetTitle sets fileheader_t.title (cut to TTLEN bytes, see FitText).
-func (h *Header) SetTitle(title []byte) {
-	clear(h[hdrTitleOff : hdrTitleOff+hdrTitleLen])
-	copy(h[hdrTitleOff:], FitText(title, hdrTitleLen-1))
-}
-
-// Owner is fileheader_t.owner.
-func (h *Header) Owner() string { return string(cstr(h[hdrOwnerOff : hdrOwnerOff+hdrOwnerLen])) }
-
-// SetOwner sets fileheader_t.owner.
-func (h *Header) SetOwner(owner string) {
-	clear(h[hdrOwnerOff : hdrOwnerOff+hdrOwnerLen])
-	copy(h[hdrOwnerOff:], FitText([]byte(owner), hdrOwnerLen-1))
-}
-
-// Date is fileheader_t.date ("11/29" or spaces).
-func (h *Header) Date() string { return string(cstr(h[hdrDateOff : hdrDateOff+hdrDateLen])) }
-
-// SetDate sets fileheader_t.date ("11/29" or spaces).
-func (h *Header) SetDate(date string) {
-	clear(h[hdrDateOff : hdrDateOff+hdrDateLen])
-	copy(h[hdrDateOff:], FitText([]byte(date), hdrDateLen-1))
-}
-
-// Filemode is fileheader_t.filemode.
-func (h *Header) Filemode() uint16 {
-	return binary.LittleEndian.Uint16(h[hdrFilemodeOff:])
-}
-
-// SetFilemode sets fileheader_t.filemode.
-func (h *Header) SetFilemode(m uint16) {
-	binary.LittleEndian.PutUint16(h[hdrFilemodeOff:], m)
 }
 
 // ValidName tells whether name may name an entry: what a .DIR record may
@@ -231,7 +124,7 @@ func (t *Totals) add(o Totals) {
 
 // Entry is one record of a listing.
 type Entry struct {
-	Header Header
+	Meta   Meta
 	Kind   Kind
 	Size   uint64    // KindFile: length of the content
 	Blob   BlobID    // KindFile
@@ -242,7 +135,7 @@ type Entry struct {
 }
 
 // Name is the name of the entry (fileheader_t.filename).
-func (e *Entry) Name() string { return e.Header.Name() }
+func (e *Entry) Name() string { return e.Meta.Name }
 
 // Totals is what the entry adds to the totals of its listing.
 func (e *Entry) Totals() Totals {
@@ -302,9 +195,10 @@ func (l *Listing) clone() *Listing {
 	return n
 }
 
-// listingVersion 3 keeps the targets of missing entries (broken links);
-// version 2 is still read.
-const listingVersion = 3
+// listingVersion 4 keeps the fields of fileheader_t (Meta), texts in
+// UTF-8; 3 (and 2) kept its 128 bytes in the encoding of the BBS, which
+// only Upgrade reads (decodeListingV3).
+const listingVersion = 4
 
 var errCorrupt = errors.New("corrupt listing")
 
@@ -318,136 +212,181 @@ func appendTotals(b []byte, t Totals) []byte {
 	return b
 }
 
-type decoder struct {
-	b   []byte
-	err error
+// decoder reads a value; errors are errCorrupt (see fail).
+type decoder = recenc.Decoder
+
+// corrupt is errCorrupt if d failed.
+func corrupt(d *decoder) error {
+	if d.Err != nil {
+		return errCorrupt
+	}
+	return nil
 }
 
-func (d *decoder) uvarint() uint64 {
-	if d.err != nil {
-		return 0
-	}
-	v, n := binary.Uvarint(d.b)
-	if n <= 0 {
-		d.err = errCorrupt
-		return 0
-	}
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) varint() int64 {
-	if d.err != nil {
-		return 0
-	}
-	v, n := binary.Varint(d.b)
-	if n <= 0 {
-		d.err = errCorrupt
-		return 0
-	}
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) bytes(n int) []byte {
-	if d.err != nil {
-		return nil
-	}
-	if n < 0 || n > len(d.b) {
-		d.err = errCorrupt
-		return nil
-	}
-	v := d.b[:n]
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) totals() Totals {
+func readTotals(d *decoder) Totals {
 	return Totals{
-		Files: d.uvarint(), Dirs: d.uvarint(), Links: d.uvarint(),
-		Missing: d.uvarint(), Bytes: d.uvarint(), Depth: d.uvarint(),
+		Files: d.Uvarint(), Dirs: d.Uvarint(), Links: d.Uvarint(),
+		Missing: d.Uvarint(), Bytes: d.Uvarint(), Depth: d.Uvarint(),
 	}
+}
+
+func appendMeta(b []byte, m *Meta) []byte {
+	for _, s := range []string{m.Name, m.Owner, m.Title, m.Date} {
+		b = recenc.AppendString(b, s)
+	}
+	b = binary.AppendUvarint(b, uint64(m.Filemode))
+	b = binary.AppendVarint(b, m.Modified)
+	b = binary.AppendUvarint(b, uint64(m.Multi))
+	b = binary.AppendVarint(b, int64(m.Upvote))
+	b = binary.AppendVarint(b, int64(m.Downvote))
+	b = binary.AppendUvarint(b, uint64(m.Comments))
+	return binary.AppendVarint(b, m.Published)
+}
+
+func readMeta(d *decoder) Meta {
+	m := Meta{Name: d.String(), Owner: d.String(), Title: d.String(), Date: d.String()}
+	m.Filemode = uint16(d.Uvarint())
+	m.Modified = d.Varint()
+	m.Multi = uint32(d.Uvarint())
+	m.Upvote = int16(d.Varint())
+	m.Downvote = int16(d.Varint())
+	m.Comments = uint16(d.Uvarint())
+	m.Published = d.Varint()
+	return m
 }
 
 // encodeListing serializes l: version, totals, count, then per entry its
-// kind, header and what the kind needs.
+// kind, fields and what the kind needs.
 func encodeListing(l *Listing) []byte {
-	b := make([]byte, 0, 16+len(l.Entries)*(HeaderSize+40))
+	b := make([]byte, 0, 16+len(l.Entries)*96)
 	b = append(b, listingVersion)
 	b = appendTotals(b, l.Totals)
 	b = binary.AppendUvarint(b, uint64(len(l.Entries)))
 	for i := range l.Entries {
 		e := &l.Entries[i]
 		b = append(b, byte(e.Kind))
-		b = append(b, e.Header[:]...)
+		b = appendMeta(b, &e.Meta)
 		b = binary.AppendVarint(b, e.Mtime)
-		switch e.Kind {
-		case KindFile:
-			b = binary.AppendUvarint(b, e.Size)
-			b = append(b, e.Blob[:]...)
-		case KindDir:
-			b = binary.AppendUvarint(b, uint64(e.Child))
-			b = appendTotals(b, e.Sub)
-		case KindLink, KindMissing:
-			b = binary.AppendUvarint(b, uint64(len(e.Target)))
-			b = append(b, e.Target...)
-		}
+		b = appendKind(b, e)
 	}
 	return b
 }
 
+func appendKind(b []byte, e *Entry) []byte {
+	switch e.Kind {
+	case KindFile:
+		b = binary.AppendUvarint(b, e.Size)
+		b = append(b, e.Blob[:]...)
+	case KindDir:
+		b = binary.AppendUvarint(b, uint64(e.Child))
+		b = appendTotals(b, e.Sub)
+	case KindLink, KindMissing:
+		b = recenc.AppendString(b, e.Target)
+	}
+	return b
+}
+
+func readKind(d *decoder, e *Entry, v byte) error {
+	switch e.Kind {
+	case KindFile:
+		e.Size = d.Uvarint()
+		copy(e.Blob[:], d.Bytes(32))
+	case KindDir:
+		e.Child = ListingID(d.Uvarint())
+		e.Sub = readTotals(d)
+	case KindLink:
+		e.Target = d.String()
+	case KindMissing:
+		if v >= 3 {
+			e.Target = d.String()
+		}
+	case KindIndex:
+	default:
+		return errCorrupt
+	}
+	return nil
+}
+
+// errOldListing is a listing of before layout 4 (see Upgrade).
+var errOldListing = errors.New("listing of an older layout: run gem.ctl upgrade")
+
 func decodeListing(b []byte) (*Listing, error) {
-	if len(b) == 0 || (b[0] != listingVersion && b[0] != 2) {
+	if len(b) == 0 {
 		return nil, errCorrupt
 	}
-	v := b[0]
-	d := &decoder{b: b[1:]}
-	l := &Listing{Totals: d.totals()}
-	n := d.uvarint()
-	if d.err != nil || n > uint64(len(d.b)/(HeaderSize+1)) {
+	if b[0] == 2 || b[0] == 3 {
+		return nil, errOldListing
+	}
+	if b[0] != listingVersion {
+		return nil, errCorrupt
+	}
+	d := recenc.Shared(b[1:])
+	l := &Listing{Totals: readTotals(d)}
+	n := d.Uvarint()
+	if d.Err != nil || n > uint64(len(d.Rest())) {
 		return nil, errCorrupt
 	}
 	l.Entries = make([]Entry, n)
 	for i := range l.Entries {
 		e := &l.Entries[i]
-		k := d.bytes(1)
-		h := d.bytes(HeaderSize)
-		if d.err != nil {
-			return nil, d.err
+		k := d.Bytes(1)
+		if err := corrupt(d); err != nil {
+			return nil, err
 		}
 		e.Kind = Kind(k[0])
-		copy(e.Header[:], h)
-		e.Mtime = d.varint()
-		switch e.Kind {
-		case KindFile:
-			e.Size = d.uvarint()
-			copy(e.Blob[:], d.bytes(32))
-		case KindDir:
-			e.Child = ListingID(d.uvarint())
-			e.Sub = d.totals()
-		case KindLink:
-			e.Target = string(d.bytes(int(d.uvarint())))
-		case KindMissing:
-			if v >= 3 {
-				e.Target = string(d.bytes(int(d.uvarint())))
-			}
-		case KindIndex:
-		default:
-			return nil, errCorrupt
+		e.Meta = readMeta(d)
+		e.Mtime = d.Varint()
+		if err := readKind(d, e, listingVersion); err != nil {
+			return nil, err
 		}
 	}
-	if d.err != nil {
-		return nil, d.err
+	if err := corrupt(d); err != nil {
+		return nil, err
 	}
 	return l, nil
 }
 
-// decodeTotals reads only the totals of an encoded listing.
+// decodeListingV3 reads a listing of layout 3 (or 2), whose fileheader_t
+// are in the encoding of the database (c), into the fields kept now.
+func decodeListingV3(b []byte, c Codec) (*Listing, error) {
+	if len(b) == 0 || (b[0] != 3 && b[0] != 2) {
+		return nil, errCorrupt
+	}
+	v := b[0]
+	d := recenc.Shared(b[1:])
+	l := &Listing{Totals: readTotals(d)}
+	n := d.Uvarint()
+	if d.Err != nil || n > uint64(len(d.Rest())/(HeaderSize+1)) {
+		return nil, errCorrupt
+	}
+	l.Entries = make([]Entry, n)
+	for i := range l.Entries {
+		e := &l.Entries[i]
+		k := d.Bytes(1)
+		h := d.Bytes(HeaderSize)
+		if err := corrupt(d); err != nil {
+			return nil, err
+		}
+		e.Kind = Kind(k[0])
+		e.Meta = ImportMeta((*Header)(h), c)
+		e.Mtime = d.Varint()
+		if err := readKind(d, e, v); err != nil {
+			return nil, err
+		}
+	}
+	if err := corrupt(d); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// decodeTotals reads only the totals of an encoded listing (of any
+// layout: they come first).
 func decodeTotals(b []byte) (Totals, error) {
-	if len(b) == 0 || (b[0] != listingVersion && b[0] != 2) {
+	if len(b) == 0 || b[0] < 2 || b[0] > listingVersion {
 		return Totals{}, errCorrupt
 	}
-	d := &decoder{b: b[1:]}
-	t := d.totals()
-	return t, d.err
+	d := recenc.New(b[1:])
+	t := readTotals(d)
+	return t, corrupt(d)
 }

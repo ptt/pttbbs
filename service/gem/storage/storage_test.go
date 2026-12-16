@@ -28,13 +28,12 @@ func openTest(t *testing.T, lim *Limits) *Store {
 	return s
 }
 
-func hdr(name, title string) Header {
-	var h Header
-	h.SetName(name)
-	h.SetTitle([]byte(title))
-	h.SetOwner("SYSOP")
-	return h
+func hdr(name, title string) Meta {
+	return Meta{Name: name, Title: title, Owner: "SYSOP"}
 }
+
+// set is an update of SetHeader, Copy and Move that sets m.
+func set(m Meta) func(*Meta) error { return func(x *Meta) error { *x = m; return nil } }
 
 func p(s string) []string {
 	ps, err := SplitPath(s)
@@ -74,7 +73,7 @@ func dump(t *testing.T, s *Store, board string) string {
 			t.Fatal(err)
 		}
 		for _, e := range l.Entries {
-			fmt.Fprintf(&b, "%s%s %s %q", strings.Repeat("  ", depth), e.Kind, e.Name(), e.Header.Title())
+			fmt.Fprintf(&b, "%s%s %s %q", strings.Repeat("  ", depth), e.Kind, e.Name(), e.Meta.Title)
 			switch e.Kind {
 			case KindFile:
 				data, _, err := s.ReadFile(board, path, -1, e.Name())
@@ -108,7 +107,7 @@ func TestBasic(t *testing.T) {
 	must2(s.AddFile("board:Test", p("D1"), 0, hdr("", "made up name"), []byte("first")))
 	// A link, as an import keeps it (there is no call to add one).
 	if err := s.Update(func(tx *Tx) error {
-		_, _, err := tx.add("board:Test", nil, -1, Entry{Header: hdr("L1", "link"), Kind: KindLink, Target: "/home/bbs/man/boards/N/Note"})
+		_, _, err := tx.add("board:Test", nil, -1, Entry{Meta: hdr("L1", "link"), Kind: KindLink, Target: "/home/bbs/man/boards/N/Note"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -135,14 +134,14 @@ func TestBasic(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := hdr("", "renamed title")
-	if _, err := s.SetHeader(Ref{"board:Test", p("D1"), 0, "M.1.A"}, h); err != nil {
+	if _, err := s.SetHeader(Ref{"board:Test", p("D1"), 0, "M.1.A"}, set(h)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PutFile(Ref{"board:Test", p("D1"), -1, "M.1.A"}, []byte("edited")); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := must2(s.Stat("board:Test", p("D1"), 0, "M.1.A"))
-	if string(e.Header.Title()) != "renamed title" || e.Size != 6 {
+	if e.Meta.Title != "renamed title" || e.Name() != "M.1.A" || e.Size != 6 {
 		t.Fatalf("entry %+v", e)
 	}
 	verifyOK(t, s)
@@ -173,7 +172,7 @@ func TestCopyOnWrite(t *testing.T) {
 	// content.
 	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:B", nil, -1, nil))
 	h := hdr("D1copy", "copy")
-	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, &h))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, set(h)))
 	rep := verifyOK(t, s)
 	if rep.StoredBytes != stored0 {
 		t.Fatalf("copies stored content again: %d != %d", rep.StoredBytes, stored0)
@@ -219,7 +218,7 @@ func TestCopyIntoItself(t *testing.T) {
 	must2(s.AddDir("board:A", p("D1"), -1, hdr("D2", "mid")))
 	must2(s.AddFile("board:A", p("D1/D2"), -1, hdr("M.1.A", "f"), []byte("x")))
 	h := hdr("Dself", "self")
-	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", p("D1/D2"), -1, &h))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", p("D1/D2"), -1, set(h)))
 	got := dump(t, s, "board:A")
 	want := `dir D1 "top"
   dir D2 "mid"
@@ -250,7 +249,7 @@ func TestFree(t *testing.T) {
 		must2(s.AddDir("board:A", p("D1"), -1, hdr(fmt.Sprintf("D%d", i+10), "x")))
 		must2(s.AddFile("board:A", p(fmt.Sprintf("D1/D%d", i+10)), -1, hdr("M.1.A", "f"), []byte(fmt.Sprint(i))))
 	}
-	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, ptr(hdr("D2", "copy"))))
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, set(hdr("D2", "copy"))))
 	must(s.Remove(Ref{"board:A", nil, -1, "D1"}))
 	if n := must(s.FreeAll()); n != 0 {
 		t.Fatalf("freed %d listings still shared with D2", n)
@@ -308,12 +307,12 @@ func TestQuota(t *testing.T) {
 		t.Fatalf("bytes: %v", err)
 	}
 	// D1 holds 5 entries below: a copy of it brings 6.
-	if _, _, err := s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, ptr(hdr("Dc", ""))); !errors.Is(err, ErrQuota) {
+	if _, _, err := s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, set(hdr("Dc", ""))); !errors.Is(err, ErrQuota) {
 		t.Fatalf("copy: %v", err)
 	}
 	// A copy of D2 brings 5 (D2 and its 4 files), within the copy quota,
 	// but makes 11 nodes > 10: refused, nothing changed.
-	if _, _, err := s.Copy(Ref{"board:A", p("D1"), -1, "D2"}, "board:A", nil, -1, ptr(hdr("Dc", ""))); err == nil || !strings.Contains(err.Error(), "nodes") {
+	if _, _, err := s.Copy(Ref{"board:A", p("D1"), -1, "D2"}, "board:A", nil, -1, set(hdr("Dc", ""))); err == nil || !strings.Contains(err.Error(), "nodes") {
 		t.Fatalf("nodes: %v", err)
 	}
 	verifyOK(t, s)
@@ -323,7 +322,7 @@ func TestQuota(t *testing.T) {
 	// Moving within the board is not a copy: D2 (5 entries) may move
 	// where a copy of it may not.
 	s.opts.Limits = func(string) Limits { return Limits{Copy: 3} }
-	if _, _, err := s.Copy(Ref{"board:A", p("D1"), -1, "D2"}, "board:A", nil, -1, ptr(hdr("Dc", ""))); err == nil || !strings.Contains(err.Error(), "copy") {
+	if _, _, err := s.Copy(Ref{"board:A", p("D1"), -1, "D2"}, "board:A", nil, -1, set(hdr("Dc", ""))); err == nil || !strings.Contains(err.Error(), "copy") {
 		t.Fatalf("copy: %v", err)
 	}
 	must2(s.Move(Ref{"board:A", p("D1"), -1, "D2"}, "board:A", nil, -1, nil))
@@ -410,7 +409,7 @@ func TestRandom(t *testing.T) {
 			src := dir.children[r.IntN(len(dir.children))]
 			db := boards[r.IntN(2)]
 			dpath, ddir := randomDir(db)
-			must2(s.Copy(Ref{b, path, -1, src.name}, db, dpath, -1, ptr(hdr(name, ""))))
+			must2(s.Copy(Ref{b, path, -1, src.name}, db, dpath, -1, set(hdr(name, ""))))
 			c := deepCopy(src)
 			c.name = name
 			ddir.children = append(ddir.children, c)
@@ -488,11 +487,11 @@ func TestRandom(t *testing.T) {
 
 func TestEncoding(t *testing.T) {
 	l := &Listing{Entries: []Entry{
-		{Header: hdr("M.1.A", "t"), Kind: KindFile, Size: 3, Blob: HashContent([]byte("abc"))},
-		{Header: hdr("D1", "d"), Kind: KindDir, Child: 77, Sub: Totals{Files: 3, Bytes: 9, Depth: 2}},
-		{Header: hdr("L", "l"), Kind: KindLink, Target: "/x/y"},
-		{Header: hdr("X", "m"), Kind: KindMissing, Target: "/home/bbs/etc/Welcome"},
-		{Header: hdr("S.index", "i"), Kind: KindIndex},
+		{Meta: hdr("M.1.A", "t"), Kind: KindFile, Size: 3, Blob: HashContent([]byte("abc"))},
+		{Meta: hdr("D1", "d"), Kind: KindDir, Child: 77, Sub: Totals{Files: 3, Bytes: 9, Depth: 2}},
+		{Meta: hdr("L", "l"), Kind: KindLink, Target: "/x/y"},
+		{Meta: hdr("X", "m"), Kind: KindMissing, Target: "/home/bbs/etc/Welcome"},
+		{Meta: hdr("S.index", "i"), Kind: KindIndex},
 	}}
 	l.Recount()
 	got, err := decodeListing(encodeListing(l))
@@ -505,14 +504,20 @@ func TestEncoding(t *testing.T) {
 	if !bytes.Equal(encodeListing(got), encodeListing(l)) {
 		t.Fatal("not stable")
 	}
-	// Version 2 had no targets for missing entries.
+	// Version 2 had no targets for missing entries; 2 and 3 kept the
+	// fileheader_t, read by Upgrade only.
 	old := []byte{2}
 	old = appendTotals(old, Totals{Missing: 1})
 	old = append(old, 1, byte(KindMissing))
-	h := hdr("X", "m")
+	var h Header
+	h.SetFilename("X")
+	h.SetTitle([]byte("\xa4\xa4"))
 	old = append(append(old, h[:]...), 0)
-	if l2, err := decodeListing(old); err != nil || len(l2.Entries) != 1 ||
-		l2.Entries[0].Kind != KindMissing || l2.Entries[0].Target != "" {
+	if _, err := decodeListing(old); err != errOldListing {
+		t.Fatalf("version 2 read: %v", err)
+	}
+	if l2, err := decodeListingV3(old, Codec{}); err != nil || len(l2.Entries) != 1 ||
+		l2.Entries[0].Kind != KindMissing || l2.Entries[0].Target != "" || l2.Entries[0].Meta.Title != "中" {
 		t.Fatalf("version 2: %+v %v", l2, err)
 	}
 	// The table of contents counts nothing: it is made from the others.
@@ -553,7 +558,7 @@ func TestStaged(t *testing.T) {
 			if _, err := tx.PutStagedBlob(st, data); err != nil {
 				return err
 			}
-			e := Entry{Header: hdr(name, ""), Kind: KindFile, Size: uint64(len(data)), Blob: h}
+			e := Entry{Meta: hdr(name, ""), Kind: KindFile, Size: uint64(len(data)), Blob: h}
 			if err := tx.incEntry(&e); err != nil {
 				return err
 			}
@@ -628,7 +633,7 @@ func TestSyncedCommitSyncsContents(t *testing.T) {
 		if _, err := tx.PutStagedBlob(st[0], data); err != nil {
 			return err
 		}
-		e := Entry{Header: hdr("M.1.A", ""), Kind: KindFile, Size: uint64(len(data)), Blob: h}
+		e := Entry{Meta: hdr("M.1.A", ""), Kind: KindFile, Size: uint64(len(data)), Blob: h}
 		if err := tx.incEntry(&e); err != nil {
 			return err
 		}

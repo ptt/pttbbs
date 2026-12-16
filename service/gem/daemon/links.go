@@ -88,7 +88,7 @@ func (s *Server) linkFile(root string, dir []string, e *storage.Entry) (string, 
 
 // record is protocol.FromEntry, showing a link to a file as that file.
 func (s *Server) record(root string, dir []string, e *storage.Entry) protocol.Record {
-	rec := protocol.FromEntry(e)
+	rec := protocol.FromEntry(e, s.cfg.Codec)
 	if p, ok, err := s.linkFile(root, dir, e); ok && err == nil {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			rec.Kind = storage.KindFile

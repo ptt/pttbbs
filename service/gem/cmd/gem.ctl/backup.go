@@ -272,7 +272,7 @@ func extractBackup(args []string) int {
 	}
 	defer st.Close()
 	start := time.Now()
-	stats, err := legacy.ExportRoot(st, root, *out, bbs.BBSHome())
+	stats, err := legacy.ExportRoot(st, root, *out, bbs.BBSHome(), siteCodec)
 	if err != nil {
 		return fail(err)
 	}

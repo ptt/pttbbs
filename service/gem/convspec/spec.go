@@ -13,9 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
-	"pttbbs/big5uao"
 	"pttbbs/gem/storage"
 	"pttbbs/textfix"
 )
@@ -23,17 +21,16 @@ import (
 // Spec is how contents are picked and converted, kept in the patch so
 // that convert-apply converts the contents made after the plan the same way.
 type Spec struct {
-	sgr66, stripNUL bool
-	filter          string
-	match           string
-	roots           string // comma separated
-	minSize         int64
-	maxSize         int64
+	stripNUL bool
+	filter   string
+	match    string
+	roots    string // comma separated
+	minSize  int64
+	maxSize  int64
 }
 
 func (c *Spec) Flags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.stripNUL, "strip-nul", false, "drop the NUL bytes of text contents (old disk damage)")
-	fs.BoolVar(&c.sgr66, "sgr66", false, "Big5: rewrite the characters split by colors as SGR 66")
 	fs.StringVar(&c.filter, "filter", "", "a filter `command` (sh -c) speaking the protocol of the RUNBOOK")
 	fs.StringVar(&c.match, "match", "", "only contents matching this `regexp` (Go syntax, on the text as UTF-8)")
 	fs.StringVar(&c.roots, "root", "", "only contents of these `areas` (comma separated; with their trash)")
@@ -46,9 +43,6 @@ func (c *Spec) Args() []string {
 	var a []string
 	if c.stripNUL {
 		a = append(a, "-strip-nul")
-	}
-	if c.sgr66 {
-		a = append(a, "-sgr66")
 	}
 	if c.filter != "" {
 		a = append(a, "-filter", c.filter)
@@ -68,7 +62,7 @@ func (c *Spec) Args() []string {
 	return a
 }
 
-func (c *Spec) Converts() bool { return c.sgr66 || c.stripNUL || c.filter != "" }
+func (c *Spec) Converts() bool { return c.stripNUL || c.filter != "" }
 
 func Parse(args []string) (*Spec, error) {
 	c := &Spec{}
@@ -82,22 +76,19 @@ func Parse(args []string) (*Spec, error) {
 
 // Counts counts what each step changed.
 type Counts struct {
-	Matched, Stripped, SGR66, Filtered uint64
+	Matched, Stripped, Filtered uint64
 }
 
 func (n *Counts) String() string {
-	return fmt.Sprintf("matched=%d strip-nul=%d sgr66=%d filter=%d", n.Matched, n.Stripped, n.SGR66, n.Filtered)
+	return fmt.Sprintf("matched=%d strip-nul=%d filter=%d", n.Matched, n.Stripped, n.Filtered)
 }
 
 // Build makes what storage takes from the spec, for the database st: the
-// steps run as -strip-nul, -sgr66, -filter. Close the filter when done.
+// steps run as -strip-nul, -filter, on the contents kept (UTF-8). Close
+// the filter when done.
 func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *textfix.Filter, *Counts, error) {
 	if !c.Converts() {
-		return nil, nil, nil, nil, errors.New("nothing to do: give -sgr66, -strip-nul or -filter")
-	}
-	big5 := st.Encoding() == storage.EncodingBig5
-	if c.sgr66 && !big5 {
-		return nil, nil, nil, nil, errors.New("-sgr66: the database is not in Big5")
+		return nil, nil, nil, nil, errors.New("nothing to do: give -strip-nul or -filter")
 	}
 	var re *regexp.Regexp
 	if c.match != "" {
@@ -126,18 +117,14 @@ func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *t
 	var ext *textfix.Filter
 	if c.filter != "" {
 		var err error
-		if ext, err = textfix.StartFilter(c.filter, st.Encoding()); err != nil {
+		if ext, err = textfix.StartFilter(c.filter, "utf8"); err != nil {
 			return nil, nil, nil, nil, err
 		}
 	}
 	n := &Counts{}
 	fn := func(data []byte) ([]byte, bool, error) {
 		if re != nil {
-			text := data
-			if big5 && !utf8.Valid(data) {
-				text = []byte(big5uao.Decode(data))
-			}
-			if !re.Match(text) {
+			if !re.Match(data) {
 				return data, false, nil
 			}
 			n.Matched++
@@ -147,12 +134,6 @@ func (c *Spec) Build(st *storage.Store) (storage.Select, storage.ConvertFunc, *t
 			if out, ok := textfix.StripNUL(data); ok {
 				data, changed = out, true
 				n.Stripped++
-			}
-		}
-		if c.sgr66 {
-			if out, ok := big5uao.MergeSGR66(data); ok {
-				data, changed = out, true
-				n.SGR66++
 			}
 		}
 		if ext != nil {

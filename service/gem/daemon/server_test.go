@@ -19,6 +19,12 @@ import (
 
 func start(t *testing.T, lim storage.Limits) (*client.Client, string) {
 	t.Helper()
+	c, home, _ := startStore(t, lim)
+	return c, home
+}
+
+func startStore(t *testing.T, lim storage.Limits) (*client.Client, string, *storage.Store) {
+	t.Helper()
 	home := t.TempDir()
 	st, err := storage.Open(storage.Options{Dir: filepath.Join(home, "db", "gem.db", "gem.pebble"), NoSync: true,
 		Limits: func(string) storage.Limits { return lim }})
@@ -37,12 +43,12 @@ func start(t *testing.T, lim storage.Limits) (*client.Client, string) {
 		st.Close()
 		os.Remove(sock)
 	})
-	return &client.Client{Socket: sock}, home
+	return &client.Client{Socket: sock}, home, st
 }
 
 func hdr(name, title string) storage.Header {
 	var h storage.Header
-	h.SetName(name)
+	h.SetFilename(name)
 	h.SetTitle([]byte(title))
 	return h
 }
@@ -79,10 +85,10 @@ func TestProtocol(t *testing.T) {
 		t.Fatalf("no board: %v", err)
 	}
 	rec, at, err := c.Add("dir", "Test", nil, -1, hdr("", "a dir"), nil)
-	if err != nil || at != 1 || rec.Kind != storage.KindDir || !strings.HasPrefix(rec.Header.Name(), "D") {
+	if err != nil || at != 1 || rec.Kind != storage.KindDir || !strings.HasPrefix(rec.Header.Filename(), "D") {
 		t.Fatalf("add dir: %+v %d %v", rec, at, err)
 	}
-	dname := rec.Header.Name()
+	dname := rec.Header.Filename()
 	body := bytes.Repeat([]byte("x"), 1000)
 	if _, _, err := c.Add("file", "Test", []string{dname}, -1, hdr("M.1.A", "file"), body); err != nil {
 		t.Fatal(err)
@@ -198,7 +204,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatalf("%s: %q", line, got)
 		}
 	}
-	if l, _ := c.List("Test", nil, 0, -1); l.Count != 0 && l.Records[0].Header.Name() == "L1" {
+	if l, _ := c.List("Test", nil, 0, -1); l.Count != 0 && l.Records[0].Header.Filename() == "L1" {
 		t.Fatalf("L1 not pruned: %+v", l.Records[0])
 	}
 	if w, err := c.Simple("PRUNE_MISSING Test SYSOP"); err != nil || w[0] != "0" {
@@ -233,7 +239,7 @@ func TestTrashProtocol(t *testing.T) {
 	}
 	// The top of the trash: who deleted it in place of the owner.
 	l, err := c.List("trash:board:Test", nil, 0, -1)
-	if err != nil || l.Count != 1 || l.Records[0].Header.Name() != name || l.Records[0].Header.Owner() != "alice" {
+	if err != nil || l.Count != 1 || l.Records[0].Header.Filename() != name || l.Records[0].Header.Owner() != "alice" {
 		t.Fatalf("trash list: %+v %v", l, err)
 	}
 	if got, err := c.Get("trash:board:Test", nil, 0, name); err != nil || string(got) != "body" {

@@ -4,8 +4,10 @@
 package daemon
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"log"
+	"os"
 
 	"pttbbs/filecache"
 	"pttbbs/gem/storage"
@@ -58,6 +60,16 @@ func (s *Server) writeReport() {
 	}
 }
 
+// fileKey names the file of the content blob as the cache keeps it: in the
+// storage encoding, so the codec is part of the key.
+func fileKey(blob storage.BlobID, c storage.Codec) filecache.Key {
+	tag := byte('b')
+	if c.StorageUTF8 {
+		tag = 'u'
+	}
+	return sha256.Sum256(append(blob[:], tag))
+}
+
 // getCached answers GET_CACHED: a file is found by the SHA-256 of its
 // content, so a hit reads nothing from the store.
 func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error {
@@ -81,9 +93,12 @@ func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error 
 	if s.cfg.Files != nil {
 		e, _, err := s.st.StatAs(rf.Root, rf.Path, rf.Index, rf.Name, role)
 		if err == nil && e.Kind == storage.KindFile {
-			if p, ok := s.cfg.Files.Lookup(filecache.Key(e.Blob)); ok {
-				q.ok("%d %d %s", e.Size, e.Mtime, p)
-				return nil
+			if p, ok := s.cfg.Files.Lookup(fileKey(e.Blob, s.cfg.Codec)); ok {
+				// Its size in the storage encoding.
+				if fi, err := os.Stat(p); err == nil {
+					q.ok("%d %d %s", fi.Size(), e.Mtime, p)
+					return nil
+				}
 			}
 		}
 	}
@@ -91,8 +106,9 @@ func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error 
 	if err != nil {
 		return err
 	}
+	data = s.cfg.Codec.EncodeContent(data)
 	if s.cfg.Files != nil {
-		p, ok, err := s.cfg.Files.Put(filecache.Key(e.Blob), data)
+		p, ok, err := s.cfg.Files.Put(fileKey(e.Blob, s.cfg.Codec), data)
 		if err != nil {
 			log.Printf("[gem.svc] file cache: %v", err)
 		} else if ok {

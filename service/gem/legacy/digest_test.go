@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"pttbbs/gem/storage"
@@ -30,7 +31,7 @@ func TestImportDigest(t *testing.T) {
 	var dirBuf bytes.Buffer
 	addRec := func(name, owner, date, title, content string) {
 		var h storage.Header
-		h.SetName(name)
+		h.SetFilename(name)
 		h.SetOwner(owner)
 		h.SetDate(date)
 		h.SetTitle([]byte(title))
@@ -66,8 +67,8 @@ func TestImportDigest(t *testing.T) {
 	if len(l.Entries) != 2 || l.Entries[0].Name() != "M.1000.A.001" || l.Entries[1].Name() != "M.1001.A.002" {
 		t.Fatalf("entries = %+v", l.Entries)
 	}
-	if !bytes.HasPrefix(l.Entries[0].Header.Title(), digestTitlePrefix) {
-		t.Fatalf("title = %x, want prefix %x", l.Entries[0].Header.Title(), digestTitlePrefix)
+	if !strings.HasPrefix(l.Entries[0].Meta.Title, storage.Text(digestTitlePrefix)) {
+		t.Fatalf("title = %q", l.Entries[0].Meta.Title)
 	}
 	content, err := st.ReadBlob(l.Entries[0].Blob)
 	if err != nil || string(content) != "body 1" {

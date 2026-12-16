@@ -25,20 +25,15 @@ func TestDump(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hdr := func(name string, title []byte) storage.Header {
-		var h storage.Header
-		h.SetName(name)
-		h.SetTitle(title)
-		h.SetOwner("alice")
-		return h
+	hdr := func(name, title string) storage.Meta {
+		return storage.Meta{Name: name, Title: title, Owner: "alice"}
 	}
 	must(st.CreateRoot("board:Test"))
-	_, _, err = st.AddDir("board:Test", nil, -1, hdr("D1", []byte("dir")))
+	_, _, err = st.AddDir("board:Test", nil, -1, hdr("D1", "dir"))
 	must(err)
-	// Big5 for the Chinese word for door.
-	_, _, err = st.AddFile("board:Test", []string{"D1"}, -1, hdr("M.1.A", []byte("\xaa\xf9")), []byte("body"))
+	_, _, err = st.AddFile("board:Test", []string{"D1"}, -1, hdr("M.1.A", "\u9580"), []byte("body"))
 	must(err)
-	_, _, err = st.AddFile("board:Test", nil, -1, hdr("M.2.A", []byte("gone")), []byte("x"))
+	_, _, err = st.AddFile("board:Test", nil, -1, hdr("M.2.A", "gone"), []byte("x"))
 	must(err)
 	_, err = st.Delete(storage.Ref{Root: "board:Test", Index: 1, Name: "M.2.A"}, "bob")
 	must(err)

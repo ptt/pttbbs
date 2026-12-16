@@ -21,8 +21,8 @@ import (
 	"github.com/cockroachdb/pebble"
 	"golang.org/x/sys/unix"
 
-	"pttbbs/big5uao"
 	"pttbbs/pebblecache"
+	"pttbbs/recenc"
 )
 
 // Error is an error a client may act on; Code follows Lemmy's error names
@@ -64,6 +64,8 @@ var (
 	ErrQuota         = &Error{Code: "bbs_gem_quota_exceeded"}
 	ErrInvalidPos    = &Error{Code: "bbs_gem_invalid_position"}
 	ErrCorruptRecord = &Error{Code: "bbs_gem_corrupt"}
+	// Text a client sent that is not of the encoding of the BBS.
+	ErrEncoding = &Error{Code: "bbs_invalid_encoding"}
 )
 
 // Keys. Big-endian IDs keep listings in creation order.
@@ -84,14 +86,10 @@ var (
 	keyNextID   = []byte{pMeta, 'n', 'e', 'x', 't'}
 	keyNextBlob = []byte{pMeta, 'b', 'l', 'o', 'b'}
 	keyVersion  = []byte{pMeta, 'v', 'e', 'r', 's', 'i', 'o', 'n'}
+	// Layout 3 only: "big5" or "utf8", the text kept (see Upgrade).
 	keyEncoding = []byte{pMeta, 'e', 'n', 'c', 'o', 'd', 'i', 'n', 'g'}
-)
-
-// Encodings of the text kept (contents, fileheader_t), as the site stores
-// its files (STORAGE_IS_BIG5).
-const (
-	EncodingBig5 = "big5"
-	EncodingUTF8 = "utf8"
+	// While Upgrade runs: the database is not of either layout.
+	keyUpgrading = []byte{pMeta, 'u', 'p', 'g', 'r', 'a', 'd', 'i', 'n', 'g'}
 )
 
 // schemaVersion is the layout of the keys. 2: contents keyed by a serial,
@@ -99,7 +97,13 @@ const (
 //
 // 3: contents in their own Pebble (contents.pebble), so their in-order
 // tables never overlap the index keys and move down whole.
-const schemaVersion = 3
+//
+// 4: text in UTF-8 whatever the site stores, and entries as the fields of
+// fileheader_t (Meta) rather than its bytes (listingVersion 4).
+const schemaVersion = 4
+
+// oldSchemaVersion is the layout Upgrade converts from.
+const oldSchemaVersion = 3
 
 func idKey(p byte, id ListingID) []byte {
 	k := make([]byte, 9)
@@ -178,9 +182,9 @@ type blobMeta struct {
 }
 
 func decodeBlobMeta(v []byte) (blobMeta, error) {
-	d := &decoder{b: v}
-	m := blobMeta{refs: d.uvarint(), size: d.uvarint(), serial: d.uvarint()}
-	return m, d.err
+	d := recenc.New(v)
+	m := blobMeta{refs: d.Uvarint(), size: d.Uvarint(), serial: d.Uvarint()}
+	return m, corrupt(d)
 }
 
 func (m blobMeta) encode() []byte {
@@ -221,9 +225,9 @@ type Options struct {
 	// ReadOnly opens the databases read only (backups); nothing may be
 	// changed, and NoReaper is implied.
 	ReadOnly bool
-	// Encoding the site stores text in; a database in another is refused.
-	// Empty: whatever the database says.
-	Encoding string
+	// Upgrade opens a database of layout oldSchemaVersion, or one whose
+	// upgrade stopped, for Upgrade only.
+	Upgrade bool
 }
 
 // quietLogger drops Pebble's informational messages.
@@ -288,7 +292,9 @@ type Store struct {
 	lockMu sync.RWMutex
 	locks  map[string]RootLock // lower(root): see lock.go
 
-	encoding string // EncodingBig5 or EncodingUTF8
+	// Upgrade: the layout found, and the encoding of layout 3.
+	oldLayout   uint64
+	oldEncoding string
 
 	done []func() // after Close: copies of directories in use (openPebble)
 }
@@ -402,9 +408,6 @@ func Open(opts Options) (*Store, error) {
 	if err := s.loadMeta(); err != nil {
 		return fail(err)
 	}
-	if err := s.loadEncoding(); err != nil {
-		return fail(err)
-	}
 	if err := s.loadLocks(); err != nil {
 		return fail(err)
 	}
@@ -433,8 +436,31 @@ func (s *Store) loadMeta() error {
 	if err != nil {
 		return err
 	}
+	upgrading, err := s.has(keyUpgrading)
+	if err != nil {
+		return err
+	}
+	if s.opts.Upgrade && (v == oldSchemaVersion || upgrading) {
+		s.oldLayout = v
+		enc, err := getCopy(s.db, keyEncoding)
+		switch {
+		case err == nil:
+			s.oldEncoding = string(enc)
+		case errors.Is(err, pebble.ErrNotFound):
+			s.oldEncoding = "big5" // kept since de78e4f09; Big5 before
+		default:
+			return err
+		}
+		return nil
+	}
+	if upgrading {
+		return fmt.Errorf("storage: an upgrade to layout %d did not finish: run gem.ctl upgrade again", schemaVersion)
+	}
 	if v == schemaVersion {
 		return nil
+	}
+	if v == oldSchemaVersion {
+		return fmt.Errorf("storage: layout %d, not %d: stop gem.svc and run gem.ctl upgrade (UPDATING.md)", v, schemaVersion)
 	}
 	if v != 0 {
 		return fmt.Errorf("storage: layout %d, not %d: import the gem areas again into a new database", v, schemaVersion)
@@ -456,70 +482,6 @@ func (s *Store) loadMeta() error {
 		return nil
 	}
 	return s.db.Set(keyVersion, binary.AppendUvarint(nil, schemaVersion), pebble.Sync)
-}
-
-// loadEncoding reads the encoding of the database and checks it against
-// Options.Encoding. Databases made before it was kept are Big5: it is
-// written then, as for a new one.
-func (s *Store) loadEncoding() error {
-	want := s.opts.Encoding
-	if want != "" && want != EncodingBig5 && want != EncodingUTF8 {
-		return fmt.Errorf("storage: unknown encoding %q", want)
-	}
-	v, err := getCopy(s.db, keyEncoding)
-	switch {
-	case err == nil:
-		s.encoding = string(v)
-		if want != "" && s.encoding != want {
-			return fmt.Errorf("storage: the database is in %s, the site stores %s", s.encoding, want)
-		}
-		return nil
-	case !errors.Is(err, pebble.ErrNotFound):
-		return err
-	}
-	s.encoding = EncodingBig5
-	if want != "" && !s.isEmpty() {
-		if want != EncodingBig5 {
-			return fmt.Errorf("storage: the database is in big5, the site stores %s", want)
-		}
-	} else if want != "" {
-		s.encoding = want
-	}
-	if s.opts.ReadOnly {
-		return nil
-	}
-	return s.db.Set(keyEncoding, []byte(s.encoding), pebble.Sync)
-}
-
-// isEmpty tells whether the index holds no more than its metadata.
-func (s *Store) isEmpty() bool {
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pMeta + 1}})
-	if err != nil {
-		return false
-	}
-	defer it.Close()
-	if it.First() {
-		return false
-	}
-	it, err = s.db.NewIter(&pebble.IterOptions{UpperBound: []byte{pMeta}})
-	if err != nil {
-		return false
-	}
-	defer it.Close()
-	return !it.First()
-}
-
-// Encoding is what the text of the database is in (EncodingBig5 or
-// EncodingUTF8).
-func (s *Store) Encoding() string { return s.encoding }
-
-// Text is a Big5 literal (e.g. a title gem.svc makes) in the encoding of
-// the database, as a new slice.
-func (s *Store) Text(big5 []byte) []byte {
-	if s.encoding == EncodingUTF8 {
-		return []byte(big5uao.Decode(big5))
-	}
-	return append([]byte(nil), big5...)
 }
 
 // Close stops the reaper and closes the database, logging what it waits
@@ -727,6 +689,19 @@ func getCopy(r reader, key []byte) ([]byte, error) {
 	}
 	defer closer.Close()
 	return append([]byte(nil), v...), nil
+}
+
+// has tells whether the index has key.
+func (s *Store) has(key []byte) (bool, error) {
+	_, closer, err := s.db.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	closer.Close()
+	return true, nil
 }
 
 func readRoot(r reader, board string) (ListingID, string, error) {

@@ -10,18 +10,28 @@ directory copies the whole tree, which some users repeat until a board holds
 millions of empty directories. gem.svc keeps:
 
 - each distinct content once (SHA-256), however many entries have it;
-- each directory as one record (its `.DIR` entries, as they were);
+- each directory as one record: the fields of its `.DIR` entries, from
+  which `.DIR` is made again (`RENDER`, `export`);
+- text in UTF-8, as mailbox.svc and nest.svc keep it, whatever the site
+  stores (see "Text");
 - copies as references: a copied tree is shared until either side changes
   (copy on write), so a paste of a directory is O(1);
 - the totals of each subtree, so that quotas are checked on every change.
 
 ## Model
 
-A directory is a *listing*: its entries in order, each with its
-`fileheader_t` (128 bytes, kept as they are: title, owner, date, filemode)
-and what it is: a file (the SHA-256 of its content), a directory (its
-listing), a symbolic link (its target) or missing (a `.DIR` record whose file
-was gone). Listings and contents are reference counted.
+A directory is a *listing*: its entries in order, each with the fields of
+its `fileheader_t` (name, owner, title, date, filemode, modified, multi, and
+the votes and comments of a post copied in), when it was made (`published`,
+as Lemmy's) and what it is: a file (the SHA-256 of its content), a
+directory (its listing), a symbolic link (its target) or missing (a `.DIR`
+record whose file was gone). Listings and contents are reference counted.
+
+The date listed is of `published`, as nest.svc and mailbox.svc list posts
+and mails; nobody changes it. An entry is published when it is added or
+copied; one imported (or upgraded) has the time in its name
+(`M.<time>.A...` of stampfile), else its modified time, else none, and
+then the date kept from `.DIR` is listed.
 
 A change to a directory copies the listings from the first shared one down to
 the changed one (path copying) and leaves whoever else shares them as they
@@ -54,8 +64,7 @@ last changed (the time of its file, which mbbsd shows in the list).
 | `N` id | references to the listing |
 | `B` sha256 | references to the content, its size, its serial |
 | `C` serial index | content, 256 KB per key (in `contents.pebble`) |
-| `M version` | layout of the keys (3) |
-| `M encoding` | `big5` or `utf8`: the text kept (contents, titles) |
+| `M version` | layout of the keys (4) |
 | `Q` id | listing with no reference left, to free |
 | `K` lower(root) | lock of the area: root, by, reason, when |
 
@@ -68,8 +77,36 @@ piled up 736 tables in L0 and stalled). Contents are written before what
 refers to them and removed after; an import writes them outside the
 writer's lock (`StageBlobs`), which it then holds only to record them and
 the listing. The lookups of `B` use the bloom filters of the last level
-too (`Tx.lookupBlob`), which `DB.Get` skips. A database of an older layout
-is refused: import again.
+too (`Tx.lookupBlob`), which `DB.Get` skips. A database of layout 3 is
+refused until upgraded (see "Upgrading from layout 3"); older ones: import
+again.
+
+### Text
+
+Titles, owners and contents are kept in UTF-8, as Lemmy serves them and as
+mailbox.svc and nest.svc keep mails and posts; a character split by an ANSI
+color (two colors) becomes SGR 66. gem.svc talks to mbbsd and the tools in
+the encodings of the BBS (`fhdr.Codec`, shared with mailbox.svc and
+nest.svc): contents in the
+storage encoding, `fileheader_t` in the memory encoding (Big5-UAO by
+default), converted on the way in (`ADD`, `PUT`, `SET_HEADER`, imports)
+and out (`LIST`, `GET`, `INDEX`, `RENDER`, exports; `?` for what Big5-UAO
+lacks). The protocol and the C client are unchanged.
+
+A `fileheader_t` is made from the fields each time (`Meta.Header`), so a
+title is no longer cut to its 64 bytes in the database: one longer, or with
+characters Big5 lacks, is cut (or has `?`) only in what is sent, and a
+`SET_HEADER` that sends it back as it was sent (mbbsd changing another
+field) keeps it whole. What is kept is valid UTF-8: a byte that is not
+text in the BBS encoding (binary files, disk damage, UTF-8 sent to a Big5
+site by a broken client) is kept as an escape (U+F0000 plus the byte, as
+nest.svc and mailbox.svc do), written back as it was, and shown as `?`
+where UTF-8 is shown (`fhdr.Visible`). gem.svc logs the request that sent
+such text. Bytes after the NUL of a field of `.DIR` and its padding are
+not kept.
+
+The file cache of `GET_CACHED` keeps the contents as sent, under the hash of
+the content kept and the storage encoding.
 
 ### Totals and quotas
 
@@ -140,13 +177,15 @@ gem.ctl import-all -users      # ... and the mail folders of people
 gem.ctl import Board           # one area (board:Board, user:id, site); -replace
 gem.ctl verify                 # reference counts and totals
 gem.ctl export Board /tmp/x    # back to files: .DIR, M.*, D*/ as before
+gem.ctl render Board [path]    # the .DIR of a directory, made from the fields
 gem.ctl index Board            # the table of contents (what mandex made)
 gem.ctl resolve-links          # links -> what they point to (import-all does it)
 ```
 
 The files are left as they are. An import keeps every `.DIR` record (empty or
 bad names too, as missing), so `export` writes back the same `.DIR` files,
-articles and symbolic links; files that no `.DIR` lists are counted
+articles and symbolic links (but for what Big5-UAO cannot say twice the
+same, and the bytes after the NULs of `.DIR`, see "Text"); files that no `.DIR` lists are counted
 (`unlisted`) and not imported. The table of contents util/mandex wrote
 (`.index`) is not kept either: the entry that linked to it (or named it)
 becomes an entry of kind `index`, named `S.index` (mandex named it
@@ -348,10 +387,9 @@ missing for a new board is made when something is first added at its top.
 
 ### Converting or repairing the contents
 
-Imports keep the files as they were: Big5 characters split by colors stay
-split (nest.svc and mailbox.svc keep SGR 66), and some old files hold NUL
-bytes of disk damage. The contents are many and few of them change (on
-PTT2 45 million, of which 4% for SGR 66), so a conversion has two steps:
+Some old files hold NUL bytes of disk damage, and others may want fixing
+by a program. The contents are many and few of them change (on PTT2 45
+million), so a conversion has two steps:
 
 1. `gem.ctl convert-plan` reads a backup while the site runs and keeps, in
    a patch (a Pebble of its own), the new content of each content that
@@ -384,25 +422,55 @@ A patch is right for the database however it changed since the backup:
 contents are keyed by their hash, and a content changed since has another.
 It changes contents, not places: every file with that content changes.
 
-What changes is given by `-strip-nul` (NUL bytes of text contents),
-`-sgr66` (Big5, as `upgrade/convert_sgr_66`) and `-filter CMD` (any
-program, see the RUNBOOK), run in that order, on the contents picked by
+What changes is given by `-strip-nul` (NUL bytes of text contents) and
+`-filter CMD` (any program, see the RUNBOOK; it gets the contents as kept,
+UTF-8), run in that order, on the contents picked by
 `-match RE`, `-root A,B` (with their trash), `-min-size` and `-max-size`.
 `-limit N` makes a trial patch (incomplete, refused by `convert-apply`) to
 look at with `patch-ls` (the entries it changes) and `patch-diff` (one file).
 
-The database records the encoding of its text (`M encoding`, `big5` or
-`utf8`; one made before is Big5), and gem.svc refuses one that is not the
-storage encoding of the site; the titles it makes (the table of contents,
-the digest, `[舊目錄]`) follow it. Header fields end at their first NUL, as
-in C, so what follows it is neither shown nor converted.
+### Upgrading from layout 3
+
+Layout 3 kept the bytes of the BBS: each `fileheader_t` as it was, the
+contents in the storage encoding (`M encoding`). gem.svc refuses such a
+database; `gem.ctl upgrade` converts it in place, with gem.svc stopped:
+
+```
+gem.ctl backup before-upgrade        # with the gem.svc of before
+gem.ctl stop
+make install                         # the new gem.svc and gem.ctl
+gem.ctl upgrade [-strip-nul]         # db/gem.db, or the data_dir given
+bin/gem.svc
+```
+
+1. Every listing is rewritten with the fields of its `fileheader_t`, the
+   texts decoded from the encoding of the database (escapes for bytes that
+   are not text in it), and so are the reasons of the locks.
+2. The listings left to free are freed.
+3. On a Big5 database, the contents are converted as by `convert` (on the
+   data directory): Big5-UAO text to UTF-8, split characters as SGR 66,
+   bytes that are not text as escapes (counted as `escaped`); contents
+   already in UTF-8 are kept, so a run that stopped can be run again. `-strip-nul` drops the NUL bytes of text contents
+   first.
+   The byte totals above them follow.
+4. `M version` becomes 4, and the database is verified.
+
+On PTT (3.6 million listings, 36 to 45 million contents, nearly all
+changing) step 1 reads and writes the listings once (minutes); step 3 reads
+and rewrites every content (124 GB), not measured yet: expect hours. The
+site may run meanwhile without the gem areas (mbbsd shows them as
+unavailable). It can be stopped and run again:
+listings rewritten are skipped by their version, and contents in UTF-8 are
+not Big5-UAO, so none is converted twice; gem.svc refuses the database
+until it finished. If it fails or verify finds problems, put the backup
+back (see "Restoring everything") and report.
 
 ### Getting entries out of a backup (read only)
 
 `gem.ctl extract-backup` reads a backup directly, read only and without
 gem.svc (as `nest.ctl extract-backup` does for posts), and writes a gem
-area as files, as `gem.ctl export` does: `.DIR`, `M.*` and `D*/`, in
-Big5, as `man/` had them.
+area as files, as `gem.ctl export` does: `.DIR`, `M.*` and `D*/`, in the
+encodings of the site, as `man/` had them.
 
 ```
 B=$BBSHOME/backup/gem/daily-20261128-0430
@@ -522,7 +590,8 @@ shows index+1), `name`, `kind`, `owner`, `bbs_date`, `title` (UTF-8),
 `bbs_filemode`, `updated` (mtime); files `size` (`-blob`: the content
 hash), links `target`, directories `totals`, entries at the top of a trash
 `trash` (where they were, by whom, when), and with `-raw` `bbs_header`, the
-128 bytes of the record in hex (names or titles that are not text).
+128 bytes of the record as `.DIR` has it (the memory encoding of the site),
+in hex.
 Parents come before what is below them.
 
 ## mbbsd
@@ -607,6 +676,7 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `EXPORT <root> <abs dir>` | `OK <stats>` |
 | `VERIFY [fix]` | `OK <ok> <listings> <blobs> <entries> <stored bytes> <pending> <n>`, then n problems |
 | `INDEX <root>` | `OK <bytes>`, the table of contents |
+| `RENDER <root> <path> [<role>]` | `OK <bytes>`, the `.DIR` of the directory, made from the fields kept |
 | `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
 | `PENDING` | `OK <listings waiting to be freed>` |
 | `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |

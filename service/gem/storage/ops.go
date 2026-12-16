@@ -118,7 +118,7 @@ func uniqueName(l *Listing, kind Kind) string {
 func insert(l *Listing, pos int, e Entry, lim Limits) (int, error) {
 	name := e.Name()
 	if name == "" {
-		e.Header.SetName(uniqueName(l, e.Kind))
+		e.Meta.Name = uniqueName(l, e.Kind)
 	} else if !ValidName(name) {
 		return -1, errorf(ErrInvalidName, "%q", name)
 	} else if l.Find(-1, name) >= 0 {
@@ -147,6 +147,9 @@ func (t *Tx) add(board string, path []string, pos int, e Entry) (Entry, int, err
 	if e.Mtime == 0 {
 		e.Mtime = time.Now().Unix()
 	}
+	if e.Meta.Published == 0 {
+		e.Meta.Published = e.Mtime // collected now
+	}
 	at := -1
 	before, after, err := t.Modify(board, path, func(l *Listing) error {
 		var err error
@@ -165,14 +168,14 @@ func (t *Tx) add(board string, path []string, pos int, e Entry) (Entry, int, err
 	return e, at, nil
 }
 
-// AddFile adds a file with header h (an empty name is made up) and content
-// data at pos (-1: at the end) of directory path. It returns the entry and
-// its index.
-func (s *Store) AddFile(board string, path []string, pos int, h Header, data []byte) (Entry, int, error) {
+// AddFile adds a file with fields m (an empty name is made up) and content
+// data (as kept: see Codec) at pos (-1: at the end) of directory path. It
+// returns the entry and its index.
+func (s *Store) AddFile(board string, path []string, pos int, m Meta, data []byte) (Entry, int, error) {
 	var e Entry
 	at := -1
 	err := s.Update(func(t *Tx) error {
-		fe, err := t.FileEntry(h, data)
+		fe, err := t.FileEntry(m, data)
 		if err != nil {
 			return err
 		}
@@ -186,9 +189,9 @@ func (s *Store) AddFile(board string, path []string, pos int, h Header, data []b
 }
 
 // AppendStagedFiles appends staged files to the top-level directory dirName
-// of board in one transaction, creating the root and dirName (with dirHeader)
+// of board in one transaction, creating the root and dirName (with dirMeta)
 // if missing and skipping names already present. Quotas do not apply.
-func (s *Store) AppendStagedFiles(board, dirName string, dirHeader Header, entries []Entry, staged []Staged, datas [][]byte) (added, existing int, err error) {
+func (s *Store) AppendStagedFiles(board, dirName string, dirMeta Meta, entries []Entry, staged []Staged, datas [][]byte) (added, existing int, err error) {
 	if !ValidRoot(board) {
 		return 0, 0, errorf(ErrInvalidName, "root %q", board)
 	}
@@ -223,8 +226,8 @@ func (s *Store) AppendStagedFiles(board, dirName string, dirHeader Header, entri
 			if err != nil {
 				return err
 			}
-			dirHeader.SetName(dirName)
-			de := Entry{Header: dirHeader, Kind: KindDir, Child: childID, Mtime: time.Now().Unix()}
+			dirMeta.Name = dirName
+			de := Entry{Meta: dirMeta, Kind: KindDir, Child: childID, Mtime: time.Now().Unix()}
 			t.refs[childID]++
 			if _, _, err = t.Modify(board, nil, func(l *Listing) error {
 				_, err := insert(l, -1, de, Limits{})
@@ -275,9 +278,9 @@ func (s *Store) AppendStagedFiles(board, dirName string, dirHeader Header, entri
 }
 
 // AttachDir adds listing id (made by an import, not referred to yet) as a
-// directory with header h at pos of directory path. Quotas do not apply,
+// directory with fields m at pos of directory path. Quotas do not apply,
 // as to an import.
-func (s *Store) AttachDir(board string, path []string, pos int, h Header, id ListingID) (Entry, int, error) {
+func (s *Store) AttachDir(board string, path []string, pos int, m Meta, id ListingID) (Entry, int, error) {
 	var e Entry
 	at := -1
 	if !ValidRoot(board) {
@@ -288,7 +291,7 @@ func (s *Store) AttachDir(board string, path []string, pos int, h Header, id Lis
 		if err != nil {
 			return err
 		}
-		de := Entry{Header: h, Kind: KindDir, Child: id, Sub: l.Totals, Mtime: time.Now().Unix()}
+		de := Entry{Meta: m, Kind: KindDir, Child: id, Sub: l.Totals, Mtime: time.Now().Unix()}
 		t.refs[id]++
 		_, _, err = t.Modify(board, path, func(dl *Listing) error {
 			var err error
@@ -302,8 +305,8 @@ func (s *Store) AttachDir(board string, path []string, pos int, h Header, id Lis
 	return e, at, err
 }
 
-// AddDir adds an empty directory with header h at pos of directory path.
-func (s *Store) AddDir(board string, path []string, pos int, h Header) (Entry, int, error) {
+// AddDir adds an empty directory with fields m at pos of directory path.
+func (s *Store) AddDir(board string, path []string, pos int, m Meta) (Entry, int, error) {
 	var e Entry
 	at := -1
 	err := s.Update(func(t *Tx) error {
@@ -311,7 +314,7 @@ func (s *Store) AddDir(board string, path []string, pos int, h Header) (Entry, i
 		if err != nil {
 			return err
 		}
-		de := Entry{Header: h, Kind: KindDir, Child: id, Sub: tot}
+		de := Entry{Meta: m, Kind: KindDir, Child: id, Sub: tot}
 		t.refs[id]++
 		e, at, err = t.add(board, path, pos, de)
 		return err
@@ -339,15 +342,20 @@ func (t *Tx) modifyAny(r Ref, fn func(l *Listing, i int) error) (before, after T
 	})
 }
 
-// SetHeader replaces the header of the entry r names with h. The name may
-// change (to one not taken); an empty name keeps it.
-func (s *Store) SetHeader(r Ref, h Header) (Entry, error) {
+// SetHeader changes the fields of the entry r names with update (e.g.
+// Meta.SetFromHeader). The name may change (to one not taken); an empty
+// name keeps it.
+func (s *Store) SetHeader(r Ref, update func(m *Meta) error) (Entry, error) {
 	var e Entry
 	err := s.Update(func(t *Tx) error {
 		_, _, err := t.modifyEntry(r, func(l *Listing, i int) error {
-			name := h.Name()
+			m := l.Entries[i].Meta
+			if err := update(&m); err != nil {
+				return err
+			}
+			name := m.Name
 			if name == "" {
-				h.SetName(r.Name)
+				m.Name = l.Entries[i].Name()
 			} else if name != l.Entries[i].Name() {
 				if !ValidName(name) {
 					return errorf(ErrInvalidName, "%q", name)
@@ -356,7 +364,7 @@ func (s *Store) SetHeader(r Ref, h Header) (Entry, error) {
 					return errorf(ErrExists, "%s", name)
 				}
 			}
-			l.Entries[i].Header = h
+			l.Entries[i].Meta = m
 			e = l.Entries[i]
 			return nil
 		})
@@ -379,7 +387,7 @@ func (s *Store) SetLink(r Ref, target string) (Entry, error) {
 			if err := t.decEntry(old); err != nil {
 				return err
 			}
-			l.Entries[i] = Entry{Header: old.Header, Kind: KindLink, Target: target, Mtime: time.Now().Unix()}
+			l.Entries[i] = Entry{Meta: old.Meta, Kind: KindLink, Target: target, Mtime: time.Now().Unix()}
 			e = l.Entries[i]
 			return nil
 		})
@@ -388,7 +396,7 @@ func (s *Store) SetLink(r Ref, target string) (Entry, error) {
 	return e, err
 }
 
-// PutFile replaces the content of the file r names with data.
+// PutFile replaces the content of the file r names with data (as kept).
 func (s *Store) PutFile(r Ref, data []byte) (Entry, error) {
 	var e Entry
 	err := s.Update(func(t *Tx) error {
@@ -401,7 +409,7 @@ func (s *Store) PutFile(r Ref, data []byte) (Entry, error) {
 			if old.Kind != KindFile && old.Kind != KindMissing {
 				return errorf(ErrNotFile, "%s is a %s", r, old.Kind)
 			}
-			ne := Entry{Header: old.Header, Kind: KindFile, Size: uint64(len(data)), Blob: id, Mtime: time.Now().Unix()}
+			ne := Entry{Meta: old.Meta, Kind: KindFile, Size: uint64(len(data)), Blob: id, Mtime: time.Now().Unix()}
 			if err := t.incEntry(&ne); err != nil {
 				return err
 			}
@@ -471,9 +479,10 @@ func (t *Tx) source(r Ref) (Entry, []step, error) {
 }
 
 // Copy copies the entry src names into directory dstPath of dstBoard at
-// pos, with header h (nil: the header of src). A directory is copied with
-// all below it in O(1): the copy shares it until either side changes.
-func (s *Store) Copy(src Ref, dstBoard string, dstPath []string, pos int, h *Header) (Entry, int, error) {
+// pos, its fields changed by update (nil: as they are). A directory is
+// copied with all below it in O(1): the copy shares it until either side
+// changes.
+func (s *Store) Copy(src Ref, dstBoard string, dstPath []string, pos int, update func(m *Meta) error) (Entry, int, error) {
 	var e Entry
 	at := -1
 	err := s.Update(func(t *Tx) error {
@@ -481,10 +490,12 @@ func (s *Store) Copy(src Ref, dstBoard string, dstPath []string, pos int, h *Hea
 		if err != nil {
 			return err
 		}
-		if h != nil {
-			se.Header = *h
+		if update != nil {
+			if err := update(&se.Meta); err != nil {
+				return err
+			}
 		}
-		se.Mtime = 0 // the copy is new (add stamps it)
+		se.Mtime, se.Meta.Published = 0, 0 // the copy is new (add stamps it)
 		lim := t.s.limits(dstBoard)
 		if lim.Depth > 0 && se.Kind == KindDir && int64(len(dstPath))+int64(se.Totals().Depth) > lim.Depth {
 			return errorf(ErrQuota, "depth %d > %d", len(dstPath)+int(se.Totals().Depth), lim.Depth)
@@ -502,9 +513,9 @@ func (s *Store) Copy(src Ref, dstBoard string, dstPath []string, pos int, h *Hea
 }
 
 // Move moves the entry src names into directory dstPath of dstBoard at pos
-// (-1: the end), keeping its header, or h when not nil. Within a directory,
-// use Reorder.
-func (s *Store) Move(src Ref, dstBoard string, dstPath []string, pos int, h *Header) (Entry, int, error) {
+// (-1: the end), its fields changed by update (nil: as they are). Within a
+// directory, use Reorder.
+func (s *Store) Move(src Ref, dstBoard string, dstPath []string, pos int, update func(m *Meta) error) (Entry, int, error) {
 	var e Entry
 	at := -1
 	err := s.Update(func(t *Tx) error {
@@ -529,8 +540,10 @@ func (s *Store) Move(src Ref, dstBoard string, dstPath []string, pos int, h *Hea
 				}
 			}
 		}
-		if h != nil {
-			se.Header = *h
+		if update != nil {
+			if err := update(&se.Meta); err != nil {
+				return err
+			}
 		}
 		lim := t.s.limits(dstBoard)
 		if lim.Depth > 0 && se.Kind == KindDir && int64(len(dstPath))+int64(se.Totals().Depth) > lim.Depth {

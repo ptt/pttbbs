@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+
+	"pttbbs/recenc"
 )
 
 // # Deleted entries
@@ -69,40 +71,33 @@ func trashPrefix(root string) []byte {
 	return append(k, 0)
 }
 
-func appendString(b []byte, s string) []byte {
-	b = binary.AppendUvarint(b, uint64(len(s)))
-	return append(b, s...)
-}
-
-func (d *decoder) string() string { return string(d.bytes(int(d.uvarint()))) }
-
 func (ti *TrashInfo) encode() []byte {
 	var b []byte
-	b = appendString(b, ti.Name)
+	b = recenc.AppendString(b, ti.Name)
 	b = binary.AppendUvarint(b, uint64(len(ti.Path)))
 	for _, p := range ti.Path {
-		b = appendString(b, p)
+		b = recenc.AppendString(b, p)
 	}
 	b = binary.AppendUvarint(b, uint64(max(ti.Index, 0)))
-	b = appendString(b, ti.By)
+	b = recenc.AppendString(b, ti.By)
 	return binary.AppendVarint(b, ti.At)
 }
 
 func decodeTrashInfo(b []byte) (TrashInfo, error) {
-	d := &decoder{b: b}
+	d := recenc.New(b)
 	var ti TrashInfo
-	ti.Name = d.string()
-	n := d.uvarint()
-	if d.err == nil && n > uint64(len(d.b)) {
+	ti.Name = d.String()
+	n := d.Uvarint()
+	if d.Err == nil && n > uint64(len(d.Rest())) {
 		return ti, errCorrupt
 	}
-	for i := uint64(0); i < n && d.err == nil; i++ {
-		ti.Path = append(ti.Path, d.string())
+	for i := uint64(0); i < n && d.Err == nil; i++ {
+		ti.Path = append(ti.Path, d.String())
 	}
-	ti.Index = int(d.uvarint())
-	ti.By = d.string()
-	ti.At = d.varint()
-	return ti, d.err
+	ti.Index = int(d.Uvarint())
+	ti.By = d.String()
+	ti.At = d.Varint()
+	return ti, corrupt(d)
 }
 
 func (t *Tx) trashInfo(root, name string) (TrashInfo, error) {
@@ -190,7 +185,7 @@ func (t *Tx) delete(r Ref, by string, want func(e *Entry) bool) (string, error) 
 	var name string
 	_, _, err = t.Modify(tr, nil, func(l *Listing) error {
 		name = trashName(l, now)
-		e.Header.SetName(name)
+		e.Meta.Name = name
 		l.Entries = slices.Insert(l.Entries, 0, e)
 		return nil
 	})
@@ -344,7 +339,7 @@ func (s *Store) Restore(root, name string) (Ref, error) {
 		if _, err := t.chain(rname, path); err != nil {
 			path = nil
 		}
-		e.Header.SetName(ti.Name)
+		e.Meta.Name = ti.Name
 		if err := t.incEntry(&e); err != nil {
 			return err
 		}
@@ -353,7 +348,7 @@ func (s *Store) Restore(root, name string) (Ref, error) {
 		at := -1
 		before, after, err := t.Modify(rname, path, func(l *Listing) error {
 			if !ValidName(ti.Name) || l.Find(-1, ti.Name) >= 0 {
-				e.Header.SetName("")
+				e.Meta.Name = ""
 			}
 			pos := ti.Index
 			if len(path) != len(ti.Path) {

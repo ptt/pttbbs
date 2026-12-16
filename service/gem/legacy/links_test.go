@@ -151,12 +151,12 @@ func TestResolveLinks(t *testing.T) {
 	}
 	// The header of the link is kept.
 	l, err := st.List("board:Test", nil)
-	if err != nil || string(l.Entries[1].Header.Title()) != "-> D1" {
+	if err != nil || l.Entries[1].Meta.Title != "-> D1" {
 		t.Fatalf("L2 header: %v", err)
 	}
 
 	// The directory is shared: a change on one side copies it.
-	if _, _, err := st.AddFile(storage.RootSite, []string{"S3E258147"}, -1, hdr("", "new"), []byte("x")); err != nil {
+	if _, _, err := st.AddFile(storage.RootSite, []string{"S3E258147"}, -1, meta("", "new"), []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	if got := kinds("board:SYSOP", "DE85"); got != "M.2.A:file" {
@@ -191,7 +191,7 @@ func TestResolveOldIndexLinks(t *testing.T) {
 	defer st.Close()
 	if err := st.Update(func(tx *storage.Tx) error {
 		id, _, err := tx.NewListing([]storage.Entry{
-			{Header: hdr("S3E258147", "table of contents (20.2k)"), Kind: storage.KindLink, Target: ".index"},
+			{Meta: meta("S3E258147", "table of contents (20.2k)"), Kind: storage.KindLink, Target: ".index"},
 		})
 		if err != nil {
 			return err
@@ -206,8 +206,8 @@ func TestResolveOldIndexLinks(t *testing.T) {
 	}
 	l, _ := st.List("board:Old", nil)
 	e := &l.Entries[0]
-	if e.Kind != storage.KindIndex || e.Name() != IndexEntryName || string(e.Header.Title()) != string(indexTitle) {
-		t.Fatalf("%s %q %q", e.Kind, e.Name(), e.Header.Title())
+	if e.Kind != storage.KindIndex || e.Name() != IndexEntryName || e.Meta.Title != storage.Text(indexTitle) {
+		t.Fatalf("%s %q %q", e.Kind, e.Name(), e.Meta.Title)
 	}
 }
 
@@ -279,9 +279,9 @@ func TestResolveKeepsLinksAgain(t *testing.T) {
 	defer st.Close()
 	if err := st.Update(func(tx *storage.Tx) error {
 		id, _, err := tx.NewListing([]storage.Entry{
-			{Header: hdr("A", "a"), Kind: storage.KindLink, Target: "etc/Welcome_login.0"},
-			{Header: hdr("B", "b"), Kind: storage.KindLink, Target: "/srv/bbs/etc/Welcome_login.1"},
-			{Header: hdr("C", "c"), Kind: storage.KindLink, Target: "~/etc/Welcome_login.2"},
+			{Meta: meta("A", "a"), Kind: storage.KindLink, Target: "etc/Welcome_login.0"},
+			{Meta: meta("B", "b"), Kind: storage.KindLink, Target: "/srv/bbs/etc/Welcome_login.1"},
+			{Meta: meta("C", "c"), Kind: storage.KindLink, Target: "~/etc/Welcome_login.2"},
 		})
 		if err != nil {
 			return err
@@ -313,8 +313,8 @@ func TestExportHomeLinks(t *testing.T) {
 	defer st.Close()
 	if err := st.Update(func(tx *storage.Tx) error {
 		id, _, err := tx.NewListing([]storage.Entry{
-			{Header: hdr("W", "w"), Kind: storage.KindLink, Target: "~/etc/Welcome"},
-			{Header: hdr("X", "x"), Kind: storage.KindLink, Target: "../X"},
+			{Meta: meta("W", "w"), Kind: storage.KindLink, Target: "~/etc/Welcome"},
+			{Meta: meta("X", "x"), Kind: storage.KindLink, Target: "../X"},
 		})
 		if err != nil {
 			return err
@@ -324,7 +324,7 @@ func TestExportHomeLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "out")
-	if _, err := ExportRoot(st, "board:Note", out, "/srv/bbs"); err != nil {
+	if _, err := ExportRoot(st, "board:Note", out, "/srv/bbs", storage.Codec{}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"W": "/srv/bbs/etc/Welcome", "X": "../X"} {

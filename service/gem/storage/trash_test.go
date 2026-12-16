@@ -191,7 +191,7 @@ func TestExpire(t *testing.T) {
 			return err
 		}
 		tx.refs[id]++
-		_, _, err = tx.add("board:Note", p("SONGO"), -1, Entry{Header: hdr("D1", "dir"), Kind: KindDir, Child: id, Sub: tot, Mtime: 1})
+		_, _, err = tx.add("board:Note", p("SONGO"), -1, Entry{Meta: hdr("D1", "dir"), Kind: KindDir, Child: id, Sub: tot, Mtime: 1})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestSharing(t *testing.T) {
 	must2(s.AddFile("board:A", p("D1"), -1, hdr("M.1.A", "one"), []byte("same")))
 	must2(s.AddFile("board:A", nil, -1, hdr("M.2.A", "two"), []byte("same")))
 	h := hdr("Dcopy", "copy")
-	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, &h)) // shared
+	must2(s.Copy(Ref{"board:A", nil, -1, "D1"}, "board:A", nil, -1, set(h))) // shared
 	must2(s.AddDir("board:A", nil, -1, hdr("D2", "alike")))
 	must2(s.AddFile("board:A", p("D2"), -1, hdr("M.1.A", "one"), []byte("same")))
 	must2(s.AddDir("board:A", nil, -1, hdr("D3", "alike")))

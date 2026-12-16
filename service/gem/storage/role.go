@@ -18,12 +18,6 @@ const (
 	RolePublic      // the boards and the site, without hidden entries
 )
 
-// Filemode bits of fileheader_t that hide an entry in a gem area.
-const (
-	fileHide = 0x0020 // FILE_HIDE
-	fileBM   = 0x0040 // FILE_BM
-)
-
 // ParseRole reads a role of the protocol ("all", "public").
 func ParseRole(s string) (Role, error) {
 	switch s {
@@ -43,7 +37,7 @@ func (r Role) canRead(root string) bool {
 
 // sees tells whether r sees e.
 func (r Role) sees(e *Entry) bool {
-	return r == RoleAll || e.Header.Filemode()&(fileHide|fileBM) == 0
+	return r == RoleAll || !e.Meta.Hidden() && !e.Meta.ModeratorOnly()
 }
 
 // filter returns l as r sees it: what is hidden is not there, so a path

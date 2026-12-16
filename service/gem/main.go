@@ -161,15 +161,10 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0755); err != nil {
 		log.Fatalf("[gem.svc] %v", err)
 	}
-	enc := storage.EncodingUTF8
-	if bbs.StorageIsBig5() {
-		enc = storage.EncodingBig5
-	}
 	st, err := storage.Open(storage.Options{
-		Dir:      config.PebbleDir(cfg.DataDir),
-		CacheMB:  cfg.CacheMB,
-		Limits:   cfg.LimitsFor,
-		Encoding: enc,
+		Dir:     config.PebbleDir(cfg.DataDir),
+		CacheMB: cfg.CacheMB,
+		Limits:  cfg.LimitsFor,
 	})
 	if err != nil {
 		log.Fatalf("[gem.svc] cannot open %s: %v", cfg.DataDir, err)
@@ -204,6 +199,7 @@ func main() {
 		Limits:     cfg.LimitsFor,
 		LinkFile:   cfg.LinkFile,
 		Files:      files,
+		Codec:      storage.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
 		// Archived by rotatelog (sample/etc/rotatelog.conf).
 		StatsLog: filepath.Join(bbsHome, "log", "gem.stats.jsonl"),
 	}, st)

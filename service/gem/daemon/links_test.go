@@ -142,7 +142,7 @@ func TestImportAttach(t *testing.T) {
 	if err != nil || len(l.Records) != 1 || l.Records[0].Kind != storage.KindDir {
 		t.Fatalf("LIST: %+v %v", l, err)
 	}
-	name := l.Records[0].Header.Name()
+	name := l.Records[0].Header.Filename()
 	if got, err := c.Get("Note", []string{name}, -1, "M.1.A.ABC"); err != nil || string(got) != "hello" {
 		t.Fatalf("GET = %q %v", got, err)
 	}

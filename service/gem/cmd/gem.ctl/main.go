@@ -40,14 +40,17 @@ Commands:
   stat <root>                        Totals of a gem area
   quota <root>                       Quotas of a gem area (0: none)
   ls <root> [path]                   List a directory ("." or empty: the top)
-  cat <root> <path/name>             Print a file (the bytes kept, not converted)
+  cat <root> <path/name>             Print a file (as mbbsd gets it: storage encoding)
   index <root>                       Table of contents (what mandex wrote to .index)
+  render <root> [path]               The .DIR of a directory, made from the fields
+                                     kept (memory encoding), to stdout
 
-gem.svc keeps the bytes of the BBS, in the storage encoding of the site.
-Titles (ls, mkdir), the index and the like are converted from and to the
-encoding of the terminal when it differs: Big5 when the locale ($LC_ALL,
-$LC_CTYPE, $LANG) says Big5, else UTF-8, or as -encoding says (raw: as
-kept). cat prints the bytes kept.
+gem.svc keeps text in UTF-8 and talks in the encodings of the BBS (files
+in the storage encoding, titles in the memory encoding of the site), as cat
+prints. Titles (ls, mkdir), the index and the like are converted from and
+to the encoding of the terminal when it differs: Big5 when the locale
+($LC_ALL, $LC_CTYPE, $LANG) says Big5, else UTF-8, or as -encoding says
+(raw: as sent).
   import [-replace] [-dir D] <root>...
   import -attach -dir D <root>       Add D to the area as a directory at its top,
                                      titled "[old dir] <name of D>"
@@ -113,7 +116,7 @@ kept). cat prints the bytes kept.
   sharing [-same-dirs] <dir>         What a backup shares: listings and contents kept
                                      once for several places (quick); -same-dirs also
                                      finds directories alike (walks all, long)
-  convert-plan [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B]
+  convert-plan [-strip-nul] [-filter CMD] [-match RE] [-root A,B]
                [-min-size N] [-max-size N] [-limit N] <backup_dir|data_dir> <patch_dir>
                                      Read a backup while the site runs and keep in a
                                      patch the contents that change (again: goes on,
@@ -127,11 +130,15 @@ kept). cat prints the bytes kept.
                                      into shared listings, as a paste in gem.svc
                                      makes them (times of the one kept); through
                                      gem.svc, or -n on a backup
-  convert [-strip-nul] [-sgr66] [-filter CMD] [-match RE] [-root A,B] [-min-size N]
+  convert [-strip-nul] [-filter CMD] [-match RE] [-root A,B] [-min-size N]
           [-max-size N] [-max-entries N] [-pause D] [<data_dir>]
                                      convert-plan and convert-apply in one: reads every
                                      content of the database itself (through gem.svc,
                                      or on data_dir), no backup nor patch
+  upgrade [-strip-nul] [<data_dir>]  Convert a database of layout 3 (the bytes of the
+                                     BBS) to layout 4 (UTF-8, fields of fileheader_t)
+                                     in place; gem.svc stopped, after a backup;
+                                     again to go on if it stopped
   patch-ls [-root A,B] [-limit N] [-count] <patch_dir> <backup_dir|data_dir>
                                      The files a patch changes, at each place (or
                                      how many per area)
@@ -164,47 +171,53 @@ func splitEntry(s string) ([]string, string, error) {
 	return p[:len(p)-1], p[len(p)-1], nil
 }
 
-// gem.svc keeps the bytes of the BBS, in the storage encoding of the site
-// (storageBig5); the terminal takes Big5 or UTF-8 (termBig5,
-// svcctl.TermIsBig5). Text is converted only when the two differ.
+// gem.svc talks in the encodings of the BBS: contents in the storage
+// encoding (storageBig5), fileheader_t in the memory encoding (mbBig5); the
+// terminal takes Big5 or UTF-8 (termBig5, svcctl.TermIsBig5). Text is
+// converted only when they differ. What gem.ctl reads from a database
+// itself is UTF-8 (utf8ToTerm); siteCodec writes it as the BBS has it.
 var (
 	storageBig5 = bbs.StorageIsBig5()
+	mbBig5      = bbs.MBIsBig5()
+	siteCodec   = storage.Codec{StorageUTF8: !storageBig5, MBUTF8: !mbBig5}
 	termBig5    bool
 )
 
-// toTerm converts text of the BBS for the terminal.
-func toTerm(b []byte) string {
+func textToTerm(b []byte, big5 bool) string {
 	switch {
-	case storageBig5 && !termBig5:
+	case big5 && !termBig5:
 		return big5uao.Decode(b)
-	case !storageBig5 && termBig5 && utf8.Valid(b):
+	case !big5 && termBig5 && utf8.Valid(b):
 		return string(big5uao.Encode(string(b)))
 	}
 	return string(b)
 }
 
-// fromTerm converts what was typed into text of the BBS. What is not in
-// the encoding of the terminal (e.g. Big5 typed under a UTF-8 locale) is
-// kept as it is.
-func fromTerm(s string) []byte {
+// What is not in the encoding of the terminal (e.g. Big5 typed under a
+// UTF-8 locale) is kept as it is.
+func textFromTerm(s string, big5 bool) []byte {
 	switch {
-	case storageBig5 && !termBig5 && utf8.ValidString(s):
+	case big5 && !termBig5 && utf8.ValidString(s):
 		return big5uao.Encode(s)
-	case !storageBig5 && termBig5 && !utf8.ValidString(s):
+	case !big5 && termBig5 && !utf8.ValidString(s):
 		return []byte(big5uao.Decode([]byte(s)))
 	}
 	return []byte(s)
 }
 
-// storageText converts text of the BBS to UTF-8 (e.g. for JSON).
-func storageText(b []byte) string {
-	if storageBig5 {
-		return big5uao.Decode(b)
-	}
-	return string(b)
-}
+// toTerm converts a content (storage encoding) for the terminal.
+func toTerm(b []byte) string { return textToTerm(b, storageBig5) }
 
-func title(h *storage.Header) string { return toTerm(h.Title()) }
+// hdrToTerm converts a field of fileheader_t for the terminal.
+func hdrToTerm(b []byte) string { return textToTerm(b, mbBig5) }
+
+// hdrFromTerm converts what was typed into a field of fileheader_t.
+func hdrFromTerm(s string) []byte { return textFromTerm(s, mbBig5) }
+
+// utf8ToTerm converts text kept in a database for the terminal.
+func utf8ToTerm(s string) string { return textToTerm([]byte(s), false) }
+
+func title(h *storage.Header) string { return hdrToTerm(h.Title()) }
 
 // homeRelative returns target ("~/..." for BBSHOME, absolute, or relative
 // to where gem.ctl runs, usually BBSHOME) relative to BBSHOME.
@@ -355,7 +368,7 @@ func run() int {
 			target := ""
 			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing ||
 				(r.Kind == storage.KindFile && found < l.Totals.Links) {
-				if _, _, tg, err := cl.Entry(args[0], path, i, r.Header.Name()); err == nil && tg != "" {
+				if _, _, tg, err := cl.Entry(args[0], path, i, r.Header.Filename()); err == nil && tg != "" {
 					target = " -> " + tg
 					if r.Kind == storage.KindFile {
 						kind = storage.KindLink.String()
@@ -363,11 +376,29 @@ func run() int {
 					}
 				}
 			}
-			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Header.Name(), flags, size, r.Header.Owner(), title(&r.Header), target)
+			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Header.Filename(), flags, size, r.Header.Owner(), title(&r.Header), target)
 		}
 		t := l.Totals
 		fmt.Printf("total: %d entries; below: files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d\n",
 			l.Count, t.Files, t.Dirs, t.Links, t.Missing, t.Bytes, t.Depth)
+
+	case "render":
+		if !nargs(1, 2) {
+			return 2
+		}
+		path := "."
+		if len(args) > 1 {
+			path = args[1]
+		}
+		r, err := cl.Do(fmt.Sprintf("RENDER %s %s", args[0], path))
+		if err != nil {
+			return fail(err)
+		}
+		_, err = io.CopyN(os.Stdout, r.R, r.Int(0))
+		r.Close()
+		if err != nil {
+			return fail(err)
+		}
 
 	case "cat":
 		if !need(2) {
@@ -471,7 +502,7 @@ func run() int {
 			return 2
 		}
 		var h storage.Header
-		h.SetTitle(fromTerm(args[2]))
+		h.SetTitle(hdrFromTerm(args[2]))
 		h.SetOwner("SYSOP")
 		path, err := storage.SplitPath(args[1])
 		if err != nil {
@@ -481,7 +512,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Name())
+		fmt.Printf("%d %s\n", at, rec.Header.Filename())
 
 	case "add":
 		// A file with the content of a file (or stdin), kept as given.
@@ -505,8 +536,8 @@ func run() int {
 			return fail(err)
 		}
 		var h storage.Header
-		h.SetName(*name)
-		h.SetTitle(fromTerm(a[2]))
+		h.SetFilename(*name)
+		h.SetTitle(hdrFromTerm(a[2]))
 		h.SetOwner(*owner)
 		path, err := storage.SplitPath(a[1])
 		if err != nil {
@@ -516,7 +547,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Name())
+		fmt.Printf("%d %s\n", at, rec.Header.Filename())
 
 	case "cp", "mv":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -539,7 +570,7 @@ func run() int {
 				return fail(err)
 			}
 			h := rec.Header
-			h.SetName(*newName)
+			h.SetFilename(*newName)
 			hp = &h
 		}
 		verb := "COPY"
@@ -554,7 +585,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Name())
+		fmt.Printf("%d %s\n", at, rec.Header.Filename())
 
 	case "link":
 		// The board must allow the target ([board] links of gem.svc.conf).
@@ -589,7 +620,7 @@ func run() int {
 			return fail(err)
 		}
 		h := rec.Header
-		h.SetTitle(fromTerm(args[2]))
+		h.SetTitle(hdrFromTerm(args[2]))
 		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
 		if err != nil {
 			return fail(err)
@@ -610,7 +641,7 @@ func run() int {
 			return fail(err)
 		}
 		h := rec.Header
-		h.SetName(args[2])
+		h.SetFilename(args[2])
 		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
 		if err != nil {
 			return fail(err)
@@ -665,7 +696,7 @@ func run() int {
 			head, title, _ := strings.Cut(l, "\t")
 			f := strings.Fields(head)
 			if len(f) != 7 {
-				fmt.Println(toTerm([]byte(l)))
+				fmt.Println(hdrToTerm([]byte(l)))
 				continue
 			}
 			var at int64
@@ -675,7 +706,7 @@ func run() int {
 				from = f[5]
 			}
 			fmt.Printf("%-22s %-5s %s %-12s #%-4s %-24s %s\n", f[0], f[1],
-				time.Unix(at, 0).Format("2006-01-02 15:04"), f[3], f[4], from, toTerm([]byte(title)))
+				time.Unix(at, 0).Format("2006-01-02 15:04"), f[3], f[4], from, hdrToTerm([]byte(title)))
 		}
 
 	case "restore":
@@ -944,6 +975,9 @@ func run() int {
 
 	case "convert":
 		return convertDirect(args, bbsHome)
+
+	case "upgrade":
+		return upgrade(args, bbsHome)
 
 	case "patch-ls":
 		return patchLs(args)

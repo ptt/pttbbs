@@ -537,8 +537,14 @@ func (c *converter) decide(r reader, h BlobID, st *ConvertStats) (newBlob, bool,
 			st.Merged++ // stored already
 		}
 	}
-	c.changed[h] = nb
-	c.same[nh] = true // what it became is converted
+	// Bounded, as same: an upgrade changes nearly every content; one
+	// forgotten is worked out again (and found stored).
+	if len(c.changed) < maxSame {
+		c.changed[h] = nb
+	}
+	if len(c.same) < maxSame {
+		c.same[nh] = true // what it became is converted
+	}
 	return nb, true, nil
 }
 

@@ -5,6 +5,10 @@ package fhdr
 
 import (
 	"encoding/binary"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -135,4 +139,29 @@ func fitBig5(b []byte, n int) []byte {
 		i += w
 	}
 	return b[:i]
+}
+
+// ListDate is the date of fileheader_t for time t ("MM/DD", local time),
+// as fhdr_set_date() makes it: spaces for a time before 1993.
+func ListDate(t int64) string {
+	if t <= 740000000 {
+		return "     "
+	}
+	tm := time.Unix(t, 0)
+	return fmt.Sprintf("%2d/%02d", int(tm.Month())%100, tm.Day()%100)
+}
+
+// StampTime is the time in a file name made by stampfile() ("M.<time>.A..."),
+// or 0 (none, or before 1993: not a time).
+func StampTime(name string) int64 {
+	rest, ok := strings.CutPrefix(name, "M.")
+	if !ok {
+		return 0
+	}
+	digits, _, _ := strings.Cut(rest, ".")
+	t, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || t <= 740000000 {
+		return 0
+	}
+	return t
 }

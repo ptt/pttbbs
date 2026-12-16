@@ -26,7 +26,7 @@ func TestDedupeDirs(t *testing.T) {
 		pasted(t, s, r)
 	}
 	// Alike but for a title: kept apart.
-	must(s.SetHeader(Ref{"board:C", p("D1"), -1, "M.2.A"}, hdr("M.2.A", "other")))
+	must(s.SetHeader(Ref{"board:C", p("D1"), -1, "M.2.A"}, set(hdr("M.2.A", "other"))))
 	want := map[string]string{}
 	for _, r := range []string{"board:A", "board:B", "board:C"} {
 		want[r] = dump(t, s, r)

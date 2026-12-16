@@ -14,11 +14,13 @@
 // by '/', "." for the top of the area. An entry is named by its directory,
 // the index the client last saw it at (-1 for none) and its name.
 //
-// Entries go over the wire as fixed records of RecordSize bytes, so that C
-// reads them into a struct:
+// Text is in the encodings of the BBS (contents in the storage encoding,
+// fileheader_t in the memory encoding), which gem.svc converts from and to
+// the UTF-8 it keeps (storage.Codec). Entries go over the wire as fixed
+// records of RecordSize bytes, so that C reads them into a struct:
 //
 //	struct gem_entry {          // 152 bytes, little endian
-//	    fileheader_t header;    // as in .DIR
+//	    fileheader_t header;    // as in .DIR (memory encoding)
 //	    uint8_t  kind;          // 1 file, 2 dir, 3 link, 4 missing
 //	    uint8_t  pad[3];
 //	    uint32_t nodes;         // dir: entries below it (saturated)
@@ -51,9 +53,9 @@ type Record struct {
 	Mtime  int64
 }
 
-// FromEntry makes the record of e.
-func FromEntry(e *storage.Entry) Record {
-	r := Record{Header: e.Header, Kind: e.Kind, Mtime: e.Mtime}
+// FromEntry makes the record of e, its header in the memory encoding of c.
+func FromEntry(e *storage.Entry, c storage.Codec) Record {
+	r := Record{Header: e.Meta.Header(c), Kind: e.Kind, Mtime: e.Mtime}
 	switch e.Kind {
 	case storage.KindFile:
 		r.Bytes = e.Size

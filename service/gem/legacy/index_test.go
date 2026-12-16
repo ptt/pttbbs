@@ -28,7 +28,7 @@ func bigArea(tb testing.TB, dirs, files int) *storage.Store {
 		for d := 0; d < dirs; d++ {
 			var ents []storage.Entry
 			for f := 0; f < files; f++ {
-				e, err := t.FileEntry(hdr(fmt.Sprintf("M.%d.A", f), fmt.Sprintf("article %d of %d", f, d)), []byte("body"))
+				e, err := t.FileEntry(meta(fmt.Sprintf("M.%d.A", f), fmt.Sprintf("article %d of %d", f, d)), []byte("body"))
 				if err != nil {
 					return err
 				}
@@ -38,9 +38,9 @@ func bigArea(tb testing.TB, dirs, files int) *storage.Store {
 			if err != nil {
 				return err
 			}
-			h := hdr(fmt.Sprintf("D%X", d), fmt.Sprintf("directory %d", d))
-			h.SetFilemode(0)
-			top = append(top, storage.Entry{Header: h, Kind: storage.KindDir, Child: id, Sub: tot})
+			m := meta(fmt.Sprintf("D%X", d), fmt.Sprintf("directory %d", d))
+			m.Filemode = 0
+			top = append(top, storage.Entry{Meta: m, Kind: storage.KindDir, Child: id, Sub: tot})
 		}
 		id, _, err := t.NewListing(top)
 		if err != nil {
@@ -90,9 +90,9 @@ func BenchmarkIndex(b *testing.B) {
 	}
 }
 
-// The texts gem.svc makes follow the encoding of the database.
+// The texts gem.svc makes are UTF-8, as the database keeps.
 func TestUTF8Texts(t *testing.T) {
-	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true, Encoding: storage.EncodingUTF8})
+	st, err := storage.Open(storage.Options{Dir: filepath.Join(t.TempDir(), "gem.pebble"), NoSync: true, NoReaper: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,16 +107,16 @@ func TestUTF8Texts(t *testing.T) {
 	if !utf8.Valid(text) || !strings.Contains(string(text), "精華區主題") {
 		t.Errorf("index %q", text)
 	}
-	var h storage.Header
-	setIndexHeader(st, &h, map[string]bool{})
-	if string(h.Title()) != "◎ 精華區目錄索引" || h.Owner() != "自動更新" {
-		t.Errorf("index entry %q %q", h.Title(), h.Owner())
+	var m storage.Meta
+	setIndexMeta(&m, map[string]bool{})
+	if m.Title != "◎ 精華區目錄索引" || m.Owner != "自動更新" {
+		t.Errorf("index entry %q %q", m.Title, m.Owner)
 	}
-	post := hdr("M.1.A", "標題")
-	if d := digestItemHeader(st, &post, "M.1.A"); string(d.Title()) != "◇ 標題" {
-		t.Errorf("digest item %q", d.Title())
+	post := hdr("M.1.A", "\xbc\xd0\xc3D") // Big5
+	if d := digestItemMeta(&post, "M.1.A", storage.Codec{}); d.Title != "◇ 標題" {
+		t.Errorf("digest item %q", d.Title)
 	}
-	if d := digestDirHeader(st, time.Now()); string(d.Title()) != "◆ [文摘]" {
-		t.Errorf("digest dir %q", d.Title())
+	if d := digestDirMeta(time.Now()); d.Title != "◆ [文摘]" {
+		t.Errorf("digest dir %q", d.Title)
 	}
 }

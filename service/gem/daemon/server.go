@@ -29,7 +29,7 @@ import (
 	"pttbbs/svcstats"
 )
 
-// oldDirTitle (Big5 "[舊目錄] ", storage.Store.Text) heads the title of a directory that IMPORT
+// oldDirTitle (Big5 "[舊目錄] ", storage.Text) heads the title of a directory that IMPORT
 // attach adds, e.g. one of two directories of a board differing in case.
 var oldDirTitle = []byte{'[', 0xc2, 0xc2, 0xa5, 0xd8, 0xbf, 0xfd, ']', ' '}
 
@@ -48,6 +48,9 @@ type Config struct {
 	// StatsLog gets a line of JSON of the counts of the commands and of
 	// Files a day ("": none).
 	StatsLog string
+	// Codec converts what goes over the wire (the encodings of the BBS)
+	// from and to the UTF-8 kept.
+	Codec storage.Codec
 }
 
 // Server answers the commands of gem.svc.
@@ -215,6 +218,27 @@ func (s *Server) acceptLoop() {
 			s.handle(conn)
 		}()
 	}
+}
+
+// logEscaped logs that what the request sent (its first words) had bytes
+// that are not text, kept as escapes.
+func (q *request) logEscaped(what string) {
+	log.Printf("[gem.svc] %s: %s has bytes not text (kept as escapes)",
+		strings.Join(q.args[:min(len(q.args), 4)], " "), what)
+}
+
+// content is a content a client sent in the storage encoding, in UTF-8.
+func (q *request) content(c storage.Codec, data []byte) []byte {
+	out, escaped := c.EscapeContent(data)
+	if escaped {
+		q.logEscaped("content")
+	}
+	return out
+}
+
+func escapeText(c storage.Codec, s string) string {
+	out, _ := c.EscapeText([]byte(s))
+	return out
 }
 
 type request struct {
@@ -572,6 +596,7 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
+		data = s.cfg.Codec.EncodeContent(data)
 		q.ok("%d %d", len(data), e.Mtime)
 		q.w.Write(data)
 		return nil
@@ -628,11 +653,15 @@ func (s *Server) dispatch(q *request) error {
 		}
 		var e storage.Entry
 		var at int
+		var m storage.Meta
+		if m.SetFromHeader(&h, s.cfg.Codec) {
+			q.logEscaped("header")
+		}
 		switch strings.ToLower(a[0]) {
 		case "file":
-			e, at, err = s.st.AddFile(board, path, pos, h, data)
+			e, at, err = s.st.AddFile(board, path, pos, m, q.content(s.cfg.Codec, data))
 		case "dir":
-			e, at, err = s.st.AddDir(board, path, pos, h)
+			e, at, err = s.st.AddDir(board, path, pos, m)
 		default:
 			return badRequest("kind %q", a[0])
 		}
@@ -640,7 +669,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%d", at)
-		rec := protocol.FromEntry(&e)
+		rec := protocol.FromEntry(&e, s.cfg.Codec)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -679,12 +708,17 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		e, err := s.st.SetHeader(rf, h)
+		e, err := s.st.SetHeader(rf, func(m *storage.Meta) error {
+			if m.SetFromHeader(&h, s.cfg.Codec) {
+				q.logEscaped("header")
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
 		q.ok("")
-		rec := protocol.FromEntry(&e)
+		rec := protocol.FromEntry(&e, s.cfg.Codec)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -713,7 +747,7 @@ func (s *Server) dispatch(q *request) error {
 			q.ok("")
 			return nil
 		}
-		if _, err := s.st.PutFile(rf, data); err != nil {
+		if _, err := s.st.PutFile(rf, q.content(s.cfg.Codec, data)); err != nil {
 			return err
 		}
 		q.ok("")
@@ -780,13 +814,21 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		var hp *storage.Header
+		// The fields of the source, changed by the header given (its name
+		// too: empty makes one up).
+		var update func(m *storage.Meta) error
 		if a[7] == "1" {
 			h, err := q.header()
 			if err != nil {
 				return err
 			}
-			hp = &h
+			update = func(m *storage.Meta) error {
+				if m.SetFromHeader(&h, s.cfg.Codec) {
+					q.logEscaped("header")
+				}
+				m.Name = h.Filename()
+				return nil
+			}
 		}
 		if err := s.ensureTop(dboard, dpath); err != nil {
 			return err
@@ -804,22 +846,25 @@ func (s *Server) dispatch(q *request) error {
 				if !isLink {
 					return &storage.Error{Code: storage.ErrNotFile.Code, Detail: "a link is not copied"}
 				}
-				h := src.Header
-				if hp != nil {
-					h = *hp
+				m := src.Meta
+				if update != nil {
+					if err := update(&m); err != nil {
+						return err
+					}
 				}
-				e, at, err = s.st.AddFile(dboard, dpath, pos, h, data)
+				// A file of BBSHOME: imported, as a file.
+				e, at, err = s.st.AddFile(dboard, dpath, pos, m, q.content(s.cfg.Codec, data))
 			} else {
-				e, at, err = s.st.Copy(rf, dboard, dpath, pos, hp)
+				e, at, err = s.st.Copy(rf, dboard, dpath, pos, update)
 			}
 		} else {
-			e, at, err = s.st.Move(rf, dboard, dpath, pos, hp)
+			e, at, err = s.st.Move(rf, dboard, dpath, pos, update)
 		}
 		if err != nil {
 			return err
 		}
 		q.ok("%d", at)
-		rec := protocol.FromEntry(&e)
+		rec := protocol.FromEntry(&e, s.cfg.Codec)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -933,7 +978,7 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		opts := legacy.ImportOptions{BBSHome: s.cfg.BBSHome, Root: root, Workers: s.cfg.Workers, Stop: s.quit,
+		opts := legacy.ImportOptions{BBSHome: s.cfg.BBSHome, Root: root, Workers: s.cfg.Workers, Stop: s.quit, Codec: s.cfg.Codec,
 			Logf: func(f string, args ...any) { log.Printf("[gem.svc] import %s: "+f, append([]any{a[0]}, args...)...) }}
 		attach := false
 		for _, x := range a[1:] {
@@ -952,9 +997,7 @@ func (s *Server) dispatch(q *request) error {
 			if opts.Dir == "" || opts.Replace {
 				return badRequest("IMPORT attach needs a dir and no replace")
 			}
-			var h storage.Header
-			h.SetTitle(append(s.st.Text(oldDirTitle), filepath.Base(opts.Dir)...))
-			opts.Attach = &h
+			opts.Attach = &storage.Meta{Title: storage.Text(oldDirTitle) + escapeText(s.cfg.Codec, filepath.Base(opts.Dir))}
 		}
 		key := strings.ToLower(opts.Root)
 		s.importMu.Lock()
@@ -997,6 +1040,7 @@ func (s *Server) dispatch(q *request) error {
 			Board:   board,
 			Workers: s.cfg.Workers,
 			Stop:    s.quit,
+			Codec:   s.cfg.Codec,
 			Logf: func(f string, args ...any) {
 				log.Printf("[gem.svc] import-digest %s: "+f, append([]any{board}, args...)...)
 			},
@@ -1042,7 +1086,7 @@ func (s *Server) dispatch(q *request) error {
 		if !filepath.IsAbs(a[1]) {
 			return badRequest("EXPORT: %q is not absolute", a[1])
 		}
-		stats, err := legacy.ExportRoot(s.st, root, a[1], s.cfg.BBSHome)
+		stats, err := legacy.ExportRoot(s.st, root, a[1], s.cfg.BBSHome, s.cfg.Codec)
 		if err != nil {
 			return err
 		}
@@ -1097,7 +1141,7 @@ func (s *Server) dispatch(q *request) error {
 	case "TRASH":
 		// TRASH <root> -> OK <n>\n then n lines:
 		//   <name> <kind> <deleted at> <by> <index> <name it had> <path>\t<title>
-		// (path "." for the top; the title in the bytes of the BBS).
+		// (path "." for the top; the title in the memory encoding).
 		a, err := q.need(1, "TRASH <root>")
 		if err != nil {
 			return err
@@ -1118,7 +1162,7 @@ func (s *Server) dispatch(q *request) error {
 				by = "-"
 			}
 			fmt.Fprintf(q.w, "%s %s %d %s %d %s %s\t%s\n", e.Name(), e.Kind, ti.At, by, ti.Index,
-				ti.Name, protocol.Path(ti.Path), oneLine(string(e.Header.Title())))
+				ti.Name, protocol.Path(ti.Path), oneLine(string(s.cfg.Codec.EncodeText(e.Meta.Title, len(e.Meta.Title)*2))))
 		}
 		return nil
 
@@ -1299,6 +1343,30 @@ func (s *Server) dispatch(q *request) error {
 		}
 		return nil
 
+	case "RENDER":
+		// RENDER <root> <path> [<role>] -> OK <bytes>\n<.DIR>: the .DIR of
+		// the directory, made from the fields kept (memory encoding).
+		a, err := q.need(2, "RENDER <root> <path> [<role>]")
+		if err != nil {
+			return err
+		}
+		board, path, err := readDir(a[0], a[1])
+		if err != nil {
+			return err
+		}
+		role, err := roleArg(a, 2)
+		if err != nil {
+			return err
+		}
+		l, err := s.st.ListAs(board, path, role)
+		if err != nil {
+			return err
+		}
+		data := storage.RenderDIR(l.Entries, s.cfg.Codec)
+		q.ok("%d", len(data))
+		q.w.Write(data)
+		return nil
+
 	case "INDEX":
 		// INDEX <root> -> OK <bytes>\n<text>: the table of contents of the
 		// area, as util/mandex wrote it to .index.
@@ -1317,6 +1385,7 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
+		text = s.cfg.Codec.EncodeContent(text)
 		q.ok("%d", len(text))
 		q.w.Write(text)
 		return nil
