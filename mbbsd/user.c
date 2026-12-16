@@ -1994,5 +1994,4 @@ int u_admin_disable_2fa(void) {
 }
 
 
-/* vim:sw=4
- */
+// vim:sw=4

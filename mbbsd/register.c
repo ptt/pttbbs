@@ -3070,5 +3070,4 @@ m_register(void)
     return 0;
 }
 
-/* vim:sw=4
- */
+// vim:sw=4

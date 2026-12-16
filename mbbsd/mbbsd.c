@@ -2084,5 +2084,4 @@ check_ban_and_load(int fd, struct ProgramOption *option,
     return 0;
 }
 
-/* vim: sw=4
- */
+// vim: sw=4

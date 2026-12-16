@@ -901,5 +901,4 @@ void TSA_NO_ANALYSIS scr_restore(const screen_backup_t *old)
 
 #endif //  !defined(USE_PFTERM)
 
-/* vim:sw=4
- */
+// vim:sw=4

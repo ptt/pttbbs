@@ -4707,5 +4707,4 @@ veditfile(const char *fpath)
     return vedit2(fpath, NA, NULL, 0);
 }
 
-/* vim:sw=4:nofoldenable
- */
+// vim:sw=4:nofoldenable

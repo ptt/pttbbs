@@ -2712,4 +2712,4 @@ chat_ui_chatroom(int fd)
     return 0;
 }
 
-/* vim:sw=4:ts=8:et */
+// vim:sw=4:ts=8:et

@@ -367,5 +367,4 @@ vkey_is_prefetched(char c) {
     return vbuf_strchr(pvin, c) >= 0 ? 1 : 0;
 }
 
-/* vim:sw=4
- */
+// vim:sw=4

@@ -4644,5 +4644,4 @@ mf_movieNextLine(unsigned char *frame)
 
 #endif
 
-/* vim:sw=4:ts=8:et:nofoldenable
- */
+// vim:sw=4:ts=8:et:nofoldenable

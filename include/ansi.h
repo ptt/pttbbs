@@ -27,5 +27,4 @@
 
 #endif	/* INCLUDE_ANSI_H */
 
-/* vim:sw=4
- */
+// vim:sw=4
