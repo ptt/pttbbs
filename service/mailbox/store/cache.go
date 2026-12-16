@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"pttbbs/fhdr"
 )
 
 // Cache is home/<c>/<id>/.DIR and its M.* files, which mailbox.svc alone
@@ -77,8 +79,7 @@ func (c *FileCache) Stamp(mailbox string, h *Header) (string, error) {
 		f.Close()
 		*h = Header{}
 		h.SetFilename(name)
-		tm := time.Unix(t, 0)
-		h.SetDate(fmt.Sprintf("%2d/%02d", int(tm.Month()), tm.Day()))
+		h.SetDate(listDate(t))
 		h.SetModified(time.Now().Unix())
 		return path, nil
 	}
@@ -213,3 +214,6 @@ func linkFile(src, path string) error {
 	}
 	return nil
 }
+
+// listDate is the date of .DIR of time t (fhdr.ListDate).
+func listDate(t int64) string { return fhdr.ListDate(t) }

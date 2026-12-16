@@ -52,9 +52,7 @@ func serve(t *testing.T) string {
 
 func TestDailyBackup(t *testing.T) {
 	home := serve(t)
-	var h store.Header
-	h.SetOwner("alice")
-	if _, err := cl.Create("Bob", "alice", "Bob", h, []byte("hello"), nil); err != nil {
+	if _, err := cl.Create("Bob", "alice", "Bob", client.Texts{Owner: "alice"}, []byte("hello"), nil); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(home, "etc"), 0755)
@@ -103,7 +101,7 @@ func TestLockAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.Create("Bob", "", "Bob", store.Header{}, []byte("x"), nil); !client.IsCode(err, "bbs_mailbox_locked") {
+	if _, err := cl.Create("Bob", "", "Bob", client.Texts{}, []byte("x"), nil); !client.IsCode(err, "bbs_mailbox_locked") {
 		t.Errorf("create while importing: %v", err)
 	}
 	unlock()

@@ -34,12 +34,10 @@ type CreateRequest struct {
 	CopyOf *Ref
 }
 
-// EditRequest changes a mail; Content nil keeps the content. With Sent
-// (the fileheader_t a client sent) Owner and Title are taken from it:
-// kept when it gives them as the mail renders them (not cut by a change
-// of another field), else decoded strictly (ErrEncoding).
+// EditRequest changes a mail; Content nil keeps the content. An Owner or
+// Title that is the kept one as cut to fit fileheader_t (as mbbsd sends it
+// back) keeps it whole.
 type EditRequest struct {
-	Sent     *Header
 	Owner    string
 	Title    string
 	Filemode uint16
@@ -184,7 +182,6 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 		MailboxPublished: pub,
 		Owner:            req.Owner,
 		Title:            req.Title,
-		Date:             stamped.Date(),
 		Money:            req.Money,
 		Creator:          req.Creator,
 		Recipient:        req.Recipient,
@@ -259,12 +256,9 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.Sent != nil {
-		if e.Owner, e.Title, err = s.sentTexts(m, e.Sent); err != nil {
-			return nil, err
-		}
-	}
-	m.Owner, m.Title, m.Money = e.Owner, e.Title, e.Money
+	m.Owner = s.keepCut(m.Owner, e.Owner, fhdr.OwnerLen-1)
+	m.Title = s.keepCut(m.Title, e.Title, fhdr.TitleLen-1)
+	m.Money = e.Money
 	m.SetFilemode(e.Filemode)
 	c := s.newChange()
 	defer c.close()
@@ -690,22 +684,12 @@ func (s *Store) Find(mailbox, filename string) (*Mail, error) {
 	return find(s.db, lbox, filename)
 }
 
-// sentTexts are the owner and title of h for m (see EditRequest.Sent).
-func (s *Store) sentTexts(m *Mail, h *Header) (owner, title string, err error) {
+// keepCut is kept if sent renders as it in n bytes of the BBS encoding
+// (as mbbsd sends back what it got), else sent.
+func (s *Store) keepCut(kept, sent string, n int) string {
 	c := s.opts.Codec
-	pick := func(kept string, sent []byte, n int) (string, error) {
-		if bytes.Equal(c.EncodeText(kept, n), sent) {
-			return kept, nil
-		}
-		v, err := c.DecodeText(sent)
-		if err != nil {
-			return "", ErrEncoding
-		}
-		return v, nil
+	if sent != kept && bytes.Equal(c.EncodeText(kept, n), c.EncodeText(sent, n)) {
+		return kept
 	}
-	if owner, err = pick(m.Owner, []byte(h.Owner()), fhdr.OwnerLen-1); err != nil {
-		return
-	}
-	title, err = pick(m.Title, h.Title(), fhdr.TitleLen-1)
-	return
+	return sent
 }

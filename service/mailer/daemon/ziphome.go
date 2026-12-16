@@ -157,10 +157,6 @@ func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
 	cl := &mbclient.Client{
 		Socket:  mbdaemon.SocketPath(z.s.cfg.BBSHome),
 		Timeout: 30 * time.Second,
-		Codec: mbstore.Codec{
-			StorageUTF8: !z.s.cfg.StorageBig5,
-			MBUTF8:      !z.s.cfg.MBBig5,
-		},
 	}
 	_, list, err := cl.List(user, false, false, 0, 0)
 	if err != nil {
@@ -171,7 +167,7 @@ func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
 	}
 	mails := make([]exportedMail, 0, len(list))
 	for _, m := range list {
-		_, data, err := cl.GetUTF8(user, m.File)
+		_, data, err := cl.Get(user, m.File)
 		if err != nil {
 			log.Printf("[mailer.svc] The mailbox of %s: %s: %v", user, m.File, err)
 			continue
@@ -179,7 +175,7 @@ func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
 		mails = append(mails, exportedMail{
 			Owner:   m.Owner,
 			Title:   m.Title,
-			Date:    m.Date,
+			Date:    m.ListDate(),
 			Time:    m.Published,
 			Read:    m.Read,
 			Marked:  m.Marked,
@@ -216,7 +212,7 @@ func (z *zipper) exportFromHomeDir(user string) ([]exportedMail, error) {
 		mails = append(mails, exportedMail{
 			Owner:   z.s.codec.fromMB([]byte(h.Owner())),
 			Title:   z.s.codec.fromMB(h.Title()),
-			Date:    h.Date(),
+			Date:    z.s.codec.fromMB([]byte(h.Date())),
 			Time:    h.Modified(),
 			Read:    mode&mbstore.FileRead != 0,
 			Marked:  mode&mbstore.FileMarked != 0,

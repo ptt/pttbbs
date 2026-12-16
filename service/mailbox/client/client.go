@@ -27,9 +27,6 @@ func Socket(bbsHome string) string {
 type Client struct {
 	Socket  string
 	Timeout time.Duration // 0: none (imports take long)
-	// Codec is the encodings of the BBS: headers on the wire are in its
-	// memory encoding (zero: Big5-UAO).
-	Codec store.Codec
 }
 
 // Error is an ERR reply.
@@ -54,7 +51,6 @@ type Reply struct {
 	Words []string
 	R     *bufio.Reader
 	conn  net.Conn
-	codec store.Codec
 }
 
 // Close closes the connection of the reply.
@@ -69,14 +65,8 @@ func (r *Reply) Int(i int) int64 {
 	return n
 }
 
-// Record reads a struct mail_entry.
-func (r *Reply) Record() (*store.Mail, error) {
-	b := make([]byte, store.EntrySize)
-	if _, err := io.ReadFull(r.R, b); err != nil {
-		return nil, err
-	}
-	return store.DecodeEntry(b, r.codec)
-}
+// Record reads a record.
+func (r *Reply) Record() (*store.Mail, error) { return store.ReadRecord(r.R) }
 
 // Lines reads n lines.
 func (r *Reply) Lines(n int) ([]string, error) {
@@ -125,13 +115,13 @@ func (c *Client) Do(line string, payload ...[]byte) (*Reply, error) {
 		return nil, &Error{Line: rest}
 	}
 	if resp == "PONG" {
-		return &Reply{Words: []string{"PONG"}, R: r, conn: conn, codec: c.Codec}, nil
+		return &Reply{Words: []string{"PONG"}, R: r, conn: conn}, nil
 	}
 	if resp != "OK" && !strings.HasPrefix(resp, "OK ") {
 		conn.Close()
 		return nil, fmt.Errorf("bad reply %q", resp)
 	}
-	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn, codec: c.Codec}, nil
+	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn}, nil
 }
 
 // Simple sends a command and returns the words of the reply.
@@ -178,31 +168,41 @@ func (c *Client) Ping() error {
 	return err
 }
 
+// Texts are what a mail is created or edited with (UTF-8).
+type Texts struct {
+	Owner, Title string
+	Filemode     uint16
+	Money        uint32 // fileheader_t.multi
+}
+
+func (t Texts) words(content []byte) (string, [][]byte) {
+	n := len(content)
+	if content == nil {
+		n = -1
+	}
+	return fmt.Sprintf("%d %d %d %d %d", t.Filemode, t.Money, len(t.Owner), len(t.Title), n),
+		[][]byte{[]byte(t.Owner), []byte(t.Title), content}
+}
+
 // Create adds a mail with content, or a copy of the mail copyOf (content
 // ignored).
-func (c *Client) Create(box, creator, recipient string, h store.Header, content []byte, copyOf *store.Ref) (*store.Mail, error) {
+func (c *Client) Create(box, creator, recipient string, t Texts, content []byte, copyOf *store.Ref) (*store.Mail, error) {
+	line := fmt.Sprintf("CREATE_PRIVATE_MESSAGE %s %s %s", box, word(creator), word(recipient))
 	if copyOf != nil {
-		return c.record(fmt.Sprintf("CREATE_PRIVATE_MESSAGE %s %s %s 0 %s %s", box, word(creator),
-			word(recipient), copyOf.Mailbox, copyOf.Filename), h[:])
+		w, p := t.words([]byte{})
+		return c.record(fmt.Sprintf("%s %s %s %s", line, w, copyOf.Mailbox, copyOf.Filename), p...)
 	}
-	return c.record(fmt.Sprintf("CREATE_PRIVATE_MESSAGE %s %s %s %d", box, word(creator),
-		word(recipient), len(content)), h[:], content)
-}
-
-// CreateUTF8 adds a mail given in UTF-8 (owner, title and content), as
-// mailer.svc delivers mails from the Internet.
-func (c *Client) CreateUTF8(box, creator, recipient string, filemode uint16, owner, title string, content []byte) (*store.Mail, error) {
-	return c.record(fmt.Sprintf("CREATE_PRIVATE_MESSAGE_UTF8 %s %s %s %d %d %d %d", box, word(creator),
-		word(recipient), filemode, len(owner), len(title), len(content)), []byte(owner), []byte(title), content)
-}
-
-// Edit replaces the header (but its file name) and, unless nil, the
-// content of a mail.
-func (c *Client) Edit(box, filename string, h store.Header, content []byte) (*store.Mail, error) {
 	if content == nil {
-		return c.record(fmt.Sprintf("EDIT_PRIVATE_MESSAGE %s %s -1", box, filename), h[:])
+		content = []byte{}
 	}
-	return c.record(fmt.Sprintf("EDIT_PRIVATE_MESSAGE %s %s %d", box, filename, len(content)), h[:], content)
+	w, p := t.words(content)
+	return c.record(line+" "+w, p...)
+}
+
+// Edit replaces the texts and, unless nil, the content of a mail.
+func (c *Client) Edit(box, filename string, t Texts, content []byte) (*store.Mail, error) {
+	w, p := t.words(content)
+	return c.record(fmt.Sprintf("EDIT_PRIVATE_MESSAGE %s %s %s", box, filename, w), p...)
 }
 
 // MarkRead marks a mail (or all, "*") read or unread.
@@ -276,15 +276,9 @@ func (c *Client) List(box string, trash, unreadOnly bool, offset, limit int) (in
 	return int(r.Int(0)), out, nil
 }
 
-// Get returns a mail (in the trash too) and its content in the storage
-// encoding, as in the home.
+// Get returns a mail (in the trash too) and its content (UTF-8).
 func (c *Client) Get(box, filename string) (*store.Mail, []byte, error) {
 	return c.get(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s", box, filename))
-}
-
-// GetUTF8 is Get with the content in UTF-8, as the database keeps it.
-func (c *Client) GetUTF8(box, filename string) (*store.Mail, []byte, error) {
-	return c.get(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s utf8", box, filename))
 }
 
 func (c *Client) get(line string) (*store.Mail, []byte, error) {

@@ -95,7 +95,9 @@ func allBoxes(arg string) (string, bool) {
 }
 
 var (
-	cl       *client.Client
+	cl *client.Client
+	// codec is the encodings of the BBS, for what is shown as in the home.
+	codec    = store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()}
 	termUTF8 bool
 )
 
@@ -167,8 +169,7 @@ func run() int {
 	if err := setTermEncoding(*encoding); err != nil {
 		return fail(err)
 	}
-	cl = &client.Client{Socket: *socket,
-		Codec: store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()}}
+	cl = &client.Client{Socket: *socket}
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.Usage = flag.Usage
@@ -293,13 +294,12 @@ func run() int {
 		if !ok {
 			return 2
 		}
-		get := cl.Get
-		if *asUTF8 {
-			get = cl.GetUTF8
-		}
-		_, data, err := get(pos[0], pos[1])
+		_, data, err := cl.Get(pos[0], pos[1])
 		if err != nil {
 			return fail(err)
+		}
+		if !*asUTF8 {
+			data = codec.EncodeContent(data)
 		}
 		os.Stdout.Write(data)
 
@@ -505,7 +505,7 @@ func modeFlags(m uint16) string {
 
 func printMail(i int, m *store.Mail, trash bool) {
 	line := fmt.Sprintf("%4d %s %-20s %-13s %5s %8d %s", i, modeFlags(m.Filemode()),
-		m.Filename(), textToTerm(m.Owner), m.Date, m.FileSize, textToTerm(m.Title))
+		m.Filename(), textToTerm(m.Owner), m.ListDate(), m.FileSize, textToTerm(m.Title))
 	if trash {
 		line += fmt.Sprintf("  (deleted %s by %s)", time.Unix(m.DeletedAt, 0).Format("2006-01-02 15:04"), m.DeletedBy)
 	}

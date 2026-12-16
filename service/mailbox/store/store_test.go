@@ -103,8 +103,8 @@ func TestCreateListGet(t *testing.T) {
 	if m1.ID >= m2.ID || m2.Mailbox != "Bob" {
 		t.Fatalf("ids %d %d, mailbox %q", m1.ID, m2.ID, m2.Mailbox)
 	}
-	if m1.Date == "" || m1.Published == 0 || fileTime(m1.Filename()) == 0 {
-		t.Errorf("stamp: %q %d", m1.Date, m1.Published)
+	if m1.ListDate() == "" || m1.Published == 0 || fileTime(m1.Filename()) == 0 {
+		t.Errorf("stamp: %q %d", m1.ListDate(), m1.Published)
 	}
 	if m1.Owner != "alice" || m1.Title != "hello" || m1.FileSize != 5 {
 		t.Errorf("fields: %q %q %d", m1.Owner, m1.Title, m1.FileSize)
@@ -640,20 +640,23 @@ func TestBackupReopen(t *testing.T) {
 	}
 }
 
-func TestEntry(t *testing.T) {
+func TestRecord(t *testing.T) {
 	m := &Mail{ID: 7, FileSize: 9, Published: 10, Updated: 11, DeletedAt: 12, Deleted: true,
-		Creator: "a", Recipient: "b", DeletedBy: "abcdefghijklmnopq", File: "M.1.A.001",
-		Owner: "o", Title: "\u6a19\u984c", Date: "11/30", Read: true, Marked: true, Money: 5}
-	b := m.Entry(Codec{})
-	if len(b) != EntrySize || EntrySize != 216 {
+		Creator: "a", Recipient: "b", DeletedBy: "abcdefghijklmnopqrstu", File: "M.1.A.001",
+		Owner: "o", Title: "\u6a19\u984c \U000F00A4", Read: true, Marked: true, Money: 5}
+	b := m.Record()
+	if len(b) != RecordFixed+9+5+1+len(m.Title)+1+1+21 {
 		t.Fatalf("size %d", len(b))
 	}
-	d, err := DecodeEntry(b, Codec{})
+	d, err := ReadRecord(bytes.NewReader(b))
 	if err != nil || d.ID != 7 || d.FileSize != 9 || d.Published != 10 || d.Updated != 11 ||
 		d.DeletedAt != 12 || d.Creator != "a" || d.Recipient != "b" ||
-		d.DeletedBy != "abcdefghijklmno" || !d.Deleted || d.File != m.File || d.Owner != "o" ||
-		d.Title != m.Title || d.Date != "11/30" || !d.Read || !d.Marked || d.Replied || d.Money != 5 {
+		d.DeletedBy != m.DeletedBy || !d.Deleted || d.File != m.File || d.Owner != "o" ||
+		d.Title != m.Title || !d.Read || !d.Marked || d.Replied || d.Money != 5 {
 		t.Errorf("decoded %+v", d)
+	}
+	if _, err := ReadRecord(bytes.NewReader(b[:len(b)-1])); err == nil {
+		t.Error("short record read")
 	}
 }
 
@@ -991,4 +994,23 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("with trash: %v", got)
 	}
 	e.verify(t)
+}
+
+// The date listed is of when the mail came, whatever .DIR had (Big5 marks
+// some put there); the date of .DIR is not kept.
+func TestImportBig5Date(t *testing.T) {
+	e := newEnv(t)
+	h := named("M.1600000000.A.001", "alice", 0, 0)
+	h.SetDate("\xa1\xb9\xa1\xb9") // two Big5 stars
+	writeHome(t, e, "Bob", map[string]string{"M.1600000000.A.001": "one"}, []Header{h})
+	if _, _, err := e.s.Import("Bob", false, false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := e.s.Find("Bob", "M.1600000000.A.001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Header(e.s.Codec()); got.Date() != listDate(1600000000) {
+		t.Errorf("listed %q", got.Date())
+	}
 }

@@ -26,18 +26,19 @@ message **in a mailbox** (`bbs_mailbox`); copies share the same content
 `copy_of` points at the record it was copied from (`bbs_copy_of`).
 
 Mails are kept in UTF-8, as Lemmy serves `private_message.content`
-(nest.svc keeps posts so too), converted by `fhdr.Codec`, shared with the
-other services. A character split by an ANSI color (two colors) becomes
-SGR 66. The files of a home and `.DIR` are the BBS encodings (Big5-UAO by
-default): written from UTF-8 (`?` for what Big5-UAO lacks), read into
-UTF-8 when imported. A byte that is not text is kept as an escape (a
-character of the Supplementary Private Use Area-A), written back as it
-was, and shown as `?` where UTF-8 is shown (`fhdr.Visible`). So a mail from the
-Internet keeps everything it had in the database, whatever mbbsd can
-show. What mbbsd sends (`CREATE_PRIVATE_MESSAGE`, `EDIT_PRIVATE_MESSAGE`)
-must be of the BBS encodings, else it is refused with
-`bbs_invalid_encoding`; an edit that sends the owner or title as the mail
-renders them (a mark, say) keeps them whole.
+(nest.svc keeps posts so too), and the protocol is UTF-8 as with the other
+services. A character split by an ANSI color (two colors) becomes SGR 66.
+The files of a home and `.DIR` are the cache, in the BBS encodings
+(Big5-UAO by default): written from UTF-8 by `fhdr.Codec` (`?` for what
+Big5-UAO lacks), read into UTF-8 when imported. The C client
+(common/bbs/mailbox.c) converts what mbbsd has and gives it back the BBS
+encodings. A byte that is not text is kept as an escape (a character of the
+Supplementary Private Use Area-A), written back as it was, and shown as `?`
+where UTF-8 is shown (`fhdr.Visible`); mailbox.svc logs which mail and
+field had them. So a mail keeps everything it had, whatever mbbsd can show.
+Text that is not UTF-8 is refused with `bbs_invalid_encoding`. An edit
+whose owner or title renders as the kept one (mbbsd sends back what it
+shows, cut to `fileheader_t`) keeps it whole.
 
 Besides Lemmy's fields, a record has the PTT ones as fields of their own:
 the file name (`M.*`, which names a mail within its mailbox, as `.DIR`
@@ -148,39 +149,38 @@ malformed command).
 
 A mailbox is a BBS userid (case-insensitive; records keep it as
 registered). A mail is `<mailbox> <filename>`. `-` stands for an empty
-word. Headers and contents go over the wire in the BBS encodings (headers
-in the memory encoding, contents in the storage encoding), as mbbsd and the
-tools use them; `CREATE_PRIVATE_MESSAGE_UTF8` and `GET_PRIVATE_MESSAGE ...
-utf8` take and give UTF-8 as the database keeps it. Records go over the
-wire as 216 bytes, little endian:
+word. Texts and contents are UTF-8. A record goes over the wire as these
+fields, little endian, then the texts of the lengths:
 
 ```c
-struct mail_entry {               /* 216 bytes */
-    fileheader_t header;          /* as in .DIR, memory encoding */
+struct mail_record {              /* 60 bytes, then the texts */
     uint64_t id;                  /* private_message.id */
     uint64_t bytes;               /* size of the file in the home */
     int64_t  published;
     int64_t  updated;             /* 0 if never edited */
     int64_t  deleted_at;          /* 0 unless in the trash */
-    char     creator[16];         /* userid or empty */
-    char     recipient[16];       /* userid or empty */
-    char     deleted_by[16];      /* userid or empty */
+    uint32_t multi;               /* fileheader_t.multi */
+    uint16_t filemode;
+    uint16_t len[7];              /* filename, date, owner, title, creator,
+                                     recipient, deleted_by */
 };
 ```
+
+CREATE and EDIT send `<filemode> <multi> <owner bytes> <title bytes>
+<content bytes>` (texts below) and then the owner, title and content.
 
 | Command | Reply |
 |---|---|
 | `PING` | `PONG` |
-| `CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <bytes> [<copy_of mailbox> <copy_of filename>]` + header + content | `OK`, record. The header gives owner, title, filemode and multi; the file name, date and modified time are made by mailbox.svc. With `copy_of`, `bytes` is 0 and the content is that mail's (a hard link in the cache). |
-| `CREATE_PRIVATE_MESSAGE_UTF8 <mailbox> <creator> <recipient> <filemode> <owner bytes> <title bytes> <content bytes>` + owner + title + content, all UTF-8 | `OK`, record. As mailer.svc delivers mails from the Internet with `CONFIG_MAILBOX`, so nothing is lost to Big5 before the database |
-| `EDIT_PRIVATE_MESSAGE <mail> <bytes or -1>` + header [+ content] | `OK`, record: the header but its file name, and the content unless -1 |
+| `CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <texts> [<copy_of mailbox> <copy_of filename>]` + owner + title + content | `OK`, record. The file name, date and modified time are made by mailbox.svc. With `copy_of`, the content is empty and that mail's is taken (a hard link in the cache). |
+| `EDIT_PRIVATE_MESSAGE <mail> <texts>` + owner + title [+ content] | `OK`, record: the texts, and the content unless its size is -1 |
 | `MARK_PRIVATE_MESSAGE_AS_READ <mailbox> <filename or *> <0 or 1>` | `OK <changed>` |
 | `BBS_SET_MAIL_MODES <mail> <set> <clear>` (filemode bits, decimal; cleared, then set) | `OK`, record |
 | `DELETE_PRIVATE_MESSAGE <mailbox> <by> <n>`, then n lines of file names | `OK <deleted>` (to the trash) |
 | `BBS_RESTORE_PRIVATE_MESSAGE <mail>` | `OK`, record |
 | `BBS_PURGE_PRIVATE_MESSAGES <days>` or `BBS_PURGE_PRIVATE_MESSAGES <mail>` | `OK <n>` |
 | `GET_PRIVATE_MESSAGES <mailbox> <inbox or trash> [<unread_only> [<offset> [<limit>]]]` | `OK <total> <n>`, n records: the inbox by id, the trash last deleted first; `limit` 0 or less is all |
-| `GET_PRIVATE_MESSAGE <mail> [utf8]` | `OK <bytes>`, record, content (in the trash too): as the file in the home, or UTF-8 |
+| `GET_PRIVATE_MESSAGE <mail>` | `OK <bytes>`, record, content (in the trash too) |
 | `BBS_STAT_MAILBOX <mailbox>` | `OK <mails> <unread> <bytes> <trash>` |
 | `BBS_RENDER_MAILBOX <mailbox>` | `OK <mails> <files restored>` |
 | `BBS_IMPORT_MAILBOX <mailbox> [replace] [nosync]` | `OK <mails> <missing>`: from the cache files; `bbs_mailbox_exists` unless empty or `replace`; `bbs_couldnt_find_mailbox` if there is no such account; `nosync` commits without a sync (then `BBS_SYNC`) |

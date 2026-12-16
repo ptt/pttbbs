@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 
 	"pttbbs/fhdr"
 	"pttbbs/recenc"
@@ -31,7 +32,6 @@ type Mail struct {
 	File             string // M.* in the home: names the mail in its mailbox
 	Owner            string // the sender as listed (a userid, or "someone." ...)
 	Title            string
-	Date             string // "MM/DD" as listed
 	Read             bool   // Lemmy's read
 	Marked           bool   // bbs_marked (FILE_MARKED)
 	Replied          bool   // bbs_replied (FILE_REPLIED)
@@ -76,6 +76,10 @@ func (m *Mail) SetFilemode(f uint16) {
 	m.Replied, m.Multi = f&FileReplied != 0, f&FileMulti != 0
 }
 
+// ListDate is the date listed ("MM/DD"): of when the mail came, as nest.svc
+// lists posts, not a text of its own.
+func (m *Mail) ListDate() string { return listDate(m.Published) }
+
 // modified is fileheader_t.modified: the last change.
 func (m *Mail) modified() int64 { return max(m.Published, m.Updated) }
 
@@ -85,7 +89,7 @@ func (m *Mail) Header(c Codec) Header {
 	h.SetFilename(m.File)
 	h.SetOwner(string(c.EncodeText(m.Owner, fhdr.OwnerLen-1)))
 	h.SetTitle(c.EncodeText(m.Title, fhdr.TitleLen-1))
-	h.SetDate(m.Date)
+	h.SetDate(m.ListDate())
 	h.SetModified(m.modified())
 	h.SetMulti(m.Money)
 	h.SetFilemode(m.Filemode())
@@ -110,7 +114,8 @@ func (m *Mail) encode() []byte {
 	b := make([]byte, 0, 128+len(m.Title))
 	b = append(b, recordVersion)
 	b = binary.AppendUvarint(b, m.ID)
-	for _, s := range []string{m.Mailbox, m.File, m.Owner, m.Title, m.Date} {
+	// "": the date of before (ListDate replaces it).
+	for _, s := range []string{m.Mailbox, m.File, m.Owner, m.Title, ""} {
 		b = recenc.AppendString(b, s)
 	}
 	for _, v := range []bool{m.Read, m.Marked, m.Replied, m.Multi} {
@@ -140,7 +145,8 @@ func decodeMail(v []byte) (*Mail, error) {
 	d := recenc.New(v[1:])
 	m := &Mail{}
 	m.ID = d.Uvarint()
-	for _, p := range []*string{&m.Mailbox, &m.File, &m.Owner, &m.Title, &m.Date} {
+	var date string // of before: ListDate replaces it
+	for _, p := range []*string{&m.Mailbox, &m.File, &m.Owner, &m.Title, &date} {
 		*p = d.String()
 	}
 	for _, p := range []*bool{&m.Read, &m.Marked, &m.Replied, &m.Multi} {
@@ -162,45 +168,58 @@ func decodeMail(v []byte) (*Mail, error) {
 	return m, d.Err
 }
 
-// EntrySize is the size of struct mail_entry on the wire (README.md).
-const EntrySize = HeaderSize + 5*8 + 3*16
+// RecordFixed is the size of the fixed part of a record on the wire
+// (README.md); the texts follow it.
+const RecordFixed = 5*8 + 4 + 2 + 7*2
 
-// Entry is the mail as struct mail_entry, little endian: the header in the
-// memory encoding of c, and the size of the file in the home.
-func (m *Mail) Entry(c Codec) []byte {
-	b := make([]byte, EntrySize)
-	h := m.Header(c)
-	copy(b, h[:])
-	o := HeaderSize
+// Record is the mail on the wire, little endian: the numbers, then the
+// lengths and the UTF-8 of the file name, date, owner, title, creator,
+// recipient and deleted_by. bytes is the size of the file in the home.
+func (m *Mail) Record() []byte {
+	texts := []string{m.File, m.ListDate(), m.Owner, m.Title, m.Creator, m.Recipient, m.DeletedBy}
+	b := make([]byte, RecordFixed, RecordFixed+64+len(m.Title))
+	o := 0
 	for _, v := range []uint64{m.ID, m.FileSize, uint64(m.Published), uint64(m.Updated), uint64(m.DeletedAt)} {
 		binary.LittleEndian.PutUint64(b[o:], v)
 		o += 8
 	}
-	for _, s := range []string{m.Creator, m.Recipient, m.DeletedBy} {
-		copy(b[o:o+15], s)
-		o += 16
+	binary.LittleEndian.PutUint32(b[o:], m.Money)
+	binary.LittleEndian.PutUint16(b[o+4:], m.Filemode())
+	o += 6
+	for _, t := range texts {
+		t = t[:min(len(t), 0xffff)]
+		binary.LittleEndian.PutUint16(b[o:], uint16(len(t)))
+		o += 2
+		b = append(b, t...)
 	}
 	return b
 }
 
-// DecodeEntry reads a struct mail_entry (header in the memory encoding of
-// c); the fields not on the wire are zero, Deleted is DeletedAt != 0, and
-// Size and FileSize are both the size on the wire.
-func DecodeEntry(b []byte, c Codec) (*Mail, error) {
-	if len(b) < EntrySize {
-		return nil, errShort
+// ReadRecord reads a record (Record); the fields not on the wire are zero,
+// Deleted is DeletedAt != 0, and Size and FileSize are both bytes.
+func ReadRecord(r io.Reader) (*Mail, error) {
+	b := make([]byte, RecordFixed)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return nil, err
 	}
-	var h Header
-	copy(h[:], b)
-	m := &Mail{File: h.Filename(), Date: h.Date()}
-	m.importHeader(&h, c)
-	o := HeaderSize
+	m := &Mail{}
+	o := 0
 	u := func() uint64 { v := binary.LittleEndian.Uint64(b[o:]); o += 8; return v }
 	m.ID, m.FileSize = u(), u()
 	m.Size = m.FileSize
 	m.Published, m.Updated, m.DeletedAt = int64(u()), int64(u()), int64(u())
-	s := func() string { v := string(cstr(b[o : o+16])); o += 16; return v }
-	m.Creator, m.Recipient, m.DeletedBy = s(), s(), s()
+	m.Money = binary.LittleEndian.Uint32(b[o:])
+	m.SetFilemode(binary.LittleEndian.Uint16(b[o+4:]))
+	o += 6
+	var date string // ListDate, of Published
+	for _, p := range []*string{&m.File, &date, &m.Owner, &m.Title, &m.Creator, &m.Recipient, &m.DeletedBy} {
+		t := make([]byte, binary.LittleEndian.Uint16(b[o:]))
+		o += 2
+		if _, err := io.ReadFull(r, t); err != nil {
+			return nil, err
+		}
+		*p = string(t)
+	}
 	m.Deleted = m.DeletedAt != 0
 	return m, nil
 }

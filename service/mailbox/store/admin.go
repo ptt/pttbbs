@@ -179,7 +179,6 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 			File:    name,
 
 			MailboxPublished: pub,
-			Date:             h.Date(),
 			Creator:          ownerUserid(&h),
 			Recipient:        mailbox,
 			Published:        published,

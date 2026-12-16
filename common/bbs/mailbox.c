@@ -204,18 +204,106 @@ slow_count_call(const char *hdr)
     return n;
 }
 
+// A record on the wire: these, then the UTF-8 texts of the lengths.
+typedef struct {
+    uint64_t id, bytes;
+    int64_t  published, updated, deleted_at;
+    uint32_t multi;
+    uint16_t filemode;
+    uint16_t len[7];  // filename, date, owner, title, creator, recipient, deleted_by
+} PACKSTRUCT mail_record_t;
+
+// Reads a record into out (NULL: skips it), its texts in the memory encoding.
+static int
+read_record(reply_t *r, mail_entry_t *out)
+{
+    mail_record_t w;
+    char *t[7] = {0};
+    int ret = -1;
+
+    if (read_exact(r, &w, sizeof(w)) < 0)
+        return -1;
+    for (int i = 0; i < 7; i++) {
+        if (!(t[i] = malloc(w.len[i] + 1))) {
+            set_error("bbs_mailbox_unavailable out of memory");
+            goto out;
+        }
+        if (read_exact(r, t[i], w.len[i]) < 0)
+            goto out;
+        t[i][w.len[i]] = '\0';
+    }
+    ret = 0;
+    if (!out)
+        goto out;
+    memset(out, 0, sizeof(*out));
+    strlcpy(out->header.filename, t[0], sizeof(out->header.filename));
+    SERVICE_TO_MB(t[1], out->header.date, sizeof(out->header.date));
+    SERVICE_TO_MB(t[2], out->header.owner, sizeof(out->header.owner));
+    SERVICE_TO_MB(t[3], out->header.title, sizeof(out->header.title));
+    out->header.modified =
+        time_to_time4(w.updated > w.published ? w.updated : w.published);
+    out->header.multi.money = (int)w.multi;
+    out->header.filemode = w.filemode;
+    out->id = w.id;
+    out->bytes = w.bytes;
+    out->published = w.published;
+    out->updated = w.updated;
+    out->deleted_at = w.deleted_at;
+    strlcpy(out->creator, t[4], sizeof(out->creator));
+    strlcpy(out->recipient, t[5], sizeof(out->recipient));
+    strlcpy(out->deleted_by, t[6], sizeof(out->deleted_by));
+out:
+    for (int i = 0; i < 7; i++)
+        free(t[i]);
+    return ret;
+}
+
 // Sends a command whose reply is a record.
 static int
 entry_call(const char *hdr, const void *p1, size_t l1, const void *p2,
            size_t l2, mail_entry_t *out)
 {
     reply_t r;
-    mail_entry_t tmp;
     if (call(&r, hdr, p1, l1, p2, l2) < 0)
         return -1;
-    int ret = read_exact(&r, out ? out : &tmp, sizeof(mail_entry_t));
+    int ret = read_record(&r, out);
     reply_close(&r);
     return ret;
+}
+
+// The texts of header and content for CREATE and EDIT, in UTF-8: words
+// "<filemode> <multi> <owner bytes> <title bytes> <content bytes or -1>"
+// in w, owner and title in *head and content in *body (to free()).
+static int
+texts_to_service(const fileheader_t *h, const void *content, size_t len,
+                 char *w, size_t wsz, char **head, size_t *headlen,
+                 char **body, size_t *bodylen)
+{
+    char owner[sizeof(h->owner) * 4 + 1], title[sizeof(h->title) * 4 + 1];
+
+    *body = NULL;
+    *bodylen = 0;
+    MB_TO_SERVICE(h->owner, owner, sizeof(owner));
+    MB_TO_SERVICE(h->title, title, sizeof(title));
+    if (content) {
+        if (!(*body = malloc(len * 4 + 1))) {
+            set_error("bbs_mailbox_unavailable out of memory");
+            return -1;
+        }
+        STORAGE_TO_SERVICE_N(content, len, *body, len * 4 + 1);
+        *bodylen = strlen(*body);
+    }
+    *headlen = strlen(owner) + strlen(title);
+    if (!(*head = malloc(*headlen + 1))) {
+        free(*body);
+        set_error("bbs_mailbox_unavailable out of memory");
+        return -1;
+    }
+    snprintf(*head, *headlen + 1, "%s%s", owner, title);
+    snprintf(w, wsz, "%u %u %zu %zu %lld", (unsigned)h->filemode,
+             (unsigned)h->multi.money, strlen(owner), strlen(title),
+             content ? (long long)*bodylen : -1LL);
+    return 0;
 }
 
 // Names on the wire are single words: "-" for none.
@@ -253,25 +341,34 @@ mailbox_create(const char *mailbox, const char *creator,
                const void *content, size_t len, const char *copy_mailbox,
                const char *copy_file, mail_entry_t *out)
 {
-    char hdr[256];
+    char hdr[384], w[96], *head, *body;
+    size_t headlen, bodylen;
+    int copy = copy_mailbox || copy_file, ret;
 
     CHECK_WORD(mailbox);
     if (!header || len > MAILBOX_MAX_CONTENT) {
         set_error("invalid_body_field");
         return -1;
     }
-    if (copy_mailbox || copy_file) {
+    if (copy) {
         CHECK_WORD(copy_mailbox);
         CHECK_WORD(copy_file);
-        snprintf(hdr, sizeof(hdr), "CREATE_PRIVATE_MESSAGE %s %s %s 0 %s %s",
-                 mailbox, opt_word(creator), opt_word(recipient),
-                 copy_mailbox, copy_file);
-        len = 0;
-    } else {
-        snprintf(hdr, sizeof(hdr), "CREATE_PRIVATE_MESSAGE %s %s %s %zu",
-                 mailbox, opt_word(creator), opt_word(recipient), len);
     }
-    return entry_call(hdr, header, sizeof(*header), content, len, out);
+    if (texts_to_service(header, copy ? "" : (content ? content : ""),
+                         copy ? 0 : len, w, sizeof(w), &head, &headlen, &body,
+                         &bodylen) < 0)
+        return -1;
+    if (copy)
+        snprintf(hdr, sizeof(hdr), "CREATE_PRIVATE_MESSAGE %s %s %s %s %s %s",
+                 mailbox, opt_word(creator), opt_word(recipient), w,
+                 copy_mailbox, copy_file);
+    else
+        snprintf(hdr, sizeof(hdr), "CREATE_PRIVATE_MESSAGE %s %s %s %s",
+                 mailbox, opt_word(creator), opt_word(recipient), w);
+    ret = entry_call(hdr, head, headlen, body, bodylen, out);
+    free(head);
+    free(body);
+    return ret;
 }
 
 int
@@ -279,7 +376,9 @@ mailbox_edit(const char *mailbox, const char *filename,
              const fileheader_t *header, const void *content, size_t len,
              mail_entry_t *out)
 {
-    char hdr[128];
+    char hdr[256], w[96], *head, *body;
+    size_t headlen, bodylen;
+    int ret;
 
     CHECK_WORD(mailbox);
     CHECK_WORD(filename);
@@ -287,14 +386,15 @@ mailbox_edit(const char *mailbox, const char *filename,
         set_error("invalid_body_field");
         return -1;
     }
-    if (content)
-        snprintf(hdr, sizeof(hdr), "EDIT_PRIVATE_MESSAGE %s %s %zu", mailbox,
-                 filename, len);
-    else
-        snprintf(hdr, sizeof(hdr), "EDIT_PRIVATE_MESSAGE %s %s -1", mailbox,
-                 filename);
-    return entry_call(hdr, header, sizeof(*header), content,
-                      content ? len : 0, out);
+    if (texts_to_service(header, content, len, w, sizeof(w), &head, &headlen,
+                         &body, &bodylen) < 0)
+        return -1;
+    snprintf(hdr, sizeof(hdr), "EDIT_PRIVATE_MESSAGE %s %s %s", mailbox,
+             filename, w);
+    ret = entry_call(hdr, head, headlen, body, bodylen, out);
+    free(head);
+    free(body);
+    return ret;
 }
 
 int
@@ -396,7 +496,7 @@ mailbox_list(const char *mailbox, int trash, int unread_only, int offset,
         return -1;
     }
     for (i = 0; i < n; i++)
-        if (read_exact(&r, out ? &out[i] : NULL, sizeof(mail_entry_t)) < 0) {
+        if (read_record(&r, out ? &out[i] : NULL) < 0) {
             reply_close(&r);
             return -1;
         }
@@ -426,17 +526,25 @@ mailbox_get(const char *mailbox, const char *filename, mail_entry_t *out,
         reply_close(&r);
         return NULL;
     }
-    if (read_exact(&r, out, sizeof(mail_entry_t)) < 0 ||
-        read_exact(&r, buf, n) < 0) {
+    if (read_record(&r, out) < 0 || read_exact(&r, buf, n) < 0) {
         free(buf);
         reply_close(&r);
         return NULL;
     }
     reply_close(&r);
     buf[n] = '\0';
+    // From UTF-8, as the file in the home (escapes back to their bytes).
+    char *data = malloc(n + 1);
+    if (!data) {
+        free(buf);
+        set_error("bbs_mailbox_unavailable out of memory");
+        return NULL;
+    }
+    SERVICE_TO_STORAGE_N(buf, (size_t)n, data, (size_t)n + 1);
+    free(buf);
     if (len)
-        *len = (size_t)n;
-    return buf;
+        *len = strlen(data);
+    return data;
 }
 
 int

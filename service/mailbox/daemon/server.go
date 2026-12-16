@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"pttbbs/fhdr"
 	"pttbbs/filecache"
 	"pttbbs/mailbox/store"
 	"pttbbs/svcstats"
@@ -37,6 +38,8 @@ const (
 	boxReadTimeout  = 60 * time.Second
 	boxWriteTimeout = 120 * time.Second
 	maxDeleteNames  = 100000
+	maxOwnerBytes   = 256
+	maxTitleBytes   = 1024
 )
 
 // Users finds the registered userid of a mailbox (libcmbbs, or a fake).
@@ -248,12 +251,54 @@ func (q *boxRequest) need(n int, usage string) ([]string, error) {
 	return q.args[1:], nil
 }
 
-func (q *boxRequest) header() (store.Header, error) {
-	var h store.Header
-	if _, err := io.ReadFull(q.r, h[:]); err != nil {
-		return h, boxBad("short header")
+// sentTexts is what CREATE and EDIT send: filemode, multi, and the UTF-8
+// owner, title and content (nil if its size is -1).
+type sentTexts struct {
+	filemode     uint16
+	multi        uint32
+	owner, title string
+	content      []byte
+}
+
+// texts reads <filemode> <multi> <owner bytes> <title bytes> <content bytes>
+// and their payloads.
+func (q *boxRequest) texts(a []string) (*sentTexts, error) {
+	mode, err1 := strconv.ParseUint(a[0], 10, 16)
+	multi, err2 := strconv.ParseUint(a[1], 10, 32)
+	if err1 != nil || err2 != nil {
+		return nil, boxBad("filemode %q multi %q", a[0], a[1])
 	}
-	return h, nil
+	t := &sentTexts{filemode: uint16(mode), multi: uint32(multi)}
+	var n [3]int
+	for i, w := range a[2:5] {
+		v, err := boxAtoi(w)
+		if err != nil {
+			return nil, err
+		}
+		n[i] = v
+	}
+	if n[0] < 0 || n[0] > maxOwnerBytes || n[1] < 0 || n[1] > maxTitleBytes {
+		return nil, boxBad("owner or title too long")
+	}
+	var b [3][]byte
+	for i := range b {
+		if i == 2 && n[2] == -1 {
+			break
+		}
+		var err error
+		if b[i], err = q.payload(n[i]); err != nil {
+			return nil, err
+		}
+		if !utf8.Valid(b[i]) {
+			return nil, store.ErrEncoding
+		}
+		if fhdr.Escaped(string(b[i])) {
+			log.Printf("[mailbox.svc] %s: %s has bytes not text (kept as escapes)",
+				strings.Join(q.args[:min(len(q.args), 3)], " "), [3]string{"owner", "title", "content"}[i])
+		}
+	}
+	t.owner, t.title, t.content = string(b[0]), string(b[1]), b[2]
+	return t, nil
 }
 
 func checkSize(n int) error {
@@ -274,7 +319,7 @@ func (q *boxRequest) payload(n int) ([]byte, error) {
 	return b, nil
 }
 
-func (q *boxRequest) record(m *store.Mail) { q.w.Write(m.Entry(q.codec)) }
+func (q *boxRequest) record(m *store.Mail) { q.w.Write(m.Record()) }
 
 // word is "-" as the empty word.
 func word(s string) string {
@@ -346,38 +391,20 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		q.w.WriteString("PONG\n")
 
 	case "CREATE_PRIVATE_MESSAGE":
-		a, err := q.need(4, "CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <bytes> [<copy_of mailbox> <copy_of filename>]")
+		a, err := q.need(8, "CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <filemode> <multi> <owner bytes> <title bytes> <content bytes> [<copy_of mailbox> <copy_of filename>]")
 		if err != nil {
 			return err
 		}
-		n, err := boxAtoi(a[3])
+		t, err := q.texts(a[3:8])
 		if err != nil {
 			return err
 		}
-		if err := checkSize(n); err != nil {
-			return err
-		}
-		req := store.CreateRequest{Mailbox: s.userid(a[0]), Creator: word(a[1]), Recipient: word(a[2])}
-		if len(a) >= 6 {
-			req.CopyOf = &store.Ref{Mailbox: s.userid(a[4]), Filename: a[5]}
-		} else if len(a) != 4 {
+		req := store.CreateRequest{Mailbox: s.userid(a[0]), Creator: word(a[1]), Recipient: word(a[2]),
+			Filemode: t.filemode, Money: t.multi, Owner: t.owner, Title: t.title, Content: t.content}
+		if len(a) >= 10 {
+			req.CopyOf = &store.Ref{Mailbox: s.userid(a[8]), Filename: a[9]}
+		} else if len(a) != 8 {
 			return boxBad("copy_of needs a mailbox and a file name")
-		}
-		h, err := q.header()
-		if err != nil {
-			return err
-		}
-		var oerr, terr error
-		req.Owner, oerr = q.codec.DecodeText([]byte(h.Owner()))
-		req.Title, terr = q.codec.DecodeText(h.Title())
-		req.Filemode, req.Money = h.Filemode(), h.Multi()
-		if req.Content, err = q.payload(n); err != nil {
-			return err
-		}
-		var cerr error
-		req.Content, cerr = q.codec.DecodeContent(req.Content)
-		if oerr != nil || terr != nil || cerr != nil {
-			return store.ErrEncoding
 		}
 		m, err := st.Create(req)
 		if err != nil {
@@ -386,67 +413,17 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		q.ok("")
 		q.record(m)
 
-	case "CREATE_PRIVATE_MESSAGE_UTF8":
-		a, err := q.need(7, "CREATE_PRIVATE_MESSAGE_UTF8 <mailbox> <creator> <recipient> <filemode> <owner bytes> <title bytes> <content bytes>")
-		if err != nil {
-			return err
-		}
-		var n [4]int
-		for i, w := range a[3:7] {
-			if n[i], err = boxAtoi(w); err != nil {
-				return err
-			}
-		}
-		if n[1] > 64 || n[2] > 1024 || n[0] < 0 || n[0] > 0xffff {
-			return boxBad("owner or title too long")
-		}
-		var texts [3][]byte
-		for i, size := range n[1:] {
-			if texts[i], err = q.payload(size); err != nil {
-				return err
-			}
-			if !utf8.Valid(texts[i]) {
-				return &store.Error{Code: store.ErrInvalidBody.Code, Detail: "not UTF-8"}
-			}
-		}
-		m, err := st.Create(store.CreateRequest{Mailbox: s.userid(a[0]), Creator: word(a[1]),
-			Recipient: word(a[2]), Filemode: uint16(n[0]), Owner: string(texts[0]),
-			Title: string(texts[1]), Content: texts[2]})
-		if err != nil {
-			return err
-		}
-		q.ok("")
-		q.record(m)
-
 	case "EDIT_PRIVATE_MESSAGE":
-		a, err := q.need(3, "EDIT_PRIVATE_MESSAGE <mailbox> <filename> <bytes or -1>")
+		a, err := q.need(7, "EDIT_PRIVATE_MESSAGE <mailbox> <filename> <filemode> <multi> <owner bytes> <title bytes> <content bytes or -1>")
 		if err != nil {
 			return err
 		}
-		n, err := boxAtoi(a[2])
+		t, err := q.texts(a[2:7])
 		if err != nil {
 			return err
 		}
-		if n != -1 {
-			if err := checkSize(n); err != nil {
-				return err
-			}
-		}
-		h, err := q.header()
-		if err != nil {
-			return err
-		}
-		e := store.EditRequest{Sent: &h, Filemode: h.Filemode(), Money: h.Multi()}
-		if n != -1 {
-			b, err := q.payload(n)
-			if err != nil {
-				return err
-			}
-			if e.Content, err = q.codec.DecodeContent(b); err != nil {
-				return store.ErrEncoding
-			}
-		}
-		m, err := st.Edit(s.userid(a[0]), a[1], e)
+		m, err := st.Edit(s.userid(a[0]), a[1], store.EditRequest{Owner: t.owner, Title: t.title,
+			Filemode: t.filemode, Money: t.multi, Content: t.content})
 		if err != nil {
 			return err
 		}
@@ -582,17 +559,13 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 
 	case "GET_PRIVATE_MESSAGE":
-		a, err := q.need(2, "GET_PRIVATE_MESSAGE <mailbox> <filename> [utf8]")
+		a, err := q.need(2, "GET_PRIVATE_MESSAGE <mailbox> <filename>")
 		if err != nil {
 			return err
 		}
 		m, data, err := st.Get(s.userid(a[0]), a[1])
 		if err != nil {
 			return err
-		}
-		// The storage encoding, as the file in the home, unless asked.
-		if len(a) < 3 || !strings.EqualFold(a[2], "utf8") {
-			data = q.codec.EncodeContent(data)
 		}
 		q.ok("%d", len(data))
 		q.record(m)

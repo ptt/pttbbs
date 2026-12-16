@@ -40,7 +40,7 @@ func extractBackup(args []string) int {
 			return fail(fmt.Errorf("bad id %q", id))
 		}
 	}
-	st, err := store.Open(store.Options{Dir: dir, ReadOnly: true, Codec: cl.Codec})
+	st, err := store.Open(store.Options{Dir: dir, ReadOnly: true, Codec: codec})
 	if err != nil {
 		return fail(err)
 	}

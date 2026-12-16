@@ -16,6 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(mailbox): Speak UTF-8
+
+**mailbox.svc 的協定改成 UTF-8，要和 mbbsd、工具、mailer.svc 一起換**
+
+mailbox.svc 的指令與回覆（`CREATE_PRIVATE_MESSAGE`、`EDIT_PRIVATE_MESSAGE`、
+`GET_PRIVATE_MESSAGE`、各種回傳的紀錄）改成 UTF-8，和 nest.svc 一樣；轉換改由 C
+client（`common/bbs/mailbox.c`）做。`CREATE_PRIVATE_MESSAGE_UTF8` 已移除。資料庫與
+home 底下的檔案格式不變，不用轉換。
+
+> - 新舊版的 mailbox.svc 與 mbbsd、`mailbox.ctl`、mailer.svc 及其他連 libcmbbs 的
+>   工具互不相容：請關站後一起換上新版再開站。
+> - 不是 Big5-UAO 文字的位元組不會遺失，改以 escape 存入，mailbox.svc 的 log 會記下
+>   是哪一封信的哪個欄位。
+
+---
 ## feat(gem): Speak UTF-8
 
 **gem.svc 的協定改成 UTF-8，要和 mbbsd、工具一起換**

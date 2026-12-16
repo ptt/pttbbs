@@ -37,8 +37,8 @@ func TestBBSCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m1.Date == "" || m1.Published < time.Now().Unix()-60 {
-		t.Errorf("stamp: %q %d", m1.Date, m1.Published)
+	if m1.ListDate() == "" || m1.Published < time.Now().Unix()-60 {
+		t.Errorf("stamp: %q %d", m1.ListDate(), m1.Published)
 	}
 	path := c.Path("Tester", m1.Filename())
 	if path != filepath.Join("home", "T", "Tester", m1.Filename()) {

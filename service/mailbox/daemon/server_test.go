@@ -85,6 +85,10 @@ func boxHeader(owner, title string, mode uint16) store.Header {
 	return h
 }
 
+func boxTexts(owner, title string, mode uint16) client.Texts {
+	return client.Texts{Owner: owner, Title: title, Filemode: mode}
+}
+
 func TestBoxCommands(t *testing.T) {
 	e := newBoxEnv(t)
 	cl := e.cl
@@ -92,7 +96,7 @@ func TestBoxCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The mailbox is named as registered.
-	m, err := cl.Create("tester", "Alice", "Tester", boxHeader("Alice", "hello", 0), []byte("content"), nil)
+	m, err := cl.Create("tester", "Alice", "Tester", boxTexts("Alice", "hello", 0), []byte("content"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +110,7 @@ func TestBoxCommands(t *testing.T) {
 		t.Errorf("alerts = %d", e.cache.Alerts("Tester"))
 	}
 	// The sender's copy, read, a hard link.
-	cp, err := cl.Create("Alice", "Alice", "Tester", boxHeader("Tester", "hello", store.FileRead), nil,
+	cp, err := cl.Create("Alice", "Alice", "Tester", boxTexts("Tester", "hello", store.FileRead), nil,
 		&store.Ref{Mailbox: "Tester", Filename: m.Filename()})
 	if err != nil || cp.Size != 7 {
 		t.Fatalf("copy: %v %+v", err, cp)
@@ -116,12 +120,12 @@ func TestBoxCommands(t *testing.T) {
 	if !os.SameFile(fi1, fi2) {
 		t.Errorf("not a hard link")
 	}
-	if _, err := cl.Create("Tester", "-", "-", store.Header{}, nil,
+	if _, err := cl.Create("Tester", "-", "-", client.Texts{}, nil,
 		&store.Ref{Mailbox: "Tester", Filename: "M.1.A.000"}); !client.IsCode(err, "couldnt_find_private_message") {
 		t.Errorf("copy of missing: %v", err)
 	}
 
-	m2, err := cl.Create("Tester", "", "", boxHeader("x.", "second", 0), []byte("two"), nil)
+	m2, err := cl.Create("Tester", "", "", boxTexts("x.", "second", 0), []byte("two"), nil)
 	if err != nil || m2.Creator != "" {
 		t.Fatalf("second: %v %+v", err, m2)
 	}
@@ -137,14 +141,14 @@ func TestBoxCommands(t *testing.T) {
 		t.Fatalf("get: %v %q", err, data)
 	}
 
-	e2, err := cl.Edit("Tester", m.Filename(), boxHeader("Alice", "edited", 0), []byte("changed"))
+	e2, err := cl.Edit("Tester", m.Filename(), boxTexts("Alice", "edited", 0), []byte("changed"))
 	if err != nil || e2.Title != "edited" || e2.Updated == 0 || e2.Filename() != m.Filename() {
 		t.Fatalf("edit: %v %+v", err, e2)
 	}
 	if _, data, _ := cl.Get("Alice", cp.Filename()); string(data) != "content" {
 		t.Errorf("the copy changed: %q", data)
 	}
-	if e3, err := cl.Edit("Tester", m.Filename(), boxHeader("Alice", "again", 0), nil); err != nil || e3.Size != 7 {
+	if e3, err := cl.Edit("Tester", m.Filename(), boxTexts("Alice", "again", 0), nil); err != nil || e3.Size != 7 {
 		t.Errorf("edit header: %v %+v", err, e3)
 	}
 
@@ -248,24 +252,25 @@ func TestBoxImport(t *testing.T) {
 func TestBoxErrors(t *testing.T) {
 	e := newBoxEnv(t)
 	for line, code := range map[string]string{
-		"CREATE_PRIVATE_MESSAGE Tester - - x":           "bbs_bad_request",
-		"NOPE":                                          "bbs_bad_request",
-		"GET_PRIVATE_MESSAGE Tester M.1.A.000":          "couldnt_find_private_message",
-		"GET_PRIVATE_MESSAGE ../etc passwd":             "bbs_bad_request",
-		"GET_PRIVATE_MESSAGES Tester spam":              "bbs_bad_request",
-		"BBS_RENDER_MAILBOX Tester":                     "bbs_couldnt_find_mailbox",
-		"CREATE_PRIVATE_MESSAGE Tester - - 99999999999": "invalid_body_field",
-		"CREATE_PRIVATE_MESSAGE Tester - - 40000000":    "invalid_body_field",
-		"BBS_RENAME_MAILBOX Nobody Other":               "bbs_couldnt_find_mailbox",
+		"CREATE_PRIVATE_MESSAGE Tester - - 0 0 0 0 x":   "bbs_bad_request",
+		"CREATE_PRIVATE_MESSAGE Tester - - 0":           "bbs_bad_request",
+		"CREATE_PRIVATE_MESSAGE Tester - - 0 0 999 0 0": "bbs_bad_request",
+		"NOPE":                                                  "bbs_bad_request",
+		"GET_PRIVATE_MESSAGE Tester M.1.A.000":                  "couldnt_find_private_message",
+		"GET_PRIVATE_MESSAGE ../etc passwd":                     "bbs_bad_request",
+		"GET_PRIVATE_MESSAGES Tester spam":                      "bbs_bad_request",
+		"BBS_RENDER_MAILBOX Tester":                             "bbs_couldnt_find_mailbox",
+		"CREATE_PRIVATE_MESSAGE Tester - - 0 0 0 0 99999999999": "invalid_body_field",
+		"CREATE_PRIVATE_MESSAGE Tester - - 0 0 0 0 40000000":    "invalid_body_field",
+		"BBS_RENAME_MAILBOX Nobody Other":                       "bbs_couldnt_find_mailbox",
 	} {
 		_, err := e.cl.Simple(line)
 		if !client.IsCode(err, code) {
 			t.Errorf("%s: %v, want %s", line, err, code)
 		}
 	}
-	// A short header.
-	if _, err := e.cl.Simple("CREATE_PRIVATE_MESSAGE Tester - - 0", []byte("short")); !client.IsCode(err, "bbs_bad_request") {
-		t.Errorf("short header: %v", err)
+	if _, err := e.cl.Simple("CREATE_PRIVATE_MESSAGE Tester - - 0 0 0 0 10", []byte("short")); !client.IsCode(err, "bbs_bad_request") {
+		t.Errorf("short content: %v", err)
 	}
 	if st, err := e.cl.Stat("Nobody"); err != nil || st != (store.Stats{}) {
 		t.Errorf("stat of none: %v %+v", err, st)
@@ -278,7 +283,7 @@ func TestBoxLocks(t *testing.T) {
 	if err := cl.Lock("tester", "put back from a backup"); err != nil {
 		t.Fatal(err)
 	}
-	h := boxHeader("Alice", "hi", 0)
+	h := boxTexts("Alice", "hi", 0)
 	if _, err := cl.Create("Tester", "Alice", "Tester", h, []byte("x"), nil); !client.IsCode(err, "bbs_mailbox_locked") {
 		t.Errorf("create: %v", err)
 	}
@@ -300,60 +305,54 @@ func TestBoxLocks(t *testing.T) {
 func TestBoxUTF8(t *testing.T) {
 	e := newBoxEnv(t)
 	cl := e.cl
-	m, err := cl.CreateUTF8("tester", "", "Tester", 0, "ming.", "\u4f60\u597d \U0001F600", []byte("\u5167\u5bb9 \U0001F600"))
+	title := "\u4f60\u597d \U0001F600"
+	m, err := cl.Create("tester", "", "Tester", boxTexts("ming.", title, 0), []byte("\u5167\u5bb9 \U0001F600"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// On the wire the header is Big5 (memory encoding), decoded by the client.
-	if m.Owner != "ming." || m.Title != "\u4f60\u597d ?" || m.Read {
+	if m.Owner != "ming." || m.Title != title || m.Read {
 		t.Fatalf("created %+v", m)
 	}
 	if b, _ := os.ReadFile(e.cache.Path("Tester", m.Filename())); string(b) != "\xa4\xba\xae\x65 ?" {
 		t.Errorf("file = %q", b)
 	}
-	if _, data, _ := cl.Get("Tester", m.Filename()); string(data) != "\xa4\xba\xae\x65 ?" {
+	if _, data, _ := cl.Get("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
 		t.Errorf("get = %q", data)
 	}
-	if _, data, _ := cl.GetUTF8("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
-		t.Errorf("get utf8 = %q", data)
+	// Bytes that were not Big5 come as escapes and go back as they were.
+	esc, err := cl.Create("Tester", "", "Tester", boxTexts("x", "t", 0), []byte("a\U000F00A4"), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := cl.CreateUTF8("Tester", "", "Tester", 0, "x", "t", []byte("\xa4\xba")); !client.IsCode(err, "invalid_body_field") {
-		t.Errorf("not UTF-8: %v", err)
+	if b, _ := os.ReadFile(e.cache.Path("Tester", esc.Filename())); string(b) != "a\xa4" {
+		t.Errorf("escaped file = %q", b)
 	}
-	// A mark (another field) keeps the title Big5 cannot say whole.
-	h := m.Header(store.Codec{})
-	h.SetFilemode(store.FileMarked)
-	if m2, err := cl.Edit("Tester", m.Filename(), h, nil); err != nil || m2.Title != "\u4f60\u597d ?" {
-		t.Fatalf("edit: %+v %v", m2, err)
-	}
-	if _, data, _ := cl.GetUTF8("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
-		t.Errorf("content changed: %q", data)
-	}
-	if got := e.s.cfg.Store; got != nil {
-		if k, _ := got.Find("Tester", m.Filename()); k == nil || k.Title != "\u4f60\u597d \U0001F600" || !k.Marked {
-			t.Errorf("kept %+v", k)
+	for _, c := range [][3]string{{"\xa4\xba", "t", "x"}, {"x", "\xa4", "t"}} {
+		if _, err := cl.Create("Tester", "", "Tester", boxTexts(c[1], c[2], 0), []byte(c[0]), nil); !client.IsCode(err, "bbs_invalid_encoding") {
+			t.Errorf("not UTF-8 %q: %v", c, err)
 		}
 	}
-	// UTF-8 sent as the BBS encodings (Big5) is refused.
-	if _, err := cl.Create("Tester", "", "Tester", boxHeader("x", "\u6a19\u984c", 0), []byte("t"), nil); !client.IsCode(err, "bbs_invalid_encoding") {
-		t.Errorf("utf8 title: %v", err)
+	// A mark sends back the title as mbbsd shows it: kept whole.
+	if m2, err := cl.Edit("Tester", m.Filename(), boxTexts("ming.", "\u4f60\u597d ?", store.FileMarked), nil); err != nil ||
+		m2.Title != title || !m2.Marked {
+		t.Fatalf("edit: %+v %v", m2, err)
 	}
-	if _, err := cl.Create("Tester", "", "Tester", boxHeader("x", "t", 0), []byte("\u4e2d\u6587"), nil); !client.IsCode(err, "bbs_invalid_encoding") {
-		t.Errorf("utf8 content: %v", err)
+	if m3, err := cl.Edit("Tester", m.Filename(), boxTexts("ming.", "new", 0), nil); err != nil || m3.Title != "new" {
+		t.Fatalf("edit title: %+v %v", m3, err)
 	}
-	if _, err := cl.Edit("Tester", m.Filename(), h, []byte("\u4e2d\u6587")); !client.IsCode(err, "bbs_invalid_encoding") {
-		t.Errorf("utf8 edit: %v", err)
+	if _, data, _ := cl.Get("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
+		t.Errorf("content changed: %q", data)
 	}
 }
 
 func TestStats(t *testing.T) {
 	e := newBoxEnv(t)
 	cl := e.cl
-	m, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "hi", 0), []byte("content"), nil)
+	m, err := cl.Create("Tester", "Alice", "Tester", boxTexts("Alice", "hi", 0), []byte("content"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.Create("Alice", "Alice", "Tester", boxHeader("Tester", "hi", store.FileRead), nil,
+	if _, err := cl.Create("Alice", "Alice", "Tester", boxTexts("Tester", "hi", store.FileRead), nil,
 		&store.Ref{Mailbox: "Tester", Filename: m.Filename()}); err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +391,7 @@ func TestGetCached(t *testing.T) {
 	}
 	e.s.cfg.Files = files
 	cl := e.cl
-	m, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "hi", 0), []byte("content"), nil)
+	m, err := cl.Create("Tester", "Alice", "Tester", boxTexts("Alice", "hi", 0), []byte("content"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,10 +467,10 @@ func TestEnsure(t *testing.T) {
 func TestSearchMails(t *testing.T) {
 	e := newBoxEnv(t)
 	cl := e.cl
-	if _, err := cl.Create("Tester", "Alice", "Tester", boxHeader("Alice", "promo offer", 0), []byte("buy now"), nil); err != nil {
+	if _, err := cl.Create("Tester", "Alice", "Tester", boxTexts("Alice", "promo offer", 0), []byte("buy now"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.Create("Alice", "Tester", "Alice", boxHeader("Tester", "hello", 0), []byte("normal mail"), nil); err != nil {
+	if _, err := cl.Create("Alice", "Tester", "Alice", boxTexts("Tester", "hello", 0), []byte("normal mail"), nil); err != nil {
 		t.Fatal(err)
 	}
 	req, _ := json.Marshal(SearchMailsRequest{Creator: "Alice", Q: "BUY", DeleteBy: "sysop"})

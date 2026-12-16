@@ -7,7 +7,8 @@
  * bof/include/bof.h), which calls these, also the mailbox_*() of whole
  * mailboxes as an account is removed, renamed or restored
  * (bof_bbs_purge_person() and friends).
- * See service/mailbox/README.md for the protocol.
+ * See service/mailbox/README.md for the protocol, which is UTF-8: these
+ * convert texts from and to the BBS encodings.
  *
  * Calls return 0 (or a count) on success and -1 on failure;
  * mailbox_last_error() is then the error of mailbox.svc
@@ -20,7 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A mail as mailbox.svc sends it (service/mailbox/README.md). */
+/* A mail, its texts in the memory encoding. */
 typedef struct mail_entry_t {
     fileheader_t header;    /* as in .DIR, memory encoding */
     uint64_t id;            /* private_message.id */
@@ -76,8 +77,8 @@ int mailbox_purge(const char *mailbox, const char *filename);
  * offset. Returns the number listed; *total (if given) counts all. */
 int mailbox_list(const char *mailbox, int trash, int unread_only, int offset,
                  int limit, mail_entry_t *out, int *total);
-/* A mail (also in the trash): its record and content, to free() (NUL
- * terminated, its length in *len). */
+/* A mail (also in the trash): its record and content in the storage
+ * encoding, to free() (NUL terminated, its length in *len). */
 char *mailbox_get(const char *mailbox, const char *filename,
                   mail_entry_t *out, size_t *len);
 /* A mail as a file to read (as in the home), its path in out: the file
