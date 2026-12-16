@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package fhdr is the layout of fileheader_t (include/pttstruct.h): the
-// records of .DIR and of the wire of gem.svc and mailbox.svc; and IDLEN,
-// the longest userid, which its owner holds. Go code
-// reading or writing them takes the offsets from here, so that a change
-// of the struct is made here only; bbs.CheckFileheader compares them with
-// the C headers (the services call it on start, and its test).
+// Package fhdr is fileheader_t (include/pttstruct.h) for the services: the
+// records of .DIR and of the wire of gem.svc and mailbox.svc, IDLEN (the
+// longest userid, which its owner holds), and the conversion of their
+// texts between the encodings of the BBS and the UTF-8 the services keep
+// (Codec). A change of the struct is made here only; bbs.CheckFileheader
+// compares it with the C headers (the services call it on start, and its
+// test).
 //
 // Pure Go: the stores and their tests build without cgo.
 package fhdr

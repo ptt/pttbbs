@@ -26,12 +26,18 @@ message **in a mailbox** (`bbs_mailbox`); copies share the same content
 `copy_of` points at the record it was copied from (`bbs_copy_of`).
 
 Mails are kept in UTF-8, as Lemmy serves `private_message.content`
-(nest.svc keeps posts so too; gem.svc, which Lemmy does not serve, keeps
-the bytes of the files). A character split by an ANSI color (two colors)
-becomes SGR 66, as in nest.svc. The files of a home and `.DIR` are the BBS
-encodings (Big5-UAO by default): written from UTF-8 (`?` for what Big5-UAO
-lacks), read into UTF-8 when imported. So a mail from the Internet keeps
-everything it had in the database, whatever mbbsd can show.
+(nest.svc keeps posts so too), converted by `fhdr.Codec`, shared with the
+other services. A character split by an ANSI color (two colors) becomes
+SGR 66. The files of a home and `.DIR` are the BBS encodings (Big5-UAO by
+default): written from UTF-8 (`?` for what Big5-UAO lacks), read into
+UTF-8 when imported. A byte that is not text is kept as an escape (a
+character of the Supplementary Private Use Area-A), written back as it
+was, and shown as `?` where UTF-8 is shown (`fhdr.Visible`). So a mail from the
+Internet keeps everything it had in the database, whatever mbbsd can
+show. What mbbsd sends (`CREATE_PRIVATE_MESSAGE`, `EDIT_PRIVATE_MESSAGE`)
+must be of the BBS encodings, else it is refused with
+`bbs_invalid_encoding`; an edit that sends the owner or title as the mail
+renders them (a mark, say) keeps them whole.
 
 Besides Lemmy's fields, a record has the PTT ones as fields of their own:
 the file name (`M.*`, which names a mail within its mailbox, as `.DIR`

@@ -320,6 +320,30 @@ func TestBoxUTF8(t *testing.T) {
 	if _, err := cl.CreateUTF8("Tester", "", "Tester", 0, "x", "t", []byte("\xa4\xba")); !client.IsCode(err, "invalid_body_field") {
 		t.Errorf("not UTF-8: %v", err)
 	}
+	// A mark (another field) keeps the title Big5 cannot say whole.
+	h := m.Header(store.Codec{})
+	h.SetFilemode(store.FileMarked)
+	if m2, err := cl.Edit("Tester", m.Filename(), h, nil); err != nil || m2.Title != "\u4f60\u597d ?" {
+		t.Fatalf("edit: %+v %v", m2, err)
+	}
+	if _, data, _ := cl.GetUTF8("Tester", m.Filename()); string(data) != "\u5167\u5bb9 \U0001F600" {
+		t.Errorf("content changed: %q", data)
+	}
+	if got := e.s.cfg.Store; got != nil {
+		if k, _ := got.Find("Tester", m.Filename()); k == nil || k.Title != "\u4f60\u597d \U0001F600" || !k.Marked {
+			t.Errorf("kept %+v", k)
+		}
+	}
+	// UTF-8 sent as the BBS encodings (Big5) is refused.
+	if _, err := cl.Create("Tester", "", "Tester", boxHeader("x", "\u6a19\u984c", 0), []byte("t"), nil); !client.IsCode(err, "bbs_invalid_encoding") {
+		t.Errorf("utf8 title: %v", err)
+	}
+	if _, err := cl.Create("Tester", "", "Tester", boxHeader("x", "t", 0), []byte("\u4e2d\u6587"), nil); !client.IsCode(err, "bbs_invalid_encoding") {
+		t.Errorf("utf8 content: %v", err)
+	}
+	if _, err := cl.Edit("Tester", m.Filename(), h, []byte("\u4e2d\u6587")); !client.IsCode(err, "bbs_invalid_encoding") {
+		t.Errorf("utf8 edit: %v", err)
+	}
 }
 
 func TestStats(t *testing.T) {

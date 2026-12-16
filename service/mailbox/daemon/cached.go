@@ -55,7 +55,7 @@ func (s *Server) getCached(q *boxRequest, mailbox, filename string) error {
 	if err != nil {
 		return err
 	}
-	data = q.codec.ContentOut(data)
+	data = q.codec.EncodeContent(data)
 	if files := s.cfg.Files; files != nil {
 		p, ok, err := files.Put(fileKey(m, q.codec), data)
 		if err != nil {

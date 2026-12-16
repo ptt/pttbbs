@@ -18,6 +18,7 @@ import (
 	"github.com/cockroachdb/pebble"
 
 	"pttbbs/progress"
+	"pttbbs/recenc"
 )
 
 // Render writes .DIR again from the database (the inbox, by id) and
@@ -68,7 +69,7 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 		if err != nil {
 			return len(ms), restored, err
 		}
-		out := s.opts.Codec.ContentOut(data)
+		out := s.opts.Codec.EncodeContent(data)
 		if err := WriteFileAtomic(path, out); err != nil {
 			return len(ms), restored, errorf(ErrStorage, "write %s: %v", path, err)
 		}
@@ -171,7 +172,7 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 		if published == 0 {
 			published = h.Modified()
 		}
-		content := s.opts.Codec.ContentIn(data)
+		content, escaped := s.opts.Codec.EscapeContent(data)
 		m := &Mail{
 			ID:      s.newID(c),
 			Mailbox: mailbox,
@@ -186,7 +187,9 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 			Size:             uint64(len(content)),
 			FileSize:         uint64(len(data)),
 		}
-		m.setFromHeader(&h, s.opts.Codec)
+		if m.importHeader(&h, s.opts.Codec) || escaped {
+			s.logf("import %s %s: bytes not text kept as escapes", mailbox, name)
+		}
 		if h.Modified() > published {
 			m.Updated = h.Modified()
 		}
@@ -293,7 +296,7 @@ func (s *Store) Export(mailbox, dir string) (int, int, error) {
 		if err != nil {
 			return len(ms), written, err
 		}
-		if err := WriteFileAtomic(path, s.opts.Codec.ContentOut(data)); err != nil {
+		if err := WriteFileAtomic(path, s.opts.Codec.EncodeContent(data)); err != nil {
 			return len(ms), written, errorf(ErrStorage, "write %s: %v", path, err)
 		}
 		written++
@@ -710,7 +713,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 		var h BlobID
 		copy(h[:], k[1:])
 		rep.Blobs++
-		d := &decoder{b: v}
+		d := recenc.New(v)
 		meta := decodeBlobMeta(d)
 		u, ok := uses[h]
 		if !ok {
@@ -725,7 +728,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 			return
 		}
 		delete(uses, h)
-		if d.err != nil || meta.refs != u.refs {
+		if d.Err != nil || meta.refs != u.refs {
 			rep.problem("content %s: %d references, %d used", h, meta.refs, u.refs)
 			if fix {
 				meta.refs = u.refs
@@ -753,7 +756,7 @@ func (s *Store) VerifyProgress(fix bool, logf func(format string, args ...any)) 
 	prog.end()
 	if len(bad) > 0 {
 		if err := scan(r, pBlob, func(k, v []byte) {
-			id := decodeBlobMeta(&decoder{b: v}).id
+			id := decodeBlobMeta(recenc.New(v)).id
 			if msg, ok := bad[id]; ok && len(k) == 33 {
 				rep.problem("content %x %s", k[1:], msg)
 				delete(bad, id)

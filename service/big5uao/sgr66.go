@@ -129,23 +129,61 @@ func validUAO(hi, lo byte) bool {
 	return u != 0 && u != b5
 }
 
-// scanUAO tells whether buf is Big5-UAO with at least one DBCS character
-// (characters split by SGR allowed) and not UTF-8, and whether any is split.
-func scanUAO(buf []byte) (ok, split bool) {
-	dbcs := false
+// scanValid tells whether every byte >= 0x80 of buf leads a Big5-UAO
+// character (split by SGR allowed), whether there is one, and whether any
+// is split.
+func scanValid(buf []byte) (ok, dbcs, split bool) {
 	for i := 0; i < len(buf); i++ {
 		if buf[i] < 0x80 {
 			continue
 		}
 		j, sgrs := splitDBCS(buf, i)
 		if j < 0 || !validUAO(buf[i], buf[j]) {
-			return false, false
+			return false, false, false
 		}
 		dbcs = true
 		split = split || sgrs > 0
 		i = j
 	}
-	if !dbcs || utf8.Valid(buf) {
+	return true, dbcs, split
+}
+
+// Valid tells whether buf is Big5-UAO (ASCII included; characters split
+// by SGR allowed), whether or not it is also UTF-8.
+func Valid(buf []byte) bool {
+	ok, _, _ := scanValid(buf)
+	return ok
+}
+
+// Split calls text with each run of buf that is Big5-UAO (Valid) and bad
+// with each byte >= 0x80 that does not lead a Big5-UAO character, in
+// order.
+func Split(buf []byte, text func([]byte), bad func(byte)) {
+	start := 0
+	for i := 0; i < len(buf); i++ {
+		if buf[i] < 0x80 {
+			continue
+		}
+		if j, _ := splitDBCS(buf, i); j >= 0 && validUAO(buf[i], buf[j]) {
+			i = j
+			continue
+		}
+		if start < i {
+			text(buf[start:i])
+		}
+		bad(buf[i])
+		start = i + 1
+	}
+	if start < len(buf) {
+		text(buf[start:])
+	}
+}
+
+// scanUAO tells whether buf is Big5-UAO with at least one DBCS character
+// (characters split by SGR allowed) and not UTF-8, and whether any is split.
+func scanUAO(buf []byte) (ok, split bool) {
+	ok, dbcs, split := scanValid(buf)
+	if !ok || !dbcs || utf8.Valid(buf) {
 		return false, false
 	}
 	return true, split

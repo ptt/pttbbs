@@ -48,6 +48,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"pttbbs/pebblecache"
+	"pttbbs/recenc"
 )
 
 // Error is an error a client may act on, with Lemmy's names (bbs_ for
@@ -83,6 +84,8 @@ var (
 	ErrMailboxExists = &Error{Code: "bbs_mailbox_exists"}
 	ErrStorage       = &Error{Code: "bbs_storage_error"}
 	ErrBadRequest    = &Error{Code: "bbs_bad_request"}
+	// Text a client sent that is not of the encoding of the BBS.
+	ErrEncoding = &Error{Code: "bbs_invalid_encoding"}
 )
 
 const (
@@ -485,16 +488,16 @@ func readBlobMeta(r reader, h BlobID) (blobMeta, bool, error) {
 	if err != nil {
 		return blobMeta{}, false, err
 	}
-	d := &decoder{b: v}
+	d := recenc.New(v)
 	m := decodeBlobMeta(d)
-	if d.err != nil {
+	if d.Err != nil {
 		return m, false, errorf(ErrStorage, "blob %s", h)
 	}
 	return m, true, nil
 }
 
-func decodeBlobMeta(d *decoder) blobMeta {
-	return blobMeta{refs: d.uvarint(), size: d.uvarint(), id: d.uvarint()}
+func decodeBlobMeta(d *recenc.Decoder) blobMeta {
+	return blobMeta{refs: d.Uvarint(), size: d.Uvarint(), id: d.Uvarint()}
 }
 
 func (m blobMeta) encode() []byte {

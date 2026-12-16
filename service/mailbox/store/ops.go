@@ -4,9 +4,12 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"sort"
+
+	"pttbbs/fhdr"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -31,8 +34,12 @@ type CreateRequest struct {
 	CopyOf *Ref
 }
 
-// EditRequest changes a mail; Content nil keeps the content.
+// EditRequest changes a mail; Content nil keeps the content. With Sent
+// (the fileheader_t a client sent) Owner and Title are taken from it:
+// kept when it gives them as the mail renders them (not cut by a change
+// of another field), else decoded strictly (ErrEncoding).
 type EditRequest struct {
+	Sent     *Header
 	Owner    string
 	Title    string
 	Filemode uint16
@@ -152,13 +159,13 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	if s.opts.NoMailFiles {
 		// The name is taken in the database; no file.
 		os.Remove(path)
-		fileSize = uint64(len(s.opts.Codec.ContentOut(content)))
+		fileSize = uint64(len(s.opts.Codec.EncodeContent(content)))
 	} else if src != nil && !src.Deleted &&
 		linkFile(s.cache.Path(src.Mailbox, src.Filename()), path) == nil {
 		s.counts.links.Add(1)
 		fileSize = src.FileSize
 	} else {
-		out := s.opts.Codec.ContentOut(content)
+		out := s.opts.Codec.EncodeContent(content)
 		if err := os.WriteFile(path, out, 0644); err != nil {
 			os.Remove(path)
 			return nil, errorf(ErrCreate, "%s: %v", box, err)
@@ -252,6 +259,11 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.Sent != nil {
+		if e.Owner, e.Title, err = s.sentTexts(m, e.Sent); err != nil {
+			return nil, err
+		}
+	}
 	m.Owner, m.Title, m.Money = e.Owner, e.Title, e.Money
 	m.SetFilemode(e.Filemode)
 	c := s.newChange()
@@ -265,7 +277,7 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 			m.Blob = nh
 		}
 		m.Size = uint64(len(e.Content))
-		out = s.opts.Codec.ContentOut(e.Content)
+		out = s.opts.Codec.EncodeContent(e.Content)
 		m.FileSize = uint64(len(out))
 	}
 	m.Updated = s.now()
@@ -498,7 +510,7 @@ func (s *Store) Restore(mailbox, filename string) (*Mail, error) {
 		return nil, errorf(ErrUpdate, "%s %s: %v", mailbox, filename, err)
 	}
 	if !s.opts.NoMailFiles {
-		out := s.opts.Codec.ContentOut(content)
+		out := s.opts.Codec.EncodeContent(content)
 		if err := WriteFileAtomic(s.cache.Path(m.Mailbox, m.Filename()), out); err != nil {
 			s.logf("write %s %s: %v", m.Mailbox, m.Filename(), err)
 		} else {
@@ -676,4 +688,24 @@ func (s *Store) Find(mailbox, filename string) (*Mail, error) {
 		return nil, err
 	}
 	return find(s.db, lbox, filename)
+}
+
+// sentTexts are the owner and title of h for m (see EditRequest.Sent).
+func (s *Store) sentTexts(m *Mail, h *Header) (owner, title string, err error) {
+	c := s.opts.Codec
+	pick := func(kept string, sent []byte, n int) (string, error) {
+		if bytes.Equal(c.EncodeText(kept, n), sent) {
+			return kept, nil
+		}
+		v, err := c.DecodeText(sent)
+		if err != nil {
+			return "", ErrEncoding
+		}
+		return v, nil
+	}
+	if owner, err = pick(m.Owner, []byte(h.Owner()), fhdr.OwnerLen-1); err != nil {
+		return
+	}
+	title, err = pick(m.Title, h.Title(), fhdr.TitleLen-1)
+	return
 }

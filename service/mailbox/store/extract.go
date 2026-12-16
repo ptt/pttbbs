@@ -80,7 +80,7 @@ func (s *Store) Extract(mailbox string, published uint32, trash bool, dir string
 		if err != nil {
 			return n, fmt.Errorf("%s: %w", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), s.opts.Codec.ContentOut(data), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), s.opts.Codec.EncodeContent(data), 0644); err != nil {
 			return n, err
 		}
 		h := m.Header(s.opts.Codec)

@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 
+	"pttbbs/recenc"
+
 	"github.com/cockroachdb/pebble"
 )
 
@@ -34,11 +36,11 @@ func (st Stats) encode() []byte {
 }
 
 func decodeStats(v []byte) (Stats, error) {
-	d := &decoder{b: v}
-	st := Stats{Mails: int(d.uvarint()), Unread: int(d.uvarint())}
-	st.Bytes = d.uvarint()
-	st.Trash = int(d.uvarint())
-	return st, d.err
+	d := recenc.New(v)
+	st := Stats{Mails: int(d.Uvarint()), Unread: int(d.Uvarint())}
+	st.Bytes = d.Uvarint()
+	st.Trash = int(d.Uvarint())
+	return st, d.Err
 }
 
 func count(recs []*Mail) Stats {

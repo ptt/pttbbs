@@ -8,6 +8,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"pttbbs/fhdr"
+	"pttbbs/recenc"
 )
 
 // BlobID is the SHA-256 of a content.
@@ -80,8 +83,8 @@ func (m *Mail) modified() int64 { return max(m.Published, m.Updated) }
 func (m *Mail) Header(c Codec) Header {
 	var h Header
 	h.SetFilename(m.File)
-	h.SetOwner(string(c.TextOut(m.Owner, hdrOwnerLen-1)))
-	h.SetTitle(c.TextOut(m.Title, hdrTitleLen-1))
+	h.SetOwner(string(c.EncodeText(m.Owner, fhdr.OwnerLen-1)))
+	h.SetTitle(c.EncodeText(m.Title, fhdr.TitleLen-1))
 	h.SetDate(m.Date)
 	h.SetModified(m.modified())
 	h.SetMulti(m.Money)
@@ -89,47 +92,38 @@ func (m *Mail) Header(c Codec) Header {
 	return h
 }
 
-// setFromHeader takes what a client or the cache gives in a fileheader_t:
-// owner, title, multi and filemode (not the file name, date or times).
-func (m *Mail) setFromHeader(h *Header, c Codec) {
-	m.Owner = c.TextIn([]byte(h.Owner()))
-	m.Title = c.TextIn(h.Title())
+// importHeader takes what the cache gives in a fileheader_t: owner, title,
+// multi and filemode (not the file name, date or times). It tells whether
+// the texts had bytes that are not text (kept as escapes).
+func (m *Mail) importHeader(h *Header, c Codec) bool {
+	var e1, e2 bool
+	m.Owner, e1 = c.EscapeText([]byte(h.Owner()))
+	m.Title, e2 = c.EscapeText(h.Title())
 	m.Money = h.Multi()
 	m.SetFilemode(h.Filemode())
+	return e1 || e2
 }
 
 const recordVersion = 3
-
-func appendString(b []byte, s string) []byte {
-	b = binary.AppendUvarint(b, uint64(len(s)))
-	return append(b, s...)
-}
-
-func appendBool(b []byte, v bool) []byte {
-	if v {
-		return append(b, 1)
-	}
-	return append(b, 0)
-}
 
 func (m *Mail) encode() []byte {
 	b := make([]byte, 0, 128+len(m.Title))
 	b = append(b, recordVersion)
 	b = binary.AppendUvarint(b, m.ID)
 	for _, s := range []string{m.Mailbox, m.File, m.Owner, m.Title, m.Date} {
-		b = appendString(b, s)
+		b = recenc.AppendString(b, s)
 	}
 	for _, v := range []bool{m.Read, m.Marked, m.Replied, m.Multi} {
-		b = appendBool(b, v)
+		b = recenc.AppendBool(b, v)
 	}
 	b = binary.AppendUvarint(b, uint64(m.Money))
-	b = appendString(b, m.Creator)
-	b = appendString(b, m.Recipient)
+	b = recenc.AppendString(b, m.Creator)
+	b = recenc.AppendString(b, m.Recipient)
 	b = binary.AppendVarint(b, m.Published)
 	b = binary.AppendVarint(b, m.Updated)
-	b = appendBool(b, m.Deleted)
+	b = recenc.AppendBool(b, m.Deleted)
 	b = binary.AppendVarint(b, m.DeletedAt)
-	b = appendString(b, m.DeletedBy)
+	b = recenc.AppendString(b, m.DeletedBy)
 	b = binary.AppendUvarint(b, m.CopyOf)
 	b = append(b, m.Blob[:]...)
 	b = binary.AppendUvarint(b, m.Size)
@@ -137,93 +131,35 @@ func (m *Mail) encode() []byte {
 	return binary.AppendUvarint(b, uint64(m.MailboxPublished))
 }
 
-type decoder struct {
-	b   []byte
-	err error
-}
-
-var errShort = errors.New("short record")
-
-func (d *decoder) uvarint() uint64 {
-	if d.err != nil {
-		return 0
-	}
-	v, n := binary.Uvarint(d.b)
-	if n <= 0 {
-		d.err = errShort
-		return 0
-	}
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) varint() int64 {
-	if d.err != nil {
-		return 0
-	}
-	v, n := binary.Varint(d.b)
-	if n <= 0 {
-		d.err = errShort
-		return 0
-	}
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) bytes(n int) []byte {
-	if d.err != nil {
-		return nil
-	}
-	if n < 0 || n > len(d.b) {
-		d.err = errShort
-		return nil
-	}
-	v := d.b[:n]
-	d.b = d.b[n:]
-	return v
-}
-
-func (d *decoder) string() string {
-	n := d.uvarint()
-	if n > uint64(len(d.b)) {
-		d.err = errShort
-		return ""
-	}
-	return string(d.bytes(int(n)))
-}
-
-func (d *decoder) bool() bool {
-	v := d.bytes(1)
-	return len(v) == 1 && v[0] != 0
-}
+var errShort = recenc.ErrShort
 
 func decodeMail(v []byte) (*Mail, error) {
 	if len(v) == 0 || v[0] != recordVersion {
 		return nil, errors.New("unknown record version")
 	}
-	d := &decoder{b: v[1:]}
+	d := recenc.New(v[1:])
 	m := &Mail{}
-	m.ID = d.uvarint()
+	m.ID = d.Uvarint()
 	for _, p := range []*string{&m.Mailbox, &m.File, &m.Owner, &m.Title, &m.Date} {
-		*p = d.string()
+		*p = d.String()
 	}
 	for _, p := range []*bool{&m.Read, &m.Marked, &m.Replied, &m.Multi} {
-		*p = d.bool()
+		*p = d.Bool()
 	}
-	m.Money = uint32(d.uvarint())
-	m.Creator = d.string()
-	m.Recipient = d.string()
-	m.Published = d.varint()
-	m.Updated = d.varint()
-	m.Deleted = d.bool()
-	m.DeletedAt = d.varint()
-	m.DeletedBy = d.string()
-	m.CopyOf = d.uvarint()
-	copy(m.Blob[:], d.bytes(32))
-	m.Size = d.uvarint()
-	m.FileSize = d.uvarint()
-	m.MailboxPublished = uint32(d.uvarint())
-	return m, d.err
+	m.Money = uint32(d.Uvarint())
+	m.Creator = d.String()
+	m.Recipient = d.String()
+	m.Published = d.Varint()
+	m.Updated = d.Varint()
+	m.Deleted = d.Bool()
+	m.DeletedAt = d.Varint()
+	m.DeletedBy = d.String()
+	m.CopyOf = d.Uvarint()
+	copy(m.Blob[:], d.Bytes(32))
+	m.Size = d.Uvarint()
+	m.FileSize = d.Uvarint()
+	m.MailboxPublished = uint32(d.Uvarint())
+	return m, d.Err
 }
 
 // EntrySize is the size of struct mail_entry on the wire (README.md).
@@ -257,7 +193,7 @@ func DecodeEntry(b []byte, c Codec) (*Mail, error) {
 	var h Header
 	copy(h[:], b)
 	m := &Mail{File: h.Filename(), Date: h.Date()}
-	m.setFromHeader(&h, c)
+	m.importHeader(&h, c)
 	o := HeaderSize
 	u := func() uint64 { v := binary.LittleEndian.Uint64(b[o:]); o += 8; return v }
 	m.ID, m.FileSize = u(), u()

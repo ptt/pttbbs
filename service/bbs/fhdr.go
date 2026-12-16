@@ -39,6 +39,15 @@ func CheckFileheader() error {
 		{"multi", unsafe.Offsetof(h.multi), fhdr.MultiOff},
 		{"filemode", unsafe.Offsetof(h.filemode), fhdr.FilemodeOff},
 		{"comments", unsafe.Offsetof(h.comments), fhdr.CommentsOff},
+		{"FILE_MARKED", C.FILE_MARKED, fhdr.FileMarked},
+		{"FILE_REPLIED", C.FILE_REPLIED, fhdr.FileReplied},
+		{"FILE_MULTI", C.FILE_MULTI, fhdr.FileMulti},
+		{"FILE_SOLVED", C.FILE_SOLVED, fhdr.FileSolved},
+		{"FILE_HIDE", C.FILE_HIDE, fhdr.FileHide},
+		{"FILE_BM", C.FILE_BM, fhdr.FileBM},
+		{"FILE_PETITION", C.FILE_PETITION, fhdr.FilePetition},
+		{"FILE_ANONYMOUS", C.FILE_ANONYMOUS, fhdr.FileAnonymous},
+		{"FILE_SUSPICIOUS", C.FILE_SUSPICIOUS, fhdr.FileSuspicious},
 	} {
 		if f.c != f.g {
 			return fmt.Errorf("%s is %d in C, %d in package fhdr: rebuild with service/fhdr updated", f.name, f.c, f.g)

@@ -66,13 +66,13 @@ func len64(s string) uint64 { return uint64(len(s)) }
 
 func TestTextOut(t *testing.T) {
 	var c Codec
-	if got := c.TextOut("\u4e2d\u6587\u5b57", 5); len(got) != 4 {
+	if got := c.EncodeText("\u4e2d\u6587\u5b57", 5); len(got) != 4 {
 		t.Errorf("Big5 cut %q", got)
 	}
-	if got := (Codec{MBUTF8: true}).TextOut("\u4e2d\u6587", 5); string(got) != "\u4e2d" {
+	if got := (Codec{MBUTF8: true}).EncodeText("\u4e2d\u6587", 5); string(got) != "\u4e2d" {
 		t.Errorf("UTF-8 cut %q", got)
 	}
-	if got := c.ContentIn([]byte("a\x1b[1;31mb")); !strings.Contains(string(got), "\x1b[1;31m") {
+	if got := c.ImportContent([]byte("a\x1b[1;31mb")); !strings.Contains(string(got), "\x1b[1;31m") {
 		t.Errorf("colors %q", got)
 	}
 }

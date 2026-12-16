@@ -367,12 +367,18 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		if err != nil {
 			return err
 		}
-		req.Owner, req.Title = q.codec.TextIn([]byte(h.Owner())), q.codec.TextIn(h.Title())
+		var oerr, terr error
+		req.Owner, oerr = q.codec.DecodeText([]byte(h.Owner()))
+		req.Title, terr = q.codec.DecodeText(h.Title())
 		req.Filemode, req.Money = h.Filemode(), h.Multi()
 		if req.Content, err = q.payload(n); err != nil {
 			return err
 		}
-		req.Content = q.codec.ContentIn(req.Content)
+		var cerr error
+		req.Content, cerr = q.codec.DecodeContent(req.Content)
+		if oerr != nil || terr != nil || cerr != nil {
+			return store.ErrEncoding
+		}
 		m, err := st.Create(req)
 		if err != nil {
 			return err
@@ -430,14 +436,15 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		if err != nil {
 			return err
 		}
-		e := store.EditRequest{Owner: q.codec.TextIn([]byte(h.Owner())), Title: q.codec.TextIn(h.Title()),
-			Filemode: h.Filemode(), Money: h.Multi()}
+		e := store.EditRequest{Sent: &h, Filemode: h.Filemode(), Money: h.Multi()}
 		if n != -1 {
 			b, err := q.payload(n)
 			if err != nil {
 				return err
 			}
-			e.Content = q.codec.ContentIn(b)
+			if e.Content, err = q.codec.DecodeContent(b); err != nil {
+				return store.ErrEncoding
+			}
 		}
 		m, err := st.Edit(s.userid(a[0]), a[1], e)
 		if err != nil {
@@ -585,7 +592,7 @@ func (s *Server) dispatchBox(q *boxRequest) error {
 		}
 		// The storage encoding, as the file in the home, unless asked.
 		if len(a) < 3 || !strings.EqualFold(a[2], "utf8") {
-			data = q.codec.ContentOut(data)
+			data = q.codec.EncodeContent(data)
 		}
 		q.ok("%d", len(data))
 		q.record(m)
