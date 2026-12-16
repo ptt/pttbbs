@@ -124,7 +124,7 @@ svc_cmd(char *resp, size_t sz, const char *fmt, ...)
 static char *
 to_svc(const char *s)
 {
-    size_t sz = strlen(s ? s : "") * 3 + 1;
+    size_t sz = strlen(s ? s : "") * 4 + 1;
     char *out = malloc(sz);
 
     if (out)
@@ -158,7 +158,7 @@ file_to_svc(const char *path)
     if (stat(path, &st) != 0 || !(fp = fopen(path, "rb")))
         return NULL;
     raw = malloc(st.st_size + 1);
-    out = malloc(st.st_size * 3 + 1);
+    out = malloc(st.st_size * 4 + 1);
     if (!raw || !out ||
         (st.st_size && fread(raw, 1, st.st_size, fp) != (size_t)st.st_size)) {
         free(raw);
@@ -168,7 +168,7 @@ file_to_svc(const char *path)
     }
     fclose(fp);
     raw[st.st_size] = '\0';
-    STORAGE_TO_SERVICE_N(raw, (size_t)st.st_size, out, st.st_size * 3 + 1);
+    STORAGE_TO_SERVICE_N(raw, (size_t)st.st_size, out, st.st_size * 4 + 1);
     free(raw);
     return out;
 }

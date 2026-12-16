@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "bof_test.h"
+#include "cmsys.h"
 
 int bof_test_failures;
 
@@ -28,9 +29,43 @@ test_error_names(void)
                e == BOF_ERR_UNKNOWN);
 }
 
+// Bytes that are not Big5-UAO go to services as escapes and come back.
+static void
+test_service_escapes(void)
+{
+    char u[64], b[64];
+    int bad = 0;
+
+    big5_to_service_n("ab\xa4", 3, u, sizeof(u), &bad);
+    EXPECT_STR(u, "ab\xf3\xb0\x82\xa4");
+    EXPECT_INT(bad, 1);
+    service_to_big5_n(u, strlen(u), b, sizeof(b));
+    EXPECT_STR(b, "ab\xa4");
+
+    bad = 0;
+    big5_to_service_n("\xa4\x20x\xff", 4, u, sizeof(u), &bad);
+    EXPECT_INT(bad, 2);
+    service_to_big5_n(u, strlen(u), b, sizeof(b));
+    EXPECT_STR(b, "\xa4\x20x\xff");
+
+    // Valid text and dual-color characters are as big5_sgr66_to_utf8_n.
+    const char *ok = "x\xa4\xa4\x1b[1;31m\xa4\x1b[m\xa4y";
+    char want[64];
+    bad = 0;
+    big5_to_service_n(ok, strlen(ok), u, sizeof(u), &bad);
+    big5_sgr66_to_utf8_n(ok, strlen(ok), want, sizeof(want));
+    EXPECT_STR(u, want);
+    EXPECT_INT(bad, 0);
+
+    // UTF-8 consumers that do not know escapes lose only those bytes.
+    utf8_to_big5_n("a\xf3\xb0\x82\xa4" "b", 6, b, sizeof(b));
+    EXPECT(strchr(b, '\xa4') == NULL);
+}
+
 int
 main(void)
 {
     RUN(test_error_names);
+    RUN(test_service_escapes);
     return bof_test_report();
 }

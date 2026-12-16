@@ -69,7 +69,7 @@ from_service(const char *s, char *out, size_t sz)
 static char *
 text_to_service(const char *s, size_t len, size_t *outlen)
 {
-    size_t sz = len * 3 + 1;
+    size_t sz = len * 4 + 1;
     char *out = malloc(sz);
     if (!out)
         return NULL;
@@ -90,7 +90,7 @@ text_from_service(const char *s, size_t n)
     if (!out)
         return NULL;
 #if STORAGE_IS_BIG5
-    utf8_to_big5_n(s, n, out, n + 1);
+    service_to_big5_n(s, n, out, n + 1);
 #else
     memcpy(out, s, n);
     out[n] = '\0';

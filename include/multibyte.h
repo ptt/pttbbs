@@ -103,6 +103,11 @@ char *big5_to_utf8(const char *big5, char *utf8, size_t max_len);
 char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len);
 char *big5_to_utf8_n(const char *big5, size_t src_len, char *utf8, size_t max_len);
 char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8, size_t max_len);
+/* For the services (UTF-8): as big5_sgr66_to_utf8_n and utf8_to_big5_n, but
+ * a byte that is not text is kept as an escape (U+F0000 + the byte, as
+ * fhdr.Codec of the services), not lost; *bad (if given) counts them. */
+char *big5_to_service_n(const char *big5, size_t src_len, char *utf8, size_t max_len, int *bad);
+char *service_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len);
 
 /* -------------------------------------------------------------------------
  * big5_ctx: Big5 stream decoder

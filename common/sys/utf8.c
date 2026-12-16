@@ -202,7 +202,32 @@ big5_to_mb(const big5_ctx *ctx, char *mb)
 
 extern const uint16_t u2b_table[];
 
-char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len) {
+// The escape of byte b (>= 0x80) that is not text, as fhdr.Codec of the
+// services keeps it: U+F0000 + b (Supplementary Private Use Area-A).
+static size_t
+put_escape(char *out, uint8_t b)
+{
+    out[0] = (char)0xF3;
+    out[1] = (char)0xB0;
+    out[2] = (char)(0x80 | (b >> 6));
+    out[3] = (char)(0x80 | (b & 0x3F));
+    return 4;
+}
+
+// The byte of the escape at p (with n bytes left, at least), or -1.
+static int
+get_escape(const uint8_t *p, size_t n)
+{
+    if (n < 4 || p[0] != 0xF3 || p[1] != 0xB0 || (p[2] != 0x82 && p[2] != 0x83) ||
+        (p[3] & 0xC0) != 0x80)
+        return -1;
+    return ((p[2] & 3) << 6) | (p[3] & 0x3F);
+}
+
+static char *
+utf8_to_big5_esc(const char *utf8, size_t src_len, char *big5, size_t max_len,
+                 int escapes)
+{
     if (!utf8 || !big5 || max_len == 0) {
         return big5;
     }
@@ -212,6 +237,13 @@ char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_le
     const uint8_t *end = (src_len == (size_t)-1) ? (const uint8_t *)-1 : (p + src_len);
     size_t out_idx = 0;
     while (p < end && *p && out_idx < (max_len - 1)) {
+        int b;
+        if (escapes && !utf8_pending(&ctx) &&
+            (b = get_escape(p, src_len == (size_t)-1 ? 4 : (size_t)(end - p))) >= 0) {
+            big5[out_idx++] = (char)b;
+            p += 4;
+            continue;
+        }
         int was_pending = utf8_pending(&ctx);
         uint8_t c = *p++;
         if (!utf8_add_byte(&ctx, c)) {
@@ -242,6 +274,14 @@ char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_le
     }
     big5[out_idx] = '\0';
     return big5;
+}
+
+char *utf8_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len) {
+    return utf8_to_big5_esc(utf8, src_len, big5, max_len, 0);
+}
+
+char *service_to_big5_n(const char *utf8, size_t src_len, char *big5, size_t max_len) {
+    return utf8_to_big5_esc(utf8, src_len, big5, max_len, 1);
 }
 
 char *utf8_to_big5(const char *utf8, char *big5, size_t max_len) {
@@ -322,9 +362,17 @@ sgr_len(const uint8_t *p, const uint8_t *end)
 }
 
 // big5_to_utf8_n that merges dual-color characters (a DBCS split by SGR)
-// into SGR 66, like big5uao.DecodeSGR66. Not in place.
-char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8,
-                           size_t max_len) {
+// into SGR 66, like big5uao.DecodeSGR66; with escapes, a byte that does not
+// lead a Big5-UAO character is escaped (put_escape, counted in *bad), as
+// big5uao.Split, else as before. Not in place.
+static char *
+big5_sgr66_esc(const char *big5, size_t src_len, char *utf8, size_t max_len,
+               int escapes, int *bad)
+{
+    int nbad = 0;
+
+    if (bad)
+        *bad = 0;
     if (!big5 || !utf8 || max_len == 0)
         return utf8;
     if (big5 == utf8) {
@@ -361,6 +409,18 @@ char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8,
         while ((n = sgr_len(q, end))) {
             q += n;
             nsgr++;
+        }
+        if (escapes) {
+            uint16_t b5 = q < end ? (uint16_t)((p[0] << 8) | *q) : 0;
+            uint16_t u = q < end && *q >= 0x40 ? b2u_table[b5] : 0;
+            if (u == 0 || u == b5) {
+                char esc[4];
+                PUT(esc, put_escape(esc, *p));
+                nbad++;
+                p++;
+                prev_sgr = 0;
+                continue;
+            }
         }
         if (q >= end)
             break;  // a dangling lead byte
@@ -400,7 +460,19 @@ char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8,
 done:
 #undef PUT
     utf8[out] = '\0';
+    if (bad)
+        *bad = nbad;
     return utf8;
+}
+
+char *big5_sgr66_to_utf8_n(const char *big5, size_t src_len, char *utf8,
+                           size_t max_len) {
+    return big5_sgr66_esc(big5, src_len, utf8, max_len, 0, NULL);
+}
+
+char *big5_to_service_n(const char *big5, size_t src_len, char *utf8,
+                        size_t max_len, int *bad) {
+    return big5_sgr66_esc(big5, src_len, utf8, max_len, 1, bad);
 }
 
 #ifdef _TEST_MAIN_

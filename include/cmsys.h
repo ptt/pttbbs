@@ -250,19 +250,26 @@ static inline char *conv_same_storage(const char *src, char *dst, size_t sz) {
 #  define storage_to_mb_n(src, slen, dst, dlen) conv_same_storage((src), (dst), (dlen))
 #endif
 
-/* Strings exchanged with services (nest.svc, etc) are always UTF-8. */
+/* Strings exchanged with services (nest.svc, etc) are always UTF-8. Bytes
+ * that are not Big5-UAO are kept as escapes (big5_to_service_n), which the
+ * services log; dual-color characters are sent as SGR 66. The UTF-8 can
+ * take 4 times the bytes of the Big5. */
 #if MB_IS_BIG5
-#  define MB_TO_SERVICE(src, dst, sz) big5_to_utf8((src), (dst), (sz))
-#  define SERVICE_TO_MB(src, dst, sz) utf8_to_big5((src), (dst), (sz))
+#  define MB_TO_SERVICE(src, dst, sz) big5_to_service_n((src), (size_t)-1, (dst), (sz), NULL)
+#  define SERVICE_TO_MB(src, dst, sz) service_to_big5_n((src), (size_t)-1, (dst), (sz))
 #else
 #  define MB_TO_SERVICE(src, dst, sz) conv_same_storage((src), (dst), (sz))
 #  define SERVICE_TO_MB(src, dst, sz) conv_same_storage((src), (dst), (sz))
 #endif
 #if STORAGE_IS_BIG5
-/* Files may carry dual-color characters: sent as SGR 66. */
-#  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) big5_sgr66_to_utf8_n((src), (slen), (dst), (dlen))
+#  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) big5_to_service_n((src), (slen), (dst), (dlen), NULL)
 #else
 #  define STORAGE_TO_SERVICE_N(src, slen, dst, dlen) conv_same_storage((src), (dst), (dlen))
+#endif
+#if STORAGE_IS_BIG5
+#  define SERVICE_TO_STORAGE_N(src, slen, dst, dlen) service_to_big5_n((src), (slen), (dst), (dlen))
+#else
+#  define SERVICE_TO_STORAGE_N(src, slen, dst, dlen) conv_same_storage((src), (dst), (dlen))
 #endif
 
 #if NEED_STORAGE_CONV
