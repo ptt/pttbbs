@@ -64,10 +64,10 @@ func TestGetCached(t *testing.T) {
 		}
 		return r.Words, inline
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.1.A", "a"), []byte("hello")); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.1.A", "a"), []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "b"), []byte("hello")); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.2.A", "b"), []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
 	w1, _ := get("M.1.A")
@@ -83,7 +83,7 @@ func TestGetCached(t *testing.T) {
 	}
 	// Too big for this cache: as GET.
 	big := make([]byte, 200)
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.3.A", "c"), big); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.3.A", "c"), big); err != nil {
 		t.Fatal(err)
 	}
 	if w, data := get("M.3.A"); w[0] != "200" || len(data) != 200 {

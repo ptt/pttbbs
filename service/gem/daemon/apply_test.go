@@ -13,8 +13,7 @@ import (
 
 func TestApplyProtocol(t *testing.T) {
 	c, home := start(t, storage.Limits{})
-	h := hdr("M.1.A", "nul")
-	if _, err := c.Simple("ADD file Test . -1 3", append(h[:], "a\x00b"...)); err != nil {
+	if _, err := c.Simple(addLine("ADD file Test . -1", meta("M.1.A", "nul"), []byte("a\x00b"))); err != nil {
 		t.Fatal(err)
 	}
 	w, err := c.Simple("BACKUP before")

@@ -126,12 +126,12 @@ func (c *Client) List(board string, path []string, offset, limit int) (*Listing,
 		Files: uint64(r.Int(2)), Dirs: uint64(r.Int(3)), Links: uint64(r.Int(4)),
 		Missing: uint64(r.Int(5)), Bytes: uint64(r.Int(6)), Depth: uint64(r.Int(7)),
 	}}
-	buf := make([]byte, protocol.RecordSize)
 	for i := int64(0); i < r.Int(1); i++ {
-		if _, err := io.ReadFull(r.R, buf); err != nil {
+		rec, err := protocol.ReadRecord(r.R)
+		if err != nil {
 			return nil, err
 		}
-		l.Records = append(l.Records, protocol.Decode(buf))
+		l.Records = append(l.Records, rec)
 	}
 	return l, nil
 }
@@ -155,25 +155,24 @@ func (c *Client) Entry(board string, path []string, index int, name string) (pro
 		return protocol.Record{}, -1, "", err
 	}
 	defer r.Close()
-	buf := make([]byte, protocol.RecordSize+int(r.Int(1)))
-	if _, err := io.ReadFull(r.R, buf); err != nil {
+	rec, err := protocol.ReadRecord(r.R)
+	if err != nil {
 		return protocol.Record{}, -1, "", err
 	}
-	return protocol.Decode(buf), int(r.Int(0)), string(buf[protocol.RecordSize:]), nil
+	target := make([]byte, r.Int(1))
+	if _, err := io.ReadFull(r.R, target); err != nil {
+		return protocol.Record{}, -1, "", err
+	}
+	return rec, int(r.Int(0)), string(target), nil
 }
 
-func readRecord(r *Reply) (protocol.Record, error) {
-	buf := make([]byte, protocol.RecordSize)
-	if _, err := io.ReadFull(r.R, buf); err != nil {
-		return protocol.Record{}, err
-	}
-	return protocol.Decode(buf), nil
-}
+func readRecord(r *Reply) (protocol.Record, error) { return protocol.ReadRecord(r.R) }
 
 // Add adds an entry of kind (file, dir, link) at pos; data is the content
 // or the link target.
-func (c *Client) Add(kind, board string, path []string, pos int, h storage.Header, data []byte) (protocol.Record, int, error) {
-	r, err := c.Do(fmt.Sprintf("ADD %s %s %s %d %d", kind, board, protocol.Path(path), pos, len(data)), h[:], data)
+func (c *Client) Add(kind, board string, path []string, pos int, m storage.Meta, data []byte) (protocol.Record, int, error) {
+	meta := protocol.AppendMeta(nil, &m)
+	r, err := c.Do(fmt.Sprintf("ADD %s %s %s %d %d %d", kind, board, protocol.Path(path), pos, len(meta), len(data)), meta, data)
 	if err != nil {
 		return protocol.Record{}, -1, err
 	}
@@ -182,14 +181,24 @@ func (c *Client) Add(kind, board string, path []string, pos int, h storage.Heade
 	return rec, int(r.Int(0)), err
 }
 
-// CopyOrMove sends COPY or MOVE (cmd); h nil keeps the source's header.
-func (c *Client) CopyOrMove(cmd string, src storage.Ref, board string, path []string, pos int, h *storage.Header) (protocol.Record, int, error) {
-	with := 0
-	var payload [][]byte
-	if h != nil {
-		with = 1
-		payload = append(payload, h[:])
+// SetHeader sets the fields of an entry (SET_HEADER).
+func (c *Client) SetHeader(board string, path []string, index int, name string, m storage.Meta) (protocol.Record, error) {
+	meta := protocol.AppendMeta(nil, &m)
+	r, err := c.Do(fmt.Sprintf("SET_HEADER %s %s %d %s %d", board, protocol.Path(path), index, name, len(meta)), meta)
+	if err != nil {
+		return protocol.Record{}, err
 	}
+	defer r.Close()
+	return readRecord(r)
+}
+
+// CopyOrMove sends COPY or MOVE (cmd); m nil keeps the source's fields.
+func (c *Client) CopyOrMove(cmd string, src storage.Ref, board string, path []string, pos int, m *storage.Meta) (protocol.Record, int, error) {
+	var meta []byte
+	if m != nil {
+		meta = protocol.AppendMeta(nil, m)
+	}
+	with, payload := len(meta), [][]byte{meta}
 	r, err := c.Do(fmt.Sprintf("%s %s %s %d %s %s %s %d %d", cmd, src.Root, protocol.Path(src.Path), src.Index, src.Name,
 		board, protocol.Path(path), pos, with), payload...)
 	if err != nil {

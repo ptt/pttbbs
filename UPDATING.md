@@ -16,6 +16,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(gem): Speak UTF-8
+
+**gem.svc 的協定改成 UTF-8，要和 mbbsd、工具一起換**
+
+gem.svc 的指令與回覆（`ADD`、`SET_HEADER`、`PUT`、`COPY`/`MOVE`、`GET`、`LIST`、
+`ENTRY` 的紀錄）改成 UTF-8，和 nest.svc、mailbox.svc 一樣；轉換改由 C client
+（`common/bbs/gem.c`）做，mbbsd 的 `gem_entry_t` 不變。`RENDER`、`INDEX`、
+`GET_CACHED` 仍是站台的編碼。db 不用轉換。
+
+> - 新舊版的 gem.svc 與 mbbsd、`gem.ctl` 及其他連 libcmbbs 的工具互不相容：請關站後
+>   一起換上新版再開站。
+
+---
 ## feat(chat): Merge talk into chat messages
 
 **chat: 水球改叫聊天訊息 (chatmsg)，ipc.svc、content.svc 與 mbbsd 要一起更新**

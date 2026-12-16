@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"pttbbs/fhdr"
 	"pttbbs/filecache"
 	"pttbbs/gem/convspec"
 	"pttbbs/gem/legacy"
@@ -227,13 +230,15 @@ func (q *request) logEscaped(what string) {
 		strings.Join(q.args[:min(len(q.args), 4)], " "), what)
 }
 
-// content is a content a client sent in the storage encoding, in UTF-8.
-func (q *request) content(c storage.Codec, data []byte) []byte {
-	out, escaped := c.EscapeContent(data)
-	if escaped {
+// content checks a content a client sent (UTF-8).
+func (q *request) content(data []byte) ([]byte, error) {
+	if !utf8.Valid(data) {
+		return nil, storage.ErrEncoding
+	}
+	if fhdr.Escaped(string(data)) {
 		q.logEscaped("content")
 	}
-	return out
+	return data, nil
 }
 
 func escapeText(c storage.Codec, s string) string {
@@ -276,10 +281,24 @@ func (q *request) payload(n int) ([]byte, error) {
 	return b, err
 }
 
-func (q *request) header() (storage.Header, error) {
-	var h storage.Header
-	_, err := io.ReadFull(q.r, h[:])
-	return h, err
+// meta reads a meta of n bytes (protocol.ReadMeta).
+func (q *request) meta(n int) (storage.Meta, error) {
+	if n < protocol.MetaFixed || n > protocol.MaxMeta {
+		return storage.Meta{}, badRequest("meta %d", n)
+	}
+	b, err := q.payload(n)
+	if err != nil {
+		return storage.Meta{}, err
+	}
+	r := bytes.NewReader(b)
+	m, err := protocol.ReadMeta(r)
+	if err == nil && r.Len() != 0 {
+		err = badRequest("meta %d: %d bytes left", n, r.Len())
+	}
+	if err == nil && (fhdr.Escaped(m.Owner) || fhdr.Escaped(m.Title) || fhdr.Escaped(m.Date)) {
+		q.logEscaped("meta")
+	}
+	return m, err
 }
 
 func badRequest(format string, args ...any) error {
@@ -531,14 +550,14 @@ func (s *Server) dispatch(q *request) error {
 		}
 		t := l.Totals
 		q.ok("%d %d %d %d %d %d %d %d", len(l.Entries), len(ents), t.Files, t.Dirs, t.Links, t.Missing, t.Bytes, t.Depth)
-		buf := make([]byte, 0, protocol.RecordSize)
+		buf := make([]byte, 0, 256)
 		for i := range ents {
 			rec := s.record(board, path, &ents[i])
 			// The top of a trash: who deleted each entry, and when, in
 			// place of its owner and time (see TRASH for the rest).
 			if infos != nil {
 				ti := &infos[offset+i]
-				rec.Header.SetOwner(ti.By)
+				rec.Meta.Owner = ti.By
 				rec.Mtime = ti.At
 			}
 			q.w.Write(rec.Append(buf[:0]))
@@ -588,6 +607,7 @@ func (s *Server) dispatch(q *request) error {
 			if err != nil {
 				return err
 			}
+			data, _ = s.cfg.Codec.EscapeContent(data)
 			q.ok("%d %d", len(data), mtime)
 			q.w.Write(data)
 			return nil
@@ -596,7 +616,6 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		data = s.cfg.Codec.EncodeContent(data)
 		q.ok("%d %d", len(data), e.Mtime)
 		q.w.Write(data)
 		return nil
@@ -621,10 +640,10 @@ func (s *Server) dispatch(q *request) error {
 		return s.getCached(q, rf, role)
 
 	case "ADD":
-		// ADD <file|dir> <root> <path> <pos> <bytes>\n<header><content>
+		// ADD <file|dir> <root> <path> <pos> <meta bytes> <bytes>\n<meta><content>
 		// (no links, see RESOLVE_LINKS)
-		//   -> OK <index>\n<record>. An empty name in the header is made up.
-		a, err := q.need(5, "ADD <file|dir> <root> <path> <pos> <bytes>")
+		//   -> OK <index>\n<record>. An empty name in the meta is made up.
+		a, err := q.need(6, "ADD <file|dir> <root> <path> <pos> <meta bytes> <bytes>")
 		if err != nil {
 			return err
 		}
@@ -636,11 +655,15 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		n, err := atoi(a[4])
+		mn, err := atoi(a[4])
 		if err != nil {
 			return err
 		}
-		h, err := q.header()
+		n, err := atoi(a[5])
+		if err != nil {
+			return err
+		}
+		m, err := q.meta(mn)
 		if err != nil {
 			return err
 		}
@@ -648,18 +671,17 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
+		if data, err = q.content(data); err != nil {
+			return err
+		}
 		if err := s.ensureTop(board, path); err != nil {
 			return err
 		}
 		var e storage.Entry
 		var at int
-		var m storage.Meta
-		if m.SetFromHeader(&h, s.cfg.Codec) {
-			q.logEscaped("header")
-		}
 		switch strings.ToLower(a[0]) {
 		case "file":
-			e, at, err = s.st.AddFile(board, path, pos, m, q.content(s.cfg.Codec, data))
+			e, at, err = s.st.AddFile(board, path, pos, m, data)
 		case "dir":
 			e, at, err = s.st.AddDir(board, path, pos, m)
 		default:
@@ -669,7 +691,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%d", at)
-		rec := protocol.FromEntry(&e, s.cfg.Codec)
+		rec := protocol.FromEntry(&e)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -695,8 +717,8 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 
 	case "SET_HEADER":
-		// SET_HEADER <root> <path> <index> <name>\n<header> -> OK\n<record>
-		a, err := q.need(4, "SET_HEADER <root> <path> <index> <name>")
+		// SET_HEADER <root> <path> <index> <name> <meta bytes>\n<meta> -> OK\n<record>
+		a, err := q.need(5, "SET_HEADER <root> <path> <index> <name> <meta bytes>")
 		if err != nil {
 			return err
 		}
@@ -704,21 +726,23 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		h, err := q.header()
+		mn, err := atoi(a[4])
+		if err != nil {
+			return err
+		}
+		sent, err := q.meta(mn)
 		if err != nil {
 			return err
 		}
 		e, err := s.st.SetHeader(rf, func(m *storage.Meta) error {
-			if m.SetFromHeader(&h, s.cfg.Codec) {
-				q.logEscaped("header")
-			}
+			m.SetFrom(&sent, s.cfg.Codec)
 			return nil
 		})
 		if err != nil {
 			return err
 		}
 		q.ok("")
-		rec := protocol.FromEntry(&e, s.cfg.Codec)
+		rec := protocol.FromEntry(&e)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -740,14 +764,17 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		if ok, err := s.writeLink(rf, data); ok || err != nil {
+		if data, err = q.content(data); err != nil {
+			return err
+		}
+		if ok, err := s.writeLink(rf, s.cfg.Codec.EncodeContent(data)); ok || err != nil {
 			if err != nil {
 				return err
 			}
 			q.ok("")
 			return nil
 		}
-		if _, err := s.st.PutFile(rf, q.content(s.cfg.Codec, data)); err != nil {
+		if _, err := s.st.PutFile(rf, data); err != nil {
 			return err
 		}
 		q.ok("")
@@ -791,10 +818,10 @@ func (s *Server) dispatch(q *request) error {
 		return nil
 
 	case "COPY", "MOVE":
-		// COPY|MOVE <root> <path> <index> <name> <to_root> <to_path> <pos> <with_header>\n[<header>]
+		// COPY|MOVE <root> <path> <index> <name> <to_root> <to_path> <pos> <meta bytes>\n[<meta>]
 		//   -> OK <index>\n<record>. COPY of a directory shares it (copy on
-		//   write); with_header 0 keeps the header of the source.
-		a, err := q.need(8, cmd+" <root> <path> <index> <name> <to_root> <to_path> <pos> <with_header>")
+		//   write); meta bytes 0 keeps the fields of the source.
+		a, err := q.need(8, cmd+" <root> <path> <index> <name> <to_root> <to_path> <pos> <meta bytes>")
 		if err != nil {
 			return err
 		}
@@ -814,19 +841,21 @@ func (s *Server) dispatch(q *request) error {
 		if err != nil {
 			return err
 		}
-		// The fields of the source, changed by the header given (its name
+		// The fields of the source, changed by the meta given (its name
 		// too: empty makes one up).
 		var update func(m *storage.Meta) error
-		if a[7] == "1" {
-			h, err := q.header()
+		mn, err := atoi(a[7])
+		if err != nil {
+			return err
+		}
+		if mn != 0 {
+			sent, err := q.meta(mn)
 			if err != nil {
 				return err
 			}
 			update = func(m *storage.Meta) error {
-				if m.SetFromHeader(&h, s.cfg.Codec) {
-					q.logEscaped("header")
-				}
-				m.Name = h.Filename()
+				m.SetFrom(&sent, s.cfg.Codec)
+				m.Name = sent.Name
 				return nil
 			}
 		}
@@ -853,7 +882,8 @@ func (s *Server) dispatch(q *request) error {
 					}
 				}
 				// A file of BBSHOME: imported, as a file.
-				e, at, err = s.st.AddFile(dboard, dpath, pos, m, q.content(s.cfg.Codec, data))
+				data, _ = s.cfg.Codec.EscapeContent(data)
+				e, at, err = s.st.AddFile(dboard, dpath, pos, m, data)
 			} else {
 				e, at, err = s.st.Copy(rf, dboard, dpath, pos, update)
 			}
@@ -864,7 +894,7 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		q.ok("%d", at)
-		rec := protocol.FromEntry(&e, s.cfg.Codec)
+		rec := protocol.FromEntry(&e)
 		q.w.Write(rec.Append(nil))
 		return nil
 
@@ -928,6 +958,9 @@ func (s *Server) dispatch(q *request) error {
 			return err
 		}
 		reason := strings.Join(a[2:], " ")
+		if !utf8.ValidString(reason) {
+			return storage.ErrEncoding
+		}
 		if err := s.st.LockRoot(root, a[1], reason); err != nil {
 			return err
 		}
@@ -1162,7 +1195,7 @@ func (s *Server) dispatch(q *request) error {
 				by = "-"
 			}
 			fmt.Fprintf(q.w, "%s %s %d %s %d %s %s\t%s\n", e.Name(), e.Kind, ti.At, by, ti.Index,
-				ti.Name, protocol.Path(ti.Path), oneLine(string(s.cfg.Codec.EncodeText(e.Meta.Title, len(e.Meta.Title)*2))))
+				ti.Name, protocol.Path(ti.Path), oneLine(e.Meta.Title))
 		}
 		return nil
 

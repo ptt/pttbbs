@@ -54,29 +54,18 @@ func TestMetaHeader(t *testing.T) {
 	// A title fileheader_t cannot hold stays whole when another field
 	// changes, and is taken when the title changes.
 	long := Meta{Name: "D1", Title: strings.Repeat("長", 40) + "∮"}
-	h = long.Header(c)
-	h.SetFilemode(FileBM)
+	// What a client shows of it: the title cut to fileheader_t.
+	sent := ImportMeta(func() *Header { h := long.Header(c); return &h }(), c)
+	sent.Filemode = FileBM
 	n := long
-	if n.SetFromHeader(&h, c) {
-		t.Fatal("escaped")
-	}
+	n.SetFrom(&sent, c)
 	if n.Title != long.Title || n.Filemode != FileBM {
 		t.Fatalf("kept %q %x", n.Title, n.Filemode)
 	}
-	h.SetTitle([]byte("new"))
-	h.SetFilename("")
-	if n.SetFromHeader(&h, c) {
-		t.Fatal("escaped")
-	}
+	sent.Title, sent.Name = "new", ""
+	n.SetFrom(&sent, c)
 	if n.Title != "new" || n.Name != "D1" {
 		t.Fatalf("taken %q %q", n.Title, n.Name)
-	}
-	// A client's UTF-8 to a Big5 site is kept as it was sent: escapes for
-	// what is not Big5.
-	h.SetTitle([]byte("新"))
-	h.SetFilemode(0)
-	if !n.SetFromHeader(&h, c) || !fhdr.Escaped(n.Title) || string(c.EncodeText(n.Title, 63)) != "新" {
-		t.Fatalf("utf8 title: %q", n.Title)
 	}
 	if d := RenderDIR([]Entry{{Meta: m}, {Meta: long}}, c); len(d) != 2*HeaderSize ||
 		string(fhdr.Field(d[HeaderSize:], 0, fhdr.FilenameLen)) != "D1" {
@@ -211,6 +200,37 @@ func TestUpgradeUTF8(t *testing.T) {
 	verifyOK(t, s)
 }
 
+// A run that stopped goes on where it was: the tops it finished are not
+// read again, and the marks are gone once it is done.
+func TestUpgradeResume(t *testing.T) {
+	dir := t.TempDir() + "/gem.pebble"
+	s := must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8}))
+	big5 := []byte("\xa4\xa4\xa4\xe5\n") // 中文
+	for _, r := range []string{"board:A", "board:B"} {
+		must0(s.CreateRoot(r))
+		must2(s.AddFile(r, nil, -1, hdr("M.1.A", "t"), big5))
+	}
+	downgrade(t, s, "big5")
+	s.Close()
+	s = must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8, Upgrade: true}))
+	defer s.Close()
+	// As if a run had stopped after board:B.
+	must0(upgradeResume{s}.Finish("board:B", nil))
+	st := must(Upgrade(s, UpgradeOptions{}))
+	if st.Contents.Changed != 1 {
+		t.Fatalf("stats %s", st)
+	}
+	if data, _ := must2(s.ReadFile("board:A", nil, -1, "M.1.A")); string(data) != "中文\n" {
+		t.Fatalf("A %q", data)
+	}
+	if data, _ := must2(s.ReadFile("board:B", nil, -1, "M.1.A")); string(data) != string(big5) {
+		t.Fatalf("B read again: %q", data)
+	}
+	if _, ok := (upgradeResume{s}).Finished("board:A"); ok {
+		t.Fatal("marks left")
+	}
+}
+
 // Published: the time in the name of a .DIR entry, else its modified
 // time, else unknown (its date as it was is listed); new entries now.
 func TestPublished(t *testing.T) {
@@ -241,39 +261,8 @@ func TestPublished(t *testing.T) {
 	}
 	// A change by a client keeps it.
 	got := must(s.SetHeader(Ref{Root: "board:Test", Index: -1, Name: "M.1.A"},
-		func(m *Meta) error { h := m.Header(c); h.SetTitle([]byte("new")); m.SetFromHeader(&h, c); return nil }))
+		func(m *Meta) error { sent := Meta{Title: "new"}; m.SetFrom(&sent, c); return nil }))
 	if got.Meta.Published != e.Meta.Published || got.Meta.Title != "new" {
 		t.Errorf("changed %+v", got.Meta)
-	}
-}
-
-// A run that stopped goes on where it was: the tops it finished are not
-// read again, and the marks are gone once it is done.
-func TestUpgradeResume(t *testing.T) {
-	dir := t.TempDir() + "/gem.pebble"
-	s := must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8}))
-	big5 := []byte("\xa4\xa4\xa4\xe5\n") // 中文
-	for _, r := range []string{"board:A", "board:B"} {
-		must0(s.CreateRoot(r))
-		must2(s.AddFile(r, nil, -1, hdr("M.1.A", "t"), big5))
-	}
-	downgrade(t, s, "big5")
-	s.Close()
-	s = must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8, Upgrade: true}))
-	defer s.Close()
-	// As if a run had stopped after board:B.
-	must0(upgradeResume{s}.Finish("board:B", nil))
-	st := must(Upgrade(s, UpgradeOptions{}))
-	if st.Contents.Changed != 1 {
-		t.Fatalf("stats %s", st)
-	}
-	if data, _ := must2(s.ReadFile("board:A", nil, -1, "M.1.A")); string(data) != "中文\n" {
-		t.Fatalf("A %q", data)
-	}
-	if data, _ := must2(s.ReadFile("board:B", nil, -1, "M.1.A")); string(data) != string(big5) {
-		t.Fatalf("B read again: %q", data)
-	}
-	if _, ok := (upgradeResume{s}).Finished("board:A"); ok {
-		t.Fatal("marks left")
 	}
 }

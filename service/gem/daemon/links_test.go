@@ -42,7 +42,7 @@ func TestLinks(t *testing.T) {
 	for _, r := range []string{"Note", "Other"} {
 		c.Simple("CREATE_ROOT " + r)
 		for _, n := range []string{"W", "E"} {
-			if _, _, err := c.Add("file", r, nil, -1, hdr(n, "screen "+n), []byte("in gem")); err != nil {
+			if _, _, err := c.Add("file", r, nil, -1, meta(n, "screen "+n), []byte("in gem")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -94,8 +94,8 @@ func TestLinks(t *testing.T) {
 	if _, err := c.Simple("COPY Note . -1 W Other . -1 0"); code(err) != "bbs_gem_already_exists" {
 		t.Fatalf("COPY over a name: %v", err)
 	}
-	h := hdr("W2", "copy")
-	if _, _, err := c.CopyOrMove("COPY", storage.Ref{Root: "board:Note", Index: -1, Name: "W"}, "Other", nil, -1, &h); err != nil {
+	m := meta("W2", "copy")
+	if _, _, err := c.CopyOrMove("COPY", storage.Ref{Root: "board:Note", Index: -1, Name: "W"}, "Other", nil, -1, &m); err != nil {
 		t.Fatal(err)
 	}
 	if e, _, _ := st.Stat("board:Other", nil, -1, "W2"); e.Kind != storage.KindFile {
@@ -142,7 +142,7 @@ func TestImportAttach(t *testing.T) {
 	if err != nil || len(l.Records) != 1 || l.Records[0].Kind != storage.KindDir {
 		t.Fatalf("LIST: %+v %v", l, err)
 	}
-	name := l.Records[0].Header.Filename()
+	name := l.Records[0].Meta.Name
 	if got, err := c.Get("Note", []string{name}, -1, "M.1.A.ABC"); err != nil || string(got) != "hello" {
 		t.Fatalf("GET = %q %v", got, err)
 	}

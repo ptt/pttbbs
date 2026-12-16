@@ -175,11 +175,10 @@ func splitEntry(s string) ([]string, string, error) {
 	return p[:len(p)-1], p[len(p)-1], nil
 }
 
-// gem.svc talks in the encodings of the BBS: contents in the storage
-// encoding (storageBig5), fileheader_t in the memory encoding (mbBig5); the
-// terminal takes Big5 or UTF-8 (termBig5, svcctl.TermIsBig5). Text is
-// converted only when they differ. What gem.ctl reads from a database
-// itself is UTF-8 (utf8ToTerm); siteCodec writes it as the BBS has it.
+// gem.svc talks UTF-8 but for renders (INDEX: the storage encoding,
+// storageBig5); the terminal takes Big5 or UTF-8 (termBig5,
+// svcctl.TermIsBig5). Text is converted only when they differ (utf8ToTerm);
+// siteCodec writes it as the BBS has it.
 var (
 	storageBig5 = bbs.StorageIsBig5()
 	mbBig5      = bbs.MBIsBig5()
@@ -212,16 +211,13 @@ func textFromTerm(s string, big5 bool) []byte {
 // toTerm converts a content (storage encoding) for the terminal.
 func toTerm(b []byte) string { return textToTerm(b, storageBig5) }
 
-// hdrToTerm converts a field of fileheader_t for the terminal.
-func hdrToTerm(b []byte) string { return textToTerm(b, mbBig5) }
-
-// hdrFromTerm converts what was typed into a field of fileheader_t.
-func hdrFromTerm(s string) []byte { return textFromTerm(s, mbBig5) }
+// utf8FromTerm converts what was typed into UTF-8.
+func utf8FromTerm(s string) string { return string(textFromTerm(s, false)) }
 
 // utf8ToTerm converts text kept in a database for the terminal.
 func utf8ToTerm(s string) string { return textToTerm([]byte(s), false) }
 
-func title(h *storage.Header) string { return hdrToTerm(h.Title()) }
+func title(m *storage.Meta) string { return utf8ToTerm(m.Title) }
 
 // homeRelative returns target ("~/..." for BBSHOME, absolute, or relative
 // to where gem.ctl runs, usually BBSHOME) relative to BBSHOME.
@@ -364,7 +360,7 @@ func run() int {
 				size = fmt.Sprintf("%d/%d", r.Nodes, r.Bytes)
 			}
 			flags := ""
-			if m := r.Header.Filemode(); m&storage.FileHide != 0 {
+			if m := r.Meta.Filemode; m&storage.FileHide != 0 {
 				flags += "H"
 			} else if m&storage.FileBM != 0 {
 				flags += "B"
@@ -372,7 +368,7 @@ func run() int {
 			target := ""
 			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing ||
 				(r.Kind == storage.KindFile && found < l.Totals.Links) {
-				if _, _, tg, err := cl.Entry(args[0], path, i, r.Header.Filename()); err == nil && tg != "" {
+				if _, _, tg, err := cl.Entry(args[0], path, i, r.Meta.Name); err == nil && tg != "" {
 					target = " -> " + tg
 					if r.Kind == storage.KindFile {
 						kind = storage.KindLink.String()
@@ -380,7 +376,7 @@ func run() int {
 					}
 				}
 			}
-			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Header.Filename(), flags, size, r.Header.Owner(), title(&r.Header), target)
+			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Meta.Name, flags, size, utf8ToTerm(r.Meta.Owner), title(&r.Meta), target)
 		}
 		t := l.Totals
 		fmt.Printf("total: %d entries; below: files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d\n",
@@ -416,7 +412,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		os.Stdout.Write(data)
+		os.Stdout.Write(siteCodec.EncodeContent(data)) // as the BBS has it
 
 	case "import":
 		fs := flag.NewFlagSet("import", flag.ExitOnError)
@@ -505,18 +501,16 @@ func run() int {
 		if !need(3) {
 			return 2
 		}
-		var h storage.Header
-		h.SetTitle(hdrFromTerm(args[2]))
-		h.SetOwner("SYSOP")
+		m := storage.Meta{Title: utf8FromTerm(args[2]), Owner: "SYSOP"}
 		path, err := storage.SplitPath(args[1])
 		if err != nil {
 			return fail(err)
 		}
-		rec, at, err := cl.Add("dir", args[0], path, -1, h, nil)
+		rec, at, err := cl.Add("dir", args[0], path, -1, m, nil)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Filename())
+		fmt.Printf("%d %s\n", at, rec.Meta.Name)
 
 	case "add":
 		// A file with the content of a file (or stdin), kept as given.
@@ -539,19 +533,17 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		var h storage.Header
-		h.SetFilename(*name)
-		h.SetTitle(hdrFromTerm(a[2]))
-		h.SetOwner(*owner)
+		m := storage.Meta{Name: *name, Title: utf8FromTerm(a[2]), Owner: *owner}
 		path, err := storage.SplitPath(a[1])
 		if err != nil {
 			return fail(err)
 		}
-		rec, at, err := cl.Add("file", a[0], path, -1, h, data)
+		data, _ = siteCodec.EscapeContent(data)
+		rec, at, err := cl.Add("file", a[0], path, -1, m, data)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Filename())
+		fmt.Printf("%d %s\n", at, rec.Meta.Name)
 
 	case "cp", "mv":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -567,15 +559,15 @@ func run() int {
 			return fail(err)
 		}
 		src := storage.Ref{Root: a[0], Path: path, Index: -1, Name: name}
-		var hp *storage.Header
+		var mp *storage.Meta
 		if *newName != "" {
 			rec, _, _, err := cl.Entry(a[0], path, -1, name)
 			if err != nil {
 				return fail(err)
 			}
-			h := rec.Header
-			h.SetFilename(*newName)
-			hp = &h
+			m := rec.Meta
+			m.Name = *newName
+			mp = &m
 		}
 		verb := "COPY"
 		if cmd == "mv" {
@@ -585,11 +577,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		rec, at, err := cl.CopyOrMove(verb, src, a[2], to, -1, hp)
+		rec, at, err := cl.CopyOrMove(verb, src, a[2], to, -1, mp)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%d %s\n", at, rec.Header.Filename())
+		fmt.Printf("%d %s\n", at, rec.Meta.Name)
 
 	case "link":
 		// The board must allow the target ([board] links of gem.svc.conf).
@@ -623,13 +615,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		h := rec.Header
-		h.SetTitle(hdrFromTerm(args[2]))
-		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
-		if err != nil {
+		m := rec.Meta
+		m.Title = utf8FromTerm(args[2])
+		if _, err := cl.SetHeader(args[0], path, -1, name, m); err != nil {
 			return fail(err)
 		}
-		r.Close()
 
 	case "rename":
 		// Keeps the place, header and content; only the name changes.
@@ -644,13 +634,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		h := rec.Header
-		h.SetFilename(args[2])
-		r, err := cl.Do(fmt.Sprintf("SET_HEADER %s %s -1 %s", args[0], protocol.Path(path), name), h[:])
-		if err != nil {
+		m := rec.Meta
+		m.Name = args[2]
+		if _, err := cl.SetHeader(args[0], path, -1, name, m); err != nil {
 			return fail(err)
 		}
-		r.Close()
 
 	case "rm":
 		if !need(2) {
@@ -700,7 +688,7 @@ func run() int {
 			head, title, _ := strings.Cut(l, "\t")
 			f := strings.Fields(head)
 			if len(f) != 7 {
-				fmt.Println(hdrToTerm([]byte(l)))
+				fmt.Println(utf8ToTerm(l))
 				continue
 			}
 			var at int64
@@ -710,7 +698,7 @@ func run() int {
 				from = f[5]
 			}
 			fmt.Printf("%-22s %-5s %s %-12s #%-4s %-24s %s\n", f[0], f[1],
-				time.Unix(at, 0).Format("2006-01-02 15:04"), f[3], f[4], from, hdrToTerm([]byte(title)))
+				time.Unix(at, 0).Format("2006-01-02 15:04"), f[3], f[4], from, utf8ToTerm(title))
 		}
 
 	case "restore":

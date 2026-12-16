@@ -106,34 +106,29 @@ func (m *Meta) setNumbers(h *Header) {
 	m.Comments = h.Comments()
 }
 
-// SetFromHeader takes what a client gives in h (all but an empty name);
-// bytes that are not text are kept as escapes (escaped tells). A text it
-// gives as Header renders it is kept, so that a title longer than
-// fileheader_t (or with what Big5 lacks) is not cut by a change of
-// another field.
-func (m *Meta) SetFromHeader(h *Header, c Codec) (escaped bool) {
-	out := *m
-	if n := h.Filename(); n != "" {
-		out.Name = n
+// SetFrom takes what a client gives in sent (all but an empty name). A
+// text it gives as Header renders the kept one is kept, so that a title
+// longer than fileheader_t (or with what Big5 lacks) is not cut by a
+// change of another field.
+func (m *Meta) SetFrom(sent *Meta, c Codec) {
+	out := *sent
+	out.Published = m.Published // not the client's
+	if out.Name == "" {
+		out.Name = m.Name
 	}
 	for _, f := range []struct {
-		s *string
-		b []byte
-		n int
+		kept, sent *string
+		n          int
 	}{
-		{&out.Owner, []byte(h.Owner()), fhdr.OwnerLen - 1},
-		{&out.Title, h.Title(), fhdr.TitleLen - 1},
-		{&out.Date, []byte(h.Date()), fhdr.DateLen - 1},
+		{&m.Owner, &out.Owner, fhdr.OwnerLen - 1},
+		{&m.Title, &out.Title, fhdr.TitleLen - 1},
+		{&m.Date, &out.Date, fhdr.DateLen - 1},
 	} {
-		if bytes.Equal(c.EncodeText(*f.s, f.n), f.b) {
-			continue
+		if *f.sent != *f.kept && bytes.Equal(c.EncodeText(*f.kept, f.n), c.EncodeText(*f.sent, f.n)) {
+			*f.sent = *f.kept
 		}
-		s, e := c.EscapeText(f.b)
-		*f.s, escaped = s, escaped || e
 	}
-	out.setNumbers(h)
 	*m = out
-	return escaped
 }
 
 // Header renders the fileheader_t of m in the memory encoding of c, as

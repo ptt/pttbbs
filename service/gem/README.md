@@ -85,19 +85,17 @@ again.
 
 Titles, owners and contents are kept in UTF-8, as Lemmy serves them and as
 mailbox.svc and nest.svc keep mails and posts; a character split by an ANSI
-color (two colors) becomes SGR 66. gem.svc talks to mbbsd and the tools in
-the encodings of the BBS (`fhdr.Codec`, shared with mailbox.svc and
-nest.svc): contents in the
-storage encoding, `fileheader_t` in the memory encoding (Big5-UAO by
-default), converted on the way in (`ADD`, `PUT`, `SET_HEADER`, imports)
-and out (`LIST`, `GET`, `INDEX`, `RENDER`, exports; `?` for what Big5-UAO
-lacks). The protocol and the C client are unchanged.
+color (two colors) becomes SGR 66. The protocol is UTF-8 too; the C client
+converts from and to the encodings of the BBS for mbbsd and the tools, and
+gem.svc writes renders (`RENDER`, `INDEX`, `GET_CACHED`, exports) in them
+(`fhdr.Codec`, shared with mailbox.svc and nest.svc; `?` for what Big5-UAO
+lacks). Imports read the BBS encodings.
 
 A `fileheader_t` is made from the fields each time (`Meta.Header`), so a
 title is no longer cut to its 64 bytes in the database: one longer, or with
-characters Big5 lacks, is cut (or has `?`) only in what is sent, and a
-`SET_HEADER` that sends it back as it was sent (mbbsd changing another
-field) keeps it whole. What is kept is valid UTF-8: a byte that is not
+characters Big5 lacks, is cut (or has `?`) only in renders and in what
+the C client gives mbbsd, and a `SET_HEADER` that sends it back so (mbbsd
+changing another field) keeps it whole. What is kept is valid UTF-8: a byte that is not
 text in the BBS encoding (binary files, disk damage, UTF-8 sent to a Big5
 site by a broken client) is kept as an escape (U+F0000 plus the byte, as
 nest.svc and mailbox.svc do), written back as it was, and shown as `?`
@@ -642,10 +640,18 @@ through such an entry is not found, and indexes are those the role lists,
 so a page of the web is one call however deep it is. The totals of a
 public listing leave out its hidden entries but not those deeper below.
 
-Entries are sent as 152-byte records (`gem_entry_t` of `include/gem.h`): the
-`fileheader_t`, then `uint8 kind` (1 file, 2 dir, 3 link, 4 missing, 5 index), 3 bytes
-of padding, `uint32 nodes` (dir: entries below), `uint64 bytes` (file: size;
-dir: bytes below) and `int64 mtime`, little endian.
+Text is UTF-8, as gem.svc keeps it and as with the other services; only
+renders (`RENDER`, `INDEX`, `GET_CACHED`) are in the BBS encodings. Text
+that is not UTF-8 is refused with `bbs_invalid_encoding`. The C client
+(`common/bbs/gem.c`) converts what mbbsd has and gives it `gem_entry_t`
+(`include/gem.h`) in the BBS encodings. An entry is sent as a record,
+little endian: `uint8 kind` (1 file, 2 dir, 3 link, 4 missing, 5 index),
+3 bytes of padding, `uint32 nodes` (dir: entries below), `uint64 bytes`
+(file: size; dir: bytes below), `int64 mtime`, then a meta. A meta (also
+sent by `ADD`, `SET_HEADER`, `COPY` and `MOVE`) is the fields of
+`fileheader_t`: `int64 modified`, `uint32 multi`, `uint16 filemode`,
+`int16 upvote`, `int16 downvote`, `uint16 comments`, four `uint16`
+lengths, then the name, owner, date and title (UTF-8).
 
 | Command | Reply |
 |---|---|
@@ -655,11 +661,11 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `QUOTA <root>` | `OK <nodes> <dirs> <bytes> <width> <depth> <copy>` |
 | `LIST <root> <path> [<offset> [<limit> [<role>]]]` | `OK <count> <n> <files> <dirs> <links> <missing> <bytes> <depth>`, then n records |
 | `ENTRY <entry> [<role>]` | `OK <index> <target bytes>`, record, link target |
-| `GET <entry> [<role>]` | `OK <bytes> <mtime>`, content |
-| `GET_CACHED <entry> [<role>]` | `OK <bytes> <mtime> <file>` (shared, read only), or `OK <bytes> <mtime> -`, content |
+| `GET <entry> [<role>]` | `OK <bytes> <mtime>`, content (UTF-8) |
+| `GET_CACHED <entry> [<role>]` | `OK <bytes> <mtime> <file>` (shared, read only), or `OK <bytes> <mtime> -`, content; in the storage encoding |
 | `STATS` | `OK <bytes>`, the counts of the commands and the file cache as JSON (svcstats) |
-| `ADD <file\|dir> <root> <path> <pos> <bytes>` + header + content | `OK <index>`, record (an empty name is made up) |
-| `SET_HEADER <entry>` + header | `OK`, record |
+| `ADD <file\|dir> <root> <path> <pos> <meta bytes> <bytes>` + meta + content | `OK <index>`, record (an empty name is made up) |
+| `SET_HEADER <entry> <meta bytes>` + meta | `OK`, record. An owner, title or date that renders as the kept one is kept whole |
 | `PUT <entry> <bytes>` + content | `OK` |
 | `REMOVE <entry>` | `OK` (for good) |
 | `DELETE <entry> <by>` | `OK <name in the trash>` |
@@ -670,8 +676,8 @@ dir: bytes below) and `int64 mtime`, little endian.
 | `PRUNE_MISSING <root\|*> <by> [dry]` | `OK <n>`, then n entries (to the trash; dry: listed only) |
 | `EXPIRE <root> <path> <days>` | `OK <n>` (files older than days days, for good) |
 | `REORDER <entry> <to>` | `OK <index>` |
-| `COPY <entry> <to root> <to path> <pos> <0\|1>` [+ header] | `OK <index>`, record |
-| `MOVE <entry> <to root> <to path> <pos> <0\|1>` [+ header] | `OK <index>`, record |
+| `COPY <entry> <to root> <to path> <pos> <meta bytes or 0>` [+ meta] | `OK <index>`, record |
+| `MOVE <entry> <to root> <to path> <pos> <meta bytes or 0>` [+ meta] | `OK <index>`, record |
 | `CREATE_ROOT`, `DELETE_ROOT <root>`, `RENAME_ROOT <from> <to>` | `OK` |
 | `IMPORT <root> [replace] [<abs dir>]` | `OK <ms> <stats>` |
 | `EXPORT <root> <abs dir>` | `OK <stats>` |

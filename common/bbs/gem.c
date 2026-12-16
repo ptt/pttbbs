@@ -283,12 +283,132 @@ simple(const char *hdr, const void *p1, size_t l1, const void *p2, size_t l2)
     return 0;
 }
 
+// The wire (service/gem/protocol): a record is these, then a meta; a meta
+// is these, then the UTF-8 texts of the lengths.
+typedef struct {
+    uint8_t  kind, pad[3];
+    uint32_t nodes;
+    uint64_t bytes;
+    int64_t  mtime;
+} PACKSTRUCT wire_record_t;
+
+typedef struct {
+    int64_t  modified;
+    uint32_t multi;
+    uint16_t filemode;
+    int16_t  upvote, downvote;
+    uint16_t comments;
+    uint16_t len[4];  // name, owner, date, title
+} PACKSTRUCT wire_meta_t;
+
+// Reads a meta into h (NULL: skips it), its texts in the memory encoding.
+static int
+read_meta(reply_t *r, fileheader_t *h)
+{
+    wire_meta_t w;
+    char *t[4] = {0};
+    int ret = -1;
+
+    if (read_exact(r, &w, sizeof(w)) < 0)
+        return -1;
+    for (int i = 0; i < 4; i++) {
+        if (!(t[i] = malloc(w.len[i] + 1))) {
+            set_error("bbs_gem_unavailable out of memory");
+            goto out;
+        }
+        if (read_exact(r, t[i], w.len[i]) < 0)
+            goto out;
+        t[i][w.len[i]] = '\0';
+    }
+    ret = 0;
+    if (!h)
+        goto out;
+    memset(h, 0, sizeof(*h));
+    strlcpy(h->filename, t[0], sizeof(h->filename));
+    SERVICE_TO_MB(t[1], h->owner, sizeof(h->owner));
+    SERVICE_TO_MB(t[2], h->date, sizeof(h->date));
+    SERVICE_TO_MB(t[3], h->title, sizeof(h->title));
+    h->modified = time_to_time4(w.modified);
+    h->multi.money = (int)w.multi;
+    h->filemode = w.filemode;
+    h->upvote = w.upvote;
+    h->downvote = w.downvote;
+    h->comments = w.comments;
+out:
+    for (int i = 0; i < 4; i++)
+        free(t[i]);
+    return ret;
+}
+
 // Reads a record of an entry following a reply.
 static int
 read_entry(reply_t *r, gem_entry_t *out)
 {
-    gem_entry_t tmp;
-    return read_exact(r, out ? out : &tmp, sizeof(gem_entry_t));
+    wire_record_t w;
+
+    if (read_exact(r, &w, sizeof(w)) < 0 ||
+        read_meta(r, out ? &out->header : NULL) < 0)
+        return -1;
+    if (out) {
+        out->kind = w.kind;
+        memset(out->pad, 0, sizeof(out->pad));
+        out->nodes = w.nodes;
+        out->bytes = w.bytes;
+        out->mtime = w.mtime;
+    }
+    return 0;
+}
+
+// The meta of h for the wire (UTF-8), to free(); its size in *len.
+static char *
+meta_of(const fileheader_t *h, size_t *len)
+{
+    char owner[sizeof(h->owner) * 4 + 1], date[sizeof(h->date) * 4 + 1],
+        title[sizeof(h->title) * 4 + 1], name[sizeof(h->filename)];
+    const char *t[4] = {name, owner, date, title};
+    wire_meta_t w = {
+        .modified = time4_to_time(h->modified),
+        .multi = (uint32_t)h->multi.money,
+        .filemode = h->filemode,
+        .upvote = h->upvote,
+        .downvote = h->downvote,
+        .comments = h->comments,
+    };
+    char *out, *p;
+
+    strlcpy(name, h->filename, sizeof(name));
+    MB_TO_SERVICE(h->owner, owner, sizeof(owner));
+    MB_TO_SERVICE(h->date, date, sizeof(date));
+    MB_TO_SERVICE(h->title, title, sizeof(title));
+    *len = sizeof(w);
+    for (int i = 0; i < 4; i++)
+        *len += (w.len[i] = strlen(t[i]));
+    if (!(out = malloc(*len))) {
+        set_error("bbs_gem_unavailable out of memory");
+        return NULL;
+    }
+    memcpy(out, &w, sizeof(w));
+    p = out + sizeof(w);
+    for (int i = 0; i < 4; i++) {
+        memcpy(p, t[i], w.len[i]);
+        p += w.len[i];
+    }
+    return out;
+}
+
+// data (the storage encoding) for the wire (UTF-8), to free().
+static char *
+content_of(const void *data, size_t len, size_t *outlen)
+{
+    char *out = malloc(len * 4 + 1);
+
+    if (!out) {
+        set_error("bbs_gem_unavailable out of memory");
+        return NULL;
+    }
+    STORAGE_TO_SERVICE_N(data ? data : "", len, out, len * 4 + 1);
+    *outlen = strlen(out);
+    return out;
 }
 
 // --------------------------------------------------------------------------
@@ -371,11 +491,13 @@ gem_list_all(const char *root, const char *sub, const char *role,
         reply_close(&r);
         return -1;
     }
-    if (n > 0 && read_exact(&r, *out, n * sizeof(gem_entry_t)) < 0) {
-        free(*out);
-        *out = NULL;
-        reply_close(&r);
-        return -1;
+    for (int i = 0; i < n; i++) {
+        if (read_entry(&r, &(*out)[i]) < 0) {
+            free(*out);
+            *out = NULL;
+            reply_close(&r);
+            return -1;
+        }
     }
     reply_close(&r);
     return n;
@@ -449,9 +571,18 @@ gem_get_as(const char *root, const char *sub, int idx, const char *name,
     }
     data[n] = '\0';
     reply_close(&r);
+    // From UTF-8, as the file would be (escapes back to their bytes).
+    char *out = malloc(n + 1);
+    if (!out) {
+        free(data);
+        set_error("bbs_gem_unavailable out of memory");
+        return NULL;
+    }
+    SERVICE_TO_STORAGE_N(data, n, out, n + 1);
+    free(data);
     if (len)
-        *len = n;
-    return data;
+        *len = strlen(out);
+    return out;
 }
 
 int
@@ -539,13 +670,23 @@ int
 gem_add(int kind, const char *root, const char *sub, int pos,
         const fileheader_t *h, const void *data, size_t len, gem_entry_t *out)
 {
-    char hdr[PATHLEN + 64];
+    char hdr[PATHLEN + 64], *meta, *body;
+    size_t mlen, blen;
     reply_t r;
-    int at;
+    int at, rv;
 
-    snprintf(hdr, sizeof(hdr), "ADD %s %s %s %d %zu", kind_name(kind), root,
-             wire_path(sub), pos, data ? len : 0);
-    if (call(&r, hdr, h, sizeof(*h), data, data ? len : 0) < 0)
+    if (!(meta = meta_of(h, &mlen)))
+        return -1;
+    if (!(body = content_of(data, data ? len : 0, &blen))) {
+        free(meta);
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "ADD %s %s %s %d %zu %zu", kind_name(kind),
+             root, wire_path(sub), pos, mlen, blen);
+    rv = call(&r, hdr, meta, mlen, body, blen);
+    free(meta);
+    free(body);
+    if (rv < 0)
         return -1;
     at = (int)word(&r, 0);
     if (read_entry(&r, out) < 0) {
@@ -601,12 +742,18 @@ int
 gem_set_header(const char *root, const char *sub, int idx, const char *name,
                const fileheader_t *h, gem_entry_t *out)
 {
-    char hdr[PATHLEN + 64];
+    char hdr[PATHLEN + 64], *meta;
+    size_t mlen;
     reply_t r;
+    int rv;
 
-    snprintf(hdr, sizeof(hdr), "SET_HEADER %s %s %d %s", root,
-             wire_path(sub), idx, name);
-    if (call(&r, hdr, h, sizeof(*h), NULL, 0) < 0)
+    if (!(meta = meta_of(h, &mlen)))
+        return -1;
+    snprintf(hdr, sizeof(hdr), "SET_HEADER %s %s %d %s %zu", root,
+             wire_path(sub), idx, name, mlen);
+    rv = call(&r, hdr, meta, mlen, NULL, 0);
+    free(meta);
+    if (rv < 0)
         return -1;
     if (read_entry(&r, out) < 0) {
         reply_close(&r);
@@ -620,10 +767,17 @@ int
 gem_put(const char *root, const char *sub, int idx, const char *name,
         const void *data, size_t len)
 {
-    char hdr[PATHLEN + 64];
+    char hdr[PATHLEN + 64], *body;
+    size_t blen;
+    int rv;
+
+    if (!(body = content_of(data, len, &blen)))
+        return -1;
     snprintf(hdr, sizeof(hdr), "PUT %s %s %d %s %zu", root, wire_path(sub),
-             idx, name, len);
-    return simple(hdr, data, len, NULL, 0);
+             idx, name, blen);
+    rv = simple(hdr, body, blen, NULL, 0);
+    free(body);
+    return rv;
 }
 
 int
@@ -759,14 +913,19 @@ gem_copy(int move, const char *root, const char *sub, int idx,
          const char *name, const char *droot, const char *dsub, int pos,
          const fileheader_t *h, gem_entry_t *out)
 {
-    char hdr[PATHLEN * 2 + 64];
+    char hdr[PATHLEN * 2 + 64], *meta = NULL;
+    size_t mlen = 0;
     reply_t r;
-    int at;
+    int at, rv;
 
-    snprintf(hdr, sizeof(hdr), "%s %s %s %d %s %s %s %d %d",
+    if (h && !(meta = meta_of(h, &mlen)))
+        return -1;
+    snprintf(hdr, sizeof(hdr), "%s %s %s %d %s %s %s %d %zu",
              move ? "MOVE" : "COPY", root, wire_path(sub), idx, name, droot,
-             wire_path(dsub), pos, h ? 1 : 0);
-    if (call(&r, hdr, h, h ? sizeof(*h) : 0, NULL, 0) < 0)
+             wire_path(dsub), pos, mlen);
+    rv = call(&r, hdr, meta, mlen, NULL, 0);
+    free(meta);
+    if (rv < 0)
         return -1;
     at = (int)word(&r, 0);
     if (read_entry(&r, out) < 0) {

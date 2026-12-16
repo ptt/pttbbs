@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"pttbbs/gem/client"
+	"pttbbs/gem/protocol"
 	"pttbbs/gem/storage"
 )
 
@@ -44,6 +45,16 @@ func startStore(t *testing.T, lim storage.Limits) (*client.Client, string, *stor
 		os.Remove(sock)
 	})
 	return &client.Client{Socket: sock}, home, st
+}
+
+func meta(name, title string) storage.Meta {
+	return storage.Meta{Name: name, Title: title}
+}
+
+// add sends ADD with a meta as raw words, for errors.
+func addLine(line string, m storage.Meta, data []byte) (string, []byte) {
+	b := protocol.AppendMeta(nil, &m)
+	return fmt.Sprintf("%s %d %d", line, len(b), len(data)), append(b, data...)
 }
 
 func hdr(name, title string) storage.Header {
@@ -84,16 +95,16 @@ func TestProtocol(t *testing.T) {
 	if _, err := c.List("Nope", nil, 0, -1); code(err) != storage.ErrNoRoot.Code {
 		t.Fatalf("no board: %v", err)
 	}
-	rec, at, err := c.Add("dir", "Test", nil, -1, hdr("", "a dir"), nil)
-	if err != nil || at != 1 || rec.Kind != storage.KindDir || !strings.HasPrefix(rec.Header.Filename(), "D") {
+	rec, at, err := c.Add("dir", "Test", nil, -1, meta("", "a dir"), nil)
+	if err != nil || at != 1 || rec.Kind != storage.KindDir || !strings.HasPrefix(rec.Meta.Name, "D") {
 		t.Fatalf("add dir: %+v %d %v", rec, at, err)
 	}
-	dname := rec.Header.Filename()
+	dname := rec.Meta.Name
 	body := bytes.Repeat([]byte("x"), 1000)
-	if _, _, err := c.Add("file", "Test", []string{dname}, -1, hdr("M.1.A", "file"), body); err != nil {
+	if _, _, err := c.Add("file", "Test", []string{dname}, -1, meta("M.1.A", "file"), body); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.Add("link", "Test", nil, 0, hdr("L2", "link"), []byte("/x/y")); code(err) != "bbs_gem_bad_request" {
+	if _, _, err := c.Add("link", "Test", nil, 0, meta("L2", "link"), []byte("/x/y")); code(err) != "bbs_gem_bad_request" {
 		t.Fatalf("add a link: %v", err)
 	}
 	l, err := c.List("Test", nil, 0, -1)
@@ -119,7 +130,7 @@ func TestProtocol(t *testing.T) {
 	}
 
 	// Copy the directory twice (shared), then change one copy.
-	h := hdr("Dcopy", "copy")
+	h := meta("Dcopy", "copy")
 	if _, _, err := c.CopyOrMove("COPY", storage.Ref{Root: "Test", Index: 1, Name: dname}, "Test", nil, -1, &h); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +143,7 @@ func TestProtocol(t *testing.T) {
 	if got, _ := c.Get("Test", []string{dname}, 0, "M.1.A"); !bytes.Equal(got, body) {
 		t.Fatal("original changed with its copy")
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", ""), nil); code(err) != storage.ErrQuota.Code {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.2.A", ""), nil); code(err) != storage.ErrQuota.Code {
 		t.Fatalf("width quota: %v", err)
 	}
 	if w, err := c.Simple("STAT Test"); err != nil || w[0] != "2" || w[1] != "2" || w[2] != "1" {
@@ -144,11 +155,11 @@ func TestProtocol(t *testing.T) {
 	if _, err := c.Simple("REMOVE Test . 0 Dcopy"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Simple("SET_HEADER Test . -1 L1", func() []byte { h := hdr("", "new title"); return h[:] }()); err != nil {
+	if _, err := c.SetHeader("Test", nil, -1, "L1", meta("", "new title")); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _, _, _ := c.Entry("Test", nil, -1, "L1"); string(rec.Header.Title()) != "new title" {
-		t.Fatalf("title %q", rec.Header.Title())
+	if rec, _, _, _ := c.Entry("Test", nil, -1, "L1"); rec.Meta.Title != "new title" {
+		t.Fatalf("title %q", rec.Meta.Title)
 	}
 
 	// Export, import back as another board, compare.
@@ -204,7 +215,7 @@ func TestProtocol(t *testing.T) {
 			t.Fatalf("%s: %q", line, got)
 		}
 	}
-	if l, _ := c.List("Test", nil, 0, -1); l.Count != 0 && l.Records[0].Header.Filename() == "L1" {
+	if l, _ := c.List("Test", nil, 0, -1); l.Count != 0 && l.Records[0].Meta.Name == "L1" {
 		t.Fatalf("L1 not pruned: %+v", l.Records[0])
 	}
 	if w, err := c.Simple("PRUNE_MISSING Test SYSOP"); err != nil || w[0] != "0" {
@@ -226,7 +237,7 @@ func TestTrashProtocol(t *testing.T) {
 	if _, err := c.Simple("CREATE_ROOT Test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.1.A", "first"), []byte("body")); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.1.A", "first"), []byte("body")); err != nil {
 		t.Fatal(err)
 	}
 	w, err := c.Simple("DELETE Test . 0 M.1.A alice")
@@ -239,7 +250,7 @@ func TestTrashProtocol(t *testing.T) {
 	}
 	// The top of the trash: who deleted it in place of the owner.
 	l, err := c.List("trash:board:Test", nil, 0, -1)
-	if err != nil || l.Count != 1 || l.Records[0].Header.Filename() != name || l.Records[0].Header.Owner() != "alice" {
+	if err != nil || l.Count != 1 || l.Records[0].Meta.Name != name || l.Records[0].Meta.Owner != "alice" {
 		t.Fatalf("trash list: %+v %v", l, err)
 	}
 	if got, err := c.Get("trash:board:Test", nil, 0, name); err != nil || string(got) != "body" {
@@ -254,7 +265,7 @@ func TestTrashProtocol(t *testing.T) {
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], name+" file ") || !strings.HasSuffix(lines[0], " alice 0 M.1.A .\tfirst") {
 		t.Fatalf("trash: %q", lines)
 	}
-	if _, err := c.Simple("ADD file trash:board:Test . -1 0", func() []byte { h := hdr("", "x"); return h[:] }()); code(err) != "bbs_gem_bad_request" {
+	if _, err := c.Simple(addLine("ADD file trash:board:Test . -1", meta("", "x"), nil)); code(err) != "bbs_gem_bad_request" {
 		t.Fatalf("add to the trash: %v", err)
 	}
 	if _, err := c.Simple("MOVE trash:board:Test . 0 " + name + " Test . -1 0"); code(err) != "bbs_gem_bad_request" {
@@ -281,9 +292,9 @@ func TestPublicRole(t *testing.T) {
 	}
 	add := func(kind string, path []string, name string, mode uint16) {
 		t.Helper()
-		h := hdr(name, name)
-		h.SetFilemode(mode)
-		if _, _, err := c.Add(kind, "Test", path, -1, h, []byte("x")); err != nil {
+		m := meta(name, name)
+		m.Filemode = mode
+		if _, _, err := c.Add(kind, "Test", path, -1, m, []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -359,11 +370,11 @@ func TestLockProtocol(t *testing.T) {
 		if _, err := c.Simple("CREATE_ROOT " + r); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := c.Add("file", r, nil, -1, hdr("M.1.A", "first"), []byte("body")); err != nil {
+		if _, _, err := c.Add("file", r, nil, -1, meta("M.1.A", "first"), []byte("body")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.3.A", "third"), []byte("three")); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.3.A", "third"), []byte("three")); err != nil {
 		t.Fatal(err)
 	}
 	w, err := c.Simple("DELETE Test . 0 M.1.A alice")
@@ -375,7 +386,7 @@ func TestLockProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	locked := "bbs_gem_area_locked"
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "second"), []byte("x")); code(err) != locked {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.2.A", "second"), []byte("x")); code(err) != locked {
 		t.Errorf("ADD: %v", err)
 	}
 	if _, err := c.Simple("RESTORE Test " + trashed); code(err) != locked {
@@ -428,7 +439,7 @@ func TestLockProtocol(t *testing.T) {
 	if w, err := c.Simple("UNLOCK_ROOT Test"); err != nil || w[0] != "1" {
 		t.Fatalf("UNLOCK_ROOT: %v %v", w, err)
 	}
-	if _, _, err := c.Add("file", "Test", nil, -1, hdr("M.2.A", "second"), []byte("x")); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.2.A", "second"), []byte("x")); err != nil {
 		t.Errorf("ADD after unlocking: %v", err)
 	}
 }
