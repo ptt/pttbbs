@@ -18,13 +18,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cockroachdb/pebble"
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/config"
 	"pttbbs/nest/model"
 	"pttbbs/pebblecache"
@@ -88,6 +88,17 @@ func (c Config) IsBig5() bool {
 	return enc == "" || enc == "big5" || enc == "big5-uao" || enc == "uao"
 }
 
+// Codec is the text policy of the site (model.Codec).
+func (c Config) Codec() fhdr.Codec { return model.Codec(c.IsBig5()) }
+
+// siteCodec is Config.Codec of the engines, for what has none at hand.
+var siteCodec atomic.Value // fhdr.Codec
+
+func storedCodec() fhdr.Codec {
+	c, _ := siteCodec.Load().(fhdr.Codec)
+	return c
+}
+
 type Engine struct {
 	cfg         Config
 	postsDB     *pebble.DB
@@ -136,6 +147,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 		cfg.BBSHome = "/home/bbs"
 	}
 	lockedPostPath.Store(filepath.Join(cfg.BBSHome, LockedPostFile))
+	siteCodec.Store(cfg.Codec())
 	if cfg.DataDir == "" {
 		cfg.DataDir = config.DataDir(cfg.BBSHome)
 	}
@@ -677,11 +689,7 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 			boardPath := e.BoardFilePath(p)
 			if boardPath != "" {
 				if rawBytes, errR := os.ReadFile(boardPath); errR == nil && len(rawBytes) > 0 {
-					body := string(rawBytes)
-					if e.cfg.IsBig5() && !utf8.Valid(rawBytes) {
-						body = big5uao.DecodeSGR66(rawBytes)
-					}
-					p.Content = body
+					p.Content = string(e.cfg.Codec().ImportContent(rawBytes))
 					_ = putPost(e.postsDB, p)
 					return p, nil
 				}
@@ -809,11 +817,7 @@ func hiddenPostText(content string) string {
 	body := model.HiddenPostBody
 	if path, _ := lockedPostPath.Load().(string); path != "" {
 		if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
-			if utf8.Valid(b) {
-				body = string(b)
-			} else {
-				body = big5uao.DecodeSGR66(b)
-			}
+			body = string(storedCodec().ImportContent(b))
 		}
 	}
 	return model.HiddenPostTextWith(content, body)
@@ -2488,14 +2492,7 @@ func (e *Engine) WritePostCache(p *model.Post) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	content := p.Text()
-	var data []byte
-	if e.cfg.IsBig5() {
-		data = big5uao.Encode(content)
-	} else {
-		data = []byte(content)
-	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, e.cfg.Codec().EncodeContent([]byte(p.Text())), 0644)
 }
 
 // IsSubmitter is Reddit's is_submitter: whether c is by the creator of p as
@@ -2589,11 +2586,7 @@ func FormatCommentBlock(p *model.Post, c *model.Comment) string {
 	}
 
 	if c.DeletedOrRemoved() {
-		cleanReason := c.Reason
-		if !utf8.ValidString(cleanReason) {
-			cleanReason = big5uao.Decode([]byte(cleanReason))
-		}
-		cleanReason = strings.TrimSpace(cleanReason)
+		cleanReason := strings.TrimSpace(storedCodec().ImportText([]byte(c.Reason)))
 		// Lemmy's words: deleted by its creator, removed by a moderator
 		// (shown if both).
 		if !c.Removed && (c.Deleted || cleanReason == "自刪") {
@@ -2645,13 +2638,7 @@ func (e *Engine) AppendCommentCache(c *model.Comment) error {
 	}
 	defer f.Close()
 
-	formatted := FormatCommentBlock(p, c)
-	var data []byte
-	if e.cfg.IsBig5() {
-		data = big5uao.Encode(formatted)
-	} else {
-		data = []byte(formatted)
-	}
+	data := e.cfg.Codec().EncodeContent([]byte(FormatCommentBlock(p, c)))
 
 	_, err = f.Write(data)
 	if boardPath != "" && boardPath != path {
@@ -2693,12 +2680,7 @@ func (e *Engine) AppendMergedCommentCache(floor *model.Comment, content string) 
 	if formatted == "" {
 		return nil
 	}
-	var data []byte
-	if e.cfg.IsBig5() {
-		data = big5uao.Encode(formatted)
-	} else {
-		data = []byte(formatted)
-	}
+	data := e.cfg.Codec().EncodeContent([]byte(formatted))
 
 	path := e.CacheFilePath(p)
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
@@ -2768,11 +2750,7 @@ func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) 
 				reason = "本文已被刪除"
 			}
 		}
-		deletedNotice := fmt.Sprintf("[%s]\n", reason)
-		if asBig5 {
-			return big5uao.Encode(deletedNotice), nil
-		}
-		return []byte(deletedNotice), nil
+		return model.Codec(asBig5).EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
 	}
 
 	if p.Content == "" && !p.Hidden && p.PostFile != "" && p.PostFile != "-" {
@@ -2798,11 +2776,7 @@ func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) 
 		}
 		for _, pth := range paths {
 			if b, rErr := ReadArticleFile(pth); rErr == nil && len(b) > 0 {
-				if e.cfg.IsBig5() && !utf8.Valid(b) {
-					p.Content = big5uao.DecodeSGR66(b)
-				} else {
-					p.Content = string(b)
-				}
+				p.Content = string(e.cfg.Codec().ImportContent(b))
 				_ = e.SetPostContent(p.ID, p.Content)
 				break
 			}
@@ -3915,10 +3889,7 @@ func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 boo
 		buf.WriteString(FormatCommentBlock(p, c))
 	}
 
-	if asBig5 {
-		return big5uao.Encode(buf.String())
-	}
-	return buf.Bytes()
+	return model.Codec(asBig5).EncodeContent(buf.Bytes())
 }
 
 // MaxArticleFileSize is the most of an article file that is read: above
@@ -3988,11 +3959,7 @@ func visualWidth(s string) int {
 // RenderLegacyComment renders a single comment in legacy BBS push format
 func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 	if c.DeletedOrRemoved() {
-		cleanReason := c.Reason
-		if !utf8.ValidString(cleanReason) {
-			cleanReason = big5uao.Decode([]byte(cleanReason))
-		}
-		cleanReason = strings.TrimSpace(cleanReason)
+		cleanReason := strings.TrimSpace(storedCodec().ImportText([]byte(c.Reason)))
 		isSelf := !c.Removed && (c.Deleted || cleanReason == "自刪")
 		var s string
 		if isSelf {
@@ -4008,10 +3975,7 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 				s = "\x1b[1;30m[此推文已被移除]\x1b[m\n"
 			}
 		}
-		if asBig5 {
-			return big5uao.Encode(s)
-		}
-		return []byte(s)
+		return model.Codec(asBig5).EncodeContent([]byte(s))
 	}
 
 	var buf bytes.Buffer
@@ -4083,10 +4047,7 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 			tagColor, tag, c.CreatorName, line, strings.Repeat(" ", pad), tail))
 	}
 
-	if asBig5 {
-		return big5uao.Encode(buf.String())
-	}
-	return buf.Bytes()
+	return model.Codec(asBig5).EncodeContent(buf.Bytes())
 }
 
 // RenderLegacyPostWithComments renders a post and its comments directly in memory in legacy BBS push format
@@ -4104,10 +4065,7 @@ func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBi
 		buf.Write(RenderLegacyComment(c, false))
 	}
 
-	if asBig5 {
-		return big5uao.Encode(buf.String())
-	}
-	return buf.Bytes()
+	return model.Codec(asBig5).EncodeContent(buf.Bytes())
 }
 
 // RenderLegacyPostText renders a post and its comments from storage in legacy BBS format
@@ -4125,11 +4083,7 @@ func (e *Engine) RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error
 				reason = "本文已被刪除"
 			}
 		}
-		deletedNotice := fmt.Sprintf("[%s]\n", reason)
-		if asBig5 || e.cfg.IsBig5() {
-			return big5uao.Encode(deletedNotice), nil
-		}
-		return []byte(deletedNotice), nil
+		return model.Codec(asBig5 || e.cfg.IsBig5()).EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
 	}
 
 	comments, err := e.GetComments(postID, 1, 100000)

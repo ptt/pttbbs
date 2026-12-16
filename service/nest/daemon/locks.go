@@ -172,11 +172,12 @@ func (s *Server) handleLockCommunity(conn net.Conn, parts []string) {
 		conn.Write([]byte(fmt.Sprintf("ERR couldnt_find_community %s\n", parts[1])))
 		return
 	}
-	if err := reg.Lock(cid, parts[2], strings.Join(parts[3:], " ")); err != nil {
+	reason := s.decodeText(strings.Join(parts[3:], " "))
+	if err := reg.Lock(cid, parts[2], reason); err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 		return
 	}
-	log.Printf("[nest.svc] Community %s (#%d) locked by %s: %s", parts[1], cid, parts[2], strings.Join(parts[3:], " "))
+	log.Printf("[nest.svc] Community %s (#%d) locked by %s: %s", parts[1], cid, parts[2], reason)
 	conn.Write([]byte(fmt.Sprintf("OK %d\n", cid)))
 }
 

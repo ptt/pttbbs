@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
@@ -119,7 +120,7 @@ func TestHidePost(t *testing.T) {
 	}
 	recs := readDirRecords(t, filepath.Join(boardDir, ".DIR"))
 	if len(recs) != 1 || recFilename(recs[0]) != mName || stats.Rendered != 0 ||
-		binary.LittleEndian.Uint16(recs[0][fhdrOffFilemode:]) != model.FileMarked|model.FileHide {
+		binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]) != model.FileMarked|model.FileHide {
 		t.Fatalf("rebuilt .DIR: %d records, first %q, %d rendered", len(recs), recFilename(recs[0]), stats.Rendered)
 	}
 

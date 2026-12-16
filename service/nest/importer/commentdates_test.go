@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 )
 
 func localTime(y int, m time.Month, d, hh, mm int) int64 {
@@ -112,7 +113,7 @@ func TestCommentsBeforeRenamedFile(t *testing.T) {
 	stamp := localTime(2004, 5, 11, 5, 40)
 	name := "M." + strconv.FormatInt(stamp, 10) + ".A.B40"
 	rec := dirFixture{filename: name, owner: "userA", title: "t", modified: uint32(stamp)}.record()
-	copy(rec[fhdrOffDate:], " 5/10")
+	copy(rec[fhdr.DateOff:], " 5/10")
 	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), rec, 0644); err != nil {
 		t.Fatal(err)
 	}

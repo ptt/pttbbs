@@ -224,6 +224,11 @@ func main() {
 	log.Printf("[nest.svc] Initializing Reddit-aligned post & comment service...")
 	log.Printf("[nest.svc] BBSHOME: %s, Engines: %d, Socket: %s, Log: %s, FilterEncoding: %s",
 		svcConf.BBSHome, len(svcConf.Engines), sockPath, logPath, svcConf.FilterEncoding)
+	// model.Codec takes one encoding for files and fileheader_t.
+	if big5 := svcConf.IsBig5(); big5 != bbs.StorageIsBig5() || big5 != bbs.MBIsBig5() {
+		log.Printf("[nest.svc] Warning: filter_encoding %q does not match the BBS (STORAGE_IS_BIG5 %v, MB_IS_BIG5 %v)",
+			svcConf.FilterEncoding, bbs.StorageIsBig5(), bbs.MBIsBig5())
+	}
 	for i, eng := range svcConf.Engines {
 		log.Printf("[nest.svc]   Engine[%d]: DataDir=%s, CacheDir=%s", i, eng.DataDir, eng.CacheDir)
 	}

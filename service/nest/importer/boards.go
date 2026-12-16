@@ -5,6 +5,7 @@ package importer
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -14,9 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
-	"pttbbs/big5uao"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
@@ -127,11 +126,7 @@ func (bh *BoardHeader) IsCommunity() bool {
 }
 
 func decodeBoardText(b []byte, isBig5 bool) string {
-	s := strings.TrimRight(string(b), " ")
-	if isBig5 && !utf8.ValidString(s) {
-		s = big5uao.Decode([]byte(s))
-	}
-	return s
+	return model.Codec(isBig5).ImportText(bytes.TrimRight(b, " "))
 }
 
 // Community converts the record to a model.Community. headers (all of

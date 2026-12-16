@@ -18,12 +18,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 
-	"pttbbs/big5uao"
 	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
@@ -64,33 +62,24 @@ func cString(b []byte) string {
 	return string(b)
 }
 
+// UnpackFileHeader reads a fileheader_t; texts are left in the encoding of
+// .DIR (see decodeRecord).
 func UnpackFileHeader(buf []byte) (*FileHeader, error) {
 	if len(buf) < FileHeaderSize {
 		return nil, io.ErrUnexpectedEOF
 	}
-	le := binary.LittleEndian
-	fn := string(fhdr.Field(buf, fhdrOffFilename, fhdrLenFilename))
-	downvote := int16(le.Uint16(buf[fhdrOffDownvote:]))
-	mod := le.Uint32(buf[fhdrOffModified:])
-	upvote := int16(le.Uint16(buf[fhdrOffUpvote:]))
-	owner := string(fhdr.Field(buf, fhdrOffOwner, fhdrLenOwner))
-	date := string(fhdr.Field(buf, fhdrOffDate, fhdrLenDate))
-	title := string(fhdr.Field(buf, fhdrOffTitle, fhdrLenTitle))
-	multi := le.Uint32(buf[fhdrOffMulti:])
-	fmode := le.Uint16(buf[fhdrOffFilemode:])
-	comments := le.Uint16(buf[fhdrOffComments:])
-
+	h := header(buf)
 	return &FileHeader{
-		Filename: fn,
-		Modified: mod,
-		Upvote:   upvote,
-		Downvote: downvote,
-		Owner:    owner,
-		Date:     date,
-		Title:    title,
-		Filemode: fmode,
-		Multi:    multi,
-		Comments: comments,
+		Filename: h.Filename(),
+		Modified: uint32(h.Modified()),
+		Upvote:   h.Upvote(),
+		Downvote: h.Downvote(),
+		Owner:    h.Owner(),
+		Date:     h.Date(),
+		Title:    string(h.Title()),
+		Filemode: h.Filemode(),
+		Multi:    h.Multi(),
+		Comments: h.Comments(),
 	}, nil
 }
 
@@ -405,12 +394,7 @@ type articleInfo struct {
 func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 	defaultAuthor, postCtime, community, postFile, isBig5 := info.defaultAuthor, info.postCtime, info.community, info.postFile, info.isBig5
 	now := time.Now().Unix()
-	var fullText string
-	if isBig5 && !utf8.Valid(rawBytes) {
-		fullText = big5uao.DecodeSGR66(rawBytes)
-	} else {
-		fullText = string(rawBytes)
-	}
+	fullText := string(model.Codec(isBig5).ImportContent(rawBytes))
 
 	rawLines := strings.Split(fullText, "\n")
 
@@ -1274,11 +1258,8 @@ func importSafeDeleted(engine storage.Storage, opts ImportBoardOptions, users Us
 	if p.DeletedOrRemoved() || opts.DryRun {
 		return nil, !p.DeletedOrRemoved(), nil
 	}
-	title := fhdr.Title
-	if opts.IsBig5 && !utf8.Valid([]byte(title)) {
-		title = big5uao.DecodeSGR66([]byte(title))
-	}
-	_, deletedByName, reason := parseDeletedTitle(title)
+	// decodeRecord made the title UTF-8.
+	_, deletedByName, reason := parseDeletedTitle(fhdr.Title)
 	deletedByID := p.CreatorID
 	if deletedByName != "" && deletedByName != p.CreatorName {
 		deletedByID = ResolvePersonID(users, deletedByName, 0, int64(fhdr.Modified))

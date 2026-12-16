@@ -22,16 +22,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
-	"pttbbs/big5uao"
 	"pttbbs/fhdr"
 	"pttbbs/nest/importer"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
 
-// readFields reads the payload of n bytes and splits it into k fields.
-func readFields(reader *bufio.Reader, arg string, k int) ([]string, error) {
+// readFields reads the payload of n bytes and splits it into k fields, which
+// must be UTF-8 (fhdr.ErrEncoding) unless lenient: then bad bytes are '?'.
+func readFields(reader *bufio.Reader, arg string, k int, lenient bool) ([]string, error) {
 	n, err := strconv.Atoi(arg)
 	if err != nil || n < 0 || n > 1<<20 {
 		return nil, fmt.Errorf("invalid payload bytes: %s", arg)
@@ -39,6 +40,12 @@ func readFields(reader *bufio.Reader, arg string, k int) ([]string, error) {
 	b := make([]byte, n)
 	if _, err := io.ReadFull(reader, b); err != nil {
 		return nil, err
+	}
+	if !utf8.Valid(b) {
+		if !lenient {
+			return nil, fhdr.ErrEncoding
+		}
+		b = []byte(fhdr.EscapeUTF8(b))
 	}
 	f := strings.Split(string(b), "\x00")
 	if len(f) != k {
@@ -134,7 +141,7 @@ func (s *Server) handleCreateModlog(conn net.Conn, reader *bufio.Reader, parts [
 		conn.Write([]byte("ERR invalid arguments for BBS_CREATE_MODLOG\n"))
 		return
 	}
-	f, err := readFields(reader, parts[7], 8)
+	f, err := readFields(reader, parts[7], 8, true)
 	if err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 		return
@@ -213,10 +220,7 @@ func (s *Server) handleRenderModlog(conn net.Conn, parts []string) {
 		conn.Write([]byte(moderationError(err)))
 		return
 	}
-	data := []byte(text)
-	if s.cfg.IsBig5() {
-		data = big5uao.Encode(text)
-	}
+	data := s.cfg.Codec().EncodeContent([]byte(text))
 	if err := s.checkOutputPath(path, true); err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 		return
@@ -321,7 +325,7 @@ func (s *Server) handleCreateReport(conn net.Conn, reader *bufio.Reader, cmd str
 		conn.Write([]byte("ERR invalid arguments for " + cmd + "\n"))
 		return
 	}
-	f, err := readFields(reader, a[bytesArg], 3)
+	f, err := readFields(reader, a[bytesArg], 3, false)
 	if err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 		return
@@ -491,10 +495,7 @@ func (s *Server) writeMutedFile(board, person string, b *storage.CommunityBan) e
 		return err
 	}
 	reason := tsvField(b.Reason)
-	data := []byte(fmt.Sprintf("%d\n%s\n", b.Expires, reason))
-	if s.cfg.IsBig5() {
-		data = big5uao.Encode(string(data))
-	}
+	data := s.cfg.Codec().EncodeContent([]byte(fmt.Sprintf("%d\n%s\n", b.Expires, reason)))
 	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
 	if err := os.WriteFile(tmp, data, 0644); err != nil {
 		return err
@@ -515,7 +516,7 @@ func (s *Server) handleBanFromCommunity(conn net.Conn, reader *bufio.Reader, par
 		conn.Write([]byte("ERR invalid arguments for BAN_FROM_COMMUNITY\n"))
 		return
 	}
-	f, err := readFields(reader, parts[7], 1)
+	f, err := readFields(reader, parts[7], 1, true)
 	if err != nil {
 		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 		return

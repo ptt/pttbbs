@@ -13,11 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/syndtr/goleveldb/leveldb"
 
-	"pttbbs/big5uao"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
@@ -101,31 +99,9 @@ func fileCreationTime(path string) int64 {
 }
 
 // decodeHeaderText converts a text field of a .DIR record (Big5-UAO on a
-// Big5 site) to UTF-8, as the articles are; a lead byte left at the end by
-// a cut in the middle of a character is dropped first.
+// Big5 site) to UTF-8, as the articles are (fhdr.Codec.ImportText).
 func decodeHeaderText(s string, isBig5 bool) string {
-	if !isBig5 || utf8.ValidString(s) {
-		return s
-	}
-	return strings.ToValidUTF8(big5uao.DecodeSGR66(trimDanglingLead([]byte(s))), "?")
-}
-
-// trimDanglingLead drops a Big5 lead byte without its trail byte at the
-// end of b, stepping over the characters as the decoder does.
-func trimDanglingLead(b []byte) []byte {
-	for i := 0; i < len(b); {
-		switch {
-		case b[i] < 0x80:
-			i++
-		case i+1 == len(b):
-			return b[:i]
-		case b[i+1] >= 0x40:
-			i += 2
-		default:
-			i++
-		}
-	}
-	return b
+	return model.Codec(isBig5).ImportText([]byte(s))
 }
 
 // decodeRecord converts the owner and title of fhdr to UTF-8 (see
@@ -273,7 +249,7 @@ func findRecord(boardDir, canon string) (*recordJob, error) {
 		}
 		for i := end - start - 1; i >= 0; i-- {
 			rec := chunk[i*FileHeaderSize : (i+1)*FileHeaderSize]
-			name, _ := IsSafeDeletedFilename(cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename]))
+			name, _ := IsSafeDeletedFilename(header(rec).Filename())
 			if name != canon {
 				continue
 			}
@@ -314,10 +290,7 @@ func ArticleHeader(raw []byte, isBig5 bool) (owner, title string) {
 	if len(head) > 2048 {
 		head = head[:2048]
 	}
-	text := string(head)
-	if isBig5 && !utf8.Valid(head) {
-		text = big5uao.DecodeSGR66(head)
-	}
+	text := string(model.Codec(isBig5).ImportContent(head))
 	lines := strings.Split(text, "\n")
 	if len(lines) > 10 {
 		lines = lines[:10]

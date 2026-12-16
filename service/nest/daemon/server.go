@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/importer"
 	"pttbbs/nest/lemmy"
 	"pttbbs/nest/model"
@@ -55,6 +55,9 @@ func (c ServerConfig) IsBig5() bool {
 	enc := strings.ToLower(strings.TrimSpace(c.FilterEncoding))
 	return enc == "" || enc == "big5" || enc == "big5-uao" || enc == "uao"
 }
+
+// Codec is the text policy of the site (model.Codec).
+func (c ServerConfig) Codec() fhdr.Codec { return model.Codec(c.IsBig5()) }
 
 type Server struct {
 	cfg             ServerConfig
@@ -327,12 +330,33 @@ func editorArgs(args []string) (string, model.PersonID) {
 	return args[0], model.ParsePersonID(args[1])
 }
 
-// decodeText converts text that mbbsd sent in Big5 to UTF-8.
+// decodeText is auxiliary text from a client (or a tool) in UTF-8, taken
+// leniently (fhdr.Codec.ImportText) rather than failing what it goes with.
 func (s *Server) decodeText(text string) string {
-	if s.cfg.IsBig5() && !utf8.ValidString(text) {
-		return big5uao.Decode([]byte(text))
+	return s.cfg.Codec().ImportText([]byte(text))
+}
+
+// badText replies ERR bbs_invalid_encoding if one of texts is not UTF-8,
+// which clients send (converted from the BBS encodings); it logs texts
+// with escapes (bytes that were not text) under key.
+func badText(conn net.Conn, key []string, what string, texts ...[]byte) bool {
+	for _, t := range texts {
+		if !utf8.Valid(t) {
+			conn.Write([]byte(fmt.Sprintf("ERR %v %s\n", fhdr.ErrEncoding, what)))
+			return true
+		}
+		if fhdr.Escaped(string(t)) {
+			logEscaped(key, what)
+		}
 	}
-	return text
+	return false
+}
+
+// logEscaped logs that the what of the request key (its first words) has
+// bytes that were not text, kept as escapes.
+func logEscaped(key []string, what string) {
+	log.Printf("[nest.svc] %s: %s has bytes not text (kept as escapes)",
+		strings.Join(key[:min(len(key), 3)], " "), what)
 }
 
 // resolveCommunityRef resolves an active community name, or #<id> for any
@@ -470,18 +494,21 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		if badText(conn, parts, "title", titleBytes) {
+			return
+		}
 		rawBytes := s.readDiskPostFileWithRetry(community, postFile, 5)
 		if len(rawBytes) == 0 {
 			conn.Write([]byte(fmt.Sprintf("ERR post file not found on disk: %s/%s\n", community, postFile)))
 			return
 		}
-
-		var content string
-		if s.cfg.IsBig5() && !utf8.Valid(rawBytes) {
-			content = big5uao.DecodeSGR66(rawBytes)
-		} else {
-			content = string(rawBytes)
+		// Bytes that are not text (ANSI art cut in a character) become
+		// escapes, written back as they were.
+		contentB, escaped := s.cfg.Codec().EscapeContent(rawBytes)
+		if escaped {
+			logEscaped(parts, "content")
 		}
+		content := string(contentB)
 
 		var title string
 		if len(titleBytes) > 0 {
@@ -551,6 +578,11 @@ func (s *Server) handleIPC(conn net.Conn) {
 			ctime = time.Now().Unix()
 		}
 
+		siteSig := hexArg(parts, 11)
+		if badText(conn, parts, "title", titleBytes) || badText(conn, parts, "content", contentBytes) ||
+			badText(conn, parts, "site_sig", []byte(siteSig)) {
+			return
+		}
 		postTitle := string(titleBytes)
 		postContent := string(contentBytes)
 
@@ -566,7 +598,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			CreatedAt:   ctime,
 			Content:     postContent,
 		}
-		p.BBSSiteSig = hexArg(parts, 11)
+		p.BBSSiteSig = siteSig
 		created, err := s.storage.CreatePost(p)
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
@@ -599,6 +631,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		if badText(conn, parts, "content", contentBytes) {
+			return
+		}
 		p, err := s.storage.GetPostByCommunityFile(community, postFile)
 		if err != nil || p == nil {
 			p = s.autoImportPost(community, postFile)
@@ -1364,10 +1399,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 					srcAbs = filepath.Join(s.cfg.BBSHome, srcAbs)
 				}
 				if rawBytes, rErr := os.ReadFile(srcAbs); rErr == nil && len(rawBytes) > 0 {
-					postContent := string(rawBytes)
-					if s.cfg.IsBig5() && !utf8.Valid(rawBytes) {
-						postContent = big5uao.DecodeSGR66(rawBytes)
-					}
+					postContent := string(s.cfg.Codec().ImportContent(rawBytes))
 					_, t := importer.ArticleHeader(rawBytes, s.cfg.IsBig5())
 					autoP := &model.Post{
 						Community: community,
@@ -1392,21 +1424,12 @@ func (s *Server) handleIPC(conn net.Conn) {
 			if content == "" && p.PostFile != "" && p.PostFile != "-" {
 				rawBytes := s.readDiskPostFile(community, postFile)
 				if len(rawBytes) > 0 {
-					if s.cfg.IsBig5() && !utf8.Valid(rawBytes) {
-						content = big5uao.DecodeSGR66(rawBytes)
-					} else {
-						content = string(rawBytes)
-					}
+					content = string(s.cfg.Codec().ImportContent(rawBytes))
 					_ = s.storage.SetPostContent(p.ID, content)
 				}
 			}
 
-			var data []byte
-			if s.cfg.IsBig5() {
-				data = big5uao.Encode(content)
-			} else {
-				data = []byte(content)
-			}
+			data := s.cfg.Codec().EncodeContent([]byte(content))
 
 			if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 				conn.Write([]byte(fmt.Sprintf("ERR mkdir failed: %v\n", err)))
@@ -1477,6 +1500,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		if badText(conn, parts, "title", titleBytes) || badText(conn, parts, "content", contentBytes) {
+			return
+		}
 		newTitle := string(titleBytes)
 		newContent := string(contentBytes)
 		newContent = strings.ReplaceAll(newContent, "\r\n", "\n")
@@ -1535,6 +1561,11 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		mark := hexArg(parts, 8)
+		if badText(conn, parts, "title", titleBytes) || badText(conn, parts, "content", contentBytes) ||
+			badText(conn, parts, "edit_mark", []byte(mark)) {
+			return
+		}
 		newTitle := string(titleBytes)
 		newContent := string(contentBytes)
 
@@ -1550,7 +1581,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
-		if mark := hexArg(parts, 8); rev != 0 && mark != "" {
+		if rev != 0 && mark != "" {
 			_ = s.storage.SetPostEditMarkByCommunityFile(community, postFile, mark)
 		}
 		if rev == 0 {
@@ -1609,8 +1640,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR read content failed: %v\n", err)))
 			return
 		}
-		if !utf8.Valid(contentBytes) {
-			conn.Write([]byte("ERR content is not UTF-8\n"))
+		if badText(conn, parts, "content", contentBytes) {
 			return
 		}
 		p, err := s.storage.OverwritePostContent(postID, string(contentBytes), touch)
@@ -1646,6 +1676,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 				return
 			}
 		}
+		if badText(conn, parts, "title", titleBytes) {
+			return
+		}
 		newTitle := string(titleBytes)
 		rev, err := s.storage.UpdatePostTitle(postID, newTitle, editor, editorID)
 		if err != nil {
@@ -1671,6 +1704,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 				conn.Write([]byte(fmt.Sprintf("ERR read title failed: %v\n", err)))
 				return
 			}
+		}
+		if badText(conn, parts, "title", titleBytes) {
+			return
 		}
 		newTitle := string(titleBytes)
 		if !s.ensurePost(conn, community, postFile) {
@@ -1706,6 +1742,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		if badText(conn, parts, "content", contentBytes) {
+			return
+		}
 		newContent := string(contentBytes)
 
 		if blankComment(conn, newContent) {
@@ -1743,6 +1782,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			}
 		}
 
+		if badText(conn, parts, "content", contentBytes) {
+			return
+		}
 		newContent := string(contentBytes)
 
 		p, err := s.storage.GetPostByCommunityFile(community, postFile)
@@ -2073,7 +2115,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if !ok {
 			return
 		}
-		rev, err := s.storage.RemovePost(p.ID, args[0], model.ParsePersonID(args[1]), reasonArg(args[2:]))
+		rev, err := s.storage.RemovePost(p.ID, args[0], model.ParsePersonID(args[1]), s.reasonArg(args[2:]))
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
@@ -2194,7 +2236,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if !ok {
 			return
 		}
-		rev, err := s.storage.RemoveComment(c.PostID, c.Sequence, args[0], model.ParsePersonID(args[1]), reasonArg(args[2:]))
+		rev, err := s.storage.RemoveComment(c.PostID, c.Sequence, args[0], model.ParsePersonID(args[1]), s.reasonArg(args[2:]))
 		if err != nil {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
@@ -2213,7 +2255,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			return
 		}
 		if len(args) >= 2 {
-			rev, err := s.storage.RestoreComment(c.PostID, c.Sequence, args[0], model.ParsePersonID(args[1]), reasonArg(args[2:]))
+			rev, err := s.storage.RestoreComment(c.PostID, c.Sequence, args[0], model.ParsePersonID(args[1]), s.reasonArg(args[2:]))
 			if err != nil {
 				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 				return
@@ -2245,7 +2287,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
-		conn.Write([]byte(fmt.Sprintf("OK %d %d\n%s", c.PostID, c.Sequence, formatTSVComment(c))))
+		conn.Write([]byte(fmt.Sprintf("OK %d %d\n%s", c.PostID, c.Sequence, s.formatTSVComment(c))))
 
 	case "GET_COMMENTS":
 		// GET_COMMENTS <post_id> [start [limit]]
@@ -2279,7 +2321,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		var buf bytes.Buffer
 		buf.WriteString(fmt.Sprintf("OK %d %d\n", len(comments), totalCount))
 		for _, c := range comments {
-			buf.WriteString(formatTSVComment(c))
+			buf.WriteString(s.formatTSVComment(c))
 		}
 		conn.Write(buf.Bytes())
 
@@ -2327,7 +2369,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		var buf bytes.Buffer
 		buf.WriteString(fmt.Sprintf("OK %d %d\n", len(comments), totalCount))
 		for _, c := range comments {
-			buf.WriteString(formatTSVComment(c))
+			buf.WriteString(s.formatTSVComment(c))
 		}
 		conn.Write(buf.Bytes())
 
@@ -2455,10 +2497,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 					conn.Write([]byte(fmt.Sprintf("ERR mkdir failed: %v\n", err)))
 					return
 				}
-				fileContentB := contentB
-				if s.cfg.IsBig5() {
-					fileContentB = big5uao.Encode(r.Content)
-				}
+				fileContentB := s.cfg.Codec().EncodeContent(contentB)
 				tmpTarget := fmt.Sprintf("%s.tmp.%d", targetPath, os.Getpid())
 				if err := os.WriteFile(tmpTarget, fileContentB, 0644); err != nil {
 					conn.Write([]byte(fmt.Sprintf("ERR write file failed: %v\n", err)))
@@ -2505,7 +2544,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			var buf bytes.Buffer
 			buf.WriteString(fmt.Sprintf("OK %d\n", len(revs)))
 			for _, r := range revs {
-				buf.WriteString(formatTSVCommentRevision(r))
+				buf.WriteString(s.formatTSVCommentRevision(r))
 			}
 			conn.Write(buf.Bytes())
 		} else {
@@ -2550,7 +2589,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			var buf bytes.Buffer
 			buf.WriteString(fmt.Sprintf("OK %d\n", len(revs)))
 			for _, r := range revs {
-				buf.WriteString(formatTSVCommentRevision(r))
+				buf.WriteString(s.formatTSVCommentRevision(r))
 			}
 			conn.Write(buf.Bytes())
 		} else {
@@ -2821,14 +2860,10 @@ func blankComment(conn net.Conn, content string) bool {
 	return true
 }
 
-// reasonArg is the reason given as the rest of a command (in UTF-8, or in
-// Big5 from mbbsd).
-func reasonArg(args []string) string {
-	reason := strings.Join(args, " ")
-	if !utf8.ValidString(reason) {
-		reason = big5uao.Decode([]byte(reason))
-	}
-	return reason
+// reasonArg is the reason given as the rest of a command, lenient (see
+// decodeText) so that a bad reason does not stop the removal.
+func (s *Server) reasonArg(args []string) string {
+	return s.decodeText(strings.Join(args, " "))
 }
 
 // formatTSVComment formats a comment as one line of GET_COMMENTS:
@@ -2837,11 +2872,8 @@ func reasonArg(args []string) string {
 // only if the comment was edited, type is -1 for one a moderator removed,
 // -2 for one its creator deleted and -3 for both (Lemmy keeps them apart),
 // and ip is "-" if unknown (or not given).
-func formatTSVComment(c *model.Comment) string {
-	cleanReason := strings.ReplaceAll(strings.TrimRight(c.Reason, "\r\n"), "\t", " ")
-	if !utf8.ValidString(cleanReason) {
-		cleanReason = big5uao.Decode([]byte(cleanReason))
-	}
+func (s *Server) formatTSVComment(c *model.Comment) string {
+	cleanReason := strings.ReplaceAll(strings.TrimRight(s.decodeText(c.Reason), "\r\n"), "\t", " ")
 	typeVal := int(c.LegacyType)
 	switch {
 	case c.Removed && c.Deleted:
@@ -2874,15 +2906,12 @@ func formatTSVComment(c *model.Comment) string {
 		c.Sequence, c.CreatorName, ctime, ip, typeVal, cleanReason, c.ID, contentField)
 }
 
-func formatTSVCommentRevision(r *model.CommentRevision) string {
+func (s *Server) formatTSVCommentRevision(r *model.CommentRevision) string {
 	action := r.Action
 	if action == "" {
 		action = "edit"
 	}
-	cleanReason := strings.ReplaceAll(strings.TrimRight(r.Reason, "\r\n"), "\t", " ")
-	if !utf8.ValidString(cleanReason) {
-		cleanReason = big5uao.Decode([]byte(cleanReason))
-	}
+	cleanReason := strings.ReplaceAll(strings.TrimRight(s.decodeText(r.Reason), "\r\n"), "\t", " ")
 	if cleanReason == "" {
 		cleanReason = "-"
 	}

@@ -5,7 +5,6 @@ package importer
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -17,30 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	"pttbbs/big5uao"
 	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
-)
-
-// Layout of fileheader_t (package fhdr).
-const (
-	fhdrOffFilename = fhdr.FilenameOff
-	fhdrLenFilename = fhdr.FilenameLen
-	fhdrOffDownvote = fhdr.DownvoteOff
-	fhdrOffModified = fhdr.ModifiedOff
-	fhdrOffUpvote   = fhdr.UpvoteOff
-	fhdrOffOwner    = fhdr.OwnerOff
-	fhdrLenOwner    = fhdr.OwnerLen
-	fhdrOffDate     = fhdr.DateOff
-	fhdrLenDate     = fhdr.DateLen
-	fhdrOffTitle    = fhdr.TitleOff
-	fhdrLenTitle    = fhdr.TitleLen
-	fhdrOffMulti    = fhdr.MultiOff
-	fhdrOffFilemode = fhdr.FilemodeOff
-	fhdrOffComments = fhdr.CommentsOff
 )
 
 // What mbbsd writes to .DIR when it safe-deletes a post (set_safedel_fhdr
@@ -72,12 +51,12 @@ var ErrUnknownCommunity = errors.New("unknown community")
 type SyncDirOptions struct {
 	BBSHome string
 	Board   string
-	IsBig5  bool // .DIR stores Big5-UAO titles
+	IsBig5  bool // .DIR stores Big5-UAO titles (see model.Codec)
 	DryRun  bool
 
-	// Full rewrites every field of the records of the posts that nest.svc
-	// knows, instead of only votes and comments. Deleted posts are written
-	// the way mbbsd safe-deletes them.
+	// Full rewrites the records of the posts that nest.svc knows, made
+	// from the posts alone, instead of only votes and comments. Deleted
+	// posts are written the way mbbsd safe-deletes them.
 	Full bool
 	// Prune removes deleted entries: safe-deleted records, and records of
 	// posts deleted in nest.svc.
@@ -205,57 +184,17 @@ func fhdrDate(ts int64) string {
 	return fmt.Sprintf("%2d/%02d", int(t.Month())%100, t.Day()%100)
 }
 
-// truncateStorage cuts s to at most n bytes without splitting a character.
-func truncateStorage(b []byte, n int, isBig5 bool) []byte {
-	if len(b) <= n {
-		return b
-	}
-	if isBig5 {
-		i := 0
-		for i < n {
-			step := 1
-			if b[i] >= 0x80 {
-				step = 2
-			}
-			if i+step > n {
-				break
-			}
-			i += step
-		}
-		return b[:i]
-	}
-	i := n
-	for i > 0 && !utf8.RuneStart(b[i]) {
-		i--
-	}
-	return b[:i]
+// header is the .DIR record rec (FileHeaderSize bytes).
+func header(rec []byte) *fhdr.Header { return (*fhdr.Header)(rec[:FileHeaderSize]) }
+
+func setCounts(h *fhdr.Header, p *model.Post) {
+	h.SetUpvote(VotesFromCount(p.Upvotes))
+	h.SetDownvote(VotesFromCount(p.Downvotes))
+	h.SetComments(CommentsFromCount(p.NumComments))
 }
 
-// setString sets a NUL-terminated string field of size n, unless it already
-// holds the same string (whatever follows its NUL).
-func setString(rec []byte, off, n int, val []byte) {
-	if len(val) > n-1 {
-		val = val[:n-1]
-	}
-	if bytes.Equal([]byte(cString(rec[off:off+n])), val) {
-		return
-	}
-	field := rec[off : off+n]
-	for i := range field {
-		field[i] = 0
-	}
-	copy(field, val)
-}
-
-func setCounts(rec []byte, p *model.Post) {
-	binary.LittleEndian.PutUint16(rec[fhdrOffUpvote:], uint16(VotesFromCount(p.Upvotes)))
-	binary.LittleEndian.PutUint16(rec[fhdrOffDownvote:], uint16(VotesFromCount(p.Downvotes)))
-	binary.LittleEndian.PutUint16(rec[fhdrOffComments:], CommentsFromCount(p.NumComments))
-}
-
-// fillRecord writes every field of p into the fileheader_t rec. Bytes that
-// nest.svc does not know (pad2) are kept.
-func fillRecord(rec []byte, p *model.Post, isBig5 bool) {
+// newRecord is the fileheader_t of p, made from the post alone.
+func newRecord(p *model.Post, c fhdr.Codec) []byte {
 	filename, owner, title, modified := p.PostFile, p.CreatorName, p.Title, p.Modified
 	filemode := p.Filemode &^ model.FileHide
 	if p.Hidden {
@@ -269,27 +208,20 @@ func fillRecord(rec []byte, p *model.Post, isBig5 bool) {
 			modified = p.DeletedAt
 		}
 	}
-	var titleBytes, ownerBytes []byte
-	if isBig5 {
-		titleBytes = big5uao.Encode(title)
-		ownerBytes = big5uao.Encode(owner)
-	} else {
-		titleBytes = []byte(title)
-		ownerBytes = []byte(owner)
-	}
 	created := stampTime(p.PostFile)
 	if created == 0 {
 		created = p.CreatedAt
 	}
-
-	setString(rec, fhdrOffFilename, fhdrLenFilename, []byte(filename))
-	binary.LittleEndian.PutUint32(rec[fhdrOffModified:], uint32(modified))
-	setString(rec, fhdrOffOwner, fhdrLenOwner, truncateStorage(ownerBytes, fhdrLenOwner-1, isBig5))
-	setString(rec, fhdrOffDate, fhdrLenDate, []byte(fhdrDate(created)))
-	setString(rec, fhdrOffTitle, fhdrLenTitle, truncateStorage(titleBytes, fhdrLenTitle-1, isBig5))
-	binary.LittleEndian.PutUint32(rec[fhdrOffMulti:], p.PackMulti())
-	binary.LittleEndian.PutUint16(rec[fhdrOffFilemode:], uint16(filemode))
-	setCounts(rec, p)
+	var h fhdr.Header
+	h.SetFilename(filename)
+	h.SetModified(modified)
+	h.SetOwner(string(c.EncodeText(owner, fhdr.OwnerLen-1)))
+	h.SetDate(fhdrDate(created))
+	h.SetTitle(c.EncodeText(title, fhdr.TitleLen-1))
+	h.SetMulti(p.PackMulti())
+	h.SetFilemode(uint16(filemode))
+	setCounts(&h, p)
+	return h[:]
 }
 
 type dirEntry struct {
@@ -367,13 +299,14 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 		return stats, err
 	}
 
+	codec := model.Codec(opts.IsBig5)
 	stats := &SyncDirStats{}
 	seen := make(map[string]bool)
 	var entries []dirEntry
 	for off := 0; off < len(data); off += FileHeaderSize {
 		stats.Records++
 		old := data[off : off+FileHeaderSize]
-		key, safeDeleted := IsSafeDeletedFilename(cString(old[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename]))
+		key, safeDeleted := IsSafeDeletedFilename(header(old).Filename())
 		seen[key] = true
 		p := byFile[key]
 
@@ -381,9 +314,9 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 		if p != nil {
 			stats.Matched++
 			if opts.Full {
-				fillRecord(rec, p, opts.IsBig5)
+				rec = newRecord(p, codec)
 			} else {
-				setCounts(rec, p)
+				setCounts(header(rec), p)
 			}
 		}
 		if opts.Prune && (safeDeleted || (p != nil && p.DeletedOrRemoved())) {
@@ -413,13 +346,11 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 			missingPosts = append(missingPosts, p)
 		}
 		for _, p := range missingPosts {
-			rec := make([]byte, FileHeaderSize)
-			fillRecord(rec, p, opts.IsBig5)
 			ts := stampTime(p.PostFile)
 			if ts == 0 {
 				ts = p.CreatedAt
 			}
-			missing = append(missing, dirEntry{rec: rec, ts: ts, changed: true})
+			missing = append(missing, dirEntry{rec: newRecord(p, codec), ts: ts, changed: true})
 			stats.Added++
 			if _, err := os.Stat(filepath.Join(boardDir, p.PostFile)); err != nil {
 				stats.AddedNoFile++
@@ -470,12 +401,12 @@ func TouchDirRecord(bbsHome, board, postFile string, modified int64) error {
 		return fmt.Errorf("read .DIR failed: %w", err)
 	}
 	for off := 0; off+FileHeaderSize <= len(data); off += FileHeaderSize {
-		if cString(data[off+fhdrOffFilename:off+fhdrOffFilename+fhdrLenFilename]) != postFile {
+		h := header(data[off:])
+		if h.Filename() != postFile {
 			continue
 		}
-		var b [4]byte
-		binary.LittleEndian.PutUint32(b[:], uint32(modified))
-		if _, err := f.WriteAt(b[:], int64(off+fhdrOffModified)); err != nil {
+		h.SetModified(modified)
+		if _, err := f.WriteAt(h[fhdr.ModifiedOff:fhdr.ModifiedOff+4], int64(off+fhdr.ModifiedOff)); err != nil {
 			return fmt.Errorf("write .DIR failed: %w", err)
 		}
 		return f.Close()
@@ -585,8 +516,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 	}
 	for off := 0; off+FileHeaderSize <= len(data); off += FileHeaderSize {
 		rec := data[off : off+FileHeaderSize]
-		name := cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename])
-		key, _ := IsSafeDeletedFilename(name)
+		key, _ := IsSafeDeletedFilename(header(rec).Filename())
 		if byFile[key] != nil || seen[key] {
 			continue
 		}
@@ -599,7 +529,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 		}
 		ts := stampTime(key)
 		if ts == 0 {
-			ts = int64(binary.LittleEndian.Uint32(rec[fhdrOffModified:]))
+			ts = header(rec).Modified()
 		}
 		entry := dirEntry{rec: append([]byte(nil), rec...), ts: ts, changed: true}
 		if opts.DryRun {
@@ -684,11 +614,12 @@ func originExists(st storage.Storage, bbsHome, board, file string) bool {
 // old records kept, which nest.svc does not have. data is the old .DIR,
 // only used for the statistics.
 func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath string, perm os.FileMode, data []byte, posts []*model.Post, kept []dirEntry) (*SyncDirStats, error) {
+	codec := model.Codec(opts.IsBig5)
 	stats := &SyncDirStats{}
 	old := make(map[string]bool)
 	for off := 0; off < len(data); off += FileHeaderSize {
 		stats.Records++
-		key, _ := IsSafeDeletedFilename(cString(data[off+fhdrOffFilename : off+fhdrOffFilename+fhdrLenFilename]))
+		key, _ := IsSafeDeletedFilename(header(data[off:]).Filename())
 		old[key] = true
 	}
 
@@ -703,13 +634,11 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 		if !old[p.PostFile] {
 			stats.Added++
 		}
-		rec := make([]byte, FileHeaderSize)
-		fillRecord(rec, p, opts.IsBig5)
 		ts := stampTime(p.PostFile)
 		if ts == 0 {
 			ts = p.CreatedAt
 		}
-		entries = append(entries, dirEntry{rec: rec, ts: ts, changed: true})
+		entries = append(entries, dirEntry{rec: newRecord(p, codec), ts: ts, changed: true})
 
 		if p.DeletedOrRemoved() {
 			continue
@@ -729,7 +658,7 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 		stats.Rendered++
 	}
 	for _, e := range kept {
-		_, safeDeleted := IsSafeDeletedFilename(cString(e.rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename]))
+		_, safeDeleted := IsSafeDeletedFilename(header(e.rec).Filename())
 		if opts.Prune && safeDeleted {
 			stats.Pruned++
 			continue

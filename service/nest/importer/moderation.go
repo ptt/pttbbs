@@ -178,7 +178,7 @@ func ImportModeration(st storage.Storage, bbsHome, board string, isBig5, reset b
 // ParseLegacyModlog splits modlog.audit into its records. Lines before the
 // first record (from before the modlog) are a record of their own.
 func ParseLegacyModlog(b []byte, isBig5 bool) []storage.ModlogEntry {
-	text := strings.ReplaceAll(decodeHeaderText(string(b), isBig5), "\r\n", "\n")
+	text := strings.ReplaceAll(string(model.Codec(isBig5).ImportContent(b)), "\r\n", "\n")
 	var out []storage.ModlogEntry
 	var cur *storage.ModlogEntry
 	var lines []string

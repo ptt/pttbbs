@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"pttbbs/fhdr"
 	"pttbbs/nest/storage"
 )
 
@@ -71,7 +72,7 @@ func TestDirRoundTrip(t *testing.T) {
 	for i, f := range fixtures {
 		want, got := f.record(), recs[i]
 		// The comment counts come from the comments nest.svc has.
-		copy(want[fhdrOffComments:], got[fhdrOffComments:fhdrOffComments+2])
+		copy(want[fhdr.CommentsOff:], got[fhdr.CommentsOff:fhdr.CommentsOff+2])
 		if !bytes.Equal(want, got) {
 			wh, _ := UnpackFileHeader(want)
 			gh, _ := UnpackFileHeader(got)

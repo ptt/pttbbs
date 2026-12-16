@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
@@ -165,17 +166,17 @@ type dirFixture struct {
 
 func (f dirFixture) record() []byte {
 	rec := make([]byte, FileHeaderSize)
-	copy(rec[fhdrOffFilename:], f.filename)
-	binary.LittleEndian.PutUint16(rec[fhdrOffDownvote:], uint16(f.downvote))
-	binary.LittleEndian.PutUint32(rec[fhdrOffModified:], f.modified)
-	binary.LittleEndian.PutUint16(rec[fhdrOffUpvote:], uint16(f.upvote))
-	copy(rec[fhdrOffOwner:], f.owner)
+	copy(rec[fhdr.FilenameOff:], f.filename)
+	binary.LittleEndian.PutUint16(rec[fhdr.DownvoteOff:], uint16(f.downvote))
+	binary.LittleEndian.PutUint32(rec[fhdr.ModifiedOff:], f.modified)
+	binary.LittleEndian.PutUint16(rec[fhdr.UpvoteOff:], uint16(f.upvote))
+	copy(rec[fhdr.OwnerOff:], f.owner)
 	orig, _ := IsSafeDeletedFilename(f.filename)
-	copy(rec[fhdrOffDate:], fhdrDate(stampTime(orig)))
-	copy(rec[fhdrOffTitle:], big5uao.Encode(f.title))
-	binary.LittleEndian.PutUint32(rec[fhdrOffMulti:], f.multi)
-	binary.LittleEndian.PutUint16(rec[fhdrOffFilemode:], f.filemode)
-	binary.LittleEndian.PutUint16(rec[fhdrOffComments:], f.comments)
+	copy(rec[fhdr.DateOff:], fhdrDate(stampTime(orig)))
+	copy(rec[fhdr.TitleOff:], big5uao.Encode(f.title))
+	binary.LittleEndian.PutUint32(rec[fhdr.MultiOff:], f.multi)
+	binary.LittleEndian.PutUint16(rec[fhdr.FilemodeOff:], f.filemode)
+	binary.LittleEndian.PutUint16(rec[fhdr.CommentsOff:], f.comments)
 	return rec
 }
 
@@ -193,7 +194,7 @@ func readDirRecords(t *testing.T, path string) [][]byte {
 }
 
 func recFilename(rec []byte) string {
-	return cString(rec[fhdrOffFilename : fhdrOffFilename+fhdrLenFilename])
+	return cString(rec[fhdr.FilenameOff : fhdr.FilenameOff+fhdr.FilenameLen])
 }
 
 func TestSyncDir(t *testing.T) {
@@ -320,13 +321,13 @@ func TestSyncDir(t *testing.T) {
 	sync(SyncDirOptions{})
 	recs := readDirRecords(t, dirPath)
 	// post 1: 2 up (userB, userC) and 1 down (userE); 3 comments.
-	if up := int16(binary.LittleEndian.Uint16(recs[0][fhdrOffUpvote:])); up != 2 {
+	if up := int16(binary.LittleEndian.Uint16(recs[0][fhdr.UpvoteOff:])); up != 2 {
 		t.Errorf("post 1 upvote = %d, want 2", up)
 	}
-	if down := int16(binary.LittleEndian.Uint16(recs[0][fhdrOffDownvote:])); down != 1 {
+	if down := int16(binary.LittleEndian.Uint16(recs[0][fhdr.DownvoteOff:])); down != 1 {
 		t.Errorf("post 1 downvote = %d, want 1", down)
 	}
-	if c := binary.LittleEndian.Uint16(recs[0][fhdrOffComments:]); c != 3 {
+	if c := binary.LittleEndian.Uint16(recs[0][fhdr.CommentsOff:]); c != 3 {
 		t.Errorf("post 1 comments = %d, want 3", c)
 	}
 	if recFilename(recs[1]) != "M.1728000002.A.002" {
@@ -347,23 +348,23 @@ func TestSyncDir(t *testing.T) {
 	if len(recs) != 4 {
 		t.Fatalf("full changed the number of records to %d", len(recs))
 	}
-	if fm := binary.LittleEndian.Uint16(recs[0][fhdrOffFilemode:]); fm != 0x0012 {
+	if fm := binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]); fm != 0x0012 {
 		t.Errorf("post 1 filemode = %#x, want 0x12", fm)
 	}
-	if m := binary.LittleEndian.Uint32(recs[0][fhdrOffMulti:]); m != 99 {
+	if m := binary.LittleEndian.Uint32(recs[0][fhdr.MultiOff:]); m != 99 {
 		t.Errorf("post 1 money = %d, want 99", m)
 	}
 	// Everything else of post 1 is as mbbsd wrote it.
 	want0 := append([]byte(nil), original[0]...)
-	copy(want0[fhdrOffDownvote:], recs[0][fhdrOffDownvote:fhdrOffDownvote+2])
-	copy(want0[fhdrOffUpvote:], recs[0][fhdrOffUpvote:fhdrOffUpvote+2])
-	copy(want0[fhdrOffMulti:], recs[0][fhdrOffMulti:fhdrOffComments+2])
+	copy(want0[fhdr.DownvoteOff:], recs[0][fhdr.DownvoteOff:fhdr.DownvoteOff+2])
+	copy(want0[fhdr.UpvoteOff:], recs[0][fhdr.UpvoteOff:fhdr.UpvoteOff+2])
+	copy(want0[fhdr.MultiOff:], recs[0][fhdr.MultiOff:fhdr.CommentsOff+2])
 	if !bytes.Equal(recs[0], want0) {
 		t.Errorf("post 1 record:\n got %q\nwant %q", recs[0], want0)
 	}
 	// Post 2 is rewritten the way mbbsd safe-deletes it.
-	if fn, owner, title := recFilename(recs[1]), cString(recs[1][fhdrOffOwner:fhdrOffOwner+fhdrLenOwner]),
-		big5uao.Decode([]byte(cString(recs[1][fhdrOffTitle:fhdrOffTitle+fhdrLenTitle]))); fn != ".d1728000002.A.002" || owner != "-" || title != "(本文已被刪除) [userB]" {
+	if fn, owner, title := recFilename(recs[1]), cString(recs[1][fhdr.OwnerOff:fhdr.OwnerOff+fhdr.OwnerLen]),
+		big5uao.Decode([]byte(cString(recs[1][fhdr.TitleOff:fhdr.TitleOff+fhdr.TitleLen]))); fn != ".d1728000002.A.002" || owner != "-" || title != "(本文已被刪除) [userB]" {
 		t.Errorf("deleted post 2: filename=%q owner=%q title=%q", fn, owner, title)
 	}
 	// The safe-deleted record, unknown to nest.svc, is kept unchanged.
@@ -383,7 +384,7 @@ func TestSyncDir(t *testing.T) {
 	}
 	sync(SyncDirOptions{Full: true})
 	recs = readDirRecords(t, dirPath)
-	if fm, m := binary.LittleEndian.Uint16(recs[0][fhdrOffFilemode:]), binary.LittleEndian.Uint32(recs[0][fhdrOffMulti:]); fm != model.FilePetition || m != 0 {
+	if fm, m := binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]), binary.LittleEndian.Uint32(recs[0][fhdr.MultiOff:]); fm != model.FilePetition || m != 0 {
 		t.Errorf("petition post 1: filemode=%#x multi=%d, want %#x and 0", fm, m, model.FilePetition)
 	}
 
@@ -559,10 +560,10 @@ func TestSyncDirRebuild(t *testing.T) {
 		t.Errorf("unknown record not kept as it was")
 	}
 	recs := readDirRecords(t, dirPath)
-	if title := big5uao.Decode([]byte(cString(recs[2][fhdrOffTitle : fhdrOffTitle+fhdrLenTitle]))); title != "第三篇" {
+	if title := big5uao.Decode([]byte(cString(recs[2][fhdr.TitleOff : fhdr.TitleOff+fhdr.TitleLen]))); title != "第三篇" {
 		t.Errorf("post 3 title = %q, want the one in nest.svc", title)
 	}
-	if c := binary.LittleEndian.Uint16(recs[0][fhdrOffComments:]); c != 1 {
+	if c := binary.LittleEndian.Uint16(recs[0][fhdr.CommentsOff:]); c != 1 {
 		t.Errorf("post 1 comments = %d, want 1", c)
 	}
 	article, err := os.ReadFile(filepath.Join(boardDir, p1.PostFile))
@@ -645,7 +646,7 @@ func TestTouchDirRecord(t *testing.T) {
 		t.Errorf("other record changed")
 	}
 	want := b.record()
-	binary.LittleEndian.PutUint32(want[fhdrOffModified:], 1728009999)
+	binary.LittleEndian.PutUint32(want[fhdr.ModifiedOff:], 1728009999)
 	if !bytes.Equal(recs[1], want) {
 		t.Errorf("record = %x; want %x", recs[1], want)
 	}
@@ -770,5 +771,53 @@ func TestCrosspostOrigin(t *testing.T) {
 		if got := crosspostOrigin(title); got != want {
 			t.Errorf("crosspostOrigin(%q) = %q, want %q", title, got, want)
 		}
+	}
+}
+
+// Full writes each record made from the post alone: bytes nest.svc does not
+// know (reserved, pad2, after a NUL) are not kept.
+func TestSyncDirFreshRecord(t *testing.T) {
+	tempDir := t.TempDir()
+	boardDir := filepath.Join(tempDir, "boards", "Fresh")
+	if err := os.MkdirAll(boardDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const file = "M.1728000001.A.001"
+	f := dirFixture{filename: file, owner: "userA", title: "標題", modified: 1728000100,
+		filemode: model.FileMarked, multi: 5, content: "本文\n--\n"}
+	if err := os.WriteFile(filepath.Join(boardDir, file), big5uao.Encode(f.content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dirPath := filepath.Join(boardDir, ".DIR")
+	if err := os.WriteFile(dirPath, f.record(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	engine := openImportEngine(t, tempDir)
+	if _, err := ImportBoard(engine, ImportBoardOptions{BBSHome: tempDir, Board: "Fresh", IsBig5: true}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := engine.GetPostByCommunityFile("Fresh", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.record()
+	rec[fhdr.FilenameLen] = 'x'                   // reserved
+	rec[fhdr.TitleOff+fhdr.TitleLen] = 'y'        // pad2
+	rec[fhdr.TitleOff+fhdr.TitleLen-2] = 'z'      // after the NUL of the title
+	copy(rec[fhdr.OwnerOff+len(f.owner)+1:], "w") // after the NUL of the owner
+	if err := os.WriteFile(dirPath, rec, 0644); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := SyncDir(engine, SyncDirOptions{BBSHome: tempDir, Board: "Fresh", IsBig5: true, Full: true})
+	if err != nil || stats.Updated != 1 {
+		t.Fatalf("full: %+v, %v; want 1 updated", stats, err)
+	}
+	got := readDirRecords(t, dirPath)
+	if want := newRecord(p, model.Codec(true)); len(got) != 1 || !bytes.Equal(got[0], want) {
+		t.Fatalf("record:\n got %q\nwant %q", got, want)
+	}
+	if !bytes.Equal(got[0], f.record()) {
+		t.Errorf("record differs from what mbbsd writes:\n got %q\nwant %q", got[0], f.record())
 	}
 }

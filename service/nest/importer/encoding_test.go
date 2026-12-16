@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"pttbbs/big5uao"
+	"pttbbs/fhdr"
+	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
 
@@ -30,8 +32,8 @@ func TestDecodeHeaderText(t *testing.T) {
 			t.Errorf("decodeHeaderText(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	// Not Big5: kept as it is.
-	if got := decodeHeaderText("\xdc", false); got != "\xdc" {
+	// Not Big5: bytes that are not UTF-8 are escaped (shown as '?').
+	if got := decodeHeaderText("\xdc", false); fhdr.Visible(got) != "?" || !fhdr.Escaped(got) {
 		t.Errorf("not Big5: %q", got)
 	}
 }
@@ -51,8 +53,8 @@ func TestImportBig5Owner(t *testing.T) {
 	)
 	cutTitle := dirFixture{filename: anon, owner: string(big5uao.Encode("  恰恰好.")), title: "x", modified: 1728000002}.record()
 	title := append(big5uao.Encode("匿名的家教順"), big5uao.Encode("利")[0])
-	copy(cutTitle[fhdrOffTitle:fhdrOffTitle+fhdrLenTitle], make([]byte, fhdrLenTitle))
-	copy(cutTitle[fhdrOffTitle:], title)
+	copy(cutTitle[fhdr.TitleOff:fhdr.TitleOff+fhdr.TitleLen], make([]byte, fhdr.TitleLen))
+	copy(cutTitle[fhdr.TitleOff:], title)
 	recs := [][]byte{
 		dirFixture{filename: bot, owner: string(big5uao.Encode("[系統安全局]")), title: "[公告] 測試", modified: 1728000001}.record(),
 		cutTitle,
@@ -106,9 +108,8 @@ func TestImportBig5Owner(t *testing.T) {
 	}
 
 	// sync-dir writes the owner back in Big5.
-	rec := make([]byte, FileHeaderSize)
-	fillRecord(rec, p, true)
-	if got := cString(rec[fhdrOffOwner : fhdrOffOwner+fhdrLenOwner]); got != string(big5uao.Encode("[系統安全局]")) {
+	rec := newRecord(p, model.Codec(true))
+	if got := cString(rec[fhdr.OwnerOff : fhdr.OwnerOff+fhdr.OwnerLen]); got != string(big5uao.Encode("[系統安全局]")) {
 		t.Errorf(".DIR owner %q, want Big5", got)
 	}
 }

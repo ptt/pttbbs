@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"time"
 
+	"pttbbs/fhdr"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
 )
@@ -278,7 +279,7 @@ func (s *Service) communityView(c model.Community) Community {
 	v := Community{
 		ID:         c.ID,
 		Name:       c.Name,
-		Title:      c.Title,
+		Title:      fhdr.Visible(c.Title),
 		Removed:    c.Removed,
 		Published:  Timestamp(c.Published),
 		Updated:    optTimestamp(c.Updated, c.Published),
@@ -332,7 +333,7 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 	creator := s.person(p.CreatorID, p.CreatorName, anonymous)
 	post := Post{
 		ID:                int64(p.ID),
-		Name:              p.Title,
+		Name:              fhdr.Visible(p.Title),
 		CreatorID:         creator.ID,
 		CommunityID:       c.ID,
 		Removed:           p.Removed || p.Hidden, // BBS: hidden (PTT's lock)
@@ -350,7 +351,7 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 	}
 	// The content of hidden, deleted and removed posts is not shown.
 	if withBody && !p.Hidden && !p.DeletedOrRemoved() {
-		body := p.Content
+		body := fhdr.Visible(p.Content)
 		post.Body = &body
 	}
 	return PostView{
@@ -380,7 +381,7 @@ var bbsTypes = map[uint8]string{
 
 func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community) CommentView {
 	creator := s.person(cm.CreatorID, cm.CreatorName, c.Anonymous)
-	content := cm.Content
+	content := fhdr.Visible(cm.Content)
 	if cm.DeletedOrRemoved() {
 		content = ""
 	}

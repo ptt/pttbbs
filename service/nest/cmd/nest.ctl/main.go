@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"pttbbs/bbs"
-	"pttbbs/big5uao"
+	"pttbbs/fhdr"
 	"pttbbs/svcctl"
 )
 
@@ -601,7 +601,7 @@ func run() int {
 			return fail("get-content failed: %v", err)
 		}
 		if opts["-big5"] {
-			body = big5uao.Encode(string(body))
+			body = fhdr.Codec{}.EncodeContent(body)
 		}
 		if len(pos) == 2 && pos[1] != "-" {
 			if err := os.WriteFile(pos[1], body, 0644); err != nil {
@@ -630,7 +630,10 @@ func run() int {
 			return fail("overwrite-content failed: %v", err)
 		}
 		if opts["-big5"] {
-			body = []byte(big5uao.DecodeSGR66(body))
+			var escaped bool
+			if body, escaped = (fhdr.Codec{}).EscapeContent(body); escaped {
+				fmt.Fprintln(os.Stderr, "nest.ctl: bytes that are not Big5-UAO kept as escapes")
+			}
 		}
 		_, id, err := getBody(pos[:1])
 		if err != nil {
