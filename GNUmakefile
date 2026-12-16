@@ -7,9 +7,20 @@ SUBDIRS:=	common bof service util mbbsd
 # Local services
 SUBDIRS+=$(wildcard service-private)
 
-.PHONY: all clean install $(SUBDIRS)
+.PHONY: all build clean install $(SUBDIRS)
 
-all: $(SUBDIRS)
+# What failed is told again at the end, after the output of the other
+# directories (make -j goes on with them).
+FAILED:=	$(CURDIR)/.build-failed
+
+all:
+	@rm -f $(FAILED)
+	@$(MAKE) --no-print-directory build || { \
+		echo; $(call say,1,==== BUILD FAILED: $$(cat $(FAILED) 2>/dev/null | xargs) ====); \
+		rm -f $(FAILED); exit 1; }
+	@$(call say,2,==== BUILD OK ====)
+
+build: $(SUBDIRS)
 
 bof: common
 mbbsd: common bof
@@ -18,7 +29,7 @@ service: common
 service-private: common
 
 $(SUBDIRS):
-	$(MAKE) -C $@
+	@$(MAKE) -C $@ || { echo $@ >> $(FAILED); exit 1; }
 
 clean install:
 	@for dir in $(SUBDIRS); do \

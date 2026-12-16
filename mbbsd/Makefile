@@ -121,22 +121,21 @@ LIB_DEPS := $(SRCROOT)/bof/libbof.a \
 	    $(SRCROOT)/common/sys/libcmsys.a \
 	    $(SRCROOT)/common/osdep/libosdep.a
 
+# Built in, as told when linking.
+FEATURES := $(strip $(if $(USE_BBSLUA),+BBSLUA) $(if $(USE_PFTERM),+PFTERM) \
+	    $(if $(USE_NIOS),+NIOS) $(if $(USE_MBBSD_CXX),+CXX))
+
 $(PROG): $(OBJDIR)/testsz $(OBJS) $(SRCROOT)/util/newvers.sh $(LIB_DEPS)
 	sh $(SRCROOT)/util/newvers.sh
-	@printf "\033[0;1;32m"
-	@[ -z "$(DEBUG)" ] || printf "\033[31m+DEBUG \033[32m"
-	@[ -z "$(USE_BBSLUA)" ] || printf "+BBSLUA "
-	@[ -z "$(USE_PFTERM)" ] || printf "+PFTERM "
-	@[ -z "$(USE_NIOS)" ] || printf "+NIOS "
-	@[ -z "$(USE_MBBSD_CXX)" ] || printf "+CXX "
-	@printf "\033[m"
+	@$(if $(DEBUG),$(call say,1,+DEBUG),:)
+	@$(if $(FEATURES),$(call say,2,$(FEATURES)),:)
 	$(CC) vers.c -o $(PROG) $(OBJS) $(LDFLAGS) $(LDLIBS)
 
 $(OBJDIR)/testsz: $(OBJDIR)/testsz.o
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(LDLIBS)
-	@printf "\033[0;1;33mChecking configuration data sizes...\033[m\n"
+	@$(call say,3,Checking configuration data sizes...)
 	@$(OBJDIR)/testsz
-	@printf "\033[0;1;32mData size configuration OK\033[m\n"
+	@$(call say,2,Data size configuration OK)
 
 $(filter-out test_pfterm,$(TEST_PROGS)): test_%: $(OBJDIR)/test_%.o
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LDLIBS)

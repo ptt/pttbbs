@@ -62,6 +62,12 @@ endif
 EXT_CFLAGS+=	-finput-charset=big5 -fexec-charset=$(EXEC_CHARSET)
 EXT_CXXFLAGS+=	-finput-charset=big5 -fexec-charset=$(EXEC_CHARSET)
 
+# $(call say,COLOR,TEXT) for a recipe: TEXT in bold COLOR (tput setaf: 1
+# red, 2 green, 3 yellow) on a terminal; plain otherwise, or with NO_COLOR.
+say=	if [ -t 1 ] && [ -z "$$NO_COLOR" ] && tput setaf 1 >/dev/null 2>&1; then \
+		printf '%s%s%s\n' "$$(tput bold; tput setaf $(1))" "$(2)" "$$(tput sgr0)"; \
+	else printf '%s\n' "$(2)"; fi
+
 # Common build flags
 
 # Objects go to .obj/ of each directory (OBJDIR, by the rules at the end).
