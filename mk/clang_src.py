@@ -5,6 +5,9 @@ Supports:
   -finput-charset=big5 | utf8
   -fexec-charset=big5 | utf8
 
+Big5 to Big5 compiles also refuse a source with UTF-8 lines (see
+utf8_lines); --check-big5 FILE... checks files (headers too).
+
 Usage:
 1. As a compiler wrapper in Makefiles:
    CC  = $(abspath $(SRCROOT)/mk/clang_src.py) clang
@@ -143,10 +146,44 @@ def transcode_c(data: bytes, input_charset: str, exec_charset: str) -> bytes:
         return data
 
 
+def utf8_lines(data: bytes) -> list[int]:
+    """The lines (from 1) of a Big5 source that are UTF-8 and not Big5: what
+    an editor that saved it as UTF-8 left (clang takes UTF-8 silently, and
+    the strings would reach the BBS as UTF-8). Lines that are both pass."""
+    if not re.search(rb"[\x80-\xff]", data):
+        return []
+    bad = []
+    for n, line in enumerate(data.split(b"\n"), 1):
+        if not re.search(rb"[\x80-\xff]", line):
+            continue
+        try:
+            line.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        try:
+            line.decode("big5hkscs")
+        except UnicodeDecodeError:
+            bad.append(n)
+    return bad
+
+
+def check_big5(src: str, data: bytes) -> bool:
+    """Reports the UTF-8 lines of the Big5 source src; True if none."""
+    bad = utf8_lines(data)
+    for n in bad[:10]:
+        sys.stderr.write(f"{src}:{n}: error: UTF-8 in a Big5 source "
+                         "(sources are Big5: convert it back, e.g. iconv -f utf-8 -t big5)\n")
+    if len(bad) > 10:
+        sys.stderr.write(f"{src}: and {len(bad) - 10} more UTF-8 lines\n")
+    return not bad
+
+
 def compile_big5(cc_prefix: list[str], args: list[str], src_idx: int) -> int:
     src = args[src_idx]
     with open(src, "rb") as f:
         data = f.read()
+    if not check_big5(src, data):
+        return 1
     # Quick check first: no Big5 lead byte before a backslash at all.
     escaped = big5_to_big5_c(data) if re.search(rb"[\x81-\xfe]\x5c", data) else data
     if escaped == data:
@@ -301,6 +338,14 @@ def fix_stdin_line_markers(code: bytes, src_file: str) -> bytes:
 
 
 def main() -> int:
+    # Check mode: clang_src.py --check-big5 FILE... (headers too).
+    if sys.argv[1:2] == ["--check-big5"]:
+        ok = True
+        for path in sys.argv[2:]:
+            with open(path, "rb") as f:
+                ok = check_big5(path, f.read()) and ok
+        return 0 if ok else 1
+
     args, input_charset, exec_charset = parse_and_strip_charset_flags(sys.argv[1:])
 
     # Filter mode: stdin -> stdout
