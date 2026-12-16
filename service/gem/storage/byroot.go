@@ -35,6 +35,16 @@ type ByRootOptions struct {
 	Tries    int           // per unit
 	Workers  int           // units worked out at once (default 8; the commits take turns)
 	Progress func(string)
+	// Resume, if set, keeps which tops are done, so that a run that
+	// stopped goes on where it was instead of reading them again.
+	Resume Resume
+}
+
+// Resume keeps the tops ApplyPatchByRoot finished (by name) and the shared
+// listings found below each, to queue them again.
+type Resume interface {
+	Finished(top string) (found []ListingID, ok bool)
+	Finish(top string, found []ListingID) error
 }
 
 // unit is a directory below top (an area's top or a shared listing): its
@@ -184,7 +194,24 @@ func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOp
 	var firstErr error
 	done, lastSaid := 0, time.Now()
 	nTops := len(tops)
+	queue := func(found []ListingID) { // with mu
+		for _, id := range found {
+			if !queued[id] {
+				queued[id] = true
+				next = append(next, unit{top: id, name: fmt.Sprintf("shared listing %d", id)})
+			}
+		}
+	}
 	process := func(t unit) error {
+		if o.Resume != nil {
+			if found, ok := o.Resume.Finished(t.name); ok {
+				mu.Lock()
+				queue(found)
+				done++
+				mu.Unlock()
+				return nil
+			}
+		}
 		units, below, err := s.planUnits(t, o.MaxNodes)
 		if err != nil {
 			return err
@@ -210,14 +237,14 @@ func ApplyPatchByRoot(s *Store, p *Patch, sel Select, fn ConvertFunc, o ByRootOp
 				time.Sleep(o.Pause)
 			}
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		for _, id := range found {
-			if !queued[id] {
-				queued[id] = true
-				next = append(next, unit{top: id, name: fmt.Sprintf("shared listing %d", id)})
+		if o.Resume != nil {
+			if err := o.Resume.Finish(t.name, found); err != nil {
+				return err
 			}
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		queue(found)
 		addStats(&total, tst)
 		done++
 		if tst.Updated > 0 && tst.Updated >= 100 {

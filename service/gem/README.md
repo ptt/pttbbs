@@ -433,15 +433,16 @@ look at with `patch-ls` (the entries it changes) and `patch-diff` (one file).
 
 Layout 3 kept the bytes of the BBS: each `fileheader_t` as it was, the
 contents in the storage encoding (`M encoding`). gem.svc refuses such a
-database; `gem.ctl upgrade` converts it in place, with gem.svc stopped:
-
-```
-gem.ctl backup before-upgrade        # with the gem.svc of before
-gem.ctl stop
-make install                         # the new gem.svc and gem.ctl
-gem.ctl upgrade [-strip-nul]         # db/gem.db, or the data_dir given
-bin/gem.svc
-```
+database; `gem.ctl upgrade [-strip-nul] [<data_dir>|<backup copy>]`
+converts it in place: the data directory with gem.svc stopped, or a copy
+of a backup (`index/`, `contents/`) while gem.svc runs. So the gem areas
+need not be down for hours: lock them (`gem.ctl lock -all`, which the
+gem.svc of before understands: one `LOCK_ROOT` per area), take a backup,
+upgrade a copy of it, then stop gem.svc, put the copy in place of
+`gem.pebble` and `contents.pebble`, start the new gem.svc and `gem.ctl
+unlock -all` (the locks came with the copy). Meanwhile the areas are read
+only; those made after the lock are not locked and not in the copy. The
+RUNBOOK has the commands, and how to try it first on a copy.
 
 1. Every listing is rewritten with the fields of its `fileheader_t`, the
    texts decoded from the encoding of the database (escapes for bytes that
@@ -457,13 +458,13 @@ bin/gem.svc
 
 On PTT (3.6 million listings, 36 to 45 million contents, nearly all
 changing) step 1 reads and writes the listings once (minutes); step 3 reads
-and rewrites every content (124 GB), not measured yet: expect hours. The
-site may run meanwhile without the gem areas (mbbsd shows them as
-unavailable). It can be stopped and run again:
-listings rewritten are skipped by their version, and contents in UTF-8 are
-not Big5-UAO, so none is converted twice; gem.svc refuses the database
-until it finished. If it fails or verify finds problems, put the backup
-back (see "Restoring everything") and report.
+and rewrites every content (124 GB), not measured yet: expect hours. It can
+be stopped and run again: listings rewritten are skipped by their version,
+and contents in UTF-8 are not Big5-UAO, so none is converted twice; gem.svc
+refuses the database until it finished. If it fails or verify finds
+problems, put the backup back (see "Restoring everything") and report.
+While gem.svc is down mbbsd tells that the gem areas are unavailable for
+now.
 
 ### Getting entries out of a backup (read only)
 

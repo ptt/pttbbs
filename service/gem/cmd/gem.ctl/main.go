@@ -94,7 +94,8 @@ to the encoding of the terminal when it differs: Big5 when the locale
                                      than N days (default 5), e.g. Note SONGO
   rename-root <from> <to>
   lock <root> [reason]               Refuse writes to a gem area (e.g. while restoring)
-  unlock <root>
+  lock -all [reason]                 ... to every area (e.g. while upgrading a copy)
+  unlock <root> | unlock -all
   locks                              The locked gem areas
   delete-root <root>
   verify [-fix]                      Check reference counts and totals
@@ -814,6 +815,9 @@ func run() int {
 		if by == "" {
 			by = "gem.ctl"
 		}
+		if args[0] == "-all" {
+			return lockAll(by, strings.Join(args[1:], " "))
+		}
 		line := strings.TrimRight("LOCK_ROOT "+args[0]+" "+by+" "+strings.Join(args[1:], " "), " ")
 		if _, err := cl.Simple(line); err != nil {
 			return fail(err)
@@ -823,6 +827,9 @@ func run() int {
 	case "unlock":
 		if !need(1) {
 			return 2
+		}
+		if args[0] == "-all" {
+			return unlockAll()
 		}
 		w, err := cl.Simple("UNLOCK_ROOT " + args[0])
 		if err != nil {
@@ -1154,6 +1161,48 @@ func brdNames(bbsHome string) map[string]string {
 		}
 	}
 	return names
+}
+
+// lockAll locks every area, one LOCK_ROOT each: the gem.svc of before an
+// upgrade has no command for all.
+func lockAll(by, reason string) int {
+	r, err := cl.Do("ROOTS")
+	if err != nil {
+		return fail(err)
+	}
+	roots, err := r.Lines(int(r.Int(0)))
+	r.Close()
+	if err != nil {
+		return fail(err)
+	}
+	for i, root := range roots {
+		if _, err := cl.Simple(strings.TrimRight("LOCK_ROOT "+root+" "+by+" "+reason, " ")); err != nil {
+			return fail(fmt.Errorf("%s: %w (%d of %d locked; gem.ctl unlock -all)", root, err, i, len(roots)))
+		}
+	}
+	fmt.Printf("%d areas locked: only reads until 'gem.ctl unlock -all'. Areas made meanwhile are not.\n", len(roots))
+	return 0
+}
+
+// unlockAll unlocks every area locked.
+func unlockAll() int {
+	r, err := cl.Do("LOCKS")
+	if err != nil {
+		return fail(err)
+	}
+	lines, err := r.Lines(int(r.Int(0)))
+	r.Close()
+	if err != nil {
+		return fail(err)
+	}
+	for _, l := range lines {
+		root, _, _ := strings.Cut(l, " ")
+		if _, err := cl.Simple("UNLOCK_ROOT " + root); err != nil {
+			return fail(fmt.Errorf("%s: %w", root, err))
+		}
+	}
+	fmt.Printf("%d areas unlocked.\n", len(lines))
+	return 0
 }
 
 func isDir(path string) bool {

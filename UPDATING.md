@@ -18,13 +18,17 @@ This file is encoded in UTF-8.
 ---
 ## feat(gem): Keep text in UTF-8 as fields
 
-**gem.svc: 精華區改存 UTF-8，項目存成欄位，要升級 db（離線）**
+**gem.svc: 精華區改存 UTF-8，項目存成欄位，要升級 db**
 
 gem.svc 的 db 改成一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目存成
 `fileheader_t` 的各個欄位（不再存 128 bytes 原樣），`.DIR` 用到時再組出來
-（`gem.ctl render`、`gem.ctl export`）。跟 mbbsd 之間照舊用站台的編碼，協定、
-`common/bbs/gem.c` 與 mbbsd 都沒變。新版 gem.svc 不開舊的 db（layout 3），要先
-離線轉一次：
+（`gem.ctl render`、`gem.ctl export`）。跟 mbbsd 之間照舊用站台的編碼，協定與
+`common/bbs/gem.c` 都沒變（mbbsd 只多了 gem.svc 連不上時的提示）。新版 gem.svc 不開
+舊的 db（layout 3），要先用新版 `gem.ctl upgrade` 轉一次。
+
+建議轉備份的副本、升級期間把精華區鎖成唯讀（舊版 gem.svc 照跑），最後只停幾秒換上去；
+指令見 `service/gem/RUNBOOK.md` 的「升級到 layout 4」（也有先在副本上試的方法）。
+最簡單的作法是停著直接轉：
 
 ```bash
 bin/gem.ctl backup before-upgrade    # 還在跑舊版 gem.svc 時先備份
@@ -35,7 +39,8 @@ bin/gem.svc
 ```
 
 > - 先改寫所有目錄（PTT 約 360 萬個，幾分鐘），再把 Big5 的內容轉成 UTF-8（每份內容
->   讀寫一次，約 124 GB，還沒實測，估計要好幾個小時）。這段期間精華區不能用，站可以照開。
+>   讀寫一次，約 124 GB，還沒實測，估計要好幾個小時）。停著轉的話這段期間精華區不能用
+>   （mbbsd 會說暫時無法使用），站可以照開。
 > - 不是 Big5-UAO 文字的 bytes（圖檔、損毀的檔案）存成 escape，送給 mbbsd 時還原成
 >   原本的 bytes（輸出的 `escaped=`）；`-strip-nul` 會先清掉文字檔裡的 NUL。
 > - mbbsd 送來不是站台編碼的標題、內文（例如之前 mbbsd 出錯送 UTF-8）也照收，存成

@@ -5,6 +5,7 @@ package storage
 
 import (
 	"crypto/sha256"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -241,12 +242,13 @@ func (quietLogger) Fatalf(format string, args ...interface{}) {
 // OpenBackup opens a backup made by Checkpoint (dir/index, dir/contents)
 // read only, e.g. to Verify it.
 func OpenBackup(dir string) (*Store, error) {
-	return Open(Options{
-		Dir:         filepath.Join(dir, "index"),
-		ContentsDir: filepath.Join(dir, "contents"),
-		ReadOnly:    true,
-		CacheMB:     64,
-	})
+	o := Options{Dir: filepath.Join(dir, "index"), ContentsDir: filepath.Join(dir, "contents"),
+		ReadOnly: true, CacheMB: 64}
+	// Or a data directory gem.svc does not have open (gem.ctl upgrade -to).
+	if fi, err := os.Stat(filepath.Join(dir, "gem.pebble")); err == nil && fi.IsDir() {
+		o.Dir, o.ContentsDir = filepath.Join(dir, "gem.pebble"), ""
+	}
+	return Open(o)
 }
 
 // maxOpenFiles is a quarter of RLIMIT_NOFILE, from 1000 to 16384, per
@@ -640,9 +642,21 @@ func (s *Store) dropContents(serials []uint64, wo *pebble.WriteOptions) error {
 	defer s.dropMu.RUnlock()
 	b := s.data.NewBatch()
 	defer b.Close()
+	// Point deletions: a range deletion per content makes every iterator
+	// and read of the memtable go over all of them (quadratic).
+	it, err := s.data.NewIter(&pebble.IterOptions{LowerBound: []byte{pChunk}, UpperBound: []byte{pChunk + 1}})
+	if err != nil {
+		return err
+	}
+	defer it.Close()
 	for _, serial := range serials {
 		p := chunkPrefix(serial)
-		if err := b.DeleteRange(p, prefixEnd(p), nil); err != nil {
+		for it.SeekGE(p); it.Valid() && bytes.HasPrefix(it.Key(), p); it.Next() {
+			if err := b.Delete(it.Key(), nil); err != nil {
+				return err
+			}
+		}
+		if err := it.Error(); err != nil {
 			return err
 		}
 	}
@@ -914,17 +928,17 @@ func (s *Store) readBlob(r reader, h BlobID) ([]byte, error) {
 	}
 	size := m.size
 	out := make([]byte, 0, size)
-	p := chunkPrefix(m.serial)
-	it, err := s.data.NewIter(&pebble.IterOptions{LowerBound: p, UpperBound: prefixEnd(p)})
-	if err != nil {
-		return nil, err
-	}
-	defer it.Close()
-	for it.First(); it.Valid(); it.Next() {
-		out = append(out, it.Value()...)
-	}
-	if err := it.Error(); err != nil {
-		return nil, err
+	// Gets, not an iterator: cheaper for the one chunk most contents have.
+	for i := uint32(0); uint64(len(out)) < size; i++ {
+		v, closer, err := s.data.Get(chunkKey(m.serial, i))
+		if errors.Is(err, pebble.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v...)
+		closer.Close()
 	}
 	if uint64(len(out)) != size {
 		return nil, errorf(ErrCorruptRecord, "blob %s has %d of %d bytes", h, len(out), size)

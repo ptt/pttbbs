@@ -126,7 +126,9 @@ func Upgrade(s *Store, o UpgradeOptions) (UpgradeStats, error) {
 			return out, changed || !bytes.Equal(out, data), nil
 		}
 		// fn runs under a lock (converter.fnMu): it counts without one.
-		if st.Contents, err = ApplyPatchByRoot(s, p, nil, fn, o.ByRoot); err != nil {
+		by := o.ByRoot
+		by.Resume = upgradeResume{s}
+		if st.Contents, err = ApplyPatchByRoot(s, p, nil, fn, by); err != nil {
 			return st, err
 		}
 	}
@@ -135,6 +137,7 @@ func Upgrade(s *Store, o UpgradeOptions) (UpgradeStats, error) {
 	defer b.Close()
 	b.Delete(keyEncoding, nil)
 	b.Delete(keyUpgrading, nil)
+	b.DeleteRange(keyUpgradeDone, prefixEnd(keyUpgradeDone), nil)
 	b.Set(keyVersion, binary.AppendUvarint(nil, schemaVersion), nil)
 	if err := b.Commit(pebble.Sync); err != nil {
 		return st, err
@@ -204,4 +207,36 @@ func (s *Store) upgradeLocks(c Codec) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// keyUpgradeDone + the name of a top: the shared listings found below it
+// (uvarints), once its contents are converted.
+var keyUpgradeDone = []byte{pMeta, 'u', 'p', 'd', 'o', 'n', 'e', 0}
+
+// upgradeResume keeps the tops converted in the index (ByRootOptions.Resume).
+type upgradeResume struct{ s *Store }
+
+func (r upgradeResume) Finished(top string) ([]ListingID, bool) {
+	v, err := getCopy(r.s.db, append(append([]byte(nil), keyUpgradeDone...), top...))
+	if err != nil {
+		return nil, false
+	}
+	var found []ListingID
+	for len(v) > 0 {
+		id, n := binary.Uvarint(v)
+		if n <= 0 {
+			return nil, false
+		}
+		found = append(found, ListingID(id))
+		v = v[n:]
+	}
+	return found, true
+}
+
+func (r upgradeResume) Finish(top string, found []ListingID) error {
+	var v []byte
+	for _, id := range found {
+		v = binary.AppendUvarint(v, uint64(id))
+	}
+	return r.s.db.Set(append(append([]byte(nil), keyUpgradeDone...), top...), v, pebble.NoSync)
 }

@@ -908,8 +908,7 @@ a_delrange(gmenu_t * pm)
 	clear();
 	vs_hdr("部份刪除失敗");
 	prints("\n\n已刪除了 %d 個檔案，但無法刪除其它檔案。\n", cdeleted);
-	prints("%s\n", gem_last_error());
-	vmsg("無法刪除。可能有其它人正在同時刪除。");
+	gem_fail("刪除");
     }
     gem_list(pm->root, pm->sub, 0, 0, NULL, &pm->m.num, NULL);
 }
@@ -922,7 +921,6 @@ a_delete(gmenu_t * pm)
     char            ans[4];
     gem_entry_t    *e = cur_entry(pm);
     fileheader_t   *fhdr = &(pm->m.header[pm->m.now - pm->m.page]);
-    const char *msg_errsync = "刪除檔案失敗，請退回上層目錄後再重試一次";
 
     if (!e)
 	return;
@@ -955,7 +953,7 @@ a_delete(gmenu_t * pm)
     }
     if (gem_delete(pm->root, pm->sub, pm->m.now, fhdr->filename,
 		   cuser.userid) < 0) {
-	vmsg(msg_errsync);
+	gem_fail("刪除");
 	return;
     }
     pm->m.num--;
@@ -968,7 +966,7 @@ a_setheader(const gmenu_t *pm, const fileheader_t *item)
     const fileheader_t *fhdr = &pm->m.header[pm->m.now - pm->m.page];
     if (gem_set_header(pm->root, pm->sub, pm->m.now, fhdr->filename, item,
 		       NULL) < 0)
-        vmsg("無法變更，可能目錄有其它板主正在修改。請退出本層目錄後再重試。");
+        gem_fail("變更");
 }
 
 static void

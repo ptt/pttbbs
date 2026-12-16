@@ -57,21 +57,62 @@ log = ~/log/gem.backup.log
 新版 gem.svc 的 db 一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目
 存成 `fileheader_t` 的各個欄位，`.DIR` 要用時再組出來（`gem.ctl render`、export）；
 跟 mbbsd 之間照舊用站台的編碼（Big5-UAO），協定與 C 端都沒變。舊的 db（layout 3，
-存 BBS 原本的 bytes）新版 gem.svc 不會開，要離線轉一次：
+存 BBS 原本的 bytes）新版 gem.svc 不會開，要用新版 `gem.ctl upgrade` 轉一次。
+
+`gem.ctl upgrade -to <新的 data 目錄> <舊的>` 把舊 db 整份寫成新的 layout 4 db，舊的不動
+（也是退路）：內容照存放的順序讀一遍、多核心轉換、依序寫入，不刪任何東西，比就地轉快很多，
+但要放得下新舊兩份。舊的可以是一份備份（`db/gem.db/backup/<名字>`，有 `index/`、
+`contents/`；唯讀打開，不用先複製），所以 gem.svc 照跑也行。不加 `-to` 是就地轉（慢，
+見「直接轉」）。
+
+### 先試（不影響線上）
 
 ```
-gem.ctl backup before-upgrade        # 還在用舊版 gem.svc 時先備份
+gem.ctl backup try-upgrade                     # 舊版 gem.svc 做 checkpoint
+bin/gem.ctl.new upgrade -to /v/gem-try db/gem.db/backup/try-upgrade   # 新版 gem.ctl；量時間、看統計
+bin/gem.ctl.new extract-backup -o /tmp/x Test /v/gem-try               # 抽幾個區出來看
+```
+
+### 正式升級：lock 後轉成新 db，精華區只停幾秒
+
+升級期間舊版 gem.svc 照常讀取，只是全部鎖成唯讀：
+
+```
+bin/gem.ctl.new lock -all upgrading            # 用新版 gem.ctl，舊版 gem.svc 也懂
+gem.ctl backup before-upgrade
+bin/gem.ctl.new upgrade -to db/gem.db.new db/gem.db/backup/before-upgrade
+gem.ctl stop                                   # 從這裡起精華區停幾秒
+mv db/gem.db db/gem.db.layout3 && mv db/gem.db.new db/gem.db
+make -C <src>/service/gem install && bin/gem.svc
+bin/gem.ctl unlock -all                        # 鎖跟著寫進新 db 了
+```
+
+- 鎖住時使用者可以看精華區，改的時候會看到「精華區維護中，暫時無法修改」：BM 收錄、
+  整理、刪除、修改標題都不行；點歌（`SONGO`）的留言照寄出，只是不會放上動態看板
+  （會說「精華區維護中」）；`purge` 會跳過。
+- 鎖住之後才建立的看板，它的精華區沒有鎖，換上新 db 後也不會在（第一次放東西時才會建）。
+- 要多一份 db 的空間（內容大約多三成）。
+- 確定沒問題再刪 `db/gem.db.layout3/`；有問題就停掉新版、`mv` 回來、換回舊版程式再
+  unlock。
+- 中斷了就刪掉 `db/gem.db.new` 重跑（`-to` 不接著做，但整份重跑也快）。
+
+### 直接轉（停著轉，就地）
+
+```
+gem.ctl backup before-upgrade
 gem.ctl stop                         # 確認 gem.ctl ping 失敗
-make -C service/gem install          # 換上新版 gem.svc、gem.ctl
+make -C service/gem install
 gem.ctl upgrade                      # 進度印在 stderr；最後會 verify
 bin/gem.svc
 ```
 
-- 先改寫所有目錄（PTT 約 360 萬個，幾分鐘），再把 Big5 的內容轉成 UTF-8（每份內容都
-  讀寫一次，約 124 GB，還沒實測，估計要好幾個小時）。這段期間精華區不能用（mbbsd 會說精華區
-  暫時無法使用），站可以照開。
-- 中斷了（Ctrl-C、當機）直接再跑一次 `gem.ctl upgrade` 會接著做，不會轉兩次；沒跑完
-  之前 gem.svc 不會開這個 db。
+這段期間 mbbsd 進精華區會說「精華區暫時無法使用，請稍後再試」，站可以照開。就地轉
+照目錄樹一份份讀寫、刪除舊內容，比 `-to` 慢很多（p1、p2 實測每秒只有幾百份）。
+
+### 都要知道的
+
+- 就地轉中斷了（Ctrl-C、當機）直接再跑一次 `gem.ctl upgrade` 會從停下的地方接著做；
+  沒跑完之前 gem.svc 不會開這個 db。
 - 不是合法 Big5-UAO 的 bytes（圖檔、損毀的檔案）存成 escape（U+F0000 加上該 byte），
   送給 mbbsd 時還原成原本的 bytes（輸出的 `escaped=` 是有這種 bytes 的檔案數）；
   加 `-strip-nul` 會先清掉文字檔裡的 NUL。

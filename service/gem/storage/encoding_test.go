@@ -246,3 +246,34 @@ func TestPublished(t *testing.T) {
 		t.Errorf("changed %+v", got.Meta)
 	}
 }
+
+// A run that stopped goes on where it was: the tops it finished are not
+// read again, and the marks are gone once it is done.
+func TestUpgradeResume(t *testing.T) {
+	dir := t.TempDir() + "/gem.pebble"
+	s := must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8}))
+	big5 := []byte("\xa4\xa4\xa4\xe5\n") // 中文
+	for _, r := range []string{"board:A", "board:B"} {
+		must0(s.CreateRoot(r))
+		must2(s.AddFile(r, nil, -1, hdr("M.1.A", "t"), big5))
+	}
+	downgrade(t, s, "big5")
+	s.Close()
+	s = must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8, Upgrade: true}))
+	defer s.Close()
+	// As if a run had stopped after board:B.
+	must0(upgradeResume{s}.Finish("board:B", nil))
+	st := must(Upgrade(s, UpgradeOptions{}))
+	if st.Contents.Changed != 1 {
+		t.Fatalf("stats %s", st)
+	}
+	if data, _ := must2(s.ReadFile("board:A", nil, -1, "M.1.A")); string(data) != "中文\n" {
+		t.Fatalf("A %q", data)
+	}
+	if data, _ := must2(s.ReadFile("board:B", nil, -1, "M.1.A")); string(data) != string(big5) {
+		t.Fatalf("B read again: %q", data)
+	}
+	if _, ok := (upgradeResume{s}).Finished("board:A"); ok {
+		t.Fatal("marks left")
+	}
+}

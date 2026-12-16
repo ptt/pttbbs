@@ -313,7 +313,10 @@ do_order_song(void)
         // The mail still goes; say the moving board will not show it.
         const char *why = gem_last_error();
         log_filef("log/osong.err", "%s %s: %s\n", Cdatelite4(&now), cuser.userid, why);
-        vmsgf("留言無法放上動態看板 (%s)，請到 " BN_BUGREPORT " 板回報", why);
+        if (gem_last_error_is(GEM_ERR_LOCKED) || gem_last_error_is(GEM_ERR_UNAVAILABLE))
+            vmsg("精華區維護中，留言暫時無法放上動態看板。");
+        else
+            vmsgf("留言無法放上動態看板 (%s)，請到 " BN_BUGREPORT " 板回報", why);
     }
     if (appended) {
 	StatIncDailySong();
