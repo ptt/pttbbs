@@ -550,8 +550,10 @@ signal_xcpu_handler(int sig)
 
     if (!give_more_time) {
 	// Kills are what activity.svc bans on (e.g. bots flooding Ctrl-L).
-	activity_xcpu(cuser.userid, cuser.firstlogin, fromhost,
-		      get_client_code(), HasUserPerm(ACTIVITY_EXEMPT_PERMS));
+	activity_xcpu(cuser.userid, cuser.firstlogin, fromhost, get_client_code(),
+		      HasUserPerm(ACTIVITY_XCPU_EXEMPT_PERMS) ? ACTIVITY_XCPU_EXEMPT :
+		      HasUserPerm(ACTIVITY_EXEMPT_PERMS) ? ACTIVITY_XCPU_SCRIPT :
+		      ACTIVITY_XCPU_TRACKED);
 	abort_bbs_debug(sig);
 	assert(0); // shout not reach here
     }

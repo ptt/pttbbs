@@ -436,15 +436,14 @@ activity_nav_track(const char *userid, int32_t user_token,
 
 void
 activity_xcpu(const char *userid, int32_t user_token, const char *hostip,
-              uint32_t client_code, int is_exempt)
+              uint32_t client_code, int exempt)
 {
     char ip[64];
 
     if (!IS_ENABLED(CONFIG_ACTIVITY_SVC) || !act_field_ok(userid))
         return;
     act_send("xcpu %s %d %s %x %d", userid, user_token,
-             act_norm_ip(hostip, ip, sizeof(ip)), client_code,
-             is_exempt ? 1 : 0);
+             act_norm_ip(hostip, ip, sizeof(ip)), client_code, exempt);
 }
 
 int

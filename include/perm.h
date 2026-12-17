@@ -58,6 +58,26 @@
 #define PERM_FORWARD    (PERM_LOGINOK)    /* to do the forwarding */
 #define PERM_INTERNET   (PERM_LOGINOK)  /* 身份認證過關的才能寄信到 Internet */
 
+/* Staff levels, highest first: PERM_LEVEL_N is any permission of level N or
+ * above. 2 is registered (PERM_LOGINOK), 1 everyone else; see perm_level(). */
+#define PERM_LEVEL_6    (PERM_SYSOP | PERM_BBSADM | PERM_BOARDS | \
+                         PERM_ACCOUNTS | PERM_POLICE_MAN)
+#define PERM_LEVEL_5    (PERM_LEVEL_6 | PERM_GROUP_LEAD | PERM_POLICE | \
+                         PERM_ACCTREG)
+#define PERM_LEVEL_4    (PERM_LEVEL_5 | PERM_GROUP_OP | PERM_ACTION | PERM_PAINT | \
+                         PERM_CHATROOM | PERM_PRG | PERM_OLDSYSOP | \
+                         PERM_VIEWSYSOP)
+#define PERM_LEVEL_3    (PERM_LEVEL_4 | PERM_BM | PERM_ANGEL)
+#define PERM_LEVEL_2    (PERM_LEVEL_3 | PERM_LOGINOK)
+
+static inline int
+perm_level(unsigned int userlevel)
+{
+    return (userlevel & PERM_LEVEL_6) ? 6 : (userlevel & PERM_LEVEL_5) ? 5 :
+           (userlevel & PERM_LEVEL_4) ? 4 : (userlevel & PERM_LEVEL_3) ? 3 :
+           (userlevel & PERM_LEVEL_2) ? 2 : 1;
+}
+
 #define HasUserPerm(x)  ((cuser.userlevel & (x)) != 0)
 #define HasBasicUserPerm(x)  (HasUserPerm(PERM_BASIC) && HasUserPerm(x))
 #define PERM_HIDE(u)    (u && (u)->userlevel & PERM_SYSOPHIDE)

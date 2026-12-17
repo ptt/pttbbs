@@ -39,7 +39,8 @@
 //                                               verdict
 //   xcpu <userid> <firstlogin> <ip> <client_hex> <exempt>
 //                                               mbbsd is killed for using up its
-//                                               CPU limit (SIGXCPU); no reply
+//                                               CPU limit (SIGXCPU); no reply;
+//                                               exempt is ACTIVITY_XCPU_*
 //   <firstlogin> is an opaque user token (userec_t.firstlogin as a signed
 //   int32): the service only compares it to tell a recycled account, never
 //   uses it as a time.
@@ -91,8 +92,17 @@
 #define ACTIVITY_TARPIT_PER_IP      (4)
 #define ACTIVITY_TARPIT_MAX         (2000)
 
-// Users with any of these permissions are exempt from activity checks.
-#define ACTIVITY_EXEMPT_PERMS (PERM_BM | PERM_ADMIN | PERM_POLICE | PERM_POLICE_MAN)
+// Users of level 3 (BMs) or above are exempt from activity checks.
+#define ACTIVITY_EXEMPT_PERMS PERM_LEVEL_3
+
+// CPU-limit kills ("xcpu"): only level 4 or above are never banned; BMs are,
+// for kills in a script client (PyPtt).
+#define ACTIVITY_XCPU_EXEMPT_PERMS PERM_LEVEL_4
+enum {
+    ACTIVITY_XCPU_TRACKED = 0,  // Counted, banned
+    ACTIVITY_XCPU_EXEMPT  = 1,  // Logged only (older mbbsd: any exempt account)
+    ACTIVITY_XCPU_SCRIPT  = 2,  // Counted and banned only in a script client
+};
 
 enum {
     ACTIVITY_NAV_BOARD_SWITCH  = 1,
@@ -188,9 +198,8 @@ int activity_crosspost(const char *userid, int32_t user_token,
                        char *msg, size_t msgsz);
 
 // mbbsd: reports being killed for its CPU limit ("xcpu"), from the SIGXCPU
-// handler; never waits. Sent for exempt accounts too (the service only logs
-// them).
+// handler; never waits. `exempt` is ACTIVITY_XCPU_*.
 void activity_xcpu(const char *userid, int32_t user_token,
-                   const char *hostip, uint32_t client_code, int is_exempt);
+                   const char *hostip, uint32_t client_code, int exempt);
 
 #endif // INCLUDE_ACTIVITY_H
