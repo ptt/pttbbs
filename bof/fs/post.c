@@ -71,8 +71,7 @@ bof_fs_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 // The record of post at its position, changed as asked; out gets it.
 static bof_error_t
 change_record(const bof_post_ref_t *post, int64_t modified,
-              const char *title, const char *owner,
-              const char *date, const int32_t *money,
+              const char *title, const int32_t *money,
               uint16_t enable, uint16_t disable,
               bof_post_response_t *out)
 {
@@ -85,7 +84,7 @@ change_record(const bof_post_ref_t *post, int64_t modified,
     if (money)
         multi = *money;
     if (bof_files_modify_record(post->bbs_dir, post->bbs_index, fh->filename,
-                                modified, title, owner, date, 0, 0,
+                                modified, title, NULL, NULL, 0, 0,
                                 money ? &multi : NULL, enable, disable,
                                 &updated) != 0)
         return BOF_ERR_COULDNT_FIND_POST;
@@ -128,7 +127,6 @@ bof_fs_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
             modified = dasht4(path);
     }
     return change_record(post, modified, req->name,
-                         req->bbs_owner, req->bbs_date,
                          req->bbs_money, 0, 0, out);
 }
 
@@ -140,7 +138,7 @@ bof_fs_bbs_set_post_modes(void *ctx GCC_UNUSED,
 {
     if (!req->enable && !req->disable)
         return BOF_ERR_INVALID_BODY_FIELD;
-    return change_record(&req->post, 0, NULL, NULL, NULL, NULL,
+    return change_record(&req->post, 0, NULL, NULL,
                          req->enable, req->disable, out);
 }
 
@@ -228,9 +226,9 @@ bof_fs_feature_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                     const bof_feature_post_t *req, bof_post_response_t *out)
 {
     if (req->featured)
-        return change_record(&req->post, 0, NULL, NULL, NULL, NULL,
+        return change_record(&req->post, 0, NULL, NULL,
                              FILE_BOTTOM | FILE_MARKED, 0, out);
-    return change_record(&req->post, 0, NULL, NULL, NULL, NULL,
+    return change_record(&req->post, 0, NULL, NULL,
                          0, FILE_BOTTOM, out);
 }
 

@@ -682,8 +682,7 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (out)
         out->bbs_body_saved = 0;
     // The money goes to nest.svc first (SET_META_FILE carries the money
-    // and the filemode; the owner and date are kept in the cache only):
-    // if nest.svc does not take it, nothing is changed.
+    // and the filemode): if nest.svc does not take it, nothing is changed.
     if (req->bbs_money) {
         fileheader_t m = current_record(post);
         m.multi.money = *req->bbs_money;

@@ -198,11 +198,11 @@ test_edit_post(void)
     EXPECT_INT(read_dir(recs, 8), 4);
     bof_edit_post_t req = {
         .post = ref(recs, 4), .name = "edited", .bbs_modified = 1700000099,
-        .bbs_owner = "grace", .bbs_money = &money,
+        .bbs_money = &money,
     };
     EXPECT_OK(bof_edit_post(&me, &req, &res));
     EXPECT_STR(updated.title, "edited");
-    EXPECT_STR(updated.owner, "grace");
+    EXPECT_STR(updated.owner, "frank");   // the author stays
     EXPECT_INT(updated.modified, 1700000099);
     EXPECT_INT(read_dir(recs, 8), 4);
     EXPECT_STR(recs[3].title, "edited");

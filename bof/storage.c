@@ -511,7 +511,7 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
             (req->bbs_body_path &&
              strncmp(req->bbs_body_path, "tmp/", 4) != 0))
             return BOF_ERR_INVALID_BODY_FIELD;
-        if ((req->bbs_owner || req->bbs_date || req->bbs_money ||
+        if ((req->bbs_money ||
              req->bbs_modified || req->bbs_no_revision) &&
             (bof_get_community(req->post.community, &c) != BOF_OK ||
              !bof_bbs_may_moderate(person_of(actor), &c)))

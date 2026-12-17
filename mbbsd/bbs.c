@@ -2773,13 +2773,6 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 	tn_safe_strip(tmpfhdr.title);
     }
 
-    if (allow >= 2) {
-        char datebuf[6];
-        getdata_buf(b_lines - 1, 0, "作者：", tmpfhdr.owner, IDLEN + 2, DOECHO);
-        getdata_str(b_lines - 1, 0, "日期：", datebuf, 6, DOECHO, tmpfhdr.date);
-        // Normalize date to %.5s
-        SNPRINTF(tmpfhdr.date, "%5.5s", datebuf);
-    }
     if (memcmp(&tmpfhdr, fhdr, sizeof(tmpfhdr)) == 0)
         return FULLUPDATE;
 
@@ -2799,19 +2792,11 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
                   (allow >= 2 || !is_file_owner(fhdr, &cuser));
     int y_confirm = b_lines - 1;
     if (by_mod) {
-        // "修改文章標題 (date author)", with the new date and author too if
-        // they changed, then the titles.
-        const char *d0 = fhdr->date, *d1 = tmpfhdr.date;
+        // "修改文章標題 (date author)", then the titles.
+        const char *d0 = fhdr->date;
         while (*d0 == ' ')
             d0++;
-        while (*d1 == ' ')
-            d1++;
-        if (strcmp(fhdr->owner, tmpfhdr.owner) != 0 ||
-            strncmp(fhdr->date, tmpfhdr.date, 5) != 0)
-            bof_modlog_init(&log, "修改文章標題 (%.5s %s => %.5s %s)", d0,
-                        fhdr->owner, d1, tmpfhdr.owner);
-        else
-            bof_modlog_init(&log, "修改文章標題 (%.5s %s)", d0, fhdr->owner);
+        bof_modlog_init(&log, "修改文章標題 (%.5s %s)", d0, fhdr->owner);
         bof_modlog_add_change(&log, "標題", fhdr->title, tmpfhdr.title);
 
         int y = modlog_form(currboard, "修改文章標題");
@@ -2845,7 +2830,6 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
         int32_t money = tmpfhdr.multi.money;
         bof_edit_post_t req = {
             .post = bof_ref(direct, ent, fhdr), .name = tmpfhdr.title,
-            .bbs_owner = tmpfhdr.owner, .bbs_date = tmpfhdr.date,
             .bbs_money = &money, .bbs_modlog = by_mod ? &log : NULL,
         };
         fileheader_t updated;

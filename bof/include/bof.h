@@ -1043,8 +1043,6 @@ typedef struct bof_edit_post_t {
     /* BBS, for sysops and the editor: NULL or 0 leaves them unchanged. */
     int64_t bbs_modified;      /* when the content was last changed (with a
                                 * body: 0 for when it is saved) */
-    const char *bbs_owner;     /* the author shown in the list */
-    const char *bbs_date;      /* the date shown in the list */
     const int32_t *bbs_money;  /* fileheader_t.multi */
     /* BBS: do not keep the old body in the time capsule, for changes made
      * by the system that come often (a petition signed). Lemmy keeps no
