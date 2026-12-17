@@ -87,12 +87,13 @@ mailbox.ctl mailboxes | wc -l      # 資料庫裡有幾個信箱
 ## 鎖住信箱
 
 - `mailbox.ctl lock <id> <原因>` 鎖住，`mailbox.ctl locks` 列出，
-  `mailbox.ctl unlock <id>` 解鎖。`'*'` 或 `-all` 是全部的信箱（`'*'` 要加引號）。
+  `mailbox.ctl unlock <id>` 解鎖。`-all` 是全部的信箱（`locks` 列出時顯示成 `*`；升級資料格式時用，見
+  [svc_upgrade.md](../../docs/guide/svc_upgrade.md)）。
 - 鎖住時能讀，但不能寄進來、刪、標記、放回；mbbsd 的操作會失敗，站外信 MTA
   之後重送。`import`、`render`、`verify`、`backup` 照常可用。重開 mailbox.svc
   也不會解鎖。
-- `mailbox.ctl import-all` 會自己鎖 `'*'`、做完解開；被 `kill -9` 的話鎖會留
-  著，`mailbox.ctl locks` 看到 `* ... import-all` 就手動 `unlock '*'`。
+- `mailbox.ctl import-all` 會自己鎖全部、做完解開；被 `kill -9` 的話鎖會留
+  著，`mailbox.ctl locks` 看到 `* ... import-all` 就手動 `unlock -all`。
 
 ## .DIR 跟資料庫對不起來
 
@@ -172,7 +173,7 @@ firstlogin），預設取最後一個，要別的用 `-published N`。
 2. `etc/mailbox.svc.conf` 加上 `import_on_use = true`，`mailbox.ctl restart`。
 3. 換上開了 `CONFIG_MAILBOX` 的 mbbsd（和 mailer.svc），重開站。`import-all`
    不必跑完：先中斷它（`mailbox.ctl locks` 看到 `* ... import-all` 就
-   `unlock '*'`，否則 mailbox.svc 會拒絕所有寫入），沒匯入到的交給下面兩步。
+   `unlock -all`，否則 mailbox.svc 會拒絕所有寫入），沒匯入到的交給下面兩步。
 4. 每個信箱第一次被用到（上站讀信、收到信、`BBS_STAT_MAILBOX`……）時，
    mailbox.svc 先確認它（`BBS_ENSURE_MAILBOX`）：匯入之後 `.DIR` 變過就從檔案
    重新匯入，從沒匯入過的（`import_on_use`）就匯入，之後只由 mailbox.svc 寫。

@@ -45,7 +45,7 @@ func lockAll(reason string) (func(), error) {
 		once.Do(func() {
 			signal.Stop(sig)
 			if _, err := cl.Unlock(store.AllMailboxes); err != nil {
-				fmt.Fprintf(os.Stderr, "mailbox.ctl: unlock: %v; run mailbox.ctl unlock '*'\n", err)
+				fmt.Fprintf(os.Stderr, "mailbox.ctl: unlock: %v; run mailbox.ctl unlock -all\n", err)
 			}
 		})
 	}

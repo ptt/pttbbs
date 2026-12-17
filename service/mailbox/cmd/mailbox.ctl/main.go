@@ -57,9 +57,9 @@ Commands:
   rename <from> <to>             Rename a mailbox (not its files)
   drop <id>                      Remove a mailbox with its trash for good
                                  (not its files)
-  lock <id|'*'|-all> [reason]    Refuse changes to a mailbox (or all) until
+  lock <id|-all> [reason]        Refuse changes to a mailbox (or all) until
                                  unlocked; the admin commands still work
-  unlock <id|'*'|-all>
+  unlock <id|-all>
   locks
   verify [-fix]                  Check references, keys and contents
   metrics                        Pebble's metrics
@@ -80,6 +80,19 @@ Big5 when the locale ($LC_ALL, $LC_CTYPE, $LANG) says Big5, or with
 -encoding big5 (otherwise, or with -encoding utf-8: as kept). cat prints
 the bytes, not converted.
 `
+
+// allBoxes is the mailbox on the wire for an argument: -all is every
+// mailbox ("*"); a bare * is refused, as the shell may expand it.
+func allBoxes(arg string) (string, bool) {
+	switch arg {
+	case "-all":
+		return "*", true
+	case "*":
+		fmt.Fprintln(os.Stderr, "mailbox.ctl: use -all for every mailbox")
+		return "", false
+	}
+	return arg, true
+}
 
 var (
 	cl       *client.Client
@@ -394,8 +407,8 @@ func run() int {
 		if !ok {
 			return 2
 		}
-		if pos[0] == "-all" {
-			pos[0] = "*"
+		if pos[0], ok = allBoxes(pos[0]); !ok {
+			return 2
 		}
 		if err := cl.Lock(pos[0], fromTerm(strings.Join(pos[1:], " "))); err != nil {
 			return fail(err)
@@ -406,8 +419,8 @@ func run() int {
 		if !ok {
 			return 2
 		}
-		if pos[0] == "-all" {
-			pos[0] = "*"
+		if pos[0], ok = allBoxes(pos[0]); !ok {
+			return 2
 		}
 		was, err := cl.Unlock(pos[0])
 		if err != nil {

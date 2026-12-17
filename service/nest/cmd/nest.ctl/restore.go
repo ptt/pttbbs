@@ -83,6 +83,9 @@ func lockCommunity(args []string) int {
 	if by == "" {
 		by = "nest.ctl"
 	}
+	if args[0] == "*" {
+		return fail("use -all for every community")
+	}
 	all := args[0] == "-all"
 	if all {
 		args[0] = "*"
@@ -106,6 +109,9 @@ func lockCommunity(args []string) int {
 func unlockCommunity(args []string) int {
 	if len(args) < 1 {
 		return fail("Usage: nest.ctl unlock-community <community>|#<id>|-all")
+	}
+	if args[0] == "*" {
+		return fail("use -all for every community")
 	}
 	if args[0] == "-all" {
 		resp, _, err := sendCmd("UNLOCK_COMMUNITY *\n", nil)

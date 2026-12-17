@@ -815,6 +815,9 @@ func run() int {
 		if by == "" {
 			by = "gem.ctl"
 		}
+		if args[0] == "*" {
+			return fail(errors.New("use -all for every area"))
+		}
 		if args[0] == "-all" {
 			return lockAll(by, strings.Join(args[1:], " "))
 		}
@@ -827,6 +830,9 @@ func run() int {
 	case "unlock":
 		if !need(1) {
 			return 2
+		}
+		if args[0] == "*" {
+			return fail(errors.New("use -all for every area"))
 		}
 		if args[0] == "-all" {
 			return unlockAll()

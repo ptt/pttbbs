@@ -131,7 +131,8 @@ nest.ctl render-bans --all              # 家目錄的 muted/b_* 壞了或不見
 
 - `nest.ctl lock-community Test <原因>` 鎖住，`nest.ctl locks` 列出，
   `nest.ctl unlock-community Test` 解鎖。`-all` 是全部的看板（之後才建的不算）：
-  `nest.ctl lock-community -all <原因>`、`nest.ctl unlock-community -all`。
+  `nest.ctl lock-community -all <原因>`、`nest.ctl unlock-community -all`（升級資料
+  格式時用，見 [svc_upgrade.md](../../docs/guide/svc_upgrade.md)）。
 - 鎖住時只能讀，不能發文、推文、投票、修改、刪文；重開 nest.svc 也不會解鎖。
 
 ## 找文章與推文

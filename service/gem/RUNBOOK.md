@@ -54,6 +54,9 @@ log = ~/log/gem.backup.log
 
 ## 升級到 layout 4（UTF-8）
 
+共用的流程（lock + 轉成新 db、鎖住時使用者看到什麼）見
+[svc_upgrade.md](../../docs/guide/svc_upgrade.md)；這裡是 gem.svc 的細節。
+
 新版 gem.svc 的 db 一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目
 存成 `fileheader_t` 的各個欄位，`.DIR` 要用時再組出來（`gem.ctl render`、export）；
 跟 mbbsd 之間照舊用站台的編碼（Big5-UAO），協定與 C 端都沒變。舊的 db（layout 3，
@@ -96,18 +99,22 @@ bin/gem.ctl unlock -all                        # 鎖跟著寫進新 db 了
   unlock。
 - 中斷了就刪掉 `db/gem.db.new` 重跑（`-to` 不接著做，但整份重跑也快）。
 
-### 直接轉（停著轉，就地）
+### 停掉 gem.svc 轉（最簡單）
+
+p1、p2 實測 `-to` 約每秒 5,000～8,000 份內容（2000～4500 萬份約一到一個半小時，加上
+寫目錄與 verify），停掉 gem.svc 轉就好，不必 lock：
 
 ```
-gem.ctl backup before-upgrade
 gem.ctl stop                         # 確認 gem.ctl ping 失敗
-make -C service/gem install
-gem.ctl upgrade                      # 進度印在 stderr；最後會 verify
-bin/gem.svc
+bin/gem.ctl.new upgrade -to db/gem.db.new db/gem.db   # 舊 db 不動，就是備份
+mv db/gem.db db/gem.db.layout3 && mv db/gem.db.new db/gem.db
+make -C service/gem install && bin/gem.svc
 ```
 
-這段期間 mbbsd 進精華區會說「精華區暫時無法使用，請稍後再試」，站可以照開。就地轉
-照目錄樹一份份讀寫、刪除舊內容，比 `-to` 慢很多（p1、p2 實測每秒只有幾百份）。
+這段期間 mbbsd 進精華區會說「精華區暫時無法使用，請稍後再試」，站可以照開。
+
+空間不夠放新舊兩份時，才用就地轉（`gem.ctl backup before-upgrade` 後 `gem.ctl upgrade`
+不加 `-to`）：照目錄樹一份份讀寫、刪除舊內容，慢很多（實測每秒只有幾百份）。
 
 ### 都要知道的
 

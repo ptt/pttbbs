@@ -204,11 +204,12 @@ struct mail_entry {               /* 216 bytes */
 ## Locks
 
 A lock (as nest.svc's `lock-community`, a PTT feature that Lemmy does not
-have) keeps people, mailer.svc and the tools from changing a mailbox while it
-is imported or put back: mails from the Internet are then refused for now,
-and the MTA sends them again later. `*` locks every mailbox;
-`mailbox.ctl import-all` takes it by itself, so no mail comes into a
-mailbox before it is imported (which would then be skipped as imported).
+have) keeps people, mailer.svc and the tools from changing a mailbox while
+it is imported or put back: mails from the Internet are then refused for
+now, and the MTA sends them again later. `*` (`-all` of mailbox.ctl) locks
+every mailbox; `mailbox.ctl import-all` takes it by itself, so no mail
+comes into a mailbox before it is imported (which would then be skipped as
+imported).
 
 ## mailbox.ctl
 
@@ -227,7 +228,7 @@ mailbox.ctl purge <id> <M.file>
 mailbox.ctl mailboxes
 mailbox.ctl rename <from> <to>    # the database only; mbbsd moves the home
 mailbox.ctl drop <id>
-mailbox.ctl lock <id|'*'|-all> [reason]; mailbox.ctl unlock <id|'*'|-all>; mailbox.ctl locks
+mailbox.ctl lock <id|-all> [reason]; mailbox.ctl unlock <id|-all>; mailbox.ctl locks
 mailbox.ctl verify [-fix]
 mailbox.ctl metrics
 mailbox.ctl backup [name]

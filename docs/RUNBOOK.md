@@ -7,5 +7,7 @@
 - [mailbox.svc](../service/mailbox/RUNBOOK.md)：信箱（`CONFIG_MAILBOX`，`mailbox.ctl`）
 - [mailer.svc](../service/mailer/RUNBOOK.md)：站外信收寄、打包私人資料
 
+換資料格式（升級 layout）的共用流程見 [svc_upgrade.md](guide/svc_upgrade.md)。
+
 切換到 nest.svc 的步驟見 [nest_migration.md](guide/nest_migration.md)；信箱改由
 mailbox.svc 保管見 [UPDATING.md](../UPDATING.md) 的 "mailbox"。
