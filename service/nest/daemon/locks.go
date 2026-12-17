@@ -160,13 +160,30 @@ func (s *Server) lockedAPI(method string, req []byte) string {
 }
 
 // handleLockCommunity: LOCK_COMMUNITY <community> <locked_by> [reason...]
-// -> OK <id>.
+// -> OK <id>; <community> * locks every community there is (OK <n>).
 func (s *Server) handleLockCommunity(conn net.Conn, parts []string) {
 	if len(parts) < 3 {
 		conn.Write([]byte("ERR invalid arguments for LOCK_COMMUNITY\n"))
 		return
 	}
 	reg := s.storage.Communities()
+	if parts[1] == "*" {
+		reason := s.decodeText(strings.Join(parts[3:], " "))
+		n := 0
+		for _, c := range reg.List() {
+			if _, locked := reg.Locked(c.ID); locked {
+				continue
+			}
+			if err := reg.Lock(c.ID, parts[2], reason); err != nil {
+				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+				return
+			}
+			n++
+		}
+		log.Printf("[nest.svc] %d communities locked by %s: %s", n, parts[2], reason)
+		conn.Write([]byte(fmt.Sprintf("OK %d\n", n)))
+		return
+	}
 	cid, ok := reg.Lookup(parts[1])
 	if !ok {
 		conn.Write([]byte(fmt.Sprintf("ERR couldnt_find_community %s\n", parts[1])))
@@ -181,10 +198,26 @@ func (s *Server) handleLockCommunity(conn net.Conn, parts []string) {
 	conn.Write([]byte(fmt.Sprintf("OK %d\n", cid)))
 }
 
-// handleUnlockCommunity: UNLOCK_COMMUNITY <community> -> OK <id> <was 0|1>.
+// handleUnlockCommunity: UNLOCK_COMMUNITY <community> -> OK <id> <was 0|1>;
+// <community> * unlocks every one (OK <n unlocked>).
 func (s *Server) handleUnlockCommunity(conn net.Conn, parts []string) {
 	if len(parts) < 2 {
 		conn.Write([]byte("ERR invalid arguments for UNLOCK_COMMUNITY\n"))
+		return
+	}
+	if parts[1] == "*" {
+		reg := s.storage.Communities()
+		n := 0
+		for _, l := range reg.Locks() {
+			if was, err := reg.Unlock(l.CommunityID); err != nil {
+				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+				return
+			} else if was {
+				n++
+			}
+		}
+		log.Printf("[nest.svc] %d communities unlocked", n)
+		conn.Write([]byte(fmt.Sprintf("OK %d\n", n)))
 		return
 	}
 	cid, err := s.resolveCommunityRef(parts[1])

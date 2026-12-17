@@ -227,7 +227,7 @@ mailbox.ctl purge <id> <M.file>
 mailbox.ctl mailboxes
 mailbox.ctl rename <from> <to>    # the database only; mbbsd moves the home
 mailbox.ctl drop <id>
-mailbox.ctl lock <id|'*'> [reason]; mailbox.ctl unlock <id|'*'>; mailbox.ctl locks
+mailbox.ctl lock <id|'*'|-all> [reason]; mailbox.ctl unlock <id|'*'|-all>; mailbox.ctl locks
 mailbox.ctl verify [-fix]
 mailbox.ctl metrics
 mailbox.ctl backup [name]

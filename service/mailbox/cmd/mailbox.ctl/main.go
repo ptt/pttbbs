@@ -57,9 +57,9 @@ Commands:
   rename <from> <to>             Rename a mailbox (not its files)
   drop <id>                      Remove a mailbox with its trash for good
                                  (not its files)
-  lock <id|'*'> [reason]         Refuse changes to a mailbox (or all) until
+  lock <id|'*'|-all> [reason]    Refuse changes to a mailbox (or all) until
                                  unlocked; the admin commands still work
-  unlock <id|'*'>
+  unlock <id|'*'|-all>
   locks
   verify [-fix]                  Check references, keys and contents
   metrics                        Pebble's metrics
@@ -394,6 +394,9 @@ func run() int {
 		if !ok {
 			return 2
 		}
+		if pos[0] == "-all" {
+			pos[0] = "*"
+		}
 		if err := cl.Lock(pos[0], fromTerm(strings.Join(pos[1:], " "))); err != nil {
 			return fail(err)
 		}
@@ -402,6 +405,9 @@ func run() int {
 		pos, ok := need(1)
 		if !ok {
 			return 2
+		}
+		if pos[0] == "-all" {
+			pos[0] = "*"
 		}
 		was, err := cl.Unlock(pos[0])
 		if err != nil {

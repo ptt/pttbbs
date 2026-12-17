@@ -141,6 +141,16 @@ func TestServerLockAndRestoreCommunity(t *testing.T) {
 	if resp, _ := ipc("UNLOCK_COMMUNITY Test", ""); resp != fmt.Sprintf("OK %d 1", p1.CommunityID) {
 		t.Errorf("UNLOCK_COMMUNITY: %q", resp)
 	}
+	// Every community at once.
+	if resp, _ := ipc("LOCK_COMMUNITY * sysop upgrading", ""); resp != "OK 1" {
+		t.Errorf("LOCK_COMMUNITY *: %q", resp)
+	}
+	if _, ok := st.Communities().Locked(p1.CommunityID); !ok {
+		t.Errorf("not locked by *")
+	}
+	if resp, _ := ipc("UNLOCK_COMMUNITY *", ""); resp != "OK 1" {
+		t.Errorf("UNLOCK_COMMUNITY *: %q", resp)
+	}
 
 	if got := records(); len(got) != 2 || got[0] != "M.1727800001.A.001" || got[1] != "M.1727800002.A.002" {
 		t.Errorf(".DIR = %q", got)

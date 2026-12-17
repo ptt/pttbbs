@@ -564,7 +564,11 @@ are in "Restoring one board to a day" below.
 nest.ctl lock-community Test restoring from a backup
 nest.ctl locks
 nest.ctl unlock-community Test
+nest.ctl lock-community -all upgrading   # every board there is (LOCK_COMMUNITY *)
+nest.ctl unlock-community -all
 ```
+
+`-all` locks the boards there are; a board made after it is not locked.
 
 A locked board can be read but not written: nest.svc refuses (`ERR
 bbs_community_locked`) the posts, comments, votes, edits, deletions,

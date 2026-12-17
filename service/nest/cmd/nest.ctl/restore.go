@@ -74,7 +74,7 @@ func restoreCommunity(args []string) int {
 // lockCommunity: nest.ctl lock-community <community> [reason...].
 func lockCommunity(args []string) int {
 	if len(args) < 1 {
-		return fail("Usage: nest.ctl lock-community <community> [reason]")
+		return fail("Usage: nest.ctl lock-community <community>|-all [reason]")
 	}
 	by := os.Getenv("SUDO_USER")
 	if by == "" {
@@ -83,12 +83,20 @@ func lockCommunity(args []string) int {
 	if by == "" {
 		by = "nest.ctl"
 	}
+	all := args[0] == "-all"
+	if all {
+		args[0] = "*"
+	}
 	resp, _, err := sendCmd(strings.TrimRight(fmt.Sprintf("LOCK_COMMUNITY %s %s %s", args[0], by, fromTerm(strings.Join(args[1:], " "))), " ")+"\n", nil)
 	if err != nil {
 		return fail("lock-community failed: %v", err)
 	}
 	if !strings.HasPrefix(resp, "OK") {
 		return fail("lock-community failed: %s", resp)
+	}
+	if all {
+		fmt.Printf("%s communities locked: only reads until 'nest.ctl unlock-community -all'.\n", strings.TrimSpace(strings.TrimPrefix(resp, "OK")))
+		return 0
 	}
 	fmt.Printf("Community '%s' locked: only reads until 'nest.ctl unlock-community %s'.\n", args[0], args[0])
 	return 0
@@ -97,7 +105,15 @@ func lockCommunity(args []string) int {
 // unlockCommunity: nest.ctl unlock-community <community>|#<id>.
 func unlockCommunity(args []string) int {
 	if len(args) < 1 {
-		return fail("Usage: nest.ctl unlock-community <community>|#<id>")
+		return fail("Usage: nest.ctl unlock-community <community>|#<id>|-all")
+	}
+	if args[0] == "-all" {
+		resp, _, err := sendCmd("UNLOCK_COMMUNITY *\n", nil)
+		if err != nil || !strings.HasPrefix(resp, "OK") {
+			return fail("unlock-community failed: %v %s", err, resp)
+		}
+		fmt.Printf("%s communities unlocked.\n", strings.TrimSpace(strings.TrimPrefix(resp, "OK")))
+		return 0
 	}
 	resp, _, err := sendCmd(fmt.Sprintf("UNLOCK_COMMUNITY %s\n", args[0]), nil)
 	if err != nil {

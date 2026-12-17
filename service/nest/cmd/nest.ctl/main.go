@@ -1874,8 +1874,8 @@ Usage:
   nest.ctl merge-community <from> <to>
   nest.ctl move-community <community> <engine> (move to another engine)
   nest.ctl restore-community [-keep-newer] [-dry-run] [-id N] <community> <backup_dir>...   (its posts as the backup has them)
-  nest.ctl lock-community <community> [reason]   (refuse writes to it, e.g. while restoring)
-  nest.ctl unlock-community <community>|#<id>
+  nest.ctl lock-community <community>|-all [reason]   (refuse writes, e.g. while restoring)
+  nest.ctl unlock-community <community>|#<id>|-all
   nest.ctl locks                             (the locked communities)
   nest.ctl remove-community <community> [reason] (posts are kept)
   nest.ctl purge-community <community>|#<id>  (removes all posts)

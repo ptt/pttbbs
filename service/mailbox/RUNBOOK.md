@@ -87,7 +87,7 @@ mailbox.ctl mailboxes | wc -l      # 資料庫裡有幾個信箱
 ## 鎖住信箱
 
 - `mailbox.ctl lock <id> <原因>` 鎖住，`mailbox.ctl locks` 列出，
-  `mailbox.ctl unlock <id>` 解鎖。`'*'` 是全部的信箱（要加引號）。
+  `mailbox.ctl unlock <id>` 解鎖。`'*'` 或 `-all` 是全部的信箱（`'*'` 要加引號）。
 - 鎖住時能讀，但不能寄進來、刪、標記、放回；mbbsd 的操作會失敗，站外信 MTA
   之後重送。`import`、`render`、`verify`、`backup` 照常可用。重開 mailbox.svc
   也不會解鎖。
