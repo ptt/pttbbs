@@ -43,6 +43,7 @@ type oldBlob struct {
 type toBatch struct {
 	recs   []oldBlob
 	data   [][]byte // nil: missing (its chunks are gone)
+	got    []uint64 // bytes of chunks found, for the missing
 	hashes []BlobID
 	stats  UpgradeStats // Stripped, Escaped
 	done   chan struct{}
@@ -190,6 +191,8 @@ func upgradeContentsTo(src, dst *Store, c Codec, o UpgradeOptions, st *UpgradeSt
 			if b.data[i] == nil {
 				r.newSize = r.meta.size
 				cs.Missing++ // left as it is: no chunks, as before
+				say("content %s (serial %d) has %d of %d bytes: left as it is (gem.ctl find-content)",
+					r.hash, r.meta.serial, b.got[i], r.meta.size)
 				continue
 			}
 			r.newSize = uint64(len(b.data[i]))
@@ -283,11 +286,13 @@ func readInOrder(src *Store, recs []oldBlob, emit func(*toBatch)) error {
 		if err := it.Error(); err != nil {
 			return err
 		}
-		if uint64(len(data)) != r.meta.size {
+		got := uint64(len(data))
+		if got != r.meta.size {
 			data = nil
 		}
 		b.recs = append(b.recs, r)
 		b.data = append(b.data, data)
+		b.got = append(b.got, got)
 		size += len(data)
 		if len(b.recs) >= toBatchContents || size >= toBatchBytes {
 			emit(b)

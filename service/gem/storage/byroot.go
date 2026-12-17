@@ -512,7 +512,7 @@ func (c *converter) decide(r reader, h BlobID, st *ConvertStats) (newBlob, bool,
 			// Its chunks are gone (see Store.Checkpoint): left as it is.
 			st.Missing++
 			if c.say != nil {
-				c.say("%v: left as it is", err)
+				c.say("%v: left as it is (gem.ctl find-content)", err)
 			}
 			return stay()
 		}

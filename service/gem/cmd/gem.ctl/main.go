@@ -145,6 +145,9 @@ to the encoding of the terminal when it differs: Big5 when the locale
                                      how many per area)
   patch-diff <patch_dir> <backup_dir|data_dir> <root> <path/name>
                                      What a patch changes in one file
+  find-content <backup_dir|data_dir> <hash>...
+                                     The places of the files with these contents
+                                     (e.g. those an upgrade logged as missing)
   ` + svcctl.Usage + `
   ` + svcctl.StopUsage + `
 `
@@ -994,6 +997,9 @@ func run() int {
 
 	case "patch-ls":
 		return patchLs(args)
+
+	case "find-content":
+		return findContent(args)
 
 	case "patch-diff":
 		return patchDiff(args)
