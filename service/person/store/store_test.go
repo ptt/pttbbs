@@ -47,23 +47,47 @@ func TestAccountLifecycle(t *testing.T) {
 		t.Fatalf("old name still %d", id)
 	}
 
-	old, rec, err := s.Purge(a.ID)
+	// Names once had are never another account's, but its own again.
+	if _, err := s.CreateAccount("alice", 200, nil); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("old name: %v", err)
+	}
+	b, err := s.CreateAccount("bob", 300, nil)
+	if err != nil || b.ID != 2 {
+		t.Fatalf("bob %+v %v", b, err)
+	}
+	if _, err := s.Rename(b.ID, "ALICE"); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("rename to old name of another: %v", err)
+	}
+	if taken, _ := s.NameTaken("alice", a.ID); taken {
+		t.Fatal("own old name taken")
+	}
+
+	why := &Deletion{Kind: "VIOLATION", By: 9, Reason: Text("spam")}
+	old, rec, err := s.Purge(a.ID, why)
 	if err != nil || old.Name != "Alicia" || string(rec) != "rec-a" {
 		t.Fatalf("purge %+v %q %v", old, rec, err)
 	}
 	p, _ := s.Get(a.ID)
-	if p.Deleted == 0 {
-		t.Fatal("not deleted")
+	if p.Deleted == 0 || p.Deletion == nil || p.Deletion.Kind != "VIOLATION" ||
+		string(p.Deletion.Reason) != "spam" || p.Deletion.By != 9 {
+		t.Fatalf("not deleted: %+v", p)
 	}
 	if rec, _ := s.Local(a.ID); rec != nil {
 		t.Fatal("local kept")
 	}
-	// The name is free again, and IDs are not reused.
-	b, err := s.CreateAccount("Alicia", 300, nil)
-	if err != nil || b.ID != 2 {
-		t.Fatalf("again %+v %v", b, err)
+	// Nor after it is deleted.
+	if _, err := s.CreateAccount("Alicia", 400, nil); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("name of a deleted account: %v", err)
 	}
-	if _, _, err := s.Purge(a.ID); !errors.Is(err, ErrDeleted) {
+	// A registration that could not be kept spends the ID, not the name.
+	c, _ := s.CreateAccount("carol", 500, nil)
+	if err := s.Abandon(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.CreateAccount("carol", 600, nil); err != nil || d.ID != c.ID+1 {
+		t.Fatalf("after abandon %+v %v", d, err)
+	}
+	if _, _, err := s.Purge(a.ID, nil); !errors.Is(err, ErrDeleted) {
 		t.Fatalf("purge twice: %v", err)
 	}
 }
@@ -115,9 +139,10 @@ func TestNameHistory(t *testing.T) {
 	clock += 100
 	s.Rename(a.ID, "TheOne")
 	clock += 100
-	b, _ := s.CreateAccount("neo", uint32(clock), nil)
+	// As .PASSWDS of before may have it: given again.
+	b, _ := s.ImportAccount("neo", uint32(clock), nil)
 	clock += 100
-	s.Purge(b.ID)
+	s.Purge(b.ID, nil)
 
 	uses, err := s.NameHistory("NEO")
 	if err != nil || len(uses) != 2 {
@@ -172,7 +197,7 @@ func TestMoney(t *testing.T) {
 	if _, now, _ := s.AddMoney(a.ID, -100, true); now != 0 {
 		t.Fatalf("clamped %d", now)
 	}
-	s.Purge(a.ID)
+	s.Purge(a.ID, nil)
 	if _, ok, _ := s.Money(a.ID); ok {
 		t.Fatal("balance kept after purge")
 	}

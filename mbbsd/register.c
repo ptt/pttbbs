@@ -204,70 +204,6 @@ isvalidaddr(char *addr, int isForeign)
 }
 
 ////////////////////////////////////////////////////////////////////////////
-// Account Expiring
-////////////////////////////////////////////////////////////////////////////
-
-/* -------------------------------- */
-/* New policy for allocate new user */
-/* (a) is the worst user currently  */
-/* (b) is the object to be compared */
-/* -------------------------------- */
-static int
-compute_user_value(const userec_t * urec, time4_t clock)
-{
-    int             value;
-
-    /* if (urec) has XEMPT permission, don't kick it */
-    if ((urec->userid[0] == '\0') || (urec->userlevel & PERM_XEMPT)
-    /* || (urec->userlevel & PERM_LOGINOK) */
-	)
-	return 999999;
-    value = time4_diff(clock, urec->lastlogin) / 60;	/* minutes */
-
-#ifdef STR_REGNEW
-    /* new user should register in 30 mins */
-    // XXX 目前 new acccount 並不會在 utmp 裡放 STR_REGNEW...
-    if (strcmp(urec->userid, STR_REGNEW) == 0)
-	return 30 - value;
-#endif
-
-    return site_get_keep_days(urec) * 24 * 60 - value;
-}
-
-// Deletes the account if it expired more than expireRange minutes ago;
-// why tags it (EXPIRE: the hourly clean up; EXPIRE(REPLACE): someone
-// registers its name). Returns the minutes left, or <= 0.
-static int
-check_and_expire_account(int uid, const userec_t * urec, int expireRange,
-                         const char *why)
-{
-    char            genbuf[200];
-    int             val;
-    if ((val = compute_user_value(urec, now)) < 0) {
-	SNPRINTF(genbuf, "#%d %-12s %s %d %d %d",
-		 uid, urec->userid, Cdatelite4(&(urec->lastlogin)),
-		 urec->numlogindays, urec->numposts, val);
-
-	// 若超過 expireRange 則砍人，
-	// 不然就 return 0
-	if (-val > expireRange)
-	{
-	    userec_t fresh;
-	    // urec may be from a page read long ago: it may have logged in since.
-	    if (passwd_query(uid, &fresh) != 0 ||
-		strcasecmp(fresh.userid, urec->userid) != 0)
-		return 0;
-	    if (-(val = compute_user_value(&fresh, now)) <= expireRange)
-		return val > 0 ? val : 0;
-	    log_usies("DATED", genbuf);
-	    // log_usies("CLEAN", genbuf);
-	    kill_user_as(uid, urec->userid, why);
-	} else val = 0;
-    }
-    return val;
-}
-
-////////////////////////////////////////////////////////////////////////////
 // Justify Utilities
 ////////////////////////////////////////////////////////////////////////////
 
@@ -300,40 +236,7 @@ getfield(int line, const char *info, const char *notes_fn, const char *desc, cha
 int
 setupnewuser(const userec_t *user)
 {
-    char           *fn_fresh = ".fresh";
-    userec_t        utmp;
-    time_t          clock;
-    struct stat     st;
-    int             fd, uid;
-
-    clock = time4_to_time(now);
-
-    /* Lazy method : 先找尋已經清除的過期帳號 */
-    if (person_shm_count() >= MAX_USERS) {
-	/* 每 1 個小時，清理 user 帳號一次 */
-	if ((stat(fn_fresh, &st) == -1) || (st.st_mtime < clock - 3600)) {
-	    if ((fd = OpenCreate(fn_fresh, O_RDWR)) == -1)
-		return -1;
-	    write(fd, ctime(&clock), 25);
-	    close(fd);
-	    log_usies("CLEAN", "dated users");
-
-	    fprintf(stdout, "尋找新帳號中, 請稍待片刻...\n\r");
-
-	    /* 不曉得為什麼要從 2 開始... Ptt:因為SYSOP在1 */
-	    passwd_iter_t *it = passwd_iter_open();
-	    int r = -1;
-	    while (it && (r = passwd_iter_next(it, &uid, &utmp)) > 0) {
-		if (strcasecmp(utmp.userid, str_sysop) == 0)
-		    continue;
-		// tolerate for one year.
-		check_and_expire_account(uid, &utmp, 365*12*60, "EXPIRE");
-	    }
-	    passwd_iter_close(it);
-	    if (r < 0)
-		log_usies("CLEAN", "dated users: stopped, person.svc failed");
-	}
-    }
+    int             uid;
 
     // The backend of the accounts (person.svc) makes it.
     bof_error_t err = bof_bbs_register(NULL, user, fromhost, &uid);
@@ -753,7 +656,7 @@ new_register(void)
 {
     userec_t        newuser;
     char            passbuf[STRLEN];
-    int             try, id, uid;
+    int             try, uid;
     const char 	   *errmsg = NULL;
     uint8_t         ua_version = get_system_user_agreement_version();
     bool	    email_verified = false;
@@ -805,8 +708,7 @@ new_register(void)
     more("etc/register", NA);
     try = 0;
     while (1) {
-        userec_t xuser;
-	int minute;
+	int taken;
 
 	if (++try >= 6) {
 	    vmsg(MSG_ERR_MAXTRIES);
@@ -818,26 +720,14 @@ new_register(void)
 
 	if (bad_user_id(passbuf))
 	    outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
-	else if ((id = getuser(passbuf, &xuser)) &&
-		// >=: see check_and_expire_account definition
-		 (minute = check_and_expire_account(id, &xuser, 0,
-						     "EXPIRE(REPLACE)")) >= 0)
-	{
-            // XXX Magic number >= MAX_USERS: never expires.
-            // Probably because of sysadmin perms, or due to violation.
-	    if (minute == 999999)
-		outs("此代號已經有人使用，請使用別的代號\n");
-	    else {
-		prints("此代號已經有人使用 還有 %d 天才過期\n",
-			minute / (60 * 24) + 1);
-	    }
-	}
+	// Names are never given again, even of deleted accounts.
+	else if ((taken = person_svc_name_available(passbuf, 0)) != 0)
+	    outs(taken > 0 ? "此代號已經有人使用，請使用別的代號\n" :
+		 "註冊系統暫時無法使用，請稍後再試。\n");
 	else if (reserved_user_id(passbuf))
 	    outs("此代號已由系統保留，請使用別的代號\n");
 #if IS_ENABLED(CONFIG_CHECK_AMBIGUOUS_USERID) && defined(USE_REGCHECKD)
-	// XXX if we check id == 0 here, replacing an expired id will be delayed.
-	else if (/*id == 0 && */
-		 regcheck_ambiguous_userid_exist(passbuf) > 0) // ignore if error occurs
+	else if (regcheck_ambiguous_userid_exist(passbuf) > 0) // ignore if error occurs
 	    outs("此代號過於近似它人帳號，請改用別的代號。\n");
 #endif
 #ifdef MIN_ALLOWED_ID_LEN

@@ -10,11 +10,14 @@
 //	LEGACY <name>\n                     -> OK <n>\n + the ID of the old userid
 //	REGISTER <n> [ip]\n + userec_t      -> OK <n>\n + the ID of a new account,
 //	                                       if under the registration limits
+//	NAME_AVAILABLE <name> [id]\n        -> OK 0\n if no account but id has or
+//	                                       had it (names are never reused)
 //	SET_PASSWORD <id> <userid> <n>\n + pw_fhash and pw_bhash of userec_t
 //	                                    -> OK <n>\n + the ID; ends its logins
 //	NAME_HISTORY <name>\n               -> OK <n>\n + who had it when (JSON)
 //	WHO_HAD <name> <time>\n             -> OK <n>\n + the ID then (0: none)
-//	PURGE <id> <userid>\n               -> OK <n>\n + the archive of the account
+//	PURGE <id> <userid> [n]\n + why (JSON store.Deletion)
+//	                                    -> OK <n>\n + the archive of the account
 //	                                       (JSON)
 //	RENAME <id> <from> <to>\n           -> OK <n>\n + the ID
 //	GET_ACCOUNT <id>\n                  -> OK <n>\n + its userec_t
@@ -44,6 +47,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pttbbs/person/legacyslots"
@@ -168,8 +172,14 @@ type Server struct {
 	// Prune leaves accounts out of Import (nil: none), listed in
 	// LegacySlots+PrunedSuffix.
 	Prune *Prune
-	// Entries of the person SHM (0: the capacity of accounts).
+	// Entries of the person SHM (0: the capacity of accounts); it is set
+	// by the operator, never grown on its own, so a restart keeps it.
 	ShmCapacity int
+	shmCap      atomic.Int64 // that of the SHM built
+	shmWarned   atomic.Int64 // when the SHM was last said nearly full
+	// Fatalf stops person.svc (nil: log.Fatalf), e.g. accounts not fitting
+	// the person SHM.
+	Fatalf func(format string, v ...any)
 	// Whether it kept the accounts when last looked (authority()).
 	authMu    sync.Mutex
 	authKnown bool
@@ -247,7 +257,7 @@ func (s *Server) authority() error {
 		}
 		s.authWas = on
 		if on {
-			go s.BuildShm()
+			go s.buildShm()
 		} else {
 			s.accts.ShmRetire()
 		}
@@ -264,7 +274,7 @@ func (s *Server) authority() error {
 // and on again between two requests is not missed.
 func (s *Server) WatchAuthority(interval time.Duration) {
 	if s.accts.Authority() {
-		go s.BuildShm()
+		go s.buildShm()
 	}
 	go func() {
 		for range time.Tick(interval) {
@@ -273,30 +283,56 @@ func (s *Server) WatchAuthority(interval time.Duration) {
 	}()
 }
 
+// errShmTooSmall: the accounts do not fit the person SHM.
+var errShmTooSmall = errors.New("bbs_too_many_users")
+
+// buildShm is BuildShm in the background: accounts not fitting stop
+// person.svc, as readers would not find them.
+func (s *Server) buildShm() {
+	if err := s.BuildShm(); errors.Is(err, errShmTooSmall) {
+		fatal := s.Fatalf
+		if fatal == nil {
+			fatal = log.Fatalf
+		}
+		fatal("[person.svc] %v", err)
+	}
+}
+
+func (s *Server) shmCapacity() int {
+	if s.ShmCapacity > 0 {
+		return s.ShmCapacity
+	}
+	return s.accts.Capacity()
+}
+
 // BuildShm makes the person SHM again from the records, then lets readers
 // use it.
 func (s *Server) BuildShm() error {
 	s.buildMu.Lock()
 	defer s.buildMu.Unlock()
-	capacity := s.ShmCapacity
-	if capacity <= 0 {
-		capacity = s.accts.Capacity()
-	}
+	capacity := s.shmCapacity()
 	start := time.Now()
 	if err := s.accts.ShmMake(capacity); err != nil {
 		log.Printf("[person.svc] person SHM: %v", err)
 		return err
 	}
-	n := 0
+	s.shmCap.Store(int64(capacity))
+	n, lost := 0, 0
 	// The scan reads a snapshot: what changes meanwhile is put by its
 	// change, and neither overwritten (ShmFill) nor pruned.
 	err := s.accts.Scan(func(id uint32, rec []byte) error {
 		if f := s.parse(rec); f.UserID != "" && f.PersonID == id {
 			n++
-			return s.accts.ShmFill(rec)
+			if lost > 0 || s.accts.ShmFill(rec) != nil {
+				lost++ // counted, to tell how many there are
+			}
 		}
 		return nil
 	})
+	if err == nil && lost > 0 {
+		err = fmt.Errorf("%w: %d accounts, the person SHM holds %d: set shm-capacity to more (e.g. %d) and start again",
+			errShmTooSmall, n, capacity, n+n/10+100000)
+	}
 	if err != nil {
 		log.Printf("[person.svc] person SHM: %v", err)
 		s.accts.ShmRetire()
@@ -304,10 +340,29 @@ func (s *Server) BuildShm() error {
 	}
 	pruned := s.accts.ShmPrune()
 	s.accts.ShmReady()
-	if pruned > 0 {
-		log.Printf("[person.svc] person SHM: %d accounts, %d pruned (%s)", n, pruned, time.Since(start).Round(time.Millisecond))
-	} else {
-		log.Printf("[person.svc] person SHM: %d accounts (%s)", n, time.Since(start).Round(time.Millisecond))
+	log.Printf("[person.svc] person SHM: %d of %d accounts, %d pruned (%s)", n, capacity, pruned,
+		time.Since(start).Round(time.Millisecond))
+	s.checkShmRoom()
+	return nil
+}
+
+// checkShmRoom tells whether the person SHM has room for one more
+// (errTooManyUsers), saying so (at most hourly) when nearly full.
+func (s *Server) checkShmRoom() error {
+	capacity := int(s.shmCap.Load())
+	if capacity <= 0 {
+		return nil // not built: nothing to fill
+	}
+	n := s.accts.Count()
+	if n*10 >= capacity*9 {
+		now := time.Now().Unix()
+		if last := s.shmWarned.Load(); now-last >= 3600 && s.shmWarned.CompareAndSwap(last, now) {
+			log.Printf("[person.svc] WARNING: person SHM %d of %d accounts: raise shm-capacity at the next restart",
+				n, capacity)
+		}
+	}
+	if n >= capacity {
+		return errTooManyUsers
 	}
 	return nil
 }
@@ -428,8 +483,9 @@ func (s *Server) handle(conn net.Conn) {
 		reply(w, nil)
 	case "METRICS":
 		next, _ := s.store.NextID()
-		reply(w, []byte(fmt.Sprintf("up %s\nnext person id %d\n\n%s",
-			time.Since(s.started).Round(time.Second), next, s.store.Metrics())))
+		reply(w, []byte(fmt.Sprintf("up %s\nnext person id %d\nperson SHM %d of %d accounts\n\n%s",
+			time.Since(s.started).Round(time.Second), next, s.accts.Count(), s.shmCap.Load(),
+			s.store.Metrics())))
 	case "PERSON":
 		id, ok := uint32(0), len(f) == 2
 		if ok {
@@ -578,17 +634,39 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, idPayload(id))
+	case "NAME_AVAILABLE":
+		id, ok := uint32(0), len(f) == 2 || len(f) == 3
+		if len(f) == 3 {
+			id, ok = parseU32(f[2])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		if taken, err := s.store.NameTaken(f[1], id); err != nil {
+			fail(line, err)
+		} else if taken {
+			replyErr(w, reason(store.ErrNameTaken))
+		} else {
+			reply(w, nil)
+		}
 	case "PURGE":
-		if len(f) != 3 {
+		if len(f) != 3 && len(f) != 4 {
 			replyErr(w, "bad_request")
 			return
 		}
 		pid, ok := parseU32(f[1])
+		var d *store.Deletion
+		if len(f) == 4 {
+			js, ok2 := readPayload(r, f[3])
+			d = &store.Deletion{}
+			ok = ok && ok2 && json.Unmarshal(js, d) == nil
+		}
 		if !ok || pid == 0 {
 			replyErr(w, "bad_request")
 			return
 		}
-		archive, err := s.Purge(pid, f[2])
+		archive, err := s.Purge(pid, f[2], d)
 		if err != nil {
 			fail(line, err)
 			return
@@ -655,19 +733,16 @@ func (s *Server) Register(rec []byte, ip string) (uint32, error) {
 	if err := s.underLimits(ip); err != nil {
 		return 0, err
 	}
-	if s.idOfName(f.UserID) != 0 {
-		return 0, store.ErrNameTaken
-	}
-	if s.accts.Count() >= s.accts.Capacity() {
-		return 0, errTooManyUsers
+	if err := s.checkShmRoom(); err != nil {
+		return 0, err
 	}
 	p, err := s.store.CreateAccount(f.UserID, f.Firstlogin, nil)
 	if err != nil {
 		return 0, err
 	}
 	if err := s.accts.Register(p.ID, rec); err != nil {
-		// The ID is spent; its person is deleted at once.
-		if _, _, perr := s.store.Purge(p.ID); perr != nil {
+		// The ID is spent, but not the name: it was never used.
+		if perr := s.store.Abandon(p.ID); perr != nil {
 			log.Printf("[person.svc] REGISTER %s: purge #%d: %v", f.UserID, p.ID, perr)
 		}
 		return 0, err
@@ -782,8 +857,9 @@ type Archive struct {
 	Userec []byte `json:"bbs_userec"`
 }
 
-// Purge deletes account id, named userid, and returns its archive.
-func (s *Server) Purge(id uint32, userid string) ([]byte, error) {
+// Purge deletes account id, named userid, for d (nil: not told), and
+// returns its archive.
+func (s *Server) Purge(id uint32, userid string, d *store.Deletion) ([]byte, error) {
 	s.acct.Lock()
 	defer s.acct.Unlock()
 	// No copy into the record may come after it is dropped.
@@ -796,7 +872,7 @@ func (s *Server) Purge(id uint32, userid string) ([]byte, error) {
 		return nil, store.ErrNotFound
 	}
 	money, _, _ := s.store.Money(id)
-	p, _, err := s.store.Purge(id)
+	p, _, err := s.store.Purge(id, d)
 	if err != nil {
 		return nil, err
 	}
@@ -818,9 +894,6 @@ func (s *Server) Rename(id uint32, from, to string) (uint32, error) {
 	}
 	if !strings.EqualFold(f.UserID, from) {
 		return 0, store.ErrNotFound
-	}
-	if other := s.idOfName(to); other != 0 && other != id {
-		return 0, store.ErrNameTaken
 	}
 	if _, err := s.store.Rename(id, to); err != nil {
 		return 0, err

@@ -59,7 +59,7 @@ func main() {
 	regDaily := flag.Int("register-daily-max", 250, "registrations a day (0: no limit)")
 	regHourly := flag.Int("register-hourly-max", 60, "registrations an hour (0: no limit)")
 	regIP := flag.Int("register-ip-daily-max", 10, "registrations a day from one IP (0: no limit)")
-	shmCapacity := flag.Int("shm-capacity", 0, "accounts the person SHM holds (0: MAX_USERS)")
+	shmCapacity := flag.Int("shm-capacity", 0, "accounts the person SHM holds, with room for new ones; more accounts stop person.svc (0: MAX_USERS)")
 	importForce := flag.Bool("import-force", false, "mark .PASSWDS imported even if some accounts could not be, or there is none (they are lost)")
 	importPrune := flag.Bool("import-prune", true, "leave out of the import the accounts the old site was about to expire that have no email, and unregistered ones (see UPDATING.md)")
 	pruneUnreg := flag.Int("import-prune-unreg-days", 30, "with -import-prune, unregistered accounts kept since their last login")

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -69,6 +70,7 @@ type fakeAccounts struct {
 	shmReady     bool
 	shmRemoved   []uint32
 	shmRenamed   string
+	shmCapacity  int
 	settings     map[uint32]store.Settings
 	onFill       func() // called by ShmFill, as if during the scan
 	extra        map[uint32]store.Extra
@@ -120,6 +122,7 @@ func (f *fakeAccounts) Capacity() int { return f.capacity }
 func (f *fakeAccounts) Count() int    { return len(f.recs) }
 
 func (f *fakeAccounts) ShmMake(capacity int) error {
+	f.shmCapacity = capacity
 	if f.shm == nil {
 		f.shm = map[uint32]bool{}
 	}
@@ -142,6 +145,9 @@ func (f *fakeAccounts) ShmFill(rec []byte) error {
 	}
 	if f.shmSeen[fakeParse(rec).PersonID] {
 		return nil
+	}
+	if len(f.shm) >= f.shmCapacity {
+		return errors.New("person SHM full")
 	}
 	return f.ShmPut(rec)
 }
@@ -437,6 +443,9 @@ func TestImportProblems(t *testing.T) {
 
 func TestRegisterPurgeRename(t *testing.T) {
 	s, f, st := newServer(t, 2)
+	if err := s.BuildShm(); err != nil {
+		t.Fatal(err)
+	}
 	id, err := s.Register(fakeRec("Neo", 500), "")
 	if err != nil || id != 1 {
 		t.Fatalf("register %d %v", id, err)
@@ -467,7 +476,7 @@ func TestRegisterPurgeRename(t *testing.T) {
 		t.Fatal("record not renamed")
 	}
 
-	ar, err := s.Purge(1, "theone")
+	ar, err := s.Purge(1, "theone", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,16 +487,28 @@ func TestRegisterPurgeRename(t *testing.T) {
 	if id, _ := st.ByName("theone"); id != 0 {
 		t.Fatal("name kept")
 	}
+	// Its names are never given again.
+	for _, name := range []string{"neo", "TheOne"} {
+		if _, err := s.Register(fakeRec(name, 900), ""); !errors.Is(err, store.ErrNameTaken) {
+			t.Fatalf("name %s of a deleted account: %v", name, err)
+		}
+	}
+	if p, _ := st.Get(1); p.Deletion != nil {
+		t.Fatalf("deletion not told: %+v", p.Deletion)
+	}
 	// There is room again.
 	if id, err := s.Register(fakeRec("smith", 900), ""); err != nil || id != 3 {
 		t.Fatalf("register again %d %v", id, err)
 	}
-	if _, err := s.Purge(3, "smith"); err != nil {
+	if _, err := s.Purge(3, "smith", &store.Deletion{Kind: "KILL", By: 2, Reason: store.Text("why")}); err != nil {
 		t.Fatal(err)
+	}
+	if p, _ := st.Get(3); p.Deletion == nil || p.Deletion.Kind != "KILL" || p.Deletion.By != 2 {
+		t.Fatalf("deletion %+v", p.Deletion)
 	}
 
 	// Accounts are named by person ID: a purged one is gone.
-	if _, err := s.Purge(1, "theone"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Purge(1, "theone", nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("purge again: %v", err)
 	}
 
@@ -607,7 +628,7 @@ func TestBuildShmWhileChanged(t *testing.T) {
 		if _, err := s.Register(fakeRec("d", 200), ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Purge(3, "c"); err != nil {
+		if _, err := s.Purge(3, "c", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -617,5 +638,25 @@ func TestBuildShmWhileChanged(t *testing.T) {
 	want := map[uint32]bool{1: true, 2: true, 4: true}
 	if fmt.Sprint(f.shm) != fmt.Sprint(want) {
 		t.Fatalf("SHM %v, want %v", f.shm, want)
+	}
+}
+
+func TestShmTooSmall(t *testing.T) {
+	s, f, _ := newServer(t, 2)
+	f.slots[0], f.slots[1] = fakeRec("a", 1), fakeRec("b", 2)
+	s.Import()
+	s.ShmCapacity = 1
+	if err := s.BuildShm(); !errors.Is(err, errShmTooSmall) {
+		t.Fatalf("too small: %v", err)
+	}
+	var stopped string
+	s.Fatalf = func(format string, v ...any) { stopped = fmt.Sprintf(format, v...) }
+	s.buildShm()
+	if !strings.Contains(stopped, "shm-capacity") {
+		t.Fatalf("not stopped: %q", stopped)
+	}
+	s.ShmCapacity = 3
+	if err := s.BuildShm(); err != nil || len(f.shm) != 2 {
+		t.Fatalf("raised: %v %v", err, f.shm)
 	}
 }

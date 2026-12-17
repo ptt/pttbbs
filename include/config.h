@@ -408,14 +408,6 @@
 #define USERLIST_WRITE_DELAY (0)
 #endif
 
-#ifndef KEEP_DAYS_REGGED
-#define KEEP_DAYS_REGGED        (120)       /* 已註冊使用者保留多久 */
-#endif
-
-#ifndef KEEP_DAYS_UNREGGED
-#define KEEP_DAYS_UNREGGED      (15)        /* 未註冊使用者保留多久 */
-#endif
-
 #ifndef MAX_FROM
 #define MAX_FROM                (300)       /* 最多故鄉數 */
 #endif

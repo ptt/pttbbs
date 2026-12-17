@@ -17,18 +17,17 @@ ban_usermail(const userec_t *u, const char *reason) {
               u->userid, reason, cuser.userid, u->email);
 }
 
-// Deletes an account; tag tells why, in usies and the log of accounts
-// posted to Security (FN_ACCOUNT_EVENTS).
+// Deletes an account; tag tells how, in usies and the log of accounts
+// posted to Security (FN_ACCOUNT_EVENTS), and reason why, kept with it.
 int
-kill_user_as(int id, const char *userid, const char *tag)
+kill_user_as(int id, const char *userid, const char *tag, const char *reason)
 {
     if (!userid || id <= 0) return -1;
-    int ret = purge_user_account(id, userid, tag);
+    int ret = purge_user_account(id, userid, tag, (uint32_t)usernum, reason);
     // Kept (e.g. person.svc did not answer): so are its mails and marks.
     if (ret)
 	return ret;
-    // Its userid will go to a new account, which must not be a moderator
-    // or find its mails or read marks.
+    // Its mails, read marks and moderator seats go with it.
     bof_actor_t me = mbbsd_user_actor();
     bof_bbs_purge_person_t req = { .name = userid, .bbs_person = (uint32_t)id };
     bof_bbs_purge_person(&me, &req);
@@ -36,9 +35,9 @@ kill_user_as(int id, const char *userid, const char *tag)
 }
 
 int
-kill_user(int id, const char *userid)
+kill_user(int id, const char *userid, const char *reason)
 {
-    return kill_user_as(id, userid, "KILL");
+    return kill_user_as(id, userid, "KILL", reason);
 }
 
 // New accounts get fewer free mails and stricter content checks.
@@ -453,7 +452,7 @@ violate_law(userec_t * u, int unum)
         kick_all(u->userid);
 	delete_allpost(u->userid);
         ban_usermail(u, reason);
-        kill_user(unum, u->userid);
+        kill_user(unum, u->userid, reason);
 	violatelaw_post(u->userid, NULL, reason, "砍除 ID", NULL);
     } else {
 	violatelaw_ticket(u->userid, NULL, reason, NULL);
@@ -877,6 +876,7 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
     int new_mail_exempt = 0;
     bool update_emaildb = false;
     int tokill = 0;
+    char kill_reason[STRLEN] = "";
     int changefrom = 0;
     int xuid;
 
@@ -1285,7 +1285,7 @@ prompt_again:
     case '4':
 	tokill = 1;
 	{
-	    char reason[STRLEN];
+	    char *reason = kill_reason;
 	    while (!getdata(b_lines-3, 0, "請輸入理由以示負責：", reason, 50, DOECHO));
 	    if (vans(MSG_SURE_NY) != 'y')
 	    {
@@ -1419,7 +1419,7 @@ prompt_again:
         int ret;
 	kick_all(x.userid);
 	delete_allpost(x.userid);
-        ret = kill_user(unum, x.userid);
+        ret = kill_user(unum, x.userid, kill_reason);
 	if (ret)
             vmsgf("刪除失敗，錯誤碼: %d", ret);
 	return;

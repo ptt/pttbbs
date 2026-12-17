@@ -17,7 +17,7 @@ CPROG_WITH_UTIL := \
 	expire		broadcast	\
 	topusr		\
 	toplazyBM	\
-	reaper		mailangel	\
+	mailangel	\
 	userlist	\
 	angel		lottery		\
 	buildir		xchatd		\

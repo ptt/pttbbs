@@ -20,9 +20,10 @@
 //	                                    kept it; only until the import
 //	'v'                              -> layout (u32 LE)
 //
-// IDs are never reused: a deleted account keeps its person (the ID, name
-// and firstlogin), so that what it did still shows who did it, as Lemmy
-// keeps deleted persons. The slots of .PASSWDS are gone; what each held at
+// IDs and names are never reused: a deleted account keeps its person (the
+// ID, name, firstlogin and why it was deleted), so that what it did still
+// shows who did it, as Lemmy keeps deleted persons; a name once had ('H')
+// is never another account's. The slots of .PASSWDS are gone; what each held at
 // the import is in the table of legacy slots (package legacyslots).
 package store
 
@@ -85,6 +86,15 @@ type Person struct {
 	Published  int64  `json:"published"` // when the person was made here
 	Deleted    int64  `json:"deleted,omitempty"`
 	Updated    int64  `json:"updated,omitempty"`
+	// BBS: why an account was deleted (Discourse keeps it in its log).
+	Deletion *Deletion `json:"bbs_deletion,omitempty"`
+}
+
+// Deletion is who deleted an account, how and why.
+type Deletion struct {
+	Kind   string `json:"kind,omitempty"` // e.g. KILL, VIOLATION, REQUEST
+	By     uint32 `json:"by,omitempty"`   // the person ID of the sysop
+	Reason Text   `json:"reason,omitempty"`
 }
 
 // Dir is where the databases are: core/ and sessions/.
@@ -250,6 +260,24 @@ func (s *Store) WhoHad(name string, t int64) (uint32, error) {
 		}
 	}
 	return 0, nil
+}
+
+// NameTaken tells whether name is, or was, another account's than id's
+// (any case): names are never given to another account.
+func (s *Store) NameTaken(name string, id uint32) (bool, error) {
+	if cur, err := s.ByName(name); err != nil || (cur != 0 && cur != id) {
+		return cur != 0, err
+	}
+	uses, err := s.NameHistory(name)
+	if err != nil {
+		return false, err
+	}
+	for _, u := range uses {
+		if u.ID != id {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // endName writes that person id no longer has name, into b.
@@ -430,13 +458,13 @@ func (s *Store) NextID() (uint32, error) {
 // CreateAccount makes the person of a new account, with rec its userec_t
 // (nil if not known yet).
 func (s *Store) CreateAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.Sync)
+	return s.createAccount(name, firstlogin, rec, pebble.Sync, true)
 }
 
-// ImportAccount is CreateAccount not synced, for many at once: call Flush
-// after them.
+// ImportAccount is CreateAccount not synced, for many at once (call Flush
+// after them), of accounts .PASSWDS has: names had before are theirs.
 func (s *Store) ImportAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.NoSync)
+	return s.createAccount(name, firstlogin, rec, pebble.NoSync, false)
 }
 
 // Imported tells whether .PASSWDS was imported.
@@ -481,15 +509,22 @@ func (s *Store) DropSlotHistory() error {
 // Flush syncs what was written without.
 func (s *Store) Flush() error { return s.db.LogData(nil, pebble.Sync) }
 
-func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pebble.WriteOptions) (*Person, error) {
+func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pebble.WriteOptions,
+	history bool) (*Person, error) {
 	if name == "" || strings.ContainsAny(name, " \t\r\n") {
 		return nil, ErrBadName
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id, err := s.ByName(name); err != nil {
+	taken, err := s.NameTaken(name, 0)
+	if !history {
+		var id uint32
+		id, err = s.ByName(name)
+		taken = id != 0
+	}
+	if err != nil {
 		return nil, err
-	} else if id != 0 {
+	} else if taken {
 		return nil, ErrNameTaken
 	}
 	b := s.db.NewBatch()
@@ -518,9 +553,10 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	return p, nil
 }
 
-// Purge marks account id deleted and drops its local_user, returning the
-// person as it was and its userec_t, for the archive of the account.
-func (s *Store) Purge(id uint32) (*Person, []byte, error) {
+// Purge marks account id deleted (why: d, if known) and drops its
+// local_user, returning the person as it was and its userec_t, for the
+// archive of the account.
+func (s *Store) Purge(id uint32, d *Deletion) (*Person, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, err := s.Get(id)
@@ -541,6 +577,7 @@ func (s *Store) Purge(id uint32) (*Person, []byte, error) {
 	b := s.db.NewBatch()
 	defer b.Close()
 	p.Deleted = s.now().Unix()
+	p.Deletion = d
 	if err := s.putPerson(b, p); err != nil {
 		return nil, nil, err
 	}
@@ -563,6 +600,30 @@ func (s *Store) Purge(id uint32) (*Person, []byte, error) {
 	return &old, rec, nil
 }
 
+// Abandon drops account id made by CreateAccount that could not be kept
+// (no record): its ID is spent, its name free again.
+func (s *Store) Abandon(id uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	b := s.db.NewBatch()
+	defer b.Close()
+	p.Deleted = s.now().Unix()
+	p.Deletion = &Deletion{Kind: "ABANDONED"}
+	if err := s.putPerson(b, p); err != nil {
+		return err
+	}
+	if cur, _ := s.ByName(p.Name); cur == id {
+		b.Delete(nameKey('n', p.Name), nil)
+	}
+	b.Delete(histKey(p.Name, id), nil)
+	b.Delete(idKey('l', id), nil)
+	return b.Commit(pebble.Sync)
+}
+
 // Rename gives account id the name to.
 func (s *Store) Rename(id uint32, to string) (*Person, error) {
 	if to == "" || strings.ContainsAny(to, " \t\r\n") {
@@ -580,9 +641,9 @@ func (s *Store) Rename(id uint32, to string) (*Person, error) {
 	if p.Deleted != 0 {
 		return nil, ErrDeleted
 	}
-	if cur, err := s.ByName(to); err != nil {
+	if taken, err := s.NameTaken(to, id); err != nil {
 		return nil, err
-	} else if cur != 0 && cur != id {
+	} else if taken {
 		return nil, ErrNameTaken
 	}
 	b := s.db.NewBatch()
