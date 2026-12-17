@@ -280,6 +280,8 @@ typedef struct person_registration_t {
 #define PERSON_REG_ADDRESS    (1u << 3)
 #define PERSON_REG_CAREER     (1u << 4)
 #define PERSON_REG_UA_VERSION (1u << 6)
+// The email was verified: it becomes the account's for good.
+#define PERSON_REG_EMAIL_VERIFIED (1u << 7)
 int  person_svc_set_registration(uint32_t person_id, const person_registration_t *r,
                                  const char *reason, uint32_t *level_after);
 /* The personal settings and BBS extra of an account: the fields in set
@@ -324,6 +326,20 @@ int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
                       uint32_t by, const char *reason, char **archive);
 // 0: no account but person_id (0: none) has or had userid; 1: taken; -1.
 int  person_svc_name_available(const char *userid, uint32_t person_id);
+// 0: account person_id (0: a new one) may verify email; 1: another's;
+// 2: blocked; -1.
+int  person_svc_email_available(const char *email, uint32_t person_id);
+/* The accounts that ever verified email (at most max), oldest first; how
+ * many, or -1. *blocked: no new account may verify it. */
+typedef struct {
+    uint32_t person;
+    char     userid[IDLEN + 1];
+    int64_t  time;      // first verified
+    int      current;   // still its contact email
+    int      deleted;
+} person_email_user_t;
+int  person_svc_email_users(const char *email, person_email_user_t *u, int max,
+                            int *blocked);
 int  person_svc_rename(uint32_t person_id, const char *from, const char *to);
 /* Telnet logins: PERSON_LOGIN_OK (person_id set), PERSON_LOGIN_2FA
  * (a code to check with the nonce), or -1 (incorrect_login,

@@ -23,7 +23,7 @@ import (
 
 // A record of fakeAccounts: userid (16 bytes), firstlogin, person_id,
 // userlevel, u_2fa, password (16 bytes), lasthost (16 bytes), money.
-const fakeSize = 68
+const fakeSize = 100 // email at 68
 
 func fakeRec(userid string, firstlogin uint32) []byte {
 	rec := make([]byte, fakeSize)
@@ -48,8 +48,15 @@ func fakeParse1(rec []byte) Fields {
 	return Fields{UserID: string(id), Firstlogin: binary.LittleEndian.Uint32(rec[16:]),
 		PersonID: binary.LittleEndian.Uint32(rec[20:]), Userlevel: binary.LittleEndian.Uint32(rec[24:]),
 		TwoFA: rec[28], PasswordFP: string(bytes.TrimRight(rec[29:45], "\x00")),
-		LastHost: string(bytes.TrimRight(rec[45:61], "\x00")),
-		Money:    int32(binary.LittleEndian.Uint32(rec[61:]))}
+		LastHost:     string(bytes.TrimRight(rec[45:61], "\x00")),
+		Money:        int32(binary.LittleEndian.Uint32(rec[61:])),
+		Registration: store.Registration{Email: bytes.TrimRight(rec[68:], "\x00")}}
+}
+
+func fakeRecEmail(userid string, firstlogin uint32, email string) []byte {
+	rec := fakeRec(userid, firstlogin)
+	copy(rec[68:], email)
+	return rec
 }
 
 type fakeAccounts struct {
@@ -658,5 +665,83 @@ func TestShmTooSmall(t *testing.T) {
 	s.ShmCapacity = 3
 	if err := s.BuildShm(); err != nil || len(f.shm) != 2 {
 		t.Fatalf("raised: %v %v", err, f.shm)
+	}
+}
+
+func TestEmails(t *testing.T) {
+	s, f, st := newServer(t, 3)
+	// Kept before: the first keeps a shared email, nobody new may take it.
+	f.slots[0] = fakeRecEmail("old1", 1, "Shared@Example.com")
+	f.slots[1] = fakeRecEmail("old2", 2, "shared@example.com")
+	f.slots[2] = fakeRecEmail("old3", 3, "x")
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BackfillEmails(); err != nil {
+		t.Fatal(err)
+	}
+	if owner, found, _ := st.EmailOwner("SHARED@example.com"); !found || owner != 1 {
+		t.Fatalf("backfill owner %d %v", owner, found)
+	}
+	if e, _ := st.Emails(2); len(e) != 1 {
+		t.Fatalf("old2 emails %v", e)
+	}
+	if err := st.EmailAvailable("shared@example.com", 2); err != nil {
+		t.Fatalf("old2 keeps its email: %v", err)
+	}
+
+	// Registering takes the email at once.
+	if _, err := s.Register(fakeRecEmail("neo", 10, "shared@example.com"), ""); !errors.Is(err, store.ErrEmailTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	if id, _ := st.ByName("neo"); id != 0 {
+		t.Fatal("refused account kept")
+	}
+	id, err := s.Register(fakeRecEmail("neo", 10, "n.e.o+bbs@googlemail.com"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EmailAvailable("NEO@gmail.com", 0); !errors.Is(err, store.ErrEmailTaken) {
+		t.Fatalf("gmail alias: %v", err)
+	}
+
+	// Verified changes are recorded; unverified ones are not.
+	set := func(email string, verified bool) error {
+		e := store.Text(email)
+		_, _, err := s.ChangeRegistration(id, &store.RegistrationChange{Email: &e, EmailVerified: verified}, "test")
+		return err
+	}
+	if err := set("typed@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := st.EmailOwner("typed@example.com"); found {
+		t.Fatal("unverified email recorded")
+	}
+	if err := set("shared@example.com", true); !errors.Is(err, store.ErrEmailTaken) {
+		t.Fatalf("another's email: %v", err)
+	}
+	if err := set("new@example.com", true); err != nil {
+		t.Fatal(err)
+	}
+	// Back to its own old one.
+	if err := set("neo@gmail.com", true); err != nil {
+		t.Fatalf("own old email: %v", err)
+	}
+	if e, _ := st.Emails(id); len(e) != 2 {
+		t.Fatalf("emails %v", e)
+	}
+
+	// Blocked (banemail), and those of deleted accounts.
+	if n, _ := st.BlockEmails([]string{"bad@example.com", "new@example.com"}); n != 1 {
+		t.Fatalf("blocked %d", n)
+	}
+	if err := st.EmailAvailable("bad@example.com", id); !errors.Is(err, store.ErrEmailBlocked) {
+		t.Fatalf("blocked: %v", err)
+	}
+	if _, err := s.Purge(id, "neo", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(fakeRecEmail("smith", 20, "new@example.com"), ""); !errors.Is(err, store.ErrEmailBlocked) {
+		t.Fatalf("email of a deleted account: %v", err)
 	}
 }

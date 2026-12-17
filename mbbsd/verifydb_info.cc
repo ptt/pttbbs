@@ -74,7 +74,7 @@ void verify_entry_email_edit(const VerifyDb::Entry *entry, bool *dirty) {
     }
 
     const char *errmsg;
-    if (!check_email_allow_reject_lists(email, &errmsg, nullptr)) {
+    if (!check_email_allow_reject_lists(email, &errmsg, nullptr, nullptr)) {
       move(y + 1, 2 + 11);
       // clang-format off
       outs(ANSI_COLOR(1;31));

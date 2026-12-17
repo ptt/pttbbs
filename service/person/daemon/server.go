@@ -9,9 +9,18 @@
 //	ANONYMOUS <n>\n + nickname          -> OK <n>\n + the ID of the nickname
 //	LEGACY <name>\n                     -> OK <n>\n + the ID of the old userid
 //	REGISTER <n> [ip]\n + userec_t      -> OK <n>\n + the ID of a new account,
-//	                                       if under the registration limits
+//	                                       if under the registration limits;
+//	                                       its email, if any, was verified
 //	NAME_AVAILABLE <name> [id]\n        -> OK 0\n if no account but id has or
 //	                                       had it (names are never reused)
+//	EMAIL_AVAILABLE <n> [id]\n + email  -> OK 0\n if account id (0: a new
+//	                                       one) may verify it
+//	EMAIL_OWNER <n>\n + email           -> OK <n>\n + who verified it (0:
+//	                                       blocked; couldnt_find_person: none)
+//	EMAILS <id>\n                       -> OK <n>\n + the emails id verified
+//	                                       (JSON)
+//	BLOCK_EMAILS <n>\n + emails, a line each
+//	                                    -> OK <n>\n + how many were new
 //	SET_PASSWORD <id> <userid> <n>\n + pw_fhash and pw_bhash of userec_t
 //	                                    -> OK <n>\n + the ID; ends its logins
 //	NAME_HISTORY <name>\n               -> OK <n>\n + who had it when (JSON)
@@ -33,6 +42,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -406,6 +416,7 @@ func replyErr(w io.Writer, reason string) { fmt.Fprintf(w, "ERR %s\n", reason) }
 func reason(err error) string {
 	for _, e := range []error{store.ErrNotFound, store.ErrNameTaken,
 		store.ErrDeleted, store.ErrFull, store.ErrBadName, errTooManyUsers, errNotSame, errRegLimit,
+		store.ErrEmailTaken, store.ErrEmailBlocked,
 		store.ErrInsufficient, errNotAuthority, errNo2FA, errBadRequest, errIncorrectTOTP,
 		errLocked, errBusy} {
 		if errors.Is(err, e) {
@@ -650,6 +661,74 @@ func (s *Server) handle(conn net.Conn) {
 		} else {
 			reply(w, nil)
 		}
+	case "EMAIL_AVAILABLE", "EMAIL_OWNER":
+		id, ok := uint32(0), len(f) == 2 || (len(f) == 3 && f[0] == "EMAIL_AVAILABLE")
+		if len(f) == 3 {
+			id, ok = parseU32(f[2])
+		}
+		email, ok2 := readPayload(r, safeField(f, 1))
+		if !ok || !ok2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		if f[0] == "EMAIL_AVAILABLE" {
+			if err := s.store.EmailAvailable(string(email), id); err != nil {
+				fail(line, err)
+			} else {
+				reply(w, nil)
+			}
+			return
+		}
+		owner, found, err := s.store.EmailOwner(string(email))
+		if err == nil && !found {
+			err = store.ErrNotFound
+		}
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, idPayload(owner))
+	case "EMAIL_USERS":
+		email, ok := readPayload(r, safeField(f, 1))
+		if len(f) != 2 || !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		out, err := s.EmailUsers(string(email))
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, out)
+	case "EMAILS":
+		id, ok := uint32(0), len(f) == 2
+		if ok {
+			id, ok = parseU32(f[1])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		emails, err := s.store.Emails(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		v, _ := json.Marshal(emails)
+		reply(w, v)
+	case "BLOCK_EMAILS":
+		body, ok := readPayload(r, safeField(f, 1))
+		if len(f) != 2 || !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		n, err := s.store.BlockEmails(strings.Fields(string(body)))
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		log.Printf("[person.svc] BLOCK_EMAILS: %d new", n)
+		reply(w, idPayload(uint32(n)))
 	case "PURGE":
 		if len(f) != 3 && len(f) != 4 {
 			replyErr(w, "bad_request")
@@ -736,7 +815,7 @@ func (s *Server) Register(rec []byte, ip string) (uint32, error) {
 	if err := s.checkShmRoom(); err != nil {
 		return 0, err
 	}
-	p, err := s.store.CreateAccount(f.UserID, f.Firstlogin, nil)
+	p, err := s.store.CreateVerified(f.UserID, f.Firstlogin, string(f.Registration.Email))
 	if err != nil {
 		return 0, err
 	}
@@ -1012,6 +1091,71 @@ func (s *Server) Import() error {
 	log.Printf("[person.svc] IMPORT: %d accounts of .PASSWDS, %d left out, %d other holders of slots, %d problems (%s)",
 		len(todo), len(pruned), len(history), len(problems), time.Since(start).Round(time.Second))
 	return nil
+}
+
+// EmailUsers tells whether email is blocked ("blocked 0|1"), then each
+// account that ever verified it: "id name time current deleted" (current:
+// still its contact email).
+func (s *Server) EmailUsers(email string) ([]byte, error) {
+	owner, found, err := s.store.EmailOwner(email)
+	if err != nil {
+		return nil, err
+	}
+	users, err := s.store.EmailUsers(email)
+	if err != nil {
+		return nil, err
+	}
+	norm := store.NormalizeEmail(email)
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "blocked %d\n", b2i(found && owner == 0))
+	for _, u := range users {
+		name, current, deleted := "?", false, true
+		if p, err := s.store.Get(u.ID); err == nil {
+			name, deleted = p.Name, p.Deleted != 0
+		}
+		if f, err := s.accountRec(u.ID); err == nil {
+			current = store.NormalizeEmail(string(f.Registration.Email)) == norm
+		}
+		fmt.Fprintf(&b, "%d %s %d %d %d\n", u.ID, name, u.Time, b2i(current), b2i(deleted))
+	}
+	return b.Bytes(), nil
+}
+
+func b2i(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// BackfillEmails records the emails the accounts kept before have, once
+// (person ID order: the first keeps it); after Import.
+func (s *Server) BackfillEmails() error {
+	if done, err := s.store.EmailsBackfilled(); err != nil || done {
+		return err
+	}
+	start := time.Now()
+	var scanErr error
+	n, err := s.store.BackfillEmails(func(fn func(id uint32, email string)) {
+		scanErr = s.accts.Scan(func(id uint32, rec []byte) error {
+			if f := s.parse(rec); f.UserID != "" && f.PersonID == id {
+				fn(id, string(f.Registration.Email))
+			}
+			return nil
+		})
+	})
+	if err = cmpOr(scanErr, err); err != nil {
+		return err
+	}
+	log.Printf("[person.svc] emails of the accounts: %d (%s)", n, time.Since(start).Round(time.Second))
+	return nil
+}
+
+func cmpOr(a, b error) error {
+	if a != nil {
+		return a
+	}
+	return b
 }
 
 // pruneWhy tells why Import leaves out account f (Prune), or "". One

@@ -879,7 +879,7 @@ void ensure_user_agreement_version();
 void new_register(void);
 void check_register(void);
 bool check_email_allow_reject_lists(
-    char *email, const char **errmsg, const char **notice_file);
+    char *email, const char **errmsg, const char **notice_file, bool *banned);
 void register_mail_complete_and_exit();
 int change_contact_email(bool skip_same_email_check);
 

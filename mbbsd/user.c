@@ -3,20 +3,6 @@
 #include "psb.h"
 #include "comments.h"
 
-void
-ban_usermail(const userec_t *u, const char *reason) {
-    assert(u);
-    if (!(u->userlevel & PERM_LOGINOK))
-        return;
-    if (!strchr(u->email, '@'))
-        return;
-    if (!reason || !*reason)
-        reason = "(站長忘了打)";
-    file_appendf("etc/banemail",
-              "# %s: %s (by %s)\nA%s\n",
-              u->userid, reason, cuser.userid, u->email);
-}
-
 // Deletes an account; tag tells how, in usies and the log of accounts
 // posted to Security (FN_ACCOUNT_EVENTS), and reason why, kept with it.
 int
@@ -451,7 +437,6 @@ violate_law(userec_t * u, int unum)
 
         kick_all(u->userid);
 	delete_allpost(u->userid);
-        ban_usermail(u, reason);
         kill_user(unum, u->userid, reason);
 	violatelaw_post(u->userid, NULL, reason, "砍除 ID", NULL);
     } else {
@@ -976,6 +961,12 @@ prompt_again:
 	    // Nothing changed.
 	    if (!strcmp(email, x.email)) {
 		vmsg("E-Mail 與原本相同。");
+		fail++;
+		break;
+	    }
+	    // Still one account's for good, as verified ones are.
+	    if (person_svc_email_available(email, (uint32_t)unum) != 0) {
+		vmsg("此信箱已被其他帳號使用過或已被禁止。");
 		fail++;
 		break;
 	    }
@@ -1504,6 +1495,9 @@ prompt_again:
 	REG(BOF_BBS_REG_ADDRESS, address);
 	REG(BOF_BBS_REG_CAREER, career);
 #undef REG
+	// Set by an admin (case 'm'): as good as verified.
+	if (adminmode && (r.set & BOF_BBS_REG_EMAIL))
+	    r.set |= BOF_BBS_REG_EMAIL_VERIFIED;
 	if (r.set && (berr = bof_bbs_set_registration(NULL, &r, NULL)) != BOF_OK) {
 	    vmsgf("無法修改: %s", bof_error_name(berr));
 	    return;

@@ -99,11 +99,13 @@ typedef enum bof_error_t {
     /* bbs_registration_limit: too many accounts made today, this hour, or
      * from the IP (person.svc). */
     BOF_ERR_BBS_REGISTRATION_LIMIT,
-    BOF_ERR_BBS_TOO_MANY_USERS,     /* bbs_too_many_users: no free slot */
+    BOF_ERR_BBS_TOO_MANY_USERS,     /* bbs_too_many_users: the person SHM is full */
     BOF_ERR_INCORRECT_LOGIN,        /* incorrect_login */
     BOF_ERR_PASSWORDS_DONT_MATCH,   /* passwords_dont_match */
     BOF_ERR_INCORRECT_TOTP_TOKEN,   /* incorrect_totp_token */
     BOF_ERR_BBS_NO_2FA,             /* bbs_no_2fa: no secret set up */
+    BOF_ERR_EMAIL_ALREADY_EXISTS,   /* email_already_exists: another's */
+    BOF_ERR_BBS_EMAIL_BLOCKED,      /* bbs_email_blocked */
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -321,6 +323,9 @@ typedef struct bof_bbs_set_registration_t {
 #define BOF_BBS_REG_ADDRESS    (1u << 3)
 #define BOF_BBS_REG_CAREER     (1u << 4)
 #define BOF_BBS_REG_UA_VERSION (1u << 6)
+/* BBS: the email was verified (a code, or an admin): it becomes the
+ * account's for good and must be nobody else's. Not the person's own. */
+#define BOF_BBS_REG_EMAIL_VERIFIED (1u << 7)
 bof_error_t bof_bbs_set_registration(const bof_actor_t *actor,
                                      const bof_bbs_set_registration_t *req,
                                      uint32_t *level_after);
@@ -402,7 +407,8 @@ void bof_bbs_counters_into(const bof_bbs_counters_t *c, struct userec_t *u);
 
 /* BBS: a new account (Lemmy's Register), the userec_t u made by the BBS,
  * registering from ip; *person_id gets its person ID. Errors:
- * user_already_exists, bbs_registration_limit, bbs_too_many_users. */
+ * user_already_exists, bbs_registration_limit, bbs_too_many_users,
+ * email_already_exists, bbs_email_blocked (its email, if any). */
 bof_error_t bof_bbs_register(const bof_actor_t *actor, const struct userec_t *u,
                              const char *ip, int *person_id);
 

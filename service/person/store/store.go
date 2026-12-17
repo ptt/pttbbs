@@ -106,6 +106,9 @@ type Store struct {
 	mu      sync.Mutex // allocations and the indexes of names and slots
 	moneyMu sync.Mutex // balances
 	now     func() time.Time
+	// EmailMaxAccounts is how many accounts may verify one email (below
+	// 1: one), see emails.go.
+	EmailMaxAccounts int
 }
 
 // Open opens core/ in dir.
@@ -458,13 +461,19 @@ func (s *Store) NextID() (uint32, error) {
 // CreateAccount makes the person of a new account, with rec its userec_t
 // (nil if not known yet).
 func (s *Store) CreateAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.Sync, true)
+	return s.createAccount(name, firstlogin, rec, pebble.Sync, true, "")
+}
+
+// CreateVerified is CreateAccount of an account that verified email (""
+// if none) at once: ErrEmailTaken or ErrEmailBlocked if it may not.
+func (s *Store) CreateVerified(name string, firstlogin uint32, email string) (*Person, error) {
+	return s.createAccount(name, firstlogin, nil, pebble.Sync, true, email)
 }
 
 // ImportAccount is CreateAccount not synced, for many at once (call Flush
 // after them), of accounts .PASSWDS has: names had before are theirs.
 func (s *Store) ImportAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.NoSync, false)
+	return s.createAccount(name, firstlogin, rec, pebble.NoSync, false, "")
 }
 
 // Imported tells whether .PASSWDS was imported.
@@ -510,7 +519,7 @@ func (s *Store) DropSlotHistory() error {
 func (s *Store) Flush() error { return s.db.LogData(nil, pebble.Sync) }
 
 func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pebble.WriteOptions,
-	history bool) (*Person, error) {
+	history bool, email string) (*Person, error) {
 	if name == "" || strings.ContainsAny(name, " \t\r\n") {
 		return nil, ErrBadName
 	}
@@ -527,10 +536,16 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	} else if taken {
 		return nil, ErrNameTaken
 	}
+	if err := s.EmailAvailable(email, 0); err != nil {
+		return nil, err
+	}
 	b := s.db.NewBatch()
 	defer b.Close()
 	id, err := s.alloc(b)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.useEmail(b, email, id); err != nil {
 		return nil, err
 	}
 	p := &Person{ID: id, Name: name, Kind: KindAccount,
@@ -585,6 +600,10 @@ func (s *Store) Purge(id uint32, d *Deletion) (*Person, []byte, error) {
 		b.Delete(nameKey('n', p.Name), nil)
 	}
 	s.endName(b, p.Name, id, p.Deleted)
+	// Its emails make no new account.
+	if err := s.blockEmailsOf(b, id); err != nil {
+		return nil, nil, err
+	}
 	b.Delete(idKey('l', id), nil)
 	b.Delete(moneyKey(id), nil)
 	b.Delete(idKey('b', id), nil)

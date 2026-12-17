@@ -245,6 +245,9 @@ setupnewuser(const userec_t *user)
 	    vmsg("手腳不夠快，別人已經搶走了！");
 	else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
 	    vmsg("今日註冊人數已達上限，請明天再試。");
+	else if (err == BOF_ERR_EMAIL_ALREADY_EXISTS ||
+		 err == BOF_ERR_BBS_EMAIL_BLOCKED)
+	    vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
 	else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
 	    vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
 	else
@@ -818,12 +821,27 @@ normalize_email(char *email)
     return true;
 }
 
+// A domain of a D line: a leading "*@" or "*." (written as if a pattern)
+// means the same.
+static const char *
+skip_wild(const char *d)
+{
+    return (d[0] == '*' && (d[1] == '@' || d[1] == '.')) ? d + 2 : d;
+}
+
+// Whether email is in the allow list (when there is one) and not in the
+// reject list; *banned tells the reject list refused it.
 bool
-check_email_allow_reject_lists(char *email, const char **errmsg, const char **notice_file)
+check_email_allow_reject_lists(char *email, const char **errmsg, const char **notice_file,
+			       bool *banned)
 {
     FILE           *fp;
-    char            buf[128], *c;
+    char            buf[128];
+    const char     *c;
+    bool            listed = true;
 
+    if (banned)
+	*banned = false;
     if (errmsg)
 	*errmsg = NULL;
     if (notice_file)
@@ -853,7 +871,8 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 		case 'S': if (strcasecmp(strstr(email, "@") + 1, c) == 0) allow = true; break;
 		case '%': allow = true; break; // allow all
 	        // domain match (*@c | *@*.c)
-		case 'D': if (strlen(email) > strlen(c))
+		case 'D': c = skip_wild(c);
+		  if (*c && strlen(email) > strlen(c))
 			  {
 			      // c2 points to starting of possible c.
 			      const char *c2 = email + strlen(email) - strlen(c);
@@ -870,15 +889,15 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 	fclose(fp);
 	if (!allow)
 	{
+	    listed = false;
 	    if (notice_file && dashf(FN_NOTIN_WHITELIST_NOTICE))
 		*notice_file = FN_NOTIN_WHITELIST_NOTICE;
 	    if (errmsg)
 		*errmsg = "抱歉，目前不接受此 Email 的註冊申請。";
-	    return false;
 	}
     }
 
-    // reject list
+    // reject list, also for emails not listed (contact emails)
     allow = true;
     if ((fp = fopen("etc/banemail", "r"))) {
 	while (allow && fgets(buf, sizeof(buf), fp)) {
@@ -910,7 +929,8 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 				  *errmsg = "此信箱已被禁止用於註冊 (可能是免費信箱)";
 			  }
 			  break;
-		case 'D': if (strlen(email) > strlen(c))
+		case 'D': c = skip_wild(c);
+		  if (*c && strlen(email) > strlen(c))
 			  {
 			      // c2 points to starting of possible c.
 			      const char *c2 = email + strlen(email) - strlen(c);
@@ -929,7 +949,14 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 	}
 	fclose(fp);
     }
-    return allow;
+    if (!allow) {
+	if (banned)
+	    *banned = true;
+	if (notice_file)
+	    *notice_file = NULL;
+	return false;
+    }
+    return listed;
 }
 
 static bool
@@ -943,12 +970,14 @@ check_regmail(email_input_t *ein)
     }
 
     const char *errmsg, *notice_file;
-    ein->is_trusted = check_email_allow_reject_lists(email, &errmsg, &notice_file);
+    bool banned;
+    ein->is_trusted = check_email_allow_reject_lists(email, &errmsg, &notice_file,
+						     &banned);
     if (ein->is_trusted)
 	return true;
 
-    // Untrusted email
-    if (ein->allow_untrusted)
+    // Untrusted email, but not a banned one.
+    if (ein->allow_untrusted && !banned)
 	return true;
 
     // Show whitemail notice if it exists.
@@ -1173,6 +1202,21 @@ register_email_input(email_input_t *ein)
 
     if (!check_regmail(ein))
 	return REGISTER_ERR_INVALID_EMAIL;
+
+    // An email is one account's for good, even of a deleted one.
+    switch (person_svc_email_available(email, ein->person)) {
+	case 0:
+	    break;
+	case 1:
+	    vmsg("此信箱已被其他帳號使用過，請改用別的信箱。");
+	    return REGISTER_ERR_INVALID_EMAIL;
+	case 2:
+	    vmsg("此電子信箱已被禁止註冊");
+	    return REGISTER_ERR_INVALID_EMAIL;
+	default:
+	    vmsg("系統錯誤，請稍後再試。");
+	    return REGISTER_ERR_INVALID_EMAIL;
+    }
 
     if (!ein->allow_untrusted) {
 	const char *reason = site_get_email_reject_reason(email);

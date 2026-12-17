@@ -215,6 +215,64 @@ person_svc_name_available(const char *userid, uint32_t person_id)
 }
 
 int
+person_svc_email_available(const char *email, uint32_t person_id)
+{
+    char hdr[64];
+    size_t n = email ? strlen(email) : 0;
+
+    if (!n || n >= 256)
+        return 1;
+    snprintf(hdr, sizeof(hdr), "EMAIL_AVAILABLE %zu %u\n", n, person_id);
+    if (call(hdr, email, n, NULL) >= 0)
+        return 0;
+    if (strcmp(last_error, "email_already_exists") == 0)
+        return 1;
+    return strcmp(last_error, "bbs_email_blocked") == 0 ? 2 : -1;
+}
+
+int
+person_svc_email_users(const char *email, person_email_user_t *u, int max,
+                       int *blocked)
+{
+    char hdr[64], *out = NULL, *line, *save = NULL;
+    size_t len = email ? strlen(email) : 0;
+    int n = 0;
+
+    if (blocked)
+        *blocked = 0;
+    if (!len || len >= 256) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "EMAIL_USERS %zu\n", len);
+    if (call(hdr, email, len, &out) < 0)
+        return -1;
+    for (line = strtok_r(out, "\n", &save); line;
+         line = strtok_r(NULL, "\n", &save)) {
+        unsigned long id;
+        long long t;
+        int cur, del, b;
+        char name[IDLEN + 2];
+
+        if (sscanf(line, "blocked %d", &b) == 1) {
+            if (blocked)
+                *blocked = b;
+        } else if (n < max &&
+                   sscanf(line, "%lu %13s %lld %d %d", &id, name, &t, &cur,
+                          &del) == 5) {
+            u[n].person = (uint32_t)id;
+            strlcpy(u[n].userid, name, sizeof(u[n].userid));
+            u[n].time = t;
+            u[n].current = cur;
+            u[n].deleted = del;
+            n++;
+        }
+    }
+    free(out);
+    return n;
+}
+
+int
 person_svc_rename(uint32_t person_id, const char *from, const char *to)
 {
     char hdr[64];
@@ -495,6 +553,8 @@ person_svc_set_registration(uint32_t person_id, const person_registration_t *r,
     TEXT(PERSON_REG_CAREER, "bbs_career", r->career);
     if (r->set & PERSON_REG_UA_VERSION)
         ADD(",\"bbs_ua_version\":%d", r->ua_version);
+    if ((r->set & PERSON_REG_EMAIL) && (r->set & PERSON_REG_EMAIL_VERIFIED))
+        ADD(",\"bbs_email_verified\":true");
     ADD("}");
 #undef TEXT
 #undef ADD

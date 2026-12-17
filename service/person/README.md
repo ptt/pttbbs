@@ -107,6 +107,19 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   register. Accounts never expire, and a userid once had, even by a
   deleted account, is never given to another (`NAME_AVAILABLE`; renaming
   back to one's own old name is fine): what it did keeps meaning it.
+- Emails: an email verified by an account (at registration, a new
+  contact email, the email verification, or set by an admin) is recorded
+  for good, normalized (lower case; Gmail without dots and +tags). At
+  most `email-max-accounts` accounts (default 1) may verify one email:
+  they may set it again, others may not once that many did
+  (`EMAIL_AVAILABLE`, asked before a code is sent; `REGISTER` and
+  `SET_REGISTRATION` with `bbs_email_verified` record it at once). The
+  emails of a deleted account are blocked: no new account may verify
+  them. `EMAIL_USERS` (`person.ctl email`) lists every account that ever
+  verified an email, even after it changed its own. Lemmy and Discourse
+  allow one account an email and free it with the account; Reddit any.
+  The emails accounts had at the upgrade are read once at start;
+  `person.ctl block-emails` blocks those of `etc/banemail`.
 - Purging (`purge_user_account()`, which the admins use): `PURGE` first,
   with how, why and by whom (kept as `bbs_deletion` of the person, see
   `person.ctl history <userid>`); the person is marked deleted and its
