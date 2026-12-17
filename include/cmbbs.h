@@ -320,7 +320,10 @@ int  person_svc_enable_2fa(uint32_t person_id, uint8_t mode, const char *secret,
 int  person_svc_verify_2fa(uint32_t person_id, const char *code);
 int  person_svc_change_role(uint32_t person_id, uint32_t set, uint32_t clear,
                             uint32_t *after);
-int  person_svc_purge(uint32_t person_id, const char *userid, char **archive);
+int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
+                      uint32_t by, const char *reason, char **archive);
+// 0: no account but person_id (0: none) has or had userid; 1: taken; -1.
+int  person_svc_name_available(const char *userid, uint32_t person_id);
 int  person_svc_rename(uint32_t person_id, const char *from, const char *to);
 /* Telnet logins: PERSON_LOGIN_OK (person_id set), PERSON_LOGIN_2FA
  * (a code to check with the nonce), or -1 (incorrect_login,
@@ -351,7 +354,8 @@ int  person_svc_list_accounts(uint32_t from, int max, uint32_t *ids, userec_t *r
 // The moderators of boards and what the services keep of the account (its
 // mail folder, mailbox and read marks) are not changed: callers purge them
 // through BoF (bof_bbs_purge_person()).
-int  purge_user_account(int id, const char *userid, const char *action_tag);
+int  purge_user_account(int id, const char *userid, const char *action_tag,
+                        uint32_t by, const char *reason);
 void log_account_event(const char *action, int id, const userec_t *u,
                        const char *from);
 /* The record of account id (zeros, 0 if there is none; -1 on errors). */

@@ -102,19 +102,31 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
 (`purge_user_account()`) and logins call it from libcmbbs.
 
 - Registering (`setupnewuser()`): `REGISTER` with the new `userec_t`;
-  person.svc gives a person ID and keeps the record, up to `MAX_USERS`
-  accounts. Without an answer, nobody can register.
-- Purging (`purge_user_account()`, which the reaper and the admins use):
-  `PURGE` first; the person is marked deleted and its `local_user` dropped.
+  person.svc gives a person ID and keeps the record, while the person SHM
+  has room (`shm-capacity`, see below). Without an answer, nobody can
+  register. Accounts never expire, and a userid once had, even by a
+  deleted account, is never given to another (`NAME_AVAILABLE`; renaming
+  back to one's own old name is fine): what it did keeps meaning it.
+- Purging (`purge_user_account()`, which the admins use): `PURGE` first,
+  with how, why and by whom (kept as `bbs_deletion` of the person, see
+  `person.ctl history <userid>`); the person is marked deleted and its
+  `local_user` dropped.
   The archive it returns (the person and the record) goes into the purged
   home as `person.json` (mode 600: it has the password hashes and the
   email), for the archive of adm. Without an answer, the account stays.
 - Renaming (the user editor of admins): `RENAME`.
 - Passwords (the user editor): `SET_PASSWORD` with the new hashes, which
   ends the logins of the web.
-- Registrations are limited: at most `register-daily-max` (1000) a day,
-  `register-hourly-max` (200) an hour and `register-ip-daily-max` (10) a
-  day from one IP; then `bbs_registration_limit`.
+- Registrations are limited: at most `register-daily-max` (250) a day,
+  `register-hourly-max` (60) an hour and `register-ip-daily-max` (10) a
+  day from one IP; then `bbs_registration_limit`. (PTT1, 2025-07 to
+  2026-12: 59 a day on average, 217 at most, 29 in an hour.)
+- The person SHM holds `shm-capacity` accounts (0: `MAX_USERS`), set by
+  the operator and never changed on its own: raise it at a restart when
+  the log or `person.ctl metrics` says it is 90% full. When full, nobody
+  can register (`bbs_too_many_users`); more accounts than it holds stop
+  person.svc at start, as the BBS would not find them. Readers follow a
+  new SHM by themselves (the old one is marked retired).
 - Money (`moneyof()`, `deumoney()`, `deumoney_if_enough()`, `setumoney()`,
   `pay()`) goes to person.svc: each change is one
   synced write, and a `request_id` answered again as before, so asking
@@ -136,7 +148,7 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   as bad takes one post and its fee in one write. The BBS asks it from
   `pwcuIncNumPost()`, `pwcuDecNumPost()`, `pwcuViolateLaw()`,
   `pwcuCancelBadpost()`, `pwcuLoginSave()`, `inc_badpost()`, the editors
-  of admins, tickets, `util/update_online` and `util/reaper`.
+  of admins, tickets and `util/update_online`.
 - Permissions (userlevel) change by bits set and cleared at once
   (`PERMS`, `bof_bbs_set_perms()`), so that two changes at a time do
   not undo each other as rewriting a record read before did: pwcu,

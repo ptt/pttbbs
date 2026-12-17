@@ -20,7 +20,7 @@ func TestVerifyBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Purge(b.ID); err != nil {
+	if _, _, err := s.Purge(b.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	anon, err := s.Anonymous("nick")

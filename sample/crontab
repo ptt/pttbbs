@@ -1,7 +1,3 @@
-# 每天早上清除過期使用者
-# warning:  目前這個程式無法正常運作, 且可能會搞爛整個密碼檔!!
-#10	7	*	*	*	bin/reaper
-
 # 每個小時 1分執行上站人次統計
 1	*	*	*	*	bin/account
 # (At 0:01 it also moves usies, counted, to log/usies.)

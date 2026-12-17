@@ -16,6 +16,23 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Keep accounts and names for good
+
+**person: 帳號不再過期，ID 永不再給別人；person SHM 大小由站長設定**
+
+- 帳號不會再因為久沒上站而被刪：`util/reaper` 拿掉了，crontab 裡有 `bin/reaper` 的話
+  刪掉；註冊時也不再清過期帳號、不再「此代號還有 N 天才過期」。`KEEP_DAYS_REGGED`、
+  `KEEP_DAYS_UNREGGED` 和 `site_get_keep_days()` 都拿掉了，站台自己的 override
+  （例如 `mbbsd/site/register.c`）要一起刪掉。`PERM_XEMPT` 不再有作用。
+- userid 用過就不再給別的帳號，帳號被刪掉也一樣（改 ID 改回自己用過的可以）。這是從
+  person.db 的名字記錄（`'H'`）判斷：升級前就已經沒人用的 ID 不受影響。
+- 刪帳號時 person.svc 會記下方式、站長和理由；`person.ctl history <userid>` 可以查。
+- person SHM 的大小是 `etc/person.svc.conf` 的 `shm-capacity`（0：`MAX_USERS`），不會
+  自己變大。用到 90% 時 log 和 `person.ctl metrics` 會提醒，下次重開前調大即可；SHM
+  滿了就不能註冊；帳號比它多時 person.svc 不會啟動，log 會說要設多少。
+- 註冊上限的預設值改成每天 250、每小時 60、同一 IP 每天 10（`register-*-max`）。
+
+---
 ## feat(person): Keep accounts in person.svc
 
 **person: 帳號由 person.svc 保存，以不重用的 person ID 認人（必要服務）**
@@ -106,7 +123,7 @@ upgrade/purge_pruned && upgrade/purge_pruned -w
 > - **備份**：`etc/person.svc.conf` 加上 `[backup]`（見 `sample/etc/person.svc.conf`），
 >   crontab 加 `40 4 * * *  bin/person.ctl daily-backup`：每天備份 `core/`（連同
 >   `legacy_slots`，不含 `sessions/`）到 `dest`，`util/dailybackup.sh` 每月封存一份。
-> - **工具**：要用帳號的 util（`showuser`、`reaper`、`check_moderators`、`deluserfile`、
+> - **工具**：要用帳號的 util（`showuser`、`check_moderators`、`deluserfile`、
 >   `lottery` 等）在 person SHM 沒建好或 person.svc 不回應時直接結束（exit 1），像以前
 >   attach SHM 失敗一樣，不會把查不到當成帳號已刪。
 > - **登入**：logind 和 mbbsd 由 person.svc 檢查密碼與 2FA，telnet 和 web 的失敗一起算，

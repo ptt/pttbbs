@@ -161,14 +161,6 @@ site_is_commentd_disabled(void)
     return false;
 }
 
-// Days to keep an account since its last login before it can be expired.
-GCC_WEAK int
-site_get_keep_days(const userec_t *u)
-{
-    return (u->userlevel & (PERM_LOGINOK | PERM_VIOLATELAW)) ?
-        KEEP_DAYS_REGGED : KEEP_DAYS_UNREGGED;
-}
-
 // Override for the dynamic cap.
 GCC_WEAK int
 site_get_post_cap(int post_count, int base_cap)

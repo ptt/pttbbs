@@ -33,6 +33,7 @@ commands:
   metrics              the next person ID, Pebble's metrics
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
+  history <userid>     who had userid when, and why deleted
   backup [name]        Pebble checkpoint of core/ (and legacy_slots) under
                        db/person.db/backup/
   daily-backup [flags] [name]
@@ -100,6 +101,11 @@ func main() {
 				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
 			}
 		}
+	case "history":
+		if len(args) != 2 {
+			usage()
+		}
+		out, err = c.history(args[1])
 	case "login":
 		if len(args) != 2 && len(args) != 3 {
 			usage()
@@ -209,4 +215,35 @@ func (c ctlClient) call(hdr string, wait time.Duration) ([]byte, error) {
 	buf := make([]byte, n)
 	_, err = io.ReadFull(r, buf)
 	return buf, err
+}
+
+// history tells who had userid, from when to when, and each deletion.
+func (c ctlClient) history(userid string) ([]byte, error) {
+	js, err := c.call(fmt.Sprintf("NAME_HISTORY %s\n", userid), 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var uses []struct {
+		ID    int64 `json:"person_id"`
+		Since int64 `json:"since"`
+		Until int64 `json:"until"`
+	}
+	if err := json.Unmarshal(js, &uses); err != nil {
+		return nil, err
+	}
+	var out []byte
+	for _, u := range uses {
+		until := "now"
+		if u.Until != 0 {
+			until = fmtTime(u.Until)
+		}
+		out = fmt.Appendf(out, "#%d  %s - %s\n", u.ID, fmtTime(u.Since), until)
+		if p, err := c.call(fmt.Sprintf("PERSON %d\n", u.ID), 5*time.Second); err == nil {
+			out = fmt.Appendf(out, "  %s\n", p)
+		}
+	}
+	if len(uses) == 0 {
+		out = []byte("never had\n")
+	}
+	return out, nil
 }

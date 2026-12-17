@@ -943,7 +943,6 @@ bool site_is_near_maintenance(void);
 const char *site_get_logindays_color(int logindays);
 bool site_can_crosspost(const boardheader_t *bp, const fileheader_t *fh);
 void site_on_inc_badpost(userec_t *u);
-int site_get_keep_days(const userec_t *u);
 bool site_is_commentd_disabled(void);
 void site_on_comment(const boardheader_t *bp, const fileheader_t *fh, int type,
                      const char *who, const char *msg);
@@ -1083,8 +1082,8 @@ int  topsong(void);
 int u_query_records(void);
 
 /* user */
-int kill_user(int id, const char *userid);
-int kill_user_as(int id, const char *userid, const char *tag);
+int kill_user(int id, const char *userid, const char *reason);
+int kill_user_as(int id, const char *userid, const char *tag, const char *reason);
 bool is_new_account(const userec_t *u);
 int u_set_mind();
 void user_display(const userec_t *u, int real);

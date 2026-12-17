@@ -151,11 +151,14 @@ log_account_event(const char *action, int id, const userec_t *u,
  *
  * @param id The person ID of the account
  * @param userid User ID string
- * @param action_tag Action description tag for audit logging (e.g. "KILL", "CLEAN(EXPIRE)", "CLEAN(CLEAR)")
+ * @param action_tag Action description tag for audit logging (e.g. "KILL")
+ * @param by The person ID of the sysop deleting it (0: none)
+ * @param reason Why, kept by person.svc with the deleted account
  * @return 0 on success, -1 on failure
  */
 int
-purge_user_account(int id, const char *userid, const char *action_tag)
+purge_user_account(int id, const char *userid, const char *action_tag,
+                   uint32_t by, const char *reason)
 {
     userec_t old = {0};
     char src[PATH_MAX];
@@ -168,16 +171,16 @@ purge_user_account(int id, const char *userid, const char *action_tag)
     // The record as it was, for the log.
     if (passwd_query(id, &old) != 0 || strcasecmp(old.userid, userid) != 0)
         memset(&old, 0, sizeof(old));
-    if ((narchive = person_svc_purge((uint32_t)id, userid, &archive)) < 0) {
+    if (!action_tag || !*action_tag)
+        action_tag = "CLEAN(PURGE)";
+    if ((narchive = person_svc_purge((uint32_t)id, userid, action_tag, by,
+                                     reason, &archive)) < 0) {
         file_appendf(FN_USIES, "%s PURGE-FAIL %-12s person.svc: %s\n",
                      Cdate(time(NULL)), userid, person_svc_last_error());
         return -1;
     }
 
     // Audit log entry to USIES log
-    if (!action_tag || !*action_tag)
-        action_tag = "CLEAN(PURGE)";
-
     time_t now_t = time(NULL);
     file_appendf(FN_USIES, "%s %s %-12s\n", Cdate(now_t), action_tag, userid);
     log_account_event(action_tag, id, &old, NULL);

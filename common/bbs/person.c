@@ -174,17 +174,44 @@ person_svc_set_password(uint32_t person_id, const char *userid, const char *fhas
     return call(hdr, payload, n, NULL) < 0 ? -1 : 0;
 }
 
+static size_t json_text(char *buf, size_t sz, const char *s);
+
 int
-person_svc_purge(uint32_t person_id, const char *userid, char **archive)
+person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
+                 uint32_t by, const char *reason, char **archive)
 {
-    char hdr[64];
+    char hdr[96], js[512];
+    size_t n = 0;
 
     if (!userid || !is_validuserid(userid)) {
         strlcpy(last_error, "invalid_name", sizeof(last_error));
         return -1;
     }
-    snprintf(hdr, sizeof(hdr), "PURGE %u %s\n", person_id, userid);
-    return call(hdr, NULL, 0, archive);
+    // Why, as store.Deletion.
+    n += snprintf(js, sizeof(js), "{\"by\":%u,\"kind\":", by);
+    n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, kind);
+    n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, ",\"reason\":");
+    n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, reason);
+    n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, "}");
+    if (n >= sizeof(js)) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "PURGE %u %s %zu\n", person_id, userid, n);
+    return call(hdr, js, n, archive);
+}
+
+int
+person_svc_name_available(const char *userid, uint32_t person_id)
+{
+    char hdr[64];
+
+    if (!userid || !is_validuserid(userid))
+        return 1;
+    snprintf(hdr, sizeof(hdr), "NAME_AVAILABLE %s %u\n", userid, person_id);
+    if (call(hdr, NULL, 0, NULL) >= 0)
+        return 0;
+    return strcmp(last_error, "user_already_exists") == 0 ? 1 : -1;
 }
 
 int

@@ -235,16 +235,6 @@ ui_mute_user_for_board(const char *uid, const char *board) {
     bof_modlog_t log;
     bof_modlog_init(&log, MODLOG_MUTE ": %s %d天", uid, days);
     int yc = modlog_preview(y + 5, board, reason, &log);
-    // Shown with the confirmation, as asking the reason clears below it.
-    if (days > KEEP_DAYS_REGGED) {
-        mvprints(yc, 0, ANSI_COLOR(1;31)
-                 "注意: 超過 %d 天的設定有可能因為對方一直"
-                 "未上站而導致帳號過期被重新註冊，\n"
-                 "      此時同名的新帳號由於不一定是同一人所以"
-                 "不會被禁言。" ANSI_RESET, KEEP_DAYS_REGGED);
-        yc += 2;
-    }
-
     // last chance
     getdata(yc + 1, 0, "確認以上資料全部正確嗎？ [y/N]: ",
             ans, sizeof(ans), LCECHO);
