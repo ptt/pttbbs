@@ -321,3 +321,75 @@ func TestTransfer(t *testing.T) {
 		t.Fatalf("carol %d", m)
 	}
 }
+
+func TestNormalizeEmail(t *testing.T) {
+	for in, want := range map[string]string{
+		" A.B+x@GMail.com ":     "ab@gmail.com",
+		"a.b@googlemail.com":    "ab@gmail.com",
+		"First.Last@NTU.edu.tw": "first.last@ntu.edu.tw",
+		"x":                     "",
+		"@gmail.com":            "",
+		"+tag@gmail.com":        "",
+		"a b@example.com":       "",
+	} {
+		if got := NormalizeEmail(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEmailOneAccount(t *testing.T) {
+	s := open(t)
+	a, err := s.CreateVerified("a", 1, "me@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateVerified("b", 2, "ME@example.com"); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	// The refused registration took neither an ID nor the name.
+	if b, err := s.CreateVerified("b", 2, ""); err != nil || b.ID != a.ID+1 {
+		t.Fatalf("b %+v %v", b, err)
+	}
+	if err := s.UseEmail("me@example.com", a.ID); err != nil {
+		t.Fatalf("own again: %v", err)
+	}
+	s.Purge(a.ID, nil)
+	if err := s.EmailAvailable("me@example.com", 0); !errors.Is(err, ErrEmailBlocked) {
+		t.Fatalf("after delete: %v", err)
+	}
+}
+
+// An email may serve EmailMaxAccounts accounts; those of a deleted one are
+// blocked, but kept by the others; every account that ever verified one
+// is listed, even after it changed its email.
+func TestEmailMaxAccounts(t *testing.T) {
+	s := open(t)
+	s.EmailMaxAccounts = 2
+	a, _ := s.CreateVerified("a", 1, "x@example.com")
+	b, err := s.CreateVerified("b", 2, "X@example.com")
+	if err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	if _, err := s.CreateVerified("c", 3, "x@example.com"); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("third: %v", err)
+	}
+	c, _ := s.CreateVerified("c", 3, "c@example.com")
+	if err := s.UseEmail("c2@example.com", c.ID); err != nil {
+		t.Fatal(err)
+	}
+	us, _ := s.EmailUsers("c@example.com")
+	if len(us) != 1 || us[0].ID != c.ID {
+		t.Fatalf("history of c %+v", us)
+	}
+	if us, _ := s.EmailUsers("x@example.com"); len(us) != 2 || us[0].ID != a.ID || us[1].ID != b.ID {
+		t.Fatalf("users %+v", us)
+	}
+	s.Purge(a.ID, nil)
+	if err := s.EmailAvailable("x@example.com", c.ID); !errors.Is(err, ErrEmailBlocked) {
+		t.Fatalf("of a deleted account: %v", err)
+	}
+	if err := s.EmailAvailable("x@example.com", b.ID); err != nil {
+		t.Fatalf("kept by the other: %v", err)
+	}
+}

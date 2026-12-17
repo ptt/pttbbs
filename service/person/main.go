@@ -59,6 +59,7 @@ func main() {
 	regDaily := flag.Int("register-daily-max", 250, "registrations a day (0: no limit)")
 	regHourly := flag.Int("register-hourly-max", 60, "registrations an hour (0: no limit)")
 	regIP := flag.Int("register-ip-daily-max", 10, "registrations a day from one IP (0: no limit)")
+	emailMax := flag.Int("email-max-accounts", 1, "accounts that may verify one email (Reddit: many, Lemmy: 1)")
 	shmCapacity := flag.Int("shm-capacity", 0, "accounts the person SHM holds, with room for new ones; more accounts stop person.svc (0: MAX_USERS)")
 	importForce := flag.Bool("import-force", false, "mark .PASSWDS imported even if some accounts could not be, or there is none (they are lost)")
 	importPrune := flag.Bool("import-prune", true, "leave out of the import the accounts the old site was about to expire that have no email, and unregistered ones (see UPDATING.md)")
@@ -118,6 +119,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("[person.svc] open %s: %v", store.Dir(*bbsHome), err)
 	}
+	st.EmailMaxAccounts = *emailMax
 	pw.SetLocal(passwd.StoreLocal(st))
 	sess, err := store.OpenSessions(store.Dir(*bbsHome))
 	if err != nil {
@@ -145,6 +147,9 @@ func main() {
 	// The first start imports the accounts of .PASSWDS, before serving.
 	if err := srv.Import(); err != nil {
 		log.Fatalf("[person.svc] import .PASSWDS: %v", err)
+	}
+	if err := srv.BackfillEmails(); err != nil {
+		log.Fatalf("[person.svc] emails of the accounts: %v", err)
 	}
 	srv.WatchAuthority(2 * time.Second)
 	srv.JWTKey, srv.Issuer, srv.TOTPPerms = key, *issuer, passwd.TOTPPerms

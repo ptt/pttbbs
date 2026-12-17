@@ -35,6 +35,10 @@ svc_error(void)
         return BOF_ERR_BBS_REGISTRATION_LIMIT;
     if (!strcmp(e, "bbs_too_many_users"))
         return BOF_ERR_BBS_TOO_MANY_USERS;
+    if (!strcmp(e, "email_already_exists"))
+        return BOF_ERR_EMAIL_ALREADY_EXISTS;
+    if (!strcmp(e, "bbs_email_blocked"))
+        return BOF_ERR_BBS_EMAIL_BLOCKED;
     return BOF_ERR_COULDNT_UPDATE_USER;
 }
 
@@ -73,7 +77,8 @@ svc_set_registration(void *ctx GCC_UNUSED, const bof_person_t *who,
     };
     // The bits of the two are the same, field by field.
     _Static_assert(BOF_BBS_REG_EMAIL == PERSON_REG_EMAIL &&
-                   BOF_BBS_REG_UA_VERSION == PERSON_REG_UA_VERSION, "reg");
+                   BOF_BBS_REG_UA_VERSION == PERSON_REG_UA_VERSION &&
+                   BOF_BBS_REG_EMAIL_VERIFIED == PERSON_REG_EMAIL_VERIFIED, "reg");
     p.set = r->set;
     return person_svc_set_registration((uint32_t)who->id, &p, r->reason, level_after) < 0 ?
            svc_error() : BOF_OK;

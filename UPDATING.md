@@ -16,6 +16,28 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Limit the accounts of an email
+
+**person: 一個信箱可驗證的帳號數由站方設定（預設 1），被刪帳號的信箱封鎖**
+
+- 註冊時驗證的信箱、之後改的聯絡信箱、信箱認證用的信箱、站長改的信箱，都永久記進 person.svc
+  （正規化：轉小寫；Gmail 去掉 `.` 和 `+` 之後的部分）。一個信箱最多給 `etc/person.svc.conf`
+  的 `email-max-accounts` 個帳號驗證（預設 1；想和舊 emaildb 一樣可設 5）；已經驗證過的帳號
+  可以一直用，滿了之後新帳號不能再用。
+- 帳號被刪除時，它驗證過的信箱都進入禁用名單：不能再給任何新帳號驗證（其他已驗證過的帳號照舊）。
+- 升級後 person.svc 第一次啟動時會自動讀一次所有帳號的信箱（約 200 萬個帳號要數十秒）：
+  同一個信箱有好幾個帳號的話，照舊都能留著，但新帳號不能再用。
+- 啟動後把 `etc/banemail` 的 `A` 行匯入一次（之後刪帳號時不用再寫 banemail，被刪帳號的
+  信箱本來就不能再用；違規「砍 id」也不再自動加 `A` 行）：
+  ```bash
+  bin/person.ctl block-emails etc/banemail
+  ```
+- 查詢：`person.ctl email <信箱>` 列出所有曾經驗證過這個信箱的帳號（含之後改掉信箱的、已刪除的，
+  標示是否仍是聯絡信箱、是否被封鎖）；`person.ctl history <userid>` 列出帳號驗證過的信箱。
+- 站長「從備份救回」帳號時，備份裡沒有信箱（例如舊的 `x`）或信箱已不能給這個帳號用
+  （被封鎖、已滿）的話，保留目前的聯絡信箱。
+
+---
 ## feat(person): Keep accounts and names for good
 
 **person: 帳號不再過期，ID 永不再給別人；person SHM 大小由站長設定**

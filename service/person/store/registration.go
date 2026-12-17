@@ -68,6 +68,9 @@ type RegistrationChange struct {
 	UAVersion *uint8 `json:"bbs_ua_version,omitempty"`
 	Set       uint32 `json:"set,omitempty"`
 	Clear     uint32 `json:"clear,omitempty"`
+	// The Email was verified (sent a code, or set by an admin): it becomes
+	// the account's for good, and must not be another's (emails.go).
+	EmailVerified bool `json:"bbs_email_verified,omitempty"`
 }
 
 func (c *RegistrationChange) apply(r *Registration) {
@@ -121,6 +124,13 @@ func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange, from *Regis
 	c.apply(r)
 	b := s.db.NewBatch()
 	defer b.Close()
+	if c.Email != nil && c.EmailVerified {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.useEmail(b, string(*c.Email), id); err != nil {
+			return nil, 0, 0, err
+		}
+	}
 	v, _ := json.Marshal(r)
 	b.Set(idKey('r', id), v, nil)
 	if c.Set|c.Clear != 0 {

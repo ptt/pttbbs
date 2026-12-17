@@ -487,6 +487,29 @@ func TestRestore(t *testing.T) {
 	}
 }
 
+func TestRestoreKeepsEmail(t *testing.T) {
+	s, f, _ := loginServer(t)
+	e := store.Text("alice@example.com")
+	if _, _, err := s.ChangeRegistration(1, &store.RegistrationChange{Email: &e, EmailVerified: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UseEmail("bob@example.com", 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{"x", "", "bob@example.com"} {
+		if err := s.Restore(1, fakeRecEmail("alice", 100, old)); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(f.reg[1].Email); got != string(e) {
+			t.Fatalf("backup %q: email %q", old, got)
+		}
+	}
+	if err := s.Restore(1, fakeRecEmail("alice", 100, "old@example.com")); err != nil ||
+		string(f.reg[1].Email) != "old@example.com" {
+		t.Fatalf("a usable one: %v %q", err, f.reg[1].Email)
+	}
+}
+
 func TestBuildShm(t *testing.T) {
 	s, f, _ := loginServer(t)
 	if err := s.BuildShm(); err != nil {

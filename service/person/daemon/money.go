@@ -256,6 +256,16 @@ func (s *Server) Restore(id uint32, rec []byte) error {
 	if !strings.EqualFold(b.UserID, f.UserID) {
 		return errNotSame
 	}
+	// BBS: a backup without an email (old "x"), or with one this account
+	// may no longer use, keeps the email of now.
+	cur, err := s.store.Registration(id, &f.Registration)
+	if err != nil {
+		return err
+	}
+	if e := string(b.Registration.Email); e != string(cur.Email) &&
+		(store.NormalizeEmail(e) == "" || s.store.UseEmail(e, id) != nil) {
+		b.Registration.Email = cur.Email
+	}
 	if err := s.store.Restore(id, &b.Counters, b.Userlevel, b.Role, &b.Registration,
 		&b.Settings, &b.Extra); err != nil {
 		return err

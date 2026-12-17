@@ -33,7 +33,10 @@ commands:
   metrics              the next person ID, Pebble's metrics
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
-  history <userid>     who had userid when, and why deleted
+  history <userid>     who had userid when, why deleted, and the emails
+  email <address>      the accounts that ever verified the email
+  block-emails <file>  blocks the emails of the A lines of etc/banemail
+                       (those verified stay their accounts')
   backup [name]        Pebble checkpoint of core/ (and legacy_slots) under
                        db/person.db/backup/
   daily-backup [flags] [name]
@@ -106,6 +109,27 @@ func main() {
 			usage()
 		}
 		out, err = c.history(args[1])
+	case "email":
+		if len(args) != 2 {
+			usage()
+		}
+		out, err = c.emailUsers(args[1])
+	case "block-emails":
+		if len(args) != 2 {
+			usage()
+		}
+		var b []byte
+		if b, err = os.ReadFile(args[1]); err == nil {
+			emails, added := banEmails(b), 0
+			for i := 0; i < len(emails) && err == nil; i += 10000 {
+				chunk := emails[i:min(i+10000, len(emails))]
+				if out, err = c.callPayload("BLOCK_EMAILS", []byte(strings.Join(chunk, "\n"))); err == nil {
+					n, _ := strconv.Atoi(string(out))
+					added += n
+				}
+			}
+			out = fmt.Appendf(nil, "%d emails, %d newly blocked", len(emails), added)
+		}
 	case "login":
 		if len(args) != 2 && len(args) != 3 {
 			usage()
@@ -241,9 +265,61 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 		if p, err := c.call(fmt.Sprintf("PERSON %d\n", u.ID), 5*time.Second); err == nil {
 			out = fmt.Appendf(out, "  %s\n", p)
 		}
+		if e, err := c.call(fmt.Sprintf("EMAILS %d\n", u.ID), 5*time.Second); err == nil {
+			out = fmt.Appendf(out, "  emails %s\n", e)
+		}
 	}
 	if len(uses) == 0 {
 		out = []byte("never had\n")
 	}
 	return out, nil
+}
+
+// emailUsers lists the accounts that ever verified email, and whether it
+// is blocked.
+func (c ctlClient) emailUsers(email string) ([]byte, error) {
+	b, err := c.callPayload("EMAIL_USERS", []byte(email))
+	if err != nil {
+		return nil, err
+	}
+	var out []byte
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		f := strings.Fields(l)
+		switch {
+		case len(f) == 2 && f[0] == "blocked":
+			if f[1] == "1" {
+				out = append(out, "blocked: no new account may verify it\n"...)
+			}
+		case len(f) == 5:
+			t, _ := strconv.ParseInt(f[2], 10, 64)
+			note := ""
+			if f[3] == "1" {
+				note += " (its contact email)"
+			}
+			if f[4] == "1" {
+				note += " (deleted)"
+			}
+			out = fmt.Appendf(out, "#%s %-12s since %s%s\n", f[0], f[1], fmtTime(t), note)
+		}
+	}
+	if len(out) == 0 {
+		out = []byte("never verified\n")
+	}
+	return out, nil
+}
+
+// callPayload sends cmd with payload, as "<cmd> <n>\n" + payload.
+func (c ctlClient) callPayload(cmd string, payload []byte) ([]byte, error) {
+	return c.call(fmt.Sprintf("%s %d\n%s", cmd, len(payload), payload), 30*time.Second)
+}
+
+// banEmails are the emails of the A lines (one address each) of banemail.
+func banEmails(b []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if e := strings.TrimSpace(strings.TrimSuffix(l, "\r")); strings.HasPrefix(e, "A") && strings.Contains(e, "@") {
+			out = append(out, e[1:])
+		}
+	}
+	return out
 }
