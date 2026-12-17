@@ -291,6 +291,11 @@ func TestSockets(t *testing.T) {
 	s, bbs := newTestServer(t, relay.addr())
 	startSockets(t, s)
 
+	for _, sock := range []string{s.cfg.InSocket, s.cfg.OutSocket} {
+		if got := request(t, sock, "PING\n"); got != "OK\n" {
+			t.Errorf("PING %s = %q", sock, got)
+		}
+	}
 	if got := request(t, s.cfg.InSocket, "DELIVER tester.bbs\nSubject: hi\n\nhello\n"); got != "OK\n" {
 		t.Errorf("DELIVER = %q", got)
 	}

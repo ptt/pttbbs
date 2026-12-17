@@ -17,6 +17,8 @@
 // REJECT means the mail is not delivered and should not be tried again
 // (e.g. no such user); ERR means it may be tried again later.
 //
+// Both sockets also take PING\n (→ OK\n), for mailer.ctl.
+//
 // mailer.svc.out.sock, used by mbbsd:
 //
 //	SEND\n
@@ -294,6 +296,10 @@ func (s *Server) handleIn(conn net.Conn) {
 		return
 	}
 	cmd, arg, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+	if cmd == "PING" {
+		reply(conn, "OK")
+		return
+	}
 	if cmd != "DELIVER" {
 		reply(conn, "ERR unknown command")
 		return
@@ -323,6 +329,10 @@ func (s *Server) handleOut(conn net.Conn) {
 	cmd, err := tr.ReadLine()
 	if err != nil {
 		reply(conn, "ERR bad request")
+		return
+	}
+	if cmd == "PING" {
+		reply(conn, "OK")
 		return
 	}
 	h, err := tr.ReadMIMEHeader()
