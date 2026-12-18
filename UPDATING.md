@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Register by a listed contact email
+
+**register: 聯絡信箱改成白名單內的信箱時自動完成認證**
+
+驗證過的聯絡信箱只要在白名單（`etc/whitemail`）內就自動完成認證：新註冊時（和以前一樣），以及之後
+用 `m` 改聯絡信箱時都是。認證選單的「信箱認證」（`etc/reg.methods` 的 `email`）照舊，只收白名單
+內的信箱並顯示說明，通過後那個信箱也成為聯絡信箱。
+
+> - 和以前的「信箱認證」一樣，有 `PERM_NOREGCODE`、註冊未滿 `REGISTER_MIN_ACCOUNT_DAYS` 天、或以前
+>   用信箱認證過（之後被站長取消）的帳號，改聯絡信箱時不會自動通過。
+> - 已經有白名單信箱當聯絡信箱、但還沒認證的帳號不會自動通過，要重新設定一次聯絡信箱。
+> - 等待審核的註冊單，若帳號已經完成認證，審核時會自動略過（原本就是如此）。
+
+---
 ## feat(person): Take over regmaild
 
 **person: 拿掉 regmaild，emaildb、相似 ID 檢查、verifydb 改由 person.svc 保存**
