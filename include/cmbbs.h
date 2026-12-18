@@ -203,6 +203,16 @@ void passwd_unlock(void);
 int  passwd_update_money(int num);
 int  passwd_update_diff(int num, const userec_t *orig_mem, userec_t *buf);
 int  passwd_update(int num, userec_t *buf);
+/* register.svc: the codes mailed to verify an email (purpose: register,
+ * contact or verify). -1 with register_svc_last_error(), e.g.
+ * bbs_wrong_code, bbs_code_expired, bbs_too_many_tries, bbs_rate_limited. */
+const char *register_svc_last_error(void);
+int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
+                            const char *email, char *ticket, size_t ticketsz);
+int register_svc_email_resend(const char *ticket);
+int register_svc_email_check(const char *ticket, const char *code);
+#define REGISTER_TICKET_SIZE (64)
+
 // The moderators of boards and what the services keep of the account (its
 // mail folder, mailbox and read marks) are not changed: callers purge them
 // through BoF (bof_bbs_purge_person()), before its uid goes to a new
@@ -419,6 +429,7 @@ int get_mb_is_big5(void);
 const char *get_myhostname(void);
 const char *get_relay_server(void);
 const char *get_bbsname(void);
+const char *get_bbsename(void);
 
 /* utmp / cgo */
 typedef struct {

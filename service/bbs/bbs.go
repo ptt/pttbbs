@@ -660,6 +660,11 @@ func BBSName() []byte {
 	return []byte(C.GoString(C.get_bbsname()))
 }
 
+// BBSEName returns BBSENAME, the ASCII name of the site.
+func BBSEName() string {
+	return C.GoString(C.get_bbsename())
+}
+
 // LoadMailUser finds userid (case insensitive). It returns the uid (0 if
 // there is no such user), the userid as registered, and if the user
 // rejects mails from outside. SHM must be attached.

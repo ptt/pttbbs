@@ -280,6 +280,7 @@ int start_services()
         // Before mailer.svc, which delivers into it.
         IF_ENABLED(CONFIG_MAILBOX, "mailbox",)
         "mailer",
+        "register",  // after mailer.svc, which sends its codes
         CONDITIONAL_SVC(ENTROPY, "entropy")
         CONDITIONAL_SVC(ACTIVITY, "activity")
         CONDITIONAL_SVC(CONTENT, "content")

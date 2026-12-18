@@ -1,0 +1,128 @@
+// The client of register.svc (service/register): one command per
+// connection, a header line and its payload, then "OK <n>" and n bytes, or
+// "ERR <reason>". See include/cmbbs.h.
+
+#include "bbs.h"
+
+#include <poll.h>
+#include <sys/socket.h>
+
+#define REGISTER_TIMEOUT_MS  (15000)  // a mail is sent before the reply
+#define REGISTER_MAX_REPLY   (4096)
+
+static char last_error[64];
+
+const char *
+register_svc_last_error(void)
+{
+    return last_error;
+}
+
+static int
+read_some(int fd, char *buf, size_t n, int timeout_ms)
+{
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int pr;
+
+    do {
+        pr = poll(&pfd, 1, timeout_ms);
+    } while (pr < 0 && errno == EINTR);
+    if (pr <= 0)
+        return -1;
+    return (int)read(fd, buf, n);
+}
+
+// Sends hdr and payload; the reply payload goes to out (NUL-terminated).
+// Returns its size, or -1 with the reason in last_error.
+static int
+call(const char *hdr, const char *payload, char *out, size_t outsz)
+{
+    char buf[REGISTER_MAX_REPLY + 64];
+    size_t got = 0;
+    int fd, size;
+    char *nl;
+
+    strlcpy(last_error, "bbs_register_unavailable", sizeof(last_error));
+    if ((fd = toconnect3(BBSHOME "/run/register.svc.sock", 0,
+                         SVC_CONNECT_TIMEOUT_US * 10)) < 0)
+        return -1;
+    if (towrite(fd, hdr, strlen(hdr)) != (int)strlen(hdr) ||
+        (payload && *payload &&
+         towrite(fd, payload, strlen(payload)) != (int)strlen(payload))) {
+        close(fd);
+        return -1;
+    }
+    shutdown(fd, SHUT_WR);
+    for (;;) {
+        int r = read_some(fd, buf + got, sizeof(buf) - 1 - got, REGISTER_TIMEOUT_MS);
+        if (r < 0) {
+            close(fd);
+            return -1;
+        }
+        if (r == 0 || (got += r) >= sizeof(buf) - 1)
+            break;
+    }
+    close(fd);
+    buf[got] = '\0';
+    if (!(nl = strchr(buf, '\n')))
+        return -1;
+    *nl = '\0';
+    if (strncmp(buf, "ERR ", 4) == 0) {
+        strlcpy(last_error, buf + 4, sizeof(last_error));
+        return -1;
+    }
+    if (strncmp(buf, "OK ", 3) != 0 || (size = atoi(buf + 3)) < 0 ||
+        (size_t)size > strlen(nl + 1) || (size_t)size >= outsz)
+        return -1;
+    memcpy(out, nl + 1, size);
+    out[size] = '\0';
+    last_error[0] = '\0';
+    return size;
+}
+
+static int
+word_ok(const char *s, size_t max)
+{
+    return s && *s && strlen(s) < max && !strpbrk(s, " \t\r\n");
+}
+
+int
+register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
+                        const char *email, char *ticket, size_t ticketsz)
+{
+    char hdr[160];
+
+    if (!word_ok(purpose, 16) || !word_ok(email, EMAILSZ)) {
+        strlcpy(last_error, "bad_request", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "EMAIL_SEND %s %u %s %zu\n", purpose, person,
+             word_ok(ip, 64) ? ip : "-", strlen(email));
+    return call(hdr, email, ticket, ticketsz) > 0 ? 0 : -1;
+}
+
+int
+register_svc_email_resend(const char *ticket)
+{
+    char hdr[96], out[32];
+
+    if (!word_ok(ticket, 64)) {
+        strlcpy(last_error, "bbs_code_expired", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "EMAIL_RESEND %s\n", ticket);
+    return call(hdr, NULL, out, sizeof(out)) > 0 ? atoi(out) : -1;
+}
+
+int
+register_svc_email_check(const char *ticket, const char *code)
+{
+    char hdr[96], out[256];
+
+    if (!word_ok(ticket, 64) || !code || strlen(code) > 64) {
+        strlcpy(last_error, "bbs_code_expired", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "EMAIL_CHECK %s %zu\n", ticket, strlen(code));
+    return call(hdr, code, out, sizeof(out)) > 0 ? 0 : -1;
+}

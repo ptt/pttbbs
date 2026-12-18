@@ -1,0 +1,35 @@
+# register.svc
+
+register.svc runs the steps of registering (and, later, of getting an
+account back) that need a code sent out, so that mbbsd and the web share
+one set of codes and limits. person.svc keeps the accounts; register.svc
+only proves that someone holds an email.
+
+- Socket: `$BBSHOME/run/register.svc.sock`; config:
+  `$BBSHOME/etc/register.svc.conf` (see `sample/etc/register.svc.conf`).
+- Mails go out through mailer.svc (`run/mailer.svc.out.sock`), with the
+  template `etc/registermail` and the code in the subject (`BBSENAME`).
+- Codes are kept in memory only: a restart asks people for a new code.
+
+## Protocol
+
+As person.svc: one command per connection, a header line and its payload,
+then `OK <n>\n` and n bytes, or `ERR <reason>\n`.
+
+| Command | Reply |
+|---|---|
+| `PING` | |
+| `METRICS` | counts since the start |
+| `EMAIL_SEND <purpose> <person> <ip> <n>` + email | a ticket |
+| `EMAIL_RESEND <ticket>` | mails sent for it |
+| `EMAIL_CHECK <ticket> <n>` + code | `<purpose> <person> <email>` |
+
+Purposes: `register` (a new account), `contact` (changing the contact
+email), `verify` (registering an account by email). A ticket is good for
+`code-ttl`, `sends` mails and `tries` wrong codes; it is dropped once
+checked. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
+`ip-hourly-max`), `bbs_code_expired`, `bbs_wrong_code`,
+`bbs_too_many_tries`, `bbs_mail_failed`.
+
+The C client is `common/bbs/register_svc.c`; `register.ctl send` and
+`check` try it by hand.

@@ -53,6 +53,8 @@ typedef struct {
 
 typedef struct email_input {
     const userec_t *u;
+    uint32_t person;    // the account setting it (0: a new one)
+    const char *purpose; // of the code (register.svc): register, contact, verify
 
     // Output variables
     char *email;
@@ -261,25 +263,6 @@ check_and_expire_account(int uid, const userec_t * urec, int expireRange,
 ////////////////////////////////////////////////////////////////////////////
 // Justify Utilities
 ////////////////////////////////////////////////////////////////////////////
-
-static void email_regcode(const char *regcode, const char *email)
-{
-    char buf[256];
-
-    /*
-     * It is intended to use BBSENAME instead of BBSNAME here.
-     * Because recently many poor users with poor mail clients
-     * (or evil mail servers) cannot handle/decode Chinese
-     * subjects (BBSNAME) correctly, so we'd like to use
-     * BBSENAME here to prevent subject being messed up.
-     * And please keep BBSENAME short or it may be truncated
-     * by evil mail servers.
-     */
-    SNPRINTF(buf, " " BBSENAME " - [ %s ]", regcode);
-
-    if (bsmtp("etc/registermail", buf, email, "non-exist") < 0)
-	vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
-}
 
 /* 使用者填寫註冊表格 */
 static void
@@ -544,6 +527,55 @@ check_allow_register()
 // New Registration (Phase 1: Create Account)
 /////////////////////////////////////////////////////////////////////////////
 
+// Asks for the code of ticket, mailed to email (x mails it again).
+static int
+email_code_loop(const char *ticket, const char *email)
+{
+    char incode[16], buf[80];
+    int num_sent = 1;
+    while (1) {
+	move(15, 0); clrtobot();
+	outs("認證碼已寄送至:");
+	if (num_sent > 1) {
+	    SNPRINTF(buf, ANSI_COLOR(1;31) " (第 %d 次)" ANSI_RESET, num_sent);
+	    outs(buf);
+	}
+	outs("\n");
+	outs(ANSI_COLOR(1;33) "  ");
+	outs(email);
+	outs(ANSI_RESET "\n");
+	outs("認證碼總共應有十三碼, 沒有空白字元.\n");
+	outs("若過久沒收到認證碼可輸入 x 重新寄送.\n");
+
+	incode[0] = '\0';
+	getdata(20, 0, "請輸入認證碼：", incode, sizeof(incode), DOECHO);
+	if (strcasecmp(incode, "x") == 0) {
+	    int n = register_svc_email_resend(ticket);
+	    if (n > 0) {
+		num_sent = n;
+		continue;
+	    }
+	    if (!strcmp(register_svc_last_error(), "bbs_rate_limited")) {
+		vmsg("寄送次數過多，請稍後再試。");
+		continue;
+	    }
+	} else if (register_svc_email_check(ticket, incode) == 0) {
+	    break;
+	} else if (!strcmp(register_svc_last_error(), "bbs_wrong_code")) {
+	    vmsg("認證碼錯誤");
+	    continue;
+	}
+	if (!strcmp(register_svc_last_error(), "bbs_too_many_tries"))
+	    vmsg("錯誤次數過多, 請稍後再試");
+	else if (!strcmp(register_svc_last_error(), "bbs_code_expired"))
+	    vmsg("認證碼已過期，請重新操作。");
+	else
+	    vmsg("系統錯誤，請稍後再試。");
+	return REGISTER_ERR_CANCEL;
+    }
+    return REGISTER_OK;
+}
+
 // register_email_verification
 //
 // given the email input, generate a random code and send to
@@ -637,56 +669,19 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	return REGISTER_ERR_CANCEL;
     }
 
-#define REGCODE_INITIAL "v6" // always 2 characters
-#define REGCODE_LEN     (13)
-
-    // Send and check regcode.
-    char inregcode[REGCODE_LEN + 1] = {0};
-    char regcode[REGCODE_LEN + 1] = REGCODE_INITIAL;
-    char buf[80];
-
-    random_text_code(regcode + strlen(REGCODE_INITIAL),
-		     REGCODE_LEN - strlen(REGCODE_INITIAL));
-
-    tries = 0;
-    int num_sent = 0;
-    bool send_code = true;
-    while (1) {
-	if (++tries > 10) {
-	    vmsg("錯誤次數過多, 請稍後再試");
-	    return REGISTER_ERR_CANCEL;
-	}
-	if (send_code) {
-	    tries++;  // Expensive operation.
-	    email_regcode(regcode, email);
-	    send_code = false;
-	    num_sent++;
-	    SNPRINTF(buf, ANSI_COLOR(1;31) " (第 %d 次)" ANSI_RESET, num_sent);
-	}
-
-	move(15, 0); clrtobot();
-	outs("認證碼已寄送至:");
-	if (num_sent > 1) outs(buf);
-	outs("\n");
-	outs(ANSI_COLOR(1;33) "  ");
-	outs(email);
-	outs(ANSI_RESET "\n");
-	outs("認證碼總共應有十三碼, 沒有空白字元.\n");
-	outs("若過久沒收到認證碼可輸入 x 重新寄送.\n");
-
-	getdata(20, 0, "請輸入認證碼：",
-		inregcode, sizeof(inregcode), DOECHO);
-	if (strcasecmp(inregcode, "x") == 0) {
-	    send_code = true;
-	    continue;
-	}
-	if (strcasecmp(inregcode, regcode) != 0) {
-	    vmsg("認證碼錯誤");
-	    continue;
-	}
-	break;
+    // Send and check the code, through register.svc.
+    char ticket[REGISTER_TICKET_SIZE];
+    if (register_svc_email_send(ein->purpose ? ein->purpose : "verify",
+				ein->person, fromhost, email, ticket,
+				sizeof(ticket)) < 0) {
+	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
+	    vmsg("寄送次數過多，請稍後再試。");
+	else
+	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	return REGISTER_ERR_CANCEL;
     }
-    return REGISTER_OK;
+
+    return email_code_loop(ticket, email);
 }
 
 static const char *
@@ -781,6 +776,7 @@ new_register(void)
     {
 	email_input_t ein = {};
 	ein.email = newuser.email;
+	ein.purpose = "register";
 	ein.allow_untrusted = true;
 	ein.warn_untrusted = true;
 
@@ -1435,6 +1431,8 @@ u_email_verification()
 
     email_input_t ein = {};
     ein.email = email;
+    ein.person = (uint32_t)usernum;
+    ein.purpose = "verify";
     if (register_email_verification(&ein, 0) != REGISTER_OK)
 	return;
     assert(ein.is_trusted);
@@ -1732,6 +1730,8 @@ change_contact_email(bool skip_same_email_check)
 
     email_input_t ein = {};
     ein.email = email;
+    ein.person = (uint32_t)usernum;
+    ein.purpose = "contact";
     ein.allow_untrusted = true;
     if (register_email_verification(&ein, skip_same_email_check) != REGISTER_OK)
 	return -1;

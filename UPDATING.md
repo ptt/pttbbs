@@ -16,6 +16,25 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Add register.svc for email codes
+
+**register: email 認證碼改由 register.svc 寄送與檢查（必要服務）**
+
+新的 register.svc（`service/register`）負責寄出與檢查 email 認證碼（註冊、改聯絡信箱、信箱認證），
+mbbsd 不再自己產生；同一個信箱、同一個 IP 的寄送次數與錯誤次數跨連線計算，web 之後也走同一套。
+
+```bash
+make -C service install      # 也會裝上 register.svc，並補上 etc/register.svc.conf
+bin/shmctl init              # 在 mailer.svc 之後啟動 register.svc（已開站的話直接跑 bin/register.svc）
+```
+
+> - register.svc 沒在跑時無法註冊、改聯絡信箱、做信箱認證（登入不受影響）。
+> - 預設：一組認證碼 1 小時有效、最多寄 5 次、錯 10 次作廢；同一個信箱每小時 6 封、同一個 IP
+>   每小時 30 封（`etc/register.svc.conf`）。
+> - 認證碼只放在記憶體：重啟 register.svc 時，正在輸入認證碼的人要重新操作。
+> - 認證信照舊用 `etc/registermail`，標題帶 `BBSENAME` 和認證碼，經 mailer.svc 寄出。
+
+---
 ## feat(register): Verify an email at sign-up
 
 **register: 註冊一定要驗證信箱，`userec.email` 一律是聯絡信箱**

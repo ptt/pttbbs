@@ -538,3 +538,10 @@ get_bbsname(void)
 {
     return BBSNAME;
 }
+
+/* BBSENAME, ASCII: for mail subjects */
+const char *
+get_bbsename(void)
+{
+    return BBSENAME;
+}
