@@ -33,6 +33,8 @@
 //	LIST_ACCOUNTS <from> <n>\n          -> OK <n>\n + up to n accounts from
 //	                                       person from on: ID (u32) + userec_t
 //	BACKUP [name]\n                     -> OK <n>\n + the directory of a checkpoint
+//	INACTIVE <id>\n                     -> OK 1\n + "0" or "1"
+//	UNLOCK <id> [why]\n                 -> OK 0\n
 //	METRICS\n, PING\n
 //
 // and the logins (login.go, telnet.go) and money (money.go).
@@ -182,6 +184,8 @@ type Server struct {
 	// Prune leaves accounts out of Import (nil: none), listed in
 	// LegacySlots+PrunedSuffix.
 	Prune *Prune
+	// Inactivity tells when accounts become inactive (zero: never).
+	Inactivity Inactivity
 	// Entries of the person SHM (0: the capacity of accounts); it is set
 	// by the operator, never grown on its own, so a restart keeps it.
 	ShmCapacity int
@@ -238,7 +242,8 @@ func init() {
 	for _, c := range strings.Fields(`REGISTER SET_PASSWORD PURGE RENAME VERIFY_2FA
 		LOGIN AUTH LOGOUT LIST_LOGINS REVOKE_ALL CHECK_LOGIN CHECK_TOTP
 		MONEY ADD_MONEY SET_MONEY TRANSFER RESTORE ADJUST COUNTERS PERMS SET_2FA SET_ROLE
-		SET_REGISTRATION SET_SETTINGS VERIFY_SET IMPORT_REGMAILD NO_EMAIL RESTORE_EMAILS`) {
+		SET_REGISTRATION SET_SETTINGS VERIFY_SET IMPORT_REGMAILD NO_EMAIL RESTORE_EMAILS
+		INACTIVE UNLOCK`) {
 		ownCommands[c] = true
 	}
 }
@@ -546,6 +551,29 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, out)
+	case "INACTIVE", "UNLOCK":
+		id, ok := uint32(0), (f[0] == "INACTIVE" && len(f) == 2) || (f[0] == "UNLOCK" && len(f) == 3)
+		if ok {
+			id, ok = parseU32(f[1])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		if f[0] == "UNLOCK" {
+			if err := s.Unlock(id, f[2]); err != nil {
+				fail(line, err)
+				return
+			}
+			reply(w, nil)
+			return
+		}
+		in, err := s.Inactive(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, []byte{"01"[b2i(in)]})
 	case "BY_NAME":
 		if len(f) != 2 {
 			replyErr(w, "bad_request")

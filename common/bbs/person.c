@@ -217,6 +217,31 @@ person_svc_name_available(const char *userid, uint32_t person_id)
 }
 
 int
+person_svc_inactive(uint32_t person_id)
+{
+    char hdr[64], *out = NULL;
+    int r;
+
+    snprintf(hdr, sizeof(hdr), "INACTIVE %u\n", person_id);
+    if (call(hdr, NULL, 0, &out) < 0)
+        return -1;
+    r = out[0] == '1';
+    free(out);
+    return r;
+}
+
+int
+person_svc_unlock(uint32_t person_id, const char *by)
+{
+    char hdr[96];
+
+    if (!by || !*by || strpbrk(by, " \t\r\n") || strlen(by) > 32)
+        by = "-";
+    snprintf(hdr, sizeof(hdr), "UNLOCK %u %s\n", person_id, by);
+    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
+}
+
+int
 person_svc_email_available(const char *email, uint32_t person_id)
 {
     char hdr[64];

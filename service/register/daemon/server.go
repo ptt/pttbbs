@@ -51,6 +51,7 @@ var Purposes = map[string]bool{
 	"register": true, // a new account
 	"contact":  true, // changing the contact email
 	"verify":   true, // registering an account by email
+	"unlock":   true, // an inactive account, to its contact email
 	"confirm":  true, // the contact email now, before a new one (no 2FA)
 }
 
@@ -303,8 +304,9 @@ func (s *Server) Metrics() string {
 	defer s.mu.Unlock()
 	var b strings.Builder
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
-	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_confirm",
-		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
+	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_unlock", "send_confirm",
+		"checked_register", "checked_contact", "checked_verify", "checked_unlock", "checked_confirm",
+		"wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
