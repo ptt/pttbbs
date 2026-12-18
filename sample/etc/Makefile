@@ -1,15 +1,14 @@
 SUBDIR=	chess
 BBSHOME?=$(HOME)
 TARGET=$(BBSHOME)/etc/
-INSTALLTAG=$(TARGET).installed
 FILES=	Welcome		Welcome_login	\
 	Logout		goodbye		bad_host 	today_boring	\
 	register	registered	registermail	registeredmail 	\
 	reg.methods	reg.sms.notes \
 	feast		sysop		banip.conf	\
-	ve.hlp		board.help	boardlist.help	\
+	ve.hlp		\
 	editable	expire2.conf	domain_name_query.cidr	\
-	passwdchanged	emailchanged	\
+	passwdchanged	emailchanged	recovermail	\
 	banemail	whitemail	whitemail.notice
 
 all:
@@ -23,5 +22,7 @@ install_sub:
 
 install: install_sub
 	install -d $(TARGET)
-	test ! -e $(INSTALLTAG) && touch $(INSTALLTAG)
-	install -c -m 644 $(FILES) $(TARGET)
+	@# A file the site has (maybe changed) is kept: only missing ones go in.
+	@for f in $(FILES); do \
+		[ -e $(TARGET)$$f ] || install -c -m 644 $$f $(TARGET) || exit 1; \
+	done

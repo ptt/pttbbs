@@ -16,6 +16,17 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## fix(sample): Keep the etc files a site has
+
+**sample: `make -C sample install` 只補站上沒有的 etc 檔案**
+
+安裝範本時，站上已經有的 etc 檔案（不論改過沒有）都保留，只補缺的檔案。以前第二次安裝會在
+`.installed` 那一步出錯停下，新站第一次安裝也會因為清單裡已刪掉的 `board.help` 失敗。
+
+> - 範本之後有更新時不會自動蓋掉站上的檔案，要用新版請手動複製。
+> - 現在也會裝上 `etc/recovermail`（站上沒有時）。
+
+---
 ## feat(mailbox): Speak UTF-8
 
 **mailbox.svc 的協定改成 UTF-8，要和 mbbsd、工具、mailer.svc 一起換**
