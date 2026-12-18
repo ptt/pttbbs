@@ -275,7 +275,8 @@ person_svc_email_users(const char *email, person_email_user_t *u, int max,
 }
 
 int
-person_svc_rename(uint32_t person_id, const char *from, const char *to)
+person_svc_rename(uint32_t person_id, const char *from, const char *to,
+                  int flags)
 {
     char hdr[64];
 
@@ -283,7 +284,9 @@ person_svc_rename(uint32_t person_id, const char *from, const char *to)
         strlcpy(last_error, "invalid_name", sizeof(last_error));
         return -1;
     }
-    snprintf(hdr, sizeof(hdr), "RENAME %u %s %s\n", person_id, from, to);
+    snprintf(hdr, sizeof(hdr), "RENAME %u %s %s%s%s\n", person_id, from, to,
+             (flags & PERSON_RENAME_LOOKALIKE) ? " lookalike" : "",
+             (flags & PERSON_RENAME_RELEASE) ? " release" : "");
     return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
 }
 

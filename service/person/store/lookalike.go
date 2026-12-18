@@ -122,6 +122,9 @@ func (s *Store) IndexSkeletons() (int, error) {
 		if len(k) < 6 || k[len(k)-5] != 0 {
 			continue
 		}
+		if v := it.Value(); len(v) == 17 && v[16] == 1 {
+			continue // released
+		}
 		name := string(k[1 : len(k)-5])
 		b.Set(skelKey(name, binary.BigEndian.Uint32(k[len(k)-4:])), nil, nil)
 		n++

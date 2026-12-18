@@ -264,12 +264,13 @@ bof_bbs_transfer(const bof_actor_t *actor, const bof_bbs_transfer_t *req,
 
 bof_error_t
 bof_bbs_rename_account(const bof_actor_t *actor,
-                       const bof_person_ref_t *person, const char *new_name)
+                       const bof_person_ref_t *person, const char *new_name,
+                       unsigned bbs_flags)
 {
     if (!new_name || !is_validuserid(new_name))
         return BOF_ERR_INVALID_BODY_FIELD;
     ACCOUNT(person, 0);
-    return CALL(rename_account, &p_, p_.name, new_name);
+    return CALL(rename_account, &p_, p_.name, new_name, bbs_flags);
 }
 
 bof_error_t

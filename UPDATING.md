@@ -16,6 +16,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Let sysops decide on renamed IDs
+
+**person: 站長改 ID 時可以允許相似 ID，也可以釋出舊 ID**
+
+站長在 (0)Admin→(U)ser→(5) 改 ID 時：新 ID 與他人（現在或以前）的 ID 相似時會詢問，確認後照改；
+另外會詢問「是否釋出舊 ID 給他人使用」，預設不釋出（和之前一樣永久保留）。釋出的舊 ID 別人可以註冊，
+也不再擋相似的 ID；`person.ctl history` 仍查得到它曾屬於誰（標記 released）。
+
+> - 舊文章、信件、推文的作者欄是 ID 字串，釋出後別人註冊這個 ID 時，讀者可能把舊文章當成新的人寫的；
+>   有爭議或違規的帳號請不要釋出。
+> - 已刪除帳號的 ID 仍然永不釋出；用過的 ID 仍不能被改成（相似 ID 才可以由站長確認）。
+
+---
 ## feat(register): Register by a listed contact email
 
 **register: 聯絡信箱改成白名單內的信箱時自動完成認證**
@@ -52,7 +65,7 @@ bin/person.ctl restore-emails [PASSWDS.NEW ...]
 ```
 
 > - 相似 ID：規則和 regmaild 一樣（0/O/o、1/I/i/L/l、5/S/s、2/Z/z，不分大小寫），但也比對已刪除
->   帳號用過的名字，即時生效；改 ID 也一樣，站長也不能強制改成相似的 ID。
+>   帳號用過的名字，即時生效；改 ID 也一樣（下一則起站長可以確認後照改）。
 > - 認證紀錄以 person ID 記，改 ID 不用再同步。站長的認證資料查詢、依信箱搜尋改用 C 寫，
 >   每個站都有；`/recover`（`USE_VERIFYDB_ACCOUNT_RECOVERY`）與 SMS 認證仍要 `USE_MBBSD_CXX`。
 > - 匯入時對不到帳號的資料（升級前就已刪除或清掉的帳號，或 ID 被別人重新註冊而分不出來）：直接略過，

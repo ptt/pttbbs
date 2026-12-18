@@ -470,13 +470,13 @@ func TestRegisterPurgeRename(t *testing.T) {
 		t.Fatalf("full: %v", err)
 	}
 
-	if _, err := s.Rename(1, "neo", "trin"); !errors.Is(err, store.ErrNameTaken) {
+	if _, err := s.Rename(1, "neo", "trin", store.RenameOptions{}); !errors.Is(err, store.ErrNameTaken) {
 		t.Fatalf("rename to taken: %v", err)
 	}
-	if _, err := s.Rename(1, "smith", "x"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Rename(1, "smith", "x", store.RenameOptions{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("rename wrong name: %v", err)
 	}
-	if got, err := s.Rename(1, "neo", "TheOne"); err != nil || got != 1 {
+	if got, err := s.Rename(1, "neo", "TheOne", store.RenameOptions{}); err != nil || got != 1 {
 		t.Fatalf("rename %d %v", got, err)
 	}
 	if fakeParse(f.recs[1]).UserID != "TheOne" {

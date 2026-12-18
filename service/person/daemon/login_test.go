@@ -518,7 +518,7 @@ func TestBuildShm(t *testing.T) {
 	if !f.shmReady || !f.shm[1] {
 		t.Fatalf("built %v %v", f.shmReady, f.shm)
 	}
-	if _, err := s.Rename(1, "alice", "alicia"); err != nil || f.shmRenamed != "alicia" {
+	if _, err := s.Rename(1, "alice", "alicia", store.RenameOptions{}); err != nil || f.shmRenamed != "alicia" {
 		t.Fatalf("rename %v %q", err, f.shmRenamed)
 	}
 }

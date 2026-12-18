@@ -321,7 +321,7 @@ typedef struct bof_person_ops_t {
     bof_error_t (*set_password)(void *ctx, const struct bof_person_t *p, const char *userid,
                                 const char *fhash, const char *bhash);
     bof_error_t (*rename_account)(void *ctx, const struct bof_person_t *p, const char *from,
-                                  const char *to);
+                                  const char *to, unsigned flags);
     bof_error_t (*register_account)(void *ctx, const struct userec_t *u,
                                     const char *ip, int *person_id);
     bof_error_t (*enable_2fa)(void *ctx, const struct bof_person_t *p, const char *userid,
