@@ -1325,10 +1325,63 @@ contact_email_changed(const char *tag, const char *oldemail, const char *email)
 	notify_email_change(cuser.userid, oldemail);
 }
 
+// Whether a listed email may register this account now: not registered,
+// allowed codes, old enough, and never registered by email before (a
+// sysop may have taken it back).
+static bool
+may_register_by_email(void)
+{
+    person_verification_t v[8];
+    int n;
+
+    if (HasUserPerm(PERM_LOGINOK) || (cuser.userlevel & PERM_NOREGCODE))
+	return false;
+    if (REGISTER_MIN_ACCOUNT_DAYS > 0 &&
+	time4_days_elapsed(now, cuser.firstlogin) < REGISTER_MIN_ACCOUNT_DAYS)
+	return false;
+    if ((n = person_svc_verifications((uint32_t)usernum, v, 8)) < 0)
+	return false;
+    for (int i = 0; i < n; i++)
+	if (v[i].method == VMETHOD_EMAIL)
+	    return false;
+    return true;
+}
+
+// Registers the account by email, verified and in the allow list, as its
+// contact email; ends the session (the new permissions need a login).
 static void
-u_email_verification()
+register_by_email(const char *email, const char *oldemail)
+{
+    char justify[sizeof(cuser.justify)];
+
+    log_user_security(cuser.userid, "%s (EmailVerify) %s -> %s\n", fromhost,
+		      oldemail, email);
+    if (register_record_email((uint32_t)usernum, email) != REGISTER_OK) {
+	log_user_security(cuser.userid, "%s (EmailVerify) recording %s failed\n",
+			  fromhost, email);
+	return; // still the contact email
+    }
+    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
+    if (pwcuRegCompleteEmailJustify(email, justify) != 0) {
+	log_user_security(cuser.userid,
+			  "%s (EmailVerify) saving %s to passwd failed\n",
+			  fromhost, email);
+	vmsg("Email 認證設定失敗，請重新上站。");
+	u_exit("regfail");
+	exit(0);
+    }
+    if (strcmp(oldemail, email) != 0 && is_valid_email(oldemail))
+	notify_email_change(cuser.userid, oldemail);
+    register_mail_complete_and_exit();
+}
+
+// The email verification of the registration menu: an email in the allow
+// list only (its notes and notice shown), which becomes the contact email.
+static void
+u_email_verification(void)
 {
     char email[EMAILSZ] = {};
+    char oldemail[sizeof(cuser.email)];
 
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_EMAIL))
 	return;
@@ -1336,9 +1389,8 @@ u_email_verification()
 	vmsg("您不被允許使用認證碼認證。");
 	return;
     }
-    // The verified email replaces the contact email, a password-reset
-    // channel (/recover), so re-authenticate as change_contact_email's
-    // caller does.
+    // It replaces the contact email, a password-reset channel (/recover),
+    // so re-authenticate as change_contact_email's caller does.
     if (reauth_password_and_2fa("未進行信箱認證") != 0)
 	return;
 
@@ -1349,56 +1401,12 @@ u_email_verification()
     if (register_email_verification(&ein, 0) != REGISTER_OK)
 	return;
     assert(ein.is_trusted);
-
-    // Log the verification before anything is saved: person.svc may
-    // record it and still report a failure, and a failed passwd save may
-    // not return at all
-    // (pwcuInitCUser() asserts on a mismatched record).
-    // Also make sure the slot still holds this account before writing.
-    // The save replaces the contact email in passwd.
-    const char *oldemail = NULL;
-    char diskemail[sizeof(cuser.email)];
-    if (disk_email(diskemail, sizeof(diskemail)) != 0)
+    if (disk_email(oldemail, sizeof(oldemail)) != 0)
 	return;
-    if (diskemail[0] && strcasecmp(diskemail, email) != 0 &&
-	confirm_current_email() != 0)
+    if (strcasecmp(email, oldemail) != 0 && confirm_current_email() != 0)
 	return;
-    if (diskemail[0] && strcmp(diskemail, email) != 0)
-	oldemail = diskemail;
-    if (oldemail)
-	log_user_security(cuser.userid, "%s (EmailVerify) %s -> %s\n",
-			  fromhost, oldemail, email);
-    else
-	log_user_security(cuser.userid, "%s (EmailVerify) %s\n",
-			  fromhost, email);
-
-    if (register_record_email((uint32_t)usernum, email) != REGISTER_OK) {
-	log_user_security(cuser.userid,
-			  "%s (EmailVerify) recording %s failed\n",
-			  fromhost, email);
-	vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
-	return;
-    }
-
-    // Update passwd.
-    char justify[sizeof(cuser.justify)];
-    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
-    if (pwcuRegCompleteEmailJustify(email, justify) != 0) {
-	log_user_security(cuser.userid,
-			  "%s (EmailVerify) saving %s to passwd failed\n",
-			  fromhost, email);
-	// The save fails only when the record no longer holds this account
-	// (pwcuInitCUser()): end the session, as success does.
-	vmsg("Email 認證設定失敗，請重新上站。");
-	u_exit("regfail");
-	exit(0);
-    }
-    // Tell the old contact address, as change_contact_email does, once it
-    // is really replaced.
-    if (oldemail && is_valid_email(oldemail))
-	notify_email_change(cuser.userid, oldemail);
-
-    register_mail_complete_and_exit();
+    register_by_email(email, oldemail);
+    vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
 }
 
 static reg_method_t email_reg_method_ops = {
@@ -1598,8 +1606,9 @@ u_register()
     clear();
     vs_hdr("選擇帳號認證方式");
     outs("\n");
+    outs("  聯絡信箱在本站接受的網域內時，設定後會自動完成認證。\n");
 
-    int y = 3;
+    int y = 4;
     if (cuser.userlevel & PERM_LOGINOK) {
 	outs(ANSI_COLOR(1;33)
 	     "注意：您的帳號已經通過認證, 但您仍可新增認證方式." ANSI_RESET);
@@ -1661,6 +1670,9 @@ change_contact_email(bool skip_same_email_check)
 	u_exit("emailfail");
 	exit(0);
     }
+    // An email in the allow list registers the account too, as at sign-up.
+    if (ein.is_trusted && may_register_by_email())
+	register_by_email(email, oldemail);
     if (pwcuSetEmail(email) != 0) {
 	log_user_security(cuser.userid,
 			  "%s (ContactEmail) saving %s to passwd failed\n",
@@ -1673,6 +1685,9 @@ change_contact_email(bool skip_same_email_check)
     // set to this one already: then nothing changed to log or tell.
     if (strcmp(oldemail, email) != 0)
 	contact_email_changed("ContactEmail", oldemail, email);
+    // How it verified itself, for /recover and the sysops.
+    if (ein.is_trusted)
+	register_record_email((uint32_t)usernum, email);
 
     vmsg("聯絡信箱更新完成。");
 
