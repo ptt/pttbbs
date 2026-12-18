@@ -7,9 +7,7 @@
 
 #define STR_GUEST	"guest"	    // guest account
 #define STR_REGNEW	"new"	    // 用來建新帳號的名稱
-#ifdef USE_VERIFYDB_ACCOUNT_RECOVERY
-# define STR_RECOVER	"/recover"  // recover function
-#endif
+#define STR_RECOVER	"/recover"  // recover function
 
 #define DEFAULT_BOARD   str_sysop
 

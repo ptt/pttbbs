@@ -133,14 +133,55 @@ register_svc_email_resend(const char *ticket)
 }
 
 int
-register_svc_email_check(const char *ticket, const char *code)
+register_svc_email_check(const char *ticket, const char *code, uint32_t *person)
 {
     char hdr[96], out[256];
+    unsigned long id = 0;
 
     if (!word_ok(ticket, 64) || !code || strlen(code) > 64) {
         strlcpy(last_error, "bbs_code_expired", sizeof(last_error));
         return -1;
     }
     snprintf(hdr, sizeof(hdr), "EMAIL_CHECK %s %zu\n", ticket, strlen(code));
-    return call(hdr, code, out, sizeof(out)) > 0 ? 0 : -1;
+    if (call(hdr, code, out, sizeof(out)) <= 0)
+        return -1;
+    // "<purpose> <person> <email>"
+    if (person) {
+        if (sscanf(out, "%*s %lu", &id) != 1 || id > UINT32_MAX) {
+            strlcpy(last_error, "bbs_register_unavailable", sizeof(last_error));
+            return -1;
+        }
+        *person = (uint32_t)id;
+    }
+    return 0;
+}
+
+int
+register_svc_recover_send(const char *userid, const char *email, const char *ip,
+                          char *ticket, size_t ticketsz)
+{
+    char hdr[128], body[IDLEN + EMAILSZ + 4];
+
+    if (!word_ok(userid, IDLEN + 1) || !word_ok(email, EMAILSZ)) {
+        strlcpy(last_error, "bad_request", sizeof(last_error));
+        return -1;
+    }
+    snprintf(body, sizeof(body), "%s %s", userid, email);
+    snprintf(hdr, sizeof(hdr), "RECOVER_SEND %s %zu\n",
+             word_ok(ip, 64) ? ip : "-", strlen(body));
+    return call(hdr, body, ticket, ticketsz) > 0 ? 0 : -1;
+}
+
+int
+register_svc_forgot_id(const char *email, const char *ip)
+{
+    char hdr[128], out[8];
+
+    if (!word_ok(email, EMAILSZ)) {
+        strlcpy(last_error, "bad_request", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "FORGOT_ID %s %zu\n", word_ok(ip, 64) ? ip : "-",
+             strlen(email));
+    return call(hdr, email, out, sizeof(out)) >= 0 ? 0 : -1;
 }

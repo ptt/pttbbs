@@ -13,6 +13,7 @@
 //	EMAIL_SEND <purpose> <person> <ip> <n>\n<email>  -> <ticket>
 //	EMAIL_RESEND <ticket>                            -> <sends>
 //	EMAIL_CHECK <ticket> <n>\n<code>                 -> <purpose> <person> <email>
+//	RECOVER_SEND, FORGOT_ID: see recover.go
 //
 // A ticket holds one code for one email, for CodeTTL; it is dropped once
 // checked, or after Tries wrong codes. Codes live in memory only: a restart
@@ -68,8 +69,15 @@ var (
 	ErrNotAllowed  = errors.New("bbs_email_not_allowed")
 )
 
-// Mailer sends code to email for purpose.
-type Mailer func(purpose, email, code string) error
+// Mail is what is mailed: a code for Purpose, or the names of the accounts
+// of Email (purpose "forgot_id").
+type Mail struct {
+	Purpose, Email, Code, IP string
+	Names                    []string
+}
+
+// Mailer sends m.
+type Mailer func(m Mail) error
 
 // Server keeps the tickets and the limits.
 type Server struct {
@@ -79,9 +87,11 @@ type Server struct {
 	EmailHourly int           // mails an hour to one email (0: no limit)
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Mail        Mailer
+	Accounts    func(email string) ([]Account, error)          // person.svc
 	Disposable  func(email string) bool                        // a throwaway email (nil: none)
 	MX          func(email string) bool                        // its domain takes mail (nil: not checked)
 	Lists       func(email string) (contact, autoApprove bool) // etc/email/ (nil: yes, no)
+	Delay       func()                                         // nil: 5 to 10 seconds
 	Now         func() time.Time
 	Verbose     bool
 
@@ -105,6 +115,7 @@ type ticket struct {
 	expires time.Time
 	sends   int
 	wrong   int
+	fake    bool // recover: no such account and email; never right
 }
 
 // NewServer makes a server with the defaults.
@@ -222,7 +233,7 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 	s.tickets[id] = t
 	s.stats["send_"+purpose]++
 	s.mu.Unlock()
-	if err := s.Mail(purpose, email, t.code); err != nil {
+	if err := s.Mail(Mail{Purpose: purpose, Email: email, Code: t.code, IP: ip}); err != nil {
 		log.Printf("[register.svc] EMAIL_SEND %s #%d %s: %v", purpose, person, email, err)
 		s.mu.Lock()
 		delete(s.tickets, id)
@@ -249,10 +260,13 @@ func (s *Server) Resend(id string) (int, error) {
 		return 0, ErrRateLimited
 	}
 	t.sends++
-	n, purpose, email, code := t.sends, t.purpose, t.email, t.code
+	n, m := t.sends, Mail{Purpose: t.purpose, Email: t.email, Code: t.code, IP: t.ip}
 	s.mu.Unlock()
-	if err := s.Mail(purpose, email, code); err != nil {
-		log.Printf("[register.svc] EMAIL_RESEND %s %s: %v", purpose, email, err)
+	if t.fake {
+		return n, nil
+	}
+	if err := s.Mail(m); err != nil {
+		log.Printf("[register.svc] EMAIL_RESEND %s %s: %v", m.Purpose, m.Email, err)
 		return 0, ErrMailFailed
 	}
 	return n, nil
@@ -275,10 +289,10 @@ func (s *Server) Check(id, code string) (*Checked, error) {
 	if t == nil {
 		return nil, ErrExpired
 	}
-	if !strings.EqualFold(strings.TrimSpace(code), t.code) {
+	if t.fake || !strings.EqualFold(strings.TrimSpace(code), t.code) {
 		t.wrong++
 		s.stats["wrong_code"]++
-		if t.wrong >= s.Tries {
+		if t.wrong >= s.tries(t.purpose) {
 			delete(s.tickets, id)
 			return nil, ErrTooManyTry
 		}
@@ -304,9 +318,9 @@ func (s *Server) Metrics() string {
 	defer s.mu.Unlock()
 	var b strings.Builder
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
-	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_unlock", "send_confirm",
-		"checked_register", "checked_contact", "checked_verify", "checked_unlock", "checked_confirm",
-		"wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
+	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_unlock",
+		"send_recover", "send_confirm", "checked_register", "checked_contact", "checked_verify",
+		"checked_unlock", "checked_recover", "checked_confirm", "forgot_id", "wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -424,6 +438,30 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, id)
+	case len(f) == 3 && f[0] == "RECOVER_SEND":
+		body, ok := readPayload(r, f[2])
+		userid, email, ok2 := strings.Cut(body, " ")
+		if !ok || !ok2 {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		id, err := s.Recover(f[1], userid, email)
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		reply(w, id)
+	case len(f) == 3 && f[0] == "FORGOT_ID":
+		email, ok := readPayload(r, f[2])
+		if !ok {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		if err := s.ForgotID(f[1], email); err != nil {
+			replyErr(w, err)
+			return
+		}
+		reply(w, "")
 	case len(f) == 2 && f[0] == "EMAIL_POLICY":
 		email, ok := readPayload(r, f[1])
 		if !ok || !validEmail(strings.TrimSpace(email)) {

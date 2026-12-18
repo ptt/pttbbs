@@ -8,7 +8,7 @@ FILES=	Welcome		Welcome_login	\
 	feast		sysop		banip.conf	\
 	ve.hlp		\
 	editable	expire2.conf	domain_name_query.cidr	\
-	passwdchanged	emailchanged	recovermail	\
+	passwdchanged	emailchanged	recovermail	forgotidmail	\
 	email/contact	email/auto_approve	email/auto_approve.notice
 
 all:

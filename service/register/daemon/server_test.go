@@ -20,8 +20,8 @@ type sent struct{ purpose, email, code string }
 func testServer() (*Server, *[]sent, *time.Time) {
 	var out []sent
 	now := time.Unix(2000000000, 0)
-	s := NewServer(func(p, e, c string) error {
-		out = append(out, sent{p, e, c})
+	s := NewServer(func(m Mail) error {
+		out = append(out, sent{m.Purpose, m.Email, m.Code})
 		return nil
 	})
 	s.Now = func() time.Time { return now }
@@ -165,7 +165,7 @@ func TestMailerSend(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, "etc"), 0755)
 	os.WriteFile(filepath.Join(home, "etc", "registermail"), []byte("body\n"), 0644)
-	if err := MailerSVC(home, sock, "PTT")("register", "a@example.com", "v6abc"); err != nil {
+	if err := MailerSVC(home, sock, "PTT")(Mail{Purpose: "register", Email: "a@example.com", Code: "v6abc"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "SEND\nRcpt: a@example.com\nFrom: non-exist\nSubject:  PTT - [ v6abc ]\nLength: 5\n\nbody\n"

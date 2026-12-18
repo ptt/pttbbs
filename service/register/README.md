@@ -1,7 +1,7 @@
 # register.svc
 
-register.svc runs the steps of registering (and, later, of getting an
-account back) that need a code sent out, so that mbbsd and the web share
+register.svc runs the steps of registering and of getting an account
+back (/recover) that need a code sent out, so that mbbsd and the web share
 one set of codes and limits. person.svc keeps the accounts; register.svc
 only proves that someone holds an email.
 
@@ -23,6 +23,8 @@ then `OK <n>\n` and n bytes, or `ERR <reason>\n`.
 | `EMAIL_SEND <purpose> <person> <ip> <n>` + email | a ticket |
 | `EMAIL_RESEND <ticket>` | mails sent for it |
 | `EMAIL_CHECK <ticket> <n>` + code | `<purpose> <person> <email>` |
+| `RECOVER_SEND <ip> <n>` + `userid email` | a ticket (the same either way) |
+| `FORGOT_ID <ip> <n>` + email | (nothing) |
 
 Purposes: `register` (a new account), `contact` (changing the contact
 email), `verify` (registering an account by email), `unlock` (an inactive
