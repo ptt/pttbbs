@@ -46,20 +46,6 @@ void verify_display(const userec_t *u, const VerifyDb::GetReply *reply) {
   }
 }
 
-bool write_email_to_passwd(const char *userid, const char *email) {
-  if (IS_ENABLED(CONFIG_USEREC_EMAIL_IS_CONTACT))
-    return true;
-  userec_t u = {};
-  int unum = passwd_load_user(userid, &u);
-  if (unum < 0)
-    return false;
-  strlcpy(u.email, email, sizeof(u.email));
-  strlcpy(u.justify, *email ? "<E-Mail>: Manual" : "", sizeof(u.justify));
-  if (passwd_sync_update(unum, &u) < 0)
-    return false;
-  return true;
-}
-
 void verify_entry_email_edit(const VerifyDb::Entry *entry, bool *dirty) {
   int y = b_lines - 6;
   move(y, 0);
@@ -149,12 +135,7 @@ void verify_entry_email_edit(const VerifyDb::Entry *entry, bool *dirty) {
   }
 
   // Cannot sync cross systems. Fail gracefully.
-  bool ok = true;
   if (emaildb_update_email(userid, email) < 0)
-    ok = false;
-  if (!write_email_to_passwd(userid, email))
-    ok = false;
-  if (!ok)
     vmsg("部分資料寫入失敗，請回報站長。");
 }
 
@@ -169,12 +150,7 @@ void verify_entry_email_delete(const VerifyDb::Entry *entry, bool *dirty) {
     vmsg("認證資料庫暫時無法使用，請稍候再試。");
 
   // Cannot sync cross systems. Fail gracefully.
-  bool ok = true;
   if (emaildb_update_email(userid, "x") < 0)
-    ok = false;
-  if (!write_email_to_passwd(userid, ""))
-    ok = false;
-  if (!ok)
     vmsg("部分資料寫入失敗，請回報站長。");
 }
 

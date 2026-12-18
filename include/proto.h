@@ -1183,11 +1183,10 @@ int pwcuSaveUserFlags	(void);
 int pwcuSetEmail        (const char *email);
 int pwcuRegCompleteEmailJustify(const char *email, const char *justify);
 int pwcuRegCompleteJustify    (const char *justify);
-int pwcuRegSetTemporaryJustify(const char *justify, const char *email);
+int pwcuRegSetTemporaryJustify(const char *justify);
 int pwcuRegisterSetInfo (const char *rname,
 			 const char *addr,
 			 const char *career,
-			 const char *email,
 			 uint8_t     is_foreign);
 int pwcuSetUserAgreementVersion(uint8_t version);
 

@@ -606,11 +606,6 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	err = register_email_input(ein);
 	switch (err) {
 	    case REGISTER_OK:
-		if (strcasecmp(email, "x") != 0)
-		    break;
-		// User input is "x".
-		err = REGISTER_ERR_INVALID_EMAIL;
-		vmsg("指定的 E-Mail 不正確。");
 		break;
 
 	    case REGISTER_ERR_INVALID_EMAIL:
@@ -781,25 +776,17 @@ new_register(void)
     newuser.ua_version = ua_version;
     STRLCPY(newuser.lasthost, fromhost);
 
-    _Static_assert(!IS_ENABLED(CONFIG_REQUIRE_VERIFY_EMAIL_AT_REGISTER) ||
-		   !IS_ENABLED(CONFIG_ALLOW_REGISTER_WITH_ONLY_CONTACT_EMAIL) ||
-		   IS_ENABLED(CONFIG_USEREC_EMAIL_IS_CONTACT),
-		   "CONFIG_ALLOW_REGISTER_WITH_ONLY_CONTACT_EMAIL requires "
-		   "CONFIG_USEREC_EMAIL_IS_CONTACT");
-    if (IS_ENABLED(CONFIG_REQUIRE_VERIFY_EMAIL_AT_REGISTER)) {
+    // Every account verifies an email at sign-up, its contact email; one
+    // in the allow list also completes the registration.
+    {
 	email_input_t ein = {};
 	ein.email = newuser.email;
+	ein.allow_untrusted = true;
+	ein.warn_untrusted = true;
 
-	if (IS_ENABLED(CONFIG_ALLOW_REGISTER_WITH_ONLY_CONTACT_EMAIL)) {
-	    ein.allow_untrusted = true;
-	    ein.warn_untrusted = true;
-	}
-
-	if (register_email_verification(&ein, 0) == REGISTER_OK) {
-	    email_verified = ein.is_trusted;
-	} else {
+	if (register_email_verification(&ein, 0) != REGISTER_OK)
 	    exit(1);
-	}
+	email_verified = ein.is_trusted;
     }
 
 #ifdef UF_ADBANNER_USONG
@@ -1099,24 +1086,22 @@ check_register(void)
     char fn[PATHLEN];
     int ret GCC_UNUSED = 0;
 
-    if (IS_ENABLED(CONFIG_USEREC_EMAIL_IS_CONTACT)) {
-        // 確認一定要有聯絡信箱
-        if (!is_valid_email(cuser.email)) {
-            more("etc/ensurevalidcontactemail", NA);
-            pressanykey();
+    // A contact email is required to log in; new accounts always have one.
+    if (!is_valid_email(cuser.email)) {
+        more("etc/ensurevalidcontactemail", NA);
+        pressanykey();
 
-            // additional parentheses around "ret =" to please compiler
-            while ((ret = change_contact_email(0)));
+        // additional parentheses around "ret =" to please compiler
+        while ((ret = change_contact_email(0)));
 #ifdef FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN
-        } else if (time4_lt(last_login_time,
-                            FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN)) {
-            more("etc/forceupdatecontactemail", NA);
-            pressanykey();
+    } else if (time4_lt(last_login_time,
+                        FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN)) {
+        more("etc/forceupdatecontactemail", NA);
+        pressanykey();
 
-            // additional parentheses around "ret =" to please compiler
-            while ((ret = change_contact_email(1)));
+        // additional parentheses around "ret =" to please compiler
+        while ((ret = change_contact_email(1)));
 #endif //FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN
-        }
     }
 
     // 已經通過的就不用了
@@ -1232,7 +1217,7 @@ create_regform_request()
     fprintf(fn, "name: %s\n",   cuser.realname);
     fprintf(fn, "career: %s\n", cuser.career);
     fprintf(fn, "addr: %s\n",   cuser.address);
-    fprintf(fn, "email: %s\n",  "x"); // email is apparently 'x' here.
+    fprintf(fn, "email: %s\n",  cuser.email);
     fprintf(fn, "----\n");
     fclose(fn);
 
@@ -1240,7 +1225,7 @@ create_regform_request()
     file_append_entry(FN_REQLIST, cuser.userid);
 
     // save justify information
-    pwcuRegSetTemporaryJustify("<Manual>", "x");
+    pwcuRegSetTemporaryJustify("<Manual>");
     return 1;
 }
 
@@ -1255,9 +1240,6 @@ register_email_input(email_input_t *ein)
     strip_blank(email, email);
     if (strlen(email) == 0)
 	return REGISTER_ERR_CANCEL;
-    if (strcmp(email, "X") == 0) email[0] = 'x';
-    if (strcmp(email, "x") == 0)
-	return REGISTER_OK;
 
     // before long waiting, alert user
     move(18, 0); clrtobot();
@@ -1445,9 +1427,9 @@ u_email_verification()
 	vmsg("您不被允許使用認證碼認證。");
 	return;
     }
-    // The verified email becomes a password-reset channel (/recover), and
-    // with CONFIG_USEREC_EMAIL_IS_CONTACT replaces the contact email, so
-    // re-authenticate as change_contact_email's caller does.
+    // The verified email replaces the contact email, a password-reset
+    // channel (/recover), so re-authenticate as change_contact_email's
+    // caller does.
     if (reauth_password_and_2fa("未進行信箱認證") != 0)
 	return;
 
@@ -1462,8 +1444,7 @@ u_email_verification()
     // failure, and a failed passwd save may not return at all
     // (pwcuInitCUser() asserts on a mismatched record).
     // Also make sure the slot still holds this account before writing.
-    // The save replaces the email in passwd, which with
-    // CONFIG_USEREC_EMAIL_IS_CONTACT is the contact email.
+    // The save replaces the contact email in passwd.
     const char *oldemail = NULL;
     char diskemail[sizeof(cuser.email)];
     if (disk_email(diskemail, sizeof(diskemail)) != 0)
@@ -1500,8 +1481,7 @@ u_email_verification()
     }
     // Tell the old contact address, as change_contact_email does, once it
     // is really replaced.
-    if (IS_ENABLED(CONFIG_USEREC_EMAIL_IS_CONTACT) &&
-	oldemail && is_valid_email(oldemail))
+    if (oldemail && is_valid_email(oldemail))
 	notify_email_change(cuser.userid, oldemail);
 
     register_mail_complete_and_exit();
@@ -1636,7 +1616,7 @@ u_manual_verification(void)
 
     int isForeign = regdata.is_living_in_tw ? 0 : 1;
     // copy values to cuser
-    pwcuRegisterSetInfo(regdata.rname, regdata.addr, regdata.career, "x", isForeign);
+    pwcuRegisterSetInfo(regdata.rname, regdata.addr, regdata.career, isForeign);
 
     // Manual verification.
     if (!create_regform_request())
@@ -1959,8 +1939,7 @@ regform_accept(const char *userid, const char *justify)
 
     muser.userlevel |= (PERM_LOGINOK | PERM_POST);
     STRLCPY(muser.justify, justify);
-    // manual accept sets email to 'x'
-    STRLCPY(muser.email, "x");
+    // userec.email is the contact email: a manual accept keeps it.
 
     // handle files
     sethomefile(buf, muser.userid, FN_REJECT_NOTIFY);

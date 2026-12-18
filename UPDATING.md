@@ -16,6 +16,25 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Verify an email at sign-up
+
+**register: 註冊一定要驗證信箱，`userec.email` 一律是聯絡信箱**
+
+註冊時一定要輸入信箱，並輸入寄到那裡的認證碼（和一般網站一樣）：沒被封鎖的信箱都能當聯絡信箱
+（忘記密碼、通知用），在白名單內的信箱同時完成認證。`CONFIG_REQUIRE_VERIFY_EMAIL_AT_REGISTER`、
+`CONFIG_ALLOW_REGISTER_WITH_ONLY_CONTACT_EMAIL`、`CONFIG_USEREC_EMAIL_IS_CONTACT` 拿掉了，固定是
+三個都開的行為（PTT1 原本的設定），`pttbbs.conf` 裡的這幾行可以刪掉。認證碼經 mailer.svc 寄出。
+
+> - 原本沒開的站：新註冊要先驗證信箱；`userec.email` 裡原本的認證信箱改當聯絡信箱
+>   （`/recover` 會用它）。
+> - 沒有聯絡信箱的帳號上站時一定要先設定好才能進站（PTT1 原本的行為），所有站都一樣，
+>   沒有開關。新註冊一律要驗證信箱。
+> - 註冊時不再拒絕免費信箱；要所有人都另外認證，把白名單清空即可。
+> - 站長在認證資料庫 (verifydb) 改信箱時不再改 `userec.email`。
+> - 信箱不再用 `x` 表示「沒有」：送出、通過註冊單都不再把聯絡信箱清成 `x`，輸入信箱時打 `x`
+>   也只是格式不對。以前被清成 `x` 的帳號當作沒有聯絡信箱（上站時照上一條處理）。
+
+---
 ## fix(sample): Keep the etc files a site has
 
 **sample: `make -C sample install` 只補站上沒有的 etc 檔案**

@@ -260,11 +260,9 @@ pwcuRegCompleteEmailJustify(const char *email, const char *justify)
 }
 
 int
-pwcuRegSetTemporaryJustify(const char *justify, const char *email)
+pwcuRegSetTemporaryJustify(const char *justify)
 {
     PWCU_START();
-    STRLCPY(u.email, email);
-    STRLCPY(cuser.email, email);
     STRLCPY(u.justify, justify);
     STRLCPY(cuser.justify, justify);
     _DISABLE_BIT(    u.userlevel, (PERM_POST | PERM_LOGINOK));
@@ -275,21 +273,18 @@ pwcuRegSetTemporaryJustify(const char *justify, const char *email)
 int pwcuRegisterSetInfo (const char *rname,
 			 const char *addr,
 			 const char *career,
-			 const char *email,
 			 uint8_t     is_foreign)
 {
     PWCU_START();
     STRLCPY(u.realname, rname);
     STRLCPY(u.address, addr);
     STRLCPY(u.career, career);
-    STRLCPY(u.email, email);
     _SETBY_BIT(u.uflag, UF_FOREIGN, is_foreign);
 
     // duplicate to cuser
     STRLCPY(cuser.realname, rname);
     STRLCPY(cuser.address, addr);
     STRLCPY(cuser.career, career);
-    STRLCPY(cuser.email, email);
     _SETBY_BIT(cuser.uflag, UF_FOREIGN, is_foreign);
 
     PWCU_END();
