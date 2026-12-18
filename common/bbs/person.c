@@ -211,6 +211,8 @@ person_svc_name_available(const char *userid, uint32_t person_id)
     snprintf(hdr, sizeof(hdr), "NAME_AVAILABLE %s %u\n", userid, person_id);
     if (call(hdr, NULL, 0, NULL) >= 0)
         return 0;
+    if (strcmp(last_error, "bbs_name_ambiguous") == 0)
+        return 2;
     return strcmp(last_error, "user_already_exists") == 0 ? 1 : -1;
 }
 
@@ -283,6 +285,102 @@ person_svc_rename(uint32_t person_id, const char *from, const char *to)
     }
     snprintf(hdr, sizeof(hdr), "RENAME %u %s %s\n", person_id, from, to);
     return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
+}
+
+static int
+verify_key_ok(const char *key)
+{
+    size_t n = key ? strlen(key) : 0;
+    return n <= PERSON_VERIFY_KEY_MAX && !strpbrk(key ? key : "", " \t\r\n");
+}
+
+int
+person_svc_verify_set(uint32_t person_id, int32_t method, const char *key,
+                      int64_t t)
+{
+    char hdr[96];
+    size_t n = key ? strlen(key) : 0;
+
+    if (!person_id || method <= 0 || !verify_key_ok(key)) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "VERIFY_SET %u %d %lld %zu\n", person_id,
+             (int)method, (long long)t, n);
+    return call(hdr, key, n, NULL) < 0 ? -1 : 0;
+}
+
+// Parses the lines of VERIFICATIONS ("method time key") or VERIFIED_BY
+// ("person deleted time").
+static int
+parse_verifications(char *out, int by_key, int32_t method, const char *key,
+                    person_verification_t *v, int max)
+{
+    int n = 0;
+    char *line, *save = NULL;
+
+    for (line = strtok_r(out, "\n", &save); line && n < max;
+         line = strtok_r(NULL, "\n", &save)) {
+        person_verification_t *e = &v[n];
+        long long t = 0;
+        unsigned long a = 0;
+        int b = 0, off = 0;
+
+        memset(e, 0, sizeof(*e));
+        if (by_key) {
+            if (sscanf(line, "%lu %d %lld", &a, &b, &t) != 3)
+                continue;
+            e->person = (uint32_t)a;
+            e->deleted = b;
+            e->method = method;
+            strlcpy(e->key, key, sizeof(e->key));
+        } else {
+            if (sscanf(line, "%d %lld %n", &b, &t, &off) != 2 || !off)
+                continue;
+            e->method = b;
+            strlcpy(e->key, line + off, sizeof(e->key));
+        }
+        e->time = t;
+        n++;
+    }
+    return n;
+}
+
+int
+person_svc_verifications(uint32_t person_id, person_verification_t *v,
+                         int max)
+{
+    char hdr[64], *out = NULL;
+    int n;
+
+    snprintf(hdr, sizeof(hdr), "VERIFICATIONS %u\n", person_id);
+    if (call(hdr, NULL, 0, &out) < 0)
+        return -1;
+    n = parse_verifications(out, 0, 0, NULL, v, max);
+    for (int i = 0; i < n; i++)
+        v[i].person = person_id;
+    free(out);
+    return n;
+}
+
+int
+person_svc_verified_by(int32_t method, const char *key,
+                       person_verification_t *v, int max)
+{
+    char hdr[64], *out = NULL;
+    size_t len = key ? strlen(key) : 0;
+    int n;
+
+    if (!len || !verify_key_ok(key)) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "VERIFIED_BY %d %zu\n", (int)method, len);
+    if (call(hdr, key, len, &out) < 0)
+        return -1;
+    n = parse_verifications(out, 1, method, key, v, max);
+    free(out);
+    return n;
 }
 
 // Reads "ok <id>" into *person_id.

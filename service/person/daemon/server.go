@@ -238,7 +238,7 @@ func init() {
 	for _, c := range strings.Fields(`REGISTER SET_PASSWORD PURGE RENAME VERIFY_2FA
 		LOGIN AUTH LOGOUT LIST_LOGINS REVOKE_ALL CHECK_LOGIN CHECK_TOTP
 		MONEY ADD_MONEY SET_MONEY TRANSFER RESTORE ADJUST COUNTERS PERMS SET_2FA SET_ROLE
-		SET_REGISTRATION SET_SETTINGS`) {
+		SET_REGISTRATION SET_SETTINGS VERIFY_SET IMPORT_REGMAILD NO_EMAIL RESTORE_EMAILS`) {
 		ownCommands[c] = true
 	}
 }
@@ -414,9 +414,9 @@ func replyErr(w io.Writer, reason string) { fmt.Fprintf(w, "ERR %s\n", reason) }
 
 // reason names err for the wire: the errors of store are Lemmy's names.
 func reason(err error) string {
-	for _, e := range []error{store.ErrNotFound, store.ErrNameTaken,
+	for _, e := range []error{store.ErrNotFound, store.ErrNameAmbiguous, store.ErrNameTaken,
 		store.ErrDeleted, store.ErrFull, store.ErrBadName, errTooManyUsers, errNotSame, errRegLimit,
-		store.ErrEmailTaken, store.ErrEmailBlocked,
+		store.ErrEmailTaken, store.ErrEmailBlocked, store.ErrBadVerification,
 		store.ErrInsufficient, errNotAuthority, errNo2FA, errBadRequest, errIncorrectTOTP,
 		errLocked, errBusy} {
 		if errors.Is(err, e) {
@@ -654,10 +654,8 @@ func (s *Server) handle(conn net.Conn) {
 			replyErr(w, "bad_request")
 			return
 		}
-		if taken, err := s.store.NameTaken(f[1], id); err != nil {
+		if err := s.store.NameRefused(f[1], id); err != nil {
 			fail(line, err)
-		} else if taken {
-			replyErr(w, reason(store.ErrNameTaken))
 		} else {
 			reply(w, nil)
 		}
@@ -716,6 +714,76 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		v, _ := json.Marshal(emails)
 		reply(w, v)
+	case "VERIFY_SET":
+		id, ok := parseU32(safeField(f, 1))
+		method, ok2 := parseU32(safeField(f, 2))
+		t, err := strconv.ParseInt(safeField(f, 3), 10, 64)
+		key, ok3 := readPayload(r, safeField(f, 4))
+		if len(f) != 5 || !ok || !ok2 || err != nil || !ok3 {
+			replyErr(w, "bad_request")
+			return
+		}
+		if err := s.store.SetVerification(id, method, string(key), t); err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, nil)
+	case "VERIFICATIONS":
+		id, ok := parseU32(safeField(f, 1))
+		if len(f) != 2 || !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		vs, err := s.store.Verifications(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, verificationLines(vs, false))
+	case "VERIFIED_BY":
+		method, ok := parseU32(safeField(f, 1))
+		key, ok2 := readPayload(r, safeField(f, 2))
+		if len(f) != 3 || !ok || !ok2 {
+			replyErr(w, "bad_request")
+			return
+		}
+		vs, err := s.store.VerifiedBy(method, string(key))
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, verificationLines(vs, true))
+	case "IMPORT_REGMAILD":
+		body, ok := readPayload(r, safeField(f, 1))
+		if len(f) != 2 || !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		out, err := s.ImportRegmaild(body)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, []byte(out))
+	case "NO_EMAIL":
+		out, err := s.NoEmail()
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, out)
+	case "RESTORE_EMAILS":
+		body, ok := readPayload(r, safeField(f, 2))
+		if len(f) != 3 || !ok || (f[1] != "0" && f[1] != "1") {
+			replyErr(w, "bad_request")
+			return
+		}
+		out, err := s.RestoreEmails(body, f[1] == "1")
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, []byte(out))
 	case "BLOCK_EMAILS":
 		body, ok := readPayload(r, safeField(f, 1))
 		if len(f) != 2 || !ok {
@@ -1126,6 +1194,20 @@ func b2i(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// IndexSkeletons indexes the names kept before for look-alikes, once.
+func (s *Server) IndexSkeletons() error {
+	if done, err := s.store.SkeletonsIndexed(); err != nil || done {
+		return err
+	}
+	start := time.Now()
+	n, err := s.store.IndexSkeletons()
+	if err != nil {
+		return err
+	}
+	log.Printf("[person.svc] look-alike names: %d (%s)", n, time.Since(start).Round(time.Second))
+	return nil
 }
 
 // BackfillEmails records the emails the accounts kept before have, once

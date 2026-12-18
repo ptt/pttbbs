@@ -55,6 +55,12 @@ core/        the persons and accounts: synced, backed up (BACKUP)
   'x' id                           -> extra: angel, mailboxes, chess (synced)
   'z' id                           -> 2FA: TOTP secret, backup codes (synced)
   'R' time id                      -> ip: registrations of the last week
+  'e' email                        -> id, time: who verified it first (0:
+                                      blocked)
+  'm' id email                     -> '': the emails of an account
+  'K' skeleton(name) 0x00 id       -> '': names that look alike (1/l, 0/O)
+  'V' id method(u32 BE)            -> time, key: how it verified itself
+  'W' method key 0x00 id           -> '': who verified a key
   'v'                              -> layout (u32 LE)
 sessions/    the logins: not backed up, may be dropped at any time
   't' sha256(jwt)                  -> a login (JSON)
@@ -107,6 +113,15 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   register. Accounts never expire, and a userid once had, even by a
   deleted account, is never given to another (`NAME_AVAILABLE`; renaming
   back to one's own old name is fine): what it did keeps meaning it.
+  Nor is a name that looks like one another account has or had (0/O/o,
+  1/I/i/L/l, 5/S/s, 2/Z/z in any case: `bbs_name_ambiguous`, also
+  refused by `REGISTER` and `RENAME`, even to admins), which regmaild
+  checked against the accounts of the moment only.
+- Verifications (what regmaild kept as verifydb): the key each account
+  verified by each method (an email, a phone by SMS), by person ID
+  (`VERIFY_SET`, `VERIFICATIONS`, `VERIFIED_BY`); mbbsd's sysop views,
+  `/recover` and the SMS verification read them. BBS-only: Lemmy keeps no
+  such record.
 - Emails: an email verified by an account (at registration, a new
   contact email, the email verification, or set by an admin) is recorded
   for good, normalized (lower case; Gmail without dots and +tags). At
@@ -224,6 +239,13 @@ person ID; a deleted one is `couldnt_find_person`.
 | `SET_SETTINGS <id> <n>` + change (JSON) | |
 | `SET_REGISTRATION <id> <n>` + change (JSON) NUL reason | `<before> <after>` userlevel |
 | `WHO_HAD <name> <time>` | the ID then, 0 if none |
+| `NAME_AVAILABLE <name> [id]` | ok; `user_already_exists`, `bbs_name_ambiguous` |
+| `VERIFY_SET <id> <method> <time> <n>` + key | ok (key "" forgets it) |
+| `VERIFICATIONS <id>` | lines `method time key` |
+| `VERIFIED_BY <method> <n>` + key | lines `person deleted time` |
+| `IMPORT_REGMAILD <n>` + lines `E userid email`, `V userid generation method time key` | counts |
+| `NO_EMAIL` | lines `id userid firstlogin` of the accounts without a contact email |
+| `RESTORE_EMAILS <dry> <n>` + lines `id email` (`-`: one it verified) | counts |
 | `BACKUP [name]` | the directory of a Pebble checkpoint |
 | `METRICS`, `PING` | |
 
@@ -304,7 +326,18 @@ person.ctl daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FI
 person.ctl login <userid> [totp] < password; person.ctl auth < jwt
 person.ctl logins <userid>; person.ctl revoke <userid>
 person.ctl restart
+person.ctl import-regmaild [emaildb.db]; person.ctl verifications <userid>
+person.ctl restore-emails [-n] [old .PASSWDS ...]
 ```
+
+`import-regmaild` reads regmaild's SQLite once (`emaildb`, `verifydb`):
+rows are kept by the account that had the userid (and, for verifydb, the
+firstlogin) then; rows of accounts that cannot be told (gone before the
+upgrade) are dropped, their emails free.
+`restore-emails` gives back contact emails to accounts without one (mbbsd
+set them to `x` for registration forms): one the account verified, else
+the same account's (userid and firstlogin) in old `.PASSWDS` copies given
+newest first; it never replaces an email nor takes another's.
 
 ## Backup
 

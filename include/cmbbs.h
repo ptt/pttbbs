@@ -324,7 +324,8 @@ int  person_svc_change_role(uint32_t person_id, uint32_t set, uint32_t clear,
                             uint32_t *after);
 int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
                       uint32_t by, const char *reason, char **archive);
-// 0: no account but person_id (0: none) has or had userid; 1: taken; -1.
+// 0: no account but person_id (0: none) has or had userid; 1: taken;
+// 2: looks like another's (1/l, 0/O, ...); -1.
 int  person_svc_name_available(const char *userid, uint32_t person_id);
 // 0: account person_id (0: a new one) may verify email; 1: another's;
 // 2: blocked; -1.
@@ -341,6 +342,31 @@ typedef struct {
 int  person_svc_email_users(const char *email, person_email_user_t *u, int max,
                             int *blocked);
 int  person_svc_rename(uint32_t person_id, const char *from, const char *to);
+/* How accounts verified themselves: an email, a phone. Kept by
+ * person.svc; do not change the values. */
+typedef enum {
+    VMETHOD_UNSET = 0,
+    VMETHOD_EMAIL = 1,
+    VMETHOD_SMS = 2
+} verifydb_vmethod_t;
+#define PERSON_VERIFY_KEY_MAX 160
+typedef struct {
+    uint32_t person;
+    int32_t  method;
+    int64_t  time;
+    int      deleted;   // the account (person_svc_verified_by())
+    char     key[PERSON_VERIFY_KEY_MAX + 1];
+} person_verification_t;
+/* Records that person_id verified key by method at t (0: now); key "":
+ * forgets it. 0 or -1. */
+int  person_svc_verify_set(uint32_t person_id, int32_t method, const char *key,
+                           int64_t t);
+/* What person_id verified (person_svc_verified_by(): the accounts that
+ * verified key by method), at most max; how many, or -1. */
+int  person_svc_verifications(uint32_t person_id, person_verification_t *v,
+                              int max);
+int  person_svc_verified_by(int32_t method, const char *key,
+                            person_verification_t *v, int max);
 /* Telnet logins: PERSON_LOGIN_OK (person_id set), PERSON_LOGIN_2FA
  * (a code to check with the nonce), or -1 (incorrect_login,
  * incorrect_totp_token, bbs_account_locked, not_logged_in, or

@@ -59,7 +59,7 @@ will be converted to `886912345678`. If you wish to accept numbers from other
 countries you will need to modify the `ValidatePhone` function in
 `mbbsd/register_sms.cc`.
 
-Once the user inputs a valid number, it will be checked against `verifydb`.
+Once the user inputs a valid number, it will be checked against the verifications that person.svc keeps.
 If the number is not currently used, it will send a HTTP POST request to the
 following URL configured.
 

@@ -46,8 +46,7 @@ typedef struct {
 
 #define REGISTER_OK (0)
 #define REGISTER_ERR_INVALID_EMAIL (-1)
-#define REGISTER_ERR_EMAILDB (-2)
-#define REGISTER_ERR_TOO_MANY_ACCOUNTS (-3)
+#define REGISTER_ERR_RECORD (-2)
 #define REGISTER_ERR_CANCEL (-4)
 #define REGISTER_ERR_AGAIN (-5)
 
@@ -69,10 +68,7 @@ static int
 register_email_input(email_input_t *ein);
 
 static int
-register_count_email(const userec_t *u, const char *email);
-
-static int
-register_check_and_update_emaildb(const userec_t *u, const char *email);
+register_record_email(uint32_t person, const char *email);
 
 ////////////////////////////////////////////////////////////////////////////
 // Value Validation
@@ -552,13 +548,6 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	    case REGISTER_ERR_AGAIN:
 		break;
 
-	    case REGISTER_ERR_TOO_MANY_ACCOUNTS:
-		move(15, 0); clrtobot();
-		move(17, 0);
-		outs("指定的 E-Mail 已註冊過多帳號, 請使用其他 E-Mail.\n");
-		pressanykey();
-		break;
-
 	    default:
 		return err;
 	}
@@ -720,14 +709,11 @@ new_register(void)
 	    outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
 	// Names are never given again, even of deleted accounts.
 	else if ((taken = person_svc_name_available(passbuf, 0)) != 0)
-	    outs(taken > 0 ? "此代號已經有人使用，請使用別的代號\n" :
+	    outs(taken == 2 ? "此代號過於近似它人帳號，請改用別的代號。\n" :
+		 taken > 0 ? "此代號已經有人使用，請使用別的代號\n" :
 		 "註冊系統暫時無法使用，請稍後再試。\n");
 	else if (reserved_user_id(passbuf))
 	    outs("此代號已由系統保留，請使用別的代號\n");
-#if IS_ENABLED(CONFIG_CHECK_AMBIGUOUS_USERID) && defined(USE_REGCHECKD)
-	else if (regcheck_ambiguous_userid_exist(passbuf) > 0) // ignore if error occurs
-	    outs("此代號過於近似它人帳號，請改用別的代號。\n");
-#endif
 #ifdef MIN_ALLOWED_ID_LEN
         else if (strlen(passbuf) < MIN_ALLOWED_ID_LEN)
 	    prints("代號過短，請使用 %d 個字元以上的代號\n", MIN_ALLOWED_ID_LEN);
@@ -795,8 +781,7 @@ new_register(void)
 
     // Mark register complete after the user has been created.
     if (email_verified) {
-	if (register_check_and_update_emaildb(&newuser, newuser.email) ==
-		REGISTER_OK) {
+	if (register_record_email((uint32_t)uid, newuser.email) == REGISTER_OK) {
 	    char justify[sizeof(newuser.justify)];
 	    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
 	    pwcuRegCompleteJustify(justify);
@@ -1229,20 +1214,6 @@ register_email_input(email_input_t *ein)
     }
 
     if (ein->is_trusted) {
-	int email_count = register_count_email(ein->u, email);
-	if (email_count < 0)
-	    return REGISTER_ERR_EMAILDB;
-	if (email_count >= EMAILDB_LIMIT) {
-	    // The usage of the email is over-limit. If we allow untrusted,
-	    // downgrade to untrusted. Otherwise, fails.
-	    if (ein->allow_untrusted)
-		ein->is_trusted = false;
-	    else
-		return REGISTER_ERR_TOO_MANY_ACCOUNTS;
-	}
-    }
-
-    if (ein->is_trusted) {
 	move(17, 0); clrtobot();
 	outs(ANSI_COLOR(1;31)
 		"\n提醒您: 如果之後發現您輸入的註冊資料有問題，不僅註冊會被取消，\n"
@@ -1264,63 +1235,36 @@ register_email_input(email_input_t *ein)
     return REGISTER_OK;
 }
 
-static int
-register_count_email(const userec_t *u GCC_UNUSED, const char *email GCC_UNUSED)
+// Whether account person has not verified by method yet (tells the user
+// when it has, or when it cannot be told).
+bool
+verifydb_check_vmethod_unused(uint32_t person, int32_t method)
 {
-    int count = 0;
+    person_verification_t v[8];
+    int n = person_svc_verifications(person, v, 8);
 
-#ifdef USE_EMAILDB
-    {
-        const char *userid = u ? u->userid : NULL;
-	int r = emaildb_check_email(userid, email);
-	if (r < 0)
-	    return -1;
-	if (count < r)
-	    count = r;
+    if (n < 0) {
+	vmsg("認證系統無法使用，請稍候再試。");
+	return false;
     }
-#endif
-
-#ifdef USE_VERIFYDB
-    {
-	char lcemail[EMAILSZ];
-	str_lower(lcemail, email);
-
-	int count_self, count_other;
-	if (verifydb_count_by_verify(VMETHOD_EMAIL, lcemail,
-				     &count_self, &count_other) != 0)
-	    return -1;
-	if (count < count_other)
-	    count = count_other;
+    for (int i = 0; i < n; i++) {
+	if (v[i].method == method) {
+	    vmsg("您已經使用過此方式認證。");
+	    return false;
+	}
     }
-#endif
-
-    return count;
+    return true;
 }
 
+// Records that account person verified email (person.svc).
 static int
-register_check_and_update_emaildb(const userec_t *u, const char *email)
+register_record_email(uint32_t person, const char *email)
 {
-    assert(u);
-
-    int email_count = register_count_email(u, email);
-    if (email_count < 0)
-	return REGISTER_ERR_EMAILDB;
-    if (email_count >= EMAILDB_LIMIT)
-	return REGISTER_ERR_TOO_MANY_ACCOUNTS;
-
-#ifdef USE_EMAILDB
-    if (emaildb_update_email(cuser.userid, email) < 0)
-	return REGISTER_ERR_EMAILDB;
-#endif
-
-#ifdef USE_VERIFYDB
     char lcemail[EMAILSZ];
-    str_lower(lcemail, email);
-    if (verifydb_set(u->userid, time4_to_time(u->firstlogin), VMETHOD_EMAIL,
-                     lcemail, 0) != 0)
-	return REGISTER_ERR_EMAILDB;
-#endif
 
+    str_lower(lcemail, email);
+    if (person_svc_verify_set(person, VMETHOD_EMAIL, lcemail, 0) != 0)
+	return REGISTER_ERR_RECORD;
     return REGISTER_OK;
 }
 
@@ -1386,12 +1330,8 @@ u_email_verification()
 {
     char email[EMAILSZ] = {};
 
-#ifdef USE_VERIFYDB
-    if (!verifydb_check_vmethod_unused(cuser.userid,
-                                       time4_to_time(cuser.firstlogin),
-                                       VMETHOD_EMAIL))
+    if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_EMAIL))
 	return;
-#endif
     if (cuser.userlevel & PERM_NOREGCODE) {
 	vmsg("您不被允許使用認證碼認證。");
 	return;
@@ -1410,9 +1350,9 @@ u_email_verification()
 	return;
     assert(ein.is_trusted);
 
-    // Log the verification before anything is saved: the emaildb
-    // (verifydb when used) may store the address and still report a
-    // failure, and a failed passwd save may not return at all
+    // Log the verification before anything is saved: person.svc may
+    // record it and still report a failure, and a failed passwd save may
+    // not return at all
     // (pwcuInitCUser() asserts on a mismatched record).
     // Also make sure the slot still holds this account before writing.
     // The save replaces the contact email in passwd.
@@ -1432,9 +1372,9 @@ u_email_verification()
 	log_user_security(cuser.userid, "%s (EmailVerify) %s\n",
 			  fromhost, email);
 
-    if (register_check_and_update_emaildb(&cuser, email) != REGISTER_OK) {
+    if (register_record_email((uint32_t)usernum, email) != REGISTER_OK) {
 	log_user_security(cuser.userid,
-			  "%s (EmailVerify) saving %s to emaildb failed\n",
+			  "%s (EmailVerify) recording %s failed\n",
 			  fromhost, email);
 	vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
 	return;

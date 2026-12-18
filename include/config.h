@@ -641,8 +641,9 @@
 #define CONFIG_INSCREEN 1
 #endif
 
-#if !defined(NO_CHECK_AMBIGUOUS_USERID) && !defined(CONFIG_CHECK_AMBIGUOUS_USERID)
-#define CONFIG_CHECK_AMBIGUOUS_USERID 1
+#if defined(USE_EMAILDB) || defined(USE_REGCHECKD) || defined(USE_VERIFYDB) || \
+    defined(NO_CHECK_AMBIGUOUS_USERID)
+#error "regmaild is gone: person.svc keeps the emails, look-alike IDs and verifications; remove USE_EMAILDB, USE_REGCHECKD, USE_VERIFYDB and NO_CHECK_AMBIGUOUS_USERID from pttbbs.conf (see UPDATING.md)"
 #endif
 
 #if !defined(NO_ADJUST_CPU_LIMITS) && !defined(CONFIG_ADJUST_CPU_LIMITS)

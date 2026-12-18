@@ -393,3 +393,117 @@ func TestEmailMaxAccounts(t *testing.T) {
 		t.Fatalf("kept by the other: %v", err)
 	}
 }
+
+// Names that look like another account's (now or before) are refused, but
+// not one's own; the names kept before are indexed once.
+func TestLookAlikeNames(t *testing.T) {
+	s := open(t)
+	a, err := s.CreateAccount("Hello", 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"he1lo", "HEIL0", "heLLo"} {
+		if _, err := s.CreateAccount(n, 200, nil); !errors.Is(err, ErrNameAmbiguous) && !errors.Is(err, ErrNameTaken) {
+			t.Fatalf("%s: %v", n, err)
+		}
+	}
+	if _, err := s.CreateAccount("he1lo", 200, nil); !errors.Is(err, ErrNameAmbiguous) {
+		t.Fatalf("look-alike: %v", err)
+	}
+	if !errors.Is(ErrNameAmbiguous, ErrNameTaken) {
+		t.Fatal("ambiguous is not taken")
+	}
+	if Skeleton("S2o1Il5Z0") != "szolllszo" {
+		t.Fatalf("skeleton %q", Skeleton("S2o1Il5Z0"))
+	}
+	// Its own look-alike is fine, and an old name stays its own.
+	if _, err := s.Rename(a.ID, "He1lo"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.CreateAccount("bob", 300, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Rename(b.ID, "heii0"); !errors.Is(err, ErrNameAmbiguous) {
+		t.Fatalf("rename to a look-alike of an old name: %v", err)
+	}
+	if err := s.NameRefused("b0b", b.ID); err != nil {
+		t.Fatalf("own look-alike: %v", err)
+	}
+	// An index made before: dropped and made again from the names.
+	if err := s.db.DeleteRange([]byte{'K'}, []byte{'L'}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Delete([]byte{'k'}, nil)
+	if done, _ := s.SkeletonsIndexed(); done {
+		t.Fatal("indexed")
+	}
+	if n, err := s.IndexSkeletons(); err != nil || n != 3 {
+		t.Fatalf("index %d %v", n, err)
+	}
+	if err := s.NameRefused("b0b", 0); !errors.Is(err, ErrNameAmbiguous) {
+		t.Fatalf("after index: %v", err)
+	}
+}
+
+// Verifications: one key a method, found by key, deleted accounts told;
+// regmaild's emails are imported once, the first holder keeping one.
+func TestVerifications(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("alice", 100, nil)
+	b, _ := s.CreateAccount("bob", 200, nil)
+	if err := s.SetVerification(a.ID, MethodEmail, "a@x.org", 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetVerification(a.ID, MethodSMS, "886912345678", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetVerification(a.ID, MethodEmail, "a2@x.org", 20); err != nil {
+		t.Fatal(err)
+	}
+	vs, _ := s.Verifications(a.ID)
+	if len(vs) != 2 || vs[0].Key != "a2@x.org" || vs[0].Time != 20 || vs[1].Method != MethodSMS {
+		t.Fatalf("verifications %+v", vs)
+	}
+	if by, _ := s.VerifiedBy(MethodEmail, "a@x.org"); len(by) != 0 {
+		t.Fatalf("old key still found %+v", by)
+	}
+	s.SetVerification(b.ID, MethodSMS, "886912345678", 0)
+	s.Purge(a.ID, nil)
+	by, _ := s.VerifiedBy(MethodSMS, "886912345678")
+	if len(by) != 2 || !by[0].Deleted || by[1].Deleted {
+		t.Fatalf("by phone %+v", by)
+	}
+	if err := s.SetVerification(b.ID, MethodSMS, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if vs, _ := s.Verifications(b.ID); len(vs) != 0 {
+		t.Fatalf("not forgotten %+v", vs)
+	}
+	if err := s.SetVerification(b.ID, MethodEmail, "bad key", 0); !errors.Is(err, ErrBadVerification) {
+		t.Fatalf("bad key: %v", err)
+	}
+
+	if n, err := s.ImportEmail("Shared@X.org", b.ID); err != nil || !n {
+		t.Fatalf("import %v %v", n, err)
+	}
+	c, _ := s.CreateAccount("carol", 300, nil)
+	if n, _ := s.ImportEmail("shared@x.org", c.ID); n {
+		t.Fatal("second holder took it")
+	}
+	if err := s.EmailAvailable("shared@x.org", c.ID); err != nil {
+		t.Fatalf("shared before: %v", err)
+	}
+	if n, _ := s.ImportEmail("gone@x.org", 0); !n {
+		t.Fatal("unknown holder not blocked")
+	}
+	if err := s.EmailAvailable("gone@x.org", c.ID); !errors.Is(err, ErrEmailBlocked) {
+		t.Fatalf("blocked: %v", err)
+	}
+	if n, _ := s.ImportVerification(c.ID, MethodEmail, "c@x.org", 5); !n {
+		t.Fatal("verification not imported")
+	}
+	if n, _ := s.ImportVerification(c.ID, MethodEmail, "c2@x.org", 6); n {
+		t.Fatal("imported over one")
+	}
+}

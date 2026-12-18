@@ -5,15 +5,9 @@ extern "C" {
 
 #ifdef USE_VERIFYDB_ACCOUNT_RECOVERY
 
-# ifndef USE_VERIFYDB
-#   error "USE_VERIFYDB_ACCOUNT_RECOVERY requires USE_VERIFYDB"
-# endif
-
 #include <optional>
 #include <string>
-
-#include "verifydb.h"
-#include "verifydb.fbs.h"
+#include <vector>
 
 namespace {
 
@@ -23,6 +17,7 @@ constexpr size_t kCodeLen = 30;
 struct UserHandle {
   std::string userid;
   int64_t generation;
+  uint32_t person;
 };
 
 class AccountRecovery {
@@ -66,6 +61,7 @@ bool AccountRecovery::LoadUser(const char *userid) {
   UserHandle user;
   user.userid = u.userid;
   user.generation = time4_to_time(u.firstlogin);
+  user.person = u.person_id;
   user_ = user;
 
   auto email = NormalizeEmail(u.email);
@@ -76,18 +72,16 @@ bool AccountRecovery::LoadUser(const char *userid) {
 }
 
 bool AccountRecovery::LoadVerifyDbEmail() {
-  Bytes buf;
-  const VerifyDb::GetReply *reply;
-  if (!verifydb_getuser(user_->userid.c_str(), user_->generation, &buf, &reply))
+  person_verification_t v[16];
+  int n = person_svc_verifications(user_->person, v, 16);
+  if (n < 0)
     return false;
 
-  if (reply->entry()) {
-    for (const auto *ent : *reply->entry()) {
-      if (ent->vmethod() == VMETHOD_EMAIL && ent->vkey() != nullptr) {
-        auto email = NormalizeEmail(ent->vkey()->str());
-        if (email)
-          all_emails_.push_back(email.value());
-      }
+  for (int i = 0; i < n; i++) {
+    if (v[i].method == VMETHOD_EMAIL) {
+      auto email = NormalizeEmail(v[i].key);
+      if (email)
+        all_emails_.push_back(email.value());
     }
   }
   return true;
