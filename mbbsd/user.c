@@ -976,6 +976,8 @@ prompt_again:
 	    // changing it is re-authenticated like a password change.
 	    if (reauth_password_and_2fa("未變更聯絡信箱") != 0)
 		return;
+	    if (confirm_current_email() != 0)
+		return;
 	    change_contact_email(0);
 	    return;
 	} else {

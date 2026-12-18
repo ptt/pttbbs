@@ -204,7 +204,7 @@ int  passwd_update_money(int num);
 int  passwd_update_diff(int num, const userec_t *orig_mem, userec_t *buf);
 int  passwd_update(int num, userec_t *buf);
 /* register.svc: the codes mailed to verify an email (purpose: register,
- * contact or verify). -1 with register_svc_last_error(), e.g.
+ * contact, verify or confirm). -1 with register_svc_last_error(), e.g.
  * bbs_wrong_code, bbs_code_expired, bbs_too_many_tries, bbs_rate_limited. */
 const char *register_svc_last_error(void);
 int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,

@@ -882,6 +882,7 @@ int change_contact_email(bool skip_same_email_check);
 
 /* register_sms */
 void u_sms_verification();
+int  confirm_current_email(void);
 
 /* screen/pfterm (ncurses-like) */
 void initscr	(void);

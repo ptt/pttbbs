@@ -1076,6 +1076,35 @@ check_regmail(email_input_t *ein)
 // User Registration (Phase 2: Validation)
 /////////////////////////////////////////////////////////////////////////////
 
+// Without 2FA, a new contact email takes a code mailed to the one now
+// first, so that a stolen password alone cannot move the account away.
+// 0 to go on (2FA, or no email now), -1 to stop.
+int
+confirm_current_email(void)
+{
+    char ticket[REGISTER_TICKET_SIZE], shown[EMAILSZ];
+    const char *at = strchr(cuser.email, '@');
+
+    if (cuser.u_2fa || !is_valid_email(cuser.email) || !at)
+	return 0;
+    clear();
+    vs_hdr("確認目前的聯絡信箱");
+    move(2, 0);
+    outs("變更聯絡信箱前，請先用目前的聯絡信箱收取認證碼。\n"
+	 "(已設定兩步驟驗證的帳號不需要這一步；無法收信時請洽站長。)\n\n");
+    snprintf(shown, sizeof(shown), "%.2s***%s", cuser.email, at);
+    prints("認證碼將寄到: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
+    if (register_svc_email_send("confirm", (uint32_t)usernum, fromhost,
+				cuser.email, ticket, sizeof(ticket)) < 0) {
+	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
+	    vmsg("寄送次數過多，請稍後再試。");
+	else
+	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	return -1;
+    }
+    return email_code_loop(ticket, shown) == REGISTER_OK ? 0 : -1;
+}
+
 void
 check_register(void)
 {
@@ -1446,6 +1475,9 @@ u_email_verification()
     const char *oldemail = NULL;
     char diskemail[sizeof(cuser.email)];
     if (disk_email(diskemail, sizeof(diskemail)) != 0)
+	return;
+    if (diskemail[0] && strcasecmp(diskemail, email) != 0 &&
+	confirm_current_email() != 0)
 	return;
     if (diskemail[0] && strcmp(diskemail, email) != 0)
 	oldemail = diskemail;

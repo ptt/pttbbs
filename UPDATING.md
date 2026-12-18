@@ -16,6 +16,18 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Confirm the old email first
+
+**register: 沒有 2FA 的帳號改聯絡信箱時，要先用原本的信箱收認證碼**
+
+在「個人資料」改聯絡信箱時，沒設定 2FA 的帳號輸入密碼後，還要輸入寄到目前聯絡信箱的認證碼，才能填新的
+信箱；有 2FA 的帳號照舊（密碼加 2FA 驗證碼）。沒有聯絡信箱的帳號、登入時被要求補信箱的流程都不需要
+這一步。
+
+> - 原本的信箱已經收不到信的人，要請站長在帳號管理裡直接改。
+> - 註冊選單的「信箱認證」若填的信箱和目前的聯絡信箱不同，也要先確認原本的信箱。
+
+---
 ## feat(register): Add register.svc for email codes
 
 **register: email 認證碼改由 register.svc 寄送與檢查（必要服務）**

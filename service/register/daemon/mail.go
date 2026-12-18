@@ -24,6 +24,7 @@ var templates = map[string]string{
 	"register": "etc/registermail",
 	"contact":  "etc/registermail",
 	"verify":   "etc/registermail",
+	"confirm":  "etc/registermail",
 }
 
 // MailerSVC mails codes through mailer.svc: the template of the purpose,

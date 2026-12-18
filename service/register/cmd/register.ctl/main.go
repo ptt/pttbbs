@@ -29,7 +29,7 @@ commands:
   `+svcctl.Usage+`
   metrics              tickets and counts since the start
   send <purpose> <email>
-                       mails a code (purpose: register, contact, verify)
+                       mails a code (purpose: register, contact, verify, confirm)
                        and prints the ticket
   check <ticket> <code>
                        checks a code
