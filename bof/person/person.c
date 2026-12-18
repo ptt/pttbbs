@@ -154,9 +154,12 @@ svc_set_password(void *ctx GCC_UNUSED, const bof_person_t *who, const char *user
 
 static bof_error_t
 svc_rename_account(void *ctx GCC_UNUSED, const bof_person_t *who, const char *from,
-                   const char *to)
+                   const char *to, unsigned flags)
 {
-    return person_svc_rename((uint32_t)who->id, from, to) < 0 ? svc_error() : BOF_OK;
+    int f = ((flags & BOF_BBS_RENAME_LOOKALIKE) ? PERSON_RENAME_LOOKALIKE : 0) |
+            ((flags & BOF_BBS_RENAME_RELEASE) ? PERSON_RENAME_RELEASE : 0);
+    return person_svc_rename((uint32_t)who->id, from, to, f) < 0 ?
+           svc_error() : BOF_OK;
 }
 
 static bof_error_t

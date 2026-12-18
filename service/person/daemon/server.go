@@ -820,7 +820,18 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, archive)
 	case "RENAME":
-		if len(f) != 4 {
+		var o store.RenameOptions
+		for _, flag := range f[min(len(f), 4):] {
+			switch flag {
+			case "lookalike":
+				o.Lookalike = true
+			case "release":
+				o.Release = true
+			default:
+				f = nil
+			}
+		}
+		if len(f) < 4 {
 			replyErr(w, "bad_request")
 			return
 		}
@@ -829,7 +840,7 @@ func (s *Server) handle(conn net.Conn) {
 			replyErr(w, "bad_request")
 			return
 		}
-		id, err := s.Rename(pid, f[2], f[3])
+		id, err := s.Rename(pid, f[2], f[3], o)
 		if err != nil {
 			fail(line, err)
 			return
@@ -1032,7 +1043,7 @@ func (s *Server) Purge(id uint32, userid string, d *store.Deletion) ([]byte, err
 }
 
 // Rename renames account id from from to to, before the BBS does.
-func (s *Server) Rename(id uint32, from, to string) (uint32, error) {
+func (s *Server) Rename(id uint32, from, to string, o store.RenameOptions) (uint32, error) {
 	s.acct.Lock()
 	defer s.acct.Unlock()
 	f, err := s.accountRec(id)
@@ -1042,7 +1053,7 @@ func (s *Server) Rename(id uint32, from, to string) (uint32, error) {
 	if !strings.EqualFold(f.UserID, from) {
 		return 0, store.ErrNotFound
 	}
-	if _, err := s.store.Rename(id, to); err != nil {
+	if _, err := s.store.RenameWith(id, to, o); err != nil {
 		return 0, err
 	}
 	// The record too.
@@ -1050,7 +1061,7 @@ func (s *Server) Rename(id uint32, from, to string) (uint32, error) {
 		log.Printf("[person.svc] RENAME %s: record of #%d: %v", f.UserID, id, err)
 		s.accts.ShmRename(id, to)
 	}
-	log.Printf("[person.svc] RENAME %s -> %s: #%d", f.UserID, to, id)
+	log.Printf("[person.svc] RENAME %s -> %s: #%d %+v", f.UserID, to, id, o)
 	return id, nil
 }
 

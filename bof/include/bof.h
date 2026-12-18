@@ -445,11 +445,16 @@ bof_error_t bof_bbs_set_password(const bof_actor_t *actor,
                                  const bof_bbs_set_password_t *req);
 
 /* The userid of an account (person.svc keeps the names it had); then
- * bof_bbs_rename_person() for what follows it.
- * user_already_exists if another account has it. */
+ * bof_bbs_rename_person() for what follows it. bbs_flags (a sysop's
+ * decisions): BOF_BBS_RENAME_LOOKALIKE lets it look like another's name,
+ * BOF_BBS_RENAME_RELEASE gives the old one up for others.
+ * user_already_exists if another account has or had it (or it looks like
+ * one of theirs). */
+#define BOF_BBS_RENAME_LOOKALIKE 1
+#define BOF_BBS_RENAME_RELEASE   2
 bof_error_t bof_bbs_rename_account(const bof_actor_t *actor,
                                    const bof_person_ref_t *person,
-                                   const char *new_name);
+                                   const char *new_name, unsigned bbs_flags);
 
 /* ------------------------------------------------------------------------
  * Communities

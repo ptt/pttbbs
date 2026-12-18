@@ -430,6 +430,16 @@ func TestLookAlikeNames(t *testing.T) {
 	if err := s.NameRefused("b0b", b.ID); err != nil {
 		t.Fatalf("own look-alike: %v", err)
 	}
+	// A sysop may let one look alike, but not take another's name.
+	if _, err := s.RenameWith(b.ID, "hello", RenameOptions{Lookalike: true}); !errors.Is(err, ErrNameTaken) || errors.Is(err, ErrNameAmbiguous) {
+		t.Fatalf("lookalike to an old name of another: %v", err)
+	}
+	if _, err := s.RenameWith(b.ID, "heii0", RenameOptions{Lookalike: true}); err != nil {
+		t.Fatalf("lookalike allowed: %v", err)
+	}
+	if _, err := s.Rename(b.ID, "bob"); err != nil {
+		t.Fatal(err)
+	}
 	// An index made before: dropped and made again from the names.
 	if err := s.db.DeleteRange([]byte{'K'}, []byte{'L'}, nil); err != nil {
 		t.Fatal(err)
@@ -438,7 +448,7 @@ func TestLookAlikeNames(t *testing.T) {
 	if done, _ := s.SkeletonsIndexed(); done {
 		t.Fatal("indexed")
 	}
-	if n, err := s.IndexSkeletons(); err != nil || n != 3 {
+	if n, err := s.IndexSkeletons(); err != nil || n != 4 {
 		t.Fatalf("index %d %v", n, err)
 	}
 	if err := s.NameRefused("b0b", 0); !errors.Is(err, ErrNameAmbiguous) {
@@ -505,5 +515,38 @@ func TestVerifications(t *testing.T) {
 	}
 	if n, _ := s.ImportVerification(c.ID, MethodEmail, "c2@x.org", 6); n {
 		t.Fatal("imported over one")
+	}
+}
+
+// A sysop may give up the old name when renaming: others may take it then
+// (and look like it); its history stays, marked.
+func TestRenameRelease(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateAccount("oldname", 100, nil)
+	if _, err := s.RenameWith(a.ID, "newname", RenameOptions{Release: true}); err != nil {
+		t.Fatal(err)
+	}
+	uses, _ := s.NameHistory("oldname")
+	if len(uses) != 1 || !uses[0].Released || uses[0].Until == 0 {
+		t.Fatalf("history %+v", uses)
+	}
+	if err := s.NameRefused("o1dname", 0); err != nil {
+		t.Fatalf("look-alike of a released name: %v", err)
+	}
+	b, err := s.CreateAccount("OldName", 200, nil)
+	if err != nil {
+		t.Fatalf("released name not free: %v", err)
+	}
+	// Not released: kept for good.
+	if _, err := s.Rename(b.ID, "bname"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAccount("oldname", 300, nil); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("name kept: %v", err)
+	}
+	s.db.DeleteRange([]byte{'K'}, []byte{'L'}, nil)
+	s.db.Delete([]byte{'k'}, nil)
+	if n, _ := s.IndexSkeletons(); n != 3 {
+		t.Fatalf("indexed %d, released ones skipped", n)
 	}
 }

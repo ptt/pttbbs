@@ -115,8 +115,10 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   back to one's own old name is fine): what it did keeps meaning it.
   Nor is a name that looks like one another account has or had (0/O/o,
   1/I/i/L/l, 5/S/s, 2/Z/z in any case: `bbs_name_ambiguous`, also
-  refused by `REGISTER` and `RENAME`, even to admins), which regmaild
-  checked against the accounts of the moment only.
+  refused by `REGISTER` and `RENAME`), which regmaild checked against the
+  accounts of the moment only. A sysop renaming an account may allow a
+  look-alike (`RENAME ... lookalike`) and give the old userid up for
+  others (`RENAME ... release`: kept in its history, marked released).
 - Verifications (what regmaild kept as verifydb): the key each account
   verified by each method (an email, a phone by SMS), by person ID
   (`VERIFY_SET`, `VERIFICATIONS`, `VERIFIED_BY`); mbbsd's sysop views,
@@ -222,7 +224,7 @@ person ID; a deleted one is `couldnt_find_person`.
 | `LEGACY <name>` | the ID of the old userid |
 | `REGISTER <n> [ip]` + userec_t | the ID; `bbs_registration_limit`, `bbs_too_many_users` |
 | `PURGE <id> <userid>` | the archive (JSON) |
-| `RENAME <id> <from> <to>` | the ID |
+| `RENAME <id> <from> <to> [lookalike] [release]` | the ID |
 | `SET_PASSWORD <id> <userid> <n>` + `pw_fhash` and `pw_bhash` | the ID |
 | `NAME_HISTORY <name>` | who had it when (JSON) |
 | `MONEY <id>` | the balance |

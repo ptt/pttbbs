@@ -341,7 +341,12 @@ typedef struct {
 } person_email_user_t;
 int  person_svc_email_users(const char *email, person_email_user_t *u, int max,
                             int *blocked);
-int  person_svc_rename(uint32_t person_id, const char *from, const char *to);
+/* What a sysop decided (PERSON_RENAME_*): the new userid may look like
+ * another's; the old one is given up for others. */
+#define PERSON_RENAME_LOOKALIKE 1
+#define PERSON_RENAME_RELEASE   2
+int  person_svc_rename(uint32_t person_id, const char *from, const char *to,
+                       int flags);
 /* How accounts verified themselves: an email, a phone. Kept by
  * person.svc; do not change the values. */
 typedef enum {

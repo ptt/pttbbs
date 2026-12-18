@@ -280,9 +280,10 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 		return nil, err
 	}
 	var uses []struct {
-		ID    int64 `json:"person_id"`
-		Since int64 `json:"since"`
-		Until int64 `json:"until"`
+		ID       int64 `json:"person_id"`
+		Since    int64 `json:"since"`
+		Until    int64 `json:"until"`
+		Released bool  `json:"released"`
 	}
 	if err := json.Unmarshal(js, &uses); err != nil {
 		return nil, err
@@ -292,6 +293,9 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 		until := "now"
 		if u.Until != 0 {
 			until = fmtTime(u.Until)
+		}
+		if u.Released {
+			until += " (released)"
 		}
 		out = fmt.Appendf(out, "#%d  %s - %s\n", u.ID, fmtTime(u.Since), until)
 		if p, err := c.call(fmt.Sprintf("PERSON %d\n", u.ID), 5*time.Second); err == nil {

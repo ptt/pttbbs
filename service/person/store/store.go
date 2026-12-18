@@ -222,11 +222,13 @@ func histValue(since, until int64) []byte {
 	return binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, uint64(since)), uint64(until))
 }
 
-// NameUse is who had a userid, from since until until (0: still).
+// NameUse is who had a userid, from since until until (0: still);
+// Released: a sysop gave it up for others when renaming.
 type NameUse struct {
-	ID    uint32 `json:"person_id"`
-	Since int64  `json:"since"`
-	Until int64  `json:"until,omitempty"`
+	ID       uint32 `json:"person_id"`
+	Since    int64  `json:"since"`
+	Until    int64  `json:"until,omitempty"`
+	Released bool   `json:"released,omitempty"`
 }
 
 // NameHistory returns who had the userid name, oldest first.
@@ -240,11 +242,12 @@ func (s *Store) NameHistory(name string) ([]NameUse, error) {
 	var out []NameUse
 	for it.First(); it.Valid(); it.Next() {
 		k, v := it.Key(), it.Value()
-		if len(k) != len(prefix)+4 || len(v) != 16 {
+		if len(k) != len(prefix)+4 || (len(v) != 16 && len(v) != 17) {
 			continue
 		}
 		out = append(out, NameUse{ID: binary.BigEndian.Uint32(k[len(prefix):]),
-			Since: int64(binary.BigEndian.Uint64(v)), Until: int64(binary.BigEndian.Uint64(v[8:]))})
+			Since: int64(binary.BigEndian.Uint64(v)), Until: int64(binary.BigEndian.Uint64(v[8:])),
+			Released: len(v) == 17 && v[16] == 1})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Since < out[j].Since })
 	return out, it.Error()
@@ -276,23 +279,29 @@ func (s *Store) NameTaken(name string, id uint32) (bool, error) {
 		return false, err
 	}
 	for _, u := range uses {
-		if u.ID != id {
+		if u.ID != id && !u.Released {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// endName writes that person id no longer has name, into b.
-func (s *Store) endName(b *pebble.Batch, name string, id uint32, now int64) {
+// endName writes that person id no longer has name, into b; released:
+// others may take it (and look like it).
+func (s *Store) endName(b *pebble.Batch, name string, id uint32, now int64, released bool) {
 	since := now
 	if v, closer, err := s.db.Get(histKey(name, id)); err == nil {
-		if len(v) == 16 {
+		if len(v) >= 16 {
 			since = int64(binary.BigEndian.Uint64(v))
 		}
 		closer.Close()
 	}
-	b.Set(histKey(name, id), histValue(since, now), nil)
+	v := histValue(since, now)
+	if released {
+		v = append(v, 1)
+		b.Delete(skelKey(name, id), nil)
+	}
+	b.Set(histKey(name, id), v, nil)
 }
 
 // AddRegistration writes that person id registered from ip at t.
@@ -598,7 +607,7 @@ func (s *Store) Purge(id uint32, d *Deletion) (*Person, []byte, error) {
 	if cur, _ := s.ByName(p.Name); cur == id {
 		b.Delete(nameKey('n', p.Name), nil)
 	}
-	s.endName(b, p.Name, id, p.Deleted)
+	s.endName(b, p.Name, id, p.Deleted, false)
 	// Its emails make no new account.
 	if err := s.blockEmailsOf(b, id); err != nil {
 		return nil, nil, err
@@ -643,8 +652,21 @@ func (s *Store) Abandon(id uint32) error {
 	return b.Commit(pebble.Sync)
 }
 
+// RenameOptions are what a sysop may decide when renaming: the new name
+// may look like another's (names had by others are still refused), and
+// the old one may be given up for others.
+type RenameOptions struct {
+	Lookalike bool
+	Release   bool
+}
+
 // Rename gives account id the name to.
 func (s *Store) Rename(id uint32, to string) (*Person, error) {
+	return s.RenameWith(id, to, RenameOptions{})
+}
+
+// RenameWith is Rename as a sysop decided (o).
+func (s *Store) RenameWith(id uint32, to string, o RenameOptions) (*Person, error) {
 	if to == "" || strings.ContainsAny(to, " \t\r\n") {
 		return nil, ErrBadName
 	}
@@ -660,7 +682,13 @@ func (s *Store) Rename(id uint32, to string) (*Person, error) {
 	if p.Deleted != 0 {
 		return nil, ErrDeleted
 	}
-	if err := s.NameRefused(to, id); err != nil {
+	if o.Lookalike {
+		if taken, err := s.NameTaken(to, id); err != nil {
+			return nil, err
+		} else if taken {
+			return nil, ErrNameTaken
+		}
+	} else if err := s.NameRefused(to, id); err != nil {
 		return nil, err
 	}
 	b := s.db.NewBatch()
@@ -669,7 +697,7 @@ func (s *Store) Rename(id uint32, to string) (*Person, error) {
 	b.Set(skelKey(to, id), nil, nil)
 	now := s.now().Unix()
 	if !strings.EqualFold(p.Name, to) {
-		s.endName(b, p.Name, id, now)
+		s.endName(b, p.Name, id, now, o.Release)
 		b.Set(histKey(to, id), histValue(now, 0), nil)
 	}
 	p.Name = to

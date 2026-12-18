@@ -848,6 +848,7 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
 {
     userec_t        x;
     int    i = 0, fail;
+    unsigned rename_flags = 0;  // a sysop's decisions, BOF_BBS_RENAME_*
     int             ans;
     const char     *prompt;
     char            buf[STRLEN];
@@ -1311,11 +1312,17 @@ prompt_again:
 	    } else if (searchuser(genbuf, NULL)) {
 		outs("錯誤! 已經有同樣 ID 的使用者\n");
 		fail++;
-	    } else if (person_svc_name_available(genbuf, (uint32_t)unum) == 2) {
-		outs("錯誤! 此代號過於近似它人帳號\n");
+	    } else if (person_svc_name_available(genbuf, (uint32_t)unum) == 2 &&
+		       vans("此代號過於近似它人帳號，確定使用者沒有要幹壞事嗎? [y/N] ") != 'y') {
 		fail++;
-	    } else
+	    } else {
+		rename_flags = BOF_BBS_RENAME_LOOKALIKE;
+		// Kept for good unless a sysop gives it up (old posts show it).
+		if (strcasecmp(genbuf, x.userid) != 0 &&
+		    vans("是否釋出舊 ID 給他人使用? (舊文章仍顯示舊 ID) [y/N] ") == 'y')
+		    rename_flags |= BOF_BBS_RENAME_RELEASE;
 		STRLCPY(x.userid, genbuf);
+	    }
 	}
 	break;
 
@@ -1357,7 +1364,7 @@ prompt_again:
     bof_error_t berr;
     // person.svc renames the account.
     if (strcmp(orig_uid, x.userid) &&
-	(berr = bof_bbs_rename_account(NULL, &xref, x.userid)) != BOF_OK) {
+	(berr = bof_bbs_rename_account(NULL, &xref, x.userid, rename_flags)) != BOF_OK) {
 	vmsgf("無法變更 ID: %s", bof_error_name(berr));
 	return;
     }
