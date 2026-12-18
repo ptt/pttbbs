@@ -227,6 +227,12 @@ int register_svc_email_check(const char *ticket, const char *code, uint32_t *per
 int register_svc_recover_send(const char *userid, const char *email, const char *ip,
                               char *ticket, size_t ticketsz);
 int register_svc_forgot_id(const char *email, const char *ip);
+/* SMS (USE_SMS_VERIFICATION): the status of person ("none", "pending
+ * <session>" or "expired <days>"), a code sent to phone (09...), its check. */
+int register_svc_sms_status(uint32_t person, char *out, size_t outsz);
+int register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
+                          char *session, size_t sessionsz);
+int register_svc_sms_check(uint32_t person, const char *code);
 #define REGISTER_TICKET_SIZE (64)
 
 /* person.svc: -1 with person_svc_last_error() (a Lemmy error name). */

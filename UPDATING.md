@@ -16,6 +16,28 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Move SMS into register.svc, no C++
+
+**register: 手機認證改由 register.svc 處理，mbbsd 不再需要 C++**
+
+手機認證（`USE_SMS_VERIFICATION`）改由 register.svc 保存每個人的進度（認證碼 15 分鐘有效、3 天試一次、
+錯 10 次作廢，放在 `$BBSHOME/db/register.db/sms/`）、把認證碼交給站方的簡訊服務、經 person.svc 記錄手機
+（一支手機一個帳號）。畫面改寫成 C（`mbbsd/register_sms.c`），mbbsd 不再有 C++：
+`register_sms.cc`、`common/fbs`（flatbuffers）、`USE_MBBSD_CXX` 都拿掉了。
+
+```bash
+# pttbbs.conf 的 SMS_INSERT_* 搬到 etc/register.svc.conf（還留在 pttbbs.conf 會編譯失敗）：
+#   SMS_INSERT_SERVER_ADDR -> sms-insert-addr     SMS_INSERT_HOST -> sms-insert-host
+#   SMS_INSERT_URI         -> sms-insert-uri      SMS_INSERT_SECRET -> sms-insert-secret
+#   SMS_CODE_VALID_SECS    -> sms-code-ttl（例如 15m）
+bin/register.ctl restart
+```
+
+> - `USE_MBBSD_CXX` 可以從 `pttbbs.conf` 刪掉（留著也沒有作用）；編譯 mbbsd 不再需要 `flatc` 與 C++ 編譯器。
+> - `SMS_COOLDOWN_DAYS` 只用在畫面上的提示，實際間隔是 register.svc 的 `sms-cooldown`（預設 72h），兩者要一致。
+> - 舊程式放在 `jobspool/sms.*` 的進行中的認證不會接續（使用者重新開始即可），可以刪掉。
+
+---
 ## feat(register): Move /recover into register.svc
 
 **register: `/recover` 改由 register.svc 比對信箱，並可以用信箱找回 ID**

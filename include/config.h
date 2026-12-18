@@ -375,10 +375,11 @@
 #define REGISTER_MIN_ACCOUNT_DAYS (0)
 #endif
 
-/* 手機認證碼有效時間 (秒) 與重新認證的冷卻天數 */
-#ifndef SMS_CODE_VALID_SECS
-#define SMS_CODE_VALID_SECS (15 * 60)
+#if defined(SMS_INSERT_SERVER_ADDR) || defined(SMS_INSERT_SECRET) || \
+    defined(SMS_INSERT_HOST) || defined(SMS_INSERT_URI)
+#error "SMS_INSERT_* moved to etc/register.svc.conf (sms-insert-*): remove them from pttbbs.conf (see UPDATING.md)"
 #endif
+/* Days between SMS tries, for the messages (register.svc: sms-cooldown) */
 #ifndef SMS_COOLDOWN_DAYS
 #define SMS_COOLDOWN_DAYS (3)
 #endif

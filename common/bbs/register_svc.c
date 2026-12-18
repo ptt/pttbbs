@@ -185,3 +185,40 @@ register_svc_forgot_id(const char *email, const char *ip)
              strlen(email));
     return call(hdr, email, out, sizeof(out)) >= 0 ? 0 : -1;
 }
+
+int
+register_svc_sms_status(uint32_t person, char *out, size_t outsz)
+{
+    char hdr[64];
+
+    snprintf(hdr, sizeof(hdr), "SMS_STATUS %u\n", person);
+    return call(hdr, NULL, out, outsz) > 0 ? 0 : -1;
+}
+
+int
+register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
+                      char *session, size_t sessionsz)
+{
+    char hdr[128];
+
+    if (!word_ok(phone, 32)) {
+        strlcpy(last_error, "bbs_bad_phone", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "SMS_SEND %u %s %zu\n", person,
+             word_ok(ip, 64) ? ip : "-", strlen(phone));
+    return call(hdr, phone, session, sessionsz) > 0 ? 0 : -1;
+}
+
+int
+register_svc_sms_check(uint32_t person, const char *code)
+{
+    char hdr[64], out[64];
+
+    if (!code || strlen(code) > 32) {
+        strlcpy(last_error, "bbs_wrong_code", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "SMS_CHECK %u %zu\n", person, strlen(code));
+    return call(hdr, code, out, sizeof(out)) > 0 ? 0 : -1;
+}

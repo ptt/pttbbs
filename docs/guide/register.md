@@ -33,47 +33,53 @@ FIXME: Fill me in.
 In order to use the `sms` method, it is required to put an user agreement at
 `etc/reg.sms.notes`. Without this file, the user will see an error.
 
-- Set up the compile time defines in `pttbbs.conf`
-
-Set the following settings:
+- Turn it on in `pttbbs.conf`
 
 ```
 #define USE_SMS_VERIFICATION
-#define SMS_PHONE_NUMBER_LEN (10)
-#define SMS_INSERT_SECRET ""
-#define SMS_INSERT_SERVER_ADDR "127.0.0.1:80"
-#define SMS_INSERT_HOST SMS_INSERT_SERVER_ADDR
-#define SMS_INSERT_URI "/sms/insert"
 #define SMS_URL "https://www.ptt.cc/sms"
 ```
 
-`SMS_URL` is optional, and others are required.
-Please see the next bullet for details of the setting values.
+`SMS_URL` is optional (see below).
+
+- Point register.svc at your SMS backend in `etc/register.svc.conf`
+
+```
+sms-insert-addr = 127.0.0.1:80
+sms-insert-host = sms.example.com
+sms-insert-uri = /sms/insert
+sms-insert-secret = ...
+```
+
+Without `sms-insert-addr` register.svc has no SMS, and the method tells the
+user the system is unavailable. register.svc keeps each try in
+`db/register.db/sms/`: a code is good for `sms-code-ttl` (15m), an account
+tries once every `sms-cooldown` (72h, which `SMS_COOLDOWN_DAYS` of
+`pttbbs.conf` should match for the messages), and 10 wrong codes end a try.
 
 - Implement your SMS backend
 
 The current code is hard-coded to accept mobile phone numbers in Taiwan.
-`mbbsd` will accept phone numbers in the format of `0912345678`,
-and internally converts it to the E.164 format; for example, the former number
-will be converted to `886912345678`. If you wish to accept numbers from other
-countries you will need to modify the `ValidatePhone` function in
-`mbbsd/register_sms.cc`.
+The user types a number in the format of `0912345678`, which register.svc
+converts to the E.164 format; for example, the former number becomes
+`886912345678`. To accept numbers from other countries, change
+`ValidatePhone` in `service/register/daemon/sms.go`.
 
-Once the user inputs a valid number, it will be checked against the verifications that person.svc keeps.
-If the number is not currently used, it will send a HTTP POST request to the
-following URL configured.
+Once the user inputs a valid number, it is checked against the
+verifications that person.svc keeps (one phone, one account, ever). If the
+number is not used, register.svc sends a HTTP POST request to:
 
 ```
-http://{SMS_INSERT_SERVER_ADDR}{SMS_INSERT_URI}
+http://{sms-insert-addr}{sms-insert-uri}
 ```
 
-You may set a different `Host` header using `SMS_INSERT_HOST`.
+with the `Host` header `sms-insert-host` (default: `sms-insert-addr`).
 
 **Request:**
 The request body will be a url-encoded form content
 (`application/x-www-form-urlencoded`) containing the following fields.
 
-- `secret`: the `SMS_INSERT_SECRET`
+- `secret`: `sms-insert-secret`
 - `phone`: the phone number in E.164 format
 - `ip`: the IP address of the user (e.g. `127.0.0.1`)
 - `code`: the OTP code
@@ -81,7 +87,7 @@ The request body will be a url-encoded form content
 **Response:**
 The response will be considered successful if the response code is `200` and
 contains a session ID header named `X-Aotp-Session-Id`.
-This session ID will be logged to `log/register_sms.log` for debugging
+This session ID is logged to `log/register.svc.log` for debugging
 purposes.
 
 If your system ...
