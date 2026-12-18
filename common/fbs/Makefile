@@ -1,7 +1,7 @@
 SRCROOT:=	../..
 include $(SRCROOT)/pttbbs.mk
 
-SRCS:=	verifydb.fbs register_sms.fbs
+SRCS:=	register_sms.fbs
 HDRS:=	$(SRCS:=.h)
 
 .PHONY: all clean install

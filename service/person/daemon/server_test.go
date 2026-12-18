@@ -745,3 +745,59 @@ func TestEmails(t *testing.T) {
 		t.Fatalf("email of a deleted account: %v", err)
 	}
 }
+
+// regmaild's emaildb and verifydb are imported by the account they were of
+// (by firstlogin when told); contact emails lost ("x") are given back.
+func TestRegmaildImportAndRestore(t *testing.T) {
+	s, f, st := newServer(t, 3)
+	f.slots[0] = fakeRecEmail("old1", 1, "x")
+	f.slots[1] = fakeRecEmail("old2", 2, "x")
+	f.slots[2] = fakeRecEmail("old3", 3, "o3@x.org")
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.ImportRegmaild([]byte("E old1 o1@x.org\nE ghost g@x.org\n" +
+		"V old2 2 1 50 o2@x.org\nV old2 99 1 60 wrong@x.org\nV old3 3 2 70 886900000000\nbad\n"))
+	if err != nil || out != "emails 1 verifications 2 existing 0 unknown 2 bad 1\n" {
+		t.Fatalf("import %q %v", out, err)
+	}
+	if out2, err := s.ImportRegmaild([]byte("E old1 o1@x.org\nV old2 2 1 50 o2@x.org\n")); err != nil ||
+		out2 != "emails 0 verifications 0 existing 2 unknown 0 bad 0\n" {
+		t.Fatalf("reimport %q %v", out2, err)
+	}
+	// Of accounts gone before the upgrade: free.
+	for _, e := range []string{"g@x.org", "wrong@x.org"} {
+		if _, found, _ := st.EmailOwner(e); found {
+			t.Fatalf("%s of nobody kept", e)
+		}
+	}
+	if vs, _ := st.Verifications(3); len(vs) != 1 || vs[0].Method != store.MethodSMS || vs[0].Time != 70 {
+		t.Fatalf("old3 verifications %+v", vs)
+	}
+
+	no, _ := s.NoEmail()
+	if string(no) != "1 old1 1\n2 old2 2\n" {
+		t.Fatalf("no email %q", no)
+	}
+	if out, _ := s.RestoreEmails([]byte("1 -\n2 -\n3 -\n"), true); out != "restored 2 none 0 taken 0 skipped 1\n" {
+		t.Fatalf("dry %q", out)
+	}
+	if no2, _ := s.NoEmail(); string(no2) != string(no) {
+		t.Fatal("dry run changed")
+	}
+	if out, _ := s.RestoreEmails([]byte("1 -\n2 -\n3 -\n"), false); out != "restored 2 none 0 taken 0 skipped 1\n" {
+		t.Fatalf("restore %q", out)
+	}
+	for id, want := range map[uint32]string{1: "o1@x.org", 2: "o2@x.org"} {
+		if got := string(f.reg[id].Email); got != want {
+			t.Fatalf("#%d email %q", id, got)
+		}
+	}
+	// From old records: never over an email, nor another's.
+	if out, _ := s.RestoreEmails([]byte("3 other@x.org\n"), false); out != "restored 0 none 0 taken 0 skipped 1\n" {
+		t.Fatalf("over one %q", out)
+	}
+	if out, _ := s.RestoreEmails([]byte("2 o1@x.org\n"), true); out != "restored 0 none 0 taken 1 skipped 0\n" {
+		t.Fatalf("over one %q", out)
+	}
+}

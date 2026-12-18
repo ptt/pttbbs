@@ -13,52 +13,6 @@
 #endif
 
 ///////////////////////////////////////////////////////////////////////
-// Register E-Mail Database Daemon (regmaild)
-
-#ifndef REGMAILD_ADDR
-#define REGMAILD_ADDR   ":5131"
-#endif
-
-enum {
-    REGMAILDB_REQ_COUNT = 1,
-    REGMAILDB_REQ_SET,
-    REGCHECK_REQ_AMBIGUOUS,
-    VERIFYDB_MESSAGE,
-};
-
-typedef struct
-{
-    size_t cb;
-    int  operation;
-    char userid   [IDLEN+1];
-    char email    [EMAILSZ];
-}   regmaildb_req;
-
-#define VERIFYDB_VKEY_SIZE (160)
-
-// verifydb status codes.
-#define VERIFYDB_OK (0)
-#define VERIFYDB_ERROR (-1)
-
-// verifydb vmethod keys. Data persisted to database. Do not change value.
-typedef enum {
-    VMETHOD_UNSET = 0,
-    VMETHOD_EMAIL = 1,
-    VMETHOD_SMS = 2
-} verifydb_vmethod_t;
-
-// Request header just to calculate offsets.
-typedef struct {
-    size_t cb;
-    int operation;
-} regmaildb_req_header;
-
-typedef struct {
-    regmaildb_req_header header;
-    char message[0];
-} verifydb_message_t;
-
-///////////////////////////////////////////////////////////////////////
 // Login Daemon (logind)
 
 // Program name of the client (User-Agent or SSH identification string), at

@@ -983,10 +983,8 @@ static const menuitem_t adminlist[] = {
     IF_ENABLED(CONFIG_REPORT_CONTENT,
     {psb_site_reports,
 	PERM_SYSOP|PERM_POLICE|PERM_POLICE_MAN, "Complaints    站規檢舉"},)
-#ifdef USE_VERIFYDB
     {verifydb_admin_search_display,
 	PERM_ACCOUNTS,			"Verify Search  搜尋認證資料庫"},
-#endif
     {NULL, 0, NULL}
 };
 

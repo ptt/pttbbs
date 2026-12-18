@@ -11,8 +11,6 @@ void u_sms_verification();
 
 #include "flatbuffers/flatbuffers.h"
 #include "register_sms.fbs.h"
-#include "verifydb.fbs.h"
-#include "verifydb.h"
 
 #define FN_SMS_AGREEMENT "etc/reg.sms.notes"
 
@@ -37,14 +35,24 @@ constexpr int kCooldownDays = SMS_COOLDOWN_DAYS;
 struct UserRef {
   std::string userid;
   int64_t generation;
+  uint32_t person;
 
   static UserRef Current() {
     UserRef uref;
     uref.userid = cuser.userid;
     uref.generation = time4_to_time(cuser.firstlogin);
+    uref.person = (uint32_t)usernum;
     return uref;
   }
 };
+
+// Whether a phone was verified by any account (even a deleted one): 1, 0,
+// or -1 if that cannot be told.
+int PhoneUsed(const std::string &phone) {
+  person_verification_t v[1];
+  int n = person_svc_verified_by(VMETHOD_SMS, phone.c_str(), v, 1);
+  return n < 0 ? -1 : n > 0;
+}
 
 // Validates a Taiwan mobile phone number in local format (e.g. 0912345678), and
 // returns the E.164 format (e.g. 886912345678). Note that the returned number
@@ -203,16 +211,14 @@ bool SmsValidation::InputPhone() {
       continue;
     }
 
-    // Check DB if it's already used.
-    Bytes buf;
-    const VerifyDb::GetReply *reply;
-    if (!verifydb_getverify(VMETHOD_SMS, fullphone.c_str(), &buf, &reply) ||
-        !reply->ok() || !reply->entry()) {
+    // Check if it's already used.
+    int used = PhoneUsed(fullphone);
+    if (used < 0) {
       REGISTER_SMS_LOG("VERIFYDB_FAILED_CONN", "%s", fullphone.c_str());
       vmsg("認證系統無法使用，請稍候再試。");
       return false;
     }
-    if (reply->entry()->size() > 0) {
+    if (used) {
       REGISTER_SMS_LOG("PHONE_USED", "%s", fullphone.c_str());
       vmsg("此號碼已被使用過了！");
       continue;
@@ -228,23 +234,21 @@ bool SmsValidation::CompleteVerification() {
 
   REGISTER_SMS_LOG("BEGIN_VERIFY_WRITE", "%s", phone_.c_str());
 
-  // Check DB if it's already used.
-  Bytes buf;
-  const VerifyDb::GetReply *reply;
-  if (!verifydb_getverify(VMETHOD_SMS, phone_.c_str(), &buf, &reply) ||
-      !reply->ok() || !reply->entry()) {
+  // Check if it's already used.
+  int used = PhoneUsed(phone_);
+  if (used < 0) {
     REGISTER_SMS_LOG("VERIFYDB_FAILED_CONN", "%s", phone_.c_str());
     vmsg("認證系統無法使用，請稍候再試。");
     return false;
   }
-  if (reply->entry()->size() > 0) {
+  if (used) {
     REGISTER_SMS_LOG("VERIFYDB_FAILED_DUP", "%s", phone_.c_str());
     vmsg("一個號碼只能認證一個帳號喔！");
     return false;
   }
   // Write to DB.
-  if (verifydb_set(uref_.userid.c_str(), uref_.generation, VMETHOD_SMS,
-                   phone_.c_str(), 0) != 0) {
+  if (person_svc_verify_set(uref_.person, VMETHOD_SMS, phone_.c_str(), 0) !=
+      0) {
     REGISTER_SMS_LOG("VERIFYDB_WRITE_FAILED", "%s", phone_.c_str());
     vmsg("認證系統無法寫入，請稍候再試。");
     return false;
@@ -339,9 +343,7 @@ bool SmsValidation::InsertSession() {
 }
 
 void SmsValidation::Run() {
-  if (!verifydb_check_vmethod_unused(cuser.userid,
-                                     time4_to_time(cuser.firstlogin),
-                                     VMETHOD_SMS))
+  if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_SMS))
     return;
   if (cuser.userlevel & PERM_NOREGCODE) {
     vmsg("您不被允許使用認證碼認證。");

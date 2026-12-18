@@ -19,6 +19,7 @@ import (
 
 	"pttbbs/person/client"
 	"pttbbs/person/daemon"
+	"pttbbs/person/regmaild"
 	"pttbbs/svcctl"
 )
 
@@ -37,6 +38,15 @@ commands:
   email <address>      the accounts that ever verified the email
   block-emails <file>  blocks the emails of the A lines of etc/banemail
                        (those verified stay their accounts')
+  import-regmaild [file]
+                       imports regmaild's emaildb and verifydb, once
+                       (default: $BBSHOME/emaildb.db)
+  restore-emails [-n] [backup...]
+                       gives back contact emails to the accounts without
+                       one: those they verified, then those of the same
+                       account in old .PASSWDS (newest first); -n: count
+  verifications <userid>
+                       how the account verified itself (method time key)
   backup [name]        Pebble checkpoint of core/ (and legacy_slots) under
                        db/person.db/backup/
   daily-backup [flags] [name]
@@ -129,6 +139,28 @@ func main() {
 				}
 			}
 			out = fmt.Appendf(nil, "%d emails, %d newly blocked", len(emails), added)
+		}
+	case "import-regmaild":
+		if len(args) > 2 {
+			usage()
+		}
+		path := regmaild.Path(*bbsHome)
+		if len(args) == 2 {
+			path = args[1]
+		}
+		out, err = c.importRegmaild(path)
+	case "restore-emails":
+		dry, files := false, args[1:]
+		if len(files) > 0 && files[0] == "-n" {
+			dry, files = true, files[1:]
+		}
+		out, err = c.restoreEmails(dry, files)
+	case "verifications":
+		if len(args) != 2 {
+			usage()
+		}
+		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
+			out, err = c.call(fmt.Sprintf("VERIFICATIONS %s\n", out), 5*time.Second)
 		}
 	case "login":
 		if len(args) != 2 && len(args) != 3 {

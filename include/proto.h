@@ -332,15 +332,6 @@ void auto_backup(void);
 void restore_backup(void);
 const char *ask_tmpbuf(int y) EXCLUDES_ABORT_BLOCK;
 
-/* emaildb */
-#ifdef USE_EMAILDB
-int emaildb_check_email (const char *userid, const char *email);
-int emaildb_update_email(const char *userid, const char *email);
-#endif
-#ifdef USE_REGCHECKD
-int regcheck_ambiguous_userid_exist(const char *userid);
-#endif
-
 /* fav */
 void fav_set_old_folder(fav_t *fp);
 int get_data_number(fav_t *fp);
@@ -1104,23 +1095,10 @@ int u_editsig(void);
 int u_cloak(void);
 int u_list(void);
 
-/* verifydb */
-#ifdef USE_VERIFYDB
-int verifydb_count_by_verify(int32_t vmethod, const char *vkey,
-    int *count_self, int *count_other);
-int verifydb_set(const char *userid, int64_t generation,
-    int32_t vmethod, const char *vkey, int64_t timestamp);
-int verifydb_change_userid(const char *from_userid, const char *to_userid,
-    int64_t generation);
-bool verifydb_check_vmethod_unused(const char *userid, int64_t generation,
-                                   int32_t vmethod);
+/* verify */
+bool verifydb_check_vmethod_unused(uint32_t person, int32_t vmethod);
 void verify_info(const userec_t *u, int adminmode);
-int verifydb_admin_search_display();
-
-# ifndef USE_MBBSD_CXX
-#   error "USE_VERIFYDB requires USE_MBBSD_CXX"
-# endif
-#endif
+int verifydb_admin_search_display(void);
 
 /* vote */
 void b_suckinfile(FILE *fp, const char *fname);

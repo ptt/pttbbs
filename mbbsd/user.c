@@ -859,7 +859,6 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
     int mail_exempt_changed = 0;
     int pw_changed = 0;
     int new_mail_exempt = 0;
-    bool update_emaildb = false;
     int tokill = 0;
     char kill_reason[STRLEN] = "";
     int changefrom = 0;
@@ -1312,13 +1311,9 @@ prompt_again:
 	    } else if (searchuser(genbuf, NULL)) {
 		outs("錯誤! 已經有同樣 ID 的使用者\n");
 		fail++;
-#if IS_ENABLED(CONFIG_CHECK_AMBIGUOUS_USERID) && defined(USE_REGCHECKD)
-	    } else if ( regcheck_ambiguous_userid_exist(genbuf) > 0 &&
-			vans("此代號過於近似它人帳號，"
-                             "確定使用者沒有要幹壞事嗎? [y/N] ") != 'y')
-	    {
-		    fail++;
-#endif
+	    } else if (person_svc_name_available(genbuf, (uint32_t)unum) == 2) {
+		outs("錯誤! 此代號過於近似它人帳號\n");
+		fail++;
 	    } else
 		STRLCPY(x.userid, genbuf);
 	}
@@ -1337,11 +1332,7 @@ prompt_again:
         return;
 
     case 'v':
-#ifdef USE_VERIFYDB
 	verify_info(&x, adminmode);
-#else
-	vmsg("本站目前無開放此功能。");
-#endif
 	return;
 
     default:
@@ -1397,9 +1388,6 @@ prompt_again:
 	    if (err != BOF_OK)
 		vmsgf("rename: %s (see usies)", bof_error_name(err));
 	}
-	// Do this later.
-	update_emaildb = true;
-
 	// log change for security reasons.
 	AUTO_STR(title, "變更ID: %s -> %s (站長: %s)",
 		 orig_uid, x.userid, cuser.userid);
@@ -1551,13 +1539,6 @@ prompt_again:
 
     if (adminmode)
 	kick_all(x.userid);
-
-    if (update_emaildb) {
-#ifdef USE_VERIFYDB
-	// Best effort, errors ignored. We can't rollback.
-	verifydb_change_userid(orig_uid, x.userid, time4_to_time(x.firstlogin));
-#endif
-    }
 }
 
 int

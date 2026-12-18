@@ -16,6 +16,38 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Take over regmaild
+
+**person: 拿掉 regmaild，emaildb、相似 ID 檢查、verifydb 改由 person.svc 保存**
+
+regmaild 用 userid 另外記的三樣帳號資料改由 person.svc 以 person ID 保存：註冊驗證過的信箱
+（emaildb，由前一則的信箱規則取代，`EMAILDB_LIMIT` 拿掉，要相同上限請設 `email-max-accounts`）、相似 ID 檢查
+（regcheck）、帳號的認證紀錄（verifydb）。`daemon/regmaild` 刪掉了。
+
+```bash
+# 1. pttbbs.conf 刪掉 USE_EMAILDB、USE_REGCHECKD、USE_VERIFYDB、NO_CHECK_AMBIGUOUS_USERID
+#    （留著會編譯失敗）；EMAILDB_LIMIT 不再有作用，也可以刪掉。
+# 2. 換上新程式。person.svc 第一次啟動時會自動建相似 ID 的索引（200 萬個名字，數秒）。
+# 3. person.svc 跑著時匯入 regmaild 的資料一次（$BBSHOME/emaildb.db；PTT2 約 49 萬筆，數十秒）：
+bin/person.ctl import-regmaild emaildb.db
+# 4. 停掉 regmaild，從 crontab、開機腳本拿掉；emaildb.db 可以留著備查。
+# 5.（選用）補回被註冊單清成 x 的聯絡信箱：先 -n 看數量，再實際執行；
+#    可以加上舊的 .PASSWDS 備份（新的在前），找同一個帳號（userid 與註冊時間）當時的信箱。
+bin/person.ctl restore-emails -n
+bin/person.ctl restore-emails [PASSWDS.NEW ...]
+```
+
+> - 相似 ID：規則和 regmaild 一樣（0/O/o、1/I/i/L/l、5/S/s、2/Z/z，不分大小寫），但也比對已刪除
+>   帳號用過的名字，即時生效；改 ID 也一樣，站長也不能強制改成相似的 ID。
+> - 認證紀錄以 person ID 記，改 ID 不用再同步。站長的認證資料查詢、依信箱搜尋改用 C 寫，
+>   每個站都有；`/recover`（`USE_VERIFYDB_ACCOUNT_RECOVERY`）與 SMS 認證仍要 `USE_MBBSD_CXX`。
+> - 匯入時對不到帳號的資料（升級前就已刪除或清掉的帳號，或 ID 被別人重新註冊而分不出來）：直接略過，
+>   信箱釋出（舊 regmaild 本來就不理會這些）。
+> - restore-emails 只補 email 是 `x` 或空白的帳號，不覆蓋現有信箱、不拿別人的信箱。PTT1 約 36.5 萬、
+>   PTT2 約 14 萬個帳號是 `x` 或空白；PTT2 最近 30 天上站而沒有信箱的 2,865 人中，約兩成可以從
+>   emaildb、verifydb 補回。
+
+---
 ## feat(person): Limit the accounts of an email
 
 **person: 一個信箱可驗證的帳號數由站方設定（預設 1），被刪帳號的信箱封鎖**

@@ -1,2 +1,0 @@
-libflatbuffers-dev
-flatbuffers-compiler

@@ -525,15 +525,13 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	taken, err := s.NameTaken(name, 0)
-	if !history {
-		var id uint32
-		id, err = s.ByName(name)
-		taken = id != 0
-	}
-	if err != nil {
+	if history {
+		if err := s.NameRefused(name, 0); err != nil {
+			return nil, err
+		}
+	} else if id, err := s.ByName(name); err != nil {
 		return nil, err
-	} else if taken {
+	} else if id != 0 {
 		return nil, ErrNameTaken
 	}
 	if err := s.EmailAvailable(email, 0); err != nil {
@@ -559,6 +557,7 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 		since = p.Published
 	}
 	b.Set(histKey(name, id), histValue(since, 0), nil)
+	b.Set(skelKey(name, id), nil, nil)
 	if rec != nil {
 		b.Set(idKey('l', id), append([]byte{localVersion}, rec...), nil)
 	}
@@ -639,6 +638,7 @@ func (s *Store) Abandon(id uint32) error {
 		b.Delete(nameKey('n', p.Name), nil)
 	}
 	b.Delete(histKey(p.Name, id), nil)
+	b.Delete(skelKey(p.Name, id), nil)
 	b.Delete(idKey('l', id), nil)
 	return b.Commit(pebble.Sync)
 }
@@ -660,14 +660,13 @@ func (s *Store) Rename(id uint32, to string) (*Person, error) {
 	if p.Deleted != 0 {
 		return nil, ErrDeleted
 	}
-	if taken, err := s.NameTaken(to, id); err != nil {
+	if err := s.NameRefused(to, id); err != nil {
 		return nil, err
-	} else if taken {
-		return nil, ErrNameTaken
 	}
 	b := s.db.NewBatch()
 	defer b.Close()
 	b.Delete(nameKey('n', p.Name), nil)
+	b.Set(skelKey(to, id), nil, nil)
 	now := s.now().Unix()
 	if !strings.EqualFold(p.Name, to) {
 		s.endName(b, p.Name, id, now)
