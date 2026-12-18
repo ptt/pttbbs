@@ -45,6 +45,7 @@ func main() {
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
 	mailer := flag.String("mailer", "", "socket of mailer.svc (default: $BBSHOME/run/mailer.svc.out.sock)")
+	person := flag.String("person", "", "socket of person.svc (default: $BBSHOME/run/person.svc.sock)")
 	codeTTL := flag.Duration("code-ttl", time.Hour, "how long a code is good")
 	sends := flag.Int("sends", 5, "mails at most for one code")
 	tries := flag.Int("tries", 10, "wrong codes at most for one code")
@@ -85,7 +86,11 @@ func main() {
 	if *mailer == "" {
 		*mailer = daemon.MailerSocket(*bbsHome)
 	}
+	if *person == "" {
+		*person = filepath.Join(*bbsHome, "run", "person.svc.sock")
+	}
 	srv := daemon.NewServer(daemon.MailerSVC(*bbsHome, *mailer, bbs.BBSEName()))
+	srv.Accounts = daemon.PersonAccounts(*person)
 	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
 	if *requireMX {
 		srv.MX = (&daemon.MXChecker{Lookup: daemon.NewResolverLookup(*dnsAddr)}).HasMX

@@ -218,7 +218,12 @@ const char *register_svc_last_error(void);
 int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
                             const char *email, char *ticket, size_t ticketsz);
 int register_svc_email_resend(const char *ticket);
-int register_svc_email_check(const char *ticket, const char *code);
+int register_svc_email_check(const char *ticket, const char *code, uint32_t *person);
+/* /recover: a code for a new password, mailed only if the account verified
+ * the email (the reply is the same either way); the IDs of an email. */
+int register_svc_recover_send(const char *userid, const char *email, const char *ip,
+                              char *ticket, size_t ticketsz);
+int register_svc_forgot_id(const char *email, const char *ip);
 #define REGISTER_TICKET_SIZE (64)
 
 /* person.svc: -1 with person_svc_last_error() (a Lemmy error name). */

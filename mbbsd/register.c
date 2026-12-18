@@ -455,7 +455,7 @@ email_code_loop(const char *ticket, const char *email)
 		vmsg("寄送次數過多，請稍後再試。");
 		continue;
 	    }
-	} else if (register_svc_email_check(ticket, incode) == 0) {
+	} else if (register_svc_email_check(ticket, incode, NULL) == 0) {
 	    break;
 	} else if (!strcmp(register_svc_last_error(), "bbs_wrong_code")) {
 	    vmsg("認證碼錯誤");

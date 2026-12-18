@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Move /recover into register.svc
+
+**register: `/recover` 改由 register.svc 比對信箱，並可以用信箱找回 ID**
+
+`/recover` 改由 register.svc 判斷，每個站都有（`USE_VERIFYDB_ACCOUNT_RECOVERY` 已移除）：帳號驗證過這個信箱（目前或以前的）、
+且沒被刪除，才寄出重設密碼的認證碼；不論有沒有對上，畫面與等待時間都一樣，認證碼錯 3 次作廢。新增
+「忘記帳號 ID」：輸入信箱，把以它為聯絡信箱的 ID 寄過去。畫面改寫成 C（`mbbsd/recover.c`），
+`/recover` 不再需要 `USE_MBBSD_CXX`。
+
+> - 認證信改用 `etc/recovermail`（重設密碼）與 `etc/forgotidmail`（找回 ID，沒有這個檔時用英文的
+>   預設內文），標題是英文（`BBSENAME`）。
+> - 寄送次數和 register.svc 的其他認證碼一起算（同一個信箱、同一個 IP 每小時的上限）。
+
+---
 ## feat(person): Lock accounts not used for long
 
 **person: 久未使用的帳號變成「閒置」，要用聯絡信箱收認證碼才能再用**
