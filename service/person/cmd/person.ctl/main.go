@@ -35,6 +35,8 @@ commands:
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
   history <userid>     who had userid when, why deleted, and the emails
+  inactive <userid>    whether the account is inactive (not used for long)
+  unlock <userid>      makes an inactive account active again
   email <address>      the accounts that ever verified the email
   block-emails <file>  blocks the emails of the A lines of etc/banemail
                        (those verified stay their accounts')
@@ -112,6 +114,21 @@ func main() {
 				err = errors.New("no such account")
 			} else {
 				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
+			}
+		}
+	case "inactive", "unlock":
+		if len(args) != 2 {
+			usage()
+		}
+		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
+			if string(out) == "0" {
+				err = errors.New("no such account")
+			} else if args[0] == "unlock" {
+				_, err = c.call(fmt.Sprintf("UNLOCK %s person.ctl\n", out), 5*time.Second)
+				out = []byte("unlocked")
+			} else {
+				out, err = c.call(fmt.Sprintf("INACTIVE %s\n", out), 5*time.Second)
+				out = []byte(map[string]string{"0": "active", "1": "inactive"}[string(out)])
 			}
 		}
 	case "history":

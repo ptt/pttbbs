@@ -25,9 +25,9 @@ then `OK <n>\n` and n bytes, or `ERR <reason>\n`.
 | `EMAIL_CHECK <ticket> <n>` + code | `<purpose> <person> <email>` |
 
 Purposes: `register` (a new account), `contact` (changing the contact
-email), `verify` (registering an account by email), `confirm` (the
-contact email now, before an account without 2FA sets a new one). A
-ticket is good for
+email), `verify` (registering an account by email), `unlock` (an inactive
+account, to its contact email), `confirm` (the contact email now, before
+an account without 2FA sets a new one). A ticket is good for
 `code-ttl`, `sends` mails and `tries` wrong codes; it is dropped once
 checked. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
 `ip-hourly-max`), `bbs_code_expired`, `bbs_wrong_code`,

@@ -212,7 +212,7 @@ void userec_copy_settings(userec_t *dst, const userec_t *src);
 void userec_copy_counters(userec_t *dst, const userec_t *src);
 void userec_mem_to_storage(userec_t *u);
 /* register.svc: the codes mailed to verify an email (purpose: register,
- * contact, verify or confirm). -1 with register_svc_last_error(), e.g.
+ * contact, verify, unlock or confirm). -1 with register_svc_last_error(), e.g.
  * bbs_wrong_code, bbs_code_expired, bbs_too_many_tries, bbs_rate_limited. */
 const char *register_svc_last_error(void);
 int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
@@ -327,6 +327,10 @@ int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
 // 0: no account but person_id (0: none) has or had userid; 1: taken;
 // 2: looks like another's (1/l, 0/O, ...); -1.
 int  person_svc_name_available(const char *userid, uint32_t person_id);
+/* 1 if the account is inactive (not used for long: unlock by a code to its
+ * email, or a sysop), 0 if not, -1 if it cannot be told. */
+int  person_svc_inactive(uint32_t person_id);
+int  person_svc_unlock(uint32_t person_id, const char *by);
 // 0: account person_id (0: a new one) may verify email; 1: another's;
 // 2: blocked; -1.
 int  person_svc_email_available(const char *email, uint32_t person_id);

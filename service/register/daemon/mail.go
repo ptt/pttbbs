@@ -24,6 +24,7 @@ var templates = map[string]string{
 	"register": "etc/registermail",
 	"contact":  "etc/registermail",
 	"verify":   "etc/registermail",
+	"unlock":   "etc/registermail",
 	"confirm":  "etc/registermail",
 }
 

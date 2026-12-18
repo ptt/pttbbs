@@ -155,6 +155,12 @@ func (s *Server) Login(l Login) (string, error) {
 		return "", errTOTPRequired
 	}
 	s.sess.SetFailures(p.ID, store.Failures{})
+	// The web cannot unlock yet: the BBS asks for a code to the email.
+	if in, err := s.Inactive(p.ID); err != nil {
+		return "", err
+	} else if in {
+		return "", errInactive
+	}
 	token, err := jwt.Sign(s.JWTKey, p.ID, s.Issuer, now.Unix())
 	if err != nil {
 		return "", err
@@ -320,7 +326,7 @@ func (s *Server) handleLogin(f []string, r *bufio.Reader, w io.Writer) bool {
 
 func loginReason(err error) string {
 	for _, e := range []error{errIncorrectLogin, errMissingTOTP, errIncorrectTOTP, errSiteBan,
-		errLocked, errTOTPRequired, errNotLoggedIn} {
+		errLocked, errTOTPRequired, errNotLoggedIn, errInactive} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}

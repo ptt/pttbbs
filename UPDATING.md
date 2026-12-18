@@ -16,6 +16,23 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Lock accounts not used for long
+
+**person: 久未使用的帳號變成「閒置」，要用聯絡信箱收認證碼才能再用**
+
+帳號不再過期，改為閒置：未認證 30 天、已認證 180 天起（登入天次超過 365 後每 10 天次加 1 天，
+最多 365 天）沒有登入的帳號，登入時除了密碼，還要輸入寄到聯絡信箱的認證碼（register.svc），
+通過後恢復正常。舊密碼外洩時，沒有那個信箱也進不來。
+
+> - 設定在 `etc/person.svc.conf`：`inactive-unreg-days`、`inactive-days`、`inactive-max-days`
+>   （0：不閒置）。
+> - 升級後第一次開站時，最後登入超過門檻的帳號立刻就是閒置的（PTT1 試算：已認證帳號約 52.8 萬個）。
+> - 沒有聯絡信箱、且升級後還沒登入過的帳號不算閒置（下次登入時本來就要先設定信箱）。其他沒有
+>   信箱的閒置帳號只能由站長解除：`bin/person.ctl unlock <userid>`；`person.ctl inactive <userid>`
+>   查詢。PERM_XEMPT 與 guest 不會閒置。
+> - web 登入遇到閒置帳號回 `bbs_account_inactive`（要先從 BBS 解除）。
+
+---
 ## feat(person): Let sysops decide on renamed IDs
 
 **person: 站長改 ID 時可以允許相似 ID，也可以釋出舊 ID**

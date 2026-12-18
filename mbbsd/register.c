@@ -1018,11 +1018,54 @@ confirm_current_email(void)
     return email_code_loop(ticket, shown) == REGISTER_OK ? 0 : -1;
 }
 
+// An inactive account (not used for long) goes on only with a code mailed
+// to its contact email, so that an old password alone is not enough.
+static void
+unlock_inactive_account(void)
+{
+    char ticket[REGISTER_TICKET_SIZE], shown[EMAILSZ];
+    const char *at = strchr(cuser.email, '@');
+
+    clear();
+    vs_hdr("閒置帳號");
+    move(2, 0);
+    outs("此帳號已經很久沒有使用，成為閒置帳號。\n"
+	 "為了確認是您本人，請用聯絡信箱收取認證碼後才能繼續使用。\n\n");
+    if (!is_valid_email(cuser.email) || !at) {
+	outs("此帳號沒有聯絡信箱，請聯絡站長解除閒置。\n");
+	pressanykey();
+	exit(0);
+    }
+    snprintf(shown, sizeof(shown), "%.2s***%s", cuser.email, at);
+    prints("認證碼將寄到您的聯絡信箱: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
+    if (vans("要寄送認證碼嗎？[Y/n] ") == 'n')
+	exit(0);
+    if (register_svc_email_send("unlock", (uint32_t)usernum, fromhost,
+				cuser.email, ticket, sizeof(ticket)) < 0) {
+	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
+	    vmsg("寄送次數過多，請稍後再試。");
+	else
+	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	exit(0);
+    }
+    if (email_code_loop(ticket, shown) != REGISTER_OK)
+	exit(0);
+    if (person_svc_unlock((uint32_t)usernum, "email") < 0) {
+	vmsg("系統錯誤，請稍後再試。");
+	exit(0);
+    }
+    log_user_security(cuser.userid, "%s (Unlock) by email\n", fromhost);
+    vmsg("已解除閒置，歡迎回來。");
+}
+
 void
 check_register(void)
 {
     char fn[PATHLEN];
     int ret GCC_UNUSED = 0;
+
+    if (person_svc_inactive((uint32_t)usernum) == 1)
+	unlock_inactive_account();
 
     // A contact email is required to log in; new accounts always have one.
     if (!is_valid_email(cuser.email)) {
