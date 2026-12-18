@@ -53,6 +53,12 @@ func main() {
 	ipHourly := flag.Int("ip-hourly-max", 30, "mails an hour asked from one IP (0: no limit)")
 	requireMX := flag.Bool("require-mx", true, "mail no code to an email whose domain has no MX record")
 	dnsAddr := flag.String("dns", "", "host:port of the DNS server for require-mx (default: the system's)")
+	smsAddr := flag.String("sms-insert-addr", "", "host:port of the SMS service (SMS_INSERT_SERVER_ADDR); none: no SMS")
+	smsHost := flag.String("sms-insert-host", "", "Host header for the SMS service (default: sms-insert-addr)")
+	smsURI := flag.String("sms-insert-uri", "/sms/insert", "path of the SMS service")
+	smsSecret := flag.String("sms-insert-secret", "", "secret for the SMS service")
+	smsTTL := flag.Duration("sms-code-ttl", 15*time.Minute, "how long an SMS code is good")
+	smsCooldown := flag.Duration("sms-cooldown", 3*24*time.Hour, "one SMS try per account each")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
 	if *bbsHome == "" {
@@ -94,6 +100,15 @@ func main() {
 	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
 	if *requireMX {
 		srv.MX = (&daemon.MXChecker{Lookup: daemon.NewResolverLookup(*dnsAddr)}).HasMX
+	}
+	if *smsAddr != "" {
+		if *smsHost == "" {
+			*smsHost = *smsAddr
+		}
+		srv.SMS = daemon.SMS{Dir: filepath.Join(*bbsHome, "db", "register.db", "sms"),
+			CodeTTL: *smsTTL, Cooldown: *smsCooldown,
+			Insert: daemon.SMSInsert(*smsAddr, *smsHost, *smsURI, *smsSecret),
+			Used:   daemon.PersonPhoneUsed(*person), Record: daemon.PersonRecordPhone(*person)}
 	}
 	srv.CodeTTL, srv.Sends, srv.Tries = *codeTTL, *sends, *tries
 	srv.EmailHourly, srv.IPHourly, srv.Verbose = *emailHourly, *ipHourly, *verbose || *debug

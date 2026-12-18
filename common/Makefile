@@ -3,10 +3,6 @@ include $(SRCROOT)/pttbbs.mk
 
 SUBDIRS:=	bbs osdep sys
 
-ifneq ($(strip $(USE_MBBSD_CXX)),)
-SUBDIRS+=	fbs
-endif
-
 .PHONY: all clean install $(SUBDIRS)
 
 all: $(SUBDIRS)

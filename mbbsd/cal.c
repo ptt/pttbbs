@@ -835,9 +835,6 @@ p_sysinfo(void)
 	    outs(" CONFIG_CRITICAL_MEMORY");
 	if (IS_ENABLED(CONFIG_FROMD))
 	    outs(" CONFIG_FROMD");
-#ifdef USE_MBBSD_CXX
-	outs(" CXX");
-#endif
     }
     pressanykey();
     return 0;

@@ -13,7 +13,7 @@
 //	EMAIL_SEND <purpose> <person> <ip> <n>\n<email>  -> <ticket>
 //	EMAIL_RESEND <ticket>                            -> <sends>
 //	EMAIL_CHECK <ticket> <n>\n<code>                 -> <purpose> <person> <email>
-//	RECOVER_SEND, FORGOT_ID: see recover.go
+//	RECOVER_SEND, FORGOT_ID: see recover.go; SMS_*: see sms.go
 //
 // A ticket holds one code for one email, for CodeTTL; it is dropped once
 // checked, or after Tries wrong codes. Codes live in memory only: a restart
@@ -87,6 +87,7 @@ type Server struct {
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Mail        Mailer
 	Accounts    func(email string) ([]Account, error) // person.svc
+	SMS         SMS                                   // Insert nil: no SMS
 	Disposable  func(email string) bool               // a throwaway email (nil: none)
 	MX          func(email string) bool               // its domain takes mail (nil: not checked)
 	Delay       func()                                // nil: 5 to 10 seconds
@@ -94,6 +95,7 @@ type Server struct {
 	Verbose     bool
 
 	mu      sync.Mutex
+	smsMu   sync.Mutex // the SMS state files
 	tickets map[string]*ticket
 	byEmail map[string][]time.Time
 	byIP    map[string][]time.Time
@@ -309,7 +311,8 @@ func (s *Server) Metrics() string {
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
 	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_unlock",
 		"send_recover", "send_confirm", "checked_register", "checked_contact", "checked_verify",
-		"checked_unlock", "checked_recover", "checked_confirm", "forgot_id", "wrong_code", "rate_limited", "disposable", "no_mx"} {
+		"checked_unlock", "checked_recover", "checked_confirm", "forgot_id", "send_sms", "checked_sms",
+		"wrong_code", "rate_limited", "disposable", "no_mx"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -374,7 +377,7 @@ func reply(w io.Writer, payload string) { fmt.Fprintf(w, "OK %d\n%s", len(payloa
 
 func replyErr(w io.Writer, err error) {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
-		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX} {
+		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX, ErrBadPhone, ErrPhoneUsed, ErrSMSPending, ErrSMSFailed, ErrNoSMS} {
 		if errors.Is(err, e) {
 			fmt.Fprintf(w, "ERR %s\n", e)
 			return
@@ -451,6 +454,44 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, "")
+	case len(f) == 2 && f[0] == "SMS_STATUS":
+		person, err := strconv.ParseUint(f[1], 10, 32)
+		if err != nil {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		st, err := s.SMSStatus(uint32(person))
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		reply(w, st)
+	case len(f) == 4 && f[0] == "SMS_SEND":
+		person, err := strconv.ParseUint(f[1], 10, 32)
+		phone, ok := readPayload(r, f[3])
+		if err != nil || !ok {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		session, err := s.SMSSend(uint32(person), f[2], phone)
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		reply(w, session)
+	case len(f) == 3 && f[0] == "SMS_CHECK":
+		person, err := strconv.ParseUint(f[1], 10, 32)
+		code, ok := readPayload(r, f[2])
+		if err != nil || !ok {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		phone, err := s.SMSCheck(uint32(person), code)
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		reply(w, phone)
 	case len(f) == 2 && f[0] == "EMAIL_RESEND":
 		n, err := s.Resend(f[1])
 		if err != nil {
