@@ -370,13 +370,13 @@ test_board_links(void)
         .name = "lead",
         .id = 10,
         .bbs_local_user = 10,
-        .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_LEAD,
+        .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_GROUP_LEAD,
     };
     bof_person_t op_p = {
         .name = "op",
         .id = 11,
         .bbs_local_user = 11,
-        .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_GROUP_OP,
+        .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_GROUP_OP,
     };
     bof_actor_t lead = { .name = "lead", .bbs_person = &lead_p };
     bof_actor_t op = { .name = "op", .bbs_person = &op_p };

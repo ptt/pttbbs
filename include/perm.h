@@ -8,7 +8,7 @@
 #define PERM_CHAT         000000000002 /* 進入聊天室     */
 #define PERM_PAGE         000000000004 /* 找人聊天       */
 #define PERM_POST         000000000010 /* 發表文章       */
-#define PERM_LOGINOK      000000000020 /* 帳號已認證     */
+#define PERM_ACCEPTED     000000000020 /* 帳號已認證     */
 #define PERM_MAILLIMIT    000000000040 /* 信件無上限     */
 #define PERM_CLOAK        000000000100 /* 目前隱形中     */
 #define PERM_SEECLOAK     000000000200 /* 看見忍者       */
@@ -47,23 +47,23 @@
 #define PERM_LOGINCLOAK (PERM_SYSOP | PERM_ACCOUNTS)
 /* A site admin (Lemmy's local_user.admin), see util/addadmin.c. */
 #define PERM_SITE_ADMIN (PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | \
-                         PERM_LOGINOK | PERM_MAILLIMIT | PERM_CLOAK |     \
+                         PERM_ACCEPTED | PERM_MAILLIMIT | PERM_CLOAK |     \
                          PERM_SEECLOAK | PERM_XEMPT | PERM_SYSOPHIDE |    \
                          PERM_BM | PERM_ACCOUNTS | PERM_CHATROOM |        \
                          PERM_BOARDS | PERM_SYSOP | PERM_BBSADM)
 /* What taking an admin away removes: not what every user has. */
 #define PERM_ADMIN_ONLY (PERM_SITE_ADMIN & ~(PERM_DEFAULT | PERM_POST |     \
-                                             PERM_LOGINOK | PERM_MAILLIMIT | \
+                                             PERM_ACCEPTED | PERM_MAILLIMIT | \
                                              PERM_BM))
 #define PERM_SEEULEVELS (PERM_SYSOP)
 #define PERM_SEEBLEVELS (PERM_SYSOP | PERM_BM)
 #define PERM_NOTIMEOUT  (PERM_SYSOP)
 #define PERM_READMAIL   (PERM_BASIC)
-#define PERM_FORWARD    (PERM_LOGINOK)    /* to do the forwarding */
-#define PERM_INTERNET   (PERM_LOGINOK)  /* 身份認證過關的才能寄信到 Internet */
+#define PERM_FORWARD    (PERM_ACCEPTED)    /* to do the forwarding */
+#define PERM_INTERNET   (PERM_ACCEPTED)  /* 身份認證過關的才能寄信到 Internet */
 
 /* Staff levels, highest first: PERM_LEVEL_N is any permission of level N or
- * above. 2 is registered (PERM_LOGINOK), 1 everyone else; see perm_level(). */
+ * above. 2 is registered (PERM_ACCEPTED), 1 everyone else; see perm_level(). */
 #define PERM_LEVEL_6    (PERM_SYSOP | PERM_BBSADM | PERM_BOARDS | \
                          PERM_ACCOUNTS | PERM_POLICE_MAN)
 #define PERM_LEVEL_5    (PERM_LEVEL_6 | PERM_GROUP_LEAD | PERM_POLICE | \
@@ -72,7 +72,7 @@
                          PERM_CHATROOM | PERM_PRG | PERM_OLDSYSOP | \
                          PERM_VIEWSYSOP)
 #define PERM_LEVEL_3    (PERM_LEVEL_4 | PERM_BM | PERM_ANGEL)
-#define PERM_LEVEL_2    (PERM_LEVEL_3 | PERM_LOGINOK)
+#define PERM_LEVEL_2    (PERM_LEVEL_3 | PERM_ACCEPTED)
 
 static inline int
 perm_level(unsigned int userlevel)
@@ -108,5 +108,5 @@ perm_level(unsigned int userlevel)
    (!(((bptr)->brdattr & (BRD_HIDE | BRD_TOP)) ||             \
       ((bptr)->level && !((bptr)->brdattr & BRD_POSTMASK) &&  \
        ((bptr)->level &                                       \
-        ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_LOGINOK)))))
+        ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_ACCEPTED)))))
 #endif

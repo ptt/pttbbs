@@ -253,7 +253,7 @@ int
 pwcuRegCompleteJustify(const char *justify)
 {
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY, .justify = justify,
-    .perm_set = PERM_POST | PERM_LOGINOK };
+    .perm_set = PERM_POST | PERM_ACCEPTED };
     if (pwcu_registration(&r) < 0)
 	return -1;
     STRLCPY(cuser.justify, justify);
@@ -266,7 +266,7 @@ pwcuRegCompleteEmailJustify(const char *email, const char *justify)
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_EMAIL | BOF_BBS_REG_JUSTIFY |
     BOF_BBS_REG_EMAIL_VERIFIED,
     .email = email, .justify = justify,
-    .perm_set = PERM_POST | PERM_LOGINOK };
+    .perm_set = PERM_POST | PERM_ACCEPTED };
     if (pwcu_registration(&r) < 0)
 	return -1;
     STRLCPY(cuser.email, email);
@@ -278,7 +278,7 @@ int
 pwcuRegSetTemporaryJustify(const char *justify)
 {
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY,
-    .justify = justify, .perm_clear = PERM_POST | PERM_LOGINOK };
+    .justify = justify, .perm_clear = PERM_POST | PERM_ACCEPTED };
     if (pwcu_registration(&r) < 0)
 	return -1;
     STRLCPY(cuser.justify, justify);

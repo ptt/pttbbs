@@ -908,7 +908,7 @@ void
 pressanykey_or_callangel(){
     int w = SAFE_MAX_COL;
 
-    if (!HasBasicUserPerm(PERM_LOGINOK) ||
+    if (!HasBasicUserPerm(PERM_ACCEPTED) ||
         strcmp(cuser.myangel, "-") == 0) {
 	pressanykey();
 	return;

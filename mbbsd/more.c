@@ -253,7 +253,7 @@ pager_cmd_help(cmd_ctx_t *ctx)
     scr_restore(&old_screen);
     if (sel_key == 'h' || sel_key == 'H') {
         if (IS_ENABLED(CONFIG_ANGEL) &&
-            HasBasicUserPerm(PERM_LOGINOK) &&
+            HasBasicUserPerm(PERM_ACCEPTED) &&
             strcmp(cuser.myangel, "-") != 0) {
             CallAngel();
         }

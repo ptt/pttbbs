@@ -21,11 +21,11 @@ import (
 	"github.com/cockroachdb/pebble"
 )
 
-// PermLoginOK is the userlevel bit of a registered account.
-const PermLoginOK = 000000000020
+// PermAccepted is the userlevel bit of an approved account.
+const PermAccepted = 000000000020
 
 // RegEvent is a change of the registration of an account: accepted
-// (PERM_LOGINOK given; Lemmy's accepted_application) or revoked.
+// (PERM_ACCEPTED given; Lemmy's accepted_application) or revoked.
 type RegEvent struct {
 	Time     int64  `json:"time"`
 	Accepted bool   `json:"accepted"`
@@ -44,13 +44,13 @@ func (s *Store) putRegEvent(b *pebble.Batch, id uint32, e RegEvent) {
 // NoteRegistration records a change of userlevel before -> after of
 // account id when it registers or unregisters it.
 func (s *Store) NoteRegistration(id uint32, before, after uint32, justify, why string) error {
-	if (before^after)&PermLoginOK == 0 {
+	if (before^after)&PermAccepted == 0 {
 		return nil
 	}
 	b := s.db.NewBatch()
 	defer b.Close()
 	now := s.now().Unix()
-	reg := after&PermLoginOK != 0
+	reg := after&PermAccepted != 0
 	s.putRegEvent(b, id, RegEvent{Time: now, Accepted: reg, Justify: justify, Why: why})
 	if reg && !s.has(idKey('J', id)) {
 		b.Set(idKey('J', id), append(u64(nil, uint64(now)), why...), nil)

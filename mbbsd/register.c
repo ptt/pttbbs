@@ -1010,7 +1010,7 @@ check_register(void)
     }
 
     // 已經通過的就不用了
-    if (HasUserPerm(PERM_LOGINOK) || HasUserPerm(PERM_SYSOP))
+    if (HasUserPerm(PERM_ACCEPTED) || HasUserPerm(PERM_SYSOP))
 	return;
 
     // 基本權限被拔應該是要讓他不能註冊用。
@@ -1301,7 +1301,7 @@ may_register_by_email(void)
     person_verification_t v[8];
     int n;
 
-    if (HasUserPerm(PERM_LOGINOK) || (cuser.userlevel & PERM_NOREGCODE))
+    if (HasUserPerm(PERM_ACCEPTED) || (cuser.userlevel & PERM_NOREGCODE))
 	return false;
     if (REGISTER_MIN_ACCOUNT_DAYS > 0 &&
 	time4_days_elapsed(now, cuser.firstlogin) < REGISTER_MIN_ACCOUNT_DAYS)
@@ -1453,7 +1453,7 @@ u_manual_verification(void)
 {
     int		    i = 0;
 
-    if (cuser.userlevel & PERM_LOGINOK) {
+    if (cuser.userlevel & PERM_ACCEPTED) {
 	vmsg("您的帳號已通過認證，不需要再填寫註冊認證申請單。");
 	return;
     }
@@ -1576,7 +1576,7 @@ u_register()
     outs("  聯絡信箱在自動認證名單內時，設定後會自動通過帳號認證。\n");
 
     int y = 4;
-    if (cuser.userlevel & PERM_LOGINOK) {
+    if (cuser.userlevel & PERM_ACCEPTED) {
 	outs(ANSI_COLOR(1;33)
 	     "注意：您的帳號已經通過認證, 但您仍可新增認證方式." ANSI_RESET);
 	outs("\n\n");
@@ -1835,14 +1835,14 @@ regform_accept(const char *userid, const char *justify)
     if (unum == 0)
 	return; // invalid user
 
-    muser.userlevel |= (PERM_LOGINOK | PERM_POST);
+    muser.userlevel |= (PERM_ACCEPTED | PERM_POST);
     STRLCPY(muser.justify, justify);
     // userec.email is the contact email: a manual accept keeps it.
     bof_bbs_set_registration_t r = {
 	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
 	.set = BOF_BBS_REG_JUSTIFY,
 	.justify = justify, .reason = "registered",
-	.perm_set = PERM_LOGINOK | PERM_POST };
+	.perm_set = PERM_ACCEPTED | PERM_POST };
     if (bof_bbs_set_registration(NULL, &r, NULL) != BOF_OK)
 	return;
 
@@ -1880,10 +1880,10 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     if (unum == 0)
 	return; // invalid user
 
-    muser.userlevel &= ~(PERM_LOGINOK | PERM_POST);
+    muser.userlevel &= ~(PERM_ACCEPTED | PERM_POST);
     bof_bbs_set_perms_t req = {
 	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
-	.clear = PERM_LOGINOK | PERM_POST, .reason = "registration rejected" };
+	.clear = PERM_ACCEPTED | PERM_POST, .reason = "registration rejected" };
     if (bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
 	return;
 
@@ -2087,7 +2087,7 @@ regfrm_load(const char *userid, RegformEntry *pre)
 
 #ifndef DBG_DRYRUN
     // check if user is already registered
-    if (pre->u.userlevel & PERM_LOGINOK)
+    if (pre->u.userlevel & PERM_ACCEPTED)
     {
 	regfrm_delete(userid);
 	return 0;
@@ -2636,7 +2636,7 @@ regform_draw_page(const RegformEntry forms[], const char ans[],
         move(i * 2, 0);
         prints("  %2d%s %s%-12s " ANSI_RESET,
                i + 1,
-               ((forms[i].u.userlevel & PERM_LOGINOK) ?
+               ((forms[i].u.userlevel & PERM_ACCEPTED) ?
                 ANSI_COLOR(1;33) "Y" :
 #ifdef REGFORM_DISABLE_ONLINE_USER
                 forms[i].online ? "s" :
@@ -2656,7 +2656,7 @@ regform_draw_page(const RegformEntry forms[], const char ans[],
                forms[i].u.address, forms[i].u.lasthost);
 
         if (ans[i] != 0 &&
-            !(forms[i].u.userlevel & PERM_LOGINOK)
+            !(forms[i].u.userlevel & PERM_ACCEPTED)
 #ifdef REGFORM_DISABLE_ONLINE_USER
             && !(forms[i].online && ans[i] == 's')
 #endif
@@ -2731,7 +2731,7 @@ regform2_validate_page(int dryrun)
                 continue;
 
 	    // assign default answers
-	    if (forms[i].u.userlevel & PERM_LOGINOK)
+	    if (forms[i].u.userlevel & PERM_ACCEPTED)
 		ans[i] = 'd';
 #ifdef REGFORM_DISABLE_ONLINE_USER
 	    else if (forms[i].online)
@@ -2742,7 +2742,7 @@ regform2_validate_page(int dryrun)
 	    move(i*2, 0);
 	    prints("  %2d%s %s%-12s " ANSI_RESET,
 		    i+1,
-		    ( (forms[i].u.userlevel & PERM_LOGINOK) ?
+		    ( (forms[i].u.userlevel & PERM_ACCEPTED) ?
 		      ANSI_COLOR(1;33) "Y" :
 #ifdef REGFORM_DISABLE_ONLINE_USER
 			  forms[i].online ? "s" :

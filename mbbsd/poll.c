@@ -79,7 +79,7 @@ poll_svc_forget(void)
 int
 poll_has_unvoted(const char *bname)
 {
-    if (!HasBasicUserPerm(PERM_LOGINOK) || usernum < 1)
+    if (!HasBasicUserPerm(PERM_ACCEPTED) || usernum < 1)
         return 0;
     return poll_svc_has_unvoted(bname);
 }
@@ -830,7 +830,7 @@ poll_perm_msg(const char *bname)
 {
     const char *msg;
 
-    if (!HasBasicUserPerm(PERM_LOGINOK))
+    if (!HasBasicUserPerm(PERM_ACCEPTED))
 	return "對不起! 您的帳號尚未通過認證, 還沒有投票權喔!";
 
     if (HasUserPerm(PERM_VIOLATELAW))

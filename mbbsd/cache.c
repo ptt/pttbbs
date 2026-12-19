@@ -235,7 +235,7 @@ postperm_msg(const char *bname)
         return msg ? msg : "使用者不可發言";
     }
     case BOF_BBS_RULE_NOT_VERIFIED:
-	return (PERM_POST == PERM_LOGINOK) ? "帳號尚未認證" : "無發文權限";
+	return (PERM_POST == PERM_ACCEPTED) ? "帳號尚未認證" : "無發文權限";
     case BOF_BBS_RULE_RESTRICTED:
 	return "看板限制發文";
     case BOF_BBS_RULE_UNPAID_TICKET:

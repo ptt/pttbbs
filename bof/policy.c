@@ -46,7 +46,7 @@ bof_moderator_account(const bof_person_t *p)
 {
     // Accounts that have not completed registration moderate nothing.
     return p && p->bbs_local_user && has_perm(p, PERM_BASIC) &&
-        has_perm(p, PERM_LOGINOK);
+        has_perm(p, PERM_ACCEPTED);
 }
 
 int

@@ -17,7 +17,7 @@ func TestInactivityDays(t *testing.T) {
 	if d := in.Days(f); d != 30 {
 		t.Fatalf("unregistered %d", d)
 	}
-	f.Userlevel = permLoginOK
+	f.Userlevel = permAccepted
 	for _, c := range [][2]int64{{0, 180}, {365, 180}, {375, 181}, {2214, 364}, {2215, 365}, {9999, 365}} {
 		f.Counters.NumLoginDays = c[0]
 		if d := in.Days(f); d != c[1] {
@@ -56,7 +56,7 @@ func TestInactive(t *testing.T) {
 	if in, _ := s.Inactive(1); !in {
 		t.Fatal("31 days")
 	}
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|permLoginOK)
+	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|permAccepted)
 	if in, _ := s.Inactive(1); in {
 		t.Fatal("registered at 31 days")
 	}

@@ -1521,7 +1521,7 @@ static const cmd_t read_common_cmds[] = {
     { '<', NULL, NULL, read_cmd_newpost_prev, 0, CMD_PRIO_NONE, true },
     { '.', NULL, "下一篇新主題(首篇)", read_cmd_newpost_next, 0, CMD_PRIO_NONE, true },
     { '>', NULL, NULL, read_cmd_newpost_next, 0, CMD_PRIO_NONE, true },
-    { Ctrl('Q'), NULL, "查詢作者名片檔", read_cmd_query, PERM_LOGINOK, CMD_PRIO_NONE, true },
+    { Ctrl('Q'), NULL, "查詢作者名片檔", read_cmd_query, PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { Ctrl('S'), NULL, "查詢/設定使用者資料", read_cmd_edituser, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_NONE, true },
     { 't', "標記", "標記/取消標記文章", read_cmd_tag, 0, CMD_PRIO_LOW, true },
     { Ctrl('C'), NULL, "清除所有文章標記", read_cmd_clear_tag, 0, CMD_PRIO_NONE, true },

@@ -67,7 +67,7 @@ Goodbye(void)
 	SNPRINTF(genbuf, "此次停留時間: %d 小時 %2d 分",
 		diff / 60, diff % 60);
     }
-    if(!HasUserPerm(PERM_LOGINOK))
+    if(!HasUserPerm(PERM_ACCEPTED))
 	vmsg("帳號尚未通過認證。");
     else
 	vmsg(genbuf);

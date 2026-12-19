@@ -591,7 +591,7 @@ join_gamble(int eng GCC_UNUSED, const fileheader_t * fhdr GCC_UNUSED,
     if (!IS_ENABLED(CONFIG_LOTTERY))
         return DONOTHING;
 
-    if (!HasBasicUserPerm(PERM_LOGINOK))
+    if (!HasBasicUserPerm(PERM_ACCEPTED))
 	return DONOTHING;
     if (stop_gamble() < 0) {
 	vmsg("系統忙碌中，請稍後再試。");

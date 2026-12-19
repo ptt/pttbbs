@@ -28,7 +28,6 @@
 
 /* 供新版 client 使用 */
 
-#define MSG_LOGINOK     100
 #define MSG_VERSION     103
 #define MSG_MESSAGE     106
 

@@ -16,6 +16,17 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## refactor: Rename PERM_LOGINOK to PERM_ACCEPTED
+
+**開發者：`PERM_LOGINOK` 改名為 `PERM_ACCEPTED`**
+
+帳號認證的權限照 Lemmy 的 `local_user.accepted_application` 改名，值（`000000000020`）、權限字母與
+資料都不變。站上自己改過、用到 `PERM_LOGINOK` 的程式要跟著改名，否則編譯會失敗。
+
+> - 查詢網友時一律顯示對方「尚未通過認證」（原本要在 `pttbbs.conf` 定義 `SHOW_LOGINOK`，PTT1、PTT2 都有開），
+>   `SHOW_LOGINOK` 不再使用，可以從 `pttbbs.conf` 刪掉。
+
+---
 ## feat(ui): Name signing up, verifying and approving apart
 
 **畫面用語：分清楚「註冊帳號」「驗證」「帳號認證」**
@@ -24,7 +35,7 @@ This file is encoded in UTF-8.
 
 - 註冊（帳號）：用 `new` 建立帳號。
 - 驗證：證明收得到信箱或手機，用「驗證碼」（原本多叫「認證碼」）；2FA 叫「兩步驟驗證」。
-- 帳號認證：取得 PERM_LOGINOK（Lemmy 的 `accepted_application`），方式有信箱自動認證（原「信箱認證」）、
+- 帳號認證：取得 PERM_ACCEPTED（Lemmy 的 `accepted_application`），方式有信箱自動認證（原「信箱認證」）、
   手機認證、註冊認證申請單（站長核准或退回）；撤銷認證就是退註。
 - `justify` 叫「認證紀錄」；person.svc 記下的信箱、手機叫「驗證資料」（(0)Admin 的「搜尋驗證資料庫」）。
 
@@ -75,13 +86,13 @@ done
 
 **person: 分得出「從未認證」「已認證」「曾認證但被退註」，認證歷史永久保留**
 
-person.svc 記下每次取得、失去帳號認證（PERM_LOGINOK）的時間、原因與 justify，永久保留；
+person.svc 記下每次取得、失去帳號認證（PERM_ACCEPTED）的時間、原因與 justify，永久保留；
 `bin/person.ctl history <ID>` 顯示目前是「從未認證」「已認證」或「曾認證、現在被退註」與每一筆變更。
 被退註的帳號在清理與閒置規則上都當作已認證（未認證 30 天的規則只用在從未認證的帳號）。
-對外（Lemmy 的 local_user）的欄位：`accepted_application`（目前有 LOGINOK）、`email_verified`、
+對外（Lemmy 的 local_user）的欄位：`accepted_application`（目前有 PERM_ACCEPTED）、`email_verified`、
 `bbs_first_accepted`（第一次認證的時間，退註後仍保留；0 表示從未認證；升級前時間不明的用 firstlogin）。
 
-升級時第一次匯入 `.PASSWDS`，符合下列任一項的帳號標成「曾認證」：有 LOGINOK、justify 是完成時寫的
+升級時第一次匯入 `.PASSWDS`，符合下列任一項的帳號標成「曾認證」：有 PERM_ACCEPTED、justify 是完成時寫的
 （`<E-Mail>:`、`<SMS>:`、`[審核者] 日期`、舊的審核者 ID 等；`<Manual>`、`<Email>`、空白不算）、
 有 PERM_NOREGCODE（退註時常一併打開）、regmaild 的 verifydb 有這個帳號的認證、註冊單紀錄有這個帳號
 建立後的「Approved」。
@@ -91,7 +102,7 @@ person.svc 記下每次取得、失去帳號認證（PERM_LOGINOK）的時間、
 bin/person.svc -import-register-log <路徑>
 ```
 
-> - 量（PTT1 12/18）：沒有 LOGINOK 的 67 萬個帳號裡，約 1.5 萬個判為曾認證（其中約 6,600 個只有
+> - 量（PTT1 12/18）：沒有 PERM_ACCEPTED 的 67 萬個帳號裡，約 1.5 萬個判為曾認證（其中約 6,600 個只有
 >   PERM_NOREGCODE 這項證據），其餘照從未認證處理。
 > - 升級之前就已經遺失所有證據的退註帳號，會被當成從未認證。
 

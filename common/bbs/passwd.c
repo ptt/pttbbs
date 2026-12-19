@@ -138,7 +138,7 @@ log_account_event(const char *action, int id, const userec_t *u,
                  "%s %-15s %-12s #%-7d %s days=%-5u posts=%u\n"
                  "      %-16s - %-16s %-15s %s\n",
                  now, action, u->userid, id,
-                 (u->userlevel & PERM_LOGINOK) ? "regok" : "unreg",
+                 (u->userlevel & PERM_ACCEPTED) ? "regok" : "unreg",
                  u->numlogindays, u->numposts,
                  account_event_time(first, sizeof(first), u->firstlogin),
                  account_event_time(last, sizeof(last), u->lastlogin),

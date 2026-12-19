@@ -429,7 +429,7 @@ int hotboard(int argc, char **argv)
 	 !(((bptr)->brdattr & (BRD_HIDE | BRD_TOP)) ||                     \
 	   ((bptr)->level && !((bptr)->brdattr & BRD_POSTMASK) &&          \
 	    ((bptr)->level &                                               \
-	     ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_LOGINOK)))))
+	     ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_ACCEPTED)))))
 
     int     ch, topn = 20, i, nbrds, j, k, nusers;
     struct bs {

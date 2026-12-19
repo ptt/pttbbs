@@ -1,12 +1,12 @@
 #include "bbs.h"
 
-// UNREGONLY: 有 BASIC 但尚未完成註冊 (LOGINOK) 的帳號才看得到.
+// UNREGONLY: 有 BASIC 但尚未完成註冊 (PERM_ACCEPTED) 的帳號才看得到.
 
 #define CheckMenuPerm(x) \
     ( (x == MENU_UNREGONLY)? \
-      ((!HasUserPerm(PERM_BASIC) || HasUserPerm(PERM_LOGINOK))?0:1) :\
+      ((!HasUserPerm(PERM_BASIC) || HasUserPerm(PERM_ACCEPTED))?0:1) :\
 	((!x) ? 1 :  \
-         ((x & PERM_LOGINOK) ? HasBasicUserPerm(x) : HasUserPerm(x))))
+         ((x & PERM_ACCEPTED) ? HasBasicUserPerm(x) : HasUserPerm(x))))
 
 /* help & menu processring */
 extern char    *boardprefix;
@@ -214,7 +214,7 @@ static const cmd_t za_cmds[] = {
     { 't', "熱門",     "切換至熱門看板", za_cmd_action, 0, CMD_PRIO_HIGH },
     { 'f', "我的最愛", "切換至我的最愛看板", za_cmd_action, 0, CMD_PRIO_HIGH },
     { 'm', "信箱",     "切換至私人信箱", za_cmd_action, PERM_READMAIL, CMD_PRIO_HIGH },
-    { 'u', "使用者名單", "切換至線上使用者名單", za_cmd_action, PERM_LOGINOK, CMD_PRIO_HIGH },
+    { 'u', "使用者名單", "切換至線上使用者名單", za_cmd_action, PERM_ACCEPTED, CMD_PRIO_HIGH },
     { KEY_LEFT, "離開", "取消切換", za_cmd_quit, 0, CMD_PRIO_QUIT },
     { 'q', NULL, NULL, za_cmd_quit, 0, CMD_PRIO_NONE },
     { KEY_ESC, NULL, NULL, za_cmd_quit, 0, CMD_PRIO_NONE },
@@ -991,12 +991,12 @@ static const menuitem_t adminlist[] = {
 /* mail menu */
 static const menuitem_t maillist[] = {
     {m_read, PERM_READMAIL,     "Read          我的信箱"},
-    {m_send, PERM_LOGINOK,      "Send          站內寄信"},
-    {mail_list, PERM_LOGINOK,   "Mail List     群組寄信"},
-    {setforward, PERM_LOGINOK,  "Forward       設定信箱自動轉寄" },
+    {m_send, PERM_ACCEPTED,      "Send          站內寄信"},
+    {mail_list, PERM_ACCEPTED,   "Mail List     群組寄信"},
+    {setforward, PERM_ACCEPTED,  "Forward       設定信箱自動轉寄" },
     {mail_mbox, PERM_INTERNET,  "Zip UserHome  把所有私人資料打包回去"},
     {built_mail_index,
-	PERM_LOGINOK,		"Savemail      重建信箱索引"},
+	PERM_ACCEPTED,		"Savemail      重建信箱索引"},
 #ifdef USE_MAIL_ACCOUNT_SYSOP
     {mail_account_sysop, 0,     "Contact AM    寄信給帳號站長"},
 #endif
@@ -1021,12 +1021,12 @@ static const menuitem_t talklist[] = {
     {t_query, 0,            "Query         查詢網友"},
     // PERM_PAGE - 訊息都要 PERM_LOGIN 了
     // 沒道理可以 talk 不能傳訊息。
-    {t_talk, PERM_LOGINOK,  "Talk          找人聊聊"},
+    {t_talk, PERM_ACCEPTED,  "Talk          找人聊聊"},
     // PERM_CHAT 非 login 也有，會有人用此吵別人。
-    {t_chat, PERM_LOGINOK,  "Chat          多人聊天室"},
+    {t_chat, PERM_ACCEPTED,  "Chat          多人聊天室"},
 #if IS_ENABLED(CONFIG_ANGEL)
     {a_changeangel,
-	PERM_LOGINOK,	    "AChange Angel 更換小天使"},
+	PERM_ACCEPTED,	    "AChange Angel 更換小天使"},
     {
 	.submenu = angelmenu,
 	.level = PERM_ANGEL|PERM_SYSOP,
@@ -1053,10 +1053,10 @@ static int t_special(void) {
 }
 
 static const menuitem_t namelist[] = {
-    {t_override, PERM_LOGINOK,"OverRide      好友名單"},
-    {t_reject, PERM_LOGINOK,  "Black         壞人名單"},
-    {t_aloha,PERM_LOGINOK,    "ALOHA         上站通知名單"},
-    {t_special,PERM_LOGINOK,  "Special       其他特別名單"},
+    {t_override, PERM_ACCEPTED,"OverRide      好友名單"},
+    {t_reject, PERM_ACCEPTED,  "Black         壞人名單"},
+    {t_aloha,PERM_ACCEPTED,    "ALOHA         上站通知名單"},
+    {t_special,PERM_ACCEPTED,  "Special       其他特別名單"},
     {NULL, 0, NULL}
 };
 
@@ -1088,8 +1088,8 @@ static int u_view_security()
 }
 
 static const menuitem_t myfilelist[] = {
-    {u_editplan,    PERM_LOGINOK,   "QueryEdit     編輯名片檔"},
-    {u_editsig,	    PERM_LOGINOK,   "Signature     編輯簽名檔"},
+    {u_editplan,    PERM_ACCEPTED,   "QueryEdit     編輯名片檔"},
+    {u_editsig,	    PERM_ACCEPTED,   "Signature     編輯簽名檔"},
     {NULL, 0, NULL}
 };
 
@@ -1121,14 +1121,14 @@ static const menuitem_t userlist[] = {
     {u_loginview,   PERM_BASIC,     "VLogin View   選擇進站畫面"},
     {
 	.submenu = myfilelist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "My Files      【個人檔案】 (名片,簽名檔...)",
 	.mode = M_UMENU,
 	.default_enter = 'Q',
     },
     {
 	.submenu = myuserlog,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "LMy Logs      【個人記錄】 (最近上線...)",
 	.mode = M_UMENU,
 	.default_enter = 'L',
@@ -1136,7 +1136,7 @@ static const menuitem_t userlist[] = {
     {u_register,    PERM_BASIC,     "Register      帳號認證"},
     {u_setup_2fa,   PERM_BASIC,     "2FA           設定兩步驟驗證"},
     IF_ENABLED(CONFIG_ASSESS,
-    {u_cancelbadpost,PERM_LOGINOK,  "Bye BadPost   申請刪除退文"},)
+    {u_cancelbadpost,PERM_ACCEPTED,  "Bye BadPost   申請刪除退文"},)
     {NULL, 0, NULL}
 };
 
@@ -1204,7 +1204,7 @@ static const menuitem_t m_xyz_hot[] = {
 /* XYZ tool sub menu */
 static const menuitem_t m_xyz_user[] = {
     {x_user100 ,0,   "Users         《使用者百大排行榜》"},
-    {topsong,PERM_LOGINOK,
+    {topsong,PERM_ACCEPTED,
 	             "GTop Songs    《使用者心情點播排行》"},
     {x_today, 0,     "Today         《今日上線人次統計》"},
     {x_yesterday, 0, "Yesterday     《昨日上線人次統計》"},
@@ -1266,8 +1266,8 @@ static const menuitem_t moneylist[] = {
 };
 
 static const menuitem_t chesslist[] = {
-    {chc_main,         PERM_LOGINOK, "1CChessFight    象棋邀局 "},
-    {gomoku_main,      PERM_LOGINOK, "2GomokuFight   五子棋邀局"},
+    {chc_main,         PERM_ACCEPTED, "1CChessFight    象棋邀局 "},
+    {gomoku_main,      PERM_ACCEPTED, "2GomokuFight   五子棋邀局"},
     {NULL, 0, NULL}
 };
 
@@ -1275,7 +1275,7 @@ static const menuitem_t chesslist[] = {
 static const menuitem_t playlist[] = {
     {
 	.submenu = moneylist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "Pay         【 " BBSMNAME2 "量販店 】",
 	.mode = M_PSALE,
 	.status = "量販商店",
@@ -1283,7 +1283,7 @@ static const menuitem_t playlist[] = {
     },
     {
 	.submenu = chesslist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "BChess      【 " BBSMNAME2 "棋院   】",
 	.mode = M_CHC,
 	.status = "休閒棋院",
@@ -1304,7 +1304,7 @@ static const menuitem_t cmdlist[] = {
     {Announce,	0,		"Announce     【 精華公佈欄 】"},
     {Favorite,	0,		"Favorite     【 我 的 最愛 】"},
     {Class,	0,		"Class        【 分組討論區 】"},
-    // TODO 目前很多人被停權時會變成 -R-1-3 (PERM_LOGINOK, PERM_VIOLATELAW,
+    // TODO 目前很多人被停權時會變成 -R-1-3 (PERM_ACCEPTED, PERM_VIOLATELAW,
     // PERM_NOREGCODE) 沒有 PERM_READMAIL，但這樣麻煩的是他們就搞不懂發生什麼事
     {
 	.submenu = maillist,
@@ -1314,10 +1314,10 @@ static const menuitem_t cmdlist[] = {
 	.status = "電子郵件",
 	.default_enter = 'R',
     },
-    // 有些 bot 喜歡整天 query online accounts, 所以聊天改為 LOGINOK
+    // 有些 bot 喜歡整天 query online accounts, 所以聊天改為 PERM_ACCEPTED
     {
 	.submenu = talklist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "Talk         【 休閒聊天區 】",
 	.mode = M_TMENU,
 	.status = "聊天說話",
@@ -1340,7 +1340,7 @@ static const menuitem_t cmdlist[] = {
     },
     {
 	.submenu = playlist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "Play         【 娛樂與休閒 】",
 	.mode = M_PMENU,
 	.status = "休閒遊樂",
@@ -1349,7 +1349,7 @@ static const menuitem_t cmdlist[] = {
     },
     {
 	.submenu = namelist,
-	.level = PERM_LOGINOK,
+	.level = PERM_ACCEPTED,
 	.desc = "Namelist     【 編特別名單 】",
 	.mode = M_NMENU,
 	.status = "名單編輯",

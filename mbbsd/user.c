@@ -333,7 +333,7 @@ user_display(const userec_t * u, int adminmode)
 	 "┬┴┬┴┬┴┬" ANSI_RESET);
     if (!adminmode)
     {
-	outs((u->userlevel & PERM_LOGINOK) ?
+	outs((u->userlevel & PERM_ACCEPTED) ?
 		"\n您的帳號已通過認證，歡迎加入本站" :
 		"\n您的帳號尚未通過認證，請至 (U) -> (R) 進行帳號認證");
     } else {
@@ -1205,7 +1205,7 @@ prompt_again:
 		} else {
 		    userec_t        atuser;
 		    passwd_sync_query(uid, &atuser);
-                    if (!(atuser.userlevel & PERM_LOGINOK)) {
+                    if (!(atuser.userlevel & PERM_ACCEPTED)) {
                         outs("\n使用者未通過認證，請重新輸入。\n");
                         i--;
                         continue;
@@ -1575,7 +1575,7 @@ showplans_userec(userec_t *user)
 {
     if(user->userlevel & PERM_VIOLATELAW)
     {
-        int can_save = ((user->userlevel & PERM_LOGINOK) &&
+        int can_save = ((user->userlevel & PERM_ACCEPTED) &&
                         (user->userlevel & PERM_BASIC)) ? 1 : 0;
 
         prints(" " ANSI_COLOR(1;31) "此人違規 %s" ANSI_RESET,
@@ -1785,7 +1785,7 @@ u_list_CB(void *data, int num GCC_UNUSED, userec_t * uentp)
 
     if (level & (PERM_XEMPT))
 	permstr[2] = 'X';
-    else if (level & (PERM_LOGINOK))
+    else if (level & (PERM_ACCEPTED))
 	permstr[2] = 'R';
 
     if (level & (PERM_CLOAK | PERM_SEECLOAK))
@@ -1816,7 +1816,7 @@ u_list(void)
 	getdata(b_lines - 1, 0, "觀看 [1]特殊等級 (2)全部？",
 		genbuf, 3, DOECHO);
 	if (genbuf[0] != '2')
-	    ctx->u_list_special = PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_LOGINOK | PERM_BM;
+	    ctx->u_list_special = PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | PERM_ACCEPTED | PERM_BM;
     }
     u_list_CB(ctx, 0, NULL);
     passwd_apply(ctx, u_list_CB);

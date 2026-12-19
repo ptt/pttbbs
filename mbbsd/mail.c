@@ -325,7 +325,7 @@ get_max_keepmail(const userec_t *u) {
         keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 2.5;
     } else if (IS_ENABLED(CONFIG_ANGEL) && (lvl & (PERM_ANGEL))) {
         keep = MAX_KEEPMAIL * 3.5;
-    } else if (!(lvl & (PERM_LOGINOK))) {
+    } else if (!(lvl & (PERM_ACCEPTED))) {
         // less than normal user
         keep = MAX_KEEPMAIL * 0.5;  // 100
     }
@@ -1179,7 +1179,7 @@ mail_muser(userec_t muser, const char *title, const char *filename)
 bool
 HasSendMailUserPerm(void)
 {
-    if (!HasBasicUserPerm(PERM_LOGINOK))
+    if (!HasBasicUserPerm(PERM_ACCEPTED))
 	return false;
     if (IS_ENABLED(CONFIG_VIOLATELAW_NOMAIL) && HasUserPerm(PERM_VIOLATELAW))
 	return false;
@@ -2475,7 +2475,7 @@ mail_mark(int ent, fileheader_t * fhdr, const char *direct)
 
     (void)direct;
     // If user does not have proper permission, he can only unmark iems.
-    if (!marked && !HasBasicUserPerm(PERM_LOGINOK))
+    if (!marked && !HasBasicUserPerm(PERM_ACCEPTED))
         return PART_REDRAW;
     if (bof_bbs_set_private_message_modes(bof_me_mail(), &ref,
                                           marked ? 0 : FILE_MARKED,
@@ -2949,20 +2949,20 @@ static const cmd_t mail_comms[] = {
     { 'L', NULL, NULL, mail_cmd_read, 0, CMD_PRIO_NONE, true },
     { 'z', "信件夾", "瀏覽私人信件夾", mail_cmd_man, 0, CMD_PRIO_NORM },
     { '~', RECYCLE_BIN_NAME, "瀏覽資源回收筒", mail_cmd_recycle_bin, PERM_BASIC, CMD_PRIO_NORM },
-    { Ctrl('P'), "寄信", "寄發新信件", mail_cmd_send, PERM_LOGINOK, CMD_PRIO_HIGH },
+    { Ctrl('P'), "寄信", "寄發新信件", mail_cmd_send, PERM_ACCEPTED, CMD_PRIO_HIGH },
     { 'y', "回信", "回覆信件", mail_cmd_reply, PERM_BASIC, CMD_PRIO_HIGH, true },
     { 'Y', NULL, NULL, mail_cmd_reply, PERM_BASIC, CMD_PRIO_NONE, true },
     { 'R', NULL, NULL, mail_cmd_reply, PERM_BASIC, CMD_PRIO_NONE, true },
-    { 'x', "轉寄", "站內轉寄信件", mail_cmd_forward, PERM_LOGINOK, CMD_PRIO_HIGH, true },
-    { 'X', NULL, NULL, mail_cmd_forward, PERM_LOGINOK, CMD_PRIO_NONE, true },
+    { 'x', "轉寄", "站內轉寄信件", mail_cmd_forward, PERM_ACCEPTED, CMD_PRIO_HIGH, true },
+    { 'X', NULL, NULL, mail_cmd_forward, PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { 'd', "刪信", "刪除選取的信件", mail_cmd_del, 0, CMD_PRIO_HIGH, true },
-    { 'O', "站外信", "設定是否接受站外信", mail_cmd_nooutmail, PERM_LOGINOK, CMD_PRIO_LOW },
+    { 'O', "站外信", "設定是否接受站外信", mail_cmd_nooutmail, PERM_ACCEPTED, CMD_PRIO_LOW },
     { 'v', "全部已讀", "將所有信件標記為已讀", mail_cmd_read_all, 0, CMD_PRIO_HIGH, true },
     { 'V', NULL, NULL, mail_cmd_read_all, 0, CMD_PRIO_NONE, true },
-    { 'w', "傳送訊息", "傳送訊息給寄件者", mail_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
-    { 'W', NULL, NULL, mail_cmd_call_in, PERM_LOGINOK, CMD_PRIO_NONE, true },
+    { 'w', "傳送訊息", "傳送訊息給寄件者", mail_cmd_call_in, PERM_ACCEPTED, CMD_PRIO_LOW, true },
+    { 'W', NULL, NULL, mail_cmd_call_in, PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { 'F', NULL, "轉寄信件至站外信箱", mail_cmd_internet_forward, PERM_FORWARD, CMD_PRIO_NONE, true },
-    { Ctrl('X'), NULL, "轉錄信件至看板", mail_cmd_cross_post, PERM_LOGINOK, CMD_PRIO_NONE, true },
+    { Ctrl('X'), NULL, "轉錄信件至看板", mail_cmd_cross_post, PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { 'm', NULL, "標記/取消 m 重要信件(避免誤刪)", mail_cmd_mark, 0, CMD_PRIO_NONE, true },
     { 'M', NULL, NULL, mail_cmd_mark, 0, CMD_PRIO_NONE, true },
     { 'c', NULL, "收入信件至私人信件夾", mail_cmd_cite, PERM_BASIC, CMD_PRIO_NONE, true },

@@ -195,7 +195,7 @@ bbs_cmd_help(cmd_ctx_t *ctx) {
     scr_restore(&old_screen);
     if (sel_key == 'h' || sel_key == 'H') {
         if (IS_ENABLED(CONFIG_ANGEL) &&
-            HasBasicUserPerm(PERM_LOGINOK) &&
+            HasBasicUserPerm(PERM_ACCEPTED) &&
             strcmp(cuser.myangel, "-") != 0) {
             CallAngel();
         }
@@ -232,7 +232,7 @@ const cmd_t bbs_global_cmds[] = {
     { 'H', NULL, NULL, bbs_cmd_help, 0, CMD_PRIO_NONE },
     { '?', NULL, NULL, bbs_cmd_help, 0, CMD_PRIO_NONE },
     { Ctrl('Z'), "隨處切換(ZA)", "快速切換到文章列表、分類、信箱、使用者名單等", bbs_cmd_za, PERM_BASIC, CMD_PRIO_NONE },
-    { Ctrl('U'), "線上使用者", "查看線上使用者名單", bbs_cmd_ctrl_u, PERM_LOGINOK, CMD_PRIO_NONE },
+    { Ctrl('U'), "線上使用者", "查看線上使用者名單", bbs_cmd_ctrl_u, PERM_ACCEPTED, CMD_PRIO_NONE },
     { Ctrl('R'), "回應訊息", "即時回應剛收到的訊息", bbs_cmd_ctrl_r, 0, CMD_PRIO_NONE },
     { 0, NULL, NULL, bbs_cmd_za_mail, PERM_BASIC, CMD_PRIO_NONE },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
@@ -620,7 +620,7 @@ cmd_show_help_layers_inner(const char *caption, const psb_help_item_t *items, in
 
         const char *angel_hint = "";
         if (IS_ENABLED(CONFIG_ANGEL) &&
-            HasBasicUserPerm(PERM_LOGINOK) &&
+            HasBasicUserPerm(PERM_ACCEPTED) &&
             strcmp(cuser.myangel, "-") != 0) {
             angel_hint = " (h)小天使";
         }

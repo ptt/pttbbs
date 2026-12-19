@@ -54,7 +54,7 @@ func justifyDone(j []byte) bool {
 }
 
 // UnregisteredEmail tells an email of f not to trust: a sysop took
-// registration back (no PERM_LOGINOK, PERM_NOREGCODE set), often as the
+// registration back (no PERM_ACCEPTED, PERM_NOREGCODE set), often as the
 // account was stolen and its email changed. Import clears it.
 func UnregisteredEmail(f Fields) bool {
 	return unregistered(f) && HasEmail(string(f.Registration.Email))
@@ -62,13 +62,13 @@ func UnregisteredEmail(f Fields) bool {
 
 // unregistered tells an account a sysop took registration back from.
 func unregistered(f Fields) bool {
-	return f.Userlevel&permLoginOK == 0 && f.Userlevel&permNoRegCode != 0
+	return f.Userlevel&permAccepted == 0 && f.Userlevel&permNoRegCode != 0
 }
 
 // Of tells the evidence of f, or "".
 func (e *Evidence) Of(f Fields) string {
 	switch {
-	case f.Userlevel&permLoginOK != 0:
+	case f.Userlevel&permAccepted != 0:
 		return "registered"
 	case justifyDone(f.Registration.Justify):
 		return "justify " + string(bytes.TrimSpace(f.Registration.Justify))
@@ -84,7 +84,7 @@ func (e *Evidence) Of(f Fields) string {
 // everRegistered tells whether account id (record f) ever registered:
 // kept by person.svc, else by its record now.
 func (s *Server) everRegistered(id uint32, f Fields) bool {
-	if f.Userlevel&permLoginOK != 0 {
+	if f.Userlevel&permAccepted != 0 {
 		return true
 	}
 	ever, err := s.store.EverRegistered(id)
@@ -114,7 +114,7 @@ func (s *Server) noteRegistration(id uint32, before, after uint32, justify store
 // it (private: the person, admins), with the BBS's history.
 type RegState struct {
 	EmailVerified bool `json:"email_verified"`
-	// PERM_LOGINOK: accepted by a form, SMS, an email or a sysop.
+	// PERM_ACCEPTED: accepted by a form, SMS, an email or a sysop.
 	Accepted bool `json:"accepted_application"`
 	// BBS: when first accepted, kept when revoked (unregistered); 0:
 	// never. Unknown before the upgrade: the account's firstlogin.
@@ -128,7 +128,7 @@ func (s *Server) RegHistory(id uint32) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := RegState{Accepted: f.Userlevel&permLoginOK != 0}
+	st := RegState{Accepted: f.Userlevel&permAccepted != 0}
 	if st.Events, err = s.store.RegEvents(id); err != nil {
 		return nil, err
 	}

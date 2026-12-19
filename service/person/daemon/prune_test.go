@@ -34,16 +34,16 @@ func TestPruneDrop(t *testing.T) {
 		{acct("xempt", permXempt, 9999, 1, ""), false},
 		{acct("bad", permViolateLaw, 9999, 1, ""), false},
 		{acct("guest", 0, 9999, 1, ""), false},
-		{acct("reg", permLoginOK, 9999, 1, "a@b.c"), false},
-		{acct("regx", permLoginOK, 120, 1, "x"), false},
-		{acct("regx", permLoginOK, 121, 1, "x"), true},
-		{acct("old", permLoginOK, 9999, 1, "x"), false},
-		{acct("veteran", permLoginOK, 174, 1000, ""), false}, // keeps 174 days
-		{acct("veteran", permLoginOK, 175, 1000, ""), true},
-		{acct("veteran", permLoginOK, 365, 9999, ""), false}, // a year at most
-		{acct("veteran", permLoginOK, 366, 9999, ""), true},
+		{acct("reg", permAccepted, 9999, 1, "a@b.c"), false},
+		{acct("regx", permAccepted, 120, 1, "x"), false},
+		{acct("regx", permAccepted, 121, 1, "x"), true},
+		{acct("old", permAccepted, 9999, 1, "x"), false},
+		{acct("veteran", permAccepted, 174, 1000, ""), false}, // keeps 174 days
+		{acct("veteran", permAccepted, 175, 1000, ""), true},
+		{acct("veteran", permAccepted, 365, 9999, ""), false}, // a year at most
+		{acct("veteran", permAccepted, 366, 9999, ""), true},
 	} {
-		if got := p.Drop(c.f, c.f.Userlevel&permLoginOK != 0) != ""; got != c.drop {
+		if got := p.Drop(c.f, c.f.Userlevel&permAccepted != 0) != ""; got != c.drop {
 			t.Errorf("%s idle %d: drop %v", c.f.UserID, (now-c.f.Counters.LastLogin)/day, got)
 		}
 	}
@@ -109,7 +109,7 @@ func TestEvidence(t *testing.T) {
 		user    string
 		ever    bool
 	}{
-		{permLoginOK, "", "a", true},
+		{permAccepted, "", "a", true},
 		{0, "<E-Mail>: 04/12/2011", "a", true},
 		{0, "[dreamwave] 08/23/2008", "a", true},
 		{0, "nami0826", "a", true},
@@ -134,7 +134,7 @@ func TestRegHistory(t *testing.T) {
 	f.slots[1] = fakeRec("back", 200)
 	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
 	f.slots[2] = fakeRec("ok", 300)
-	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|permLoginOK)
+	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|permAccepted)
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
 	}
@@ -143,10 +143,10 @@ func TestRegHistory(t *testing.T) {
 			t.Fatalf("#%d: %v", id, ever)
 		}
 	}
-	if _, _, err := s.ChangeUserlevel(1, permLoginOK, 0, "accepted"); err != nil {
+	if _, _, err := s.ChangeUserlevel(1, permAccepted, 0, "accepted"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.ChangeUserlevel(1, 0, permLoginOK, "unregistered by a sysop"); err != nil {
+	if _, _, err := s.ChangeUserlevel(1, 0, permAccepted, "unregistered by a sysop"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.RegHistory(1)
@@ -182,7 +182,7 @@ func TestImportClearsUnregisteredEmail(t *testing.T) {
 	f.slots[3] = fakeRecEmail("backx", 400, "x") // no email: nothing to clear
 	binary.LittleEndian.PutUint32(f.slots[3][24:], 1|permNoRegCode)
 	f.slots[0] = fakeRecEmail("ok", 100, "ok@example.com")
-	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permLoginOK)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permAccepted)
 	f.slots[1] = fakeRecEmail("back", 200, "thief@example.com")
 	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
 	f.slots[2] = fakeRecEmail("new", 300, "new@example.com")
@@ -202,7 +202,7 @@ func TestPruneUnregisteredEmail(t *testing.T) {
 	f.slots[0] = fakeRecEmail("back", 100, "thief@example.com")
 	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
 	f.slots[1] = fakeRecEmail("regd", 200, "ok@example.com")
-	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permLoginOK)
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permAccepted)
 	// Both last logged in long ago (0); "back" counts as no email.
 	s.Prune = &Prune{Now: 2000000000, UnregDays: 30,
 		OldEmail: func(string, uint32) bool { return true }}

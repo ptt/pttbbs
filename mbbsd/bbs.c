@@ -1196,7 +1196,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
 #ifndef USE_REMOTE_CAPTCHA
 #error "To use USE_POST_CAPTCHA_FOR_NOREG, you must also set USE_REMOTE_CAPTCHA"
 #endif
-    if (!HasUserPerm(PERM_LOGINOK)) {
+    if (!HasUserPerm(PERM_ACCEPTED)) {
 	const char *errmsg = remote_captcha();
 	if (errmsg) {
 	    vmsg(errmsg);
@@ -1356,7 +1356,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
     // ---- BEGIN OF MONEY VERIFICATION ----
 
     if (!ifuseanony &&
-        HasBasicUserPerm(PERM_LOGINOK) &&
+        HasBasicUserPerm(PERM_ACCEPTED) &&
         !site_is_free_board(currboard) &&
         !(currbrdattr & BRD_NOCREDIT) &&
 #ifdef USE_HIDDEN_BOARD_NOCREDIT
@@ -2069,7 +2069,7 @@ cross_post(int ent, fileheader_t * fhdr, const char *direct)
 	    return DONOTHING;
     }
 
-    if (!HasUserPerm(PERM_LOGINOK)) {
+    if (!HasUserPerm(PERM_ACCEPTED)) {
 	vmsg("您無轉錄權限。");
 	return FULLUPDATE;
     }
@@ -5388,7 +5388,7 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
     char lines[sizeof(((bof_report_t *)0)->original_post_body)] = "";
     int site_rule = 0, y = 2, from = 0, to = 0;
 
-    if (!HasUserPerm(PERM_LOGINOK) ||
+    if (!HasUserPerm(PERM_ACCEPTED) ||
         fhdr->filename[0] == '.' || !fhdr->filename[0])
         return DONOTHING;
 
@@ -5568,19 +5568,19 @@ const cmd_t read_comms[] = {
     { 'd', "刪除", "刪除選取的文章", bbs_cmd_del_post, 0, CMD_PRIO_HIGH, true },
     { 'E', "編輯", "編輯文章內容", bbs_cmd_edit_post, 0, CMD_PRIO_LOW, true },
     { 'v', "已讀/未讀", "切換文章已讀或未讀狀態", bbs_cmd_mark_read, 0, CMD_PRIO_LOW, true },
-    { 'w', "傳送訊息", "傳送訊息給文章作者", bbs_cmd_call_in, PERM_LOGINOK, CMD_PRIO_LOW, true },
-    { 'W', NULL, NULL, bbs_cmd_call_in, PERM_LOGINOK, CMD_PRIO_NONE, true },
+    { 'w', "傳送訊息", "傳送訊息給文章作者", bbs_cmd_call_in, PERM_ACCEPTED, CMD_PRIO_LOW, true },
+    { 'W', NULL, NULL, bbs_cmd_call_in, PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { Ctrl('Y'), NULL, "查詢目前位置", bbs_cmd_whereami, 0, CMD_PRIO_NONE },
     { Ctrl('W'), NULL, NULL, bbs_cmd_whereami, 0, CMD_PRIO_NONE },
     { 'F', NULL, "轉寄文章至信箱", bbs_cmd_forward_post, PERM_FORWARD, CMD_PRIO_NONE, true },
     { Ctrl('V'), NULL, "發起活動連署", bbs_cmd_post_petition, 0, CMD_PRIO_NONE },
     { 'V', NULL, "參與看板投票", bbs_cmd_poll, 0, CMD_PRIO_NONE },
     { 'R', NULL, "查看投票結果", bbs_cmd_poll_results, 0, CMD_PRIO_NONE },
-    { 'f', NULL, "參與看板樂透投注", bbs_cmd_join_gamble, PERM_LOGINOK, CMD_PRIO_NONE },
+    { 'f', NULL, "參與看板樂透投注", bbs_cmd_join_gamble, PERM_ACCEPTED, CMD_PRIO_NONE },
     { 'Q', NULL, "查詢文章詳細資訊", bbs_cmd_view_postinfo, 0, CMD_PRIO_NONE, true },
     { Ctrl('O'), NULL, IS_ENABLED(CONFIG_REPORT_CONTENT) ? "檢舉文章或" COMMENT_STR "給板主" : NULL,
       IS_ENABLED(CONFIG_REPORT_CONTENT) ? bbs_cmd_report_post : NULL,
-      PERM_LOGINOK, CMD_PRIO_NONE, true },
+      PERM_ACCEPTED, CMD_PRIO_NONE, true },
     { '~', NULL, "查看文章修改記錄", bbs_cmd_view_history, PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
     { 'C', NULL, "設定發表/連署門檻限制", bbs_cmd_limitedit, PERM_BM | PERM_BOARDS | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
     { Ctrl('G'), NULL, "管理樂透", bbs_cmd_hold_lottery, PERM_BM, CMD_PRIO_NONE },

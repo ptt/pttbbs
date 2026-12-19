@@ -33,7 +33,7 @@ var DefaultInactivity = Inactivity{UnregDays: 30, MinDays: 180, MaxDays: 365,
 
 // Days are how long account f may go unused.
 func (in Inactivity) Days(f Fields) int64 {
-	if f.Userlevel&permLoginOK == 0 {
+	if f.Userlevel&permAccepted == 0 {
 		return in.UnregDays
 	}
 	d := in.MinDays
@@ -67,7 +67,7 @@ func (s *Server) Inactive(id uint32) (bool, error) {
 	}
 	last = max(last, unlocked)
 	if s.everRegistered(id, f) {
-		f.Userlevel |= permLoginOK // unregistered later: as registered
+		f.Userlevel |= permAccepted // unregistered later: as registered
 	}
 	days, day := s.Inactivity.Days(f), int64(s.Inactivity.Day/time.Second)
 	if day <= 0 {

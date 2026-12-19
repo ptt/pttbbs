@@ -1770,7 +1770,7 @@ test_gateway_actor(void)
 {
     fileheader_t recs[64], fh, forged, made;
     bof_person_t lin = {
-        .name = "lin", .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_POST,
+        .name = "lin", .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_POST,
         .bbs_numlogindays = 100,
     };
     bof_actor_t me = { .name = "lin", .from = "1.2.3.4", .bbs_person = &lin };
@@ -1829,7 +1829,7 @@ test_gateway_actor(void)
     // DeletePost is the creator's only, not a moderator's (as in Lemmy):
     // moderators remove others' posts with RemovePost.
     bof_person_t boss = {
-        .name = "boss", .bbs_perms = PERM_BASIC | PERM_LOGINOK | PERM_POST,
+        .name = "boss", .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_POST,
         .admin = 1,
     };
     bof_actor_t mod = { .name = "boss", .bbs_person = &boss };

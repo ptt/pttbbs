@@ -44,7 +44,7 @@ namespace boards {
 namespace {
 
 #define BOARD_HIDDEN(bptr) (bptr->brdattr & (BRD_HIDE | BRD_TOP) || \
-    (bptr->level & ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_LOGINOK) && \
+    (bptr->level & ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_ACCEPTED) && \
      !(bptr->brdattr & BRD_POSTMASK)))
 
 bool IsValidBid(bid_t bid) {

@@ -275,9 +275,9 @@ test_rules(void)
     bof_community_t alpha, hidden;
     bof_bbs_rule_t rule;
     fileheader_t post;
-    bof_person_t mod = person("mod", PERM_BASIC | PERM_LOGINOK | PERM_POST,
+    bof_person_t mod = person("mod", PERM_BASIC | PERM_ACCEPTED | PERM_POST,
                               1700000000);
-    bof_person_t other = person("other", PERM_BASIC | PERM_LOGINOK |
+    bof_person_t other = person("other", PERM_BASIC | PERM_ACCEPTED |
                                 PERM_POST, 1600000000);
     bof_person_t guest = person("guest", PERM_BASIC, 1600000000);
 
@@ -447,9 +447,9 @@ static void
 test_group_roles(void)
 {
     bof_community_t leaf;
-    bof_person_t lead = person("lead", PERM_BASIC | PERM_LOGINOK, 1700000000);
-    bof_person_t op = person("op", PERM_BASIC | PERM_LOGINOK, 1600000000);
-    bof_person_t admin = person("admin", PERM_BASIC | PERM_LOGINOK |
+    bof_person_t lead = person("lead", PERM_BASIC | PERM_ACCEPTED, 1700000000);
+    bof_person_t op = person("op", PERM_BASIC | PERM_ACCEPTED, 1600000000);
+    bof_person_t admin = person("admin", PERM_BASIC | PERM_ACCEPTED |
                                 PERM_BOARDS, 1500000000);
 
     op.bbs_local_user = (uint64_t)1600000000 << 32 | 6;
@@ -499,7 +499,7 @@ test_muted(void)
     char dir[] = "/tmp/bof_test_XXXXXX", cwd[PATHLEN], path[PATHLEN];
     char cmd[PATHLEN * 2];
     bof_community_t alpha;
-    bof_person_t p = person("muter", PERM_BASIC | PERM_LOGINOK | PERM_POST,
+    bof_person_t p = person("muter", PERM_BASIC | PERM_ACCEPTED | PERM_POST,
                             1600000000);
     FILE *fp;
 
@@ -580,9 +580,9 @@ test_muted(void)
 static void
 test_admins_and_privacy(void)
 {
-    bof_person_t user = person("user", PERM_BASIC | PERM_LOGINOK, 1600000000);
-    bof_person_t lead = person("lead", PERM_BASIC | PERM_LOGINOK, 1700000000);
-    bof_person_t op = person("op", PERM_BASIC | PERM_LOGINOK, 1600000000);
+    bof_person_t user = person("user", PERM_BASIC | PERM_ACCEPTED, 1600000000);
+    bof_person_t lead = person("lead", PERM_BASIC | PERM_ACCEPTED, 1700000000);
+    bof_person_t op = person("op", PERM_BASIC | PERM_ACCEPTED, 1600000000);
     bof_person_t sysop = person("sysop", PERM_BASIC | PERM_SYSOP, 1500000000);
     bof_actor_t me = { .name = "user", .bbs_person = &user };
     bof_remove_community_t rm = { .community = "Leaf", .removed = 1 };

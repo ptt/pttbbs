@@ -450,7 +450,7 @@ can_send_chatmsg(void)
 {
     if (HasUserPerm(PERM_SYSOP))
         return 1;
-    return HasBasicUserPerm(PERM_LOGINOK) && !HasUserPerm(PERM_VIOLATELAW);
+    return HasBasicUserPerm(PERM_ACCEPTED) && !HasUserPerm(PERM_VIOLATELAW);
 }
 
 int

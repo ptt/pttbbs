@@ -147,7 +147,7 @@ u_sms_verification(void)
     if (!input_code())
 	return;
 
-    if (cuser.userlevel & PERM_LOGINOK) {
+    if (cuser.userlevel & PERM_ACCEPTED) {
 	vmsg("手機認證完成！");
     } else {
 	char justify[sizeof(cuser.justify)];

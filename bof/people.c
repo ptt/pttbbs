@@ -112,7 +112,7 @@ bof_bbs_group_roles_at(const bof_person_t *p, int bbs_group_id)
 
     if (!p || !SHM || !bcache || !p->bbs_local_user ||
         (p->bbs_perms & PERM_NOCITIZEN) || !(p->bbs_perms & PERM_BASIC) ||
-        !(p->bbs_perms & PERM_LOGINOK))
+        !(p->bbs_perms & PERM_ACCEPTED))
         return 0;
     for (int depth = 0; depth < BOF_GROUP_DEPTH_MAX && 1 < gid &&
          gid <= MAX_BOARD; depth++) {

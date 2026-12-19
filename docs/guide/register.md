@@ -1,7 +1,7 @@
 # Account Approval
 
 Signing up (`new`) makes an account, whose contact email is verified by a
-code. Approval (PERM_LOGINOK, Lemmy's `accepted_application`) gives the
+code. Approval (PERM_ACCEPTED, Lemmy's `accepted_application`) gives the
 full permissions; an account gets it by one of the methods below.
 
 ## Configuring

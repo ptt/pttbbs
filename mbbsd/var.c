@@ -6,7 +6,7 @@ const char * const str_permid[] = {
     "進入聊天室",		/* PERM_CHAT */
     "找人聊天",			/* PERM_PAGE */
     "發表文章",			/* PERM_POST */
-    "帳號已認證",		/* PERM_LOGINOK */
+    "帳號已認證",		/* PERM_ACCEPTED */
     "信件無上限",		/* PERM_MAILLIMIT */
     "隱身術",			/* PERM_CLOAK */
     "看見忍者",			/* PERM_SEECLOAK */

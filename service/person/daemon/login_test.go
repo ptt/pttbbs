@@ -286,7 +286,7 @@ func TestAdjustCounters(t *testing.T) {
 
 func TestChangeUserlevel(t *testing.T) {
 	s, f, _ := loginServer(t)
-	b, a, err := s.ChangeUserlevel(1, 020|010, 0, "registered") // PERM_LOGINOK|PERM_POST
+	b, a, err := s.ChangeUserlevel(1, 020|010, 0, "registered") // PERM_ACCEPTED|PERM_POST
 	if err != nil || b != 1 || a != 1|020|010 {
 		t.Fatalf("set %o %o %v", b, a, err)
 	}

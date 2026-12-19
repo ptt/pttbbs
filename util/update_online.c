@@ -47,7 +47,7 @@ void fastcheck()
             fprintf(stderr, "scanning: %s (person %u, PID:%d)\n", u.userid, u.person_id, u.pid);
         if (u.mode == DEBUGSLEEPING ||
             (u.userlevel & PERM_VIOLATELAW) ||
-            !(u.userlevel & PERM_LOGINOK) ||
+            !(u.userlevel & PERM_ACCEPTED) ||
             u.pid <= 0 ||
             kill(u.pid, 0) != 0)
             continue;

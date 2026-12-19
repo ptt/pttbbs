@@ -1510,7 +1510,7 @@ announce_cmd_forward(cmd_ctx_t *ctx)
     announce_sync_pos(ctx);
     if (!isvisible_man(cx->me))
         return 0;
-    if (HasBasicUserPerm(PERM_LOGINOK) && cur_kind(cx->me) == GEM_KIND_FILE) {
+    if (HasBasicUserPerm(PERM_ACCEPTED) && cur_kind(cx->me) == GEM_KIND_FILE) {
         a_forward(cx->me, ctx->key);
     } else {
         vmsg("無法轉寄此項目");
@@ -1795,7 +1795,7 @@ static const cmd_t announce_base_cmds[] = {
     { '/', "搜尋", "搜尋目前目錄下的標題關鍵字", announce_cmd_search, 0, CMD_PRIO_NORM, true },
     { '?', NULL, "反向搜尋目前目錄下的標題關鍵字", announce_cmd_search, 0, CMD_PRIO_NONE, true },
     { 'i', "目錄索引", "顯示整個精華區的目錄索引", announce_cmd_index, 0, CMD_PRIO_LOW },
-    { 'F', "寄回信箱", "將選取的文章轉寄回電子信箱", announce_cmd_forward, PERM_LOGINOK, CMD_PRIO_HIGH, true },
+    { 'F', "寄回信箱", "將選取的文章轉寄回電子信箱", announce_cmd_forward, PERM_ACCEPTED, CMD_PRIO_HIGH, true },
     { 'c', "複製項目", "標記或複製目前選取的項目", announce_cmd_copy, 0, CMD_PRIO_HIGH, true },
     { 't', NULL, NULL, announce_cmd_copy, 0, CMD_PRIO_NONE, true },
     { Ctrl('Y'), NULL, "查詢目前所在目錄位置與路徑(我在哪裡)", announce_cmd_whereami, 0, CMD_PRIO_NONE },
@@ -1978,7 +1978,7 @@ a_menu_rec(const char *maintitle, const char *path,
 	// such extra behavior will result in any sub-op to have PERM_BM
 	// ability, which leads to entering BM board without authority.
 	// Thanks to mtdas@ptt for reporting this exploit.
-	if (HasBasicUserPerm(PERM_LOGINOK) &&
+	if (HasBasicUserPerm(PERM_ACCEPTED) &&
             !HasUserPerm(PERM_NOCITIZEN) &&
             (ptr = strrchr(me.m.mtitle, '[')))
 	    me.m.level = is_uBM(ptr + 1, cuser.userid);

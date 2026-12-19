@@ -28,7 +28,7 @@ user_flags_str(const userec_t *u, char *buf, size_t sz)
     size_t len;
 
     snprintf(buf, sz, "[%s]",
-             (u->userlevel & PERM_LOGINOK) ? "已認證" : "未認證");
+             (u->userlevel & PERM_ACCEPTED) ? "已認證" : "未認證");
     sethomefile(fpath, u->userid, FN_FORWARD);
     if (dashs(fpath) > 0)
         strlcat(buf, "[自動轉寄]", sz);

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	permLoginOK    = 000000000020
+	permAccepted   = 000000000020
 	permXempt      = 000000000400
 	permSysop      = 000000040000
 	permViolateLaw = 000000400000
