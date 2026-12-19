@@ -83,7 +83,7 @@ recover_password(void)
     strlcpy(userid, u.userid, sizeof(userid));
     move(y + 1, 0);
     clrtoeol();
-    input_email(++y, "認證信箱：", email, sizeof(email));
+    input_email(++y, "驗證過的信箱：", email, sizeof(email));
 
     y += 2;
     mvouts(y, 0, "系統處理中...");
@@ -93,17 +93,17 @@ recover_password(void)
 	service_error_exit();
     move(y, 0);
     clrtoeol();
-    mvouts(y++, 0, "若您輸入的資料正確，系統已將認證碼寄送至您的信箱。");
+    mvouts(y++, 0, "若您輸入的資料正確，系統已將驗證碼寄送至您的信箱。");
 
     err = 0;
     while (1) {
-	getdata_buf(y, 0, "請收信後輸入認證碼：", code, sizeof(code), DOECHO);
+	getdata_buf(y, 0, "請收信後輸入驗證碼：", code, sizeof(code), DOECHO);
 	if (register_svc_email_check(ticket, code, &person) == 0 && person)
 	    break;
 	if (strcmp(register_svc_last_error(), "bbs_wrong_code") != 0 ||
 	    ++err >= RECOVER_MAX_ERR)
 	    user_error_exit();
-	mvouts(y + 1, 0, "認證碼錯誤！認證碼共有 13 字元。");
+	mvouts(y + 1, 0, "驗證碼錯誤！驗證碼共有 13 字元。");
 	code[0] = '\0';
     }
     move(y + 1, 0);
@@ -125,7 +125,7 @@ recover_password(void)
 	return;
     }
 
-    AUTO_STR(title, "重設密碼: %s (以信箱認證身份)", userid);
+    AUTO_STR(title, "重設密碼: %s (以信箱驗證身分)", userid);
     AUTO_STR(msg, "userid: %s\nperson: %u\nemail: %s\nip: %s\n", userid,
 	     person, email, fromhost);
     post_msg(BN_SECURITY, title, msg, "[系統安全局]");

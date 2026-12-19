@@ -6,7 +6,7 @@ const char * const str_permid[] = {
     "進入聊天室",		/* PERM_CHAT */
     "找人聊天",			/* PERM_PAGE */
     "發表文章",			/* PERM_POST */
-    "註冊程序認證",		/* PERM_LOGINOK */
+    "帳號已認證",		/* PERM_LOGINOK */
     "信件無上限",		/* PERM_MAILLIMIT */
     "隱身術",			/* PERM_CLOAK */
     "看見忍者",			/* PERM_SEECLOAK */
@@ -21,7 +21,7 @@ const char * const str_permid[] = {
     "不列入排行榜",		/* PERM_NOTOP */
     "違法通緝中",		/* PERM_VIOLATELAW */
     IS_ENABLED(CONFIG_ANGEL) ? "可擔任小天使" : "小天使(本站無效)", /* PERM_ANGEL */
-    "不允許認證碼註冊",	/* PERM_NOREGCODE */
+    "強制人工審核",	/* PERM_NOREGCODE */
     "視覺站長",			/* PERM_VIEWSYSOP */
     "觀察使用者行蹤",		/* PERM_LOGUSER */
     "禠奪公權",		        /* PERM_NOCITIZEN */
@@ -92,7 +92,7 @@ const char * const str_permboard[NUMPERMS] = {
     [BRD_INDEX(BRD_NO_DOWNVOTE)]      = "不可噓",
     [BRD_INDEX(0x00020000)]           = "(無作用)", /* deprecated: BRD_LOCALSAVE */
     [BRD_INDEX(BRD_RESTRICTEDPOST)]   = "限看板會員發文",
-    [BRD_INDEX(BRD_NOREG_CAN_POST)]   = "未註冊可發表",
+    [BRD_INDEX(BRD_NOREG_CAN_POST)]   = "未認證可發表",
     [BRD_INDEX(BRD_COOLDOWN)]         = "冷靜",
     [BRD_INDEX(BRD_CPLOG)]            = "自動留轉錄記錄",
     [BRD_INDEX(BRD_NO_FAST_COMMENT)]  = "禁止快速" COMMENT_STR,

@@ -8,7 +8,7 @@
 #define PERM_CHAT         000000000002 /* 進入聊天室     */
 #define PERM_PAGE         000000000004 /* 找人聊天       */
 #define PERM_POST         000000000010 /* 發表文章       */
-#define PERM_LOGINOK      000000000020 /* 註冊程序認證   */
+#define PERM_LOGINOK      000000000020 /* 帳號已認證     */
 #define PERM_MAILLIMIT    000000000040 /* 信件無上限     */
 #define PERM_CLOAK        000000000100 /* 目前隱形中     */
 #define PERM_SEECLOAK     000000000200 /* 看見忍者       */
@@ -23,7 +23,7 @@
 #define PERM_NOTOP        000000200000 /* 不列入排行榜   */
 #define PERM_VIOLATELAW   000000400000 /* 違法通緝中     */
 #define PERM_ANGEL        000001000000 /* 有資格擔任小天使 */
-#define PERM_NOREGCODE    000002000000 /* 不允許認證碼註冊 */
+#define PERM_NOREGCODE    000002000000 /* 強制人工審核   */
 #define PERM_VIEWSYSOP    000004000000 /* 視覺站長       */
 #define PERM_LOGUSER      000010000000 /* 觀察使用者行蹤 */
 #define PERM_NOCITIZEN    000020000000 /* 搋奪公權       */

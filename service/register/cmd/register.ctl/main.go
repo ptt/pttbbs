@@ -35,7 +35,7 @@ commands:
   check <ticket> <code>
                        checks a code
   policy <email>       tells whether it may be a contact email and whether it
-                       completes the registration (etc/email/contact,
+                       approves the account (etc/email/contact,
                        etc/email/auto_approve)
   update-disposable [-n] [-force] [-url URL]...
                        fetches the lists of disposable email domains (the

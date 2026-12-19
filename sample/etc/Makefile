@@ -3,12 +3,12 @@ BBSHOME?=$(HOME)
 TARGET=$(BBSHOME)/etc/
 FILES=	Welcome		Welcome_login	\
 	Logout		goodbye		bad_host 	today_boring	\
-	register	registered	registermail	registeredmail 	\
-	reg.methods	reg.sms.notes \
+	reg/sign_up	reg/accepted	reg/verification	\
+	reg/recover	reg/recover_id	reg.methods	reg.sms.notes \
 	feast		sysop		banip.conf	\
 	ve.hlp		\
 	editable	expire2.conf	domain_name_query.cidr	\
-	passwdchanged	emailchanged	recovermail	forgotidmail	\
+	passwdchanged	emailchanged	\
 	email/contact	email/auto_approve	email/auto_approve.notice
 
 all:

@@ -61,13 +61,14 @@ make -j$(nproc) all install            # FreeBSD: gmake -j$(sysctl -n hw.ncpu) a
 
 ## 建立新站
 
-> [!CAUTION]
-> 這兩步只在第一次安裝時執行，已經有資料的站千萬不要跑。
-
 ```sh
 make -C sample install                 # 複製預設的 etc/ 等檔案；改過 BBSHOME 時加上 BBSHOME=...
 cd ~ && bin/initbbs -DoIt              # 建立看板、精華區等初始資料
 ```
+
+> [!CAUTION]
+> `initbbs` 只在第一次安裝時執行，已經有資料的站千萬不要跑。`make -C sample install` 只補站上沒有的
+> 檔案，不會蓋掉已有的，更新時也可以跑。
 
 精華區存在 gem.svc 裡，`initbbs` 會先把它啟動。從舊站搬來、已有 `man/` 的站請看
 [service/gem/README.md](../service/gem/README.md)。

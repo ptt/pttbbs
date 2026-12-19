@@ -779,14 +779,14 @@ person_login(int lineno, char *passbuf)
                                nonce, sizeof(nonce));
     explicit_bzero(passbuf, strlen(passbuf));
     if (r == PERSON_LOGIN_2FA) {
-        mvouts(lineno + 1, 0, "此帳號需要兩階段驗證。");
+        mvouts(lineno + 1, 0, "此帳號已開啟兩步驟驗證。");
         for (int i = 0; i < 5; i++) {
-            getdata(lineno, 0, "請輸入兩階段(2FA)驗證碼(6位限時數字 或 8位救援碼):",
+            getdata(lineno, 0, "請輸入兩步驟驗證碼(6位限時數字 或 8位救援碼):",
                     code, sizeof(code), DOECHO);
             r = person_svc_check_totp(nonce, code, &id);
             explicit_bzero(code, sizeof(code));
             if (r == PERSON_LOGIN_OK) {
-                mvouts(lineno, 0, "2FA 兩階段驗證成功。");
+                mvouts(lineno, 0, "兩步驟驗證成功。");
                 move(lineno + 1, 0); clrtoeol();
                 break;
             }
@@ -801,7 +801,7 @@ person_login(int lineno, char *passbuf)
     if (strcmp(err, "incorrect_login") == 0)
         return 0;
     if (strcmp(err, "incorrect_totp_token") == 0 || strcmp(err, "not_logged_in") == 0) {
-        mvouts(lineno, 0, ANSI_COLOR(1;31) "兩階段驗證失敗次數過多。" ANSI_RESET);
+        mvouts(lineno, 0, ANSI_COLOR(1;31) "兩步驟驗證失敗次數過多。" ANSI_RESET);
         move(lineno + 1, 0); clrtoeol();
         return -1;
     }

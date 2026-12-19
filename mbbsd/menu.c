@@ -942,7 +942,7 @@ static const menuitem_t m_admin_user[] = {
                                         "OLogin Log     最近上線記錄"},
     {view_security_log, PERM_SYSOP|PERM_ACCOUNTS,
                                         "Security Log   帳號安全記錄"},
-    {u_list, PERM_SYSOP,		"Users List     列出註冊名單"},
+    {u_list, PERM_SYSOP,		"Users List     列出使用者名單"},
     {search_user_bybakpwd, PERM_SYSOP|PERM_ACCOUNTS,
                                         "DOld User data 查閱備份使用者資料"},
     {u_admin_disable_2fa, PERM_SYSOP|PERM_ACCOUNTS,
@@ -958,7 +958,7 @@ static const menuitem_t adminlist[] = {
     {m_user, PERM_SYSOP,		"User          使用者資料"},
     {m_board, PERM_BOARDS,		"Board         設定看板"},
     {m_register,
-	PERM_ACCOUNTS|PERM_ACCTREG,	"Register      審核註冊表單"},
+	PERM_ACCOUNTS|PERM_ACCTREG,	"Register      審核註冊認證申請單"},
     {x_file, PERM_SYSOP|PERM_VIEWSYSOP,	"Xfile         編輯系統檔案"},
     {
 	.submenu = m_admin_money,
@@ -984,7 +984,7 @@ static const menuitem_t adminlist[] = {
     {psb_site_reports,
 	PERM_SYSOP|PERM_POLICE|PERM_POLICE_MAN, "Complaints    站規檢舉"},)
     {verifydb_admin_search_display,
-	PERM_ACCOUNTS,			"Verify Search  搜尋認證資料庫"},
+	PERM_ACCOUNTS,			"Verify Search  搜尋驗證資料庫"},
     {NULL, 0, NULL}
 };
 
@@ -1133,8 +1133,8 @@ static const menuitem_t userlist[] = {
 	.mode = M_UMENU,
 	.default_enter = 'L',
     },
-    {u_register,    PERM_BASIC,     "Register      新增帳號認證"},
-    {u_setup_2fa,   PERM_BASIC,     "2FA           設定兩階段認證"},
+    {u_register,    PERM_BASIC,     "Register      帳號認證"},
+    {u_setup_2fa,   PERM_BASIC,     "2FA           設定兩步驟驗證"},
     IF_ENABLED(CONFIG_ASSESS,
     {u_cancelbadpost,PERM_LOGINOK,  "Bye BadPost   申請刪除退文"},)
     {NULL, 0, NULL}

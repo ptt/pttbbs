@@ -51,7 +51,7 @@ func SocketPath(bbsHome string) string {
 var Purposes = map[string]bool{
 	"register": true, // a new account
 	"contact":  true, // changing the contact email
-	"verify":   true, // registering an account by email
+	"verify":   true, // approving an account by its email
 	"unlock":   true, // an inactive account, to its contact email
 	"confirm":  true, // the contact email now, before a new one (no 2FA)
 }
@@ -539,7 +539,7 @@ func (s *Server) handle(conn net.Conn) {
 var newEmail = map[string]bool{"register": true, "contact": true, "verify": true}
 
 // Policy tells whether email may be a contact email, and whether it
-// completes the registration (Lists).
+// approves the account (Lists).
 func (s *Server) Policy(email string) (contact, autoApprove bool) {
 	if s.Lists == nil {
 		return true, false

@@ -35,22 +35,22 @@ etc/post.note	發文注意事項
 etc/expire2.conf	看板期限
 etc/feast	節日
 etc/domain_name_query.cidr  故鄉
-etc/email/contact	可當聯絡信箱的清單
-etc/email/auto_approve	自動通過認證的信箱清單
-etc/email/auto_approve.notice	信箱未在自動通過清單的通知訊息
+etc/email/contact	聯絡信箱規則 (可用與封鎖的信箱)
+etc/email/auto_approve	自動認證信箱名單
+etc/email/auto_approve.notice	不在自動認證名單時的說明
 # ----------------------------------------
-# 註冊相關
+# 註冊帳號與帳號認證
 # ----------------------------------------
-etc/register	註冊範例
-etc/registered	註冊通過通知
+etc/reg/sign_up	註冊帳號範例
+etc/reg/accepted	帳號認證通過通知
 #etc/emailpost	email post 通知	    (deprecated)
 #etc/bademail	email 通過確認	    (deprecated)
 #etc/justify	身份確認方法	    (deprecated)
 etc/newuser	新使用者需知
 etc/reg.methods		開放的帳號認證方式
 etc/reg.sms.notes	手機認證條款
-etc/reg_reject.notes    退註通知附加說明
-etc/regnotes/front	註冊單填寫說明
+etc/reg_reject.notes    註冊認證申請單退回通知附加說明
+etc/regnotes/front	註冊認證申請單填寫說明
 etc/regnotes/foreign	註冊細項說明[是否現住台灣]
 etc/regnotes/name	註冊細項說明[姓名]
 etc/regnotes/career	註冊細項說明[職業]
@@ -61,6 +61,9 @@ etc/regnotes/birthday	註冊細項說明[生日]
 etc/regnotes/sex	註冊細項說明[性別]
 etc/passwdchanged	密碼更動通知信
 etc/emailchanged	聯絡信箱更動通知信
+etc/reg/verification	驗證碼通知信
+etc/reg/recover	重設密碼驗證碼通知信
+etc/reg/recover_id	找回帳號 ID 通知信
 # ----------------------------------------
 # 按鍵說明系列
 # ----------------------------------------

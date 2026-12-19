@@ -22,13 +22,13 @@ func MailerSocket(bbsHome string) string {
 
 // templates are the files mailed for each purpose, in BBSHOME.
 var templates = map[string]string{
-	"register":  "etc/registermail",
-	"contact":   "etc/registermail",
-	"verify":    "etc/registermail",
-	"unlock":    "etc/registermail",
-	"confirm":   "etc/registermail",
-	"recover":   "etc/recovermail",
-	"forgot_id": "etc/forgotidmail",
+	"register":  "etc/reg/verification",
+	"contact":   "etc/reg/verification",
+	"verify":    "etc/reg/verification",
+	"unlock":    "etc/reg/verification",
+	"confirm":   "etc/reg/verification",
+	"recover":   "etc/reg/recover",
+	"forgot_id": "etc/reg/recover_id",
 }
 
 // fallbacks are the bodies when the template is missing.

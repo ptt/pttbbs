@@ -16,11 +16,66 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(ui): Name signing up, verifying and approving apart
+
+**畫面用語：分清楚「註冊帳號」「驗證」「帳號認證」**
+
+畫面、信件範本與工具說明的用語改成和 Lemmy、Discourse、Google 一致：
+
+- 註冊（帳號）：用 `new` 建立帳號。
+- 驗證：證明收得到信箱或手機，用「驗證碼」（原本多叫「認證碼」）；2FA 叫「兩步驟驗證」。
+- 帳號認證：取得 PERM_LOGINOK（Lemmy 的 `accepted_application`），方式有信箱自動認證（原「信箱認證」）、
+  手機認證、註冊認證申請單（站長核准或退回）；撤銷認證就是退註。
+- `justify` 叫「認證紀錄」；person.svc 記下的信箱、手機叫「驗證資料」（(0)Admin 的「搜尋驗證資料庫」）。
+
+> - 依畫面文字判斷的外部程式（機器人、測試）要跟著改，例如「請輸入認證碼」改為「請輸入驗證碼」、
+>   「是否接受此資料」改為「是否核准此申請單」、`[已註冊]` 改為 `[已認證]`；`bin/showuser` 的「電子信箱」
+>   「認證資料」改為「聯絡信箱」「認證紀錄」，權限名稱「註冊程序認證」「不允許認證碼註冊」改為
+>   「帳號已認證」「強制人工審核」。
+> - 資料格式沒有變動。
+
+**範本：註冊與帳號認證的範本搬到 `etc/reg/`，兩封「認證通過」信併成一封**
+
+| 舊檔 | 新檔 | 用途 |
+|---|---|---|
+| `etc/register` | `etc/reg/sign_up` | `new` 註冊帳號時的填寫範例 |
+| `etc/registermail` | `etc/reg/verification` | 所有驗證碼信（register.svc 寄出） |
+| `etc/recovermail` | `etc/reg/recover` | `/recover` 重設密碼的驗證碼信 |
+| `etc/forgotidmail` | `etc/reg/recover_id` | `/recover` 找回帳號 ID 的信 |
+| `etc/registered`、`etc/registeredmail` | `etc/reg/accepted` | 帳號認證通過的站內信（站長核准、信箱、手機都寄這封） |
+
+程式只讀新檔，不會自己搬，請在重啟 register.svc 與 mbbsd 之前手動複製：
+
+```bash
+cd $BBSHOME
+mkdir -p etc/reg
+# 舊 mbbsd 還在跑時會讀舊檔：先複製，舊 mbbsd 都結束後再刪舊檔
+for m in register:sign_up registered:accepted registermail:verification \
+         recovermail:recover forgotidmail:recover_id; do
+    [ -f etc/${m%%:*} ] && [ ! -e etc/reg/${m#*:} ] && cp -p etc/${m%%:*} etc/reg/${m#*:}
+done
+make -C ~/pttbbs/sample install    # 只補站上沒有的檔案（例如 recover、recover_id），不會蓋掉
+# 範本的用語也改了，比對後手動更新：
+cd ~/pttbbs/sample/etc
+for f in reg/verification reg/accepted reg/recover reg/sign_up email/auto_approve.notice \
+         goodbye editable regnotes/front regnotes/name; do
+    diff -u "$BBSHOME/etc/$f" "$f"
+done
+```
+
+> - `etc/reg/verification` 用在所有驗證碼（註冊帳號、改聯絡信箱、信箱自動認證、解除閒置、確認原信箱），
+>   舊的 `registermail` 寫著「到 (U)->(R) 填入認證碼即可通過認證」，建議換成新版。
+> - 沒有新檔時：驗證碼信只有一行英文「Your code is in the subject.」，註冊時不顯示填寫範例，認證通過的站內信
+>   沒有內容。
+> - `etc/registeredmail` 不再使用；`make -C sample install` 以前沒有裝過的站（例如 PTT2 沒有 `recovermail`、
+>   `forgotidmail`），用它補上即可，已有的檔案不會被蓋掉。
+
+---
 ## feat(person): Keep the registration history
 
 **person: 分得出「從未認證」「已認證」「曾認證但被退註」，認證歷史永久保留**
 
-person.svc 記下每次取得、失去註冊認證（PERM_LOGINOK）的時間、原因與 justify，永久保留；
+person.svc 記下每次取得、失去帳號認證（PERM_LOGINOK）的時間、原因與 justify，永久保留；
 `bin/person.ctl history <ID>` 顯示目前是「從未認證」「已認證」或「曾認證、現在被退註」與每一筆變更。
 被退註的帳號在清理與閒置規則上都當作已認證（未認證 30 天的規則只用在從未認證的帳號）。
 對外（Lemmy 的 local_user）的欄位：`accepted_application`（目前有 LOGINOK）、`email_verified`、
@@ -60,8 +115,8 @@ bin/person.ctl restore-emails <被盜之前的 PASSWDS 備份>
 
 **register: 手機認證改由 register.svc 處理，mbbsd 不再需要 C++**
 
-手機認證（`USE_SMS_VERIFICATION`）改由 register.svc 保存每個人的進度（認證碼 15 分鐘有效、3 天試一次、
-錯 10 次作廢，放在 `$BBSHOME/db/register.db/sms/`）、把認證碼交給站方的簡訊服務、經 person.svc 記錄手機
+手機認證（`USE_SMS_VERIFICATION`）改由 register.svc 保存每個人的進度（驗證碼 15 分鐘有效、3 天試一次、
+錯 10 次作廢，放在 `$BBSHOME/db/register.db/sms/`）、把驗證碼交給站方的簡訊服務、經 person.svc 記錄手機
 （一支手機一個帳號）。畫面改寫成 C（`mbbsd/register_sms.c`），mbbsd 不再有 C++：
 `register_sms.cc`、`common/fbs`（flatbuffers）、`USE_MBBSD_CXX` 都拿掉了。
 
@@ -83,21 +138,21 @@ bin/register.ctl restart
 **register: `/recover` 改由 register.svc 比對信箱，並可以用信箱找回 ID**
 
 `/recover` 改由 register.svc 判斷，每個站都有（`USE_VERIFYDB_ACCOUNT_RECOVERY` 已移除）：帳號驗證過這個信箱（目前或以前的）、
-且沒被刪除，才寄出重設密碼的認證碼；不論有沒有對上，畫面與等待時間都一樣，認證碼錯 3 次作廢。新增
+且沒被刪除，才寄出重設密碼的驗證碼；不論有沒有對上，畫面與等待時間都一樣，驗證碼錯 3 次作廢。新增
 「忘記帳號 ID」：輸入信箱，把以它為聯絡信箱的 ID 寄過去。畫面改寫成 C（`mbbsd/recover.c`），
 `/recover` 不再需要 `USE_MBBSD_CXX`。
 
-> - 認證信改用 `etc/recovermail`（重設密碼）與 `etc/forgotidmail`（找回 ID，沒有這個檔時用英文的
+> - 驗證信改用 `etc/recovermail`（重設密碼）與 `etc/forgotidmail`（找回 ID，沒有這個檔時用英文的
 >   預設內文），標題是英文（`BBSENAME`）。
-> - 寄送次數和 register.svc 的其他認證碼一起算（同一個信箱、同一個 IP 每小時的上限）。
+> - 寄送次數和 register.svc 的其他驗證碼一起算（同一個信箱、同一個 IP 每小時的上限）。
 
 ---
 ## feat(person): Lock accounts not used for long
 
-**person: 久未使用的帳號變成「閒置」，要用聯絡信箱收認證碼才能再用**
+**person: 久未使用的帳號變成「閒置」，要用聯絡信箱收驗證碼才能再用**
 
 帳號不再過期，改為閒置：未認證 30 天、已認證 180 天起（登入天次超過 365 後每 10 天次加 1 天，
-最多 365 天）沒有登入的帳號，登入時除了密碼，還要輸入寄到聯絡信箱的認證碼（register.svc），
+最多 365 天）沒有登入的帳號，登入時除了密碼，還要輸入寄到聯絡信箱的驗證碼（register.svc），
 通過後恢復正常。舊密碼外洩時，沒有那個信箱也進不來。
 
 > - 設定在 `etc/person.svc.conf`：`inactive-unreg-days`、`inactive-days`、`inactive-max-days`
@@ -106,7 +161,7 @@ bin/register.ctl restart
 > - 沒有聯絡信箱、且升級後還沒登入過的帳號不算閒置（下次登入時本來就要先設定信箱）。其他沒有
 >   信箱的閒置帳號只能由站長解除：`bin/person.ctl unlock <userid>`；`person.ctl inactive <userid>`
 >   查詢。PERM_XEMPT 與 guest 不會閒置。
-> - 聯絡信箱是拋棄式信箱或網域沒有 MX 的，收不到解鎖認證碼，也要請站長解除。
+> - 聯絡信箱是拋棄式信箱或網域沒有 MX 的，收不到解鎖驗證碼，也要請站長解除。
 > - web 登入遇到閒置帳號回 `bbs_account_inactive`（要先從 BBS 解除）。
 
 ---
@@ -125,13 +180,13 @@ bin/register.ctl restart
 ---
 ## feat(register): Register by a listed contact email
 
-**register: 聯絡信箱改成白名單內的信箱時自動完成認證**
+**register: 聯絡信箱改成白名單內的信箱時自動通過帳號認證**
 
-驗證過的聯絡信箱只要在白名單（`etc/whitemail`）內就自動完成認證：新註冊時（和以前一樣），以及之後
-用 `m` 改聯絡信箱時都是。認證選單的「信箱認證」（`etc/reg.methods` 的 `email`）照舊，只收白名單
+驗證過的聯絡信箱只要在白名單（`etc/whitemail`）內就自動通過帳號認證：新註冊時（和以前一樣），以及之後
+用 `m` 改聯絡信箱時都是。認證選單的「信箱自動認證」（`etc/reg.methods` 的 `email`）照舊，只收白名單
 內的信箱並顯示說明，通過後那個信箱也成為聯絡信箱。
 
-> - 和以前的「信箱認證」一樣，有 `PERM_NOREGCODE`、註冊未滿 `REGISTER_MIN_ACCOUNT_DAYS` 天、或以前
+> - 和以前的「信箱自動認證」一樣，有 `PERM_NOREGCODE`、註冊未滿 `REGISTER_MIN_ACCOUNT_DAYS` 天、或以前
 >   用信箱認證過（之後被站長取消）的帳號，改聯絡信箱時不會自動通過。
 > - 已經有白名單信箱當聯絡信箱、但還沒認證的帳號不會自動通過，要重新設定一次聯絡信箱。
 > - 等待審核的註冊單，若帳號已經完成認證，審核時會自動略過（原本就是如此）。
@@ -173,7 +228,7 @@ bin/person.ctl restore-emails [PASSWDS.NEW ...]
 
 **person: 一個信箱可驗證的帳號數由站方設定（預設 1），被刪帳號的信箱封鎖**
 
-- 註冊時驗證的信箱、之後改的聯絡信箱、信箱認證用的信箱、站長改的信箱，都永久記進 person.svc
+- 註冊時驗證的信箱、之後改的聯絡信箱、信箱自動認證用的信箱、站長改的信箱，都永久記進 person.svc
   （正規化：轉小寫；Gmail 去掉 `.` 和 `+` 之後的部分）。一個信箱最多給 `etc/person.svc.conf`
   的 `email-max-accounts` 個帳號驗證（預設 1；想和舊 emaildb 一樣可設 5）；已經驗證過的帳號
   可以一直用，滿了之後新帳號不能再用。

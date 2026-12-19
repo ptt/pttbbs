@@ -831,7 +831,7 @@ poll_perm_msg(const char *bname)
     const char *msg;
 
     if (!HasBasicUserPerm(PERM_LOGINOK))
-	return "對不起! 您未完成註冊程序, 還沒有投票權喔!";
+	return "對不起! 您的帳號尚未通過認證, 還沒有投票權喔!";
 
     if (HasUserPerm(PERM_VIOLATELAW))
         return "罰單未繳清，無法投票。";

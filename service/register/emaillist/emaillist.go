@@ -7,7 +7,7 @@
 //
 //	etc/email/contact       who may be a contact email (Discourse: allowed /
 //	                        blocked email domains); no [allowed]: everyone
-//	etc/email/auto_approve  whose email completes the registration
+//	etc/email/auto_approve  whose email approves the account
 //	                        (justify=email); no [allowed]: nobody
 //
 // Each has an [allowed] and a [blocked] section of rules, one a line ('#'
@@ -169,7 +169,7 @@ func NewPolicy(bbsHome string) *Policy {
 }
 
 // Check tells whether email may be a contact email, and whether it
-// completes the registration (only if it may be a contact email).
+// approves the account (only if it may be a contact email).
 func (p *Policy) Check(email string) (contact, autoApprove bool) {
 	contact = p.contact.get().Allows(email, true)
 	return contact, contact && p.approve.get().Allows(email, false)

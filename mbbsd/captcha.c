@@ -193,7 +193,7 @@ remote_captcha()
 	return msg;
 
     move(2, 0);
-    outs("請先至以下連結取得認證碼:\n");
+    outs("請先至以下連結取得驗證碼:\n");
     outs(CAPTCHA_URL_PREFIX "?handle=");
     outs(handle);
     outs("\n");

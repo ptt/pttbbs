@@ -68,7 +68,7 @@ Goodbye(void)
 		diff / 60, diff % 60);
     }
     if(!HasUserPerm(PERM_LOGINOK))
-	vmsg("尚未完成註冊程序。");
+	vmsg("帳號尚未通過認證。");
     else
 	vmsg(genbuf);
 

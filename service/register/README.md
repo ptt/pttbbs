@@ -8,7 +8,8 @@ only proves that someone holds an email.
 - Socket: `$BBSHOME/run/register.svc.sock`; config:
   `$BBSHOME/etc/register.svc.conf` (see `sample/etc/register.svc.conf`).
 - Mails go out through mailer.svc (`run/mailer.svc.out.sock`), with the
-  template `etc/registermail` and the code in the subject (`BBSENAME`).
+  templates `etc/reg/verification` (codes), `etc/reg/recover` and
+  `etc/reg/recover_id` (/recover), the code in the subject (`BBSENAME`).
 - Codes are kept in memory only: a restart asks people for a new code.
 
 ## Protocol
@@ -30,7 +31,8 @@ then `OK <n>\n` and n bytes, or `ERR <reason>\n`.
 | `SMS_CHECK <person> <n>` + code | the phone (E.164) |
 
 Purposes: `register` (a new account), `contact` (changing the contact
-email), `verify` (registering an account by email), `unlock` (an inactive
+email), `verify` (approving an account by an email in
+`etc/email/auto_approve`), `unlock` (an inactive
 account, to its contact email), `confirm` (the contact email now, before
 an account without 2FA sets a new one). A ticket is good for
 `code-ttl`, `sends` mails and `tries` wrong codes; it is dropped once
@@ -56,7 +58,7 @@ lookup that fails otherwise lets the mail go.
 `EMAIL_POLICY <n>` + email answers `<contact> <auto_approve>` (0 or 1)
 from `etc/email/contact` (who may be a contact email; Discourse's
 allowed / blocked email domains) and `etc/email/auto_approve` (whose email
-completes the registration; Discourse's auto approve email domains), each
+approves the account; Discourse's auto approve email domains), each
 with `[allowed]` and `[blocked]` rules (`A`ddress, `D`omain and
 subdomains, `S`ame domain only, `P`art, `%` all); `EMAIL_SEND` of a new
 email (`register`, `contact`, `verify`) refuses one not taken as a contact

@@ -235,7 +235,7 @@ user_display(const userec_t * u, int adminmode)
     if (adminmode && HasUserPerm(PERM_ACCOUNTS | PERM_ACCTREG)) {
 	userlevel_str(u->userlevel, genbuf);
 	prints("\t帳號權限: %s\n", genbuf);
-	prints("\t認證資料: %s\n", u->justify);
+	prints("\t認證紀錄: %s\n", u->justify);
     }
 
     {
@@ -334,8 +334,8 @@ user_display(const userec_t * u, int adminmode)
     if (!adminmode)
     {
 	outs((u->userlevel & PERM_LOGINOK) ?
-		"\n您的註冊程序已經完成，歡迎加入本站" :
-		"\n如果要提昇權限，請參考本站公佈欄辦理註冊");
+		"\n您的帳號已通過認證，歡迎加入本站" :
+		"\n您的帳號尚未通過認證，請至 (U) -> (R) 進行帳號認證");
     } else {
 	user_flags_str(u, genbuf, sizeof(genbuf));
 	prints("\n其它資訊: %s\n", genbuf);
@@ -898,9 +898,9 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
 
 prompt_again:
     if (adminmode)
-	prompt = "(1)資料(2)密碼(3)權限(4)砍帳(5)改ID(7)審判(8)退文(M)信箱(B)板主(V)認證[0]結束 ";
+	prompt = "(1)資料(2)密碼(3)權限(4)砍帳(5)改ID(7)審判(8)退文(M)信箱(B)板主(V)驗證[0]結束 ";
     else
-	prompt = "請選擇 (1)修改資料 (2)設定密碼 (M)聯絡信箱 (B)擔任板主 (V)認證資料 [0]結束 ";
+	prompt = "請選擇 (1)修改資料 (2)設定密碼 (M)聯絡信箱 (B)擔任板主 (V)驗證資料 [0]結束 ";
     ans = vans(prompt);
 
     if (ans != '1' && ans != '2' && ans != 'v' && ans != 'b' && ans != 'm'
@@ -1079,7 +1079,7 @@ prompt_again:
 		}
 	    }
 
-	    getdata_buf(y++, 0, "認證資料：", x.justify,
+	    getdata_buf(y++, 0, "認證紀錄：", x.justify,
 			sizeof(x.justify), DOECHO);
 	    getdata_buf(y++, 0, "最近光臨機器：",
 			x.lasthost, sizeof(x.lasthost), DOECHO);
@@ -1286,7 +1286,7 @@ prompt_again:
 	    }
 	    pre_confirmed = 1;
 	    AUTO_STR(msg, "帳號 %s 由站長 %s 執行刪除，理由:\n %s\n\n"
-			  "真實姓名:%s\n住址:%s\n認證資料:%s\nEmail:%s\n",
+			  "真實姓名:%s\n住址:%s\n認證紀錄:%s\nEmail:%s\n",
 			  x.userid, cuser.userid, reason,
 			  x.realname, x.address, x.justify, x.email);
 	    post_msg(BN_SECURITY,
@@ -1832,7 +1832,7 @@ int u_setup_2fa(void)
 {
     clear();
     move(0, 0);
-    outs(ANSI_COLOR(1;33) "==== 設定雙重驗證 (2-Step Authentication / TOTP) ====" ANSI_RESET "\n\n");
+    outs(ANSI_COLOR(1;33) "==== 設定兩步驟驗證 (2-Step Verification / TOTP) ====" ANSI_RESET "\n\n");
 
     // TODO(hungte) Check if otpauth can be loaded successfully.
 
@@ -1844,7 +1844,7 @@ int u_setup_2fa(void)
 
         char ans[4];
         int y = 5;
-        getdata(y, 0, "您確定要停用 2FA 雙重驗證嗎？(y/N): ", ans, sizeof(ans), DOECHO);
+        getdata(y, 0, "您確定要停用兩步驟驗證 (2FA) 嗎？(y/N): ", ans, sizeof(ans), DOECHO);
         if (ans[0] == 'y' || ans[0] == 'Y') {
             char pw[PW_PLAIN_SIZE], code_in[TFA_INPUT_LEN + 1];
             y += 2;
@@ -1864,7 +1864,7 @@ int u_setup_2fa(void)
                 return 0;
             }
             pwcuSet2FA(0);      // drops the secret too
-            outs("\n" ANSI_COLOR(1;32) "已成功停用 2FA 雙重驗證！" ANSI_RESET "\n");
+            outs("\n" ANSI_COLOR(1;32) "已成功停用兩步驟驗證 (2FA)！" ANSI_RESET "\n");
             log_user_security(cuser.userid, "%s 2FA Disabled.\n", fromhost);
             pressanykey();
             return 0;
@@ -1874,7 +1874,7 @@ int u_setup_2fa(void)
 
     outs("目前 2FA 狀態：" ANSI_COLOR(1;31) "未啟用" ANSI_RESET "\n\n");
     char ans[4];
-    getdata(5, 0, "您是否要開始設定 2FA 雙重驗證？(Y/n): ", ans, sizeof(ans), DOECHO);
+    getdata(5, 0, "您是否要開始設定兩步驟驗證 (2FA)？(Y/n): ", ans, sizeof(ans), DOECHO);
     if (ans[0] == 'n' || ans[0] == 'N') {
         return 0;
     }
@@ -1906,7 +1906,7 @@ int u_setup_2fa(void)
     memcpy(lc_secret, tfa.bbs_secret, sizeof(lc_secret));
     str_lower(lc_secret, tfa.bbs_secret);
 
-    vs_hdr("2FA 雙重驗證設定");
+    vs_hdr("設定兩步驟驗證 (2FA)");
     outs("本系統使用標準 otpauth:// 驗證方法，您可使用任何相容的驗證器來登入。\n\n");
 #ifdef TFA_URL
     outs("請開啟下列網址，並在驗證器選擇掃描QR圖碼:\n");
@@ -1940,7 +1940,7 @@ int u_setup_2fa(void)
     outs("\n" ANSI_COLOR(1;31) "請妥善保存以上救援碼！若手機遺失可用於登入。" ANSI_RESET "\n\n");
 
     // Yes some users don't figure out this is authenticator based.
-    outs("注意這不是簡訊認證!!!\n");
+    outs("注意這不是簡訊驗證!!!\n");
     outs(ANSI_COLOR(1;33) "之後上站是要用驗證器，不會有簡訊通知也不會有email!!!" ANSI_RESET "\n");
 
     char input_code[7];
@@ -1963,7 +1963,7 @@ int u_setup_2fa(void)
             // line above too, which may hold a wrong-code message.
             move(b_lines - 2, 0); clrtoeol();
             move(b_lines - 1, 0); clrtoeol();
-            prints(ANSI_COLOR(1;32) "[成功] 2FA 雙重驗證已正式啟用！(%s)" ANSI_RESET "\n",
+            prints(ANSI_COLOR(1;32) "[成功] 兩步驟驗證 (2FA) 已正式啟用！(%s)" ANSI_RESET "\n",
                    init_mode == U_2FA_ALWAYS ? "每次登入皆驗證" : "同 IP 免驗證");
             log_user_security(cuser.userid, "%s 2FA Enabled (%s mode).\n", fromhost,
                               init_mode == U_2FA_ALWAYS ? "ALWAYS" : "NEWIP");
@@ -1976,7 +1976,7 @@ int u_setup_2fa(void)
     if (cuser.u_2fa)
         pressanykey();
     else
-        vmsg("雙重驗證未啟用。");
+        vmsg("兩步驟驗證未啟用。");
     return 0;
 }
 
@@ -1998,13 +1998,13 @@ int u_admin_disable_2fa(void) {
     }
 
     if (!target_user.u_2fa) {
-        vmsgf("使用者 %s 並未開啟 2FA 雙重驗證。", target_id);
+        vmsgf("使用者 %s 並未開啟兩步驟驗證 (2FA)。", target_id);
         return -1;
     }
     char reason[STRLEN];
     while (!getdata(b_lines-3, 0, "請輸入理由以示負責：", reason, 50, DOECHO));
 
-    if (vans(TEMPFORMAT(STRLEN, "確定要強制關閉使用者 %s 的 2FA 雙重驗證嗎？(y/N): ", target_id)) != 'y')
+    if (vans(TEMPFORMAT(STRLEN, "確定要強制關閉使用者 %s 的兩步驟驗證 (2FA) 嗎？(y/N): ", target_id)) != 'y')
         return -1;
 
     bof_person_ref_t tref = {
@@ -2024,7 +2024,7 @@ int u_admin_disable_2fa(void) {
                         target_id, cuser.userid, reason),
              "[系統安全局]");
 
-    vmsgf("已成功強制關閉使用者 %s 的 2FA 雙重驗證！", target_id);
+    vmsgf("已成功強制關閉使用者 %s 的兩步驟驗證 (2FA)！", target_id);
     return 0;
 }
 

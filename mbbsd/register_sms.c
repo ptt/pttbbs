@@ -55,11 +55,11 @@ input_code(void)
     for (int tries = SMS_TRIES; tries > 0; ) {
 	move(10, 0);
 	clrtobot();
-	outs(ANSI_COLOR(1;33) "注意: " ANSI_RESET "認證碼應為 ptt 開頭, 其後應有 8 位數字。\n");
-	outs("      並確認認證碼開頭無複製到多餘空白字元。\n");
+	outs(ANSI_COLOR(1;33) "注意: " ANSI_RESET "驗證碼應為 ptt 開頭, 其後應有 8 位數字。\n");
+	outs("      並確認驗證碼開頭無複製到多餘空白字元。\n");
 	outs("      輸入 " ANSI_COLOR(1) "x" ANSI_RESET " 取消操作。\n");
 	code[0] = '\0';
-	getdata(9, 0, "請輸入認證碼: ", code, sizeof(code), LCECHO);
+	getdata(9, 0, "請輸入驗證碼: ", code, sizeof(code), LCECHO);
 	if (!strcmp(code, "x")) {
 	    vmsg("操作取消");
 	    return false;
@@ -73,19 +73,19 @@ input_code(void)
 	    return true;
 	const char *err = register_svc_last_error();
 	if (!strcmp(err, "bbs_wrong_code") && --tries > 0) {
-	    vmsgf("認證碼錯誤! 還有 %d 次機會.", tries);
+	    vmsgf("驗證碼錯誤! 還有 %d 次機會.", tries);
 	} else if (!strcmp(err, "bbs_wrong_code") ||
 		   !strcmp(err, "bbs_too_many_tries")) {
-	    vmsg("認證碼錯誤次數過多, 操作取消.");
+	    vmsg("驗證碼錯誤次數過多, 操作取消.");
 	    return false;
 	} else if (!strcmp(err, "bbs_code_expired")) {
-	    vmsgf("您的認證碼已經過期, 每 %d 天僅能嘗試一次", SMS_COOLDOWN_DAYS);
+	    vmsgf("您的驗證碼已經過期, 每 %d 天僅能嘗試一次", SMS_COOLDOWN_DAYS);
 	    return false;
 	} else if (!strcmp(err, "bbs_phone_used")) {
 	    vmsg("一個號碼只能認證一個帳號喔！");
 	    return false;
 	} else {
-	    vmsg("認證系統無法使用，請稍候再試。");
+	    vmsg("系統暫時無法使用，請稍候再試。");
 	    return false;
 	}
     }
@@ -101,19 +101,19 @@ u_sms_verification(void)
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_SMS))
 	return;
     if (cuser.userlevel & PERM_NOREGCODE) {
-	vmsg("您不被允許使用認證碼認證。");
+	vmsg("此帳號需經人工審核，請改填註冊認證申請單。");
 	return;
     }
     if (register_svc_sms_status((uint32_t)usernum, status, sizeof(status)) < 0) {
-	vmsg("認證系統無法使用，請稍候再試。");
+	vmsg("系統暫時無法使用，請稍候再試。");
 	return;
     }
     if (!strncmp(status, "expired ", 8)) {
-	vmsgf("您稍早的認證碼已經過期, 每 %d 天僅能嘗試一次", SMS_COOLDOWN_DAYS);
+	vmsgf("您稍早的驗證碼已經過期, 每 %d 天僅能嘗試一次", SMS_COOLDOWN_DAYS);
 	return;
     }
     if (!strncmp(status, "pending ", 8)) {
-	if (vans("您稍早已嘗試過認證, 您是否已有認證碼? [y/N] ") != 'y') {
+	if (vans("您稍早已嘗試過認證, 您是否已有驗證碼? [y/N] ") != 'y') {
 	    vmsgf("每 %d 天可以嘗試認證一次。", SMS_COOLDOWN_DAYS);
 	    return;
 	}
@@ -148,7 +148,7 @@ u_sms_verification(void)
 	return;
 
     if (cuser.userlevel & PERM_LOGINOK) {
-	vmsg("認證完成！");
+	vmsg("手機認證完成！");
     } else {
 	char justify[sizeof(cuser.justify)];
 	snprintf(justify, sizeof(justify), "<SMS>: %s", Cdate4(&now));

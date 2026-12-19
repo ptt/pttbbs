@@ -37,7 +37,8 @@ commands:
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
   history <userid>     who had userid when, why deleted, the emails, and
-                       the registration (never, registered, or once)
+                       the approval (never accepted, accepted, or accepted
+                       once and revoked)
   clear-disposable-emails [-n] [file]
                        clears the contact emails in disposable domains
                        (default: etc/disposable_domains), as none; -n: list

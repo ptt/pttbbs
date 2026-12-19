@@ -2314,7 +2314,7 @@ brdlist_empty_renderer(PSB_CTX *ctx GCC_UNUSED)
     if (IS_LISTING_FAV()) {
 	if (!HasFavEditPerm()) {
 	    mvouts(3, 10,
-		"--- 註冊的使用者才能新增看板喔 (可按 s 手動選取) ---");
+		"--- 通過認證的使用者才能新增看板喔 (可按 s 手動選取) ---");
 	} else {
 	    mvouts(3, 10,
 		"--- 空目錄，請按 a 新增或用 y 列出全部看板後按 z 增刪 ---");

@@ -62,7 +62,7 @@ func main() {
 	regIP := flag.Int("register-ip-daily-max", 10, "registrations a day from one IP (0: no limit)")
 	emailMax := flag.Int("email-max-accounts", 1, "accounts that may verify one email (Reddit: many, Lemmy: 1)")
 	shmCapacity := flag.Int("shm-capacity", 0, "accounts the person SHM holds, with room for new ones; more accounts stop person.svc (0: MAX_USERS)")
-	inUnreg := flag.Int64("inactive-unreg-days", daemon.DefaultInactivity.UnregDays, "unregistered accounts not used for that long are inactive (0: never)")
+	inUnreg := flag.Int64("inactive-unreg-days", daemon.DefaultInactivity.UnregDays, "accounts never approved (no PERM_LOGINOK ever) not used for that long are inactive (0: never)")
 	inMin := flag.Int64("inactive-days", daemon.DefaultInactivity.MinDays, "registered accounts not used for that long are inactive, a day more for each 10 login days past 365 (0: never)")
 	inMax := flag.Int64("inactive-max-days", daemon.DefaultInactivity.MaxDays, "at most that long for registered accounts")
 	inDay := flag.Duration("inactive-day", 24*time.Hour, "the length of a day of -inactive-*days (shorter only for tests)")

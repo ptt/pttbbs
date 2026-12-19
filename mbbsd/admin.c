@@ -290,8 +290,8 @@ get_userec_filter(int row, userec_filter_t *uf)
     char tbuf[4];
 
     move(row, 0);
-    outs("搜尋欄位: [0]全部 1.ID 2.姓名 3.暱稱 4.地址 5.Mail 6.IP 7.職業 8.認證\n");
-    outs("          [a]不允許認證碼註冊 [b]註冊時間\n");
+    outs("搜尋欄位: [0]全部 1.ID 2.姓名 3.暱稱 4.地址 5.Mail 6.IP 7.職業 8.認證紀錄\n");
+    outs("          [a]強制人工審核 [b]註冊時間\n");
     row += 2;
     do {
 	memset(uf, 0, sizeof(*uf));

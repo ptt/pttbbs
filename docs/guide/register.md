@@ -1,12 +1,16 @@
-# Account Registration
+# Account Approval
+
+Signing up (`new`) makes an account, whose contact email is verified by a
+code. Approval (PERM_LOGINOK, Lemmy's `accepted_application`) gives the
+full permissions; an account gets it by one of the methods below.
 
 ## Configuring
 
 ### Enabled methods
 
-The file `etc/reg.methods` stores enabled account verification methods.
+The file `etc/reg.methods` stores the enabled approval methods.
 The file can be changed without a recompliation.
-If the file does not exist, no verification methods will be usable.
+If the file does not exist, no approval method will be usable.
 
 In the file, text after '`#`', spaces and tabs are considered comments.
 Hence the method names must start at the beginning of each line.
@@ -20,11 +24,15 @@ See `sample/etc/reg.methods` for an example.
 
 ### `manual` method
 
-FIXME: Fill me in.
+The user fills a registration application (`etc/regnotes/`), which the
+account sysops approve or reject in (0)Admin -> (R)egister.
 
 ### `email` method
 
-FIXME: Fill me in.
+Auto-approval by email: a verified email that `etc/email/auto_approve`
+allows approves the account and becomes its contact email (setting such a
+contact email does too). `etc/email/auto_approve.notice` is shown for
+others.
 
 ### `sms` method
 

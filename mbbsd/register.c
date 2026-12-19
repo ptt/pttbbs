@@ -15,6 +15,8 @@
 #define FN_REQLIST	"reg.wait"	// request list file, in global directory (replacing fn_register)
 
 #define FN_REG_METHODS	"etc/reg.methods"
+#define FN_REG_SIGN_UP	"etc/reg/sign_up"	// shown at sign-up
+#define FN_REG_ACCEPTED	"etc/reg/accepted"	// mailed when approved
 
 // Max number of reg methods to load.
 #define MAX_REG_METHODS (8)
@@ -431,7 +433,7 @@ email_code_loop(const char *ticket, const char *email)
     int num_sent = 1;
     while (1) {
 	move(15, 0); clrtobot();
-	outs("認證碼已寄送至:");
+	outs("驗證碼已寄送至:");
 	if (num_sent > 1) {
 	    SNPRINTF(buf, ANSI_COLOR(1;31) " (第 %d 次)" ANSI_RESET, num_sent);
 	    outs(buf);
@@ -440,11 +442,11 @@ email_code_loop(const char *ticket, const char *email)
 	outs(ANSI_COLOR(1;33) "  ");
 	outs(email);
 	outs(ANSI_RESET "\n");
-	outs("認證碼總共應有十三碼, 沒有空白字元.\n");
-	outs("若過久沒收到認證碼可輸入 x 重新寄送.\n");
+	outs("驗證碼總共應有十三碼, 沒有空白字元.\n");
+	outs("若過久沒收到驗證碼可輸入 x 重新寄送.\n");
 
 	incode[0] = '\0';
-	getdata(20, 0, "請輸入認證碼：", incode, sizeof(incode), DOECHO);
+	getdata(20, 0, "請輸入驗證碼：", incode, sizeof(incode), DOECHO);
 	if (strcasecmp(incode, "x") == 0) {
 	    int n = register_svc_email_resend(ticket);
 	    if (n > 0) {
@@ -458,13 +460,13 @@ email_code_loop(const char *ticket, const char *email)
 	} else if (register_svc_email_check(ticket, incode, NULL) == 0) {
 	    break;
 	} else if (!strcmp(register_svc_last_error(), "bbs_wrong_code")) {
-	    vmsg("認證碼錯誤");
+	    vmsg("驗證碼錯誤");
 	    continue;
 	}
 	if (!strcmp(register_svc_last_error(), "bbs_too_many_tries"))
 	    vmsg("錯誤次數過多, 請稍後再試");
 	else if (!strcmp(register_svc_last_error(), "bbs_code_expired"))
-	    vmsg("認證碼已過期，請重新操作。");
+	    vmsg("驗證碼已過期，請重新操作。");
 	else
 	    vmsg("系統錯誤，請稍後再試。");
 	return REGISTER_ERR_CANCEL;
@@ -495,18 +497,18 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
     char *email = ein->email;
     clear();
     if (ein->allow_untrusted) {
-	vs_hdr("E-Mail");
+	vs_hdr("驗證聯絡信箱");
 	move(1, 0);
 	outs("您好,\n"
-	     "  請輸入您的 E-Mail , 我們會寄發含有認證碼的信件給您\n"
-	     "  收到後請到請輸入認證碼.\n");
+	     "  請輸入您的 E-Mail，我們會寄發含有驗證碼的信件給您。\n"
+	     "  收到後請輸入驗證碼。\n");
     } else {
-	vs_hdr("E-Mail 認證");
+	vs_hdr("信箱自動認證");
 	move(1, 0);
-	outs("您好, 本站要求註冊時進行 E-Mail 認證:\n"
-	     "  請輸入您的 E-Mail , 我們會寄發含有認證碼的信件給您\n"
-	     "  收到後請到請輸入認證碼, 即可進行註冊\n"
-	     "  註: 本站不接受 yahoo, kimo等免費的 E-Mail\n");
+	outs("使用自動認證名單內的信箱，驗證後即可通過帳號認證:\n"
+	     "  請輸入您的 E-Mail，我們會寄發含有驗證碼的信件給您。\n"
+	     "  收到後請輸入驗證碼，即可通過帳號認證。\n"
+	     "  註: 只有自動認證名單內的網域可以使用這個方式。\n");
     }
     outs("\n"
 	 "**********************************************************************\n"
@@ -516,8 +518,8 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	 "* 變更【密碼】與【聯絡信箱】時，也將會需要透過聯絡信箱來驗證。       *\n"
 	 "*                                                                    *\n"
 	 "* 若過久未收到請到郵件垃圾桶檢查是否被當作垃圾信(SPAM)了。           *\n"
-	 "* 另外若輸入後發生認證碼錯誤請先確認輸入是否為最後一封。             *\n"
-	 "* 收到的認證信，若真的仍然不行請再重填一次 E-Mail.                   *\n"
+	 "* 另外若輸入後發生驗證碼錯誤請先確認輸入是否為最後一封。             *\n"
+	 "* 收到的驗證信，若真的仍然不行請再重填一次 E-Mail.                   *\n"
 	 "**********************************************************************\n");
 
     // Get a valid email from user.
@@ -583,7 +585,7 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
-	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
 	return REGISTER_ERR_CANCEL;
     } while (1);
 
@@ -678,7 +680,7 @@ new_register(void)
     STRLCPY(newuser.lasthost, fromhost);
 
     // Every account verifies an email at sign-up, its contact email; one
-    // in the allow list also completes the registration.
+    // in the auto-approve list also approves the account.
     {
 	email_input_t ein = {};
 	ein.email = newuser.email;
@@ -694,10 +696,10 @@ new_register(void)
 #ifdef UF_ADBANNER_USONG
     if (query_adbanner_usong_pref_changed(&newuser, 0))
 	newuser.uflag |= UF_ADBANNER_USONG;
-    clear(); // In case etc/register does not exist.
+    clear(); // In case FN_REG_SIGN_UP does not exist.
 #endif
 
-    more("etc/register", NA);
+    more(FN_REG_SIGN_UP, NA);
     try = 0;
     while (1) {
 	int taken;
@@ -791,7 +793,7 @@ new_register(void)
 	    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
 	    pwcuRegCompleteJustify(justify);
 	} else {
-	    vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
+	    vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
 	}
     }
 }
@@ -811,7 +813,7 @@ normalize_email(char *email)
     return true;
 }
 
-// Whether email completes the registration (etc/email/auto_approve);
+// Whether email approves the account (etc/email/auto_approve);
 // *banned tells it may not even be a contact email (etc/email/contact).
 // register.svc keeps both lists.
 bool
@@ -852,7 +854,7 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 	else if (notice_file && dashf("etc/whitemail.notice")) // its old name
 	    *notice_file = "etc/whitemail.notice";
 	if (errmsg)
-	    *errmsg = "抱歉，目前不接受此 Email 的註冊申請。";
+	    *errmsg = "此信箱不在自動認證名單內，無法自動通過帳號認證。";
 	return false;
     }
     return true;
@@ -912,10 +914,10 @@ confirm_current_email(void)
     clear();
     vs_hdr("確認目前的聯絡信箱");
     move(2, 0);
-    outs("變更聯絡信箱前，請先用目前的聯絡信箱收取認證碼。\n"
+    outs("變更聯絡信箱前，請先用目前的聯絡信箱收取驗證碼。\n"
 	 "(已設定兩步驟驗證的帳號不需要這一步；無法收信時請洽站長。)\n\n");
     snprintf(shown, sizeof(shown), "%.2s***%s", cuser.email, at);
-    prints("認證碼將寄到: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
+    prints("驗證碼將寄到: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
     if (register_svc_email_send("confirm", (uint32_t)usernum, fromhost,
 				cuser.email, ticket, sizeof(ticket)) < 0) {
 	// A throwaway email (e.g. set by someone who took the account), or one
@@ -926,7 +928,7 @@ confirm_current_email(void)
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
-	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
 	return -1;
     }
     return email_code_loop(ticket, shown) == REGISTER_OK ? 0 : -1;
@@ -944,20 +946,20 @@ unlock_inactive_account(void)
     vs_hdr("閒置帳號");
     move(2, 0);
     outs("此帳號已經很久沒有使用，成為閒置帳號。\n"
-	 "為了確認是您本人，請用聯絡信箱收取認證碼後才能繼續使用。\n\n");
+	 "為了確認是您本人，請用聯絡信箱收取驗證碼後才能繼續使用。\n\n");
     if (!is_valid_email(cuser.email) || !at) {
 	outs("此帳號沒有聯絡信箱，請聯絡站長解除閒置。\n");
 	pressanykey();
 	exit(0);
     }
     snprintf(shown, sizeof(shown), "%.2s***%s", cuser.email, at);
-    prints("認證碼將寄到您的聯絡信箱: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
-    if (vans("要寄送認證碼嗎？[Y/n] ") == 'n')
+    prints("驗證碼將寄到您的聯絡信箱: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
+    if (vans("要寄送驗證碼嗎？[Y/n] ") == 'n')
 	exit(0);
     if (register_svc_email_send("unlock", (uint32_t)usernum, fromhost,
 				cuser.email, ticket, sizeof(ticket)) < 0) {
 	if (!strcmp(register_svc_last_error(), "bbs_email_disposable")) {
-	    vmsg("聯絡信箱是拋棄式信箱，無法收認證碼，請聯絡站長解除閒置。");
+	    vmsg("聯絡信箱是拋棄式信箱，無法收驗證碼，請聯絡站長解除閒置。");
 	    exit(0);
 	}
 	if (!strcmp(register_svc_last_error(), "bbs_email_no_mx")) {
@@ -967,7 +969,7 @@ unlock_inactive_account(void)
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
-	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
+	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
 	exit(0);
     }
     if (email_code_loop(ticket, shown) != REGISTER_OK)
@@ -1047,8 +1049,8 @@ check_register(void)
 	more(fn, YEA);
 	move(b_lines-4, 0); clrtobot();
 	outs("\n" ANSI_COLOR(1;31)
-	     "前次註冊單審查失敗。 (本記錄已備份於您的信箱中)\n"
-	     "請重新申請並照上面指示正確填寫註冊單。\n");
+	     "前次註冊認證申請單被退回。 (本記錄已備份於您的信箱中)\n"
+	     "請依上面的說明修正後，重新送出註冊認證申請單。\n");
 
 	if (u.userid[0])
 	    outs("如有任何問題或需要與站務人員聯絡請按 r 回信。");
@@ -1073,9 +1075,9 @@ check_register(void)
 
 		    // mail to user
 		    const edit_quote_t q = { TEMP_USERFILE(FN_REJECT_NOTIFY),
-					     "[退註通知]" };
+					     "[註冊認證申請單退回通知]" };
 		    clear();
-		    do_innersend(u.userid, NULL, "[註冊問題] 退註相關問題", NULL, &q);
+		    do_innersend(u.userid, NULL, "[帳號認證] 註冊認證申請單退回問題", NULL, &q);
 		    // quick return to avoid confusing user
 		    unlink(fn);
 		    return;
@@ -1093,13 +1095,13 @@ check_register(void)
     if (cuser.numlogindays < 2 ||
         HasUserPerm(PERM_NOREGCODE)) {
         clear();
-        vs_hdr2("未完成註冊認證", "您的帳號尚未完成認證");
+        vs_hdr2("帳號尚未認證", "您的帳號尚未通過認證");
         move(9, 0);
-        outs("  您目前尚未通過註冊認證程序，" ANSI_COLOR(1;33)
+        outs("  您的帳號尚未通過認證，" ANSI_COLOR(1;33)
 	     "請至 (U) -> (R) 進行帳號認證" ANSI_RESET "\n"
-             "  以獲得進階使用權力。\n\n");
-        outs("  如果您之前曾使用 email 等認證方式通過註冊認證但又看到此訊息，\n"
-             "  代表您的認證由於資料不完整已被取消 (常見於申請開新看板的板主)。\n");
+             "  以取得完整的使用權限。\n\n");
+        outs("  如果您之前曾通過帳號認證但又看到此訊息，\n"
+             "  代表您的認證已被撤銷 (退註，常見於申請開新看板而資料不完整的板主)。\n");
 	pressanykey();
     }
 }
@@ -1138,7 +1140,7 @@ register_email_input(email_input_t *ein)
 {
     char *email = ein->email;
     getfield(15,
-	    ein->allow_untrusted ? NULL : "身分認證用",
+	    ein->allow_untrusted ? NULL : "自動認證用",
 	    ein->allow_untrusted ? NULL : (REGNOTES_ROOT "email"),
 	    "E-Mail Address", email, EMAILSZ);
     strip_blank(email, email);
@@ -1161,7 +1163,7 @@ register_email_input(email_input_t *ein)
 	    vmsg("此信箱已被其他帳號使用過，請改用別的信箱。");
 	    return REGISTER_ERR_INVALID_EMAIL;
 	case 2:
-	    vmsg("此電子信箱已被禁止註冊");
+	    vmsg("此信箱已被封鎖，無法使用。");
 	    return REGISTER_ERR_INVALID_EMAIL;
 	default:
 	    vmsg("系統錯誤，請稍後再試。");
@@ -1181,13 +1183,13 @@ register_email_input(email_input_t *ein)
     if (ein->is_trusted) {
 	move(17, 0); clrtobot();
 	outs(ANSI_COLOR(1;31)
-		"\n提醒您: 如果之後發現您輸入的註冊資料有問題，不僅註冊會被取消，\n"
-		"原本認證用的 E-mail 也不能再用來認證。\n" ANSI_RESET);
+		"\n提醒您: 如果之後發現您的資料有問題，不僅帳號認證會被撤銷，\n"
+		"這個信箱也不能再用來自動認證。\n" ANSI_RESET);
     } else if (ein->warn_untrusted) {
 	move(17, 0); clrtobot();
 	outs(ANSI_COLOR(1;31)
-		"\n提醒您: 您輸入的 Email 無法作為認證用途，\n"
-		"您之後需要使另外認證帳號後才能使用進階功能。\n" ANSI_RESET);
+		"\n提醒您: 這個信箱可當聯絡信箱，但不在自動認證名單內；\n"
+		"之後請至 (U) -> (R) 完成帳號認證，才能使用完整功能。\n" ANSI_RESET);
     } else {
 	move(17, 0); clrtobot();
     }
@@ -1209,7 +1211,7 @@ verifydb_check_vmethod_unused(uint32_t person, int32_t method)
     int n = person_svc_verifications(person, v, 8);
 
     if (n < 0) {
-	vmsg("認證系統無法使用，請稍候再試。");
+	vmsg("系統暫時無法使用，請稍候再試。");
 	return false;
     }
     for (int i = 0; i < n; i++) {
@@ -1234,13 +1236,13 @@ register_record_email(uint32_t person, const char *email)
 }
 
 void register_mail_complete_and_exit() {
-    mail_muser(cuser, "[註冊成功囉]", "etc/registeredmail");
+    mail_muser(cuser, "[帳號認證通過]", FN_REG_ACCEPTED);
 #if FOREIGN_REG_DAY > 0
     if(HasUserFlag(UF_FOREIGN))
 	mail_muser(cuser, "[出入境管理局]", "etc/foreign_welcome");
 #endif
 
-    outs("\n註冊成功, 重新上站後將取得完整權限\n"
+    outs("\n帳號認證完成，重新上站後將取得完整權限\n"
 	   "請按下任一鍵跳離後重新上站~ :)");
     pressanykey();
     u_exit("registed");
@@ -1290,8 +1292,8 @@ contact_email_changed(const char *tag, const char *oldemail, const char *email)
 	notify_email_change(cuser.userid, oldemail);
 }
 
-// Whether a listed email may register this account now: not registered,
-// allowed codes, old enough, and never registered by email before (a
+// Whether a listed email may approve this account now: not approved,
+// allowed codes, old enough, and never approved by email before (a
 // sysop may have taken it back).
 static bool
 may_register_by_email(void)
@@ -1312,7 +1314,7 @@ may_register_by_email(void)
     return true;
 }
 
-// Registers the account by email, verified and in the allow list, as its
+// Approves the account by email, verified and in the allow list, as its
 // contact email; ends the session (the new permissions need a login).
 static void
 register_by_email(const char *email, const char *oldemail)
@@ -1331,7 +1333,7 @@ register_by_email(const char *email, const char *oldemail)
 	log_user_security(cuser.userid,
 			  "%s (EmailVerify) saving %s to passwd failed\n",
 			  fromhost, email);
-	vmsg("Email 認證設定失敗，請重新上站。");
+	vmsg("信箱自動認證設定失敗，請重新上站。");
 	u_exit("regfail");
 	exit(0);
     }
@@ -1351,12 +1353,12 @@ u_email_verification(void)
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_EMAIL))
 	return;
     if (cuser.userlevel & PERM_NOREGCODE) {
-	vmsg("您不被允許使用認證碼認證。");
+	vmsg("此帳號需經人工審核，請改填註冊認證申請單。");
 	return;
     }
     // It replaces the contact email, a password-reset channel (/recover),
     // so re-authenticate as change_contact_email's caller does.
-    if (reauth_password_and_2fa("未進行信箱認證") != 0)
+    if (reauth_password_and_2fa("未進行信箱自動認證") != 0)
 	return;
 
     email_input_t ein = {};
@@ -1371,11 +1373,11 @@ u_email_verification(void)
     if (strcasecmp(email, oldemail) != 0 && confirm_current_email() != 0)
 	return;
     register_by_email(email, oldemail);
-    vmsg("Email 認證設定失敗, 請稍後自行再次填寫註冊單");
+    vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
 }
 
 static reg_method_t email_reg_method_ops = {
-    .disp_name = "信箱認證",
+    .disp_name = "信箱自動認證",
     .enter = u_email_verification,
 };
 
@@ -1438,11 +1440,11 @@ static const vform_field_t manual_reg_fields[] = {
 };
 
 static const vform_def_t manual_reg_form = {
-    .title        = "註冊單人工審核",
+    .title        = "填寫註冊認證申請單",
     .mode         = VFORM_MODE_WIZARD,
     .fields       = manual_reg_fields,
     .num_fields   = ARRAY_SIZE(manual_reg_fields),
-    .submit_prompt = "以上資料是否正確(Y/N)？(Q)取消註冊 [N]: ",
+    .submit_prompt = "以上資料是否正確(Y/N)？(Q)取消申請 [N]: ",
     .show_summary = true,
 };
 
@@ -1452,7 +1454,7 @@ u_manual_verification(void)
     int		    i = 0;
 
     if (cuser.userlevel & PERM_LOGINOK) {
-	vmsg("您已經通過認證了, 無法再填寫註冊單.");
+	vmsg("您的帳號已通過認證，不需要再填寫註冊認證申請單。");
 	return;
     }
 
@@ -1462,24 +1464,24 @@ u_manual_verification(void)
 
     if (i > 0)
     {
-	vs_hdr("註冊單尚在處理中");
+	vs_hdr("註冊認證申請單審核中");
 	move(3, 0);
-	prints("   您的註冊申請單尚在處理中(處理順位: %d)，請耐心等候\n\n", i);
-	outs("   * 如果您之前曾使用 email 等認證方式通過註冊認證但又看到此訊息，\n"
-	     "     代表您的認證由於資料不完整已被取消 (由於建立新看板的流程中\n"
-	    "      有驗證板主註冊資料的程序，若您最近有申請開新看板中則屬此項)\n\n"
-	     "   * 如果您已收到註冊碼卻看到這個畫面，代表您在使用 Email 註冊後\n"
-	     "     " ANSI_COLOR(1;31) "又另外申請了站長直接人工審核的註冊申請單。"
+	prints("   您的註冊認證申請單尚在處理中(處理順位: %d)，請耐心等候\n\n", i);
+	outs("   * 如果您之前曾通過帳號認證但又看到此訊息，\n"
+	     "     代表您的認證已被撤銷 (退註；建立新看板的流程中\n"
+	    "      會檢查板主的註冊資料，若您最近有申請開新看板則屬此項)\n\n"
+	     "   * 如果您已收到驗證碼卻看到這個畫面，代表您在使用信箱自動認證後\n"
+	     "     " ANSI_COLOR(1;31) "又另外申請了站長直接人工審核的註冊認證申請單。"
 		ANSI_RESET "\n"
-	     "     進入人工審核程序後 Email 註冊碼自動失效，要等到審核完成\n"
+	     "     送出註冊認證申請單後驗證碼自動失效，要等到審核完成\n"
 	     "      (會多花很多時間，數天到數週是正常的) ，所以請耐心等候。\n\n");
-	vmsg("您的註冊申請單尚在處理中");
+	vmsg("您的註冊認證申請單尚在處理中");
 	return;
     }
 
     if (IS_ENABLED(CONFIG_MANUAL_NOREGCODE) &&
         !HasUserPerm(PERM_NOREGCODE)) {
-	vmsg("人工審核僅開放給無法使用認證碼之帳號使用, 請使用其他認證方式.");
+	vmsg("註冊認證申請單只開放給需人工審核的帳號，請使用其他認證方式。");
 	return;
     }
     manual_reg_form_data_t regdata = {
@@ -1493,7 +1495,7 @@ u_manual_verification(void)
     if (dashs(REGNOTES_ROOT "front") > 0)
     {
 	clear();
-	vs_hdr("註冊單填寫說明");
+	vs_hdr("註冊認證申請單填寫說明");
 	show_file(REGNOTES_ROOT "front", 1, t_lines-2, SHOWFILE_ALLOW_ALL);
 	vmsg(NULL);
     }
@@ -1507,11 +1509,11 @@ u_manual_verification(void)
 
     // Manual verification.
     if (!create_regform_request())
-	vmsg("註冊申請單建立失敗。請至 " BN_BUGREPORT " 報告。");
+	vmsg("註冊認證申請單建立失敗。請至 " BN_BUGREPORT " 報告。");
 }
 
 static reg_method_t manual_reg_method_ops = {
-    .disp_name = "註冊單人工審核",
+    .disp_name = "註冊認證申請單 (人工審核)",
     .enter = u_manual_verification,
 };
 
@@ -1558,20 +1560,20 @@ u_register()
 
     size_t n = load_reg_methods(rms, MAX_REG_METHODS);
     if (!n) {
-	vmsg("目前暫時不開放認證帳號。");
+	vmsg("目前暫時不開放帳號認證。");
 	return FULLUPDATE;
     }
 
     if (REGISTER_MIN_ACCOUNT_DAYS > 0 &&
         time4_days_elapsed(now, cuser.firstlogin) < REGISTER_MIN_ACCOUNT_DAYS) {
-	vmsgf("新帳號需註冊滿 %d 天才開放認證帳號。", REGISTER_MIN_ACCOUNT_DAYS);
+	vmsgf("帳號需註冊滿 %d 天才能進行帳號認證。", REGISTER_MIN_ACCOUNT_DAYS);
 	return FULLUPDATE;
     }
 
     clear();
     vs_hdr("選擇帳號認證方式");
     outs("\n");
-    outs("  聯絡信箱在本站接受的網域內時，設定後會自動完成認證。\n");
+    outs("  聯絡信箱在自動認證名單內時，設定後會自動通過帳號認證。\n");
 
     int y = 4;
     if (cuser.userlevel & PERM_LOGINOK) {
@@ -1635,7 +1637,7 @@ change_contact_email(bool skip_same_email_check)
 	u_exit("emailfail");
 	exit(0);
     }
-    // An email in the allow list registers the account too, as at sign-up.
+    // An email in the auto-approve list approves the account too, as at sign-up.
     if (ein.is_trusted && may_register_by_email())
 	register_by_email(email, oldemail);
     if (pwcuSetEmail(email) != 0) {
@@ -1858,11 +1860,11 @@ regform_accept(const char *userid, const char *justify)
     // it is better to use anonymous here.
 #if FOREIGN_REG_DAY > 0
     if(muser.uflag & UF_FOREIGN)
-	mail_send_file(muser.userid, "[System] Registration Complete ", "etc/foreign_welcome", "[SYSTEM]");
+	mail_send_file(muser.userid, "[System] Account Approved ", "etc/foreign_welcome", "[SYSTEM]");
     else
 #endif
     // last: send notification mail
-    mail_send_file(muser.userid,  "[系統通知] 註冊成功 ",  "etc/registered", 
+    mail_send_file(muser.userid,  "[系統通知] 帳號認證通過 ",  FN_REG_ACCEPTED, 
 	    "[系統通知]");
 }
 
@@ -1903,7 +1905,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     fprintf(fp, "#P%010d\n\n", usernum);
 
     if(pre) print_regform_entry_localized(pre, fp);
-    fprintf(fp, "%s 註冊失敗。\n", Cdate4(&now));
+    fprintf(fp, "%s 註冊認證申請單被退回。\n", Cdate4(&now));
 
     // multiple abbrev loop
     regform_print_reasons(reason, fp);
@@ -1922,7 +1924,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     // mail_muser(muser, "[註冊失敗]", buf);
 
     // use regform2! no need to set 'newmail'.
-    mail_send_file(muser.userid,  "[註冊失敗記錄]",  buf,  "[註冊系統]");
+    mail_send_file(muser.userid,  "[註冊認證申請單退回記錄]",  buf,  "[註冊系統]");
 }
 
 static void prompt_regform_ui(void);
@@ -2272,7 +2274,7 @@ ui_display_regform_single(
 		ANSI_RESET "\n", tid);
 	prints("  %-12s: %s %s\n",	"帳號", pre->u.userid,
 		(xuser->userlevel & PERM_NOREGCODE) ?
-		ANSI_COLOR(1;31) "  [T:禁止使用認證碼註冊]" ANSI_RESET:
+		ANSI_COLOR(1;31) "  [T:強制人工審核]" ANSI_RESET:
 		"");
 	prints("0.%-12s: %s%s\n",	"真實姓名", pre->u.realname,
 		xuser->uflag & UF_FOREIGN ? " (外籍)" :
@@ -2281,7 +2283,7 @@ ui_display_regform_single(
 	prints("2.%-12s: %s\n",	"目前住址", pre->u.address);
 
 	move(b_lines, 0);
-	outs("是否接受此資料(Y/N/Q/Del/Skip)？[S] ");
+	outs("是否核准此申請單(Y/N/Q/Del/Skip)？[S] ");
 
 	// round to ASCII
 	while ((c = vkey()) > 0xFF);
@@ -2294,7 +2296,7 @@ ui_display_regform_single(
 	    int n = 0;
 	    move(3, 0);
 	    outs("\n" ANSI_COLOR(1;31)
-		    "請提出退回申請表原因，按 <Enter> 取消:\n" ANSI_RESET);
+		    "請輸入退回申請單的原因，按 <Enter> 取消:\n" ANSI_RESET);
 	    for (n = 0; n < REJECT_REASONS; n++)
 		prints("%d) %s\n", n, reasonstr[n]);
 	    outs("\n\n\n"); // preserved for prompt
@@ -2480,7 +2482,7 @@ reg_cmd_next_page(cmd_ctx_t *ctx)
             blanks++;
 
     if (blanks > 0) {
-        int fill = vans(TEMPFORMAT(STRLEN, "尚未指定的 %d 個項目要: (S跳過/y通過/n拒絕/e繼續編輯): ", blanks));
+        int fill = vans(TEMPFORMAT(STRLEN, "尚未指定的 %d 個項目要: (S跳過/y核准/n退回/e繼續編輯): ", blanks));
         if (fill == 'e') {
             prompt_regform_ui();
             return 0;
@@ -2586,8 +2588,8 @@ reg_cmd_reject(cmd_ctx_t *ctx)
 static const cmd_t regform_cmds[] = {
     { 'q', "結束", "離開審核(不儲存本頁變更)", reg_cmd_quit, 0, CMD_PRIO_QUIT },
     { KEY_END, NULL, NULL, reg_cmd_quit, 0, CMD_PRIO_NONE },
-    { 'y', "接受", "通過此份註冊單", reg_cmd_mark, 0, CMD_PRIO_MAX, true },
-    { 'n', "拒絕", "退回此份註冊單並選擇原因", reg_cmd_reject, 0, CMD_PRIO_MAX, true },
+    { 'y', "核准", "通過此份註冊單", reg_cmd_mark, 0, CMD_PRIO_MAX, true },
+    { 'n', "退回", "退回此份註冊單並選擇原因", reg_cmd_reject, 0, CMD_PRIO_MAX, true },
     { 'd', "丟掉", "刪除此份註冊單(不退回)", reg_cmd_mark, 0, CMD_PRIO_HIGH, true },
     { Ctrl('D'), NULL, NULL, reg_cmd_mark, 0, CMD_PRIO_NONE, true },
     { KEY_DEL, NULL, NULL, reg_cmd_mark, 0, CMD_PRIO_NONE, true },
@@ -2907,13 +2909,13 @@ m_register(void)
     char            genbuf[200];
 
     if (dashs(FN_REQLIST) <= 0) {
-	vmsg("目前並無新註冊資料");
+	vmsg("目前沒有待審核的註冊認證申請單");
 	return REDRAW_FOOTER;
     }
     fn = fopen(FN_REQLIST, "r");
     assert(fn);
 
-    vs_hdr("審核使用者註冊資料");
+    vs_hdr("審核註冊認證申請單");
     y = 2;
     x = wid = 0;
 

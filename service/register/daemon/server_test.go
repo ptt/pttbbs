@@ -163,8 +163,8 @@ func TestMailerSend(t *testing.T) {
 		c.Close()
 	}()
 	home := t.TempDir()
-	os.MkdirAll(filepath.Join(home, "etc"), 0755)
-	os.WriteFile(filepath.Join(home, "etc", "registermail"), []byte("body\n"), 0644)
+	os.MkdirAll(filepath.Join(home, "etc", "reg"), 0755)
+	os.WriteFile(filepath.Join(home, "etc", "reg", "verification"), []byte("body\n"), 0644)
 	if err := MailerSVC(home, sock, "PTT")(Mail{Purpose: "register", Email: "a@example.com", Code: "v6abc"}); err != nil {
 		t.Fatal(err)
 	}

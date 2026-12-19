@@ -12,7 +12,7 @@ userlevel_str(uint32_t level, char buf[33])
     buf[32] = '\0';
 }
 
-// The other states of user u, e.g. "[已註冊][自動轉寄][拒收外信]".
+// The other states of user u, e.g. "[已認證][自動轉寄][拒收外信]".
 void
 user_flags_str(const userec_t *u, char *buf, size_t sz)
 {
@@ -28,7 +28,7 @@ user_flags_str(const userec_t *u, char *buf, size_t sz)
     size_t len;
 
     snprintf(buf, sz, "[%s]",
-             (u->userlevel & PERM_LOGINOK) ? "已註冊" : "未註冊");
+             (u->userlevel & PERM_LOGINOK) ? "已認證" : "未認證");
     sethomefile(fpath, u->userid, FN_FORWARD);
     if (dashs(fpath) > 0)
         strlcat(buf, "[自動轉寄]", sz);

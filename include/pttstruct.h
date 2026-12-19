@@ -53,7 +53,7 @@ typedef struct userec_t {
 
     char	email[EMAILSZ]; /* Email */
     char	address[50];	/* 住址 */
-    char	justify[REGLEN+1];/* 審核資料 */
+    char	justify[REGLEN+1];/* 認證紀錄 */
     uint8_t     _unused_birth[3]; /* 生日 月日年 */
     uint8_t     over_18;        /* 是否已滿18歲 */
     uint8_t	deprecated_wmsg_ui_type;	/* 呼叫器界面類別,移入 UF_CHAT_OFO */
@@ -249,7 +249,7 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 #define BRD_NO_DOWNVOTE		0x00010000	/* 不可噓 */
 //#define BRD_LOCALSAVE		0x00020000	/* 預設 Local Save */
 #define BRD_RESTRICTEDPOST	0x00040000	/* 板友才能發文 */
-#define BRD_NOREG_CAN_POST	0x00080000	/* 未完成註冊者也能 post */
+#define BRD_NOREG_CAN_POST	0x00080000	/* 未認證者也能 post */
 #define BRD_COOLDOWN		0x00100000	/* 冷靜 */
 #define BRD_CPLOG		0x00200000	/* 自動留轉錄記錄 */
 #define BRD_NO_FAST_COMMENT	0x00400000	/* 禁止快速推文 */

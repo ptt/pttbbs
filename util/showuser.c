@@ -7,14 +7,14 @@ showuser_display(const userec_t * u, int uid)
     int             diff = 0;
     char            genbuf[200];
 
-    printf("使用者 %s 的註冊資料 (uid = %d)\n", u->userid, uid);
+    printf("使用者 %s 的帳號資料 (uid = %d)\n", u->userid, uid);
     printf("\t代號暱稱: %s (%s)\n", u->userid, u->nickname);
     printf("\t真實姓名: %s %s\n", u->realname,
             u->uflag & UF_FOREIGN ? "(外籍)" : "");
     printf("\t職業學歷: %s\n", u->career);
     printf("\t居住地址: %s\n", u->address);
 
-    printf("\t電子信箱: %s\n", u->email);
+    printf("\t聯絡信箱: %s\n", u->email);
     printf("\t%6s幣: %d " MONEYNAME "\n", BBSMNAME, u->money);
     printf("\t註冊日期: %s (已滿 %d 天)\n",
 	    Cdate4(&u->firstlogin),
@@ -46,7 +46,7 @@ showuser_display(const userec_t * u, int uid)
             printf(" %s", str_roleid[i]);
     printf("\n");
 
-    printf("\t認證資料: %s\n", u->justify);
+    printf("\t認證紀錄: %s\n", u->justify);
     printf("\t使用記錄: %s %d " STR_LOGINDAYS_QTY " / 文章 %d 篇\n",
             STR_LOGINDAYS, u->numlogindays, u->numposts);
 

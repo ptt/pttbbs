@@ -431,7 +431,7 @@ give_money_ui_list(struct Vector *namelist)
         outs(ANSI_COLOR(1;31) "為了避免誤按或是惡意詐騙，"
              "在完成交易前要重新確認您的身份。" ANSI_RESET);
     } else {
-        outs("你的認證尚未過期，可暫時跳過密碼認證程序。\n");
+        outs("你的身分確認尚未過期，可暫時跳過密碼確認程序。\n");
         if (vans("確定進行交易嗎？ (y/N): ") == 'y')
             skipauth = 1;
         else
