@@ -16,6 +16,31 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Keep the registration history
+
+**person: 分得出「從未認證」「已認證」「曾認證但被退註」，認證歷史永久保留**
+
+person.svc 記下每次取得、失去註冊認證（PERM_LOGINOK）的時間、原因與 justify，永久保留；
+`bin/person.ctl history <ID>` 顯示目前是「從未認證」「已認證」或「曾認證、現在被退註」與每一筆變更。
+被退註的帳號在清理與閒置規則上都當作已認證（未認證 30 天的規則只用在從未認證的帳號）。
+對外（Lemmy 的 local_user）的欄位：`accepted_application`（目前有 LOGINOK）、`email_verified`、
+`bbs_first_accepted`（第一次認證的時間，退註後仍保留；0 表示從未認證；升級前時間不明的用 firstlogin）。
+
+升級時第一次匯入 `.PASSWDS`，符合下列任一項的帳號標成「曾認證」：有 LOGINOK、justify 是完成時寫的
+（`<E-Mail>:`、`<SMS>:`、`[審核者] 日期`、舊的審核者 ID 等；`<Manual>`、`<Email>`、空白不算）、
+有 PERM_NOREGCODE（退註時常一併打開）、regmaild 的 verifydb 有這個帳號的認證、註冊單紀錄有這個帳號
+建立後的「Approved」。
+
+```bash
+# 註冊單審核紀錄（FN_ID_RECORD）不在 $BBSHOME/register.log 的站，第一次啟動時指定：
+bin/person.svc -import-register-log <路徑>
+```
+
+> - 量（PTT1 12/18）：沒有 LOGINOK 的 67 萬個帳號裡，約 1.5 萬個判為曾認證（其中約 6,600 個只有
+>   PERM_NOREGCODE 這項證據），其餘照從未認證處理。
+> - 升級之前就已經遺失所有證據的退註帳號，會被當成從未認證。
+
+---
 ## feat(person): Clear disposable contact emails
 
 **person: 清掉帳號現有的拋棄式聯絡信箱**

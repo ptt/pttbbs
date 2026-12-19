@@ -36,7 +36,8 @@ commands:
   metrics              the next person ID, Pebble's metrics
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
-  history <userid>     who had userid when, why deleted, and the emails
+  history <userid>     who had userid when, why deleted, the emails, and
+                       the registration (never, registered, or once)
   clear-disposable-emails [-n] [file]
                        clears the contact emails in disposable domains
                        (default: etc/disposable_domains), as none; -n: list
@@ -342,11 +343,57 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 		if e, err := c.call(fmt.Sprintf("EMAILS %d\n", u.ID), 5*time.Second); err == nil {
 			out = fmt.Appendf(out, "  emails %s\n", e)
 		}
+		out = append(out, c.regHistory(u.ID)...)
 	}
 	if len(uses) == 0 {
 		out = []byte("never had\n")
 	}
 	return out, nil
+}
+
+// regHistory is the registration state and changes of account id, as
+// lines for history (none for a deleted account).
+func (c ctlClient) regHistory(id int64) []byte {
+	js, err := c.call(fmt.Sprintf("REG_HISTORY %d\n", id), 5*time.Second)
+	if err != nil {
+		return nil
+	}
+	var h struct {
+		EmailVerified bool  `json:"email_verified"`
+		Accepted      bool  `json:"accepted_application"`
+		First         int64 `json:"bbs_first_accepted"`
+		Events        []struct {
+			Time     int64  `json:"time"`
+			Accepted bool   `json:"accepted"`
+			Justify  string `json:"bbs_justify"`
+			Why      string `json:"why"`
+		} `json:"bbs_events"`
+	}
+	if json.Unmarshal(js, &h) != nil {
+		return nil
+	}
+	state := "never accepted"
+	switch {
+	case h.Accepted:
+		state = "accepted"
+	case h.First != 0:
+		state = "accepted once, revoked now"
+	}
+	if h.First != 0 {
+		state += ", first " + fmtTime(h.First)
+	}
+	out := fmt.Appendf(nil, "  registration: %s; email verified: %v\n", state, h.EmailVerified)
+	for _, e := range h.Events {
+		when, what := "(before the upgrade)", "revoked"
+		if e.Time != 0 {
+			when = fmtTime(e.Time)
+		}
+		if e.Accepted {
+			what = "accepted"
+		}
+		out = fmt.Appendf(out, "    %s %s %s %s\n", when, what, e.Justify, e.Why)
+	}
+	return out
 }
 
 // emailUsers lists the accounts that ever verified email, and whether it

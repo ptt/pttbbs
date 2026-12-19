@@ -1018,7 +1018,7 @@ void post_newboard(const char *bgroup, const char *bname, const char *bms);
 void violatelaw_post(const char *userid, const char *police, const char *reason, const char *result, const char *memo);
 int violatelaw_ticket(const char *userid, const char *police, const char *reason, const char *memo);
 int save_violatelaw(void);
-void post_change_perm(int oldperm, int newperm, const char *sysopid, const char *userid);
+void post_change_perm(int oldperm, int newperm, const char *sysopid, const char *userid, const char *reason);
 void post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname);
 void post_policelog(const char *bname, const char *atitle, const char *action,
                     const char *reason, const int toggle);

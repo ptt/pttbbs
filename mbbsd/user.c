@@ -856,6 +856,7 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
     char	    pre_confirmed = 0;
     int y = 0;
     int perm_changed;
+    char perm_reason[30] = "";
     int money_changed;
     int mail_exempt_changed = 0;
     int pw_changed = 0;
@@ -1371,8 +1372,14 @@ prompt_again:
 
     // perm_changed is by sysop only.
     if (perm_changed) {
+	// Kept also in the registration history.
+	clrtobot();
+	clear();
+	while (!getdata(5, 0, "請輸入理由以示負責：",
+			perm_reason, sizeof(perm_reason), DOECHO));
 	sendalert(x.userid,  ALERT_PWD_PERM); // force to reload perm
-	post_change_perm(changefrom, x.userlevel, cuser.userid, x.userid);
+	post_change_perm(changefrom, x.userlevel, cuser.userid, x.userid,
+			 perm_reason);
         // TODO notify Angelbeats
 	if (IS_ENABLED(CONFIG_ANGEL) && (x.userlevel & ~changefrom & PERM_ANGEL)) {
             angel_register_new(x.userid);
@@ -1451,9 +1458,12 @@ prompt_again:
     // The permissions and the counters admins may set here, through bof.
     if (adminmode &&
 	x.userlevel != x_orig.userlevel) {
+	char perm_why[STRLEN];
+	snprintf(perm_why, sizeof(perm_why), "%s%s%s", cuser.userid,
+		 *perm_reason ? ": " : "", perm_reason);
 	bof_bbs_set_perms_t req = { .person = xref,
 	    .set = x.userlevel & ~x_orig.userlevel,
-	    .clear = x_orig.userlevel & ~x.userlevel, .reason = cuser.userid };
+	    .clear = x_orig.userlevel & ~x.userlevel, .reason = perm_why };
 	if ((berr = bof_bbs_set_perms(NULL, &req, NULL)) != BOF_OK) {
 	    vmsgf("無法修改權限: %s", bof_error_name(berr));
 	    return;

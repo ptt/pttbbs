@@ -177,8 +177,9 @@ func (s *Server) RestoreEmails(body []byte, dry bool) (string, error) {
 			continue
 		}
 		rec, err := s.accountRec(id)
-		if err != nil || store.NormalizeEmail(string(rec.Registration.Email)) != "" {
-			skipped++
+		if err != nil || store.NormalizeEmail(string(rec.Registration.Email)) != "" ||
+			rec.Userlevel&(permLoginOK|permNoRegCode) == permNoRegCode {
+			skipped++ // unregistered: its old emails are not trusted either
 			continue
 		}
 		email := f[1]

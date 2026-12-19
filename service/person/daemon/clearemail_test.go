@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,5 +77,17 @@ func TestClearEmailsLargeList(t *testing.T) {
 	out, err := client.New(sock).Call(fmt.Sprintf("CLEAR_EMAILS 1 %d", len(list)), []byte(list))
 	if err != nil || string(out) != "1 alice a@trash.example\n" {
 		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestRestoreSkipsUnregistered(t *testing.T) {
+	s, f, _ := newServer(t, 1)
+	f.slots[0] = fakeRec("back", 100)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.RestoreEmails([]byte("1 a@real.example\n"), false); out != "restored 0 none 0 taken 0 skipped 1\n" {
+		t.Fatalf("%q", out)
 	}
 }
