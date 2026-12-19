@@ -1085,6 +1085,30 @@ reload_pttcache(void)
 	__atomic_store_n(&SHM->Pbusystate, 0, __ATOMIC_RELEASE);
 }
 
+// Sets SHM->today_is to the line of etc/today_is for hour, rotating
+// through its lines; -1 if there is no file.
+int
+reload_today_is(int hour)
+{
+    char buf[128] = "";
+    FILE *fp = fopen("etc/today_is", "r");
+
+    if (!fp)
+	return -1;
+    for (int i = 0; i <= hour; i++) {
+	if (!fgets(buf, sizeof(buf), fp)) {
+	    rewind(fp);
+	    if (!fgets(buf, sizeof(buf), fp))
+		buf[0] = '\0';
+	}
+    }
+    fclose(fp);
+    chomp(buf);
+    memset(SHM->today_is, 0, sizeof(SHM->today_is));
+    STRLCPY(SHM->today_is, buf);
+    return 0;
+}
+
 void
 resolve_garbage(void)
 {

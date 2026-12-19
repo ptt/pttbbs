@@ -203,6 +203,7 @@ int does_board_have_bm(const boardheader_t *bp);
 void reset_max_user(void);
 void reload_pttcache(void);
 void resolve_garbage(void);
+int reload_today_is(int hour);
 void hbflreload(int bid);
 int is_hidden_board_friend(int bid, uint32_t person);
 

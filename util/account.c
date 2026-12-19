@@ -408,30 +408,7 @@ out:
 static int
 update_holiday(struct tm *ptime)
 {
-    int i = 0;
-    char buf[128];
-    FILE *fp;
-
-    if ((fp = fopen("etc/today_is", "r")) == NULL)
-	return 1;
-
-    // I'm not sure what this is supposed to (check w/wens),
-    // but since this is buggy now, let's make it as "rotate through".
-    buf[0] = 0;
-    for (i = 0; i <= ptime->tm_hour; i++) {
-	if (!fgets(buf, sizeof(buf), fp)) {
-            rewind(fp);
-            fgets(buf, sizeof(buf), fp);
-	}
-    }
-
-    fclose(fp);
-    chomp(buf);
-
-    memset(SHM->today_is, 0, sizeof(SHM->today_is));
-    STRLCPY(SHM->today_is, buf);
-
-    return 0;
+    return reload_today_is(ptime->tm_hour) < 0 ? 1 : 0;
 }
 
 int

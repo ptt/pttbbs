@@ -397,6 +397,14 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
     puts("\nstarting BBS services...");
     start_services();
     puts("\n");
+
+    // As bin/account does each hour: the notes come from gem.svc.
+    struct tm tm;
+    time_t t = time(NULL);
+    localtime_r(&t, &tm);
+    reload_pttcache();
+    if (reload_today_is(tm.tm_hour) < 0)
+        puts("no etc/today_is yet (bin/account writes it at midnight)");
     return 0;
 }
 
