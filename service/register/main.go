@@ -19,6 +19,7 @@ import (
 
 	"pttbbs/bbs"
 	"pttbbs/register/daemon"
+	"pttbbs/register/disposable"
 	"pttbbs/svcconf"
 )
 
@@ -83,6 +84,7 @@ func main() {
 		*mailer = daemon.MailerSocket(*bbsHome)
 	}
 	srv := daemon.NewServer(daemon.MailerSVC(*bbsHome, *mailer, bbs.BBSEName()))
+	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
 	srv.CodeTTL, srv.Sends, srv.Tries = *codeTTL, *sends, *tries
 	srv.EmailHourly, srv.IPHourly, srv.Verbose = *emailHourly, *ipHourly, *verbose || *debug
 	if err := srv.Listen(sock); err != nil {

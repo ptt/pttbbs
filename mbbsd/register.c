@@ -627,6 +627,7 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
     // Get a valid email from user.
     int err;
     int tries = 0;
+    char ticket[REGISTER_TICKET_SIZE];
     char orig[EMAILSZ];
     STRLCPY(orig, email);
     do {
@@ -661,25 +662,31 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	    default:
 		return err;
 	}
-    } while (err != REGISTER_OK);
+	if (err != REGISTER_OK)
+	    continue;
 
-    // Nothing changed.
-    if (!skip_same_email_check && !strcmp(email, orig)) {
-	vmsg("E-Mail 與原本相同。");
-	return REGISTER_ERR_CANCEL;
-    }
+	// Nothing changed.
+	if (!skip_same_email_check && !strcmp(email, orig)) {
+	    vmsg("E-Mail 與原本相同。");
+	    return REGISTER_ERR_CANCEL;
+	}
 
-    // Send and check the code, through register.svc.
-    char ticket[REGISTER_TICKET_SIZE];
-    if (register_svc_email_send(ein->purpose ? ein->purpose : "verify",
-				ein->person, fromhost, email, ticket,
-				sizeof(ticket)) < 0) {
+	// Send the code, through register.svc; a throwaway email asks again.
+	if (register_svc_email_send(ein->purpose ? ein->purpose : "verify",
+				    ein->person, fromhost, email, ticket,
+				    sizeof(ticket)) == 0)
+	    break;
+	if (!strcmp(register_svc_last_error(), "bbs_email_disposable")) {
+	    vmsg("不接受拋棄式(臨時)信箱，請改用您長期使用的信箱。");
+	    err = REGISTER_ERR_AGAIN;
+	    continue;
+	}
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
 	    vmsg("系統錯誤 - 無法寄出認證碼，請稍後再試。");
 	return REGISTER_ERR_CANCEL;
-    }
+    } while (1);
 
     return email_code_loop(ticket, email);
 }
@@ -1096,6 +1103,9 @@ confirm_current_email(void)
     prints("認證碼將寄到: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
     if (register_svc_email_send("confirm", (uint32_t)usernum, fromhost,
 				cuser.email, ticket, sizeof(ticket)) < 0) {
+	// A throwaway email (e.g. set by someone who took the account) is none.
+	if (!strcmp(register_svc_last_error(), "bbs_email_disposable"))
+	    return 0;
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else

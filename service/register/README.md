@@ -33,5 +33,12 @@ checked. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
 `ip-hourly-max`), `bbs_code_expired`, `bbs_wrong_code`,
 `bbs_too_many_tries`, `bbs_mail_failed`.
 
+Disposable (throwaway) email domains are refused for every code (a new
+email with `bbs_email_disposable`; an account's own counts as none):
+`register.ctl update-disposable` (cron) fetches the public lists into
+`etc/disposable_domains`, adding `etc/disposable_domains.local` and
+leaving out `etc/disposable_domains.allow`; register.svc reads it again
+when it changes.
+
 The C client is `common/bbs/register_svc.c`; `register.ctl send` and
 `check` try it by hand.

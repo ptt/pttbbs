@@ -16,6 +16,26 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Refuse disposable email domains
+
+**register: 拋棄式（臨時）信箱不能當聯絡信箱，清單每天自動更新**
+
+register.svc 不再寄認證碼到拋棄式網域：新填的信箱會被拒絕（請使用者改用長期使用的信箱）；帳號原本的
+聯絡信箱若是拋棄式的，視同沒有信箱（改信箱時不必先確認它）。清單是
+`etc/disposable_domains`，由 `register.ctl update-disposable` 從公開清單更新，加上站方自己的
+`etc/disposable_domains.local`，扣掉 `etc/disposable_domains.allow`；register.svc 會自動讀新的檔案。
+
+```bash
+echo example-trash.com >> etc/disposable_domains.local   # 公開清單沒有、站上看到的網域
+bin/register.ctl update-disposable               # 之後放進 crontab（見 sample/crontab），每天一次
+```
+
+> - 下載的清單比現有的小一半以上時不會覆蓋（可能是下載壞了），要 `-force` 才會。
+> - 公開清單預設是 disposable/disposable-email-domains（每天從多個來源彙整，約 11 萬個網域，含這次被盜帳號用的
+>   nowni.com、nezid.com；不含轉寄信箱服務）；可以用 `-url` 指定其他清單（可多個）。擋錯的網域寫進
+>   `etc/disposable_domains.allow`。
+
+---
 ## feat(register): Confirm the old email first
 
 **register: 沒有 2FA 的帳號改聯絡信箱時，要先用原本的信箱收認證碼**

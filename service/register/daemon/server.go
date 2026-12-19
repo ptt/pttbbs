@@ -62,6 +62,7 @@ var (
 	ErrWrongCode   = errors.New("bbs_wrong_code")
 	ErrTooManyTry  = errors.New("bbs_too_many_tries")
 	ErrMailFailed  = errors.New("bbs_mail_failed")
+	ErrDisposable  = errors.New("bbs_email_disposable")
 )
 
 // Mailer sends code to email for purpose.
@@ -75,6 +76,7 @@ type Server struct {
 	EmailHourly int           // mails an hour to one email (0: no limit)
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Mail        Mailer
+	Disposable  func(email string) bool // a throwaway email (nil: none)
 	Now         func() time.Time
 	Verbose     bool
 
@@ -177,6 +179,14 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 	if !Purposes[purpose] || !validEmail(email) {
 		return "", ErrBadRequest
 	}
+	// No code goes to a throwaway email: a new one is refused, and one an
+	// account has counts as none (the client tells).
+	if s.Disposable != nil && s.Disposable(email) {
+		s.mu.Lock()
+		s.stats["disposable"]++
+		s.mu.Unlock()
+		return "", ErrDisposable
+	}
 	now := s.Now()
 	t := &ticket{purpose: purpose, person: person, email: email, ip: ip,
 		code: NewCode(), expires: now.Add(s.CodeTTL), sends: 1}
@@ -274,7 +284,7 @@ func (s *Server) Metrics() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
 	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_confirm",
-		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited"} {
+		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -339,7 +349,7 @@ func reply(w io.Writer, payload string) { fmt.Fprintf(w, "OK %d\n%s", len(payloa
 
 func replyErr(w io.Writer, err error) {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
-		ErrTooManyTry, ErrMailFailed} {
+		ErrTooManyTry, ErrMailFailed, ErrDisposable} {
 		if errors.Is(err, e) {
 			fmt.Fprintf(w, "ERR %s\n", e)
 			return

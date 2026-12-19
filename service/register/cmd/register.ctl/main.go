@@ -18,6 +18,7 @@ import (
 
 	"pttbbs/bbs"
 	"pttbbs/register/daemon"
+	"pttbbs/register/disposable"
 	"pttbbs/svcctl"
 )
 
@@ -33,6 +34,11 @@ commands:
                        and prints the ticket
   check <ticket> <code>
                        checks a code
+  update-disposable [-n] [-force] [-url URL]...
+                       fetches the lists of disposable email domains (the
+                       public one by default) into etc/disposable_domains,
+                       with etc/disposable_domains.local and less
+                       etc/disposable_domains.allow; for cron
 `)
 	os.Exit(2)
 }
@@ -90,6 +96,22 @@ func main() {
 		out, err = call(sock, "METRICS\n", "")
 	case args[0] == "send" && len(args) == 3:
 		out, err = call(sock, fmt.Sprintf("EMAIL_SEND %s 0 - %d\n", args[1], len(args[2])), args[2])
+	case args[0] == "update-disposable":
+		fs := flag.NewFlagSet("update-disposable", flag.ExitOnError)
+		dry := fs.Bool("n", false, "dry run: fetch and count, write nothing")
+		force := fs.Bool("force", false, "take a list less than half the size of the one now")
+		var urls urlList
+		fs.Var(&urls, "url", "a list to fetch (more than once for more; default: the public list)")
+		fs.Parse(args[1:])
+		if len(urls) == 0 {
+			urls = disposable.DefaultURLs
+		}
+		old, n, uerr := disposable.Update(*bbsHome, urls, *force, *dry)
+		if uerr != nil {
+			err = uerr
+		} else {
+			out = fmt.Sprintf("%s: %d domains (was %d)", disposable.Path(*bbsHome), n, old)
+		}
 	case args[0] == "check" && len(args) == 3:
 		out, err = call(sock, fmt.Sprintf("EMAIL_CHECK %s %d\n", args[1], len(args[2])), args[2])
 	default:
@@ -101,3 +123,8 @@ func main() {
 	}
 	fmt.Println(strings.TrimRight(out, "\n"))
 }
+
+type urlList []string
+
+func (u *urlList) String() string     { return strings.Join(*u, ",") }
+func (u *urlList) Set(v string) error { *u = append(*u, v); return nil }

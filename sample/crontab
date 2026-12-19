@@ -52,6 +52,10 @@
 #45	4	*	*	*	bin/mailbox.ctl daily-backup
 #20	5	*	*	*	bin/mailbox.ctl purge -days 30
 
+# The disposable (throwaway) email domains refused as contact emails
+# (register.svc): the public list, with etc/disposable_domains.local.
+30	5	*	*	*	bin/register.ctl update-disposable >/dev/null
+
 # The read marks are kept by readmark.svc: back it up
 # ([backup] of etc/readmark.svc.conf).
 #50	4	*	*	*	bin/readmark.ctl daily-backup

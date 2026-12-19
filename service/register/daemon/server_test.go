@@ -173,3 +173,19 @@ func TestMailerSend(t *testing.T) {
 		t.Fatalf("got %q", g)
 	}
 }
+
+func TestDisposable(t *testing.T) {
+	s, out, _ := testServer()
+	s.Disposable = func(e string) bool { return strings.HasSuffix(e, "@trash.example") }
+	for p := range Purposes {
+		if _, err := s.Send(p, 1, "", "a@trash.example"); !errors.Is(err, ErrDisposable) {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
+	if _, err := s.Send("register", 1, "", "a@real.example"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*out) != 1 {
+		t.Fatalf("mailed %d", len(*out))
+	}
+}
