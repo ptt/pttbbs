@@ -4,7 +4,7 @@
 
 #define FN_REGISTER_LOG  "register.log"	// global registration history
 #define FN_REJECT_NOTIFY "justify.reject"
-#define FN_NOTIN_WHITELIST_NOTICE "etc/whitemail.notice"
+#define FN_NOTIN_WHITELIST_NOTICE "etc/email/auto_approve.notice"
 
 // Regform1 file name (deprecated)
 #define fn_register	"register.new"
@@ -686,6 +686,11 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	    err = REGISTER_ERR_AGAIN;
 	    continue;
 	}
+	if (!strcmp(register_svc_last_error(), "bbs_email_not_allowed")) {
+	    vmsg("本站不接受此信箱，請改用其他信箱。");
+	    err = REGISTER_ERR_AGAIN;
+	    continue;
+	}
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
@@ -936,12 +941,17 @@ normalize_email(char *email)
     return true;
 }
 
+// Whether email completes the registration (etc/email/auto_approve);
+// *banned tells it may not even be a contact email (etc/email/contact).
+// register.svc keeps both lists.
 bool
-check_email_allow_reject_lists(char *email, const char **errmsg, const char **notice_file)
+check_email_allow_reject_lists(char *email, const char **errmsg, const char **notice_file,
+			       bool *banned)
 {
-    FILE           *fp;
-    char            buf[128], *c;
+    bool contact = false, approve = false;
 
+    if (banned)
+	*banned = false;
     if (errmsg)
 	*errmsg = NULL;
     if (notice_file)
@@ -952,102 +962,30 @@ check_email_allow_reject_lists(char *email, const char **errmsg, const char **no
 	if (errmsg) *errmsg = "E-Mail 的格式不正確。";
 	return false;
     }
-    c = strchr(email, '@');
-
-    // allow list
-    bool allow = false;
-    if ((fp = fopen("etc/whitemail", "rt")))
-    {
-	while (fgets(buf, sizeof(buf), fp)) {
-	    if (buf[0] == '#')
-		continue;
-	    chomp(buf);
-	    c = buf+1;
-	    // vmsgf("%c %s %s",buf[0], c, email);
-	    switch(buf[0])
-	    {
-		case 'A': if (strcasecmp(c, email) == 0)	allow = true; break;
-		case 'P': if (strcasestr(email, c))	allow = true; break;
-		case 'S': if (strcasecmp(strstr(email, "@") + 1, c) == 0) allow = true; break;
-		case '%': allow = true; break; // allow all
-	        // domain match (*@c | *@*.c)
-		case 'D': if (strlen(email) > strlen(c))
-			  {
-			      // c2 points to starting of possible c.
-			      const char *c2 = email + strlen(email) - strlen(c);
-			      if (strcasecmp(c2, c) != 0)
-				  break;
-			      c2--;
-			      if (*c2 == '.' || *c2 == '@')
-				  allow = true;
-			  }
-			  break;
-	    }
-	    if (allow) break;
-	}
-	fclose(fp);
-	if (!allow)
-	{
-	    if (notice_file && dashf(FN_NOTIN_WHITELIST_NOTICE))
-		*notice_file = FN_NOTIN_WHITELIST_NOTICE;
-	    if (errmsg)
-		*errmsg = "抱歉，目前不接受此 Email 的註冊申請。";
-	    return false;
-	}
+    if (register_svc_email_policy(email, &contact, &approve) < 0) {
+	if (banned)
+	    *banned = true;
+	if (errmsg)
+	    *errmsg = "系統錯誤 - 無法確認此 Email，請稍後再試。";
+	return false;
     }
-
-    // reject list
-    allow = true;
-    if ((fp = fopen("etc/banemail", "r"))) {
-	while (allow && fgets(buf, sizeof(buf), fp)) {
-	    if (buf[0] == '#')
-		continue;
-	    chomp(buf);
-	    c = buf+1;
-	    switch(buf[0])
-	    {
-		case 'A': if (strcasecmp(c, email) == 0)
-			  {
-			      allow = false;
-			      // exact match
-			      if (errmsg)
-				  *errmsg = "此電子信箱已被禁止註冊";
-			  }
-			  break;
-		case 'P': if (strcasestr(email, c))
-			  {
-			      allow = false;
-			      if (errmsg)
-				*errmsg = "此信箱已被禁止用於註冊 (可能是免費信箱)";
-			  }
-			  break;
-		case 'S': if (strcasecmp(strstr(email, "@") + 1, c) == 0)
-			  {
-			      allow = false;
-			      if (errmsg)
-				  *errmsg = "此信箱已被禁止用於註冊 (可能是免費信箱)";
-			  }
-			  break;
-		case 'D': if (strlen(email) > strlen(c))
-			  {
-			      // c2 points to starting of possible c.
-			      const char *c2 = email + strlen(email) - strlen(c);
-			      if (strcasecmp(c2, c) != 0)
-				  break;
-			      c2--;
-			      if (*c2 == '.' || *c2 == '@')
-			      {
-				  allow = false;
-				  if (errmsg)
-				      *errmsg = "此信箱的網域已被禁止用於註冊 (可能是免費信箱)";
-			      }
-			  }
-			  break;
-	    }
-	}
-	fclose(fp);
+    if (!contact) {
+	if (banned)
+	    *banned = true;
+	if (errmsg)
+	    *errmsg = "本站不接受此信箱。";
+	return false;
     }
-    return allow;
+    if (!approve) {
+	if (notice_file && dashf(FN_NOTIN_WHITELIST_NOTICE))
+	    *notice_file = FN_NOTIN_WHITELIST_NOTICE;
+	else if (notice_file && dashf("etc/whitemail.notice")) // its old name
+	    *notice_file = "etc/whitemail.notice";
+	if (errmsg)
+	    *errmsg = "抱歉，目前不接受此 Email 的註冊申請。";
+	return false;
+    }
+    return true;
 }
 
 static bool
@@ -1061,12 +999,14 @@ check_regmail(email_input_t *ein)
     }
 
     const char *errmsg, *notice_file;
-    ein->is_trusted = check_email_allow_reject_lists(email, &errmsg, &notice_file);
+    bool banned;
+    ein->is_trusted = check_email_allow_reject_lists(email, &errmsg, &notice_file,
+						     &banned);
     if (ein->is_trusted)
 	return true;
 
-    // Untrusted email
-    if (ein->allow_untrusted)
+    // Untrusted email, but not a banned one.
+    if (ein->allow_untrusted && !banned)
 	return true;
 
     // Show whitemail notice if it exists.

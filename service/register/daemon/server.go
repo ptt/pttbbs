@@ -64,6 +64,7 @@ var (
 	ErrMailFailed  = errors.New("bbs_mail_failed")
 	ErrDisposable  = errors.New("bbs_email_disposable")
 	ErrNoMX        = errors.New("bbs_email_no_mx")
+	ErrNotAllowed  = errors.New("bbs_email_not_allowed")
 )
 
 // Mailer sends code to email for purpose.
@@ -77,8 +78,9 @@ type Server struct {
 	EmailHourly int           // mails an hour to one email (0: no limit)
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Mail        Mailer
-	Disposable  func(email string) bool // a throwaway email (nil: none)
-	MX          func(email string) bool // its domain takes mail (nil: not checked)
+	Disposable  func(email string) bool                        // a throwaway email (nil: none)
+	MX          func(email string) bool                        // its domain takes mail (nil: not checked)
+	Lists       func(email string) (contact, autoApprove bool) // etc/email/ (nil: yes, no)
 	Now         func() time.Time
 	Verbose     bool
 
@@ -196,6 +198,15 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 		s.mu.Unlock()
 		return "", ErrNoMX
 	}
+	// A new email (not the account's own) must be one the site takes.
+	if newEmail[purpose] && s.Lists != nil {
+		if ok, _ := s.Lists(email); !ok {
+			s.mu.Lock()
+			s.stats["not_allowed"]++
+			s.mu.Unlock()
+			return "", ErrNotAllowed
+		}
+	}
 	now := s.Now()
 	t := &ticket{purpose: purpose, person: person, email: email, ip: ip,
 		code: NewCode(), expires: now.Add(s.CodeTTL), sends: 1}
@@ -293,7 +304,7 @@ func (s *Server) Metrics() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
 	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_confirm",
-		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable", "no_mx"} {
+		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -358,7 +369,7 @@ func reply(w io.Writer, payload string) { fmt.Fprintf(w, "OK %d\n%s", len(payloa
 
 func replyErr(w io.Writer, err error) {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
-		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX} {
+		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX, ErrNotAllowed} {
 		if errors.Is(err, e) {
 			fmt.Fprintf(w, "ERR %s\n", e)
 			return
@@ -411,6 +422,14 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, id)
+	case len(f) == 2 && f[0] == "EMAIL_POLICY":
+		email, ok := readPayload(r, f[1])
+		if !ok || !validEmail(strings.TrimSpace(email)) {
+			replyErr(w, ErrBadRequest)
+			return
+		}
+		contact, approve := s.Policy(email)
+		reply(w, fmt.Sprintf("%d %d", b2i(contact), b2i(approve)))
 	case len(f) == 2 && f[0] == "EMAIL_RESEND":
 		n, err := s.Resend(f[1])
 		if err != nil {
@@ -433,4 +452,23 @@ func (s *Server) handle(conn net.Conn) {
 	default:
 		replyErr(w, ErrBadRequest)
 	}
+}
+
+// newEmail are the purposes that mail a new email (not the account's own).
+var newEmail = map[string]bool{"register": true, "contact": true, "verify": true}
+
+// Policy tells whether email may be a contact email, and whether it
+// completes the registration (Lists).
+func (s *Server) Policy(email string) (contact, autoApprove bool) {
+	if s.Lists == nil {
+		return true, false
+	}
+	return s.Lists(strings.TrimSpace(email))
+}
+
+func b2i(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }

@@ -209,6 +209,9 @@ int  passwd_update(int num, userec_t *buf);
 const char *register_svc_last_error(void);
 int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
                             const char *email, char *ticket, size_t ticketsz);
+/* etc/email/contact, etc/email/auto_approve: whether email may be a
+ * contact email, and whether it completes the registration. */
+int register_svc_email_policy(const char *email, bool *contact, bool *auto_approve);
 int register_svc_email_resend(const char *ticket);
 int register_svc_email_check(const char *ticket, const char *code);
 #define REGISTER_TICKET_SIZE (64)

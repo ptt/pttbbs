@@ -34,6 +34,9 @@ commands:
                        and prints the ticket
   check <ticket> <code>
                        checks a code
+  policy <email>       tells whether it may be a contact email and whether it
+                       completes the registration (etc/email/contact,
+                       etc/email/auto_approve)
   update-disposable [-n] [-force] [-url URL]...
                        fetches the lists of disposable email domains (the
                        public one by default) into etc/disposable_domains,
@@ -94,6 +97,13 @@ func main() {
 		}
 	case args[0] == "metrics" && len(args) == 1:
 		out, err = call(sock, "METRICS\n", "")
+	case args[0] == "policy" && len(args) == 2:
+		out, err = call(sock, fmt.Sprintf("EMAIL_POLICY %d\n", len(args[1])), args[1])
+		if err == nil {
+			var c, a int
+			fmt.Sscanf(out, "%d %d", &c, &a)
+			out = fmt.Sprintf("contact %v, auto_approve %v", c == 1, a == 1)
+		}
 	case args[0] == "send" && len(args) == 3:
 		out, err = call(sock, fmt.Sprintf("EMAIL_SEND %s 0 - %d\n", args[1], len(args[2])), args[2])
 	case args[0] == "update-disposable":

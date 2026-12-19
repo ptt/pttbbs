@@ -9,7 +9,7 @@ FILES=	Welcome		Welcome_login	\
 	ve.hlp		\
 	editable	expire2.conf	domain_name_query.cidr	\
 	passwdchanged	emailchanged	recovermail	\
-	banemail	whitemail	whitemail.notice
+	email/contact	email/auto_approve	email/auto_approve.notice
 
 all:
 
@@ -24,5 +24,5 @@ install: install_sub
 	install -d $(TARGET)
 	@# A file the site has (maybe changed) is kept: only missing ones go in.
 	@for f in $(FILES); do \
-		[ -e $(TARGET)$$f ] || install -c -m 644 $$f $(TARGET) || exit 1; \
+		[ -e $(TARGET)$$f ] || (install -d $$(dirname $(TARGET)$$f) && install -c -m 644 $$f $(TARGET)$$f) || exit 1; \
 	done

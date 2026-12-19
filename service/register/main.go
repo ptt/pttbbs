@@ -20,6 +20,7 @@ import (
 	"pttbbs/bbs"
 	"pttbbs/register/daemon"
 	"pttbbs/register/disposable"
+	"pttbbs/register/emaillist"
 	"pttbbs/svcconf"
 )
 
@@ -87,6 +88,12 @@ func main() {
 	}
 	srv := daemon.NewServer(daemon.MailerSVC(*bbsHome, *mailer, bbs.BBSEName()))
 	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
+	for _, p := range []string{emaillist.ContactPath(*bbsHome), emaillist.AutoApprovePath(*bbsHome)} {
+		if _, err := os.Stat(p); err != nil {
+			log.Printf("[register.svc] no %s: every contact email, no auto-approval", p)
+		}
+	}
+	srv.Lists = emaillist.NewPolicy(*bbsHome).Check
 	if *requireMX {
 		srv.MX = (&daemon.MXChecker{Lookup: daemon.NewResolverLookup(*dnsAddr)}).HasMX
 	}

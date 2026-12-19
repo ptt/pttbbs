@@ -1,0 +1,11 @@
+# Whose verified email approves the account (justify=email; Discourse:
+# auto approve email domains). It must be a contact email too.
+#
+# Rules as in etc/email/contact (no [allowed] rule: nobody), e.g.
+#   Dedu.tw      the schools of Taiwan
+# Sites before etc/email/ had these in etc/whitemail ([allowed]) and
+# etc/banemail ([blocked]).
+
+[allowed]
+
+[blocked]

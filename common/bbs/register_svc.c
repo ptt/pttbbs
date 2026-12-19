@@ -102,6 +102,24 @@ register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
 }
 
 int
+register_svc_email_policy(const char *email, bool *contact, bool *auto_approve)
+{
+    char hdr[64], out[32];
+    int c = 0, a = 0;
+
+    if (!word_ok(email, EMAILSZ)) {
+        strlcpy(last_error, "bad_request", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "EMAIL_POLICY %zu\n", strlen(email));
+    if (call(hdr, email, out, sizeof(out)) <= 0 || sscanf(out, "%d %d", &c, &a) != 2)
+        return -1;
+    *contact = c != 0;
+    *auto_approve = a != 0;
+    return 0;
+}
+
+int
 register_svc_email_resend(const char *ticket)
 {
     char hdr[96], out[32];

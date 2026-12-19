@@ -42,5 +42,17 @@ when it changes. An email whose domain has no MX record (or the null MX)
 gets no code either (`bbs_email_no_mx`, `require-mx`); a DNS lookup that
 fails otherwise lets the mail go.
 
+`EMAIL_POLICY <n>` + email answers `<contact> <auto_approve>` (0 or 1)
+from `etc/email/contact` (who may be a contact email; Discourse's
+allowed / blocked email domains) and `etc/email/auto_approve` (whose email
+completes the registration; Discourse's auto approve email domains), each
+with `[allowed]` and `[blocked]` rules (`A`ddress, `D`omain and
+subdomains, `S`ame domain only, `P`art, `%` all); `EMAIL_SEND` of a new
+email (`register`, `contact`, `verify`) refuses one not taken as a contact
+email (`bbs_email_not_allowed`). A missing file is an empty
+one (every contact email, no auto-approval); `sample/etc/email/` has the
+defaults. Sites convert `etc/whitemail` and `etc/banemail` by hand
+(UPDATING.md); they are not read any more.
+
 The C client is `common/bbs/register_svc.c`; `register.ctl send` and
 `check` try it by hand.

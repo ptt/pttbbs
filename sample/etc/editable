@@ -35,9 +35,9 @@ etc/post.note	發文注意事項
 etc/expire2.conf	看板期限
 etc/feast	節日
 etc/domain_name_query.cidr  故鄉
-etc/whitemail   註冊 email 白名單
-etc/whitemail.notice	註冊 email 未在白名單的通知訊息
-etc/banemail    註冊 email 黑名單
+etc/email/contact	可當聯絡信箱的清單
+etc/email/auto_approve	自動通過認證的信箱清單
+etc/email/auto_approve.notice	信箱未在自動通過清單的通知訊息
 # ----------------------------------------
 # 註冊相關
 # ----------------------------------------

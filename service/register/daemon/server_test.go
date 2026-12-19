@@ -189,3 +189,21 @@ func TestDisposable(t *testing.T) {
 		t.Fatalf("mailed %d", len(*out))
 	}
 }
+
+func TestSendNotAllowed(t *testing.T) {
+	s, out, _ := testServer()
+	s.Lists = func(e string) (bool, bool) { return e != "a@blocked.example", false }
+	if _, err := s.Send("contact", 1, "", "a@blocked.example"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatal(err)
+	}
+	// The account's own email (confirm, unlock) is not checked.
+	if _, err := s.Send("confirm", 1, "", "a@blocked.example"); err != nil {
+		t.Fatal(err)
+	}
+	if c, a := s.Policy("a@blocked.example"); c || a {
+		t.Fatal("policy")
+	}
+	if len(*out) != 1 {
+		t.Fatalf("mailed %d", len(*out))
+	}
+}

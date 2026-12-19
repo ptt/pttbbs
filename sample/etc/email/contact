@@ -1,0 +1,14 @@
+# Who may be a contact email (Discourse: allowed / blocked email domains).
+#
+# Rules, one a line, in [allowed] and [blocked]; an email passes if a rule
+# of [allowed] and none of [blocked] matches (no [allowed] rule: every one):
+#   Aaddress  the whole address        Ddomain  the domain or a subdomain
+#   Sdomain   the domain only          Ptext    a part of the address
+#   %         every address
+# Disposable domains and domains without MX are refused by register.svc,
+# the emails of deleted accounts by person.svc: no need to list them.
+
+[allowed]
+%
+
+[blocked]

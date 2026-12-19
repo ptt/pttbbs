@@ -16,6 +16,38 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Split the email lists as Discourse
+
+**register: `etc/whitemail`、`etc/banemail` 改成 `etc/email/contact` 與 `etc/email/auto_approve`**
+
+信箱規則改成兩個檔（名稱照 Discourse），各有 `[allowed]` 與 `[blocked]` 兩段，規則語法不變（`A` 整個信箱、
+`D` 網域與子網域、`S` 只有這個網域、`P` 部分字串、`%` 全部）；符合 `[allowed]` 且不符合 `[blocked]` 才算：
+
+- `etc/email/contact`：可以當聯絡信箱的（沒有 `[allowed]` 規則就是全部可以）。
+- `etc/email/auto_approve`：用來註冊或改聯絡信箱時直接通過認證（justify=email）的（沒有 `[allowed]` 規則
+  就是都不行）。也要能當聯絡信箱。
+
+由 register.svc 讀（改了不用重啟），mbbsd 向它問。沒有檔案時當作空的：全部可以當聯絡信箱、沒有人自動通過。
+程式不會自己轉換，請在重啟 register.svc 之前手動做：whitemail 成為 `email/auto_approve` 的 `[allowed]`，
+banemail 成為它的 `[blocked]`，`email/contact` 用預設的全部可以。這和以前的行為一樣：banemail 只讓白名單裡的
+信箱不能拿來認證，從來不擋聯絡信箱。
+
+```bash
+cd $BBSHOME
+make -C ~/pttbbs/sample install   # 裝上預設的 etc/email/contact、auto_approve（站上已有的不會蓋掉）
+# 照舊名單寫 auto_approve（whitemail 裡只寫 % 的一行表示所有信箱都自動通過，不要的話先拿掉）：
+{ echo '[allowed]'; grep '^[ADSP%]' etc/whitemail
+  echo; echo '[blocked]'; grep '^[ADSP%]' etc/banemail; } > etc/email/auto_approve
+bin/register.ctl restart
+bin/register.ctl policy someone@gmail.com     # 抽查：contact true，auto_approve 照舊名單
+```
+
+> - 舊 mbbsd 還在跑時會直接讀 `etc/whitemail`、`etc/banemail`，舊 mbbsd 都結束前請留著；新程式不再讀取。
+>   `etc/whitemail.notice` 改名為 `etc/email/auto_approve.notice`（舊名仍可用）。
+> - 拋棄式網域、沒有 MX 的網域已經另外擋掉，不用寫進這兩個檔。
+> - 要完全不接受某些網域（連聯絡信箱都不行），寫進 `email/contact` 的 `[blocked]`。
+
+---
 ## feat(register): Mail no code to domains without MX
 
 **register: 網域沒有 MX 紀錄的信箱不寄認證碼**
