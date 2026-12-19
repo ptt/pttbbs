@@ -63,6 +63,7 @@ var (
 	ErrTooManyTry  = errors.New("bbs_too_many_tries")
 	ErrMailFailed  = errors.New("bbs_mail_failed")
 	ErrDisposable  = errors.New("bbs_email_disposable")
+	ErrNoMX        = errors.New("bbs_email_no_mx")
 )
 
 // Mailer sends code to email for purpose.
@@ -77,6 +78,7 @@ type Server struct {
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Mail        Mailer
 	Disposable  func(email string) bool // a throwaway email (nil: none)
+	MX          func(email string) bool // its domain takes mail (nil: not checked)
 	Now         func() time.Time
 	Verbose     bool
 
@@ -179,13 +181,20 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 	if !Purposes[purpose] || !validEmail(email) {
 		return "", ErrBadRequest
 	}
-	// No code goes to a throwaway email: a new one is refused, and one an
-	// account has counts as none (the client tells).
+	// No code goes to a throwaway email, nor to a domain taking no mail: a
+	// new one is refused, and one an account has counts as none (the
+	// client tells).
 	if s.Disposable != nil && s.Disposable(email) {
 		s.mu.Lock()
 		s.stats["disposable"]++
 		s.mu.Unlock()
 		return "", ErrDisposable
+	}
+	if s.MX != nil && !s.MX(email) {
+		s.mu.Lock()
+		s.stats["no_mx"]++
+		s.mu.Unlock()
+		return "", ErrNoMX
 	}
 	now := s.Now()
 	t := &ticket{purpose: purpose, person: person, email: email, ip: ip,
@@ -284,7 +293,7 @@ func (s *Server) Metrics() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "up %s\ntickets %d\n", time.Since(s.started).Round(time.Second), len(s.tickets))
 	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_confirm",
-		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable"} {
+		"checked_register", "checked_contact", "checked_verify", "checked_confirm", "wrong_code", "rate_limited", "disposable", "no_mx"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -349,7 +358,7 @@ func reply(w io.Writer, payload string) { fmt.Fprintf(w, "OK %d\n%s", len(payloa
 
 func replyErr(w io.Writer, err error) {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
-		ErrTooManyTry, ErrMailFailed, ErrDisposable} {
+		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX} {
 		if errors.Is(err, e) {
 			fmt.Fprintf(w, "ERR %s\n", e)
 			return

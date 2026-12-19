@@ -681,6 +681,11 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	    err = REGISTER_ERR_AGAIN;
 	    continue;
 	}
+	if (!strcmp(register_svc_last_error(), "bbs_email_no_mx")) {
+	    vmsg("此信箱的網域無法收信，請確認後重新輸入。");
+	    err = REGISTER_ERR_AGAIN;
+	    continue;
+	}
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
@@ -1103,8 +1108,10 @@ confirm_current_email(void)
     prints("認證碼將寄到: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", shown);
     if (register_svc_email_send("confirm", (uint32_t)usernum, fromhost,
 				cuser.email, ticket, sizeof(ticket)) < 0) {
-	// A throwaway email (e.g. set by someone who took the account) is none.
-	if (!strcmp(register_svc_last_error(), "bbs_email_disposable"))
+	// A throwaway email (e.g. set by someone who took the account), or one
+	// whose domain takes no mail, is none.
+	if (!strcmp(register_svc_last_error(), "bbs_email_disposable") ||
+	    !strcmp(register_svc_last_error(), "bbs_email_no_mx"))
 	    return 0;
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");

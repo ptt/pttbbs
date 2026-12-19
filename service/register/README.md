@@ -38,7 +38,9 @@ email with `bbs_email_disposable`; an account's own counts as none):
 `register.ctl update-disposable` (cron) fetches the public lists into
 `etc/disposable_domains`, adding `etc/disposable_domains.local` and
 leaving out `etc/disposable_domains.allow`; register.svc reads it again
-when it changes.
+when it changes. An email whose domain has no MX record (or the null MX)
+gets no code either (`bbs_email_no_mx`, `require-mx`); a DNS lookup that
+fails otherwise lets the mail go.
 
 The C client is `common/bbs/register_svc.c`; `register.ctl send` and
 `check` try it by hand.

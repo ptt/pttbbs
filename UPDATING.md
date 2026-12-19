@@ -16,6 +16,23 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register): Mail no code to domains without MX
+
+**register: 網域沒有 MX 紀錄的信箱不寄認證碼**
+
+register.svc 寄認證碼前先查信箱網域的 MX 紀錄：沒有 MX（或是 null MX，表示不收信）的就不寄，新填的信箱
+會請使用者重新輸入，帳號原本的信箱視同沒有信箱（同拋棄式信箱）。打錯字、早已停用的網域寄過去只會退信
+或寄進垃圾信陷阱（spam trap），讓站方的寄信 IP 被 Spamhaus 等名單封鎖。查詢逾時或 DNS 出錯時照寄，
+不會因為 DNS 故障就擋掉所有人；結果快取（有 MX 1 小時、沒有 10 分鐘）。
+
+```bash
+bin/register.ctl restart
+```
+
+> - 關掉：`etc/register.svc.conf` 設 `require-mx = false`。指定 DNS 伺服器：`dns = 127.0.0.1:53`。
+> - 只查 MX，不接受只有 A 紀錄的網域（RFC 5321 允許，但現在正常收信的網域都有 MX）。
+
+---
 ## feat(register): Refuse disposable email domains
 
 **register: 拋棄式（臨時）信箱不能當聯絡信箱，清單每天自動更新**

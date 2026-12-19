@@ -50,6 +50,8 @@ func main() {
 	tries := flag.Int("tries", 10, "wrong codes at most for one code")
 	emailHourly := flag.Int("email-hourly-max", 6, "mails an hour to one email (0: no limit)")
 	ipHourly := flag.Int("ip-hourly-max", 30, "mails an hour asked from one IP (0: no limit)")
+	requireMX := flag.Bool("require-mx", true, "mail no code to an email whose domain has no MX record")
+	dnsAddr := flag.String("dns", "", "host:port of the DNS server for require-mx (default: the system's)")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
 	if *bbsHome == "" {
@@ -85,6 +87,9 @@ func main() {
 	}
 	srv := daemon.NewServer(daemon.MailerSVC(*bbsHome, *mailer, bbs.BBSEName()))
 	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
+	if *requireMX {
+		srv.MX = (&daemon.MXChecker{Lookup: daemon.NewResolverLookup(*dnsAddr)}).HasMX
+	}
 	srv.CodeTTL, srv.Sends, srv.Tries = *codeTTL, *sends, *tries
 	srv.EmailHourly, srv.IPHourly, srv.Verbose = *emailHourly, *ipHourly, *verbose || *debug
 	if err := srv.Listen(sock); err != nil {
