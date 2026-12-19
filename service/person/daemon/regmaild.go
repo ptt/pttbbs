@@ -135,15 +135,24 @@ func (s *Server) NoEmail() ([]byte, error) {
 func (s *Server) ownEmail(id uint32) string {
 	if vs, err := s.store.Verifications(id); err == nil {
 		for _, v := range vs {
-			if v.Method == store.MethodEmail && store.NormalizeEmail(v.Key) != "" {
+			if v.Method == store.MethodEmail && s.usableEmail(v.Key) {
 				return v.Key
 			}
 		}
 	}
-	if es, err := s.store.Emails(id); err == nil && len(es) > 0 {
-		return es[0]
+	if es, err := s.store.Emails(id); err == nil {
+		for _, e := range es {
+			if s.usableEmail(e) {
+				return e
+			}
+		}
 	}
 	return ""
+}
+
+// usableEmail tells whether e may be a contact email: no disposable one.
+func (s *Server) usableEmail(e string) bool {
+	return store.NormalizeEmail(e) != "" && (s.Disposable == nil || !s.Disposable(e))
 }
 
 // RestoreEmails gives back a contact email to accounts that lost theirs
@@ -172,7 +181,7 @@ func (s *Server) RestoreEmails(body []byte, dry bool) (string, error) {
 		if email == "-" {
 			email = s.ownEmail(id)
 		}
-		if store.NormalizeEmail(email) == "" {
+		if !s.usableEmail(email) {
 			none++
 			continue
 		}

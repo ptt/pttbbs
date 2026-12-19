@@ -23,6 +23,7 @@ import (
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
 	"pttbbs/person/store"
+	"pttbbs/register/disposable"
 	"pttbbs/svcconf"
 )
 
@@ -141,6 +142,7 @@ func main() {
 	srv.ShmCapacity = *shmCapacity
 	srv.LegacySlots = legacyslots.Path(*bbsHome)
 	srv.ImportForce = *importForce
+	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(*bbsHome)}).Has
 	srv.Inactivity = daemon.DefaultInactivity
 	srv.Inactivity.UnregDays, srv.Inactivity.MinDays, srv.Inactivity.MaxDays = *inUnreg, *inMin, max(*inMax, *inMin)
 	srv.Inactivity.Day = *inDay

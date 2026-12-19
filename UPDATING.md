@@ -16,6 +16,22 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person): Clear disposable contact emails
+
+**person: 清掉帳號現有的拋棄式聯絡信箱**
+
+`person.ctl clear-disposable-emails` 把聯絡信箱屬於拋棄式網域（register.svc 的清單）的帳號清成沒有信箱，
+這些帳號下次登入時要設定新的；`restore-emails` 不會補回拋棄式信箱。閒置帳號的聯絡信箱若是拋棄式的（或網域沒有 MX），
+收不到解鎖的認證碼，要請站長解除。
+
+```bash
+# 先看、再清（清成沒有信箱，下次登入要設定新的），再補回舊信箱
+bin/person.ctl clear-disposable-emails -n | wc -l
+bin/person.ctl clear-disposable-emails
+bin/person.ctl restore-emails <被盜之前的 PASSWDS 備份>
+```
+
+---
 ## feat(register): Move SMS into register.svc, no C++
 
 **register: 手機認證改由 register.svc 處理，mbbsd 不再需要 C++**

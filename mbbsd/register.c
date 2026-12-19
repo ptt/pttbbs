@@ -1042,6 +1042,14 @@ unlock_inactive_account(void)
 	exit(0);
     if (register_svc_email_send("unlock", (uint32_t)usernum, fromhost,
 				cuser.email, ticket, sizeof(ticket)) < 0) {
+	if (!strcmp(register_svc_last_error(), "bbs_email_disposable")) {
+	    vmsg("聯絡信箱是拋棄式信箱，無法收認證碼，請聯絡站長解除閒置。");
+	    exit(0);
+	}
+	if (!strcmp(register_svc_last_error(), "bbs_email_no_mx")) {
+	    vmsg("聯絡信箱的網域無法收信，請聯絡站長解除閒置。");
+	    exit(0);
+	}
 	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
 	    vmsg("寄送次數過多，請稍後再試。");
 	else
