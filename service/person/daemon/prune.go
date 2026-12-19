@@ -29,13 +29,14 @@ type Prune struct {
 	OldEmail func(userid string, firstlogin uint32) bool
 }
 
-// Drop tells why account f goes, or "" if it stays: unregistered ones
-// not logged in for UnregDays or with no email; registered ones with no
-// email past PTT's keep days. Exempt (PERM_XEMPT, sysops, guest),
+// Drop tells why account f goes, or "" if it stays: ones never
+// registered not logged in for UnregDays or with no email; ones that ever
+// registered (ever: even if unregistered since) with no email past PTT's
+// keep days or a year. Exempt (PERM_XEMPT, sysops, guest), held by sysops,
 // law-breaking and waiting ones stay.
-func (p *Prune) Drop(f Fields) string {
+func (p *Prune) Drop(f Fields, ever bool) string {
 	name := strings.ToLower(f.UserID)
-	if f.Userlevel&(permXempt|permSysop|permViolateLaw) != 0 ||
+	if f.Userlevel&(permXempt|permSysop|permViolateLaw) != 0 || Reserved(f.Registration.Justify) ||
 		name == "guest" || name == "sysop" || p.Pending[name] {
 		return ""
 	}
@@ -43,11 +44,11 @@ func (p *Prune) Drop(f Fields) string {
 	email := HasEmail(string(f.Registration.Email)) ||
 		(p.OldEmail != nil && p.OldEmail(f.UserID, f.Firstlogin))
 	switch {
-	case f.Userlevel&permLoginOK == 0 && days > p.UnregDays:
-		return fmt.Sprintf("unregistered, %d days", days)
-	case f.Userlevel&permLoginOK == 0 && !email:
-		return "unregistered, no email"
-	case f.Userlevel&permLoginOK != 0 && !email && days > keepDays(f.Counters.NumLoginDays):
+	case !ever && days > p.UnregDays:
+		return fmt.Sprintf("never registered, %d days", days)
+	case !ever && !email:
+		return "never registered, no email"
+	case ever && !email && days > min(keepDays(f.Counters.NumLoginDays), 365):
 		return fmt.Sprintf("expired, %d days, no email", days)
 	}
 	return ""

@@ -16,6 +16,8 @@
 //	                                    who had a userid when
 //	'R' time(u64 BE) id              -> ip: registrations, for the limits
 //	'I'                              -> when .PASSWDS was imported (u64 BE)
+//	'J' id, 'j' id time seq          -> the registration history (registered.go)
+//	'U' id                           -> when it was last unlocked (inactive.go)
 //	'u' slot firstlogin (u32 BE)     -> id: who held a slot, as layout 4
 //	                                    kept it; only until the import
 //	'v'                              -> layout (u32 LE)

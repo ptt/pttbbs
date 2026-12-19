@@ -6,6 +6,7 @@ package daemon
 import (
 	"encoding/binary"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,12 +38,12 @@ func TestPruneDrop(t *testing.T) {
 		{acct("regx", permLoginOK, 120, 1, "x"), false},
 		{acct("regx", permLoginOK, 121, 1, "x"), true},
 		{acct("old", permLoginOK, 9999, 1, "x"), false},
-		{acct("veteran", permLoginOK, 500, 2730, ""), false}, // keeps 520 days
-		{acct("veteran", permLoginOK, 521, 2730, ""), true},
-		{acct("veteran", permLoginOK, 730, 9999, ""), false},
-		{acct("veteran", permLoginOK, 731, 9999, ""), true},
+		{acct("veteran", permLoginOK, 174, 1000, ""), false}, // keeps 174 days
+		{acct("veteran", permLoginOK, 175, 1000, ""), true},
+		{acct("veteran", permLoginOK, 365, 9999, ""), false}, // a year at most
+		{acct("veteran", permLoginOK, 366, 9999, ""), true},
 	} {
-		if got := p.Drop(c.f) != ""; got != c.drop {
+		if got := p.Drop(c.f, c.f.Userlevel&permLoginOK != 0) != ""; got != c.drop {
 			t.Errorf("%s idle %d: drop %v", c.f.UserID, (now-c.f.Counters.LastLogin)/day, got)
 		}
 	}
@@ -68,7 +69,166 @@ func TestImportPrune(t *testing.T) {
 		}
 	}
 	b, err := os.ReadFile(s.LegacySlots + PrunedSuffix)
-	if err != nil || !strings.HasPrefix(string(b), "2 drop unregistered") {
+	if err != nil || !strings.HasPrefix(string(b), "2 drop never registered") {
 		t.Fatalf("list %q %v", b, err)
+	}
+}
+
+func TestPruneEverRegistered(t *testing.T) {
+	now := int64(2000000000)
+	p := &Prune{Now: now, UnregDays: 30}
+	f := Fields{UserID: "back", Userlevel: 1 | permNoRegCode}
+	f.Counters.LastLogin = now - 400*86400
+	f.Registration.Email = []byte("a@b.c")
+	if why := p.Drop(f, false); why == "" {
+		t.Fatal("never registered, 400 days: kept")
+	}
+	if why := p.Drop(f, true); why != "" {
+		t.Fatalf("unregistered with an email: %s", why)
+	}
+	f.Registration.Email = nil
+	if why := p.Drop(f, true); why == "" {
+		t.Fatal("expired, no email: kept")
+	}
+	f.Registration.Justify = []byte("[\xab\x4f\xaf\x64]")
+	if why := p.Drop(f, false); why != "" {
+		t.Fatalf("held by sysops: %s", why)
+	}
+}
+
+func TestEvidence(t *testing.T) {
+	e := &Evidence{Extra: func(u string, fl uint32) string {
+		if u == "logged" {
+			return "register.log"
+		}
+		return ""
+	}}
+	for _, c := range []struct {
+		level   uint32
+		justify string
+		user    string
+		ever    bool
+	}{
+		{permLoginOK, "", "a", true},
+		{0, "<E-Mail>: 04/12/2011", "a", true},
+		{0, "[dreamwave] 08/23/2008", "a", true},
+		{0, "nami0826", "a", true},
+		{0, "<Manual>", "a", false},
+		{0, "<Email>", "a", false},
+		{0, "", "a", false},
+		{permNoRegCode, "", "a", true},
+		{0, "<Manual>", "logged", true},
+		{0, "[\xab\x4f\xaf\x64]", "a", false},
+	} {
+		f := Fields{UserID: c.user, Userlevel: 1 | c.level}
+		f.Registration.Justify = []byte(c.justify)
+		if got := e.Of(f) != ""; got != c.ever {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
+
+func TestRegHistory(t *testing.T) {
+	s, f, _ := newServer(t, 3)
+	f.slots[0] = fakeRec("never", 100)
+	f.slots[1] = fakeRec("back", 200)
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
+	f.slots[2] = fakeRec("ok", 300)
+	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|permLoginOK)
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uint32]bool{1: false, 2: true, 3: true} {
+		if ever, _ := s.store.EverRegistered(id); ever != want {
+			t.Fatalf("#%d: %v", id, ever)
+		}
+	}
+	if _, _, err := s.ChangeUserlevel(1, permLoginOK, 0, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ChangeUserlevel(1, 0, permLoginOK, "unregistered by a sysop"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.RegHistory(1)
+	if err != nil || !strings.Contains(string(out), `"accepted_application":false`) ||
+		strings.Contains(string(out), `"bbs_first_accepted":0`) ||
+		!strings.Contains(string(out), `"why":"unregistered by a sysop"`) {
+		t.Fatalf("%s %v", out, err)
+	}
+	// Registered before the upgrade, time unknown: its firstlogin.
+	if out, _ = s.RegHistory(2); !strings.Contains(string(out), `"bbs_first_accepted":200`) {
+		t.Fatalf("#2: %s", out)
+	}
+	if out, _ = s.RegHistory(3); !strings.Contains(string(out), `"bbs_first_accepted":300`) {
+		t.Fatalf("#3: %s", out)
+	}
+}
+
+func TestReadApprovals(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "register.log")
+	os.WriteFile(p, []byte("uid: Alice\nDate: 09/12/2006 09:54:35 Tue\nApproved: sysop\n----\n"+
+		"uid: bob\nDate: 09/12/2006 09:54:36 Tue\nRejected: sysop [1]\n----\n"), 0644)
+	m, err := ReadApprovals(p)
+	if err != nil || len(m) != 1 || m["alice"] == 0 {
+		t.Fatalf("%v %v", m, err)
+	}
+	if m, err := ReadApprovals(p + ".none"); err != nil || len(m) != 0 {
+		t.Fatalf("missing: %v %v", m, err)
+	}
+}
+
+func TestImportClearsUnregisteredEmail(t *testing.T) {
+	s, f, _ := newServer(t, 3)
+	f.slots[0] = fakeRecEmail("ok", 100, "ok@example.com")
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permLoginOK)
+	f.slots[1] = fakeRecEmail("back", 200, "thief@example.com")
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
+	f.slots[2] = fakeRecEmail("new", 300, "new@example.com")
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := f.reg[2]; !ok || len(r.Email) != 0 {
+		t.Errorf("#2: %+v %v", r, ok)
+	}
+	if len(f.reg) != 1 {
+		t.Errorf("others changed: %v", f.reg)
+	}
+}
+
+func TestPruneUnregisteredEmail(t *testing.T) {
+	s, f, _ := newServer(t, 2)
+	f.slots[0] = fakeRecEmail("back", 100, "thief@example.com")
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
+	f.slots[1] = fakeRecEmail("regd", 200, "ok@example.com")
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permLoginOK)
+	// Both last logged in long ago (0); "back" counts as no email.
+	s.Prune = &Prune{Now: 2000000000, UnregDays: 30,
+		OldEmail: func(string, uint32) bool { return true }}
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := s.store.ByName("back"); id != 0 {
+		t.Fatalf("back is #%d", id)
+	}
+	if id, _ := s.store.ByName("regd"); id == 0 {
+		t.Fatal("regd left out")
+	}
+}
+
+func TestRegStateEmailVerified(t *testing.T) {
+	s, f, _ := newServer(t, 2)
+	f.slots[0] = fakeRecEmail("mail", 100, "m@example.com")
+	f.slots[1] = fakeRec("none", 200)
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BackfillEmails(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uint32]string{1: `"email_verified":true`, 2: `"email_verified":false`} {
+		if out, err := s.RegHistory(id); err != nil || !strings.Contains(string(out), want) ||
+			!strings.Contains(string(out), `"bbs_first_accepted":0`) {
+			t.Errorf("#%d: %s %v", id, out, err)
+		}
 	}
 }

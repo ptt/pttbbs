@@ -3,7 +3,10 @@
 
 package daemon
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
 func TestClearEmails(t *testing.T) {
 	s, f, _ := newServer(t, 3)
@@ -40,6 +43,18 @@ func TestRestoreSkipsDisposable(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 	if out, _ = s.RestoreEmails([]byte("1 a@real.example\n"), false); out != "restored 1 none 0 taken 0 skipped 0\n" {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestRestoreSkipsUnregistered(t *testing.T) {
+	s, f, _ := newServer(t, 1)
+	f.slots[0] = fakeRec("back", 100)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
+	if err := s.Import(); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.RestoreEmails([]byte("1 a@real.example\n"), false); out != "restored 0 none 0 taken 0 skipped 1\n" {
 		t.Fatalf("%q", out)
 	}
 }

@@ -63,9 +63,10 @@ post_file(const char *bname, const char *title, const char *filename, const char
 }
 
 void
-post_change_perm(int oldperm, int newperm, const char *sysopid, const char *userid)
+post_change_perm(int oldperm, int newperm, const char *sysopid, const char *userid,
+		 const char *reason)
 {
-    char genbuf[(NUMPERMS+1) * STRLEN*2] = "", reason[30] = "";
+    char genbuf[(NUMPERMS+1) * STRLEN*2] = "", buf[30] = "";
     char *s = genbuf;
     int  i, flag = 0;
 
@@ -84,10 +85,13 @@ post_change_perm(int oldperm, int newperm, const char *sysopid, const char *user
     if (!flag) // nothing changed
 	return;
 
-    clrtobot();
-    clear();
-    while (!getdata(5, 0, "請輸入理由以示負責：",
-		reason, sizeof(reason), DOECHO));
+    if (!reason || !*reason) {
+	clrtobot();
+	clear();
+	while (!getdata(5, 0, "請輸入理由以示負責：",
+		    buf, sizeof(buf), DOECHO));
+	reason = buf;
+    }
     sprintf(s, "\n   " ANSI_COLOR(1;37) "站長%s修改權限理由是：%s\n" ANSI_RESET,
 	    cuser.userid, reason);
 

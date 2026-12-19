@@ -266,10 +266,15 @@ func (s *Server) Restore(id uint32, rec []byte) error {
 		(store.NormalizeEmail(e) == "" || s.store.UseEmail(e, id) != nil) {
 		b.Registration.Email = cur.Email
 	}
+	level, err := s.store.Userlevel(id, f.Userlevel)
+	if err != nil {
+		return err
+	}
 	if err := s.store.Restore(id, &b.Counters, b.Userlevel, b.Role, &b.Registration,
 		&b.Settings, &b.Extra); err != nil {
 		return err
 	}
+	s.noteRegistration(id, level, b.Userlevel, b.Registration.Justify, "restored from a backup")
 	for _, e := range []error{s.accts.SetCounters(id, &b.Counters),
 		s.accts.SetUserlevel(id, b.Userlevel), s.accts.SetRole(id, b.Role),
 		s.accts.SetRegistration(id, &b.Registration),
@@ -354,6 +359,7 @@ func (s *Server) ChangeUserlevel(id uint32, set, clear uint32, why string) (uint
 	if err != nil {
 		return 0, 0, err
 	}
+	s.noteRegistration(id, before, after, nil, why)
 	if err := s.accts.SetUserlevel(id, after); err != nil {
 		log.Printf("[person.svc] userlevel of #%d to its record: %v", id, err)
 	}
@@ -394,6 +400,7 @@ func (s *Server) ChangeRegistration(id uint32, c *store.RegistrationChange, why 
 	if err != nil {
 		return 0, 0, err
 	}
+	s.noteRegistration(id, before, after, r.Justify, why)
 	if err := s.accts.SetRegistration(id, r); err != nil {
 		log.Printf("[person.svc] registration of #%d to its record: %v", id, err)
 	}

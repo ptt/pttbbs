@@ -182,6 +182,8 @@ type Server struct {
 	// Prune leaves accounts out of Import (nil: none), listed in
 	// LegacySlots+PrunedSuffix.
 	Prune *Prune
+	// Evidence tells the accounts imported that ever registered.
+	Evidence *Evidence
 	// Disposable tells a throwaway email, never given back (nil: none).
 	Disposable func(email string) bool
 	// Inactivity tells when accounts become inactive (zero: never).
@@ -546,6 +548,21 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		out, err := s.ListAccounts(from, n)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, out)
+	case "REG_HISTORY":
+		id, ok := uint32(0), len(f) == 2
+		if ok {
+			id, ok = parseU32(f[1])
+		}
+		if !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		out, err := s.RegHistory(id)
 		if err != nil {
 			fail(line, err)
 			return
@@ -1300,7 +1317,13 @@ func (s *Server) pruneWhy(f Fields) string {
 	if s.Prune == nil {
 		return ""
 	}
-	why := s.Prune.Drop(f)
+	ever := s.Evidence.Of(f) != ""
+	p := *s.Prune
+	if UnregisteredEmail(f) {
+		f.Registration.Email = nil // cleared on import, not restored
+		p.OldEmail = nil
+	}
+	why := p.Drop(f, ever)
 	if why != "" {
 		if id, err := s.store.ByName(f.UserID); err != nil || id != 0 {
 			return ""
@@ -1357,6 +1380,17 @@ func (s *Server) importBatch(todo []candidate, table []legacyslots.Entry, proble
 		}
 		if err := s.accts.Import(ids[i], c.rec); err != nil {
 			problem(c, fmt.Errorf("record of #%d: %w", ids[i], err))
+			continue
+		}
+		s.markImported(ids[i], c.rec)
+		if f := s.parse(c.rec); UnregisteredEmail(f) {
+			log.Printf("[person.svc] IMPORT: #%d %s unregistered, email %q cleared",
+				ids[i], c.userid, f.Registration.Email)
+			r := f.Registration
+			r.Email = nil
+			if err := s.accts.SetRegistration(ids[i], &r); err != nil {
+				problem(c, fmt.Errorf("email of #%d: %w", ids[i], err))
+			}
 		}
 	}
 	return nil

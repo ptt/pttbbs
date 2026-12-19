@@ -68,7 +68,8 @@ func main() {
 	inDay := flag.Duration("inactive-day", 24*time.Hour, "the length of a day of -inactive-*days (shorter only for tests)")
 	importForce := flag.Bool("import-force", false, "mark .PASSWDS imported even if some accounts could not be, or there is none (they are lost)")
 	importPrune := flag.Bool("import-prune", true, "leave out of the import the accounts the old site was about to expire that have no email, and unregistered ones (see UPDATING.md)")
-	pruneUnreg := flag.Int("import-prune-unreg-days", 30, "with -import-prune, unregistered accounts kept since their last login")
+	pruneUnreg := flag.Int("import-prune-unreg-days", 30, "with -import-prune, accounts never registered kept since their last login")
+	regLog := flag.String("import-register-log", "", "the log of registration forms reviewed (FN_ID_RECORD; default: $BBSHOME/register.log), telling the accounts imported that registered once")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
 	if *bbsHome == "" {
@@ -148,9 +149,13 @@ func main() {
 	srv.Inactivity.Day = *inDay
 	if done, err := st.Imported(); err != nil {
 		log.Fatalf("[person.svc] %v", err)
-	} else if !done && *importPrune {
-		if srv.Prune, err = loadPrune(*bbsHome, int64(*pruneUnreg)); err != nil {
+	} else if !done {
+		var prune *daemon.Prune
+		if prune, srv.Evidence, err = loadImport(*bbsHome, int64(*pruneUnreg), *regLog); err != nil {
 			log.Fatalf("[person.svc] import .PASSWDS: %v", err)
+		}
+		if *importPrune {
+			srv.Prune = prune
 		}
 	}
 	// The first start imports the accounts of .PASSWDS, before serving.
@@ -242,45 +247,62 @@ func forkDaemon(sock string) error {
 	}
 }
 
-// loadPrune gets what Prune needs: the waiting registration forms, and
-// the emails regmaild had (if its file is there).
-func loadPrune(bbsHome string, unregDays int64) (*daemon.Prune, error) {
+// loadImport gets what the first import needs from the old site: the
+// waiting registration forms, the emails regmaild had, and who ever
+// registered (regmaild's verifications, the forms approved in regLog).
+func loadImport(bbsHome string, unregDays int64, regLog string) (*daemon.Prune, *daemon.Evidence, error) {
 	p := &daemon.Prune{Now: time.Now().Unix(), UnregDays: unregDays}
 	var err error
 	if p.Pending, err = daemon.ReadPending(filepath.Join(bbsHome, "reg.wait")); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	key := func(u string, gen int64) string { return fmt.Sprintf("%s %d", strings.ToLower(u), gen) }
+	names, gens, verified := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	path := regmaild.Path(bbsHome)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return p, nil
+	if _, err := os.Stat(path); err == nil {
+		db, err := regmaild.Open(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", path, err)
+		}
+		defer db.Close()
+		if err := db.Emails(func(u, e string) error {
+			if daemon.HasEmail(e) {
+				names[strings.ToLower(u)] = true
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if err := db.Verifications(func(u string, gen, method, _ int64, k string) error {
+			verified[key(u, gen)] = true
+			if method == regmaild.MethodEmail && daemon.HasEmail(k) {
+				gens[key(u, gen)] = true
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", path, err)
+		}
 	}
-	db, err := regmaild.Open(path)
+	if regLog == "" {
+		regLog = filepath.Join(bbsHome, "register.log")
+	}
+	approved, err := daemon.ReadApprovals(regLog)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	defer db.Close()
-	names, gens := map[string]bool{}, map[string]bool{}
-	if err := db.Emails(func(u, e string) error {
-		if daemon.HasEmail(e) {
-			names[strings.ToLower(u)] = true
-		}
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := db.Verifications(func(u string, gen, method, _ int64, k string) error {
-		if method == regmaild.MethodEmail && daemon.HasEmail(k) {
-			gens[fmt.Sprintf("%s %d", strings.ToLower(u), gen)] = true
-		}
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, err
 	}
 	p.OldEmail = func(u string, fl uint32) bool {
-		u = strings.ToLower(u)
-		return names[u] || gens[fmt.Sprintf("%s %d", u, fl)]
+		return names[strings.ToLower(u)] || gens[key(u, int64(fl))]
 	}
-	log.Printf("[person.svc] IMPORT: leaving out accounts; %s has %d emails, %d verifications by email; %d forms waiting",
-		path, len(names), len(gens), len(p.Pending))
-	return p, nil
+	ev := &daemon.Evidence{Extra: func(u string, fl uint32) string {
+		switch {
+		case verified[key(u, int64(fl))]:
+			return "verified (regmaild)"
+		case approved[strings.ToLower(u)] >= int64(fl) && fl != 0:
+			return "form approved (" + filepath.Base(regLog) + ")"
+		}
+		return ""
+	}}
+	log.Printf("[person.svc] IMPORT: %s: %d emails, %d verifications; %s: %d approved; %d forms waiting",
+		path, len(names), len(verified), regLog, len(approved), len(p.Pending))
+	return p, ev, nil
 }
