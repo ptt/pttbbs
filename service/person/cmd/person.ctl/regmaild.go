@@ -31,7 +31,7 @@ func (c ctlClient) importRegmaild(path string) ([]byte, error) {
 		if chunk.Len() == 0 {
 			return nil
 		}
-		r, err := c.callPayload("IMPORT_REGMAILD", chunk.Bytes())
+		r, err := c.call(fmt.Sprintf("IMPORT_REGMAILD %d\n%s", chunk.Len(), chunk.Bytes()), 5*time.Minute)
 		chunk.Reset()
 		out = append(out, r...)
 		return err

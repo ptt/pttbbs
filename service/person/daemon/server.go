@@ -804,6 +804,7 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, verificationLines(vs, true))
 	case "IMPORT_REGMAILD":
+		conn.SetDeadline(time.Now().Add(backupTimeout)) // a chunk of many rows
 		body, ok := readPayload(r, safeField(f, 1))
 		if len(f) != 2 || !ok {
 			replyErr(w, "bad_request")
@@ -857,6 +858,7 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, []byte(out))
 	case "BLOCK_EMAILS":
+		conn.SetDeadline(time.Now().Add(backupTimeout)) // a chunk of many emails
 		body, ok := readPayload(r, safeField(f, 1))
 		if len(f) != 2 || !ok {
 			replyErr(w, "bad_request")

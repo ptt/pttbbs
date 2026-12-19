@@ -173,7 +173,8 @@ func main() {
 			emails, added := banEmails(b), 0
 			for i := 0; i < len(emails) && err == nil; i += 10000 {
 				chunk := emails[i:min(i+10000, len(emails))]
-				if out, err = c.callPayload("BLOCK_EMAILS", []byte(strings.Join(chunk, "\n"))); err == nil {
+				body := strings.Join(chunk, "\n")
+				if out, err = c.call(fmt.Sprintf("BLOCK_EMAILS %d\n%s", len(body), body), 5*time.Minute); err == nil {
 					n, _ := strconv.Atoi(string(out))
 					added += n
 				}
