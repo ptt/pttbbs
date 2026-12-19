@@ -35,6 +35,7 @@
 //	BACKUP [name]\n                     -> OK <n>\n + the directory of a checkpoint
 //	INACTIVE <id>\n                     -> OK 1\n + "0" or "1"
 //	UNLOCK <id> [why]\n                 -> OK 0\n
+//	CLEAR_EMAILS <0|1> <n>\n + path     -> OK <n>\n + lines (1: dry run)
 //	METRICS\n, PING\n
 //
 // and the logins (login.go, telnet.go) and money (money.go).
@@ -64,6 +65,7 @@ import (
 
 	"pttbbs/person/legacyslots"
 	"pttbbs/person/store"
+	"pttbbs/register/disposable"
 )
 
 const (
@@ -184,6 +186,8 @@ type Server struct {
 	// Prune leaves accounts out of Import (nil: none), listed in
 	// LegacySlots+PrunedSuffix.
 	Prune *Prune
+	// Disposable tells a throwaway email, never given back (nil: none).
+	Disposable func(email string) bool
 	// Inactivity tells when accounts become inactive (zero: never).
 	Inactivity Inactivity
 	// Entries of the person SHM (0: the capacity of accounts); it is set
@@ -243,7 +247,7 @@ func init() {
 		LOGIN AUTH LOGOUT LIST_LOGINS REVOKE_ALL CHECK_LOGIN CHECK_TOTP
 		MONEY ADD_MONEY SET_MONEY TRANSFER RESTORE ADJUST COUNTERS PERMS SET_2FA SET_ROLE
 		SET_REGISTRATION SET_SETTINGS VERIFY_SET IMPORT_REGMAILD NO_EMAIL RESTORE_EMAILS
-		INACTIVE UNLOCK`) {
+		INACTIVE UNLOCK CLEAR_EMAILS`) {
 		ownCommands[c] = true
 	}
 }
@@ -794,13 +798,35 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		reply(w, []byte(out))
 	case "NO_EMAIL":
+		conn.SetDeadline(time.Now().Add(backupTimeout)) // a scan of all the accounts
 		out, err := s.NoEmail()
 		if err != nil {
 			fail(line, err)
 			return
 		}
 		reply(w, out)
+	case "CLEAR_EMAILS":
+		conn.SetDeadline(time.Now().Add(backupTimeout)) // a scan of all the accounts
+		body, ok := readPayload(r, safeField(f, 2))
+		if len(f) != 3 || !ok || (f[1] != "0" && f[1] != "1") {
+			replyErr(w, "bad_request")
+			return
+		}
+		fd, err := os.Open(string(body)) // the list of domains, too large for a payload
+		if err != nil {
+			replyErr(w, "bad_request")
+			return
+		}
+		domains := disposable.Parse(fd)
+		fd.Close()
+		out, err := s.ClearEmails(domains, f[1] == "1")
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		reply(w, out)
 	case "RESTORE_EMAILS":
+		conn.SetDeadline(time.Now().Add(backupTimeout)) // a scan of all the accounts
 		body, ok := readPayload(r, safeField(f, 2))
 		if len(f) != 3 || !ok || (f[1] != "0" && f[1] != "1") {
 			replyErr(w, "bad_request")

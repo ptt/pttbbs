@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"pttbbs/person/client"
 	"pttbbs/person/daemon"
 	"pttbbs/person/regmaild"
+	"pttbbs/register/disposable"
 	"pttbbs/svcctl"
 )
 
@@ -35,6 +37,9 @@ commands:
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
   history <userid>     who had userid when, why deleted, and the emails
+  clear-disposable-emails [-n] [file]
+                       clears the contact emails in disposable domains
+                       (default: etc/disposable_domains), as none; -n: list
   inactive <userid>    whether the account is inactive (not used for long)
   unlock <userid>      makes an inactive account active again
   email <address>      the accounts that ever verified the email
@@ -115,6 +120,22 @@ func main() {
 			} else {
 				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
 			}
+		}
+	case "clear-disposable-emails":
+		dry, rest := false, args[1:]
+		if len(rest) > 0 && rest[0] == "-n" {
+			dry, rest = true, rest[1:]
+		}
+		path := disposable.Path(*bbsHome)
+		if len(rest) == 1 {
+			path = rest[0]
+		} else if len(rest) > 1 {
+			usage()
+		}
+		// The list (about 110k domains) is larger than a payload: send its path.
+		if path, err = filepath.Abs(path); err == nil {
+			out, err = c.call(fmt.Sprintf("CLEAR_EMAILS %d %d\n%s", map[bool]int{false: 0, true: 1}[dry],
+				len(path), path), 10*time.Minute)
 		}
 	case "inactive", "unlock":
 		if len(args) != 2 {
