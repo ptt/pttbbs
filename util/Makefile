@@ -22,7 +22,8 @@ CPROG_WITH_UTIL := \
 	angel		lottery		\
 	buildir		xchatd		\
 	timecap_buildref showuser	\
-	redir		permreport	setrole 	update_online \
+	redir		setrole 	update_online \
+	rpt_perm	rpt_email	rpt_brdlimit	\
 	addadmin	\
 	munin		useractive_munin	manscan	\
 	fhdr_checker	\

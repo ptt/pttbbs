@@ -16,6 +16,15 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(util): Standardize report tools as rpt_*
+
+**管理員：報表工具統一命名為 `rpt_*`**
+
+- `bin/permreport` 改名為 `bin/rpt_perm`。
+- 新增 `bin/rpt_email`（近期信箱認證報表，原 `pttutils/email_report`）與 `bin/rpt_brdlimit`（看板發文限制報表，原 `pttutils/brdlimit_report`）。
+- `sample/etc/report.conf` 已同步更新為 `bin/rpt_perm`，並加入 `[email]` 與 `[brdlimit]` 區塊；若站上已自建 `etc/report.conf`，請記得同步更新指令名稱（並可移除舊的 `bin/permreport`）。
+
+---
 ## feat(util): Add unified postreport.py script
 
 **管理員：`permrpt.sh` 與 `toplazyBM.sh` 整併為 `postreport.py`**
