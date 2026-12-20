@@ -67,6 +67,7 @@ import (
 	"pttbbs/person/legacyslots"
 	"pttbbs/person/store"
 	"pttbbs/register/disposable"
+	"pttbbs/svcstats"
 )
 
 const (
@@ -156,9 +157,17 @@ type Server struct {
 	sess     *store.Sessions
 	accts    Accounts
 	parse    func([]byte) Fields
+	// MatchID checks whether a raw record belongs to a live account id without
+	// calling parse (nil: fall back to parse).
+	MatchID  func([]byte, uint32) bool
 	recSize  int
 	listener net.Listener
 	wg       sync.WaitGroup
+	stop     chan struct{}
+	stopOnce sync.Once
+	stats    *svcstats.Recorder
+	// StatsLog gets one JSON line of command stats per day and on shutdown.
+	StatsLog string
 	acct     sync.Mutex // REGISTER, PURGE, RENAME and SYNC, one at a time
 	buildMu  sync.Mutex // one BuildShm at a time
 	// A change of the store and its copy in the record, per account.
@@ -211,7 +220,15 @@ type Server struct {
 // record, read by parse).
 func NewServer(st *store.Store, sess *store.Sessions, accts Accounts, recSize int, parse func([]byte) Fields) *Server {
 	return &Server{store: st, sess: sess, accts: accts, parse: parse, recSize: recSize,
-		started: time.Now()}
+		started: time.Now(), stop: make(chan struct{}), stats: svcstats.New()}
+}
+
+func (s *Server) matchID(rec []byte, id uint32) bool {
+	if s.MatchID != nil {
+		return s.MatchID(rec, id)
+	}
+	f := s.parse(rec)
+	return f.UserID != "" && f.PersonID == id
 }
 
 // IsSocketOccupied tells whether another instance is listening there.
@@ -392,6 +409,15 @@ func (s *Server) checkShmRoom() error {
 }
 
 func (s *Server) Serve() error {
+	logged := make(chan struct{})
+	if s.StatsLog != "" {
+		go func() {
+			defer close(logged)
+			svcstats.Daily(s.stop, s.writeStats)
+		}()
+	} else {
+		close(logged)
+	}
 	for {
 		conn, err := s.listener.Accept()
 		if err != nil {
@@ -408,10 +434,25 @@ func (s *Server) Serve() error {
 		}()
 	}
 	s.wg.Wait()
+	s.stopOnce.Do(func() { close(s.stop) })
+	<-logged
 	return nil
 }
 
+func (s *Server) writeStats() {
+	rep := s.stats.Report(true)
+	var n int64
+	for _, c := range rep.Commands {
+		n += c.Count
+	}
+	log.Printf("[person.svc] stats: %d commands", n)
+	if err := svcstats.Append(s.StatsLog, rep); err != nil {
+		log.Printf("[person.svc] stats log: %v", err)
+	}
+}
+
 func (s *Server) Stop() {
+	s.stopOnce.Do(func() { close(s.stop) })
 	if s.listener != nil {
 		addr := s.listener.Addr().String()
 		s.listener.Close()
@@ -465,6 +506,20 @@ func readPayload(r *bufio.Reader, f string) ([]byte, bool) {
 
 func idPayload(id uint32) []byte { return []byte(strconv.FormatUint(uint64(id), 10)) }
 
+type statusWriter struct {
+	*bufio.Writer
+	seen   bool
+	failed bool
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if !w.seen && len(p) > 0 {
+		w.seen = true
+		w.failed = p[0] == 'E'
+	}
+	return w.Writer.Write(p)
+}
+
 func (s *Server) handle(conn net.Conn) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(ioTimeout))
@@ -478,9 +533,11 @@ func (s *Server) handle(conn net.Conn) {
 		replyErr(conn, "bad_request")
 		return
 	}
-	w := bufio.NewWriter(conn)
-	defer w.Flush()
+	bw := bufio.NewWriter(conn)
+	defer bw.Flush()
+	w := &statusWriter{Writer: bw}
 	start := time.Now()
+	cmd := f[0]
 	fail := func(cmd string, err error) {
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrNameTaken) {
 			if s.Verbose {
@@ -492,8 +549,10 @@ func (s *Server) handle(conn net.Conn) {
 		replyErr(w, reason(err))
 	}
 	defer func() {
+		d := time.Since(start)
+		s.stats.Observe(cmd, d, w.failed)
 		if s.Verbose {
-			log.Printf("[person.svc] %s (%s)", strings.TrimSpace(line), time.Since(start))
+			log.Printf("[person.svc] %s (%s)", strings.TrimSpace(line), d)
 		}
 	}()
 
@@ -511,6 +570,9 @@ func (s *Server) handle(conn net.Conn) {
 		reply(w, []byte(fmt.Sprintf("up %s\nnext person id %d\nperson SHM %d of %d accounts\n\n%s",
 			time.Since(s.started).Round(time.Second), next, s.accts.Count(), s.shmCap.Load(),
 			s.store.Metrics())))
+	case "STATS":
+		b, _ := json.MarshalIndent(s.stats.Report(false), "", "  ")
+		reply(w, append(b, '\n'))
 	case "PERSON":
 		id, ok := uint32(0), len(f) == 2
 		if ok {
@@ -950,6 +1012,7 @@ func (s *Server) handle(conn net.Conn) {
 		reply(w, []byte(dest))
 	default:
 		if !s.handleLogin(f, r, w) && !s.handleTelnet(f, r, w) && !s.handleMoney(f, r, w) {
+			cmd = "UNKNOWN"
 			replyErr(w, "unknown_command")
 		}
 	}
@@ -989,19 +1052,6 @@ func (s *Server) Register(rec []byte, ip string) (uint32, error) {
 	}
 	log.Printf("[person.svc] REGISTER %s: #%d from %s", f.UserID, p.ID, ip)
 	return p.ID, nil
-}
-
-// idOfName is the person ID of live account userid (any case), 0 if none.
-func (s *Server) idOfName(userid string) uint32 {
-	id, err := s.store.ByName(userid)
-	if err != nil || id == 0 {
-		return 0
-	}
-	p, err := s.store.Get(id)
-	if err != nil || p.Kind != store.KindAccount || p.Deleted != 0 {
-		return 0
-	}
-	return id
 }
 
 // underLimits tells whether one more may register (from ip).
@@ -1065,7 +1115,7 @@ func (s *Server) ListAccounts(from uint32, n int) ([]byte, error) {
 	n = min(n, (maxPayload-64)/(4+s.recSize))
 	var out []byte
 	err := s.accts.List(max(from, 1), func(id uint32, rec []byte) bool {
-		if f := s.parse(rec); f.UserID == "" || f.PersonID != id {
+		if !s.matchID(rec, id) {
 			return true
 		}
 		out = binary.LittleEndian.AppendUint32(out, id)
@@ -1078,8 +1128,24 @@ func (s *Server) ListAccounts(from uint32, n int) ([]byte, error) {
 
 // Account returns the userec_t of account id, as the BBS stores it.
 func (s *Server) Account(id uint32) ([]byte, error) {
-	rec, _, err := s.record(id)
-	return rec, err
+	if id == 0 {
+		return nil, store.ErrNotFound
+	}
+	p, err := s.store.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind != store.KindAccount || p.Deleted != 0 {
+		return nil, store.ErrNotFound
+	}
+	rec, err := s.accts.Read(id)
+	if err != nil {
+		return nil, err
+	}
+	if !s.matchID(rec, id) {
+		return nil, store.ErrNotFound
+	}
+	return rec, nil
 }
 
 // Archive is what is kept of a purged account, for the archive of its

@@ -82,24 +82,33 @@ func (s *Server) clock() time.Time {
 	return time.Now()
 }
 
-// account finds the live account of person id, with its record.
+// account finds the live account of person id, with its parsed record.
 func (s *Server) account(id uint32) (*store.Person, Fields, error) {
+	p, _, f, err := s.accountWithRec(id)
+	return p, f, err
+}
+
+func (s *Server) accountWithRec(id uint32) (*store.Person, []byte, Fields, error) {
 	p, err := s.store.Get(id)
 	if err != nil {
-		return nil, Fields{}, err
+		return nil, nil, Fields{}, err
 	}
 	if p.Kind != store.KindAccount || p.Deleted != 0 {
-		return nil, Fields{}, store.ErrDeleted
+		return nil, nil, Fields{}, store.ErrDeleted
 	}
 	rec, err := s.accts.Read(id)
 	if err != nil {
-		return nil, Fields{}, err
+		return nil, nil, Fields{}, err
 	}
 	f := s.parse(rec)
 	if f.PersonID != id {
-		return nil, Fields{}, errNotSame
+		return nil, nil, Fields{}, errNotSame
 	}
-	return p, f, nil
+	return p, rec, f, nil
+}
+
+func isMissingAccount(err error) bool {
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDeleted) || errors.Is(err, errNotSame)
 }
 
 // attempt counts a try at account id before it is checked, so that tries
@@ -121,17 +130,16 @@ func (s *Server) attempt(id uint32, now time.Time) error {
 // Login checks a login and returns its JWT.
 func (s *Server) Login(l Login) (string, error) {
 	now := s.clock()
-	id := s.idOfName(l.UserID)
-	if id == 0 {
+	id, err := s.store.ByName(l.UserID)
+	if err != nil || id == 0 {
 		return "", errIncorrectLogin
 	}
-	rec, err := s.accts.Read(id)
+	p, rec, f, err := s.accountWithRec(id)
 	if err != nil {
+		if isMissingAccount(err) {
+			return "", errIncorrectLogin
+		}
 		return "", err
-	}
-	p, f, err := s.account(id)
-	if err != nil {
-		return "", errIncorrectLogin
 	}
 	if err := s.attempt(p.ID, now); err != nil {
 		return "", err
@@ -156,7 +164,7 @@ func (s *Server) Login(l Login) (string, error) {
 	}
 	s.sess.SetFailures(p.ID, store.Failures{})
 	// The web cannot unlock yet: the BBS asks for a code to the email.
-	if in, err := s.Inactive(p.ID); err != nil {
+	if in, err := s.inactive(p.ID, f); err != nil {
 		return "", err
 	} else if in {
 		return "", errInactive

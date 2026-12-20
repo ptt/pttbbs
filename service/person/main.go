@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -55,6 +57,8 @@ func main() {
 	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
+	cacheMB := flag.Int("cache-mb", store.DefaultCacheMB, "Pebble block cache for core/, in MB")
+	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6062), off if empty")
 	keyPath := flag.String("jwt-key", "", "key of the JWTs of logins, made if none (default: $BBSHOME/etc/person.svc.key)")
 	issuer := flag.String("jwt-issuer", "", "iss of the JWTs, the site's host name (default: this host's name)")
 	regDaily := flag.Int("register-daily-max", 250, "registrations a day (0: no limit)")
@@ -121,7 +125,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("[person.svc] %v", err)
 	}
-	st, err := store.Open(store.Dir(*bbsHome))
+	st, err := store.OpenWith(store.Dir(*bbsHome), store.Options{CacheMB: *cacheMB})
 	if err != nil {
 		log.Fatalf("[person.svc] open %s: %v", store.Dir(*bbsHome), err)
 	}
@@ -140,6 +144,8 @@ func main() {
 			Settings: f.Settings, Extra: f.Extra}
 	})
 	srv.Verbose = *verbose || *debug
+	srv.MatchID = passwd.MatchID
+	srv.StatsLog = filepath.Join(*bbsHome, "log", "person.stats.jsonl")
 	srv.ShmCapacity = *shmCapacity
 	srv.LegacySlots = legacyslots.Path(*bbsHome)
 	srv.ImportForce = *importForce
@@ -181,6 +187,14 @@ func main() {
 		log.Printf("[person.svc] config %s", conf.Path)
 	}
 	log.Printf("[person.svc] listening on %s, database %s", sock, store.Dir(*bbsHome))
+	if *pprofAddr != "" {
+		go func() {
+			log.Printf("[person.svc] pprof on http://%s/debug/pprof/", *pprofAddr)
+			if err := http.ListenAndServe(*pprofAddr, nil); err != nil {
+				log.Printf("[person.svc] pprof: %v", err)
+			}
+		}()
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)

@@ -47,17 +47,16 @@ type challenge struct {
 // or a nonce for CheckTOTP when a 2FA code is to be asked.
 func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error) {
 	now := s.clock()
-	id := s.idOfName(userid)
-	if id == 0 {
+	id, err := s.store.ByName(userid)
+	if err != nil || id == 0 {
 		return 0, "", errIncorrectLogin
 	}
-	rec, err := s.accts.Read(id)
+	p, rec, f, err := s.accountWithRec(id)
 	if err != nil {
+		if isMissingAccount(err) {
+			return 0, "", errIncorrectLogin
+		}
 		return 0, "", err
-	}
-	p, f, err := s.account(id)
-	if err != nil {
-		return 0, "", errIncorrectLogin
 	}
 	if err := s.attempt(p.ID, now); err != nil {
 		return 0, "", err

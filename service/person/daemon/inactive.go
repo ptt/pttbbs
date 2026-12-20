@@ -51,6 +51,10 @@ func (s *Server) Inactive(id uint32) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return s.inactive(id, f)
+}
+
+func (s *Server) inactive(id uint32, f Fields) (bool, error) {
 	if s.Inactivity == (Inactivity{}) || f.Userlevel&permXempt != 0 ||
 		strings.EqualFold(f.UserID, "guest") {
 		return false, nil

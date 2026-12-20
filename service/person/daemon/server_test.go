@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"pttbbs/person/client"
 	"pttbbs/person/legacyslots"
 	"pttbbs/person/store"
+	"pttbbs/svcstats"
 )
 
 // A record of fakeAccounts: userid (16 bytes), firstlogin, person_id,
@@ -82,6 +84,7 @@ type fakeAccounts struct {
 	settings     map[uint32]store.Settings
 	onFill       func() // called by ShmFill, as if during the scan
 	extra        map[uint32]store.Extra
+	reads        int
 }
 
 func (f *fakeAccounts) CheckPassword(rec, pw []byte) bool {
@@ -241,6 +244,9 @@ func (f *fakeAccounts) Import(id uint32, rec []byte) error {
 }
 
 func (f *fakeAccounts) Read(id uint32) ([]byte, error) {
+	f.mu.Lock()
+	f.reads++
+	f.mu.Unlock()
 	r, ok := f.recs[id]
 	if !ok {
 		return nil, store.ErrNotFound
@@ -813,5 +819,125 @@ func TestRegmaildImportAndRestore(t *testing.T) {
 	}
 	if out, _ := s.RestoreEmails([]byte("2 o1@x.org\n"), true); out != "restored 0 none 0 taken 1 skipped 0\n" {
 		t.Fatalf("over one %q", out)
+	}
+}
+
+func TestNoDuplicateReads(t *testing.T) {
+	s, f, _ := newServer(t, 0)
+	s.JWTKey = []byte("test-key")
+	s.Issuer = "test"
+	parses := 0
+	s.parse = func(rec []byte) Fields {
+		parses++
+		return fakeParse(rec)
+	}
+	s.MatchID = func(rec []byte, id uint32) bool {
+		return len(rec) == fakeSize && rec[0] != 0 && binary.LittleEndian.Uint32(rec[20:]) == id
+	}
+	if _, err := s.Register(fakeRec("alice", 100), "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.reads, parses = 0, 0
+	if _, err := s.Account(1); err != nil || f.reads != 1 || parses != 0 {
+		t.Fatalf("Account: err=%v reads=%d parses=%d", err, f.reads, parses)
+	}
+	f.reads, parses = 0, 0
+	if _, err := s.ListAccounts(1, 10); err != nil || f.reads != 0 || parses != 0 {
+		t.Fatalf("ListAccounts: err=%v reads=%d parses=%d", err, f.reads, parses)
+	}
+	f.reads = 0
+	if _, err := s.Money(1); err != nil || f.reads != 0 {
+		t.Fatalf("Money (initialized): err=%v reads=%d", err, f.reads)
+	}
+	f.reads, parses = 0, 0
+	if id, nonce, err := s.CheckLogin("alice", "pw-alice", "1.2.3.4"); err != nil || id != 1 || nonce != "" || f.reads != 1 || parses != 1 {
+		t.Fatalf("CheckLogin: id=%d nonce=%q err=%v reads=%d parses=%d", id, nonce, err, f.reads, parses)
+	}
+	f.reads, parses = 0, 0
+	if tok, err := s.Login(Login{UserID: "alice", Password: "pw-alice", IP: "1.2.3.4"}); err != nil || tok == "" || f.reads != 1 || parses != 1 {
+		t.Fatalf("Login: tok=%q err=%v reads=%d parses=%d", tok, err, f.reads, parses)
+	}
+	if _, err := s.Purge(1, "alice", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Money(1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Money after purge: err=%v", err)
+	}
+}
+
+func TestRequestsSweepInterval(t *testing.T) {
+	var q requests
+	t0 := time.Unix(1_700_000_000, 0)
+	for i := 0; i < requestSweepMin+2; i++ {
+		k := fmt.Sprintf("k%d", i)
+		r, _ := q.begin(k, t0)
+		q.end(k, r, "ok", nil, true)
+	}
+	// First call past TTL triggers a sweep.
+	t1 := t0.Add(requestTTL + time.Second)
+	for i := 0; i < requestSweepMin+2; i++ {
+		q.seen[fmt.Sprintf("fresh%d", i)] = &requestReply{at: t1, done: make(chan struct{})}
+	}
+	q.begin("trigger", t1)
+	if _, ok := q.seen["k0"]; ok {
+		t.Fatal("expected expired entry k0 to be swept")
+	}
+	// Within requestSweepInterval, another expired entry is not swept yet.
+	q.seen["stale"] = &requestReply{at: t0, done: make(chan struct{})}
+	q.begin("no-sweep", t1.Add(requestSweepInterval/2))
+	if _, ok := q.seen["stale"]; !ok {
+		t.Fatal("swept before requestSweepInterval elapsed")
+	}
+	// After requestSweepInterval, it is swept.
+	q.begin("sweep-again", t1.Add(requestSweepInterval))
+	if _, ok := q.seen["stale"]; ok {
+		t.Fatal("expected stale entry to be swept after requestSweepInterval")
+	}
+}
+
+func TestStats(t *testing.T) {
+	s, _, _ := newServer(t, 0)
+	s.StatsLog = filepath.Join(t.TempDir(), "person.stats.jsonl")
+	call := func(req string) string {
+		c1, c2 := net.Pipe()
+		go s.handle(c1)
+		c2.Write([]byte(req))
+		buf := make([]byte, 4096)
+		var out []byte
+		for {
+			n, err := c2.Read(buf)
+			out = append(out, buf[:n]...)
+			if err != nil {
+				break
+			}
+		}
+		c2.Close()
+		return string(out)
+	}
+	if got := call("PING\n"); got != "OK 0\n" {
+		t.Fatalf("PING: %q", got)
+	}
+	if got := call("NO_SUCH_CMD\n"); got != "ERR unknown_command\n" {
+		t.Fatalf("NO_SUCH_CMD: %q", got)
+	}
+	raw := call("STATS\n")
+	_, body, ok := strings.Cut(raw, "\n")
+	if !ok || !strings.HasPrefix(raw, "OK ") {
+		t.Fatalf("STATS: %q", raw)
+	}
+	var rep svcstats.Report
+	if err := json.Unmarshal([]byte(body), &rep); err != nil {
+		t.Fatalf("STATS json: %v (%q)", err, body)
+	}
+	if rep.Commands["PING"].Count != 1 || rep.Commands["UNKNOWN"].Errors != 1 {
+		t.Fatalf("unexpected stats: %+v", rep.Commands)
+	}
+	if _, leaked := rep.Commands["NO_SUCH_CMD"]; leaked {
+		t.Fatalf("unknown command name leaked into stats map: %+v", rep.Commands)
+	}
+	s.writeStats()
+	if b, err := os.ReadFile(s.StatsLog); err != nil || !strings.Contains(string(b), `"PING"`) {
+		t.Fatalf("stats log: err=%v body=%q", err, b)
 	}
 }

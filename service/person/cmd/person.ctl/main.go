@@ -34,6 +34,7 @@ commands:
   ping                 checks that person.svc answers
   `+svcctl.Usage+`
   metrics              the next person ID, Pebble's metrics
+  stats                command counts and latencies since last daily log
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
   history <userid>     who had userid when, why deleted, the emails, and
@@ -107,6 +108,8 @@ func main() {
 		}
 	case "metrics":
 		out, err = c.call("METRICS\n", 30*time.Second)
+	case "stats":
+		out, err = c.call("STATS\n", 5*time.Second)
 	case "get":
 		if len(args) != 2 {
 			usage()

@@ -221,6 +221,13 @@ func regFields(r *store.Registration) [5]*store.Text {
 	return [5]*store.Text{&r.Email, &r.Justify, &r.Realname, &r.Address, &r.Career}
 }
 
+// MatchID reports whether rec is a live userec_t belonging to id, without
+// hashing passwords or allocating the rest of Fields.
+func MatchID(rec []byte, id uint32) bool {
+	return len(rec) == RecordSize && rec[offUserID] != 0 &&
+		binary.LittleEndian.Uint32(rec[offPersonID:]) == id
+}
+
 // Parse reads the fields of rec, a userec_t.
 func Parse(rec []byte) Fields {
 	if len(rec) != RecordSize {

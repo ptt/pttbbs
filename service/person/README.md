@@ -249,7 +249,7 @@ person ID; a deleted one is `couldnt_find_person`.
 | `NO_EMAIL` | lines `id userid firstlogin` of the accounts without a contact email |
 | `RESTORE_EMAILS <dry> <n>` + lines `id email` (`-`: one it verified) | counts |
 | `BACKUP [name]` | the directory of a Pebble checkpoint |
-| `METRICS`, `PING` | |
+| `METRICS`, `STATS`, `PING` | Pebble metrics (`METRICS`), command counts/latencies as JSON (`STATS`, also appended daily to `$BBSHOME/log/person.stats.jsonl`) |
 
 ## Import
 
@@ -321,7 +321,7 @@ changing settings) stay in mbbsd.
 ## person.ctl
 
 ```
-person.ctl ping | metrics
+person.ctl ping | metrics | stats
 person.ctl get <id>; person.ctl who <userid>
 person.ctl backup [name]; person.ctl verify-backup <dir>
 person.ctl daily-backup [-dest DIR] [-keep N] [-keep-local N] [-verify] [-log FILE] [name]

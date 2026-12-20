@@ -15,7 +15,6 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -30,11 +29,7 @@ type Sessions struct {
 
 // OpenSessions opens sessions/ in dir.
 func OpenSessions(dir string) (*Sessions, error) {
-	d := filepath.Join(dir, "sessions")
-	if err := os.MkdirAll(d, 0755); err != nil {
-		return nil, err
-	}
-	db, err := pebble.Open(d, &pebble.Options{})
+	db, err := openPebble(filepath.Join(dir, "sessions"), sessionsCacheMB, sessionsMemTableSize, 0)
 	if err != nil {
 		return nil, err
 	}

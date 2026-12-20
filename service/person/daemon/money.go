@@ -61,11 +61,16 @@ import (
 // running waits for it, so that a caller asking again after a timeout does
 // not pay twice. Its record gets the balance too.
 
-const requestTTL = 10 * time.Minute
+const (
+	requestTTL           = 10 * time.Minute
+	requestSweepInterval = time.Minute
+	requestSweepMin      = 10000
+)
 
 type requests struct {
-	mu   sync.Mutex
-	seen map[string]*requestReply
+	mu        sync.Mutex
+	seen      map[string]*requestReply
+	lastSweep time.Time
 }
 
 type requestReply struct {
@@ -86,7 +91,8 @@ func (q *requests) begin(key string, now time.Time) (*requestReply, bool) {
 	if q.seen == nil {
 		q.seen = map[string]*requestReply{}
 	}
-	if len(q.seen) > 10000 {
+	if len(q.seen) > requestSweepMin && now.Sub(q.lastSweep) >= requestSweepInterval {
+		q.lastSweep = now
 		for k, v := range q.seen {
 			if now.Sub(v.at) >= requestTTL {
 				delete(q.seen, k)
@@ -175,7 +181,14 @@ func cmpOrErr(err, def error) error {
 
 // Money returns the balance of account id.
 func (s *Server) Money(id uint32) (int64, error) {
+	if id == 0 {
+		return 0, store.ErrNotFound
+	}
 	defer s.lockAccts(id)()
+	// Purge deletes the balance key under lockAccts, so a hit is a live account.
+	if m, ok, err := s.store.Money(id); err != nil || ok {
+		return m, err
+	}
 	if err := s.moneyOf(id); err != nil {
 		return 0, err
 	}

@@ -42,6 +42,9 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/bloom"
+
+	"pttbbs/pebblecache"
 )
 
 // layout 2 has the name history ('H'); 3 has no ledger ('L', history
@@ -113,13 +116,52 @@ type Store struct {
 	EmailMaxAccounts int
 }
 
-// Open opens core/ in dir.
-func Open(dir string) (*Store, error) {
-	core := filepath.Join(dir, "core")
-	if err := os.MkdirAll(core, 0755); err != nil {
+// DefaultCacheMB is the Pebble block cache of core/ when Options.CacheMB <= 0.
+const (
+	DefaultCacheMB       = 512
+	coreMemTableSize     = 32 << 20
+	coreLBaseMaxBytes    = 128 << 20
+	sessionsCacheMB      = 16
+	sessionsMemTableSize = 4 << 20
+)
+
+// Options configures OpenWith for core/.
+type Options struct {
+	CacheMB int
+}
+
+func openPebble(dir string, cacheMB int, memTableSize uint64, lbase int64) (*pebble.DB, error) {
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
-	db, err := pebble.Open(core, &pebble.Options{})
+	cache := pebblecache.New(int64(cacheMB)<<20, int64(memTableSize))
+	defer cache.Unref()
+	po := &pebble.Options{
+		Cache:                       cache,
+		MemTableSize:                memTableSize,
+		MemTableStopWritesThreshold: 4,
+		L0CompactionThreshold:       4,
+		L0StopWritesThreshold:       64,
+		LBaseMaxBytes:               lbase,
+		Levels:                      make([]pebble.LevelOptions, 7),
+	}
+	filter := bloom.FilterPolicy(10)
+	for i := range po.Levels {
+		po.Levels[i].FilterPolicy = filter
+	}
+	return pebble.Open(dir, po)
+}
+
+// Open opens core/ in dir with DefaultCacheMB.
+func Open(dir string) (*Store, error) { return OpenWith(dir, Options{}) }
+
+// OpenWith opens core/ in dir with opts.
+func OpenWith(dir string, opts Options) (*Store, error) {
+	cacheMB := opts.CacheMB
+	if cacheMB <= 0 {
+		cacheMB = DefaultCacheMB
+	}
+	db, err := openPebble(filepath.Join(dir, "core"), cacheMB, coreMemTableSize, coreLBaseMaxBytes)
 	if err != nil {
 		return nil, err
 	}
