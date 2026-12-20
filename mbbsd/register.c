@@ -1570,12 +1570,20 @@ u_register()
 	return FULLUPDATE;
     }
 
+    if (!is_valid_email(cuser.email)) {
+	vmsg("進行帳號認證前，請先設定並驗證聯絡信箱。");
+	if (change_contact_email(0) != 0 || !is_valid_email(cuser.email))
+	    return FULLUPDATE;
+    }
+
     clear();
     vs_hdr("選擇帳號認證方式");
     outs("\n");
     outs("  聯絡信箱在自動認證名單內時，設定後會自動通過帳號認證。\n");
+    prints("  目前聯絡信箱: " ANSI_COLOR(1;33) "%s" ANSI_RESET "\n", cuser.email);
+    outs("  如果這個信箱不正確，請先至 (U) -> (I) -> (M) 重新驗證再開始申請。\n\n");
 
-    int y = 4;
+    int y = 7;
     if (cuser.userlevel & PERM_ACCEPTED) {
 	outs(ANSI_COLOR(1;33)
 	     "注意：您的帳號已經通過認證, 但您仍可新增認證方式." ANSI_RESET);
