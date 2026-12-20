@@ -328,6 +328,11 @@ int main(int argc, char **argv)
             return 2;
         }
         num_remove = n;
+        if (num_remove > 0 && attach_check_SHM() && SHM->Bnumber > 0) {
+            int bid = getbnum(board);
+            if (bid > 0)
+                touchbtotal(bid);
+        }
     } else if (num_remove > 0) {
         if ((num_remove = prune_files(index_path, &set)) < 0) {
             free(set.names);
