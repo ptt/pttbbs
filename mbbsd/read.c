@@ -147,7 +147,21 @@ typedef struct {
     bool            sr_force_reload;
     off_t           sr_last_dir_size;
     int64_t         sr_last_srexpire;
+    char            anchor_fn[FNSIZE];
+    bool            anchor_bottom;
 } read_ctx_t;
+
+static void
+read_set_anchor(read_ctx_t *cx, const char *fn, bool bottom)
+{
+    if (fn && fn[0]) {
+        STRLCPY(cx->anchor_fn, fn);
+        cx->anchor_bottom = bottom;
+    } else {
+        cx->anchor_fn[0] = '\0';
+        cx->anchor_bottom = false;
+    }
+}
 
 static void
 sr_record_sync_state(read_ctx_t *cx, const char *direct, int bid)
@@ -458,19 +472,23 @@ reload_fh: GCC_UNUSED;
     return pos;
 }
 
-static int
+static bool
 select_by_aid(read_ctx_t *cx, int *pnew_ln)
 {
     char aidc[100];
     aidu_t aidu = 0;
     char *sp;
     int n = -1;
+    int32_t brecs[MAX_BOTTOM_POSTS] = {0};
+    int bcnt = 0;
+    int b_slot_found = -1;
+    char found_fn[FNSIZE] = "";
 
     if(!getdata(b_lines, 0, "搜尋" AID_DISPLAYNAME ": #", aidc, 20, DOECHO))
     {
 	move(b_lines, 0);
 	clrtoeol();
-	return FULLUPDATE;
+	return false;
     }
 
     if((currmode & MODE_SELECT) ||
@@ -481,7 +499,7 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
 	move(22, 0);
 	prints("此狀態下無法使用搜尋" AID_DISPLAYNAME "功能");
 	pressanykey();
-	return FULLUPDATE;
+	return false;
     }
 
     STATINC(STAT_SELECT_BY_AID);
@@ -510,15 +528,14 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
 		if (!*msg)
 		    goto not_found;     // An older service: not told
 		activity_alert(msg, " 未搜尋 ");
-		return FULLUPDATE;
+		return false;
 	    }
 	}
 	/* search bottom in boardheader_t.bottom[] */
 	if (currbid > 0) {
 	    boardheader_t *bp = getbcache(currbid);
-	    int32_t brecs[MAX_BOTTOM_POSTS];
-	    int bcnt = bp ? resolve_board_bottoms(currbid, brecs,
-						  save_board_header) : 0;
+	    bcnt = bp ? resolve_board_bottoms(currbid, brecs,
+					      save_board_header) : 0;
 	    if (bp) {
 		int b_slot = 0;
 		for (int i = 0; i < MAX_BOTTOM_POSTS; i++) {
@@ -527,40 +544,47 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
 			continue;
 		    aidu_t qaidu = aidu_raw(aidu);
 		    if (baidu == qaidu || ((qaidu & 0xfffU) == 0 && (baidu & ~0xfffULL) == qaidu)) {
-			int btotal = getbtotal(currbid);
-			if (btotal <= 0) {
-			    setbtotal(currbid);
-			    btotal = getbtotal(currbid);
-			}
-			n = btotal + b_slot;
-			memcpy(cx->view.bottom_recs, brecs, sizeof(brecs));
-			cx->view.bottom_count = bcnt;
-			cx->bottom_line = cx->view.bottom_line = btotal;
-			cx->view.total = last_line = btotal + bcnt;
+			fileheader_t bfh;
+			int fd = -1;
+			if (b_slot < bcnt &&
+			    read_post_at(cx, currdirect, brecs[b_slot], &bfh, &fd) > 0 &&
+			    aidu_raw(fn2aidu(bfh.filename)) == baidu)
+			    STRLCPY(found_fn, bfh.filename);
+			else
+			    aidu2fn(found_fn, baidu);
+			if (fd != -1)
+			    close(fd);
+			b_slot_found = b_slot;
 			break;
 		    }
 		    b_slot++;
 		}
 	    }
 	}
-	if(n < 0 && aidu_type(aidu) == 0)
-	    /* search board */
-	{
-	    n = search_aidu(TEMP_BFILE(currboard, FN_DIR), aidu, SEARCH_SRC_MBBSD_HASH);
+	if (b_slot_found < 0 && aidu_type(aidu) == 0) {
+	    fileheader_t fh;
+	    BEGINSTAT(STAT_SEARCH_AIDU);
+	    int idx = search_dir_by_aidu(TEMP_BFILE(currboard, FN_DIR), aidu, 0,
+					 &fh, SEARCH_SRC_MBBSD_HASH);
+	    ENDSTAT(STAT_SEARCH_AIDU);
+	    if (idx > 0) {
+		n = idx - 1;
+		STRLCPY(found_fn, fh.filename);
+	    }
 	}
 	// Not on the board: a post collected into the board digest, named
 	// there as the post (G: a copy of the old digest, moved there as M).
-	if (n < 0 && currbid > 0) {
+	if (b_slot_found < 0 && n < 0 && currbid > 0) {
 	    char fn[FNSIZE];
 	    aidu2fn(fn, aidu);
 	    fn[0] = 'M';
 	    if (enter_digest_at(fn) == 0)
-		return FULLUPDATE;
+		return false;
 	}
     }  /* if(aidu > 0) */
 
 not_found:
-    if(n < 0)
+    if (b_slot_found < 0 && n < 0)
     {
 	move(21, 0);
 	clrtobot();
@@ -570,14 +594,27 @@ not_found:
 	else
 	    prints("找不到這個" AID_DISPLAYNAME "，可能是文章已消失，或是你找錯看板了");
 	pressanykey();
-	return FULLUPDATE;
-    }  /* if(n < 0) */
+	return false;
+    }
 
-    // else
+    bool found_bottom = (b_slot_found >= 0);
+    int btotal = cx->src->count(currdirect, true);
+    if (cx->src->bottoms) {
+	memcpy(cx->view.bottom_recs, brecs, sizeof(brecs));
+	cx->view.bottom_count = bcnt;
+    } else {
+	cx->view.bottom_count = 0;
+    }
+    cx->bottom_line = cx->view.bottom_line = btotal;
+    cx->view.total = last_line = btotal + cx->view.bottom_count;
+    if (found_bottom)
+	n = btotal + b_slot_found;
+    read_set_anchor(cx, found_fn, found_bottom);
+
     *pnew_ln = n + 1;
     move(b_lines, 0);
     clrtoeol();
-    return DONOTHING;
+    return true;
 }
 
 void
@@ -1236,19 +1273,28 @@ static const cmd_t read_nav_cmds[] = {
 ///////////////////////////////////////////////////////////////////////////
 // Layer 1: Read Common Search, Thread & Tag Commands
 
-static int
-read_cmd_aid(cmd_ctx_t *ctx) {
-    read_ctx_t *cx = (read_ctx_t *)ctx->priv;
+static void
+read_select_by_aid(read_ctx_t *cx, cmd_ctx_t *ctx,
+                   const char *fallback_fn, bool fallback_bottom) {
     cx->locmem->crs_ln = read_view_v2p(&cx->view, ctx->curr);
     cx->locmem->top_ln = read_view_v2p(&cx->view, ctx->base);
     int new_ln = cx->locmem->crs_ln;
-    int mode = select_by_aid(cx, &new_ln);
-    /* select_by_aid may have refreshed the bottom layout and last_line. */
+    bool found = select_by_aid(cx, &new_ln);
     ctx->total = cx->view.total;
-    if (new_ln != cx->locmem->crs_ln)
-        read_move_cursor(cx, ctx, new_ln, 10);
-    read_apply_mode(cx, ctx, mode);
-    ctx->redraw_footer_lines = 1;
+    if (found) {
+        if (new_ln != cx->locmem->crs_ln)
+            read_move_cursor(cx, ctx, new_ln, 10);
+    } else {
+        read_set_anchor(cx, fallback_fn, fallback_bottom);
+    }
+    /* Always reload so same-page jumps cannot land on stale headers[]. */
+    ctx->reload = true;
+    ctx->redraw = true;
+}
+
+static int
+read_cmd_aid(cmd_ctx_t *ctx) {
+    read_select_by_aid((read_ctx_t *)ctx->priv, ctx, NULL, false);
     return 0;
 }
 
@@ -1555,18 +1601,20 @@ read_exec_item(read_item_func_t func, cmd_ctx_t *ctx) {
 
         int real_ent = read_view_real_recno(cx, cx->locmem->crs_ln);
         int row = ctx->curr - ctx->base;
+        if (row < 0 || row >= cx->entries) {
+            ctx->reload = true;
+            ctx->redraw = true;
+            return 0;
+        }
         int mode = (*func)(real_ent, &headers[row], currdirect, row);
 
         if (mode == READ_SKIP)
             mode = lastmode;
 
         if (mode == RET_READ_AID) {
-            int new_ln = cx->locmem->crs_ln;
-            select_by_aid(cx, &new_ln);
-            if (new_ln >= 1 && new_ln <= last_line)
-                read_move_cursor(cx, ctx, new_ln, 10);
-            ctx->reload = true;
-            ctx->redraw = true;
+            bool is_bottom = (cx->view.bottom_count > 0 &&
+                              cx->locmem->crs_ln > cx->view.bottom_line);
+            read_select_by_aid(cx, ctx, headers[row].filename, is_bottom);
             return 0;
         }
 
@@ -1689,6 +1737,65 @@ static bool
 read_cursor_clear(int y, PSB_CTX *psbctx GCC_UNUSED)
 {
     return cursor_clear(y, 0);
+}
+
+/* Re-aligns the cursor after a reload if the anchored record shifted. */
+static void
+read_apply_anchor(read_ctx_t *cx, PSB_CTX *psbctx)
+{
+    if (!cx->anchor_fn[0])
+        return;
+    char target[FNSIZE];
+    bool want_bottom = cx->anchor_bottom;
+    STRLCPY(target, cx->anchor_fn);
+    cx->anchor_fn[0] = '\0';
+    cx->anchor_bottom = false;
+    if ((currmode & MODE_SELECT) || cx->view.total <= 0)
+        return;
+
+    int row = psbctx->cmd.curr - psbctx->cmd.base;
+    int disp_ln = read_view_v2p(&cx->view, psbctx->cmd.curr);
+    bool is_bottom = (cx->view.bottom_count > 0 && disp_ln > cx->view.bottom_line);
+    if (row >= 0 && row < cx->entries &&
+        is_bottom == want_bottom &&
+        strcmp(headers[row].filename, target) == 0)
+        return;
+
+    int new_ln = 0;
+    if (want_bottom && cx->view.bottom_count > 0) {
+        int fd = -1;
+        fileheader_t fh;
+        for (int i = 0; i < cx->view.bottom_count; i++) {
+            if (read_post_at(cx, currdirect, cx->view.bottom_recs[i], &fh, &fd) > 0 &&
+                strcmp(fh.filename, target) == 0) {
+                new_ln = cx->view.bottom_line + i + 1;
+                break;
+            }
+        }
+        if (fd != -1)
+            close(fd);
+    }
+    if (new_ln <= 0) {
+        int rec = search_dir_by_filename(currdirect, target, NULL);
+        if (rec > 0) {
+            if (rec > cx->view.bottom_line) {
+                int btotal = cx->src->count(currdirect, true);
+                if (btotal >= rec) {
+                    cx->bottom_line = cx->view.bottom_line = btotal;
+                    cx->view.total = last_line = btotal + cx->view.bottom_count;
+                    psbctx->cmd.total = cx->view.total;
+                }
+            }
+            if (rec <= cx->view.bottom_line)
+                new_ln = rec;
+        }
+    }
+    if (new_ln <= 0 || new_ln > cx->view.total)
+        return;
+
+    read_move_cursor(cx, &psbctx->cmd, new_ln, 10);
+    cx->entries = read_view_load_window(cx, currdirect, headers,
+                                        psbctx->cmd.base, headers_size);
 }
 
 static int
@@ -1830,6 +1937,7 @@ read_loader(PSB_CTX *psbctx)
         cx->entries = read_view_load_window(cx, currdirect, headers,
                                             psbctx->cmd.base, headers_size);
     }
+    read_apply_anchor(cx, psbctx);
     return 0;
 }
 
