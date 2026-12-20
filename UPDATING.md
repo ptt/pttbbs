@@ -16,6 +16,16 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(util): Add unified postreport.py script
+
+**管理員：`permrpt.sh` 與 `toplazyBM.sh` 整併為 `postreport.py`**
+
+兩支報表張貼腳本已移除，改由 `bin/postreport.py` 讀取 `etc/report.conf`（範本在 `sample/etc/report.conf`，Big5 編碼）執行報表並呼叫 `bin/post`：
+
+- 請確認 `etc/report.conf` 已從 `sample/etc/report.conf` 安裝（`make install` 只會在檔案不存在時複製），站方自訂報表也可加入其中。
+- 請將 crontab 中的 `bin/permrpt.sh`、`bin/toplazyBM.sh` 分別改為 `bin/postreport.py perm`、`bin/postreport.py toplazyBM`。
+
+---
 ## refactor: Rename PERM_LOGINOK to PERM_ACCEPTED
 
 **開發者：`PERM_LOGINOK` 改名為 `PERM_ACCEPTED`**

@@ -43,7 +43,7 @@ CPROG_WITHOUT_UTIL := \
 
 SCRIPT_PROGS := \
 	backpasswd.sh	\
-	toplazyBM.sh	dailybackup.sh	\
+	postreport.py	dailybackup.sh	\
 	timecap_expire.sh	\
 	$(END)
 

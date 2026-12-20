@@ -7,7 +7,7 @@ FILES=	Welcome		Welcome_login	\
 	reg/recover	reg/recover_id	reg.methods	reg.sms.notes \
 	feast		sysop		banip.conf	\
 	ve.hlp		\
-	editable	expire2.conf	domain_name_query.cidr	\
+	editable	expire2.conf	report.conf	domain_name_query.cidr	\
 	passwdchanged	emailchanged	\
 	email/contact	email/auto_approve	email/auto_approve.notice
 
