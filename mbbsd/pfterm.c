@@ -16,6 +16,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #ifndef _WIN32
 # include <sys/mman.h>
@@ -583,6 +584,7 @@ void    grayout     (int y, int end, int level);
 void    start_url   (const char *url);
 void    end_url     (void);
 const char *get_url_at(int y, int x);
+void    set_url_enabled(bool enabled);
 
 //// flat-term internal processor
 
@@ -677,6 +679,7 @@ typedef struct {
 
 static ft_url_entry ft_urls[MAX_URLS];
 static fturl_id ft_next_url_id = 1;
+static bool ft_url_enabled = false;
 
 static void
 fterm_url_cleanup(void)
@@ -783,8 +786,16 @@ get_url_at(int y, int x)
 }
 
 void
+set_url_enabled(bool enabled)
+{
+    ft_url_enabled = enabled;
+}
+
+void
 fterm_rawurl(fturl_id url_id)
 {
+    if (!ft_url_enabled)
+        url_id = 0;
     if (ft.rurl == url_id)
         return;
 

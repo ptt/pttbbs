@@ -498,6 +498,15 @@ vkey_decode(VBUF *inbuf, int raw_ch)
 
     case KEY_LF:
         return KEY_INCOMPLETE;
+
+    case KEY_UNKNOWN:
+        if (raw_ch == 'R' &&
+            ctx->vtkbd.csi_prefix == 0 &&
+            ctx->vtkbd.csi_inter_count == 0 &&
+            ctx->vtkbd.csi_param_count == 2 &&
+            term_handle_cpr(ctx->vtkbd.csi_params[0], ctx->vtkbd.csi_params[1]))
+            return KEY_INCOMPLETE;
+        break;
     }
 
     return vkey_dispatch_hooks(ch);

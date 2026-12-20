@@ -13,6 +13,9 @@
 #define DISABLE_AUTO_WRAP       ESC_STR "[?7l"
 #define ENABLE_DECSTBM(v)       ESC_STR "[1;" toSTR(v) "r"
 #define DISABLE_DECSTBM         ESC_STR "[r"
+// Home, emit an empty ST-terminated OSC 8, ask for CPR (DSR 6), then wipe
+// the line in case a legacy client printed "8;;".
+#define PROBE_OSC8              ESC_STR "[H" ESC_STR "]8;;" ESC_STR "\\" ESC_STR "[6n\r" ESC_STR "[K"
 #define WRITEMACROSTR(v)        write(1, (v), MACROSTRLEN(v))
 
 /* ----------------------------------------------------- */
@@ -121,6 +124,25 @@ void term_resize(int w, int h)
 }
 
 static int current_mouse_mode = MOUSE_MODE_NONE;
+static bool osc8_probe_pending = false;
+static bool osc8_supported = false;
+
+bool
+term_handle_cpr(int row, int col)
+{
+    if (!osc8_probe_pending)
+        return false;
+    osc8_probe_pending = false;
+    osc8_supported = (row == 1 && col == 1);
+    set_url_enabled(osc8_supported);
+    return true;
+}
+
+bool
+term_has_osc8(void)
+{
+    return osc8_supported;
+}
 
 void
 term_enable_mouse(int mode)
@@ -199,6 +221,10 @@ term_init(void)
     Signal(SIGWINCH, sig_term_resize);
     term_enable_mouse(MOUSE_MODE_TRACK);
     WRITEMACROSTR(DISABLE_AUTO_WRAP);
+    osc8_supported = false;
+    osc8_probe_pending = true;
+    set_url_enabled(false);
+    WRITEMACROSTR(PROBE_OSC8);
     return YEA;
 }
 

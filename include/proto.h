@@ -909,6 +909,7 @@ void region_scroll_up(int top, int bottom);
 void start_url(const char *url);
 void end_url(void);
 const char *get_url_at(int y, int x);
+void set_url_enabled(bool enabled);
 
 
 #define HAVE_GRAYOUT
@@ -1065,6 +1066,8 @@ void term_enable_mouse(int mode);
 void term_disable_mouse(void);
 int  term_get_mouse_mode(void);
 void term_uninit(void);
+bool term_handle_cpr(int row, int col);
+bool term_has_osc8(void);
 
 /* ordersong */
 int  ordersong(void);

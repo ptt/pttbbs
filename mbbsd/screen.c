@@ -579,6 +579,12 @@ get_url_at(int y, int x)
 }
 
 void
+set_url_enabled(bool enabled)
+{
+    (void)enabled;
+}
+
+void
 addch(unsigned char c)
 {
     outc(c);

@@ -727,8 +727,42 @@ static void test_osc8_rejects_non_http_scheme(void) {
     printf("  -> PASS\n");
 }
 
+static void test_osc8_disabled_by_default(void) {
+    printf("Testing OSC 8 output is disabled by default until enabled...\n");
+    initscr();
+    reset_outbuf();
+    start_url("https://example.com");
+    outs("Link");
+    end_url();
+    doupdate();
+    assert(strstr(outbuf, "\x1b]8;;") == NULL);
+    assert(strstr(outbuf, "Link") != NULL);
+    assert(strcmp(get_url_at(0, 0), "https://example.com") == 0);
+
+    set_url_enabled(true);
+    clear();
+    reset_outbuf();
+    start_url("https://example.com");
+    outs("Next");
+    end_url();
+    doupdate();
+    assert(strstr(outbuf, "\x1b]8;;https://example.com\x1b\\") != NULL);
+
+    set_url_enabled(false);
+    clear();
+    reset_outbuf();
+    start_url("https://example.com");
+    outs("Plain");
+    end_url();
+    doupdate();
+    assert(strstr(outbuf, "\x1b]8;;") == NULL);
+    printf("  -> PASS\n");
+}
+
 int main(void) {
     printf("Running comprehensive pfterm hyperlink tests...\n");
+    test_osc8_disabled_by_default();
+    set_url_enabled(true);
     test_basic_hyperlink();
     test_color_in_hyperlink();
     test_adjacent_different_urls();
@@ -741,6 +775,6 @@ int main(void) {
     test_pmore_url_modes();
     test_osc8_rejects_control_bytes();
     test_osc8_rejects_non_http_scheme();
-    printf("\nAll 12 test suites PASSED successfully!\n");
+    printf("\nAll 13 test suites PASSED successfully!\n");
     return 0;
 }
