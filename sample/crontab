@@ -1,96 +1,106 @@
-# 每個小時 1分執行上站人次統計
-1	*	*	*	*	bin/account
-# (At 0:01 it also moves usies, counted, to log/usies.)
+# 不須要將程式跑的結果寄回來
+MAILTO=""
 
-# Rotate the logs as in etc/rotatelog.conf, after the busy minute of 0:01:
-# they are archived in adm/YYYY/ (remove the years no longer needed by
-# hand, e.g. rm -rf adm/2024); no savelog lines are needed.
-20	0	*	*	*	bin/rotatelog >>log/rotatelog.log 2>&1
+# ============================================================================
+# 1. 每日備份 (Daily Backup)
+#    各服務的 daily-backup 必須在 dailybackup.sh 之前完成
+#    (dailybackup.sh 會將各服務 backup/<svc>/latest 封存)。
+#    設定請見對應的 etc/<svc>.svc.conf [backup]。
+# ============================================================================
+# 各服務每日備份 (依序錯開，避免與每週 5:00 重開機衝突)
+#5	2	*	*	*	bin/poll.ctl daily-backup
+#10	2	*	*	*	bin/person.ctl daily-backup
+#20	2	*	*	*	bin/readmark.ctl daily-backup
+# (CONFIG_MAILBOX)
+#30	2	*	*	*	bin/mailbox.ctl daily-backup
+#0	3	*	*	*	bin/gem.ctl daily-backup
+# (CONFIG_NEST)
+#40	3	*	*	*	bin/nest.ctl daily-backup
+
+# 每日備份 (boards/home 分七天輪流，並封存上述各服務備份)
+40	5	*	*	*	bin/dailybackup.sh >> log/dailybackup.log 2>&1
+
+# 每天早上 6:50 匯出帳號備份與 .BRD (backpasswd.sh 改呼叫 showuser --dump)
+50	6	*	*	*	bin/backpasswd.sh
+
+# ============================================================================
+# 2. 高頻率 / 每小時維護與監控 (Periodic / Hourly)
+# ============================================================================
+# mrtg 每五分鐘計算一次
+#*/5	*	*	*	*	bin/shmctl utmpnum > /tmp/utmpnum
+
+# 每個小時 1 分執行上站人次統計 (0:01 會將 usies 搬到 log/usies)
+1	*	*	*	*	bin/account
 
 # 每個小時 10 分執行熱門話題統計
 10	*	*	*	*	bin/poststat /home/bbs
 
-# 每天 5:30 執行使用者排行榜更新
-30	5	*	*	*	bin/topusr 10 etc/topusr
-30	5	*	*	*	bin/topusr 100 etc/topusr100
-
-# 每週六清理板主、小組長與群組長權限
-55	3	*	*	6	bin/check_moderators -w
-
-# 每天清 logins.bad
-20	3	*	*	*	/bin/rm -f logins.bad
-
-# 清版 (視情況用每天或每週)
-20	3	*	*	1	bin/expire
-
-# 清使用者目錄
-1	7	*	*	1	bin/deluserfile
-
-# 每週二早上 4:30 , 將 BBS boards 中超過七天的 SR. 系列砍掉
-# (~/tmp/ 只放暫存檔, 由 shmctl init 清理)
-30	4	*	*	2	/usr/bin/find /home/bbs/boards/ -mtime +7 -name SR\* -exec rm -f {} ';'
-
-# 每星期二五砍掉 boards/d/deleted
-20	6	*	*	2,5	/bin/rm -rf boards/d/deleted; mkdir boards/d/deleted
-
-# The gem areas are kept by gem.svc, which makes the table of contents
-# when read and keeps what is deleted in the trash of each area: remove
-# for good what was deleted more than 30 days ago.
-20	6	*	*	*	bin/gem.ctl purge -days 30
-
-# 每天砍掉點歌超過 5天檔案
-# The songs are kept by gem.svc (the gem area of Note, SONGO).
-0	7	*	*	*	bin/gem.ctl expire -days 5 Note SONGO
-
-# With CONFIG_MAILBOX the mailboxes are kept by mailbox.svc: back it up
-# ([backup] of etc/mailbox.svc.conf) and remove for good the mails deleted
-# more than 30 days ago (its trash).
-#45	4	*	*	*	bin/mailbox.ctl daily-backup
-#20	5	*	*	*	bin/mailbox.ctl purge -days 30
-
-# The accounts are kept by person.svc: back up its core/ (not the logins)
-# ([backup] of etc/person.svc.conf).
-#40	4	*	*	*	bin/person.ctl daily-backup
-
-# The disposable (throwaway) email domains refused as contact emails
-# (register.svc): the public list, with etc/disposable_domains.local.
-30	5	*	*	*	bin/register.ctl update-disposable >/dev/null
-
-# The read marks are kept by readmark.svc: back it up
-# ([backup] of etc/readmark.svc.conf).
-#50	4	*	*	*	bin/readmark.ctl daily-backup
-
-# The board polls are kept by poll.svc: back it up
-# ([backup] of etc/poll.svc.conf).
-#55	4	*	*	*	bin/poll.ctl daily-backup
-
-# With CONFIG_NEST the posts are kept by nest.svc, which keeps those deleted
-# or removed (the recycle bin of each board, ~): remove for good what was
-# taken down more than 30 days ago.
-#20	5	*	*	*	bin/nest.ctl purge-deleted -days 30
-
-
-# 每個月十號早上 3:50 , 將 BBS 系統中長度為零的檔案砍掉
-50	3	10	*	*	/usr/bin/find /home/bbs/boards/*/ -size 0 -exec rm -f {} ';' ; /usr/bin/find /home/bbs/home/*/ -size 0 -exec rm -f {} ';'
-
-# 每天早上 6:50 備份 .PASSWDS, .BRD
-50	6	*	*	*	bin/backpasswd.sh
-
-
-# mrtg每五分鐘計算一次
-#*/5	*	*	*	*	bin/shmctl utmpnum > /tmp/utmpnum
-
-# ???
-#10	7	*	*	*	bin/postreport.py inactive_bm
-#*/10	*	*	*	*	bin/userlist
-
-# 每日備份
-30	3	*	*	*	bin/dailybackup.sh
-
-# 每日砍除 ALLPOST
-30	5	*	*	*	/bin/rm boards/A/ALLPOST boards/A/ALLHIDPOST; mkdir boards/A/ALLPOST boards/A/ALLHIDPOST
-
 # utmpfix: utmp.svc 自己定時做, 請設 etc/utmp.svc.conf 的 fix-interval (例如 60s)
 
-# 如果開啟 LOGPOST 的話需順便開這個, 每天 rotate log
-#0	6	*	*	*	/bin/mv log/post log/post.old
+# ============================================================================
+# 3. 每日統計、Log 輪轉與清單更新 (Daily Stats & Logs)
+# ============================================================================
+# 整理 log (etc/rotatelog.conf)：要在 0:01 bin/account 之後 (以取得 log/usies)
+# 歸檔至 adm/YYYY/ (不再需要的年份請手動刪除，如 rm -rf adm/2024)
+20	0	*	*	*	bin/rotatelog >>log/rotatelog.log 2>&1
+
+# 每天 1:15 執行上站天數更新
+15	1	*	*	*	bin/update_online -v >>log/update_online.log 2>&1
+
+# 每天執行使用者排行榜更新 (錯開避免同時掃描帳號)
+20	5	*	*	*	bin/topusr 10 etc/topusr
+25	5	*	*	*	bin/topusr 100 etc/topusr100
+
+# 每天 6:00 重抓拋棄式 email 清單 (搭配 etc/disposable_domains.local)
+0	6	*	*	*	bin/register.ctl update-disposable >/dev/null
+
+# ============================================================================
+# 4. 清理與過期 (Cleanup & Purge)
+# ============================================================================
+# 清版 (視情況用每天或每週，錯開 daily-backup 時段)
+20	4	*	*	1	bin/expire
+
+# 每週三清理 time capsule 歷史記錄 (錯開 daily-backup 時段)
+40	4	*	*	3	bin/timecap_expire.sh >log/timecap_expire.log 2>log/timecap_expire.err
+
+# 每日砍除超過一週的 ALLPOST
+30	5	*	*	*	date >log/redir.log; bin/redir -m 7 boards/A/ALLPOST >>log/redir.log 2>&1
+
+# 清除信箱刪除超過 30 天的資料 (CONFIG_MAILBOX，錯開 daily-backup)
+#15	6	*	*	1,4	bin/mailbox.ctl purge -days 30
+
+# 清除精華區刪除超過 30 天的資料 (gem.svc 垃圾桶)
+20	6	*	*	2,5	bin/gem.ctl purge -days 30
+
+# 清除 nest 回收桶超過 30 天的文章 (CONFIG_NEST)
+#30	6	*	*	*	bin/nest.ctl purge-deleted -days 30
+
+# 每天砍掉點歌超過 5 天的檔案 (Note / SONGO)
+0	7	*	*	*	bin/gem.ctl expire -days 5 Note SONGO
+
+# 每週一清使用者目錄 (錯開 7:00 點歌清理與 7:01 account)
+5	7	*	*	1	bin/deluserfile
+
+# ============================================================================
+# 5. 定期報表 (Reports，設定見 etc/report.conf)
+# ============================================================================
+# 每個月 25 日報告特殊權限使用者
+25	6	25	*	*	bin/postreport.py perm
+
+# 每天檢查久未上站板主 (錯開 7:10 poststat)
+#15	7	*	*	*	bin/postreport.py inactive_bm
+
+# 每週六產生信箱認證報表 (錯開 7:00 點歌清理)
+#20	7	*	*	6	bin/postreport.py email
+
+# 每個月 25 日報告看板發文限制 (熱門時段以取得參考人氣值)
+#25	21	25	*	*	bin/postreport.py brdlimit
+
+# ============================================================================
+# 6. 系統維護、重載與重開機 (System Maintenance & Restart)
+# ============================================================================
+# 每週六 4:00 清理板主、小組長與群組長權限
+0	4	*	*	6	bin/check_moderators -w
+
+# 每日重 load 故鄉 (fromd)
+45	4	*	*	*	/usr/bin/killall -HUP fromd
