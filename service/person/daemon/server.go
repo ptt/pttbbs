@@ -292,11 +292,13 @@ func (s *Server) authority() error {
 	return nil
 }
 
-// WatchAuthority looks at person_svc every interval, so that a turn off
-// and on again between two requests is not missed.
+// WatchAuthority builds the initial person SHM before returning when
+// person_svc is already on (so services started after Listen find it ready),
+// then polls person_svc every interval so a turn off and on again between two
+// requests is not missed.
 func (s *Server) WatchAuthority(interval time.Duration) {
 	if s.accts.Authority() {
-		go s.buildShm()
+		s.buildShm()
 	}
 	go func() {
 		for range time.Tick(interval) {

@@ -241,7 +241,7 @@ func forkDaemon(sock string) error {
 			return nil
 		}
 		if !told && time.Since(start) > 10*time.Second {
-			fmt.Fprintf(os.Stderr, "[person.svc] not listening yet (importing .PASSWDS?); waiting, see the log\n")
+			fmt.Fprintf(os.Stderr, "[person.svc] not listening yet (importing .PASSWDS or building person SHM?); waiting, see the log\n")
 			told = true
 		}
 	}

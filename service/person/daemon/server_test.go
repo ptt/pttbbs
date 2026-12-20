@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"pttbbs/person/client"
 	"pttbbs/person/legacyslots"
@@ -665,6 +666,19 @@ func TestShmTooSmall(t *testing.T) {
 	s.ShmCapacity = 3
 	if err := s.BuildShm(); err != nil || len(f.shm) != 2 {
 		t.Fatalf("raised: %v %v", err, f.shm)
+	}
+}
+
+func TestWatchAuthorityBuildsShmSynchronously(t *testing.T) {
+	s, f, _ := newServer(t, 2)
+	if _, err := s.Register(fakeRec("a", 1), ""); err != nil {
+		t.Fatal(err)
+	}
+	f.shm = nil
+	f.shmReady = false
+	s.WatchAuthority(time.Hour)
+	if !f.shmReady || len(f.shm) != 1 || !f.shm[1] {
+		t.Fatalf("WatchAuthority returned before SHM ready: ready=%v shm=%v", f.shmReady, f.shm)
 	}
 }
 
