@@ -1,15 +1,15 @@
 #define _UTIL_C_
 #include "bbs.h"
-#define OUTFILE  BBSHOME "/etc/toplazyBM"
-#define FIREFILE BBSHOME "/etc/firelazyBM"
+#define OUTFILE  BBSHOME "/etc/inactive_bm"
+#define FIREFILE BBSHOME "/etc/removed_bm"
 extern boardheader_t *bcache;
 
-#ifndef LAZY_BM_LIMIT_DAYS  
-#define LAZY_BM_LIMIT_DAYS  (90)
+#ifndef INACTIVE_BM_LIMIT_DAYS  
+#define INACTIVE_BM_LIMIT_DAYS  (90)
 #endif
 
-#ifndef LAZY_BM_MIN_ALERT_DAYS
-#define LAZY_BM_MIN_ALERT_DAYS  (8)
+#ifndef INACTIVE_BM_MIN_ALERT_DAYS
+#define INACTIVE_BM_MIN_ALERT_DAYS  (8)
 #endif
 
 enum {
@@ -36,20 +36,20 @@ BMArray bms[MAX_BMs];
 
 int need_alert(int days) {
     // alerts will be sent at:
-    // LAZY_BM_MIN_ALERT_DAYS(8),
-    // LAZY_BM_LIMIT_DAYS/2 (45),
-    // LAZY_BM_LIMIT_DAYS*2/3 (60),
-    // LAZY_BM_LIMIT_DAYS*5/6 (75),
-    // LAZY_BM_LIMIT_DAYS
-    if (days == LAZY_BM_MIN_ALERT_DAYS)
+    // INACTIVE_BM_MIN_ALERT_DAYS(8),
+    // INACTIVE_BM_LIMIT_DAYS/2 (45),
+    // INACTIVE_BM_LIMIT_DAYS*2/3 (60),
+    // INACTIVE_BM_LIMIT_DAYS*5/6 (75),
+    // INACTIVE_BM_LIMIT_DAYS
+    if (days == INACTIVE_BM_MIN_ALERT_DAYS)
         return ALERT_MIN;
-    if (days == LAZY_BM_LIMIT_DAYS/2 ||
-        days == LAZY_BM_LIMIT_DAYS*2/3 ||
-        days == LAZY_BM_LIMIT_DAYS*5/6)
+    if (days == INACTIVE_BM_LIMIT_DAYS/2 ||
+        days == INACTIVE_BM_LIMIT_DAYS*2/3 ||
+        days == INACTIVE_BM_LIMIT_DAYS*5/6)
         return ALERT_INFO;
-    if (days >= LAZY_BM_LIMIT_DAYS)
+    if (days >= INACTIVE_BM_LIMIT_DAYS)
         return ALERT_CRITICAL;
-    if (days >= LAZY_BM_LIMIT_DAYS - 2)
+    if (days >= INACTIVE_BM_LIMIT_DAYS - 2)
         return ALERT_WARN;
     return 0;
 }
@@ -102,7 +102,7 @@ int main(void)
     }
 
     fprintf(inf, "警告: 板主若超過(不包含) %d天未上站,將予於免職\n",
-            LAZY_BM_LIMIT_DAYS);
+            INACTIVE_BM_LIMIT_DAYS);
     fprintf(inf,
 	    "看板名稱                                           "
 	    "    板主        幾天沒來啦\n"
@@ -155,15 +155,15 @@ int main(void)
 		lostbms[j].ctitle = allbrd[i].bclass;
 		lostbms[j].lostdays = time4_days_elapsed(now, xuser.lastlogin);
 
-		//超過 LAZY_BM_LIMIT_DAYS 天 免職
-		if (lostbms[j].lostdays > LAZY_BM_LIMIT_DAYS) {
+		//超過 INACTIVE_BM_LIMIT_DAYS 天 免職
+		if (lostbms[j].lostdays > INACTIVE_BM_LIMIT_DAYS) {
 		    xuser.userlevel &= ~PERM_BM;
 		    bms[index].flag = 1;
 		    flag = 1;
                     // NOTE: 好像不改也無所謂，目前拔 BM 是自動的。
 		    bof_bbs_set_perms_t req = {
 			.person.bbs_local_user = bof_bbs_local_user(bmid, xuser.firstlogin),
-			.clear = PERM_BM, .reason = "toplazyBM" };
+			.clear = PERM_BM, .reason = "check_inactive_bm" };
 		    bof_bbs_set_perms(NULL, &req, NULL);
 		}
 		j++;
@@ -187,7 +187,7 @@ int main(void)
 	    char old_bm[BOARD_MODERATORS_FORMAT_SIZE];
 	    board_format_moderators(bp, old_bm, sizeof(old_bm));
 
-	    // Remove lazy BMs from moderators array
+	    // Remove inactive BMs from moderators array
 	    int mod_idx = 0;
 	    for (int m = 0; m < MAX_BMs; m++) {
 		// Entries by person ID have PERSON_TAG (unum < 0).
@@ -226,9 +226,9 @@ int main(void)
     }
     qsort(lostbms, j, sizeof(lostbm), bmlostdays_cmp);
 
-    //write to the etc/toplazyBM
+    // write to etc/inactive_bm
     for (i = 0; i < j; i++) {
-	if (lostbms[i].lostdays > LAZY_BM_LIMIT_DAYS) {
+	if (lostbms[i].lostdays > INACTIVE_BM_LIMIT_DAYS) {
 	    fprintf(firef, "%-*.*s%-*.*s%-*.*s%3d天沒上站\n",
 		    IDLEN, IDLEN, lostbms[i].title, BTLEN-10,
 		    BTLEN-10, lostbms[i].ctitle, IDLEN,IDLEN,
@@ -255,7 +255,7 @@ int main(void)
         if (need_alert(lostdays) < ALERT_WARN)
             continue;
 
-	if (lostdays <= LAZY_BM_LIMIT_DAYS)
+	if (lostdays <= INACTIVE_BM_LIMIT_DAYS)
 	    SNPRINTF(title,
 		    ANSI_COLOR(32) "版主通知" ANSI_RESET " %s版版主%s",
 		    lostbms[i].title, lostbms[i].bmname);
@@ -268,7 +268,7 @@ int main(void)
 	bof_create_private_message_t req = {
 	    .recipient = lostbms[i].bmname, .bbs_title = title,
 	    .bbs_owner = sys.name, .bbs_creator = "",
-	    .bbs_file = lostdays <= LAZY_BM_LIMIT_DAYS ? OUTFILE : FIREFILE,
+	    .bbs_file = lostdays <= INACTIVE_BM_LIMIT_DAYS ? OUTFILE : FIREFILE,
 	};
 	if (bof_create_private_message(&sys, &req, NULL) != BOF_OK)
 	    fprintf(stderr, "cannot mail %s\n", lostbms[i].bmname);

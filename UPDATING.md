@@ -16,6 +16,15 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## util: Rename toplazyBM to check_inactive_bm
+
+**管理員：`toplazyBM` 改名為 `check_inactive_bm`**
+
+- 程式 `bin/toplazyBM` 改名為 `bin/check_inactive_bm`（可移除舊的 `bin/toplazyBM`、`etc/toplazyBM`、`etc/firelazyBM`）。
+- 輸出檔改為 `etc/inactive_bm` 與 `etc/removed_bm`；編譯巨集 `LAZY_BM_LIMIT_DAYS` / `LAZY_BM_MIN_ALERT_DAYS` 改名為 `INACTIVE_BM_LIMIT_DAYS` / `INACTIVE_BM_MIN_ALERT_DAYS`。
+- `sample/etc/report.conf` 的 `[toplazyBM]` 改名為 `[inactive_bm]`，貼文標題改為「久未上站板主名單」；crontab 請改為 `bin/postreport.py inactive_bm`。
+
+---
 ## feat(util): Standardize report tools as rpt_*
 
 **管理員：報表工具統一命名為 `rpt_*`**
@@ -32,7 +41,7 @@ This file is encoded in UTF-8.
 兩支報表張貼腳本已移除，改由 `bin/postreport.py` 讀取 `etc/report.conf`（範本在 `sample/etc/report.conf`，Big5 編碼）執行報表並呼叫 `bin/post`：
 
 - 請確認 `etc/report.conf` 已從 `sample/etc/report.conf` 安裝（`make install` 只會在檔案不存在時複製），站方自訂報表也可加入其中。
-- 請將 crontab 中的 `bin/permrpt.sh`、`bin/toplazyBM.sh` 分別改為 `bin/postreport.py perm`、`bin/postreport.py toplazyBM`。
+- 請將 crontab 中的 `bin/permrpt.sh`、`bin/toplazyBM.sh` 分別改為 `bin/postreport.py perm`、`bin/postreport.py inactive_bm`。
 
 ---
 ## refactor: Rename PERM_LOGINOK to PERM_ACCEPTED

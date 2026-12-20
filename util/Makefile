@@ -16,7 +16,7 @@ CPROG_WITH_UTIL := \
 	account		deluserfile	\
 	expire		broadcast	\
 	topusr		\
-	toplazyBM	\
+	check_inactive_bm	\
 	mailangel	\
 	userlist	\
 	angel		lottery		\

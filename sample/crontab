@@ -81,7 +81,7 @@
 #*/5	*	*	*	*	bin/shmctl utmpnum > /tmp/utmpnum
 
 # ???
-#10	7	*	*	*	bin/postreport.py toplazyBM
+#10	7	*	*	*	bin/postreport.py inactive_bm
 #*/10	*	*	*	*	bin/userlist
 
 # 每日備份
