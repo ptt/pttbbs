@@ -216,19 +216,6 @@ attach_shm(void)
     return create_shm(NULL);
 }
 
-int shm_check_person_svc = 1;
-
-void
-check_person_svc(void)
-{
-    // Programs from before person.svc kept the accounts set it 0.
-    if (SHM && shm_check_person_svc && SHM->GV1.e.person_svc != 1) {
-        fprintf(stderr, "SHM person_svc is %d: made for programs without "
-                "person.svc; aborted.\n", SHM->GV1.e.person_svc);
-        abort();
-    }
-}
-
 SHM_t *
 attach_check_SHM(void)
 {
@@ -242,7 +229,6 @@ attach_check_SHM(void)
         return NULL;
     }
 
-    check_person_svc();
     bcache = SHM->bcache;
     board_rt_init();
     // Not there before services start: callers re-check when needed.

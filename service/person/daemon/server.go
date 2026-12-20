@@ -122,9 +122,6 @@ type Accounts interface {
 	SetTwoFA(id uint32, mode uint8) error
 	SetRole(id uint32, role uint32) error
 	SetUserID(id uint32, userid string) error
-	// Authority tells whether person.svc keeps the accounts (the SHM
-	// variable person_svc).
-	Authority() bool
 	// The most accounts there may be, and how many the person SHM has.
 	Capacity() int
 	Count() int
@@ -153,10 +150,10 @@ type Accounts interface {
 }
 
 type Server struct {
-	store    *store.Store
-	sess     *store.Sessions
-	accts    Accounts
-	parse    func([]byte) Fields
+	store *store.Store
+	sess  *store.Sessions
+	accts Accounts
+	parse func([]byte) Fields
 	// MatchID checks whether a raw record belongs to a live account id without
 	// calling parse (nil: fall back to parse).
 	MatchID  func([]byte, uint32) bool
@@ -210,10 +207,6 @@ type Server struct {
 	// Fatalf stops person.svc (nil: log.Fatalf), e.g. accounts not fitting
 	// the person SHM.
 	Fatalf func(format string, v ...any)
-	// Whether it kept the accounts when last looked (authority()).
-	authMu    sync.Mutex
-	authKnown bool
-	authWas   bool
 }
 
 // NewServer serves st and its logins sess, with accts (recSize bytes a
@@ -256,73 +249,9 @@ func (s *Server) Listen(path string) error {
 	return nil
 }
 
-var errNotAuthority = errors.New("bbs_person_not_authority")
-
-// ownCommands change or read what person.svc keeps of the accounts only
-// while it keeps them; IDs, names, SYNC and BACKUP work either way.
-var ownCommands = map[string]bool{}
-
-func init() {
-	for _, c := range strings.Fields(`REGISTER SET_PASSWORD PURGE RENAME VERIFY_2FA
-		LOGIN AUTH LOGOUT LIST_LOGINS REVOKE_ALL CHECK_LOGIN CHECK_TOTP
-		MONEY ADD_MONEY SET_MONEY TRANSFER RESTORE ADJUST COUNTERS PERMS SET_2FA SET_ROLE
-		SET_REGISTRATION SET_SETTINGS VERIFY_SET IMPORT_REGMAILD NO_EMAIL RESTORE_EMAILS
-		INACTIVE UNLOCK CLEAR_EMAILS`) {
-		ownCommands[c] = true
-	}
-}
-
-// authority tells (errNotAuthority) whether person.svc keeps the accounts
-// now. Taking them again ends every login; the records stay.
-func (s *Server) authority() error {
-	on := s.accts.Authority()
-	s.authMu.Lock()
-	defer s.authMu.Unlock()
-	if !s.authKnown {
-		was, err := s.store.Authority()
-		if err != nil {
-			return err
-		}
-		s.authKnown, s.authWas = true, was
-	}
-	if on != s.authWas {
-		if err := s.store.SetAuthority(on); err != nil {
-			return err
-		}
-		if on {
-			if err := s.sess.DropAll(); err != nil {
-				return err
-			}
-		}
-		s.authWas = on
-		if on {
-			go s.buildShm()
-		} else {
-			s.accts.ShmRetire()
-		}
-		log.Printf("[person.svc] person_svc %v: %s", on,
-			map[bool]string{true: "keeping the accounts", false: "not keeping the accounts"}[on])
-	}
-	if !on {
-		return errNotAuthority
-	}
-	return nil
-}
-
-// WatchAuthority builds the initial person SHM before returning when
-// person_svc is already on (so services started after Listen find it ready),
-// then polls person_svc every interval so a turn off and on again between two
-// requests is not missed.
-func (s *Server) WatchAuthority(interval time.Duration) {
-	if s.accts.Authority() {
-		s.buildShm()
-	}
-	go func() {
-		for range time.Tick(interval) {
-			s.authority()
-		}
-	}()
-}
+// StartShm builds the person SHM before returning, so that services
+// started after Listen find it ready.
+func (s *Server) StartShm() { s.buildShm() }
 
 // errShmTooSmall: the accounts do not fit the person SHM.
 var errShmTooSmall = errors.New("bbs_too_many_users")
@@ -472,7 +401,7 @@ func reason(err error) string {
 	for _, e := range []error{store.ErrNotFound, store.ErrNameAmbiguous, store.ErrNameTaken,
 		store.ErrDeleted, store.ErrFull, store.ErrBadName, errTooManyUsers, errNotSame, errRegLimit,
 		store.ErrEmailTaken, store.ErrEmailBlocked, store.ErrBadVerification,
-		store.ErrInsufficient, errNotAuthority, errNo2FA, errBadRequest, errIncorrectTOTP,
+		store.ErrInsufficient, errNo2FA, errBadRequest, errIncorrectTOTP,
 		errLocked, errBusy} {
 		if errors.Is(err, e) {
 			return e.Error()
@@ -556,12 +485,6 @@ func (s *Server) handle(conn net.Conn) {
 		}
 	}()
 
-	if ownCommands[f[0]] {
-		if err := s.authority(); err != nil {
-			replyErr(w, reason(err))
-			return
-		}
-	}
 	switch f[0] {
 	case "PING":
 		reply(w, nil)

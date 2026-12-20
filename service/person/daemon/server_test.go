@@ -63,28 +63,27 @@ func fakeRecEmail(userid string, firstlogin uint32, email string) []byte {
 }
 
 type fakeAccounts struct {
-	mu           sync.Mutex
-	slots        [][]byte // .PASSWDS of an older site: slot uid is slots[uid-1]
-	noPasswds    bool     // no .PASSWDS at all
-	recs         map[uint32][]byte
-	capacity     int
-	fail         bool
-	totp         map[string]bool // has 2FA; the code is 123456
-	attempts     []string
-	counters     map[uint32]store.Counters // the last SetCounters
-	reg          map[uint32]store.Registration
-	role         uint32 // the last SetRole
-	notAuthority bool   // person_svc 0
-	shm          map[uint32]bool
-	shmSeen      map[uint32]bool // put or removed since ShmMake
-	shmReady     bool
-	shmRemoved   []uint32
-	shmRenamed   string
-	shmCapacity  int
-	settings     map[uint32]store.Settings
-	onFill       func() // called by ShmFill, as if during the scan
-	extra        map[uint32]store.Extra
-	reads        int
+	mu          sync.Mutex
+	slots       [][]byte // .PASSWDS of an older site: slot uid is slots[uid-1]
+	noPasswds   bool     // no .PASSWDS at all
+	recs        map[uint32][]byte
+	capacity    int
+	fail        bool
+	totp        map[string]bool // has 2FA; the code is 123456
+	attempts    []string
+	counters    map[uint32]store.Counters // the last SetCounters
+	reg         map[uint32]store.Registration
+	role        uint32 // the last SetRole
+	shm         map[uint32]bool
+	shmSeen     map[uint32]bool // put or removed since ShmMake
+	shmReady    bool
+	shmRemoved  []uint32
+	shmRenamed  string
+	shmCapacity int
+	settings    map[uint32]store.Settings
+	onFill      func() // called by ShmFill, as if during the scan
+	extra       map[uint32]store.Extra
+	reads       int
 }
 
 func (f *fakeAccounts) CheckPassword(rec, pw []byte) bool {
@@ -126,8 +125,6 @@ func (f *fakeAccounts) SetSettings(id uint32, st *store.Settings, x *store.Extra
 	f.settings[id], f.extra[id] = *st, *x
 	return nil
 }
-
-func (f *fakeAccounts) Authority() bool { return !f.notAuthority }
 
 func (f *fakeAccounts) Capacity() int { return f.capacity }
 func (f *fakeAccounts) Count() int    { return len(f.recs) }
@@ -675,16 +672,16 @@ func TestShmTooSmall(t *testing.T) {
 	}
 }
 
-func TestWatchAuthorityBuildsShmSynchronously(t *testing.T) {
+func TestStartShmBuildsSynchronously(t *testing.T) {
 	s, f, _ := newServer(t, 2)
 	if _, err := s.Register(fakeRec("a", 1), ""); err != nil {
 		t.Fatal(err)
 	}
 	f.shm = nil
 	f.shmReady = false
-	s.WatchAuthority(time.Hour)
+	s.StartShm()
 	if !f.shmReady || len(f.shm) != 1 || !f.shm[1] {
-		t.Fatalf("WatchAuthority returned before SHM ready: ready=%v shm=%v", f.shmReady, f.shm)
+		t.Fatalf("StartShm returned before SHM ready: ready=%v shm=%v", f.shmReady, f.shm)
 	}
 }
 

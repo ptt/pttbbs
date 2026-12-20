@@ -111,7 +111,6 @@ static const struct {
     GV_ENTRY(GV1, noonlineuser),
     GV_ENTRY(GV1, nWelcomes),
     GV_ENTRY(GV1, shutdown),
-    GV_ENTRY(GV1, person_svc),
 
     GV_ENTRY(GV2, site_version),
 };
@@ -341,7 +340,6 @@ setup_shm(void)
         SHM->loaded = 0;
         SHM->version = SHM_VERSION;
         SHM->size    = sizeof(SHM_t);
-        SHM->GV1.e.person_svc = 1;  // person.svc keeps the accounts
     }
 
     if (SHM->version != SHM_VERSION || SHM->size != sizeof(SHM_t)) {
@@ -825,9 +823,6 @@ int main(int argc, char **argv)
     }
 
     bool do_init = (cmd[i].func == SHMinit || cmd[i].func == SHMreset);
-    // These fix or show person_svc of SHM made for other programs.
-    if (cmd[i].func == setglobal || cmd[i].func == showglobal)
-	shm_check_person_svc = 0;
     if (!do_init) {
 	attach_SHM();
 	resolve_garbage();

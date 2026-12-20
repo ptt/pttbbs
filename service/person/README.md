@@ -4,10 +4,7 @@ person.svc keeps the persons of the BBS: Lemmy's `person` (an ID never
 reused, the name, whether deleted) and `local_user` (the account), in a
 Pebble database under `$BBSHOME/db/person.db/`. It always gives the person
 IDs, and keeps the accounts (every site runs it): every change goes
-through it, and the BBS reads them from it and from the person SHM. The
-SHM variable `person_svc` must be 1 (set when SHM is made); programs built
-otherwise abort on attaching SHM, and while it is 0 person.svc answers
-`bbs_person_not_authority` to the commands that change or read accounts.
+through it, and the BBS reads them from it and from the person SHM.
 
 Accounts are named by person ID alone. A person ID is given once and never
 again; a deleted account keeps its person (ID, name and firstlogin), so

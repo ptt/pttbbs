@@ -362,8 +362,8 @@ upgrade/purge_pruned && upgrade/purge_pruned -w
 > - **SHM**：拿掉 user hash（`userid[]`、`hash_head`、`next_in_hash`）和 `money[]`，找帳號、
 >   列帳號用 person SHM，P 幣向 person.svc 要；`uhash_loader` 和 `writemoney` 刪掉了，
 >   `shmctl init` 自己建 SHM 並先啟動 person.svc。utmp 改以 person ID 認人（`person_id`、
->   `destperson`/`destmode`），`utmp_user` 的 hash 跟 `USHM_SIZE` 成比例。SHM 的
->   `person_svc` 由 `shmctl init` 設成 1，是 0 的 SHM（舊程式的）新程式會拒絕 attach。
+>   `destperson`/`destmode`），`utmp_user` 的 hash 跟 `USHM_SIZE` 成比例。SHM 的版本與
+>   大小都變了，舊程式的 SHM 新程式不會 attach。
 > - **utmp SHM**：線上使用者（`uinfo[]`、`utmp_user` 等）搬出 SHM，改放在 utmp.svc 啟動時
 >   建立的 POSIX SHM（`/dev/shm` 下的 `UTMP_SHM_NAME`，即 SHM 名稱加 `_utmp`）；SHM 本身
 >   只剩約 8 MB。PTT 設定（`MAX_ACTIVE` 175000）下 utmp SHM 約 235 MB（每個 session 約 1.3

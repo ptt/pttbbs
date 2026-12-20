@@ -78,7 +78,6 @@ static int p_shm_put(const void *rec, const char *to) {
     e.bbs_role = u->role;
     return person_shm_put(&e);
 }
-static int p_person_svc(void) { return SHM && SHM->GV1.e.person_svc; }
 static void p_copy_settings(void *dst, const void *src) {
     userec_copy_settings((userec_t *)dst, (const userec_t *)src);
 }
@@ -653,9 +652,6 @@ func (p *Passwd) SetSettings(id uint32, st *store.Settings, x *store.Extra) erro
 		C.p_copy_settings(unsafe.Pointer(&rec[0]), unsafe.Pointer(&buf[0]))
 	})
 }
-
-// Authority tells whether person.svc keeps the accounts (person_svc 1).
-func (p *Passwd) Authority() bool { return C.p_person_svc() != 0 }
 
 // SetRole writes the copy of the role of account id.
 func (p *Passwd) SetRole(id uint32, role uint32) error {

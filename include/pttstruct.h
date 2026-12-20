@@ -584,7 +584,6 @@ typedef struct {
 	    int     noonlineuser; // 站上使用者不高亮度顯示
 	    int     nWelcomes;
 	    int     shutdown;     // shutdown flag
-	    int     person_svc;       // 1: person.svc keeps the accounts
 	} e;
     } GV1;
     union {

@@ -174,7 +174,7 @@ func main() {
 	if err := srv.IndexSkeletons(); err != nil {
 		log.Fatalf("[person.svc] look-alike names: %v", err)
 	}
-	srv.WatchAuthority(2 * time.Second)
+	srv.StartShm()
 	srv.JWTKey, srv.Issuer, srv.TOTPPerms = key, *issuer, passwd.TOTPPerms
 	srv.RegisterDailyMax, srv.RegisterHourlyMax, srv.RegisterIPDailyMax = *regDaily, *regHourly, *regIP
 	if err := srv.Listen(sock); err != nil {

@@ -107,10 +107,6 @@ void *bbs_shm_map(int fd, size_t size, int prot);
 SHM_t *create_shm(int *is_created);
 SHM_t *attach_shm(void);
 SHM_t *attach_check_SHM(void);
-/* Aborts if SHM is not for programs with person.svc (person_svc 1); shmctl
- * setglobal and showglobal clear the flag. */
-extern int shm_check_person_svc;
-void check_person_svc(void);
 #include "person_shm.h"
 #include "utmp_shm.h"
 #define UTMP_DELETED_BIT (1U << 31)

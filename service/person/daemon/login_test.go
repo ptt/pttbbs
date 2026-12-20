@@ -402,32 +402,6 @@ func TestChangeRole(t *testing.T) {
 	}
 }
 
-func TestAuthority(t *testing.T) {
-	s, f, _ := loginServer(t)
-	if _, _, err := s.AddMoney(1, 10, false); err != nil {
-		t.Fatal(err)
-	}
-	tok, _ := s.Login(Login{UserID: "alice", Password: "pw-alice"})
-	f.notAuthority = true
-	if err := s.authority(); !errors.Is(err, errNotAuthority) || reason(err) != "bbs_person_not_authority" {
-		t.Fatalf("person_svc 0: %v", err)
-	}
-	// Taking the accounts again keeps what person.svc has.
-	f.notAuthority = false
-	if err := s.authority(); err != nil {
-		t.Fatal(err)
-	}
-	if m, _ := s.Money(1); m != 10 {
-		t.Fatalf("money kept %d", m)
-	}
-	if _, err := s.Auth(tok); err == nil {
-		t.Fatal("login from before kept")
-	}
-	if on, _ := s.store.Authority(); !on {
-		t.Fatal("not recorded")
-	}
-}
-
 func TestTransfer(t *testing.T) {
 	s, f, _ := loginServer(t)
 	binary.LittleEndian.PutUint32(f.recs[1][61:], 100)
