@@ -133,6 +133,12 @@ type Person struct {
 	Firstlogin uint32
 }
 
+// PersonSHMReady reports whether the person SHM (include/person_shm.h) is
+// mapped and marked ready by person.svc.
+func PersonSHMReady() bool {
+	return C.person_shm_ready() != 0
+}
+
 // LookupPerson finds the account userid in the person SHM, which
 // person.svc keeps; false if none, or the SHM is not there.
 func LookupPerson(userid string) (Person, bool) {

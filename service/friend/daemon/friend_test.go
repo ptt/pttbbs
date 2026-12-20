@@ -382,3 +382,61 @@ func TestUppercaseHomeAndAlohaAndPriorityTruncation(t *testing.T) {
 		t.Fatalf("Expected Troll to have FriendBitHRM from Alice (sid=5), got flags=0x%x sid=%d", tFlags, tSid)
 	}
 }
+
+func TestHBFLSkipsWhenPersonSHMNotReady(t *testing.T) {
+	tempDir := t.TempDir()
+	for _, b := range []struct{ dir, name, content string }{
+		{"S", "Secret", "alice\n"},
+		{"V", "VIP", "bob\n"},
+	} {
+		p := filepath.Join(tempDir, "boards", b.dir, b.name)
+		if err := os.MkdirAll(p, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "visable"), []byte(b.content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc, err := NewService(tempDir)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	ready := false
+	svc.personReady = func() bool { return ready }
+
+	if n := svc.ScanHiddenBoards(); n != 0 {
+		t.Fatalf("ScanHiddenBoards while not ready = %d, want 0", n)
+	}
+	if len(svc.hbflBoards) != 0 {
+		t.Fatalf("hbflBoards cached while not ready: %d entries", len(svc.hbflBoards))
+	}
+	if r := svc.HandleHBFLUser(0, "alice"); r.Success {
+		t.Fatalf("HandleHBFLUser while not ready succeeded: %+v", r)
+	}
+	if r := svc.HandleHBFLCheck(0, "Secret", 0, "alice"); r.Success {
+		t.Fatalf("HandleHBFLCheck while not ready succeeded: %+v", r)
+	}
+	if r := svc.HandleHBFLReload(0, ""); r.Success {
+		t.Fatalf("HandleHBFLReload while not ready succeeded: %+v", r)
+	}
+
+	ready = true
+	uResp := svc.HandleHBFLUser(0, "alice")
+	if !uResp.Success || len(uResp.BIDs) != 1 {
+		t.Fatalf("HandleHBFLUser after ready = %+v, want 1 board", uResp)
+	}
+	genBefore := uResp.Gen
+	rResp := svc.HandleHBFLReload(0, "")
+	if !rResp.Success || rResp.Gen != genBefore+1 {
+		t.Fatalf("full HandleHBFLReload = %+v, want gen %d", rResp, genBefore+1)
+	}
+
+	ready = false
+	if r := svc.HandleHBFLReload(0, "Secret"); r.Success {
+		t.Fatalf("single HandleHBFLReload while not ready succeeded: %+v", r)
+	}
+	if len(svc.hbflBoards) != 2 {
+		t.Fatalf("hbflBoards lost while not ready: %d entries", len(svc.hbflBoards))
+	}
+}

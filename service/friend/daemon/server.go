@@ -199,6 +199,12 @@ type Service struct {
 	// lastHBFLStatCheck tracks the last time mtime check ran across tracked boards
 	lastHBFLStatCheck time.Time
 
+	// hbflScanMu serializes lazy initial ScanHiddenBoards() calls
+	hbflScanMu sync.Mutex
+
+	// personReady overrides the person SHM readiness check in tests
+	personReady func() bool
+
 	// testUserToUID assigns deterministic UIDs when running without SHM in unit tests
 	testUserToUID map[string]int
 	nextTestUID   int
@@ -403,9 +409,14 @@ func (s *Service) Stop() {
 	}
 }
 
+const (
+	defaultRequestTimeout = 30 * time.Second
+	hbflReloadTimeout     = 5 * time.Minute
+)
+
 func (s *Service) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(defaultRequestTimeout))
 
 	decoder := json.NewDecoder(conn)
 	encoder := json.NewEncoder(conn)
@@ -414,6 +425,11 @@ func (s *Service) handleConnection(conn net.Conn) {
 	if err := decoder.Decode(&req); err != nil {
 		_ = encoder.Encode(Response{Success: false, Message: err.Error()})
 		return
+	}
+
+	if req.Action == "hbfl_reload" && req.BID <= 0 && strings.TrimSpace(req.BrdName) == "" {
+		// Full reload scans all hidden boards; give it enough time to reply.
+		_ = conn.SetDeadline(time.Now().Add(hbflReloadTimeout))
 	}
 
 	resp := s.ProcessRequest(req)
@@ -1668,9 +1684,29 @@ func (s *Service) resolveBoardIdentity(bid int, brdName string) (int, string, ui
 	return bid, brdName, 0
 }
 
+func (s *Service) isPersonReady() bool {
+	if s.personReady != nil {
+		return s.personReady()
+	}
+	return s.shmClient == nil || bbs.PersonSHMReady()
+}
+
 func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, force bool) (changed bool, count int) {
+	return s.reloadBoardVisableWithBump(bid, brdName, brdAttr, force, true)
+}
+
+func (s *Service) reloadBoardVisableWithBump(bid int, brdName string, brdAttr uint32, force, bump bool) (changed bool, count int) {
 	if bid <= 0 || brdName == "" {
 		return false, 0
+	}
+	if !s.isPersonReady() {
+		s.mu.RLock()
+		cnt := 0
+		if existing, ok := s.hbflBoards[bid]; ok {
+			cnt = len(existing.UIDs)
+		}
+		s.mu.RUnlock()
+		return false, cnt
 	}
 
 	var filePath string
@@ -1790,7 +1826,7 @@ func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, fo
 	entry.ModTime = modTime
 	entry.Size = size
 
-	if membershipChanged || force {
+	if bump && (membershipChanged || force) {
 		s.bumpHBFLGenLocked()
 	}
 
@@ -1798,7 +1834,16 @@ func (s *Service) reloadBoardVisable(bid int, brdName string, brdAttr uint32, fo
 }
 
 func (s *Service) ScanHiddenBoards() int {
+	return s.scanHiddenBoards(true)
+}
+
+func (s *Service) scanHiddenBoards(bump bool) int {
+	if !s.isPersonReady() {
+		log.Printf("[friend.svc] Warning: person SHM not ready; skipping hidden board scan")
+		return 0
+	}
 	loaded := 0
+	anyChanged := false
 	if s.shmClient != nil {
 		boards := s.shmClient.GetBoards()
 		for _, b := range boards {
@@ -1816,7 +1861,10 @@ func (s *Service) ScanHiddenBoards() int {
 				}
 			}
 			if hasVisable || (b.BrdAttr&brdHBFLMask) != 0 {
-				_, cnt := s.reloadBoardVisable(b.BID, b.BrdName, b.BrdAttr, false)
+				changed, cnt := s.reloadBoardVisableWithBump(b.BID, b.BrdName, b.BrdAttr, false, false)
+				if changed {
+					anyChanged = true
+				}
 				if cnt > 0 || hasVisable {
 					loaded++
 				}
@@ -1838,7 +1886,10 @@ func (s *Service) ScanHiddenBoards() int {
 				}
 			}
 			s.mu.Unlock()
-			_, cnt := s.reloadBoardVisable(bid, brdName, 0, false)
+			changed, cnt := s.reloadBoardVisableWithBump(bid, brdName, 0, false, false)
+			if changed {
+				anyChanged = true
+			}
 			if cnt > 0 {
 				loaded++
 			}
@@ -1846,6 +1897,9 @@ func (s *Service) ScanHiddenBoards() int {
 	}
 
 	s.mu.Lock()
+	if bump && anyChanged {
+		s.bumpHBFLGenLocked()
+	}
 	s.lastHBFLStatCheck = time.Now()
 	s.mu.Unlock()
 	return loaded
@@ -1878,7 +1932,17 @@ func (s *Service) maybeRefreshHBFLStat() {
 	s.mu.RUnlock()
 
 	if numBoards == 0 {
-		s.ScanHiddenBoards()
+		if !s.isPersonReady() {
+			return
+		}
+		s.hbflScanMu.Lock()
+		s.mu.RLock()
+		empty := len(s.hbflBoards) == 0
+		s.mu.RUnlock()
+		if empty {
+			s.ScanHiddenBoards()
+		}
+		s.hbflScanMu.Unlock()
 		return
 	}
 	if len(targets) == 0 {
@@ -1913,6 +1977,9 @@ func (s *Service) hbflMemberLocked(b *BoardVisableCache, uid int) bool {
 }
 
 func (s *Service) HandleHBFLUser(uid int, userID string) Response {
+	if !s.isPersonReady() {
+		return Response{Success: false, Message: "person SHM not ready"}
+	}
 	s.maybeRefreshHBFLStat()
 
 	s.mu.Lock()
@@ -1956,6 +2023,9 @@ func (s *Service) HandleHBFLUser(uid int, userID string) Response {
 }
 
 func (s *Service) HandleHBFLCheck(bid int, brdName string, uid int, userID string) Response {
+	if !s.isPersonReady() {
+		return Response{Success: false, Message: "person SHM not ready"}
+	}
 	resolvedBID, resolvedName, resolvedAttr := s.resolveBoardIdentity(bid, brdName)
 	if resolvedBID <= 0 || resolvedName == "" {
 		return Response{Success: false, Message: "invalid bid or brdname"}
@@ -1991,8 +2061,11 @@ func (s *Service) HandleHBFLCheck(bid int, brdName string, uid int, userID strin
 }
 
 func (s *Service) HandleHBFLReload(bid int, brdName string) Response {
+	if !s.isPersonReady() {
+		return Response{Success: false, Message: "person SHM not ready"}
+	}
 	if bid <= 0 && strings.TrimSpace(brdName) == "" {
-		loaded := s.ScanHiddenBoards()
+		loaded := s.scanHiddenBoards(false)
 		s.mu.Lock()
 		type boardPair struct {
 			bid  int
@@ -2005,7 +2078,7 @@ func (s *Service) HandleHBFLReload(bid int, brdName string) Response {
 		}
 		s.mu.Unlock()
 		for _, bp := range all {
-			s.reloadBoardVisable(bp.bid, bp.name, bp.attr, true)
+			s.reloadBoardVisableWithBump(bp.bid, bp.name, bp.attr, true, false)
 		}
 		s.mu.Lock()
 		gen := s.bumpHBFLGenLocked()
