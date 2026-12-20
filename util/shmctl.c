@@ -509,6 +509,34 @@ int torb(int argc GCC_UNUSED, char **argv GCC_UNUSED)
     return 0;
 }
 
+int touchbtotal_cmd(int argc, char **argv)
+{
+    int force_set = 0, rc = 0;
+
+    if (argc > 1 && strcmp(argv[1], "-s") == 0) {
+	force_set = 1;
+	argc--;
+	argv++;
+    }
+    if (argc < 2 || strcmp(argv[1], "-h") == 0) {
+	fprintf(stderr, "usage: shmctl touchbtotal [-s] board_name ...\n");
+	return 1;
+    }
+    for (int i = 1; i < argc; i++) {
+	int bid = SHM->Bnumber > 0 ? getbnum(argv[i]) : 0;
+	if (bid <= 0) {
+	    fprintf(stderr, "ERR: board `%s' not found\n", argv[i]);
+	    rc = 1;
+	    continue;
+	}
+	if (force_set)
+	    setbtotal(bid);
+	else
+	    touchbtotal(bid);
+    }
+    return rc;
+}
+
 void
 lockbcache(void)
 {
@@ -735,6 +763,7 @@ struct Cmd {
 
     {dummy,      "\b\b\b\bBuild cache/fix tool:", ""},
     {torb,       "reloadbcache", "reload bcache"},
+    {touchbtotal_cmd, "touchbtotal", "reset cached post count of board(s). Options: [-s] board_name ..."},
     {fixbcache,  "fixbcache",  "fix bcache"},
     {expireboardsr, "expireboardsr", "expire the search results cached for boards"},
     {rlfcache,   "reloadfcache", "reset the peak of users online"},
