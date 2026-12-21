@@ -512,6 +512,35 @@ func (s *ShardedEngine) VotePost(postID uint64, personName string, personID mode
 	return s.GetEngineByPostID(postID).VotePost(postID, personName, personID, newVote, createdAt, ip)
 }
 
+func (s *ShardedEngine) VoteComment(commentID uint64, personID model.PersonID, newVote model.VoteType, createdAt int64) (int, int, error) {
+	postID, _, ok := model.SplitCommentID(commentID)
+	if !ok {
+		return 0, 0, fmt.Errorf("%w: %d", ErrCommentNotFound, commentID)
+	}
+	return s.GetEngineByPostID(postID).VoteComment(commentID, personID, newVote, createdAt)
+}
+
+func (s *ShardedEngine) GetCommentVotes(commentIDs []uint64, viewerID model.PersonID) (map[uint64]model.CommentVoteCounts, error) {
+	byShard := map[*Engine][]uint64{}
+	for _, cid := range commentIDs {
+		if postID, _, ok := model.SplitCommentID(cid); ok {
+			eng := s.GetEngineByPostID(postID)
+			byShard[eng] = append(byShard[eng], cid)
+		}
+	}
+	out := make(map[uint64]model.CommentVoteCounts, len(commentIDs))
+	for eng, ids := range byShard {
+		m, err := eng.GetCommentVotes(ids, viewerID)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
 func (s *ShardedEngine) GetVotes(postID uint64) ([]*model.VoteRecord, error) {
 	return s.GetEngineByPostID(postID).GetVotes(postID)
 }

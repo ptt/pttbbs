@@ -544,6 +544,30 @@ func EncodeVotePrefix(postID uint64) []byte {
 	return k
 }
 
+// CommentVoteCounts holds aggregate vote counts and optional viewer vote.
+type CommentVoteCounts struct {
+	Upvotes   int
+	Downvotes int
+	MyVote    *int
+}
+
+// EncodeCommentVoteKey encodes 'C' + commentID(8) + personID(8).
+func EncodeCommentVoteKey(commentID uint64, personID PersonID) []byte {
+	k := make([]byte, 17)
+	k[0] = 'C'
+	binary.BigEndian.PutUint64(k[1:9], commentID)
+	binary.BigEndian.PutUint64(k[9:17], uint64(personID))
+	return k
+}
+
+// EncodeCommentVoteCountsKey encodes 'c' + commentID(8).
+func EncodeCommentVoteCountsKey(commentID uint64) []byte {
+	k := make([]byte, 9)
+	k[0] = 'c'
+	binary.BigEndian.PutUint64(k[1:9], commentID)
+	return k
+}
+
 // DecodeVoteKey returns the post of a vote key and its voter: a PersonID,
 // or (if that is 0) a name.
 func DecodeVoteKey(k []byte) (postID uint64, personID PersonID, name string, err error) {

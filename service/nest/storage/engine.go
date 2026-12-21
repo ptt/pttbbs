@@ -6,6 +6,7 @@ package storage
 import (
 	"bytes"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -2266,6 +2267,110 @@ func (e *Engine) VotePost(postID uint64, personName string, personID model.Perso
 	e.dirtyMu.Unlock()
 
 	return upDelta, downDelta, nil
+}
+
+// VoteComment records a person's vote (+1, -1, or 0 to clear) on a comment.
+func (e *Engine) VoteComment(commentID uint64, personID model.PersonID, newVote model.VoteType, createdAt int64) (int, int, error) {
+	if personID == 0 {
+		return 0, 0, fmt.Errorf("invalid person_id")
+	}
+	e.voteMu.Lock()
+	defer e.voteMu.Unlock()
+
+	key := model.EncodeCommentVoteKey(commentID, personID)
+	var prev model.VoteType = model.VoteNeutral
+	if val, closer, err := e.votesDB.Get(key); err == nil {
+		if len(val) > 0 {
+			if val[0] == 'U' {
+				prev = model.VoteUp
+			} else if val[0] == 'D' {
+				prev = model.VoteDown
+			}
+		}
+		closer.Close()
+	}
+
+	ckey := model.EncodeCommentVoteCountsKey(commentID)
+	var up, down int
+	if val, closer, err := e.votesDB.Get(ckey); err == nil {
+		if len(val) == 8 {
+			up = int(binary.BigEndian.Uint32(val[0:4]))
+			down = int(binary.BigEndian.Uint32(val[4:8]))
+		}
+		closer.Close()
+	}
+	if prev == newVote {
+		return up, down, nil
+	}
+	if prev == model.VoteUp && up > 0 {
+		up--
+	} else if prev == model.VoteDown && down > 0 {
+		down--
+	}
+	if newVote == model.VoteUp {
+		up++
+	} else if newVote == model.VoteDown {
+		down++
+	}
+
+	b := e.votesDB.NewBatch()
+	defer b.Close()
+	if newVote == model.VoteUp || newVote == model.VoteDown {
+		if createdAt == 0 {
+			createdAt = time.Now().Unix()
+		}
+		var vbuf [9]byte
+		if newVote == model.VoteUp {
+			vbuf[0] = 'U'
+		} else {
+			vbuf[0] = 'D'
+		}
+		binary.BigEndian.PutUint64(vbuf[1:9], uint64(createdAt))
+		_ = b.Set(key, vbuf[:], nil)
+	} else {
+		_ = b.Delete(key, nil)
+	}
+	var cbuf [8]byte
+	binary.BigEndian.PutUint32(cbuf[0:4], uint32(up))
+	binary.BigEndian.PutUint32(cbuf[4:8], uint32(down))
+	_ = b.Set(ckey, cbuf[:], nil)
+	if err := b.Commit(pebble.NoSync); err != nil {
+		return 0, 0, err
+	}
+	return up, down, nil
+}
+
+// GetCommentVotes returns aggregate vote counts and optional viewer vote for commentIDs.
+func (e *Engine) GetCommentVotes(commentIDs []uint64, viewerID model.PersonID) (map[uint64]model.CommentVoteCounts, error) {
+	out := make(map[uint64]model.CommentVoteCounts, len(commentIDs))
+	for _, cid := range commentIDs {
+		var c model.CommentVoteCounts
+		if val, closer, err := e.votesDB.Get(model.EncodeCommentVoteCountsKey(cid)); err == nil {
+			if len(val) == 8 {
+				c.Upvotes = int(binary.BigEndian.Uint32(val[0:4]))
+				c.Downvotes = int(binary.BigEndian.Uint32(val[4:8]))
+			}
+			closer.Close()
+		}
+		if viewerID != 0 {
+			if val, closer, err := e.votesDB.Get(model.EncodeCommentVoteKey(cid, viewerID)); err == nil {
+				if len(val) > 0 {
+					v := 0
+					if val[0] == 'U' {
+						v = 1
+					} else if val[0] == 'D' {
+						v = -1
+					}
+					if v != 0 {
+						c.MyVote = &v
+					}
+				}
+				closer.Close()
+			}
+		}
+		out[cid] = c
+	}
+	return out, nil
 }
 
 // GetVotes returns all active votes for a post

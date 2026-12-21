@@ -88,6 +88,11 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetComment(r)
 		}
+	case "CreateCommentLike":
+		var r CreateCommentLike
+		if err = decode(req, &r); err == nil {
+			resp, err = s.CreateCommentLike(r)
+		}
 	default:
 		return nil, ErrUnknownMethod
 	}
@@ -389,7 +394,7 @@ var bbsTypes = map[uint8]string{
 	model.LegacyTypeArrow:        "arrow",
 }
 
-func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community) CommentView {
+func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community, votes model.CommentVoteCounts) CommentView {
 	creator := s.person(cm.CreatorID, cm.CreatorName, c.Anonymous)
 	content := fhdr.Visible(cm.Content)
 	if cm.DeletedOrRemoved() {
@@ -413,11 +418,18 @@ func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community)
 			BBSFloor: int(cm.Sequence),
 			BBSType:  bbsTypes[cm.LegacyType],
 		},
-		Creator:    creator,
-		Post:       pv.Post,
-		Community:  pv.Community,
-		Counts:     CommentAggregates{CommentID: int64(cm.ID), Published: published},
+		Creator:   creator,
+		Post:      pv.Post,
+		Community: pv.Community,
+		Counts: CommentAggregates{
+			CommentID: int64(cm.ID),
+			Score:     votes.Upvotes - votes.Downvotes,
+			Upvotes:   votes.Upvotes,
+			Downvotes: votes.Downvotes,
+			Published: published,
+		},
 		Subscribed: "NotSubscribed",
+		MyVote:     votes.MyVote,
 	}
 }
 
@@ -570,11 +582,12 @@ func (s *Service) GetPost(r GetPost) (*GetPostResponse, error) {
 // GetComments is Lemmy's GetComments (GET /api/v3/comment/list). PTT
 // comments are listed by floor (Old, the default) or newest first (New).
 type GetComments struct {
-	PostID int64  `json:"post_id"`
-	Sort   string `json:"sort,omitempty"`
-	Page   int    `json:"page,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
-	BBSAll bool   `json:"bbs_all,omitempty"` // as in GetPosts
+	PostID         int64  `json:"post_id"`
+	Sort           string `json:"sort,omitempty"`
+	Page           int    `json:"page,omitempty"`
+	Limit          int    `json:"limit,omitempty"`
+	BBSAll         bool   `json:"bbs_all,omitempty"` // as in GetPosts
+	ViewerPersonID int64  `json:"viewer_person_id,omitempty"`
 }
 
 // GetCommentsResponse is Lemmy's GetCommentsResponse.
@@ -613,17 +626,23 @@ func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
 		return nil, err
 	}
 	pv := s.postView(p, c, false)
+	cids := make([]uint64, len(comments))
+	for i, cm := range comments {
+		cids[i] = cm.ID
+	}
+	votesMap, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
 	resp := &GetCommentsResponse{Comments: make([]CommentView, 0, len(comments))}
 	for _, cm := range comments {
-		resp.Comments = append(resp.Comments, s.commentView(cm, pv, c))
+		resp.Comments = append(resp.Comments, s.commentView(cm, pv, c, votesMap[cm.ID]))
 	}
 	return resp, nil
 }
 
 // GetComment is Lemmy's GetComment (GET /api/v3/comment).
 type GetComment struct {
-	ID     int64 `json:"id"`
-	BBSAll bool  `json:"bbs_all,omitempty"` // as in GetPosts
+	ID             int64 `json:"id"`
+	BBSAll         bool  `json:"bbs_all,omitempty"` // as in GetPosts
+	ViewerPersonID int64 `json:"viewer_person_id,omitempty"`
 }
 
 // CommentResponse is Lemmy's CommentResponse.
@@ -646,5 +665,42 @@ func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
 	if err != nil {
 		return nil, ErrCouldntFindCommen
 	}
-	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c)}, nil
+	votesMap, _ := s.Storage.GetCommentVotes([]uint64{cm.ID}, model.PersonID(r.ViewerPersonID))
+	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votesMap[cm.ID])}, nil
+}
+
+// CreateCommentLike is Lemmy's CreateCommentLike (POST /api/v3/comment/like).
+type CreateCommentLike struct {
+	CommentID int64 `json:"comment_id"`
+	PersonID  int64 `json:"person_id"`
+	Score     int   `json:"score"`
+	BBSAll    bool  `json:"bbs_all,omitempty"`
+}
+
+func (s *Service) CreateCommentLike(r CreateCommentLike) (*CommentResponse, error) {
+	if r.CommentID <= 0 || r.PersonID <= 0 || r.Score < -1 || r.Score > 1 {
+		return nil, ErrBadRequest
+	}
+	cm, err := s.Storage.GetComment(uint64(r.CommentID))
+	if err != nil {
+		if errors.Is(err, storage.ErrCommentNotFound) {
+			return nil, ErrCouldntFindCommen
+		}
+		return nil, err
+	}
+	p, c, err := s.post(int64(cm.PostID), r.BBSAll)
+	if err != nil {
+		return nil, ErrCouldntFindCommen
+	}
+	up, down, err := s.Storage.VoteComment(cm.ID, model.PersonID(r.PersonID), model.VoteType(r.Score), time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	var mv *int
+	if r.Score != 0 {
+		v := r.Score
+		mv = &v
+	}
+	votes := model.CommentVoteCounts{Upvotes: up, Downvotes: down, MyVote: mv}
+	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votes)}, nil
 }

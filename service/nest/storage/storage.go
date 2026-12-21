@@ -91,6 +91,8 @@ type Storage interface {
 	PurgePost(postID uint64) error
 	PurgePostByCommunityFile(community, postFile string) error
 	VotePost(postID uint64, personName string, personID model.PersonID, newVote model.VoteType, createdAt int64, ip string) (int, int, error)
+	VoteComment(commentID uint64, personID model.PersonID, newVote model.VoteType, createdAt int64) (int, int, error)
+	GetCommentVotes(commentIDs []uint64, viewerID model.PersonID) (map[uint64]model.CommentVoteCounts, error)
 	GetVotes(postID uint64) ([]*model.VoteRecord, error)
 	GetVotesByCommunityFile(community, postFile string) ([]*model.VoteRecord, error)
 	ResetVotes(postID uint64) error
