@@ -131,12 +131,10 @@ func (uaoEncoder) Transform(dst, src []byte, atEOF bool) (nDst, nSrc int, err er
 			continue
 		}
 
-		var b5 uint16
-		if r >= 0 && r < 0x10000 {
-			b5 = u2bTable[r]
-		}
+		b5 := runeToBig5(r)
 		if b5 == 0 {
-			b5 = '?'
+			nSrc += size
+			continue
 		}
 
 		if b5 > 0xFF {
@@ -158,6 +156,25 @@ func (uaoEncoder) Transform(dst, src []byte, atEOF bool) (nDst, nSrc int, err er
 		nSrc += size
 	}
 	return nDst, nSrc, err
+}
+
+// runeToBig5 is the Big5-UAO code of r: '?' if UAO lacks it (0 or 0xFFFD
+// in the table), 0 for what shows nothing (variation selectors, joiners),
+// as ucs_to_big5() of include/multibyte.h.
+func runeToBig5(r rune) uint16 {
+	switch {
+	case r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0100 && r <= 0xE01EF,
+		r >= 0x200B && r <= 0x200D, r == 0x2060, r == 0xFEFF:
+		return 0
+	}
+	var b5 uint16
+	if r >= 0 && r < 0x10000 {
+		b5 = u2bTable[r]
+	}
+	if b5 == 0 || b5 == 0xFFFD {
+		return '?'
+	}
+	return b5
 }
 
 // Decode converts Big5-UAO byte slice to a Go UTF-8 string (zero-allocation fast path).
@@ -227,12 +244,11 @@ func EncodeLossy(s string) ([]byte, int) {
 		}
 		i += size
 
-		var b5 uint16
-		if r >= 0 && r < 0x10000 {
-			b5 = u2bTable[r]
-		}
+		b5 := runeToBig5(r)
 		if b5 == 0 {
-			b5 = '?'
+			continue
+		}
+		if b5 == '?' {
 			lost++
 		}
 		if b5 > 0xFF {

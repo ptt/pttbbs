@@ -152,3 +152,25 @@ func BenchmarkEncodingInterfaceEncode(b *testing.B) {
 		_, _ = enc.Bytes(raw)
 	}
 }
+
+// TestUnmapped checks that what Big5-UAO lacks becomes '?' (never the
+// 0xFFFD of the table as bytes), and variation selectors and joiners go.
+func TestUnmapped(t *testing.T) {
+	for in, want := range map[string]string{
+		"a✏️b":     "a?b", // U+270F U+FE0F
+		"x\u00a0y": "x?y", // no NBSP in UAO
+		"👨‍👩":      "??",  // U+200D between
+		"\ufeff中":  "\xa4\xa4",
+	} {
+		got, _ := EncodeLossy(in)
+		if string(got) != want {
+			t.Errorf("EncodeLossy(%q) = %x, want %x", in, got, want)
+		}
+		if got, _, _ := transform.String(uaoEncoder{}, in); got != want {
+			t.Errorf("Encoder(%q) = %x, want %x", in, got, want)
+		}
+	}
+	if _, lost := EncodeLossy("✏️"); lost != 1 {
+		t.Errorf("lost = %d, want 1", lost)
+	}
+}

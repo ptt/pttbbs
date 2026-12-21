@@ -266,6 +266,18 @@ extern const uint16_t b2u_table[];
 extern const uint16_t u2b_table[];
 extern const uint8_t  b2u_ambiguous_width[];
 
+/* The Big5-UAO code of ucs: '?' if UAO lacks it (0 or 0xFFFD in the
+ * table), 0 for what shows nothing (variation selectors, joiners). */
+static inline uint16_t
+ucs_to_big5(int ucs)
+{
+    if ((ucs >= 0xFE00 && ucs <= 0xFE0F) || (ucs >= 0xE0100 && ucs <= 0xE01EF) ||
+        (ucs >= 0x200B && ucs <= 0x200D) || ucs == 0x2060 || ucs == 0xFEFF)
+        return 0;
+    uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
+    return (b5 == 0 || b5 == 0xFFFD) ? '?' : b5;
+}
+
 #ifdef __cplusplus
 }
 #endif

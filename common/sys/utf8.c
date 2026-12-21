@@ -254,11 +254,9 @@ utf8_to_big5_esc(const char *utf8, size_t src_len, char *big5, size_t max_len,
             }
             continue;
         }
-        int ucs = utf8_get_ucs(&ctx);
-        uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
-        if (b5 == 0) {
-            b5 = '?';
-        }
+        uint16_t b5 = ucs_to_big5(utf8_get_ucs(&ctx));
+        if (!b5)
+            continue;
         if (b5 > 0xFF) {
             if (out_idx + 2 >= max_len) {
                 break;

@@ -64,10 +64,10 @@ int convert_read_utf8(VBUF *v, const void *buf, size_t len) {
             int was_pending = utf8_pending(&ctx);
             if (utf8_add_byte(&ctx, c)) {
                 int ucs = utf8_get_ucs(&ctx);
-                uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
-                if (b5 == 0)
-                    b5 = '?';
-                if (b5 > 0xFF) {
+                uint16_t b5 = ucs_to_big5(ucs);
+                if (!b5) {
+                    // shows nothing
+                } else if (b5 > 0xFF) {
                     vbuf_add(v, (char)(b5 >> 8));
                     vbuf_add(v, (char)(b5 & 0xFF));
                     written += 2;
@@ -82,10 +82,10 @@ int convert_read_utf8(VBUF *v, const void *buf, size_t len) {
                     utf8_reset(&ctx);
                     if (utf8_add_byte(&ctx, c)) {
                         int ucs = utf8_get_ucs(&ctx);
-                        uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
-                        if (b5 == 0)
-                            b5 = '?';
-                        if (b5 > 0xFF) {
+                        uint16_t b5 = ucs_to_big5(ucs);
+                        if (!b5) {
+                            // shows nothing
+                        } else if (b5 > 0xFF) {
                             vbuf_add(v, (char)(b5 >> 8));
                             vbuf_add(v, (char)(b5 & 0xFF));
                             written += 2;
@@ -122,10 +122,10 @@ convert_write_big5(VBUF *v, char c) {
                 utf8_reset(&ctx);
                 if (utf8_add_byte(&ctx, uc)) {
                     int ucs = utf8_get_ucs(&ctx);
-                    uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
-                    if (b5 == 0)
-                        b5 = '?';
-                    if (b5 > 0xFF) {
+                    uint16_t b5 = ucs_to_big5(ucs);
+                    if (!b5) {
+                        // shows nothing
+                    } else if (b5 > 0xFF) {
                         vbuf_add(v, (char)(b5 >> 8));
                         vbuf_add(v, (char)(b5 & 0xFF));
                     } else {
@@ -137,10 +137,10 @@ convert_write_big5(VBUF *v, char c) {
         return 0;
     }
     int ucs = utf8_get_ucs(&ctx);
-    uint16_t b5 = (ucs >= 0 && ucs < 0x10000) ? u2b_table[ucs] : 0;
-    if (b5 == 0)
-        b5 = '?';
-    if (b5 > 0xFF) {
+    uint16_t b5 = ucs_to_big5(ucs);
+    if (!b5) {
+        // shows nothing
+    } else if (b5 > 0xFF) {
         vbuf_add(v, (char)(b5 >> 8));
         vbuf_add(v, (char)(b5 & 0xFF));
     } else {

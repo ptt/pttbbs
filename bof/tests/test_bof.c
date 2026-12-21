@@ -57,6 +57,14 @@ test_service_escapes(void)
     EXPECT_STR(u, want);
     EXPECT_INT(bad, 0);
 
+    // What Big5-UAO lacks is '?' (not the 0xFFFD of the table); variation
+    // selectors and joiners go.
+    service_to_big5_n("a\xe2\x9c\x8f\xef\xb8\x8f" "b\xc2\xa0" "c\xe2\x80\x8d" "d",
+                      (size_t)-1, b, sizeof(b));
+    EXPECT_STR(b, "a?b?cd");
+    utf8_to_big5("\xe2\x9c\x8f", b, sizeof(b));
+    EXPECT_STR(b, "?");
+
     // UTF-8 consumers that do not know escapes lose only those bytes.
     utf8_to_big5_n("a\xf3\xb0\x82\xa4" "b", 6, b, sizeof(b));
     EXPECT(strchr(b, '\xa4') == NULL);
