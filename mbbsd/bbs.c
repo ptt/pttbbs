@@ -995,7 +995,7 @@ dbcs_safe_trim_title(char *output, const char *title, int len) {
 // bof_create_post_t.bbs_from).
 void
 do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
-             const char *from, const char *url)
+             const char *from, const char *url, int markdown)
 {
     int             len = 42-strlen(currboard);
     fileheader_t    fh;
@@ -1040,7 +1040,8 @@ do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
     // The same file name in brd, with the content of fpath (none in
     // ALLPOST, which shows the original).
     if ((strcmp(brd, BN_ALLPOST) != 0 ?
-         PostAddRecordSig(brd, &fh, fpath, from, url) :
+         (markdown ? PostAddRecordMarkdown : PostAddRecordSig)(
+             brd, &fh, fpath, from, url) :
          PostAddRecord(brd, &fh, NULL)) != -1) {
 	board_set_lastposttime(bid, time4_to_time(now));
 	touchbpostnum(bid, 1);
@@ -1318,6 +1319,8 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	edit_quote_into(fpath, quote, edflags);
 
     edflags |= EDITFLAG_ALLOWTITLE | EDITFLAG_SITESIG_APART;
+    if (BOF_FILES_ARE_CACHE)
+        edflags |= EDITFLAG_ALLOWFORMAT;
     edflags |= solveEdFlagByBoard(currboard, edflags);
     if (bp->brdattr & BRD_NOSELFDELPOST)
         edflags |= EDITFLAG_WARN_NOSELFDEL;
@@ -1421,8 +1424,10 @@ do_post_article(int edflags, const edit_quote_t *quote)
         url[0] = '\0';
 #endif
 
-    if (PostAddRecordSig(currboard, &postfile, fpath, from,
-                         *url ? url : NULL) == -1)
+    // Markdown: the header the editor wrote is dropped by nest.svc.
+    int markdown = vedit_markdown();
+    if ((markdown ? PostAddRecordMarkdown : PostAddRecordSig)(
+            currboard, &postfile, fpath, from, *url ? url : NULL) == -1)
     {
         vmsg(bof_fail_msg("系統錯誤: 無法寫入檔案。"));
     }
@@ -1435,14 +1440,14 @@ do_post_article(int edflags, const edit_quote_t *quote)
         if (IS_OPENBRD(bp)) {
 	        if (cuser.numlogindays < NEWIDPOST_LIMIT_DAYS)
             		do_crosspost(BN_NEWIDPOST, &postfile, fpath, from,
-                                     *url ? url : NULL);
+                                     *url ? url : NULL, markdown);
 
 		if (currbrdattr & BRD_HIDE)
                     do_crosspost(BN_ALLHIDPOST, &postfile, fpath, from,
-                                 *url ? url : NULL);
+                                 *url ? url : NULL, markdown);
                 else {
                     do_crosspost(BN_ALLPOST, &postfile, fpath, from,
-                                 *url ? url : NULL);
+                                 *url ? url : NULL, markdown);
                 }
 	}
 	outs("順利貼出佈告，");
@@ -1514,7 +1519,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
 
 	if (currbrdattr & BRD_ANONYMOUS)
             do_crosspost(BN_UNANONYMOUS, &postfile, fpath, from,
-                         *url ? url : NULL);
+                         *url ? url : NULL, markdown);
     }
     // The draft: the post and its copies are in their boards now.
     unlink(fpath);
@@ -1779,6 +1784,10 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
 
+    if (ver.bbs_body_format == BOF_BODY_FORMAT_MARKDOWN)
+        edflags |= EDITFLAG_MARKDOWN;
+    if (BOF_FILES_ARE_CACHE)
+        edflags |= EDITFLAG_ALLOWFORMAT;
     content_set_context(CONTENT_KIND_POST, NULL, CONTENT_F_REEDIT, 0);
     int edit_ret = vedit2(fpath, 0, save_title, edflags);
     content_set_context(0, NULL, 0, 0);
@@ -1864,10 +1873,14 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     char edit_mark[WRAPMARGIN];
     reedit_mark(edit_mark, sizeof(edit_mark),
                 (fhdr->filemode & FILE_ANONYMOUS) ? fhdr->owner : NULL);
+    // ^G may have switched the format.
+    bof_body_format_t format = vedit_markdown() ? BOF_BODY_FORMAT_MARKDOWN :
+                                                  BOF_BODY_FORMAT_BBS;
     bof_edit_post_t req = {
         .post = bof_ref(direct, ent, fhdr), .name = save_title,
         .bbs_money = &money,
         .bbs_body_path = fpath, .bbs_body_version = &ver,
+        .bbs_body_format = format != ver.bbs_body_format ? &format : NULL,
         .bbs_edit_mark = BOF_FILES_ARE_CACHE ? edit_mark : NULL,
     };
     fileheader_t updated;

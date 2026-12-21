@@ -256,6 +256,10 @@ int PostAddRecord(const char *board, fileheader_t *fhdr,
 int PostAddRecordSig(const char *board, fileheader_t *fhdr,
                      const char *content_path, const char *from,
                      const char *url);
+// As PostAddRecordSig(), with content_path in Markdown (nest.svc only).
+int PostAddRecordMarkdown(const char *board, fileheader_t *fhdr,
+                          const char *content_path, const char *from,
+                          const char *url);
 // As PostAddRecord(), for a crosspost of src_file of src_board (Reddit's
 // crosspost_parent), which a backend that keeps crossposts (nest.svc)
 // records, with the original if src_file is a copy; exempt ones are not
@@ -315,6 +319,8 @@ int dice_main(void);
 /* edit */
 int vedit(const char *fpath, int saveheader, char save_title[STRLEN]) EXCLUDES_ABORT_BLOCK;
 int vedit2(const char *fpath, int saveheader, char save_title[STRLEN], int flags) EXCLUDES_ABORT_BLOCK;
+// Whether the text last saved by the editor is Markdown (EDITFLAG_MARKDOWN).
+int vedit_markdown(void);
 // Asks how to quote q, then appends the quote to fpath, before it is edited.
 void edit_quote_into(const char *fpath, const edit_quote_t *q, int edflags);
 // The "edited" line for an edit of a post by the user now, into buf; by

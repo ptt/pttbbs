@@ -20,7 +20,7 @@ post_draft_path(char *buf, size_t sz)
 static int
 add_record(const char *board, fileheader_t *fhdr, const char *content_path,
            const char *src_board, const char *src_file, int exempt,
-           const char *from, const char *url)
+           const char *from, const char *url, int markdown)
 {
     // The list of the board itself, also from the digest.
     AUTO_BFILE(dir, board, FN_DIR);
@@ -32,6 +32,8 @@ add_record(const char *board, fileheader_t *fhdr, const char *content_path,
         .bbs_crosspost_file = src_file,
         .bbs_crosspost_exempt = exempt,
         .bbs_from = from, .bbs_url = url,
+        .bbs_body_format = markdown ? BOF_BODY_FORMAT_MARKDOWN :
+                                      BOF_BODY_FORMAT_BBS,
     };
     fileheader_t created;
     bof_post_response_t res = { .bbs_header = &created };
@@ -44,14 +46,22 @@ add_record(const char *board, fileheader_t *fhdr, const char *content_path,
 int
 PostAddRecord(const char *board, fileheader_t *fhdr, const char *content_path)
 {
-    return add_record(board, fhdr, content_path, NULL, NULL, 0, NULL, NULL);
+    return add_record(board, fhdr, content_path, NULL, NULL, 0, NULL, NULL, 0);
 }
 
 int
 PostAddRecordSig(const char *board, fileheader_t *fhdr,
                  const char *content_path, const char *from, const char *url)
 {
-    return add_record(board, fhdr, content_path, NULL, NULL, 0, from, url);
+    return add_record(board, fhdr, content_path, NULL, NULL, 0, from, url, 0);
+}
+
+int
+PostAddRecordMarkdown(const char *board, fileheader_t *fhdr,
+                      const char *content_path, const char *from,
+                      const char *url)
+{
+    return add_record(board, fhdr, content_path, NULL, NULL, 0, from, url, 1);
 }
 
 int
@@ -60,7 +70,7 @@ CrosspostAddRecord(const char *board, fileheader_t *fhdr,
                    const char *src_file, int exempt)
 {
     return add_record(board, fhdr, content_path, src_board, src_file, exempt,
-                      NULL, NULL);
+                      NULL, NULL, 0);
 }
 
 // Shows that the file of the post is locked by someone else (e.g. being

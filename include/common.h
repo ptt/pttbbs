@@ -421,6 +421,8 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 #define EDITFLAG_UNLIMITED	(0x00000400) // no limit of lines (e.g. modlog)
 #define EDITFLAG_ANONPOST	(0x00000800) // editing an anonymous post
 #define EDITFLAG_SITESIG_APART	(0x00001000) // no origin line: given to bof
+#define EDITFLAG_MARKDOWN	(0x00002000) // the body is Markdown
+#define EDITFLAG_ALLOWFORMAT	(0x00004000) // ^G may switch BBS/Markdown
 #define EDIT_ABORTED	-1
 
 /* ----------------------------------------------------- */

@@ -449,6 +449,17 @@ show_phone_mode_panel(void)
  */
 #define KEY_EDIT_ESC(c) KEY_ESC_KEY(c)
 static const cmd_t edit_cmds[];
+static int edit_cmd_toggle_format(cmd_ctx_t *ctx);
+static int edit_cmd_md_preview(cmd_ctx_t *ctx);
+
+// Whether the text last saved is Markdown (vedit_markdown()).
+static int edit_last_markdown;
+
+int
+vedit_markdown(void)
+{
+    return edit_last_markdown;
+}
 
 static const cmd_t *
 edit_find_cmd(int key)
@@ -469,7 +480,8 @@ edit_msg(void)
     if (curr_buf->phone_mode)
 	show_phone_mode_panel();
 
-    const char *caption = "編輯文章";
+    const char *caption = (curr_buf->flags & EDITFLAG_MARKDOWN) ?
+        "編輯 Markdown" : "編輯文章";
     int cap_len = vs_footer_caption_width(caption);
 
     char status_tail[64];
@@ -491,6 +503,7 @@ edit_msg(void)
 	{ "^Z", Ctrl('Z') },
     }, left_btns[] = {
 	{ "^X", Ctrl('X') },
+	{ "^G", Ctrl('G') },	// where the format may change
 	{ "^C", Ctrl('C') },
 	{ "^V", Ctrl('V') },
 	{ "^P", Ctrl('P') },
@@ -517,7 +530,8 @@ edit_msg(void)
     int avail_left = SAFE_MAX_COL - cap_len - right_len;
     for (size_t i = 0; i < ARRAY_SIZE(left_btns); i++) {
 	const cmd_t *c = edit_find_cmd(left_btns[i].key);
-	if (!c)
+	if (!c || (c->func == edit_cmd_toggle_format &&
+		   !(curr_buf->flags & EDITFLAG_ALLOWFORMAT)))
 	    continue;
 	int l = cmd_bar_cmd_width(c, VS_FOOTER, left_btns[i].kname);
 	if (l > avail_left)
@@ -2318,7 +2332,9 @@ write_file(const char *fpath, int saveheader, char mytitle[STRLEN], int flags)
     if (curr_buf->sitesig_string)
 	fputs(curr_buf->sitesig_string, fp);
 
-    if (currstat == POSTING || currstat == SMAIL)
+    edit_last_markdown = (curr_buf->flags & EDITFLAG_MARKDOWN) != 0;
+    // No signature file in Markdown: it is BBS art.
+    if ((currstat == POSTING || currstat == SMAIL) && !edit_last_markdown)
     {
 	addsignature(fp, curr_buf->ifuseanony,
 		     !(curr_buf->flags & EDITFLAG_SITESIG_APART));
@@ -4086,8 +4102,11 @@ edit_cmd_esc_char(cmd_ctx_t *ctx GCC_UNUSED)
 }
 
 static int
-edit_cmd_toggle_ansi(cmd_ctx_t *ctx GCC_UNUSED)
+edit_cmd_toggle_ansi(cmd_ctx_t *ctx)
 {
+    // Markdown has no colors to show: a preview of its rendering instead.
+    if (curr_buf->flags & EDITFLAG_MARKDOWN)
+        return edit_cmd_md_preview(ctx);
     curr_buf->ansimode = !curr_buf->ansimode;
     if (curr_buf->ansimode && has_block_selection())
         block_color();
@@ -4134,6 +4153,69 @@ edit_cmd_phone_mode(cmd_ctx_t *ctx GCC_UNUSED)
 {
     phone_mode_switch();
     curr_buf->redraw_everything = true;
+    return PSB_OK;
+}
+
+// Shows the Markdown being edited as the BBS will (rendered by nest.svc),
+// in the pager; editing goes on where it was.
+static int
+edit_cmd_md_preview(cmd_ctx_t *ctx GCC_UNUSED)
+{
+    char path[PATHLEN], *text, *p, *out = NULL, *stored;
+    size_t len = 1, sz;
+    bof_error_t err;
+    FILE *fp;
+
+    curr_buf->redraw_everything = true;
+    for (textline_t *l = curr_buf->firstline; l; l = l->next)
+        len += l->len + 1;
+    if (!(text = malloc(len)))
+        return PSB_OK;
+    p = text;
+    for (textline_t *l = curr_buf->firstline; l; l = l->next) {
+        memcpy(p, l->data, l->len);
+        p += l->len;
+        *p++ = '\n';
+    }
+    *p = '\0';
+    err = bof_bbs_render_markdown(text, &out);
+    free(text);
+    if (err != BOF_OK) {
+        vmsg(err == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED ?
+             "無法預覽: 文章服務 (nest.svc) 暫時無法使用" : "無法預覽此文章");
+        return PSB_OK;
+    }
+    // The pager reads files in the storage encoding.
+    sz = strlen(out) * 2 + 1;
+    stored = malloc(sz);
+    scratch_path(path, sizeof(path), "md_preview");
+    if (stored && (fp = fopen(path, "w"))) {
+        mb_to_storage(out, stored, sz);
+        fputs(stored, fp);
+        fclose(fp);
+        more(path, YEA);
+        unlink(path);
+    }
+    free(stored);
+    free(out);
+    clear();
+    return PSB_OK;
+}
+
+// Switches the body between BBS text and Markdown, where it may change.
+static int
+edit_cmd_toggle_format(cmd_ctx_t *ctx GCC_UNUSED)
+{
+    curr_buf->redraw_everything = true;
+    if (!(curr_buf->flags & EDITFLAG_ALLOWFORMAT)) {
+        vmsg("這裡不能切換文章格式");
+        return PSB_OK;
+    }
+    curr_buf->flags ^= EDITFLAG_MARKDOWN;
+    // Markdown is edited as plain text.
+    if (curr_buf->flags & EDITFLAG_MARKDOWN)
+        curr_buf->ansimode = 0;
+    clear();
     return PSB_OK;
 }
 
@@ -4404,7 +4486,7 @@ static const cmd_t edit_cmds[] = {
     { KEY_F10, NULL, NULL, edit_cmd_save },
     { KEY_EDIT_ESC('X'), NULL, NULL, edit_cmd_save },
     { Ctrl('C'), "色碼", "插入 ANSI 色彩控制碼", edit_cmd_ansi_code, 0, CMD_PRIO_MAX },
-    { Ctrl('V'), "彩色", "切換 ANSI 彩色顯示模式", edit_cmd_toggle_ansi, 0, CMD_PRIO_MAX },
+    { Ctrl('V'), "預覽", "預覽: BBS 為彩色, Markdown 為排版", edit_cmd_toggle_ansi, 0, CMD_PRIO_MAX },
     { KEY_EDIT_ESC('a'), NULL, NULL, edit_cmd_toggle_ansi },
     { KEY_EDIT_ESC('A'), NULL, NULL, edit_cmd_toggle_ansi },
 
@@ -4419,6 +4501,7 @@ static const cmd_t edit_cmds[] = {
     { KEY_F1, NULL, NULL, edit_cmd_help },
 
     /* Other editor commands (help-only, prio = CMD_PRIO_NONE) */
+    { Ctrl('G'), "格式", "切換文章格式 BBS/Markdown", edit_cmd_toggle_format },
     { Ctrl('S'), "搜尋", "搜尋指定字串", edit_cmd_search },
     { KEY_F3, NULL, NULL, edit_cmd_search },
     { KEY_EDIT_ESC('s'), NULL, NULL, edit_cmd_search },
@@ -4503,6 +4586,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
         {0}
     };
 
+    edit_last_markdown = (flags & EDITFLAG_MARKDOWN) != 0;
     ec.fpath = fpath;
     ec.saveheader = saveheader;
     ec.title = title;
