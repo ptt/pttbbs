@@ -1133,7 +1133,7 @@ static const menuitem_t userlist[] = {
 	.mode = M_UMENU,
 	.default_enter = 'L',
     },
-    {u_register,    PERM_BASIC,     "Register      帳號認證"},
+    {u_register,    MENU_UNREGONLY, "Register      帳號認證"},
     {u_setup_2fa,   PERM_BASIC,     "2FA           設定兩步驟驗證"},
     IF_ENABLED(CONFIG_ASSESS,
     {u_cancelbadpost,PERM_ACCEPTED,  "Bye BadPost   申請刪除退文"},)

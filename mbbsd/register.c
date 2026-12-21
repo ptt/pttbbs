@@ -1558,6 +1558,11 @@ u_register()
     int pick;
     reg_method_t rms[MAX_REG_METHODS];
 
+    if (HasUserPerm(PERM_ACCEPTED)) {
+	vmsg("您的帳號已經通過認證。");
+	return FULLUPDATE;
+    }
+
     size_t n = load_reg_methods(rms, MAX_REG_METHODS);
     if (!n) {
 	vmsg("目前暫時不開放帳號認證。");
@@ -1584,12 +1589,6 @@ u_register()
     outs("  如果這個信箱不正確，請先至 (U) -> (I) -> (M) 重新驗證再開始申請。\n\n");
 
     int y = 7;
-    if (cuser.userlevel & PERM_ACCEPTED) {
-	outs(ANSI_COLOR(1;33)
-	     "注意：您的帳號已經通過認證, 但您仍可新增認證方式." ANSI_RESET);
-	outs("\n\n");
-	y += 2;
-    }
 
     for (size_t i = 0; i < n; i++) {
 	prints("  [%lu] %s\n", i + 1, rms[i].disp_name);
