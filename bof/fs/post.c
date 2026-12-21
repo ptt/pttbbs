@@ -93,6 +93,48 @@ change_record(const bof_post_ref_t *post, int64_t modified,
     return BOF_OK;
 }
 
+// An edit with the body in memory: written to a file in the storage
+// encoding, from the version there now if none is given.
+static bof_error_t
+edit_with_body(const bof_actor_t *actor, const bof_edit_post_t *req,
+               bof_post_response_t *out)
+{
+    char path[PATHLEN];
+    size_t sz = strlen(req->body) * 2 + 1;
+    char *stored = malloc(sz);
+    bof_post_version_t ver;
+    bof_edit_post_t rec = *req;
+    bof_error_t err;
+    FILE *fp;
+
+    if (!stored)
+        return BOF_ERR_UNKNOWN;
+    scratch_path(path, sizeof(path), "bof_edit");
+    if (!req->bbs_body_version &&
+        (err = bof_fs_bbs_get_post_body(NULL, &req->post, path, &ver)) != BOF_OK) {
+        free(stored);
+        return err;
+    }
+    mb_to_storage(req->body, stored, sz);
+    if (!(fp = fopen(path, "w"))) {
+        free(stored);
+        return BOF_ERR_UNKNOWN;
+    }
+    fputs(stored, fp);
+    free(stored);
+    if (fclose(fp) != 0) {
+        unlink(path);
+        return BOF_ERR_UNKNOWN;
+    }
+    rec.body = NULL;
+    rec.bbs_body_path = path;
+    if (!rec.bbs_body_version)
+        rec.bbs_body_version = &ver;
+    err = bof_fs_edit_post(NULL, actor, &rec, out);
+    unlink(path);
+    return err;
+}
+
 bof_error_t
 bof_fs_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                  const bof_edit_post_t *req, bof_post_response_t *out)
@@ -102,6 +144,10 @@ bof_fs_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
 
     if (out)
         out->bbs_body_saved = 0;
+    if (req->bbs_body_format && *req->bbs_body_format != BOF_BODY_FORMAT_BBS)
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+    if (req->body)
+        return edit_with_body(actor, req, out);
     if (req->bbs_body_path) {
         char path[PATHLEN], note[STRLEN];
         time4_t oldmt;
@@ -290,6 +336,9 @@ bof_fs_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (!req->bbs_dir || !req->bbs_header ||
         (req->bbs_content_path && req->body))
         return BOF_ERR_INVALID_BODY_FIELD;
+    // Markdown is rendered by nest.svc; files keep only what the BBS shows.
+    if (req->bbs_body_format != BOF_BODY_FORMAT_BBS)
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     fh = *req->bbs_header;
 
     // Named here, in the directory of the list.

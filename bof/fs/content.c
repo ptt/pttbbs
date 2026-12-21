@@ -45,6 +45,7 @@ bof_fs_bbs_get_post_body(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
     // been replaced meanwhile.
     if (err == BOF_OK && bof_files_get_version(fd_src, size, ver) != 0)
         err = BOF_ERR_UNKNOWN;
+    ver->bbs_body_format = BOF_BODY_FORMAT_BBS;
     close(fd_dest);
     close(fd_src);
     if (err != BOF_OK)

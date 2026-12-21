@@ -890,6 +890,172 @@ test_create_named_and_from_body(void)
     EXPECT(strstr(buf, "line one\n") != NULL);
 }
 
+// keep_request() of EDIT_POST_FILE only.
+static void
+keep_request_edit(const char *req, char *resp, size_t sz)
+{
+    if (strncmp(req, "EDIT_POST_FILE ", 15) == 0)
+        keep_request(req, resp, sz);
+}
+
+// What nest.svc does on RENDER_FILE: writes the file (its path is the
+// fourth word).
+static void
+render_file(const char *req, char *resp GCC_UNUSED, size_t sz GCC_UNUSED)
+{
+    char cmd[32], b[64], f[64], path[PATHLEN];
+    FILE *fp;
+
+    if (strncmp(req, "CREATE_POST ", 12) == 0)
+        keep_request(req, resp, sz);
+    if (sscanf(req, "%31s %63s %63s %255s", cmd, b, f, path) == 4 &&
+        strcmp(cmd, "RENDER_FILE") == 0 && (fp = fopen(path, "w"))) {
+        fputs("rendered\n", fp);
+        fclose(fp);
+    }
+}
+
+// A Markdown body goes to nest.svc as it is (in UTF-8), with its format
+// and the site signature of the actor; nest.svc writes the file.
+static void
+test_create_markdown(void)
+{
+    fileheader_t fh, got;
+    bof_post_response_t res = { .bbs_header = &got };
+    char path[PATHLEN], buf[256] = "";
+    bof_actor_t from = alice;
+    FILE *fp;
+
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.owner, "alice", sizeof(fh.owner));
+    strlcpy(fh.title, "md", sizeof(fh.title));
+    from.from = "10.0.0.9";
+    bof_create_post_t req = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
+        .body = "# Hi\n\n**bold**\n",
+        .bbs_body_format = BOF_BODY_FORMAT_MARKDOWN,
+    };
+    forget();
+    reply("CREATE_POST", "OK 3");
+    reply("RENDER_FILE", "OK");
+    effect = render_file;
+    EXPECT_OK(bof_create_post(&from, &req, &res));
+    EXPECT(received_ending("CREATE_POST " BOARD " ", " markdown"));
+    // The body as it is, after the title: no header, no origin in it.
+    EXPECT(strstr(last_request, "\nmd# Hi\n\n**bold**\n") != NULL);
+    // The origin of the actor is in the site signature.
+    EXPECT(!received_ending("CREATE_POST " BOARD " ", " - markdown"));
+    EXPECT(received("RENDER_FILE " BOARD " "));
+    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    if ((fp = fopen(path, "r"))) {
+        if (!fgets(buf, sizeof(buf), fp))
+            buf[0] = '\0';
+        fclose(fp);
+    }
+    EXPECT_STR(buf, "rendered\n");
+    effect = NULL;
+
+    // Or a file of it (as the editor of the BBS writes it): sent as it
+    // is, the copy in the board left to nest.svc.
+    FILE *dfp = fopen("draft.tmp", "w");
+    fputs("# From a file\n", dfp);
+    fclose(dfp);
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.owner, "alice", sizeof(fh.owner));
+    strlcpy(fh.title, "md2", sizeof(fh.title));
+    req.body = NULL;
+    req.bbs_content_path = "draft.tmp";
+    forget();
+    effect = render_file;
+    EXPECT_OK(bof_create_post(&from, &req, &res));
+    effect = NULL;
+    EXPECT(received_ending("CREATE_POST " BOARD " ", " markdown"));
+    EXPECT(strstr(last_request, "\nmd2# From a file\n") != NULL);
+    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    EXPECT(dashs(path) > 0);
+    EXPECT(dashf("draft.tmp"));
+    unlink("draft.tmp");
+
+    // Markdown needs one of them, not both.
+    req.bbs_content_path = NULL;
+    EXPECT_INT(bof_create_post(&alice, &req, NULL), BOF_ERR_INVALID_BODY_FIELD);
+    req.body = "x";
+    req.bbs_content_path = "draft.tmp";
+    EXPECT_INT(bof_create_post(&alice, &req, NULL), BOF_ERR_INVALID_BODY_FIELD);
+    req.bbs_content_path = NULL;
+    req.body = "x";
+    req.bbs_body_format = (bof_body_format_t)7;
+    EXPECT_INT(bof_create_post(&alice, &req, NULL), BOF_ERR_INVALID_BODY_FIELD);
+}
+
+// The format of a body read, the preview of Markdown, and edits with the
+// body in memory.
+static void
+test_markdown_body_and_preview(void)
+{
+    fileheader_t fh = make_post("M.430.A.AAA"), recs[64];
+    bof_post_ref_t post = {
+        .community = BOARD, .bbs_dir = DIRPATH,
+        .bbs_index = read_dir(recs, 64), .bbs_header = &fh,
+    };
+    bof_post_version_t ver = { 0 };
+    char *out = NULL;
+
+    reply("FETCH_POST_FILE", "OK 1700000500 2 markdown\nmd");
+    EXPECT_OK(bof_bbs_get_post_body(&post, "edit.tmp", &ver));
+    EXPECT_INT(ver.bbs_body_format, BOF_BODY_FORMAT_MARKDOWN);
+    reply("FETCH_POST_FILE", "OK 1700000500 2 bbs\nmd");
+    EXPECT_OK(bof_bbs_get_post_body(&post, "edit.tmp", &ver));
+    EXPECT_INT(ver.bbs_body_format, BOF_BODY_FORMAT_BBS);
+    reply("FETCH_POST_FILE", "OK 1700000500");
+    EXPECT_OK(bof_bbs_get_post_body(&post, "edit.tmp", &ver));
+    EXPECT_INT(ver.bbs_body_format, BOF_BODY_FORMAT_BBS);
+
+    forget();
+    reply("RENDER_MARKDOWN", "OK 10\n\x1b[1mhi\x1b[m");  // + "\n"
+    effect = keep_request;
+    EXPECT_OK(bof_bbs_render_markdown("**hi**", &out));
+    effect = NULL;
+    EXPECT_STR(out ? out : "", "\x1b[1mhi\x1b[m\n");
+    free(out);
+    EXPECT_STR(last_request, "RENDER_MARKDOWN 6\n**hi**");
+    reply("RENDER_MARKDOWN", "ERR bad");
+    EXPECT_INT(bof_bbs_render_markdown("x", &out), BOF_ERR_INVALID_BODY_FIELD);
+    bof_nest_set_socket("/nonexistent/nest.sock");
+    EXPECT_INT(bof_bbs_render_markdown("x", &out),
+               BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    bof_nest_set_socket(SOCK);
+
+    // EditPost with the body in memory: sent as it is, without a version
+    // (the last writer wins); not with a file too.
+    forget();
+    reply("EDIT_POST_FILE", "OK 1 1700000700");
+    reply("RENDER_FILE", "OK");
+    effect = keep_request_edit;
+    bof_edit_post_t req = { .post = post, .body = "## new body\n" };
+    bof_post_response_t res = { 0 };
+    EXPECT_OK(bof_edit_post(&alice, &req, &res));
+    effect = NULL;
+    EXPECT_INT(res.bbs_body_saved, 1);
+    EXPECT(received("EDIT_POST_FILE " BOARD " M.430.A.AAA alice "));
+    EXPECT(strstr(last_request, " 0 5 12 -\n") != NULL);
+    EXPECT(strstr(last_request, "## new body\n") != NULL);
+    req.bbs_body_path = "tmp/x";
+    EXPECT_INT(bof_edit_post(&alice, &req, &res), BOF_ERR_INVALID_BODY_FIELD);
+
+    // A new format goes with the body (after the edit line); none without.
+    bof_body_format_t md = BOF_BODY_FORMAT_MARKDOWN;
+    read_dir(recs, 64);
+    fh = recs[post.bbs_index - 1];      // as the edit left it
+    req.bbs_body_path = NULL;
+    req.bbs_body_format = &md;
+    forget();
+    EXPECT_OK(bof_edit_post(&alice, &req, &res));
+    EXPECT(received_ending("EDIT_POST_FILE " BOARD " M.430.A.AAA alice ", " 12 - markdown"));
+    req.body = NULL;
+    EXPECT_INT(bof_edit_post(&alice, &req, &res), BOF_ERR_INVALID_BODY_FIELD);
+}
+
 static void
 test_ids_and_revisions(void)
 {
@@ -2023,6 +2189,8 @@ main(void)
     RUN(test_get_modlog_in_nest);
     RUN(test_reports_in_nest);
     RUN(test_create_named_and_from_body);
+    RUN(test_create_markdown);
+    RUN(test_markdown_body_and_preview);
     RUN(test_ids_and_revisions);
     RUN(test_cache_failure_pages_and_addresses);
     RUN(test_communities);

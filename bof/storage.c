@@ -477,6 +477,10 @@ bof_create_post(const bof_actor_t *actor, const bof_create_post_t *req,
     bof_post_response_t local = { 0 };
     fileheader_t fh;
     GATE_DIR(bof_create_post_t);
+    if (req->bbs_body_format != BOF_BODY_FORMAT_BBS &&
+        (req->bbs_body_format != BOF_BODY_FORMAT_MARKDOWN ||
+         !req->body == !req->bbs_content_path))
+        return BOF_ERR_INVALID_BODY_FIELD;
     if (req->bbs_header && req->bbs_header->filename[0] &&
         !safe_post_file(req->bbs_header->filename))
         return BOF_ERR_INVALID_BODY_FIELD;
@@ -502,7 +506,11 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_edit_post_t, post);
-    if (req->bbs_body_path && !safe_path(req->bbs_body_path))
+    if ((req->bbs_body_path && !safe_path(req->bbs_body_path)) ||
+        (req->bbs_body_path && req->body) ||
+        (req->bbs_body_format && ((!req->bbs_body_path && !req->body) ||
+         (*req->bbs_body_format != BOF_BODY_FORMAT_BBS &&
+          *req->bbs_body_format != BOF_BODY_FORMAT_MARKDOWN))))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->post.community, MAY_EDIT, req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))

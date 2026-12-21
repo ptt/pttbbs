@@ -1602,6 +1602,18 @@ test_create_with_content(void)
     req.bbs_from = req.bbs_url = NULL;
     unlink("draft.tmp");
 
+    // Files have no Markdown: only nest.svc renders it.
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.owner, "erin", sizeof(fh.owner));
+    strlcpy(fh.title, "md", sizeof(fh.title));
+    bof_create_post_t md = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
+        .body = "# md", .bbs_body_format = BOF_BODY_FORMAT_MARKDOWN,
+    };
+    n = read_dir(recs, 64);
+    EXPECT_INT(bof_create_post(&me, &md, &res), BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    EXPECT_INT(read_dir(recs, 64), n);
+
     // Named beforehand (to put its address in it).
     memset(&fh, 0, sizeof(fh));
     EXPECT_OK(bof_bbs_name_post(BOARD, &fh));
@@ -1898,6 +1910,34 @@ test_gateway_actor(void)
     bcache = NULL;
 }
 
+
+// EditPost with the body in memory and no version: over what is there.
+static void
+test_edit_body_in_memory(void)
+{
+    fileheader_t recs[64], updated;
+    bof_actor_t me = { .name = "sysop" };
+    bof_post_response_t res = { .bbs_header = &updated };
+    char buf[256];
+    int n;
+
+    make_post("M.1700000090.A.090", "frank", "in memory", 0);
+    n = read_dir(recs, 64);
+    EXPECT_STR(recs[n - 1].filename, "M.1700000090.A.090");
+    bof_edit_post_t mem = { .post = ref(recs, n), .body = "new body\n" };
+    EXPECT_OK(bof_edit_post(&me, &mem, &res));
+    EXPECT_INT(res.bbs_body_saved, 1);
+    EXPECT_STR(slurp(BDIR "/M.1700000090.A.090", buf, sizeof(buf)), "new body\n");
+    EXPECT_INT(read_dir(recs, 64), n);
+    mem.bbs_body_path = "draft.tmp";
+    EXPECT_INT(bof_edit_post(&me, &mem, &res), BOF_ERR_INVALID_BODY_FIELD);
+    // Files have no Markdown.
+    bof_body_format_t md = BOF_BODY_FORMAT_MARKDOWN;
+    mem.bbs_body_path = NULL;
+    mem.bbs_body_format = &md;
+    EXPECT_INT(bof_edit_post(&me, &mem, &res), BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+}
+
 int
 main(void)
 {
@@ -1932,6 +1972,7 @@ main(void)
     RUN(test_create_with_content);
     RUN(test_gateway_actor);
     RUN(test_hide_kept);
+    RUN(test_edit_body_in_memory);
     cleanup();
     return bof_test_report();
 }

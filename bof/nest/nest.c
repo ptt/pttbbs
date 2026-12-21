@@ -266,19 +266,30 @@ render_post(const bof_post_ref_t *post)
 }
 
 // Gets the body of a post (without comments) into path; *modified gets
-// its time in nest.svc (the version of the content).
+// its time in nest.svc (the version of the content), *format (if not
+// NULL) its format.
 static int
-fetch_body(const bof_post_ref_t *post, const char *path, int64_t *modified)
+fetch_body_as(const bof_post_ref_t *post, const char *path, int64_t *modified,
+              bof_body_format_t *format)
 {
-    char resp[128];
+    char resp[128], fmt[16] = "";
     long long m = 0;
 
     if (!svc_cmd(resp, sizeof(resp), "FETCH_POST_FILE %s %s %s -\n",
                  post->community, post->bbs_header->filename, path))
         return 0;
-    sscanf(resp, "OK %lld", &m);
+    sscanf(resp, "OK %lld %*d %15s", &m, fmt);
     *modified = (int64_t)m;
+    if (format)
+        *format = strcmp(fmt, "markdown") == 0 ? BOF_BODY_FORMAT_MARKDOWN :
+            BOF_BODY_FORMAT_BBS;
     return 1;
+}
+
+static int
+fetch_body(const bof_post_ref_t *post, const char *path, int64_t *modified)
+{
+    return fetch_body_as(post, path, modified, NULL);
 }
 
 // Sends the file at path as the new body of a post (EDIT_POST_FILE), if
@@ -421,12 +432,14 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     char sig[WRAPMARGIN * 3], sig_hex[2 * 3 * sizeof(sig) + 1];
     char author_svc[sizeof(fh->owner) * 4];
     char *title, *body;
-    const char *author;
+    const char *author, *sig_from = req->bbs_from;
     uint64_t author_uid;
     int money, ok, made = 0;
+    int markdown = req->bbs_body_format == BOF_BODY_FORMAT_MARKDOWN;
 
     if (!req->community || !req->bbs_dir || !req->bbs_header ||
-        (req->bbs_content_path && req->body))
+        (req->bbs_content_path && req->body) ||
+        (markdown && !req->body && !req->bbs_content_path))
         return BOF_ERR_INVALID_BODY_FIELD;
     // Aggregate boards that only list the posts of others (live ALLPOST)
     // have no posts of their own in nest.svc.
@@ -442,7 +455,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     }
     setdirpath(path, req->bbs_dir, fh->filename);
     // The body alone (a Lemmy client): written as a post of the BBS aside.
-    if (req->body) {
+    if (req->body && !markdown) {
         snprintf(tmp, sizeof(tmp), "%s.body%d", path, (int)getpid());
         if (bof_files_write_post(tmp, fh->owner, req->bbs_nickname,
                                  req->community, fh->title, time4(NULL),
@@ -454,8 +467,10 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         }
     }
     title = to_svc(fh->title);
-    body = file_to_svc(*tmp ? tmp : req->bbs_content_path ?
-                       req->bbs_content_path : path);
+    // Markdown goes as it is: nest.svc renders it into the file.
+    body = markdown && req->body ? to_svc(req->body) :
+        file_to_svc(*tmp ? tmp : req->bbs_content_path ?
+                    req->bbs_content_path : path);
     if (!title || !body) {
         free(title);
         free(body);
@@ -476,14 +491,17 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     money = (fh->filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
         0 : fh->multi.money;
     // The site signature, kept apart from the content by nest.svc.
-    if (bof_bbs_format_site_sig(sig, sizeof(sig), req->bbs_from,
+    if (markdown && !sig_from && actor)
+        sig_from = actor->from;
+    if (bof_bbs_format_site_sig(sig, sizeof(sig), sig_from,
                                 req->bbs_url) < 0)
         sig[0] = '\0';
     hex_word(sig_hex, sizeof(sig_hex), sig);
     snprintf(hdr, sizeof(hdr),
-             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s\n",
+             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s%s\n",
              req->community, fh->filename, author_svc, author_uid, fh->filemode,
-             money, (long)time(NULL), strlen(title), strlen(body), sig_hex);
+             money, (long)time(NULL), strlen(title), strlen(body), sig_hex,
+             markdown ? " markdown" : "");
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
     free(title);
@@ -508,7 +526,11 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     cache = *req;
     cache.bbs_header = &named;
     cache.body = NULL;
-    cache.bbs_content_path = *tmp ? tmp : req->bbs_content_path;
+    cache.bbs_body_format = BOF_BODY_FORMAT_BBS;
+    cache.bbs_content_path = markdown ? NULL :
+        *tmp ? tmp : req->bbs_content_path;
+    if (markdown && dashs(path) <= 0)
+        render(req->community, fh->filename, path);
     if (dashs(path) > 0)
         cache.bbs_content_path = NULL;
     bof_error_t err = bof_fs_create_post(NULL, actor, &cache, out);
@@ -736,8 +758,10 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             return BOF_ERR_COULDNT_UPDATE_POST;
     }
 
-    if (req->bbs_body_path) {
-        char *title = to_svc(name), *body = file_to_svc(req->bbs_body_path);
+    if (req->bbs_body_path || req->body) {
+        // nest.svc keeps the format (a Markdown body stays Markdown).
+        char *title = to_svc(name), *body = req->body ? to_svc(req->body) :
+            file_to_svc(req->bbs_body_path);
         long long m = 0;
         unsigned rev = 0;
         int64_t expected = req->bbs_body_version ?
@@ -752,10 +776,12 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         char mark[2 * 3 * STRLEN + 1];
         hex_word(mark, sizeof(mark), req->bbs_edit_mark);
         snprintf(hdr, sizeof(hdr), "EDIT_POST_FILE %s %s %s %" PRIu64
-                 " %lld %zu %zu %s\n", post->community, fh->filename,
+                 " %lld %zu %zu %s%s\n", post->community, fh->filename,
                  editor_name(actor, fh), uid(actor),
                  (long long)expected, strlen(title),
-                 strlen(body), mark);
+                 strlen(body), mark, !req->bbs_body_format ? "" :
+                 *req->bbs_body_format == BOF_BODY_FORMAT_MARKDOWN ?
+                 " markdown" : " bbs");
         svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)), resp,
                sizeof(resp));
         free(title);
@@ -769,7 +795,8 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             // file of the edit stays, as with the files backend.
             goto failed;
         }
-        unlink(req->bbs_body_path);
+        if (req->bbs_body_path)
+            unlink(req->bbs_body_path);
         if (out)
             out->bbs_body_saved = 1;
         post_path(path, post);
@@ -796,6 +823,8 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // The record in the cache.
     rec = *req;
     rec.bbs_body_path = NULL;
+    rec.body = NULL;
+    rec.bbs_body_format = NULL;
     rec.bbs_modified = modified;
     err = bof_fs_edit_post(NULL, actor, &rec, &res);
     if (err != BOF_OK) {
@@ -1842,6 +1871,39 @@ nest_remove_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 // --------------------------------------------------------------------------
 // Reads
 
+bof_error_t
+bof_bbs_render_markdown(const char *mb_text, char **out_mb)
+{
+    char hdr[64], *src, *r, *text, *out;
+    size_t sz;
+    int ok;
+
+    if (!mb_text || !out_mb)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    *out_mb = NULL;
+    if (!(src = to_svc(mb_text)))
+        return BOF_ERR_UNKNOWN;
+    snprintf(hdr, sizeof(hdr), "RENDER_MARKDOWN %zu\n", strlen(src));
+    r = svc_call(hdr, src, strlen(src), NULL, 0);
+    free(src);
+    if (!r)
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+    ok = strncmp(r, "OK ", 3) == 0 && (text = strchr(r, '\n'));
+    if (!ok) {
+        free(r);
+        return BOF_ERR_INVALID_BODY_FIELD;
+    }
+    // Big5 takes no more bytes than UTF-8.
+    sz = strlen(++text) + 1;
+    if ((out = malloc(sz)))
+        SERVICE_TO_MB(text, out, sz);
+    free(r);
+    if (!out)
+        return BOF_ERR_UNKNOWN;
+    *out_mb = out;
+    return BOF_OK;
+}
+
 static bof_error_t
 nest_get_post_body(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
                  const char *dest_path, bof_post_version_t *ver)
@@ -1850,7 +1912,7 @@ nest_get_post_body(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
 
     if (!valid(post) || !dest_path || !ver)
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (!fetch_body(post, dest_path, &modified))
+    if (!fetch_body_as(post, dest_path, &modified, &ver->bbs_body_format))
         return BOF_ERR_COULDNT_FIND_POST;
     // The version is the time of the content in nest.svc.
     ver->size = 0;

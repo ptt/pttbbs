@@ -920,16 +920,31 @@ bof_error_t bof_bbs_find_post(const bof_post_key_t *key,
  * version checks that those bytes are still there, and keeps the lines
  * appended after them meanwhile (the files backend without
  * CONFIG_EDITPOST_SMARTMERGE fails with couldnt_update_post instead). */
+/* BBS: the format of a body (bbs_body_format of nest.svc's Lemmy API):
+ * the text the BBS shows, or Markdown (what Lemmy bodies always are). */
+typedef enum bof_body_format_t {
+    BOF_BODY_FORMAT_BBS = 0,
+    BOF_BODY_FORMAT_MARKDOWN = 1,
+} bof_body_format_t;
+
 typedef struct bof_post_version_t {
     int64_t size;
     uint64_t hash;
+    bof_body_format_t bbs_body_format;  /* of the body read (not compared) */
 } bof_post_version_t;
 
 /* The body of a post (post.body of Lemmy's GetPost) copied to dest_path,
- * e.g. for editing, and its version. Errors: couldnt_find_post. */
+ * e.g. for editing, and its version (and format: a Markdown body is its
+ * source). Errors: couldnt_find_post. */
 bof_error_t bof_bbs_get_post_body(const bof_post_ref_t *post,
                                   const char *dest_path,
                                   bof_post_version_t *ver);
+
+/* BBS: mb_text (Markdown, in the memory encoding) as the BBS shows the
+ * body of a Markdown post, rendered by nest.svc; *out_mb (to free()) in
+ * the memory encoding. For previews. Errors: bbs_storage_not_supported
+ * (nest.svc cannot be reached), invalid_body_field. */
+bof_error_t bof_bbs_render_markdown(const char *mb_text, char **out_mb);
 
 /* Lemmy's DeletePost: the creator deletes the post. For an actor with a
  * person, only its creator may (no_post_edit_allowed otherwise, as Lemmy
@@ -1018,6 +1033,15 @@ typedef struct bof_create_post_t {
      * them. Lemmy has neither (nor keeps IPs). */
     const char *bbs_from;
     const char *bbs_url;
+    /* BBS: the format of the content. BOF_BODY_FORMAT_MARKDOWN: body is
+     * Markdown in the memory encoding (UTF-8 in UTF-8 builds), or
+     * bbs_content_path a file of it in the encoding of the files (header
+     * lines of the BBS at its start are dropped), kept as Markdown by
+     * nest.svc, which writes what the BBS shows of it (a header and the
+     * text in color) as the file; bbs_from (or the actor's from) goes to
+     * the site signature. The files backend has no Markdown
+     * (bbs_storage_not_supported). */
+    bof_body_format_t bbs_body_format;
 } bof_create_post_t;
 
 /* What changing a post gives back (Lemmy's PostResponse has the post view;
@@ -1329,6 +1353,14 @@ typedef struct bof_edit_post_t {
      * nothing changes (couldnt_update_post) and the file stays. */
     const char *bbs_body_path;
     const bof_post_version_t *bbs_body_version;
+    /* Or the body in memory (the memory encoding: UTF-8 in UTF-8 builds),
+     * for API clients; not with bbs_body_path. A Markdown post stays
+     * Markdown. bbs_body_version NULL: saved over whatever is there
+     * (Lemmy's EditPost has no version). */
+    const char *body;
+    /* BBS: the new format of the body (given with one); NULL keeps it.
+     * Markdown drops the header lines of the BBS, BBS text gets them. */
+    const bof_body_format_t *bbs_body_format;
     /* BBS, for sysops and the editor: NULL or 0 leaves them unchanged. */
     int64_t bbs_modified;      /* when the content was last changed (with a
                                 * body: 0 for when it is saved) */
