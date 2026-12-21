@@ -81,7 +81,7 @@ func (s *Server) reportLine(r storage.Report) string {
 	return fmt.Sprintf("%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\n",
 		r.Type, r.ID, r.Published, r.Updated, b2i(r.Resolved), r.Floor, b2i(r.ViolatesInstanceRules), r.Size, r.Hash,
 		tsvField(r.CreatorName), tsvField(r.ResolverName), tsvField(s.storage.Communities().Name(r.CommunityID)),
-		tsvField(r.PostFile), tsvField(r.OriginalPostName), tsvField(r.OriginalCommentText), tsvField(r.Reason),
+		tsvField(r.PostFile), tsvField(r.OriginalPostName), tsvField(r.OriginalCommentText), escapeLines(r.Reason),
 		r.LineFrom, r.LineTo, escapeLines(r.OriginalPostBody))
 }
 

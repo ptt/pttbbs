@@ -2696,6 +2696,7 @@ parse_report(char *line, bof_report_t *r)
     SERVICE_TO_MB(f[13], r->original_post_name, sizeof(r->original_post_name));
     SERVICE_TO_MB(f[14], r->original_comment_text,
                   sizeof(r->original_comment_text));
+    unescape_lines(f[15]);
     SERVICE_TO_MB(f[15], r->reason, sizeof(r->reason));
     if (n == 19) {
         r->bbs_line_from = atoi(f[16]);
