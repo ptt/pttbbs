@@ -495,6 +495,12 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
 	q := storage.PostQuery{Sort: sortType, Limit: limit, Offset: offset}
+	// Limit Hot/Active to a 30-day active window so old archived posts stay
+	// accessible via New/Old/GetPost without affecting hot rankings.
+	if r.Sort == "Hot" || r.Sort == "Active" || r.Sort == "TopMonth" {
+		q.Sort = storage.SortTopAll
+		q.Since = time.Now().Add(-30 * 24 * time.Hour).Unix()
+	}
 
 	reg := s.Storage.Communities()
 	communities := map[int64]model.Community{}

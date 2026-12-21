@@ -380,6 +380,10 @@ func initSQLiteSchema(db sqlExecer) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_id ON posts(community_id, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_del ON posts(community_id, deleted, removed, id DESC);
+	CREATE INDEX IF NOT EXISTS idx_posts_comm_bottom ON posts(community_id, id DESC) WHERE deleted = 0 AND removed = 0 AND (filemode & 8) != 0;
+	CREATE INDEX IF NOT EXISTS idx_posts_comm_created ON posts(community_id, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
+	CREATE INDEX IF NOT EXISTS idx_posts_comm_score ON posts(community_id, (upvotes - downvotes) DESC, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
+	CREATE INDEX IF NOT EXISTS idx_posts_comm_comments ON posts(community_id, num_comments DESC, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_comm_file ON posts(community_id, post_file);
 	CREATE INDEX IF NOT EXISTS idx_posts_creator ON posts(creator_name);
 	CREATE INDEX IF NOT EXISTS idx_posts_parent_id ON posts(parent_id);

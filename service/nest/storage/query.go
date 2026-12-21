@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"database/sql"
 	"fmt"
 	"regexp"
 	"sort"
@@ -212,17 +213,88 @@ func (q PostQuery) where() (string, []any) {
 
 // QueryPosts lists the posts that q selects.
 func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
+	if q.Limit <= 0 {
+		q.Limit = 20
+	}
+	e.FlushDirtyDeltas()
+	// Query pinned posts via idx_posts_comm_bottom so the main query avoids
+	// computing (filemode & 8) != 0 DESC in ORDER BY and hits its index.
+	if q.FeaturedFirst && len(q.CommunityIDs) == 1 && !q.ShowRemoved &&
+		q.CreatorName == "" && q.titleLike == "" {
+		pinned, err := e.queryPinned(q.CommunityIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		pinnedIDs := make(map[uint64]bool, len(pinned))
+		for _, p := range pinned {
+			pinnedIDs[p.ID] = true
+		}
+		off := max(q.Offset, 0)
+		if off < len(pinned) {
+			head := pinned[off:min(len(pinned), off+q.Limit)]
+			rem := q.Limit - len(head)
+			if rem == 0 {
+				return head, nil
+			}
+			nq := q
+			nq.FeaturedFirst = false
+			nq.Offset = 0
+			nq.Limit = rem + len(pinned)
+			rest, err := e.queryPostsRaw(nq)
+			if err != nil {
+				return nil, err
+			}
+			out := append([]*model.Post(nil), head...)
+			for _, p := range rest {
+				if !pinnedIDs[p.ID] {
+					out = append(out, p)
+					if len(out) >= q.Limit {
+						break
+					}
+				}
+			}
+			return out, nil
+		}
+		nq := q
+		nq.FeaturedFirst = false
+		nq.Offset = off - len(pinned)
+		nq.Limit = q.Limit + len(pinned)
+		rest, err := e.queryPostsRaw(nq)
+		if err != nil {
+			return nil, err
+		}
+		var out []*model.Post
+		for _, p := range rest {
+			if !pinnedIDs[p.ID] {
+				out = append(out, p)
+				if len(out) >= q.Limit {
+					break
+				}
+			}
+		}
+		return out, nil
+	}
+	return e.queryPostsRaw(q)
+}
+
+func (e *Engine) queryPinned(communityID int64) ([]*model.Post, error) {
+	rows, err := e.metaDB.Query(fmt.Sprintf(`
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		FROM posts WHERE community_id = ? AND deleted = 0 AND removed = 0 AND (filemode & %d) != 0 ORDER BY id DESC LIMIT 50`, model.FileBottom), communityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return e.scanPosts(rows)
+}
+
+func (e *Engine) queryPostsRaw(q PostQuery) ([]*model.Post, error) {
 	order, _, err := q.postOrder()
 	if err != nil {
 		return nil, err
 	}
-	if q.Limit <= 0 {
-		q.Limit = 20
-	}
 	where, args := q.where()
 	args = append(args, q.Limit, max(q.Offset, 0))
-
-	e.FlushDirtyDeltas()
 	rows, err := e.metaDB.Query(`
 		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
@@ -230,6 +302,10 @@ func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	return e.scanPosts(rows)
+}
+
+func (e *Engine) scanPosts(rows *sql.Rows) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
