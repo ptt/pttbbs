@@ -17,7 +17,8 @@
 // There is no user (no auth) yet, so it only serves what every visitor of
 // the BBS may read: communities that are hidden (BRD_HIDE) or need a
 // permission to read are treated as not existing, and so are their posts
-// and comments. Lemmy fields about the user (my_vote, saved, read, ...)
+// and comments; unless the request says bbs_all, for a gateway that checks
+// BoF's rules for its user itself. Lemmy fields about the user (my_vote, saved, read, ...)
 // have their default values.
 package lemmy
 
@@ -266,10 +267,13 @@ func (s *Service) url(kind string, id int64) string {
 	return fmt.Sprintf("%s/%s/%d", s.SiteURL, kind, id)
 }
 
-// community returns the community id if it may be served.
-func (s *Service) community(id int64) (model.Community, bool) {
+// community returns the community id if it may be served: to anyone,
+// or, with all (bbs_all of a request), whatever the caller has checked
+// that its user may read (a gateway with BoF's rules), hidden boards and
+// boards with a reading level too.
+func (s *Service) community(id int64, all bool) (model.Community, bool) {
 	c, ok := s.Storage.Communities().Get(id)
-	if !ok || c.DeletedOrRemoved() || c.Hidden || c.Level != 0 {
+	if !ok || c.DeletedOrRemoved() || (!all && (c.Hidden || c.Level != 0)) {
 		return model.Community{}, false
 	}
 	return c, true
@@ -412,7 +416,7 @@ func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community)
 }
 
 // post returns the post id with its community, if it may be served.
-func (s *Service) post(id int64) (*model.Post, model.Community, error) {
+func (s *Service) post(id int64, all bool) (*model.Post, model.Community, error) {
 	if id <= 0 {
 		return nil, model.Community{}, ErrCouldntFindPost
 	}
@@ -420,7 +424,7 @@ func (s *Service) post(id int64) (*model.Post, model.Community, error) {
 	if err != nil || p == nil {
 		return nil, model.Community{}, ErrCouldntFindPost
 	}
-	c, ok := s.community(p.CommunityID)
+	c, ok := s.community(p.CommunityID, all)
 	if !ok {
 		return nil, model.Community{}, ErrCouldntFindPost
 	}
@@ -438,6 +442,10 @@ type GetPosts struct {
 	Limit         int    `json:"limit,omitempty"`
 	CommunityID   int64  `json:"community_id,omitempty"`
 	CommunityName string `json:"community_name,omitempty"`
+	// BBS: the caller has checked who may read (see community()); without
+	// a community, bbs_community_names limits the listing to those.
+	BBSAll            bool     `json:"bbs_all,omitempty"`
+	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
 }
 
 // GetPostsResponse is Lemmy's GetPostsResponse.
@@ -480,17 +488,29 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 				return nil, ErrCouldntFindCommun
 			}
 		}
-		c, ok := s.community(id)
+		c, ok := s.community(id, r.BBSAll)
 		if !ok {
 			return nil, ErrCouldntFindCommun
 		}
 		communities[id] = c
 		q.CommunityIDs = []int64{id}
 		q.FeaturedFirst = true
+	case r.BBSAll && len(r.BBSCommunityNames) > 0:
+		for _, name := range r.BBSCommunityNames {
+			if id, ok := reg.Lookup(name); ok {
+				if c, ok := s.community(id, true); ok {
+					communities[c.ID] = c
+					q.CommunityIDs = append(q.CommunityIDs, c.ID)
+				}
+			}
+		}
+		if len(q.CommunityIDs) == 0 {
+			return &GetPostsResponse{Posts: []PostView{}}, nil
+		}
 	default:
 		// Every community that may be served.
 		for _, c := range reg.List() {
-			if c, ok := s.community(c.ID); ok {
+			if c, ok := s.community(c.ID, false); ok {
 				communities[c.ID] = c
 				q.CommunityIDs = append(q.CommunityIDs, c.ID)
 			}
@@ -515,6 +535,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 type GetPost struct {
 	ID        int64 `json:"id,omitempty"`
 	CommentID int64 `json:"comment_id,omitempty"`
+	BBSAll    bool  `json:"bbs_all,omitempty"` // as in GetPosts
 }
 
 // GetPostResponse is Lemmy's GetPostResponse (without community_view and
@@ -533,7 +554,7 @@ func (s *Service) GetPost(r GetPost) (*GetPostResponse, error) {
 		}
 		id = int64(cm.PostID)
 	}
-	p, c, err := s.post(id)
+	p, c, err := s.post(id, r.BBSAll)
 	if err != nil {
 		return nil, err
 	}
@@ -547,6 +568,7 @@ type GetComments struct {
 	Sort   string `json:"sort,omitempty"`
 	Page   int    `json:"page,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
+	BBSAll bool   `json:"bbs_all,omitempty"` // as in GetPosts
 }
 
 // GetCommentsResponse is Lemmy's GetCommentsResponse.
@@ -555,7 +577,7 @@ type GetCommentsResponse struct {
 }
 
 func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
-	p, c, err := s.post(r.PostID)
+	p, c, err := s.post(r.PostID, r.BBSAll)
 	if err != nil {
 		return nil, err
 	}
@@ -594,7 +616,8 @@ func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
 
 // GetComment is Lemmy's GetComment (GET /api/v3/comment).
 type GetComment struct {
-	ID int64 `json:"id"`
+	ID     int64 `json:"id"`
+	BBSAll bool  `json:"bbs_all,omitempty"` // as in GetPosts
 }
 
 // CommentResponse is Lemmy's CommentResponse.
@@ -613,7 +636,7 @@ func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
 		}
 		return nil, err
 	}
-	p, c, err := s.post(int64(cm.PostID))
+	p, c, err := s.post(int64(cm.PostID), r.BBSAll)
 	if err != nil {
 		return nil, ErrCouldntFindCommen
 	}

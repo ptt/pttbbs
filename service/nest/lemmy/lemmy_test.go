@@ -192,3 +192,39 @@ func TestHandle(t *testing.T) {
 		t.Fatalf("unknown method = %v", err)
 	}
 }
+
+// A gateway that checks who may read (bbs_all) is served hidden boards.
+func TestBBSAll(t *testing.T) {
+	e, s := openTest(t)
+	reg := e.Communities()
+	for _, c := range []*model.Community{
+		{Name: "Board", Title: "a board"},
+		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
+	} {
+		c.Derive()
+		if _, err := reg.Upsert(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice := model.MakePersonID(7, 1600000000)
+	mustPost(t, e, "Board", "M.1000.A.001", "open", 1000, alice)
+	secret := mustPost(t, e, "Secret", "M.2000.A.001", "secret", 2000, alice)
+
+	if _, err := s.GetPost(GetPost{ID: int64(secret.ID)}); err == nil {
+		t.Fatal("GetPost served a hidden board without bbs_all")
+	}
+	if r, err := s.GetPost(GetPost{ID: int64(secret.ID), BBSAll: true}); err != nil || r.PostView.Post.Name != "secret" {
+		t.Fatalf("GetPost(bbs_all) = %+v, %v", r, err)
+	}
+	if _, err := s.GetComments(GetComments{PostID: int64(secret.ID), BBSAll: true}); err != nil {
+		t.Fatalf("GetComments(bbs_all): %v", err)
+	}
+	r, err := s.GetPosts(GetPosts{BBSAll: true, BBSCommunityNames: []string{"Secret"}})
+	if err != nil || len(r.Posts) != 1 || r.Posts[0].Post.Name != "secret" {
+		t.Fatalf("GetPosts(bbs_community_names) = %+v, %v", r, err)
+	}
+	r, err = s.GetPosts(GetPosts{})
+	if err != nil || len(r.Posts) != 1 || r.Posts[0].Post.Name != "open" {
+		t.Fatalf("GetPosts() = %+v, %v", r, err)
+	}
+}
