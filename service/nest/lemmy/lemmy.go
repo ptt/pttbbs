@@ -93,6 +93,16 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.CreateCommentLike(r)
 		}
+	case "FollowCommunity":
+		var r FollowCommunity
+		if err = decode(req, &r); err == nil {
+			resp, err = s.FollowCommunity(r)
+		}
+	case "GetFollowedCommunities":
+		var r GetFollowedCommunities
+		if err = decode(req, &r); err == nil {
+			resp, err = s.GetFollowedCommunities(r)
+		}
 	default:
 		return nil, ErrUnknownMethod
 	}
@@ -731,4 +741,68 @@ func (s *Service) CreateCommentLike(r CreateCommentLike) (*CommentResponse, erro
 	}
 	votes := model.CommentVoteCounts{Upvotes: up, Downvotes: down, MyVote: mv}
 	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votes)}, nil
+}
+
+// FollowCommunity is Lemmy's FollowCommunity (POST /api/v3/community/follow).
+type FollowCommunity struct {
+	PersonID      int64  `json:"person_id"`
+	CommunityID   int64  `json:"community_id,omitempty"`
+	CommunityName string `json:"community_name,omitempty"`
+	Follow        bool   `json:"follow"`
+	BBSAll        bool   `json:"bbs_all,omitempty"`
+}
+
+type CommunityResponse struct {
+	Community  Community `json:"community"`
+	Subscribed string    `json:"subscribed"`
+}
+
+func (s *Service) FollowCommunity(r FollowCommunity) (*CommunityResponse, error) {
+	if r.PersonID <= 0 {
+		return nil, ErrBadRequest
+	}
+	reg := s.Storage.Communities()
+	id := r.CommunityID
+	if id == 0 && r.CommunityName != "" {
+		id, _ = reg.Lookup(r.CommunityName)
+	}
+	c, ok := s.community(id, r.BBSAll)
+	if !ok {
+		return nil, ErrCouldntFindCommun
+	}
+	if err := reg.Follow(r.PersonID, id, r.Follow, time.Now().Unix()); err != nil {
+		return nil, err
+	}
+	sub := "NotSubscribed"
+	if r.Follow {
+		sub = "Subscribed"
+	}
+	return &CommunityResponse{Community: s.communityView(c), Subscribed: sub}, nil
+}
+
+type GetFollowedCommunities struct {
+	PersonID int64 `json:"person_id"`
+	BBSAll   bool  `json:"bbs_all,omitempty"`
+}
+
+type GetFollowedCommunitiesResponse struct {
+	Communities []Community `json:"communities"`
+}
+
+func (s *Service) GetFollowedCommunities(r GetFollowedCommunities) (*GetFollowedCommunitiesResponse, error) {
+	if r.PersonID <= 0 {
+		return &GetFollowedCommunitiesResponse{Communities: []Community{}}, nil
+	}
+	reg := s.Storage.Communities()
+	ids, err := reg.ListFollows(r.PersonID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Community, 0, len(ids))
+	for _, id := range ids {
+		if c, ok := s.community(id, r.BBSAll); ok {
+			out = append(out, s.communityView(c))
+		}
+	}
+	return &GetFollowedCommunitiesResponse{Communities: out}, nil
 }

@@ -121,6 +121,15 @@ const communitySchema = `
 		published INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (group_bid, target_bid)
 	);
+
+	CREATE TABLE IF NOT EXISTS community_follow (
+		person_id INTEGER NOT NULL,
+		community_id INTEGER NOT NULL,
+		published INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (person_id, community_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_community_follow_person
+		ON community_follow(person_id, published DESC);
 `
 
 const communityColumns = `id, name, title, description, category, flags, bid, group_bid, group_name,
@@ -799,4 +808,43 @@ func (r *CommunityRegistry) ListLinks() ([]CommunityLink, error) {
 		list = append(list, l)
 	}
 	return list, rows.Err()
+}
+
+// Follow records or removes a person's follow on a community.
+func (r *CommunityRegistry) Follow(personID, communityID int64, follow bool, now int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if follow {
+		_, err := r.db.Exec(
+			`INSERT INTO community_follow (person_id, community_id, published) VALUES (?, ?, ?)
+			 ON CONFLICT(person_id, community_id) DO UPDATE SET published = excluded.published`,
+			personID, communityID, now,
+		)
+		return err
+	}
+	_, err := r.db.Exec(`DELETE FROM community_follow WHERE person_id = ? AND community_id = ?`, personID, communityID)
+	return err
+}
+
+// ListFollows returns community IDs followed by personID, newest first.
+func (r *CommunityRegistry) ListFollows(personID int64) ([]int64, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rows, err := r.db.Query(
+		`SELECT community_id FROM community_follow WHERE person_id = ? ORDER BY published DESC`,
+		personID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
