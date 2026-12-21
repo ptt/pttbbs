@@ -616,6 +616,9 @@ func run() int {
 	case "repair":
 		return repair(args[1:])
 
+	case "repair-names":
+		return repairNames(args[1:])
+
 	case "overwrite-content":
 		pos, opts := splitOpts(args[1:])
 		if len(pos) != 2 {
@@ -1849,6 +1852,8 @@ Usage:
   nest.ctl repair [-n] [-comments] [-community A,B] [-strip-nul] [-match RE] [-filter CMD]
                                             (fixes the text of posts, as overwrite-content: no revision,
                                              no modlog, times kept; -filter: a program, see the RUNBOOK)
+  nest.ctl repair-names [-n] [-comments]   (creator names kept in Big5 by older BoF, to UTF-8; online,
+                                            safe to run again; -comments: scans every comment, slow)
   nest.ctl overwrite-content <post> <file|-> [-touch] [-big5]   (replaces the content: no revision, no modlog; -touch moves modified)
   nest.ctl render <post> [output] [--legacy-format]
   nest.ctl render-community <community>|--all [output_dir|boards|cache] [--legacy-format] [--jobs N]

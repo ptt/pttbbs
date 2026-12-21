@@ -507,6 +507,7 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 		p.Modified = p.CreatedAt
 	}
 	p.Title = model.HeaderValue(p.Title)
+	p.CreatorName = model.ServiceName(p.CreatorName)
 	if err := e.resolveCommunity(p); err != nil {
 		return nil, err
 	}
@@ -1320,6 +1321,7 @@ func (e *Engine) GetOriginPost(targetCommunity, targetPostFile string) (*model.P
 // Consecutive comments by the same author without intervening comments within 3 minutes (< 180s)
 // are automatically merged into the same comment floor.
 func (e *Engine) AddComment(c *model.Comment) (added *model.Comment, err error) {
+	c.CreatorName = model.ServiceName(c.CreatorName)
 	if c.CreatedAt == 0 {
 		c.CreatedAt = time.Now().Unix()
 	}

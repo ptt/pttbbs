@@ -202,6 +202,24 @@ nest.ctl repair -match '某種壞掉的樣子' -filter "$BBSHOME/bin/fix.py"   #
   `service/gem/examples/filter.py`），只是 `GEM_ENCODING` 是 `utf8`、回傳也要是 UTF-8；
   filter 由 nest.svc 執行。
 
+### 作者名稱是 Big5（repair-names）
+
+舊版 BoF 把系統發文者（`[Ptt警察局]`、`[馬路探子]` 等）的名字照 .DIR 的 Big5 送進
+nest.svc，Lemmy API 就顯示成亂碼（U+FFFD），person 表也多出一份 Big5 名字的人。
+更新 BoF（mbbsd、gateway）之後跑一次：
+
+```
+nest.ctl repair-names -n          # 只算有幾筆
+nest.ctl repair-names             # 文章、轉錄、person
+nest.ctl repair-names -comments   # 連推文也掃（要讀整個 comments.pebble，很慢）
+```
+
+- 不是 UTF-8 的名字當 Big5-UAO 轉成 UTF-8：meta.sqlite3 與 Pebble 的紀錄（文章、
+  轉錄、轉錄來源；`-comments` 加上推文與推文作者索引）都改。Big5 名字的 person 刪掉，
+  顯示時再以 UTF-8 名字登記（person.svc 裡舊的 Big5 legacy person 留著不用）。
+- 由 nest.svc 做，站照開，可重跑；進度在 nest.svc 的 log。文章由 meta.sqlite3 找，
+  約 4,900 萬篇讀一遍不到一分鐘。新版 nest.svc 收到的名字也會先這樣轉。
+
 ## 站簽（發信站、文章網址、編輯）
 
 站簽存在 posts.pebble 裡文章的 meta（不在 meta.sqlite3，備份和 rebuild 都

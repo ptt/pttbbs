@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## fix(nest): Repair creator names kept in Big5
+
+**管理員：nest.svc 裡 Big5 的作者名稱轉成 UTF-8**
+
+舊版 BoF 把系統發文者（`[Ptt警察局]`、`[馬路探子]` 等）的名字以 Big5 送進 nest.svc，
+Lemmy API 會顯示成亂碼。更新 mbbsd（與 bof-gateway）、nest.svc 並重新啟動後，站照開執行一次：
+
+```bash
+bin/nest.ctl repair-names
+```
+
+可重跑；詳見 `service/nest/RUNBOOK.md` 的「作者名稱是 Big5」（推文另有 `-comments`，很慢）。
+
+---
 ## util: Rename toplazyBM to check_inactive_bm
 
 **管理員：`toplazyBM` 改名為 `check_inactive_bm`**

@@ -98,6 +98,8 @@ type Storage interface {
 	SetPostContent(postID uint64, content string) error
 	OverwritePostContent(postID uint64, content string, touch bool) (*model.Post, error)
 	Repair(o RepairOptions) (RepairStats, error)
+	// RepairNames fixes creator names that are not UTF-8 (repairnames.go).
+	RepairNames(o RepairNamesOptions) (RepairNamesStats, error)
 	RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error)
 	RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error)
 	RenderCommunity(opts RenderCommunityOptions) (int, error)

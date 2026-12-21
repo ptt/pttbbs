@@ -153,7 +153,7 @@ func addCrosspost(set engineSet, srcCommunity, srcPostFile, targetCommunity, tar
 	if err != nil {
 		return nil, 0, err
 	}
-	return root.eng.addCrosspostAt(root.id, targetCommunity, targetPostFile, creatorName, creatorID, createdAt, exempt)
+	return root.eng.addCrosspostAt(root.id, targetCommunity, targetPostFile, model.ServiceName(creatorName), creatorID, createdAt, exempt)
 }
 
 // crosspostFamily returns the boards that the copies under root are in,

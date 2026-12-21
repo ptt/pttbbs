@@ -53,3 +53,31 @@ func repair(args []string) int {
 	fmt.Printf("%s (%v)\n", strings.TrimPrefix(resp, "OK "), time.Since(start).Round(time.Second))
 	return 0
 }
+
+// repairNames: nest.ctl repair-names [-n] [-comments], done by nest.svc
+// (REPAIR_NAMES).
+func repairNames(args []string) int {
+	fs := flag.NewFlagSet("repair-names", flag.ContinueOnError)
+	dry := fs.Bool("n", false, "only count what would change")
+	comments := fs.Bool("comments", false, "scan every comment too (slow)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "Usage: nest.ctl repair-names [-n] [-comments]")
+		return 2
+	}
+	b := func(v bool) int {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	start := time.Now()
+	resp, _, err := sendCmd(fmt.Sprintf("REPAIR_NAMES %d %d\n", b(*dry), b(*comments)), nil)
+	if err != nil {
+		return fail("repair-names failed: %v", err)
+	}
+	if !strings.HasPrefix(resp, "OK") {
+		return fail("repair-names failed: %s", resp)
+	}
+	fmt.Printf("%s (%v)\n", strings.TrimPrefix(resp, "OK "), time.Since(start).Round(time.Second))
+	return 0
+}

@@ -7,8 +7,20 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 )
+
+// ServiceName returns name in UTF-8, as nest.svc keeps names. One that is
+// not (the Big5 owner of a system post, e.g. "[Ptt警察局]", as older BoF
+// sent it) is taken as Big5-UAO.
+func ServiceName(name string) string {
+	if utf8.ValidString(name) {
+		return name
+	}
+	return strings.TrimSpace(Codec(true).ImportText([]byte(name)))
+}
 
 // PersonID identifies a user (a Lemmy person) for real. It is the person ID
 // of person.svc (userec_t.person_id) with the top bit set (personTag):

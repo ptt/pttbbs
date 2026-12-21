@@ -285,7 +285,7 @@ func (r *CommunityRegistry) refreshPersonLocked(p *model.Person, now int64) {
 // registering it if it is new. With user 0, it is the legacy person named
 // name (an account that cannot be told any more).
 func (r *CommunityRegistry) Person(user model.PersonID, name string) (model.Person, error) {
-	name = strings.TrimSpace(name)
+	name = strings.TrimSpace(model.ServiceName(name))
 	t := &r.persons
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -339,7 +339,7 @@ func (r *CommunityRegistry) Person(user model.PersonID, name string) (model.Pers
 // nickname, registering it (as anon<id>) if it is new. It is not linked to
 // any account.
 func (r *CommunityRegistry) AnonymousPerson(nickname string) (model.Person, error) {
-	nickname = strings.TrimSpace(nickname)
+	nickname = strings.TrimSpace(model.ServiceName(nickname))
 	t := &r.persons
 	t.mu.Lock()
 	defer t.mu.Unlock()

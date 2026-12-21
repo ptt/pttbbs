@@ -1618,6 +1618,24 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 		conn.Write([]byte(fmt.Sprintf("OK %s\n", st)))
 
+	case "REPAIR_NAMES":
+		// REPAIR_NAMES <dry:0|1> <comments:0|1> -> OK <stats>
+		// Creator names that are not UTF-8 decoded as Big5
+		// (storage.RepairNames, repairnames.go); the log tells how far.
+		if len(parts) < 3 {
+			conn.Write([]byte("ERR invalid arguments for REPAIR_NAMES\n"))
+			return
+		}
+		st, err := s.storage.RepairNames(storage.RepairNamesOptions{
+			DryRun: parts[1] == "1", Comments: parts[2] == "1", Ctx: s.ctx,
+			Progress: func(msg string) { log.Printf("[nest.svc] repair-names: %s", msg) },
+		})
+		if err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR %v (%s)\n", err, st)))
+			return
+		}
+		conn.Write([]byte(fmt.Sprintf("OK %s\n", st)))
+
 	case "SET_POST_CONTENT":
 		// SET_POST_CONTENT <post_id> <touch:0|1> <content_bytes>\n<content>
 		// Replaces the content (UTF-8) as is, for admins (nest.ctl
