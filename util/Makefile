@@ -2,7 +2,6 @@ SRCROOT ?= ..
 include $(SRCROOT)/pttbbs.mk
 
 CFLAGS   += -DPTTBBS_UTIL
-CXXFLAGS += -std=c++11
 
 BBSBASE := $(SRCROOT)/include/var.h
 
@@ -28,12 +27,7 @@ CPROG_WITH_UTIL := \
 	munin		useractive_munin	manscan	\
 	fhdr_checker	\
 	check_moderators	showboard	pollreport	\
-	checkgroups	\
-	$(END)
-
-# 下面是 C++ 的程式
-CPP_WITH_UTIL := \
-	mergedir2	buildir2    \
+	checkgroups	mergedir2	buildir2	\
 	$(END)
 
 # 下面這些程式, 會直接被 compile
@@ -50,11 +44,10 @@ SCRIPT_PROGS := \
 
 # 下面這些程式會被 install
 CPROG_WITH_UTIL_BUILD    := $(foreach p,$(CPROG_WITH_UTIL),$(if $(wildcard $(p).c),$(p)))
-CPP_WITH_UTIL_BUILD       := $(foreach p,$(CPP_WITH_UTIL),$(if $(wildcard $(p).cc),$(p)))
 CPROG_WITHOUT_UTIL_BUILD := $(foreach p,$(CPROG_WITHOUT_UTIL),$(if $(wildcard $(p).c),$(p)))
 SCRIPT_PROGS_BUILD       := $(foreach s,$(SCRIPT_PROGS),$(if $(wildcard $(s)),$(s)))
 
-COMPILED_PROGS := $(CPROG_WITH_UTIL_BUILD) $(CPROG_WITHOUT_UTIL_BUILD) $(CPP_WITH_UTIL_BUILD) shmctl
+COMPILED_PROGS := $(CPROG_WITH_UTIL_BUILD) $(CPROG_WITHOUT_UTIL_BUILD) shmctl
 
 PROGS := $(COMPILED_PROGS) $(SCRIPT_PROGS_BUILD)
 
@@ -79,9 +72,6 @@ all: $(BBSBASE) $(PROGS)
 
 $(CPROG_WITH_UTIL_BUILD) shmctl bbsmail: %: $(OBJDIR)/%.o $(UTIL_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
-
-$(CPP_WITH_UTIL_BUILD): %: $(OBJDIR)/%.o $(UTIL_OBJS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
 
 $(filter-out bbsmail,$(CPROG_WITHOUT_UTIL_BUILD)) bbsctl: %: $(OBJDIR)/%.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)

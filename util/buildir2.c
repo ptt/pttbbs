@@ -1,20 +1,14 @@
-#include <unordered_set>
-#include <vector>
-#include <string>
-extern "C" {
 #include "bbs.h"
-#include "getopt.h"
-}
 
 #define DEFAULT_POST_PREFIXES "MDSGH"
 
-static bool verbose = false;
+static int verbose = 0;
 static const char *accept_prefixes = DEFAULT_POST_PREFIXES;
 
 #define DETECT_OK (0)
 #define DETECT_FAILED (-1)
 
-int detect_header(fileheader_t *fhdr, const char *path)
+static int detect_header(fileheader_t *fhdr, const char *path)
 {
     const char *filename = strrchr(path, '/');
     if (filename == NULL)
@@ -92,35 +86,58 @@ int detect_header(fileheader_t *fhdr, const char *path)
     return DETECT_OK;
 }
 
-int dirselect(const struct dirent *dir)
+static int dirselect(const struct dirent *dir)
 {
     return strchr(accept_prefixes, dir->d_name[0]) && dir->d_name[1] == '.';
 }
 
-int mysort(const struct dirent **a, const struct dirent **b)
+static int mysort(const struct dirent **a, const struct dirent **b)
 {
     return time4_cmp(get_fhdr_stamp_ts((*a)->d_name),
                      get_fhdr_stamp_ts((*b)->d_name));
 }
 
-bool insert_filenames(
-	std::unordered_set<std::string>& index,
-	const std::string& dirpath)
+// The file names already in the .DIR files given (-i), sorted.
+static char (*indexed)[FNSIZE];
+static size_t nr_index, cap_index;
+
+static int cmp_name(const void *a, const void *b)
 {
-    int fd = open(dirpath.c_str(), O_RDONLY);
+    return strncmp((const char *)a, (const char *)b, FNSIZE);
+}
+
+static int insert_filenames(const char *dirpath)
+{
+    int fd = open(dirpath, O_RDONLY);
     if (fd < 0) {
 	perror("open");
-	return false;
+	return 0;
     }
 
-    int n = -1;
+    ssize_t n;
     fileheader_t fhdr;
     while ((n = read(fd, &fhdr, sizeof(fhdr))) == sizeof(fhdr)) {
-	index.insert(fhdr.filename);
+	if (nr_index == cap_index) {
+	    cap_index = cap_index ? cap_index * 2 : 4096;
+	    indexed = realloc(indexed, cap_index * sizeof(*indexed));
+	    if (!indexed) {
+		perror("realloc");
+		exit(1);
+	    }
+	}
+	strlcpy(indexed[nr_index++], fhdr.filename, FNSIZE);
     }
 
     close(fd);
     return n == 0;
+}
+
+static int is_indexed(const char *filename)
+{
+    char key[FNSIZE];
+    strlcpy(key, filename, sizeof(key));
+    return nr_index &&
+	bsearch(key, indexed, nr_index, sizeof(*indexed), cmp_name) != NULL;
 }
 
 static void usage(const char *progname)
@@ -150,9 +167,10 @@ static void die(const char *msg)
 
 int main(int argc, char **argv)
 {
-    std::string outdir, bdir;
-    std::vector<std::string> dirs;
+    const char *outdir = NULL, *bdir = NULL;
     time4_t ignore_before = 0;
+    char *end;
+    unsigned long t;
 
     if (argc <= 1) {
 	usage(argv[0]);
@@ -163,29 +181,35 @@ int main(int argc, char **argv)
     while ((opt = getopt(argc, argv, "vd:i:o:t:p:")) != -1) {
 	switch (opt) {
 	    case 'v':
-		verbose = true;
+		verbose = 1;
 		break;
 
 	    case 'd':
-		if (!bdir.empty())
+		if (bdir)
 		    die("-d can only be specified once.");
 		bdir = optarg;
 		break;
 
 	    case 'i':
-		dirs.push_back(optarg);
+		if (!insert_filenames(optarg)) {
+		    fprintf(stderr, "Failed to read DIR: %s\n", optarg);
+		    return 1;
+		}
 		break;
 
 	    case 'o':
-		if (!outdir.empty())
+		if (outdir)
 		    die("-o can only be specified once.");
 		outdir = optarg;
 		break;
 
 	    case 't':
-		ignore_before = get_fhdr_stamp_ts(optarg);
-		if (std::to_string(ignore_before) != optarg)
+		errno = 0;
+		t = strtoul(optarg, &end, 10);
+		if (!isdigit((unsigned char)optarg[0]) || *end || errno ||
+		    t > UINT32_MAX)
 		    die("Unable to parse option -t");
+		ignore_before = (time4_t)(uint32_t)t;
 		break;
 
 	    case 'p':
@@ -202,9 +226,9 @@ int main(int argc, char **argv)
 	return 1;
     }
 
-    if (outdir.empty())
+    if (!outdir)
 	die("-o must be specified");
-    if (bdir.empty())
+    if (!bdir)
 	die("-d must be specified");
 
     // With nest.svc the list of a board is only its cache: the output must
@@ -213,49 +237,46 @@ int main(int argc, char **argv)
     // (nest.ctl sync-dir --rebuild).
     if (BOF_FILES_ARE_CACHE) {
 	char board[BRDNAME_SIZE];
-	if (bfile_to_brdname(outdir.c_str(), board, sizeof(board)))
+	if (bfile_to_brdname(outdir, board, sizeof(board)))
 	    die("With nest.svc, the output may not be in a board directory: use "
 		"`nest.ctl import-board` and `nest.ctl sync-dir --rebuild` instead.");
-	if (bpath_to_brdname(bdir.c_str(), board, sizeof(board)))
+	if (bpath_to_brdname(bdir, board, sizeof(board)))
 	    fprintf(stderr, "Note: with nest.svc the files of board %s are its "
 		    "cache; do not move the output into the board.\n", board);
     }
 
-    std::unordered_set<std::string> indexed;
-    for (const auto& dir : dirs) {
-	if (!insert_filenames(indexed, dir)) {
-	    fprintf(stderr, "Failed to read DIR: %s\n", dir.c_str());
-	    return 1;
-	}
-    }
-    fprintf(stderr, "%d entries loaded.\n", (int)indexed.size());
+    if (nr_index)
+	qsort(indexed, nr_index, sizeof(*indexed), cmp_name);
+    fprintf(stderr, "%d entries loaded.\n", (int)nr_index);
 
     int nr_indexed = 0, nr_written = 0, nr_failed = 0, nr_skip GCC_UNUSED = 0;
     int fout;
     int total;
     struct dirent **dirlist;
 
-    if ((total = scandir(bdir.c_str(), &dirlist, dirselect, mysort)) == -1) {
+    if ((total = scandir(bdir, &dirlist, dirselect, mysort)) == -1) {
 	fprintf(stderr, "scandir failed!\n");
     }
 
-    if ((fout = OpenCreate(outdir.c_str(), O_WRONLY | O_TRUNC)) == -1) {
-	perror(outdir.c_str());
+    if ((fout = OpenCreate(outdir, O_WRONLY | O_TRUNC)) == -1) {
+	perror(outdir);
     }
 
     fileheader_t fhdr;
+    char path[PATHLEN];
     for (int i = 0; i < total; ++i) {
 	const char *filename = dirlist[i]->d_name;
-	if (indexed.find(filename) != indexed.end()) {
+	if (is_indexed(filename)) {
 	    ++nr_indexed;
 	    continue;
 	}
-	std::string path = bdir + "/" + filename;
+	snprintf(path, sizeof(path), "%s/%s", bdir, filename);
 	time4_t posttime = get_fhdr_stamp_ts(filename);
 	if (time4_lt(posttime, ignore_before)) {
 	    ++nr_skip;
-	} else if (detect_header(&fhdr, path.c_str()) == DETECT_OK) {
-	    write(fout, &fhdr, sizeof(fhdr));
+	} else if (detect_header(&fhdr, path) == DETECT_OK) {
+	    if (write(fout, &fhdr, sizeof(fhdr)) != sizeof(fhdr))
+		perror("write");
 	    ++nr_written;
 	} else {
 	    ++nr_failed;
@@ -263,9 +284,10 @@ int main(int argc, char **argv)
     }
     close(fout);
 
-    for(int i = 0; i < total; ++i)
+    for (int i = 0; i < total; ++i)
 	free(dirlist[i]);
     free(dirlist);
+    free(indexed);
 
     fprintf(stderr, "%d already indexed, %d written, %d failed.\n",
 	    nr_indexed, nr_written, nr_failed);
