@@ -419,6 +419,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     bof_create_post_t cache;
     char path[PATHLEN], tmp[PATHLEN] = "", hdr[2048];
     char sig[WRAPMARGIN * 3], sig_hex[2 * 3 * sizeof(sig) + 1];
+    char author_svc[sizeof(fh->owner) * 4];
     char *title, *body;
     const char *author;
     uint64_t author_uid;
@@ -470,6 +471,8 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     author_uid = (fh->filemode & FILE_ANONYMOUS) ||
         (actor && actor->name && strcasecmp(author, actor->name) == 0) ?
         uid(actor) : 0;
+    // The owner of system posts (e.g. "[...]") is Big5 on a Big5 BBS.
+    MB_TO_SERVICE(author, author_svc, sizeof(author_svc));
     money = (fh->filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
         0 : fh->multi.money;
     // The site signature, kept apart from the content by nest.svc.
@@ -479,7 +482,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     hex_word(sig_hex, sizeof(sig_hex), sig);
     snprintf(hdr, sizeof(hdr),
              "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s\n",
-             req->community, fh->filename, author, author_uid, fh->filemode,
+             req->community, fh->filename, author_svc, author_uid, fh->filemode,
              money, (long)time(NULL), strlen(title), strlen(body), sig_hex);
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
@@ -576,15 +579,15 @@ nest_list_post_likes(void *ctx GCC_UNUSED, const bof_list_post_likes_t *req,
             *next = '\0';
         if (i >= first && out->count < req->limit) {
             bof_post_like_t *v = &out->post_likes[out->count];
-            char name[16] = "", from[40] = "";
+            char name[64] = "", from[40] = "";
             unsigned long long id = 0;
             long long when = 0;
             int score = 0;
 
-            if (sscanf(line, "%15[^\t]\t%llu\t%d\t%lld\t%39s", name, &id,
+            if (sscanf(line, "%63[^\t]\t%llu\t%d\t%lld\t%39s", name, &id,
                        &score, &when, from) >= 4) {
                 memset(v, 0, sizeof(*v));
-                strlcpy(v->creator, name, sizeof(v->creator));
+                SERVICE_TO_MB(name, v->creator, sizeof(v->creator));
                 v->bbs_local_user = nest_local_user(id);
                 v->score = score;
                 v->published = (int64_t)when;
@@ -626,15 +629,15 @@ nest_list_crossposts(void *ctx GCC_UNUSED, const bof_list_crossposts_t *req,
             *next = '\0';
         if (i >= first && out->count < req->limit) {
             bof_crosspost_t *c = &out->crossposts[out->count];
-            char board[16] = "", file[32] = "", name[16] = "";
+            char board[16] = "", file[32] = "", name[64] = "";
             long long when = 0;
 
-            if (sscanf(line, "%15[^\t]\t%31[^\t]\t%15[^\t]\t%lld", board,
+            if (sscanf(line, "%15[^\t]\t%31[^\t]\t%63[^\t]\t%lld", board,
                        file, name, &when) == 4) {
                 memset(c, 0, sizeof(*c));
                 strlcpy(c->community, board, sizeof(c->community));
                 strlcpy(c->bbs_file, file, sizeof(c->bbs_file));
-                strlcpy(c->creator, name, sizeof(c->creator));
+                SERVICE_TO_MB(name, c->creator, sizeof(c->creator));
                 c->published = (int64_t)when;
                 out->count++;
             }
@@ -1219,7 +1222,7 @@ svc_deleted_posts(const char *community, int start, int limit,
         fileheader_t *fh = &posts[n++];
         memset(fh, 0, sizeof(*fh));
         strlcpy(fh->filename, f[0], sizeof(fh->filename));
-        strlcpy(fh->owner, f[1], sizeof(fh->owner));
+        SERVICE_TO_MB(f[1], fh->owner, sizeof(fh->owner));
         fhdr_set_date(fh, (time4_t)atoll(f[2]));
         fh->filemode = (uint16_t)atoi(f[3]);
         fh->multi.money = atoi(f[4]);
@@ -1888,7 +1891,7 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
                 bof_get_comments_response_t *out)
 {
     const bof_post_ref_t *post = &req->post;
-    char cmd[512], *r, *line, *save = NULL;
+    char cmd[512], creator[128] = "-", *r, *line, *save = NULL;
     const int by_creator = req->bbs_creator && *req->bbs_creator;
     bof_community_t comm;
     int show_ip, skip = 0, start = 1, limit;
@@ -1914,9 +1917,11 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
             start = (req->page - 1) * req->limit + 1;
         }
     }
+    if (by_creator)
+        MB_TO_SERVICE(req->bbs_creator, creator, sizeof(creator));
     snprintf(cmd, sizeof(cmd), "GET_COMMENTS_FILE %s %s %d %d %s\n",
              post->community, post->bbs_header->filename, start, limit,
-             by_creator ? req->bbs_creator : "-");
+             creator);
     if (!(r = svc_call(cmd, NULL, 0, NULL, 0)))
         return BOF_ERR_COULDNT_FIND_POST;
     if (strncmp(r, "OK", 2) != 0) {
@@ -1948,7 +1953,7 @@ nest_get_comments(void *ctx GCC_UNUSED, const bof_get_comments_t *req,
 
         memset(c, 0, sizeof(*c));
         c->bbs_floor = atoi(f[0]);
-        strlcpy(c->creator, f[1], sizeof(c->creator));
+        SERVICE_TO_MB(f[1], c->creator, sizeof(c->creator));
         // As the files backend gives a removed one (its note in the file):
         // who wrote it, and nothing of what it said.
         if (type < 0) {
@@ -2030,7 +2035,7 @@ nest_get_comment_revisions(void *ctx GCC_UNUSED,
         memset(v, 0, sizeof(*v));
         v->number = atoi(f[0]);
         v->edited_at = (int64_t)atoll(f[1]);
-        strlcpy(v->editor, f[2], sizeof(v->editor));
+        SERVICE_TO_MB(f[2], v->editor, sizeof(v->editor));
         if (nf >= 6 && (!strcmp(f[3], "edit") || !strcmp(f[3], "delete") ||
                         !strcmp(f[3], "remove") || !strcmp(f[3], "restore"))) {
             v->deleted = !strcmp(f[3], "delete");
@@ -2160,7 +2165,7 @@ svc_revisions(const bof_post_ref_t *post, int *revs,
                 if (f[1])
                     info[n].edited_at = (int64_t)atoll(f[1]);
                 if (f[2])
-                    strlcpy(info[n].editor, f[2], sizeof(info[n].editor));
+                    SERVICE_TO_MB(f[2], info[n].editor, sizeof(info[n].editor));
                 if (f[3])
                     SERVICE_TO_MB(f[3], info[n].name, sizeof(info[n].name));
             }
@@ -2622,8 +2627,8 @@ parse_report(char *line, bof_report_t *r)
     r->violates_instance_rules = atoi(f[6]);
     r->bbs_size = strtoll(f[7], NULL, 10);
     r->bbs_hash = strtoull(f[8], NULL, 10);
-    strlcpy(r->creator, f[9], sizeof(r->creator));
-    strlcpy(r->resolver, f[10], sizeof(r->resolver));
+    SERVICE_TO_MB(f[9], r->creator, sizeof(r->creator));
+    SERVICE_TO_MB(f[10], r->resolver, sizeof(r->resolver));
     strlcpy(r->bbs_community, f[11], sizeof(r->bbs_community));
     strlcpy(r->bbs_post_file, f[12], sizeof(r->bbs_post_file));
     SERVICE_TO_MB(f[13], r->original_post_name, sizeof(r->original_post_name));
@@ -2829,9 +2834,9 @@ parse_modlog(char *line, bof_modlog_entry_t *e)
     strlcpy(e->bbs_community, f[3], sizeof(e->bbs_community));
     e->bbs_undo = atoi(f[4]);
     e->mod_person_id = strtoull(f[5], NULL, 10);
-    strlcpy(e->mod_person_name, f[6], sizeof(e->mod_person_name));
+    SERVICE_TO_MB(f[6], e->mod_person_name, sizeof(e->mod_person_name));
     SERVICE_TO_MB(f[7], e->bbs_mod_role, sizeof(e->bbs_mod_role));
-    strlcpy(e->other_person_name, f[8], sizeof(e->other_person_name));
+    SERVICE_TO_MB(f[8], e->other_person_name, sizeof(e->other_person_name));
     e->post_id = (bof_post_id_t)strtol(f[9], NULL, 10);
     e->comment_id = strtoll(f[10], NULL, 10);
     SERVICE_TO_MB(f[11], e->bbs_action, sizeof(e->bbs_action));

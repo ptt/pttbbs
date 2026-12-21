@@ -345,6 +345,56 @@ test_create_post_dual_color(void)
     unlink("draft.tmp");
 }
 
+// The names of system posters (Big5 on a Big5 BBS) go to nest.svc in
+// UTF-8 and come back in Big5.
+static void
+test_system_owner_names(void)
+{
+#if MB_IS_BIG5
+#define SYS_BIG5 "[\xa8\x74\xb2\xce]"
+#define SYS_UTF8 "[\xe7\xb3\xbb\xe7\xb5\xb1]"
+    fileheader_t fh;
+    FILE *fp = fopen("draft.tmp", "w");
+
+    fprintf(fp, "a system post\n");
+    fclose(fp);
+    memset(&fh, 0, sizeof(fh));
+    strlcpy(fh.filename, "M.120.A.AAA", sizeof(fh.filename));
+    strlcpy(fh.owner, SYS_BIG5, sizeof(fh.owner));
+    strlcpy(fh.title, "sys", sizeof(fh.title));
+
+    bof_create_post_t req = {
+        .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
+        .bbs_content_path = "draft.tmp",
+    };
+
+    forget();
+    reply("CREATE_POST", "OK 1");
+    EXPECT_OK(bof_create_post(&alice, &req, NULL));
+    EXPECT(received("CREATE_POST " BOARD " M.120.A.AAA " SYS_UTF8 " 0 "));
+    unlink("draft.tmp");
+
+    fileheader_t post = make_post("M.121.A.AAA"), recs[8];
+    bof_crosspost_t cps[1];
+    bof_list_crossposts_t lreq = {
+        .post = {
+            .community = BOARD, .bbs_dir = DIRPATH,
+            .bbs_index = read_dir(recs, 8), .bbs_header = &post,
+        },
+        .limit = 1,
+    };
+    bof_list_crossposts_response_t res = { .crossposts = cps };
+
+    forget();
+    reply("GET_CROSSPOSTS", "OK 1\nOther\tM.1.A.AAA\t" SYS_UTF8 "\t1700000000");
+    EXPECT_OK(bof_list_crossposts(&alice, &lreq, &res));
+    EXPECT_INT(res.count, 1);
+    EXPECT_STR(cps[0].creator, SYS_BIG5);
+#undef SYS_BIG5
+#undef SYS_UTF8
+#endif
+}
+
 static void
 test_comments(void)
 {
@@ -1985,6 +2035,7 @@ main(void)
     RUN(test_modes_first);
     RUN(test_merged_revisions);
     RUN(test_reset_and_mask);
+    RUN(test_system_owner_names);
 
     bof_community_reset();
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
