@@ -475,9 +475,29 @@ type GetPostsResponse struct {
 // newest comment, hot ranks) list the newest posts instead.
 var postSorts = map[string]storage.PostSort{
 	"": storage.SortNew, "New": storage.SortNew, "Old": storage.SortOld,
-	"TopAll": storage.SortTopAll, "MostComments": storage.SortMostComments,
+	"TopAll": storage.SortTopAll, "TopHour": storage.SortTopAll,
+	"TopSixHour": storage.SortTopAll, "TopTwelveHour": storage.SortTopAll,
+	"TopDay": storage.SortTopAll, "TopWeek": storage.SortTopAll,
+	"TopMonth": storage.SortTopAll, "TopThreeMonths": storage.SortTopAll,
+	"TopSixMonths": storage.SortTopAll, "TopNineMonths": storage.SortTopAll,
+	"TopYear": storage.SortTopAll, "MostComments": storage.SortMostComments,
 	"Active": storage.SortNew, "Hot": storage.SortNew, "Scaled": storage.SortNew,
 	"NewComments": storage.SortNew,
+}
+
+var sortWindows = map[string]time.Duration{
+	"TopHour":        time.Hour,
+	"TopSixHour":     6 * time.Hour,
+	"TopTwelveHour":  12 * time.Hour,
+	"TopDay":         24 * time.Hour,
+	"TopWeek":        7 * 24 * time.Hour,
+	"TopMonth":       30 * 24 * time.Hour,
+	"TopThreeMonths": 90 * 24 * time.Hour,
+	"TopSixMonths":   180 * 24 * time.Hour,
+	"TopNineMonths":  270 * 24 * time.Hour,
+	"TopYear":        365 * 24 * time.Hour,
+	"Hot":            30 * 24 * time.Hour,
+	"Active":         30 * 24 * time.Hour,
 }
 
 func pageOffset(page, limit, maxLimit int) (int, int) {
@@ -495,11 +515,13 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
 	q := storage.PostQuery{Sort: sortType, Limit: limit, Offset: offset}
-	// Limit Hot/Active to a 30-day active window so old archived posts stay
-	// accessible via New/Old/GetPost without affecting hot rankings.
-	if r.Sort == "Hot" || r.Sort == "Active" || r.Sort == "TopMonth" {
-		q.Sort = storage.SortTopAll
-		q.Since = time.Now().Add(-30 * 24 * time.Hour).Unix()
+	// Limit Hot/Active/Top<window> rankings to their time windows so old
+	// archived posts stay accessible via New/Old/GetPost without scanning history.
+	if w, ok := sortWindows[r.Sort]; ok {
+		if r.Sort == "Hot" || r.Sort == "Active" {
+			q.Sort = storage.SortTopAll
+		}
+		q.Since = time.Now().Add(-w).Unix()
 	}
 
 	reg := s.Storage.Communities()
