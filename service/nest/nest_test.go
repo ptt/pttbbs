@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"pttbbs/big5uao"
+	"pttbbs/mdansi"
 	"pttbbs/nest/config"
 	"pttbbs/nest/daemon"
 	"pttbbs/nest/importer"
@@ -3378,5 +3379,144 @@ func TestServerRepair(t *testing.T) {
 	}
 	if resp := request("REPAIR 0 2", []byte("{}")); !strings.HasPrefix(resp, "ERR") {
 		t.Errorf("nothing to do = %q", resp)
+	}
+}
+
+// TestServerMarkdownPosts checks the body format of CREATE_POST and the
+// edits: Markdown kept as the source, rendered into the board file, kept
+// by edits that do not name it, and FETCH_POST_FILE giving the source.
+func TestServerMarkdownPosts(t *testing.T) {
+	tmpDir := t.TempDir()
+	bbsHome := filepath.Join(tmpDir, "bbshome")
+	sockPath := filepath.Join(tmpDir, "nest.sock")
+	st, err := storage.OpenEngine(storage.Config{
+		BBSHome:        bbsHome,
+		DataDir:        filepath.Join(tmpDir, "data"),
+		CacheDir:       filepath.Join(tmpDir, "cache"),
+		CacheSizeMB:    16,
+		FilterEncoding: "utf-8",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	request := func(header string, body string) string {
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.Write([]byte(header + "\n" + body))
+		resp, _ := bufio.NewReader(conn).ReadString('\n')
+		return strings.TrimSpace(resp)
+	}
+
+	const file = "M.1700000000.A.0MD"
+	title, md := "md 😀", "# Title\n\n**hi** 😀\n"
+	if resp := request(fmt.Sprintf("CREATE_POST Test %s alice 0 0 0 1700000000 0 %d %d - markdown", file, len(title), len(md)), title+md); !strings.HasPrefix(resp, "OK ") {
+		t.Fatalf("CREATE_POST: %s", resp)
+	}
+	p, err := st.GetPostByCommunityFile("Test", file)
+	if err != nil || p.BodyFormat != model.BodyFormatMarkdown || p.Content != md {
+		t.Fatalf("created %+v %v", p, err)
+	}
+	board, _ := os.ReadFile(filepath.Join(bbsHome, "boards", "T", "Test", file))
+	if !strings.HasPrefix(string(board), "作者: alice () 看板: Test\n標題: md 😀\n") || !strings.Contains(string(board), "\x1b[1mhi\x1b[m 😀") {
+		t.Errorf("board file: %q", board)
+	}
+	if resp := request(fmt.Sprintf("CREATE_POST Test M.1700000001.A.0MD alice 0 0 0 0 0 1 1 - html"), "tb"); !strings.HasPrefix(resp, "ERR") {
+		t.Errorf("unknown format: %s", resp)
+	}
+
+	// FETCH_POST_FILE gives the source to edit, and its format.
+	target := filepath.Join(bbsHome, "tmp", "edit")
+	os.MkdirAll(filepath.Dir(target), 0755)
+	if resp := request(fmt.Sprintf("FETCH_POST_FILE Test %s %s", file, target), ""); !strings.HasPrefix(resp, "OK ") || !strings.HasSuffix(resp, " markdown") {
+		t.Fatalf("FETCH_POST_FILE: %s", resp)
+	}
+	// In Big5, where the emoji is lost.
+	if b, _ := os.ReadFile(target); big5uao.Decode(b) != "# Title\n\n**hi** ?\n" {
+		t.Errorf("fetched %q", b)
+	}
+
+	// An edit without a format keeps it.
+	md2 := "## Edited\n"
+	if resp := request(fmt.Sprintf("EDIT_POST_FILE Test %s alice 0 0 %d %d", file, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 1 ") {
+		t.Fatalf("EDIT_POST_FILE: %s", resp)
+	}
+	p, _ = st.GetPost(p.ID)
+	if p.BodyFormat != model.BodyFormatMarkdown || p.Content != md2 {
+		t.Fatalf("after edit: %q %q", p.BodyFormat, p.Content)
+	}
+	// One naming it changes it.
+	if resp := request(fmt.Sprintf("EDIT_POST %d alice 0 0 %d %d bbs", p.ID, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 2 ") {
+		t.Fatalf("EDIT_POST bbs: %s", resp)
+	}
+	if p, _ = st.GetPost(p.ID); p.BodyFormat != model.BodyFormatBBS {
+		t.Fatalf("after EDIT_POST bbs: %q", p.BodyFormat)
+	}
+	if resp := request(fmt.Sprintf("EDIT_POST_FILE Test %s alice 0 0 %d %d - markdown", file, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 3 ") {
+		t.Fatalf("EDIT_POST_FILE markdown: %s", resp)
+	}
+	if p, _ = st.GetPost(p.ID); p.BodyFormat != model.BodyFormatMarkdown {
+		t.Fatalf("after EDIT_POST_FILE markdown: %q", p.BodyFormat)
+	}
+	// Revisions for the BBS are rendered.
+	rev := filepath.Join(bbsHome, "tmp", "rev")
+	if resp := request(fmt.Sprintf("GET_POST_REVISIONS_FILE Test %s 1 %s", file, rev), ""); !strings.HasPrefix(resp, "OK") {
+		t.Fatalf("GET_POST_REVISIONS_FILE: %s", resp)
+	}
+	if b, _ := os.ReadFile(rev); !strings.HasPrefix(big5uao.Decode(b), "作者: alice ()") || strings.Contains(string(b), "**hi**") {
+		t.Errorf("revision file: %q", b)
+	}
+}
+
+// TestServerRenderMarkdown checks RENDER_MARKDOWN: the mdansi rendering
+// of the text sent, alone.
+func TestServerRenderMarkdown(t *testing.T) {
+	tmpDir := t.TempDir()
+	bbsHome := filepath.Join(tmpDir, "bbshome")
+	sockPath := filepath.Join(tmpDir, "nest.sock")
+	st, err := storage.OpenEngine(storage.Config{BBSHome: bbsHome, DataDir: filepath.Join(tmpDir, "data"),
+		CacheDir: filepath.Join(tmpDir, "cache"), CacheSizeMB: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	request := func(header, body string) string {
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.Write([]byte(header + "\n" + body))
+		b, _ := io.ReadAll(conn)
+		return string(b)
+	}
+	md := "# Hi\n\n**中文** text"
+	want := mdansi.Render(md)
+	if got := request(fmt.Sprintf("RENDER_MARKDOWN %d", len(md)), md); got != fmt.Sprintf("OK %d\n%s", len(want), want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	long := strings.Repeat("word ", 20)
+	want = mdansi.RenderWidth(long, 40)
+	if got := request(fmt.Sprintf("RENDER_MARKDOWN %d 40", len(long)), long); got != fmt.Sprintf("OK %d\n%s", len(want), want) {
+		t.Errorf("width 40: got %q", got)
+	}
+	if got := request("RENDER_MARKDOWN x", ""); !strings.HasPrefix(got, "ERR") {
+		t.Errorf("bad length: %q", got)
+	}
+	if got := request("RENDER_MARKDOWN 2", "\xa4\x40"); !strings.HasPrefix(got, "ERR") {
+		t.Errorf("not UTF-8: %q", got)
 	}
 }

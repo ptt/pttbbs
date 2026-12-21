@@ -121,8 +121,10 @@ type Post struct {
 	// as "locked" (its old name) in the stored meta and JSON.
 	Hidden bool `json:"locked,omitempty"`
 	Deletion
-	Content          string `json:"content"`                      // UTF-8 Post Body
-	DemotedToComment bool   `json:"demoted_to_comment,omitempty"` // True if content was too short and converted to comment
+	Content string `json:"content"` // UTF-8 Post Body
+	// BodyFormat: how Content is written (see bodyformat.go).
+	BodyFormat       BodyFormat `json:"bbs_body_format,omitempty"`
+	DemotedToComment bool       `json:"demoted_to_comment,omitempty"` // True if content was too short and converted to comment
 }
 
 // CrosspostRecord represents a cross-post to another community (share / 轉錄)
@@ -253,9 +255,10 @@ type PostRevision struct {
 	Action      string   `json:"action,omitempty"` // "update" or "delete"
 	Reason      string   `json:"reason,omitempty"`
 	// The site signature of the post with Content (see Post).
-	BBSSiteSig  string `json:"bbs_site_sig,omitempty"`
-	BBSEditMark string `json:"bbs_edit_mark,omitempty"`
-	Content     string `json:"content"`
+	BBSSiteSig  string     `json:"bbs_site_sig,omitempty"`
+	BBSEditMark string     `json:"bbs_edit_mark,omitempty"`
+	BodyFormat  BodyFormat `json:"bbs_body_format,omitempty"`
+	Content     string     `json:"content"`
 }
 
 // CommentRevision represents an archived previous version of an edited comment
@@ -677,6 +680,7 @@ func EncodeRFC822PostMeta(p *Post) []byte {
 		b.WriteString("Locked: true\n")
 	}
 	writeSiteSig(&b, p.BBSSiteSig, p.BBSEditMark)
+	writeBodyFormat(&b, p.BodyFormat)
 	p.Deletion.writeRFC822(&b)
 	return []byte(b.String())
 }
@@ -831,6 +835,7 @@ func EncodeRFC822PostRevision(r *PostRevision) []byte {
 		b.WriteString(fmt.Sprintf("Reason: %s\n", HeaderValue(r.Reason)))
 	}
 	writeSiteSig(&b, r.BBSSiteSig, r.BBSEditMark)
+	writeBodyFormat(&b, r.BodyFormat)
 	b.WriteString("\n")
 	b.WriteString(r.Content)
 	return []byte(b.String())
@@ -849,7 +854,9 @@ func DecodeRFC822PostRevision(val []byte) (*PostRevision, error) {
 	}
 
 	lines := strings.Split(headerText, "\n")
-	r.BBSSiteSig, r.BBSEditMark = SiteSigFromRFC822(DecodeRFC822PostMeta([]byte(headerText)))
+	h := DecodeRFC822PostMeta([]byte(headerText))
+	r.BBSSiteSig, r.BBSEditMark = SiteSigFromRFC822(h)
+	r.BodyFormat = BodyFormat(h["BodyFormat"])
 	for _, l := range lines {
 		if k, v, ok := strings.Cut(l, ": "); ok {
 			switch k {

@@ -16,6 +16,18 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(nest): Keep Markdown posts as Markdown
+
+**管理員：先更新 nest.svc，再更新 mbbsd 與 bof-gateway**
+
+nest.svc 的文章多了內文格式（BBS 文字或 Markdown）。新版 nest.svc 啟動時自動在
+`meta.sqlite3` 的 `posts` 加上 `bbs_body_format` 欄位（`ALTER TABLE`，瞬間完成），
+既有文章都是 BBS 文字，不需轉換。
+
+會送出 Markdown 的 mbbsd／bof-gateway 要在 nest.svc 更新**之後**才上線：舊版
+nest.svc 會忽略格式，把 Markdown 原文當成 BBS 文字存下。
+
+---
 ## fix(nest): Repair creator names kept in Big5
 
 **管理員：nest.svc 裡 Big5 的作者名稱轉成 UTF-8**

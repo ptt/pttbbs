@@ -177,7 +177,7 @@ func TestServerLegacyPosts(t *testing.T) {
 	// FETCH_POST_FILE to "-" only tells the version: no file is written,
 	// and the version (the .DIR modified) is the same each time.
 	resp, title := ipc("FETCH_POST_FILE Legacy " + post(1) + " -")
-	if resp != "OK 1728000501 "+strconv.Itoa(len("版本測試")) || title != "版本測試" {
+	if resp != "OK 1728000501 "+strconv.Itoa(len("版本測試"))+" bbs" || title != "版本測試" {
 		t.Fatalf("FETCH_POST_FILE -: %q %q", resp, title)
 	}
 	if again, _ := ipc("FETCH_POST_FILE Legacy " + post(1) + " -"); again != resp {

@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"pttbbs/fhdr"
+	"pttbbs/mdansi"
 	"pttbbs/nest/importer"
 	"pttbbs/nest/lemmy"
 	"pttbbs/nest/model"
@@ -542,9 +543,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", created.ID)))
 
 	case "CREATE_POST":
-		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes> [<site_sig>]\n<title><content>
+		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes> [<site_sig> [<body_format>]]\n<title><content>
 		// site_sig: model.Post.BBSSiteSig as hex UTF-8 ("-": none); without
 		// it, it is taken from the end of the content, if there.
+		// body_format: "bbs" (the default) or "markdown" (model.BodyFormat).
 		if len(parts) < 11 {
 			conn.Write([]byte("ERR invalid arguments for CREATE_POST\n"))
 			return
@@ -584,6 +586,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 			badText(conn, parts, "site_sig", []byte(siteSig)) {
 			return
 		}
+		format, ok := bodyFormatArg(conn, parts, 12)
+		if !ok {
+			return
+		}
 		postTitle := string(titleBytes)
 		postContent := string(contentBytes)
 
@@ -598,6 +604,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			Money:       money,
 			CreatedAt:   ctime,
 			Content:     postContent,
+			BodyFormat:  format,
 		}
 		p.BBSSiteSig = siteSig
 		created, err := s.storage.CreatePost(p)
@@ -1368,7 +1375,8 @@ func (s *Server) handleIPC(conn net.Conn) {
 
 	case "FETCH_POST_FILE", "PULL_POST_FILE":
 		// FETCH_POST_FILE <community> <post_file> <target_path> [source_path]
-		// Replies OK <modified> <title_len>\n<title>. target_path "-" writes
+		// Replies OK <modified> <title_len> <body_format>\n<title>
+		// (body_format as in CREATE_POST). target_path "-" writes
 		// nothing (to learn the version only); other targets must be
 		// (regular) files under BBSHOME.
 		if len(parts) < 4 {
@@ -1459,13 +1467,39 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if m == 0 {
 			m = time.Now().Unix()
 		}
-		conn.Write([]byte(fmt.Sprintf("OK %d %d\n", m, len(titleB))))
+		conn.Write([]byte(fmt.Sprintf("OK %d %d %s\n", m, len(titleB), p.BodyFormat.Name())))
 		if len(titleB) > 0 {
 			conn.Write(titleB)
 		}
 
+	case "RENDER_MARKDOWN":
+		// RENDER_MARKDOWN <bytes> [width]\n<markdown> -> OK <bytes>\n<text>
+		// The body as the BBS shows a Markdown post (mdansi), in UTF-8:
+		// for previews in the editor.
+		n, err := strconv.Atoi(argAt(parts, 1))
+		if err != nil || n < 0 || n > maxRenderMarkdown {
+			conn.Write([]byte("ERR invalid arguments for RENDER_MARKDOWN\n"))
+			return
+		}
+		width := mdansi.Width
+		if w, err := strconv.Atoi(argAt(parts, 2)); err == nil && w >= 20 && w <= 400 {
+			width = w
+		}
+		src := make([]byte, n)
+		if _, err := io.ReadFull(reader, src); err != nil {
+			conn.Write([]byte(fmt.Sprintf("ERR read failed: %v\n", err)))
+			return
+		}
+		if badText(conn, parts, "markdown", src) {
+			return
+		}
+		out := mdansi.RenderWidth(model.StripBBSHeader(string(src)), width)
+		conn.Write([]byte(fmt.Sprintf("OK %d\n%s", len(out), out)))
+
 	case "EDIT_POST":
-		// EDIT_POST <post_id> <editor_name> <editor_id> [<expected_modified>] <title_bytes> <content_bytes>\n<title><content>
+		// EDIT_POST <post_id> <editor_name> <editor_id> [<expected_modified>] <title_bytes> <content_bytes> [<body_format>]\n<title><content>
+		// body_format (only after expected_modified): as in CREATE_POST;
+		// none keeps it.
 		if len(parts) < 6 {
 			conn.Write([]byte("ERR invalid arguments for EDIT_POST\n"))
 			return
@@ -1511,7 +1545,17 @@ func (s *Server) handleIPC(conn net.Conn) {
 		newContent = strings.ReplaceAll(newContent, "\r\n", "\n")
 		newContent = strings.ReplaceAll(newContent, "\r", "\n")
 
-		rev, newModified, err := s.storage.UpdatePost(postID, newTitle, newContent, editor, editorID, expectedModified)
+		var rev uint32
+		var newModified int64
+		if len(parts) >= 8 {
+			format, ok := bodyFormatArg(conn, parts, 7)
+			if !ok {
+				return
+			}
+			rev, newModified, err = s.storage.UpdatePostFormat(postID, newTitle, newContent, format, editor, editorID, expectedModified)
+		} else {
+			rev, newModified, err = s.storage.UpdatePost(postID, newTitle, newContent, editor, editorID, expectedModified)
+		}
 		if err != nil {
 			if cErr, ok := err.(*model.ConflictError); ok {
 				conn.Write([]byte(fmt.Sprintf("ERR CONFLICT %d\n", cErr.LatestModified)))
@@ -1527,9 +1571,10 @@ func (s *Server) handleIPC(conn net.Conn) {
 		}
 
 	case "EDIT_POST_FILE":
-		// EDIT_POST_FILE <community> <post_file> <editor_name> <editor_id> [<expected_modified>] <title_bytes> <content_bytes> [<edit_mark>]\n<title><content>
+		// EDIT_POST_FILE <community> <post_file> <editor_name> <editor_id> [<expected_modified>] <title_bytes> <content_bytes> [<edit_mark> [<body_format>]]\n<title><content>
 		// edit_mark: the line of the edit (model.Post.BBSEditMark), as hex
 		// UTF-8, in place of those before; "-" or none keeps them.
+		// body_format: as in CREATE_POST; none keeps it.
 		if len(parts) < 7 {
 			conn.Write([]byte("ERR invalid arguments for EDIT_POST_FILE\n"))
 			return
@@ -1575,7 +1620,21 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if !s.ensurePost(conn, community, postFile) {
 			return
 		}
-		rev, newModified, err := s.storage.UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editor, editorID, expectedModified)
+		var rev uint32
+		var newModified int64
+		var err error
+		if len(parts) >= 10 {
+			format, ok := bodyFormatArg(conn, parts, 9)
+			if !ok {
+				return
+			}
+			var p *model.Post
+			if p, err = s.storage.GetPostMetaByCommunityFile(community, postFile); err == nil {
+				rev, newModified, err = s.storage.UpdatePostFormat(p.ID, newTitle, newContent, format, editor, editorID, expectedModified)
+			}
+		} else {
+			rev, newModified, err = s.storage.UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editor, editorID, expectedModified)
+		}
 		if err != nil {
 			if cErr, ok := err.(*model.ConflictError); ok {
 				conn.Write([]byte(fmt.Sprintf("ERR CONFLICT %d\n", cErr.LatestModified)))
@@ -2511,7 +2570,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 				return
 			}
 			titleB := []byte(r.Title)
-			contentB := []byte(r.Content)
+			contentB := []byte(r.BBSContent()) // to be shown by the BBS
 			if len(parts) >= 5 && parts[4] != "-" && parts[4] != "" {
 				targetPath := parts[4]
 				if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
@@ -2957,6 +3016,32 @@ func hexArg(parts []string, i int) string {
 		return ""
 	}
 	return string(b)
+}
+
+// maxRenderMarkdown is the most RENDER_MARKDOWN takes: mbbsd's
+// EDIT_SIZE_LIMIT (32MB).
+const maxRenderMarkdown = 32 << 20
+
+// argAt is parts[i], or "" if there is none.
+func argAt(parts []string, i int) string {
+	if i < len(parts) {
+		return parts[i]
+	}
+	return ""
+}
+
+// bodyFormatArg reads the body format at parts[i] (absent: BBS), or
+// answers an error.
+func bodyFormatArg(conn net.Conn, parts []string, i int) (model.BodyFormat, bool) {
+	if i >= len(parts) {
+		return model.BodyFormatBBS, true
+	}
+	f, err := model.ParseBodyFormat(parts[i])
+	if err != nil {
+		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
+		return "", false
+	}
+	return f, true
 }
 
 // RepairSpec is what nest.ctl repair asks (REPAIR): the fixes run in this

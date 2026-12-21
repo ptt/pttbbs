@@ -14,6 +14,9 @@ import (
 // lines in it out: the last one into BBSEditMark, unless that has a newer
 // one already. Reports whether p changed.
 func takeSiteSig(p *model.Post) bool {
+	if p.BodyFormat == model.BodyFormatMarkdown {
+		return false // kept apart from the start
+	}
 	changed := false
 	if p.BBSSiteSig == "" {
 		body, sig, ok := model.SplitSiteSig(p.Content)

@@ -19,6 +19,7 @@ import (
 
 	"pttbbs/bbs"
 	"pttbbs/fhdr"
+	"pttbbs/nest/model"
 	"pttbbs/svcctl"
 )
 
@@ -110,6 +111,14 @@ func splitOpts(args []string) (pos []string, opts map[string]bool) {
 		}
 	}
 	return pos, opts
+}
+
+// formatOpt is the body format -markdown asks for ("bbs" without it).
+func formatOpt(opts map[string]bool) string {
+	if opts["-markdown"] {
+		return model.BodyFormatMarkdown.Name()
+	}
+	return model.BodyFormatBBS.Name()
 }
 
 // getBody returns the body and the ID of the post in args[0] (GET_POST).
@@ -362,12 +371,13 @@ func run() int {
 		fmt.Println(resp)
 
 	case "add":
-		if len(args) < 5 {
-			return fail("Usage: nest.ctl add <community> <author> <title> <content>")
+		pos, opts := splitOpts(args[1:])
+		if len(pos) != 4 {
+			return fail("Usage: nest.ctl add <community> <author> <title> <content> [-markdown]")
 		}
-		titleB := []byte(fromTerm(args[3]))
-		contentB := []byte(fromTerm(args[4]))
-		header := fmt.Sprintf("CREATE_POST %s - %s 0 0 %d 0 %d %d\n", args[1], args[2], time.Now().Unix(), len(titleB), len(contentB))
+		titleB := []byte(fromTerm(pos[2]))
+		contentB := []byte(fromTerm(pos[3]))
+		header := fmt.Sprintf("CREATE_POST %s - %s 0 0 %d 0 %d %d - %s\n", pos[0], pos[1], time.Now().Unix(), len(titleB), len(contentB), formatOpt(opts))
 		payload := append(titleB, contentB...)
 		resp, _, err := sendCmd(header, payload)
 		if err != nil {
@@ -1079,8 +1089,9 @@ func run() int {
 		report(os.Stdout)
 
 	case "update", "update-file", "edit", "edit-file":
+		args, opts := splitOpts(args)
 		if len(args) < 4 {
-			return fail("Usage: nest.ctl update <post> <title> <content> [editor]\n  <post>: <post_id> or <post_file>@<community>")
+			return fail("Usage: nest.ctl update <post> <title> <content> [editor] [-markdown|-bbs]\n  <post>: <post_id> or <post_file>@<community>")
 		}
 		target, consumed, err := parsePostArg(args, 1)
 		if err != nil {
@@ -1096,12 +1107,21 @@ func run() int {
 		if len(args) >= nextIdx+3 {
 			editor = args[nextIdx+2]
 		}
+		// The format only if asked: none keeps it.
+		format := ""
+		if opts["-markdown"] || opts["-bbs"] {
+			format = formatOpt(opts)
+		}
 		var header string
 		if target.isFile {
-			header = fmt.Sprintf("EDIT_POST_FILE %s %s %s 0 0 %d %d\n", target.community, target.postFile, editor, len(titleB), len(contentB))
+			if format != "" {
+				format = "- " + format // after edit_mark
+			}
+			header = fmt.Sprintf("EDIT_POST_FILE %s %s %s 0 0 %d %d %s", target.community, target.postFile, editor, len(titleB), len(contentB), format)
 		} else {
-			header = fmt.Sprintf("EDIT_POST %d %s 0 %d %d\n", target.postID, editor, len(titleB), len(contentB))
+			header = fmt.Sprintf("EDIT_POST %d %s 0 0 %d %d %s", target.postID, editor, len(titleB), len(contentB), format)
 		}
+		header = strings.TrimSpace(header) + "\n"
 		resp, _, err := sendCmd(header, append(titleB, contentB...))
 		if err != nil {
 			return fail("update failed: %v", err)
@@ -1872,7 +1892,7 @@ Usage:
   nest.ctl sync-dir <board>|--all [--only-scores | --full | --rebuild] [--prune] [--prune-missing] [--add-missing] [--dry-run]
   nest.ctl split-site-sig <community>...|--all [--dry-run]   (site signatures out of the bodies kept with them)
   nest.ctl fetch <post> <output_path>      (output under $BBSHOME; relative to it)
-  nest.ctl update <post> <title> <content> [editor]
+  nest.ctl update <post> <title> <content> [editor] [-markdown|-bbs]
   nest.ctl update-title <post> <title> [editor]
   nest.ctl remove <post> [mod] [reason]     (Lemmy's RemovePost)
   nest.ctl recover <post>                   (puts a deleted or removed post back)
@@ -1905,7 +1925,7 @@ Usage:
   nest.ctl link-crossposts                   (record the imported copies at their sources)
   nest.ctl fix-published [community...]      (date communities from their oldest post)
   nest.ctl origin <post>
-  nest.ctl add <community> <author> <title> <content>
+  nest.ctl add <community> <author> <title> <content> [-markdown]
   nest.ctl add-file <community> <post_file> <author> <title> [person_id]
   nest.ctl purge-posts <author> [days=7]
   nest.ctl purge-comments <author> [days=7]

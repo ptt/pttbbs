@@ -105,6 +105,8 @@ type Storage interface {
 	RenderCommunity(opts RenderCommunityOptions) (int, error)
 	UpdatePost(postID uint64, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
 	UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
+	// UpdatePostFormat is UpdatePost that also sets the format of the body.
+	UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
 	// SetPostEditMarkByCommunityFile sets the line of the last edit of a
 	// post, in place of those before.
 	SetPostEditMarkByCommunityFile(community, postFile, mark string) error

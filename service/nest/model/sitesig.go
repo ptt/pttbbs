@@ -105,12 +105,12 @@ func PostText(body, sig, mark string) string {
 
 // Text is the post as shown, without its comments.
 func (p *Post) Text() string {
-	return PostText(p.Content, p.BBSSiteSig, p.BBSEditMark)
+	return PostText(p.BBSContent(), p.BBSSiteSig, p.BBSEditMark)
 }
 
 // Text is the revision as shown.
 func (r *PostRevision) Text() string {
-	return PostText(r.Content, r.BBSSiteSig, r.BBSEditMark)
+	return PostText(r.BBSContent(), r.BBSSiteSig, r.BBSEditMark)
 }
 
 // writeSiteSig adds the headers of a site signature to b: quoted, as it

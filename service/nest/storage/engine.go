@@ -374,7 +374,8 @@ func initSQLiteSchema(db sqlExecer) error {
 		mod_person_id INTEGER DEFAULT 0,
 		reason TEXT DEFAULT '',
 		money INTEGER DEFAULT 0,
-		locked INTEGER DEFAULT 0
+		locked INTEGER DEFAULT 0,
+		bbs_body_format TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_id ON posts(community_id, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_del ON posts(community_id, deleted, removed, id DESC);
@@ -409,7 +410,10 @@ func initSQLiteSchema(db sqlExecer) error {
 	if _, err := db.Exec(schema); err != nil {
 		return err
 	}
-	return addColumn(db, "crossposts", "bbs_exempt", "INTEGER NOT NULL DEFAULT 0")
+	if err := addColumn(db, "crossposts", "bbs_exempt", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return addColumn(db, "posts", "bbs_body_format", "TEXT NOT NULL DEFAULT ''")
 }
 
 // addColumn adds a column to a table of an older database.
@@ -512,6 +516,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 		return nil, err
 	}
 	takeSiteSig(p)
+	if p.BodyFormat == model.BodyFormatMarkdown {
+		p.Content = model.StripBBSHeader(p.Content)
+	}
 
 	// Auto-demotion: if a reply (ParentID > 0) has too little net new content, convert it to a comment on parent!
 	if p.ParentID > 0 && e.cfg.MinReplyRunes > 0 {
@@ -557,9 +564,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 			}
 			e.metaWriteMu.Lock()
 			_, err := e.metaDB.Exec(`
-				INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money)
+				INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
 			e.metaWriteMu.Unlock()
 			if err != nil {
 				return nil, fmt.Errorf("insert sqlite post with allocated id failed: %w", err)
@@ -567,9 +574,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 		} else {
 			e.metaWriteMu.Lock()
 			res, err := e.metaDB.Exec(`
-				INSERT INTO posts (parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money)
+				INSERT INTO posts (parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
 			if err != nil {
 				e.metaWriteMu.Unlock()
 				return nil, fmt.Errorf("insert sqlite post failed: %w", err)
@@ -587,9 +594,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 	} else {
 		e.metaWriteMu.Lock()
 		_, err := e.metaDB.Exec(`
-			INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money)
+			INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
 		e.metaWriteMu.Unlock()
 		if err != nil {
 			return nil, fmt.Errorf("insert sqlite post with explicit id failed: %w", err)
@@ -664,9 +671,9 @@ func (e *Engine) HasPost(postID uint64) bool {
 func (e *Engine) GetPostMeta(postID uint64) (*model.Post, error) {
 	var p model.Post
 	err := e.metaDB.QueryRow(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE id = ?
-	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden)
+	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -699,6 +706,7 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 		return nil, fmt.Errorf("get pebble post %d: %w", postID, err)
 	}
 	p.Content = body
+	p.BodyFormat = model.BodyFormat(meta["BodyFormat"])
 	p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
 	if !p.DeletedOrRemoved() {
 		p.Deletion = model.DeletionFromRFC822(meta)
@@ -772,6 +780,7 @@ func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName st
 			EditorID:    editorID,
 			BBSSiteSig:  p.BBSSiteSig,
 			BBSEditMark: p.BBSEditMark,
+			BodyFormat:  p.BodyFormat,
 			Content:     p.Content,
 		}
 		if err := e.historyDB.Set(model.EncodePostHistoryKey(p.ID, rev),
@@ -787,6 +796,7 @@ func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName st
 				return fmt.Errorf("show post %d failed: %w", postID, err)
 			}
 			p.Content, p.BBSSiteSig, p.BBSEditMark = r.Content, r.BBSSiteSig, r.BBSEditMark
+			p.BodyFormat = r.BodyFormat
 			popped = model.EncodePostHistoryKey(p.ID, rev)
 		}
 	}
@@ -916,7 +926,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 	e.FlushDirtyDeltas()
 
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? ORDER BY id
 	`, cid)
 	if err != nil {
@@ -927,7 +937,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -992,7 +1002,7 @@ func (e *Engine) ListPosts(community string, limit, offset int) ([]*model.Post, 
 		return nil, nil
 	}
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? AND deleted = 0 AND removed = 0 ORDER BY id DESC LIMIT ? OFFSET ?
 	`, cid, limit, offset)
 	if err != nil {
@@ -1003,7 +1013,7 @@ func (e *Engine) ListPosts(community string, limit, offset int) ([]*model.Post, 
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -1027,7 +1037,7 @@ func (e *Engine) ListDeletedPosts(community string, limit, offset int) ([]*model
 		return nil, nil
 	}
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? AND (deleted = 1 OR removed = 1) ORDER BY id DESC LIMIT ? OFFSET ?
 	`, cid, limit, offset)
 	if err != nil {
@@ -1038,7 +1048,7 @@ func (e *Engine) ListDeletedPosts(community string, limit, offset int) ([]*model
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -1083,7 +1093,7 @@ func (e *Engine) ListTakenDownPosts(community string, limit, offset int) ([]*mod
 		return nil, total, nil
 	}
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? AND `+takenDownWhere+` ORDER BY deleted_at ASC, id ASC LIMIT ? OFFSET ?
 	`, cid, limit, offset)
 	if err != nil {
@@ -1094,7 +1104,7 @@ func (e *Engine) ListTakenDownPosts(community string, limit, offset int) ([]*mod
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, 0, err
 		}
 		if p.Modified == 0 {
@@ -1151,7 +1161,7 @@ func (e *Engine) GetReplies(parentID uint64, limit, offset int) ([]*model.Post, 
 		limit = 50
 	}
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE parent_id = ? ORDER BY id ASC LIMIT ? OFFSET ?
 	`, parentID, limit, offset)
 	if err != nil {
@@ -1162,7 +1172,7 @@ func (e *Engine) GetReplies(parentID uint64, limit, offset int) ([]*model.Post, 
 	var replies []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -2838,6 +2848,16 @@ func (e *Engine) RenderAndSave(p *model.Post) error {
 // -----------------------------------------------------------------------------
 
 func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+	return e.updatePost(postID, newTitle, newContent, nil, editorName, editorID, expectedModified)
+}
+
+// UpdatePostFormat is UpdatePost that also sets the format of the body
+// (UpdatePost keeps it).
+func (e *Engine) UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+	return e.updatePost(postID, newTitle, newContent, &format, editorName, editorID, expectedModified)
+}
+
+func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return 0, 0, err
@@ -2852,9 +2872,24 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 		return 0, p.Modified, &model.ConflictError{LatestModified: p.Modified}
 	}
 
+	// Markdown never keeps the header of the BBS; BBS text gets one.
+	newFormat := p.BodyFormat
+	if format != nil {
+		newFormat = *format
+	}
+	if newFormat == model.BodyFormatMarkdown {
+		newContent = model.StripBBSHeader(newContent)
+	} else if p.BodyFormat == model.BodyFormatMarkdown && !model.HasBBSHeader(newContent) {
+		title := p.Title
+		if newTitle != "" {
+			title = newTitle
+		}
+		newContent = model.BBSPostHeader(p.CreatorName, p.Community, title, p.CreatedAt) + newContent
+	}
+
 	// Compare with current content and title in DB!
 	isTitleChanged := newTitle != "" && newTitle != p.Title
-	isContentChanged := newContent != p.Content
+	isContentChanged := newContent != p.Content || (format != nil && *format != p.BodyFormat)
 
 	if !isTitleChanged && !isContentChanged {
 		// No changes made! Return revision 0
@@ -2884,6 +2919,7 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 		EditorID:    editorID,
 		BBSSiteSig:  p.BBSSiteSig,
 		BBSEditMark: p.BBSEditMark,
+		BodyFormat:  p.BodyFormat,
 		Content:     p.Content,
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
@@ -2897,6 +2933,9 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 		p.Title = newTitle
 	}
 	p.Content = newContent
+	if format != nil {
+		p.BodyFormat = *format
+	}
 	p.Modified = now
 	if err := putPost(e.postsDB, p); err != nil {
 		return 0, p.Modified, fmt.Errorf("update post failed: %w", err)
@@ -2904,7 +2943,7 @@ func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName stri
 
 	// 4. Update SQLite title and modified
 	e.metaWriteMu.Lock()
-	_, _ = e.metaDB.Exec("UPDATE posts SET title = ?, modified = ? WHERE id = ?", p.Title, p.Modified, p.ID)
+	_, _ = e.metaDB.Exec("UPDATE posts SET title = ?, modified = ?, bbs_body_format = ? WHERE id = ?", p.Title, p.Modified, p.BodyFormat, p.ID)
 	e.metaWriteMu.Unlock()
 
 	// 5. Re-render and update cache file and BBS disk file
@@ -2956,6 +2995,7 @@ func (e *Engine) UpdatePostTitle(postID uint64, newTitle, editorName string, edi
 		EditorName:  editorName,
 		EditorID:    editorID,
 		Action:      "update_title",
+		BodyFormat:  p.BodyFormat,
 		Content:     p.Content,
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
@@ -3046,6 +3086,7 @@ func (e *Engine) takeDownPost(postID uint64, deleterName string, deleterID model
 		EditorID:    deleterID,
 		Action:      "delete",
 		Reason:      reason,
+		BodyFormat:  p.BodyFormat,
 		Content:     p.Content,
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
@@ -3680,7 +3721,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 // and importPostUpsert what it does with a post that is there already.
 const (
 	importPostColumns = `id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts,
-		deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked`
+		deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format`
 	importPostUpsert = `ON CONFLICT(community_id, post_file) DO UPDATE SET
 			locked = excluded.locked,
 			title = excluded.title,
@@ -3693,8 +3734,9 @@ const (
 			downvotes = excluded.downvotes,
 			num_comments = excluded.num_comments,
 			num_crossposts = excluded.num_crossposts,
-			money = excluded.money`
-	importPostParams = 22
+			money = excluded.money,
+			bbs_body_format = excluded.bbs_body_format`
+	importPostParams = 23
 	// importPostsPerInsert is how many posts one INSERT writes: the SQLite
 	// driver prepares every statement it runs again, which took as long as
 	// the insert itself when it was one statement per post.
@@ -3717,7 +3759,7 @@ func insertImportedPosts(tx *sql.Tx, batch []*ImportedPostData, nextID func() ui
 			p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes,
 			p.NumComments, p.NumCrossposts,
 			boolToInt(p.Deleted), boolToInt(p.Removed), p.DeletedAt, p.ModPersonName, p.ModPersonID, p.Reason,
-			p.Money, boolToInt(p.Hidden)}
+			p.Money, boolToInt(p.Hidden), p.BodyFormat}
 	}
 	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", importPostParams), ", ") + ")"
 	type fileKey struct {
@@ -3893,7 +3935,7 @@ func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 boo
 	var buf bytes.Buffer
 	if p.Hidden {
 		// Even content an older lock kept, or comments that raced it.
-		buf.WriteString(hiddenPostText(p.Content))
+		buf.WriteString(hiddenPostText(p.BBSContent()))
 		comments = nil
 	} else {
 		buf.WriteString(p.Text())
@@ -4069,7 +4111,7 @@ func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBi
 	var buf bytes.Buffer
 	if p.Hidden {
 		// Even content an older lock kept, or comments that raced it.
-		buf.WriteString(hiddenPostText(p.Content))
+		buf.WriteString(hiddenPostText(p.BBSContent()))
 		comments = nil
 	} else {
 		buf.WriteString(p.Text())

@@ -228,3 +228,43 @@ func TestBBSAll(t *testing.T) {
 		t.Fatalf("GetPosts() = %+v, %v", r, err)
 	}
 }
+
+// TestBodyFormat checks bbs_body_format: "markdown" with the source as the
+// body, absent for BBS posts.
+func TestBodyFormat(t *testing.T) {
+	e, s := openTest(t)
+	c := &model.Community{Name: "Board", Title: "a board"}
+	c.Derive()
+	if _, err := e.Communities().Upsert(c); err != nil {
+		t.Fatal(err)
+	}
+	bbs := mustPost(t, e, "Board", "M.1000.A.001", "bbs", 1000, 0)
+	md, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.2000.A.001", Title: "md", CreatorName: "author",
+		CreatedAt: 2000, Content: "# Hi\n\n**there**\n", BodyFormat: model.BodyFormatMarkdown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.GetPost(GetPost{ID: int64(md.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := r.PostView.Post; p.BBSBodyFormat != "markdown" || p.Body == nil || *p.Body != "# Hi\n\n**there**\n" {
+		t.Errorf("markdown post: %+v", p)
+	}
+	r, err = s.GetPost(GetPost{ID: int64(bbs.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(r.PostView.Post); strings.Contains(string(b), "bbs_body_format") {
+		t.Errorf("BBS post: %s", b)
+	}
+	list, err := s.GetPosts(GetPosts{CommunityName: "Board"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pv := range list.Posts {
+		if want := map[int64]string{int64(md.ID): "markdown", int64(bbs.ID): ""}[pv.Post.ID]; pv.Post.BBSBodyFormat != want {
+			t.Errorf("GetPosts %d: %q", pv.Post.ID, pv.Post.BBSBodyFormat)
+		}
+	}
+}

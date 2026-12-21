@@ -567,6 +567,10 @@ func (s *ShardedEngine) SplitSiteSigs(community string, dryRun bool) (SiteSigSta
 	return s.GetEngineByCommunity(community).SplitSiteSigs(community, dryRun)
 }
 
+func (s *ShardedEngine) UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+	return s.GetEngineByPostID(postID).UpdatePostFormat(postID, newTitle, newContent, format, editorName, editorID, expectedModified)
+}
+
 func (s *ShardedEngine) UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
 	return s.GetEngineByCommunity(community).UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName, editorID, expectedModified)
 }

@@ -38,6 +38,14 @@ longer know their boards. Back it up (the backups below always do).
 `moderation.pebble` keeps the modlog, the reports and the bans (see "The
 modlog, reports and bans"); the backups have it too.
 
+Each post keeps the format of its body (`bbs_body_format`): BBS text, as
+the BBS shows it, or Markdown (from Lemmy clients), kept as its source.
+nest.svc renders Markdown posts for the BBS (the header lines from their
+fields, then the text in color, `service/mdansi`), so their files in
+`boards/` are not their content: `nest.ctl get-content` shows the source,
+`nest.ctl render` what the BBS shows. Importing such a file again
+(`import-board`) makes it a BBS post.
+
 Not kept by nest.svc, so not in its backups: `.BRD`, the files of the
 boards that are not posts (notes, ACL, polls, ...), mail (`home/`), the
 gem areas (gem.svc, `service/gem`), read marks. Keep backing those up as
