@@ -7,7 +7,7 @@
  *	mailbox.svc are made again from the service instead.
  *   buildir [-v] [-p prefixes] [-i index.DIR]... [-t epoch] -o out.DIR <dir>
  *	writes the posts of <dir> that no index.DIR lists (e.g. to restore
- *	from a backup with mergedir2); refuses an out.DIR in a board with
+ *	from a backup with mergedir); refuses an out.DIR in a board with
  *	nest.svc.
  */
 #include "bbs.h"

@@ -27,7 +27,7 @@ CPROG_WITH_UTIL := \
 	munin		useractive_munin	manscan	\
 	fhdr_checker	\
 	check_moderators	showboard	pollreport	\
-	checkgroups	mergedir2	\
+	checkgroups	mergedir	\
 	$(END)
 
 # 下面這些程式, 會直接被 compile
