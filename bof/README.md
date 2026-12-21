@@ -134,6 +134,13 @@ uses BoF the same way `mbbsd` does:
   `common/`, include [`bof/include/bof_gateway.h`](include/bof_gateway.h),
   and call `bof_gateway_open()` once: it enters `BBSHOME` and attaches the
   board cache of the running BBS.
+- **UTF-8.** A gateway that speaks UTF-8 links the libraries built with
+  texts in UTF-8 (`MB_IS_UTF8`) next to the site's own: `make -C bof utf8`
+  makes `bof/libbof_gateway-utf8.a` and `common/*/lib*-utf8.a` (objects in
+  `.obj-utf8/`), and the gateway compiles with `-DMB_IS_UTF8=1`. The files
+  of the site stay in their encoding; texts BoF gives as the files keep
+  them (such as `bof_community_t.title`) are converted with
+  `storage_to_mb()`.
 - **One call at a time.** BoF is not thread-safe (the date functions of
   the common library, the backend in use, the read records of a
   session): a server serializes its calls (one lock) or runs them in

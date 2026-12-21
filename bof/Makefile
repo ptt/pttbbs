@@ -21,10 +21,10 @@ MAILBOX_SRCS:=	mailbox/mail.c
 PERSON_SRCS:=	person/person.c
 SRCS:=	$(CORE_SRCS) $(FILES_SRCS) $(FS_SRCS) $(NEST_SRCS) $(MAILBOX_SRCS) \
 	$(PERSON_SRCS)
-LIB:=	libbof.a
+LIB:=	libbof$(LIBSUFFIX).a
 # For programs other than the BBS (gateways): BoF, a way to open it, and
 # the globals of the BBS (SHM, ...), as util has them.
-GATEWAY_LIB:=	libbof_gateway.a
+GATEWAY_LIB:=	libbof_gateway$(LIBSUFFIX).a
 OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 TESTS:=	tests/test_bof tests/test_post tests/test_modlog tests/test_readmarks \
@@ -32,11 +32,18 @@ TESTS:=	tests/test_bof tests/test_post tests/test_modlog tests/test_readmarks \
 		tests/test_nest tests/test_community tests/test_mail
 TEST_LDFLAGS:=	-L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 		-L$(SRCROOT)/common/osdep
-TEST_LDLIBS:=	-lbof -lcmbbs -lcmsys -losdep $(LDLIBS)
+TEST_LDLIBS:=	-lbof$(LIBSUFFIX) -lcmbbs$(LIBSUFFIX) -lcmsys$(LIBSUFFIX) \
+		-losdep$(LIBSUFFIX) $(LDLIBS)
 
-.PHONY: all clean install test
+.PHONY: all clean install test utf8
 
 all:	$(SRCROOT)/include/var.h $(LIB) $(GATEWAY_LIB)
+
+# The libraries with texts in UTF-8 (BUILD_UTF8, see pttbbs.mk), e.g. for
+# a Lemmy gateway: libbof_gateway-utf8.a and common/*/lib*-utf8.a.
+utf8:
+	$(MAKE) -C $(SRCROOT)/common utf8
+	$(MAKE) BUILD_UTF8=1 all
 
 $(LIB): $(OBJS)
 	rm -f $@
@@ -54,7 +61,8 @@ $(OBJDIR)/gateway_var.o $(OBJDIR)/tests/var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)
 # Links with the gateway library alone.
 tests/test_gateway: $(OBJDIR)/tests/test_gateway.o $(GATEWAY_LIB)
 	$(CC) $(CFLAGS) $< -o $@ -L. -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
-		-L$(SRCROOT)/common/osdep -lbof_gateway -lcmbbs -lcmsys -losdep $(LDLIBS)
+		-L$(SRCROOT)/common/osdep -lbof_gateway$(LIBSUFFIX) -lcmbbs$(LIBSUFFIX) \
+		-lcmsys$(LIBSUFFIX) -losdep$(LIBSUFFIX) $(LDLIBS)
 
 $(filter-out tests/test_gateway,$(TESTS)): tests/test_%: $(OBJDIR)/tests/test_%.o $(OBJDIR)/tests/var.o $(LIB)
 	$(CC) $(CFLAGS) $< $(OBJDIR)/tests/var.o -o $@ $(TEST_LDFLAGS) $(TEST_LDLIBS)
@@ -65,6 +73,7 @@ test: $(TESTS)
 install:
 
 clean:
-	rm -rf $(CLEANOBJS) $(LIB) $(GATEWAY_LIB) $(TESTS)
+	rm -rf $(CLEANOBJS) libbof.a libbof_gateway.a libbof-utf8.a \
+		libbof_gateway-utf8.a $(TESTS)
 
 -include $(DEPFILES)

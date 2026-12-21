@@ -18,5 +18,6 @@ tags
 # mk/clang_src.py's files while compiling (left by a killed build).
 .clang_src.*
 .obj/
+.obj-utf8/
 # GNUmakefile: the directories whose build failed, while building.
 /.build-failed

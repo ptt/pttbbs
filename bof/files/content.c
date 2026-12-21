@@ -345,6 +345,16 @@ bof_files_write_post(const char *path, const char *author,
                                    community, title, when) < 0 ||
         bof_bbs_format_post_origin(origin, sizeof(origin), from) < 0)
         return -1;
+#if NEED_STORAGE_CONV
+    // Formatted in memory (e.g. UTF-8), the file is in the storage encoding.
+    {
+        char tmp[sizeof(head)];
+        mb_to_storage(head, tmp, sizeof(tmp));
+        strlcpy(head, tmp, sizeof(head));
+        mb_to_storage(origin, tmp, sizeof(origin));
+        strlcpy(origin, tmp, sizeof(origin));
+    }
+#endif
     if (!(fp = fopen(path, "w")))
         return -1;
     // The header, a blank line, the body and the origin after "--". A

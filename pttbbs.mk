@@ -44,6 +44,15 @@ BBSHOME?=	$(if $(CONF_BBSHOME),$(CONF_BBSHOME),$(HOME))
 CGO_DEPS_HASH=	$(shell cat $(SRCROOT)/pttbbs.conf $(SRCROOT)/include/*.h \
 		$(SRCROOT)/common/*/lib*.a 2>/dev/null | cksum | cut -d' ' -f1)
 
+# BUILD_UTF8=1 builds the libraries (common/, bof/) with texts in UTF-8
+# (MB_IS_UTF8) next to the site's own, for programs that speak UTF-8 such
+# as a Lemmy gateway: objects in .obj-utf8/, libraries named *-utf8.a.
+# The files of the site stay as they are (STORAGE_IS_*).
+ifeq ($(BUILD_UTF8),1)
+MB_IS_UTF8:=	1
+LIBSUFFIX:=	-utf8
+endif
+
 ifeq ($(MB_IS_UTF8),)
 MB_IS_UTF8:=	$(if $(call DEF_CHECK,MB_IS_UTF8),1,)
 endif
@@ -73,11 +82,11 @@ say=	if [ -t 1 ] && [ -z "$$NO_COLOR" ] && tput setaf 1 >/dev/null 2>&1; then \
 # Objects go to .obj/ of each directory (OBJDIR, by the rules at the end).
 # Each compile also writes the headers it read into <output>.d, which the
 # makefiles include (DEPFILES): a changed header rebuilds what uses it.
-OBJDIR:=	.obj
+OBJDIR:=	.obj$(LIBSUFFIX)
 PTT_DEPFLAGS:=	-MMD -MP
 DEPFILES=	$(wildcard $(OBJDIR)/*.d $(OBJDIR)/*/*.d)
 # For clean: also what older builds left next to the sources.
-CLEANOBJS=	$(OBJDIR) $(wildcard *.o */*.o *.d */*.d)
+CLEANOBJS=	.obj .obj-utf8 $(wildcard *.o */*.o *.d */*.d)
 
 PTT_WARN:=	-Wall -Wextra -Wformat=2 -Werror=vla -Werror=alloca \
 		-Wno-missing-field-initializers -Wno-address-of-packed-member

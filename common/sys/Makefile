@@ -5,7 +5,7 @@ SRCS:=	daemon.c file.c lock.c log.c net.c sort.c string.c time.c \
 	crypt.c bcrypt.c record.c vector.c telnet.c vbuf.c vtkbd.c \
 	utf8.c wcwidth.c big5.c buffer.c thttp.c 2fa.c
 
-LIB:=	libcmsys.a
+LIB:=	libcmsys$(LIBSUFFIX).a
 OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 .PHONY: all clean install
@@ -21,6 +21,6 @@ big5.c: big5data.tar.bz2 big5_gen.py
 install:
 
 clean:
-	rm -rf $(CLEANOBJS) $(LIB)
+	rm -rf $(CLEANOBJS) libcmsys.a libcmsys-utf8.a
 
 -include $(DEPFILES)
