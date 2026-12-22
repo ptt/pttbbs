@@ -1142,11 +1142,14 @@ test_cache_failure_pages_and_addresses(void)
     strlcpy(fh.title, "cached later", sizeof(fh.title));
     bof_create_post_t req = {
         .community = BOARD, .bbs_dir = BDIR "/broken.DIR", .bbs_header = &fh,
-        .body = "text",
+        .body = "text", .bbs_from = "127.0.0.1",
     };
     memset(&got, 0, sizeof(got));
+    forget();
     reply("CREATE_POST", "OK 3");
     EXPECT_OK(bof_create_post(&alice, &req, &res));
+    // The body has its site signature: not given again apart (in hex).
+    EXPECT(!received("e280bb"));
     EXPECT(strncmp(got.filename, "M.", 2) == 0);
     EXPECT_STR(got.title, "cached later");
     EXPECT(access(BOF_STORAGE_LOG, F_OK) == 0);    // to bring in step

@@ -493,6 +493,9 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // The site signature, kept apart from the content by nest.svc.
     if (markdown && !sig_from && actor)
         sig_from = actor->from;
+    // A body written above has its own, which nest.svc takes out.
+    if (*tmp)
+        sig_from = NULL;
     if (bof_bbs_format_site_sig(sig, sizeof(sig), sig_from,
                                 req->bbs_url) < 0)
         sig[0] = '\0';
