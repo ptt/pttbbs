@@ -15,8 +15,11 @@ package store
 // An account gets them from .PASSWDS the first time they change.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -91,10 +94,13 @@ func getJSON(db *pebble.DB, key []byte, v any) (bool, error) {
 		return false, err
 	}
 	defer closer.Close()
-	if len(b) == 0 {
+	if len(bytes.TrimSpace(b)) == 0 {
 		return false, nil
 	}
-	return true, json.Unmarshal(b, v)
+	if err := json.Unmarshal(b, v); err != nil {
+		return true, fmt.Errorf("corrupt %q (%dB): %w", key, len(b), err)
+	}
+	return true, nil
 }
 
 // Counters returns the counters of person id; with none kept yet, those
@@ -112,19 +118,10 @@ func (s *Store) Counters(id uint32, from *Counters) (*Counters, error) {
 		c.Money = m
 	}
 	if _, err := getJSON(s.db, idKey('b', id), &c.Moderation); err != nil {
-		// Ignore legacy colliding 'b' binary block records (not JSON '{').
-		if v, closer, gerr := s.db.Get(idKey('b', id)); gerr == nil {
-			isBin := len(v) > 0 && v[0] != '{'
-			closer.Close()
-			if !isBin {
-				return nil, err
-			}
-		} else {
-			return nil, err
-		}
+		log.Printf("[person.svc] ignore corrupt moderation #%d: %v", id, err)
 	}
 	if _, err := getJSON(s.db, idKey('c', id), &c.Activity); err != nil {
-		return nil, err
+		log.Printf("[person.svc] ignore corrupt activity #%d: %v", id, err)
 	}
 	return &c, nil
 }
