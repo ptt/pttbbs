@@ -486,14 +486,15 @@ bof_create_post(const bof_actor_t *actor, const bof_create_post_t *req,
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_POST, NULL);
     if (person_of(actor)) {
+        const char *title = req->name && req->name[0] ? req->name :
+            req->bbs_header ? req->bbs_header->title : NULL;
         // A new post of the actor, from its title and body alone.
         if (!actor->name || !req->body || req->bbs_content_path ||
             req->bbs_crosspost_community || req->bbs_crosspost_file ||
-            !req->bbs_header || !req->bbs_header->title[0] ||
-            !plain_text(req->bbs_header->title))
+            !req->bbs_header || !title || !title[0] || !plain_text(title))
             return BOF_ERR_INVALID_BODY_FIELD;
         memset(&fh, 0, sizeof(fh));
-        strlcpy(fh.title, req->bbs_header->title, sizeof(fh.title));
+        strlcpy(fh.title, title, sizeof(fh.title));
         strlcpy(fh.owner, actor->name, sizeof(fh.owner));
         gated_req_.bbs_header = &fh;
     }

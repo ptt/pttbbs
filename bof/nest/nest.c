@@ -454,11 +454,12 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         made = 1;
     }
     setdirpath(path, req->bbs_dir, fh->filename);
+    const char *raw_title = (req->name && req->name[0]) ? req->name : fh->title;
     // The body alone (a Lemmy client): written as a post of the BBS aside.
     if (req->body && !markdown) {
         snprintf(tmp, sizeof(tmp), "%s.body%d", path, (int)getpid());
         if (bof_files_write_post(tmp, fh->owner, req->bbs_nickname,
-                                 req->community, fh->title, time4(NULL),
+                                 req->community, raw_title, time4(NULL),
                                  req->body, actor ? actor->from : NULL)) {
             unlink(tmp);
             if (made)
@@ -466,7 +467,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             return BOF_ERR_COULDNT_CREATE_POST;
         }
     }
-    title = to_svc(fh->title);
+    title = to_svc(raw_title);
     // Markdown goes as it is: nest.svc renders it into the file.
     body = markdown && req->body ? to_svc(req->body) :
         file_to_svc(*tmp ? tmp : req->bbs_content_path ?

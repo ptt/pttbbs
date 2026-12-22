@@ -1013,6 +1013,7 @@ bof_error_t bof_remove_post(const bof_actor_t *actor,
 typedef struct bof_create_post_t {
     const char *community;                  /* board name */
     const char *bbs_dir;                    /* the list (.DIR) to add it to */
+    const char *name;                       /* full title; overrides bbs_header->title */
     /* Its record: the title (Lemmy's name), author, modes, money; the file
      * name (or "" for bof to name it) and date. */
     const struct fileheader_t *bbs_header;
