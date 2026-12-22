@@ -29,10 +29,11 @@ import (
 // while it fills the tables, as building them at the end is much faster.
 var sqlIndexes = []string{
 	"idx_posts_comm_id", "idx_posts_comm_del", "idx_posts_comm_file", "idx_posts_creator", "idx_posts_parent_id",
+	"idx_posts_comm_bottom", "idx_posts_comm_created", "idx_posts_comm_score", "idx_posts_comm_comments", "idx_posts_comm_active",
 	"idx_crossposts_source", "idx_crossposts_target", "idx_bbs_crosspost_origins_source",
 }
 
-const rebuildPostColumns = `id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode,
+const rebuildPostColumns = `id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode,
 	upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format`
 
 // RebuildSQLiteFromPebble replaces meta.sqlite3 with one built from what
@@ -189,7 +190,7 @@ func (e *Engine) fillMetaDB(db *sql.DB) (postCount int, commentCount int, err er
 		money, _ := strconv.Atoi(meta["Money"])
 		communityID, _ := strconv.ParseInt(meta["CommunityID"], 10, 64)
 		if _, err := ins.Exec(id, parentID, communityID, meta["PostFile"], meta["Title"], meta["CreatorName"], model.ParsePersonID(meta["CreatorID"]),
-			ctime, mtime, filemode, c.Upvotes, c.Downvotes, c.NumComments, crossposts[id],
+			ctime, mtime, c.LastCommentAt, filemode, c.Upvotes, c.Downvotes, c.NumComments, crossposts[id],
 			boolToInt(del.Deleted), boolToInt(del.Removed), del.DeletedAt, del.ModPersonName, del.ModPersonID, del.Reason,
 			money, boolToInt(meta["Locked"] == "true"), meta["BodyFormat"]); err != nil {
 			return 0, 0, fmt.Errorf("insert post %d: %w", id, err)

@@ -391,7 +391,7 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 			Downvotes: p.Downvotes,
 			Published: Timestamp(p.CreatedAt),
 			// nest.svc does not keep the time of the newest comment yet.
-			NewestCommentTime: Timestamp(max(p.Modified, p.CreatedAt)),
+			NewestCommentTime: Timestamp(max(p.LastCommentAt, p.Modified, p.CreatedAt)),
 		},
 		Subscribed: "NotSubscribed",
 	}
@@ -492,8 +492,8 @@ var postSorts = map[string]storage.PostSort{
 	"TopMonth": storage.SortTopAll, "TopThreeMonths": storage.SortTopAll,
 	"TopSixMonths": storage.SortTopAll, "TopNineMonths": storage.SortTopAll,
 	"TopYear": storage.SortTopAll, "MostComments": storage.SortMostComments,
-	"Active": storage.SortNew, "Hot": storage.SortNew, "Scaled": storage.SortNew,
-	"NewComments": storage.SortNew,
+	"Active": storage.SortActive, "Hot": storage.SortNew, "Scaled": storage.SortNew,
+	"NewComments": storage.SortActive,
 }
 
 var sortWindows = map[string]time.Duration{
@@ -508,7 +508,6 @@ var sortWindows = map[string]time.Duration{
 	"TopNineMonths":  270 * 24 * time.Hour,
 	"TopYear":        365 * 24 * time.Hour,
 	"Hot":            30 * 24 * time.Hour,
-	"Active":         30 * 24 * time.Hour,
 }
 
 var bbsWindows = map[string]time.Duration{
@@ -534,7 +533,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	// Limit Hot/Active/Top<window> rankings to their time windows so old
 	// archived posts stay accessible via New/Old/GetPost without scanning history.
 	if w, ok := sortWindows[r.Sort]; ok {
-		if r.Sort == "Hot" || r.Sort == "Active" {
+		if r.Sort == "Hot" {
 			q.Sort = storage.SortTopAll
 		}
 		q.Since = time.Now().Add(-w).Unix()

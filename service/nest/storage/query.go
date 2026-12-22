@@ -19,6 +19,7 @@ type PostSort string
 const (
 	SortNew          PostSort = "New"          // newest first
 	SortOld          PostSort = "Old"          // oldest first
+	SortActive       PostSort = "Active"       // newest post or comment first
 	SortTopAll       PostSort = "TopAll"       // highest score first
 	SortMostComments PostSort = "MostComments" // most comments first
 )
@@ -68,6 +69,16 @@ func (q PostQuery) postOrder() (string, func(a, b *model.Post) bool, error) {
 				return a.CreatedAt < b.CreatedAt
 			}
 			return a.ID < b.ID
+		}
+	case SortActive:
+		clause = "MAX(created_at, modified, last_comment_at) DESC, id DESC"
+		less = func(a, b *model.Post) bool {
+			ta := max(a.CreatedAt, a.Modified, a.LastCommentAt)
+			tb := max(b.CreatedAt, b.Modified, b.LastCommentAt)
+			if ta != tb {
+				return ta > tb
+			}
+			return a.ID > b.ID
 		}
 	case SortTopAll:
 		clause = "upvotes - downvotes DESC, created_at DESC, id DESC"
@@ -279,7 +290,7 @@ func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 
 func (e *Engine) queryPinned(communityID int64) ([]*model.Post, error) {
 	rows, err := e.metaDB.Query(fmt.Sprintf(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? AND deleted = 0 AND removed = 0 AND (filemode & %d) != 0 ORDER BY id DESC LIMIT 50`, model.FileBottom), communityID)
 	if err != nil {
 		return nil, err
@@ -296,7 +307,7 @@ func (e *Engine) queryPostsRaw(q PostQuery) ([]*model.Post, error) {
 	where, args := q.where()
 	args = append(args, q.Limit, max(q.Offset, 0))
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
@@ -309,7 +320,7 @@ func (e *Engine) scanPosts(rows *sql.Rows) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {

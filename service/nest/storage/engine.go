@@ -141,6 +141,7 @@ type postDelta struct {
 	UpvotesDelta   int32
 	DownvotesDelta int32
 	CommentsDelta  int32
+	LastCommentAt  int64
 }
 
 func OpenEngine(cfg Config) (*Engine, error) {
@@ -339,11 +340,35 @@ func openMetaDB(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
+	missing := missingIndexes(db)
+	start := time.Now()
+	if len(missing) > 0 {
+		log.Printf("[nest.svc] %s: creating new indexes %s; this may take minutes, do not interrupt...", path, strings.Join(missing, ", "))
+	}
 	if err := initSQLiteSchema(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("init sqlite schema failed: %w", err)
 	}
+	if len(missing) > 0 {
+		log.Printf("[nest.svc] %s: indexes created in %s", path, time.Since(start).Round(time.Second))
+	}
 	return db, nil
+}
+
+// missingIndexes lists the indexes that initSQLiteSchema has yet to create
+// on a database that already has posts.
+func missingIndexes(db *sql.DB) []string {
+	var n int
+	if db.QueryRow("SELECT 1 FROM posts LIMIT 1").Scan(&n) != nil {
+		return nil // A new database.
+	}
+	var missing []string
+	for _, idx := range sqlIndexes {
+		if db.QueryRow("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", idx).Scan(&n) == sql.ErrNoRows {
+			missing = append(missing, idx)
+		}
+	}
+	return missing
 }
 
 // sqlExecer is a *sql.DB or *sql.Tx.
@@ -363,6 +388,7 @@ func initSQLiteSchema(db sqlExecer) error {
 		creator_id INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL,
 		modified INTEGER NOT NULL DEFAULT 0,
+		last_comment_at INTEGER NOT NULL DEFAULT 0,
 		filemode INTEGER DEFAULT 0,
 		upvotes INTEGER DEFAULT 0,
 		downvotes INTEGER DEFAULT 0,
@@ -418,7 +444,14 @@ func initSQLiteSchema(db sqlExecer) error {
 	if err := addColumn(db, "crossposts", "bbs_exempt", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	return addColumn(db, "posts", "bbs_body_format", "TEXT NOT NULL DEFAULT ''")
+	if err := addColumn(db, "posts", "bbs_body_format", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn(db, "posts", "last_comment_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_comm_active ON posts(community_id, MAX(created_at, modified, last_comment_at) DESC, id DESC) WHERE deleted = 0 AND removed = 0`)
+	return err
 }
 
 // addColumn adds a column to a table of an older database.
@@ -676,9 +709,9 @@ func (e *Engine) HasPost(postID uint64) bool {
 func (e *Engine) GetPostMeta(postID uint64) (*model.Post, error) {
 	var p model.Post
 	err := e.metaDB.QueryRow(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE id = ?
-	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat)
+	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -1409,6 +1442,17 @@ func (e *Engine) AddComment(c *model.Comment) (added *model.Comment, err error) 
 
 		_ = e.AppendMergedCommentCache(prev, c.Content)
 
+		e.dirtyMu.Lock()
+		d, ok := e.dirtyDeltas[c.PostID]
+		if !ok {
+			d = &postDelta{}
+			e.dirtyDeltas[c.PostID] = d
+		}
+		if c.CreatedAt > d.LastCommentAt {
+			d.LastCommentAt = c.CreatedAt
+		}
+		e.dirtyMu.Unlock()
+
 		prev.IsMerged = true
 		return prev, nil
 	}
@@ -1448,6 +1492,9 @@ func (e *Engine) AddComment(c *model.Comment) (added *model.Comment, err error) 
 		e.dirtyDeltas[c.PostID] = d
 	}
 	d.CommentsDelta += 1
+	if c.CreatedAt > d.LastCommentAt {
+		d.LastCommentAt = c.CreatedAt
+	}
 	e.dirtyMu.Unlock()
 
 	// 5. Append to local cache text file
@@ -2545,7 +2592,7 @@ func (e *Engine) FlushDirtyDeltas() {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.Prepare("UPDATE posts SET upvotes = upvotes + ?, downvotes = downvotes + ?, num_comments = num_comments + ? WHERE id = ?")
+	stmt, err := tx.Prepare("UPDATE posts SET upvotes = upvotes + ?, downvotes = downvotes + ?, num_comments = num_comments + ?, last_comment_at = MAX(last_comment_at, ?) WHERE id = ?")
 	if err != nil {
 		return
 	}
@@ -2553,7 +2600,7 @@ func (e *Engine) FlushDirtyDeltas() {
 
 	ids := make([]uint64, 0, len(toFlush))
 	for postID, delta := range toFlush {
-		if _, err := stmt.Exec(delta.UpvotesDelta, delta.DownvotesDelta, delta.CommentsDelta, postID); err != nil {
+		if _, err := stmt.Exec(delta.UpvotesDelta, delta.DownvotesDelta, delta.CommentsDelta, delta.LastCommentAt, postID); err != nil {
 			log.Printf("[nest.svc] Warning: failed to flush score delta for post %d: %v", postID, err)
 		}
 		ids = append(ids, postID)
@@ -3657,6 +3704,9 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 			// A deleted post imported from .DIR has no comments, only a count.
 			p.NumComments = len(item.Comments)
 		}
+		for _, c := range item.Comments {
+			p.LastCommentAt = max(p.LastCommentAt, c.CreatedAt, c.LastCommentAt)
+		}
 		p.NumCrossposts = len(item.Crossposts)
 		p.Title = model.HeaderValue(p.Title)
 		takeSiteSig(p)
@@ -3704,7 +3754,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 		if err := putPost(postBatch, p); err != nil {
 			return fmt.Errorf("postBatch.Set failed: %w", err)
 		}
-		if err := putPostCounts(postBatch, p.ID, model.PostCounts{Upvotes: p.Upvotes, Downvotes: p.Downvotes, NumComments: p.NumComments, Modified: p.Modified}); err != nil {
+		if err := putPostCounts(postBatch, p.ID, model.PostCounts{Upvotes: p.Upvotes, Downvotes: p.Downvotes, NumComments: p.NumComments, Modified: p.Modified, LastCommentAt: p.LastCommentAt}); err != nil {
 			return fmt.Errorf("postBatch.Set failed: %w", err)
 		}
 
@@ -3829,7 +3879,7 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 // importPostColumns are the columns of posts that ImportPostBatch writes,
 // and importPostUpsert what it does with a post that is there already.
 const (
-	importPostColumns = `id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts,
+	importPostColumns = `id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts,
 		deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format`
 	importPostUpsert = `ON CONFLICT(community_id, post_file) DO UPDATE SET
 			locked = excluded.locked,
@@ -3838,6 +3888,7 @@ const (
 			creator_id = excluded.creator_id,
 			created_at = excluded.created_at,
 			modified = excluded.modified,
+			last_comment_at = excluded.last_comment_at,
 			filemode = excluded.filemode,
 			upvotes = excluded.upvotes,
 			downvotes = excluded.downvotes,
@@ -3845,7 +3896,7 @@ const (
 			num_crossposts = excluded.num_crossposts,
 			money = excluded.money,
 			bbs_body_format = excluded.bbs_body_format`
-	importPostParams = 23
+	importPostParams = 24
 	// importPostsPerInsert is how many posts one INSERT writes: the SQLite
 	// driver prepares every statement it runs again, which took as long as
 	// the insert itself when it was one statement per post.
@@ -3865,7 +3916,7 @@ func insertImportedPosts(tx *sql.Tx, batch []*ImportedPostData, nextID func() ui
 			candidateID = nextID()
 		}
 		return []any{candidateID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID,
-			p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes,
+			p.CreatedAt, p.Modified, p.LastCommentAt, p.Filemode, p.Upvotes, p.Downvotes,
 			p.NumComments, p.NumCrossposts,
 			boolToInt(p.Deleted), boolToInt(p.Removed), p.DeletedAt, p.ModPersonName, p.ModPersonID, p.Reason,
 			p.Money, boolToInt(p.Hidden), p.BodyFormat}

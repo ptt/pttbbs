@@ -95,18 +95,19 @@ func (v VoteType) String() string {
 
 // Post represents a submission in a Community
 type Post struct {
-	ID          uint64   `json:"id"`
-	ParentID    uint64   `json:"parent_id"`    // 0: Root post, >0: Reply to ParentID (回文)
-	CommunityID int64    `json:"community_id"` // ID in the community registry
-	Community   string   `json:"community"`    // Formerly Board; the current name of CommunityID
-	PostFile    string   `json:"post_file"`    // Legacy filename (e.g. M.1417074209.A.393)
-	Title       string   `json:"title"`        // UTF-8
-	CreatorName string   `json:"creator_name"` // shown name of the OP (a nickname for anonymous posts)
-	CreatorID   PersonID `json:"creator_id"`   // who the OP really is
-	CreatedAt   int64    `json:"created_at"`
-	Modified    int64    `json:"modified"`
-	Filemode    int      `json:"filemode"`
-	Money       int      `json:"money,omitempty"` // fileheader_t.multi.money
+	ID            uint64   `json:"id"`
+	ParentID      uint64   `json:"parent_id"`    // 0: Root post, >0: Reply to ParentID (回文)
+	CommunityID   int64    `json:"community_id"` // ID in the community registry
+	Community     string   `json:"community"`    // Formerly Board; the current name of CommunityID
+	PostFile      string   `json:"post_file"`    // Legacy filename (e.g. M.1417074209.A.393)
+	Title         string   `json:"title"`        // UTF-8
+	CreatorName   string   `json:"creator_name"` // shown name of the OP (a nickname for anonymous posts)
+	CreatorID     PersonID `json:"creator_id"`   // who the OP really is
+	CreatedAt     int64    `json:"created_at"`
+	Modified      int64    `json:"modified"`
+	LastCommentAt int64    `json:"last_comment_at,omitempty"`
+	Filemode      int      `json:"filemode"`
+	Money         int      `json:"money,omitempty"` // fileheader_t.multi.money
 	// BBSSiteSig: the lines shown after the body and "--" (see sitesig.go).
 	BBSSiteSig string `json:"bbs_site_sig,omitempty"`
 	// BBSEditMark: the line of the last edit, shown after the site
@@ -726,15 +727,19 @@ func DecodeRFC822PostMeta(val []byte) map[string]string {
 // past the one in the 'm' record.
 type PostCounts struct {
 	Upvotes, Downvotes, NumComments int
-	Modified                        int64
+	Modified, LastCommentAt         int64
 }
 
 func EncodePostCounts(c PostCounts) []byte {
-	b := make([]byte, 0, 4*binary.MaxVarintLen64)
+	b := make([]byte, 0, 5*binary.MaxVarintLen64)
 	b = binary.AppendVarint(b, int64(c.Upvotes))
 	b = binary.AppendVarint(b, int64(c.Downvotes))
 	b = binary.AppendVarint(b, int64(c.NumComments))
-	return binary.AppendVarint(b, c.Modified)
+	b = binary.AppendVarint(b, c.Modified)
+	if c.LastCommentAt != 0 {
+		b = binary.AppendVarint(b, c.LastCommentAt)
+	}
+	return b
 }
 
 func DecodePostCounts(val []byte) (PostCounts, error) {
@@ -746,7 +751,13 @@ func DecodePostCounts(val []byte) (PostCounts, error) {
 		}
 		v[i], val = x, val[n:]
 	}
-	return PostCounts{Upvotes: int(v[0]), Downvotes: int(v[1]), NumComments: int(v[2]), Modified: v[3]}, nil
+	var lastComment int64
+	if len(val) > 0 {
+		if x, n := binary.Varint(val); n > 0 {
+			lastComment = x
+		}
+	}
+	return PostCounts{Upvotes: int(v[0]), Downvotes: int(v[1]), NumComments: int(v[2]), Modified: v[3], LastCommentAt: lastComment}, nil
 }
 
 func DecodeRFC822Post(val []byte) (meta map[string]string, body string) {

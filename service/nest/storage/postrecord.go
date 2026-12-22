@@ -75,7 +75,7 @@ func (e *Engine) syncCounts(ids ...uint64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	stmt, err := e.metaDB.Prepare("SELECT upvotes, downvotes, num_comments, modified FROM posts WHERE id = ?")
+	stmt, err := e.metaDB.Prepare("SELECT upvotes, downvotes, num_comments, modified, last_comment_at FROM posts WHERE id = ?")
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (e *Engine) syncCounts(ids ...uint64) error {
 	defer batch.Close()
 	for _, id := range ids {
 		var c model.PostCounts
-		if err := stmt.QueryRow(id).Scan(&c.Upvotes, &c.Downvotes, &c.NumComments, &c.Modified); err != nil {
+		if err := stmt.QueryRow(id).Scan(&c.Upvotes, &c.Downvotes, &c.NumComments, &c.Modified, &c.LastCommentAt); err != nil {
 			continue // Purged meanwhile.
 		}
 		if err := putPostCounts(batch, id, c); err != nil {
