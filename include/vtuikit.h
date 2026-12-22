@@ -191,6 +191,7 @@ void vshowmsg(const char *msg);			    /// draw standard pause/message
 // int  vans(char *prompt);	// prompt at bottom and return y/n in lower case.
  int vmsg   (const char *msg) EXCLUDES_ABORT_BLOCK;				    /// draw standard pause/message and return input
  int vmsgf  (const char *fmt,...) GCC_CHECK_FORMAT(1,2) EXCLUDES_ABORT_BLOCK;    /// formatted input of vmsg
+ int verror (int err, const char *msg) EXCLUDES_ABORT_BLOCK;			    /// system error message
  int vans   (const char *msg) EXCLUDES_ABORT_BLOCK;				    /// prompt and return (lowercase) single byte input
 
 // vget: (y, x, ...)

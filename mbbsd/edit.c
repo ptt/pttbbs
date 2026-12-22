@@ -2301,8 +2301,8 @@ write_file(const char *fpath, int saveheader, char mytitle[STRLEN], int flags)
 
 	assert(*fpath);
 	if ((fp = fopen(fpath, "w")) == NULL) {
-	    assert(fp);
-	    abort_bbs(0);
+	    verror(errno, MSG_WRITEFILE);
+	    return KEEP_EDITING;
 	}
 	if (saveheader)
 	    write_header(fp, mytitle,
@@ -2350,7 +2350,17 @@ write_file(const char *fpath, int saveheader, char mytitle[STRLEN], int flags)
 	}
     }
 
-    fclose(fp);
+    int write_err = 0;
+    if (fflush(fp) != 0 || ferror(fp))
+	write_err = errno ? errno : EIO;
+    if (fclose(fp) != 0 && !write_err)
+	write_err = errno ? errno : EIO;
+    if (write_err) {
+	unlink(fpath);
+	curr_buf->currline = currline0;
+	verror(write_err, MSG_WRITEFILE);
+	return KEEP_EDITING;
+    }
 
     // Check what is to be posted or sent, signature included; if denied, the
     // user can fix it and save again.

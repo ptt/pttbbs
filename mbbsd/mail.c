@@ -882,7 +882,11 @@ do_innersend(const char *userid, char *mfpath, const char *title, char *newtitle
 
     // Not in the home: save_mailbox() takes home M.* files as mails to copy.
     STRLCPY(tmp_fpath, scratch_dir());
-    stampfile(tmp_fpath, NULL);
+    if (stampfile(tmp_fpath, NULL) < 0) {
+        verror(errno, MSG_WRITEFILE);
+        setutmpmode(oldstat);
+        return MAILSEND_ERR_CANCEL;
+    }
     STRLCPY(save_title, title ? title : "");
 
     if (content_precheck(CONTENT_KIND_MAIL, userid)) {
@@ -1300,7 +1304,10 @@ mail_ui_send_internet(const char *address, const char *title,
     STRLCPY(save_title, title ? title : "");
     setutmpmode(SMAIL);
     STRLCPY(fpath, scratch_dir());
-    stampfile(fpath, NULL);
+    if (stampfile(fpath, NULL) < 0) {
+	verror(errno, MSG_WRITEFILE);
+	return MAILSEND_ERR_CANCEL;
+    }
     if (quote)
 	edit_quote_into(fpath, quote, EDITFLAG_ALLOWTITLE | EDITFLAG_KIND_SENDMAIL);
     if (vedit2(fpath, NA, save_title,

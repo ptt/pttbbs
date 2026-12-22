@@ -1305,7 +1305,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
     {
         int fd = OpenCreate(fpath, O_WRONLY | O_TRUNC);
         if (fd < 0) {
-            vmsg("系統錯誤: 無法寫入檔案。");
+            verror(errno, MSG_WRITEFILE);
             return FULLUPDATE;
         }
         close(fd);
@@ -2196,8 +2196,9 @@ cross_post(int ent, fileheader_t * fhdr, const char *direct)
 	}
 	xptr = fopen(xfpath, "w");
 	if (!xptr) {
+	    int err = errno;
 	    unlink(xfpath);
-	    vmsg("系統錯誤: 無法寫入檔案");
+	    verror(err, MSG_WRITEFILE);
 	    return FULLUPDATE;
 	}
 
@@ -2235,7 +2236,17 @@ cross_post(int ent, fileheader_t * fhdr, const char *direct)
 	}
 
         addforwardsignature(xptr, NULL);
-	fclose(xptr);
+	int write_err = 0;
+	if (fflush(xptr) != 0 || ferror(xptr))
+	    write_err = errno ? errno : EIO;
+	if (fclose(xptr) != 0 && !write_err)
+	    write_err = errno ? errno : EIO;
+	if (write_err) {
+	    unlink(xfpath);
+	    currmode = currmode0;
+	    verror(write_err, MSG_WRITEFILE);
+	    return FULLUPDATE;
+	}
 
 	// Check again, now that the file is written, so that the post does
 	// not go into a board deleted or renamed meanwhile.

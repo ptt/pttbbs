@@ -402,6 +402,14 @@ vmsgf(const char *fmt,...)
     return vmsg(msg);
 }
 
+int
+verror(int err, const char *msg)
+{
+    return vmsgf("系統錯誤: %s%s",
+		 (err == ENOSPC || err == EDQUOT) ? "磁碟空間已滿，" : "",
+		 msg);
+}
+
 /**
  * vbarlr(s): 從現在位置開始印出 s 後畫滿螢幕 (MAX_COL)
  *
