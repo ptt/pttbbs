@@ -262,6 +262,16 @@ typedef struct bof_add_admin_t {
 } bof_add_admin_t;
 bof_error_t bof_add_admin(const bof_actor_t *actor, const bof_add_admin_t *req);
 
+/* Lemmy's BlockPerson: lists or updates the actor's blocked persons. */
+typedef struct bof_block_person_t {
+    bof_person_ref_t person;
+    int block;
+} bof_block_person_t;
+bof_error_t bof_person_blocks(const bof_actor_t *actor,
+                              char names[][16], int max, int *count);
+bof_error_t bof_block_person(const bof_actor_t *actor,
+                             const bof_block_person_t *req);
+
 /* BBS: changes of an account (Lemmy's local_user and what the BBS keeps
  * beyond it), by the backend of the accounts (bof_person_ops_t): person.svc.
  * Each is done at once: bits are set

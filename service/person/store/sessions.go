@@ -216,8 +216,10 @@ func (s *Sessions) GetFailures(id uint32) (Failures, error) {
 		return f, err
 	}
 	defer closer.Close()
-	err = json.Unmarshal(v, &f)
-	return f, err
+	if len(v) == 0 || json.Unmarshal(v, &f) != nil {
+		return Failures{}, nil
+	}
+	return f, nil
 }
 
 // Attempt counts an attempt to log in to person id before it is checked,

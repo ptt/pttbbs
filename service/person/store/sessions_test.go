@@ -82,3 +82,17 @@ func TestInitMoney(t *testing.T) {
 		t.Fatalf("balance %d", m)
 	}
 }
+
+func TestSessionsEmptyFailuresRecord(t *testing.T) {
+	s, err := OpenSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.db.Set(idKey('f', 7), nil, nil); err != nil {
+		t.Fatalf("seed empty failure: %v", err)
+	}
+	if _, ok, err := s.Attempt(7, 100, 5, 60); err != nil || !ok {
+		t.Fatalf("Attempt with empty record: ok=%v err=%v", ok, err)
+	}
+}

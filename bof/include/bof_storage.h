@@ -334,6 +334,10 @@ typedef struct bof_person_ops_t {
                             const struct bof_person_t *to, int count,
                             const bof_bbs_transfer_t *req, int64_t *before,
                             int64_t *after);
+    bof_error_t (*blocks)(void *ctx, bof_person_id_t person_id,
+                          char names[][16], int max, int *count);
+    bof_error_t (*block)(void *ctx, bof_person_id_t person_id,
+                         bof_person_id_t target_id, int block);
 } bof_person_ops_t;
 
 /* person.svc (bof/person/). */

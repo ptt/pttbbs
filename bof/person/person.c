@@ -241,6 +241,34 @@ svc_transfer(void *ctx GCC_UNUSED, const bof_person_t *from,
     return r < 0 ? svc_error() : BOF_OK;
 }
 
+static bof_error_t
+svc_blocks(void *ctx GCC_UNUSED, bof_person_id_t person_id,
+           char names[][16], int max, int *count)
+{
+    char (*buf)[IDLEN + 1] = calloc((size_t)max, sizeof(*buf));
+    if (!buf)
+        return BOF_ERR_UNKNOWN;
+    int n = person_svc_blocks((uint32_t)person_id, buf, max);
+    if (n < 0) {
+        free(buf);
+        return svc_error();
+    }
+    for (int i = 0; i < n; i++)
+        strlcpy(names[i], buf[i], 16);
+    free(buf);
+    if (count)
+        *count = n;
+    return BOF_OK;
+}
+
+static bof_error_t
+svc_block(void *ctx GCC_UNUSED, bof_person_id_t person_id,
+          bof_person_id_t target_id, int block)
+{
+    return person_svc_block((uint32_t)person_id, (uint32_t)target_id, block) < 0 ?
+           svc_error() : BOF_OK;
+}
+
 const bof_person_ops_t bof_person_svc = {
     .name = "person.svc",
     .set_perms = svc_set_perms,
@@ -257,4 +285,6 @@ const bof_person_ops_t bof_person_svc = {
     .verify_2fa = svc_verify_2fa,
     .restore_account = svc_restore_account,
     .transfer = svc_transfer,
+    .blocks = svc_blocks,
+    .block = svc_block,
 };

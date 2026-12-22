@@ -91,6 +91,9 @@ func getJSON(db *pebble.DB, key []byte, v any) (bool, error) {
 		return false, err
 	}
 	defer closer.Close()
+	if len(b) == 0 {
+		return false, nil
+	}
 	return true, json.Unmarshal(b, v)
 }
 

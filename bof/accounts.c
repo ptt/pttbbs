@@ -66,8 +66,11 @@ account_of(const bof_actor_t *actor, const bof_person_ref_t *ref, int how,
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = bof_bbs_resolve_person(ref, p)) != BOF_OK)
         return err;
-    if (p->deleted || (*id = bof_bbs_person_id(p->bbs_local_user)) <= 0)
+    int pid;
+    if (p->deleted || (pid = bof_bbs_person_id(p->bbs_local_user)) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
+    if (id)
+        *id = pid;
     if (!a)
         return BOF_OK;
     if ((how & SYSOP_ONLY) && !a->admin && !(a->bbs_perms & PERM_SYSOP))
@@ -376,6 +379,51 @@ bof_add_admin(const bof_actor_t *actor, const bof_add_admin_t *req)
     if (a && !a->admin && !(a->bbs_perms & PERM_SYSOP))
         return BOF_ERR_NOT_AN_ADMIN;
     return bof_bbs_set_perms(actor, &s, NULL);
+}
+
+bof_error_t
+bof_person_blocks(const bof_actor_t *actor,
+                  char names[][16], int max, int *count)
+{
+    bof_person_t p;
+    bof_error_t err;
+    void *ctx;
+    const bof_person_ops_t *b;
+
+    if (count)
+        *count = 0;
+    if (!actor || !names || max <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    bof_person_ref_t me = own_ref(actor);
+    if ((err = account_of(NULL, &me, 0, &p, NULL)) != BOF_OK)
+        return err;
+    if (!p.id)
+        return BOF_ERR_COULDNT_FIND_PERSON;
+    if (!(b = bof_person_get(&ctx)) || !b->blocks)
+        return BOF_ERR_UNKNOWN;
+    return b->blocks(ctx, p.id, names, max, count);
+}
+
+bof_error_t
+bof_block_person(const bof_actor_t *actor, const bof_block_person_t *req)
+{
+    bof_person_t me_p, target_p;
+    bof_error_t err;
+    void *ctx;
+    const bof_person_ops_t *b;
+
+    if (!actor || !req)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    bof_person_ref_t me = own_ref(actor);
+    if ((err = account_of(NULL, &me, 0, &me_p, NULL)) != BOF_OK)
+        return err;
+    if ((err = account_of(NULL, &req->person, 0, &target_p, NULL)) != BOF_OK)
+        return err;
+    if (!me_p.id || !target_p.id || me_p.id == target_p.id)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    if (!(b = bof_person_get(&ctx)) || !b->block)
+        return BOF_ERR_UNKNOWN;
+    return b->block(ctx, me_p.id, target_p.id, req->block);
 }
 
 bof_error_t

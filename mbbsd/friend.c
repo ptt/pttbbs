@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bof.h"
 
 /* ------------------------------------- */
 /* 特別名單                              */
@@ -435,7 +436,7 @@ is_rejected(const char *userid) {
 }
 
 #define MAX_BLOCKED_USERS 256
-static char blocked_users[MAX_BLOCKED_USERS][IDLEN + 1];
+static char blocked_users[MAX_BLOCKED_USERS][16];
 static int blocked_count = 0;
 static uint32_t blocked_for_pid = 0;
 
@@ -446,8 +447,9 @@ reload_blocked_users(void)
     blocked_count = 0;
     if (!cuser.person_id || !HasUserPerm(PERM_BASIC))
         return;
-    int n = person_svc_blocks(cuser.person_id, blocked_users, MAX_BLOCKED_USERS);
-    if (n > 0)
+    bof_actor_t actor = { .name = cuser.userid };
+    int n = 0;
+    if (bof_person_blocks(&actor, blocked_users, MAX_BLOCKED_USERS, &n) == BOF_OK && n > 0)
         blocked_count = n;
 }
 
@@ -482,11 +484,10 @@ toggle_block_user(const char *userid)
         return -1;
     if (strcasecmp(userid, cuser.userid) == 0)
         return -1;
-    userec_t u;
-    if (getuser(userid, &u) <= 0 || !u.person_id)
-        return -1;
-    int next = !is_blocked_user(u.userid);
-    if (person_svc_block(cuser.person_id, u.person_id, next) < 0)
+    int next = !is_blocked_user(userid);
+    bof_actor_t actor = { .name = cuser.userid };
+    bof_block_person_t req = { .person.name = userid, .block = next };
+    if (bof_block_person(&actor, &req) != BOF_OK)
         return -1;
     reload_blocked_users();
     return next ? 1 : 0;
