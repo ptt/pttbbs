@@ -102,6 +102,23 @@ func TestEmphasisAndCode(t *testing.T) {
 	}
 }
 
+func TestRuby(t *testing.T) {
+	got := strip(Render("讀作 {漢字|かんじ} 與 `{not|ruby}`"))
+	if want := "讀作 漢字(かんじ) 與 {not|ruby}\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLemmySupSubSpoilerFootnote(t *testing.T) {
+	src := "H~2~O x^2^ note^[detail]\n\n::: spoiler Plot\nHidden **text**\n:::"
+	got := strip(Render(src))
+	for _, want := range []string{"H_2O", "x^2", "note[1]", "[防雷: Plot]", ": Hidden text", "[1] detail"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}
+
 func TestStylesNest(t *testing.T) {
 	out := Render("> a **b** c")
 	if out != "\x1b[36m: a \x1b[0;1;36mb\x1b[0;36m c\x1b[m\n" {

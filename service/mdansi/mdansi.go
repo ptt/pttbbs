@@ -17,6 +17,7 @@
 package mdansi
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -45,9 +46,17 @@ func Render(src string) string {
 
 // RenderWidth is Render for lines of width columns.
 func RenderWidth(src string, width int) string {
-	b := []byte(strings.ReplaceAll(src, "\r\n", "\n"))
+	norm, footnotes := preprocessLemmy(strings.ReplaceAll(src, "\r\n", "\n"))
+	b := []byte(norm)
 	r := &renderer{src: b}
 	r.blocks(md.Parser().Parse(text.NewReader(b)), ctx{width: width}, false)
+	if len(footnotes) > 0 {
+		r.line(nil, nil)
+		r.line(nil, []piece{{strings.Repeat("─", width/2), styleRule}})
+		for i, note := range footnotes {
+			r.wrap([]span{{text: fmt.Sprintf("[%d] %s", i+1, note), st: styleQuote}}, ctx{width: width})
+		}
+	}
 	for len(r.lines) > 0 && strings.TrimSpace(r.lines[len(r.lines)-1]) == "" {
 		r.lines = r.lines[:len(r.lines)-1]
 	}
@@ -55,6 +64,76 @@ func RenderWidth(src string, width int) string {
 		return ""
 	}
 	return strings.Join(r.lines, "\n") + "\n"
+}
+
+func preprocessLemmy(src string) (string, []string) {
+	if !strings.ContainsAny(src, ":{^~") {
+		return src, nil
+	}
+	lines := strings.Split(src, "\n")
+	out := make([]string, 0, len(lines))
+	var footnotes []string
+	inFence := false
+	inSpoiler := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "```") || strings.HasPrefix(trim, "~~~") {
+			inFence = !inFence
+		}
+		if !inFence {
+			if !inSpoiler && strings.HasPrefix(trim, ":::") {
+				rest := strings.TrimSpace(strings.TrimPrefix(trim, ":::"))
+				if strings.HasPrefix(rest, "spoiler") {
+					title := strings.TrimSpace(strings.TrimPrefix(rest, "spoiler"))
+					if title == "" {
+						title = "Spoiler"
+					}
+					inSpoiler = true
+					out = append(out, fmt.Sprintf("> **[防雷: %s]**", expandLemmyInline(title, &footnotes)), ">")
+					continue
+				}
+			} else if inSpoiler && trim == ":::" {
+				inSpoiler = false
+				out = append(out, "")
+				continue
+			}
+			line = expandLemmyInlineOutsideCode(line, &footnotes)
+		}
+		if inSpoiler {
+			out = append(out, "> "+line)
+		} else {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n"), footnotes
+}
+
+func expandLemmyInlineOutsideCode(line string, footnotes *[]string) string {
+	if !strings.ContainsAny(line, "{^~") {
+		return line
+	}
+	if !strings.ContainsRune(line, '`') {
+		return expandLemmyInline(line, footnotes)
+	}
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] == '`' {
+			end := strings.IndexByte(line[i+1:], '`')
+			if end >= 0 {
+				b.WriteString(line[i : i+end+2])
+				i += end + 2
+				continue
+			}
+		}
+		next := strings.IndexByte(line[i:], '`')
+		if next < 0 {
+			b.WriteString(expandLemmyInline(line[i:], footnotes))
+			break
+		}
+		b.WriteString(expandLemmyInline(line[i:i+next], footnotes))
+		i += next
+	}
+	return b.String()
 }
 
 // -----------------------------------------------------------------------------
@@ -237,8 +316,9 @@ func (c ctx) avail() int {
 }
 
 type renderer struct {
-	src   []byte
-	lines []string
+	src       []byte
+	lines     []string
+	footnotes []string
 }
 
 // line adds a line of pieces after prefix.
@@ -523,6 +603,82 @@ func (r *renderer) inlines(n ast.Node, st style) []span {
 	var out []span
 	r.inline(n, st, &out)
 	return out
+}
+
+func expandLemmyInline(s string, footnotes *[]string) string {
+	if !strings.ContainsAny(s, "{^~") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == '\\' && i+1 < len(s) {
+			b.WriteString(s[i : i+2])
+			i += 2
+			continue
+		}
+		if s[i] == '{' {
+			if end := strings.IndexByte(s[i+1:], '}'); end >= 0 {
+				inner := s[i+1 : i+1+end]
+				if bar := strings.IndexByte(inner, '|'); bar > 0 && bar < len(inner)-1 &&
+					!strings.ContainsAny(inner, "{\n") && !strings.ContainsRune(inner[bar+1:], '|') {
+					b.WriteString(inner[:bar])
+					b.WriteByte('(')
+					b.WriteString(inner[bar+1:])
+					b.WriteByte(')')
+					i += end + 2
+					continue
+				}
+			}
+		}
+		if s[i] == '^' {
+			if i+1 < len(s) && s[i+1] == '[' {
+				if end := strings.IndexByte(s[i+2:], ']'); end > 0 {
+					note := s[i+2 : i+2+end]
+					if !strings.ContainsRune(note, '\n') {
+						*footnotes = append(*footnotes, note)
+						fmt.Fprintf(&b, "[%d]", len(*footnotes))
+						i += end + 3
+						continue
+					}
+				}
+			} else if end := strings.IndexByte(s[i+1:], '^'); end > 0 {
+				sup := s[i+1 : i+1+end]
+				if !strings.ContainsAny(sup, "[\n") {
+					if strings.ContainsRune(sup, ' ') {
+						b.WriteString("^(" + sup + ")")
+					} else {
+						b.WriteString("^" + sup)
+					}
+					i += end + 2
+					continue
+				}
+			}
+		}
+		if s[i] == '~' {
+			if i+1 < len(s) && s[i+1] == '~' {
+				for i < len(s) && s[i] == '~' {
+					b.WriteByte('~')
+					i++
+				}
+				continue
+			}
+			if end := strings.IndexByte(s[i+1:], '~'); end > 0 {
+				sub := s[i+1 : i+1+end]
+				if !strings.ContainsAny(sub, "~\n") {
+					if strings.ContainsRune(sub, ' ') {
+						b.WriteString("_(" + sub + ")")
+					} else {
+						b.WriteString("_" + sub)
+					}
+					i += end + 2
+					continue
+				}
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 func (r *renderer) inline(parent ast.Node, st style, out *[]span) {
