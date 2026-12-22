@@ -409,6 +409,10 @@ void friend_add(const char *uident, int type, const char *des);
 void friend_delete(const char *uident, int type);
 void setfriendfile(char *fpath, int type);
 int is_rejected(const char *userid);
+void reload_blocked_users(void);
+int is_blocked_user_n(const char *userid, int len);
+int is_blocked_user(const char *userid);
+int toggle_block_user(const char *userid);
 
 /* special list */
 #define MAX_SPECIAL_LIST 10

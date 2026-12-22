@@ -323,6 +323,10 @@ int  person_svc_perms(uint32_t person_id, uint32_t set, uint32_t clear,
                       const char *reason, uint32_t *before, uint32_t *after);
 /* The counters of an account as person.svc keeps them, into u. */
 int  person_svc_counters(uint32_t person_id, userec_t *u);
+/* Blocked person names of person_id (from person.svc); returns count or -1. */
+int  person_svc_blocks(uint32_t person_id, char names[][IDLEN + 1], int max);
+/* Blocks (block != 0) or unblocks (0) target_id for person_id; 0 or -1. */
+int  person_svc_block(uint32_t person_id, uint32_t target_id, int block);
 /* The account as backup (a record of it) has it, but password and 2FA. */
 int  person_svc_restore(uint32_t person_id, const userec_t *backup);
 int  person_svc_set_2fa(uint32_t person_id, uint8_t mode);

@@ -434,6 +434,64 @@ is_rejected(const char *userid) {
     return !userlist_has(TEMP_HOMEFILE(userid, FN_OVERRIDES), cuser.userid);
 }
 
+#define MAX_BLOCKED_USERS 256
+static char blocked_users[MAX_BLOCKED_USERS][IDLEN + 1];
+static int blocked_count = 0;
+static uint32_t blocked_for_pid = 0;
+
+void
+reload_blocked_users(void)
+{
+    blocked_for_pid = cuser.person_id;
+    blocked_count = 0;
+    if (!cuser.person_id || !HasUserPerm(PERM_BASIC))
+        return;
+    int n = person_svc_blocks(cuser.person_id, blocked_users, MAX_BLOCKED_USERS);
+    if (n > 0)
+        blocked_count = n;
+}
+
+int
+is_blocked_user_n(const char *userid, int len)
+{
+    if (!userid || len <= 0 || len > IDLEN || !cuser.person_id ||
+        !HasUserPerm(PERM_BASIC))
+        return 0;
+    if (blocked_for_pid != cuser.person_id)
+        reload_blocked_users();
+    for (int i = 0; i < blocked_count; i++) {
+        if ((int)strlen(blocked_users[i]) == len &&
+            strncasecmp(blocked_users[i], userid, len) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+int
+is_blocked_user(const char *userid)
+{
+    if (!userid || !*userid)
+        return 0;
+    return is_blocked_user_n(userid, (int)strlen(userid));
+}
+
+int
+toggle_block_user(const char *userid)
+{
+    if (!cuser.person_id || !HasUserPerm(PERM_BASIC) || !userid || !*userid)
+        return -1;
+    if (strcasecmp(userid, cuser.userid) == 0)
+        return -1;
+    userec_t u;
+    if (getuser(userid, &u) <= 0 || !u.person_id)
+        return -1;
+    int next = !is_blocked_user(u.userid);
+    if (person_svc_block(cuser.person_id, u.person_id, next) < 0)
+        return -1;
+    reload_blocked_users();
+    return next ? 1 : 0;
+}
+
 void
 special_list_path(char *fpath, int index)
 {

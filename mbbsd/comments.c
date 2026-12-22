@@ -584,8 +584,16 @@ comment_render_modern_header(comment_ctx_t *ctx,
         print_commenter(thm, h.is_op ? thm->color_commenter_op :
                                        thm->color_commenter, h.user, h.user_len);
     }
-    const char *eol = comment_render_content(ctx, h.text, end, h.is_op,
-                                             h.is_tombstone);
+    int blocked = is_blocked_user_n(h.user, h.user_len);
+    const char *eol;
+    if (blocked) {
+        outs(ANSI_COLOR(1;30) "[¤w«ÊÂê]" ANSI_RESET);
+        eol = memchr(h.text, '\n', end - h.text);
+        if (!eol) eol = end;
+    } else {
+        eol = comment_render_content(ctx, h.text, end, h.is_op,
+                                     h.is_tombstone);
+    }
 
     /* Right: " MM/DD HH:MM #12" if it fits, else " #12". As PTT, without
      * the year or address: raw mode shows them. "#": as most forums. */
@@ -716,7 +724,10 @@ comment_render_line(comment_ctx_t *ctx, const char *line, int len)
         if ((plen = parse_body_prefix(head, head + len, &m))) {
             ctx->cur_is_op = m.is_op;
             print_more_prefix(ctx, &m);
-            comment_render_content(ctx, line + plen, line + len, m.is_op, 0);
+            if (is_blocked_user_n(m.user, m.user_len))
+                outs(ANSI_COLOR(1;30) "[¤w«ÊÂê]" ANSI_RESET);
+            else
+                comment_render_content(ctx, line + plen, line + len, m.is_op, 0);
             return 1;
         }
         /* Header: as if the buffer were this line alone. */

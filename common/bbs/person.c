@@ -1036,6 +1036,52 @@ person_svc_adjust(uint32_t person_id, const person_adjust_t *a, const char *reas
 }
 
 int
+person_svc_blocks(uint32_t person_id, char names[][IDLEN + 1], int max)
+{
+    char hdr[64], *out = NULL;
+    int n = 0;
+
+    if (!person_id)
+        return 0;
+    snprintf(hdr, sizeof(hdr), "BLOCKS %u\n", person_id);
+    if (call(hdr, NULL, 0, &out) < 0)
+        return -1;
+    const char *p = out;
+    while (p && n < max) {
+        const char *k = strstr(p, "\"name\":\"");
+        if (!k)
+            break;
+        k += 8;
+        const char *q = strchr(k, '"');
+        if (!q)
+            break;
+        size_t len = (size_t)(q - k);
+        if (len > 0 && len <= IDLEN) {
+            memcpy(names[n], k, len);
+            names[n][len] = '\0';
+            n++;
+        }
+        p = q + 1;
+    }
+    free(out);
+    return n;
+}
+
+int
+person_svc_block(uint32_t person_id, uint32_t target_id, int block)
+{
+    char hdr[64];
+
+    if (!person_id || !target_id) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    snprintf(hdr, sizeof(hdr), "BLOCK %u %u %d\n",
+             person_id, target_id, block ? 1 : 0);
+    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
+}
+
+int
 person_svc_ping(void)
 {
     return call("PING\n", NULL, 0, NULL) < 0 ? -1 : 0;

@@ -660,8 +660,13 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
 
     title =  subject_ex(ent->title, &title_type);
 
-    if (bof_bbs_post_hidden(ent))
+    int blocked = is_blocked_user(ent->owner);
+    if (blocked) {
+        title = "[已封鎖]";
         title_type = SUBJECT_LOCKED;
+    } else if (bof_bbs_post_hidden(ent)) {
+        title_type = SUBJECT_LOCKED;
+    }
 
     if (iscorpse)
 	color = '0', mark = "□";
@@ -750,11 +755,12 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     }
 
     char col_author[64];
+    int dim_author = (ent->filemode & FILE_SUSPICIOUS) || blocked;
     SNPRINTF(col_author, "%s%s%s%s",
              isonline ? ANSI_COLOR(1) : "",
-	     (ent->filemode & FILE_SUSPICIOUS) ? ANSI_COLOR(1;30) : "",
+	     dim_author ? ANSI_COLOR(1;30) : "",
              ent->owner,
-             isonline || (ent->filemode & FILE_SUSPICIOUS)? ANSI_RESET : "");
+             isonline || dim_author ? ANSI_RESET : "");
 
     char col_title[512];
     if (strcmp(currtitle, title) == 0) {
@@ -5550,6 +5556,29 @@ DEFINE_READ_ITEM_CMD(bbs_cmd_solve_post, solve_post)
 DEFINE_READ_ITEM_CMD(bbs_cmd_view_postinfo, view_postinfo)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_poll_results, b_poll_results)
 DEFINE_READ_ITEM_CMD(bbs_cmd_edit_title, edit_title)
+static int
+b_block_author(int ent GCC_UNUSED, fileheader_t *fhdr, const char *direct GCC_UNUSED)
+{
+    if (!fhdr || !fhdr->owner[0])
+        return DONOTHING;
+    if (strcasecmp(fhdr->owner, cuser.userid) == 0) {
+        vmsg("無法封鎖自己");
+        return FULLUPDATE;
+    }
+    int was_blocked = is_blocked_user(fhdr->owner);
+    char prompt[80];
+    snprintf(prompt, sizeof(prompt), "確定要%s %s 嗎？ [y/N] ",
+             was_blocked ? "解除封鎖" : "封鎖", fhdr->owner);
+    if (vans(prompt) != 'y')
+        return FULLUPDATE;
+    int res = toggle_block_user(fhdr->owner);
+    if (res < 0)
+        vmsg("操作失敗");
+    else
+        vmsg(res ? "已封鎖" : "已解除封鎖");
+    return DIRCHANGED;
+}
+DEFINE_READ_ITEM_CMD(bbs_cmd_block_author, b_block_author)
 DEFINE_READ_ITEM_CMD(bbs_cmd_quick_acl, b_quick_acl)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_poll, b_poll)
 DEFINE_READ_ITEM_CMD(bbs_cmd_pin_post, pin_post)
@@ -5608,6 +5637,7 @@ const cmd_t read_comms[] = {
     { '~', NULL, "查看文章修改記錄", bbs_cmd_view_history, PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
     { 'C', NULL, "設定發表/連署門檻限制", bbs_cmd_limitedit, PERM_BM | PERM_BOARDS | PERM_GROUP_LEAD, CMD_PRIO_NONE, true },
     { Ctrl('G'), NULL, "管理樂透", bbs_cmd_hold_lottery, PERM_BM, CMD_PRIO_NONE },
+    { 'O', NULL, "封鎖/解除封鎖作者", bbs_cmd_block_author, PERM_BASIC, CMD_PRIO_NONE, true },
     { 'U', NULL, "快速禁言處分", bbs_cmd_quick_acl, PERM_BM, CMD_PRIO_NONE, true },
     { 'm', NULL, "標記/取消 m 保留文章", bbs_cmd_mark_post, PERM_BM, CMD_PRIO_NONE, true },
     { 'c', NULL, "收入文章至精華區", bbs_cmd_cite_post, 0, CMD_PRIO_NONE, true },
