@@ -109,7 +109,16 @@ func (s *Store) Counters(id uint32, from *Counters) (*Counters, error) {
 		c.Money = m
 	}
 	if _, err := getJSON(s.db, idKey('b', id), &c.Moderation); err != nil {
-		return nil, err
+		// Ignore legacy colliding 'b' binary block records (not JSON '{').
+		if v, closer, gerr := s.db.Get(idKey('b', id)); gerr == nil {
+			isBin := len(v) > 0 && v[0] != '{'
+			closer.Close()
+			if !isBin {
+				return nil, err
+			}
+		} else {
+			return nil, err
+		}
 	}
 	if _, err := getJSON(s.db, idKey('c', id), &c.Activity); err != nil {
 		return nil, err

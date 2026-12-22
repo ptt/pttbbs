@@ -209,3 +209,36 @@ func (c *Client) RevokeAll(id int64) (int, error) {
 	n, err := c.id(fmt.Sprintf("REVOKE_ALL %d", id), nil)
 	return int(n), err
 }
+
+// Blocks returns the persons blocked by id.
+func (c *Client) Blocks(id int64) ([]Person, error) {
+	out, err := c.Call(fmt.Sprintf("BLOCKS %d", id), nil)
+	if err != nil {
+		return nil, err
+	}
+	var ps []Person
+	if len(out) == 0 || string(out) == "null" {
+		return nil, nil
+	}
+	if err := json.Unmarshal(out, &ps); err != nil {
+		return nil, err
+	}
+	return ps, nil
+}
+
+// Block adds or removes target from id's block list and returns target.
+func (c *Client) Block(id, target int64, block bool) (*Person, error) {
+	b := 0
+	if block {
+		b = 1
+	}
+	out, err := c.Call(fmt.Sprintf("BLOCK %d %d %d", id, target, b), nil)
+	if err != nil {
+		return nil, err
+	}
+	var p Person
+	if err := json.Unmarshal(out, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}

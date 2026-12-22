@@ -268,3 +268,67 @@ func TestBodyFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestGetPostsAndCommentsByCreator(t *testing.T) {
+	e, s := openTest(t)
+	reg := e.Communities()
+	for _, c := range []*model.Community{
+		{Name: "Board", Title: "a board"},
+		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
+		{Name: "Anon", Title: "anonymous", Flags: model.BrdAnonymous},
+	} {
+		c.Derive()
+		if _, err := reg.Upsert(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice := model.MakePersonID(7, 1600000000)
+	// Old post before current account's published time.
+	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.900.A.001", Title: "pre", CreatorName: "alice", CreatorID: alice, CreatedAt: 900, Content: "pre"}); err != nil {
+		t.Fatal(err)
+	}
+	p1, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1500.A.001", Title: "p1", CreatorName: "Alice", CreatorID: alice, CreatedAt: 1500, Content: "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1600.A.001", Title: "anon-post", CreatorName: "alice", CreatorID: alice, CreatedAt: 1600, Filemode: model.FileAnonymous, Content: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CreatePost(&model.Post{Community: "Anon", PostFile: "M.1700.A.001", Title: "in-anon", CreatorName: "alice", CreatorID: alice, CreatedAt: 1700, Content: "anon"}); err != nil {
+		t.Fatal(err)
+	}
+	sec, err := e.CreatePost(&model.Post{Community: "Secret", PostFile: "M.1800.A.001", Title: "in-secret", CreatorName: "alice", CreatorID: alice, CreatedAt: 1800, Content: "sec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AddComment(&model.Comment{PostID: p1.ID, CreatorName: "alice", CreatorID: alice, CreatedAt: 1900, Content: "c1", LegacyType: model.LegacyTypePush}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AddComment(&model.Comment{PostID: sec.ID, CreatorName: "alice", CreatorID: alice, CreatedAt: 2000, Content: "c-secret", LegacyType: model.LegacyTypePush}); err != nil {
+		t.Fatal(err)
+	}
+
+	posts, err := s.GetPosts(GetPosts{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(posts.Posts) != 1 || posts.Posts[0].Post.Name != "p1" {
+		t.Fatalf("GetPosts by creator = %+v", posts.Posts)
+	}
+
+	comments, err := s.GetComments(GetComments{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(comments.Comments) != 1 || comments.Comments[0].Comment.Content != "c1" || comments.Comments[0].Post.Name != "p1" {
+		t.Fatalf("GetComments by creator = %+v", comments.Comments)
+	}
+
+	counts, err := s.GetPersonCounts(GetPersonCounts{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.PostCount != 1 || counts.CommentCount != 1 {
+		t.Fatalf("GetPersonCounts = %+v, want {PostCount:1 CommentCount:1}", counts)
+	}
+}

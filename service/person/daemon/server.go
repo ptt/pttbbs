@@ -777,6 +777,34 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		reply(w, verificationLines(vs, false))
+	case "BLOCKS":
+		id, ok := parseU32(safeField(f, 1))
+		if len(f) != 2 || !ok {
+			replyErr(w, "bad_request")
+			return
+		}
+		ps, err := s.store.Blocks(id)
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		v, _ := json.Marshal(ps)
+		reply(w, v)
+	case "BLOCK":
+		id, ok := parseU32(safeField(f, 1))
+		target, ok2 := parseU32(safeField(f, 2))
+		flag := safeField(f, 3)
+		if len(f) != 4 || !ok || !ok2 || (flag != "0" && flag != "1") {
+			replyErr(w, "bad_request")
+			return
+		}
+		tp, err := s.store.SetBlock(id, target, flag == "1")
+		if err != nil {
+			fail(line, err)
+			return
+		}
+		v, _ := json.Marshal(tp)
+		reply(w, v)
 	case "VERIFIED_BY":
 		method, ok := parseU32(safeField(f, 1))
 		key, ok2 := readPayload(r, safeField(f, 2))

@@ -88,6 +88,11 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetComment(r)
 		}
+	case "GetPersonCounts":
+		var r GetPersonCounts
+		if err = decode(req, &r); err == nil {
+			resp, err = s.GetPersonCounts(r)
+		}
 	case "CreateCommentLike":
 		var r CreateCommentLike
 		if err = decode(req, &r); err == nil {
@@ -465,16 +470,18 @@ func (s *Service) post(id int64, all bool) (*model.Post, model.Community, error)
 
 // GetPosts is Lemmy's GetPosts (GET /api/v3/post/list).
 type GetPosts struct {
-	Sort          string `json:"sort,omitempty"` // New (default), Old, TopAll, MostComments
-	Page          int    `json:"page,omitempty"` // from 1
-	Limit         int    `json:"limit,omitempty"`
-	CommunityID   int64  `json:"community_id,omitempty"`
+	Sort        string `json:"sort,omitempty"` // New (default), Old, TopAll, MostComments
+	Page        int    `json:"page,omitempty"` // from 1
+	Limit       int    `json:"limit,omitempty"`
+	CommunityID int64  `json:"community_id,omitempty"`
 	CommunityName string `json:"community_name,omitempty"`
+	CreatorName   string `json:"creator_name,omitempty"`
 	// BBS: the caller has checked who may read (see community()); without
 	// a community, bbs_community_names limits the listing to those.
 	BBSAll            bool     `json:"bbs_all,omitempty"`
 	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
 	BBSWindow         string   `json:"bbs_window,omitempty"` // "day" or "week"
+	BBSSince          int64    `json:"bbs_since,omitempty"`
 }
 
 // GetPostsResponse is Lemmy's GetPostsResponse.
@@ -541,6 +548,12 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	if w, ok := bbsWindows[r.BBSWindow]; ok {
 		q.Since = time.Now().Add(-w).Unix()
 	}
+	if r.BBSSince > q.Since {
+		q.Since = r.BBSSince
+	}
+	q.CreatorName = r.CreatorName
+	skipAnon := r.CreatorName != ""
+	q.ExcludeAnonymous = skipAnon
 
 	reg := s.Storage.Communities()
 	communities := map[int64]model.Community{}
@@ -556,13 +569,16 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 		if !ok {
 			return nil, ErrCouldntFindCommun
 		}
+		if skipAnon && c.Anonymous {
+			return &GetPostsResponse{Posts: []PostView{}}, nil
+		}
 		communities[id] = c
 		q.CommunityIDs = []int64{id}
-		q.FeaturedFirst = true
+		q.FeaturedFirst = r.CreatorName == ""
 	case r.BBSAll && len(r.BBSCommunityNames) > 0:
 		for _, name := range r.BBSCommunityNames {
 			if id, ok := reg.Lookup(name); ok {
-				if c, ok := s.community(id, true); ok {
+				if c, ok := s.community(id, true); ok && (!skipAnon || !c.Anonymous) {
 					communities[c.ID] = c
 					q.CommunityIDs = append(q.CommunityIDs, c.ID)
 				}
@@ -574,7 +590,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	default:
 		// Every community that may be served.
 		for _, c := range reg.List() {
-			if c, ok := s.community(c.ID, false); ok {
+			if c, ok := s.community(c.ID, false); ok && (!skipAnon || !c.Anonymous) {
 				communities[c.ID] = c
 				q.CommunityIDs = append(q.CommunityIDs, c.ID)
 			}
@@ -590,6 +606,9 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	}
 	resp := &GetPostsResponse{Posts: make([]PostView, 0, len(posts))}
 	for _, p := range posts {
+		if skipAnon && p.Filemode&model.FileAnonymous != 0 {
+			continue
+		}
 		resp.Posts = append(resp.Posts, s.postView(p, communities[p.CommunityID], false))
 	}
 	return resp, nil
@@ -626,14 +645,20 @@ func (s *Service) GetPost(r GetPost) (*GetPostResponse, error) {
 }
 
 // GetComments is Lemmy's GetComments (GET /api/v3/comment/list). PTT
-// comments are listed by floor (Old, the default) or newest first (New).
+// comments are listed by floor (Old, the default) or newest first (New),
+// or across posts by creator_name (New, the default, or Old).
 type GetComments struct {
-	PostID         int64  `json:"post_id"`
-	Sort           string `json:"sort,omitempty"`
-	Page           int    `json:"page,omitempty"`
-	Limit          int    `json:"limit,omitempty"`
-	BBSAll         bool   `json:"bbs_all,omitempty"` // as in GetPosts
-	ViewerPersonID int64  `json:"viewer_person_id,omitempty"`
+	PostID            int64    `json:"post_id,omitempty"`
+	CommunityID       int64    `json:"community_id,omitempty"`
+	CommunityName     string   `json:"community_name,omitempty"`
+	CreatorName       string   `json:"creator_name,omitempty"`
+	Sort              string   `json:"sort,omitempty"`
+	Page              int      `json:"page,omitempty"`
+	Limit             int      `json:"limit,omitempty"`
+	BBSAll            bool     `json:"bbs_all,omitempty"` // as in GetPosts
+	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
+	BBSSince          int64    `json:"bbs_since,omitempty"`
+	ViewerPersonID    int64    `json:"viewer_person_id,omitempty"`
 }
 
 // GetCommentsResponse is Lemmy's GetCommentsResponse.
@@ -642,6 +667,9 @@ type GetCommentsResponse struct {
 }
 
 func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
+	if r.PostID == 0 {
+		return s.getPersonComments(r)
+	}
 	p, c, err := s.post(r.PostID, r.BBSAll)
 	if err != nil {
 		return nil, err
@@ -684,6 +712,101 @@ func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
 	return resp, nil
 }
 
+func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error) {
+	if r.CreatorName == "" {
+		return &GetCommentsResponse{Comments: []CommentView{}}, nil
+	}
+	var sortType storage.PostSort
+	switch r.Sort {
+	case "", "New":
+		sortType = storage.SortNew
+	case "Old":
+		sortType = storage.SortOld
+	default:
+		return nil, ErrInvalidSort
+	}
+	reg := s.Storage.Communities()
+	communities := map[int64]model.Community{}
+	var commIDs []int64
+	switch {
+	case r.CommunityID != 0 || r.CommunityName != "":
+		id := r.CommunityID
+		if id == 0 {
+			var ok bool
+			if id, ok = reg.Lookup(r.CommunityName); !ok {
+				return nil, ErrCouldntFindCommun
+			}
+		}
+		c, ok := s.community(id, r.BBSAll)
+		if !ok {
+			return nil, ErrCouldntFindCommun
+		}
+		if c.Anonymous {
+			return &GetCommentsResponse{Comments: []CommentView{}}, nil
+		}
+		communities[id] = c
+		commIDs = []int64{id}
+	case r.BBSAll && len(r.BBSCommunityNames) > 0:
+		for _, name := range r.BBSCommunityNames {
+			if id, ok := reg.Lookup(name); ok {
+				if c, ok := s.community(id, true); ok && !c.Anonymous {
+					communities[c.ID] = c
+					commIDs = append(commIDs, c.ID)
+				}
+			}
+		}
+	default:
+		for _, c := range reg.List() {
+			if c, ok := s.community(c.ID, false); ok && !c.Anonymous {
+				communities[c.ID] = c
+				commIDs = append(commIDs, c.ID)
+			}
+		}
+	}
+	if len(commIDs) == 0 {
+		return &GetCommentsResponse{Comments: []CommentView{}}, nil
+	}
+	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
+	hits, err := s.Storage.SearchComments(storage.CommentSearch{
+		CommunityIDs: commIDs,
+		CreatorName:  r.CreatorName,
+		Since:        r.BBSSince,
+		Sort:         sortType,
+		Limit:        limit,
+		Offset:       offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	posts := map[uint64]*model.Post{}
+	var kept []*storage.CommentSearchHit
+	var cids []uint64
+	for _, h := range hits {
+		p, ok := posts[h.Comment.PostID]
+		if !ok {
+			p, _ = s.Storage.GetPostMeta(h.Comment.PostID)
+			posts[h.Comment.PostID] = p
+		}
+		if p == nil || p.Hidden || p.DeletedOrRemoved() || p.Filemode&model.FileAnonymous != 0 {
+			continue
+		}
+		if _, ok := communities[p.CommunityID]; !ok {
+			continue
+		}
+		kept = append(kept, h)
+		cids = append(cids, h.Comment.ID)
+	}
+	votesMap, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
+	resp := &GetCommentsResponse{Comments: make([]CommentView, 0, len(kept))}
+	for _, h := range kept {
+		p := posts[h.Comment.PostID]
+		c := communities[p.CommunityID]
+		pv := s.postView(p, c, false)
+		resp.Comments = append(resp.Comments, s.commentView(h.Comment, pv, c, votesMap[h.Comment.ID]))
+	}
+	return resp, nil
+}
+
 // GetComment is Lemmy's GetComment (GET /api/v3/comment).
 type GetComment struct {
 	ID             int64 `json:"id"`
@@ -713,6 +836,70 @@ func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
 	}
 	votesMap, _ := s.Storage.GetCommentVotes([]uint64{cm.ID}, model.PersonID(r.ViewerPersonID))
 	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votesMap[cm.ID])}, nil
+}
+
+// PersonAggregates is Lemmy's person_aggregates.
+type PersonAggregates struct {
+	PersonID     int64 `json:"person_id"`
+	PostCount    int   `json:"post_count"`
+	CommentCount int   `json:"comment_count"`
+}
+
+// GetPersonCounts returns Lemmy's person_aggregates (post_count, comment_count)
+// for CreatorName across visible non-anonymous communities.
+type GetPersonCounts struct {
+	CreatorName       string   `json:"creator_name"`
+	BBSSince          int64    `json:"bbs_since,omitempty"`
+	BBSAll            bool     `json:"bbs_all,omitempty"`
+	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
+}
+
+func (s *Service) GetPersonCounts(r GetPersonCounts) (*PersonAggregates, error) {
+	if r.CreatorName == "" {
+		return &PersonAggregates{}, nil
+	}
+	reg := s.Storage.Communities()
+	var commIDs []int64
+	switch {
+	case r.BBSAll && len(r.BBSCommunityNames) > 0:
+		for _, name := range r.BBSCommunityNames {
+			if id, ok := reg.Lookup(name); ok {
+				if c, ok := s.community(id, true); ok && !c.Anonymous {
+					commIDs = append(commIDs, c.ID)
+				}
+			}
+		}
+	default:
+		for _, c := range reg.List() {
+			if c, ok := s.community(c.ID, false); ok && !c.Anonymous {
+				commIDs = append(commIDs, c.ID)
+			}
+		}
+	}
+	if len(commIDs) == 0 {
+		return &PersonAggregates{}, nil
+	}
+	postCount, err := s.Storage.CountPostsQuery(storage.PostQuery{
+		CommunityIDs:     commIDs,
+		CreatorName:      r.CreatorName,
+		Since:            r.BBSSince,
+		ExcludeAnonymous: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	commentCount, err := s.Storage.CountCommentsQuery(storage.CommentSearch{
+		CommunityIDs: commIDs,
+		CreatorName:  r.CreatorName,
+		Since:        r.BBSSince,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &PersonAggregates{
+		PostCount:    postCount,
+		CommentCount: commentCount,
+	}, nil
 }
 
 // CreateCommentLike is Lemmy's CreateCommentLike (POST /api/v3/comment/like).

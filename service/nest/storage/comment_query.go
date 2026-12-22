@@ -431,6 +431,124 @@ func (s *ShardedEngine) SearchComments(q CommentSearch) ([]*CommentSearchHit, er
 	return all[offset:min(offset+q.Limit, len(all))], nil
 }
 
+// CountCommentsQuery counts visible comments matching q (using the author index
+// when CreatorName is set).
+func (e *Engine) CountCommentsQuery(q CommentSearch) (int, error) {
+	if q.CreatorName == "" {
+		return 0, nil
+	}
+	variants := nameVariants(q.CreatorName)
+	if variants == nil {
+		return 0, nil
+	}
+	var commSet map[int64]bool
+	if len(q.CommunityIDs) > 0 {
+		commSet = make(map[int64]bool, len(q.CommunityIDs))
+		for _, id := range q.CommunityIDs {
+			commSet[id] = true
+		}
+	}
+	type postMeta struct {
+		ok bool
+	}
+	postCache := make(map[uint64]postMeta)
+	postAllowed := func(postID uint64) bool {
+		if m, ok := postCache[postID]; ok {
+			return m.ok
+		}
+		var cid int64
+		var del, rem, fm int
+		var m postMeta
+		if err := e.metaDB.QueryRow(`SELECT community_id, deleted, removed, filemode FROM posts WHERE id = ?`, postID).
+			Scan(&cid, &del, &rem, &fm); err == nil {
+			if (commSet == nil || commSet[cid]) &&
+				(q.ShowRemoved || (del == 0 && rem == 0)) &&
+				(fm&model.FileAnonymous == 0) {
+				m.ok = true
+			}
+		}
+		postCache[postID] = m
+		return m.ok
+	}
+
+	total := 0
+	for _, v := range variants {
+		lo := model.EncodeAuthorCommentTimePrefix(v, max(q.Since, 0))
+		var hi []byte
+		if q.Until > 0 {
+			hi = model.EncodeAuthorCommentTimePrefix(v, q.Until)
+		} else {
+			hi = nextPrefix(model.EncodeAuthorCommentPrefix(v))
+		}
+		it, err := e.commentsDB.NewIter(&pebble.IterOptions{
+			LowerBound: lo,
+			UpperBound: hi,
+		})
+		if err != nil {
+			return 0, err
+		}
+		for it.First(); it.Valid(); it.Next() {
+			_, ts, pid, seq, err := model.DecodeAuthorCommentKey(it.Key())
+			if err != nil {
+				continue
+			}
+			if q.Since > 0 && ts < q.Since {
+				continue
+			}
+			if q.Until > 0 && ts >= q.Until {
+				continue
+			}
+			if !postAllowed(pid) {
+				continue
+			}
+			if !q.ShowRemoved {
+				val, closer, err := e.commentsDB.Get(model.EncodeCommentKey(pid, seq))
+				if err != nil {
+					continue
+				}
+				c, decErr := model.DecodeRFC822Comment(pid, seq, val)
+				closer.Close()
+				if decErr != nil || c.Deleted || c.Removed {
+					continue
+				}
+			}
+			total++
+		}
+		if err := it.Error(); err != nil {
+			it.Close()
+			return 0, err
+		}
+		it.Close()
+	}
+	return total, nil
+}
+
+// CountCommentsQuery counts matching comments across the selected engines.
+func (s *ShardedEngine) CountCommentsQuery(q CommentSearch) (int, error) {
+	if len(q.CommunityIDs) == 1 {
+		return s.GetEngineByCommunityID(q.CommunityIDs[0]).CountCommentsQuery(q)
+	}
+	results := make([]int, len(s.engines))
+	errs := make([]error, len(s.engines))
+	var wg sync.WaitGroup
+	for i, e := range s.engines {
+		wg.Add(1)
+		go func(idx int, eng *Engine) {
+			defer wg.Done()
+			results[idx], errs[idx] = eng.CountCommentsQuery(q)
+		}(i, e)
+	}
+	wg.Wait()
+	total := 0
+	for i := range s.engines {
+		if errs[i] != nil {
+			return 0, errs[i]
+		}
+		total += results[i]
+	}
+	return total, nil
+}
+
 const reindexBatchSize = 10000
 
 // ReindexComments backfills the 't' time secondary index in comments.pebble

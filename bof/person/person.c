@@ -65,13 +65,29 @@ svc_set_2fa(void *ctx GCC_UNUSED, const bof_person_t *who, uint8_t mode)
     return person_svc_set_2fa((uint32_t)who->id, mode) < 0 ? svc_error() : BOF_OK;
 }
 
+static const char *
+to_storage(const char *s, char *buf, size_t sz)
+{
+    if (!s || !NEED_STORAGE_CONV)
+        return s;
+    mb_to_storage(s, buf, sz);
+    return buf;
+}
+
 static bof_error_t
 svc_set_registration(void *ctx GCC_UNUSED, const bof_person_t *who,
                      const bof_bbs_set_registration_t *r, uint32_t *level_after)
 {
+    char justify[sizeof(((userec_t *)0)->justify)];
+    char realname[sizeof(((userec_t *)0)->realname)];
+    char address[sizeof(((userec_t *)0)->address)];
+    char career[sizeof(((userec_t *)0)->career)];
     person_registration_t p = {
-        .email = r->email, .justify = r->justify, .realname = r->realname,
-        .address = r->address, .career = r->career,
+        .email = r->email,
+        .justify = to_storage(r->justify, justify, sizeof(justify)),
+        .realname = to_storage(r->realname, realname, sizeof(realname)),
+        .address = to_storage(r->address, address, sizeof(address)),
+        .career = to_storage(r->career, career, sizeof(career)),
         .ua_version = r->ua_version, .perm_set = r->perm_set,
         .perm_clear = r->perm_clear,
     };
@@ -88,8 +104,11 @@ static bof_error_t
 svc_save_settings(void *ctx GCC_UNUSED, const bof_person_t *who,
                   const bof_bbs_save_settings_t *s)
 {
+    char nickname[sizeof(((userec_t *)0)->nickname)];
     person_settings_t p = {
-        .set = s->set, .nickname = s->display_name, .myangel = s->myangel,
+        .set = s->set,
+        .nickname = to_storage(s->display_name, nickname, sizeof(nickname)),
+        .myangel = s->myangel,
         .uflag_set = s->uflag_set, .uflag_clear = s->uflag_clear,
         .loginview = s->loginview, .show_nsfw = s->show_nsfw,
         .signature = s->signature,
@@ -166,8 +185,14 @@ static bof_error_t
 svc_register_account(void *ctx GCC_UNUSED, const userec_t *u, const char *ip,
                      int *person_id)
 {
+    userec_t su;
     uint32_t id = 0;
 
+    if (NEED_STORAGE_CONV) {
+        su = *u;
+        userec_mem_to_storage(&su);
+        u = &su;
+    }
     if (person_svc_register(u, ip, &id) < 0)
         return svc_error();
     *person_id = (int)id;

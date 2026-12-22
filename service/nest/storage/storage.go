@@ -29,10 +29,12 @@ type Storage interface {
 	ListPosts(community string, limit, offset int) ([]*model.Post, error)
 	// QueryPosts lists posts as Lemmy's GetPosts does.
 	QueryPosts(q PostQuery) ([]*model.Post, error)
+	CountPostsQuery(q PostQuery) (int, error)
 	// SearchPosts lists posts as Lemmy's Search does (type_ Posts).
 	SearchPosts(q PostSearch) ([]*model.Post, error)
 	// SearchComments lists comments as Lemmy's Search does (type_ Comments).
 	SearchComments(q CommentSearch) ([]*CommentSearchHit, error)
+	CountCommentsQuery(q CommentSearch) (int, error)
 	// ReindexComments backfills the 't' time index in comments.pebble.
 	ReindexComments(since int64) (scanned, indexed int, err error)
 	// QuerySQL runs a read-only query on meta.sqlite3 (for admins).

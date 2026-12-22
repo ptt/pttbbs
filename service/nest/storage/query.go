@@ -39,6 +39,8 @@ type PostQuery struct {
 	Since, Until int64
 	// ShowRemoved lists deleted and removed posts too (for admins).
 	ShowRemoved bool
+	// ExcludeAnonymous excludes anonymous posts (model.FileAnonymous).
+	ExcludeAnonymous bool
 	// titleLike limits it to titles containing it (SearchPosts).
 	titleLike string
 	Sort      PostSort
@@ -158,13 +160,16 @@ const fnTimeMin = 1000000000
 func (q PostQuery) where() (string, []any) {
 	where := "1"
 	var args []any
-	byFile := len(q.CommunityIDs) > 0 && q.Since >= fnTimeMin
+	byFile := len(q.CommunityIDs) > 0 && len(q.CommunityIDs) <= 100 && q.Since >= fnTimeMin
 	if !q.ShowRemoved {
 		where = "deleted = 0 AND removed = 0"
 		if byFile {
 			// '+' keeps the planner off idx_posts_comm_del.
 			where = "+deleted = 0 AND +removed = 0"
 		}
+	}
+	if q.ExcludeAnonymous {
+		where += fmt.Sprintf(" AND (filemode & %d) = 0", model.FileAnonymous)
 	}
 	if q.CreatorName != "" {
 		if names := nameVariants(q.CreatorName); names != nil {
@@ -362,6 +367,32 @@ func (s *ShardedEngine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 		return nil, nil
 	}
 	return all[offset:min(offset+q.Limit, len(all))], nil
+}
+
+// CountPostsQuery counts the posts matching q.
+func (e *Engine) CountPostsQuery(q PostQuery) (int, error) {
+	where, args := q.where()
+	var n int
+	if err := e.metaDB.QueryRow("SELECT COUNT(*) FROM posts WHERE "+where, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// CountPostsQuery counts the posts matching q across the selected engines.
+func (s *ShardedEngine) CountPostsQuery(q PostQuery) (int, error) {
+	if len(q.CommunityIDs) == 1 {
+		return s.GetEngineByCommunityID(q.CommunityIDs[0]).CountPostsQuery(q)
+	}
+	total := 0
+	for _, e := range s.engines {
+		n, err := e.CountPostsQuery(q)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // PostSearch is Lemmy's Search for posts: Keyword (Lemmy's q) in the
