@@ -56,16 +56,18 @@ void del_file(char *userid)
 
 void mv_user_home(char *userid)
 {
-    char user_home[PATHLEN];
+    char user_home[PATHLEN], dst[PATHLEN];
 
-    printf("move user %s to tmp\n", userid);
+    printf("move user %s to %s\n", userid, DIR_PURGED_HOME);
     sethomepath(user_home, userid);
-    AUTO_STR(command, "cp -R %s tmp", user_home);
-    if (!system(command))
-    {				//Copy success
-
-	RmTree(user_home);
+    purged_path(dst, sizeof(dst), DIR_PURGED_HOME, userid);
+    if (dashd(dst)) {
+	AUTO_STR(aside, "%s.%lld", dst, (long long)time(NULL));
+	Rename(dst, aside);
     }
+    if (Rename(user_home, dst) != 0)
+	fprintf(stderr, "cannot move %s to %s: %s\n",
+		user_home, dst, strerror(errno));
 }
 
 int main(void)
