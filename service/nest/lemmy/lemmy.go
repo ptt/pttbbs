@@ -474,6 +474,7 @@ type GetPosts struct {
 	// a community, bbs_community_names limits the listing to those.
 	BBSAll            bool     `json:"bbs_all,omitempty"`
 	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
+	BBSWindow         string   `json:"bbs_window,omitempty"` // "day" or "week"
 }
 
 // GetPostsResponse is Lemmy's GetPostsResponse.
@@ -510,6 +511,11 @@ var sortWindows = map[string]time.Duration{
 	"Active":         30 * 24 * time.Hour,
 }
 
+var bbsWindows = map[string]time.Duration{
+	"day":  24 * time.Hour,
+	"week": 7 * 24 * time.Hour,
+}
+
 func pageOffset(page, limit, maxLimit int) (int, int) {
 	if limit <= 0 {
 		limit = 10
@@ -531,6 +537,9 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 		if r.Sort == "Hot" || r.Sort == "Active" {
 			q.Sort = storage.SortTopAll
 		}
+		q.Since = time.Now().Add(-w).Unix()
+	}
+	if w, ok := bbsWindows[r.BBSWindow]; ok {
 		q.Since = time.Now().Add(-w).Unix()
 	}
 
