@@ -67,6 +67,12 @@
 #define LOGIND_TUNNEL_BUFFER_BOUND  (32768)
 #endif
 
+// Output queued for a client that does not read. Telnet replies (AYT)
+// would otherwise let it grow without bound.
+#ifndef LOGIND_OUTPUT_BOUND
+#define LOGIND_OUTPUT_BOUND (16384)
+#endif
+
 #define MY_EVENT_PRIORITY_NUMBERS   (4)
 #define EVTPRIORITY_NORM    (MY_EVENT_PRIORITY_NUMBERS/2)
 #define EVTPRIORITY_ACK     (EVTPRIORITY_NORM-1)
@@ -2534,6 +2540,13 @@ client_cb(int fd, short event, void *arg)
     if (!(event & EV_READ))
     {
         assert(event & EV_READ);
+        return;
+    }
+
+    if (evbuffer_get_length(bufferevent_get_output(conn->bufev)) >
+        LOGIND_OUTPUT_BOUND)
+    {
+        login_conn_remove(conn, fd, 0);
         return;
     }
 
