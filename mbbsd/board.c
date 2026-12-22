@@ -252,7 +252,7 @@ b_post_note(void)
     AUTO_BFILE(buf, currboard, FN_POST_NOTE);
     move(b_lines-2, 0); clrtobot();
 
-    if (more(buf, NA) == -1)
+    if (more_doc(buf, NA) == -1)
 	more("etc/" FN_POST_NOTE, NA);
 
     getdata(b_lines - 2, 0, "自訂發文注意事項: (y)編輯/(d)刪除/(n)不變? [y/d/N]:",
@@ -3237,7 +3237,7 @@ board_enter_group(boardstat_t *ptr, cmd_ctx_t *ctx) {
     list_groupop = groupop_save();
 
     if (B_BH(ptr)->bnote) {
-        int mr = more(TEMP_BFILE(B_BH(ptr)->brdname, fn_notes), NA);
+        int mr = more_doc(TEMP_BFILE(B_BH(ptr)->brdname, fn_notes), NA);
         if (mr != -1 && mr != READ_NEXT)
             pressanykey();
     }

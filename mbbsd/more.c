@@ -647,3 +647,103 @@ more_inmemory(void *content, int size, int promptend)
 
 #endif // USE_PMORE /////////////////////////////////////////////////////////
 
+// Matches leading optional whitespace and "<!-- markdown -->" line marker;
+// returns pointer to body after marker, or NULL if not a Markdown doc.
+static const char *
+strip_markdown_marker(const char *s)
+{
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    if (strncmp(s, "<!--", 4) != 0)
+        return NULL;
+    s += 4;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (strncmp(s, "markdown", 8) != 0)
+        return NULL;
+    s += 8;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (strncmp(s, "-->", 3) != 0)
+        return NULL;
+    s += 3;
+    if (*s == '\r')
+        s++;
+    if (*s == '\n')
+        return s + 1;
+    return *s == '\0' ? s : NULL;
+}
+
+// Displays a board doc file (notes, post.note, ...); renders through
+// nest.svc when it starts with "<!-- markdown -->".
+int
+more_doc(const char *fpath, int promptend)
+{
+    enum { MAX_DOC_BYTES = 1024 * 1024 };
+    FILE *fp = fopen(fpath, "rb");
+    if (!fp)
+        return -1;
+
+    char head[128];
+    size_t hn = fread(head, 1, sizeof(head) - 1, fp);
+    head[hn] = '\0';
+    if (!strip_markdown_marker(head)) {
+        fclose(fp);
+        return more(fpath, promptend);
+    }
+
+    struct stat st;
+    if (fstat(fileno(fp), &st) != 0 || st.st_size <= 0 ||
+        st.st_size > MAX_DOC_BYTES) {
+        fclose(fp);
+        return more(fpath, promptend);
+    }
+
+    size_t fsz = (size_t)st.st_size;
+    char *raw = malloc(fsz + 1);
+    if (!raw) {
+        fclose(fp);
+        return more(fpath, promptend);
+    }
+    rewind(fp);
+    size_t n = fread(raw, 1, fsz, fp);
+    fclose(fp);
+    raw[n] = '\0';
+
+    const char *body = strip_markdown_marker(raw);
+    if (!body) {
+        free(raw);
+        return more(fpath, promptend);
+    }
+
+    size_t mb_sz = strlen(body) * 4 + 1;
+    char *mb = malloc(mb_sz);
+    char *rendered = NULL;
+    if (!mb) {
+        free(raw);
+        return more(fpath, promptend);
+    }
+    storage_to_mb(body, mb, mb_sz);
+    free(raw);
+
+    bof_error_t err = bof_bbs_render_markdown(mb, &rendered);
+    free(mb);
+    if (err != BOF_OK || !rendered) {
+        free(rendered);
+        return more(fpath, promptend);
+    }
+
+    size_t out_sz = strlen(rendered) * 2 + 1;
+    char *stored = malloc(out_sz);
+    if (!stored) {
+        free(rendered);
+        return more(fpath, promptend);
+    }
+    mb_to_storage(rendered, stored, out_sz);
+    free(rendered);
+
+    int r = more_inmemory(stored, (int)strlen(stored), promptend);
+    free(stored);
+    return r;
+}
+

@@ -703,6 +703,7 @@ typedef struct more_hooks {
 } more_hooks_t;
 int more_ex(const char *fpath, int promptend, const more_hooks_t *hooks) EXCLUDES_ABORT_BLOCK;
 int more_inmemory(void *content, int size, int promptend) EXCLUDES_ABORT_BLOCK;
+int more_doc(const char *fpath, int promptend) EXCLUDES_ABORT_BLOCK;
 /* For the key bindings of more_ex(). */
 void more_leave(cmd_ctx_t *ctx, int retval);
 int more_at_top(cmd_ctx_t *ctx);        // the first page is shown

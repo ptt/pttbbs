@@ -1213,7 +1213,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
     }
 #endif
 
-    if (more(TEMP_BFILE(currboard, FN_POST_NOTE), NA) == -1) {
+    if (more_doc(TEMP_BFILE(currboard, FN_POST_NOTE), NA) == -1) {
 	more("etc/" FN_POST_NOTE, NA);
     }
     move(19, 0);
@@ -4817,7 +4817,7 @@ b_note_edit_bname(int bid)
 static int
 b_notes(void)
 {
-    int mr = more(TEMP_BFILE(currboard, fn_notes), NA);
+    int mr = more_doc(TEMP_BFILE(currboard, fn_notes), NA);
 
     if (mr == -1)
     {
@@ -5682,7 +5682,7 @@ ReadBoard(const char *bname)
 	    board_bnote && *board_bnote) {
 	    int mr;
 
-	    mr = more(TEMP_BFILE(currboard, fn_notes), NA);
+	    mr = more_doc(TEMP_BFILE(currboard, fn_notes), NA);
 	    if(mr == -1)
 		*board_bnote = 0;
 	    else if (!b_notes_poll() && mr != READ_NEXT)
