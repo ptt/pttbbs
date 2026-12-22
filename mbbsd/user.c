@@ -782,7 +782,7 @@ user_browse_bm(const char *userid)
 	vs_hdr(TEMPFORMAT(80, "擔任板主清單: %s (共 %d 個看板)", userid, count));
 
 	move(1, 0);
-	prints(ANSI_COLOR(1;37;44) " 編號 看板名稱       類別  看板中文敘述                   共同板主            " ANSI_RESET "\n");
+	prints(ANSI_COLOR(1;37;44) " 編號 看板名稱       類別  看板標題                       共同板主            " ANSI_RESET "\n");
 
 	int start = page * page_size;
 	int end = start + page_size;

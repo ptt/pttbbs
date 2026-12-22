@@ -817,7 +817,7 @@ bcfg_set_title(cmd_ctx_t *ctx)
     char genbuf[SZ_COLS(BTLEN + 1)];
     ctx->reload = true;
     move(b_lines, 0); clrtoeol();
-    outs("請輸入看板新中文敘述: ");
+    outs("請輸入看板新標題(敘述): ");
     vgetstr(genbuf, BTLEN, 0, bp->desc);
     if (!genbuf[0] || strcmp(genbuf, bp->desc) == 0)
         return 0;
@@ -1347,7 +1347,7 @@ bcfg_set_modlog(cmd_ctx_t *ctx)
 
 static const BConfigItem bconfig_items[] = {
     { 'l', "看板管理紀錄(自動公告)", NULL, NULL, 0, PERM_BM, bcfg_get_modlog, bcfg_set_modlog, NULL, bcfg_view_modlog },
-    { 'b', "中文敘述", NULL, NULL, 0, PERM_BM, bcfg_get_title, bcfg_set_title },
+    { 'b', "看板標題(敘述)", NULL, NULL, 0, PERM_BM, bcfg_get_title, bcfg_set_title },
     { 0,   "公開狀態 (是否隱形)", ANSI_COLOR(1;31) "隱形" ANSI_RESET, "公開", BRD_HIDE, PERM_BM, NULL, bcfg_set_hide },
     { 'g', "隱板時進入十大排行榜", ANSI_COLOR(1) "可以" ANSI_RESET, "不可", BRD_BMCOUNT, PERM_BM, NULL, bcfg_set_bmcount },
     { 'e', "非看板會員發文", ANSI_COLOR(1) "不開放" ANSI_RESET, "開放", BRD_RESTRICTEDPOST, PERM_SYSOP, NULL, bcfg_set_restrictedpost },
@@ -1391,7 +1391,7 @@ static const BConfigItem bconfig_items[] = {
 #endif
     { 'c', "[管理] 文章類別設定", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_posttype, FN_POSTTYPE },
     { 'n', "[管理] 發文注意事項", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_postnote, FN_POST_NOTE },
-    { 'p', "[管理] 編輯進板畫面", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_notes_edit, "notes" },
+    { 'p', "[管理] 進板畫面(看板說明)", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_notes_edit, "notes" },
     { 0,   "[紀錄] 看板管理稽核紀錄", NULL, NULL, 0, PERM_MODLOG_AUDIT, bcfg_get_modlog_audit, bcfg_view_modlog_audit, NULL, bcfg_view_modlog_audit },
 };
 
@@ -1609,7 +1609,7 @@ static const cmd_t bconfig_edit_cmds[] = {
     { 'm', "舉辦投票", "舉辦或管理看板投票", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NORM, true },
     { 'c', "文章類別", "設定看板文章類別", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NORM, true },
     { 'o', NULL, "編輯投票限制名單", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'b', NULL, "修改看板中文敘述", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
+    { 'b', NULL, "修改看板標題(敘述)", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'g', NULL, "切換隱板是否進入十大排行榜", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'e', NULL, "切換非看板會員發文限制", bconfig_cmd_hotkey, PERM_SYSOP, CMD_PRIO_NONE, true },
     { 'y', NULL, "切換是否開放回應文章", bconfig_cmd_hotkey, PERM_SYSGROUPOP, CMD_PRIO_NONE, true },
@@ -1634,7 +1634,7 @@ static const cmd_t bconfig_edit_cmds[] = {
 #endif
     { 'x', NULL, "切換轉錄文章是否自動記錄", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'j', NULL, "切換冷靜模式", bconfig_cmd_hotkey, PERM_POLICEOP, CMD_PRIO_NONE, true },
-    { 'p', NULL, "編輯進板畫面", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
+    { 'p', NULL, "編輯進板畫面(看板說明)", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'n', NULL, "編輯發文注意事項", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'l', "管理紀錄", "編輯管理紀錄", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NORM, true },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }

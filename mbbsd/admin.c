@@ -864,7 +864,7 @@ b_gen_desc_validator(const vform_field_t *field GCC_UNUSED, const void *val_ptr,
 {
     const char *val = (const char *)val_ptr;
     if (!val || !*val)
-        return "看板說明不得為空";
+        return "看板標題不得為空";
     return NULL;
 }
 
@@ -873,7 +873,7 @@ static const vform_field_t b_general_fields[] = {
                      b_general_form_t, brdname, 0, b_gen_brdname_validator),
     VFORM_FIELD_TEXT("看板類別", "分類標籤 (恰為 4 半形字元或 2 個中文字)", NULL,
                      b_general_form_t, bclass, 0, b_gen_bclass_validator),
-    VFORM_FIELD_TEXT("看板主題", "看板中文說明與主題 (最多 41 字)", NULL,
+    VFORM_FIELD_TEXT("看板標題", "看板列表顯示的標題 (最多 41 字)", NULL,
                      b_general_form_t, desc, 0, b_gen_desc_validator),
     VFORM_FIELD_BOOL("發文獎勵", "是否給予發文文章金錢獎勵 (按空白鍵切換)",
                      b_general_form_t, post_reward),
@@ -899,7 +899,7 @@ static const vform_field_t b_new_board_fields[] = {
                      b_general_form_t, brdname, 0, b_new_brdname_validator),
     VFORM_FIELD_TEXT("看板類別", "分類標籤 (恰為 4 半形字元或 2 個中文字)", NULL,
                      b_general_form_t, bclass, 0, b_gen_bclass_validator),
-    VFORM_FIELD_TEXT("看板主題", "看板中文說明與主題 (最多 41 字)", NULL,
+    VFORM_FIELD_TEXT("看板標題", "看板列表顯示的標題 (最多 41 字)", NULL,
                      b_general_form_t, desc, 0, b_gen_desc_validator),
     VFORM_FIELD_BOOL("發文獎勵", "是否給予發文文章金錢獎勵 (按空白鍵切換)",
                      b_general_form_t, post_reward),
@@ -1010,7 +1010,7 @@ edit_board_general_form(boardheader_t *bh, int bid)
         if (class_changed)
             change(&log, "看板類別", bh->bclass, newbh.bclass);
         if (desc_changed)
-            change(&log, "中文敘述", bh->desc, newbh.desc);
+            change(&log, "看板標題", bh->desc, newbh.desc);
         if (reward_changed)
             change(&log, "文章金錢獎勵",
                    (bh->brdattr & BRD_NOCREDIT) ? "禁止" : "正常",
@@ -1038,7 +1038,7 @@ m_mod_board(char *bname)
     vs_hdr("看板設定");
     char cur_bm[BOARD_MODERATORS_FORMAT_SIZE];
     board_format_moderators(&bh, cur_bm, sizeof(cur_bm));
-    prints("看板名稱：%s %s\n看板說明：%s [%s]\n看板bid：%d\n看板GID：%d\n"
+    prints("看板名稱：%s %s\n看板標題：%s [%s]\n看板bid：%d\n看板GID：%d\n"
 	   "有效板主名單：%s\n"
 	   "板主名單彩蛋：%s\n",
 	   bh.brdname, (bh.brdattr & BRD_NOCREDIT) ?
