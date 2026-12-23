@@ -1,0 +1,92 @@
+# stash.svc
+
+Flat `(root, name) -> value` key-value store shared by `person:<id>`,
+`community:<id>`, and `site` roots, kept in one Pebble database under
+`$BBSHOME/db/stash.db/`.
+
+Use `stash.svc` for lightweight, self-owned, non-core data (such as Lemmy
+`SavePost` bookmarks, UI preferences, drafts, and small board extras)
+instead of adding a new daemon or bloating `person.svc` for each feature.
+
+## Model
+
+Each entry is addressed by `(root, name)`:
+
+| Root | Scope |
+|---|---|
+| `person:<id>` | Stable numeric person ID (`> 0`, no leading zeros) |
+| `community:<id>` | Stable numeric community/board ID (`> 0`, no leading zeros) |
+| `site` | Site-wide entries |
+
+- `name`: non-empty printable ASCII without whitespace or `\x00`, up to
+  128 bytes. Use prefixes such as `bookmark:<post_id>`, `prefs:<key>`, or
+  `draft:<key>` for `List` prefix scans.
+- `value`: opaque bytes (typically UTF-8 JSON), up to 64 KiB per entry.
+- Metadata: `updated` (Unix seconds, `int64`, Y2038-safe) and optional
+  `expires` (`int64`, `0` means no expiry).
+- Default per-root quota: 10,000 entries and 4 MiB total value bytes.
+
+### Key Convention for Bookmarks (`SavePost`)
+
+Bookmarks are stored as one key per post under `person:<person_id>`:
+
+```
+name = bookmark:<post_id>   value = {}
+```
+
+This keeps `SavePost` toggles O(1), avoids read-modify-write races, and
+supports cursor pagination via `List(root, "bookmark:", cursor, limit)`.
+
+## Storage
+
+Single Pebble database at `$BBSHOME/db/stash.db/stash.pebble`:
+
+| Key | Value |
+|---|---|
+| `V\x00<root>\x00<name>` | `updated` (`int64` BE) + `expires` (`int64` BE) + raw value bytes |
+| `Q\x00<root>` | `count` (`int64` BE) + `bytes` (`int64` BE) |
+
+Expired entries are treated as missing on `Get`/`List` and cleaned up on
+`Delete` or overwrite.
+
+## Protocol
+
+Unix socket: `$BBSHOME/run/stash.svc.sock`.
+
+- Health check: `PING\n` -> `OK\n`
+- RPC: `API <method> <len>\n<json>` -> `OK <len>\n<json>` or `ERR <code>\n`
+
+Methods:
+
+- `Get`: `{ root, name }` -> `{ found, item }`
+- `Put`: `{ root, name, value, ttl_sec?, if_updated? }` -> `{ item }`
+- `Delete`: `{ root, name }` -> `{ deleted }`
+- `List`: `{ root, prefix?, cursor?, limit?, include_value? }` -> `{ items, next_cursor? }`
+- `Purge`: `{ root }` -> `{ removed }`
+
+CLI helper: `stash.ctl -bbshome <dir> <ping|get|put|del|list|purge> ...`.
+
+## What Belongs in `stash.svc` vs Separate Services
+
+Decide by **write pattern and query shape**, not by whether the data is
+read at login:
+
+- **Belongs in `stash.svc`**:
+  - Fully addressable by `(root, name)` with no secondary indexes.
+  - Written and read by the same owner (`person:<id>` or
+    `community:<id>`).
+  - Examples: `SavePost` bookmarks, `myfav` (favorite boards tree),
+    `plans`, `sig.*` (signatures), `overrides` (friends), `reject`
+    (bad/ignored list), web/UI preferences, compose drafts,
+    collapsed/filter states, small extra board settings.
+- **Keep in a separate service**:
+  - **`notify.svc`**: written by *other* users' actions (replies,
+    mentions), needs time ordering, per-user caps (500 / 90 days), and
+    reverse lookup by `(post_id, floor)` when posts/comments are deleted.
+  - **`readmark.svc`**: very high write frequency (updated on every post
+    read) with a compact specialized bitmap/array representation.
+  - **`person.svc`**: identity, auth, permissions, money, moderation
+    state, and 2FA (core account state that requires strict syncing and
+    backups).
+  - **`gem.svc`**: hierarchical curated archives with copy-on-write trees
+    and SHA-256 content deduplication.
