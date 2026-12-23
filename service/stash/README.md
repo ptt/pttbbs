@@ -75,11 +75,15 @@ read at login:
   - Fully addressable by `(root, name)` with no secondary indexes.
   - Written and read by the same owner (`person:<id>` or
     `community:<id>`).
-  - Examples (Lemmy-aligned names): `bookmark:<post_id>` (`SavePost`),
-    `bio` (legacy `plans`), `myfav` (favorite boards tree), `sig.*`
-    (signatures), `overrides` (friends), `reject` (bad/ignored list),
-    web/UI preferences, compose drafts, collapsed/filter states, small
-    extra board settings.
+  - Examples (Lemmy-aligned names, `bbs_` prefix for BBS-only):
+    - `bookmark:<post_id>` (`SavePost`)
+    - `bio` (legacy `plans`)
+    - `myfav` (favorite boards tree JSON)
+    - `bbs_sig:<n>` (legacy `sig.<n>`)
+    - `bbs_overrides` (legacy `overrides`)
+    - `bbs_reject` (legacy `reject`)
+    - web/UI preferences, compose drafts, collapsed/filter states, small
+      extra board settings.
 - **Keep in a separate service**:
   - **`notify.svc`**: written by *other* users' actions (replies,
     mentions), needs time ordering, per-user caps (500 / 90 days), and
