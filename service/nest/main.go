@@ -24,6 +24,8 @@ import (
 	"pttbbs/nest/importer"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
+	notifyclient "pttbbs/notify/client"
+	notifyconfig "pttbbs/notify/config"
 	personclient "pttbbs/person/client"
 	"pttbbs/person/legacyslots"
 )
@@ -329,6 +331,11 @@ func main() {
 			ExemptBoards: svcConf.CrosspostExemptBoards,
 		},
 		AllPost: bbs.AllPostBoard(),
+		NotifyClient: notifyclient.New(notifyconfig.SocketPath(svcConf.BBSHome)),
+		LookupPerson: func(userid string) (uint32, bool) {
+			p, ok := bbs.LookupPerson(userid)
+			return p.ID, ok
+		},
 	}, st)
 
 	if err := srv.Start(); err != nil {

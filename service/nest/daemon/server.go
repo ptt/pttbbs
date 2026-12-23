@@ -29,6 +29,8 @@ import (
 	"pttbbs/nest/lemmy"
 	"pttbbs/nest/model"
 	"pttbbs/nest/storage"
+	notifyclient "pttbbs/notify/client"
+	notifystore "pttbbs/notify/store"
 	"pttbbs/textfix"
 )
 
@@ -50,6 +52,10 @@ type ServerConfig struct {
 	// AllPost is the board BN_ALLPOST, whose records may have no file of
 	// their own (see importer.SyncDirOptions.AllPost).
 	AllPost string
+	// NotifyClient receives reply and mention events (optional).
+	NotifyClient *notifyclient.Client
+	// LookupPerson resolves a userid to its person.svc ID (person_shm).
+	LookupPerson func(userid string) (uint32, bool)
 }
 
 func (c ServerConfig) IsBig5() bool {
@@ -540,6 +546,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		if !created.DemotedToComment {
+			s.notifyPostAsync(created)
+		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", created.ID)))
 
 	case "CREATE_POST":
@@ -612,6 +621,9 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		if !created.DemotedToComment {
+			s.notifyPostAsync(created)
+		}
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", created.ID)))
 
 	case "CREATE_COMMENT":
@@ -683,6 +695,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		s.notifyCommentAsync(p, added, commentContent)
 		// OK <seq> <ctime> <score> NEW|MERGED <comment_id>; a merged comment
 		// has the ID of the floor it was merged into.
 		status := "NEW"
@@ -2184,6 +2197,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		s.notifyTargetDeletedAsync(notifystore.TargetPost, p.ID, true)
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
 	case "REMOVE_POST", "REMOVE_POST_FILE":
@@ -2200,6 +2214,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		s.notifyTargetDeletedAsync(notifystore.TargetPost, p.ID, true)
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
 	case "HIDE_POST":
@@ -2305,6 +2320,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		s.notifyTargetDeletedAsync(notifystore.TargetComment, c.ID, true)
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
 	case "REMOVE_COMMENT", "REMOVE_COMMENT_FILE":
@@ -2321,6 +2337,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 			return
 		}
+		s.notifyTargetDeletedAsync(notifystore.TargetComment, c.ID, true)
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", rev)))
 
 	case "RECOVER_COMMENT", "RECOVER_COMMENT_FILE":

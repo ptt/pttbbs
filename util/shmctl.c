@@ -291,6 +291,7 @@ int start_services()
         CONDITIONAL_SVC(ACTIVITY, "activity")
         CONDITIONAL_SVC(CONTENT, "content")
         CONDITIONAL_SVC(UQUERY, "uquery")
+        "notify",
         IF_ENABLED(CONFIG_NEST, "nest",)
         "poll",
         "gem",
