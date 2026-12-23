@@ -88,11 +88,15 @@ CREATE TABLE IF NOT EXISTS poll (
   bbs_log_time          INTEGER NOT NULL DEFAULT 0,
   bbs_log_choice        INTEGER NOT NULL DEFAULT 0,
   bbs_reported          INTEGER NOT NULL DEFAULT 0,
-  bbs_report_post_id    INTEGER NOT NULL DEFAULT 0
+  bbs_report_post_id    INTEGER NOT NULL DEFAULT 0,
+  bbs_kind              TEXT NOT NULL DEFAULT 'poll',
+  bbs_petition_type     TEXT NOT NULL DEFAULT '',
+  bbs_max_badpost       INTEGER NOT NULL DEFAULT -1
 );
 CREATE INDEX IF NOT EXISTS poll_open ON poll(community_id) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS poll_due ON poll(close_at) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS poll_unreported ON poll(id) WHERE status = 'closed' AND bbs_reported = 0;
+CREATE INDEX IF NOT EXISTS poll_post ON poll(post_id) WHERE post_id > 0;
 
 CREATE TABLE IF NOT EXISTS poll_option (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,6 +161,9 @@ type Poll struct {
 	LogChoice        bool
 	Reported         bool
 	ReportPostID     int32
+	Kind             string // "poll" (default) or "petition"
+	PetitionType     string
+	MaxBadpost       int // -1: unlimited
 
 	Options    []Option
 	Voted      bool
@@ -224,7 +231,50 @@ func OpenForConvert(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate adds columns introduced after the initial schema to existing DBs.
+func migrate(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(poll)`)
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	alters := [][2]string{
+		{"bbs_kind", `ALTER TABLE poll ADD COLUMN bbs_kind TEXT NOT NULL DEFAULT 'poll'`},
+		{"bbs_petition_type", `ALTER TABLE poll ADD COLUMN bbs_petition_type TEXT NOT NULL DEFAULT ''`},
+		{"bbs_max_badpost", `ALTER TABLE poll ADD COLUMN bbs_max_badpost INTEGER NOT NULL DEFAULT -1`},
+	}
+	for _, a := range alters {
+		if !cols[a[0]] {
+			if _, err := db.Exec(a[1]); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS poll_post ON poll(post_id) WHERE post_id > 0`)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -239,9 +289,18 @@ func OneLine(s string) string {
 	}, s)
 }
 
-// Create adds an open poll with the options and returns its ID.
+// Create adds an open poll or petition with the options and returns its ID.
 func (s *Store) Create(p *Poll, options []string) (int64, error) {
 	p.Title = strings.TrimSpace(OneLine(p.Title))
+	if p.Kind == "" {
+		p.Kind = "poll"
+	}
+	if p.Kind != "poll" && p.Kind != "petition" {
+		return 0, ErrInvalid
+	}
+	if p.MaxBadpost < 0 {
+		p.MaxBadpost = -1
+	}
 	if p.Title == "" || len(p.Title) > MaxTitleBytes || len(p.Body) > MaxBodyBytes ||
 		len(options) == 0 || len(options) > MaxOptions ||
 		p.MaxChoices < 1 || p.MaxChoices > len(options) || p.MaxChoices > MaxChoices ||
@@ -263,11 +322,13 @@ func (s *Store) Create(p *Poll, options []string) (int64, error) {
 	defer tx.Rollback()
 	res, err := tx.Exec(`INSERT INTO poll (community_id, bbs_board, post_id, creator_id, title, body,
 		max_choices, status, published, close_at, bbs_private, bbs_registered_before,
-		bbs_min_login_days, bbs_log_voter, bbs_log_ip, bbs_log_time, bbs_log_choice)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		bbs_min_login_days, bbs_log_voter, bbs_log_ip, bbs_log_time, bbs_log_choice,
+		bbs_kind, bbs_petition_type, bbs_max_badpost)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.CommunityID, OneLine(p.Board), p.PostID, int64(p.CreatorID), p.Title, p.Body, p.MaxChoices,
 		p.Published, p.CloseAt, p.Private, p.RegisteredBefore, p.MinLoginDays,
-		p.LogVoter, p.LogIP, p.LogTime, p.LogChoice)
+		p.LogVoter, p.LogIP, p.LogTime, p.LogChoice,
+		p.Kind, OneLine(p.PetitionType), p.MaxBadpost)
 	if err != nil {
 		return 0, err
 	}
@@ -305,7 +366,7 @@ func (s *Store) exec1(q string, args ...any) error {
 const pollColumns = `id, community_id, bbs_board, post_id, creator_id, title, body, max_choices,
 	status, removed, published, close_at, closed, bbs_private, bbs_registered_before,
 	bbs_min_login_days, bbs_log_voter, bbs_log_ip, bbs_log_time, bbs_log_choice,
-	bbs_reported, bbs_report_post_id`
+	bbs_reported, bbs_report_post_id, bbs_kind, bbs_petition_type, bbs_max_badpost`
 
 type scanner interface{ Scan(...any) error }
 
@@ -316,7 +377,8 @@ func scanPoll(r scanner, extra ...any) (*Poll, error) {
 	err := r.Scan(append([]any{&p.ID, &p.CommunityID, &p.Board, &p.PostID, &creator, &p.Title,
 		&p.Body, &p.MaxChoices, &p.Status, &p.Removed, &p.Published, &p.CloseAt, &p.Closed,
 		&p.Private, &p.RegisteredBefore, &p.MinLoginDays, &p.LogVoter, &p.LogIP,
-		&p.LogTime, &p.LogChoice, &p.Reported, &p.ReportPostID}, extra...)...)
+		&p.LogTime, &p.LogChoice, &p.Reported, &p.ReportPostID,
+		&p.Kind, &p.PetitionType, &p.MaxBadpost}, extra...)...)
 	p.CreatorID = uint64(creator)
 	return &p, err
 }
@@ -337,7 +399,7 @@ func (s *Store) mark(p *Poll, person uint64) error {
 // options and body.
 func (s *Store) OpenPolls(community int32, person uint64, now int64) ([]*Poll, error) {
 	rows, err := s.db.Query(`SELECT `+pollColumns+` FROM poll
-		WHERE community_id = ? AND status = 'open' AND close_at > ? ORDER BY id`,
+		WHERE community_id = ? AND status = 'open' AND close_at > ? AND bbs_kind = 'poll' ORDER BY id`,
 		community, now)
 	if err != nil {
 		return nil, err
@@ -396,11 +458,27 @@ func (s *Store) ListPolls(openOnly bool) ([]*Poll, error) {
 func (s *Store) HasUnvoted(community int32, person uint64, now int64) (bool, error) {
 	var ok bool
 	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM poll p
-		WHERE p.community_id = ?1 AND p.status = 'open' AND p.close_at > ?3
+		WHERE p.community_id = ?1 AND p.status = 'open' AND p.close_at > ?3 AND p.bbs_kind = 'poll'
 		AND NOT EXISTS (SELECT 1 FROM poll_voter v WHERE v.poll_id = p.id AND v.person_id = ?2)
 		AND NOT EXISTS (SELECT 1 FROM bbs_poll_skip k WHERE k.poll_id = p.id AND k.person_id = ?2))`,
 		community, int64(person), now).Scan(&ok)
 	return ok, err
+}
+
+// GetByPost returns the newest poll or petition attached to postID.
+func (s *Store) GetByPost(postID int32, person uint64) (*Poll, error) {
+	if postID <= 0 {
+		return nil, ErrNotFound
+	}
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM poll WHERE post_id = ? ORDER BY id DESC LIMIT 1`, postID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(id, person)
 }
 
 // Get returns a poll with its options (without counts).
@@ -432,7 +510,8 @@ func (s *Store) Get(id int64, person uint64) (*Poll, error) {
 	return p, s.mark(p, person)
 }
 
-// Vote casts the ballot of person: the options chosen (IDs), once.
+// Vote casts the ballot of person: once for polls, or updating in place for
+// open petitions.
 func (s *Store) Vote(id int64, person uint64, choices []int64, ip, comment string, now int64) error {
 	if person == 0 || len(comment) > MaxCommentBytes {
 		return ErrInvalid
@@ -444,11 +523,11 @@ func (s *Store) Vote(id int64, person uint64, choices []int64, ip, comment strin
 		return err
 	}
 	defer tx.Rollback()
-	var status string
+	var status, kind string
 	var closeAt int64
 	var maxChoices int
-	err = tx.QueryRow(`SELECT status, close_at, max_choices FROM poll WHERE id = ?`, id).
-		Scan(&status, &closeAt, &maxChoices)
+	err = tx.QueryRow(`SELECT status, close_at, max_choices, bbs_kind FROM poll WHERE id = ?`, id).
+		Scan(&status, &closeAt, &maxChoices, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -473,13 +552,29 @@ func (s *Store) Vote(id int64, person uint64, choices []int64, ip, comment strin
 		}
 		seen[c] = true
 	}
-	res, err := tx.Exec(`INSERT OR IGNORE INTO poll_voter (poll_id, person_id, published, bbs_ip, bbs_comment)
-		VALUES (?, ?, ?, ?, ?)`, id, int64(person), now, OneLine(ip), comment)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrAlreadyVoted
+	if kind == "petition" {
+		if _, err := tx.Exec(`INSERT INTO poll_voter (poll_id, person_id, published, bbs_ip, bbs_comment)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(poll_id, person_id) DO UPDATE SET
+				published = excluded.published,
+				bbs_ip = excluded.bbs_ip,
+				bbs_comment = excluded.bbs_comment`,
+			id, int64(person), now, OneLine(ip), comment); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM poll_vote WHERE poll_id = ? AND person_id = ?`,
+			id, int64(person)); err != nil {
+			return err
+		}
+	} else {
+		res, err := tx.Exec(`INSERT OR IGNORE INTO poll_voter (poll_id, person_id, published, bbs_ip, bbs_comment)
+			VALUES (?, ?, ?, ?, ?)`, id, int64(person), now, OneLine(ip), comment)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrAlreadyVoted
+		}
 	}
 	for _, c := range choices {
 		if _, err := tx.Exec(`INSERT INTO poll_vote (poll_id, poll_option_id, person_id) VALUES (?, ?, ?)`,
@@ -590,7 +685,7 @@ func (s *Store) CloseDue(now int64) ([]int64, error) {
 
 // DueReports lists the closed polls whose report has not been posted.
 func (s *Store) DueReports() ([]int64, error) {
-	rows, err := s.db.Query(`SELECT id FROM poll WHERE status = 'closed' AND bbs_reported = 0 ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id FROM poll WHERE status = 'closed' AND bbs_reported = 0 AND bbs_kind = 'poll' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

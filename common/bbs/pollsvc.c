@@ -326,6 +326,7 @@ parse_poll(char *buf, size_t len, pollsvc_poll_t *out, int with_votes)
     int got_brief = 0;
 
     memset(out, 0, sizeof(*out));
+    out->max_badpost = -1;
     while ((line = next_line(&p, end))) {
         char *sp = strchr(line, ' ');
         char *val = sp ? sp + 1 : NULL;
@@ -360,6 +361,10 @@ parse_poll(char *buf, size_t len, pollsvc_poll_t *out, int with_votes)
             out->log_ip = b;
             out->log_time = c;
             out->log_choice = d;
+        } else if (KEY("kind") && val) {
+            sscanf(val, "%15s %d", out->kind, &out->max_badpost);
+        } else if (KEY("petition_type") && val) {
+            strlcpy(out->petition_type, val, sizeof(out->petition_type));
         } else if (KEY("option") && val) {
             char *f[3];
             int n = split_tabs(val, f, with_votes ? 3 : 2);
@@ -472,6 +477,14 @@ pollsvc_create(int32_t community, uint64_t creator, const pollsvc_new_t *p,
 
     to_service(p->board, line, sizeof(line));
     buf_printf(&b, "board %s\n", line);
+    if (p->post_id > 0)
+        buf_printf(&b, "post_id %d\n", p->post_id);
+    if (p->kind && *p->kind)
+        buf_printf(&b, "kind %s\n", p->kind);
+    if (p->petition_type && *p->petition_type)
+        buf_printf(&b, "petition_type %s\n", p->petition_type);
+    if (p->has_max_badpost)
+        buf_printf(&b, "max_badpost %d\n", p->max_badpost);
     to_service(p->title, line, sizeof(line));
     buf_printf(&b, "title %s\n", line);
     buf_printf(&b, "close_at %lld\nmax_choices %d\nprivate %d\n",
@@ -563,6 +576,22 @@ pollsvc_get(int64_t id, uint64_t person, pollsvc_poll_t *out)
     if (call(hdr, NULL, 0, &buf, &len) < 0)
         return -1;
     r = parse_poll(buf, len, out, 0);
+    free(buf);
+    return r;
+}
+
+int
+pollsvc_get_by_post(int32_t post_id, uint64_t person, pollsvc_poll_t *out)
+{
+    char hdr[96], *buf;
+    size_t len;
+    int r;
+
+    snprintf(hdr, sizeof(hdr), "GET_POLL_BY_POST %d %llu", post_id,
+             (unsigned long long)person);
+    if (call(hdr, NULL, 0, &buf, &len) < 0)
+        return -1;
+    r = parse_poll(buf, len, out, 1);
     free(buf);
     return r;
 }

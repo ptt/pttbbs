@@ -67,6 +67,9 @@ typedef struct pollsvc_poll_t {
     int64_t  published, closed;
     int64_t  registered_before;
     int      min_login_days;
+    int      max_badpost;       /* -1: unlimited */
+    char     kind[16];          /* "" / "poll" or "petition" */
+    char     petition_type[32];
     uint8_t  log_voter, log_ip, log_time, log_choice;
     int      noptions;
     pollsvc_option_t *options;
@@ -89,6 +92,10 @@ typedef struct pollsvc_new_t {
     int          is_private;
     int64_t      registered_before;
     int          min_login_days;
+    int          has_max_badpost, max_badpost;
+    int32_t      post_id;
+    const char  *kind;          /* NULL / "poll" or "petition" */
+    const char  *petition_type;
     int          log_voter, log_ip, log_time, log_choice;
     int          noptions;
     const char *const *options;
@@ -122,6 +129,9 @@ int pollsvc_has_unvoted(int32_t community, uint64_t person);
 /* A poll with its options and body (without counts); free with
  * pollsvc_poll_free(). */
 int pollsvc_get(int64_t id, uint64_t person, pollsvc_poll_t *out);
+
+/* The newest poll or petition attached to post_id, with option counts. */
+int pollsvc_get_by_post(int32_t post_id, uint64_t person, pollsvc_poll_t *out);
 
 /* A poll with its counts, what it logs of the ballots, and the comments. */
 int pollsvc_results(int64_t id, pollsvc_poll_t *out);

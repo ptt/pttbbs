@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "pollsvc.h"
 
 #define PETITION_BOARD "NewBoard"
 
@@ -142,6 +143,50 @@ do_petition_reply(const fileheader_t * fhdr)
         .bbs_index = search_dir_by_filename(direct, cur.filename, NULL),
         .bbs_header = &cur,
     };
+    bof_post_id_t post_id = 0;
+    pollsvc_poll_t pet;
+    if (bof_bbs_get_post_id(&ref, &post_id) == BOF_OK && post_id > 0 &&
+        pollsvc_get_by_post(post_id, usernum > 0 ? (uint64_t)usernum : 0, &pet) == 0 &&
+        strcmp(pet.kind, "petition") == 0) {
+        if (pet.closed_status || pet.b.close_at <= (int64_t)time(NULL)) {
+            pollsvc_poll_free(&pet);
+            vmsg("連署時間已過");
+            return;
+        }
+        int sup = pet.noptions >= 1 ? pet.options[0].votes : 0;
+        int opp = pet.noptions >= 2 ? pet.options[1].votes : 0;
+        prints("目前連署：支持 %d 人 / 反對 %d 人\n", sup, opp);
+        if (pet.b.voted) {
+            getdata(17, 0, "您已經連署過本篇了，要修改您之前的連署嗎？(Y/N) [N]", opnion, 3, LCECHO);
+            if (*opnion != 'y') {
+                pollsvc_poll_free(&pet);
+                return;
+            }
+        }
+        move(16, 0); clrtobot();
+        do {
+            if (!getdata(19, 0, "請問您 (Y)支持 (N)反對 這個議題：", opnion, 3, LCECHO)) {
+                pollsvc_poll_free(&pet);
+                return;
+            }
+        } while (opnion[0] != 'y' && opnion[0] != 'n');
+        if (!getdata(20, 0, TEMPFORMAT(STRLEN, "請問您與這個議題的關係或%s理由為何：",
+                     opnion[0] == 'y' ? "支持" : "反對"), reason, 35, DOECHO)) {
+            pollsvc_poll_free(&pet);
+            return;
+        }
+        if (pet.noptions >= 2) {
+            int64_t ch = opnion[0] == 'y' ? pet.options[0].id : pet.options[1].id;
+            if (pollsvc_vote(pet.b.id, usernum > 0 ? (uint64_t)usernum : 0,
+                             &ch, 1, cuser.lasthost, reason) == 0)
+                vmsg("連署完成！");
+            else
+                vmsg("連署失敗，請稍後再試。");
+        }
+        pollsvc_poll_free(&pet);
+        return;
+    }
+
     snprintf(srcpath, sizeof(srcpath), "%s.src", fpath);
 
     if (bof_bbs_get_post_file(&ref, oldfpath, sizeof(oldfpath)) != BOF_OK ||
@@ -475,6 +520,42 @@ do_petition(void)
     }
     unlink(fpath);
     setbtotal(currbid);
+    {
+        char direct[PATHLEN];
+        setbfile(direct, currboard, FN_DIR);
+        bof_post_ref_t ref = {
+            .community = currboard, .bbs_dir = direct,
+            .bbs_index = search_dir_by_filename(direct, petitionfile.filename, NULL),
+            .bbs_header = &petitionfile,
+        };
+        bof_post_id_t pid = 0;
+        if (ref.bbs_index > 0 && bof_bbs_get_post_id(&ref, &pid) == BOF_OK && pid > 0) {
+            const boardheader_t *bh = getbcache(currbid);
+            const char *opts[2] = { "支持", "反對" };
+            const char *ptypes[10] = {
+                "", "activity", "referendum", "new_board", "remove_board",
+                "add_bm", "remove_bm", "add_group_lead", "remove_group_lead", "new_group"
+            };
+            pollsvc_new_t np = {
+                .board = currboard,
+                .title = title,
+                .body = genbuf,
+                .body_len = strlen(genbuf),
+                .close_at = (int64_t)time4_to_time(end4),
+                .max_choices = 1,
+                .min_login_days = bh ? (int)bh->petition_limit_logins * 10 : 0,
+                .has_max_badpost = 1,
+                .max_badpost = (bh && bh->petition_limit_badpost) ? (255 - (int)bh->petition_limit_badpost) : -1,
+                .post_id = pid,
+                .kind = "petition",
+                .petition_type = (temp >= 1 && temp <= 9) ? ptypes[temp] : "",
+                .log_voter = 1, .log_ip = 1, .log_time = 1, .log_choice = 1,
+                .noptions = 2,
+                .options = opts,
+            };
+            pollsvc_create(currbid, usernum > 0 ? (uint64_t)usernum : 0, &np, NULL);
+        }
+    }
     do_petition_reply(&petitionfile);
     return FULLUPDATE;
 }

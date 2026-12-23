@@ -9,6 +9,7 @@
 //	SET_POLL_POST <poll> <post_id>\n               -> OK 0\n
 //	GET_POLLS <community> <person>\n               -> OK <n>\n + a poll line each
 //	GET_POLL <poll> <person>\n                     -> OK <n>\n + the poll
+//	GET_POLL_BY_POST <post_id> <person>\n          -> OK <n>\n + the poll
 //	HAS_UNVOTED <community> <person>\n             -> OK 1\n + "1" or "0"
 //	CREATE_POLL_VOTE <poll> <person> <n>\n + n     -> OK 0\n
 //	SKIP_POLL <poll> <person>\n                    -> OK 0\n
@@ -395,6 +396,16 @@ func pollHead(b *bytes.Buffer, p *store.Poll) {
 	b.WriteString(pollLine(p))
 	fmt.Fprintf(b, "limits %d %d %d\n", b01(p.Private), p.RegisteredBefore, p.MinLoginDays)
 	fmt.Fprintf(b, "log %d %d %d %d\n", b01(p.LogVoter), b01(p.LogIP), b01(p.LogTime), b01(p.LogChoice))
+	if p.Kind == "petition" || p.MaxBadpost >= 0 {
+		kind := p.Kind
+		if kind == "" {
+			kind = "poll"
+		}
+		fmt.Fprintf(b, "kind %s %d\n", kind, p.MaxBadpost)
+	}
+	if p.PetitionType != "" {
+		fmt.Fprintf(b, "petition_type %s\n", store.OneLine(p.PetitionType))
+	}
 }
 
 func block(b *bytes.Buffer, key, text string) {
@@ -469,14 +480,21 @@ func (s *Server) dispatch(w io.Writer, r *bufio.Reader, f []string) error {
 		}
 		logs := strings.Fields(pl.one["log"])
 		lg := func(i int) bool { return i < len(logs) && logs[i] == "1" }
+		maxBadpost := -1
+		if _, ok := pl.one["max_badpost"]; ok {
+			maxBadpost = int(pl.int("max_badpost"))
+		}
 		p := &store.Poll{
 			CommunityID: int32(a[0]), CreatorID: uint64(a[1]), Board: pl.one["board"],
-			Title: pl.one["title"], Body: pl.blocks["body"],
+			PostID: int32(pl.int("post_id")),
+			Title:  pl.one["title"], Body: pl.blocks["body"],
 			MaxChoices: int(pl.int("max_choices")), Published: s.now(),
 			CloseAt: pl.int("close_at"), Private: pl.bool("private"),
 			RegisteredBefore: pl.int("registered_before"),
 			MinLoginDays:     int(pl.int("min_login_days")),
 			LogVoter:         lg(0), LogIP: lg(1), LogTime: lg(2), LogChoice: lg(3),
+			Kind: pl.one["kind"], PetitionType: pl.one["petition_type"],
+			MaxBadpost: maxBadpost,
 		}
 		id, err := s.store.Create(p, pl.many["option"])
 		if err != nil {
@@ -530,6 +548,22 @@ func (s *Server) dispatch(w io.Writer, r *bufio.Reader, f []string) error {
 		pollHead(&b, p)
 		for _, o := range p.Options {
 			fmt.Fprintf(&b, "option %d\t%s\n", o.ID, store.OneLine(o.Text))
+		}
+		block(&b, "body", p.Body)
+		reply(w, b.Bytes())
+	case "GET_POLL_BY_POST":
+		a, err := args(f, 2)
+		if err != nil {
+			return err
+		}
+		p, err := s.store.GetByPost(int32(a[0]), uint64(a[1]))
+		if err != nil {
+			return err
+		}
+		var b bytes.Buffer
+		pollHead(&b, p)
+		for _, o := range p.Options {
+			fmt.Fprintf(&b, "option %d\t%d\t%s\n", o.ID, o.Votes, store.OneLine(o.Text))
 		}
 		block(&b, "body", p.Body)
 		reply(w, b.Bytes())
