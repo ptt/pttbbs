@@ -674,14 +674,61 @@ bof_bbs_hide_post(const bof_actor_t *actor, const bof_bbs_hide_post_t *req,
     return err;
 }
 
+static int
+save_bottom_header(int bid, const boardheader_t *bh)
+{
+    return modify_boardheader(bh, bid);
+}
+
 bof_error_t
 bof_feature_post(const bof_actor_t *actor, const bof_feature_post_t *req,
                  bof_post_response_t *out)
 {
     bof_post_response_t local = { 0 };
+    int bid = 0, slot_idx = -1, num = 0;
+    boardheader_t bh;
+    aidu_t target_raw = 0;
+
     GATE_POST(bof_feature_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    return WRITE(feature_post, out ? out : &local, actor, req);
+
+    if (SHM && bcache && req->post.bbs_header) {
+        bid = getbnum(req->post.community);
+        if (bid >= 1 && bid <= MAX_BOARD && getbcache(bid)) {
+            resolve_board_bottoms(bid, NULL, save_bottom_header);
+            bh = *getbcache(bid);
+            target_raw = aidu_raw(fn2aidu(req->post.bbs_header->filename));
+            if (target_raw != 0) {
+                for (int i = 0; i < MAX_BOTTOM_POSTS; i++) {
+                    if (aidu_raw(bh.bottom[i]) == 0)
+                        continue;
+                    if (aidu_raw(bh.bottom[i]) == target_raw)
+                        slot_idx = i;
+                    num++;
+                }
+                if (req->featured && slot_idx < 0 && num >= MAX_BOTTOM_POSTS)
+                    return BOF_ERR_BBS_NOT_ALLOWED;
+            }
+        }
+    }
+
+    bof_error_t err = WRITE(feature_post, out ? out : &local, actor, req);
+    if (err != BOF_OK || target_raw == 0 || bid < 1 || bid > MAX_BOARD)
+        return err;
+
+    // Keep boardheader_t.bottom[] in sync so mbbsd sees pins from any client.
+    if (req->featured && slot_idx < 0) {
+        bh.bottom[num] = aidu_with_idx(target_raw, req->post.bbs_index);
+        if (modify_boardheader(&bh, bid) == 0)
+            setbottomtotal(bid);
+    } else if (!req->featured && slot_idx >= 0) {
+        for (int i = slot_idx; i + 1 < MAX_BOTTOM_POSTS; i++)
+            bh.bottom[i] = bh.bottom[i + 1];
+        bh.bottom[MAX_BOTTOM_POSTS - 1] = 0;
+        if (modify_boardheader(&bh, bid) == 0)
+            setbottomtotal(bid);
+    }
+    return BOF_OK;
 }
 
 bof_error_t
