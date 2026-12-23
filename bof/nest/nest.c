@@ -2160,6 +2160,59 @@ nest_get_post_key(void *ctx GCC_UNUSED, bof_post_id_t id, bof_post_key_t *key)
 }
 
 static bof_error_t
+nest_find_post(void *ctx, const bof_post_key_t *key, bof_found_post_t *out)
+{
+    char resp[512], community[BOF_COMMUNITY_NAME_MAX], file[BOF_POST_FILE_MAX];
+    char creator[IDLEN + 1];
+    unsigned long long id = 0, parent = 0, creator_id = 0;
+    long long created_at = 0, upvotes = 0, downvotes = 0, num_comments = 0;
+    unsigned long filemode = 0;
+    int i;
+
+    if (!is_valid_existing_brdname(key->community) ||
+        strchr(key->bbs_post_file, '/'))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    setbfile(out->bbs_dir, key->community, FN_DIR);
+    if (!dashf(out->bbs_dir))
+        return BOF_ERR_COULDNT_FIND_COMMUNITY;
+
+    // Fast path: M./G. posts in .DIR via AID lookup (no full .DIR scan).
+    if ((key->bbs_post_file[0] == 'M' || key->bbs_post_file[0] == 'G') &&
+        key->bbs_post_file[1] == '.') {
+        if ((i = search_dir_by_filename(out->bbs_dir, key->bbs_post_file,
+                                        out->bbs_header)) > 0) {
+            out->bbs_index = i;
+            return BOF_OK;
+        }
+    } else if (bof_fs_find_post(ctx, key, out) == BOF_OK) {
+        return BOF_OK;
+    }
+
+    // Fallback: pinned/bottom or unindexed posts that live in nest.svc only.
+    if (!svc_cmd(resp, sizeof(resp), "GET_POST_FILE %s %s\n", key->community,
+                 key->bbs_post_file) ||
+        sscanf(resp, "OK %llu %llu %15s %31s %12s %llu %lld %lu %lld %lld %lld",
+               &id, &parent, community, file, creator, &creator_id,
+               &created_at, &filemode, &upvotes, &downvotes,
+               &num_comments) != 11 ||
+        !id || id > INT32_MAX)
+        return BOF_ERR_COULDNT_FIND_POST;
+
+    out->bbs_index = 0;
+    if (out->bbs_header) {
+        memset(out->bbs_header, 0, sizeof(*out->bbs_header));
+        strlcpy(out->bbs_header->filename, file, sizeof(out->bbs_header->filename));
+        strlcpy(out->bbs_header->owner, creator, sizeof(out->bbs_header->owner));
+        out->bbs_header->filemode = (uint16_t)filemode;
+        out->bbs_header->modified = time_to_time4((time_t)created_at);
+        out->bbs_header->upvote = (int16_t)(upvotes > INT16_MAX ? INT16_MAX : upvotes);
+        out->bbs_header->downvote = (int16_t)(downvotes > INT16_MAX ? INT16_MAX : downvotes);
+        out->bbs_header->comments = (uint16_t)(num_comments > UINT16_MAX ? UINT16_MAX : num_comments);
+    }
+    return BOF_OK;
+}
+
+static bof_error_t
 nest_get_community_id(void *ctx GCC_UNUSED, const char *name,
                     bof_community_id_t *id)
 {
@@ -3020,7 +3073,7 @@ const bof_community_ops_t bof_community_nest = {
     // IDs from nest.svc; a key found where it is now in the cache.
     .get_post_id = nest_get_post_id,
     .get_post_key = nest_get_post_key,
-    .find_post = bof_fs_find_post,
+    .find_post = nest_find_post,
     .get_community_id = nest_get_community_id,
     .get_post_revisions = nest_get_post_revisions,
     .get_post_revision_file = nest_get_post_revision_file,
