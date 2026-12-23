@@ -296,6 +296,7 @@ int start_services()
         "poll",
         "gem",
         "readmark",
+        "stash",
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(services); i++) {

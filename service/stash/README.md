@@ -79,11 +79,12 @@ read at login:
     - `bookmark:<post_id>` (`SavePost`)
     - `bio` (legacy `plans`)
     - `myfav` (favorite boards tree JSON)
-    - `bbs_sig:<n>` (legacy `sig.<n>`)
-    - `bbs_overrides` (legacy `overrides`)
-    - `bbs_reject` (legacy `reject`)
     - web/UI preferences, compose drafts, collapsed/filter states, small
       extra board settings.
+  - Intentionally not ported to `bof-gateway` / web:
+    - `sig.<n>` (signatures): not supported, following Lemmy and Discourse.
+    - `overrides` (friends) and `reject` (bad/ignored list): terminal
+      session (`mbbsd`) only; not planned for web.
 - **Keep in a separate service**:
   - **`notify.svc`**: written by *other* users' actions (replies,
     mentions), needs time ordering, per-user caps (500 / 90 days), and
