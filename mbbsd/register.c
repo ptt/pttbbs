@@ -1093,7 +1093,7 @@ check_register(void)
     }
 
     if (cuser.numlogindays < 2 ||
-        HasUserPerm(PERM_NOREGCODE)) {
+        HasUserPerm(PERM_NEED_APPROVAL)) {
         clear();
         vs_hdr2("帳號尚未認證", "您的帳號尚未通過認證");
         move(9, 0);
@@ -1301,7 +1301,7 @@ may_register_by_email(void)
     person_verification_t v[8];
     int n;
 
-    if (HasUserPerm(PERM_ACCEPTED) || (cuser.userlevel & PERM_NOREGCODE))
+    if (HasUserPerm(PERM_ACCEPTED) || (cuser.userlevel & PERM_NEED_APPROVAL))
 	return false;
     if (REGISTER_MIN_ACCOUNT_DAYS > 0 &&
 	time4_days_elapsed(now, cuser.firstlogin) < REGISTER_MIN_ACCOUNT_DAYS)
@@ -1352,7 +1352,7 @@ u_email_verification(void)
 
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_EMAIL))
 	return;
-    if (cuser.userlevel & PERM_NOREGCODE) {
+    if (cuser.userlevel & PERM_NEED_APPROVAL) {
 	vmsg("此帳號需經人工審核，請改填註冊認證申請單。");
 	return;
     }
@@ -1480,7 +1480,7 @@ u_manual_verification(void)
     }
 
     if (IS_ENABLED(CONFIG_MANUAL_NOREGCODE) &&
-        !HasUserPerm(PERM_NOREGCODE)) {
+        !HasUserPerm(PERM_NEED_APPROVAL)) {
 	vmsg("註冊認證申請單只開放給需人工審核的帳號，請使用其他認證方式。");
 	return;
     }
@@ -2280,7 +2280,7 @@ ui_display_regform_single(
 		"--------------- 這是第 %2d 份註冊單 -----------------------"
 		ANSI_RESET "\n", tid);
 	prints("  %-12s: %s %s\n",	"帳號", pre->u.userid,
-		(xuser->userlevel & PERM_NOREGCODE) ?
+		(xuser->userlevel & PERM_NEED_APPROVAL) ?
 		ANSI_COLOR(1;31) "  [T:強制人工審核]" ANSI_RESET:
 		"");
 	prints("0.%-12s: %s%s\n",	"真實姓名", pre->u.realname,
@@ -2657,7 +2657,7 @@ regform_draw_page(const RegformEntry forms[], const char ans[],
                forms[i].u.realname, forms[i].u.career);
 
         move(i * 2 + 1, 0);
-        prints("    %s ", (forms[i].u.userlevel & PERM_NOREGCODE) ?
+        prints("    %s ", (forms[i].u.userlevel & PERM_NEED_APPROVAL) ?
                           ANSI_COLOR(1;31) "T" ANSI_RESET : " ");
         prints("%-50s" ANSI_COLOR(0;33) "%s" ANSI_RESET "\n",
                forms[i].u.address, forms[i].u.lasthost);
@@ -2763,7 +2763,7 @@ regform2_validate_page(int dryrun)
 		    forms[i].u.realname, forms[i].u.career);
 
 	    move(i*2+1, 0);
-	    prints("    %s ", (forms[i].u.userlevel & PERM_NOREGCODE) ?
+	    prints("    %s ", (forms[i].u.userlevel & PERM_NEED_APPROVAL) ?
                               ANSI_COLOR(1;31) "T" ANSI_RESET : " ");
             prints("%-50s" ANSI_COLOR(0;33) "%s" ANSI_RESET "\n",
                    forms[i].u.address, forms[i].u.lasthost);

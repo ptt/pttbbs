@@ -54,7 +54,7 @@ func justifyDone(j []byte) bool {
 }
 
 // UnregisteredEmail tells an email of f not to trust: a sysop took
-// registration back (no PERM_ACCEPTED, PERM_NOREGCODE set), often as the
+// registration back (no PERM_ACCEPTED, PERM_NEED_APPROVAL set), often as the
 // account was stolen and its email changed. Import clears it.
 func UnregisteredEmail(f Fields) bool {
 	return unregistered(f) && HasEmail(string(f.Registration.Email))

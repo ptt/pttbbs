@@ -100,7 +100,7 @@ u_sms_verification(void)
 
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_SMS))
 	return;
-    if (cuser.userlevel & PERM_NOREGCODE) {
+    if (cuser.userlevel & PERM_NEED_APPROVAL) {
 	vmsg("此帳號需經人工審核，請改填註冊認證申請單。");
 	return;
     }

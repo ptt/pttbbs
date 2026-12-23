@@ -317,7 +317,7 @@ get_userec_filter(int row, userec_filter_t *uf)
 	    uf->filter = userec_filter_perm_filter;
 	    uf->desc = userec_filter_perm_desc;
 	    uf->perm.userlevel_mask = uf->perm.userlevel_wants =
-		PERM_NOREGCODE;
+		PERM_NEED_APPROVAL;
 	} else if (sel == 'b' || sel == 'B') {
 	    char buf[20], *p;
 

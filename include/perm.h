@@ -23,7 +23,7 @@
 #define PERM_NOTOP        000000200000 /* 不列入排行榜   */
 #define PERM_VIOLATELAW   000000400000 /* 違法通緝中     */
 #define PERM_ANGEL        000001000000 /* 有資格擔任小天使 */
-#define PERM_NOREGCODE    000002000000 /* 強制人工審核   */
+#define PERM_NEED_APPROVAL    000002000000 /* 強制人工審核   */
 #define PERM_VIEWSYSOP    000004000000 /* 視覺站長       */
 #define PERM_LOGUSER      000010000000 /* 觀察使用者行蹤 */
 #define PERM_NOCITIZEN    000020000000 /* 搋奪公權       */
