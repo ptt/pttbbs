@@ -155,6 +155,7 @@ type Who struct {
 
 // LoginView is a login of a person (Lemmy's LoginToken).
 type LoginView struct {
+	ID        string `json:"id,omitempty"`
 	Published int64  `json:"published"`
 	LastUsed  int64  `json:"last_used"`
 	IP        string `json:"ip,omitempty"`
@@ -208,6 +209,12 @@ func (c *Client) ListLogins(id int64) ([]LoginView, error) {
 func (c *Client) RevokeAll(id int64) (int, error) {
 	n, err := c.id(fmt.Sprintf("REVOKE_ALL %d", id), nil)
 	return int(n), err
+}
+
+// RevokeLogin ends a single login session owned by person id.
+func (c *Client) RevokeLogin(id int64, sessionID string) error {
+	_, err := c.Call(fmt.Sprintf("REVOKE_LOGIN %d %s", id, sessionID), nil)
+	return err
 }
 
 // Blocks returns the persons blocked by id.

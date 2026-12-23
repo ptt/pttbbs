@@ -6,6 +6,7 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -69,6 +70,7 @@ type Who struct {
 
 // LoginView is a login as LIST_LOGINS shows it (Lemmy's LoginToken).
 type LoginView struct {
+	ID        string `json:"id,omitempty"`
 	Published int64  `json:"published"`
 	LastUsed  int64  `json:"last_used"`
 	IP        string `json:"ip,omitempty"`
@@ -148,7 +150,7 @@ func (s *Server) Login(l Login) (string, error) {
 		s.accts.LogAttempt(f.UserID, false, l.IP)
 		return "", errIncorrectLogin
 	}
-	if f.Userlevel == 0 {
+	if f.Userlevel&1 == 0 {
 		return "", errSiteBan
 	}
 	if !s.DevSite {
@@ -201,7 +203,7 @@ func (s *Server) Auth(token string) (*Who, error) {
 	}
 	now := s.clock()
 	p, f, err := s.account(id)
-	if err != nil || f.PasswordFP != t.PasswordFP || f.Userlevel == 0 ||
+	if err != nil || f.PasswordFP != t.PasswordFP || f.Userlevel&1 == 0 ||
 		now.Unix()-t.LastUsed > int64(TokenIdle/time.Second) {
 		// Gone, renumbered, password changed, banned or idle: never good again.
 		s.sess.DeleteToken(hash)
@@ -230,8 +232,8 @@ func (s *Server) ListLogins(id uint32) ([]LoginView, error) {
 		return nil, err
 	}
 	out := make([]LoginView, 0, len(ts))
-	for _, t := range ts {
-		out = append(out, LoginView{Published: t.Published, LastUsed: t.LastUsed, IP: t.IP, UserAgent: t.UserAgent})
+	for h, t := range ts {
+		out = append(out, LoginView{ID: hex.EncodeToString([]byte(h)), Published: t.Published, LastUsed: t.LastUsed, IP: t.IP, UserAgent: t.UserAgent})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Published > out[j].Published })
 	return out, nil
@@ -328,6 +330,31 @@ func (s *Server) handleLogin(f []string, r *bufio.Reader, w io.Writer) bool {
 		}
 		v, _ := json.Marshal(ls)
 		reply(w, v)
+	case "REVOKE_LOGIN":
+		if len(f) != 3 {
+			bad()
+			return true
+		}
+		id, ok := parseU32(f[1])
+		hash, herr := hex.DecodeString(f[2])
+		if !ok || id == 0 || herr != nil || len(hash) == 0 {
+			bad()
+			return true
+		}
+		t, err := s.sess.GetToken(hash)
+		if err != nil {
+			replyErr(w, reason(err))
+			return true
+		}
+		if t == nil || t.PersonID != id {
+			replyErr(w, loginReason(errNotLoggedIn))
+			return true
+		}
+		if err := s.sess.DeleteToken(hash); err != nil {
+			replyErr(w, reason(err))
+			return true
+		}
+		reply(w, []byte("ok"))
 	default:
 		return false
 	}
