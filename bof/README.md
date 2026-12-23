@@ -15,7 +15,9 @@ be able to meet whichever door they come in by.
 BoF grew up inside [PTT BBS](https://github.com/ptt/pttbbs), the largest
 BBS in Taiwan, as the way to take the BBS apart: to let the telnet UI
 (`mbbsd`) stop reaching into files on disk, and to let the same boards be
-served to modern community clients and, one day, to the Fediverse.
+served to modern community clients and, one day, to the Fediverse. Its design is shaped by three community platforms: **Lemmy** for the core
+API and data model, **Discourse** for discussion semantics, and **Reddit**
+for the voting and scoring model.
 
 ## Why
 
