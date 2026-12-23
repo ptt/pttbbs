@@ -57,6 +57,7 @@ func main() {
 	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
+	devSite := flag.Bool("dev-site", false, "dev site: skip 2FA checks and staff 2FA requirement on login")
 	cacheMB := flag.Int("cache-mb", store.DefaultCacheMB, "Pebble block cache for core/, in MB")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6062), off if empty")
 	keyPath := flag.String("jwt-key", "", "key of the JWTs of logins, made if none (default: $BBSHOME/etc/person.svc.key)")
@@ -176,6 +177,10 @@ func main() {
 	}
 	srv.StartShm()
 	srv.JWTKey, srv.Issuer, srv.TOTPPerms = key, *issuer, passwd.TOTPPerms
+	srv.DevSite = *devSite
+	if srv.DevSite {
+		log.Printf("[person.svc] WARNING: -dev-site enabled; skipping 2FA checks on login")
+	}
 	srv.RegisterDailyMax, srv.RegisterHourlyMax, srv.RegisterIPDailyMax = *regDaily, *regHourly, *regIP
 	if err := srv.Listen(sock); err != nil {
 		st.Close()

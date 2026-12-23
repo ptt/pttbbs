@@ -151,16 +151,18 @@ func (s *Server) Login(l Login) (string, error) {
 	if f.Userlevel == 0 {
 		return "", errSiteBan
 	}
-	if f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) {
-		if l.TOTP == "" {
-			return "", errMissingTOTP
+	if !s.DevSite {
+		if f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) {
+			if l.TOTP == "" {
+				return "", errMissingTOTP
+			}
+			if !s.verify2FA(p.ID, f.UserID, []byte(l.TOTP)) {
+				s.accts.LogAttempt(f.UserID, false, l.IP)
+				return "", errIncorrectTOTP
+			}
+		} else if f.Userlevel&s.TOTPPerms != 0 {
+			return "", errTOTPRequired
 		}
-		if !s.verify2FA(p.ID, f.UserID, []byte(l.TOTP)) {
-			s.accts.LogAttempt(f.UserID, false, l.IP)
-			return "", errIncorrectTOTP
-		}
-	} else if f.Userlevel&s.TOTPPerms != 0 {
-		return "", errTOTPRequired
 	}
 	s.sess.SetFailures(p.ID, store.Failures{})
 	// The web cannot unlock yet: the BBS asks for a code to the email.

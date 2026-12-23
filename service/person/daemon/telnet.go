@@ -64,7 +64,7 @@ func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error)
 	if !s.accts.CheckPassword(rec, []byte(password)) {
 		return 0, "", errIncorrectLogin
 	}
-	if f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) &&
+	if !s.DevSite && f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) &&
 		!(f.TwoFA == u2faNewIP && f.LastHost != "" && f.LastHost == ip) {
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {
