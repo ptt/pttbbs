@@ -1126,7 +1126,7 @@ int b_poll_maintain(void);
 
 /* petition */
 #define PETITION_LIMITS_NOTICE "※ 目前看板所有進行中投票跟連署會一起改變"
-int do_petition(int);
+int do_petition(void);
 void do_petition_reply(const fileheader_t *fhdr);
 
 /* xyz */

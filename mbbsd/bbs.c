@@ -1545,16 +1545,10 @@ do_post(int edflags, const edit_quote_t *quote)
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
     bp = getbcache(currbid);
     if (bp->brdattr & BRD_PETITION)
-	return do_petition(0);
+	return do_petition();
     else if (!(bp->brdattr & BRD_GROUPBOARD))
 	return do_post_article(edflags, quote);
     return 0;
-}
-
-int
-do_post_petition(void)
-{
-    return do_petition(1);
 }
 
 static void
@@ -5542,7 +5536,6 @@ DEFINE_READ_ITEM_CMD(bbs_cmd_manage_post, manage_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_hold_lottery, hold_lottery)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_enter_digest, enter_digest)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_new_post, new_post)
-DEFINE_READ_NOITEM_CMD(bbs_cmd_post_petition, do_post_petition)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_whereami, whereami)
 DEFINE_READ_ITEM_CMD(bbs_cmd_cross_post, cross_post)
 DEFINE_READ_ITEM_CMD(bbs_cmd_comment, comment)
@@ -5626,7 +5619,6 @@ const cmd_t read_comms[] = {
     { Ctrl('Y'), NULL, "琩高ヘ玡竚", bbs_cmd_whereami, 0, CMD_PRIO_NONE },
     { Ctrl('W'), NULL, NULL, bbs_cmd_whereami, 0, CMD_PRIO_NONE },
     { 'F', NULL, "锣盚ゅ彻獺絚", bbs_cmd_forward_post, PERM_FORWARD, CMD_PRIO_NONE, true },
-    { Ctrl('V'), NULL, "祇癬笆硈竝", bbs_cmd_post_petition, 0, CMD_PRIO_NONE },
     { 'V', NULL, "把籔狾щ布", bbs_cmd_poll, 0, CMD_PRIO_NONE },
     { 'R', NULL, "琩щ布挡狦", bbs_cmd_poll_results, 0, CMD_PRIO_NONE },
     { 'f', NULL, "把籔狾贾硓щ猔", bbs_cmd_join_gamble, PERM_ACCEPTED, CMD_PRIO_NONE },

@@ -247,7 +247,7 @@ do_petition_reply(const fileheader_t * fhdr)
 }
 
 int
-do_petition(int type)
+do_petition(void)
 {
     fileheader_t    petitionfile;
     char            topic[100];
@@ -270,13 +270,12 @@ do_petition(int type)
     outs("您正在使用" BBSNAME "的連署系統，請小心回答下列問題才能開始連署\n");
     outs("任意提出連署案者，將被列入不受歡迎使用者喔\n\n");
     outs("(1)活動連署 (2)記名公投 ");
-    if(type==0)
-      outs("(3)申請新板 (4)廢除舊板 (5)連署板主 \n(6)罷免板主 (7)連署小組長 (8)罷免小組長 (9)申請新群組\n");
+    outs("(3)申請新板 (4)廢除舊板 (5)連署板主 \n(6)罷免板主 (7)連署小組長 (8)罷免小組長 (9)申請新群組\n");
 
     do {
 	getdata(6, 0, "請輸入連署類別 [0:取消]：", topic, 3, DOECHO);
 	temp = atoi(topic);
-    } while (temp < 0 || temp > 9 || (type && temp>2));
+    } while (temp < 0 || temp > 9);
     switch (temp) {
     case 0:
          return FULLUPDATE;
