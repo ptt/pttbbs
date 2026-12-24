@@ -145,6 +145,115 @@ test_board_headers(void)
     EXPECT_OK(bof_edit_community(&sysop, &ed));
 }
 
+// Texts in Chinese: longer than their fields in UTF-8, where the fields are
+// sized for Big5. They are never cut nor converted twice.
+static void
+test_texts_kept(void)
+{
+    // "\u5b57" x 20, stored in Big5; class "\u5b57\u5b57".
+    char desc[BTLEN + 1] = "", desc2[BTLEN + 1] = "", title[128] = "";
+    char mb[128];
+    const boardheader_t *raw;
+    boardheader_t bh = { 0 };
+    bof_create_community_t cr = { .bbs_header = &bh, .title = title };
+    bof_create_community_response_t res;
+
+    for (int i = 0; i < 20; i++) {
+        strlcat(desc, "\xa6\x72", sizeof(desc));
+        strlcat(desc2, "\xa4\xe5", sizeof(desc2));
+    }
+    storage_to_mb(desc, title, sizeof(title));
+    strlcpy(bh.brdname, "Texts", sizeof(bh.brdname));
+    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
+    int bid = res.bbs_board_id;
+    EXPECT_STR(slot(bid)->desc, desc);
+    // The class, as mbbsd stores it.
+    boardheader_t st = *slot(bid);
+    strlcpy(st.bclass, "\xa6\x72\xa6\x72", sizeof(st.bclass));
+    st.moderators[0].unum = (int)(PERSON_TAG | 42);
+    substitute_record(FN_BOARD, &st, sizeof(st), bid);
+    reset_board(bid);
+
+    // A setting changed, by a header as read into memory.
+    bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
+    EXPECT_INT(get_boardheader(&bh, bid), 1);
+    bh.brdattr |= BRD_OVER18;
+    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    raw = slot(bid);
+    EXPECT_STR(raw->desc, desc);
+    EXPECT_STR(raw->bclass, "\xa6\x72\xa6\x72");
+    EXPECT_STR(getbcache(bid)->desc, desc);
+    EXPECT(raw->brdattr & BRD_OVER18);
+
+    // A new title keeps the class.
+    ed.title = storage_to_mb(desc2, mb, sizeof(mb));
+    EXPECT_INT(get_boardheader(&bh, bid), 1);
+    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    EXPECT_STR(slot(bid)->desc, desc2);
+    EXPECT_STR(slot(bid)->bclass, "\xa6\x72\xa6\x72");
+
+    // A moderator removed.
+    int count = 0;
+    bof_bbs_remove_moderator_t rm = { .bbs_person = 42, .name = "gone" };
+    mkdir("log", 0755);
+    EXPECT_OK(bof_bbs_remove_moderator(&sysop, &rm, &count));
+    EXPECT_INT(count, 1);
+    EXPECT_STR(slot(bid)->desc, desc2);
+    EXPECT_STR(slot(bid)->bclass, "\xa6\x72\xa6\x72");
+
+    // Posts pinned and unpinned; the title of the post is as long.
+    char dir[PATHLEN];
+    fileheader_t fh = { 0 };
+    mkdir("boards", 0755);
+    mkdir("boards/T", 0755);
+    make_board("Texts");
+    setbfile(dir, "Texts", FN_DIR);
+    strlcpy(fh.owner, "alice", sizeof(fh.owner));
+    char name[256] = "", stored[TTLEN + 1] = "";
+    for (int i = 0; i < 30; i++)
+        strlcat(stored, "\xa6\x72", sizeof(stored));
+    storage_to_mb(stored, name, sizeof(name));
+    bof_create_post_t cp = {
+        .community = "Texts", .bbs_dir = dir, .name = name, .bbs_header = &fh,
+        .body = "body\n",
+    };
+    fileheader_t listed = { 0 };
+    bof_post_response_t pr = { .bbs_header = &listed };
+    if (MB_IS_BIG5)
+        strlcpy(fh.title, name, sizeof(fh.title));
+    EXPECT_OK(bof_create_post(&sysop, &cp, &pr));
+    fileheader_t rec;
+    EXPECT_INT(get_record(dir, &rec, sizeof(rec), 1), 1);
+    EXPECT_STR(rec.title, stored);
+
+    fileheader_t seen;
+    EXPECT_INT(get_fileheader(dir, &seen, 1), 1);
+    bof_feature_post_t fp = {
+        .post = { .community = "Texts", .bbs_dir = dir, .bbs_index = 1,
+                  .bbs_header = &seen },
+        .featured = 1,
+    };
+    EXPECT_OK(bof_feature_post(&sysop, &fp, NULL));
+    EXPECT(aidu_raw(slot(bid)->bottom[0]) != 0);
+    EXPECT_STR(slot(bid)->desc, desc2);
+    EXPECT_STR(slot(bid)->bclass, "\xa6\x72\xa6\x72");
+    fp.featured = 0;
+    EXPECT_OK(bof_feature_post(&sysop, &fp, NULL));
+    EXPECT(aidu_raw(slot(bid)->bottom[0]) == 0);
+    EXPECT_STR(getbcache(bid)->desc, desc2);
+
+    // The whole record written back, as read into memory.
+    EXPECT_INT(get_fileheader(dir, &seen, 1), 1);
+    seen.filemode |= FILE_MARKED;
+    EXPECT_INT(substitute_fileheader(dir, &seen, &seen, 1), 0);
+    get_record(dir, &rec, sizeof(rec), 1);
+    EXPECT_STR(rec.title, stored);
+    EXPECT(rec.filemode & FILE_MARKED);
+    EXPECT_INT(modify_fileheader(dir, &seen, 1), 0);
+    get_record(dir, &rec, sizeof(rec), 1);
+    EXPECT_STR(rec.title, stored);
+}
+
 static void
 test_remove_moderator(void)
 {
@@ -469,6 +578,7 @@ main(void)
     RUN(test_merge);
     RUN(test_rebuild_and_checks);
     RUN(test_board_links);
+    RUN(test_texts_kept);
 
     free(SHM);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);

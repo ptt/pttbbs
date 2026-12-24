@@ -467,6 +467,7 @@ void boardheader_mem_to_storage(boardheader_t *bh);
 int get_boardheader(boardheader_t *bh, int bid);
 int get_boardheader_by_name(boardheader_t *bh, const char *brdname);
 int modify_boardheader(const boardheader_t *bh, int bid);
+int modify_boardheader_title(const boardheader_t *bh, int bid, const char *title);
 
 /* boardlinks.c */
 int board_links_load(const char *path, board_link_t *out, int max);

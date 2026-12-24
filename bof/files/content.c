@@ -316,18 +316,12 @@ bof_files_append_site_sig(const char *path, const char *from,
                           const char *url)
 {
     char sig[WRAPMARGIN * 3];
-    FILE *fp;
-    int bad;
 
     if (!from && !url)
         return 0;
-    if (bof_bbs_format_site_sig(sig, sizeof(sig), from, url) < 0 ||
-        !(fp = fopen(path, "a")))
+    if (bof_bbs_format_site_sig(sig, sizeof(sig), from, url) < 0)
         return -1;
-    fprintf(fp, "\n--\n%s", sig);
-    bad = ferror(fp);
-    bad |= fclose(fp) != 0;
-    return bad ? -1 : 0;
+    return file_appendf(path, "\n--\n%s", sig) == 0 ? 0 : -1;
 }
 
 int
@@ -374,6 +368,9 @@ bof_files_write_post(const char *path, const char *author,
 int
 bof_files_write_hidden(const char *src, const char *dest)
 {
+    // The file is in the storage encoding.
+    const char *author1 = TEMP_MB_TO_STORAGE_SZ(32, STR_AUTHOR1);
+    const char *author2 = TEMP_MB_TO_STORAGE_SZ(32, STR_AUTHOR2);
     char line[ANSILINELEN], head[ANSILINELEN * 8] = "";
     FILE *in = fopen(src, "r"), *out, *body;
     int bad, n, last = '\n';
@@ -381,8 +378,8 @@ bof_files_write_hidden(const char *src, const char *dest)
 
     // The header lines (up to the first blank line) of a BBS post only.
     if (in && fgets(line, sizeof(line), in) &&
-        (strncmp(line, STR_AUTHOR1, strlen(STR_AUTHOR1)) == 0 ||
-         strncmp(line, STR_AUTHOR2, strlen(STR_AUTHOR2)) == 0)) {
+        (strncmp(line, author1, strlen(author1)) == 0 ||
+         strncmp(line, author2, strlen(author2)) == 0)) {
         for (n = 0; n < 8; n++) {
             if (strcmp(line, "\n") == 0 || strcmp(line, "\r\n") == 0) {
                 strlcat(head, "\n", sizeof(head));
@@ -408,7 +405,7 @@ bof_files_write_hidden(const char *src, const char *dest)
         if (last != '\n')
             fputc('\n', out);
     } else {
-        fputs(STR_HIDDEN_POST_BODY "\n", out);
+        fputs(TEMP_MB_TO_STORAGE(STR_HIDDEN_POST_BODY "\n"), out);
     }
     if (body)
         fclose(body);

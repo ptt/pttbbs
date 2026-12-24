@@ -47,8 +47,10 @@ bof_files_update_record(const char *direct, int ent, const char *fhdr_name,
         return -1;
     }
     close(fd);
-    if (out)
+    if (out) {
         *out = fhdr;
+        fileheader_storage_to_mem(out, 1);
+    }
     return 0;
 }
 
@@ -339,7 +341,9 @@ bof_files_prune(const char *direct, uint16_t keep_modes, int keep_records,
     for (index = 1;
          read(fdr, &fhdr, sizeof(fileheader_t)) == sizeof(fileheader_t);
          index++) {
-        if ((fhdr.filemode & keep_modes) || !selected(&fhdr, index, ctx)) {
+        fileheader_t seen = fhdr;   // the record itself is copied as stored
+        fileheader_storage_to_mem(&seen, 1);
+        if ((fhdr.filemode & keep_modes) || !selected(&seen, index, ctx)) {
             if (write(fdw, &fhdr, sizeof(fileheader_t)) == -1) {
                 close(fdr);
                 close(fdw);
@@ -353,7 +357,7 @@ bof_files_prune(const char *direct, uint16_t keep_modes, int keep_records,
             unlink(path);
             count++;
             if (removed)
-                removed(&fhdr, ctx);
+                removed(&seen, ctx);
         }
     }
     close(fdr);

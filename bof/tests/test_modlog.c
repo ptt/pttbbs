@@ -20,6 +20,8 @@ slurp(const char *path, char *buf, size_t sz)
 
     if (fp) {
         n = fread(buf, 1, sz - 1, fp);
+        buf[n] = 0;
+        n = strlen(storage_to_mb(buf, buf, sz));
         fclose(fp);
     }
     buf[n] = '\0';

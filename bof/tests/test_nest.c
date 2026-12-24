@@ -1215,6 +1215,7 @@ slurp(const char *path)
     if (fp)
         fclose(fp);
     buf[n] = '\0';
+    storage_to_mb(buf, buf, sizeof(buf));
     return buf;
 }
 

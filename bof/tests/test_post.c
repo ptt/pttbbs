@@ -52,6 +52,7 @@ read_dir(fileheader_t *recs, int max)
     if (!fp)
         return 0;
     n = fread(recs, sizeof(fileheader_t), max, fp);
+    fileheader_storage_to_mem(recs, n);
     fclose(fp);
     return n;
 }
@@ -500,7 +501,6 @@ test_remove_comment(void)
     bof_comment_response_t cres = { .bbs_header = &kept };
     char push[ANSILINELEN], boo[ANSILINELEN], buf[4096];
     FILE *fp;
-    size_t n;
 
     memset(&fh, 0, sizeof(fh));
     strlcpy(fh.filename, "M.1700000021.A.021", sizeof(fh.filename));
@@ -509,7 +509,9 @@ test_remove_comment(void)
     bof_files_format_comment(boo, sizeof(boo), RECTYPE_BAD, "judy", 20,
                              "bad", " 01/01 00:01");
     fp = fopen(BDIR "/M.1700000021.A.021", "w");
-    fprintf(fp, "body\n%s%s", push, boo);
+    char stored[1024];
+    snprintf(stored, sizeof(stored), "body\n%s%s", push, boo);
+    fputs(mb_to_storage(stored, stored, sizeof(stored)), fp);
     fclose(fp);
 
     bof_remove_comment_t rm = {
@@ -520,11 +522,8 @@ test_remove_comment(void)
     };
     EXPECT_OK(bof_remove_comment(&mod, &rm, &cres));
     EXPECT_STR(kept.filename, fh.filename);
-    fp = fopen(BDIR "/M.1700000021.A.021", "r");
-    n = fread(buf, 1, sizeof(buf) - 1, fp);
-    fclose(fp);
-    buf[n] = '\0';
-    EXPECT_INT(cres.bbs_file_size, n);
+    slurp(BDIR "/M.1700000021.A.021", buf, sizeof(buf));
+    EXPECT_INT(cres.bbs_file_size, dashs(BDIR "/M.1700000021.A.021"));
     EXPECT(strstr(buf, push) != NULL);
     EXPECT(strstr(buf, boo) == NULL);
     EXPECT(strstr(buf, "boss") != NULL && strstr(buf, "spam") != NULL);
@@ -559,6 +558,8 @@ slurp(const char *path, char *buf, size_t sz)
 
     if (fp) {
         n = fread(buf, 1, sz - 1, fp);
+        buf[n] = 0;
+        n = strlen(storage_to_mb(buf, buf, sz));
         fclose(fp);
     }
     buf[n] = '\0';
@@ -569,7 +570,8 @@ static void
 spit(const char *path, const char *text)
 {
     FILE *fp = fopen(path, "w");
-    fputs(text, fp);
+    char stored[8192];
+    fputs(mb_to_storage(text, stored, sizeof(stored)), fp);
     fclose(fp);
 }
 

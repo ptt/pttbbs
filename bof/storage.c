@@ -696,7 +696,7 @@ bof_feature_post(const bof_actor_t *actor, const bof_feature_post_t *req,
         bid = getbnum(req->post.community);
         if (bid >= 1 && bid <= MAX_BOARD && getbcache(bid)) {
             resolve_board_bottoms(bid, NULL, save_bottom_header);
-            bh = *getbcache(bid);
+            get_boardheader(&bh, bid);
             target_raw = aidu_raw(fn2aidu(req->post.bbs_header->filename));
             if (target_raw != 0) {
                 for (int i = 0; i < MAX_BOTTOM_POSTS; i++) {
@@ -896,7 +896,7 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
 {
     bof_comment_response_t local = { 0 };
     bof_create_comment_t made;
-    char line[STRLEN * 2];
+    char line[STRLEN * 4];
     GATE_POST(bof_create_comment_t, post);
     CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
@@ -1448,11 +1448,11 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK_ADMIN(actor, NULL, 0);
     for (int bid = 1; SHM && bid <= num_boards(); bid++) {
-        boardheader_t bh = *getbcache(bid);
+        boardheader_t bh;
         bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
         int m, kept = 0, found = 0;
 
-        if (!bh.brdname[0])
+        if (get_boardheader(&bh, bid) <= 0)
             continue;
         for (m = 0; m < MAX_BMs && !found; m++)
             found = moderator_is(&bh.moderators[m], req);

@@ -106,6 +106,42 @@ report_to_disk(const bof_report_t *r, fs_report_t *d)
            sizeof(d->original_post_body));
 }
 
+// The texts of a report, in the storage encoding on disk. Those not changed
+// keep the bytes of old (NULL: none), as they may be cut in UTF-8.
+#define REPORT_TEXTS(F) \
+    F(original_post_name) F(original_comment_text) F(reason) \
+    F(original_post_body)
+
+static void
+report_texts_to_mb(bof_report_t *r)
+{
+#define F(f) storage_to_mb(r->f, r->f, sizeof(r->f));
+    if (NEED_STORAGE_CONV) {
+        REPORT_TEXTS(F)
+    }
+#undef F
+}
+
+static void
+report_texts_to_storage(fs_report_t *d, const fs_report_t *old)
+{
+    bof_report_t was;
+
+    if (!NEED_STORAGE_CONV)
+        return;
+    if (old) {
+        report_from_disk(old, &was);
+        report_texts_to_mb(&was);
+    }
+#define F(f) \
+    if (old && strcmp(d->f, was.f) == 0) \
+        memcpy(d->f, old->f, sizeof(d->f)); \
+    else \
+        mb_to_storage(d->f, d->f, sizeof(d->f));
+    REPORT_TEXTS(F)
+#undef F
+}
+
 static void
 reports_path(const char *community, char *path)
 {
@@ -145,14 +181,19 @@ read_report(int fd, int32_t id, bof_report_t *r)
         (ssize_t)sizeof(d))
         return 0;
     report_from_disk(&d, r);
+    report_texts_to_mb(r);
     return 1;
 }
 
 static int
 write_report(int fd, int32_t id, const bof_report_t *r)
 {
-    fs_report_t d;
+    fs_report_t d, old;
+    int had = pread(fd, &old, sizeof(old), (off_t)(id - 1) * sizeof(old)) ==
+        (ssize_t)sizeof(old);
+
     report_to_disk(r, &d);
+    report_texts_to_storage(&d, had ? &old : NULL);
     return pwrite(fd, &d, sizeof(d), (off_t)(id - 1) * sizeof(d)) ==
         (ssize_t)sizeof(d);
 }

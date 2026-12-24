@@ -56,13 +56,42 @@ get_boardheader_by_name(boardheader_t *bh, const char *brdname)
     return get_boardheader(bh, bid);
 }
 
+// Converts bh to be stored over old. The fields are sized for Big5, so
+// longer texts are cut in UTF-8: those not changed keep the bytes of old.
+static void
+boardheader_to_store(boardheader_t *bh, const boardheader_t *old)
+{
+    boardheader_t was = *old, in = *bh;
+
+    if (!NEED_STORAGE_CONV)
+        return;
+    boardheader_storage_to_mem(&was, 1);
+    boardheader_mem_to_storage(bh);
+#define KEEP(f) \
+    if (strcmp(in.f, was.f) == 0) memcpy(bh->f, old->f, sizeof(bh->f))
+    KEEP(bclass);
+    KEEP(desc);
+    KEEP(moderator_notes);
+#undef KEEP
+}
+
 int
 modify_boardheader(const boardheader_t *bh, int bid)
+{
+    return modify_boardheader_title(bh, bid, NULL);
+}
+
+/* title (if not NULL): the whole description, which bh->desc may not hold
+ * in UTF-8. */
+int
+modify_boardheader_title(const boardheader_t *bh, int bid, const char *title)
 {
     if (!bh || bid < 1 || bid > MAX_BOARD)
         return -1;
     boardheader_t s_bh = *bh;
-    boardheader_mem_to_storage(&s_bh);
+    boardheader_to_store(&s_bh, getbcache(bid));
+    if (title)
+        mb_to_storage(title, s_bh.desc, sizeof(s_bh.desc));
     int ret = substitute_record(FN_BOARD, &s_bh, sizeof(boardheader_t), bid);
     if (ret == 0) {
         boardheader_t *cache_bh = getbcache(bid);

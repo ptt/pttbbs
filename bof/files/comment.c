@@ -58,6 +58,11 @@ bof_bbs_format_comment(char *buf, size_t sz, int vote,
     struct tm tm;
     int width = bof_bbs_comment_width(author_shown, from != NULL);
     int i, n = 0;
+#if MB_IS_UTF8
+    // Laid out in Big5, where bytes are columns.
+    char big5[STRLEN * 2], shown[STRLEN * 2];
+    text = text ? utf8_to_big5(text, big5, sizeof(big5)) : NULL;
+#endif
 
     if (width >= (int)sizeof(said))
         width = sizeof(said) - 1;
@@ -74,6 +79,11 @@ bof_bbs_format_comment(char *buf, size_t sz, int vote,
         said[n++] = c < ' ' || c == 0x7f ? ' ' : c;
     }
     said[n] = 0;
+    const char *content = said;
+#if MB_IS_UTF8
+    content = big5_to_utf8(said, shown, sizeof(shown));
+    width += (int)strlen(shown) - n;
+#endif
     if (localtime_r(&t, &tm))
         snprintf(tbuf, sizeof(tbuf), "%02d/%02d %02d:%02d",
                  tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
@@ -85,6 +95,6 @@ bof_bbs_format_comment(char *buf, size_t sz, int vote,
         snprintf(tail, sizeof(tail), " %s", tbuf);
     bof_files_format_comment(buf, sz, vote > 0 ? RECTYPE_GOOD :
                              vote < 0 ? RECTYPE_BAD : RECTYPE_ARROW,
-                             author_shown ? author_shown : "", width, said,
+                             author_shown ? author_shown : "", width, content,
                              tail);
 }

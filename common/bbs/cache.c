@@ -846,6 +846,7 @@ resolve_board_bottoms(int bid, int32_t out_recs[MAX_BOTTOM_POSTS],
     if (dirty && memcmp(snap, bh->bottom, sizeof(snap)) == 0) {
         boardheader_t nb = *bh;
         memcpy(nb.bottom, new_slots, sizeof(nb.bottom));
+        boardheader_storage_to_mem(&nb, 1);     // as save takes it
         if (!save || save(bid, &nb) != 0)
             memcpy(bh->bottom, new_slots, sizeof(bh->bottom));
     }

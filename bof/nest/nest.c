@@ -1577,8 +1577,8 @@ nest_mask_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     }
     while (fgets(line, sizeof(line), in)) {
         strip_control_sequence(text, line);
-        if (mbs_strstr(text, req->pattern)) {
-            fputs(STR_POST_MARK STR_MASKED_LINE "\n", outf);
+        if (mbs_strstr(TEMP_STORAGE_TO_MB(text), req->pattern)) {
+            fputs(TEMP_MB_TO_STORAGE(STR_POST_MARK STR_MASKED_LINE "\n"), outf);
             matched++;
         } else {
             fputs(line, outf);

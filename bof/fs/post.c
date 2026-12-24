@@ -358,7 +358,9 @@ bof_fs_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         snprintf(tmp, sizeof(tmp), "%s.new%d", path, (int)getpid());
         if (req->body ?
             bof_files_write_post(tmp, fh.owner, req->bbs_nickname,
-                                 req->community, fh.title, time4(NULL),
+                                 req->community,
+                                 req->name && *req->name ? req->name :
+                                 fh.title, time4(NULL),
                                  req->body, actor ? actor->from : NULL) :
             (Copy(req->bbs_content_path, tmp) ||
              bof_files_append_site_sig(tmp, req->bbs_from, req->bbs_url))) {
@@ -381,11 +383,16 @@ bof_fs_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             fh.modified = dasht4(path);
     }
 
-    if (append_fileheader(req->bbs_dir, &fh) == -1) {
+    int at = append_fileheader(req->bbs_dir, &fh);
+    if (at == -1) {
         if (named || placed)
             unlink(path);
         return BOF_ERR_COULDNT_CREATE_POST;
     }
+    // The whole title: fh.title is cut short in UTF-8.
+    if (NEED_STORAGE_CONV && req->name && *req->name && at > 0)
+        bof_files_modify_record(req->bbs_dir, at, fh.filename, 0, req->name,
+                                NULL, NULL, 0, 0, NULL, 0, 0, NULL);
     if (out && out->bbs_header)
         *out->bbs_header = fh;
     return BOF_OK;

@@ -29,6 +29,25 @@ fileheader_mem_to_storage(fileheader_t *fh)
     mb_to_storage(fh->title, fh->title, sizeof(fh->title));
 }
 
+// Converts fh to be stored over old. The fields are sized for Big5, so
+// longer titles are cut in UTF-8: those not changed keep the bytes of old.
+static void
+fileheader_to_store(fileheader_t *fh, const fileheader_t *old)
+{
+    fileheader_t was = *old, in = *fh;
+
+    if (!NEED_STORAGE_CONV)
+        return;
+    fileheader_storage_to_mem(&was, 1);
+    fileheader_mem_to_storage(fh);
+#define KEEP(f) \
+    if (strcmp(in.f, was.f) == 0) memcpy(fh->f, old->f, sizeof(fh->f))
+    KEEP(owner);
+    KEEP(date);
+    KEEP(title);
+#undef KEEP
+}
+
 int
 read_fileheader(int fd, fileheader_t *fh)
 {
@@ -96,8 +115,11 @@ modify_fileheader(const char *fpath, const fileheader_t *rptr, int id)
 {
     if (!NEED_STORAGE_CONV)
         return substitute_record(fpath, rptr, sizeof(fileheader_t), id);
-    fileheader_t fh_tmp = *rptr;
-    fileheader_mem_to_storage(&fh_tmp);
+    fileheader_t fh_tmp = *rptr, old;
+    if (get_record(fpath, &old, sizeof(old), id) > 0)
+        fileheader_to_store(&fh_tmp, &old);
+    else
+        fileheader_mem_to_storage(&fh_tmp);
     return substitute_record(fpath, &fh_tmp, sizeof(fileheader_t), id);
 }
 
@@ -169,8 +191,11 @@ substitute_fileheader(const char *dir_path,
     if (!NEED_STORAGE_CONV)
         return substitute_record2(dir_path, srcptr, destptr, sizeof(fileheader_t),
                                   id, _is_same_fhdr_filename);
-    fileheader_t fh_tmp = *(const fileheader_t *)destptr;
-    fileheader_mem_to_storage(&fh_tmp);
+    fileheader_t fh_tmp = *(const fileheader_t *)destptr, old;
+    if (get_record(dir_path, &old, sizeof(old), id) > 0)
+        fileheader_to_store(&fh_tmp, &old);
+    else
+        fileheader_mem_to_storage(&fh_tmp);
     return substitute_record2(dir_path, srcptr, &fh_tmp, sizeof(fileheader_t),
                               id, _is_same_fhdr_filename);
 }

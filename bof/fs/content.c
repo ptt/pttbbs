@@ -60,9 +60,9 @@ mask_line(const char *line, FILE *out, void *ctx)
     char text[ANSILINELEN];
 
     strip_control_sequence(text, line);
-    if (!mbs_strstr(text, (const char *)ctx))
+    if (!mbs_strstr(TEMP_STORAGE_TO_MB(text), (const char *)ctx))
         return 0;
-    fputs(STR_POST_MARK STR_MASKED_LINE "\n", out);
+    fputs(TEMP_MB_TO_STORAGE(STR_POST_MARK STR_MASKED_LINE "\n"), out);
     return 1;
 }
 

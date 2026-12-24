@@ -551,6 +551,8 @@ struct boardheader_t;
 typedef struct bof_edit_community_t {
     int bbs_board_id;
     const struct boardheader_t *bbs_header;
+    const char *title;      /* overrides bbs_header->desc, whose room is cut
+                             * short in UTF-8; NULL: as in bbs_header */
 } bof_edit_community_t;
 
 bof_error_t bof_edit_community(const bof_actor_t *actor,
@@ -562,6 +564,7 @@ bof_error_t bof_edit_community(const bof_actor_t *actor,
 typedef struct bof_create_community_t {
     int bbs_board_id;                /* 0: a new slot */
     const struct boardheader_t *bbs_header;
+    const char *title;               /* as in bof_edit_community_t */
 } bof_create_community_t;
 
 typedef struct bof_create_community_response_t {

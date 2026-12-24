@@ -17,9 +17,9 @@
 
 // Writes the header of slot bid into .BRD and the board cache.
 static bof_error_t
-write_header(int bid, const boardheader_t *bh)
+write_header(int bid, const boardheader_t *bh, const char *title)
 {
-    if (modify_boardheader(bh, bid) != 0)
+    if (modify_boardheader_title(bh, bid, title) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     return BOF_OK;
 }
@@ -28,7 +28,7 @@ bof_error_t
 bof_fs_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                       const bof_edit_community_t *req)
 {
-    return write_header(req->bbs_board_id, req->bbs_header);
+    return write_header(req->bbs_board_id, req->bbs_header, req->title);
 }
 
 bof_error_t
@@ -41,7 +41,7 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
     int bid = req->bbs_board_id;
 
     if (bid > 0) {
-        bof_error_t err = write_header(bid, req->bbs_header);
+        bof_error_t err = write_header(bid, req->bbs_header, req->title);
         if (err == BOF_OK && out)
             out->bbs_board_id = bid;
         return err;
@@ -49,6 +49,8 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
     // After the last slot; the board cache is loaded again.
     bh = *req->bbs_header;
     boardheader_mem_to_storage(&bh);
+    if (req->title)
+        mb_to_storage(req->title, bh.desc, sizeof(bh.desc));
     if (append_record(FN_BOARD, &bh, sizeof(bh)) == -1)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     addbrd_touchcache();
@@ -109,6 +111,7 @@ bof_fs_ban_from_community(void *ctx GCC_UNUSED,
     for (char *c = reason; *c; c++)
         if (*c == '\n' || *c == '\r')
             *c = ' ';
+    mb_to_storage(reason, reason, sizeof(reason));
     if (!(fp = fopen(path, "w")))
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     fprintf(fp, "%" PRId64 "\n%s\n", req->expires, reason);
@@ -184,8 +187,8 @@ bof_fs_merge_communities(void *ctx GCC_UNUSED,
     if (!(fh = malloc(n * sizeof(fileheader_t))))
         return BOF_ERR_UNKNOWN;
     if (nto > 0)
-        get_fileheaders(dir_to, fh, 1, nto);
-    get_fileheaders(dir_from, fh + nto, 1, nfrom);
+        get_records(dir_to, fh, sizeof(*fh), 1, nto);
+    get_records(dir_from, fh + nto, sizeof(*fh), 1, nfrom);
     for (i = nto; i < n; i++)
         if (fh[i].filename[0])
             from_posts++;
@@ -200,7 +203,7 @@ bof_fs_merge_communities(void *ctx GCC_UNUSED,
         if (i == n || strcmp(fh[i - 1].filename, fh[i].filename) != 0) {
             fh[i - 1].upvote = fh[i - 1].downvote = 0;
             fh[i - 1].filemode |= 1;
-            append_fileheader(dir_to, &fh[i - 1]);
+            append_record(dir_to, &fh[i - 1], sizeof(*fh));
             strlcpy(p_to, fh[i - 1].filename,
                     sizeof(file_to) - (p_to - file_to));
             if (!dashf(file_to)) {
