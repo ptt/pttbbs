@@ -16,6 +16,26 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## fix(petition): List signatures in the post
+
+**連署存進 poll.svc：先更新 poll.svc，再更新 mbbsd**
+
+另見 [feat(poll): Support petitions in poll.svc](https://github.com/ptt/pttbbs/commit/a6bc464afc458c8eb4be27b0e59cbe3fcf41e44d)
+
+連署看板的新連署存在 poll.svc，每次有人連署就把名單寫回文章。不需要轉換資料：
+新版 poll.svc 啟動時自動在 `poll` 表加上欄位（`ALTER TABLE`，瞬間完成）；
+進行中的舊連署照舊簽在文章裡，最多 14 天後結束。
+
+```bash
+make -C service/poll install     # 重新啟動 poll.svc 之後，再換 mbbsd
+```
+
+> - 順序不能反：舊版 poll.svc 會把新的連署當成一般看板投票開出來。
+> - 換版後請讓還在線上的舊 mbbsd 重新登入：舊版會把新連署簽在文章裡，沒有進
+>   poll.svc，下次有人連署、重寫名單時就不見了。
+> - poll.svc 停掉時不能連署（發起的連署會照舊簽在文章裡）。
+
+---
 ## feat(nest): Keep Markdown posts as Markdown
 
 **管理員：先更新 nest.svc，再更新 mbbsd 與 bof-gateway**

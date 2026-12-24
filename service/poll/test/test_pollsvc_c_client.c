@@ -101,6 +101,34 @@ main(int argc, char **argv)
     EXPECT(pollsvc_get(id + 100, 0, &p) < 0 &&
            pollsvc_last_error_is(POLLSVC_ERR_NOT_FOUND));
 
+    // A petition: found by its post, signed again in place, never reported.
+    int64_t pet = 0;
+    np.kind = "petition";
+    np.petition_type = "new_board";
+    np.post_id = 789;
+    np.max_choices = 1;
+    np.noptions = 2;
+    np.log_ip = 1;
+    EXPECT(pollsvc_create(5, 77, &np, &pet) == 0);
+    EXPECT(pollsvc_list(5, 9, list, 8) == 0);
+    EXPECT(pollsvc_get_by_post(789, 9, &p) == 0);
+    EXPECT(p.b.id == pet && strcmp(p.kind, "petition") == 0 &&
+           strcmp(p.petition_type, "new_board") == 0 && !p.b.voted);
+    int64_t yes = p.options[0].id, no = p.options[1].id;
+    pollsvc_poll_free(&p);
+    EXPECT(pollsvc_vote(pet, 9, &yes, 1, "1.2.3.4", VOTE_B5) == 0);
+    EXPECT(pollsvc_vote(pet, 9, &no, 1, "1.2.3.5", OPT_A) == 0);
+    EXPECT(pollsvc_results(pet, &p) == 0);
+    EXPECT(p.nlogged == 1 && p.logged[0].person == 9 &&
+           p.logged[0].nchoices == 1 && p.logged[0].choices[0] == no &&
+           strcmp(p.logged[0].ip, "1.2.3.5") == 0);
+    EXPECT(p.ncomments == 1 && strcmp(p.comments[0].text, OPT_A) == 0);
+    pollsvc_poll_free(&p);
+    EXPECT(pollsvc_get_by_post(790, 9, &p) < 0 &&
+           pollsvc_last_error_is(POLLSVC_ERR_NOT_FOUND));
+    EXPECT(pollsvc_close(pet) == 0);
+    EXPECT(pollsvc_due_reports(due, 8) == 0);
+
     pollsvc_set_socket("/nonexistent/poll.svc.sock");
     EXPECT(pollsvc_has_unvoted(5, 9) < 0 &&
            pollsvc_last_error_is(POLLSVC_ERR_UNAVAILABLE));
