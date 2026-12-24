@@ -58,6 +58,7 @@ func main() {
 	daemonize := flag.Bool("d", true, "daemonize")
 	verbose := flag.Bool("v", false, "log each request")
 	devSite := flag.Bool("dev-site", false, "dev site: skip 2FA checks and staff 2FA requirement on login")
+	requireStaff2FA := flag.Bool("require-staff-2fa", true, "require site staff to have 2FA enabled for web login")
 	cacheMB := flag.Int("cache-mb", store.DefaultCacheMB, "Pebble block cache for core/, in MB")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6062), off if empty")
 	keyPath := flag.String("jwt-key", "", "key of the JWTs of logins, made if none (default: $BBSHOME/etc/person.svc.key)")
@@ -176,7 +177,12 @@ func main() {
 		log.Fatalf("[person.svc] look-alike names: %v", err)
 	}
 	srv.StartShm()
-	srv.JWTKey, srv.Issuer, srv.TOTPPerms = key, *issuer, passwd.TOTPPerms
+	srv.JWTKey, srv.Issuer = key, *issuer
+	if *requireStaff2FA {
+		srv.TOTPPerms = passwd.TOTPPerms
+	} else {
+		log.Printf("[person.svc] require-staff-2fa=false; staff without 2FA may log in on web")
+	}
 	srv.DevSite = *devSite
 	if srv.DevSite {
 		log.Printf("[person.svc] WARNING: -dev-site enabled; skipping 2FA checks on login")
