@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bofsvc.h"
 #include "pollsvc.h"
 
 #define MAX_POLL_NR	(20)
@@ -148,16 +149,30 @@ b_suckinfile_invis(FILE * fp, const char *fname, const char *boardname)
     }
 }
 
+// What a call to bof.svc failed for.
+static void
+poll_failed(const char *what)
+{
+    const char *err = bofsvc_last_error();
+
+    if (strcmp(err, BOFSVC_ERR_UNAVAILABLE) == 0 ||
+	strcmp(err, "bbs_poll_unavailable") == 0)
+	vmsg("щ布╰参既礚猭ㄏノ叫祔刚");
+    else if (*bofsvc_last_message())
+	vmsgf("%s: %s", what, bofsvc_last_message());
+    else
+	vmsgf("%s (%s)", what, err);
+}
+
 // Shows a poll to a moderator, who may cancel it or close it early;
 // util/pollreport posts the report once it is closed.
 static int
 poll_svc_view(int64_t id, const char *bname)
 {
     pollsvc_poll_t  p;
-    boardheader_t  *fhp;
     char            genbuf[STRLEN];
     char            log_reason[MODLOG_REASON_LEN];
-    int             i, num, pos, total = 0;
+    int             i, num, total = 0;
     time4_t         closetime;
 
     memset(&p, 0, sizeof(p));
@@ -191,9 +206,6 @@ poll_svc_view(int64_t id, const char *bname)
 	    clrtobot();
 	}
     }
-    pos = getbnum(bname);
-    assert(0<=pos-1 && pos-1<MAX_BOARD);
-    fhp = bcache + pos - 1;
     move(t_lines - 3, 0);
     prints("』 ヘ玡羆布计 = %d 布", total);
     getdata(b_lines - 1, 0, "(A)щ布 (B)矗Ν秨布 (C)膥尿[C] ", genbuf,
@@ -211,30 +223,17 @@ poll_svc_view(int64_t id, const char *bname)
 	getdata(y, 0, "叫Ω絋粄щ布 (Y/N) [N] ", genbuf, 4, LCECHO);
 	if (genbuf[0] != 'y')
 	    goto done;
-	if (pollsvc_remove(id) < 0) {
-	    vmsg("╰参岿粇礚猭щ布");
-	    goto done;
-	}
-	fhp->npolls = poll_total(fhp);
-	if (save_board_header(pos, fhp) == -1)
-	    outs(ERR_BOARD_UPDATE);
-	modlog(bname, log_reason, &log);
+	if (bofsvc_remove_poll(cuser.userid, fromhost, id, log_reason) < 0)
+	    poll_failed("礚猭щ布");
     } else if (genbuf[0] == 'b') {
 	getdata(b_lines - 1, 0, "絋﹚璶矗Ν秨布盾秨布礚猭確 (Y/N) [N] ",
 		genbuf, 4, LCECHO);
 	if (genbuf[0] != 'y')
 	    goto done;
-	if (pollsvc_close(id) < 0) {
-	    vmsg("╰参岿粇礚猭秨布");
-	    goto done;
-	}
-	bof_modlog_t log;
-	bof_modlog_set_field(bof_modlog_init(&log, "矗Ν秨布"), "щ布", "%s", p.b.title);
-	modlog(bname, NULL, &log);
-	fhp->npolls = poll_total(fhp);
-	if (save_board_header(pos, fhp) == -1)
-	    outs(ERR_BOARD_UPDATE);
-	vmsg("矗Ν秨布挡狦祔そガ");
+	if (bofsvc_close_poll(cuser.userid, fromhost, id) < 0)
+	    poll_failed("礚猭秨布");
+	else
+	    vmsg("矗Ν秨布挡狦祔そガ");
     }
 done:
     pollsvc_poll_free(&p);
@@ -364,54 +363,9 @@ poll_read_file(const char *path, size_t *len)
     return buf;
 }
 
-// Posts the announcement of a poll of poll.svc on the board (as a lottery
-// is announced), and records the post in poll.svc.
-static void
-poll_svc_announce(const char *bname, int64_t id, const char *title,
-		  const char *descpath, char (*options)[40], int noptions,
-		  int tickets, time4_t closetime)
-{
-    char fname[PATHLEN], ptitle[TTLEN + 1];
-    fileheader_t fh;
-    FILE *fp;
-    int i, bid;
-
-    SNPRINTF(ptitle, TN_ANNOUNCE " щ布%s", title);
-    post_draft_path(fname, sizeof(fname));
-    if (!(fp = fopen(fname, "w")))
-	return;
-    fprintf(fp, ": %s 狾: %s\n夹肈: %s \n", cuser.userid, bname, ptitle);
-    fprintf(fp, "丁: %s\n\n", ctime4(&now));
-    fprintf(fp, "』 щ布嘿: %s\n』 щ布篒ゎ: %s\n』 –程щ %d 布\n\n",
-	    title, Cdate4(&closetime), tickets);
-    fprintf(fp, "』 布匡肈ヘ磞瓃:\n\n");
-    b_suckinfile(fp, descpath);
-    fprintf(fp, "\n』 匡兜:\n\n");
-    for (i = 0; i < noptions; i++)
-	fprintf(fp, "    %3d) %s\n", i + 1, options[i]);
-    fprintf(fp, "\n叫セ狾 V 把籔щ布\n");
-    fclose(fp);
-
-    memset(&fh, 0, sizeof(fh));
-    STRLCPY(fh.title, ptitle);
-    STRLCPY(fh.owner, cuser.userid);
-    if (PostAddRecord(bname, &fh, fname) != -1) {
-	AUTO_BFILE(dir, bname, FN_DIR);
-	bof_post_ref_t ref = {
-	    .community = bname, .bbs_dir = dir, .bbs_header = &fh,
-	};
-	bof_post_id_t pid;
-	if ((bid = getbnum(bname)) > 0)
-	    setbtotal(bid);
-	if (bof_bbs_get_post_id(&ref, &pid) == BOF_OK)
-	    pollsvc_set_post(id, pid);
-    }
-    unlink(fname);
-}
-
-// Opens a poll in poll.svc.
+// Asks for a poll; bof.svc opens it.
 static int
-poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
+poll_svc_open(const char *bname, const boardheader_t *fhp, bool confirmed)
 {
     char            title[50], inbuf[STRLEN], buf[STRLEN], descpath[PATHLEN];
     char            (*options)[40] = NULL;
@@ -421,6 +375,7 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
     pollsvc_new_t   np = {0};
     char           *body = NULL;
     int64_t         id;
+    int32_t         post_id;
     time4_t         closetime;
 
     if (poll_total(fhp) >= MAX_POLL_NR - 1) {
@@ -554,22 +509,13 @@ poll_svc_open(const char *bname, boardheader_t *fhp, int pos, bool confirmed)
     np.log_choice = logconf.log_choice;
     np.noptions = noptions;
     np.options = optp;
-    if (pollsvc_create(pos, poll_person(), &np, &id) < 0) {
-	vmsg("╰参岿粇礚猭羭快щ布");
-	goto done;
-    }
+    if (bofsvc_create_poll(cuser.userid, fromhost, &np, &id, &post_id) < 0)
+	poll_failed("礚猭羭快щ布");
+    else if (!post_id)
+	vmsg("秨﹍щ布そゼ眎禟叫︽そ");
+    else
+	vmsg("秨﹍щ布");
 
-    fhp->npolls = poll_total(fhp);
-    if (save_board_header(pos, fhp) == -1)
-	outs(ERR_BOARD_UPDATE);
-    bof_modlog_t log;
-    bof_modlog_set_field(bof_modlog_init(&log, "羭快щ布"), "щ布", "%s", title);
-    modlog(bname, NULL, &log);
-    poll_svc_announce(bname, id, title, descpath, options, noptions, i,
-		      closetime);
-    vmsg("秨﹍щ布");
-
-done:
     free(body);
     free(options);
     unlink(descpath);
@@ -579,7 +525,7 @@ done:
 static int
 poll_maintain(const char *bname)
 {
-    int             pos, i;
+    int             pos;
     boardheader_t  *fhp;
     char            genbuf[4];
     bool            confirmed = false;
@@ -617,28 +563,15 @@ poll_maintain(const char *bname)
                     LCECHO);
             if (genbuf[0] != 'y')
                 return FULLUPDATE;
-            // What was there when it was done.
-            bof_modlog_init(&log, "┮Τщ布 (%d )", (int)fhp->npolls);
-
-	    {
-		pollsvc_brief_t list[MAX_POLL_NR];
-		int k = pollsvc_list(pos, 0, list, MAX_POLL_NR);
-		for (i = 0; i < k; i++)
-		    pollsvc_remove(list[i].id);
-	    }
-	    // 0, unless a poll was opened meanwhile
-	    fhp->npolls = poll_total(fhp);
-	    if (save_board_header(pos, fhp) == -1)
-		outs(ERR_BOARD_UPDATE);
-	    modlog(bname, log_reason, &log);
-
+	    if (bofsvc_remove_polls(cuser.userid, fromhost, bname, log_reason) < 0)
+		poll_failed("礚猭┮Τщ布");
 	    return FULLUPDATE;
 	} else if (genbuf[0] != 'm') {
 	    return FULLUPDATE;
 	}
 	confirmed = true;
     }
-    return poll_svc_open(bname, fhp, pos, confirmed);
+    return poll_svc_open(bname, fhp, confirmed);
 }
 
 // The ballot screen of a poll: options by letters, a page of ITEM_PER_PAGE
@@ -805,13 +738,14 @@ poll_svc_vote_one(int64_t id, const char *bname)
 	    comments[0] = '\0';
     }
     move(b_lines - 1, 0);
-    if (pollsvc_vote(id, poll_person(), ids, n, p.log_ip ? fromhost : NULL,
-		     comments) == 0)
+    if (bofsvc_vote_poll(cuser.userid, fromhost, id, ids, n, comments) == 0)
 	outs("ЧΘщ布\n");
-    else if (pollsvc_last_error_is(POLLSVC_ERR_ALREADY_VOTED))
+    else if (strcmp(bofsvc_last_error(), POLLSVC_ERR_ALREADY_VOTED) == 0)
 	outs("狡щ布! ぃぉ璸布");
-    else if (pollsvc_last_error_is(POLLSVC_ERR_CLOSED))
+    else if (strcmp(bofsvc_last_error(), POLLSVC_ERR_CLOSED) == 0)
 	outs("╆簆щ布挡");
+    else if (*bofsvc_last_message())
+	prints("礚猭щ布: %s", bofsvc_last_message());
     else
 	outs("╰参岿粇щ布ゼЧΘ叫祔刚");
     poll_svc_forget();
