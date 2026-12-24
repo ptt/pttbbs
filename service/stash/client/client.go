@@ -137,6 +137,17 @@ func (c *Client) List(root, prefix, cursor string, limit int, includeValue bool)
 	return resp.Items, resp.NextCursor, nil
 }
 
+func (c *Client) ListRoots(prefix, cursor string, limit int) ([]store.RootInfo, string, error) {
+	var resp daemon.ListRootsResponse
+	req := daemon.ListRootsRequest{
+		Prefix: prefix, Cursor: cursor, Limit: limit,
+	}
+	if err := c.call("ListRoots", req, &resp); err != nil {
+		return nil, "", err
+	}
+	return resp.Roots, resp.NextCursor, nil
+}
+
 func (c *Client) Purge(root string) (int64, error) {
 	var resp daemon.PurgeResponse
 	if err := c.call("Purge", daemon.PurgeRequest{Root: root}, &resp); err != nil {

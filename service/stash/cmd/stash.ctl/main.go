@@ -34,7 +34,7 @@ func main() {
 	c := client.New(*sock)
 	args := flag.Args()
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: stash.ctl <ping|get|put|del|list|purge|import-home> ...")
+		fmt.Fprintln(os.Stderr, "usage: stash.ctl <ping|get|put|del|list|ls-root|purge|import-home> ...")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -103,6 +103,32 @@ func main() {
 		}
 		for _, it := range items {
 			fmt.Printf("%s\tsize=%d\tupdated=%d\texpires=%d\n", it.Name, it.Size, it.Updated, it.Expires)
+		}
+		if next != "" {
+			fmt.Printf("next_cursor=%s\n", next)
+		}
+	case "ls-root":
+		if len(args) > 3 {
+			fatalf("usage: stash.ctl ls-root [prefix] [limit]")
+		}
+		prefix := ""
+		limit := 50
+		if len(args) >= 2 {
+			prefix = args[1]
+		}
+		if len(args) == 3 {
+			var err error
+			limit, err = strconv.Atoi(args[2])
+			if err != nil {
+				fatalf("bad limit: %v", err)
+			}
+		}
+		roots, next, err := c.ListRoots(prefix, "", limit)
+		if err != nil {
+			fatalf("%v", err)
+		}
+		for _, r := range roots {
+			fmt.Printf("%s\tcount=%d\tbytes=%d\n", r.Root, r.Count, r.Bytes)
 		}
 		if next != "" {
 			fmt.Printf("next_cursor=%s\n", next)

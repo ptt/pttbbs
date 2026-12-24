@@ -83,6 +83,17 @@ type ListResponse struct {
 	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
+type ListRootsRequest struct {
+	Prefix string `json:"prefix,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type ListRootsResponse struct {
+	Roots      []store.RootInfo `json:"roots"`
+	NextCursor string           `json:"next_cursor,omitempty"`
+}
+
 type PurgeRequest struct {
 	Root string `json:"root"`
 }
@@ -235,6 +246,17 @@ func (s *Server) dispatch(method string, body []byte) (any, error) {
 			return nil, err
 		}
 		return ListResponse{Items: items, NextCursor: next}, nil
+
+	case "ListRoots":
+		var req ListRootsRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, errors.New("bad_json")
+		}
+		roots, next, err := s.store.ListRoots(req.Prefix, req.Cursor, req.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return ListRootsResponse{Roots: roots, NextCursor: next}, nil
 
 	case "Purge":
 		var req PurgeRequest

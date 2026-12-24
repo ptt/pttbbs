@@ -66,6 +66,13 @@ type Item struct {
 	Expires int64  `json:"expires,omitempty"`
 }
 
+// RootInfo summarizes one root's quota record.
+type RootInfo struct {
+	Root  string `json:"root"`
+	Count int64  `json:"count"`
+	Bytes int64  `json:"bytes"`
+}
+
 // Store wraps the Pebble database with serialized writes for quota accuracy.
 type Store struct {
 	db   *pebble.DB
@@ -396,6 +403,60 @@ func (s *Store) List(root, prefix, cursor string, limit int, includeValue bool) 
 		return nil, "", err
 	}
 	return items, nextCursor, nil
+}
+
+// ListRoots returns up to limit roots matching prefix after cursor, using quota records.
+func (s *Store) ListRoots(prefix, cursor string, limit int) ([]RootInfo, string, error) {
+	if limit <= 0 {
+		limit = config.DefaultListLimit
+	}
+	if limit > config.MaxListLimit {
+		limit = config.MaxListLimit
+	}
+
+	pref := quotaKey(prefix)
+	lower := pref
+	if cursor != "" {
+		ck := quotaKey(cursor)
+		if string(ck) >= string(lower) {
+			lower = append(ck, 0)
+		}
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: lower,
+		UpperBound: upperBound(pref),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	defer it.Close()
+
+	var roots []RootInfo
+	nextCursor := ""
+	for it.First(); it.Valid(); it.Next() {
+		v := it.Value()
+		if len(v) != quotaRecordLen {
+			continue
+		}
+		count := int64(binary.BigEndian.Uint64(v[0:8]))
+		bytes := int64(binary.BigEndian.Uint64(v[8:16]))
+		if count <= 0 {
+			continue
+		}
+		if len(roots) == limit {
+			nextCursor = roots[len(roots)-1].Root
+			break
+		}
+		roots = append(roots, RootInfo{
+			Root:  string(it.Key()[len(keyPrefixQuota):]),
+			Count: count,
+			Bytes: bytes,
+		})
+	}
+	if err := it.Error(); err != nil {
+		return nil, "", err
+	}
+	return roots, nextCursor, nil
 }
 
 // Purge deletes all entries and quota metadata for root.
