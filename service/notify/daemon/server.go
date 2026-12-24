@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"pttbbs/notify/store"
 )
@@ -31,7 +32,20 @@ func New(socket string, st *store.Store) *Server {
 	return &Server{socket: socket, store: st, quit: make(chan struct{})}
 }
 
+// IsSocketOccupied tells whether another instance serves the socket.
+func IsSocketOccupied(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return true
+	}
+	return false
+}
+
 func (s *Server) Start() error {
+	if IsSocketOccupied(s.socket) {
+		return fmt.Errorf("another notify.svc is listening on %s", s.socket)
+	}
 	if err := os.MkdirAll(filepath.Dir(s.socket), 0755); err != nil {
 		return err
 	}
