@@ -77,6 +77,14 @@ test_write(void)
     EXPECT(strstr(slurp(path, buf, sizeof(buf)),
                   " BM set" STR_MODLOG_LQUOTE "title" STR_MODLOG_RQUOTE
                   "old => new\n") != NULL);
+    // Whether it fits is by columns, the same for texts in UTF-8.
+    char from[256], to[256];
+    storage_to_mb("\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40"
+                  "\xa4\x40\xa4\x40\xa4\x40\xa4\x40", from, sizeof(from));
+    strlcpy(to, from, sizeof(to));
+    bof_modlog_set_change(bof_modlog_init(&m, "wide"), "t", from, to);
+    EXPECT_INT(bof_modlog_write("Test", &mod, NULL, 0, &m), 0);
+    EXPECT(strstr(slurp(path, buf, sizeof(buf)), " BM wide\n") == NULL);
     EXPECT_INT(bof_modlog_note_edit("Test", &mod), 0);
     bof_get_modlog_path("Test", 1, path, sizeof(path));
     slurp(path, buf, sizeof(buf));

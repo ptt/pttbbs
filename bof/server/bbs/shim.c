@@ -59,26 +59,6 @@ readable(const bof_person_t *p, const bof_community_t *c)
         BOF_ERR_COULDNT_FIND_COMMUNITY : err;
 }
 
-// How the modlog of a board shows p, as modlog_role() of mbbsd.
-static const char *
-role_in(const bof_person_t *p, const bof_community_t *c)
-{
-    if (bof_bbs_is_moderator(p, c))
-        return "板主";
-    if (!(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
-        int roles = bof_bbs_group_roles(p, c);
-        if (roles & BOF_BBS_GROUP_LEAD)
-            return "群組長";
-        if (roles & BOF_BBS_GROUP_OP)
-            return "小組長";
-    }
-    if (p->bbs_perms & PERM_BOARDS)
-        return "看板總管";
-    if (p->bbs_perms & PERM_SYSOP)
-        return "站長";
-    return "管理人員";
-}
-
 int
 shim_enter_any(shim_ctx_t *x, const char *user, const char *from,
                const char *board)
@@ -96,7 +76,6 @@ shim_enter_any(shim_ctx_t *x, const char *user, const char *from,
     };
     if ((err = bof_get_community(board, &x->board)) != BOF_OK)
         return err;
-    x->actor.bbs_role = role_in(&x->person, &x->board);
     return BOF_OK;
 }
 

@@ -81,6 +81,7 @@ int shim_grant_moderator(const char *user, const char *from, const char *board,
                          const char *person, int *granted);
 /* changes: n times a label, what it was and what it is. */
 int shim_modlog_changes(const char *user, const char *from, const char *board,
-                        const char *action, char **changes, int n);
+                        const char *action, const char *reason,
+                        char **changes, int n);
 
 #endif

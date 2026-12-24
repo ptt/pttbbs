@@ -18,7 +18,7 @@ type moderatorsBBS interface {
 	// GrantModerator gives a person the permission that moderators of the
 	// board need, and tells their sessions; false if they had it.
 	GrantModerator(a Actor, board, person string) (bool, error)
-	ModlogChanges(a Actor, board, action string, c []Change) error
+	ModlogChanges(a Actor, board, action, reason string, c []Change) error
 }
 
 type Staff struct {
@@ -38,10 +38,10 @@ const (
 )
 
 // SetModerators sets who moderates a board, in that order, and the notes
-// (nil: as they are). Those who lack the permission get it, and are
+// (nil: as they are); the reason, if any, is for the modlog. Those who lack the permission get it, and are
 // returned; taking it back is for util/check_moderators, which knows of all
 // the boards they moderate.
-func (f *Flows) SetModerators(a Actor, board string, names []string, notes *string) (granted []string, err error) {
+func (f *Flows) SetModerators(a Actor, board string, names []string, notes *string, reason string) (granted []string, err error) {
 	was, err := f.BBS.Staff(a, board)
 	if err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func (f *Flows) SetModerators(a Actor, board string, names []string, notes *stri
 		}
 	}
 	if len(changes) > 0 {
-		if err := f.BBS.ModlogChanges(a, is.Board, "修改板主名單", changes); err != nil {
+		if err := f.BBS.ModlogChanges(a, is.Board, "修改板主名單", oneLine(reason), changes); err != nil {
 			log.Printf("[bof.svc] modlog of %s: moderators %v by %s: %v", is.Board, is.Moderators, a.Name, err)
 		}
 	}

@@ -373,6 +373,17 @@ test_edit_settings(void)
     EXPECT(strstr(log, mb_to_storage(buf, buf, sizeof(buf))) != NULL);
     EXPECT(strstr(log, " R ") != NULL);
     free(log);
+    // By their role, if the caller gives none: never the account.
+    a.bbs_role = NULL;
+    req.title = "again";
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    log = modlog_of("Settings");
+    snprintf(buf, sizeof(buf), " %s ", bof_bbs_mod_role(&mod, &(bof_community_t){
+        .moderators = { 9 }, .nmoderators = 1 }));
+    EXPECT(strlen(buf) > 2 &&
+           strstr(log, mb_to_storage(buf, buf, sizeof(buf))) != NULL);
+    EXPECT(strstr(log, "mod") == NULL);
+    free(log);
     logins = 2551;
     EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
 }

@@ -88,7 +88,15 @@ modlog_write_all(const char *community, const bof_actor_t *actor,
                  const bof_modlog_t *m)
 {
     const bof_community_ops_t *b = get_backend();
+    bof_community_t c;
+    bof_actor_t shown;
 
+    if (actor && !actor->bbs_role && actor->bbs_person && community &&
+        bof_get_community(community, &c) == BOF_OK) {
+        shown = *actor;
+        shown.bbs_role = bof_bbs_mod_role(actor->bbs_person, &c);
+        actor = &shown;
+    }
     if (!b->write_modlog ||
         b->write_modlog(backend_ctx, community, actor, reason,
                         reason_audit_only, m) != 0)

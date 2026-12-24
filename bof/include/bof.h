@@ -202,8 +202,9 @@ typedef struct bof_actor_t {
     const char *from;          /* where from (host), for logs; may be NULL */
     /* BBS, for the modlog: how the actor is shown in it (the role, e.g.
      * the moderators of the board, rather than the account, as Lemmy does
-     * with hide_modlog_mod_names), and whether the account is also hidden
-     * in the audit record (police doing police work). */
+     * with hide_modlog_mod_names; NULL: bof_bbs_mod_role() of bbs_person,
+     * if given), and whether the account is also hidden in the audit
+     * record (police doing police work). */
     const char *bbs_role;
     int bbs_hidden_in_audit;
     /* The BBS account (Lemmy's local_user): bof_bbs_local_user() of its
@@ -2080,6 +2081,10 @@ void bof_modlog_add_audit(bof_modlog_t *m, const char *label,
 void bof_modlog_format_post(char *buf, size_t sz,
                             const struct fileheader_t *fh);
 void bof_modlog_add_post(bof_modlog_t *m, const struct fileheader_t *fh);
+
+/* What person, who moderates community, is shown as in its modlog. */
+const char *bof_bbs_mod_role(const bof_person_t *person,
+                             const bof_community_t *community);
 
 /* Formats the records of m by actor for the public modlog (*msg) and the
  * audit record (*amsg), to free(), e.g. for a preview. The reason is

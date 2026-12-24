@@ -28,40 +28,40 @@ func (b *bbs) GrantModerator(_ Actor, _, person string) (bool, error) {
 	}
 	return person != "old", nil
 }
-func (b *bbs) ModlogChanges(_ Actor, _, _ string, c []Change) error {
+func (b *bbs) ModlogChanges(_ Actor, _, _, reason string, c []Change) error {
 	b.log = append(b.log, "modlog")
-	b.changes = c
+	b.changes, b.reason = c, reason
 	return nil
 }
 
 func TestSetModerators(t *testing.T) {
 	f, b, _ := setup()
 	admin, notes := Actor{Name: "admin"}, "新\n的"
-	got, err := f.SetModerators(admin, "test", []string{"old", " abc", "locked"}, &notes)
+	got, err := f.SetModerators(admin, "test", []string{"old", " abc", "locked"}, &notes, "why")
 	if err != nil || !reflect.DeepEqual(got, []string{"abc"}) || len(b.staff) != 3 || b.list != "新 的" {
 		t.Errorf("%v %v %v %q", got, err, b.staff, b.list)
 	}
 	if strings.Join(b.log, ",") != "set,modlog,grant old,grant abc,grant locked" ||
-		!reflect.DeepEqual(b.changes, []Change{{"板主", "old", "old/abc/locked"}, {"彩蛋", "n", "新 的"}}) {
+		!reflect.DeepEqual(b.changes, []Change{{"板主", "old", "old/abc/locked"}, {"彩蛋", "n", "新 的"}}) || b.reason != "why" {
 		t.Errorf("%v %v", b.log, b.changes)
 	}
 	// The same again: nothing for the modlog, but the permission is seen to.
 	b.log = nil
-	if _, err := f.SetModerators(admin, "test", []string{"old"}, nil); err != nil || strings.Join(b.log, ",") != "set,grant old" || b.list != "n" {
+	if _, err := f.SetModerators(admin, "test", []string{"old"}, nil, ""); err != nil || strings.Join(b.log, ",") != "set,grant old" || b.list != "n" {
 		t.Errorf("%v %v %q", err, b.log, b.list)
 	}
 	b.log = nil
-	if _, err := f.SetModerators(admin, "test", nil, nil); err != nil || len(b.staff) != 0 || strings.Join(b.log, ",") != "set,modlog" {
+	if _, err := f.SetModerators(admin, "test", nil, nil, ""); err != nil || len(b.staff) != 0 || strings.Join(b.log, ",") != "set,modlog" {
 		t.Errorf("none: %v %v", err, b.log)
 	}
 	b.log = nil
 	long := "一二三四五六七"
 	for name, err := range map[string]error{
-		"by a moderator": second(f.SetModerators(Actor{Name: "mod"}, "test", []string{"abc"}, nil)),
-		"five":           second(f.SetModerators(admin, "test", []string{"a", "b", "c", "d", "e"}, nil)),
-		"nobody":         second(f.SetModerators(admin, "test", []string{"old", "nobody"}, nil)),
-		"twice":          second(f.SetModerators(admin, "test", []string{"abc", "abc"}, nil)),
-		"long notes":     second(f.SetModerators(admin, "test", []string{"abc"}, &long)),
+		"by a moderator": second(f.SetModerators(Actor{Name: "mod"}, "test", []string{"abc"}, nil, "")),
+		"five":           second(f.SetModerators(admin, "test", []string{"a", "b", "c", "d", "e"}, nil, "")),
+		"nobody":         second(f.SetModerators(admin, "test", []string{"old", "nobody"}, nil, "")),
+		"twice":          second(f.SetModerators(admin, "test", []string{"abc", "abc"}, nil, "")),
+		"long notes":     second(f.SetModerators(admin, "test", []string{"abc"}, &long, "")),
 	} {
 		if err == nil || b.log != nil {
 			t.Errorf("%s: %v %v", name, err, b.log)

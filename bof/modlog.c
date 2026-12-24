@@ -22,9 +22,18 @@ _Static_assert(sizeof(((bof_modlog_t *)0)->action) == STRLEN, "STRLEN");
 _Static_assert(sizeof(((bof_modlog_t *)0)->first) == ANSILINELEN,
                "ANSILINELEN");
 
-// The columns that the lines of a record should fit in (Big5: one per byte).
-// Longer lines are left for pmore to wrap.
+// The columns that the lines of a record should fit in. Longer lines are left
+// for pmore to wrap.
 #define MODLOG_COLS (79)
+
+// The columns of s: a byte each as the files keep it (Big5).
+static size_t
+cols(const char *s)
+{
+    char stored[ANSILINELEN * 2];
+
+    return strlen(mb_to_storage(s, stored, sizeof(stored)));
+}
 
 static void
 modlog_strip(char *s)
@@ -85,12 +94,12 @@ static void
 modlog_change_lines(char *buf, size_t sz, const char *label, const char *a,
                     const char *b)
 {
-    size_t indent = strlen(MODLOG_INDENT) + strlen(label) + strlen(": ");
+    size_t indent = strlen(MODLOG_INDENT) + cols(label) + strlen(": ");
     size_t len = strlen(buf);
 
     if (len >= sz)
         return;
-    if (indent + strlen(a) + strlen(" => ") + strlen(b) <= MODLOG_COLS)
+    if (indent + cols(a) + strlen(" => ") + cols(b) <= MODLOG_COLS)
         snprintf(buf + len, sz - len, MODLOG_INDENT "%s: %s => %s\n",
                  label, a, b);
     else
@@ -244,9 +253,9 @@ modlog_record(time_t now, const char *role, const bof_modlog_t *m,
 
     strlcpy(date, CdateHM(now), sizeof(date));
     // The first line takes what fits: both, the reason, or the change.
-    size_t head = strlen(date) + strlen(role) + strlen(m->action) + 2;
-    size_t wlen = why[0] ? strlen(": ") + strlen(why) : 0;
-    size_t flen = strlen(m->first);
+    size_t head = strlen(date) + cols(role) + cols(m->action) + 2;
+    size_t wlen = why[0] ? strlen(": ") + cols(why) : 0;
+    size_t flen = cols(m->first);
     bool first_in = false, why_in = false;
     if (flen && head + flen + wlen <= MODLOG_COLS)
         first_in = why_in = true;
@@ -271,6 +280,25 @@ modlog_record(time_t now, const char *role, const bof_modlog_t *m,
              why_line ? "\n" : "", alines, extra, by ? by_label : "",
              by ? by : "", by ? "\n" : "");
     return s;
+}
+
+const char *
+bof_bbs_mod_role(const bof_person_t *p, const bof_community_t *c)
+{
+    if (bof_bbs_is_moderator(p, c))
+        return "板主";
+    if (!(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
+        int roles = bof_bbs_group_roles(p, c);
+        if (roles & BOF_BBS_GROUP_LEAD)
+            return "群組長";
+        if (roles & BOF_BBS_GROUP_OP)
+            return "小組長";
+    }
+    if (p->bbs_perms & PERM_BOARDS)
+        return "看板總管";
+    if (p->bbs_perms & PERM_SYSOP)
+        return "站長";
+    return "管理人員";
 }
 
 int

@@ -134,7 +134,8 @@ shim_grant_moderator(const char *user, const char *from, const char *board,
 
 int
 shim_modlog_changes(const char *user, const char *from, const char *board,
-                    const char *action, char **changes, int n)
+                    const char *action, const char *reason, char **changes,
+                    int n)
 {
     shim_ctx_t x;
     bof_modlog_t m;
@@ -147,6 +148,6 @@ shim_modlog_changes(const char *user, const char *from, const char *board,
     for (int i = 0; i < n; i++, changes += 3)
         (n == 1 ? bof_modlog_set_change : bof_modlog_add_change)(
             &m, changes[0], changes[1], changes[2]);
-    return bof_modlog_write(x.board.name, &x.actor, NULL, 0, &m) == 0 ?
+    return bof_modlog_write(x.board.name, &x.actor, reason, 0, &m) == 0 ?
         BOF_OK : BOF_ERR_UNKNOWN;
 }

@@ -24,6 +24,7 @@ type bbs struct {
 	muted    int64
 	staff    []uint64
 	changes  []Change
+	reason   string
 	saves    []error // what SavePetitionList gives, in turn
 }
 

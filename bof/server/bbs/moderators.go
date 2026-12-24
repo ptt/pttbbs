@@ -39,13 +39,13 @@ func (BBS) GrantModerator(a flow.Actor, board, person string) (bool, error) {
 	return granted != 0, err
 }
 
-func (BBS) ModlogChanges(a flow.Actor, board, action string, changes []flow.Change) error {
-	ss := []string{a.Name, a.From, board, action}
+func (BBS) ModlogChanges(a flow.Actor, board, action, reason string, changes []flow.Change) error {
+	ss := []string{a.Name, a.From, board, action, reason}
 	for _, c := range changes {
 		ss = append(ss, c.Label, c.From, c.To)
 	}
-	ss = append(ss, "") // never empty after the first four
+	ss = append(ss, "") // never empty after the first five
 	return call(func(c []*C.char) C.int {
-		return C.shim_modlog_changes(c[0], c[1], c[2], c[3], &c[4], C.int(len(changes)))
+		return C.shim_modlog_changes(c[0], c[1], c[2], c[3], c[4], &c[5], C.int(len(changes)))
 	}, ss...)
 }
