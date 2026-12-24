@@ -933,18 +933,15 @@ bcfg_set_no_downvote(cmd_ctx_t *ctx)
 {
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
     boardheader_t *bp = cx->bp;
+    ctx->reload = true;
     if (IS_ENABLED(CONFIG_RATING) ? !(bp->brdattr & BRD_SCORE) :
-                                    (bp->brdattr & BRD_NO_COMMENTS))
-        bp->brdattr |= BRD_NO_DOWNVOTE;
+                                    (bp->brdattr & BRD_NO_COMMENTS)) {
+        vmsg(IS_ENABLED(CONFIG_RATING) ? "請先開放評分，才能設定噓文。" :
+                                         "請先開放推文，才能設定噓文。");
+        return 0;
+    }
     bp->brdattr ^= BRD_NO_DOWNVOTE;
     cx->touched = 1;
-    ctx->reload = true;
-    if (!(bp->brdattr & BRD_NO_DOWNVOTE)) {
-        if (IS_ENABLED(CONFIG_RATING))
-            bp->brdattr |= BRD_SCORE;
-        else
-            bp->brdattr &= ~BRD_NO_COMMENTS;
-    }
     return 0;
 }
 
