@@ -22,7 +22,7 @@ type muteBBS interface {
 
 const (
 	maxMuteDays   = 100 * 365
-	maxMuteReason = 200 // bytes
+	maxMuteReason = 40
 	// The actions in the modlog. The history of a board is made from them,
 	// and nest.svc imports them.
 	actionMute   = "暫停發言"
@@ -43,8 +43,8 @@ func daysLeft(until, now int64) int { return int((until-now)/86400 + 1) }
 
 // muting gives the board and the person, and until when they are muted.
 func (f *Flows) muting(a Actor, board, person, reason string) (b Board, p Person, until int64, err error) {
-	if reason == "" || len(reason) > maxMuteReason {
-		return b, p, 0, &Error{"invalid_body_field", fmt.Sprintf("reason is required (max %d bytes)", maxMuteReason)}
+	if err = needText("reason", reason, maxMuteReason); err != nil {
+		return
 	}
 	if b, err = f.moderated(a, board); err != nil {
 		return

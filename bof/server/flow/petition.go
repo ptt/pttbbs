@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -53,7 +54,12 @@ type CreatedPetition struct {
 
 const (
 	petitionDuration = 14 * 24 * time.Hour
-	maxSignReason    = 200 // bytes
+	maxSignReason    = 34
+	maxTopic         = 40
+	maxBoardTitle    = 41
+	maxBoardClass    = 19
+	maxPersons       = 60
+	maxDescription   = 2000
 	// Lines that start with this split legacy petitions into sections.
 	petitionDivider = "----------"
 	headSupport     = petitionDivider + "支持" + petitionDivider + "\n"
@@ -162,8 +168,11 @@ func (f *Flows) CreatePetition(a Actor, req NewPetition) (CreatedPetition, error
 	if why, err := f.BBS.CheckPetitionPerm(a, b.Name); err != nil {
 		return none, &Error{Name: AsError(err).Name, Message: why}
 	}
-	if req.Description == "" {
-		return none, &Error{Name: "invalid_body_field", Message: "description is required"}
+	if err := errors.Join(needText("description", req.Description, maxDescription),
+		fits("topic", req.Topic, maxTopic), fits("board_title", req.BoardTitle, maxBoardTitle),
+		fits("board_class", req.BoardClass, maxBoardClass), fits("moderators", req.Moderators, maxPersons),
+		fits("target_user", req.TargetUser, maxPersons)); err != nil {
+		return none, AsError(err)
 	}
 	title, body, err := f.petitionText(Actor{me.Name, a.From}, req)
 	if err != nil {
@@ -221,9 +230,8 @@ func (f *Flows) SignPetition(a Actor, postID int32, support bool, reason string)
 		return false, err
 	}
 	reason = oneLine(reason)
-	if reason == "" || len(reason) > maxSignReason {
-		return false, &Error{Name: "invalid_body_field",
-			Message: fmt.Sprintf("reason is required (max %d bytes)", maxSignReason)}
+	if err := needText("reason", reason, maxSignReason); err != nil {
+		return false, err
 	}
 	d, err := f.Polls.GetByPost(postID, me.ID)
 	if err != nil {
@@ -250,17 +258,6 @@ func (f *Flows) SignPetition(a Actor, postID int32, support bool, reason string)
 		return false, nil
 	}
 	return true, nil
-}
-
-// width is how many columns s takes on a terminal.
-func width(s string) (n int) {
-	for _, r := range s {
-		n++
-		if r >= 0x80 {
-			n++
-		}
-	}
-	return n
 }
 
 // signatureList is the part of the post after its text, as petitions have

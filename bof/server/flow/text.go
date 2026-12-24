@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package flow
+
+import "fmt"
+
+// The limits of texts are in columns, as the BBS shows and keeps them: what
+// is not ASCII takes 2, also what Unicode calls ambiguous. That is also its
+// size in Big5-UAO, so what is within a limit is never cut when stored. A
+// text that is too long is refused, not cut.
+
+func width(s string) (n int) {
+	for _, r := range s {
+		n++
+		if r >= 0x80 {
+			n++
+		}
+	}
+	return n
+}
+
+func fits(field, s string, limit int) error {
+	if n := width(s); n > limit {
+		return &Error{ErrInvalid.Name, fmt.Sprintf("%s: %d columns, at most %d", field, n, limit)}
+	}
+	return nil
+}
+
+func needText(field, s string, limit int) error {
+	if s == "" {
+		return &Error{ErrInvalid.Name, field + " is required"}
+	}
+	return fits(field, s, limit)
+}

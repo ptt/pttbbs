@@ -73,6 +73,8 @@ func (f *Flows) syncNpolls(b Board) {
 const (
 	maxPolls   = 20  // open at once in a board
 	maxOptions = 150 // as many as mbbsd shows
+	maxTitle   = 49  // with what is before it, a post title
+	maxOption  = 39
 )
 
 func (f *Flows) CreatePoll(a Actor, req NewPoll) (CreatedPoll, error) {
@@ -88,7 +90,15 @@ func (f *Flows) CreatePoll(a Actor, req NewPoll) (CreatedPoll, error) {
 			opts = append(opts, t)
 		}
 	}
-	if title == "" || len(opts) == 0 || len(opts) > maxOptions || req.CloseAt <= now() {
+	if err := needText("title", title, maxTitle); err != nil {
+		return none, err
+	}
+	for _, o := range opts {
+		if err := fits("option", o, maxOption); err != nil {
+			return none, err
+		}
+	}
+	if len(opts) == 0 || len(opts) > maxOptions || req.CloseAt <= now() {
 		return none, ErrInvalid
 	}
 	b, err := f.moderated(a, strings.TrimSpace(req.Community))
