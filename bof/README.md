@@ -126,6 +126,13 @@ if (err != BOF_OK)
 
 The API grows one feature at a time, as `mbbsd` moves onto it.
 
+## bof.svc
+
+`bof.svc` (`bof/server/`) has the logic that takes several steps in
+several services, such as a petition: a post, its poll, and the signatures
+listed in the post. mbbsd asks it for those, and links BoF for the rest.
+See its `README.md` for what belongs there.
+
 ## Gateways
 
 A program other than the BBS, such as a Lemmy API server in front of it,

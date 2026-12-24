@@ -1,0 +1,220 @@
+// The client of bof.svc. See include/bofsvc.h, and bof/server/rpc for
+// the commands.
+
+#include "bbs.h"
+#include "bofsvc.h"
+#include "svcmsg.h"
+
+// A command goes through several services.
+#define BOFSVC_TIMEOUT_MS  (15000)
+
+static const char *bof_socket = GET_SVC_SOCKET(bof);
+static char last_error[64], last_message[256];
+
+void
+bofsvc_set_socket(const char *path)
+{
+    bof_socket = path ? path : GET_SVC_SOCKET(bof);
+}
+
+const char *
+bofsvc_last_error(void)
+{
+    return last_error;
+}
+
+const char *
+bofsvc_last_message(void)
+{
+    return last_message;
+}
+
+// A text of mbbsd; none if NULL.
+static void
+add_text(svcmsg_t *m, const char *key, const char *value)
+{
+    if (!value)
+        return;
+    size_t sz = strlen(value) * 4 + 1;
+    char *text = malloc(sz);
+    if (!text) {
+        m->failed = 1;
+        return;
+    }
+    MB_TO_SERVICE(value, text, sz);
+    svcmsg_add_str(m, key, text);
+    free(text);
+}
+
+// The same for len bytes in the encoding of the files.
+static void
+add_file_text(svcmsg_t *m, const char *key, const char *value, size_t len)
+{
+    size_t sz = len * 4 + 1;
+    char *text = calloc(1, sz);
+    if (!text) {
+        m->failed = 1;
+        return;
+    }
+    if (len)
+        STORAGE_TO_SERVICE_N(value, len, text, sz);
+    svcmsg_add_str(m, key, text);
+    free(text);
+}
+
+// The start of a request: who asks.
+static svcmsg_t
+request(const char *user, const char *from)
+{
+    svcmsg_t m = { 0 };
+    svcmsg_add_str(&m, "user", user);
+    svcmsg_add_str(&m, "from", from ? from : "");
+    return m;
+}
+
+// Does a command; reply (NULL: not wanted) is to free if it returns 0.
+static int
+call(const char *command, svcmsg_t *req, svcmsg_t *reply)
+{
+    svcmsg_t local;
+    char head[16];
+    const char *v;
+
+    if (!reply)
+        reply = &local;
+    last_error[0] = last_message[0] = '\0';
+    if (svcmsg_call(bof_socket, command, req, head, sizeof(head), reply,
+                    BOFSVC_TIMEOUT_MS) < 0) {
+        strlcpy(last_error, BOFSVC_ERR_UNAVAILABLE, sizeof(last_error));
+        return -1;
+    }
+    if (strcmp(head, "OK") != 0) {
+        v = svcmsg_get(reply, "error", NULL);
+        strlcpy(last_error, v ? v : "unknown", sizeof(last_error));
+        if ((v = svcmsg_get(reply, "message", NULL)))
+            SERVICE_TO_MB(v, last_message, sizeof(last_message));
+        svcmsg_free(reply);
+        return -1;
+    }
+    if (reply == &local)
+        svcmsg_free(reply);
+    return 0;
+}
+
+int
+bofsvc_create_petition(const char *user, const char *from,
+                       const bofsvc_petition_t *pet, char *file, size_t file_sz)
+{
+    svcmsg_t m = request(user, from), reply;
+    const char *v;
+
+    add_text(&m, "community_name", pet->community);
+    add_text(&m, "petition_type", pet->type);
+    add_text(&m, "topic", pet->topic);
+    add_text(&m, "board_name", pet->board_name);
+    add_text(&m, "board_title", pet->board_title);
+    add_text(&m, "board_class", pet->board_class);
+    add_text(&m, "moderators", pet->moderators);
+    add_text(&m, "target_user", pet->target_user);
+    add_text(&m, "description", pet->description);
+    file[0] = '\0';
+    if (call("CREATE_PETITION", &m, &reply) < 0)
+        return -1;
+    if ((v = svcmsg_get(&reply, "bbs_post_file", NULL)))
+        strlcpy(file, v, file_sz);
+    svcmsg_free(&reply);
+    return 0;
+}
+
+int
+bofsvc_sign_petition(const char *user, const char *from, int32_t post_id,
+                     int support, const char *reason, int *listed)
+{
+    svcmsg_t m = request(user, from), reply;
+
+    svcmsg_add_int(&m, "post_id", post_id);
+    svcmsg_add_int(&m, "support", !!support);
+    add_text(&m, "reason", reason);
+    if (call("SIGN_PETITION", &m, &reply) < 0)
+        return -1;
+    *listed = svcmsg_get_int(&reply, "listed", 0) != 0;
+    svcmsg_free(&reply);
+    return 0;
+}
+
+int
+bofsvc_create_poll(const char *user, const char *from, const pollsvc_new_t *np,
+                   int64_t *id, int32_t *post_id)
+{
+    svcmsg_t m = request(user, from), reply;
+
+    add_text(&m, "community_name", np->board);
+    add_text(&m, "title", np->title);
+    svcmsg_add_int(&m, "close_at", np->close_at);
+    svcmsg_add_int(&m, "max_choices", np->max_choices);
+    svcmsg_add_int(&m, "private", !!np->is_private);
+    svcmsg_add_int(&m, "registered_before", np->registered_before);
+    svcmsg_add_int(&m, "min_login_days", np->min_login_days);
+    svcmsg_add_int(&m, "log_voter", !!np->log_voter);
+    svcmsg_add_int(&m, "log_ip", !!np->log_ip);
+    svcmsg_add_int(&m, "log_time", !!np->log_time);
+    svcmsg_add_int(&m, "log_choice", !!np->log_choice);
+    for (int i = 0; i < np->noptions; i++)
+        add_text(&m, "option", np->options[i]);
+    add_file_text(&m, "body", np->body, np->body_len);
+    if (call("CREATE_POLL", &m, &reply) < 0)
+        return -1;
+    *id = svcmsg_get_int(&reply, "poll_id", 0);
+    *post_id = svcmsg_get_int(&reply, "post_id", 0);
+    svcmsg_free(&reply);
+    return 0;
+}
+
+int
+bofsvc_vote_poll(const char *user, const char *from, int64_t id,
+                 const int64_t *choices, int nchoices, const char *comment)
+{
+    svcmsg_t m = request(user, from);
+
+    svcmsg_add_int(&m, "poll_id", id);
+    for (int i = 0; i < nchoices; i++)
+        svcmsg_add_int(&m, "choice", choices[i]);
+    add_text(&m, "comment", comment);
+    return call("VOTE_POLL", &m, NULL);
+}
+
+int
+bofsvc_close_poll(const char *user, const char *from, int64_t id)
+{
+    svcmsg_t m = request(user, from);
+
+    svcmsg_add_int(&m, "poll_id", id);
+    return call("CLOSE_POLL", &m, NULL);
+}
+
+int
+bofsvc_remove_poll(const char *user, const char *from, int64_t id,
+                   const char *reason)
+{
+    svcmsg_t m = request(user, from);
+
+    svcmsg_add_int(&m, "poll_id", id);
+    add_text(&m, "reason", reason);
+    return call("REMOVE_POLL", &m, NULL);
+}
+
+int
+bofsvc_remove_polls(const char *user, const char *from, const char *community,
+                    const char *reason)
+{
+    svcmsg_t m = request(user, from), reply;
+    int n;
+
+    add_text(&m, "community_name", community);
+    add_text(&m, "reason", reason);
+    if (call("REMOVE_POLLS", &m, &reply) < 0)
+        return -1;
+    n = svcmsg_get_int(&reply, "removed", 0);
+    svcmsg_free(&reply);
+    return n;
+}

@@ -297,6 +297,7 @@ int start_services()
         "gem",
         "readmark",
         "stash",
+        "bof",  // last: it calls the others
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(services); i++) {

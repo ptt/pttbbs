@@ -1,0 +1,73 @@
+/*
+ * bofsvc.h - the client of bof.svc (bof/server), which does what takes
+ * several steps (e.g. a post and its poll) once for mbbsd and the web.
+ *
+ * Texts are in the encoding of mbbsd. The calls return 0, or -1 and then
+ * bofsvc_last_error() is the name of the error (Lemmy's, or bbs_*) and
+ * bofsvc_last_message() why, for the user, if told ("" if not). They tell
+ * bof.svc who the user is: call them for the user logged in only.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef _BOFSVC_H_
+#define _BOFSVC_H_
+
+#include <stdint.h>
+
+#include "pollsvc.h"
+
+/* The name of the error when bof.svc does not answer. A write may have been
+ * done if it stopped answering in the middle. */
+#define BOFSVC_ERR_UNAVAILABLE "bbs_bof_unavailable"
+
+typedef struct bofsvc_petition_t {
+    const char *community;      /* the board to post it in */
+    /* activity, referendum, new_board, remove_board, add_bm, remove_bm,
+     * add_group_lead, remove_group_lead or new_group. */
+    const char *type;
+    /* By the type; NULL if not used. */
+    const char *topic;          /* the activity, question or group */
+    const char *board_name;
+    const char *board_title, *board_class, *moderators;     /* new_board */
+    const char *target_user;    /* remove_bm, remove_group_lead */
+    const char *description;    /* lines */
+} bofsvc_petition_t;
+
+/* Talks to bof.svc at path (NULL: the one of the site), e.g. in tests. */
+void bofsvc_set_socket(const char *path);
+
+const char *bofsvc_last_error(void);
+const char *bofsvc_last_message(void);
+
+/* Posts a petition by user (from: the address) and opens its signing. file
+ * gets the file name of the post. */
+int bofsvc_create_petition(const char *user, const char *from,
+                           const bofsvc_petition_t *petition,
+                           char *file, size_t file_sz);
+
+/* Signs the petition of a post, for or against; again: changes it. listed
+ * gets 0 if it is signed but the list in the post could not be written. */
+int bofsvc_sign_petition(const char *user, const char *from, int32_t post_id,
+                         int support, const char *reason, int *listed);
+
+/* Opens a poll as np says, records it in the modlog, and announces it in a
+ * post of the board: post_id, 0 if it could not be posted. The user must
+ * moderate the board. */
+int bofsvc_create_poll(const char *user, const char *from,
+                       const pollsvc_new_t *np, int64_t *id, int32_t *post_id);
+
+/* Votes, if the user may; the message says why not. */
+int bofsvc_vote_poll(const char *user, const char *from, int64_t id,
+                     const int64_t *choices, int nchoices, const char *comment);
+
+/* Closes a poll early, or cancels it, or all those of a board (returns how
+ * many), with the modlog. */
+int bofsvc_close_poll(const char *user, const char *from, int64_t id);
+int bofsvc_remove_poll(const char *user, const char *from, int64_t id,
+                       const char *reason);
+int bofsvc_remove_polls(const char *user, const char *from,
+                        const char *community, const char *reason);
+
+#endif
