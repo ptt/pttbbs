@@ -69,7 +69,9 @@ func (s *Server) verify2FA(id uint32, userid string, code []byte) bool {
 
 // SetTwoFA sets the 2FA mode of account id, with the new t if
 // not nil; mode 0 drops the secret. Its record and .otpauth get copies, and
-// the logins of the web, which did not ask the 2FA it has now, end.
+// the logins of the web, which did not ask the 2FA it has now, end; not for
+// a new t that is not on yet (mode 0), as who made it on the web is still to
+// turn it on.
 func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 	defer s.lockAccts(id)()
 	f, err := s.accountRec(id)
@@ -100,7 +102,10 @@ func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 	if err := s.accts.SetTwoFA(id, mode); err != nil {
 		log.Printf("[person.svc] u_2fa of #%d to its record: %v", id, err)
 	}
-	n, _ := s.sess.DeleteTokens(id)
+	n := 0
+	if mode != 0 || t == nil {
+		n, _ = s.sess.DeleteTokens(id)
+	}
 	log.Printf("[person.svc] SET_2FA %s #%d: %d%s, %d logins ended", f.UserID, id, mode,
 		map[bool]string{true: " (new secret)"}[t != nil], n)
 	return nil

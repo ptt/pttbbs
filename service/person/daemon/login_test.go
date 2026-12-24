@@ -435,9 +435,17 @@ func TestTransfer(t *testing.T) {
 
 func TestPendingTOTP(t *testing.T) {
 	s, f, _ := loginServer(t)
-	// A secret not on yet: not asked at login, but its codes check.
+	token, err := s.Login(Login{UserID: "alice", Password: "pw-alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A secret not on yet: not asked at login, but its codes check. Who made
+	// it stays logged in, to turn it on.
 	if err := s.SetTwoFA(1, 0, &store.TOTP{Secret: "PENDING"}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.Auth(token); err != nil {
+		t.Fatalf("logged out by a secret not on: %v", err)
 	}
 	if f.recs[1][28] != 0 || !f.totp["alice"] {
 		t.Fatal("copies")
@@ -450,6 +458,9 @@ func TestPendingTOTP(t *testing.T) {
 	}
 	if err := s.SetTwoFA(1, 1, nil); err != nil || f.recs[1][28] != 1 {
 		t.Fatalf("on: %v", err)
+	}
+	if _, err := s.Auth(token); err == nil {
+		t.Fatal("still logged in without 2FA")
 	}
 }
 
