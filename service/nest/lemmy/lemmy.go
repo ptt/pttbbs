@@ -108,6 +108,8 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetFollowedCommunities(r)
 		}
+	case "BBSGetReportCounts":
+		resp, err = s.BBSGetReportCounts()
 	default:
 		return nil, ErrUnknownMethod
 	}
@@ -838,6 +840,44 @@ func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
 	}
 	votesMap, _ := s.Storage.GetCommentVotes([]uint64{cm.ID}, model.PersonID(r.ViewerPersonID))
 	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votesMap[cm.ID])}, nil
+}
+
+// ReportCount is Lemmy's GetReportCountResponse of a community. BBS: the
+// reports against the rules of the site are apart, as moderators do not get
+// them.
+type ReportCount struct {
+	CommunityID           int64  `json:"community_id"`
+	BBSCommunityName      string `json:"bbs_community_name"`
+	PostReports           int    `json:"post_reports"`
+	CommentReports        int    `json:"comment_reports"`
+	BBSSitePostReports    int    `json:"bbs_site_post_reports,omitempty"`
+	BBSSiteCommentReports int    `json:"bbs_site_comment_reports,omitempty"`
+}
+
+type BBSReportCountsResponse struct {
+	Counts []ReportCount `json:"counts"`
+}
+
+// BBSGetReportCounts is Lemmy's GetReportCount for every community with
+// unresolved reports at once, for a gateway to share among its users
+// rather than ask for each moderator and board. The caller checks who may
+// see them.
+func (s *Service) BBSGetReportCounts() (*BBSReportCountsResponse, error) {
+	reg := s.Storage.Communities()
+	resp := &BBSReportCountsResponse{Counts: []ReportCount{}}
+	if reg == nil || reg.Moderation() == nil {
+		return resp, nil
+	}
+	list, err := reg.Moderation().ListOpenReports()
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range list {
+		if name := reg.Name(o.CommunityID); name != "" {
+			resp.Counts = append(resp.Counts, ReportCount{o.CommunityID, name, o.Posts, o.Comments, o.SitePosts, o.SiteComments})
+		}
+	}
+	return resp, nil
 }
 
 // PersonAggregates is Lemmy's person_aggregates.

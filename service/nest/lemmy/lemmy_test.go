@@ -193,6 +193,23 @@ func TestHandle(t *testing.T) {
 	}
 }
 
+func TestReportCounts(t *testing.T) {
+	e, s := openTest(t)
+	p := mustPost(t, e, "Board", "M.1000.A.001", "hello", 1000, 0)
+	want := `{"counts":[]}`
+	if out, err := s.Handle("BBSGetReportCounts", []byte(`{}`)); err != nil || string(out) != want {
+		t.Errorf("none = %s, %v", out, err)
+	}
+	r := &storage.Report{Type: storage.ReportPost, CommunityID: p.CommunityID, CreatorName: "a", PostFile: p.PostFile, Reason: "spam", Published: 1}
+	if err := e.Communities().Moderation().CreateReport(r, 3, 3600); err != nil {
+		t.Fatal(err)
+	}
+	want = fmt.Sprintf(`{"counts":[{"community_id":%d,"bbs_community_name":"Board","post_reports":1,"comment_reports":0}]}`, p.CommunityID)
+	if out, err := s.Handle("BBSGetReportCounts", nil); err != nil || string(out) != want {
+		t.Errorf("one = %s, %v", out, err)
+	}
+}
+
 // A gateway that checks who may read (bbs_all) is served hidden boards.
 func TestBBSAll(t *testing.T) {
 	e, s := openTest(t)

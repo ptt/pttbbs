@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -269,12 +270,21 @@ func TestReports(t *testing.T) {
 		t.Errorf("page: %+v", page)
 	}
 
+	counts, err := m.ListOpenReports()
+	if want := []OpenReports{{CommunityID: 1, Posts: 2, Comments: 1, SitePosts: 1}, {CommunityID: 2, SitePosts: 1}}; err != nil ||
+		!slices.Equal(counts, want) {
+		t.Errorf("ListOpenReports = %+v, %v", counts, err)
+	}
+
 	if _, err := m.ResolveReport(ReportPost, 1, 2, true, "mod"); !errors.Is(err, ErrReportNotFound) {
 		t.Errorf("resolve in another community: %v", err)
 	}
 	r, err := m.ResolveReport(ReportPost, 1, 1, true, "mod")
 	if err != nil || !r.Resolved || r.ResolverName != "mod" || r.Updated == 0 {
 		t.Errorf("ResolveReport = %+v, %v", r, err)
+	}
+	if counts, _ := m.ListOpenReports(); len(counts) != 2 || counts[0].Posts != 1 {
+		t.Errorf("ListOpenReports after resolving = %+v", counts)
 	}
 	open, unresolved, _ := m.ListReports(1, true, 0, 0)
 	if len(open) != 2 || unresolved != 2 {

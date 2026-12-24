@@ -870,6 +870,51 @@ func (m *ModerationStore) ListReports(communityID int64, unresolvedOnly bool, of
 	return out, unresolved, err
 }
 
+// OpenReports counts the unresolved reports of a community; the site's are
+// those that violate the rules of the site.
+type OpenReports struct {
+	CommunityID             int64
+	Posts, Comments         int
+	SitePosts, SiteComments int
+}
+
+// ListOpenReports returns every community that has unresolved reports.
+func (m *ModerationStore) ListOpenReports() ([]OpenReports, error) {
+	var out []OpenReports
+	var ferr error
+	err := m.each(key('U'), false, func(k, _ []byte) bool {
+		if len(k) != 1+3*8 {
+			return true
+		}
+		cid := int64(binary.BigEndian.Uint64(k[1:]))
+		typ, id := int(binary.BigEndian.Uint64(k[9:])), int64(binary.BigEndian.Uint64(k[17:]))
+		site, err := m.get(key('W', typ, id))
+		if err != nil {
+			ferr = err
+			return false
+		}
+		if len(out) == 0 || out[len(out)-1].CommunityID != cid {
+			out = append(out, OpenReports{CommunityID: cid})
+		}
+		o := &out[len(out)-1]
+		switch {
+		case typ == ReportPost && site != nil:
+			o.SitePosts++
+		case typ == ReportPost:
+			o.Posts++
+		case site != nil:
+			o.SiteComments++
+		default:
+			o.Comments++
+		}
+		return true
+	})
+	if err == nil {
+		err = ferr
+	}
+	return out, err
+}
+
 // Imported tells whether what (modlog, reports) of community was imported.
 func (m *ModerationStore) Imported(communityID int64, what string) (bool, error) {
 	v, err := m.get(key('X', communityID, what))
