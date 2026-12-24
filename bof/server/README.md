@@ -23,7 +23,8 @@ screens or the protocol. `mbbsd` calls it through
   thread-safe. That is fine at the pace people open polls, not for
   comments or the lists of boards.
 
-It grows a flow at a time, as mbbsd moves onto it. Now: petitions, polls.
+It grows a flow at a time, as mbbsd moves onto it. Now: petitions, polls,
+muting.
 
 ## Layout
 

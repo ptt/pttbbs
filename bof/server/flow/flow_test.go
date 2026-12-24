@@ -21,6 +21,7 @@ type bbs struct {
 	list     string
 	vote     VoteLimits
 	record   ModRecord
+	muted    int64
 	saves    []error // what SavePetitionList gives, in turn
 }
 

@@ -16,19 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
-## feat(bof): Do petitions and polls in bof.svc
+## feat(bof): Do petitions, polls and mutes in bof.svc
 
-**bof: 新增 `bof.svc`，連署與看板投票改由它處理：先啟動 `bof.svc`，再換 `mbbsd`**
+**bof: 新增 `bof.svc`，連署、看板投票與水桶改由它處理：先啟動 `bof.svc`，再換 `mbbsd`**
 
 跨好幾個 service 的流程集中在 `bof.svc`（`bof/server`），之後網頁也可以共用：連署的發文、開 poll、
-寫回名單（失敗時收回），看板投票的檢查、板務紀錄與公告。
+寫回名單（失敗時收回），看板投票的檢查、板務紀錄與公告，
+水桶的板務紀錄、個人紀錄與通知信。
 
 ```bash
 make install                 # bof.svc、bof.ctl、etc/bof.svc.conf
 bin/bof.svc                  # 之後 shmctl init 會啟動它
 ```
 
-> - `bof.svc` 或 poll.svc 停掉時，站上不能連署或投票，其他功能不受影響。
+> - `bof.svc` 或 poll.svc 停掉時，站上不能連署或投票；`bof.svc` 停掉時也不能設定或解除水桶
+>   （已設定的照常生效）。其他功能不受影響。
 > - 資料格式與 SHM 都沒有改變，bof-gateway 不受影響。
 
 ---

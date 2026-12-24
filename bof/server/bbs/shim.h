@@ -57,4 +57,13 @@ int shim_modlog(const char *user, const char *from, const char *board,
                 const char *action, const char *label, const char *value,
                 int beside, const char *reason);
 
+/* mute.c */
+int shim_muted_until(const char *person, const char *board, int64_t *until);
+/* until 0: no longer. action is for the modlog. */
+int shim_set_muted(const char *user, const char *from, const char *board,
+                   const char *person, int64_t until, const char *reason,
+                   const char *action);
+int shim_note_muted(const char *person, const char *line);
+int shim_notify(const char *person, const char *title, const char *body);
+
 #endif

@@ -70,4 +70,11 @@ int bofsvc_remove_poll(const char *user, const char *from, int64_t id,
 int bofsvc_remove_polls(const char *user, const char *from,
                         const char *community, const char *reason);
 
+/* Mutes person in a board for so many days, or (days 0) lets them write
+ * again: with the modlog, and a mail to them. notified gets 0 if they could
+ * not be told. */
+int bofsvc_mute(const char *user, const char *from, const char *community,
+                const char *person, int days, const char *reason,
+                int *notified);
+
 #endif

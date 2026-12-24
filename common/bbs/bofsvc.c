@@ -218,3 +218,22 @@ bofsvc_remove_polls(const char *user, const char *from, const char *community,
     svcmsg_free(&reply);
     return n;
 }
+
+int
+bofsvc_mute(const char *user, const char *from, const char *community,
+            const char *person, int days, const char *reason, int *notified)
+{
+    svcmsg_t m = request(user, from), reply;
+
+    add_text(&m, "community_name", community);
+    add_text(&m, "person_name", person);
+    svcmsg_add_int(&m, "ban", days > 0);
+    if (days > 0)
+        svcmsg_add_int(&m, "days", days);
+    add_text(&m, "reason", reason);
+    if (call("BAN_FROM_COMMUNITY", &m, &reply) < 0)
+        return -1;
+    *notified = svcmsg_get_int(&reply, "notified", 0) != 0;
+    svcmsg_free(&reply);
+    return 0;
+}

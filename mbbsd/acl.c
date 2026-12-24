@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bofsvc.h"
 #include <inttypes.h>
 
 // Access Control List
@@ -111,17 +112,19 @@ is_muted_by_board(const char *board) {
     return is_user_muted_by_board(cuser.userid, board);
 }
 
-// Mutes (or, with expire 0, unmutes) user in board through bof (Lemmy's
-// BanFromCommunity), which also writes log in the modlog.
-int
-mute_user_for_board(const char *user, const char *board, time_t expire,
-                    const char *reason, const bof_modlog_t *log) {
-    bof_actor_t me = mbbsd_actor(board, false);
-    bof_ban_from_community_t req = {
-        .community = board, .person = { .name = user }, .ban = expire != 0,
-        .expires = (int64_t)expire, .reason = reason, .bbs_modlog = log,
-    };
-    return bof_ban_from_community(&me, &req) == BOF_OK;
+static void
+mute_failed(const char *what)
+{
+    const char *err = bofsvc_last_error();
+
+    if (strcmp(err, BOFSVC_ERR_UNAVAILABLE) == 0)
+        vmsgf("%s，系統暫時無法使用，請稍後再試。", what);
+    else if (strcmp(err, "bbs_already_muted") == 0)
+        vmsgf("%s，使用者已在禁言名單。", what);
+    else if (strcmp(err, "bbs_not_muted") == 0)
+        vmsgf("%s，使用者未在禁言名單。", what);
+    else
+        vmsgf("%s (%s %s)", what, err, bofsvc_last_message());
 }
 
 static time_t
@@ -152,12 +155,11 @@ static int
 ui_mute_user_for_board(const char *uid, const char *board) {
     time_t expire = time4_to_time(now);
     int y;
-    int result;
+    int notified;
     char ans[3];
     char reason[STRLEN];
     char datebuf[STRLEN];
     int days = 0;
-    AUTO_HOMEFILE(user_history_log, uid, FN_USER_MUTED_HISTORY);
 
     y = vgety();
     if ((expire = is_user_muted_by_board(uid, board))) {
@@ -243,61 +245,22 @@ ui_mute_user_for_board(const char *uid, const char *board) {
         return -1;
     }
 
-    result = mute_user_for_board(uid, board, expire, reason, &log);
-    AUTO_STR(msg_board, ANSI_COLOR(1) ANSI_COLOR(33) "%s" ANSI_RESET "看板",
-             board);
-    AUTO_STR(msg_tail,
-              " 暫停 " ANSI_COLOR(1;31) "%s" ANSI_RESET
-              " 發言，期限為 %s\n  理由: %s\n",
-              uid, datebuf, reason);
-    if (result) {
-        mkuserdir(uid);
-        log_filef(user_history_log, "%s%s", msg_board, msg_tail);
+    if (bofsvc_mute(cuser.userid, fromhost, board, uid, days, reason,
+                    &notified) < 0) {
+        mute_failed("加入禁言名單失敗");
+        return -1;
     }
-    if (result) {
-        char anti_pettifogger[] =
-            "請注意，\n"
-            ANSI_COLOR(1;31) "您目前使用的網站服務乃本站無償提供,\n"
-            "本站可隨時停止對您提供本站的免費服務.\n" ANSI_RESET
-            "\n"
-            "依照您過去已親自同意之使用者條款,"
-            "您已同意本站板主基於管理之考量,\n"
-            "得將您之帳號設定停止看板服務(水桶或暫停發言)、\n"
-            "刪除您發表之特定文章,\n"
-            "以及退回您發表之特定文章。\n"
-            "\n"
-            "此乃本站與您之民事關係,\n"
-            "水桶或暫停發言設定、刪文設定、退文設定等,\n"
-            ANSI_COLOR(1;31)
-            "乃本站依民事契約終止部分原先無償提供予您之服務,\n"
-            ANSI_RESET
-            "板主所為此類設定非為無權或無故,\n"
-            "應無由成立刑法妨礙電腦使用罪、公然侮辱罪、誹謗罪。\n"
-            "\n"
-            "請勿濫行提告。\n";
-        AUTO_STR(xtitle, "%s 看板暫停發言通知", board);
-        AUTO_STR(xmsg, "%s 看板已暫時停止讓您發表意見。\n"
-                 "開始時間: %s (期限 %s，此為執行時間，非原始犯規時間)\n"
-                 "原因: %s\n"
-                 "其它資訊請洽該看板板規與公告。\n\n%s",
-                 board, Cdatelite4(&now), datebuf,
-                 reason, anti_pettifogger);
-        mail_send_text(uid,  xtitle,  xmsg,  "[系統通知]");
-        sendalert(uid, ALERT_NEW_MAIL);
-    }
-    invalid_board_permission_cache(board);
-    // Last: a dropped connection at this prompt must not skip the above.
-    vmsg(result ? "已將使用者加入禁言名單" : "失敗，請向站長報告");
+    vmsg(notified ? "已將使用者加入禁言名單" :
+         "已將使用者加入禁言名單，但通知信未能寄出");
     return 0;
 }
 
 static int
 ui_unmute_user_for_board(const char *uid, const char *board) {
     time_t expire;
-    int y;
+    int y, notified;
     char ans[3];
     char reason[STRLEN];
-    AUTO_HOMEFILE(user_history_log, uid, FN_USER_MUTED_HISTORY);
 
     y = vgety();
     if (!(expire = is_user_muted_by_board(uid, board))) {
@@ -328,30 +291,13 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
         return -1;
     }
 
-    if (!mute_user_for_board(uid, board, 0, reason, &log)) {
-        vmsg(bof_fail_msg("解除失敗，請稍後再試。"));
+    if (bofsvc_mute(cuser.userid, fromhost, board, uid, 0, reason,
+                    &notified) < 0) {
+        mute_failed("解除失敗");
         return -1;
     }
-    AUTO_STR(msg_board, ANSI_COLOR(1) ANSI_COLOR(33) "%s" ANSI_RESET "看板",
-             board);
-    AUTO_STR(msg_tail,
-              " 解除 " ANSI_COLOR(1;32) "%s" ANSI_RESET
-              " 的禁言限制 (距原期限尚有 %d 天)\n  理由: %s\n",
-              uid, time4_days_remaining(expire, now), reason);
-    mkuserdir(uid);
-    log_filef(user_history_log, "%s%s", msg_board, msg_tail);
-    AUTO_STR(xtitle, "%s 看板提前解除禁言通知", board);
-    AUTO_STR(xmsg, "%s 看板已提前解除對您的禁言限制。\n"
-             "解除時間: %s (距原期限尚有 %d 天)\n"
-             "原因: %s\n\n"
-             "最晚於您重新上站後生效。\n",
-             board, Cdatelite4(&now), time4_days_remaining(expire, now),
-             reason);
-    mail_send_text(uid, xtitle, xmsg, "[系統通知]");
-    sendalert(uid, ALERT_NEW_MAIL);
-    invalid_board_permission_cache(board);
-    // Last: a dropped connection at this prompt must not skip the above.
-    vmsg("使用者的禁言限制已解除，最晚至該使用者重新上站後生效");
+    vmsg(notified ? "使用者的禁言限制已解除，最晚至該使用者重新上站後生效" :
+         "使用者的禁言限制已解除，但通知信未能寄出");
     return 0;
 }
 

@@ -63,8 +63,6 @@ void gem_tmp_release(const char *path);
 /* acl */
 time_t is_user_muted_by_board(const char *user, const char *board);
 time_t is_muted_by_board(const char *board);
-int mute_user_for_board(const char *user, const char *board, time_t expire,
-                        const char *reason, const struct bof_modlog_t *log);
 int edit_muted_list_for_board(const char *board);
 int edit_user_acl_for_board(const char *uid, const char *board);
 /* Modlog (ºÞ²z¬ö¿ý): see docs/modlog.md */
