@@ -267,4 +267,12 @@ func TestServerModeration(t *testing.T) {
 	if resp, _ := ipc("CREATE_POST_REPORT Test "+p.PostFile+" dave 0 0 7 8 5 3600 0 0", "t", "r", ""); !strings.HasPrefix(resp, "ERR bbs_community_locked") {
 		t.Errorf("report into a locked board = %q", resp)
 	}
+
+	// Without a role, the account is still only for the audit.
+	ipc("BBS_CREATE_MODLOG Test mod_remove_post "+p.PostFile+" 0 77 0", "mod1", "", "", "remove post", "r", "pub\n", "audit\n", "5.6.7.8")
+	for audit, want := range map[string]string{"0": "\t0\t\t管理人員\t", "1": "\t77\tmod1\t\t"} {
+		if resp, body := ipc("GET_MODLOG Test mod_remove_post 0 - 0 0 0 1 " + audit); resp != "OK 1" || !strings.Contains(body, want) {
+			t.Errorf("GET_MODLOG without a role, audit %s = %q, %q, want %q", audit, resp, body, want)
+		}
+	}
 }

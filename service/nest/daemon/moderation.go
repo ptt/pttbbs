@@ -252,8 +252,8 @@ func (s *Server) handleRenderModlog(conn net.Conn, parts []string) {
 //	expires
 //
 // texts escaped as escapeLines does. Without audit (who did it and from
-// where, for moderators), audit_text and from are empty, and so is the mod
-// where the record shows a role (Lemmy's hide_modlog_mod_names).
+// where, for moderators), audit_text and from are empty, and so is the mod:
+// only the role is given (Lemmy's hide_modlog_mod_names).
 func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
 	if len(parts) < 10 {
 		conn.Write([]byte("ERR invalid arguments for GET_MODLOG\n"))
@@ -286,9 +286,12 @@ func (s *Server) handleGetModlog(conn net.Conn, parts []string) {
 	for _, e := range list {
 		if !audit {
 			e.AuditText, e.From = "", ""
-			if e.ModRole != "" {
-				e.ModPersonName, e.ModPersonID = "", 0
+			// Some records of the web have no role: they must not tell the
+			// account instead.
+			if e.ModRole == "" && (e.ModPersonName != "" || e.ModPersonID != 0) {
+				e.ModRole = "管理人員"
 			}
+			e.ModPersonName, e.ModPersonID = "", 0
 		}
 		fmt.Fprintf(&b, "%d\t%s\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%d\n",
 			e.ID, tsvField(e.Kind), e.Published, tsvField(s.storage.Communities().Name(e.CommunityID)),
