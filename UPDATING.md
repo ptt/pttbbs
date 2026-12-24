@@ -16,6 +16,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(bof): Let moderators set more of their boards
+
+**板主現在可以設定：回應文章、自刪文章、非看板會員發文、冷靜模式**
+
+原本限站長、群組長或警察。改了都會記在看板管理紀錄。非板主的警察、群組長與站長設定冷靜模式時，
+仍要填理由並公告。
+
+> - `ALLOW_BM_SET_NOSELFDELPOST` 已沒有作用（一律開放），可從 `pttbbs.conf` 移除。
+>   bof-gateway 還會看它，更新 bof-gateway 之前請先留著。
+> - 評分關閉時不能設定噓文；以前打開噓文會連帶打開評分。
+> - 資料格式與 SHM 都沒有改變。
+
+---
 ## feat(bof): Do petitions, polls, mutes and moderators in bof.svc
 
 **bof: 新增 `bof.svc`，連署、看板投票、水桶與板主名單改由它處理：先啟動 `bof.svc`，再換 `mbbsd`**

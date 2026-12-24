@@ -6,7 +6,7 @@ include $(SRCROOT)/pttbbs.mk
 # rules), the files of a BBS (files/) and the files backend (fs/).
 
 CORE_SRCS:=	accounts.c bof.c mail.c modlog.c people.c policy.c readmarks.c \
-		storage.c
+		settings.c storage.c
 FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
 		files/record.c files/timecap.c
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \

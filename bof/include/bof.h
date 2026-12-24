@@ -559,6 +559,42 @@ typedef struct bof_edit_community_t {
 bof_error_t bof_edit_community(const bof_actor_t *actor,
                                const bof_edit_community_t *req);
 
+/* BBS: the settings of a board that its moderators change: its title, the
+ * limits of petitions, and the BRD_* below (bof_bbs_get_setting()). Only
+ * what is asked changes, of the board as it is now, and each change is
+ * noted in the modlog by the role of actor. Nothing is noted if nothing
+ * changed. That a moderator who asks for BRD_OVER18 is an adult is for the
+ * user interface to check. Errors: couldnt_find_community,
+ * not_a_moderator, invalid_body_field, bbs_not_allowed (downvotes while
+ * bof_bbs_may_set_downvote() is false), couldnt_update_community. */
+typedef struct bof_bbs_edit_settings_t {
+    int bbs_board_id;
+    const char *title;                  /* NULL: as it is, as those below */
+    uint32_t bbs_attr_on, bbs_attr_off; /* BRD_* to set, and to clear */
+    const int *petition_limit_logins;   /* 0 to 2550, in tens; 0: none */
+    const int *petition_limit_badpost;  /* at most: 0 to 255; 255: none */
+} bof_bbs_edit_settings_t;
+
+bof_error_t bof_bbs_edit_settings(const bof_actor_t *actor,
+                                  const bof_bbs_edit_settings_t *req);
+
+/* What the modlog and the user interface call a setting, and its values. */
+typedef struct bof_bbs_setting_t {
+    uint32_t bbs_attr;                  /* a BRD_* */
+    const char *label, *on, *off;
+} bof_bbs_setting_t;
+#define BOF_BBS_LABEL_TITLE           "看板標題(敘述)"
+#define BOF_BBS_LABEL_PETITION_LIMITS "預設連署限制 (登入/退文)"
+
+/* The setting for attr, or NULL if it is not one of them. */
+const bof_bbs_setting_t *bof_bbs_get_setting(uint32_t attr);
+/* Whether a board of these BRD_* takes votes at all, or else its downvotes
+ * can not be set. */
+int bof_bbs_may_set_downvote(uint32_t attr);
+/* The limits of petitions of a board, in words. Returns buf. */
+char *bof_bbs_petition_limits(const struct boardheader_t *bh, char *buf,
+                              size_t sz);
+
 /* Lemmy's CreateCommunity: as bof_edit_community(), into a free slot the
  * caller chose (bbs_board_id), or with bbs_board_id 0 into a new slot after
  * the last; *out gets the slot. */

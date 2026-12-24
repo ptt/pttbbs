@@ -254,6 +254,129 @@ test_texts_kept(void)
     EXPECT_STR(rec.title, stored);
 }
 
+// The public modlog of a board, to free().
+static char *
+modlog_of(const char *board)
+{
+    char path[PATHLEN], *all = calloc(1, 8192);
+    FILE *fp;
+
+    bof_get_modlog_path(board, 0, path, sizeof(path));
+    if ((fp = fopen(path, "r"))) {
+        if (fread(all, 1, 8191, fp) == 0)
+            all[0] = '\0';
+        fclose(fp);
+    }
+    unlink(path);
+    return all;
+}
+
+static int
+lines_of(const char *board)
+{
+    char *all = modlog_of(board);
+    int n = 0;
+
+    for (char *p = all; (p = strstr(p, "=>")); p++)
+        n++;
+    free(all);
+    return n;
+}
+
+static void
+test_edit_settings(void)
+{
+    boardheader_t bh = { 0 };
+    bof_create_community_t cr = { .bbs_header = &bh };
+    bof_create_community_response_t res;
+    bof_person_t mod = { .name = "mod", .id = 9, .bbs_local_user = 9,
+                         .bbs_perms = PERM_BASIC | PERM_ACCEPTED };
+    bof_person_t other = mod;
+    bof_actor_t a = { .name = "mod", .bbs_person = &mod, .bbs_role = "R" };
+    bof_actor_t b = { .name = "other", .bbs_person = &other };
+    bof_bbs_edit_settings_t req = { 0 };
+    int logins = 25, badpost = 3;
+    char buf[80];
+
+    other.id = 10;
+    strlcpy(other.name, "other", sizeof(other.name));
+    strlcpy(bh.brdname, "Settings", sizeof(bh.brdname));
+    strlcpy(bh.desc, "before", sizeof(bh.desc));
+    bh.moderators[0].unum = (int)(PERSON_TAG | 9);
+    mkdir("boards", 0755);
+    mkdir("boards/S", 0755);
+    make_board("Settings");
+    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
+    int bid = req.bbs_board_id = res.bbs_board_id;
+
+    // Only its moderators, and only these flags.
+    req.bbs_attr_on = BRD_NOREPLY;
+    EXPECT_INT(bof_bbs_edit_settings(&b, &req), BOF_ERR_NOT_A_MODERATOR);
+    req.bbs_attr_on = BRD_ANONYMOUS;
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+    req.bbs_attr_on = req.bbs_attr_off = BRD_NOREPLY;
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+    EXPECT_INT(slot(bid)->brdattr, 0);
+    EXPECT_INT(lines_of("Settings"), 0);
+
+    // What others changed meanwhile stays; the same again is not noted.
+    req.bbs_attr_off = 0;
+    getbcache(bid)->npolls = 2;
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_INT(slot(bid)->brdattr, BRD_NOREPLY);
+    EXPECT_INT(slot(bid)->npolls, 2);
+    EXPECT_INT(lines_of("Settings"), 1);
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_INT(lines_of("Settings"), 0);
+
+    // Hidden boards hide their posts.
+    req.bbs_attr_on = BRD_HIDE;
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_INT(slot(bid)->brdattr, BRD_NOREPLY | BRD_HIDE | BRD_POSTMASK);
+    EXPECT_INT(lines_of("Settings"), 1);
+    req.bbs_attr_on = 0;
+    req.bbs_attr_off = BRD_HIDE | BRD_NOREPLY;
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_INT(slot(bid)->brdattr, 0);
+    EXPECT_INT(lines_of("Settings"), 2);
+
+    // Downvotes need rating (or comments).
+    uint32_t votes = IS_ENABLED(CONFIG_RATING) ? BRD_SCORE : 0;
+    req.bbs_attr_off = 0;
+    req.bbs_attr_on = BRD_NO_DOWNVOTE;
+    if (votes) {
+        EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_BBS_NOT_ALLOWED);
+        EXPECT_INT(slot(bid)->brdattr, 0);
+    }
+    req.bbs_attr_on |= votes;
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_INT(slot(bid)->brdattr, votes | BRD_NO_DOWNVOTE);
+    EXPECT_INT(lines_of("Settings"), votes ? 2 : 1);
+
+    // The title and the limits.
+    memset(&req, 0, sizeof(req));
+    req.bbs_board_id = bid;
+    req.title = "";
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+    req.title = "12345678901234567890123456789012345678901x";
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+    req.title = "\x1b[31mnew\ntitle";
+    req.petition_limit_logins = &logins;
+    req.petition_limit_badpost = &badpost;
+    EXPECT_OK(bof_bbs_edit_settings(&a, &req));
+    EXPECT_STR(slot(bid)->desc, "new title");
+    EXPECT_INT(slot(bid)->petition_limit_logins, 2);
+    EXPECT_INT(slot(bid)->petition_limit_badpost, 252);
+    char *log = modlog_of("Settings");
+    EXPECT(strstr(log, "before => new title") != NULL);
+    bof_bbs_petition_limits(slot(bid), buf, sizeof(buf));
+    EXPECT(strstr(log, mb_to_storage(buf, buf, sizeof(buf))) != NULL);
+    EXPECT(strstr(log, " R ") != NULL);
+    free(log);
+    logins = 2551;
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+}
+
 static void
 test_remove_moderator(void)
 {
@@ -579,6 +702,7 @@ main(void)
     RUN(test_rebuild_and_checks);
     RUN(test_board_links);
     RUN(test_texts_kept);
+    RUN(test_edit_settings);
 
     free(SHM);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
