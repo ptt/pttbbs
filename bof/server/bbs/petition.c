@@ -60,7 +60,8 @@ shim_create_petition_post(const char *user, const char *from, const char *board,
 
     if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
         return err;
-    return shim_system_post(&x, FILE_PETITION, title, body, file, sz);
+    return shim_system_post(&x, x.person.name, FILE_PETITION, title, body,
+                            file, sz);
 }
 
 // Lemmy's DeletePost, by the rules of mbbsd's del_post() for authors.

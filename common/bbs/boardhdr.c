@@ -78,13 +78,14 @@ boardheader_to_store(boardheader_t *bh, const boardheader_t *old)
 int
 modify_boardheader(const boardheader_t *bh, int bid)
 {
-    return modify_boardheader_title(bh, bid, NULL);
+    return modify_boardheader_texts(bh, bid, NULL, NULL);
 }
 
-/* title (if not NULL): the whole description, which bh->desc may not hold
- * in UTF-8. */
+/* title and notes (if not NULL): the whole description and notes for the
+ * moderators, which bh may not hold in UTF-8. */
 int
-modify_boardheader_title(const boardheader_t *bh, int bid, const char *title)
+modify_boardheader_texts(const boardheader_t *bh, int bid, const char *title,
+                         const char *notes)
 {
     if (!bh || bid < 1 || bid > MAX_BOARD)
         return -1;
@@ -92,6 +93,9 @@ modify_boardheader_title(const boardheader_t *bh, int bid, const char *title)
     boardheader_to_store(&s_bh, getbcache(bid));
     if (title)
         mb_to_storage(title, s_bh.desc, sizeof(s_bh.desc));
+    if (notes)
+        mb_to_storage(notes, s_bh.moderator_notes,
+                      sizeof(s_bh.moderator_notes));
     int ret = substitute_record(FN_BOARD, &s_bh, sizeof(boardheader_t), bid);
     if (ret == 0) {
         boardheader_t *cache_bh = getbcache(bid);

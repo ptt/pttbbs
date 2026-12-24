@@ -77,4 +77,12 @@ int bofsvc_mute(const char *user, const char *from, const char *community,
                 const char *person, int days, const char *reason,
                 int *notified);
 
+/* Sets who moderates a board (n userids, in place of those it has) and the
+ * notes shown with them (NULL: as they are), with the modlog. Those who lack
+ * the permission of moderators get it. The user must run the board: an
+ * admin, or an operator of its groups. */
+int bofsvc_set_moderators(const char *user, const char *from,
+                          const char *community, const char *const *persons,
+                          int n, const char *notes);
+
 #endif

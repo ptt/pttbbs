@@ -75,6 +75,7 @@ type BBS interface {
 	petitionBBS
 	pollBBS
 	muteBBS
+	moderatorsBBS
 }
 
 // Polls is poll.svc, for polls and petitions.

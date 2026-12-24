@@ -22,6 +22,8 @@ type bbs struct {
 	vote     VoteLimits
 	record   ModRecord
 	muted    int64
+	staff    []uint64
+	changes  []Change
 	saves    []error // what SavePetitionList gives, in turn
 }
 
@@ -47,7 +49,7 @@ func (b *bbs) Person(name string) (Person, error) {
 	if name == "nobody" {
 		return Person{}, errors.New("couldnt_find_person")
 	}
-	return Person{Name: name, ID: 7}, nil
+	return Person{Name: name, ID: 7 + uint64(len(name)) + 100*uint64(name[0]-'a')}, nil
 }
 func (b *bbs) SavePetitionList(_ Actor, _ int32, list string) error {
 	b.list = list
@@ -142,7 +144,7 @@ func TestCreatePetition(t *testing.T) {
 	if b.title != "[活動連署] t x" || !strings.Contains(b.body, "a\n ----------b\n") {
 		t.Errorf("%q %q", b.title, b.body)
 	}
-	if m := p.made; m.PostID != 11 || m.CreatorID != 7 || m.CommunityID != 5 || m.Kind != "petition" ||
+	if m := p.made; m.PostID != 11 || m.CreatorID != 10 || m.CommunityID != 5 || m.Kind != "petition" ||
 		m.MinLoginDays != 20 || m.MaxBadpost != 3 || len(m.Options) != 2 || m.CloseAt <= now() {
 		t.Errorf("%+v", m)
 	}

@@ -50,7 +50,7 @@ shim_create_announcement(const char *user, const char *from, const char *board,
 
     if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
         return err;
-    return shim_system_post(&x, 0, title, body, file, sz);
+    return shim_system_post(&x, x.person.name, 0, title, body, file, sz);
 }
 
 int

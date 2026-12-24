@@ -80,7 +80,8 @@ role_in(const bof_person_t *p, const bof_community_t *c)
 }
 
 int
-shim_enter(shim_ctx_t *x, const char *user, const char *from, const char *board)
+shim_enter_any(shim_ctx_t *x, const char *user, const char *from,
+               const char *board)
 {
     int err;
 
@@ -93,11 +94,18 @@ shim_enter(shim_ctx_t *x, const char *user, const char *from, const char *board)
         .person_id = x->person.id, .name = x->person.name, .from = from,
         .bbs_local_user = x->person.bbs_local_user, .bbs_person = &x->person,
     };
-    if ((err = bof_get_community(board, &x->board)) != BOF_OK ||
-        (err = readable(&x->person, &x->board)) != BOF_OK)
+    if ((err = bof_get_community(board, &x->board)) != BOF_OK)
         return err;
     x->actor.bbs_role = role_in(&x->person, &x->board);
     return BOF_OK;
+}
+
+int
+shim_enter(shim_ctx_t *x, const char *user, const char *from, const char *board)
+{
+    int err = shim_enter_any(x, user, from, board);
+
+    return err == BOF_OK ? readable(&x->person, &x->board) : err;
 }
 
 int
@@ -160,8 +168,9 @@ shim_post_id(const char *board, const char *file, int32_t *id)
 }
 
 int
-shim_system_post(shim_ctx_t *x, uint16_t modes, const char *title,
-                 const char *body, char *file, size_t sz_file)
+shim_system_post(shim_ctx_t *x, const char *owner, uint16_t modes,
+                 const char *title, const char *body, char *file,
+                 size_t sz_file)
 {
     fileheader_t fh, listed;
     char dir[PATHLEN], *stored;
@@ -171,7 +180,7 @@ shim_system_post(shim_ctx_t *x, uint16_t modes, const char *title,
     if (!title || !*title)
         return BOF_ERR_INVALID_BODY_FIELD;
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.owner, x->person.name, sizeof(fh.owner));
+    strlcpy(fh.owner, owner, sizeof(fh.owner));
     strlcpy(fh.title, title, sizeof(fh.title));
     fh.filemode |= modes;
     setbfile(dir, x->board.name, FN_DIR);

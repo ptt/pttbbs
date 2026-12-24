@@ -17,9 +17,10 @@
 
 // Writes the header of slot bid into .BRD and the board cache.
 static bof_error_t
-write_header(int bid, const boardheader_t *bh, const char *title)
+write_header(int bid, const boardheader_t *bh, const char *title,
+             const char *notes)
 {
-    if (modify_boardheader_title(bh, bid, title) != 0)
+    if (modify_boardheader_texts(bh, bid, title, notes) != 0)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     return BOF_OK;
 }
@@ -28,7 +29,8 @@ bof_error_t
 bof_fs_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                       const bof_edit_community_t *req)
 {
-    return write_header(req->bbs_board_id, req->bbs_header, req->title);
+    return write_header(req->bbs_board_id, req->bbs_header, req->title,
+                        req->bbs_moderator_notes);
 }
 
 bof_error_t
@@ -41,7 +43,7 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
     int bid = req->bbs_board_id;
 
     if (bid > 0) {
-        bof_error_t err = write_header(bid, req->bbs_header, req->title);
+        bof_error_t err = write_header(bid, req->bbs_header, req->title, NULL);
         if (err == BOF_OK && out)
             out->bbs_board_id = bid;
         return err;

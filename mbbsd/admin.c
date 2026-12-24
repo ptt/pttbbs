@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bofsvc.h"
 #include "ipc.h"
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -1169,34 +1170,22 @@ m_mod_board(char *bname)
 		assert(0<=bid-1 && bid-1<MAX_BOARD);
 		if (!mod_board_still_allowed(bid, &bh, MODE_GROUP_OP))
 		    break;
-		// The board may have moved meanwhile; the editor does not change
-		// its group.
-		newbh.gid = getbcache(bid)->gid;
-		memcpy(newbh.bottom, getbcache(bid)->bottom, sizeof(newbh.bottom));
-		save_board_header(bid, &newbh);
-		sort_bcache();
+		char names[MAX_BMs][IDLEN + 1];
+		const char *persons[MAX_BMs];
+		int n = 0;
+		for (int m = 0; m < MAX_BMs; m++)
+		    if (user_name(&newbh.moderators[m], names[n],
+				  sizeof(names[n])) == 0 && names[n][0]) {
+			persons[n] = names[n];
+			n++;
+		    }
+		if (bofsvc_set_moderators(cuser.userid, fromhost, bname,
+					  persons, n, newbh.moderator_notes) < 0) {
+		    vmsgf("板主名單未更新: %s %s", bofsvc_last_error(),
+			  bofsvc_last_message());
+		    break;
+		}
 		log_usies("SetBoard", newbh.brdname);
-
-		char bm_buf1[BOARD_MODERATORS_FORMAT_SIZE];
-		char bm_buf2[BOARD_MODERATORS_FORMAT_SIZE];
-		board_format_moderators(&bh, bm_buf1, sizeof(bm_buf1));
-		board_format_moderators(&newbh, bm_buf2, sizeof(bm_buf2));
-		bof_modlog_t log;
-		bof_modlog_init(&log, "修改板主名單");
-		bool bm_changed = strcmp(bm_buf1, bm_buf2) != 0;
-		bool notes_changed = strcmp(bh.moderator_notes,
-					    newbh.moderator_notes) != 0;
-		// One change may fit on the first line.
-		void (*change)(bof_modlog_t *, const char *, const char *,
-			       const char *) = (bm_changed && notes_changed) ?
-		    bof_modlog_add_change : bof_modlog_set_change;
-		if (bm_changed)
-		    change(&log, "板主", bm_buf1, bm_buf2);
-		if (notes_changed)
-		    change(&log, "彩蛋", bh.moderator_notes,
-			   newbh.moderator_notes);
-		modlog(newbh.brdname, NULL, &log);
-		board_enable_moderator_perms(&newbh);
 		vmsg("板主名單已更新完畢");
 	    }
 	}

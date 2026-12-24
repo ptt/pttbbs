@@ -19,6 +19,9 @@ typedef struct shim_ctx_t {
     bof_community_t board;
 } shim_ctx_t;
 
+/* The same for any board, or group of boards: check what they may do. */
+int shim_enter_any(shim_ctx_t *x, const char *user, const char *from,
+                   const char *board);
 int shim_enter(shim_ctx_t *x, const char *user, const char *from,
                const char *board);
 /* The same, by a post; ref is to it, with its record in fh. */
@@ -28,7 +31,8 @@ int shim_enter_post(shim_ctx_t *x, const char *user, const char *from,
 /* A post that the BBS makes for the person, whom the caller checked: with
  * the person as the actor's, BoF would go by the rules for users and drop
  * the modes. */
-int shim_system_post(shim_ctx_t *x, uint16_t modes, const char *title,
-                     const char *body, char *file, size_t sz);
+int shim_system_post(shim_ctx_t *x, const char *owner, uint16_t modes,
+                     const char *title, const char *body, char *file,
+                     size_t sz);
 
 #endif

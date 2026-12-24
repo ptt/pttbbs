@@ -66,4 +66,21 @@ int shim_set_muted(const char *user, const char *from, const char *board,
 int shim_note_muted(const char *person, const char *line);
 int shim_notify(const char *person, const char *title, const char *body);
 
+/* moderators.c */
+typedef struct shim_staff_t {
+    char board[16];
+    char moderators[4][16];
+    int nmoderators;
+    char notes[64];
+} shim_staff_t;
+
+int shim_staff(const char *user, const char *board, shim_staff_t *out);
+int shim_set_staff(const char *user, const char *from, const char *board,
+                   const uint64_t *persons, int npersons, const char *notes);
+int shim_grant_moderator(const char *user, const char *from, const char *board,
+                         const char *person, int *granted);
+/* changes: n times a label, what it was and what it is. */
+int shim_modlog_changes(const char *user, const char *from, const char *board,
+                        const char *action, char **changes, int n);
+
 #endif

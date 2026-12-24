@@ -237,3 +237,16 @@ bofsvc_mute(const char *user, const char *from, const char *community,
     svcmsg_free(&reply);
     return 0;
 }
+
+int
+bofsvc_set_moderators(const char *user, const char *from, const char *community,
+                      const char *const *persons, int n, const char *notes)
+{
+    svcmsg_t m = request(user, from);
+
+    add_text(&m, "community_name", community);
+    for (int i = 0; i < n; i++)
+        add_text(&m, "person_name", persons[i]);
+    add_text(&m, "bbs_moderator_notes", notes);
+    return call("BBS_SET_MODERATORS", &m, NULL);
+}

@@ -553,6 +553,7 @@ typedef struct bof_edit_community_t {
     const struct boardheader_t *bbs_header;
     const char *title;      /* overrides bbs_header->desc, whose room is cut
                              * short in UTF-8; NULL: as in bbs_header */
+    const char *bbs_moderator_notes;    /* the same, for its notes */
 } bof_edit_community_t;
 
 bof_error_t bof_edit_community(const bof_actor_t *actor,
