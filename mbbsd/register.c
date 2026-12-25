@@ -35,7 +35,6 @@ typedef struct {
 #define FN_REJECT_STR_ADDR "etc/reg_reject_str.addr"
 #define FN_REJECT_STR_CAREER "etc/reg_reject_str.career"
 
-#define FN_NO_REG "NO_REG"
 
 // #define DBG_DISABLE_CHECK	// disable all input checks
 // #define DBG_DRYRUN	// Dry-run test (mainly for RegForm2)
@@ -106,14 +105,6 @@ strlen_without_space(const char *s)
     return i;
 }
 
-
-int
-reserved_user_id(const char *userid)
-{
-    if (file_exist_entry(FN_CONF_RESERVED_ID, userid))
-       return 1;
-    return 0;
-}
 
 int
 bad_user_id(const char *userid)
@@ -231,6 +222,27 @@ getfield(int line, const char *info, const char *notes_fn, const char *desc, cha
 }
 
 
+// Says why there is no new account, and leaves.
+static void
+new_account_failed(bof_error_t err)
+{
+    if (err == BOF_ERR_USER_ALREADY_EXISTS)
+	vmsg("手腳不夠快，別人已經搶走了！");
+    else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
+	vmsg("今日註冊人數已達上限，請明天再試。");
+    else if (err == BOF_ERR_EMAIL_ALREADY_EXISTS ||
+	     err == BOF_ERR_BBS_EMAIL_BLOCKED)
+	vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
+    else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
+	vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
+    else if (err == BOF_ERR_COULDNT_UPDATE_USER)
+	vmsg("抱歉，系統出錯，此帳號已鎖定。");
+    else
+	vmsg("註冊系統暫時無法使用，請稍後再試。");
+    exit(1);
+}
+
+// By admins: as they filled it in, without the checks for who registers.
 int
 setupnewuser(const userec_t *user)
 {
@@ -238,20 +250,8 @@ setupnewuser(const userec_t *user)
 
     // The backend of the accounts (person.svc) makes it.
     bof_error_t err = bof_bbs_register(NULL, user, fromhost, &uid);
-    if (err != BOF_OK) {
-	if (err == BOF_ERR_USER_ALREADY_EXISTS)
-	    vmsg("手腳不夠快，別人已經搶走了！");
-	else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
-	    vmsg("今日註冊人數已達上限，請明天再試。");
-	else if (err == BOF_ERR_EMAIL_ALREADY_EXISTS ||
-		 err == BOF_ERR_BBS_EMAIL_BLOCKED)
-	    vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
-	else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
-	    vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
-	else
-	    vmsg("註冊系統暫時無法使用，請稍後再試。");
-	exit(1);
-    }
+    if (err != BOF_OK)
+	new_account_failed(err);
     log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
     log_account_event("CREATE", uid, user, fromhost);
     return uid;
@@ -415,7 +415,7 @@ do_register_captcha()
 static void
 check_allow_register()
 {
-    if (!dashf(FN_NO_REG))
+    if (bof_bbs_registration_open())
 	return;
     vmsg("目前無法註冊帳號!");
     exit(1);
@@ -653,7 +653,7 @@ new_register(void)
     int             try, uid;
     const char 	   *errmsg = NULL;
     uint8_t         ua_version = get_system_user_agreement_version();
-    bool	    email_verified = false;
+    int		    approved = 0;
 
     check_allow_register();
 
@@ -690,7 +690,6 @@ new_register(void)
 
 	if (register_email_verification(&ein, 0) != REGISTER_OK)
 	    exit(1);
-	email_verified = ein.is_trusted;
     }
 
 #ifdef UF_ADBANNER_USONG
@@ -702,7 +701,8 @@ new_register(void)
     more(FN_REG_SIGN_UP, NA);
     try = 0;
     while (1) {
-	int taken;
+	int near;
+	bool named = false;
 
 	if (++try >= 6) {
 	    vmsg(MSG_ERR_MAXTRIES);
@@ -712,20 +712,32 @@ new_register(void)
 		sizeof(newuser.userid), DOECHO);
         STRLCPY(passbuf, newuser.userid);
 
-	if (bad_user_id(passbuf))
-	    outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
-	// Names are never given again, even of deleted accounts.
-	else if ((taken = person_svc_name_available(passbuf, 0)) != 0)
-	    outs(taken == 2 ? "此代號過於近似它人帳號，請改用別的代號。\n" :
-		 taken > 0 ? "此代號已經有人使用，請使用別的代號\n" :
-		 "註冊系統暫時無法使用，請稍後再試。\n");
-	else if (reserved_user_id(passbuf))
+	switch (bof_bbs_check_new_name(passbuf, &near)) {
+	case BOF_OK:
+	    named = true;
+	    break;
+	case BOF_ERR_BBS_NOT_ALLOWED:
 	    outs("此代號已由系統保留，請使用別的代號\n");
+	    break;
+	case BOF_ERR_USER_ALREADY_EXISTS:
+	    outs(near ? "此代號過於近似它人帳號，請改用別的代號。\n" :
+		 "此代號已經有人使用，請使用別的代號\n");
+	    break;
+	case BOF_ERR_BBS_PERSON_UNAVAILABLE:
+	    outs("註冊系統暫時無法使用，請稍後再試。\n");
+	    break;
+	default:
 #ifdef MIN_ALLOWED_ID_LEN
-        else if (strlen(passbuf) < MIN_ALLOWED_ID_LEN)
-	    prints("代號過短，請使用 %d 個字元以上的代號\n", MIN_ALLOWED_ID_LEN);
+	    if (*passbuf && strlen(passbuf) < MIN_ALLOWED_ID_LEN) {
+		prints("代號過短，請使用 %d 個字元以上的代號\n",
+		       MIN_ALLOWED_ID_LEN);
+		break;
+	    }
 #endif
-	else // success
+	    outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
+	    break;
+	}
+	if (named)
 	    break;
     }
 
@@ -751,51 +763,19 @@ new_register(void)
 #endif
 
     // Go on only as the account just made, not another of this name.
-    uid = setupnewuser(&newuser);
+    bof_error_t err = bof_bbs_create_account(NULL, &newuser, fromhost, &uid,
+					     &approved);
+    if (err != BOF_OK)
+	new_account_failed(err);
+    log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
     if (uid <= 0 || initcuser(newuser.userid) != uid) {
 	vmsg("無法建立帳號");
 	exit(1);
     }
     log_usies("REGISTER", fromhost);
 
-    // 確實的把舊資料清掉
-    {
-        char home[PATHLEN], tmp[PATHLEN], name[IDLEN + 16];
-        syncnow();
-        sethomepath(home, newuser.userid);
-        snprintf(name, sizeof(name), "%s.%u", newuser.userid, (unsigned int)now);
-        purged_path(tmp, sizeof(tmp), DIR_PURGED_HOME, name);
-        if (dashd(home) && Rename(home, tmp) != 0) {
-            // failed to active account.
-            pwcuBitDisableLevel(PERM_BASIC);
-            log_filef("log/home_fail.log",
-                      "%s: failed to remove.\n", newuser.userid);
-            vmsg("抱歉，系統出錯，此帳號已鎖定。");
-            exit(0);
-        }
-
-        // The uid and the ID may be of a deleted account that was not
-        // cleaned up: what the services kept of it goes too, its mail
-        // folder with its home.
-        bof_actor_t me = mbbsd_user_actor();
-        bof_bbs_purge_person_t req = {
-            .name = newuser.userid,
-            .bbs_person = person_find(newuser.userid, NULL),
-            .bbs_home = tmp,
-        };
-        bof_bbs_purge_person(&me, &req);
-    }
-
-    // Mark register complete after the user has been created.
-    if (email_verified) {
-	if (register_record_email((uint32_t)uid, newuser.email) == REGISTER_OK) {
-	    char justify[sizeof(newuser.justify)];
-	    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
-	    pwcuRegCompleteJustify(justify);
-	} else {
-	    vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
-	}
-    }
+    if (approved < 0)
+	vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
 }
 
 static bool

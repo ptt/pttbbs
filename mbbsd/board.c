@@ -265,30 +265,7 @@ b_post_note(void)
     return FULLUPDATE;
 }
 
-static void
-truncate_category(char *cat, size_t cat_sz, const char *src)
-{
-    int cur_w = 0;
-    size_t cat_len = 0;
-    while (*src && cur_w < 4) {
-        int char_bytes = mb_bytes(src);
-        int char_w = mb_width(src);
-        if (char_bytes <= 0) char_bytes = 1;
-        if (char_w <= 0) char_w = 1;
-        if (cur_w + char_w > 4)
-            break;
-        if (cat_len + (size_t)char_bytes >= cat_sz)
-            break;
-        memcpy(cat + cat_len, src, char_bytes);
-        cat_len += char_bytes;
-        cur_w += char_w;
-        src += char_bytes;
-    }
-    cat[cat_len] = '\0';
-    mbs_safe_trim(cat);
-}
-
-#define MAX_POSTTYPES 8
+#define MAX_POSTTYPES BOF_BBS_MAX_POST_TYPES
 
 typedef struct {
     boardheader_t *bp;
@@ -433,43 +410,18 @@ static const cmd_t tmpl_cmds[] = {
 static int
 b_posttype_templates(boardheader_t *bp)
 {
-    FILE *fp;
-    char buf[256];
     posttype_tmpl_ctx_t cx;
 
     memset(&cx, 0, sizeof(cx));
     cx.bp = bp;
-    fp = fopen(TEMP_BFILE(bp->brdname, FN_POSTTYPE), "r");
-    if (!fp)
-        return 0;
 
-    int count = 0;
-    while (count < MAX_POSTTYPES && fgets(buf, sizeof(buf), fp)) {
-        chomp(buf);
-        char *p = buf;
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p == '#' || *p == '\0')
-            continue;
-
-        char *end = p + strlen(p) - 1;
-        while (end > p && (*end == ' ' || *end == '\t')) {
-            *end = '\0';
-            end--;
-        }
-        if (*p == '\0')
-            continue;
-
-        char cat[32];
-        truncate_category(cat, sizeof(cat), p);
-
-        if (cat[0] != '\0') {
-            strlcpy(cx.categories[count], cat, sizeof(cx.categories[count]));
-            setbnfile(cx.tmpl_files[count], bp->brdname, "postsample", count);
-            tmpl_refresh_item(&cx, count);
-            count++;
-        }
+    bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+    int count = bof_bbs_get_post_types(bp->brdname, types);
+    for (int i = 0; i < count; i++) {
+        STRLCPY(cx.categories[i], types[i]);
+        setbnfile(cx.tmpl_files[i], bp->brdname, "postsample", i);
+        tmpl_refresh_item(&cx, i);
     }
-    fclose(fp);
 
     if (count == 0)
         return 0;
@@ -543,24 +495,8 @@ b_posttype(void)
 
             if (fp_new) {
                 while (fgets(buf, sizeof(buf), fp_in)) {
-                    chomp(buf);
-                    char *p = buf;
-                    while (*p == ' ' || *p == '\t') p++;
-                    if (*p == '#' || *p == '\0')
-                        continue;
-
-                    char *end = p + strlen(p) - 1;
-                    while (end > p && (*end == ' ' || *end == '\t')) {
-                        *end = '\0';
-                        end--;
-                    }
-                    if (*p == '\0')
-                        continue;
-
-                    char cat[32];
-                    truncate_category(cat, sizeof(cat), p);
-
-                    if (cat[0] != '\0') {
+                    bof_bbs_post_type_name_t cat;
+                    if (bof_bbs_post_type_name(buf, cat, sizeof(cat))) {
                         fprintf(fp_new, "%s\n", cat);
                         valid_count++;
                     }

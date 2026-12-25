@@ -16,6 +16,16 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(bof): Share what new accounts and posts need
+
+**註冊檢查、新文章的副本、板主編輯的看板檔案改放在 BoF，`mbbsd` 與網頁共用**
+
+> - 網頁註冊開始檢查保留代號（`etc/reserved.id`）、`guest`、`new`、`SYSOP` 與 `NO_REG`。以前都沒有檢查。
+> - 網頁註冊的信箱必須在 `etc/email/auto_approve` 名單內才會自動通過認證並取得發文權限，跟 `mbbsd` 一樣。
+>   以前任何收得到驗證碼的信箱都會直接通過。不在名單內的帳號要到 `mbbsd` 的 (U) -> (R) 完成認證。
+> - 網頁發表的文章開始列入 `ALLPOST` 與 `NEWIDPOST`。以前只有 `mbbsd` 發的文章會列入。
+> - 以上網頁的部份要一起更新 bof-gateway 才會生效。資料格式與 SHM 都沒有改變。
+
 ## feat(bof): Do deletions and titles in bof.svc
 
 **刪文、移除文章、改標題改由 bof.svc 執行，`mbbsd` 與網頁共用同一套規則**

@@ -423,6 +423,22 @@ void bof_bbs_counters_into(const bof_bbs_counters_t *c, struct userec_t *u);
 bof_error_t bof_bbs_register(const bof_actor_t *actor, const struct userec_t *u,
                              const char *ip, int *person_id);
 
+/* BBS: whether new accounts are taken now (no NO_REG in BBSHOME). */
+int bof_bbs_registration_open(void);
+
+/* BBS: whether a new account may have this name: invalid_body_field,
+ * bbs_not_allowed (reserved, etc/reserved.id), user_already_exists (or, with
+ * *too_near 1, one that looks alike) or bbs_person_unavailable. */
+bof_error_t bof_bbs_check_new_name(const char *name, int *too_near);
+
+/* BBS: bof_bbs_register() with these checks, for a person who verified the
+ * email of u: clears what was left of an account of that name, and approves
+ * the new one if the site takes that email for it (etc/email/auto_approve).
+ * *approved gets 1, 0, or -1 if it should be but could not. */
+bof_error_t bof_bbs_create_account(const bof_actor_t *actor,
+                                   const struct userec_t *u, const char *ip,
+                                   int *person_id, int *approved);
+
 /* BBS: the account as backup (a record of it from a backup of the
  * accounts) has it, but its password and 2FA, at once. Only an account
  * admin, with bbs_person. */
@@ -595,6 +611,52 @@ int bof_bbs_may_set_downvote(uint32_t attr);
 /* The limits of petitions of a board, in words. Returns buf. */
 char *bof_bbs_petition_limits(const struct boardheader_t *bh, char *buf,
                               size_t sz);
+
+/* BBS: what the moderators of a board write for it. kind: notes (shown on
+ * entering it), post_note (shown before posting), modlog, post_types; or a
+ * list of users: visible (its members), poll_voters. */
+typedef struct bof_bbs_community_file_t {
+    const char *kind;
+    const char *bbs_file;       /* in the directory of the board */
+    const char *label;          /* in the modlog */
+    int users;
+} bof_bbs_community_file_t;
+
+const bof_bbs_community_file_t *bof_bbs_get_community_file(const char *kind);
+
+/* Replaces one, in the memory encoding (NULL or "": removes it), with the
+ * modlog. Not for post_types and lists of users: see below. */
+bof_error_t bof_bbs_set_community_file(const bof_actor_t *actor,
+                                       const char *community, const char *kind,
+                                       const char *text);
+
+/* The types of posts of a board: names of up to 4 columns, which may have
+ * samples to start posts from. */
+#define BOF_BBS_MAX_POST_TYPES 8
+typedef char bof_bbs_post_type_name_t[16];
+typedef struct bof_bbs_post_type_t {
+    const char *name;
+    const char *sample;         /* may be NULL */
+} bof_bbs_post_type_t;
+
+/* The name in a line of the list; 0 if it has none. */
+int bof_bbs_post_type_name(const char *line, char *out, size_t sz);
+/* Room for BOF_BBS_MAX_POST_TYPES; returns how many, 0 for the default. */
+int bof_bbs_get_post_types(const char *community,
+                           bof_bbs_post_type_name_t *out);
+bof_error_t bof_bbs_set_post_types(const bof_actor_t *actor,
+                                   const char *community,
+                                   const bof_bbs_post_type_t *types, int count);
+
+typedef struct bof_bbs_community_user_t {
+    const char *name;
+    const char *note;           /* may be NULL */
+} bof_bbs_community_user_t;
+
+bof_error_t bof_bbs_set_community_users(const bof_actor_t *actor,
+                                        const char *community, const char *kind,
+                                        const bof_bbs_community_user_t *users,
+                                        int count);
 
 /* Lemmy's CreateCommunity: as bof_edit_community(), into a free slot the
  * caller chose (bbs_board_id), or with bbs_board_id 0 into a new slot after
@@ -1131,6 +1193,13 @@ typedef struct bof_post_response_t {
 bof_error_t bof_create_post(const bof_actor_t *actor,
                             const bof_create_post_t *req,
                             bof_post_response_t *out);
+
+/* BBS: lists a post that actor made with req (listed: its record then) in the
+ * boards that have those of all: BN_ALLPOST, BN_NEWIDPOST if the actor is
+ * new, and BN_UNANONYMOUS with who it is by. */
+void bof_bbs_list_new_post(const bof_actor_t *actor,
+                           const bof_create_post_t *req,
+                           const struct fileheader_t *listed);
 
 /* Removes many posts of a board at once, e.g. those tagged in the UI.
  * Lemmy and Reddit have none; this is Discourse's bulk delete of posts

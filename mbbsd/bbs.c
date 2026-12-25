@@ -11,8 +11,6 @@
 
 #define WHEREAMI_LEVEL	16
 
-#define NEWIDPOST_LIMIT_DAYS (14)
-
 static int comment(int ent, fileheader_t * fhdr, const char *direct);
 static int vote_post(int ent, fileheader_t * fhdr, const char *direct);
 static int view_post_votes(int ent, const fileheader_t *fhdr, const char *direct);
@@ -985,76 +983,6 @@ log_crosspost_in_allpost(const char *brd, const fileheader_t *postfile) {
     }
 }
 
-void
-dbcs_safe_trim_title(char *output, const char *title, int len) {
-    if ((int)strlen(title) > len) {
-        snprintf(output, len + 1, "%-*.*s", len - 2, len - 2, title);
-        mbs_safe_trim(output);
-        strlcat(output, "…", len + 1);
-        while ((int)strlen(output) < len)
-            strlcat(output, " ", len + 1);
-    } else {
-        snprintf(output, len + 1, "%-*.*s", len, len, title);
-    }
-}
-
-// The copy of a new post in brd; from and url: its site signature (see
-// bof_create_post_t.bbs_from).
-void
-do_crosspost(const char *brd, fileheader_t *postfile, const char *fpath,
-             const char *from, const char *url, int markdown)
-{
-    int             len = 42-strlen(currboard);
-    fileheader_t    fh;
-    int bid = getbnum(brd);
-    const char *title, *prefix = "";
-    int title_type = SUBJECT_NORMAL;
-
-    if(bid <= 0 || bid > MAX_BOARD) return;
-    title = subject_ex(postfile->title, &title_type);
-    switch (title_type) {
-        case SUBJECT_REPLY:
-            prefix = str_reply;
-            break;
-        case SUBJECT_FORWARD:
-            // is this a real case?
-            prefix = str_forward;
-            break;
-    }
-
-    memcpy(&fh, postfile, sizeof(fileheader_t));
-    // The copy drops the modes that make multi something other than money,
-    // e.g. the author of an anonymous post.
-    if (postfile->filemode & INVALIDMONEY_MODES)
-	fh.multi.money = 0;
-    AUTO_BFILE(dest_file, brd, postfile->filename);
-
-    if(!strcasecmp(brd, BN_UNANONYMOUS))
-       STRLCPY(fh.owner, cuser.userid);
-
-    SNPRINTF(fh.title, "%s%s", prefix, *prefix ? " " : "");
-    dbcs_safe_trim_title(fh.title + strlen(fh.title), title, len);
-    snprintf(fh.title + strlen(fh.title), sizeof(fh.title) - strlen(fh.title),
-             "(%s)", currboard);
-    if (dashs(dest_file) > 0) {
-        log_filef("log/conflict.log",
-                  "%s->%s %s: %s\n",
-                  currboard, brd, fh.filename, fh.title);
-    }
-
-    fh.filemode = FILE_LOCAL;
-    fh.modified = now;
-    // The same file name in brd, with the content of fpath (none in
-    // ALLPOST, which shows the original).
-    if ((strcmp(brd, BN_ALLPOST) != 0 ?
-         (markdown ? PostAddRecordMarkdown : PostAddRecordSig)(
-             brd, &fh, fpath, from, url) :
-         PostAddRecord(brd, &fh, NULL)) != -1) {
-	board_set_lastposttime(bid, time4_to_time(now));
-	touchbpostnum(bid, 1);
-    }
-}
-
 int
 check_title_change_fee(const fileheader_t *fhdr, const char *new_title)
 {
@@ -1233,27 +1161,10 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	char tmp_title[STRLEN]="";
 	move(21,0);
 	outs("種類：");
-	FILE *fp_pt = fopen(TEMP_BFILE(bp->brdname, FN_POSTTYPE), "r");
-	i = 0;
-	if (fp_pt) {
-	    char linebuf[128];
-	    while (i < 8 && fgets(linebuf, sizeof(linebuf), fp_pt)) {
-		chomp(linebuf);
-		char *p = linebuf;
-		while (*p == ' ' || *p == '	') p++;
-		if (*p == '#' || *p == '\0') continue;
-		char *end = p + strlen(p) - 1;
-		while (end > p && (*end == ' ' || *end == '	')) {
-		    *end = '\0';
-		    end--;
-		}
-		if (*p == '\0') continue;
-		strlcpy(ctype[i], p, sizeof(ctype[i]));
-		mbs_safe_trim(ctype[i]);
-		i++;
-	    }
-	    fclose(fp_pt);
-	}
+	bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+	i = bof_bbs_get_post_types(bp->brdname, types);
+	for (j = 0; j < i; j++)
+	    STRLCPY(ctype[j], types[j]);
 	if (i == 0) i = 8;
 	for(j=0; j<i; j++)
 	    prints("%d.%4.4s ", j+1, ctype[j]);
@@ -1444,19 +1355,18 @@ do_post_article(int edflags, const edit_quote_t *quote)
 
 	brc_addlist(postfile.filename, postfile.modified);
 
-        if (IS_OPENBRD(bp)) {
-	        if (cuser.numlogindays < NEWIDPOST_LIMIT_DAYS)
-            		do_crosspost(BN_NEWIDPOST, &postfile, fpath, from,
-                                     *url ? url : NULL, markdown);
-
-		if (currbrdattr & BRD_HIDE)
-                    do_crosspost(BN_ALLHIDPOST, &postfile, fpath, from,
-                                 *url ? url : NULL, markdown);
-                else {
-                    do_crosspost(BN_ALLPOST, &postfile, fpath, from,
-                                 *url ? url : NULL, markdown);
-                }
-	}
+        // The copies in ALLPOST and the like.
+        {
+            bof_actor_t me = bof_me();
+            const bof_create_post_t made = {
+                .community = currboard, .name = postfile.title,
+                .bbs_content_path = fpath, .bbs_from = from,
+                .bbs_url = *url ? url : NULL,
+                .bbs_body_format = markdown ? BOF_BODY_FORMAT_MARKDOWN :
+                                              BOF_BODY_FORMAT_BBS,
+            };
+            bof_bbs_list_new_post(&me, &made, &postfile);
+        }
 	outs("順利貼出佈告，");
 
 	// Freeboard/BRD_NOCREDIT check was already done.
@@ -1523,10 +1433,6 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	    }
 	    outs(msg);
 	}
-
-	if (currbrdattr & BRD_ANONYMOUS)
-            do_crosspost(BN_UNANONYMOUS, &postfile, fpath, from,
-                         *url ? url : NULL, markdown);
     }
     // The draft: the post and its copies are in their boards now.
     unlink(fpath);
