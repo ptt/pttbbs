@@ -211,6 +211,46 @@ func TestReportCounts(t *testing.T) {
 }
 
 // A gateway that checks who may read (bbs_all) is served hidden boards.
+func TestBBSGetPosts(t *testing.T) {
+	e, s := openTest(t)
+	reg := e.Communities()
+	for _, c := range []*model.Community{
+		{Name: "Board", Title: "a board"},
+		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
+	} {
+		c.Derive()
+		if _, err := reg.Upsert(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := mustPost(t, e, "Board", "M.1000.A.001", "open", 1000, 0)
+	secret := mustPost(t, e, "Secret", "M.2000.A.001", "secret", 2000, 0)
+
+	// Without bbs_all: hidden community, missing, and non-positive IDs are skipped.
+	out, err := s.Handle("BBSGetPosts", []byte(fmt.Sprintf(`{"ids":[%d,%d,999,0,-1]}`, open.ID, secret.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp GetPostsResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Posts) != 1 || resp.Posts[0].Post.ID != int64(open.ID) || resp.Posts[0].Post.Body == nil || *resp.Posts[0].Post.Body == "" {
+		t.Fatalf("BBSGetPosts() = %+v", resp.Posts)
+	}
+
+	// With bbs_all: hidden community post is included with body.
+	r, err := s.BBSGetPosts(BBSGetPosts{IDs: []int64{int64(open.ID), int64(secret.ID)}, BBSAll: true})
+	if err != nil || len(r.Posts) != 2 || r.Posts[1].Post.Body == nil {
+		t.Fatalf("BBSGetPosts(bbs_all) = %+v, %v", r, err)
+	}
+
+	// Empty list returns empty slice, not error.
+	if r, err := s.BBSGetPosts(BBSGetPosts{}); err != nil || len(r.Posts) != 0 {
+		t.Fatalf("BBSGetPosts(empty) = %+v, %v", r, err)
+	}
+}
+
 func TestBBSAll(t *testing.T) {
 	e, s := openTest(t)
 	reg := e.Communities()

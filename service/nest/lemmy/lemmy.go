@@ -108,6 +108,11 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetFollowedCommunities(r)
 		}
+	case "BBSGetPosts":
+		var r BBSGetPosts
+		if err = decode(req, &r); err == nil {
+			resp, err = s.BBSGetPosts(r)
+		}
 	case "BBSGetCommunityIDs":
 		resp = s.BBSGetCommunityIDs()
 	case "BBSGetReportCounts":
@@ -714,6 +719,29 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 			continue
 		}
 		resp.Posts = append(resp.Posts, s.postView(p, communities[p.CommunityID], false))
+	}
+	return resp, nil
+}
+
+// BBSGetPosts fetches posts with their bodies by ID (at most maxPostLimit),
+// skipping missing ones and, without bbs_all, hidden communities.
+type BBSGetPosts struct {
+	IDs    []int64 `json:"ids"`
+	BBSAll bool    `json:"bbs_all,omitempty"` // as in GetPosts
+}
+
+func (s *Service) BBSGetPosts(r BBSGetPosts) (*GetPostsResponse, error) {
+	n := min(len(r.IDs), maxPostLimit)
+	resp := &GetPostsResponse{Posts: make([]PostView, 0, n)}
+	for _, id := range r.IDs[:n] {
+		if id <= 0 {
+			continue
+		}
+		p, c, err := s.post(id, r.BBSAll)
+		if err != nil {
+			continue
+		}
+		resp.Posts = append(resp.Posts, s.postView(p, c, true))
 	}
 	return resp, nil
 }
