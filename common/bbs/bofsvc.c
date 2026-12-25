@@ -311,3 +311,23 @@ bofsvc_remove_post(const char *user, const char *from,
     svcmsg_add_int(&m, "bbs_bad_post", !!how->bbs_bad_post);
     return call_gone("REMOVE_POST", &m, out);
 }
+
+int
+bofsvc_remove_posts(const char *user, const char *from, const char *community,
+                    const char *const *files, int n, const char *reason,
+                    int *notified)
+{
+    svcmsg_t m = request(user, from), reply;
+    int removed;
+
+    add_text(&m, "community_name", community);
+    for (int i = 0; i < n; i++)
+        add_text(&m, "bbs_post_file", files[i]);
+    add_text(&m, "reason", reason);
+    if (call("BBS_REMOVE_POSTS", &m, &reply) < 0)
+        return -1;
+    removed = svcmsg_get_int(&reply, "removed", 0);
+    *notified = svcmsg_get_int(&reply, "notified", 0);
+    svcmsg_free(&reply);
+    return removed;
+}

@@ -77,6 +77,8 @@ read at login:
     `community:<id>`).
   - Examples (Lemmy-aligned names, `bbs_` prefix for BBS-only):
     - `bookmark:<post_id>` (`SavePost`)
+    - `community_block:<community_id>` (`BlockCommunity`)
+    - `draft:<id>` (posts not sent yet, at most 10, for 180 days)
     - `bio` (legacy `plans`)
     - `myfav` (favorite boards tree JSON)
     - web/UI preferences, compose drafts, collapsed/filter states, small

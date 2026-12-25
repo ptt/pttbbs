@@ -4,6 +4,8 @@
 package rpc
 
 import (
+	"strconv"
+
 	"bof/server/flow"
 	"pttbbs/svcmsg"
 )
@@ -48,6 +50,29 @@ func init() {
 			}
 			d, err := f.DeletePost(r.Actor, id)
 			return deleted(d), err
+		},
+		// A post_id for each, or a bbs_post_file. removed: how many; those
+		// pinned or marked are left out. notified: how many got theirs back.
+		"BBS_REMOVE_POSTS": func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+			board := r.Text("community_name")
+			var ids []flow.PostKey
+			for _, v := range r.Texts("post_id") {
+				n, err := strconv.ParseInt(v, 10, 32)
+				if err != nil || n <= 0 {
+					r.bad("post_id")
+				}
+				ids = append(ids, flow.PostKey{ID: int32(n)})
+			}
+			for _, v := range r.Texts("bbs_post_file") {
+				ids = append(ids, flow.PostKey{Board: board, File: v})
+			}
+			if r.err != nil {
+				return nil, r.err
+			}
+			removed, notified, err := f.RemovePosts(r.Actor, board, ids, r.Text("reason"))
+			m.AddInt("removed", int64(removed))
+			m.AddInt("notified", int64(notified))
+			return m, err
 		},
 		"REMOVE_POST": func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id := postKey(r)

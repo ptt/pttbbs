@@ -107,7 +107,6 @@ int post_list_shows_comments(void);
 int is_file_owner_id(const fileheader_t *fhdr, const char *userid);
 int get_post_author_uid(const fileheader_t *fhdr);
 void delete_allpost(const char *userid);
-int mail_removed_post(const char *author, const char *bname, const char *title, const char *reason, const char *path);
 int cmpfowner(fileheader_t *fhdr);
 int b_note_edit_bname(int bid);
 int Read(void);

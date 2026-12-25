@@ -106,6 +106,22 @@ func (BBS) RemovePost(a flow.Actor, id flow.PostKey, r flow.Removal, action, una
 	}, a.Name, a.From, r.Title, r.Reason, action, unarchived))
 }
 
+func (BBS) PostKeyOf(id int32) (flow.PostKey, error) {
+	var k C.shim_key_t
+	err := call(func([]*C.char) C.int { return C.shim_post_key(C.int32_t(id), &k) })
+	return flow.PostKey{Board: C.GoString(&k.board[0]), File: C.GoString(&k.file[0])}, err
+}
+
+func (BBS) RemovePosts(a flow.Actor, board string, files []string, reason, action, audit string) (int, error) {
+	var n C.int
+	ss := append([]string{a.Name, a.From, board, reason, action, audit}, files...)
+	ss = append(ss, "") // never empty after the first six
+	err := call(func(c []*C.char) C.int {
+		return C.shim_remove_posts(c[0], c[1], c[2], &c[6], C.int(len(files)), c[3], c[4], c[5], &n)
+	}, ss...)
+	return int(n), err
+}
+
 func (BBS) RestorePost(a flow.Actor, id int32, reason, action string) (flow.Post, error) {
 	var p C.shim_post_t
 	err := call(func(c []*C.char) C.int {

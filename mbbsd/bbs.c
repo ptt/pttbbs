@@ -3623,37 +3623,6 @@ del_post_check_mode(const fileheader_t *fhdr, int mode, char key, const char *la
     return true;
 }
 
-// Mails a post removed by a moderator (at path) back to its author, with
-// the reason. Returns 0 on success.
-int
-mail_removed_post(const char *author, const char *bname, const char *title,
-                  const char *reason, const char *path)
-{
-    char subject[TTLEN + 1];
-
-    if (!author || !*author)
-        return -1;
-    snprintf(subject, sizeof(subject), "移除文章: %s", title);
-    mbs_safe_trim(subject);
-    // The usual header (ctime4() ends with a new line), then the post.
-    // With bad posts, tell that this is not one: those are mailed by
-    // apply_badpost().
-    syncnow();
-    AUTO_STR(msg, "作者: [系統] 看板: %s\n標題: %s\n時間: %s\n"
-             "你在 %s 的發文已被移除%s%s\n%s原文如下：\n\n", bname, subject,
-             ctime4(&now), bname,
-             reason && *reason ? "，原因：" : "。",
-             reason && *reason ? reason : "",
-             IS_ENABLED(CONFIG_ASSESS) ?
-             "注意這並不是退文只是基於著作權將原信交還，"
-             "您的發文資格並不受影響\n" : "");
-    if (save_mailbox("[系統]", author, subject, msg, path, 0,
-                     MAILSEND_FLAG_NONE, NULL) != MAILSEND_OK)
-        return -1;
-    sendalert(author, ALERT_NEW_MAIL);
-    return 0;
-}
-
 // The usual reasons of removing posts, for boards without
 // FN_REMOVE_REASONS.
 static const char * const remove_reasons_default[] = {
@@ -4501,17 +4470,13 @@ tag_prune_removes(const fileheader_t *fh)
     return FindTaggedItem(fh) != NULL;
 }
 
-// Moderators mail removed posts back to their authors, up to this many.
+// bof.svc mails removed posts back to their authors, up to this many.
 #define TAG_PRUNE_MAIL_MAX (20)
 
-// The tagged posts to remove from a board, for mailing them back and the
-// audit record.
+// The tagged posts to remove from a board.
 typedef struct {
-    struct {
-        fileheader_t fh;
-        int recno;
-    } *items;
-    int n, max, recno;
+    char (*files)[FNSIZE];
+    int n, max;
 } tag_prune_list_t;
 
 // What removing the tagged posts puts in the modlog, also previewed before
@@ -4519,7 +4484,7 @@ typedef struct {
 static bof_modlog_t *
 tag_prune_modlog(bof_modlog_t *log, int n)
 {
-    bof_modlog_init(log, "移除標記文章 (%d 篇)", n);
+    bof_modlog_init(log, "移除文章 (%d 篇)", n);
     return log;
 }
 
@@ -4528,19 +4493,9 @@ _iter_collect_tagged(void *ptr, void *opt) {
     const fileheader_t *fh = (const fileheader_t *)ptr;
     tag_prune_list_t *l = (tag_prune_list_t *)opt;
 
-    l->recno++;
-    if (!tag_prune_removes(fh) || l->n >= l->max)
-        return 0;
-    l->items[l->n].fh = *fh;
-    l->items[l->n].recno = l->recno;
-    l->n++;
+    if (tag_prune_removes(fh) && l->n < l->max)
+        STRLCPY(l->files[l->n++], fh->filename);
     return 0;
-}
-
-static int
-tag_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx GCC_UNUSED)
-{
-    return FindTaggedItem(fh) != NULL;
 }
 
 // The tagged posts of the board removed by its moderators.
@@ -4557,10 +4512,9 @@ board_prune_tags(void)
         return DONOTHING;
     setbdir(direct, bp->brdname);
 
-    // Which posts, to mail them back and for the audit record.
-    tag_prune_list_t list = { NULL, 0, TagCount(), 0 };
-    list.items = calloc(list.max, sizeof(*list.items));
-    if (!list.items) {
+    tag_prune_list_t list = { NULL, 0, TagCount() };
+    list.files = calloc(list.max, sizeof(*list.files));
+    if (!list.files) {
         vmsg("系統忙碌中，請稍後再試。");
         return FULLUPDATE;
     }
@@ -4580,7 +4534,7 @@ board_prune_tags(void)
                  ANSI_RESET, TAG_PRUNE_MAIL_MAX);
     if ((y = modlog_ask_reason(bp->brdname, y + 3, log_reason,
                                sizeof(log_reason))) < 0) {
-        free(list.items);
+        free(list.files);
         return FULLUPDATE;
     }
     bof_modlog_t log;
@@ -4589,60 +4543,29 @@ board_prune_tags(void)
     char ans[3];
     getdata(y, 0, "移除所有標記的文章[N]?", ans, sizeof(ans), LCECHO);
     if (ans[0] != 'y') {
-        free(list.items);
+        free(list.files);
         return FULLUPDATE;
-    }
-
-    // Mail them back before the files are deleted.
-    int mailed = 0;
-    for (int i = 0; mail_back && i < list.n; i++) {
-        int uid = get_post_author_uid(&list.items[i].fh);
-        if (uid <= 0 || uid == usernum)
-            continue;
-        if (mail_removed_post(getuserid(uid), bp->brdname,
-                              list.items[i].fh.title, log_reason,
-                              TEMP_BFILE(bp->brdname,
-                                         list.items[i].fh.filename)) == 0)
-            mailed++;
     }
 
     outmsg("處理中,請稍後...");
     refresh();
-
-    // Archived and removed by bof, leaving tombstones on boards with many
-    // readers, and put in the modlog; which ones in the audit record only.
-    int nremoved = ntagged;
-    char *posts = list.n > 0 ? malloc((size_t)list.n * ANSILINELEN) : NULL;
-    tag_prune_modlog(&log, ntagged);
-    if (posts) {
-        char *p = posts;
-        *p = '\0';
-        for (int i = 0; i < list.n; i++) {
-            char post[ANSILINELEN - 16];
-            bof_modlog_format_post(post, sizeof(post), &list.items[i].fh);
-            p += snprintf(p, ANSILINELEN, "  文章: %s\n", post);
-        }
-        log.audit_fields = posts;
+    int mailed = 0, nremoved = -1;
+    const char **files = calloc(list.max, sizeof(*files));
+    if (files) {
+        for (int i = 0; i < list.n; i++)
+            files[i] = list.files[i];
+        nremoved = bofsvc_remove_posts(cuser.userid, fromhost, bp->brdname,
+                                       files, list.n, log_reason, &mailed);
     }
-    bof_actor_t me = mbbsd_actor(bp->brdname, false);
-    bof_remove_posts_t req = {
-        .community = bp->brdname, .bbs_dir = direct,
-        .bbs_selected = tag_selected,
-        .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
-        .bbs_keep_record = getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER,
-        .reason = log_reason, .bbs_modlog = &log,
-    };
-    if (bof_remove_posts(&me, &req, &nremoved) != BOF_OK)
-        nremoved = -1;
-    free(posts);
-
+    free(files);
+    free(list.files);
+    if (nremoved < 0) {
+        post_failed("無法移除文章");
+        return FULLUPDATE;
+    }
     ClearTagList();
-    free(list.items);
-    if (nremoved < 0)
-        vmsg(bof_fail_msg("移除失敗，請重新進入看板後再試一次。"));
-    else if (mailed)
+    if (mailed)
         vmsgf("已移除 %d 篇文章，並寄回 %d 封原文。", nremoved, mailed);
-    setbtotal(currbid);
     syncnow();
     board_touch_sr(currbid, time4_to_time(now));
     search_svc_invalidate(currdirect, currbid);

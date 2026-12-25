@@ -132,6 +132,12 @@ int shim_remove_post(const char *user, const char *from, const shim_key_t *post,
                      int keep, const char *title, const char *reason,
                      const char *action, const char *action_unarchived,
                      shim_gone_t *out);
+/* The board and the file name of the post with an ID. */
+int shim_post_key(int32_t post, shim_key_t *out);
+/* Many posts of a board, by their file names, but those pinned or marked. */
+int shim_remove_posts(const char *user, const char *from, const char *board,
+                      char **files, int n, const char *reason,
+                      const char *action, const char *audit, int *count);
 /* Puts a removed post back from the recycle bin. */
 int shim_restore_post(const char *user, const char *from, int32_t post,
                       const char *reason, const char *action,

@@ -15,12 +15,17 @@ type postBBS interface {
 	AllowedTitle(a Actor, board, title string) (string, error)
 	// PostFile is the post as the BBS shows it, in the encoding of the files.
 	PostFile(a Actor, id PostKey) ([]byte, error)
+	// PostKeyOf gives the board and the file name of a post by its ID.
+	PostKeyOf(id int32) (PostKey, error)
 	// SetPostTitle, with the modlog unless action is "".
 	SetPostTitle(a Actor, id PostKey, title, action, reason string) error
 	DeletePost(a Actor, id PostKey) (Gone, error)
 	// RemovePost, with one of the actions in the modlog: unarchived if the
 	// content could not be kept.
 	RemovePost(a Actor, id PostKey, r Removal, action, unarchived string) (Gone, error)
+	// RemovePosts removes many posts of a board by their files, with one
+	// record in the modlog; audit has lines for its audit record only.
+	RemovePosts(a Actor, board string, files []string, reason, action, audit string) (int, error)
 	// RestorePost puts a removed post back, with the modlog.
 	RestorePost(a Actor, id int32, reason, action string) (Post, error)
 	// UnpayPost: the post no longer earned any money.
@@ -180,6 +185,22 @@ func (f *Flows) DeletePost(a Actor, id PostKey) (d Deleted, err error) {
 	return d, nil
 }
 
+// mailBack gives the author of a removed post its file; false if it failed.
+func (f *Flows) mailBack(p Post, reason string, file []byte) bool {
+	body := fmt.Sprintf("您在 %s 看板的文章「%s」已被移除。\n", p.OnBoard, p.Title)
+	if reason != "" {
+		body += "原因: " + reason + "\n"
+	}
+	if p.BadPosts {
+		body += "注意這並不是退文，只是基於著作權將原文交還，您的發文資格並不受影響。\n"
+	}
+	err := f.BBS.MailFile(p.Author, cut(actionRemovePost+": "+p.Title, maxPostTitle), body+"原文如下：\n\n", file)
+	if err != nil {
+		log.Printf("[bof.svc] mail of post %s of %s to %s: %v", p.PostKey, p.OnBoard, p.Author, err)
+	}
+	return err == nil
+}
+
 // Removal is how a moderator removes a post.
 type Removal struct {
 	Reason string
@@ -244,18 +265,7 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 		}
 	}
 	if mail && d.Archived != "" {
-		body := fmt.Sprintf("您在 %s 看板的文章「%s」已被移除。\n", p.OnBoard, p.Title)
-		if why != "" {
-			body += why + "\n"
-		}
-		if p.BadPosts {
-			body += "注意這並不是退文，只是基於著作權將原文交還，您的發文資格並不受影響。\n"
-		}
-		err := f.BBS.MailFile(p.Author, cut(actionRemovePost+": "+p.Title, maxPostTitle), body+"原文如下：\n\n", file)
-		if err != nil {
-			log.Printf("[bof.svc] mail of post %s of %s to %s: %v", id, p.OnBoard, p.Author, err)
-		}
-		d.Mailed = err == nil
+		d.Mailed = f.mailBack(p, r.Reason, file)
 	}
 	return d, nil
 }
@@ -286,4 +296,72 @@ func (f *Flows) RestorePost(a Actor, id int32, reason string) (notified bool, er
 		return false, nil
 	}
 	return true, nil
+}
+
+const (
+	maxRemovedPosts = 255 // MAXTAGS of mbbsd
+	// Removing more is cleaning up, where nobody waits for their posts.
+	maxMailedPosts = 20
+)
+
+// RemovePosts removes many posts of a board at once, with one record in the
+// modlog. Those pinned, marked or gone already are left out. Up to
+// maxMailedPosts are mailed back to their authors, who keep what they earned.
+func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string) (removed, mailed int, err error) {
+	b, err := f.moderated(a, board)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(ids) == 0 || len(ids) > maxRemovedPosts {
+		return 0, 0, &Error{ErrInvalid.Name, fmt.Sprintf("1 to %d posts", maxRemovedPosts)}
+	}
+	reason = oneLine(reason)
+	type back struct {
+		Post
+		file []byte
+	}
+	var files []string
+	var posts []Post
+	audit := ""
+	for _, id := range ids {
+		if id.ID != 0 {
+			if id, err = f.BBS.PostKeyOf(id.ID); err != nil {
+				continue
+			}
+		}
+		p, err := f.BBS.Post(a, id)
+		if err != nil || p.OnBoard != b.Name || p.mayGo() != nil {
+			continue
+		}
+		files = append(files, id.File)
+		posts = append(posts, p)
+		audit += fmt.Sprintf("  文章: %s %s %s\n", p.Date, p.Owner, oneLine(p.Title))
+	}
+	if len(files) == 0 {
+		return 0, 0, &Error{"couldnt_find_post", ""}
+	}
+	// As they are before a line of who removed them is added.
+	var mails []back
+	for _, p := range posts {
+		if len(posts) > maxMailedPosts || p.Own || p.Author == "" {
+			continue
+		}
+		file, err := f.BBS.PostFile(a, p.PostKey)
+		if err != nil {
+			log.Printf("[bof.svc] post %s of %s to mail back: %v", p.PostKey, b.Name, err)
+			continue
+		}
+		mails = append(mails, back{p, file})
+	}
+	removed, err = f.BBS.RemovePosts(a, b.Name, files, reason,
+		fmt.Sprintf("%s (%d 篇)", actionRemovePost, len(files)), audit)
+	if err != nil || removed == 0 {
+		return removed, 0, err
+	}
+	for _, m := range mails {
+		if f.mailBack(m.Post, reason, m.file) {
+			mailed++
+		}
+	}
+	return removed, mailed, nil
 }

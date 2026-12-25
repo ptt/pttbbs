@@ -120,4 +120,11 @@ int bofsvc_remove_post(const char *user, const char *from,
                        const bofsvc_post_t *post, const bofsvc_removal_t *how,
                        bofsvc_gone_t *out);
 
+/* A moderator removes n posts of a board by their file names, with one record
+ * in the modlog, but those pinned or marked. Returns how many, or -1;
+ * notified gets how many authors got theirs by mail (only for few posts). */
+int bofsvc_remove_posts(const char *user, const char *from,
+                        const char *community, const char *const *files, int n,
+                        const char *reason, int *notified);
+
 #endif

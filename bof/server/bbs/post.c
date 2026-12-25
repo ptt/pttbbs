@@ -205,6 +205,74 @@ shim_remove_post(const char *user, const char *from, const shim_key_t *post, int
     return err;
 }
 
+int
+shim_post_key(int32_t post, shim_key_t *out)
+{
+    bof_post_key_t key;
+    int err;
+
+    memset(out, 0, sizeof(*out));
+    if ((err = bof_bbs_get_post_key(post, &key)) != BOF_OK)
+        return err;
+    strlcpy(out->board, key.community, sizeof(out->board));
+    strlcpy(out->file, key.bbs_post_file, sizeof(out->file));
+    return BOF_OK;
+}
+
+typedef struct {
+    char **files;
+    int n;
+} selection_t;
+
+static int
+in_selection(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+{
+    const selection_t *s = ctx;
+
+    for (int i = 0; i < s->n; i++)
+        if (strcmp(fh->filename, s->files[i]) == 0)
+            return 1;
+    return 0;
+}
+
+int
+shim_remove_posts(const char *user, const char *from, const char *board,
+                  char **files, int n, const char *reason, const char *action,
+                  const char *audit, int *count)
+{
+    selection_t s = { files, n };
+    shim_ctx_t x;
+    bof_modlog_t m;
+    char dir[PATHLEN];
+    int err;
+
+    *count = 0;
+    if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
+        return err;
+    setbfile(dir, x.board.name, FN_DIR);
+    bof_modlog_init(&m, "%s", action);
+    m.audit_fields = audit;
+    bof_remove_posts_t req = {
+        .community = x.board.name, .bbs_dir = dir,
+        .bbs_selected = in_selection, .bbs_ctx = &s,
+        .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
+        .bbs_keep_record = keeps_records(&x),
+        .reason = reason, .bbs_modlog = &m,
+    };
+    if ((err = bof_remove_posts(&x.actor, &req, count)) != BOF_OK)
+        return err;
+    post_changed(&x);
+    // As bof_remove_post() does: nothing is left to look at.
+    for (int i = 0; i < n; i++) {
+        bof_bbs_resolve_item_reports_t done = {
+            .community = x.board.name, .bbs_post_file = files[i],
+            .resolved = 1,
+        };
+        bof_bbs_resolve_item_reports(&x.actor, &done, NULL);
+    }
+    return BOF_OK;
+}
+
 // The record of a post in the recycle bin of its board, from the latest.
 static int
 find_archived(const char *board, const char *dir, const char *file,
