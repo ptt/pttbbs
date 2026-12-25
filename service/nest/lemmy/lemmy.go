@@ -169,8 +169,9 @@ type Person struct {
 	ActorID     string  `json:"actor_id"`
 	Local       bool    `json:"local"`
 	Deleted     bool    `json:"deleted"`
-	BotAccount  bool    `json:"bot_account"`
-	InstanceID  int     `json:"instance_id"`
+	BotAccount   bool    `json:"bot_account"`
+	InstanceID   int     `json:"instance_id"`
+	BBSAnonymous bool    `json:"bbs_anonymous,omitempty"`
 }
 
 // Community is Lemmy's Community.
@@ -360,9 +361,10 @@ func (s *Service) person(key model.PersonID, name string, anonymous bool) Person
 		Published:  Timestamp(p.Published),
 		Updated:    optTimestamp(p.Updated, p.Published),
 		ActorID:    s.url("u", p.ID),
-		Local:      true,
-		Deleted:    p.Deleted,
-		InstanceID: 1,
+		Local:        true,
+		Deleted:      p.Deleted,
+		InstanceID:   1,
+		BBSAnonymous: anonymous || p.Anonymous,
 	}
 	if p.DisplayName != "" {
 		v.DisplayName = &p.DisplayName
