@@ -2271,13 +2271,14 @@ svc_revisions(const bof_post_ref_t *post, int *revs,
         (int)sizeof(cmd))
         return 0;
     r = svc_call(cmd, NULL, 0, NULL, 0);
-    // OK <count>, then a line each: <rev>\t<edited at>\t<editor>[\t<title>]
+    // OK <count>, then a line each:
+    // <rev>\t<edited at>\t<editor>[\t<title>[\t<added>\t<removed>]]
     if (!r || sscanf(r, "OK %d", &count) != 1 || count <= 0) {
         free(r);
         return 0;
     }
     for (line = strchr(r, '\n'); line && n < count; line = next) {
-        char *f[4] = { 0 };
+        char *f[6] = { 0 };
         int nf = 0;
 
         line++;
@@ -2285,7 +2286,7 @@ svc_revisions(const bof_post_ref_t *post, int *revs,
             *next = '\0';
         if (!*line)
             continue;
-        for (char *p = line; p && nf < 4; nf++) {
+        for (char *p = line; p && nf < 6; nf++) {
             f[nf] = p;
             if ((p = strchr(p, '\t')))
                 *p++ = '\0';
@@ -2302,6 +2303,10 @@ svc_revisions(const bof_post_ref_t *post, int *revs,
                     SERVICE_TO_MB(f[2], info[n].editor, sizeof(info[n].editor));
                 if (f[3])
                     SERVICE_TO_MB(f[3], info[n].name, sizeof(info[n].name));
+                if (f[4])
+                    info[n].bbs_lines_added = atoi(f[4]);
+                if (f[5])
+                    info[n].bbs_lines_removed = atoi(f[5]);
             }
         }
         n++;

@@ -1395,6 +1395,8 @@ typedef struct bof_bbs_post_revision_t {
     int64_t edited_at;       /* 0 if not known */
     char editor[16];         /* "" if not kept */
     char name[80];           /* "" if not kept */
+    int bbs_lines_added;     /* lines added by this edit */
+    int bbs_lines_removed;   /* lines removed by this edit */
 } bof_bbs_post_revision_t;
 
 typedef struct bof_bbs_list_post_revisions_t {

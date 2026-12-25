@@ -2528,13 +2528,11 @@ func (s *Server) handleIPC(conn net.Conn) {
 				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 				return
 			}
-			var buf bytes.Buffer
-			buf.WriteString(fmt.Sprintf("OK %d\n", len(revs)))
-			for _, r := range revs {
-				cleanTitle := strings.ReplaceAll(strings.TrimRight(r.Title, "\r\n"), "\t", " ")
-				buf.WriteString(fmt.Sprintf("%d\t%d\t%s\t%s\n", r.Revision, r.EditedAt, r.EditorName, cleanTitle))
+			var current string
+			if p, err := s.storage.GetPost(postID); err == nil && p != nil {
+				current = p.Text()
 			}
-			conn.Write(buf.Bytes())
+			conn.Write(formatPostRevisionList(revs, current))
 		} else {
 			r, err := s.storage.GetPostHistory(postID, rev)
 			if err != nil {
@@ -2575,13 +2573,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
 				return
 			}
-			var buf bytes.Buffer
-			buf.WriteString(fmt.Sprintf("OK %d\n", len(revs)))
-			for _, r := range revs {
-				cleanTitle := strings.ReplaceAll(strings.TrimRight(r.Title, "\r\n"), "\t", " ")
-				buf.WriteString(fmt.Sprintf("%d\t%d\t%s\t%s\n", r.Revision, r.EditedAt, r.EditorName, cleanTitle))
-			}
-			conn.Write(buf.Bytes())
+			conn.Write(formatPostRevisionList(revs, p.Text()))
 		} else {
 			r, err := s.storage.GetPostHistory(p.ID, rev)
 			if err != nil {
@@ -3124,4 +3116,55 @@ func (s *Server) repair(raw []byte, dry bool) (storage.RepairStats, error) {
 		Communities: spec.Communities, Comments: spec.Comments, DryRun: dry, Fix: fix,
 		Progress: func(msg string) { log.Printf("[nest.svc] repair: %s", msg) },
 	})
+}
+
+func formatPostRevisionList(revs []*model.PostRevision, current string) []byte {
+	var buf bytes.Buffer
+	buf.WriteString(fmt.Sprintf("OK %d\n", len(revs)))
+	for i, r := range revs {
+		cleanTitle := strings.ReplaceAll(strings.TrimRight(r.Title, "\r\n"), "\t", " ")
+		next := current
+		if i+1 < len(revs) {
+			next = revs[i+1].Text()
+		}
+		added, removed := revisionLineDelta(r.Text(), next)
+		buf.WriteString(fmt.Sprintf("%d\t%d\t%s\t%s\t%d\t%d\n",
+			r.Revision, r.EditedAt, r.EditorName, cleanTitle, added, removed))
+	}
+	return buf.Bytes()
+}
+
+// revisionLineDelta counts lines added and removed from oldText to newText.
+func revisionLineDelta(oldText, newText string) (added, removed int) {
+	oldLines := splitDeltaLines(oldText)
+	newLines := splitDeltaLines(newText)
+	counts := make(map[string]int, len(oldLines))
+	for _, l := range oldLines {
+		counts[l]++
+	}
+	for _, l := range newLines {
+		if counts[l] > 0 {
+			counts[l]--
+		} else {
+			added++
+		}
+	}
+	for _, n := range counts {
+		removed += n
+	}
+	return added, removed
+}
+
+func splitDeltaLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
