@@ -1034,7 +1034,8 @@ type PersonAggregates struct {
 }
 
 // GetPersonCounts returns Lemmy's person_aggregates (post_count, comment_count)
-// for CreatorName across visible non-anonymous communities.
+// for CreatorName since BBSSince, counting all posts and comments directly
+// via indexes (including hidden, deleted, and anonymous boards).
 type GetPersonCounts struct {
 	CreatorName       string   `json:"creator_name"`
 	BBSSince          int64    `json:"bbs_since,omitempty"`
@@ -1046,40 +1047,18 @@ func (s *Service) GetPersonCounts(r GetPersonCounts) (*PersonAggregates, error) 
 	if r.CreatorName == "" {
 		return &PersonAggregates{}, nil
 	}
-	reg := s.Storage.Communities()
-	var commIDs []int64
-	switch {
-	case r.BBSAll && len(r.BBSCommunityNames) > 0:
-		for _, name := range r.BBSCommunityNames {
-			if id, ok := reg.Lookup(name); ok {
-				if c, ok := s.community(id, true); ok && !c.Anonymous {
-					commIDs = append(commIDs, c.ID)
-				}
-			}
-		}
-	default:
-		for _, c := range reg.List() {
-			if c, ok := s.community(c.ID, false); ok && !c.Anonymous {
-				commIDs = append(commIDs, c.ID)
-			}
-		}
-	}
-	if len(commIDs) == 0 {
-		return &PersonAggregates{}, nil
-	}
 	postCount, err := s.Storage.CountPostsQuery(storage.PostQuery{
-		CommunityIDs:     commIDs,
-		CreatorName:      r.CreatorName,
-		Since:            r.BBSSince,
-		ExcludeAnonymous: true,
+		CreatorName: r.CreatorName,
+		Since:       r.BBSSince,
+		ShowRemoved: true,
 	})
 	if err != nil {
 		return nil, err
 	}
 	commentCount, err := s.Storage.CountCommentsQuery(storage.CommentSearch{
-		CommunityIDs: commIDs,
-		CreatorName:  r.CreatorName,
-		Since:        r.BBSSince,
+		CreatorName: r.CreatorName,
+		Since:       r.BBSSince,
+		ShowRemoved: true,
 	})
 	if err != nil {
 		return nil, err

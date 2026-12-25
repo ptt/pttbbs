@@ -498,7 +498,7 @@ func (e *Engine) CountCommentsQuery(q CommentSearch) (int, error) {
 			if q.Until > 0 && ts >= q.Until {
 				continue
 			}
-			if !postAllowed(pid) {
+			if (commSet != nil || !q.ShowRemoved) && !postAllowed(pid) {
 				continue
 			}
 			if !q.ShowRemoved {

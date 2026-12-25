@@ -385,8 +385,8 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.PostCount != 1 || counts.CommentCount != 1 {
-		t.Fatalf("GetPersonCounts = %+v, want {PostCount:1 CommentCount:1}", counts)
+	if counts.PostCount != 4 || counts.CommentCount != 2 {
+		t.Fatalf("GetPersonCounts = %+v, want {PostCount:4 CommentCount:2}", counts)
 	}
 }
 
