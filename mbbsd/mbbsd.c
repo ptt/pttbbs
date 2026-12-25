@@ -828,7 +828,7 @@ login_query(char *ruid)
         move(1, 0);
         prints("debugging mode\ncurrent pid: %d\n", getpid());
     } else {
-        show_file("etc/Welcome", 1, -1, SHOWFILE_ALLOW_ALL);
+        show_file("etc/Welcome", 0, -1, SHOWFILE_ALLOW_ALL);
     }
 
     attempts = 0;
