@@ -35,9 +35,13 @@ moderated(const bof_actor_t *actor, const char *community, bof_community_t *c)
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = bof_get_community(community, c)) != BOF_OK)
         return err;
-    if (actor && actor->bbs_person &&
-        !bof_bbs_may_moderate(actor->bbs_person, c))
-        return BOF_ERR_NOT_A_MODERATOR;
+    if (actor && actor->bbs_person) {
+        if (bof_bbs_can_read(actor->bbs_person, c, NULL) ==
+            BOF_ERR_COULDNT_FIND_COMMUNITY)
+            return BOF_ERR_COULDNT_FIND_COMMUNITY;
+        if (!bof_bbs_may_moderate(actor->bbs_person, c))
+            return BOF_ERR_NOT_A_MODERATOR;
+    }
     return BOF_OK;
 }
 

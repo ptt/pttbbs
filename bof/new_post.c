@@ -86,8 +86,9 @@ copy_to(const char *board, const char *owner, const bof_actor_t *actor,
     if (strcmp(board, BN_ALLPOST) == 0) {
         copy.bbs_content_path = copy.body = NULL;
         copy.bbs_from = copy.bbs_url = NULL;
-        copy.bbs_body_format = BOF_BODY_FORMAT_BBS;
     }
+    // Aggregate boards are kept as files, not rendered by nest.svc.
+    copy.bbs_body_format = BOF_BODY_FORMAT_BBS;
     // By the site: the person may not post there.
     site.bbs_person = NULL;
     if (bof_create_post(&site, &copy, NULL) == BOF_OK) {
