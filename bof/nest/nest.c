@@ -483,13 +483,24 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     }
     // The shown name may be a nickname (anonymous posts), but the account
     // is always who posted it; system posts have none.
+    boardheader_t bh;
+    int bid = getbnum(req->community);
+    int has_bh = (bid > 0 && bid <= MAX_BOARD &&
+                  get_boardheader(&bh, bid) > 0);
+    int filemode = fh->filemode;
     author = fh->owner[0] ? fh->owner : who(actor);
-    author_uid = (fh->filemode & FILE_ANONYMOUS) ||
+    if (has_bh && (bh.brdattr & BRD_ANONYMOUS) &&
+        (bh.brdattr & BRD_DEFAULTANONYMOUS) && actor && actor->name &&
+        strcasecmp(author, actor->name) == 0) {
+        author = "Anonymous";
+        filemode |= FILE_ANONYMOUS;
+    }
+    author_uid = (filemode & FILE_ANONYMOUS) ||
         (actor && actor->name && strcasecmp(author, actor->name) == 0) ?
         uid(actor) : 0;
     // The owner of system posts (e.g. "[...]") is Big5 on a Big5 BBS.
     MB_TO_SERVICE(author, author_svc, sizeof(author_svc));
-    money = (fh->filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
+    money = (filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
         0 : fh->multi.money;
     // The site signature, kept apart from the content by nest.svc.
     if (markdown && !sig_from && actor)
@@ -502,17 +513,12 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         sig[0] = '\0';
     hex_word(sig_hex, sizeof(sig_hex), sig);
     int is_newid = 0;
-    if (actor && actor->bbs_person &&
-        actor->bbs_person->bbs_numlogindays < 14) {
-        boardheader_t bh;
-        int bid = getbnum(req->community);
-        if (bid > 0 && bid <= MAX_BOARD &&
-            get_boardheader(&bh, bid) > 0 && IS_OPENBRD(&bh))
-            is_newid = 1;
-    }
+    if (has_bh && actor && actor->bbs_person &&
+        actor->bbs_person->bbs_numlogindays < 14 && IS_OPENBRD(&bh))
+        is_newid = 1;
     snprintf(hdr, sizeof(hdr),
              "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s %s%s\n",
-             req->community, fh->filename, author_svc, author_uid, fh->filemode,
+             req->community, fh->filename, author_svc, author_uid, filemode,
              money, (long)time(NULL), strlen(title), strlen(body), sig_hex,
              markdown ? "markdown" : "bbs", is_newid ? " newid" : "");
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
