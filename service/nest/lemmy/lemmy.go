@@ -367,7 +367,7 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 		CreatorID:         creator.ID,
 		CommunityID:       c.ID,
 		Removed:           p.Removed || p.Hidden, // BBS: hidden (PTT's lock)
-		Locked:            false,                 // Lemmy's lock: not yet (BBS hides posts instead)
+		Locked:            p.Locked(),
 		Published:         Timestamp(p.CreatedAt),
 		Updated:           optTimestamp(p.Modified, p.CreatedAt),
 		Deleted:           p.Deleted,

@@ -154,10 +154,8 @@ check_locked(fileheader_t *fhdr)
 {
     if (!currboard[0] || currbid <= 0)
 	return;
-    if (!(fhdr->filemode & FILE_SOLVED))
-	return;
-    if (!(fhdr->filemode & FILE_MARKED))
-	return;
+    if (!bof_bbs_post_locked(fhdr))
+        return;
 
 #ifdef ALERT_M_PLUS_L
     {
@@ -1512,13 +1510,12 @@ do_reply(/*const*/ fileheader_t * fhdr)
 	return DONOTHING;
 
     if (!CheckPostPerm() ) return DONOTHING;
+    if (bof_bbs_post_locked(fhdr)) {
+        vmsg("很抱歉, 此文章已停止回應.");
+        return FULLUPDATE;
+    }
     if (fhdr->filemode &FILE_SOLVED)
      {
-       if(fhdr->filemode & FILE_MARKED)
-         {
-          vmsg("很抱歉, 此文章已結案並標記, 不得回應.");
-          return FULLUPDATE;
-         }
        if(vmsg("此篇文章已結案, 是否真的要回應?(y/N)")!='y')
           return FULLUPDATE;
      }
@@ -2782,8 +2779,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
     bp = getbcache(currbid);
 
-    if (bof_bbs_post_hidden(fhdr) ||
-        ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
+    if (bof_bbs_post_hidden(fhdr) || bof_bbs_post_locked(fhdr)) {
 	vmsg("抱歉, 禁止" COMMENT_STR);
 	return FULLUPDATE;
     }
@@ -3315,8 +3311,7 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("本板未開放評分");
 	return FULLUPDATE;
     }
-    if (bof_bbs_post_hidden(fhdr) ||
-        ((fhdr->filemode & FILE_MARKED) && (fhdr->filemode & FILE_SOLVED))) {
+    if (bof_bbs_post_hidden(fhdr) || bof_bbs_post_locked(fhdr)) {
 	vmsg("抱歉, 禁止評分");
 	return FULLUPDATE;
     }

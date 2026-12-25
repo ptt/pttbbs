@@ -141,9 +141,6 @@ func TestConvertLockPost(t *testing.T) {
 	if v, _ := m.get(modlogKey(1, 3)); !strings.Contains(string(v), "mod_lock_post") {
 		t.Errorf("converted again = %s", v)
 	}
-	if ModlogKind("mod_lock_post") != ModlogHidePost || ModlogKind("x") != "x" {
-		t.Error("ModlogKind")
-	}
 }
 
 // A record not yet converted is listed, and found, by the person ID.

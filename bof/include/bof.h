@@ -1564,6 +1564,22 @@ bof_error_t bof_bbs_hide_post(const bof_actor_t *actor,
 /* BBS: whether the record fh is of a hidden post (FILE_HIDE). */
 int bof_bbs_post_hidden(const struct fileheader_t *fh);
 
+/* Lemmy's LockPost, for moderators: nobody replies to, comments on or votes on
+ * a locked post, but it can be read. On the BBS that is a post marked and
+ * solved (m and L). Always go by these two and never by the marks, so that
+ * posts may be locked another way later (nest.svc: model.Post.Locked). What it
+ * does goes to the modlog; a post that is so already is left alone.
+ * Unlocking keeps the mark, which protects the post, and may be older. */
+typedef struct bof_lock_post_t {
+    bof_post_ref_t post;
+    int locked;
+    const char *reason;        /* may be NULL */
+} bof_lock_post_t;
+
+bof_error_t bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
+                          bof_post_response_t *out);
+int bof_bbs_post_locked(const struct fileheader_t *fh);
+
 /* Lemmy's FeaturePost, with feature_type Community: PTT's posts pinned to
  * the bottom of a board (FILE_BOTTOM; a pinned post is also marked). This
  * changes the post; the list of pinned posts of the board (in its board

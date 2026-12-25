@@ -187,6 +187,14 @@ bof_bbs_post_hidden(const fileheader_t *fh)
     return fh && (fh->filemode & FILE_HIDE);
 }
 
+#define LOCKED_MODES (FILE_MARKED | FILE_SOLVED)
+
+int
+bof_bbs_post_locked(const fileheader_t *fh)
+{
+    return fh && (fh->filemode & LOCKED_MODES) == LOCKED_MODES;
+}
+
 // Whether a file name given by any caller cannot leave its list: no '/',
 // and not one of the files of the list itself (.DIR, ...). "" is a record
 // without a file, FN_SAFEDEL the name tombstones keep.
@@ -757,6 +765,36 @@ bof_bbs_set_post_modes(const bof_actor_t *actor,
     bof_error_t err = WRITE(set_post_modes, out ? out : &local, actor, req);
     if (err == BOF_OK && fh && was != is)
         bof_modlog_write(req->post.community, actor, NULL, 0, &m);
+    return err;
+}
+
+bof_error_t
+bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
+              bof_post_response_t *out)
+{
+    bof_post_response_t local = { 0 };
+    GATE_POST(bof_lock_post_t, post);
+    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    const fileheader_t *fh = req->post.bbs_header;
+    if (!fh)
+        return BOF_ERR_COULDNT_FIND_POST;
+    if (bof_bbs_post_hidden(fh))
+        return BOF_ERR_LOCKED;
+    if (!bof_bbs_post_locked(fh) == !req->locked)
+        return BOF_OK;
+    bof_modlog_t m;     // before the record that fh points to may change
+    bof_modlog_add_post(bof_modlog_init(&m, req->locked ? "停止回應" :
+                                                          "開放回應"), fh);
+    bof_bbs_set_post_modes_t modes = {
+        .post = req->post,
+        .enable = req->locked ? LOCKED_MODES : 0,
+        .disable = req->locked ? 0 : FILE_SOLVED,
+    };
+    bof_error_t err = WRITE(set_post_modes, out ? out : &local, actor, &modes);
+    if (err == BOF_OK)
+        modlog_done_post(req->post.community, actor, req->reason, &m,
+                         "mod_lock_post", POST_FILE(req->post), 0,
+                         !req->locked);
     return err;
 }
 

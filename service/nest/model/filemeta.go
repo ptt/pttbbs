@@ -23,6 +23,13 @@ const (
 	FileHide = 0x0020
 )
 
+// Locked is Lemmy's locked: a post that takes no replies, comments or votes.
+// The same as bof_bbs_post_locked() of libbof.
+func (p *Post) Locked() bool {
+	const modes = FileMarked | FileSolved
+	return p.Filemode&modes == modes
+}
+
 // PackMulti returns fileheader_t.multi for a post.
 func (p *Post) PackMulti() uint32 {
 	switch {

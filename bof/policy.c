@@ -213,11 +213,10 @@ bof_bbs_can_comment(const bof_person_t *p, const bof_community_t *c,
                     BOF_ERR_COULDNT_FIND_COMMUNITY);
     if (!post)
         return deny(rule, BOF_BBS_RULE_DELETED, BOF_ERR_COULDNT_FIND_POST);
-    // Closed: on the board, a hidden (PTT: locked) post, or a post marked
-    // and solved.
+    // Closed: a hidden post (what PTT calls locked), or a locked one.
     if (bof_bbs_post_hidden(post))
         return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_LOCKED);
-    if ((post->filemode & FILE_MARKED) && (post->filemode & FILE_SOLVED))
+    if (bof_bbs_post_locked(post))
         return deny(rule, BOF_BBS_RULE_NO_COMMENTS, BOF_ERR_BBS_NOT_ALLOWED);
     // Its moderators and group ops still may, as Lemmy's on a locked post.
     if ((c->bbs_attr & BRD_NO_COMMENTS) && !bof_bbs_may_moderate(p, c) &&

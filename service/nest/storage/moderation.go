@@ -179,17 +179,9 @@ func OpenModerationStore(dir string) (*ModerationStore, error) {
 	return m, nil
 }
 
-// ModlogKind is kind as stored: older clients may still ask for
-// mod_lock_post, the kind of hiding a post before bbs_mod_hide_post.
-func ModlogKind(kind string) string {
-	if kind == "mod_lock_post" {
-		return ModlogHidePost
-	}
-	return kind
-}
-
 // convertLockPost gives the records of kind mod_lock_post kind
-// bbs_mod_hide_post, once (marked by M).
+// bbs_mod_hide_post, once (marked by M): it was that of hiding a post before.
+// Those written since are of Lemmy's LockPost.
 func (m *ModerationStore) convertLockPost() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
