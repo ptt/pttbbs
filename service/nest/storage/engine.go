@@ -402,7 +402,8 @@ func initSQLiteSchema(db sqlExecer) error {
 		reason TEXT DEFAULT '',
 		money INTEGER DEFAULT 0,
 		locked INTEGER DEFAULT 0,
-		bbs_body_format TEXT NOT NULL DEFAULT ''
+		bbs_body_format TEXT NOT NULL DEFAULT '',
+		is_newid INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_id ON posts(community_id, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_del ON posts(community_id, deleted, removed, id DESC);
@@ -448,6 +449,15 @@ func initSQLiteSchema(db sqlExecer) error {
 		return err
 	}
 	if err := addColumn(db, "posts", "last_comment_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := addColumn(db, "posts", "is_newid", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_newid ON posts(created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0 AND is_newid = 1`); err != nil {
 		return err
 	}
 	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_comm_active ON posts(community_id, MAX(created_at, modified, last_comment_at) DESC, id DESC) WHERE deleted = 0 AND removed = 0`)
@@ -602,9 +612,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 			}
 			e.metaWriteMu.Lock()
 			_, err := e.metaDB.Exec(`
-				INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
+				INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format, is_newid)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat, boolToInt(p.IsNewID))
 			e.metaWriteMu.Unlock()
 			if err != nil {
 				return nil, fmt.Errorf("insert sqlite post with allocated id failed: %w", err)
@@ -612,9 +622,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 		} else {
 			e.metaWriteMu.Lock()
 			res, err := e.metaDB.Exec(`
-				INSERT INTO posts (parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
+				INSERT INTO posts (parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format, is_newid)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat, boolToInt(p.IsNewID))
 			if err != nil {
 				e.metaWriteMu.Unlock()
 				return nil, fmt.Errorf("insert sqlite post failed: %w", err)
@@ -632,9 +642,9 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 	} else {
 		e.metaWriteMu.Lock()
 		_, err := e.metaDB.Exec(`
-			INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat)
+			INSERT INTO posts (id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, money, bbs_body_format, is_newid)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, p.ID, p.ParentID, p.CommunityID, p.PostFile, p.Title, p.CreatorName, p.CreatorID, p.CreatedAt, p.Modified, p.Filemode, p.Upvotes, p.Downvotes, p.NumComments, p.NumCrossposts, p.Money, p.BodyFormat, boolToInt(p.IsNewID))
 		e.metaWriteMu.Unlock()
 		if err != nil {
 			return nil, fmt.Errorf("insert sqlite post with explicit id failed: %w", err)

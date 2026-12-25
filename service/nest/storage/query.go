@@ -41,6 +41,8 @@ type PostQuery struct {
 	ShowRemoved bool
 	// ExcludeAnonymous excludes anonymous posts (model.FileAnonymous).
 	ExcludeAnonymous bool
+	// NewIDOnly lists only posts created while the author had < 14 login days.
+	NewIDOnly bool
 	// titleLike limits it to titles containing it (SearchPosts).
 	titleLike string
 	Sort      PostSort
@@ -171,6 +173,9 @@ func (q PostQuery) where() (string, []any) {
 	if q.ExcludeAnonymous {
 		where += fmt.Sprintf(" AND (filemode & %d) = 0", model.FileAnonymous)
 	}
+	if q.NewIDOnly {
+		where += " AND is_newid = 1"
+	}
 	if q.CreatorName != "" {
 		if names := nameVariants(q.CreatorName); names != nil {
 			where += " AND creator_name IN (?" + strings.Repeat(", ?", len(names)-1) + ")"
@@ -196,7 +201,13 @@ func (q PostQuery) where() (string, []any) {
 	// branch names the communities, or SQLite cannot use the index.
 	in := ""
 	if len(q.CommunityIDs) > 0 {
-		in = "community_id IN (?" + strings.Repeat(", ?", len(q.CommunityIDs)-1) + ")"
+		col := "community_id"
+		if q.NewIDOnly || (!byFile && len(q.CommunityIDs) > 100 && (q.Sort == SortNew || q.Sort == "")) {
+			// '+' keeps SQLite on idx_posts_newid / idx_posts_created instead
+			// of probing idx_posts_comm_created once per board.
+			col = "+community_id"
+		}
+		in = col + " IN (?" + strings.Repeat(", ?", len(q.CommunityIDs)-1) + ")"
 	}
 	communities := func() {
 		for _, id := range q.CommunityIDs {

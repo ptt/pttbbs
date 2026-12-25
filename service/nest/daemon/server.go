@@ -552,7 +552,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		conn.Write([]byte(fmt.Sprintf("OK %d\n", created.ID)))
 
 	case "CREATE_POST":
-		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes> [<site_sig> [<body_format>]]\n<title><content>
+		// CREATE_POST <community> <post_file> <creator_name> <creator_id> <filemode> <money> <ctime> <parent_id> <title_bytes> <content_bytes> [<site_sig> [<body_format> [<newid>]]]\n<title><content>
 		// site_sig: model.Post.BBSSiteSig as hex UTF-8 ("-": none); without
 		// it, it is taken from the end of the content, if there.
 		// body_format: "bbs" (the default) or "markdown" (model.BodyFormat).
@@ -599,6 +599,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 		if !ok {
 			return
 		}
+		isNewID := len(parts) > 13 && (parts[13] == "newid" || parts[13] == "1")
 		postTitle := string(titleBytes)
 		postContent := string(contentBytes)
 
@@ -614,6 +615,7 @@ func (s *Server) handleIPC(conn net.Conn) {
 			CreatedAt:   ctime,
 			Content:     postContent,
 			BodyFormat:  format,
+			IsNewID:     isNewID,
 		}
 		p.BBSSiteSig = siteSig
 		created, err := s.storage.CreatePost(p)

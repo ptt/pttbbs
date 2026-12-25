@@ -488,6 +488,7 @@ type GetPosts struct {
 	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
 	BBSWindow         string   `json:"bbs_window,omitempty"` // "day" or "week"
 	BBSSince          int64    `json:"bbs_since,omitempty"`
+	BBSNewIDOnly      bool     `json:"bbs_new_id_only,omitempty"`
 }
 
 // GetPostsResponse is Lemmy's GetPostsResponse.
@@ -558,6 +559,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 		q.Since = r.BBSSince
 	}
 	q.CreatorName = r.CreatorName
+	q.NewIDOnly = r.BBSNewIDOnly
 	skipAnon := r.CreatorName != ""
 	q.ExcludeAnonymous = skipAnon
 

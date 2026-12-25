@@ -349,3 +349,21 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 		t.Fatalf("GetPersonCounts = %+v, want {PostCount:1 CommentCount:1}", counts)
 	}
 }
+
+func TestGetPostsNewIDOnly(t *testing.T) {
+	e, s := openTest(t)
+
+	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1000.A.001", Title: "old-user", CreatorName: "alice", CreatedAt: 1000, Content: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.2000.A.001", Title: "new-user", CreatorName: "bob", CreatedAt: 2000, Content: "hi", IsNewID: true}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.GetPosts(GetPosts{Sort: "New", BBSAll: true, BBSCommunityNames: []string{"Board"}, BBSNewIDOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Posts) != 1 || resp.Posts[0].Post.Name != "new-user" {
+		t.Fatalf("GetPosts NewIDOnly = %+v, want [new-user]", resp.Posts)
+	}
+}

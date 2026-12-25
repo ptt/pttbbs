@@ -125,6 +125,7 @@ type Post struct {
 	Content string `json:"content"` // UTF-8 Post Body
 	// BodyFormat: how Content is written (see bodyformat.go).
 	BodyFormat       BodyFormat `json:"bbs_body_format,omitempty"`
+	IsNewID          bool       `json:"bbs_is_newid,omitempty"` // posted with < 14 login days (NEWIDPOST)
 	DemotedToComment bool       `json:"demoted_to_comment,omitempty"` // True if content was too short and converted to comment
 }
 

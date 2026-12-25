@@ -501,11 +501,20 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                                 req->bbs_url) < 0)
         sig[0] = '\0';
     hex_word(sig_hex, sizeof(sig_hex), sig);
+    int is_newid = 0;
+    if (actor && actor->bbs_person &&
+        actor->bbs_person->bbs_numlogindays < 14) {
+        boardheader_t bh;
+        int bid = getbnum(req->community);
+        if (bid > 0 && bid <= MAX_BOARD &&
+            get_boardheader(&bh, bid) > 0 && IS_OPENBRD(&bh))
+            is_newid = 1;
+    }
     snprintf(hdr, sizeof(hdr),
-             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s%s\n",
+             "CREATE_POST %s %s %s %" PRIu64 " %d %d %ld 0 %zu %zu %s %s%s\n",
              req->community, fh->filename, author_svc, author_uid, fh->filemode,
              money, (long)time(NULL), strlen(title), strlen(body), sig_hex,
-             markdown ? " markdown" : "");
+             markdown ? "markdown" : "bbs", is_newid ? " newid" : "");
     ok = svc_ok(svc_call(hdr, title, strlen(title), body, strlen(body)),
                 NULL, 0);
     free(title);
