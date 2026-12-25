@@ -39,7 +39,12 @@ type Muted struct {
 func siteTime(t int64) string { return time.Unix(t, 0).Format("01/02/2006 15:04:05") }
 
 // daysLeft is as time_days_remaining() of mbbsd, which shows it before.
-func daysLeft(until, now int64) int { return int((until-now)/86400 + 1) }
+func daysLeft(until, now int64) int {
+	if until <= now {
+		return 0
+	}
+	return int((until - now + 86399) / 86400)
+}
 
 // muting gives the board and the person, and until when they are muted.
 func (f *Flows) muting(a Actor, board, person, reason string) (b Board, p Person, until int64, err error) {

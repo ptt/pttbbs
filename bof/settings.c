@@ -101,7 +101,8 @@ bof_bbs_edit_settings(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     bh.brdattr = (bh.brdattr | req->bbs_attr_on) & ~req->bbs_attr_off;
     changed = bh.brdattr ^ old.brdattr;
-    if ((changed & BRD_NO_DOWNVOTE) && !bof_bbs_may_set_downvote(bh.brdattr))
+    if (((changed & BRD_NO_DOWNVOTE) || (req->bbs_attr_off & BRD_NO_DOWNVOTE)) &&
+        !bof_bbs_may_set_downvote(bh.brdattr))
         return BOF_ERR_BBS_NOT_ALLOWED;
     // A hidden board hides its posts as well.
     if (changed & BRD_HIDE)

@@ -45,7 +45,7 @@ func TestMute(t *testing.T) {
 		t.Errorf("again: %v %v", err, b.log)
 	}
 	b.undoFail = true // it cannot be told, but it is done
-	if m, err := f.Unmute(mod, "Test", "abc", "r"); err != nil || m.Notified || b.muted != 0 || b.record.Action != "開放發言: abc 原剩4天" {
+	if m, err := f.Unmute(mod, "Test", "abc", "r"); err != nil || m.Notified || b.muted != 0 || b.record.Action != "開放發言: abc 原剩3天" {
 		t.Errorf("%+v %v %+v", m, err, b.record)
 	}
 	b.log = nil
@@ -67,7 +67,7 @@ func TestMute(t *testing.T) {
 func second[T any](_ T, err error) error { return err }
 
 func TestDaysLeft(t *testing.T) {
-	for left, want := range map[int64]int{1: 1, 86399: 1, 86400: 2, 3*86400 - 1: 3} {
+	for left, want := range map[int64]int{1: 1, 86399: 1, 86400: 1, 86401: 2, 3*86400 - 1: 3} {
 		if got := daysLeft(1000+left, 1000); got != want {
 			t.Errorf("%d: %d, want %d", left, got, want)
 		}
