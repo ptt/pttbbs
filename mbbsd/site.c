@@ -52,15 +52,8 @@ site_get_load_desc(int load)
     return load < 5 ? "良好" : (load < 20 ? "尚可" : "過重");
 }
 
-// Called when we need a per-title(category) max pay.
-GCC_WEAK int
-site_get_max_pay_by_title(const char *title GCC_UNUSED)
-{
-    return MAX_POST_MONEY;
-}
-
 // Adjusts the pay of a post (already capped by MAX_POST_MONEY), before the
-// daily cap and site_get_max_pay_by_title().
+// daily cap.
 GCC_WEAK int
 site_get_post_money(int money)
 {

@@ -426,7 +426,7 @@ check_actor(const bof_actor_t *actor, const char *community, may_t may,
         return bof_bbs_can_comment(p, &c, post, NULL);
     case MAY_EDIT:
         if (bof_bbs_may_moderate(p, &c) ||
-            (post && strcasecmp(post->owner, p->name) == 0))
+            (post && bof_bbs_is_post_creator(p, post)))
             return BOF_OK;
         return BOF_ERR_NO_POST_EDIT_ALLOWED;
     case MAY_DELETE:

@@ -33,21 +33,13 @@ func postKey(r *request) (k flow.PostKey) {
 
 func init() {
 	register(map[string]command{
-		// The title only. bbs_max_pay: the most that a post with this title
-		// earns, for sites with such rules.
-		"EDIT_POST": func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+		// The title only.
+		"EDIT_POST": func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id := postKey(r)
-			var maxPay *int
-			if _, ok := r.Get("bbs_max_pay"); ok {
-				n := int(r.Int("bbs_max_pay"))
-				maxPay = &n
-			}
 			if r.err != nil {
 				return nil, r.err
 			}
-			fee, err := f.EditPostTitle(r.Actor, id, r.Text("name"), maxPay, r.Text("reason"))
-			m.AddInt("bbs_fee", int64(fee))
-			return m, err
+			return nil, f.EditPostTitle(r.Actor, id, r.Text("name"), r.Text("reason"))
 		},
 		"DELETE_POST": func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id := postKey(r)

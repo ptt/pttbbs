@@ -114,10 +114,9 @@ int shim_allowed_title(const char *user, const char *board, const char *title,
                        char *out, size_t sz);
 /* The file of the post as the BBS shows it, to free(). */
 int shim_post_file(const char *user, const shim_key_t *post, char **out, size_t *len);
-/* By those who may, as the flow checked. unpaid: it no longer earned any
- * money. action ("": none) and the change of the title go to the modlog. */
+/* By those who may, as the flow checked. action ("": none) and the change of the title go to the modlog. */
 int shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
-                        const char *title, int unpaid, const char *action,
+                        const char *title, const char *action,
                         const char *reason);
 
 typedef struct shim_gone_t {

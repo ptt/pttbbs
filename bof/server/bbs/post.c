@@ -114,14 +114,13 @@ post_changed(const shim_ctx_t *x)
 
 int
 shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
-                    const char *title, int unpaid, const char *action,
+                    const char *title, const char *action,
                     const char *reason)
 {
     shim_ctx_t x;
     fileheader_t fh;
     bof_modlog_t m;
-    const int32_t none = 0;
-    bof_edit_post_t req = { .name = title, .bbs_money = unpaid ? &none : NULL };
+    bof_edit_post_t req = { .name = title };
     bof_post_response_t res = { 0 };
     int err;
 
@@ -134,9 +133,6 @@ shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
             bof_modlog_add(&m, "原因", "%s", reason);
         req.bbs_modlog = &m;
     }
-    // Without the person, or BoF keeps the money from its author.
-    x.actor.bbs_role = bof_bbs_mod_role(&x.person, &x.board);
-    x.actor.bbs_person = NULL;
     if ((err = bof_edit_post(&x.actor, &req, &res)) == BOF_OK)
         board_touch_sr(x.board.bbs_board_id, time(NULL));
     return err;

@@ -15,9 +15,8 @@ type postBBS interface {
 	AllowedTitle(a Actor, board, title string) (string, error)
 	// PostFile is the post as the BBS shows it, in the encoding of the files.
 	PostFile(a Actor, id PostKey) ([]byte, error)
-	// SetPostTitle, with the modlog unless action is "". unpaid: its author
-	// has given back the money.
-	SetPostTitle(a Actor, id PostKey, title string, unpaid bool, action, reason string) error
+	// SetPostTitle, with the modlog unless action is "".
+	SetPostTitle(a Actor, id PostKey, title, action, reason string) error
 	DeletePost(a Actor, id PostKey) (Gone, error)
 	// RemovePost, with one of the actions in the modlog: unarchived if the
 	// content could not be kept.
@@ -82,53 +81,38 @@ const (
 	errPostNotAllowed = "bbs_not_allowed"
 )
 
-// EditPostTitle changes the title of a post, by its author or a moderator,
-// and tells what the author paid for it. maxPay is the most that a post with
-// the new title earns (nil: any): a post that got more gives all of it back.
-func (f *Flows) EditPostTitle(a Actor, id PostKey, title string, maxPay *int, reason string) (fee int, err error) {
+// EditPostTitle changes the title of a post, by its author or a moderator.
+func (f *Flows) EditPostTitle(a Actor, id PostKey, title, reason string) error {
 	p, err := f.BBS.Post(a, id)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	switch {
 	case p.CanModerate:
 	case !p.Own:
-		return 0, &Error{errNoPostEdit, ""}
+		return &Error{errNoPostEdit, ""}
 	case p.Petition:
-		return 0, &Error{errPostNotAllowed, ""}
+		return &Error{errPostNotAllowed, ""}
 	case p.MayPost != nil:
-		return 0, p.MayPost
+		return p.MayPost
 	}
 	if title = oneLine(title); title == p.Title {
-		return 0, nil
+		return nil
 	}
 	if title, err = f.BBS.AllowedTitle(a, p.OnBoard, title); err != nil {
-		return 0, err
+		return err
 	}
 	if err = needText("name", title, maxPostTitle); err != nil {
-		return 0, err
+		return err
 	}
 	if title == p.Title {
-		return 0, nil
+		return nil
 	}
 	action := ""
 	if !p.Own {
 		action = fmt.Sprintf("%s (%s %s)", actionEditTitle, p.Date, p.Owner)
-	} else if maxPay != nil && *maxPay < p.Earned {
-		fee = p.Earned
 	}
-	// First, and only if it is all there: else the author could spend it
-	// meanwhile, and keep the pay.
-	if fee > 0 {
-		if err = f.BBS.Pay(a.Name, -fee, 0, false, fmt.Sprintf("%s 看板修改此標題扣除稿費: %s", p.OnBoard, title)); err != nil {
-			return 0, err
-		}
-	}
-	if err = f.BBS.SetPostTitle(a, id, title, fee > 0, action, oneLine(reason)); err != nil {
-		f.payBack(a.Name, fee, 0, fmt.Sprintf("%s 看板修改標題失敗，退還扣除的稿費: %s", p.OnBoard, title))
-		return 0, err
-	}
-	return fee, nil
+	return f.BBS.SetPostTitle(a, id, title, action, oneLine(reason))
 }
 
 func (f *Flows) payBack(person string, money, posts int, why string) {
@@ -181,7 +165,9 @@ func (f *Flows) DeletePost(a Actor, id PostKey) (d Deleted, err error) {
 	if p.NoSelfDelete && !p.CanModerate {
 		return d, &Error{"bbs_no_self_delete", ""}
 	}
-	// First, as in EditPostTitle.
+	// First, and only if it is all there: else the author could spend it
+	// meanwhile. The error tells only that: what to do then is for the
+	// caller to say.
 	if d.Fee = p.Earned; d.Fee > 0 {
 		if err = f.BBS.Pay(a.Name, -d.Fee, -1, false, fmt.Sprintf("%s 看板 文章自刪清潔費: %s", p.OnBoard, p.Title)); err != nil {
 			return Deleted{}, err

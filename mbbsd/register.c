@@ -227,18 +227,18 @@ static void
 new_account_failed(bof_error_t err)
 {
     if (err == BOF_ERR_USER_ALREADY_EXISTS)
-	vmsg("手腳不夠快，別人已經搶走了！");
+        vmsg("手腳不夠快，別人已經搶走了！");
     else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
-	vmsg("今日註冊人數已達上限，請明天再試。");
+        vmsg("今日註冊人數已達上限，請明天再試。");
     else if (err == BOF_ERR_EMAIL_ALREADY_EXISTS ||
-	     err == BOF_ERR_BBS_EMAIL_BLOCKED)
-	vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
+             err == BOF_ERR_BBS_EMAIL_BLOCKED)
+        vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
     else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
-	vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
+        vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
     else if (err == BOF_ERR_COULDNT_UPDATE_USER)
-	vmsg("抱歉，系統出錯，此帳號已鎖定。");
+        vmsg("抱歉，系統出錯，此帳號已鎖定。");
     else
-	vmsg("註冊系統暫時無法使用，請稍後再試。");
+        vmsg("註冊系統暫時無法使用，請稍後再試。");
     exit(1);
 }
 
@@ -251,7 +251,7 @@ setupnewuser(const userec_t *user)
     // The backend of the accounts (person.svc) makes it.
     bof_error_t err = bof_bbs_register(NULL, user, fromhost, &uid);
     if (err != BOF_OK)
-	new_account_failed(err);
+        new_account_failed(err);
     log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
     log_account_event("CREATE", uid, user, fromhost);
     return uid;
@@ -701,8 +701,8 @@ new_register(void)
     more(FN_REG_SIGN_UP, NA);
     try = 0;
     while (1) {
-	int near;
-	bool named = false;
+        int near;
+        bool named = false;
 
 	if (++try >= 6) {
 	    vmsg(MSG_ERR_MAXTRIES);
@@ -712,32 +712,32 @@ new_register(void)
 		sizeof(newuser.userid), DOECHO);
         STRLCPY(passbuf, newuser.userid);
 
-	switch (bof_bbs_check_new_name(passbuf, &near)) {
-	case BOF_OK:
-	    named = true;
-	    break;
-	case BOF_ERR_BBS_NOT_ALLOWED:
+        switch (bof_bbs_check_new_name(passbuf, &near)) {
+        case BOF_OK:
+            named = true;
+            break;
+        case BOF_ERR_BBS_NOT_ALLOWED:
 	    outs("此代號已由系統保留，請使用別的代號\n");
-	    break;
-	case BOF_ERR_USER_ALREADY_EXISTS:
-	    outs(near ? "此代號過於近似它人帳號，請改用別的代號。\n" :
-		 "此代號已經有人使用，請使用別的代號\n");
-	    break;
-	case BOF_ERR_BBS_PERSON_UNAVAILABLE:
-	    outs("註冊系統暫時無法使用，請稍後再試。\n");
-	    break;
-	default:
+            break;
+        case BOF_ERR_USER_ALREADY_EXISTS:
+            outs(near ? "此代號過於近似它人帳號，請改用別的代號。\n" :
+                 "此代號已經有人使用，請使用別的代號\n");
+            break;
+        case BOF_ERR_BBS_PERSON_UNAVAILABLE:
+            outs("註冊系統暫時無法使用，請稍後再試。\n");
+            break;
+        default:
 #ifdef MIN_ALLOWED_ID_LEN
-	    if (*passbuf && strlen(passbuf) < MIN_ALLOWED_ID_LEN) {
-		prints("代號過短，請使用 %d 個字元以上的代號\n",
-		       MIN_ALLOWED_ID_LEN);
-		break;
-	    }
+            if (*passbuf && strlen(passbuf) < MIN_ALLOWED_ID_LEN) {
+                prints("代號過短，請使用 %d 個字元以上的代號\n",
+                       MIN_ALLOWED_ID_LEN);
+                break;
+            }
 #endif
-	    outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
-	    break;
-	}
-	if (named)
+            outs("無法接受這個代號，請使用英文字母，並且不要包含空格\n");
+            break;
+        }
+        if (named)
 	    break;
     }
 
@@ -764,9 +764,9 @@ new_register(void)
 
     // Go on only as the account just made, not another of this name.
     bof_error_t err = bof_bbs_create_account(NULL, &newuser, fromhost, &uid,
-					     &approved);
+                                             &approved);
     if (err != BOF_OK)
-	new_account_failed(err);
+        new_account_failed(err);
     log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
     if (uid <= 0 || initcuser(newuser.userid) != uid) {
 	vmsg("無法建立帳號");
@@ -775,7 +775,7 @@ new_register(void)
     log_usies("REGISTER", fromhost);
 
     if (approved < 0)
-	vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
+        vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
 }
 
 static bool

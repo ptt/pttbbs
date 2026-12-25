@@ -263,19 +263,12 @@ post_request(const char *user, const char *from, const bofsvc_post_t *post)
 
 int
 bofsvc_edit_post_title(const char *user, const char *from,
-                       const bofsvc_post_t *post, const char *name,
-                       int max_pay, int *fee)
+                       const bofsvc_post_t *post, const char *name)
 {
-    svcmsg_t m = post_request(user, from, post), reply;
+    svcmsg_t m = post_request(user, from, post);
 
     add_text(&m, "name", name);
-    if (max_pay >= 0)
-        svcmsg_add_int(&m, "bbs_max_pay", max_pay);
-    if (call("EDIT_POST", &m, &reply) < 0)
-        return -1;
-    *fee = svcmsg_get_int(&reply, "bbs_fee", 0);
-    svcmsg_free(&reply);
-    return 0;
+    return call("EDIT_POST", &m, NULL);
 }
 
 static int

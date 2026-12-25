@@ -983,30 +983,6 @@ log_crosspost_in_allpost(const char *brd, const fileheader_t *postfile) {
     }
 }
 
-int
-check_title_change_fee(const fileheader_t *fhdr, const char *new_title)
-{
-    if (!fhdr || !is_file_owner(fhdr, &cuser))
-        return 0;
-
-    if (!new_title || !*new_title || strcmp(new_title, fhdr->title) == 0)
-        return 0;
-
-    if (site_is_free_board(currboard) || (currbrdattr & BRD_NOCREDIT))
-        return 0;
-
-    int entry_money = query_file_money(fhdr);
-    if (entry_money <= 0)
-        return 0;
-
-    int max_pay = site_get_max_pay_by_title(new_title);
-    if (max_pay >= 0 && max_pay < entry_money)
-        return entry_money;
-
-    return 0;
-}
-
-
 static int
 calc_post_entropy(const char *fpath, int max)
 {
@@ -1161,10 +1137,10 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	char tmp_title[STRLEN]="";
 	move(21,0);
 	outs("種類：");
-	bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
-	i = bof_bbs_get_post_types(bp->brdname, types);
-	for (j = 0; j < i; j++)
-	    STRLCPY(ctype[j], types[j]);
+        bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+        i = bof_bbs_get_post_types(bp->brdname, types);
+        for (j = 0; j < i; j++)
+            STRLCPY(ctype[j], types[j]);
 	if (i == 0) i = 8;
 	for(j=0; j<i; j++)
 	    prints("%d.%4.4s ", j+1, ctype[j]);
@@ -1296,9 +1272,6 @@ do_post_article(int edflags, const edit_quote_t *quote)
                 money = post_cap;
         }
 
-        int max_pay = site_get_max_pay_by_title(save_title);
-        if (max_pay >= 0 && money > max_pay)
-            money = max_pay;
     } else {
         money = 0;
     }
@@ -1731,42 +1704,8 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     }
 
     // OK to save file.
-    int fee = check_title_change_fee(fhdr, save_title);
-    if (fee > 0) {
-        reload_money();
-        if (cuser.money < fee) {
-            vmsgf("您身上的" MONEYNAME "不夠，修改此標題需扣除全部稿費 %d " MONEYNAME "，標題維持不變。", fee);
-            STRLCPY(save_title, fhdr->title);
-            fee = 0;
-        } else {
-            char ans[3] = "";
-            getdata(b_lines - 1, 0, TEMPFORMAT(STRLEN, "修改此標題需扣除全部稿費 %d " MONEYNAME "，確定(Y/N)?[n] ", fee), ans, 3, LCECHO);
-            if (ans[0] != 'y') {
-                STRLCPY(save_title, fhdr->title);
-                fee = 0;
-            }
-        }
-    }
-
-    // Take the fee right before saving, and only if it is all there: taken
-    // after it with pay(), which stops at zero, a second login spending the
-    // money meanwhile would keep the post's pay. Short now, the title
-    // stays, as when the check before the prompt fails. A kick can't split
-    // the fee from the change, and a failed change gives it back.
     char orig_title[sizeof(fhdr->title)];
-    int32_t orig_money = fhdr->multi.money;
     STRLCPY(orig_title, fhdr->title);
-    sigset_t old_set;
-    block_abort_signals(&old_set);
-    int short_fee = 0;
-    if (fee > 0 &&
-        pay_if_enough(fee, "%s 看板修改此標題扣除稿費: %s", currboard, save_title) < 0) {
-        short_fee = fee;
-        STRLCPY(save_title, fhdr->title);
-        fee = 0;
-    }
-    if (fee > 0)
-        fhdr->multi.money = 0;
     int retitle = strcmp(save_title, fhdr->title) != 0;
     if (retitle) {
         STRLCPY(fhdr->title, save_title);
@@ -1774,7 +1713,6 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
 
     // substitute_ref_record(direct, fhdr, ent);
     bof_actor_t me = bof_me();
-    int32_t money = fhdr->multi.money;
     // With nest.svc the edit line is kept in the site signature, apart
     // from the body, not written into it by the editor.
     char edit_mark[WRAPMARGIN];
@@ -1785,7 +1723,6 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
                                                   BOF_BODY_FORMAT_BBS;
     bof_edit_post_t req = {
         .post = bof_ref(direct, ent, fhdr), .name = save_title,
-        .bbs_money = &money,
         .bbs_body_path = fpath, .bbs_body_version = &ver,
         .bbs_body_format = format != ver.bbs_body_format ? &format : NULL,
         .bbs_edit_mark = BOF_FILES_ARE_CACHE ? edit_mark : NULL,
@@ -1795,17 +1732,10 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     int changed = bof_edit_post(&me, &req, &res) == BOF_OK;
     if (changed)
         post_record_changed(direct, ent, &updated);
-    if (!changed && fee > 0) {
-        pay(-fee, "%s 看板修改標題失敗，退還扣除的稿費: %s", currboard, save_title);
-        fee = 0;
-    }
-    restore_abort_signals(&old_set);
-
     if (!res.bbs_body_saved) {
         // Not saved: the post was changed, deleted or replaced since the
         // check above. Keep the edit as for a race there.
         STRLCPY(fhdr->title, orig_title);
-        fhdr->multi.money = orig_money;
         if (dashf(fpath)) {
             char bufpath[PATHLEN];
             setuserfile(bufpath, "buf.0");
@@ -1824,12 +1754,6 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     // time) didn't make it into the .DIR.
     if (!changed && retitle)
         vmsg(bof_fail_msg("文章已儲存，但標題未能修改，請稍後再試。"));
-    if (short_fee)
-        vmsgf("您身上的" MONEYNAME "不夠，修改此標題需扣除全部稿費 %d " MONEYNAME
-              "，標題維持不變。", short_fee);
-    if (fee > 0)
-        vmsgf("修改此標題分類，扣除全部稿費 %d " MONEYNAME "。", fee);
-
     // mark my self as "read this file".
     brc_addlist(fhdr->filename, fhdr->modified);
 
@@ -2690,7 +2614,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 
     // should we allow edit-title here?
     if (HasUserPerm(PERM_BOARDS))
-	allow = 1;
+        allow = 1;
     else if (strcmp(BN_ALLPOST, currboard) == 0)
         allow = 0;
     else if (CBRD_IS_BM())
@@ -2742,15 +2666,6 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
     if (memcmp(&tmpfhdr, fhdr, sizeof(tmpfhdr)) == 0)
         return FULLUPDATE;
 
-    int fee = check_title_change_fee(fhdr, tmpfhdr.title);
-    if (fee > 0) {
-        reload_money();
-        if (cuser.money < fee) {
-            vmsgf("您身上的" MONEYNAME "不夠，修改此標題需扣除全部稿費 %d " MONEYNAME, fee);
-            return FULLUPDATE;
-        }
-    }
-
     // Moderators changing posts of others are recorded in the modlog, shown
     // in a full screen form.
     bof_modlog_t log;
@@ -2770,27 +2685,18 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
         y_confirm = modlog_preview(y, currboard, NULL, &log) + 1;
     }
 
-    if (fee > 0) {
-        getdata(y_confirm, 0, TEMPFORMAT(STRLEN, "修改此標題需扣除全部稿費 %d " MONEYNAME "，確定(Y/N)?[n] ", fee), genbuf, 3, LCECHO);
-    } else {
-        getdata(y_confirm, 0, "確定(Y/N)?[n] ", genbuf, 3, LCECHO);
-    }
+    getdata(y_confirm, 0, "確定(Y/N)?[n] ", genbuf, 3, LCECHO);
     if (genbuf[0] != 'y')
         return FULLUPDATE;
 
     const bofsvc_post_t post = post_key(fhdr);
-    if (bofsvc_edit_post_title(cuser.userid, fromhost, &post, tmpfhdr.title,
-                               site_get_max_pay_by_title(tmpfhdr.title),
-                               &fee) < 0) {
+    if (bofsvc_edit_post_title(cuser.userid, fromhost, &post,
+                               tmpfhdr.title) < 0) {
         post_failed("無法修改標題");
         return FULLUPDATE;
     }
-    if (fee > 0)
-        reload_money();
     syncnow();
     post_record_changed(direct, ent, &tmpfhdr);
-    if (fee > 0)
-        vmsgf("修改此標題分類，扣除全部稿費 %d " MONEYNAME "。", fee);
     // Sync caller.
     memcpy(fhdr, &tmpfhdr, sizeof(*fhdr));
     return FULLUPDATE;
@@ -3891,8 +3797,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
     // again, as moderators may change the title any time.
     if (not_owned && fhdr->owner[0])
     {
-	bof_bbs_removed_post_title(fhdr, log_reason, newtitle,
-				   sizeof(newtitle));
+        bof_bbs_removed_post_title(fhdr, log_reason, newtitle,
+                                   sizeof(newtitle));
 	move(y, 0); clrtobot();
 	if (getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER) {
 	    outs("預計移除後的標題：\n  ");
@@ -3914,53 +3820,41 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
 	}
     } else
     {
-	getdata(y, 0, MSG_DEL_NY, genbuf, 3, LCECHO);
+        // bof.svc takes it back, and checks again.
+        bof_community_t c;
+        int fee = bof_bbs_get_community_at(currbid, &c) == BOF_OK ?
+            bof_bbs_post_earnings(&c, fhdr) : 0;
+        if (fee > 0) {
+            reload_money();
+            if (cuser.money < fee) {
+                vmsgf("您身上的" MONEYNAME "不夠，刪除此文要 %d " MONEYNAME, fee);
+                return FULLUPDATE;
+            }
+            move(y, 0); clrtobot();
+            prints("刪除此文會收回稿酬 %d " MONEYNAME "，您現在有 %d " MONEYNAME "。",
+                   fee, (int)cuser.money);
+            y += 2;
+        }
+        getdata(y, 0, MSG_DEL_NY, genbuf, 3, LCECHO);
     }
 
     if (genbuf[0] == 'y') {
-
-        // Must have enough money.
-        // 算錢前先把文章種類搞清楚
-        int del_fee = fhdr->multi.money;
-        // freebn/brd_bad: should be done before, but let's make it safer.
-        // new rule: only articles with money need updating
-        // numpost (to solve deleting cross-posts).
-        // INVALIDMONEY_MODES (FILE_BID, FILE_ANONYMOUS, ...) 也都不用扣
-        // also check VALID_POST_MONEY in case any error made bad money...
-        if (del_fee < 0 ||
-            site_is_free_board(currboard) ||
-            (currbrdattr & BRD_NOCREDIT) ||
-            (fhdr->filemode & INVALIDMONEY_MODES) ||
-            del_fee > VALID_POST_MONEY ||
-            0)
-            del_fee = 0;
-
-        if (!not_owned) {
-            reload_money();
-            if (cuser.money < del_fee) {
-                vmsgf("您身上的" MONEYNAME "不夠，刪除此文要 %d "
-                      MONEYNAME, del_fee);
-                return FULLUPDATE;
-            }
-            // Only a first check: bof.svc takes it if it is still all there.
-        }
-
-	const bofsvc_post_t post = post_key(fhdr);
-	bofsvc_gone_t gone;
-	int failed;
-	if (by_mod) {
-	    // With a bad post, mailing it back is left to apply_badpost().
-	    const bofsvc_removal_t how = {
-		.reason = log_reason, .bbs_bad_post = as_badpost,
-		.bbs_keep_record = custom_title,
-		.bbs_title = custom_title ? newtitle : NULL,
+        const bofsvc_post_t post = post_key(fhdr);
+        bofsvc_gone_t gone;
+        int failed;
+        if (by_mod) {
+            // With a bad post, mailing it back is left to apply_badpost().
+            const bofsvc_removal_t how = {
+                .reason = log_reason, .bbs_bad_post = as_badpost,
+                .bbs_keep_record = custom_title,
+                .bbs_title = custom_title ? newtitle : NULL,
 	    };
-	    failed = bofsvc_remove_post(cuser.userid, fromhost, &post, &how,
-					&gone);
+            failed = bofsvc_remove_post(cuser.userid, fromhost, &post, &how,
+                                        &gone);
 	} else {
-	    failed = bofsvc_delete_post(cuser.userid, fromhost, &post, &gone);
+            failed = bofsvc_delete_post(cuser.userid, fromhost, &post, &gone);
 	}
-	if (!failed) {
+        if (!failed) {
             // A copy deleted in an aggregate board (e.g. BN_NEWIDPOST, by
             // sysops) takes its original along.
             deleteCrossPost(fhdr, bp->brdname);
@@ -3978,24 +3872,24 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
                      BN_BUGREPORT "報告" ANSI_RESET "\n");
             }
 	    // badpost assignment, asked before deleting
-	    if (as_badpost) {
-		if (!IS_DELETE_FILE_CONTENT_OK(gone.bbs_content_result) ||
-		    !*gone.bbs_archived_path) {
-		    outs("退文設定: 已刪或刪除錯誤 (跳過)\n");
-		} else {
-		    apply_badpost(getuserid(tusernum), fhdr,
-				  gone.bbs_archived_path, log_reason);
-		    outs("原文已隨退文通知寄到作者的信箱。\n");
-		}
+            if (as_badpost) {
+                if (!IS_DELETE_FILE_CONTENT_OK(gone.bbs_content_result) ||
+                    !*gone.bbs_archived_path) {
+                    outs("退文設定: 已刪或刪除錯誤 (跳過)\n");
+                } else {
+                    apply_badpost(getuserid(tusernum), fhdr,
+                                  gone.bbs_archived_path, log_reason);
+                    outs("原文已隨退文通知寄到作者的信箱。\n");
+                }
             } else if (by_mod && tusernum > 0) {
                 outs(gone.notified ? "原文已寄到作者的信箱。\n" :
                      ANSI_COLOR(1;31) "* 無法將原文寄到作者的信箱。"
                      ANSI_RESET "\n");
             }
             if (!not_owned && gone.bbs_fee > 0) {
-		reload_money();
-		prints("您的文章減少一篇，支付清潔費 %d " MONEYNAME "\n",
-		       gone.bbs_fee);
+                reload_money();
+                prints("您的文章減少一篇，支付清潔費 %d " MONEYNAME "\n",
+                       gone.bbs_fee);
             }
             if (currbid > 0) {
                 syncnow();
@@ -4003,7 +3897,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
             }
             pressanykey();
 	    return DIRCHANGED;
-	} else {
+        } else {
             post_failed(as_badpost ? "無法移除文章，也未退文" :
                         not_owned ? "無法移除文章" : "無法刪除文章");
             return DIRCHANGED;

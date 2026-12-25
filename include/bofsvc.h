@@ -92,11 +92,9 @@ typedef struct bofsvc_post_t {
 } bofsvc_post_t;
 
 /* Changes the title of a post by its author, or a moderator (then with the
- * modlog). A post that earned more than max_pay (-1: any), the most that one
- * titled name does, gives all of it back: fee gets how much. */
+ * modlog). */
 int bofsvc_edit_post_title(const char *user, const char *from,
-                           const bofsvc_post_t *post, const char *name,
-                           int max_pay, int *fee);
+                           const bofsvc_post_t *post, const char *name);
 
 /* What came of a post that was deleted or removed. */
 typedef struct bofsvc_gone_t {

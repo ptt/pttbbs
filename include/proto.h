@@ -127,7 +127,6 @@ int ReadSelect(void);
 int enter_digest_at(const char *name);
 int does_board_have_bm(const boardheader_t *bp);
 #define does_board_have_public_bm does_board_have_bm
-int check_title_change_fee(const fileheader_t *fhdr, const char *new_title);
 int do_limitedit(int ent, fileheader_t * fhdr, const char *direct);
 void editLimits(unsigned char *plogins, unsigned char *pbadpost,
                 const char *notice);
@@ -938,7 +937,6 @@ void site_on_crosspost_prompt(void);
 void site_on_crosspost(const char *board, const char *fname,
                        const char *xboard, const char *xfname);
 int site_get_post_money(int money);
-int site_get_max_pay_by_title(const char *title);
 int site_get_post_cap(int post_count, int base_cap);
 bool site_is_free_board(const char *brdname);
 bool site_is_near_maintenance(void);

@@ -79,10 +79,10 @@ func (BBS) PostFile(a flow.Actor, id flow.PostKey) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(out), C.int(n)), nil
 }
 
-func (BBS) SetPostTitle(a flow.Actor, id flow.PostKey, title string, unpaid bool, action, reason string) error {
+func (BBS) SetPostTitle(a flow.Actor, id flow.PostKey, title, action, reason string) error {
 	k := key(id)
 	return call(func(c []*C.char) C.int {
-		return C.shim_set_post_title(c[0], c[1], &k, c[2], cbool(unpaid), c[3], c[4])
+		return C.shim_set_post_title(c[0], c[1], &k, c[2], c[3], c[4])
 	}, a.Name, a.From, title, action, reason)
 }
 
