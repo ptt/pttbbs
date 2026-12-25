@@ -655,9 +655,10 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     int blocked = is_blocked_user(ent->owner);
     if (blocked) {
         title = "[¤w«ÊÂê]";
-        title_type = SUBJECT_LOCKED;
+        title_type = SUBJECT_BLOCKED;
     } else if (bof_bbs_post_hidden(ent)) {
-        title_type = SUBJECT_LOCKED;
+        title = "[¤wÁôÂÃ]";
+        title_type = SUBJECT_HIDDEN;
     }
 
     if (iscorpse)
@@ -673,8 +674,11 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
         case SUBJECT_FORWARD:
             color = '6', mark = "Âà";
             break;
-        case SUBJECT_LOCKED:
-            color = '5', mark = "Âê";
+        case SUBJECT_HIDDEN:
+            color = '5', mark = "Áô";
+            break;
+        case SUBJECT_BLOCKED:
+            color = '0', mark = "  ";
             break;
         case SUBJECT_NORMAL:
         default:
@@ -691,7 +695,7 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     // The score, or the number of comments (post_list_shows_comments()).
     int by_comments = post_list_shows_comments();
     int score = FHDR_SCORE(ent);
-    if (title_type == SUBJECT_LOCKED)
+    if (title_type == SUBJECT_HIDDEN || title_type == SUBJECT_BLOCKED)
         STRLCPY(recom, "0m--");
     else if (ent->filemode & FILE_SUSPICIOUS)
         STRLCPY(recom,"0m  ");
@@ -2620,7 +2624,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 	bp = getbcache(currbid);
 	if ((bp->brdattr & BRD_PETITION) ||
 	    (fhdr->filemode & FILE_PETITION) ||
-	    bof_bbs_post_hidden(fhdr))		// locked
+	    bof_bbs_post_hidden(fhdr))		// hidden
 	    return DONOTHING;
 
 	// owners need the same permission as edit_post
