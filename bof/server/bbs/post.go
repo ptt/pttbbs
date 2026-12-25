@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package bbs
+
+/*
+#include <stdlib.h>
+#include "shim.h"
+*/
+import "C"
+
+import (
+	"unsafe"
+
+	"bof/server/flow"
+)
+
+func key(p flow.PostKey) (k C.shim_key_t) {
+	k.id = C.int32_t(p.ID)
+	set := func(to []C.char, s string) {
+		for i := 0; i < len(s) && i < len(to)-1; i++ {
+			to[i] = C.char(s[i])
+		}
+	}
+	set(k.board[:], p.Board)
+	set(k.file[:], p.File)
+	return k
+}
+
+func post(id flow.PostKey, p *C.shim_post_t) flow.Post {
+	return flow.Post{
+		PostKey:      id,
+		OnBoard:      C.GoString(&p.board[0]),
+		Title:        C.GoString(&p.title[0]),
+		Date:         C.GoString(&p.date[0]),
+		Owner:        C.GoString(&p.owner[0]),
+		Author:       C.GoString(&p.author[0]),
+		Own:          p.own != 0,
+		CanModerate:  p.can_moderate != 0,
+		MayPost:      check(p.may_post),
+		Pinned:       p.pinned != 0,
+		Marked:       p.marked != 0,
+		Hidden:       p.hidden != 0,
+		Petition:     p.petition != 0,
+		Anonymous:    p.anonymous != 0,
+		RunsBoards:   p.runs_boards != 0,
+		BadPosts:     p.bad_posts != 0,
+		NoSelfDelete: p.no_self_delete != 0,
+		ReadOnly:     p.read_only != 0,
+		Earned:       int(p.earned),
+	}
+}
+
+func (BBS) Post(a flow.Actor, id flow.PostKey) (flow.Post, error) {
+	k := key(id)
+	var p C.shim_post_t
+	err := call(func(c []*C.char) C.int { return C.shim_post(c[0], &k, &p) }, a.Name)
+	if err != nil {
+		return flow.Post{}, err
+	}
+	return post(id, &p), nil
+}
+
+func (BBS) AllowedTitle(a flow.Actor, board, title string) (string, error) {
+	return text(func(c []*C.char, out *C.char, sz C.size_t) C.int {
+		return C.shim_allowed_title(c[0], c[1], c[2], out, sz)
+	}, a.Name, board, title)
+}
+
+func (BBS) PostFile(a flow.Actor, id flow.PostKey) ([]byte, error) {
+	k := key(id)
+	var out *C.char
+	var n C.size_t
+	err := call(func(c []*C.char) C.int { return C.shim_post_file(c[0], &k, &out, &n) }, a.Name)
+	defer C.free(unsafe.Pointer(out))
+	if err != nil {
+		return nil, err
+	}
+	return C.GoBytes(unsafe.Pointer(out), C.int(n)), nil
+}
+
+func (BBS) SetPostTitle(a flow.Actor, id flow.PostKey, title string, unpaid bool, action, reason string) error {
+	k := key(id)
+	return call(func(c []*C.char) C.int {
+		return C.shim_set_post_title(c[0], c[1], &k, c[2], cbool(unpaid), c[3], c[4])
+	}, a.Name, a.From, title, action, reason)
+}
+
+func gone(g *C.shim_gone_t, err error) (flow.Gone, error) {
+	return flow.Gone{Archived: C.GoString(&g.archived[0]), ContentResult: int(g.content_result)}, err
+}
+
+func (BBS) DeletePost(a flow.Actor, id flow.PostKey) (flow.Gone, error) {
+	k := key(id)
+	var g C.shim_gone_t
+	return gone(&g, call(func(c []*C.char) C.int {
+		return C.shim_delete_post(c[0], c[1], &k, &g)
+	}, a.Name, a.From))
+}
+
+func (BBS) RemovePost(a flow.Actor, id flow.PostKey, r flow.Removal, action, unarchived string) (flow.Gone, error) {
+	k := key(id)
+	var g C.shim_gone_t
+	return gone(&g, call(func(c []*C.char) C.int {
+		return C.shim_remove_post(c[0], c[1], &k, cbool(r.KeepRecord), c[2], c[3], c[4], c[5], &g)
+	}, a.Name, a.From, r.Title, r.Reason, action, unarchived))
+}
+
+func (BBS) RestorePost(a flow.Actor, id int32, reason, action string) (flow.Post, error) {
+	var p C.shim_post_t
+	err := call(func(c []*C.char) C.int {
+		return C.shim_restore_post(c[0], c[1], C.int32_t(id), c[2], c[3], &p)
+	}, a.Name, a.From, reason, action)
+	return post(flow.PostKey{ID: id}, &p), err
+}
+
+func (BBS) UnpayPost(a flow.Actor, id int32) error {
+	return call(func(c []*C.char) C.int { return C.shim_unpay_post(c[0], c[1], C.int32_t(id)) }, a.Name, a.From)
+}
+
+func (BBS) Pay(person string, money, posts int, clamp bool, reason string) error {
+	return call(func(c []*C.char) C.int {
+		return C.shim_pay(c[0], C.int64_t(money), C.int(posts), cbool(clamp), c[1])
+	}, person, reason)
+}
+
+func (BBS) MailFile(person, title, body string, file []byte) error {
+	var p *C.char
+	if len(file) > 0 {
+		b := C.CBytes(file)
+		defer C.free(b)
+		p = (*C.char)(b)
+	}
+	return call(func(c []*C.char) C.int {
+		return C.shim_mail_file(c[0], c[1], c[2], p, C.size_t(len(file)))
+	}, person, title, body)
+}

@@ -997,6 +997,28 @@ bof_error_t bof_bbs_get_post_body(const bof_post_ref_t *post,
  * (nest.svc cannot be reached), invalid_body_field. */
 bof_error_t bof_bbs_render_markdown(const char *mb_text, char **out_mb);
 
+/* Lemmy's Post::is_post_creator: whether person wrote the post fh, and not an
+ * older account of the same name. An anonymous post is its author's. */
+int bof_bbs_is_post_creator(const bof_person_t *person,
+                            const struct fileheader_t *fh);
+
+/* BBS: what of title person may use in community: without the prefix of
+ * announcements, unless they run it. It points into title; "" if nothing is
+ * left. */
+const char *bof_bbs_allowed_title(const bof_person_t *person,
+                                  const bof_community_t *community,
+                                  const char *title);
+
+/* BBS: the money the author got for the post fh, to take back when it goes;
+ * 0 if none, or if community gives none. */
+int bof_bbs_post_earnings(const bof_community_t *community,
+                          const struct fileheader_t *fh);
+
+/* BBS: the title that a post removed by a moderator leaves in its place, with
+ * its author (unless anonymous) and the reason (may be ""). */
+void bof_bbs_removed_post_title(const struct fileheader_t *fh,
+                                const char *reason, char *buf, size_t sz);
+
 /* Lemmy's DeletePost: the creator deletes the post. For an actor with a
  * person, only its creator may (no_post_edit_allowed otherwise, as Lemmy
  * answers): moderators remove others' posts with bof_remove_post(). */

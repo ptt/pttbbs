@@ -1,6 +1,7 @@
 
 #include "bbs.h"
 #include "gem.h"
+#include "bofsvc.h"
 #include "daemons.h"
 #include "activity.h"
 #include "content.h"
@@ -2741,6 +2742,36 @@ show_post_line(int y, const char *label, int ent, const fileheader_t *fhdr)
     return y + 1;
 }
 
+// A post of this board, for bof.svc.
+static bofsvc_post_t
+post_key(const fileheader_t *fhdr)
+{
+    return (bofsvc_post_t){
+        .community = currboard, .bbs_post_file = fhdr->filename,
+    };
+}
+
+static void
+post_failed(const char *what)
+{
+    const char *err = bofsvc_last_error();
+
+    if (strcmp(err, BOFSVC_ERR_UNAVAILABLE) == 0)
+        vmsgf("%s，系統暫時無法使用，請稍後再試。", what);
+    else if (strcmp(err, "bbs_insufficient_money") == 0)
+        vmsgf("%s，您身上的" MONEYNAME "不夠。", what);
+    else if (strcmp(err, "couldnt_find_post") == 0)
+        vmsgf("%s，文章已不存在，請重新進入看板。", what);
+    else if (strcmp(err, "locked") == 0)
+        vmsgf("%s，文章已被鎖定。", what);
+    else if (strcmp(err, "bbs_post_pinned") == 0)
+        vmsgf("%s，文章已被置底，請先解除。", what);
+    else if (strcmp(err, "bbs_post_marked") == 0)
+        vmsgf("%s，文章已被標記，請先解除。", what);
+    else
+        vmsgf("%s (%s %s)", what, err, bofsvc_last_message());
+}
+
 int
 edit_title(int ent, fileheader_t * fhdr, const char *direct)
 {
@@ -2753,7 +2784,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 
     // should we allow edit-title here?
     if (HasUserPerm(PERM_BOARDS))
-	allow = 2;
+	allow = 1;
     else if (strcmp(BN_ALLPOST, currboard) == 0)
         allow = 0;
     else if (CBRD_IS_BM())
@@ -2817,8 +2848,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
     // Moderators changing posts of others are recorded in the modlog, shown
     // in a full screen form.
     bof_modlog_t log;
-    bool by_mod = currbid > 0 &&
-                  (allow >= 2 || !is_file_owner(fhdr, &cuser));
+    bool by_mod = !is_file_owner(fhdr, &cuser);
     int y_confirm = b_lines - 1;
     if (by_mod) {
         // "修改文章標題 (date author)", then the titles.
@@ -2842,42 +2872,17 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
     if (genbuf[0] != 'y')
         return FULLUPDATE;
 
+    const bofsvc_post_t post = post_key(fhdr);
+    if (bofsvc_edit_post_title(cuser.userid, fromhost, &post, tmpfhdr.title,
+                               site_get_max_pay_by_title(tmpfhdr.title),
+                               &fee) < 0) {
+        post_failed("無法修改標題");
+        return FULLUPDATE;
+    }
     if (fee > 0)
-        tmpfhdr.multi.money = 0;
-
-    // Take the fee right before the .DIR change, and only if it is all
-    // there (see edit_post()); a kick can't split the two, and a failed
-    // change gives it back.
-    sigset_t old_set;
-    block_abort_signals(&old_set);
-    int short_fee = 0, changed = 0;
-    if (fee > 0 &&
-        pay_if_enough(fee, "%s 看板修改此標題扣除稿費: %s", currboard, tmpfhdr.title) < 0) {
-        short_fee = 1;
-    } else {
-        bof_actor_t me = bof_me();
-        int32_t money = tmpfhdr.multi.money;
-        bof_edit_post_t req = {
-            .post = bof_ref(direct, ent, fhdr), .name = tmpfhdr.title,
-            .bbs_money = &money, .bbs_modlog = by_mod ? &log : NULL,
-        };
-        fileheader_t updated;
-        bof_post_response_t res = { .bbs_header = &updated };
-        changed = bof_edit_post(&me, &req, &res) == BOF_OK;
-        if (changed)
-            post_record_changed(direct, ent, &updated);
-        if (!changed && fee > 0)
-            pay(-fee, "%s 看板修改標題失敗，退還扣除的稿費: %s", currboard, tmpfhdr.title);
-    }
-    restore_abort_signals(&old_set);
-    if (short_fee) {
-        vmsgf("您身上的" MONEYNAME "不夠，修改此標題需扣除全部稿費 %d " MONEYNAME, fee);
-        return FULLUPDATE;
-    }
-    if (!changed) {
-        vmsg(bof_fail_msg("抱歉，系統忙碌中，請稍後再試。"));
-        return FULLUPDATE;
-    }
+        reload_money();
+    syncnow();
+    post_record_changed(direct, ent, &tmpfhdr);
     if (fee > 0)
         vmsgf("修改此標題分類，扣除全部稿費 %d " MONEYNAME "。", fee);
     // Sync caller.
@@ -3851,31 +3856,15 @@ del_post_modlog(bof_modlog_t *log, int as_badpost, const fileheader_t *fh)
     bof_modlog_add_post(log, fh);
 }
 
-// The title of a post removed by a moderator, kept in its place: as
-// set_safedel_fhdr() makes it (b_quick_acl() takes the author from it), with
-// the reason. Anonymous authors are not shown.
-static void
-removed_post_title(char *buf, size_t sz, const fileheader_t *fh, int is_anon,
-                   const char *why)
-{
-    if (is_anon)
-        snprintf(buf, sz, "%s%s%s", STR_SAFEREMOVE_TITLE, *why ? ": " : "",
-                 why);
-    else
-        snprintf(buf, sz, "%s <%s>%s%s", STR_SAFEREMOVE_TITLE, fh->owner,
-                 *why ? ": " : "", why);
-    mbs_safe_trim(buf);
-}
-
 static int
-del_post(int ent, fileheader_t * fhdr, char *direct)
+del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
 {
     // The title kept in place of a post removed by a moderator (empty for
     // the default of set_safedel_fhdr()), and whether R changed it.
     char	    newtitle[TTLEN + 1] = "";
     bool            custom_title = false;
-    char            genbuf[100], newpath[PATHLEN] = "";
-    int             not_owned, is_anon, tusernum, del_ret = 0, as_badpost = 0;
+    char            genbuf[100];
+    int             not_owned, tusernum, as_badpost = 0;
     boardheader_t  *bp;
 
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
@@ -3902,7 +3891,6 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     if (fhdr->owner[0] == '-')
         return DONOTHING;
 
-    is_anon = (fhdr->filemode & FILE_ANONYMOUS);
     tusernum = get_post_author_uid(fhdr);
 
     not_owned = (tusernum == usernum ? 0: 1);
@@ -3936,8 +3924,6 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     int by_mod = not_owned;
     // Copied as deleting may change the header.
     char log_reason[MODLOG_REASON_LEN] = "";
-    char log_title[TTLEN + 1];
-    STRLCPY(log_title, fhdr->title);
     fileheader_t log_fh = *fhdr;
     bof_modlog_t log;
     int y = 4;
@@ -3999,8 +3985,8 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
     // again, as moderators may change the title any time.
     if (not_owned && fhdr->owner[0])
     {
-	removed_post_title(newtitle, sizeof(newtitle), fhdr, is_anon,
-			   log_reason);
+	bof_bbs_removed_post_title(fhdr, log_reason, newtitle,
+				   sizeof(newtitle));
 	move(y, 0); clrtobot();
 	if (getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER) {
 	    outs("預計移除後的標題：\n  ");
@@ -4050,91 +4036,25 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
                       MONEYNAME, del_fee);
                 return FULLUPDATE;
             }
-            // Only a first check: the fee is taken below, before the delete,
-            // and only if it is still all there.
+            // Only a first check: bof.svc takes it if it is still all there.
         }
 
-	// Delete the post and settle its money in one go: a kick from another
-	// login (SIGHUP) or a shutdown (SIGTERM) anywhere between the author's
-	// fee, delete_fileheader() and the pay/numposts updates below would
-	// leave them apart: a post gone with its money kept, or a fee taken for
-	// a post still there. The copy for the author is made inside too, so a
-	// kick can't leave it behind. (No tty read runs until the restore,
-	// which block_abort_signals() requires.)
-	sigset_t old_set;
-	block_abort_signals(&old_set);
-
-        // The author's fee first, and only if it is all there: taken after
-        // the delete with pay(), which stops at zero, it would let a second
-        // login spend the money meanwhile and keep the post's reward.
-        if (!not_owned && del_fee > 0 &&
-            pay_if_enough(del_fee, "%s 看板 文章自刪清潔費: %s",
-                          currboard, fhdr->title) < 0) {
-            restore_abort_signals(&old_set);
-            vmsgf("您身上的" MONEYNAME "不夠，刪除此文要 %d "
-                  MONEYNAME, del_fee);
-            return FULLUPDATE;
-        }
-
-        // The post to mail to the author, copied before deleting adds who
-        // removed it.
-        char mailpath[PATHLEN] = "";
-        if (by_mod && tusernum > 0 && !as_badpost) {
-            int fd;
-            setuserfile(mailpath, "removed_XXXXXX");
-            if ((fd = mkstemp(mailpath)) < 0) {
-                mailpath[0] = '\0';
-            } else {
-                close(fd);
-                char src[PATHLEN];
-                bof_post_ref_t ref = bof_ref(direct, ent, fhdr);
-                if (bof_bbs_get_post_file(&ref, src, sizeof(src)) != BOF_OK ||
-                    Copy(src, mailpath) < 0) {
-                    unlink(mailpath);
-                    mailpath[0] = '\0';
-                }
-            }
-        }
-
-	// Boards with many readers keep a record of the post in the list (no
-	// rewrite of .DIR, no jumping cursors); a custom title says why.
-	int keep_record =
-	    custom_title || getbrt(currbid)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
-	bof_actor_t actor = bof_me();
-	bof_post_ref_t ref = {
-	    .community = currboard, .bbs_dir = direct, .bbs_index = ent,
-	    .bbs_header = fhdr,
-	};
-	bof_post_result_t res;
-	bof_error_t err;
-	if (not_owned) {
-	    // bof puts it in the modlog: as a bad post if asked, but not if
-	    // the content could not be archived (no bad post then).
-	    bof_modlog_t log_plain;
-	    if (by_mod) {
-		del_post_modlog(&log, as_badpost, &log_fh);
-		del_post_modlog(&log_plain, 0, &log_fh);
-	    }
-	    bof_remove_post_t req = {
-		.post = ref, .removed = 1, .reason = log_reason,
-		.bbs_keep_record = keep_record, .bbs_title = newtitle,
-		.bbs_modlog = by_mod ? &log : NULL,
-		.bbs_modlog_unarchived = by_mod ? &log_plain : NULL,
+	const bofsvc_post_t post = post_key(fhdr);
+	bofsvc_gone_t gone;
+	int failed;
+	if (by_mod) {
+	    // With a bad post, mailing it back is left to apply_badpost().
+	    const bofsvc_removal_t how = {
+		.reason = log_reason, .bbs_bad_post = as_badpost,
+		.bbs_keep_record = custom_title,
+		.bbs_title = custom_title ? newtitle : NULL,
 	    };
-	    err = bof_remove_post(&actor, &req, &res);
+	    failed = bofsvc_remove_post(cuser.userid, fromhost, &post, &how,
+					&gone);
 	} else {
-	    bof_delete_post_t req = {
-		.post = ref, .deleted = 1,
-		.bbs_keep_record = keep_record, .bbs_title = newtitle,
-	    };
-	    err = bof_delete_post(&actor, &req, &res);
+	    failed = bofsvc_delete_post(cuser.userid, fromhost, &post, &gone);
 	}
-	if (err == BOF_OK) {
-            // Right after the .DIR change.
-	    setbtotal(currbid);
-
-            del_ret = res.bbs_content_result;
-            STRLCPY(newpath, res.bbs_archived_path);
+	if (!failed) {
             // A copy deleted in an aggregate board (e.g. BN_NEWIDPOST, by
             // sysops) takes its original along.
             deleteCrossPost(fhdr, bp->brdname);
@@ -4143,90 +4063,43 @@ del_post(int ent, fileheader_t * fhdr, char *direct)
             move(4, 0); clrtobot();
             outs(not_owned ? "已移除文章。\n" : "已刪除文章。\n");
 
-            // check delete_file_content for del_ret
-            if (!IS_DELETE_FILE_CONTENT_OK(del_ret)) {
+            if (!IS_DELETE_FILE_CONTENT_OK(gone.bbs_content_result)) {
                 outs("檔案可能已被它人刪除或發生錯誤，"
                      "若持續發生請向" BN_BUGREPORT "報告\n");
             }
-            if (del_ret == DELETE_FILE_CONTENT_BACKUP_FAILED) {
+            if (gone.bbs_content_result == DELETE_FILE_CONTENT_BACKUP_FAILED) {
                 outs(" " ANSI_COLOR(1;31) "* 檔案備份失敗，請至 "
                      BN_BUGREPORT "報告" ANSI_RESET "\n");
             }
 	    // badpost assignment, asked before deleting
-	    if (!as_badpost) {
-	    } else if (!IS_DELETE_FILE_CONTENT_OK(del_ret) || !*newpath) {
-                // got error in file deletion (already deleted, also skip badpost)
-                outs("退文設定: 已刪或刪除錯誤 (跳過)\n");
-                as_badpost = 0;
-	    } else {
-		apply_badpost(getuserid(tusernum), fhdr, newpath, log_reason);
-		outs("原文已隨退文通知寄到作者的信箱。\n");
-	    }
-            // Mail the post to the author, as it is not shown on the board
-            // anymore. apply_badpost() mails bad posts already.
-            if (by_mod && tusernum > 0 && !as_badpost && *newpath &&
-                IS_DELETE_FILE_CONTENT_OK(del_ret)) {
-                if (*mailpath &&
-                    mail_removed_post(getuserid(tusernum), bp->brdname,
-                                      log_title, log_reason, mailpath) == 0) {
-                    outs("原文已寄到作者的信箱。\n");
-                } else {
-                    outs(ANSI_COLOR(1;31) "* 無法將原文寄到作者的信箱。"
-                         ANSI_RESET "\n");
-                }
-            }
-
-            if (del_fee <= 0)
-            {
-                // no need to change user record
-            }
-	    else if (not_owned)
-	    {
-		// not owner case
-		if (tusernum)
-		{
-		    assert(tusernum != usernum);
-		    char why[STRLEN * 2];
-		    snprintf(why, sizeof(why), "%s 看板 文章「%s」被%s，扣除稿酬%s%s",
-			     currboard, log_title, as_badpost ? "退回" : "移除",
-			     log_reason[0] ? "。原因: " : "", log_reason);
-		    // One post less and the fee at once.
-		    bof_bbs_adjust_t a = { .person.name = getuserid(tusernum),
-					   .numposts = -1, .money = -del_fee,
-					   .clamp = 1, .reason = why };
-		    bof_bbs_counters_t c;
-		    if (bof_bbs_adjust(NULL, &a, &c) == BOF_OK)
-			log_recent_pay(tusernum, del_fee, (int)c.money_before,
-				       (int)c.money, why);
-                    sendalert_person(tusernum, ALERT_PWD_PERM);
+	    if (as_badpost) {
+		if (!IS_DELETE_FILE_CONTENT_OK(gone.bbs_content_result) ||
+		    !*gone.bbs_archived_path) {
+		    outs("退文設定: 已刪或刪除錯誤 (跳過)\n");
+		} else {
+		    apply_badpost(getuserid(tusernum), fhdr,
+				  gone.bbs_archived_path, log_reason);
+		    outs("原文已隨退文通知寄到作者的信箱。\n");
 		}
-	    }
-	    else
-	    {
-		// owner case
-		pwcuDecNumPost();
-		sendalert(cuser.userid, ALERT_PWD_PERM);
-		prints("您的文章減為 %d 篇，支付清潔費 %d " MONEYNAME "\n",
-                        cuser.numposts, del_fee);
-	    }
+            } else if (by_mod && tusernum > 0) {
+                outs(gone.notified ? "原文已寄到作者的信箱。\n" :
+                     ANSI_COLOR(1;31) "* 無法將原文寄到作者的信箱。"
+                     ANSI_RESET "\n");
+            }
+            if (!not_owned && gone.bbs_fee > 0) {
+		reload_money();
+		prints("您的文章減少一篇，支付清潔費 %d " MONEYNAME "\n",
+		       gone.bbs_fee);
+            }
             if (currbid > 0) {
                 syncnow();
                 board_touch_sr(currbid, time4_to_time(now));
             }
-            if (*mailpath)
-                unlink(mailpath);
-            restore_abort_signals(&old_set);
             pressanykey();
 	    return DIRCHANGED;
-	} else { // delete_fileheader
-            if (!not_owned && del_fee > 0)
-                pay(-del_fee, "%s 看板 文章自刪失敗，退還清潔費: %s",
-                    currboard, fhdr->title);
-            if (*mailpath)
-                unlink(mailpath);
-            restore_abort_signals(&old_set);
-            vmsg(bof_fail_msg(as_badpost ? "無法刪除檔案記錄，也未退文。請稍候再試。" :
-                              "無法刪除檔案記錄。請稍候再試。"));
+	} else {
+            post_failed(as_badpost ? "無法移除文章，也未退文" :
+                        not_owned ? "無法移除文章" : "無法刪除文章");
             return DIRCHANGED;
         }
     } // genbuf[0] == 'y'
@@ -4428,15 +4301,8 @@ comment_cancel(int ent, fileheader_t * fhdr, const char *direct)
 static int
 mark_suspicious(int ent, fileheader_t * fhdr, const char *direct)
 {
-    // A board affair: in the modlog of the board (it used to be posted to
-    // Security, where only admins see it).
-    bof_modlog_t log;
-    bof_modlog_add_post(bof_modlog_init(&log,
-            (fhdr->filemode & FILE_SUSPICIOUS) ? "解除待查證" : "標記待查證"),
-            fhdr);
-    modlog(currboard, NULL, &log);
-
-   return change_post_mode(ent, fhdr, direct, FILE_SUSPICIOUS);
+    // bof puts it in the modlog of the board.
+    return change_post_mode(ent, fhdr, direct, FILE_SUSPICIOUS);
 }
 
 // The crossposts of the post fhdr at ent of direct (bof_list_crossposts(),
@@ -5069,7 +4935,7 @@ enter_digest_at(const char *name)
 
 
 // Features (pins) the post old_fhdr at position ent of direct, or not,
-// through bof. The list of pinned posts of the board is pin_post()'s.
+// through bof, which keeps the list of them in the board header.
 static int
 pin_post_feature(const char *direct, int ent, const fileheader_t *old_fhdr,
                  int featured)
@@ -5130,30 +4996,18 @@ pin_post(int ent, fileheader_t *old_fhdr, const char *direct)
             slot_idx = i;
     }
 
-    if (slot_idx < 0) {
-        if (num >= MAX_BOTTOM_POSTS) {
-            vmsg("不得超過 5 篇重要公告 請精簡!");
-            return FULLUPDATE;
-        }
-        if (pin_post_feature(direct, ent, old_fhdr, 1) < 0) {
-            vmsg(bof_fail_msg("置底設定失敗，請重新進入看板後再試一次。"));
-            return FULLUPDATE;
-        }
-        old_fhdr->filemode |= (FILE_BOTTOM | FILE_MARKED);
-        bp->bottom[num] = aidu_with_idx(target_raw, ent);
-    } else {
-        if (pin_post_feature(direct, ent, old_fhdr, 0) < 0) {
-            vmsg(bof_fail_msg("置底設定失敗，請重新進入看板後再試一次。"));
-            return FULLUPDATE;
-        }
-        old_fhdr->filemode &= ~FILE_BOTTOM;
-        for (int i = slot_idx; i + 1 < MAX_BOTTOM_POSTS; i++)
-            bp->bottom[i] = bp->bottom[i + 1];
-        bp->bottom[MAX_BOTTOM_POSTS - 1] = 0;
+    if (slot_idx < 0 && num >= MAX_BOTTOM_POSTS) {
+        vmsg("不得超過 5 篇重要公告 請精簡!");
+        return FULLUPDATE;
     }
-
-    save_board_header(currbid, bp);
-    setbottomtotal(currbid);
+    if (pin_post_feature(direct, ent, old_fhdr, slot_idx < 0) < 0) {
+        vmsg(bof_fail_msg("置底設定失敗，請重新進入看板後再試一次。"));
+        return FULLUPDATE;
+    }
+    if (slot_idx < 0)
+        old_fhdr->filemode |= (FILE_BOTTOM | FILE_MARKED);
+    else
+        old_fhdr->filemode &= ~FILE_BOTTOM;
     syncnow();
     board_touch_sr(currbid, time4_to_time(now));
     return DIRCHANGED;

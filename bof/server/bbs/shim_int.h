@@ -27,6 +27,9 @@ int shim_enter(shim_ctx_t *x, const char *user, const char *from,
 /* The same, by a post; ref is to it, with its record in fh. */
 int shim_enter_post(shim_ctx_t *x, const char *user, const char *from,
                     int32_t post, bof_post_ref_t *ref, struct fileheader_t *fh);
+int shim_enter_key(shim_ctx_t *x, const char *user, const char *from,
+                   const shim_key_t *key, bof_post_ref_t *ref,
+                   struct fileheader_t *fh);
 
 /* A post that the BBS makes for the person, whom the caller checked: with
  * the person as the actor's, BoF would go by the rules for users and drop

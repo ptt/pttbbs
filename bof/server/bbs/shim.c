@@ -88,8 +88,8 @@ shim_enter(shim_ctx_t *x, const char *user, const char *from, const char *board)
 }
 
 int
-shim_enter_post(shim_ctx_t *x, const char *user, const char *from, int32_t post,
-                bof_post_ref_t *ref, fileheader_t *fh)
+shim_enter_key(shim_ctx_t *x, const char *user, const char *from,
+               const shim_key_t *post, bof_post_ref_t *ref, fileheader_t *fh)
 {
     static bof_post_key_t key;      // one call at a time
     static bof_found_post_t found;
@@ -97,8 +97,17 @@ shim_enter_post(shim_ctx_t *x, const char *user, const char *from, int32_t post,
 
     memset(&found, 0, sizeof(found));
     found.bbs_header = fh;
-    if ((err = bof_bbs_get_post_key(post, &key)) != BOF_OK ||
-        (err = shim_enter(x, user, from, key.community)) != BOF_OK ||
+    if (post->id) {
+        if ((err = bof_bbs_get_post_key(post->id, &key)) != BOF_OK)
+            return err;
+    } else {
+        if (!bof_bbs_valid_post_file(post->file))
+            return BOF_ERR_COULDNT_FIND_POST;
+        memset(&key, 0, sizeof(key));
+        strlcpy(key.community, post->board, sizeof(key.community));
+        strlcpy(key.bbs_post_file, post->file, sizeof(key.bbs_post_file));
+    }
+    if ((err = shim_enter(x, user, from, key.community)) != BOF_OK ||
         (err = bof_bbs_find_post(&key, &found)) != BOF_OK)
         return err;
     *ref = (bof_post_ref_t){
@@ -106,6 +115,15 @@ shim_enter_post(shim_ctx_t *x, const char *user, const char *from, int32_t post,
         .bbs_index = found.bbs_index, .bbs_header = fh,
     };
     return BOF_OK;
+}
+
+int
+shim_enter_post(shim_ctx_t *x, const char *user, const char *from, int32_t post,
+                bof_post_ref_t *ref, fileheader_t *fh)
+{
+    const shim_key_t key = { .id = post };
+
+    return shim_enter_key(x, user, from, &key, ref, fh);
 }
 
 int

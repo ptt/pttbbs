@@ -33,3 +33,16 @@ func needText(field, s string, limit int) error {
 	}
 	return fits(field, s, limit)
 }
+
+// cut is for texts made here, where what does not fit is not worth an error.
+func cut(s string, limit int) string {
+	for i, r := range s {
+		if limit--; r >= 0x80 {
+			limit--
+		}
+		if limit < 0 {
+			return s[:i]
+		}
+	}
+	return s
+}

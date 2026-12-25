@@ -229,3 +229,50 @@ bof_bbs_can_comment(const bof_person_t *p, const bof_community_t *c,
         return deny(rule, BOF_BBS_RULE_DELETED, BOF_ERR_COULDNT_FIND_POST);
     return bof_bbs_post_restriction(p, c, rule);
 }
+
+const char *
+bof_bbs_allowed_title(const bof_person_t *p, const bof_community_t *c,
+                      const char *title)
+{
+    const size_t len = strlen(TN_ANNOUNCE);
+
+    if (bof_bbs_may_moderate(p, c) || bof_bbs_group_roles(p, c) ||
+        has_perm(p, PERM_SYSOP | PERM_ACCOUNTS | PERM_BOARDS | PERM_BBSADM |
+                 PERM_VIEWSYSOP | PERM_POLICE_MAN | PERM_GROUP_LEAD |
+                 PERM_GROUP_OP))
+        return title;
+    // Again, so that a stacked prefix cannot leave one behind.
+    while (strncmp(title, TN_ANNOUNCE, len) == 0) {
+        title += len;
+        title += strspn(title, " ");
+    }
+    return title;
+}
+
+int
+bof_bbs_post_earnings(const bof_community_t *c, const fileheader_t *fh)
+{
+    int money = fh->multi.money;
+
+    if ((c->bbs_attr & BRD_NOCREDIT) || (fh->filemode & INVALIDMONEY_MODES) ||
+        strcmp(c->name, BN_TEST) == 0 || strcmp(c->name, BN_ALLPOST) == 0 ||
+        strcasecmp(c->name, BN_SYSOP) == 0 ||
+        money < 0 || money > VALID_POST_MONEY)
+        return 0;
+    return money;
+}
+
+void
+bof_bbs_removed_post_title(const fileheader_t *fh, const char *reason,
+                           char *buf, size_t sz)
+{
+    // As set_safedel_fhdr() makes it: b_quick_acl() of mbbsd takes the
+    // author from it.
+    if (fh->filemode & FILE_ANONYMOUS)
+        snprintf(buf, sz, "%s%s%s", STR_SAFEREMOVE_TITLE,
+                 *reason ? ": " : "", reason);
+    else
+        snprintf(buf, sz, "%s <%s>%s%s", STR_SAFEREMOVE_TITLE, fh->owner,
+                 *reason ? ": " : "", reason);
+    mbs_safe_trim(buf);
+}

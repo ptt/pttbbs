@@ -84,4 +84,67 @@ int shim_modlog_changes(const char *user, const char *from, const char *board,
                         const char *action, const char *reason,
                         char **changes, int n);
 
+/* post.c */
+/* A post by its ID, or if that is 0 by its board and file name: without
+ * nest.svc posts have no IDs. */
+typedef struct shim_key_t {
+    int32_t id;
+    char board[16];
+    char file[32];
+} shim_key_t;
+
+typedef struct shim_post_t {
+    char board[16];
+    char title[256];        /* what the list keeps of it */
+    char date[8];
+    char owner[16];         /* as shown */
+    char author[16];        /* the account that wrote it, "" if it is gone */
+    int own, can_moderate, may_post;    /* may_post: a bof_error_t */
+    int pinned, marked, hidden, petition, anonymous;
+    int runs_boards;        /* user, all of them */
+    int no_self_delete;     /* on its board */
+    int bad_posts;          /* the site has them */
+    int read_only;          /* the board */
+    int earned;             /* the money its author got for it */
+} shim_post_t;
+
+int shim_post(const char *user, const shim_key_t *post, shim_post_t *out);
+/* The same without what user may not put in a title. */
+int shim_allowed_title(const char *user, const char *board, const char *title,
+                       char *out, size_t sz);
+/* The file of the post as the BBS shows it, to free(). */
+int shim_post_file(const char *user, const shim_key_t *post, char **out, size_t *len);
+/* By those who may, as the flow checked. unpaid: it no longer earned any
+ * money. action ("": none) and the change of the title go to the modlog. */
+int shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
+                        const char *title, int unpaid, const char *action,
+                        const char *reason);
+
+typedef struct shim_gone_t {
+    char archived[256];     /* the path its content went to, or "" */
+    int content_result;     /* DELETE_FILE_CONTENT_* */
+} shim_gone_t;
+
+/* title: what stays in the list ("": the default), if it is kept there (keep,
+ * or a board with many readers). */
+int shim_delete_post(const char *user, const char *from, const shim_key_t *post,
+                     shim_gone_t *out);
+int shim_remove_post(const char *user, const char *from, const shim_key_t *post,
+                     int keep, const char *title, const char *reason,
+                     const char *action, const char *action_unarchived,
+                     shim_gone_t *out);
+/* Puts a removed post back from the recycle bin. */
+int shim_restore_post(const char *user, const char *from, int32_t post,
+                      const char *reason, const char *action,
+                      shim_post_t *out);
+/* The post no longer earned any money. */
+int shim_unpay_post(const char *user, const char *from, int32_t post);
+/* Changes the money (all of a debit or, with clamp, what there is) and how
+ * many posts a person has, and tells their sessions. */
+int shim_pay(const char *person, int64_t money, int posts, int clamp,
+             const char *reason);
+/* A mail of the system: body, then file as it is. */
+int shim_mail_file(const char *person, const char *title, const char *body,
+                   const char *file, size_t len);
+
 #endif

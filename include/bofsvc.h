@@ -85,4 +85,41 @@ int bofsvc_set_moderators(const char *user, const char *from,
                           const char *community, const char *const *persons,
                           int n, const char *notes);
 
+/* A post, by its board and file name. */
+typedef struct bofsvc_post_t {
+    const char *community;
+    const char *bbs_post_file;
+} bofsvc_post_t;
+
+/* Changes the title of a post by its author, or a moderator (then with the
+ * modlog). A post that earned more than max_pay (-1: any), the most that one
+ * titled name does, gives all of it back: fee gets how much. */
+int bofsvc_edit_post_title(const char *user, const char *from,
+                           const bofsvc_post_t *post, const char *name,
+                           int max_pay, int *fee);
+
+/* What came of a post that was deleted or removed. */
+typedef struct bofsvc_gone_t {
+    char bbs_archived_path[256];    /* where its content is, "" if lost */
+    int bbs_content_result;         /* DELETE_FILE_CONTENT_* */
+    int bbs_fee;                    /* the money its author gave back */
+    int notified;                   /* removed: its author got it by mail */
+} bofsvc_gone_t;
+
+/* The author deletes a post. */
+int bofsvc_delete_post(const char *user, const char *from,
+                       const bofsvc_post_t *post, bofsvc_gone_t *out);
+
+typedef struct bofsvc_removal_t {
+    const char *reason;
+    int bbs_keep_record;        /* leaves bbs_title in the list, as boards */
+    const char *bbs_title;      /* with many readers do; NULL: the default */
+    int bbs_bad_post;           /* the caller makes it one, and mails it */
+} bofsvc_removal_t;
+
+/* A moderator removes a post, with the modlog. */
+int bofsvc_remove_post(const char *user, const char *from,
+                       const bofsvc_post_t *post, const bofsvc_removal_t *how,
+                       bofsvc_gone_t *out);
+
 #endif

@@ -250,3 +250,71 @@ bofsvc_set_moderators(const char *user, const char *from, const char *community,
     add_text(&m, "bbs_moderator_notes", notes);
     return call("BBS_SET_MODERATORS", &m, NULL);
 }
+
+static svcmsg_t
+post_request(const char *user, const char *from, const bofsvc_post_t *post)
+{
+    svcmsg_t m = request(user, from);
+
+    add_text(&m, "community_name", post->community);
+    add_text(&m, "bbs_post_file", post->bbs_post_file);
+    return m;
+}
+
+int
+bofsvc_edit_post_title(const char *user, const char *from,
+                       const bofsvc_post_t *post, const char *name,
+                       int max_pay, int *fee)
+{
+    svcmsg_t m = post_request(user, from, post), reply;
+
+    add_text(&m, "name", name);
+    if (max_pay >= 0)
+        svcmsg_add_int(&m, "bbs_max_pay", max_pay);
+    if (call("EDIT_POST", &m, &reply) < 0)
+        return -1;
+    *fee = svcmsg_get_int(&reply, "bbs_fee", 0);
+    svcmsg_free(&reply);
+    return 0;
+}
+
+static int
+call_gone(const char *command, svcmsg_t *m, bofsvc_gone_t *out)
+{
+    svcmsg_t reply;
+    const char *v;
+
+    memset(out, 0, sizeof(*out));
+    if (call(command, m, &reply) < 0)
+        return -1;
+    if ((v = svcmsg_get(&reply, "bbs_archived_path", NULL)))
+        strlcpy(out->bbs_archived_path, v, sizeof(out->bbs_archived_path));
+    out->bbs_content_result = svcmsg_get_int(&reply, "bbs_content_result", 0);
+    out->bbs_fee = svcmsg_get_int(&reply, "bbs_fee", 0);
+    out->notified = svcmsg_get_int(&reply, "notified", 0) != 0;
+    svcmsg_free(&reply);
+    return 0;
+}
+
+int
+bofsvc_delete_post(const char *user, const char *from,
+                   const bofsvc_post_t *post, bofsvc_gone_t *out)
+{
+    svcmsg_t m = post_request(user, from, post);
+
+    return call_gone("DELETE_POST", &m, out);
+}
+
+int
+bofsvc_remove_post(const char *user, const char *from,
+                   const bofsvc_post_t *post, const bofsvc_removal_t *how,
+                   bofsvc_gone_t *out)
+{
+    svcmsg_t m = post_request(user, from, post);
+
+    add_text(&m, "reason", how->reason);
+    add_text(&m, "bbs_title", how->bbs_title);
+    svcmsg_add_int(&m, "bbs_keep_record", !!how->bbs_keep_record);
+    svcmsg_add_int(&m, "bbs_bad_post", !!how->bbs_bad_post);
+    return call_gone("REMOVE_POST", &m, out);
+}

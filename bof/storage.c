@@ -386,12 +386,10 @@ typedef enum {
     MAY_MODERATE,   // as a moderator of the community (or an admin)
 } may_t;
 
-// Whether p created post (Lemmy's Post::is_post_creator): the author shown
-// in the list, and not an older account of the same name, as mbbsd's
-// is_file_owner() checks (posts made before the account are not its own).
-// An anonymous post is its author's, kept but not shown.
-static int
-is_post_creator(const bof_person_t *p, const fileheader_t *post)
+// The author is the one shown in the list, and posts made before the account
+// are not its own, as mbbsd's is_file_owner() checks.
+int
+bof_bbs_is_post_creator(const bof_person_t *p, const fileheader_t *post)
 {
     if (post && (post->filemode & FILE_ANONYMOUS))
         return p->id > 0 && anon_post_author(post) == (uint32_t)p->id;
@@ -434,7 +432,7 @@ check_actor(const bof_actor_t *actor, const char *community, may_t may,
     case MAY_DELETE:
         // Moderators take others' posts down with RemovePost, which is
         // recorded with a reason; as in Lemmy, DeletePost is not for them.
-        return is_post_creator(p, post) ? BOF_OK :
+        return bof_bbs_is_post_creator(p, post) ? BOF_OK :
             BOF_ERR_NO_POST_EDIT_ALLOWED;
     case MAY_MODERATE:
         return bof_bbs_may_moderate(p, &c) ? BOF_OK :
@@ -747,7 +745,19 @@ bof_bbs_set_post_modes(const bof_actor_t *actor,
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_set_post_modes_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    return WRITE(set_post_modes, out ? out : &local, actor, req);
+    const fileheader_t *fh = req->post.bbs_header;
+    int was = fh && (fh->filemode & FILE_SUSPICIOUS);
+    int is = (was || (req->enable & FILE_SUSPICIOUS)) &&
+        !(req->disable & FILE_SUSPICIOUS);
+    // Before the record that fh points to may change.
+    bof_modlog_t m;
+    if (fh && was != is)
+        bof_modlog_add_post(bof_modlog_init(&m, is ? "標記待查證" :
+                                            "解除待查證"), fh);
+    bof_error_t err = WRITE(set_post_modes, out ? out : &local, actor, req);
+    if (err == BOF_OK && fh && was != is)
+        bof_modlog_write(req->post.community, actor, NULL, 0, &m);
+    return err;
 }
 
 bof_error_t

@@ -70,24 +70,5 @@ shim_note_muted(const char *person, const char *line)
 int
 shim_notify(const char *person, const char *title, const char *body)
 {
-    static const bof_actor_t system = { .name = "" };
-    const size_t sz = strlen(body) + 1;
-    fileheader_t fh = { 0 };
-    bof_private_message_t pm = { .bbs_header = &fh };
-    char *stored = malloc(sz);
-    int err;
-
-    if (!stored)
-        return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
-    mb_to_storage(body, stored, sz);
-    bof_create_private_message_t req = {
-        .recipient = person, .content = stored, .content_len = strlen(stored),
-        // In brackets, as mbbsd has it, it does not fit fileheader_t in UTF-8.
-        .bbs_title = title, .bbs_owner = "系統通知", .bbs_creator = "",
-    };
-    err = bof_create_private_message(&system, &req, &pm);
-    free(stored);
-    if (err == BOF_OK)
-        ipc_alert_send(person, ALERT_NEW_MAIL, 0);
-    return err;
+    return shim_mail_file(person, title, body, NULL, 0);
 }

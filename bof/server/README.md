@@ -8,10 +8,10 @@ screens or the protocol. `mbbsd` calls it through
 ## What belongs here
 
 - **What both do.** Only flows that mbbsd and the web both offer. What
-  stays in the terminal stays in mbbsd: bad posts (removing a post with a
-  penalty), and whatever is about money, are not for the web. The
-  one exception is deleting one's own post, which takes back what it earned
-  there too: else it could be earned here and kept by deleting it there.
+  stays in the terminal stays in mbbsd: bad posts (`bbs_bad_post` of
+  `REMOVE_POST` only leaves the penalty and the mail to mbbsd), and whatever is about money, are not for the web. The
+  one exception is a post that goes, which takes back what it earned there
+  too: else it could be earned here and kept by deleting it there.
 - **Actions, not data.** A request says who does what, and the reply is what
   came of it: small both ways, but for what the user wrote.
 - **No relaying of reads.** Lists, posts and the like are read from where
@@ -24,7 +24,7 @@ screens or the protocol. `mbbsd` calls it through
   comments or the lists of boards.
 
 It grows a flow at a time, as mbbsd moves onto it. Now: petitions, polls,
-muting, moderators.
+muting, moderators, deleting and removing posts, their titles.
 
 ## Layout
 
