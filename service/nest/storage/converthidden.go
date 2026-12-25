@@ -177,7 +177,7 @@ func (e *Engine) convertHiddenPost(id uint64, dryRun bool) (HiddenPostInfo, int,
 	if err != nil {
 		return HiddenPostInfo{}, hiddenNone, err
 	}
-	// The placeholder, or etc/locked_post that an import kept.
+	// The placeholder, or etc/hidden_post that an import kept.
 	if !p.Hidden || model.IsHiddenPostText(p.Content) || p.Content == hiddenPostText(p.Content) {
 		return HiddenPostInfo{}, hiddenNone, nil
 	}

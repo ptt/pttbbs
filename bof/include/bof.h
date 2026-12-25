@@ -600,8 +600,8 @@ typedef struct bof_bbs_setting_t {
     uint32_t bbs_attr;                  /* a BRD_* */
     const char *label, *on, *off;
 } bof_bbs_setting_t;
-#define BOF_BBS_LABEL_TITLE           "¬İªO¼ĞÃD(±Ô­z)"
-#define BOF_BBS_LABEL_PETITION_LIMITS "¹w³]³s¸p­­¨î (µn¤J/°h¤å)"
+#define BOF_BBS_LABEL_TITLE           "Â¬ÃÂªOÂ¼ÃÃƒD(Â±Ã”Â­z)"
+#define BOF_BBS_LABEL_PETITION_LIMITS "Â¹wÂ³]Â³sÂ¸pÂ­Â­Â¨Ã® (ÂµnÂ¤J/Â°hÂ¤Ã¥)"
 
 /* The setting for attr, or NULL if it is not one of them. */
 const bof_bbs_setting_t *bof_bbs_get_setting(uint32_t attr);
@@ -1542,7 +1542,7 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
  * comments on, edits or deletes a hidden post, and Lemmy clients see it
  * removed. Not Lemmy's LockPost, which only closes a post to comments.
  * Hiding keeps the content as a revision (moderators read it in the edit
- * history) and leaves the header with FN_LOCKED_POST or
+ * history) and leaves the header with FN_HIDDEN_POST or
  * STR_HIDDEN_POST_BODY; the record keeps its name and gets FILE_HIDE.
  * Showing pops that revision back. Hiding is for admins (PERM_SYSOP,
  * PERM_POLICE), showing for moderators. Hiding a hidden post does

@@ -199,7 +199,7 @@ int bof_files_write_post(const char *path, const char *author,
                          const char *from);
 
 /* Writes what a hidden post shows at dest: the header lines of the post at
- * src (if any), a blank line, and FN_LOCKED_POST (or STR_HIDDEN_POST_BODY).
+ * src (if any), a blank line, and FN_HIDDEN_POST (or STR_HIDDEN_POST_BODY).
  * Returns 0 or -1. */
 int bof_files_write_hidden(const char *src, const char *dest);
 

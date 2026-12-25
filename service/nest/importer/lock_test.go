@@ -101,14 +101,14 @@ func TestHidePost(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tempDir, "etc"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tempDir, storage.LockedPostFile), []byte("site text\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(tempDir, storage.HiddenPostFile), []byte("site text\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	_ = engine.RenderAndSave(got)
 	if readString(t, mPath) != head+"site text\n" {
 		t.Fatalf("site placeholder rendered %q", readString(t, mPath))
 	}
-	_ = os.Remove(filepath.Join(tempDir, storage.LockedPostFile))
+	_ = os.Remove(filepath.Join(tempDir, storage.HiddenPostFile))
 	// mbbsd syncs filemode with FILE_HIDE, which stays Post.Hidden.
 	if err := engine.SetPostMeta("LockBoard", mName, model.FileMarked|model.FileHide, 0); err != nil {
 		t.Fatalf("SetPostMeta: %v", err)

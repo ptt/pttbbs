@@ -2038,19 +2038,19 @@ test_reports_in_nest(void)
     EXPECT(received("BBS_RESOLVE_ITEM_REPORTS " BOARD " M.590.A.AAA 0 1 boss"));
     EXPECT_INT(n, 3);
 
-    // Hiding (locking) the post resolves its reports.
+    // Hiding the post resolves its reports.
     fileheader_t updated;
     bof_post_response_t res = { .bbs_header = &updated };
     reply("HIDE_POST_FILE", "OK");
     reply("RENDER_FILE", "OK");
-    bof_bbs_hide_post_t lk = {
+    bof_bbs_hide_post_t hide = {
         .post = { .community = BOARD, .bbs_dir = DIRPATH,
                   .bbs_index = find_record("M.590.A.AAA", NULL),
                   .bbs_header = &fh },
         .hidden = 1,
     };
     forget();
-    EXPECT_OK(bof_bbs_hide_post(&mod, &lk, &res));
+    EXPECT_OK(bof_bbs_hide_post(&mod, &hide, &res));
     // The moderator is the editor of the revision nest.svc keeps.
     EXPECT(received("HIDE_POST_FILE " BOARD " M.590.A.AAA 1 boss "));
     EXPECT(updated.filemode & FILE_HIDE);

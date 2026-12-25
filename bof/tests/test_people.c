@@ -383,11 +383,11 @@ test_rules(void)
     bof_community_set(&counting_ops, NULL);
     writes = 0;
     bof_actor_t me = { .name = "other", .bbs_person = &other };
-    bof_bbs_hide_post_t lock = {
+    bof_bbs_hide_post_t hide = {
         .post = { .community = "Alpha", .bbs_header = &post }, .hidden = 1,
     };
-    EXPECT_INT(bof_bbs_hide_post(&me, &lock, NULL), BOF_ERR_NOT_A_MODERATOR);
-    bof_edit_post_t edit = { .post = lock.post, .name = "new title" };
+    EXPECT_INT(bof_bbs_hide_post(&me, &hide, NULL), BOF_ERR_NOT_A_MODERATOR);
+    bof_edit_post_t edit = { .post = hide.post, .name = "new title" };
     EXPECT_INT(bof_edit_post(&me, &edit, NULL),
                BOF_ERR_NO_POST_EDIT_ALLOWED);
     // A record made up by the caller does not count: the backend's does.
@@ -434,9 +434,9 @@ test_rules(void)
     // while the moderator shows.
     EXPECT_INT(writes, 0);
     me.bbs_person = &mod;
-    EXPECT_INT(bof_bbs_hide_post(&me, &lock, NULL), BOF_ERR_NOT_AN_ADMIN);
-    lock.hidden = 0;
-    EXPECT_OK(bof_bbs_hide_post(&me, &lock, NULL));
+    EXPECT_INT(bof_bbs_hide_post(&me, &hide, NULL), BOF_ERR_NOT_AN_ADMIN);
+    hide.hidden = 0;
+    EXPECT_OK(bof_bbs_hide_post(&me, &hide, NULL));
     EXPECT_INT(writes, 1);
     bof_community_reset();
 }

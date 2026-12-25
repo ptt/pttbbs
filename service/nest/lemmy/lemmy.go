@@ -217,6 +217,7 @@ type Post struct {
 	BBSParentID int64  `json:"bbs_parent_id,omitempty"` // the post replied to
 	BBSMarked   bool   `json:"bbs_marked,omitempty"`    // FILE_MARKED
 	BBSSolved   bool   `json:"bbs_solved,omitempty"`    // FILE_SOLVED
+	BBSHidden   bool   `json:"bbs_hidden,omitempty"`    // FILE_HIDE
 	// BBSBodyFormat: "markdown" if body is Markdown (as Lemmy's always
 	// is); absent for BBS posts, whose body is the text the BBS shows.
 	BBSBodyFormat string `json:"bbs_body_format,omitempty"`
@@ -393,6 +394,7 @@ func (s *Service) postView(p *model.Post, c model.Community, withBody bool) Post
 		BBSParentID:       int64(p.ParentID),
 		BBSMarked:         p.Filemode&model.FileMarked != 0,
 		BBSSolved:         p.Filemode&model.FileSolved != 0,
+		BBSHidden:         p.Hidden,
 	}
 	if p.BodyFormat != model.BodyFormatBBS {
 		post.BBSBodyFormat = p.BodyFormat.Name()

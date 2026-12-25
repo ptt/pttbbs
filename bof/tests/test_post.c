@@ -329,7 +329,7 @@ test_hide_kept(void)
 }
 
 static void
-test_lock_feature_score(void)
+test_hide_feature_score(void)
 {
     fileheader_t recs[8], updated;
     bof_actor_t me = { .name = "sysop" };
@@ -337,7 +337,7 @@ test_lock_feature_score(void)
     char buf[256];
 
     EXPECT_INT(read_dir(recs, 8), 4);
-    // Hide (lock): the record keeps its name with FILE_HIDE, and the
+    // Hide: the record keeps its name with FILE_HIDE, and the
     // content is kept as a revision, leaving the placeholder.
     bof_bbs_hide_post_t hide = { .post = ref(recs, 4), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
@@ -865,26 +865,26 @@ test_modlog_with_actions(void)
     char buf[8192];
     int n;
 
-    make_post("M.1700000071.A.071", "pat", "to lock", 0);
+    make_post("M.1700000071.A.071", "pat", "to hide", 0);
     n = read_dir(recs, 64);
-    bof_modlog_add_post(bof_modlog_init(&log, "lock"), &recs[n - 1]);
+    bof_modlog_add_post(bof_modlog_init(&log, "hide"), &recs[n - 1]);
     log.reason_audit_only = 1;
-    bof_bbs_hide_post_t lock = {
+    bof_bbs_hide_post_t hide = {
         .post = ref(recs, n), .hidden = 1, .reason = "flame",
         .bbs_modlog = &log,
     };
-    EXPECT_OK(bof_bbs_hide_post(&mod, &lock, &res));
+    EXPECT_OK(bof_bbs_hide_post(&mod, &hide, &res));
     slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf));
-    EXPECT(strstr(buf, " BM lock\n") != NULL);
+    EXPECT(strstr(buf, " BM hide\n") != NULL);
     EXPECT(strstr(buf, "flame") == NULL);
     slurp(BDIR "/" FN_MODLOG_AUDIT, buf, sizeof(buf));
     EXPECT(strstr(buf, "flame") != NULL);
     EXPECT(strstr(buf, "boss (here)") != NULL);
 
     // Not recorded when it fails.
-    lock.post.bbs_index = n + 10;
+    hide.post.bbs_index = n + 10;
     bof_modlog_init(&log, "never");
-    EXPECT(bof_bbs_hide_post(&mod, &lock, &res) != BOF_OK);
+    EXPECT(bof_bbs_hide_post(&mod, &hide, &res) != BOF_OK);
     EXPECT(strstr(slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf)), "never") ==
            NULL);
 
@@ -1947,7 +1947,7 @@ main(void)
     RUN(test_delete_post);
     RUN(test_remove_post);
     RUN(test_edit_post);
-    RUN(test_lock_feature_score);
+    RUN(test_hide_feature_score);
     RUN(test_prune);
     RUN(test_create_post_and_comment);
     RUN(test_remove_comment);

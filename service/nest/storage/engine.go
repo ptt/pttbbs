@@ -148,7 +148,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	if cfg.BBSHome == "" {
 		cfg.BBSHome = "/home/bbs"
 	}
-	lockedPostPath.Store(filepath.Join(cfg.BBSHome, LockedPostFile))
+	hiddenPostPath.Store(filepath.Join(cfg.BBSHome, HiddenPostFile))
 	siteCodec.Store(cfg.Codec())
 	if cfg.DataDir == "" {
 		cfg.DataDir = config.DataDir(cfg.BBSHome)
@@ -865,16 +865,16 @@ func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName st
 	return e.RenderAndSave(p)
 }
 
-// LockedPostFile in BBSHome, if any, is what hidden posts show instead of
+// HiddenPostFile in BBSHome, if any, is what hidden posts show instead of
 // model.HiddenPostBody (in Big5 or UTF-8).
-const LockedPostFile = "etc/locked_post"
+const HiddenPostFile = "etc/hidden_post"
 
-var lockedPostPath atomic.Value // string
+var hiddenPostPath atomic.Value // string
 
 // hiddenPostText is what hidden post content shows.
 func hiddenPostText(content string) string {
 	body := model.HiddenPostBody
-	if path, _ := lockedPostPath.Load().(string); path != "" {
+	if path, _ := hiddenPostPath.Load().(string); path != "" {
 		if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
 			body = string(storedCodec().ImportContent(b))
 		}

@@ -397,7 +397,7 @@ bof_files_write_hidden(const char *src, const char *dest)
     if (!(out = fopen(dest, "w")))
         return -1;
     fputs(head, out);
-    if ((body = fopen(FN_LOCKED_POST, "r")) && dashs(FN_LOCKED_POST) > 0) {
+    if ((body = fopen(FN_HIDDEN_POST, "r")) && dashs(FN_HIDDEN_POST) > 0) {
         while ((len = fread(line, 1, sizeof(line), body)) > 0) {
             fwrite(line, 1, len, out);
             last = line[len - 1];

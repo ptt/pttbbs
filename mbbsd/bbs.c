@@ -166,15 +166,10 @@ check_locked(fileheader_t *fhdr)
             return;
 
         scr = vscr_save();
-        vs_hdr("結案並停止回應");
+        vs_hdr("鎖定文章");
         move(5, 0);
-        outs("  請注意，本功能 (m+L) 是「結案並終止回應」(禁回文" COMMENT_STR ")，\n"
-             "  一直都不是「鎖定文章(變唯讀)」。"
-             "正牌「鎖定文章」是只有站長可用的 ^E。\n\n"
-             "  所以終止回應後使用者仍可修改此檔。\n\n"
-             "  未來我們會考慮是否該修改讓 m+L 有鎖定的能力，"
-             "但短期內此行為不會改變。\n\n"
-             "  請勿再提報此項為「鎖定有 bug」, 謝謝\n\n"
+        outs("  請注意，本功能 (m+L) 是「鎖定文章」(內容仍可閱讀，禁回文" COMMENT_STR ")。\n"
+             "  若要讓文章內容不可見（僅站長或特殊管理人員可用），請使用 ^E「隱藏文章」。\n\n"
              ANSI_COLOR(1;31)
              "  另外，此功能目前有同步問題，"
              "已在線上的板友在離開看板前都有機會回應/" COMMENT_STR "。\n"
@@ -1511,7 +1506,7 @@ do_reply(/*const*/ fileheader_t * fhdr)
 
     if (!CheckPostPerm() ) return DONOTHING;
     if (bof_bbs_post_locked(fhdr)) {
-        vmsg("很抱歉, 此文章已停止回應.");
+        vmsg("很抱歉, 此文章已鎖定，停止回應。");
         return FULLUPDATE;
     }
     if (fhdr->filemode &FILE_SOLVED)
@@ -3660,7 +3655,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
         return DONOTHING;
 
     if (bof_bbs_post_hidden(fhdr)) {
-        vmsg("鎖定的文章不能刪除，請先解除鎖定");
+        vmsg("隱藏的文章不能刪除，請先解除隱藏");
         return DONOTHING;
     }
 
@@ -3884,7 +3879,7 @@ show_filename(int ent GCC_UNUSED, const fileheader_t * fhdr,
     return PART_REDRAW;
 }
 
-// Locks a post, as PTT calls it: hides it (bof_bbs_hide_post()).
+// Hides a post (bof_bbs_hide_post()).
 static int
 hide_post(int ent, fileheader_t * fhdr, const char *direct)
 {
@@ -3893,7 +3888,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
     bof_modlog_t log;
     boardheader_t *bp = NULL;
 
-    // SYSOP/POLICE can lock, BM can unlock
+    // SYSOP/POLICE can hide, BM can unhide
     if (!CBRD_IS_BM() && !HasUserPerm(PERM_SYSOP | PERM_POLICE))
 	return DONOTHING;
 
@@ -3904,27 +3899,27 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
 
     // In case idiots do this in ALLPOST...
     if (strcmp(bp->brdname, BN_ALLPOST) == 0) {
-        vmsgf("請至原看板鎖定。%s 會自動更新。", BN_ALLPOST);
+        vmsgf("請至原看板隱藏。%s 會自動更新。", BN_ALLPOST);
         return FULLUPDATE;
     }
 
     int hidden = bof_bbs_post_hidden(fhdr);
     if (!hidden) {
 	if (!HasUserPerm(PERM_SYSOP | PERM_POLICE)) {
-            vmsg("站長或特殊管理人員才可進行鎖定。板主只能解除鎖定。");
+            vmsg("站長或特殊管理人員才可進行隱藏。板主只能解除隱藏。");
 	    return FULLUPDATE;
         }
 
-	int y = show_post_line(modlog_form(currboard, "鎖定文章"), NULL, ent,
+	int y = show_post_line(modlog_form(currboard, "隱藏文章"), NULL, ent,
 			       fhdr) + 1;
 	y = modlog_police_ask_reason(currboard, y, genbuf, MODLOG_REASON_LEN);
 	if (y < 0)
 	    return FULLUPDATE;
-	bof_modlog_add_post(bof_modlog_init(&log, "鎖定文章"), fhdr);
+	bof_modlog_add_post(bof_modlog_init(&log, "隱藏文章"), fhdr);
 	log.reason_audit_only = 1;
 	y = modlog_police_preview(y, currboard, genbuf, &log) + 1;
 	char ans[3];
-	getdata(y, 0, "要將文章鎖定嗎(y/N)?", ans, sizeof(ans), LCECHO);
+	getdata(y, 0, "要將文章隱藏嗎(y/N)?", ans, sizeof(ans), LCECHO);
 	if (ans[0] != 'y')
 	    return FULLUPDATE;
 
@@ -3934,22 +3929,22 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
 	for (i = 0; i < MAX_BMs; i++) {
             char mid[IDLEN + 1];
             if (user_name(&bp->moderators[i], mid, sizeof(mid)) == 0)
-                mail_send_file(mid, genbuf, fn1, "[鎖文通知]");
+                mail_send_file(mid, genbuf, fn1, "[隱文通知]");
         }
 
-        post_policelog2(currboard, fhdr->title, "鎖文", genbuf, 1, fn1);
+        post_policelog2(currboard, fhdr->title, "隱文", genbuf, 1, fn1);
 
     } else {
-	int y = show_post_line(modlog_form(currboard, "解除鎖定文章"), NULL,
+	int y = show_post_line(modlog_form(currboard, "解除隱藏文章"), NULL,
 			       ent, fhdr) + 1;
-	bof_modlog_add_post(bof_modlog_init(&log, "解除鎖定文章"), fhdr);
+	bof_modlog_add_post(bof_modlog_init(&log, "解除隱藏文章"), fhdr);
 	log.reason_audit_only = 1;
 	y = modlog_police_preview(y, currboard, NULL, &log) + 1;
 	char ans[3];
-	getdata(y, 0, "要將文章鎖定解除嗎(y/N)?", ans, sizeof(ans), LCECHO);
+	getdata(y, 0, "要將文章隱藏解除嗎(y/N)?", ans, sizeof(ans), LCECHO);
 	if (ans[0] != 'y')
 	    return FULLUPDATE;
-        post_policelog(currboard, fhdr->title, "鎖文", genbuf, 0);
+        post_policelog(currboard, fhdr->title, "隱文", genbuf, 0);
     }
     // bof sets FILE_HIDE and moves the content away from the name of the
     // post, and puts it in the modlog (as police, also in BN_POLICELOG).
@@ -3957,13 +3952,13 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
     bof_bbs_hide_post_t req = {
         .post = bof_ref(direct, ent, &orig),
         .hidden = !hidden,
-        .reason = genbuf,  // "" to unlock
+        .reason = genbuf,  // "" to unhide
         .bbs_modlog = &log,
     };
     bof_post_response_t res = { .bbs_header = fhdr };
     if (bof_bbs_hide_post(&me, &req, &res) != BOF_OK) {
         *fhdr = orig;
-        vmsg(bof_fail_msg("無法進行鎖定或解除，請重新進入看板後再試一次。"));
+        vmsg(bof_fail_msg("無法進行隱藏或解除，請重新進入看板後再試一次。"));
         return FULLUPDATE;
     }
     syncnow();
@@ -4822,7 +4817,7 @@ mask_post_content(int ent, fileheader_t * fhdr,
     fp = bof_bbs_get_post_file(&src, fpath, sizeof(fpath)) == BOF_OK ?
          fopen(fpath, "rt") : NULL;
     if (!fp) {
-        vmsg("文章已被刪除或鎖定。");
+        vmsg("文章已被刪除或隱藏。");
         return FULLUPDATE;
     }
     move(y + 1, 0); clrtobot();
@@ -4905,7 +4900,7 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
     int ans;
     char prompt[STRLEN];
 
-    snprintf(prompt, sizeof(prompt), "[Y]推數歸零 [E]鎖定/解除%s%s%s:",
+    snprintf(prompt, sizeof(prompt), "[Y]推數歸零 [E]隱藏/解除%s%s%s:",
              IS_ENABLED(CONFIG_COMMENT_EDIT) ? "" : " [M]刪特定文字",
              IS_ENABLED(CONFIG_SUSPICIOUS_MARK) ? " [S]標記待證" : "",
 #ifdef USE_COMMENTD

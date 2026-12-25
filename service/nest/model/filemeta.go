@@ -47,9 +47,9 @@ func (p *Post) PackMulti() uint32 {
 }
 
 // HiddenPostBody replaces the body of a hidden post in storage, and is
-// shown unless the site has etc/locked_post; the original is kept as the
+// shown unless the site has etc/hidden_post; the original is kept as the
 // last revision of its history.
-const HiddenPostBody = "※ 本文已被鎖定，無法檢視內容。"
+const HiddenPostBody = "※ 本文已被隱藏，無法檢視內容。"
 
 // HiddenPostText is content with its body replaced by HiddenPostBody.
 func HiddenPostText(content string) string {
