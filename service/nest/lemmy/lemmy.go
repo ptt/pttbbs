@@ -112,6 +112,16 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		resp = s.BBSGetCommunityIDs()
 	case "BBSGetReportCounts":
 		resp, err = s.BBSGetReportCounts()
+	case "BBSGetPostAuthor":
+		var r GetPost
+		if err = decode(req, &r); err == nil {
+			resp, err = s.BBSGetPostAuthor(r)
+		}
+	case "BBSGetCommentAuthor":
+		var r GetComment
+		if err = decode(req, &r); err == nil {
+			resp, err = s.BBSGetCommentAuthor(r)
+		}
 	default:
 		return nil, ErrUnknownMethod
 	}
@@ -535,6 +545,88 @@ func pageOffset(page, limit, maxLimit int) (int, int) {
 	}
 	limit = min(limit, maxLimit)
 	return max(page-1, 0) * limit, limit
+}
+
+// BBSPostAuthor exposes the real author behind a post (including anonymous
+// ones) for site sysops and account admins.
+type BBSPostAuthor struct {
+	PostID      uint64 `json:"post_id"`
+	Community   string `json:"community"`
+	CreatorID   int64  `json:"creator_id"`
+	CreatorName string `json:"creator_name"`
+	ShownName   string `json:"shown_name"`
+	Anonymous   bool   `json:"anonymous"`
+}
+
+func (s *Service) BBSGetPostAuthor(r GetPost) (*BBSPostAuthor, error) {
+	if r.ID <= 0 {
+		return nil, ErrBadRequest
+	}
+	p, err := s.Storage.GetPost(uint64(r.ID))
+	if err != nil || p == nil {
+		return nil, ErrCouldntFindPost
+	}
+	reg := s.Storage.Communities()
+	anon := p.Filemode&model.FileAnonymous != 0
+	if c, ok := reg.Get(p.CommunityID); ok && c.Anonymous {
+		anon = true
+	}
+	out := &BBSPostAuthor{
+		PostID:      p.ID,
+		Community:   p.Community,
+		CreatorName: p.CreatorName,
+		ShownName:   p.CreatorName,
+		Anonymous:   anon,
+	}
+	if p.CreatorID != 0 {
+		if person, err := reg.Person(p.CreatorID, ""); err == nil {
+			out.CreatorID = person.ID
+			out.CreatorName = person.Name
+		}
+	}
+	return out, nil
+}
+
+// BBSCommentAuthor exposes the real author behind a comment (including
+// anonymous ones) for site sysops and account admins.
+type BBSCommentAuthor struct {
+	CommentID   uint64 `json:"comment_id"`
+	PostID      uint64 `json:"post_id"`
+	Community   string `json:"community"`
+	CreatorID   int64  `json:"creator_id"`
+	CreatorName string `json:"creator_name"`
+	ShownName   string `json:"shown_name"`
+	Anonymous   bool   `json:"anonymous"`
+}
+
+func (s *Service) BBSGetCommentAuthor(r GetComment) (*BBSCommentAuthor, error) {
+	if r.ID <= 0 {
+		return nil, ErrBadRequest
+	}
+	cm, err := s.Storage.GetComment(uint64(r.ID))
+	if err != nil || cm == nil {
+		return nil, ErrCouldntFindCommen
+	}
+	reg := s.Storage.Communities()
+	out := &BBSCommentAuthor{
+		CommentID:   cm.ID,
+		PostID:      cm.PostID,
+		CreatorName: cm.CreatorName,
+		ShownName:   cm.CreatorName,
+	}
+	if p, err := s.Storage.GetPost(cm.PostID); err == nil && p != nil {
+		out.Community = p.Community
+		if c, ok := reg.Get(p.CommunityID); ok && c.Anonymous {
+			out.Anonymous = true
+		}
+	}
+	if cm.CreatorID != 0 {
+		if person, err := reg.Person(cm.CreatorID, ""); err == nil {
+			out.CreatorID = person.ID
+			out.CreatorName = person.Name
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
