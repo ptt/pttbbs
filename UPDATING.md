@@ -22,7 +22,8 @@ This file is encoded in UTF-8.
 
 > - 內容仍可閱讀，但不能回文、推文、評分。跟站長的「鎖定文章」(^E，隱藏內容) 是兩回事。
 > - 從網頁設定會記在看板管理紀錄；`mbbsd` 直接按 m、L 照舊不記錄。解除時只取消 L，m 會留著。
-> - 要更新 nest.svc 與 bof-gateway，網頁才會顯示與設定。資料格式與 SHM 都沒有改變。
+> - 要更新 nest.svc 與 gateway (gw-http，取代 bof-gateway)，網頁才會顯示與設定。gw-http 也需要這版
+>   nest.svc 的 `BBSGetCommunityIDs`，請先更新 nest.svc。資料格式與 SHM 都沒有改變。
 
 ## feat(bof): Share what new accounts and posts need
 

@@ -108,6 +108,8 @@ func (s *Service) Handle(method string, req []byte) ([]byte, error) {
 		if err = decode(req, &r); err == nil {
 			resp, err = s.GetFollowedCommunities(r)
 		}
+	case "BBSGetCommunityIDs":
+		resp = s.BBSGetCommunityIDs()
 	case "BBSGetReportCounts":
 		resp, err = s.BBSGetReportCounts()
 	default:
@@ -856,6 +858,24 @@ type ReportCount struct {
 
 type BBSReportCountsResponse struct {
 	Counts []ReportCount `json:"counts"`
+}
+
+// BBSCommunityIDsResponse has the IDs of the communities by their names.
+type BBSCommunityIDsResponse struct {
+	IDs map[string]int64 `json:"ids"`
+}
+
+// BBSGetCommunityIDs is for gateways, which list the boards of the BBS
+// themselves and need the IDs of all.
+func (s *Service) BBSGetCommunityIDs() *BBSCommunityIDsResponse {
+	list := s.Storage.Communities().List()
+	r := &BBSCommunityIDsResponse{IDs: make(map[string]int64, len(list))}
+	for _, c := range list {
+		if s.Storage.Communities().Active(c.ID) {
+			r.IDs[c.Name] = c.ID
+		}
+	}
+	return r
 }
 
 // BBSGetReportCounts is Lemmy's GetReportCount for every community with
