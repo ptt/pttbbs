@@ -22,6 +22,7 @@ const (
 	permPost         uint32 = 0o00000000010
 	permBM           uint32 = 0o00000002000
 	permNeedApproval uint32 = 0o00002000000
+	uflagForeign     uint32 = 0x00100000 // UF_FOREIGN
 	maxRealnameLen          = 60
 	maxCareerLen            = 120
 	maxAddressLen           = 160
@@ -187,8 +188,9 @@ func loadRejectWords(path string) []string {
 }
 
 func hasRejectWord(s string, words []string) string {
+	s = strings.ToLower(s)
 	for _, w := range words {
-		if strings.Contains(s, w) {
+		if strings.Contains(s, strings.ToLower(w)) {
 			return w
 		}
 	}
@@ -245,6 +247,15 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 		Justify:  &justify,
 	}, "regform submitted"); err != nil {
 		log.Printf("[person.svc] REGFORM_SUBMIT #%d: ChangeRegistration failed: %v", id, err)
+	}
+	if in.IsLivingInTW != nil {
+		c := &store.SettingsChange{UFlagClear: uflagForeign}
+		if !*in.IsLivingInTW {
+			c = &store.SettingsChange{UFlagSet: uflagForeign}
+		}
+		if err := s.ChangeSettings(id, c); err != nil {
+			log.Printf("[person.svc] REGFORM_SUBMIT #%d: %v", id, err)
+		}
 	}
 	v := s.regFormView(rf)
 	log.Printf("[person.svc] REGFORM_SUBMIT %s #%d: app #%d", f.UserID, id, rf.ID)

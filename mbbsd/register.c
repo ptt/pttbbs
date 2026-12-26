@@ -1110,7 +1110,8 @@ create_regform_request()
 
     // Submit to person.svc queue (shared with web gateway).
     if (person_svc_regform_submit(cuser.person_id, cuser.realname, cuser.career,
-                                  cuser.address, cuser.email, cuser.lasthost) < 0)
+                                  cuser.address, cuser.email, cuser.lasthost,
+                                  !HasUserFlag(UF_FOREIGN)) < 0)
         return 0;
 
     // save justify information

@@ -9,6 +9,12 @@ import (
 	"pttbbs/person/store"
 )
 
+func TestHasRejectWord(t *testing.T) {
+	if hasRejectWord("我是 TEST", []string{"abc", "Test"}) == "" || hasRejectWord("王小明", []string{"Test"}) != "" {
+		t.Fatal("reject words are matched wrong")
+	}
+}
+
 func boolPtr(v bool) *bool { return &v }
 
 func TestValidateRegForm(t *testing.T) {

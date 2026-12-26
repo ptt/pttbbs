@@ -1117,7 +1117,8 @@ append_json_str(char *dst, size_t cap, size_t pos, const char *src)
 int
 person_svc_regform_submit(uint32_t person_id, const char *realname,
                           const char *career, const char *address,
-                          const char *email, const char *lasthost)
+                          const char *email, const char *lasthost,
+                          int living_in_tw)
 {
     char hdr[64], payload[2048];
     size_t pos = 0;
@@ -1136,10 +1137,9 @@ person_svc_regform_submit(uint32_t person_id, const char *realname,
     pos = append_json_str(payload, sizeof(payload), pos, email);
     pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_lasthost\":");
     pos = append_json_str(payload, sizeof(payload), pos, lasthost);
-    if (pos + 2 < sizeof(payload)) {
-        payload[pos++] = '}';
-        payload[pos] = '\0';
-    }
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos,
+                            ",\"bbs_is_living_in_tw\":%s}",
+                            living_in_tw ? "true" : "false");
     snprintf(hdr, sizeof(hdr), "REGFORM_SUBMIT %u %zu\n", person_id, pos);
     return call(hdr, payload, pos, NULL) < 0 ? -1 : 0;
 }
