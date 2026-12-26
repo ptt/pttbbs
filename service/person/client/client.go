@@ -249,3 +249,12 @@ func (c *Client) Block(id, target int64, block bool) (*Person, error) {
 	}
 	return &p, nil
 }
+
+// Unlock makes an inactive account active again.
+func (c *Client) Unlock(id int64, by string) error {
+	if !word(by) {
+		by = "email"
+	}
+	_, err := c.Call(fmt.Sprintf("UNLOCK %d %s", id, by), nil)
+	return err
+}
