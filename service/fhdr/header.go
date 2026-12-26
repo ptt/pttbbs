@@ -26,7 +26,7 @@ const (
 	FileHide       = 0x0020 // gem: hidden; post: locked
 	FileBM         = 0x0040 // gem: for moderators only
 	FilePetition   = 0x0040 // post
-	FileAnonymous  = 0x0080
+	FileLegacyAnonymous = 0x0080 // deprecated: legacy anonymous file
 	FileSuspicious = 0x0100
 )
 

@@ -56,8 +56,6 @@ func TestDeletedTitle(t *testing.T) {
 		{"self by ID", deleted("userA", 7, "sysop", 7, "", 0), "(本文已被刪除) [userA]"},
 		{"moderator", deleted("userA", 0, "bm", 0, "", 0), "(本文已被移除) <userA>"},
 		{"other by ID", deleted("userA", 7, "userA", 8, "", 0), "(本文已被移除) <userA>"},
-		{"anonymous", deleted("userA", 0, "userA", 0, "", model.FileAnonymous), "(本文已被刪除)"},
-		{"anonymous removed", deleted("userA", 0, "bm", 0, "", model.FileAnonymous), "(本文已被移除)"},
 		{"no creator", deleted("", 0, "bm", 0, "", 0), "(本文已被移除)"},
 		{"internal reason", deleted("userA", 0, "bm", 0, "del_range", 0), "(本文已被移除) <userA>"},
 		{"moderator title", deleted("userA", 0, "bm", 0, "(已被bm移除) <userA>", 0), "(已被bm移除) <userA>"},
@@ -99,9 +97,6 @@ func TestMultiPacking(t *testing.T) {
 	}{
 		{model.Post{Money: 1234}, 1234},
 		{model.Post{Money: -1}, 0xffffffff},
-		// A bare slot is nobody's in .DIR; a person ID is tagged.
-		{model.Post{Filemode: model.FileAnonymous, CreatorID: personID, Money: 5}, 0},
-		{model.Post{Filemode: model.FileAnonymous, CreatorID: model.PersonOf(42)}, 0x80000000 | 42},
 		{model.Post{Filemode: model.FilePetition, Money: 5}, 0},
 	} {
 		if got := c.post.PackMulti(); got != c.want {
@@ -239,7 +234,7 @@ func TestSyncDir(t *testing.T) {
 			upvote: -3, comments: 4},
 		// 3: anonymous, in nest.svc but (later) not in .DIR
 		{filename: "M.1728000004.A.004", owner: "Anonymous.", title: "第四篇", modified: 1728000400,
-			filemode: model.FileAnonymous, multi: 7,
+			filemode: 0, multi: 0,
 			content: "本文四\n" + sig},
 		// 4: not in nest.svc (no article file)
 		{filename: "M.1728000005.A.005", owner: "userE", title: "第五篇", modified: 1728000500},
@@ -304,7 +299,7 @@ func TestSyncDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p4.CreatorName != "Anonymous." || p4.CreatorID != uidOf("realuser") || p4.Money != 0 {
+	if p4.CreatorName != "Anonymous." || p4.CreatorID != 0 || p4.Money != 0 {
 		t.Errorf("anonymous post 4: name=%q personID=%d money=%d", p4.CreatorName, p4.CreatorID, p4.Money)
 	}
 
@@ -425,9 +420,9 @@ func TestSyncDir(t *testing.T) {
 	if len(names) != 3 || names[0] != "M.1728000001.A.001" || names[1] != "M.1728000004.A.004" || names[2] != "M.1728000005.A.005" {
 		t.Errorf("after prune/add-missing: %v", names)
 	}
-	// Its author is written back by person ID (PERSON_TAG), not the slot.
+	// Anonymous posts no longer store a person ID in .DIR multi.
 	want4 := append([]byte(nil), original[3]...)
-	binary.LittleEndian.PutUint32(want4[fhdr.MultiOff:], 0x80000000|7)
+	binary.LittleEndian.PutUint32(want4[fhdr.MultiOff:], 0)
 	if !bytes.Equal(recs[1], want4) {
 		t.Errorf("added post 4:\n got %q\nwant %q", recs[1], want4)
 	}

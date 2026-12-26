@@ -155,7 +155,7 @@ func DeletedTitle(p *model.Post) string {
 	if p.Removed {
 		title = safeRemoveTitle
 	}
-	if p.Filemode&model.FileAnonymous != 0 || p.CreatorName == "" || p.CreatorName == safeDelOwner {
+	if p.CreatorName == "" || p.CreatorName == safeDelOwner {
 		return title
 	}
 	if p.Deleted {

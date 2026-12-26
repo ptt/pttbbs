@@ -56,14 +56,9 @@ bof_fs_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                    const bof_remove_post_t *req, bof_post_result_t *out)
 {
     const char *title = req->bbs_title;
-    const fileheader_t *fh = req->post.bbs_header;
 
     if (!req->removed)
         return BOF_ERR_INVALID_BODY_FIELD;
-    // The tombstone of an anonymous post can not tell by its owner that it
-    // was removed rather than deleted: say it.
-    if ((!title || !*title) && fh && (fh->filemode & FILE_ANONYMOUS))
-        title = STR_SAFEREMOVE_TITLE;
     return drop_post(actor, &req->post, req->bbs_keep_record,
                      title, req->reason, out);
 }

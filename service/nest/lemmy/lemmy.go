@@ -379,7 +379,7 @@ func (s *Service) person(key model.PersonID, name string, anonymous bool) Person
 }
 
 func (s *Service) postView(p *model.Post, c model.Community, withBody bool) PostView {
-	anonymous := c.Anonymous || p.Filemode&model.FileAnonymous != 0
+	anonymous := c.Anonymous
 	creator := s.person(p.CreatorID, p.CreatorName, anonymous)
 	post := Post{
 		ID:                int64(p.ID),
@@ -576,7 +576,7 @@ func (s *Service) BBSGetPostAuthor(r GetPost) (*BBSPostAuthor, error) {
 		return nil, ErrCouldntFindPost
 	}
 	reg := s.Storage.Communities()
-	anon := p.Filemode&model.FileAnonymous != 0
+	anon := false
 	if c, ok := reg.Get(p.CommunityID); ok && c.Anonymous {
 		anon = true
 	}
@@ -715,9 +715,6 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	}
 	resp := &GetPostsResponse{Posts: make([]PostView, 0, len(posts))}
 	for _, p := range posts {
-		if skipAnon && p.Filemode&model.FileAnonymous != 0 {
-			continue
-		}
 		resp.Posts = append(resp.Posts, s.postView(p, communities[p.CommunityID], false))
 	}
 	return resp, nil
@@ -919,7 +916,7 @@ func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error)
 			p, _ = s.Storage.GetPostMeta(h.Comment.PostID)
 			posts[h.Comment.PostID] = p
 		}
-		if p == nil || p.Hidden || p.DeletedOrRemoved() || p.Filemode&model.FileAnonymous != 0 {
+		if p == nil || p.Hidden || p.DeletedOrRemoved() {
 			continue
 		}
 		if _, ok := communities[p.CommunityID]; !ok {

@@ -14,16 +14,8 @@ author_of(const fileheader_t *fh, char *out, size_t sz)
 {
     bof_person_t p;
     char uid[IDLEN + 1] = "";
-    uint32_t person;
-
     out[0] = '\0';
-    if (fh->filemode & FILE_ANONYMOUS) {
-        if (!(person = anon_post_author(fh)) ||
-            person_userid(person, uid, sizeof(uid)) != 0)
-            return;
-    } else {
-        strlcpy(uid, fh->owner, sizeof(uid));
-    }
+    strlcpy(uid, fh->owner, sizeof(uid));
     if (uid[0] && bof_get_person(uid, &p) == BOF_OK &&
         bof_bbs_is_post_creator(&p, fh))
         strlcpy(out, p.name, sz);
@@ -56,7 +48,7 @@ shim_post(const char *user, const shim_key_t *post, shim_post_t *out)
     out->hidden = bof_bbs_post_hidden(&fh);
     out->petition = (x.board.bbs_attr & BRD_PETITION) ||
         (fh.filemode & FILE_PETITION);
-    out->anonymous = !!(fh.filemode & FILE_ANONYMOUS);
+    out->anonymous = 0;
     out->runs_boards = !!(x.person.bbs_perms & (PERM_SYSOP | PERM_BOARDS));
     out->bad_posts = IS_ENABLED(CONFIG_ASSESS);
     out->no_self_delete = !!(x.board.bbs_attr & BRD_NOSELFDELPOST);

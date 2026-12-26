@@ -48,9 +48,6 @@ board_lists_comments(int bid)
 int
 is_file_owner(const fileheader_t *fhdr, const userec_t *usr) {
     // XXX People cross-posting (^X) very old post can't own it.
-    // An anonymous post is its author's, who is kept but never shown.
-    if (fhdr->filemode & FILE_ANONYMOUS)
-        return usr->person_id && anon_post_author(fhdr) == usr->person_id;
     if (strcmp(fhdr->owner, usr->userid) != EQUSTR)
         return 0;
 
@@ -79,13 +76,8 @@ get_post_author_uid(const fileheader_t *fhdr)
 {
     userec_t xuser;
     time4_t posted = get_fhdr_stamp_ts(fhdr->filename);
-    uint32_t person;
     int uid;
 
-    // Only if its account is still there.
-    if (fhdr->filemode & FILE_ANONYMOUS)
-        return (person = anon_post_author(fhdr)) && person_shm_get(person, NULL) ?
-               (int)person : 0;
     uid = searchuser(fhdr->owner, NULL);
 
     if (uid <= 0 || passwd_query(uid, &xuser) < 0 || !xuser.userid[0] ||
@@ -1630,8 +1622,6 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     }
 
     edflags = EDITFLAG_ALLOWTITLE;
-    if (fhdr->filemode & FILE_ANONYMOUS)
-        edflags |= EDITFLAG_ANONPOST;
     edflags = solveEdFlagByBoard(bp->brdname, edflags);
 
     if (content_precheck(CONTENT_KIND_POST, NULL))
@@ -1710,8 +1700,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     // With nest.svc the edit line is kept in the site signature, apart
     // from the body, not written into it by the editor.
     char edit_mark[WRAPMARGIN];
-    reedit_mark(edit_mark, sizeof(edit_mark),
-                (fhdr->filemode & FILE_ANONYMOUS) ? fhdr->owner : NULL);
+    reedit_mark(edit_mark, sizeof(edit_mark), NULL);
     // ^G may have switched the format.
     bof_body_format_t format = vedit_markdown() ? BOF_BODY_FORMAT_MARKDOWN :
                                                   BOF_BODY_FORMAT_BBS;
@@ -1806,7 +1795,7 @@ crosspost_exempt(int xbid, const fileheader_t *fhdr)
 
     if (is_board_moderator(xbid))
         return 1;
-    if ((fhdr->filemode & FILE_ANONYMOUS) || !fhdr->owner[0])
+    if (!fhdr->owner[0])
         return 0;
     return getuser(fhdr->owner, &xuser) > 0 &&
         (xuser.userlevel & PERM_ADMIN);
@@ -4232,10 +4221,7 @@ view_postinfo(int ent, const fileheader_t * fhdr,
     }
 #endif
 
-    if(fhdr->filemode & FILE_ANONYMOUS) {
-	// Its author is kept (to edit or delete it) but never shown.
-	prints("¢x °Î¦W¤å³¹");
-    } else if (fhdr->filemode & FILE_PETITION) {
+    if (fhdr->filemode & FILE_PETITION) {
         const boardheader_t *brd = getbcache(currbid);
         uint32_t bp = brd ? brd->petition_limit_badpost : 0,
                  lgn = brd ? brd->petition_limit_logins : 0;

@@ -89,7 +89,6 @@ setup(void)
     make_post("M.1700000001.A.001", "alice", "first", 0);
     make_post("M.1700000002.A.002", "bob", "second", 0);
     make_post("M.1700000003.A.003", "carol", "third", 0);
-    make_post("M.1700000004.A.004", "dave", "anonymous", FILE_ANONYMOUS);
 }
 
 static bof_post_ref_t

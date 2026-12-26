@@ -399,8 +399,6 @@ typedef enum {
 int
 bof_bbs_is_post_creator(const bof_person_t *p, const fileheader_t *post)
 {
-    if (post && (post->filemode & FILE_ANONYMOUS))
-        return p->id > 0 && anon_post_author(post) == (uint32_t)p->id;
     if (!post || strcasecmp(post->owner, p->name) != 0)
         return 0;
     if (p->published) {

@@ -267,11 +267,7 @@ bof_bbs_removed_post_title(const fileheader_t *fh, const char *reason,
 {
     // As set_safedel_fhdr() makes it: b_quick_acl() of mbbsd takes the
     // author from it.
-    if (fh->filemode & FILE_ANONYMOUS)
-        snprintf(buf, sz, "%s%s%s", STR_SAFEREMOVE_TITLE,
-                 *reason ? ": " : "", reason);
-    else
-        snprintf(buf, sz, "%s <%s>%s%s", STR_SAFEREMOVE_TITLE, fh->owner,
-                 *reason ? ": " : "", reason);
+    snprintf(buf, sz, "%s <%s>%s%s", STR_SAFEREMOVE_TITLE, fh->owner,
+             *reason ? ": " : "", reason);
     mbs_safe_trim(buf);
 }

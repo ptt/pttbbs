@@ -8,8 +8,8 @@ import "strings"
 // Bits of fileheader_t.filemode (include/pttstruct.h) for board posts that
 // decide how fileheader_t.multi is interpreted.
 const (
-	FilePetition  = 0x0040 // FILE_PETITION: multi is not used (petitions follow the board's limits)
-	FileAnonymous = 0x0080 // FILE_ANONYMOUS: multi holds the usernum of the author
+	FilePetition        = 0x0040 // FILE_PETITION: multi is not used (petitions follow the board's limits)
+	FileLegacyAnonymous = 0x0080 // deprecated: legacy anonymous file
 )
 
 // Other bits of fileheader_t.filemode for board posts.
@@ -35,10 +35,6 @@ func (p *Post) PackMulti() uint32 {
 	switch {
 	case p.Filemode&FilePetition != 0:
 		return 0
-	case p.Filemode&FileAnonymous != 0:
-		if id, ok := NormPersonAt(p.CreatorID, p.CreatedAt).Person(); ok {
-			return userPersonTag | id
-		}
 		// A bare slot is no longer read as the author (anon_post_author).
 		return 0
 	default:

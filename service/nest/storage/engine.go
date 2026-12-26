@@ -2683,10 +2683,9 @@ func (e *Engine) WritePostCache(p *model.Post) error {
 }
 
 // IsSubmitter is Reddit's is_submitter: whether c is by the creator of p as
-// readers see it. Never for anonymous posts, whose creator_id is the real
-// account behind the nickname.
+// IsSubmitter reports whether c was written by the author of p.
 func IsSubmitter(p *model.Post, c *model.Comment) bool {
-	if p == nil || c == nil || p.Filemode&model.FileAnonymous != 0 {
+	if p == nil || c == nil {
 		return false
 	}
 	return model.IsCreator(p.CreatorName, p.CreatorID, c.CreatorName, c.CreatorID)

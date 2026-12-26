@@ -4092,7 +4092,7 @@ pvrq_mute(const pvrq_ctx *cx, const bof_report_t *r) {
         if (!pvrq_comment(&ref, r->bbs_floor, &c))
             return;
         strlcpy(uid, c.creator, sizeof(uid));
-    } else if (!(fh.filemode & FILE_ANONYMOUS)) {
+    } else {
         strlcpy(uid, fh.owner, sizeof(uid));
     }
     if (!is_validuserid(uid) || !searchuser(uid, uid))

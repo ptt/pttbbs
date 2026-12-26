@@ -348,7 +348,7 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1600.A.001", Title: "anon-post", CreatorName: "alice", CreatorID: alice, CreatedAt: 1600, Filemode: model.FileAnonymous, Content: "secret"}); err != nil {
+	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1600.A.001", Title: "anon-post", CreatorName: "Anonymous.", CreatorID: 0, CreatedAt: 1600, Content: "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.CreatePost(&model.Post{Community: "Anon", PostFile: "M.1700.A.001", Title: "in-anon", CreatorName: "alice", CreatorID: alice, CreatedAt: 1700, Content: "anon"}); err != nil {
@@ -385,8 +385,8 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.PostCount != 4 || counts.CommentCount != 2 {
-		t.Fatalf("GetPersonCounts = %+v, want {PostCount:4 CommentCount:2}", counts)
+	if counts.PostCount != 3 || counts.CommentCount != 2 {
+		t.Fatalf("GetPersonCounts = %+v, want {PostCount:3 CommentCount:2}", counts)
 	}
 }
 

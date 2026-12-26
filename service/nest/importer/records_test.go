@@ -68,10 +68,10 @@ func TestRepairDamagedRecord(t *testing.T) {
 	)
 	recs := [][]byte{
 		dirFixture{filename: small, owner: "winnielin", title: "Re: 同學會", modified: 55,
-			filemode: model.FileAnonymous | model.FileBottom, multi: 6}.record(),
+			filemode: model.FileBottom, multi: 6}.record(),
 		dirFixture{filename: huge, owner: "winnielin", title: "t", modified: 2936015393, filemode: model.FileMarked, multi: 99}.record(),
 		dirFixture{filename: anon, owner: string(big5uao.Encode("匿名者.")), title: "t", modified: 1075482500,
-			filemode: model.FileAnonymous, multi: 7}.record(),
+			filemode: 0, multi: 0}.record(),
 	}
 	files := map[string][]byte{}
 	for _, n := range []string{small, huge, anon} {
@@ -97,7 +97,7 @@ func TestRepairDamagedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.CreatorID != model.PersonOf(7) || p.Filemode != model.FileAnonymous || p.CreatorName != "匿名者." {
+	if p.CreatorID != 0 || p.CreatorName != "匿名者." {
 		t.Errorf("anonymous: creator %q %d filemode %#x", p.CreatorName, p.CreatorID, p.Filemode)
 	}
 }

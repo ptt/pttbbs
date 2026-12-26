@@ -372,7 +372,7 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
 #define FILE_HIDE       0x0020  /* hidden: in announce; a locked post */
 #define FILE_BM         0x0040  /* BM only,	in announce */
 #define FILE_PETITION   0x0040  /* for petition, in non-announce */
-#define FILE_ANONYMOUS  0x0080  /* anonymous file */
+#define FILE_LEGACY_ANONYMOUS 0x0080 /* deprecated: legacy anonymous file */
 /* BBS: multi.anon_uid of an anonymous post is PERSON_TAG | the person ID
  * of its author, never shown; old ones hold the usernum (anon_post_author()). */
 #define FILE_SUSPICIOUS 0x0100    /* marked as suspicious */
@@ -381,7 +381,7 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
  * please help verify and finish these.
  */
 /* modes to invalid multi.money */
-#define INVALIDMONEY_MODES (FILE_ANONYMOUS | FILE_DIGEST | FILE_PETITION)
+#define INVALIDMONEY_MODES (FILE_DIGEST | FILE_PETITION)
 
 
 #define STRLEN     80             /* Length of most string data */

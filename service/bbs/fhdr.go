@@ -46,7 +46,7 @@ func CheckFileheader() error {
 		{"FILE_HIDE", C.FILE_HIDE, fhdr.FileHide},
 		{"FILE_BM", C.FILE_BM, fhdr.FileBM},
 		{"FILE_PETITION", C.FILE_PETITION, fhdr.FilePetition},
-		{"FILE_ANONYMOUS", C.FILE_ANONYMOUS, fhdr.FileAnonymous},
+		{"FILE_LEGACY_ANONYMOUS", C.FILE_LEGACY_ANONYMOUS, fhdr.FileLegacyAnonymous},
 		{"FILE_SUSPICIOUS", C.FILE_SUSPICIOUS, fhdr.FileSuspicious},
 	} {
 		if f.c != f.g {

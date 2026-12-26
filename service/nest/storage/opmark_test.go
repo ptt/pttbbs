@@ -17,7 +17,7 @@ import (
 func TestCommentOPMark(t *testing.T) {
 	at := time.Date(2026, 11, 27, 1, 0, 0, 0, time.Local).Unix()
 	post := &model.Post{CreatorName: "Alice", CreatorID: 7}
-	anon := &model.Post{CreatorName: "Anonymous.", CreatorID: 7, Filemode: model.FileAnonymous}
+	anon := &model.Post{CreatorName: "Anonymous.", CreatorID: 0}
 	legacy := &model.Post{CreatorName: "alice"} // creator_id unknown: by name
 
 	op := &model.Comment{Sequence: 1, CreatorName: "alice", CreatorID: 7, CreatedAt: at, Content: "one\ntwo\nthree"}

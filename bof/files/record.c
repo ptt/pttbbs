@@ -145,8 +145,7 @@ bof_files_set_tombstone(fileheader_t *fhdr, const char *newtitle,
     {
         snprintf(title, sizeof(title), "%s", newtitle);
     }
-    else if (fhdr->filemode & FILE_ANONYMOUS ||
-             !fhdr->owner[0] ||
+    else if (!fhdr->owner[0] ||
              (fhdr->owner[0] == '-' && fhdr->owner[1] == 0))
     {
         // Not putting the owner, as we can't tell if it was deleted by a

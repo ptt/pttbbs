@@ -1215,12 +1215,8 @@ func parseDeletedTitle(title string) (author, deletedBy, reason string) {
 	return author, deletedBy, title
 }
 
-// resolveAuthor returns the person ID of the author of a post in .DIR. Anonymous
-// posts keep the usernum of their author in multi.
+// resolveAuthor returns the person ID of the author of a post in .DIR.
 func resolveAuthor(users UserResolver, fhdr *FileHeader, ctime int64) model.PersonID {
-	if int(fhdr.Filemode)&model.FileAnonymous != 0 {
-		return resolveAnonymous(users, int(int32(fhdr.Multi)), ctime)
-	}
 	return ResolvePersonID(users, fhdr.Owner, 0, ctime)
 }
 
@@ -1242,9 +1238,9 @@ func resolveAnonymous(users UserResolver, usernum int, ctime int64) model.Person
 }
 
 // moneyOf returns the money of a post in .DIR, whose multi holds something
-// else for anonymous and petition posts.
+// else for petition posts.
 func moneyOf(fhdr *FileHeader) int {
-	if int(fhdr.Filemode)&(model.FileAnonymous|model.FilePetition) != 0 {
+	if int(fhdr.Filemode)&model.FilePetition != 0 {
 		return 0
 	}
 	return int(int32(fhdr.Multi))

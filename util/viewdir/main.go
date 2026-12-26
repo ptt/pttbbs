@@ -55,9 +55,8 @@ type ArticleHeader struct {
 }
 
 const (
-	FILE_SOLVED    uint16 = 0x10
-	FILE_PETITION  uint16 = 0x40
-	FILE_ANONYMOUS uint16 = 0x80
+	FILE_SOLVED   uint16 = 0x10
+	FILE_PETITION uint16 = 0x40
 )
 
 type ViewMode int
@@ -1319,7 +1318,7 @@ func (app *AppState) toggleSolve() {
 				return fmt.Errorf("不是看板的 .DIR")
 			}
 			money := int32(raw.Multi)
-			if newFilemode&(FILE_ANONYMOUS|FILE_PETITION) != 0 {
+			if newFilemode&FILE_PETITION != 0 {
 				money = 0
 			}
 			return nestSetMeta(home, board, art.Filename, newFilemode, money)

@@ -322,8 +322,7 @@ send_body(const bof_actor_t *actor, const bof_post_ref_t *post,
 static int
 set_meta(const char *community, const fileheader_t *fh)
 {
-    int money = (fh->filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
-        0 : fh->multi.money;
+    int money = (fh->filemode & FILE_PETITION) ? 0 : fh->multi.money;
     return svc_cmd(NULL, 0, "SET_META_FILE %s %.*s %d %d\n", community,
                    (int)sizeof(fh->filename), fh->filename, fh->filemode,
                    money);
@@ -975,7 +974,6 @@ static bof_error_t
 nest_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                const bof_remove_post_t *req, bof_post_result_t *out)
 {
-    const fileheader_t *fh = req->post.bbs_header;
     const char *title = req->bbs_title;
     bof_post_result_t local;
     bof_error_t err;
@@ -987,10 +985,6 @@ nest_remove_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if ((err = drop_post(actor, &req->post,
                          req->reason ? req->reason : "", out)) != BOF_OK)
         return err;
-    // The tombstone of an anonymous post can not tell by its owner that it
-    // was removed rather than deleted: say it (as the files backend).
-    if ((!title || !*title) && fh && (fh->filemode & FILE_ANONYMOUS))
-        title = STR_SAFEREMOVE_TITLE;
     if ((err = drop_cached(actor, &req->post, req->bbs_keep_record, title,
                            out)) != BOF_OK)
         cache_failed("remove_post", req->post.community,

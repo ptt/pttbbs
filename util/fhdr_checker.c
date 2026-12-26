@@ -2,7 +2,7 @@
  * fhdr_checker: checks the fileheader_t records of .DIR files (was chkfnlen).
  *
  * - filename: lengths, bad names, and repairs of them (-r);
- * - multi: as money, anon_uid (FILE_ANONYMOUS) or old petition limits
+ * - multi: as money or old petition limits
  *   (FILE_PETITION, not in man/), to see what smaller types would keep;
  * - title: lengths and validity (NUL within title[], no control characters
  *   but ESC, no Big5 character cut off), to see what a shorter TTLEN cuts;
@@ -629,12 +629,7 @@ static void check_fields(const fileheader_t *fh, int announce,
 {
     int32_t multi;
     memcpy(&multi, &fh->multi, sizeof(multi));
-    if (fh->filemode & FILE_ANONYMOUS) {
-        s->anon_records++;
-        if (multi <= 0 || multi > MAX_USERS)
-            s->anon_bad++;
-        keep_max(&s->anon_max, multi, path, idx);
-    } else if (!announce && (fh->filemode & FILE_PETITION)) {
+    if (!announce && (fh->filemode & FILE_PETITION)) {
         s->petition_records++;
     } else {
         s->money_records++;

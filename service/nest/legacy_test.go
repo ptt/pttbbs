@@ -105,7 +105,7 @@ func TestServerLegacyPosts(t *testing.T) {
 		1: {"userA", "版本測試", 0, 0},
 		2: {"userA", "鎖文測試", 0, 0},
 		3: {"oldUser", "大小寫刪文", 0, 0},
-		4: {"Anonymous.", "匿名文", model.FileAnonymous, 1},
+		4: {"Anonymous.", "匿名文", 0, 1},
 		5: {"userA", "改標題", 0, 0},
 		6: {"userA", "設定", 0, 0},
 		7: {"userA", "重設分數", 0, 0},

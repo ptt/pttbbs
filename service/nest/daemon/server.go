@@ -2832,9 +2832,6 @@ func (s *Server) postCreator(p *model.Post, name string, id model.PersonID) (mod
 	if id == 0 && name != "" {
 		id = importer.ResolvePersonID(s.users, name, 0, 0)
 	}
-	if p.Filemode&model.FileAnonymous != 0 {
-		return id, p.CreatorID != 0 && id == p.CreatorID
-	}
 	return id, model.IsCreator(p.CreatorName, p.CreatorID, name, id)
 }
 

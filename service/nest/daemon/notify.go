@@ -103,7 +103,7 @@ func (s *Server) notifyPostAsync(p *model.Post) {
 }
 
 func (s *Server) notifyPost(p *model.Post) {
-	anon := s.isAnonymousCommunity(p.CommunityID) || p.Filemode&model.FileAnonymous != 0
+	anon := s.isAnonymousCommunity(p.CommunityID)
 	actorID := s.resolvePersonID(p.CreatorID, p.CreatorName)
 	var creatorID uint32
 	creatorName := p.CreatorName

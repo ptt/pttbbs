@@ -39,7 +39,7 @@ type PostQuery struct {
 	Since, Until int64
 	// ShowRemoved lists deleted and removed posts too (for admins).
 	ShowRemoved bool
-	// ExcludeAnonymous excludes anonymous posts (model.FileAnonymous).
+	// ExcludeAnonymous is retained for callers; FILE_ANONYMOUS is retired.
 	ExcludeAnonymous bool
 	// NewIDOnly lists only posts created while the author had < 14 login days.
 	NewIDOnly bool
@@ -169,9 +169,6 @@ func (q PostQuery) where() (string, []any) {
 			// '+' keeps the planner off idx_posts_comm_del.
 			where = "+deleted = 0 AND +removed = 0"
 		}
-	}
-	if q.ExcludeAnonymous {
-		where += fmt.Sprintf(" AND (filemode & %d) = 0", model.FileAnonymous)
 	}
 	if q.NewIDOnly {
 		where += " AND is_newid = 1"

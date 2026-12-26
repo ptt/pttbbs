@@ -294,10 +294,8 @@ anon_post_author(const fileheader_t *fh)
 {
     uint32_t v = (uint32_t)fh->multi.anon_uid;
 
-    // Old ones (a slot of .PASSWDS) were converted at the upgrade.
-    if (!(fh->filemode & FILE_ANONYMOUS) || !(v & PERSON_TAG))
-        return 0;
-    return v & ~PERSON_TAG;
+    (void)v;
+    return 0;
 }
 
 int

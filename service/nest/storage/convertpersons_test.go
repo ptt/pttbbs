@@ -172,16 +172,10 @@ func TestConvertText(t *testing.T) {
 	}
 }
 
-// .DIR keeps the person ID of an anonymous author, never a bare slot.
+// Legacy anonymous posts no longer pack creator_id into .DIR multi.
 func TestPackMultiAnonymous(t *testing.T) {
-	model.SetPersonForms(testForms{model.MakePersonID(3, 1600000000): model.PersonOf(42)})
-	defer model.SetPersonForms(nil)
-	p := &model.Post{Filemode: model.FileAnonymous, CreatorID: model.MakePersonID(3, 0), CreatedAt: 1700000000}
-	if got := p.PackMulti(); got != 0x80000000|42 {
-		t.Errorf("PackMulti = %#x", got)
-	}
-	p.CreatedAt = 1500000000
+	p := &model.Post{CreatorID: model.MakePersonID(3, 0), CreatedAt: 1700000000, Money: 0}
 	if got := p.PackMulti(); got != 0 {
-		t.Errorf("PackMulti of an unknown author = %#x", got)
+		t.Errorf("PackMulti = %#x, want 0", got)
 	}
 }

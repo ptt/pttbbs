@@ -106,66 +106,6 @@ convert_moderators(void)
            boards, n, kept, dropped);
 }
 
-static long dir_files, dir_posts, dir_kept, dir_lost;
-
-static void
-convert_dir(const char *path)
-{
-    fileheader_t fh[1024];
-    size_t got;
-    off_t off = 0;
-    int fd = open(path, opt_dry_run ? O_RDONLY : O_RDWR);
-
-    if (fd < 0)
-        return;
-    dir_files++;
-    while ((got = read(fd, fh, sizeof(fh)) / sizeof(fh[0])) > 0) {
-        for (size_t i = 0; i < got; i++) {
-            uint32_t v = (uint32_t)fh[i].multi.anon_uid, id = 0;
-            time4_t posted;
-
-            if (!(fh[i].filemode & FILE_ANONYMOUS) || !v || (v & PERSON_TAG))
-                continue;
-            dir_posts++;
-            if ((posted = get_fhdr_stamp_ts(fh[i].filename)))
-                id = legacy_slot_person_at((int)v, time4_to_time(posted));
-            fh[i].multi.anon_uid = id ? (int)(PERSON_TAG | id) : 0;
-            if (id)
-                dir_kept++;
-            else
-                dir_lost++;
-            if (!opt_dry_run &&
-                pwrite(fd, &fh[i], sizeof(fh[i]), off + (off_t)(i * sizeof(fh[i]))) !=
-                (ssize_t)sizeof(fh[i]))
-                perror(path);
-        }
-        off += (off_t)(got * sizeof(fh[0]));
-        if (lseek(fd, off, SEEK_SET) != off)
-            break;
-    }
-    close(fd);
-}
-
-static void
-convert_dirs(void)
-{
-    boardheader_t bh;
-    char path[PATHLEN];
-    FILE *fp = fopen(FN_BOARD, "rb");
-
-    if (!fp)
-        return;
-    while (fread(&bh, sizeof(bh), 1, fp) == 1) {
-        if (!bh.brdname[0] || (bh.brdattr & BRD_SYMBOLIC))
-            continue;
-        setbfile(path, bh.brdname, FN_DIR);
-        convert_dir(path);
-    }
-    fclose(fp);
-    printf(".DIR: %ld files, %ld old anonymous posts: %ld kept, %ld nobody's\n",
-           dir_files, dir_posts, dir_kept, dir_lost);
-}
-
 static void
 convert_angel_state(void)
 {
@@ -298,7 +238,6 @@ main(int argc, char **argv)
     } else {
         printf("%d slots of .PASSWDS%s\n", n, opt_dry_run ? " (dry run)" : "");
         convert_moderators();
-        convert_dirs();
         convert_angel_state();
         convert_rejects();
         // SHM has the boards as .BRD had them.

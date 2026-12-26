@@ -462,8 +462,7 @@ func (e *Engine) CountCommentsQuery(q CommentSearch) (int, error) {
 		if err := e.metaDB.QueryRow(`SELECT community_id, deleted, removed, filemode FROM posts WHERE id = ?`, postID).
 			Scan(&cid, &del, &rem, &fm); err == nil {
 			if (commSet == nil || commSet[cid]) &&
-				(q.ShowRemoved || (del == 0 && rem == 0)) &&
-				(fm&model.FileAnonymous == 0) {
+				(q.ShowRemoved || (del == 0 && rem == 0)) {
 				m.ok = true
 			}
 		}

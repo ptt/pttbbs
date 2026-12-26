@@ -41,8 +41,4 @@ func TestPersonTag(t *testing.T) {
 	if _, ok := old.Person(); ok || old.Usernum() != 5 || old.Firstlogin() != 1700000000 {
 		t.Fatalf("account %x", uint64(old))
 	}
-	post := &Post{Filemode: FileAnonymous, CreatorID: p}
-	if m := post.PackMulti(); m != 0x80000000|1234 {
-		t.Fatalf("multi %x", m)
-	}
 }
