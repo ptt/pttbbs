@@ -195,6 +195,34 @@ reauth_password_and_2fa(const char *nochange)
     return 0;
 }
 
+static const char *
+reg_display_trim(const char *src, char *buf, size_t bufsz, size_t max_cols)
+{
+    size_t i = 0, cols = 0;
+    if (!src) return "";
+    if (strlen(src) <= max_cols) return src;
+    size_t limit = max_cols > 2 ? max_cols - 2 : max_cols;
+    while (src[i] && cols < limit && i + 2 < bufsz) {
+        if ((unsigned char)src[i] >= 0x80 && src[i + 1]) {
+            if (cols + 2 > limit) break;
+            buf[i] = src[i];
+            buf[i + 1] = src[i + 1];
+            i += 2;
+            cols += 2;
+        } else {
+            buf[i] = src[i];
+            i++;
+            cols++;
+        }
+    }
+    if (src[i] && i + 2 < bufsz) {
+        buf[i++] = '.';
+        buf[i++] = '.';
+    }
+    buf[i] = '\0';
+    return buf;
+}
+
 void
 user_display(const userec_t * u, int adminmode)
 {
@@ -217,11 +245,14 @@ user_display(const userec_t * u, int adminmode)
     // PERM_ACCOUNT and PERM_ACCTREG.
     // For PERM_ACCTREG, this is used when reviewing register forms.
     if (!adminmode || HasUserPerm(PERM_ACCOUNTS | PERM_ACCTREG)) {
-	prints("\t真實姓名: %s", u->realname);
+	person_regform_t rf;
+	char tbuf[180];
+	int has_rf = person_svc_regform_get_any(u->person_id, &rf) > 0;
+	prints("\t真實姓名: %s", reg_display_trim((has_rf && rf.realname[0]) ? rf.realname : u->realname, tbuf, sizeof(tbuf), 58));
 	prints(" %s", u->uflag & UF_FOREIGN ? "(外籍)" : "");
 	outs("\n"); // end of realname
-	prints("\t職業學歷: %s\n", u->career);
-	prints("\t居住地址: %s\n", u->address);
+	prints("\t職業學歷: %s\n", reg_display_trim((has_rf && rf.career[0]) ? rf.career : u->career, tbuf, sizeof(tbuf), 58));
+	prints("\t居住地址: %s\n", reg_display_trim((has_rf && rf.address[0]) ? rf.address : u->address, tbuf, sizeof(tbuf), 58));
 
 	prints("\t聯絡信箱: %s\n", u->email);
     }

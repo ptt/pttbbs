@@ -212,6 +212,17 @@ userec_filter_keyword_filter(userec_filter_t *uf, const userec_t *user)
     else if ((!keytype || keytype == 8) &&
 	     mbs_strcasestr(user->justify, key))
 	return user->justify;
+    if ((!keytype || keytype == 2 || keytype == 4 || keytype == 7) && user->person_id) {
+	static person_regform_t rf;
+	if (person_svc_regform_get_any(user->person_id, &rf) > 0) {
+	    if ((!keytype || keytype == 2) && rf.realname[0] && mbs_strcasestr(rf.realname, key))
+		return rf.realname;
+	    if ((!keytype || keytype == 4) && rf.address[0] && mbs_strcasestr(rf.address, key))
+		return rf.address;
+	    if ((!keytype || keytype == 7) && rf.career[0] && mbs_strcasestr(rf.career, key))
+		return rf.career;
+	}
+    }
     return NULL;
 }
 
