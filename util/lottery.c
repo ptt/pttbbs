@@ -113,11 +113,11 @@ static int send_winner_mail(const char *userid, const char *title, const char *b
 
     if (!out)
         return -1;
-    fprintf(out, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", BBSMNAME "彩券", "Mail", title, ctime(&now));
+    fprintf(out, "作者: %s 看板: %s\n標題: %s\n時間: %s\n\n", "[彩券]", "Mail", title, ctime(&now));
     if (body_text)
         fputs(body_text, out);
     fputc('\n', out);
-    return bof_bbs_mail_to(&hm, userid, BBSMNAME "彩券", title, FILE_READ);
+    return bof_bbs_mail_to(&hm, userid, "[彩券]", title, FILE_READ);
 }
 
 // The item count, or 0 if ticket.items is missing or its header broken.

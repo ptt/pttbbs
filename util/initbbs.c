@@ -219,7 +219,7 @@ static int initGem(void) {
     }
 
     memset(&f, 0, sizeof(f));
-    STRLCPY(f.owner, "SYSOP");
+    STRLCPY(f.owner, "[SYSOP]");
     fhdr_set_date(&f, (time4_t)time(NULL));
     for (size_t i = 0; i < ARRAY_SIZE(note); i++) {
 	STRLCPY(f.filename, note[i].name);

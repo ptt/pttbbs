@@ -92,7 +92,7 @@ void mailUser(char *userid)
     }
 
     t = time(NULL);
-    fprintf(fp, "作者: 小天使系統\n"
+    fprintf(fp, "作者: [小天使系統]\n"
 	    "標題: 給小天使的一封信\n"
 	    "時間: %s\n",
 	    ctime(&t));
@@ -101,7 +101,7 @@ void mailUser(char *userid)
 	fwrite(buf, 1, count, fp);
     }
     fclose(fp2);
-    if (bof_bbs_mail_to(&hm, userid, "小天使系統", "給小天使的一封信", 0) < 0) {
+    if (bof_bbs_mail_to(&hm, userid, "[小天使系統]", "給小天使的一封信", 0) < 0) {
 	fprintf(stderr, "Cannot mail to %s\n", userid);
 	return;
     }
