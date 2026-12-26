@@ -11,7 +11,7 @@ extern "C" {
 #include "gem.h"
 }
 
-#define BOARD_HIDDEN(bptr) (bptr->brdattr & (BRD_HIDE | BRD_TOP) || \
+#define BOARD_HIDDEN(bptr) (bptr->brdattr & (BRD_HIDE | BRD_TOP | BRD_ANONYMOUS) || \
     (bptr->level & ~(PERM_BASIC|PERM_CHAT|PERM_PAGE|PERM_POST|PERM_ACCEPTED) && \
      !(bptr->brdattr & BRD_POSTMASK)))
 

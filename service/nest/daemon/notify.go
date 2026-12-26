@@ -106,7 +106,10 @@ func (s *Server) notifyPost(p *model.Post) {
 	anon := s.isAnonymousCommunity(p.CommunityID) || p.Filemode&model.FileAnonymous != 0
 	actorID := s.resolvePersonID(p.CreatorID, p.CreatorName)
 	var creatorID uint32
-	if !anon {
+	creatorName := p.CreatorName
+	if anon {
+		creatorName = "Anonymous."
+	} else {
 		creatorID = actorID
 	}
 	sent := map[uint32]bool{}
@@ -126,7 +129,7 @@ func (s *Server) notifyPost(p *model.Post) {
 			CommunityID: p.CommunityID,
 			PostID:      p.ID,
 			CreatorID:   creatorID,
-			CreatorName: p.CreatorName,
+			CreatorName: creatorName,
 			Anonymous:   anon,
 			CreatedAt:   p.CreatedAt,
 			Snippet:     snippet,
@@ -160,7 +163,10 @@ func (s *Server) notifyComment(p *model.Post, added *model.Comment, newContent s
 	anon := s.isAnonymousCommunity(p.CommunityID)
 	actorID := s.resolvePersonID(added.CreatorID, added.CreatorName)
 	var creatorID uint32
-	if !anon {
+	creatorName := added.CreatorName
+	if anon {
+		creatorName = "Anonymous."
+	} else {
 		creatorID = actorID
 	}
 	sent := map[uint32]bool{}
@@ -182,7 +188,7 @@ func (s *Server) notifyComment(p *model.Post, added *model.Comment, newContent s
 			CommentID:   added.ID,
 			Floor:       added.Sequence,
 			CreatorID:   creatorID,
-			CreatorName: added.CreatorName,
+			CreatorName: creatorName,
 			Anonymous:   anon,
 			CreatedAt:   added.CreatedAt,
 			Snippet:     snippet,
