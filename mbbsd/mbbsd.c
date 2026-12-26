@@ -1116,18 +1116,6 @@ check_bad_clients(void) {
     vmsg("謝謝您的合作。如果您想提供更多資訊歡迎至" BN_BUGREPORT "報告");
 }
 
-static void append_log_recent_login()
-{
-    char logfn[PATHLEN];
-
-    // Trim by whole lines: the entries are not all the same length (a
-    // fromhost longer than 15 characters, or older formats), and cutting
-    // them as fixed-size records left a broken line at the top.
-    setuserfile(logfn, FN_RECENTLOGIN);
-    rotate_text_logfile(logfn, SZ_RECENTLOGIN, 0.25);
-    file_appendf(logfn, "%s %-15s\n", Cdatelite4(&login_start_time), fromhost);
-}
-
 static void check_mailbox_quota(void)
 {
     if (!HasUserPerm(PERM_READMAIL))
@@ -1194,7 +1182,7 @@ user_login(void)
 	clrtobot();
 	welcome_msg();
 
-	append_log_recent_login();
+	log_recent_login(cuser.userid, login_start_time, fromhost);
 	check_bad_login();
 #ifdef USE_CHECK_BAD_CLIENTS
         check_bad_clients();

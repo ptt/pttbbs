@@ -69,7 +69,12 @@ func (s *Server) inactive(id uint32, f Fields) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	last = max(last, unlocked)
+	// The web does not write lastlogin.
+	web, err := s.sess.LastUsed(id)
+	if err != nil {
+		return false, err
+	}
+	last = max(last, unlocked, web)
 	if s.everRegistered(id, f) {
 		f.Userlevel |= permAccepted // unregistered later: as registered
 	}

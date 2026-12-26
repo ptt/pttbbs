@@ -420,6 +420,32 @@ genpasswd(const char *pw)
 
 
 void
+log_recent_login(const char *uid, time4_t when, const char *from)
+{
+    char path[PATHLEN];
+
+    sethomefile(path, uid, FN_RECENTLOGIN);
+    // By whole lines, as they are not all of the same length.
+    rotate_text_logfile(path, SZ_RECENTLOGIN, 0.25);
+    file_appendf(path, "%s %-15s\n", Cdatelite4(&when), from);
+}
+
+void
+log_web_login(const char *uid, time4_t when, const char *from)
+{
+    char home[PATHLEN];
+
+    // Who never used mbbsd has no home for the logs yet.
+    sethomepath(home, uid);
+    if (!dashd(home))
+        Mkdir(home);
+    log_recent_login(uid, when, from);
+    // As mbbsd's ENTER: the address first, for those that parse it.
+    file_appendf(FN_USIES, "%s ENTER %-12s %s cc=%08x ua=web\n",
+                 Cdate4(&when), uid, from, 0);
+}
+
+void
 logattempt(const char *uid, char type, time4_t now, const char *loghost)
 {
     char fname[PATHLEN];

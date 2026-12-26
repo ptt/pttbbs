@@ -463,6 +463,10 @@ int  is_bcrypt_hash(const char *hash);
 int  checkuser_passwd(const userec_t *u, char *test);
 void setuser_passwd(userec_t *u, const char *plain);
 void logattempt   (const char *uid, char type, time4_t now, const char *fromhost);
+/* A login of uid, in its logins.recent. */
+void log_recent_login(const char *uid, time4_t when, const char *from);
+/* A login on the web: logins.recent and usies, making the home if needed. */
+void log_web_login(const char *uid, time4_t when, const char *from);
 const char *genpasswd(const char *pw);
 
 /* filehdr.c */

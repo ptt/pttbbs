@@ -26,6 +26,41 @@ func TestInactivityDays(t *testing.T) {
 	}
 }
 
+// Accounts used only on the web are not inactive, even logged out since.
+func TestInactiveWebOnly(t *testing.T) {
+	s, f, now := loginServer(t)
+	s.Inactivity = DefaultInactivity
+	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|permAccepted)
+	e := store.Text("alice@example.com")
+	if _, _, err := s.ChangeRegistration(1, &store.RegistrationChange{Email: &e}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unlock(1, "email"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.Login(Login{UserID: "alice", Password: "pw-alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		*now = now.AddDate(0, 0, 80)
+		if _, err := s.Auth(tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Logout(tok); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.AddDate(0, 0, 179)
+	if in, err := s.Inactive(1); err != nil || in {
+		t.Fatalf("used 179 days ago: %v %v", in, err)
+	}
+	*now = now.AddDate(0, 0, 2)
+	if in, _ := s.Inactive(1); !in {
+		t.Fatal("used 181 days ago")
+	}
+}
+
 func TestInactive(t *testing.T) {
 	s, f, now := loginServer(t)
 	s.Inactivity = DefaultInactivity

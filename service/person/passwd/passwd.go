@@ -904,15 +904,18 @@ func (p *Passwd) CheckTOTP(secret string, code []byte) bool {
 	return C.verify_2fa(sec, cc, 1) != 0
 }
 
-// LogAttempt logs a login of userid from host as the BBS does (logins.bad,
+// LogAttempt logs a web login of userid from host as the BBS does (logins.bad,
 // and the account's own on failures).
 func (p *Passwd) LogAttempt(userid string, ok bool, host string) {
 	cu, ch := C.CString(userid), C.CString(host)
 	defer C.free(unsafe.Pointer(cu))
 	defer C.free(unsafe.Pointer(ch))
-	t := byte(' ')
+	t, now := byte(' '), C.time4_t(time.Now().Unix())
 	if !ok {
 		t = '-'
 	}
-	C.logattempt(cu, C.char(t), C.time4_t(time.Now().Unix()), ch)
+	C.logattempt(cu, C.char(t), now, ch)
+	if ok {
+		C.log_web_login(cu, now, ch)
+	}
 }

@@ -11,8 +11,10 @@ package store
 //	't' sha256(jwt)       -> a login (Token, JSON)
 //	'T' id sha256(jwt)    -> '': the logins of a person
 //	'f' id                -> failed logins in a row (Failures, JSON)
+//	'w' id                -> when a login was used last (8 bytes, LE)
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -63,14 +65,15 @@ func (s *Sessions) PutToken(hash []byte, t *Token) error {
 	}
 	s.tokMu.Lock()
 	defer s.tokMu.Unlock()
-	return s.putToken(hash, t.PersonID, v)
+	return s.putToken(hash, t.PersonID, t.LastUsed, v)
 }
 
-func (s *Sessions) putToken(hash []byte, id uint32, v []byte) error {
+func (s *Sessions) putToken(hash []byte, id uint32, used int64, v []byte) error {
 	b := s.db.NewBatch()
 	defer b.Close()
 	b.Set(tokenKey(hash), v, nil)
 	b.Set(tokenIndexKey(id, hash), nil, nil)
+	b.Set(idKey('w', id), binary.LittleEndian.AppendUint64(nil, uint64(used)), nil)
 	// A login lost in a crash is only logged in again.
 	return b.Commit(pebble.NoSync)
 }
@@ -92,6 +95,23 @@ func (s *Sessions) GetToken(hash []byte) (*Token, error) {
 	return &t, nil
 }
 
+// LastUsed returns when person id last used a login (0: never), which stays
+// after the login is gone.
+func (s *Sessions) LastUsed(id uint32) (int64, error) {
+	v, closer, err := s.db.Get(idKey('w', id))
+	if errors.Is(err, pebble.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer closer.Close()
+	if len(v) != 8 {
+		return 0, nil
+	}
+	return int64(binary.LittleEndian.Uint64(v)), nil
+}
+
 // TouchToken writes when the token under hash was used last (t.LastUsed),
 // unless it was dropped meanwhile.
 func (s *Sessions) TouchToken(hash []byte, t *Token) error {
@@ -106,7 +126,7 @@ func (s *Sessions) TouchToken(hash []byte, t *Token) error {
 	if err != nil {
 		return err
 	}
-	return s.putToken(hash, cur.PersonID, v)
+	return s.putToken(hash, cur.PersonID, cur.LastUsed, v)
 }
 
 // DeleteToken drops the token kept under hash.
