@@ -367,7 +367,7 @@ func (s *Service) person(key model.PersonID, name string, anonymous bool) Person
 		Published:  Timestamp(p.Published),
 		Updated:    optTimestamp(p.Updated, p.Published),
 		ActorID:    s.url("u", p.ID),
-		Local:        true,
+		Local:        p.User != 0 || p.Deleted || p.Anonymous,
 		Deleted:      p.Deleted,
 		InstanceID:   1,
 		BBSAnonymous: anonymous || p.Anonymous,

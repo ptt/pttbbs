@@ -47,6 +47,19 @@ func TestPersons(t *testing.T) {
 	if err != nil || !legacy.Deleted || legacy.User != 0 {
 		t.Fatalf("Person(0, bob) = %+v, %v", legacy, err)
 	}
+	// Invalid BBS userids mark untrackable senders, not deleted accounts.
+	ext, err := reg.Person(0, "Anonymous.")
+	if err != nil || ext.Deleted || ext.User != 0 {
+		t.Fatalf("Person(0, Anonymous.) = %+v, %v", ext, err)
+	}
+	sysBracket, err := reg.Person(0, "[歷史老師]")
+	if err != nil || sysBracket.Deleted || sysBracket.User != 0 {
+		t.Fatalf("Person(0, [歷史老師]) = %+v, %v", sysBracket, err)
+	}
+	sysUTF8, err := reg.Person(0, "小天使系統")
+	if err != nil || sysUTF8.Deleted || sysUTF8.User != 0 {
+		t.Fatalf("Person(0, 小天使系統) = %+v, %v", sysUTF8, err)
+	}
 	anon, err := reg.AnonymousPerson("路人")
 	if err != nil || anon.Name != fmt.Sprintf("anon%d", anon.ID) || anon.DisplayName != "路人" || anon.User != 0 {
 		t.Fatalf("AnonymousPerson = %+v, %v", anon, err)
@@ -61,7 +74,7 @@ func TestPersons(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	for _, want := range []model.Person{a, b, legacy, anon} {
+	for _, want := range []model.Person{a, b, legacy, ext, sysBracket, sysUTF8, anon} {
 		got, ok := reg.GetPerson(want.ID)
 		if !ok || got.Name != want.Name || got.User != want.User || got.Deleted != want.Deleted || got.Anonymous != want.Anonymous {
 			t.Errorf("person %d after reopening = %+v, want %+v", want.ID, got, want)

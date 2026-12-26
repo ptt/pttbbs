@@ -298,7 +298,9 @@ func (r *CommunityRegistry) Person(user model.PersonID, name string) (model.Pers
 		if id, ok := t.legacy[communityKey(name)]; ok {
 			return *t.byID[id], nil
 		}
-		p := &model.Person{Name: name, Deleted: true, Published: now}
+		// Names that are not valid BBS userids mark untrackable (external/
+		// system/anonymous) senders, not deleted local accounts.
+		p := &model.Person{Name: name, Deleted: isValidUserID(name), Published: now}
 		if err := r.insertPerson(p); err != nil {
 			return model.Person{}, err
 		}
@@ -333,6 +335,22 @@ func (r *CommunityRegistry) Person(user model.PersonID, name string) (model.Pers
 	}
 	t.add(p)
 	return *p, nil
+}
+
+// isValidUserID matches BBS is_validuserid(): 2..12 ASCII chars, letter first.
+func isValidUserID(name string) bool {
+	if len(name) < 2 || len(name) > 12 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		alpha := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		digit := c >= '0' && c <= '9'
+		if i == 0 && !alpha || !alpha && !digit {
+			return false
+		}
+	}
+	return true
 }
 
 // AnonymousPerson returns the person shown for anonymous posts by
