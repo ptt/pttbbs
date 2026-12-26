@@ -208,6 +208,9 @@ type Server struct {
 	// Fatalf stops person.svc (nil: log.Fatalf), e.g. accounts not fitting
 	// the person SHM.
 	Fatalf func(format string, v ...any)
+
+	watchMu  sync.Mutex
+	watchers map[chan string]struct{}
 }
 
 // NewServer serves st and its logins sess, with accts (recSize bytes a
@@ -489,6 +492,9 @@ func (s *Server) handle(conn net.Conn) {
 	switch f[0] {
 	case "PING":
 		reply(w, nil)
+	case "WATCH":
+		s.handleWatch(conn)
+		return
 	case "METRICS":
 		next, _ := s.store.NextID()
 		reply(w, []byte(fmt.Sprintf("up %s\nnext person id %d\nperson SHM %d of %d accounts\n\n%s",
@@ -1051,6 +1057,7 @@ func (s *Server) SetPassword(id uint32, userid string, hashes []byte) (uint32, e
 		log.Printf("[person.svc] SET_PASSWORD %s: logins: %v", userid, err)
 	}
 	log.Printf("[person.svc] SET_PASSWORD %s: #%d, %d logins ended", f.UserID, id, n)
+	s.notifyAuthChanged(id, "password")
 	return id, nil
 }
 
@@ -1133,6 +1140,7 @@ func (s *Server) Purge(id uint32, userid string, d *store.Deletion) ([]byte, err
 		log.Printf("[person.svc] PURGE %s: logins of #%d: %v", f.UserID, id, err)
 	}
 	log.Printf("[person.svc] PURGE %s: #%d", f.UserID, id)
+	s.notifyAuthChanged(id, "purge")
 	return json.Marshal(Archive{Person: p, Money: money, Userec: rec})
 }
 
@@ -1156,6 +1164,7 @@ func (s *Server) Rename(id uint32, from, to string, o store.RenameOptions) (uint
 		s.accts.ShmRename(id, to)
 	}
 	log.Printf("[person.svc] RENAME %s -> %s: #%d %+v", f.UserID, to, id, o)
+	s.notifyAuthChanged(id, "rename")
 	return id, nil
 }
 

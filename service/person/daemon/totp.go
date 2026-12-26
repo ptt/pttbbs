@@ -108,6 +108,7 @@ func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 	}
 	log.Printf("[person.svc] SET_2FA %s #%d: %d%s, %d logins ended", f.UserID, id, mode,
 		map[bool]string{true: " (new secret)"}[t != nil], n)
+	s.notifyAuthChanged(id, "2fa")
 	return nil
 }
 

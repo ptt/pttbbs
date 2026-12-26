@@ -378,6 +378,7 @@ func (s *Server) ChangeUserlevel(id uint32, set, clear uint32, why string) (uint
 	}
 	if before != after {
 		log.Printf("[person.svc] PERMS %s #%d: %#o -> %#o (%s)", f.UserID, id, before, after, why)
+		s.notifyAuthChanged(id, "perms")
 	}
 	return before, after, nil
 }
@@ -398,6 +399,9 @@ func (s *Server) ChangeRole(id uint32, set, clear uint32) (uint32, uint32, error
 		log.Printf("[person.svc] role of #%d to its record: %v", id, err)
 	}
 	log.Printf("[person.svc] SET_ROLE %s #%d: %#x -> %#x", f.UserID, id, before, after)
+	if before != after {
+		s.notifyAuthChanged(id, "role")
+	}
 	return before, after, nil
 }
 
@@ -423,6 +427,9 @@ func (s *Server) ChangeRegistration(id uint32, c *store.RegistrationChange, why 
 		}
 	}
 	log.Printf("[person.svc] SET_REGISTRATION %s #%d: %#o -> %#o (%s)", f.UserID, id, before, after, why)
+	if before != after {
+		s.notifyAuthChanged(id, "registration")
+	}
 	return before, after, nil
 }
 

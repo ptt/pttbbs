@@ -7,6 +7,7 @@ package client
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -257,4 +258,40 @@ func (c *Client) Unlock(id int64, by string) error {
 	}
 	_, err := c.Call(fmt.Sprintf("UNLOCK %d %s", id, by), nil)
 	return err
+}
+
+// Watch subscribes to account auth invalidation events from person.svc.
+func (c *Client) Watch(ctx context.Context, onInvalidate func(personID uint32, reason string)) error {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(ctx, "unix", c.Socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	go func() {
+		<-ctx.Done()
+		_ = conn.Close()
+	}()
+	if _, err := conn.Write([]byte("WATCH\n")); err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(conn)
+	if !sc.Scan() {
+		if err := sc.Err(); err != nil {
+			return err
+		}
+		return io.EOF
+	}
+	if !strings.HasPrefix(sc.Text(), "OK ") {
+		return fmt.Errorf("person.svc WATCH: %s", sc.Text())
+	}
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) == 3 && f[0] == "INVALIDATE" {
+			if id, err := strconv.ParseUint(f[1], 10, 32); err == nil && id > 0 {
+				onInvalidate(uint32(id), f[2])
+			}
+		}
+	}
+	return sc.Err()
 }

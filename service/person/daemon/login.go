@@ -320,6 +320,7 @@ func (s *Server) handleLogin(f []string, r *bufio.Reader, w io.Writer) bool {
 				return true
 			}
 			log.Printf("[person.svc] REVOKE_ALL #%d: %d logins", id, n)
+			s.notifyAuthChanged(id, "revoke_all")
 			reply(w, []byte(strconv.Itoa(n)))
 			return true
 		}
