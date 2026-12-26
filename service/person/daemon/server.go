@@ -170,6 +170,7 @@ type Server struct {
 	// A change of the store and its copy in the record, per account.
 	acctLocks [64]sync.Mutex
 	Verbose   bool
+	BBSHome   string
 	started   time.Time
 	// Logins: the key of the JWTs and their iss, the userlevels that must
 	// have 2FA to log in, and the clock (nil: time.Now).
@@ -406,7 +407,7 @@ func reason(err error) string {
 		store.ErrDeleted, store.ErrFull, store.ErrBadName, errTooManyUsers, errNotSame, errRegLimit,
 		store.ErrEmailTaken, store.ErrEmailBlocked, store.ErrBadVerification,
 		store.ErrInsufficient, errNo2FA, errBadRequest, errIncorrectTOTP,
-		errLocked, errBusy} {
+		errLocked, errBusy, store.ErrRegFormNotFound, store.ErrRegFormDecided} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}
@@ -490,6 +491,9 @@ func (s *Server) handle(conn net.Conn) {
 	}()
 
 	switch f[0] {
+	case "REGFORM_SUBMIT", "REGFORM_GET", "REGFORM_HISTORY", "REGFORM_HISTORY_ALL", "IMPORT_REGFORM_EVENTS", "REGFORM_COUNT", "REGFORM_LIST", "REGFORM_APPROVE":
+		s.handleRegForm(f[0], f, r, fail, func(b []byte) { reply(w, b) }, func(msg string) { replyErr(w, msg) })
+		return
 	case "PING":
 		reply(w, nil)
 	case "WATCH":

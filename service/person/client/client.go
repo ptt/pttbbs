@@ -295,3 +295,123 @@ func (c *Client) Watch(ctx context.Context, onInvalidate func(personID uint32, r
 	}
 	return sc.Err()
 }
+
+// RegFormInput is the payload for SubmitRegForm.
+type RegFormInput struct {
+	Realname     string `json:"bbs_realname"`
+	Career       string `json:"bbs_career"`
+	Address      string `json:"bbs_address"`
+	Email        string `json:"bbs_email,omitempty"`
+	Lasthost     string `json:"bbs_lasthost,omitempty"`
+	IsLivingInTW *bool  `json:"bbs_is_living_in_tw,omitempty"`
+}
+
+// RegFormView is a registration form returned by person.svc.
+type RegFormView struct {
+	ID           uint32 `json:"id"`
+	PersonID     uint32 `json:"person_id"`
+	Status       string `json:"status"`
+	Realname     string `json:"bbs_realname"`
+	Career       string `json:"bbs_career"`
+	Address      string `json:"bbs_address"`
+	Email        string `json:"bbs_email,omitempty"`
+	Lasthost     string `json:"bbs_lasthost,omitempty"`
+	IsLivingInTW *bool  `json:"bbs_is_living_in_tw,omitempty"`
+	AdminID      uint32 `json:"admin_id,omitempty"`
+	DenyReason   string `json:"deny_reason,omitempty"`
+	SubmittedAt  int64  `json:"submitted_at"`
+	DecidedAt    int64  `json:"decided_at,omitempty"`
+	Username      string `json:"username,omitempty"`
+	AdminName     string `json:"admin_name,omitempty"`
+	NeedApproval  bool   `json:"bbs_need_approval,omitempty"`
+	IsBM          bool   `json:"bbs_is_bm,omitempty"`
+	Nickname      string `json:"bbs_nickname,omitempty"`
+	FirstLoginAt  int64  `json:"bbs_firstlogin_at,omitempty"`
+	LastLoginAt   int64  `json:"bbs_lastlogin_at,omitempty"`
+	NumLoginDays  int64  `json:"bbs_numlogindays,omitempty"`
+	NumPosts      int64  `json:"bbs_numposts,omitempty"`
+	Over18        bool   `json:"bbs_over_18,omitempty"`
+	Justify       string `json:"bbs_justify,omitempty"`
+	EmailVerified bool   `json:"bbs_email_verified,omitempty"`
+}
+
+// RegFormListResponse is returned by ListRegForms.
+type RegFormListResponse struct {
+	Applications []RegFormView `json:"applications"`
+	NextPage     string        `json:"next_page,omitempty"`
+}
+
+// SubmitRegForm submits or replaces the pending registration form for person id.
+func (c *Client) SubmitRegForm(id int64, in RegFormInput) (*RegFormView, error) {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.Call(fmt.Sprintf("REGFORM_SUBMIT %d %d", id, len(b)), b)
+	if err != nil {
+		return nil, err
+	}
+	var rf RegFormView
+	if err := json.Unmarshal(out, &rf); err != nil {
+		return nil, err
+	}
+	return &rf, nil
+}
+
+// GetRegForm returns the latest registration form of person id.
+func (c *Client) GetRegForm(id int64) (*RegFormView, error) {
+	out, err := c.Call(fmt.Sprintf("REGFORM_GET %d", id), nil)
+	if err != nil {
+		return nil, err
+	}
+	var rf RegFormView
+	if err := json.Unmarshal(out, &rf); err != nil {
+		return nil, err
+	}
+	return &rf, nil
+}
+
+// CountPendingRegForms returns the number of pending registration forms.
+func (c *Client) CountPendingRegForms() (int, error) {
+	n, err := c.id("REGFORM_COUNT", nil)
+	return int(n), err
+}
+
+// ListRegForms lists pending (unreadOnly=true) or all registration forms.
+func (c *Client) ListRegForms(unreadOnly bool, limit int, cursor string) (*RegFormListResponse, error) {
+	unread := 0
+	if unreadOnly {
+		unread = 1
+	}
+	hdr := fmt.Sprintf("REGFORM_LIST %d %d", unread, limit)
+	if cursor != "" && word(cursor) {
+		hdr += " " + cursor
+	}
+	out, err := c.Call(hdr, nil)
+	if err != nil {
+		return nil, err
+	}
+	var res RegFormListResponse
+	if err := json.Unmarshal(out, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// ApproveRegForm approves or denies appID on behalf of adminID.
+func (c *Client) ApproveRegForm(appID, adminID uint32, approve bool, denyReason string) (*RegFormView, error) {
+	app := 0
+	if approve {
+		app = 1
+	}
+	b := []byte(denyReason)
+	out, err := c.Call(fmt.Sprintf("REGFORM_APPROVE %d %d %d %d", appID, adminID, app, len(b)), b)
+	if err != nil {
+		return nil, err
+	}
+	var rf RegFormView
+	if err := json.Unmarshal(out, &rf); err != nil {
+		return nil, err
+	}
+	return &rf, nil
+}

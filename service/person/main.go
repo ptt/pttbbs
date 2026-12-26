@@ -146,6 +146,7 @@ func main() {
 			Settings: f.Settings, Extra: f.Extra}
 	})
 	srv.Verbose = *verbose || *debug
+	srv.BBSHome = *bbsHome
 	srv.MatchID = passwd.MatchID
 	srv.StatsLog = filepath.Join(*bbsHome, "log", "person.stats.jsonl")
 	srv.ShmCapacity = *shmCapacity
