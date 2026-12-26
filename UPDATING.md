@@ -16,6 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(bof.svc): Review registration forms
+
+**bof: 審核註冊單改由 bof.svc 處理（mbbsd 與網頁共用）**
+
+核准、退回、寄信、`justify.reject` 都由 bof.svc 做，審核時 bof.svc 必須在執行。
+先換 person.svc、bof.svc，再換 mbbsd 與 gw-http。
+
+`person.ctl import-register-log` 之前沒有讀退回的理由與審核者，也會把同名舊帳號的紀錄算給現在的帳號。
+跑過的站請再跑一次，會更新並清掉那些紀錄（不用停站，可重複執行）：
+
+```bash
+bin/person.ctl import-register-log register.log
+```
+
+---
 ## feat(bof): Lock posts
 
 **板主可以在網頁鎖定文章 (Lemmy 的 LockPost)，等於 `mbbsd` 的 m + L**
@@ -239,7 +254,7 @@ person.svc 記下每次取得、失去帳號認證（PERM_ACCEPTED）的時間�
 建立後的「Approved」。
 
 ```bash
-# 註冊單審核紀錄（FN_ID_RECORD）不在 $BBSHOME/register.log 的站，第一次啟動時指定：
+# 註冊單審核紀錄（FN_REGISTER_LOG）不在 $BBSHOME/register.log 的站，第一次啟動時指定：
 bin/person.svc -import-register-log <路徑>
 ```
 

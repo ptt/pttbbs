@@ -18,6 +18,7 @@ import (
 	"bof/server/bbs"
 	"bof/server/flow"
 	"bof/server/rpc"
+	personclient "pttbbs/person/client"
 	"pttbbs/poll/client"
 	"pttbbs/svcconf"
 )
@@ -84,8 +85,9 @@ func main() {
 		log.Fatalf("[bof.svc] %v", err)
 	}
 	srv := rpc.New(&flow.Flows{
-		BBS:   bbs.BBS{},
-		Polls: &client.Client{SockPath: filepath.Join(home, "run", "poll.svc.sock")},
+		BBS:      bbs.BBS{},
+		Polls:    &client.Client{SockPath: filepath.Join(home, "run", "poll.svc.sock")},
+		RegForms: personclient.New(personclient.SocketPath(home)),
 	})
 	srv.Verbose = *verbose || *debug
 	if err := srv.Listen(sock); err != nil {

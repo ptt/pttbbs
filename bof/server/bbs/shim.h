@@ -57,6 +57,12 @@ int shim_modlog(const char *user, const char *from, const char *board,
                 const char *action, const char *label, const char *value,
                 int beside, const char *reason);
 
+/* regform.c */
+int shim_can_review_regform(const char *user);
+/* Tells the sessions of person, and keeps rejection ("": removes the one
+ * before) for mbbsd to show. */
+int shim_regform_decided(const char *person, const char *rejection);
+
 /* mute.c */
 int shim_muted_until(const char *person, const char *board, int64_t *until);
 /* until 0: no longer. action is for the modlog. */

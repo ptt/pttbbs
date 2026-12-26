@@ -1191,7 +1191,12 @@ json_copy_str(const char *json, const char *key, char *dst, size_t dstsz)
         return;
     p += strlen(pat);
     while (*p && *p != '"' && i + 1 < sizeof(utf8)) {
-        if (*p == '\\' && p[1]) {
+        unsigned int c;
+        // Go writes <, > and & so.
+        if (p[0] == '\\' && p[1] == 'u' && sscanf(p + 2, "%4x", &c) == 1) {
+            utf8[i++] = c >= ' ' && c < 0x7f ? (char)c : ' ';
+            p += strnlen(p, 6);
+        } else if (*p == '\\' && p[1]) {
             p++;
             utf8[i++] = *p++;
         } else {
@@ -1262,22 +1267,12 @@ person_svc_regform_get_any(uint32_t person_id, person_regform_t *out)
 }
 
 int
-person_svc_regform_approve(uint32_t app_id, uint32_t admin_id,
-                           int approve, const char *deny_reason)
+person_svc_regform_delete(uint32_t person_id, uint32_t admin_id)
 {
-    char hdr[96], utf8[512];
-    const char *src = deny_reason ? deny_reason : "";
-    size_t slen = strlen(src), len;
+    char hdr[64];
 
-    if (!app_id || !admin_id)
-        return -1;
-    if (slen > 180)
-        slen = 180;
-    STORAGE_TO_SERVICE_N(src, slen, utf8, sizeof(utf8));
-    len = strlen(utf8);
-    snprintf(hdr, sizeof(hdr), "REGFORM_APPROVE %u %u %d %zu\n",
-             app_id, admin_id, approve ? 1 : 0, len);
-    return call(hdr, utf8, len, NULL) < 0 ? -1 : 0;
+    snprintf(hdr, sizeof(hdr), "REGFORM_DELETE %u %u\n", person_id, admin_id);
+    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
 }
 
 int

@@ -1,5 +1,6 @@
 #define PWCU_IMPL
 #include "bbs.h"
+#include "bofsvc.h"
 #include "daemons.h"
 
 #define FN_REGISTER_LOG  "register.log"	// global registration history
@@ -1798,30 +1799,6 @@ regform_log2board(const RegformEntry *pre GCC_UNUSED, char accepted GCC_UNUSED,
 }
 
 void
-regform_log2file(const RegformEntry *pre GCC_UNUSED, char accepted GCC_UNUSED,
-                 const char *reason GCC_UNUSED, int priority GCC_UNUSED)
-{
-#ifdef FN_ID_RECORD
-    // The message may contain ANSI escape sequences (regform_concat_reasons)
-    char msg[ANSILINELEN * REJECT_REASONS + REGFORM_LOCALIZED_ENTRIES_BUFSIZE];
-
-    SNPRINTF(msg, "%s\n%s: %s (%s: %s)\n",
-            Cdate4(&now),
-	    accepted ? "○通過":"╳退回", pre->u.userid,
-	    priority ? "指定審核" : "審核者",
-	    cuser.userid);
-
-    // construct msg
-    if (!accepted) {
-	regform_concat_reasons(reason, msg, sizeof(msg));
-    }
-    STRLCAT(msg, "\n");
-    concat_regform_entry_localized(pre, msg, sizeof(msg));
-    file_append(FN_ID_RECORD, msg);
-#endif  // FN_ID_RECORD
-}
-
-void
 regform_accept(const char *userid, const char *justify)
 {
     char buf[PATHLEN];
@@ -2053,6 +2030,10 @@ regfrm_delete(const char *userid)
     return 1;
 #endif
 
+    userec_t u;
+    if (getuser(userid, &u) > 0)
+        person_svc_regform_delete(u.person_id, cuser.person_id);
+
     // directly delete.
     unlink(fn);
 
@@ -2159,6 +2140,35 @@ regfrm_unlock(int lockfd)
     return lockfd;
 }
 
+// Has bof.svc approve (reason NULL) or reject a form of person.svc: 0 if it
+// was not, e.g. as another sysop did meanwhile.
+static int
+regform_review(const RegformEntry *pre, const char *reason)
+{
+    char full[STRLEN * REJECT_REASONS] = "";
+
+    size_t n = 0;
+
+    while (reason && REASON_IN_ABBREV(reason[n]))
+        n++;
+    if (n && (!reason[n] || reason[n] == ' ')) { // not "3F ..."
+        for (; n > 0; n--, reason++) {
+            if (*full)
+                STRLCAT(full, " / ");
+            STRLCAT(full, REASON_EXPANDABBREV(*reason));
+        }
+        reason = full;
+    }
+    if (bofsvc_review_regform(cuser.userid, fromhost, pre->app_id, !reason,
+                              reason) < 0) {
+        vmsgf("%s 的申請單未處理: %s", pre->u.userid, bofsvc_last_error());
+        return 0;
+    }
+    if (utmp_person(pre->u.person_id, 1))
+        kick_all(pre->u.userid);
+    return 1;
+}
+
 // regform processors
 int
 regfrm_accept(RegformEntry *pre, int priority)
@@ -2177,12 +2187,11 @@ regfrm_accept(RegformEntry *pre, int priority)
     // build justify string
     SNPRINTF(justify, "[%s] %s", cuser.userid, Cdate4(&now));
 
-    // Notify person.svc queue (writes full DB fields + PERM_ACCEPTED).
-    if (pre->app_id)
-        person_svc_regform_approve(pre->app_id, cuser.person_id, 1, "");
-
     // call handler
-    regform_accept(pre->u.userid, justify);
+    if (!pre->app_id)
+        regform_accept(pre->u.userid, justify);
+    else if (!regform_review(pre, NULL))
+        return 0;
 
     // log to user home
     sethomefile(fnlog, pre->u.userid, FN_REGFORM_LOG);
@@ -2193,8 +2202,7 @@ regfrm_accept(RegformEntry *pre, int priority)
 		   TEMPFORMAT(STRLEN * 2, "Approved: %s -> %s\n",
 			      cuser.userid, pre->u.userid));
 
-    // log to file / board
-    regform_log2file(pre, 1, NULL, priority);
+    // log to board
     regform_log2board(pre, 1, NULL, priority);
 
     // remove from queue
@@ -2216,12 +2224,11 @@ regfrm_reject(RegformEntry *pre, const char *reason, int priority)
 
     sethomefile(fn, pre->u.userid, FN_REGFORM);
 
-    // Notify person.svc queue.
-    if (pre->app_id)
-        person_svc_regform_approve(pre->app_id, cuser.person_id, 0, reason);
-
     // call handler
-    regform_reject(pre->u.userid, reason, pre);
+    if (!pre->app_id)
+        regform_reject(pre->u.userid, reason, pre);
+    else if (!regform_review(pre, reason))
+        return 0;
 
     // log to global history
     append_regform(pre, FN_REGISTER_LOG,

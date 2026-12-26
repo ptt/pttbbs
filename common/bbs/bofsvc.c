@@ -313,6 +313,18 @@ bofsvc_remove_post(const char *user, const char *from,
 }
 
 int
+bofsvc_review_regform(const char *user, const char *from, uint32_t app_id,
+                      int approve, const char *reason)
+{
+    svcmsg_t m = request(user, from);
+
+    svcmsg_add_int(&m, "app_id", app_id);
+    svcmsg_add_int(&m, "approve", !!approve);
+    add_text(&m, "deny_reason", reason);
+    return call("REVIEW_REGFORM", &m, NULL);
+}
+
+int
 bofsvc_remove_posts(const char *user, const char *from, const char *community,
                     const char *const *files, int n, const char *reason,
                     int *notified)

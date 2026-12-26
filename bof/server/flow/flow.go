@@ -77,6 +77,7 @@ type BBS interface {
 	muteBBS
 	moderatorsBBS
 	postBBS
+	regformBBS
 }
 
 // Polls is poll.svc, for polls and petitions.
@@ -93,8 +94,9 @@ type Polls interface {
 }
 
 type Flows struct {
-	BBS   BBS
-	Polls Polls
+	BBS      BBS
+	Polls    Polls
+	RegForms RegForms
 
 	petitions
 }

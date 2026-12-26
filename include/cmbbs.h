@@ -427,8 +427,9 @@ typedef struct {
 } person_regform_t;
 int  person_svc_regform_get(uint32_t person_id, person_regform_t *out);
 int  person_svc_regform_get_any(uint32_t person_id, person_regform_t *out);
-int  person_svc_regform_approve(uint32_t app_id, uint32_t admin_id,
-                                int approve, const char *deny_reason);
+/* Drops the pending form, if any, without telling the person. To approve or
+ * deny it: bofsvc_review_regform(). */
+int  person_svc_regform_delete(uint32_t person_id, uint32_t admin_id);
 int  person_svc_regform_list_ids(char userids[][IDLEN + 1], int max);
 /* For programs that act on accounts: exits unless the person SHM is built
  * and person.svc answers, as attach_SHM() exits without SHM; then "not

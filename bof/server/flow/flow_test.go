@@ -83,6 +83,10 @@ func (b *bbs) Modlog(_ Actor, _ string, r ModRecord) error {
 	return nil
 }
 func (b *bbs) PersonName(id uint64) (string, error)  { return "abc", nil }
+func (b *bbs) CanReviewRegForm(Actor) error          { return nil }
+func (b *bbs) RegFormDecided(_, _ string) error      { return nil }
+func (b *bbs) ReadRegFile(string) string             { return "" }
+func (b *bbs) LogRegReview(string) error             { return nil }
 func (b *bbs) IsModerator(board, userid string) bool { return userid == "Mod" }
 func (b *bbs) SetNpolls(_ string, n int) error       { b.npolls = n; return nil }
 func (b *bbs) CreatePetitionPost(_ Actor, _, title, body string) (string, error) {
