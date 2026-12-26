@@ -5259,6 +5259,11 @@ ReadBoard(const char *bname)
 		vmsgf("本看板有 %d 件未處理的檢舉，可在看板設定 (i) 處理。",
 		      nreports);
 	}
+	// Transition warning for anonymous boards during sunset period.
+	if (IS_ENABLED(CONFIG_NEST) &&
+	    currbid != bnote_lastbid && (currbrdattr & BRD_ANONYMOUS)) {
+	    vmsg("匿名功能將於轉換期結束後關閉，檢舉請改用文章/留言檢舉");
+	}
 	bnote_lastbid = currbid;
 	i_read(READING, currdirect, readtitle, readdoent, read_comms,
 	       &board_read_source);

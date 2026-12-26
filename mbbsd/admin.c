@@ -1069,6 +1069,11 @@ m_mod_board(char *bname)
 	newbh.brdattr = setperms(newbh.brdattr, str_permboard);
 	// Reserved: older tools still skip boards with it.
 	newbh.brdattr &= ~BRD_SYMBOLIC;
+#ifdef CONFIG_NEST
+	/* Sunset: BRD_ANONYMOUS may only be cleared, never enabled. */
+	if (!(bh.brdattr & BRD_ANONYMOUS))
+	    newbh.brdattr &= ~BRD_ANONYMOUS;
+#endif
 
 	getdata(b_lines - 1, 0, "½Ð±z½T©w(Y/N)¡H[Y]", genbuf, 4, LCECHO);
 	if ((*genbuf != 'n') && memcmp(&newbh, &bh, sizeof(bh))) {
@@ -1589,6 +1594,9 @@ m_newbrd(int whatclass, int recover)
 	clrtobot();
 	newboard.brdattr = setperms(newboard.brdattr, str_permboard);
 	newboard.brdattr &= ~BRD_SYMBOLIC; // reserved, as in m_mod_board()
+#ifdef CONFIG_NEST
+	newboard.brdattr &= ~BRD_ANONYMOUS; // sunset: no new anonymous boards
+#endif
 	move(1, 0);
 	clrtobot();
     }
