@@ -39,7 +39,7 @@ func entry(e *C.gem_entry_t) Entry {
 		Date:     C.GoStringN(&h.date[0], 5),
 		Title:    C.GoString(&h.title[0]),
 		Modified: uint32(h.modified),
-		Money:    int32(*(*C.int)(unsafe.Pointer(&h.multi))),
+		Money:    int32(h.money),
 		Filemode: uint16(h.filemode),
 		Kind:     int(e.kind),
 		Bytes:    uint64(e.bytes),

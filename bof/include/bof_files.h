@@ -65,7 +65,7 @@ struct fileheader_t;
 
 /* Updates the record of the post named fhdr_name at position ent of
  * direct: modified (if not 0), title, owner and date (if not NULL or ""),
- * multi (if not NULL), upvote and downvote by their deltas (within int16_t;
+ * money (if not NULL), upvote and downvote by their deltas (within int16_t;
  * the list shows the score capped at MAX_DISPLAY_SCORE), and the filemode
  * bits to enable and disable. out (if not NULL) gets the updated record.
  * Returns 0, or -1 if the record there is not that post. */
@@ -73,7 +73,7 @@ int bof_files_modify_record(const char *direct, int ent,
                             const char *fhdr_name, int64_t modified,
                             const char *title, const char *owner,
                             const char *date, int upvote_delta,
-                            int downvote_delta, const void *multi,
+                            int downvote_delta, const int32_t *money,
                             uint16_t enable_modes, uint16_t disable_modes,
                             struct fileheader_t *out);
 

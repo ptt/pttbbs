@@ -107,7 +107,7 @@ type Post struct {
 	Modified      int64    `json:"modified"`
 	LastCommentAt int64    `json:"last_comment_at,omitempty"`
 	Filemode      int      `json:"filemode"`
-	Money         int      `json:"money,omitempty"` // fileheader_t.multi.money
+	Money         int      `json:"money,omitempty"` // fileheader_t.money
 	// BBSSiteSig: the lines shown after the body and "--" (see sitesig.go).
 	BBSSiteSig string `json:"bbs_site_sig,omitempty"`
 	// BBSEditMark: the line of the last edit, shown after the site
@@ -125,7 +125,7 @@ type Post struct {
 	Content string `json:"content"` // UTF-8 Post Body
 	// BodyFormat: how Content is written (see bodyformat.go).
 	BodyFormat       BodyFormat `json:"bbs_body_format,omitempty"`
-	IsNewID          bool       `json:"bbs_is_newid,omitempty"` // posted with < 14 login days (NEWIDPOST)
+	IsNewID          bool       `json:"bbs_is_newid,omitempty"`       // posted with < 14 login days (NEWIDPOST)
 	DemotedToComment bool       `json:"demoted_to_comment,omitempty"` // True if content was too short and converted to comment
 }
 

@@ -3,9 +3,6 @@
  *
  *   - .BRD moderators (user_t: slot and firstlogin) -> PERSON_TAG | person
  *     ID (firstlogin: its published); unknown or deleted accounts dropped;
- *   - .DIR of every board, the authors of anonymous posts
- *     (multi.anon_uid: slot) -> PERSON_TAG | who held the slot when it was
- *     posted; unknown -> 0 (still anonymous, nobody's);
  *   - log/angel_state.txt version 2 (masters by slot) -> 3;
  *   - home/<c>/<id>/justify.reject "#<slot>" -> "#P<person ID>".
  *

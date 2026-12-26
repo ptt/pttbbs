@@ -1338,7 +1338,7 @@ test_recycle_bin_and_restore(void)
     // older version stays.
     ar = fh;
     ar.filemode = FILE_MARKED;
-    ar.multi.money = 30;
+    ar.money = 30;
     bof_bbs_restore_post_t rs = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_archived = &ar,
     };
@@ -1360,7 +1360,7 @@ test_recycle_bin_and_restore(void)
     EXPECT_STR(kept.filename, "M.520.A.AAA");
     EXPECT(find_record("M.520.A.AAA", &kept) > 0);
     EXPECT_INT(kept.filemode, FILE_MARKED);
-    EXPECT_INT(kept.multi.money, 30);
+    EXPECT_INT(kept.money, 30);
     EXPECT_STR(kept.owner, "alice");
     EXPECT_STR(slurp(BDIR "/M.520.A.AAA"), "rendered by nest.svc\n");
     // Restored already.
@@ -1420,7 +1420,7 @@ test_list_archived_posts(void)
     EXPECT_STR(posts[0].owner, "bob");
     EXPECT_STR(posts[0].title, "one");
     EXPECT_INT(posts[0].filemode, 2);
-    EXPECT_INT(posts[0].multi.money, 10);
+    EXPECT_INT(posts[0].money, 10);
     EXPECT(posts[0].date[0] != '\0');
     EXPECT_STR(posts[1].filename, "M.601.A.AAA");
 
@@ -1700,11 +1700,11 @@ test_modes_first(void)
     reply("SET_META_FILE", "ERR down");
     EXPECT_INT(bof_edit_post(&mod, &ed, &res), BOF_ERR_COULDNT_UPDATE_POST);
     find_record("M.550.A.AAA", &rec);
-    EXPECT_INT(rec.multi.money, 0);
+    EXPECT_INT(rec.money, 0);
     reply("SET_META_FILE", "OK");
     EXPECT_OK(bof_edit_post(&mod, &ed, &res));
     find_record("M.550.A.AAA", &rec);
-    EXPECT_INT(rec.multi.money, 30);
+    EXPECT_INT(rec.money, 30);
 }
 
 // The versions from before nest.svc (the time capsule) come first.

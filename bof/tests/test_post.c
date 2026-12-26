@@ -1803,7 +1803,7 @@ test_gateway_actor(void)
     strlcpy(fh.title, "hi", sizeof(fh.title));
     strlcpy(fh.owner, "sysop", sizeof(fh.owner));
     fh.filemode = FILE_MARKED;
-    fh.multi.money = 100;
+    fh.money = 100;
     bof_create_post_t cp = {
         .community = BOARD, .bbs_dir = "home/l/lin/.DIR", .bbs_header = &fh,
         .body = "hello\n",
@@ -1814,7 +1814,7 @@ test_gateway_actor(void)
     EXPECT_STR(recs[n - 1].owner, "lin");
     EXPECT_STR(recs[n - 1].title, "hi");
     EXPECT_INT(recs[n - 1].filemode, 0);
-    EXPECT_INT(recs[n - 1].multi.money, 0);
+    EXPECT_INT(recs[n - 1].money, 0);
     // Not from a file of the caller's, nor with a title of control codes.
     cp.bbs_content_path = "/etc/passwd";
     cp.body = NULL;

@@ -251,7 +251,7 @@ bof_bbs_allowed_title(const bof_person_t *p, const bof_community_t *c,
 int
 bof_bbs_post_earnings(const bof_community_t *c, const fileheader_t *fh)
 {
-    int money = fh->multi.money;
+    int money = fh->money;
 
     if ((c->bbs_attr & BRD_NOCREDIT) || (fh->filemode & INVALIDMONEY_MODES) ||
         strcmp(c->name, BN_TEST) == 0 || strcmp(c->name, BN_ALLPOST) == 0 ||

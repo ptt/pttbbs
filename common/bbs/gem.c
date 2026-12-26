@@ -329,7 +329,7 @@ read_meta(reply_t *r, fileheader_t *h)
     SERVICE_TO_MB(t[2], h->date, sizeof(h->date));
     SERVICE_TO_MB(t[3], h->title, sizeof(h->title));
     h->modified = time_to_time4(w.modified);
-    h->multi.money = (int)w.multi;
+    h->money = (int)w.multi;
     h->filemode = w.filemode;
     h->upvote = w.upvote;
     h->downvote = w.downvote;
@@ -368,7 +368,7 @@ meta_of(const fileheader_t *h, size_t *len)
     const char *t[4] = {name, owner, date, title};
     wire_meta_t w = {
         .modified = time4_to_time(h->modified),
-        .multi = (uint32_t)h->multi.money,
+        .multi = (uint32_t)h->money,
         .filemode = h->filemode,
         .upvote = h->upvote,
         .downvote = h->downvote,

@@ -72,15 +72,12 @@ change_record(const bof_post_ref_t *post, int64_t modified,
 {
     const fileheader_t *fh = post->bbs_header;
     fileheader_t updated;
-    int32_t multi;
 
     if (!post->bbs_dir || !fh || post->bbs_index <= 0 || !fh->filename[0])
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (money)
-        multi = *money;
     if (bof_files_modify_record(post->bbs_dir, post->bbs_index, fh->filename,
                                 modified, title, NULL, NULL, 0, 0,
-                                money ? &multi : NULL, enable, disable,
+                                money, enable, disable,
                                 &updated) != 0)
         return BOF_ERR_COULDNT_FIND_POST;
     if (out && out->bbs_header)

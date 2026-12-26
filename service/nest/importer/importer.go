@@ -1220,23 +1220,6 @@ func resolveAuthor(users UserResolver, fhdr *FileHeader, ctime int64) model.Pers
 	return ResolvePersonID(users, fhdr.Owner, 0, ctime)
 }
 
-// resolveAnonymous returns the person behind an anonymous post, whose .DIR
-// record keeps the usernum of the author (fileheader_t.multi.anon_uid). If
-// the account cannot be told any more, the usernum is still kept (with
-// firstlogin 0), so that .DIR can be rebuilt from nest.svc.
-func resolveAnonymous(users UserResolver, usernum int, ctime int64) model.PersonID {
-	if p := model.MakePersonID(usernum, 0); p != 0 {
-		if _, ok := p.Person(); ok {
-			return p // PERSON_TAG: the person ID itself
-		}
-	}
-	// Whoever had the slot then, deleted accounts too (person.svc).
-	if id := ResolvePersonID(users, "", usernum, ctime); id != 0 {
-		return id
-	}
-	return model.MakePersonID(usernum, 0)
-}
-
 // moneyOf returns the money of a post in .DIR, whose multi holds something
 // else for petition posts.
 func moneyOf(fhdr *FileHeader) int {

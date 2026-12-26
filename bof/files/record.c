@@ -65,7 +65,7 @@ struct record_changes {
     const char *title, *owner, *date;
     int upvote_delta, downvote_delta;
     int comments_delta;
-    const void *multi;
+    const int32_t *money;
     uint16_t enable_modes, disable_modes;
 };
 
@@ -86,8 +86,8 @@ apply_record_changes(fileheader_t *fhdr, const void *ctx)
         mb_to_storage(c->owner, fhdr->owner, sizeof(fhdr->owner));
     if (c->date && *c->date)
         mb_to_storage(c->date, fhdr->date, sizeof(fhdr->date));
-    if (c->multi)
-        memcpy(&fhdr->multi, c->multi, sizeof(fhdr->multi));
+    if (c->money)
+        fhdr->money = *c->money;
     // Whole counts, as nest.svc keeps them; the list shows the score capped
     // (MAX_DISPLAY_SCORE).
     if (c->upvote_delta)
@@ -120,7 +120,7 @@ int
 bof_files_modify_record(const char *direct, int ent, const char *fhdr_name,
                         int64_t modified, const char *title,
                         const char *owner, const char *date, int upvote_delta,
-                        int downvote_delta, const void *multi,
+                        int downvote_delta, const int32_t *money,
                         uint16_t enable_modes, uint16_t disable_modes,
                         fileheader_t *out)
 {
@@ -128,7 +128,7 @@ bof_files_modify_record(const char *direct, int ent, const char *fhdr_name,
         .modified = modified ? time_to_time4((time_t)modified) : 0,
         .title = title, .owner = owner, .date = date,
         .upvote_delta = upvote_delta, .downvote_delta = downvote_delta,
-        .multi = multi,
+        .money = money,
         .enable_modes = enable_modes, .disable_modes = disable_modes,
     };
     return bof_files_update_record(direct, ent, fhdr_name,

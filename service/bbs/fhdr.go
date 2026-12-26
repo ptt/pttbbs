@@ -36,7 +36,7 @@ func CheckFileheader() error {
 		{"sizeof date", unsafe.Sizeof(h.date), fhdr.DateLen},
 		{"title", unsafe.Offsetof(h.title), fhdr.TitleOff},
 		{"sizeof title", unsafe.Sizeof(h.title), fhdr.TitleLen},
-		{"multi", unsafe.Offsetof(h.multi), fhdr.MultiOff},
+		{"money", unsafe.Offsetof(h.money), fhdr.MultiOff},
 		{"filemode", unsafe.Offsetof(h.filemode), fhdr.FilemodeOff},
 		{"comments", unsafe.Offsetof(h.comments), fhdr.CommentsOff},
 		{"FILE_MARKED", C.FILE_MARKED, fhdr.FileMarked},

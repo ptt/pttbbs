@@ -206,26 +206,10 @@ uid(const bof_actor_t *actor)
     return actor ? nest_person(actor->bbs_local_user) : 0;
 }
 
-// The author of an anonymous post editing or deleting it goes by the
-// post's anonymous name: nest.svc shows the editor name in the history and
-// the recycle bin (the person ID still lets it check the author).
-static int
-anon_author_acts(const bof_actor_t *actor, const fileheader_t *fh)
-{
-    uint32_t author = anon_post_author(fh);
-    return author && actor &&
-        bof_bbs_person_id(actor->bbs_local_user) == (bof_person_id_t)author;
-}
-
 static const char *
-editor_name(const bof_actor_t *actor, const fileheader_t *fh)
+editor_name(const bof_actor_t *actor, const fileheader_t *fh GCC_UNUSED)
 {
-    if (!anon_author_acts(actor, fh))
-        return who(actor);
-    for (const char *s = fh->owner; *s; s++)
-        if ((unsigned char)*s <= ' ' || (unsigned char)*s >= 0x7f)
-            return "-";
-    return fh->owner[0] ? fh->owner : "-";
+    return who(actor);
 }
 
 static const char *
@@ -322,7 +306,7 @@ send_body(const bof_actor_t *actor, const bof_post_ref_t *post,
 static int
 set_meta(const char *community, const fileheader_t *fh)
 {
-    int money = (fh->filemode & FILE_PETITION) ? 0 : fh->multi.money;
+    int money = (fh->filemode & FILE_PETITION) ? 0 : fh->money;
     return svc_cmd(NULL, 0, "SET_META_FILE %s %.*s %d %d\n", community,
                    (int)sizeof(fh->filename), fh->filename, fh->filemode,
                    money);
@@ -498,7 +482,7 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // The owner of system posts (e.g. "[...]") is Big5 on a Big5 BBS.
     MB_TO_SERVICE(author, author_svc, sizeof(author_svc));
     money = (!author_uid || (filemode & FILE_PETITION)) ?
-        0 : fh->multi.money;
+        0 : fh->money;
     // The site signature, kept apart from the content by nest.svc.
     if (markdown && !sig_from && actor)
         sig_from = actor->from;
@@ -769,7 +753,7 @@ nest_edit_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     // and the filemode): if nest.svc does not take it, nothing is changed.
     if (req->bbs_money) {
         fileheader_t m = current_record(post);
-        m.multi.money = *req->bbs_money;
+        m.money = *req->bbs_money;
         if (!set_meta(post->community, &m))
             return BOF_ERR_COULDNT_UPDATE_POST;
     }
@@ -1207,7 +1191,7 @@ nest_restore_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     strlcpy(restored.date, ar->date, sizeof(restored.date));
     strlcpy(restored.title, ar->title, sizeof(restored.title));
     restored.filemode = ar->filemode;
-    restored.multi = ar->multi;
+    restored.money = ar->money;
     restored.modified = dasht4(path);
     if (!dashf(path) ||
         bof_files_put_back_record(req->bbs_dir, &restored) != 0)
@@ -1265,7 +1249,7 @@ svc_deleted_posts(const char *community, int start, int limit,
         SERVICE_TO_MB(f[1], fh->owner, sizeof(fh->owner));
         fhdr_set_date(fh, (time4_t)atoll(f[2]));
         fh->filemode = (uint16_t)atoi(f[3]);
-        fh->multi.money = atoi(f[4]);
+        fh->money = atoi(f[4]);
         fh->modified = (time4_t)atoll(f[5]);
         SERVICE_TO_MB(f[8], fh->title, sizeof(fh->title));
     }

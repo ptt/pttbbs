@@ -43,10 +43,10 @@ match_fileheader_predicate(const fileheader_t *fh, void *arg)
 	return (int)fh->comments >= (pred->comments > 0 ? pred->comments : pred->score);
     else if (sr_mode & RS_MONEY) {
 	if (fh->filemode & INVALIDMONEY_MODES ||
-	    fh->multi.money > VALID_POST_MONEY) {
+	    fh->money > VALID_POST_MONEY) {
 	    return 0;
 	}
-	return fh->multi.money >= pred->money;
+	return fh->money >= pred->money;
     }
     return 0;
 }

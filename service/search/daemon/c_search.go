@@ -191,7 +191,7 @@ static int c_append_fileheader_with_comments(const char *direct, const char *fil
         strlcpy(fh.title, title, sizeof(fh.title));
     fh.filemode = (uint8_t)filemode;
     fh.upvote = (int16_t)score;
-    fh.multi.money = money;
+    fh.money = money;
     fh.comments = (uint16_t)comments;
     return append_fileheader(direct, &fh);
 }
@@ -210,7 +210,7 @@ static int c_append_fileheader(const char *direct, const char *filename,
         strlcpy(fh.title, title, sizeof(fh.title));
     fh.filemode = (uint8_t)filemode;
     fh.upvote = (int16_t)score;
-    fh.multi.money = money;
+    fh.money = money;
     return append_fileheader(direct, &fh);
 }
 

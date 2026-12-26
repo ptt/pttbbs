@@ -42,7 +42,7 @@ func entry(e *C.mail_entry_t) Entry {
 		Title:     C.GoString(&h.title[0]),
 		Date:      C.GoStringN(&h.date[0], 5),
 		Modified:  uint32(h.modified),
-		Money:     int32(*(*C.int)(unsafe.Pointer(&h.multi))),
+		Money:     int32(h.money),
 		Filemode:  uint16(h.filemode),
 		ID:        uint64(e.id),
 		Bytes:     uint64(e.bytes),
@@ -68,7 +68,7 @@ func header(owner, title string, mode uint16, money int32) *C.fileheader_t {
 	C.strlcpy(&h.owner[0], co, C.size_t(len(h.owner)))
 	C.strlcpy(&h.title[0], ct, C.size_t(len(h.title)))
 	h.filemode = C.uint16_t(mode)
-	*(*C.int)(unsafe.Pointer(&h.multi)) = C.int(money)
+	h.money = C.int32_t(money)
 	return &h
 }
 

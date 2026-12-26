@@ -289,15 +289,6 @@ user_name(const user_t *u, char *buf, size_t sz)
     return person ? person_userid(person, buf, sz) : -1;
 }
 
-uint32_t
-anon_post_author(const fileheader_t *fh)
-{
-    uint32_t v = (uint32_t)fh->multi.anon_uid;
-
-    (void)v;
-    return 0;
-}
-
 int
 person_userid(uint32_t person_id, char *buf, size_t sz)
 {

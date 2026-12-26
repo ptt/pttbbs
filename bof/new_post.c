@@ -68,7 +68,7 @@ copy_to(const char *board, const char *owner, const bof_actor_t *actor,
         return;
     // What multi has then is not money, e.g. the author of an anonymous post.
     if (listed->filemode & INVALIDMONEY_MODES)
-        fh.multi.money = 0;
+        fh.money = 0;
     if (owner)
         strlcpy(fh.owner, owner, sizeof(fh.owner));
     fh.filemode = FILE_LOCAL;

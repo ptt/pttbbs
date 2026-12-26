@@ -47,7 +47,7 @@ type Meta struct {
 	Date     string // "MM/DD" as listed, or spaces
 	Filemode uint16
 	Modified int64  // fileheader_t.modified
-	Multi    uint32 // fileheader_t.multi (money, anon_uid), as it is
+	Multi    uint32 // fileheader_t.multi (money), as it is
 	// Of a post copied in, as they were.
 	Upvote, Downvote int16
 	Comments         uint16

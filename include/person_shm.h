@@ -82,9 +82,6 @@ uint32_t user_person(const user_t *u);
 void     user_set_person(user_t *u, uint32_t person);
 /* The userid of u into buf; 0, or -1 if none. */
 int      user_name(const user_t *u, char *buf, size_t sz);
-/* The person ID of the author of an anonymous post (multi.anon_uid,
- * PERSON_TAG | the ID), 0 if not known. */
-uint32_t anon_post_author(const fileheader_t *fh);
 /* Whether the SHM is there and built. */
 int      person_shm_ready(void);
 /* Another name for the SHM (tests); NULL: PERSON_SHM_NAME. */

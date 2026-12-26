@@ -92,10 +92,10 @@ get_post_author_uid(const fileheader_t *fhdr)
 int
 query_file_money(const fileheader_t *pfh)
 {
-    if(pfh->filemode & INVALIDMONEY_MODES || pfh->multi.money > VALID_POST_MONEY)
+    if(pfh->filemode & INVALIDMONEY_MODES || pfh->money > VALID_POST_MONEY)
 	return -1;
 
-    return pfh->multi.money;
+    return pfh->money;
 }
 
 // The file to read post fh of board from, as bof gives it (up to date);
@@ -1267,13 +1267,13 @@ do_post_article(int edflags, const edit_quote_t *quote)
 
     // also drop for anonymos/bid posts
     if (ifuseanony) {
-        postfile.multi.money = 0;
+        postfile.money = 0;
     }
     else
     {
 	/* general article */
 	postfile.modified = dasht4(fpath);
-	postfile.multi.money = money;
+	postfile.money = money;
     }
 
     // ---- END OF MONEY VERIFICATION ----

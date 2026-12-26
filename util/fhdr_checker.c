@@ -96,8 +96,6 @@ typedef struct {
     /* multi */
     uint64_t money_records, money_bucket[MB_COUNT];
     extreme_t money_max, money_min;
-    uint64_t anon_records, anon_bad;    /* anon_uid <= 0 or > MAX_USERS */
-    extreme_t anon_max;
     uint64_t petition_records;
     /* title */
     uint64_t title_len[TITLE_SIZE + 1];   /* [TITLE_SIZE]: no NUL */
@@ -181,7 +179,7 @@ static void print_usage(const char *progname)
 {
     printf("Usage: %s [options] [path1 [path2 ...]]\n\n", progname);
     printf("Check the fileheader_t records of BBS .DIR files: filename lengths (and repair\n");
-    printf("invalid filenames), what multi keeps (money, anon_uid) and how long titles are.\n");
+    printf("invalid filenames), what multi keeps (money) and how long titles are.\n");
     printf("Also reports the spare space in fileheader_t: the bytes no record sets, and how\n");
     printf("far filename[] could shrink; and warns of a legacy outgoing mail queue (out/.DIR).\n\n");
     printf("Options:\n");
@@ -284,7 +282,6 @@ static void init_stats(section_stats_t *s)
     s->max_len = -1;
     s->money_max.value = INT64_MIN;
     s->money_min.value = INT64_MAX;
-    s->anon_max.value = INT64_MIN;
     s->title_valid_max.value = -1;
     s->title_trim_max.value = -1;
 }
@@ -316,10 +313,6 @@ static void merge_fields(section_stats_t *d, const section_stats_t *s)
         d->money_max = s->money_max;
     if (s->money_min.value < d->money_min.value)
         d->money_min = s->money_min;
-    d->anon_records += s->anon_records;
-    d->anon_bad += s->anon_bad;
-    if (s->anon_max.value > d->anon_max.value)
-        d->anon_max = s->anon_max;
     d->petition_records += s->petition_records;
     for (int i = 0; i <= TITLE_SIZE; i++)
         d->title_len[i] += s->title_len[i];
@@ -628,7 +621,7 @@ static void check_fields(const fileheader_t *fh, int announce,
                          const char *path, int idx, section_stats_t *s)
 {
     int32_t multi;
-    memcpy(&multi, &fh->multi, sizeof(multi));
+    memcpy(&multi, &fh->money, sizeof(multi));
     if (!announce && (fh->filemode & FILE_PETITION)) {
         s->petition_records++;
     } else {
@@ -1481,7 +1474,7 @@ static const field_t fhdr_fields[] = {
     FIELD(date,     FIELD_STRING),
     FIELD(title,    FIELD_STRING),
     FIELD(pad2,     FIELD_PAD),
-    FIELD(multi,    FIELD_NUMBER),
+    FIELD(money,    FIELD_NUMBER),
     FIELD(filemode, FIELD_NUMBER),
     FIELD(comments, FIELD_NUMBER),
 };
@@ -1624,7 +1617,7 @@ static void print_fields_report(const section_stats_t *const sec[], int nsec,
     const section_stats_t *all = sec[nsec - 1];
     char b[32];
 
-    if (!all->money_records && !all->anon_records && !all->petition_records)
+    if (!all->money_records && !all->petition_records)
         return;
 
     printf("\n================================================================================\n");
@@ -1650,10 +1643,6 @@ static void print_fields_report(const section_stats_t *const sec[], int nsec,
     print_extreme("min", &all->money_min, INT64_MAX);
     printf("Petitions (old limits in multi, skipped): %s\n",
            fmt_num(all->petition_records, b));
-    printf("multi as anon_uid: %s records, ", fmt_num(all->anon_records, b));
-    printf("%s not a usernum (<= 0 or > MAX_USERS %d)\n",
-           fmt_num(all->anon_bad, b), MAX_USERS);
-    print_extreme("max", &all->anon_max, INT64_MIN);
 
     printf("\ntitle[%d] (TTLEN %d): %s invalid: ", TITLE_SIZE, TTLEN,
            fmt_num(all->title_invalid, b));

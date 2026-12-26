@@ -33,7 +33,7 @@ const (
 	DateLen     = 6 // "MM/DD" or spaces
 	TitleOff    = 54
 	TitleLen    = 65  // TTLEN + 1; then pad2
-	MultiOff    = 120 // uint32 union: money, anon_uid
+	MultiOff    = 120 // uint32 union: money
 	FilemodeOff = 124 // uint16
 	CommentsOff = 126 // uint16
 )

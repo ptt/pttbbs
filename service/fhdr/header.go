@@ -86,7 +86,7 @@ func (h *Header) Downvote() int16 { return int16(le.Uint16(h[DownvoteOff:])) }
 // SetDownvote sets fileheader_t.downvote.
 func (h *Header) SetDownvote(v int16) { le.PutUint16(h[DownvoteOff:], uint16(v)) }
 
-// Multi is fileheader_t.multi: money, or anon_uid with FileAnonymous.
+// Multi is fileheader_t.multi: money.
 func (h *Header) Multi() uint32 { return le.Uint32(h[MultiOff:]) }
 
 // SetMulti sets fileheader_t.multi.

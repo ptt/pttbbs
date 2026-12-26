@@ -242,7 +242,7 @@ read_record(reply_t *r, mail_entry_t *out)
     SERVICE_TO_MB(t[3], out->header.title, sizeof(out->header.title));
     out->header.modified =
         time_to_time4(w.updated > w.published ? w.updated : w.published);
-    out->header.multi.money = (int)w.multi;
+    out->header.money = (int)w.multi;
     out->header.filemode = w.filemode;
     out->id = w.id;
     out->bytes = w.bytes;
@@ -301,7 +301,7 @@ texts_to_service(const fileheader_t *h, const void *content, size_t len,
     }
     snprintf(*head, *headlen + 1, "%s%s", owner, title);
     snprintf(w, wsz, "%u %u %zu %zu %lld", (unsigned)h->filemode,
-             (unsigned)h->multi.money, strlen(owner), strlen(title),
+             (unsigned)h->money, strlen(owner), strlen(title),
              content ? (long long)*bodylen : -1LL);
     return 0;
 }

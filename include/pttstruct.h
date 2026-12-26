@@ -183,7 +183,7 @@ typedef struct {
     int unum;                    // a slot of .PASSWDS, or PERSON_TAG below
     time4_t firstlogin;         // Should be used as a verification token.
 } PACKSTRUCT user_t;
-/* BBS: a user_t (or anon_uid) whose unum has this bit holds a person ID
+/* BBS: a user_t whose unum has this bit holds a person ID
  * instead of a slot of .PASSWDS; old ones without it are read too. */
 #define PERSON_TAG 0x80000000u
 _Static_assert(sizeof(user_t) == 8, "user_t size mismatch");
@@ -339,16 +339,8 @@ typedef struct fileheader_t { /* 128 bytes */
     char    owner[IDLEN + 2];        /* uid[.] */
     char    date[6];                 /* [02/02] or space(5) */
     char    title[TTLEN + 1];
-    /* TODO this multi is a mess now. */
     char    pad2;
-    union {
-	/* TODO: MOVE money to outside multi!!!!!! */
-	int money;
-	int anon_uid;
-	/* Petitions (FILE_PETITION) used to keep their limits here; they now
-	 * follow the board's petition_limit_* instead. */
-    }	    multi;          /* anon_uid: see PERSON_TAG */
-    /* XXX dirty, split into flag and money if money of each file is less than 16bit? */
+    int32_t money;          /* post money (was multi.money) */
     uint16_t  filemode;         /* was uint8_t, must be last field @ boards.c */
     uint16_t comments;
 } PACKSTRUCT fileheader_t;
@@ -373,14 +365,8 @@ _Static_assert(sizeof(((fileheader_t *)0)->filename) +
 #define FILE_BM         0x0040  /* BM only,	in announce */
 #define FILE_PETITION   0x0040  /* for petition, in non-announce */
 #define FILE_LEGACY_ANONYMOUS 0x0080 /* deprecated: legacy anonymous file */
-/* BBS: multi.anon_uid of an anonymous post is PERSON_TAG | the person ID
- * of its author, never shown; old ones hold the usernum (anon_post_author()). */
 #define FILE_SUSPICIOUS 0x0100    /* marked as suspicious */
 
-/* TODO multi.money is a mess.
- * please help verify and finish these.
- */
-/* modes to invalid multi.money */
 #define INVALIDMONEY_MODES (FILE_DIGEST | FILE_PETITION)
 
 
