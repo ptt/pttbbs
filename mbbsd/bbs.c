@@ -1275,9 +1275,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
 
     // also drop for anonymos/bid posts
     if (ifuseanony) {
-        postfile.filemode |= FILE_ANONYMOUS;
-        // The person, never shown.
-        postfile.multi.anon_uid = (int)(PERSON_TAG | currutmp->person_id);
+        postfile.multi.money = 0;
     }
     else
     {

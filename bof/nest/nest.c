@@ -492,15 +492,13 @@ nest_create_post(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (has_bh && (bh.brdattr & BRD_ANONYMOUS) &&
         (bh.brdattr & BRD_DEFAULTANONYMOUS) && actor && actor->name &&
         strcasecmp(author, actor->name) == 0) {
-        author = "Anonymous";
-        filemode |= FILE_ANONYMOUS;
+        author = "Anonymous.";
     }
-    author_uid = (filemode & FILE_ANONYMOUS) ||
-        (actor && actor->name && strcasecmp(author, actor->name) == 0) ?
+    author_uid = (actor && actor->name && strcasecmp(author, actor->name) == 0) ?
         uid(actor) : 0;
     // The owner of system posts (e.g. "[...]") is Big5 on a Big5 BBS.
     MB_TO_SERVICE(author, author_svc, sizeof(author_svc));
-    money = (filemode & (FILE_ANONYMOUS | FILE_PETITION)) ?
+    money = (!author_uid || (filemode & FILE_PETITION)) ?
         0 : fh->multi.money;
     // The site signature, kept apart from the content by nest.svc.
     if (markdown && !sig_from && actor)
