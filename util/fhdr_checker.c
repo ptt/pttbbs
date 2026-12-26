@@ -79,6 +79,9 @@ typedef struct {
     uint64_t need_clear_reserved;
     uint64_t cleared_reserved;
     uint64_t reserved_long;     /* the name runs into reserved */
+    /* --clear-bad-money: records with money < 0 or > VALID_POST_MONEY */
+    uint64_t need_clear_money;
+    uint64_t cleared_money;
     /* Records with bad names left alone, as a file has that name. */
     uint64_t bad_name_file_exists;
     /* --prune-missing: announce and mail records without their file */
@@ -96,7 +99,6 @@ typedef struct {
     /* multi */
     uint64_t money_records, money_bucket[MB_COUNT];
     extreme_t money_max, money_min;
-    uint64_t petition_records;
     /* title */
     uint64_t title_len[TITLE_SIZE + 1];   /* [TITLE_SIZE]: no NUL */
     uint64_t title_invalid, title_ctrl, title_cut_big5;
@@ -162,6 +164,7 @@ static int opt_include_backup = 0;
 static int opt_rename = 0;
 static int opt_prune_missing = 0;
 static int opt_clear_reserved = 0;
+static int opt_clear_bad_money = 0;
 static char opt_bbshome[MAX_SCAN_PATH] = "";
 
 /* --rename: the current .DIR's directory and the names its records use or
@@ -215,6 +218,9 @@ static void print_usage(const char *progname)
     printf("                            filename, which older binaries read as the end of the\n");
     printf("                            name), nothing else; writes with -r. A name running\n");
     printf("                            into reserved is reported: rename it with --rename.\n");
+    printf("      --clear-bad-money   Only zero fileheader_t.money when < 0, > VALID_POST_MONEY,\n");
+    printf("                            != 0 on FILE_PETITION, or on FILE_LEGACY_ANONYMOUS\n");
+    printf("                            (also clearing FILE_LEGACY_ANONYMOUS; writes with -r).\n");
     printf("      --boards            Scan only boards/ directory\n");
     printf("      --mail, --home      Scan only home/ (mailboxes) directory\n");
     printf("      --man, --announce   Scan only man/ and man/boards/ directory\n");
@@ -313,7 +319,6 @@ static void merge_fields(section_stats_t *d, const section_stats_t *s)
         d->money_max = s->money_max;
     if (s->money_min.value < d->money_min.value)
         d->money_min = s->money_min;
-    d->petition_records += s->petition_records;
     for (int i = 0; i <= TITLE_SIZE; i++)
         d->title_len[i] += s->title_len[i];
     d->title_invalid += s->title_invalid;
@@ -340,6 +345,8 @@ static void merge_stats(section_stats_t *dst, const section_stats_t *src)
     dst->need_clear_reserved += src->need_clear_reserved;
     dst->cleared_reserved += src->cleared_reserved;
     dst->reserved_long += src->reserved_long;
+    dst->need_clear_money += src->need_clear_money;
+    dst->cleared_money += src->cleared_money;
     dst->need_shorten += src->need_shorten;
     dst->shortened += src->shortened;
     dst->shorten_aid_changed += src->shorten_aid_changed;
@@ -616,20 +623,15 @@ static int big5_cut(const unsigned char *t, int len)
     return 0;
 }
 
-/* multi and title; announce: 0x0040 is FILE_BM there, not FILE_PETITION. */
-static void check_fields(const fileheader_t *fh, int announce,
+/* money and title; FILE_PETITION no longer stores limits in money. */
+static void check_fields(const fileheader_t *fh, int announce GCC_UNUSED,
                          const char *path, int idx, section_stats_t *s)
 {
-    int32_t multi;
-    memcpy(&multi, &fh->money, sizeof(multi));
-    if (!announce && (fh->filemode & FILE_PETITION)) {
-        s->petition_records++;
-    } else {
-        s->money_records++;
-        s->money_bucket[money_bucket(multi)]++;
-        keep_max(&s->money_max, multi, path, idx);
-        keep_min(&s->money_min, multi, path, idx);
-    }
+    int32_t money = fh->money;
+    s->money_records++;
+    s->money_bucket[money_bucket(money)]++;
+    keep_max(&s->money_max, money, path, idx);
+    keep_min(&s->money_min, money, path, idx);
 
     const unsigned char *t = (const unsigned char *)fh->title;
     int len = (int)strnlen(fh->title, TITLE_SIZE);
@@ -814,6 +816,34 @@ static void process_record(fileheader_t *fh, const char *dir_path, int rec_idx,
         if (dirty && len <= FNLEN && opt_verbose)
             printf("[%s] %s #%d: '%s'\n", opt_repair ? "CLEARED-RESERVED" :
                    "NEED-CLEAR-RESERVED", dir_path, rec_idx, orig_escaped);
+        goto record_stats;
+    }
+
+    // --clear-bad-money does only this; other problems are left alone.
+    if (opt_clear_bad_money) {
+        int legacy_anon = (fh->filemode & FILE_LEGACY_ANONYMOUS) != 0;
+        int32_t bad = fh->money < 0 || fh->money > VALID_POST_MONEY ||
+                      (!cur_announce && (fh->filemode & FILE_PETITION) && fh->money != 0) ||
+                      legacy_anon;
+        if (bad && opt_repair) {
+            int32_t old = fh->money;
+            fh->money = 0;
+            fh->filemode &= ~FILE_LEGACY_ANONYMOUS;
+            if (pwrite(fd, fh, sizeof(*fh), record_offset) != (ssize_t)sizeof(*fh))
+                fprintf(stderr, "[ERROR] Clearing money failed at %s #%d: %s\n",
+                        dir_path, rec_idx, strerror(errno));
+            else {
+                stats->cleared_money++;
+                if (opt_verbose)
+                    printf("[CLEARED-MONEY] %s #%d: '%s' (%d -> 0)\n",
+                           dir_path, rec_idx, orig_escaped, old);
+            }
+        } else if (bad) {
+            stats->need_clear_money++;
+            if (opt_verbose)
+                printf("[NEED-CLEAR-MONEY] %s #%d: '%s' (money=%d)\n",
+                       dir_path, rec_idx, orig_escaped, fh->money);
+        }
         goto record_stats;
     }
 
@@ -1418,6 +1448,16 @@ static void print_summary_table(const section_stats_t *boards,
             printf("  NOTE: Rename those first (--rename -r), then clear.\n\n");
     }
 
+    if (opt_clear_bad_money) {
+        printf("Money (--clear-bad-money, < 0, > VALID_POST_MONEY %d, or FILE_PETITION):\n",
+               VALID_POST_MONEY);
+        printf("  %-28s %14s\n\n", opt_repair ? "Cleared:" : "To clear:",
+               fmt_num(opt_repair ? overall->cleared_money :
+                       overall->need_clear_money, b1));
+        if (!opt_repair && overall->need_clear_money)
+            printf("  NOTE: Run with -r to clear them.\n\n");
+    }
+
     if (overall->bad_name_file_exists > 0)
         printf("Bad names left alone as a file has them ([MANUAL]): %s\n\n",
                fmt_num(overall->bad_name_file_exists, b1));
@@ -1617,17 +1657,17 @@ static void print_fields_report(const section_stats_t *const sec[], int nsec,
     const section_stats_t *all = sec[nsec - 1];
     char b[32];
 
-    if (!all->money_records && !all->petition_records)
+    if (!all->money_records)
         return;
 
     printf("\n================================================================================\n");
-    printf("                       fileheader_t.multi AND title\n");
+    printf("                       fileheader_t.money AND title\n");
     printf("================================================================================\n");
     if (all->fields_only_records)
         printf("Including %s records only counted here (mailbox caches, gem.svc, stdin).\n\n",
                fmt_num(all->fields_only_records, b));
 
-    printf("%-22s", "multi as money");
+    printf("%-22s", "money");
     for (int k = 0; k < nsec; k++)
         printf(" %11s", names[k]);
     printf("\n");
@@ -1641,8 +1681,6 @@ static void print_fields_report(const section_stats_t *const sec[], int nsec,
     }
     print_extreme("max", &all->money_max, INT64_MIN);
     print_extreme("min", &all->money_min, INT64_MAX);
-    printf("Petitions (old limits in multi, skipped): %s\n",
-           fmt_num(all->petition_records, b));
 
     printf("\ntitle[%d] (TTLEN %d): %s invalid: ", TITLE_SIZE, TTLEN,
            fmt_num(all->title_invalid, b));
@@ -1722,6 +1760,7 @@ int main(int argc, char **argv)
         {"rename",         no_argument,       0, 1006},
         {"prune-missing",  no_argument,       0, 1007},
         {"clear-reserved", no_argument,       0, 1008},
+        {"clear-bad-money", no_argument,      0, 1010},
         {"verbose",        no_argument,       0, 'v'},
         {"quiet",          no_argument,       0, 'q'},
         {"all",            no_argument,       0, 'a'},
@@ -1768,6 +1807,9 @@ int main(int argc, char **argv)
             break;
         case 1008:
             opt_clear_reserved = 1;
+            break;
+        case 1010:
+            opt_clear_bad_money = 1;
             break;
         case 'v':
             opt_verbose = 1;
@@ -1941,7 +1983,8 @@ int main(int argc, char **argv)
 
     if (overall_stats.count_gt_threshold > 0 ||
         overall_stats.need_repair_renamed > 0 ||
-        overall_stats.need_repair_trailing > 0)
+        overall_stats.need_repair_trailing > 0 ||
+        overall_stats.need_clear_money > 0)
         return 1;
     return 0;
 }
