@@ -63,6 +63,9 @@ commands:
                        account in old .PASSWDS (newest first); -n: count
   verifications <userid>
                        how the account verified itself (method time key)
+  regform-history [userid | -n limit]
+                       regform audit log (RegFormEvent) for one user or
+                       the whole site (default limit 200, 0 = all)
   backup [name]        Pebble checkpoint of core/ (and legacy_slots) under
                        db/person.db/backup/
   daily-backup [flags] [name]
@@ -116,6 +119,27 @@ func main() {
 		out, err = c.call("METRICS\n", 30*time.Second)
 	case "stats":
 		out, err = c.call("STATS\n", 5*time.Second)
+	case "import-register-log":
+		if len(args) != 2 {
+			usage()
+		}
+		err = importRegisterLog(c, args[1])
+	case "regform-history":
+		if len(args) == 1 {
+			out, err = c.call("REGFORM_HISTORY_ALL 200\n", 30*time.Second)
+		} else if len(args) == 3 && args[1] == "-n" {
+			out, err = c.call(fmt.Sprintf("REGFORM_HISTORY_ALL %s\n", args[2]), 30*time.Second)
+		} else if len(args) == 2 {
+			if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
+				if string(out) == "0" {
+					err = errors.New("no such account")
+				} else {
+					out, err = c.call(fmt.Sprintf("REGFORM_HISTORY %s\n", out), 5*time.Second)
+				}
+			}
+		} else {
+			usage()
+		}
 	case "get":
 		if len(args) != 2 {
 			usage()
