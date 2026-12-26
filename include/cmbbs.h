@@ -410,6 +410,26 @@ int  person_svc_account(uint32_t person_id, userec_t *u);
 void person_svc_set_timeout_ms(int ms);
 /* 0 if person.svc answers. */
 int  person_svc_ping(void);
+/* Registration forms (PERM_ACCEPTED manual review) kept by person.svc. */
+int  person_svc_regform_submit(uint32_t person_id, const char *realname,
+                               const char *career, const char *address,
+                               const char *email, const char *lasthost);
+int  person_svc_regform_count(void);
+int  person_svc_regform_pending(uint32_t person_id);
+typedef struct {
+    uint32_t app_id;
+    uint32_t person_id;
+    char     realname[64];
+    char     career[128];
+    char     address[168];
+    char     email[EMAILSZ + 1];
+    char     lasthost[IPV4LEN + 1];
+} person_regform_t;
+int  person_svc_regform_get(uint32_t person_id, person_regform_t *out);
+int  person_svc_regform_get_any(uint32_t person_id, person_regform_t *out);
+int  person_svc_regform_approve(uint32_t app_id, uint32_t admin_id,
+                                int approve, const char *deny_reason);
+int  person_svc_regform_list_ids(char userids[][IDLEN + 1], int max);
 /* For programs that act on accounts: exits unless the person SHM is built
  * and person.svc answers, as attach_SHM() exits without SHM; then "not
  * found" means the account is gone, not that person.svc is down. */

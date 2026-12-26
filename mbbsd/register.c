@@ -1107,8 +1107,10 @@ create_regform_request()
     fprintf(fn, "----\n");
     fclose(fn);
 
-    // regform2 must update request list
-    file_append_entry(FN_REQLIST, cuser.userid);
+    // Submit to person.svc queue (shared with web gateway).
+    if (person_svc_regform_submit(cuser.person_id, cuser.realname, cuser.career,
+                                  cuser.address, cuser.email, cuser.lasthost) < 0)
+        return 0;
 
     // save justify information
     pwcuRegSetTemporaryJustify("<Manual>");
@@ -1440,7 +1442,9 @@ u_manual_verification(void)
 
 
     // TODO REGFORM 2 checks 2 parts.
-    i = file_find_entry(FN_REQLIST, cuser.userid);
+    i = person_svc_regform_pending(cuser.person_id);
+    if (i <= 0)
+        i = file_find_entry(FN_REQLIST, cuser.userid);
 
     if (i > 0)
     {
@@ -1656,7 +1660,10 @@ change_contact_email(bool skip_same_email_check)
 typedef struct {
     userec_t	u;	// user record
     char	online;
-
+    uint32_t	app_id;	// person.svc registration form ID (0: legacy file)
+    char	realname[64];
+    char	career[128];
+    char	address[168];
 } RegformEntry;
 
 // regform format utilities
@@ -1665,9 +1672,9 @@ static int
 print_regform_entry(const RegformEntry *pre, FILE *fp, int close)
 {
     fprintf(fp, "uid: %s\n",	pre->u.userid);
-    fprintf(fp, "name: %s\n",	pre->u.realname);
-    fprintf(fp, "career: %s\n", pre->u.career);
-    fprintf(fp, "addr: %s\n",	pre->u.address);
+    fprintf(fp, "name: %s\n",	pre->realname[0] ? pre->realname : pre->u.realname);
+    fprintf(fp, "career: %s\n", pre->career[0] ? pre->career : pre->u.career);
+    fprintf(fp, "addr: %s\n",	pre->address[0] ? pre->address : pre->u.address);
     fprintf(fp, "lasthost: %s\n", pre->u.lasthost);
     if (close)
 	fprintf(fp, "----\n");
@@ -1683,11 +1690,11 @@ concat_regform_entry_localized(const RegformEntry *pre, char *result, int maxlen
     int len = strlen(result);
     snprintf(result + len, maxlen - len, "使用者ID: %s\n", pre->u.userid);
     len = strlen(result);
-    snprintf(result + len, maxlen - len, "真實姓名: %s\n", pre->u.realname);
+    snprintf(result + len, maxlen - len, "真實姓名: %s\n", pre->realname[0] ? pre->realname : pre->u.realname);
     len = strlen(result);
-    snprintf(result + len, maxlen - len, "職業學校: %s\n", pre->u.career);
+    snprintf(result + len, maxlen - len, "職業學校: %s\n", pre->career[0] ? pre->career : pre->u.career);
     len = strlen(result);
-    snprintf(result + len, maxlen - len, "目前住址: %s\n", pre->u.address);
+    snprintf(result + len, maxlen - len, "目前住址: %s\n", pre->address[0] ? pre->address : pre->u.address);
     len = strlen(result);
     snprintf(result + len, maxlen - len, "上站位置: %s\n", pre->u.lasthost);
     len = strlen(result);
@@ -1732,6 +1739,9 @@ static void regform_concat_reasons(const char *reason, char *result, int maxlen)
 
 int regform_estimate_queuesize()
 {
+    int n = person_svc_regform_count();
+    if (n >= 0)
+        return n;
     return dashs(FN_REQLIST) / IDLEN;
 }
 
@@ -2067,10 +2077,22 @@ regfrm_load(const char *userid, RegformEntry *pre)
     if (unum < 1)
 	return 0;
 
-    // check if regform exists.
-    sethomefile(fn, userid, FN_REGFORM);
-    if (!dashf(fn))
-	return 0;
+    // Load pending form from person.svc first (supports full DB lengths).
+    person_regform_t rf;
+    if (person_svc_regform_get(pre->u.person_id, &rf) > 0) {
+        pre->app_id = rf.app_id;
+        STRLCPY(pre->realname, rf.realname);
+        STRLCPY(pre->career, rf.career);
+        STRLCPY(pre->address, rf.address);
+    } else {
+        // Fallback to legacy regform file.
+        sethomefile(fn, userid, FN_REGFORM);
+        if (!dashf(fn))
+            return 0;
+        STRLCPY(pre->realname, pre->u.realname);
+        STRLCPY(pre->career, pre->u.career);
+        STRLCPY(pre->address, pre->u.address);
+    }
 
 #ifndef DBG_DRYRUN
     // check if user is already registered
@@ -2112,7 +2134,12 @@ regfrm_trylock(const char *userid)
     int fd = 0;
     char fn[PATHLEN];
     sethomefile(fn, userid, FN_REGFORM);
-    if (!dashf(fn)) return 0;
+    if (!dashf(fn)) {
+        userec_t u;
+        if (getuser(userid, &u) > 0 && person_svc_regform_pending(u.person_id) > 0)
+            return open("/dev/null", O_RDONLY);
+        return 0;
+    }
     fd = open(fn, O_RDONLY);
     if (fd < 0) return 0;
     if (flock(fd, LOCK_EX|LOCK_NB) == 0)
@@ -2150,6 +2177,10 @@ regfrm_accept(RegformEntry *pre, int priority)
     // build justify string
     SNPRINTF(justify, "[%s] %s", cuser.userid, Cdate4(&now));
 
+    // Notify person.svc queue (writes full DB fields + PERM_ACCEPTED).
+    if (pre->app_id)
+        person_svc_regform_approve(pre->app_id, cuser.person_id, 1, "");
+
     // call handler
     regform_accept(pre->u.userid, justify);
 
@@ -2185,6 +2216,10 @@ regfrm_reject(RegformEntry *pre, const char *reason, int priority)
 
     sethomefile(fn, pre->u.userid, FN_REGFORM);
 
+    // Notify person.svc queue.
+    if (pre->app_id)
+        person_svc_regform_approve(pre->app_id, cuser.person_id, 0, reason);
+
     // call handler
     regform_reject(pre->u.userid, reason, pre);
 
@@ -2206,14 +2241,21 @@ regfrm_reject(RegformEntry *pre, const char *reason, int priority)
 FILE *
 regq_init_pull()
 {
-    FILE *fp = tmpfile(), *src =NULL;
+    FILE *fp = tmpfile(), *src = NULL;
+    char ids[100][IDLEN + 1];
     char buf[STRLEN];
+    int n, i;
     if (!fp) return NULL;
-    src = fopen(FN_REQLIST, "rt");
-    if (!src) { fclose(fp); return NULL; }
-    while (fgets(buf, sizeof(buf), src))
-	fputs(buf, fp);
-    fclose(src);
+    n = person_svc_regform_list_ids(ids, 100);
+    for (i = 0; i < n; i++)
+        fprintf(fp, "%s\n", ids[i]);
+    if (n <= 0) {
+        src = fopen(FN_REQLIST, "rt");
+        if (!src) { fclose(fp); return NULL; }
+        while (fgets(buf, sizeof(buf), src))
+            fputs(buf, fp);
+        fclose(src);
+    }
     rewind(fp);
     return fp;
 }
@@ -2242,6 +2284,35 @@ regq_end_pull(FILE *fp)
     return 1;
 }
 
+static void
+reg_print_wrapped(const char *label, const char *src)
+{
+    int width = (t_columns > 20 ? t_columns : 80) - 7;
+    const char *s = src ? src : "";
+    int first = 1;
+    do {
+        int len = 0, cols = 0;
+        while (s[len] && cols < width) {
+            if ((unsigned char)s[len] >= 0x80 && s[len + 1]) {
+                if (cols + 2 > width)
+                    break;
+                len += 2;
+                cols += 2;
+            } else {
+                len++;
+                cols++;
+            }
+        }
+        if (first) {
+            prints("%s: %.*s\n", label, len, s);
+            first = 0;
+        } else {
+            prints("      %.*s\n", len, s);
+        }
+        s += len;
+    } while (*s);
+}
+
 // UI part
 int
 ui_display_regform_single(
@@ -2259,15 +2330,19 @@ ui_display_regform_single(
 	prints(ANSI_COLOR(1;32)
 		"--------------- 這是第 %2d 份註冊單 -----------------------"
 		ANSI_RESET "\n", tid);
-	prints("  %-12s: %s %s\n",	"帳號", pre->u.userid,
+	prints("%s: %s %s\n",	"帳號", pre->u.userid,
 		(xuser->userlevel & PERM_NEED_APPROVAL) ?
 		ANSI_COLOR(1;31) "  [T:強制人工審核]" ANSI_RESET:
 		"");
-	prints("0.%-12s: %s%s\n",	"真實姓名", pre->u.realname,
-		xuser->uflag & UF_FOREIGN ? " (外籍)" :
-		"");
-	prints("1.%-12s: %s\n",	"服務單位", pre->u.career);
-	prints("2.%-12s: %s\n",	"目前住址", pre->u.address);
+	{
+	    char nbuf[sizeof(pre->realname) + 16];
+	    snprintf(nbuf, sizeof(nbuf), "%s%s",
+		    pre->realname[0] ? pre->realname : pre->u.realname,
+		    (xuser->uflag & UF_FOREIGN) ? " (外籍)" : "");
+	    reg_print_wrapped("姓名", nbuf);
+	}
+	reg_print_wrapped("學職", pre->career[0] ? pre->career : pre->u.career);
+	reg_print_wrapped("住址", pre->address[0] ? pre->address : pre->u.address);
 
 	move(b_lines, 0);
 	outs("是否核准此申請單(Y/N/Q/Del/Skip)？[S] ");
@@ -2613,6 +2688,34 @@ prompt_regform_ui(void)
     vs_cmd_bar(VS_FOOTER, "註冊審核", layers);
 }
 
+static const char *
+regpage_trim(const char *src, char *buf, size_t bufsz, size_t max_cols)
+{
+    size_t i = 0, cols = 0;
+    if (!src) return "";
+    if (strlen(src) <= max_cols) return src;
+    size_t limit = max_cols > 2 ? max_cols - 2 : max_cols;
+    while (src[i] && cols < limit && i + 2 < bufsz) {
+        if ((unsigned char)src[i] >= 0x80 && src[i + 1]) {
+            if (cols + 2 > limit) break;
+            buf[i] = src[i];
+            buf[i + 1] = src[i + 1];
+            i += 2;
+            cols += 2;
+        } else {
+            buf[i] = src[i];
+            i++;
+            cols++;
+        }
+    }
+    if (src[i] && i + 2 < bufsz) {
+        buf[i++] = '.';
+        buf[i++] = '.';
+    }
+    buf[i] = '\0';
+    return buf;
+}
+
 static void
 regform_draw_page(const RegformEntry forms[], const char ans[],
                   const char rejects[][REASON_SIZE], int cforms,
@@ -2634,13 +2737,13 @@ regform_draw_page(const RegformEntry forms[], const char ans[],
 
         prints(ANSI_COLOR(1;31) "%19s "
                ANSI_COLOR(1;32) "%-40s" ANSI_RESET "\n",
-               forms[i].u.realname, forms[i].u.career);
+               regpage_trim(forms[i].realname[0] ? forms[i].realname : forms[i].u.realname, (char[32]){0}, 32, 19), regpage_trim(forms[i].career[0] ? forms[i].career : forms[i].u.career, (char[64]){0}, 64, 39));
 
         move(i * 2 + 1, 0);
         prints("    %s ", (forms[i].u.userlevel & PERM_NEED_APPROVAL) ?
                           ANSI_COLOR(1;31) "T" ANSI_RESET : " ");
         prints("%-50s" ANSI_COLOR(0;33) "%s" ANSI_RESET "\n",
-               forms[i].u.address, forms[i].u.lasthost);
+               regpage_trim(forms[i].address[0] ? forms[i].address : forms[i].u.address, (char[64]){0}, 64, 49), forms[i].u.lasthost);
 
         if (ans[i] != 0 &&
             !(forms[i].u.userlevel & PERM_ACCEPTED)
@@ -2740,13 +2843,13 @@ regform2_validate_page(int dryrun)
 
 	    prints( ANSI_COLOR(1;31) "%19s "
 		    ANSI_COLOR(1;32) "%-40s" ANSI_RESET"\n",
-		    forms[i].u.realname, forms[i].u.career);
+		    regpage_trim(forms[i].realname[0] ? forms[i].realname : forms[i].u.realname, (char[32]){0}, 32, 19), regpage_trim(forms[i].career[0] ? forms[i].career : forms[i].u.career, (char[64]){0}, 64, 39));
 
 	    move(i*2+1, 0);
 	    prints("    %s ", (forms[i].u.userlevel & PERM_NEED_APPROVAL) ?
                               ANSI_COLOR(1;31) "T" ANSI_RESET : " ");
             prints("%-50s" ANSI_COLOR(0;33) "%s" ANSI_RESET "\n",
-                   forms[i].u.address, forms[i].u.lasthost);
+                   regpage_trim(forms[i].address[0] ? forms[i].address : forms[i].u.address, (char[64]){0}, 64, 49), forms[i].u.lasthost);
 
 	    cforms++, tid ++;
 	}
@@ -2895,12 +2998,11 @@ m_register(void)
     char            ans[4];
     char            genbuf[200];
 
-    if (dashs(FN_REQLIST) <= 0) {
+    fn = regq_init_pull();
+    if (!fn) {
 	vmsg("目前沒有待審核的註冊認證申請單");
 	return REDRAW_FOOTER;
     }
-    fn = fopen(FN_REQLIST, "r");
-    assert(fn);
 
     vs_hdr("審核註冊認證申請單");
     y = 2;

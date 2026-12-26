@@ -1087,6 +1087,233 @@ person_svc_ping(void)
     return call("PING\n", NULL, 0, NULL) < 0 ? -1 : 0;
 }
 
+static size_t
+append_json_str(char *dst, size_t cap, size_t pos, const char *src)
+{
+    char utf8[512];
+    const char *s = src ? src : "";
+    size_t slen = strlen(s);
+    if (slen > 120)
+        slen = 120;
+    STORAGE_TO_SERVICE_N(s, slen, utf8, sizeof(utf8));
+    if (pos + 2 < cap)
+        dst[pos++] = '"';
+    for (const unsigned char *p = (const unsigned char *)utf8; *p && pos + 6 < cap; p++) {
+        if (*p == '"' || *p == '\\') {
+            dst[pos++] = '\\';
+            dst[pos++] = (char)*p;
+        } else if (*p < 0x20) {
+            pos += (size_t)snprintf(dst + pos, cap - pos, "\\u%04x", *p);
+        } else {
+            dst[pos++] = (char)*p;
+        }
+    }
+    if (pos + 2 < cap)
+        dst[pos++] = '"';
+    dst[pos] = '\0';
+    return pos;
+}
+
+int
+person_svc_regform_submit(uint32_t person_id, const char *realname,
+                          const char *career, const char *address,
+                          const char *email, const char *lasthost)
+{
+    char hdr[64], payload[2048];
+    size_t pos = 0;
+
+    if (!person_id) {
+        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        return -1;
+    }
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, "{\"bbs_realname\":");
+    pos = append_json_str(payload, sizeof(payload), pos, realname);
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_career\":");
+    pos = append_json_str(payload, sizeof(payload), pos, career);
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_address\":");
+    pos = append_json_str(payload, sizeof(payload), pos, address);
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_email\":");
+    pos = append_json_str(payload, sizeof(payload), pos, email);
+    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_lasthost\":");
+    pos = append_json_str(payload, sizeof(payload), pos, lasthost);
+    if (pos + 2 < sizeof(payload)) {
+        payload[pos++] = '}';
+        payload[pos] = '\0';
+    }
+    snprintf(hdr, sizeof(hdr), "REGFORM_SUBMIT %u %zu\n", person_id, pos);
+    return call(hdr, payload, pos, NULL) < 0 ? -1 : 0;
+}
+
+int
+person_svc_regform_count(void)
+{
+    char *out = NULL;
+    int n;
+
+    if (call("REGFORM_COUNT\n", NULL, 0, &out) < 0)
+        return -1;
+    n = atoi(out);
+    free(out);
+    return n;
+}
+
+int
+person_svc_regform_pending(uint32_t person_id)
+{
+    char hdr[64], *out = NULL;
+    int pending;
+
+    if (!person_id)
+        return 0;
+    snprintf(hdr, sizeof(hdr), "REGFORM_GET %u\n", person_id);
+    if (call(hdr, NULL, 0, &out) < 0) {
+        if (strcmp(last_error, "couldnt_find_registration_application") == 0)
+            return 0;
+        return -1;
+    }
+    pending = (strstr(out, "\"status\":\"pending\"") != NULL);
+    free(out);
+    return pending;
+}
+
+static void
+json_copy_str(const char *json, const char *key, char *dst, size_t dstsz)
+{
+    char pat[64], utf8[512];
+    size_t klen, i = 0;
+
+    if (!dst || dstsz == 0)
+        return;
+    dst[0] = '\0';
+    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    const char *p = strstr(json, pat);
+    if (!p)
+        return;
+    p += strlen(pat);
+    while (*p && *p != '"' && i + 1 < sizeof(utf8)) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            utf8[i++] = *p++;
+        } else {
+            utf8[i++] = *p++;
+        }
+    }
+    utf8[i] = '\0';
+    klen = i;
+#if defined(MB_IS_UTF8) && MB_IS_UTF8
+    (void)klen;
+    strlcpy(dst, utf8, dstsz);
+#else
+    utf8_to_big5_n(utf8, klen, dst, dstsz);
+#endif
+}
+
+static uint32_t
+json_get_u32(const char *json, const char *key)
+{
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(json, pat);
+    if (!p)
+        return 0;
+    return (uint32_t)strtoul(p + strlen(pat), NULL, 10);
+}
+
+static int
+regform_get_internal(uint32_t person_id, person_regform_t *out, int pending_only)
+{
+    char hdr[64], *buf = NULL;
+    int ok;
+
+    if (out)
+        memset(out, 0, sizeof(*out));
+    if (!person_id || !out)
+        return 0;
+    snprintf(hdr, sizeof(hdr), "REGFORM_GET %u\n", person_id);
+    if (call(hdr, NULL, 0, &buf) < 0) {
+        if (strcmp(last_error, "couldnt_find_registration_application") == 0)
+            return 0;
+        return -1;
+    }
+    ok = pending_only ? (strstr(buf, "\"status\":\"pending\"") != NULL) : 1;
+    if (ok) {
+        out->app_id = json_get_u32(buf, "id");
+        out->person_id = json_get_u32(buf, "person_id");
+        json_copy_str(buf, "bbs_realname", out->realname, sizeof(out->realname));
+        json_copy_str(buf, "bbs_career", out->career, sizeof(out->career));
+        json_copy_str(buf, "bbs_address", out->address, sizeof(out->address));
+        json_copy_str(buf, "bbs_email", out->email, sizeof(out->email));
+        json_copy_str(buf, "bbs_lasthost", out->lasthost, sizeof(out->lasthost));
+    }
+    free(buf);
+    return ok;
+}
+
+int
+person_svc_regform_get(uint32_t person_id, person_regform_t *out)
+{
+    return regform_get_internal(person_id, out, 1);
+}
+
+int
+person_svc_regform_get_any(uint32_t person_id, person_regform_t *out)
+{
+    return regform_get_internal(person_id, out, 0);
+}
+
+int
+person_svc_regform_approve(uint32_t app_id, uint32_t admin_id,
+                           int approve, const char *deny_reason)
+{
+    char hdr[96], utf8[512];
+    const char *src = deny_reason ? deny_reason : "";
+    size_t slen = strlen(src), len;
+
+    if (!app_id || !admin_id)
+        return -1;
+    if (slen > 180)
+        slen = 180;
+    STORAGE_TO_SERVICE_N(src, slen, utf8, sizeof(utf8));
+    len = strlen(utf8);
+    snprintf(hdr, sizeof(hdr), "REGFORM_APPROVE %u %u %d %zu\n",
+             app_id, admin_id, approve ? 1 : 0, len);
+    return call(hdr, utf8, len, NULL) < 0 ? -1 : 0;
+}
+
+int
+person_svc_regform_list_ids(char userids[][IDLEN + 1], int max)
+{
+    char hdr[64], *buf = NULL;
+    int n = 0;
+
+    if (max <= 0 || !userids)
+        return 0;
+    if (max > 100)
+        max = 100;
+    snprintf(hdr, sizeof(hdr), "REGFORM_LIST 1 %d\n", max);
+    if (call(hdr, NULL, 0, &buf) < 0)
+        return -1;
+    const char *p = buf;
+    while (p && n < max) {
+        const char *k = strstr(p, "\"username\":\"");
+        if (!k)
+            break;
+        k += 12;
+        const char *q = strchr(k, '"');
+        if (!q)
+            break;
+        size_t len = (size_t)(q - k);
+        if (len > 0 && len <= IDLEN) {
+            memcpy(userids[n], k, len);
+            userids[n][len] = '\0';
+            n++;
+        }
+        p = q + 1;
+    }
+    free(buf);
+    return n;
+}
+
 void
 require_person_svc(void)
 {
