@@ -23,7 +23,6 @@ CPROG_WITH_UTIL := \
 	timecap_buildref showuser	\
 	redir		setrole 	update_online \
 	rpt_perm	rpt_email	rpt_brdlimit	\
-	addadmin	\
 	munin		useractive_munin	manscan	\
 	fhdr_checker	\
 	check_moderators	showboard	pollreport	\

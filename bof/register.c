@@ -24,7 +24,7 @@ bof_bbs_check_new_name(const char *name, int *too_near)
     if (too_near)
         *too_near = 0;
     // SYSOP is for the mails of the system; admins are made by
-    // util/addadmin.
+    // person.ctl enable-sysop.
     if (!name || !is_validuserid(name) ||
         strcasecmp(name, STR_REGNEW) == 0 ||
         strcasecmp(name, STR_GUEST) == 0 || strcasecmp(name, BN_SYSOP) == 0)

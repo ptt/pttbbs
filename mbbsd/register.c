@@ -121,7 +121,7 @@ bad_user_id(const char *userid)
     if (strcasecmp(userid, STR_GUEST) == 0)
 	return 1;
 #endif
-    /* Reserved for system mails; admins are made with util/addadmin. */
+    /* Reserved for system mails; admins are made with person.ctl enable-sysop. */
     if (strcasecmp(userid, str_sysop) == 0)
 	return 1;
     return 0;

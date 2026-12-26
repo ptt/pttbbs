@@ -45,7 +45,7 @@
 #define PERM_ADMIN      (PERM_ACCOUNTS | PERM_BOARDS | PERM_SYSOP | \
                          PERM_GROUP_OP | PERM_GROUP_LEAD | PERM_MANAGER)
 #define PERM_LOGINCLOAK (PERM_SYSOP | PERM_ACCOUNTS)
-/* A site admin (Lemmy's local_user.admin), see util/addadmin.c. */
+/* A site admin (Lemmy's local_user.admin), see person.ctl enable-sysop. */
 #define PERM_SITE_ADMIN (PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST | \
                          PERM_ACCEPTED | PERM_MAILLIMIT | PERM_CLOAK |     \
                          PERM_SEECLOAK | PERM_XEMPT | PERM_SYSOPHIDE |    \

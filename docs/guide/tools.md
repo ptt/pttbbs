@@ -66,10 +66,10 @@ bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
    各種 cache；`listpid`、`listbrd`、`hotboard`、`usermode`、`showstat` 看 shm 裡的
    資料；`showglobal`、`setglobal` 看或改 `GLOBALVAR[]`。
 
-## addadmin
+## person.ctl enable-sysop
 
-`bin/addadmin <帳號>` 把一個帳號設為站長（站長、看板、帳號、聊天室總管等權限），
-`bin/addadmin -r <帳號>` 取消。對方重新登入後生效。新站註冊好第一個帳號後用它開站長；
+`bin/person.ctl enable-sysop <帳號>` 把一個帳號設為站長（站長、看板、帳號、聊天室總管等權限），
+`bin/person.ctl enable-sysop -r <帳號>` 取消。對方重新登入後生效。新站註冊好第一個帳號後用它開站長；
 `SYSOP` 保留給系統信件，不能註冊也不能登入。
 
 ## Makefile 參數

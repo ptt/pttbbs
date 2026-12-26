@@ -100,6 +100,12 @@ static unsigned int p_totp_perms(void) {
     return PERM_SYSOP | PERM_ACCOUNTS | PERM_BOARDS | PERM_BBSADM |
            PERM_POLICE_MAN | PERM_ACCTREG;
 }
+static unsigned int p_perm_site_admin(void) { return PERM_SITE_ADMIN; }
+static unsigned int p_perm_admin_only(void) { return PERM_ADMIN_ONLY; }
+static unsigned int p_perm_accept_set(void) {
+    return PERM_DEFAULT | PERM_ACCEPTED | PERM_POST;
+}
+static unsigned int p_perm_need_approval(void) { return PERM_NEED_APPROVAL; }
 
 // The .otpauth of userid, field by field (p_totp_*), and written back.
 static int p_load_totp(const char *userid, user_2fa_t *t) {
@@ -132,11 +138,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	"pttbbs/bbs"
+	"pttbbs/big5uao"
 	"pttbbs/person/store"
 )
 
@@ -189,7 +197,11 @@ var (
 	offOver18    = int(C.p_off_over_18())
 	offUAVersion = int(C.p_off_ua_version())
 	// TOTPPerms are the userlevels that must have 2FA to log in on the web.
-	TOTPPerms      = uint32(C.p_totp_perms())
+	TOTPPerms        = uint32(C.p_totp_perms())
+	PermSiteAdmin    = uint32(C.p_perm_site_admin())
+	PermAdminOnly    = uint32(C.p_perm_admin_only())
+	PermAcceptSet    = uint32(C.p_perm_accept_set())
+	PermNeedApproval = uint32(C.p_perm_need_approval())
 	ErrNoSHM       = errors.New("no SHM of the BBS")
 	ErrRecordSize  = errors.New("bad userec_t size")
 	ErrOtpauth     = errors.New("cannot write .otpauth")
@@ -225,6 +237,69 @@ func regFields(r *store.Registration) [5]*store.Text {
 func MatchID(rec []byte, id uint32) bool {
 	return len(rec) == RecordSize && rec[offUserID] != 0 &&
 		binary.LittleEndian.Uint32(rec[offPersonID:]) == id
+}
+
+// UserSpec describes a new account to encode into a userec_t record.
+type UserSpec struct {
+	UserID       string `json:"userid"`
+	Email        string `json:"email"`
+	Nickname     string `json:"nickname"`
+	Realname     string `json:"realname"`
+	Address      string `json:"address"`
+	Career       string `json:"career"`
+	Justify      string `json:"justify"`
+	Userlevel    uint32 `json:"userlevel"`
+	Role         uint32 `json:"role"`
+	PasswordHash string `json:"password_hash"`
+	FirstLogin   int64  `json:"first_login"`
+	Over18       uint8  `json:"over_18"`
+	Money        int32  `json:"money"`
+}
+
+// BuildRecord encodes spec into a userec_t record (memory encoding) for REGISTER.
+func BuildRecord(spec UserSpec) ([]byte, error) {
+	if spec.UserID == "" || len(spec.UserID) > idLen || strings.IndexByte(spec.UserID, 0) >= 0 {
+		return nil, fmt.Errorf("invalid userid %q", spec.UserID)
+	}
+	if spec.FirstLogin < 0 || spec.FirstLogin > 0xffffffff {
+		return nil, fmt.Errorf("invalid first_login %d", spec.FirstLogin)
+	}
+	first := spec.FirstLogin
+	if first == 0 {
+		first = time.Now().Unix()
+	}
+	rec := make([]byte, RecordSize)
+	le := binary.LittleEndian
+	copy(rec[offUserID:offUserID+idLen], spec.UserID)
+	le.PutUint32(rec[offFirstlogin:], uint32(first))
+	le.PutUint32(rec[offUserlevel:], spec.Userlevel)
+	le.PutUint32(rec[offRole:], spec.Role)
+	le.PutUint32(rec[offMoney:], uint32(spec.Money))
+	rec[offOver18] = spec.Over18
+
+	putText := func(off, n int, s string) {
+		if s == "" {
+			return
+		}
+		copy(rec[off:off+n-1], cutBig5(big5uao.Encode(s), n-1))
+	}
+	putRaw := func(off, n int, s string) {
+		if s == "" {
+			return
+		}
+		copy(rec[off:off+n-1], s)
+	}
+	putRaw(regText[0][0], regText[0][1], spec.Email)
+	putText(regText[1][0], regText[1][1], spec.Justify)
+	putText(regText[2][0], regText[2][1], spec.Realname)
+	putText(regText[3][0], regText[3][1], spec.Address)
+	putText(regText[4][0], regText[4][1], spec.Career)
+	putText(offNickname[0], offNickname[1], spec.Nickname)
+	if spec.PasswordHash != "" {
+		putRaw(offPwFhash, lenPwFhash, spec.PasswordHash)
+		putRaw(offPwBhash, lenPwBhash, spec.PasswordHash)
+	}
+	return rec, nil
 }
 
 // Parse reads the fields of rec, a userec_t.

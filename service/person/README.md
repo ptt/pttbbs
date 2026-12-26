@@ -180,7 +180,7 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   (`PERMS`, `bof_bbs_set_perms()`), so that two changes at a time do
   not undo each other as rewriting a record read before did: pwcu,
   tickets, registration forms, moderators, the editor of admins,
-  `check_moderators`, `check_inactive_bm`, `addadmin`.
+  `check_moderators`, `check_inactive_bm`.
 - So is the registration: email (Lemmy's `local_user.email`) and the
   BBS-only justify, real name, address, career and user agreement
   version (`'r'`, `SET_REGISTRATION`, `bof_bbs_set_registration()`),

@@ -85,7 +85,7 @@ telnet localhost 3000
 註冊一個帳號，再把它設為站長，重新登入後生效：
 
 ```sh
-bin/addadmin <您的帳號>                # 取消站長：bin/addadmin -r <帳號>
+bin/person.ctl enable-sysop <您的帳號> # 取消站長：bin/person.ctl enable-sysop -r <帳號>
 ```
 
 `shmctl init` 出現 `[shm open error]`、`[shm ftruncate error]` 或 `[shm mmap error]`

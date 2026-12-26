@@ -20,6 +20,7 @@ import (
 
 	"pttbbs/person/client"
 	"pttbbs/person/daemon"
+	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
 	"pttbbs/register/disposable"
 	"pttbbs/svcctl"
@@ -37,6 +38,11 @@ commands:
   stats                command counts and latencies since last daily log
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
+  create-user [file|-] creates a user from a JSON spec (default: stdin)
+                       and prints its person ID
+  enable-sysop [-r] <userid>
+                       makes userid a site admin (-r: removes admin perms)
+  accept-user <userid> grants registration perms (ACCEPTED, POST, defaults)
   history <userid>     who had userid when, why deleted, the emails, and
                        the approval (never accepted, accepted, or accepted
                        once and revoked)
@@ -125,6 +131,39 @@ func main() {
 			} else {
 				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
 			}
+		}
+	case "create-user":
+		if len(args) > 2 {
+			usage()
+		}
+		path := "-"
+		if len(args) == 2 {
+			path = args[1]
+		}
+		out, err = c.createUser(path)
+	case "enable-sysop":
+		added, rest := true, args[1:]
+		if len(rest) > 0 && rest[0] == "-r" {
+			added, rest = false, rest[1:]
+		}
+		if len(rest) != 1 || strings.HasPrefix(rest[0], "-") {
+			usage()
+		}
+		set, clr, why := passwd.PermSiteAdmin, uint32(0), "person.ctl enable-sysop"
+		msg := "now"
+		if !added {
+			set, clr, why = 0, passwd.PermAdminOnly, "person.ctl enable-sysop -r"
+			msg = "no longer"
+		}
+		if err = c.changePerms(rest[0], set, clr, why); err == nil {
+			out = fmt.Appendf(nil, "%s is %s a site admin (on the next login)", rest[0], msg)
+		}
+	case "accept-user":
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+			usage()
+		}
+		if err = c.changePerms(args[1], passwd.PermAcceptSet, passwd.PermNeedApproval, "person.ctl accept-user"); err == nil {
+			out = fmt.Appendf(nil, "%s is now accepted (on the next login)", args[1])
 		}
 	case "clear-disposable-emails":
 		dry, rest := false, args[1:]
@@ -432,6 +471,51 @@ func (c ctlClient) emailUsers(email string) ([]byte, error) {
 		out = []byte("never verified\n")
 	}
 	return out, nil
+}
+
+// createUser reads a JSON user spec from path ("-" for stdin) and creates
+// the account via person.svc REGISTER.
+func (c ctlClient) createUser(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var spec struct {
+		passwd.UserSpec
+		IP string `json:"ip"`
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return nil, err
+	}
+	rec, err := passwd.BuildRecord(spec.UserSpec)
+	if err != nil {
+		return nil, err
+	}
+	cmd := "REGISTER"
+	if spec.IP != "" {
+		return c.call(fmt.Sprintf("%s %d %s\n%s", cmd, len(rec), spec.IP, rec), 30*time.Second)
+	}
+	return c.callPayload(cmd, rec)
+}
+
+// changePerms updates userlevel bits of userid via person.svc PERMS.
+func (c ctlClient) changePerms(userid string, set, clr uint32, why string) error {
+	id, err := c.call(fmt.Sprintf("BY_NAME %s\n", userid), 5*time.Second)
+	if err != nil {
+		return err
+	}
+	if string(id) == "0" {
+		return errors.New("no such account")
+	}
+	reqID := fmt.Sprintf("person.ctl-%d-%d", os.Getpid(), time.Now().UnixNano())
+	_, err = c.call(fmt.Sprintf("PERMS %s %d %d %s %d\n%s", id, set, clr, reqID, len(why), why), 5*time.Second)
+	return err
 }
 
 // callPayload sends cmd with payload, as "<cmd> <n>\n" + payload.

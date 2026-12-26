@@ -746,7 +746,7 @@ load_current_user(const char *uid)
 #ifdef LOCAL_LOGIN_MOD
 	LOCAL_LOGIN_MOD();
 #endif
-	/* Reserved for system mails; admins are made with util/addadmin. */
+	/* Reserved for system mails; admins are made with person.ctl enable-sysop. */
 	if (strcasecmp(str_sysop, cuser.userid) == 0)
 	    exit(0);
 	/* 早該有 home 了, 不知道為何有的帳號會沒有, 被砍掉了? */
