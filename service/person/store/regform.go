@@ -9,6 +9,7 @@ package store
 //	'F' person_id(u32 BE)            -> latest RegForm of the account (JSON)
 //	'G' app_id(u32 BE)               -> person_id(u32 BE)
 //	'Q' submitted_at(u64) app_id(u32)-> person_id(u32 BE): pending queue
+//	'h' person_id time(u64) seq(u32) -> RegFormEvent (JSON), kept for good
 //
 // Submitting replaces any previous pending entry in 'Q'. Approving or denying
 // updates 'F' and removes the entry from 'Q'.
@@ -58,7 +59,7 @@ var regFormHistSeq atomic.Uint32
 // RegFormEvent is an audit entry replacing register.log / regform.log.
 type RegFormEvent struct {
 	Time       int64  `json:"time"`
-	Action     string `json:"action"` // submit | approve | deny | import
+	Action     string `json:"action"` // submit | approve | deny | delete | import
 	AppID      uint32 `json:"app_id,omitempty"`
 	AdminID    uint32 `json:"admin_id,omitempty"`
 	Realname   string `json:"bbs_realname,omitempty"`
@@ -118,15 +119,91 @@ func (s *Store) ScanRegFormHistory(fn func(personID uint32, e RegFormEvent) bool
 	return it.Error()
 }
 
-// ImportRegFormEvent appends a historical event imported from register.log.
-func (s *Store) ImportRegFormEvent(id uint32, e RegFormEvent) error {
-	if e.Action == "" {
-		e.Action = "import"
+// What came of an event to import.
+const (
+	RegFormEventAdded   = "added"
+	RegFormEventUpdated = "updated"
+	RegFormEventDup     = "dup"
+	RegFormEventSkipped = "skipped"
+)
+
+// ImportRegFormEvent keeps an event of register.log. One imported before with
+// less in it is updated. One from before the account was made (at since) was
+// of another person with that name: it is not kept, and dropped if it was.
+func (s *Store) ImportRegFormEvent(id uint32, e RegFormEvent, since int64) (string, error) {
+	const slack = 5 // seconds between the log and our own event of a review
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	foreign := e.Time < since
+	b := s.db.NewBatch()
+	defer b.Close()
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: u64(idKey('h', id), uint64(max(e.Time-slack, 0))),
+		UpperBound: u64(idKey('h', id), uint64(e.Time+slack+1)),
+	})
+	if err != nil {
+		return "", err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		var o RegFormEvent
+		if json.Unmarshal(it.Value(), &o) != nil ||
+			o.Realname != e.Realname || o.Career != e.Career || o.Address != e.Address {
+			continue
+		}
+		if o.AppID != 0 { // our own
+			if o.Action == e.Action && !foreign {
+				return RegFormEventDup, nil
+			}
+			continue
+		}
+		if o.Time != e.Time {
+			continue
+		}
+		k := append([]byte(nil), it.Key()...)
+		if foreign {
+			b.Delete(k, nil)
+			return RegFormEventSkipped, b.Commit(pebble.NoSync)
+		}
+		if o == e {
+			return RegFormEventDup, nil
+		}
+		if o.Action == "import" || (o.Action == e.Action && o.AdminID == 0) {
+			v, _ := json.Marshal(e)
+			b.Set(k, v, nil)
+			return RegFormEventUpdated, b.Commit(pebble.NoSync)
+		}
+	}
+	if err := it.Error(); err != nil {
+		return "", err
+	}
+	if foreign {
+		return RegFormEventSkipped, nil
+	}
+	s.putRegFormEvent(b, id, e)
+	return RegFormEventAdded, b.Commit(pebble.NoSync)
+}
+
+// DropRegForm drops the pending form of person id, if any: by an admin, or
+// (0) as the account was accepted some other way.
+func (s *Store) DropRegForm(id, adminID uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rf RegForm
+	ok, err := getJSON(s.db, idKey('F', id), &rf)
+	if err != nil || !ok || rf.Status != RegFormPending {
+		return err
 	}
 	b := s.db.NewBatch()
 	defer b.Close()
-	s.putRegFormEvent(b, id, e)
-	return b.Commit(pebble.NoSync)
+	b.Delete(regFormQueueKey(rf.SubmittedAt, rf.ID), nil)
+	b.Delete(idKey('F', id), nil)
+	b.Delete(idKey('G', rf.ID), nil)
+	s.putRegFormEvent(b, id, RegFormEvent{
+		Time: s.now().Unix(), Action: "delete", AppID: rf.ID, AdminID: adminID,
+		Realname: rf.Realname, Career: rf.Career, Address: rf.Address, Lasthost: rf.Lasthost,
+	})
+	return b.Commit(pebble.Sync)
 }
 
 func regFormQueueKey(submittedAt int64, appID uint32) []byte {

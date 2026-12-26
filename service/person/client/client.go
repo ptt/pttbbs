@@ -415,3 +415,26 @@ func (c *Client) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 	}
 	return &rf, nil
 }
+
+// VerifiedByEmail is VMETHOD_EMAIL of mbbsd.
+const VerifiedByEmail = 1
+
+// SetVerification records that person id verified key by method, now.
+func (c *Client) SetVerification(id int64, method int, key string) error {
+	_, err := c.Call(fmt.Sprintf("VERIFY_SET %d %d 0 %d", id, method, len(key)), []byte(key))
+	return err
+}
+
+// FirstAccepted is when the account of person id was first accepted, even if
+// that was taken back; 0: never.
+func (c *Client) FirstAccepted(id int64) (int64, error) {
+	out, err := c.Call(fmt.Sprintf("REG_HISTORY %d", id), nil)
+	if err != nil {
+		return 0, err
+	}
+	var h struct {
+		FirstAccepted int64 `json:"bbs_first_accepted"`
+	}
+	err = json.Unmarshal(out, &h)
+	return h.FirstAccepted, err
+}

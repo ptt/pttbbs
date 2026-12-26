@@ -155,7 +155,7 @@ func (s *Server) RegHistory(id uint32) ([]byte, error) {
 }
 
 // ReadApprovals reads the log of the registration forms reviewed
-// (FN_ID_RECORD: "uid:", "Date:" and "Approved:" lines): the latest
+// (FN_REGISTER_LOG: "uid:", "Date:" and "Approved:" lines): the latest
 // approval of each lower-cased userid (none if no file).
 func ReadApprovals(path string) (map[string]int64, error) {
 	out := map[string]int64{}

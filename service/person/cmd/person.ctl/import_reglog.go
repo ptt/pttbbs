@@ -16,7 +16,8 @@ import (
 )
 
 type importRegLogEntry struct {
-	Username string `json:"username"`
+	Username  string `json:"username"`
+	AdminName string `json:"admin_name,omitempty"`
 	store.RegFormEvent
 }
 
@@ -31,12 +32,10 @@ func importRegisterLog(c ctlClient, path string) error {
 
 	const batchSize = 200
 	var (
-		uid      string
-		ev       store.RegFormEvent
-		batch    []importRegLogEntry
-		imported int
-		dups     int
-		skipped  int
+		uid, by string
+		ev      store.RegFormEvent
+		batch   []importRegLogEntry
+		total   = map[string]int{}
 	)
 	sendBatch := func() error {
 		if len(batch) == 0 {
@@ -51,17 +50,13 @@ func importRegisterLog(c ctlClient, path string) error {
 		if err != nil {
 			return err
 		}
-		var res struct {
-			Imported int `json:"imported"`
-			Dups     int `json:"dups"`
-			Skipped  int `json:"skipped"`
-		}
+		var res map[string]int
 		if err := json.Unmarshal(resp, &res); err != nil {
 			return err
 		}
-		imported += res.Imported
-		dups += res.Dups
-		skipped += res.Skipped
+		for k, n := range res {
+			total[k] += n
+		}
 		batch = batch[:0]
 		return nil
 	}
@@ -70,14 +65,10 @@ func importRegisterLog(c ctlClient, path string) error {
 			return nil
 		}
 		if ev.Action == "" {
-			if ev.DenyReason != "" {
-				ev.Action = "deny"
-			} else {
-				ev.Action = "import"
-			}
+			ev.Action = "import"
 		}
-		batch = append(batch, importRegLogEntry{Username: uid, RegFormEvent: ev})
-		uid = ""
+		batch = append(batch, importRegLogEntry{Username: uid, AdminName: by, RegFormEvent: ev})
+		uid, by = "", ""
 		ev = store.RegFormEvent{}
 		if len(batch) >= batchSize {
 			return sendBatch()
@@ -109,8 +100,14 @@ func importRegisterLog(c ctlClient, path string) error {
 					ev.Time = t.Unix()
 				}
 			}
-		case "Approved":
+		case "Approved": // admin -> userid
 			ev.Action = "approve"
+			by, _, _ = strings.Cut(v, " ")
+		case "Rejected": // admin -> userid [reason]
+			ev.Action = "deny"
+			by, _, _ = strings.Cut(v, " ")
+			_, reason, _ := strings.Cut(v, " [")
+			ev.DenyReason = strings.TrimSuffix(reason, "]")
 		case "name":
 			ev.Realname = v
 		case "career":
@@ -121,8 +118,6 @@ func importRegisterLog(c ctlClient, path string) error {
 			ev.Email = v
 		case "lasthost":
 			ev.Lasthost = v
-		case "reason":
-			ev.DenyReason = v
 		}
 	}
 	if err := flush(); err != nil {
@@ -134,6 +129,7 @@ func importRegisterLog(c ctlClient, path string) error {
 	if err := sc.Err(); err != nil {
 		return err
 	}
-	fmt.Printf("imported %d entries (%d dup, %d skipped)\n", imported, dups, skipped)
+	fmt.Printf("%d added, %d updated, %d there already, %d skipped (no such account, or of an earlier one of that name)\n",
+		total["added"], total["updated"], total["dup"], total["skipped"])
 	return nil
 }

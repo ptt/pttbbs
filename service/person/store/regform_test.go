@@ -93,3 +93,56 @@ func TestRegFormLifecycle(t *testing.T) {
 		t.Fatalf("all = %+v err=%v", all, err)
 	}
 }
+
+func TestImportRegFormEvent(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	imp := func(e RegFormEvent, since int64, want string) {
+		t.Helper()
+		if got, err := s.ImportRegFormEvent(9, e, since); err != nil || got != want {
+			t.Fatalf("import %+v = %q %v, want %q", e, got, err, want)
+		}
+	}
+	old := RegFormEvent{Time: 5000000000, Action: "import", Realname: "a"}
+	deny := RegFormEvent{Time: 5000000000, Action: "deny", AdminID: 3, DenyReason: "why", Realname: "a"}
+	imp(old, 1, RegFormEventAdded)
+	imp(deny, 1, RegFormEventUpdated)
+	imp(deny, 1, RegFormEventDup)
+	h, _ := s.RegFormHistory(9)
+	if len(h) != 1 || h[0] != deny {
+		t.Fatalf("history = %+v", h)
+	}
+	// Of an earlier account of that name.
+	imp(deny, 5000000001, RegFormEventSkipped)
+	imp(deny, 5000000001, RegFormEventSkipped)
+	if h, _ = s.RegFormHistory(9); len(h) != 0 {
+		t.Fatalf("history = %+v", h)
+	}
+}
+
+func TestDropRegForm(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.DropRegForm(9, 1); err != nil {
+		t.Fatal(err)
+	}
+	rf, err := s.SubmitRegForm(9, RegForm{Realname: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropRegForm(9, 1); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.CountPendingRegForms(); n != 0 {
+		t.Fatalf("%d pending", n)
+	}
+	if _, err := s.DecideRegForm(rf.ID, 1, true, "", ""); err != ErrRegFormNotFound {
+		t.Fatalf("decide = %v", err)
+	}
+}

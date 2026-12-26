@@ -430,6 +430,11 @@ func (s *Server) ChangeRegistration(id uint32, c *store.RegistrationChange, why 
 	if before != after {
 		s.notifyAuthChanged(id, "registration")
 	}
+	if c.Set&store.PermAccepted != 0 {
+		if err := s.store.DropRegForm(id, 0); err != nil {
+			log.Printf("[person.svc] form of #%d: %v", id, err)
+		}
+	}
 	return before, after, nil
 }
 

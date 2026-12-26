@@ -491,7 +491,7 @@ func (s *Server) handle(conn net.Conn) {
 	}()
 
 	switch f[0] {
-	case "REGFORM_SUBMIT", "REGFORM_GET", "REGFORM_HISTORY", "REGFORM_HISTORY_ALL", "IMPORT_REGFORM_EVENTS", "REGFORM_COUNT", "REGFORM_LIST", "REGFORM_APPROVE":
+	case "REGFORM_SUBMIT", "REGFORM_GET", "REGFORM_HISTORY", "REGFORM_HISTORY_ALL", "IMPORT_REGFORM_EVENTS", "REGFORM_DELETE", "REGFORM_COUNT", "REGFORM_LIST", "REGFORM_APPROVE":
 		s.handleRegForm(f[0], f, r, fail, func(b []byte) { reply(w, b) }, func(msg string) { replyErr(w, msg) })
 		return
 	case "PING":

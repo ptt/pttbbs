@@ -83,7 +83,8 @@ func (s *Server) regFormView(rf *store.RegForm) RegFormView {
 			v.NumPosts = c.NumPosts
 		}
 		if e := string(f.Registration.Email); store.NormalizeEmail(e) != "" {
-			if v.Email == "" {
+			// Of a decided form, the one it had then.
+			if v.Email == "" || rf.Status == store.RegFormPending {
 				v.Email = e
 			}
 			if users, err := s.store.EmailUsers(e); err == nil {
@@ -296,7 +297,7 @@ func (s *Server) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 		realname := truncateBig5(rf.Realname, recRealnameLen)
 		career := truncateBig5(rf.Career, recCareerLen)
 		address := truncateBig5(rf.Address, recAddressLen)
-		justify := store.Text(fmt.Sprintf("<Manual>: %s by %s", time.Now().Format("2006/01/02"), adminName))
+		justify := store.Text(fmt.Sprintf("[%s] %s", adminName, time.Now().Format("01/02/2006 15:04:05 Mon")))
 		c := &store.RegistrationChange{
 			Realname: &realname,
 			Career:   &career,
@@ -318,72 +319,38 @@ func (s *Server) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 	return &v, nil
 }
 
-// ImportRegFormEventInput is one parsed register.log entry sent online.
+// ImportRegFormEventInput is an entry of register.log.
 type ImportRegFormEventInput struct {
-	Username string `json:"username"`
+	Username  string `json:"username"`
+	AdminName string `json:"admin_name,omitempty"`
 	store.RegFormEvent
 }
 
-// ImportRegFormEvents appends parsed register.log entries online,
-// deduplicating by (person_id, time, action, realname, career, address).
-func (s *Server) ImportRegFormEvents(entries []ImportRegFormEventInput) (imported, dups, skipped int, err error) {
-	type dedupKey struct {
-		Time     int64
-		Action   string
-		Realname string
-		Career   string
-		Address  string
-	}
-	makeKey := func(e store.RegFormEvent) dedupKey {
-		return dedupKey{
-			Time:     e.Time,
-			Action:   e.Action,
-			Realname: e.Realname,
-			Career:   e.Career,
-			Address:  e.Address,
-		}
-	}
-	seenByPID := map[uint32]map[dedupKey]struct{}{}
+// ImportRegFormEvents keeps entries of register.log, and counts what came of
+// them (store.RegFormEvent*). It may be run again.
+func (s *Server) ImportRegFormEvents(entries []ImportRegFormEventInput) (map[string]int, error) {
+	n := map[string]int{}
 	for _, in := range entries {
-		if in.Username == "" {
-			skipped++
+		id, err := s.store.ByName(in.Username)
+		if err != nil {
+			return n, err
+		}
+		f, err := s.accountRec(id)
+		if err != nil { // no such account now
+			n[store.RegFormEventSkipped]++
 			continue
 		}
-		pid, err := s.store.ByName(in.Username)
-		if err != nil || pid == 0 {
-			skipped++
-			continue
+		e := in.RegFormEvent
+		if in.AdminName != "" {
+			e.AdminID, _ = s.store.ByName(in.AdminName)
 		}
-		ev := in.RegFormEvent
-		if ev.Action == "" {
-			if ev.DenyReason != "" {
-				ev.Action = "deny"
-			} else {
-				ev.Action = "import"
-			}
+		how, err := s.store.ImportRegFormEvent(id, e, int64(f.Firstlogin))
+		if err != nil {
+			return n, err
 		}
-		seen, ok := seenByPID[pid]
-		if !ok {
-			seen = map[dedupKey]struct{}{}
-			if existing, err := s.store.RegFormHistory(pid); err == nil {
-				for _, e := range existing {
-					seen[makeKey(e)] = struct{}{}
-				}
-			}
-			seenByPID[pid] = seen
-		}
-		dk := makeKey(ev)
-		if _, dup := seen[dk]; dup {
-			dups++
-			continue
-		}
-		if err := s.store.ImportRegFormEvent(pid, ev); err != nil {
-			return imported, dups, skipped, err
-		}
-		seen[dk] = struct{}{}
-		imported++
+		n[how]++
 	}
-	return imported, dups, skipped, nil
+	return n, nil
 }
 
 func (s *Server) handleRegForm(cmd string, f []string, r interface{ Read([]byte) (int, error) }, fail func(string, error), replyFn func([]byte), errFn func(string)) bool {
@@ -536,17 +503,30 @@ func (s *Server) handleRegForm(cmd string, f []string, r interface{ Read([]byte)
 			errFn("bad_request")
 			return true
 		}
-		imported, dups, skipped, err := s.ImportRegFormEvents(entries)
+		n2, err := s.ImportRegFormEvents(entries)
 		if err != nil {
 			fail(cmd, err)
 			return true
 		}
-		b, _ := json.Marshal(struct {
-			Imported int `json:"imported"`
-			Dups     int `json:"dups"`
-			Skipped  int `json:"skipped"`
-		}{Imported: imported, Dups: dups, Skipped: skipped})
+		b, _ := json.Marshal(n2)
 		replyFn(b)
+		return true
+	case "REGFORM_DELETE":
+		if len(f) != 3 {
+			errFn("bad_request")
+			return true
+		}
+		id, ok1 := parseU32(f[1])
+		adminID, ok2 := parseU32(f[2])
+		if !ok1 || !ok2 {
+			errFn("bad_request")
+			return true
+		}
+		if err := s.store.DropRegForm(id, adminID); err != nil {
+			fail(cmd, err)
+			return true
+		}
+		replyFn(nil)
 		return true
 	case "REGFORM_COUNT":
 		n, err := s.store.CountPendingRegForms()

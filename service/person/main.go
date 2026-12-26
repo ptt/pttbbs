@@ -75,7 +75,7 @@ func main() {
 	importForce := flag.Bool("import-force", false, "mark .PASSWDS imported even if some accounts could not be, or there is none (they are lost)")
 	importPrune := flag.Bool("import-prune", true, "leave out of the import the accounts the old site was about to expire that have no email, and unregistered ones (see UPDATING.md)")
 	pruneUnreg := flag.Int("import-prune-unreg-days", 30, "with -import-prune, accounts never registered kept since their last login")
-	regLog := flag.String("import-register-log", "", "the log of registration forms reviewed (FN_ID_RECORD; default: $BBSHOME/register.log), telling the accounts imported that registered once")
+	regLog := flag.String("import-register-log", "", "the log of registration forms reviewed (FN_REGISTER_LOG; default: $BBSHOME/register.log), telling the accounts imported that registered once")
 	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
 
 	if *bbsHome == "" {

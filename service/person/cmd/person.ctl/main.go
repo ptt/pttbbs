@@ -63,6 +63,9 @@ commands:
                        account in old .PASSWDS (newest first); -n: count
   verifications <userid>
                        how the account verified itself (method time key)
+  import-register-log <file>
+                       imports register.log into the regform audit log;
+                       may be run again (updates what was imported)
   regform-history [userid | -n limit]
                        regform audit log (RegFormEvent) for one user or
                        the whole site (default limit 200, 0 = all)
