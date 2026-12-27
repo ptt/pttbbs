@@ -254,16 +254,16 @@ func TestServerLegacyPosts(t *testing.T) {
 	if p := get(3); !p.Deleted || p.Removed {
 		t.Errorf("post 3 deletion = %+v, want deleted by its creator", p.Deletion)
 	}
-	// An anonymous post is deleted by its real account, not by its
-	// nickname.
-	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(4) + " Anonymous. 0"); resp != "ERR no_post_edit_allowed" {
-		t.Errorf("DELETE_POST_FILE of an anonymous post by its nickname: %q", resp)
+	// Who wrote an old anonymous post is not known anymore: moderators
+	// remove it.
+	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(4) + " userA 0"); resp != "ERR no_post_edit_allowed" {
+		t.Errorf("DELETE_POST_FILE of an old anonymous post: %q", resp)
 	}
-	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(4) + " userA 0"); !strings.HasPrefix(resp, "OK") {
-		t.Errorf("DELETE_POST_FILE of an anonymous post by its author: %q", resp)
+	if resp, _ := ipc("REMOVE_POST_FILE Legacy " + post(4) + " sysop 1"); !strings.HasPrefix(resp, "OK") {
+		t.Errorf("REMOVE_POST_FILE of an old anonymous post: %q", resp)
 	}
-	if p := get(4); !p.Deleted || p.Removed {
-		t.Errorf("post 4 deletion = %+v, want deleted by its creator", p.Deletion)
+	if p := get(4); !p.Removed {
+		t.Errorf("post 4 deletion = %+v, want removed", p.Deletion)
 	}
 
 	// RECOVER_POST_FILE of a post deleted before the switch imports it

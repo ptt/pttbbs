@@ -30,6 +30,7 @@ import (
 var sqlIndexes = []string{
 	"idx_posts_comm_id", "idx_posts_comm_del", "idx_posts_comm_file", "idx_posts_creator", "idx_posts_parent_id",
 	"idx_posts_comm_bottom", "idx_posts_comm_created", "idx_posts_comm_score", "idx_posts_comm_comments", "idx_posts_comm_active",
+	"idx_posts_created", "idx_posts_newid",
 	"idx_crossposts_source", "idx_crossposts_target", "idx_bbs_crosspost_origins_source",
 }
 
