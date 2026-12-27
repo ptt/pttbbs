@@ -59,13 +59,17 @@ func DecodeSGR66(buf []byte) string {
 		}
 
 		if j >= length {
-			// Incomplete DBCS byte at end of buffer
-			out.WriteByte(hi)
-			i++
-			continue
+			break // a dangling lead byte
 		}
 
 		lo := buf[j]
+		if lo < 0x40 {
+			// Not a trail byte: keep it, it may be a newline.
+			out.WriteByte('?')
+			prevWasSGR = false
+			i++
+			continue
+		}
 		if sgrCount > 0 {
 			// Merge split SGR sequences into SGR 66
 			outBytes := out.Bytes()
@@ -96,8 +100,7 @@ func DecodeSGR66(buf []byte) string {
 			n := utf8.EncodeRune(utf8Buf[:], rune(u))
 			out.Write(utf8Buf[:n])
 		} else {
-			out.WriteByte(hi)
-			out.WriteByte(lo)
+			out.WriteByte('?')
 		}
 
 		prevWasSGR = false

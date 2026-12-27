@@ -46,6 +46,22 @@ func TestMergeSGR66(t *testing.T) {
 	}
 }
 
+// As big5_sgr66_to_utf8_n().
+func TestDecodeSGR66Bad(t *testing.T) {
+	for in, want := range map[string]string{
+		"\xa4\nb":           "?\nb",
+		"\xd0;\xa4\xa4":     "?;中",
+		"\xa4\x1b[31m;":     "?\x1b[31m;",
+		"\x1b[1m\xa4\x1b[K": "\x1b[1m?\x1b[K",
+		"a\xa4":             "a",
+		"a\xa4\x1b[m":       "a",
+	} {
+		if got := DecodeSGR66([]byte(in)); got != want {
+			t.Errorf("DecodeSGR66(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestIsBig5UAOAndEncodeLossy(t *testing.T) {
 	for in, want := range map[string]bool{
 		"\xa4\xa4":          true,
