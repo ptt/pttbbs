@@ -124,6 +124,13 @@ int do_post(int edflags, const edit_quote_t *quote);
 int delete_post_forms(int ent, fileheader_t *fhdr, char *direct);
 int ReadSelect(void);
 int enter_digest_at(const char *name);
+int enter_archive_at(const char *name);
+bool in_archive(void);
+bool archive_agree(const fileheader_t *fhdr, const char *what, int rate);
+bool archive_charge(const fileheader_t *fhdr, const char *what, int rate,
+                    const char *title);
+void archive_refund(const fileheader_t *fhdr, const char *what, int rate,
+                    const char *title);
 int does_board_have_bm(const boardheader_t *bp);
 #define does_board_have_public_bm does_board_have_bm
 int do_limitedit(int ent, fileheader_t * fhdr, const char *direct);
@@ -839,7 +846,8 @@ typedef struct read_source_t {
     int (*get)(const char *direct, int recno, fileheader_t *fh, int *pfd);
     /* The pinned records shown after the list (positions); NULL: none. */
     int (*bottoms)(int32_t *recs);
-    /* Removes (or deletes) the tagged records. Returns a read mode. */
+    /* Removes (or deletes) the tagged records. Returns a read mode. NULL:
+     * there are no tags. */
     int (*prune_tags)(void);
 } read_source_t;
 extern const read_source_t board_read_source, mail_read_source;

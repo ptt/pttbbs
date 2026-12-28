@@ -116,6 +116,15 @@
 #define SAFE_ARTICLE_DELETE_NUSER (50)
 #endif
 
+/* What the site takes for a comment on an archived post, or for an edit of
+ * one or its comments, for each year of its age (0: not allowed). */
+#ifndef ARCHIVE_COMMENT_COST
+#define ARCHIVE_COMMENT_COST (5)
+#endif
+#ifndef ARCHIVE_EDIT_COST
+#define ARCHIVE_EDIT_COST (20)
+#endif
+
 /* Friends (userinfo_t.friend_online). */
 #define IRH 1   /* I reject him (effective: pure reject, excludes ISH). */
 #define HRM 2   /* He rejects me (effective: pure reject, excludes HSM). */

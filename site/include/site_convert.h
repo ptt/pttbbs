@@ -36,8 +36,6 @@ unsigned bof_post_export(fileheader_t *fh, const bof_post_t *p);
  * UTF-8 builds, without cutting long titles as those in memory are. */
 bof_post_t *bof_post_import_stored(bof_post_t *p, const fileheader_t *fh);
 unsigned bof_post_export_stored(fileheader_t *fh, const bof_post_t *p);
-/* Only filename and numeric/mode fields, without decoding title/owner/date. */
-bof_post_t *bof_post_import_meta(bof_post_t *p, const fileheader_t *fh);
 
 /* fh as a const bof_post_t * for a call of bof, until the end of the block;
  * NULL if fh is. */
