@@ -2,7 +2,7 @@
 
 By default the files of the boards are all there is: `boards/<c>/<name>/.DIR`
 and the article files (`M.*`). With `CONFIG_NEST`, BoF (`bof/`,
-`bof/include/bof.h`) uses its nest.svc backend (`service/nest`): nest.svc keeps
+`bof/include/bof.h`) uses its nest.svc backend (`bof/service/nest`): nest.svc keeps
 the posts, comments and votes, and the files of the boards become **its
 cache**. The board headers (`.BRD`) stay a file, and BoF tells nest.svc of
 every header it writes, so nest.svc mirrors them.
@@ -14,7 +14,7 @@ render or `sync-dir` of nest.svc reverts it, or nest.svc never learns of it.
 
 ## Before you start
 
-1. Build and install nest.svc (`service/nest`) and `nest.ctl`, and make sure
+1. Build and install nest.svc (`bof/service/nest`) and `nest.ctl`, and make sure
    it runs: `nest.ctl ping`. It keeps its databases in `$BBSHOME/db/nest.db/`
    (`--datadir`, or `engine` in `etc/nest.svc.conf`, to put them
    elsewhere; see "Several disks" to spread them over several disks).
@@ -31,7 +31,7 @@ render or `sync-dir` of nest.svc reverts it, or nest.svc never learns of it.
 5. Move the mailboxes to mailbox.svc first: `CONFIG_NEST` always turns on
    `CONFIG_MAILBOX` (`include/config.h`). A site already on
    `CONFIG_MAILBOX` has nothing to do; else follow "mailbox" in
-   `UPDATING.md` (or `service/mailbox/RUNBOOK.md`) before step 9 below.
+   `UPDATING.md` (or `bof/service/mailbox/RUNBOOK.md`) before step 9 below.
 
 ## Several disks (shards)
 
@@ -132,7 +132,7 @@ partitions of the same physical disk; use `-dest` with another disk, or
    A single board: `nest.ctl import-board <board>`.
    The site signatures (origin, address and edit lines) are moved out of
    the bodies, as they are, into the metadata of the posts as they are
-   imported (see "Site signatures" in `service/nest/README.md`).
+   imported (see "Site signatures" in `bof/service/nest/README.md`).
 6. Import the modlog and the reports of every board (after the posts, so
    that reports find their posts): `nest.ctl import-moderation --all`.
    Each board is imported once; `modlog.audit` is the cache of the modlog
@@ -189,7 +189,7 @@ are comments and the list shows their score.
 
 | Tool | With nest.svc |
 |---|---|
-| `util/expire` | Purges expired posts through BoF (`bof_purge_posts`), as before. |
+| `util/expire` | Purges expired posts through BoF (`bof_purge_posts`), as before, but only of boards named on its command line. `nest.ctl archive-posts` keeps the lists short without deleting (see "The archive of a board" in `bof/service/nest/README.md`). |
 | `util/redir` | Purges the posts of a board through BoF. With `-e`, a post whose file is missing is kept if nest.svc still has it (the file is just not rendered yet). With `CONFIG_MAILBOX` it refuses mailboxes (`home/<c>/<id>`): use `mailbox.ctl search-mails -delete`. |
 | `util/buildir` | On a board directory, makes the list again from nest.svc (as `nest.ctl sync-dir <board> --rebuild`) instead of from the files. With `CONFIG_MAILBOX`, a mailbox (`home/<c>/<id>`) is made again from mailbox.svc (as `mailbox.ctl render <id>`). Other directories (gem areas in `man/`) as before. |
 | `util/buildir -o`, `util/mergedir` | Refuse to write their output into a board directory. To restore posts from a backup, import them into nest.svc (`nest.ctl import-board`) and run `nest.ctl sync-dir <board> --rebuild`. |
