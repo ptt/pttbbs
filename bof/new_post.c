@@ -83,7 +83,7 @@ copy_to(bof_role_t role, const char *owner, const bof_actor_t *actor,
     copy.name = title;
     copy.bbs_header = &fh;
     // It shows the original.
-    if (role == BOF_ROLE_ALL_POSTS) {
+    if (role == BOF_ROLE_ALL_POSTS || role == BOF_ROLE_NEW_PERSONS_POSTS) {
         copy.bbs_content_path = copy.body = NULL;
         copy.bbs_from = copy.bbs_url = NULL;
     }

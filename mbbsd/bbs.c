@@ -2303,10 +2303,11 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
     char bnbuf[BRDNAME_SIZE] = "";
 
     do {
-        char allpost_dir[PATHLEN];
+        char allpost_dir[PATHLEN], newid_dir[PATHLEN];
 
         setbdir(allpost_dir, BN_ALLPOST);
-        if (strcmp(direct, allpost_dir))
+        setbdir(newid_dir, BN_NEWIDPOST);
+        if (strcmp(direct, allpost_dir) && strcmp(direct, newid_dir))
             break;
         const char *t = fhdr->title;
         if (!*t || t[strlen(t) - 1] != ')')
@@ -2649,7 +2650,8 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
     // should we allow edit-title here?
     if (HasUserPerm(PERM_BOARDS))
         allow = 1;
-    else if (strcmp(BN_ALLPOST, currboard) == 0)
+    else if (strcmp(BN_ALLPOST, currboard) == 0 ||
+             strcmp(BN_NEWIDPOST, currboard) == 0)
         allow = 0;
     else if (CBRD_IS_BM())
 	allow = 1;
@@ -3952,8 +3954,9 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
     fileheader_t orig = *fhdr;
 
     // In case idiots do this in ALLPOST...
-    if (strcmp(bp->brdname, BN_ALLPOST) == 0) {
-        vmsgf("請至原看板隱藏。%s 會自動更新。", BN_ALLPOST);
+    if (strcmp(bp->brdname, BN_ALLPOST) == 0 ||
+        strcmp(bp->brdname, BN_NEWIDPOST) == 0) {
+        vmsgf("請至原看板隱藏。%s 會自動更新。", bp->brdname);
         return FULLUPDATE;
     }
 
