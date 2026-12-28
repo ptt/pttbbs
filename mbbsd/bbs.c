@@ -3317,8 +3317,6 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 {
     boardheader_t *bp;
     int vote = 0;
-    const char *reason = "權限不足";
-
     if (!fhdr || !fhdr->filename[0] || currbid <= 0)
 	return DONOTHING;
 
@@ -3331,23 +3329,29 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("本板未開放評分");
 	return FULLUPDATE;
     }
-    if (bof_bbs_is_hidden_mode(fhdr->filemode) || bof_bbs_is_locked_mode(fhdr->filemode)) {
-	vmsg("抱歉, 禁止評分");
-	return FULLUPDATE;
-    }
-    if (fhdr->filename[0] == '.' || fhdr->owner[0] == '-') {
-	vmsg("本文已刪除");
-	return FULLUPDATE;
-    }
-    if (!CheckPostPerm2(&reason)) {
-	vmsgf("無法評分: %s", reason);
-	return FULLUPDATE;
-    }
-
     char msg[STRLEN];
-    if (!IS_ENABLED(CONFIG_DEBUG) &&
-        get_board_restriction_reason(currbid, sizeof(msg), msg)) {
-	vmsgf("未達看板發文限制: %s", msg);
+    bof_denial_t why;
+    check_new_perm();
+    switch (user_can(BOF_CAN_CREATE_POST_LIKE, currbid, fhdr, &why)) {
+    case BOF_OK:
+	break;
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+	vmsg(MSG_ACCESS_DOWN);
+	return FULLUPDATE;
+    default:
+	if (why == BOF_DENIED_NO_COMMENTS)
+	    vmsg("抱歉, 禁止評分");
+	else if (why == BOF_DENIED_DELETED)
+	    vmsg("本文已刪除");
+	else if (restriction_reason(why, bp->post_limit_logins,
+				    bp->post_limit_badpost, sizeof(msg), msg)) {
+	    if (!IS_ENABLED(CONFIG_DEBUG)) {
+		vmsgf("未達看板發文限制: %s", msg);
+		return FULLUPDATE;
+	    }
+	    break;
+	} else
+	    vmsgf("無法評分: %s", denied_post_msg(currboard, why));
 	return FULLUPDATE;
     }
 

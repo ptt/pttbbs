@@ -4,6 +4,7 @@ create_post a95863a1e30f0023 banned_from_community/muted=18522 bbs_not_allowed/l
 edit_post e380887febf5ce25 no_post_edit_allowed/role=222112 ok/none=31328
 delete_post 8bb930c495efcf25 bbs_not_allowed/not_verified=15488 bbs_not_allowed/unpaid_ticket=5456 no_post_edit_allowed/role=222112 ok/none=10384
 create_comment aefd9da30c40b58e banned_from_community/muted=9039 bbs_not_allowed/level=4409 bbs_not_allowed/no_comments=44140 bbs_not_allowed/not_verified=16302 bbs_not_allowed/read_only=20820 bbs_not_allowed/restricted=1920 bbs_not_allowed/too_few_logins=3586 bbs_not_allowed/unpaid_ticket=1873 couldnt_find_community/no_community=4608 couldnt_find_post/deleted=62276 locked/no_comments=36864 ok/none=38564 unknown/muted=9039
+create_post_like f60b8ff377b8afd7 banned_from_community/muted=9702 bbs_not_allowed/level=4603 bbs_not_allowed/no_comments=36864 bbs_not_allowed/not_verified=17856 bbs_not_allowed/read_only=23040 bbs_not_allowed/restricted=1920 bbs_not_allowed/too_few_logins=3754 bbs_not_allowed/unpaid_ticket=2227 couldnt_find_community/no_community=4608 couldnt_find_post/deleted=63324 locked/no_comments=36864 ok/none=38976 unknown/muted=9702
 moderate_community 9cbb9d0b61c84669 not_a_moderator/role=127836 ok/none=125604
 edit_community 14422b06f270653d not_an_admin/role=101352 ok/none=152088
 create_community 21202e7a5af22245 not_an_admin/role=121440 ok/none=132000

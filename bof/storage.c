@@ -796,7 +796,7 @@ bof_create_post_like(const bof_actor_t *actor,
 {
     bof_post_like_response_t local = { 0 };
     GATE_POST(bof_create_post_like_t, post);
-    CHECK(actor, req->post.community, BOF_CAN_CREATE_COMMENT,
+    CHECK(actor, req->post.community, BOF_CAN_CREATE_POST_LIKE,
           req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;

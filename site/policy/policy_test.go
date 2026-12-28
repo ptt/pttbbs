@@ -232,6 +232,7 @@ func TestPosting(t *testing.T) {
 
 		{"user", comment, who(user), board(0, 0), world{}, ""},
 		{"no comments", comment, who(user), noComments(other), world{}, siteapi.DeniedNoComments},
+		{"no comments, like", siteapi.CanCreatePostLike, who(user), noComments(other), world{}, ""},
 		{"no comments, moderator", comment, who(user), noComments(me), world{}, ""},
 		{"no comments, group", comment, who(user), noComments(other), world{roles: GroupOp}, ""},
 		{"hidden post", comment, who(sysop), of(Post{Hidden: true}), world{}, siteapi.DeniedNoComments},
@@ -342,6 +343,35 @@ func (s *friends) Fact(which Fact, _ *Person, _ *Board) int64 {
 }
 
 // All boards of a site are asked for at once.
+// CreatePostLike matches CreateComment everywhere except BRD_NO_COMMENTS.
+func TestCreatePostLikeMatchesComment(t *testing.T) {
+	perms, targets, worlds := everyPerms(), everyTarget(), everyWorld()
+	var sawDiff bool
+	for i, ps := range perms {
+		p := who(ps)
+		p.ShowNSFW, p.NumLoginDays, p.Badpost = i%2 != 0, i%3*50, i%4*2
+		if i%13 == 12 {
+			p.ID, p.Name = 0, ""
+		}
+		for _, target := range targets {
+			noCmt := target.Board != nil && target.Board.Attr&siteconst.BRD_NO_COMMENTS != 0
+			for _, w := range worlds {
+				like := Ask(w, &p, siteapi.CanCreatePostLike, target)
+				cmt := Ask(w, &p, siteapi.CanCreateComment, target)
+				if !noCmt && like != cmt {
+					t.Fatalf("diff without BRD_NO_COMMENTS: p=%+v t=%+v w=%+v like=%+v cmt=%+v", p, target, w, like, cmt)
+				}
+				if noCmt && like != cmt {
+					sawDiff = true
+				}
+			}
+		}
+	}
+	if !sawDiff {
+		t.Fatal("expected at least one case where BRD_NO_COMMENTS differs")
+	}
+}
+
 func TestListsAreCheap(t *testing.T) {
 	src, p, b := &friends{}, &Person{ID: 7}, &Board{}
 	hidden := &Board{Attr: siteconst.BRD_HIDE}
