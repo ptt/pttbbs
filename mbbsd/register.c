@@ -2107,6 +2107,10 @@ regq_init_pull()
             fputs(buf, fp);
         fclose(src);
     }
+    if (ftell(fp) == 0) {
+        fclose(fp);
+        return NULL;
+    }
     rewind(fp);
     return fp;
 }
