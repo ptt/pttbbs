@@ -111,7 +111,7 @@ judge(const char *user, const char *board, const shim_key_t *post,
     shim_facts_t facts;
     shim_verdicts_t v;
 
-    shim_facts(user, board, post, to, &facts);
+    shim_facts(user, board, 0, post, to, &facts);
     memset(&v, 0, sizeof(v));
     if (!allowed)
         memset(v.err, BOF_ERR_BBS_NOT_ALLOWED, sizeof(v.err));
@@ -315,9 +315,9 @@ test_verdicts(void)
     EXPECT_ERR(shim_board("alice", BOARD, &b), "bbs_not_allowed");
 
     // What is not there is told by the call, not here.
-    shim_facts("nobody", "NoBoard", NULL, "nobody", &facts);
+    shim_facts("nobody", "NoBoard", 0, NULL, "nobody", &facts);
     EXPECT(!facts.id && !facts.board && !facts.to_id);
-    shim_facts("alice", NULL, &none, NULL, &facts);
+    shim_facts("alice", NULL, 0, &none, NULL, &facts);
     EXPECT(facts.board == 1 && !facts.has_post);
     shim_done();
 }

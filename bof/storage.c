@@ -1440,7 +1440,13 @@ bof_create_community(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     if (community_name_taken(req->community->name, req->bbs_board_id))
         return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
-    CHECK_ADMIN(actor, BOF_CAN_CREATE_COMMUNITY, NULL);
+    bof_community_t parent;
+    const char *target = NULL;
+    if (req->community->bbs_group_id > 1 &&
+        bof_bbs_get_community_at(req->community->bbs_group_id, &parent) ==
+        BOF_OK)
+        target = parent.name;
+    CHECK_ADMIN(actor, BOF_CAN_CREATE_COMMUNITY, target);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(create_community, out ? out : &local, actor, req);

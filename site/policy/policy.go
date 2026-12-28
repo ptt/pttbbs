@@ -498,7 +498,9 @@ func Can(p *Person, a siteapi.Ability, t Target, f *Facts) Verdict {
 		return allowIf(runsBoards || runsGroup(p, b, GroupLead, f), ErrNotAdmin)
 	case siteapi.CanBBSLinkCommunity:
 		return allowIf(runsBoards || b != nil && p.mayRunGroups() && GroupRole(f.get(FactGroupRolesHere))&GroupLead != 0, ErrNotAdmin)
-	case siteapi.CanCreateCommunity, siteapi.CanBBSRebuildCommunity, siteapi.CanBBSRemovePetition:
+	case siteapi.CanCreateCommunity:
+		return allowIf(runsBoards || b != nil && p.mayRunGroups() && GroupRole(f.get(FactGroupRolesHere))&(GroupOp|GroupLead) != 0, ErrNotAdmin)
+	case siteapi.CanBBSRebuildCommunity, siteapi.CanBBSRemovePetition:
 		return allowIf(runsBoards, ErrNotAdmin)
 
 	case siteapi.CanListReports:

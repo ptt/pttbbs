@@ -31,9 +31,10 @@ var _ Rules = (*read.Reader)(nil)
 // about is what a call is about, for the rules: a board, or a post and its
 // board. Without a person it is about who asks.
 type about struct {
-	board  string
-	post   *C.shim_key_t
-	person string
+	board   string
+	boardID int
+	post    *C.shim_key_t
+	person  string
 }
 
 func onBoard(name string) about { return about{board: name} }
@@ -66,7 +67,7 @@ func (b BBS) callAs(a flow.Actor, of about, f func(c []*C.char) C.int, ss ...str
 			}
 		}()
 		var facts C.shim_facts_t
-		C.shim_facts(names[0], names[1], of.post, names[2], &facts)
+		C.shim_facts(names[0], names[1], C.int(of.boardID), of.post, names[2], &facts)
 		if facts.id != 0 {
 			b.judge(&facts)
 		}

@@ -73,8 +73,8 @@ shim_locate(const shim_key_t *post)
 }
 
 void
-shim_facts(const char *user, const char *board, const shim_key_t *post,
-           const char *person, shim_facts_t *out)
+shim_facts(const char *user, const char *board, int board_id,
+           const shim_key_t *post, const char *person, shim_facts_t *out)
 {
     const bof_post_t *fh = &now.post.fh;
     bof_person_t to;
@@ -112,6 +112,8 @@ shim_facts(const char *user, const char *board, const shim_key_t *post,
     }
     if (board && *board)
         out->board = now.board = bof_site_find_community(board);
+    else if (board_id > 0)
+        out->board = now.board = board_id;
     if (person && *person && bof_get_person(person, &to) == BOF_OK) {
         out->to_id = now.to = (uint32_t)to.id;
         out->to_perms = to.bbs_perms;
