@@ -131,23 +131,39 @@ func (s *Reader) mutedUntil(user string, bid int) int64 {
 		return 0
 	}
 	data, err := os.ReadFile(s.homePath(user, filepath.Join(siteconst.FN_MUTED, "b_"+b.Name())))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return 0
+		}
 		return -1
 	}
-	if until := parseMuted(data); err == nil && until > time.Now().Unix() {
+	until := parseMuted(data)
+	if until < 0 {
+		return -1
+	}
+	if until > time.Now().Unix() {
 		return until
 	}
 	return 0
 }
 
-// parseMuted is the time that a muting ends, which its file starts with.
+// parseMuted is the time that a muting ends: 0 if empty, -1 if malformed.
 func parseMuted(data []byte) int64 {
 	data = bytes.TrimLeft(data, " \t\r\n")
+	if len(data) == 0 {
+		return 0
+	}
 	n := 0
 	for n < len(data) && data[n] >= '0' && data[n] <= '9' {
 		n++
 	}
-	until, _ := strconv.ParseInt(string(data[:n]), 10, 64)
+	if n == 0 || (n < len(data) && data[n] != ' ' && data[n] != '\t' && data[n] != '\r' && data[n] != '\n') {
+		return -1
+	}
+	until, err := strconv.ParseInt(string(data[:n]), 10, 64)
+	if err != nil || until <= 0 {
+		return -1
+	}
 	return until
 }
 

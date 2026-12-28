@@ -66,3 +66,21 @@ func TestValidUserID(t *testing.T) {
 		}
 	}
 }
+
+func TestParseMuted(t *testing.T) {
+	for in, want := range map[string]int64{
+		"":                0,
+		"  \t\r\n":        0,
+		"4102444800\nwhy": 4102444800,
+		" 9999999999 x":   9999999999,
+		"4102444800":      4102444800,
+		"0":               -1,
+		"-5":              -1,
+		"x":               -1,
+		"5000000000z\n":   -1,
+	} {
+		if got := parseMuted([]byte(in)); got != want {
+			t.Errorf("parseMuted(%q) = %d; want %d", in, got, want)
+		}
+	}
+}
