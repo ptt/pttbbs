@@ -24,16 +24,22 @@
 // may put above these bits.
 #define AID_TOPIC(aid) ((aid) & 0x00001FFFFFFFFFFFULL)
 
-static char ipc_socket[PATHLEN] = GET_SVC_SOCKET(ipc);
-static char xchat_socket[PATHLEN] = IPC_XCHAT_SOCK_PATH;
-static char chess_socket[PATHLEN] = IPC_CHESS_SOCK_PATH;
+static const char *ipc_socket = GET_SVC_SOCKET(ipc);
+static const char *xchat_socket = IPC_XCHAT_SOCK_PATH;
+static const char *chess_socket = IPC_CHESS_SOCK_PATH;
 
 void
 ipc_set_socket_dir(const char *dir)
 {
-    snprintf(ipc_socket, sizeof(ipc_socket), "%s/ipc.svc.sock", dir);
-    snprintf(xchat_socket, sizeof(xchat_socket), "%s/xchat.ipc.sock", dir);
-    snprintf(chess_socket, sizeof(chess_socket), "%s/chess.ipc.sock", dir);
+    static char (*custom)[PATHLEN];
+    if (!custom && !(custom = malloc(3 * sizeof(*custom))))
+        return;
+    snprintf(custom[0], sizeof(custom[0]), "%s/ipc.svc.sock", dir);
+    snprintf(custom[1], sizeof(custom[1]), "%s/xchat.ipc.sock", dir);
+    snprintf(custom[2], sizeof(custom[2]), "%s/chess.ipc.sock", dir);
+    ipc_socket = custom[0];
+    xchat_socket = custom[1];
+    chess_socket = custom[2];
 }
 
 #define IPC_BACKOFF_INIT_SEC  1

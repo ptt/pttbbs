@@ -540,29 +540,27 @@ bbs_edit_settings(const bof_actor_t *actor, const bof_bbs_edit_settings_t *req)
 const bof_bbs_setting_t *
 bbs_get_setting(uint32_t attr)
 {
-    // The settings are few and fixed: each converted once, kept.
-    static struct {
-        uint32_t attr;
-        bof_bbs_setting_t s;
-    } kept[32];
+    // The settings are few and fixed: each converted once, kept on demand.
+    static bof_bbs_setting_t *kept;
     static int nkept;
     const bof_bbs_setting_t *s = bof_bbs_get_setting(attr);
 
     if (!s || MB_IS_UTF8)
         return s;
     for (int i = 0; i < nkept; i++)
-        if (kept[i].attr == attr)
-            return &kept[i].s;
-    if (nkept >= (int)(sizeof(kept) / sizeof(kept[0])))
+        if (kept[i].bbs_attr == attr)
+            return &kept[i];
+    bof_bbs_setting_t *p = realloc(kept, (size_t)(nkept + 1) * sizeof(*p));
+    if (!p)
         return s;
-    kept[nkept].attr = attr;
-    kept[nkept].s = (bof_bbs_setting_t){
+    kept = p;
+    kept[nkept] = (bof_bbs_setting_t){
         .bbs_attr = s->bbs_attr,
         .label = bbs_text_from_bof_dup(s->label),
         .on = bbs_text_from_bof_dup(s->on),
         .off = bbs_text_from_bof_dup(s->off),
     };
-    return &kept[nkept++].s;
+    return &kept[nkept++];
 }
 
 char *

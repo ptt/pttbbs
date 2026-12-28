@@ -436,7 +436,7 @@ is_rejected(const char *userid) {
 }
 
 #define MAX_BLOCKED_USERS 256
-static char blocked_users[MAX_BLOCKED_USERS][16];
+static char (*blocked_users)[16] = NULL;
 static int blocked_count = 0;
 static uint32_t blocked_for_pid = 0;
 
@@ -445,12 +445,25 @@ reload_blocked_users(void)
 {
     blocked_for_pid = cuser.person_id;
     blocked_count = 0;
-    if (!cuser.person_id || !HasUserPerm(PERM_BASIC))
+    if (!cuser.person_id || !HasUserPerm(PERM_BASIC)) {
+        free(blocked_users);
+        blocked_users = NULL;
         return;
+    }
+    char tmp[MAX_BLOCKED_USERS][16];
     bof_actor_t actor = { .name = cuser.userid };
     int n = 0;
-    if (bof_person_blocks(&actor, blocked_users, MAX_BLOCKED_USERS, &n) == BOF_OK && n > 0)
-        blocked_count = n;
+    if (bof_person_blocks(&actor, tmp, MAX_BLOCKED_USERS, &n) == BOF_OK && n > 0) {
+        char (*p)[16] = realloc(blocked_users, (size_t)n * sizeof(*p));
+        if (p) {
+            blocked_users = p;
+            memcpy(blocked_users, tmp, (size_t)n * sizeof(*p));
+            blocked_count = n;
+            return;
+        }
+    }
+    free(blocked_users);
+    blocked_users = NULL;
 }
 
 int
