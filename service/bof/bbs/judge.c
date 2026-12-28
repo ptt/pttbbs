@@ -150,6 +150,7 @@ verdicts_on(const bof_actor_t *actor, bof_ability_t ability,
     case BOF_CAN_EDIT_POST:
     case BOF_CAN_DELETE_POST:
     case BOF_CAN_CREATE_COMMENT:
+    case BOF_CAN_CREATE_POST_LIKE:
         return target->post && c &&
             strcmp(target->post->bbs_post_file, now.post_file) == 0 ?
             &now.of : NULL;

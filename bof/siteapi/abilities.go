@@ -14,6 +14,7 @@ const (
 	CanEditPost                       Ability = "edit_post"
 	CanDeletePost                     Ability = "delete_post" // its creator
 	CanCreateComment                  Ability = "create_comment"
+	CanCreatePostLike                 Ability = "create_post_like"
 	CanModerateCommunity              Ability = "moderate_community"
 	CanEditCommunity                  Ability = "edit_community"
 	CanCreateCommunity                Ability = "create_community"
@@ -42,12 +43,13 @@ const (
 // Abilities has all of them, in the order of C.
 var Abilities = []Ability{
 	CanSeeCommunity, CanCreatePost, CanEditPost, CanDeletePost, CanCreateComment,
-	CanModerateCommunity, CanEditCommunity, CanCreateCommunity, CanRemoveCommunity,
-	CanAddModToCommunity, CanPurgePerson, CanListReports, CanGetModlog, CanSeeIP,
-	CanCreatePrivateMessage, CanApproveRegistrationApplication, CanEditPerson,
-	CanAdministerPerson, CanAddAdmin, CanBBSAnnounce, CanBBSHidePost,
-	CanBBSRenameCommunity, CanBBSRebuildCommunity, CanBBSLinkCommunity,
-	CanBBSVotePoll, CanBBSSignPetition, CanBBSRemovePetition, CanBBSRegisterByEmail,
+	CanCreatePostLike, CanModerateCommunity, CanEditCommunity, CanCreateCommunity,
+	CanRemoveCommunity, CanAddModToCommunity, CanPurgePerson, CanListReports,
+	CanGetModlog, CanSeeIP, CanCreatePrivateMessage,
+	CanApproveRegistrationApplication, CanEditPerson, CanAdministerPerson,
+	CanAddAdmin, CanBBSAnnounce, CanBBSHidePost, CanBBSRenameCommunity,
+	CanBBSRebuildCommunity, CanBBSLinkCommunity, CanBBSVotePoll,
+	CanBBSSignPetition, CanBBSRemovePetition, CanBBSRegisterByEmail,
 }
 
 // Denial is why not (BOF_DENIALS in C), for a UI to say in its own words.

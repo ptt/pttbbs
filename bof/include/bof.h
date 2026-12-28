@@ -928,6 +928,7 @@ typedef struct bof_post_t bof_post_t;
     X(EDIT_POST, edit_post) \
     X(DELETE_POST, delete_post)                 /* its creator */ \
     X(CREATE_COMMENT, create_comment)           /* on target.post */ \
+    X(CREATE_POST_LIKE, create_post_like)       /* on target.post */ \
     X(MODERATE_COMMUNITY, moderate_community) \
     X(EDIT_COMMUNITY, edit_community) \
     X(CREATE_COMMUNITY, create_community) \

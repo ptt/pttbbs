@@ -372,7 +372,7 @@ func canPost(p *Person, b *Board, f *Facts) Verdict {
 	return postRestriction(p, b)
 }
 
-func canComment(p *Person, b *Board, post *Post, f *Facts) Verdict {
+func canInteractWithPost(p *Person, b *Board, post *Post, checkNoComments bool, f *Facts) Verdict {
 	switch {
 	case b == nil:
 		return deny(siteapi.DeniedNoCommunity, ErrNoCommunity)
@@ -383,7 +383,7 @@ func canComment(p *Person, b *Board, post *Post, f *Facts) Verdict {
 	case post.Locked:
 		return deny(siteapi.DeniedNoComments, ErrNotAllowed)
 	// Its moderators and group ops still may, as Lemmy's on a locked post.
-	case b.Attr&siteconst.BRD_NO_COMMENTS != 0 && !mayModerate(p, b, f) && !runsGroup(p, b, GroupOp|GroupLead, f):
+	case checkNoComments && b.Attr&siteconst.BRD_NO_COMMENTS != 0 && !mayModerate(p, b, f) && !runsGroup(p, b, GroupOp|GroupLead, f):
 		return deny(siteapi.DeniedNoComments, ErrNotAllowed)
 	}
 	if v := postPermission(p, b, f); !v.OK() {
@@ -478,7 +478,9 @@ func Can(p *Person, a siteapi.Ability, t Target, f *Facts) Verdict {
 	case siteapi.CanCreatePost:
 		return canPost(p, b, f)
 	case siteapi.CanCreateComment:
-		return canComment(p, b, t.Post, f)
+		return canInteractWithPost(p, b, t.Post, true, f)
+	case siteapi.CanCreatePostLike:
+		return canInteractWithPost(p, b, t.Post, false, f)
 	case siteapi.CanEditPost:
 		return allowIf(t.Post != nil && t.Post.isBy(p), ErrNoPostEdit)
 	case siteapi.CanDeletePost:
