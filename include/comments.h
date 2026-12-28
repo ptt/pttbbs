@@ -16,10 +16,11 @@
 #define COMMENT_MAX_LINES (IS_ENABLED(CONFIG_NEST) ? 15 : 1)
 
 enum {
-    COMMENT_THEME_SIMPLE = 0,   /* the default */
+    COMMENT_THEME_DEFAULT,      /* never chosen: shown as ALIGNED */
     COMMENT_THEME_ALIGNED,
     COMMENT_THEME_CLASSIC,
     COMMENT_THEME_CLASSIC2,
+    COMMENT_THEME_SIMPLE,
     COMMENT_THEMES
 };
 
@@ -53,12 +54,11 @@ typedef struct comment_ctx {
 /* Theme info & preference helpers */
 const comment_theme_t *comment_get_theme(int theme_idx);
 const char *comment_theme_name(int theme_idx);
-int comment_theme_count(void);
 const char *comment_theme_menu_options(void);
 
 /* User's preferred comment theme (persisted in cuser.comment_theme). */
-int comment_pref_theme(void);
-void comment_set_pref_theme(int theme_idx);
+int comment_pref_theme(void);           /* never COMMENT_THEME_DEFAULT */
+void comment_next_pref_theme(void);
 
 /* Renders comment header "RS[*][-|!]userid|[~]No|date|[ip]|text".
  * If line is recognized and rendered:

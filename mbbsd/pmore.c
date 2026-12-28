@@ -3420,7 +3420,7 @@ pmore_Preference()
                 "\\", 1, "色彩顯示方式:", -1,
                 "預設格式化內容\t原始ANSI控制碼\t純文字");
 
-        pmore_prefEntry(comment_pref_theme(),
+        pmore_prefEntry(comment_pref_theme() - 1,  // DEFAULT is not listed
                 "c", 1, "留言色彩主題:", -1,
                 comment_theme_menu_options());
 
@@ -3447,8 +3447,7 @@ pmore_Preference()
                 bpref.rawmode = (bpref.rawmode+1) % MFDISP_RAW_MODES;
                 break;
             case 'c':
-                comment_set_pref_theme((comment_pref_theme() + 1) %
-                                       comment_theme_count());
+                comment_next_pref_theme();
                 break;
             case 'w':
                 bpref.wrapmode = (bpref.wrapmode+1) % MFDISP_WRAP_MODES;

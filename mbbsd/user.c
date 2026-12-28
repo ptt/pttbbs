@@ -517,7 +517,7 @@ static const char *comment_theme_getter(int flag GCC_UNUSED)
 
 static int comment_theme_setter(int flag GCC_UNUSED)
 {
-    comment_set_pref_theme((comment_pref_theme() + 1) % comment_theme_count());
+    comment_next_pref_theme();
     return 0;
 }
 

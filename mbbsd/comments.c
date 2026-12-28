@@ -314,18 +314,18 @@ static const comment_theme_t comment_themes[] = {
     },
 };
 
+static int
+effective_theme(int theme_idx)
+{
+    if (theme_idx <= COMMENT_THEME_DEFAULT || theme_idx >= COMMENT_THEMES)
+        return COMMENT_THEME_ALIGNED;
+    return theme_idx;
+}
+
 const comment_theme_t *
 comment_get_theme(int theme_idx)
 {
-    if (theme_idx < 0 || theme_idx >= COMMENT_THEMES)
-        theme_idx = 0;
-    return &comment_themes[theme_idx];
-}
-
-int
-comment_theme_count(void)
-{
-    return COMMENT_THEMES;
+    return &comment_themes[effective_theme(theme_idx)];
 }
 
 const char *
@@ -339,8 +339,8 @@ comment_theme_menu_options(void)
 {
     static char buf[64];
     if (!buf[0]) {
-        for (int i = 0; i < COMMENT_THEMES; i++) {
-            if (i)
+        for (int i = COMMENT_THEME_DEFAULT + 1; i < COMMENT_THEMES; i++) {
+            if (buf[0])
                 strlcat(buf, "\t", sizeof(buf));
             strlcat(buf, comment_themes[i].name, sizeof(buf));
         }
@@ -348,27 +348,26 @@ comment_theme_menu_options(void)
     return buf;
 }
 
-static int s_comment_pref_theme = COMMENT_THEME_SIMPLE;
+static int s_comment_pref_theme = COMMENT_THEME_DEFAULT;
 
 int
 comment_pref_theme(void)
 {
-    int theme = HasUserPerm(PERM_BASIC) ? cuser.comment_theme
-                                        : s_comment_pref_theme;
-    if (theme < 0 || theme >= COMMENT_THEMES)
-        theme = COMMENT_THEME_SIMPLE;
-    return theme;
+    return effective_theme(HasUserPerm(PERM_BASIC) ? cuser.comment_theme
+                                                   : s_comment_pref_theme);
 }
 
 void
-comment_set_pref_theme(int theme_idx)
+comment_next_pref_theme(void)
 {
-    if (theme_idx < 0 || theme_idx >= COMMENT_THEMES)
-        theme_idx = COMMENT_THEME_SIMPLE;
+    int theme = comment_pref_theme() + 1;
+
+    if (theme >= COMMENT_THEMES)
+        theme = COMMENT_THEME_DEFAULT + 1;
     if (HasUserPerm(PERM_BASIC))
-        pwcuSetCommentTheme(theme_idx);
+        pwcuSetCommentTheme(theme);
     else
-        s_comment_pref_theme = theme_idx;
+        s_comment_pref_theme = theme;
 }
 
 /*
