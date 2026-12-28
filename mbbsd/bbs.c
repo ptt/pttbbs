@@ -3698,15 +3698,11 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
 	!user_can_now(BOF_CAN_BBS_REMOVE_PETITION, currbid, NULL))
 	return DONOTHING;
 
-    // Authors need not be able to post here now; moderators do.
+    // Authors and moderators need not be able to post here now.
     if (!not_owned) {
 	if (!user_can_now(BOF_CAN_DELETE_POST, currbid, fhdr))
 	    return DONOTHING;
-    } else if (!HasUserPerm(PERM_BASIC) ||
-	!user_can_now(BOF_CAN_MODERATE_COMMUNITY, currbid, NULL) ||
-	!CheckPostPerm() ||
-	!CheckPostRestriction(currbid)
-	)
+    } else if (!user_can_now(BOF_CAN_MODERATE_COMMUNITY, currbid, NULL))
 	return DONOTHING;
 
     if ((bp->brdattr & BRD_NOSELFDELPOST) && !CBRD_IS_BM()) {
