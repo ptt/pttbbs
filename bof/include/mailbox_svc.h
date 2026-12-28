@@ -1,12 +1,12 @@
 /*
- * mailbox.h - the client of mailbox.svc (bof/service/mailbox), which keeps the
+ * mailbox_svc.h - the client of mailbox.svc (bof/service/mailbox), which keeps the
  * mailboxes with CONFIG_MAILBOX: the files of a mailbox (home/<c>/<id>/.DIR
  * and M.*) are its cache, which mailbox.svc alone writes.
  *
  * mbbsd and the tools change mails through BoF (bof_*_private_message() of
  * bof/include/bof.h), which calls these, also the mailbox_*() of whole
  * mailboxes as an account is removed, renamed or restored
- * (bof_bbs_purge_person() and friends).
+ * (bof_purge_person() and friends).
  * See bof/service/mailbox/README.md for the protocol, which is UTF-8:
  * header texts stay UTF-8, while raw mail content is converted between
  * UTF-8 and the storage encoding.

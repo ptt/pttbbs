@@ -1187,6 +1187,8 @@ user_login(void)
 #ifdef USE_CHECK_BAD_CLIENTS
         check_bad_clients();
 #endif
+	if (!board_access_ready())
+	    vmsg(MSG_ACCESS_DOWN);
 	check_register();
 	pwcuLoginSave();	// is_first_login_of_today is only valid after pwcuLoginSave.
 	// cuser.lastlogin 由 pwcuLoginSave 後值就變了，要看 last_login_time

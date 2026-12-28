@@ -67,7 +67,8 @@ svc_set_2fa(void *ctx GCC_UNUSED, const bof_person_t *who, uint8_t mode)
 
 static bof_error_t
 svc_set_registration(void *ctx GCC_UNUSED, const bof_person_t *who,
-                     const bof_bbs_set_registration_t *r, uint32_t *level_after)
+                     const bof_bbs_set_registration_t *r, uint32_t set,
+                     uint32_t clear, uint32_t *level_after)
 {
     person_registration_t p = {
         .email = r->email,
@@ -75,8 +76,7 @@ svc_set_registration(void *ctx GCC_UNUSED, const bof_person_t *who,
         .realname = r->realname,
         .address = r->address,
         .career = r->career,
-        .ua_version = r->ua_version, .perm_set = r->perm_set,
-        .perm_clear = r->perm_clear,
+        .ua_version = r->ua_version, .perm_set = set, .perm_clear = clear,
     };
     // The bits of the two are the same, field by field.
     _Static_assert(BOF_BBS_REG_EMAIL == PERSON_REG_EMAIL &&

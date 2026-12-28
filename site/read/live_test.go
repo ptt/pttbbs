@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"bof-site/policy"
 	"bof-site/big5uao"
+	"bof-site/policy"
 )
 
-// TestBoardsLive compares the boards that people may read with those of
-// libbof, on the running BBS.
+// TestBoardsLive compares what it reads of the boards with what libbof does,
+// on the running BBS.
 func TestBoardsLive(t *testing.T) {
 	home := os.Getenv("BOF_LIVE")
 	if home == "" {
@@ -35,33 +35,54 @@ func TestBoardsLive(t *testing.T) {
 			}
 		}
 	}
+	all := map[string]bool{}
+	for _, line := range strings.Split(asC(t, "", []string{"all"}, "boards")[0], "\x01") {
+		all[line] = true
+	}
 	n := 0
-	for i, want := range asC(t, "", users, "boards") {
-		p, err := s.reader(users[i])
-		var got []string
-		for _, c := range s.List(users[i]) {
+	for _, user := range users {
+		for _, c := range s.List(user) {
 			b, _ := s.shm.Board(c.BoardID)
-			pb := policy.BoardOf(b)
 			flag := map[bool]int{true: 1}
-			got = append(got, fmt.Sprintf("%d %d %s [%s] [%s] %x %d %d %d %d%s", c.BoardID, c.GroupID, c.Name,
-				big5uao.Decode(b.Class()), big5uao.Decode(b.Title()), pb.Attr, flag[s.mayModerate(&p, b, &pb)],
-				c.Npolls, flag[c.Bnote], c.PostLimitLogins/10, strings.Join(append([]string{""}, c.Moderators...), " ")))
-		}
-		ws := strings.Split(strings.TrimSuffix(want, "\x01"), "\x01")
-		if want == "" {
-			ws = nil
-		}
-		n += len(ws)
-		if len(got) != len(ws) {
-			t.Errorf("%q: %d boards, C %d (%v)", users[i], len(got), len(ws), err)
-			continue
-		}
-		for k := range got {
-			if got[k] != ws[k] {
-				t.Errorf("%q:\n go %s\n  C %s", users[i], got[k], ws[k])
-				break
+			got := fmt.Sprintf("%d %d %s [%s] [%s] %x %d %d %d%s", c.BoardID, c.GroupID, c.Name,
+				big5uao.Decode(b.Class()), big5uao.Decode(b.Title()), policy.BoardOf(b).Attr,
+				c.Npolls, flag[c.Bnote], c.PostLimitLogins/10, strings.Join(append([]string{""}, c.Moderators...), " "))
+			if n++; !all[got] {
+				t.Errorf("%q: C does not have %s", user, got)
 			}
 		}
 	}
 	t.Logf("%d readers, %d boards read", len(users), n)
+}
+
+// BenchmarkAccessLive is a list of all boards for one person, on the running
+// BBS.
+func BenchmarkAccessLive(b *testing.B) {
+	home, user := os.Getenv("BOF_LIVE"), os.Getenv("BOF_LIVE_USER")
+	if home == "" || user == "" {
+		b.Skip("needs BOF_LIVE and BOF_LIVE_USER")
+	}
+	s, err := Open(home)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("person", func(b *testing.B) {
+		for range b.N {
+			if _, err := s.PolicyPerson(user); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("access", func(b *testing.B) {
+		p, err := s.PolicyPerson(user)
+		if err != nil {
+			b.Fatal(err)
+		}
+		n := 0
+		for range b.N {
+			access, _ := s.Access(&p)
+			n = len(access)
+		}
+		b.ReportMetric(float64(n), "boards")
+	})
 }

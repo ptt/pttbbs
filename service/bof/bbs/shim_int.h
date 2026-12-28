@@ -50,6 +50,29 @@ typedef struct shim_ctx_t {
     bof_community_t board;
 } shim_ctx_t;
 
+/* A post, and what became of looking for it. */
+typedef struct shim_located_t {
+    shim_key_t asked;
+    int key_err, find_err;      /* bof_error_t */
+    bof_post_key_t key;
+    bof_found_post_t found;     /* its bbs_header is fh */
+    bof_post_t fh;
+} shim_located_t;
+
+/* judge.c: those that shim_facts() had, or else looked up. The latter is good
+ * until the next call. */
+int shim_get_person(const char *user, bof_person_t *out);
+const shim_located_t *shim_locate(const shim_key_t *post);
+/* Has bof go by the verdicts of shim_judge(). */
+void shim_use_verdicts(void);
+
+/* Whether they may, there: a bof_error_t. */
+static inline int
+shim_can(const shim_ctx_t *x, bof_ability_t ability)
+{
+    return bof_person_can(&x->person, ability, &x->board, NULL);
+}
+
 /* The same for any board, or group of boards: check what they may do. */
 int shim_enter_any(shim_ctx_t *x, const char *user, const char *from,
                    const char *board);

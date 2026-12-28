@@ -87,8 +87,9 @@ bof_bbs_edit_settings(const bof_actor_t *actor,
     if ((err = bof_bbs_get_community_at(req->bbs_board_id, &old)) != BOF_OK)
         return err;
     if (actor && actor->bbs_person &&
-        !bof_bbs_may_moderate(actor->bbs_person, &old))
-        return BOF_ERR_NOT_A_MODERATOR;
+        (err = bof_person_can(actor->bbs_person, BOF_CAN_MODERATE_COMMUNITY,
+                              &old, NULL)) != BOF_OK)
+        return err;
     c = old;
 
     asked = req->bbs_attr_on | req->bbs_attr_off;

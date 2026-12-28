@@ -12,6 +12,7 @@
 #include "bof_site.h"
 #include "cleanup.h"
 #include "site_files.h"
+#include "site_policy.h"
 #include <inttypes.h>
 
 extern SHM_t *SHM;
@@ -314,8 +315,8 @@ static const char * const role_boards[BOF_NUM_ROLES] = {
     [BOF_ROLE_TEST] = BN_TEST,
 };
 
-static int
-has_role(const char *community, bof_role_t role)
+int
+site_has_role(const char *community, bof_role_t role)
 {
     // Older boards may have it in other letters.
     if (role == BOF_ROLE_SYSOP)
@@ -329,6 +330,17 @@ community_of_role(bof_role_t role)
     return role_boards[role];
 }
 
+static int
+site_is_open(const bof_community_t *c)
+{
+    if (c->bbs_attr & (BRD_HIDE | BRD_TOP))
+        return 0;
+    // Or read by those of permissions that everybody gets.
+    return !c->bbs_level || (c->bbs_attr & BRD_POSTMASK) ||
+        !(c->bbs_level & ~(PERM_BASIC | PERM_CHAT | PERM_PAGE | PERM_POST |
+                           PERM_ACCEPTED));
+}
+
 /* ------------------------------------------------------------------------
  * Accounts
  * ------------------------------------------------------------------------ */
@@ -340,6 +352,12 @@ is_system_username(const char *name)
     // person.ctl enable-sysop.
     return strcasecmp(name, STR_REGNEW) == 0 ||
         strcasecmp(name, STR_GUEST) == 0 || strcasecmp(name, BN_SYSOP) == 0;
+}
+
+static int
+is_admin(const bof_bbs_account_t *u)
+{
+    return (u->bbs_perms & PERM_SYSOP) != 0;
 }
 
 static void
@@ -400,24 +418,37 @@ restored_mail_folder(const char *userid, char *path, size_t sz)
 static int64_t
 ban_expires(const char *userid, const char *community)
 {
-    char path[PATHLEN];
-    int64_t expire = 0;
+    char path[PATHLEN], buf[64], *p, *end;
     FILE *fp;
+    size_t got;
 
     // muted/b_<board> in the home of the person: the time it ends, then
-    // the reason. An expired one is no longer in effect, and is removed
-    // (as the BBS always did), so it is not read again at each check.
+    // the reason. Empty: not muted; malformed or unreadable: -1 (deny).
     sethomefile(path, userid, FN_MUTED "/b_");
     strlcat(path, community, sizeof(path));
     if (!(fp = fopen(path, "r")))
         return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
-    int read_it = fscanf(fp, "%" SCNd64, &expire) == 1;
+    got = fread(buf, 1, sizeof(buf) - 1, fp);
+    int bad = ferror(fp);
     fclose(fp);
-    int64_t now = (int64_t)time(NULL);
-    if (!read_it || expire <= 0)
+    if (bad)
+        return -1;
+    buf[got] = '\0';
+    p = buf;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+    if (!*p)
         return 0;
+    if (*p < '0' || *p > '9')
+        return -1;
+    errno = 0;
+    long long expire = strtoll(p, &end, 10);
+    if (errno || end == p || expire <= 0 ||
+        (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n'))
+        return -1;
+    int64_t now = (int64_t)time(NULL);
     if (expire > now)
-        return expire;
+        return (int64_t)expire;
     if (now > expire)
         unlink(path);
     return 0;
@@ -444,13 +475,13 @@ append_log(bof_log_t log, const char *community, const char *text,
     }
 }
 
-// All of them (bof/tests/test_host.c checks it).
+// All of them (bof/tests/test_site.c checks it).
 const bof_site_ops_t bof_site_ops = {
     .get_field = get_field,
     .set_field = set_field,
     .field_updated_at = field_updated_at,
     .append_log = append_log,
-    .has_role = has_role,
+    .has_role = site_has_role,
     .community_of_role = community_of_role,
     .is_system_username = is_system_username,
     .ban_expires = ban_expires,
@@ -459,4 +490,10 @@ const bof_site_ops_t bof_site_ops = {
     .purged_person_files = purged_person_files,
     .archived_mail_folder = archived_mail_folder,
     .restored_mail_folder = restored_mail_folder,
+    .can = site_can,
+    .is_admin = is_admin,
+    .person_action = site_person_action,
+    .set_perms = site_set_perms,
+    .is_open = site_is_open,
+    .post_earnings = site_post_earnings,
 };

@@ -9,7 +9,7 @@
  * pttbbs, common/bbs/, and the variables in mbbsd/var.c), as well as the
  * texts (bof_strings.h) and bof_site (bof_storage.h).
  *
- * What a BBS may leave to bof is a table, bof_site.host: bof says what it
+ * What a BBS may leave to bof is a table, bof_site.ops: bof says what it
  * wants, the BBS decides where that is. For what the table does not have
  * (NULL), bof does as told at each member below. A provider that fails is an
  * error, never a reason for that.
@@ -86,7 +86,6 @@ void touchbpostnum(int bid, int delta);
 void board_set_lastposttime(int bid, time_t t);
 void board_touch_perm(int bid, time_t now_time);
 void hbflreload(int bid);
-int is_hidden_board_friend(int bid, uint32_t person);
 /* A number that changes as the readers of any hidden board do. */
 int get_hbfl_generation(void);
 int bump_hbfl_generation(void);
@@ -131,27 +130,15 @@ int bof_site_find_post(const char *list, const char *file,
 const char *subject(const char *title);
 /* The cache: the boards in order, the posts of a board, and that what was
  * found by a search in it is old. */
-void sort_bcache(void);
-void setbtotal(int bid);
-void board_touch_sr(int bid, time_t now_time);
 int purge_user_account(int id, const char *userid, const char *action_tag,
                        uint32_t by, const char *reason);
 /* The process of the (first) session of a person, or 0. */
 pid_t bof_site_session_pid(uint32_t person);
-int userlist_has(const char *fpath, const char *userid);
 int mail_internet(const char *fpath, const char *title, const char *rcpt,
                   const char *from);
-int append_record(const char *fpath, const void *record, size_t size);
-/* Logs. */
-int log_payment(const char *filename, int money, int oldm, int newm,
-                const char *reason, time4_t now);
-int log_user_security(const char *user, const char *fmt, ...)
-    GCC_CHECK_FORMAT(2, 3);
-int rotate_text_logfile(const char *filename, off_t max_size,
-                        float keep_ratio);
 
 /* ------------------------------------------------------------------------
- * What a BBS may provide (bof_site.host)
+ * What a BBS may provide (bof_site.ops)
  * ------------------------------------------------------------------------ */
 
 /* Long text fields of a community, post tag, or the site, not read with
@@ -172,7 +159,7 @@ int rotate_text_logfile(const char *filename, off_t max_size,
 typedef enum {
     BOF_SCOPE_SITE,
     BOF_SCOPE_COMMUNITY,
-    BOF_SCOPE_POST_TAG,
+    BOF_SCOPE_POST_TAG,         /* one for each tag: <name>.<index>, from 0 */
 } bof_scope_t;
 
 typedef enum {
@@ -219,17 +206,11 @@ typedef enum {
 } bof_role_t;
 
 typedef struct bof_site_ops_t {
-    /* The custom fields; all three or none. Texts are in the encoding of the
-     * files (STORAGE). Each returns 1, 0 if there is none, or an error above.
-     * get_field(): *text is to free(). set_field() replaces it
-     * (text NULL or "": removes it; 0 if there was nothing to remove). By
-     * default the site has none, and those of communities are
-     * bbs_storage_not_supported. */
+    /* Long text fields; all three or none. Texts are in STORAGE encoding; each
+     * returns 1, 0 if none, or an error above. Defaults go to stash.svc. */
     int (*get_field)(const bof_field_key_t *key, char **text);
-    int (*set_field)(const bof_field_key_t *key,
-                            const char *text);
-    int (*field_updated_at)(const bof_field_key_t *key,
-                                   int64_t *updated_at);
+    int (*set_field)(const bof_field_key_t *key, const char *text);
+    int (*field_updated_at)(const bof_field_key_t *key, int64_t *updated_at);
 
     /* Appends text, and for the modlog audit_text (either may be NULL):
      * 0 or -1. By default nowhere (nest.svc has a modlog of its own). */
@@ -263,21 +244,45 @@ typedef struct bof_site_ops_t {
      * where it is, after the BBS put the files back: 1, or 0 if none. */
     void (*archived_mail_folder)(const char *archive, char *path, size_t sz);
     int (*restored_mail_folder)(const char *username, char *path, size_t sz);
+
+    /* The rules: as bof_can(), but neither why nor what actor and target point
+     * to is NULL. One that it does not know it denies. By default those
+     * of bof/policy.c: admins, moderators and bans. */
+    bof_error_t (*can)(const bof_actor_t *actor, bof_ability_t ability,
+                       const bof_target_t *target, bof_denial_t *why);
+    /* Whether an account is an admin, as Lemmy's. By default none is. */
+    int (*is_admin)(const struct bof_bbs_account_t *account);
+    /* What action changes of the permissions of an account (for a community,
+     * NULL if not about one): 1, or 0 if it has none of it, the default. */
+    int (*person_action)(bof_person_action_t action,
+                         const struct bof_community_t *community,
+                         uint32_t *set, uint32_t *clear);
+    /* Changes permissions by its bits, for the user interfaces that show them
+     * as they are, if actor may. By default bbs_storage_not_supported. */
+    bof_error_t (*set_perms)(const bof_actor_t *actor,
+                             const bof_bbs_set_perms_t *req, uint32_t *after);
+    /* bof_bbs_is_open(): by default, if it is not hidden. */
+    int (*is_open)(const struct bof_community_t *community);
+    /* bof_bbs_mod_role(): by default a moderator, a sysop, or of the staff. */
+    const char *(*mod_role)(const bof_person_t *person,
+                            const struct bof_community_t *community);
+    /* What the author got for post, to take back when it goes; 0 if none. By
+     * default none. */
+    int (*post_earnings)(const struct bof_community_t *community,
+                         const struct bof_post_t *post);
 } bof_site_ops_t;
 
-/* Has bof use ops; NULL: those of bof_site again. For tests. */
+/* Has bof use ops; NULL: those of bof_site again. For who has another way to
+ * some of them (bof.svc, to the rules), and tests. */
 void bof_site_set(const bof_site_ops_t *ops);
 
-/* What bof calls: the table, or else the default (bof/host_default.c). */
-bof_error_t bof_get_field(bof_field_t field,
-                                 const char *community, int index,
-                                 char **text);          /* NULL: none */
-bof_error_t bof_set_field(bof_field_t field,
-                                 const char *community, int index,
-                                 const char *text, int *changed);
-bof_error_t bof_field_updated_at(bof_field_t field,
-                                        const char *community, int index,
-                                        int64_t *updated_at);   /* 0: none */
+/* What bof calls: the table, or else the default (bof/site_default.c). */
+bof_error_t bof_get_field(bof_field_t field, const char *community, int index,
+                          char **text);                 /* NULL: none */
+bof_error_t bof_set_field(bof_field_t field, const char *community, int index,
+                          const char *text, int *changed);
+bof_error_t bof_field_updated_at(bof_field_t field, const char *community,
+                                 int index, int64_t *updated_at); /* 0: none */
 const char *bof_field_name(bof_field_t field);
 /* The field of scope, name and type, or -1. */
 int bof_find_field(bof_scope_t scope, const char *name, bof_field_type_t type);
@@ -296,5 +301,13 @@ void bof_site_archived_mail_folder(const char *archive, char *path,
                                    size_t sz);
 int bof_site_restored_mail_folder(const char *username, char *path,
                                   size_t sz);
+int bof_site_is_admin(const struct bof_bbs_account_t *account);
+int bof_site_person_action(bof_person_action_t action,
+                           const struct bof_community_t *community,
+                           uint32_t *set, uint32_t *clear);
+bof_error_t bof_site_set_perms(const bof_actor_t *actor,
+                               const bof_bbs_set_perms_t *req, uint32_t *after);
+int bof_site_post_earnings(const struct bof_community_t *community,
+                           const struct bof_post_t *post);
 
 #endif /* INCLUDE_BOF_SITE_H */

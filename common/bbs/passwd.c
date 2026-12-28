@@ -153,7 +153,7 @@ purge_user_account(int id, const char *userid, const char *action_tag,
     }
 
     // What the services keep of the account (its mail folder, mailbox and
-    // read marks) is the caller's: bof_bbs_purge_person().
+    // read marks) is the caller's: bof_purge_person().
     return 0;
 }
 

@@ -11,7 +11,9 @@ import (
 
 	"bof-site/fhdr"
 	"bof-site/policy"
+	"bof-site/read"
 	"pttbbs/bof/bbs"
+	"pttbbs/bof/rules"
 	"bof-site/siteconst"
 	"bof/lib/svcmain"
 	"bof/service/bof/flow"
@@ -45,8 +47,13 @@ func main() {
 	if _, err := bbs.Open(); err != nil { // enters BBSHOME
 		log.Fatalf("[bof.svc] %v", err)
 	}
+	reader, err := read.Open(app.Home)
+	if err != nil {
+		log.Fatalf("[bof.svc] %v", err)
+	}
 	srv := rpc.New(&flow.Flows{
-		BBS:      bbs.BBS{},
+		BBS:      bbs.BBS{Rules: reader},
+		Rules:    rules.Rules{BBS: reader},
 		Polls:    &client.Client{SockPath: filepath.Join(app.Home, "run", "poll.svc.sock")},
 		RegForms: personclient.New(personclient.SocketPath(app.Home)),
 

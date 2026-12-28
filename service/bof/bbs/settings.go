@@ -42,9 +42,9 @@ func (BBS) SetPassword(a flow.Actor, fhash, bhash string) error {
 		a.Name, a.From, fhash, bhash)
 }
 
-func (BBS) GenerateTotp(a flow.Actor) (flow.TotpSecret, error) {
+func (b BBS) GenerateTotp(a flow.Actor) (flow.TotpSecret, error) {
 	var t C.shim_totp_t
-	err := call(func(c []*C.char) C.int { return C.shim_generate_totp(c[0], c[1], &t) }, a.Name, a.From)
+	err := b.callAs(a, about{}, func(c []*C.char) C.int { return C.shim_generate_totp(c[0], c[1], &t) }, a.Name, a.From)
 	if err != nil {
 		return flow.TotpSecret{}, err
 	}
@@ -55,16 +55,16 @@ func (BBS) GenerateTotp(a flow.Actor) (flow.TotpSecret, error) {
 	return out, nil
 }
 
-func (BBS) UpdateTotp(a flow.Actor, token string, enabled bool) error {
-	return call(func(c []*C.char) C.int { return C.shim_update_totp(c[0], c[1], c[2], cbool(enabled)) },
+func (b BBS) UpdateTotp(a flow.Actor, token string, enabled bool) error {
+	return b.callAs(a, about{}, func(c []*C.char) C.int { return C.shim_update_totp(c[0], c[1], c[2], cbool(enabled)) },
 		a.Name, a.From, token)
 }
 
-func (BBS) VerifyTotp(a flow.Actor, token string) error {
-	return call(func(c []*C.char) C.int { return C.shim_verify_totp(c[0], c[1], c[2]) }, a.Name, a.From, token)
+func (b BBS) VerifyTotp(a flow.Actor, token string) error {
+	return b.callAs(a, about{}, func(c []*C.char) C.int { return C.shim_verify_totp(c[0], c[1], c[2]) }, a.Name, a.From, token)
 }
 
-func (BBS) SaveSettings(a flow.Actor, displayName *string, showNSFW *bool) error {
+func (b BBS) SaveSettings(a flow.Actor, displayName *string, showNSFW *bool) error {
 	var name string
 	nsfw := C.int(-1)
 	if displayName != nil {
@@ -73,7 +73,7 @@ func (BBS) SaveSettings(a flow.Actor, displayName *string, showNSFW *bool) error
 	if showNSFW != nil {
 		nsfw = cbool(*showNSFW)
 	}
-	return call(func(c []*C.char) C.int {
+	return b.callAs(a, about{}, func(c []*C.char) C.int {
 		if displayName == nil {
 			return C.shim_save_settings(c[0], c[1], nil, nsfw)
 		}

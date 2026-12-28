@@ -194,6 +194,6 @@ shim_log_unlocked(const char *user, const char *from)
 int
 shim_check_new_name(const char *name)
 {
-    return bof_bbs_registration_open() > 0 ? (int)bof_bbs_check_new_name(name, NULL) :
+    return bof_registration_open() > 0 ? (int)bof_bbs_check_new_name(name, NULL) :
                                          BOF_ERR_BBS_NOT_ALLOWED;
 }

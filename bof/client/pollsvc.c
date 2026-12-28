@@ -1,5 +1,5 @@
 /*
- * pollsvc.c - the client of poll.svc. See bof/include/pollsvc.h, and
+ * pollsvc.c - the client of poll.svc. See bof/include/poll_svc.h, and
  * bof/service/poll/daemon for the commands.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>

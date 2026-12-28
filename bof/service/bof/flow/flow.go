@@ -103,6 +103,7 @@ type Polls interface {
 
 type Flows struct {
 	BBS      BBS
+	Rules    Rules
 	Polls    Polls
 	RegForms RegForms
 	// PasswordAllowed tells whether username ("": not known yet) may have

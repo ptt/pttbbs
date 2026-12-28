@@ -3,6 +3,7 @@
 #include "gem_svc.h"
 #include "bof_svc.h"
 #include "daemons.h"
+#include "site_policy.h"
 #include "activity.h"
 #include "content.h"
 #include "livepost.h"
@@ -264,7 +265,8 @@ set_board(void)
     boardheader_t   bh;
 
     bp = getbcache(currbid);
-    if (!HasBoardPerm(bp)) {
+    // Whoever enters a board asked before; without an answer now, stay.
+    if (!HasBoardPerm(bp) && !access_is_down()) {
 	vmsg("access control violation, exit");
 	u_exit("access control violation!");
 	exit(-1);
@@ -324,16 +326,10 @@ set_board(void)
     currmode = (currmode & (MODE_DIRTY | MODE_GROUP_OP | MODE_GROUP_LEAD)) | MODE_STARTED;
     // Group-op and group-lead modes hold only inside the groups giving them.
     groupop_set_board(currbid);
-    // The moderator mode is bof's (bof_bbs_may_moderate()): board admins,
-    // the moderators, and on a board with none the ops of the groups above
-    // it, as for any client of bof, not only when entered from their groups.
-    {
-	bof_person_t me = mbbsd_person();
-	bof_community_t c;
-	if (bof_bbs_get_community_at(currbid, &c) == BOF_OK &&
-	    bof_bbs_may_moderate(&me, &c))
-	    currmode |= MODE_BM;
-    }
+    // Board admins, the moderators, and on a board with none the ops of the
+    // groups above it, not only when entered from their groups.
+    if (user_can_now(BOF_CAN_MODERATE_COMMUNITY, currbid, NULL))
+	currmode |= MODE_BM;
 }
 
 #ifdef QUERY_ARTICLE_URL
@@ -384,114 +380,85 @@ check_new_perm(void)
 	file_appendf("log/newperm.log",
 		"%-13s: reloaded perm %s\n",
 		cuser.userid, Cdate4(&now));
-    currmode &= ~MODE_POSTCHECKED;
     pwcuReload();
     CLEAR_ALERT_NEWPERM(currutmp);
 }
 
-int
-CheckModifyPerm(const char **preason)
+// For a command of moderators, when it is done: whether the user still is one
+// here, who was on entering the board.
+bool
+moderator_mode_holds(void)
 {
-    static int64_t last_chk_time = 0x0BAD0BB5; /* any magic number */
-    static int last_board_index = 0; /* for speed up */
-    static const char *last_reason = NULL;
-    int valid_index = 0;
+    if (!(currmode & MODE_BM))
+        return true;
+    if (user_can_now(BOF_CAN_MODERATE_COMMUNITY, currbid, NULL))
+        return true;
+    // Without an answer it may still be so.
+    if (!access_is_down())
+        currmode &= ~MODE_BM;
+    return false;
+}
 
-    assert(preason);
-
+/* Whether the user may post in currboard, but for its limits; asked each
+ * time. *preason (may be NULL): why not. */
+int CheckPostPerm2(const char **preason) {
     // check if my own permission is changed.
     check_new_perm();
 
-    if (currmode & MODE_POSTCHECKED)
-    {
-        // if board is different, rebuild cache
-        if (currbid != last_board_index) {
-            if (IS_ENABLED(CONFIG_DEBUG))
-                log_filef("log/reload_board_perm.log",
-                          "%-13s: reload board perm (curr=%d, last=%d)\n",
-                          cuser.userid, currbid, last_board_index);
-            currmode &= ~MODE_POSTCHECKED;
-            last_board_index = 0;
-        }
-
-	/* checked? let's check if perm reloaded or board changed*/
-	if (last_board_index < 1 || last_board_index > SHM->Bnumber)
-	{
-	    /* invalid board index, refetch. */
-	    last_board_index = getbnum(currboard);
-	    valid_index = 1;
-	}
-	assert(0<=last_board_index-1 && last_board_index-1<MAX_BOARD);
-	if (getbrt(last_board_index)->perm_reload != last_chk_time)
-	    currmode &= ~MODE_POSTCHECKED;
-    }
-
-    if (!(currmode & MODE_POSTCHECKED))
-    {
-	if(!valid_index)
-	    last_board_index = getbnum(currboard);
-	last_chk_time = getbrt(last_board_index)->perm_reload;
-	currmode |= MODE_POSTCHECKED;
-
-	// vmsg("reload board postperm");
-
-        last_reason = postperm_msg(currboard);
-        *preason = last_reason;
-
-	if (last_reason) {
-            currmode &= ~MODE_POST;
-            return 0;
-        } else {
-	    currmode |= MODE_POST;
-	    return 1;
-	}
-    }
-    *preason = last_reason;
-    return (currmode & MODE_POST);
-}
-
-/* check post perm on demand, no double checks in current board
- * currboard MUST be defined!
- * XXX can we replace currboard with currbid ? */
-int CheckPostPerm2(const char **preason) {
-    const char *garbage = NULL;
-    if (!preason)
-        preason = &garbage;
-
-    return CheckModifyPerm(preason);
+    const char *reason = postperm_msg(currboard);
+    if (preason)
+        *preason = reason;
+    return reason == NULL;
 }
 
 int
 CheckPostPerm(void)
 {
-    return CheckPostPerm2(NULL);
+    int may = CheckPostPerm2(NULL);
+
+    if (!may && access_is_down())
+        vmsg(MSG_ACCESS_DOWN);
+    return may;
 }
 
+// The limit that denied the user something in board bid, with the numbers;
+// NULL if it was not by one.
+char *
+restriction_reason(bof_denial_t why, int logins, int badpost, size_t sz_msg,
+                   char *msg)
+{
+    if (why != BOF_DENIED_TOO_FEW_LOGINS && why != BOF_DENIED_TOO_MANY_BADPOSTS)
+        return NULL;
+    msg[0] = '\0';
+    get_restriction_reason(cuser.numlogindays, cuser.badpost, logins, badpost,
+                           sz_msg, msg);
+    return msg;
+}
 
 // Why the current user may not post in board bid by its limits (NULL if
-// they may), by the rules bof keeps for any user interface.
+// they may, or may not by the rest: see postperm_msg()).
 char* get_board_restriction_reason(int bid, size_t sz_msg, char *msg)
 {
-    bof_person_t me = mbbsd_person();
-    bof_community_t c;
-    boardheader_t *bp;
+    const boardheader_t *bp = getbcache(bid);
+    bof_denial_t why;
 
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-    bp = getbcache(bid);
-    // By its place: no search by name, nor the ID, which it does not need.
-    if (bof_bbs_get_community_at(bid, &c) != BOF_OK ||
-        bof_bbs_post_restriction(&me, &c, NULL) == BOF_OK)
-	return NULL;
-    // In the words of the BBS, with the numbers.
-    return get_restriction_reason(
-        cuser.numlogindays, cuser.badpost,
-        bp->post_limit_logins, bp->post_limit_badpost,
-        sz_msg, msg);
+    if (user_can(BOF_CAN_CREATE_POST, bid, NULL, &why) ==
+        BOF_ERR_BBS_BOF_UNAVAILABLE) {
+        strlcpy(msg, MSG_ACCESS_DOWN, sz_msg);
+        return msg;
+    }
+    return restriction_reason(why, bp->post_limit_logins,
+                              bp->post_limit_badpost, sz_msg, msg);
 }
 
 int CheckPostRestriction(int bid) {
     char garbage[256];
-    return get_board_restriction_reason(bid, sizeof(garbage), garbage) == NULL;
+
+    if (!get_board_restriction_reason(bid, sizeof(garbage), garbage))
+        return 1;
+    if (access_is_down())
+        vmsg(MSG_ACCESS_DOWN);
+    return 0;
 }
 
 
@@ -582,30 +549,18 @@ is_tn_announce(const char *title)
 static int
 is_tn_allowed(const char *title)
 {
-    // TN_ANNOUNCE is prohibited for non-BMs
-    if (CBRD_IS_BM() || HasUserPerm(PERM_SYSOP) ||
-	HasUserPerm(PERM_ACCOUNTS | PERM_BOARDS | PERM_BBSADM |
-		    PERM_VIEWSYSOP| PERM_POLICE_MAN))
-	return 1;
-
-    // Note: 關於 subgroup op 的判定目前也是一團糟 - 小組長要從自己的分類
-    // 進去才會有 CBRD_IS_GROUP_OP(). 不過反正小組長跟群組長的人沒那麼多，就開放他們
-    // always 可以使用 TN_ANNOUNCE 吧。
-    if (HasUserPerm(PERM_GROUP_LEAD) ||
-	HasUserPerm(PERM_GROUP_OP))
-	return 1;
-
-    if (is_tn_announce(title))
-	return 0;
-    return 1;
+    // TN_ANNOUNCE is for the staff and those who moderate the board.
+    return !is_tn_announce(title) ||
+	user_can_now(BOF_CAN_BBS_ANNOUNCE, currbid, NULL);
 }
 
 static void
 tn_safe_strip(char *title)
 {
     // Strip repeatedly so a stacked prefix cannot leave one behind.
-    while (!is_tn_allowed(title)) {
-	assert(is_tn_announce(title));
+    if (is_tn_allowed(title))
+	return;
+    while (is_tn_announce(title)) {
 	memmove(title, title + strlen(TN_ANNOUNCE),
 		strlen(title) - strlen(TN_ANNOUNCE)+1);
     }
@@ -1163,7 +1118,7 @@ do_post_article(int edflags, const edit_quote_t *quote)
 	char tmp_title[STRLEN]="";
 	move(21,0);
 	outs("種類：");
-        bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+        bof_bbs_post_tag_name_t types[BOF_BBS_MAX_POST_TAGS];
         i = bbs_get_post_types(bp->brdname, types);
         for (j = 0; j < i; j++)
             STRLCPY(ctype[j], types[j]);
@@ -1464,10 +1419,13 @@ do_generalboardreply(/*const*/ fileheader_t * fhdr, const char *qfile)
 
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
 
-    if (!CheckPostRestriction(currbid) && !HasSendMailUserPerm())
+    const int can_post = CheckPostRestriction(currbid);
+    const bool can_mail = HasSendMailUserPerm();
+
+    if (!can_post && !can_mail)
 	return;
 
-    if (!CheckPostRestriction(currbid)) {
+    if (!can_post) {
 	getdata(b_lines - 1, 0,
 		ANSI_COLOR(1;31) "▲ 無法回應至看板。 " ANSI_RESET
 		"改回應至 (M)作者信箱 (Q)取消？[Q] ",
@@ -1479,7 +1437,7 @@ do_generalboardreply(/*const*/ fileheader_t * fhdr, const char *qfile)
 	    default:
 		break;
 	}
-    } else if (!HasSendMailUserPerm()) {
+    } else if (!can_mail) {
 	getdata(b_lines - 1, 0, "▲ 回應至 (F)看板 (Q)取消？[F] ",
 		genbuf, sizeof(genbuf), LCECHO);
 	switch (genbuf[0]) {
@@ -1633,7 +1591,7 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
     int my_comments = IS_ENABLED(CONFIG_COMMENT_EDIT) &&
                       !(bp->brdattr & BRD_COMMENT_READONLY) &&
                       psb_has_my_comments(currboard, direct, ent, fhdr);
-    if (!is_file_owner(fhdr, &cuser)) {
+    if (!user_can_now(BOF_CAN_EDIT_POST, currbid, fhdr)) {
         if (!my_comments)
             return DONOTHING;
         if (psb_comment_editor(currboard, direct, ent, fhdr,
@@ -2496,16 +2454,16 @@ do_limitedit(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED, const char *dir
     boardheader_t  *bp = getbcache(currbid);
 
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
-    if (!(CBRD_IS_BM() || HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()))
+    if (!(CBRD_IS_BM() || CBRD_IS_GROUP_LEAD()))
 	return DONOTHING;
 
     strcpy(buf, "更改 ");
-    if (HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD())
+    if (CBRD_IS_GROUP_LEAD())
 	strcat(buf, "(A)本板發表限制 ");
     strcat(buf, "(B)本板連署限制 (Q)取消？[Q]");
     buf[0] = vans(buf);
 
-    if ((HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()) && buf[0] == 'a') {
+    if (CBRD_IS_GROUP_LEAD() && buf[0] == 'a') {
 
 	uint8_t ol = bp->post_limit_logins, ob = bp->post_limit_badpost;
 	editLimits(
@@ -2559,7 +2517,7 @@ static int
 board_gem(const char *title, const char *path, int at)
 {
     AUTO_BDIR(backup_path, currboard);
-    return a_menu_at(title, path, HasUserPerm(PERM_BOARDS) ? 2 :
+    return a_menu_at(title, path, IS_BOARD_ADMIN() ? 2 :
 		     (CBRD_IS_BM() ? 1 : 0),
 		     currbid, // getbnum(currboard)?
 		     backup_path, at);
@@ -2648,7 +2606,7 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
     }
 
     // should we allow edit-title here?
-    if (HasUserPerm(PERM_BOARDS))
+    if (IS_BOARD_ADMIN())
         allow = 1;
     else if (strcmp(BN_ALLPOST, currboard) == 0 ||
              strcmp(BN_NEWIDPOST, currboard) == 0)
@@ -2781,6 +2739,38 @@ has_voted_post(int ent, const fileheader_t *fhdr, const char *direct)
     return voted;
 }
 
+// Whether the user may comment on fhdr; says why not.
+static bool
+may_comment(const fileheader_t *fhdr)
+{
+    const boardheader_t *bp = getbcache(currbid);
+    char msg[STRLEN];
+    bof_denial_t why;
+
+    check_new_perm();
+    switch (user_can(BOF_CAN_CREATE_COMMENT, currbid, fhdr, &why)) {
+    case BOF_OK:
+	return true;
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+	vmsg(MSG_ACCESS_DOWN);
+	return false;
+    default:
+	break;
+    }
+    if (why == BOF_DENIED_NO_COMMENTS)
+	vmsg("抱歉, 禁止" COMMENT_STR);
+    else if (why == BOF_DENIED_DELETED)
+	vmsg("本文已刪除");
+    else if (restriction_reason(why, bp->post_limit_logins,
+				bp->post_limit_badpost, sizeof(msg), msg)) {
+	if (IS_ENABLED(CONFIG_DEBUG))
+	    return true;
+	vmsgf("未達看板發文限制: %s", msg);
+    } else
+	vmsgf("無法" COMMENT_STR ": %s", denied_post_msg(currboard, why));
+    return false;
+}
+
 int
 comment(int ent, fileheader_t * fhdr, const char *direct)
 {
@@ -2809,7 +2799,6 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     static char lastcomment_fname[FNSIZE] = "";
     int logIP = 0;
     int ymsg = b_lines -1;
-    const char *reason = "權限不足";
     bool forced = false;
 
     if (!fhdr || !fhdr->filename[0])
@@ -2818,48 +2807,32 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     assert(0<=currbid-1 && currbid-1<MAX_BOARD);
     bp = getbcache(currbid);
 
-    if (bof_bbs_is_hidden_mode(fhdr->filemode) || bof_bbs_is_locked_mode(fhdr->filemode)) {
-	vmsg("抱歉, 禁止" COMMENT_STR);
+    // Petitions are signed instead, by a rule of their own.
+    const bool petition = (bp->brdattr & BRD_PETITION) ||
+	(fhdr->filemode & FILE_PETITION);
+    if ((!petition || (bp->brdattr & BRD_NO_COMMENTS) ||
+	 bof_bbs_is_hidden_mode(fhdr->filemode) ||
+	 bof_bbs_is_locked_mode(fhdr->filemode) ||
+	 fhdr->filename[0] == '.' || fhdr->owner[0] == '-') &&
+	!may_comment(fhdr))
 	return FULLUPDATE;
-    }
+
     // Moderators (and up) may still comment on a board closed to comments,
     // e.g. to reply with the result on a site board, without opening it
     // to everyone and closing it again.
     if (bp->brdattr & BRD_NO_COMMENTS) {
-	if (!psb_check_perm(PERM_BM | PERM_GROUP_OP | PERM_GROUP_LEAD)) {
-	    vmsg("抱歉, 禁止" COMMENT_STR);
-	    return FULLUPDATE;
-	}
 	if (vans("此板目前禁止" COMMENT_STR "，要以管理身份強制" COMMENT_STR "嗎？ [y/N]: ") != 'y')
 	    return FULLUPDATE;
 	forced = true;
     }
-    if (!CheckPostPerm2(&reason))
-    {
-	vmsgf("無法" COMMENT_STR ": %s", reason); //  "(可按大寫 I 查看限制)"
-	return FULLUPDATE;
-    }
-
-    if (fhdr->filename[0] == '.' || fhdr->owner[0] == '-') {
-	vmsg("本文已刪除");
-	return FULLUPDATE;
-    }
-
-    if ((bp->brdattr & BRD_PETITION) || (fhdr->filemode & FILE_PETITION))
+    if (petition)
     {
 	do_petition_reply(fhdr);
 	return FULLUPDATE;
     }
 
-    if (!IS_ENABLED(CONFIG_DEBUG) &&
-        get_board_restriction_reason(currbid, sizeof(msg), msg))
-    {
-	vmsgf("未達看板發文限制: %s", msg);
-	return FULLUPDATE;
-    }
-
     aligncmt = (bp->brdattr & BRD_ALIGNEDCMT) ? 1 : 0;
-    if(CBRD_IS_BM() || HasUserPerm(PERM_SYSOP))
+    if (CBRD_IS_BM())
     {
 	/* I'm BM or SYSOP. */
     }
@@ -3366,11 +3339,6 @@ vote_post_prompt(int ent, fileheader_t * fhdr, const char *direct,
 	vmsg("本文已刪除");
 	return FULLUPDATE;
     }
-    const char *mute_reason = muted_msg(currboard);
-    if (mute_reason) {
-	vmsgf("無法評分: %s", mute_reason);
-	return FULLUPDATE;
-    }
     if (!CheckPostPerm2(&reason)) {
 	vmsgf("無法評分: %s", reason);
 	return FULLUPDATE;
@@ -3721,17 +3689,21 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
     tusernum = get_post_author_uid(fhdr);
 
     not_owned = (tusernum == usernum ? 0: 1);
+    // Not even asked by those who cannot, as this key is easy to hit.
     if (!CBRD_IS_BM() &&
         (not_owned || !is_file_owner(fhdr, &cuser)))
             return DONOTHING;
 
-    if ((bp->brdattr & BRD_PETITION) && !HasUserPerm(PERM_BOARDS))
+    if ((bp->brdattr & BRD_PETITION) &&
+	!user_can_now(BOF_CAN_BBS_REMOVE_PETITION, currbid, NULL))
 	return DONOTHING;
 
-    // user and permission check
-    // reason 1: BM may alter post restrictions to this board
-    // reason 2: this account may be occupied by someone else.
-    if (!HasUserPerm(PERM_BASIC) ||
+    // Authors need not be able to post here now; moderators do.
+    if (!not_owned) {
+	if (!user_can_now(BOF_CAN_DELETE_POST, currbid, fhdr))
+	    return DONOTHING;
+    } else if (!HasUserPerm(PERM_BASIC) ||
+	!user_can_now(BOF_CAN_MODERATE_COMMUNITY, currbid, NULL) ||
 	!CheckPostPerm() ||
 	!CheckPostRestriction(currbid)
 	)
@@ -3838,7 +3810,7 @@ del_post(int ent, fileheader_t * fhdr, char *direct GCC_UNUSED)
         // bof.svc takes it back, and checks again.
         bof_community_t c;
         int fee = bof_bbs_get_community_at(currbid, &c) == BOF_OK ?
-            bof_bbs_post_earnings(&c, BOF_POST(fhdr)) : 0;
+            site_post_earnings(&c, BOF_POST(fhdr)) : 0;
         if (fee > 0) {
             reload_money();
             if (cuser.money < fee) {
@@ -3945,7 +3917,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
     boardheader_t *bp = NULL;
 
     // SYSOP/POLICE can hide, BM can unhide
-    if (!CBRD_IS_BM() && !HasUserPerm(PERM_SYSOP | PERM_POLICE))
+    if (!CBRD_IS_BM() && !user_may(BOF_CAN_BBS_HIDE_POST))
 	return DONOTHING;
 
     bp = getbcache(currbid);
@@ -3962,7 +3934,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
 
     int hidden = bof_bbs_is_hidden_mode(fhdr->filemode);
     if (!hidden) {
-	if (!HasUserPerm(PERM_SYSOP | PERM_POLICE)) {
+	if (!user_can_now(BOF_CAN_BBS_HIDE_POST, 0, NULL)) {
             vmsg("站長或特殊管理人員才可進行隱藏。板主只能解除隱藏。");
 	    return FULLUPDATE;
         }
@@ -4431,7 +4403,7 @@ view_posthistory(int ent, const fileheader_t * fhdr, const char *direct)
 
     // The versions bof keeps (the time capsule of the files).
     bof_post_ref_t ref = bof_ref(direct, ent, fhdr);
-    if (bof_bbs_get_post_revisions(&ref, &maxrev) != BOF_OK)
+    if (bof_get_post_revisions(&ref, &maxrev) != BOF_OK)
         maxrev = 0;
     if (maxrev < 1) {
         if (vmsg(err_no_history) == '~')
@@ -4976,7 +4948,7 @@ manage_post(int ent, fileheader_t * fhdr, const char *direct) {
 #endif
 
     if (!CBRD_IS_BM()) {
-        if (HasUserPerm(PERM_POLICE))
+        if (user_may(BOF_CAN_BBS_HIDE_POST))
             return hide_post(ent, fhdr, direct);
         else
             return DONOTHING;
@@ -5525,7 +5497,8 @@ static void
 say_enter_failed(int enter_ret)
 {
     if (enter_ret == -2)
-	vmsg("您沒有進入此看板的權限！");
+	vmsg(access_is_down() ? MSG_ACCESS_DOWN :
+	     "您沒有進入此看板的權限！");
     else if (enter_ret == -3)
 	vmsg("無法建立或進入看板目錄！");
 }
@@ -5575,7 +5548,6 @@ ReadBoard(const char *bname)
 	bnote_lastbid = currbid;
 	i_read(READING, currdirect, readtitle, readdoent, read_comms,
 	       &board_read_source);
-	currmode &= ~MODE_POSTCHECKED;
 	brc_update();
 	// 's' chose another board: read it in a list of its own, or the old
 	// one again if it can't be entered. If a ZA switch was chosen at its
@@ -5621,7 +5593,10 @@ ReadSelect(void)
     clrtoeol();
     CompleteBoard(MSG_SELECT_BOARD, bname);
     // Quietly stay if it can't be entered; ReadBoard() enters it.
-    if (board_enterable(bname) >= 0) {
+    int enterable = board_enterable(bname);
+    if (enterable == -2 && access_is_down())
+	say_enter_failed(enterable);
+    if (enterable >= 0) {
 	move(1, 0);
 	clrtoeol();
 	ReadBoard(bname);

@@ -11,34 +11,28 @@ import "C"
 
 import "bof/service/bof/flow"
 
-func (BBS) CheckPetitionPerm(a flow.Actor, board string) (string, error) {
-	return text(func(c []*C.char, out *C.char, sz C.size_t) C.int {
+func (b BBS) CheckPetitionPerm(a flow.Actor, board string) (string, error) {
+	return b.textAs(a, onBoard(board), func(c []*C.char, out *C.char, sz C.size_t) C.int {
 		return C.shim_check_petition_perm(c[0], c[1], out, sz)
 	}, a.Name, board)
 }
 
-func (BBS) IsModerator(board, user string) (yes bool) {
-	call(func(c []*C.char) C.int {
-		yes = C.shim_is_moderator(c[0], c[1]) != 0
-		return 0
-	}, board, user)
-	return yes
-}
+func (b BBS) IsModerator(board, user string) bool { return b.Rules.Moderates(board, user) }
 
-func (BBS) CreatePetitionPost(a flow.Actor, board, title, body string) (string, error) {
-	return text(func(c []*C.char, out *C.char, sz C.size_t) C.int {
+func (b BBS) CreatePetitionPost(a flow.Actor, board, title, body string) (string, error) {
+	return b.textAs(a, onBoard(board), func(c []*C.char, out *C.char, sz C.size_t) C.int {
 		return C.shim_create_petition_post(c[0], c[1], c[2], c[3], c[4], out, sz)
 	}, a.Name, a.From, board, title, body)
 }
 
-func (BBS) SavePetitionList(a flow.Actor, post int32, list string) error {
-	return call(func(c []*C.char) C.int {
+func (b BBS) SavePetitionList(a flow.Actor, post int32, list string) error {
+	return b.callAs(a, onPostID(post), func(c []*C.char) C.int {
 		return C.shim_save_petition_list(c[0], c[1], C.int32_t(post), c[2])
 	}, a.Name, a.From, list)
 }
 
-func (BBS) UndoPost(a flow.Actor, post int32) error {
-	return call(func(c []*C.char) C.int {
+func (b BBS) UndoPost(a flow.Actor, post int32) error {
+	return b.callAs(a, onPostID(post), func(c []*C.char) C.int {
 		return C.shim_undo_post(c[0], c[1], C.int32_t(post))
 	}, a.Name, a.From)
 }

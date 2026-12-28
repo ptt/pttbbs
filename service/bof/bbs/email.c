@@ -15,15 +15,16 @@ shim_contact(const char *user, shim_contact_t *out)
     int err;
 
     memset(out, 0, sizeof(*out));
-    if ((err = bof_get_person(user, &p)) != BOF_OK)
+    if ((err = shim_get_person(user, &p)) != BOF_OK)
         return err;
     if (person_svc_account((uint32_t)p.bbs_local_user, &u) < 0)
         return BOF_ERR_BBS_PERSON_UNAVAILABLE;
     strlcpy(out->email, u.email, sizeof(out->email));
-    out->may_accept = !(u.bbs_perms & (PERM_ACCEPTED | PERM_NEED_APPROVAL)) &&
-        (REGISTER_MIN_ACCOUNT_DAYS <= 0 ||
-         (time(NULL) - u.published_at) / DAY_SECONDS >=
-         REGISTER_MIN_ACCOUNT_DAYS);
+    // As person.svc has it now.
+    p.bbs_perms = u.bbs_perms;
+    p.published = u.published_at;
+    out->may_accept = bof_person_can(&p, BOF_CAN_BBS_REGISTER_BY_EMAIL, NULL,
+                                     NULL) == BOF_OK;
     return BOF_OK;
 }
 
@@ -46,7 +47,7 @@ shim_set_contact(const char *user, const char *from, const char *email,
     bof_actor_t actor = { .name = user, .from = from };
     int err;
 
-    if ((err = bof_get_person(user, &p)) != BOF_OK)
+    if ((err = shim_get_person(user, &p)) != BOF_OK)
         return err;
     bof_bbs_set_registration_t req = {
         .person = { .name = p.name, .bbs_local_user = p.bbs_local_user },
@@ -58,7 +59,7 @@ shim_set_contact(const char *user, const char *from, const char *email,
     if (*justify) {
         req.set |= BOF_BBS_REG_JUSTIFY;
         req.justify = justify;
-        req.perm_set = PERM_ACCEPTED | PERM_POST;
+        req.action = BOF_PERSON_APPROVE_REGISTRATION_APPLICATION;
     }
     return bof_bbs_set_registration(&actor, &req, NULL);
 }

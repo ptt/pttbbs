@@ -17,7 +17,7 @@ shim_muted_until(const char *person, const char *board, int64_t *until)
     if ((err = bof_get_person(person, &p)) != BOF_OK ||
         (err = bof_get_community(board, &c)) != BOF_OK)
         return err;
-    *until = bof_bbs_muted_until(&p, &c);
+    *until = bof_community_ban_expires_at(&p, &c);
     return *until < 0 ? BOF_ERR_UNKNOWN : BOF_OK;
 }
 

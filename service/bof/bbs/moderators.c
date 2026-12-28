@@ -14,11 +14,7 @@ enter_admin(shim_ctx_t *x, const char *user, const char *from,
 {
     int err = shim_enter_any(x, user, from, board);
 
-    if (err != BOF_OK)
-        return err;
-    return (x->person.bbs_perms & (PERM_SYSOP | PERM_BOARDS)) ||
-        (bof_bbs_group_roles(&x->person, &x->board) & BOF_BBS_GROUP_OP) ?
-        BOF_OK : BOF_ERR_NOT_AN_ADMIN;
+    return err == BOF_OK ? shim_can(x, BOF_CAN_ADD_MOD_TO_COMMUNITY) : err;
 }
 
 int
@@ -66,18 +62,14 @@ shim_set_staff(const char *user, const char *from, const char *board,
     return bof_edit_community(&x.actor, &req);
 }
 
-// The permission that moderators of the board need, by what kind it is.
-static uint32_t
-moderator_perm(const bof_community_t *c, const char **name)
+// What the BBS calls a permission.
+static const char *
+perm_name(uint32_t perm)
 {
-    uint32_t perm = !(c->bbs_attr & BRD_GROUPBOARD) ? PERM_BM :
-        c->bbs_group_id == 1 ? PERM_GROUP_LEAD : PERM_GROUP_OP;
-
-    *name = "管理";
     for (int i = 0; i < NUMPERMS; i++)
         if ((1u << i) == perm)
-            *name = str_permid[i];
-    return perm;
+            return str_permid[i];
+    return "管理";
 }
 
 // Tells of it in BN_SECURITY and the logs, as mbbsd does when it grants one.
@@ -107,9 +99,9 @@ int
 shim_grant_moderator(const char *user, const char *from, const char *board,
                      const char *person, int *granted)
 {
-    const char *name;
     shim_ctx_t x;
     bof_bbs_account_t u;
+    uint32_t perm, cleared;
     int err, uid;
 
     *granted = 0;
@@ -117,19 +109,23 @@ shim_grant_moderator(const char *user, const char *from, const char *board,
         return err;
     if ((uid = bof_site_find_account(person, &u)) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    uint32_t perm = moderator_perm(&x.board, &name);
+    if (!bof_site_person_action(BOF_PERSON_BBS_ALLOW_MODERATOR, &x.board,
+                                &perm, &cleared))
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     if (u.bbs_perms & perm)
         return BOF_OK;
     // By the BBS: who runs a group may not set permissions otherwise.
-    bof_bbs_set_perms_t req = {
-        .person.bbs_local_user = bof_bbs_local_user(uid, (uint32_t)u.published_at),
-        .set = perm, .reason = x.board.name,
+    bof_bbs_change_person_t req = {
+        .person.bbs_local_user = bof_bbs_local_person(uid, (uint32_t)u.published_at),
+        .action = BOF_PERSON_BBS_ALLOW_MODERATOR, .community = &x.board,
+        .reason = x.board.name,
     };
-    if ((err = bof_bbs_set_perms(NULL, &req, NULL)) != BOF_OK)
+    if ((err = bof_bbs_change_person(NULL, &req, NULL)) != BOF_OK)
         return err;
     *granted = 1;
     site_notify_person(u.name, SITE_NOTICE_ACCOUNT_CHANGED);
-    report_grant(x.person.name, from, x.board.name, u.name, name);
+    report_grant(x.person.name, from, x.board.name, u.name,
+                 perm_name(perm));
     return BOF_OK;
 }
 

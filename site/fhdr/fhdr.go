@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package fhdr is fileheader_t (include/bof_struct.h) for Go: the records of
+// Package fhdr is fileheader_t (include/pttstruct.h) for Go: the records of
 // .DIR, IDLEN (the longest userid, which its owner holds), and the encodings
 // of the BBS as bof asks for them (Codec, Legacy). A change of the struct is
 // made here only; cbbs.CheckFileheader compares it with the C headers (the

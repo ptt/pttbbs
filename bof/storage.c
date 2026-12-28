@@ -380,15 +380,6 @@ bof_post_hidden_now(const bof_post_ref_t *post)
         return se_; \
 } while (0)
 
-typedef enum {
-    MAY_READ,       // read the community (e.g. to report)
-    MAY_POST,       // post in it
-    MAY_COMMENT,    // comment on (or vote on) post
-    MAY_EDIT,       // change post as its author, or as a moderator
-    MAY_DELETE,     // delete post as its creator only (Lemmy's DeletePost)
-    MAY_MODERATE,   // as a moderator of the community (or an admin)
-} may_t;
-
 // The author is the one shown in the list, and posts made before the account
 // are not its own, as mbbsd's is_file_owner() checks.
 int
@@ -404,46 +395,36 @@ bof_bbs_is_post_creator(const bof_person_t *p, const bof_post_t *post)
     return 1;
 }
 
+// Without a person, the caller has checked.
 static bof_error_t
-check_actor(const bof_actor_t *actor, const char *community, may_t may,
-            const bof_post_t *post)
+check(const bof_actor_t *actor, bof_ability_t ability, const bof_community_t *c,
+      const bof_post_t *post)
 {
-    const bof_person_t *p = person_of(actor);
+    const bof_target_t target = { .community = c, .post = post };
+
+    return person_of(actor) ? bof_can(actor, ability, &target, NULL) : BOF_OK;
+}
+
+// What is done in a community, by those who may also see it.
+static bof_error_t
+check_actor(const bof_actor_t *actor, const char *community,
+            bof_ability_t ability, const bof_post_t *post)
+{
     bof_community_t c;
     bof_error_t err;
 
-    if (!p)
-        return BOF_OK;      // the caller has checked
+    if (!person_of(actor))
+        return BOF_OK;
     if (!community || bof_get_community(community, &c) != BOF_OK)
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    if ((err = bof_bbs_can_read(p, &c, NULL)) != BOF_OK)
+    if ((err = check(actor, BOF_CAN_SEE_COMMUNITY, &c, NULL)) != BOF_OK ||
+        ability == BOF_CAN_SEE_COMMUNITY)
         return err;
-    switch (may) {
-    case MAY_READ:
-        return BOF_OK;
-    case MAY_POST:
-        return bof_bbs_can_post(p, &c, NULL);
-    case MAY_COMMENT:
-        return bof_bbs_can_comment(p, &c, post, NULL);
-    case MAY_EDIT:
-        if (bof_bbs_may_moderate(p, &c) ||
-            (post && bof_bbs_is_post_creator(p, post)))
-            return BOF_OK;
-        return BOF_ERR_NO_POST_EDIT_ALLOWED;
-    case MAY_DELETE:
-        // Moderators take others' posts down with RemovePost, which is
-        // recorded with a reason; as in Lemmy, DeletePost is not for them.
-        return bof_bbs_is_post_creator(p, post) ? BOF_OK :
-            BOF_ERR_NO_POST_EDIT_ALLOWED;
-    case MAY_MODERATE:
-        return bof_bbs_may_moderate(p, &c) ? BOF_OK :
-            BOF_ERR_NOT_A_MODERATOR;
-    }
-    return BOF_ERR_UNKNOWN;
+    return check(actor, ability, &c, post);
 }
 
-#define CHECK(actor, community, may, post) do {                             \
-    bof_error_t ce_ = check_actor((actor), (community), (may), (post));     \
+#define CHECK(actor, community, ability, post) do {                         \
+    bof_error_t ce_ = check_actor((actor), (community), (ability), (post)); \
     if (ce_ != BOF_OK)                                                      \
         return ce_;                                                         \
 } while (0)
@@ -491,7 +472,7 @@ bof_create_post(const bof_actor_t *actor, const bof_create_post_t *req,
     if (req->bbs_header && req->bbs_header->bbs_post_file[0] &&
         !safe_post_file(req->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->community, MAY_POST, NULL);
+    CHECK(actor, req->community, BOF_CAN_CREATE_POST, NULL);
     if (person_of(actor)) {
         const char *title = req->name && req->name[0] ? req->name :
             req->bbs_header ? req->bbs_header->name : NULL;
@@ -520,7 +501,12 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
          (*req->bbs_body_format != BOF_BODY_FORMAT_BBS &&
           *req->bbs_body_format != BOF_BODY_FORMAT_MARKDOWN))))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->post.community, MAY_EDIT, req->post.bbs_header);
+    // The body is its creator's alone; moderators may change the rest.
+    if (req->body || req->bbs_body_path ||
+        check_actor(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY,
+                    NULL) != BOF_OK)
+        CHECK(actor, req->post.community, BOF_CAN_EDIT_POST,
+              req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     if (person_of(actor)) {
@@ -533,7 +519,7 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
         if ((req->bbs_money ||
              req->bbs_modified || req->bbs_no_revision) &&
             (bof_get_community(req->post.community, &c) != BOF_OK ||
-             !bof_bbs_may_moderate(person_of(actor), &c)))
+             check(actor, BOF_CAN_MODERATE_COMMUNITY, &c, NULL) != BOF_OK))
             return BOF_ERR_NO_POST_EDIT_ALLOWED;
     }
     bof_error_t err = WRITE(edit_post, out ? out : &local, actor, req);
@@ -549,7 +535,8 @@ bof_delete_post(const bof_actor_t *actor, const bof_delete_post_t *req,
 {
     bof_post_result_t local = { 0 };
     GATE_POST(bof_delete_post_t, post);
-    CHECK(actor, req->post.community, MAY_DELETE, req->post.bbs_header);
+    CHECK(actor, req->post.community, BOF_CAN_DELETE_POST,
+          req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     return WRITE(delete_post, out ? out : &local, actor, req);
@@ -562,7 +549,7 @@ bof_remove_post(const bof_actor_t *actor, const bof_remove_post_t *req,
     bof_post_result_t local = { 0 };
     bof_post_result_t *res = out ? out : &local;
     GATE_POST(bof_remove_post_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     bof_error_t err = WRITE(remove_post, res, actor, req);
@@ -603,7 +590,7 @@ bof_remove_posts(const bof_actor_t *actor, const bof_remove_posts_t *req,
 {
     int local;
     GATE_DIR(bof_remove_posts_t);
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     visible_selection_t visible = { req->bbs_selected, req->bbs_ctx };
     bof_remove_posts_t vreq = *req;
     if (req->bbs_selected) {
@@ -625,7 +612,7 @@ bof_purge_posts(const bof_actor_t *actor, const bof_purge_posts_t *req,
 {
     int local;
     GATE_DIR(bof_purge_posts_t);
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     if (!req->bbs_selected)
         return BOF_ERR_INVALID_BODY_FIELD;
     visible_selection_t visible = { req->bbs_selected, req->bbs_ctx };
@@ -647,7 +634,7 @@ bof_bbs_restore_post(const bof_actor_t *actor,
     GATE_DIR(bof_bbs_restore_post_t);
     if (req->bbs_archived && !safe_post_file(req->bbs_archived->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     bof_error_t err = WRITE(restore_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->community, actor, req->reason, req->bbs_modlog,
@@ -663,14 +650,13 @@ bof_bbs_hide_post(const bof_actor_t *actor, const bof_bbs_hide_post_t *req,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_hide_post_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    if (req->hidden) {
-        // Only the site (sysop, police) hides; moderators may show again.
-        const bof_person_t *p = person_of(actor);
-        if (p && !p->admin && !(p->bbs_perms & (PERM_SYSOP | PERM_POLICE)))
-            return BOF_ERR_NOT_AN_ADMIN;
-    }
-    bof_error_t err = WRITE(hide_post, out ? out : &local, actor, req);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
+    // Only the site hides; moderators may show again.
+    bof_error_t err = req->hidden ?
+        check(actor, BOF_CAN_BBS_HIDE_POST, NULL, NULL) : BOF_OK;
+    if (err != BOF_OK)
+        return err;
+    err = WRITE(hide_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
                          req->bbs_modlog, "bbs_mod_hide_post",
@@ -689,7 +675,7 @@ bof_feature_post(const bof_actor_t *actor, const bof_feature_post_t *req,
     int id, pinned, count;
 
     GATE_POST(bof_feature_post_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
 
     // The community keeps which posts are pinned, for any client.
     id = req->post.bbs_header ?
@@ -713,7 +699,7 @@ bof_bbs_set_post_modes(const bof_actor_t *actor,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_set_post_modes_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     const bof_post_t *fh = req->post.bbs_header;
     int was = fh && (fh->bbs_modes & BOF_POST_FLAG_BBS_SUSPICIOUS);
     int is = (was || (req->enable & BOF_POST_FLAG_BBS_SUSPICIOUS)) &&
@@ -735,7 +721,7 @@ bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_lock_post_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     const bof_post_t *fh = req->post.bbs_header;
     if (!fh)
         return BOF_ERR_COULDNT_FIND_POST;
@@ -766,7 +752,7 @@ bof_bbs_reset_post_score(const bof_actor_t *actor,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_reset_post_score_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     bof_error_t err = WRITE(reset_post_score, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
@@ -781,7 +767,7 @@ bof_bbs_mask_post(const bof_actor_t *actor, const bof_bbs_mask_post_t *req,
 {
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_mask_post_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     bof_error_t err = WRITE(mask_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
@@ -799,7 +785,7 @@ bof_bbs_remove_crosspost(const bof_actor_t *actor,
     GATE_DIR(bof_bbs_remove_crosspost_t);
     if (!req->bbs_header || !safe_post_file(req->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     return WRITE(remove_crosspost, out ? out : &local, actor, req);
 }
 
@@ -810,7 +796,8 @@ bof_create_post_like(const bof_actor_t *actor,
 {
     bof_post_like_response_t local = { 0 };
     GATE_POST(bof_create_post_like_t, post);
-    CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    CHECK(actor, req->post.community, BOF_CAN_CREATE_COMMENT,
+          req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     return WRITE(create_post_like, out ? out : &local, actor, req);
@@ -821,14 +808,13 @@ bof_list_post_likes(const bof_actor_t *actor,
                     const bof_list_post_likes_t *req,
                     bof_list_post_likes_response_t *out)
 {
-    const bof_person_t *p = person_of(actor);
     bof_error_t err;
 
     if (!req || req->page < 0 || req->limit <= 0 || !out || !out->post_likes)
         return BOF_ERR_INVALID_BODY_FIELD;
     out->count = out->bbs_total = 0;
     GATE_POST(bof_list_post_likes_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     if ((err = READ(list_post_likes, req, out)) != BOF_OK)
         return err;
     for (int i = 0; i < out->count; i++)
@@ -836,7 +822,7 @@ bof_list_post_likes(const bof_actor_t *actor,
             out->post_likes[i].creator_id =
                 bof_bbs_person_id(out->post_likes[i].bbs_local_user);
     // Where the votes came from is private.
-    if (p && !p->admin && !(p->bbs_perms & PERM_SYSOP))
+    if (check(actor, BOF_CAN_SEE_IP, NULL, NULL) != BOF_OK)
         for (int i = 0; i < out->count; i++)
             out->post_likes[i].bbs_from[0] = '\0';
     return BOF_OK;
@@ -853,14 +839,14 @@ bof_list_crossposts(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     out->count = out->bbs_total = 0;
     GATE_POST(bof_list_crossposts_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     if ((err = READ(list_crossposts, req, out)) != BOF_OK)
         return err;
     // A board the actor may not read is not named.
     for (int i = 0; i < out->count; i++)
         if (out->crossposts[i].community[0] &&
-            check_actor(actor, out->crossposts[i].community, MAY_READ,
-                        NULL) != BOF_OK)
+            check_actor(actor, out->crossposts[i].community,
+                        BOF_CAN_SEE_COMMUNITY, NULL) != BOF_OK)
             out->crossposts[i].community[0] = '\0';
     return BOF_OK;
 }
@@ -876,12 +862,13 @@ bof_get_crosspost_parent(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     memset(out, 0, sizeof(*out));
     GATE_POST(bof_get_crosspost_parent_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     if ((err = READ(get_crosspost_parent, req, out)) != BOF_OK)
         return err;
     // A board the actor may not read is not named.
     if (out->community[0] &&
-        check_actor(actor, out->community, MAY_READ, NULL) != BOF_OK)
+        check_actor(actor, out->community, BOF_CAN_SEE_COMMUNITY,
+                    NULL) != BOF_OK)
         out->community[0] = '\0';
     return BOF_OK;
 }
@@ -899,7 +886,7 @@ bof_check_crosspost(const bof_actor_t *actor,
         out = &local;
     out->bbs_limit = 0;
     GATE_POST(bof_check_crosspost_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     return READ(check_crosspost, actor, req, out);
 }
 
@@ -915,7 +902,8 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
     bof_create_comment_t made;
     char line[BOF_TEXT_SIZE * 4];
     GATE_POST(bof_create_comment_t, post);
-    CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    CHECK(actor, req->post.community, BOF_CAN_CREATE_COMMENT,
+          req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     if (person_of(actor)) {
@@ -959,7 +947,8 @@ bof_edit_comment(const bof_actor_t *actor, const bof_edit_comment_t *req,
     bof_comment_response_t local = { 0 };
     bof_error_t err;
     GATE_POST(bof_edit_comment_t, post);
-    CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
+    CHECK(actor, req->post.community, BOF_CAN_CREATE_COMMENT,
+          req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
         return BOF_ERR_LOCKED;
     // What every backend needs: plain text that fits; lines apart by '\n'
@@ -988,7 +977,7 @@ bof_delete_comment(const bof_actor_t *actor, const bof_delete_comment_t *req,
     bof_comment_response_t local = { 0 };
     bof_error_t err;
     GATE_POST(bof_delete_comment_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     if (!req->post.bbs_header || req->bbs_floor <= 0 || !req->bbs_creator)
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = check_comment_creator(actor, &req->post, req->bbs_floor,
@@ -1003,7 +992,7 @@ bof_remove_comment(const bof_actor_t *actor, const bof_remove_comment_t *req,
 {
     bof_comment_response_t local = { 0 };
     GATE_POST(bof_remove_comment_t, post);
-    CHECK(actor, req->post.community, MAY_MODERATE, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     bof_error_t err = WRITE(remove_comment, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->post.community, actor, req->reason,
@@ -1031,7 +1020,7 @@ bof_create_report(const bof_actor_t *actor, const bof_create_report_t *req,
 {
     bof_report_t local = { 0 };
     GATE_POST(bof_create_report_t, post);
-    CHECK(actor, req->post.community, MAY_READ, NULL);
+    CHECK(actor, req->post.community, BOF_CAN_SEE_COMMUNITY, NULL);
     return WRITE(create_report, out ? out : &local, actor, req);
 }
 
@@ -1042,7 +1031,7 @@ bof_resolve_report(const bof_actor_t *actor, const bof_resolve_report_t *req,
     bof_report_t local = { 0 };
     if (req->community && !is_valid_existing_brdname(req->community))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     return WRITE(resolve_report, out ? out : &local, actor, req);
 }
 
@@ -1066,7 +1055,7 @@ bof_ban_from_community(const bof_actor_t *actor,
     resolved = *in;
     resolved.person = (bof_person_ref_t){ .id = who.id, .name = who.name,
                                           .bbs_local_user = who.bbs_local_user };
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     if (!b->ban_from_community)
         return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     take_community_locked();
@@ -1095,7 +1084,7 @@ bof_bbs_resolve_item_reports(const bof_actor_t *actor,
     if (!req->community || !is_valid_existing_brdname(req->community) ||
         !req->bbs_post_file || !bof_bbs_valid_post_file(req->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK(actor, req->community, MAY_MODERATE, NULL);
+    CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
     return WRITE(resolve_item_reports, count ? count : &local, actor, req);
 }
 
@@ -1208,15 +1197,14 @@ bof_error_t
 bof_list_reports(const bof_actor_t *actor, const bof_list_reports_t *req,
                  bof_list_reports_response_t *out)
 {
-    const bof_person_t *p = actor ? actor->bbs_person : NULL;
+    bof_error_t err;
 
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
     if (req->community)
-        CHECK(actor, req->community, MAY_MODERATE, NULL);
-    else if (p && !p->admin &&
-             !(p->bbs_perms & (PERM_SYSOP | PERM_POLICE)))
-        return BOF_ERR_NOT_AN_ADMIN;
+        CHECK(actor, req->community, BOF_CAN_MODERATE_COMMUNITY, NULL);
+    else if ((err = check(actor, BOF_CAN_LIST_REPORTS, NULL, NULL)) != BOF_OK)
+        return err;
     return READ(list_reports, req, out);
 }
 
@@ -1224,17 +1212,16 @@ bof_error_t
 bof_get_modlog(const bof_actor_t *actor, const bof_get_modlog_t *req,
                bof_get_modlog_response_t *out)
 {
-    const bof_person_t *p = actor ? actor->bbs_person : NULL;
+    bof_error_t err;
 
     if (!req || !out || !out->entries || req->limit <= 0)
         return BOF_ERR_INVALID_BODY_FIELD;
     out->count = 0;
     if (req->community)
-        CHECK(actor, req->community, req->bbs_audit ? MAY_MODERATE : MAY_READ,
+        CHECK(actor, req->community, req->bbs_audit ? BOF_CAN_MODERATE_COMMUNITY : BOF_CAN_SEE_COMMUNITY,
               NULL);
-    else if (p && !p->admin &&
-             !(p->bbs_perms & (PERM_SYSOP | PERM_POLICE)))
-        return BOF_ERR_NOT_AN_ADMIN;
+    else if ((err = check(actor, BOF_CAN_GET_MODLOG, NULL, NULL)) != BOF_OK)
+        return err;
     return READ(get_modlog, req, out);
 }
 
@@ -1322,7 +1309,7 @@ bof_bbs_community_id(const char *name, bof_community_id_t *id)
  * ------------------------------------------------------------------------ */
 
 bof_error_t
-bof_bbs_get_post_revisions(const bof_post_ref_t *post, int *count)
+bof_get_post_revisions(const bof_post_ref_t *post, int *count)
 {
     if (!post || !post->bbs_dir || !post->bbs_header ||
         !post->bbs_header->bbs_post_file[0] || !count)
@@ -1333,7 +1320,7 @@ bof_bbs_get_post_revisions(const bof_post_ref_t *post, int *count)
 }
 
 bof_error_t
-bof_bbs_get_post_revision_file(const bof_post_ref_t *post, int rev,
+bof_get_post_revision_file(const bof_post_ref_t *post, int rev,
                                char *path, size_t sz)
 {
     if (!post || !post->bbs_dir || !post->bbs_header ||
@@ -1344,8 +1331,8 @@ bof_bbs_get_post_revision_file(const bof_post_ref_t *post, int rev,
 }
 
 bof_error_t
-bof_bbs_list_post_revisions(const bof_bbs_list_post_revisions_t *req,
-                            bof_bbs_list_post_revisions_response_t *out)
+bof_list_post_revisions(const bof_list_post_revisions_t *req,
+                            bof_list_post_revisions_response_t *out)
 {
     if (!req || !req->post.bbs_dir || !req->post.bbs_header ||
         !req->post.bbs_header->bbs_post_file[0] || req->start < 0 ||
@@ -1386,25 +1373,20 @@ bof_bbs_list_archived_posts(const bof_bbs_list_archived_posts_t *req,
  * Communities: what the board header cannot say
  * ------------------------------------------------------------------------ */
 
-// For an actor with a person: an admin (sysop) or board admin, or (where
-// group_roles allows) a group operator or lead of the community.
+// What admins do to a community, of which only the place, the moderators and
+// the group are known; NULL if it is not about one.
 static bof_error_t
-check_admin(const bof_actor_t *actor, const char *community, int group_roles)
+check_admin(const bof_actor_t *actor, bof_ability_t ability, const char *community)
 {
-    const bof_person_t *p = person_of(actor);
-    bof_community_t c;
+    bof_community_t c = { 0 };
+    int found = community && person_of(actor) &&
+        bof_site_get_community(bof_site_find_community(community), &c, 1);
 
-    if (!p || p->admin || (p->bbs_perms & (PERM_SYSOP | PERM_BOARDS)))
-        return BOF_OK;
-    if (group_roles && community &&
-        bof_get_community(community, &c) == BOF_OK &&
-        (bof_bbs_group_roles(p, &c) & group_roles))
-        return BOF_OK;
-    return BOF_ERR_NOT_AN_ADMIN;
+    return check(actor, ability, found ? &c : NULL, NULL);
 }
 
-#define CHECK_ADMIN(actor, community, group_roles) do {                     \
-    bof_error_t ca_ = check_admin((actor), (community), (group_roles));     \
+#define CHECK_ADMIN(actor, ability, community) do {                         \
+    bof_error_t ca_ = check_admin((actor), (ability), (community));         \
     if (ca_ != BOF_OK)                                                      \
         return ca_;                                                         \
 } while (0)
@@ -1421,7 +1403,7 @@ community_name_taken(const char *name, int bid)
 bof_error_t
 bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
 {
-    const bof_person_t *p = person_of(actor);
+    bof_error_t err;
     bof_community_t c;
 
     if (!req || !req->community || req->bbs_board_id < 1 ||
@@ -1439,12 +1421,9 @@ bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
         if (community_name_taken(name, req->bbs_board_id))
             return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     }
-    // Its moderators change the settings of a board, and the operators of
-    // its groups the rest of it, as admins do.
-    if (p) {
-        if (!(found && bof_bbs_may_moderate(p, &c)))
-            CHECK_ADMIN(actor, found ? c.name : NULL, BOF_BBS_GROUP_OP);
-    }
+    if ((err = check(actor, BOF_CAN_EDIT_COMMUNITY, found ? &c : NULL,
+                     NULL)) != BOF_OK)
+        return err;
     return CALL(edit_community, actor, req);
 }
 
@@ -1461,7 +1440,7 @@ bof_create_community(const bof_actor_t *actor,
         return BOF_ERR_INVALID_BODY_FIELD;
     if (community_name_taken(req->community->name, req->bbs_board_id))
         return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
-    CHECK_ADMIN(actor, NULL, 0);
+    CHECK_ADMIN(actor, BOF_CAN_CREATE_COMMUNITY, NULL);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(create_community, out ? out : &local, actor, req);
@@ -1475,7 +1454,7 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
 
     if (!req || !req->bbs_person)
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, NULL, 0);
+    CHECK_ADMIN(actor, BOF_CAN_ADD_MOD_TO_COMMUNITY, NULL);
     for (int bid = 1, n = bof_site_communities(); bid <= n; bid++) {
         bof_community_t c;
         bof_edit_community_t ed = {
@@ -1505,7 +1484,7 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
 }
 
 // --------------------------------------------------------------------------
-// What the services keep of an account (bof_bbs_purge_person() and friends)
+// What the services keep of an account (bof_purge_person() and friends)
 
 void
 bof_person_note(const char *what, const char *userid, const char *more)
@@ -1550,8 +1529,8 @@ archive_mail_folder(const char *userid, const char *home)
 }
 
 bof_error_t
-bof_bbs_purge_person(const bof_actor_t *actor,
-                     const bof_bbs_purge_person_t *req)
+bof_purge_person(const bof_actor_t *actor,
+                     const bof_purge_person_t *req)
 {
     bof_error_t err = BOF_OK;
     char home[PATHLEN];
@@ -1559,7 +1538,7 @@ bof_bbs_purge_person(const bof_actor_t *actor,
     if (!req || !req->name || !is_validuserid(req->name) ||
         (req->bbs_home && !*req->bbs_home))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, NULL, 0);
+    CHECK_ADMIN(actor, BOF_CAN_PURGE_PERSON, NULL);
 
     if (req->bbs_person) {
         bof_bbs_remove_moderator_t rm = {
@@ -1598,7 +1577,7 @@ bof_bbs_rename_person(const bof_actor_t *actor,
     if (!req || !req->name || !req->new_name || !is_validuserid(req->name) ||
         !is_validuserid(req->new_name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, NULL, 0);
+    CHECK_ADMIN(actor, BOF_CAN_PURGE_PERSON, NULL);
 
     person_root(from, sizeof(from), req->name);
     person_root(to, sizeof(to), req->new_name);
@@ -1622,7 +1601,7 @@ bof_bbs_restore_person(const bof_actor_t *actor, const char *name)
 
     if (!name || !is_validuserid(name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, NULL, 0);
+    CHECK_ADMIN(actor, BOF_CAN_PURGE_PERSON, NULL);
 
     // Without a place for the files, purge left all in the services.
     bof_site_purged_person_files(name, home, sizeof(home));
@@ -1654,7 +1633,7 @@ bof_remove_community(const bof_actor_t *actor,
     if (!req || !req->community || !is_valid_existing_brdname(req->community) ||
         req->removed != 1 || (req->reason && !plain_text(req->reason)))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, req->community, BOF_BBS_GROUP_LEAD);
+    CHECK_ADMIN(actor, BOF_CAN_REMOVE_COMMUNITY, req->community);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(remove_community, out ? out : &local, actor, req);
@@ -1672,7 +1651,7 @@ bof_bbs_rename_community(const bof_actor_t *actor,
     if (community_name_taken(req->new_name,
                              bof_site_find_community(req->community)))
         return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
-    CHECK_ADMIN(actor, req->community, BOF_BBS_GROUP_OP);
+    CHECK_ADMIN(actor, BOF_CAN_BBS_RENAME_COMMUNITY, req->community);
     return CALL(rename_community, actor, req);
 }
 
@@ -1688,7 +1667,7 @@ bof_bbs_merge_communities(const bof_actor_t *actor,
         !is_valid_existing_brdname(req->to) ||
         strcasecmp(req->from, req->to) == 0)
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, req->to, 0);
+    CHECK_ADMIN(actor, BOF_CAN_BBS_REBUILD_COMMUNITY, req->to);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(merge_communities, out ? out : &local, actor, req);
@@ -1703,22 +1682,19 @@ bof_bbs_rebuild_community(const bof_actor_t *actor,
 
     if (!req || !req->community || !is_valid_existing_brdname(req->community))
         return BOF_ERR_INVALID_BODY_FIELD;
-    CHECK_ADMIN(actor, req->community, 0);
+    CHECK_ADMIN(actor, BOF_CAN_BBS_REBUILD_COMMUNITY, req->community);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(rebuild_community, out ? out : &local, actor, req);
 }
 
 static bof_error_t
-check_group_lead(const bof_actor_t *actor, int group_bid)
+check_link(const bof_actor_t *actor, int group_id)
 {
-    const bof_person_t *p = person_of(actor);
+    // Its place says all, also of one that is not there.
+    const bof_community_t group = { .bbs_board_id = group_id };
 
-    if (!p || p->admin || (p->bbs_perms & (PERM_SYSOP | PERM_BOARDS)))
-        return BOF_OK;
-    if (bof_bbs_group_roles_at(p, group_bid) & BOF_BBS_GROUP_LEAD)
-        return BOF_OK;
-    return BOF_ERR_NOT_AN_ADMIN;
+    return check(actor, BOF_CAN_BBS_LINK_COMMUNITY, &group, NULL);
 }
 
 bof_error_t
@@ -1741,7 +1717,7 @@ bof_bbs_create_community_link(const bof_actor_t *actor,
             target.bbs_group_id == req->bbs_group_id)
             return BOF_ERR_INVALID_BODY_FIELD;
     }
-    bof_error_t err = check_group_lead(actor, req->bbs_group_id);
+    bof_error_t err = check_link(actor, req->bbs_group_id);
     if (err != BOF_OK)
         return err;
     return CALL(create_community_link, actor, req);
@@ -1755,7 +1731,7 @@ bof_bbs_delete_community_link(const bof_actor_t *actor,
         req->bbs_target_id < 1 || req->bbs_target_id > MAX_BOARD ||
         req->bbs_group_id == req->bbs_target_id)
         return BOF_ERR_INVALID_BODY_FIELD;
-    bof_error_t err = check_group_lead(actor, req->bbs_group_id);
+    bof_error_t err = check_link(actor, req->bbs_group_id);
     if (err != BOF_OK)
         return err;
     return CALL(delete_community_link, actor, req);
@@ -1765,16 +1741,15 @@ bof_error_t
 bof_bbs_remove_community_links(const bof_actor_t *actor, int bbs_board_id,
                                int *count)
 {
-    const bof_person_t *p = person_of(actor);
-    bof_community_t c;
+    bof_community_t c = { 0 };
+    bof_error_t err;
 
     if (bbs_board_id < 1 || bbs_board_id > MAX_BOARD)
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (p && !p->admin && !(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
-        if (bof_bbs_get_community_at(bbs_board_id, &c) != BOF_OK ||
-            !(bof_bbs_group_roles(p, &c) & BOF_BBS_GROUP_LEAD))
-            return BOF_ERR_NOT_AN_ADMIN;
-    }
+    int found = bof_site_get_community(bbs_board_id, &c, 1);
+    if ((err = check(actor, BOF_CAN_REMOVE_COMMUNITY, found ? &c : NULL,
+                     NULL)) != BOF_OK)
+        return err;
     if (count)
         *count = 0;
     return CALL(remove_community_links, actor, bbs_board_id, count);

@@ -78,9 +78,6 @@ bof_actor_t mbbsd_actor(const char *bname, bool police);
 // the account, without a role for the modlog.
 bof_actor_t mbbsd_user_actor(void);
 const char *bof_fail_msg(const char *msg);
-// The current user as a person for the rules bof keeps (bof_bbs_can_*()),
-// from the account in memory.
-bof_person_t mbbsd_person(void);
 void modlog_police(const char *bname, const char *reason, const bof_modlog_t *m);
 int modlog_ask_reason(const char *bname, int y, char *reason, size_t sz) EXCLUDES_ABORT_BLOCK;
 int modlog_police_ask_reason(const char *bname, int y, char *reason, size_t sz) EXCLUDES_ABORT_BLOCK;
@@ -112,6 +109,7 @@ int b_note_edit_bname(int bid);
 int Read(void);
 int ReadBoard(const char *bname);
 int CheckPostPerm(void);
+bool moderator_mode_holds(void);
 void check_new_perm(void);
 int CheckPostRestriction(int);
 void do_reply_title(int row, const char *title, const char *prefix, char *result, int len) EXCLUDES_ABORT_BLOCK;
@@ -137,6 +135,8 @@ int do_limitedit(int ent, fileheader_t * fhdr, const char *direct);
 void editLimits(unsigned char *plogins, unsigned char *pbadpost,
                 const char *notice);
 char *get_board_restriction_reason(int bid, size_t sz_msg, char *msg);
+char *restriction_reason(bof_denial_t why, int logins, int badpost,
+                         size_t sz_msg, char *msg);
 void log_crosspost_in_allpost(const char *brd, const fileheader_t *postfile);
 int crosspost_target_ok(int bid, const char *bname);
 int crosspost_denied(int bid, const char *fname, int xbid);
@@ -178,6 +178,21 @@ void brc_update(void);
 void brc_toggle_all_read(int bid, int is_all_read);
 void brc_toggle_read(int bid, time4_t newtime);
 
+/* access: what the user may do, as bof.svc says */
+// Asks now, about board bid (0: none) and the post fhdr of it (or NULL).
+// BOF_ERR_BBS_BOF_UNAVAILABLE without an answer.
+bof_error_t user_can(bof_ability_t ability, int bid, const fileheader_t *fhdr,
+                     bof_denial_t *why);
+// The same, and says so if there was no answer.
+bool user_can_now(bof_ability_t ability, int bid, const fileheader_t *fhdr);
+// Kept, for menus: what is not about any board, post or person.
+bool user_may(bof_ability_t ability);
+// Kept, for lists: ACCESS_* of the user to board bid.
+int board_access(int bid);
+bool board_access_ready(void);
+// Whether bof.svc did not answer the last time, so all was denied.
+bool access_is_down(void);
+
 /* cache */
 unsigned int getutmpmode(void);
 void setutmpmode(unsigned int mode);
@@ -197,6 +212,8 @@ int is_board_moderator(int);
 int apply_boards(int (*func)(boardheader_t *));
 int haspostperm(const char *bname);
 const char *postperm_msg(const char *bname);
+// What to say if why is the reason that the user may not post in it.
+const char *denied_post_msg(const char *bname, bof_denial_t why);
 const char *muted_msg(const char *bname);
 
 /* cal */

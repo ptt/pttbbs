@@ -16,6 +16,40 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* judge.c: what the rules look at of user, of the board or the post, and of
+ * the person that a call is about (those may be NULL); then what they say, for
+ * the calls until shim_done(). */
+typedef struct shim_key_t shim_key_t;
+typedef struct shim_facts_t {
+    uint32_t id, perms;         /* 0: there is no such person */
+    char name[16];
+    int show_nsfw, numlogindays, badpost;
+    int64_t published;
+    int board;                  /* its place; 0: none */
+    int has_post, post_hidden, post_locked, post_deleted;
+    char post_creator[64];
+    int64_t post_made_at;       /* 0: not known */
+    uint32_t to_id, to_perms;   /* 0: none */
+} shim_facts_t;
+
+enum { SHIM_NUM_ABILITIES = 29 };       /* as BOF_NUM_ABILITIES */
+/* By bof_ability_t: a bof_error_t, and a bof_denial_t. */
+typedef struct shim_verdicts_t {
+    uint8_t err[SHIM_NUM_ABILITIES], why[SHIM_NUM_ABILITIES];
+} shim_verdicts_t;
+
+/* policy.ModRole */
+enum { SHIM_ROLE_STAFF, SHIM_ROLE_MODERATOR, SHIM_ROLE_GROUP_LEAD,
+       SHIM_ROLE_GROUP_OP, SHIM_ROLE_BOARD_ADMIN, SHIM_ROLE_SYSOP };
+
+void shim_facts(const char *user, const char *board, const shim_key_t *post,
+                const char *person, shim_facts_t *out);
+void shim_judge(const shim_verdicts_t *alone, const shim_verdicts_t *of,
+                int role);
+void shim_done(void);
+/* The names of errors, in their order; "" after the last one. */
+const char *shim_error_at(int i);
+
 typedef struct shim_board_t {
     int id;
     char name[16];
@@ -35,7 +69,6 @@ int shim_post_id(const char *board, const char *file, int32_t *id);
 /* petition.c */
 int shim_check_petition_perm(const char *user, const char *board, char *why,
                              size_t sz);
-int shim_is_moderator(const char *board, const char *user);
 int shim_create_petition_post(const char *user, const char *from,
                               const char *board, const char *title,
                               const char *body, char *file, size_t sz);
@@ -60,7 +93,6 @@ int shim_modlog_poll(const char *user, const char *from, const char *board,
                      const char *reason);
 
 /* regform.c */
-int shim_can_review_regform(const char *user);
 /* Tells the sessions of person, and keeps rejection ("": removes the one
  * before) for mbbsd to show. */
 int shim_regform_decided(const char *person, const char *rejection);
@@ -245,11 +277,11 @@ int shim_change_mail(const char *user, const char *from, const char *file,
 /* post.c */
 /* A post by its ID, or if that is 0 by its board and file name: without
  * nest.svc posts have no IDs. */
-typedef struct shim_key_t {
+struct shim_key_t {
     int32_t id;
     char board[16];
     char file[32];
-} shim_key_t;
+};
 
 typedef struct shim_post_t {
     char board[16];
@@ -257,7 +289,8 @@ typedef struct shim_post_t {
     char date[8];
     char owner[16];         /* as shown */
     char author[16];        /* the account that wrote it, "" if it is gone */
-    int own, can_moderate, may_post;    /* may_post: a bof_error_t */
+    int own, can_moderate;
+    int may_post, may_delete;           /* bof_error_t */
     int pinned, marked, hidden, petition, anonymous;
     int runs_boards;        /* user, all of them */
     int no_self_delete;     /* on its board */

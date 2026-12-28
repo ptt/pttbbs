@@ -39,7 +39,10 @@ type Person struct {
 func (p *Person) Admin() bool { return p.Perms&siteconst.PERM_SYSOP != 0 }
 
 func (p *Person) policy() policy.Person {
-	return policy.Person{ID: p.ID, Perms: p.Perms, ShowNSFW: p.ShowNSFW}
+	return policy.Person{
+		ID: p.ID, Name: p.Name, Perms: p.Perms, ShowNSFW: p.ShowNSFW, Published: p.Published,
+		NumLoginDays: p.NumLoginDays, Badpost: p.Badpost,
+	}
 }
 
 // validUserID is is_validuserid() of the BBS.

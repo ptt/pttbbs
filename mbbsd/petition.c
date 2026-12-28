@@ -7,17 +7,30 @@
 // Petition files are split into sections by lines that start with this.
 #define PETITION_DIVIDER "----------"
 
-char *CheckPetitionRestrictionBoard(int bid, size_t sz_msg, char *msg)
+// Whether the user may open and sign petitions here; says why not.
+static bool
+may_sign_petitions(void)
 {
-    boardheader_t *bh = getbcache(bid);
-    if (CBRD_IS_BM() || HasUserPerm(PERM_SYSOP))
-	return NULL;
+    const boardheader_t *bh = getbcache(currbid);
+    char msg[STRLEN];
+    bof_denial_t why;
 
-    return get_restriction_reason(
-        cuser.numlogindays, cuser.badpost,
-        bh->petition_limit_logins,
-        bh->petition_limit_badpost,
-        sz_msg, msg);
+    check_new_perm();
+    switch (user_can(BOF_CAN_BBS_SIGN_PETITION, currbid, NULL, &why)) {
+    case BOF_OK:
+        return true;
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+        vmsg(MSG_ACCESS_DOWN);
+        return false;
+    default:
+        break;
+    }
+    if (restriction_reason(why, bh->petition_limit_logins,
+                           bh->petition_limit_badpost, sizeof(msg), msg))
+        vmsgf("未達投票資格限制: %s", msg);
+    else
+        vmsg("對不起，您目前無法在此發表文章！");
+    return false;
 }
 
 static int
@@ -131,21 +144,13 @@ do_petition_reply(const fileheader_t * fhdr)
 
 
     clear();
-    if (!CheckPostPerm()||HasUserPerm(PERM_NOCITIZEN)) {
-	vmsg("對不起，您目前無法在此發表文章！");
-	return;
-    }
-
     if (currmode & MODE_SELECT) {
 	vmsg("請先退出搜尋模式後再進行連署。");
 	return;
     }
 
-    if (CheckPetitionRestrictionBoard(currbid, sizeof(genbuf), genbuf))
-    {
-	vmsgf("未達投票資格限制: %s", genbuf);
+    if (!may_sign_petitions())
 	return;
-    }
     // The signed petition is written aside, and saved through bof.
     scratch_path(fpath, sizeof(fpath), "petition");
 
@@ -368,15 +373,8 @@ do_petition(void)
     int             type, row;
     const char     *ask = NULL;
 
-    if (!CheckPostPerm()) {
-	vmsg("對不起，您目前無法在此發表文章！");
+    if (!may_sign_petitions())
 	return FULLUPDATE;
-    }
-    if (CheckPetitionRestrictionBoard(currbid, sizeof(buf), buf))
-    {
-	vmsgf("未達投票資格限制: %s", buf);
-	return FULLUPDATE;
-    }
     vs_hdr(BBSNAME "連署系統");
     outs("您正在使用" BBSNAME "的連署系統，請小心回答下列問題才能開始連署\n");
     outs("任意提出連署案者，將被列入不受歡迎使用者喔\n\n");

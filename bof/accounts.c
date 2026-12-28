@@ -10,9 +10,9 @@
  * (bof/backend/person.c).
  *
  * An actor without bbs_person is the caller that has checked (mbbsd, util).
- * With one: an account admin (a sysop, or PERM_ACCOUNTS) may change any
- * account, but only a sysop gives or takes PERM_SYSOP; a person may change
- * its own settings, password, 2FA and contact details, nothing else.
+ * With one, bof_can() says: who may administer persons may change any
+ * account, but it takes more to make an admin; a person may change its own
+ * settings, password, 2FA and contact details, nothing else.
  */
 
 #include "bof_int.h"
@@ -44,22 +44,13 @@ bof_person_get(void **ctx)
     const bof_person_ops_t *b_ = bof_person_get(&c_);                       \
     b_->op ? b_->op(c_, __VA_ARGS__) : BOF_ERR_BBS_STORAGE_NOT_SUPPORTED; })
 
-// What the actor may do to an account.
-enum { SELF_OK = 1, SYSOP_ONLY = 2 };
-
-static int
-account_admin(const bof_person_t *p)
-{
-    return p->admin || (p->bbs_perms & (PERM_SYSOP | PERM_ACCOUNTS));
-}
-
 // The live account ref names, into *p and *id (its person ID), if the
-// actor may change it (how: SELF_OK, SYSOP_ONLY).
+// actor has ability on it.
 static bof_error_t
-account_of(const bof_actor_t *actor, const bof_person_ref_t *ref, int how,
-           bof_person_t *p, int *id)
+account_of(const bof_actor_t *actor, const bof_person_ref_t *ref,
+           bof_ability_t ability, bof_person_t *p, int *id)
 {
-    const bof_person_t *a = actor ? actor->bbs_person : NULL;
+    const bof_target_t target = { .person = p };
     bof_error_t err;
 
     if (!ref)
@@ -71,31 +62,43 @@ account_of(const bof_actor_t *actor, const bof_person_ref_t *ref, int how,
         return BOF_ERR_COULDNT_FIND_PERSON;
     if (id)
         *id = pid;
-    if (!a)
-        return BOF_OK;
-    if ((how & SYSOP_ONLY) && !a->admin && !(a->bbs_perms & PERM_SYSOP))
-        return BOF_ERR_NOT_AN_ADMIN;
-    if (account_admin(a))
-        return BOF_OK;
-    if ((how & SELF_OK) && a->bbs_local_user &&
-        a->bbs_local_user == p->bbs_local_user)
-        return BOF_OK;
-    return BOF_ERR_NOT_AN_ADMIN;
+    return actor && actor->bbs_person ?
+        bof_can(actor, ability, &target, NULL) : BOF_OK;
 }
 
-#define ACCOUNT(ref, how) \
+#define ACCOUNT(ref, ability) \
     bof_person_t p_; int pid; bof_error_t err_; \
-    if ((err_ = account_of(actor, (ref), (how), &p_, &pid)) != BOF_OK) \
+    if ((err_ = account_of(actor, (ref), (ability), &p_, &pid)) != BOF_OK) \
         return err_
 
 bof_error_t
-bof_bbs_set_perms(const bof_actor_t *actor, const bof_bbs_set_perms_t *req,
-                  uint32_t *after)
+bof_bbs_change_perms(const bof_actor_t *actor, const bof_person_ref_t *person,
+                     bof_ability_t ability, uint32_t set, uint32_t clear,
+                     const char *reason, uint32_t *after)
 {
+    ACCOUNT(person, ability);
+    return CALL(set_perms, &p_, set, clear, reason, after);
+}
+
+static bof_ability_t
+ability_for(bof_person_action_t action)
+{
+    return action == BOF_PERSON_ADD_ADMIN || action == BOF_PERSON_REMOVE_ADMIN ?
+        BOF_CAN_ADD_ADMIN : BOF_CAN_ADMINISTER_PERSON;
+}
+
+bof_error_t
+bof_bbs_change_person(const bof_actor_t *actor,
+                      const bof_bbs_change_person_t *req, uint32_t *after)
+{
+    uint32_t set, clear;
+
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->person, ((req->set | req->clear) & PERM_SYSOP) ? SYSOP_ONLY : 0);
-    return CALL(set_perms, &p_, req->set, req->clear, req->reason, after);
+    if (!bof_site_person_action(req->action, req->community, &set, &clear))
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+    return bof_bbs_change_perms(actor, &req->person, ability_for(req->action),
+                                set, clear, req->reason, after);
 }
 
 bof_error_t
@@ -104,7 +107,7 @@ bof_bbs_set_roles(const bof_actor_t *actor, const bof_bbs_set_perms_t *req,
 {
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->person, 0);
+    ACCOUNT(&req->person, BOF_CAN_ADMINISTER_PERSON);
     return CALL(set_roles, &p_, req->set, req->clear, after);
 }
 
@@ -112,7 +115,7 @@ bof_error_t
 bof_bbs_set_2fa(const bof_actor_t *actor, const bof_person_ref_t *person,
                 uint8_t mode)
 {
-    ACCOUNT(person, SELF_OK);
+    ACCOUNT(person, BOF_CAN_EDIT_PERSON);
     return CALL(set_2fa, &p_, mode);
 }
 
@@ -121,7 +124,7 @@ bof_bbs_enable_2fa(const bof_actor_t *actor, const bof_bbs_enable_2fa_t *req)
 {
     if (!req || !req->totp_secret || !*req->totp_secret || !req->mode)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->person, SELF_OK);
+    ACCOUNT(&req->person, BOF_CAN_EDIT_PERSON);
     return CALL(enable_2fa, &p_, p_.name, req);
 }
 
@@ -131,7 +134,7 @@ bof_bbs_verify_2fa(const bof_actor_t *actor, const bof_person_ref_t *person,
 {
     if (!code || !*code)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(person, SELF_OK);
+    ACCOUNT(person, BOF_CAN_EDIT_PERSON);
     return CALL(verify_2fa, &p_, p_.name, code);
 }
 
@@ -147,10 +150,12 @@ bof_bbs_set_registration(const bof_actor_t *actor,
                          BOF_BBS_REG_UA_VERSION;
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
-    int self = !(req->set & ~own) && !req->perm_set && !req->perm_clear;
-    ACCOUNT(&req->person, (self ? SELF_OK : 0) |
-            (((req->perm_set | req->perm_clear) & PERM_SYSOP) ? SYSOP_ONLY : 0));
-    return CALL(set_registration, &p_, req, level_after);
+    int self = !(req->set & ~own) && req->action == BOF_PERSON_NO_ACTION;
+    uint32_t set, clear;
+    if (!bof_site_person_action(req->action, NULL, &set, &clear))
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+    ACCOUNT(&req->person, self ? BOF_CAN_EDIT_PERSON : ability_for(req->action));
+    return CALL(set_registration, &p_, req, set, clear, level_after);
 }
 
 bof_error_t
@@ -164,7 +169,8 @@ bof_bbs_save_settings(const bof_actor_t *actor,
     for (int i = 0; i < 3; i++)
         self &= !req->five[i] && !req->chc[i];
     self &= !(req->set & BOF_BBS_ST_ELO);
-    ACCOUNT(&req->person, self ? SELF_OK : 0);
+    ACCOUNT(&req->person,
+            self ? BOF_CAN_EDIT_PERSON : BOF_CAN_ADMINISTER_PERSON);
     return CALL(save_settings, &p_, req);
 }
 
@@ -174,7 +180,7 @@ bof_bbs_adjust(const bof_actor_t *actor, const bof_bbs_adjust_t *req,
 {
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->person, 0);
+    ACCOUNT(&req->person, BOF_CAN_ADMINISTER_PERSON);
     return CALL(adjust, &p_, req, out);
 }
 
@@ -184,7 +190,7 @@ bof_bbs_get_counters(const bof_person_ref_t *person, bof_bbs_counters_t *out)
     const bof_actor_t *actor = NULL;
     if (!out)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(person, 0);
+    ACCOUNT(person, BOF_CAN_ADMINISTER_PERSON);
     return CALL(get_counters, &p_, out);
 }
 
@@ -194,7 +200,7 @@ bof_bbs_set_password(const bof_actor_t *actor,
 {
     if (!req || !req->bbs_fhash || !req->bbs_bhash)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->person, SELF_OK);
+    ACCOUNT(&req->person, BOF_CAN_EDIT_PERSON);
     return CALL(set_password, &p_, p_.name, req->bbs_fhash, req->bbs_bhash);
 }
 
@@ -204,7 +210,7 @@ bof_bbs_restore_account(const bof_actor_t *actor, const bof_person_ref_t *person
 {
     if (!backup)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(person, 0);
+    ACCOUNT(person, BOF_CAN_ADMINISTER_PERSON);
     if (strcasecmp(backup->name, p_.name) != 0)
         return BOF_ERR_INVALID_BODY_FIELD;
     return CALL(restore_account, &p_, backup);
@@ -219,11 +225,11 @@ bof_bbs_transfer(const bof_actor_t *actor, const bof_bbs_transfer_t *req,
     int tpid;
     if (!req || req->count <= 0 || !req->to || req->debit < 0 || req->credit < 0)
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(&req->from, SELF_OK);
+    ACCOUNT(&req->from, BOF_CAN_EDIT_PERSON);
     if (!(to = malloc(sizeof(*to) * req->count)))
         return BOF_ERR_UNKNOWN;
     for (int i = 0; i < req->count; i++) {
-        if ((e = account_of(NULL, &req->to[i], 0, &to[i], &tpid)) != BOF_OK ||
+        if ((e = account_of(NULL, &req->to[i], BOF_CAN_NOTHING, &to[i], &tpid)) != BOF_OK ||
             tpid == pid) {
             free(to);
             return e != BOF_OK ? e : BOF_ERR_INVALID_BODY_FIELD;
@@ -241,7 +247,7 @@ bof_bbs_rename_account(const bof_actor_t *actor,
 {
     if (!new_name || !is_validuserid(new_name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    ACCOUNT(person, 0);
+    ACCOUNT(person, BOF_CAN_ADMINISTER_PERSON);
     return CALL(rename_account, &p_, p_.name, new_name, bbs_flags);
 }
 
@@ -309,7 +315,7 @@ bof_change_password(const bof_actor_t *actor, const bof_change_password_t *req)
     if (strcmp(req->new_password, req->new_password_verify) != 0)
         return BOF_ERR_PASSWORDS_DONT_MATCH;
     bof_person_ref_t me = own_ref(actor);
-    if ((err = account_of(NULL, &me, 0, &p, &pid)) != BOF_OK)
+    if ((err = account_of(NULL, &me, BOF_CAN_NOTHING, &p, &pid)) != BOF_OK)
         return err;
     if (bof_site_get_account(pid, &u) != 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
@@ -339,18 +345,19 @@ bof_change_password(const bof_actor_t *actor, const bof_change_password_t *req)
 bof_error_t
 bof_add_admin(const bof_actor_t *actor, const bof_add_admin_t *req)
 {
+    bof_error_t err;
+
     if (!req)
         return BOF_ERR_INVALID_BODY_FIELD;
-    bof_bbs_set_perms_t s = {
+    // Before telling whether there is such a person.
+    if (actor && actor->bbs_person &&
+        (err = bof_can(actor, BOF_CAN_ADD_ADMIN, NULL, NULL)) != BOF_OK)
+        return err;
+    bof_bbs_change_person_t change = {
         .person = req->person, .reason = "AddAdmin",
-        .set = req->added ? PERM_SITE_ADMIN : 0,
-        .clear = req->added ? 0 : PERM_ADMIN_ONLY,
+        .action = req->added ? BOF_PERSON_ADD_ADMIN : BOF_PERSON_REMOVE_ADMIN,
     };
-    // Only a sysop makes or unmakes admins, as Lemmy's AddAdmin.
-    const bof_person_t *a = actor ? actor->bbs_person : NULL;
-    if (a && !a->admin && !(a->bbs_perms & PERM_SYSOP))
-        return BOF_ERR_NOT_AN_ADMIN;
-    return bof_bbs_set_perms(actor, &s, NULL);
+    return bof_bbs_change_person(actor, &change, NULL);
 }
 
 bof_error_t
@@ -367,7 +374,7 @@ bof_person_blocks(const bof_actor_t *actor,
     if (!actor || !names || max <= 0)
         return BOF_ERR_INVALID_BODY_FIELD;
     bof_person_ref_t me = own_ref(actor);
-    if ((err = account_of(NULL, &me, 0, &p, NULL)) != BOF_OK)
+    if ((err = account_of(NULL, &me, BOF_CAN_NOTHING, &p, NULL)) != BOF_OK)
         return err;
     if (!p.id)
         return BOF_ERR_COULDNT_FIND_PERSON;
@@ -387,9 +394,9 @@ bof_block_person(const bof_actor_t *actor, const bof_block_person_t *req)
     if (!actor || !req)
         return BOF_ERR_INVALID_BODY_FIELD;
     bof_person_ref_t me = own_ref(actor);
-    if ((err = account_of(NULL, &me, 0, &me_p, NULL)) != BOF_OK)
+    if ((err = account_of(NULL, &me, BOF_CAN_NOTHING, &me_p, NULL)) != BOF_OK)
         return err;
-    if ((err = account_of(NULL, &req->person, 0, &target_p, NULL)) != BOF_OK)
+    if ((err = account_of(NULL, &req->person, BOF_CAN_NOTHING, &target_p, NULL)) != BOF_OK)
         return err;
     if (!me_p.id || !target_p.id || me_p.id == target_p.id)
         return BOF_ERR_INVALID_BODY_FIELD;
@@ -409,7 +416,7 @@ bof_generate_totp_secret(const bof_actor_t *actor, bof_totp_secret_t *out)
     if (!actor || !out)
         return BOF_ERR_INVALID_BODY_FIELD;
     bof_person_ref_t me = own_ref(actor);
-    if ((err = account_of(NULL, &me, 0, &p, &pid)) != BOF_OK)
+    if ((err = account_of(NULL, &me, BOF_CAN_NOTHING, &p, &pid)) != BOF_OK)
         return err;
     if (bof_site_get_account(pid, &u) != 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
@@ -443,7 +450,7 @@ bof_update_totp(const bof_actor_t *actor, const bof_update_totp_t *req)
     if (!actor || !req || !req->totp_token || strlen(req->totp_token) != 6)
         return BOF_ERR_INCORRECT_TOTP_TOKEN;
     bof_person_ref_t me = own_ref(actor);
-    if ((err = account_of(NULL, &me, 0, &p, &pid)) != BOF_OK)
+    if ((err = account_of(NULL, &me, BOF_CAN_NOTHING, &p, &pid)) != BOF_OK)
         return err;
     if ((err = CALL(verify_2fa, &p, p.name, req->totp_token)) != BOF_OK)
         return err == BOF_ERR_INCORRECT_TOTP_TOKEN ? err : BOF_ERR_BBS_NO_2FA;

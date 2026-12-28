@@ -1,6 +1,6 @@
 /*
  * gem.c - the client of gem.svc (bof/service/gem/README.md): one command per
- * connection, as messages of svcmsg.h. See bof/include/gem.h.
+ * connection, as messages of svcmsg.h. See bof/include/gem_svc.h.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT

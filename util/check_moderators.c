@@ -362,7 +362,7 @@ static int check_user(void *ctx, int unum, userec_t *u)
 
     if (s->write_mode) {
         bof_bbs_set_perms_t req = {
-            .person.bbs_local_user = bof_bbs_local_user(unum, u->firstlogin),
+            .person.bbs_local_user = bof_bbs_local_person(unum, u->firstlogin),
             .set = add_bits, .clear = clear_bits, .reason = "check_moderators" };
         bbs_set_perms(NULL, &req, NULL);
 

@@ -73,7 +73,7 @@ int main(int argc, char *argv[]) {
         while (argc-- > 1)
             toggle_role(&usr, *++argv, &set, &clear);
         bof_bbs_set_perms_t req = {
-            .person.bbs_local_user = bof_bbs_local_user(unum, usr.firstlogin),
+            .person.bbs_local_user = bof_bbs_local_person(unum, usr.firstlogin),
             .set = set, .clear = clear };
         if (bbs_set_roles(NULL, &req, &usr.role) != BOF_OK) {
             fprintf(stderr, "cannot change the roles of %s\n", userid);

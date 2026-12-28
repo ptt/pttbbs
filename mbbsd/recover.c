@@ -56,7 +56,7 @@ set_password(uint32_t person, const char *userid, const char *pass)
 	return false;
     setuser_passwd(&u, pass);
     // person.svc keeps it (and ends the web logins of the account).
-    pw.person.bbs_local_user = bof_bbs_local_user(unum, u.firstlogin);
+    pw.person.bbs_local_user = bof_bbs_local_person(unum, u.firstlogin);
     pw.bbs_fhash = u.pw_fhash;
     pw.bbs_bhash = u.pw_bhash;
     return bof_bbs_set_password(NULL, &pw) == BOF_OK;

@@ -763,17 +763,25 @@ static const char *
 poll_perm_msg(const char *bname)
 {
     const char *msg;
+    bof_denial_t why;
 
-    if (!HasBasicUserPerm(PERM_ACCEPTED))
+    switch (user_can(BOF_CAN_BBS_VOTE_POLL, getbnum(bname), NULL, &why)) {
+    case BOF_OK:
+        return NULL;
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+        return MSG_ACCESS_DOWN;
+    default:
+        break;
+    }
+    switch (why) {
+    case BOF_DENIED_NOT_VERIFIED:
 	return "對不起! 您的帳號尚未通過認證, 還沒有投票權喔!";
-
-    if (HasUserPerm(PERM_VIOLATELAW))
+    case BOF_DENIED_UNPAID_TICKET:
         return "罰單未繳清，無法投票。";
-
-    if ((msg = muted_msg(bname)) != NULL)
-        return msg;
-
-    return NULL;
+    default:
+        msg = muted_msg(bname);
+        return msg ? msg : "使用者不可發言";
+    }
 }
 
 // Lists the open polls of a board numbered from 1, into list.

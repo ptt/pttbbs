@@ -230,7 +230,7 @@ typedef enum {
 } verifydb_vmethod_t;
 // The moderators of boards and what the services keep of the account (its
 // mail folder, mailbox and read marks) are not changed: callers purge them
-// through BoF (bof_bbs_purge_person()).
+// through BoF (bof_purge_person()).
 int  purge_user_account(int id, const char *userid, const char *action_tag,
                         uint32_t by, const char *reason);
 struct bof_bbs_account_t;

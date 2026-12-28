@@ -27,7 +27,7 @@ const BoardHeaderSize = 256
 // maxBMs is MAX_BMs, the number of boardheader_t.moderators.
 const maxBMs = 4
 
-// Offsets of the fields of boardheader_t (include/bof_struct.h) that nest.svc
+// Offsets of the fields of boardheader_t (include/pttstruct.h) that nest.svc
 // mirrors.
 const (
 	bhBrdname              = 0   // char brdname[BRDNAME_SIZE = 13]

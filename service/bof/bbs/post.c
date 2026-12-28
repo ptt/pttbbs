@@ -42,19 +42,22 @@ shim_post(const char *user, const shim_key_t *post, shim_post_t *out)
     strlcpy(out->owner, fh.creator_name, sizeof(out->owner));
     author_of(&fh, out->author, sizeof(out->author));
     out->own = bof_bbs_is_post_creator(&x.person, &fh);
-    out->can_moderate = bof_bbs_may_moderate(&x.person, &x.board);
-    out->may_post = bof_bbs_can_post(&x.person, &x.board, NULL);
+    out->can_moderate = shim_can(&x, BOF_CAN_MODERATE_COMMUNITY) == BOF_OK;
+    out->may_post = shim_can(&x, BOF_CAN_CREATE_POST);
+    out->may_delete = bof_can(&x.actor, BOF_CAN_DELETE_POST,
+                              &(bof_target_t){ .community = &x.board, .post = &fh },
+                              NULL);
     out->pinned = !!(fh.bbs_modes & BOF_POST_FLAG_FEATURED);
     out->marked = !!(fh.bbs_modes & BOF_POST_FLAG_BBS_MARKED);
     out->hidden = bof_bbs_post_hidden(&fh);
     out->petition = (x.board.bbs_attr & BRD_PETITION) ||
         (fh.bbs_modes & BOF_POST_FLAG_BBS_PETITION);
     out->anonymous = 0;
-    out->runs_boards = !!(x.person.bbs_perms & (PERM_SYSOP | PERM_BOARDS));
+    out->runs_boards = shim_can(&x, BOF_CAN_BBS_REMOVE_PETITION) == BOF_OK;
     out->bad_posts = IS_ENABLED(CONFIG_ASSESS);
     out->no_self_delete = !!(x.board.bbs_attr & BRD_NOSELFDELPOST);
     out->read_only = !!x.board.bbs_read_only;
-    out->earned = bof_bbs_post_earnings(&x.board, &fh);
+    out->earned = bof_site_post_earnings(&x.board, &fh);
     return BOF_OK;
 }
 
@@ -339,8 +342,8 @@ shim_restore_post(const char *user, const char *from, int32_t post,
         (err = shim_enter(&x, user, from, key.community)) != BOF_OK)
         return err;
     // Before going through the recycle bin; BoF checks it too.
-    if (!bof_bbs_may_moderate(&x.person, &x.board))
-        return BOF_ERR_NOT_A_MODERATOR;
+    if ((err = shim_can(&x, BOF_CAN_MODERATE_COMMUNITY)) != BOF_OK)
+        return err;
     setbfile(dir, x.board.name, FN_DIR);
     if ((err = find_archived(x.board.name, dir, key.bbs_post_file, &fh)) !=
         BOF_OK)

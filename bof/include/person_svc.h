@@ -182,7 +182,7 @@ int  person_svc_account(uint32_t person_id, struct bof_bbs_account_t *a);
 void person_svc_set_timeout_ms(int ms);
 /* 0 if person.svc answers. */
 int  person_svc_ping(void);
-/* Registration forms (PERM_ACCEPTED manual review) kept by person.svc. */
+/* Registration forms (reviewed by hand) kept by person.svc. */
 int  person_svc_regform_submit(uint32_t person_id, const char *realname,
                                const char *career, const char *address,
                                const char *email, const char *lasthost);

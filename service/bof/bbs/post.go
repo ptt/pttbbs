@@ -38,6 +38,7 @@ func post(id flow.PostKey, p *C.shim_post_t) flow.Post {
 		Own:          p.own != 0,
 		CanModerate:  p.can_moderate != 0,
 		MayPost:      check(p.may_post),
+		MayDelete:    check(p.may_delete),
 		Pinned:       p.pinned != 0,
 		Marked:       p.marked != 0,
 		Hidden:       p.hidden != 0,
@@ -51,27 +52,27 @@ func post(id flow.PostKey, p *C.shim_post_t) flow.Post {
 	}
 }
 
-func (BBS) Post(a flow.Actor, id flow.PostKey) (flow.Post, error) {
+func (b BBS) Post(a flow.Actor, id flow.PostKey) (flow.Post, error) {
 	k := key(id)
 	var p C.shim_post_t
-	err := call(func(c []*C.char) C.int { return C.shim_post(c[0], &k, &p) }, a.Name)
+	err := b.callAs(a, onPost(&k), func(c []*C.char) C.int { return C.shim_post(c[0], &k, &p) }, a.Name)
 	if err != nil {
 		return flow.Post{}, err
 	}
 	return post(id, &p), nil
 }
 
-func (BBS) AllowedTitle(a flow.Actor, board, title string) (string, error) {
-	return text(func(c []*C.char, out *C.char, sz C.size_t) C.int {
+func (b BBS) AllowedTitle(a flow.Actor, board, title string) (string, error) {
+	return b.textAs(a, onBoard(board), func(c []*C.char, out *C.char, sz C.size_t) C.int {
 		return C.shim_allowed_title(c[0], c[1], c[2], out, sz)
 	}, a.Name, board, title)
 }
 
-func (BBS) PostFile(a flow.Actor, id flow.PostKey) ([]byte, error) {
+func (b BBS) PostFile(a flow.Actor, id flow.PostKey) ([]byte, error) {
 	k := key(id)
 	var out *C.char
 	var n C.size_t
-	err := call(func(c []*C.char) C.int { return C.shim_post_file(c[0], &k, &out, &n) }, a.Name)
+	err := b.callAs(a, onPost(&k), func(c []*C.char) C.int { return C.shim_post_file(c[0], &k, &out, &n) }, a.Name)
 	defer C.free(unsafe.Pointer(out))
 	if err != nil {
 		return nil, err
@@ -79,9 +80,9 @@ func (BBS) PostFile(a flow.Actor, id flow.PostKey) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(out), C.int(n)), nil
 }
 
-func (BBS) SetPostTitle(a flow.Actor, id flow.PostKey, title string, byMod bool, reason string) error {
+func (b BBS) SetPostTitle(a flow.Actor, id flow.PostKey, title string, byMod bool, reason string) error {
 	k := key(id)
-	return call(func(c []*C.char) C.int {
+	return b.callAs(a, onPost(&k), func(c []*C.char) C.int {
 		return C.shim_set_post_title(c[0], c[1], &k, c[2], cbool(byMod), c[3])
 	}, a.Name, a.From, title, reason)
 }
@@ -90,18 +91,18 @@ func gone(g *C.shim_gone_t, err error) (flow.Gone, error) {
 	return flow.Gone{Archived: C.GoString(&g.archived[0]), ContentResult: int(g.content_result)}, err
 }
 
-func (BBS) DeletePost(a flow.Actor, id flow.PostKey) (flow.Gone, error) {
+func (b BBS) DeletePost(a flow.Actor, id flow.PostKey) (flow.Gone, error) {
 	k := key(id)
 	var g C.shim_gone_t
-	return gone(&g, call(func(c []*C.char) C.int {
+	return gone(&g, b.callAs(a, onPost(&k), func(c []*C.char) C.int {
 		return C.shim_delete_post(c[0], c[1], &k, &g)
 	}, a.Name, a.From))
 }
 
-func (BBS) RemovePost(a flow.Actor, id flow.PostKey, r flow.Removal) (flow.Gone, error) {
+func (b BBS) RemovePost(a flow.Actor, id flow.PostKey, r flow.Removal) (flow.Gone, error) {
 	k := key(id)
 	var g C.shim_gone_t
-	return gone(&g, call(func(c []*C.char) C.int {
+	return gone(&g, b.callAs(a, onPost(&k), func(c []*C.char) C.int {
 		return C.shim_remove_post(c[0], c[1], &k, cbool(r.KeepRecord), cbool(r.BadPost), c[2], c[3], &g)
 	}, a.Name, a.From, r.Title, r.Reason))
 }
@@ -112,26 +113,26 @@ func (BBS) PostKeyOf(id int32) (flow.PostKey, error) {
 	return flow.PostKey{Board: C.GoString(&k.board[0]), File: C.GoString(&k.file[0])}, err
 }
 
-func (BBS) RemovePosts(a flow.Actor, board string, files []string, reason, posts string) (int, error) {
+func (b BBS) RemovePosts(a flow.Actor, board string, files []string, reason, posts string) (int, error) {
 	var n C.int
 	ss := append([]string{a.Name, a.From, board, reason, posts}, files...)
 	ss = append(ss, "") // never empty after the first five
-	err := call(func(c []*C.char) C.int {
+	err := b.callAs(a, onBoard(board), func(c []*C.char) C.int {
 		return C.shim_remove_posts(c[0], c[1], c[2], &c[5], C.int(len(files)), c[3], c[4], &n)
 	}, ss...)
 	return int(n), err
 }
 
-func (BBS) RestorePost(a flow.Actor, id int32, reason string) (flow.Post, error) {
+func (b BBS) RestorePost(a flow.Actor, id int32, reason string) (flow.Post, error) {
 	var p C.shim_post_t
-	err := call(func(c []*C.char) C.int {
+	err := b.callAs(a, onPostID(id), func(c []*C.char) C.int {
 		return C.shim_restore_post(c[0], c[1], C.int32_t(id), c[2], &p)
 	}, a.Name, a.From, reason)
 	return post(flow.PostKey{ID: id}, &p), err
 }
 
-func (BBS) UnpayPost(a flow.Actor, id int32) error {
-	return call(func(c []*C.char) C.int { return C.shim_unpay_post(c[0], c[1], C.int32_t(id)) }, a.Name, a.From)
+func (b BBS) UnpayPost(a flow.Actor, id int32) error {
+	return b.callAs(a, onPostID(id), func(c []*C.char) C.int { return C.shim_unpay_post(c[0], c[1], C.int32_t(id)) }, a.Name, a.From)
 }
 
 func (BBS) Pay(person string, money, posts int, clamp bool, reason string) error {

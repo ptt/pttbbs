@@ -18,8 +18,8 @@ kill_user_as(int id, const char *userid, const char *tag, const char *reason)
 	return ret;
     // Its mails, read marks and moderator seats go with it.
     bof_actor_t me = mbbsd_user_actor();
-    bof_bbs_purge_person_t req = { .name = userid, .bbs_person = (uint32_t)id };
-    bof_bbs_purge_person(&me, &req);
+    bof_purge_person_t req = { .name = userid, .bbs_person = (uint32_t)id };
+    bof_purge_person(&me, &req);
     return ret;
 }
 
@@ -187,7 +187,7 @@ reauth_password_and_2fa(const char *nochange)
     if (u.u_2fa) {
 	char code_in[TFA_INPUT_LEN + 1];
 	bof_person_ref_t me = {
-	    .bbs_local_user = bof_bbs_local_user(usernum, u.firstlogin) };
+	    .bbs_local_user = bof_bbs_local_person(usernum, u.firstlogin) };
 	if (!getdata(4, 0, "請輸入當前 6 位數 2FA 驗證碼: ", code_in,
 		     sizeof(code_in), DOECHO) ||
 	    bof_bbs_verify_2fa(NULL, &me, code_in) != BOF_OK) {
@@ -247,7 +247,7 @@ user_display(const userec_t * u, int adminmode)
     // own information. Limit displaying register info of other users to
     // PERM_ACCOUNT and PERM_ACCTREG.
     // For PERM_ACCTREG, this is used when reviewing register forms.
-    if (!adminmode || HasUserPerm(PERM_ACCOUNTS | PERM_ACCTREG)) {
+    if (!adminmode || user_may(BOF_CAN_APPROVE_REGISTRATION_APPLICATION)) {
 	person_regform_t rf;
 	char tbuf[180];
 	int has_rf = person_svc_regform_get_any(u->person_id, &rf) > 0;
@@ -266,7 +266,7 @@ user_display(const userec_t * u, int adminmode)
 	    Cdate4(&u->firstlogin), time4_days_elapsed(now, u->firstlogin));
 
     // See comment above
-    if (adminmode && HasUserPerm(PERM_ACCOUNTS | PERM_ACCTREG)) {
+    if (adminmode && user_may(BOF_CAN_APPROVE_REGISTRATION_APPLICATION)) {
 	userlevel_str(u->userlevel, genbuf);
 	prints("\t帳號權限: %s\n", genbuf);
 	prints("\t認證紀錄: %s\n", u->justify);
@@ -1392,10 +1392,14 @@ prompt_again:
 	    return;
     }
 
+    if (adminmode && !user_can_now(tokill ? BOF_CAN_PURGE_PERSON :
+				   BOF_CAN_ADMINISTER_PERSON, 0, NULL))
+	return;
+
     // now confirmed. do everything directly.
 
     const bof_person_ref_t xref = {
-	.bbs_local_user = bof_bbs_local_user(unum, x_orig.firstlogin) };
+	.bbs_local_user = bof_bbs_local_person(unum, x_orig.firstlogin) };
     bof_error_t berr;
     // person.svc renames the account.
     if (strcmp(orig_uid, x.userid) &&
@@ -1891,7 +1895,7 @@ int u_setup_2fa(void)
             y += 2;
             getdata(y, 0, "請輸入當前 6 位數 2FA 驗證碼: ", code_in, sizeof(code_in), DOECHO);
             bof_person_ref_t me = {
-                .bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+                .bbs_local_user = bof_bbs_local_person(usernum, cuser.firstlogin) };
             if (bof_bbs_verify_2fa(NULL, &me, code_in) != BOF_OK) {
                 outs("\n" ANSI_COLOR(1;31) "驗證碼錯誤！無法停用 2FA。" ANSI_RESET "\n");
                 pressanykey();
@@ -1929,7 +1933,7 @@ int u_setup_2fa(void)
 
     // GenerateTotpSecret: kept but not on until a code checks (UpdateTotp).
     bof_actor_t me = { .name = cuser.userid, .from = fromhost,
-        .bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+        .bbs_local_user = bof_bbs_local_person(usernum, cuser.firstlogin) };
     bof_totp_secret_t tfa;
     bof_error_t err = bof_generate_totp_secret(&me, &tfa);
     if (err != BOF_OK) {
@@ -2015,7 +2019,7 @@ int u_setup_2fa(void)
 }
 
 int u_admin_disable_2fa(void) {
-    if (!HasUserPerm(PERM_SYSOP | PERM_ACCOUNTS)) {
+    if (!user_can_now(BOF_CAN_ADMINISTER_PERSON, 0, NULL)) {
         vmsg("權限不足！此功能僅限站長或帳號站長使用。");
         return -1;
     }
@@ -2042,7 +2046,7 @@ int u_admin_disable_2fa(void) {
         return -1;
 
     bof_person_ref_t tref = {
-        .bbs_local_user = bof_bbs_local_user(uid, target_user.firstlogin) };
+        .bbs_local_user = bof_bbs_local_person(uid, target_user.firstlogin) };
     bof_error_t berr = bof_bbs_set_2fa(NULL, &tref, 0);
     if (berr != BOF_OK) {
         vmsgf("無法關閉 2FA: %s", bof_error_name(berr));

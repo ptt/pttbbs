@@ -27,7 +27,7 @@ type Prune struct {
 // Drop tells why account f goes, or "" if it stays: ones never
 // registered not logged in for UnregDays or with no email; ones that ever
 // registered (ever: even if unregistered since) with no email past PTT's
-// keep days or a year. Exempt (PERM_XEMPT, sysops, guest), held by sysops,
+// keep days or a year. Exempt (never expiring, sysops, guest), held by sysops,
 // law-breaking and waiting ones stay.
 func (p *Prune) Drop(f Fields, ever bool) string {
 	name := strings.ToLower(f.UserID)

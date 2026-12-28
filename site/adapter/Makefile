@@ -1,7 +1,11 @@
 SRCROOT:=	../..
 include $(SRCROOT)/pttbbs.mk
 
-SRCS:=	convert.c host.c notify.c files/content.c \
+# The files backend of bof: the files of a BBS as primitives (files/), and the
+# calls of the API done with them (fs/). It is the backend of a site without
+# nest.svc, and the cache of nest.svc on others. libbof needs it (bof_site)
+# and it needs libbof: link both by $(BOF_LIBS).
+SRCS:=	accounts.c ask.c convert.c host.c money.c notify.c files/content.c \
 	files/record.c files/timecap.c fs/backend.c \
 	fs/comment.c fs/community.c fs/content.c fs/crosspost.c fs/listing.c \
 	fs/mail.c fs/modlog.c fs/post.c fs/report.c

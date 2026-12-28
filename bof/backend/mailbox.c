@@ -5,7 +5,7 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * mailbox.svc keeps the mailboxes (bof/include/mailbox.h) and writes their
+ * mailbox.svc keeps the mailboxes (bof/include/mailbox_svc.h) and writes their
  * files (home/<c>/<id>/.DIR, M.*) as its cache, which it alone writes;
  * mails are read from that cache. Deleted mails go to its trash.
  */

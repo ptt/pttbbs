@@ -127,8 +127,6 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 
 /* for currmode */
 #define MODE_STARTED     0x0001    /* 是否已經進入系統 */
-#define MODE_POST        0x0002    /* 是否可以在 currboard 發表文章 */
-#define MODE_POSTCHECKED 0x0004    /* 是否已檢查在 currboard 發表文章的權限 */
 #define MODE_BM          0x0008    /* 是否在 currboard 是板主身份 */
 #define MODE_GROUP_OP    0x0010    /* 是否在 currboard 是小組長身份 */
 #define MODE_GROUP_LEAD  0x0040    /* 是否在 currboard 是群組長身份 */

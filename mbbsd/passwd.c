@@ -53,7 +53,7 @@ static bof_person_ref_t
 pwcu_me(void)
 {
     return (bof_person_ref_t){
-	.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin) };
+	.bbs_local_user = bof_bbs_local_person(usernum, cuser.firstlogin) };
 }
 
 // The counters of the current user as bof has them, into u.
@@ -248,7 +248,7 @@ int
 pwcuRegCompleteJustify(const char *justify)
 {
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY, .justify = justify,
-    .perm_set = PERM_POST | PERM_ACCEPTED };
+    .action = BOF_PERSON_APPROVE_REGISTRATION_APPLICATION };
     if (pwcu_registration(&r) < 0)
 	return -1;
     STRLCPY(cuser.justify, justify);
@@ -259,7 +259,7 @@ int
 pwcuRegSetTemporaryJustify(const char *justify)
 {
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_JUSTIFY,
-    .justify = justify, .perm_clear = PERM_POST | PERM_ACCEPTED };
+    .justify = justify, .action = BOF_PERSON_DENY_REGISTRATION_APPLICATION };
     if (pwcu_registration(&r) < 0)
 	return -1;
     STRLCPY(cuser.justify, justify);

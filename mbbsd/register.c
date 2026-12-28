@@ -345,7 +345,7 @@ do_register_captcha()
 static void
 check_allow_register()
 {
-    if (bof_bbs_registration_open() > 0)
+    if (bof_registration_open() > 0)
 	return;
     vmsg("目前無法註冊帳號!");
     exit(1);
@@ -1650,10 +1650,10 @@ regform_accept(const char *userid, const char *justify)
     STRLCPY(muser.justify, justify);
     // userec.email is the contact email: a manual accept keeps it.
     bof_bbs_set_registration_t r = {
-	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
+	.person.bbs_local_user = bof_bbs_local_person(unum, muser.firstlogin),
 	.set = BOF_BBS_REG_JUSTIFY,
 	.justify = justify, .reason = "registered",
-	.perm_set = PERM_ACCEPTED | PERM_POST };
+	.action = BOF_PERSON_APPROVE_REGISTRATION_APPLICATION };
     if (bbs_set_registration(NULL, &r, NULL) != BOF_OK)
 	return;
 
@@ -1693,7 +1693,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
 
     muser.userlevel &= ~(PERM_ACCEPTED | PERM_POST);
     bof_bbs_set_perms_t req = {
-	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
+	.person.bbs_local_user = bof_bbs_local_person(unum, muser.firstlogin),
 	.clear = PERM_ACCEPTED | PERM_POST, .reason = "registration rejected" };
     if (bbs_set_perms(NULL, &req, NULL) != BOF_OK)
 	return;

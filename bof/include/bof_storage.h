@@ -173,8 +173,8 @@ typedef struct bof_community_ops_t {
                                           const bof_post_ref_t *post,
                                           int rev, char *path, size_t sz);
     bof_error_t (*list_post_revisions)(
-        void *ctx, const bof_bbs_list_post_revisions_t *req,
-        bof_bbs_list_post_revisions_response_t *out);
+        void *ctx, const bof_list_post_revisions_t *req,
+        bof_list_post_revisions_response_t *out);
     bof_error_t (*get_archive_years)(void *ctx, const char *community,
                                      bof_bbs_archive_year_t *years,
                                      int limit, int *count);
@@ -280,7 +280,7 @@ typedef struct bof_files_ops_t {
      * and whether file is the name that deleted posts have. */
     int (*is_list_of)(const char *dir, const char *community);
     int (*is_tombstone)(const char *file);
-    /* The others are those of bof_files.h and bof_fs.h. */
+    /* The others are those of files.h and fs.h. */
     int (*prune)(const char *dir, uint16_t keep_modes, int keep_records,
                  int durable,
                  int (*selected)(const bof_post_t *fh, int index,
@@ -308,7 +308,7 @@ typedef struct bof_site_t {
     const bof_community_ops_t *community;  /* NULL: bof_community_nest */
     const struct bof_mailbox_ops_t *mailbox;  /* NULL: bof_mailbox_svc */
     const bof_files_ops_t *files;          /* the cache of nest.svc's */
-    const struct bof_site_ops_t *host;     /* NULL: bof's own (bof_site.h) */
+    const struct bof_site_ops_t *ops;     /* NULL: bof's own (bof_site.h) */
 } bof_site_t;
 extern const bof_site_t bof_site;
 
@@ -427,7 +427,7 @@ typedef struct bof_mailbox_ops_t {
     bof_error_t (*rebuild_mailbox)(void *ctx, const bof_actor_t *actor,
                                    const char *mailbox);
     /* Optional: what the backend keeps of a mailbox apart from the home,
-     * following its account (bof_bbs_purge_person() and friends; home_dir
+     * following its account (bof_purge_person() and friends; home_dir
      * is the purged home, a full path). Failures are noted in usies. */
     bof_error_t (*purge_mailbox)(void *ctx, const char *mailbox,
                                  const char *home_dir);
@@ -448,7 +448,7 @@ extern const bof_mailbox_ops_t bof_mailbox_svc;
 void bof_mailbox_set(const bof_mailbox_ops_t *ops, void *ctx);
 
 /* The operations of a backend of the accounts: the changes of
- * bof_bbs_set_perms() and the like, of the same names. Each gets the live
+ * bof_bbs_set_roles() and the like, of the same names. Each gets the live
  * account resolved (person.svc goes by its id). */
 typedef struct bof_person_ops_t {
     const char *name;
@@ -460,6 +460,7 @@ typedef struct bof_person_ops_t {
     bof_error_t (*set_2fa)(void *ctx, const struct bof_person_t *p, uint8_t mode);
     bof_error_t (*set_registration)(void *ctx, const struct bof_person_t *p,
                                     const bof_bbs_set_registration_t *req,
+                                    uint32_t set, uint32_t clear,
                                     uint32_t *level_after);
     bof_error_t (*save_settings)(void *ctx, const struct bof_person_t *p,
                                  const bof_bbs_save_settings_t *req);
@@ -493,6 +494,27 @@ extern const bof_person_ops_t bof_person_svc;
 
 /* Sets the backend of the accounts (tests); NULL: bof_person_svc again. */
 void bof_person_set(const bof_person_ops_t *ops, void *ctx);
+
+/* For the site: changes the permissions of an account by its bits, for an
+ * actor who has ability. The site must know which one the bits need. */
+bof_error_t bof_bbs_change_perms(const bof_actor_t *actor,
+                                 const bof_person_ref_t *person,
+                                 bof_ability_t ability, uint32_t set,
+                                 uint32_t clear, const char *reason,
+                                 uint32_t *after);
+
+/* The person ID of p, what the utmp, friend.svc and the moderators of
+ * boards know it by; 0 if none. Callers that fill only bbs_local_user
+ * (mbbsd once did) still name the account by its low 32 bits. */
+static inline uint32_t
+bof_person_key(const bof_person_t *p)
+{
+    if (!p)
+        return 0;
+    if (p->id > 0)
+        return (uint32_t)p->id;
+    return (uint32_t)(p->bbs_local_user & 0xffffffffu);
+}
 
 /* Where bof finds accounts for persons (bof_get_person(),
  * bof_bbs_resolve_person()): the person ID of a userid (0: none) and the

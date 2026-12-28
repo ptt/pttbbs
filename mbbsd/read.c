@@ -1464,7 +1464,7 @@ read_cmd_edituser(cmd_ctx_t *ctx) {
         move(1, 0);
         if ((id = getuser(headers[row].owner, &muser))) {
             user_display(&muser, 1);
-            if (HasUserPerm(PERM_ACCOUNTS))
+            if (user_may(BOF_CAN_ADMINISTER_PERSON))
                 uinfo_query(muser.userid, 1, id);
             else
                 pressanykey();
@@ -1577,7 +1577,7 @@ static const cmd_t read_common_cmds[] = {
     { '.', NULL, "下一篇新主題(首篇)", read_cmd_newpost_next, 0, CMD_PRIO_NONE, true },
     { '>', NULL, NULL, read_cmd_newpost_next, 0, CMD_PRIO_NONE, true },
     { Ctrl('Q'), NULL, "查詢作者名片檔", read_cmd_query, PERM_ACCEPTED, CMD_PRIO_NONE, true },
-    { Ctrl('S'), NULL, "查詢/設定使用者資料", read_cmd_edituser, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_NONE, true },
+    { Ctrl('S'), NULL, "查詢/設定使用者資料", read_cmd_edituser, PERM_CAN(ADMINISTER_PERSON), CMD_PRIO_NONE, true },
     { 't', "標記", "標記/取消標記文章", read_cmd_tag, 0, CMD_PRIO_LOW, true },
     { Ctrl('C'), NULL, "清除所有文章標記", read_cmd_clear_tag, 0, CMD_PRIO_NONE, true },
     { '*', NULL, "標記同主題串文章", read_cmd_tag_thread, 0, CMD_PRIO_NONE, true },
@@ -1816,6 +1816,8 @@ read_loader(PSB_CTX *psbctx)
     if (currbid > 0 && getbrt(currbid)->perm_reload > cx->enter_time) {
         boardheader_t *bp = getbcache(currbid);
         if (!HasBoardPerm(bp)) {
+            if (access_is_down())
+                vmsg(MSG_ACCESS_DOWN);
             psbctx->cmd.quit = true;
             return -1;
         }

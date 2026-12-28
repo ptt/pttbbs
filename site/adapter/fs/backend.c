@@ -466,5 +466,5 @@ const bof_site_t bof_site = {
     .community = &BOF_DEFAULT_COMMUNITY,
     .mailbox = IS_ENABLED(CONFIG_MAILBOX) ? NULL : &bof_mailbox_files,
     .files = &files_ops,
-    .host = &bof_site_ops,
+    .ops = &bof_site_ops,
 };

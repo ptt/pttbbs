@@ -13,41 +13,25 @@ int
 shim_check_petition_perm(const char *user, const char *board, char *why,
                          size_t sz)
 {
-    shim_board_t b;
+    bof_denial_t denied = BOF_DENIED_NONE;
     shim_ctx_t x;
-    bof_bbs_account_t u;
     int err;
 
     why[0] = '\0';
-    if ((err = shim_enter(&x, user, "", board)) != BOF_OK ||
-        (err = bof_bbs_can_post(&x.person, &x.board, NULL)) != BOF_OK)
+    if ((err = shim_enter(&x, user, "", board)) != BOF_OK)
         return err;
-    if (x.person.bbs_perms & PERM_NOCITIZEN)
-        return BOF_ERR_BBS_NOT_ALLOWED;
-    if ((err = shim_board(user, board, &b)) != BOF_OK)
-        return err;
-    if (b.can_moderate || (x.person.bbs_perms & PERM_SYSOP))
-        return BOF_OK;
-    if (bof_site_find_account(x.person.name, &u) <= 0)
-        return BOF_ERR_COULDNT_FIND_PERSON;
-    if (u.bbs_counters.numlogindays < b.petition_min_logins)
+    err = bof_person_can(&x.person, BOF_CAN_BBS_SIGN_PETITION, &x.board,
+                         &denied);
+    // As the header keeps them: by tens, and from 255 down.
+    if (denied == BOF_DENIED_TOO_FEW_LOGINS)
         snprintf(why, sz, "登入次數需滿 %d 次（目前 %d 次）",
-                 b.petition_min_logins, (int)u.bbs_counters.numlogindays);
-    else if (b.petition_max_badpost >= 0 && u.bbs_counters.badpost > b.petition_max_badpost)
+                 x.board.bbs_petition_limit_logins * 10,
+                 (int)x.person.bbs_numlogindays);
+    else if (denied == BOF_DENIED_TOO_MANY_BADPOSTS)
         snprintf(why, sz, "退文篇數需少於或等於 %d 篇（目前 %d 篇）",
-                 b.petition_max_badpost, u.bbs_counters.badpost);
-    return why[0] ? BOF_ERR_BBS_NOT_ALLOWED : BOF_OK;
-}
-
-int
-shim_is_moderator(const char *board, const char *user)
-{
-    bof_person_t p;
-    bof_community_t c;
-
-    return *user && bof_get_person(user, &p) == BOF_OK &&
-           bof_get_community(board, &c) == BOF_OK &&
-           bof_bbs_is_moderator(&p, &c);
+                 255 - x.board.bbs_petition_limit_badpost,
+                 (int)x.person.bbs_badpost);
+    return err;
 }
 
 int

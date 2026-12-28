@@ -1674,10 +1674,10 @@ static const cmd_t userlist_cmds[] = {
     { 'b', "廣播", "傳送好友廣播訊息", userlist_cmd_broadcast, 0, CMD_PRIO_NORM },
     { 'B', NULL, NULL, userlist_cmd_broadcast, 0, CMD_PRIO_NONE },
     { 'S', "顯示切換", "切換故鄉/描述/戰績顯示模式", userlist_cmd_showmode, 0, CMD_PRIO_NORM },
-    { 'u', "查改資料", "查詢或修改使用者帳號資料", userlist_cmd_edituser, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_LOW, true },
+    { 'u', "查改資料", "查詢或修改使用者帳號資料", userlist_cmd_edituser, PERM_CAN(ADMINISTER_PERSON), CMD_PRIO_LOW, true },
 
-    { Ctrl('K'), "踢人", "將使用者踢出系統", userlist_cmd_kick, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_LOW, true },
-    { 'K', NULL, NULL, userlist_cmd_kick, PERM_ACCOUNTS | PERM_SYSOP, CMD_PRIO_LOW, true },
+    { Ctrl('K'), "踢人", "將使用者踢出系統", userlist_cmd_kick, PERM_CAN(ADMINISTER_PERSON), CMD_PRIO_LOW, true },
+    { 'K', NULL, NULL, userlist_cmd_kick, PERM_CAN(ADMINISTER_PERSON), CMD_PRIO_LOW, true },
 
     { 'a', "加好友", "將使用者加入好友名單", userlist_cmd_addfriend, PERM_ACCEPTED, CMD_PRIO_NORM, true },
     { 'A', NULL, NULL, userlist_cmd_addfriend, PERM_ACCEPTED, CMD_PRIO_NONE, true },

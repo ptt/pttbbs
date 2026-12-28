@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"bof-site/siteconst"
-	"bof-site/policy"
 	"bof-site/big5uao"
+	"bof/siteapi"
 )
 
 const maxBio = 64 << 10
@@ -48,6 +48,7 @@ func (s *Reader) AcceptMethods(p *Person) (manual, email bool) {
 	}
 	data, _ := os.ReadFile(filepath.Join(s.home, "etc", "reg.methods"))
 	review := p.Perms&siteconst.PERM_NEED_APPROVAL != 0
+	pp := p.policy()
 	for _, line := range strings.Split(string(data), "\n") {
 		w := strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune("# \t\r", r) })
 		switch {
@@ -55,7 +56,7 @@ func (s *Reader) AcceptMethods(p *Person) (manual, email bool) {
 		case w[0] == "manual":
 			manual = !siteconst.CONFIG_MANUAL_NOREGCODE || review
 		case w[0] == "email":
-			email = !review
+			email = s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
 		}
 	}
 	return manual, email
@@ -77,8 +78,9 @@ func (s *Reader) Account(admin, user string) (Person, error) {
 	if err != nil {
 		return Person{}, err
 	}
-	if p.Perms&(siteconst.PERM_SYSOP|siteconst.PERM_ACCOUNTS) == 0 {
-		return Person{}, policy.Error("not_an_admin")
+	pp := p.policy()
+	if v := s.can(&pp, siteapi.CanAdministerPerson, nil); !v.OK() {
+		return Person{}, v.Err
 	}
 	return s.Person(user)
 }

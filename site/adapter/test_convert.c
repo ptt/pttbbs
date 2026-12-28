@@ -1,6 +1,6 @@
 /*
  * test_convert.c - the records of the BBS from and to those of bof
- * (include/bof_convert.h): nothing is lost on the way.
+ * (site/include/site_convert.h): nothing is lost on the way.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT

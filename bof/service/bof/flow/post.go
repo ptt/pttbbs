@@ -62,6 +62,7 @@ type Post struct {
 	Own, CanModerate bool
 	RunsBoards       bool  // the actor, all of them
 	MayPost          error // on this board
+	MayDelete        error // this one, as its author
 	Pinned, Marked   bool
 	Hidden, Petition bool
 	Anonymous        bool
@@ -152,14 +153,11 @@ func (f *Flows) DeletePost(a Actor, id PostKey) (d Deleted, err error) {
 	if err != nil {
 		return d, err
 	}
-	if !p.Own {
-		return d, &Error{errNoPostEdit, ""}
+	if p.MayDelete != nil {
+		return d, p.MayDelete
 	}
 	if err = p.mayGo(); err != nil {
 		return d, err
-	}
-	if p.MayPost != nil {
-		return d, p.MayPost
 	}
 	if p.NoSelfDelete && !p.CanModerate {
 		return d, &Error{"bbs_no_self_delete", ""}

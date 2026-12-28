@@ -1,5 +1,5 @@
 /*
- * bofsvc.h - the client of bof.svc (bof/service/bof), which does what takes
+ * bof_svc.h - the client of bof.svc (bof/service/bof), which does what takes
  * several steps (e.g. a post and its poll) once for mbbsd and the web.
  *
  * Texts are in the encoding of mbbsd. The calls return 0, or -1 and then
@@ -16,6 +16,7 @@
 
 #include <stdint.h>
 
+#include "bof.h"
 #include "poll_svc.h"
 
 /* The name of the error when bof.svc does not answer. A write may have been
@@ -143,5 +144,19 @@ int bofsvc_create_account(const char *from, const struct bof_bbs_account_t *a,
  * and mails its person. */
 int bofsvc_review_regform(const char *user, const char *from, uint32_t app_id,
                           int approve, const char *reason);
+
+/* Whether user may do each of n abilities to target (as bof_can(); of its
+ * members only bbs_board_id, the record of the post, and the name of the person
+ * are used): errs[i] and, if it is not NULL, whys[i]. If it fails, all of them
+ * are BOF_ERR_BBS_BOF_UNAVAILABLE. These two wait for a short time only. */
+int bofsvc_check_abilities(const char *user, const bof_ability_t *abilities,
+                           int n, const bof_target_t *target,
+                           bof_error_t *errs, bof_denial_t *whys);
+
+/* What user is to the board at each place of the board cache (from 1, at
+ * access[0]), for lists; 0 for those past the last one. *complete is 0 if it
+ * is to be asked again soon. What a byte means is of the site. */
+int bofsvc_get_community_access(const char *user, uint8_t *access, int n,
+                                int *complete);
 
 #endif

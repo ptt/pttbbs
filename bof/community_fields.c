@@ -1,5 +1,5 @@
 /*
- * community_files.c - bof (Birds Of Feather): what the moderators of a board
+ * community_fields.c - bof (Birds Of Feather): what the moderators of a board
  * write for it: the notes, the types of posts, and the lists of its members.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
@@ -28,11 +28,11 @@ moderated(const bof_actor_t *actor, const char *community, bof_community_t *c)
     if ((err = bof_get_community(community, c)) != BOF_OK)
         return err;
     if (actor && actor->bbs_person) {
-        if (bof_bbs_can_read(actor->bbs_person, c, NULL) ==
+        if (bof_person_can(actor->bbs_person, BOF_CAN_SEE_COMMUNITY, c, NULL) ==
             BOF_ERR_COULDNT_FIND_COMMUNITY)
             return BOF_ERR_COULDNT_FIND_COMMUNITY;
-        if (!bof_bbs_may_moderate(actor->bbs_person, c))
-            return BOF_ERR_NOT_A_MODERATOR;
+        return bof_person_can(actor->bbs_person, BOF_CAN_MODERATE_COMMUNITY, c,
+                              NULL);
     }
     return BOF_OK;
 }
@@ -71,7 +71,7 @@ save(const bof_actor_t *actor, const bof_community_t *c,
 }
 
 bof_error_t
-bof_bbs_set_community_file(const bof_actor_t *actor, const char *community,
+bof_bbs_set_community_field(const bof_actor_t *actor, const char *community,
                            const char *field, const char *text)
 {
     int f = bof_find_field(BOF_SCOPE_COMMUNITY, field, BOF_FIELD_TEXT);
@@ -95,7 +95,7 @@ bof_bbs_set_community_file(const bof_actor_t *actor, const char *community,
 }
 
 int
-bof_bbs_post_type_name(const char *line, char *out, size_t sz)
+bof_bbs_post_tag_name(const char *line, char *out, size_t sz)
 {
     int w = 0;
     size_t len = 0;
@@ -124,7 +124,7 @@ bof_bbs_post_type_name(const char *line, char *out, size_t sz)
 }
 
 int
-bof_bbs_get_post_types(const char *community, bof_bbs_post_type_name_t *out)
+bof_bbs_get_post_tags(const char *community, bof_bbs_post_tag_name_t *out)
 {
     char stored[256], line[256 * 2];
     char *text;
@@ -142,9 +142,9 @@ bof_bbs_get_post_types(const char *community, bof_bbs_post_type_name_t *out)
         free(text);
         return n;
     }
-    while (n < BOF_BBS_MAX_POST_TYPES && fgets(stored, sizeof(stored), fp)) {
+    while (n < BOF_BBS_MAX_POST_TAGS && fgets(stored, sizeof(stored), fp)) {
         STORAGE_TO_UTF8(stored, line, sizeof(line));
-        if (bof_bbs_post_type_name(line, out[n], sizeof(out[n])))
+        if (bof_bbs_post_tag_name(line, out[n], sizeof(out[n])))
             n++;
     }
     fclose(fp);
@@ -153,23 +153,23 @@ bof_bbs_get_post_types(const char *community, bof_bbs_post_type_name_t *out)
 }
 
 bof_error_t
-bof_bbs_set_post_types(const bof_actor_t *actor, const char *community,
-                       const bof_bbs_post_type_t *types, int count)
+bof_bbs_set_post_tags(const bof_actor_t *actor, const char *community,
+                       const bof_bbs_post_tag_t *types, int count)
 {
     bof_community_t c;
     bof_error_t err;
-    char list[BOF_BBS_MAX_POST_TYPES * 16] = "";
+    char list[BOF_BBS_MAX_POST_TAGS * 16] = "";
     int n = 0;
 
-    if (count < 0 || count > BOF_BBS_MAX_POST_TYPES || (count && !types))
+    if (count < 0 || count > BOF_BBS_MAX_POST_TAGS || (count && !types))
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = moderated(actor, community, &c)) != BOF_OK)
         return err;
     for (int i = 0; i < count; i++) {
-        bof_bbs_post_type_name_t name;
+        bof_bbs_post_tag_name_t name;
         char stored[16], *text = NULL;
 
-        if (!bof_bbs_post_type_name(types[i].name, name, sizeof(name)))
+        if (!bof_bbs_post_tag_name(types[i].name, name, sizeof(name)))
             continue;
         UTF8_TO_STORAGE(name, stored, sizeof(stored));
         strlcat(list, stored, sizeof(list));
@@ -186,7 +186,7 @@ bof_bbs_set_post_types(const bof_actor_t *actor, const char *community,
         if (err != BOF_OK)
             return err;
     }
-    for (int i = n; i < BOF_BBS_MAX_POST_TYPES; i++)
+    for (int i = n; i < BOF_BBS_MAX_POST_TAGS; i++)
         bof_set_field(BOF_FIELD_POST_TAG_TOPIC_TEMPLATE, c.name, i, NULL,
                       NULL);
     return save(actor, &c, BOF_FIELD_COMMUNITY_POST_TAGS, list);

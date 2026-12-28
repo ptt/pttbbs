@@ -49,7 +49,7 @@ const (
 	minCommunityName  = 2
 	anyBadpost        = 255 // no limit, as BoF has it
 	maxPetitionLogins = 2550
-	maxPostTypes      = 8 // BOF_BBS_MAX_POST_TYPES
+	maxPostTypes      = 8 // BOF_BBS_MAX_POST_TAGS
 )
 
 func (f *Flows) EditCommunity(a Actor, board string, e CommunityEdit) error {

@@ -16,8 +16,8 @@ import (
 	"bof/siteapi"
 )
 
-func (BBS) CanReviewRegForm(a flow.Actor) error {
-	return call(func(c []*C.char) C.int { return C.shim_can_review_regform(c[0]) }, a.Name)
+func (b BBS) CanReviewRegForm(a flow.Actor) error {
+	return b.may(a, siteapi.CanApproveRegistrationApplication)
 }
 
 func (BBS) RegFormDecided(person, rejection string) error {

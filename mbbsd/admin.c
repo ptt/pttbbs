@@ -32,7 +32,7 @@ user_info_admin(const char *userid)
 	return -1;
     vs_hdr("使用者設定");
     user_display(&xuser, 1);
-    if (HasUserPerm(PERM_ACCOUNTS))
+    if (user_can_now(BOF_CAN_ADMINISTER_PERSON, 0, NULL))
 	uinfo_query(xuser.userid, 1, id);
     else
 	pressanykey();
@@ -46,7 +46,7 @@ static int retrieve_backup(userec_t *user)
     char    ans;
 
     // BBS: only a sysop gives PERM_SYSOP back (or takes it away).
-    if ((user->userlevel & PERM_SYSOP) && !HasUserPerm(PERM_SYSOP)) {
+    if ((user->userlevel & PERM_SYSOP) && !user_may(BOF_CAN_ADD_ADMIN)) {
 	vmsg("只有站長能還原站長權限");
 	return -1;
     }
@@ -59,7 +59,7 @@ static int retrieve_backup(userec_t *user)
 	    vmsg("備份的帳號不是現在這個帳號");
 	    return -1;
 	}
-	if (!HasUserPerm(PERM_SYSOP) && passwd_query(uid, &cur) == 0 &&
+	if (!user_may(BOF_CAN_ADD_ADMIN) && passwd_query(uid, &cur) == 0 &&
 	    (cur.userlevel & PERM_SYSOP)) {
 	    vmsg("只有站長能還原站長權限");
 	    return -1;
@@ -449,7 +449,7 @@ search_key_user(const char *passwdfile, int mode)
 	    user_display(&user, 1);
 	    // user_display does not have linefeed in tail.
 
-	    if (isCurrentPwd && HasUserPerm(PERM_ACCOUNTS))
+	    if (isCurrentPwd && user_may(BOF_CAN_ADMINISTER_PERSON))
 		uinfo_query(user.userid, 1, unum);
 	    else
 		outs("\n");
@@ -812,7 +812,7 @@ board_enable_moderator_perms(const boardheader_t *bh)
         if (u.userlevel & mask)
             continue;
         bof_bbs_set_perms_t req = {
-            .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+            .person.bbs_local_user = bof_bbs_local_person(uid, u.firstlogin),
             .set = mask, .reason = bh->brdname };
         if (bbs_set_perms(NULL, &req, NULL) != BOF_OK)
             continue;
@@ -1052,8 +1052,8 @@ m_mod_board(char *bname)
     move(8, 0);
     clrtoeol();
     prints("(E)一般設定 (M)板主%s%s",
-           HasUserPerm(PERM_BOARDS) ? " (A)屬性 (P)權限 (S)救回 (C)合併 (G)樂透解卡" : "",
-           (HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()) ? " (D)刪除" : "");
+           IS_BOARD_ADMIN() ? " (A)屬性 (P)權限 (S)救回 (C)合併 (G)樂透解卡" : "",
+           CBRD_IS_GROUP_LEAD() ? " (D)刪除" : "");
     move(9, 0);
     clrtoeol();
     getdata(9, 0, "[Q]取消? ", ans, 3, LCECHO);
@@ -1062,7 +1062,7 @@ m_mod_board(char *bname)
 
     switch (*ans) {
     case 'a':
-	if (!HasUserPerm(PERM_BOARDS))
+	if (!user_can_now(BOF_CAN_CREATE_COMMUNITY, 0, NULL))
 	    break;
 	memcpy(&newbh, &bh, sizeof(bh));
 	move(1, 0);
@@ -1112,7 +1112,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 'p':
-	if (!HasUserPerm(PERM_BOARDS))
+	if (!user_can_now(BOF_CAN_CREATE_COMMUNITY, 0, NULL))
 	    break;
 	memcpy(&newbh, &bh, sizeof(bh));
 	if (newbh.brdattr & BRD_HIDE) {
@@ -1198,7 +1198,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 'g':
-	if (HasUserPerm(PERM_BOARDS)) {
+	if (user_can_now(BOF_CAN_BBS_REBUILD_COMMUNITY, 0, NULL)) {
 	    char            path[PATHLEN];
 	    setbfile(genbuf, bname, FN_TICKET_LOCK);
 	    if (!dashf(genbuf)) {
@@ -1217,7 +1217,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 's':
-	if (HasUserPerm(PERM_BOARDS)) {
+	if (user_can_now(BOF_CAN_BBS_REBUILD_COMMUNITY, 0, NULL)) {
 	  if (vans(TEMPFORMAT(STRLEN, "確定要重建 %s 的文章索引嗎？[y/N] ", bh.brdname)) != 'y')
 	      break;
 	  bof_actor_t me = mbbsd_actor(bh.brdname, false);
@@ -1237,7 +1237,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 'c':
-	if (HasUserPerm(PERM_BOARDS)) {
+	if (user_can_now(BOF_CAN_BBS_REBUILD_COMMUNITY, 0, NULL)) {
 	    char frombname[BRDNAME_SIZE];
 	    move(10, 0);
 	    clrtoeol();
@@ -1274,7 +1274,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 'b':
-	if (HasUserPerm(PERM_BOARDS)) {
+	if (user_can_now(BOF_CAN_BBS_REBUILD_COMMUNITY, 0, NULL)) {
 	    char            npollsbuf[10];
 
 	    memcpy(&newbh, &bh, sizeof(bh));
@@ -1333,7 +1333,7 @@ m_mod_board(char *bname)
 	}
 	break;
     case 'd':
-	if (!(HasUserPerm(PERM_BOARDS) || CBRD_IS_GROUP_LEAD()))
+	if (!user_can_now(BOF_CAN_REMOVE_COMMUNITY, bid, NULL))
 	    break;
 	getdata_str(9, 0, MSG_SURE_NY, genbuf, 3, LCECHO, "N");
 	if (genbuf[0] != 'y' || !bname[0])
@@ -1591,7 +1591,7 @@ m_newbrd(int whatclass, int recover)
         return -1;
     }
 
-    if (HasUserPerm(PERM_BOARDS)) {
+    if (IS_BOARD_ADMIN()) {
 	move(1, 0);
 	clrtobot();
 	newboard.brdattr = setperms(newboard.brdattr, str_permboard);
@@ -1610,7 +1610,7 @@ m_newbrd(int whatclass, int recover)
     }
 
     newboard.level = 0;
-    if (HasUserPerm(PERM_BOARDS) && !(newboard.brdattr & BRD_HIDE)) {
+    if (IS_BOARD_ADMIN() && !(newboard.brdattr & BRD_HIDE)) {
 	getdata_str(14, 0, "設定讀寫權限(Y/N)？", ans, sizeof(ans), LCECHO, "N");
 	if (*ans == 'y') {
 	    getdata_str(15, 0, "限制 [R]閱讀 (P)發表？", ans, sizeof(ans), LCECHO, "R");

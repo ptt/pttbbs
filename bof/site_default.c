@@ -1,6 +1,6 @@
 /*
- * host_default.c - bof (Birds Of Feather): what the BBS provides
- * (bof_site.host, see bof_site.h), or what bof does where it provides nothing.
+ * site_default.c - bof (Birds Of Feather): what the BBS provides
+ * (bof_site.ops, see bof_site.h), or what bof does where it provides nothing.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
@@ -32,7 +32,7 @@ bof_site_set(const bof_site_ops_t *ops)
 static const bof_site_ops_t *
 host(void)
 {
-    return test_ops ? test_ops : bof_site.host ? bof_site.host : &none;
+    return test_ops ? test_ops : bof_site.ops ? bof_site.ops : &none;
 }
 
 /* ------------------------------------------------------------------------
@@ -303,4 +303,84 @@ bof_site_restored_mail_folder(const char *username, char *path, size_t sz)
     path[0] = '\0';
     return h->restored_mail_folder ?
         h->restored_mail_folder(username, path, sz) : 0;
+}
+
+/* ------------------------------------------------------------------------
+ * The rules
+ * ------------------------------------------------------------------------ */
+
+bof_error_t
+bof_can(const bof_actor_t *actor, bof_ability_t ability,
+        const bof_target_t *target, bof_denial_t *why)
+{
+    static const bof_actor_t guest;
+    static const bof_target_t nothing;
+    const bof_site_ops_t *h = host();
+    bof_denial_t reason = BOF_DENIED_NONE;
+    bof_error_t err;
+
+    if (!actor)
+        actor = &guest;
+    if (!target)
+        target = &nothing;
+    err = (h->can ? h->can : bof_default_can)(actor, ability, target, &reason);
+    if (why)
+        *why = reason;
+    return err >= BOF_OK && err < BOF_ERR_MAX ? err : BOF_ERR_UNKNOWN;
+}
+
+int
+bof_site_is_admin(const bof_bbs_account_t *account)
+{
+    const bof_site_ops_t *h = host();
+
+    return h->is_admin ? h->is_admin(account) : 0;
+}
+
+int
+bof_site_person_action(bof_person_action_t action, const bof_community_t *c,
+                       uint32_t *set, uint32_t *clear)
+{
+    const bof_site_ops_t *h = host();
+
+    *set = *clear = 0;
+    return action == BOF_PERSON_NO_ACTION ||
+        (h->person_action && h->person_action(action, c, set, clear));
+}
+
+bof_error_t
+bof_site_set_perms(const bof_actor_t *actor, const bof_bbs_set_perms_t *req,
+                   uint32_t *after)
+{
+    const bof_site_ops_t *h = host();
+
+    return h->set_perms ? h->set_perms(actor, req, after) :
+        BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
+}
+
+int
+bof_bbs_is_open(const bof_community_t *c)
+{
+    const bof_site_ops_t *h = host();
+
+    return h->is_open ? h->is_open(c) : !c->hidden;
+}
+
+const char *
+bof_bbs_mod_role(const bof_person_t *p, const bof_community_t *c)
+{
+    const bof_site_ops_t *h = host();
+
+    if (h->mod_role)
+        return h->mod_role(p, c);
+    return bof_default_is_moderator(p, c) ? bof_str_role_moderator :
+        p->admin ? bof_str_role_sysop : bof_str_role_staff;
+}
+
+int
+bof_site_post_earnings(const bof_community_t *c, const bof_post_t *post)
+{
+    const bof_site_ops_t *h = host();
+
+    return h->post_earnings ? h->post_earnings(c, post) : 0;
 }

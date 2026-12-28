@@ -255,6 +255,7 @@ is_post_mark(const char *s)
  * RS, which cannot be typed, so no text is taken for a comment. */
 
 /* LONG MESSAGES */
+#define MSG_ACCESS_DOWN "系統暫時無法使用，請稍後再試。"
 #define MSG_SELECT_BOARD ANSI_COLOR(7) "【 選擇看板 】" ANSI_RESET "\n" \
 			"請輸入看板名稱(按空白鍵自動搜尋): "
 

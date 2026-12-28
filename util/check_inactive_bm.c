@@ -162,7 +162,7 @@ int main(void)
 		    flag = 1;
                     // NOTE: 好像不改也無所謂，目前拔 BM 是自動的。
 		    bof_bbs_set_perms_t req = {
-			.person.bbs_local_user = bof_bbs_local_user(bmid, xuser.firstlogin),
+			.person.bbs_local_user = bof_bbs_local_person(bmid, xuser.firstlogin),
 			.clear = PERM_BM, .reason = "check_inactive_bm" };
 		    bbs_set_perms(NULL, &req, NULL);
 		}

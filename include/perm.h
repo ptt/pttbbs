@@ -86,6 +86,12 @@ perm_level(unsigned int userlevel)
 
 #define HasUserPerm(x)  ((cuser.userlevel & (x)) != 0)
 #define HasBasicUserPerm(x)  (HasUserPerm(PERM_BASIC) && HasUserPerm(x))
+
+// In place of permissions in a menu or a table of commands: who may do this
+// (bof_ability_t), by the rules in bof.svc. No mix of permissions is like it.
+#define PERM_CAN(ability)    (-(256 + (int)BOF_CAN_##ability))
+#define PERM_IS_CAN(perm)    ((perm) < -256 && (perm) > -512)
+#define PERM_CAN_WHAT(perm)  ((bof_ability_t)(-(perm) - 256))
 #define PERM_HIDE(u)    (u && (u)->userlevel & PERM_SYSOPHIDE)
 
 #define ROLE_ANGEL_CIA          0x00000001  /* Angel: CIA. */

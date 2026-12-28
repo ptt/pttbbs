@@ -16,7 +16,7 @@ import (
 	"bof/service/nest/protocol"
 )
 
-// Layout of boardheader_t (include/bof_struct.h) that import-board --all
+// Layout of boardheader_t (include/pttstruct.h) that import-board --all
 // reads: sizeof(boardheader_t) and brdname[BRDNAME_SIZE].
 const (
 	brdRecordSize = 256

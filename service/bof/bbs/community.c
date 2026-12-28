@@ -17,11 +17,9 @@ enter_moderator(shim_ctx_t *x, const char *user, const char *from,
 
     if (err != BOF_OK)
         return err;
-    if (bof_bbs_can_read(&x->person, &x->board, NULL) ==
-        BOF_ERR_COULDNT_FIND_COMMUNITY)
+    if (shim_can(x, BOF_CAN_SEE_COMMUNITY) == BOF_ERR_COULDNT_FIND_COMMUNITY)
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    return bof_bbs_may_moderate(&x->person, &x->board) ?
-        BOF_OK : BOF_ERR_NOT_A_MODERATOR;
+    return shim_can(x, BOF_CAN_MODERATE_COMMUNITY);
 }
 
 int
@@ -89,8 +87,9 @@ shim_create_community(const char *user, const char *from, const char *name,
 
     if ((err = shim_enter_site(&x, user, from)) != BOF_OK)
         return err;
-    if (!(x.person.bbs_perms & (PERM_SYSOP | PERM_BOARDS)))
-        return BOF_ERR_NOT_AN_ADMIN;
+    if ((err = bof_person_can(&x.person, BOF_CAN_CREATE_COMMUNITY, NULL,
+                              NULL)) != BOF_OK)
+        return err;
     // As group_exists() of mbbsd; 1 is the root.
     if (group_id < 1 ||
         (group_id != 1 &&
@@ -131,24 +130,24 @@ shim_set_community_file(const char *user, const char *from, const char *board,
     int err = shim_enter_any(&x, user, from, board);
 
     return err == BOF_OK ?
-        bof_bbs_set_community_file(&x.actor, x.board.name, field, text) : err;
+        bof_bbs_set_community_field(&x.actor, x.board.name, field, text) : err;
 }
 
 int
 shim_set_post_types(const char *user, const char *from, const char *board,
                     char **types, int n)
 {
-    bof_bbs_post_type_t t[BOF_BBS_MAX_POST_TYPES];
+    bof_bbs_post_tag_t t[BOF_BBS_MAX_POST_TAGS];
     shim_ctx_t x;
     int err;
 
-    if (n > BOF_BBS_MAX_POST_TYPES)
+    if (n > BOF_BBS_MAX_POST_TAGS)
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
         return err;
     for (int i = 0; i < n; i++)
-        t[i] = (bof_bbs_post_type_t){ types[2 * i], types[2 * i + 1] };
-    return bof_bbs_set_post_types(&x.actor, x.board.name, t, n);
+        t[i] = (bof_bbs_post_tag_t){ types[2 * i], types[2 * i + 1] };
+    return bof_bbs_set_post_tags(&x.actor, x.board.name, t, n);
 }
 
 int

@@ -304,9 +304,11 @@ typedef struct board_children_t {
 #define BRD_LOTTERY_OPEN	1	/* ticket: taking bets, or being set up */
 #define BRD_LOTTERY_CLOSED	2	/* ticket.end(.lock): awaiting the draw */
 
-#define CBRD_IS_BM()            (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_BM))
-#define CBRD_IS_GROUP_OP()      (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_OP))
-#define CBRD_IS_GROUP_LEAD()    (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_LEAD))
+// Who runs all boards.
+#define IS_BOARD_ADMIN()        (user_may(BOF_CAN_CREATE_COMMUNITY))
+#define CBRD_IS_BM()            ((currmode & MODE_BM) || IS_BOARD_ADMIN())
+#define CBRD_IS_GROUP_OP()      ((currmode & MODE_GROUP_OP) || IS_BOARD_ADMIN())
+#define CBRD_IS_GROUP_LEAD()    ((currmode & MODE_GROUP_LEAD) || IS_BOARD_ADMIN())
 
 #define TTLEN      64             /* Length of title */
 #define FNSIZE     22             /* Size of filename, with its NUL */

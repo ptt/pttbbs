@@ -9,6 +9,17 @@
 #include "bof_test.h"
 #include "records.h"
 #include "bof_storage.h"
+#include "site_policy.h"
+
+static bof_error_t
+can_comment(const bof_person_t *p, const bof_community_t *c,
+            const bof_post_t *post, bof_denial_t *why)
+{
+    const bof_actor_t actor = { .bbs_person = p };
+    const bof_target_t target = { .community = c, .post = post };
+
+    return bof_can(&actor, BOF_CAN_CREATE_COMMENT, &target, why);
+}
 
 // Accounts for bof (bof_accounts_set()), instead of the person SHM: at
 // slots 1 to 8, found by person ID.
@@ -265,7 +276,7 @@ person(const char *name, uint32_t perms, uint32_t firstlogin)
     p.id = (bof_person_id_t)(firstlogin / 100000000);
     strlcpy(p.name, name, sizeof(p.name));
     p.bbs_perms = perms;
-    p.bbs_local_user = bof_bbs_local_user(p.id, firstlogin);
+    p.bbs_local_user = bof_bbs_local_person(p.id, firstlogin);
     p.bbs_numlogindays = 100;
     return p;
 }
@@ -274,47 +285,18 @@ static void
 test_rules(void)
 {
     bof_community_t alpha, hidden;
-    bof_bbs_rule_t rule;
+    bof_denial_t rule;
     bof_post_t post;
     bof_person_t mod = person("mod", PERM_BASIC | PERM_ACCEPTED | PERM_POST,
                               1700000000);
     bof_person_t other = person("other", PERM_BASIC | PERM_ACCEPTED |
                                 PERM_POST, 1600000000);
-    bof_person_t guest = person("guest", PERM_BASIC, 1600000000);
+    bof_person_t guest = { .name = "guest" };
 
     bof_get_community("Alpha", &alpha);
     bof_get_community("Hidden", &hidden);
 
-    // Moderators: the same account.
-    EXPECT_INT(bof_bbs_is_moderator(&mod, &alpha), 1);
-    EXPECT_INT(bof_bbs_is_moderator(&other, &alpha), 0);
-    EXPECT_INT(bof_bbs_is_moderator(NULL, &alpha), 0);
-    // The same by the place in the board cache.
-    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 1), 1);
-    EXPECT_INT(bof_bbs_is_moderator_at(&other, 1), 0);
-    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 2), 0);
-    EXPECT_INT(bof_bbs_is_moderator_at(&mod, 0), 0);
-    EXPECT_INT(bof_bbs_is_moderator_at(&mod, MAX_BOARD + 1), 0);
-    EXPECT_INT(bof_bbs_is_moderator_at(NULL, 1), 0);
-    EXPECT_INT(bof_bbs_is_moderator_at(&guest, 1), 0);
-    // Known by its account alone (no person ID filled in), as mbbsd's was.
-    bof_person_t mod_by_account = mod;
-    mod_by_account.id = 0;
-    EXPECT_INT(bof_bbs_is_moderator(&mod_by_account, &alpha), 1);
-    EXPECT_INT(bof_bbs_is_moderator_at(&mod_by_account, 1), 1);
-
-    // Reading: adults only; a hidden board that hides posting too.
-    EXPECT_INT(bof_bbs_can_read(&other, &alpha, &rule),
-               BOF_ERR_BBS_NOT_ALLOWED);
-    EXPECT_INT(rule, BOF_BBS_RULE_ADULTS_ONLY);
-    other.show_nsfw = 1;
-    EXPECT_OK(bof_bbs_can_read(&other, &alpha, &rule));
-    EXPECT_OK(bof_bbs_can_read(&mod, &alpha, NULL));
-    EXPECT_INT(rule, BOF_BBS_RULE_NONE);
-    // A hidden board that does not hide its posts: read, but told.
-    EXPECT_OK(bof_bbs_can_read(&other, &hidden, &rule));
-    EXPECT_INT(rule, BOF_BBS_RULE_HIDDEN);
-    // The same by its place in the board cache, without the ID.
+    // By its place in the board cache, without the ID.
     bof_community_t at;
     EXPECT_OK(bof_bbs_get_community_at(2, &at));
     EXPECT_STR(at.name, "Hidden");
@@ -324,61 +306,18 @@ test_rules(void)
                BOF_ERR_COULDNT_FIND_COMMUNITY);
     EXPECT_INT(bof_bbs_get_community_at(MAX_BOARD + 1, &at),
                BOF_ERR_COULDNT_FIND_COMMUNITY);
-    // The rules by the place, as the lists check every board.
-    EXPECT_OK(bof_bbs_can_read_at(&other, 2, &rule));
-    EXPECT_INT(rule, BOF_BBS_RULE_HIDDEN);
-    EXPECT_OK(bof_bbs_can_read_at(&other, 1, &rule));
-    EXPECT_INT(rule, BOF_BBS_RULE_NONE);
-    EXPECT_INT(bof_bbs_can_read_at(&other, 0, &rule),
-               BOF_ERR_COULDNT_FIND_COMMUNITY);
-    EXPECT_INT(rule, BOF_BBS_RULE_NO_COMMUNITY);
-    bcache[1].brdattr |= BRD_POSTMASK;
-    bof_get_community("Hidden", &hidden);
-    EXPECT_INT(bof_bbs_can_read(&other, &hidden, &rule),
-               BOF_ERR_COULDNT_FIND_COMMUNITY);
-    EXPECT_INT(rule, BOF_BBS_RULE_HIDDEN);
-    EXPECT_INT(bof_bbs_can_read_at(&other, 2, &rule),
-               BOF_ERR_COULDNT_FIND_COMMUNITY);
-
-    // Posting: verified accounts; the limits of the board, which its
-    // moderators pass.
-    EXPECT_INT(bof_bbs_can_post(&guest, &alpha, &rule),
-               BOF_ERR_BBS_NOT_ALLOWED);
-    EXPECT_INT(rule, BOF_BBS_RULE_NOT_VERIFIED);
-    EXPECT_OK(bof_bbs_can_post(&other, &alpha, &rule));
-    other.bbs_numlogindays = 20;
-    EXPECT_INT(bof_bbs_can_post(&other, &alpha, &rule),
-               BOF_ERR_BBS_NOT_ALLOWED);
-    EXPECT_INT(rule, BOF_BBS_RULE_TOO_FEW_LOGINS);
-    mod.bbs_numlogindays = 20;
-    EXPECT_OK(bof_bbs_can_post(&mod, &alpha, &rule));
-    other.bbs_numlogindays = 100;
-
     // Commenting: not on locked, closed or deleted posts.
     memset(&post, 0, sizeof(post));
     strlcpy(post.bbs_post_file, "M.1700000000.A.000", sizeof(post.bbs_post_file));
     strlcpy(post.creator_name, "someone", sizeof(post.creator_name));
-    EXPECT_OK(bof_bbs_can_comment(&other, &alpha, &post, &rule));
+    EXPECT_OK(can_comment(&other, &alpha, &post, &rule));
     post.bbs_modes = FILE_HIDE;
-    EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
+    EXPECT_INT(can_comment(&other, &alpha, &post, &rule),
                BOF_ERR_LOCKED);
     post.bbs_modes = FILE_MARKED | FILE_SOLVED;
-    EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
-               BOF_ERR_BBS_NOT_ALLOWED);
-    EXPECT_INT(rule, BOF_BBS_RULE_NO_COMMENTS);
+    EXPECT_INT(can_comment(&other, &alpha, &post, &rule), BOF_ERR_LOCKED);
+    EXPECT_INT(rule, BOF_DENIED_NO_COMMENTS);
     post.bbs_modes = 0;
-    // A board closed to comments: still open to its moderators.
-    alpha.bbs_attr |= BRD_NO_COMMENTS;
-    EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
-               BOF_ERR_BBS_NOT_ALLOWED);
-    EXPECT_INT(rule, BOF_BBS_RULE_NO_COMMENTS);
-    EXPECT_OK(bof_bbs_can_comment(&mod, &alpha, &post, &rule));
-    alpha.bbs_attr &= ~BRD_NO_COMMENTS;
-    strlcpy(post.creator_name, "-", sizeof(post.creator_name));
-    EXPECT_INT(bof_bbs_can_comment(&other, &alpha, &post, &rule),
-               BOF_ERR_COULDNT_FIND_POST);
-    strlcpy(post.creator_name, "someone", sizeof(post.creator_name));
-
     // The API checks an actor with a person, before any backend.
     bof_community_reset();
     bof_community_set(&counting_ops, NULL);
@@ -416,8 +355,7 @@ test_rules(void)
     create.community = "Nothing";
     EXPECT_INT(bof_create_post(&me, &create, NULL),
                BOF_ERR_COULDNT_FIND_COMMUNITY);
-    // Reports: of the board for its moderators, of the site for admins
-    // and the police.
+    // Reports: of the board for its moderators, of the site for admins.
     bof_report_t reps[2];
     bof_list_reports_t lr = { .community = "Alpha", .limit = 2 };
     bof_list_reports_response_t lres = { .reports = reps };
@@ -425,14 +363,14 @@ test_rules(void)
     EXPECT_INT(bof_list_reports(&me, &lr, &lres), BOF_ERR_NOT_A_MODERATOR);
     lr.community = NULL;
     EXPECT_INT(bof_list_reports(&me, &lr, &lres), BOF_ERR_NOT_AN_ADMIN);
-    bof_person_t police = other;
-    police.bbs_perms |= PERM_POLICE;
-    me.bbs_person = &police;
+    bof_person_t admin = other;
+    admin.admin = 1;
+    me.bbs_person = &admin;
     EXPECT(bof_list_reports(&me, &lr, &lres) != BOF_ERR_NOT_AN_ADMIN);
     me.bbs_person = &guest;
 
-    // None of them got to the backend; only admins and the police hide,
-    // while the moderator shows.
+    // None of them got to the backend; only admins hide, while the moderator
+    // shows.
     EXPECT_INT(writes, 0);
     me.bbs_person = &mod;
     EXPECT_INT(bof_bbs_hide_post(&me, &hide, NULL), BOF_ERR_NOT_AN_ADMIN);
@@ -440,56 +378,6 @@ test_rules(void)
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, NULL));
     EXPECT_INT(writes, 1);
     bof_community_reset();
-}
-
-// Groups: Top (bid 3, right under the root), Sub in it (bid 4), and the
-// board Leaf in Sub (bid 5), without moderators of its own.
-static void
-test_group_roles(void)
-{
-    bof_community_t leaf;
-    bof_person_t lead = person("lead", PERM_BASIC | PERM_ACCEPTED, 1700000000);
-    bof_person_t op = person("op", PERM_BASIC | PERM_ACCEPTED, 1600000000);
-    bof_person_t admin = person("admin", PERM_BASIC | PERM_ACCEPTED |
-                                PERM_BOARDS, 1500000000);
-
-    op.bbs_local_user = (uint64_t)1600000000 << 32 | 6;
-    admin.bbs_local_user = (uint64_t)1500000000 << 32 | 7;
-    strlcpy(bcache[2].brdname, "Top", sizeof(bcache[2].brdname));
-    bcache[2].brdattr = BRD_GROUPBOARD;
-    bcache[2].gid = 1;
-    bcache[2].moderators[0].unum = (int)(PERSON_TAG | 17);
-    strlcpy(bcache[3].brdname, "Sub", sizeof(bcache[3].brdname));
-    bcache[3].brdattr = BRD_GROUPBOARD;
-    bcache[3].gid = 3;
-    bcache[3].moderators[0].unum = (int)(PERSON_TAG | 16);
-    strlcpy(bcache[4].brdname, "Leaf", sizeof(bcache[4].brdname));
-    bcache[4].gid = 4;
-    EXPECT_OK(bof_bbs_get_community_at(5, &leaf));
-
-    // The lead of Top leads and operates; the operator of Sub operates.
-    EXPECT_INT(bof_bbs_group_roles(&lead, &leaf),
-               BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD);
-    EXPECT_INT(bof_bbs_group_roles(&op, &leaf), BOF_BBS_GROUP_OP);
-    EXPECT_INT(bof_bbs_group_roles(&admin, &leaf), 0);
-    EXPECT_INT(bof_bbs_is_moderator(&op, &leaf), 0);
-    // So they moderate Leaf while it has no moderators; board admins always.
-    EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 1);
-    EXPECT_INT(bof_bbs_may_moderate(&lead, &leaf), 1);
-    EXPECT_INT(bof_bbs_may_moderate(&admin, &leaf), 1);
-    bcache[4].moderators[0].unum = (int)(PERSON_TAG | 8);
-    EXPECT_OK(bof_bbs_get_community_at(5, &leaf));
-    EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 0);
-    EXPECT_INT(bof_bbs_may_moderate(&admin, &leaf), 1);
-    // Not for those who may not be moderators.
-    bcache[4].moderators[0].unum = 0;
-    EXPECT_OK(bof_bbs_get_community_at(5, &leaf));
-    op.bbs_perms |= PERM_NOCITIZEN;
-    EXPECT_INT(bof_bbs_group_roles(&op, &leaf), 0);
-    EXPECT_INT(bof_bbs_may_moderate(&op, &leaf), 0);
-    // A group that does not list its boards ends the chain.
-    bcache[3].brdattr |= BRD_TOP;
-    EXPECT_INT(bof_bbs_group_roles(&lead, &leaf), 0);
 }
 
 // Muting (muted/b_<board> in the home of the person): an expired one is no
@@ -514,14 +402,14 @@ test_muted(void)
     mkdir("home/m/muter", 0755);
     mkdir("home/m/muter/" FN_MUTED, 0755);
     snprintf(path, sizeof(path), "home/m/muter/" FN_MUTED "/b_Alpha");
-    EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
+    EXPECT_INT(bof_community_ban_expires_at(&p, &alpha), 0);
 
     // Until a time to come: muted, and kept.
     if ((fp = fopen(path, "w"))) {
         fprintf(fp, "%u\nspam\n", (unsigned)time4(NULL) + 3600);
         fclose(fp);
     }
-    EXPECT(bof_bbs_muted_until(&p, &alpha) > 0);
+    EXPECT(bof_community_ban_expires_at(&p, &alpha) > 0);
     EXPECT(access(path, F_OK) == 0);
 
     // Expired: not muted, and the file goes.
@@ -529,7 +417,7 @@ test_muted(void)
         fprintf(fp, "%u\nspam\n", (unsigned)time4(NULL) - 3600);
         fclose(fp);
     }
-    EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
+    EXPECT_INT(bof_community_ban_expires_at(&p, &alpha), 0);
     EXPECT(access(path, F_OK) != 0);
 
     // Banned and lifted through bof: the files backend writes the file,
@@ -544,18 +432,18 @@ test_muted(void)
         .expires = time4(NULL) + 600, .reason = "ad\nmore",
     };
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    EXPECT(bof_bbs_muted_until(&p, &alpha) > 0);
+    EXPECT(bof_community_ban_expires_at(&p, &alpha) > 0);
     ban.ban = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    EXPECT_INT(bof_bbs_muted_until(&p, &alpha), 0);
+    EXPECT_INT(bof_community_ban_expires_at(&p, &alpha), 0);
     // After 2038 and past 2106 (64-bit timestamps).
     ban.ban = 1;
     ban.expires = 4000000000LL;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    EXPECT(bof_bbs_muted_until(&p, &alpha) == 4000000000LL);
+    EXPECT(bof_community_ban_expires_at(&p, &alpha) == 4000000000LL);
     ban.expires = 5000000000LL;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_OK);
-    EXPECT(bof_bbs_muted_until(&p, &alpha) == 5000000000LL);
+    EXPECT(bof_community_ban_expires_at(&p, &alpha) == 5000000000LL);
     ban.expires = 0;
     EXPECT_INT(bof_ban_from_community(&mod, &ban), BOF_ERR_INVALID_BODY_FIELD);
     ban.ban = 0;
@@ -575,16 +463,24 @@ test_muted(void)
         fprintf(stderr, "could not remove %s\n", dir);
 }
 
-// Changing boards is for admins, group leads (removing) and group
-// operators (renaming); where votes came from, for admins. Uses the groups
-// of test_group_roles().
+// What the site allows, by the bits of abilities.
+static uint32_t site_allows;
+
+static bof_error_t
+site_said(const bof_actor_t *actor GCC_UNUSED, bof_ability_t ability,
+          const bof_target_t *target GCC_UNUSED, bof_denial_t *why)
+{
+    if (site_allows >> ability & 1)
+        return BOF_OK;
+    *why = BOF_DENIED_ROLE;
+    return BOF_ERR_NOT_AN_ADMIN;
+}
+
+// Each change of boards has its ability, and so has where votes came from.
 static void
 test_admins_and_privacy(void)
 {
     bof_person_t user = person("user", PERM_BASIC | PERM_ACCEPTED, 1600000000);
-    bof_person_t lead = person("lead", PERM_BASIC | PERM_ACCEPTED, 1700000000);
-    bof_person_t op = person("op", PERM_BASIC | PERM_ACCEPTED, 1600000000);
-    bof_person_t sysop = person("sysop", PERM_BASIC | PERM_SYSOP, 1500000000);
     bof_actor_t me = { .name = "user", .bbs_person = &user };
     bof_remove_community_t rm = { .community = "Leaf", .removed = 1 };
     bof_bbs_rename_community_t rn = { .community = "Leaf", .new_name = "Leaf2" };
@@ -593,11 +489,12 @@ test_admins_and_privacy(void)
     bof_list_post_likes_t lr = { .limit = 1 };
     bof_list_post_likes_response_t lres = { .post_likes = &like };
 
-    op.bbs_local_user = (uint64_t)1600000000 << 32 | 6;
-    user.id = 99;       // not op, made at the same time
-    sysop.admin = 1;
-    bcache[3].brdattr = BRD_GROUPBOARD;
-    bcache[4].moderators[0].unum = 0;
+    bof_site_ops_t ops = *bof_site.ops;
+    ops.can = site_said;
+    bof_site_set(&ops);
+    strlcpy(bcache[2].brdname, "Top", sizeof(bcache[2].brdname));
+    strlcpy(bcache[3].brdname, "Sub", sizeof(bcache[3].brdname));
+    strlcpy(bcache[4].brdname, "Leaf", sizeof(bcache[4].brdname));
     // Found by name too: in the order of names.
     SHM->Bnumber = 5;
     SHM->bsorted[0][2] = 4;     // Leaf
@@ -609,10 +506,10 @@ test_admins_and_privacy(void)
 
     EXPECT_INT(bof_remove_community(&me, &rm, NULL), BOF_ERR_NOT_AN_ADMIN);
     EXPECT_INT(bof_bbs_rename_community(&me, &rn), BOF_ERR_NOT_AN_ADMIN);
-    me.bbs_person = &op;
+    site_allows = 1u << BOF_CAN_BBS_RENAME_COMMUNITY;
     EXPECT_INT(bof_remove_community(&me, &rm, NULL), BOF_ERR_NOT_AN_ADMIN);
     EXPECT_OK(bof_bbs_rename_community(&me, &rn));
-    me.bbs_person = &lead;
+    site_allows = 1u << BOF_CAN_REMOVE_COMMUNITY;
     EXPECT_OK(bof_remove_community(&me, &rm, NULL));
     EXPECT_INT(writes, 2);
 
@@ -620,14 +517,15 @@ test_admins_and_privacy(void)
     strlcpy(post.bbs_post_file, "M.1700000000.A.000", sizeof(post.bbs_post_file));
     lr.post.community = "Leaf";
     lr.post.bbs_header = &post;
-    me.bbs_person = &user;
+    site_allows = 1u << BOF_CAN_SEE_COMMUNITY;
     EXPECT_OK(bof_list_post_likes(&me, &lr, &lres));
     EXPECT_STR(like.creator, "voter");
     EXPECT_STR(like.bbs_from, "");
-    me.bbs_person = &sysop;
+    site_allows |= 1u << BOF_CAN_SEE_IP;
     EXPECT_OK(bof_list_post_likes(&me, &lr, &lres));
     EXPECT_STR(like.bbs_from, "10.0.0.9");
     bof_community_reset();
+    bof_test_use_bof_rules();
 }
 
 // A backend of the accounts that keeps what it was asked.
@@ -669,25 +567,25 @@ test_account_changes(void)
     bof_person_set(&acct_ops, NULL);
 
     bof_bbs_set_perms_t req = { .person.name = "changer", .set = PERM_POST };
-    EXPECT_OK(bof_bbs_set_perms(NULL, &req, &after));
+    EXPECT_OK(site_set_perms(NULL, &req, &after));
     EXPECT_INT(acct_unum, 33);
     EXPECT_INT(after, PERM_BASIC | PERM_POST);
 
     // By the account; not with another firstlogin.
     req.person = (bof_person_ref_t){
-        .bbs_local_user = bof_bbs_local_user(33, 1600000000) };
-    EXPECT_OK(bof_bbs_set_perms(NULL, &req, NULL));
-    req.person.bbs_local_user = bof_bbs_local_user(33, 1500000000);
-    EXPECT(bof_bbs_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
+        .bbs_local_user = bof_bbs_local_person(33, 1600000000) };
+    EXPECT_OK(site_set_perms(NULL, &req, NULL));
+    req.person.bbs_local_user = bof_bbs_local_person(33, 1500000000);
+    EXPECT(site_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
     req.person = (bof_person_ref_t){ .name = "nobody" };
-    EXPECT(bof_bbs_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
+    EXPECT(site_set_perms(NULL, &req, NULL) == BOF_ERR_COULDNT_FIND_PERSON);
 
     bof_bbs_save_settings_t st = { .person.name = "changer",
         .set = BOF_BBS_ST_DISPLAY_NAME, .display_name = "nick" };
     EXPECT_OK(bof_bbs_save_settings(NULL, &st));
     EXPECT_STR(acct_name, "nick");
     // With a person, bof checks the actor.
-    bof_person_t self = { .bbs_local_user = bof_bbs_local_user(33, 1600000000),
+    bof_person_t self = { .bbs_local_user = bof_bbs_local_person(33, 1600000000),
                           .bbs_perms = PERM_BASIC };
     bof_person_t staff = { .bbs_perms = PERM_BASIC | PERM_ACCOUNTS };
     bof_person_t sysop = { .admin = 1, .bbs_perms = PERM_SYSOP };
@@ -695,11 +593,16 @@ test_account_changes(void)
     bof_actor_t acct = { .bbs_person = &staff }, root = { .bbs_person = &sysop };
     EXPECT(bof_bbs_save_settings(&me, &st) == BOF_OK);
     req.person = (bof_person_ref_t){ .name = "changer" };
-    EXPECT(bof_bbs_set_perms(&me, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
-    EXPECT_OK(bof_bbs_set_perms(&acct, &req, NULL));
+    EXPECT(site_set_perms(&me, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
+    bof_site_ops_t ops = *bof_site.ops;
+    ops.can = site_said;
+    bof_site_set(&ops);
+    site_allows = 1u << BOF_CAN_ADMINISTER_PERSON;
+    EXPECT_OK(site_set_perms(&acct, &req, NULL));
     req.set = PERM_SYSOP;
-    EXPECT(bof_bbs_set_perms(&acct, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
-    EXPECT_OK(bof_bbs_set_perms(&root, &req, NULL));
+    EXPECT(site_set_perms(&acct, &req, NULL) == BOF_ERR_NOT_AN_ADMIN);
+    bof_test_use_bof_rules();
+    EXPECT_OK(site_set_perms(&root, &req, NULL));
     st.exmailbox = 5;
     EXPECT(bof_bbs_save_settings(&me, &st) == BOF_ERR_NOT_AN_ADMIN);
     st.exmailbox = 0;
@@ -733,7 +636,6 @@ main(void)
     RUN(test_resolve_person);
     RUN(test_rules);
     RUN(test_muted);
-    RUN(test_group_roles);
     RUN(test_admins_and_privacy);
     RUN(test_account_changes);
     free(SHM);

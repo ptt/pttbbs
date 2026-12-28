@@ -673,28 +673,28 @@ test_edit_post_body(void)
     // And bof gives it back.
     int revs = -1;
     char rpath[PATHLEN];
-    EXPECT_OK(bof_bbs_get_post_revisions(&post, &revs));
+    EXPECT_OK(bof_get_post_revisions(&post, &revs));
     EXPECT_INT(revs, 1);
-    EXPECT_OK(bof_bbs_get_post_revision_file(&post, 1, rpath, sizeof(rpath)));
+    EXPECT_OK(bof_get_post_revision_file(&post, 1, rpath, sizeof(rpath)));
     // The whole file as it was, with the comment that came meanwhile.
     EXPECT(strncmp(slurp(rpath, buf, sizeof(buf)),
                    "the content of M.1700000031.A.031\na comment\n",
                    strlen("the content of M.1700000031.A.031\na comment\n"))
            == 0);
-    EXPECT_INT(bof_bbs_get_post_revision_file(&post, 2, rpath, sizeof(rpath)),
+    EXPECT_INT(bof_get_post_revision_file(&post, 2, rpath, sizeof(rpath)),
                BOF_ERR_COULDNT_FIND_POST);
     // What is known of it: its time; the files keep no editor.
     bof_bbs_post_revision_t rinfo[4];
-    bof_bbs_list_post_revisions_t lreq = { .post = post, .limit = 4 };
-    bof_bbs_list_post_revisions_response_t lres = { .revisions = rinfo };
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    bof_list_post_revisions_t lreq = { .post = post, .limit = 4 };
+    bof_list_post_revisions_response_t lres = { .revisions = rinfo };
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.bbs_total, 1);
     EXPECT_INT(lres.count, 1);
     EXPECT_INT(rinfo[0].number, 1);
     EXPECT(rinfo[0].edited_at != 0);
     EXPECT_STR(rinfo[0].editor, "");
     lreq.start = 1;
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.count, 0);
 
     // An edit from the old version fails now and keeps its file.
@@ -1830,7 +1830,8 @@ test_gateway_actor(void)
 {
     bof_post_t recs[64], fh, forged, made;
     bof_person_t lin = {
-        .name = "lin", .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_POST,
+        .id = 9, .name = "lin", .bbs_local_user = 9,
+        .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_POST,
         .bbs_numlogindays = 100,
     };
     bof_actor_t me = { .name = "lin", .from = "1.2.3.4", .bbs_person = &lin };
