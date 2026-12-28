@@ -564,7 +564,8 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
 	if (b_slot_found < 0 && aidu_type(aidu) == 0) {
 	    fileheader_t fh;
 	    BEGINSTAT(STAT_SEARCH_AIDU);
-	    int idx = search_dir_by_aidu(TEMP_BFILE(currboard, FN_DIR), aidu, 0,
+	    int idx = search_dir_by_aidu(in_archive() ? currdirect :
+					 TEMP_BFILE(currboard, FN_DIR), aidu, 0,
 					 &fh, SEARCH_SRC_MBBSD_HASH);
 	    ENDSTAT(STAT_SEARCH_AIDU);
 	    if (idx > 0) {
@@ -578,7 +579,7 @@ select_by_aid(read_ctx_t *cx, int *pnew_ln)
 	    char fn[FNSIZE];
 	    aidu2fn(fn, aidu);
 	    fn[0] = 'M';
-	    if (enter_digest_at(fn) == 0)
+	    if (enter_digest_at(fn) == 0 || enter_archive_at(fn) == 0)
 		return false;
 	}
     }  /* if(aidu > 0) */
@@ -1476,6 +1477,8 @@ read_cmd_edituser(cmd_ctx_t *ctx) {
 static int
 read_cmd_tag(cmd_ctx_t *ctx) {
     read_ctx_t *cx = (read_ctx_t *)ctx->priv;
+    if (!cx->src->prune_tags)
+        return 0;
     int row = ctx->curr - ctx->base;
     if (row < 0 || row >= cx->entries)
         return 0;
@@ -1494,6 +1497,8 @@ read_cmd_tag(cmd_ctx_t *ctx) {
 static int
 read_cmd_clear_tag(cmd_ctx_t *ctx) {
     read_ctx_t *cx = (read_ctx_t *)ctx->priv;
+    if (!cx->src->prune_tags)
+        return 0;
     if (!IsEmptyTagList()) {
         ClearTagList();
         read_apply_mode(cx, ctx, FULLUPDATE);
@@ -1504,6 +1509,8 @@ read_cmd_clear_tag(cmd_ctx_t *ctx) {
 static int
 read_cmd_tag_thread(cmd_ctx_t *ctx) {
     read_ctx_t *cx = (read_ctx_t *)ctx->priv;
+    if (!cx->src->prune_tags)
+        return 0;
     int row = ctx->curr - ctx->base;
     if (row >= 0 && row < cx->entries) {
         STRLCPY(currtitle, subject(headers[row].title));
@@ -1519,6 +1526,8 @@ read_cmd_tag_thread(cmd_ctx_t *ctx) {
 static int
 read_cmd_tag_prune(cmd_ctx_t *ctx) {
     read_ctx_t *cx = (read_ctx_t *)ctx->priv;
+    if (!cx->src->prune_tags)
+        return 0;
     int mode;
     if (currmode & MODE_SELECT) {
         vmsg("請先離開搜尋模式(T標記會保留)再刪除檔案。");

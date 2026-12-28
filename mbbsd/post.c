@@ -140,6 +140,7 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
         .bbs_vote = type == RECTYPE_GOOD ? 1 : type == RECTYPE_BAD ? -1 : 0,
         .bbs_lock = IS_ENABLED(CONFIG_EDITPOST_SMARTMERGE),
         .bbs_on_wait = comment_wait,
+        .bbs_allow_archived = in_archive(),
     };
     bof_post_t updated;
     bof_comment_response_t res = { .bbs_header = &updated };

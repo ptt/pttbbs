@@ -3002,7 +3002,8 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
         vmsg("只有原作者可以修改" COMMENT_STR "。");
         return 0;
     }
-    if (!pvcm_allowed(cx->board, cx->fh))
+    if (!pvcm_allowed(cx->board, cx->fh) ||
+        !archive_agree(cx->fh, "修改" COMMENT_STR, ARCHIVE_EDIT_COST))
         return 0;
     // A comment of several rows (kept by nest.svc, or made on the web) is
     // edited as such, never flattened into one line; one that does not fit
@@ -3049,11 +3050,19 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     bof_edit_comment_t req = {
         .post = pvcm_ref(cx), .bbs_floor = c->bbs_floor,
         .bbs_creator = c->creator, .bbs_old_content = c->content,
-        .content = msg,
+        .content = msg, .bbs_allow_archived = in_archive(),
     };
     bof_post_t updated;
     bof_comment_response_t res = { .bbs_header = &updated };
-    switch (bbs_edit_comment(&me, &req, &res)) {
+    if (!archive_charge(cx->fh, "修改" COMMENT_STR, ARCHIVE_EDIT_COST,
+                        cx->fh->title)) {
+        vmsg("您身上的" MONEYNAME "不夠，沒有修改。");
+        return 0;
+    }
+    bof_error_t err = bbs_edit_comment(&me, &req, &res);
+    if (err != BOF_OK && err != BOF_ERR_COULDNT_UPDATE_POST)
+        archive_refund(cx->fh, "修改" COMMENT_STR, ARCHIVE_EDIT_COST, cx->fh->title);
+    switch (err) {
     case BOF_OK:
         pvcm_changed(cx, ctx, &updated);
         vmsg(COMMENT_STR "已修改。");
@@ -3065,6 +3074,9 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
     case BOF_ERR_COULDNT_UPDATE_COMMENT:
     case BOF_ERR_COULDNT_FIND_COMMENT:
         vmsg(COMMENT_STR "已被修改、刪除或移除，請重新進入。");
+        break;
+    case BOF_ERR_LOCKED:
+        vmsg("文章已封存或隱藏，無法修改" COMMENT_STR "。");
         break;
     default:
         vmsg(bof_fail_msg("修改" COMMENT_STR "失敗。"));

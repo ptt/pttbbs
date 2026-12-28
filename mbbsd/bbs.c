@@ -134,6 +134,17 @@ bof_ref_post(const char *direct, int ent, const bof_post_t *post)
     };
     return ref;
 }
+// The year of the archive being read (enter_archive()), or 0.
+static int reading_archive;
+static int enter_archive(void);
+
+// The archive has marked posts too, which are open as in the board.
+static bool
+is_archived(const fileheader_t *fhdr)
+{
+    return reading_archive && !(fhdr->filemode & (FILE_MARKED | FILE_BOTTOM));
+}
+
 #define bof_ref(direct, ent, fhdr) bof_ref_post((direct), (ent), BOF_POST(fhdr))
 
 // The record old as it is after a call of bof, which gave post.
@@ -1647,6 +1658,9 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
 
+    if (!archive_agree(fhdr, "修改文章", ARCHIVE_EDIT_COST))
+        return FULLUPDATE;
+
     edflags = EDITFLAG_ALLOWTITLE;
     edflags = solveEdFlagByBoard(bp->brdname, edflags);
 
@@ -1735,10 +1749,12 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         .bbs_body_path = fpath, .bbs_body_version = &ver,
         .bbs_body_format = format != ver.bbs_body_format ? &format : NULL,
         .bbs_edit_mark = BOF_FILES_ARE_CACHE ? edit_mark : NULL,
+        .bbs_allow_archived = in_archive(),
     };
     bof_post_t post;
     bof_post_response_t res = { .bbs_header = &post };
-    int changed = bbs_edit_post(&me, &req, &res) == BOF_OK;
+    bool paid = archive_charge(fhdr, "修改文章", ARCHIVE_EDIT_COST, orig_title);
+    int changed = paid && bbs_edit_post(&me, &req, &res) == BOF_OK;
     if (changed) {
         fileheader_t updated = updated_header(fhdr, &post);
         post_record_changed(direct, ent, &updated);
@@ -1747,6 +1763,8 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         // Not saved: the post was changed, deleted or replaced since the
         // check above. Keep the edit as for a race there.
         STRLCPY(fhdr->title, orig_title);
+        if (paid)
+            archive_refund(fhdr, "修改文章", ARCHIVE_EDIT_COST, orig_title);
         if (dashf(fpath)) {
             char bufpath[PATHLEN];
             setuserfile(bufpath, "buf.0");
@@ -1754,7 +1772,8 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
                 unlink(fpath);
         }
         outs("\n\n" ANSI_COLOR(1;31));
-        outs(bof_fail_msg("檔案全被其他人修改過，無法寫入。"));
+        outs(paid ? bof_fail_msg("檔案全被其他人修改過，無法寫入。") :
+             "您身上的" MONEYNAME "不夠，文章沒有修改。");
         outs("\n新內容已存入您的暫存檔[0]。 請重新編輯。");
         pressanykey();
         return FULLUPDATE;
@@ -2622,6 +2641,10 @@ edit_title(int ent, fileheader_t * fhdr, const char *direct)
 
     if (!fhdr)
 	return DONOTHING;
+    if (is_archived(fhdr)) {
+	vmsg("文章已封存, 無法修改");
+	return FULLUPDATE;
+    }
 
     // should we allow edit-title here?
     if (HasUserPerm(PERM_BOARDS))
@@ -2891,6 +2914,8 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 
     if (content_precheck(CONTENT_KIND_COMMENT, NULL))
 	return FULLUPDATE;
+    if (!archive_agree(fhdr, COMMENT_STR, ARCHIVE_COMMENT_COST))
+	return FULLUPDATE;
 
     type = RECTYPE_GOOD;
 
@@ -2907,7 +2932,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 	// VotePostRecord() after the comment is saved.
 	type = RECTYPE_ARROW;
 	if ((cuser.uflag & UF_LEGACY_RECOMMEND) &&
-	    (bp->brdattr & BRD_SCORE)) {
+	    (bp->brdattr & BRD_SCORE) && !is_archived(fhdr)) {
 	    if (has_voted_post(ent, fhdr, direct)) {
 	        already_voted = true;
 	        if (!IS_ENABLED(CONFIG_NEST)) {
@@ -3001,7 +3026,7 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     // warn if in non-standard mode
     {
 	const char *p = strrchr(direct, '/');
-	if (!p || strcmp(p+1, FN_DIR) != 0)
+	if (!reading_archive && (!p || strcmp(p+1, FN_DIR) != 0))
 	{
 	    ymsg --;
 	    move(ymsg--, 0); clrtoeol();
@@ -3116,6 +3141,10 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
 
     if (content_check(CONTENT_KIND_COMMENT, NULL, 0, 0, NULL, NULL, msg))
 	return FULLUPDATE;
+    if (!archive_charge(fhdr, COMMENT_STR, ARCHIVE_COMMENT_COST, fhdr->title)) {
+	vmsg("您身上的" MONEYNAME "不夠，沒有送出。");
+	return FULLUPDATE;
+    }
 
     STATINC(STAT_COMMENT);
     LOG_IF(LOG_CONF_PUSH, file_appendf("log/push",
@@ -3138,8 +3167,10 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
                            type == RECTYPE_BAD ? -1 : 0,
                            myid, msg, logIP ? FROMHOST : NULL, now);
 
-    if (CommentAddRecord(bp->brdname, direct, fhdr, ent, type, msg, buf) < 0)
+    if (CommentAddRecord(bp->brdname, direct, fhdr, ent, type, msg, buf) < 0) {
+        archive_refund(fhdr, COMMENT_STR, ARCHIVE_COMMENT_COST, fhdr->title);
         return DIRCHANGED;
+    }
 
     if (legacy_vote != 0)
         VotePostRecord(bp->brdname, direct, fhdr, ent, legacy_vote);
@@ -3419,6 +3450,10 @@ vote_post(int ent, fileheader_t * fhdr, const char *direct)
     if (!bp)
 	return DONOTHING;
 
+    if (is_archived(fhdr)) {
+	vmsg("文章已封存, 無法評分");
+	return FULLUPDATE;
+    }
     // Boards that do not rate posts (or users in legacy mode) comment instead.
     if (!(bp->brdattr & BRD_SCORE) || (cuser.uflag & UF_LEGACY_RECOMMEND))
         return comment(ent, fhdr, direct);
@@ -4633,24 +4668,32 @@ const read_source_t board_read_source = {
     .prune_tags = board_prune_tags,
 };
 
-// Tab: the board digest, a directory of the gem area of the board.
+// A year of the archive: a file as that of the board, without pinned posts.
+static int
+archive_read_count(const char *direct, bool fresh GCC_UNUSED)
+{
+    off_t size = dashs(direct);
+    return size > 0 ? (int)(size / sizeof(fileheader_t)) : 0;
+}
+
+static const read_source_t archive_read_source = {
+    .caption = "封存文章",
+    .select_caption = "封存文章",
+    .caps = READ_CAP_SCORE | READ_CAP_AID,
+    .count = archive_read_count,
+    .load = board_read_load,
+    .get = board_read_get,
+};
+
+// The board digest, a directory of the gem area of the board.
 static int
 enter_digest(void)
 {
-    int r = gem_digest_exists(currboard);
-    if (r <= 0) {
-	vmsg(r < 0 ? "無法讀取看板文摘，請稍後再試。" :
-	     CBRD_IS_BM() ? "本看板還沒有文摘，可用 g 收入文章。" :
-	     "本看板還沒有文摘。");
-	return FULLUPDATE;
-    }
     AUTO_APATH(apath, currboard);
     AUTO_STR(path, "%s/" GEM_DIGEST_DIR, apath);
     return board_gem(GEM_DIGEST_TITLE, path, -1);
 }
 
-// Reads the entry name of the board digest (e.g. found by its AID), in the
-// digest; -1 if it is not there.
 int
 enter_digest_at(const char *name)
 {
@@ -4880,8 +4923,7 @@ mask_post_content(int ent, fileheader_t * fhdr,
     if (y < 0)
         return FULLUPDATE;
     bof_modlog_t log;
-    bof_modlog_add_post(bbs_modlog_init(&log, BOF_MODLOG_MASK_POST),
-                        BOF_POST(fhdr));
+    bof_modlog_add_post(bbs_modlog_init(&log, BOF_MODLOG_MASK_POST), BOF_POST(fhdr));
     // What was removed, for the audit record.
     bbs_modlog_add_audit(&log, "樣式", "%s", pattern);
     y = modlog_preview(y, currboard, reason, &log) + 1;
@@ -5121,7 +5163,6 @@ report_post(int ent, fileheader_t *fhdr, const char *direct)
 DEFINE_READ_ITEM_CMD(bbs_cmd_show_filename, show_filename)
 DEFINE_READ_ITEM_CMD(bbs_cmd_manage_post, manage_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_hold_lottery, hold_lottery)
-DEFINE_READ_NOITEM_CMD(bbs_cmd_enter_digest, enter_digest)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_new_post, new_post)
 DEFINE_READ_NOITEM_CMD(bbs_cmd_whereami, whereami)
 DEFINE_READ_ITEM_CMD(bbs_cmd_cross_post, cross_post)
@@ -5177,13 +5218,90 @@ DEFINE_READ_NOITEM_CMD(bbs_cmd_man, b_man)
 DEFINE_READ_ITEM_CMD(bbs_cmd_view_history, view_posthistory)
 DEFINE_READ_ITEM_CMD(bbs_cmd_report_post, report_post)
 
+bool
+in_archive(void)
+{
+    return reading_archive != 0;
+}
+
+// The fee for a post of the year being read, at rate a year: those of this
+// year count as one year old.
+static int
+archive_fee(int rate)
+{
+    time_t t = time4_to_time(now);
+    struct tm tm;
+    int age = localtime_r(&t, &tm) ? tm.tm_year + 1900 - reading_archive : 1;
+
+    return rate * (age > 1 ? age : 1);
+}
+
+// Archived posts take comments and edits for a fee: false if the user does
+// not agree to it. Nothing to ask elsewhere.
+bool
+archive_agree(const fileheader_t *fhdr, const char *what, int rate)
+{
+    if (!is_archived(fhdr))
+        return true;
+    int cost = archive_fee(rate);
+    if (cost <= 0) {
+        vmsgf("文章已封存, 無法%s", what);
+        return false;
+    }
+    reload_money();
+    if (cuser.money < cost) {
+        vmsgf("文章已封存，%s要付 %d " MONEYNAME "，您身上的不夠。", what, cost);
+        return false;
+    }
+    char msg[STRLEN];
+    SNPRINTF(msg, "文章已封存，%s要付 %d " MONEYNAME "，確定嗎？[y/N]: ",
+             what, cost);
+    return vans(msg) == 'y';
+}
+
+// Takes the fee, if it is all there.
+bool
+archive_charge(const fileheader_t *fhdr, const char *what, int rate,
+               const char *title)
+{
+    if (!is_archived(fhdr))
+        return true;
+    return pay_if_enough(archive_fee(rate), "%s 看板 封存文章 %s: %s", currboard, what,
+                         title) >= 0;
+}
+
+void
+archive_refund(const fileheader_t *fhdr, const char *what, int rate,
+               const char *title)
+{
+    if (is_archived(fhdr))
+        pay(-archive_fee(rate), "%s 看板 封存文章 %s失敗退費: %s", currboard, what, title);
+}
+
+static int
+unarchive_post(int ent, fileheader_t *fhdr, const char *direct)
+{
+    if (!CBRD_IS_BM())
+        return DONOTHING;
+    if (vans(fhdr->filemode & FILE_MARKED ?
+             "要取消標記嗎？ 下次封存時會離開看板列表 [y/N]: " :
+             "要標記此文章並放回看板列表嗎？ [y/N]: ") != 'y')
+        return READ_REDRAW;
+    mark_post(ent, fhdr, direct);
+    return DIRCHANGED;
+}
+DEFINE_READ_ITEM_CMD(bbs_cmd_unarchive_post, unarchive_post)
+DEFINE_READ_ITEM_CMD(bbs_cmd_vote_archived, vote_post)
+
+DEFINE_READ_NOITEM_CMD(bbs_cmd_archive, enter_archive)
+
 const cmd_t read_comms[] = {
     { KEY_RIGHT, "閱讀", "閱讀選取的文章", bbs_cmd_read_post, 0, CMD_PRIO_NORM, true },
     { KEY_ENTER, NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
     { 'r', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
     { 'l', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
     { 'z', "精華區", "進入看板精華區", bbs_cmd_man, 0, CMD_PRIO_NORM },
-    { KEY_TAB, "文摘", "進入看板文摘", bbs_cmd_enter_digest, 0, CMD_PRIO_NORM },
+    { KEY_TAB, "已封存", "瀏覽看板文摘與已封存文章", bbs_cmd_archive, 0, CMD_PRIO_NORM },
     { 's', "選擇看板", "搜尋並切換至其他看板", bbs_cmd_select_board, 0, CMD_PRIO_NORM },
     { 'b', "進板", "查看進板畫面與備忘錄", bbs_cmd_notes, 0, CMD_PRIO_NORM },
     { 'B', NULL, NULL, bbs_cmd_notes, 0, CMD_PRIO_NONE },
@@ -5230,6 +5348,175 @@ const cmd_t read_comms[] = {
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
+// The archive (bof_bbs_get_archive_years()): old posts out of the list, by year.
+// They still are files of the board, so its functions work on them.
+static const cmd_t archive_comms[] = {
+    { KEY_RIGHT, "閱讀", "閱讀選取的文章", bbs_cmd_read_post, 0, CMD_PRIO_NORM, true },
+    { KEY_ENTER, NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
+    { 'r', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
+    { 'l', NULL, NULL, bbs_cmd_read_post, 0, CMD_PRIO_NONE, true },
+    { 'y', "回應", "回覆文章", bbs_cmd_reply_post, 0, CMD_PRIO_NORM, true },
+    { 'Y', NULL, NULL, bbs_cmd_reply_post, 0, CMD_PRIO_NONE, true },
+    { 'd', "刪除", "刪除選取的文章", bbs_cmd_del_post, 0, CMD_PRIO_LOW, true },
+    { 'E', NULL, "修改文章或" COMMENT_STR " (付費), 刪除自己的" COMMENT_STR, bbs_cmd_edit_post, 0, CMD_PRIO_NONE, true },
+    { 'Q', NULL, "查詢文章詳細資訊", bbs_cmd_view_postinfo, 0, CMD_PRIO_NONE, true },
+    { Ctrl('E'), NULL, "管理文章", bbs_cmd_manage_post, PERM_BM | PERM_POLICE, CMD_PRIO_NONE, true },
+    { 'm', NULL, "標記 m 並放回看板列表", bbs_cmd_unarchive_post, PERM_BM, CMD_PRIO_NONE, true },
+    { 'c', NULL, "收入文章至精華區", bbs_cmd_cite_post, 0, CMD_PRIO_NONE, true },
+    { 'X', NULL, COMMENT_STR " (付費)", bbs_cmd_comment, 0, CMD_PRIO_NONE, true },
+    { '%', NULL, NULL, bbs_cmd_vote_archived, 0, CMD_PRIO_NONE, true },
+    { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
+};
+
+static void
+archive_title(PSB_CTX *ctx)
+{
+    char desc[STRLEN];
+
+    readtitle(ctx);
+    SNPRINTF(desc, "%d 年的封存文章", reading_archive);
+    redraw_title(currBM, desc);
+    move(vs_row_line(VS_COL_HEADER), 0);
+}
+
+// Reads the archive of a year; the cursor at recno if > 0.
+static void
+read_archive_year(int year, int recno)
+{
+    char dir[PATHLEN];
+    int year0 = reading_archive;
+
+    setbfile(dir, currboard, FN_DIR ".a");
+    snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "%d", year);
+    if (recno > 0) {
+        keeploc_t *k = getkeep(dir, 1, 1);
+        k->crs_ln = recno;
+        k->top_ln = recno > 10 ? recno - 10 : 1;
+    }
+    reading_archive = year;
+    i_read(READING, dir, archive_title, readdoent, archive_comms,
+           &archive_read_source);
+    reading_archive = year0;
+}
+
+static const VCOL archive_year_coldefs[] = {
+    {"", 1, 1, 100},
+    {"  年份", 12, 12, 100},
+    {"篇數", 12, 12, 100, { .right_align = 1 }},
+    {0},
+};
+
+static int
+archive_year_header(PSB_CTX *ctx)
+{
+    vs_draw_hdr2("文摘與已封存文章", currboard);
+    move(1, 0);
+    outs("舊文章會依年份移到這裡，仍可閱讀與搜尋。");
+    move(2, 0);
+    psb_render_header_columns(ctx, NULL);
+    return 0;
+}
+
+static int
+archive_year_renderer(int i, PSB_CTX *ctx)
+{
+    const bof_bbs_archive_year_t *y = ctx->cmd.priv;
+    char year[16], count[16];
+
+    // The newest first.
+    y += ctx->cmd.total - 1 - i;
+    if (y->year) {
+        SNPRINTF(year, "  %d", y->year);
+        SNPRINTF(count, "%d", y->count);
+    } else {
+        STRLCPY(year, "  文摘");
+        count[0] = '\0';
+    }
+    psb_render_columns(ctx, "", year, count);
+    return 0;
+}
+
+static int
+archive_year_cmd_read(cmd_ctx_t *ctx)
+{
+    const bof_bbs_archive_year_t *y = ctx->priv;
+
+    y += ctx->total - 1 - ctx->curr;
+    if (y->year)
+        read_archive_year(y->year, 0);
+    else
+        enter_digest();
+    ctx->redraw = true;
+    if (read_next[0])
+        ctx->quit = true;
+    return 0;
+}
+
+static const cmd_t archive_year_cmds[] = {
+    { KEY_RIGHT, "閱讀", "閱讀文摘或選取年份的文章", archive_year_cmd_read, 0, CMD_PRIO_MAX, true },
+    { KEY_ENTER, NULL, NULL, archive_year_cmd_read, 0, CMD_PRIO_NONE, true },
+    { 'r', NULL, NULL, archive_year_cmd_read, 0, CMD_PRIO_NONE, true },
+    { 'l', NULL, NULL, archive_year_cmd_read, 0, CMD_PRIO_NONE, true },
+    { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
+};
+
+static int
+enter_archive(void)
+{
+    bof_bbs_archive_year_t years[101];
+    int n = 0;
+    bof_error_t err = bof_bbs_get_archive_years(currboard, years,
+                                                ARRAY_SIZE(years) - 1, &n);
+
+    if (err != BOF_OK && err != BOF_ERR_BBS_STORAGE_NOT_SUPPORTED) {
+        vmsg("無法讀取封存文章，請稍後再試。");
+        return FULLUPDATE;
+    }
+    int digest = gem_digest_exists(currboard);
+    if (n <= 0) {
+        if (digest > 0)
+            return enter_digest();
+        vmsg(digest < 0 ? "無法讀取看板文摘，請稍後再試。" :
+             CBRD_IS_BM() ? "本看板還沒有文摘或封存的文章，可用 g 收入文摘。" :
+             "本看板還沒有文摘或封存的文章。");
+        return FULLUPDATE;
+    }
+    // The digest (year 0) above the years.
+    if (digest > 0)
+        years[n++] = (bof_bbs_archive_year_t){ 0 };
+    PSB_CTX ctx = {
+        .cmd = { .total = n, .priv = years, .caption = "已封存" },
+        .header_lines = 3,
+        .footer_lines = 2,
+        .cols = ARRAY_SIZE(archive_year_coldefs) - 1,
+        .vcols = archive_year_coldefs,
+        .col_paddings = 2,
+        .header = archive_year_header,
+        .renderer = archive_year_renderer,
+        .cmds = archive_year_cmds,
+    };
+    psb_main(&ctx);
+    return read_next[0] ? DOQUIT : NEWDIRECT;
+}
+
+// Reads the archive at the post named fn; -1 if it is not there.
+int
+enter_archive_at(const char *fn)
+{
+    bof_post_key_t key;
+    bof_post_t post;
+    bof_found_post_t found = { .bbs_header = &post };
+    const char *year;
+
+    STRLCPY(key.community, currboard);
+    STRLCPY(key.bbs_post_file, fn);
+    if (bof_bbs_find_post(&key, &found) != BOF_OK || found.bbs_index <= 0 ||
+        !(year = strstr(found.bbs_dir, "/" FN_DIR ".a")))
+        return -1;
+    read_archive_year(atoi(year + strlen("/" FN_DIR ".a")), found.bbs_index);
+    return 0;
+}
+
 /* Says why enter_board() failed. */
 static void
 say_enter_failed(int enter_ret)
@@ -5246,6 +5533,7 @@ ReadBoard(const char *bname)
 {
     int             mode0 = currutmp->mode;
     int             stat0 = currstat, tmpbid = currutmp->brc_id;
+    int             archive0 = reading_archive;
 
     int enter_ret = enter_board(bname);
     if (enter_ret < 0) {
@@ -5253,6 +5541,7 @@ ReadBoard(const char *bname)
         return 0;
     }
 
+    reading_archive = 0;
     for (;;) {
 	setutmpmode(READING);
 	read_next[0] = 0;
@@ -5301,6 +5590,7 @@ ReadBoard(const char *bname)
 	if (ZA_Waiting())
 	    break;
     }
+    reading_archive = archive0;
     read_next[0] = 0;
     setutmpbid(tmpbid);
     currutmp->mode = mode0;

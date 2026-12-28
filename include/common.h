@@ -130,6 +130,15 @@
 #define SAFE_ARTICLE_DELETE_NUSER (50)
 #endif
 
+/* What the site takes for a comment on an archived post, or for an edit of
+ * one or its comments, for each year of its age (0: not allowed). */
+#ifndef ARCHIVE_COMMENT_COST
+#define ARCHIVE_COMMENT_COST (5)
+#endif
+#ifndef ARCHIVE_EDIT_COST
+#define ARCHIVE_EDIT_COST (20)
+#endif
+
 #define MSG_DEL_CANCEL  "取消刪除"
 #define MSG_BIG_BOY     "我是大帥哥! ^o^Y"
 #define MSG_BIG_GIRL    "世紀大美女 *^-^*"
