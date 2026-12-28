@@ -3,7 +3,7 @@
 acl.c 12 the role that the modlog records, and the tag of the police
 admin.c 7 bits that it writes into accounts, and who is a sysop in a backup
 angel.c 10 who is an angel: a list of people, not a rule about posts or boards
-bbs.c 41 tables of keys; exemptions of the activity checks; the state of the account for captcha, crossposts and rewards
+bbs.c 40 tables of keys; exemptions of the activity checks; the state of the account for captcha, crossposts and rewards
 board.c 147 tables of keys; levels of single settings of a board, for which there is no ability; names of roles on the screen
 cache.c 5 PERM_HIDE and the log of a user (PERM_LOGUSER), and a name on the screen
 cal.c 3 money of angels, and a menu of the sysops
