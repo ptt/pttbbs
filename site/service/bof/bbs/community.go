@@ -52,7 +52,11 @@ func (b BBS) EditCommunity(a flow.Actor, board string, e flow.CommunityEdit) err
 }
 
 func (b BBS) CreateCommunity(a flow.Actor, n flow.NewCommunity) error {
-	return b.callAs(a, about{}, func(c []*C.char) C.int {
+	var of about
+	if n.GroupID > 1 {
+		of.boardID = n.GroupID
+	}
+	return b.callAs(a, of, func(c []*C.char) C.int {
 		return C.shim_create_community(c[0], c[1], c[2], c[3], C.int(n.GroupID), asked(&n.NSFW), asked(&n.Hidden))
 	}, a.Name, a.From, n.Name, n.Title)
 }

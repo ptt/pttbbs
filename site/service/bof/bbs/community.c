@@ -87,15 +87,21 @@ shim_create_community(const char *user, const char *from, const char *name,
 
     if ((err = shim_enter_site(&x, user, from)) != BOF_OK)
         return err;
-    if ((err = bof_person_can(&x.person, BOF_CAN_CREATE_COMMUNITY, NULL,
-                              NULL)) != BOF_OK)
-        return err;
     // As group_exists() of mbbsd; 1 is the root.
     if (group_id < 1 ||
         (group_id != 1 &&
          (bof_bbs_get_community_at(group_id, &group) != BOF_OK ||
           !bof_bbs_lists_communities(&group))))
         return BOF_ERR_INVALID_BODY_FIELD;
+    const bof_community_t *parent = group_id > 1 ? &group : NULL;
+    if ((err = bof_person_can(&x.person, BOF_CAN_CREATE_COMMUNITY, parent,
+                              NULL)) != BOF_OK)
+        return err;
+    // Only board admins set board attributes on creation, as in mbbsd.
+    if ((nsfw || hidden) &&
+        bof_person_can(&x.person, BOF_CAN_CREATE_COMMUNITY, NULL, NULL) !=
+        BOF_OK)
+        return BOF_ERR_NOT_AN_ADMIN;
     if (strlcpy(c.name, name, sizeof(c.name)) >= sizeof(c.name))
         return BOF_ERR_INVALID_BODY_FIELD;
     if (nsfw)

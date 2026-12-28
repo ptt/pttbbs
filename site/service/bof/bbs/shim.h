@@ -42,8 +42,8 @@ typedef struct shim_verdicts_t {
 enum { SHIM_ROLE_STAFF, SHIM_ROLE_MODERATOR, SHIM_ROLE_GROUP_LEAD,
        SHIM_ROLE_GROUP_OP, SHIM_ROLE_BOARD_ADMIN, SHIM_ROLE_SYSOP };
 
-void shim_facts(const char *user, const char *board, const shim_key_t *post,
-                const char *person, shim_facts_t *out);
+void shim_facts(const char *user, const char *board, int board_id,
+                const shim_key_t *post, const char *person, shim_facts_t *out);
 void shim_judge(const shim_verdicts_t *alone, const shim_verdicts_t *of,
                 int role);
 void shim_done(void);
