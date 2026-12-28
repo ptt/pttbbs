@@ -225,6 +225,13 @@ int main(int argc, char **argv)
 	}
     argc -= optind;
     argv += optind;
+    if (IS_ENABLED(CONFIG_NEST) && argc <= 0 && !checkmode) {
+	// An old crontab must not delete what nest.svc would archive.
+	fprintf(stderr, "expire deletes posts: with nest.svc, archive them "
+		"(bin/nest.ctl archive-posts -keep <posts> --all),\n"
+		"or name the boards to delete posts of.\n");
+	return 1;
+    }
 
 /* --------------- */
 /* load expire.ctl */

@@ -57,8 +57,10 @@ MAILTO=""
 # ============================================================================
 # 4. 清理與過期 (Cleanup & Purge)
 # ============================================================================
-# 清版 (視情況用每天或每週，錯開 daily-backup 時段)
-20	4	*	*	1	bin/expire
+# 每板的列表留最新 10 萬篇，更舊的封存 (唯讀，看板內按 Tab 瀏覽；CONFIG_NEST)
+20	4	*	*	*	bin/nest.ctl archive-posts -keep 100000 --all >>log/archive.log 2>&1
+# 沒有 CONFIG_NEST 的站只能刪除過多的文章 (etc/expire2.conf)
+#20	4	*	*	1	bin/expire
 
 # 每週三清理 time capsule 歷史記錄 (錯開 daily-backup 時段)
 40	4	*	*	3	bin/timecap_expire.sh >log/timecap_expire.log 2>log/timecap_expire.err
@@ -72,8 +74,8 @@ MAILTO=""
 # 清除精華區刪除超過 30 天的資料 (gem.svc 垃圾桶)
 20	6	*	*	2,5	bin/gem.ctl purge -days 30
 
-# 清除 nest 回收桶超過 30 天的文章 (CONFIG_NEST)
-#30	6	*	*	*	bin/nest.ctl purge-deleted -days 30
+# 把刪除超過 30 天的文章移出 nest 的資源回收筒，資料仍保留 (CONFIG_NEST)
+30	6	*	*	*	bin/nest.ctl archive-deleted -days 30
 
 # 每天砍掉點歌超過 5 天的檔案 (Note / SONGO)
 0	7	*	*	*	bin/gem.ctl expire -days 5 Note SONGO
