@@ -49,6 +49,13 @@ main(void)
     TEXT(BN_SECURITY);
     TEXT(BN_ALLPOST);
 
+    BITS(ACCESS_SEE);
+    BITS(ACCESS_SEE_HIDDEN);
+    BITS(ACCESS_SEE_BY_ROLE);
+    BITS(ACCESS_MODERATOR);
+    BITS(ACCESS_GROUP_OP);
+    BITS(ACCESS_GROUP_LEAD);
+
     BITS(PERM_BASIC);
     BITS(PERM_CHAT);
     BITS(PERM_PAGE);
@@ -131,7 +138,13 @@ main(void)
     printf(")\n");
 
     /* What siteapi has too, for a test to compare. */
-    printf("\nvar (\n\tfields = []string{\n");
+#define X(id, name) printf("\t\"%s\",\n", #name);
+    printf("\nvar (\n\tabilities = []string{\n");
+    BOF_ABILITIES(X)
+    printf("\t}\n\tdenials = []string{\n");
+    BOF_DENIALS(X)
+    printf("\t}\n\tfields = []string{\n");
+#undef X
 #define X(id, name, scope, type) \
     printf("\t\t\"%s %s %s\",\n", #name, #scope, #type);
     BOF_FIELDS(X)

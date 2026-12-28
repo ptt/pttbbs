@@ -32,6 +32,7 @@
 #include "ansi.h"
 #include "bof_charset.h"
 #include "bof_site.h"
+#include "bof_storage.h"
 #include "bof_const.h"
 #include "bof.h"
 #include "bof_strings.h"
@@ -41,10 +42,6 @@
 #include "person_svc.h"
 #include "register_svc.h"
 #include "svc.h"
-
-/* Whether the account of p may be a moderator at all (verified), as
- * bof_bbs_is_moderator() and bof_bbs_is_moderator_at() check first. */
-int bof_moderator_account(const bof_person_t *p);
 
 /* The read marks readmark.svc keeps of an account deleted, or renamed
  * (readmarks.c): 0, or -1 if readmark.svc did not take it. */
@@ -71,18 +68,10 @@ void bof_person_note(const char *what, const char *userid, const char *more);
 bof_error_t bof_person_fail(const char *what, const char *userid,
                             const char *why);
 
-/* The person ID of p, what the utmp, friend.svc and the moderators of
- * boards know it by; 0 if none. Callers that fill only bbs_local_user
- * (mbbsd once did) still name the account by its low 32 bits. */
-static inline uint32_t
-bof_person_key(const bof_person_t *p)
-{
-    if (!p)
-        return 0;
-    if (p->id > 0)
-        return (uint32_t)p->id;
-    return (uint32_t)(p->bbs_local_user & 0xffffffffu);
-}
-
+/* The rules of bof itself (policy.c), for a site that has none. */
+bof_error_t bof_default_can(const bof_actor_t *actor, bof_ability_t ability,
+                            const bof_target_t *target, bof_denial_t *why);
+int bof_default_is_moderator(const bof_person_t *person,
+                             const bof_community_t *community);
 
 #endif /* BOF_BOF_INT_H */

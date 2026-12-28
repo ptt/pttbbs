@@ -87,7 +87,7 @@ void fastcheck()
                     Cdatelite4(&urec.lastlogin), urec.numlogindays);
         /* user still online, let's mock it. */
         bof_bbs_adjust_t a = {
-            .person.bbs_local_user = bof_bbs_local_user(unum, urec.firstlogin),
+            .person.bbs_local_user = bof_bbs_local_person(unum, urec.firstlogin),
             .numlogindays = 1, .set = BOF_BBS_SET_LASTLOGIN,
             .lastlogin = time4_to_time(now) };
         bof_bbs_counters_t c;

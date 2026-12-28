@@ -1,5 +1,5 @@
 /*
- * bof_convert.h - the records of the BBS (bof_struct.h) from and to those of
+ * site_convert.h - the records of the BBS (struct.h) from and to those of
  * bof (bof.h): the only place that knows both (site/adapter/convert.c).
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>

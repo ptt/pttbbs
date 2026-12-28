@@ -23,7 +23,8 @@ import (
 
 var mu sync.Mutex
 
-type BBS struct{}
+// BBS asks Rules before each call that depends on them (judge.go).
+type BBS struct{ Rules Rules }
 
 var _ flow.BBS = BBS{}
 
@@ -49,6 +50,8 @@ func callWith(mu *sync.Mutex, f func(c []*C.char) C.int, ss ...string) error {
 	defer mu.Unlock()
 	return check(f(c))
 }
+
+func ptr(s *C.char) unsafe.Pointer { return unsafe.Pointer(s) }
 
 // text calls f, which writes a text too.
 func text(f func(c []*C.char, out *C.char, sz C.size_t) C.int, ss ...string) (string, error) {
@@ -79,16 +82,16 @@ func (BBS) PersonName(id uint64) (string, error) {
 	})
 }
 
-func (BBS) Board(a flow.Actor, name string) (flow.Board, error) {
-	var b C.shim_board_t
-	err := call(func(c []*C.char) C.int { return C.shim_board(c[0], c[1], &b) }, a.Name, name)
+func (b BBS) Board(a flow.Actor, name string) (flow.Board, error) {
+	var out C.shim_board_t
+	err := b.callAs(a, onBoard(name), func(c []*C.char) C.int { return C.shim_board(c[0], c[1], &out) }, a.Name, name)
 	return flow.Board{
-		ID:                 int32(b.id),
-		Name:               C.GoString(&b.name[0]),
-		CanModerate:        b.can_moderate != 0,
-		Petition:           b.petition != 0,
-		PetitionMinLogins:  int(b.petition_min_logins),
-		PetitionMaxBadpost: int(b.petition_max_badpost),
+		ID:                 int32(out.id),
+		Name:               C.GoString(&out.name[0]),
+		CanModerate:        out.can_moderate != 0,
+		Petition:           out.petition != 0,
+		PetitionMinLogins:  int(out.petition_min_logins),
+		PetitionMaxBadpost: int(out.petition_max_badpost),
 	}, err
 }
 

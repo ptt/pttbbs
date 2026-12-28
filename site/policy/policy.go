@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package policy has the rules of the BBS: who may do what. They are those of
-// site/adapter/policy.c, which mbbsd and bof.svc use; change both, as
-// make -C site/read test compares them case by case.
+// Package policy has the rules of the BBS: who may do what. There is no
+// other copy: bof.svc and the gateways link it, and programs in C ask bof.svc.
 //
 // Can is a function of what it is given alone, and reads nothing. What a rule
 // has to know beyond the person and the board costs something to find out, so
@@ -208,6 +207,23 @@ func Ask(src Source, p *Person, a siteapi.Ability, t Target) Verdict {
 		}
 		f.Set(f.wanted, src.Fact(f.wanted, p, t.Board))
 	}
+}
+
+// AskAll gives the verdicts on every ability, in the order of
+// siteapi.Abilities. It finds each fact out once.
+func AskAll(src Source, p *Person, t Target) []Verdict {
+	var f Facts
+	out := make([]Verdict, len(siteapi.Abilities))
+	for i, a := range siteapi.Abilities {
+		for {
+			out[i] = Can(p, a, t, &f)
+			if f.wanted == FactNone {
+				break
+			}
+			f.Set(f.wanted, src.Fact(f.wanted, p, t.Board))
+		}
+	}
+	return out
 }
 
 // GroupRole is what moderating a group makes a person in the boards of it.

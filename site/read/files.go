@@ -10,38 +10,23 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"bof-site/siteconst"
-	"bof/siteapi"
+	"bof-site/big5uao"
 	"bof-site/policy"
 	"bof-site/shm"
-	"bof-site/big5uao"
+	"bof/siteapi"
 )
-
-const errNotModerator = policy.Error("not_a_moderator")
-
-// boardFiles are what moderators write for a board, by the kinds of
-// bof_bbs_get_community_file(). Those of users are lists of them.
-var boardFiles = map[string]struct {
-	file  string
-	users bool
-}{
-	"notes":       {"notes", false},
-	"post_note":   {siteconst.FN_POST_NOTE, false},
-	"modlog":      {siteconst.FN_MODLOG, false},
-	"visible":     {siteconst.FN_VISABLE, true},
-	"poll_voters": {siteconst.FN_POLL_VOTERS, true},
-	"post_types":  {siteconst.FN_POSTTYPE, false},
-}
 
 func (s *Reader) boardPath(board, file string) string {
 	return filepath.Join(s.home, "boards", board[:1], board, file)
 }
 
-// File gives a file of a board that user may read; "" if there is none.
+// File gives a text of a board that user may read; "" if there is none.
 func (s *Reader) File(user, board string, field siteapi.Field) (string, error) {
-	if field.TypeIn(siteapi.ScopeCommunity) != siteapi.FieldText || board == "" {
+	if t := field.TypeIn(siteapi.ScopeCommunity); t == "" || t == siteapi.FieldUsers || board == "" {
 		return "", errInvalid
 	}
 	p, err := s.reader(user)
@@ -98,8 +83,8 @@ func (s *Reader) moderated(p policy.Person, name string) (shm.Board, error) {
 	if err == policy.ErrNoCommunity {
 		return b, err
 	}
-	if !s.mayModerate(&p, b, &pb) {
-		return b, errNotModerator
+	if !s.mayModerate(&p, &pb) {
+		return b, policy.ErrNotModerator
 	}
 	return b, nil
 }
@@ -136,7 +121,19 @@ func (s *Reader) MutedUntil(user, board string) int64 {
 	if !ok || !validUserID(user) {
 		return 0
 	}
+	return max(s.mutedUntil(user, b.BID), 0)
+}
+
+// mutedUntil is the same for a rule: -1 if it cannot be told.
+func (s *Reader) mutedUntil(user string, bid int) int64 {
+	b, ok := s.shm.Board(bid)
+	if !ok || !validUserID(user) {
+		return 0
+	}
 	data, err := os.ReadFile(s.homePath(user, filepath.Join(siteconst.FN_MUTED, "b_"+b.Name())))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return -1
+	}
 	if until := parseMuted(data); err == nil && until > time.Now().Unix() {
 		return until
 	}
@@ -190,8 +187,7 @@ func (s *Reader) Categories(user string) []Category {
 		if at != 1 {
 			b, _ := s.shm.Board(at)
 			pb := policy.BoardOf(b)
-			rule, err := policy.CanRead(&p, &pb, func() bool { return s.isFriend(at, p.ID) })
-			if err != nil || rule != policy.RuleNone {
+			if v := s.can(&p, siteapi.CanSeeCommunity, &pb); !v.OK() || v.Why != siteapi.DeniedNone {
 				continue
 			}
 		}
@@ -224,19 +220,20 @@ func (s *Reader) MayReadRecords(user, board string, moderate bool) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if board == "" {
-		if p.Perms&(siteconst.PERM_SYSOP|siteconst.PERM_POLICE) == 0 {
-			return "", policy.Error("not_an_admin")
-		}
-		return "", nil
-	}
 	pp := p.policy()
+	if board == "" {
+		what := siteapi.CanGetModlog
+		if moderate {
+			what = siteapi.CanListReports
+		}
+		return "", s.can(&pp, what, nil).Error()
+	}
 	b, pb, err := s.readable(&pp, board)
 	if err != nil {
 		return "", err
 	}
-	if moderate && !s.mayModerate(&pp, b, &pb) {
-		return "", errNotModerator
+	if moderate && !s.mayModerate(&pp, &pb) {
+		return "", policy.ErrNotModerator
 	}
 	return b.Name(), nil
 }
@@ -255,8 +252,8 @@ func (s *Reader) MayModerate(user, board string) error {
 		return policy.ErrNoCommunity
 	}
 	pb, pp := policy.BoardOf(b), p.policy()
-	if !s.mayModerate(&pp, b, &pb) {
-		return errNotModerator
+	if !s.mayModerate(&pp, &pb) {
+		return policy.ErrNotModerator
 	}
 	return nil
 }

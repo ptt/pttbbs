@@ -24,7 +24,7 @@ import (
 )
 
 // RegEvent is a change of the registration of an account: accepted
-// (PERM_ACCEPTED given; Lemmy's accepted_application) or revoked.
+// (Lemmy's accepted_application) or revoked.
 type RegEvent struct {
 	Time     int64  `json:"time"`
 	Accepted bool   `json:"accepted"`

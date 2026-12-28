@@ -94,13 +94,13 @@ what BoF does only in part. See `README.md` for what BoF is.
   Reddit list such feeds without copies.
 - **The nest.svc backend** (`bof_community_nest`, `bof/backend/nest.c`): done, with
   the files of the boards as its cache (nest.svc writes the articles; the
-  backend updates `.DIR` with the files backend, `include/bof_fs.h`). Still to do: tests against a running nest.svc, and
+  backend updates `.DIR` with the files backend, `site/include/fs.h`). Still to do: tests against a running nest.svc, and
   a tool to bring the cache in step again from what it logs
   (`BOF_STORAGE_LOG`; nest.svc has `sync-dir`).
 - **The read marks** (`readmarks.c`) are kept by BoF for the person in
   session (a gateway switches it, `bof_bbs_read_marks_switch()`), in
   readmark.svc; those of an account deleted or renamed follow it
-  (`bof_bbs_purge_person()`, `bof_bbs_rename_person()`). Still to do:
+  (`bof_purge_person()`, `bof_bbs_rename_person()`). Still to do:
   tell Lemmy's `read` and `unread_comments` from them in a gateway.
 - **The UI and the files of posts**: mbbsd reads posts from the file
   `bof_bbs_get_post_file()` gives and writes new ones aside (`tmp/`),
@@ -108,9 +108,6 @@ what BoF does only in part. See `README.md` for what BoF is.
   into the announcement area and `delete_allpost` go through bof too.
   Mails and the gem areas (with the board digest, one of their
   directories) are not posts of a board and are kept apart.
-- **The rules of the BBS** (`policy.c`): mbbsd takes posting permission,
-  the limits of boards, closed comments and who may read a board
-  (`HasBoardPerm`) from them. The moderator mode of a session
-  (`CBRD_IS_BM`) is still mbbsd's: a group operator gets it only after
-  entering through the group, where bof (`bof_bbs_may_moderate()`) goes
-  by the groups the board is in.
+- **The rules of the BBS** (`../site/policy/`): mbbsd asks bof.svc for them.
+  Its moderator mode (`CBRD_IS_BM`) is only what the screen shows: a group
+  operator gets it after entering through the group, and each command asks.

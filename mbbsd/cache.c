@@ -174,20 +174,12 @@ apply_boards(int (*func) (boardheader_t *))
     return 0;
 }
 
-/* Whether board bid's moderators include the user, by the rules of bof
- * (bof_bbs_is_moderator_at(): a verified account, in the same slot and
- * with the same first login, unless that was not recorded). Called for
- * each group up a chain, so it reads only the moderators. */
+/* Whether board bid's moderators include the user, which is not all it takes
+ * to moderate it. */
 int
 is_board_moderator(int bid) /* bid starts from 1 */
 {
-    bof_person_t me;
-
-    assert(0<=bid-1 && bid-1<MAX_BOARD);
-    if (usernum <= 0)
-	return 0;
-    me = mbbsd_person();
-    return bof_bbs_is_moderator_at(&me, bid);
+    return (board_access(bid) & ACCESS_MODERATOR) != 0;
 }
 
 // TODO move this to board.c
@@ -206,33 +198,45 @@ muted_msg(const char *bname)
     return NULL;
 }
 
-// Why the current user may not post in board bname (NULL if they may),
-// by the rules bof keeps for any user interface.
+// Why the current user may not post in board bname (NULL if they may, but
+// for its limits: see get_board_restriction_reason()).
 const char *
 postperm_msg(const char *bname)
 {
-    bof_person_t me = mbbsd_person();
-    bof_community_t c;
-    bof_bbs_rule_t rule;
+    int bid = getbnum(bname);
+    bof_denial_t why;
 
-    if (bof_get_community(bname, &c) != BOF_OK)
+    if (bid <= 0)
 	return "看板不存在";
-    if (bof_bbs_post_permission(&me, &c, &rule) == BOF_OK)
+    switch (user_can(BOF_CAN_CREATE_POST, bid, NULL, &why)) {
+    case BOF_OK:
         return NULL;
-    switch (rule) {
-    case BOF_BBS_RULE_READ_ONLY:
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+        return MSG_ACCESS_DOWN;
+    default:
+        break;
+    }
+    return why == BOF_DENIED_TOO_FEW_LOGINS ||
+        why == BOF_DENIED_TOO_MANY_BADPOSTS ? NULL : denied_post_msg(bname, why);
+}
+
+const char *
+denied_post_msg(const char *bname, bof_denial_t why)
+{
+    switch (why) {
+    case BOF_DENIED_READ_ONLY:
 	return "看板唯讀";
-    case BOF_BBS_RULE_MUTED: {
+    case BOF_DENIED_MUTED: {
         const char *msg = muted_msg(bname);
         return msg ? msg : "使用者不可發言";
     }
-    case BOF_BBS_RULE_NOT_VERIFIED:
+    case BOF_DENIED_NOT_VERIFIED:
 	return (PERM_POST == PERM_ACCEPTED) ? "帳號尚未認證" : "無發文權限";
-    case BOF_BBS_RULE_RESTRICTED:
+    case BOF_DENIED_RESTRICTED:
 	return "看板限制發文";
-    case BOF_BBS_RULE_UNPAID_TICKET:
+    case BOF_DENIED_UNPAID_TICKET:
 	return "罰單未繳";
-    case BOF_BBS_RULE_LEVEL:
+    case BOF_DENIED_LEVEL:
 	return "未達看板要求權限";
     default:
 	return "看板不存在";

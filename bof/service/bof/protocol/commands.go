@@ -7,6 +7,8 @@ package protocol
 // Commands of bof.svc. Clients in C have them as strings, which
 // bof/check_commands.py checks against these.
 const (
+	CmdBBSCheckAbilities            = "BBS_CHECK_ABILITIES"
+	CmdBBSGetCommunityAccess        = "BBS_GET_COMMUNITY_ACCESS"
 	CmdCheckProfile                 = "CHECK_PROFILE"
 	CmdCreateAccount                = "CREATE_ACCOUNT"
 	CmdBBSSetPerms                  = "BBS_SET_PERMS"

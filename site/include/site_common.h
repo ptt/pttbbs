@@ -1,5 +1,5 @@
 /*
- * bof_common.h - names of files and constants of the BBS, beyond those of
+ * site_common.h - names of files and constants of the BBS, beyond those of
  * bbs_const.h.
  * From the headers of pttbbs, see its LICENSE.
  */

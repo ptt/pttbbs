@@ -18,8 +18,7 @@ DEPS=	deps=$$(cat $(ABS_SRCROOT)/pttbbs.conf $(ABS_SRCROOT)/include/*.h $(ABS_SR
 
 # The C side alone, without cgo and the services it asks.
 SHIM_TEST=	tests/test_shim
-SHIM_DIR=	$(SRCROOT)/bof/service/bof/bbs
-SHIM_OBJS=	$(addprefix $(OBJDIR)/bbs/,mail.o post.o shim.o)
+SHIM_OBJS=	$(addprefix $(OBJDIR)/bbs/,judge.o mail.o post.o shim.o)
 SHIM_WRAPS=	StatGetUserDailyMail StatAddUserDailyMail mailbox_create
 $(SHIM_OBJS): CFLAGS+= -finput-charset=utf8 -fexec-charset=utf8 -Wno-invalid-source-encoding
 $(OBJDIR)/tests/test_shim.o: CFLAGS+= -fexec-charset=utf8
@@ -39,10 +38,6 @@ bof.svc: libs
 
 bof.ctl: libs
 	go build $(GO_LDFLAGS) -o bof.ctl ./cmd/bof.ctl
-
-$(OBJDIR)/bbs/%.o: $(SHIM_DIR)/%.c | $(GEN_HEADERS)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
 
 $(SHIM_TEST): $(OBJDIR)/tests/test_shim.o $(SHIM_OBJS) libs
 	$(CC) $(CFLAGS) $(filter %.o,$^) -o $@ $(SHIM_WRAPS:%=-Wl,--wrap=%) \

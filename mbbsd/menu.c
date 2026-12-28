@@ -2,11 +2,17 @@
 
 // UNREGONLY: 有 BASIC 但尚未完成註冊 (PERM_ACCEPTED) 的帳號才看得到.
 
-#define CheckMenuPerm(x) \
-    ( (x == MENU_UNREGONLY)? \
-      ((!HasUserPerm(PERM_BASIC) || HasUserPerm(PERM_ACCEPTED))?0:1) :\
-	((!x) ? 1 :  \
-         ((x & PERM_ACCEPTED) ? HasBasicUserPerm(x) : HasUserPerm(x))))
+static bool
+CheckMenuPerm(int x)
+{
+    if (!x)
+        return true;
+    if (x == MENU_UNREGONLY)
+        return HasUserPerm(PERM_BASIC) && !HasUserPerm(PERM_ACCEPTED);
+    if (PERM_IS_CAN(x))
+        return user_may(PERM_CAN_WHAT(x));
+    return (x & PERM_ACCEPTED) ? HasBasicUserPerm(x) : HasUserPerm(x);
+}
 
 /* help & menu processring */
 extern char    *boardprefix;
@@ -111,7 +117,7 @@ redraw_title(const char *title, const char *mid)
 	    snprintf(mid_buf, sizeof(mid_buf), "%s    你有新信件    ", high_attr);
 	    mid = mid_buf;
 	    has_new_mail = true;
-	} else if ( HasUserPerm(PERM_ACCTREG) ) {
+	} else if (user_may(BOF_CAN_APPROVE_REGISTRATION_APPLICATION)) {
 	    // TODO cache this value?
 	    int nreg = regform_estimate_queuesize();
 	    if(nreg > 100)
@@ -276,7 +282,7 @@ static unsigned short menu_column = 20;
 #ifdef EXP_ALERT_ADBANNER_USONG
 static int
 decide_menu_row(const menuitem_t *p) {
-    if ((p[0].level && !HasUserPerm(p[0].level)) &&
+    if (!CheckMenuPerm(p[0].level) &&
         HasUserFlag(UF_ADBANNER_USONG) &&
         HasUserFlag(UF_ADBANNER)) {
         return menu_row + 1;
@@ -500,7 +506,7 @@ menu_header(PSB_CTX *ctx)
     cx->is_refresh = true;
 
 #ifdef EXP_ALERT_ADBANNER_USONG
-    if ((cx->cmdtable[0].level && !HasUserPerm(cx->cmdtable[0].level)) &&
+    if (!CheckMenuPerm(cx->cmdtable[0].level) &&
         HasUserFlag(UF_ADBANNER_USONG) &&
         HasUserFlag(UF_ADBANNER)) {
         int alert_column = menu_column;
@@ -929,23 +935,23 @@ view_security_log() {
 // 注意每個 menu 最多不能同時顯示超過 11 項 (80x24 標準大小的限制)
 
 static const menuitem_t m_admin_money[] = {
-    {view_user_money_log, PERM_SYSOP|PERM_ACCOUNTS,
+    {view_user_money_log, PERM_CAN(ADMINISTER_PERSON),
                                                 "View Log      檢視交易記錄"},
     {give_money, PERM_SYSOP|PERM_VIEWSYSOP,	"Givemoney     紅包雞"},
     {NULL, 0, NULL}
 };
 
 static const menuitem_t m_admin_user[] = {
-    {view_user_money_log, PERM_SYSOP|PERM_ACCOUNTS,
+    {view_user_money_log, PERM_CAN(ADMINISTER_PERSON),
                                         "Money Log      最近交易記錄"},
     {view_user_login_log, PERM_SYSOP|PERM_ACCOUNTS|PERM_BOARDS,
                                         "OLogin Log     最近上線記錄"},
-    {view_security_log, PERM_SYSOP|PERM_ACCOUNTS,
+    {view_security_log, PERM_CAN(ADMINISTER_PERSON),
                                         "Security Log   帳號安全記錄"},
     {u_list, PERM_SYSOP,		"Users List     列出使用者名單"},
-    {search_user_bybakpwd, PERM_SYSOP|PERM_ACCOUNTS,
+    {search_user_bybakpwd, PERM_CAN(ADMINISTER_PERSON),
                                         "DOld User data 查閱備份使用者資料"},
-    {u_admin_disable_2fa, PERM_SYSOP|PERM_ACCOUNTS,
+    {u_admin_disable_2fa, PERM_CAN(ADMINISTER_PERSON),
                                         "2FA Disable    強制關閉 2FA"},
     IF_ENABLED(CONFIG_UQUERY_SVC,
     {u_query_records, PERM_SYSOP|PERM_ACCOUNTS|PERM_POLICE_MAN,
@@ -956,9 +962,9 @@ static const menuitem_t m_admin_user[] = {
 /* administrator's maintain menu */
 static const menuitem_t adminlist[] = {
     {m_user, PERM_SYSOP,		"User          使用者資料"},
-    {m_board, PERM_BOARDS,		"Board         設定看板"},
+    {m_board, PERM_CAN(CREATE_COMMUNITY),		"Board         設定看板"},
     {m_register,
-	PERM_ACCOUNTS|PERM_ACCTREG,	"Register      審核註冊認證申請單"},
+	PERM_CAN(APPROVE_REGISTRATION_APPLICATION),	"Register      審核註冊認證申請單"},
     {x_file, PERM_SYSOP|PERM_VIEWSYSOP,	"Xfile         編輯系統檔案"},
     {
 	.submenu = m_admin_money,
@@ -982,7 +988,7 @@ static const menuitem_t adminlist[] = {
 	PERM_ACCOUNTS|PERM_POLICE_MAN,	"Search User    特殊搜尋使用者"},
     IF_ENABLED(CONFIG_REPORT_CONTENT,
     {psb_site_reports,
-	PERM_SYSOP|PERM_POLICE|PERM_POLICE_MAN, "Complaints    站規檢舉"},)
+	PERM_CAN(LIST_REPORTS), "Complaints    站規檢舉"},)
     {verifydb_admin_search_display,
 	PERM_ACCOUNTS,			"Verify Search  搜尋驗證資料庫"},
     {NULL, 0, NULL}

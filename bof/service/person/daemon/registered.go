@@ -52,7 +52,7 @@ func justifyDone(j []byte) bool {
 }
 
 // UnregisteredEmail tells an email of f not to trust: a sysop took
-// registration back (no PERM_ACCEPTED, PERM_NEED_APPROVAL set), often as the
+// registration back (not accepted, and needing approval), often as the
 // account was stolen and its email changed. Import clears it.
 func UnregisteredEmail(f Fields) bool {
 	return unregistered(f) && HasEmail(string(f.Registration.Email))
@@ -112,7 +112,7 @@ func (s *Server) noteRegistration(id uint32, before, after uint32, justify store
 // it (private: the person, admins), with the BBS's history.
 type RegState struct {
 	EmailVerified bool `json:"email_verified"`
-	// PERM_ACCEPTED: accepted by a form, SMS, an email or a sysop.
+	// Accepted by a form, SMS, an email or a sysop.
 	Accepted bool `json:"accepted_application"`
 	// BBS: when first accepted, kept when revoked (unregistered); 0:
 	// never. Unknown before the upgrade: the account's firstlogin.

@@ -90,7 +90,7 @@ bof_fs_remove_community(void *ctx GCC_UNUSED,
 }
 
 // muted/b_<board> in the home of the person: the time the ban ends, then
-// the reason (see bof_bbs_muted_until()).
+// the reason (see bof_community_ban_expires_at()).
 bof_error_t
 bof_fs_ban_from_community(void *ctx GCC_UNUSED,
                           const bof_actor_t *actor GCC_UNUSED,

@@ -45,7 +45,7 @@ func (in Inactivity) Days(f Fields) int64 {
 	return min(d, in.MaxDays)
 }
 
-// Inactive tells whether account id is inactive now. Exempt (PERM_XEMPT)
+// Inactive tells whether account id is inactive now. Exempt (never expiring)
 // and guest never are; nor accounts without an email not used since the
 // upgrade, which set one at their next login.
 func (s *Server) Inactive(id uint32) (bool, error) {

@@ -1,6 +1,6 @@
 /*
  * mailbox.c - the client of mailbox.svc (bof/service/mailbox/README.md): one
- * command per connection, as messages of svcmsg.h. See bof/include/mailbox.h.
+ * command per connection, as messages of svcmsg.h. See bof/include/mailbox_svc.h.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT

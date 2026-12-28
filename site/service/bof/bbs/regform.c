@@ -11,18 +11,6 @@
 #define FN_REJECT_NOTIFY "justify.reject"
 
 int
-shim_can_review_regform(const char *user)
-{
-    bof_person_t p;
-    int err;
-
-    if ((err = bof_get_person(user, &p)) != BOF_OK)
-        return err;
-    return p.bbs_perms & (PERM_SYSOP | PERM_ACCOUNTS | PERM_ACCTREG) ?
-        BOF_OK : BOF_ERR_BBS_NOT_ALLOWED;
-}
-
-int
 shim_regform_decided(const char *person, const char *rejection)
 {
     char home[PATHLEN], path[PATHLEN], *stored;

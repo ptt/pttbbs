@@ -11,7 +11,7 @@ import gevent
 import gevent.server
 import plyvel
 
-# Ref: ../../include/bof_struct.h
+# Ref: ../../site/include/struct.h
 IDLEN = 12
 LEGACY_FNSIZE = 28  # fileheader_t.filename was FNSIZE (28); IPC keeps it
 COMMENTLEN = 80

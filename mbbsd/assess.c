@@ -24,7 +24,7 @@ inc_badpost(const char *userid, int num) {
         return 0;
 
     bof_person_ref_t ref = {
-        .bbs_local_user = bof_bbs_local_user(uid, xuser.firstlogin) };
+        .bbs_local_user = bof_bbs_local_person(uid, xuser.firstlogin) };
     bof_bbs_counters_t c;
     if (bof_bbs_get_counters(&ref, &c) != BOF_OK)
         return 0;
@@ -152,7 +152,7 @@ reassign_badpost(const char *userid) {
     mail_send_text(u.userid, "[系統通知] 退文變更", msg,
                    "[系統安全局]");
     bof_bbs_adjust_t a = {
-        .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+        .person.bbs_local_user = bof_bbs_local_person(uid, u.firstlogin),
         .set = BOF_BBS_SET_BADPOST | BOF_BBS_SET_TIMEREMOVEBADPOST,
         .badpost_v = u.badpost,
         .timeremovebadpost = time4_to_time(u.timeremovebadpost) };

@@ -58,6 +58,7 @@ static const char *const bof_error_names[BOF_ERR_MAX] = {
     [BOF_ERR_INCORRECT_TOTP_TOKEN] = "incorrect_totp_token",
     [BOF_ERR_BBS_NO_2FA] = "bbs_no_2fa",
     [BOF_ERR_BBS_PERSON_UNAVAILABLE] = "bbs_person_unavailable",
+    [BOF_ERR_BBS_BOF_UNAVAILABLE] = "bbs_bof_unavailable",
     [BOF_ERR_BBS_INSUFFICIENT_MONEY] = "bbs_insufficient_money",
 };
 

@@ -431,7 +431,7 @@ static void
 test_person(void)
 {
     boardheader_t bh = { 0 };
-    bof_bbs_purge_person_t req = { .name = "gone", .bbs_person = 9 };
+    bof_purge_person_t req = { .name = "gone", .bbs_person = 9 };
     bof_bbs_rename_person_t rn = { .name = "old", .new_name = "new" };
     bof_person_t user = { .name = "bob" };
     bof_actor_t bob = { .name = "bob", .bbs_person = &user };
@@ -446,7 +446,7 @@ test_person(void)
     strlcpy(bh.brdname, "Purged", sizeof(bh.brdname));
     bh.moderators[0].unum = (int)(PERSON_TAG | 9);
     EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, NULL));
-    EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_COULDNT_UPDATE_USER);
+    EXPECT_INT(bof_purge_person(&sysop, &req), BOF_ERR_COULDNT_UPDATE_USER);
     EXPECT_INT(getbcache(num_boards())->moderators[0].unum, 0);
     EXPECT_INT(bof_bbs_rename_person(&sysop, &rn), BOF_ERR_COULDNT_UPDATE_USER);
     if ((fp = fopen(FN_USIES, "r"))) {
@@ -466,11 +466,11 @@ test_person(void)
         EXPECT_OK(bof_bbs_restore_person(&sysop, "gone"));
 
     // Only admins; and valid userids.
-    EXPECT_INT(bof_bbs_purge_person(&bob, &req), BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_INT(bof_purge_person(&bob, &req), BOF_ERR_NOT_AN_ADMIN);
     EXPECT_INT(bof_bbs_rename_person(&bob, &rn), BOF_ERR_NOT_AN_ADMIN);
     EXPECT_INT(bof_bbs_restore_person(&bob, "gone"), BOF_ERR_NOT_AN_ADMIN);
     req.name = "../x";
-    EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_INVALID_BODY_FIELD);
+    EXPECT_INT(bof_purge_person(&sysop, &req), BOF_ERR_INVALID_BODY_FIELD);
     rn.new_name = NULL;
     EXPECT_INT(bof_bbs_rename_person(&sysop, &rn), BOF_ERR_INVALID_BODY_FIELD);
     EXPECT_INT(bof_bbs_restore_person(&sysop, ""), BOF_ERR_INVALID_BODY_FIELD);
@@ -580,12 +580,12 @@ test_rebuild_and_checks(void)
 
     EXPECT_INT(bof_bbs_rebuild_community(&sysop, &req, &res),
                BOF_ERR_COULDNT_FIND_COMMUNITY);
-    // Only admins and board admins.
+    // Only admins.
     make_board("Rebuilt");
     req.community = "Rebuilt";
     EXPECT_INT(bof_bbs_rebuild_community(&bob, &req, &res),
                BOF_ERR_NOT_AN_ADMIN);
-    user.bbs_perms = PERM_BOARDS;
+    user.admin = 1;
     EXPECT_OK(bof_bbs_rebuild_community(&bob, &req, &res));
     EXPECT_INT(res.in_background, 1);
 }
@@ -626,24 +626,17 @@ test_board_links(void)
         .name = "lead",
         .id = 10,
         .bbs_local_user = 10,
-        .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_GROUP_LEAD,
+        .admin = 1,
     };
     bof_person_t op_p = {
         .name = "op",
         .id = 11,
         .bbs_local_user = 11,
-        .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_GROUP_OP,
     };
     bof_actor_t lead = { .name = "lead", .bbs_person = &lead_p };
     bof_actor_t op = { .name = "op", .bbs_person = &op_p };
 
-    EXPECT_INT(bof_bbs_group_roles_at(&lead_p, 2),
-               BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD);
-    EXPECT_INT(bof_bbs_group_roles_at(&lead_p, 3),
-               BOF_BBS_GROUP_OP | BOF_BBS_GROUP_LEAD);
-    EXPECT_INT(bof_bbs_group_roles_at(&op_p, 3), BOF_BBS_GROUP_OP);
-
-    // Group op cannot create links; group lead can, even cross-group.
+    // For those who may link in the group: here, admins.
     bof_bbs_community_link_t req = {
         .bbs_group_id = 3, .bbs_target_id = 6, .published = 2500000000LL,
     };
@@ -652,10 +645,7 @@ test_board_links(void)
     // Duplicate rejected.
     EXPECT_INT(bof_bbs_create_community_link(&lead, &req),
                BOF_ERR_BBS_LINK_ALREADY_EXISTS);
-    // Group lead cannot link into another group they do not lead.
     bof_bbs_community_link_t other = { .bbs_group_id = 4, .bbs_target_id = 5 };
-    EXPECT_INT(bof_bbs_create_community_link(&lead, &other),
-               BOF_ERR_NOT_AN_ADMIN);
     // Target cannot be a group board, nor already in the same group.
     bof_bbs_community_link_t grp_tgt = { .bbs_group_id = 2, .bbs_target_id = 4 };
     EXPECT_INT(bof_bbs_create_community_link(&lead, &grp_tgt),
@@ -678,7 +668,7 @@ test_board_links(void)
     EXPECT_INT(plain[0], 5);
     EXPECT_INT(plain[1], 6);
 
-    // Group lead deletes link; deleting again gives NOT_FOUND.
+    // Deleting again gives NOT_FOUND.
     EXPECT_OK(bof_bbs_delete_community_link(&lead, &req));
     EXPECT_INT(bof_bbs_delete_community_link(&lead, &req), BOF_ERR_NOT_FOUND);
 
@@ -717,7 +707,7 @@ test_fields(void)
         const char *name = fields[i].name;
         int type = fields[i].scope == COMMUNITY ? fields[i].type : -1;
 
-        EXPECT_INT(bof_bbs_set_community_file(&sysop, "Fields", name, "x\n"),
+        EXPECT_INT(bof_bbs_set_community_field(&sysop, "Fields", name, "x\n"),
                    type == BOF_FIELD_TEXT ? BOF_OK :
                    BOF_ERR_INVALID_BODY_FIELD);
         EXPECT_INT(bof_bbs_set_community_users(&sysop, "Fields", name, NULL, 0),

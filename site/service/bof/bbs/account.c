@@ -28,6 +28,7 @@ shim_create_account(const char *name, const char *from, const char *fhash,
 {
     const time_t now = time(NULL);
     bof_bbs_account_t u;
+    uint32_t cleared;
     int err;
 
     memset(&u, 0, sizeof(u));
@@ -42,7 +43,9 @@ shim_create_account(const char *name, const char *from, const char *fhash,
     strlcpy(u.bbs_counters.lasthost, from, sizeof(u.bbs_counters.lasthost));
     u.show_nsfw = !!over_18;
     u.published_at = u.bbs_counters.lastlogin = u.bbs_counters.lastseen = now;
-    u.bbs_perms = PERM_DEFAULT;
+    if (!bof_site_person_action(BOF_PERSON_REGISTER, NULL, &u.bbs_perms,
+                                &cleared))
+        return BOF_ERR_BBS_STORAGE_NOT_SUPPORTED;
     u.bbs_uflag = UF_BRDSORT | UF_ADBANNER | uflag;
     u.bbs_pager = CHATMSG_ON;
     u.bbs_counters.numlogindays = 1;

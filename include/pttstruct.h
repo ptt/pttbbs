@@ -14,9 +14,11 @@
 # define cuser	     pwcuser
 #endif
 
-#define CBRD_IS_BM()            (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_BM))
-#define CBRD_IS_GROUP_OP()      (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_OP))
-#define CBRD_IS_GROUP_LEAD()    (HasUserPerm(PERM_SYSOP | PERM_BOARDS) || (currmode & MODE_GROUP_LEAD))
+// Who runs all boards.
+#define IS_BOARD_ADMIN()        (user_may(BOF_CAN_CREATE_COMMUNITY))
+#define CBRD_IS_BM()            ((currmode & MODE_BM) || IS_BOARD_ADMIN())
+#define CBRD_IS_GROUP_OP()      ((currmode & MODE_GROUP_OP) || IS_BOARD_ADMIN())
+#define CBRD_IS_GROUP_LEAD()    ((currmode & MODE_GROUP_LEAD) || IS_BOARD_ADMIN())
 
 // Prefix of str_reply and str_forward usually needs longer.
 // In artitlcle list, the normal length is (80-34)=46.

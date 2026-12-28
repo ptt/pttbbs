@@ -11,9 +11,9 @@ import "C"
 
 import "bof/service/bof/flow"
 
-func (BBS) SendMail(a flow.Actor, m flow.NewMail, copyTitle string) (flow.Mail, error) {
+func (b BBS) SendMail(a flow.Actor, m flow.NewMail, copyTitle string) (flow.Mail, error) {
 	var o C.shim_mail_t
-	err := call(func(c []*C.char) C.int {
+	err := b.callAs(a, about{person: m.Recipient}, func(c []*C.char) C.int {
 		return C.shim_send_mail(c[0], c[1], c[2], c[3], c[4], c[5], &o)
 	}, a.Name, a.From, m.Recipient, m.Title, copyTitle, m.Content)
 	return flow.Mail{
@@ -27,20 +27,20 @@ func (BBS) SendMail(a flow.Actor, m flow.NewMail, copyTitle string) (flow.Mail, 
 	}, err
 }
 
-func changeMail(a flow.Actor, file string, what C.int, on bool) error {
-	return call(func(c []*C.char) C.int {
+func (b BBS) changeMail(a flow.Actor, file string, what C.int, on bool) error {
+	return b.callAs(a, about{}, func(c []*C.char) C.int {
 		return C.shim_change_mail(c[0], c[1], c[2], what, asked(&on))
 	}, a.Name, a.From, file)
 }
 
-func (BBS) MarkMailRead(a flow.Actor, file string, read bool) error {
-	return changeMail(a, file, C.SHIM_MAIL_READ, read)
+func (b BBS) MarkMailRead(a flow.Actor, file string, read bool) error {
+	return b.changeMail(a, file, C.SHIM_MAIL_READ, read)
 }
 
-func (BBS) MarkAllMailsRead(a flow.Actor) error {
-	return changeMail(a, "", C.SHIM_MAIL_ALL_READ, true)
+func (b BBS) MarkAllMailsRead(a flow.Actor) error {
+	return b.changeMail(a, "", C.SHIM_MAIL_ALL_READ, true)
 }
 
-func (BBS) DeleteMail(a flow.Actor, file string, deleted bool) error {
-	return changeMail(a, file, C.SHIM_MAIL_DELETED, deleted)
+func (b BBS) DeleteMail(a flow.Actor, file string, deleted bool) error {
+	return b.changeMail(a, file, C.SHIM_MAIL_DELETED, deleted)
 }

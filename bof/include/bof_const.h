@@ -1,8 +1,8 @@
 /*
  * bof_const.h - what bof and the BBS it is built into agree on: the flags of
- * posts, and the bits of boards and accounts that bof looks at. The names of
- * files and of special boards, and how much its records have room for, are only
- * the BBS's: ask it (bof_site.h).
+ * posts, and the attributes of boards that bof looks at. The permissions, the
+ * names of files and of special boards, and how much its records have room
+ * for, are only the BBS's: ask it (bof_site.h).
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
@@ -50,7 +50,6 @@
 #define BRD_POSTMASK          0x00000020    /* bbs_level is to post, not read */
 #define BRD_ANONYMOUS         0x00000040
 #define BRD_DEFAULTANONYMOUS  0x00000080
-#define BRD_NOCREDIT          0x00000100    /* posts earn nothing */
 #define BRD_PETITION          0x00000200
 #define BRD_TOP               0x00000800    /* the group of hot boards */
 #define BRD_NO_COMMENTS       0x00001000
@@ -58,7 +57,6 @@
 #define BRD_SYMBOLIC          0x00008000    /* unused */
 #define BRD_NO_DOWNVOTE       0x00010000
 #define BRD_RESTRICTEDPOST    0x00040000    /* its members only post */
-#define BRD_NOREG_CAN_POST    0x00080000
 #define BRD_COMMENT_SHOWIP    0x00800000
 #define BRD_OVER18            0x01000000
 #define BRD_NOREPLY           0x02000000
@@ -66,46 +64,6 @@
 #define BRD_NOSELFDELPOST     0x08000000    /* authors do not delete */
 #define BRD_SCORE             0x20000000
 #define BRD_COMMENT_READONLY  0x40000000
-
-/* bbs_perms of a person, and bbs_level of a board: what bof looks at. */
-#define PERM_BASIC            0x00000001    /* log in */
-#define PERM_CHAT             0x00000002
-#define PERM_PAGE             0x00000004    /* talk to others */
-#define PERM_POST             0x00000008
-#define PERM_ACCEPTED         0x00000010    /* verified */
-#define PERM_MAILLIMIT        0x00000020    /* no quota of mails */
-#define PERM_CLOAK            0x00000040
-#define PERM_SEECLOAK         0x00000080
-#define PERM_XEMPT            0x00000100    /* never expires */
-#define PERM_SYSOPHIDE        0x00000200    /* not shown as a sysop */
-#define PERM_BM               0x00000400    /* may be a moderator */
-#define PERM_ACCOUNTS         0x00000800    /* admin of accounts */
-#define PERM_CHATROOM         0x00001000    /* admin of chat rooms */
-#define PERM_BOARDS           0x00002000    /* admin of boards */
-#define PERM_SYSOP            0x00004000
-#define PERM_BBSADM           0x00008000
-#define PERM_VIOLATELAW       0x00020000    /* being punished */
-#define PERM_NEED_APPROVAL    0x00080000    /* accepted by hand only */
-#define PERM_VIEWSYSOP        0x00100000    /* shown as a sysop */
-#define PERM_NOCITIZEN        0x00400000    /* no votes */
-#define PERM_GROUP_LEAD       0x00800000
-#define PERM_ACCTREG          0x01000000    /* reviews accounts */
-#define PERM_POLICE_MAN       0x10000000    /* leads the police */
-#define PERM_GROUP_OP         0x20000000    /* moderates a group */
-#define PERM_POLICE           0x80000000
-#define NUMPERMS 32
-
-/* What an account begins with; what reads mails. */
-#define PERM_DEFAULT (PERM_BASIC | PERM_CHAT | PERM_PAGE)
-#define PERM_READMAIL PERM_BASIC
-/* What Lemmy's AddAdmin gives, and what it takes back: not what every user
- * may have. */
-#define PERM_ADMIN_ONLY \
-    (PERM_CLOAK | PERM_SEECLOAK | PERM_XEMPT | PERM_SYSOPHIDE | \
-     PERM_ACCOUNTS | PERM_CHATROOM | PERM_BOARDS | PERM_SYSOP | PERM_BBSADM)
-#define PERM_SITE_ADMIN \
-    (PERM_ADMIN_ONLY | PERM_DEFAULT | PERM_POST | PERM_ACCEPTED | \
-     PERM_MAILLIMIT | PERM_BM)
 
 /* bbs_2fa: when a code is asked. */
 typedef enum {

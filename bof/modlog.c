@@ -308,25 +308,6 @@ modlog_record(time_t now, const char *role, const bof_modlog_t *m,
     return s;
 }
 
-const char *
-bof_bbs_mod_role(const bof_person_t *p, const bof_community_t *c)
-{
-    if (bof_bbs_is_moderator(p, c))
-        return bof_str_role_moderator;
-    if (!(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
-        int roles = bof_bbs_group_roles(p, c);
-        if (roles & BOF_BBS_GROUP_LEAD)
-            return bof_str_role_group_lead;
-        if (roles & BOF_BBS_GROUP_OP)
-            return bof_str_role_group_op;
-    }
-    if (p->bbs_perms & PERM_BOARDS)
-        return bof_str_role_board_admin;
-    if (p->bbs_perms & PERM_SYSOP)
-        return bof_str_role_sysop;
-    return bof_str_role_staff;
-}
-
 int
 bof_modlog_format(const bof_actor_t *actor, const char *reason,
                   int reason_audit_only, const bof_modlog_t *m, char **msg,

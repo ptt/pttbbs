@@ -59,7 +59,9 @@ $(FILES_LIB): files-lib ;
 # With the files backend in it, so that gateways link one library.
 $(GATEWAY_LIB): $(OBJS) $(OBJDIR)/gateway.o $(OBJDIR)/gateway_var.o $(FILES_LIB)
 	rm -f $@
-	$(AR) rcs $@ $(filter %.o,$^) $(addprefix $(SRCROOT)/site/adapter/$(OBJDIR)/,*.o */*.o)
+	{ echo create $@; echo addlib $(FILES_LIB); \
+		for o in $(filter %.o,$^); do echo addmod $$o; done; \
+		echo save; echo end; } | $(AR) -M
 
 # The globals of the BBS (SHM, ...), as util has them.
 $(OBJDIR)/gateway_var.o $(OBJDIR)/tests/var.o: $(SRCROOT)/mbbsd/var.c $(SRCROOT)/include/var.h

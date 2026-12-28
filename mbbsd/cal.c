@@ -513,7 +513,7 @@ give_money_ui_list(struct Vector *namelist)
             if (uids[i] > 0)
                 to[valid_count++].name = Vector_get(namelist, i);
         bof_bbs_transfer_t treq = {
-            .from.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin),
+            .from.bbs_local_user = bof_bbs_local_person(usernum, cuser.firstlogin),
             .debit = total_cost, .credit = m - mtax, .count = valid_count,
             .to = to, .reason = why };
         err = bbs_transfer(NULL, &treq, bal_before, bal_after);

@@ -7,26 +7,11 @@
 
 #include "shim_int.h"
 
-// The rules of mbbsd's HasSendMailUserPerm().
-static int
-may_send_mail(const bof_person_t *p)
-{
-    if ((p->bbs_perms & (PERM_BASIC | PERM_ACCEPTED)) !=
-        (PERM_BASIC | PERM_ACCEPTED))
-        return 0;
-    if (IS_ENABLED(CONFIG_VIOLATELAW_NOMAIL) &&
-        (p->bbs_perms & PERM_VIOLATELAW))
-        return 0;
-    return (time(NULL) - p->published) / 86400 >= MAIL_MIN_ACCOUNT_DAYS;
-}
-
 static int
 takes_mail_of(const bof_person_t *to, const char *sender)
 {
     char reject[PATHLEN], friends[PATHLEN];
 
-    if (!(to->bbs_perms & PERM_READMAIL))
-        return 0;
     sethomefile(reject, to->name, FN_REJECT);
     sethomefile(friends, to->name, FN_OVERRIDES);
     return !userlist_has(reject, sender) || userlist_has(friends, sender);
@@ -96,10 +81,17 @@ shim_send_mail(const char *user, const char *from, const char *recipient,
     memset(out, 0, sizeof(*out));
     if ((err = shim_enter_site(&x, user, from)) != BOF_OK)
         return err;
-    if (!may_send_mail(&x.person))
-        return BOF_ERR_BBS_NOT_ALLOWED;
+    // Whether they may at all, before telling who is there.
+    bof_target_t target = { 0 };
+    if ((err = bof_can(&x.actor, BOF_CAN_CREATE_PRIVATE_MESSAGE, &target,
+                       NULL)) != BOF_OK)
+        return err;
     if (bof_get_person(recipient, &to) != BOF_OK)
         return BOF_ERR_COULDNT_FIND_PERSON;
+    target.person = &to;
+    if ((err = bof_can(&x.actor, BOF_CAN_CREATE_PRIVATE_MESSAGE, &target,
+                       NULL)) != BOF_OK)
+        return err;
     if (!takes_mail_of(&to, x.person.name))
         return BOF_ERR_BBS_NOT_ALLOWED;
     // Checked and counted in one call: no other mail of the web in between.

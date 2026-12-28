@@ -4,8 +4,7 @@
 // Package read is what others read of the BBS without asking bof.svc, for
 // it would cost them an IPC: boards, accounts and their files, from the SHM,
 // the files and the services, without cgo or a lock. It never writes, and
-// goes by the rules of package policy; gen/formats.c has those of C to
-// compare with.
+// goes by the rules of package policy.
 package read
 
 import (
@@ -16,13 +15,14 @@ import (
 	"time"
 
 	"bof-site/siteconst"
+	"bof-site/big5uao"
 	"bof-site/policy"
 	"bof-site/shm"
-	"bof-site/big5uao"
 	"bof/lib/svcmsg"
 	"bof/lib/svcrpc"
 	"bof/service/friend/protocol"
 	"bof/service/person/client"
+	"bof/siteapi"
 )
 
 type Reader struct {
@@ -107,15 +107,90 @@ func (s *Reader) reader(user string) (policy.Person, error) {
 
 // canRead is for boards, not groups. What the BBS lets one read but does
 // not list (hidden boards) is not there.
-func (s *Reader) canRead(p *policy.Person, b shm.Board, pb *policy.Board) error {
+func (s *Reader) canRead(p *policy.Person, pb *policy.Board) error {
 	if pb.Attr&(siteconst.BRD_GROUPBOARD|siteconst.BRD_SYMBOLIC|siteconst.BRD_ANONYMOUS) != 0 {
 		return policy.ErrNoCommunity
 	}
-	rule, err := policy.CanRead(p, pb, func() bool { return s.isFriend(b.BID, p.ID) })
-	if err == nil && rule != policy.RuleNone {
+	v := s.can(p, siteapi.CanSeeCommunity, pb)
+	if v.OK() && v.Why != siteapi.DeniedNone {
 		return policy.ErrNoCommunity
 	}
-	return err
+	return v.Error()
+}
+
+// can is for what is about a board alone (nil: about none).
+func (s *Reader) can(p *policy.Person, a siteapi.Ability, pb *policy.Board) policy.Verdict {
+	return policy.Ask(s, p, a, policy.Target{Board: pb})
+}
+
+// Fact is for package policy (policy.Source).
+func (s *Reader) Fact(which policy.Fact, p *policy.Person, b *policy.Board) int64 {
+	switch {
+	case which == policy.FactNow:
+		return time.Now().Unix()
+	case b == nil:
+		return 0
+	case which == policy.FactIsFriend && s.isFriend(b.BID, p.ID):
+		return 1
+	case which == policy.FactGroupRoles && b.GID != b.BID:
+		return int64(policy.GroupRoles(p, b.GID, s.policyBoard))
+	case which == policy.FactGroupRolesHere:
+		return int64(policy.GroupRoles(p, b.BID, s.policyBoard))
+	case which == policy.FactMutedUntil:
+		return s.mutedUntil(p.Name, b.BID)
+	}
+	return 0
+}
+
+// PolicyPerson and PolicyBoard are for asking the rules, with the Reader as
+// their source.
+func (s *Reader) PolicyPerson(name string) (policy.Person, error) {
+	p, err := s.Person(name)
+	if err != nil {
+		return policy.Person{}, err
+	}
+	return p.policy(), nil
+}
+
+func (s *Reader) PolicyBoard(bid int) (policy.Board, bool) {
+	b, ok := s.shm.Board(bid)
+	if !ok {
+		return policy.Board{}, false
+	}
+	return policy.FullBoardOf(b), true
+}
+
+// Moderates tells whether the account user is listed as a moderator.
+func (s *Reader) Moderates(board, user string) bool {
+	b, ok := s.shm.FindBoard(board)
+	if !ok {
+		return false
+	}
+	p, err := s.PolicyPerson(user)
+	pb := policy.BoardOf(b)
+	return err == nil && pb.IsModerator(&p)
+}
+
+// Access gives what p is to each place of the board cache, 0 where there is
+// no board. It is not complete if friend.svc cannot tell of whom p is a friend.
+func (s *Reader) Access(p *policy.Person) (out []byte, complete bool) {
+	out = make([]byte, s.shm.BoardCount())
+	var pb policy.Board // one for all: it is given to an interface
+	for i := range out {
+		if b, ok := s.shm.Board(i + 1); ok {
+			pb = policy.BoardOf(b)
+			out[i] = byte(policy.AccessTo(s, p, &pb))
+		}
+	}
+	return out, p.ID == 0 || s.friendOf(p.ID) != nil
+}
+
+func (s *Reader) policyBoard(bid int) (policy.Board, bool) {
+	b, ok := s.shm.Board(bid)
+	if !ok {
+		return policy.Board{}, false
+	}
+	return policy.BoardOf(b), true
 }
 
 func (s *Reader) moderators(pb *policy.Board) []string {
@@ -151,7 +226,7 @@ func (s *Reader) community(p *policy.Person, b shm.Board, pb *policy.Board) Comm
 		LastPost:             last,
 		Rating:               is(siteconst.BRD_SCORE),
 		Downvote:             is(siteconst.BRD_SCORE) && !is(siteconst.BRD_NO_DOWNVOTE),
-		CanModerate:          s.mayModerate(p, b, pb),
+		CanModerate:          s.mayModerate(p, pb),
 		Hidden:               is(siteconst.BRD_HIDE),
 		Npolls:               b.Polls(),
 		Bmcount:              is(siteconst.BRD_BMCOUNT),
@@ -179,13 +254,14 @@ func (s *Reader) List(user string) []Community {
 	}
 	n := s.shm.BoardCount()
 	out := make([]Community, 0, n)
+	var pb policy.Board // one for all: it is given to an interface
 	for bid := 1; bid <= n; bid++ {
 		b, ok := s.shm.Board(bid)
 		if !ok {
 			continue
 		}
-		pb := policy.BoardOf(b)
-		if s.canRead(&p, b, &pb) == nil {
+		pb = policy.BoardOf(b)
+		if s.canRead(&p, &pb) == nil {
 			out = append(out, s.community(&p, b, &pb))
 		}
 	}
@@ -199,11 +275,11 @@ func (s *Reader) readable(p *policy.Person, name string) (b shm.Board, pb policy
 		return b, pb, policy.ErrNoCommunity
 	}
 	pb = policy.BoardOf(b)
-	return b, pb, s.canRead(p, b, &pb)
+	return b, pb, s.canRead(p, &pb)
 }
 
-func (s *Reader) mayModerate(p *policy.Person, b shm.Board, pb *policy.Board) bool {
-	return policy.MayModerate(p, pb, func() bool { return policy.IsGroupOp(p, s.shm, b) })
+func (s *Reader) mayModerate(p *policy.Person, pb *policy.Board) bool {
+	return s.can(p, siteapi.CanModerateCommunity, pb).OK()
 }
 
 // Get gives the board named name, if user may read it.
@@ -251,7 +327,11 @@ const (
 
 // isFriend tells whether a person is a friend of a hidden board: no, if
 // friend.svc cannot tell.
-func (s *Reader) isFriend(bid int, person uint32) bool {
+func (s *Reader) isFriend(bid int, person uint32) bool { return s.friendOf(person)[bid] }
+
+// friendOf gives the hidden boards that a person is a friend of, nil if
+// friend.svc cannot tell.
+func (s *Reader) friendOf(person uint32) map[int]bool {
 	c := &s.friends
 	gen := s.shm.HiddenFriendsGeneration()
 	c.mu.Lock()
@@ -274,7 +354,7 @@ func (s *Reader) isFriend(bid int, person uint32) bool {
 		c.of[person] = f
 		c.mu.Unlock()
 	}
-	return f.bids[bid]
+	return f.bids
 }
 
 func (c *friendCache) ask(person uint32) (map[int]bool, error) {

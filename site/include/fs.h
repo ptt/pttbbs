@@ -1,5 +1,5 @@
 /*
- * bof_fs.h - the files backend of bof (Birds Of Feather), for backends
+ * fs.h - the files backend of bof (Birds Of Feather), for backends
  * made of it.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
@@ -11,7 +11,7 @@
  * nest.svc's does, bof/backend/nest.c) calls them to keep the cache in
  * step, or uses them as its own operations where the files are what it
  * has. Lower than these, the primitives of the files themselves are in
- * bof_files.h.
+ * files.h.
  */
 
 #ifndef INCLUDE_BOF_FS_H
@@ -86,7 +86,7 @@ int bof_fs_note_modlog_edit(void *ctx, const char *community,
                             const bof_actor_t *actor);
 /* Appends the records of an action to the modlog files of community (the
  * public one only if msg is not empty). */
-/* What bof_site.host has (site/adapter/host.c). */
+/* What bof_site.ops has (site/adapter/host.c). */
 struct bof_site_ops_t;
 extern const struct bof_site_ops_t bof_site_ops;
 
@@ -114,8 +114,8 @@ bof_error_t bof_fs_get_post_revision_file(void *ctx,
                                           const bof_post_ref_t *post, int rev,
                                           char *path, size_t sz);
 bof_error_t bof_fs_list_post_revisions(
-    void *ctx, const bof_bbs_list_post_revisions_t *req,
-    bof_bbs_list_post_revisions_response_t *out);
+    void *ctx, const bof_list_post_revisions_t *req,
+    bof_list_post_revisions_response_t *out);
 bof_error_t bof_fs_get_archive_years(void *ctx, const char *community,
                                      bof_bbs_archive_year_t *years, int limit,
                                      int *count);

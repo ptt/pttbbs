@@ -1,5 +1,5 @@
 /*
- * Tests of what a BBS provides to bof (bof_site.host): what bof does without,
+ * Tests of what a BBS provides to bof (bof_site.ops): what bof does without,
  * with one that fails, and that ours has all of it.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
@@ -75,8 +75,12 @@ test_bbs_has_all(void)
 {
     // Nothing but pointers to functions.
     void *members[sizeof(bof_site_ops_t) / sizeof(void *)];
+    bof_site_ops_t ops = *bof_site.ops;
 
-    memcpy(members, bof_site.host, sizeof(members));
+    // Only bof.svc tells the role: mbbsd says it itself.
+    EXPECT(ops.mod_role == NULL);
+    ops.mod_role = bof_bbs_mod_role;
+    memcpy(members, &ops, sizeof(members));
     for (size_t i = 0; i < ARRAY_SIZE(members); i++)
         EXPECT(members[i] != NULL);
 
@@ -137,9 +141,9 @@ test_bbs_answers(void)
 {
     char *archive = (char[PATHLEN]){ "" }, *mail = (char[PATHLEN]){ "" };
 
-    EXPECT_INT(bof_bbs_registration_open(), 1);
+    EXPECT_INT(bof_registration_open(), 1);
     spill("NO_REG", "");
-    EXPECT_INT(bof_bbs_registration_open(), 0);
+    EXPECT_INT(bof_registration_open(), 0);
     unlink("NO_REG");
 
     // The first word of a line.
@@ -309,7 +313,7 @@ expect_in_stash(void)
 static void
 expect_defaults(void)
 {
-    bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+    bof_bbs_post_tag_name_t types[BOF_BBS_MAX_POST_TAGS];
     char *text;
 
     bof_community_set(&with_ids, NULL);
@@ -318,11 +322,11 @@ expect_defaults(void)
     // It is by the ID of a community, which these files do not have.
     EXPECT_INT(bof_get_field(BOF_FIELD_COMMUNITY_SIDEBAR, BOARD, 0, &text),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
-    EXPECT_INT(bof_bbs_registration_open(), 1);
-    EXPECT_INT(bof_bbs_get_post_types(BOARD, types), 0);
+    EXPECT_INT(bof_registration_open(), 1);
+    EXPECT_INT(bof_bbs_get_post_tags(BOARD, types), 0);
     EXPECT(bof_bbs_check_new_name("badname", NULL) != BOF_ERR_BBS_NOT_ALLOWED);
     stash_broken = 1;
-    EXPECT_INT(bof_bbs_registration_open(), -1);
+    EXPECT_INT(bof_registration_open(), -1);
     EXPECT_INT(bof_bbs_check_new_name("badname", NULL), BOF_ERR_UNKNOWN);
     stash_broken = 0;
 }
@@ -349,6 +353,94 @@ test_nothing_provided(void)
     // Nothing was taken out of the services, so nothing goes back.
     EXPECT_INT(bof_bbs_restore_person(&actor, "tester"), BOF_OK);
     bof_site_set(NULL);
+}
+
+static bof_error_t
+can(const bof_person_t *p, bof_ability_t ability, const bof_community_t *c,
+    const bof_post_t *post, bof_denial_t *why)
+{
+    const bof_actor_t actor = { .bbs_person = p };
+    const bof_target_t target = { .community = c, .post = post };
+
+    return bof_can(&actor, ability, &target, why);
+}
+
+// The rules of bof itself: admins, moderators and bans.
+static void
+test_default_rules(void)
+{
+    static const bof_site_ops_t none;
+    const bof_person_t admin = { .id = 1, .name = "boss", .admin = 1 };
+    const bof_person_t mod = { .id = 2, .name = "mod" };
+    const bof_person_t user = { .id = 3, .name = "tester" };
+    bof_community_t c = { .name = BOARD, .moderators = { 2 }, .nmoderators = 1 };
+    bof_post_t post = { .creator_name = "tester", .bbs_post_file = "M.1.A" };
+    bof_denial_t why;
+
+    bof_site_set(&none);
+    EXPECT_OK(can(NULL, BOF_CAN_SEE_COMMUNITY, &c, NULL, NULL));
+    EXPECT_INT(can(NULL, BOF_CAN_CREATE_POST, &c, NULL, &why),
+               BOF_ERR_BBS_NOT_ALLOWED);
+    EXPECT_INT(why, BOF_DENIED_ROLE);
+    EXPECT_OK(can(&user, BOF_CAN_CREATE_POST, &c, NULL, &why));
+    EXPECT_INT(why, BOF_DENIED_NONE);
+    EXPECT_OK(can(&user, BOF_CAN_CREATE_COMMENT, &c, &post, NULL));
+    EXPECT_OK(can(&user, BOF_CAN_DELETE_POST, &c, &post, NULL));
+    EXPECT_INT(can(&mod, BOF_CAN_DELETE_POST, &c, &post, NULL),
+               BOF_ERR_NO_POST_EDIT_ALLOWED);
+    EXPECT_OK(can(&mod, BOF_CAN_EDIT_POST, &c, &post, NULL));
+    EXPECT_OK(can(&mod, BOF_CAN_MODERATE_COMMUNITY, &c, NULL, NULL));
+    EXPECT_INT(can(&user, BOF_CAN_MODERATE_COMMUNITY, &c, NULL, NULL),
+               BOF_ERR_NOT_A_MODERATOR);
+    EXPECT_INT(can(&user, BOF_CAN_CREATE_POST, NULL, NULL, &why),
+               BOF_ERR_COULDNT_FIND_COMMUNITY);
+    EXPECT_INT(why, BOF_DENIED_NO_COMMUNITY);
+
+    c.hidden = 1;
+    EXPECT_INT(can(&user, BOF_CAN_CREATE_POST, &c, NULL, &why),
+               BOF_ERR_COULDNT_FIND_COMMUNITY);
+    EXPECT_INT(why, BOF_DENIED_HIDDEN);
+    EXPECT_OK(can(&mod, BOF_CAN_CREATE_POST, &c, NULL, NULL));
+    EXPECT_INT(bof_bbs_is_open(&c), 0);
+    c.hidden = 0;
+    post.bbs_modes = BOF_POST_FLAG_HIDDEN;
+    EXPECT_INT(can(&user, BOF_CAN_CREATE_COMMENT, &c, &post, NULL),
+               BOF_ERR_LOCKED);
+
+    // The rest is for admins; what is not known is for nobody.
+    for (int a = -1; a <= BOF_NUM_ABILITIES + 1; a++) {
+        const int known = a > BOF_CAN_NOTHING && a < BOF_NUM_ABILITIES;
+        EXPECT_INT(*bof_ability_name((bof_ability_t)a) != '\0', known);
+        if (a > BOF_CAN_EDIT_COMMUNITY && known &&
+            a != BOF_CAN_ADD_MOD_TO_COMMUNITY && a != BOF_CAN_BBS_ANNOUNCE &&
+            a != BOF_CAN_CREATE_PRIVATE_MESSAGE && a != BOF_CAN_BBS_VOTE_POLL &&
+            a != BOF_CAN_BBS_SIGN_PETITION) {
+            EXPECT_OK(can(&admin, (bof_ability_t)a, &c, NULL, NULL));
+            EXPECT(can(&mod, (bof_ability_t)a, &c, NULL, NULL) != BOF_OK);
+        }
+        if (!known)
+            EXPECT(can(&admin, (bof_ability_t)a, &c, &post, NULL) != BOF_OK);
+    }
+    // Nor are there permissions to change.
+    bof_bbs_change_person_t ban = { .person.name = "tester",
+                                    .action = BOF_PERSON_BAN };
+    EXPECT_INT(bof_bbs_change_person(NULL, &ban, NULL),
+               BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    EXPECT_INT(bof_site_set_perms(NULL, NULL, NULL),
+               BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
+    // Nor does the site let anyone do what is not known.
+    bof_site_set(NULL);
+    const bof_person_t sysop = { .id = 1, .admin = 1, .bbs_perms = ~0u };
+    EXPECT(can(&sysop, BOF_CAN_NOTHING, &c, &post, NULL) != BOF_OK);
+    EXPECT(can(&sysop, BOF_NUM_ABILITIES, &c, &post, NULL) != BOF_OK);
+}
+
+static bof_error_t
+cannot_tell(const bof_actor_t *actor GCC_UNUSED,
+            bof_ability_t ability GCC_UNUSED,
+            const bof_target_t *target GCC_UNUSED, bof_denial_t *why GCC_UNUSED)
+{
+    return (bof_error_t)-1;
 }
 
 static int asked, answer;
@@ -389,7 +481,7 @@ test_provider_fails(void)
         .get_field = get_field, .set_field = set_field,
         .field_updated_at = field_updated_at, .ban_expires = no_expires,
     };
-    bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+    bof_bbs_post_tag_name_t types[BOF_BBS_MAX_POST_TAGS];
     bof_actor_t actor = { .name = "boss" };
     char *text;
     int64_t at;
@@ -407,13 +499,28 @@ test_provider_fails(void)
     }
     EXPECT_INT(asked, 3 * BOF_NUM_FIELDS);
     EXPECT_INT(stash_asked, 0);
-    EXPECT_INT(bof_bbs_registration_open(), -1);
+    EXPECT_INT(bof_registration_open(), -1);
     EXPECT_INT(bof_bbs_check_new_name("badname", NULL), BOF_ERR_UNKNOWN);
-    EXPECT_INT(bof_bbs_get_post_types(BOARD, types), -1);
+    EXPECT_INT(bof_bbs_get_post_tags(BOARD, types), -1);
     int id, approved;
     bof_bbs_account_t a = { .name = "badname" };
     EXPECT_INT(bof_bbs_create_account(&actor, &a, "1.2.3.4", &id, &approved),
                BOF_ERR_UNKNOWN);
+
+    // Nobody posts where it is not known whether they are banned.
+    bof_person_t p = { .id = 1, .name = "tester" };
+    bof_community_t c = { .name = BOARD };
+    bof_denial_t why;
+    EXPECT_INT(bof_person_can(&p, BOF_CAN_CREATE_POST, &c, &why), BOF_ERR_UNKNOWN);
+
+    // Nor does anyone do what the site cannot tell.
+    bof_site_ops_t broken = ops;
+    broken.can = cannot_tell;
+    bof_site_set(&broken);
+    p.admin = 1;
+    EXPECT_INT(bof_person_can(&p, BOF_CAN_SEE_COMMUNITY, &c, NULL),
+               BOF_ERR_UNKNOWN);
+    bof_site_set(&ops);
 
     // One that does not keep a field leaves it to bof.
     answer = BOF_SITE_NOT_KEPT;
@@ -444,6 +551,7 @@ main(void)
     EXPECT_INT(stash_asked, 0);
     RUN(test_bbs_answers);
     RUN(test_nothing_provided);
+    RUN(test_default_rules);
     RUN(test_provider_fails);
     if (chdir("/") == 0) {
         snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);

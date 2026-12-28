@@ -93,7 +93,7 @@ shim_create_post(const char *user, const char *from, const char *board,
         return err;
     if (x.board.bbs_attr & BRD_ANONYMOUS)
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    if ((err = bof_bbs_can_post(&x.person, &x.board, NULL)) != BOF_OK)
+    if ((err = shim_can(&x, BOF_CAN_CREATE_POST)) != BOF_OK)
         return err;
     // Those have flows of their own.
     if (x.board.bbs_attr & BRD_PETITION)
@@ -140,7 +140,7 @@ shim_edit_post(const char *user, const char *from, int32_t post,
         return err;
     if (!bof_bbs_is_post_creator(&x.person, &fh))
         return BOF_ERR_NO_POST_EDIT_ALLOWED;
-    if ((err = bof_bbs_can_post(&x.person, &x.board, NULL)) != BOF_OK)
+    if ((err = shim_can(&x, BOF_CAN_CREATE_POST)) != BOF_OK)
         return err;
     if ((x.board.bbs_attr & BRD_PETITION) ||
         (fh.bbs_modes & BOF_POST_FLAG_BBS_PETITION))
@@ -175,6 +175,14 @@ shim_like_post(const char *user, const char *from, int32_t post, int score)
     return err ? err : touched(&x, bof_create_post_like(&x.actor, &req, &res));
 }
 
+static int
+can_comment(const shim_ctx_t *x, const bof_post_t *fh)
+{
+    const bof_target_t post = { .community = &x->board, .post = fh };
+
+    return bof_can(&x->actor, BOF_CAN_CREATE_COMMENT, &post, NULL);
+}
+
 int
 shim_check_comment(const char *user, int32_t post)
 {
@@ -183,7 +191,7 @@ shim_check_comment(const char *user, int32_t post)
     bof_post_ref_t ref;
     int err = enter(&x, user, "", post, &ref, &fh);
 
-    return err ? err : (int)bof_bbs_can_comment(&x.person, &x.board, &fh, NULL);
+    return err ? err : can_comment(&x, &fh);
 }
 
 int
@@ -233,8 +241,8 @@ enter_comment(shim_ctx_t *x, const char *user, const char *from, int32_t post,
         return err;
     if (x->board.bbs_attr & BRD_COMMENT_READONLY)
         return BOF_ERR_NO_COMMENT_EDIT_ALLOWED;
-    if (!bof_bbs_may_moderate(&x->person, &x->board) &&
-        (err = bof_bbs_can_comment(&x->person, &x->board, fh, NULL)) != BOF_OK)
+    if (shim_can(x, BOF_CAN_MODERATE_COMMUNITY) != BOF_OK &&
+        (err = can_comment(x, fh)) != BOF_OK)
         return err;
     // As BoF has it: others may have it without colors or spaces.
     bof_get_comments_t get = { .post = *ref, .page = floor, .limit = 1 };

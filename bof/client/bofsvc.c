@@ -1,5 +1,5 @@
 /*
- * bofsvc.c - the client of bof.svc. See bof/include/bofsvc.h, and
+ * bofsvc.c - the client of bof.svc. See bof/include/bof_svc.h, and
  * bof/service/bof/rpc for the commands.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
@@ -13,6 +13,8 @@
 
 // A command goes through several services.
 #define BOFSVC_TIMEOUT_MS  (15000)
+// The rules, which do not: a screen waits for them.
+#define BOFSVC_RULES_TIMEOUT_MS  (1500)
 
 static const char *const bof_socket = GET_SVC_SOCKET(bof);
 static char last_error[64], last_message[256];
@@ -74,7 +76,7 @@ request(const char *user, const char *from)
 
 // Does a command; reply (NULL: not wanted) is to free if it returns 0.
 static int
-call(const char *command, svcmsg_t *req, svcmsg_t *reply)
+call_within(int timeout_ms, const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
     svcmsg_t local;
     char head[16];
@@ -84,7 +86,7 @@ call(const char *command, svcmsg_t *req, svcmsg_t *reply)
         reply = &local;
     last_error[0] = last_message[0] = '\0';
     if (svcmsg_call(bof_socket, command, req, head, sizeof(head), reply,
-                    BOFSVC_TIMEOUT_MS) < 0) {
+                    timeout_ms) < 0) {
         strlcpy(last_error, BOFSVC_ERR_UNAVAILABLE, sizeof(last_error));
         return -1;
     }
@@ -99,6 +101,12 @@ call(const char *command, svcmsg_t *req, svcmsg_t *reply)
     if (reply == &local)
         svcmsg_free(reply);
     return 0;
+}
+
+static int
+call(const char *command, svcmsg_t *req, svcmsg_t *reply)
+{
+    return call_within(BOFSVC_TIMEOUT_MS, command, req, reply);
 }
 
 int
@@ -386,4 +394,91 @@ bofsvc_create_account(const char *from, const bof_bbs_account_t *a, int *person_
     *approved = (int)svcmsg_get_int(&reply, "bbs_approved", 0);
     svcmsg_free(&reply);
     return 0;
+}
+
+/* ------------------------------------------------------------------------
+ * The rules
+ * ------------------------------------------------------------------------ */
+
+static bof_error_t
+error_of(const char *name)
+{
+    if (!*name)
+        return BOF_OK;
+    for (int e = BOF_OK + 1; e < BOF_ERR_MAX; e++)
+        if (strcmp(bof_error_name(e), name) == 0)
+            return e;
+    return BOF_ERR_UNKNOWN;
+}
+
+static bof_denial_t
+denial_of(const char *name)
+{
+    for (int d = 0; d < BOF_NUM_DENIALS; d++)
+        if (strcmp(bof_denial_name(d), name) == 0)
+            return d;
+    return BOF_DENIED_ROLE;
+}
+
+int
+bofsvc_check_abilities(const char *user, const bof_ability_t *abilities, int n,
+                       const bof_target_t *target, bof_error_t *errs,
+                       bof_denial_t *whys)
+{
+    svcmsg_t m = request(user, NULL), reply;
+    const bof_post_t *post = target ? target->post : NULL;
+    const char *key, *v;
+    size_t pos = 0;
+    int nerrs = 0, nwhys = 0;
+
+    for (int i = 0; i < n; i++) {
+        errs[i] = BOF_ERR_BBS_BOF_UNAVAILABLE;
+        if (whys)
+            whys[i] = BOF_DENIED_NONE;
+        svcmsg_add_str(&m, "ability", bof_ability_name(abilities[i]));
+    }
+    if (target && target->community && target->community->bbs_board_id > 0)
+        svcmsg_add_int(&m, "bbs_board_id", target->community->bbs_board_id);
+    if (post) {
+        time_t made = time4_to_time(get_fhdr_stamp_ts(post->bbs_post_file));
+        svcmsg_add_str(&m, "creator_name", post->creator_name);
+        svcmsg_add_int(&m, "published_at", made);
+        svcmsg_add_int(&m, "hidden", bof_bbs_post_hidden(post));
+        svcmsg_add_int(&m, "locked", bof_bbs_post_locked(post));
+        svcmsg_add_int(&m, "deleted", post->bbs_post_file[0] == '.' ||
+                       post->creator_name[0] == '-');
+    }
+    if (target && target->person)
+        svcmsg_add_str(&m, "person_name", target->person->name);
+    if (call_within(BOFSVC_RULES_TIMEOUT_MS, "BBS_CHECK_ABILITIES", &m,
+                    &reply) < 0)
+        return -1;
+    while ((v = svcmsg_next(&reply, &pos, &key, NULL))) {
+        if (strcmp(key, "error") == 0 && nerrs < n)
+            errs[nerrs++] = error_of(v);
+        else if (strcmp(key, "why") == 0 && nwhys < n && whys)
+            whys[nwhys++] = denial_of(v);
+    }
+    svcmsg_free(&reply);
+    return nerrs == n ? 0 : -1;
+}
+
+int
+bofsvc_get_community_access(const char *user, uint8_t *access, int n,
+                            int *complete)
+{
+    svcmsg_t m = request(user, NULL), reply;
+    const char *v;
+    size_t len = 0;
+
+    if (call_within(BOFSVC_RULES_TIMEOUT_MS, "BBS_GET_COMMUNITY_ACCESS", &m,
+                    &reply) < 0)
+        return -1;
+    v = svcmsg_get(&reply, "access", &len);
+    memset(access, 0, n);
+    if (v)
+        memcpy(access, v, MIN(len, (size_t)n));
+    *complete = svcmsg_get_int(&reply, "complete", 0) != 0;
+    svcmsg_free(&reply);
+    return v ? 0 : -1;
 }

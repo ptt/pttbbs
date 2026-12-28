@@ -220,7 +220,7 @@ violatelaw_ticket(const char *userid, const char *police, const char *reason,
 	return -1;
     // The counters first, as pwcuViolateLaw().
     bof_bbs_set_perms_t req = {
-	.person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+	.person.bbs_local_user = bof_bbs_local_person(uid, u.firstlogin),
 	.set = PERM_VIOLATELAW, .reason = police };
     bof_bbs_adjust_t a = { .person = req.person, .vl_count = 1,
 			   .set = BOF_BBS_SET_TIMEVIOLATELAW,

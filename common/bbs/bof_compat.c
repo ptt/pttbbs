@@ -14,6 +14,7 @@
 #include "cmsys.h"
 #include "bof_charset.h"
 #include "bof_compat.h"
+#include "site_policy.h"
 
 static int
 ascii(const char *s)
@@ -441,10 +442,10 @@ bbs_get_comment_revisions(const bof_get_comment_revisions_t *req,
 }
 
 bof_error_t
-bbs_list_post_revisions(const bof_bbs_list_post_revisions_t *req,
-                        bof_bbs_list_post_revisions_response_t *out)
+bbs_list_post_revisions(const bof_list_post_revisions_t *req,
+                        bof_list_post_revisions_response_t *out)
 {
-    bof_error_t err = bof_bbs_list_post_revisions(req, out);
+    bof_error_t err = bof_list_post_revisions(req, out);
 
     for (int i = 0; err == BOF_OK && out->revisions && i < out->count; i++)
         OUT(out->revisions[i].name);
@@ -578,8 +579,8 @@ int
 bbs_post_type_name(const char *line, char *out, size_t sz)
 {
     texts_t t = { .n = 0 };
-    char tmp[sizeof(bof_bbs_post_type_name_t) * 2];
-    int r = bof_bbs_post_type_name(in(&t, line), tmp, sizeof(tmp));
+    char tmp[sizeof(bof_bbs_post_tag_name_t) * 2];
+    int r = bof_bbs_post_tag_name(in(&t, line), tmp, sizeof(tmp));
 
     out_buf(tmp, out, sz);
     done(&t);
@@ -587,9 +588,9 @@ bbs_post_type_name(const char *line, char *out, size_t sz)
 }
 
 int
-bbs_get_post_types(const char *community, bof_bbs_post_type_name_t *out)
+bbs_get_post_types(const char *community, bof_bbs_post_tag_name_t *out)
 {
-    int n = bof_bbs_get_post_types(community, out);
+    int n = bof_bbs_get_post_tags(community, out);
 
     for (int i = 0; i < n; i++)
         OUT(out[i]);
@@ -609,7 +610,7 @@ bbs_set_perms(const bof_actor_t *actor, const bof_bbs_set_perms_t *req,
     bof_bbs_set_perms_t r = *req;
 
     r.reason = in(&t, req->reason);
-    bof_error_t err = bof_bbs_set_perms(actor_in(&t, actor, &a), &r, after);
+    bof_error_t err = site_set_perms(actor_in(&t, actor, &a), &r, after);
     done(&t);
     return err;
 }

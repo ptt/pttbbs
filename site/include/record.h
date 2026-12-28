@@ -1,5 +1,5 @@
 /*
- * bof_record.h - fields of fileheader_t.
+ * record.h - fields of fileheader_t.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT

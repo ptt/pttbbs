@@ -13,9 +13,9 @@ shim_check_vote_perm(const char *user, const char *board, int is_private,
                      int64_t registered_before, int min_login_days,
                      char *why, size_t sz)
 {
-    const uint32_t need = PERM_BASIC | PERM_ACCEPTED;
     shim_ctx_t x;
     bof_bbs_account_t u;
+    bof_denial_t denied;
     char path[PATHLEN];
     int err;
 
@@ -25,12 +25,12 @@ shim_check_vote_perm(const char *user, const char *board, int is_private,
     if (bof_site_find_account(x.person.name, &u) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
     setbfile(path, x.board.name, FN_POLL_VOTERS);
-    if ((x.person.bbs_perms & need) != need)
-        strlcpy(why, "帳號尚未通過認證", sz);
-    else if (x.person.bbs_perms & PERM_VIOLATELAW)
-        strlcpy(why, "罰單未繳清", sz);
-    else if (bof_bbs_muted_until(&x.person, &x.board))
-        strlcpy(why, "您在此看板被水桶中", sz);
+    if (bof_person_can(&x.person, BOF_CAN_BBS_VOTE_POLL, &x.board, &denied) !=
+        BOF_OK)
+        strlcpy(why, denied == BOF_DENIED_NOT_VERIFIED ? "帳號尚未通過認證" :
+                denied == BOF_DENIED_UNPAID_TICKET ? "罰單未繳清" :
+                denied == BOF_DENIED_MUTED ? "您在此看板被水桶中" :
+                "您目前無法在此投票", sz);
     else if (is_private && !userlist_has(path, x.person.name))
         strlcpy(why, "這是私人投票，您並未受邀", sz);
     else if (registered_before && u.published_at > registered_before)

@@ -11,7 +11,7 @@ PROG      := mbbsd
 COREOBJS  := bbs.o gem.o read.o board.o readmarks.o mail.o record.o fav.o \
 	     livepost.o
 ABUSEOBJS := captcha.o contentcheck.o
-ACCOBJS   := user.o acl.o register.o passwd.o verify.o recover.o register_sms.o
+ACCOBJS   := user.o access.o acl.o register.o passwd.o verify.o recover.o register_sms.o
 NETOBJS   := mbbsd.o io.o term.o telnet.o ipc.o
 TALKOBJS  := friend.o talk.o chat.o
 UTILOBJS  := stuff.o kaede.o convert.o name.o syspost.o cache.o cal.o tag.o \

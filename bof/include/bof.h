@@ -20,7 +20,7 @@
  * the program's memory encoding (MB_IS_*). Files passed by path
  * (bbs_content_path, bbs_body_path, bbs_file) and cached post/mail files
  * stay in the site's storage encoding. BBS callers in another memory
- * encoding use include/bof_compat.h and include/bof_convert.h.
+ * encoding use include/bof_compat.h and site/include/site_convert.h.
  *
  * See bof/README.md.
  */
@@ -113,7 +113,7 @@ typedef enum bof_error_t {
      * (brdname_community_name()). */
     BOF_ERR_COMMUNITY_ALREADY_EXISTS,
     /* couldnt_update_user: what a service keeps of an account did not
-     * follow it (deleted, renamed or restored), see bof_bbs_purge_person(). */
+     * follow it (deleted, renamed or restored), see bof_purge_person(). */
     BOF_ERR_COULDNT_UPDATE_USER,
     /* bbs_link_already_exists: the group already links to this board. */
     BOF_ERR_BBS_LINK_ALREADY_EXISTS,
@@ -137,6 +137,8 @@ typedef enum bof_error_t {
     /* bbs_mail_quota_exceeded: no free mails left today; not Lemmy's
      * rate_limit_error, as trying again soon does not help. */
     BOF_ERR_BBS_MAIL_QUOTA_EXCEEDED,
+    /* bbs_bof_unavailable: bof.svc, which has the rules, did not answer. */
+    BOF_ERR_BBS_BOF_UNAVAILABLE,
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -159,11 +161,11 @@ bof_error_t bof_last_write_error(void);
 /* A person (Lemmy's person.id, an int32 serial never reused), given by
  * person.svc. 0 means unknown, the system, or not
  * given yet. The BBS account behind a person (Lemmy's local_user) is its
- * person ID and firstlogin (bof_bbs_local_user()). */
+ * person ID and firstlogin (bof_bbs_local_person()). */
 typedef int32_t bof_person_id_t;
 
 /* A person as Lemmy shows one (GetPersonDetails), with what the rules of
- * the BBS need (bof_bbs_can_*()); nothing private (no mail address, real
+ * the BBS need (bof_can()); nothing private (no mail address, real
  * name, IP or money). Texts are UTF-8. */
 typedef struct bof_person_t {
     bof_person_id_t id;        /* from person.svc; 0 if not given yet */
@@ -194,7 +196,7 @@ bof_error_t bof_get_person(const char *name, bof_person_t *out);
 typedef struct bof_person_ref_t {
     bof_person_id_t id;
     const char *name;           /* BBS userid */
-    uint64_t bbs_local_user;    /* BBS: the account (bof_bbs_local_user()) */
+    uint64_t bbs_local_user;    /* BBS: the account (bof_bbs_local_person()) */
 } bof_person_ref_t;
 
 /* BBS: the person ref names, from the accounts (person SHM), or person.svc
@@ -211,7 +213,7 @@ bof_person_id_t bof_bbs_person_id(uint64_t bbs_local_user);
 /* BBS: the account of person_id made at firstlogin, as bbs_local_user
  * names it. */
 static inline uint64_t
-bof_bbs_local_user(int person_id, uint32_t firstlogin)
+bof_bbs_local_person(int person_id, uint32_t firstlogin)
 {
     return (uint64_t)firstlogin << 32 | (uint32_t)person_id;
 }
@@ -219,7 +221,7 @@ bof_bbs_local_user(int person_id, uint32_t firstlogin)
 
 /* Who calls bof (Lemmy's authenticated local user). With bbs_person, bof
  * checks that the actor may do what it asks (as Lemmy does): the rules of
- * the BBS (bof_bbs_can_*()), being the author (no_post_edit_allowed,
+ * the BBS (bof_can()), being the author (no_post_edit_allowed,
  * no_comment_edit_allowed) or a moderator (not_a_moderator); and it takes
  * nothing about a post from the request but its board and file name: the
  * list is the board's own (.DIR), the record is read again from it (by
@@ -239,10 +241,10 @@ typedef struct bof_actor_t {
      * record (police doing police work). */
     const char *bbs_role;
     int bbs_hidden_in_audit;
-    /* The BBS account (Lemmy's local_user): bof_bbs_local_user() of its
+    /* The BBS account (Lemmy's local_user): bof_bbs_local_person() of its
      * person ID and firstlogin; 0 for the system or unknown. */
     uint64_t bbs_local_user;
-    /* The person, for bof to check the rules (bof_bbs_can_*()) itself, as
+    /* The person, for bof to check the rules (bof_can()) itself, as
      * Lemmy does for each call; NULL: the caller has checked them (mbbsd,
      * which also posts for the system where the user could not). */
     const struct bof_person_t *bbs_person;
@@ -310,20 +312,43 @@ bof_error_t bof_block_person(const bof_actor_t *actor,
  * Each is done at once: bits are set
  * and cleared, counts added, so that two sessions do not undo each other.
  * The account must exist (couldnt_find_person). With bbs_person, the actor
- * must be an account admin (a sysop, or PERM_ACCOUNTS; PERM_SYSOP only by
- * a sysop) or, for its own settings, password, 2FA and contact details,
- * the person itself (not_an_admin); without it, the caller has checked.
+ * must be one who may (BOF_CAN_ADMINISTER_PERSON) or, for its own settings,
+ * password, 2FA and contact details, the person itself (not_an_admin);
+ * without it, the caller has checked.
  * Errors also: couldnt_update_user, bbs_person_unavailable. */
 
-/* The permissions (userlevel) or the roles; *after (may be NULL) gets them
- * as they are then. */
+/* What becomes of an account, as Lemmy's calls have it. The site says which of
+ * its permissions (bbs_perms, bits that bof does not know) that changes. */
+typedef enum bof_person_action_t {
+    BOF_PERSON_NO_ACTION,
+    BOF_PERSON_REGISTER,        /* what a new account begins with */
+    BOF_PERSON_ADD_ADMIN,
+    BOF_PERSON_REMOVE_ADMIN,
+    BOF_PERSON_BAN,
+    BOF_PERSON_APPROVE_REGISTRATION_APPLICATION,
+    BOF_PERSON_DENY_REGISTRATION_APPLICATION,
+    BOF_PERSON_BBS_ALLOW_MODERATOR, /* to be one, of a kind of community */
+} bof_person_action_t;
+
+/* *after (may be NULL) gets the permissions as they are then. Errors also:
+ * bbs_storage_not_supported (the site has no such action). */
+typedef struct bof_bbs_change_person_t {
+    bof_person_ref_t person;
+    bof_person_action_t action;
+    const struct bof_community_t *community;    /* NULL if not about one */
+    const char *reason;         /* for the log; may be NULL */
+} bof_bbs_change_person_t;
+bof_error_t bof_bbs_change_person(const bof_actor_t *actor,
+                                  const bof_bbs_change_person_t *req,
+                                  uint32_t *after);
+
+/* The roles, or the permissions, as bits of the site: the latter only by
+ * bof_site_set_perms(), as the site has to tell what they are. */
 typedef struct bof_bbs_set_perms_t {
     bof_person_ref_t person;
     uint32_t set, clear;
     const char *reason;         /* for the log; may be NULL */
 } bof_bbs_set_perms_t;
-bof_error_t bof_bbs_set_perms(const bof_actor_t *actor,
-                              const bof_bbs_set_perms_t *req, uint32_t *after);
 bof_error_t bof_bbs_set_roles(const bof_actor_t *actor,
                               const bof_bbs_set_perms_t *req, uint32_t *after);
 
@@ -350,14 +375,14 @@ bof_error_t bof_bbs_verify_2fa(const bof_actor_t *actor,
                                const char *code);
 
 /* The registration: email (Lemmy's local_user.email) and how the account
- * was verified, the fields in set (BOF_BBS_REG_*) with the permission
- * bits at once (accepting or rejecting a registration). */
+ * was verified, the fields in set (BOF_BBS_REG_*) and an action at once
+ * (e.g. approving it). */
 typedef struct bof_bbs_set_registration_t {
     bof_person_ref_t person;
     unsigned set;
     const char *email, *justify, *realname, *address, *career;
     uint8_t ua_version;
-    uint32_t perm_set, perm_clear;
+    bof_person_action_t action;
     const char *reason;
 } bof_bbs_set_registration_t;
 #define BOF_BBS_REG_EMAIL      (1u << 0)
@@ -480,7 +505,7 @@ bof_error_t bof_bbs_register(const bof_actor_t *actor,
 
 /* BBS: whether new accounts are taken now (Lemmy's registration_mode): 1, 0,
  * or -1 if that cannot be told. */
-int bof_bbs_registration_open(void);
+int bof_registration_open(void);
 
 /* BBS: whether a new account may have this name: invalid_body_field,
  * bbs_not_allowed (reserved, etc/reserved.id), user_already_exists (or, with
@@ -553,7 +578,7 @@ typedef int32_t bof_community_id_t;
 #define BOF_BBS_PINNED_MAX 5
 
 /* A community (board) as Lemmy shows one (GetCommunity), with what the
- * rules of the BBS need (bof_bbs_can_*()) and what the BBS keeps of a board
+ * rules of the BBS need (bof_can()) and what the BBS keeps of a board
  * beyond them. Texts are UTF-8. */
 typedef struct bof_community_t {
     bof_community_id_t id;     /* 0 unless the backend keeps IDs */
@@ -599,7 +624,7 @@ bof_error_t bof_bbs_get_community_at(int bbs_board_id, bof_community_t *out);
 
 /* Lemmy's ListCommunities, in the order of the board cache, page by page;
  * hidden boards and boards with a reading level only if bbs_all (the
- * caller then checks bof_bbs_can_read() for whom it lists them). */
+ * caller then checks BOF_CAN_SEE_COMMUNITY for whom it lists them). */
 typedef struct bof_list_communities_t {
     int page;                  /* 1-based, of limit each; 0: the first */
     int limit;
@@ -620,8 +645,7 @@ bof_error_t bof_list_communities(const bof_list_communities_t *req,
 bof_error_t bof_bbs_community_id(const char *name, bof_community_id_t *id);
 
 /* Changing communities. For an actor with a person, the calls check that
- * it is an admin (sysop) or a board admin (PERM_BOARDS), or as noted
- * (not_an_admin). */
+ * may (bof_can(): not_an_admin). */
 
 /* The fields of bof_community_t that bof_edit_community() may change. */
 #define BOF_COMMUNITY_NAME             (1u << 0)
@@ -698,28 +722,28 @@ char *bof_bbs_petition_limits(const bof_community_t *community, char *buf,
 /* BBS: replaces what the moderators of a board write for it, in UTF-8 (NULL
  * or "": removes it), with the modlog. field: the name of a text of
  * BOF_FIELDS (bof_site.h); lists have calls of their own below. */
-bof_error_t bof_bbs_set_community_file(const bof_actor_t *actor,
+bof_error_t bof_bbs_set_community_field(const bof_actor_t *actor,
                                        const char *community, const char *field,
                                        const char *text);
 
 /* The types of posts of a board: names of up to 4 columns, which may have
  * samples to start posts from. */
-#define BOF_BBS_MAX_POST_TYPES 8
-typedef char bof_bbs_post_type_name_t[16];
-typedef struct bof_bbs_post_type_t {
+#define BOF_BBS_MAX_POST_TAGS 8
+typedef char bof_bbs_post_tag_name_t[16];
+typedef struct bof_bbs_post_tag_t {
     const char *name;
     const char *sample;         /* may be NULL */
-} bof_bbs_post_type_t;
+} bof_bbs_post_tag_t;
 
 /* The name in a line of the list; 0 if it has none. */
-int bof_bbs_post_type_name(const char *line, char *out, size_t sz);
-/* Room for BOF_BBS_MAX_POST_TYPES; returns how many, 0 for the default, or
+int bof_bbs_post_tag_name(const char *line, char *out, size_t sz);
+/* Room for BOF_BBS_MAX_POST_TAGS; returns how many, 0 for the default, or
  * -1. */
-int bof_bbs_get_post_types(const char *community,
-                           bof_bbs_post_type_name_t *out);
-bof_error_t bof_bbs_set_post_types(const bof_actor_t *actor,
+int bof_bbs_get_post_tags(const char *community,
+                           bof_bbs_post_tag_name_t *out);
+bof_error_t bof_bbs_set_post_tags(const bof_actor_t *actor,
                                    const char *community,
-                                   const bof_bbs_post_type_t *types, int count);
+                                   const bof_bbs_post_tag_t *types, int count);
 
 typedef struct bof_bbs_community_user_t {
     const char *name;
@@ -775,14 +799,14 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
  * folder is written to bbs_home/man (as it
  * went with the home before gem.svc), its mailbox (whose files went with
  * the home) and its read marks are dropped. */
-typedef struct bof_bbs_purge_person_t {
+typedef struct bof_purge_person_t {
     const char *name;          /* the BBS userid */
     uint32_t bbs_person;       /* its person ID, taken before it was deleted */
     const char *bbs_home;
-} bof_bbs_purge_person_t;
+} bof_purge_person_t;
 
-bof_error_t bof_bbs_purge_person(const bof_actor_t *actor,
-                                 const bof_bbs_purge_person_t *req);
+bof_error_t bof_purge_person(const bof_actor_t *actor,
+                                 const bof_purge_person_t *req);
 
 /* BBS: an account renamed (its home moved already): its mail folder,
  * mailbox and read marks follow. Lemmy never renames a person. */
@@ -895,112 +919,119 @@ bof_error_t bof_bbs_remove_community_links(const bof_actor_t *actor,
 
 typedef struct bof_post_t bof_post_t;
 
-/* BBS: which rule of the BBS keeps a person from doing something, so that
- * the UI can say why in its own words; the calls return the Lemmy error as
- * well. */
-typedef enum bof_bbs_rule_t {
-    BOF_BBS_RULE_NONE = 0,
-    BOF_BBS_RULE_NO_COMMUNITY,      /* there is no such board */
-    BOF_BBS_RULE_READ_ONLY,         /* the system keeps it read only */
-    BOF_BBS_RULE_MUTED,             /* muted in the board */
-    BOF_BBS_RULE_NOT_VERIFIED,      /* no permission to post (PERM_POST) */
-    BOF_BBS_RULE_RESTRICTED,        /* only its friends post (restricted) */
-    BOF_BBS_RULE_UNPAID_TICKET,     /* a ticket is not paid (VIOLATELAW) */
-    BOF_BBS_RULE_LEVEL,             /* the level the board asks for */
-    BOF_BBS_RULE_TOO_FEW_LOGINS,    /* fewer login days than the board asks */
-    BOF_BBS_RULE_TOO_MANY_BADPOSTS, /* more bad posts than the board allows */
-    BOF_BBS_RULE_NO_COMMENTS,       /* comments are closed (board or post) */
-    BOF_BBS_RULE_DELETED,           /* the post is deleted */
-    BOF_BBS_RULE_HIDDEN,            /* a hidden board, not a friend of it */
-    BOF_BBS_RULE_ADULTS_ONLY,       /* only for adults */
-} bof_bbs_rule_t;
+/* What bof asks before it does something for an actor: X(enum, name), Lemmy's
+ * actions, else Discourse's (lib/guardian), else BBS. The names are for
+ * services and other languages (bof/siteapi in Go): never change one. */
+#define BOF_ABILITIES(X) \
+    X(SEE_COMMUNITY, see_community) \
+    X(CREATE_POST, create_post) \
+    X(EDIT_POST, edit_post) \
+    X(DELETE_POST, delete_post)                 /* its creator */ \
+    X(CREATE_COMMENT, create_comment)           /* on target.post */ \
+    X(MODERATE_COMMUNITY, moderate_community) \
+    X(EDIT_COMMUNITY, edit_community) \
+    X(CREATE_COMMUNITY, create_community) \
+    X(REMOVE_COMMUNITY, remove_community) \
+    X(ADD_MOD_TO_COMMUNITY, add_mod_to_community) /* NULL: of any */ \
+    X(PURGE_PERSON, purge_person)               /* also to rename, restore */ \
+    X(LIST_REPORTS, list_reports)               /* of the whole site */ \
+    X(GET_MODLOG, get_modlog)                   /* of the whole site */ \
+    X(SEE_IP, see_ip) \
+    X(CREATE_PRIVATE_MESSAGE, create_private_message) /* NULL: to anyone */ \
+    X(APPROVE_REGISTRATION_APPLICATION, approve_registration_application) \
+    X(EDIT_PERSON, edit_person)                 /* as oneself also may */ \
+    X(ADMINISTER_PERSON, administer_person)     /* NULL: anyone */ \
+    X(ADD_ADMIN, add_admin)                     /* or make one no longer */ \
+    X(BBS_ANNOUNCE, bbs_announce)               /* in the title of a post */ \
+    X(BBS_HIDE_POST, bbs_hide_post)             /* besides moderating */ \
+    X(BBS_RENAME_COMMUNITY, bbs_rename_community) \
+    X(BBS_REBUILD_COMMUNITY, bbs_rebuild_community) /* also from others */ \
+    X(BBS_LINK_COMMUNITY, bbs_link_community)   /* in the group community */ \
+    X(BBS_VOTE_POLL, bbs_vote_poll)             /* besides its own limits */ \
+    X(BBS_SIGN_PETITION, bbs_sign_petition)     /* the same */ \
+    X(BBS_REMOVE_PETITION, bbs_remove_petition) /* besides moderating */ \
+    X(BBS_REGISTER_BY_EMAIL, bbs_register_by_email) /* the person itself */
 
-/* BBS: whether person is a moderator of community (one of its moderators,
- * as the same account). */
-int bof_bbs_is_moderator(const bof_person_t *person,
-                         const bof_community_t *community);
+typedef enum bof_ability_t {
+    BOF_CAN_NOTHING,            /* so that one not set is denied */
+#define X(id, name) BOF_CAN_##id,
+    BOF_ABILITIES(X)
+#undef X
+    BOF_NUM_ABILITIES
+} bof_ability_t;
 
-/* BBS: the same for the community at bbs_board_id in the board cache (as
- * bof_bbs_get_community_at()), reading only its moderators: for checks
- * repeated over many boards, such as walking up the groups. 0 if there is
- * no such community. */
-int bof_bbs_is_moderator_at(const bof_person_t *person, int bbs_board_id);
+/* What of; those that an ability does not need are NULL. */
+typedef struct bof_target_t {
+    const struct bof_community_t *community;
+    const bof_post_t *post;
+    const bof_person_t *person;
+} bof_target_t;
 
-/* BBS: the groups of boards (a board is in a group, and groups in groups)
- * have moderators too, as Discourse's category moderators (Lemmy has no
- * groups of communities). What person is by moderating a group community
- * is in (a group that lists its boards, up the chain): a group operator
- * (BOF_BBS_GROUP_OP), and also a group lead (BOF_BBS_GROUP_LEAD) for a
- * group right under the root of the classes; 0 if neither. */
-#define BOF_BBS_GROUP_OP    (1)
-#define BOF_BBS_GROUP_LEAD  (2)
-int bof_bbs_group_roles(const bof_person_t *person,
-                        const bof_community_t *community);
-/* BBS: the group roles covering bbs_group_id itself and its ancestors. */
-int bof_bbs_group_roles_at(const bof_person_t *person, int bbs_group_id);
+/* Why not, so that the UI can say it in its own words. X(enum, name), as
+ * above. */
+#define BOF_DENIALS(X) \
+    X(NONE, none) \
+    X(NO_COMMUNITY, no_community)               /* there is no such board */ \
+    X(READ_ONLY, read_only)                     /* the system keeps it so */ \
+    X(MUTED, muted)                             /* in the board */ \
+    X(NOT_VERIFIED, not_verified)               /* no permission to post */ \
+    X(RESTRICTED, restricted)                   /* only its friends post */ \
+    X(UNPAID_TICKET, unpaid_ticket) \
+    X(LEVEL, level)                             /* the board asks for */ \
+    X(TOO_FEW_LOGINS, too_few_logins)           /* the same */ \
+    X(TOO_MANY_BADPOSTS, too_many_badposts)     /* the same */ \
+    X(NO_COMMENTS, no_comments)                 /* on the board or post */ \
+    X(DELETED, deleted)                         /* the post */ \
+    X(HIDDEN, hidden)                           /* and not a friend of it */ \
+    X(ADULTS_ONLY, adults_only) \
+    X(ROLE, role)                               /* others may, by theirs */ \
+    X(TOO_NEW, too_new)                         /* the account */ \
+    X(RECIPIENT, recipient)                     /* takes no messages */
 
-/* BBS: whether person may moderate community: an admin (sysop) or board
- * admin (PERM_BOARDS), one of its moderators, or a group operator of it
- * (bof_bbs_group_roles()) while it has no moderators of its own, as the
- * BBS gives the moderator mode. bof checks this for an actor with a
- * person (not_a_moderator). */
-int bof_bbs_may_moderate(const bof_person_t *person,
-                         const bof_community_t *community);
+typedef enum bof_denial_t {
+#define X(id, name) BOF_DENIED_##id,
+    BOF_DENIALS(X)
+#undef X
+    BOF_NUM_DENIALS
+} bof_denial_t;
+
+const char *bof_ability_name(bof_ability_t ability);
+const char *bof_denial_name(bof_denial_t why);
+
+/* Whether actor may do ability to target: the site decides
+ * (bof_site_ops_t.can), or else the rules in bof/policy.c. Here an actor
+ * without bbs_person is a guest, not one whom the caller has checked. Returns
+ * BOF_OK, or the error to give; *why (may be NULL) is the reason. If allowed
+ * it is BOF_DENIED_HIDDEN for a hidden community that does not hide its posts,
+ * to one who is not a friend of it. */
+bof_error_t bof_can(const bof_actor_t *actor, bof_ability_t ability,
+                    const bof_target_t *target, bof_denial_t *why);
+
+/* The same, for what is about a community alone (may be NULL). */
+static inline bof_error_t
+bof_person_can(const bof_person_t *person, bof_ability_t ability,
+               const struct bof_community_t *community, bof_denial_t *why)
+{
+    const bof_actor_t actor = { .bbs_person = person };
+    const bof_target_t target = { .community = community };
+
+    return bof_can(&actor, ability, &target, why);
+}
 
 /* BBS: whether community is a group that lists its boards, and whether it is
  * one that anybody may read (its posts are listed for all). */
 int bof_bbs_lists_communities(const bof_community_t *community);
 int bof_bbs_is_open(const bof_community_t *community);
 
-/* BBS: whether person may read community. Errors: couldnt_find_community
- * (hidden), bbs_not_allowed; *rule (if not NULL) tells which rule. When
- * allowed, *rule is BOF_BBS_RULE_HIDDEN if only because the hidden board
- * does not hide its posts (BRD_HIDE without BRD_POSTMASK; not a friend of
- * it), else BOF_BBS_RULE_NONE. */
-bof_error_t bof_bbs_can_read(const bof_person_t *person,
-                             const bof_community_t *community,
-                             bof_bbs_rule_t *rule);
-
-/* BBS: the same for the community at bbs_board_id in the board cache (as
- * bof_bbs_get_community_at()), filling only what the rules read: for
- * the lists of boards, which check every board. */
-bof_error_t bof_bbs_can_read_at(const bof_person_t *person, int bbs_board_id,
-                                bof_bbs_rule_t *rule);
-
-/* BBS: whether person may post in community, by its permissions (the
- * board's attributes and level, muting, tickets) and by the limits of the
- * board (login days, bad posts), which its moderators and sysops pass.
- * Errors: couldnt_find_community, banned_from_community,
- * bbs_not_allowed. */
-bof_error_t bof_bbs_post_permission(const bof_person_t *person,
-                                    const bof_community_t *community,
-                                    bof_bbs_rule_t *rule);
-bof_error_t bof_bbs_post_restriction(const bof_person_t *person,
-                                     const bof_community_t *community,
-                                     bof_bbs_rule_t *rule);
-bof_error_t bof_bbs_can_post(const bof_person_t *person,
-                             const bof_community_t *community,
-                             bof_bbs_rule_t *rule);
-
-/* BBS: whether person may comment on post (its record) in community: as
- * for posting, and only where comments are open (not closed on the post,
- * nor on the board unless it may moderate it or is a group op of it; the
- * post not locked nor deleted). Errors: as
- * bof_bbs_can_post(), and locked. */
-bof_error_t bof_bbs_can_comment(const bof_person_t *person,
-                                const bof_community_t *community,
-                                const bof_post_t *post,
-                                bof_bbs_rule_t *rule);
-
 /* BBS: until when person is muted in community, 0 if not, or -1 if that
  * cannot be told. */
-int64_t bof_bbs_muted_until(const bof_person_t *person,
+int64_t bof_community_ban_expires_at(const bof_person_t *person,
                             const bof_community_t *community);
 
 /* Lemmy's BanFromCommunity: the person may not post or comment in the
  * board until expires (PTT mutes; there is no ban without an end), or
  * may again (ban 0). The files backend keeps it in the home of the person
- * (muted/b_<board>, what bof_bbs_muted_until() reads); nest.svc keeps it
+ * (muted/b_<board>, what bof_community_ban_expires_at() reads); nest.svc keeps it
  * and writes that file as its cache. bbs_modlog is written with the kind
  * mod_ban_from_community. For moderators. */
 typedef struct bof_ban_from_community_t {
@@ -1172,14 +1203,9 @@ const char *bof_bbs_allowed_title(const bof_person_t *person,
                                   const bof_community_t *community,
                                   const char *title);
 
-/* BBS: the money the author got for the post fh, to take back when it goes;
- * 0 if none, or if community gives none. */
-int bof_bbs_post_earnings(const bof_community_t *community,
-                          const bof_post_t *fh);
-
 /* BBS: the title that a post removed by a moderator leaves in its place, with
  * its author (unless anonymous) and the reason (may be ""). */
-void bof_bbs_removed_post_title(const bof_post_t *fh,
+void bof_bbs_removed_post_title(const bof_post_t *post,
                                 const char *reason, char *buf, size_t sz);
 
 /* Lemmy's DeletePost: the creator deletes the post. For an actor with a
@@ -1494,15 +1520,15 @@ bof_error_t bof_bbs_get_post_file(const bof_post_ref_t *post, char *path,
  * and the file to read version rev from. Also for a post deleted or
  * removed, by its record in the recycle bin (bof_bbs_list_archived_posts()).
  * Errors: couldnt_find_post (version rev is not kept). */
-bof_error_t bof_bbs_get_post_revisions(const bof_post_ref_t *post,
+bof_error_t bof_get_post_revisions(const bof_post_ref_t *post,
                                        int *count);
-bof_error_t bof_bbs_get_post_revision_file(const bof_post_ref_t *post,
+bof_error_t bof_get_post_revision_file(const bof_post_ref_t *post,
                                            int rev, char *path, size_t sz);
 
 /* BBS: what is known of those versions, oldest first, from the start-th
  * (0 is the oldest) up to limit; bbs_total is how many are kept. As
  * Discourse's post_revisions (and bof_comment_revision_t): its number
- * (as bof_bbs_get_post_revision_file() takes it), when it was saved and
+ * (as bof_get_post_revision_file() takes it), when it was saved and
  * by whom, and its title (Lemmy's name) then. The time capsule of the
  * files keeps neither the editor nor the title (""), and its time is
  * that of the file kept. */
@@ -1515,21 +1541,21 @@ typedef struct bof_bbs_post_revision_t {
     int bbs_lines_removed;   /* lines removed by this edit */
 } bof_bbs_post_revision_t;
 
-typedef struct bof_bbs_list_post_revisions_t {
+typedef struct bof_list_post_revisions_t {
     bof_post_ref_t post;     /* bbs_index is not checked (may be 0) */
     int start;
     int limit;
-} bof_bbs_list_post_revisions_t;
+} bof_list_post_revisions_t;
 
-typedef struct bof_bbs_list_post_revisions_response_t {
+typedef struct bof_list_post_revisions_response_t {
     bof_bbs_post_revision_t *revisions;  /* by the caller, room for limit */
     int count;
     int bbs_total;
-} bof_bbs_list_post_revisions_response_t;
+} bof_list_post_revisions_response_t;
 
-bof_error_t bof_bbs_list_post_revisions(
-    const bof_bbs_list_post_revisions_t *req,
-    bof_bbs_list_post_revisions_response_t *out);
+bof_error_t bof_list_post_revisions(
+    const bof_list_post_revisions_t *req,
+    bof_list_post_revisions_response_t *out);
 
 /* BBS: the posts deleted or removed from a list (its recycle bin), as the
  * time capsule keeps them (the files backend) or nest.svc does (after
@@ -1557,7 +1583,7 @@ bof_error_t bof_bbs_list_archived_posts(
  * address, which comes from the name, in its content): its file name and
  * date into fh, the rest of fh kept. The name is taken until
  * bof_create_post() uses it. Errors: couldnt_find_community. */
-bof_error_t bof_bbs_name_post(const char *community, bof_post_t *fh);
+bof_error_t bof_bbs_name_post(const char *community, bof_post_t *post);
 
 /* BBS: the header a post of the BBS starts with, as its editor writes it:
  * the lines of its author (with nickname) and board (none if community is
@@ -1668,8 +1694,8 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
  * Hiding keeps the content as a revision (moderators read it in the edit
  * history) and leaves the header with the text of the site for hidden posts, or
  * bof_str_hidden_body; the record keeps its name and gets BOF_POST_FLAG_HIDDEN.
- * Showing pops that revision back. Hiding is for admins (PERM_SYSOP,
- * PERM_POLICE), showing for moderators. Hiding a hidden post does
+ * Showing pops that revision back. Hiding is for those of
+ * BOF_CAN_BBS_HIDE_POST, showing for moderators. Hiding a hidden post does
  * nothing. */
 typedef struct bof_bbs_hide_post_t {
     bof_post_ref_t post;
@@ -1687,7 +1713,7 @@ bof_error_t bof_bbs_hide_post(const bof_actor_t *actor,
 
 /* BBS: whether the record fh is of a hidden post
  * (BOF_POST_FLAG_HIDDEN); the other by its bbs_modes alone, for the BBS, whose records are not bof_post_t. */
-int bof_bbs_post_hidden(const bof_post_t *fh);
+int bof_bbs_post_hidden(const bof_post_t *post);
 int bof_bbs_is_hidden_mode(uint16_t bbs_modes);
 
 /* Lemmy's LockPost, for moderators: nobody replies to, comments on or votes on
@@ -1704,7 +1730,7 @@ typedef struct bof_lock_post_t {
 
 bof_error_t bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
                           bof_post_response_t *out);
-int bof_bbs_post_locked(const bof_post_t *fh);
+int bof_bbs_post_locked(const bof_post_t *post);
 int bof_bbs_is_locked_mode(uint16_t bbs_modes);
 
 /* Lemmy's FeaturePost, with feature_type Community: PTT's posts pinned to
@@ -1765,7 +1791,7 @@ int bof_bbs_is_aggregate(const char *community);
 
 /* The board a copy in an aggregate board came from, by the end of its
  * title, into board (sz bytes). Returns 1 if found. */
-int bof_bbs_crosspost_origin(const bof_post_t *fh, char *board,
+int bof_bbs_crosspost_origin(const bof_post_t *post, char *community,
                              size_t sz);
 
 /* PTT: removes the original of a post whose copy in an aggregate board was
@@ -2059,7 +2085,7 @@ bof_error_t bof_get_post(const bof_get_post_t *req,
  * post_read in its database), hence bbs_. published is the account's
  * (firstlogin; 0 if not known): marks of an older account of the same
  * name are dropped. */
-void bof_bbs_read_marks_set_person(const char *userid, int savable,
+void bof_bbs_read_marks_set_person(const char *username, int savable,
                                    int64_t login_time, int64_t published);
 int bof_bbs_read_marks_initialize(void);  /* 1 if it was already */
 void bof_bbs_read_marks_update(void);     /* done with the board entered */
@@ -2071,7 +2097,7 @@ int bof_bbs_read_marks_enter(int bbs_board_id);
  * person in session, saving the marks of the one before (finalize) if it
  * was another; nothing if it is the same. Each switch loads the marks of
  * the person; a gateway may keep the calls of one person together. */
-void bof_bbs_read_marks_switch(const char *userid, int savable,
+void bof_bbs_read_marks_switch(const char *username, int savable,
                                int64_t login_time, int64_t published);
 /* For a gateway: keep the marks of up to persons others than the one in
  * session, so that switching back to one neither saves nor loads them;
@@ -2208,7 +2234,7 @@ typedef struct bof_list_reports_response_t {
 } bof_list_reports_response_t;
 
 /* For an actor with a person: the moderators of the board
- * (bof_bbs_may_moderate(): not_a_moderator), or for the site's, its admins
+ * (BOF_CAN_MODERATE_COMMUNITY: not_a_moderator), or for the site's, its admins
  * and the police (not_an_admin). */
 bof_error_t bof_list_reports(const bof_actor_t *actor,
                              const bof_list_reports_t *req,

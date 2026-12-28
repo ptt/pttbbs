@@ -81,7 +81,8 @@ int board_enterable(const char *boardname)
 	return -1;
     assert(0<=bid-1 && bid-1<MAX_BOARD);
     bh = getbcache(bid);
-    if (!HasBoardPerm(bh))
+    // Not as the lists have it: this is when it is entered.
+    if (user_can(BOF_CAN_SEE_COMMUNITY, bid, NULL, NULL) != BOF_OK)
 	return -2;
     if (IS_GROUP(bh))
 	return -1;
@@ -170,74 +171,25 @@ save_brdbuf(void)
     fav_free();
 }
 
-// Whether the user may read bptr, by the rules of bof (bof_bbs_can_read()),
-// sysops passing only if with_sysop: 0 (no), 1 (yes), or 2 (NBRD_BOARD) if
-// only as a hidden board that does not hide its posts (not as a friend of
-// it), which the lists treat apart.
-// mbbsd_person() for board_perm(), which the lists call for every board:
-// built again only when what the rules of reading look at changes.
-static const bof_person_t *
-list_person(void)
-{
-    static bof_person_t me;
-    static int me_usernum = -1, me_over_18;
-    static uint32_t me_level;
-    static time4_t me_firstlogin;
-
-    if (me_usernum != usernum || me_level != cuser.userlevel ||
-        me_firstlogin != cuser.firstlogin ||
-        me_over_18 != cuser.over_18) {
-        me = mbbsd_person();
-        me_usernum = usernum;
-        me_level = cuser.userlevel;
-        me_firstlogin = cuser.firstlogin;
-        me_over_18 = cuser.over_18;
-    }
-    return &me;
-}
-
-static int
-board_perm(const boardheader_t *bptr, int with_sysop)
-{
-    bof_bbs_rule_t rule;
-
-    // Sysops read every board, as bof_bbs_can_read() lets them: not
-    // asked for each board of a list.
-    if (with_sysop && HasUserPerm(PERM_SYSOP))
-        return 1;
-    bof_person_t me = *list_person();
-
-    // An empty slot (a deleted board) passes, as it always did.
-    if (!bptr->brdname[0])
-        return 1;
-    if (!with_sysop)
-        me.bbs_perms &= ~PERM_SYSOP;
-    if (bof_bbs_can_read_at(&me, (int)(bptr - bcache) + 1, &rule) !=
-        BOF_OK) {
-        // Without the shortcut of sysops, PERM_SYSOP still counts
-        // for the level of the board, as HasUserPerm() does.
-        return !with_sysop && rule == BOF_BBS_RULE_LEVEL &&
-            HasUserPerm(bptr->level);
-    }
-    return rule == BOF_BBS_RULE_HIDDEN ? 2 : 1;
-}
-
-static int
-HasBoardPermNormally(boardheader_t *bptr)
-{
-    return board_perm(bptr, 0);
-}
-
+// Whether the user may read bptr: 0 (no), 1 (yes), or 2 (NBRD_BOARD) if only
+// as a hidden board that does not hide its posts (not as a friend of it),
+// which the lists treat apart.
 int
 HasBoardPerm(boardheader_t *bptr)
 {
-    return board_perm(bptr, 1);
+    // An empty slot (a deleted board) passes, as it always did.
+    if (!bptr->brdname[0])
+        return 1;
+
+    int access = board_access((int)(bptr - bcache) + 1);
+    return !(access & ACCESS_SEE) ? 0 : (access & ACCESS_SEE_HIDDEN) ? 2 : 1;
 }
 
 int
 BoardPermNeedsSysopOverride(boardheader_t *bptr)
 {
-    return HasUserPerm(PERM_SYSOP) && !HasBoardPermNormally(bptr);
+    return bptr->brdname[0] &&
+        (board_access((int)(bptr - bcache) + 1) & ACCESS_SEE_BY_ROLE);
 }
 
 // board configuration utilities
@@ -266,7 +218,7 @@ b_post_note(void)
     return FULLUPDATE;
 }
 
-#define MAX_POSTTYPES BOF_BBS_MAX_POST_TYPES
+#define MAX_POSTTYPES BOF_BBS_MAX_POST_TAGS
 
 typedef struct {
     boardheader_t *bp;
@@ -416,7 +368,7 @@ b_posttype_templates(boardheader_t *bp)
     memset(&cx, 0, sizeof(cx));
     cx.bp = bp;
 
-    bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
+    bof_bbs_post_tag_name_t types[BOF_BBS_MAX_POST_TAGS];
     int count = bbs_get_post_types(bp->brdname, types);
     for (int i = 0; i < count; i++) {
         STRLCPY(cx.categories[i], types[i]);
@@ -496,7 +448,7 @@ b_posttype(void)
 
             if (fp_new) {
                 while (fgets(buf, sizeof(buf), fp_in)) {
-                    bof_bbs_post_type_name_t cat;
+                    bof_bbs_post_tag_name_t cat;
                     if (bbs_post_type_name(buf, cat, sizeof(cat))) {
                         fprintf(fp_new, "%s\n", cat);
                         valid_count++;
@@ -1353,7 +1305,8 @@ bconfig_cmd_select(cmd_ctx_t *ctx) {
     assert(ctx->curr >= 0 && ctx->curr < (int)ARRAY_SIZE(bconfig_items));
     const BConfigItem *item = &bconfig_items[ctx->curr];
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
-    if (!psb_check_perm(item->perm)) {
+    if (((item->perm & PERM_BM) && !moderator_mode_holds()) ||
+        !psb_check_perm(item->perm)) {
         vmsg("您沒有修改此項設定的權限");
         return 0;
     }
@@ -1690,7 +1643,7 @@ b_quick_acl(int ent GCC_UNUSED, fileheader_t *fhdr GCC_UNUSED,
     if (!bp)
         return FULLUPDATE;
 
-    if (!CBRD_IS_BM() && !HasUserPerm(PERM_SYSOP))
+    if (!CBRD_IS_BM())
         return FULLUPDATE;
 
     char uid[IDLEN+2];
@@ -2516,20 +2469,10 @@ brdlist_cursor_clear(int y, PSB_CTX *ctx GCC_UNUSED)
 static void
 set_menu_group_op(const boardheader_t *bp)
 {
-    if (HasUserPerm(PERM_NOCITIZEN))
-        return;
-    if (!bp)
-        return;
+    const int runs = ACCESS_MODERATOR | ACCESS_GROUP_OP;
 
-    int bid = bp - bcache + 1;
-    int is_bm = 0;
-    if (bid > 0 && bid <= MAX_BOARD && is_board_moderator(bid)) {
-        is_bm = 1;
-    } else if (HasUserPerm(PERM_BOARDS)) {
-        is_bm = 1;
-    }
-
-    if (!is_bm)
+    if (!bp ||
+        ((board_access(bp - bcache + 1) & runs) != runs && !IS_BOARD_ADMIN()))
         return;
 
     currmode |= MODE_GROUP_OP;
@@ -2537,48 +2480,38 @@ set_menu_group_op(const boardheader_t *bp)
         currmode |= MODE_GROUP_LEAD;
 }
 
-/* Group trees are shallow, so walks up a gid chain give up after this many
- * steps in case of a gid cycle. */
-#define GROUP_DEPTH_MAX 64
-
 #define GROUP_MODES (MODE_GROUP_OP | MODE_GROUP_LEAD)
 
 /* Sysops and board admins are not limited to the groups they manage. */
 static int
 groupop_unlimited(void)
 {
-    return HasUserPerm(PERM_SYSOP | PERM_BOARDS);
+    return IS_BOARD_ADMIN();
 }
 
-/* The group modes that the groups on gid's chain (gid itself and the groups
- * above it) give the user by listing them as moderators, as
- * set_menu_group_op() does: MODE_GROUP_OP for any such group, and
- * MODE_GROUP_LEAD as well for one right under the class root. As there,
- * users with PERM_NOCITIZEN get none. gid may also be a board, which is then
- * checked against the groups it is in. gid 1 is the class root. */
-static int
-group_roles(int gid)
-{
-    int depth, roles = 0;
+// In case of a gid cycle.
+#define GROUP_DEPTH_MAX 64
 
-    if (HasUserPerm(PERM_NOCITIZEN))
-        return 0;
-    for (depth = 0; depth < GROUP_DEPTH_MAX && 1 < gid && gid <= MAX_BOARD;
+/* The group modes that group bid, or for any board the groups it is in, give
+ * the user by listing them as moderators: MODE_GROUP_OP for any such group, and
+ * MODE_GROUP_LEAD as well for one right under the class root. */
+static int
+group_roles(int bid)
+{
+    int gid = getbcache(bid)->gid;
+
+    // The groups that it is in may have changed, which it does not show.
+    for (int depth = 0; gid > 1 && gid <= MAX_BOARD && depth < GROUP_DEPTH_MAX;
          depth++) {
-        const boardheader_t *gh = getbcache(gid);
-        if (!GROUP_LISTS_BOARDS(gh)) {
-            // Above gid, only a group that lists its boards counts. A board
-            // or link there took the slot of a group deleted with boards in
-            // it (old records: free_board_slot() keeps such slots free now),
-            // and the boards of the hot board group are listed nowhere.
-            if (depth > 0)
-                break;
-        } else if (is_board_moderator(gid)) {
-            roles |= (gh->gid == 1) ? GROUP_MODES : MODE_GROUP_OP;
-        }
-        gid = gh->gid;
+        board_access(gid);
+        if (getbcache(gid)->gid == gid)
+            break;
+        gid = getbcache(gid)->gid;
     }
-    return roles;
+
+    const int access = board_access(bid);
+    return (access & ACCESS_GROUP_OP ? MODE_GROUP_OP : 0) |
+        (access & ACCESS_GROUP_LEAD ? MODE_GROUP_LEAD : 0);
 }
 
 /* The group modes that the groups above board or group bid give, not bid
@@ -2738,9 +2671,10 @@ list_groupop_now(cmd_ctx_t *ctx, int mode)
 int
 groupop_may_edit(int bid, int mode)
 {
-    if (groupop_unlimited())
-        return 1;
-    return (currmode & mode) && (group_roles_above(bid) & mode);
+    if (!groupop_unlimited() && !(currmode & mode))
+        return 0;
+    return user_can_now(mode == MODE_GROUP_LEAD ? BOF_CAN_REMOVE_COMMUNITY :
+                        BOF_CAN_ADD_MOD_TO_COMMUNITY, bid, NULL);
 }
 
 // Whether bh is right in BN_LOSTGROUP.
@@ -2758,7 +2692,7 @@ paste_taged_brds(int gid)
     fav_t *fav;
     int  bid, tmp, denied = 0, raised = 0, looped = 0;
 
-    if (gid <= 0  || ! (HasUserPerm(PERM_SYSOP) || CBRD_IS_GROUP_OP()) ||
+    if (gid <= 0 || !CBRD_IS_GROUP_OP() ||
         vans("貼上標記的看板?(y/N)")!='y') return 0;
     // The group of the list may be deleted by now.
     if (!group_exists(gid)) {
@@ -3679,6 +3613,10 @@ static const cmd_t board_fav_cmds[] = {
 static int
 board_reload_and_check_empty(char *keyword) {
     load_boards(keyword);
+    if (!board_access_ready()) {
+        vmsg(MSG_ACCESS_DOWN);
+        return IS_LISTING_BRD() ? -1 : 1;
+    }
     if (brdnum > 0)
         return 1;
 

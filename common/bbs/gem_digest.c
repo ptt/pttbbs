@@ -1,4 +1,4 @@
-// The board digest (看板文摘, bof/include/gem.h): the directory GEM_DIGEST_DIR of
+// The board digest (看板文摘, bof/include/gem_svc.h): the directory GEM_DIGEST_DIR of
 // the gem area of a board, kept by gem.svc.
 // A post is named there as on the board (M.*), so it is collected once.
 

@@ -11,7 +11,7 @@
 #include "mailbox_svc.h"
 #include "../../../../bof/tests/bof_test.h"
 #include "../../../../bof/tests/records.h"
-#include "../../../../bof/service/bof/bbs/shim.h"
+#include "../bbs/shim.h"
 
 int bof_test_failures;
 
@@ -100,6 +100,25 @@ __wrap_mailbox_create(const char *mailbox GCC_UNUSED,
 }
 
 // --------------------------------------------------------------------------
+// The rules, which are in Go: here they allow all, or nothing.
+
+void shim_use_verdicts(void);
+
+static void
+judge(const char *user, const char *board, const shim_key_t *post,
+      const char *to, int allowed)
+{
+    shim_facts_t facts;
+    shim_verdicts_t v;
+
+    shim_facts(user, board, post, to, &facts);
+    memset(&v, 0, sizeof(v));
+    if (!allowed)
+        memset(v.err, BOF_ERR_BBS_NOT_ALLOWED, sizeof(v.err));
+    shim_judge(&v, &v, SHIM_ROLE_STAFF);
+}
+
+// --------------------------------------------------------------------------
 // Mails
 
 static int
@@ -118,6 +137,7 @@ send_mail(const char *from, const char *to, int sent_today)
 
     memset(&stat_svc, 0, sizeof(stat_svc));
     stat_svc.sent = sent_today;
+    judge(from, NULL, NULL, to, 1);
     return shim_send_mail(from, "127.0.0.1", to, "hi", "(copy) hi", "text",
                           &out);
 }
@@ -174,6 +194,7 @@ test_mail_quota_failures(void)
     shim_mail_t out;
     memset(&stat_svc, 0, sizeof(stat_svc));
     stat_svc.down = 1;
+    judge("alice", NULL, NULL, "bob", 1);
     EXPECT_ERR(shim_send_mail("alice", "127.0.0.1", "bob", "hi", "", "text",
                               &out), "ok");
 }
@@ -200,6 +221,7 @@ test_mailbox_svc_title(void)
     memset(&stat_svc, 0, sizeof(stat_svc));
     strlcpy(title, chinese("", 60), sizeof(title));
     bof_mailbox_set(&bof_mailbox_svc, NULL);
+    judge("alice", NULL, NULL, "bob", 1);
     EXPECT_ERR(shim_send_mail("alice", "127.0.0.1", "bob", title, "", "text",
                               &out), "ok");
     bof_mailbox_set(&bof_mailbox_files, NULL);
@@ -233,6 +255,7 @@ expect_left(const char *title, const char *reason, const char *want)
 
     strlcpy(k.board, BOARD, sizeof(k.board));
     strlcpy(k.file, fh.bbs_post_file, sizeof(k.file));
+    judge("sysop", NULL, &k, NULL, 1);
     EXPECT_ERR(shim_remove_post("sysop", "127.0.0.1", &k, 1, 0, title, reason,
                                 &gone), "ok");
     fp = fopen(BDIR "/" FN_DIR, "r");
@@ -264,6 +287,41 @@ test_removed_title(void)
     expect_left("", chinese("", 60), want);
 }
 
+// Verdicts are good for the person and what they were about, once.
+static void
+test_verdicts(void)
+{
+    shim_mail_t out;
+    shim_board_t b;
+    shim_facts_t facts;
+    const shim_key_t none = { .board = BOARD, .file = "M.1.A.001" };
+
+    memset(&stat_svc, 0, sizeof(stat_svc));
+#define SEND(from, to) shim_send_mail(from, "127.0.0.1", to, "hi", "", "text", &out)
+    judge("alice", NULL, NULL, "bob", 0);
+    EXPECT_ERR(SEND("alice", "bob"), "bbs_not_allowed");
+    judge("alice", NULL, NULL, "bob", 1);
+    EXPECT_ERR(SEND("alice", "bob"), "ok");
+    EXPECT_ERR(SEND("alice", "host"), "bbs_not_allowed");
+    EXPECT_ERR(SEND("sysop", "bob"), "bbs_not_allowed");
+    shim_done();
+    EXPECT_ERR(SEND("alice", "bob"), "bbs_not_allowed");
+#undef SEND
+
+    judge("alice", BOARD, NULL, NULL, 1);
+    EXPECT_ERR(shim_board("alice", BOARD, &b), "ok");
+    EXPECT_INT(b.can_moderate, 1);
+    judge("alice", NULL, NULL, NULL, 1);
+    EXPECT_ERR(shim_board("alice", BOARD, &b), "bbs_not_allowed");
+
+    // What is not there is told by the call, not here.
+    shim_facts("nobody", "NoBoard", NULL, "nobody", &facts);
+    EXPECT(!facts.id && !facts.board && !facts.to_id);
+    shim_facts("alice", NULL, &none, NULL, &facts);
+    EXPECT(facts.board == 1 && !facts.has_post);
+    shim_done();
+}
+
 // --------------------------------------------------------------------------
 
 static void
@@ -287,6 +345,7 @@ setup(char *dir)
     strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
     SHM->Bnumber = 1;
 
+    shim_use_verdicts();
     bof_mailbox_set(&bof_mailbox_files, NULL);
     bof_accounts_set(&accounts_ops);
     person_svc_set_socket("/nonexistent/person.svc.sock");
@@ -310,6 +369,7 @@ main(void)
     RUN(test_mail_quota_failures);
     RUN(test_mailbox_svc_title);
     RUN(test_removed_title);
+    RUN(test_verdicts);
     free(SHM);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
     if (system(cmd) != 0)

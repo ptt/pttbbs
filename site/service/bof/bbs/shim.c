@@ -11,7 +11,14 @@
 int
 shim_open(void)
 {
+    shim_use_verdicts();
     return bof_gateway_open();
+}
+
+const char *
+shim_error_at(int i)
+{
+    return i < BOF_ERR_MAX ? bof_error_name((bof_error_t)i) : "";
 }
 
 const char *
@@ -49,13 +56,13 @@ shim_person_name(uint64_t id, char *name, size_t sz)
 static int
 readable(const bof_person_t *p, const bof_community_t *c)
 {
-    bof_bbs_rule_t rule = BOF_BBS_RULE_NONE;
+    bof_denial_t why = BOF_DENIED_NONE;
     int err;
 
     if (c->bbs_attr & (BRD_GROUPBOARD | BRD_SYMBOLIC))
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    err = bof_bbs_can_read(p, c, &rule);
-    return err == BOF_OK && rule != BOF_BBS_RULE_NONE ?
+    err = bof_person_can(p, BOF_CAN_SEE_COMMUNITY, c, &why);
+    return err == BOF_OK && why != BOF_DENIED_NONE ?
         BOF_ERR_COULDNT_FIND_COMMUNITY : err;
 }
 
@@ -67,7 +74,7 @@ shim_enter_site(shim_ctx_t *x, const char *user, const char *from)
     memset(x, 0, sizeof(*x));
     if (!*user)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    if ((err = bof_get_person(user, &x->person)) != BOF_OK)
+    if ((err = shim_get_person(user, &x->person)) != BOF_OK)
         return err;
     x->actor = (bof_actor_t){
         .person_id = x->person.id, .name = x->person.name, .from = from,
@@ -97,28 +104,17 @@ int
 shim_enter_key(shim_ctx_t *x, const char *user, const char *from,
                const shim_key_t *post, bof_post_ref_t *ref, bof_post_t *fh)
 {
-    static bof_post_key_t key;      // one call at a time
-    static bof_found_post_t found;
-    int err;
+    const shim_located_t *at = shim_locate(post);
+    int err = at->key_err;
 
-    memset(&found, 0, sizeof(found));
-    found.bbs_header = fh;
-    if (post->id) {
-        if ((err = bof_bbs_get_post_key(post->id, &key)) != BOF_OK)
-            return err;
-    } else {
-        if (!bof_bbs_valid_post_file(post->file))
-            return BOF_ERR_COULDNT_FIND_POST;
-        memset(&key, 0, sizeof(key));
-        strlcpy(key.community, post->board, sizeof(key.community));
-        strlcpy(key.bbs_post_file, post->file, sizeof(key.bbs_post_file));
-    }
-    if ((err = shim_enter(x, user, from, key.community)) != BOF_OK ||
-        (err = bof_bbs_find_post(&key, &found)) != BOF_OK)
+    if (err != BOF_OK ||
+        (err = shim_enter(x, user, from, at->key.community)) != BOF_OK ||
+        (err = at->find_err) != BOF_OK)
         return err;
+    *fh = at->fh;
     *ref = (bof_post_ref_t){
-        .community = key.community, .bbs_dir = found.bbs_dir,
-        .bbs_index = found.bbs_index, .bbs_header = fh,
+        .community = at->key.community, .bbs_dir = at->found.bbs_dir,
+        .bbs_index = at->found.bbs_index, .bbs_header = fh,
     };
     return BOF_OK;
 }
@@ -143,7 +139,7 @@ shim_board(const char *user, const char *board, shim_board_t *out)
         return err;
     out->id = x.board.bbs_board_id;
     strlcpy(out->name, x.board.name, sizeof(out->name));
-    out->can_moderate = bof_bbs_may_moderate(&x.person, &x.board);
+    out->can_moderate = shim_can(&x, BOF_CAN_MODERATE_COMMUNITY) == BOF_OK;
     out->petition = !!(x.board.bbs_attr & BRD_PETITION);
     // As the header keeps them: by tens, and from 255 down (0: any).
     out->petition_min_logins = x.board.bbs_petition_limit_logins * 10;

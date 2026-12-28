@@ -5,7 +5,7 @@
  * (db/person.db/legacy_slots.pruned, "slot userid reason" lines), so their
  * IDs and emails are free; their homes and what the services keep of them
  * stay until this runs. Each home moves to purged/home/<userid>.pruned and
- * goes through bof_bbs_purge_person() as a deleted account's (mail folder
+ * goes through bof_purge_person() as a deleted account's (mail folder
  * and mails written there, read marks dropped). A name taken again since
  * is skipped: its registration cleaned up already.
  *
@@ -50,8 +50,8 @@ purge_one(const char *userid, int write_mode, int verbose)
                 strerror(errno));
         return -1;
     }
-    bof_bbs_purge_person_t req = { .name = userid, .bbs_home = dst };
-    if (bof_bbs_purge_person(NULL, &req) != BOF_OK) {
+    bof_purge_person_t req = { .name = userid, .bbs_home = dst };
+    if (bof_purge_person(NULL, &req) != BOF_OK) {
         fprintf(stderr, "Error: %s: services (see usies)\n", userid);
         return -1;
     }

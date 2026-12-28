@@ -527,31 +527,13 @@ modlog_role(const char *bname, bool anonymous)
     return "管理人員";
 }
 
-bof_person_t
-mbbsd_person(void)
-{
-    bof_person_t p = { 0 };
-    p.id = (bof_person_id_t)cuser.person_id;
-    STRLCPY(p.name, cuser.userid);
-    bbs_text_to_bof(cuser.nickname, p.display_name, sizeof(p.display_name));
-    p.published = cuser.firstlogin ? (int64_t)time4_to_time(cuser.firstlogin) : 0;
-    p.admin = HasUserPerm(PERM_SYSOP);
-    p.bbs_local_user = mbbsd_user_actor().bbs_local_user;
-    p.bbs_perms = cuser.userlevel;
-    p.bbs_numlogindays = cuser.numlogindays;
-    p.bbs_numposts = cuser.numposts;
-    p.bbs_badpost = cuser.badpost;
-    p.show_nsfw = cuser.over_18;
-    return p;
-}
-
 bof_actor_t
 mbbsd_user_actor(void)
 {
     bof_actor_t actor = { .person_id = (bof_person_id_t)cuser.person_id,
                           .name = cuser.userid, .from = fromhost };
     if (usernum > 0)
-        actor.bbs_local_user = bof_bbs_local_user(usernum, cuser.firstlogin);
+        actor.bbs_local_user = bof_bbs_local_person(usernum, cuser.firstlogin);
     return actor;
 }
 

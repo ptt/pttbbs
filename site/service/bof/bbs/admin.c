@@ -42,10 +42,11 @@ enter_accounts(const char *user, const char *from, const char *person,
 
     if (!*user)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    if ((err = bof_get_person(user, p)) != BOF_OK)
+    if ((err = shim_get_person(user, p)) != BOF_OK)
         return err;
-    if (!(p->bbs_perms & (PERM_SYSOP | PERM_ACCOUNTS)))
-        return BOF_ERR_NOT_AN_ADMIN;
+    if ((err = bof_person_can(p, BOF_CAN_ADMINISTER_PERSON, NULL, NULL)) !=
+        BOF_OK)
+        return err;
     *actor = (bof_actor_t){
         .person_id = p->id, .name = p->name, .from = from,
         .bbs_local_user = p->bbs_local_user, .bbs_person = p,
@@ -72,10 +73,10 @@ shim_set_perms(const char *user, const char *from, const char *person,
         return err;
     snprintf(why, sizeof(why), "%s: %s", p.name, reason);
     bof_bbs_set_perms_t req = {
-        .person.bbs_local_user = bof_bbs_local_user(uid, (uint32_t)u.published_at),
+        .person.bbs_local_user = bof_bbs_local_person(uid, (uint32_t)u.published_at),
         .set = set, .clear = clear, .reason = why,
     };
-    if ((err = bof_bbs_set_perms(&actor, &req, after)) != BOF_OK)
+    if ((err = bof_site_set_perms(&actor, &req, after)) != BOF_OK)
         return err;
     *id = (uint64_t)uid;
     if (*after == u.bbs_perms)
@@ -145,8 +146,8 @@ shim_purge_person(const char *user, const char *from, const char *person,
     post_security(user, from, title, body);
     // By the BBS: libbof lets only admins of boards do it.
     actor.bbs_person = NULL;
-    bof_bbs_purge_person_t req = { .name = u.name, .bbs_person = uid };
-    return bof_bbs_purge_person(&actor, &req);
+    bof_purge_person_t req = { .name = u.name, .bbs_person = uid };
+    return bof_purge_person(&actor, &req);
 }
 
 int
@@ -160,9 +161,8 @@ shim_remove_board(const char *user, const char *from, const char *board,
 
     if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
         return err;
-    if (!(x.person.bbs_perms & (PERM_SYSOP | PERM_BOARDS)) &&
-        !(bof_bbs_group_roles(&x.person, &x.board) & BOF_BBS_GROUP_LEAD))
-        return BOF_ERR_NOT_AN_ADMIN;
+    if ((err = shim_can(&x, BOF_CAN_REMOVE_COMMUNITY)) != BOF_OK)
+        return err;
     bid = x.board.bbs_board_id;
     // Boards still in it would be in no group.
     if (x.board.bbs_attr & BRD_GROUPBOARD)

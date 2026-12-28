@@ -13,7 +13,7 @@
 #endif
 
 int
-bof_bbs_registration_open(void)
+bof_registration_open(void)
 {
     char *mode;
     int open;
@@ -74,16 +74,16 @@ clear_old_home(const bof_actor_t *actor, const char *name, int person_id)
 
     if (bof_site_purge_person_files(name, old, sizeof(old)) != 0) {
         bof_bbs_set_registration_t lock = {
-            .person = { .id = person_id }, .perm_clear = PERM_BASIC,
+            .person = { .id = person_id }, .action = BOF_PERSON_BAN,
         };
         bof_bbs_set_registration(actor, &lock, NULL);
         return BOF_ERR_COULDNT_UPDATE_USER;
     }
-    bof_bbs_purge_person_t req = {
+    bof_purge_person_t req = {
         .name = name, .bbs_person = person_find(name, NULL),
         .bbs_home = *old ? old : NULL,
     };
-    bof_bbs_purge_person(actor, &req);
+    bof_purge_person(actor, &req);
     return BOF_OK;
 }
 
@@ -97,7 +97,7 @@ bof_bbs_create_account(const bof_actor_t *actor, const bof_bbs_account_t *a,
     int id = 0, open;
 
     *approved = 0;
-    if ((open = bof_bbs_registration_open()) <= 0)
+    if ((open = bof_registration_open()) <= 0)
         return open < 0 ? BOF_ERR_UNKNOWN : BOF_ERR_BBS_NOT_ALLOWED;
     if ((err = bof_bbs_check_new_name(a->name, NULL)) != BOF_OK ||
         (err = bof_bbs_register(actor, a, ip, &id)) != BOF_OK)
@@ -130,7 +130,7 @@ bof_bbs_create_account(const bof_actor_t *actor, const bof_bbs_account_t *a,
         .set = BOF_BBS_REG_EMAIL | BOF_BBS_REG_EMAIL_VERIFIED |
             BOF_BBS_REG_JUSTIFY,
         .email = a->email, .justify = justify,
-        .perm_set = PERM_ACCEPTED | PERM_POST,
+        .action = BOF_PERSON_APPROVE_REGISTRATION_APPLICATION,
     };
     // The account is there without it, to be approved later.
     *approved = bof_bbs_set_registration(actor, &reg, NULL) == BOF_OK ? 1 : -1;

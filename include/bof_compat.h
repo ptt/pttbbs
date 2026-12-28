@@ -10,7 +10,7 @@
  *
  * The actor's name and from are taken in MB too; its bbs_role must be
  * UTF-8 already (mbbsd_actor()). Records (bof_post_t, ...) are converted by
- * bof_convert.h. Calls of bof without texts are called as they are.
+ * site_convert.h. Calls of bof without texts are called as they are.
  */
 
 #ifndef INCLUDE_BOF_COMPAT_H
@@ -82,8 +82,8 @@ bof_error_t bbs_get_comment_revisions(
     const bof_get_comment_revisions_t *req,
     bof_get_comment_revisions_response_t *out);
 bof_error_t bbs_list_post_revisions(
-    const bof_bbs_list_post_revisions_t *req,
-    bof_bbs_list_post_revisions_response_t *out);
+    const bof_list_post_revisions_t *req,
+    bof_list_post_revisions_response_t *out);
 /* The room for what is typed, in the columns of the program. */
 int bbs_comment_width(const char *author_shown, int show_from);
 void bbs_format_comment(char *buf, size_t sz, int vote,
@@ -105,7 +105,7 @@ const bof_bbs_setting_t *bbs_get_setting(uint32_t attr);
 char *bbs_petition_limits(const bof_community_t *community, char *buf,
                           size_t sz);
 int bbs_post_type_name(const char *line, char *out, size_t sz);
-int bbs_get_post_types(const char *community, bof_bbs_post_type_name_t *out);
+int bbs_get_post_types(const char *community, bof_bbs_post_tag_name_t *out);
 
 /* Accounts. */
 bof_error_t bbs_set_perms(const bof_actor_t *actor,

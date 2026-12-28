@@ -481,7 +481,7 @@ func init() {
 				})
 			})
 		}},
-		// The bits (PERM_*) to "set" and "clear" at once.
+		// The bits of the permissions to "set" and "clear" at once.
 		protocol.CmdPerms: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
 			id, set, clr := r.ID("id"), r.U32("set"), r.U32("clear")
 			return checked(r, func() (svcmsg.Msg, error) {

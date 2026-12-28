@@ -597,7 +597,7 @@ Parents come before what is below them.
 
 mbbsd shows the gem areas with `mbbsd/gem.c` (the menus, keys and prompts of
 the old `announce.c`, which read and wrote `man/` and is gone) through the
-client in `bof/client/gem.c` (`bof/include/gem.h`); `shmctl init` starts
+client in `bof/client/gem.c` (`bof/include/gem_svc.h`); `shmctl init` starts
 `gem.svc`. Directories are still named by the paths of `man/`, which
 `gem_path_parse()` maps to a root and a path, so the callers of `a_menu()` did
 not change. Articles are read and edited through a file in `tmp/<pid>/gem/`.
@@ -646,7 +646,7 @@ Text is UTF-8, as gem.svc keeps it and as with the other services; only
 renders (`BBS_RENDER_GEMS`, `BBS_GET_GEM_INDEX`, `BBS_GET_CACHED_GEM`) are in
 the BBS encodings. Text that is not UTF-8 is refused with
 `bbs_invalid_encoding`. The C client (`bof/client/gem.c`) converts what mbbsd
-has and gives it `gem_entry_t` (`bof/include/gem.h`) in the BBS encodings.
+has and gives it `gem_entry_t` (`bof/include/gem_svc.h`) in the BBS encodings.
 
 An entry is replied as these fields, those that are empty or 0 left out; a
 list repeats them, each entry beginning with its `kind`:

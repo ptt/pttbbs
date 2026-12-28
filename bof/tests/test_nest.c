@@ -615,7 +615,7 @@ test_list_post_likes(void)
     EXPECT_INT(res.count, 2);
     EXPECT_STR(likes[0].creator, "alice");
     EXPECT_STR(likes[0].bbs_from, "");
-    user.bbs_perms = PERM_SYSOP;
+    user.admin = 1;
     EXPECT_OK(bof_list_post_likes(&person, &req, &res));
     EXPECT_STR(likes[0].bbs_from, "10.0.0.1");
 
@@ -1208,20 +1208,20 @@ test_ids_and_revisions(void)
           "name=old title", "bbs_revision=5", "edited_at=1700000100",
           "editor_name=bob");
     reply("BBS_GET_POST_REVISION", "OK", "bbs_revision=5");
-    EXPECT_OK(bof_bbs_get_post_revisions(&post, &revs));
+    EXPECT_OK(bof_get_post_revisions(&post, &revs));
     EXPECT_INT(revs, 2);
     forget();
-    EXPECT_OK(bof_bbs_get_post_revision_file(&post, 2, path, sizeof(path)));
+    EXPECT_OK(bof_get_post_revision_file(&post, 2, path, sizeof(path)));
     EXPECT(received("BBS_GET_POST_REVISION", POST("M.700.A.AAA"),
                     "bbs_revision=5"));
     EXPECT(received_key("BBS_GET_POST_REVISION", "path"));
-    EXPECT_INT(bof_bbs_get_post_revision_file(&post, 3, path, sizeof(path)),
+    EXPECT_INT(bof_get_post_revision_file(&post, 3, path, sizeof(path)),
                BOF_ERR_COULDNT_FIND_POST);
     // Who saved them and when.
     bof_bbs_post_revision_t info[4];
-    bof_bbs_list_post_revisions_t lreq = { .post = post, .limit = 4 };
-    bof_bbs_list_post_revisions_response_t lres = { .revisions = info };
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    bof_list_post_revisions_t lreq = { .post = post, .limit = 4 };
+    bof_list_post_revisions_response_t lres = { .revisions = info };
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.bbs_total, 2);
     EXPECT_INT(lres.count, 2);
     EXPECT_INT(info[1].number, 2);
@@ -1229,12 +1229,12 @@ test_ids_and_revisions(void)
     EXPECT_STR(info[1].editor, "bob");
     EXPECT_STR(info[0].name, "old title");
     lreq.start = 1;
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.count, 1);
     EXPECT_STR(info[0].editor, "bob");
     // None there: the time capsule of the files (none either).
     reply("BBS_GET_POST_REVISIONS", "OK");
-    EXPECT_OK(bof_bbs_get_post_revisions(&post, &revs));
+    EXPECT_OK(bof_get_post_revisions(&post, &revs));
     EXPECT_INT(revs, 0);
 }
 
@@ -1979,8 +1979,8 @@ test_merged_revisions(void)
         .bbs_header = &fh,
     };
     bof_bbs_post_revision_t info[4];
-    bof_bbs_list_post_revisions_t lreq = { .post = post, .limit = 4 };
-    bof_bbs_list_post_revisions_response_t lres = { .revisions = info };
+    bof_list_post_revisions_t lreq = { .post = post, .limit = 4 };
+    bof_list_post_revisions_response_t lres = { .revisions = info };
     char path[PATHLEN];
     int revs = 0;
 
@@ -1992,18 +1992,18 @@ test_merged_revisions(void)
           "OK", "bbs_revision=3", "edited_at=1700000000", "editor_name=alice",
           "bbs_revision=5", "edited_at=1700000100", "editor_name=bob");
     reply("BBS_GET_POST_REVISION", "OK", "bbs_revision=5");
-    EXPECT_OK(bof_bbs_get_post_revisions(&post, &revs));
+    EXPECT_OK(bof_get_post_revisions(&post, &revs));
     EXPECT_INT(revs, 3);
-    EXPECT_OK(bof_bbs_get_post_revision_file(&post, 1, path, sizeof(path)));
+    EXPECT_OK(bof_get_post_revision_file(&post, 1, path, sizeof(path)));
     EXPECT(strstr(slurp(path), "the content of M.560.A.AAA") != NULL);
     forget();
-    EXPECT_OK(bof_bbs_get_post_revision_file(&post, 3, path, sizeof(path)));
+    EXPECT_OK(bof_get_post_revision_file(&post, 3, path, sizeof(path)));
     EXPECT(received("BBS_GET_POST_REVISION", POST("M.560.A.AAA"),
                     "bbs_revision=5"));
     EXPECT(received_key("BBS_GET_POST_REVISION", "path"));
-    EXPECT_INT(bof_bbs_get_post_revision_file(&post, 4, path, sizeof(path)),
+    EXPECT_INT(bof_get_post_revision_file(&post, 4, path, sizeof(path)),
                BOF_ERR_COULDNT_FIND_POST);
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.bbs_total, 3);
     EXPECT_INT(lres.count, 3);
     EXPECT_INT(info[0].number, 1);
@@ -2012,7 +2012,7 @@ test_merged_revisions(void)
     EXPECT_INT(info[2].number, 3);
     EXPECT_STR(info[2].editor, "bob");
     lreq.start = 2;
-    EXPECT_OK(bof_bbs_list_post_revisions(&lreq, &lres));
+    EXPECT_OK(bof_list_post_revisions(&lreq, &lres));
     EXPECT_INT(lres.count, 1);
     EXPECT_INT(info[0].number, 3);
 }

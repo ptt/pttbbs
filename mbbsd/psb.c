@@ -284,6 +284,8 @@ bool
 psb_check_perm(int perm) {
     if (!perm)
         return true;
+    if (PERM_IS_CAN(perm))
+        return user_may(PERM_CAN_WHAT(perm));
     if ((perm & PERM_BM) && CBRD_IS_BM())
         return true;
     if ((perm & PERM_GROUP_OP) && CBRD_IS_GROUP_OP())
@@ -1247,6 +1249,9 @@ cmd_dispatch_single_layer(const cmd_layer_t *layer, cmd_ctx_t *ctx,
         if (!cmd->func || !psb_check_perm(cmd->permission) ||
             (cmd->need_item && ctx->total <= 0))
             continue;
+        if ((cmd->permission & PERM_BM) && !PERM_IS_CAN(cmd->permission) &&
+            !moderator_mode_holds())
+            return 0;
         int ret = cmd->func(ctx);
         if (ret == PSB_NA)
             continue;
@@ -1953,7 +1958,7 @@ tc_revisions(const char *community, const char *dir, const fileheader_t *fh)
     };
     int n = 0;
 
-    return bof_bbs_get_post_revisions(&ref, &n) == BOF_OK ? n : 0;
+    return bof_get_post_revisions(&ref, &n) == BOF_OK ? n : 0;
 }
 
 // The file of version rev (0: the current one) of fh in dir, as above.
@@ -1966,7 +1971,7 @@ tc_revision_file(const char *community, const char *dir,
         .community = community, .bbs_dir = dir, .bbs_header = BOF_POST(fh),
     };
 
-    if ((rev ? bof_bbs_get_post_revision_file(&ref, rev, fname, sz) :
+    if ((rev ? bof_get_post_revision_file(&ref, rev, fname, sz) :
                bof_bbs_get_post_file(&ref, fname, sz)) == BOF_OK)
         return;
     // Not there (e.g. an expired revision): by its name, so it shows as
@@ -2190,13 +2195,13 @@ psb_view_edit_history(const char *community, const char *dir,
     if (maxrev > pvehctx.rev_base &&
         (pvehctx.revs = calloc(maxrev - pvehctx.rev_base,
                                sizeof(*pvehctx.revs)))) {
-        bof_bbs_list_post_revisions_t req = {
+        bof_list_post_revisions_t req = {
             .post = {
                 .community = community, .bbs_dir = dir, .bbs_header = BOF_POST(fh),
             },
             .start = pvehctx.rev_base, .limit = maxrev - pvehctx.rev_base,
         };
-        bof_bbs_list_post_revisions_response_t res = {
+        bof_list_post_revisions_response_t res = {
             .revisions = pvehctx.revs,
         };
         if (bbs_list_post_revisions(&req, &res) == BOF_OK)
@@ -2966,17 +2971,23 @@ pvcm_allowed(const char *board, const fileheader_t *fh)
     if (CBRD_IS_BM())
         return true;
     // Where they could not comment, by the rules bof keeps.
-    bof_person_t me = mbbsd_person();
-    bof_community_t c;
-    bof_bbs_rule_t rule = BOF_BBS_RULE_NONE;
-    if (!bp || bof_get_community(bp->brdname, &c) != BOF_OK ||
-        bof_bbs_can_comment(&me, &c, BOF_POST(fh), &rule) == BOF_OK)
+    bof_denial_t why = BOF_DENIED_NONE;
+    if (!bp)
         return true;
-    switch (rule) {
-    case BOF_BBS_RULE_NO_COMMENTS:
+    switch (user_can(BOF_CAN_CREATE_COMMENT, bid, fh, &why)) {
+    case BOF_OK:
+        return true;
+    case BOF_ERR_BBS_BOF_UNAVAILABLE:
+        vmsg(MSG_ACCESS_DOWN);
+        return false;
+    default:
+        break;
+    }
+    switch (why) {
+    case BOF_DENIED_NO_COMMENTS:
         vmsg("抱歉, 禁止" COMMENT_STR);
         break;
-    case BOF_BBS_RULE_DELETED:
+    case BOF_DENIED_DELETED:
         vmsg("本文已刪除");
         break;
     default:
@@ -3945,17 +3956,17 @@ pvrq_reported_version(const char *board, const char *dir,
 
     memset(&fh, 0, sizeof(fh));
     strlcpy(fh.filename, r->bbs_post_file, sizeof(fh.filename));
-    bof_bbs_list_post_revisions_t req = {
+    bof_list_post_revisions_t req = {
         .post = { .community = board, .bbs_dir = dir, .bbs_header = BOF_POST(&fh )},
         .limit = 64,
     };
-    bof_bbs_list_post_revisions_response_t res = { .revisions = revs };
+    bof_list_post_revisions_response_t res = { .revisions = revs };
     for (;;) {
         if (bbs_list_post_revisions(&req, &res) != BOF_OK)
             return -1;
         for (int k = 0; k < res.count; k++)
             if (revs[k].edited_at > r->published)
-                return bof_bbs_get_post_revision_file(
+                return bof_get_post_revision_file(
                     &req.post, revs[k].number, path, sz) == BOF_OK ? 1 : -1;
         req.start += res.count;
         if (res.count <= 0 || req.start >= res.bbs_total)
@@ -4389,7 +4400,7 @@ psb_reports(const char *board) {
 // site here, out of any board.
 int
 psb_site_reports(void) {
-    if (!HasUserPerm(PERM_SYSOP | PERM_POLICE | PERM_POLICE_MAN))
+    if (!user_can_now(BOF_CAN_LIST_REPORTS, 0, NULL))
         return DONOTHING;
     return pvrq_main(NULL);
 }

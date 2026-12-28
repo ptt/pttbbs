@@ -1,5 +1,5 @@
 /*
- * bof_perm.h - sets of the permissions of accounts (PERM_*, bbs_const.h), and
+ * site_perm.h - sets of the permissions of accounts (PERM_*, bbs_const.h), and
  * roles.
  * From the headers of pttbbs, see its LICENSE.
  */

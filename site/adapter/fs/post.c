@@ -503,8 +503,8 @@ bof_fs_get_post_revision_file(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
 
 bof_error_t
 bof_fs_list_post_revisions(void *ctx GCC_UNUSED,
-                           const bof_bbs_list_post_revisions_t *req,
-                           bof_bbs_list_post_revisions_response_t *out)
+                           const bof_list_post_revisions_t *req,
+                           bof_list_post_revisions_response_t *out)
 {
     char base[PATHLEN], path[PATHLEN];
     int total;

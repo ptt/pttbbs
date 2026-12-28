@@ -225,7 +225,7 @@ static uint64_t
 nest_local_user(uint64_t v)
 {
     if (v & NEST_PERSON_TAG)
-        return bof_bbs_local_user((int)(uint32_t)v, 0);
+        return bof_bbs_local_person((int)(uint32_t)v, 0);
     return 0;
 }
 
@@ -2364,8 +2364,8 @@ nest_get_post_revision_file(void *ctx GCC_UNUSED, const bof_post_ref_t *post,
 
 static bof_error_t
 nest_list_post_revisions(void *ctx GCC_UNUSED,
-                       const bof_bbs_list_post_revisions_t *req,
-                       bof_bbs_list_post_revisions_response_t *out)
+                       const bof_list_post_revisions_t *req,
+                       bof_list_post_revisions_response_t *out)
 {
     int old = capsule_revisions(&req->post), number = old, n;
     svcmsg_t r, item;

@@ -1,5 +1,5 @@
 /*
- * pollsvc.h - the client of poll.svc (bof/service/poll), which keeps the board
+ * poll_svc.h - the client of poll.svc (bof/service/poll), which keeps the board
  * polls. See bof/service/poll/daemon/server.go for the protocol.
  *
  * Strings are in the encoding of mbbsd (titles, options, IPs) or of the

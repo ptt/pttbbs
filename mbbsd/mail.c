@@ -1166,11 +1166,7 @@ mail_muser(userec_t muser, const char *title, const char *filename)
 bool
 HasSendMailUserPerm(void)
 {
-    if (!HasBasicUserPerm(PERM_ACCEPTED))
-	return false;
-    if (IS_ENABLED(CONFIG_VIOLATELAW_NOMAIL) && HasUserPerm(PERM_VIOLATELAW))
-	return false;
-    return time4_days_elapsed(now, cuser.firstlogin) >= MAIL_MIN_ACCOUNT_DAYS;
+    return user_can_now(BOF_CAN_CREATE_PRIVATE_MESSAGE, 0, NULL);
 }
 
 int
@@ -2668,8 +2664,8 @@ mail_cite(int ent GCC_UNUSED, fileheader_t * fhdr, const char *direct GCC_UNUSED
 	    setutmpmode(ANNOUNCE);
             // TODO what's the backup_path here?
 	    a_menu(xboard, fpath,
-		   HasUserPerm(PERM_BOARDS) ? 2 :
-		   (!HasUserPerm(PERM_NOCITIZEN) && is_board_moderator(bid)) ? 1 : 0,
+		   IS_BOARD_ADMIN() ? 2 :
+		   user_can_now(BOF_CAN_MODERATE_COMMUNITY, bid, NULL) ? 1 : 0,
 		   bid, NULL, backup_path);
 	} else {
 	    mail_man();

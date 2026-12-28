@@ -23,6 +23,10 @@ screens or the protocol. `mbbsd` calls it through
   Passing them through here would only copy and encode them once more, and
   wait for the lock below. Whether someone may do one of the writes here
   (`BBS_CHECK_PETITION`) is not a read in this sense, but is not for lists.
+- **The rules**, for whoever cannot link `site/policy` (mbbsd, `util/`):
+  whether a person may do something (`BBS_CHECK_ABILITIES`), and what a person
+  is to every board at once (`BBS_GET_COMMUNITY_ACCESS`, for lists). Programs
+  in Go link the package, and do not ask here. These do not wait for the lock.
 - **One lock.** Calls into libbof hold it, as it is not thread-safe, which
   takes some 400 comments or votes a second here: enough for the web, but
   what is asked for each page does not belong here. mbbsd comments by itself.
@@ -40,9 +44,13 @@ pinning, locking and marking posts, reports, mails.
 | Directory | What |
 |---|---|
 | `flow/` | The flows, a file each, on interfaces: tested without a BBS |
-| `bbs/` | The BBS for them, through libbof (cgo) |
+| `../../../site/service/bof/bbs/` | The BBS for them, through libbof (cgo): of the site, which hands it to the flows |
 | `rpc/` | The commands, a file for each flow. The protocol is that of `bof/lib/svcrpc` (`bof/include/svcmsg.h` in C) |
-| `cmd/bof.ctl/` | `bof.ctl`: ping, status, restart, stop |
+| `../../../site/service/bof/cmd/bof.ctl/` | `bof.ctl`: ping, status, restart, stop |
+
+The rules are not in libbof: the site gives them to the flows, asks them before
+each call into libbof, and leaves the verdicts there for the call
+(`bbs/judge.go`). What libbof asks that was not judged is denied.
 
 A flow checks who asks, does its steps, and takes back the first ones if a
 later one fails. What cannot be taken back (a poll that people may see) is

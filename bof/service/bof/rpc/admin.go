@@ -13,7 +13,7 @@ import (
 
 func init() {
 	register(map[string]command{
-		// The permissions (PERM_*) to set and clear, for a reason. The reply
+		// The permissions (bits of the site) to set and clear, for a reason. The reply
 		// has the person_id and what the permissions (bbs_perms) are then.
 		protocol.CmdBBSSetPerms: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
 			set, clear := r.Int("set"), r.Int("clear")
