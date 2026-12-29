@@ -50,7 +50,7 @@ rdmk_board_size(const rdmk_board_t *b)
 // readmark.svc in the process: the boards of each person, merged on SAVE.
 #define FAKE_MAX 8
 static struct {
-    char id[IDLEN + 1];
+    char id[BOF_PERSON_NAME_SIZE];
     rdmk_time_t pub;
     rdmk_set_t marks;
 } fake_kept[FAKE_MAX];
@@ -112,55 +112,76 @@ fake_saved(const char *id)
     return i >= 0 && fake_kept[i].marks.n > 0;
 }
 
-static int
-fake_svc(const char *hdr, const char *payload, size_t len, rdmk_buf_t *resp,
-         int timeout)
+// A message as it is after it was sent: its fields split. m becomes empty.
+static svcmsg_t
+svcmsg_received(svcmsg_t *m)
 {
-    char cmd[32] = "", id[IDLEN + 1] = "", a1[16] = "", a2[16] = "", h[32];
-    rdmk_time_t pub;
+    svcmsg_t r = *m;
+    char *p = r.buf, *end = p + r.len;
+
+    memset(m, 0, sizeof(*m));
+    while (p < end) {
+        char *nl = strchr(p, '\n'), *sp = strchr(p, ' ');
+        size_t n = strtoul(sp + 1, NULL, 10);
+        *sp = *nl = nl[1 + n] = '\0';
+        p = nl + 1 + n + 1;
+    }
+    return r;
+}
+
+static int
+fake_svc(const char *cmd, svcmsg_t *req, svcmsg_t *resp, int timeout)
+{
+    char id[BOF_PERSON_NAME_SIZE], to[BOF_PERSON_NAME_SIZE];
+    const char *v, *marks;
+    size_t len = 0;
     rdmk_buf_t o = { 0 };
     rdmk_set_t *s, got = { 0 };
     rdmk_board_t *b;
-    const char *err = NULL;
+    int i, err = 0;
 
     (void)timeout;
     memset(resp, 0, sizeof(*resp));
-    sscanf(hdr, "%31s %12s %15s %15s", cmd, id, a1, a2);
-    pub = (rdmk_time_t)strtoul(a1, NULL, 10);
-    if (strcmp(cmd, "UNREAD_BOARDS") == 0) {
+    // Split, as what comes from the socket.
+    svcmsg_t m = svcmsg_received(req);
+    v = svcmsg_get(&m, "name", NULL);
+    strlcpy(id, v ? v : "", sizeof(id));
+    v = svcmsg_get(&m, "new_name", NULL);
+    strlcpy(to, v ? v : "", sizeof(to));
+    rdmk_time_t pub = (rdmk_time_t)svcmsg_get_int(&m, "published_at", 0);
+
+    if (strcmp(cmd, "BBS_GET_UNREAD_BOARDS") == 0) {
         fake_person(id, pub, 0);
-        rdmk_put32(&o, 0);  // t0, and no boards
-        rdmk_put32(&o, 0);
-    } else if (strcmp(cmd, "LOAD_BOARD") == 0) {
+    } else if (strcmp(cmd, "BBS_GET_BOARD_READ_MARKS") == 0) {
         s = fake_person(id, pub, 0);
-        if (s && (b = rdmk_find_in(s, (uint32_t)strtoul(a2, NULL, 10), NULL)))
+        if (s && (b = rdmk_find_in(s, (uint32_t)svcmsg_get_int(&m, "bbs_board_id", 0), NULL)))
             rdmk_put_board(&o, b);
-    } else if (strcmp(cmd, "SAVE") == 0) {
-        if (!(s = fake_person(id, pub, 1)) ||
-            rdmk_decode_into(&got, payload, len) < 0)
-            err = "couldnt_save";
-        for (int i = 0; s && i < got.n; i++)
+        svcmsg_add(resp, "marks", o.p, o.len);
+    } else if (strcmp(cmd, "BBS_SAVE_READ_MARKS") == 0) {
+        marks = svcmsg_get(&m, "marks", &len);
+        if (!marks || !(s = fake_person(id, pub, 1)) ||
+            rdmk_decode_into(&got, marks, len) < 0)
+            err = 1;
+        for (i = 0; !err && i < got.n; i++)
             if ((b = rdmk_get_in(s, got.v[i].bid)))
                 rdmk_board_merge(b, &got.v[i]);
         rdmk_set_free(&got);
-    } else if (strcmp(cmd, "DELETE") == 0) {
+    } else if (strcmp(cmd, "BBS_DELETE_READ_MARKS") == 0) {
         fake_drop(id);
-    } else if (strcmp(cmd, "RENAME") == 0) {
-        int i;
-        fake_drop(a1);
+    } else if (strcmp(cmd, "BBS_RENAME_READ_MARKS") == 0) {
+        fake_drop(to);
         if ((i = fake_find(id)) >= 0)
-            strlcpy(fake_kept[i].id, a1, sizeof(fake_kept[i].id));
+            strlcpy(fake_kept[i].id, to, sizeof(fake_kept[i].id));
     } else {
-        err = "bad_request";
+        err = 1;
     }
-    if (err)
-        snprintf(h, sizeof(h), "ERR %s\n", err);
-    else
-        snprintf(h, sizeof(h), "OK %zu\n", o.len);
-    rdmk_put(resp, h, strlen(h));
-    if (!err && o.len)
-        rdmk_put(resp, o.p, o.len);
     free(o.p);
+    svcmsg_free(&m);
+    if (err) {
+        svcmsg_free(resp);
+        return 1;
+    }
+    *resp = svcmsg_received(resp);
     return 0;
 }
 
@@ -730,7 +751,7 @@ slow_svc(const char *path, int delay_ms)
                 _exit(0);
             usleep(delay_ms * 1000);
             (void)!read(c, buf, sizeof(buf));
-            (void)!write(c, "ERR slow\n", 9);
+            (void)!write(c, "ERR 13\nerror 4\nslow\n", 20);
             close(c);
         }
     }
@@ -844,9 +865,10 @@ test_svc_person(void)
         got[fread(got, 1, sizeof(got) - 1, fp)] = 0;
         fclose(fp);
     }
-    EXPECT_STR(got, "DELETE gone\nRENAME old new\n");
+    EXPECT_STR(got, "BBS_DELETE_READ_MARKS 12\nname 4\ngone\n"
+               "BBS_RENAME_READ_MARKS 26\nname 3\nold\nnew_name 3\nnew\n");
 
-    EXPECT_INT((pid = log_svc(path, log, "ERR couldnt_delete\n")) > 0, 1);
+    EXPECT_INT((pid = log_svc(path, log, "ERR 24\nerror 14\ncouldnt_delete\n")) > 0, 1);
     EXPECT_INT(rdmk_drop_person("gone"), -1);
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);

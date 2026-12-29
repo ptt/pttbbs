@@ -1,18 +1,19 @@
-// The client of gem.svc (service/gem/protocol): one command per connection,
-// a header line and its payload, then "OK ..." and a payload, or
-// "ERR <code> [detail]". See include/gem.h.
+/*
+ * gem.c - the client of gem.svc (bof/service/gem/README.md): one command per
+ * connection, as messages of svcmsg.h. See bof/include/gem.h.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
 
-#include "bbs.h"
+#include "client_int.h"
 #include "gem_svc.h"
-
-#include <poll.h>
+#include "svcmsg.h"
 
 #define GEM_TIMEOUT_MS  (5000)
 #define GEM_SLOW_TIMEOUT_MS  (120000)  /* EXPORT, IMPORT: a whole area */
 
-static int timeout_ms = GEM_TIMEOUT_MS;
-
-static char last_error[128];  // only read right after the failed call
+static char last_error[128];  // "<name> [detail]", only read right after the failed call
 static const char *gem_socket = GET_SVC_SOCKET(gem);
 
 void
@@ -35,426 +36,265 @@ gem_last_error_is(const char *code)
            (last_error[n] == '\0' || last_error[n] == ' ');
 }
 
-static void
-set_error(const char *fmt, ...) GCC_CHECK_FORMAT(1, 2);
-
-static void
-set_error(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(last_error, sizeof(last_error), fmt, ap);
-    va_end(ap);
-}
-
-// --------------------------------------------------------------------------
-// Paths of man/
-
-
-// Whether s starts with the path p (followed by '/' or the end); the rest
-// in *rest (without the '/').
 static int
-path_prefix(const char *s, const char *p, const char **rest)
+fail(const char *error, const char *detail)
 {
-    size_t n = strlen(p);
-    if (strncmp(s, p, n) != 0 || (s[n] && s[n] != '/'))
-        return 0;
-    *rest = s[n] ? s + n + 1 : s + n;
-    return 1;
-}
-
-// Copies the next component of *s (up to '/') into out; advances *s.
-static int
-next_name(const char **s, char *out, size_t sz)
-{
-    const char *p = *s, *e = strchr(p, '/');
-    size_t n = e ? (size_t)(e - p) : strlen(p);
-    if (n == 0 || n >= sz)
-        return 0;
-    memcpy(out, p, n);
-    out[n] = '\0';
-    *s = e ? e + 1 : p + n;
-    return 1;
-}
-
-int
-gem_path_parse(const char *path, char *root, size_t rootsz,
-               char *sub, size_t subsz)
-{
-    char name[IDLEN + 2], letter[4];
-    const char *rest;
-
-    if (!path)
-        return 0;
-    if (path_prefix(path, BBSHOME, &rest))
-        path = rest;
-
-    if (path_prefix(path, "trash", &rest)) {
-        // trash/<root>[/sub]: the trash of root.
-        char area[GEM_ROOT_SIZE];
-        if (!next_name(&rest, area, sizeof(area)) ||
-            !(strcmp(area, "site") == 0 || strncmp(area, "board:", 6) == 0 ||
-              strncmp(area, "user:", 5) == 0))
-            return 0;
-        snprintf(root, rootsz, GEM_TRASH_PREFIX "%s", area);
-    } else if (path_prefix(path, "man/boards", &rest)) {
-        // man/boards/<c>/<board>[/sub]
-        if (!next_name(&rest, letter, sizeof(letter)) ||
-            !next_name(&rest, name, sizeof(name)))
-            return 0;
-        snprintf(root, rootsz, "board:%s", name);
-    } else if (path_prefix(path, "man", &rest)) {
-        strlcpy(root, "site", rootsz);
-    } else if (path_prefix(path, "home", &rest)) {
-        // home/<c>/<id>/man[/sub]
-        if (!next_name(&rest, letter, sizeof(letter)) ||
-            !next_name(&rest, name, sizeof(name)) ||
-            !path_prefix(rest, "man", &rest))
-            return 0;
-        snprintf(root, rootsz, "user:%s", name);
-    } else {
-        return 0;
-    }
-    strlcpy(sub, rest, subsz);
-    // No trailing slash.
-    size_t n = strlen(sub);
-    while (n > 0 && sub[n - 1] == '/')
-        sub[--n] = '\0';
-    return 1;
+    snprintf(last_error, sizeof(last_error), "%s%s%s", error,
+             *detail ? " " : "", detail);
+    return -1;
 }
 
 // --------------------------------------------------------------------------
 // IPC
 
-typedef struct {
-    int fd;
-    char line[512];     // the reply line, without "OK " and the newline
-    char *words[16];
-    int nwords;
-    char buf[8192];     // read ahead
-    size_t start, end;
-} reply_t;
-
-// The sub path as gem.svc takes it ("." for the top).
-static const char *
-wire_path(const char *sub)
-{
-    return (sub && *sub) ? sub : ".";
-}
-
+// Sends a command with the fields of m (freed). The reply goes to reply (to
+// free; NULL: dropped). Returns 0, or -1 with the reason in last_error.
 static int
-fill(reply_t *r)
+ask_for(const char *cmd, svcmsg_t *m, svcmsg_t *reply, int timeout_ms)
 {
-    struct pollfd pfd = { .fd = r->fd, .events = POLLIN };
-    int pr;
-    ssize_t n;
+    char head[16];
+    svcmsg_t r;
 
-    if (r->start == r->end)
-        r->start = r->end = 0;
-    if (r->end == sizeof(r->buf))
-        return 0;
-    do {
-        pr = poll(&pfd, 1, timeout_ms);
-    } while (pr < 0 && errno == EINTR);
-    if (pr <= 0)
-        return -1;
-    n = read(r->fd, r->buf + r->end, sizeof(r->buf) - r->end);
-    if (n <= 0)
-        return -1;
-    r->end += n;
-    return 0;
-}
-
-// Reads exactly n bytes of the payload into out (NULL: skips them).
-static int
-read_exact(reply_t *r, void *out, size_t n)
-{
-    char *p = out;
-    while (n > 0) {
-        if (r->start == r->end && fill(r) < 0) {
-            set_error("bbs_gem_unavailable short reply");
-            return -1;
-        }
-        size_t k = r->end - r->start;
-        if (k > n)
-            k = n;
-        if (p) {
-            memcpy(p, r->buf + r->start, k);
-            p += k;
-        }
-        r->start += k;
-        n -= k;
-    }
-    return 0;
-}
-
-// Sends hdr (a line, without its newline) and the payloads, and reads the
-// reply line. Returns 0 with r open on OK (close with reply_close()), or -1
-// (the error set, r closed).
-static int
-call(reply_t *r, const char *hdr, const void *p1, size_t l1,
-     const void *p2, size_t l2)
-{
-    char line[1024];
-    int n;
-
-    memset(r, 0, sizeof(*r));
-    r->fd = -1;
-    n = snprintf(line, sizeof(line), "%s\n", hdr);
-    if (n < 0 || n >= (int)sizeof(line)) {
-        set_error("bbs_gem_bad_request too long");
+    if (svcmsg_call(gem_socket, cmd, m, head, sizeof(head), &r,
+                    timeout_ms) < 0)
+        return fail(GEM_ERR_UNAVAILABLE, "no reply from gem.svc");
+    if (strcmp(head, "OK") != 0) {
+        const char *e = svcmsg_get(&r, "error", NULL);
+        const char *why = svcmsg_get(&r, "message", NULL);
+        fail(e && *e ? e : GEM_ERR_UNAVAILABLE, why ? why : "");
+        svcmsg_free(&r);
         return -1;
     }
-    if ((r->fd = toconnect3(gem_socket, 0, SVC_CONNECT_TIMEOUT_US * 10)) < 0) {
-        set_error("bbs_gem_unavailable cannot connect to gem.svc");
-        return -1;
-    }
-    if (towrite(r->fd, line, n) != n ||
-        (p1 && l1 && towrite(r->fd, p1, l1) != (int)l1) ||
-        (p2 && l2 && towrite(r->fd, p2, l2) != (int)l2)) {
-        set_error("bbs_gem_unavailable cannot write to gem.svc");
-        close(r->fd);
-        r->fd = -1;
-        return -1;
-    }
-    // The reply line.
-    for (;;) {
-        char *nl = memchr(r->buf + r->start, '\n', r->end - r->start);
-        if (nl) {
-            size_t len = nl - (r->buf + r->start);
-            if (len >= sizeof(r->line))
-                len = sizeof(r->line) - 1;
-            memcpy(r->line, r->buf + r->start, len);
-            r->line[len] = '\0';
-            r->start = nl + 1 - r->buf;
-            break;
-        }
-        if (fill(r) < 0) {
-            set_error("bbs_gem_unavailable no reply from gem.svc");
-            close(r->fd);
-            r->fd = -1;
-            return -1;
-        }
-    }
-    if (strncmp(r->line, "ERR ", 4) == 0) {
-        set_error("%s", r->line + 4);
-        close(r->fd);
-        r->fd = -1;
-        return -1;
-    }
-    if (strcmp(r->line, "PONG") != 0 && strcmp(r->line, "OK") != 0 &&
-        strncmp(r->line, "OK ", 3) != 0) {
-        set_error("bbs_gem_unavailable bad reply");
-        close(r->fd);
-        r->fd = -1;
-        return -1;
-    }
-    // Split the words after OK.
-    char *p = r->line + 2, *save = NULL, *w;
-    for (w = strtok_r(p, " ", &save); w && r->nwords < (int)ARRAY_SIZE(r->words);
-         w = strtok_r(NULL, " ", &save))
-        r->words[r->nwords++] = w;
     last_error[0] = '\0';
+    if (reply)
+        *reply = r;
+    else
+        svcmsg_free(&r);
+    return 0;
+}
+
+static int
+ask(const char *cmd, svcmsg_t *m, svcmsg_t *reply)
+{
+    return ask_for(cmd, m, reply, GEM_TIMEOUT_MS);
+}
+
+static void
+add_str(svcmsg_t *m, const char *key, const char *value)
+{
+    svcmsg_add_str(m, key, value ? value : "");
+}
+
+static svcmsg_t
+of_area(const char *root)
+{
+    svcmsg_t m = { 0 };
+    add_str(&m, "bbs_gem_area", root);
+    return m;
+}
+
+static svcmsg_t
+of_dir(const char *root, const char *sub)
+{
+    svcmsg_t m = of_area(root);
+    add_str(&m, "bbs_path", sub);
+    return m;
+}
+
+static svcmsg_t
+of_entry(const char *root, const char *sub, int idx, const char *name)
+{
+    svcmsg_t m = of_dir(root, sub);
+    svcmsg_add_int(&m, "bbs_index", idx);
+    add_str(&m, "bbs_gem_file", name);
+    return m;
+}
+
+// An entry of the trash of root.
+static svcmsg_t
+of_deleted(const char *root, const char *name)
+{
+    svcmsg_t m = of_area(root);
+    add_str(&m, "bbs_gem_file", name);
+    return m;
+}
+
+static int
+kind_of(const char *name)
+{
+    static const char *const names[] = {
+        [GEM_KIND_FILE] = "file", [GEM_KIND_DIR] = "dir",
+        [GEM_KIND_LINK] = "link", [GEM_KIND_MISSING] = "missing",
+        [GEM_KIND_INDEX] = "index",
+    };
+    for (int i = GEM_KIND_FILE; i < (int)ARRAY_SIZE(names); i++)
+        if (strcmp(names[i], name) == 0)
+            return i;
+    return 0;
+}
+
+// The entry at *pos, a field "kind" and those after it, into out, its texts
+// in the memory encoding. *pos moves to the next one. Returns 0 if none is
+// left.
+static int
+next_entry(const svcmsg_t *r, size_t *pos, gem_entry_t *out)
+{
+    const char *key, *v;
+    bof_post_t *h = &out->header;
+    size_t at = *pos;
+    int found = 0;
+
+    memset(out, 0, sizeof(*out));
+    for (; (v = svcmsg_next(r, &at, &key, NULL)); *pos = at) {
+        if (strcmp(key, "kind") == 0) {
+            if (found++)
+                break;
+            out->kind = kind_of(v);
+        } else if (!found)
+            continue;
+        else if (strcmp(key, "bbs_gem_file") == 0)
+            strlcpy(h->bbs_post_file, v, sizeof(h->bbs_post_file));
+        else if (strcmp(key, "name") == 0)
+            strlcpy(h->name, v, sizeof(h->name));
+        else if (strcmp(key, "creator_name") == 0)
+            strlcpy(h->creator_name, v, sizeof(h->creator_name));
+        else if (strcmp(key, "bbs_date") == 0)
+            strlcpy(h->bbs_date, v, sizeof(h->bbs_date));
+        else if (strcmp(key, "updated_at") == 0)
+            h->updated_at = strtoll(v, NULL, 10);
+        else if (strcmp(key, "bbs_money") == 0)
+            h->bbs_money = (int)strtoul(v, NULL, 10);
+        else if (strcmp(key, "bbs_modes") == 0)
+            h->bbs_modes = strtoul(v, NULL, 10);
+        else if (strcmp(key, "upvotes") == 0)
+            h->upvotes = atoi(v);
+        else if (strcmp(key, "downvotes") == 0)
+            h->downvotes = atoi(v);
+        else if (strcmp(key, "comments") == 0)
+            h->comments = atoi(v);
+        else if (strcmp(key, "bbs_nodes") == 0)
+            out->nodes = strtoul(v, NULL, 10);
+        else if (strcmp(key, "bbs_bytes") == 0)
+            out->bytes = strtoull(v, NULL, 10);
+        else if (strcmp(key, "bbs_changed_at") == 0)
+            out->mtime = strtoll(v, NULL, 10);
+    }
+    return found > 0;
+}
+
+// Sends a command that replies with an entry, to out (or NULL). Returns its
+// index, or -1.
+static int
+ask_entry(const char *cmd, svcmsg_t *m, gem_entry_t *out)
+{
+    svcmsg_t r;
+    gem_entry_t e;
+    size_t pos = 0;
+
+    if (ask(cmd, m, &r) < 0)
+        return -1;
+    int at = (int)svcmsg_get_int(&r, "bbs_index", 0);
+    if (!next_entry(&r, &pos, out ? out : &e))
+        at = fail(GEM_ERR_UNAVAILABLE, "bad reply");
+    svcmsg_free(&r);
+    return at;
+}
+
+static int16_t
+clamp_int16(int v)
+{
+    return v < INT16_MIN ? INT16_MIN : v > INT16_MAX ? INT16_MAX : v;
+}
+
+// The fields of a new or changed entry.
+static void
+add_header(svcmsg_t *m, const bof_post_t *h)
+{
+    char name[sizeof(h->bbs_post_file)];
+
+    strlcpy(name, h->bbs_post_file, sizeof(name));
+    svcmsg_add_str(m, "new_gem_file", name);
+    svcmsg_add_str(m, "name", h->name);
+    svcmsg_add_str(m, "creator_name", h->creator_name);
+    svcmsg_add_str(m, "bbs_date", h->bbs_date);
+    svcmsg_add_int(m, "updated_at", h->updated_at);
+    svcmsg_add_int(m, "bbs_money", (uint32_t)h->bbs_money);
+    svcmsg_add_int(m, "bbs_modes", (uint16_t)h->bbs_modes);
+    svcmsg_add_int(m, "upvotes", clamp_int16(h->upvotes));
+    svcmsg_add_int(m, "downvotes", clamp_int16(h->downvotes));
+    svcmsg_add_int(m, "comments", (uint16_t)h->comments);
+}
+
+// Adds a content of the storage encoding. Returns 0, or -1 (m freed).
+static int
+add_content(svcmsg_t *m, const void *data, size_t len)
+{
+    char *body = malloc(len * 4 + 1);
+
+    if (!body) {
+        svcmsg_free(m);
+        return fail(GEM_ERR_UNAVAILABLE, "out of memory");
+    }
+    STORAGE_TO_SERVICE_N(data ? data : "", len, body, len * 4 + 1);
+    svcmsg_add_str(m, "content", body);
+    free(body);
     return 0;
 }
 
 static void
-reply_close(reply_t *r)
+take_totals(const svcmsg_t *r, gem_totals_t *t)
 {
-    if (r->fd >= 0)
-        close(r->fd);
-    r->fd = -1;
-}
-
-static long long
-word(const reply_t *r, int i)
-{
-    return i < r->nwords ? atoll(r->words[i]) : 0;
-}
-
-// Sends a command without payload in reply; 0 if OK.
-static int
-simple(const char *hdr, const void *p1, size_t l1, const void *p2, size_t l2)
-{
-    reply_t r;
-    if (call(&r, hdr, p1, l1, p2, l2) < 0)
-        return -1;
-    reply_close(&r);
-    return 0;
-}
-
-// The wire (service/gem/protocol): a record is these, then a meta; a meta
-// is these, then the UTF-8 texts of the lengths.
-typedef struct {
-    uint8_t  kind, pad[3];
-    uint32_t nodes;
-    uint64_t bytes;
-    int64_t  mtime;
-} PACKSTRUCT wire_record_t;
-
-typedef struct {
-    int64_t  modified;
-    uint32_t multi;
-    uint16_t filemode;
-    int16_t  upvote, downvote;
-    uint16_t comments;
-    uint16_t len[4];  // name, owner, date, title
-} PACKSTRUCT wire_meta_t;
-
-// Reads a meta into h (NULL: skips it), its texts in the memory encoding.
-static int
-read_meta(reply_t *r, fileheader_t *h)
-{
-    wire_meta_t w;
-    char *t[4] = {0};
-    int ret = -1;
-
-    if (read_exact(r, &w, sizeof(w)) < 0)
-        return -1;
-    for (int i = 0; i < 4; i++) {
-        if (!(t[i] = malloc(w.len[i] + 1))) {
-            set_error("bbs_gem_unavailable out of memory");
-            goto out;
-        }
-        if (read_exact(r, t[i], w.len[i]) < 0)
-            goto out;
-        t[i][w.len[i]] = '\0';
-    }
-    ret = 0;
-    if (!h)
-        goto out;
-    memset(h, 0, sizeof(*h));
-    strlcpy(h->filename, t[0], sizeof(h->filename));
-    SERVICE_TO_MB(t[1], h->owner, sizeof(h->owner));
-    SERVICE_TO_MB(t[2], h->date, sizeof(h->date));
-    SERVICE_TO_MB(t[3], h->title, sizeof(h->title));
-    h->modified = time_to_time4(w.modified);
-    h->money = (int)w.multi;
-    h->filemode = w.filemode;
-    h->upvote = w.upvote;
-    h->downvote = w.downvote;
-    h->comments = w.comments;
-out:
-    for (int i = 0; i < 4; i++)
-        free(t[i]);
-    return ret;
-}
-
-// Reads a record of an entry following a reply.
-static int
-read_entry(reply_t *r, gem_entry_t *out)
-{
-    wire_record_t w;
-
-    if (read_exact(r, &w, sizeof(w)) < 0 ||
-        read_meta(r, out ? &out->header : NULL) < 0)
-        return -1;
-    if (out) {
-        out->kind = w.kind;
-        memset(out->pad, 0, sizeof(out->pad));
-        out->nodes = w.nodes;
-        out->bytes = w.bytes;
-        out->mtime = w.mtime;
-    }
-    return 0;
-}
-
-// The meta of h for the wire (UTF-8), to free(); its size in *len.
-static char *
-meta_of(const fileheader_t *h, size_t *len)
-{
-    char owner[sizeof(h->owner) * 4 + 1], date[sizeof(h->date) * 4 + 1],
-        title[sizeof(h->title) * 4 + 1], name[sizeof(h->filename)];
-    const char *t[4] = {name, owner, date, title};
-    wire_meta_t w = {
-        .modified = time4_to_time(h->modified),
-        .multi = (uint32_t)h->money,
-        .filemode = h->filemode,
-        .upvote = h->upvote,
-        .downvote = h->downvote,
-        .comments = h->comments,
-    };
-    char *out, *p;
-
-    strlcpy(name, h->filename, sizeof(name));
-    MB_TO_SERVICE(h->owner, owner, sizeof(owner));
-    MB_TO_SERVICE(h->date, date, sizeof(date));
-    MB_TO_SERVICE(h->title, title, sizeof(title));
-    *len = sizeof(w);
-    for (int i = 0; i < 4; i++)
-        *len += (w.len[i] = strlen(t[i]));
-    if (!(out = malloc(*len))) {
-        set_error("bbs_gem_unavailable out of memory");
-        return NULL;
-    }
-    memcpy(out, &w, sizeof(w));
-    p = out + sizeof(w);
-    for (int i = 0; i < 4; i++) {
-        memcpy(p, t[i], w.len[i]);
-        p += w.len[i];
-    }
-    return out;
-}
-
-// data (the storage encoding) for the wire (UTF-8), to free().
-static char *
-content_of(const void *data, size_t len, size_t *outlen)
-{
-    char *out = malloc(len * 4 + 1);
-
-    if (!out) {
-        set_error("bbs_gem_unavailable out of memory");
-        return NULL;
-    }
-    STORAGE_TO_SERVICE_N(data ? data : "", len, out, len * 4 + 1);
-    *outlen = strlen(out);
-    return out;
+    t->files = svcmsg_get_int(r, "files", 0);
+    t->dirs = svcmsg_get_int(r, "dirs", 0);
+    t->links = svcmsg_get_int(r, "links", 0);
+    t->missing = svcmsg_get_int(r, "missing", 0);
+    t->bytes = svcmsg_get_int(r, "bytes", 0);
+    t->depth = svcmsg_get_int(r, "depth", 0);
 }
 
 // --------------------------------------------------------------------------
 // Calls
 
+// Asks for a directory. Returns 1, or 0 if its area is not made yet, which is
+// empty (r has nothing to free), or -1.
+static int
+ask_list(const char *root, const char *sub, int offset, int limit,
+         const char *role, svcmsg_t *r, gem_totals_t *totals)
+{
+    svcmsg_t m = of_dir(root, sub);
+
+    svcmsg_add_int(&m, "offset", offset);
+    svcmsg_add_int(&m, "limit", limit);
+    if (role)
+        svcmsg_add_str(&m, "role", role);
+    if (totals)
+        memset(totals, 0, sizeof(*totals));
+    if (ask("BBS_GET_GEMS", &m, r) < 0)
+        return gem_last_error_is(GEM_ERR_NO_ROOT) && (!sub || !*sub) ? 0 : -1;
+    if (totals)
+        take_totals(r, totals);
+    return 1;
+}
+
 int
 gem_list(const char *root, const char *sub, int offset, int limit,
          gem_entry_t *out, int *count, gem_totals_t *totals)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
-    int n;
+    svcmsg_t r;
+    gem_entry_t e;
+    size_t pos = 0;
+    int n = 0;
 
-    snprintf(hdr, sizeof(hdr), "LIST %s %s %d %d", root, wire_path(sub),
-             offset, limit);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0) {
-        if (gem_last_error_is(GEM_ERR_NO_ROOT) && (!sub || !*sub)) {
-            // An area not made yet is empty.
-            if (count)
-                *count = 0;
-            if (totals)
-                memset(totals, 0, sizeof(*totals));
-            return 0;
-        }
-        return -1;
-    }
     if (count)
-        *count = (int)word(&r, 0);
-    n = (int)word(&r, 1);
-    if (totals) {
-        totals->files = word(&r, 2);
-        totals->dirs = word(&r, 3);
-        totals->links = word(&r, 4);
-        totals->missing = word(&r, 5);
-        totals->bytes = word(&r, 6);
-        totals->depth = word(&r, 7);
-    }
-    if (n > limit && limit >= 0)
-        n = limit;
-    for (int i = 0; i < n; i++) {
-        if (read_entry(&r, out ? &out[i] : NULL) < 0) {
-            reply_close(&r);
-            return -1;
-        }
-    }
-    reply_close(&r);
+        *count = 0;
+    int ret = ask_list(root, sub, offset, limit, NULL, &r, totals);
+    if (ret <= 0)
+        return ret;
+    if (count)
+        *count = (int)svcmsg_get_int(&r, "total", 0);
+    while ((limit < 0 || n < limit) && next_entry(&r, &pos, out ? &out[n] : &e))
+        n++;
+    svcmsg_free(&r);
     return n;
 }
 
@@ -462,44 +302,22 @@ int
 gem_list_all(const char *root, const char *sub, const char *role,
              gem_entry_t **out, gem_totals_t *totals)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
-    int n;
+    svcmsg_t r;
+    size_t pos = 0;
+    int n = 0;
 
     *out = NULL;
-    snprintf(hdr, sizeof(hdr), "LIST %s %s 0 -1 %s", root, wire_path(sub),
-             role ? role : GEM_ROLE_ALL);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0) {
-        if (gem_last_error_is(GEM_ERR_NO_ROOT) && (!sub || !*sub)) {
-            if (totals)
-                memset(totals, 0, sizeof(*totals));
-            return 0;
-        }
-        return -1;
+    int ret = ask_list(root, sub, 0, -1, role, &r, totals);
+    if (ret <= 0)
+        return ret;
+    int64_t total = svcmsg_get_int(&r, "total", 0);
+    if (total > 0 && !(*out = calloc(total, sizeof(gem_entry_t)))) {
+        svcmsg_free(&r);
+        return fail(GEM_ERR_UNAVAILABLE, "out of memory");
     }
-    n = (int)word(&r, 1);
-    if (totals) {
-        totals->files = word(&r, 2);
-        totals->dirs = word(&r, 3);
-        totals->links = word(&r, 4);
-        totals->missing = word(&r, 5);
-        totals->bytes = word(&r, 6);
-        totals->depth = word(&r, 7);
-    }
-    if (n < 0 || (n > 0 && !(*out = malloc(n * sizeof(gem_entry_t))))) {
-        set_error("bbs_gem_unavailable out of memory");
-        reply_close(&r);
-        return -1;
-    }
-    for (int i = 0; i < n; i++) {
-        if (read_entry(&r, &(*out)[i]) < 0) {
-            free(*out);
-            *out = NULL;
-            reply_close(&r);
-            return -1;
-        }
-    }
-    reply_close(&r);
+    while (n < total && next_entry(&r, &pos, &(*out)[n]))
+        n++;
+    svcmsg_free(&r);
     return n;
 }
 
@@ -507,30 +325,20 @@ int
 gem_entry(const char *root, const char *sub, int idx, const char *name,
           gem_entry_t *out, int *index, char *target, size_t targetsz)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
+    svcmsg_t r, m = of_entry(root, sub, idx, name);
+    size_t pos = 0;
 
-    snprintf(hdr, sizeof(hdr), "ENTRY %s %s %d %s", root, wire_path(sub),
-             idx, name);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+    if (ask("BBS_GET_GEM", &m, &r) < 0)
         return -1;
-    size_t tlen = (size_t)word(&r, 1);
     if (index)
-        *index = (int)word(&r, 0);
-    if (read_entry(&r, out) < 0) {
-        reply_close(&r);
-        return -1;
-    }
+        *index = (int)svcmsg_get_int(&r, "bbs_index", 0);
     if (target && targetsz) {
-        size_t k = tlen < targetsz - 1 ? tlen : targetsz - 1;
-        if (read_exact(&r, target, k) < 0) {
-            reply_close(&r);
-            return -1;
-        }
-        target[k] = '\0';
+        const char *t = svcmsg_get(&r, "bbs_target", NULL);
+        strlcpy(target, t ? t : "", targetsz);
     }
-    reply_close(&r);
-    return 0;
+    int ok = !out || next_entry(&r, &pos, out);
+    svcmsg_free(&r);
+    return ok ? 0 : fail(GEM_ERR_UNAVAILABLE, "bad reply");
 }
 
 char *
@@ -544,45 +352,38 @@ char *
 gem_get_as(const char *root, const char *sub, int idx, const char *name,
            const char *role, size_t *len, int64_t *mtime)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
-    char *data;
+    svcmsg_t r, m = of_entry(root, sub, idx, name);
+    char *out;
+    size_t n = 0;
 
     if (role)
-        snprintf(hdr, sizeof(hdr), "GET %s %s %d %s %s", root, wire_path(sub),
-                 idx, name, role);
-    else
-        snprintf(hdr, sizeof(hdr), "GET %s %s %d %s", root, wire_path(sub),
-                 idx, name);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+        svcmsg_add_str(&m, "role", role);
+    if (ask("BBS_GET_GEM_CONTENT", &m, &r) < 0)
         return NULL;
-    size_t n = (size_t)word(&r, 0);
     if (mtime)
-        *mtime = word(&r, 1);
-    if (!(data = malloc(n + 1))) {
-        set_error("bbs_gem_unavailable out of memory");
-        reply_close(&r);
-        return NULL;
-    }
-    if (read_exact(&r, data, n) < 0) {
-        free(data);
-        reply_close(&r);
-        return NULL;
-    }
-    data[n] = '\0';
-    reply_close(&r);
+        *mtime = svcmsg_get_int(&r, "bbs_changed_at", 0);
     // From UTF-8, as the file would be (escapes back to their bytes).
-    char *out = malloc(n + 1);
-    if (!out) {
-        free(data);
-        set_error("bbs_gem_unavailable out of memory");
-        return NULL;
+    const char *data = svcmsg_get(&r, "content", &n);
+    if (!(out = malloc(n + 1)))
+        fail(GEM_ERR_UNAVAILABLE, "out of memory");
+    else {
+        SERVICE_TO_STORAGE_N(data ? data : "", n, out, n + 1);
+        if (len)
+            *len = strlen(out);
     }
-    SERVICE_TO_STORAGE_N(data, n, out, n + 1);
-    free(data);
-    if (len)
-        *len = strlen(out);
+    svcmsg_free(&r);
     return out;
+}
+
+static int
+write_file(const char *fpath, const char *data, size_t len)
+{
+    int fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int ok = fd >= 0 && (len == 0 || towrite(fd, data, len) == (int)len);
+
+    if (fd >= 0)
+        close(fd);
+    return ok ? 0 : fail(GEM_ERR_UNAVAILABLE, "cannot write the file");
 }
 
 int
@@ -591,110 +392,53 @@ gem_get_to_file(const char *root, const char *sub, int idx, const char *name,
 {
     size_t len;
     char *data = gem_get(root, sub, idx, name, &len);
-    int fd, ok;
 
     if (!data)
         return -1;
-    if ((fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
-        set_error("bbs_gem_unavailable cannot write %s", fpath);
-        free(data);
-        return -1;
-    }
-    ok = (len == 0 || towrite(fd, data, len) == (int)len);
-    close(fd);
+    int ret = write_file(fpath, data, len);
     free(data);
-    if (!ok) {
-        set_error("bbs_gem_unavailable cannot write %s", fpath);
-        return -1;
-    }
-    return 0;
+    return ret;
 }
 
 int
 gem_get_cached(const char *root, const char *sub, int idx, const char *name,
                const char *fpath, char *out, size_t outsz)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
+    svcmsg_t r, m = of_entry(root, sub, idx, name);
+    size_t n = 0;
+    int ret;
 
-    snprintf(hdr, sizeof(hdr), "GET_CACHED %s %s %d %s", root,
-             wire_path(sub), idx, name);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+    if (ask("BBS_GET_CACHED_GEM", &m, &r) < 0)
         return -1;
-    const char *path = r.nwords > 2 ? r.words[2] : "-";
-    if (strcmp(path, "-") != 0) {
-        reply_close(&r);
-        // Removed since (the cache was full): read it as GET.
-        if (strlen(path) >= outsz || access(path, R_OK) < 0) {
-            if (gem_get_to_file(root, sub, idx, name, fpath) < 0)
-                return -1;
-            strlcpy(out, fpath, outsz);
-            return 0;
-        }
+    const char *path = svcmsg_get(&r, "path", NULL);
+    int there = path && strlen(path) < outsz && access(path, R_OK) == 0;
+    if (there)
         strlcpy(out, path, outsz);
-        return 1;
+    if (path)
+        // Removed since (the cache was full): read as gem_get().
+        ret = there ? 1 : gem_get_to_file(root, sub, idx, name, fpath);
+    else {
+        const char *data = svcmsg_get(&r, "content", &n);
+        ret = write_file(fpath, data ? data : "", n);
     }
-
-    size_t n = (size_t)word(&r, 0);
-    char *data = malloc(n + 1);
-    int fd = -1, ok = 0;
-    if (data && read_exact(&r, data, n) == 0 &&
-        (fd = open(fpath, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0)
-        ok = (n == 0 || towrite(fd, data, n) == (int)n);
-    if (fd >= 0)
-        close(fd);
-    free(data);
-    reply_close(&r);
-    if (!ok) {
-        if (!last_error[0])
-            set_error("bbs_gem_unavailable cannot write %s", fpath);
-        return -1;
-    }
-    strlcpy(out, fpath, outsz);
-    return 0;
-}
-
-static const char *
-kind_name(int kind)
-{
-    switch (kind) {
-    case GEM_KIND_FILE:
-        return "file";
-    case GEM_KIND_DIR:
-        return "dir";
-    }
-    return "?";
+    svcmsg_free(&r);
+    if (ret == 0)
+        strlcpy(out, fpath, outsz);
+    return ret;
 }
 
 int
 gem_add(int kind, const char *root, const char *sub, int pos,
-        const fileheader_t *h, const void *data, size_t len, gem_entry_t *out)
+        const bof_post_t *h, const void *data, size_t len, gem_entry_t *out)
 {
-    char hdr[PATHLEN + 64], *meta, *body;
-    size_t mlen, blen;
-    reply_t r;
-    int at, rv;
+    svcmsg_t m = of_dir(root, sub);
 
-    if (!(meta = meta_of(h, &mlen)))
+    svcmsg_add_str(&m, "kind", kind == GEM_KIND_DIR ? "dir" : "file");
+    svcmsg_add_int(&m, "pos", pos);
+    add_header(&m, h);
+    if (data && add_content(&m, data, len) < 0)
         return -1;
-    if (!(body = content_of(data, data ? len : 0, &blen))) {
-        free(meta);
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "ADD %s %s %s %d %zu %zu", kind_name(kind),
-             root, wire_path(sub), pos, mlen, blen);
-    rv = call(&r, hdr, meta, mlen, body, blen);
-    free(meta);
-    free(body);
-    if (rv < 0)
-        return -1;
-    at = (int)word(&r, 0);
-    if (read_entry(&r, out) < 0) {
-        reply_close(&r);
-        return -1;
-    }
-    reply_close(&r);
-    return at;
+    return ask_entry("BBS_CREATE_GEM", &m, out);
 }
 
 // The content of fpath, to free(); NULL if it cannot be read.
@@ -708,13 +452,13 @@ slurp(const char *fpath, size_t *len)
     if (fd < 0 || fstat(fd, &st) < 0 || !(data = malloc(st.st_size + 1))) {
         if (fd >= 0)
             close(fd);
-        set_error("bbs_gem_unavailable cannot read %s", fpath);
+        fail(GEM_ERR_UNAVAILABLE, "cannot read the file");
         return NULL;
     }
     if (st.st_size && toread(fd, data, st.st_size) != st.st_size) {
         close(fd);
         free(data);
-        set_error("bbs_gem_unavailable cannot read %s", fpath);
+        fail(GEM_ERR_UNAVAILABLE, "cannot read the file");
         return NULL;
     }
     close(fd);
@@ -724,7 +468,7 @@ slurp(const char *fpath, size_t *len)
 }
 
 int
-gem_add_file(const char *root, const char *sub, int pos, const fileheader_t *h,
+gem_add_file(const char *root, const char *sub, int pos, const bof_post_t *h,
              const char *fpath, gem_entry_t *out)
 {
     size_t len;
@@ -740,44 +484,21 @@ gem_add_file(const char *root, const char *sub, int pos, const fileheader_t *h,
 
 int
 gem_set_header(const char *root, const char *sub, int idx, const char *name,
-               const fileheader_t *h, gem_entry_t *out)
+               const bof_post_t *h, gem_entry_t *out)
 {
-    char hdr[PATHLEN + 64], *meta;
-    size_t mlen;
-    reply_t r;
-    int rv;
-
-    if (!(meta = meta_of(h, &mlen)))
-        return -1;
-    snprintf(hdr, sizeof(hdr), "SET_HEADER %s %s %d %s %zu", root,
-             wire_path(sub), idx, name, mlen);
-    rv = call(&r, hdr, meta, mlen, NULL, 0);
-    free(meta);
-    if (rv < 0)
-        return -1;
-    if (read_entry(&r, out) < 0) {
-        reply_close(&r);
-        return -1;
-    }
-    reply_close(&r);
-    return 0;
+    svcmsg_t m = of_entry(root, sub, idx, name);
+    add_header(&m, h);
+    return ask_entry("BBS_EDIT_GEM", &m, out) < 0 ? -1 : 0;
 }
 
 int
 gem_put(const char *root, const char *sub, int idx, const char *name,
         const void *data, size_t len)
 {
-    char hdr[PATHLEN + 64], *body;
-    size_t blen;
-    int rv;
-
-    if (!(body = content_of(data, len, &blen)))
+    svcmsg_t m = of_entry(root, sub, idx, name);
+    if (add_content(&m, data, len) < 0)
         return -1;
-    snprintf(hdr, sizeof(hdr), "PUT %s %s %d %s %zu", root, wire_path(sub),
-             idx, name, blen);
-    rv = simple(hdr, body, blen, NULL, 0);
-    free(body);
-    return rv;
+    return ask("BBS_SET_GEM_CONTENT", &m, NULL);
 }
 
 int
@@ -798,10 +519,8 @@ gem_put_file(const char *root, const char *sub, int idx, const char *name,
 int
 gem_remove(const char *root, const char *sub, int idx, const char *name)
 {
-    char hdr[PATHLEN + 64];
-    snprintf(hdr, sizeof(hdr), "REMOVE %s %s %d %s", root, wire_path(sub),
-             idx, name);
-    return simple(hdr, NULL, 0, NULL, 0);
+    svcmsg_t m = of_entry(root, sub, idx, name);
+    return ask("BBS_REMOVE_GEM", &m, NULL);
 }
 
 int
@@ -814,173 +533,102 @@ int
 gem_delete(const char *root, const char *sub, int idx, const char *name,
            const char *by)
 {
-    char hdr[PATHLEN + 64];
-    snprintf(hdr, sizeof(hdr), "DELETE %s %s %d %s %s", root, wire_path(sub),
-             idx, name, (by && *by) ? by : "-");
-    return simple(hdr, NULL, 0, NULL, 0);
+    svcmsg_t m = of_entry(root, sub, idx, name);
+    add_str(&m, "bbs_deleted_by", by);
+    return ask("BBS_DELETE_GEM", &m, NULL);
 }
 
-// Reads the line following a reply into out (NUL terminated, cut to sz).
+// Sends a command that replies with a place: its directory goes to path (or
+// NULL). Returns its index, or -1.
 static int
-read_line(reply_t *r, char *out, size_t sz)
+ask_place(const char *cmd, svcmsg_t *m, char *path, size_t pathsz)
 {
-    size_t n = 0;
-    for (;;) {
-        if (r->start == r->end && fill(r) < 0) {
-            set_error("bbs_gem_unavailable short reply");
-            return -1;
-        }
-        char c = r->buf[r->start++];
-        if (c == '\n')
-            break;
-        if (out && n + 1 < sz)
-            out[n++] = c;
-    }
-    if (out && sz)
-        out[n] = '\0';
-    return 0;
-}
+    svcmsg_t r;
 
-// The path of a reply line as a sub path ("" for the top).
-static void
-sub_path(char *path)
-{
-    if (strcmp(path, ".") == 0)
-        path[0] = '\0';
+    if (ask(cmd, m, &r) < 0)
+        return -1;
+    const char *p = svcmsg_get(&r, "bbs_path", NULL);
+    if (path)
+        strlcpy(path, p ? p : "", pathsz);
+    int idx = (int)svcmsg_get_int(&r, "bbs_index", 0);
+    svcmsg_free(&r);
+    return idx;
 }
 
 int
 gem_trash_from(const char *root, const char *name, char *path, size_t pathsz)
 {
-    char hdr[GEM_ROOT_SIZE + FNSIZE + 32];
-    reply_t r;
-    int idx;
-
-    snprintf(hdr, sizeof(hdr), "TRASH_ENTRY %s %s", root, name);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
-        return -1;
-    idx = (int)word(&r, 0);
-    if (read_line(&r, path, pathsz) < 0) {
-        reply_close(&r);
-        return -1;
-    }
-    reply_close(&r);
-    if (path)
-        sub_path(path);
-    return idx;
+    svcmsg_t m = of_deleted(root, name);
+    return ask_place("BBS_GET_DELETED_GEM", &m, path, pathsz);
 }
 
 int
 gem_restore(const char *root, const char *name, char *path, size_t pathsz)
 {
-    char hdr[GEM_ROOT_SIZE + FNSIZE + 32];
-    reply_t r;
-    int idx;
-
-    snprintf(hdr, sizeof(hdr), "RESTORE %s %s", root, name);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
-        return -1;
-    idx = (int)word(&r, 0);
-    if (read_line(&r, path, pathsz) < 0) {
-        reply_close(&r);
-        return -1;
-    }
-    reply_close(&r);
-    if (path)
-        sub_path(path);
-    return idx;
+    svcmsg_t m = of_deleted(root, name);
+    return ask_place("BBS_RESTORE_GEM", &m, path, pathsz);
 }
 
 int
 gem_reorder(const char *root, const char *sub, int idx, const char *name,
             int to)
 {
-    char hdr[PATHLEN + 64];
-    reply_t r;
-    int at;
-
-    snprintf(hdr, sizeof(hdr), "REORDER %s %s %d %s %d", root, wire_path(sub),
-             idx, name, to);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
-        return -1;
-    at = (int)word(&r, 0);
-    reply_close(&r);
-    return at;
+    svcmsg_t m = of_entry(root, sub, idx, name);
+    svcmsg_add_int(&m, "pos", to);
+    return ask_place("BBS_REORDER_GEM", &m, NULL, 0);
 }
 
 int
 gem_copy(int move, const char *root, const char *sub, int idx,
          const char *name, const char *droot, const char *dsub, int pos,
-         const fileheader_t *h, gem_entry_t *out)
+         const bof_post_t *h, gem_entry_t *out)
 {
-    char hdr[PATHLEN * 2 + 64], *meta = NULL;
-    size_t mlen = 0;
-    reply_t r;
-    int at, rv;
+    svcmsg_t m = of_entry(root, sub, idx, name);
 
-    if (h && !(meta = meta_of(h, &mlen)))
-        return -1;
-    snprintf(hdr, sizeof(hdr), "%s %s %s %d %s %s %s %d %zu",
-             move ? "MOVE" : "COPY", root, wire_path(sub), idx, name, droot,
-             wire_path(dsub), pos, mlen);
-    rv = call(&r, hdr, meta, mlen, NULL, 0);
-    free(meta);
-    if (rv < 0)
-        return -1;
-    at = (int)word(&r, 0);
-    if (read_entry(&r, out) < 0) {
-        reply_close(&r);
-        return -1;
-    }
-    reply_close(&r);
-    return at;
+    add_str(&m, "to_gem_area", droot);
+    add_str(&m, "to_path", dsub);
+    svcmsg_add_int(&m, "pos", pos);
+    if (h)
+        add_header(&m, h);
+    return ask_entry(move ? "BBS_MOVE_GEM" : "BBS_COPY_GEM", &m, out);
 }
 
 char *
 gem_index(const char *root, size_t *len)
 {
-    char hdr[GEM_ROOT_SIZE + 16];
-    reply_t r;
-    char *data;
+    svcmsg_t r, m = of_area(root);
+    size_t n = 0;
+    char *out;
 
-    snprintf(hdr, sizeof(hdr), "INDEX %s", root);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+    if (ask("BBS_GET_GEM_INDEX", &m, &r) < 0)
         return NULL;
-    size_t n = (size_t)word(&r, 0);
-    if (!(data = malloc(n + 1)) || read_exact(&r, data, n) < 0) {
-        free(data);
-        reply_close(&r);
-        return NULL;
+    const char *data = svcmsg_get(&r, "content", &n);
+    if (!(out = malloc(n + 1)))
+        fail(GEM_ERR_UNAVAILABLE, "out of memory");
+    else {
+        memcpy(out, data ? data : "", n);
+        out[n] = '\0';
+        if (len)
+            *len = n;
     }
-    data[n] = '\0';
-    reply_close(&r);
-    if (len)
-        *len = n;
-    return data;
+    svcmsg_free(&r);
+    return out;
 }
 
 int
 gem_stat(const char *root, gem_totals_t *t)
 {
-    char hdr[GEM_ROOT_SIZE + 16];
-    reply_t r;
+    svcmsg_t r, m = of_area(root);
 
-    snprintf(hdr, sizeof(hdr), "STAT %s", root);
-    if (call(&r, hdr, NULL, 0, NULL, 0) < 0)
+    if (ask("BBS_STAT_GEM_AREA", &m, &r) < 0)
         return -1;
-    if (t) {
-        t->files = word(&r, 0);
-        t->dirs = word(&r, 1);
-        t->links = word(&r, 2);
-        t->missing = word(&r, 3);
-        t->bytes = word(&r, 4);
-        t->depth = word(&r, 5);
-    }
-    reply_close(&r);
+    if (t)
+        take_totals(&r, t);
+    svcmsg_free(&r);
     return 0;
 }
 
-int
+static int
 gem_root_exists(const char *root)
 {
     return gem_stat(root, NULL) == 0;
@@ -997,111 +645,60 @@ gem_user_folder_exists(const char *userid)
 int
 gem_roots(char (**out)[GEM_ROOT_SIZE])
 {
-    reply_t r;
+    svcmsg_t r, m = { 0 };
+    const char *key, *v;
+    size_t pos;
+    int n = 0, max = 0;
 
     *out = NULL;
-    if (call(&r, "ROOTS", NULL, 0, NULL, 0) < 0)
+    if (ask("BBS_GET_GEM_AREAS", &m, &r) < 0)
         return -1;
-    long long n = word(&r, 0);
-    if (n < 0 || n > INT_MAX / GEM_ROOT_SIZE ||
-        (n > 0 && !(*out = malloc((size_t)n * GEM_ROOT_SIZE)))) {
-        set_error("bbs_gem_unavailable out of memory");
-        reply_close(&r);
-        return -1;
+    for (pos = 0; svcmsg_next(&r, &pos, NULL, NULL);)
+        max++;
+    if (max && !(*out = malloc((size_t)max * GEM_ROOT_SIZE))) {
+        svcmsg_free(&r);
+        return fail(GEM_ERR_UNAVAILABLE, "out of memory");
     }
-    for (long long i = 0; i < n; i++) {
-        if (read_line(&r, (*out)[i], GEM_ROOT_SIZE) < 0) {
-            free(*out);
-            *out = NULL;
-            reply_close(&r);
-            return -1;
-        }
-    }
-    reply_close(&r);
-    return (int)n;
+    for (pos = 0; (v = svcmsg_next(&r, &pos, &key, NULL));)
+        if (strcmp(key, "bbs_gem_area") == 0)
+            strlcpy((*out)[n++], v, GEM_ROOT_SIZE);
+    svcmsg_free(&r);
+    return n;
 }
 
 int
 gem_root_create(const char *root)
 {
-    char hdr[GEM_ROOT_SIZE + 16];
-    snprintf(hdr, sizeof(hdr), "CREATE_ROOT %s", root);
-    return simple(hdr, NULL, 0, NULL, 0);
+    svcmsg_t m = of_area(root);
+    return ask("BBS_CREATE_GEM_AREA", &m, NULL);
 }
 
 int
 gem_root_delete(const char *root)
 {
-    char hdr[GEM_ROOT_SIZE + 16];
-    snprintf(hdr, sizeof(hdr), "DELETE_ROOT %s", root);
-    return simple(hdr, NULL, 0, NULL, 0);
-}
-
-static int
-simple_slow(const char *hdr)
-{
-    timeout_ms = GEM_SLOW_TIMEOUT_MS;
-    int ret = simple(hdr, NULL, 0, NULL, 0);
-    timeout_ms = GEM_TIMEOUT_MS;
-    return ret;
+    svcmsg_t m = of_area(root);
+    return ask("BBS_DELETE_GEM_AREA", &m, NULL);
 }
 
 int
 gem_root_export(const char *root, const char *dir)
 {
-    char hdr[GEM_ROOT_SIZE + PATHLEN + 16];
-    snprintf(hdr, sizeof(hdr), "EXPORT %s %s", root, dir);
-    return simple_slow(hdr);
+    svcmsg_t m = of_area(root);
+    svcmsg_add_str(&m, "dir", dir);
+    return ask_for("BBS_EXPORT_GEM_AREA", &m, NULL, GEM_SLOW_TIMEOUT_MS);
 }
 
 int
 gem_root_import(const char *root)
 {
-    char hdr[GEM_ROOT_SIZE + 16];
-    snprintf(hdr, sizeof(hdr), "IMPORT %s", root);
-    return simple_slow(hdr);
-}
-
-static int
-parse_kv_words(const reply_t *r, const char *key)
-{
-    size_t klen = strlen(key);
-    for (int i = 0; i < r->nwords; i++) {
-        if (strncmp(r->words[i], key, klen) == 0 && r->words[i][klen] == '=')
-            return atoi(r->words[i] + klen + 1);
-    }
-    return 0;
-}
-
-int
-gem_digest_import(const char *board, const char *board_dir,
-                  int *added, int *existing, int *missing, int *errors)
-{
-    char hdr[GEM_ROOT_SIZE + PATHLEN + 32];
-    reply_t r;
-
-    if (board_dir && board_dir[0])
-        snprintf(hdr, sizeof(hdr), "IMPORT_DIGEST %s %s", board, board_dir);
-    else
-        snprintf(hdr, sizeof(hdr), "IMPORT_DIGEST %s", board);
-
-    timeout_ms = GEM_SLOW_TIMEOUT_MS;
-    int ret = call(&r, hdr, NULL, 0, NULL, 0);
-    timeout_ms = GEM_TIMEOUT_MS;
-    if (ret < 0)
-        return -1;
-    if (added) *added = parse_kv_words(&r, "added");
-    if (existing) *existing = parse_kv_words(&r, "existing");
-    if (missing) *missing = parse_kv_words(&r, "missing");
-    if (errors) *errors = parse_kv_words(&r, "errors");
-    reply_close(&r);
-    return 0;
+    svcmsg_t m = of_area(root);
+    return ask_for("BBS_IMPORT_GEM_AREA", &m, NULL, GEM_SLOW_TIMEOUT_MS);
 }
 
 int
 gem_root_rename(const char *from, const char *to)
 {
-    char hdr[GEM_ROOT_SIZE * 2 + 16];
-    snprintf(hdr, sizeof(hdr), "RENAME_ROOT %s %s", from, to);
-    return simple(hdr, NULL, 0, NULL, 0);
+    svcmsg_t m = of_area(from);
+    add_str(&m, "new_gem_area", to);
+    return ask("BBS_RENAME_GEM_AREA", &m, NULL);
 }

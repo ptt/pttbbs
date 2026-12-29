@@ -17,6 +17,7 @@ stat.ctl:
 
 test:
 	$(GO_ENV) go test -ldflags="-linkmode=external" -v ./...
+	cd $(ABS_SRCROOT)/bof && $(GO_ENV) go test -ldflags="-linkmode=external" -v ./service/stat/...
 
 install: all
 	install -d $(BBSHOME)/bin/

@@ -67,9 +67,9 @@ keeplog(const char *fpath, const char *board, const char *title)
     {
         bof_actor_t sys = { .name = fhdr.owner };
         bof_create_post_t req = {
-            .community = board, .bbs_dir = genbuf, .bbs_header = &fhdr,
+            .community = board, .bbs_dir = genbuf, .bbs_header = BOF_POST(&fhdr),
         };
-        if (bof_create_post(&sys, &req, NULL) != BOF_OK) {
+        if (bbs_create_post(&sys, &req, NULL) != BOF_OK) {
             // Not a post (e.g. nest.svc failed): the log goes back where it
             // was, rather than left in the board.
             fprintf(stderr, "keeplog: failed to post %s to %s\n", fpath,

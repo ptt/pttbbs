@@ -5,22 +5,23 @@
  * SPDX-License-Identifier: MIT
  *
  * Every moderation action on user generated content and every change of
- * board settings is appended, as a record of a few lines, to two files in
- * the board directory (Lemmy keeps a table per kind of action, read as one
+ * board settings is appended, as a record of a few lines, to two files of
+ * the board (Lemmy keeps a table per kind of action, read as one
  * modlog):
- *  - FN_MODLOG: public (shown in board config); moderators may edit or
+ *  - the public one (shown in board config); moderators may edit or
  *    delete anything in it. It shows the role of who did it, not the
  *    account, as Lemmy does with hide_modlog_mod_names.
- *  - FN_MODLOG_AUDIT: the audit record; the BBS only appends to it. It
+ *  - the audit record; the BBS only appends to it. It
  *    also has who did it and from where, and fields only for it.
- * The records are made here; the backend writes them (fs/modlog.c).
+ * The records are made here; the backend writes them.
  */
 
 #include "bof_int.h"
 
-_Static_assert(sizeof(((bof_modlog_t *)0)->action) == STRLEN, "STRLEN");
-_Static_assert(sizeof(((bof_modlog_t *)0)->first) == ANSILINELEN,
-               "ANSILINELEN");
+_Static_assert(sizeof(((bof_modlog_t *)0)->action) == BOF_TEXT_SIZE,
+               "BOF_TEXT_SIZE");
+_Static_assert(sizeof(((bof_modlog_t *)0)->first) == BOF_LINE_SIZE,
+               "BOF_LINE_SIZE");
 
 // The columns that the lines of a record should fit in. Longer lines are left
 // for pmore to wrap.
@@ -30,9 +31,9 @@ _Static_assert(sizeof(((bof_modlog_t *)0)->first) == ANSILINELEN,
 static size_t
 cols(const char *s)
 {
-    char stored[ANSILINELEN * 2];
+    char stored[BOF_LINE_SIZE * 2];
 
-    return strlen(mb_to_storage(s, stored, sizeof(stored)));
+    return strlen(UTF8_TO_STORAGE(s, stored, sizeof(stored)));
 }
 
 static void
@@ -45,13 +46,37 @@ modlog_strip(char *s)
     }
 }
 
-bof_modlog_t *
-bof_modlog_init(bof_modlog_t *m, const char *fmt, ...)
+static const char * const action_formats[BOF_MODLOG_NACTIONS] = {
+#define X(code, name, args) [BOF_MODLOG_##code] = bof_str_mod_##name,
+    BOF_MODLOG_ACTIONS(X)
+#undef X
+};
+
+char *
+bof_format_text(char *buf, size_t sz, const char *fmt, ...)
 {
     va_list ap;
 
     va_start(ap, fmt);
-    vsnprintf(m->action, sizeof(m->action), fmt, ap);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+    vsnprintf(buf, sz, fmt, ap);
+#pragma GCC diagnostic pop
+    va_end(ap);
+    return buf;
+}
+
+bof_modlog_t *
+bof_modlog_init(bof_modlog_t *m, bof_modlog_action_t action, ...)
+{
+    va_list ap;
+
+    va_start(ap, action);
+    // tests/test_modlog.c checks the formats against their arguments.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+    vsnprintf(m->action, sizeof(m->action), action_formats[action], ap);
+#pragma GCC diagnostic pop
     va_end(ap);
     modlog_strip(m->action);
     m->fields[0] = '\0';
@@ -77,7 +102,7 @@ modlog_add_line(bof_modlog_t *m, const char *line)
 void
 bof_modlog_add(bof_modlog_t *m, const char *label, const char *fmt, ...)
 {
-    char value[ANSILINELEN], line[ANSILINELEN + STRLEN];
+    char value[BOF_LINE_SIZE], line[BOF_LINE_SIZE + BOF_TEXT_SIZE];
     va_list ap;
 
     va_start(ap, fmt);
@@ -111,7 +136,7 @@ void
 bof_modlog_add_change(bof_modlog_t *m, const char *label, const char *from,
                       const char *to)
 {
-    char a[ANSILINELEN], b[ANSILINELEN];
+    char a[BOF_LINE_SIZE], b[BOF_LINE_SIZE];
 
     strlcpy(a, from, sizeof(a));
     modlog_strip(a);
@@ -123,15 +148,15 @@ bof_modlog_add_change(bof_modlog_t *m, const char *label, const char *from,
 void
 bof_modlog_set_field(bof_modlog_t *m, const char *label, const char *fmt, ...)
 {
-    char value[ANSILINELEN];
+    char value[BOF_LINE_SIZE];
     va_list ap;
 
     va_start(ap, fmt);
     vsnprintf(value, sizeof(value), fmt, ap);
     va_end(ap);
     modlog_strip(value);
-    snprintf(m->first, sizeof(m->first),
-             STR_MODLOG_LQUOTE "%s" STR_MODLOG_RQUOTE, value);
+    snprintf(m->first, sizeof(m->first), "%s%s%s", bof_str_modlog_lquote,
+             value, bof_str_modlog_rquote);
     snprintf(m->first_lines, sizeof(m->first_lines), MODLOG_INDENT "%s: %s\n",
              label, value);
 }
@@ -140,14 +165,14 @@ void
 bof_modlog_set_change(bof_modlog_t *m, const char *label, const char *from,
                       const char *to)
 {
-    char a[ANSILINELEN], b[ANSILINELEN];
+    char a[BOF_LINE_SIZE], b[BOF_LINE_SIZE];
 
     strlcpy(a, from, sizeof(a));
     modlog_strip(a);
     strlcpy(b, to, sizeof(b));
     modlog_strip(b);
-    snprintf(m->first, sizeof(m->first),
-             STR_MODLOG_LQUOTE "%s" STR_MODLOG_RQUOTE "%s => %s", label, a, b);
+    snprintf(m->first, sizeof(m->first), "%s%s%s%s => %s",
+             bof_str_modlog_lquote, label, bof_str_modlog_rquote, a, b);
     m->first_lines[0] = '\0';
     modlog_change_lines(m->first_lines, sizeof(m->first_lines), label, a, b);
 }
@@ -158,7 +183,7 @@ static void
 modlog_format_flags(char *value, size_t sz, uint32_t from, uint32_t to,
                     const char * const *names, int nnames)
 {
-    char item[STRLEN];
+    char item[BOF_TEXT_SIZE];
     uint32_t changed = from ^ to;
 
     value[0] = '\0';
@@ -180,7 +205,7 @@ void
 bof_modlog_add_flags(bof_modlog_t *m, const char *label, uint32_t from,
                      uint32_t to, const char * const *names, int nnames)
 {
-    char value[ANSILINELEN];
+    char value[BOF_LINE_SIZE];
 
     modlog_format_flags(value, sizeof(value), from, to, names, nnames);
     if (value[0])
@@ -191,7 +216,7 @@ void
 bof_modlog_set_flags(bof_modlog_t *m, const char *label, uint32_t from,
                      uint32_t to, const char * const *names, int nnames)
 {
-    char value[ANSILINELEN];
+    char value[BOF_LINE_SIZE];
 
     modlog_format_flags(value, sizeof(value), from, to, names, nnames);
     if (value[0])
@@ -201,7 +226,7 @@ bof_modlog_set_flags(bof_modlog_t *m, const char *label, uint32_t from,
 void
 bof_modlog_add_audit(bof_modlog_t *m, const char *label, const char *fmt, ...)
 {
-    char value[ANSILINELEN];
+    char value[BOF_LINE_SIZE];
     size_t len = strlen(m->audit_lines);
     va_list ap;
 
@@ -214,24 +239,24 @@ bof_modlog_add_audit(bof_modlog_t *m, const char *label, const char *fmt, ...)
                  MODLOG_INDENT "%s: %s\n", label, value);
 }
 
-void
-bof_modlog_format_post(char *buf, size_t sz, const fileheader_t *fh)
+static void
+bof_modlog_format_post(char *buf, size_t sz, const bof_post_t *fh)
 {
-    const char *date = fh->date;
+    const char *date = fh->bbs_date;
 
     while (*date == ' ')
         date++;
-    snprintf(buf, sz, "%.5s %s %s", date, fh->owner, fh->title);
+    snprintf(buf, sz, "%.5s %s %s", date, fh->creator_name, fh->name);
     modlog_strip(buf);
 }
 
 void
-bof_modlog_add_post(bof_modlog_t *m, const fileheader_t *fh)
+bof_modlog_add_post(bof_modlog_t *m, const bof_post_t *fh)
 {
-    char post[ANSILINELEN];
+    char post[BOF_LINE_SIZE];
 
     bof_modlog_format_post(post, sizeof(post), fh);
-    bof_modlog_add(m, STR_MODLOG_POST, "%s", post);
+    bof_modlog_add(m, bof_str_post, "%s", post);
 }
 
 // Formats a record: the line "date role action: reason", the fields, those
@@ -243,14 +268,15 @@ static char *
 modlog_record(time_t now, const char *role, const bof_modlog_t *m,
               const char *why, bool audit, const char *by)
 {
-    const char *by_label = MODLOG_INDENT STR_MODLOG_BY ": ";
-    const char *why_label = MODLOG_INDENT STR_MODLOG_WHY ": ";
+    char by_label[BOF_TEXT_SIZE], why_label[BOF_TEXT_SIZE];
     const char *alines = audit ? m->audit_lines : "";
     const char *extra = audit && m->audit_fields ? m->audit_fields : "";
     char date[32];
     size_t len;
     char *s;
 
+    snprintf(by_label, sizeof(by_label), MODLOG_INDENT "%s: ", bof_str_by);
+    snprintf(why_label, sizeof(why_label), MODLOG_INDENT "%s: ", bof_str_why);
     strlcpy(date, CdateHM(now), sizeof(date));
     // The first line takes what fits: both, the reason, or the change.
     size_t head = strlen(date) + cols(role) + cols(m->action) + 2;
@@ -286,19 +312,19 @@ const char *
 bof_bbs_mod_role(const bof_person_t *p, const bof_community_t *c)
 {
     if (bof_bbs_is_moderator(p, c))
-        return "板主";
+        return bof_str_role_moderator;
     if (!(p->bbs_perms & (PERM_SYSOP | PERM_BOARDS))) {
         int roles = bof_bbs_group_roles(p, c);
         if (roles & BOF_BBS_GROUP_LEAD)
-            return "群組長";
+            return bof_str_role_group_lead;
         if (roles & BOF_BBS_GROUP_OP)
-            return "小組長";
+            return bof_str_role_group_op;
     }
     if (p->bbs_perms & PERM_BOARDS)
-        return "看板總管";
+        return bof_str_role_board_admin;
     if (p->bbs_perms & PERM_SYSOP)
-        return "站長";
-    return "管理人員";
+        return bof_str_role_sysop;
+    return bof_str_role_staff;
 }
 
 int
@@ -306,7 +332,7 @@ bof_modlog_format(const bof_actor_t *actor, const char *reason,
                   int reason_audit_only, const bof_modlog_t *m, char **msg,
                   char **amsg)
 {
-    char why[ANSILINELEN] = "", by[IDLEN + STRLEN + 4];
+    char why[BOF_LINE_SIZE] = "", by[BOF_PERSON_NAME_SIZE + BOF_TEXT_SIZE];
     const char *role = actor->bbs_role ? actor->bbs_role : "";
     // Both records of the same moment.
     time_t now = time(NULL);
@@ -331,4 +357,18 @@ bof_modlog_format(const bof_actor_t *actor, const char *reason,
         return -1;
     }
     return 0;
+}
+
+char *
+bof_modlog_edit_record(const bof_actor_t *actor)
+{
+    char *s = NULL;
+    time_t now = time(NULL);
+
+    if (asprintf(&s, "%s %s %s\n" MODLOG_INDENT "%s: %s (%s)\n",
+                 CdateHM(now), actor->bbs_role ? actor->bbs_role : "",
+                 bof_str_modlog_edited, bof_str_by, actor->name ? actor->name : "",
+                 actor->from ? actor->from : "") < 0)
+        return NULL;
+    return s;
 }

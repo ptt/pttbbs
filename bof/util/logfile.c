@@ -1,12 +1,20 @@
-#define _GNU_SOURCE
+/*
+ * logfile.c - lines of logs.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
 #include <stdarg.h>
 #include <stdio.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
-#include "cmsys.h"
+#include <unistd.h>
+#include <fcntl.h>
+
+#include "bof_util.h"
+#include "cleanup.h"
 
 int
 log_filev(const char *fn, const char *fmt, va_list ap)

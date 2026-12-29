@@ -50,7 +50,7 @@ endif
 
 LDFLAGS += -L$(SRCROOT)/bof -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \
 	   -L$(SRCROOT)/common/osdep
-LDLIBS  := -lbof -lcmbbs -lcmsys -losdep $(LDLIBS)
+LDLIBS  := $(BOF_LIBS) -lcmbbs -lcmsys -losdep $(LDLIBS)
 
 ifdef WITH_OUTRPT
 CFLAGS += -DDBG_OUTRPT
@@ -110,7 +110,7 @@ DATETIME := $(shell date '+%Y%m%d%H%M')
 all: $(PROG)
 
 # The libraries it links, so that it is linked again when one changes.
-LIB_DEPS := $(SRCROOT)/bof/libbof.a \
+LIB_DEPS := $(SRCROOT)/bof/libbof.a $(SRCROOT)/site/adapter/libbof_files.a \
 	    $(SRCROOT)/common/bbs/libcmbbs.a \
 	    $(SRCROOT)/common/sys/libcmsys.a \
 	    $(SRCROOT)/common/osdep/libosdep.a
@@ -140,7 +140,7 @@ test_pfterm: $(OBJDIR)/test_pfterm_url.o $(OBJDIR)/pfterm.o
 	@./$@
 
 ctags:
-	ctags *.c $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h $(SRCROOT)/common/sys/*.c $(SRCROOT)/common/bbs/*.c
+	ctags *.c $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h $(SRCROOT)/site/include/*.h $(SRCROOT)/common/sys/*.c $(SRCROOT)/common/bbs/*.c $(SRCROOT)/bof/client/*.c $(SRCROOT)/bof/util/*.c
 
 test: $(PROG)
 	killall -TERM testmbbsd || true

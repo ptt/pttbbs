@@ -3,7 +3,7 @@
 
 // Command rotatelog rotates and archives the logs of the BBS as configured
 // in $BBSHOME/etc/rotatelog.conf (see sample/etc/rotatelog.conf and package
-// pttbbs/rotatelog/rotate). The crontab runs it once a day, a little after
+// rotate). The crontab runs it once a day, a little after
 // midnight.
 //
 //	rotatelog [-c conf] [-n] [run]      rotate the entries that are due
@@ -38,7 +38,7 @@ options:
 }
 
 func main() {
-	home := bbs.BBSHome()
+	home := cbbs.BBSHome()
 	conf := flag.String("c", "", "configuration (default: $BBSHOME/etc/rotatelog.conf)")
 	dry := flag.Bool("n", false, "dry run: tell what would be done")
 	nowFlag := flag.String("now", "", "pretend it is this time (2006-01-02T15:04), for tests")

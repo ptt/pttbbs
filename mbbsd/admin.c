@@ -67,7 +67,9 @@ static int retrieve_backup(userec_t *user)
 	// The backup, but the password and 2FA of now, through bof.
 	bof_actor_t me = mbbsd_user_actor();
 	bof_person_ref_t ref = { .name = user->userid };
-	bof_error_t err = bof_bbs_restore_account(&me, &ref, user);
+	bof_bbs_account_t backup;   // as stored
+	bof_error_t err = bof_bbs_restore_account(&me, &ref,
+		bof_account_import_stored(&backup, user));
 	if (err != BOF_OK) {
 	    vmsgf("無法還原: %s", bof_error_name(err));
 	    return -1;
@@ -212,17 +214,6 @@ userec_filter_keyword_filter(userec_filter_t *uf, const userec_t *user)
     else if ((!keytype || keytype == 8) &&
 	     mbs_strcasestr(user->justify, key))
 	return user->justify;
-    if ((!keytype || keytype == 2 || keytype == 4 || keytype == 7) && user->person_id) {
-	static person_regform_t rf;
-	if (person_svc_regform_get_any(user->person_id, &rf) > 0) {
-	    if ((!keytype || keytype == 2) && rf.realname[0] && mbs_strcasestr(rf.realname, key))
-		return rf.realname;
-	    if ((!keytype || keytype == 4) && rf.address[0] && mbs_strcasestr(rf.address, key))
-		return rf.address;
-	    if ((!keytype || keytype == 7) && rf.career[0] && mbs_strcasestr(rf.career, key))
-		return rf.career;
-	}
-    }
     return NULL;
 }
 
@@ -823,7 +814,7 @@ board_enable_moderator_perms(const boardheader_t *bh)
         bof_bbs_set_perms_t req = {
             .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
             .set = mask, .reason = bh->brdname };
-        if (bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+        if (bbs_set_perms(NULL, &req, NULL) != BOF_OK)
             continue;
         sendalert(u.userid, ALERT_PWD_PERM);
         post_auto_enable_perm(u.userid, mask, bh->brdname);
@@ -1015,8 +1006,8 @@ edit_board_general_form(boardheader_t *bh, int bid)
         // One change may fit on the first line.
         void (*change)(bof_modlog_t *, const char *, const char *, const char *) =
             (name_changed + class_changed + desc_changed + reward_changed == 1) ?
-            bof_modlog_set_change : bof_modlog_add_change;
-        bof_modlog_init(&log, "修改看板設定");
+            bbs_modlog_set_change : bbs_modlog_add_change;
+        bbs_modlog_init(&log, BOF_MODLOG_EDIT_SETTINGS);
         if (name_changed)
             change(&log, "看板名稱", bh->brdname, newbh.brdname);
         if (class_changed)
@@ -1114,7 +1105,7 @@ m_mod_board(char *bname)
 	    board_enable_moderator_perms(&newbh);
 
 	    bof_modlog_t log;
-	    bof_modlog_set_flags(bof_modlog_init(&log, "修改看板屬性"), "屬性",
+	    bbs_modlog_set_flags(bbs_modlog_init(&log, BOF_MODLOG_EDIT_ATTRS), "屬性",
 			     bh.brdattr, newbh.brdattr, str_permboard, NUMPERMS);
 	    modlog(newbh.brdname, NULL, &log);
 	    vmsg("看板屬性已更新完畢");
@@ -1158,21 +1149,21 @@ m_mod_board(char *bname)
 	    log_usies("SetBoardPerm", newbh.brdname);
 
 	    bof_modlog_t log;
-	    bof_modlog_init(&log, "修改看板讀寫權限");
+	    bbs_modlog_init(&log, BOF_MODLOG_EDIT_PERMS);
 	    bool mask_changed = (bh.brdattr ^ newbh.brdattr) & BRD_POSTMASK;
 	    // One change may fit on the first line.
 	    if (mask_changed && bh.level != newbh.level) {
-		bof_modlog_add_change(&log, "限制",
+		bbs_modlog_add_change(&log, "限制",
 				  (bh.brdattr & BRD_POSTMASK) ? "發表" : "閱讀",
 				  (newbh.brdattr & BRD_POSTMASK) ? "發表" : "閱讀");
-		bof_modlog_add_flags(&log, "權限", bh.level, newbh.level,
+		bbs_modlog_add_flags(&log, "權限", bh.level, newbh.level,
 				 str_permid, NUMPERMS);
 	    } else if (mask_changed) {
-		bof_modlog_set_change(&log, "限制",
+		bbs_modlog_set_change(&log, "限制",
 				  (bh.brdattr & BRD_POSTMASK) ? "發表" : "閱讀",
 				  (newbh.brdattr & BRD_POSTMASK) ? "發表" : "閱讀");
 	    } else {
-		bof_modlog_set_flags(&log, "權限", bh.level, newbh.level,
+		bbs_modlog_set_flags(&log, "權限", bh.level, newbh.level,
 				 str_permid, NUMPERMS);
 	    }
 	    modlog(newbh.brdname, NULL, &log);
@@ -1219,7 +1210,7 @@ m_mod_board(char *bname)
 	    setbfile(path, bname, FN_TICKET_END);
 	    if (rename(genbuf, path) == 0) {
 		bof_modlog_t log;
-		modlog(bname, NULL, bof_modlog_init(&log, "樂透解卡"));
+		modlog(bname, NULL, bbs_modlog_init(&log, BOF_MODLOG_UNLOCK_LOTTERY));
 		vmsg("樂透已解卡");
 	    } else
 		vmsg("解卡失敗");
@@ -1241,7 +1232,7 @@ m_mod_board(char *bname)
 	  if (!res.in_background)
 	      touchbtotal(bid);
 	  bof_modlog_t log;
-	  modlog(bh.brdname, NULL, bof_modlog_init(&log, "重建文章索引"));
+	  modlog(bh.brdname, NULL, bbs_modlog_init(&log, BOF_MODLOG_REBUILD_INDEX));
 	  vmsg(res.in_background ? "已開始在背景重建文章索引" : "文章索引已重建");
 	}
 	break;
@@ -1270,7 +1261,7 @@ m_mod_board(char *bname)
 	    touchbtotal(bid);
 	    touchbtotal(getbnum(frombname));
 	    bof_modlog_t log;
-	    bof_modlog_set_field(bof_modlog_init(&log, "合併看板文章"), "來源看板", "%s",
+	    bbs_modlog_set_field(bbs_modlog_init(&log, BOF_MODLOG_MERGE_BOARD), "來源看板", "%s",
 			     frombname);
 	    modlog(bname, NULL, &log);
 	    if (res.collisions > 0)
@@ -1306,7 +1297,7 @@ m_mod_board(char *bname)
 		char n0[16], n1[16];
 		snprintf(n0, sizeof(n0), "%d", (int)bh.npolls);
 		snprintf(n1, sizeof(n1), "%d", (int)newbh.npolls);
-		bof_modlog_set_change(bof_modlog_init(&log, "修改看板設定"), "投票數",
+		bbs_modlog_set_change(bbs_modlog_init(&log, BOF_MODLOG_EDIT_SETTINGS), "投票數",
 				  n0, n1);
 		modlog(newbh.brdname, NULL, &log);
 	    }
@@ -1334,7 +1325,7 @@ m_mod_board(char *bname)
 	    save_board_header(bid, &newbh);
 	    log_usies("ViolateLawSet", newbh.brdname);
 	    bof_modlog_t log;
-	    bof_modlog_set_change(bof_modlog_init(&log, "修改看板設定"), "文章金錢獎勵",
+	    bbs_modlog_set_change(bbs_modlog_init(&log, BOF_MODLOG_EDIT_SETTINGS), "文章金錢獎勵",
 			      (bh.brdattr & BRD_NOCREDIT) ? "禁止" : "正常",
 			      (newbh.brdattr & BRD_NOCREDIT) ? "禁止" : "正常");
 	    modlog(newbh.brdname, NULL, &log);

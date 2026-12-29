@@ -1,3 +1,10 @@
+/*
+ * ansi.h - the control sequences of terminals.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
 #ifndef INCLUDE_ANSI_H
 #define INCLUDE_ANSI_H
 

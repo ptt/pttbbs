@@ -1,25 +1,19 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
+// Package client asks notify.svc; see package daemon for the commands. An
+// error notify.svc replied with is an *svcrpc.Error.
 package client
 
 import (
-	"bufio"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net"
 	"strconv"
-	"strings"
 	"time"
 
-	"bof/service/notify/daemon"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/notify/protocol"
 	"bof/service/notify/store"
 )
-
-type Error string
-
-func (e Error) Error() string { return string(e) }
 
 type Client struct {
 	Socket  string
@@ -30,123 +24,89 @@ func New(socket string) *Client {
 	return &Client{Socket: socket, Timeout: 5 * time.Second}
 }
 
-func (c *Client) call(method string, req, resp any) error {
-	body, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
+func (c *Client) call(method string, m svcmsg.Msg) (svcmsg.Msg, error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	conn, err := net.DialTimeout("unix", c.Socket, timeout)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := fmt.Fprintf(conn, "API %s %d\n%s", method, len(body), body); err != nil {
-		return err
-	}
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return err
-	}
-	line = strings.TrimSpace(line)
-	if code, ok := strings.CutPrefix(line, "ERR "); ok {
-		return Error(code)
-	}
-	nStr, ok := strings.CutPrefix(line, "OK ")
-	if !ok {
-		return fmt.Errorf("notify.svc: bad reply %q", line)
-	}
-	n, err := strconv.Atoi(nStr)
-	if err != nil || n < 0 || n > 16<<20 {
-		return fmt.Errorf("notify.svc: bad length %q", line)
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return err
-	}
-	if resp == nil {
-		return nil
-	}
-	return json.Unmarshal(buf, resp)
+	return svcrpc.Call(c.Socket, timeout, method, m)
 }
 
-func (c *Client) Ping() error {
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = 2 * time.Second
-	}
-	conn, err := net.DialTimeout("unix", c.Socket, timeout)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write([]byte("PING\n")); err != nil {
-		return err
-	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
-		return err
-	}
-	if !strings.HasPrefix(line, "OK") {
-		return fmt.Errorf("notify.svc: %s", strings.TrimSpace(line))
-	}
-	return nil
+func (c *Client) count(method string, m svcmsg.Msg) (int, error) {
+	r, err := c.call(method, m)
+	return int(r.Int("count")), err
+}
+
+func (c *Client) Ping() error { return svcrpc.Ping(c.Socket) }
+
+func of(recipientID uint32) (m svcmsg.Msg) {
+	m.AddInt("recipient_id", int64(recipientID))
+	return m
+}
+
+func ofKind(recipientID uint32, kind uint8) svcmsg.Msg {
+	m := of(recipientID)
+	m.AddInt("kind", int64(kind))
+	return m
 }
 
 func (c *Client) Add(n store.Notification) (store.Notification, bool, error) {
-	var resp daemon.AddResponse
-	err := c.call("Add", daemon.AddRequest{Notification: n}, &resp)
-	return resp.Notification, resp.Created, err
+	var m svcmsg.Msg
+	m.AddJSON(n)
+	var out store.Notification
+	r, err := c.call(protocol.CmdAdd, m)
+	if err == nil {
+		err = r.JSON(&out)
+	}
+	return out, r.Int("created") != 0, err
 }
 
 func (c *Client) List(recipientID uint32, kind uint8, unreadOnly bool, offset, limit int) ([]store.Notification, error) {
-	var resp daemon.ListResponse
-	err := c.call("List", daemon.ListRequest{
-		RecipientID: recipientID, Kind: kind, UnreadOnly: unreadOnly, Offset: offset, Limit: limit,
-	}, &resp)
-	return resp.Notifications, err
+	m := ofKind(recipientID, kind)
+	m.AddBool("unread_only", unreadOnly)
+	m.AddInt("offset", int64(offset))
+	m.AddInt("limit", int64(limit))
+	var out []store.Notification
+	r, err := c.call(protocol.CmdList, m)
+	if err == nil {
+		err = r.JSON(&out)
+	}
+	return out, err
 }
 
 func (c *Client) UnreadCount(recipientID uint32) (replies, mentions int, err error) {
-	var resp daemon.UnreadCountResponse
-	err = c.call("UnreadCount", daemon.UnreadCountRequest{RecipientID: recipientID}, &resp)
-	return resp.Replies, resp.Mentions, err
+	r, err := c.call(protocol.CmdUnreadCount, of(recipientID))
+	return int(r.Int("replies")), int(r.Int("mentions")), err
 }
 
 func (c *Client) MarkRead(recipientID uint32, id uint64, read bool) (store.Notification, error) {
-	var resp daemon.MarkReadResponse
-	err := c.call("MarkRead", daemon.MarkReadRequest{RecipientID: recipientID, ID: id, Read: read}, &resp)
-	return resp.Notification, err
+	m := of(recipientID)
+	m.Add("id", strconv.FormatUint(id, 10))
+	m.AddBool("read", read)
+	var out store.Notification
+	r, err := c.call(protocol.CmdMarkRead, m)
+	if err == nil {
+		err = r.JSON(&out)
+	}
+	return out, err
 }
 
 func (c *Client) MarkAllRead(recipientID uint32, kind uint8) (int, error) {
-	var resp daemon.CountResponse
-	err := c.call("MarkAllRead", daemon.MarkAllReadRequest{RecipientID: recipientID, Kind: kind}, &resp)
-	return resp.Count, err
+	return c.count(protocol.CmdMarkAllRead, ofKind(recipientID, kind))
 }
 
 func (c *Client) MarkTargetDeleted(targetKind uint8, targetID uint64, deleted bool) (int, error) {
-	var resp daemon.CountResponse
-	err := c.call("MarkTargetDeleted", daemon.MarkTargetDeletedRequest{
-		TargetKind: targetKind, TargetID: targetID, Deleted: deleted,
-	}, &resp)
-	return resp.Count, err
+	var m svcmsg.Msg
+	m.AddInt("target_kind", int64(targetKind))
+	m.Add("target_id", strconv.FormatUint(targetID, 10))
+	m.AddBool("deleted", deleted)
+	return c.count(protocol.CmdMarkTargetDeleted, m)
 }
 
 func (c *Client) Clear(recipientID uint32, kind uint8) (int, error) {
-	var resp daemon.CountResponse
-	err := c.call("Clear", daemon.MarkAllReadRequest{RecipientID: recipientID, Kind: kind}, &resp)
-	return resp.Count, err
+	return c.count(protocol.CmdClear, ofKind(recipientID, kind))
 }
 
 func (c *Client) PurgePerson(recipientID uint32) (int, error) {
-	var resp daemon.CountResponse
-	err := c.call("PurgePerson", daemon.PurgePersonRequest{RecipientID: recipientID}, &resp)
-	return resp.Count, err
+	return c.count(protocol.CmdPurgePerson, of(recipientID))
 }

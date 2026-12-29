@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 #include "fnv_hash.h"
-#include "pttstruct.h"
+#include "struct.h"
 
 ///////////////////////////////////////////////////////////////////////
 // From Host Nick Daemon (fromd)

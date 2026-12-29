@@ -7,33 +7,17 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"bof-site/cbbs"
-	"bof/service/stat/model"
 	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
+	"bof/service/stat/model"
+	"bof/service/stat/protocol"
 )
-
-func sendRequest(socketPath string, req model.Request) (*model.Response, error) {
-	conn, err := net.Dial("unix", socketPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to %s: %w", socketPath, err)
-	}
-	defer conn.Close()
-
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return nil, err
-	}
-
-	var resp model.Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
 
 func parseUserTarget(target string, req *model.Request) {
 	req.UserID = target
@@ -50,24 +34,13 @@ func printUsage() {
 	fmt.Println("  reset <userid>             Reset user's today stats to 0")
 	fmt.Println("  save                           Trigger immediate flush to disk")
 	fmt.Println("  prune                          Prune expired entries for previous dates")
-	fmt.Println("  " + svcctl.Usage)
-}
-
-func ping(socket string) error {
-	var resp model.Response
-	if err := svcctl.JSONRequest(socket, model.Request{Action: "status"}, &resp); err != nil {
-		return err
-	}
-	if !resp.Success {
-		return fmt.Errorf("status: %s", resp.Error)
-	}
-	return nil
+	fmt.Println("  " + svcctl.CommonUsage)
 }
 
 func main() { svcctl.Exit(run()) }
 
 func run() int {
-	bbsHome := bbs.BBSHome()
+	bbsHome := cbbs.BBSHome()
 	defaultSocket := filepath.Join(bbsHome, "run", "stat.svc.sock")
 
 	socketPath := flag.String("socket", defaultSocket, "Path to UNIX domain socket")
@@ -82,16 +55,16 @@ func run() int {
 	}
 
 	action := args[0]
-	if action == "restart" {
-		return svcctl.Main(svcctl.Options{Name: "stat.svc", Socket: *socketPath, Ping: ping}, args[1:])
+	if code, done := svcctl.Common(svcctl.Options{Name: "stat.svc", Socket: *socketPath, Ping: svcrpc.Ping}, args); done {
+		return code
 	}
 
 	var req model.Request
-	req.Action = action
+	req.Action = strings.ToUpper(action)
 
 	switch action {
 	case "status", "stat":
-		req.Action = "status"
+		req.Action = "STATUS"
 
 	case "get":
 		if len(args) < 2 {
@@ -151,16 +124,16 @@ func run() int {
 			return 1
 		}
 		parseUserTarget(args[1], &req)
-		req.Action = "set"
+		req.Action = protocol.CmdSet
 		zero := int32(0)
 		req.PostCount = &zero
 		req.MailCount = &zero
 
 	case "save", "flush":
-		req.Action = "save"
+		req.Action = protocol.CmdSave
 
 	case "prune":
-		req.Action = "prune"
+		req.Action = protocol.CmdPrune
 
 	default:
 		fmt.Printf("Unknown action: %s\n\n", action)
@@ -168,7 +141,7 @@ func run() int {
 		return 1
 	}
 
-	resp, err := sendRequest(*socketPath, req)
+	resp, err := model.Ask(*socketPath, req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
@@ -181,7 +154,7 @@ func run() int {
 	}
 
 	if !resp.Success {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", resp.Error)
+		fmt.Fprintf(os.Stderr, "Error: %s: %s\n", resp.Error, resp.Message)
 		return 1
 	}
 

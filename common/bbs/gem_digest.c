@@ -1,4 +1,4 @@
-// The board digest (看板文摘, include/gem.h): the directory GEM_DIGEST_DIR of
+// The board digest (看板文摘, bof/include/gem.h): the directory GEM_DIGEST_DIR of
 // the gem area of a board, kept by gem.svc.
 // A post is named there as on the board (M.*), so it is collected once.
 
@@ -6,25 +6,26 @@
 #include "gem_svc.h"
 
 static void
-digest_item(fileheader_t *h, const fileheader_t *post)
+digest_item(bof_post_t *h, const bof_post_t *post)
 {
     memset(h, 0, sizeof(*h));
-    STRLCPY(h->filename, post->filename);
-    STRLCPY(h->owner, post->owner);
-    memcpy(h->date, post->date, sizeof(h->date));
-    snprintf(h->title, sizeof(h->title), "◇ %s", post->title);
+    STRLCPY(h->bbs_post_file, post->bbs_post_file);
+    STRLCPY(h->creator_name, post->creator_name);
+    STRLCPY(h->bbs_date, post->bbs_date);
+    char mark[8];
+    snprintf(h->name, sizeof(h->name), "%s %s",
+             bbs_text_to_bof("◇", mark, sizeof(mark)), post->name);
 }
 
 static void
-digest_dir_item(fileheader_t *h, const char *by)
+digest_dir_item(bof_post_t *h, const char *by)
 {
     memset(h, 0, sizeof(*h));
-    STRLCPY(h->filename, GEM_DIGEST_DIR);
-    STRLCPY(h->owner, by);
-    STRLCPY(h->title, GEM_DIGEST_TITLE);
-    fhdr_set_date(h, (time4_t)time(NULL));
+    STRLCPY(h->bbs_post_file, GEM_DIGEST_DIR);
+    STRLCPY(h->creator_name, by);
+    bbs_text_to_bof(GEM_DIGEST_TITLE, h->name, sizeof(h->name));
+    bof_format_post_date(h->bbs_date, sizeof(h->bbs_date), time(NULL));
 }
-
 
 static void
 board_root(char *root, size_t sz, const char *board)
@@ -64,11 +65,11 @@ gem_digest_find(const char *board, const char *name)
 }
 
 int
-gem_digest_add(const char *board, const fileheader_t *post, const char *fpath,
+gem_digest_add(const char *board, const bof_post_t *post, const char *fpath,
                const char *by)
 {
     char root[GEM_ROOT_SIZE];
-    fileheader_t h;
+    bof_post_t h;
     int r;
 
     board_root(root, sizeof(root), board);

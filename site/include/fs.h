@@ -5,10 +5,10 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * The operations of bof_community_files (bof/fs/): the calls of bof.h of
+ * The operations of bof_community_files (site/adapter/fs/): the calls of bof.h of
  * the same names (without bof_fs_), with the context of the backend
  * first. A backend that keeps the files of the boards as its cache (as
- * nest.svc's does, bof/nest/) calls them to keep the cache in
+ * nest.svc's does, bof/backend/nest.c) calls them to keep the cache in
  * step, or uses them as its own operations where the files are what it
  * has. Lower than these, the primitives of the files themselves are in
  * bof_files.h.
@@ -61,6 +61,12 @@ BOF_FS_WRITE(rebuild_community, bof_bbs_rebuild_community_t,
  * changed the content. */
 bof_error_t bof_fs_bbs_hide_record(const bof_post_ref_t *post, int hidden,
                                    bof_post_response_t *out);
+/* bof_files_prune() with the posts of bof. */
+int bof_fs_prune(const char *dir, uint16_t keep_modes, int keep_records,
+                 int durable,
+                 int (*selected)(const bof_post_t *post, int index, void *ctx),
+                 void (*removed)(const bof_post_t *post, void *ctx),
+                 void *ctx, const char *deleter);
 bof_error_t bof_fs_ban_from_community(void *ctx, const bof_actor_t *actor,
                                       const bof_ban_from_community_t *req);
 bof_error_t bof_fs_rename_community(void *ctx, const bof_actor_t *actor,
@@ -79,11 +85,13 @@ int bof_fs_write_modlog(void *ctx, const char *community,
 int bof_fs_note_modlog_edit(void *ctx, const char *community,
                             const bof_actor_t *actor);
 /* Appends the records of an action to the modlog files of community (the
- * public one only if msg is not empty), and the record of an edit of the
- * public modlog by actor (to free()); for the nest backend too. */
+ * public one only if msg is not empty). */
+/* What bof_site.host has (site/adapter/host.c). */
+struct bof_site_ops_t;
+extern const struct bof_site_ops_t bof_site_ops;
+
 void bof_fs_append_modlog(const char *community, const char *msg,
                           const char *amsg);
-char *bof_fs_modlog_edit_record(const bof_actor_t *actor);
 bof_error_t bof_fs_get_posts(void *ctx, const bof_get_posts_t *req,
                              bof_get_posts_response_t *out);
 bof_error_t bof_fs_get_post(void *ctx, const bof_get_post_t *req,
@@ -108,6 +116,9 @@ bof_error_t bof_fs_get_post_revision_file(void *ctx,
 bof_error_t bof_fs_list_post_revisions(
     void *ctx, const bof_bbs_list_post_revisions_t *req,
     bof_bbs_list_post_revisions_response_t *out);
+bof_error_t bof_fs_get_archive_years(void *ctx, const char *community,
+                                     bof_bbs_archive_year_t *years, int limit,
+                                     int *count);
 bof_error_t bof_fs_list_archived_posts(
     void *ctx, const bof_bbs_list_archived_posts_t *req,
     bof_bbs_list_archived_posts_response_t *out);

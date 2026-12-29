@@ -15,7 +15,7 @@
 #define INCLUDE_UTMP_SHM_H
 
 #include <stdint.h>
-#include "pttstruct.h"
+#include "struct.h"
 
 #define UTMP_SHM_VERSION 1
 

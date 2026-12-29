@@ -22,6 +22,8 @@ CXX:=		ccache $(CXX)
 endif
 
 BBSCONF:=	$(SRCROOT)/pttbbs.conf
+# Without the wrapper below, for what needs no texts.
+PTT_CPP:=	$(CC) -E
 # The macros pttbbs.conf defines as nothing or 1, for DEF_CHECK, and its
 # BBSHOME: read with one `$(CC) -E` per build (the top makefile includes
 # this too) instead of one per check in every makefile, and handed to the
@@ -41,17 +43,8 @@ BBSHOME?=	$(if $(CONF_BBSHOME),$(CONF_BBSHOME),$(HOME))
 
 # Go caches cgo builds without watching include/ or the C libraries; a
 # hash of them in CGO_CFLAGS (-DPTT_CGO_DEPS) builds them again on change.
-CGO_DEPS_HASH=	$(shell cat $(SRCROOT)/pttbbs.conf $(SRCROOT)/include/*.h \
-		$(SRCROOT)/common/*/lib*.a 2>/dev/null | cksum | cut -d' ' -f1)
-
-# BUILD_UTF8=1 builds the libraries (common/, bof/) with texts in UTF-8
-# (MB_IS_UTF8) next to the site's own, for programs that speak UTF-8 such
-# as a Lemmy gateway: objects in .obj-utf8/, libraries named *-utf8.a.
-# The files of the site stay as they are (STORAGE_IS_*).
-ifeq ($(BUILD_UTF8),1)
-MB_IS_UTF8:=	1
-LIBSUFFIX:=	-utf8
-endif
+CGO_DEPS_HASH=	$(shell cat $(SRCROOT)/pttbbs.conf $(SRCROOT)/include/*.h $(SRCROOT)/bof/include/*.h \
+		$(SRCROOT)/site/include/*.h $(SRCROOT)/common/*/lib*.a 2>/dev/null | cksum | cut -d' ' -f1)
 
 ifeq ($(MB_IS_UTF8),)
 MB_IS_UTF8:=	$(if $(call DEF_CHECK,MB_IS_UTF8),1,)
@@ -82,11 +75,11 @@ say=	if [ -t 1 ] && [ -z "$$NO_COLOR" ] && tput setaf 1 >/dev/null 2>&1; then \
 # Objects go to .obj/ of each directory (OBJDIR, by the rules at the end).
 # Each compile also writes the headers it read into <output>.d, which the
 # makefiles include (DEPFILES): a changed header rebuilds what uses it.
-OBJDIR:=	.obj$(LIBSUFFIX)
+OBJDIR:=	.obj
 PTT_DEPFLAGS:=	-MMD -MP
 DEPFILES=	$(wildcard $(OBJDIR)/*.d $(OBJDIR)/*/*.d)
 # For clean: also what older builds left next to the sources.
-CLEANOBJS=	.obj .obj-utf8 $(wildcard *.o */*.o *.d */*.d)
+CLEANOBJS=	.obj $(wildcard *.o */*.o *.d */*.d)
 
 PTT_WARN:=	-Wall -Wextra -Wformat=2 -Werror=vla -Werror=alloca \
 		-Wno-missing-field-initializers -Wno-address-of-packed-member
@@ -184,6 +177,12 @@ endif
 ######################################
 # Settings for common libraries
 
+# libbof, its files backend and the BBS (libcmbbs: what bof calls of it, and
+# bof_compat.h), which need each other.
+BOF_LIBS=	-Wl,--start-group $(SRCROOT)/bof/libbof.a \
+		$(SRCROOT)/site/adapter/libbof_files.a \
+		$(SRCROOT)/common/bbs/libcmbbs.a -Wl,--end-group
+
 #######################################################################
 # conditional configurations and optional modules
 #######################################################################
@@ -226,18 +225,22 @@ ENABLE_GEOIP_DB?=	y
 $(SRCROOT)/include/var.h:	$(SRCROOT)/mbbsd/var.c
 	python3 $(SRCROOT)/mk/parsevar.py < $(SRCROOT)/mbbsd/var.c > $(SRCROOT)/include/var.h
 
+# The settings for bof, without the texts in Big5.
+$(SRCROOT)/include/bof_config.h: $(BBSCONF) $(SRCROOT)/include/config.h $(SRCROOT)/mk/bof_config.py
+	$(SRCROOT)/mk/bof_config.py $@ $(PTT_CPP) -dD -x c -DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include $(SRCROOT)/include/config.h
 
 .PHONY: all .clang_complete ctags
 
-# var.h first: generated, and most sources include it.
-$(OBJDIR)/%.o: %.c | $(SRCROOT)/include/var.h
+# The generated headers first: most sources include them.
+GEN_HEADERS:=	$(SRCROOT)/include/var.h $(SRCROOT)/include/bof_config.h
+$(OBJDIR)/%.o: %.c | $(GEN_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OBJDIR)/%.o: %.cc | $(SRCROOT)/include/var.h
+$(OBJDIR)/%.o: %.cc | $(GEN_HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(OBJDIR)/%.o: %.cpp | $(SRCROOT)/include/var.h
+$(OBJDIR)/%.o: %.cpp | $(GEN_HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@

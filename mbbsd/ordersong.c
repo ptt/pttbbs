@@ -14,7 +14,7 @@
 static int
 order_song_append(const char *fpath, const fileheader_t *fh)
 {
-    return gem_add_file(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, fh, fpath, NULL) < 0 ? -1 : 0;
+    return gem_add_file(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, BOF_POST(fh), fpath, NULL) < 0 ? -1 : 0;
 }
 
 static int
@@ -36,7 +36,7 @@ order_song_trim(int n)
         return;
     got = gem_list(NOTE_GEM_ROOT, ORDERSONG_DIR, 0, n, ents, NULL, NULL);
     for (int i = 0; i < got; i++)
-        gem_remove(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, ents[i].header.filename);
+        gem_remove(NOTE_GEM_ROOT, ORDERSONG_DIR, -1, ents[i].header.bbs_post_file);
     free(ents);
 }
 

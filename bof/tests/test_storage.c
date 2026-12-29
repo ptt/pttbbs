@@ -8,6 +8,16 @@
 #include "bbs.h"
 #include "bof_storage.h"
 #include "bof_test.h"
+#include "records.h"
+
+// A record whose action has a text to look for.
+static bof_modlog_t *
+modlog_record(bof_modlog_t *m, const char *action)
+{
+    bof_modlog_init(m, BOF_MODLOG_REMOVE_POST);
+    strlcpy(m->action, action, sizeof(m->action));
+    return m;
+}
 
 int bof_test_failures;
 
@@ -139,7 +149,7 @@ static void
 test_reads(void)
 {
     mock_t a = { .name = "a" };
-    fileheader_t buf[1];
+    bof_post_t buf[1];
     bof_get_posts_t req = { .community = "Test", .bbs_start = 1, .limit = 1 };
     bof_get_posts_response_t res = { .posts = buf };
 
@@ -193,13 +203,13 @@ test_not_supported(void)
     mock_t a = { .name = "a" }, b = { .name = "b" };
     bof_actor_t me = { .name = "tester" };
     bof_modlog_t log;
-    fileheader_t fh = { .filename = "M.42.A.000" };
+    bof_post_t fh = { .bbs_post_file = "M.42.A.000" };
     bof_remove_post_t req = {
         .post = { .community = "Test", .bbs_header = &fh },
         .removed = 1,
     };
 
-    bof_modlog_init(&log, "remove");
+    modlog_record(&log, "remove");
     req.bbs_modlog = &log;
 
     // Without it: bbs_storage_not_supported, and no modlog.
@@ -219,7 +229,7 @@ static void
 test_ids(void)
 {
     mock_t a = { .name = "a" };
-    fileheader_t fh = { .filename = "M.42.A.000" };
+    bof_post_t fh = { .bbs_post_file = "M.42.A.000" };
     bof_post_ref_t ref = { .community = "Test", .bbs_header = &fh };
     bof_post_id_t id = 0;
     bof_post_key_t key;
@@ -240,7 +250,7 @@ static void
 test_files_by_default(void)
 {
     bof_comment_response_t res;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_delete_comment_t req = {
         .post = {
             .community = "Test", .bbs_dir = "boards/T/Test/.DIR",
@@ -255,7 +265,7 @@ test_files_by_default(void)
     if (!IS_ENABLED(BOF_DEFAULT_COMMUNITY_IS_FILES))
         bof_community_set(&bof_community_files, NULL);
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, "M.42.A.000", sizeof(fh.filename));
+    strlcpy(fh.bbs_post_file, "M.42.A.000", sizeof(fh.bbs_post_file));
     EXPECT_INT(bof_delete_comment(NULL, &req, &res),
                BOF_ERR_BBS_STORAGE_NOT_SUPPORTED);
     // Nor do they keep revisions of their own.
@@ -270,6 +280,59 @@ test_files_by_default(void)
     EXPECT_INT(bof_get_comment_revisions(&rreq, &rres),
                BOF_ERR_INVALID_BODY_FIELD);
     EXPECT_STR(bof_community_files.name, "files");
+}
+
+// What the backends of the services do with files goes through the site.
+static void
+test_site_files(void)
+{
+    const bof_files_ops_t *f = bof_site.files;
+    char copy[PATHLEN], path[PATHLEN], *text;
+    int64_t size = -1, at = -1;
+    size_t len = 0;
+
+    EXPECT(!f->stat_post("sf/.DIR", "M.1.A.001", &size, &at));
+    EXPECT(size == -1 && at == -1);
+    EXPECT(f->copy_post("sf/.DIR", "M.1.A.001", copy) != 0);
+    EXPECT(f->set_aside("sf/.DIR", "M.1.A.001") != 0);
+
+    mkdir("sf", 0755);
+    mkdir("sf/dir", 0755);
+    f->post_path(path, "sf/.DIR", "M.1.A.001");
+    EXPECT_INT(f->write_text(path, "a\0b\n", 4), 0);
+    EXPECT(f->write_text("sf/none/x", "a", 1) != 0);
+    EXPECT(f->stat_post("sf/.DIR", "M.1.A.001", &size, &at));
+    EXPECT_INT(size, 4);
+    EXPECT(at > 0);
+    EXPECT(!f->stat_post("sf/.DIR", "dir", NULL, NULL));
+
+    // Whole, or not at all.
+    text = f->read_text(path, 4, &len);
+    EXPECT(text && len == 4 && memcmp(text, "a\0b\n", 5) == 0);
+    free(text);
+    EXPECT(f->read_text(path, 3, &len) == NULL);
+    EXPECT(f->read_text("sf/dir", 0, &len) == NULL);
+
+    // The copy is apart from the post.
+    EXPECT_INT(f->copy_post("sf/.DIR", "M.1.A.001", copy), 0);
+    EXPECT_INT(f->append_text(copy, "%s", "note"), 0);
+    EXPECT_INT(dashs(copy), 8);
+    EXPECT_INT(dashs(path), 4);
+    f->drop_text(copy);
+    EXPECT(!dashf(copy));
+
+    // Put aside, then back over what took its place, or gone.
+    EXPECT_INT(f->set_aside("sf/.DIR", "M.1.A.001"), 0);
+    EXPECT(!dashf(path));
+    EXPECT_INT(f->write_text(path, "new", 3), 0);
+    f->end_aside("sf/.DIR", "M.1.A.001", 1);
+    EXPECT_INT(dashs(path), 4);
+    EXPECT_INT(f->set_aside("sf/.DIR", "M.1.A.001"), 0);
+    f->end_aside("sf/.DIR", "M.1.A.001", 0);
+    EXPECT(!dashf(path));
+    EXPECT_INT(f->write_text(path, "", 0), 0);
+    f->drop_post("sf/.DIR", "M.1.A.001");
+    EXPECT(!dashf(path));
 }
 
 int
@@ -289,6 +352,7 @@ main(void)
     RUN(test_not_supported);
     RUN(test_ids);
     RUN(test_files_by_default);
+    RUN(test_site_files);
     bof_community_reset();
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
     if (system(cmd) != 0)

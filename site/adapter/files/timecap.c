@@ -1,4 +1,4 @@
-#include "../bof_int.h"
+#include "../files_int.h"
 
 // Time Capsule / Magical Index
 //

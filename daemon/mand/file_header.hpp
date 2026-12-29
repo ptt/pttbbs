@@ -3,11 +3,13 @@
 #include <string>
 extern "C" {
 #include "pttstruct.h"
+#include "bof.h"
 }
 
 class FileHeader final {
  public:
   FileHeader(const fileheader_t *fhdr);
+  FileHeader(const bof_post_t *post);  // as gem.svc gives them
   FileHeader(const FileHeader &other);
   FileHeader &operator=(const FileHeader &other);
   ~FileHeader();

@@ -13,14 +13,6 @@
 #define NEWMAIL_CHECK_RANGE (5)
 #endif
 
-#ifndef MAX_DAILY_FREE_MAILS
-#define MAX_DAILY_FREE_MAILS    (225)
-#endif
-
-#ifndef NEWUSER_DAILY_FREE_MAILS
-#define NEWUSER_DAILY_FREE_MAILS (50)
-#endif
-
 // Higher than Pay->Give.
 #ifndef EXTRA_MAIL_COST
 #define EXTRA_MAIL_COST         (5)
@@ -549,7 +541,8 @@ save_mailbox_create(home_mail_t *hm, const char *sender, const char *title,
     const char *rightid = hm->userid;
     const char *effective_sender = (sender && *sender) ? sender : cuser.userid;
     char owner[IDLEN + 2], tmp[PATHLEN];
-    bof_private_message_t pm = { .bbs_header = &hm->fh };
+    bof_post_t post;
+    bof_private_message_t pm = { .bbs_header = &post };
     bof_actor_t me = { .name = cuser.userid, .from = fromhost };
 
     STRLCPY(tmp, hm->fpath);
@@ -572,12 +565,13 @@ save_mailbox_create(home_mail_t *hm, const char *sender, const char *title,
         .bbs_creator = is_validuserid(effective_sender) ? effective_sender : "",
         .bbs_filemode = (uint16_t)filemode,
     };
-    bof_error_t err = bof_create_private_message(&me, &req, &pm);
+    bof_error_t err = bbs_create_private_message(&me, &req, &pm);
     if (!copy_of)
         unlink(tmp);
     if (err != BOF_OK)
         return MAILSEND_ERR_PARAM;
     STRLCPY(hm->fpath, pm.bbs_path);
+    bof_post_export(&hm->fh, &post);
 
     if (send_flags & MAILSEND_FLAG_ALLOW_FORWARD) {
         char dir_fpath[PATHLEN];
@@ -704,27 +698,16 @@ save_mailbox(const char *sender, const char *recipient, const char *title,
                             out_dst_fpath);
 }
 
-#ifndef FN_MAIL_QUOTA_EXEMPT
-#define FN_MAIL_QUOTA_EXEMPT    ".mail_quota_exempt"
-#endif
-
 int
 user_is_mail_quota_exempt(const userec_t *u)
 {
-    if (u->userlevel & (PERM_BM | PERM_ADMIN | PERM_MAILLIMIT))
-        return 1;
-
-    char fpath[PATHLEN];
-    sethomefile(fpath, u->userid, FN_MAIL_QUOTA_EXEMPT);
-    return dashf(fpath);
+    return mail_quota_exempt(u->userid, u->userlevel);
 }
 
 int
 user_get_daily_free_mail_limit(const userec_t *u)
 {
-    if (is_new_account(u) && NEWUSER_DAILY_FREE_MAILS < MAX_DAILY_FREE_MAILS)
-        return NEWUSER_DAILY_FREE_MAILS;
-    return MAX_DAILY_FREE_MAILS;
+    return mail_daily_free_limit(u->numlogindays);
 }
 
 static int
@@ -1848,7 +1831,7 @@ forward_source(const char *direct, const fileheader_t *fh, char *path,
         if (strcmp(direct, bpath) == 0) {
             snprintf(dirfile, sizeof(dirfile), "%s/%s", direct, FN_DIR);
             bof_post_ref_t ref = {
-                .community = currboard, .bbs_dir = dirfile, .bbs_header = fh,
+                .community = currboard, .bbs_dir = dirfile, .bbs_header = BOF_POST(fh),
             };
             if (bof_bbs_get_post_file(&ref, path, sz) != BOF_OK)
                 *path = '\0';
@@ -2714,10 +2697,13 @@ mail_save(int ent GCC_UNUSED, fileheader_t * fhdr GCC_UNUSED, const char *direct
 }
 
 static int
-mail_tag_selected(const fileheader_t *fh, int index GCC_UNUSED,
+mail_tag_selected(const bof_post_t *post, int index GCC_UNUSED,
                   void *ctx GCC_UNUSED)
 {
-    return FindTaggedItem(fh) != NULL;
+    fileheader_t fh = { {0} };
+
+    bof_post_export(&fh, post);
+    return FindTaggedItem(&fh) != NULL;
 }
 
 // The tagged mails to the trash, through bof.
@@ -2757,18 +2743,31 @@ static int
 mail_read_list(int start, int n, fileheader_t *buf)
 {
     bof_private_message_t *pm;
+    bof_post_t *posts;
     int count = 0;
 
-    if (n <= 0 || !(pm = calloc(n, sizeof(*pm))))
+    if (n <= 0)
         return 0;
+    pm = calloc(n, sizeof(*pm));
+    posts = calloc(n, sizeof(*posts));
+    if (!pm || !posts) {
+        free(pm);
+        free(posts);
+        return 0;
+    }
     for (int i = 0; i < n; i++)
-        pm[i].bbs_header = &buf[i];
+        pm[i].bbs_header = &posts[i];
     bof_get_private_messages_t req = {
         .bbs_mailbox = cuser.userid, .offset = start - 1, .limit = n,
     };
     if (bof_get_private_messages(&req, pm, &count, NULL) != BOF_OK)
         count = 0;
+    for (int i = 0; i < count; i++) {
+        memset(&buf[i], 0, sizeof(buf[i]));
+        bof_post_export(&buf[i], &posts[i]);
+    }
     free(pm);
+    free(posts);
     return count;
 }
 
@@ -2806,11 +2805,11 @@ typedef struct {
 
 // A mail of the range, unless it moved meanwhile.
 static int
-mail_range_selected(const fileheader_t *fh, int index, void *ctx)
+mail_range_selected(const bof_post_t *post, int index, void *ctx)
 {
     const mail_range_t *r = ctx;
     return index >= r->from && index < r->from + r->n &&
-           strcmp(fh->filename, r->recs[index - r->from].filename) == 0;
+           strcmp(post->bbs_post_file, r->recs[index - r->from].filename) == 0;
 }
 
 // A range of mails to the trash (but those marked m), through bof.
@@ -2999,8 +2998,10 @@ bsmtp(const char *fpath, const char *title, const char *rcpt, const char *from)
     }
 
     /* mailer.svc copies the file before it replies, so the caller may remove
-     * it right after. */
-    if (mail_internet(fpath, title, rcpt, from) < 0)
+     * it right after. Subject is UTF-8 on the protocol. */
+    char title_utf8[STRLEN * 3];
+    bbs_text_to_bof(title ? title : "", title_utf8, sizeof(title_utf8));
+    if (mail_internet(fpath, title_utf8, rcpt, from) < 0)
 	return MAILSEND_ERR_PARAM;
     return MAILSEND_OK;
 }

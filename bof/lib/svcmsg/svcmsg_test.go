@@ -37,6 +37,17 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWrite(t *testing.T) {
+	for _, m := range []Msg{nil, {{"a", nil}}, {{"a", make([]byte, 10)}},
+		{{"x", []byte("1")}, {"a", make([]byte, large)}, {"b", make([]byte, large+7)}, {"c", []byte("2")}},
+		{{"a", make([]byte, 123456)}}, {{"a", make([]byte, large-1)}, {"b", make([]byte, large-1)}}} {
+		var b strings.Builder
+		if err := Write(&b, "OK", m); err != nil || b.String() != string(Encode("OK", m)) {
+			t.Errorf("%d fields: %v", len(m), err)
+		}
+	}
+}
+
 func TestBad(t *testing.T) {
 	for in, want := range map[string]error{
 		"X":                                    ErrFrame,

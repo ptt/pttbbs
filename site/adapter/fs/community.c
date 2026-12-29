@@ -10,27 +10,25 @@
  * and the articles) and man/boards/<c>/<name>/ (the gem area).
  */
 
-#include "../bof_int.h"
+#include "../files_int.h"
 #include <inttypes.h>
 #include "fs.h"
 #include "gem_svc.h"
-
-// Writes the header of slot bid into .BRD and the board cache.
-static bof_error_t
-write_header(int bid, const boardheader_t *bh, const char *title,
-             const char *notes)
-{
-    if (modify_boardheader_texts(bh, bid, title, notes) != 0)
-        return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
-    return BOF_OK;
-}
 
 bof_error_t
 bof_fs_edit_community(void *ctx GCC_UNUSED, const bof_actor_t *actor GCC_UNUSED,
                       const bof_edit_community_t *req)
 {
-    return write_header(req->bbs_board_id, req->bbs_header, req->title,
-                        req->bbs_moderator_notes);
+    boardheader_t bh = *getbcache(req->bbs_board_id);
+
+    // Fewer than BOF_MODERATORS_MAX.
+    if ((req->set & BOF_COMMUNITY_MODERATORS) &&
+        req->community->nmoderators > MAX_BMs)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    bof_community_export_stored(&bh, req->community, req->set,
+                                req->bbs_attr_mask);
+    return store_boardheader(&bh, req->bbs_board_id) == 0 ? BOF_OK :
+        BOF_ERR_COULDNT_UPDATE_COMMUNITY;
 }
 
 bof_error_t
@@ -39,20 +37,20 @@ bof_fs_create_community(void *ctx GCC_UNUSED,
                         const bof_create_community_t *req,
                         bof_create_community_response_t *out)
 {
-    boardheader_t bh;
+    boardheader_t bh = { .brdname = "" };
     int bid = req->bbs_board_id;
 
+    if (req->community->nmoderators > MAX_BMs)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    bof_community_export_stored(&bh, req->community, BOF_COMMUNITY_ALL, 0);
     if (bid > 0) {
-        bof_error_t err = write_header(bid, req->bbs_header, req->title, NULL);
-        if (err == BOF_OK && out)
+        if (store_boardheader(&bh, bid) != 0)
+            return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
+        if (out)
             out->bbs_board_id = bid;
-        return err;
+        return BOF_OK;
     }
     // After the last slot; the board cache is loaded again.
-    bh = *req->bbs_header;
-    boardheader_mem_to_storage(&bh);
-    if (req->title)
-        mb_to_storage(req->title, bh.desc, sizeof(bh.desc));
     if (append_record(FN_BOARD, &bh, sizeof(bh)) == -1)
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     addbrd_touchcache();
@@ -113,7 +111,7 @@ bof_fs_ban_from_community(void *ctx GCC_UNUSED,
     for (char *c = reason; *c; c++)
         if (*c == '\n' || *c == '\r')
             *c = ' ';
-    mb_to_storage(reason, reason, sizeof(reason));
+    UTF8_TO_STORAGE(reason, reason, sizeof(reason));
     if (!(fp = fopen(path, "w")))
         return BOF_ERR_COULDNT_UPDATE_COMMUNITY;
     fprintf(fp, "%" PRId64 "\n%s\n", req->expires, reason);

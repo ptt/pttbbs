@@ -207,7 +207,7 @@ int CommentsGetCount(void *ctx)
     return num;
 }
 
-// Removes comment i from the file of the post (see bof_remove_comment()),
+// Removes comment i from the file of the post (see bbs_remove_comment()),
 // with log (if not NULL) in the modlog, then marks it deleted in commentd.
 // Returns 0, -2 if the file has no such comment (e.g. it was edited), or -1.
 int CommentsDeleteFromTextFile(void *ctx, int i, const char *reason,
@@ -236,7 +236,7 @@ int CommentsDeleteFromTextFile(void *ctx, int i, const char *reason,
         .reason = reason,
         .bbs_modlog = log,
     };
-    switch (bof_remove_comment(&me, &rm, NULL)) {
+    switch (bbs_remove_comment(&me, &rm, NULL)) {
     case BOF_OK:
         CommentsDelete(ctx, i);
         return 0;

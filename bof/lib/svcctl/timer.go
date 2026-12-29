@@ -18,7 +18,7 @@ import (
 const LongRun = time.Minute
 
 var (
-	start    = time.Now() // Set when the package is initialized.
+	start              = time.Now() // Set when the package is initialized.
 	timerOut io.Writer = os.Stderr
 )
 

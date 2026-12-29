@@ -1,3 +1,10 @@
+/*
+ * cleanup.h - variables that free what they hold as they go out of scope.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
 #ifndef PTTBBS_CLEANUP_H_
 #define PTTBBS_CLEANUP_H_
 

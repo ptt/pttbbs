@@ -1,14 +1,15 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 )
 
 func createMockDirFile(t *testing.T, dirFile string, articles []ArticleHeader) {
@@ -854,28 +855,26 @@ func TestBoardOf(t *testing.T) {
 	}
 }
 
-// fakeNest answers each connection with reply and sends what it got to got.
-func fakeNest(t *testing.T, reply string) chan string {
+// fakeNest answers with the error fail, if any, and sends what it got to got.
+func fakeNest(t *testing.T, fail string) chan string {
 	sock := filepath.Join(t.TempDir(), "nest.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
+	got := make(chan string, 4)
+	srv := &svcrpc.Server{Name: "nest", Handle: func(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
+		for _, f := range r.Msg {
+			cmd += " " + f.Key + "=" + string(f.Value)
+		}
+		got <- cmd
+		if fail != "" {
+			return nil, &svcrpc.Error{Name: fail}
+		}
+		return nil, nil
+	}}
+	if err := srv.Listen(sock); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	go srv.Serve()
+	t.Cleanup(srv.Stop)
 	t.Setenv("NEST_SOCK", sock)
-	got := make(chan string, 4)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(c).ReadString('\n')
-			got <- strings.TrimSpace(line)
-			c.Write([]byte(reply + "\n"))
-			c.Close()
-		}
-	}()
 	return got
 }
 
@@ -900,11 +899,11 @@ func nestBoardApp(t *testing.T) *AppState {
 }
 
 func TestToggleSolveNest(t *testing.T) {
-	got := fakeNest(t, "OK")
+	got := fakeNest(t, "")
 	app := nestBoardApp(t)
 	app.handleInput([]byte("L"))
 	app.handleInput([]byte("y"))
-	if cmd := <-got; cmd != "SET_META_FILE Test M.100.A.ABC 16 0" {
+	if cmd := <-got; cmd != "BBS_SET_POST_META community_name=Test bbs_post_file=M.100.A.ABC bbs_modes=16 bbs_money=0" {
 		t.Errorf("sent %q", cmd)
 	}
 	disk, _ := parseDirFile(app.dirPath)
@@ -915,7 +914,7 @@ func TestToggleSolveNest(t *testing.T) {
 }
 
 func TestToggleSolveNestFails(t *testing.T) {
-	fakeNest(t, "ERR post not found")
+	fakeNest(t, "couldnt_find_post")
 	app := nestBoardApp(t)
 	app.handleInput([]byte("L"))
 	app.handleInput([]byte("y"))
@@ -923,7 +922,7 @@ func TestToggleSolveNestFails(t *testing.T) {
 	if app.articles[0].Filemode&FILE_SOLVED != 0 || disk[0].Filemode&FILE_SOLVED != 0 {
 		t.Errorf("FILE_SOLVED set although nest.svc failed")
 	}
-	if !strings.Contains(app.notice, "post not found") {
+	if !strings.Contains(app.notice, "couldnt_find_post") {
 		t.Errorf("notice = %q", app.notice)
 	}
 }

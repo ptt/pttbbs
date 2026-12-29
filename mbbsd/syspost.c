@@ -225,8 +225,8 @@ violatelaw_ticket(const char *userid, const char *police, const char *reason,
     bof_bbs_adjust_t a = { .person = req.person, .vl_count = 1,
 			   .set = BOF_BBS_SET_TIMEVIOLATELAW,
 			   .timeviolatelaw = time4_to_time(now) };
-    if (bof_bbs_adjust(NULL, &a, NULL) != BOF_OK ||
-	bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+    if (bbs_adjust(NULL, &a, NULL) != BOF_OK ||
+	bbs_set_perms(NULL, &req, NULL) != BOF_OK)
 	return -1;
     violatelaw_post(userid, police, reason, result, memo);
     violatelaw_mail(userid, police, reason, result, memo);

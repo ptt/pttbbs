@@ -121,7 +121,7 @@ int whereami(void);
 void set_board(void);
 int do_post(int edflags, const edit_quote_t *quote);
 // Deletes (or, for moderators, removes) a post with the usual forms.
-int bbs_remove_post(int ent, fileheader_t *fhdr, char *direct);
+int delete_post_forms(int ent, fileheader_t *fhdr, char *direct);
 int ReadSelect(void);
 int enter_digest_at(const char *name);
 int does_board_have_bm(const boardheader_t *bp);
@@ -1169,14 +1169,12 @@ int pwcuSetNickname	(const char *nickname);
 int pwcuChessResult	(int sigType, ChessGameResult);
 int pwcuSetChessEloRating(uint16_t elo_rating);
 int pwcuSaveUserFlags	(void);
-int pwcuSetEmail        (const char *email);
-int pwcuRegCompleteEmailJustify(const char *email, const char *justify);
+void pwcuEmailChanged(const char *email);
 int pwcuRegCompleteJustify    (const char *justify);
 int pwcuRegSetTemporaryJustify(const char *justify);
 int pwcuRegisterSetInfo (const char *rname,
 			 const char *addr,
-			 const char *career,
-			 uint8_t     is_foreign);
+			 const char *career);
 int pwcuSetUserAgreementVersion(uint8_t version);
 
 // non-important based variables (only save on exit)

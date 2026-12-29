@@ -27,35 +27,6 @@
 /* 檔案檢查函數：檔案、目錄、屬於                        */
 /* ----------------------------------------------------- */
 
-/**
- * 傳回 fname 的檔案大小
- * @param fname
- */
-off_t
-dashs(const char *fname)
-{
-    struct stat     st;
-
-    if (!stat(fname, &st))
-	return st.st_size;
-    else
-	return -1;
-}
-
-/**
- * 傳回 fname 的 mtime
- * @param fname
- */
-time_t
-dasht(const char *fname)
-{
-    struct stat     st;
-
-    if (!stat(fname, &st))
-	return st.st_mtime;
-    else
-	return 0;
-}
 
 /**
  * 傳回 fname 的 ctime
@@ -84,29 +55,6 @@ dashl(const char *fname)
     return (lstat(fname, &st) == 0 && S_ISLNK(st.st_mode));
 }
 
-/**
- * 傳回 fname 是否為一般的檔案
- * @param fname
- */
-int
-dashf(const char *fname)
-{
-    struct stat     st;
-
-    return (stat(fname, &st) == 0 && S_ISREG(st.st_mode));
-}
-
-/**
- * 傳回 fname 是否為目錄
- * @param fname
- */
-int
-dashd(const char *fname)
-{
-    struct stat     st;
-
-    return (stat(fname, &st) == 0 && S_ISDIR(st.st_mode));
-}
 
 /* ----------------------------------------------------- */
 /* 檔案操作函數：複製、搬移、附加                        */
@@ -205,54 +153,7 @@ int copy_file(const char *src, const char *dst)
 
 #include <signal.h>
 #include <errno.h>
-int
-Rename(const char *src, const char *dst)
-{
-    pid_t pid;
-    sig_t s;
-    int ret = -1;
 
-    if (rename(src, dst) == 0)
-	return 0;
-
-    if (errno != EXDEV)
-        return -1;
-
-    // prevent malicious shell escapes
-    if (strchr(src, ';') || strchr(dst, ';'))
-	return -1;
-
-    // because we need the return value, override the signal handler
-    s = signal(SIGCHLD, SIG_DFL);
-    pid = fork();
-
-    if (pid == 0)
-	execl("/bin/mv", "mv", "-f", src, dst, (char *)NULL);
-    else if (pid > 0)
-    {
-	waitpid(pid, &ret, 0);
-	ret = WEXITSTATUS(ret) == 0 ? 0 : -1;
-    }
-
-    signal(SIGCHLD, s);
-    return ret;
-}
-
-int
-Copy(const char *src, const char *dst)
-{
-    int fi, fo, bytes;
-    char buf[8192];
-    fi=open(src, O_RDONLY);
-    if(fi<0) return -1;
-    fo=OpenCreate(dst, O_WRONLY | O_TRUNC);
-    if(fo<0) {close(fi); return -1;}
-    while((bytes=read(fi, buf, sizeof(buf)))>0)
-         write(fo, buf, bytes);
-    close(fo);
-    close(fi);
-    return 0;  
-}
 
 int
 CopyN(const char *src, const char *dst, int n)
@@ -333,26 +234,6 @@ HardLink(const char *src, const char *dst)
     return Copy(src, dst);
 }
 
-/**
- * @param path	directory name
- * @return 0	if success
- */
-int
-Mkdir(const char *path)
-{
-    return mkdir(path, DEFAULT_FOLDER_CREATE_PERM);
-}
-
-/**
- * @param path	directory name
- * @param flags optional parameters
- * @return 0	if success
- */
-int
-OpenCreate(const char *path, int flags)
-{
-    return open(path, flags | O_CREAT, DEFAULT_FILE_CREATE_PERM);
-}
 
 /* ----------------------------------------------------- */
 /* 檔案內容處理函數：以「行」為單位                      */
@@ -383,68 +264,6 @@ int file_count_line(const char *file)
     return count;
 }
 
-int
-file_append_len(const char *file, const char *buf, int len)
-{
-    if (!file || !*file || !buf || len < 0)
-        return -1;
-    if (len == 0)
-        return 0;
-
-    autoclose int fd = open(file, O_WRONLY | O_CREAT | O_APPEND, DEFAULT_FILE_CREATE_PERM);
-    if (fd < 0)
-        return -1;
-
-    // This will be very slow. STORAGE_CONV should be used only for testing.
-    autofree char *abuf = NULL;
-    if (NEED_STORAGE_CONV) {
-        size_t sz = MB_CONVERT_SIZE(len + 1);
-        abuf = malloc(sz);
-        if (!abuf) {
-            return -1;
-        }
-        mb_to_storage(buf, abuf, sz);
-        buf = abuf;
-        len = strlen(buf);
-    }
-
-    int res;
-    /* Linux / POSIX guarantees O_APPEND write <= 4KB (PIPE_BUF) is atomic without flock */
-    if (len <= PIPE_BUF) {
-        res = towrite(fd, buf, len);
-    } else {
-        flock(fd, LOCK_EX);
-        res = towrite(fd, buf, len);
-        flock(fd, LOCK_UN);
-    }
-
-    return (res == len) ? 0 : -1;
-}
-
-int file_append(const char *file, const char *string)
-{
-    if (!string)
-        return -1;
-    return file_append_len(file, string, strlen(string));
-}
-
-/* Append a format string (with params) to a file. */
-int
-file_appendv(const char *file, const char *fmt, va_list ap)
-{
-    AUTO_VSTR(buf, fmt, ap);
-    return file_append_len(file, buf, buf_len);
-}
-
-int
-file_appendf(const char *file, const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    int ret = file_appendv(file, fmt, ap);
-    va_end(ap);
-    return ret;
-}
 
 /**
  * 將 "$key\n" append 到檔案 file 後端
@@ -518,37 +337,6 @@ file_append_multiline(const char *file, const char *prefix, const char *string)
     return file_append_len(file, out, out_len);
 }
 
-/**
- * 傳回檔案 file 中 key 所在行數
- */
-int file_find_entry(const char *file, const char *key)
-{
-    FILE           *fp;
-    char            buf[LINEBUFSZ], *ptr;
-    int i = 0;
-
-    if ((fp = fopen(file, "r")) == NULL)
-	return 0;
-
-    while (fgets(buf, LINEBUFSZ, fp)) {
-	char *strtok_pos;
-	i++;
-	if ((ptr = strtok_r(buf, STR_SPACE, &strtok_pos)) && !strcasecmp(ptr, key)) {
-	    fclose(fp);
-	    return i;
-	}
-    }
-    fclose(fp);
-    return 0;
-}
-
-/**
- * 傳回檔案 file 中是否有 key
- */
-int file_exist_entry(const char *file, const char *key)
-{
-    return file_find_entry(file, key) > 0 ? 1 : 0;
-}
 
 /**
  * 刪除檔案 file 中以 string 開頭的行
@@ -641,26 +429,4 @@ int file_foreach_entry(const char *file, int (*func)(char *, int), int info)
 
     fclose(fp);
     return 0;
-}
-
-
-/**
- * Recursively remove a file or directory tree (pure C, equivalent to rm -rf).
- *
- * @param path Path to file or directory
- * @return 0 on success, -1 on failure
- */
-static int
-rmtree_nftw_cb(const char *fpath, const struct stat *sb, int typeflag, struct FTW *ftwbuf)
-{
-    (void)sb; (void)typeflag; (void)ftwbuf;
-    return remove(fpath);
-}
-
-int
-RmTree(const char *path)
-{
-    if (!path || !*path)
-        return -1;
-    return nftw(path, rmtree_nftw_cb, 64, FTW_DEPTH | FTW_PHYS);
 }

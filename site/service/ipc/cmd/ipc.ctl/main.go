@@ -24,7 +24,7 @@ func main() { svcctl.Exit(run()) }
 func run() int {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 
 	defaultSocket := filepath.Join(bbsHome, "run", "ipc.svc.sock")
@@ -37,13 +37,12 @@ func run() int {
 		return 1
 	}
 
+	if code, done := svcctl.Common(svcctl.Options{Name: "ipc.svc", Socket: *sockPath, Ping: ping}, args); done {
+		return code
+	}
 	var err error
 	cmd := args[0]
 	switch cmd {
-	case "restart":
-		return svcctl.Main(svcctl.Options{Name: "ipc.svc", Socket: *sockPath, Ping: ping}, args[1:])
-	case "ping":
-		err = doPing(*sockPath)
 	case "chatmsg":
 		if len(args) < 3 {
 			fmt.Fprintf(os.Stderr, "Usage: ipc.ctl chatmsg <to_userid> <message>\n")
@@ -120,14 +119,13 @@ func printUsage() {
 	fmt.Printf("PTT BBS IPC Control Utility (ipc.ctl)\n\n")
 	fmt.Printf("Usage: ipc.ctl [options] <command> [arguments]\n\n")
 	fmt.Printf("Commands:\n")
-	fmt.Printf("  ping                        Check connectivity to ipc.svc\n")
 	fmt.Printf("  chatmsg <to_userid> <msg>   Send a test chat message\n")
 	fmt.Printf("  talk <to_userid> [sig]      Send a test talk/page request (sig: 3=Gomoku, 4=CHC)\n")
 	fmt.Printf("  live-pub <topic> <comment>  Publish a live comment to a topic\n")
 	fmt.Printf("  live-sub <topic>            Subscribe and stream live comments for a topic\n")
 	fmt.Printf("  conns                       Query active connections count\n")
 	fmt.Printf("  status                      Query service status and active connections\n")
-	fmt.Printf("  %s\n\n", svcctl.Usage)
+	fmt.Printf("  %s\n\n", svcctl.CommonUsage)
 	fmt.Printf("Options:\n")
 	fmt.Printf("  -socket <path>              UNIX socket path (default: $BBSHOME/run/ipc.svc.sock)\n")
 }
@@ -138,37 +136,6 @@ func connect(sockPath string) (net.Conn, error) {
 		return nil, fmt.Errorf("Error: cannot connect to ipc.svc at %s: %w", sockPath, err)
 	}
 	return conn, nil
-}
-
-func doPing(sockPath string) error {
-	conn, err := connect(sockPath)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-
-	hdr := &daemon.Header{
-		Magic:   daemon.IPCMagic,
-		Version: daemon.IPCVersion,
-		Type:    daemon.IPCTypePing,
-		Seq:     1,
-		Len:     0,
-	}
-	if _, err := conn.Write(hdr.Encode()); err != nil {
-		return fmt.Errorf("Write error: %w", err)
-	}
-
-	respHdr, err := daemon.ReadHeader(conn)
-	if err != nil {
-		return fmt.Errorf("Read error: %w", err)
-	}
-
-	if respHdr.Type == daemon.IPCTypePong {
-		fmt.Println("PONG (ipc.svc is alive and healthy)")
-	} else {
-		fmt.Printf("Received unexpected response type: 0x%04x\n", respHdr.Type)
-	}
-	return nil
 }
 
 // ping sends an IPC ping and expects a pong.
@@ -344,10 +311,10 @@ func resolveBidAndAid(boardStr, fileStr string) (uint32, uint64, error) {
 	if b, err := strconv.ParseUint(boardStr, 10, 32); err == nil && b > 0 {
 		bid = uint32(b)
 	} else {
-		shm, err := bbs.AttachSHM()
+		shm, err := cbbs.AttachSHM()
 		if err == nil {
 			if binfo, ok := shm.GetBoardByName(boardStr); ok {
-				bid = uint32(binfo.BID)
+				bid = uint32(binfo.BBSBoardID)
 			}
 		}
 	}
@@ -357,7 +324,7 @@ func resolveBidAndAid(boardStr, fileStr string) (uint32, uint64, error) {
 
 	var aid uint64
 	if strings.HasPrefix(fileStr, "M.") {
-		aid = bbs.Fn2Aidu(fileStr)
+		aid = cbbs.Fn2Aidu(fileStr)
 	} else {
 		a, err := strconv.ParseUint(fileStr, 0, 64)
 		if err == nil {

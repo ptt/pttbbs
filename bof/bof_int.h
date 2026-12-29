@@ -4,16 +4,15 @@
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * bof is below the user interface: it uses the common libraries, the
- * structures and texts of the BBS, and its own headers, but not those of
- * mbbsd (proto.h, var.h, the UI toolkits), so that it cannot reach the
- * globals of a session (the current user, board, SHM) by accident.
+ * Only its own headers: what it calls of the BBS is in bof_site.h. No
+ * others (cmbbs.h, proto.h, var.h, ...), so that it cannot reach the rest
+ * of the BBS, or the globals of a session, by accident.
  */
 
 #ifndef BOF_BOF_INT_H
 #define BOF_BOF_INT_H
 
-#include "osdep.h"
+#include "bof_config.h"
 
 #include <assert.h>
 #include <ctype.h>
@@ -30,16 +29,18 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-#include "config.h"
-#include "cmsys.h"
-#include "cmbbs.h"
 #include "ansi.h"
-#include "pttstruct.h"
-#include "perm.h"
-#include "common.h"
+#include "bof_charset.h"
+#include "bof_site.h"
+#include "bof_const.h"
 #include "bof.h"
-#include "files.h"
-#include "fnv_hash.h"
+#include "bof_strings.h"
+#include "bof_util.h"
+#include "cleanup.h"
+#include "person_shm.h"
+#include "person_svc.h"
+#include "register_svc.h"
+#include "svc.h"
 
 /* Whether the account of p may be a moderator at all (verified), as
  * bof_bbs_is_moderator() and bof_bbs_is_moderator_at() check first. */
@@ -57,7 +58,15 @@ void rdmk_set_socket(const char *path);
 struct bof_mailbox_ops_t;
 const struct bof_mailbox_ops_t *bof_mailbox_get(void **ctx);
 
-/* Notes in usies that what (e.g. MAILBOX_DROP_FAIL) of what the services
+/* Until when the backend says that username is banned from community (0: it is
+ * not); bbs_storage_not_supported if it cannot. */
+bof_error_t bof_get_ban_expires(const char *community, const char *username,
+                                int64_t *expires);
+
+/* Notes what became of the account userid, and more of it (may be NULL), in
+ * the log of accounts. */
+void bof_person_note(const char *what, const char *userid, const char *more);
+/* The same, that what (e.g. MAILBOX_DROP_FAIL) of what the services
  * keep of userid did not follow it, and why; couldnt_update_user. */
 bof_error_t bof_person_fail(const char *what, const char *userid,
                             const char *why);
@@ -75,21 +84,5 @@ bof_person_key(const bof_person_t *p)
     return (uint32_t)(p->bbs_local_user & 0xffffffffu);
 }
 
-/* Mails (mail.c). */
-static inline const char *
-bof_actor_name(const bof_actor_t *actor)
-{
-    return (actor && actor->name) ? actor->name : "";
-}
-/* The record of a mail in the .DIR of its mailbox (dir): at pm->bbs_index if
- * still there, else by its file name. Returns its index, or 0. */
-int bof_find_mail_record(const bof_private_message_ref_t *pm, char *dir,
-                         size_t dirsz, fileheader_t *fh);
-
-/* Whether the post is hidden as its list has it now (storage.c). */
-int bof_post_hidden_now(const bof_post_ref_t *post);
-
-// The counters of the record u (bof_bbs_counters_into() backwards).
-void bof_counters_of(const userec_t *u, bof_bbs_counters_t *c);
 
 #endif /* BOF_BOF_INT_H */

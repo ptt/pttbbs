@@ -42,10 +42,10 @@
  */
 
 #include "bof_int.h"
+#include "bof_storage.h"
+#include "svcmsg.h"
 
 // The board cache (site-wide), as people.c reads it.
-extern SHM_t *SHM;
-extern boardheader_t *bcache;
 
 #define RDMK_MAX_RANGES   (96)
 #define RDMK_MAX_RECENT   (80)
@@ -88,13 +88,13 @@ typedef struct {
     int n, cap;
 } rdmk_set_t;
 
-static char rdmk_userid[IDLEN + 1];
+static char rdmk_userid[BOF_PERSON_NAME_SIZE];
 static int rdmk_savable;
 static rdmk_time_t rdmk_login, rdmk_published, rdmk_expire;
 static int rdmk_loaded;
 static uint32_t rdmk_curr;
 static rdmk_set_t rdmk_marks;
-// The boards unread as of rdmk_t0 (UNREAD_BOARDS): bit bid - 1.
+// The boards unread as of rdmk_t0 (BBS_GET_UNREAD_BOARDS): bit bid - 1.
 static unsigned char *rdmk_bits;
 static uint32_t rdmk_nbits;
 static rdmk_time_t rdmk_t0;
@@ -572,22 +572,20 @@ static int
 rdmk_list_dir(uint32_t bid, rdmk_time_t lo, rdmk_time_t *out, int max,
               rdmk_time_t *verified)
 {
-    fileheader_t fh[128];
+    bof_post_t fh[128];
     char path[PATHLEN];
-    const boardheader_t *bh;
+    bof_community_t c;
     int id, n = 0, scanned = 0, below = 0;
     rdmk_time_t oldest = UINT32_MAX;
 
     *verified = UINT32_MAX;
-    if (!SHM || !bcache || bid < 1 || bid > MAX_BOARD ||
-        !(bh = getbcache(bid))->brdname[0])
+    if (!bof_site_get_community((int)bid, &c, 0))
         return -1;
-    setbfile(path, bh->brdname, FN_DIR);
-    id = get_num_records(path, sizeof(fileheader_t));
+    bof_site.files->list_path(path, c.name);
+    id = bof_site_count_posts(path);
     while (id >= 1 && scanned < RDMK_JOIN_SCAN && below < 16) {
         int first = id - 127 > 1 ? id - 127 : 1;
-        int got = get_records(path, fh, sizeof(fileheader_t), first,
-                              id - first + 1);
+        int got = bof_site_read_posts(path, fh, first, id - first + 1, NULL);
         if (got <= 0) {
             id = 1;  // not 0: nothing verified below
             break;
@@ -595,10 +593,10 @@ rdmk_list_dir(uint32_t bid, rdmk_time_t lo, rdmk_time_t *out, int max,
         for (int i = got - 1; i >= 0 && below < 16; i--) {
             rdmk_time_t t;
             scanned++;
-            if (fh[i].filemode & FILE_BOTTOM)
+            if (fh[i].bbs_modes & BOF_POST_FLAG_FEATURED)
                 continue;
             // Deleted posts (no M.* name) are not to be read.
-            if (!(t = (rdmk_time_t)get_fhdr_stamp_ts(fh[i].filename)))
+            if (!(t = (rdmk_time_t)get_fhdr_stamp_ts(fh[i].bbs_post_file)))
                 continue;
             if (t < lo) {
                 below++;
@@ -689,77 +687,56 @@ rdmk_set_socket(const char *path)
     rdmk_sock = path ? path : GET_SVC_SOCKET(readmark);
 }
 
-// Sends hdr and payload to readmark.svc; the whole response (to EOF) into
-// *resp (to free()). -1 if it cannot be reached.
+// Sends a command with the fields of req (freed) to readmark.svc. Returns 0
+// with its reply in *resp (to free), 1 if it replied an error, -1 if it did
+// not reply in timeout ms, -2 if it cannot be reached.
 static int
-rdmk_svc_connect(const char *hdr, const char *payload, size_t len,
-              rdmk_buf_t *resp, int timeout)
+rdmk_svc_connect(const char *cmd, svcmsg_t *req, svcmsg_t *resp, int timeout)
 {
-    char buf[8192];
-    int s, n;
+    char head[16];
+    int r = svcmsg_call(rdmk_sock, cmd, req, head, sizeof(head), resp, timeout);
 
-    memset(resp, 0, sizeof(*resp));
-    if ((s = svc_connect(rdmk_sock)) < 0)
-        return -1;
-    if (svc_write(s, hdr, strlen(hdr)) < 0 ||
-        (len && svc_write(s, payload, len) < 0)) {
-        close(s);
-        return -1;
+    if (r == 0 && strcmp(head, "OK") != 0) {
+        svcmsg_free(resp);
+        return 1;
     }
-    while ((n = svc_read(s, buf, sizeof(buf), timeout)) > 0)
-        if (resp->len + n > RDMK_MAX_PAYLOAD || rdmk_put(resp, buf, n) < 0)
-            break;
-    close(s);
-    return 0;
+    return r;
 }
 
 // Tests replace it with a readmark.svc of their own.
-static int (*rdmk_svc_call)(const char *hdr, const char *payload, size_t len,
-                            rdmk_buf_t *resp, int timeout) = rdmk_svc_connect;
+static int (*rdmk_svc_call)(const char *cmd, svcmsg_t *req, svcmsg_t *resp,
+                            int timeout) = rdmk_svc_connect;
 
-// Whether readmark.svc answered (an ERR is an answer).
-static int
-rdmk_svc_answered(const rdmk_buf_t *r)
+static svcmsg_t
+rdmk_request(void)
 {
-    return r->p && r->len >= 2 &&
-           (memcmp(r->p, "OK", 2) == 0 ||
-            (r->len >= 3 && memcmp(r->p, "ERR", 3) == 0));
+    svcmsg_t m = { 0 };
+    svcmsg_add_str(&m, "name", rdmk_userid);
+    svcmsg_add_int(&m, "published_at", rdmk_published);
+    return m;
 }
 
-// Asks readmark.svc, once more for longer if it is slow (rdmk_on_slow tells
-// the person). 0 if it answered; else -1, and the session is down.
+// Asks readmark.svc about the marks of the person (of board bid, unless 0),
+// once more for longer if it is slow (rdmk_on_slow tells the person). Returns
+// 0 with the reply in *resp (to free), else -1; the session is down if it did
+// not reply.
 static int
-rdmk_svc_ask(const char *hdr, rdmk_buf_t *r)
+rdmk_svc_ask(const char *cmd, uint32_t bid, svcmsg_t *resp)
 {
-    int rc = rdmk_svc_call(hdr, NULL, 0, r, rdmk_svc_timeout);
+    int r = -1;
 
-    if (rc == 0 && !rdmk_svc_answered(r)) {
-        free(r->p);
-        if (rdmk_on_slow)
+    for (int slow = 0; slow < 2 && r == -1; slow++) {
+        svcmsg_t m = rdmk_request();
+        if (bid)
+            svcmsg_add_int(&m, "bbs_board_id", bid);
+        if (slow && rdmk_on_slow)
             rdmk_on_slow();
-        rc = rdmk_svc_call(hdr, NULL, 0, r, rdmk_svc_slow_timeout);
+        r = rdmk_svc_call(cmd, &m, resp,
+                          slow ? rdmk_svc_slow_timeout : rdmk_svc_timeout);
     }
-    if (rc == 0 && rdmk_svc_answered(r))
-        return 0;
-    rdmk_down = 1;
-    return -1;
-}
-
-// Splits "OK <n>\n<payload>"; the payload or NULL.
-static const char *
-rdmk_svc_ok(const rdmk_buf_t *r, size_t *len)
-{
-    const char *nl;
-    unsigned long n;
-
-    if (!r->p || r->len < 3 || strncmp(r->p, "OK", 2) != 0 ||
-        !(nl = memchr(r->p, '\n', r->len)))
-        return NULL;
-    n = strtoul(r->p + 2, NULL, 10);
-    if (n > r->len - (nl + 1 - r->p))
-        return NULL;
-    *len = n;
-    return nl + 1;
+    if (r < 0)
+        rdmk_down = 1;
+    return r == 0 ? 0 : -1;
 }
 
 static void
@@ -767,28 +744,20 @@ rdmk_load(void)
 {
     if (!rdmk_userid[0] || !is_validuserid(rdmk_userid))
         return;
-    char hdr[64];
-    rdmk_buf_t r;
-    const char *p;
+    svcmsg_t r;
     size_t len;
 
     rdmk_lazy = 1;
-    if (rdmk_down)
+    if (rdmk_down || rdmk_svc_ask("BBS_GET_UNREAD_BOARDS", 0, &r) < 0)
         return;
-    snprintf(hdr, sizeof(hdr), "UNREAD_BOARDS %s %u\n", rdmk_userid,
-             rdmk_published);
-    if (rdmk_svc_ask(hdr, &r) == 0 && (p = rdmk_svc_ok(&r, &len)) &&
-        len >= 8) {
-        const unsigned char *u = (const unsigned char *)p;
-        uint32_t n = rdmk_get32(u + 4);
-        if ((n + 7) / 8 <= len - 8 &&
-            (rdmk_bits = malloc((n + 7) / 8 + 1))) {
-            memcpy(rdmk_bits, u + 8, (n + 7) / 8);
-            rdmk_nbits = n;
-            rdmk_t0 = rdmk_get32(u);
-        }
+    const char *bits = svcmsg_get(&r, "bits", &len);
+    uint32_t n = (uint32_t)svcmsg_get_int(&r, "boards", 0);
+    if (bits && (n + 7) / 8 <= len && (rdmk_bits = malloc((n + 7) / 8 + 1))) {
+        memcpy(rdmk_bits, bits, (n + 7) / 8);
+        rdmk_nbits = n;
+        rdmk_t0 = (rdmk_time_t)svcmsg_get_int(&r, "checked_at", 0);
     }
-    free(r.p);
+    svcmsg_free(&r);
 }
 
 // The time of the last post of a board (as the board list shows), 0 if
@@ -796,8 +765,7 @@ rdmk_load(void)
 static rdmk_time_t
 rdmk_last_post_shm(int bid)
 {
-    return SHM && bid >= 1 && bid <= MAX_BOARD ?
-           (rdmk_time_t)time_to_time4(getbrt(bid)->lastposttime) : 0;
+    return (rdmk_time_t)bof_site_last_post_at(bid);
 }
 static rdmk_time_t (*rdmk_last_post)(int bid) = rdmk_last_post_shm;
 
@@ -808,8 +776,7 @@ rdmk_need(uint32_t bid)
 {
     rdmk_board_t *b = rdmk_get_in(&rdmk_marks, bid);
     rdmk_set_t got = { 0 };
-    char hdr[80];
-    rdmk_buf_t r;
+    svcmsg_t r;
     const char *p;
     size_t len;
 
@@ -818,25 +785,24 @@ rdmk_need(uint32_t bid)
     b->loaded = 1;
     if (rdmk_down || !rdmk_userid[0] || !is_validuserid(rdmk_userid))
         return b;
-    snprintf(hdr, sizeof(hdr), "LOAD_BOARD %s %u %u\n", rdmk_userid,
-             rdmk_published, bid);
-    if (rdmk_svc_ask(hdr, &r) == 0 && (p = rdmk_svc_ok(&r, &len)) &&
+    if (rdmk_svc_ask("BBS_GET_BOARD_READ_MARKS", bid, &r) < 0)
+        return b;
+    if ((p = svcmsg_get(&r, "marks", &len)) &&
         rdmk_decode_into(&got, p, len) == 0 && got.n == 1 &&
         got.v[0].bid == bid) {
         // got is another set: b stays where it is.
         rdmk_board_merge(b, &got.v[0]);
     }
     rdmk_set_free(&got);
-    free(r.p);
+    svcmsg_free(&r);
     return b;
 }
 
 static int
 rdmk_save_svc(void)
 {
-    char hdr[80];
-    rdmk_buf_t o = { 0 }, r;
-    size_t len;
+    rdmk_buf_t o = { 0 };
+    svcmsg_t m, r;
     int i, ok = -1;
 
     for (i = 0; i < rdmk_marks.n; i++)
@@ -846,12 +812,12 @@ rdmk_save_svc(void)
         ok = 0;
         goto out;
     }
-    snprintf(hdr, sizeof(hdr), "SAVE %s %u %zu\n", rdmk_userid, rdmk_published,
-             o.len);
-    if (rdmk_svc_call(hdr, o.p, o.len, &r, rdmk_svc_timeout) == 0 &&
-        rdmk_svc_ok(&r, &len))
+    m = rdmk_request();
+    svcmsg_add(&m, "marks", o.p, o.len);
+    if (rdmk_svc_call("BBS_SAVE_READ_MARKS", &m, &r, rdmk_svc_timeout) == 0) {
+        svcmsg_free(&r);
         ok = 0;
-    free(r.p);
+    }
 out:
     free(o.p);
     return ok;
@@ -950,7 +916,7 @@ bof_bbs_read_marks_enter(int bbs_board_id)
 // The persons a gateway keeps (bof_bbs_read_marks_cache())
 
 typedef struct {
-    char userid[IDLEN + 1];
+    char userid[BOF_PERSON_NAME_SIZE];
     int savable, loaded, lazy, down;
     rdmk_time_t login, published, expire, t0, fresh, saved;
     uint32_t curr, nbits;
@@ -1260,13 +1226,13 @@ bof_mark_post_as_read(const bof_mark_post_as_read_t *req)
                      req->read);
     for (int i = 0; i < req->npost_ids; i++) {
         bof_post_key_t key;
-        fileheader_t fh = { 0 };
+        bof_post_t fh = { 0 };
         bof_found_post_t found = { .bbs_header = &fh };
         int bid;
 
         if ((err = bof_bbs_get_post_key(req->post_ids[i], &key)) != BOF_OK)
             break;
-        if (!(bid = getbnum(key.community))) {
+        if (!(bid = bof_site_find_community(key.community))) {
             err = BOF_ERR_COULDNT_FIND_POST;
             break;
         }
@@ -1274,8 +1240,7 @@ bof_mark_post_as_read(const bof_mark_post_as_read_t *req)
         if (req->read && (err = bof_bbs_find_post(&key, &found)) != BOF_OK)
             break;
         rdmk_mark_at(bid, key.bbs_post_file,
-                     fh.modified ? (int64_t)time4_to_time(fh.modified) : 0,
-                     req->read);
+                     fh.updated_at, req->read);
     }
     if (was && rdmk_curr != was)
         bof_bbs_read_marks_enter(was);
@@ -1362,40 +1327,39 @@ bof_bbs_mark_community_read_until(int bbs_board_id, int64_t t)
 }
 
 // What readmark.svc keeps of an account changed as the account is: 0 if it
-// took hdr, else -1.
+// took the command, else -1.
 static int
-rdmk_person_call(const char *hdr)
+rdmk_person_call(const char *cmd, svcmsg_t *req)
 {
-    rdmk_buf_t r;
-    int ok;
+    svcmsg_t r;
 
-    if (rdmk_svc_call(hdr, NULL, 0, &r, rdmk_svc_slow_timeout) < 0)
+    if (rdmk_svc_call(cmd, req, &r, rdmk_svc_slow_timeout) != 0)
         return -1;
-    ok = r.p && r.len >= 2 && memcmp(r.p, "OK", 2) == 0;
-    free(r.p);
-    return ok ? 0 : -1;
+    svcmsg_free(&r);
+    return 0;
 }
 
 int
 rdmk_drop_person(const char *userid)
 {
-    char hdr[IDLEN + 16];
+    svcmsg_t m = { 0 };
 
     if (!userid || !is_validuserid(userid))
         return -1;
-    snprintf(hdr, sizeof(hdr), "DELETE %s\n", userid);
-    return rdmk_person_call(hdr);
+    svcmsg_add_str(&m, "name", userid);
+    return rdmk_person_call("BBS_DELETE_READ_MARKS", &m);
 }
 
 int
 rdmk_rename_person(const char *from, const char *to)
 {
-    char hdr[IDLEN * 2 + 16];
+    svcmsg_t m = { 0 };
 
     if (!from || !to || !is_validuserid(from) || !is_validuserid(to))
         return -1;
-    snprintf(hdr, sizeof(hdr), "RENAME %s %s\n", from, to);
-    return rdmk_person_call(hdr);
+    svcmsg_add_str(&m, "name", from);
+    svcmsg_add_str(&m, "new_name", to);
+    return rdmk_person_call("BBS_RENAME_READ_MARKS", &m);
 }
 
 // The result is a bound (a time read nearest to ftime); posts are not kept

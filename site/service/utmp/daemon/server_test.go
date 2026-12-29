@@ -4,12 +4,12 @@
 package daemon
 
 import (
-	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"bof/lib/svcrpc"
 )
 
 func TestUtmpDaemonIPCProtocol(t *testing.T) {
@@ -32,70 +32,43 @@ func TestUtmpDaemonIPCProtocol(t *testing.T) {
 	}()
 	defer svc.Stop()
 
-	// Wait for socket to be ready
-	var conn net.Conn
-	for i := 0; i < 50; i++ {
+	for i := 0; svcrpc.Ping(sockPath) != nil; i++ {
+		if i > 200 {
+			t.Fatal("utmp.svc does not answer")
+		}
 		time.Sleep(10 * time.Millisecond)
-		conn, err = net.Dial("unix", sockPath)
-		if err == nil {
-			break
+	}
+
+	ask := func(action string) *Response {
+		t.Helper()
+		resp, err := Ask(sockPath, Request{Action: action})
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		return resp
+	}
+	for _, action := range []string{"STATUS", "UPDATE", "RESET", "WATCH"} {
+		if resp := ask(action); !resp.Success || resp.Status == nil || resp.Status.Now == "" || resp.Message == "" {
+			t.Errorf("%s: %+v", action, resp)
 		}
 	}
-	if err != nil {
-		t.Fatalf("Failed to connect to daemon socket: %v", err)
+	if resp := ask("NUM"); !resp.Success || resp.Number == nil || *resp.Number != 0 {
+		t.Errorf("num: %+v", resp)
 	}
-	defer conn.Close()
-
-	// 1. Send status request
-	reqStatus := Request{Action: "status"}
-	if err := json.NewEncoder(conn).Encode(reqStatus); err != nil {
-		t.Fatalf("Failed to encode status request: %v", err)
+	if resp := ask("FIX"); !resp.Success || resp.Fix == nil || resp.Status != nil { // nil SHM mode
+		t.Errorf("fix: %+v", resp)
 	}
-
-	var respStatus Response
-	if err := json.NewDecoder(conn).Decode(&respStatus); err != nil {
-		t.Fatalf("Failed to decode status response: %v", err)
+	if resp := ask("REBUILD"); !resp.Success || resp.Fix != nil || resp.Status != nil {
+		t.Errorf("rebuild: %+v", resp)
 	}
-	if !respStatus.Success || respStatus.Status == nil {
-		t.Fatalf("Expected success status, got: %+v", respStatus)
+	if resp := ask("KICK"); resp.Success || resp.Error != "bad_request" {
+		t.Errorf("kick of nobody: %+v", resp)
 	}
-
-	// 2. Send num request
-	conn2, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Failed to dial: %v", err)
+	if resp, err := Ask(sockPath, Request{Action: "KICK", Target: "abc"}); err != nil || resp.Error != "unavailable" {
+		t.Errorf("kick without SHM: %+v %v", resp, err)
 	}
-	defer conn2.Close()
-
-	reqNum := Request{Action: "num"}
-	if err := json.NewEncoder(conn2).Encode(reqNum); err != nil {
-		t.Fatalf("Failed to encode num request: %v", err)
-	}
-	var respNum Response
-	if err := json.NewDecoder(conn2).Decode(&respNum); err != nil {
-		t.Fatalf("Failed to decode num response: %v", err)
-	}
-	if !respNum.Success || respNum.Number == nil {
-		t.Fatalf("Expected success num response, got: %+v", respNum)
-	}
-
-	// 3. Send fix request (nil SHM mode)
-	conn3, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Failed to dial: %v", err)
-	}
-	defer conn3.Close()
-
-	reqFix := Request{Action: "fix"}
-	if err := json.NewEncoder(conn3).Encode(reqFix); err != nil {
-		t.Fatalf("Failed to encode fix request: %v", err)
-	}
-	var respFix Response
-	if err := json.NewDecoder(conn3).Decode(&respFix); err != nil {
-		t.Fatalf("Failed to decode fix response: %v", err)
-	}
-	if !respFix.Success || respFix.Fix == nil {
-		t.Fatalf("Expected success fix response, got: %+v", respFix)
+	if resp := ask("NOPE"); resp.Success || resp.Error != "unknown_command" {
+		t.Errorf("nope: %+v", resp)
 	}
 }
 
@@ -122,12 +95,20 @@ func TestDuplicateUtmpInstancePrevention(t *testing.T) {
 	// Wait for socket
 	for i := 0; i < 50; i++ {
 		time.Sleep(10 * time.Millisecond)
-		if IsSocketOccupied(sockPath) {
+		if svcrpc.IsSocketOccupied(sockPath) {
 			break
 		}
 	}
 
-	if !IsSocketOccupied(sockPath) {
+	if !svcrpc.IsSocketOccupied(sockPath) {
 		t.Fatalf("Expected socket %s to be occupied", sockPath)
+	}
+	svc2, err := NewService(tempDir, sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc2.shmClient = nil
+	if err := svc2.Start(); err == nil {
+		t.Fatal("a second utmp.svc started")
 	}
 }

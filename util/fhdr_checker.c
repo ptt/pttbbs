@@ -14,6 +14,7 @@
  */
 #define _UTIL_C_
 #include "bbs.h"
+#include "bof_strings.h"
 #include "gem_svc.h"
 
 #include <getopt.h>
@@ -533,7 +534,7 @@ static void make_tombstone(fileheader_t *fh)
 
     if (!is_printable(fh->owner, sizeof(fh->owner)) ||
         !memchr(fh->owner, '\0', sizeof(fh->owner)))
-        title = STR_SAFEREMOVE_TITLE;
+        title = bof_str_removed_title;
     memset(FH_NAME(fh), 0, NAME_SPAN);  /* reserved too */
     bof_files_set_tombstone(fh, title, "fhdr_checker");
 }
@@ -704,15 +705,17 @@ static void scan_gem_dir(const char *root, const char *sub, int depth,
     s->fields_only_dirs++;
     for (int i = 0; i < n; i++) {
         s->fields_only_records++;
-        check_fields(&ents[i].header, 1, where, i + 1, s);
+        fileheader_t fh = { {0} };
+        bof_post_export(&fh, &ents[i].header);
+        check_fields(&fh, 1, where, i + 1, s);
     }
     for (int i = 0; i < n; i++) {
         char child[PATHLEN];
         if (ents[i].kind != GEM_KIND_DIR)
             continue;
         if (snprintf(child, sizeof(child), "%s%s%.*s", sub, *sub ? "/" : "",
-                     (int)sizeof(ents[i].header.filename),
-                     ents[i].header.filename) >= (int)sizeof(child)) {
+                     (int)sizeof(ents[i].header.bbs_post_file),
+                     ents[i].header.bbs_post_file) >= (int)sizeof(child)) {
             fprintf(stderr, "[WARN] gem %s/%s: path too long\n", root, sub);
             continue;
         }

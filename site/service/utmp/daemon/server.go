@@ -4,11 +4,8 @@
 package daemon
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
-	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +14,9 @@ import (
 	"time"
 
 	"bof-site/cbbs"
+	"bof-site/service/utmp/protocol"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 )
 
 type ServiceOption func(*Service)
@@ -44,8 +44,8 @@ func WithVerbose(v int) ServiceOption {
 type Service struct {
 	bbsHome        string
 	socketPath     string
-	listener       net.Listener
-	shmClient      *bbs.SHMClient
+	rpc            *svcrpc.Server
+	shmClient      *cbbs.SHMClient
 	interval       time.Duration
 	fixInterval    time.Duration
 	verbose        int
@@ -55,21 +55,12 @@ type Service struct {
 	busystateCount int
 }
 
-func IsSocketOccupied(socketPath string) bool {
-	conn, err := net.Dial("unix", socketPath)
-	if err == nil {
-		conn.Close()
-		return true
-	}
-	return false
-}
-
 func NewService(bbsHome string, socketPath string, opts ...ServiceOption) (*Service, error) {
 	if socketPath == "" {
 		socketPath = filepath.Join(bbsHome, "run", "utmp.svc.sock")
 	}
 
-	shm, err := bbs.AttachSHM()
+	shm, err := cbbs.AttachSHM()
 	if err != nil {
 		log.Printf("[utmp.svc] Notice: attach SHM returned error: %v (running in mock/test mode)", err)
 	}
@@ -85,21 +76,16 @@ func NewService(bbsHome string, socketPath string, opts ...ServiceOption) (*Serv
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.rpc = &svcrpc.Server{Name: "utmp.svc", MaxRequest: 64 << 10, Handle: s.handle,
+		Status: func() (string, svcmsg.Msg) { return "", s.ProcessRequest(Request{Action: "STATUS"}).msg() }}
 
 	return s, nil
 }
 
 func (s *Service) Start() error {
-	_ = os.MkdirAll(filepath.Dir(s.socketPath), 0755)
-	_ = os.Remove(s.socketPath)
-
-	l, err := net.Listen("unix", s.socketPath)
-	if err != nil {
-		return fmt.Errorf("failed to listen on socket %s: %w", s.socketPath, err)
+	if err := s.rpc.Listen(s.socketPath); err != nil {
+		return err
 	}
-	_ = os.Chmod(s.socketPath, 0660)
-	s.listener = l
-
 	log.Printf("[utmp.svc] Started listening on UNIX socket: %s", s.socketPath)
 
 	if s.shmClient != nil {
@@ -119,43 +105,15 @@ func (s *Service) Start() error {
 		log.Printf("[utmp.svc] Periodic background fix worker started (interval=%v)", s.fixInterval)
 	}
 
-	for {
-		conn, err := s.listener.Accept()
-		if err != nil {
-			select {
-			case <-s.stopChan:
-				return nil
-			default:
-				log.Printf("[utmp.svc] Accept error: %v", err)
-				continue
-			}
-		}
-		go s.handleConnection(conn)
-	}
+	s.rpc.Serve()
+	return nil
 }
 
 func (s *Service) Stop() {
 	close(s.stopChan)
-	if s.listener != nil {
-		s.listener.Close()
-	}
+	s.rpc.Stop()
 	s.wg.Wait()
-	_ = os.Remove(s.socketPath)
 	log.Printf("[utmp.svc] Service stopped cleanly")
-}
-
-func (s *Service) handleConnection(conn net.Conn) {
-	defer conn.Close()
-
-	var req Request
-	if err := json.NewDecoder(conn).Decode(&req); err != nil {
-		resp := Response{Success: false, Error: fmt.Sprintf("invalid json request: %v", err)}
-		_ = json.NewEncoder(conn).Encode(resp)
-		return
-	}
-
-	resp := s.ProcessRequest(req)
-	_ = json.NewEncoder(conn).Encode(resp)
 }
 
 func (s *Service) startSortUtmpWorker() {
@@ -241,7 +199,7 @@ func (s *Service) getStatusLocked() *UTMPStatus {
 		if b, ok := s.shmClient.GetBoardByBID(bid); ok {
 			res.HotBoards = append(res.HotBoards, HotBoardInfo{
 				BID:     bid,
-				BrdName: b.BrdName,
+				BrdName: b.Name,
 				NUsers:  s.shmClient.GetBoardNUser(bid),
 			})
 		}
@@ -255,7 +213,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 	defer s.mu.Unlock()
 
 	switch req.Action {
-	case "status":
+	case "STATUS":
 		status := s.getStatusLocked()
 		return Response{
 			Success: true,
@@ -263,7 +221,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Status:  status,
 		}
 
-	case "num":
+	case protocol.CmdNum:
 		num := 0
 		if s.shmClient != nil {
 			num = s.shmClient.GetUtmpNumber()
@@ -274,7 +232,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Number:  &num,
 		}
 
-	case "update":
+	case protocol.CmdUpdate:
 		if s.shmClient != nil {
 			s.shmClient.UtmpUpdate()
 			s.shmClient.SetUtmpNeedUpdate(0)
@@ -286,7 +244,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Status:  status,
 		}
 
-	case "reset":
+	case protocol.CmdReset:
 		if s.shmClient != nil {
 			s.shmClient.ResetUtmpBusystate()
 		}
@@ -298,7 +256,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Status:  status,
 		}
 
-	case "rebuild":
+	case protocol.CmdRebuild:
 		if s.shmClient != nil {
 			s.shmClient.RebuildUtmpUser()
 		}
@@ -311,7 +269,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Message: fmt.Sprintf("utmp_user table rebuilt in-place from active sessions (%d online)", num),
 		}
 
-	case "watch":
+	case protocol.CmdWatch:
 		stuck := false
 		if s.shmClient != nil && s.shmClient.GetUtmpBusystate() != 0 {
 			stuck = true
@@ -329,7 +287,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Status:  status,
 		}
 
-	case "fix":
+	case protocol.CmdFix:
 		res := RunFix(s.shmClient)
 		return Response{
 			Success: true,
@@ -337,12 +295,12 @@ func (s *Service) ProcessRequest(req Request) Response {
 			Fix:     &res,
 		}
 
-	case "kick":
+	case protocol.CmdKick:
 		if req.Target == "" {
-			return Response{Success: false, Error: "missing target (userid or pid)"}
+			return Response{Success: false, Error: svcrpc.BadRequest, Message: "missing target (userid or pid)"}
 		}
 		if s.shmClient == nil {
-			return Response{Success: false, Error: "null shm client"}
+			return Response{Success: false, Error: errUnavailable, Message: "null shm client"}
 		}
 
 		targetPID, err := strconv.Atoi(req.Target)
@@ -374,7 +332,7 @@ func (s *Service) ProcessRequest(req Request) Response {
 		}
 
 		if len(matched) == 0 {
-			return Response{Success: false, Error: fmt.Sprintf("target session '%s' not found online", req.Target)}
+			return Response{Success: false, Error: errNotFound, Message: fmt.Sprintf("target session '%s' not found online", req.Target)}
 		}
 
 		s.shmClient.RebuildUtmpUser()
@@ -394,7 +352,8 @@ func (s *Service) ProcessRequest(req Request) Response {
 	default:
 		return Response{
 			Success: false,
-			Error:   fmt.Sprintf("unknown action: %s", req.Action),
+			Error:   errUnknown,
+			Message: fmt.Sprintf("unknown action: %s", req.Action),
 		}
 	}
 }

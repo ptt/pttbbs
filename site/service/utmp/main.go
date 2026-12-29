@@ -8,57 +8,19 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"bof-site/cbbs"
-	"bof/lib/svcconf"
 	"bof-site/service/utmp/daemon"
+	"bof/lib/svcconf"
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 )
-
-type verboseValue int
-
-func (v *verboseValue) String() string {
-	return fmt.Sprintf("%d", int(*v))
-}
-
-func (v *verboseValue) Set(s string) error {
-	if s == "true" {
-		*v++
-		return nil
-	}
-	if s == "false" {
-		return nil
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		*v = verboseValue(n)
-		return nil
-	}
-	count := 0
-	for _, r := range s {
-		if r == 'v' || r == 'V' {
-			count++
-		} else {
-			return fmt.Errorf("invalid verbose value: %s", s)
-		}
-	}
-	if count > 0 {
-		*v += verboseValue(count)
-		return nil
-	}
-	return nil
-}
-
-func (v *verboseValue) IsBoolFlag() bool {
-	return true
-}
 
 // utmpFix takes durations without a unit as shmctl did: microseconds if
 // 100000 or more, else seconds.
@@ -76,36 +38,10 @@ func utmpFix(key, val string) string {
 	return fmt.Sprintf("%ds", n)
 }
 
-func forkDaemon(cliArgs []string) error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for _, arg := range cliArgs {
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	return cmd.Start()
-}
-
 func main() {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 
 	rawArgs := os.Args[1:]
@@ -120,7 +56,7 @@ func main() {
 		loadedConf = conf.Path
 	}
 
-	var verbose verboseValue
+	var verbose svcmain.Verbose
 
 	confFlag := flag.String("conf", confPath, "Path to configuration file")
 	flag.StringVar(confFlag, "c", confPath, "Alias for -conf")
@@ -150,12 +86,12 @@ func main() {
 	socketPath := filepath.Join(bbsHome, "run", "utmp.svc.sock")
 
 	if *daemonize {
-		if daemon.IsSocketOccupied(socketPath) {
+		if svcrpc.IsSocketOccupied(socketPath) {
 			fmt.Fprintf(os.Stderr, "[utmp.svc] Error: UNIX domain socket %s is already occupied by another instance\n", socketPath)
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(cliArgs); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{Args: cliArgs}); err != nil {
 			fmt.Fprintf(os.Stderr, "[utmp.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -201,22 +137,18 @@ func main() {
 		log.SetOutput(os.Stdout)
 		log.Printf("[utmp.svc] Debug mode enabled: logging directly to stdout (Verbose=%d)", int(verbose))
 	} else {
-		if err := os.MkdirAll(filepath.Dir(*logPath), 0755); err == nil {
-			logFile, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-			if err == nil {
-				log.SetOutput(logFile)
-				log.Printf("[utmp.svc] Starting PTT BBS UTMP Service...")
-				log.Printf("[utmp.svc] BBSHOME: %s, Config: %s, Log: %s", bbsHome, loadedConf, *logPath)
-				log.Printf("[utmp.svc] Settings: Interval=%v, Nice=%d, GOMAXPROCS=%d, FixInterval=%v",
-					*interval, *niceVal, runtime.GOMAXPROCS(0), *fixInterval)
-			}
+		if _, err := svcmain.OpenLog(*logPath); err == nil {
+			log.Printf("[utmp.svc] Starting PTT BBS UTMP Service...")
+			log.Printf("[utmp.svc] BBSHOME: %s, Config: %s, Log: %s", bbsHome, loadedConf, *logPath)
+			log.Printf("[utmp.svc] Settings: Interval=%v, Nice=%d, GOMAXPROCS=%d, FixInterval=%v",
+				*interval, *niceVal, runtime.GOMAXPROCS(0), *fixInterval)
 		}
 	}
 
 	// Attach and reuse the utmp SHM if compatible, else make a new one.
-	if _, err := bbs.AttachSHM(); err != nil {
+	if _, err := cbbs.AttachSHM(); err != nil {
 		log.Printf("[utmp.svc] No SHM (%v): utmp SHM not made", err)
-	} else if err := bbs.MakeUtmpSHM(); err != nil {
+	} else if err := cbbs.MakeUtmpSHM(); err != nil {
 		log.Fatalf("[utmp.svc] %v", err)
 	} else {
 		log.Printf("[utmp.svc] utmp SHM ready")
@@ -235,14 +167,11 @@ func main() {
 	}
 
 	stopped := make(chan struct{})
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		sig := <-sigCh
+	svcmain.OnSignal(func(sig os.Signal) {
 		log.Printf("[utmp.svc] Received signal %v, shutting down...", sig)
 		service.Stop()
 		close(stopped)
-	}()
+	})
 
 	if err := service.Start(); err != nil {
 		log.Fatalf("[utmp.svc] Service stopped with error: %v", err)

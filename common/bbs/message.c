@@ -39,3 +39,28 @@ int chatmsg_send_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
         return 0;
     return (r == IPC_CHATMSG_OFFLINE || r == IPC_CHATMSG_FULL) ? r : -5;
 }
+
+int is_aloha_svc_enabled(void) {
+    assert(SHM);
+    return true;
+}
+
+int send_aloha_message(int sid, pid_t to_pid, pid_t from_pid, const char *from_id) {
+    time4_t now = time4(NULL);
+    AUTO_STR(msg, "<<上站通知>> -- 我來啦! [%s]", Cdatelite4(&now));
+    return chatmsg_send(sid, to_pid, from_pid, from_id, msg, MSGMODE_ALOHA);
+}
+
+/* Deregister the session from friend.svc. Peers' friend_online[] entries are
+ * owned by friend.svc (it removes them, or rescans on restart), so never touch
+ * them here; only our own array is cleared. */
+int logout_friend_online(userinfo_t *utmp) {
+    if (!utmp || !SHM) {
+        return 0;
+    }
+    if (utmp->pid > 0 && utmp->userid[0])
+        friend_svc_logout(utmp->userid, utmp->pid);
+    memset(utmp->friend_online, 0, sizeof(utmp->friend_online));
+    utmp->friendtotal = 0;
+    return 0;
+}

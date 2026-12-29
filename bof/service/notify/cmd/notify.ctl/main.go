@@ -11,6 +11,8 @@ import (
 	"os"
 	"strconv"
 
+	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
 	"bof/service/notify/client"
 	"bof/service/notify/config"
 	"bof/service/notify/store"
@@ -25,17 +27,22 @@ func main() {
 
 	args := flag.Args()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: notify.ctl ping | unread <uid> | list <uid> | purge <uid>")
+		fmt.Fprintln(os.Stderr, "usage: notify.ctl status | unread <uid> | list <uid> | purge <uid>\n  "+svcctl.CommonUsage)
 		os.Exit(2)
 	}
-	c := client.New(cmp.Or(*socket, config.SocketPath(*bbsHome)))
+	sock := cmp.Or(*socket, config.SocketPath(*bbsHome))
+	c := client.New(sock)
+	if code, done := svcctl.Common(svcctl.Options{Name: "notify.svc", Socket: sock, Ping: svcrpc.Ping}, args); done {
+		os.Exit(code)
+	}
 	switch args[0] {
-	case "ping":
-		if err := c.Ping(); err != nil {
+	case "status":
+		text, err := svcrpc.Status(sock)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println("PONG")
+		fmt.Print(text)
 	case "unread":
 		if len(args) < 2 {
 			os.Exit(2)

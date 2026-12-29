@@ -726,7 +726,7 @@ more_doc(const char *fpath, int promptend)
     storage_to_mb(body, mb, mb_sz);
     free(raw);
 
-    bof_error_t err = bof_bbs_render_markdown(mb, &rendered);
+    bof_error_t err = bbs_render_markdown(mb, &rendered);
     free(mb);
     if (err != BOF_OK || !rendered) {
         free(rendered);

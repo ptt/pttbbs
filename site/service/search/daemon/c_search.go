@@ -239,9 +239,7 @@ static int c_scan_dir_range(const char *direct,
         return -1;
     }
 
-#ifdef POSIX_FADV_SEQUENTIAL
     posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-#endif
 
     int total_recs = (int)(st.st_size / sizeof(fileheader_t));
 
@@ -501,9 +499,7 @@ static int c_compute_dir_backtrack(const char *direct, int *out_total_recs, int6
         return 0;
     }
 
-#ifdef POSIX_FADV_SEQUENTIAL
     posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-#endif
 
     time4_t *ts_buf = (time4_t *)malloc((size_t)total * sizeof(time4_t));
     if (!ts_buf) {
@@ -625,9 +621,7 @@ static int c_search_aidu_and_compute_backtrack(
     if (total <= 0)
         return 0;
 
-#ifdef POSIX_FADV_SEQUENTIAL
     posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-#endif
 
     time4_t *ts_buf = (time4_t *)malloc((size_t)total * sizeof(time4_t));
     if (!ts_buf)
@@ -763,9 +757,7 @@ static int c_load_dir_aids(const char *direct, uint64_t *out_aids, int max_recs)
         close(fd);
         return 0;
     }
-#ifdef POSIX_FADV_SEQUENTIAL
     posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-#endif
     enum { BATCH = 1024 };
     fileheader_t fhs[BATCH];
     int recno = 0;

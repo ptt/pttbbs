@@ -12,7 +12,7 @@
  * moves its content into the time capsule.
  */
 
-#include "../bof_int.h"
+#include "../files_int.h"
 
 int
 bof_files_update_record(const char *direct, int ent, const char *fhdr_name,
@@ -81,11 +81,11 @@ apply_record_changes(fileheader_t *fhdr, const void *ctx)
     if (c->disable_modes)
         fhdr->filemode &= ~c->disable_modes;
     if (c->title && *c->title)
-        mb_to_storage(c->title, fhdr->title, sizeof(fhdr->title));
+        UTF8_TO_STORAGE(c->title, fhdr->title, sizeof(fhdr->title));
     if (c->owner && *c->owner)
-        mb_to_storage(c->owner, fhdr->owner, sizeof(fhdr->owner));
+        UTF8_TO_STORAGE(c->owner, fhdr->owner, sizeof(fhdr->owner));
     if (c->date && *c->date)
-        mb_to_storage(c->date, fhdr->date, sizeof(fhdr->date));
+        UTF8_TO_STORAGE(c->date, fhdr->date, sizeof(fhdr->date));
     if (c->money)
         fhdr->money = *c->money;
     // Whole counts, as nest.svc keeps them; the list shows the score capped
@@ -139,36 +139,37 @@ void
 bof_files_set_tombstone(fileheader_t *fhdr, const char *newtitle,
                         const char *deleter)
 {
-    char title[sizeof(fhdr->title)];
+    char title[BOF_POST_NAME_SIZE], owner[BOF_POST_CREATOR_SIZE];
 
+    MB_TO_UTF8(fhdr->owner, owner, sizeof(owner));
     if (newtitle && *newtitle)
     {
         snprintf(title, sizeof(title), "%s", newtitle);
     }
-    else if (!fhdr->owner[0] ||
-             (fhdr->owner[0] == '-' && fhdr->owner[1] == 0))
+    else if (!owner[0] ||
+             (owner[0] == '-' && owner[1] == 0))
     {
         // Not putting the owner, as we can't tell if it was deleted by a
         // moderator or by the owner.
-        snprintf(title, sizeof(title), "%s", STR_SAFEDEL_TITLE);
+        snprintf(title, sizeof(title), "%s", bof_str_deleted_title);
     }
-    else if (deleter && strcmp(fhdr->owner, deleter) == 0)
+    else if (deleter && strcmp(owner, deleter) == 0)
     {
         // Deleted by its owner.
         snprintf(title, sizeof(title), "%s [%s]",
-                 STR_SAFEDEL_TITLE, fhdr->owner);
+                 bof_str_deleted_title, owner);
     }
     else
     {
         // Removed by a moderator, the system, a sysop or another service.
         snprintf(title, sizeof(title), "%s <%s>",
-                 STR_SAFEREMOVE_TITLE, fhdr->owner);
+                 bof_str_removed_title, owner);
     }
     // The fields are rewritten whole: what was after the end of the new value
     // (the old title, file name and author) is cleared, as readers that take
     // a whole field would show it.
     memset(fhdr->title, 0, sizeof(fhdr->title));
-    strlcpy(fhdr->title, title, sizeof(fhdr->title));
+    bof_text_export(fhdr->title, sizeof(fhdr->title), title, 0);
     memset(fhdr->filename, 0, sizeof(fhdr->filename));
     strlcpy(fhdr->filename, FN_SAFEDEL, sizeof(fhdr->filename));
     memset(fhdr->owner, 0, sizeof(fhdr->owner));
@@ -183,6 +184,18 @@ bof_files_tombstone(const char *direct, int ent, const fileheader_t *fhdr,
     fileheader_t newfhdr;
     memcpy(&newfhdr, fhdr, sizeof(fileheader_t));
     bof_files_set_tombstone(&newfhdr, newtitle, deleter);
+    return substitute_fileheader(direct, fhdr, &newfhdr, ent);
+}
+
+int
+bof_files_retire(const char *direct, int ent, const fileheader_t *fhdr,
+                 const char *newtitle, const char *deleter)
+{
+    fileheader_t newfhdr = *fhdr;
+    bof_files_set_tombstone(&newfhdr, newtitle, deleter);
+    if (fhdr->filename[0] && fhdr->filename[1] == '.')
+        snprintf(newfhdr.filename, sizeof(newfhdr.filename), ".d%s",
+                 fhdr->filename + 2);
     return substitute_fileheader(direct, fhdr, &newfhdr, ent);
 }
 
@@ -219,16 +232,16 @@ bof_files_delete_content(const char *direct, const fileheader_t *fh,
     // in mail. we should ignore them.
     if (backup_direct &&
         !dashl(fpath) &&
-        strncmp(fh->owner, RECYCLE_BIN_OWNER, strlen(RECYCLE_BIN_OWNER)) != 0) {
+        strncmp(fh->owner, bof_str_recycle_bin, strlen(bof_str_recycle_bin)) != 0) {
 
         // FIXME maybe for non-board files we should do this by simply touching
         // file instead of full log.
         if (reason && *reason)
-            file_appendf(fpath, "\n" STR_POST_MARK STR_DELETE_REASON ": %s",
-                         reason);
-        file_appendf(fpath, "\n" STR_POST_MARK "Deleted by: %s (%s) %s\n",
-                     deleter ? deleter : "", host ? host : "",
-                     Cdatelite4(&now));
+            file_appendf_utf8(fpath, "\n%s%s: %s", bof_str_post_mark,
+                              bof_str_delete_reason, reason);
+        file_appendf_utf8(fpath, "\n%sDeleted by: %s (%s) %s\n",
+                          bof_str_post_mark, deleter ? deleter : "",
+                          host ? host : "", Cdatelite4(&now));
 
         // TODO or only memcpy(&backup, fh, sizeof(backup)); ?
         strlcpy(backup.owner, fh->owner, sizeof(backup.owner));
@@ -381,17 +394,23 @@ bof_files_prune(const char *direct, uint16_t keep_modes, int keep_records,
 }
 
 bof_error_t
-bof_bbs_name_post(const char *community, fileheader_t *fh)
+bof_bbs_name_post(const char *community, bof_post_t *post)
 {
     char path[PATHLEN];
+    fileheader_t fh;
 
-    if (!community || !is_valid_existing_brdname(community) || !fh)
+    if (!community || !is_valid_existing_brdname(community) || !post)
         return BOF_ERR_INVALID_BODY_FIELD;
     setbpath(path, community);
     if (!dashd(path))
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
+    memset(&fh, 0, sizeof(fh));
     // An empty file takes the name (stamped by the time, as all posts).
-    return stampfile_u(path, fh) == 0 ? BOF_OK : BOF_ERR_COULDNT_CREATE_POST;
+    if (stampfile_u(path, &fh) != 0)
+        return BOF_ERR_COULDNT_CREATE_POST;
+    STRLCPY(post->bbs_post_file, fh.filename);
+    STRLCPY(post->bbs_date, fh.date);
+    return BOF_OK;
 }
 
 int
@@ -506,9 +525,9 @@ bof_files_restore_content(const char *direct, const fileheader_t *ar,
         unlink(tmp);
         return RESTORE_FILE_CONTENT_FAILED;
     }
-    file_appendf(tmp, "\n" STR_POST_MARK "Restored by: %s (%s) %s\n",
-                 restorer ? restorer : "", host ? host : "",
-                 Cdatelite4(&now));
+    file_appendf_utf8(tmp, "\n%sRestored by: %s (%s) %s\n",
+                      bof_str_post_mark, restorer ? restorer : "",
+                      host ? host : "", Cdatelite4(&now));
     i = link(tmp, path);
     unlink(tmp);
     if (i != 0)

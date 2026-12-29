@@ -7,42 +7,26 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"bof-site/cbbs"
-	"bof/lib/svcctl"
 	"bof-site/service/utmp/daemon"
+	"bof-site/service/utmp/protocol"
+	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
 )
 
-func sendRequest(socketPath string, req daemon.Request) (*daemon.Response, error) {
-	conn, err := net.Dial("unix", socketPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to %s: %w", socketPath, err)
-	}
-	defer conn.Close()
-
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return nil, err
-	}
-
-	var resp daemon.Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
 func fallbackDirectSHM(bbsHome string, req daemon.Request) (*daemon.Response, error) {
-	shm, err := bbs.AttachSHM()
+	shm, err := cbbs.AttachSHM()
 	if err != nil {
 		return nil, fmt.Errorf("failed to attach to SHM directly: %w", err)
 	}
 
 	switch req.Action {
-	case "status":
+	case "STATUS":
 		now := time.Now()
 		st := shm.GetUtmpStatus()
 		status := &daemon.UTMPStatus{
@@ -58,22 +42,22 @@ func fallbackDirectSHM(bbsHome string, req daemon.Request) (*daemon.Response, er
 			if b, ok := shm.GetBoardByBID(bid); ok {
 				status.HotBoards = append(status.HotBoards, daemon.HotBoardInfo{
 					BID:     bid,
-					BrdName: b.BrdName,
+					BrdName: b.Name,
 					NUsers:  shm.GetBoardNUser(bid),
 				})
 			}
 		}
 		return &daemon.Response{Success: true, Message: "ok (direct SHM)", Status: status}, nil
 
-	case "num":
+	case protocol.CmdNum:
 		num := shm.GetUtmpNumber()
 		return &daemon.Response{Success: true, Message: fmt.Sprintf("%d.0", num), Number: &num}, nil
 
-	case "reset":
+	case protocol.CmdReset:
 		shm.ResetUtmpBusystate()
-		return fallbackDirectSHM(bbsHome, daemon.Request{Action: "status"})
+		return fallbackDirectSHM(bbsHome, daemon.Request{Action: "STATUS"})
 
-	case "rebuild":
+	case protocol.CmdRebuild:
 		shm.RebuildUtmpUser()
 		num := shm.GetUtmpNumber()
 		return &daemon.Response{
@@ -81,12 +65,12 @@ func fallbackDirectSHM(bbsHome string, req daemon.Request) (*daemon.Response, er
 			Message: fmt.Sprintf("utmp_user table rebuilt in-place from active sessions (%d online) (direct SHM)", num),
 		}, nil
 
-	case "update":
+	case protocol.CmdUpdate:
 		shm.UtmpUpdate()
 		shm.SetUtmpNeedUpdate(0)
-		return fallbackDirectSHM(bbsHome, daemon.Request{Action: "status"})
+		return fallbackDirectSHM(bbsHome, daemon.Request{Action: "STATUS"})
 
-	case "fix":
+	case protocol.CmdFix:
 		res := daemon.RunFix(shm)
 		return &daemon.Response{
 			Success: true,
@@ -110,19 +94,7 @@ func printUsage() {
 	fmt.Println("  fix                   Clear dead userlist entries and fix broken table links")
 	fmt.Println("  kick <userid|pid>     Kick a specific online user session")
 	fmt.Println("  watch                 Check and fix stuck busystate")
-	fmt.Println("  " + svcctl.Usage)
-}
-
-// ping asks the daemon itself (no direct SHM fallback) for its status.
-func ping(socket string) error {
-	var resp daemon.Response
-	if err := svcctl.JSONRequest(socket, daemon.Request{Action: "status"}, &resp); err != nil {
-		return err
-	}
-	if !resp.Success {
-		return fmt.Errorf("status: %s", resp.Error)
-	}
-	return nil
+	fmt.Println("  " + svcctl.CommonUsage)
 }
 
 func main() { svcctl.Exit(run()) }
@@ -130,7 +102,7 @@ func main() { svcctl.Exit(run()) }
 func run() int {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 	defaultSocket := filepath.Join(bbsHome, "run", "utmp.svc.sock")
 
@@ -146,42 +118,42 @@ func run() int {
 	}
 
 	action := args[0]
-	if action == "restart" {
-		return svcctl.Main(svcctl.Options{Name: "utmp.svc", Socket: *socketPath, Ping: ping}, args[1:])
+	if code, done := svcctl.Common(svcctl.Options{Name: "utmp.svc", Socket: *socketPath, Ping: svcrpc.Ping}, args); done {
+		return code
 	}
 
 	var req daemon.Request
-	req.Action = action
+	req.Action = strings.ToUpper(action)
 
 	switch action {
 	case "status", "stat":
-		req.Action = "status"
+		req.Action = "STATUS"
 
 	case "num":
-		req.Action = "num"
+		req.Action = protocol.CmdNum
 
 	case "update":
-		req.Action = "update"
+		req.Action = protocol.CmdUpdate
 
 	case "reset":
-		req.Action = "reset"
+		req.Action = protocol.CmdReset
 
 	case "rebuild", "rebuild_utmp":
-		req.Action = "rebuild"
+		req.Action = protocol.CmdRebuild
 
 	case "watch":
-		req.Action = "watch"
+		req.Action = protocol.CmdWatch
 
 	case "kick":
 		if len(args) < 2 {
 			fmt.Println("Usage: utmp.ctl kick <userid|pid>")
 			return 1
 		}
-		req.Action = "kick"
+		req.Action = protocol.CmdKick
 		req.Target = args[1]
 
 	case "fix", "utmpfix":
-		req.Action = "fix"
+		req.Action = protocol.CmdFix
 
 	default:
 		fmt.Printf("Unknown action: %s\n\n", action)
@@ -189,7 +161,7 @@ func run() int {
 		return 1
 	}
 
-	resp, err := sendRequest(*socketPath, req)
+	resp, err := daemon.Ask(*socketPath, req)
 	if err != nil {
 		// Attempt direct SHM fallback
 		directResp, directErr := fallbackDirectSHM(bbsHome, req)
@@ -209,7 +181,7 @@ func run() int {
 
 	// Human-readable formatting matching traditional shmctl output
 	switch req.Action {
-	case "status":
+	case "STATUS":
 		if resp.Status != nil {
 			fmt.Printf("now:        %s\n", resp.Status.Now)
 			fmt.Printf("uptime:     %s\n", resp.Status.Uptime)
@@ -226,14 +198,14 @@ func run() int {
 			fmt.Println(resp.Message)
 		}
 
-	case "num":
+	case protocol.CmdNum:
 		if resp.Number != nil {
 			fmt.Printf("%d.0\n", *resp.Number)
 		} else {
 			fmt.Println(resp.Message)
 		}
 
-	case "reset":
+	case protocol.CmdReset:
 		if resp.Status != nil {
 			fmt.Printf("now:        %s\n", resp.Status.Now)
 			fmt.Printf("uptime:     %s\n", resp.Status.Uptime)
@@ -243,7 +215,7 @@ func run() int {
 			fmt.Println(resp.Message)
 		}
 
-	case "fix":
+	case protocol.CmdFix:
 		if resp.Fix != nil {
 			fmt.Println("starting scaning...")
 			for idx, d := range resp.Fix.Details {
@@ -255,7 +227,7 @@ func run() int {
 			fmt.Println(resp.Message)
 		}
 
-	case "rebuild", "update", "watch", "kick":
+	case protocol.CmdRebuild, protocol.CmdUpdate, protocol.CmdWatch, protocol.CmdKick:
 		fmt.Println(resp.Message)
 		if resp.Fix != nil {
 			for _, d := range resp.Fix.Details {
@@ -267,7 +239,7 @@ func run() int {
 		if resp.Success {
 			fmt.Println(resp.Message)
 		} else {
-			fmt.Fprintf(os.Stderr, "Error: %s\n", resp.Error)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", resp.Message)
 			return 1
 		}
 	}

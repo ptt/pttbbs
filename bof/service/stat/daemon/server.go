@@ -4,17 +4,17 @@
 package daemon
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/stat/model"
+	"bof/service/stat/protocol"
 	"bof/service/stat/storage"
 )
 
@@ -23,56 +23,30 @@ type Server struct {
 	store        *storage.Storage
 	saveInterval time.Duration
 	startTime    time.Time
-	sem          chan struct{}
 	stopCh       chan struct{}
+	rpc          *svcrpc.Server
 }
 
 func NewServer(socketPath string, store *storage.Storage, saveInterval time.Duration) *Server {
 	if saveInterval <= 0 {
 		saveInterval = 1 * time.Hour
 	}
-	return &Server{
+	s := &Server{
 		socketPath:   socketPath,
 		store:        store,
 		saveInterval: saveInterval,
 		startTime:    time.Now(),
-		sem:          make(chan struct{}, 512),
 		stopCh:       make(chan struct{}),
 	}
-}
-
-// IsSocketOccupied checks if an active process is listening on the UNIX domain socket.
-func IsSocketOccupied(socketPath string) bool {
-	conn, err := net.DialTimeout("unix", socketPath, 200*time.Millisecond)
-	if err == nil {
-		conn.Close()
-		return true
-	}
-	return false
+	s.rpc = &svcrpc.Server{Name: "stat.svc", MaxRequest: 64 << 10, MaxConns: 512, Handle: s.handle,
+		Status: func() (string, svcmsg.Msg) { return "", s.ProcessRequest(model.Request{Action: "STATUS"}).Msg() }}
+	return s
 }
 
 func (s *Server) Start() error {
-	dir := filepath.Dir(s.socketPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create socket directory: %w", err)
+	if err := s.rpc.Listen(s.socketPath); err != nil {
+		return err
 	}
-
-	// Check if another active instance is already listening on this socket
-	if IsSocketOccupied(s.socketPath) {
-		return fmt.Errorf("another instance of stat.svc is already running on %s", s.socketPath)
-	}
-	_ = os.Remove(s.socketPath)
-
-	listener, err := net.Listen("unix", s.socketPath)
-	if err != nil {
-		return fmt.Errorf("failed to listen on socket %s: %w", s.socketPath, err)
-	}
-	defer listener.Close()
-
-	if err := os.Chmod(s.socketPath, 0660); err != nil {
-		log.Printf("[stat.svc] Warning: failed to chmod socket: %v", err)
-	}
-
 	log.Printf("[stat.svc] Listening on UNIX socket: %s", s.socketPath)
 
 	// Start background save/prune ticker
@@ -84,60 +58,56 @@ func (s *Server) Start() error {
 	go func() {
 		sig := <-sigCh
 		log.Printf("[stat.svc] Received signal %v, shutting down...", sig)
-		close(s.stopCh)
-		listener.Close()
+		s.Stop()
 	}()
 
-	for {
-		conn, err := listener.Accept()
+	s.rpc.Serve()
+	// Only now, when nothing changes any more.
+	if s.store.IsDirty() {
+		n, err := s.store.Save()
 		if err != nil {
-			select {
-			case <-s.stopCh:
-				return nil
-			default:
-				log.Printf("[stat.svc] Accept error: %v", err)
-				time.Sleep(50 * time.Millisecond)
-				continue
-			}
-		}
-
-		select {
-		case s.sem <- struct{}{}:
-			go func(c net.Conn) {
-				defer func() { <-s.sem }()
-				s.handleConn(c)
-			}(conn)
-		default:
-			_ = conn.SetDeadline(time.Now().Add(500 * time.Millisecond))
-			_ = json.NewEncoder(conn).Encode(model.Response{
-				Success: false,
-				Error:   "service overloaded",
-			})
-			conn.Close()
+			log.Printf("[stat.svc] Final save error: %v", err)
+		} else {
+			log.Printf("[stat.svc] Final save finished: %d entries saved", n)
 		}
 	}
+	return nil
 }
 
-func (s *Server) handleConn(conn net.Conn) {
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+// Stop makes Start return, once the requests being served are done.
+func (s *Server) Stop() {
+	close(s.stopCh)
+	s.rpc.Stop()
+}
 
-	var req model.Request
-	if err := json.NewDecoder(conn).Decode(&req); err != nil {
-		_ = json.NewEncoder(conn).Encode(model.Response{
-			Success: false,
-			Error:   err.Error(),
-		})
-		return
+func (s *Server) handle(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
+	req := model.Request{Action: cmd, Key: r.Text("key"), UserID: r.Text("userid"), Count: int(r.Int("count"))}
+	set := func(key string) *int32 {
+		if _, ok := r.Get(key); !ok {
+			return nil
+		}
+		v := int32(r.Int(key))
+		return &v
 	}
-
+	req.PostCount, req.MailCount, req.SongCount = set("post_count"), set("mail_count"), set("song_count")
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
 	resp := s.ProcessRequest(req)
-	_ = json.NewEncoder(conn).Encode(resp)
+	if !resp.Success {
+		return nil, &svcrpc.Error{Name: resp.Error, Message: resp.Message}
+	}
+	return resp.Msg(), nil
+}
+
+// failed is a request that makes no sense.
+func failed(why string) model.Response {
+	return model.Response{Error: svcrpc.BadRequest, Message: why}
 }
 
 func (s *Server) ProcessRequest(req model.Request) model.Response {
 	switch req.Action {
-	case "get":
+	case protocol.CmdGet:
 		stats := s.store.Get(req.UserID)
 		if req.Key != "" {
 			var val int32
@@ -155,7 +125,7 @@ func (s *Server) ProcessRequest(req model.Request) model.Response {
 				val = int32(stats.LastSongTime)
 				lastSong = stats.LastSongTime
 			default:
-				return model.Response{Success: false, Error: "unknown stat key: " + req.Key}
+				return failed("unknown stat key: " + req.Key)
 			}
 			return model.Response{
 				Success:      true,
@@ -172,64 +142,64 @@ func (s *Server) ProcessRequest(req model.Request) model.Response {
 			LastSongTime: stats.LastSongTime,
 		}
 
-	case "inc":
+	case protocol.CmdInc:
 		switch req.Key {
 		case "post":
 			cnt, err := s.store.IncPost(req.UserID)
-		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
-		}
+			if err != nil {
+				return failed(err.Error())
+			}
 			return model.Response{Success: true, Value: cnt, PostCount: cnt}
 		case "song":
 			cnt, err := s.store.IncSong(req.UserID)
-		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
-		}
+			if err != nil {
+				return failed(err.Error())
+			}
 			return model.Response{Success: true, Value: cnt, SongCount: cnt, LastSongTime: time.Now().Unix()}
 		default:
-			return model.Response{Success: false, Error: "unsupported inc stat key: " + req.Key}
+			return failed("unsupported inc stat key: " + req.Key)
 		}
 
-	case "add":
+	case protocol.CmdAdd:
 		switch req.Key {
 		case "mail":
 			cnt, err := s.store.AddMail(req.UserID, req.Count)
-		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
-		}
+			if err != nil {
+				return failed(err.Error())
+			}
 			return model.Response{Success: true, Value: cnt, MailCount: cnt}
 		default:
-			return model.Response{Success: false, Error: "unsupported add stat key: " + req.Key}
+			return failed("unsupported add stat key: " + req.Key)
 		}
 
-	case "inc_post":
+	case protocol.CmdIncPost:
 		cnt, err := s.store.IncPost(req.UserID)
 		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
+			return failed(err.Error())
 		}
 		return model.Response{Success: true, Value: cnt, PostCount: cnt}
 
-	case "add_mail":
+	case protocol.CmdAddMail:
 		cnt, err := s.store.AddMail(req.UserID, req.Count)
 		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
+			return failed(err.Error())
 		}
 		return model.Response{Success: true, Value: cnt, MailCount: cnt}
 
-	case "inc_song":
+	case protocol.CmdIncSong:
 		cnt, err := s.store.IncSong(req.UserID)
 		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
+			return failed(err.Error())
 		}
 		return model.Response{Success: true, Value: cnt, SongCount: cnt, LastSongTime: time.Now().Unix()}
 
-	case "set":
+	case protocol.CmdSet:
 		if err := s.store.Set(req.UserID, req.PostCount, req.MailCount, req.SongCount); err != nil {
-			return model.Response{Success: false, Error: err.Error()}
+			return failed(err.Error())
 		}
 		return model.Response{Success: true, Message: "updated"}
 
-	case "status":
+	case "STATUS":
 		today := model.TodayDate()
 		lastSavedStr := "never"
 		if !s.store.LastSaved().IsZero() {
@@ -246,17 +216,17 @@ func (s *Server) ProcessRequest(req model.Request) model.Response {
 			},
 		}
 
-	case "save", "flush":
+	case protocol.CmdSave:
 		n, err := s.store.Save()
 		if err != nil {
-			return model.Response{Success: false, Error: err.Error()}
+			return model.Response{Error: "save_failed", Message: err.Error()}
 		}
 		return model.Response{
 			Success: true,
 			Message: fmt.Sprintf("saved %d active entries to disk", n),
 		}
 
-	case "prune":
+	case protocol.CmdPrune:
 		n := s.store.Prune(model.TodayDate())
 		return model.Response{
 			Success: true,
@@ -265,8 +235,8 @@ func (s *Server) ProcessRequest(req model.Request) model.Response {
 
 	default:
 		return model.Response{
-			Success: false,
-			Error:   fmt.Sprintf("unknown action: %s", req.Action),
+			Error:   "unknown_command",
+			Message: fmt.Sprintf("unknown action: %s", req.Action),
 		}
 	}
 }
@@ -280,16 +250,6 @@ func (s *Server) backgroundLoop() {
 	for {
 		select {
 		case <-s.stopCh:
-			// Final flush on exit
-			if s.store.IsDirty() {
-				n, err := s.store.Save()
-				if err != nil {
-					log.Printf("[stat.svc] Final save error: %v", err)
-				} else {
-					log.Printf("[stat.svc] Final save finished: %d entries saved", n)
-				}
-			}
-			_ = os.Remove(s.socketPath)
 			return
 
 		case <-saveTicker.C:

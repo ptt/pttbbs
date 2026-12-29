@@ -17,7 +17,7 @@ int utmpfix(int argc, char **argv)
         }
         return system(cmd);
     }
-    fprintf(stderr, "Error: bin/utmp.ctl not found. Please build service/utmp first.\n");
+    fprintf(stderr, "Error: bin/utmp.ctl not found. Please build site/service/utmp first.\n");
     return 1;
 }
 

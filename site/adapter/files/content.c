@@ -15,7 +15,7 @@
  * so a change made meanwhile is never overwritten.
  */
 
-#include "../bof_int.h"
+#include "../files_int.h"
 
 // The FNV-64 hash of the first size bytes of fd (from offset 0), into
 // *hash. Returns 0, or -1 if fd is shorter or cannot be read.
@@ -183,7 +183,7 @@ bof_files_replace_post(const char *path, const char *new_path,
         char revfn[PATHLEN];
         if (timecapsule_get_by_revision(path, rev, revfn, sizeof(revfn)) &&
             dashf(revfn))
-            file_append(revfn, rev_note);
+            file_append_utf8(revfn, rev_note);
     }
 
 out:
@@ -232,7 +232,7 @@ bof_files_rewrite_post(const char *path,
     bad |= ferror(out);
     bad |= fclose(out) != 0;
     if (!bad && *matched && tail && *tail)
-        bad = file_append(tmp, tail) != 0;
+        bad = file_append_utf8(tmp, tail) != 0;
     if (bad || !*matched) {
         unlink(tmp);
         return bad ? BOF_ERR_UNKNOWN : BOF_OK;
@@ -244,71 +244,29 @@ bof_files_rewrite_post(const char *path,
 }
 
 int
-bof_bbs_format_post_header(char *buf, size_t sz, const char *author,
-                           const char *nickname, const char *community,
-                           const char *title, int64_t when)
+bof_files_write_post(const char *path, const char *author,
+                     const char *nickname, const char *community,
+                     const char *title, int64_t when, const char *body,
+                     const char *from)
 {
-    // Each line as the editor writes it, within its margin.
-    char line[WRAPMARGIN], tbuf[32];
-    time_t t = (time_t)when;
-    size_t len = 0;
+    char *text = bof_format_post_text(author, nickname, community, title,
+                                      when, body, from);
+    FILE *fp;
+    int bad;
 
-    if (!buf || !sz)
+    if (!text)
         return -1;
-    buf[0] = '\0';
-    if (community)
-        snprintf(line, sizeof(line), "%s %s (%s) %s %s", STR_AUTHOR1,
-                 author ? author : "", nickname ? nickname : "", STR_POST1,
-                 community);
-    else
-        snprintf(line, sizeof(line), "%s %s (%s)", STR_AUTHOR1,
-                 author ? author : "", nickname ? nickname : "");
-    len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
-    snprintf(line, sizeof(line), STR_POST_TITLE " %s", title ? title : "");
-    len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
-    if (!ctime_r(&t, tbuf))
-        tbuf[0] = '\0';
-    else {
-        size_t tl = strlen(tbuf);
-        if (tl > 0 && tbuf[tl - 1] == '\n')
-            tbuf[tl - 1] = '\0';
+    // The file is in the storage encoding, never longer.
+    UTF8_TO_STORAGE(text, text, strlen(text) + 1);
+    if (!(fp = fopen(path, "w"))) {
+        free(text);
+        return -1;
     }
-    snprintf(line, sizeof(line), STR_POST_TIME " %s", tbuf);
-    len += snprintf(buf + len, sz > len ? sz - len : 0, "%s\n", line);
-    return len < sz ? (int)len : -1;
-}
-
-int
-bof_bbs_format_post_origin(char *buf, size_t sz, const char *from)
-{
-    size_t len;
-
-    if (!buf || !sz)
-        return -1;
-    len = snprintf(buf, sz, STR_POST_MARK STR_POST_ORIGIN " " BBSNAME "("
-                   MYHOSTNAME "), " STR_POST_FROM " %s", from ? from : "");
-    return len < sz ? (int)len : -1;
-}
-
-int
-bof_bbs_format_site_sig(char *buf, size_t sz, const char *from,
-                        const char *url)
-{
-    char origin[WRAPMARGIN];
-    size_t len = 0;
-
-    if (!buf || !sz)
-        return -1;
-    buf[0] = '\0';
-    if (from) {
-        if (bof_bbs_format_post_origin(origin, sizeof(origin), from) < 0)
-            return -1;
-        len += snprintf(buf, sz, "%s\n", origin);
-    }
-    if (url && len < sz)
-        len += snprintf(buf + len, sz - len,
-                        STR_POST_MARK URL_DISPLAYNAME ": %s\n", url);
-    return len < sz ? (int)len : -1;
+    fputs(text, fp);
+    free(text);
+    bad = ferror(fp);
+    bad |= fclose(fp) != 0;
+    return bad ? -1 : 0;
 }
 
 int
@@ -321,56 +279,15 @@ bof_files_append_site_sig(const char *path, const char *from,
         return 0;
     if (bof_bbs_format_site_sig(sig, sizeof(sig), from, url) < 0)
         return -1;
-    return file_appendf(path, "\n--\n%s", sig) == 0 ? 0 : -1;
-}
-
-int
-bof_files_write_post(const char *path, const char *author,
-                     const char *nickname, const char *community,
-                     const char *title, int64_t when, const char *body,
-                     const char *from)
-{
-    char head[WRAPMARGIN * 3 + 4], origin[WRAPMARGIN];
-    size_t blen = body ? strlen(body) : 0;
-    FILE *fp;
-    int bad;
-
-    if (bof_bbs_format_post_header(head, sizeof(head), author, nickname,
-                                   community, title, when) < 0 ||
-        bof_bbs_format_post_origin(origin, sizeof(origin), from) < 0)
-        return -1;
-#if NEED_STORAGE_CONV
-    // Formatted in memory (e.g. UTF-8), the file is in the storage encoding.
-    {
-        char tmp[sizeof(head)];
-        mb_to_storage(head, tmp, sizeof(tmp));
-        strlcpy(head, tmp, sizeof(head));
-        mb_to_storage(origin, tmp, sizeof(origin));
-        strlcpy(origin, tmp, sizeof(origin));
-    }
-#endif
-    if (!(fp = fopen(path, "w")))
-        return -1;
-    // The header, a blank line, the body and the origin after "--". A
-    // client may not make comment lines: COMMENT_LINE_MARK is dropped.
-    fprintf(fp, "%s\n", head);
-    for (size_t i = 0; i < blen; i++)
-        if (body[i] != COMMENT_LINE_MARK)
-            fputc(body[i], fp);
-    if (blen && body[blen - 1] != '\n')
-        fputc('\n', fp);
-    fprintf(fp, "\n--\n%s\n", origin);
-    bad = ferror(fp);
-    bad |= fclose(fp) != 0;
-    return bad ? -1 : 0;
+    return file_appendf_utf8(path, "\n--\n%s", sig) == 0 ? 0 : -1;
 }
 
 int
 bof_files_write_hidden(const char *src, const char *dest)
 {
     // The file is in the storage encoding.
-    const char *author1 = TEMP_MB_TO_STORAGE_SZ(32, STR_AUTHOR1);
-    const char *author2 = TEMP_MB_TO_STORAGE_SZ(32, STR_AUTHOR2);
+    const char *author1 = TEMP_UTF8_TO_STORAGE_SZ(32, bof_str_post_author);
+    const char *author2 = TEMP_UTF8_TO_STORAGE_SZ(32, bof_str_post_author_mail);
     char line[ANSILINELEN], head[ANSILINELEN * 8] = "";
     FILE *in = fopen(src, "r"), *out, *body;
     int bad, n, last = '\n';
@@ -405,7 +322,7 @@ bof_files_write_hidden(const char *src, const char *dest)
         if (last != '\n')
             fputc('\n', out);
     } else {
-        fputs(TEMP_MB_TO_STORAGE(STR_HIDDEN_POST_BODY "\n"), out);
+        fprintf(out, "%s\n", TEMP_UTF8_TO_STORAGE_SZ(128, bof_str_hidden_body));
     }
     if (body)
         fclose(body);

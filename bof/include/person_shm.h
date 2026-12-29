@@ -21,7 +21,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "pttstruct.h"
+#include "bof_const.h"
 
 #define PERSON_SHM_VERSION 3
 #define PSHM_GONE UINT32_MAX
@@ -39,7 +39,6 @@ typedef struct person_shm_entry_t {
     char     _reserved[15];
 } person_shm_entry_t;
 _Static_assert(sizeof(person_shm_entry_t) == 64, "person_shm_entry_t");
-_Static_assert(IDLEN <= PERSON_NAME_MAX, "IDLEN");
 
 typedef struct person_shm_header_t {
     uint32_t version;           /* PERSON_SHM_VERSION */
@@ -58,6 +57,35 @@ typedef struct person_shm_header_t {
 } person_shm_header_t;
 _Static_assert(sizeof(person_shm_header_t) == 64, "person_shm_header_t");
 
+// FNV-1a of the sizes and offsets: a layout change without a version bump.
+static inline uint32_t
+person_shm_layout_hash(void)
+{
+    static const size_t f[] = {
+        sizeof(person_shm_header_t), sizeof(person_shm_entry_t),
+        offsetof(person_shm_header_t, capacity),
+        offsetof(person_shm_header_t, buckets),
+        offsetof(person_shm_header_t, size),
+        offsetof(person_shm_header_t, count),
+        offsetof(person_shm_header_t, ready),
+        offsetof(person_shm_header_t, retired),
+        offsetof(person_shm_header_t, free_head),
+        offsetof(person_shm_header_t, made),
+        offsetof(person_shm_header_t, layout),
+        offsetof(person_shm_header_t, dirty),
+        offsetof(person_shm_entry_t, person_id),
+        offsetof(person_shm_entry_t, published),
+        offsetof(person_shm_entry_t, free_next),
+        offsetof(person_shm_entry_t, bbs_userlevel),
+        offsetof(person_shm_entry_t, bbs_role),
+        offsetof(person_shm_entry_t, userid),
+    };
+    uint32_t v = 2166136261u;
+    for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++)
+        v = (v ^ (uint32_t)f[i]) * 16777619u;
+    return v;
+}
+
 /* Readers. Each finds an account and copies its entry into *out (may be
  * NULL), returning its person ID; 0 if none, or the SHM is not there or
  * not built (then the caller may ask person.svc). */
@@ -74,14 +102,6 @@ uint32_t person_shm_count(void);
 uint32_t person_find(const char *userid, char *rightid);
 /* The userid of an account (into buf); 0, or -1 if none. */
 int      person_userid(uint32_t person_id, char *buf, size_t sz);
-/* A user_t (board moderators): PERSON_TAG | person ID (old ones, a slot
- * of .PASSWDS, are converted at the upgrade). The person ID of u, 0 if
- * none. */
-uint32_t user_person(const user_t *u);
-/* Sets u to person (a slot key, without person.svc, as the old user_t). */
-void     user_set_person(user_t *u, uint32_t person);
-/* The userid of u into buf; 0, or -1 if none. */
-int      user_name(const user_t *u, char *buf, size_t sz);
 /* Whether the SHM is there and built. */
 int      person_shm_ready(void);
 /* Another name for the SHM (tests); NULL: PERSON_SHM_NAME. */

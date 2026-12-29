@@ -1,6 +1,7 @@
 SRCROOT?=	../../..
 include $(SRCROOT)/pttbbs.mk
 
+ABS_SRCROOT:=	$(shell cd $(SRCROOT) && pwd)
 GO_LDFLAGS=	-ldflags "-X main.defaultBBSHome=$(BBSHOME)"
 
 .PHONY: all test install clean stash.svc stash.ctl
@@ -15,6 +16,7 @@ stash.ctl:
 
 test:
 	go test ./...
+	cd $(ABS_SRCROOT)/bof && go test ./service/stash/...
 
 install: all
 	install -d $(BBSHOME)/bin/

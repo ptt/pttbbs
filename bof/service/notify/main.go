@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"strings"
-	"syscall"
 
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 	"bof/service/notify/config"
 	"bof/service/notify/daemon"
 	"bof/service/notify/store"
@@ -36,12 +34,12 @@ func main() {
 	dir := cmp.Or(*dataDir, config.Dir(*bbsHome))
 	sock := cmp.Or(*socket, config.SocketPath(*bbsHome))
 	// Checked before the store is opened, which the other instance uses.
-	if daemon.IsSocketOccupied(sock) {
+	if svcrpc.IsSocketOccupied(sock) {
 		fmt.Fprintf(os.Stderr, "[notify.svc] %s is in use by another instance\n", sock)
 		os.Exit(1)
 	}
 	if *daemonize && !*debug {
-		if err := forkDaemon(); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{}); err != nil {
 			fmt.Fprintf(os.Stderr, "[notify.svc] daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -49,9 +47,7 @@ func main() {
 	}
 	if !*debug {
 		path := cmp.Or(*logPath, filepath.Join(*bbsHome, "log", "notify.svc.log"))
-		os.MkdirAll(filepath.Dir(path), 0755)
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			log.SetOutput(f)
+		if f, err := svcmain.OpenLog(path); err == nil {
 			defer f.Close()
 		}
 	}
@@ -67,31 +63,12 @@ func main() {
 	}
 	defer st.Close()
 
-	srv := daemon.New(sock, st)
-	if err := srv.Start(); err != nil {
+	srv := daemon.New(st)
+	if err := srv.Listen(sock); err != nil {
 		log.Fatalf("start notify.svc: %v", err)
 	}
 	log.Printf("notify.svc listening on %s (db=%s, max=%d, age=%dd)", sock, dir, *maxPerUser, *maxAgeDays)
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	srv.Stop()
-}
-
-func forkDaemon() error {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = os.Args[0]
-	}
-	var args []string
-	for _, a := range os.Args[1:] {
-		if a == "-d" || strings.HasPrefix(a, "-d=") || a == "--d" || strings.HasPrefix(a, "--d=") {
-			continue
-		}
-		args = append(args, a)
-	}
-	cmd := exec.Command(exe, append(args, "-d=false")...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
+	svcmain.OnSignal(func(os.Signal) { srv.Stop() })
+	srv.Serve()
 }

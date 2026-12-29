@@ -84,7 +84,7 @@ is_missing(const char *index_path, int index, const fileheader_t *fh)
     if (BOF_FILES_ARE_CACHE && board[0]) {
         bof_post_ref_t ref = {
             .community = board, .bbs_dir = index_path,
-            .bbs_index = index, .bbs_header = fh,
+            .bbs_index = index, .bbs_header = BOF_POST(fh),
         };
         if (bof_bbs_get_post_file(&ref, file_path, sizeof(file_path)) ==
                 BOF_OK && dashf(file_path))
@@ -136,12 +136,12 @@ cmp_name(const void *a, const void *b)
 }
 
 static int
-is_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+is_selected(const bof_post_t *fh, int index GCC_UNUSED, void *ctx)
 {
     const remove_set_t *set = ctx;
     char name[FNSIZE];
 
-    strlcpy(name, fh->filename, sizeof(name));
+    strlcpy(name, fh->bbs_post_file, sizeof(name));
     return bsearch(name, set->names, set->n, FNSIZE, cmp_name) != NULL;
 }
 
@@ -206,7 +206,7 @@ prune_files(const char *index_path, const remove_set_t *set)
         return -1;
     }
     for (index = 1; fread(&fh, sizeof(fh), 1, fin) == 1; index++) {
-        if (!is_selected(&fh, index, (void *)set)) {
+        if (!is_selected(BOF_POST(&fh), index, (void *)set)) {
             fwrite(&fh, sizeof(fh), 1, fout);
             continue;
         }

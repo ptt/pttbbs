@@ -1,6 +1,6 @@
 /*
  * svcmsg.h - the messages of services over their UNIX domain sockets, for
- * requests and replies alike (service/svcmsg is the same in Go):
+ * requests and replies alike (bof/lib/svcmsg is the same in Go):
  *
  *	<head> <size>\n
  *	<key> <length>\n<value>\n
@@ -41,10 +41,17 @@ const char *svcmsg_get(const svcmsg_t *m, const char *key, size_t *len);
 int64_t svcmsg_get_int(const svcmsg_t *m, const char *key, int64_t fallback);
 
 /* Sends a command with the fields of req (freed), and reads the reply into
- * reply (to free): its head goes to head. Each wait is at most timeout_ms.
- * Returns 0, or -1 if there was no proper reply; what was asked may have
- * been done all the same. */
+ * reply (to free): its head goes to head. The reply must be there within
+ * timeout_ms.
+ * Returns 0, or -1 if there was no proper reply, when what was asked may have
+ * been done all the same, or -2 if the service could not be reached. */
 int svcmsg_call(const char *socket, const char *command, svcmsg_t *req,
                 char *head, size_t head_sz, svcmsg_t *reply, int timeout_ms);
+
+/* The same, returning 0 only if the reply is OK. Else -1, nothing to free,
+ * and the name of its error in error ("" if there was no proper reply).
+ * reply may be NULL. */
+int svcmsg_ask(const char *socket, const char *command, svcmsg_t *req,
+               svcmsg_t *reply, char *error, size_t error_sz, int timeout_ms);
 
 #endif

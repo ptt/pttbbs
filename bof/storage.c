@@ -14,10 +14,6 @@
 #include "bof_storage.h"
 #include "gem_svc.h"
 
-// The board cache of the BBS (each process attaches it).
-extern SHM_t *SHM;
-extern boardheader_t *bcache;
-
 // The one backend; NULL until set (or first used: the default one).
 static const bof_community_ops_t *backend;
 static void *backend_ctx;
@@ -35,15 +31,13 @@ bof_community_reset(void)
     bof_community_set(NULL, NULL);
 }
 
-// The backend when none was set: BOF_DEFAULT_COMMUNITY (config.h), the
-// files backend unless pttbbs.conf names another (a bof_community_ops_t
-// declared in bof_storage.h).
-
+// The backend when none was set: that of the site, or nest.svc's.
 static const bof_community_ops_t *
 get_backend(void)
 {
     if (!backend)
-        bof_community_set(&BOF_DEFAULT_COMMUNITY, NULL);
+        bof_community_set(bof_site.community ? bof_site.community :
+                          &bof_community_nest, NULL);
     return backend;
 }
 
@@ -134,7 +128,7 @@ modlog_done_post(const char *community, const bof_actor_t *actor,
     modlog_done(community, actor, reason, &r);
 }
 
-#define POST_FILE(ref) ((ref).bbs_header ? (ref).bbs_header->filename : NULL)
+#define POST_FILE(ref) ((ref).bbs_header ? (ref).bbs_header->bbs_post_file : NULL)
 
 // Resolves the reports of what a moderator took down, as Lemmy does: those
 // of the post and its comments (floor 0), or of the comment. A failure
@@ -178,32 +172,45 @@ bof_bbs_valid_post_file(const char *name)
         if (!isalnum(ch) && ch != '.' && ch != '_' && ch != '-')
             return 0;
     }
-    return n <= FNLEN;
+    return n <= (size_t)bof_site_limits.bbs_post_file_max_length;
 }
 
 int
-bof_bbs_post_hidden(const fileheader_t *fh)
+bof_bbs_is_hidden_mode(uint16_t bbs_modes)
 {
-    return fh && (fh->filemode & FILE_HIDE);
+    return (bbs_modes & BOF_POST_FLAG_HIDDEN) != 0;
 }
 
-#define LOCKED_MODES (FILE_MARKED | FILE_SOLVED)
+int
+bof_bbs_post_hidden(const bof_post_t *fh)
+{
+    return fh && bof_bbs_is_hidden_mode(fh->bbs_modes);
+}
+
+#define LOCKED_MODES (BOF_POST_FLAG_BBS_MARKED | BOF_POST_FLAG_SOLVED)
 
 int
-bof_bbs_post_locked(const fileheader_t *fh)
+bof_bbs_is_locked_mode(uint16_t bbs_modes)
 {
-    return fh && (fh->filemode & LOCKED_MODES) == LOCKED_MODES;
+    return (bbs_modes & LOCKED_MODES) == LOCKED_MODES;
+}
+
+int
+bof_bbs_post_locked(const bof_post_t *fh)
+{
+    return fh && bof_bbs_is_locked_mode(fh->bbs_modes);
 }
 
 // Whether a file name given by any caller cannot leave its list: no '/',
-// and not one of the files of the list itself (.DIR, ...). "" is a record
-// without a file, FN_SAFEDEL the name tombstones keep.
+// and not one of the files of the list itself. "" is a record without a file,
+// and what is left of a deleted post keeps a name of its own.
 static int
 safe_post_file(const char *name)
 {
-    if (strcmp(name, FN_SAFEDEL) == 0)
+    if (bof_site.files->is_tombstone(name))
         return 1;
-    return !strchr(name, '/') && name[0] != '.' && strlen(name) <= FNLEN;
+    return !strchr(name, '/') && name[0] != '.' &&
+        strlen(name) <= (size_t)bof_site_limits.bbs_post_file_max_length;
 }
 
 // Whether path has no way up ("..").
@@ -213,27 +220,13 @@ safe_path(const char *path)
     return path && !strstr(path, "..");
 }
 
-// Whether dir is a list in the directory of community (boards/c/Name/),
-// or, without a community, of some board.
+// Whether dir is a list of community, or, without one, of some community.
 static int
 dir_in_community(const char *community, const char *dir)
 {
-    size_t n;
-
-    if (!safe_path(dir))
+    if (!safe_path(dir) || (community && !is_valid_existing_brdname(community)))
         return 0;
-    if (!community)
-        return strncmp(dir, "boards/", 7) == 0;
-    if (!is_valid_existing_brdname(community))
-        return 0;
-    // Under boards/<c>/<community>/ (as setbpath() makes it), compared
-    // without making it: lists are read record by record through here.
-    n = strlen(community);
-    return strncasecmp(dir, "boards/", 7) == 0 &&
-           tolower((unsigned char)dir[7]) ==
-               tolower((unsigned char)community[0]) &&
-           dir[8] == '/' && strncasecmp(dir + 9, community, n) == 0 &&
-           dir[9 + n] == '/' && dir[10 + n];
+    return bof_site.files->is_list_of(dir, community);
 }
 
 // Whether text (a title) is free of control codes (ANSI colors and line
@@ -254,7 +247,7 @@ person_of(const bof_actor_t *actor)
 }
 
 // A list as bof will use it: for an actor with a person, the list of the
-// board itself (.DIR, by the name the board has), whatever the caller
+// board itself (by the name the board has), whatever the caller
 // gave; else what was given, if it is in the board.
 typedef struct {
     char community[BOF_COMMUNITY_NAME_MAX];
@@ -275,7 +268,7 @@ gate_dir(const bof_actor_t *actor, const char **community, const char **dir,
     if (!*community || bof_get_community(*community, &c) != BOF_OK)
         return BOF_ERR_COULDNT_FIND_COMMUNITY;
     strlcpy(g->community, c.name, sizeof(g->community));
-    setbfile(g->dir, g->community, FN_DIR);
+    bof_site.files->list_path(g->dir, g->community);
     *community = g->community;
     *dir = g->dir;
     return BOF_OK;
@@ -287,7 +280,7 @@ gate_dir(const bof_actor_t *actor, const char **community, const char **dir,
 // the author and modes the list has; else as given, if its names are safe.
 typedef struct {
     gated_dir_t d;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_post_ref_t ref;
 } gated_post_t;
 
@@ -299,14 +292,14 @@ gate_post(const bof_actor_t *actor, const bof_post_ref_t *in,
     bof_error_t err;
 
     g->ref = *in;
-    if (in->bbs_header && !safe_post_file(in->bbs_header->filename))
+    if (in->bbs_header && !safe_post_file(in->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
     if (!person_of(actor)) {
         if (dir && !dir_in_community(community, dir))
             return BOF_ERR_INVALID_BODY_FIELD;
         return BOF_OK;
     }
-    if (!in->bbs_header || !bof_bbs_valid_post_file(in->bbs_header->filename))
+    if (!in->bbs_header || !bof_bbs_valid_post_file(in->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
     if ((err = gate_dir(actor, &community, &dir, &g->d)) != BOF_OK)
         return err;
@@ -314,18 +307,20 @@ gate_post(const bof_actor_t *actor, const bof_post_ref_t *in,
     g->ref.bbs_dir = dir;
     g->ref.bbs_header = &g->fh;
     if (in->bbs_index > 0 &&
-        get_fileheader(dir, &g->fh, in->bbs_index) > 0 &&
-        strcmp(g->fh.filename, in->bbs_header->filename) == 0)
+        bof_site_read_posts(dir, &g->fh, in->bbs_index, 1, NULL) > 0 &&
+        strcmp(g->fh.bbs_post_file, in->bbs_header->bbs_post_file) == 0)
         return BOF_OK;
 
     bof_post_key_t key;
     bof_found_post_t found = { .bbs_header = &g->fh };
     strlcpy(key.community, community, sizeof(key.community));
-    strlcpy(key.bbs_post_file, in->bbs_header->filename,
+    strlcpy(key.bbs_post_file, in->bbs_header->bbs_post_file,
             sizeof(key.bbs_post_file));
     if ((err = READ(find_post, &key, &found)) != BOF_OK)
         return err == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED ?
             BOF_ERR_COULDNT_FIND_POST : err;
+    // It may be in the list of an archive.
+    strlcpy(g->d.dir, found.bbs_dir, sizeof(g->d.dir));
     g->ref.bbs_index = found.bbs_index;
     return BOF_OK;
 }
@@ -335,20 +330,20 @@ gate_post(const bof_actor_t *actor, const bof_post_ref_t *in,
 int
 bof_post_hidden_now(const bof_post_ref_t *post)
 {
-    const fileheader_t *in = post->bbs_header;
-    fileheader_t fh;
+    const bof_post_t *in = post->bbs_header;
+    bof_post_t fh;
 
     if (!in)
         return 0;
     if (bof_bbs_post_hidden(in))
         return 1;
-    if (!post->bbs_dir || !in->filename[0])
+    if (!post->bbs_dir || !in->bbs_post_file[0])
         return 0;
     if (post->bbs_index > 0 &&
-        get_fileheader(post->bbs_dir, &fh, post->bbs_index) > 0 &&
-        strcmp(fh.filename, in->filename) == 0)
+        bof_site_read_posts(post->bbs_dir, &fh, post->bbs_index, 1, NULL) > 0 &&
+        strcmp(fh.bbs_post_file, in->bbs_post_file) == 0)
         return bof_bbs_post_hidden(&fh);
-    return search_dir_by_filename(post->bbs_dir, in->filename, &fh) > 0 &&
+    return bof_site_find_post(post->bbs_dir, in->bbs_post_file, &fh) > 0 &&
            bof_bbs_post_hidden(&fh);
 }
 
@@ -397,12 +392,12 @@ typedef enum {
 // The author is the one shown in the list, and posts made before the account
 // are not its own, as mbbsd's is_file_owner() checks.
 int
-bof_bbs_is_post_creator(const bof_person_t *p, const fileheader_t *post)
+bof_bbs_is_post_creator(const bof_person_t *p, const bof_post_t *post)
 {
-    if (!post || strcasecmp(post->owner, p->name) != 0)
+    if (!post || strcasecmp(post->creator_name, p->name) != 0)
         return 0;
     if (p->published) {
-        time4_t ts = get_fhdr_stamp_ts(post->filename);
+        time4_t ts = get_fhdr_stamp_ts(post->bbs_post_file);
         if (!ts || (int64_t)time4_to_time(ts) < p->published)
             return 0;
     }
@@ -411,7 +406,7 @@ bof_bbs_is_post_creator(const bof_person_t *p, const fileheader_t *post)
 
 static bof_error_t
 check_actor(const bof_actor_t *actor, const char *community, may_t may,
-            const fileheader_t *post)
+            const bof_post_t *post)
 {
     const bof_person_t *p = person_of(actor);
     bof_community_t c;
@@ -487,27 +482,27 @@ bof_create_post(const bof_actor_t *actor, const bof_create_post_t *req,
                 bof_post_response_t *out)
 {
     bof_post_response_t local = { 0 };
-    fileheader_t fh;
+    bof_post_t fh;
     GATE_DIR(bof_create_post_t);
     if (req->bbs_body_format != BOF_BODY_FORMAT_BBS &&
         (req->bbs_body_format != BOF_BODY_FORMAT_MARKDOWN ||
          !req->body == !req->bbs_content_path))
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (req->bbs_header && req->bbs_header->filename[0] &&
-        !safe_post_file(req->bbs_header->filename))
+    if (req->bbs_header && req->bbs_header->bbs_post_file[0] &&
+        !safe_post_file(req->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_POST, NULL);
     if (person_of(actor)) {
         const char *title = req->name && req->name[0] ? req->name :
-            req->bbs_header ? req->bbs_header->title : NULL;
+            req->bbs_header ? req->bbs_header->name : NULL;
         // A new post of the actor, from its title and body alone.
         if (!actor->name || !req->body || req->bbs_content_path ||
             req->bbs_crosspost_community || req->bbs_crosspost_file ||
             !req->bbs_header || !title || !title[0] || !plain_text(title))
             return BOF_ERR_INVALID_BODY_FIELD;
         memset(&fh, 0, sizeof(fh));
-        strlcpy(fh.title, title, sizeof(fh.title));
-        strlcpy(fh.owner, actor->name, sizeof(fh.owner));
+        strlcpy(fh.name, title, sizeof(fh.name));
+        strlcpy(fh.creator_name, actor->name, sizeof(fh.creator_name));
         gated_req_.bbs_header = &fh;
     }
     return WRITE(create_post, out ? out : &local, actor, req);
@@ -533,7 +528,7 @@ bof_edit_post(const bof_actor_t *actor, const bof_edit_post_t *req,
         bof_community_t c;
         if ((req->name && !plain_text(req->name)) ||
             (req->bbs_body_path &&
-             strncmp(req->bbs_body_path, "tmp/", 4) != 0))
+             !bof_site_is_scratch(req->bbs_body_path)))
             return BOF_ERR_INVALID_BODY_FIELD;
         if ((req->bbs_money ||
              req->bbs_modified || req->bbs_no_revision) &&
@@ -591,12 +586,12 @@ bof_remove_post(const bof_actor_t *actor, const bof_remove_post_t *req,
 // The selection of bulk removals without hidden posts, which must be shown
 // before they go.
 typedef struct {
-    int (*selected)(const struct fileheader_t *fh, int index, void *ctx);
+    int (*selected)(const bof_post_t *fh, int index, void *ctx);
     void *ctx;
 } visible_selection_t;
 
 static int
-visible_selected(const struct fileheader_t *fh, int index, void *ctx)
+visible_selected(const bof_post_t *fh, int index, void *ctx)
 {
     const visible_selection_t *v = ctx;
     return !bof_bbs_post_hidden(fh) && v->selected(fh, index, v->ctx);
@@ -650,14 +645,14 @@ bof_bbs_restore_post(const bof_actor_t *actor,
 {
     bof_post_response_t local = { 0 };
     GATE_DIR(bof_bbs_restore_post_t);
-    if (req->bbs_archived && !safe_post_file(req->bbs_archived->filename))
+    if (req->bbs_archived && !safe_post_file(req->bbs_archived->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     bof_error_t err = WRITE(restore_post, out ? out : &local, actor, req);
     if (err == BOF_OK)
         modlog_done_post(req->community, actor, req->reason, req->bbs_modlog,
                          "mod_remove_post",
-                         req->bbs_archived ? req->bbs_archived->filename : NULL,
+                         req->bbs_archived ? req->bbs_archived->bbs_post_file : NULL,
                          0, 1);
     return err;
 }
@@ -686,61 +681,29 @@ bof_bbs_hide_post(const bof_actor_t *actor, const bof_bbs_hide_post_t *req,
     return err;
 }
 
-static int
-save_bottom_header(int bid, const boardheader_t *bh)
-{
-    return modify_boardheader(bh, bid);
-}
-
 bof_error_t
 bof_feature_post(const bof_actor_t *actor, const bof_feature_post_t *req,
                  bof_post_response_t *out)
 {
     bof_post_response_t local = { 0 };
-    int bid = 0, slot_idx = -1, num = 0;
-    boardheader_t bh;
-    aidu_t target_raw = 0;
+    int id, pinned, count;
 
     GATE_POST(bof_feature_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
 
-    if (SHM && bcache && req->post.bbs_header) {
-        bid = getbnum(req->post.community);
-        if (bid >= 1 && bid <= MAX_BOARD && getbcache(bid)) {
-            resolve_board_bottoms(bid, NULL, save_bottom_header);
-            get_boardheader(&bh, bid);
-            target_raw = aidu_raw(fn2aidu(req->post.bbs_header->filename));
-            if (target_raw != 0) {
-                for (int i = 0; i < MAX_BOTTOM_POSTS; i++) {
-                    if (aidu_raw(bh.bottom[i]) == 0)
-                        continue;
-                    if (aidu_raw(bh.bottom[i]) == target_raw)
-                        slot_idx = i;
-                    num++;
-                }
-                if (req->featured && slot_idx < 0 && num >= MAX_BOTTOM_POSTS)
-                    return BOF_ERR_BBS_NOT_ALLOWED;
-            }
-        }
-    }
+    // The community keeps which posts are pinned, for any client.
+    id = req->post.bbs_header ?
+        bof_site_find_community(req->post.community) : 0;
+    pinned = id && bof_site_is_pinned(
+        id, req->post.bbs_header->bbs_post_file, &count);
+    if (id && req->featured && !pinned && count >= BOF_BBS_PINNED_MAX)
+        return BOF_ERR_BBS_NOT_ALLOWED;
 
     bof_error_t err = WRITE(feature_post, out ? out : &local, actor, req);
-    if (err != BOF_OK || target_raw == 0 || bid < 1 || bid > MAX_BOARD)
-        return err;
-
-    // Keep boardheader_t.bottom[] in sync so mbbsd sees pins from any client.
-    if (req->featured && slot_idx < 0) {
-        bh.bottom[num] = aidu_with_idx(target_raw, req->post.bbs_index);
-        if (modify_boardheader(&bh, bid) == 0)
-            setbottomtotal(bid);
-    } else if (!req->featured && slot_idx >= 0) {
-        for (int i = slot_idx; i + 1 < MAX_BOTTOM_POSTS; i++)
-            bh.bottom[i] = bh.bottom[i + 1];
-        bh.bottom[MAX_BOTTOM_POSTS - 1] = 0;
-        if (modify_boardheader(&bh, bid) == 0)
-            setbottomtotal(bid);
-    }
-    return BOF_OK;
+    if (err == BOF_OK && id && !pinned != !req->featured)
+        bof_site_pin_post(id, req->post.bbs_header->bbs_post_file,
+                          req->post.bbs_index, req->featured);
+    return err;
 }
 
 bof_error_t
@@ -751,15 +714,15 @@ bof_bbs_set_post_modes(const bof_actor_t *actor,
     bof_post_response_t local = { 0 };
     GATE_POST(bof_bbs_set_post_modes_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    const fileheader_t *fh = req->post.bbs_header;
-    int was = fh && (fh->filemode & FILE_SUSPICIOUS);
-    int is = (was || (req->enable & FILE_SUSPICIOUS)) &&
-        !(req->disable & FILE_SUSPICIOUS);
+    const bof_post_t *fh = req->post.bbs_header;
+    int was = fh && (fh->bbs_modes & BOF_POST_FLAG_BBS_SUSPICIOUS);
+    int is = (was || (req->enable & BOF_POST_FLAG_BBS_SUSPICIOUS)) &&
+        !(req->disable & BOF_POST_FLAG_BBS_SUSPICIOUS);
     // Before the record that fh points to may change.
     bof_modlog_t m;
     if (fh && was != is)
-        bof_modlog_add_post(bof_modlog_init(&m, is ? "標記待查證" :
-                                            "解除待查證"), fh);
+        bof_modlog_add_post(bof_modlog_init(&m, is ? BOF_MODLOG_MARK_SUSPICIOUS :
+                                BOF_MODLOG_UNMARK_SUSPICIOUS), fh);
     bof_error_t err = WRITE(set_post_modes, out ? out : &local, actor, req);
     if (err == BOF_OK && fh && was != is)
         bof_modlog_write(req->post.community, actor, NULL, 0, &m);
@@ -773,7 +736,7 @@ bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
     bof_post_response_t local = { 0 };
     GATE_POST(bof_lock_post_t, post);
     CHECK(actor, req->post.community, MAY_MODERATE, NULL);
-    const fileheader_t *fh = req->post.bbs_header;
+    const bof_post_t *fh = req->post.bbs_header;
     if (!fh)
         return BOF_ERR_COULDNT_FIND_POST;
     if (bof_bbs_post_hidden(fh))
@@ -781,12 +744,12 @@ bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
     if (!bof_bbs_post_locked(fh) == !req->locked)
         return BOF_OK;
     bof_modlog_t m;     // before the record that fh points to may change
-    bof_modlog_add_post(bof_modlog_init(&m, req->locked ? "鎖定文章(停止回應)" :
-                                                          "解除鎖定(開放回應)"), fh);
+    bof_modlog_add_post(bof_modlog_init(&m, req->locked ? BOF_MODLOG_LOCK_POST :
+                            BOF_MODLOG_UNLOCK_POST), fh);
     bof_bbs_set_post_modes_t modes = {
         .post = req->post,
         .enable = req->locked ? LOCKED_MODES : 0,
-        .disable = req->locked ? 0 : FILE_SOLVED,
+        .disable = req->locked ? 0 : BOF_POST_FLAG_SOLVED,
     };
     bof_error_t err = WRITE(set_post_modes, out ? out : &local, actor, &modes);
     if (err == BOF_OK)
@@ -834,7 +797,7 @@ bof_bbs_remove_crosspost(const bof_actor_t *actor,
 {
     bof_post_result_t local = { 0 };
     GATE_DIR(bof_bbs_remove_crosspost_t);
-    if (!req->bbs_header || !safe_post_file(req->bbs_header->filename))
+    if (!req->bbs_header || !safe_post_file(req->bbs_header->bbs_post_file))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK(actor, req->community, MAY_MODERATE, NULL);
     return WRITE(remove_crosspost, out ? out : &local, actor, req);
@@ -950,7 +913,7 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
 {
     bof_comment_response_t local = { 0 };
     bof_create_comment_t made;
-    char line[STRLEN * 4];
+    char line[BOF_TEXT_SIZE * 4];
     GATE_POST(bof_create_comment_t, post);
     CHECK(actor, req->post.community, MAY_COMMENT, req->post.bbs_header);
     if (bof_post_hidden_now(&req->post))
@@ -965,7 +928,7 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
     if (!req->content) {
         // Only what was typed (a gateway): the line as the board shows it.
         bof_community_t c;
-        char author[IDLEN + 1];
+        char author[BOF_PERSON_NAME_SIZE];
         uint32_t attr = 0;
 
         if (!req->bbs_text || !actor || !actor->name)
@@ -973,8 +936,9 @@ bof_create_comment(const bof_actor_t *actor, const bof_create_comment_t *req,
         if (req->post.community &&
             bof_get_community(req->post.community, &c) == BOF_OK)
             attr = c.bbs_attr;
-        snprintf(author, sizeof(author),
-                 (attr & BRD_ALIGNEDCMT) ? "%-*s" : "%.*s", IDLEN,
+        const int name_max = bof_site_limits.actor_name_max_length;
+        snprintf(author, sizeof(author), "%-*.*s",
+                 (attr & BRD_ALIGNEDCMT) ? name_max : 0, name_max,
                  actor->name);
         bof_bbs_format_comment(line, sizeof(line), req->bbs_vote, author,
                                req->bbs_text,
@@ -1138,11 +1102,11 @@ bof_bbs_resolve_item_reports(const bof_actor_t *actor,
 int
 bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r)
 {
-    fileheader_t fh;
+    bof_post_t fh;
     bof_post_version_t ver = { .size = r->bbs_size, .hash = r->bbs_hash };
 
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, r->bbs_post_file, sizeof(fh.filename));
+    strlcpy(fh.bbs_post_file, r->bbs_post_file, sizeof(fh.bbs_post_file));
     bof_post_ref_t post = {
         .community = r->bbs_community, .bbs_dir = bbs_dir, .bbs_header = &fh,
     };
@@ -1172,6 +1136,13 @@ bof_modlog_note_edit(const char *community, const bof_actor_t *actor)
  * Reads
  * ------------------------------------------------------------------------ */
 
+int
+bof_bbs_lists_files(const char *community, const char *dir)
+{
+    return get_backend()->bbs_lists_files && dir &&
+           dir_in_community(community, dir);
+}
+
 bof_error_t
 bof_get_posts(const bof_get_posts_t *req, bof_get_posts_response_t *out)
 {
@@ -1183,10 +1154,10 @@ bof_get_posts(const bof_get_posts_t *req, bof_get_posts_response_t *out)
     if ((err = READ(get_posts, req, out)) != BOF_OK ||
         (!out->read && !out->bbs_changed))
         return err;
-    bid = SHM && bcache ? getbnum(req->community) : 0;
+    bid = bof_site_find_community(req->community);
     for (int i = 0; i < out->count; i++) {
-        int v = bid ? bof_bbs_post_is_unread(bid, out->posts[i].filename,
-                                             out->posts[i].modified) : 1;
+        int v = bid ? bof_bbs_post_is_unread(bid, out->posts[i].bbs_post_file,
+                                             out->posts[i].updated_at) : 1;
         if (out->read)
             out->read[i] = v != 1;
         if (out->bbs_changed)
@@ -1283,13 +1254,14 @@ bof_bbs_get_post_file(const bof_post_ref_t *post, char *path, size_t sz)
     bof_error_t err;
 
     if (!post || !post->bbs_dir || !post->bbs_header ||
-        !post->bbs_header->filename[0] || !path || !sz)
+        !post->bbs_header->bbs_post_file[0] || !path || !sz)
         return BOF_ERR_INVALID_BODY_FIELD;
     SAFE_POST(post);
     // The files of a board are the posts, or the cache of the backend.
     if ((err = READ(refresh_post, post)) != BOF_OK)
         return err;
-    setdirpath(buf, post->bbs_dir, post->bbs_header->filename);
+    bof_site.files->post_path(buf, post->bbs_dir,
+                              post->bbs_header->bbs_post_file);
     if (strlcpy(path, buf, sz) >= sz)
         return BOF_ERR_INVALID_BODY_FIELD;
     return BOF_OK;
@@ -1329,6 +1301,14 @@ bof_bbs_find_post(const bof_post_key_t *key, bof_found_post_t *out)
 }
 
 bof_error_t
+bof_get_ban_expires(const char *community, const char *username,
+                    int64_t *expires)
+{
+    *expires = 0;
+    return READ(bbs_get_ban_expires, community, username, expires);
+}
+
+bof_error_t
 bof_bbs_community_id(const char *name, bof_community_id_t *id)
 {
     if (!name || !*name || !id)
@@ -1345,7 +1325,7 @@ bof_error_t
 bof_bbs_get_post_revisions(const bof_post_ref_t *post, int *count)
 {
     if (!post || !post->bbs_dir || !post->bbs_header ||
-        !post->bbs_header->filename[0] || !count)
+        !post->bbs_header->bbs_post_file[0] || !count)
         return BOF_ERR_INVALID_BODY_FIELD;
     *count = 0;
     SAFE_POST(post);
@@ -1357,7 +1337,7 @@ bof_bbs_get_post_revision_file(const bof_post_ref_t *post, int rev,
                                char *path, size_t sz)
 {
     if (!post || !post->bbs_dir || !post->bbs_header ||
-        !post->bbs_header->filename[0] || rev <= 0 || !path || !sz)
+        !post->bbs_header->bbs_post_file[0] || rev <= 0 || !path || !sz)
         return BOF_ERR_INVALID_BODY_FIELD;
     SAFE_POST(post);
     return READ(get_post_revision_file, post, rev, path, sz);
@@ -1368,12 +1348,26 @@ bof_bbs_list_post_revisions(const bof_bbs_list_post_revisions_t *req,
                             bof_bbs_list_post_revisions_response_t *out)
 {
     if (!req || !req->post.bbs_dir || !req->post.bbs_header ||
-        !req->post.bbs_header->filename[0] || req->start < 0 ||
+        !req->post.bbs_header->bbs_post_file[0] || req->start < 0 ||
         req->limit <= 0 || !out || !out->revisions)
         return BOF_ERR_INVALID_BODY_FIELD;
     out->count = out->bbs_total = 0;
     SAFE_POST(&req->post);
     return READ(list_post_revisions, req, out);
+}
+
+bof_error_t
+bof_bbs_get_archive_years(const char *community,
+                          bof_bbs_archive_year_t *years, int limit,
+                          int *count)
+{
+    if (!count)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    *count = 0;
+    if (!community || !is_valid_existing_brdname(community) || !years ||
+        limit <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    return READ(get_archive_years, community, years, limit, count);
 }
 
 bof_error_t
@@ -1415,25 +1409,12 @@ check_admin(const bof_actor_t *actor, const char *community, int group_roles)
         return ca_;                                                         \
 } while (0)
 
-// Whether h may be written into slot bid: a board (or link) of a valid
-// name, or an empty slot (no name; mbbsd leaves a note in it).
-static int
-valid_header(int bid, const boardheader_t *h)
-{
-    if (bid < 1 || bid > MAX_BOARD || !h)
-        return 0;
-    return !h->brdname[0] || is_valid_brdname(h->brdname);
-}
-
 // Whether name would share the community name of a board other than bid.
 static int
 community_name_taken(const char *name, int bid)
 {
-    int other;
+    int other = bof_site_find_lemmy_community(name);
 
-    if (!SHM || !bcache || !name[0])
-        return 0;
-    other = getbnum_by_community_name(name);
     return other && other != bid;
 }
 
@@ -1443,19 +1424,21 @@ bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
     const bof_person_t *p = person_of(actor);
     bof_community_t c;
 
-    if (!req || !req->bbs_header)
+    if (!req || !req->community || req->bbs_board_id < 1 ||
+        req->bbs_board_id > MAX_BOARD)
         return BOF_ERR_INVALID_BODY_FIELD;
     int found = bof_bbs_get_community_at(req->bbs_board_id, &c) == BOF_OK;
+    const char *name = req->community->name;
     // A board keeps the name it has, even one the rules of names no longer
-    // allow (older boards may have only 2 letters); a new name must be valid.
-    if (!valid_header(req->bbs_board_id, req->bbs_header) &&
-        !(found && req->bbs_board_id >= 1 && req->bbs_board_id <= MAX_BOARD &&
-          strcmp(c.name, req->bbs_header->brdname) == 0))
-        return BOF_ERR_INVALID_BODY_FIELD;
-    // Only a new name is checked: older boards may already clash.
-    if (!(found && strcmp(c.name, req->bbs_header->brdname) == 0) &&
-        community_name_taken(req->bbs_header->brdname, req->bbs_board_id))
-        return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
+    // allow (older boards may have only 2 letters) or that clashes; a new
+    // name must be valid. None: the slot is emptied.
+    if ((req->set & BOF_COMMUNITY_NAME) && name[0] &&
+        !(found && strcmp(c.name, name) == 0)) {
+        if (!is_valid_brdname(name))
+            return BOF_ERR_INVALID_BODY_FIELD;
+        if (community_name_taken(name, req->bbs_board_id))
+            return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
+    }
     // Its moderators change the settings of a board, and the operators of
     // its groups the rest of it, as admins do.
     if (p) {
@@ -1472,24 +1455,16 @@ bof_create_community(const bof_actor_t *actor,
 {
     bof_create_community_response_t local = { 0 };
 
-    if (!req ||
-        (req->bbs_board_id &&
-         !valid_header(req->bbs_board_id, req->bbs_header)) ||
-        !req->bbs_header || !is_valid_brdname(req->bbs_header->brdname))
+    if (!req || !req->community || req->bbs_board_id < 0 ||
+        req->bbs_board_id > MAX_BOARD ||
+        !is_valid_brdname(req->community->name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (community_name_taken(req->bbs_header->brdname, req->bbs_board_id))
+    if (community_name_taken(req->community->name, req->bbs_board_id))
         return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     CHECK_ADMIN(actor, NULL, 0);
     if (out)
         memset(out, 0, sizeof(*out));
     return WRITE(create_community, out ? out : &local, actor, req);
-}
-
-// Whether moderator entry u is the account of req.
-static int
-moderator_is(const user_t *u, const bof_bbs_remove_moderator_t *req)
-{
-    return user_person(u) == req->bbs_person;
 }
 
 bof_error_t
@@ -1501,29 +1476,26 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
     if (!req || !req->bbs_person)
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK_ADMIN(actor, NULL, 0);
-    for (int bid = 1; SHM && bid <= num_boards(); bid++) {
-        boardheader_t bh;
-        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
-        int m, kept = 0, found = 0;
+    for (int bid = 1, n = bof_site_communities(); bid <= n; bid++) {
+        bof_community_t c;
+        bof_edit_community_t ed = {
+            .bbs_board_id = bid, .community = &c,
+            .set = BOF_COMMUNITY_MODERATORS,
+        };
+        int kept = 0;
 
-        if (get_boardheader(&bh, bid) <= 0)
+        if (!bof_site_get_community(bid, &c, 0))
             continue;
-        for (m = 0; m < MAX_BMs && !found; m++)
-            found = moderator_is(&bh.moderators[m], req);
-        if (!found)
+        for (int m = 0; m < c.nmoderators; m++)
+            if (c.moderators[m] != req->bbs_person)
+                c.moderators[kept++] = c.moderators[m];
+        if (kept == c.nmoderators)
             continue;
-        for (m = 0; m < MAX_BMs; m++) {
-            if (bh.moderators[m].unum == 0 ||
-                moderator_is(&bh.moderators[m], req))
-                continue;
-            if (kept != m)
-                bh.moderators[kept] = bh.moderators[m];
-            kept++;
-        }
-        for (; kept < MAX_BMs; kept++)
-            memset(&bh.moderators[kept], 0, sizeof(bh.moderators[kept]));
-        log_filef("log/removebm.log", "[%s] %s\n",
-                  req->name ? req->name : "?", bh.brdname);
+        c.nmoderators = kept;
+        char line[BOF_COMMUNITY_NAME_MAX + BOF_PERSON_NAME_SIZE + 8];
+        snprintf(line, sizeof(line), "[%s] %s", req->name ? req->name : "?",
+                 c.name);
+        bof_site_append_log(BOF_LOG_BBS_MODERATOR_REMOVED, c.name, line, NULL);
         if (CALL(edit_community, actor, &ed) == BOF_OK)
             changed++;
     }
@@ -1535,11 +1507,19 @@ bof_bbs_remove_moderator(const bof_actor_t *actor,
 // --------------------------------------------------------------------------
 // What the services keep of an account (bof_bbs_purge_person() and friends)
 
+void
+bof_person_note(const char *what, const char *userid, const char *more)
+{
+    char line[BOF_LINE_SIZE];
+
+    snprintf(line, sizeof(line), "%s %-12s %s", what, userid, more ? more : "");
+    bof_site_append_log(BOF_LOG_USER_HISTORY, NULL, line, NULL);
+}
+
 bof_error_t
 bof_person_fail(const char *what, const char *userid, const char *why)
 {
-    file_appendf(FN_USIES, "%s %s %-12s %s\n", Cdate(time(NULL)), what, userid,
-                 why ? why : "");
+    bof_person_note(what, userid, why);
     return BOF_ERR_COULDNT_UPDATE_USER;
 }
 
@@ -1549,26 +1529,20 @@ person_root(char *root, size_t sz, const char *userid)
     snprintf(root, sz, "user:%s", userid);
 }
 
-// The mail folder of userid to home/man (home relative to BBSHOME), then
+// The mail folder of userid into home (relative to BBSHOME), then
 // out of gem.svc.
 static bof_error_t
 archive_mail_folder(const char *userid, const char *home)
 {
-    char root[GEM_ROOT_SIZE], dir[PATHLEN];
+    char root[GEM_ROOT_SIZE], man[PATHLEN], dir[PATHLEN];
 
     person_root(root, sizeof(root), userid);
     if (gem_stat(root, NULL) != 0) {
         if (gem_last_error_is(GEM_ERR_NO_ROOT))
             return BOF_OK;
     } else {
-        // A man/ left from before gem.svc: EXPORT wants an empty dir.
-        snprintf(dir, sizeof(dir), "%s/man", home);
-        if (dashd(dir)) {
-            AUTO_STR(old, "%s.old", dir);
-            RmTree(old);
-            Rename(dir, old);
-        }
-        snprintf(dir, sizeof(dir), BBSHOME "/%s/man", home);
+        bof_site_archived_mail_folder(home, man, sizeof(man));
+        snprintf(dir, sizeof(dir), BBSHOME "/%s", man);
         if (gem_root_export(root, dir) == 0 && gem_root_delete(root) == 0)
             return BOF_OK;
     }
@@ -1596,13 +1570,14 @@ bof_bbs_purge_person(const bof_actor_t *actor,
     if (req->bbs_home)
         strlcpy(home, req->bbs_home, sizeof(home));
     else
-        purged_path(home, sizeof(home), DIR_PURGED_HOME, req->name);
-    if (archive_mail_folder(req->name, home) != BOF_OK)
+        bof_site_purged_person_files(req->name, home, sizeof(home));
+    // Without a place for them, the services keep them.
+    if (home[0] && archive_mail_folder(req->name, home) != BOF_OK)
         err = BOF_ERR_COULDNT_UPDATE_USER;
     // The mails go with the home (the backend writes them out there).
     void *mctx;
     const bof_mailbox_ops_t *mb = bof_mailbox_get(&mctx);
-    if (mb->purge_mailbox) {
+    if (home[0] && mb->purge_mailbox) {
         char dir[PATHLEN];
         snprintf(dir, sizeof(dir), BBSHOME "/%s", home);
         if (mb->purge_mailbox(mctx, req->name, dir) != BOF_OK)
@@ -1643,15 +1618,18 @@ bof_error_t
 bof_bbs_restore_person(const bof_actor_t *actor, const char *name)
 {
     bof_error_t err = BOF_OK;
-    char man[PATHLEN], root[GEM_ROOT_SIZE];
+    char home[PATHLEN], man[PATHLEN], root[GEM_ROOT_SIZE];
 
     if (!name || !is_validuserid(name))
         return BOF_ERR_INVALID_BODY_FIELD;
     CHECK_ADMIN(actor, NULL, 0);
 
+    // Without a place for the files, purge left all in the services.
+    bof_site_purged_person_files(name, home, sizeof(home));
+    if (!home[0])
+        return BOF_OK;
     // The mail folder purge wrote into the home goes back to gem.svc.
-    sethomeman(man, name);
-    if (dashd(man)) {
+    if (bof_site_restored_mail_folder(name, man, sizeof(man))) {
         person_root(root, sizeof(root), name);
         if (gem_root_import(root) == 0)
             RmTree(man);
@@ -1692,7 +1670,7 @@ bof_bbs_rename_community(const bof_actor_t *actor,
         !is_valid_brdname(req->new_name))
         return BOF_ERR_INVALID_BODY_FIELD;
     if (community_name_taken(req->new_name,
-                             SHM && bcache ? getbnum(req->community) : 0))
+                             bof_site_find_community(req->community)))
         return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     CHECK_ADMIN(actor, req->community, BOF_BBS_GROUP_OP);
     return CALL(rename_community, actor, req);
@@ -1751,14 +1729,16 @@ bof_bbs_create_community_link(const bof_actor_t *actor,
         req->bbs_target_id < 1 || req->bbs_target_id > MAX_BOARD ||
         req->bbs_group_id == req->bbs_target_id)
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (SHM && bcache) {
-        const boardheader_t *gh = getbcache(req->bbs_group_id);
-        const boardheader_t *th = getbcache(req->bbs_target_id);
-        if (req->bbs_group_id != 1 && !GROUP_LISTS_BOARDS(gh))
+    if (bof_site_communities()) {
+        bof_community_t group, target;
+        if (req->bbs_group_id != 1 &&
+            !(bof_site_get_community(req->bbs_group_id, &group, 1) &&
+              bof_bbs_lists_communities(&group)))
             return BOF_ERR_COULDNT_FIND_COMMUNITY;
-        if (!th->brdname[0])
+        if (!bof_site_get_community(req->bbs_target_id, &target, 1))
             return BOF_ERR_COULDNT_FIND_COMMUNITY;
-        if ((th->brdattr & BRD_GROUPBOARD) || th->gid == req->bbs_group_id)
+        if ((target.bbs_attr & BRD_GROUPBOARD) ||
+            target.bbs_group_id == req->bbs_group_id)
             return BOF_ERR_INVALID_BODY_FIELD;
     }
     bof_error_t err = check_group_lead(actor, req->bbs_group_id);

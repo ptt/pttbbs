@@ -1,21 +1,21 @@
-// The client of bof.svc. See include/bofsvc.h, and bof/server/rpc for
-// the commands.
+/*
+ * bofsvc.c - the client of bof.svc. See bof/include/bofsvc.h, and
+ * bof/service/bof/rpc for the commands.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
 
-#include "bbs.h"
+#include "client_int.h"
+#include "bof.h"
 #include "bof_svc.h"
 #include "svcmsg.h"
 
 // A command goes through several services.
 #define BOFSVC_TIMEOUT_MS  (15000)
 
-static const char *bof_socket = GET_SVC_SOCKET(bof);
+static const char *const bof_socket = GET_SVC_SOCKET(bof);
 static char last_error[64], last_message[256];
-
-void
-bofsvc_set_socket(const char *path)
-{
-    bof_socket = path ? path : GET_SVC_SOCKET(bof);
-}
 
 const char *
 bofsvc_last_error(void)
@@ -118,7 +118,7 @@ bofsvc_create_petition(const char *user, const char *from,
     add_text(&m, "target_user", pet->target_user);
     add_text(&m, "description", pet->description);
     file[0] = '\0';
-    if (call("CREATE_PETITION", &m, &reply) < 0)
+    if (call("BBS_CREATE_PETITION", &m, &reply) < 0)
         return -1;
     if ((v = svcmsg_get(&reply, "bbs_post_file", NULL)))
         strlcpy(file, v, file_sz);
@@ -135,7 +135,7 @@ bofsvc_sign_petition(const char *user, const char *from, int32_t post_id,
     svcmsg_add_int(&m, "post_id", post_id);
     svcmsg_add_int(&m, "support", !!support);
     add_text(&m, "reason", reason);
-    if (call("SIGN_PETITION", &m, &reply) < 0)
+    if (call("BBS_SIGN_PETITION", &m, &reply) < 0)
         return -1;
     *listed = svcmsg_get_int(&reply, "listed", 0) != 0;
     svcmsg_free(&reply);
@@ -162,7 +162,7 @@ bofsvc_create_poll(const char *user, const char *from, const pollsvc_new_t *np,
     for (int i = 0; i < np->noptions; i++)
         add_text(&m, "option", np->options[i]);
     add_file_text(&m, "body", np->body, np->body_len);
-    if (call("CREATE_POLL", &m, &reply) < 0)
+    if (call("BBS_CREATE_POLL", &m, &reply) < 0)
         return -1;
     *id = svcmsg_get_int(&reply, "poll_id", 0);
     *post_id = svcmsg_get_int(&reply, "post_id", 0);
@@ -180,7 +180,7 @@ bofsvc_vote_poll(const char *user, const char *from, int64_t id,
     for (int i = 0; i < nchoices; i++)
         svcmsg_add_int(&m, "choice", choices[i]);
     add_text(&m, "comment", comment);
-    return call("VOTE_POLL", &m, NULL);
+    return call("BBS_VOTE_POLL", &m, NULL);
 }
 
 int
@@ -313,6 +313,17 @@ bofsvc_remove_post(const char *user, const char *from,
 }
 
 int
+bofsvc_set_contact_email(const char *user, const char *from,
+                         const char *email, int accept)
+{
+    svcmsg_t m = request(user, from);
+
+    add_text(&m, "email", email);
+    svcmsg_add_int(&m, "accept", !!accept);
+    return call("SET_CONTACT_EMAIL", &m, NULL);
+}
+
+int
 bofsvc_review_regform(const char *user, const char *from, uint32_t app_id,
                       int approve, const char *reason)
 {
@@ -321,7 +332,7 @@ bofsvc_review_regform(const char *user, const char *from, uint32_t app_id,
     svcmsg_add_int(&m, "app_id", app_id);
     svcmsg_add_int(&m, "approve", !!approve);
     add_text(&m, "deny_reason", reason);
-    return call("REVIEW_REGFORM", &m, NULL);
+    return call("APPROVE_REGISTRATION_APPLICATION", &m, NULL);
 }
 
 int
@@ -342,4 +353,37 @@ bofsvc_remove_posts(const char *user, const char *from, const char *community,
     *notified = svcmsg_get_int(&reply, "notified", 0);
     svcmsg_free(&reply);
     return removed;
+}
+
+int
+bofsvc_check_profile(const char *from, const char *field, const char *value)
+{
+    svcmsg_t m = request(STR_REGNEW, from);
+
+    svcmsg_add_str(&m, "field", field);
+    add_text(&m, "value", value);
+    return call("CHECK_PROFILE", &m, NULL);
+}
+
+int
+bofsvc_create_account(const char *from, const bof_bbs_account_t *a, int *person_id,
+                      int *approved)
+{
+    svcmsg_t m = request(a->name, from), reply;
+
+    svcmsg_add_str(&m, "bbs_fhash", a->bbs_fhash);
+    svcmsg_add_str(&m, "bbs_bhash", a->bbs_bhash);
+    svcmsg_add_str(&m, "display_name", a->display_name);
+    svcmsg_add_str(&m, "bbs_realname", a->bbs_realname);
+    svcmsg_add_str(&m, "bbs_career", a->bbs_career);
+    svcmsg_add_str(&m, "bbs_address", a->bbs_address);
+    svcmsg_add_str(&m, "email", a->email);
+    svcmsg_add_int(&m, "show_nsfw", !!a->show_nsfw);
+    svcmsg_add_int(&m, "bbs_uflag", a->bbs_uflag);
+    if (call("CREATE_ACCOUNT", &m, &reply) < 0)
+        return -1;
+    *person_id = (int)svcmsg_get_int(&reply, "person_id", 0);
+    *approved = (int)svcmsg_get_int(&reply, "bbs_approved", 0);
+    svcmsg_free(&reply);
+    return 0;
 }

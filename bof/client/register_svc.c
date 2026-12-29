@@ -1,14 +1,16 @@
-// The client of register.svc (service/register): one command per
-// connection, a header line and its payload, then "OK <n>" and n bytes, or
-// "ERR <reason>". See include/cmbbs.h.
+/*
+ * register_svc.c - the client of register.svc. See bof/include/register_svc.h,
+ * and bof/service/register/daemon for the commands.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
 
-#include "bbs.h"
-
-#include <poll.h>
-#include <sys/socket.h>
+#include "client_int.h"
+#include "svcmsg.h"
 
 #define REGISTER_TIMEOUT_MS  (15000)  // a mail is sent before the reply
-#define REGISTER_MAX_REPLY   (4096)
+#define REGISTER_UNAVAILABLE "bbs_register_unavailable"
 
 static char last_error[64];
 
@@ -19,65 +21,36 @@ register_svc_last_error(void)
 }
 
 static int
-read_some(int fd, char *buf, size_t n, int timeout_ms)
+fail(const char *error)
 {
-    struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    int pr;
-
-    do {
-        pr = poll(&pfd, 1, timeout_ms);
-    } while (pr < 0 && errno == EINTR);
-    if (pr <= 0)
-        return -1;
-    return (int)read(fd, buf, n);
+    strlcpy(last_error, error, sizeof(last_error));
+    return -1;
 }
 
-// Sends hdr and payload; the reply payload goes to out (NUL-terminated).
-// Returns its size, or -1 with the reason in last_error.
+// Does a command; reply (NULL: not wanted) is to free if it returns 0.
 static int
-call(const char *hdr, const char *payload, char *out, size_t outsz)
+call(const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
-    char buf[REGISTER_MAX_REPLY + 64];
-    size_t got = 0;
-    int fd, size;
-    char *nl;
+    int r = svcmsg_ask(GET_SVC_SOCKET(register), command, req, reply,
+                       last_error, sizeof(last_error), REGISTER_TIMEOUT_MS);
+    return r < 0 && !last_error[0] ? fail(REGISTER_UNAVAILABLE) : r;
+}
 
-    strlcpy(last_error, "bbs_register_unavailable", sizeof(last_error));
-    if ((fd = toconnect3(BBSHOME "/run/register.svc.sock", 0,
-                         SVC_CONNECT_TIMEOUT_US * 10)) < 0)
+// Does a command whose reply is the text key, not empty.
+static int
+call_text(const char *command, svcmsg_t *req, const char *key, char *out,
+          size_t outsz)
+{
+    svcmsg_t reply;
+    const char *v;
+    int ok;
+
+    if (call(command, req, &reply) < 0)
         return -1;
-    if (towrite(fd, hdr, strlen(hdr)) != (int)strlen(hdr) ||
-        (payload && *payload &&
-         towrite(fd, payload, strlen(payload)) != (int)strlen(payload))) {
-        close(fd);
-        return -1;
-    }
-    shutdown(fd, SHUT_WR);
-    for (;;) {
-        int r = read_some(fd, buf + got, sizeof(buf) - 1 - got, REGISTER_TIMEOUT_MS);
-        if (r < 0) {
-            close(fd);
-            return -1;
-        }
-        if (r == 0 || (got += r) >= sizeof(buf) - 1)
-            break;
-    }
-    close(fd);
-    buf[got] = '\0';
-    if (!(nl = strchr(buf, '\n')))
-        return -1;
-    *nl = '\0';
-    if (strncmp(buf, "ERR ", 4) == 0) {
-        strlcpy(last_error, buf + 4, sizeof(last_error));
-        return -1;
-    }
-    if (strncmp(buf, "OK ", 3) != 0 || (size = atoi(buf + 3)) < 0 ||
-        (size_t)size > strlen(nl + 1) || (size_t)size >= outsz)
-        return -1;
-    memcpy(out, nl + 1, size);
-    out[size] = '\0';
-    last_error[0] = '\0';
-    return size;
+    v = svcmsg_get(&reply, key, NULL);
+    ok = v && *v && strlcpy(out, v, outsz) < outsz;
+    svcmsg_free(&reply);
+    return ok ? 0 : fail(REGISTER_UNAVAILABLE);
 }
 
 static int
@@ -86,71 +59,83 @@ word_ok(const char *s, size_t max)
     return s && *s && strlen(s) < max && !strpbrk(s, " \t\r\n");
 }
 
+static int
+email_ok(const char *s)
+{
+    return word_ok(s, (size_t)bof_site_limits.bbs_email_max_length + 1);
+}
+
+static void
+add_ip(svcmsg_t *m, const char *ip)
+{
+    if (word_ok(ip, 64))
+        svcmsg_add_str(m, "ip", ip);
+}
+
 int
 register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
                         const char *email, char *ticket, size_t ticketsz)
 {
-    char hdr[160];
+    svcmsg_t m = { 0 };
 
-    if (!word_ok(purpose, 16) || !word_ok(email, EMAILSZ)) {
-        strlcpy(last_error, "bad_request", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "EMAIL_SEND %s %u %s %zu\n", purpose, person,
-             word_ok(ip, 64) ? ip : "-", strlen(email));
-    return call(hdr, email, ticket, ticketsz) > 0 ? 0 : -1;
+    if (!word_ok(purpose, 16) || !email_ok(email))
+        return fail("bad_request");
+    svcmsg_add_str(&m, "purpose", purpose);
+    svcmsg_add_int(&m, "person_id", person);
+    add_ip(&m, ip);
+    svcmsg_add_str(&m, "email", email);
+    return call_text("EMAIL_SEND", &m, "ticket", ticket, ticketsz);
 }
 
 int
 register_svc_email_policy(const char *email, bool *contact, bool *auto_approve)
 {
-    char hdr[64], out[32];
-    int c = 0, a = 0;
+    svcmsg_t m = { 0 }, reply;
 
-    if (!word_ok(email, EMAILSZ)) {
-        strlcpy(last_error, "bad_request", sizeof(last_error));
+    if (!email_ok(email))
+        return fail("bad_request");
+    svcmsg_add_str(&m, "email", email);
+    if (call("EMAIL_POLICY", &m, &reply) < 0)
         return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "EMAIL_POLICY %zu\n", strlen(email));
-    if (call(hdr, email, out, sizeof(out)) <= 0 || sscanf(out, "%d %d", &c, &a) != 2)
-        return -1;
-    *contact = c != 0;
-    *auto_approve = a != 0;
+    *contact = svcmsg_get_int(&reply, "contact", 0) != 0;
+    *auto_approve = svcmsg_get_int(&reply, "auto_approve", 0) != 0;
+    svcmsg_free(&reply);
     return 0;
 }
 
 int
 register_svc_email_resend(const char *ticket)
 {
-    char hdr[96], out[32];
+    svcmsg_t m = { 0 }, reply;
+    int n;
 
-    if (!word_ok(ticket, 64)) {
-        strlcpy(last_error, "bbs_code_expired", sizeof(last_error));
+    if (!word_ok(ticket, 64))
+        return fail("bbs_code_expired");
+    svcmsg_add_str(&m, "ticket", ticket);
+    if (call("EMAIL_RESEND", &m, &reply) < 0)
         return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "EMAIL_RESEND %s\n", ticket);
-    return call(hdr, NULL, out, sizeof(out)) > 0 ? atoi(out) : -1;
+    n = (int)svcmsg_get_int(&reply, "sends", 0);
+    svcmsg_free(&reply);
+    return n;
 }
 
 int
 register_svc_email_check(const char *ticket, const char *code, uint32_t *person)
 {
-    char hdr[96], out[256];
-    unsigned long id = 0;
+    svcmsg_t m = { 0 }, reply;
+    int64_t id;
 
-    if (!word_ok(ticket, 64) || !code || strlen(code) > 64) {
-        strlcpy(last_error, "bbs_code_expired", sizeof(last_error));
+    if (!word_ok(ticket, 64) || !code || strlen(code) > 64)
+        return fail("bbs_code_expired");
+    svcmsg_add_str(&m, "ticket", ticket);
+    svcmsg_add_str(&m, "code", code);
+    if (call("EMAIL_CHECK", &m, &reply) < 0)
         return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "EMAIL_CHECK %s %zu\n", ticket, strlen(code));
-    if (call(hdr, code, out, sizeof(out)) <= 0)
-        return -1;
-    // "<purpose> <person> <email>"
+    id = svcmsg_get_int(&reply, "person_id", -1);
+    svcmsg_free(&reply);
     if (person) {
-        if (sscanf(out, "%*s %lu", &id) != 1 || id > UINT32_MAX) {
-            strlcpy(last_error, "bbs_register_unavailable", sizeof(last_error));
-            return -1;
-        }
+        if (id < 0 || id > UINT32_MAX)
+            return fail(REGISTER_UNAVAILABLE);
         *person = (uint32_t)id;
     }
     return 0;
@@ -160,65 +145,70 @@ int
 register_svc_recover_send(const char *userid, const char *email, const char *ip,
                           char *ticket, size_t ticketsz)
 {
-    char hdr[128], body[IDLEN + EMAILSZ + 4];
+    svcmsg_t m = { 0 };
 
-    if (!word_ok(userid, IDLEN + 1) || !word_ok(email, EMAILSZ)) {
-        strlcpy(last_error, "bad_request", sizeof(last_error));
-        return -1;
-    }
-    snprintf(body, sizeof(body), "%s %s", userid, email);
-    snprintf(hdr, sizeof(hdr), "RECOVER_SEND %s %zu\n",
-             word_ok(ip, 64) ? ip : "-", strlen(body));
-    return call(hdr, body, ticket, ticketsz) > 0 ? 0 : -1;
+    if (!word_ok(userid,
+                 (size_t)bof_site_limits.actor_name_max_length + 1) ||
+        !email_ok(email))
+        return fail("bad_request");
+    svcmsg_add_str(&m, "person_name", userid);
+    svcmsg_add_str(&m, "email", email);
+    add_ip(&m, ip);
+    return call_text("RECOVER_SEND", &m, "ticket", ticket, ticketsz);
 }
 
 int
 register_svc_forgot_id(const char *email, const char *ip)
 {
-    char hdr[128], out[8];
+    svcmsg_t m = { 0 };
 
-    if (!word_ok(email, EMAILSZ)) {
-        strlcpy(last_error, "bad_request", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "FORGOT_ID %s %zu\n", word_ok(ip, 64) ? ip : "-",
-             strlen(email));
-    return call(hdr, email, out, sizeof(out)) >= 0 ? 0 : -1;
+    if (!email_ok(email))
+        return fail("bad_request");
+    svcmsg_add_str(&m, "email", email);
+    add_ip(&m, ip);
+    return call("FORGOT_ID", &m, NULL);
 }
 
 int
 register_svc_sms_status(uint32_t person, char *out, size_t outsz)
 {
-    char hdr[64];
+    svcmsg_t m = { 0 }, reply;
+    const char *state, *more;
 
-    snprintf(hdr, sizeof(hdr), "SMS_STATUS %u\n", person);
-    return call(hdr, NULL, out, outsz) > 0 ? 0 : -1;
+    svcmsg_add_int(&m, "person_id", person);
+    if (call("SMS_STATUS", &m, &reply) < 0)
+        return -1;
+    state = svcmsg_get(&reply, "state", NULL);
+    if (!(more = svcmsg_get(&reply, "session", NULL)))
+        more = svcmsg_get(&reply, "days", NULL);
+    snprintf(out, outsz, "%s%s%s", state ? state : "none", more ? " " : "",
+             more ? more : "");
+    svcmsg_free(&reply);
+    return 0;
 }
 
 int
 register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
                       char *session, size_t sessionsz)
 {
-    char hdr[128];
+    svcmsg_t m = { 0 };
 
-    if (!word_ok(phone, 32)) {
-        strlcpy(last_error, "bbs_bad_phone", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "SMS_SEND %u %s %zu\n", person,
-             word_ok(ip, 64) ? ip : "-", strlen(phone));
-    return call(hdr, phone, session, sessionsz) > 0 ? 0 : -1;
+    if (!word_ok(phone, 32))
+        return fail("bbs_bad_phone");
+    svcmsg_add_int(&m, "person_id", person);
+    add_ip(&m, ip);
+    svcmsg_add_str(&m, "phone", phone);
+    return call_text("SMS_SEND", &m, "session", session, sessionsz);
 }
 
 int
 register_svc_sms_check(uint32_t person, const char *code)
 {
-    char hdr[64], out[64];
+    svcmsg_t m = { 0 };
 
-    if (!code || strlen(code) > 32) {
-        strlcpy(last_error, "bbs_wrong_code", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "SMS_CHECK %u %zu\n", person, strlen(code));
-    return call(hdr, code, out, sizeof(out)) > 0 ? 0 : -1;
+    if (!code || strlen(code) > 32)
+        return fail("bbs_wrong_code");
+    svcmsg_add_int(&m, "person_id", person);
+    svcmsg_add_str(&m, "code", code);
+    return call("SMS_CHECK", &m, NULL);
 }

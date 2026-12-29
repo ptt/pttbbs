@@ -1,5 +1,5 @@
 /*
- * The client of poll.svc (common/bbs/pollsvc.c) against a running poll.svc:
+ * The client of poll.svc (bof/client/pollsvc.c) against a running poll.svc:
  * test_pollsvc_c_client <socket>. Strings are Big5, as mbbsd sends them.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>

@@ -26,7 +26,7 @@ add_record(const char *board, fileheader_t *fhdr, const char *content_path,
     AUTO_BFILE(dir, board, FN_DIR);
     bof_actor_t me = mbbsd_user_actor();
     bof_create_post_t req = {
-        .community = board, .bbs_dir = dir, .bbs_header = fhdr,
+        .community = board, .bbs_dir = dir, .bbs_header = BOF_POST(fhdr),
         .bbs_content_path = content_path,
         .bbs_crosspost_community = src_board,
         .bbs_crosspost_file = src_file,
@@ -35,11 +35,11 @@ add_record(const char *board, fileheader_t *fhdr, const char *content_path,
         .bbs_body_format = markdown ? BOF_BODY_FORMAT_MARKDOWN :
                                       BOF_BODY_FORMAT_BBS,
     };
-    fileheader_t created;
+    bof_post_t created;
     bof_post_response_t res = { .bbs_header = &created };
-    if (bof_create_post(&me, &req, &res) != BOF_OK)
+    if (bbs_create_post(&me, &req, &res) != BOF_OK)
         return -1;
-    *fhdr = created;
+    bof_post_export(fhdr, &created);
     return 0;
 }
 
@@ -134,14 +134,14 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
     bof_create_comment_t req = {
         .post = {
             .community = board, .bbs_dir = direct, .bbs_index = ent,
-            .bbs_header = fhdr,
+            .bbs_header = BOF_POST(fhdr),
         },
         .content = formatted, .bbs_text = msg,
         .bbs_vote = type == RECTYPE_GOOD ? 1 : type == RECTYPE_BAD ? -1 : 0,
         .bbs_lock = IS_ENABLED(CONFIG_EDITPOST_SMARTMERGE),
         .bbs_on_wait = comment_wait,
     };
-    fileheader_t updated;
+    bof_post_t updated;
     bof_comment_response_t res = { .bbs_header = &updated };
     off_t fsize;    // file size after our append: live dedupe token
     char fpath[PATHLEN];
@@ -151,7 +151,7 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
     if (BOF_FILES_ARE_CACHE)
         before = dashs(fpath);
 
-    switch (bof_create_comment(&me, &req, &res)) {
+    switch (bbs_create_comment(&me, &req, &res)) {
     case BOF_OK:
         break;
     case BOF_ERR_COULDNT_CREATE_COMMENT:
@@ -169,7 +169,7 @@ CommentAddRecord(const char *board, const char *direct, fileheader_t *fhdr,
         vmsg(bof_fail_msg("錯誤: 原檔案已被刪除。 無法寫入。"));
         return -1;
     }
-    *fhdr = updated;
+    bof_post_export(fhdr, &updated);
     fsize = res.bbs_file_size;
 
     /* Publish live comment to IPC service (clean ASCIIZ) */
@@ -212,11 +212,11 @@ VotePostRecord(const char *board, const char *direct, fileheader_t *fhdr,
     bof_create_post_like_t req = {
         .post = {
             .community = board, .bbs_dir = direct, .bbs_index = ent,
-            .bbs_header = fhdr,
+            .bbs_header = BOF_POST(fhdr),
         },
         .score = vote,
     };
-    fileheader_t updated = *fhdr;
+    bof_post_t updated = *BOF_POST(fhdr);
     bof_post_like_response_t res = { .bbs_header = &updated };
     bof_error_t err = bof_create_post_like(&me, &req, &res);
 
@@ -227,7 +227,7 @@ VotePostRecord(const char *board, const char *direct, fileheader_t *fhdr,
     if (res.bbs_upvote_delta == 0 && res.bbs_downvote_delta == 0 && vote != 0)
         return 1;
     if (ent > 0) {
-        *fhdr = updated;
+        bof_post_export(fhdr, &updated);
     } else {
         int up = fhdr->upvote + res.bbs_upvote_delta;
         int down = fhdr->downvote + res.bbs_downvote_delta;

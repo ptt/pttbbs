@@ -2013,7 +2013,7 @@ write_header(FILE * fp,  const char *mytitle, bool allow_anon)
 	author = post_author;
 	board = currboard;
     }
-    bof_bbs_format_post_header(hbuf, sizeof(hbuf), author, nickname, board,
+    bbs_format_post_header(hbuf, sizeof(hbuf), author, nickname, board,
                                mytitle, now);
     for (char *line = hbuf, *nl; (nl = strchr(line, '\n')); line = nl + 1) {
         *nl = '\0';
@@ -2102,7 +2102,7 @@ addsimplesignature(FILE *fp, const char *host) {
         host = FROMHOST;
     }
     fputs("\n--\n", fp);
-    bof_bbs_format_post_origin(sbuf, sizeof(sbuf), host);
+    bbs_format_post_origin(sbuf, sizeof(sbuf), host);
     edit_fprintf_line(fp, sbuf);
 }
 
@@ -4188,7 +4188,7 @@ edit_cmd_md_preview(cmd_ctx_t *ctx GCC_UNUSED)
         *p++ = '\n';
     }
     *p = '\0';
-    err = bof_bbs_render_markdown(text, &out);
+    err = bbs_render_markdown(text, &out);
     free(text);
     if (err != BOF_OK) {
         vmsg(err == BOF_ERR_BBS_STORAGE_NOT_SUPPORTED ?

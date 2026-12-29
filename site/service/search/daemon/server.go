@@ -570,7 +570,7 @@ type Service struct {
 	bbsHome    string
 	socketPath string
 	listener   net.Listener
-	shm        *bbs.SHMClient
+	shm        *cbbs.SHMClient
 	verbose    atomic.Int32
 	startTime  time.Time
 
@@ -655,7 +655,7 @@ func IsSocketOccupied(socketPath string) bool {
 // NewService creates the service. SHM is required: without the boards' SRexpire
 // the cache cannot detect in-place edits and would serve stale results.
 func NewService(bbsHome, socketPath string) (*Service, error) {
-	shm, err := bbs.AttachSHM()
+	shm, err := cbbs.AttachSHM()
 	if err != nil {
 		return nil, fmt.Errorf("SHM not attached: %w", err)
 	}
@@ -663,7 +663,7 @@ func NewService(bbsHome, socketPath string) (*Service, error) {
 }
 
 // newService creates the service with an optional SHM (nil only in tests).
-func newService(bbsHome, socketPath string, shm *bbs.SHMClient) *Service {
+func newService(bbsHome, socketPath string, shm *cbbs.SHMClient) *Service {
 	return &Service{
 		bbsHome:           bbsHome,
 		socketPath:        socketPath,

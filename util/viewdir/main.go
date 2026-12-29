@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,12 +15,16 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/nest/protocol"
 )
 
 // nestBuild is set at build time (-ldflags -X main.nestBuild=YES, see
 // Makefile) when pttbbs.conf enables CONFIG_NEST: the .DIR of a board is
 // then only the cache of nest.svc, so L sets the mode in nest.svc first
-// (SET_META_FILE, as bof's set_meta()) and then in the .DIR, and refuses
+// (BBS_SET_POST_META, as bof's set_meta()) and then in the .DIR, and refuses
 // any .DIR that is not of a board.
 var nestBuild string
 
@@ -1356,22 +1358,9 @@ func nestSetMeta(home, board, file string, filemode uint16, money int32) error {
 	if sock == "" {
 		sock = filepath.Join(home, "run", "nest.svc.sock")
 	}
-	conn, err := net.DialTimeout("unix", sock, 3*time.Second)
-	if err != nil {
+	if _, err := svcrpc.Call(sock, 10*time.Second, protocol.CmdBBSSetPostMeta, svcmsg.Fields(
+		"community_name", board, "bbs_post_file", file, "bbs_modes", int(filemode), "bbs_money", int(money))); err != nil {
 		return fmt.Errorf("nest.svc: %v", err)
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := fmt.Fprintf(conn, "SET_META_FILE %s %s %d %d\n", board, file, filemode, money); err != nil {
-		return fmt.Errorf("nest.svc: %v", err)
-	}
-	resp, err := bufio.NewReader(conn).ReadString('\n')
-	resp = strings.TrimSpace(resp)
-	if err != nil && resp == "" {
-		return fmt.Errorf("nest.svc: %v", err)
-	}
-	if resp != "OK" && !strings.HasPrefix(resp, "OK ") {
-		return fmt.Errorf("nest.svc: %s", resp)
 	}
 	return nil
 }

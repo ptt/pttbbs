@@ -5,16 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <string.h>
+#include "client_int.h"
 #include <sys/mman.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
-#include "cmbbs.h"
 #include "person_shm.h"
 
 static const char *shm_name = PERSON_SHM_NAME;
@@ -43,35 +35,6 @@ void
 person_shm_retry(void)
 {
     rd_retry = 0;
-}
-
-// FNV-1a of the sizes and offsets: a layout change without a version bump.
-static uint32_t
-layout_hash(void)
-{
-    static const size_t f[] = {
-        sizeof(person_shm_header_t), sizeof(person_shm_entry_t),
-        offsetof(person_shm_header_t, capacity),
-        offsetof(person_shm_header_t, buckets),
-        offsetof(person_shm_header_t, size),
-        offsetof(person_shm_header_t, count),
-        offsetof(person_shm_header_t, ready),
-        offsetof(person_shm_header_t, retired),
-        offsetof(person_shm_header_t, free_head),
-        offsetof(person_shm_header_t, made),
-        offsetof(person_shm_header_t, layout),
-        offsetof(person_shm_header_t, dirty),
-        offsetof(person_shm_entry_t, person_id),
-        offsetof(person_shm_entry_t, published),
-        offsetof(person_shm_entry_t, free_next),
-        offsetof(person_shm_entry_t, bbs_userlevel),
-        offsetof(person_shm_entry_t, bbs_role),
-        offsetof(person_shm_entry_t, userid),
-    };
-    uint32_t v = 2166136261u;
-    for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++)
-        v = (v ^ (uint32_t)f[i]) * 16777619u;
-    return v;
 }
 
 static person_shm_entry_t *
@@ -139,7 +102,7 @@ reader(void)
         }
         if (rd.h && (rd.h->version != PERSON_SHM_VERSION ||
                      rd.h->entry_size != sizeof(person_shm_entry_t) ||
-                     rd.h->layout != layout_hash() ||
+                     rd.h->layout != person_shm_layout_hash() ||
                      rd.h->size > rd.size)) {
             munmap(rd.h, rd.size);
             rd.h = NULL;
@@ -253,40 +216,9 @@ person_find(const char *userid, char *rightid)
     if (!userid || !*userid || !person_shm_find_name(userid, &e))
         return 0;
     if (rightid)
-        strlcpy(rightid, e.userid, IDLEN + 1);
+        strlcpy(rightid, e.userid,
+                (size_t)bof_site_limits.actor_name_max_length + 1);
     return e.person_id;
-}
-
-uint32_t
-user_person(const user_t *u)
-{
-    uint32_t v = (uint32_t)u->unum;
-
-    if (!v)
-        return 0;
-    // Old ones (a slot of .PASSWDS) were converted at the upgrade.
-    return (v & PERSON_TAG) ? v & ~PERSON_TAG : 0;
-}
-
-void
-user_set_person(user_t *u, uint32_t person)
-{
-    person_shm_entry_t e;
-
-    memset(u, 0, sizeof(*u));
-    if (!person)
-        return;
-    u->unum = (int)(PERSON_TAG | person);
-    // published, as firstlogin was (old readers see no slot).
-    if (person_shm_get(person, &e))
-        u->firstlogin = (time4_t)e.published;
-}
-
-int
-user_name(const user_t *u, char *buf, size_t sz)
-{
-    uint32_t person = user_person(u);
-    return person ? person_userid(person, buf, sz) : -1;
 }
 
 int
@@ -363,7 +295,7 @@ person_shm_make(uint32_t capacity)
     if (wr.h && wr.size >= size &&
         wr.h->version == PERSON_SHM_VERSION &&
         wr.h->entry_size == sizeof(person_shm_entry_t) &&
-        wr.h->layout == layout_hash() &&
+        wr.h->layout == person_shm_layout_hash() &&
         wr.h->capacity == capacity &&
         wr.h->buckets == buckets &&
         wr.h->size == size &&
@@ -394,7 +326,7 @@ person_shm_make(uint32_t capacity)
     h->buckets = buckets;
     h->size = size;
     h->made = (uint64_t)time(NULL);
-    h->layout = layout_hash();
+    h->layout = person_shm_layout_hash();
     wr.h = h;
     wr.size = fsize;
     return 0;

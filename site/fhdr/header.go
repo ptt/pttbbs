@@ -5,29 +5,11 @@ package fhdr
 
 import (
 	"encoding/binary"
-	"fmt"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
-)
 
-// Bits of fileheader_t.filemode (include/pttstruct.h); some mean one thing
-// in mailboxes and another elsewhere.
-const (
-	FileLocal      = 0x0001 // non-mail
-	FileRead       = 0x0001 // mail
-	FileMarked     = 0x0002
-	FileDigest     = 0x0004 // non-mail; no longer set
-	FileReplied    = 0x0004 // mail
-	FileBottom     = 0x0008 // non-mail
-	FileMulti      = 0x0008 // mail: sent to many
-	FileSolved     = 0x0010
-	FileHide       = 0x0020 // gem: hidden; post: locked
-	FileBM         = 0x0040 // gem: for moderators only
-	FilePetition   = 0x0040 // post
-	FileLegacyAnonymous = 0x0080 // deprecated: legacy anonymous file
-	FileSuspicious = 0x0100
+	"bof/lib/svctext"
 )
 
 // Header is a fileheader_t as in .DIR and on the wire, its texts in the
@@ -108,22 +90,12 @@ func (h *Header) SetComments(n uint16) { le.PutUint16(h[CommentsOff:], n) }
 // UTF-8 when b is UTF-8, else of Big5).
 func FitText(b []byte, n int) []byte {
 	if utf8.Valid(b) {
-		return fitUTF8(b, n)
+		return svctext.Fit(b, n)
 	}
-	return fitBig5(b, n)
+	return fitDBCS(b, n)
 }
 
-func fitUTF8(b []byte, n int) []byte {
-	if len(b) <= n {
-		return b
-	}
-	for n > 0 && !utf8.RuneStart(b[n]) {
-		n--
-	}
-	return b[:n]
-}
-
-func fitBig5(b []byte, n int) []byte {
+func fitDBCS(b []byte, n int) []byte {
 	if len(b) <= n {
 		return b
 	}
@@ -141,15 +113,8 @@ func fitBig5(b []byte, n int) []byte {
 	return b[:i]
 }
 
-// ListDate is the date of fileheader_t for time t ("MM/DD", local time),
-// as fhdr_set_date() makes it: spaces for a time before 1993.
-func ListDate(t int64) string {
-	if t <= 740000000 {
-		return "     "
-	}
-	tm := time.Unix(t, 0)
-	return fmt.Sprintf("%2d/%02d", int(tm.Month())%100, tm.Day()%100)
-}
+// ListDate is the date of fileheader_t for time t, as fhdr_set_date() makes it.
+func ListDate(t int64) string { return svctext.ListDate(t) }
 
 // StampTime is the time in a file name made by stampfile() ("M.<time>.A..."),
 // or 0 (none, or before 1993: not a time).

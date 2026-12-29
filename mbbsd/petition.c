@@ -156,7 +156,7 @@ do_petition_reply(const fileheader_t * fhdr)
     bof_post_ref_t ref = {
         .community = currboard, .bbs_dir = direct,
         .bbs_index = search_dir_by_filename(direct, cur.filename, NULL),
-        .bbs_header = &cur,
+        .bbs_header = BOF_POST(&cur),
     };
     bof_post_id_t post_id = 0;
     pollsvc_poll_t pet;
@@ -287,7 +287,7 @@ do_petition_reply(const fileheader_t * fhdr)
     // Signed from the content as it is now, and saved over it from that
     // version; again if it changed meanwhile (someone else signed).
     bof_error_t err = BOF_ERR_COULDNT_UPDATE_POST;
-    fileheader_t updated;
+    bof_post_t updated;
     bof_post_response_t res = { .bbs_header = &updated };
     for (int tries = 0; tries < 3 && err == BOF_ERR_COULDNT_UPDATE_POST &&
                         !res.bbs_body_saved; tries++) {
@@ -305,12 +305,13 @@ do_petition_reply(const fileheader_t * fhdr)
         bof_actor_t me = mbbsd_user_actor();
         bof_edit_post_t req = {
             .post = ref, .bbs_body_path = fpath, .bbs_body_version = &ver,
-            .bbs_modified = cur.modified, .bbs_no_revision = 1,
+            .bbs_modified = time4_to_time(cur.modified), .bbs_no_revision = 1,
         };
-        err = bof_edit_post(&me, &req, &res);
+        err = bbs_edit_post(&me, &req, &res);
     }
     if (err == BOF_OK) {
-        post_record_changed(direct, ref.bbs_index, &updated);
+        bof_post_export(&cur, &updated);
+        post_record_changed(direct, ref.bbs_index, &cur);
     } else if (!res.bbs_body_saved) {
         unlink(fpath);
         vmsg(bof_fail_msg(err == BOF_ERR_COULDNT_UPDATE_POST ?

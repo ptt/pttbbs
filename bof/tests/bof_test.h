@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "bof.h"
+#include "bof_strings.h"
 #include "bof_storage.h"
 
 void person_shm_set_name(const char *name);

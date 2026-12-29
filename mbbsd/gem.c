@@ -253,8 +253,8 @@ gem_fetch(const gmenu_t *pm, char *fpath, size_t sz)
     gem_entry_t *e = cur_entry(pm);
     if (!e || e->kind != GEM_KIND_FILE)
 	return -1;
-    snprintf(fpath, sz, "%s/%s", gem_tmpdir(), e->header.filename);
-    return gem_get_to_file(pm->root, pm->sub, pm->m.now, e->header.filename,
+    snprintf(fpath, sz, "%s/%s", gem_tmpdir(), e->header.bbs_post_file);
+    return gem_get_to_file(pm->root, pm->sub, pm->m.now, e->header.bbs_post_file,
 			   fpath);
 }
 
@@ -267,8 +267,8 @@ gem_fetch_ro(const gmenu_t *pm, char *fpath, size_t sz)
     char tmp[PATHLEN];
     if (!e || e->kind != GEM_KIND_FILE)
 	return -1;
-    snprintf(tmp, sizeof(tmp), "%s/%s", gem_tmpdir(), e->header.filename);
-    return gem_get_cached(pm->root, pm->sub, pm->m.now, e->header.filename,
+    snprintf(tmp, sizeof(tmp), "%s/%s", gem_tmpdir(), e->header.bbs_post_file);
+    return gem_get_cached(pm->root, pm->sub, pm->m.now, e->header.bbs_post_file,
 			  tmp, fpath, sz);
 }
 
@@ -292,8 +292,9 @@ a_loadname(gmenu_t * pm)
     // if len < 0, the directory is not valid anymore.
     if (len < 0)
 	return 0;
+    bzero(pm->m.header, FHSZ * len);
     for (int i = 0; i < len; i++)
-	memcpy(&pm->m.header[i], &pm->ents[i].header, FHSZ);
+	bof_post_export(&pm->m.header[i], &pm->ents[i].header);
     if (len < pm->m.header_size) {
 	bzero(&pm->m.header[len], FHSZ * (pm->m.header_size - len));
 	bzero(&pm->ents[len], sizeof(gem_entry_t) * (pm->m.header_size - len));
@@ -439,16 +440,16 @@ a_newitem(gmenu_t * pm, int mode)
 		return;
 	    }
 	}
-	at = gem_add_file(pm->root, pm->sub, -1, &item, fpath, &out);
+	at = gem_add_file(pm->root, pm->sub, -1, BOF_POST(&item), fpath, &out);
 	if (at < 0 && gem_last_error_is(GEM_ERR_EXISTS)) {
 	    item.filename[0] = '\0';
-	    at = gem_add_file(pm->root, pm->sub, -1, &item, fpath, &out);
+	    at = gem_add_file(pm->root, pm->sub, -1, BOF_POST(&item), fpath, &out);
 	}
 	unlink(fpath);
 	break;
 
     default:
-	at = gem_add(GEM_KIND_DIR, pm->root, pm->sub, -1, &item, NULL, 0, &out);
+	at = gem_add(GEM_KIND_DIR, pm->root, pm->sub, -1, BOF_POST(&item), NULL, 0, &out);
 	break;
     }
     if (at < 0) {
@@ -575,12 +576,12 @@ a_pasteitem(gmenu_t * pm, int mode)
 
 	if (is_gem)
 	    at = gem_copy(0, sroot, sdir, -1, sname, pm->root, pm->sub, -1,
-			  &item, &out);
+			  BOF_POST(&item), &out);
 	else
-	    at = gem_add_file(pm->root, pm->sub, -1, &item, cq->copyfile, &out);
+	    at = gem_add_file(pm->root, pm->sub, -1, BOF_POST(&item), cq->copyfile, &out);
 	if (at < 0 && gem_last_error_is(GEM_ERR_EXISTS) && *cq->copyowner) {
 	    item.filename[0] = '\0';
-	    at = gem_add_file(pm->root, pm->sub, -1, &item, cq->copyfile, &out);
+	    at = gem_add_file(pm->root, pm->sub, -1, BOF_POST(&item), cq->copyfile, &out);
 	}
 	if (at < 0) {
 	    gem_fail("貼上");
@@ -660,7 +661,7 @@ a_appendcopied(const gmenu_t * pm, CopyQueue *cq, int isask)
     }
 
     size_t dlen = 0, slen = 0;
-    char *body = gem_get(pm->root, pm->sub, pm->m.now, dst->header.filename, &dlen);
+    char *body = gem_get(pm->root, pm->sub, pm->m.now, dst->header.bbs_post_file, &dlen);
     char *in = body ? copied_content(cq, &slen) : NULL;
     if (!body || !in) {
 	free(body);
@@ -693,7 +694,7 @@ a_appendcopied(const gmenu_t * pm, CopyQueue *cq, int isask)
 	n += k;
 	p += k;
     }
-    int rv = gem_put(pm->root, pm->sub, pm->m.now, dst->header.filename, out, n);
+    int rv = gem_put(pm->root, pm->sub, pm->m.now, dst->header.bbs_post_file, out, n);
     free(out);
     free(body);
     free(in);
@@ -836,7 +837,7 @@ a_moveitem(gmenu_t * pm)
 	num = pm->m.num - 1;
     else if (num < 0)
 	num = 0;
-    if (gem_reorder(pm->root, pm->sub, pm->m.now, e->header.filename, num) < 0) {
+    if (gem_reorder(pm->root, pm->sub, pm->m.now, e->header.bbs_post_file, num) < 0) {
 	gem_fail("移動");
 	return;
     }
@@ -876,11 +877,14 @@ a_delrange(gmenu_t * pm)
 	vmsg("無法取得指定範圍的資訊，請退出後稍候再試");
 	return;
     }
+    fileheader_t fh0 = {{0}}, fh1 = {{0}};
+    bof_post_export(&fh0, &recs[0].header);
+    bof_post_export(&fh1, &recs[num-1].header);
     mvprints(5, 0, "#%06d %-*s %s\n"
 		   " . . .\n"
 		   "#%06d %-*s %s\n",
-		   num1, IDLEN, recs[0].header.owner, recs[0].header.title,
-		   num2, IDLEN, recs[num-1].header.owner, recs[num-1].header.title);
+		   num1, IDLEN, fh0.owner, fh0.title,
+		   num2, IDLEN, fh1.owner, fh1.title);
     outs("(範圍內的子目錄會被自動跳過，請另行用小 d 刪除)\n");
     getdata(10, 0, MSG_SURE_NY, numstr, 3, LCECHO);
     if (*numstr != 'y') {
@@ -892,11 +896,13 @@ a_delrange(gmenu_t * pm)
     for (int i = 0; i < num; i++) {
 	gem_entry_t *e = &recs[i];
 	if (e->kind == GEM_KIND_DIR) {
-	    mvprints(b_lines-1, 0, "跳過子目錄: %s\n", e->header.title);
+	    char title[sizeof(e->header.name)];
+	    mvprints(b_lines-1, 0, "跳過子目錄: %s\n",
+		     bbs_text_from_bof(e->header.name, title, sizeof(title)));
 	    doupdate();
 	    continue;
 	}
-	if (gem_delete(pm->root, pm->sub, -1, e->header.filename,
+	if (gem_delete(pm->root, pm->sub, -1, e->header.bbs_post_file,
 		       cuser.userid) < 0) {
 	    failed = 1;
 	    break;
@@ -964,7 +970,7 @@ static void
 a_setheader(const gmenu_t *pm, const fileheader_t *item)
 {
     const fileheader_t *fhdr = &pm->m.header[pm->m.now - pm->m.page];
-    if (gem_set_header(pm->root, pm->sub, pm->m.now, fhdr->filename, item,
+    if (gem_set_header(pm->root, pm->sub, pm->m.now, fhdr->filename, BOF_POST(item),
 		       NULL) < 0)
         gem_fail("變更");
 }
@@ -1549,7 +1555,7 @@ announce_cmd_edit(cmd_ctx_t *ctx)
                 memcpy(&item, fhdr, FHSZ);
                 STRLCPY(item.owner, cuser.userid);
                 gem_set_header(me->root, me->sub, m->now, fhdr->filename,
-                               &item, NULL);
+                               BOF_POST(&item), NULL);
             }
         }
         unlink(fname);
@@ -1694,7 +1700,7 @@ announce_cmd_restore(cmd_ctx_t *ctx)
     if (!(e = cur_entry(me)) || !gem_is_trash(me->root) || me->sub[0])
 	return 0;
     STRLCPY(area, me->root + strlen(GEM_TRASH_PREFIX));
-    STRLCPY(name, e->header.filename);
+    STRLCPY(name, e->header.bbs_post_file);
     if ((idx = gem_trash_from(area, name, from, sizeof(from))) < 0) {
 	gem_fail("讀取");
 	return 0;

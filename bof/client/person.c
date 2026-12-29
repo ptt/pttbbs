@@ -1,22 +1,25 @@
-// The client of person.svc (service/person/README.md): one command per
-// connection, a header line and its payload, then "OK <n>" and n bytes, or
-// "ERR <reason>". See include/cmbbs.h.
+/*
+ * person.c - the client of person.svc (bof/service/person/README.md): one
+ * command per connection, as messages of svcmsg.h. See
+ * bof/include/person_svc.h.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
 
-#include "bbs.h"
-
-#include <poll.h>
-#include <time.h>
-#include <sys/socket.h>
+#include "client_int.h"
+#include "bof.h"
+#include "svcmsg.h"
 
 #define PERSON_TIMEOUT_MS  (5000)
 // logind waits in its only thread: a stuck person.svc must not hold all.
 #define PERSON_LOGIN_TIMEOUT_MS  (2000)
-#define PERSON_MAX_REPLY   (1 << 20)
+
+#define UNAVAILABLE "bbs_person_unavailable"
 
 static char last_error[128];
 static int default_timeout_ms = PERSON_TIMEOUT_MS;
 static int timeout_ms = PERSON_TIMEOUT_MS;
-static int64_t deadline_ms;     // of the whole reply: timeout_ms from call()
 static const char *person_socket = BBSHOME "/run/person.svc.sock";
 
 void
@@ -37,179 +40,356 @@ person_svc_last_error(void)
     return last_error;
 }
 
-static int64_t
-now_ms(void)
+static int
+fail(const char *error)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    strlcpy(last_error, error, sizeof(last_error));
+    return -1;
 }
 
+// Sends a command with the fields of m (freed). The reply goes to reply (to
+// free; NULL: dropped). Returns 0, or -1 with the reason in last_error.
 static int
-read_full(int fd, void *buf, size_t n)
+call(const char *cmd, svcmsg_t *m, svcmsg_t *reply)
 {
-    struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    char *p = buf;
+    char head[16];
+    svcmsg_t r;
 
-    while (n > 0) {
-        int pr;
-        ssize_t got;
-        do {
-            int64_t left = deadline_ms - now_ms();
-            if (left <= 0)
-                return -1;
-            pr = poll(&pfd, 1, (int)left);
-        } while (pr < 0 && errno == EINTR);
-        if (pr <= 0)
-            return -1;
-        got = read(fd, p, n);
-        if (got <= 0)
-            return -1;
-        p += got;
-        n -= got;
+    if (reply)
+        memset(reply, 0, sizeof(*reply));
+    if (svcmsg_call(person_socket, cmd, m, head, sizeof(head), &r,
+                    timeout_ms) < 0)
+        return fail(UNAVAILABLE);
+    if (strcmp(head, "OK") != 0) {
+        const char *e = svcmsg_get(&r, "error", NULL);
+        fail(e && *e ? e : UNAVAILABLE);
+        svcmsg_free(&r);
+        return -1;
     }
+    last_error[0] = '\0';
+    if (reply)
+        *reply = r;
+    else
+        svcmsg_free(&r);
     return 0;
 }
 
-// Sends hdr (with its newline) and payload; the reply payload is put in
-// *out (malloc'ed, NUL-terminated; NULL: dropped). Returns its size, or -1
-// with the reason in last_error.
+// Asked again once if no answer came.
 static int
-call(const char *hdr, const void *payload, size_t len, char **out)
+call_twice(const char *cmd, svcmsg_t *m, svcmsg_t *reply)
 {
-    char line[256];
-    size_t n = 0;
-    int fd, size;
-    char *buf;
+    svcmsg_t again = { .buf = malloc(m->len + 1), .len = m->len,
+                       .cap = m->len + 1, .failed = m->failed };
 
-    if (out)
-        *out = NULL;
-    deadline_ms = now_ms() + timeout_ms;
-    if ((fd = toconnect3(person_socket, 0, SVC_CONNECT_TIMEOUT_US * 10)) < 0) {
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
+    if (!again.buf)
+        return call(cmd, m, reply);
+    if (m->len)
+        memcpy(again.buf, m->buf, m->len);
+    int r = call(cmd, m, reply);
+    if (r < 0 && strcmp(last_error, UNAVAILABLE) == 0)
+        return call(cmd, &again, reply);
+    explicit_bzero(again.buf, again.cap);
+    svcmsg_free(&again);
+    return r;
+}
+
+static svcmsg_t
+of_person(uint32_t person_id)
+{
+    svcmsg_t m = { 0 };
+    svcmsg_add_int(&m, "id", person_id);
+    return m;
+}
+
+static void
+add_str(svcmsg_t *m, const char *key, const char *value)
+{
+    svcmsg_add_str(m, key, value ? value : "");
+}
+
+// A request_id: person.svc answers one it has seen as it did, so that what is
+// asked again is not done twice.
+static void
+add_request_id(svcmsg_t *m)
+{
+    static unsigned int seq;
+    char id[48];
+
+    snprintf(id, sizeof(id), "%d.%ld.%u", (int)getpid(), (long)time(NULL), ++seq);
+    svcmsg_add_str(m, "request_id", id);
+}
+
+// The person ID in the field key of r (freed). Returns 0, or -1.
+static int
+take_id(svcmsg_t *r, const char *key, uint32_t *person_id)
+{
+    int64_t id = svcmsg_get_int(r, key, 0);
+
+    svcmsg_free(r);
+    if (id <= 0 || id > UINT32_MAX)
+        return fail(UNAVAILABLE);
+    *person_id = (uint32_t)id;
+    return 0;
+}
+
+// --------------------------------------------------------------------------
+// Accounts as fields (store.Account of person.svc)
+
+typedef struct {
+    const char *key;
+    enum { STR, TEXT, INT } type;   // TEXT: as the records have it
+    size_t off, size;
+} field_t;
+
+#define FIELD(key, type, f) \
+    { key, type, offsetof(bof_bbs_account_t, f), \
+      sizeof(((bof_bbs_account_t *)0)->f) }
+
+static const field_t account_fields[] = {
+    FIELD("id", INT, id),
+    FIELD("name", STR, name),
+    FIELD("published_at", INT, published_at),
+    FIELD("bbs_userlevel", INT, bbs_perms),
+    FIELD("bbs_role", INT, bbs_roles),
+    FIELD("bbs_fhash", STR, bbs_fhash),
+    FIELD("bbs_bhash", STR, bbs_bhash),
+    FIELD("bbs_2fa", INT, bbs_2fa),
+    FIELD("email", STR, email),
+    FIELD("bbs_justify", TEXT, bbs_justify),
+    FIELD("bbs_realname", TEXT, bbs_realname),
+    FIELD("bbs_address", TEXT, bbs_address),
+    FIELD("bbs_career", TEXT, bbs_career),
+    FIELD("bbs_ua_version", INT, bbs_ua_version),
+    FIELD("display_name", TEXT, display_name),
+    FIELD("show_nsfw", INT, show_nsfw),
+    FIELD("bbs_uflag", INT, bbs_uflag),
+    FIELD("bbs_loginview", INT, bbs_loginview),
+    FIELD("bbs_signature", INT, bbs_signature),
+    FIELD("bbs_comment_theme", INT, bbs_comment_theme),
+    FIELD("bbs_pager", INT, bbs_pager),
+    FIELD("bbs_invisible", INT, bbs_invisible),
+    FIELD("bbs_myangel", STR, bbs_myangel),
+    FIELD("bbs_timesetangel", INT, bbs_timesetangel),
+    FIELD("bbs_timeplayangel", INT, bbs_timeplayangel),
+    FIELD("bbs_exmailbox", INT, bbs_exmailbox),
+    FIELD("bbs_five_win", INT, bbs_five[0]),
+    FIELD("bbs_five_lose", INT, bbs_five[1]),
+    FIELD("bbs_five_tie", INT, bbs_five[2]),
+    FIELD("bbs_chc_win", INT, bbs_chc[0]),
+    FIELD("bbs_chc_lose", INT, bbs_chc[1]),
+    FIELD("bbs_chc_tie", INT, bbs_chc[2]),
+    FIELD("bbs_chess_elo_rating", INT, bbs_chess_elo_rating),
+#define COUNTER(key, type, f) FIELD("bbs_" key, type, bbs_counters.f)
+    COUNTER("money", INT, money),
+    COUNTER("badpost", INT, badpost),
+    COUNTER("vl_count", INT, vl_count),
+    COUNTER("timeviolatelaw", INT, timeviolatelaw),
+    COUNTER("timeremovebadpost", INT, timeremovebadpost),
+    COUNTER("numlogindays", INT, numlogindays),
+    COUNTER("numposts", INT, numposts),
+    COUNTER("lastlogin", INT, lastlogin),
+    COUNTER("lastseen", INT, lastseen),
+    COUNTER("lasthost", STR, lasthost),
+#undef COUNTER
+};
+#undef FIELD
+#define ACCOUNT_FIELDS (sizeof(account_fields) / sizeof(account_fields[0]))
+
+static int
+is_unsigned(const field_t *f)
+{
+    return f->off == offsetof(bof_bbs_account_t, bbs_perms) ||
+           f->off == offsetof(bof_bbs_account_t, bbs_roles) ||
+           f->off == offsetof(bof_bbs_account_t, bbs_uflag) ||
+           f->off == offsetof(bof_bbs_account_t, bbs_loginview);
+}
+
+static void
+set_field(bof_bbs_account_t *a, const field_t *f, const char *v)
+{
+    char *p = (char *)a + f->off;
+
+    if (f->type == INT) {
+        int64_t n = strtoll(v, NULL, 10);
+        if (f->size == sizeof(int64_t))
+            memcpy(p, &n, sizeof(n));
+        else {
+            int32_t n4 = is_unsigned(f) ? (int32_t)(uint32_t)n :
+                         n > INT32_MAX ? INT32_MAX :
+                         n < INT32_MIN ? INT32_MIN : (int32_t)n;
+            memcpy(p, &n4, sizeof(n4));
+        }
+    } else
+        strlcpy(p, v, f->size);
+}
+
+static void
+add_account(svcmsg_t *m, const bof_bbs_account_t *a)
+{
+    for (size_t i = 1; i < ACCOUNT_FIELDS; i++) {
+        const field_t *f = &account_fields[i];
+        const char *p = (const char *)a + f->off;
+        int64_t n;
+        int32_t n4;
+
+        if (f->type == INT) {
+            if (f->size == sizeof(n))
+                memcpy(&n, p, sizeof(n));
+            else {
+                memcpy(&n4, p, sizeof(n4));
+                n = is_unsigned(f) ? (int64_t)(uint32_t)n4 : n4;
+            }
+            if (n)
+                svcmsg_add_int(m, f->key, n);
+            continue;
+        }
+        if (*p)
+            svcmsg_add_str(m, f->key, p);
     }
-    if (towrite(fd, hdr, strlen(hdr)) != (int)strlen(hdr) ||
-        (len && towrite(fd, payload, len) != (int)len)) {
-        close(fd);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
+}
+
+// Reads accounts from r, each beginning with its "id". Returns how many.
+static int
+read_accounts(const svcmsg_t *r, bof_bbs_account_t *out, int max)
+{
+    size_t pos = 0, next = 0;
+    const char *key, *v;
+    int n = 0;
+
+    while ((v = svcmsg_next(r, &pos, &key, NULL))) {
+        if (strcmp(key, "id") == 0) {
+            if (n == max)
+                break;
+            memset(&out[n++], 0, sizeof(*out));
+            next = 0;
+        }
+        if (!n)
+            continue;
+        // They come in the order of the table.
+        for (size_t i = 0; i < ACCOUNT_FIELDS; i++) {
+            const field_t *f = &account_fields[(next + i) % ACCOUNT_FIELDS];
+            if (strcmp(f->key, key) == 0) {
+                set_field(&out[n - 1], f, v);
+                next += i + 1;
+                break;
+            }
+        }
     }
-    shutdown(fd, SHUT_WR);
-    // The reply line, a byte at a time: it is short, the payload follows.
-    while (n < sizeof(line) - 1) {
-        if (read_full(fd, line + n, 1) < 0)
-            break;
-        if (line[n] == '\n')
-            break;
-        n++;
-    }
-    line[n] = '\0';
-    if (strncmp(line, "ERR ", 4) == 0) {
-        strlcpy(last_error, line + 4, sizeof(last_error));
-        close(fd);
-        return -1;
-    }
-    if (strncmp(line, "OK ", 3) != 0 || (size = atoi(line + 3)) < 0 ||
-        size > PERSON_MAX_REPLY) {
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        close(fd);
-        return -1;
-    }
-    buf = malloc(size + 1);
-    if (!buf || read_full(fd, buf, size) < 0) {
-        free(buf);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        close(fd);
-        return -1;
-    }
-    buf[size] = '\0';
-    close(fd);
-    last_error[0] = '\0';
-    if (out)
-        *out = buf;
-    else
-        free(buf);
-    return size;
+    return n;
 }
 
 int
-person_svc_register(const userec_t *u, const char *ip, uint32_t *person_id)
+person_svc_register(const bof_bbs_account_t *a, const char *ip, uint32_t *person_id)
 {
-    char hdr[96], *out = NULL;
-    unsigned long id = 0;
+    svcmsg_t m = { 0 }, r;
 
-    if (ip && *ip && !strpbrk(ip, " \t\r\n") && strlen(ip) < 64)
-        snprintf(hdr, sizeof(hdr), "REGISTER %zu %s\n", sizeof(*u), ip);
-    else
-        snprintf(hdr, sizeof(hdr), "REGISTER %zu\n", sizeof(*u));
-    if (call(hdr, u, sizeof(*u), &out) < 0)
+    add_account(&m, a);
+    add_str(&m, "ip", ip);
+    return call("REGISTER", &m, &r) < 0 ? -1 : take_id(&r, "id", person_id);
+}
+
+int
+person_svc_restore(uint32_t person_id, const bof_bbs_account_t *backup)
+{
+    svcmsg_t m = of_person(person_id);
+
+    add_account(&m, backup);
+    return call_twice("RESTORE", &m, NULL);
+}
+
+int
+person_svc_account(uint32_t person_id, bof_bbs_account_t *a)
+{
+    svcmsg_t m = of_person(person_id), r;
+
+    if (call("GET_ACCOUNT", &m, &r) < 0)
         return -1;
-    if (sscanf(out, "%lu", &id) != 1 || !id || id > UINT32_MAX) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
+    int n = read_accounts(&r, a, 1);
+    svcmsg_free(&r);
+    return n == 1 ? 0 : fail(UNAVAILABLE);
+}
+
+int
+person_svc_list_accounts(uint32_t from, int max, bof_bbs_account_t *out)
+{
+    svcmsg_t m = { 0 }, r;
+
+    svcmsg_add_int(&m, "from", from);
+    svcmsg_add_int(&m, "limit", max);
+    if (call("LIST_ACCOUNTS", &m, &r) < 0)
         return -1;
-    }
-    free(out);
-    *person_id = (uint32_t)id;
-    return 0;
+    int n = read_accounts(&r, out, max);
+    svcmsg_free(&r);
+    return n;
 }
 
 int
 person_svc_set_password(uint32_t person_id, const char *userid, const char *fhash,
                         const char *bhash)
 {
-    char hdr[64], payload[PW_FHASH_SIZE + PW_BHASH_SIZE];
-    int n;
+    svcmsg_t m;
 
-    if (!userid || !is_validuserid(userid)) {
-        strlcpy(last_error, "invalid_name", sizeof(last_error));
-        return -1;
-    }
-    // The two fields as userec_t has them.
-    memcpy(payload, fhash, PW_FHASH_SIZE);
-    memcpy(payload + PW_FHASH_SIZE, bhash, PW_BHASH_SIZE);
-    n = sizeof(payload);
-    snprintf(hdr, sizeof(hdr), "SET_PASSWORD %u %s %d\n", person_id, userid, n);
-    return call(hdr, payload, n, NULL) < 0 ? -1 : 0;
+    if (!userid || !is_validuserid(userid))
+        return fail("invalid_name");
+    m = of_person(person_id);
+    add_str(&m, "name", userid);
+    add_str(&m, "bbs_fhash", fhash);
+    add_str(&m, "bbs_bhash", bhash);
+    return call("SET_PASSWORD", &m, NULL);
 }
-
-static size_t json_text(char *buf, size_t sz, const char *s);
 
 int
 person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
                  uint32_t by, const char *reason, char **archive)
 {
-    char hdr[96], js[512];
+    svcmsg_t m, r;
+    const char *v;
     size_t n = 0;
 
-    if (!userid || !is_validuserid(userid)) {
-        strlcpy(last_error, "invalid_name", sizeof(last_error));
+    if (archive)
+        *archive = NULL;
+    if (!userid || !is_validuserid(userid))
+        return fail("invalid_name");
+    m = of_person(person_id);
+    add_str(&m, "name", userid);
+    add_str(&m, "kind", kind);
+    svcmsg_add_int(&m, "by", by);
+    add_str(&m, "reason", reason);
+    if (call("PURGE", &m, &r) < 0)
         return -1;
-    }
-    // Why, as store.Deletion.
-    n += snprintf(js, sizeof(js), "{\"by\":%u,\"kind\":", by);
-    n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, kind);
-    n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, ",\"reason\":");
-    n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, reason);
-    n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, "}");
-    if (n >= sizeof(js)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "PURGE %u %s %zu\n", person_id, userid, n);
-    return call(hdr, js, n, archive);
+    v = svcmsg_get(&r, "archive", &n);
+    if (v && archive && (*archive = malloc(n + 1)))
+        memcpy(*archive, v, n + 1);
+    svcmsg_free(&r);
+    return (int)n;
+}
+
+int
+person_svc_rename(uint32_t person_id, const char *from, const char *to,
+                  int flags)
+{
+    svcmsg_t m;
+
+    if (!from || !to || !is_validuserid(from) || !is_validuserid(to))
+        return fail("invalid_name");
+    m = of_person(person_id);
+    svcmsg_add_str(&m, "name", from);
+    svcmsg_add_str(&m, "new_name", to);
+    svcmsg_add_int(&m, "lookalike", !!(flags & PERSON_RENAME_LOOKALIKE));
+    svcmsg_add_int(&m, "release", !!(flags & PERSON_RENAME_RELEASE));
+    return call("RENAME", &m, NULL);
 }
 
 int
 person_svc_name_available(const char *userid, uint32_t person_id)
 {
-    char hdr[64];
+    svcmsg_t m;
 
     if (!userid || !is_validuserid(userid))
         return 1;
-    snprintf(hdr, sizeof(hdr), "NAME_AVAILABLE %s %u\n", userid, person_id);
-    if (call(hdr, NULL, 0, NULL) >= 0)
+    m = of_person(person_id);
+    svcmsg_add_str(&m, "name", userid);
+    if (call("NAME_AVAILABLE", &m, NULL) == 0)
         return 0;
     if (strcmp(last_error, "bbs_name_ambiguous") == 0)
         return 2;
@@ -219,38 +399,105 @@ person_svc_name_available(const char *userid, uint32_t person_id)
 int
 person_svc_inactive(uint32_t person_id)
 {
-    char hdr[64], *out = NULL;
-    int r;
+    svcmsg_t m = of_person(person_id), r;
 
-    snprintf(hdr, sizeof(hdr), "INACTIVE %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
+    if (call("INACTIVE", &m, &r) < 0)
         return -1;
-    r = out[0] == '1';
-    free(out);
-    return r;
+    int in = svcmsg_get_int(&r, "inactive", 0) != 0;
+    svcmsg_free(&r);
+    return in;
 }
 
 int
 person_svc_unlock(uint32_t person_id, const char *by)
 {
-    char hdr[96];
+    svcmsg_t m = of_person(person_id);
 
-    if (!by || !*by || strpbrk(by, " \t\r\n") || strlen(by) > 32)
-        by = "-";
-    snprintf(hdr, sizeof(hdr), "UNLOCK %u %s\n", person_id, by);
-    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
+    svcmsg_add_str(&m, "by", by && *by ? by : "-");
+    return call("UNLOCK", &m, NULL);
 }
+
+int
+person_svc_person(uint32_t person_id, uint32_t *firstlogin,
+                  char *name, size_t name_sz, int *deleted)
+{
+    svcmsg_t m = of_person(person_id), r;
+
+    if (call("PERSON", &m, &r) < 0)
+        return -1;
+    const char *v = svcmsg_get(&r, "name", NULL);
+    *firstlogin = (uint32_t)svcmsg_get_int(&r, "bbs_firstlogin", 0);
+    *deleted = svcmsg_get_int(&r, "deleted", 0) != 0;
+    if (name && name_sz)
+        strlcpy(name, v ? v : "", name_sz);
+    // Only accounts (bbs_kind 0); not anonymous or legacy persons.
+    int account = v && svcmsg_get_int(&r, "bbs_kind", 0) == 0;
+    svcmsg_free(&r);
+    return account ? 0 : fail("couldnt_find_person");
+}
+
+int
+person_svc_ping(void)
+{
+    svcmsg_t m = { 0 };
+    return call("PING", &m, NULL);
+}
+
+// The values of key in r (freed), names, into names. Returns how many.
+static int
+take_names(svcmsg_t *r, const char *key, char names[][BOF_PERSON_NAME_SIZE],
+           int max)
+{
+    size_t pos = 0, len;
+    const char *k, *v;
+    int n = 0;
+
+    while (n < max && (v = svcmsg_next(r, &pos, &k, &len)))
+        if (strcmp(k, key) == 0 && len > 0 &&
+            len <= (size_t)bof_site_limits.actor_name_max_length)
+            strlcpy(names[n++], v, sizeof(names[0]));
+    svcmsg_free(r);
+    return n;
+}
+
+int
+person_svc_blocks(uint32_t person_id, char names[][BOF_PERSON_NAME_SIZE],
+                  int max)
+{
+    svcmsg_t m, r;
+
+    if (!person_id)
+        return 0;
+    m = of_person(person_id);
+    return call("BLOCKS", &m, &r) < 0 ? -1 : take_names(&r, "name", names, max);
+}
+
+int
+person_svc_block(uint32_t person_id, uint32_t target_id, int block)
+{
+    svcmsg_t m;
+
+    if (!person_id || !target_id)
+        return fail("invalid_body_field");
+    m = of_person(person_id);
+    svcmsg_add_int(&m, "target_id", target_id);
+    svcmsg_add_int(&m, "block", !!block);
+    return call("BLOCK", &m, NULL);
+}
+
+// --------------------------------------------------------------------------
+// Emails and other verifications
 
 int
 person_svc_email_available(const char *email, uint32_t person_id)
 {
-    char hdr[64];
-    size_t n = email ? strlen(email) : 0;
+    svcmsg_t m;
 
-    if (!n || n >= 256)
+    if (!email || !*email || strlen(email) >= 256)
         return 1;
-    snprintf(hdr, sizeof(hdr), "EMAIL_AVAILABLE %zu %u\n", n, person_id);
-    if (call(hdr, email, n, NULL) >= 0)
+    m = of_person(person_id);
+    svcmsg_add_str(&m, "email", email);
+    if (call("EMAIL_AVAILABLE", &m, NULL) == 0)
         return 0;
     if (strcmp(last_error, "email_already_exists") == 0)
         return 1;
@@ -261,58 +508,40 @@ int
 person_svc_email_users(const char *email, person_email_user_t *u, int max,
                        int *blocked)
 {
-    char hdr[64], *out = NULL, *line, *save = NULL;
-    size_t len = email ? strlen(email) : 0;
+    svcmsg_t m = { 0 }, r;
+    size_t pos = 0;
+    const char *k, *v;
     int n = 0;
 
     if (blocked)
         *blocked = 0;
-    if (!len || len >= 256) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+    if (!email || !*email || strlen(email) >= 256)
+        return fail("invalid_body_field");
+    svcmsg_add_str(&m, "email", email);
+    if (call("EMAIL_USERS", &m, &r) < 0)
         return -1;
+    if (blocked)
+        *blocked = (int)svcmsg_get_int(&r, "blocked", 0);
+    while ((v = svcmsg_next(&r, &pos, &k, NULL))) {
+        if (strcmp(k, "id") == 0) {
+            if (n == max)
+                break;
+            memset(&u[n], 0, sizeof(u[n]));
+            u[n++].person = (uint32_t)strtoul(v, NULL, 10);
+        } else if (!n)
+            continue;
+        else if (strcmp(k, "name") == 0)
+            snprintf(u[n - 1].userid, sizeof(u[n - 1].userid), "%.*s",
+                     bof_site_limits.actor_name_max_length, v);
+        else if (strcmp(k, "time") == 0)
+            u[n - 1].time = strtoll(v, NULL, 10);
+        else if (strcmp(k, "current") == 0)
+            u[n - 1].current = atoi(v);
+        else if (strcmp(k, "deleted") == 0)
+            u[n - 1].deleted = atoi(v);
     }
-    snprintf(hdr, sizeof(hdr), "EMAIL_USERS %zu\n", len);
-    if (call(hdr, email, len, &out) < 0)
-        return -1;
-    for (line = strtok_r(out, "\n", &save); line;
-         line = strtok_r(NULL, "\n", &save)) {
-        unsigned long id;
-        long long t;
-        int cur, del, b;
-        char name[IDLEN + 2];
-
-        if (sscanf(line, "blocked %d", &b) == 1) {
-            if (blocked)
-                *blocked = b;
-        } else if (n < max &&
-                   sscanf(line, "%lu %13s %lld %d %d", &id, name, &t, &cur,
-                          &del) == 5) {
-            u[n].person = (uint32_t)id;
-            strlcpy(u[n].userid, name, sizeof(u[n].userid));
-            u[n].time = t;
-            u[n].current = cur;
-            u[n].deleted = del;
-            n++;
-        }
-    }
-    free(out);
+    svcmsg_free(&r);
     return n;
-}
-
-int
-person_svc_rename(uint32_t person_id, const char *from, const char *to,
-                  int flags)
-{
-    char hdr[64];
-
-    if (!from || !to || !is_validuserid(from) || !is_validuserid(to)) {
-        strlcpy(last_error, "invalid_name", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "RENAME %u %s %s%s%s\n", person_id, from, to,
-             (flags & PERSON_RENAME_LOOKALIKE) ? " lookalike" : "",
-             (flags & PERSON_RENAME_RELEASE) ? " release" : "");
-    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
 }
 
 static int
@@ -326,51 +555,45 @@ int
 person_svc_verify_set(uint32_t person_id, int32_t method, const char *key,
                       int64_t t)
 {
-    char hdr[96];
-    size_t n = key ? strlen(key) : 0;
+    svcmsg_t m;
 
-    if (!person_id || method <= 0 || !verify_key_ok(key)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "VERIFY_SET %u %d %lld %zu\n", person_id,
-             (int)method, (long long)t, n);
-    return call(hdr, key, n, NULL) < 0 ? -1 : 0;
+    if (!person_id || method <= 0 || !verify_key_ok(key))
+        return fail("invalid_body_field");
+    m = of_person(person_id);
+    svcmsg_add_int(&m, "method", method);
+    svcmsg_add_int(&m, "time", t);
+    add_str(&m, "key", key);
+    return call("VERIFY_SET", &m, NULL);
 }
 
-// Parses the lines of VERIFICATIONS ("method time key") or VERIFIED_BY
-// ("person deleted time").
+// The verifications in r (freed), each beginning with its "person".
 static int
-parse_verifications(char *out, int by_key, int32_t method, const char *key,
-                    person_verification_t *v, int max)
+take_verifications(svcmsg_t *r, person_verification_t *v, int max)
 {
+    size_t pos = 0;
+    const char *k, *s;
     int n = 0;
-    char *line, *save = NULL;
 
-    for (line = strtok_r(out, "\n", &save); line && n < max;
-         line = strtok_r(NULL, "\n", &save)) {
-        person_verification_t *e = &v[n];
-        long long t = 0;
-        unsigned long a = 0;
-        int b = 0, off = 0;
-
-        memset(e, 0, sizeof(*e));
-        if (by_key) {
-            if (sscanf(line, "%lu %d %lld", &a, &b, &t) != 3)
-                continue;
-            e->person = (uint32_t)a;
-            e->deleted = b;
-            e->method = method;
-            strlcpy(e->key, key, sizeof(e->key));
-        } else {
-            if (sscanf(line, "%d %lld %n", &b, &t, &off) != 2 || !off)
-                continue;
-            e->method = b;
-            strlcpy(e->key, line + off, sizeof(e->key));
-        }
-        e->time = t;
-        n++;
+    while ((s = svcmsg_next(r, &pos, &k, NULL))) {
+        person_verification_t *e = n ? &v[n - 1] : NULL;
+        if (strcmp(k, "person") == 0) {
+            if (n == max)
+                break;
+            e = &v[n++];
+            memset(e, 0, sizeof(*e));
+            e->person = (uint32_t)strtoul(s, NULL, 10);
+        } else if (!e)
+            continue;
+        else if (strcmp(k, "method") == 0)
+            e->method = atoi(s);
+        else if (strcmp(k, "key") == 0)
+            strlcpy(e->key, s, sizeof(e->key));
+        else if (strcmp(k, "time") == 0)
+            e->time = strtoll(s, NULL, 10);
+        else if (strcmp(k, "deleted") == 0)
+            e->deleted = atoi(s);
     }
+    svcmsg_free(r);
     return n;
 }
 
@@ -378,257 +601,121 @@ int
 person_svc_verifications(uint32_t person_id, person_verification_t *v,
                          int max)
 {
-    char hdr[64], *out = NULL;
-    int n;
+    svcmsg_t m = of_person(person_id), r;
 
-    snprintf(hdr, sizeof(hdr), "VERIFICATIONS %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
-        return -1;
-    n = parse_verifications(out, 0, 0, NULL, v, max);
-    for (int i = 0; i < n; i++)
-        v[i].person = person_id;
-    free(out);
-    return n;
+    return call("VERIFICATIONS", &m, &r) < 0 ? -1 :
+        take_verifications(&r, v, max);
 }
 
-int
-person_svc_verified_by(int32_t method, const char *key,
-                       person_verification_t *v, int max)
-{
-    char hdr[64], *out = NULL;
-    size_t len = key ? strlen(key) : 0;
-    int n;
-
-    if (!len || !verify_key_ok(key)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "VERIFIED_BY %d %zu\n", (int)method, len);
-    if (call(hdr, key, len, &out) < 0)
-        return -1;
-    n = parse_verifications(out, 1, method, key, v, max);
-    free(out);
-    return n;
-}
-
-// Reads "ok <id>" into *person_id.
-static int
-parse_ok(const char *out, uint32_t *person_id)
-{
-    unsigned long id = 0;
-
-    if (sscanf(out, "ok %lu", &id) != 1 || !id || id > UINT32_MAX) {
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    *person_id = (uint32_t)id;
-    return PERSON_LOGIN_OK;
-}
+// --------------------------------------------------------------------------
+// Logins and 2FA
 
 int
 person_svc_check_login(const char *userid, const char *password,
                        const char *ip, uint32_t *person_id,
                        char *nonce, size_t nonce_sz)
 {
-    char hdr[64], payload[IDLEN + PW_PLAIN_SIZE + IPV4LEN + 8], *out = NULL;
-    int n, ret;
+    svcmsg_t m = { 0 }, r;
+    const char *v;
+    int ret;
 
-    n = snprintf(payload, sizeof(payload), "%s%c%s%c%s", userid, 0,
-                 password, 0, ip ? ip : "");
-    if (n < 0 || n >= (int)sizeof(payload) || !is_validuserid(userid)) {
-        explicit_bzero(payload, sizeof(payload));
-        strlcpy(last_error, "incorrect_login", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "CHECK_LOGIN %d\n", n);
+    if (!is_validuserid(userid) || strlen(password) > BOF_MAX_PASSWORD_LENGTH)
+        return fail("incorrect_login");
+    svcmsg_add_str(&m, "name", userid);
+    svcmsg_add_str(&m, "password", password);
+    add_str(&m, "ip", ip);
     timeout_ms = MIN(PERSON_LOGIN_TIMEOUT_MS, default_timeout_ms);
-    ret = call(hdr, payload, n, &out);
+    ret = call("CHECK_LOGIN", &m, &r);
     timeout_ms = default_timeout_ms;
-    explicit_bzero(payload, sizeof(payload));
     if (ret < 0)
         return -1;
-    if (strncmp(out, "2fa ", 4) == 0) {
-        strlcpy(nonce, out + 4, nonce_sz);
-        free(out);
+    if ((v = svcmsg_get(&r, "nonce", NULL))) {
+        strlcpy(nonce, v, nonce_sz);
+        svcmsg_free(&r);
         return PERSON_LOGIN_2FA;
     }
-    ret = parse_ok(out, person_id);
-    free(out);
-    return ret;
+    return take_id(&r, "person_id", person_id) < 0 ? -1 : PERSON_LOGIN_OK;
 }
 
 int
 person_svc_check_totp(const char *nonce, const char *code, uint32_t *person_id)
 {
-    char hdr[96], *out = NULL;
+    svcmsg_t m = { 0 }, r;
     int ret;
 
-    if (!nonce || !*nonce || strpbrk(nonce, " \t\r\n") || strlen(nonce) > 64) {
-        strlcpy(last_error, "not_logged_in", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "CHECK_TOTP %s %zu\n", nonce, strlen(code));
+    if (!nonce || !*nonce)
+        return fail("not_logged_in");
+    svcmsg_add_str(&m, "nonce", nonce);
+    svcmsg_add_str(&m, "code", code);
     timeout_ms = MIN(PERSON_LOGIN_TIMEOUT_MS, default_timeout_ms);
-    ret = call(hdr, code, strlen(code), &out);
+    ret = call("CHECK_TOTP", &m, &r);
     timeout_ms = default_timeout_ms;
     if (ret < 0)
         return -1;
-    ret = parse_ok(out, person_id);
-    free(out);
-    return ret;
-}
-
-// The value of "key": in a flat JSON object (person.svc's PERSON).
-static const char *
-json_field(const char *json, const char *key)
-{
-    char pat[48];
-    const char *p;
-
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
-    p = strstr(json, pat);
-    return p ? p + strlen(pat) : NULL;
+    return take_id(&r, "person_id", person_id) < 0 ? -1 : PERSON_LOGIN_OK;
 }
 
 int
-person_svc_person(uint32_t person_id, uint32_t *firstlogin,
-                  char *name, size_t name_sz, int *deleted)
+person_svc_enable_2fa(uint32_t person_id, uint8_t mode, const char *secret,
+                      const char *const *codes, int n)
 {
-    char hdr[64], *out = NULL;
-    const char *v;
+    svcmsg_t m;
 
-    snprintf(hdr, sizeof(hdr), "PERSON %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
-        return -1;
-    *firstlogin = (v = json_field(out, "bbs_firstlogin")) ?
-                  (uint32_t)strtoul(v, NULL, 10) : 0;
-    *deleted = (v = json_field(out, "deleted")) && strtoll(v, NULL, 10) != 0;
-    if (name && name_sz) {
-        name[0] = '\0';
-        if ((v = json_field(out, "name")) && *v == '"') {
-            size_t n = strcspn(v + 1, "\"");
-            snprintf(name, name_sz, "%.*s", (int)n, v + 1);
-        }
-    }
-    // Only accounts (bbs_kind 0); not anonymous or legacy persons.
-    if (!(v = json_field(out, "bbs_kind")) || atoi(v) != 0) {
-        free(out);
-        strlcpy(last_error, "couldnt_find_person", sizeof(last_error));
-        return -1;
-    }
-    free(out);
-    return 0;
+    if (!secret || !*secret)
+        return fail("invalid_body_field");
+    m = of_person(person_id);
+    svcmsg_add_int(&m, "mode", mode);
+    svcmsg_add_str(&m, "totp_2fa_secret", secret);
+    for (int i = 0; i < n; i++)
+        svcmsg_add_str(&m, "bbs_backup_code", codes[i]);
+    return call_twice("SET_2FA", &m, NULL);
 }
 
 int
-person_svc_account(uint32_t person_id, userec_t *u)
+person_svc_verify_2fa(uint32_t person_id, const char *code)
 {
-    char hdr[48], *out = NULL;
-    int n;
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "GET_ACCOUNT %u\n", person_id);
-    if ((n = call(hdr, NULL, 0, &out)) < 0)
-        return -1;
-    if (n != (int)sizeof(*u)) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    memcpy(u, out, sizeof(*u));
-    free(out);
-    return 0;
+    svcmsg_add_str(&m, "code", code);
+    return call("VERIFY_2FA", &m, NULL);
 }
 
 int
-person_svc_list_accounts(uint32_t from, int max, uint32_t *ids, userec_t *recs)
+person_svc_set_2fa(uint32_t person_id, uint8_t mode)
 {
-    char hdr[64], *out = NULL;
-    const size_t each = 4 + sizeof(userec_t);
-    int n, count;
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "LIST_ACCOUNTS %u %d\n", from, max);
-    if ((n = call(hdr, NULL, 0, &out)) < 0)
-        return -1;
-    if (n % each || (count = n / each) > max) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    for (int i = 0; i < count; i++) {
-        memcpy(&ids[i], out + i * each, 4);
-        memcpy(&recs[i], out + i * each + 4, sizeof(userec_t));
-    }
-    free(out);
-    return count;
+    svcmsg_add_int(&m, "mode", mode);
+    return call_twice("SET_2FA", &m, NULL);
 }
 
-int
-person_svc_money(uint32_t person_id, int64_t *balance)
-{
-    char hdr[48], *out = NULL;
+// --------------------------------------------------------------------------
+// Changes: money, permissions, registration, settings
 
-    snprintf(hdr, sizeof(hdr), "MONEY %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
-        return -1;
-    *balance = strtoll(out, NULL, 10);
-    free(out);
-    return 0;
-}
-
-// A money request, asked again once with the same request_id if no answer
-// came: person.svc answers a request_id it has seen as it did, so nothing
-// is paid twice.
+// call_twice() for the fields "before" and "after" of the reply (NULL: not
+// wanted).
 static int
-money_call(const char *cmd, const char *reason, int64_t *before, int64_t *after)
+call_change(const char *cmd, svcmsg_t *m, int64_t *before, int64_t *after)
 {
-    static unsigned int seq;
-    char hdr[160], rid[48], *out = NULL;
-    size_t len = strlen(reason);
-    long long b = 0, a = 0;
-    int ret = -1;
+    svcmsg_t r;
 
-    snprintf(rid, sizeof(rid), "%d.%ld.%u", (int)getpid(), (long)time(NULL), ++seq);
-    snprintf(hdr, sizeof(hdr), "%s %s %zu\n", cmd, rid, len);
-    for (int try = 0; try < 2 && ret < 0; try++) {
-        ret = call(hdr, reason, len, &out);
-        if (ret < 0 && strcmp(last_error, "bbs_person_unavailable") != 0)
-            break;          // an answer: not to ask again
-    }
-    if (ret < 0)
+    if (call_twice(cmd, m, &r) < 0)
         return -1;
-    if (sscanf(out, "%lld %lld", &b, &a) != 2) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    free(out);
+    int ok = svcmsg_get(&r, "before", NULL) && svcmsg_get(&r, "after", NULL);
     if (before)
-        *before = b;
+        *before = svcmsg_get_int(&r, "before", 0);
     if (after)
-        *after = a;
-    return 0;
+        *after = svcmsg_get_int(&r, "after", 0);
+    svcmsg_free(&r);
+    return ok ? 0 : fail(UNAVAILABLE);
 }
 
-int
-person_svc_add_money(uint32_t person_id, int64_t delta, int clamp, const char *reason,
-                     int64_t *before, int64_t *after)
+static int
+call_bits(const char *cmd, svcmsg_t *m, uint32_t *before, uint32_t *after)
 {
-    char cmd[96];
+    int64_t b, a;
 
-    snprintf(cmd, sizeof(cmd), "ADD_MONEY %u %lld %d", person_id,
-             (long long)delta, clamp ? 1 : 0);
-    return money_call(cmd, reason ? reason : "", before, after);
-}
-
-int
-person_svc_perms(uint32_t person_id, uint32_t set, uint32_t clear, const char *reason,
-                 uint32_t *before, uint32_t *after)
-{
-    char cmd[96];
-    int64_t b = 0, a = 0;
-
-    snprintf(cmd, sizeof(cmd), "PERMS %u %u %u", person_id, set, clear);
-    if (money_call(cmd, reason ? reason : "", &b, &a) < 0)
+    if (call_change(cmd, m, &b, &a) < 0)
         return -1;
     if (before)
         *before = (uint32_t)b;
@@ -637,163 +724,40 @@ person_svc_perms(uint32_t person_id, uint32_t set, uint32_t clear, const char *r
     return 0;
 }
 
-// s as a JSON string of store.Text: each byte a rune.
-static size_t
-json_text(char *buf, size_t sz, const char *s)
-{
-    size_t n = 0;
-#define PUT(...) n += snprintf(buf + n, n < sz ? sz - n : 0, __VA_ARGS__)
-    PUT("\"");
-    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
-        if (*p == '"' || *p == '\\')
-            PUT("\\%c", *p);
-        else if (*p < 0x20 || *p >= 0x7f)
-            PUT("\\u%04x", *p);
-        else
-            PUT("%c", *p);
-    }
-    PUT("\"");
-#undef PUT
-    return n;
-}
-
-// Setting it twice does no harm: asked again once if no answer came.
 int
-person_svc_set_registration(uint32_t person_id, const person_registration_t *r,
-                            const char *reason, uint32_t *level_after)
+person_svc_money(uint32_t person_id, int64_t *balance)
 {
-    char js[2048], hdr[64], *payload, *out = NULL;
-    size_t n = 0, rlen = strlen(reason ? reason : "");
-    unsigned long long b = 0, a = 0;
-    int ret = -1;
+    svcmsg_t m = of_person(person_id), r;
 
-#define ADD(...) n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, __VA_ARGS__)
-#define TEXT(bit, key, v) if (r->set & bit) { \
-        ADD(",\"" key "\":"); \
-        n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, v); }
-    ADD("{\"set\":%u,\"clear\":%u", r->perm_set, r->perm_clear);
-    TEXT(PERSON_REG_EMAIL, "email", r->email);
-    TEXT(PERSON_REG_JUSTIFY, "bbs_justify", r->justify);
-    TEXT(PERSON_REG_REALNAME, "bbs_realname", r->realname);
-    TEXT(PERSON_REG_ADDRESS, "bbs_address", r->address);
-    TEXT(PERSON_REG_CAREER, "bbs_career", r->career);
-    if (r->set & PERSON_REG_UA_VERSION)
-        ADD(",\"bbs_ua_version\":%d", r->ua_version);
-    if ((r->set & PERSON_REG_EMAIL) && (r->set & PERSON_REG_EMAIL_VERIFIED))
-        ADD(",\"bbs_email_verified\":true");
-    ADD("}");
-#undef TEXT
-#undef ADD
-    if (n >= sizeof(js)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+    if (call("MONEY", &m, &r) < 0)
         return -1;
-    }
-    if (!(payload = malloc(n + 1 + rlen)))
-        return -1;
-    memcpy(payload, js, n + 1);
-    memcpy(payload + n + 1, reason ? reason : "", rlen);
-    snprintf(hdr, sizeof(hdr), "SET_REGISTRATION %u %zu\n", person_id, n + 1 + rlen);
-    for (int try = 0; try < 2 && ret < 0; try++) {
-        ret = call(hdr, payload, n + 1 + rlen, &out);
-        if (ret < 0 && strcmp(last_error, "bbs_person_unavailable") != 0)
-            break;
-    }
-    free(payload);
-    if (ret < 0)
-        return -1;
-    if (sscanf(out, "%llu %llu", &b, &a) != 2) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    free(out);
-    if (level_after)
-        *level_after = (uint32_t)a;
+    *balance = svcmsg_get_int(&r, "money", 0);
+    svcmsg_free(&r);
     return 0;
 }
 
-static int
-send_twice(const char *hdr, const void *payload, size_t len, char **out)
-{
-    int ret = -1;
-    for (int try = 0; try < 2 && ret < 0; try++) {
-        ret = call(hdr, payload, len, out);
-        if (ret < 0 && strcmp(last_error, "bbs_person_unavailable") != 0)
-            break;
-    }
-    return ret;
-}
-
-// Asked again once if no answer came (chess results may count twice), but
-// not for bought mailboxes, which must not.
 int
-person_svc_set_settings(uint32_t person_id, const person_settings_t *s)
+person_svc_add_money(uint32_t person_id, int64_t delta, int clamp, const char *reason,
+                     int64_t *before, int64_t *after)
 {
-    char js[1024], hdr[64], *out = NULL;
-    size_t n = 0;
-    int ret;
+    svcmsg_t m = of_person(person_id);
 
-#define ADD(...) n += snprintf(js + n, n < sizeof(js) ? sizeof(js) - n : 0, __VA_ARGS__)
-#define TEXT(key, v) do { ADD(",\"" key "\":"); \
-        n += json_text(js + n, n < sizeof(js) ? sizeof(js) - n : 0, v); } while (0)
-    ADD("{\"bbs_uflag_set\":%u,\"bbs_uflag_clear\":%u,\"bbs_exmailbox\":%d,"
-        "\"bbs_five\":{\"win\":%d,\"lose\":%d,\"tie\":%d},"
-        "\"bbs_chc\":{\"win\":%d,\"lose\":%d,\"tie\":%d}",
-        s->uflag_set, s->uflag_clear, s->exmailbox, s->five[0], s->five[1],
-        s->five[2], s->chc[0], s->chc[1], s->chc[2]);
-    if (s->set & PERSON_ST_NICKNAME)
-        TEXT("display_name", s->nickname);
-    if (s->set & PERSON_ST_MYANGEL)
-        TEXT("bbs_myangel", s->myangel);
-    if (s->set & PERSON_ST_SHOW_NSFW)
-        ADD(",\"show_nsfw\":%d", s->show_nsfw);
-    if (s->set & PERSON_ST_LOGINVIEW)
-        ADD(",\"bbs_loginview\":%u", s->loginview);
-    if (s->set & PERSON_ST_SIGNATURE)
-        ADD(",\"bbs_signature\":%d", s->signature);
-    if (s->set & PERSON_ST_COMMENT_THEME)
-        ADD(",\"bbs_comment_theme\":%d", s->comment_theme);
-    if (s->set & PERSON_ST_PAGER)
-        ADD(",\"bbs_pager\":%d", s->pager);
-    if (s->set & PERSON_ST_INVISIBLE)
-        ADD(",\"bbs_invisible\":%d", s->invisible);
-    if (s->set & PERSON_ST_TIMESETANGEL)
-        ADD(",\"bbs_timesetangel\":%lld", (long long)s->timesetangel);
-    if (s->set & PERSON_ST_TIMEPLAYANGEL)
-        ADD(",\"bbs_timeplayangel\":%lld", (long long)s->timeplayangel);
-    if (s->set & PERSON_ST_ELO)
-        ADD(",\"bbs_chess_elo_rating\":%d", s->chess_elo_rating);
-    ADD("}");
-#undef TEXT
-#undef ADD
-    if (n >= sizeof(js)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "SET_SETTINGS %u %zu\n", person_id, n);
-    ret = s->exmailbox ? call(hdr, js, n, &out) : send_twice(hdr, js, n, &out);
-    free(out);
-    return ret < 0 ? -1 : 0;
-}
-
-// Only digits and base32 letters: nothing to escape in the JSON.
-static int
-plain_token(const char *s)
-{
-    return s && *s && strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                             "abcdefghijklmnopqrstuvwxyz0123456789") == strlen(s);
+    svcmsg_add_int(&m, "money", delta);
+    svcmsg_add_int(&m, "clamp", !!clamp);
+    add_request_id(&m);
+    add_str(&m, "reason", reason);
+    return call_change("ADD_MONEY", &m, before, after);
 }
 
 int
-person_svc_restore(uint32_t person_id, const userec_t *backup)
+person_svc_set_money(uint32_t person_id, int64_t balance, const char *reason)
 {
-    char hdr[64], *out = NULL;
-    int ret;
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "RESTORE %u %zu\n", person_id, sizeof(*backup));
-    ret = send_twice(hdr, backup, sizeof(*backup), &out);
-    free(out);
-    return ret < 0 ? -1 : 0;
+    svcmsg_add_int(&m, "money", balance);
+    add_request_id(&m);
+    add_str(&m, "reason", reason);
+    return call_change("SET_MONEY", &m, NULL, NULL);
 }
 
 int
@@ -801,512 +765,321 @@ person_svc_transfer(uint32_t from, int64_t debit, const uint32_t *to, int n,
                     int64_t credit, const char *reason, int64_t *before,
                     int64_t *after)
 {
-    static unsigned int seq;
-    size_t rlen = strlen(reason ? reason : ""), len = 0, cap = (size_t)n * 12 + 2 + rlen;
-    char hdr[160], rid[48], *payload, *out = NULL, *p;
-    int ret = -1;
+    svcmsg_t m, r;
+    size_t pos = 0;
+    const char *k, *v;
+    int b = 0, a = 0;
 
-    if (n <= 0 || !(payload = malloc(cap)))
-        return -1;
+    if (n <= 0)
+        return fail("invalid_body_field");
+    m = of_person(from);
+    svcmsg_add_int(&m, "debit", debit);
+    svcmsg_add_int(&m, "credit", credit);
+    add_request_id(&m);
     for (int i = 0; i < n; i++)
-        len += snprintf(payload + len, cap - len, "%s%u", i ? " " : "", to[i]);
-    payload[len++] = '\0';
-    memcpy(payload + len, reason ? reason : "", rlen);
-    len += rlen;
-    snprintf(rid, sizeof(rid), "t%d.%ld.%u", (int)getpid(), (long)time(NULL), ++seq);
-    snprintf(hdr, sizeof(hdr), "TRANSFER %u %lld %lld %s %zu\n", from,
-             (long long)debit, (long long)credit, rid, len);
-    // Asked again once with the same request_id if no answer came.
-    ret = send_twice(hdr, payload, len, &out);
-    free(payload);
-    if (ret < 0)
+        svcmsg_add_int(&m, "to", to[i]);
+    add_str(&m, "reason", reason);
+    if (call_twice("TRANSFER", &m, &r) < 0)
         return -1;
-    p = out;
-    for (int i = 0; i <= n; i++) {
-        long long b = strtoll(p, &p, 10), a = strtoll(p, &p, 10);
-        if (before)
-            before[i] = b;
-        if (after)
-            after[i] = a;
+    while ((v = svcmsg_next(&r, &pos, &k, NULL))) {
+        if (strcmp(k, "before") == 0 && b <= n) {
+            if (before)
+                before[b] = strtoll(v, NULL, 10);
+            b++;
+        } else if (strcmp(k, "after") == 0 && a <= n) {
+            if (after)
+                after[a] = strtoll(v, NULL, 10);
+            a++;
+        }
     }
-    free(out);
-    return 0;
+    svcmsg_free(&r);
+    return b == n + 1 && a == n + 1 ? 0 : fail(UNAVAILABLE);
 }
 
 int
-person_svc_enable_2fa(uint32_t person_id, uint8_t mode, const char *secret,
-                      const char *const *codes, int n)
+person_svc_perms(uint32_t person_id, uint32_t set, uint32_t clear, const char *reason,
+                 uint32_t *before, uint32_t *after)
 {
-    char js[1024], hdr[64], *out = NULL;
-    size_t len = 0;
-    int ret;
+    svcmsg_t m = of_person(person_id);
 
-    if (!plain_token(secret)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    len += snprintf(js + len, sizeof(js) - len,
-                    "{\"totp_2fa_secret\":\"%s\",\"bbs_backup_codes\":[", secret);
-    for (int i = 0; i < n && len < sizeof(js); i++) {
-        if (!plain_token(codes[i]))
-            continue;
-        len += snprintf(js + len, sizeof(js) - len, "%s{\"code\":\"%s\"}",
-                        js[len - 1] == '[' ? "" : ",", codes[i]);
-    }
-    if (len < sizeof(js))
-        len += snprintf(js + len, sizeof(js) - len, "]}");
-    if (len >= sizeof(js)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "SET_2FA %u %d %zu\n", person_id, mode, len);
-    ret = send_twice(hdr, js, len, &out);
-    explicit_bzero(js, sizeof(js));
-    free(out);
-    return ret < 0 ? -1 : 0;
+    svcmsg_add_int(&m, "set", set);
+    svcmsg_add_int(&m, "clear", clear);
+    add_request_id(&m);
+    add_str(&m, "reason", reason);
+    return call_bits("PERMS", &m, before, after);
 }
 
-int
-person_svc_verify_2fa(uint32_t person_id, const char *code)
-{
-    char hdr[64], *out = NULL;
-    int ret;
-
-    snprintf(hdr, sizeof(hdr), "VERIFY_2FA %u %zu\n", person_id, strlen(code));
-    ret = call(hdr, code, strlen(code), &out);
-    free(out);
-    return ret < 0 ? -1 : 0;
-}
-
-// Setting and clearing twice does no harm: asked again if no answer came.
 int
 person_svc_change_role(uint32_t person_id, uint32_t set, uint32_t clear, uint32_t *after)
 {
-    char hdr[64], *out = NULL;
-    unsigned long long b = 0, a = 0;
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "SET_ROLE %u %u %u\n", person_id, set, clear);
-    if (send_twice(hdr, NULL, 0, &out) < 0)
-        return -1;
-    if (sscanf(out, "%llu %llu", &b, &a) != 2) {
-        free(out);
-        strlcpy(last_error, "bbs_person_unavailable", sizeof(last_error));
-        return -1;
-    }
-    free(out);
-    if (after)
-        *after = (uint32_t)a;
-    return 0;
+    svcmsg_add_int(&m, "set", set);
+    svcmsg_add_int(&m, "clear", clear);
+    return call_bits("SET_ROLE", &m, NULL, after);
 }
 
-// Asked again once if no answer came: setting it twice does no harm.
+// Setting it twice does no harm.
 int
-person_svc_set_2fa(uint32_t person_id, uint8_t mode)
+person_svc_set_registration(uint32_t person_id, const person_registration_t *r,
+                            const char *reason, uint32_t *level_after)
 {
-    char hdr[48], *out = NULL;
-    int ret = -1;
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "SET_2FA %u %d\n", person_id, mode);
-    for (int try = 0; try < 2 && ret < 0; try++) {
-        ret = call(hdr, NULL, 0, &out);
-        if (ret < 0 && strcmp(last_error, "bbs_person_unavailable") != 0)
-            break;
+    svcmsg_add_int(&m, "set", r->perm_set);
+    svcmsg_add_int(&m, "clear", r->perm_clear);
+    if (r->set & PERSON_REG_EMAIL) {
+        add_str(&m, "email", r->email);
+        svcmsg_add_int(&m, "bbs_email_verified",
+                       !!(r->set & PERSON_REG_EMAIL_VERIFIED));
     }
-    free(out);
-    return ret < 0 ? -1 : 0;
+    if (r->set & PERSON_REG_JUSTIFY)
+        add_str(&m, "bbs_justify", r->justify);
+    if (r->set & PERSON_REG_REALNAME)
+        add_str(&m, "bbs_realname", r->realname);
+    if (r->set & PERSON_REG_ADDRESS)
+        add_str(&m, "bbs_address", r->address);
+    if (r->set & PERSON_REG_CAREER)
+        add_str(&m, "bbs_career", r->career);
+    if (r->set & PERSON_REG_UA_VERSION)
+        svcmsg_add_int(&m, "bbs_ua_version", r->ua_version);
+    add_str(&m, "reason", reason);
+    return call_bits("SET_REGISTRATION", &m, NULL, level_after);
 }
 
+// Asked again once if no answer came (chess results may count twice), but
+// not for bought mailboxes, which must not.
 int
-person_svc_set_money(uint32_t person_id, int64_t balance, const char *reason)
+person_svc_set_settings(uint32_t person_id, const person_settings_t *s)
 {
-    char cmd[96];
+    static const char *const five[] = { "bbs_five_win", "bbs_five_lose", "bbs_five_tie" };
+    static const char *const chc[] = { "bbs_chc_win", "bbs_chc_lose", "bbs_chc_tie" };
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(cmd, sizeof(cmd), "SET_MONEY %u %lld", person_id, (long long)balance);
-    return money_call(cmd, reason ? reason : "", NULL, NULL);
+    svcmsg_add_int(&m, "bbs_uflag_set", s->uflag_set);
+    svcmsg_add_int(&m, "bbs_uflag_clear", s->uflag_clear);
+    svcmsg_add_int(&m, "bbs_exmailbox", s->exmailbox);
+    for (int i = 0; i < 3; i++) {
+        svcmsg_add_int(&m, five[i], s->five[i]);
+        svcmsg_add_int(&m, chc[i], s->chc[i]);
+    }
+    if (s->set & PERSON_ST_NICKNAME)
+        add_str(&m, "display_name", s->nickname);
+    if (s->set & PERSON_ST_MYANGEL)
+        add_str(&m, "bbs_myangel", s->myangel);
+    if (s->set & PERSON_ST_SHOW_NSFW)
+        svcmsg_add_int(&m, "show_nsfw", s->show_nsfw);
+    if (s->set & PERSON_ST_LOGINVIEW)
+        svcmsg_add_int(&m, "bbs_loginview", s->loginview);
+    if (s->set & PERSON_ST_SIGNATURE)
+        svcmsg_add_int(&m, "bbs_signature", s->signature);
+    if (s->set & PERSON_ST_COMMENT_THEME)
+        svcmsg_add_int(&m, "bbs_comment_theme", s->comment_theme);
+    if (s->set & PERSON_ST_PAGER)
+        svcmsg_add_int(&m, "bbs_pager", s->pager);
+    if (s->set & PERSON_ST_INVISIBLE)
+        svcmsg_add_int(&m, "bbs_invisible", s->invisible);
+    if (s->set & PERSON_ST_TIMESETANGEL)
+        svcmsg_add_int(&m, "bbs_timesetangel", s->timesetangel);
+    if (s->set & PERSON_ST_TIMEPLAYANGEL)
+        svcmsg_add_int(&m, "bbs_timeplayangel", s->timeplayangel);
+    if (s->set & PERSON_ST_ELO)
+        svcmsg_add_int(&m, "bbs_chess_elo_rating", s->chess_elo_rating);
+    return s->exmailbox ? call("SET_SETTINGS", &m, NULL) :
+        call_twice("SET_SETTINGS", &m, NULL);
 }
 
-static int64_t
-json_int(const char *json, const char *key)
-{
-    const char *v = json_field(json, key);
-    return v ? strtoll(v, NULL, 10) : 0;
-}
-
-// The counters in a reply (store.Counters) into u.
+// The counters in r (freed), named as those of accounts but for "bbs_".
 static void
-counters_into(const char *json, userec_t *u)
+take_counters(svcmsg_t *r, bof_bbs_counters_t *c)
 {
-    const char *v;
+    bof_bbs_account_t a;
+    size_t pos = 0;
+    const char *k, *v;
 
-    u->money = (int32_t)json_int(json, "money");
-    u->badpost = (uint8_t)json_int(json, "badpost");
-    u->vl_count = (uint16_t)json_int(json, "vl_count");
-    u->numposts = (uint32_t)json_int(json, "numposts");
-    u->numlogindays = (uint32_t)json_int(json, "numlogindays");
-    u->timeviolatelaw = time_to_time4(json_int(json, "timeviolatelaw"));
-    u->timeremovebadpost = time_to_time4(json_int(json, "timeremovebadpost"));
-    u->lastlogin = time_to_time4(json_int(json, "lastlogin"));
-    u->lastseen = time_to_time4(json_int(json, "lastseen"));
-    u->lasthost[0] = '\0';
-    if ((v = json_field(json, "lasthost")) && *v == '"')
-        snprintf(u->lasthost, sizeof(u->lasthost), "%.*s",
-                 (int)strcspn(v + 1, "\""), v + 1);
+    memset(&a, 0, sizeof(a));
+    while ((v = svcmsg_next(r, &pos, &k, NULL)))
+        for (size_t i = ACCOUNT_FIELDS; i-- > 0 &&
+             account_fields[i].off >= offsetof(bof_bbs_account_t, bbs_counters);)
+            if (strcmp(account_fields[i].key + strlen("bbs_"), k) == 0)
+                set_field(&a, &account_fields[i], v);
+    *c = a.bbs_counters;
+    c->money_before = svcmsg_get_int(r, "money_before", c->money);
+    svcmsg_free(r);
 }
 
 int
-person_svc_counters(uint32_t person_id, userec_t *u)
+person_svc_counters(uint32_t person_id, bof_bbs_counters_t *c)
 {
-    char hdr[48], *out = NULL;
+    svcmsg_t m = of_person(person_id), r;
 
-    snprintf(hdr, sizeof(hdr), "COUNTERS %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
+    if (call("COUNTERS", &m, &r) < 0)
         return -1;
-    counters_into(out, u);
-    free(out);
+    take_counters(&r, c);
     return 0;
 }
 
 int
 person_svc_adjust(uint32_t person_id, const person_adjust_t *a, const char *reason,
-                  userec_t *u, int64_t *money_before)
+                  bof_bbs_counters_t *c)
 {
-    static unsigned int seq;
-    char js[1024], hdr[128], rid[48], *payload, *out = NULL;
-    size_t n = 0, rlen = strlen(reason ? reason : "");
-    int ret = -1;
+    svcmsg_t m = of_person(person_id), r;
+    bof_bbs_counters_t unused;
 
-#define ADD(...) n += snprintf(js + n, sizeof(js) - n, __VA_ARGS__)
-    ADD("{\"money\":%lld,\"clamp\":%s,\"badpost\":%d,\"vl_count\":%d,"
-        "\"numposts\":%lld,\"numlogindays\":%lld,\"set\":{\"_\":0",
-        (long long)a->money, a->clamp ? "true" : "false", a->badpost,
-        a->vl_count, (long long)a->numposts, (long long)a->numlogindays);
+    svcmsg_add_int(&m, "money", a->money);
+    svcmsg_add_int(&m, "clamp", !!a->clamp);
+    svcmsg_add_int(&m, "badpost", a->badpost);
+    svcmsg_add_int(&m, "vl_count", a->vl_count);
+    svcmsg_add_int(&m, "numposts", a->numposts);
+    svcmsg_add_int(&m, "numlogindays", a->numlogindays);
     if (a->set & PERSON_SET_MONEY)
-        ADD(",\"money\":%lld", (long long)a->money_v);
+        svcmsg_add_int(&m, "set_money", a->money_v);
     if (a->set & PERSON_SET_BADPOST)
-        ADD(",\"badpost\":%d", a->badpost_v);
+        svcmsg_add_int(&m, "set_badpost", a->badpost_v);
     if (a->set & PERSON_SET_VL_COUNT)
-        ADD(",\"vl_count\":%d", a->vl_count_v);
+        svcmsg_add_int(&m, "set_vl_count", a->vl_count_v);
     if (a->set & PERSON_SET_NUMPOSTS)
-        ADD(",\"numposts\":%lld", (long long)a->numposts_v);
+        svcmsg_add_int(&m, "set_numposts", a->numposts_v);
     if (a->set & PERSON_SET_NUMLOGINDAYS)
-        ADD(",\"numlogindays\":%lld", (long long)a->numlogindays_v);
+        svcmsg_add_int(&m, "set_numlogindays", a->numlogindays_v);
     if (a->set & PERSON_SET_TIMEVIOLATELAW)
-        ADD(",\"timeviolatelaw\":%lld", (long long)a->timeviolatelaw);
+        svcmsg_add_int(&m, "set_timeviolatelaw", a->timeviolatelaw);
     if (a->set & PERSON_SET_TIMEREMOVEBADPOST)
-        ADD(",\"timeremovebadpost\":%lld", (long long)a->timeremovebadpost);
+        svcmsg_add_int(&m, "set_timeremovebadpost", a->timeremovebadpost);
     if (a->set & PERSON_SET_LASTLOGIN)
-        ADD(",\"lastlogin\":%lld", (long long)a->lastlogin);
+        svcmsg_add_int(&m, "set_lastlogin", a->lastlogin);
     if (a->set & PERSON_SET_LASTSEEN)
-        ADD(",\"lastseen\":%lld", (long long)a->lastseen);
-    // An IP or host name: nothing to escape, or it is left out.
-    if ((a->set & PERSON_SET_LASTHOST) && a->lasthost &&
-        !strpbrk(a->lasthost, "\"\\\r\n"))
-        ADD(",\"lasthost\":\"%s\"", a->lasthost);
-    ADD("}}");
-#undef ADD
-    if (n >= sizeof(js)) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
+        svcmsg_add_int(&m, "set_lastseen", a->lastseen);
+    if ((a->set & PERSON_SET_LASTHOST) && a->lasthost)
+        svcmsg_add_str(&m, "set_lasthost", a->lasthost);
+    add_request_id(&m);
+    add_str(&m, "reason", reason);
+    if (call_twice("ADJUST", &m, &r) < 0)
         return -1;
-    }
-    payload = malloc(n + 1 + rlen);
-    if (!payload)
-        return -1;
-    memcpy(payload, js, n);
-    payload[n] = '\0';
-    memcpy(payload + n + 1, reason ? reason : "", rlen);
-
-    snprintf(rid, sizeof(rid), "a%d.%ld.%u", (int)getpid(), (long)time(NULL), ++seq);
-    snprintf(hdr, sizeof(hdr), "ADJUST %u %s %zu\n", person_id, rid, n + 1 + rlen);
-    // Asked again once with the same request_id if no answer came.
-    for (int try = 0; try < 2 && ret < 0; try++) {
-        ret = call(hdr, payload, n + 1 + rlen, &out);
-        if (ret < 0 && strcmp(last_error, "bbs_person_unavailable") != 0)
-            break;
-    }
-    free(payload);
-    if (ret < 0)
-        return -1;
-    if (u)
-        counters_into(out, u);
-    if (money_before)
-        *money_before = json_field(out, "money_before") ?
-                        json_int(out, "money_before") : json_int(out, "money");
-    free(out);
+    take_counters(&r, c ? c : &unused);
     return 0;
 }
 
-int
-person_svc_blocks(uint32_t person_id, char names[][IDLEN + 1], int max)
+// --------------------------------------------------------------------------
+// Registration forms
+
+static void
+add_text(svcmsg_t *m, const char *key, const char *value)
 {
-    char hdr[64], *out = NULL;
-    int n = 0;
+    char utf8[1024];
 
-    if (!person_id)
-        return 0;
-    snprintf(hdr, sizeof(hdr), "BLOCKS %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0)
-        return -1;
-    const char *p = out;
-    while (p && n < max) {
-        const char *k = strstr(p, "\"name\":\"");
-        if (!k)
-            break;
-        k += 8;
-        const char *q = strchr(k, '"');
-        if (!q)
-            break;
-        size_t len = (size_t)(q - k);
-        if (len > 0 && len <= IDLEN) {
-            memcpy(names[n], k, len);
-            names[n][len] = '\0';
-            n++;
-        }
-        p = q + 1;
-    }
-    free(out);
-    return n;
-}
-
-int
-person_svc_block(uint32_t person_id, uint32_t target_id, int block)
-{
-    char hdr[64];
-
-    if (!person_id || !target_id) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    snprintf(hdr, sizeof(hdr), "BLOCK %u %u %d\n",
-             person_id, target_id, block ? 1 : 0);
-    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
-}
-
-int
-person_svc_ping(void)
-{
-    return call("PING\n", NULL, 0, NULL) < 0 ? -1 : 0;
-}
-
-static size_t
-append_json_str(char *dst, size_t cap, size_t pos, const char *src)
-{
-    char utf8[512];
-    const char *s = src ? src : "";
-    size_t slen = strlen(s);
-    if (slen > 120)
-        slen = 120;
-    STORAGE_TO_SERVICE_N(s, slen, utf8, sizeof(utf8));
-    if (pos + 2 < cap)
-        dst[pos++] = '"';
-    for (const unsigned char *p = (const unsigned char *)utf8; *p && pos + 6 < cap; p++) {
-        if (*p == '"' || *p == '\\') {
-            dst[pos++] = '\\';
-            dst[pos++] = (char)*p;
-        } else if (*p < 0x20) {
-            pos += (size_t)snprintf(dst + pos, cap - pos, "\\u%04x", *p);
-        } else {
-            dst[pos++] = (char)*p;
-        }
-    }
-    if (pos + 2 < cap)
-        dst[pos++] = '"';
-    dst[pos] = '\0';
-    return pos;
+    MB_TO_SERVICE(value ? value : "", utf8, sizeof(utf8));
+    svcmsg_add_str(m, key, utf8);
 }
 
 int
 person_svc_regform_submit(uint32_t person_id, const char *realname,
                           const char *career, const char *address,
-                          const char *email, const char *lasthost,
-                          int living_in_tw)
+                          const char *email, const char *lasthost)
 {
-    char hdr[64], payload[2048];
-    size_t pos = 0;
+    svcmsg_t m;
 
-    if (!person_id) {
-        strlcpy(last_error, "invalid_body_field", sizeof(last_error));
-        return -1;
-    }
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, "{\"bbs_realname\":");
-    pos = append_json_str(payload, sizeof(payload), pos, realname);
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_career\":");
-    pos = append_json_str(payload, sizeof(payload), pos, career);
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_address\":");
-    pos = append_json_str(payload, sizeof(payload), pos, address);
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_email\":");
-    pos = append_json_str(payload, sizeof(payload), pos, email);
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos, ",\"bbs_lasthost\":");
-    pos = append_json_str(payload, sizeof(payload), pos, lasthost);
-    pos += (size_t)snprintf(payload + pos, sizeof(payload) - pos,
-                            ",\"bbs_is_living_in_tw\":%s}",
-                            living_in_tw ? "true" : "false");
-    snprintf(hdr, sizeof(hdr), "REGFORM_SUBMIT %u %zu\n", person_id, pos);
-    return call(hdr, payload, pos, NULL) < 0 ? -1 : 0;
+    if (!person_id)
+        return fail("invalid_body_field");
+    m = of_person(person_id);
+    add_text(&m, "bbs_realname", realname);
+    add_text(&m, "bbs_career", career);
+    add_text(&m, "bbs_address", address);
+    add_text(&m, "bbs_email", email);
+    add_text(&m, "bbs_lasthost", lasthost);
+    return call("REGFORM_SUBMIT", &m, NULL);
 }
 
 int
 person_svc_regform_count(void)
 {
-    char *out = NULL;
-    int n;
+    svcmsg_t m = { 0 }, r;
 
-    if (call("REGFORM_COUNT\n", NULL, 0, &out) < 0)
+    if (call("REGFORM_COUNT", &m, &r) < 0)
         return -1;
-    n = atoi(out);
-    free(out);
+    int n = (int)svcmsg_get_int(&r, "count", 0);
+    svcmsg_free(&r);
     return n;
+}
+
+static void
+get_text(const svcmsg_t *r, const char *key, char *dst, size_t dstsz)
+{
+    const char *v = svcmsg_get(r, key, NULL);
+
+    dst[0] = '\0';
+    if (v)
+        SERVICE_TO_MB(v, dst, dstsz);
+}
+
+// The latest form of a person into out (may be NULL). Returns 1, 0 if none
+// (or it is not pending, with pending_only), or -1.
+static int
+get_regform(uint32_t person_id, person_regform_t *out, int pending_only)
+{
+    svcmsg_t m, r;
+    const char *status;
+
+    if (out)
+        memset(out, 0, sizeof(*out));
+    if (!person_id)
+        return 0;
+    m = of_person(person_id);
+    if (call("REGFORM_GET", &m, &r) < 0)
+        return strcmp(last_error, "couldnt_find_registration_application") ? -1 : 0;
+    status = svcmsg_get(&r, "status", NULL);
+    int ok = !pending_only || (status && strcmp(status, "pending") == 0);
+    if (ok && out) {
+        out->app_id = (uint32_t)svcmsg_get_int(&r, "id", 0);
+        out->person_id = (uint32_t)svcmsg_get_int(&r, "person_id", 0);
+        get_text(&r, "bbs_realname", out->realname, sizeof(out->realname));
+        get_text(&r, "bbs_career", out->career, sizeof(out->career));
+        get_text(&r, "bbs_address", out->address, sizeof(out->address));
+        get_text(&r, "bbs_email", out->email, sizeof(out->email));
+        get_text(&r, "bbs_lasthost", out->lasthost, sizeof(out->lasthost));
+    }
+    svcmsg_free(&r);
+    return ok;
 }
 
 int
 person_svc_regform_pending(uint32_t person_id)
 {
-    char hdr[64], *out = NULL;
-    int pending;
-
-    if (!person_id)
-        return 0;
-    snprintf(hdr, sizeof(hdr), "REGFORM_GET %u\n", person_id);
-    if (call(hdr, NULL, 0, &out) < 0) {
-        if (strcmp(last_error, "couldnt_find_registration_application") == 0)
-            return 0;
-        return -1;
-    }
-    pending = (strstr(out, "\"status\":\"pending\"") != NULL);
-    free(out);
-    return pending;
-}
-
-static void
-json_copy_str(const char *json, const char *key, char *dst, size_t dstsz)
-{
-    char pat[64], utf8[512];
-    size_t klen, i = 0;
-
-    if (!dst || dstsz == 0)
-        return;
-    dst[0] = '\0';
-    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
-    const char *p = strstr(json, pat);
-    if (!p)
-        return;
-    p += strlen(pat);
-    while (*p && *p != '"' && i + 1 < sizeof(utf8)) {
-        unsigned int c;
-        // Go writes <, > and & so.
-        if (p[0] == '\\' && p[1] == 'u' && sscanf(p + 2, "%4x", &c) == 1) {
-            utf8[i++] = c >= ' ' && c < 0x7f ? (char)c : ' ';
-            p += strnlen(p, 6);
-        } else if (*p == '\\' && p[1]) {
-            p++;
-            utf8[i++] = *p++;
-        } else {
-            utf8[i++] = *p++;
-        }
-    }
-    utf8[i] = '\0';
-    klen = i;
-#if defined(MB_IS_UTF8) && MB_IS_UTF8
-    (void)klen;
-    strlcpy(dst, utf8, dstsz);
-#else
-    utf8_to_big5_n(utf8, klen, dst, dstsz);
-#endif
-}
-
-static uint32_t
-json_get_u32(const char *json, const char *key)
-{
-    char pat[64];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
-    const char *p = strstr(json, pat);
-    if (!p)
-        return 0;
-    return (uint32_t)strtoul(p + strlen(pat), NULL, 10);
-}
-
-static int
-regform_get_internal(uint32_t person_id, person_regform_t *out, int pending_only)
-{
-    char hdr[64], *buf = NULL;
-    int ok;
-
-    if (out)
-        memset(out, 0, sizeof(*out));
-    if (!person_id || !out)
-        return 0;
-    snprintf(hdr, sizeof(hdr), "REGFORM_GET %u\n", person_id);
-    if (call(hdr, NULL, 0, &buf) < 0) {
-        if (strcmp(last_error, "couldnt_find_registration_application") == 0)
-            return 0;
-        return -1;
-    }
-    ok = pending_only ? (strstr(buf, "\"status\":\"pending\"") != NULL) : 1;
-    if (ok) {
-        out->app_id = json_get_u32(buf, "id");
-        out->person_id = json_get_u32(buf, "person_id");
-        json_copy_str(buf, "bbs_realname", out->realname, sizeof(out->realname));
-        json_copy_str(buf, "bbs_career", out->career, sizeof(out->career));
-        json_copy_str(buf, "bbs_address", out->address, sizeof(out->address));
-        json_copy_str(buf, "bbs_email", out->email, sizeof(out->email));
-        json_copy_str(buf, "bbs_lasthost", out->lasthost, sizeof(out->lasthost));
-    }
-    free(buf);
-    return ok;
+    return get_regform(person_id, NULL, 1);
 }
 
 int
 person_svc_regform_get(uint32_t person_id, person_regform_t *out)
 {
-    return regform_get_internal(person_id, out, 1);
+    return get_regform(person_id, out, 1);
 }
 
 int
 person_svc_regform_get_any(uint32_t person_id, person_regform_t *out)
 {
-    return regform_get_internal(person_id, out, 0);
+    return get_regform(person_id, out, 0);
 }
 
 int
 person_svc_regform_delete(uint32_t person_id, uint32_t admin_id)
 {
-    char hdr[64];
+    svcmsg_t m = of_person(person_id);
 
-    snprintf(hdr, sizeof(hdr), "REGFORM_DELETE %u %u\n", person_id, admin_id);
-    return call(hdr, NULL, 0, NULL) < 0 ? -1 : 0;
+    svcmsg_add_int(&m, "admin_id", admin_id);
+    return call("REGFORM_DELETE", &m, NULL);
 }
 
 int
-person_svc_regform_list_ids(char userids[][IDLEN + 1], int max)
+person_svc_regform_list_ids(char userids[][BOF_PERSON_NAME_SIZE], int max)
 {
-    char hdr[64], *buf = NULL;
-    int n = 0;
+    svcmsg_t m = { 0 }, r;
 
     if (max <= 0 || !userids)
         return 0;
-    if (max > 100)
-        max = 100;
-    snprintf(hdr, sizeof(hdr), "REGFORM_LIST 1 %d\n", max);
-    if (call(hdr, NULL, 0, &buf) < 0)
-        return -1;
-    const char *p = buf;
-    while (p && n < max) {
-        const char *k = strstr(p, "\"username\":\"");
-        if (!k)
-            break;
-        k += 12;
-        const char *q = strchr(k, '"');
-        if (!q)
-            break;
-        size_t len = (size_t)(q - k);
-        if (len > 0 && len <= IDLEN) {
-            memcpy(userids[n], k, len);
-            userids[n][len] = '\0';
-            n++;
-        }
-        p = q + 1;
-    }
-    free(buf);
-    return n;
+    svcmsg_add_int(&m, "unread_only", 1);
+    svcmsg_add_int(&m, "limit", MIN(max, 100));
+    return call("REGFORM_LIST", &m, &r) < 0 ? -1 :
+        take_names(&r, "username", userids, max);
 }
 
 void

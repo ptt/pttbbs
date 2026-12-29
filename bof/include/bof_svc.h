@@ -1,5 +1,5 @@
 /*
- * bofsvc.h - the client of bof.svc (bof/server), which does what takes
+ * bofsvc.h - the client of bof.svc (bof/service/bof), which does what takes
  * several steps (e.g. a post and its poll) once for mbbsd and the web.
  *
  * Texts are in the encoding of mbbsd. The calls return 0, or -1 and then
@@ -34,9 +34,6 @@ typedef struct bofsvc_petition_t {
     const char *target_user;    /* remove_bm, remove_group_lead */
     const char *description;    /* lines */
 } bofsvc_petition_t;
-
-/* Talks to bof.svc at path (NULL: the one of the site), e.g. in tests. */
-void bofsvc_set_socket(const char *path);
 
 const char *bofsvc_last_error(void);
 const char *bofsvc_last_message(void);
@@ -126,6 +123,21 @@ int bofsvc_remove_post(const char *user, const char *from,
 int bofsvc_remove_posts(const char *user, const char *from,
                         const char *community, const char *const *files, int n,
                         const char *reason, int *notified);
+
+/* Makes email, which the user proved to read, the contact email; accept: also
+ * accepts the account by it. Logs it, and mails the email before. */
+int bofsvc_set_contact_email(const char *user, const char *from,
+                             const char *email, int accept);
+
+/* Whether a new account may have value as field (bbs_realname, bbs_career,
+ * bbs_address); if not, bofsvc_last_message() says why. */
+int bofsvc_check_profile(const char *from, const char *field,
+                         const char *value);
+
+/* Makes the account a (its texts, password hashes, uflag and show_nsfw), whose
+ * email the person verified. *approved: see bof_bbs_create_account(). */
+int bofsvc_create_account(const char *from, const struct bof_bbs_account_t *a,
+                          int *person_id, int *approved);
 
 /* Approves or denies (with a reason) a registration form kept by person.svc,
  * and mails its person. */

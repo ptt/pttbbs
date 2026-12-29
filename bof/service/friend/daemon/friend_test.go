@@ -10,16 +10,65 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"bof/service/friend/storage"
 )
+
+const testAllowed = "allowed_users"
+
+// testLists are files in a directory, as a BBS may have them.
+type testLists string
+
+func (l testLists) person(user string, list PersonList) string {
+	name := map[PersonList]string{Friends: "overrides", Blocked: "reject", LoginAlerts: "alohaed"}[list]
+	return filepath.Join(string(l), "home", user[:1], user, name)
+}
+
+func (l testLists) board(name string) string {
+	return filepath.Join(string(l), "boards", name[:1], name, testAllowed)
+}
+
+func testVersion(path string) Version {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return Version{}
+	}
+	return Version{fi.ModTime(), fi.Size(), true}
+}
+
+func testRead(path string) ([]byte, error) {
+	text, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return text, err
+}
+
+func (l testLists) AllowedUsers(name string) ([]byte, Version, error) {
+	v := l.AllowedUsersVersion(name)
+	text, err := testRead(l.board(name))
+	return text, v, err
+}
+
+func (l testLists) AllowedUsersVersion(name string) Version { return testVersion(l.board(name)) }
+
+func (l testLists) CommunitiesWithAllowedUsers() (names []string) {
+	files, _ := filepath.Glob(filepath.Join(string(l), "boards", "*", "*", testAllowed))
+	for _, f := range files {
+		names = append(names, filepath.Base(filepath.Dir(f)))
+	}
+	return names
+}
+
+func (l testLists) PersonList(user string, list PersonList) ([]byte, error) {
+	return testRead(l.person(user, list))
+}
+
+func (l testLists) PersonListVersion(user string, list PersonList) Version {
+	return testVersion(l.person(user, list))
+}
 
 func writeUserListFile(t *testing.T, bbsHome, userID, filename, content string) {
 	t.Helper()
-	p, err := storage.GetHomeFile(bbsHome, userID, filename)
-	if err != nil {
-		t.Fatalf("GetHomeFile failed: %v", err)
-	}
+	p := filepath.Join(bbsHome, "home", userID[:1], userID, filename)
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
@@ -42,11 +91,10 @@ func TestFriendOnlineGraphAndSlotEviction(t *testing.T) {
 	// Bob friends Alice
 	writeUserListFile(t, tempDir, "bob", "overrides", "alice\n")
 
-	svc, err := NewService("")
+	svc, err := NewService(Config{Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
-	svc.bbsHome = tempDir
 
 	// 1. Alice (uid=10, pid=1001, sid=5) syncs friends while Bob & Eve are offline
 	resp := svc.HandleFriendSync("alice", 10, 1001, 5)
@@ -173,18 +221,18 @@ func TestHBFLHiddenBoardFriends(t *testing.T) {
 	for i := 1; i <= 600; i++ {
 		secretLines = append(secretLines, fmt.Sprintf("member%03d comment %d", i, i))
 	}
-	secretVisablePath := filepath.Join(secretDir, "visable")
-	if err := os.WriteFile(secretVisablePath, []byte(strings.Join(secretLines, "\n")+"\n"), 0644); err != nil {
+	secretVisiblePath := filepath.Join(secretDir, testAllowed)
+	if err := os.WriteFile(secretVisiblePath, []byte(strings.Join(secretLines, "\n")+"\n"), 0644); err != nil {
 		t.Fatalf("Failed to write Secret visable: %v", err)
 	}
 
 	// Write member500 and member600 to boards/V/VIP/visable
-	vipVisablePath := filepath.Join(vipDir, "visable")
-	if err := os.WriteFile(vipVisablePath, []byte("member500\nmember600\n"), 0644); err != nil {
+	vipVisiblePath := filepath.Join(vipDir, testAllowed)
+	if err := os.WriteFile(vipVisiblePath, []byte("member500\nmember600\n"), 0644); err != nil {
 		t.Fatalf("Failed to write VIP visable: %v", err)
 	}
 
-	svc, err := NewService(tempDir)
+	svc, err := NewService(Config{BBSHome: tempDir, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
@@ -221,11 +269,11 @@ func TestHBFLHiddenBoardFriends(t *testing.T) {
 	}
 
 	// Modify boards/V/VIP/visable to remove member500 and add member001 (with updated mtime/size)
-	if err := os.WriteFile(vipVisablePath, []byte("member001\nmember600\nnewmember\n"), 0644); err != nil {
+	if err := os.WriteFile(vipVisiblePath, []byte("member001\nmember600\nnewmember\n"), 0644); err != nil {
 		t.Fatalf("Failed to update VIP visable: %v", err)
 	}
 	futureTime := time.Now().Add(5 * time.Second)
-	_ = os.Chtimes(vipVisablePath, futureTime, futureTime)
+	_ = os.Chtimes(vipVisiblePath, futureTime, futureTime)
 
 	// Query member500 again: mtime change should automatically update reverse index and bump generation
 	uRespAfter := svc.HandleHBFLUser(0, "member500")
@@ -252,7 +300,7 @@ func TestAlohaCooldownAndCache(t *testing.T) {
 
 	writeUserListFile(t, tempDir, "watcher", "alohaed", "flapper\n")
 
-	svc, err := NewService(tempDir)
+	svc, err := NewService(Config{BBSHome: tempDir, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
@@ -295,11 +343,10 @@ func TestSuperFriendNormalizationAndBackwardCompat(t *testing.T) {
 	writeUserListFile(t, tempDir, "alice", "overrides", "bob super friend\n")
 	writeUserListFile(t, tempDir, "alice", "reject", "bob super friend\n")
 
-	svc, err := NewService("")
+	svc, err := NewService(Config{Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
-	svc.bbsHome = tempDir
 
 	svc.HandleFriendSync("alice", 10, 1001, 5)
 	svc.HandleFriendSync("bob", 20, 1002, 12)
@@ -353,7 +400,7 @@ func TestUppercaseHomeAndAlohaAndPriorityTruncation(t *testing.T) {
 		t.Fatalf("Failed to write aloha: %v", err)
 	}
 
-	svc, err := NewService(tempDir)
+	svc, err := NewService(Config{BBSHome: tempDir, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}
@@ -393,12 +440,12 @@ func TestHBFLSkipsWhenPersonSHMNotReady(t *testing.T) {
 		if err := os.MkdirAll(p, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(p, "visable"), []byte(b.content), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(p, testAllowed), []byte(b.content), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	svc, err := NewService(tempDir)
+	svc, err := NewService(Config{BBSHome: tempDir, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
 	}

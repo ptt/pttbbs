@@ -2,7 +2,7 @@ SRCROOT=	../..
 include $(SRCROOT)/pttbbs.mk
 
 SRCS:=	cpuload.c proctitle.c strlcat.c strlcpy.c memusage.c
-LIB:=	libosdep$(LIBSUFFIX).a
+LIB:=	libosdep.a
 OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 
 .PHONY: all clean install
@@ -15,6 +15,6 @@ $(LIB): $(OBJS)
 install:
 
 clean:
-	rm -rf $(CLEANOBJS) libosdep.a libosdep-utf8.a
+	rm -rf $(CLEANOBJS) libosdep.a
 
 -include $(DEPFILES)

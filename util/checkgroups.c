@@ -218,8 +218,7 @@ static int
 lost_group(const bof_actor_t *sys)
 {
     boardheader_t bh = { 0 };
-    bof_create_community_t req = { .bbs_header = &bh };
-    bof_create_community_response_t res = { 0 };
+    int made = 0;
     char path[PATHLEN];
     bof_error_t err;
     int bid = getbnum(LOST_GROUP);
@@ -249,16 +248,16 @@ lost_group(const bof_actor_t *sys)
         perror(path);
         return 0;
     }
-    if ((err = bof_create_community(sys, &req, &res)) != BOF_OK) {
+    if ((err = bof_create_board_header(sys, 0, &bh, &made)) != BOF_OK) {
         fprintf(stderr, "Cannot make %s: %s\n", LOST_GROUP,
                 bof_error_name(err));
         return 0;
     }
     snprintf(path, sizeof(path), "board:%s", bh.brdname);
     gem_root_create(path);
-    printf("made %s (bid %d) in %s\n", LOST_GROUP, res.bbs_board_id,
+    printf("made %s (bid %d) in %s\n", LOST_GROUP, made,
            getbcache(bh.gid)->brdname);
-    return res.bbs_board_id;
+    return made;
 }
 
 // Applies the fixes found by check(), each checked again on the live board.
@@ -274,7 +273,6 @@ fix(void)
         return -1;
     for (bid = 2; bid <= nbrd; bid++) {
         boardheader_t bh;
-        bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = &bh };
         bof_error_t err;
         int changed = 0;
 
@@ -295,7 +293,7 @@ fix(void)
         }
         if (!changed)
             continue;
-        if ((err = bof_edit_community(&sys, &req)) != BOF_OK) {
+        if ((err = bof_edit_board_header(&sys, bid, &bh)) != BOF_OK) {
             fprintf(stderr, "%s: %s\n", bh.brdname, bof_error_name(err));
             failed++;
         } else {
@@ -355,7 +353,6 @@ delete_empty_lost_groups(void)
         char bname[BRDNAME_SIZE];
         bof_remove_community_t rm = { .community = bname, .removed = 1 };
         bof_remove_community_response_t res;
-        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
         bof_error_t err;
 
         if (bid == lost || get_boardheader(&bh, bid) <= 0)
@@ -374,7 +371,7 @@ delete_empty_lost_groups(void)
         bof_bbs_remove_community_links(&sys, bid, NULL);
         memset(&bh, 0, sizeof(bh));
         snprintf(bh.desc, sizeof(bh.desc), "%s deleted by checkgroups", bname);
-        if ((err = bof_edit_community(&sys, &ed)) != BOF_OK) {
+        if ((err = bof_edit_board_header(&sys, bid, &bh)) != BOF_OK) {
             fprintf(stderr, "%s: %s\n", bname, bof_error_name(err));
             failed++;
         } else {

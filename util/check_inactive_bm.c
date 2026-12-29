@@ -164,7 +164,7 @@ int main(void)
 		    bof_bbs_set_perms_t req = {
 			.person.bbs_local_user = bof_bbs_local_user(bmid, xuser.firstlogin),
 			.clear = PERM_BM, .reason = "check_inactive_bm" };
-		    bof_bbs_set_perms(NULL, &req, NULL);
+		    bbs_set_perms(NULL, &req, NULL);
 		}
 		j++;
 	    }
@@ -217,9 +217,7 @@ int main(void)
                     allbrd[i].brdname, old_bm, new_bm);
 
             // Through BoF: .BRD, the board cache, and the backend.
-            bof_edit_community_t ed = {
-                .bbs_board_id = i + 1, .bbs_header = &allbrd[i] };
-	    if (bof_edit_community(NULL, &ed) != BOF_OK) {
+	    if (bof_edit_board_header(NULL, i + 1, &allbrd[i]) != BOF_OK) {
 		printf("Update Board Failed: %s\n", allbrd[i].brdname);
 	    }
 	}
@@ -270,7 +268,7 @@ int main(void)
 	    .bbs_owner = sys.name, .bbs_creator = "",
 	    .bbs_file = lostdays <= INACTIVE_BM_LIMIT_DAYS ? OUTFILE : FIREFILE,
 	};
-	if (bof_create_private_message(&sys, &req, NULL) != BOF_OK)
+	if (bbs_create_private_message(&sys, &req, NULL) != BOF_OK)
 	    fprintf(stderr, "cannot mail %s\n", lostbms[i].bmname);
     }
     return 0;

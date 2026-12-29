@@ -4,78 +4,25 @@
 package storage
 
 import (
-	"os"
-	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
-func TestLoadAlohaTargets(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "aloha_storage_test_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
+func TestUserIDs(t *testing.T) {
+	// Descriptions in another encoding, after a space or right after the name.
+	text := "target1\ntarget2\nTARGET1\n" +
+		"alice        \xa7\xbc\xb7\xf0\xb7\xf0\n" +
+		"user12345678 \xc2\x85\xa4\x40\n" +
+		"bob\xa6\x6e\xa4\xcd\n\n"
+	got, err := UserIDs([]byte(text))
+	if want := []string{"target1", "target2", "alice", "user12345678", "bob"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("UserIDs = %q, %v; want %q", got, err, want)
 	}
-	defer os.RemoveAll(tempDir)
-
-	subID := "testuser"
-	alohaedFile, err := GetHomeFile(tempDir, subID, "alohaed")
-	if err != nil {
-		t.Fatalf("GetHomeFile failed: %v", err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(alohaedFile), 0755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
-
-	content := "target1\ntarget2\ntarget1\n"
-	if err := os.WriteFile(alohaedFile, []byte(content), 0644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-
-	targets, err := LoadAlohaTargets(tempDir, subID)
-	if err != nil {
-		t.Fatalf("LoadAlohaTargets failed: %v", err)
-	}
-
-	if len(targets) != 2 {
-		t.Errorf("Expected 2 unique targets, got %d", len(targets))
-	}
-}
-
-func TestLoadFriendListsBig5Descriptions(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "friend_big5_storage_test_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	subID := "TestUser"
-	overridesFile, err := GetHomeFile(tempDir, subID, "overrides")
-	if err != nil {
-		t.Fatalf("GetHomeFile failed: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(overridesFile), 0755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
-
-	// Simulate %-13s<Big5 description> entries including 12-char userid and Big5 bytes with 0x40..0x7E trailing bytes
-	var raw []byte
-	raw = append(raw, []byte("alice        ")...)
-	raw = append(raw, 0xa7, 0xbc, 0xb7, 0xf0, 0xb7, 0xf0, '\n') // Big5: 批踢踢
-	raw = append(raw, []byte("user12345678 ")...)
-	raw = append(raw, 0xc2, 0x85, 0xa4, 0x40, '\n') // Big5 bytes including 0xC2 0x85 and trailing 0x40 ('@')
-	raw = append(raw, []byte("bob")...)
-	raw = append(raw, 0xa6, 0x6e, 0xa4, 0xcd, '\n') // Legacy entry with Big5 directly after userid without space
-
-	if err := os.WriteFile(overridesFile, raw, 0644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-
-	friends, _, err := LoadFriendLists(tempDir, subID)
-	if err != nil {
-		t.Fatalf("LoadFriendLists failed: %v", err)
-	}
-	if len(friends) != 3 || friends[0] != "alice" || friends[1] != "user12345678" || friends[2] != "bob" {
-		t.Fatalf("Unexpected parsed friends from Big5 file: %v", friends)
+	// A line too long is an error, after what comes before it.
+	got, err = UserIDs([]byte("alice\n" + strings.Repeat("x", 1<<17)))
+	if err == nil || !slices.Equal(got, []string{"alice"}) {
+		t.Fatalf("UserIDs = %q, %v", got, err)
 	}
 }
 
@@ -92,14 +39,10 @@ func TestFirstLoginEntries(t *testing.T) {
 		}
 	}
 
-	dir := t.TempDir()
-	f, _ := GetHomeFile(dir, "owner", "overrides")
-	os.MkdirAll(filepath.Dir(f), 0755)
-	os.WriteFile(f, []byte("alice#100\nbob#200 friend\ncarol        #1234\n"), 0644)
 	AccountCheck = func(id string, fl uint32) bool { return id != "bob" }
 	defer func() { AccountCheck = nil }()
-	got, err := LoadUserIDListFile(dir, "owner", "overrides")
-	if err != nil || len(got) != 1 || got[0] != "alice" {
-		t.Errorf("LoadUserIDListFile = %v, %v; want [alice]", got, err)
+	got, err := ParseList([]byte("alice#100\nbob#200 friend\ncarol        #1234\n"))
+	if err != nil || len(got) != 1 || got[0] != (Entry{"alice", 100}) {
+		t.Errorf("ParseList = %v, %v; want alice", got, err)
 	}
 }

@@ -1,5 +1,5 @@
 /*
- * mailbox.h - the client of mailbox.svc (service/mailbox), which keeps the
+ * mailbox.h - the client of mailbox.svc (bof/service/mailbox), which keeps the
  * mailboxes with CONFIG_MAILBOX: the files of a mailbox (home/<c>/<id>/.DIR
  * and M.*) are its cache, which mailbox.svc alone writes.
  *
@@ -7,12 +7,16 @@
  * bof/include/bof.h), which calls these, also the mailbox_*() of whole
  * mailboxes as an account is removed, renamed or restored
  * (bof_bbs_purge_person() and friends).
- * See service/mailbox/README.md for the protocol, which is UTF-8: these
- * convert texts from and to the BBS encodings.
+ * See bof/service/mailbox/README.md for the protocol, which is UTF-8:
+ * header texts stay UTF-8, while raw mail content is converted between
+ * UTF-8 and the storage encoding.
  *
  * Calls return 0 (or a count) on success and -1 on failure;
  * mailbox_last_error() is then the error of mailbox.svc
  * ("couldnt_find_private_message", ...) or of the connection.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
  */
 
 #ifndef INCLUDE_MAILBOX_H
@@ -21,9 +25,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A mail, its texts in the memory encoding. */
+#include "bof.h"
+
+/* A mail, its header texts in UTF-8. */
 typedef struct mail_entry_t {
-    fileheader_t header;    /* as in .DIR, memory encoding */
+    bof_post_t header;
     uint64_t id;            /* private_message.id */
     uint64_t bytes;         /* size of the content */
     int64_t  published;
@@ -32,7 +38,7 @@ typedef struct mail_entry_t {
     char     creator[16];
     char     recipient[16];
     char     deleted_by[16];
-} PACKSTRUCT mail_entry_t;
+} mail_entry_t;
 
 /* Error codes of mailbox.svc that callers act on. */
 #define MAILBOX_ERR_NOT_FOUND  "couldnt_find_private_message"
@@ -47,17 +53,18 @@ void mailbox_set_socket(const char *path);
 const char *mailbox_last_error(void);
 int mailbox_last_error_is(const char *code);
 
-/* A new mail in mailbox (header: owner, title, filemode, multi) with
+/* A new mail in mailbox (header: creator_name, name, bbs_modes and
+ * bbs_money) with
  * content, or the content of the mail copy_file of copy_mailbox (content
  * NULL). creator and recipient may be NULL. The record is put in out. */
 int mailbox_create(const char *mailbox, const char *creator,
-                   const char *recipient, const fileheader_t *header,
+                   const char *recipient, const bof_post_t *header,
                    const void *content, size_t len, const char *copy_mailbox,
                    const char *copy_file, mail_entry_t *out);
 /* Changes the header (but its file name) and the content (unless NULL) of
  * a mail; the record in out. */
 int mailbox_edit(const char *mailbox, const char *filename,
-                 const fileheader_t *header, const void *content, size_t len,
+                 const bof_post_t *header, const void *content, size_t len,
                  mail_entry_t *out);
 /* Marks a mail (or all, filename "*") read (or unread). Returns how many
  * changed. */
@@ -71,8 +78,6 @@ int mailbox_delete(const char *mailbox, const char *by,
 /* Puts a mail of the trash back; the record in out. */
 int mailbox_restore(const char *mailbox, const char *filename,
                     mail_entry_t *out);
-/* Removes a mail of the trash for good. */
-int mailbox_purge(const char *mailbox, const char *filename);
 /* Lists up to limit mails of the mailbox (trash: of its trash) from
  * offset. Returns the number listed; *total (if given) counts all. */
 int mailbox_list(const char *mailbox, int trash, int unread_only, int offset,

@@ -1,6 +1,6 @@
 /*
- * pollsvc.h - the client of poll.svc (service/poll), which keeps the board
- * polls. See service/poll/daemon/server.go for the protocol.
+ * pollsvc.h - the client of poll.svc (bof/service/poll), which keeps the board
+ * polls. See bof/service/poll/daemon/server.go for the protocol.
  *
  * Strings are in the encoding of mbbsd (titles, options, IPs) or of the
  * files (bodies, comments: they may carry ANSI); the client converts them
@@ -9,7 +9,10 @@
  *
  * Calls return 0 (or a count) on success and -1 on failure;
  * pollsvc_last_error() is then the error of poll.svc ("already_voted", ...)
- * or of the connection ("bbs_poll_unavailable ...").
+ * or of the connection ("bbs_poll_unavailable").
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
  */
 
 #ifndef INCLUDE_POLLSVC_H
@@ -17,6 +20,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "bof.h"
 
 #define POLLSVC_ERR_NOT_FOUND     "couldnt_find_poll"
 #define POLLSVC_ERR_CLOSED        "poll_closed"
@@ -60,7 +65,7 @@ typedef struct pollsvc_comment_t {
 typedef struct pollsvc_poll_t {
     pollsvc_brief_t b;
     int32_t  community_id;
-    char     board[BRDNAME_SIZE];   /* its name when opened */
+    char     board[BOF_COMMUNITY_NAME_MAX];   /* its name when opened */
     uint64_t creator;
     uint8_t  closed_status;     /* 0 open, 1 closed */
     uint8_t  removed;

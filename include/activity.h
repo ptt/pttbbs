@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "pttstruct.h"
+#include "struct.h"
 
 // User activity hooks (common/bbs/activity.c). All decisions are made by an
 // external activity service (activity.svc), which owns all logic and state;

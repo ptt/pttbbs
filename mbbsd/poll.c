@@ -217,8 +217,8 @@ poll_svc_view(int64_t id, const char *bname)
 				   sizeof(log_reason))) < 0)
 	    goto done;
 	bof_modlog_t log;
-	bof_modlog_init(&log, "щ布");
-	bof_modlog_add(&log, "щ布", "%s (%d 布)", p.b.title, total);
+	bbs_modlog_init(&log, BOF_MODLOG_REMOVE_POLL);
+	bbs_modlog_add(&log, "щ布", "%s (%d 布)", p.b.title, total);
 	y = modlog_preview(y, bname, log_reason, &log) + 1;
 	getdata(y, 0, "叫Ω絋粄щ布 (Y/N) [N] ", genbuf, 4, LCECHO);
 	if (genbuf[0] != 'y')
@@ -557,7 +557,7 @@ poll_maintain(const char *bname)
                                        sizeof(log_reason))) < 0)
                 return FULLUPDATE;
             bof_modlog_t log;
-            bof_modlog_init(&log, "┮Τщ布 (%d )", (int)fhp->npolls);
+            bbs_modlog_init(&log, BOF_MODLOG_REMOVE_POLLS, (int)fhp->npolls);
             y = modlog_preview(y, bname, log_reason, &log) + 1;
             getdata(y, 0, "叫Ω絋粄┮Τщ布 (Y/N) [N] ", genbuf, 4,
                     LCECHO);

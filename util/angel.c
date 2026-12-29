@@ -275,7 +275,7 @@ int main(int argc, char *argv[]){
     generateReport(fp, angels, count, target ? 1 : 0);
 
     if (target && target_is_user) {
-        if (bof_bbs_mail_to(&hm, target, REPORT_AUTHOR, REPORT_SUBJECT, 0) < 0)
+        if (bbs_mail_to(&hm, target, REPORT_AUTHOR, REPORT_SUBJECT, 0) < 0)
             die("Failed to mail to: %s\n", target);
     } else if (target) {
         fclose(fp);
@@ -283,9 +283,9 @@ int main(int argc, char *argv[]){
         STRLCPY(fhdr.owner, REPORT_AUTHOR);
         bof_actor_t sys = { .name = REPORT_AUTHOR };
         bof_create_post_t req = {
-            .community = target, .bbs_dir = output_dir, .bbs_header = &fhdr,
+            .community = target, .bbs_dir = output_dir, .bbs_header = BOF_POST(&fhdr),
         };
-        if (bof_create_post(&sys, &req, NULL) != BOF_OK) {
+        if (bbs_create_post(&sys, &req, NULL) != BOF_OK) {
             // Not a post (e.g. nest.svc failed): the file goes.
             unlink(output_path);
             die("Failed to post to: %s\n", target);

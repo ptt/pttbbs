@@ -10,60 +10,20 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strconv"
-	"strings"
-	"syscall"
 
 	"bof-site/cbbs"
 	"bof-site/service/search/daemon"
 	"bof/lib/svcconf"
+	"bof/lib/svcmain"
 )
-
-type verboseValue int
-
-func (v *verboseValue) String() string {
-	return fmt.Sprintf("%d", int(*v))
-}
-
-func (v *verboseValue) Set(s string) error {
-	if s == "true" {
-		*v++
-		return nil
-	}
-	if s == "false" {
-		return nil
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		*v = verboseValue(n)
-		return nil
-	}
-	count := 0
-	for _, r := range s {
-		if r == 'v' || r == 'V' {
-			count++
-		} else {
-			return fmt.Errorf("invalid verbose value: %s", s)
-		}
-	}
-	if count > 0 {
-		*v += verboseValue(count)
-		return nil
-	}
-	return nil
-}
-
-func (v *verboseValue) IsBoolFlag() bool {
-	return true
-}
 
 func main() {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 
 	rawArgs := os.Args[1:]
@@ -78,7 +38,7 @@ func main() {
 		loadedConf = conf.Path
 	}
 
-	var verbose verboseValue
+	var verbose svcmain.Verbose
 
 	confFlag := flag.String("conf", confPath, "Path to configuration file")
 	flag.StringVar(confFlag, "c", confPath, "Alias for -conf")
@@ -123,12 +83,12 @@ func main() {
 		}
 
 		// Check SHM before forking so that the caller sees the failure.
-		if _, err := bbs.AttachSHM(); err != nil {
+		if _, err := cbbs.AttachSHM(); err != nil {
 			fmt.Fprintf(os.Stderr, "[search.svc] Error: %v (run shmctl init first)\n", err)
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(cliArgs); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{Args: cliArgs}); err != nil {
 			fmt.Fprintf(os.Stderr, "[search.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -169,20 +129,16 @@ func main() {
 	if *debugMode {
 		log.SetOutput(os.Stdout)
 	} else {
-		if err := os.MkdirAll(filepath.Dir(*logPath), 0755); err == nil {
-			logFile, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-			if err == nil {
-				log.SetOutput(logFile)
-				log.Printf("[search.svc] Starting PTT BBS Search Cache Service...")
-				log.Printf("[search.svc] BBSHOME: %s, Log: %s", bbsHome, *logPath)
-				if loadedConf != "" {
-					log.Printf("[search.svc] Config: %s", loadedConf)
-				}
-				log.Printf("[search.svc] Performance settings: GOMAXPROCS=%d, MaxThreads=%d, GCPercent=%d, Verbose=%d",
-					runtime.GOMAXPROCS(0), *maxThreads, *gcPercent, int(verbose))
-				log.Printf("[search.svc] Cache limits: max-entries=%d, max-indices=%d, max-aid-entries=%d, max-aid-tables=%d, cache-ttl=%v, srexpire-grace=%v, web-search-max-depth=%d",
-					*maxEntries, *maxIndices, *maxAIDEntries, *maxAIDTables, *cacheTTL, *srExpireGrace, *webSearchMaxDepth)
+		if _, err := svcmain.OpenLog(*logPath); err == nil {
+			log.Printf("[search.svc] Starting PTT BBS Search Cache Service...")
+			log.Printf("[search.svc] BBSHOME: %s, Log: %s", bbsHome, *logPath)
+			if loadedConf != "" {
+				log.Printf("[search.svc] Config: %s", loadedConf)
 			}
+			log.Printf("[search.svc] Performance settings: GOMAXPROCS=%d, MaxThreads=%d, GCPercent=%d, Verbose=%d",
+				runtime.GOMAXPROCS(0), *maxThreads, *gcPercent, int(verbose))
+			log.Printf("[search.svc] Cache limits: max-entries=%d, max-indices=%d, max-aid-entries=%d, max-aid-tables=%d, cache-ttl=%v, srexpire-grace=%v, web-search-max-depth=%d",
+				*maxEntries, *maxIndices, *maxAIDEntries, *maxAIDTables, *cacheTTL, *srExpireGrace, *webSearchMaxDepth)
 		}
 	}
 
@@ -208,30 +164,4 @@ func main() {
 	if err := service.Start(); err != nil {
 		log.Fatalf("[search.svc] Service stopped with error: %v", err)
 	}
-}
-
-func forkDaemon(cliArgs []string) error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for _, arg := range cliArgs {
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	return cmd.Start()
 }

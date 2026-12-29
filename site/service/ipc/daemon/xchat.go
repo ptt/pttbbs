@@ -13,8 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"bof-site/cbbs"
 )
 
 // XChatBridge proxies UNIX domain socket connections to the native backend xchatd daemon.
@@ -36,16 +34,12 @@ type XChatBridge struct {
 
 type XChatServer = XChatBridge
 
-func NewXChatServer(socketPath string, verbose int) *XChatBridge {
-	return NewXChatBridge(socketPath, "", verbose)
+func NewXChatServer(socketPath, bbsHome string, verbose int) *XChatBridge {
+	return NewXChatBridge(socketPath, bbsHome, "", verbose)
 }
 
 // backendAddr is xchatd's UNIX socket (XCHATD_ADDR); empty means the default.
-func NewXChatBridge(socketPath string, backendAddr string, verbose int) *XChatBridge {
-	bbsHome := os.Getenv("BBSHOME")
-	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
-	}
+func NewXChatBridge(socketPath, bbsHome, backendAddr string, verbose int) *XChatBridge {
 	if backendAddr == "" {
 		backendAddr = filepath.Join(bbsHome, "run", "xchatd.sock")
 	}

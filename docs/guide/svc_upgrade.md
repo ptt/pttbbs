@@ -39,7 +39,7 @@ nest.svc、gem.svc、mailbox.svc 換資料格式（layout）時共用的做法�
 <new>.ctl upgrade -to db/<svc>.db.new db/<svc>.db/backup/before-upgrade
 <svc>.ctl stop                              # 從這裡起停幾秒
 mv db/<svc>.db db/<svc>.db.old && mv db/<svc>.db.new db/<svc>.db
-make -C <src>/service/<svc> install && bin/<svc>.svc
+make -C <src>/bof/service/<svc> install && bin/<svc>.svc
 bin/<svc>.ctl unlock -all                   # 鎖跟著寫進新 db 了
 ```
 
@@ -67,7 +67,7 @@ bin/<svc>.ctl unlock -all                   # 鎖跟著寫進新 db 了
 
 | 服務 | `upgrade -to` |
 |---|---|
-| gem.svc | 有：layout 3 → 4（UTF-8，欄位），見 [gem 的 RUNBOOK](../../service/gem/RUNBOOK.md) |
+| gem.svc | 有：layout 3 → 4（UTF-8，欄位），見 [gem 的 RUNBOOK](../../bof/service/gem/RUNBOOK.md) |
 | nest.svc | 目前沒有待升級的格式 |
 | mailbox.svc | 目前沒有待升級的格式 |
 

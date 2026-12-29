@@ -1,8 +1,17 @@
 #ifndef LIBBBS_H_
 #define LIBBBS_H_
 
-#include "pttstruct.h" /* for fileheader_t */
+#include "record.h"
+#include "struct.h" /* for fileheader_t */
+#include "cmsys.h"
+/* What bof needs of the functions here. */
+#include "bof_site.h"
+/* The clients of the services (bof/client). */
+#include "friend_svc.h"
 #include "ipc.h"
+#include "person_svc.h"
+#include "register_svc.h"
+#include "svc.h"
 
 /* name.c */
 int is_validuserid(const char *id);
@@ -45,6 +54,9 @@ const char* money_level(int money);
 bool is_valid_brdname(const char *brdname);
 bool is_valid_existing_brdname(const char *brdname);
 void brdname_community_name(char *buf, size_t size, const char *brdname);
+/* Of the program: how titles of replies and crossposts start. */
+extern char * const str_reply;
+extern char * const str_forward;
 const char *subject_ex(const char *title, int *ptype);
 const char *subject(const char *title);
 
@@ -52,27 +64,6 @@ const char *subject(const char *title);
 const char *Now(void);	// m3 flavor time string
 
 /* fhdr_stamp.c */
-static inline void fhdr_set_date_tm(fileheader_t *fh, const struct tm *tm) {
-    if (tm) {
-        int m = (tm->tm_mon + 1) % 100;
-        int d = tm->tm_mday % 100;
-        snprintf(fh->date, sizeof(fh->date), "%2d/%02d",
-                 m < 0 ? 0 : m, d < 0 ? 0 : d);
-    } else {
-        snprintf(fh->date, sizeof(fh->date), "%*s", (int)sizeof(fh->date) - 1, "");
-    }
-}
-
-static inline void fhdr_set_date(fileheader_t *fh, time4_t ts) {
-    if (time4_gt(ts, 740000000)) {
-        struct tm ptime;
-        localtime4_r(&ts, &ptime);
-        fhdr_set_date_tm(fh, &ptime);
-    } else {
-        fhdr_set_date_tm(fh, NULL);
-    }
-}
-
 int stampfile(char *fpath, fileheader_t * fh);
 int stampdir(char *fpath, fileheader_t * fh);
 int stamplink(char *fpath, fileheader_t * fh);
@@ -93,6 +84,7 @@ BanIpList *free_banip_list(BanIpList *list);
 BanIpList *cached_banip_list(const char *basefile, const char *cachefile);
 
 /* cache.c */
+extern boardheader_t *bcache;
 #define getbcache(bid) (bcache + bid - 1)
 #define getbrt(bid) (&SHM->brt[(bid) - 1])
 /* Accounts are named by person ID (userec_t.person_id). */
@@ -100,10 +92,6 @@ BanIpList *cached_banip_list(const char *basefile, const char *cachefile);
 int  moneyof(int id);
 #define getbtotal(bid) (getbrt(bid)->total)
 /* shm.c: POSIX SHM helpers (with optional CONFIG_HUGEPAGES) and main SHM. */
-int bbs_shm_open(const char *name, int flags, mode_t mode);
-int bbs_shm_unlink(const char *name);
-size_t bbs_shm_round(int fd, size_t size);
-void *bbs_shm_map(int fd, size_t size, int prot);
 SHM_t *create_shm(int *is_created);
 SHM_t *attach_shm(void);
 SHM_t *attach_check_SHM(void);
@@ -203,169 +191,16 @@ int reload_today_is(int hour);
 void hbflreload(int bid);
 int is_hidden_board_friend(int bid, uint32_t person);
 
-/* passwd: person.svc keeps the records (userec_t). */
-void userec_copy_registration(userec_t *dst, const userec_t *src);
-void userec_copy_settings(userec_t *dst, const userec_t *src);
-void userec_copy_counters(userec_t *dst, const userec_t *src);
-void userec_mem_to_storage(userec_t *u);
-/* register.svc: the codes mailed to verify an email (purpose: register,
- * contact, verify, unlock or confirm). -1 with register_svc_last_error(), e.g.
- * bbs_wrong_code, bbs_code_expired, bbs_too_many_tries, bbs_rate_limited. */
-const char *register_svc_last_error(void);
-int register_svc_email_send(const char *purpose, uint32_t person, const char *ip,
-                            const char *email, char *ticket, size_t ticketsz);
-/* etc/email/contact, etc/email/auto_approve: whether email may be a
- * contact email, and whether it approves the account. */
-int register_svc_email_policy(const char *email, bool *contact, bool *auto_approve);
-int register_svc_email_resend(const char *ticket);
-int register_svc_email_check(const char *ticket, const char *code, uint32_t *person);
-/* /recover: a code for a new password, mailed only if the account verified
- * the email (the reply is the same either way); the IDs of an email. */
-int register_svc_recover_send(const char *userid, const char *email, const char *ip,
-                              char *ticket, size_t ticketsz);
-int register_svc_forgot_id(const char *email, const char *ip);
-/* SMS (USE_SMS_VERIFICATION): the status of person ("none", "pending
- * <session>" or "expired <days>"), a code sent to phone (09...), its check. */
-int register_svc_sms_status(uint32_t person, char *out, size_t outsz);
-int register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
-                          char *session, size_t sessionsz);
-int register_svc_sms_check(uint32_t person, const char *code);
-#define REGISTER_TICKET_SIZE (64)
+/* A user_t (board moderators): PERSON_TAG | person ID (old ones, a slot
+ * of .PASSWDS, are converted at the upgrade). The person ID of u, 0 if
+ * none. */
+uint32_t user_person(const user_t *u);
+/* Sets u to person (0: nobody). */
+void     user_set_person(user_t *u, uint32_t person);
+/* The userid of u into buf; 0, or -1 if none. */
+int      user_name(const user_t *u, char *buf, size_t sz);
 
-/* person.svc: -1 with person_svc_last_error() (a Lemmy error name). */
-void person_svc_set_socket(const char *path);
-const char *person_svc_last_error(void);
-int  person_svc_register(const userec_t *u, const char *ip, uint32_t *person_id);
-int  person_svc_set_password(uint32_t person_id, const char *userid, const char *fhash,
-                             const char *bhash);
-/* Money: -1 if no answer; a short debit without clamp is
- * -1 with bbs_insufficient_money. */
-int  person_svc_money(uint32_t person_id, int64_t *balance);
-int  person_svc_add_money(uint32_t person_id, int64_t delta, int clamp,
-                          const char *reason, int64_t *before, int64_t *after);
-int  person_svc_set_money(uint32_t person_id, int64_t balance, const char *reason);
-/* Takes debit from one account and gives credit to each of n others, in one
- * write; before and after (n + 1 each, may be NULL) get the balances, of
- * from first. */
-int  person_svc_transfer(uint32_t from, int64_t debit, const uint32_t *to, int n,
-                         int64_t credit, const char *reason, int64_t *before,
-                         int64_t *after);
-/* Changes the money, moderation and activity counters of an account at once:
- * deltas, then the values of the fields in set. On success u (may be NULL)
- * gets the counters as they are now. */
-typedef struct person_adjust_t {
-    int64_t money;
-    int clamp;                  /* a short debit takes the balance to 0 */
-    int badpost, vl_count;
-    int64_t numposts, numlogindays;
-    unsigned set;               /* PERSON_SET_* */
-    int64_t money_v;
-    int badpost_v, vl_count_v;
-    int64_t numposts_v, numlogindays_v;
-    time_t timeviolatelaw, timeremovebadpost, lastlogin, lastseen;
-    const char *lasthost;
-} person_adjust_t;
-#define PERSON_SET_MONEY             (1u << 0)
-#define PERSON_SET_BADPOST           (1u << 1)
-#define PERSON_SET_VL_COUNT          (1u << 2)
-#define PERSON_SET_NUMPOSTS          (1u << 3)
-#define PERSON_SET_NUMLOGINDAYS      (1u << 4)
-#define PERSON_SET_TIMEVIOLATELAW    (1u << 5)
-#define PERSON_SET_TIMEREMOVEBADPOST (1u << 6)
-#define PERSON_SET_LASTLOGIN         (1u << 7)
-#define PERSON_SET_LASTSEEN          (1u << 8)
-#define PERSON_SET_LASTHOST          (1u << 9)
-int  person_svc_adjust(uint32_t person_id, const person_adjust_t *a, const char *reason,
-                       userec_t *u, int64_t *money_before);
-/* The registration (verification) of an account: the fields in set
- * (PERSON_REG_*) and the permission bits, changed at once. */
-typedef struct person_registration_t {
-    unsigned set;
-    const char *email, *justify, *realname, *address, *career;
-    uint8_t ua_version;
-    uint32_t perm_set, perm_clear;
-} person_registration_t;
-#define PERSON_REG_EMAIL      (1u << 0)
-#define PERSON_REG_JUSTIFY    (1u << 1)
-#define PERSON_REG_REALNAME   (1u << 2)
-#define PERSON_REG_ADDRESS    (1u << 3)
-#define PERSON_REG_CAREER     (1u << 4)
-#define PERSON_REG_UA_VERSION (1u << 6)
-// The email was verified: it becomes the account's for good.
-#define PERSON_REG_EMAIL_VERIFIED (1u << 7)
-int  person_svc_set_registration(uint32_t person_id, const person_registration_t *r,
-                                 const char *reason, uint32_t *level_after);
-/* The personal settings and BBS extra of an account: the fields in set
- * (PERSON_ST_*), the flags, and deltas (results below 0 are 0), at once. */
-typedef struct person_settings_t {
-    unsigned set;
-    const char *nickname, *myangel;
-    uint32_t uflag_set, uflag_clear, loginview;
-    uint8_t show_nsfw, signature, comment_theme, pager, invisible;
-    time_t timesetangel, timeplayangel;
-    uint16_t chess_elo_rating;
-    int exmailbox, five[3], chc[3];     /* deltas; chess: win, lose, tie */
-} person_settings_t;
-#define PERSON_ST_NICKNAME      (1u << 0)
-#define PERSON_ST_LOGINVIEW     (1u << 1)
-#define PERSON_ST_SIGNATURE     (1u << 2)
-#define PERSON_ST_COMMENT_THEME (1u << 3)
-#define PERSON_ST_PAGER         (1u << 4)
-#define PERSON_ST_INVISIBLE     (1u << 5)
-#define PERSON_ST_MYANGEL       (1u << 6)
-#define PERSON_ST_TIMESETANGEL  (1u << 7)
-#define PERSON_ST_TIMEPLAYANGEL (1u << 8)
-#define PERSON_ST_ELO           (1u << 9)
-#define PERSON_ST_SHOW_NSFW     (1u << 10)
-int  person_svc_set_settings(uint32_t person_id, const person_settings_t *s);
-/* Sets and clears permission bits at once; -1 if no answer. */
-int  person_svc_perms(uint32_t person_id, uint32_t set, uint32_t clear,
-                      const char *reason, uint32_t *before, uint32_t *after);
-/* The counters of an account as person.svc keeps them, into u. */
-int  person_svc_counters(uint32_t person_id, userec_t *u);
-/* Blocked person names of person_id (from person.svc); returns count or -1. */
-int  person_svc_blocks(uint32_t person_id, char names[][IDLEN + 1], int max);
-/* Blocks (block != 0) or unblocks (0) target_id for person_id; 0 or -1. */
-int  person_svc_block(uint32_t person_id, uint32_t target_id, int block);
-/* The account as backup (a record of it) has it, but password and 2FA. */
-int  person_svc_restore(uint32_t person_id, const userec_t *backup);
-int  person_svc_set_2fa(uint32_t person_id, uint8_t mode);
-/* A new secret (base32) and n backup codes, in mode (0: not on yet). */
-int  person_svc_enable_2fa(uint32_t person_id, uint8_t mode, const char *secret,
-                           const char *const *codes, int n);
-/* A TOTP or backup code (used up then); -1 with incorrect_totp_token. */
-int  person_svc_verify_2fa(uint32_t person_id, const char *code);
-int  person_svc_change_role(uint32_t person_id, uint32_t set, uint32_t clear,
-                            uint32_t *after);
-int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
-                      uint32_t by, const char *reason, char **archive);
-// 0: no account but person_id (0: none) has or had userid; 1: taken;
-// 2: looks like another's (1/l, 0/O, ...); -1.
-int  person_svc_name_available(const char *userid, uint32_t person_id);
-/* 1 if the account is inactive (not used for long: unlock by a code to its
- * email, or a sysop), 0 if not, -1 if it cannot be told. */
-int  person_svc_inactive(uint32_t person_id);
-int  person_svc_unlock(uint32_t person_id, const char *by);
-// 0: account person_id (0: a new one) may verify email; 1: another's;
-// 2: blocked; -1.
-int  person_svc_email_available(const char *email, uint32_t person_id);
-/* The accounts that ever verified email (at most max), oldest first; how
- * many, or -1. *blocked: no new account may verify it. */
-typedef struct {
-    uint32_t person;
-    char     userid[IDLEN + 1];
-    int64_t  time;      // first verified
-    int      current;   // still its contact email
-    int      deleted;
-} person_email_user_t;
-int  person_svc_email_users(const char *email, person_email_user_t *u, int max,
-                            int *blocked);
-/* What a sysop decided (PERSON_RENAME_*): the new userid may look like
- * another's; the old one is given up for others. */
-#define PERSON_RENAME_LOOKALIKE 1
-#define PERSON_RENAME_RELEASE   2
-int  person_svc_rename(uint32_t person_id, const char *from, const char *to,
-                       int flags);
+/* passwd: person.svc keeps the records (userec_t). */
 /* How accounts verified themselves: an email, a phone. Kept by
  * person.svc; do not change the values. */
 typedef enum {
@@ -373,78 +208,13 @@ typedef enum {
     VMETHOD_EMAIL = 1,
     VMETHOD_SMS = 2
 } verifydb_vmethod_t;
-#define PERSON_VERIFY_KEY_MAX 160
-typedef struct {
-    uint32_t person;
-    int32_t  method;
-    int64_t  time;
-    int      deleted;   // the account (person_svc_verified_by())
-    char     key[PERSON_VERIFY_KEY_MAX + 1];
-} person_verification_t;
-/* Records that person_id verified key by method at t (0: now); key "":
- * forgets it. 0 or -1. */
-int  person_svc_verify_set(uint32_t person_id, int32_t method, const char *key,
-                           int64_t t);
-/* What person_id verified (person_svc_verified_by(): the accounts that
- * verified key by method), at most max; how many, or -1. */
-int  person_svc_verifications(uint32_t person_id, person_verification_t *v,
-                              int max);
-int  person_svc_verified_by(int32_t method, const char *key,
-                            person_verification_t *v, int max);
-/* Telnet logins: PERSON_LOGIN_OK (person_id set), PERSON_LOGIN_2FA
- * (a code to check with the nonce), or -1 (incorrect_login,
- * incorrect_totp_token, bbs_account_locked, not_logged_in, or
- * bbs_person_unavailable). */
-#define PERSON_LOGIN_OK  1
-#define PERSON_LOGIN_2FA 2
-int  person_svc_check_login(const char *userid, const char *password,
-                            const char *ip, uint32_t *person_id,
-                            char *nonce, size_t nonce_sz);
-int  person_svc_check_totp(const char *nonce, const char *code, uint32_t *person_id);
-/* The account of a person, deleted too (-1: not an account, or no answer). */
-int  person_svc_person(uint32_t person_id, uint32_t *firstlogin,
-                       char *name, size_t name_sz, int *deleted);
-/* The record of account person_id as stored (no conversion); 0 or -1. */
-int  person_svc_account(uint32_t person_id, userec_t *u);
-/* How long a call waits for the whole reply (ms <= 0: the default, 5s). */
-void person_svc_set_timeout_ms(int ms);
-/* 0 if person.svc answers. */
-int  person_svc_ping(void);
-/* Registration forms (PERM_ACCEPTED manual review) kept by person.svc. */
-int  person_svc_regform_submit(uint32_t person_id, const char *realname,
-                               const char *career, const char *address,
-                               const char *email, const char *lasthost,
-                               int living_in_tw);
-int  person_svc_regform_count(void);
-int  person_svc_regform_pending(uint32_t person_id);
-typedef struct {
-    uint32_t app_id;
-    uint32_t person_id;
-    char     realname[64];
-    char     career[128];
-    char     address[168];
-    char     email[EMAILSZ + 1];
-    char     lasthost[IPV4LEN + 1];
-} person_regform_t;
-int  person_svc_regform_get(uint32_t person_id, person_regform_t *out);
-int  person_svc_regform_get_any(uint32_t person_id, person_regform_t *out);
-/* Drops the pending form, if any, without telling the person. To approve or
- * deny it: bofsvc_review_regform(). */
-int  person_svc_regform_delete(uint32_t person_id, uint32_t admin_id);
-int  person_svc_regform_list_ids(char userids[][IDLEN + 1], int max);
-/* For programs that act on accounts: exits unless the person SHM is built
- * and person.svc answers, as attach_SHM() exits without SHM; then "not
- * found" means the account is gone, not that person.svc is down. */
-void require_person_svc(void);
-/* Up to max accounts from person from on (as stored), with their IDs;
- * returns how many (0: no more), or -1. */
-int  person_svc_list_accounts(uint32_t from, int max, uint32_t *ids, userec_t *recs);
 // The moderators of boards and what the services keep of the account (its
 // mail folder, mailbox and read marks) are not changed: callers purge them
 // through BoF (bof_bbs_purge_person()).
 int  purge_user_account(int id, const char *userid, const char *action_tag,
                         uint32_t by, const char *reason);
-void log_account_event(const char *action, int id, const userec_t *u,
+struct bof_bbs_account_t;
+void log_account_event(const char *action, int id, const struct bof_bbs_account_t *a,
                        const char *from);
 /* The record of account id (zeros, 0 if there is none; -1 on errors). */
 int  passwd_query (int id, userec_t *buf);
@@ -493,8 +263,7 @@ void boardheader_mem_to_storage(boardheader_t *bh);
 int get_boardheader(boardheader_t *bh, int bid);
 int get_boardheader_by_name(boardheader_t *bh, const char *brdname);
 int modify_boardheader(const boardheader_t *bh, int bid);
-int modify_boardheader_texts(const boardheader_t *bh, int bid, const char *title,
-                             const char *notes);
+int store_boardheader(const boardheader_t *bh, int bid);
 
 /* boardlinks.c */
 int board_links_load(const char *path, board_link_t *out, int max);
@@ -589,44 +358,12 @@ int chatmsg_send(int uslot, pid_t to_pid, pid_t from_pid, const char *from_id,
 int chatmsg_send_full(int uslot, pid_t to_pid, pid_t from_pid, int from_uslot,
                       const char *from_id, const char *msg, int msgmode);
 
-/* friend.c */
 int is_aloha_svc_enabled(void);
 int send_aloha_message(int sid, pid_t to_pid, pid_t from_pid, const char *from_id);
-int friend_svc_login(const char *userid, pid_t pid, int sid);
-int friend_svc_logout(const char *userid, pid_t pid);
-int friend_svc_reload(const char *userid);
-int friend_svc_sync(const char *userid, uint32_t person, pid_t pid, int sid);
-int friend_svc_hbfl_reload(int bid);
-int friend_svc_is_hidden_board_friend(int bid, uint32_t person);
 int logout_friend_online(userinfo_t *utmp);
 
 /* stat.c */
 int StatGetUserDailyPost(const char *userid);
-
-/* ipc.c */
-typedef void (*ipc_reconnect_cb_t)(int new_fd);
-int  ipc_get_fd(void);
-int  ipc_is_connected(void);
-int  ipc_connect(void);
-void ipc_disconnect(void);
-void ipc_set_reconnect_callback(ipc_reconnect_cb_t cb);
-int  ipc_reconnect_enabled(void);
-int  ipc_try_reconnect(void);
-int  ipc_check_reconnect(void);
-int  ipc_register(const char *userid, pid_t pid, int uslot);
-int  ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
-                      uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
-                      int msgmode, const char *text);
-int  ipc_talk_send(const char *to_userid, const char *from_userid,
-                   pid_t from_pid, int from_uslot, int sig, int is_urgent);
-int  ipc_chat_connect(void);
-int  ipc_sub(uint32_t bid, aidu_t aid);
-int  ipc_unsub(uint32_t bid, aidu_t aid);
-int  ipc_pub(uint32_t bid, aidu_t aid, const char *text, uint64_t fsize);
-int  ipc_chess_create_session(const char *caller, const char *callee, int sig);
-int  ipc_chess_join_session(const char *callee, const char *caller);
-int  ipc_read_packet(int fd, ipc_hdr_t *hdr, void *payload_buf, size_t bufsz);
-int  ipc_has_pending(void);
 int StatIncUserDailyPost(const char *userid);
 int StatGetUserDailyMail(const char *userid);
 int StatAddUserDailyMail(const char *userid, int count);
@@ -726,6 +463,10 @@ int userlist_has(const char *fpath, const char *userid);
 int userlist_listed(const char *fpath, const char *userid);
 int deliver_home_mail(const char *userid, const char *owner, const char *title,
                       const char *content, size_t len);
+/* The daily free mails to others, for mbbsd and the web; stat.svc has the
+ * count (StatGetUserDailyMail()). */
+int mail_quota_exempt(const char *userid, uint32_t perms);
+int mail_daily_free_limit(uint32_t numlogindays);
 /* A mail being written to a mailbox, see home_mail_begin(). */
 typedef struct {
     char userid[IDLEN + 1];
@@ -751,13 +492,12 @@ int lottery_draw_stuck(const char *brdname);
 /* Puts such a ticket.end.lock back as ticket.end, to draw again. 0, or -1 */
 int lottery_unstick_draw(const char *brdname);
 
-/* svc.c */
-#define SVC_CONNECT_TIMEOUT_US  10000  /* 10ms */
-#define SVC_READ_TIMEOUT_MS     50     /* 50ms */
-
-int svc_connect(const char *sock_path);
-int svc_write(int fd, const void *buf, size_t len);
-int svc_read(int fd, void *buf, size_t maxlen, int timeout_ms);
-int svc_request(const char *sock_path, const char *req, char *resp, size_t resp_size);
+/* gem_path.c */
+/* Maps a path of man/ (relative to BBSHOME, or under it) to a root and the
+ * path within it. Returns 1 if path is in a gem area, 0 if not (e.g. a post
+ * or a mail, which are files). "trash/<root>[/sub]" is the trash of root
+ * (root "trash:<root>", see gem_delete()). */
+int gem_path_parse(const char *path, char *root, size_t rootsz,
+                   char *sub, size_t subsz);
 
 #endif

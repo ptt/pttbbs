@@ -53,7 +53,7 @@ bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
    utmp SHM（舊的標成 retired，還在線上的 session 按下一個鍵就結束），所以重啟 utmp.svc
    就是 utmp 的 reset。
    `shmctl rebuild_utmp`：從目前的連線重建 utmp 表，不踢人（轉給 `utmp.ctl rebuild`）。
-3. utmp 相關的指令現在都交給 utmp.svc（`service/utmp`）：
+3. utmp 相關的指令現在都交給 utmp.svc（`site/service/utmp`）：
    - `shmctl utmpfix` 即 `utmp.ctl fix`：清掉已經不存在的 process 留下的 utmp
      record，並修好壞掉的表格連結。**process 還活著就不會被清**，
      也不再踢 idle 的使用者；以前的 `-n`、`-t <秒>` 等參數已經沒有作用。

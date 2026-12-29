@@ -25,14 +25,17 @@ test/test_ipc_c_client: $(OBJDIR)/test/test_ipc_c_client.o
 test: ipc.svc ipc.ctl test/test_ipc_c_client
 	$(GO_ENV) go test -v ./...
 	@echo "Running C client & daemon integration test..."
-	@./ipc.svc -D -v > /tmp/ipc_test.log 2>&1 & \
+	@# An ipc.svc of its own: that of the site keeps messages for a minute.
+	@HOME_=$$(mktemp -d) ; mkdir $$HOME_/run $$HOME_/log ; \
+	BBSHOME=$$HOME_ ./ipc.svc -D -v > $$HOME_/log/test.log 2>&1 & \
 	PID=$$! ; \
 	sleep 1 ; \
-	./test/test_ipc_c_client ; \
+	./test/test_ipc_c_client $$HOME_/run ; \
 	RES=$$? ; \
-	./ipc.ctl ping >/dev/null 2>&1 ; \
+	[ $$RES = 0 ] || cat $$HOME_/log/test.log ; \
 	kill $$PID 2>/dev/null ; \
 	wait $$PID 2>/dev/null ; \
+	rm -rf $$HOME_ ; \
 	exit $$RES
 
 install: all

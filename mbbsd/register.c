@@ -32,9 +32,6 @@ typedef struct {
 
 #define FN_JOBSPOOL_DIR	"jobspool/"
 
-#define FN_REJECT_STR_NAME "etc/reg_reject_str.name"
-#define FN_REJECT_STR_ADDR "etc/reg_reject_str.addr"
-#define FN_REJECT_STR_CAREER "etc/reg_reject_str.career"
 
 
 // #define DBG_DISABLE_CHECK	// disable all input checks
@@ -75,38 +72,6 @@ register_record_email(uint32_t person, const char *email);
 ////////////////////////////////////////////////////////////////////////////
 // Value Validation
 ////////////////////////////////////////////////////////////////////////////
-static int
-HaveRejectStr(const char *s, const char *fn_db)
-{
-    FILE *fp = fopen(fn_db, "r");
-    char buf[256];
-    int ret = 0;
-
-    if (!fp)
-        return 0;
-
-    while (fgets(buf, sizeof(buf), fp) != NULL) {
-        // strip \n
-        buf[strlen(buf) - 1] = 0;
-        if (*buf && mbs_strcasestr(s, buf)) {
-            ret = 1;
-            break;
-        }
-    }
-    fclose(fp);
-    return ret;
-}
-
-static int
-strlen_without_space(const char *s)
-{
-    int i = 0;
-    while (*s)
-	if (*s++ != ' ') i++;
-    return i;
-}
-
-
 int
 bad_user_id(const char *userid)
 {
@@ -128,69 +93,33 @@ bad_user_id(const char *userid)
     return 0;
 }
 
-static char *
-isvalidname(char *rname)
+// Whether an account may have it; the rules are those of bof.svc, for the web
+// too. Returns why not.
+static const char *
+check_profile(const char *field, const void *value)
 {
-#ifdef DBG_DISABLE_CHECK
-    return NULL;
-#endif // DBG_DISABLE_CHECK
-
-    if (strlen_without_space(rname) < 4 ||
-        HaveRejectStr(rname, FN_REJECT_STR_NAME))
-	return "您的輸入似乎不正確";
-
-    return NULL;
+    if (bofsvc_check_profile(fromhost, field, value) == 0)
+	return NULL;
+    return *bofsvc_last_message() ? bofsvc_last_message() :
+	"系統錯誤，請稍後再試。";
 }
 
-static char *
-isvalidcareer(char *career)
+static const char *
+validate_realname(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
 {
-#ifdef DBG_DISABLE_CHECK
-    return NULL;
-#endif // DBG_DISABLE_CHECK
-
-    if (strlen_without_space(career) < 6)
-	return "您的輸入似乎不正確";
-
-    if (HaveRejectStr(career, FN_REJECT_STR_CAREER))
-	return "您的輸入似乎有誤";
-
-    return NULL;
+    return check_profile("bbs_realname", val);
 }
 
-static char *
-isvalidaddr(char *addr, int isForeign)
+static const char *
+validate_career(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
 {
-#ifdef DBG_DISABLE_CHECK
-    return NULL;
-#endif // DBG_DISABLE_CHECK
+    return check_profile("bbs_career", val);
+}
 
-    // addr[0] > 0: check if address is starting by Chinese.
-    if (mbs_strstr(addr, "信箱") != 0 ||
-        mbs_strstr(addr, "郵政") != 0)
-	return "抱歉我們不接受郵政信箱";
-
-    if (strlen_without_space(addr) < 15)
-	return "這個地址似乎並不完整";
-
-    if (!isForeign &&
-	((mbs_strstr(addr, "市") == 0 &&
-	  mbs_strstr(addr, "巿") == 0 &&
-	  mbs_strstr(addr, "縣") == 0 &&
-	  mbs_strstr(addr, "室") == 0) ||
-	 str_ends_with(addr, "段") ||
-	 str_ends_with(addr, "路") ||
-	 str_ends_with(addr, "巷") ||
-	 str_ends_with(addr, "弄") ||
-	 str_ends_with(addr, "區") ||
-	 str_ends_with(addr, "市") ||
-	 str_ends_with(addr, "街")))
-	return "這個地址似乎並不完整";
-
-    if (HaveRejectStr(addr, FN_REJECT_STR_ADDR))
-	return "這個地址似乎有誤";
-
-    return NULL;
+static const char *
+validate_address(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
+{
+    return check_profile("bbs_address", val);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -225,18 +154,18 @@ getfield(int line, const char *info, const char *notes_fn, const char *desc, cha
 
 // Says why there is no new account, and leaves.
 static void
-new_account_failed(bof_error_t err)
+new_account_failed(const char *err)
 {
-    if (err == BOF_ERR_USER_ALREADY_EXISTS)
+    if (strcmp(err, "user_already_exists") == 0)
         vmsg("手腳不夠快，別人已經搶走了！");
-    else if (err == BOF_ERR_BBS_REGISTRATION_LIMIT)
+    else if (strcmp(err, "bbs_registration_limit") == 0)
         vmsg("今日註冊人數已達上限，請明天再試。");
-    else if (err == BOF_ERR_EMAIL_ALREADY_EXISTS ||
-             err == BOF_ERR_BBS_EMAIL_BLOCKED)
+    else if (strcmp(err, "email_already_exists") == 0 ||
+             strcmp(err, "bbs_email_blocked") == 0)
         vmsg("此信箱已被其他帳號使用過或已被禁止，無法註冊。");
-    else if (err == BOF_ERR_BBS_TOO_MANY_USERS)
+    else if (strcmp(err, "bbs_too_many_users") == 0)
         vmsg("抱歉，本站使用者帳號總數已達上限，暫時無法註冊新帳號。");
-    else if (err == BOF_ERR_COULDNT_UPDATE_USER)
+    else if (strcmp(err, "couldnt_update_user") == 0)
         vmsg("抱歉，系統出錯，此帳號已鎖定。");
     else
         vmsg("註冊系統暫時無法使用，請稍後再試。");
@@ -250,11 +179,11 @@ setupnewuser(const userec_t *user)
     int             uid;
 
     // The backend of the accounts (person.svc) makes it.
-    bof_error_t err = bof_bbs_register(NULL, user, fromhost, &uid);
+    bof_error_t err = bof_bbs_register(NULL, BOF_ACCOUNT(user), fromhost, &uid);
     if (err != BOF_OK)
-        new_account_failed(err);
+        new_account_failed(bof_error_name(err));
     log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
-    log_account_event("CREATE", uid, user, fromhost);
+    log_account_event("CREATE", uid, BOF_ACCOUNT(user), fromhost);
     return uid;
 }
 
@@ -416,7 +345,7 @@ do_register_captcha()
 static void
 check_allow_register()
 {
-    if (bof_bbs_registration_open())
+    if (bof_bbs_registration_open() > 0)
 	return;
     vmsg("目前無法註冊帳號!");
     exit(1);
@@ -602,38 +531,11 @@ validate_newuser_nickname(const vform_field_t *f GCC_UNUSED, const void *val, vo
     return NULL;
 }
 
-static const char *
-validate_newuser_name(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
-{
-    const char *s = (const char *)val;
-    if (!s || strlen(s) < 4)
-        return "真實姓名長度不足";
-    return isvalidname((char *)val);
-}
-
-static const char *
-validate_newuser_career(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
-{
-    const char *s = (const char *)val;
-    if (!s || strlen(s) < 6)
-        return "服務單位/學歷職業長度不足";
-    return isvalidcareer((char *)val);
-}
-
-static const char *
-validate_newuser_addr(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
-{
-    const char *s = (const char *)val;
-    if (!s || strlen(s) < 8)
-        return "聯絡地址長度不足";
-    return isvalidaddr((char *)val, 1);
-}
-
 static const vform_field_t newuser_profile_fields[] = {
     VFORM_FIELD_TEXT("綽號暱稱", "請輸入綽號或暱稱 (至少 2 字元)", NULL, userec_t, nickname, 0, validate_newuser_nickname),
-    VFORM_FIELD_TEXT("真實姓名", "請輸入真實中文姓名", NULL, userec_t, realname, 0, validate_newuser_name),
-    VFORM_FIELD_TEXT("服務單位", "請輸入服務單位或學校系所", NULL, userec_t, career, 0, validate_newuser_career),
-    VFORM_FIELD_TEXT("聯絡地址", "請輸入目前聯絡居住地址", NULL, userec_t, address, 0, validate_newuser_addr),
+    VFORM_FIELD_TEXT("真實姓名", "請輸入真實中文姓名", NULL, userec_t, realname, 0, validate_realname),
+    VFORM_FIELD_TEXT("服務單位", "請輸入服務單位或學校系所", NULL, userec_t, career, 0, validate_career),
+    VFORM_FIELD_TEXT("聯絡地址", "台灣的地址，含縣市及門牌；人在海外請填戶籍或親友地址", NULL, userec_t, address, 0, validate_address),
     VFORM_FIELD_BOOL("年滿 18 歲", "本站部份看板可能有限制級內容只適合成年人士閱讀", userec_t, over_18),
 };
 
@@ -764,16 +666,12 @@ new_register(void)
 #endif
 
     // Go on only as the account just made, not another of this name.
-    bof_error_t err = bof_bbs_create_account(NULL, &newuser, fromhost, &uid,
-                                             &approved);
-    if (err != BOF_OK)
-        new_account_failed(err);
-    log_usies("APPLY", TEMPFORMAT(32, "uid %d", uid));
+    if (bofsvc_create_account(fromhost, BOF_ACCOUNT(&newuser), &uid, &approved) < 0)
+        new_account_failed(bofsvc_last_error());
     if (uid <= 0 || initcuser(newuser.userid) != uid) {
 	vmsg("無法建立帳號");
 	exit(1);
     }
-    log_usies("REGISTER", fromhost);
 
     if (approved < 0)
         vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
@@ -1110,8 +1008,8 @@ create_regform_request()
 
     // Submit to person.svc queue (shared with web gateway).
     if (person_svc_regform_submit(cuser.person_id, cuser.realname, cuser.career,
-                                  cuser.address, cuser.email, cuser.lasthost,
-                                  !HasUserFlag(UF_FOREIGN)) < 0)
+                                  cuser.address, cuser.email,
+                                  cuser.lasthost) < 0)
         return 0;
 
     // save justify information
@@ -1219,6 +1117,17 @@ register_record_email(uint32_t person, const char *email)
     return REGISTER_OK;
 }
 
+static void
+registered_exit(void)
+{
+    outs("\n帳號認證完成，重新上站後將取得完整權限\n"
+	   "請按下任一鍵跳離後重新上站~ :)");
+    pressanykey();
+    u_exit("registed");
+    exit(0);
+    assert(!"unreached");
+}
+
 void register_mail_complete_and_exit() {
     mail_muser(cuser, "[帳號認證通過]", FN_REG_ACCEPTED);
 #if FOREIGN_REG_DAY > 0
@@ -1226,12 +1135,7 @@ void register_mail_complete_and_exit() {
 	mail_muser(cuser, "[出入境管理局]", "etc/foreign_welcome");
 #endif
 
-    outs("\n帳號認證完成，重新上站後將取得完整權限\n"
-	   "請按下任一鍵跳離後重新上站~ :)");
-    pressanykey();
-    u_exit("registed");
-    exit(0);
-    assert(!"unreached");
+    registered_exit();
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -1254,26 +1158,6 @@ disk_email(char *buf, size_t size)
     }
     strlcpy(buf, u.email, size);
     return 0;
-}
-
-static int notify_email_change(const char *userid, const char *email)
-{
-    int ret = bsmtp("etc/emailchanged",
-		    TEMPFORMAT(128, " %s - %s (%s) - 聯絡信箱已變更",
-			       BBSNAME, userid, fromhost),
-		    email, "non-exist");
-
-    return ret < 0 ? -1 : 0;
-}
-
-// Logs a change of the contact email and tells the old address.
-static void
-contact_email_changed(const char *tag, const char *oldemail, const char *email)
-{
-    log_user_security(cuser.userid, "%s (%s) %s -> %s\n", fromhost, tag,
-		      oldemail, email);
-    if (is_valid_email(oldemail))
-	notify_email_change(cuser.userid, oldemail);
 }
 
 // Whether a listed email may approve this account now: not approved,
@@ -1301,29 +1185,12 @@ may_register_by_email(void)
 // Approves the account by email, verified and in the allow list, as its
 // contact email; ends the session (the new permissions need a login).
 static void
-register_by_email(const char *email, const char *oldemail)
+register_by_email(const char *email)
 {
-    char justify[sizeof(cuser.justify)];
-
-    log_user_security(cuser.userid, "%s (EmailVerify) %s -> %s\n", fromhost,
-		      oldemail, email);
-    if (register_record_email((uint32_t)usernum, email) != REGISTER_OK) {
-	log_user_security(cuser.userid, "%s (EmailVerify) recording %s failed\n",
-			  fromhost, email);
+    if (bofsvc_set_contact_email(cuser.userid, fromhost, email, 1) < 0)
 	return; // still the contact email
-    }
-    SNPRINTF(justify, "<E-Mail>: %s", Cdate4(&now));
-    if (pwcuRegCompleteEmailJustify(email, justify) != 0) {
-	log_user_security(cuser.userid,
-			  "%s (EmailVerify) saving %s to passwd failed\n",
-			  fromhost, email);
-	vmsg("信箱自動認證設定失敗，請重新上站。");
-	u_exit("regfail");
-	exit(0);
-    }
-    if (strcmp(oldemail, email) != 0 && is_valid_email(oldemail))
-	notify_email_change(cuser.userid, oldemail);
-    register_mail_complete_and_exit();
+    pwcuEmailChanged(email);
+    registered_exit();
 }
 
 // The email verification of the registration menu: an email in the allow
@@ -1356,7 +1223,7 @@ u_email_verification(void)
 	return;
     if (strcasecmp(email, oldemail) != 0 && confirm_current_email() != 0)
 	return;
-    register_by_email(email, oldemail);
+    register_by_email(email);
     vmsg("信箱自動認證設定失敗，請稍後至 (U) -> (R) 再試一次。");
 }
 
@@ -1387,40 +1254,18 @@ static reg_method_t prg_sms_reg_method_ops = {
 ////////////////////////////////////////////////////////////////////////////
 
 typedef struct {
-    bool is_living_in_tw;
     char rname[20];
     char career[40];
     char addr[50];
 } manual_reg_form_data_t;
 
-static const char *
-validate_manual_reg_name(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
-{
-    return isvalidname((char *)val);
-}
-
-static const char *
-validate_manual_reg_career(const vform_field_t *f GCC_UNUSED, const void *val, void *priv GCC_UNUSED)
-{
-    return isvalidcareer((char *)val);
-}
-
-static const char *
-validate_manual_reg_addr(const vform_field_t *f GCC_UNUSED, const void *val, void *priv)
-{
-    const manual_reg_form_data_t *data = (const manual_reg_form_data_t *)priv;
-    return isvalidaddr((char *)val, data->is_living_in_tw ? 0 : 1);
-}
-
 static const vform_field_t manual_reg_fields[] = {
-    VFORM_FIELD_BOOL_NOTES("是否現在住在台灣", "若居住於海外請選否",
-                           REGNOTES_ROOT "foreign", manual_reg_form_data_t, is_living_in_tw),
     VFORM_FIELD_TEXT("真實姓名", "請用本名",
-                     REGNOTES_ROOT "name", manual_reg_form_data_t, rname, 0, validate_manual_reg_name),
+                     REGNOTES_ROOT "name", manual_reg_form_data_t, rname, 0, validate_realname),
     VFORM_FIELD_TEXT("服務單位", "(畢業)學校(含系所年級)或單位職稱",
-                     REGNOTES_ROOT "career", manual_reg_form_data_t, career, 0, validate_manual_reg_career),
-    VFORM_FIELD_TEXT("目前住址", "含縣市及門寢號碼(台北請加行政區)",
-                     REGNOTES_ROOT "address", manual_reg_form_data_t, addr, 0, validate_manual_reg_addr),
+                     REGNOTES_ROOT "career", manual_reg_form_data_t, career, 0, validate_career),
+    VFORM_FIELD_TEXT("聯絡地址", "台灣的地址，含縣市及門牌；人在海外請填戶籍或親友地址",
+                     REGNOTES_ROOT "address", manual_reg_form_data_t, addr, 0, validate_address),
 };
 
 static const vform_def_t manual_reg_form = {
@@ -1470,9 +1315,7 @@ u_manual_verification(void)
 	vmsg("註冊認證申請單只開放給需人工審核的帳號，請使用其他認證方式。");
 	return;
     }
-    manual_reg_form_data_t regdata = {
-	.is_living_in_tw = !HasUserFlag(UF_FOREIGN),
-    };
+    manual_reg_form_data_t regdata = { 0 };
     STRLCPY(regdata.rname, cuser.realname);
     STRLCPY(regdata.addr, cuser.address);
     STRLCPY(regdata.career, cuser.career);
@@ -1489,9 +1332,8 @@ u_manual_verification(void)
     if (!vform_run_wizard(&manual_reg_form, &regdata, &regdata))
 	return;
 
-    int isForeign = regdata.is_living_in_tw ? 0 : 1;
     // copy values to cuser
-    pwcuRegisterSetInfo(regdata.rname, regdata.addr, regdata.career, isForeign);
+    pwcuRegisterSetInfo(regdata.rname, regdata.addr, regdata.career);
 
     // Manual verification.
     if (!create_regform_request())
@@ -1632,19 +1474,13 @@ change_contact_email(bool skip_same_email_check)
     }
     // An email in the auto-approve list approves the account too, as at sign-up.
     if (ein.is_trusted && may_register_by_email())
-	register_by_email(email, oldemail);
-    if (pwcuSetEmail(email) != 0) {
-	log_user_security(cuser.userid,
-			  "%s (ContactEmail) saving %s to passwd failed\n",
-			  fromhost, email);
+	register_by_email(email);
+    if (bofsvc_set_contact_email(cuser.userid, fromhost, email, 0) < 0) {
 	vmsg("聯絡信箱更新失敗，請重新上站。");
 	u_exit("emailfail");
 	exit(0);
     }
-    // Compare with the address on disk, which another session may have
-    // set to this one already: then nothing changed to log or tell.
-    if (strcmp(oldemail, email) != 0)
-	contact_email_changed("ContactEmail", oldemail, email);
+    pwcuEmailChanged(email);
     // How it verified itself, for /recover and the sysops.
     if (ein.is_trusted)
 	register_record_email((uint32_t)usernum, email);
@@ -1818,7 +1654,7 @@ regform_accept(const char *userid, const char *justify)
 	.set = BOF_BBS_REG_JUSTIFY,
 	.justify = justify, .reason = "registered",
 	.perm_set = PERM_ACCEPTED | PERM_POST };
-    if (bof_bbs_set_registration(NULL, &r, NULL) != BOF_OK)
+    if (bbs_set_registration(NULL, &r, NULL) != BOF_OK)
 	return;
 
     // handle files
@@ -1859,7 +1695,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     bof_bbs_set_perms_t req = {
 	.person.bbs_local_user = bof_bbs_local_user(unum, muser.firstlogin),
 	.clear = PERM_ACCEPTED | PERM_POST, .reason = "registration rejected" };
-    if (bof_bbs_set_perms(NULL, &req, NULL) != BOF_OK)
+    if (bbs_set_perms(NULL, &req, NULL) != BOF_OK)
 	return;
 
     // alert online users?
@@ -2061,7 +1897,10 @@ regfrm_load(const char *userid, RegformEntry *pre)
 
     // Load pending form from person.svc first (supports full DB lengths).
     person_regform_t rf;
-    if (person_svc_regform_get(pre->u.person_id, &rf) > 0) {
+    int r = person_svc_regform_get(pre->u.person_id, &rf);
+    if (r < 0)
+        return -1;
+    if (r > 0) {
         pre->app_id = rf.app_id;
         STRLCPY(pre->realname, rf.realname);
         STRLCPY(pre->career, rf.career);
@@ -2250,14 +2089,18 @@ FILE *
 regq_init_pull()
 {
     FILE *fp = tmpfile(), *src = NULL;
-    char ids[100][IDLEN + 1];
+    char ids[100][BOF_PERSON_NAME_SIZE];
     char buf[STRLEN];
     int n, i;
     if (!fp) return NULL;
     n = person_svc_regform_list_ids(ids, 100);
+    if (n < 0) {
+        fclose(fp);
+        return NULL;
+    }
     for (i = 0; i < n; i++)
         fprintf(fp, "%s\n", ids[i]);
-    if (n <= 0) {
+    if (n == 0) {
         src = fopen(FN_REQLIST, "rt");
         if (!src) { fclose(fp); return NULL; }
         while (fgets(buf, sizeof(buf), src))
@@ -2415,7 +2258,10 @@ regform2_validate_single(const char *xuid)
 	    continue;
 
 	// try to load regform.
-	if (!regfrm_load(uid, &re))
+	int lr = regfrm_load(uid, &re);
+	if (lr < 0)
+	    continue;
+	if (!lr)
 	{
 	    regq_delete(uid);
 	    continue;
@@ -2817,7 +2663,10 @@ regform2_validate_page(int dryrun)
 	    i = cforms; // align index
 
 	    // check if user exists.
-	    if (!regfrm_load(uid, &forms[i]))
+	    int lr = regfrm_load(uid, &forms[i]);
+	    if (lr < 0)
+		continue;
+	    if (!lr)
 	    {
 		regq_delete(uid);
 		continue;
@@ -3008,7 +2857,10 @@ m_register(void)
 
     fn = regq_init_pull();
     if (!fn) {
-	vmsg("目前沒有待審核的註冊認證申請單");
+	if (person_svc_last_error()[0])
+	    vmsg("註冊單服務暫時無法連線，請稍後再試");
+	else
+	    vmsg("目前沒有待審核的註冊認證申請單");
 	return REDRAW_FOOTER;
     }
 

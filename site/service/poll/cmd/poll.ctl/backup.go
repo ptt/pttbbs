@@ -12,17 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"bof/service/poll/store"
 	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/poll/protocol"
+	"bof/service/poll/store"
 )
 
 func backup(sock, name string) (string, error) {
-	hdr := "BACKUP\n"
-	if name != "" {
-		hdr = "BACKUP " + name + "\n"
-	}
-	out, err := callWait(sock, hdr, 10*time.Minute)
-	return string(out), err
+	var m svcmsg.Msg
+	m.Add("name", name)
+	r, err := svcrpc.Call(sock, 10*time.Minute, protocol.CmdBackup, m) // the whole database
+	return r.Text("path"), err
 }
 
 // verifyBackup checks a backup read only, without poll.svc.

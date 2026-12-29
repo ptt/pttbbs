@@ -4,9 +4,8 @@
 package daemon
 
 type Request struct {
-	Action string `json:"action"`           // status, update, fix, reset, rebuild, num, kick
-	Target string `json:"target,omitempty"` // for kick: userid or pid
-	Reason string `json:"reason,omitempty"` // for kick: reason description
+	Action string // STATUS, UPDATE, FIX, RESET, REBUILD, NUM, WATCH, KICK
+	Target string // for kick: userid or pid
 }
 
 type HotBoardInfo struct {
@@ -52,5 +51,5 @@ type Response struct {
 	Status  *UTMPStatus `json:"status,omitempty"`
 	Fix     *FixResult  `json:"fix,omitempty"`
 	Number  *int        `json:"number,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	Error   string      `json:"error,omitempty"` // a name; why is in Message
 }

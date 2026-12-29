@@ -1,7 +1,7 @@
 package main
 
 import (
-	"pttbbs/big5uao"
+	"bof-site/big5uao"
 )
 
 func decodeBig5Raw(b []byte) string {

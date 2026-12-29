@@ -7,50 +7,23 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"bof-site/cbbs"
-	"bof/service/friend/daemon"
 	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
+	"bof/service/friend/daemon"
+	"bof/service/friend/protocol"
 )
-
-func sendRequest(socketPath string, req daemon.Request) (*daemon.Response, error) {
-	conn, err := net.Dial("unix", socketPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to %s: %w", socketPath, err)
-	}
-	defer conn.Close()
-
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return nil, err
-	}
-
-	var resp daemon.Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return nil, err
-	}
-	return &resp, nil
-}
-
-func ping(socket string) error {
-	var resp daemon.Response
-	if err := svcctl.JSONRequest(socket, daemon.Request{Action: "status"}, &resp); err != nil {
-		return err
-	}
-	if !resp.Success {
-		return fmt.Errorf("status: %s", resp.Message)
-	}
-	return nil
-}
 
 func main() { svcctl.Exit(run()) }
 
 func run() int {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 	defaultSocket := filepath.Join(bbsHome, "run", "friend.svc.sock")
 
@@ -63,29 +36,30 @@ func run() int {
 		fmt.Println("Actions:")
 		fmt.Println("  status")
 		fmt.Println("  query <userid>             (or user / info <userid>)")
-		fmt.Println("  hbfl <bid|brdname>         (inspect hidden board visable list)")
+		fmt.Println("  hbfl <bid|brdname>         (inspect hidden board visible list)")
 		fmt.Println("  hbfl_user <uid|userid>     (list hidden boards accessible by user)")
-		fmt.Println("  hbfl_reload [bid|brdname]  (reload hidden board visable list)")
+		fmt.Println("  hbfl_reload [bid|brdname]  (reload hidden board visible list)")
 		fmt.Println("  login <userid> <pid> <sid>")
 		fmt.Println("  friend_sync <userid> <uid> <pid> <sid>")
 		fmt.Println("  logout <userid> <pid>")
 		fmt.Println("  reload <userid>")
-		fmt.Println("  " + svcctl.Usage)
+		fmt.Println("  " + svcctl.CommonUsage)
 		return 1
 	}
 
 	action := args[0]
-	if action == "restart" {
-		return svcctl.Main(svcctl.Options{Name: "friend.svc", Socket: *socketPath, Ping: ping}, args[1:])
+	if code, done := svcctl.Common(svcctl.Options{Name: "friend.svc", Socket: *socketPath, Ping: svcrpc.Ping}, args); done {
+		return code
 	}
 	var req daemon.Request
-	req.Action = action
+	req.Action = strings.ToUpper(action)
 
 	switch action {
 	case "status":
 		// no extra args
 
 	case "query", "user", "info":
+		req.Action = protocol.CmdQuery
 		if len(args) < 2 {
 			fmt.Println("Usage: friend.ctl query <userid>")
 			return 1
@@ -93,12 +67,13 @@ func run() int {
 		req.UserID = args[1]
 
 	case "hbfl", "hbfl_board":
+		req.Action = protocol.CmdHBFLBoard
 		if len(args) < 2 {
 			fmt.Println("Usage: friend.ctl hbfl <bid|brdname>")
 			return 1
 		}
 		if n, err := fmt.Sscanf(args[1], "%d", &req.BID); err != nil || n != 1 {
-			req.BrdName = args[1]
+			req.Community = args[1]
 		}
 
 	case "hbfl_user":
@@ -113,7 +88,7 @@ func run() int {
 	case "hbfl_reload":
 		if len(args) >= 2 {
 			if n, err := fmt.Sscanf(args[1], "%d", &req.BID); err != nil || n != 1 {
-				req.BrdName = args[1]
+				req.Community = args[1]
 			}
 		}
 
@@ -156,7 +131,7 @@ func run() int {
 		return 1
 	}
 
-	resp, err := sendRequest(*socketPath, req)
+	resp, err := daemon.Ask(*socketPath, req)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return 1
