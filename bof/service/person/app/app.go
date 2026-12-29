@@ -22,12 +22,10 @@ import (
 	"bof/siteapi"
 )
 
-// LegacyAccounts connects person.svc to a BBS site's account files, SHM, and
-// legacy import sources. Nil means standalone BoF mode (person.db only).
+// LegacyAccounts connects person.svc to a BBS site's SHM, legacy password
+// verification, .otpauth sync, and .PASSWDS import. Nil means standalone BoF mode.
 type LegacyAccounts interface {
-	Open(bbsHome string, st *store.Store) (daemon.Accounts, error)
-	Parse(rec []byte) daemon.Fields
-	MatchID(rec []byte, id uint32) bool
+	Open(bbsHome string, st *store.Store) (daemon.SiteHooks, error)
 	TOTPPerms() uint32
 	LegacySlots(bbsHome string) (path string, write func(string, []siteapi.LegacySlot, []siteapi.LegacySlotHolder) error)
 	LoadImport(bbsHome string, unregDays int64, regLog string) (*daemon.Prune, *daemon.Evidence, error)
@@ -37,7 +35,7 @@ type LegacyAccounts interface {
 type Hooks struct {
 	Legacy    siteapi.LegacyText // required
 	ChdirHome bool               // chdir to BBSHOME (for C libraries using relative paths)
-	Accounts  LegacyAccounts     // optional; nil uses standalone person.db account store
+	Accounts  LegacyAccounts     // optional; nil uses standalone BoF mode
 }
 
 // Main runs person.svc.
@@ -109,17 +107,12 @@ func Main(defaultHome string, h Hooks) {
 	}
 	st.EmailMaxAccounts = *emailMax
 
-	var accts daemon.Accounts
-	var parseFn func([]byte) daemon.Fields
+	var hooks daemon.SiteHooks
 	if h.Accounts != nil {
-		accts, err = h.Accounts.Open(bbsHome, st)
+		hooks, err = h.Accounts.Open(bbsHome, st)
 		if err != nil {
 			log.Fatalf("[person.svc] %v", err)
 		}
-		parseFn = h.Accounts.Parse
-	} else {
-		accts = daemon.NewStoreAccounts(st)
-		parseFn = daemon.ParseStoreAccount
 	}
 
 	sess, err := store.OpenSessions(store.Dir(bbsHome))
@@ -127,11 +120,10 @@ func Main(defaultHome string, h Hooks) {
 		log.Fatalf("[person.svc] open sessions: %v", err)
 	}
 	defer sess.Close()
-	srv := daemon.NewServer(st, sess, accts, parseFn)
+	srv := daemon.NewServer(st, sess, hooks)
 	srv.Verbose = app.Verbose
 	srv.BBSHome = bbsHome
 	if h.Accounts != nil {
-		srv.MatchID = h.Accounts.MatchID
 		srv.LegacySlots, srv.WriteSlots = h.Accounts.LegacySlots(bbsHome)
 	}
 	srv.StatsLog = filepath.Join(bbsHome, "log", "person.stats.jsonl")

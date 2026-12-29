@@ -24,17 +24,18 @@ func TestClearEmails(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := s.ClearEmails([]string{"trash.example"}, true)
-	if err != nil || string(out) != "1 alice a@x.trash.example\n" || f.reg[1].Email != nil {
-		t.Fatalf("dry %q %v %+v", out, err, f.reg)
+	a1, _ := s.Account(1)
+	if err != nil || string(out) != "1 alice a@x.trash.example\n" || string(a1.Email) != "a@x.trash.example" {
+		t.Fatalf("dry %q %v %q", out, err, a1.Email)
 	}
 	if out, err = s.ClearEmails([]string{"trash.example"}, false); err != nil || len(out) == 0 {
 		t.Fatalf("clear %q %v", out, err)
 	}
-	if r, ok := f.reg[1]; !ok || len(r.Email) != 0 {
-		t.Fatalf("alice %+v", f.reg)
+	if a1, _ = s.Account(1); len(a1.Email) != 0 {
+		t.Fatalf("alice %q", a1.Email)
 	}
-	if _, ok := f.reg[2]; ok {
-		t.Fatal("bob changed")
+	if a2, _ := s.Account(2); string(a2.Email) != "b@real.example" {
+		t.Fatalf("bob changed %q", a2.Email)
 	}
 }
 

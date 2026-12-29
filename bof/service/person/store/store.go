@@ -31,6 +31,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -49,18 +50,23 @@ import (
 	"bof/lib/pebblecache"
 )
 
-// layout 2 has the name history ('H'); 3 has no ledger ('L', history
-// belongs elsewhere); 4 keeps each record ('l') as it changes, not only
-// as last synced, so older ones are dropped and read again; 5 has no
-// slots ('k'; 'u' is kept for the import, see SlotHistory).
-// 6 has the texts of accounts in UTF-8 and 'r' and 'o' of every account;
-// ConvertUTF8 makes it from 5.
-const layout = 6
+// layout 6 had UTF-8 'r'/'o' plus 'l' (userec_t).
+// layout 7 drops 'l', clusters per-account rows under 'p'+id+sub, moves
+// audit history (h/q/j) to history/, and moves email-users index to 'M';
+// Upgrade makes it from the older ones.
+const layout = 7
 
-const layoutBig5 = 5
+const (
+	layoutBig5 = 5
+	layoutV6   = 6
+)
 
-// ErrLayoutBig5 is a database ConvertUTF8 has not converted.
-var ErrLayoutBig5 = errors.New("person.db has Big5 texts (layout 5): stop person.svc and run person.ctl convert-utf8")
+var (
+	// ErrLayoutBig5 is a database Upgrade has not converted.
+	ErrLayoutBig5 = errors.New("person.db has Big5 texts (layout 5): stop person.svc and run person.ctl upgrade")
+	// ErrLayoutV6 is one of layout 6.
+	ErrLayoutV6 = errors.New("person.db has layout 6 (userec_t rows): stop person.svc and run person.ctl upgrade")
+)
 
 // MaxID is the largest person ID: Lemmy and its clients use int32.
 const MaxID = 1<<31 - 1
@@ -250,27 +256,12 @@ func (s *Store) checkLayout() error {
 	switch have {
 	case layout:
 		return nil
+	case layoutV6:
+		return ErrLayoutV6
 	case layoutBig5:
 		return ErrLayoutBig5
 	case 1, 2, 3, 4:
-		if have == 1 {
-			if err := s.backfillNames(); err != nil {
-				return err
-			}
-		}
-		drop := []byte("k")
-		if have < 4 {
-			drop = append(drop, 'L', 'l')
-		}
-		for _, p := range drop {
-			if err := s.db.DeleteRange([]byte{p}, []byte{p + 1}, pebble.Sync); err != nil {
-				return err
-			}
-		}
-		if err := s.setLayout(layoutBig5); err != nil {
-			return err
-		}
-		return ErrLayoutBig5
+		return fmt.Errorf("person.db layout %d is too old; upgrade to layout 6 first", have)
 	}
 	return fmt.Errorf("person.db layout %x, want %d", v, layout)
 }
@@ -433,6 +424,21 @@ func u64(b []byte, v uint64) []byte { return binary.BigEndian.AppendUint64(b, v)
 
 func idKey(prefix byte, id uint32) []byte { return u32([]byte{prefix}, id) }
 
+func subKey(id uint32, sub byte) []byte {
+	var k [6]byte
+	k[0] = 'p'
+	binary.BigEndian.PutUint32(k[1:5], id)
+	k[5] = sub
+	return k[:]
+}
+
+func accountUpperBound(id uint32) []byte {
+	if id == ^uint32(0) {
+		return []byte{'q'}
+	}
+	return idKey('p', id+1)
+}
+
 func nameKey(prefix byte, name string) []byte {
 	return append([]byte{prefix}, strings.ToLower(name)...)
 }
@@ -472,65 +478,441 @@ func (s *Store) Get(id uint32) (*Person, error) {
 // ByName is the account (not deleted) named name, 0 if none.
 func (s *Store) ByName(name string) (uint32, error) { return s.getID(nameKey('n', name)) }
 
-// Local returns the userec_t kept of account id, nil if none.
-func (s *Store) Local(id uint32) ([]byte, error) {
-	v, closer, err := s.db.Get(idKey('l', id))
-	if errors.Is(err, pebble.ErrNotFound) {
-		return nil, nil
+// putAccountRows writes all non-zero per-account sub-rows for id into b.
+func putAccountRows(b *pebble.Batch, id uint32, a *Account) {
+	putMoney(b, id, a.Counters.Money)
+	putAuth(b, id, Auth{FHash: a.FHash, BHash: a.BHash})
+	putModeration(b, id, a.Counters.Moderation)
+	putActivity(b, id, a.Counters.Activity)
+	putPerms(b, id, Perms{Userlevel: a.Userlevel, Role: a.Role, TwoFA: a.TwoFA})
+	putRegistration(b, id, &a.Registration)
+	putSettings(b, id, &a.Settings)
+	putExtra(b, id, &a.Extra)
+}
+
+// applyAccountSub decodes one 'p'+id+sub row into a.
+func applyAccountSub(sub byte, v []byte, a *Account) {
+	switch sub {
+	case '$':
+		if len(v) == 8 {
+			a.Counters.Money = int64(binary.BigEndian.Uint64(v))
+		}
+	case 'a':
+		var auth Auth
+		if json.Unmarshal(v, &auth) == nil {
+			a.FHash, a.BHash = auth.FHash, auth.BHash
+		}
+	case 'b':
+		_ = json.Unmarshal(v, &a.Counters.Moderation)
+	case 'c':
+		_ = json.Unmarshal(v, &a.Counters.Activity)
+	case 'o':
+		_ = json.Unmarshal(v, &a.Settings)
+	case 'r':
+		_ = json.Unmarshal(v, &a.Registration)
+	case 'w':
+		var p Perms
+		if json.Unmarshal(v, &p) == nil {
+			a.Userlevel, a.Role, a.TwoFA = p.Userlevel, p.Role, p.TwoFA
+		}
+	case 'x':
+		_ = json.Unmarshal(v, &a.Extra)
 	}
+}
+
+// GetAccount loads person id and all its account rows in a single prefix scan.
+func (s *Store) GetAccount(id uint32) (*Person, *Account, error) {
+	if id == 0 {
+		return nil, nil, ErrNotFound
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: idKey('p', id),
+		UpperBound: accountUpperBound(id),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer it.Close()
+	var p *Person
+	var a Account
+	for it.First(); it.Valid(); it.Next() {
+		k, v := it.Key(), it.Value()
+		if len(k) == 5 {
+			var per Person
+			if err := json.Unmarshal(v, &per); err != nil {
+				return nil, nil, fmt.Errorf("person %d: %w", id, err)
+			}
+			p = &per
+			if p.Kind != KindAccount {
+				return nil, nil, ErrNotFound
+			}
+			if p.Deleted != 0 {
+				return p, nil, ErrDeleted
+			}
+			a.ID = p.ID
+			a.Name = p.Name
+			a.Published = int64(p.Firstlogin)
+			if a.Published == 0 {
+				a.Published = p.Published
+			}
+		} else if len(k) == 6 && p != nil {
+			applyAccountSub(k[5], v, &a)
+		}
+	}
+	if err := it.Error(); err != nil {
+		return nil, nil, err
+	}
+	if p == nil {
+		return nil, nil, ErrNotFound
+	}
+	return p, &a, nil
+}
+
+// GetAuthInfo reads only the rows needed for AUTH/LOGIN/CHECK_LOGIN in one prefix scan.
+func (s *Store) GetAuthInfo(id uint32, needLastHost bool) (*AuthInfo, error) {
+	if id == 0 {
+		return nil, ErrNotFound
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: idKey('p', id),
+		UpperBound: accountUpperBound(id),
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer closer.Close()
-	if len(v) < 1 || v[0] != localVersion {
-		return nil, fmt.Errorf("local_user %d: version %v", id, v[:min(len(v), 1)])
+	defer it.Close()
+	var info AuthInfo
+	for it.First(); it.Valid(); it.Next() {
+		k, v := it.Key(), it.Value()
+		if len(k) == 5 {
+			var per Person
+			if err := json.Unmarshal(v, &per); err != nil {
+				return nil, fmt.Errorf("person %d: %w", id, err)
+			}
+			if per.Kind != KindAccount {
+				return nil, ErrNotFound
+			}
+			if per.Deleted != 0 {
+				return nil, ErrDeleted
+			}
+			info.Person = &per
+		} else if len(k) == 6 && info.Person != nil {
+			switch k[5] {
+			case 'a':
+				_ = json.Unmarshal(v, &info.Auth)
+			case 'w':
+				_ = json.Unmarshal(v, &info.Perms)
+			case 'c':
+				if needLastHost {
+					var act struct {
+						LastHost string `json:"lasthost,omitempty"`
+					}
+					_ = json.Unmarshal(v, &act)
+					info.LastHost = act.LastHost
+				}
+			}
+		}
 	}
-	return append([]byte(nil), v[1:]...), nil
+	if err := it.Error(); err != nil {
+		return nil, err
+	}
+	if info.Person == nil {
+		return nil, ErrNotFound
+	}
+	return &info, nil
 }
 
-// Locals calls fn with each kept userec_t from person from on, in order of
-// person ID, until fn returns false.
-func (s *Store) Locals(from uint32, fn func(id uint32, rec []byte) bool) error {
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: idKey('l', from),
-		UpperBound: []byte{'l' + 1}})
+// ScanAccounts iterates live accounts from person ID from on, in a single scan.
+func (s *Store) ScanAccounts(from uint32, fn func(p *Person, a *Account) bool) error {
+	if from < 1 {
+		from = 1
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: idKey('p', from),
+		UpperBound: []byte{'q'},
+	})
 	if err != nil {
 		return err
 	}
 	defer it.Close()
+	var curP *Person
+	var curA Account
+	flush := func() bool {
+		if curP == nil {
+			return true
+		}
+		ok := fn(curP, &curA)
+		curP = nil
+		curA = Account{}
+		return ok
+	}
 	for it.First(); it.Valid(); it.Next() {
 		k, v := it.Key(), it.Value()
-		if len(k) != 5 || len(v) < 1 || v[0] != localVersion {
-			continue
-		}
-		if !fn(binary.BigEndian.Uint32(k[1:]), append([]byte(nil), v[1:]...)) {
-			break
+		if len(k) == 5 {
+			if !flush() {
+				return it.Error()
+			}
+			var per Person
+			if err := json.Unmarshal(v, &per); err != nil {
+				continue
+			}
+			if per.Kind != KindAccount || per.Deleted != 0 {
+				continue
+			}
+			curP = &per
+			curA = Account{ID: per.ID, Name: per.Name, Published: int64(per.Firstlogin)}
+			if curA.Published == 0 {
+				curA.Published = per.Published
+			}
+		} else if len(k) == 6 && curP != nil {
+			if binary.BigEndian.Uint32(k[1:5]) == curP.ID {
+				applyAccountSub(k[5], v, &curA)
+			}
 		}
 	}
-	return nil
+	flush()
+	return it.Error()
 }
 
-// PutLocal keeps rec, the userec_t of account id as .PASSWDS has it.
-func (s *Store) PutLocal(id uint32, rec []byte) error {
-	return s.putLocal(id, rec, pebble.NoSync)
+// fastJSONUint extracts a non-negative integer field from flat JSON written by encoding/json.
+func fastJSONUint(b, key []byte) (uint64, bool) {
+	i := bytes.Index(b, key)
+	if i < 0 {
+		return 0, false
+	}
+	j := i + len(key)
+	var v uint64
+	if j >= len(b) || b[j] < '0' || b[j] > '9' {
+		return 0, false
+	}
+	for ; j < len(b) && b[j] >= '0' && b[j] <= '9'; j++ {
+		v = v*10 + uint64(b[j]-'0')
+	}
+	return v, true
 }
 
-// PutLocalSync is PutLocal synced: the record person.svc keeps, which
-// .PASSWDS only copies.
-func (s *Store) PutLocalSync(id uint32, rec []byte) error {
-	return s.putLocal(id, rec, pebble.Sync)
+// fastJSONStr extracts a plain (unescaped) string field from flat JSON.
+func fastJSONStr(b, key []byte) (string, bool) {
+	i := bytes.Index(b, key)
+	if i < 0 {
+		return "", false
+	}
+	j := i + len(key)
+	if j >= len(b) || b[j] != '"' {
+		return "", false
+	}
+	j++
+	start := j
+	for ; j < len(b); j++ {
+		if b[j] == '\\' {
+			return "", false // fallback to json.Unmarshal
+		}
+		if b[j] == '"' {
+			return string(b[start:j]), true
+		}
+	}
+	return "", false
 }
 
-func (s *Store) putLocal(id uint32, rec []byte, wo *pebble.WriteOptions) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, err := s.Get(id)
+var (
+	jKeyID           = []byte(`"id":`)
+	jKeyName         = []byte(`"name":`)
+	jKeyKind         = []byte(`"bbs_kind":`)
+	jKeyFirstlogin   = []byte(`"bbs_firstlogin":`)
+	jKeyPublished    = []byte(`"published":`)
+	jKeyDeleted      = []byte(`"deleted":`)
+	jKeyUserlevel    = []byte(`"userlevel":`)
+	jKeyRole         = []byte(`"bbs_role":`)
+	jKeyShowNSFW     = []byte(`"show_nsfw":`)
+	jKeyBadpost      = []byte(`"badpost":`)
+	jKeyNumLoginDays = []byte(`"numlogindays":`)
+)
+
+// ScanShm iterates live accounts in a single pass, decoding only the fields
+// required by person SHM (skipping registration, auth, extra, money, 2FA).
+func (s *Store) ScanShm(fn func(ShmEntry) error) error {
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: idKey('p', 1),
+		UpperBound: []byte{'q'},
+	})
 	if err != nil {
 		return err
 	}
-	if p.Deleted != 0 {
-		return ErrDeleted
+	defer it.Close()
+	var curID uint32
+	var cur ShmEntry
+	flush := func() error {
+		if curID == 0 {
+			return nil
+		}
+		err := fn(cur)
+		curID = 0
+		cur = ShmEntry{}
+		return err
 	}
-	return s.db.Set(idKey('l', id), append([]byte{localVersion}, rec...), wo)
+	for it.First(); it.Valid(); it.Next() {
+		k, v := it.Key(), it.Value()
+		if len(k) == 5 {
+			if err := flush(); err != nil {
+				return err
+			}
+			if d, ok := fastJSONUint(v, jKeyDeleted); ok && d != 0 {
+				continue
+			}
+			if kind, ok := fastJSONUint(v, jKeyKind); ok && kind != uint64(KindAccount) {
+				continue
+			}
+			id, okID := fastJSONUint(v, jKeyID)
+			name, okName := fastJSONStr(v, jKeyName)
+			if !okID || !okName {
+				var per struct {
+					ID         uint32 `json:"id"`
+					Name       string `json:"name"`
+					Kind       Kind   `json:"bbs_kind"`
+					Firstlogin uint32 `json:"bbs_firstlogin"`
+					Published  int64  `json:"published"`
+					Deleted    int64  `json:"deleted"`
+				}
+				if json.Unmarshal(v, &per) != nil || per.Kind != KindAccount || per.Deleted != 0 || per.Name == "" {
+					continue
+				}
+				curID = per.ID
+				pub := int64(per.Firstlogin)
+				if pub == 0 {
+					pub = per.Published
+				}
+				cur = ShmEntry{PersonID: per.ID, UserID: per.Name, Published: pub}
+				continue
+			}
+			if name == "" {
+				continue
+			}
+			fl, _ := fastJSONUint(v, jKeyFirstlogin)
+			pub := int64(fl)
+			if pub == 0 {
+				p2, _ := fastJSONUint(v, jKeyPublished)
+				pub = int64(p2)
+			}
+			curID = uint32(id)
+			cur = ShmEntry{PersonID: curID, UserID: name, Published: pub}
+		} else if len(k) == 6 && curID != 0 && binary.BigEndian.Uint32(k[1:5]) == curID {
+			switch k[5] {
+			case 'w':
+				if ul, ok := fastJSONUint(v, jKeyUserlevel); ok {
+					cur.Userlevel = uint32(ul)
+				}
+				if r, ok := fastJSONUint(v, jKeyRole); ok {
+					cur.Role = uint32(r)
+				}
+			case 'o':
+				if nsfw, ok := fastJSONUint(v, jKeyShowNSFW); ok && nsfw != 0 {
+					cur.ShowNSFW = true
+				}
+			case 'b':
+				if bp, ok := fastJSONUint(v, jKeyBadpost); ok {
+					cur.Badpost = uint8(min(bp, 255))
+				}
+			case 'c':
+				if ld, ok := fastJSONUint(v, jKeyNumLoginDays); ok {
+					cur.NumLoginDays = uint32(min(ld, 1<<32-1))
+				}
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	return it.Error()
+}
+
+// ShmEntryOf reads the ShmEntry of live account id in one prefix scan.
+func (s *Store) ShmEntryOf(id uint32) (ShmEntry, error) {
+	p, a, err := s.GetAccount(id)
+	if err != nil {
+		return ShmEntry{}, err
+	}
+	pub := int64(p.Firstlogin)
+	if pub == 0 {
+		pub = p.Published
+	}
+	return ShmEntry{
+		PersonID:     p.ID,
+		UserID:       p.Name,
+		Published:    pub,
+		Userlevel:    a.Userlevel,
+		Role:         a.Role,
+		ShowNSFW:     a.ShowNSFW != 0,
+		Badpost:      uint8(clampInt(int64(a.Badpost), 0, 255)),
+		NumLoginDays: uint32(clampInt(a.NumLoginDays, 0, 1<<32-1)),
+	}, nil
+}
+
+// CreateAccountFull atomically creates person and all its account rows.
+func (s *Store) CreateAccountFull(a *Account, verifiedEmail string, syncWrite bool) (*Person, error) {
+	if a.Name == "" || strings.ContainsAny(a.Name, " \t\r\n") {
+		return nil, ErrBadName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if syncWrite {
+		if err := s.NameRefused(a.Name, 0); err != nil {
+			return nil, err
+		}
+	} else if id, err := s.ByName(a.Name); err != nil {
+		return nil, err
+	} else if id != 0 {
+		return nil, ErrNameTaken
+	}
+	if err := s.EmailAvailable(verifiedEmail, 0); err != nil {
+		return nil, err
+	}
+	b := s.db.NewBatch()
+	defer b.Close()
+	id, err := s.alloc(b)
+	if err != nil {
+		return nil, err
+	}
+	var ev *EmailEvent
+	if ev, err = s.useEmail(b, verifiedEmail, id); err != nil {
+		return nil, err
+	}
+	firstlogin := uint32(a.Published)
+	p := &Person{ID: id, Name: a.Name, Kind: KindAccount,
+		Firstlogin: firstlogin, Published: s.now().Unix()}
+	if err := s.putPerson(b, p); err != nil {
+		return nil, err
+	}
+	b.Set(nameKey('n', a.Name), u32(nil, id), nil)
+	since := int64(firstlogin)
+	if since == 0 {
+		since = p.Published
+	}
+	b.Set(histKey(a.Name, id), histValue(since, 0), nil)
+	b.Set(skelKey(a.Name, id), nil, nil)
+	putAccountRows(b, id, a)
+	wo := pebble.NoSync
+	if syncWrite {
+		wo = pebble.Sync
+	}
+	if err := b.Commit(wo); err != nil {
+		return nil, err
+	}
+	if ev != nil {
+		s.writeEmailEvent(id, *ev)
+	}
+	return p, nil
+}
+
+// PutAccountData writes all account sub-rows for an existing account id.
+func (s *Store) PutAccountData(id uint32, a *Account, syncWrite bool) error {
+	b := s.db.NewBatch()
+	defer b.Close()
+	putAccountRows(b, id, a)
+	wo := pebble.NoSync
+	if syncWrite {
+		wo = pebble.Sync
+	}
+	return b.Commit(wo)
 }
 
 func (s *Store) putPerson(b *pebble.Batch, p *Person) error {
@@ -562,22 +944,21 @@ func (s *Store) NextID() (uint32, error) {
 	return max(next, 1), err
 }
 
-// CreateAccount makes the person of a new account, with rec its userec_t
-// (nil if not known yet).
-func (s *Store) CreateAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.Sync, true, "")
+// CreateAccount makes the person of a new account.
+func (s *Store) CreateAccount(name string, firstlogin uint32) (*Person, error) {
+	return s.createAccount(name, firstlogin, pebble.Sync, true, "")
 }
 
 // CreateVerified is CreateAccount of an account that verified email (""
 // if none) at once: ErrEmailTaken or ErrEmailBlocked if it may not.
 func (s *Store) CreateVerified(name string, firstlogin uint32, email string) (*Person, error) {
-	return s.createAccount(name, firstlogin, nil, pebble.Sync, true, email)
+	return s.createAccount(name, firstlogin, pebble.Sync, true, email)
 }
 
 // ImportAccount is CreateAccount not synced, for many at once (call Flush
 // after them), of accounts .PASSWDS has: names had before are theirs.
-func (s *Store) ImportAccount(name string, firstlogin uint32, rec []byte) (*Person, error) {
-	return s.createAccount(name, firstlogin, rec, pebble.NoSync, false, "")
+func (s *Store) ImportAccount(name string, firstlogin uint32) (*Person, error) {
+	return s.createAccount(name, firstlogin, pebble.NoSync, false, "")
 }
 
 // Imported tells whether .PASSWDS was imported.
@@ -630,7 +1011,7 @@ func (s *Store) Flush() error {
 	return err
 }
 
-func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pebble.WriteOptions,
+func (s *Store) createAccount(name string, firstlogin uint32, wo *pebble.WriteOptions,
 	history bool, email string) (*Person, error) {
 	if name == "" || strings.ContainsAny(name, " \t\r\n") {
 		return nil, ErrBadName
@@ -671,9 +1052,6 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	}
 	b.Set(histKey(name, id), histValue(since, 0), nil)
 	b.Set(skelKey(name, id), nil, nil)
-	if rec != nil {
-		b.Set(idKey('l', id), append([]byte{localVersion}, rec...), nil)
-	}
 	if err := b.Commit(wo); err != nil {
 		return nil, err
 	}
@@ -683,23 +1061,11 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	return p, nil
 }
 
-// Purge marks account id deleted (why: d, if known) and drops its
-// local_user, returning the person as it was and its userec_t, for the
-// archive of the account.
-func (s *Store) Purge(id uint32, d *Deletion) (*Person, []byte, error) {
+// Purge marks account id deleted (why: d, if known) and drops its account rows.
+func (s *Store) Purge(id uint32, d *Deletion) (*Person, *Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, err := s.Get(id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if p.Kind != KindAccount {
-		return nil, nil, ErrNotFound
-	}
-	if p.Deleted != 0 {
-		return nil, nil, ErrDeleted
-	}
-	rec, err := s.Local(id)
+	p, a, err := s.GetAccount(id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -719,23 +1085,14 @@ func (s *Store) Purge(id uint32, d *Deletion) (*Person, []byte, error) {
 	if err := s.blockEmailsOf(b, id); err != nil {
 		return nil, nil, err
 	}
-	b.Delete(idKey('l', id), nil)
-	b.Delete(moneyKey(id), nil)
-	b.Delete(idKey('b', id), nil)
-	b.Delete(idKey('c', id), nil)
-	b.Delete(idKey('w', id), nil)
-	b.Delete(idKey('r', id), nil)
-	b.Delete(idKey('o', id), nil)
-	b.Delete(idKey('x', id), nil)
-	b.Delete(idKey('z', id), nil)
+	b.DeleteRange(subKey(id, 0), accountUpperBound(id), nil)
 	if err := b.Commit(pebble.Sync); err != nil {
 		return nil, nil, err
 	}
-	return &old, rec, nil
+	return &old, a, nil
 }
 
-// Abandon drops account id made by CreateAccount that could not be kept
-// (no record): its ID is spent, its name free again.
+// Abandon drops account id made by CreateAccount that could not be kept.
 func (s *Store) Abandon(id uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -755,9 +1112,7 @@ func (s *Store) Abandon(id uint32) error {
 	}
 	b.Delete(histKey(p.Name, id), nil)
 	b.Delete(skelKey(p.Name, id), nil)
-	b.Delete(idKey('l', id), nil)
-	b.Delete(idKey('r', id), nil)
-	b.Delete(idKey('o', id), nil)
+	b.DeleteRange(subKey(id, 0), accountUpperBound(id), nil)
 	return b.Commit(pebble.Sync)
 }
 
@@ -870,6 +1225,9 @@ func (s *Store) Persons(fn func(*Person) bool) error {
 	}
 	defer it.Close()
 	for it.First(); it.Valid(); it.Next() {
+		if len(it.Key()) != 5 {
+			continue
+		}
 		var p Person
 		if err := json.Unmarshal(it.Value(), &p); err != nil {
 			return fmt.Errorf("person at %x: %w", it.Key(), err)

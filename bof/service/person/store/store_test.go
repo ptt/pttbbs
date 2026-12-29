@@ -5,7 +5,6 @@ package store
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 )
@@ -23,21 +22,21 @@ func open(t *testing.T) *Store {
 
 func TestAccountLifecycle(t *testing.T) {
 	s := open(t)
-	a, err := s.CreateAccount("Alice", 100, []byte("rec-a"))
+	a, err := s.CreateAccountFull(&Account{Name: "Alice", Published: 100, Userlevel: 7, FHash: Text("fh")}, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.ID != 1 {
 		t.Fatalf("first id %d", a.ID)
 	}
-	if _, err := s.CreateAccount("alice", 200, nil); !errors.Is(err, ErrNameTaken) {
+	if _, err := s.CreateAccount("alice", 200); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("same name: %v", err)
 	}
 	if id, _ := s.ByName("ALICE"); id != a.ID {
 		t.Fatalf("by name %d", id)
 	}
-	if rec, _ := s.Local(a.ID); string(rec) != "rec-a" {
-		t.Fatalf("local %q", rec)
+	if _, acct, err := s.GetAccount(a.ID); err != nil || string(acct.FHash) != "fh" || acct.Userlevel != 7 {
+		t.Fatalf("GetAccount %+v %v", acct, err)
 	}
 
 	if _, err := s.Rename(a.ID, "Alicia"); err != nil {
@@ -48,10 +47,10 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 
 	// Names once had are never another account's, but its own again.
-	if _, err := s.CreateAccount("alice", 200, nil); !errors.Is(err, ErrNameTaken) {
+	if _, err := s.CreateAccount("alice", 200); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("old name: %v", err)
 	}
-	b, err := s.CreateAccount("bob", 300, nil)
+	b, err := s.CreateAccount("bob", 300)
 	if err != nil || b.ID != 2 {
 		t.Fatalf("bob %+v %v", b, err)
 	}
@@ -63,28 +62,28 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 
 	why := &Deletion{Kind: "VIOLATION", By: 9, Reason: Text("spam")}
-	old, rec, err := s.Purge(a.ID, why)
-	if err != nil || old.Name != "Alicia" || string(rec) != "rec-a" {
-		t.Fatalf("purge %+v %q %v", old, rec, err)
+	old, acct, err := s.Purge(a.ID, why)
+	if err != nil || old.Name != "Alicia" || string(acct.FHash) != "fh" {
+		t.Fatalf("purge %+v %+v %v", old, acct, err)
 	}
 	p, _ := s.Get(a.ID)
 	if p.Deleted == 0 || p.Deletion == nil || p.Deletion.Kind != "VIOLATION" ||
 		string(p.Deletion.Reason) != "spam" || p.Deletion.By != 9 {
 		t.Fatalf("not deleted: %+v", p)
 	}
-	if rec, _ := s.Local(a.ID); rec != nil {
-		t.Fatal("local kept")
+	if _, _, err := s.GetAccount(a.ID); !errors.Is(err, ErrDeleted) {
+		t.Fatalf("account still readable: %v", err)
 	}
 	// Nor after it is deleted.
-	if _, err := s.CreateAccount("Alicia", 400, nil); !errors.Is(err, ErrNameTaken) {
+	if _, err := s.CreateAccount("Alicia", 400); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("name of a deleted account: %v", err)
 	}
 	// A registration that could not be kept spends the ID, not the name.
-	c, _ := s.CreateAccount("carol", 500, nil)
+	c, _ := s.CreateAccount("carol", 500)
 	if err := s.Abandon(c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := s.CreateAccount("carol", 600, nil); err != nil || d.ID != c.ID+1 {
+	if d, err := s.CreateAccount("carol", 600); err != nil || d.ID != c.ID+1 {
 		t.Fatalf("after abandon %+v %v", d, err)
 	}
 	if _, _, err := s.Purge(a.ID, nil); !errors.Is(err, ErrDeleted) {
@@ -94,10 +93,10 @@ func TestAccountLifecycle(t *testing.T) {
 
 func TestAnonymousLegacy(t *testing.T) {
 	s := open(t)
-	if _, err := s.CreateAccount("someone", 70, nil); err != nil {
+	if _, err := s.CreateAccount("someone", 70); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateAccount("other", 80, nil); err != nil {
+	if _, err := s.CreateAccount("other", 80); err != nil {
 		t.Fatal(err)
 	}
 	n1, _ := s.Anonymous("nick name")
@@ -120,7 +119,7 @@ func TestReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.CreateAccount("a", 1, nil)
+	s.CreateAccount("a", 1)
 	s.Close()
 	if s, err = Open(dir); err != nil {
 		t.Fatal(err)
@@ -135,12 +134,12 @@ func TestNameHistory(t *testing.T) {
 	s := open(t)
 	clock := int64(2000000000)
 	s.now = func() time.Time { return time.Unix(clock, 0) }
-	a, _ := s.CreateAccount("neo", 1900000000, nil)
+	a, _ := s.CreateAccount("neo", 1900000000)
 	clock += 100
 	s.Rename(a.ID, "TheOne")
 	clock += 100
 	// As .PASSWDS of before may have it: given again.
-	b, _ := s.ImportAccount("neo", uint32(clock), nil)
+	b, _ := s.ImportAccount("neo", uint32(clock))
 	clock += 100
 	s.Purge(b.ID, nil)
 
@@ -183,8 +182,8 @@ func TestRegistrations(t *testing.T) {
 
 func TestMoney(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("rich", 1, nil)
-	if _, ok, _ := s.Money(a.ID); ok {
+	a, _ := s.CreateAccount("rich", 1)
+	if m, _ := s.Money(a.ID); m != 0 {
 		t.Fatal("balance before any")
 	}
 	s.SetMoney(a.ID, 100)
@@ -198,33 +197,30 @@ func TestMoney(t *testing.T) {
 		t.Fatalf("clamped %d", now)
 	}
 	s.Purge(a.ID, nil)
-	if _, ok, _ := s.Money(a.ID); ok {
+	if m, _ := s.Money(a.ID); m != 0 {
 		t.Fatal("balance kept after purge")
 	}
 }
 
 func TestAdjust(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("bad", 1, nil)
-	from := &Counters{Money: 100, Moderation: Moderation{Badpost: 2}, Activity: Activity{NumPosts: 10, NumLoginDays: 5}}
-	// A bad post and its fine at once.
+	a, _ := s.CreateAccountFull(&Account{Name: "bad", Published: 1,
+		Counters: Counters{Money: 100, Moderation: Moderation{Badpost: 2}, Activity: Activity{NumPosts: 10, NumLoginDays: 5}}}, "", true)
 	adj := &Adjustment{Money: -50, Badpost: 1, NumPosts: -1}
 	now := int64(2000000000)
 	adj.Set.TimeRemoveBadpost = &now
-	c, err := s.Adjust(a.ID, adj, from)
+	c, err := s.Adjust(a.ID, adj)
 	if err != nil || c.Money != 50 || c.Badpost != 3 || c.NumPosts != 9 || c.NumLoginDays != 5 || c.TimeRemoveBadpost != now {
 		t.Fatalf("adjust %+v %v", c, err)
 	}
-	// Too large a fine changes nothing, not even the bad post.
-	if _, err := s.Adjust(a.ID, &Adjustment{Money: -500, Badpost: 1}, nil); !errors.Is(err, ErrInsufficient) {
+	if _, err := s.Adjust(a.ID, &Adjustment{Money: -500, Badpost: 1}); !errors.Is(err, ErrInsufficient) {
 		t.Fatalf("short fine: %v", err)
 	}
-	c, _ = s.Counters(a.ID, nil)
+	c, _ = s.Counters(a.ID)
 	if c.Badpost != 3 || c.Money != 50 {
 		t.Fatalf("after short %+v", c)
 	}
-	// Counters stay in range; from is used only the first time.
-	c, _ = s.Adjust(a.ID, &Adjustment{Badpost: 1000, NumPosts: -100}, &Counters{Money: 9999})
+	c, _ = s.Adjust(a.ID, &Adjustment{Badpost: 1000, NumPosts: -100})
 	if c.Badpost != 255 || c.NumPosts != 0 || c.Money != 50 {
 		t.Fatalf("range %+v", c)
 	}
@@ -232,58 +228,29 @@ func TestAdjust(t *testing.T) {
 
 func TestRegistrationText(t *testing.T) {
 	s := open(t)
+	a, _ := s.CreateAccountFull(&Account{Name: "reg", Published: 1, Userlevel: 011,
+		Registration: Registration{Realname: Text("\u5433")}}, "", true)
 	e := Text("a\u4e2d@b")
-	r, b, a, err := s.ChangeRegistration(7, &RegistrationChange{Email: &e, Clear: 010}, &Registration{Realname: Text("\u5433")}, 011)
-	if err != nil || b != 011 || a != 001 {
-		t.Fatalf("change %o %o %v", b, a, err)
+	r, b, after, err := s.ChangeRegistration(a.ID, &RegistrationChange{Email: &e, Clear: 010})
+	if err != nil || b != 011 || after != 001 {
+		t.Fatalf("change %o %o %v", b, after, err)
 	}
-	got, _ := s.Registration(7, nil)
+	got, _ := s.Registration(a.ID)
 	if string(got.Email) != string(e) || string(got.Realname) != "\u5433" || string(r.Email) != string(e) {
 		t.Fatalf("round trip %q %q", got.Email, got.Realname)
 	}
 }
 
-func TestLayoutDropsLedger(t *testing.T) {
+func TestLayoutRefusesOld(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.db.Set(append(idKey('L', 1), 0, 0, 0, 0), []byte("old"), nil)
-	s.db.Set(idKey('l', 1), []byte{localVersion, 'x'}, nil)
-	s.db.Set(append(idKey('u', 5), 0, 0, 0, 1), []byte{0, 0, 0, 1}, nil)
-	s.db.Set([]byte{'v'}, []byte{2, 0, 0, 0}, nil)
+	s.setLayout(layoutV6)
 	s.Close()
-	if _, err = Open(dir); err != ErrLayoutBig5 {
-		t.Fatal(err)
-	}
-	if _, err = ConvertUTF8(dir, func([]byte) *Account { return &Account{} }); err != nil {
-		t.Fatal(err)
-	}
-	if s, err = Open(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if _, closer, err := s.db.Get(append(idKey('L', 1), 0, 0, 0, 0)); err == nil {
-		closer.Close()
-		t.Fatal("ledger kept")
-	}
-	if rec, _ := s.Local(1); rec != nil {
-		t.Fatal("record of layout 2 kept")
-	}
-	// Who held the slots stays until the import has written it down.
-	var got []uint32
-	s.SlotHistory(func(slot, fl, id uint32) { got = append(got, slot, fl, id) })
-	if fmt.Sprint(got) != "[5 1 1]" {
-		t.Fatalf("slot history %v", got)
-	}
-	if err := s.DropSlotHistory(); err != nil {
-		t.Fatal(err)
-	}
-	got = nil
-	s.SlotHistory(func(slot, fl, id uint32) { got = append(got, slot) })
-	if got != nil {
-		t.Fatal("slot history kept")
+	if _, err = Open(dir); !errors.Is(err, ErrLayoutV6) {
+		t.Fatalf("want ErrLayoutV6, got %v", err)
 	}
 }
 
@@ -300,8 +267,8 @@ func TestImported(t *testing.T) {
 
 func TestAdjustMoneyBeforeZero(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("poor", 1, nil)
-	c, err := s.Adjust(a.ID, &Adjustment{Money: 5}, &Counters{})
+	a, _ := s.CreateAccount("poor", 1)
+	c, err := s.Adjust(a.ID, &Adjustment{Money: 5})
 	if err != nil || c.MoneyBefore == nil || *c.MoneyBefore != 0 || c.Money != 5 {
 		t.Fatalf("adjust %+v %v", c, err)
 	}
@@ -309,9 +276,9 @@ func TestAdjustMoneyBeforeZero(t *testing.T) {
 
 func TestTransfer(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("payer", 1, nil)
-	b, _ := s.CreateAccount("bob", 1, nil)
-	c, _ := s.CreateAccount("carol", 1, nil)
+	a, _ := s.CreateAccount("payer", 1)
+	b, _ := s.CreateAccount("bob", 1)
+	c, _ := s.CreateAccount("carol", 1)
 	s.SetMoney(a.ID, 100)
 	if _, _, err := s.Transfer(a.ID, 101, []uint32{b.ID}, 90); !errors.Is(err, ErrInsufficient) {
 		t.Fatalf("short: %v", err)
@@ -320,10 +287,10 @@ func TestTransfer(t *testing.T) {
 	if err != nil || before[0] != 100 || after[0] != 0 || after[3] != 90 || before[3] != 45 {
 		t.Fatalf("transfer %v %v %v", before, after, err)
 	}
-	if m, _, _ := s.Money(b.ID); m != 90 {
+	if m, _ := s.Money(b.ID); m != 90 {
 		t.Fatalf("bob %d", m)
 	}
-	if m, _, _ := s.Money(c.ID); m != 45 {
+	if m, _ := s.Money(c.ID); m != 45 {
 		t.Fatalf("carol %d", m)
 	}
 }
@@ -404,16 +371,16 @@ func TestEmailMaxAccounts(t *testing.T) {
 // not one's own; the names kept before are indexed once.
 func TestLookAlikeNames(t *testing.T) {
 	s := open(t)
-	a, err := s.CreateAccount("Hello", 100, nil)
+	a, err := s.CreateAccount("Hello", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"he1lo", "HEIL0", "heLLo"} {
-		if _, err := s.CreateAccount(n, 200, nil); !errors.Is(err, ErrNameAmbiguous) && !errors.Is(err, ErrNameTaken) {
+		if _, err := s.CreateAccount(n, 200); !errors.Is(err, ErrNameAmbiguous) && !errors.Is(err, ErrNameTaken) {
 			t.Fatalf("%s: %v", n, err)
 		}
 	}
-	if _, err := s.CreateAccount("he1lo", 200, nil); !errors.Is(err, ErrNameAmbiguous) {
+	if _, err := s.CreateAccount("he1lo", 200); !errors.Is(err, ErrNameAmbiguous) {
 		t.Fatalf("look-alike: %v", err)
 	}
 	if !errors.Is(ErrNameAmbiguous, ErrNameTaken) {
@@ -426,7 +393,7 @@ func TestLookAlikeNames(t *testing.T) {
 	if _, err := s.Rename(a.ID, "He1lo"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.CreateAccount("bob", 300, nil)
+	b, err := s.CreateAccount("bob", 300)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,8 +433,8 @@ func TestLookAlikeNames(t *testing.T) {
 // regmaild's emails are imported once, the first holder keeping one.
 func TestVerifications(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("alice", 100, nil)
-	b, _ := s.CreateAccount("bob", 200, nil)
+	a, _ := s.CreateAccount("alice", 100)
+	b, _ := s.CreateAccount("bob", 200)
 	if err := s.SetVerification(a.ID, MethodEmail, "a@x.org", 10); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +470,7 @@ func TestVerifications(t *testing.T) {
 	if n, err := s.ImportEmail("Shared@X.org", b.ID); err != nil || !n {
 		t.Fatalf("import %v %v", n, err)
 	}
-	c, _ := s.CreateAccount("carol", 300, nil)
+	c, _ := s.CreateAccount("carol", 300)
 	if n, _ := s.ImportEmail("shared@x.org", c.ID); n {
 		t.Fatal("second holder took it")
 	}
@@ -528,7 +495,7 @@ func TestVerifications(t *testing.T) {
 // (and look like it); its history stays, marked.
 func TestRenameRelease(t *testing.T) {
 	s := open(t)
-	a, _ := s.CreateAccount("oldname", 100, nil)
+	a, _ := s.CreateAccount("oldname", 100)
 	if _, err := s.RenameWith(a.ID, "newname", RenameOptions{Release: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +506,7 @@ func TestRenameRelease(t *testing.T) {
 	if err := s.NameRefused("o1dname", 0); err != nil {
 		t.Fatalf("look-alike of a released name: %v", err)
 	}
-	b, err := s.CreateAccount("OldName", 200, nil)
+	b, err := s.CreateAccount("OldName", 200)
 	if err != nil {
 		t.Fatalf("released name not free: %v", err)
 	}
@@ -547,7 +514,7 @@ func TestRenameRelease(t *testing.T) {
 	if _, err := s.Rename(b.ID, "bname"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateAccount("oldname", 300, nil); !errors.Is(err, ErrNameTaken) {
+	if _, err := s.CreateAccount("oldname", 300); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("name kept: %v", err)
 	}
 	s.db.DeleteRange([]byte{'K'}, []byte{'L'}, nil)

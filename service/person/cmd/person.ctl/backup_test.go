@@ -49,7 +49,7 @@ func TestDailyBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	a, err := st.CreateAccount("alice", 100, []byte("rec-a"))
+	a, err := st.CreateAccountFull(&store.Account{Name: "alice", Published: 100, Userlevel: 1}, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,38 +51,33 @@ func justifyDone(j []byte) bool {
 	return true
 }
 
-// UnregisteredEmail tells an email of f not to trust: a sysop took
-// registration back (not accepted, and needing approval), often as the
-// account was stolen and its email changed. Import clears it.
-func UnregisteredEmail(f Fields) bool {
-	return unregistered(f) && HasEmail(string(f.Registration.Email))
+// UnregisteredEmail tells an email of a not to trust.
+func UnregisteredEmail(a *store.Account) bool {
+	return unregistered(a) && HasEmail(string(a.Registration.Email))
 }
 
-// unregistered tells an account a sysop took registration back from.
-func unregistered(f Fields) bool {
-	return f.Userlevel&flags.PersonAcceptedApplication == 0 && f.Userlevel&flags.PersonBBSNeedsApproval != 0
+func unregistered(a *store.Account) bool {
+	return a.Userlevel&flags.PersonAcceptedApplication == 0 && a.Userlevel&flags.PersonBBSNeedsApproval != 0
 }
 
-// Of tells the evidence of f, or "".
-func (e *Evidence) Of(f Fields) string {
+// Of tells the evidence of a, or "".
+func (e *Evidence) Of(a *store.Account) string {
 	switch {
-	case f.Userlevel&flags.PersonAcceptedApplication != 0:
+	case a.Userlevel&flags.PersonAcceptedApplication != 0:
 		return "registered"
-	case justifyDone(f.Registration.Justify):
-		return "justify " + string(bytes.TrimSpace(f.Registration.Justify))
-	case f.Userlevel&flags.PersonBBSNeedsApproval != 0:
+	case justifyDone(a.Registration.Justify):
+		return "justify " + string(bytes.TrimSpace(a.Registration.Justify))
+	case a.Userlevel&flags.PersonBBSNeedsApproval != 0:
 		return "no registration codes (set when unregistered)"
 	}
 	if e != nil && e.Extra != nil {
-		return e.Extra(f.UserID, f.Firstlogin)
+		return e.Extra(a.Name, uint32(a.Published))
 	}
 	return ""
 }
 
-// everRegistered tells whether account id (record f) ever registered:
-// kept by person.svc, else by its record now.
-func (s *Server) everRegistered(id uint32, f Fields) bool {
-	if f.Userlevel&flags.PersonAcceptedApplication != 0 {
+func (s *Server) everRegistered(id uint32, a *store.Account) bool {
+	if a.Userlevel&flags.PersonAcceptedApplication != 0 {
 		return true
 	}
 	ever, err := s.store.EverRegistered(id)
@@ -92,16 +87,14 @@ func (s *Server) everRegistered(id uint32, f Fields) bool {
 	return ever
 }
 
-// markImported records the evidence of the accounts imported.
-func (s *Server) markImported(id uint32, rec []byte) {
-	if how := s.Evidence.Of(s.parse(rec)); how != "" {
+func (s *Server) markImported(id uint32, a *store.Account) {
+	if how := s.Evidence.Of(a); how != "" {
 		if err := s.store.MarkRegistered(id, how); err != nil {
 			log.Printf("[person.svc] IMPORT: registration of #%d: %v", id, err)
 		}
 	}
 }
 
-// noteRegistration records a change of userlevel before -> after.
 func (s *Server) noteRegistration(id uint32, before, after uint32, justify store.Text, why string) {
 	if err := s.store.NoteRegistration(id, before, after, string(justify), why); err != nil {
 		log.Printf("[person.svc] registration history of #%d: %v", id, err)
@@ -111,22 +104,19 @@ func (s *Server) noteRegistration(id uint32, before, after uint32, justify store
 // RegState is the registration of an account, as Lemmy's local_user has
 // it (private: the person, admins), with the BBS's history.
 type RegState struct {
-	EmailVerified bool `json:"email_verified"`
-	// Accepted by a form, SMS, an email or a sysop.
-	Accepted bool `json:"accepted_application"`
-	// BBS: when first accepted, kept when revoked (unregistered); 0:
-	// never. Unknown before the upgrade: the account's firstlogin.
+	EmailVerified bool             `json:"email_verified"`
+	Accepted      bool             `json:"accepted_application"`
 	FirstAccepted int64            `json:"bbs_first_accepted"`
 	Events        []store.RegEvent `json:"bbs_events"`
 }
 
 // RegHistory is the RegState of account id.
 func (s *Server) RegHistory(id uint32) (*RegState, error) {
-	_, f, err := s.account(id)
+	a, err := s.Account(id)
 	if err != nil {
 		return nil, err
 	}
-	st := RegState{Accepted: f.Userlevel&flags.PersonAcceptedApplication != 0}
+	st := RegState{Accepted: a.Userlevel&flags.PersonAcceptedApplication != 0}
 	if st.Events, err = s.store.RegEvents(id); err != nil {
 		return nil, err
 	}
@@ -137,10 +127,10 @@ func (s *Server) RegHistory(id uint32) (*RegState, error) {
 	if ever || st.Accepted {
 		st.FirstAccepted = max(t, 0)
 		if st.FirstAccepted == 0 {
-			st.FirstAccepted = max(int64(f.Firstlogin), 1)
+			st.FirstAccepted = max(a.Published, 1)
 		}
 	}
-	if e := string(f.Registration.Email); store.NormalizeEmail(e) != "" {
+	if e := string(a.Registration.Email); store.NormalizeEmail(e) != "" {
 		users, err := s.store.EmailUsers(e)
 		if err != nil {
 			return nil, err

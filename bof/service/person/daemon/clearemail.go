@@ -27,10 +27,11 @@ func (s *Server) ClearEmails(domains []string, dry bool) ([]byte, error) {
 		email string
 	}
 	var hits []hit
-	err := s.scan(func(id uint32, f Fields) {
-		if e := string(f.Registration.Email); store.NormalizeEmail(e) != "" && list.Has(e) {
-			hits = append(hits, hit{id, f.UserID, e})
+	err := s.store.ScanAccounts(1, func(p *store.Person, a *store.Account) bool {
+		if e := string(a.Registration.Email); store.NormalizeEmail(e) != "" && list.Has(e) {
+			hits = append(hits, hit{p.ID, p.Name, e})
 		}
+		return true
 	})
 	if err != nil {
 		return nil, err

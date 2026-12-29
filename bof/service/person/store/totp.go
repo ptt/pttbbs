@@ -3,13 +3,7 @@
 
 package store
 
-// The 2FA of an account, in core/:
-//
-//	'z' id -> TOTP (JSON): the secret (Lemmy's local_user.totp_2fa_secret)
-//	          and the BBS-only backup codes; synced
-//
-// An account gets it from its .otpauth the first time it is used; the
-// 2FA mode (u_2fa) is in 'w' and changes with it.
+// The 2FA of an account, in core/ under 'p'+id+'z' (JSON).
 
 import (
 	"encoding/json"
@@ -33,7 +27,7 @@ type TOTP struct {
 // TOTP returns the 2FA of person id, and whether one is kept.
 func (s *Store) TOTP(id uint32) (*TOTP, bool, error) {
 	var t TOTP
-	ok, err := getJSON(s.db, idKey('z', id), &t)
+	ok, err := getJSON(s.db, subKey(id, 'z'), &t)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -45,7 +39,7 @@ func (s *Store) PutTOTP(id uint32, t *TOTP) error {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
 	v, _ := json.Marshal(t)
-	return s.db.Set(idKey('z', id), v, pebble.Sync)
+	return s.db.Set(subKey(id, 'z'), v, pebble.Sync)
 }
 
 // SetTOTP sets the 2FA of person id and its mode at once; nil t (with mode
@@ -53,20 +47,19 @@ func (s *Store) PutTOTP(id uint32, t *TOTP) error {
 func (s *Store) SetTOTP(id uint32, t *TOTP, mode uint8) error {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return err
 	}
-	p.TwoFA = &mode
+	p.TwoFA = mode
 	b := s.db.NewBatch()
 	defer b.Close()
-	w, _ := json.Marshal(p)
-	b.Set(idKey('w', id), w, nil)
+	putPerms(b, id, p)
 	if t == nil {
-		b.Delete(idKey('z', id), nil)
+		b.Delete(subKey(id, 'z'), nil)
 	} else {
 		v, _ := json.Marshal(t)
-		b.Set(idKey('z', id), v, nil)
+		b.Set(subKey(id, 'z'), v, nil)
 	}
 	return b.Commit(pebble.Sync)
 }
@@ -79,7 +72,7 @@ func (s *Store) UseBackupCode(id uint32, code string) (*TOTP, bool, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
 	var t TOTP
-	ok, err := getJSON(s.db, idKey('z', id), &t)
+	ok, err := getJSON(s.db, subKey(id, 'z'), &t)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -87,7 +80,7 @@ func (s *Store) UseBackupCode(id uint32, code string) (*TOTP, bool, error) {
 		if !t.Backup[i].Used && t.Backup[i].Code == code && code != "" {
 			t.Backup[i].Used = true
 			v, _ := json.Marshal(&t)
-			return &t, true, s.db.Set(idKey('z', id), v, pebble.Sync)
+			return &t, true, s.db.Set(subKey(id, 'z'), v, pebble.Sync)
 		}
 	}
 	return &t, false, nil

@@ -18,21 +18,11 @@ import (
 	"bof/service/person/store"
 )
 
-// Logins (Lemmy's Login and login_token), for the web.
-//
-// Errors: incorrect_login, missing_totp_token, incorrect_totp_token,
-// site_ban (an account without userlevel), not_logged_in, and BBS-only
-// bbs_account_locked (too many failures) and bbs_totp_required (an admin
-// without 2FA). The web has no U_2FA_NEWIP: any 2FA is asked at login.
-
 const (
-	// MaxFailures in a row lock the account for LockFor.
 	MaxFailures = 10
 	LockFor     = 15 * time.Minute
-	// TokenIdle drops logins not used for that long (Lemmy keeps them).
-	TokenIdle = 90 * 24 * time.Hour
-	// touchEvery limits the writes of when a login was used.
-	touchEvery = time.Hour
+	TokenIdle   = 90 * 24 * time.Hour
+	touchEvery  = time.Hour
 )
 
 var (
@@ -74,40 +64,10 @@ func (s *Server) clock() time.Time {
 	return time.Now()
 }
 
-// account finds the live account of person id, with its parsed record.
-func (s *Server) account(id uint32) (*store.Person, Fields, error) {
-	p, _, f, err := s.accountWithRec(id)
-	return p, f, err
-}
-
-func (s *Server) accountWithRec(id uint32) (*store.Person, []byte, Fields, error) {
-	p, err := s.store.Get(id)
-	if err != nil {
-		return nil, nil, Fields{}, err
-	}
-	if p.Kind != store.KindAccount || p.Deleted != 0 {
-		return nil, nil, Fields{}, store.ErrDeleted
-	}
-	rec, err := s.accts.Read(id)
-	if err != nil {
-		return nil, nil, Fields{}, err
-	}
-	f := s.parse(rec)
-	if f.PersonID != id {
-		return nil, nil, Fields{}, errNotSame
-	}
-	if err := s.store.Texts(id, &f.Registration, &f.Settings); err != nil {
-		return nil, nil, Fields{}, err
-	}
-	return p, rec, f, nil
-}
-
 func isMissingAccount(err error) bool {
 	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDeleted) || errors.Is(err, errNotSame)
 }
 
-// attempt counts a try at account id before it is checked, so that tries
-// at once cannot pass MaxFailures; a good one clears them (SetFailures).
 func (s *Server) attempt(id uint32, now time.Time) error {
 	fl, ok, err := s.sess.Attempt(id, now.Unix(), MaxFailures, int64(LockFor/time.Second))
 	if err != nil {
@@ -129,54 +89,58 @@ func (s *Server) Login(l Login) (string, error) {
 	if err != nil || id == 0 {
 		return "", errIncorrectLogin
 	}
-	p, rec, f, err := s.accountWithRec(id)
+	info, err := s.store.GetAuthInfo(id, false)
 	if err != nil {
 		if isMissingAccount(err) {
 			return "", errIncorrectLogin
 		}
 		return "", err
 	}
+	p := info.Person
 	if err := s.attempt(p.ID, now); err != nil {
 		return "", err
 	}
-	if !s.accts.CheckPassword(rec, []byte(l.Password)) {
-		s.accts.LogAttempt(f.UserID, false, l.IP)
+	if !s.checkPassword(string(info.Auth.FHash), string(info.Auth.BHash), []byte(l.Password)) {
+		s.logAttempt(p.Name, false, l.IP)
 		return "", errIncorrectLogin
 	}
-	if f.Userlevel&flags.PersonNotBanned == 0 {
+	if info.Perms.Userlevel&flags.PersonNotBanned == 0 {
 		return "", errSiteBan
 	}
 	if !s.DevSite {
-		if f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) {
+		if info.Perms.TwoFA != 0 && s.has2FA(p.ID, p.Name) {
 			if l.TOTP == "" {
 				return "", errMissingTOTP
 			}
-			if !s.verify2FA(p.ID, f.UserID, []byte(l.TOTP)) {
-				s.accts.LogAttempt(f.UserID, false, l.IP)
+			if !s.verify2FA(p.ID, p.Name, []byte(l.TOTP)) {
+				s.logAttempt(p.Name, false, l.IP)
 				return "", errIncorrectTOTP
 			}
-		} else if f.Userlevel&s.TOTPPerms != 0 {
+		} else if info.Perms.Userlevel&s.TOTPPerms != 0 {
 			return "", errTOTPRequired
 		}
 	}
 	s.sess.SetFailures(p.ID, store.Failures{})
-	// The web cannot unlock yet: the BBS asks for a code to the email.
-	if in, err := s.inactive(p.ID, f); err != nil {
-		return "", err
-	} else if in {
-		return "", errInactive
+	if s.Inactivity != (Inactivity{}) {
+		if _, a, err := s.store.GetAccount(p.ID); err != nil {
+			return "", err
+		} else if in, err := s.inactive(p.ID, a); err != nil {
+			return "", err
+		} else if in {
+			return "", errInactive
+		}
 	}
 	token, err := jwt.Sign(s.JWTKey, p.ID, s.Issuer, now.Unix())
 	if err != nil {
 		return "", err
 	}
 	t := &store.Token{PersonID: p.ID, Published: now.Unix(), LastUsed: now.Unix(),
-		IP: l.IP, UserAgent: l.UserAgent, PasswordFP: f.PasswordFP}
+		IP: l.IP, UserAgent: l.UserAgent, PasswordFP: info.Auth.Fingerprint()}
 	if err := s.sess.PutToken(jwt.Hash(token), t); err != nil {
 		return "", err
 	}
-	s.accts.LogAttempt(f.UserID, true, l.IP)
-	log.Printf("[person.svc] LOGIN %s #%d from %s", f.UserID, p.ID, l.IP)
+	s.logAttempt(p.Name, true, l.IP)
+	log.Printf("[person.svc] LOGIN %s #%d from %s", p.Name, p.ID, l.IP)
 	return token, nil
 }
 
@@ -195,10 +159,9 @@ func (s *Server) Auth(token string) (*Who, error) {
 		return nil, errNotLoggedIn
 	}
 	now := s.clock()
-	p, f, err := s.account(id)
-	if err != nil || f.PasswordFP != t.PasswordFP || f.Userlevel&flags.PersonNotBanned == 0 ||
+	info, err := s.store.GetAuthInfo(id, false)
+	if err != nil || info.Auth.Fingerprint() != t.PasswordFP || info.Perms.Userlevel&flags.PersonNotBanned == 0 ||
 		now.Unix()-t.LastUsed > int64(TokenIdle/time.Second) {
-		// Gone, renumbered, password changed, banned or idle: never good again.
 		s.sess.DeleteToken(hash)
 		return nil, errNotLoggedIn
 	}
@@ -206,8 +169,8 @@ func (s *Server) Auth(token string) (*Who, error) {
 		t.LastUsed = now.Unix()
 		s.sess.TouchToken(hash, t)
 	}
-	return &Who{PersonID: id, Name: p.Name, Firstlogin: p.Firstlogin,
-		Userlevel: f.Userlevel}, nil
+	return &Who{PersonID: id, Name: info.Person.Name, Firstlogin: info.Person.Firstlogin,
+		Userlevel: info.Perms.Userlevel}, nil
 }
 
 // Logout drops the login of token.

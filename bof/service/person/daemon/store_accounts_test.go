@@ -5,6 +5,7 @@ package daemon
 
 import (
 	"bytes"
+	"encoding/base32"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 	"bof/siteapi"
 )
 
-func TestStoreAccountsLifecycle(t *testing.T) {
+func TestStandaloneLifecycleAndTOTP(t *testing.T) {
 	siteapi.Legacy = svctext.UTF8{}
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -37,11 +38,11 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	accts := NewStoreAccounts(st)
-	srv := NewServer(st, sess, accts, ParseStoreAccount)
+	now := time.Unix(1700000000, 0)
+	srv := NewServer(st, sess, SiteHooks{})
 	srv.JWTKey, srv.Issuer = key, "test.local"
+	srv.Now = func() time.Time { return now }
 
-	// Password length bounds on HashPassword.
 	if _, err := HashPassword(""); err == nil {
 		t.Fatal("HashPassword accepted empty password")
 	}
@@ -52,7 +53,7 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 	// Plaintext password in Register must be rejected and leave nothing stored.
 	if _, err := srv.Register(&store.Account{
 		Name:      "plainuser",
-		Published: time.Now().Unix(),
+		Published: now.Unix(),
 		Userlevel: 1,
 		BHash:     store.Text("plaintext-not-bcrypt"),
 	}, "127.0.0.1"); !errors.Is(err, ErrInvalidPasswordHash) {
@@ -69,7 +70,7 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 	}
 	id, err := srv.Register(&store.Account{
 		Name:      "alice",
-		Published: time.Now().Unix(),
+		Published: now.Unix(),
 		Userlevel: 1,
 		BHash:     store.Text(hash1),
 	}, "127.0.0.1")
@@ -77,17 +78,7 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 		t.Fatalf("Register: id=%d err=%v", id, err)
 	}
 
-	// Plaintext must not appear in the stored record or on disk in person.db.
-	rec, err := st.Local(id)
-	if err != nil {
-		t.Fatalf("st.Local: %v", err)
-	}
-	if bytes.Contains(rec, []byte(plain1)) {
-		t.Fatal("plaintext password found in stored account record")
-	}
-	if fp := ParseStoreAccount(rec).PasswordFP; fp != hash1 {
-		t.Fatalf("PasswordFP = %q, want bhash %q", fp, hash1)
-	}
+	// Plaintext must not appear on disk in person.db.
 	_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
@@ -106,7 +97,7 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 		t.Fatal("Login with wrong password succeeded")
 	}
 
-	// SetPassword with plaintext must be rejected without modifying the record.
+	// SetPassword with plaintext must be rejected.
 	if err := srv.SetPassword(id, "alice", "", "plaintext-new"); !errors.Is(err, ErrInvalidPasswordHash) {
 		t.Fatalf("SetPassword plaintext: got %v, want ErrInvalidPasswordHash", err)
 	}
@@ -119,9 +110,8 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 	if err := srv.SetPassword(id, "alice", "", hash2); err != nil {
 		t.Fatalf("SetPassword: %v", err)
 	}
-	rec2, _ := st.Local(id)
-	if ParseStoreAccount(rec2).PasswordFP == ParseStoreAccount(rec).PasswordFP {
-		t.Fatal("PasswordFP did not change after SetPassword")
+	if _, err := srv.Auth(tok); !errors.Is(err, errNotLoggedIn) {
+		t.Fatalf("old token after SetPassword: %v", err)
 	}
 	if _, err := srv.Login(Login{UserID: "alice", Password: plain1, IP: "127.0.0.1"}); err == nil {
 		t.Fatal("Login with old password succeeded")
@@ -130,23 +120,41 @@ func TestStoreAccountsLifecycle(t *testing.T) {
 		t.Fatalf("Login with new password: %v", err)
 	}
 
-	// 2FA is not supported yet and must fail loudly.
-	if err := accts.SetTwoFA(id, 1); !errors.Is(err, ErrTwoFAUnsupported) {
-		t.Fatalf("SetTwoFA(1): got %v, want ErrTwoFAUnsupported", err)
+	// Pure-Go RFC 6238 TOTP works natively in standalone mode.
+	secret := "JBSWY3DPEHPK3PXP"
+	if err := srv.SetTwoFA(id, 1, &store.TOTP{
+		Secret: secret,
+		Backup: []store.BackupCode{{Code: "87654321"}},
+	}); err != nil {
+		t.Fatalf("SetTwoFA: %v", err)
 	}
-	if err := accts.SaveTOTP("alice", &store.TOTP{Secret: "JBSWY3DPEHPK3PXP"}); !errors.Is(err, ErrTwoFAUnsupported) {
-		t.Fatalf("SaveTOTP: got %v, want ErrTwoFAUnsupported", err)
+	if _, err := srv.Login(Login{UserID: "alice", Password: plain2}); !errors.Is(err, errMissingTOTP) {
+		t.Fatalf("missing TOTP: %v", err)
+	}
+	if _, err := srv.Login(Login{UserID: "alice", Password: plain2, TOTP: "000000"}); !errors.Is(err, errIncorrectTOTP) {
+		t.Fatalf("wrong TOTP: %v", err)
+	}
+	rawKey, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
+	goodCode := string(totpAt(rawKey, now.Unix()/30))
+	if tok3, err := srv.Login(Login{UserID: "alice", Password: plain2, TOTP: goodCode}); err != nil || tok3 == "" {
+		t.Fatalf("Login with valid RFC 6238 TOTP: %v", err)
+	}
+	if err := srv.Verify2FA(id, []byte("87654321")); err != nil {
+		t.Fatalf("backup code: %v", err)
+	}
+	if err := srv.Verify2FA(id, []byte("87654321")); !errors.Is(err, errIncorrectTOTP) {
+		t.Fatalf("reused backup code: %v", err)
 	}
 
-	// Concurrent modify() calls must be race-free.
+	// Concurrent updates must be race-free.
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		i := i
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = accts.SetMoney(id, int32(100+i))
-			_ = accts.SetRole(id, uint32(i))
+			_, _, _ = srv.SetMoney(id, int64(100+i), "test")
+			_, _, _ = srv.ChangeRole(id, uint32(i), 0)
 		}()
 	}
 	wg.Wait()

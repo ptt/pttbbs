@@ -4,7 +4,6 @@
 package daemon
 
 import (
-	"encoding/binary"
 	"errors"
 	"testing"
 
@@ -14,14 +13,14 @@ import (
 
 func TestInactivityDays(t *testing.T) {
 	in := DefaultInactivity
-	f := Fields{}
-	if d := in.Days(f); d != 30 {
+	a := &store.Account{}
+	if d := in.Days(a); d != 30 {
 		t.Fatalf("unregistered %d", d)
 	}
-	f.Userlevel = flags.PersonAcceptedApplication
+	a.Userlevel = flags.PersonAcceptedApplication
 	for _, c := range [][2]int64{{0, 180}, {365, 180}, {375, 181}, {2214, 364}, {2215, 365}, {9999, 365}} {
-		f.Counters.NumLoginDays = c[0]
-		if d := in.Days(f); d != c[1] {
+		a.Counters.NumLoginDays = c[0]
+		if d := in.Days(a); d != c[1] {
 			t.Fatalf("%d login days: %d", c[0], d)
 		}
 	}
@@ -29,9 +28,11 @@ func TestInactivityDays(t *testing.T) {
 
 // Accounts used only on the web are not inactive, even logged out since.
 func TestInactiveWebOnly(t *testing.T) {
-	s, f, now := loginServer(t)
+	s, _, now := loginServer(t)
 	s.Inactivity = DefaultInactivity
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|flags.PersonAcceptedApplication)
+	if _, _, err := s.ChangeUserlevel(1, flags.PersonAcceptedApplication, 0, ""); err != nil {
+		t.Fatal(err)
+	}
 	e := store.Text("alice@example.com")
 	if _, _, err := s.ChangeRegistration(1, &store.RegistrationChange{Email: &e}, ""); err != nil {
 		t.Fatal(err)
@@ -63,7 +64,7 @@ func TestInactiveWebOnly(t *testing.T) {
 }
 
 func TestInactive(t *testing.T) {
-	s, f, now := loginServer(t)
+	s, _, now := loginServer(t)
 	s.Inactivity = DefaultInactivity
 	// Not used since 1970, but no email and not since the upgrade.
 	if in, err := s.Inactive(1); err != nil || in {
@@ -92,11 +93,15 @@ func TestInactive(t *testing.T) {
 	if in, _ := s.Inactive(1); !in {
 		t.Fatal("31 days")
 	}
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|flags.PersonAcceptedApplication)
+	if _, _, err := s.ChangeUserlevel(1, flags.PersonAcceptedApplication, 0, ""); err != nil {
+		t.Fatal(err)
+	}
 	if in, _ := s.Inactive(1); in {
 		t.Fatal("registered at 31 days")
 	}
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 1|flags.PersonBBSNeverExpires)
+	if _, _, err := s.ChangeUserlevel(1, flags.PersonBBSNeverExpires, 0, ""); err != nil {
+		t.Fatal(err)
+	}
 	*now = now.AddDate(5, 0, 0)
 	if in, _ := s.Inactive(1); in {
 		t.Fatal("exempt")

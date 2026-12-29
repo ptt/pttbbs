@@ -3,16 +3,7 @@
 
 package store
 
-// The personal settings of an account, in core/:
-//
-//	'o' id -> settings (JSON): the nickname (Lemmy's person.display_name),
-//	          show_nsfw (Lemmy's; the BBS's over 18) and the BBS-only flags, login view, signature, comment
-//	          theme, pager and invisibility; synced
-//	'x' id -> extra (JSON, BBS-only): the angel, bought mailboxes and
-//	          chess records; synced
-//
-// The settings are what counts; the record of the BBS ('l') has a copy. The
-// extra comes from the record until it changes.
+// Personal settings ('p'+id+'o') and BBS-only extra ('p'+id+'x') in core/.
 
 import (
 	"encoding/json"
@@ -22,32 +13,61 @@ import (
 
 // Settings are what an account chose for itself.
 type Settings struct {
-	DisplayName  Text   `json:"display_name"`
-	ShowNSFW     uint8  `json:"show_nsfw"`
-	UFlag        uint32 `json:"bbs_uflag"`
-	LoginView    uint32 `json:"bbs_loginview"`
-	Signature    uint8  `json:"bbs_signature"`
-	CommentTheme uint8  `json:"bbs_comment_theme"`
-	Pager        uint8  `json:"bbs_pager"`
-	Invisible    uint8  `json:"bbs_invisible"`
+	DisplayName  Text   `json:"display_name,omitempty"`
+	ShowNSFW     uint8  `json:"show_nsfw,omitempty"`
+	UFlag        uint32 `json:"bbs_uflag,omitempty"`
+	LoginView    uint32 `json:"bbs_loginview,omitempty"`
+	Signature    uint8  `json:"bbs_signature,omitempty"`
+	CommentTheme uint8  `json:"bbs_comment_theme,omitempty"`
+	Pager        uint8  `json:"bbs_pager,omitempty"`
+	Invisible    uint8  `json:"bbs_invisible,omitempty"`
+}
+
+func (st *Settings) isZero() bool {
+	return len(st.DisplayName) == 0 && st.ShowNSFW == 0 && st.UFlag == 0 &&
+		st.LoginView == 0 && st.Signature == 0 && st.CommentTheme == 0 &&
+		st.Pager == 0 && st.Invisible == 0
+}
+
+func putSettings(b *pebble.Batch, id uint32, st *Settings) {
+	if st == nil || st.isZero() {
+		b.Delete(subKey(id, 'o'), nil)
+		return
+	}
+	v, _ := json.Marshal(st)
+	b.Set(subKey(id, 'o'), v, nil)
 }
 
 // Chess is the record of a game: won, lost, tied.
 type Chess struct {
-	Win  int `json:"win"`
-	Lose int `json:"lose"`
-	Tie  int `json:"tie"`
+	Win  int `json:"win,omitempty"`
+	Lose int `json:"lose,omitempty"`
+	Tie  int `json:"tie,omitempty"`
 }
 
 // Extra are the BBS-only odds and ends of an account.
 type Extra struct {
-	MyAngel        Text  `json:"bbs_myangel"`
+	MyAngel        Text  `json:"bbs_myangel,omitempty"`
 	TimeSetAngel   int64 `json:"bbs_timesetangel,omitempty"`
 	TimePlayAngel  int64 `json:"bbs_timeplayangel,omitempty"`
-	ExMailbox      int64 `json:"bbs_exmailbox"`
-	Five           Chess `json:"bbs_five"`
-	Chc            Chess `json:"bbs_chc"`
-	ChessEloRating int   `json:"bbs_chess_elo_rating"`
+	ExMailbox      int64 `json:"bbs_exmailbox,omitempty"`
+	Five           Chess `json:"bbs_five,omitempty"`
+	Chc            Chess `json:"bbs_chc,omitempty"`
+	ChessEloRating int   `json:"bbs_chess_elo_rating,omitempty"`
+}
+
+func (x *Extra) isZero() bool {
+	return len(x.MyAngel) == 0 && x.TimeSetAngel == 0 && x.TimePlayAngel == 0 &&
+		x.ExMailbox == 0 && x.Five == (Chess{}) && x.Chc == (Chess{}) && x.ChessEloRating == 0
+}
+
+func putExtra(b *pebble.Batch, id uint32, x *Extra) {
+	if x == nil || x.isZero() {
+		b.Delete(subKey(id, 'x'), nil)
+		return
+	}
+	v, _ := json.Marshal(x)
+	b.Set(subKey(id, 'x'), v, nil)
 }
 
 // SettingsChange sets the fields not nil, sets and clears flags, and adds
@@ -115,31 +135,24 @@ func (c *SettingsChange) apply(s *Settings, x *Extra) {
 	setIf(&x.ChessEloRating, c.ChessEloRating)
 }
 
-// Settings returns the settings and extra of person id; those not kept
-// yet come from fs and fx (as .PASSWDS has them).
-func (s *Store) Settings(id uint32, fs *Settings, fx *Extra) (*Settings, *Extra, error) {
+// Settings returns the settings and extra of person id.
+func (s *Store) Settings(id uint32) (*Settings, *Extra, error) {
 	var st Settings
 	var x Extra
-	if fs != nil {
-		st = *fs
-	}
-	if fx != nil {
-		x = *fx
-	}
-	if _, err := getJSON(s.db, idKey('o', id), &st); err != nil {
+	if _, err := getJSON(s.db, subKey(id, 'o'), &st); err != nil {
 		return nil, nil, err
 	}
-	if _, err := getJSON(s.db, idKey('x', id), &x); err != nil {
+	if _, err := getJSON(s.db, subKey(id, 'x'), &x); err != nil {
 		return nil, nil, err
 	}
 	return &st, &x, nil
 }
 
 // ChangeSettings changes the settings and extra of person id at once.
-func (s *Store) ChangeSettings(id uint32, c *SettingsChange, fs *Settings, fx *Extra) (*Settings, *Extra, error) {
+func (s *Store) ChangeSettings(id uint32, c *SettingsChange) (*Settings, *Extra, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	st, x, err := s.Settings(id, fs, fx)
+	st, x, err := s.Settings(id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -147,37 +160,34 @@ func (s *Store) ChangeSettings(id uint32, c *SettingsChange, fs *Settings, fx *E
 	b := s.db.NewBatch()
 	defer b.Close()
 	if c.settingsChanged() {
-		v, _ := json.Marshal(st)
-		b.Set(idKey('o', id), v, nil)
+		putSettings(b, id, st)
 	}
 	if c.extraChanged() {
-		v, _ := json.Marshal(x)
-		b.Set(idKey('x', id), v, nil)
+		putExtra(b, id, x)
 	}
 	return st, x, b.Commit(pebble.Sync)
 }
 
 // Restore puts back what an account had (from a backup of its record), in
-// one write: money, counters, permissions and role (not the 2FA),
+// one write: money, counters, permissions and role (not the password or 2FA),
 // registration, settings and extra.
 func (s *Store) Restore(id uint32, c *Counters, userlevel, role uint32, r *Registration,
 	st *Settings, x *Extra) error {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return err
 	}
-	p.Userlevel, p.Role = &userlevel, &role
+	p.Userlevel, p.Role = userlevel, role
 	b := s.db.NewBatch()
 	defer b.Close()
-	s.putMoney(b, id, c.Money)
-	for _, kv := range []struct {
-		k byte
-		v any
-	}{{'b', c.Moderation}, {'c', c.Activity}, {'w', p}, {'r', r}, {'o', st}, {'x', x}} {
-		v, _ := json.Marshal(kv.v)
-		b.Set(idKey(kv.k, id), v, nil)
-	}
+	putMoney(b, id, c.Money)
+	putModeration(b, id, c.Moderation)
+	putActivity(b, id, c.Activity)
+	putPerms(b, id, p)
+	putRegistration(b, id, r)
+	putSettings(b, id, st)
+	putExtra(b, id, x)
 	return b.Commit(pebble.Sync)
 }

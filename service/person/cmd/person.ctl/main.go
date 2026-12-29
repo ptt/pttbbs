@@ -79,9 +79,9 @@ commands:
                        for cron: backup, copy, verify, prune
                        ([backup] of etc/person.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
-  convert-utf8         makes the database of an older person.svc (layout 5)
-                       UTF-8, while person.svc is stopped; the old one stays
-                       as db/person.db/core.big5
+  upgrade              brings the database of an older person.svc to the
+                       current layout, while person.svc is stopped; the old
+                       ones stay as db/person.db/core.big5 and core.v6
   login <userid> [totp]
                        logs in (the password is read from stdin) and
                        prints the JWT, as the web would
@@ -315,16 +315,13 @@ func main() {
 		}
 	case "daily-backup":
 		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
-	case "convert-utf8":
+	case "upgrade":
 		if len(args) != 1 {
 			usage()
 		}
-		start := time.Now()
-		var n *store.Converted
-		if n, err = store.ConvertUTF8(store.Dir(*bbsHome), passwd.AccountOf); err == nil {
-			fmt.Printf("%d records (%d of nobody), %d registrations, %d settings, %d deletions, %d keys in all (%s)\n",
-				n.Records, n.Skipped, n.Registrations, n.Settings, n.Deletions, n.Keys, time.Since(start).Round(time.Second))
-		}
+		err = store.Upgrade(store.Dir(*bbsHome), passwd.AccountOf, passwd.VerifyV7, func(format string, a ...any) {
+			fmt.Printf(format+"\n", a...)
+		})
 	case "verify-backup":
 		if len(args) == 3 && args[1] == "-history" {
 			var ok bool

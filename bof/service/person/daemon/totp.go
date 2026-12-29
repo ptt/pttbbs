@@ -4,15 +4,7 @@
 package daemon
 
 // 2FA (Lemmy's totp_2fa_secret; backup codes are BBS-only), kept by
-// person.svc ('z') with its copy in the home of the account (.otpauth):
-//
-//	SET_2FA id mode [totp_2fa_secret bbs_backup_code...]: the mode (u_2fa),
-//	        with a new secret if given; mode 0 drops the secret, or keeps the
-//	        one given as not on yet (Lemmy's GenerateTotpSecret, then
-//	        UpdateTotp turns it on). Ends the logins of the web.
-//	VERIFY_2FA id code: incorrect_totp_token if it is not a TOTP code, or a
-//	        backup code (then used up); failures lock as those of logins
-//	        (bbs_account_locked)
+// person.svc ('p'+id+'z') with an optional .otpauth copy via SiteHooks.
 
 import (
 	"errors"
@@ -30,13 +22,16 @@ var (
 )
 
 // totpOf returns the 2FA of person id (account userid); one kept in its
-// .otpauth only is taken in first.
+// .otpauth only is taken in first when LoadTOTP hook is configured.
 func (s *Server) totpOf(id uint32, userid string) (*store.TOTP, error) {
 	t, ok, err := s.store.TOTP(id)
 	if err != nil || ok {
 		return t, err
 	}
-	if t, ok = s.accts.LoadTOTP(userid); !ok {
+	if s.hooks.LoadTOTP == nil {
+		return nil, nil
+	}
+	if t, ok = s.hooks.LoadTOTP(userid); !ok {
 		return nil, nil
 	}
 	return t, s.store.PutTOTP(id, t)
@@ -47,7 +42,7 @@ func (s *Server) has2FA(id uint32, userid string) bool {
 	return err == nil && t != nil && t.Secret != ""
 }
 
-// verify2FA checks a TOTP code, or a backup code (used up then).
+// verify2FA checks a 6-digit RFC 6238 TOTP code, or an 8-digit backup code.
 func (s *Server) verify2FA(id uint32, userid string, code []byte) bool {
 	t, err := s.totpOf(id, userid)
 	if err != nil || t == nil || t.Secret == "" {
@@ -55,28 +50,27 @@ func (s *Server) verify2FA(id uint32, userid string, code []byte) bool {
 	}
 	switch len(code) {
 	case 6:
-		return s.accts.CheckTOTP(t.Secret, code)
+		return checkTOTPCode(t.Secret, code, s.clock())
 	case 8:
 		after, ok, err := s.store.UseBackupCode(id, string(code))
 		if err != nil || !ok {
 			return false
 		}
-		if err := s.accts.SaveTOTP(userid, after); err != nil {
-			log.Printf("[person.svc] .otpauth of %s: %v", userid, err)
+		if s.hooks.SaveTOTP != nil {
+			if err := s.hooks.SaveTOTP(userid, after); err != nil {
+				log.Printf("[person.svc] .otpauth of %s: %v", userid, err)
+			}
 		}
 		return true
 	}
 	return false
 }
 
-// SetTwoFA sets the 2FA mode of account id, with the new t if
-// not nil; mode 0 drops the secret. Its record and .otpauth get copies, and
-// the logins of the web, which did not ask the 2FA it has now, end; not for
-// a new t that is not on yet (mode 0), as who made it on the web is still to
-// turn it on.
+// SetTwoFA sets the 2FA mode of account id, with the new t if not nil;
+// mode 0 drops the secret.
 func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 	defer s.lockAccts(id)()
-	f, err := s.accountRec(id)
+	p, err := s.livePerson(id)
 	if err != nil {
 		return err
 	}
@@ -88,7 +82,7 @@ func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 		err = s.store.SetTOTP(id, t, mode)
 	case mode == 0:
 		err = s.store.SetTOTP(id, nil, 0)
-	case !s.has2FA(id, f.UserID):
+	case !s.has2FA(id, p.Name):
 		return errNo2FA
 	default:
 		err = s.store.SetTwoFA(id, mode)
@@ -96,19 +90,16 @@ func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 	if err != nil {
 		return err
 	}
-	if mode == 0 || t != nil {
-		if err := s.accts.SaveTOTP(f.UserID, t); err != nil {
-			log.Printf("[person.svc] .otpauth of %s: %v", f.UserID, err)
+	if (mode == 0 || t != nil) && s.hooks.SaveTOTP != nil {
+		if err := s.hooks.SaveTOTP(p.Name, t); err != nil {
+			log.Printf("[person.svc] .otpauth of %s: %v", p.Name, err)
 		}
-	}
-	if err := s.accts.SetTwoFA(id, mode); err != nil {
-		log.Printf("[person.svc] u_2fa of #%d to its record: %v", id, err)
 	}
 	n := 0
 	if mode != 0 || t == nil {
 		n, _ = s.sess.DeleteTokens(id)
 	}
-	log.Printf("[person.svc] SET_2FA %s #%d: %d%s, %d logins ended", f.UserID, id, mode,
+	log.Printf("[person.svc] SET_2FA %s #%d: %d%s, %d logins ended", p.Name, id, mode,
 		map[bool]string{true: " (new secret)"}[t != nil], n)
 	s.notifyAuthChanged(id, "2fa")
 	return nil
@@ -117,7 +108,7 @@ func (s *Server) SetTwoFA(id uint32, mode uint8, t *store.TOTP) error {
 // Verify2FA checks a code of account id (inside a session); failures
 // count as those of logins.
 func (s *Server) Verify2FA(id uint32, code []byte) error {
-	f, err := s.accountRec(id)
+	p, err := s.livePerson(id)
 	if err != nil {
 		return err
 	}
@@ -125,7 +116,7 @@ func (s *Server) Verify2FA(id uint32, code []byte) error {
 	if err := s.attempt(id, now); err != nil {
 		return err
 	}
-	if !s.verify2FA(id, f.UserID, code) {
+	if !s.verify2FA(id, p.Name, code) {
 		return errIncorrectTOTP
 	}
 	s.sess.SetFailures(id, store.Failures{})

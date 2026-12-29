@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"bof/lib/flags"
+	"bof/service/person/store"
 )
 
 // Prune tells the accounts Import leaves out.
@@ -29,21 +30,21 @@ type Prune struct {
 // registered (ever: even if unregistered since) with no email past PTT's
 // keep days or a year. Exempt (never expiring, sysops, guest), held by sysops,
 // law-breaking and waiting ones stay.
-func (p *Prune) Drop(f Fields, ever bool) string {
-	name := strings.ToLower(f.UserID)
-	if f.Userlevel&(flags.PersonBBSNeverExpires|flags.PersonAdmin|flags.PersonSilenced) != 0 || Reserved(f.Registration.Justify) ||
+func (p *Prune) Drop(a *store.Account, ever bool) string {
+	name := strings.ToLower(a.Name)
+	if a.Userlevel&(flags.PersonBBSNeverExpires|flags.PersonAdmin|flags.PersonSilenced) != 0 || Reserved(a.Registration.Justify) ||
 		name == "guest" || name == "sysop" || p.Pending[name] {
 		return ""
 	}
-	days := (p.Now - f.Counters.LastLogin) / 86400
-	email := HasEmail(string(f.Registration.Email)) ||
-		(p.OldEmail != nil && p.OldEmail(f.UserID, f.Firstlogin))
+	days := (p.Now - a.Counters.LastLogin) / 86400
+	email := HasEmail(string(a.Registration.Email)) ||
+		(p.OldEmail != nil && p.OldEmail(a.Name, uint32(a.Published)))
 	switch {
 	case !ever && days > p.UnregDays:
 		return fmt.Sprintf("never registered, %d days", days)
 	case !ever && !email:
 		return "never registered, no email"
-	case ever && !email && days > min(keepDays(f.Counters.NumLoginDays), 365):
+	case ever && !email && days > min(keepDays(a.Counters.NumLoginDays), 365):
 		return fmt.Sprintf("expired, %d days, no email", days)
 	}
 	return ""

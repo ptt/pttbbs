@@ -10,11 +10,11 @@ import (
 
 func TestVerifyBackup(t *testing.T) {
 	s := open(t)
-	a, err := s.CreateAccount("Alice", 100, []byte("rec-a"))
+	a, err := s.CreateAccountFull(&Account{Name: "Alice", Published: 100, Userlevel: 7}, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.CreateAccount("bob", 200, []byte("rec-b"))
+	b, err := s.CreateAccountFull(&Account{Name: "bob", Published: 200, Userlevel: 7}, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

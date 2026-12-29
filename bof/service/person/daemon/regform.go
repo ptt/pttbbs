@@ -58,20 +58,17 @@ func (s *Server) regFormView(rf *store.RegForm) RegFormView {
 	if p, err := s.store.Get(rf.PersonID); err == nil {
 		v.Username = p.Name
 	}
-	if f, err := s.accountRec(rf.PersonID); err == nil {
-		v.NeedApproval = (f.Userlevel & flags.PersonBBSNeedsApproval) != 0
-		v.IsBM = (f.Userlevel & flags.PersonBBSModeratorAllowed) != 0
-		v.Nickname = svctext.Visible(string(f.Settings.DisplayName))
-		v.FirstLoginAt = int64(f.Firstlogin)
-		v.Over18 = f.Settings.ShowNSFW != 0
-		v.Justify = svctext.Visible(string(f.Registration.Justify))
-		if c, err := s.store.Counters(rf.PersonID, &f.Counters); err == nil {
-			v.LastLoginAt = c.LastLogin
-			v.NumLoginDays = c.NumLoginDays
-			v.NumPosts = c.NumPosts
-		}
-		if e := string(f.Registration.Email); store.NormalizeEmail(e) != "" {
-			// Of a decided form, the one it had then.
+	if a, err := s.Account(rf.PersonID); err == nil {
+		v.NeedApproval = (a.Userlevel & flags.PersonBBSNeedsApproval) != 0
+		v.IsBM = (a.Userlevel & flags.PersonBBSModeratorAllowed) != 0
+		v.Nickname = svctext.Visible(string(a.Settings.DisplayName))
+		v.FirstLoginAt = a.Published
+		v.Over18 = a.Settings.ShowNSFW != 0
+		v.Justify = svctext.Visible(string(a.Registration.Justify))
+		v.LastLoginAt = a.Counters.LastLogin
+		v.NumLoginDays = a.Counters.NumLoginDays
+		v.NumPosts = a.Counters.NumPosts
+		if e := string(a.Registration.Email); store.NormalizeEmail(e) != "" {
 			if v.Email == "" || rf.Status == store.RegFormPending {
 				v.Email = e
 			}
@@ -104,22 +101,24 @@ func (s *Server) readEtc(name string) string {
 
 // Profile is what account id has told of itself, for the next form.
 func (s *Server) Profile(id uint32) (profile.Profile, error) {
-	f, err := s.accountRec(id)
+	if _, err := s.livePerson(id); err != nil {
+		return profile.Profile{}, err
+	}
+	r, err := s.store.Registration(id)
 	if err != nil {
 		return profile.Profile{}, err
 	}
-	r := &f.Registration
 	return profile.Profile{Realname: svctext.Visible(string(r.Realname)),
 		Career: svctext.Visible(string(r.Career)), Address: svctext.Visible(string(r.Address))}, nil
 }
 
 // SubmitRegForm validates and queues a registration form for account id.
 func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error) {
-	f, err := s.accountRec(id)
+	a, err := s.Account(id)
 	if err != nil {
 		return nil, err
 	}
-	if f.Userlevel&flags.PersonAcceptedApplication != 0 {
+	if a.Userlevel&flags.PersonAcceptedApplication != 0 {
 		return nil, store.ErrRegFormDecided
 	}
 	in.IsLivingInTW = nil // no longer asked: the address is in Taiwan
@@ -128,7 +127,7 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 		return nil, err
 	}
 	if in.Lasthost == "" {
-		in.Lasthost = f.LastHost
+		in.Lasthost = a.Counters.LastHost
 	}
 	rf, err := s.store.SubmitRegForm(id, in)
 	if err != nil {
@@ -147,7 +146,7 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 		log.Printf("[person.svc] REGFORM_SUBMIT #%d: ChangeRegistration failed: %v", id, err)
 	}
 	v := s.regFormView(rf)
-	log.Printf("[person.svc] REGFORM_SUBMIT %s #%d: app #%d", f.UserID, id, rf.ID)
+	log.Printf("[person.svc] REGFORM_SUBMIT %s #%d: app #%d", a.Name, id, rf.ID)
 	return &v, nil
 }
 
@@ -181,8 +180,8 @@ func (s *Server) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 	}
 	email := ""
 	if pid, err := s.store.RegFormPersonID(appID); err == nil {
-		if f, err := s.accountRec(pid); err == nil {
-			email = string(f.Registration.Email)
+		if r, err := s.store.Registration(pid); err == nil {
+			email = string(r.Email)
 		}
 	}
 	rf, err := s.store.DecideRegForm(appID, adminID, approve, denyReason, email)
@@ -235,7 +234,7 @@ func (s *Server) ImportRegFormEvents(entries []ImportRegFormEventInput) (map[str
 		if err != nil {
 			return n, err
 		}
-		f, err := s.accountRec(id)
+		p, err := s.livePerson(id)
 		if err != nil { // no such account now
 			n[store.RegFormEventSkipped]++
 			continue
@@ -244,7 +243,7 @@ func (s *Server) ImportRegFormEvents(entries []ImportRegFormEventInput) (map[str
 		if in.AdminName != "" {
 			e.AdminID, _ = s.store.ByName(in.AdminName)
 		}
-		how, err := s.store.ImportRegFormEvent(id, e, int64(f.Firstlogin))
+		how, err := s.store.ImportRegFormEvent(id, e, int64(p.Firstlogin))
 		if err != nil {
 			return n, err
 		}

@@ -100,6 +100,9 @@ func VerifyBackup(dir string, readSlots func(path string) (SlotTable, error)) (*
 	}
 	for it.First(); it.Valid(); it.Next() {
 		k, v := it.Key(), it.Value()
+		if len(k) == 6 {
+			continue // per-account sub-row checked in pass 2
+		}
 		var p Person
 		if len(k) != 5 {
 			rep.problem("bad person key %x", k)
@@ -178,16 +181,16 @@ func VerifyBackup(dir string, readSlots func(path string) (SlotTable, error)) (*
 			case k[0] != 'a' && bp.name[i] != nameHash(string(k[1:])):
 				rep.problem("%q: person %d has another name", k, bp.ids[i])
 			}
+		case 'p':
+			if len(k) == 6 {
+				rep.Records++
+				id := binary.BigEndian.Uint32(k[1:5])
+				if i := bp.find(id); i < 0 || Kind(bp.kind[i]&^deletedBit) != KindAccount {
+					rep.problem("account row %x: not of an account", k)
+				}
+			}
 		case 'l':
-			rep.Records++
-			if len(k) != 5 || len(v) < 2 || v[0] != localVersion {
-				rep.problem("bad local_user %x (%d bytes)", k, len(v))
-				continue
-			}
-			id := binary.BigEndian.Uint32(k[1:])
-			if i := bp.find(id); i < 0 || bp.kind[i] != uint8(KindAccount) {
-				rep.problem("local_user %d: not of an account not deleted", id)
-			}
+			rep.problem("unexpected legacy local_user key %x in layout %d", k, layout)
 		}
 	}
 	if err := it.Error(); err != nil {

@@ -3,16 +3,13 @@
 
 package store
 
-// The counters of an account (BBS-only), in core/ with the money so that
-// a penalty and its fine are one write:
+// The counters and permissions of an account, clustered under 'p'+id in core/:
 //
-//	'b' id -> moderation (JSON): bad posts, violations and their times;
-//	          synced
-//	'c' id -> activity (JSON): login days, posts, last login and where
-//	          from; not synced alone (a crash may lose a few)
-//	'w' id -> permissions (JSON: userlevel, role, u_2fa); synced
+//	'p' id 'b' -> Moderation (JSON); synced
+//	'p' id 'c' -> Activity (JSON); not synced alone
+//	'p' id 'w' -> Perms (JSON: userlevel, bbs_role, u_2fa); synced
 //
-// An account gets them from .PASSWDS the first time they change.
+// Missing rows are equivalent to zero values.
 
 import (
 	"bytes"
@@ -26,16 +23,16 @@ import (
 
 // Moderation is what moderators did to an account.
 type Moderation struct {
-	Badpost           int   `json:"badpost"`
-	VLCount           int   `json:"vl_count"`
+	Badpost           int   `json:"badpost,omitempty"`
+	VLCount           int   `json:"vl_count,omitempty"`
 	TimeViolateLaw    int64 `json:"timeviolatelaw,omitempty"`
 	TimeRemoveBadpost int64 `json:"timeremovebadpost,omitempty"`
 }
 
 // Activity is what an account did.
 type Activity struct {
-	NumLoginDays int64  `json:"numlogindays"`
-	NumPosts     int64  `json:"numposts"`
+	NumLoginDays int64  `json:"numlogindays,omitempty"`
+	NumPosts     int64  `json:"numposts,omitempty"`
 	LastLogin    int64  `json:"lastlogin,omitempty"`
 	LastSeen     int64  `json:"lastseen,omitempty"`
 	LastHost     string `json:"lasthost,omitempty"`
@@ -74,13 +71,18 @@ type Adjustment struct {
 	} `json:"set"`
 }
 
-// moneyChanged and moderationChanged tell what must be synced.
 func (a *Adjustment) moneyChanged() bool { return a.Money != 0 || a.Set.Money != nil }
 
 func (a *Adjustment) moderationChanged() bool {
 	s := &a.Set
 	return a.Badpost != 0 || a.VLCount != 0 || s.Badpost != nil || s.VLCount != nil ||
 		s.TimeViolateLaw != nil || s.TimeRemoveBadpost != nil
+}
+
+func (a *Adjustment) activityChanged() bool {
+	s := &a.Set
+	return a.NumPosts != 0 || a.NumLoginDays != 0 || s.NumPosts != nil ||
+		s.NumLoginDays != nil || s.LastLogin != nil || s.LastSeen != nil || s.LastHost != nil
 }
 
 func clampInt(v, lo, hi int64) int64 { return min(max(v, lo), hi) }
@@ -103,35 +105,28 @@ func getJSON(db *pebble.DB, key []byte, v any) (bool, error) {
 	return true, nil
 }
 
-// Counters returns the counters of person id; with none kept yet, those
-// from (as .PASSWDS has them).
-func (s *Store) Counters(id uint32, from *Counters) (*Counters, error) {
-	c := Counters{}
-	if from != nil {
-		c = *from
-	}
-	m, ok, err := s.Money(id)
+// Counters returns the counters of person id.
+func (s *Store) Counters(id uint32) (*Counters, error) {
+	var c Counters
+	m, err := s.Money(id)
 	if err != nil {
 		return nil, err
 	}
-	if ok {
-		c.Money = m
-	}
-	if _, err := getJSON(s.db, idKey('b', id), &c.Moderation); err != nil {
+	c.Money = m
+	if _, err := getJSON(s.db, subKey(id, 'b'), &c.Moderation); err != nil {
 		log.Printf("[person.svc] ignore corrupt moderation #%d: %v", id, err)
 	}
-	if _, err := getJSON(s.db, idKey('c', id), &c.Activity); err != nil {
+	if _, err := getJSON(s.db, subKey(id, 'c'), &c.Activity); err != nil {
 		log.Printf("[person.svc] ignore corrupt activity #%d: %v", id, err)
 	}
 	return &c, nil
 }
 
-// Adjust changes the counters of person id at once; from gives them if
-// none are kept yet.
-func (s *Store) Adjust(id uint32, a *Adjustment, from *Counters) (*Counters, error) {
+// Adjust changes the counters of person id at once.
+func (s *Store) Adjust(id uint32, a *Adjustment) (*Counters, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	c, err := s.Counters(id, from)
+	c, err := s.Counters(id)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +175,14 @@ func (s *Store) Adjust(id uint32, a *Adjustment, from *Counters) (*Counters, err
 	b := s.db.NewBatch()
 	defer b.Close()
 	if a.moneyChanged() {
-		s.putMoney(b, id, c.Money)
+		putMoney(b, id, c.Money)
 	}
-	mv, _ := json.Marshal(c.Moderation)
-	av, _ := json.Marshal(c.Activity)
-	b.Set(idKey('b', id), mv, nil)
-	b.Set(idKey('c', id), av, nil)
+	if a.moderationChanged() {
+		putModeration(b, id, c.Moderation)
+	}
+	if a.activityChanged() {
+		putActivity(b, id, c.Activity)
+	}
 	wo := pebble.NoSync
 	if a.moneyChanged() || a.moderationChanged() {
 		wo = pebble.Sync
@@ -193,77 +190,115 @@ func (s *Store) Adjust(id uint32, a *Adjustment, from *Counters) (*Counters, err
 	return c, b.Commit(wo)
 }
 
-// perms is the 'w' record: the userlevel and the 2FA mode (u_2fa) of an
-// account, each nil while not kept yet.
-type perms struct {
-	Userlevel *uint32 `json:"userlevel,omitempty"`
-	Role      *uint32 `json:"bbs_role,omitempty"`
-	TwoFA     *uint8  `json:"u_2fa,omitempty"`
+func putModeration(b *pebble.Batch, id uint32, m Moderation) {
+	if m == (Moderation{}) {
+		b.Delete(subKey(id, 'b'), nil)
+		return
+	}
+	v, _ := json.Marshal(m)
+	b.Set(subKey(id, 'b'), v, nil)
 }
 
-func (s *Store) perms(id uint32) (perms, error) {
-	var p perms
-	_, err := getJSON(s.db, idKey('w', id), &p)
+func putActivity(b *pebble.Batch, id uint32, a Activity) {
+	if a == (Activity{}) {
+		b.Delete(subKey(id, 'c'), nil)
+		return
+	}
+	v, _ := json.Marshal(a)
+	b.Set(subKey(id, 'c'), v, nil)
+}
+
+func putPerms(b *pebble.Batch, id uint32, p Perms) {
+	if p == (Perms{}) {
+		b.Delete(subKey(id, 'w'), nil)
+		return
+	}
+	v, _ := json.Marshal(p)
+	b.Set(subKey(id, 'w'), v, nil)
+}
+
+// Perms returns the permissions, role, and 2FA mode of person id.
+func (s *Store) Perms(id uint32) (Perms, error) {
+	var p Perms
+	_, err := getJSON(s.db, subKey(id, 'w'), &p)
 	return p, err
 }
 
-// Userlevel returns the permissions (userlevel) of person id; with none
-// kept yet, from (as .PASSWDS has them).
-func (s *Store) Userlevel(id uint32, from uint32) (uint32, error) {
-	p, err := s.perms(id)
-	if err != nil || p.Userlevel == nil {
-		return from, err
-	}
-	return *p.Userlevel, nil
+// Userlevel returns the permissions (userlevel) of person id.
+func (s *Store) Userlevel(id uint32) (uint32, error) {
+	p, err := s.Perms(id)
+	return p.Userlevel, err
 }
 
-// ChangeUserlevel sets the bits set and clears the bits clear of the
-// permissions of person id at once, returning them before and after.
-func (s *Store) ChangeUserlevel(id uint32, set, clear, from uint32) (uint32, uint32, error) {
+// ChangeUserlevel sets and clears bits of the permissions of person id at once.
+func (s *Store) ChangeUserlevel(id uint32, set, clear uint32) (uint32, uint32, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return 0, 0, err
 	}
-	before := from
-	if p.Userlevel != nil {
-		before = *p.Userlevel
-	}
+	before := p.Userlevel
 	after := (before | set) &^ clear
-	p.Userlevel = &after
-	v, _ := json.Marshal(p)
-	return before, after, s.db.Set(idKey('w', id), v, pebble.Sync)
+	p.Userlevel = after
+	b := s.db.NewBatch()
+	defer b.Close()
+	putPerms(b, id, p)
+	return before, after, b.Commit(pebble.Sync)
 }
 
-// ChangeRole sets and clears bits of the BBS-only role of person id at
-// once; from is the role if none is kept yet.
-func (s *Store) ChangeRole(id uint32, set, clear, from uint32) (uint32, uint32, error) {
+// ChangeRole sets and clears bits of the BBS-only role of person id at once.
+func (s *Store) ChangeRole(id uint32, set, clear uint32) (uint32, uint32, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return 0, 0, err
 	}
-	before := from
-	if p.Role != nil {
-		before = *p.Role
-	}
+	before := p.Role
 	after := (before | set) &^ clear
-	p.Role = &after
-	v, _ := json.Marshal(p)
-	return before, after, s.db.Set(idKey('w', id), v, pebble.Sync)
+	p.Role = after
+	b := s.db.NewBatch()
+	defer b.Close()
+	putPerms(b, id, p)
+	return before, after, b.Commit(pebble.Sync)
 }
 
 // SetTwoFA sets the 2FA mode (u_2fa) of person id.
 func (s *Store) SetTwoFA(id uint32, mode uint8) error {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return err
 	}
-	p.TwoFA = &mode
-	v, _ := json.Marshal(p)
-	return s.db.Set(idKey('w', id), v, pebble.Sync)
+	p.TwoFA = mode
+	b := s.db.NewBatch()
+	defer b.Close()
+	putPerms(b, id, p)
+	return b.Commit(pebble.Sync)
+}
+
+// Auth returns the password hashes of person id.
+func (s *Store) Auth(id uint32) (Auth, error) {
+	var a Auth
+	_, err := getJSON(s.db, subKey(id, 'a'), &a)
+	return a, err
+}
+
+func putAuth(b *pebble.Batch, id uint32, a Auth) {
+	if len(a.FHash) == 0 && len(a.BHash) == 0 {
+		b.Delete(subKey(id, 'a'), nil)
+		return
+	}
+	v, _ := json.Marshal(a)
+	b.Set(subKey(id, 'a'), v, nil)
+}
+
+// SetAuth writes the password hashes of person id.
+func (s *Store) SetAuth(id uint32, a Auth) error {
+	b := s.db.NewBatch()
+	defer b.Close()
+	putAuth(b, id, a)
+	return b.Commit(pebble.Sync)
 }

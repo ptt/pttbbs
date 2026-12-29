@@ -46,23 +46,25 @@ P_OFF(five_win) P_OFF(five_lose) P_OFF(five_tie) P_OFF(chc_win) P_OFF(chc_lose)
 P_OFF(chc_tie) P_OFF(chess_elo_rating) P_OFF(role)
 extern SHM_t *SHM;
 
-// The entry of the person SHM of the record rec (named to if not NULL).
-static int p_shm_put(const void *rec, const char *to) {
-    const userec_t *u = rec;
+// The entry of the person SHM from individual fields (no userec_t needed).
+static int p_shm_put_entry(uint32_t person_id, int64_t published, const char *userid,
+                           uint32_t userlevel, uint32_t role, uint8_t show_nsfw,
+                           uint8_t badpost, uint32_t numlogindays) {
     person_shm_entry_t e;
-    if (!u->userid[0] || !u->person_id)
+    if (!userid || !userid[0] || !person_id)
         return -1;
     memset(&e, 0, sizeof(e));
-    e.person_id = u->person_id;
-    e.published = time4_to_time(u->firstlogin);
-    strlcpy(e.userid, to ? to : u->userid, sizeof(e.userid));
-    e.bbs_userlevel = u->userlevel;
-    e.bbs_role = u->role;
-    e.show_nsfw = u->over_18 != 0;
-    e.bbs_badpost = u->badpost;
-    e.bbs_numlogindays = u->numlogindays;
+    e.person_id = person_id;
+    e.published = published;
+    strlcpy(e.userid, userid, sizeof(e.userid));
+    e.bbs_userlevel = userlevel;
+    e.bbs_role = role;
+    e.show_nsfw = show_nsfw != 0;
+    e.bbs_badpost = badpost;
+    e.bbs_numlogindays = numlogindays;
     return person_shm_put(&e);
 }
+
 static int p_off_pw_fhash(void) { return (int)offsetof(userec_t, pw_fhash); }
 static int p_len_pw_fhash(void) { return (int)sizeof(((userec_t *)0)->pw_fhash); }
 static int p_off_pw_bhash(void) { return (int)offsetof(userec_t, pw_bhash); }
@@ -71,6 +73,18 @@ static int p_len_pw_bhash(void) { return (int)sizeof(((userec_t *)0)->pw_bhash);
 // checkuser_passwd() wipes plain.
 static int p_check_passwd(const void *rec, char *plain) {
     return checkuser_passwd((const userec_t *)rec, plain);
+}
+
+static int p_check_hashes(const char *fhash, const char *bhash, char *plain) {
+    userec_t u;
+    memset(&u, 0, sizeof(u));
+    if (fhash)
+        strlcpy(u.pw_fhash, fhash, sizeof(u.pw_fhash));
+    if (bhash)
+        strlcpy(u.pw_bhash, bhash, sizeof(u.pw_bhash));
+    int ok = checkuser_passwd(&u, plain);
+    explicit_bzero(&u, sizeof(u));
+    return ok;
 }
 
 // Who must have 2FA to log in on the web: the staff of the whole site.
@@ -276,6 +290,145 @@ func AccountOf(rec []byte) *store.Account {
 		Registration: f.Registration, Settings: f.Settings, Extra: f.Extra, Counters: f.Counters}
 }
 
+// EncodeUserec builds a 512-byte userec_t from a (for archives and verification).
+func EncodeUserec(a *store.Account) []byte {
+	rec := make([]byte, RecordSize)
+	binary.LittleEndian.PutUint32(rec[offVersion:], passwdVersion)
+	PutAccount(rec, a)
+	return rec
+}
+
+// ValidatePasswordHashes checks that DES/bcrypt hash lengths fit userec_t.
+func ValidatePasswordHashes(fhash, bhash string) error {
+	if len(fhash) >= lenPwFhash || len(bhash) >= lenPwBhash {
+		return ErrRecordSize
+	}
+	return nil
+}
+
+// VerifyV7 compares a reconstructed Account's userec_t against the legacy 'l'
+// record byte-by-byte. Password hashes, userlevel, role, u_2fa, and money must
+// match unless 'l' was stale relative to an existing layout-6 row.
+func VerifyV7(id uint32, oldRec []byte, a *store.Account, hadRow map[byte]bool) ([]string, error) {
+	if len(oldRec) != RecordSize {
+		return nil, fmt.Errorf("old record length %d != %d", len(oldRec), RecordSize)
+	}
+	newRec := EncodeUserec(a)
+	if bytes.Equal(oldRec, newRec) {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var diffs []string
+	addDiff := func(cat string) {
+		if !seen[cat] {
+			seen[cat] = true
+			diffs = append(diffs, cat)
+		}
+	}
+
+	// 1. Strict checks: password hashes must match 100% (cstring equality).
+	if !bytes.Equal(cstring(oldRec[offPwFhash:offPwFhash+lenPwFhash]), cstring(newRec[offPwFhash:offPwFhash+lenPwFhash])) {
+		return nil, fmt.Errorf("pw_fhash mismatch")
+	}
+	if !bytes.Equal(cstring(oldRec[offPwBhash:offPwBhash+lenPwBhash]), cstring(newRec[offPwBhash:offPwBhash+lenPwBhash])) {
+		return nil, fmt.Errorf("pw_bhash mismatch")
+	}
+
+	// 2. Compare byte-by-byte, classifying every differing offset.
+	le := binary.LittleEndian
+	inRange := func(i, off, n int) bool { return i >= off && i < off+n }
+	inCStringTail := func(i, off, n int) bool {
+		if !inRange(i, off, n) {
+			return false
+		}
+		nul := bytes.IndexByte(oldRec[off:off+n], 0)
+		return nul >= 0 && i >= off+nul
+	}
+	for i := 0; i < RecordSize; i++ {
+		if oldRec[i] == newRec[i] {
+			continue
+		}
+		switch {
+		case inRange(i, offVersion, 4):
+			addDiff("version")
+		case inRange(i, offUserID, idLen+1):
+			if inCStringTail(i, offUserID, idLen+1) {
+				addDiff("pad_or_unused")
+			} else {
+				return nil, fmt.Errorf("userid mismatch at byte %d", i)
+			}
+		case inRange(i, offPersonID, 4):
+			return nil, fmt.Errorf("person_id mismatch at byte %d", i)
+		case inRange(i, offFirstlogin, 4):
+			if le.Uint32(oldRec[offFirstlogin:]) == 0 {
+				addDiff("firstlogin_zero")
+			} else {
+				return nil, fmt.Errorf("firstlogin mismatch at byte %d", i)
+			}
+		case inRange(i, offPwFhash, lenPwFhash), inRange(i, offPwBhash, lenPwBhash):
+			// cstrings already verified equal; only garbage bytes after NUL differ.
+			addDiff("pad_or_unused")
+		case inRange(i, offUserlevel, 4), inRange(i, offRole, 4), i == offU2FA:
+			if hadRow['w'] {
+				addDiff("stale_l:w")
+			} else {
+				return nil, fmt.Errorf("perms/role/2fa mismatch without 'w' row at byte %d", i)
+			}
+		case inRange(i, offMoney, 4):
+			if hadRow['$'] {
+				addDiff("stale_l:$")
+			} else {
+				return nil, fmt.Errorf("money mismatch without '$' row at byte %d", i)
+			}
+		case i == offBadpost, inRange(i, offVLCount, 2), inRange(i, offTVL, 4), inRange(i, offTRB, 4):
+			if hadRow['b'] {
+				addDiff("stale_l:b")
+			} else {
+				return nil, fmt.Errorf("moderation mismatch without 'b' row at byte %d", i)
+			}
+		case inRange(i, offLoginDays, 4), inRange(i, offPosts, 4), inRange(i, offLastLogin, 4),
+			inRange(i, offLastSeen, 4), inRange(i, offLastHost, lenLastHost):
+			if inCStringTail(i, offLastHost, lenLastHost) {
+				addDiff("pad_or_unused")
+			} else if hadRow['c'] {
+				addDiff("stale_l:c")
+			} else {
+				return nil, fmt.Errorf("activity mismatch without 'c' row at byte %d", i)
+			}
+		case inRange(i, regText[0][0], regText[0][1]), inRange(i, regText[1][0], regText[1][1]),
+			inRange(i, regText[2][0], regText[2][1]), inRange(i, regText[3][0], regText[3][1]),
+			inRange(i, regText[4][0], regText[4][1]), i == offUAVersion:
+			if hadRow['r'] {
+				addDiff("stale_l:r")
+			} else {
+				addDiff("text_norm_or_pad")
+			}
+		case inRange(i, offNickname[0], offNickname[1]), inRange(i, offUFlag, 4),
+			inRange(i, offLoginView, 4), i == offSignature, i == offTheme,
+			i == offChatmsg, i == offInvisible, i == offOver18:
+			if hadRow['o'] {
+				addDiff("stale_l:o")
+			} else {
+				addDiff("text_norm_or_pad")
+			}
+		case inRange(i, offMyAngel[0], offMyAngel[1]), inRange(i, offSetAngel, 4),
+			inRange(i, offPlayAngel, 4), inRange(i, offExMailbox, 4),
+			inRange(i, offFive[0], 2), inRange(i, offFive[1], 2), inRange(i, offFive[2], 2),
+			inRange(i, offChc[0], 2), inRange(i, offChc[1], 2), inRange(i, offChc[2], 2),
+			inRange(i, offElo, 2):
+			if hadRow['x'] {
+				addDiff("stale_l:x")
+			} else if inCStringTail(i, offMyAngel[0], offMyAngel[1]) {
+				addDiff("pad_or_unused")
+			} else {
+				addDiff("text_norm_or_pad")
+			}
+		default:
+			addDiff("pad_or_unused")
+		}
+	}
+	return diffs, nil
+}
 // PutAccount writes what a says into rec, a userec_t; the rest of it stays.
 // Texts too long are cut where a Big5 character starts.
 func PutAccount(rec []byte, a *store.Account) {
@@ -455,30 +608,20 @@ func cstring(b []byte) []byte {
 	return b
 }
 
-// Local is where person.svc keeps the records, by person ID: nil (and no
-// error) if it has none of account id.
-type Local interface {
-	Get(id uint32) ([]byte, error)
-	Put(id uint32, rec []byte) error
-	// Each calls fn with every record from from on, in order of ID.
-	Each(from uint32, fn func(id uint32, rec []byte) bool) error
-}
-
-// Passwd is the records of the accounts (Local), the person SHM made from
-// them, and .PASSWDS, read only to import the accounts of older sites.
+// Passwd manages the person SHM, legacy password verification, .otpauth sync,
+// and one-time .PASSWDS import for a BBS site.
 type Passwd struct {
-	path  string
-	shmMu sync.Mutex // the person SHM has one writer at a time
-	shmOn bool
-	local Local
-	recMu sync.Mutex // a change reads and writes a whole record
-	// While the SHM is made again (ShmMake to ShmPrune): the IDs put or
-	// removed since, which the scan must not overwrite and prune keeps.
+	path     string
+	st       *store.Store
+	shmMu    sync.Mutex
+	shmOn    bool
 	building bool
 	seen     []byte
 }
 
-// mark notes id as seen by the build; p.shmMu is held.
+// SetStore attaches st so Rename can refresh the person SHM entry.
+func (p *Passwd) SetStore(st *store.Store) { p.st = st }
+
 func (p *Passwd) mark(id uint32) {
 	if !p.building {
 		return
@@ -493,39 +636,8 @@ func (p *Passwd) isSeen(id uint32) bool {
 	return int(id>>3) < len(p.seen) && p.seen[id>>3]&(1<<(id&7)) != 0
 }
 
-// SetLocal makes l the records.
-func (p *Passwd) SetLocal(l Local) { p.local = l }
-
-// StoreLocal keeps the records in person.db.
-func StoreLocal(st *store.Store) Local { return storeLocal{st} }
-
-type storeLocal struct{ st *store.Store }
-
-func (l storeLocal) Get(id uint32) ([]byte, error) { return l.st.Local(id) }
-
-func (l storeLocal) Put(id uint32, rec []byte) error { return l.st.PutLocalSync(id, rec) }
-
-// PutNoSync is Put left unsynced, for imports that flush once at the end.
-func (l storeLocal) PutNoSync(id uint32, rec []byte) error { return l.st.PutLocal(id, rec) }
-
-func (l storeLocal) Each(from uint32, fn func(id uint32, rec []byte) bool) error {
-	return l.st.Locals(from, fn)
-}
-
-// SetUserID writes the userid of account id (a rename).
-func (p *Passwd) SetUserID(id uint32, userid string) error {
-	if len(userid) > idLen {
-		return ErrRecordSize
-	}
-	return p.modify(id, func(rec []byte) {
-		f := rec[offUserID : offUserID+idLen+1]
-		clear(f)
-		copy(f, userid)
-	})
-}
-
-// ShmMake makes the person SHM again for capacity accounts (not ready).
-func (p *Passwd) ShmMake(capacity int) error {
+// Make makes the person SHM again for capacity accounts (not ready).
+func (p *Passwd) Make(capacity int) error {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	p.building, p.seen = false, nil
@@ -537,45 +649,46 @@ func (p *Passwd) ShmMake(capacity int) error {
 	return nil
 }
 
-// ShmPut puts the account of rec into the person SHM.
-func (p *Passwd) ShmPut(rec []byte) error {
-	if len(rec) != RecordSize {
-		return ErrRecordSize
-	}
+// Put puts e into the person SHM.
+func (p *Passwd) Put(e store.ShmEntry) error {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	if !p.shmOn {
 		return nil
 	}
-	p.mark(binary.LittleEndian.Uint32(rec[offPersonID:]))
-	return p.shmPut(rec)
+	p.mark(e.PersonID)
+	return p.shmPutEntry(e)
 }
 
-// ShmFill puts rec, read by the scan of a build, unless its account was
-// put or removed since the build began (then that is newer).
-func (p *Passwd) ShmFill(rec []byte) error {
-	if len(rec) != RecordSize {
-		return ErrRecordSize
-	}
+// Fill puts e, read by the scan of a build, unless its account was changed
+// since Make.
+func (p *Passwd) Fill(e store.ShmEntry) error {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
-	id := binary.LittleEndian.Uint32(rec[offPersonID:])
-	if !p.shmOn || p.isSeen(id) {
+	if !p.shmOn || p.isSeen(e.PersonID) {
 		return nil
 	}
-	p.mark(id)
-	return p.shmPut(rec)
+	p.mark(e.PersonID)
+	return p.shmPutEntry(e)
 }
 
-func (p *Passwd) shmPut(rec []byte) error {
-	if C.p_shm_put(unsafe.Pointer(&rec[0]), nil) != 0 {
+func (p *Passwd) shmPutEntry(e store.ShmEntry) error {
+	cs := C.CString(e.UserID)
+	defer C.free(unsafe.Pointer(cs))
+	nsfw := C.uint8_t(0)
+	if e.ShowNSFW {
+		nsfw = 1
+	}
+	if C.p_shm_put_entry(C.uint32_t(e.PersonID), C.int64_t(e.Published), cs,
+		C.uint32_t(e.Userlevel), C.uint32_t(e.Role), nsfw,
+		C.uint8_t(e.Badpost), C.uint32_t(e.NumLoginDays)) != 0 {
 		return errors.New("person SHM full")
 	}
 	return nil
 }
 
-// ShmReady lets readers use the person SHM.
-func (p *Passwd) ShmReady() {
+// Ready lets readers use the person SHM.
+func (p *Passwd) Ready() {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	if p.shmOn {
@@ -583,16 +696,16 @@ func (p *Passwd) ShmReady() {
 	}
 }
 
-// ShmRetire drops the person SHM (person.svc no longer keeps the accounts).
-func (p *Passwd) ShmRetire() {
+// Retire drops the person SHM.
+func (p *Passwd) Retire() {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	C.person_shm_retire()
 	p.shmOn, p.building, p.seen = false, false, nil
 }
 
-// ShmRemove takes person id out of the person SHM (purged).
-func (p *Passwd) ShmRemove(id uint32) {
+// Remove takes person id out of the person SHM.
+func (p *Passwd) Remove(id uint32) {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	if p.shmOn {
@@ -601,9 +714,8 @@ func (p *Passwd) ShmRemove(id uint32) {
 	}
 }
 
-// ShmPrune ends a build: it removes the entries of the person SHM not put
-// (or removed) since ShmMake.
-func (p *Passwd) ShmPrune() int {
+// Prune ends a build: it removes entries not seen since Make.
+func (p *Passwd) Prune() int {
 	p.shmMu.Lock()
 	defer p.shmMu.Unlock()
 	seen, building := p.seen, p.building
@@ -618,20 +730,17 @@ func (p *Passwd) ShmPrune() int {
 	return int(C.person_shm_prune(ptr, C.size_t(len(seen))))
 }
 
-// ShmRename names account id to in the person SHM.
-func (p *Passwd) ShmRename(id uint32, to string) {
-	rec, err := p.Read(id)
+// Rename updates account id's userid to to in the person SHM.
+func (p *Passwd) Rename(id uint32, to string) {
+	if p.st == nil {
+		return
+	}
+	e, err := p.st.ShmEntryOf(id)
 	if err != nil {
 		return
 	}
-	cs := C.CString(to)
-	defer C.free(unsafe.Pointer(cs))
-	p.shmMu.Lock()
-	defer p.shmMu.Unlock()
-	if p.shmOn {
-		p.mark(id)
-		C.p_shm_put(unsafe.Pointer(&rec[0]), cs)
-	}
+	e.UserID = to
+	_ = p.Put(e)
 }
 
 // Open attaches the SHM.
@@ -648,153 +757,14 @@ func (p *Passwd) Capacity() int { return MaxUsers }
 // Count is the number of accounts in the person SHM.
 func (p *Passwd) Count() int { return int(C.person_shm_count()) }
 
-// Register keeps the new account a as account id.
-func (p *Passwd) Register(id uint32, a *store.Account) error {
-	if len(a.Name) > idLen {
-		return ErrRecordSize
-	}
-	rec := make([]byte, RecordSize)
-	binary.LittleEndian.PutUint32(rec[offVersion:], passwdVersion)
-	b := *a
-	b.ID = id
-	PutAccount(rec, &b)
-	p.recMu.Lock()
-	defer p.recMu.Unlock()
-	return p.write(id, rec)
-}
-
-// Import keeps rec, a record of .PASSWDS (storage encoding), as the record
-// of account id.
-func (p *Passwd) Import(id uint32, rec []byte) error {
-	if len(rec) != RecordSize {
-		return ErrRecordSize
-	}
-	rec = append([]byte(nil), rec...)
-	binary.LittleEndian.PutUint32(rec[offPersonID:], id)
-	p.recMu.Lock()
-	defer p.recMu.Unlock()
-	// Unsynced when it can be: the caller flushes after a batch.
-	if ns, ok := p.local.(interface{ PutNoSync(uint32, []byte) error }); ok {
-		if err := ns.PutNoSync(id, rec); err != nil {
-			return err
-		}
-		p.ShmPut(rec)
-		return nil
-	}
-	return p.write(id, rec)
-}
-
-// modify changes the record of account id with fn and writes it back.
-func (p *Passwd) modify(id uint32, fn func(rec []byte)) error {
-	p.recMu.Lock()
-	defer p.recMu.Unlock()
-	rec, err := p.Read(id)
-	if err != nil {
-		return err
-	}
-	fn(rec)
-	return p.write(id, rec)
-}
-
-// write keeps rec as the record of account id, and puts it into the person
-// SHM; p.recMu is held.
-func (p *Passwd) write(id uint32, rec []byte) error {
-	if p.local == nil {
-		return ErrUnavailable
-	}
-	if err := p.local.Put(id, rec); err != nil {
-		return err
-	}
-	p.ShmPut(rec)
-	return nil
-}
-
-// SetPassword writes the hashes of the password of account id.
-func (p *Passwd) SetPassword(id uint32, fhash, bhash string) error {
-	if len(fhash) >= lenPwFhash || len(bhash) >= lenPwBhash {
-		return ErrRecordSize
-	}
-	return p.modify(id, func(rec []byte) { putHashes(rec, store.Text(fhash), store.Text(bhash)) })
-}
-
-// SetCounters writes the copy of the counters (and the balance) of account id.
-func (p *Passwd) SetCounters(id uint32, c *store.Counters) error {
-	return p.modify(id, func(rec []byte) { putCounters(rec, c) })
-}
-
-// SetUserlevel writes the copy of the permissions of account id.
-func (p *Passwd) SetUserlevel(id uint32, level uint32) error {
-	return p.modify(id, func(rec []byte) {
-		binary.LittleEndian.PutUint32(rec[offUserlevel:], level)
+// ScanDiskAccounts reads .PASSWDS and yields each non-empty slot as a store.Account.
+func (p *Passwd) ScanDiskAccounts(fn func(uid int, a *store.Account) error) error {
+	return p.ScanDisk(func(uid int, rec []byte) error {
+		return fn(uid, AccountOf(rec))
 	})
 }
 
-// SetRegistration writes the copy of the registration of account id.
-func (p *Passwd) SetRegistration(id uint32, r *store.Registration) error {
-	return p.modify(id, func(rec []byte) { putRegistration(rec, r) })
-}
-
-// SetSettings writes the copy of the settings and extra of account id.
-func (p *Passwd) SetSettings(id uint32, st *store.Settings, x *store.Extra) error {
-	return p.modify(id, func(rec []byte) { putSettings(rec, st, x) })
-}
-
-// SetRole writes the copy of the role of account id.
-func (p *Passwd) SetRole(id uint32, role uint32) error {
-	return p.modify(id, func(rec []byte) {
-		binary.LittleEndian.PutUint32(rec[offRole:], role)
-	})
-}
-
-// SetTwoFA writes the copy of the 2FA mode (u_2fa) of account id.
-func (p *Passwd) SetTwoFA(id uint32, mode uint8) error {
-	return p.modify(id, func(rec []byte) { rec[offU2FA] = mode })
-}
-
-// SetMoney writes the balance in the record of account id.
-func (p *Passwd) SetMoney(id uint32, money int32) error {
-	return p.modify(id, func(rec []byte) {
-		binary.LittleEndian.PutUint32(rec[offMoney:], uint32(money))
-	})
-}
-
-// Read returns the record of account id; store.ErrNotFound if none.
-func (p *Passwd) Read(id uint32) ([]byte, error) {
-	if p.local == nil {
-		return nil, ErrUnavailable
-	}
-	rec, err := p.local.Get(id)
-	if err == nil && rec == nil {
-		err = store.ErrNotFound
-	}
-	return rec, err
-}
-
-// Scan calls fn with each record kept, in order of person ID.
-func (p *Passwd) Scan(fn func(id uint32, rec []byte) error) error {
-	if p.local == nil {
-		return ErrUnavailable
-	}
-	var ferr error
-	err := p.local.Each(0, func(id uint32, rec []byte) bool {
-		ferr = fn(id, rec)
-		return ferr == nil
-	})
-	return cmpOr(err, ferr)
-}
-
-// List calls fn with each record from person from on, in order of ID,
-// until fn returns false.
-func (p *Passwd) List(from uint32, fn func(id uint32, rec []byte) bool) error {
-	if p.local == nil {
-		return ErrUnavailable
-	}
-	return p.local.Each(from, fn)
-}
-
-// ScanDisk calls fn with each slot (1-based) of .PASSWDS that has an
-// account, to import the accounts of an older site; an error wrapping
-// os.ErrNotExist if no file.
+// ScanDisk calls fn with each slot (1-based) of .PASSWDS that has an account.
 func (p *Passwd) ScanDisk(fn func(uid int, rec []byte) error) error {
 	f, err := os.Open(p.path)
 	if err != nil {
@@ -838,6 +808,25 @@ func cstr(b []byte) *C.char {
 func wipe(p *C.char, n int) {
 	clear(unsafe.Slice((*byte)(unsafe.Pointer(p)), n+1))
 	C.free(unsafe.Pointer(p))
+}
+
+// CheckPasswordHashes checks plain against DES/bcrypt hashes using libcmbbs.
+func (p *Passwd) CheckPasswordHashes(fhash, bhash string, password []byte) bool {
+	if len(password) == 0 || bytes.IndexByte(password, 0) >= 0 {
+		return false
+	}
+	var cf, cb *C.char
+	if fhash != "" {
+		cf = C.CString(fhash)
+		defer wipe(cf, len(fhash))
+	}
+	if bhash != "" {
+		cb = C.CString(bhash)
+		defer wipe(cb, len(bhash))
+	}
+	pw := cstr(password)
+	defer wipe(pw, len(password))
+	return C.p_check_hashes(cf, cb, pw) != 0
 }
 
 // CheckPassword tells whether password is that of rec (a userec_t), as the

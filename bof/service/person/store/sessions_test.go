@@ -64,22 +64,23 @@ func TestAttemptsAtOnce(t *testing.T) {
 	}
 }
 
-func TestInitMoney(t *testing.T) {
+func TestMoneyDefaultZero(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.InitMoney(1, 50); err != nil {
+	if m, err := st.Money(1); err != nil || m != 0 {
+		t.Fatalf("initial balance %d %v", m, err)
+	}
+	if _, err := st.SetMoney(1, 50); err != nil {
 		t.Fatal(err)
 	}
-	st.AddMoney(1, 100, false)
-	// A late first look must not put back the old balance.
-	if err := st.InitMoney(1, 50); err != nil {
+	if _, _, err := st.AddMoney(1, 100, false); err != nil {
 		t.Fatal(err)
 	}
-	if m, _, _ := st.Money(1); m != 150 {
-		t.Fatalf("balance %d", m)
+	if m, err := st.Money(1); err != nil || m != 150 {
+		t.Fatalf("balance %d %v", m, err)
 	}
 }
 

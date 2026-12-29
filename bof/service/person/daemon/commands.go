@@ -83,7 +83,7 @@ func fields(v any, err error) (svcmsg.Msg, error) {
 func (s *Server) status() (string, svcmsg.Msg) {
 	next, _ := s.store.NextID()
 	return fmt.Sprintf("next person id %d\nperson SHM %d of %d accounts\n\n%s",
-		next, s.accts.Count(), s.shmCap.Load(), s.store.Metrics()), nil
+		next, s.shmCount(), s.shmCap.Load(), s.store.Metrics()), nil
 }
 
 func init() {

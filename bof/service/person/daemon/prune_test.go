@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"bof/lib/flags"
+	"bof/service/person/store"
 )
 
 func TestPruneDrop(t *testing.T) {
@@ -18,35 +19,35 @@ func TestPruneDrop(t *testing.T) {
 	now := int64(2000000000)
 	p := &Prune{Now: now, UnregDays: 30, Pending: map[string]bool{"waiting": true},
 		OldEmail: func(u string, fl uint32) bool { return u == "old" && fl == 7 }}
-	acct := func(name string, level uint32, idle, logindays int64, email string) Fields {
-		f := Fields{UserID: name, Firstlogin: 7, Userlevel: 1 | level}
-		f.Counters.LastLogin = now - idle*day
-		f.Counters.NumLoginDays = logindays
-		f.Registration.Email = []byte(email)
-		return f
+	mk := func(name string, level uint32, idle, logindays int64, email string) *store.Account {
+		a := &store.Account{Name: name, Published: 7, Userlevel: 1 | level}
+		a.Counters.LastLogin = now - idle*day
+		a.Counters.NumLoginDays = logindays
+		a.Registration.Email = []byte(email)
+		return a
 	}
 	for _, c := range []struct {
-		f    Fields
+		a    *store.Account
 		drop bool
 	}{
-		{acct("fresh", 0, 10, 1, "a@b.c"), false},
-		{acct("stale", 0, 31, 1, "a@b.c"), true},
-		{acct("noemail", 0, 1, 1, "x"), true},
-		{acct("waiting", 0, 99, 1, ""), false},
-		{acct("xempt", flags.PersonBBSNeverExpires, 9999, 1, ""), false},
-		{acct("bad", flags.PersonSilenced, 9999, 1, ""), false},
-		{acct("guest", 0, 9999, 1, ""), false},
-		{acct("reg", flags.PersonAcceptedApplication, 9999, 1, "a@b.c"), false},
-		{acct("regx", flags.PersonAcceptedApplication, 120, 1, "x"), false},
-		{acct("regx", flags.PersonAcceptedApplication, 121, 1, "x"), true},
-		{acct("old", flags.PersonAcceptedApplication, 9999, 1, "x"), false},
-		{acct("veteran", flags.PersonAcceptedApplication, 174, 1000, ""), false}, // keeps 174 days
-		{acct("veteran", flags.PersonAcceptedApplication, 175, 1000, ""), true},
-		{acct("veteran", flags.PersonAcceptedApplication, 365, 9999, ""), false}, // a year at most
-		{acct("veteran", flags.PersonAcceptedApplication, 366, 9999, ""), true},
+		{mk("fresh", 0, 10, 1, "a@b.c"), false},
+		{mk("stale", 0, 31, 1, "a@b.c"), true},
+		{mk("noemail", 0, 1, 1, "x"), true},
+		{mk("waiting", 0, 99, 1, ""), false},
+		{mk("xempt", flags.PersonBBSNeverExpires, 9999, 1, ""), false},
+		{mk("bad", flags.PersonSilenced, 9999, 1, ""), false},
+		{mk("guest", 0, 9999, 1, ""), false},
+		{mk("reg", flags.PersonAcceptedApplication, 9999, 1, "a@b.c"), false},
+		{mk("regx", flags.PersonAcceptedApplication, 120, 1, "x"), false},
+		{mk("regx", flags.PersonAcceptedApplication, 121, 1, "x"), true},
+		{mk("old", flags.PersonAcceptedApplication, 9999, 1, "x"), false},
+		{mk("veteran", flags.PersonAcceptedApplication, 174, 1000, ""), false},
+		{mk("veteran", flags.PersonAcceptedApplication, 175, 1000, ""), true},
+		{mk("veteran", flags.PersonAcceptedApplication, 365, 9999, ""), false},
+		{mk("veteran", flags.PersonAcceptedApplication, 366, 9999, ""), true},
 	} {
-		if got := p.Drop(c.f, c.f.Userlevel&flags.PersonAcceptedApplication != 0) != ""; got != c.drop {
-			t.Errorf("%s idle %d: drop %v", c.f.UserID, (now-c.f.Counters.LastLogin)/day, got)
+		if got := p.Drop(c.a, c.a.Userlevel&flags.PersonAcceptedApplication != 0) != ""; got != c.drop {
+			t.Errorf("%s idle %d: drop %v", c.a.Name, (now-c.a.Counters.LastLogin)/day, got)
 		}
 	}
 }
@@ -79,21 +80,21 @@ func TestImportPrune(t *testing.T) {
 func TestPruneEverRegistered(t *testing.T) {
 	now := int64(2000000000)
 	p := &Prune{Now: now, UnregDays: 30}
-	f := Fields{UserID: "back", Userlevel: 1 | flags.PersonBBSNeedsApproval}
-	f.Counters.LastLogin = now - 400*86400
-	f.Registration.Email = []byte("a@b.c")
-	if why := p.Drop(f, false); why == "" {
+	a := &store.Account{Name: "back", Userlevel: 1 | flags.PersonBBSNeedsApproval}
+	a.Counters.LastLogin = now - 400*86400
+	a.Registration.Email = []byte("a@b.c")
+	if why := p.Drop(a, false); why == "" {
 		t.Fatal("never registered, 400 days: kept")
 	}
-	if why := p.Drop(f, true); why != "" {
+	if why := p.Drop(a, true); why != "" {
 		t.Fatalf("unregistered with an email: %s", why)
 	}
-	f.Registration.Email = nil
-	if why := p.Drop(f, true); why == "" {
+	a.Registration.Email = nil
+	if why := p.Drop(a, true); why == "" {
 		t.Fatal("expired, no email: kept")
 	}
-	f.Registration.Justify = []byte("[\u4fdd\u7559]")
-	if why := p.Drop(f, false); why != "" {
+	a.Registration.Justify = []byte("[\u4fdd\u7559]")
+	if why := p.Drop(a, false); why != "" {
 		t.Fatalf("held by sysops: %s", why)
 	}
 }
@@ -122,9 +123,9 @@ func TestEvidence(t *testing.T) {
 		{0, "<Manual>", "logged", true},
 		{0, "[\u4fdd\u7559]", "a", false},
 	} {
-		f := Fields{UserID: c.user, Userlevel: 1 | c.level}
-		f.Registration.Justify = []byte(c.justify)
-		if got := e.Of(f) != ""; got != c.ever {
+		a := &store.Account{Name: c.user, Userlevel: 1 | c.level}
+		a.Registration.Justify = []byte(c.justify)
+		if got := e.Of(a) != ""; got != c.ever {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}
@@ -189,11 +190,14 @@ func TestImportClearsUnregisteredEmail(t *testing.T) {
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := f.reg[2]; !ok || len(r.Email) != 0 {
-		t.Errorf("#2: %+v %v", r, ok)
+	if a, err := s.Account(2); err != nil || len(a.Registration.Email) != 0 {
+		t.Errorf("#2: %+v %v", a, err)
 	}
-	if len(f.reg) != 1 {
-		t.Errorf("others changed: %v", f.reg)
+	if a, err := s.Account(1); err != nil || string(a.Registration.Email) != "ok@example.com" {
+		t.Errorf("#1: %+v %v", a, err)
+	}
+	if a, err := s.Account(3); err != nil || string(a.Registration.Email) != "new@example.com" {
+		t.Errorf("#3: %+v %v", a, err)
 	}
 }
 

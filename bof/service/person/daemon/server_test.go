@@ -14,7 +14,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,23 +40,25 @@ func fakeRec(userid string, firstlogin uint32) []byte {
 	return rec
 }
 
-func fakeParse(rec []byte) Fields {
-	f := fakeParse1(rec)
-	f.Counters.Money = int64(f.Money)
-	return f
-}
-
-func fakeParse1(rec []byte) Fields {
+func fakeAccount(rec []byte) *store.Account {
 	id := rec[:16]
 	if i := bytes.IndexByte(id, 0); i >= 0 {
 		id = id[:i]
 	}
-	return Fields{UserID: string(id), Firstlogin: binary.LittleEndian.Uint32(rec[16:]),
-		PersonID: binary.LittleEndian.Uint32(rec[20:]), Userlevel: binary.LittleEndian.Uint32(rec[24:]),
-		TwoFA: rec[28], PasswordFP: string(bytes.TrimRight(rec[29:45], "\x00")),
-		LastHost:     string(bytes.TrimRight(rec[45:61], "\x00")),
-		Money:        int32(binary.LittleEndian.Uint32(rec[61:])),
-		Registration: store.Registration{Email: bytes.TrimRight(rec[68:], "\x00")}}
+	a := &store.Account{
+		ID:        binary.LittleEndian.Uint32(rec[20:]),
+		Name:      string(id),
+		Published: int64(binary.LittleEndian.Uint32(rec[16:])),
+		Userlevel: binary.LittleEndian.Uint32(rec[24:]),
+		TwoFA:     rec[28],
+		FHash:     store.Text(bytes.TrimRight(rec[29:45], "\x00")),
+		Registration: store.Registration{
+			Email: bytes.TrimRight(rec[68:], "\x00"),
+		},
+	}
+	a.Counters.Money = int64(int32(binary.LittleEndian.Uint32(rec[61:])))
+	a.Counters.LastHost = string(bytes.TrimRight(rec[45:61], "\x00"))
+	return a
 }
 
 func fakeRecEmail(userid string, firstlogin uint32, email string) []byte {
@@ -71,35 +72,40 @@ type fakeAccounts struct {
 	slots       [][]byte             // .PASSWDS of an older site: slot uid is slots[uid-1]
 	noPasswds   bool                 // no .PASSWDS at all
 	table       []siteapi.LegacySlot // that Import wrote
-	recs        map[uint32][]byte
 	capacity    int
 	fail        bool
-	totp        map[string]bool // has 2FA; the code is 123456
+	totp        map[string]bool // has 2FA
 	attempts    []string
-	counters    map[uint32]store.Counters // the last SetCounters
-	reg         map[uint32]store.Registration
-	role        uint32 // the last SetRole
 	shm         map[uint32]bool
-	shmSeen     map[uint32]bool // put or removed since ShmMake
+	shmSeen     map[uint32]bool
 	shmReady    bool
 	shmRemoved  []uint32
 	shmRenamed  string
 	shmCapacity int
-	settings    map[uint32]store.Settings
-	onFill      func() // called by ShmFill, as if during the scan
-	extra       map[uint32]store.Extra
-	reads       int
+	onFill      func()
 }
 
-func (f *fakeAccounts) CheckPassword(rec, pw []byte) bool {
-	return string(pw) == string(bytes.TrimRight(rec[29:45], "\x00"))
+func (f *fakeAccounts) CheckPassword(fhash, bhash string, pw []byte) bool {
+	if bhash != "" && checkBcrypt(bhash, pw) {
+		return true
+	}
+	return fhash != "" && string(pw) == fhash
 }
+
+func (f *fakeAccounts) ValidatePassword(fhash, bhash string) error {
+	if f.fail {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
 func (f *fakeAccounts) LoadTOTP(userid string) (*store.TOTP, bool) {
 	if !f.totp[userid] {
 		return nil, false
 	}
-	return &store.TOTP{Secret: "SECRET", Backup: []store.BackupCode{{Code: "87654321"}}}, true
+	return &store.TOTP{Secret: "JBSWY3DPEHPK3PXP", Backup: []store.BackupCode{{Code: "87654321"}}}, true
 }
+
 func (f *fakeAccounts) SaveTOTP(userid string, t *store.TOTP) error {
 	if f.totp == nil {
 		f.totp = map[string]bool{}
@@ -107,34 +113,17 @@ func (f *fakeAccounts) SaveTOTP(userid string, t *store.TOTP) error {
 	f.totp[userid] = t != nil
 	return nil
 }
-func (f *fakeAccounts) CheckTOTP(secret string, code []byte) bool {
-	return secret != "" && string(code) == "123456"
-}
-func (f *fakeAccounts) SetCounters(id uint32, c *store.Counters) error {
-	f.counters = map[uint32]store.Counters{id: *c}
-	return f.SetMoney(id, int32(c.Money))
-}
-
-func (f *fakeAccounts) SetRegistration(id uint32, r *store.Registration) error {
-	if f.reg == nil {
-		f.reg = map[uint32]store.Registration{}
-	}
-	f.reg[id] = *r
-	return nil
-}
-
-func (f *fakeAccounts) SetSettings(id uint32, st *store.Settings, x *store.Extra) error {
-	if f.settings == nil {
-		f.settings, f.extra = map[uint32]store.Settings{}, map[uint32]store.Extra{}
-	}
-	f.settings[id], f.extra[id] = *st, *x
-	return nil
-}
 
 func (f *fakeAccounts) Capacity() int { return f.capacity }
-func (f *fakeAccounts) Count() int    { return len(f.recs) }
+func (f *fakeAccounts) Count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.shm)
+}
 
-func (f *fakeAccounts) ShmMake(capacity int) error {
+func (f *fakeAccounts) Make(capacity int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.shmCapacity = capacity
 	if f.shm == nil {
 		f.shm = map[uint32]bool{}
@@ -142,39 +131,63 @@ func (f *fakeAccounts) ShmMake(capacity int) error {
 	f.shmSeen = map[uint32]bool{}
 	return nil
 }
-func (f *fakeAccounts) ShmPut(rec []byte) error {
+
+func (f *fakeAccounts) Put(e store.ShmEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.shm != nil {
-		id := fakeParse(rec).PersonID
-		f.shm[id] = true
+		f.shm[e.PersonID] = true
 		if f.shmSeen != nil {
-			f.shmSeen[id] = true
+			f.shmSeen[e.PersonID] = true
 		}
 	}
 	return nil
 }
-func (f *fakeAccounts) ShmFill(rec []byte) error {
+
+func (f *fakeAccounts) Fill(e store.ShmEntry) error {
 	if f.onFill != nil {
 		f.onFill()
 	}
-	if f.shmSeen[fakeParse(rec).PersonID] {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.shmSeen[e.PersonID] {
 		return nil
 	}
 	if len(f.shm) >= f.shmCapacity {
 		return errors.New("person SHM full")
 	}
-	return f.ShmPut(rec)
+	f.shm[e.PersonID] = true
+	if f.shmSeen != nil {
+		f.shmSeen[e.PersonID] = true
+	}
+	return nil
 }
-func (f *fakeAccounts) ShmReady()  { f.shmReady = true }
-func (f *fakeAccounts) ShmRetire() { f.shm, f.shmReady = nil, false }
-func (f *fakeAccounts) ShmRemove(id uint32) {
+
+func (f *fakeAccounts) Ready() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shmReady = true
+}
+
+func (f *fakeAccounts) Retire() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shm, f.shmReady = nil, false
+}
+
+func (f *fakeAccounts) Remove(id uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.shmRemoved = append(f.shmRemoved, id)
-	delete(f.recs, id) // as person.db drops its record
 	delete(f.shm, id)
 	if f.shmSeen != nil {
 		f.shmSeen[id] = true
 	}
 }
-func (f *fakeAccounts) ShmPrune() int {
+
+func (f *fakeAccounts) Prune() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for id := range f.shm {
 		if !f.shmSeen[id] {
@@ -185,124 +198,28 @@ func (f *fakeAccounts) ShmPrune() int {
 	f.shmSeen = nil
 	return n
 }
-func (f *fakeAccounts) ShmRename(id uint32, to string) { f.shmRenamed = to }
 
-func (f *fakeAccounts) SetRole(id uint32, role uint32) error {
-	f.role = role
-	return nil
-}
-
-func (f *fakeAccounts) SetUserID(id uint32, userid string) error {
-	clear(f.recs[id][:16])
-	copy(f.recs[id][:16], userid)
-	f.shmRenamed = userid // as the real one puts it into the person SHM
-	return nil
+func (f *fakeAccounts) Rename(id uint32, to string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shmRenamed = to
 }
 
-func (f *fakeAccounts) SetTwoFA(id uint32, mode uint8) error {
-	f.recs[id][28] = mode
-	return nil
-}
-
-func (f *fakeAccounts) SetUserlevel(id uint32, level uint32) error {
-	binary.LittleEndian.PutUint32(f.recs[id][24:], level)
-	return nil
-}
-
-func (f *fakeAccounts) SetMoney(id uint32, m int32) error {
-	binary.LittleEndian.PutUint32(f.recs[id][61:], uint32(m))
-	return nil
-}
-func (f *fakeAccounts) SetPassword(id uint32, fhash, bhash string) error {
-	r := f.recs[id]
-	clear(r[29:45])
-	copy(r[29:45], fhash) // the fake keeps the password as its hash
-	return nil
-}
 func (f *fakeAccounts) LogAttempt(userid string, ok bool, host string) {
 	f.attempts = append(f.attempts, fmt.Sprintf("%s %v %s", userid, ok, host))
 }
 
 func newFake(n int) *fakeAccounts {
-	f := &fakeAccounts{slots: make([][]byte, n), recs: map[uint32][]byte{}, capacity: n}
+	f := &fakeAccounts{slots: make([][]byte, n), capacity: n, shm: map[uint32]bool{}}
 	for i := range f.slots {
 		f.slots[i] = make([]byte, fakeSize)
 	}
 	return f
 }
 
-func (f *fakeAccounts) Account(rec []byte) *store.Account { return acct(rec) }
+func acct(rec []byte) *store.Account { return fakeAccount(rec) }
 
-// acct is what a record of fakeAccounts says.
-func acct(rec []byte) *store.Account {
-	f := fakeParse(rec)
-	return &store.Account{ID: f.PersonID, Name: f.UserID, Published: int64(f.Firstlogin),
-		Userlevel: f.Userlevel, TwoFA: f.TwoFA, FHash: store.Text(f.PasswordFP),
-		Registration: f.Registration, Counters: f.Counters}
-}
-
-func (f *fakeAccounts) Register(id uint32, a *store.Account) error {
-	if f.fail {
-		return errors.New("disk full")
-	}
-	rec := fakeRecEmail(a.Name, uint32(a.Published), string(a.Email))
-	binary.LittleEndian.PutUint32(rec[24:], a.Userlevel)
-	copy(rec[29:45], a.FHash)
-	binary.LittleEndian.PutUint32(rec[61:], uint32(a.Money))
-	return f.Import(id, rec)
-}
-
-func (f *fakeAccounts) Import(id uint32, rec []byte) error {
-	r := append([]byte(nil), rec...)
-	binary.LittleEndian.PutUint32(r[20:], id)
-	f.recs[id] = r
-	return f.ShmPut(r)
-}
-
-func (f *fakeAccounts) Read(id uint32) ([]byte, error) {
-	f.mu.Lock()
-	f.reads++
-	f.mu.Unlock()
-	r, ok := f.recs[id]
-	if !ok {
-		return nil, store.ErrNotFound
-	}
-	return append([]byte(nil), r...), nil
-}
-
-func (f *fakeAccounts) ids() []uint32 {
-	var ids []uint32
-	for id := range f.recs {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
-// Scan reads a snapshot, as a Pebble iterator does.
-func (f *fakeAccounts) Scan(fn func(uint32, []byte) error) error {
-	snap := map[uint32][]byte{}
-	for id, r := range f.recs {
-		snap[id] = append([]byte(nil), r...)
-	}
-	for _, id := range f.ids() {
-		if err := fn(id, snap[id]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (f *fakeAccounts) List(from uint32, fn func(uint32, []byte) bool) error {
-	for _, id := range f.ids() {
-		if id >= from && !fn(id, append([]byte(nil), f.recs[id]...)) {
-			break
-		}
-	}
-	return nil
-}
-
-func (f *fakeAccounts) ScanDisk(fn func(int, []byte) error) error {
+func (f *fakeAccounts) ScanDisk(fn func(int, *store.Account) error) error {
 	if f.noPasswds {
 		return fmt.Errorf(".PASSWDS: %w", os.ErrNotExist)
 	}
@@ -310,7 +227,7 @@ func (f *fakeAccounts) ScanDisk(fn func(int, []byte) error) error {
 		if r[0] == 0 {
 			continue
 		}
-		if err := fn(i+1, append([]byte(nil), r...)); err != nil {
+		if err := fn(i+1, fakeAccount(r)); err != nil {
 			return err
 		}
 	}
@@ -333,7 +250,18 @@ func newServer(t *testing.T, n int) (*Server, *fakeAccounts, *store.Store) {
 	}
 	t.Cleanup(func() { sess.Close() })
 	f := newFake(n)
-	s := NewServer(st, sess, f, fakeParse)
+	s := NewServer(st, sess, SiteHooks{
+		Shm:              f,
+		CheckPassword:    f.CheckPassword,
+		ValidatePassword: f.ValidatePassword,
+		LoadTOTP:         f.LoadTOTP,
+		SaveTOTP:         f.SaveTOTP,
+		EncodeArchiveUserec: func(a *store.Account) []byte {
+			return fakeRecEmail(a.Name, uint32(a.Published), string(a.Email))
+		},
+		LogAttempt: f.LogAttempt,
+		ScanDisk:   f.ScanDisk,
+	})
 	s.LegacySlots = filepath.Join(dir, "legacy_slots")
 	s.WriteSlots = f.writeSlots
 	return s, f, st
@@ -365,18 +293,18 @@ func TestImportOnce(t *testing.T) {
 	}
 	// Oldest first; the table tells what each slot held.
 	for uid, want := range map[int]uint32{3: 1, 4: 2, 1: 3} {
-		fl := fakeParse(f.slots[uid-1]).Firstlogin
+		fl := uint32(fakeAccount(f.slots[uid-1]).Published)
 		if id, ok := f.slotPerson(uid, fl); !ok || id != want {
 			t.Errorf("slot %d: person %d, want %d", uid, id, want)
 		}
-		if got := fakeParse(f.recs[want]).PersonID; got != want {
-			t.Errorf("record of #%d: person %d", want, got)
+		if got, err := s.Account(want); err != nil || got.ID != want {
+			t.Errorf("record of #%d: %+v %v", want, got, err)
 		}
 	}
 	if f.table[1].PersonID != 0 {
 		t.Error("empty slot")
 	}
-	if fakeParse(f.slots[2]).PersonID != 0 {
+	if fakeAccount(f.slots[2]).ID != 0 {
 		t.Fatal(".PASSWDS written")
 	}
 	// Once only: .PASSWDS is not read again.
@@ -394,7 +322,7 @@ func TestImportAgainAfterCrash(t *testing.T) {
 	f.slots[0] = fakeRec("a", 1)
 	f.slots[1] = fakeRec("b", 2)
 	// An earlier run made a's person, then stopped.
-	p, err := st.CreateAccount("a", 1, nil)
+	p, err := st.CreateAccount("a", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,8 +332,11 @@ func TestImportAgainAfterCrash(t *testing.T) {
 	if id, _ := f.slotPerson(1, 1); id != p.ID {
 		t.Fatalf("a is #%d, want #%d", id, p.ID)
 	}
-	if id, _ := f.slotPerson(2, 2); id != p.ID+1 || f.recs[p.ID+1] == nil {
+	if id, _ := f.slotPerson(2, 2); id != p.ID+1 {
 		t.Fatalf("b is #%d", id)
+	}
+	if _, err := s.Account(p.ID + 1); err != nil {
+		t.Fatalf("b account: %v", err)
 	}
 }
 
@@ -425,7 +356,7 @@ func TestImportNewSite(t *testing.T) {
 func TestImportNoPasswds(t *testing.T) {
 	s, f, st := newServer(t, 2)
 	f.noPasswds = true
-	if _, err := st.CreateAccount("kept", 1, nil); err != nil {
+	if _, err := st.CreateAccount("kept", 1); err != nil {
 		t.Fatal(err)
 	}
 	// Persons but no .PASSWDS: not imported, unless forced.
@@ -458,7 +389,7 @@ func TestImportProblems(t *testing.T) {
 	f.slots[0] = fakeRec("a", 1)
 	f.slots[1] = fakeRec("b", 2)
 	// "b" is another's already.
-	if _, err := st.CreateAccount("b", 9, nil); err != nil {
+	if _, err := st.CreateAccount("b", 9); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Import(); err == nil {
@@ -491,8 +422,8 @@ func TestRegisterPurgeRename(t *testing.T) {
 	if err != nil || id != 1 {
 		t.Fatalf("register %d %v", id, err)
 	}
-	if fakeParse(f.recs[1]).PersonID != 1 {
-		t.Fatal("person id not written")
+	if a, err := s.Account(1); err != nil || a.ID != 1 {
+		t.Fatalf("account 1: %+v %v", a, err)
 	}
 	if _, err := s.Register(acct(fakeRec("neo", 600)), ""); !errors.Is(err, store.ErrNameTaken) {
 		t.Fatalf("same name: %v", err)
@@ -513,8 +444,8 @@ func TestRegisterPurgeRename(t *testing.T) {
 	if got, err := s.Rename(1, "neo", "TheOne", store.RenameOptions{}); err != nil || got != 1 {
 		t.Fatalf("rename %d %v", got, err)
 	}
-	if fakeParse(f.recs[1]).UserID != "TheOne" {
-		t.Fatal("record not renamed")
+	if a, err := s.Account(1); err != nil || a.Name != "TheOne" {
+		t.Fatalf("record not renamed: %+v %v", a, err)
 	}
 
 	ar, err := s.Purge(1, "theone", nil)
@@ -522,7 +453,7 @@ func TestRegisterPurgeRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	var a Archive
-	if err := json.Unmarshal(ar, &a); err != nil || a.Person.ID != 1 || fakeParse(a.Userec).UserID != "TheOne" {
+	if err := json.Unmarshal(ar, &a); err != nil || a.Person.ID != 1 || fakeAccount(a.Userec).Name != "TheOne" {
 		t.Fatalf("archive %s %v", ar, err)
 	}
 	if id, _ := st.ByName("theone"); id != 0 {
@@ -875,8 +806,8 @@ func TestRegmaildImportAndRestore(t *testing.T) {
 		t.Fatalf("restore %q", out)
 	}
 	for id, want := range map[uint32]string{1: "o1@x.org", 2: "o2@x.org"} {
-		if got := string(f.reg[id].Email); got != want {
-			t.Fatalf("#%d email %q", id, got)
+		if r, _ := s.store.Registration(id); string(r.Email) != want {
+			t.Fatalf("#%d email %q", id, r.Email)
 		}
 	}
 	// From old records: never over an email, nor another's.
@@ -892,41 +823,27 @@ func TestRegmaildImportAndRestore(t *testing.T) {
 	}
 }
 
-func TestNoDuplicateReads(t *testing.T) {
-	s, f, _ := newServer(t, 0)
+func TestAccountOpsAfterPurge(t *testing.T) {
+	s, _, _ := newServer(t, 0)
 	s.JWTKey = []byte("test-key")
 	s.Issuer = "test"
-	parses := 0
-	s.parse = func(rec []byte) Fields {
-		parses++
-		return fakeParse(rec)
-	}
-	s.MatchID = func(rec []byte, id uint32) bool {
-		return len(rec) == fakeSize && rec[0] != 0 && binary.LittleEndian.Uint32(rec[20:]) == id
-	}
 	if _, err := s.Register(acct(fakeRec("alice", 100)), "1.2.3.4"); err != nil {
 		t.Fatal(err)
 	}
-
-	f.reads, parses = 0, 0
-	if _, err := s.Account(1); err != nil || f.reads != 1 || parses != 0 {
-		t.Fatalf("Account: err=%v reads=%d parses=%d", err, f.reads, parses)
+	if _, err := s.Account(1); err != nil {
+		t.Fatalf("Account: %v", err)
 	}
-	f.reads, parses = 0, 0
-	if _, err := s.ListAccounts(1, 10); err != nil || f.reads != 0 || parses != 0 {
-		t.Fatalf("ListAccounts: err=%v reads=%d parses=%d", err, f.reads, parses)
+	if _, err := s.ListAccounts(1, 10); err != nil {
+		t.Fatalf("ListAccounts: %v", err)
 	}
-	f.reads = 0
-	if _, err := s.Money(1); err != nil || f.reads != 0 {
-		t.Fatalf("Money (initialized): err=%v reads=%d", err, f.reads)
+	if _, err := s.Money(1); err != nil {
+		t.Fatalf("Money: %v", err)
 	}
-	f.reads, parses = 0, 0
-	if id, nonce, err := s.CheckLogin("alice", "pw-alice", "1.2.3.4"); err != nil || id != 1 || nonce != "" || f.reads != 1 || parses != 1 {
-		t.Fatalf("CheckLogin: id=%d nonce=%q err=%v reads=%d parses=%d", id, nonce, err, f.reads, parses)
+	if id, nonce, err := s.CheckLogin("alice", "pw-alice", "1.2.3.4"); err != nil || id != 1 || nonce != "" {
+		t.Fatalf("CheckLogin: id=%d nonce=%q err=%v", id, nonce, err)
 	}
-	f.reads, parses = 0, 0
-	if tok, err := s.Login(Login{UserID: "alice", Password: "pw-alice", IP: "1.2.3.4"}); err != nil || tok == "" || f.reads != 1 || parses != 1 {
-		t.Fatalf("Login: tok=%q err=%v reads=%d parses=%d", tok, err, f.reads, parses)
+	if tok, err := s.Login(Login{UserID: "alice", Password: "pw-alice", IP: "1.2.3.4"}); err != nil || tok == "" {
+		t.Fatalf("Login: tok=%q err=%v", tok, err)
 	}
 	if _, err := s.Purge(1, "alice", nil); err != nil {
 		t.Fatal(err)

@@ -41,13 +41,13 @@ func TestBlocks(t *testing.T) {
 	if _, err := s.SetBlock(a.ID, b.ID, true); err != nil {
 		t.Fatalf("SetBlock: %v", err)
 	}
-	if _, err := s.Adjust(a.ID, &Adjustment{Badpost: 1}, nil); err != nil {
+	if _, err := s.Adjust(a.ID, &Adjustment{Badpost: 1}); err != nil {
 		t.Fatalf("Adjust: %v", err)
 	}
 	if list, err = s.Blocks(a.ID); err != nil || len(list) != 1 || list[0].ID != b.ID {
 		t.Fatalf("Blocks after Adjust = %+v %v", list, err)
 	}
-	if c, err := s.Counters(a.ID, nil); err != nil || c.Badpost != 1 {
+	if c, err := s.Counters(a.ID); err != nil || c.Badpost != 1 {
 		t.Fatalf("Counters after SetBlock = %+v %v", c, err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"bof/lib/flags"
+	"bof/service/person/store"
 )
 
 var errInactive = errors.New("bbs_account_inactive")
@@ -33,65 +34,54 @@ type Inactivity struct {
 var DefaultInactivity = Inactivity{UnregDays: 30, MinDays: 180, MaxDays: 365,
 	FromLoginDays: 365, PerLoginDays: 10}
 
-// Days are how long account f may go unused.
-func (in Inactivity) Days(f Fields) int64 {
-	if f.Userlevel&flags.PersonAcceptedApplication == 0 {
+// Days are how long account a may go unused.
+func (in Inactivity) Days(a *store.Account) int64 {
+	if a.Userlevel&flags.PersonAcceptedApplication == 0 {
 		return in.UnregDays
 	}
 	d := in.MinDays
-	if in.PerLoginDays > 0 && f.Counters.NumLoginDays > in.FromLoginDays {
-		d += (f.Counters.NumLoginDays - in.FromLoginDays) / in.PerLoginDays
+	if in.PerLoginDays > 0 && a.Counters.NumLoginDays > in.FromLoginDays {
+		d += (a.Counters.NumLoginDays - in.FromLoginDays) / in.PerLoginDays
 	}
 	return min(d, in.MaxDays)
 }
 
-// Inactive tells whether account id is inactive now. Exempt (never expiring)
-// and guest never are; nor accounts without an email not used since the
-// upgrade, which set one at their next login.
+// Inactive tells whether account id is inactive now.
 func (s *Server) Inactive(id uint32) (bool, error) {
-	_, f, err := s.account(id)
+	a, err := s.Account(id)
 	if err != nil {
 		return false, err
 	}
-	return s.inactive(id, f)
+	return s.inactive(id, a)
 }
 
-func (s *Server) inactive(id uint32, f Fields) (bool, error) {
-	if s.Inactivity == (Inactivity{}) || f.Userlevel&flags.PersonBBSNeverExpires != 0 ||
-		strings.EqualFold(f.UserID, "guest") {
+func (s *Server) inactive(id uint32, a *store.Account) (bool, error) {
+	if s.Inactivity == (Inactivity{}) || a.Userlevel&flags.PersonBBSNeverExpires != 0 ||
+		strings.EqualFold(a.Name, "guest") {
 		return false, nil
 	}
-	c, err := s.store.Counters(id, &f.Counters)
-	if err != nil {
-		return false, err
-	}
-	f.Counters = *c
-	last := max(f.Counters.LastLogin, int64(f.Firstlogin))
+	last := max(a.Counters.LastLogin, a.Published)
 	unlocked, err := s.store.Unlocked(id)
 	if err != nil {
 		return false, err
 	}
-	// The web does not write lastlogin.
 	web, err := s.sess.LastUsed(id)
 	if err != nil {
 		return false, err
 	}
 	last = max(last, unlocked, web)
-	if s.everRegistered(id, f) {
-		f.Userlevel |= flags.PersonAcceptedApplication // unregistered later: as registered
+	cp := *a
+	if s.everRegistered(id, &cp) {
+		cp.Userlevel |= flags.PersonAcceptedApplication
 	}
-	days, day := s.Inactivity.Days(f), int64(s.Inactivity.Day/time.Second)
+	days, day := s.Inactivity.Days(&cp), int64(s.Inactivity.Day/time.Second)
 	if day <= 0 {
 		day = 86400
 	}
 	if days <= 0 || s.clock().Unix()-last <= days*day {
 		return false, nil
 	}
-	r, err := s.store.Registration(id, &f.Registration)
-	if err != nil {
-		return false, err
-	}
-	if !HasEmail(string(r.Email)) {
+	if !HasEmail(string(a.Registration.Email)) {
 		imported, err := s.store.ImportedAt()
 		if err != nil {
 			return false, err
@@ -105,14 +95,17 @@ func (s *Server) inactive(id uint32, f Fields) (bool, error) {
 
 // Unlock makes account id active again (by its email, or a sysop).
 func (s *Server) Unlock(id uint32, by string) error {
-	_, f, err := s.account(id)
+	if _, err := s.livePerson(id); err != nil {
+		return err
+	}
+	r, err := s.store.Registration(id)
 	if err != nil {
 		return err
 	}
 	if err := s.store.SetUnlocked(id, s.clock().Unix()); err != nil {
 		return err
 	}
-	if err := s.store.RecordEmailEvent(id, string(f.Registration.Email), "unlock:"+by); err != nil {
+	if err := s.store.RecordEmailEvent(id, string(r.Email), "unlock:"+by); err != nil {
 		log.Printf("[person.svc] email event of unlock #%d: %v", id, err)
 	}
 	log.Printf("[person.svc] UNLOCK #%d by %s", id, by)

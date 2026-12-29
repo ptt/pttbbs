@@ -28,27 +28,25 @@ var defaultBBSHome = "/home/bbs"
 
 type bbsAccounts struct{}
 
-func (bbsAccounts) Open(_ string, st *store.Store) (daemon.Accounts, error) {
+func (bbsAccounts) Open(_ string, st *store.Store) (daemon.SiteHooks, error) {
 	pw, err := passwd.Open()
 	if err != nil {
-		return nil, err
+		return daemon.SiteHooks{}, err
 	}
-	pw.SetLocal(passwd.StoreLocal(st))
-	return pw, nil
+	pw.SetStore(st)
+	return daemon.SiteHooks{
+		Shm:                 pw,
+		CheckPassword:       pw.CheckPasswordHashes,
+		ValidatePassword:    passwd.ValidatePasswordHashes,
+		LoadTOTP:            pw.LoadTOTP,
+		SaveTOTP:            pw.SaveTOTP,
+		EncodeArchiveUserec: passwd.EncodeUserec,
+		LogAttempt:          pw.LogAttempt,
+		ScanDisk:            pw.ScanDiskAccounts,
+	}, nil
 }
 
-func (bbsAccounts) Parse(rec []byte) daemon.Fields {
-	f := passwd.Parse(rec)
-	return daemon.Fields{
-		UserID: f.UserID, Firstlogin: f.Firstlogin, PersonID: f.PersonID,
-		Userlevel: f.Userlevel, Role: f.Role, TwoFA: f.TwoFA, PasswordFP: f.PasswordFP,
-		LastHost: f.LastHost, Money: f.Money, Counters: f.Counters,
-		Registration: f.Registration, Settings: f.Settings, Extra: f.Extra,
-	}
-}
-
-func (bbsAccounts) MatchID(rec []byte, id uint32) bool { return passwd.MatchID(rec, id) }
-func (bbsAccounts) TOTPPerms() uint32                  { return passwd.TOTPPerms }
+func (bbsAccounts) TOTPPerms() uint32 { return passwd.TOTPPerms }
 func (bbsAccounts) LegacySlots(bbsHome string) (string, func(string, []siteapi.LegacySlot, []siteapi.LegacySlotHolder) error) {
 	return legacyslots.Path(bbsHome), legacyslots.WriteAll
 }

@@ -108,10 +108,11 @@ func (s *Server) ImportRegmaild(body []byte) (string, error) {
 // userid firstlogin".
 func (s *Server) NoEmail() ([]byte, error) {
 	var b bytes.Buffer
-	err := s.scan(func(id uint32, f Fields) {
-		if store.NormalizeEmail(string(f.Registration.Email)) == "" {
-			fmt.Fprintf(&b, "%d %s %d\n", id, f.UserID, f.Firstlogin)
+	err := s.store.ScanAccounts(1, func(p *store.Person, a *store.Account) bool {
+		if store.NormalizeEmail(string(a.Registration.Email)) == "" {
+			fmt.Fprintf(&b, "%d %s %d\n", p.ID, p.Name, p.Firstlogin)
 		}
+		return true
 	})
 	return b.Bytes(), err
 }
@@ -158,9 +159,9 @@ func (s *Server) RestoreEmails(body []byte, dry bool) (string, error) {
 			skipped++
 			continue
 		}
-		rec, err := s.accountRec(id)
-		if err != nil || store.NormalizeEmail(string(rec.Registration.Email)) != "" ||
-			rec.Userlevel&(flags.PersonAcceptedApplication|flags.PersonBBSNeedsApproval) == flags.PersonBBSNeedsApproval {
+		a, err := s.Account(id)
+		if err != nil || store.NormalizeEmail(string(a.Registration.Email)) != "" ||
+			a.Userlevel&(flags.PersonAcceptedApplication|flags.PersonBBSNeedsApproval) == flags.PersonBBSNeedsApproval {
 			skipped++ // unregistered: its old emails are not trusted either
 			continue
 		}

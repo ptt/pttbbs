@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"encoding/base32"
 	"encoding/binary"
 	"errors"
 	"path/filepath"
@@ -14,6 +15,12 @@ import (
 	"bof/service/person/client"
 	"bof/service/person/store"
 )
+
+func testTOTPCode(secret string, now time.Time) string {
+	norm := strings.ToUpper(strings.TrimRight(strings.TrimSpace(secret), "="))
+	key, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(norm)
+	return string(totpAt(key, now.Unix()/30))
+}
 
 func loginServer(t *testing.T) (*Server, *fakeAccounts, *time.Time) {
 	s, f, _ := newServer(t, 4)
@@ -66,7 +73,9 @@ func TestLoginAuthLogout(t *testing.T) {
 
 	// A changed password, a ban, or idling ends a login.
 	tok, _ = s.Login(Login{UserID: "alice", Password: "pw-alice"})
-	copy(f.recs[1][29:45], "pw-new\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+	if err := s.store.SetAuth(1, store.Auth{FHash: store.Text("pw-new")}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Auth(tok); !errors.Is(err, errNotLoggedIn) {
 		t.Fatalf("password changed: %v", err)
 	}
@@ -76,7 +85,9 @@ func TestLoginAuthLogout(t *testing.T) {
 		t.Fatalf("idle: %v", err)
 	}
 	tok, _ = s.Login(Login{UserID: "alice", Password: "pw-new"})
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 0)
+	if _, _, err := s.ChangeUserlevel(1, 0, ^uint32(0), "ban"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Auth(tok); !errors.Is(err, errNotLoggedIn) {
 		t.Fatalf("banned: %v", err)
 	}
@@ -91,7 +102,9 @@ func TestLoginTOTPAndLock(t *testing.T) {
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); !errors.Is(err, errTOTPRequired) {
 		t.Fatalf("admin without 2FA: %v", err)
 	}
-	f.recs[2][28] = 2 // U_2FA_NEWIP: always asked on the web
+	if err := s.store.SetTwoFA(2, 2); err != nil { // U_2FA_NEWIP: always asked on the web
+		t.Fatal(err)
+	}
 	f.totp["root"] = true
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); !errors.Is(err, errMissingTOTP) {
 		t.Fatalf("no code: %v", err)
@@ -99,7 +112,8 @@ func TestLoginTOTPAndLock(t *testing.T) {
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root", TOTP: "000000"}); !errors.Is(err, errIncorrectTOTP) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if _, err := s.Login(Login{UserID: "root", Password: "pw-root", TOTP: "123456"}); err != nil {
+	code := testTOTPCode("JBSWY3DPEHPK3PXP", *now)
+	if _, err := s.Login(Login{UserID: "root", Password: "pw-root", TOTP: code}); err != nil {
 		t.Fatalf("with code: %v", err)
 	}
 
@@ -108,8 +122,9 @@ func TestLoginTOTPAndLock(t *testing.T) {
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); err != nil {
 		t.Fatalf("dev-site with 2FA enabled: %v", err)
 	}
-	f.recs[2][28] = 0
-	delete(f.totp, "root")
+	if err := s.SetTwoFA(2, 0, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); err != nil {
 		t.Fatalf("dev-site admin without 2FA: %v", err)
 	}
@@ -146,8 +161,15 @@ func TestTelnetLogin(t *testing.T) {
 
 	// U_2FA_NEWIP: a code only from another host.
 	f.totp["alice"] = true
-	f.recs[1][28] = 2
-	copy(f.recs[1][45:], "1.1.1.1")
+	if err := s.store.SetTwoFA(1, 2); err != nil {
+		t.Fatal(err)
+	}
+	host := "1.1.1.1"
+	adj := &store.Adjustment{}
+	adj.Set.LastHost = &host
+	if _, err := s.Adjust(1, adj); err != nil {
+		t.Fatal(err)
+	}
 	if _, nonce, _ = s.CheckLogin("alice", "pw-alice", "1.1.1.1"); nonce != "" {
 		t.Fatal("asked a code from the last host")
 	}
@@ -158,15 +180,16 @@ func TestTelnetLogin(t *testing.T) {
 	if _, err := s.CheckTOTP(nonce, "000000"); !errors.Is(err, errIncorrectTOTP) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if id, err := s.CheckTOTP(nonce, "123456"); err != nil || id != 1 {
+	code := testTOTPCode("JBSWY3DPEHPK3PXP", *now)
+	if id, err := s.CheckTOTP(nonce, code); err != nil || id != 1 {
 		t.Fatalf("code: %d %v", id, err)
 	}
-	if _, err := s.CheckTOTP(nonce, "123456"); !errors.Is(err, errNotLoggedIn) {
+	if _, err := s.CheckTOTP(nonce, code); !errors.Is(err, errNotLoggedIn) {
 		t.Fatalf("nonce used twice: %v", err)
 	}
 	_, nonce, _ = s.CheckLogin("alice", "pw-alice", "2.2.2.2")
 	*now = now.Add(nonceTTL + time.Second)
-	if _, err := s.CheckTOTP(nonce, "123456"); !errors.Is(err, errNotLoggedIn) {
+	if _, err := s.CheckTOTP(nonce, testTOTPCode("JBSWY3DPEHPK3PXP", *now)); !errors.Is(err, errNotLoggedIn) {
 		t.Fatalf("expired nonce: %v", err)
 	}
 
@@ -181,7 +204,7 @@ func TestTelnetLogin(t *testing.T) {
 }
 
 func TestRegistrationLimits(t *testing.T) {
-	s, _, now := loginServer(t)
+	s, f, now := loginServer(t)
 	s.RegisterDailyMax, s.RegisterHourlyMax, s.RegisterIPDailyMax = 3, 2, 1
 	if _, err := s.Register(acct(fakeRec("r1", 1)), "1.1.1.1"); err != nil {
 		t.Fatal(err)
@@ -196,7 +219,6 @@ func TestRegistrationLimits(t *testing.T) {
 		t.Fatalf("over the hour: %v", err)
 	}
 	*now = now.Add(2 * time.Hour)
-	f := s.accts.(*fakeAccounts)
 	f.capacity += 2
 	if _, err := s.Register(acct(fakeRec("r3", 3)), "3.3.3.3"); err != nil {
 		t.Fatalf("next hour: %v", err)
@@ -227,16 +249,18 @@ func TestSetPassword(t *testing.T) {
 }
 
 func TestMoney(t *testing.T) {
-	s, f, _ := loginServer(t)
-	binary.LittleEndian.PutUint32(f.recs[1][61:], 500) // alice's money in her record
+	s, _, _ := loginServer(t)
+	if _, _, err := s.SetMoney(1, 500, "init"); err != nil {
+		t.Fatal(err)
+	}
 	if m, err := s.Money(1); err != nil || m != 500 {
 		t.Fatalf("first balance %d %v", m, err)
 	}
 	if b, a, err := s.AddMoney(1, -200, false); err != nil || b != 500 || a != 300 {
 		t.Fatalf("debit %d %d %v", b, a, err)
 	}
-	if got := int32(binary.LittleEndian.Uint32(f.recs[1][61:])); got != 300 {
-		t.Fatalf("record %d", got)
+	if a, err := s.Account(1); err != nil || a.Money != 300 {
+		t.Fatalf("account %+v %v", a, err)
 	}
 	if _, _, err := s.AddMoney(1, -1000, false); !errors.Is(err, store.ErrInsufficient) {
 		t.Fatalf("short: %v", err)
@@ -275,15 +299,12 @@ func TestMoneyRequestOnce(t *testing.T) {
 }
 
 func TestAdjustCounters(t *testing.T) {
-	s, f, _ := loginServer(t)
-	binary.LittleEndian.PutUint32(f.recs[1][61:], 300)
+	s, _, _ := loginServer(t)
+	s.SetMoney(1, 300, "init")
 	a := &store.Adjustment{Money: -100, Badpost: 1, NumPosts: -1}
 	c, err := s.Adjust(1, a)
 	if err != nil || c.Money != 200 || c.Badpost != 1 {
 		t.Fatalf("adjust %+v %v", c, err)
-	}
-	if got := f.counters[1]; got.Badpost != 1 || got.Money != 200 {
-		t.Fatalf(".PASSWDS copy %+v", got)
 	}
 	if got, _ := s.Money(1); got != 200 {
 		t.Fatalf("money %d", got)
@@ -297,32 +318,27 @@ func TestAdjustCounters(t *testing.T) {
 }
 
 func TestChangeUserlevel(t *testing.T) {
-	s, f, _ := loginServer(t)
-	b, a, err := s.ChangeUserlevel(1, 020|010, 0, "registered") // PERM_ACCEPTED|PERM_POST
+	s, _, _ := loginServer(t)
+	b, a, err := s.ChangeUserlevel(1, 020|010, 0, "registered")
 	if err != nil || b != 1 || a != 1|020|010 {
 		t.Fatalf("set %o %o %v", b, a, err)
 	}
-	if got := binary.LittleEndian.Uint32(f.recs[1][24:]); got != a {
-		t.Fatalf(".PASSWDS copy %o", got)
-	}
-	// A stale record in .PASSWDS does not matter: person.svc keeps them.
-	binary.LittleEndian.PutUint32(f.recs[1][24:], 1)
 	if _, a, _ = s.ChangeUserlevel(1, 0, 010, "no posting"); a != 1|020 {
 		t.Fatalf("clear %o", a)
 	}
 }
 
 func TestSetTwoFA(t *testing.T) {
-	s, f, _ := loginServer(t)
+	s, f, now := loginServer(t)
 	tok, _ := s.Login(Login{UserID: "alice", Password: "pw-alice"})
 	if err := s.SetTwoFA(1, 1, nil); !errors.Is(err, errNo2FA) {
 		t.Fatalf("2FA without a secret: %v", err)
 	}
-	secret := &store.TOTP{Secret: "NEWSECRET", Backup: []store.BackupCode{{Code: "11112222"}}}
+	secret := &store.TOTP{Secret: "JBSWY3DPEHPK3PXP", Backup: []store.BackupCode{{Code: "11112222"}}}
 	if err := s.SetTwoFA(1, 1, secret); err != nil {
 		t.Fatal(err)
 	}
-	if f.recs[1][28] != 1 || !f.totp["alice"] {
+	if p, _ := s.store.Perms(1); p.TwoFA != 1 || !f.totp["alice"] {
 		t.Fatal("u_2fa or .otpauth copy")
 	}
 	if _, err := s.Auth(tok); !errors.Is(err, errNotLoggedIn) {
@@ -331,7 +347,8 @@ func TestSetTwoFA(t *testing.T) {
 	if _, err := s.Login(Login{UserID: "alice", Password: "pw-alice"}); !errors.Is(err, errMissingTOTP) {
 		t.Fatalf("2FA not asked: %v", err)
 	}
-	if _, err := s.Login(Login{UserID: "alice", Password: "pw-alice", TOTP: "123456"}); err != nil {
+	code := testTOTPCode("JBSWY3DPEHPK3PXP", *now)
+	if _, err := s.Login(Login{UserID: "alice", Password: "pw-alice", TOTP: code}); err != nil {
 		t.Fatalf("TOTP code: %v", err)
 	}
 	// A backup code works once.
@@ -341,20 +358,23 @@ func TestSetTwoFA(t *testing.T) {
 	if err := s.Verify2FA(1, []byte("11112222")); !errors.Is(err, errIncorrectTOTP) {
 		t.Fatalf("backup code twice: %v", err)
 	}
-	if err := s.SetTwoFA(1, 2, nil); err != nil || f.recs[1][28] != 2 {
+	if err := s.SetTwoFA(1, 2, nil); err != nil {
 		t.Fatalf("mode: %v", err)
 	}
-	if err := s.SetTwoFA(1, 0, nil); err != nil || f.totp["alice"] || f.recs[1][28] != 0 {
+	if p, _ := s.store.Perms(1); p.TwoFA != 2 {
+		t.Fatalf("mode %d", p.TwoFA)
+	}
+	if err := s.SetTwoFA(1, 0, nil); err != nil || f.totp["alice"] {
 		t.Fatalf("off: %v", err)
 	}
-	if err := s.Verify2FA(1, []byte("123456")); !errors.Is(err, errIncorrectTOTP) {
+	if err := s.Verify2FA(1, []byte(code)); !errors.Is(err, errIncorrectTOTP) {
 		t.Fatalf("secret kept: %v", err)
 	}
 }
 
 func TestTOTPFromOtpauth(t *testing.T) {
 	s, f, _ := loginServer(t)
-	f.totp["alice"] = true // set up before person.svc kept it
+	f.totp["alice"] = true
 	if err := s.Verify2FA(1, []byte("87654321")); err != nil {
 		t.Fatal(err)
 	}
@@ -364,60 +384,63 @@ func TestTOTPFromOtpauth(t *testing.T) {
 }
 
 func TestChangeRegistration(t *testing.T) {
-	s, f, _ := loginServer(t)
+	s, _, _ := loginServer(t)
 	j := store.Text("SYSOP 2026/12/08")
 	b, a, err := s.ChangeRegistration(1, &store.RegistrationChange{Justify: &j, Set: 030}, "accepted")
 	if err != nil || b != 1 || a != 1|030 {
 		t.Fatalf("accept %o %o %v", b, a, err)
 	}
-	if string(f.reg[1].Justify) != string(j) || binary.LittleEndian.Uint32(f.recs[1][24:]) != a {
-		t.Fatalf(".PASSWDS copy %+v", f.reg[1])
+	if acct, _ := s.Account(1); string(acct.Justify) != string(j) || acct.Userlevel != a {
+		t.Fatalf("account %+v", acct)
 	}
-	e := store.Text("x@\xa4\xa4.tw")
+	e := store.Text("x@example.tw")
 	if _, a, _ = s.ChangeRegistration(1, &store.RegistrationChange{Email: &e}, ""); a != 1|030 {
 		t.Fatalf("level changed %o", a)
 	}
-	if r := f.reg[1]; string(r.Email) != string(e) || string(r.Justify) != string(j) {
+	if r, _ := s.store.Registration(1); string(r.Email) != string(e) || string(r.Justify) != string(j) {
 		t.Fatalf("kept %+v", r)
 	}
 }
 
 func TestChangeSettings(t *testing.T) {
-	s, f, _ := loginServer(t)
-	n := store.Text("\xa4p\xa9\xfa")
+	s, _, _ := loginServer(t)
+	n := store.Text("nick")
 	sig := uint8(2)
 	c := &store.SettingsChange{DisplayName: &n, UFlagSet: 0x10, Signature: &sig,
 		ExMailbox: 5, Five: store.Chess{Win: 1, Lose: -1}}
 	if err := s.ChangeSettings(1, c); err != nil {
 		t.Fatal(err)
 	}
-	st, x := f.settings[1], f.extra[1]
+	st, x, _ := s.store.Settings(1)
 	if string(st.DisplayName) != string(n) || st.UFlag != 0x10 || st.Signature != 2 ||
 		x.ExMailbox != 5 || x.Five != (store.Chess{Win: 1}) {
-		t.Fatalf("copy %+v %+v", st, x)
+		t.Fatalf("settings %+v %+v", st, x)
 	}
 	if err := s.ChangeSettings(1, &store.SettingsChange{UFlagClear: 0x10, ExMailbox: -2}); err != nil {
 		t.Fatal(err)
 	}
-	if st, x = f.settings[1], f.extra[1]; st.UFlag != 0 || x.ExMailbox != 3 || st.Signature != 2 {
+	if st, x, _ = s.store.Settings(1); st.UFlag != 0 || x.ExMailbox != 3 || st.Signature != 2 {
 		t.Fatalf("second %+v %+v", st, x)
 	}
 }
 
 func TestChangeRole(t *testing.T) {
-	s, f, _ := loginServer(t)
-	if b, a, err := s.ChangeRole(1, 3, 0); err != nil || b != 0 || a != 3 || f.role != 3 {
+	s, _, _ := loginServer(t)
+	if b, a, err := s.ChangeRole(1, 3, 0); err != nil || b != 0 || a != 3 {
 		t.Fatalf("set %x %x %v", b, a, err)
 	}
-	if _, a, _ := s.ChangeRole(1, 0, 1); a != 2 || f.role != 2 {
+	if _, a, _ := s.ChangeRole(1, 0, 1); a != 2 {
 		t.Fatalf("clear %x", a)
+	}
+	if p, _ := s.store.Perms(1); p.Role != 2 {
+		t.Fatalf("role %x", p.Role)
 	}
 }
 
 func TestTransfer(t *testing.T) {
-	s, f, _ := loginServer(t)
-	binary.LittleEndian.PutUint32(f.recs[1][61:], 100)
-	binary.LittleEndian.PutUint32(f.recs[2][61:], 5)
+	s, _, _ := loginServer(t)
+	s.SetMoney(1, 100, "init")
+	s.SetMoney(2, 5, "init")
 	if _, _, err := s.Transfer(1, 101, []uint32{2}, 91, ""); !errors.Is(err, store.ErrInsufficient) {
 		t.Fatalf("short: %v", err)
 	}
@@ -425,8 +448,8 @@ func TestTransfer(t *testing.T) {
 	if err != nil || before[0] != 100 || after[0] != 0 || before[1] != 5 || after[1] != 95 {
 		t.Fatalf("transfer %v %v %v", before, after, err)
 	}
-	if m := int32(binary.LittleEndian.Uint32(f.recs[2][61:])); m != 95 {
-		t.Fatalf(".PASSWDS copy %d", m)
+	if m, _ := s.Money(2); m != 95 {
+		t.Fatalf("money %d", m)
 	}
 	if _, _, err := s.Transfer(1, 0, []uint32{1}, 0, ""); err == nil {
 		t.Fatal("to oneself")
@@ -434,29 +457,27 @@ func TestTransfer(t *testing.T) {
 }
 
 func TestPendingTOTP(t *testing.T) {
-	s, f, _ := loginServer(t)
+	s, f, now := loginServer(t)
 	token, err := s.Login(Login{UserID: "alice", Password: "pw-alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A secret not on yet: not asked at login, but its codes check. Who made
-	// it stays logged in, to turn it on.
-	if err := s.SetTwoFA(1, 0, &store.TOTP{Secret: "PENDING"}); err != nil {
+	if err := s.SetTwoFA(1, 0, &store.TOTP{Secret: "JBSWY3DPEHPK3PXP"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Auth(token); err != nil {
 		t.Fatalf("logged out by a secret not on: %v", err)
 	}
-	if f.recs[1][28] != 0 || !f.totp["alice"] {
+	if p, _ := s.store.Perms(1); p.TwoFA != 0 || !f.totp["alice"] {
 		t.Fatal("copies")
 	}
 	if _, err := s.Login(Login{UserID: "alice", Password: "pw-alice"}); err != nil {
 		t.Fatalf("asked before on: %v", err)
 	}
-	if err := s.Verify2FA(1, []byte("123456")); err != nil {
+	if err := s.Verify2FA(1, []byte(testTOTPCode("JBSWY3DPEHPK3PXP", *now))); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTwoFA(1, 1, nil); err != nil || f.recs[1][28] != 1 {
+	if err := s.SetTwoFA(1, 1, nil); err != nil {
 		t.Fatalf("on: %v", err)
 	}
 	if _, err := s.Auth(token); err == nil {
@@ -465,18 +486,18 @@ func TestPendingTOTP(t *testing.T) {
 }
 
 func TestRestore(t *testing.T) {
-	s, f, _ := loginServer(t)
-	backup := append([]byte(nil), f.recs[1]...)
-	binary.LittleEndian.PutUint32(backup[24:], 1|020) // userlevel
-	binary.LittleEndian.PutUint32(backup[61:], 777)   // money
+	s, _, _ := loginServer(t)
+	backup := fakeRec("alice", 100)
+	binary.LittleEndian.PutUint32(backup[24:], 1|020)
+	binary.LittleEndian.PutUint32(backup[61:], 777)
 	if err := s.Restore(1, acct(backup)); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := s.Money(1); m != 777 {
 		t.Fatalf("money %d", m)
 	}
-	if got := binary.LittleEndian.Uint32(f.recs[1][24:]); got != 1|020 {
-		t.Fatalf("userlevel copy %o", got)
+	if ul, _ := s.store.Userlevel(1); ul != 1|020 {
+		t.Fatalf("userlevel %o", ul)
 	}
 	other := fakeRec("mallory", 1)
 	if err := s.Restore(1, acct(other)); !errors.Is(err, errNotSame) {
@@ -485,7 +506,7 @@ func TestRestore(t *testing.T) {
 }
 
 func TestRestoreKeepsEmail(t *testing.T) {
-	s, f, _ := loginServer(t)
+	s, _, _ := loginServer(t)
 	e := store.Text("alice@example.com")
 	if _, _, err := s.ChangeRegistration(1, &store.RegistrationChange{Email: &e, EmailVerified: true}, ""); err != nil {
 		t.Fatal(err)
@@ -497,13 +518,15 @@ func TestRestoreKeepsEmail(t *testing.T) {
 		if err := s.Restore(1, acct(fakeRecEmail("alice", 100, old))); err != nil {
 			t.Fatal(err)
 		}
-		if got := string(f.reg[1].Email); got != string(e) {
-			t.Fatalf("backup %q: email %q", old, got)
+		if r, _ := s.store.Registration(1); string(r.Email) != string(e) {
+			t.Fatalf("backup %q: email %q", old, r.Email)
 		}
 	}
-	if err := s.Restore(1, acct(fakeRecEmail("alice", 100, "old@example.com"))); err != nil ||
-		string(f.reg[1].Email) != "old@example.com" {
-		t.Fatalf("a usable one: %v %q", err, f.reg[1].Email)
+	if err := s.Restore(1, acct(fakeRecEmail("alice", 100, "old@example.com"))); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.store.Registration(1); string(r.Email) != "old@example.com" {
+		t.Fatalf("a usable one: %q", r.Email)
 	}
 }
 

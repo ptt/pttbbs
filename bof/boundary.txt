@@ -3,7 +3,7 @@ big5 include/bof_charset.h 26
 big5 include/multibyte.h 59
 big5 post_text.c 5
 big5 service/person/store/convert.go 7
-big5 service/person/store/store.go 6
+big5 service/person/store/store.go 4
 big5 util/fileio.c 1
 big5 util/text.c 15
 big5 util/utf8.c 66

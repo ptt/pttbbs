@@ -3,12 +3,8 @@
 
 package store
 
-// Money (BBS-only, Lemmy has none), in core/ with the persons:
-//
-//	'$' id                    -> the balance (i64 BE)
-//
-// Only the balance: the history of changes is not kept here (core/ holds
-// what is now, not what was).
+// Money (BBS-only, Lemmy has none), in core/ under 'p'+id+'$' (i64 BE).
+// Missing row means balance 0.
 
 import (
 	"encoding/binary"
@@ -19,35 +15,38 @@ import (
 
 var ErrInsufficient = errors.New("bbs_insufficient_money")
 
-func moneyKey(id uint32) []byte { return idKey('$', id) }
+func moneyKey(id uint32) []byte { return subKey(id, '$') }
 
-// Money returns the balance of person id, and whether it has one yet.
-func (s *Store) Money(id uint32) (int64, bool, error) {
+// Money returns the balance of person id (0 if no row is stored).
+func (s *Store) Money(id uint32) (int64, error) {
 	v, closer, err := s.db.Get(moneyKey(id))
 	if errors.Is(err, pebble.ErrNotFound) {
-		return 0, false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	defer closer.Close()
 	if len(v) != 8 {
-		return 0, false, errors.New("bad balance")
+		return 0, errors.New("bad balance")
 	}
-	return int64(binary.BigEndian.Uint64(v)), true, nil
+	return int64(binary.BigEndian.Uint64(v)), nil
 }
 
-func (s *Store) putMoney(b *pebble.Batch, id uint32, balance int64) {
+func putMoney(b *pebble.Batch, id uint32, balance int64) {
+	if balance == 0 {
+		b.Delete(moneyKey(id), nil)
+		return
+	}
 	b.Set(moneyKey(id), binary.BigEndian.AppendUint64(nil, uint64(balance)), nil)
 }
 
 // AddMoney adds delta to the balance of person id. A debit larger than the
 // balance takes it to 0 with clamp, else changes nothing (ErrInsufficient).
-// It returns the balance before and after.
 func (s *Store) AddMoney(id uint32, delta int64, clamp bool) (int64, int64, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	old, _, err := s.Money(id)
+	old, err := s.Money(id)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -60,42 +59,27 @@ func (s *Store) AddMoney(id uint32, delta int64, clamp bool) (int64, int64, erro
 	}
 	b := s.db.NewBatch()
 	defer b.Close()
-	s.putMoney(b, id, balance)
+	putMoney(b, id, balance)
 	return old, balance, b.Commit(pebble.Sync)
-}
-
-// InitMoney gives person id balance if it has none yet; under moneyMu, so
-// that it cannot undo a change made meanwhile.
-func (s *Store) InitMoney(id uint32, balance int64) error {
-	s.moneyMu.Lock()
-	defer s.moneyMu.Unlock()
-	if _, ok, err := s.Money(id); err != nil || ok {
-		return err
-	}
-	b := s.db.NewBatch()
-	defer b.Close()
-	s.putMoney(b, id, balance)
-	return b.Commit(pebble.Sync)
 }
 
 // SetMoney sets the balance of person id (admins; the first import).
 func (s *Store) SetMoney(id uint32, balance int64) (int64, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	old, _, err := s.Money(id)
+	old, err := s.Money(id)
 	if err != nil {
 		return 0, err
 	}
 	b := s.db.NewBatch()
 	defer b.Close()
-	s.putMoney(b, id, balance)
+	putMoney(b, id, balance)
 	return old, b.Commit(pebble.Sync)
 }
 
 // Transfer takes debit from person from and gives credit to each of to
 // (a person may be there more than once), in one write; a debit larger
-// than the balance changes nothing (ErrInsufficient). It returns the
-// balances before and after, of from then of each of to.
+// than the balance changes nothing (ErrInsufficient).
 func (s *Store) Transfer(from uint32, debit int64, to []uint32, credit int64) ([]int64, []int64, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
@@ -107,7 +91,7 @@ func (s *Store) Transfer(from uint32, debit int64, to []uint32, credit int64) ([
 		if v, ok := bal[id]; ok {
 			return v, nil
 		}
-		v, _, err := s.Money(id)
+		v, err := s.Money(id)
 		bal[id] = v
 		return v, err
 	}
@@ -132,7 +116,7 @@ func (s *Store) Transfer(from uint32, debit int64, to []uint32, credit int64) ([
 	b := s.db.NewBatch()
 	defer b.Close()
 	for id, v := range bal {
-		s.putMoney(b, id, v)
+		putMoney(b, id, v)
 	}
 	return before, after, b.Commit(pebble.Sync)
 }

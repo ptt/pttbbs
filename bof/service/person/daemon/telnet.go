@@ -14,17 +14,6 @@ import (
 	"bof/service/person/store"
 )
 
-// Logins of telnet (logind and mbbsd), sharing the failures and the lock
-// of an account with the web, but no JWT; the caller logs the attempts:
-//
-//	CHECK_LOGIN name password ip -> person_id, or a nonce when a 2FA
-//	                                code is to be asked
-//	CHECK_TOTP nonce code        -> person_id
-//
-// Errors: incorrect_login, incorrect_totp_token, bbs_account_locked, and
-// not_logged_in for a nonce unknown or expired. Telnet keeps U_2FA_NEWIP
-// (no code from the last host) and does not force 2FA on the staff.
-
 const (
 	u2faNewIP    = 2 // U_2FA_NEWIP
 	nonceTTL     = 5 * time.Minute
@@ -46,21 +35,22 @@ func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error)
 	if err != nil || id == 0 {
 		return 0, "", errIncorrectLogin
 	}
-	p, rec, f, err := s.accountWithRec(id)
+	info, err := s.store.GetAuthInfo(id, true)
 	if err != nil {
 		if isMissingAccount(err) {
 			return 0, "", errIncorrectLogin
 		}
 		return 0, "", err
 	}
+	p := info.Person
 	if err := s.attempt(p.ID, now); err != nil {
 		return 0, "", err
 	}
-	if !s.accts.CheckPassword(rec, []byte(password)) {
+	if !s.checkPassword(string(info.Auth.FHash), string(info.Auth.BHash), []byte(password)) {
 		return 0, "", errIncorrectLogin
 	}
-	if !s.DevSite && f.TwoFA != 0 && s.has2FA(p.ID, f.UserID) &&
-		!(f.TwoFA == u2faNewIP && f.LastHost != "" && f.LastHost == ip) {
+	if !s.DevSite && info.Perms.TwoFA != 0 && s.has2FA(p.ID, p.Name) &&
+		!(info.Perms.TwoFA == u2faNewIP && info.LastHost != "" && info.LastHost == ip) {
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {
 			return 0, "", err
@@ -75,7 +65,7 @@ func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error)
 				delete(s.challenges, k)
 			}
 		}
-		s.challenges[nonce] = &challenge{id: p.ID, userid: f.UserID, expires: now.Add(nonceTTL)}
+		s.challenges[nonce] = &challenge{id: p.ID, userid: p.Name, expires: now.Add(nonceTTL)}
 		s.mu.Unlock()
 		return 0, nonce, nil
 	}
@@ -86,7 +76,6 @@ func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error)
 // CheckTOTP checks the 2FA code of a login that CheckLogin let through.
 func (s *Server) CheckTOTP(nonce, code string) (uint32, error) {
 	now := s.clock()
-	// A try is counted before the code is checked, as by attempt.
 	s.mu.Lock()
 	c := s.challenges[nonce]
 	if c != nil && (now.After(c.expires) || c.tries >= maxTOTPTries) {

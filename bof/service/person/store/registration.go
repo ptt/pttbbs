@@ -3,19 +3,10 @@
 
 package store
 
-// The registration of an account, in core/:
-//
-//	'r' id -> registration (JSON): email (Lemmy's local_user.email) and the
-//	          BBS-only verification: justify, real name, address, career,
-//	          user agreement version; synced
-//
-// It is what counts: the record of the BBS ('l') has a copy in its encoding, cut to
-// its fields. Accepting or rejecting a registration changes it and the permissions in one write.
+// Registration data of an account, clustered under 'p'+id+'r' in core/ (JSON).
 
 import (
-	"bytes"
 	"encoding/json"
-	"fmt"
 	"unicode/utf8"
 
 	"bof/lib/wire"
@@ -25,7 +16,7 @@ import (
 
 // Text is a string of an account in UTF-8, here, in JSON and on the wire
 // (svcmsg), with SGR 66 and escapes (bof/lib/svctext) for what the BBS has
-// beyond text. Only the record of the BBS ('l') has it in another encoding.
+// beyond text.
 type Text []byte
 
 func (t Text) MarshalWire() []byte { return t }
@@ -51,12 +42,26 @@ func (t *Text) UnmarshalJSON(b []byte) error {
 
 // Registration is what an account gave and was verified with.
 type Registration struct {
-	Email     Text  `json:"email"`
-	Justify   Text  `json:"bbs_justify"`
-	Realname  Text  `json:"bbs_realname"`
-	Address   Text  `json:"bbs_address"`
-	Career    Text  `json:"bbs_career"`
-	UAVersion uint8 `json:"bbs_ua_version"`
+	Email     Text  `json:"email,omitempty"`
+	Justify   Text  `json:"bbs_justify,omitempty"`
+	Realname  Text  `json:"bbs_realname,omitempty"`
+	Address   Text  `json:"bbs_address,omitempty"`
+	Career    Text  `json:"bbs_career,omitempty"`
+	UAVersion uint8 `json:"bbs_ua_version,omitempty"`
+}
+
+func (r *Registration) isZero() bool {
+	return len(r.Email) == 0 && len(r.Justify) == 0 && len(r.Realname) == 0 &&
+		len(r.Address) == 0 && len(r.Career) == 0 && r.UAVersion == 0
+}
+
+func putRegistration(b *pebble.Batch, id uint32, r *Registration) {
+	if r == nil || r.isZero() {
+		b.Delete(subKey(id, 'r'), nil)
+		return
+	}
+	v, _ := json.Marshal(r)
+	b.Set(subKey(id, 'r'), v, nil)
 }
 
 // RegistrationChange sets the fields not nil, and the permission bits Set
@@ -90,113 +95,29 @@ func (c *RegistrationChange) apply(r *Registration) {
 	}
 }
 
-// PutTexts keeps the registration and the settings of a new person id, not
-// synced: its record comes after them.
-func (s *Store) PutTexts(id uint32, r *Registration, st *Settings) error {
-	b := s.db.NewBatch()
-	defer b.Close()
-	putTexts(b, id, r, st)
-	return b.Commit(pebble.NoSync)
-}
-
-func putTexts(b *pebble.Batch, id uint32, r *Registration, st *Settings) {
-	v, _ := json.Marshal(r)
-	b.Set(idKey('r', id), v, nil)
-	v, _ = json.Marshal(st)
-	b.Set(idKey('o', id), v, nil)
-}
-
-// Texts reads the registration and the settings of person id over what its
-// record says (r and st).
-func (s *Store) Texts(id uint32, r *Registration, st *Settings) error {
-	if _, err := getJSON(s.db, idKey('r', id), r); err != nil {
-		return err
-	}
-	_, err := getJSON(s.db, idKey('o', id), st)
-	return err
-}
-
-// TextScan is Texts for many persons, in order of ID.
-type TextScan struct{ r, o *pebble.Iterator }
-
-func (s *Store) TextScan(from uint32) (*TextScan, error) {
-	open := func(k byte) (*pebble.Iterator, error) {
-		it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: idKey(k, from), UpperBound: []byte{k + 1}})
-		if err == nil {
-			it.First()
-		}
-		return it, err
-	}
-	r, err := open('r')
-	if err != nil {
-		return nil, err
-	}
-	o, err := open('o')
-	if err != nil {
-		r.Close()
-		return nil, err
-	}
-	return &TextScan{r, o}, nil
-}
-
-func (t *TextScan) Texts(id uint32, r *Registration, st *Settings) error {
-	for _, f := range []struct {
-		it *pebble.Iterator
-		k  []byte
-		v  any
-	}{{t.r, idKey('r', id), r}, {t.o, idKey('o', id), st}} {
-		for f.it.Valid() && bytes.Compare(f.it.Key(), f.k) < 0 {
-			f.it.Next()
-		}
-		if f.it.Valid() && bytes.Equal(f.it.Key(), f.k) {
-			if err := json.Unmarshal(f.it.Value(), f.v); err != nil {
-				return fmt.Errorf("%c of #%d: %w", f.k[0], id, err)
-			}
-		}
-		if err := f.it.Error(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t *TextScan) Close() {
-	t.r.Close()
-	t.o.Close()
-}
-
-// Registration returns the registration of person id; with none kept,
-// from (of its record).
-func (s *Store) Registration(id uint32, from *Registration) (*Registration, error) {
-	r := Registration{}
-	if from != nil {
-		r = *from
-	}
-	if _, err := getJSON(s.db, idKey('r', id), &r); err != nil {
+// Registration returns the registration of person id.
+func (s *Store) Registration(id uint32) (*Registration, error) {
+	var r Registration
+	if _, err := getJSON(s.db, subKey(id, 'r'), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
 }
 
 // ChangeRegistration changes the registration and the permissions of
-// person id in one write; from and level give them if none are kept yet.
-// It returns the registration and the permissions before and after.
-func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange, from *Registration,
-	level uint32) (*Registration, uint32, uint32, error) {
+// person id in one write.
+func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange) (*Registration, uint32, uint32, error) {
 	s.moneyMu.Lock()
 	defer s.moneyMu.Unlock()
-	r, err := s.Registration(id, from)
+	r, err := s.Registration(id)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	p, err := s.perms(id)
+	p, err := s.Perms(id)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	before := level
-	if p.Userlevel != nil {
-		before = *p.Userlevel
-	}
+	before := p.Userlevel
 	after := (before | c.Set) &^ c.Clear
 	c.apply(r)
 	b := s.db.NewBatch()
@@ -209,12 +130,10 @@ func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange, from *Regis
 			return nil, 0, 0, err
 		}
 	}
-	v, _ := json.Marshal(r)
-	b.Set(idKey('r', id), v, nil)
+	putRegistration(b, id, r)
 	if c.Set|c.Clear != 0 {
-		p.Userlevel = &after
-		w, _ := json.Marshal(p)
-		b.Set(idKey('w', id), w, nil)
+		p.Userlevel = after
+		putPerms(b, id, p)
 	}
 	if err := b.Commit(pebble.Sync); err != nil {
 		return nil, 0, 0, err
