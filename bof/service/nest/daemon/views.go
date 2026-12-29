@@ -18,7 +18,7 @@ func view[T any](do func(l *lemmy.Service, r T) (svcmsg.Msg, error), need ...str
 		if err := q.Err(); err != nil {
 			return nil, err
 		}
-		return do(&lemmy.Service{Storage: s.storage}, r)
+		return do(s.lemmy(), r)
 	}}
 }
 
@@ -84,4 +84,4 @@ var views = map[string]command{
 	}),
 }
 
-func (s *Server) lemmy() *lemmy.Service { return &lemmy.Service{Storage: s.storage} }
+func (s *Server) lemmy() *lemmy.Service { return &lemmy.Service{Storage: s.storage, Users: s.users} }

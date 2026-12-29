@@ -75,8 +75,8 @@ type Storage interface {
 	GetCommentCountByCommunityFile(community, postFile string) (int, error)
 	GetCommentsByCommunityFile(community, postFile string, startFloor, limit uint32) ([]*model.Comment, error)
 	GetCommentsByCommunityFileFiltered(community, postFile string, startFloor, limit uint32, creatorName string, creatorID model.PersonID) ([]*model.Comment, error)
-	RemoveUserComments(author string, maxAge time.Duration) (int, error)
-	RemoveUserPosts(author string, maxAge time.Duration) (int, error)
+	RemoveUserComments(author string, creatorID model.PersonID, maxAge time.Duration) (int, error)
+	RemoveUserPosts(author string, creatorID model.PersonID, maxAge time.Duration) (int, error)
 	// ClearCommunity removes all posts of a community, which stays registered.
 	ClearCommunity(community string) (int, int, error)
 	// RenameCommunity changes the name of a community and returns its ID.

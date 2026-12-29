@@ -14,6 +14,7 @@ type Creator struct {
 	Creator     string `json:"creator_name"`
 	DisplayName string `json:"creator_display_name"`
 	Anonymous   bool   `json:"bbs_anonymous"` // Creator is only what is shown
+	Deleted     bool   `json:"creator_deleted,omitempty"`
 }
 
 // PostView is a post as readers get it.

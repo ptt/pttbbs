@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"bof/lib/flags"
 	"bof/lib/svctext"
@@ -365,5 +366,106 @@ func TestGetPostsNewIDOnly(t *testing.T) {
 	}
 	if len(resp) != 1 || resp[0].Name != "new-user" {
 		t.Fatalf("GetPosts NewIDOnly = %+v, want [new-user]", resp)
+	}
+}
+
+type fakeResolver map[string]struct {
+	id         uint32
+	firstlogin uint32
+}
+
+func (f fakeResolver) LookupUserid(userid string) (uint32, uint32, bool) {
+	u, ok := f[userid]
+	return u.id, u.firstlogin, ok
+}
+
+func (f fakeResolver) LookupPersonName(id uint32) (string, bool) {
+	for name, u := range f {
+		if u.id == id {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+type panicPersonIDs struct{}
+
+func (panicPersonIDs) Account(model.PersonID, string) (int64, error) { return 200, nil }
+func (panicPersonIDs) Anonymous(string) (int64, error)               { panic("unexpected Anonymous call") }
+func (panicPersonIDs) Legacy(string) (int64, error)                  { panic("unexpected Legacy call for person ID 0") }
+
+func TestCreatorZeroAndReusedName(t *testing.T) {
+	e, s := openTest(t)
+	if err := e.Communities().SetPersonIDs(panicPersonIDs{}); err != nil {
+		t.Fatal(err)
+	}
+	rebornID := model.PersonOf(200)
+	s.Users = fakeResolver{"reborn": {id: 200, firstlogin: 2000}}
+
+	now := time.Now().Unix()
+	pOld, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1000.A.001", Title: "old-reborn", CreatorName: "reborn", CreatorID: 0, CreatedAt: now - 100, Content: "old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pNew, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.2000.A.002", Title: "new-reborn", CreatorName: "reborn", CreatorID: rebornID, CreatedAt: now - 10, Content: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pGone, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.1500.A.003", Title: "gone-post", CreatorName: "gone", CreatorID: 0, CreatedAt: now - 50, Content: "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AddComment(&model.Comment{PostID: pNew.ID, CreatorName: "reborn", CreatorID: 0, CreatedAt: 1500, Content: "old-c", LegacyType: model.LegacyTypePush}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AddComment(&model.Comment{PostID: pNew.ID, CreatorName: "reborn", CreatorID: rebornID, CreatedAt: now - 5, Content: "new-c", LegacyType: model.LegacyTypePush}); err != nil {
+		t.Fatal(err)
+	}
+
+	// ID 0 returns CreatorID 0, Deleted true, without calling Legacy() or inserting into person table.
+	pv, err := s.GetPost(protocol.GetPost{ID: int64(pGone.ID), All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.CreatorID != 0 || pv.Creator.Creator != "gone" || !pv.Creator.Deleted || pv.Creator.Anonymous {
+		t.Fatalf("ID 0 creator = %+v, want id=0 name=gone deleted=true", pv.Creator)
+	}
+
+	// Active user "reborn": GetPosts/GetComments/GetPersonCounts return ONLY rebornID (not old ID 0).
+	posts, err := s.GetPosts(protocol.GetPosts{CreatorName: "reborn", All: true, CommunityNames: []string{"Board"}})
+	if err != nil || len(posts) != 1 || posts[0].ID != int64(pNew.ID) {
+		t.Fatalf("GetPosts(reborn) = %+v, %v; want only new-reborn", posts, err)
+	}
+	comments, _, err := s.GetComments(protocol.GetComments{CreatorName: "reborn", All: true, CommunityNames: []string{"Board"}})
+	if err != nil || len(comments) != 1 || comments[0].Content != "new-c" {
+		t.Fatalf("GetComments(reborn) = %+v, %v; want only new-c", comments, err)
+	}
+	pc, cc, err := s.GetPersonCounts("reborn", 0)
+	if err != nil || pc != 1 || cc != 1 {
+		t.Fatalf("GetPersonCounts(reborn) = %d, %d, %v; want 1, 1", pc, cc, err)
+	}
+
+	// Inactive name "gone": lists all by name.
+	gonePosts, err := s.GetPosts(protocol.GetPosts{CreatorName: "gone", All: true, CommunityNames: []string{"Board"}})
+	if err != nil || len(gonePosts) != 1 || gonePosts[0].ID != int64(pGone.ID) || !gonePosts[0].Creator.Deleted {
+		t.Fatalf("GetPosts(gone) = %+v, %v", gonePosts, err)
+	}
+
+	// RemoveUserPosts / RemoveUserComments with rebornID must not touch old ID 0 records.
+	if n, err := e.RemoveUserPosts("reborn", rebornID, time.Hour); err != nil || n != 1 {
+		t.Fatalf("RemoveUserPosts(rebornID) = %d, %v; want 1", n, err)
+	}
+	if got, _ := e.GetPostMeta(pOld.ID); got.Removed {
+		t.Fatal("RemoveUserPosts removed old ID 0 post of reused name")
+	}
+	if got, _ := e.GetPostMeta(pNew.ID); !got.Removed {
+		t.Fatal("RemoveUserPosts did not remove new rebornID post")
+	}
+	if n, err := e.RemoveUserComments("reborn", rebornID, 24*time.Hour*365*60); err != nil || n != 1 {
+		t.Fatalf("RemoveUserComments(rebornID) = %d, %v; want 1", n, err)
+	}
+	cs, _ := e.GetComments(pNew.ID, 1, 10)
+	if len(cs) != 2 || cs[0].Removed || !cs[1].Removed {
+		t.Fatalf("comments after RemoveUserComments = %+v; want old kept, new removed", cs)
 	}
 }

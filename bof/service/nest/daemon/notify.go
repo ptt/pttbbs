@@ -77,14 +77,12 @@ func notifSnippet(text string, maxRunes int) string {
 	return string(r[:maxRunes-1]) + "…"
 }
 
-func (s *Server) resolvePersonID(pid model.PersonID, name string) uint32 {
-	if id, ok := pid.Person(); ok && id != 0 {
-		return id
+func (s *Server) resolvePersonID(pid model.PersonID, _ string) uint32 {
+	if pid == 0 {
+		return 0
 	}
-	if s.cfg.LookupPerson != nil && name != "" {
-		if id, ok := s.cfg.LookupPerson(name); ok && id != 0 {
-			return id
-		}
+	if id, ok := model.NormPerson(pid).Person(); ok && id != 0 {
+		return id
 	}
 	return 0
 }

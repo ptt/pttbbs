@@ -15,6 +15,7 @@ package lemmy
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"bof/lib/flags"
@@ -47,6 +48,7 @@ const (
 // Service serves the API from a storage.
 type Service struct {
 	Storage storage.Storage
+	Users   model.UserResolver // optional: active user lookup for CreatorName queries
 }
 
 // updated is t, or 0 if it is not after published.
@@ -70,9 +72,12 @@ func (s *Service) community(id int64, all bool) (model.Community, bool) {
 }
 
 // creator is who is shown as the creator of a post or a comment. On anonymous
-// boards only the shown name is known: the person behind it must not be
-// revealed.
+// boards only the shown name is known. PersonID 0 (non-anonymous) means no
+// existing account: return id 0 and deleted=true without touching person.svc.
 func (s *Service) creator(key model.PersonID, name string, anonymous bool) protocol.Creator {
+	if !anonymous && key == 0 {
+		return protocol.Creator{CreatorID: 0, Creator: strings.TrimSpace(model.ServiceName(name)), Deleted: true}
+	}
 	reg := s.Storage.Communities()
 	var p model.Person
 	var err error
@@ -84,7 +89,22 @@ func (s *Service) creator(key model.PersonID, name string, anonymous bool) proto
 	if err != nil {
 		return protocol.Creator{Creator: name}
 	}
-	return protocol.Creator{CreatorID: p.ID, Creator: p.Name, DisplayName: p.DisplayName, Anonymous: anonymous || p.Anonymous}
+	return protocol.Creator{
+		CreatorID: p.ID, Creator: p.Name, DisplayName: p.DisplayName,
+		Anonymous: anonymous || p.Anonymous, Deleted: p.Deleted,
+	}
+}
+
+// activeCreator returns the active account's PersonID and firstlogin for name,
+// or (0, 0) if no live account holds name.
+func (s *Service) activeCreator(name string) (model.PersonID, int64) {
+	if s.Users == nil || name == "" {
+		return 0, 0
+	}
+	if id, firstlogin, ok := s.Users.LookupUserid(name); ok && id != 0 {
+		return model.PersonOf(id), int64(firstlogin)
+	}
+	return 0, 0
 }
 
 func (s *Service) postView(p *model.Post, c model.Community, withBody bool) protocol.PostView {
@@ -202,6 +222,9 @@ func (s *Service) GetPosts(r protocol.GetPosts) ([]protocol.PostView, error) {
 		q.Since = r.Since
 	}
 	q.CreatorName = r.CreatorName
+	if r.CreatorName != "" {
+		q.CreatorID, _ = s.activeCreator(r.CreatorName)
+	}
 	q.Archived = r.CreatorName != ""
 	q.NewIDOnly = r.NewIDOnly
 	skipAnon := r.CreatorName != ""
@@ -396,10 +419,12 @@ func (s *Service) getPersonComments(r protocol.GetComments) ([]protocol.CommentV
 		return nil, nil, nil
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
+	pid, firstlogin := s.activeCreator(r.CreatorName)
 	hits, err := s.Storage.SearchComments(storage.CommentSearch{
 		CommunityIDs: commIDs,
 		CreatorName:  r.CreatorName,
-		Since:        r.Since,
+		CreatorID:    pid,
+		Since:        max(r.Since, firstlogin),
 		Sort:         sortType,
 		Limit:        limit,
 		Offset:       offset,
@@ -573,9 +598,10 @@ func (s *Service) GetPersonCounts(name string, since int64) (posts, comments int
 	if name == "" {
 		return 0, 0, nil
 	}
-	posts, err = s.Storage.CountPostsQuery(storage.PostQuery{CreatorName: name, Since: since, ShowRemoved: true})
+	pid, firstlogin := s.activeCreator(name)
+	posts, err = s.Storage.CountPostsQuery(storage.PostQuery{CreatorName: name, CreatorID: pid, Since: since, ShowRemoved: true})
 	if err == nil {
-		comments, err = s.Storage.CountCommentsQuery(storage.CommentSearch{CreatorName: name, Since: since, ShowRemoved: true})
+		comments, err = s.Storage.CountCommentsQuery(storage.CommentSearch{CreatorName: name, CreatorID: pid, Since: max(since, firstlogin), ShowRemoved: true})
 	}
 	return posts, comments, err
 }

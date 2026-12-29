@@ -20,6 +20,7 @@ import (
 type CommentSearch struct {
 	CommunityIDs  []int64
 	CreatorName   string
+	CreatorID     model.PersonID
 	Since, Until  int64
 	ShowRemoved   bool
 	History       bool
@@ -214,6 +215,9 @@ func (e *Engine) SearchComments(q CommentSearch) ([]*CommentSearchHit, error) {
 		}
 
 		if checkCreatorFold && !strings.EqualFold(c.CreatorName, q.CreatorName) {
+			return false
+		}
+		if q.CreatorID != 0 && c.CreatorID != q.CreatorID {
 			return false
 		}
 		endAt := max(c.CreatedAt, c.LastCommentAt)
@@ -508,6 +512,9 @@ func (e *Engine) CountCommentsQuery(q CommentSearch) (int, error) {
 				c, decErr := model.DecodeRFC822Comment(pid, seq, val)
 				closer.Close()
 				if decErr != nil || c.Deleted || c.Removed {
+					continue
+				}
+				if q.CreatorID != 0 && c.CreatorID != q.CreatorID {
 					continue
 				}
 			}

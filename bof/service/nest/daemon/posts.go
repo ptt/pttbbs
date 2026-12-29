@@ -393,13 +393,25 @@ func (q *request) maxAge() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
+func (s *Server) removePersonTarget(q *request) (string, model.PersonID) {
+	name, id := q.person("creator_name", "creator_id")
+	if id == 0 && s.users != nil && name != "" {
+		if uid, _, ok := s.users.LookupUserid(name); ok && uid != 0 {
+			id = model.PersonOf(uid)
+		}
+	}
+	return name, id
+}
+
 func (s *Server) removePersonPosts(q *request) (svcmsg.Msg, error) {
-	n, err := s.storage.RemoveUserPosts(q.Text("creator_name"), q.maxAge())
+	name, id := s.removePersonTarget(q)
+	n, err := s.storage.RemoveUserPosts(name, id, q.maxAge())
 	return fields(err, "count", n)
 }
 
 func (s *Server) removePersonComments(q *request) (svcmsg.Msg, error) {
-	n, err := s.storage.RemoveUserComments(q.Text("creator_name"), q.maxAge())
+	name, id := s.removePersonTarget(q)
+	n, err := s.storage.RemoveUserComments(name, id, q.maxAge())
 	return fields(err, "count", n)
 }
 

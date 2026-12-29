@@ -132,7 +132,7 @@ func TestRebuildReproducesLiveSQLite(t *testing.T) {
 	spam := create("M.1.A.003", "spam target", "author")
 	comment(spam, "spammer", time.Now().Unix())
 	e.FlushDirtyDeltas()
-	_, err = e.RemoveUserComments("spammer", time.Hour)
+	_, err = e.RemoveUserComments("spammer", 0, time.Hour)
 	must(err)
 
 	// Content edits, deletion, restore, meta and votes reset.

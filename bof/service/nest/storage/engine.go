@@ -1770,8 +1770,8 @@ func (e *Engine) GetCommentsByCommunityFileFiltered(community, postFile string, 
 }
 
 // RemoveUserComments marks all comments from an author created within maxAge
-// as removed (anti-spam), keeping floors and history intact.
-func (e *Engine) RemoveUserComments(author string, maxAge time.Duration) (removed int, err error) {
+// as removed (anti-spam); when creatorID != 0, only comments with that ID.
+func (e *Engine) RemoveUserComments(author string, creatorID model.PersonID, maxAge time.Duration) (removed int, err error) {
 	defer e.forgetCommentLines()
 	minTimestamp := time.Now().Add(-maxAge).Unix()
 	prefix := model.EncodeAuthorCommentPrefix(author)
@@ -1806,18 +1806,22 @@ func (e *Engine) RemoveUserComments(author string, maxAge time.Duration) (remove
 	defer batch.Close()
 
 	for i, k := range toPurgeKeys {
-		batch.Delete(k, nil)
-		// Mark comment as deleted in primary key
 		cKey := model.EncodeCommentKey(toPurgePostComments[i].PostID, toPurgePostComments[i].Sequence)
 		val, closer, err := e.commentsDB.Get(cKey)
 		if err == nil {
-			c, err := model.DecodeRFC822Comment(toPurgePostComments[i].PostID, toPurgePostComments[i].Sequence, val)
+			c, decErr := model.DecodeRFC822Comment(toPurgePostComments[i].PostID, toPurgePostComments[i].Sequence, val)
 			closer.Close()
-			if err == nil {
+			if decErr == nil {
+				if creatorID != 0 && c.CreatorID != creatorID {
+					continue
+				}
 				c.Removed = true
 				batch.Set(cKey, model.EncodeRFC822Comment(c), nil)
 			}
+		} else if creatorID != 0 {
+			continue
 		}
+		batch.Delete(k, nil)
 		removed++
 	}
 
@@ -1828,12 +1832,25 @@ func (e *Engine) RemoveUserComments(author string, maxAge time.Duration) (remove
 }
 
 // RemoveUserPosts takes down all live posts created by an author within maxAge
-// as removed by the system (anti-spam), keeping SQLite and Pebble consistent.
-func (e *Engine) RemoveUserPosts(author string, maxAge time.Duration) (removed int, err error) {
+// as removed by the system (anti-spam); when creatorID != 0, only that ID.
+func (e *Engine) RemoveUserPosts(author string, creatorID model.PersonID, maxAge time.Duration) (removed int, err error) {
 	minTimestamp := time.Now().Add(-maxAge).Unix()
-	rows, err := e.metaDB.Query(`
-		SELECT id FROM posts WHERE creator_name = ? AND created_at >= ? AND deleted = 0 AND removed = 0
-	`, author, minTimestamp)
+	var rows *sql.Rows
+	if creatorID != 0 {
+		if old := model.OldPerson(creatorID); old != 0 {
+			rows, err = e.metaDB.Query(`
+				SELECT id FROM posts WHERE creator_name = ? AND creator_id IN (?, ?) AND created_at >= ? AND deleted = 0 AND removed = 0
+			`, author, creatorID, old, minTimestamp)
+		} else {
+			rows, err = e.metaDB.Query(`
+				SELECT id FROM posts WHERE creator_name = ? AND creator_id = ? AND created_at >= ? AND deleted = 0 AND removed = 0
+			`, author, creatorID, minTimestamp)
+		}
+	} else {
+		rows, err = e.metaDB.Query(`
+			SELECT id FROM posts WHERE creator_name = ? AND created_at >= ? AND deleted = 0 AND removed = 0
+		`, author, minTimestamp)
+	}
 	if err != nil {
 		return 0, err
 	}

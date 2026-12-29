@@ -164,7 +164,7 @@ func TestShardedEngineRoutingAndID(t *testing.T) {
 	}
 
 	// 6. Verify cross-shard RemoveUserPosts and RemoveUserComments
-	removedPosts, err := sharded.RemoveUserPosts("user1", 24*time.Hour)
+	removedPosts, err := sharded.RemoveUserPosts("user1", 0, 24*time.Hour)
 	if err != nil {
 		t.Fatalf("RemoveUserPosts failed: %v", err)
 	}

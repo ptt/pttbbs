@@ -135,7 +135,7 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 	}
 
 	// 4. Test RemoveUserComments (mark all comments from spammer123 within 7 days as removed)
-	purged, err := engine.RemoveUserComments("spammer123", 7*24*time.Hour)
+	purged, err := engine.RemoveUserComments("spammer123", 0, 7*24*time.Hour)
 	if err != nil {
 		t.Fatalf("RemoveUserComments failed: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 		t.Fatalf("Create spamPost failed: %v", err)
 	}
 
-	removedPosts, err := engine.RemoveUserPosts("spammer123", 7*24*time.Hour)
+	removedPosts, err := engine.RemoveUserPosts("spammer123", 0, 7*24*time.Hour)
 	if err != nil || removedPosts != 1 {
 		t.Fatalf("RemoveUserPosts failed: %v, removed: %d", err, removedPosts)
 	}

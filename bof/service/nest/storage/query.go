@@ -41,9 +41,9 @@ type PostQuery struct {
 	// every community.
 	CommunityIDs []int64
 	// CreatorName limits it to the posts of a person, by name (any case).
-	// Lemmy's Search filters by creator_id; admins look people up by
-	// name, and posts imported for unknown authors have creator_id 0.
+	// CreatorID, when non-zero, restricts matches to that exact person ID.
 	CreatorName string
+	CreatorID   model.PersonID
 	// Since and Until (Unix time, 0 for none) limit it to the posts
 	// published in [Since, Until): Reddit's search has a time filter,
 	// Lemmy none.
@@ -249,6 +249,15 @@ func (q PostQuery) where() (string, []any) {
 		} else {
 			where += " AND creator_name = ? COLLATE NOCASE"
 			args = append(args, q.CreatorName)
+		}
+	}
+	if q.CreatorID != 0 {
+		if old := model.OldPerson(q.CreatorID); old != 0 {
+			where += " AND creator_id IN (?, ?)"
+			args = append(args, q.CreatorID, old)
+		} else {
+			where += " AND creator_id = ?"
+			args = append(args, q.CreatorID)
 		}
 	}
 	if q.Since > 0 {
