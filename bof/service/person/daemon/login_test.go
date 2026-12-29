@@ -183,25 +183,25 @@ func TestTelnetLogin(t *testing.T) {
 func TestRegistrationLimits(t *testing.T) {
 	s, _, now := loginServer(t)
 	s.RegisterDailyMax, s.RegisterHourlyMax, s.RegisterIPDailyMax = 3, 2, 1
-	if _, err := s.Register(fakeRec("r1", 1), "1.1.1.1"); err != nil {
+	if _, err := s.Register(acct(fakeRec("r1", 1)), "1.1.1.1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Register(fakeRec("r2", 2), "1.1.1.1"); !errors.Is(err, errRegLimit) {
+	if _, err := s.Register(acct(fakeRec("r2", 2)), "1.1.1.1"); !errors.Is(err, errRegLimit) {
 		t.Fatalf("second from one IP: %v", err)
 	}
-	if _, err := s.Register(fakeRec("r2", 2), "2.2.2.2"); err != nil {
+	if _, err := s.Register(acct(fakeRec("r2", 2)), "2.2.2.2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Register(fakeRec("r3", 3), "3.3.3.3"); !errors.Is(err, errRegLimit) {
+	if _, err := s.Register(acct(fakeRec("r3", 3)), "3.3.3.3"); !errors.Is(err, errRegLimit) {
 		t.Fatalf("over the hour: %v", err)
 	}
 	*now = now.Add(2 * time.Hour)
 	f := s.accts.(*fakeAccounts)
 	f.capacity += 2
-	if _, err := s.Register(fakeRec("r3", 3), "3.3.3.3"); err != nil {
+	if _, err := s.Register(acct(fakeRec("r3", 3)), "3.3.3.3"); err != nil {
 		t.Fatalf("next hour: %v", err)
 	}
-	if _, err := s.Register(fakeRec("r4", 4), "4.4.4.4"); !errors.Is(err, errRegLimit) {
+	if _, err := s.Register(acct(fakeRec("r4", 4)), "4.4.4.4"); !errors.Is(err, errRegLimit) {
 		t.Fatalf("over the day: %v", err)
 	}
 }
@@ -212,11 +212,11 @@ func TestSetPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetPassword(1, "bob", []byte("x")); err == nil {
+	if err := s.SetPassword(1, "bob", "x", ""); err == nil {
 		t.Fatal("wrong userid")
 	}
-	if id, err := s.SetPassword(1, "alice", []byte("newpw")); err != nil || id != 1 {
-		t.Fatalf("set %d %v", id, err)
+	if err := s.SetPassword(1, "alice", "newpw", ""); err != nil {
+		t.Fatalf("set %v", err)
 	}
 	if _, err := s.Auth(tok); !errors.Is(err, errNotLoggedIn) {
 		t.Fatalf("old login: %v", err)
@@ -260,15 +260,15 @@ func TestMoneyRequestOnce(t *testing.T) {
 	c := client.New(sock)
 	s.SetMoney(1, 100, "start")
 	for i := 0; i < 2; i++ {
-		out, err := c.Call("ADD_MONEY 1 -30 0 req-1 3", []byte("buy"))
-		if err != nil || string(out) != "100 70" {
+		out, err := c.Call("ADD_MONEY", client.Fields("id", 1, "money", -30, "request_id", "req-1"))
+		if err != nil || out.Text("before") != "100" || out.Text("after") != "70" {
 			t.Fatalf("try %d: %q %v", i, out, err)
 		}
 	}
 	if m, _ := s.Money(1); m != 70 {
 		t.Fatalf("paid twice: %d", m)
 	}
-	if _, err := c.Call("ADD_MONEY 1 -100 0 req-2 3", []byte("buy")); err == nil ||
+	if _, err := c.Call("ADD_MONEY", client.Fields("id", 1, "money", -100, "request_id", "req-2")); err == nil ||
 		err.Error() != "bbs_insufficient_money" {
 		t.Fatalf("short: %v", err)
 	}
@@ -469,7 +469,7 @@ func TestRestore(t *testing.T) {
 	backup := append([]byte(nil), f.recs[1]...)
 	binary.LittleEndian.PutUint32(backup[24:], 1|020) // userlevel
 	binary.LittleEndian.PutUint32(backup[61:], 777)   // money
-	if err := s.Restore(1, backup); err != nil {
+	if err := s.Restore(1, acct(backup)); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := s.Money(1); m != 777 {
@@ -479,7 +479,7 @@ func TestRestore(t *testing.T) {
 		t.Fatalf("userlevel copy %o", got)
 	}
 	other := fakeRec("mallory", 1)
-	if err := s.Restore(1, other); !errors.Is(err, errNotSame) {
+	if err := s.Restore(1, acct(other)); !errors.Is(err, errNotSame) {
 		t.Fatalf("another account: %v", err)
 	}
 }
@@ -494,14 +494,14 @@ func TestRestoreKeepsEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, old := range []string{"x", "", "bob@example.com"} {
-		if err := s.Restore(1, fakeRecEmail("alice", 100, old)); err != nil {
+		if err := s.Restore(1, acct(fakeRecEmail("alice", 100, old))); err != nil {
 			t.Fatal(err)
 		}
 		if got := string(f.reg[1].Email); got != string(e) {
 			t.Fatalf("backup %q: email %q", old, got)
 		}
 	}
-	if err := s.Restore(1, fakeRecEmail("alice", 100, "old@example.com")); err != nil ||
+	if err := s.Restore(1, acct(fakeRecEmail("alice", 100, "old@example.com"))); err != nil ||
 		string(f.reg[1].Email) != "old@example.com" {
 		t.Fatalf("a usable one: %v %q", err, f.reg[1].Email)
 	}

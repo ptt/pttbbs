@@ -19,12 +19,16 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/pebble"
-
-	"bof-site/legacyslots"
 )
 
 // LegacySlotsFile is the name of the table of legacy slots in a backup.
 const LegacySlotsFile = "legacy_slots"
+
+// SlotTable is the table of legacy slots (from 1).
+type SlotTable interface {
+	Len() int
+	PersonIn(slot int) (id uint32, ok bool)
+}
 
 // Report is what VerifyBackup found.
 type Report struct {
@@ -74,7 +78,9 @@ func (bp *backupPersons) find(id uint32) int {
 // VerifyBackup opens a backup read only (without person.svc) and checks
 // that the persons decode and that the indexes, records and the table of
 // legacy slots point at persons of the right kind.
-func VerifyBackup(dir string) (*Report, error) {
+//
+// readSlots reads that table; nil if there is none.
+func VerifyBackup(dir string, readSlots func(path string) (SlotTable, error)) (*Report, error) {
 	if _, err := os.Stat(filepath.Join(dir, "CURRENT")); err != nil {
 		return nil, fmt.Errorf("%s: not a database: %w", dir, err)
 	}
@@ -194,18 +200,18 @@ func VerifyBackup(dir string) (*Report, error) {
 		rep.problem("no next ID")
 	}
 
-	t, err := legacyslots.LoadIfAny(filepath.Join(dir, LegacySlotsFile))
+	t, err := readSlots(filepath.Join(dir, LegacySlotsFile))
 	if err != nil {
 		rep.problem("%v", err)
 	} else if t != nil {
 		rep.Slots = t.Len()
 		for slot := 1; slot <= t.Len(); slot++ {
-			e, ok := t.At(slot)
+			person, ok := t.PersonIn(slot)
 			if !ok {
 				continue
 			}
-			if i := bp.find(e.PersonID); i < 0 || Kind(bp.kind[i]&^deletedBit) != KindAccount {
-				rep.problem("legacy slot %d: person %d is not an account", slot, e.PersonID)
+			if i := bp.find(person); i < 0 || Kind(bp.kind[i]&^deletedBit) != KindAccount {
+				rep.problem("legacy slot %d: person %d is not an account", slot, person)
 			}
 		}
 	}

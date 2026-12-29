@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bof/lib/flags"
 )
 
 func TestPruneDrop(t *testing.T) {
@@ -31,19 +33,19 @@ func TestPruneDrop(t *testing.T) {
 		{acct("stale", 0, 31, 1, "a@b.c"), true},
 		{acct("noemail", 0, 1, 1, "x"), true},
 		{acct("waiting", 0, 99, 1, ""), false},
-		{acct("xempt", permXempt, 9999, 1, ""), false},
-		{acct("bad", permViolateLaw, 9999, 1, ""), false},
+		{acct("xempt", flags.PersonBBSNeverExpires, 9999, 1, ""), false},
+		{acct("bad", flags.PersonSilenced, 9999, 1, ""), false},
 		{acct("guest", 0, 9999, 1, ""), false},
-		{acct("reg", permAccepted, 9999, 1, "a@b.c"), false},
-		{acct("regx", permAccepted, 120, 1, "x"), false},
-		{acct("regx", permAccepted, 121, 1, "x"), true},
-		{acct("old", permAccepted, 9999, 1, "x"), false},
-		{acct("veteran", permAccepted, 174, 1000, ""), false}, // keeps 174 days
-		{acct("veteran", permAccepted, 175, 1000, ""), true},
-		{acct("veteran", permAccepted, 365, 9999, ""), false}, // a year at most
-		{acct("veteran", permAccepted, 366, 9999, ""), true},
+		{acct("reg", flags.PersonAcceptedApplication, 9999, 1, "a@b.c"), false},
+		{acct("regx", flags.PersonAcceptedApplication, 120, 1, "x"), false},
+		{acct("regx", flags.PersonAcceptedApplication, 121, 1, "x"), true},
+		{acct("old", flags.PersonAcceptedApplication, 9999, 1, "x"), false},
+		{acct("veteran", flags.PersonAcceptedApplication, 174, 1000, ""), false}, // keeps 174 days
+		{acct("veteran", flags.PersonAcceptedApplication, 175, 1000, ""), true},
+		{acct("veteran", flags.PersonAcceptedApplication, 365, 9999, ""), false}, // a year at most
+		{acct("veteran", flags.PersonAcceptedApplication, 366, 9999, ""), true},
 	} {
-		if got := p.Drop(c.f, c.f.Userlevel&permAccepted != 0) != ""; got != c.drop {
+		if got := p.Drop(c.f, c.f.Userlevel&flags.PersonAcceptedApplication != 0) != ""; got != c.drop {
 			t.Errorf("%s idle %d: drop %v", c.f.UserID, (now-c.f.Counters.LastLogin)/day, got)
 		}
 	}
@@ -52,10 +54,10 @@ func TestPruneDrop(t *testing.T) {
 func TestImportPrune(t *testing.T) {
 	s, f, _ := newServer(t, 3)
 	f.slots[0] = fakeRec("keep", 100)
-	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permXempt)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|flags.PersonBBSNeverExpires)
 	f.slots[1] = fakeRec("drop", 200)
 	f.slots[2] = fakeRec("root", 300)
-	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|permSysop)
+	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|flags.PersonAdmin)
 	s.Prune = &Prune{Now: 2000000000, UnregDays: 30}
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
@@ -77,7 +79,7 @@ func TestImportPrune(t *testing.T) {
 func TestPruneEverRegistered(t *testing.T) {
 	now := int64(2000000000)
 	p := &Prune{Now: now, UnregDays: 30}
-	f := Fields{UserID: "back", Userlevel: 1 | permNoRegCode}
+	f := Fields{UserID: "back", Userlevel: 1 | flags.PersonBBSNeedsApproval}
 	f.Counters.LastLogin = now - 400*86400
 	f.Registration.Email = []byte("a@b.c")
 	if why := p.Drop(f, false); why == "" {
@@ -90,7 +92,7 @@ func TestPruneEverRegistered(t *testing.T) {
 	if why := p.Drop(f, true); why == "" {
 		t.Fatal("expired, no email: kept")
 	}
-	f.Registration.Justify = []byte("[\xab\x4f\xaf\x64]")
+	f.Registration.Justify = []byte("[\u4fdd\u7559]")
 	if why := p.Drop(f, false); why != "" {
 		t.Fatalf("held by sysops: %s", why)
 	}
@@ -109,16 +111,16 @@ func TestEvidence(t *testing.T) {
 		user    string
 		ever    bool
 	}{
-		{permAccepted, "", "a", true},
+		{flags.PersonAcceptedApplication, "", "a", true},
 		{0, "<E-Mail>: 04/12/2011", "a", true},
 		{0, "[dreamwave] 08/23/2008", "a", true},
 		{0, "nami0826", "a", true},
 		{0, "<Manual>", "a", false},
 		{0, "<Email>", "a", false},
 		{0, "", "a", false},
-		{permNoRegCode, "", "a", true},
+		{flags.PersonBBSNeedsApproval, "", "a", true},
 		{0, "<Manual>", "logged", true},
-		{0, "[\xab\x4f\xaf\x64]", "a", false},
+		{0, "[\u4fdd\u7559]", "a", false},
 	} {
 		f := Fields{UserID: c.user, Userlevel: 1 | c.level}
 		f.Registration.Justify = []byte(c.justify)
@@ -132,9 +134,9 @@ func TestRegHistory(t *testing.T) {
 	s, f, _ := newServer(t, 3)
 	f.slots[0] = fakeRec("never", 100)
 	f.slots[1] = fakeRec("back", 200)
-	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|flags.PersonBBSNeedsApproval)
 	f.slots[2] = fakeRec("ok", 300)
-	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|permAccepted)
+	binary.LittleEndian.PutUint32(f.slots[2][24:], 1|flags.PersonAcceptedApplication)
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
 	}
@@ -143,24 +145,22 @@ func TestRegHistory(t *testing.T) {
 			t.Fatalf("#%d: %v", id, ever)
 		}
 	}
-	if _, _, err := s.ChangeUserlevel(1, permAccepted, 0, "accepted"); err != nil {
+	if _, _, err := s.ChangeUserlevel(1, flags.PersonAcceptedApplication, 0, "accepted"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.ChangeUserlevel(1, 0, permAccepted, "unregistered by a sysop"); err != nil {
+	if _, _, err := s.ChangeUserlevel(1, 0, flags.PersonAcceptedApplication, "unregistered by a sysop"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.RegHistory(1)
-	if err != nil || !strings.Contains(string(out), `"accepted_application":false`) ||
-		strings.Contains(string(out), `"bbs_first_accepted":0`) ||
-		!strings.Contains(string(out), `"why":"unregistered by a sysop"`) {
-		t.Fatalf("%s %v", out, err)
+	if err != nil || out.Accepted || out.FirstAccepted == 0 || len(out.Events) == 0 ||
+		out.Events[len(out.Events)-1].Why != "unregistered by a sysop" {
+		t.Fatalf("%+v %v", out, err)
 	}
 	// Registered before the upgrade, time unknown: its firstlogin.
-	if out, _ = s.RegHistory(2); !strings.Contains(string(out), `"bbs_first_accepted":200`) {
-		t.Fatalf("#2: %s", out)
-	}
-	if out, _ = s.RegHistory(3); !strings.Contains(string(out), `"bbs_first_accepted":300`) {
-		t.Fatalf("#3: %s", out)
+	for id, want := range map[uint32]int64{2: 200, 3: 300} {
+		if out, err := s.RegHistory(id); err != nil || out.FirstAccepted != want {
+			t.Fatalf("#%d: %+v %v", id, out, err)
+		}
 	}
 }
 
@@ -180,11 +180,11 @@ func TestReadApprovals(t *testing.T) {
 func TestImportClearsUnregisteredEmail(t *testing.T) {
 	s, f, _ := newServer(t, 4)
 	f.slots[3] = fakeRecEmail("backx", 400, "x") // no email: nothing to clear
-	binary.LittleEndian.PutUint32(f.slots[3][24:], 1|permNoRegCode)
+	binary.LittleEndian.PutUint32(f.slots[3][24:], 1|flags.PersonBBSNeedsApproval)
 	f.slots[0] = fakeRecEmail("ok", 100, "ok@example.com")
-	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permAccepted)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|flags.PersonAcceptedApplication)
 	f.slots[1] = fakeRecEmail("back", 200, "thief@example.com")
-	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permNoRegCode)
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|flags.PersonBBSNeedsApproval)
 	f.slots[2] = fakeRecEmail("new", 300, "new@example.com")
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
@@ -200,9 +200,9 @@ func TestImportClearsUnregisteredEmail(t *testing.T) {
 func TestPruneUnregisteredEmail(t *testing.T) {
 	s, f, _ := newServer(t, 2)
 	f.slots[0] = fakeRecEmail("back", 100, "thief@example.com")
-	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|flags.PersonBBSNeedsApproval)
 	f.slots[1] = fakeRecEmail("regd", 200, "ok@example.com")
-	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|permAccepted)
+	binary.LittleEndian.PutUint32(f.slots[1][24:], 1|flags.PersonAcceptedApplication)
 	// Both last logged in long ago (0); "back" counts as no email.
 	s.Prune = &Prune{Now: 2000000000, UnregDays: 30,
 		OldEmail: func(string, uint32) bool { return true }}
@@ -227,10 +227,9 @@ func TestRegStateEmailVerified(t *testing.T) {
 	if err := s.BackfillEmails(); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[uint32]string{1: `"email_verified":true`, 2: `"email_verified":false`} {
-		if out, err := s.RegHistory(id); err != nil || !strings.Contains(string(out), want) ||
-			!strings.Contains(string(out), `"bbs_first_accepted":0`) {
-			t.Errorf("#%d: %s %v", id, out, err)
+	for id, want := range map[uint32]bool{1: true, 2: false} {
+		if out, err := s.RegHistory(id); err != nil || out.EmailVerified != want || out.FirstAccepted != 0 {
+			t.Errorf("#%d: %+v %v", id, out, err)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof/lib/flags"
 	"bof/service/person/client"
 )
 
@@ -54,7 +55,7 @@ func TestRestoreSkipsDisposable(t *testing.T) {
 }
 
 // The list goes by its path: the real one (about 110k domains) is larger
-// than a payload.
+// than a message.
 func TestClearEmailsLargeList(t *testing.T) {
 	s, f, _ := newServer(t, 1)
 	f.slots[0] = fakeRecEmail("alice", 100, "a@trash.example")
@@ -74,8 +75,8 @@ func TestClearEmailsLargeList(t *testing.T) {
 	}
 	go s.Serve()
 	defer s.Stop()
-	out, err := client.New(sock).Call(fmt.Sprintf("CLEAR_EMAILS 1 %d", len(list)), []byte(list))
-	if err != nil || string(out) != "1 alice a@trash.example\n" {
+	out, err := client.New(sock).Call("CLEAR_EMAILS", client.Fields("dry", true, "path", list))
+	if err != nil || out.Text("text") != "1 alice a@trash.example\n" {
 		t.Fatalf("%q %v", out, err)
 	}
 }
@@ -83,7 +84,7 @@ func TestClearEmailsLargeList(t *testing.T) {
 func TestRestoreSkipsUnregistered(t *testing.T) {
 	s, f, _ := newServer(t, 1)
 	f.slots[0] = fakeRec("back", 100)
-	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|permNoRegCode)
+	binary.LittleEndian.PutUint32(f.slots[0][24:], 1|flags.PersonBBSNeedsApproval)
 	if err := s.Import(); err != nil {
 		t.Fatal(err)
 	}

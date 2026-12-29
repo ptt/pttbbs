@@ -5,14 +5,13 @@
 // account back that need a code sent out (email for now), so that every
 // client (mbbsd, the web) shares one set of limits.
 //
-// Protocol (as person.svc): one command per connection, a header line and
-// its payload, then "OK <n>\n" and n bytes, or "ERR <reason>\n".
+// The commands, by package svcrpc, and their fields. ip may be left out,
+// and all those without one share a limit:
 //
-//	PING
-//	METRICS
-//	EMAIL_SEND <purpose> <person> <ip> <n>\n<email>  -> <ticket>
-//	EMAIL_RESEND <ticket>                            -> <sends>
-//	EMAIL_CHECK <ticket> <n>\n<code>                 -> <purpose> <person> <email>
+//	EMAIL_SEND    purpose person_id ip email -> ticket
+//	EMAIL_RESEND  ticket                     -> sends
+//	EMAIL_CHECK   ticket code                -> purpose person_id email
+//	EMAIL_POLICY  email                      -> contact auto_approve
 //	RECOVER_SEND, FORGOT_ID: see recover.go; SMS_*: see sms.go
 //
 // A ticket holds one code for one email, for CodeTTL; it is dropped once
@@ -21,25 +20,20 @@
 package daemon
 
 import (
-	"bufio"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-)
 
-const (
-	ioTimeout  = 10 * time.Second
-	maxPayload = 4096
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/register/protocol"
 )
 
 // SocketPath is where register.svc listens.
@@ -81,6 +75,7 @@ type Mailer func(m Mail) error
 
 // Server keeps the tickets and the limits.
 type Server struct {
+	*svcrpc.Server
 	CodeTTL     time.Duration // how long a code is good
 	Sends       int           // mails at most for a ticket
 	Tries       int           // wrong codes at most for a ticket
@@ -94,7 +89,6 @@ type Server struct {
 	Lists       func(email string) (contact, autoApprove bool) // etc/email/ (nil: yes, no)
 	Delay       func()                                         // nil: 5 to 10 seconds
 	Now         func() time.Time
-	Verbose     bool
 
 	mu      sync.Mutex
 	smsMu   sync.Mutex // the SMS state files
@@ -102,10 +96,7 @@ type Server struct {
 	byEmail map[string][]time.Time
 	byIP    map[string][]time.Time
 	stats   map[string]int
-
-	listener net.Listener
-	wg       sync.WaitGroup
-	started  time.Time
+	started time.Time
 }
 
 type ticket struct {
@@ -122,10 +113,13 @@ type ticket struct {
 
 // NewServer makes a server with the defaults.
 func NewServer(mail Mailer) *Server {
-	return &Server{CodeTTL: time.Hour, Sends: 5, Tries: 10, EmailHourly: 6, IPHourly: 30,
+	s := &Server{CodeTTL: time.Hour, Sends: 5, Tries: 10, EmailHourly: 6, IPHourly: 30,
 		Mail: mail, Now: time.Now, tickets: map[string]*ticket{},
 		byEmail: map[string][]time.Time{}, byIP: map[string][]time.Time{},
 		stats: map[string]int{}, started: time.Now()}
+	s.Server = &svcrpc.Server{Name: "register.svc", MaxRequest: 8 << 10, Handle: s.handle,
+		Status: func() (string, svcmsg.Msg) { return s.Metrics(), nil }}
+	return s
 }
 
 // codeChars leave out o, O, l and I, as random_text_code() did.
@@ -314,7 +308,7 @@ func (s *Server) prune(now time.Time) {
 	}
 }
 
-// Metrics is a few lines for people.
+// Metrics is a few lines for people, in STATUS.
 func (s *Server) Metrics() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -329,210 +323,91 @@ func (s *Server) Metrics() string {
 	return b.String()
 }
 
-// IsSocketOccupied tells whether something answers on path.
-func IsSocketOccupied(path string) bool {
-	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
-	if err == nil {
-		conn.Close()
-		return true
-	}
-	return false
-}
-
-// Listen listens on path.
-func (s *Server) Listen(path string) error {
-	if IsSocketOccupied(path) {
-		return fmt.Errorf("another register.svc is listening on %s", path)
-	}
-	os.MkdirAll(filepath.Dir(path), 0755)
-	os.Remove(path)
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		return err
-	}
-	os.Chmod(path, 0660)
-	s.listener = l
-	return nil
-}
-
-// Serve answers until Stop.
-func (s *Server) Serve() {
-	for {
-		conn, err := s.listener.Accept()
-		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
-				break
-			}
-			log.Printf("[register.svc] accept: %v", err)
-			continue
-		}
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.handle(conn)
-		}()
-	}
-	s.wg.Wait()
-}
-
-// Stop stops listening.
-func (s *Server) Stop() {
-	if s.listener != nil {
-		addr := s.listener.Addr().String()
-		s.listener.Close()
-		os.Remove(addr)
-	}
-}
-
-func reply(w io.Writer, payload string) { fmt.Fprintf(w, "OK %d\n%s", len(payload), payload) }
-
-func replyErr(w io.Writer, err error) {
+// refused gives err by its name, or that the service cannot tell now.
+func refused(err error) error {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
 		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX, ErrNotAllowed, ErrBadPhone, ErrPhoneUsed, ErrSMSPending, ErrSMSFailed, ErrNoSMS} {
 		if errors.Is(err, e) {
-			fmt.Fprintf(w, "ERR %s\n", e)
-			return
+			return e
 		}
 	}
-	fmt.Fprintf(w, "ERR bbs_register_unavailable\n")
+	return errors.New("bbs_register_unavailable")
 }
 
-func readPayload(r *bufio.Reader, f string) (string, bool) {
-	n, err := strconv.Atoi(f)
-	if err != nil || n < 0 || n > maxPayload {
-		return "", false
+func (s *Server) handle(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
+	m, err := s.do(cmd, r)
+	if err != nil && err != r.Err() && err != svcrpc.ErrUnknownCommand {
+		err = refused(err)
 	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return "", false
-	}
-	return string(buf), true
+	return m, err
 }
 
-func (s *Server) handle(conn net.Conn) {
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(ioTimeout))
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return
+func (s *Server) do(cmd string, r *svcrpc.Request) (m svcmsg.Msg, err error) {
+	ip := cmp.Or(r.Text("ip"), "-")
+	email := r.Text("email")
+	// one is a reply of one text.
+	one := func(key, v string, err error) (svcmsg.Msg, error) {
+		m.Add(key, v)
+		return m, err
 	}
-	f := strings.Fields(line)
-	w := bufio.NewWriter(conn)
-	defer w.Flush()
-	if s.Verbose && len(f) > 0 {
-		log.Printf("[register.svc] %s", f[0])
+	var person uint32
+	switch cmd {
+	case protocol.CmdEmailSend, protocol.CmdSMSStatus, protocol.CmdSMSSend, protocol.CmdSMSCheck:
+		r.Need("person_id")
+		person = uint32(r.Uint("person_id", 32))
+		if err := r.Err(); err != nil {
+			return nil, err
+		}
 	}
-	switch {
-	case len(f) == 1 && f[0] == "PING":
-		reply(w, "")
-	case len(f) == 1 && f[0] == "METRICS":
-		reply(w, s.Metrics())
-	case len(f) == 5 && f[0] == "EMAIL_SEND":
-		person, err := strconv.ParseUint(f[2], 10, 32)
-		email, ok := readPayload(r, f[4])
-		if err != nil || !ok {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		id, err := s.Send(f[1], uint32(person), f[3], email)
+	switch cmd {
+	case protocol.CmdEmailSend:
+		id, err := s.Send(r.Text("purpose"), person, ip, email)
+		return one("ticket", id, err)
+	case protocol.CmdEmailResend:
+		n, err := s.Resend(r.Text("ticket"))
+		m.AddInt("sends", int64(n))
+		return m, err
+	case protocol.CmdEmailCheck:
+		c, err := s.Check(r.Text("ticket"), r.Text("code"))
 		if err != nil {
-			replyErr(w, err)
-			return
+			return nil, err
 		}
-		reply(w, id)
-	case len(f) == 3 && f[0] == "RECOVER_SEND":
-		body, ok := readPayload(r, f[2])
-		userid, email, ok2 := strings.Cut(body, " ")
-		if !ok || !ok2 {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		id, err := s.Recover(f[1], userid, email)
-		if err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, id)
-	case len(f) == 3 && f[0] == "FORGOT_ID":
-		email, ok := readPayload(r, f[2])
-		if !ok {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		if err := s.ForgotID(f[1], email); err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, "")
-	case len(f) == 2 && f[0] == "SMS_STATUS":
-		person, err := strconv.ParseUint(f[1], 10, 32)
-		if err != nil {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		st, err := s.SMSStatus(uint32(person))
-		if err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, st)
-	case len(f) == 4 && f[0] == "SMS_SEND":
-		person, err := strconv.ParseUint(f[1], 10, 32)
-		phone, ok := readPayload(r, f[3])
-		if err != nil || !ok {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		session, err := s.SMSSend(uint32(person), f[2], phone)
-		if err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, session)
-	case len(f) == 3 && f[0] == "SMS_CHECK":
-		person, err := strconv.ParseUint(f[1], 10, 32)
-		code, ok := readPayload(r, f[2])
-		if err != nil || !ok {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		phone, err := s.SMSCheck(uint32(person), code)
-		if err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, phone)
-	case len(f) == 2 && f[0] == "EMAIL_POLICY":
-		email, ok := readPayload(r, f[1])
-		if !ok || !validEmail(strings.TrimSpace(email)) {
-			replyErr(w, ErrBadRequest)
-			return
+		m.Add("purpose", c.Purpose)
+		m.AddInt("person_id", int64(c.Person))
+		m.Add("email", c.Email)
+		return m, nil
+	case protocol.CmdEmailPolicy:
+		if !validEmail(strings.TrimSpace(email)) {
+			return nil, ErrBadRequest
 		}
 		contact, approve := s.Policy(email)
-		reply(w, fmt.Sprintf("%d %d", b2i(contact), b2i(approve)))
-	case len(f) == 2 && f[0] == "EMAIL_RESEND":
-		n, err := s.Resend(f[1])
-		if err != nil {
-			replyErr(w, err)
-			return
+		m.AddBool("contact", contact)
+		m.AddBool("auto_approve", approve)
+		return m, nil
+	case protocol.CmdRecoverSend:
+		id, err := s.Recover(ip, r.Text("person_name"), email)
+		return one("ticket", id, err)
+	case protocol.CmdForgotID:
+		return nil, s.ForgotID(ip, email)
+	case protocol.CmdSMSStatus:
+		st, err := s.SMSStatus(person)
+		state, more, _ := strings.Cut(st, " ")
+		m.Add("state", state)
+		switch state {
+		case "pending":
+			m.Add("session", more)
+		case "expired":
+			m.Add("days", more)
 		}
-		reply(w, strconv.Itoa(n))
-	case len(f) == 3 && f[0] == "EMAIL_CHECK":
-		code, ok := readPayload(r, f[2])
-		if !ok {
-			replyErr(w, ErrBadRequest)
-			return
-		}
-		c, err := s.Check(f[1], code)
-		if err != nil {
-			replyErr(w, err)
-			return
-		}
-		reply(w, fmt.Sprintf("%s %d %s", c.Purpose, c.Person, c.Email))
-	default:
-		replyErr(w, ErrBadRequest)
+		return m, err
+	case protocol.CmdSMSSend:
+		session, err := s.SMSSend(person, ip, r.Text("phone"))
+		return one("session", session, err)
+	case protocol.CmdSMSCheck:
+		phone, err := s.SMSCheck(person, r.Text("code"))
+		return one("phone", phone, err)
 	}
+	return nil, svcrpc.ErrUnknownCommand
 }
 
 // newEmail are the purposes that mail a new email (not the account's own).
@@ -545,11 +420,4 @@ func (s *Server) Policy(email string) (contact, autoApprove bool) {
 		return true, false
 	}
 	return s.Lists(strings.TrimSpace(email))
-}
-
-func b2i(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
 }

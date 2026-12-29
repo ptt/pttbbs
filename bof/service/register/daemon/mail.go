@@ -7,12 +7,14 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"bof/service/person/client"
+	personproto "bof/service/person/protocol"
+	"bof/lib/wire"
 )
 
 // MailerSocket is where mailer.svc takes mails out (MAILER_OUT_PATH).
@@ -20,38 +22,22 @@ func MailerSocket(bbsHome string) string {
 	return filepath.Join(bbsHome, "run", "mailer.svc.out.sock")
 }
 
-// templates are the files mailed for each purpose, in BBSHOME.
-var templates = map[string]string{
-	"register":  "etc/reg/verification",
-	"contact":   "etc/reg/verification",
-	"verify":    "etc/reg/verification",
-	"unlock":    "etc/reg/verification",
-	"confirm":   "etc/reg/verification",
-	"recover":   "etc/reg/recover",
-	"forgot_id": "etc/reg/recover_id",
-}
-
-// fallbacks are the bodies when the template is missing.
-var fallbacks = map[string]string{
-	"forgot_id": "The accounts whose contact email is this one:\n",
-}
-
-func init() {
-	for p := range templates {
-		if fallbacks[p] == "" {
-			fallbacks[p] = "Your code is in the subject.\n"
-		}
+// fallback is the body of a mail that the site has no text for.
+func fallback(purpose string) []byte {
+	if purpose == "forgot_id" {
+		return []byte("The accounts whose contact email is this one:\n")
 	}
+	return []byte("Your code is in the subject.\n")
 }
 
-// MailerSVC mails codes through mailer.svc: the template of the purpose,
-// with the code in the subject (BBSENAME, as poor mail clients mangle the
-// Chinese BBSNAME).
-func MailerSVC(bbsHome, socket, siteName string) Mailer {
+// MailerSVC mails codes through mailer.svc: the text of the site for the
+// purpose (nil: none), with the code in the subject (siteName is in ASCII, as
+// poor mail clients mangle others).
+func MailerSVC(text func(purpose string) []byte, socket, siteName string) Mailer {
 	return func(m Mail) error {
-		body, err := os.ReadFile(filepath.Join(bbsHome, templates[m.Purpose]))
-		if err != nil {
-			body = []byte(fallbacks[m.Purpose])
+		body := text(m.Purpose)
+		if body == nil {
+			body = fallback(m.Purpose)
 		}
 		subject := fmt.Sprintf(" %s - [ %s ]", siteName, m.Code)
 		switch m.Purpose {
@@ -99,37 +85,20 @@ func mailerSend(socket, rcpt, from, subject string, body []byte) error {
 // verified an email.
 func PersonAccounts(socket string) func(email string) ([]Account, error) {
 	return func(email string) ([]Account, error) {
-		conn, err := net.DialTimeout("unix", socket, 2*time.Second)
+		m, err := client.New(socket).Call(personproto.CmdEmailUsers, client.Fields("email", email))
 		if err != nil {
 			return nil, err
 		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := fmt.Fprintf(conn, "EMAIL_USERS %d\n%s", len(email), email); err != nil {
-			return nil, err
-		}
-		r := bufio.NewReader(conn)
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		var n int
-		if _, err := fmt.Sscanf(line, "OK %d", &n); err != nil {
-			return nil, fmt.Errorf("person.svc: %s", strings.TrimSpace(line))
-		}
-		b := make([]byte, n)
-		if _, err := io.ReadFull(r, b); err != nil {
-			return nil, err
-		}
+		users, err := wire.List[struct {
+			ID      uint32 `json:"id"`
+			Name    string `json:"name"`
+			Current bool   `json:"current"`
+			Deleted bool   `json:"deleted"`
+		}](m, "id")
 		var out []Account
-		for _, l := range strings.Split(string(b), "\n") {
-			var a Account
-			var cur, del int
-			if _, err := fmt.Sscanf(l, "%d %s %d %d %d", &a.ID, &a.Name, new(int64), &cur, &del); err == nil {
-				a.Current, a.Deleted = cur == 1, del == 1
-				out = append(out, a)
-			}
+		for _, u := range users {
+			out = append(out, Account{ID: u.ID, Name: u.Name, Current: u.Current, Deleted: u.Deleted})
 		}
-		return out, nil
+		return out, err
 	}
 }

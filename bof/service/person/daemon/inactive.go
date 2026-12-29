@@ -13,6 +13,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"bof/lib/flags"
 )
 
 var errInactive = errors.New("bbs_account_inactive")
@@ -33,7 +35,7 @@ var DefaultInactivity = Inactivity{UnregDays: 30, MinDays: 180, MaxDays: 365,
 
 // Days are how long account f may go unused.
 func (in Inactivity) Days(f Fields) int64 {
-	if f.Userlevel&permAccepted == 0 {
+	if f.Userlevel&flags.PersonAcceptedApplication == 0 {
 		return in.UnregDays
 	}
 	d := in.MinDays
@@ -55,7 +57,7 @@ func (s *Server) Inactive(id uint32) (bool, error) {
 }
 
 func (s *Server) inactive(id uint32, f Fields) (bool, error) {
-	if s.Inactivity == (Inactivity{}) || f.Userlevel&permXempt != 0 ||
+	if s.Inactivity == (Inactivity{}) || f.Userlevel&flags.PersonBBSNeverExpires != 0 ||
 		strings.EqualFold(f.UserID, "guest") {
 		return false, nil
 	}
@@ -76,7 +78,7 @@ func (s *Server) inactive(id uint32, f Fields) (bool, error) {
 	}
 	last = max(last, unlocked, web)
 	if s.everRegistered(id, f) {
-		f.Userlevel |= permAccepted // unregistered later: as registered
+		f.Userlevel |= flags.PersonAcceptedApplication // unregistered later: as registered
 	}
 	days, day := s.Inactivity.Days(f), int64(s.Inactivity.Day/time.Second)
 	if day <= 0 {

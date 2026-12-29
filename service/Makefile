@@ -1,7 +1,7 @@
 # The programs of the services that need the BBS; the services are in
 # bof/service, but for those of ipc.svc, search.svc and utmp.svc.
-SUBDIRS:=	friend gem ipc mailbox mailer poll \
-		readmark search stash stat utmp
+SUBDIRS:=	friend gem ipc mailbox mailer person poll \
+		readmark register search stash stat utmp
 
 .PHONY: all clean install test $(SUBDIRS)
 

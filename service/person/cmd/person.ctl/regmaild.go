@@ -15,6 +15,7 @@ import (
 
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
+	"bof/service/person/protocol"
 )
 
 // importRegmaild sends the emaildb and verifydb tables of regmaild's
@@ -31,7 +32,7 @@ func (c ctlClient) importRegmaild(path string) ([]byte, error) {
 		if chunk.Len() == 0 {
 			return nil
 		}
-		r, err := c.call(fmt.Sprintf("IMPORT_REGMAILD %d\n%s", chunk.Len(), chunk.Bytes()), 5*time.Minute)
+		r, err := c.call("text", protocol.CmdImportRegmaild, 5*time.Minute, "text", chunk.String())
 		chunk.Reset()
 		out = append(out, r...)
 		return err
@@ -66,13 +67,9 @@ func (c ctlClient) importRegmaild(path string) ([]byte, error) {
 // first those they verified (person.svc), then those old records
 // (backups of .PASSWDS, newest first) had for the same account.
 func (c ctlClient) restoreEmails(dry bool, backups []string) ([]byte, error) {
-	d := "0"
-	if dry {
-		d = "1"
-	}
 	type acct struct{ id, firstlogin string }
 	need := func() (map[string]acct, []string, error) {
-		b, err := c.call("NO_EMAIL\n", 5*time.Minute)
+		b, err := c.call("text", protocol.CmdNoEmail, 5*time.Minute)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -90,7 +87,7 @@ func (c ctlClient) restoreEmails(dry bool, backups []string) ([]byte, error) {
 		var out []byte
 		for i := 0; i < len(lines); i += 20000 {
 			chunk := strings.Join(lines[i:min(i+20000, len(lines))], "\n")
-			r, err := c.call(fmt.Sprintf("RESTORE_EMAILS %s %d\n%s", d, len(chunk), chunk), 5*time.Minute)
+			r, err := c.call("text", protocol.CmdRestoreEmails, 5*time.Minute, "dry", dry, "text", chunk)
 			if err != nil {
 				return out, err
 			}

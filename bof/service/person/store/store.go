@@ -11,7 +11,8 @@
 //	'a' nickname                     -> id: anonymous persons
 //	'g' lower(name)                  -> id: legacy persons
 //	'l' id                           -> local_user: version (1 byte) and
-//	                                    the userec_t of the account
+//	                                    the userec_t of the account; its
+//	                                    texts are a Big5 copy of 'r' and 'o'
 //	'H' lower(name) 0x00 id          -> since, until (u64 BE; until 0: now):
 //	                                    who had a userid when
 //	'R' time(u64 BE) id              -> ip: registrations, for the limits
@@ -51,7 +52,14 @@ import (
 // belongs elsewhere); 4 keeps each record ('l') as it changes, not only
 // as last synced, so older ones are dropped and read again; 5 has no
 // slots ('k'; 'u' is kept for the import, see SlotHistory).
-const layout = 5
+// 6 has the texts of accounts in UTF-8 and 'r' and 'o' of every account;
+// ConvertUTF8 makes it from 5.
+const layout = 6
+
+const layoutBig5 = 5
+
+// ErrLayoutBig5 is a database ConvertUTF8 has not converted.
+var ErrLayoutBig5 = errors.New("person.db has Big5 texts (layout 5): stop person.svc and run person.ctl convert-utf8")
 
 // MaxID is the largest person ID: Lemmy and its clients use int32.
 const MaxID = 1<<31 - 1
@@ -161,6 +169,9 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 	if cacheMB <= 0 {
 		cacheMB = DefaultCacheMB
 	}
+	if err := unfinished(dir); err != nil {
+		return nil, err
+	}
 	db, err := openPebble(filepath.Join(dir, "core"), cacheMB, coreMemTableSize, coreLBaseMaxBytes)
 	if err != nil {
 		return nil, err
@@ -191,7 +202,7 @@ func (s *Store) Metrics() string { return s.db.Metrics().String() }
 func (s *Store) checkLayout() error {
 	v, closer, err := s.db.Get([]byte{'v'})
 	if errors.Is(err, pebble.ErrNotFound) {
-		return s.setLayout()
+		return s.setLayout(layout)
 	}
 	if err != nil {
 		return err
@@ -204,6 +215,8 @@ func (s *Store) checkLayout() error {
 	switch have {
 	case layout:
 		return nil
+	case layoutBig5:
+		return ErrLayoutBig5
 	case 1, 2, 3, 4:
 		if have == 1 {
 			if err := s.backfillNames(); err != nil {
@@ -219,13 +232,16 @@ func (s *Store) checkLayout() error {
 				return err
 			}
 		}
-		return s.setLayout()
+		if err := s.setLayout(layoutBig5); err != nil {
+			return err
+		}
+		return ErrLayoutBig5
 	}
 	return fmt.Errorf("person.db layout %x, want %d", v, layout)
 }
 
-func (s *Store) setLayout() error {
-	return s.db.Set([]byte{'v'}, binary.LittleEndian.AppendUint32(nil, layout), pebble.Sync)
+func (s *Store) setLayout(n uint32) error {
+	return s.db.Set([]byte{'v'}, binary.LittleEndian.AppendUint32(nil, n), pebble.Sync)
 }
 
 // backfillNames writes the name history of the accounts kept before it
@@ -693,6 +709,8 @@ func (s *Store) Abandon(id uint32) error {
 	b.Delete(histKey(p.Name, id), nil)
 	b.Delete(skelKey(p.Name, id), nil)
 	b.Delete(idKey('l', id), nil)
+	b.Delete(idKey('r', id), nil)
+	b.Delete(idKey('o', id), nil)
 	return b.Commit(pebble.Sync)
 }
 

@@ -11,19 +11,24 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"bof/service/person/client"
-	"bof/service/person/daemon"
+	"bof-site/fhdr"
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
-	"bof/service/register/disposable"
 	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
+	"bof/service/person/client"
+	"bof/service/person/daemon"
+	"bof/service/person/protocol"
+	"bof/service/person/store"
+	"bof/service/register/disposable"
+	"bof/siteapi"
 )
 
 var defaultBBSHome = "/home/bbs"
@@ -32,9 +37,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: person.ctl [-bbshome dir] <command> [args]
 
 commands:
-  ping                 checks that person.svc answers
-  `+svcctl.Usage+`
-  metrics              the next person ID, Pebble's metrics
+  `+svcctl.CommonUsage+`
+  status               the commands done, the next person ID, Pebble's metrics
   stats                command counts and latencies since last daily log
   get <id>             prints person <id>
   who <userid>         prints the person of the account userid
@@ -75,6 +79,9 @@ commands:
                        for cron: backup, copy, verify, prune
                        ([backup] of etc/person.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
+  convert-utf8         makes the database of an older person.svc (layout 5)
+                       UTF-8, while person.svc is stopped; the old one stays
+                       as db/person.db/core.big5
   login <userid> [totp]
                        logs in (the password is read from stdin) and
                        prints the JWT, as the web would
@@ -87,6 +94,7 @@ commands:
 }
 
 func main() {
+	siteapi.Legacy = fhdr.NewLegacy()
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
 	flag.Usage = usage
 	flag.Parse()
@@ -102,26 +110,23 @@ func main() {
 	c := ctlClient{sock: daemon.SocketPath(*bbsHome)}
 	pc := client.New(c.sock)
 	var out []byte
+	var id int64
 	var err error
+	if code, done := svcctl.Common(svcctl.Options{
+		Name:   "person.svc",
+		Socket: c.sock,
+		Args:   []string{"-bbshome", *bbsHome},
+		Ping:   svcrpc.Ping,
+	}, args); done {
+		os.Exit(code)
+	}
 	switch args[0] {
-	case "restart":
-		os.Exit(svcctl.Main(svcctl.Options{
-			Name:   "person.svc",
-			Socket: c.sock,
-			Args:   []string{"-bbshome", *bbsHome},
-			Ping: func(sock string) error {
-				_, err := ctlClient{sock: sock}.call("PING\n", 5*time.Second)
-				return err
-			},
-		}, args[1:]))
-	case "ping":
-		if _, err = c.call("PING\n", 5*time.Second); err == nil {
-			fmt.Println("OK")
-		}
-	case "metrics":
-		out, err = c.call("METRICS\n", 30*time.Second)
+	case "status", "metrics":
+		var text string
+		text, err = svcrpc.Status(c.sock)
+		out = []byte(text)
 	case "stats":
-		out, err = c.call("STATS\n", 5*time.Second)
+		out, err = c.call("text", protocol.CmdStats, 5*time.Second)
 	case "import-register-log":
 		if len(args) != 2 {
 			usage()
@@ -129,16 +134,12 @@ func main() {
 		err = importRegisterLog(c, args[1])
 	case "regform-history":
 		if len(args) == 1 {
-			out, err = c.call("REGFORM_HISTORY_ALL 200\n", 30*time.Second)
+			out, err = c.call("history", protocol.CmdRegformHistoryAll, 30*time.Second, "limit", 200)
 		} else if len(args) == 3 && args[1] == "-n" {
-			out, err = c.call(fmt.Sprintf("REGFORM_HISTORY_ALL %s\n", args[2]), 30*time.Second)
+			out, err = c.call("history", protocol.CmdRegformHistoryAll, 30*time.Second, "limit", args[2])
 		} else if len(args) == 2 {
-			if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
-				if string(out) == "0" {
-					err = errors.New("no such account")
-				} else {
-					out, err = c.call(fmt.Sprintf("REGFORM_HISTORY %s\n", out), 5*time.Second)
-				}
+			if id, err = c.account(args[1]); err == nil {
+				out, err = c.call("history", protocol.CmdRegformHistory, 5*time.Second, "id", id)
 			}
 		} else {
 			usage()
@@ -147,17 +148,15 @@ func main() {
 		if len(args) != 2 {
 			usage()
 		}
-		out, err = c.call(fmt.Sprintf("PERSON %s\n", args[1]), 5*time.Second)
+		if id, err = strconv.ParseInt(args[1], 10, 64); err == nil {
+			out, err = c.person(id)
+		}
 	case "who":
 		if len(args) != 2 {
 			usage()
 		}
-		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
-			if string(out) == "0" {
-				err = errors.New("no such account")
-			} else {
-				out, err = c.call(fmt.Sprintf("PERSON %s\n", out), 5*time.Second)
-			}
+		if id, err = c.account(args[1]); err == nil {
+			out, err = c.person(id)
 		}
 	case "create-user":
 		if len(args) > 2 {
@@ -203,25 +202,20 @@ func main() {
 		} else if len(rest) > 1 {
 			usage()
 		}
-		// The list (about 110k domains) is larger than a payload: send its path.
+		// The list (about 110k domains) is larger than a message: send its path.
 		if path, err = filepath.Abs(path); err == nil {
-			out, err = c.call(fmt.Sprintf("CLEAR_EMAILS %d %d\n%s", map[bool]int{false: 0, true: 1}[dry],
-				len(path), path), 10*time.Minute)
+			out, err = c.call("text", protocol.CmdClearEmails, 10*time.Minute, "dry", dry, "path", path)
 		}
 	case "inactive", "unlock":
 		if len(args) != 2 {
 			usage()
 		}
-		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
-			if string(out) == "0" {
-				err = errors.New("no such account")
-			} else if args[0] == "unlock" {
-				_, err = c.call(fmt.Sprintf("UNLOCK %s person.ctl\n", out), 5*time.Second)
-				out = []byte("unlocked")
-			} else {
-				out, err = c.call(fmt.Sprintf("INACTIVE %s\n", out), 5*time.Second)
-				out = []byte(map[string]string{"0": "active", "1": "inactive"}[string(out)])
-			}
+		if id, err = c.account(args[1]); err == nil && args[0] == "unlock" {
+			_, err = c.call("", protocol.CmdUnlock, 5*time.Second, "id", id, "by", "person.ctl")
+			out = []byte("unlocked")
+		} else if err == nil {
+			out, err = c.call("inactive", protocol.CmdInactive, 5*time.Second, "id", id)
+			out = []byte(map[string]string{"0": "active", "1": "inactive"}[string(out)])
 		}
 	case "history":
 		if len(args) != 2 {
@@ -243,7 +237,7 @@ func main() {
 			for i := 0; i < len(emails) && err == nil; i += 10000 {
 				chunk := emails[i:min(i+10000, len(emails))]
 				body := strings.Join(chunk, "\n")
-				if out, err = c.call(fmt.Sprintf("BLOCK_EMAILS %d\n%s", len(body), body), 5*time.Minute); err == nil {
+				if out, err = c.call("count", protocol.CmdBlockEmails, 5*time.Minute, "text", body); err == nil {
 					n, _ := strconv.Atoi(string(out))
 					added += n
 				}
@@ -269,8 +263,8 @@ func main() {
 		if len(args) != 2 {
 			usage()
 		}
-		if out, err = c.call(fmt.Sprintf("BY_NAME %s\n", args[1]), 5*time.Second); err == nil {
-			out, err = c.call(fmt.Sprintf("VERIFICATIONS %s\n", out), 5*time.Second)
+		if id, err = c.account(args[1]); err == nil {
+			out, err = c.verifications(id)
 		}
 	case "login":
 		if len(args) != 2 && len(args) != 3 {
@@ -295,11 +289,7 @@ func main() {
 		if len(args) != 2 {
 			usage()
 		}
-		var id int64
-		if id, err = pc.ByName(args[1]); err == nil && id == 0 {
-			err = errors.New("no such account")
-		}
-		if err == nil && args[0] == "revoke" {
+		if id, err = c.account(args[1]); err == nil && args[0] == "revoke" {
 			var n int
 			if n, err = pc.RevokeAll(id); err == nil {
 				out = []byte(fmt.Sprintf("%d logins ended", n))
@@ -322,6 +312,16 @@ func main() {
 		}
 	case "daily-backup":
 		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
+	case "convert-utf8":
+		if len(args) != 1 {
+			usage()
+		}
+		start := time.Now()
+		var n *store.Converted
+		if n, err = store.ConvertUTF8(store.Dir(*bbsHome), passwd.AccountOf); err == nil {
+			fmt.Printf("%d records (%d of nobody), %d registrations, %d settings, %d deletions, %d keys in all (%s)\n",
+				n.Records, n.Skipped, n.Registrations, n.Settings, n.Deletions, n.Keys, time.Since(start).Round(time.Second))
+		}
 	case "verify-backup":
 		if len(args) != 2 {
 			usage()
@@ -355,37 +355,35 @@ func fmtTime(t int64) string { return time.Unix(t, 0).Format("2006-01-02 15:04")
 
 type ctlClient struct{ sock string }
 
-func (c ctlClient) call(hdr string, wait time.Duration) ([]byte, error) {
-	conn, err := net.DialTimeout("unix", c.sock, 3*time.Second)
-	if err != nil {
+// call asks person.svc for the field key of the reply ("": none).
+func (c ctlClient) call(key, cmd string, wait time.Duration, kv ...any) ([]byte, error) {
+	pc := client.Client{Socket: c.sock, Timeout: wait}
+	m, err := pc.Call(cmd, client.Fields(kv...))
+	v, _ := m.Get(key)
+	return v, err
+}
+
+// person is a person, as JSON.
+func (c ctlClient) person(id int64) ([]byte, error) {
+	var p store.Person
+	if err := client.New(c.sock).Get(&p, protocol.CmdPerson, client.Fields("id", id)); err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(wait))
-	if _, err := io.WriteString(conn, hdr); err != nil {
-		return nil, err
+	return json.Marshal(p)
+}
+
+// account is the person ID of the account userid.
+func (c ctlClient) account(userid string) (int64, error) {
+	id, err := client.New(c.sock).ByName(userid)
+	if err == nil && id == 0 {
+		err = errors.New("no such account")
 	}
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, err
-	}
-	f := strings.Fields(line)
-	if len(f) != 2 || f[0] != "OK" {
-		return nil, errors.New(strings.TrimSpace(line))
-	}
-	n, err := strconv.Atoi(f[1])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	_, err = io.ReadFull(r, buf)
-	return buf, err
+	return id, err
 }
 
 // history tells who had userid, from when to when, and each deletion.
 func (c ctlClient) history(userid string) ([]byte, error) {
-	js, err := c.call(fmt.Sprintf("NAME_HISTORY %s\n", userid), 5*time.Second)
+	js, err := c.call("history", protocol.CmdNameHistory, 5*time.Second, "name", userid)
 	if err != nil {
 		return nil, err
 	}
@@ -408,10 +406,11 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 			until += " (released)"
 		}
 		out = fmt.Appendf(out, "#%d  %s - %s\n", u.ID, fmtTime(u.Since), until)
-		if p, err := c.call(fmt.Sprintf("PERSON %d\n", u.ID), 5*time.Second); err == nil {
+		if p, err := c.person(u.ID); err == nil {
 			out = fmt.Appendf(out, "  %s\n", p)
 		}
-		if e, err := c.call(fmt.Sprintf("EMAILS %d\n", u.ID), 5*time.Second); err == nil {
+		if m, err := client.New(c.sock).Call(protocol.CmdEmails, client.Fields("id", u.ID)); err == nil {
+			e, _ := json.Marshal(m.Texts("email"))
 			out = fmt.Appendf(out, "  emails %s\n", e)
 		}
 		out = append(out, c.regHistory(u.ID)...)
@@ -425,10 +424,6 @@ func (c ctlClient) history(userid string) ([]byte, error) {
 // regHistory is the registration state and changes of account id, as
 // lines for history (none for a deleted account).
 func (c ctlClient) regHistory(id int64) []byte {
-	js, err := c.call(fmt.Sprintf("REG_HISTORY %d\n", id), 5*time.Second)
-	if err != nil {
-		return nil
-	}
 	var h struct {
 		EmailVerified bool  `json:"email_verified"`
 		Accepted      bool  `json:"accepted_application"`
@@ -440,7 +435,7 @@ func (c ctlClient) regHistory(id int64) []byte {
 			Why      string `json:"why"`
 		} `json:"bbs_events"`
 	}
-	if json.Unmarshal(js, &h) != nil {
+	if client.New(c.sock).Get(&h, protocol.CmdRegHistory, client.Fields("id", id)) != nil {
 		return nil
 	}
 	state := "never accepted"
@@ -470,34 +465,52 @@ func (c ctlClient) regHistory(id int64) []byte {
 // emailUsers lists the accounts that ever verified email, and whether it
 // is blocked.
 func (c ctlClient) emailUsers(email string) ([]byte, error) {
-	b, err := c.callPayload("EMAIL_USERS", []byte(email))
+	m, err := client.New(c.sock).Call(protocol.CmdEmailUsers, client.Fields("email", email))
+	if err != nil {
+		return nil, err
+	}
+	users, err := wire.List[struct {
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		Time    int64  `json:"time"`
+		Current bool   `json:"current"`
+		Deleted bool   `json:"deleted"`
+	}](m, "id")
 	if err != nil {
 		return nil, err
 	}
 	var out []byte
-	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		f := strings.Fields(l)
-		switch {
-		case len(f) == 2 && f[0] == "blocked":
-			if f[1] == "1" {
-				out = append(out, "blocked: no new account may verify it\n"...)
-			}
-		case len(f) == 5:
-			t, _ := strconv.ParseInt(f[2], 10, 64)
-			note := ""
-			if f[3] == "1" {
-				note += " (its contact email)"
-			}
-			if f[4] == "1" {
-				note += " (deleted)"
-			}
-			out = fmt.Appendf(out, "#%s %-12s since %s%s\n", f[0], f[1], fmtTime(t), note)
+	if m.Text("blocked") == "1" {
+		out = append(out, "blocked: no new account may verify it\n"...)
+	}
+	for _, u := range users {
+		note := ""
+		if u.Current {
+			note += " (its contact email)"
 		}
+		if u.Deleted {
+			note += " (deleted)"
+		}
+		out = fmt.Appendf(out, "#%d %-12s since %s%s\n", u.ID, u.Name, fmtTime(u.Time), note)
 	}
 	if len(out) == 0 {
 		out = []byte("never verified\n")
 	}
 	return out, nil
+}
+
+// verifications are how account id verified itself, a line each.
+func (c ctlClient) verifications(id int64) ([]byte, error) {
+	m, err := client.New(c.sock).Call(protocol.CmdVerifications, client.Fields("id", id))
+	if err != nil {
+		return nil, err
+	}
+	vs, err := wire.List[store.Verification](m, "person")
+	var out []byte
+	for _, v := range vs {
+		out = fmt.Appendf(out, "%d %d %s\n", v.Method, v.Time, v.Key)
+	}
+	return out, err
 }
 
 // createUser reads a JSON user spec from path ("-" for stdin) and creates
@@ -520,34 +533,25 @@ func (c ctlClient) createUser(path string) ([]byte, error) {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return nil, err
 	}
-	rec, err := passwd.BuildRecord(spec.UserSpec)
+	a, err := spec.Account()
 	if err != nil {
 		return nil, err
 	}
-	cmd := "REGISTER"
-	if spec.IP != "" {
-		return c.call(fmt.Sprintf("%s %d %s\n%s", cmd, len(rec), spec.IP, rec), 30*time.Second)
-	}
-	return c.callPayload(cmd, rec)
+	req := wire.Msg(a)
+	req.Add("ip", spec.IP)
+	m, err := client.New(c.sock).Call(protocol.CmdRegister, req)
+	return []byte(m.Text("id")), err
 }
 
 // changePerms updates userlevel bits of userid via person.svc PERMS.
 func (c ctlClient) changePerms(userid string, set, clr uint32, why string) error {
-	id, err := c.call(fmt.Sprintf("BY_NAME %s\n", userid), 5*time.Second)
+	id, err := c.account(userid)
 	if err != nil {
 		return err
 	}
-	if string(id) == "0" {
-		return errors.New("no such account")
-	}
 	reqID := fmt.Sprintf("person.ctl-%d-%d", os.Getpid(), time.Now().UnixNano())
-	_, err = c.call(fmt.Sprintf("PERMS %s %d %d %s %d\n%s", id, set, clr, reqID, len(why), why), 5*time.Second)
+	_, err = c.call("", protocol.CmdPerms, 5*time.Second, "id", id, "set", set, "clear", clr, "request_id", reqID, "reason", why)
 	return err
-}
-
-// callPayload sends cmd with payload, as "<cmd> <n>\n" + payload.
-func (c ctlClient) callPayload(cmd string, payload []byte) ([]byte, error) {
-	return c.call(fmt.Sprintf("%s %d\n%s", cmd, len(payload), payload), 30*time.Second)
 }
 
 // banEmails are the emails of the A lines (one address each) of banemail.

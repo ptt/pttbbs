@@ -11,16 +11,14 @@ package daemon
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"log"
 	"os"
 	"strings"
 	"time"
 
+	"bof/lib/flags"
 	"bof/service/person/store"
 )
-
-const permNoRegCode = 000002000000
 
 // Evidence tells how an account (the fields of its record) is known to
 // have registered, or "". Extra adds what the site's other files tell
@@ -29,7 +27,7 @@ type Evidence struct {
 	Extra func(userid string, firstlogin uint32) string
 }
 
-var reservedMark = []byte("\xab\x4f\xaf\x64") // Big5 of the word reserved
+var reservedMark = []byte("保留")
 
 // Reserved tells a justify sysops wrote to hold an account ("[...reserved]").
 func Reserved(justify []byte) bool {
@@ -62,17 +60,17 @@ func UnregisteredEmail(f Fields) bool {
 
 // unregistered tells an account a sysop took registration back from.
 func unregistered(f Fields) bool {
-	return f.Userlevel&permAccepted == 0 && f.Userlevel&permNoRegCode != 0
+	return f.Userlevel&flags.PersonAcceptedApplication == 0 && f.Userlevel&flags.PersonBBSNeedsApproval != 0
 }
 
 // Of tells the evidence of f, or "".
 func (e *Evidence) Of(f Fields) string {
 	switch {
-	case f.Userlevel&permAccepted != 0:
+	case f.Userlevel&flags.PersonAcceptedApplication != 0:
 		return "registered"
 	case justifyDone(f.Registration.Justify):
 		return "justify " + string(bytes.TrimSpace(f.Registration.Justify))
-	case f.Userlevel&permNoRegCode != 0:
+	case f.Userlevel&flags.PersonBBSNeedsApproval != 0:
 		return "no registration codes (set when unregistered)"
 	}
 	if e != nil && e.Extra != nil {
@@ -84,7 +82,7 @@ func (e *Evidence) Of(f Fields) string {
 // everRegistered tells whether account id (record f) ever registered:
 // kept by person.svc, else by its record now.
 func (s *Server) everRegistered(id uint32, f Fields) bool {
-	if f.Userlevel&permAccepted != 0 {
+	if f.Userlevel&flags.PersonAcceptedApplication != 0 {
 		return true
 	}
 	ever, err := s.store.EverRegistered(id)
@@ -122,13 +120,13 @@ type RegState struct {
 	Events        []store.RegEvent `json:"bbs_events"`
 }
 
-// RegHistory is the RegState of account id (JSON).
-func (s *Server) RegHistory(id uint32) ([]byte, error) {
+// RegHistory is the RegState of account id.
+func (s *Server) RegHistory(id uint32) (*RegState, error) {
 	_, f, err := s.account(id)
 	if err != nil {
 		return nil, err
 	}
-	st := RegState{Accepted: f.Userlevel&permAccepted != 0}
+	st := RegState{Accepted: f.Userlevel&flags.PersonAcceptedApplication != 0}
 	if st.Events, err = s.store.RegEvents(id); err != nil {
 		return nil, err
 	}
@@ -151,7 +149,7 @@ func (s *Server) RegHistory(id uint32) ([]byte, error) {
 			st.EmailVerified = st.EmailVerified || u.ID == id
 		}
 	}
-	return json.Marshal(st)
+	return &st, nil
 }
 
 // ReadApprovals reads the log of the registration forms reviewed

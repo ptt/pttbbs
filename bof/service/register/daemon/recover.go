@@ -9,8 +9,8 @@ package daemon
 // the accounts whose contact email it is. Neither tells whether the
 // account or the email exist: the reply and its time are the same.
 //
-//	RECOVER_SEND <ip> <n>\n<userid> <email>   -> <ticket>
-//	FORGOT_ID <ip> <n>\n<email>               -> (nothing)
+//	RECOVER_SEND  ip person_name email -> ticket
+//	FORGOT_ID     ip email             -> (nothing)
 
 import (
 	"crypto/rand"

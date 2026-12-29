@@ -5,30 +5,27 @@
 package main
 
 import (
-	"bufio"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"bof-site/cbbs"
+	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/register/daemon"
 	"bof/service/register/disposable"
-	"bof/lib/svcctl"
+	"bof/service/register/protocol"
 )
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `usage: register.ctl [-bbshome dir] <command> [args]
 
 commands:
-  ping                 checks that register.svc answers
-  `+svcctl.Usage+`
-  metrics              tickets and counts since the start
+  `+svcctl.CommonUsage+`
+  status               commands, tickets and counts since the start
   send <purpose> <email>
                        mails a code (purpose: register, contact, verify, unlock, confirm)
                        and prints the ticket
@@ -46,36 +43,10 @@ commands:
 	os.Exit(2)
 }
 
-func call(sock, hdr, payload string) (string, error) {
-	c, err := net.DialTimeout("unix", sock, 2*time.Second)
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(15 * time.Second))
-	if _, err := io.WriteString(c, hdr+payload); err != nil {
-		return "", err
-	}
-	r := bufio.NewReader(c)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return "", err
-	}
-	line = strings.TrimSpace(line)
-	if rest, ok := strings.CutPrefix(line, "ERR "); ok {
-		return "", errors.New(rest)
-	}
-	n, err := strconv.Atoi(strings.TrimPrefix(line, "OK "))
-	if err != nil || n < 0 {
-		return "", fmt.Errorf("bad reply %q", line)
-	}
-	b := make([]byte, n)
-	_, err = io.ReadFull(r, b)
-	return string(b), err
-}
+const callTimeout = 15 * time.Second // a mail is sent before the reply
 
 func main() {
-	bbsHome := flag.String("bbshome", bbs.BBSHome(), "BBSHOME")
+	bbsHome := flag.String("bbshome", cbbs.BBSHome(), "BBSHOME")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()
@@ -83,29 +54,31 @@ func main() {
 		usage()
 	}
 	sock := daemon.SocketPath(*bbsHome)
+	ask := func(cmd string, kv ...string) (svcmsg.Msg, error) {
+		var m svcmsg.Msg
+		for i := 0; i < len(kv); i += 2 {
+			m.Add(kv[i], kv[i+1])
+		}
+		return svcrpc.Call(sock, callTimeout, cmd, m)
+	}
 	var out string
+	var m svcmsg.Msg
 	var err error
+	if code, done := svcctl.Common(svcctl.Options{
+		Name: "register.svc", Socket: sock, Args: []string{"-bbshome", *bbsHome},
+		Ping: svcrpc.Ping,
+	}, args); done {
+		os.Exit(code)
+	}
 	switch {
-	case args[0] == "restart":
-		os.Exit(svcctl.Main(svcctl.Options{
-			Name: "register.svc", Socket: sock, Args: []string{"-bbshome", *bbsHome},
-			Ping: func(s string) error { _, err := call(s, "PING\n", ""); return err },
-		}, args[1:]))
-	case args[0] == "ping" && len(args) == 1:
-		if _, err = call(sock, "PING\n", ""); err == nil {
-			out = "OK"
-		}
-	case args[0] == "metrics" && len(args) == 1:
-		out, err = call(sock, "METRICS\n", "")
+	case (args[0] == "status" || args[0] == "metrics") && len(args) == 1:
+		out, err = svcrpc.Status(sock)
 	case args[0] == "policy" && len(args) == 2:
-		out, err = call(sock, fmt.Sprintf("EMAIL_POLICY %d\n", len(args[1])), args[1])
-		if err == nil {
-			var c, a int
-			fmt.Sscanf(out, "%d %d", &c, &a)
-			out = fmt.Sprintf("contact %v, auto_approve %v", c == 1, a == 1)
-		}
+		m, err = ask(protocol.CmdEmailPolicy, "email", args[1])
+		out = fmt.Sprintf("contact %v, auto_approve %v", m.Int("contact") == 1, m.Int("auto_approve") == 1)
 	case args[0] == "send" && len(args) == 3:
-		out, err = call(sock, fmt.Sprintf("EMAIL_SEND %s 0 - %d\n", args[1], len(args[2])), args[2])
+		m, err = ask(protocol.CmdEmailSend, "purpose", args[1], "person_id", "0", "email", args[2])
+		out = m.Text("ticket")
 	case args[0] == "update-disposable":
 		fs := flag.NewFlagSet("update-disposable", flag.ExitOnError)
 		dry := fs.Bool("n", false, "dry run: fetch and count, write nothing")
@@ -123,7 +96,8 @@ func main() {
 			out = fmt.Sprintf("%s: %d domains (was %d)", disposable.Path(*bbsHome), n, old)
 		}
 	case args[0] == "check" && len(args) == 3:
-		out, err = call(sock, fmt.Sprintf("EMAIL_CHECK %s %d\n", args[1], len(args[2])), args[2])
+		m, err = ask(protocol.CmdEmailCheck, "ticket", args[1], "code", args[2])
+		out = fmt.Sprintf("%s %d %s", m.Text("purpose"), m.Int("person_id"), m.Text("email"))
 	default:
 		usage()
 	}

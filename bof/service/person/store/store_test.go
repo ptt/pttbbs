@@ -232,13 +232,13 @@ func TestAdjust(t *testing.T) {
 
 func TestRegistrationText(t *testing.T) {
 	s := open(t)
-	e := Text("a\xa4\xa4@b")
-	r, b, a, err := s.ChangeRegistration(7, &RegistrationChange{Email: &e, Clear: 010}, &Registration{Realname: Text("\xa7d")}, 011)
+	e := Text("a\u4e2d@b")
+	r, b, a, err := s.ChangeRegistration(7, &RegistrationChange{Email: &e, Clear: 010}, &Registration{Realname: Text("\u5433")}, 011)
 	if err != nil || b != 011 || a != 001 {
 		t.Fatalf("change %o %o %v", b, a, err)
 	}
 	got, _ := s.Registration(7, nil)
-	if string(got.Email) != string(e) || string(got.Realname) != "\xa7d" || string(r.Email) != string(e) {
+	if string(got.Email) != string(e) || string(got.Realname) != "\u5433" || string(r.Email) != string(e) {
 		t.Fatalf("round trip %q %q", got.Email, got.Realname)
 	}
 }
@@ -254,6 +254,12 @@ func TestLayoutDropsLedger(t *testing.T) {
 	s.db.Set(append(idKey('u', 5), 0, 0, 0, 1), []byte{0, 0, 0, 1}, nil)
 	s.db.Set([]byte{'v'}, []byte{2, 0, 0, 0}, nil)
 	s.Close()
+	if _, err = Open(dir); err != ErrLayoutBig5 {
+		t.Fatal(err)
+	}
+	if _, err = ConvertUTF8(dir, func([]byte) *Account { return &Account{} }); err != nil {
+		t.Fatal(err)
+	}
 	if s, err = Open(dir); err != nil {
 		t.Fatal(err)
 	}

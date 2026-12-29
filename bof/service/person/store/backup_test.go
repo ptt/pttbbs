@@ -6,8 +6,6 @@ package store
 import (
 	"path/filepath"
 	"testing"
-
-	"bof-site/legacyslots"
 )
 
 func TestVerifyBackup(t *testing.T) {
@@ -34,7 +32,7 @@ func TestVerifyBackup(t *testing.T) {
 	if err := s.Checkpoint(cp); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := VerifyBackup(cp)
+	rep, err := VerifyBackup(cp, noTable)
 	if err != nil || !rep.OK() {
 		t.Fatalf("verify: %+v %v", rep, err)
 	}
@@ -43,20 +41,25 @@ func TestVerifyBackup(t *testing.T) {
 		t.Errorf("report %+v", rep)
 	}
 
-	slots := filepath.Join(cp, LegacySlotsFile)
-	if err := legacyslots.Write(slots, []legacyslots.Entry{{a.ID, 100}, {}, {b.ID, 200}}); err != nil {
-		t.Fatal(err)
-	}
-	if rep, err := VerifyBackup(cp); err != nil || !rep.OK() || rep.Slots != 3 {
+	if rep, err := VerifyBackup(cp, tableOf(a.ID, 0, b.ID)); err != nil || !rep.OK() || rep.Slots != 3 {
 		t.Fatalf("with slots: %+v %v", rep, err)
 	}
-	if err := legacyslots.Write(slots, []legacyslots.Entry{{anon, 1}, {99, 1}}); err != nil {
-		t.Fatal(err)
-	}
-	if rep, err := VerifyBackup(cp); err != nil || rep.NProblems != 2 {
+	if rep, err := VerifyBackup(cp, tableOf(anon, 99)); err != nil || rep.NProblems != 2 {
 		t.Fatalf("bad slots: %+v %v", rep, err)
 	}
-	if _, err := VerifyBackup(t.TempDir()); err == nil {
+	if _, err := VerifyBackup(t.TempDir(), noTable); err == nil {
 		t.Error("not a database: want an error")
 	}
 }
+
+// testTable has the persons of the slots from 1.
+type testTable []uint32
+
+func (t testTable) Len() int                         { return len(t) }
+func (t testTable) PersonIn(slot int) (uint32, bool) { return t[slot-1], t[slot-1] != 0 }
+
+func tableOf(ids ...uint32) func(string) (SlotTable, error) {
+	return func(string) (SlotTable, error) { return testTable(ids), nil }
+}
+
+func noTable(string) (SlotTable, error) { return nil, nil }

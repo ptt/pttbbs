@@ -4,13 +4,15 @@
 package daemon
 
 import (
+	"bufio"
 	"errors"
-	"fmt"
-	"io"
 	"net"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"bof/lib/svcmsg"
+	"bof/service/person/client"
 )
 
 func recoverServer() (*Server, *[]Mail) {
@@ -86,10 +88,10 @@ func TestPersonAccounts(t *testing.T) {
 	defer l.Close()
 	go func() {
 		c, _ := l.Accept()
-		buf := make([]byte, 64)
-		c.Read(buf)
-		body := "blocked 0\n1 alice 100 1 0\n3 gone 200 0 1\n"
-		io.WriteString(c, fmt.Sprintf("OK %d\n%s", len(body), body))
+		svcmsg.Read(bufio.NewReader(c), 1000)
+		m := client.Fields("blocked", 0, "id", 1, "name", "alice", "time", 100, "current", 1, "deleted", 0,
+			"id", 3, "name", "gone", "time", 200, "current", 0, "deleted", 1)
+		c.Write(svcmsg.Encode("OK", m))
 		c.Close()
 	}()
 	got, err := PersonAccounts(sock)("a@example.com")

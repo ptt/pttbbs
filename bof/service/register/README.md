@@ -14,21 +14,20 @@ only proves that someone holds an email.
 
 ## Protocol
 
-As person.svc: one command per connection, a header line and its payload,
-then `OK <n>\n` and n bytes, or `ERR <reason>\n`.
+The common one of the services (`bof/lib/svcrpc`), with `PING` and `STATUS`
+(counts since the start).
 
-| Command | Reply |
-|---|---|
-| `PING` | |
-| `METRICS` | counts since the start |
-| `EMAIL_SEND <purpose> <person> <ip> <n>` + email | a ticket |
-| `EMAIL_RESEND <ticket>` | mails sent for it |
-| `EMAIL_CHECK <ticket> <n>` + code | `<purpose> <person> <email>` |
-| `RECOVER_SEND <ip> <n>` + `userid email` | a ticket (the same either way) |
-| `FORGOT_ID <ip> <n>` + email | (nothing) |
-| `SMS_STATUS <person>` | `none`, `pending <session>` or `expired <days>` |
-| `SMS_SEND <person> <ip> <n>` + phone | the session of the SMS service |
-| `SMS_CHECK <person> <n>` + code | the phone (E.164) |
+| Command | Fields | Reply |
+|---|---|---|
+| `EMAIL_SEND` | `purpose`, `person_id`, `ip`, `email` | `ticket` |
+| `EMAIL_RESEND` | `ticket` | `sends`: mails sent for it |
+| `EMAIL_CHECK` | `ticket`, `code` | `purpose`, `person_id`, `email` |
+| `EMAIL_POLICY` | `email` | `contact`, `auto_approve` |
+| `RECOVER_SEND` | `ip`, `person_name`, `email` | `ticket` (the same either way) |
+| `FORGOT_ID` | `ip`, `email` | (nothing) |
+| `SMS_STATUS` | `person_id` | `state`: `none`, `pending` (and `session`) or `expired` (and `days`) |
+| `SMS_SEND` | `person_id`, `ip`, `phone` | `session`, of the SMS service |
+| `SMS_CHECK` | `person_id`, `code` | `phone` (E.164) |
 
 Purposes: `register` (a new account), `contact` (changing the contact
 email), `verify` (approving an account by an email in
@@ -55,8 +54,7 @@ emails accounts have. An email whose domain has no MX record (or the
 null MX) gets no code either (`bbs_email_no_mx`, `require-mx`); a DNS
 lookup that fails otherwise lets the mail go.
 
-`EMAIL_POLICY <n>` + email answers `<contact> <auto_approve>` (0 or 1)
-from `etc/email/contact` (who may be a contact email; Discourse's
+`EMAIL_POLICY` answers `contact` and `auto_approve` (0 or 1) from `etc/email/contact` (who may be a contact email; Discourse's
 allowed / blocked email domains) and `etc/email/auto_approve` (whose email
 approves the account; Discourse's auto approve email domains), each
 with `[allowed]` and `[blocked]` rules (`A`ddress, `D`omain and
@@ -67,5 +65,5 @@ one (every contact email, no auto-approval); `sample/etc/email/` has the
 defaults. Sites convert `etc/whitemail` and `etc/banemail` by hand
 (UPDATING.md); they are not read any more.
 
-The C client is `common/bbs/register_svc.c`; `register.ctl send` and
+The C client is `bof/client/register_svc.c`; `register.ctl send` and
 `check` try it by hand.

@@ -14,21 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"bof-site/big5uao"
+	"bof/lib/flags"
+	"bof/lib/svcmsg"
+	"bof/lib/svctext"
+	"bof/lib/wire"
+	"bof/service/person/profile"
+	"bof/service/person/protocol"
 	"bof/service/person/store"
-)
-
-const (
-	permPost         uint32 = 0o00000000010
-	permBM           uint32 = 0o00000002000
-	permNeedApproval uint32 = 0o00002000000
-	uflagForeign     uint32 = 0x00100000 // UF_FOREIGN
-	maxRealnameLen          = 60
-	maxCareerLen            = 120
-	maxAddressLen           = 160
-	recRealnameLen          = 19
-	recCareerLen            = 39
-	recAddressLen           = 49
+	"bof/siteapi"
 )
 
 // RegFormView is a registration form enriched with account metadata.
@@ -48,22 +41,16 @@ type RegFormView struct {
 	EmailVerified bool   `json:"bbs_email_verified,omitempty"`
 }
 
-// RegFormListResponse is returned by REGFORM_LIST.
-type RegFormListResponse struct {
-	Applications []RegFormView `json:"applications"`
-	NextPage     string        `json:"next_page,omitempty"`
-}
-
-func truncateBig5(s string, maxBytes int) store.Text {
-	out := make([]byte, 0, maxBytes)
-	for _, r := range strings.TrimSpace(s) {
-		b, _ := big5uao.EncodeLossy(string(r))
-		if len(out)+len(b) > maxBytes {
-			break
+// truncate cuts s to maxBytes, as the record of the BBS has it.
+func truncate(s string, maxBytes int) store.Text {
+	s = strings.TrimSpace(s)
+	n := 0
+	for i, r := range s {
+		if n += profile.Width(string(r)); n > maxBytes {
+			return store.Text(s[:i])
 		}
-		out = append(out, b...)
 	}
-	return store.Text(out)
+	return store.Text(s)
 }
 
 func (s *Server) regFormView(rf *store.RegForm) RegFormView {
@@ -72,12 +59,12 @@ func (s *Server) regFormView(rf *store.RegForm) RegFormView {
 		v.Username = p.Name
 	}
 	if f, err := s.accountRec(rf.PersonID); err == nil {
-		v.NeedApproval = (f.Userlevel & permNeedApproval) != 0
-		v.IsBM = (f.Userlevel & permBM) != 0
-		v.Nickname = big5uao.DecodeSGR66(f.Settings.DisplayName)
+		v.NeedApproval = (f.Userlevel & flags.PersonBBSNeedsApproval) != 0
+		v.IsBM = (f.Userlevel & flags.PersonBBSModeratorAllowed) != 0
+		v.Nickname = svctext.Visible(string(f.Settings.DisplayName))
 		v.FirstLoginAt = int64(f.Firstlogin)
 		v.Over18 = f.Settings.ShowNSFW != 0
-		v.Justify = big5uao.DecodeSGR66(f.Registration.Justify)
+		v.Justify = svctext.Visible(string(f.Registration.Justify))
 		if c, err := s.store.Counters(rf.PersonID, &f.Counters); err == nil {
 			v.LastLoginAt = c.LastLogin
 			v.NumLoginDays = c.NumLoginDays
@@ -106,115 +93,24 @@ func (s *Server) regFormView(rf *store.RegForm) RegFormView {
 	return v
 }
 
-func big5LenNoSpace(s string) int {
-	n := 0
-	for _, r := range s {
-		if r == ' ' || r == '\t' || r == '\r' || r == '\n' || r == '\u3000' {
-			continue
-		}
-		b, _ := big5uao.EncodeLossy(string(r))
-		n += len(b)
+// readEtc is the text of a file in etc/; "": none.
+func (s *Server) readEtc(name string) string {
+	raw, err := os.ReadFile(filepath.Join(s.BBSHome, "etc", name))
+	if s.BBSHome == "" || err != nil {
+		return ""
 	}
-	return n
+	return siteapi.Legacy.Show(raw)
 }
 
-func big5Len(s string) int {
-	b, _ := big5uao.EncodeLossy(strings.TrimSpace(s))
-	return len(b)
-}
-
-func validateRegForm(in store.RegForm) error {
-	realname := strings.TrimSpace(in.Realname)
-	career := strings.TrimSpace(in.Career)
-	addr := strings.TrimSpace(in.Address)
-	isTW := in.IsLivingInTW == nil || *in.IsLivingInTW
-
-	if realname == "" || career == "" || addr == "" {
-		return fmt.Errorf("%w: realname, career and address are required", errBadRequest)
-	}
-	if n := big5LenNoSpace(realname); n < 4 {
-		return fmt.Errorf("%w: realname too short", errBadRequest)
-	}
-	if big5Len(realname) > maxRealnameLen {
-		return fmt.Errorf("%w: realname too long (max %d Big5 bytes)", errBadRequest, maxRealnameLen)
-	}
-	if n := big5LenNoSpace(career); n < 6 {
-		return fmt.Errorf("%w: career too short", errBadRequest)
-	}
-	if big5Len(career) > maxCareerLen {
-		return fmt.Errorf("%w: career too long (max %d Big5 bytes)", errBadRequest, maxCareerLen)
-	}
-	if strings.Contains(addr, "信箱") || strings.Contains(addr, "郵政") {
-		return fmt.Errorf("%w: P.O. box address is not allowed", errBadRequest)
-	}
-	if n := big5LenNoSpace(addr); n < 15 {
-		return fmt.Errorf("%w: address too short", errBadRequest)
-	}
-	if big5Len(addr) > maxAddressLen {
-		return fmt.Errorf("%w: address too long (max %d Big5 bytes)", errBadRequest, maxAddressLen)
-	}
-	if isTW {
-		hasCity := strings.ContainsAny(addr, "市巿縣室")
-		if !hasCity {
-			return fmt.Errorf("%w: domestic address must include city or county", errBadRequest)
-		}
-		for _, bad := range []string{"段", "路", "巷", "弄", "區", "市", "街"} {
-			if strings.HasSuffix(addr, bad) {
-				return fmt.Errorf("%w: address appears incomplete", errBadRequest)
-			}
-		}
-	}
-	return nil
-}
-
-func loadRejectWords(path string) []string {
-	if path == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(path)
+// Profile is what account id has told of itself, for the next form.
+func (s *Server) Profile(id uint32) (profile.Profile, error) {
+	f, err := s.accountRec(id)
 	if err != nil {
-		return nil
+		return profile.Profile{}, err
 	}
-	text := big5uao.DecodeSGR66(raw)
-	var out []string
-	for _, line := range strings.Split(text, "\n") {
-		w := strings.TrimSpace(line)
-		if w == "" || strings.HasPrefix(w, "#") {
-			continue
-		}
-		out = append(out, w)
-	}
-	return out
-}
-
-func hasRejectWord(s string, words []string) string {
-	s = strings.ToLower(s)
-	for _, w := range words {
-		if strings.Contains(s, strings.ToLower(w)) {
-			return w
-		}
-	}
-	return ""
-}
-
-func (s *Server) validateRegFormWithRejects(in store.RegForm) error {
-	if err := validateRegForm(in); err != nil {
-		return err
-	}
-	if s.BBSHome == "" {
-		return nil
-	}
-	etc := filepath.Join(s.BBSHome, "etc")
-	if w := hasRejectWord(in.Realname, loadRejectWords(filepath.Join(etc, "reg_reject_str.name"))); w != "" {
-		return fmt.Errorf("%w: realname contains rejected word", errBadRequest)
-	}
-	if w := hasRejectWord(in.Career, loadRejectWords(filepath.Join(etc, "reg_reject_str.career"))); w != "" {
-		return fmt.Errorf("%w: career contains rejected word", errBadRequest)
-	}
-	if w := hasRejectWord(in.Address, loadRejectWords(filepath.Join(etc, "reg_reject_str.addr"))); w != "" {
-		return fmt.Errorf("%w: address contains rejected word", errBadRequest)
-	}
-	return nil
+	r := &f.Registration
+	return profile.Profile{Realname: svctext.Visible(string(r.Realname)),
+		Career: svctext.Visible(string(r.Career)), Address: svctext.Visible(string(r.Address))}, nil
 }
 
 // SubmitRegForm validates and queues a registration form for account id.
@@ -223,10 +119,12 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 	if err != nil {
 		return nil, err
 	}
-	if f.Userlevel&store.PermAccepted != 0 {
+	if f.Userlevel&flags.PersonAcceptedApplication != 0 {
 		return nil, store.ErrRegFormDecided
 	}
-	if err := s.validateRegFormWithRejects(in); err != nil {
+	in.IsLivingInTW = nil // no longer asked: the address is in Taiwan
+	p := profile.Profile{Realname: in.Realname, Career: in.Career, Address: in.Address}
+	if err := p.Check(profile.Form, s.readEtc); err != nil {
 		return nil, err
 	}
 	if in.Lasthost == "" {
@@ -236,9 +134,9 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 	if err != nil {
 		return nil, err
 	}
-	realname := truncateBig5(rf.Realname, recRealnameLen)
-	career := truncateBig5(rf.Career, recCareerLen)
-	address := truncateBig5(rf.Address, recAddressLen)
+	realname := truncate(rf.Realname, profile.Account[profile.Realname])
+	career := truncate(rf.Career, profile.Account[profile.Career])
+	address := truncate(rf.Address, profile.Account[profile.Address])
 	justify := store.Text("<Manual>")
 	if _, _, err := s.ChangeRegistration(id, &store.RegistrationChange{
 		Realname: &realname,
@@ -247,15 +145,6 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 		Justify:  &justify,
 	}, "regform submitted"); err != nil {
 		log.Printf("[person.svc] REGFORM_SUBMIT #%d: ChangeRegistration failed: %v", id, err)
-	}
-	if in.IsLivingInTW != nil {
-		c := &store.SettingsChange{UFlagClear: uflagForeign}
-		if !*in.IsLivingInTW {
-			c = &store.SettingsChange{UFlagSet: uflagForeign}
-		}
-		if err := s.ChangeSettings(id, c); err != nil {
-			log.Printf("[person.svc] REGFORM_SUBMIT #%d: %v", id, err)
-		}
 	}
 	v := s.regFormView(rf)
 	log.Printf("[person.svc] REGFORM_SUBMIT %s #%d: app #%d", f.UserID, id, rf.ID)
@@ -273,16 +162,16 @@ func (s *Server) GetRegForm(id uint32) (*RegFormView, error) {
 }
 
 // ListRegForms returns registration forms ordered oldest-first for pending items.
-func (s *Server) ListRegForms(unreadOnly bool, limit int, cursor string) (*RegFormListResponse, error) {
+func (s *Server) ListRegForms(unreadOnly bool, limit int, cursor string) ([]RegFormView, string, error) {
 	forms, next, err := s.store.ListRegForms(unreadOnly, limit, cursor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	apps := make([]RegFormView, 0, len(forms))
 	for i := range forms {
 		apps = append(apps, s.regFormView(&forms[i]))
 	}
-	return &RegFormListResponse{Applications: apps, NextPage: next}, nil
+	return apps, next, nil
 }
 
 // ApproveRegForm approves or denies appID on behalf of adminID.
@@ -305,16 +194,16 @@ func (s *Server) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 		adminName = p.Name
 	}
 	if approve {
-		realname := truncateBig5(rf.Realname, recRealnameLen)
-		career := truncateBig5(rf.Career, recCareerLen)
-		address := truncateBig5(rf.Address, recAddressLen)
+		realname := truncate(rf.Realname, profile.Account[profile.Realname])
+		career := truncate(rf.Career, profile.Account[profile.Career])
+		address := truncate(rf.Address, profile.Account[profile.Address])
 		justify := store.Text(fmt.Sprintf("[%s] %s", adminName, time.Now().Format("01/02/2006 15:04:05 Mon")))
 		c := &store.RegistrationChange{
 			Realname: &realname,
 			Career:   &career,
 			Address:  &address,
 			Justify:  &justify,
-			Set:      store.PermAccepted | permPost,
+			Set:      flags.PersonAcceptedApplication | flags.PersonCanCreatePost,
 		}
 		if _, _, err := s.ChangeRegistration(rf.PersonID, c, "regform approved by "+adminName); err != nil {
 			log.Printf("[person.svc] REGFORM_APPROVE #%d: ChangeRegistration failed: %v", appID, err)
@@ -364,250 +253,105 @@ func (s *Server) ImportRegFormEvents(entries []ImportRegFormEventInput) (map[str
 	return n, nil
 }
 
-func (s *Server) handleRegForm(cmd string, f []string, r interface{ Read([]byte) (int, error) }, fail func(string, error), replyFn func([]byte), errFn func(string)) bool {
-	switch cmd {
-	case "REGFORM_SUBMIT":
-		if len(f) != 3 {
-			errFn("bad_request")
-			return true
-		}
-		id, ok := parseU32(f[1])
-		n, err := strconv.Atoi(f[2])
-		if !ok || err != nil || n < 0 || n > maxPayload {
-			errFn("bad_request")
-			return true
-		}
-		buf := make([]byte, n)
-		if _, err := readFull(r, buf); err != nil {
-			errFn("bad_request")
-			return true
-		}
-		var in store.RegForm
-		if err := json.Unmarshal(buf, &in); err != nil {
-			errFn("bad_request")
-			return true
-		}
-		out, err := s.SubmitRegForm(id, in)
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(out)
-		replyFn(b)
-		return true
-	case "REGFORM_GET":
-		if len(f) != 2 {
-			errFn("bad_request")
-			return true
-		}
-		id, ok := parseU32(f[1])
-		if !ok {
-			errFn("bad_request")
-			return true
-		}
-		out, err := s.GetRegForm(id)
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(out)
-		replyFn(b)
-		return true
-	case "REGFORM_HISTORY":
-		if len(f) != 2 {
-			errFn("bad_request")
-			return true
-		}
-		id, ok := parseU32(f[1])
-		if !ok {
-			errFn("bad_request")
-			return true
-		}
-		hist, err := s.store.RegFormHistory(id)
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(hist)
-		replyFn(b)
-		return true
-	case "REGFORM_HISTORY_ALL":
-		limit := 200
-		if len(f) == 2 {
-			n, err := strconv.Atoi(f[1])
-			if err != nil || n < 0 {
-				errFn("bad_request")
-				return true
-			}
-			limit = n
-		} else if len(f) > 2 {
-			errFn("bad_request")
-			return true
-		}
-		type histItem struct {
-			store.RegFormEvent
-			PersonID  uint32 `json:"person_id"`
-			Username  string `json:"username,omitempty"`
-			AdminName string `json:"admin_name,omitempty"`
-		}
-		names := map[uint32]string{}
-		resolve := func(id uint32) string {
-			if id == 0 {
-				return ""
-			}
-			if n, ok := names[id]; ok {
-				return n
-			}
-			if p, err := s.store.Get(id); err == nil {
-				names[id] = p.Name
-				return p.Name
-			}
-			names[id] = ""
-			return ""
-		}
-		var items []histItem
-		err := s.store.ScanRegFormHistory(func(pid uint32, e store.RegFormEvent) bool {
-			items = append(items, histItem{
-				RegFormEvent: e,
-				PersonID:     pid,
-				Username:     resolve(pid),
-				AdminName:    resolve(e.AdminID),
-			})
-			return true
-		})
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		sort.Slice(items, func(i, j int) bool {
-			if items[i].Time != items[j].Time {
-				return items[i].Time > items[j].Time
-			}
-			if items[i].PersonID != items[j].PersonID {
-				return items[i].PersonID > items[j].PersonID
-			}
-			return items[i].AppID > items[j].AppID
-		})
-		if limit > 0 && len(items) > limit {
-			items = items[:limit]
-		}
-		b, _ := json.Marshal(items)
-		replyFn(b)
-		return true
-	case "IMPORT_REGFORM_EVENTS":
-		if len(f) != 2 {
-			errFn("bad_request")
-			return true
-		}
-		n, err := strconv.Atoi(f[1])
-		if err != nil || n < 0 || n > maxPayload {
-			errFn("bad_request")
-			return true
-		}
-		buf := make([]byte, n)
-		if _, err := readFull(r, buf); err != nil {
-			errFn("bad_request")
-			return true
-		}
-		var entries []ImportRegFormEventInput
-		if err := json.Unmarshal(buf, &entries); err != nil {
-			errFn("bad_request")
-			return true
-		}
-		n2, err := s.ImportRegFormEvents(entries)
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(n2)
-		replyFn(b)
-		return true
-	case "REGFORM_DELETE":
-		if len(f) != 3 {
-			errFn("bad_request")
-			return true
-		}
-		id, ok1 := parseU32(f[1])
-		adminID, ok2 := parseU32(f[2])
-		if !ok1 || !ok2 {
-			errFn("bad_request")
-			return true
-		}
-		if err := s.store.DropRegForm(id, adminID); err != nil {
-			fail(cmd, err)
-			return true
-		}
-		replyFn(nil)
-		return true
-	case "REGFORM_COUNT":
-		n, err := s.store.CountPendingRegForms()
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		replyFn([]byte(strconv.Itoa(n)))
-		return true
-	case "REGFORM_LIST":
-		if len(f) < 3 || len(f) > 4 {
-			errFn("bad_request")
-			return true
-		}
-		unread := f[1] == "1"
-		limit, err := strconv.Atoi(f[2])
-		if err != nil {
-			errFn("bad_request")
-			return true
-		}
-		cursor := ""
-		if len(f) == 4 {
-			cursor = f[3]
-		}
-		out, err := s.ListRegForms(unread, limit, cursor)
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(out)
-		replyFn(b)
-		return true
-	case "REGFORM_APPROVE":
-		if len(f) != 5 {
-			errFn("bad_request")
-			return true
-		}
-		appID, ok1 := parseU32(f[1])
-		adminID, ok2 := parseU32(f[2])
-		approve := f[3] == "1"
-		n, err := strconv.Atoi(f[4])
-		if !ok1 || !ok2 || err != nil || n < 0 || n > maxPayload {
-			errFn("bad_request")
-			return true
-		}
-		buf := make([]byte, n)
-		if _, err := readFull(r, buf); err != nil {
-			errFn("bad_request")
-			return true
-		}
-		out, err := s.ApproveRegForm(appID, adminID, approve, string(buf))
-		if err != nil {
-			fail(cmd, err)
-			return true
-		}
-		b, _ := json.Marshal(out)
-		replyFn(b)
-		return true
-	}
-	return false
+// regFormHistItem is an event of the whole site.
+type regFormHistItem struct {
+	store.RegFormEvent
+	PersonID  uint32 `json:"person_id"`
+	Username  string `json:"username,omitempty"`
+	AdminName string `json:"admin_name,omitempty"`
 }
 
-func readFull(r interface{ Read([]byte) (int, error) }, buf []byte) (int, error) {
-	total := 0
-	for total < len(buf) {
-		n, err := r.Read(buf[total:])
-		total += n
-		if err != nil {
-			return total, err
+// regFormHistoryAll gives the newest events of the site (limit 0: all).
+func (s *Server) regFormHistoryAll(limit int) ([]regFormHistItem, error) {
+	names := map[uint32]string{}
+	resolve := func(id uint32) string {
+		if id == 0 {
+			return ""
 		}
+		n, ok := names[id]
+		if !ok {
+			if p, err := s.store.Get(id); err == nil {
+				n = p.Name
+			}
+			names[id] = n
+		}
+		return n
 	}
-	return total, nil
+	var items []regFormHistItem
+	err := s.store.ScanRegFormHistory(func(pid uint32, e store.RegFormEvent) bool {
+		items = append(items, regFormHistItem{RegFormEvent: e, PersonID: pid,
+			Username: resolve(pid), AdminName: resolve(e.AdminID)})
+		return true
+	})
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Time != items[j].Time {
+			return items[i].Time > items[j].Time
+		}
+		if items[i].PersonID != items[j].PersonID {
+			return items[i].PersonID > items[j].PersonID
+		}
+		return items[i].AppID > items[j].AppID
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, err
+}
+
+// The forms are lists of RegFormView; the histories JSON, for person.ctl.
+func init() {
+	register(map[string]command{
+		protocol.CmdRegformSubmit: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id := r.ID("id")
+			in := store.RegForm{Realname: r.Text("bbs_realname"), Career: r.Text("bbs_career"),
+				Address: r.Text("bbs_address"), Email: r.Text("bbs_email"), Lasthost: r.Text("bbs_lasthost")}
+			return checked(r, func() (svcmsg.Msg, error) { return fields(s.SubmitRegForm(id, in)) })
+		}},
+		protocol.CmdRegformGet: ofID(func(s *Server, id uint32) (svcmsg.Msg, error) { return fields(s.GetRegForm(id)) }),
+		protocol.CmdRegformHistory: ofID(func(s *Server, id uint32) (svcmsg.Msg, error) {
+			h, err := s.store.RegFormHistory(id)
+			return doc("history", h, err)
+		}),
+		protocol.CmdRegformHistoryAll: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			limit := r.U32("limit")
+			return checked(r, func() (svcmsg.Msg, error) {
+				h, err := s.regFormHistoryAll(int(limit))
+				return doc("history", h, err)
+			})
+		}},
+		// "entries" is JSON ([]ImportRegFormEventInput), "counts" too.
+		protocol.CmdImportRegformEvents: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			var entries []ImportRegFormEventInput
+			if json.Unmarshal([]byte(r.Raw("entries")), &entries) != nil {
+				return nil, errBadField
+			}
+			n, err := s.ImportRegFormEvents(entries)
+			return doc("counts", n, err)
+		}},
+		protocol.CmdRegformDelete: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, by := r.U32("id"), r.U32("admin_id")
+			return checked(r, func() (svcmsg.Msg, error) { return nil, s.store.DropRegForm(id, by) })
+		}},
+		protocol.CmdRegformCount: {run: func(s *Server, _ *request) (svcmsg.Msg, error) {
+			n, err := s.store.CountPendingRegForms()
+			return number("count", int64(n)), err
+		}},
+		protocol.CmdRegformList: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			unread, limit := r.Bool("unread_only"), r.U32("limit")
+			return checked(r, func() (m svcmsg.Msg, err error) {
+				forms, next, err := s.ListRegForms(unread, int(limit), r.Raw("page_cursor"))
+				m.Add("next_page", next)
+				for _, f := range forms {
+					wire.Add(&m, f)
+				}
+				return m, err
+			})
+		}},
+		protocol.CmdRegformApprove: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, by, approve := r.U32("id"), r.U32("admin_id"), r.Bool("approve")
+			return checked(r, func() (svcmsg.Msg, error) {
+				return fields(s.ApproveRegForm(id, by, approve, r.Text("deny_reason")))
+			})
+		}},
+	})
 }

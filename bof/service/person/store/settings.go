@@ -11,7 +11,8 @@ package store
 //	'x' id -> extra (JSON, BBS-only): the angel, bought mailboxes and
 //	          chess records; synced
 //
-// An account gets them from .PASSWDS the first time they change.
+// The settings are what counts; the record of the BBS ('l') has a copy. The
+// extra comes from the record until it changes.
 
 import (
 	"encoding/json"
