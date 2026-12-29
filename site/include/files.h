@@ -11,8 +11,8 @@
  * calls some of them directly while it moves onto that API.
  */
 
-#ifndef INCLUDE_BOF_FILES_H
-#define INCLUDE_BOF_FILES_H
+#ifndef SITE_INCLUDE_FILES_H
+#define SITE_INCLUDE_FILES_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -227,4 +227,4 @@ void bof_files_format_comment(char *buf, size_t szbuf, int type,
 }
 #endif
 
-#endif /* INCLUDE_BOF_FILES_H */
+#endif /* SITE_INCLUDE_FILES_H */

@@ -14,8 +14,8 @@
  * bof_files.h.
  */
 
-#ifndef INCLUDE_BOF_FS_H
-#define INCLUDE_BOF_FS_H
+#ifndef SITE_INCLUDE_FS_H
+#define SITE_INCLUDE_FS_H
 
 #include "bof.h"
 
@@ -116,4 +116,4 @@ bof_error_t bof_fs_list_archived_posts(
 }
 #endif
 
-#endif /* INCLUDE_BOF_FS_H */
+#endif /* SITE_INCLUDE_FS_H */
