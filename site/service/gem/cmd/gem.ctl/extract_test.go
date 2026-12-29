@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -44,7 +45,7 @@ func TestExtractBackup(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(out, "M.1.A")); err != nil || string(got) != "body of M.1.A" {
 		t.Errorf("M.1.A = %q, %v", got, err)
 	}
-	if fi, err := os.Stat(filepath.Join(out, ".DIR")); err != nil || fi.Size() != storage.HeaderSize {
+	if fi, err := os.Stat(filepath.Join(out, ".DIR")); err != nil || fi.Size() != fhdr.Size {
 		t.Errorf(".DIR: %v %v", fi, err)
 	}
 	if rc := extractBackup([]string{"-o", out, "Test", backup}); rc == 0 {

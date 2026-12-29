@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package cmailbox calls the C client of mailbox.svc (common/bbs/mailbox.c),
+// Package cmailbox calls the C client of mailbox.svc (bof/client/mailbox.c),
 // for tests that it speaks the protocol of the daemon. Texts are in the
 // memory and storage encodings of the BBS, as mbbsd has them.
 package cmailbox
@@ -9,7 +9,7 @@ package cmailbox
 /*
 #include <stdlib.h>
 #include "cmbbs.h"
-#include "common.h"
+#include "site_common.h"
 #include "mailbox_svc.h"
 */
 import "C"
@@ -37,13 +37,13 @@ func lastError() error { return errors.New(C.GoString(C.mailbox_last_error())) }
 func entry(e *C.mail_entry_t) Entry {
 	h := &e.header
 	return Entry{
-		File:      C.GoString(&h.filename[0]),
-		Owner:     C.GoString(&h.owner[0]),
-		Title:     C.GoString(&h.title[0]),
-		Date:      C.GoStringN(&h.date[0], 5),
-		Modified:  uint32(h.modified),
-		Money:     int32(h.money),
-		Filemode:  uint16(h.filemode),
+		File:      C.GoString(&h.bbs_post_file[0]),
+		Owner:     C.GoString(&h.creator_name[0]),
+		Title:     C.GoString(&h.name[0]),
+		Date:      C.GoStringN(&h.bbs_date[0], 5),
+		Modified:  uint32(h.updated_at),
+		Money:     int32(h.bbs_money),
+		Filemode:  uint16(h.bbs_modes),
 		ID:        uint64(e.id),
 		Bytes:     uint64(e.bytes),
 		Published: int64(e.published),
@@ -60,15 +60,15 @@ func SetSocket(path string) {
 	C.mailbox_set_socket(C.CString(path)) // kept by the client
 }
 
-func header(owner, title string, mode uint16, money int32) *C.fileheader_t {
-	var h C.fileheader_t
+func header(owner, title string, mode uint16, money int32) *C.bof_post_t {
+	var h C.bof_post_t
 	co, ct := C.CString(owner), C.CString(title)
 	defer C.free(unsafe.Pointer(co))
 	defer C.free(unsafe.Pointer(ct))
-	C.strlcpy(&h.owner[0], co, C.size_t(len(h.owner)))
-	C.strlcpy(&h.title[0], ct, C.size_t(len(h.title)))
-	h.filemode = C.uint16_t(mode)
-	h.money = C.int32_t(money)
+	C.strlcpy(&h.creator_name[0], co, C.size_t(len(h.creator_name)))
+	C.strlcpy(&h.name[0], ct, C.size_t(len(h.name)))
+	h.bbs_modes = C.uint16_t(mode)
+	h.bbs_money = C.int32_t(money)
 	return &h
 }
 

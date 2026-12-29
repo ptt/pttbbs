@@ -6,28 +6,35 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"bof-site/cbbs"
 	"bof-site/big5uao"
+	"bof-site/cbbs"
+	"bof-site/fhdr"
+	"bof-site/term"
+	"bof/lib/flags"
+	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
 	"bof/service/gem/client"
 	"bof/service/gem/config"
 	"bof/service/gem/protocol"
 	"bof/service/gem/storage"
-	"bof-site/term"
-	"bof/lib/svcctl"
+	"bof/siteapi"
 )
 
 const usage = `Usage: gem.ctl [-socket path] <command> [args...]
@@ -101,7 +108,7 @@ to the encoding of the terminal when it differs: Big5 when the locale
   delete-root <root>
   verify [-fix]                      Check reference counts and totals
   pending                            Listings waiting to be freed
-  metrics                            Pebble's metrics (levels, compactions, caches)
+  status                             the commands done, Pebble's metrics (levels, compactions, caches)
   compact [index|contents]           Compact now (both by default), e.g. to give
                                      back the space of removed contents at once;
                                      rewrites them (the contents: long, much IO)
@@ -181,9 +188,9 @@ func splitEntry(s string) ([]string, string, error) {
 // term.TermIsBig5). Text is converted only when they differ (utf8ToTerm);
 // siteCodec writes it as the BBS has it.
 var (
-	storageBig5 = bbs.StorageIsBig5()
-	mbBig5      = bbs.MBIsBig5()
-	siteCodec   = storage.Codec{StorageUTF8: !storageBig5, MBUTF8: !mbBig5}
+	storageBig5 = cbbs.StorageIsBig5()
+	mbBig5      = cbbs.MBIsBig5()
+	siteCodec   = fhdr.Codec{StorageUTF8: !storageBig5, MBUTF8: !mbBig5}
 	termBig5    bool
 )
 
@@ -251,9 +258,10 @@ func homeRelative(bbsHome, target string) (string, error) {
 func main() { svcctl.Exit(run()) }
 
 func run() int {
+	siteapi.Legacy = fhdr.NewLegacy()
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 	socket := flag.String("socket", config.Socket(bbsHome), "UNIX socket of gem.svc")
 	encoding := flag.String("encoding", "auto", term.EncodingUsage)
@@ -295,21 +303,17 @@ func run() int {
 		if err := cl.Ping(); err != nil {
 			return fail(err)
 		}
-		fmt.Println("PONG")
+		fmt.Println("OK")
 
 	case "roots":
 		if !need(0) {
 			return 2
 		}
-		r, err := cl.Do("ROOTS")
+		m, err := cl.Call(protocol.CmdBBSGetGemAreas)
 		if err != nil {
 			return fail(err)
 		}
-		lines, err := r.Lines(int(r.Int(0)))
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
+		lines := m.Texts("bbs_gem_area")
 		sort.Strings(lines)
 		for _, l := range lines {
 			fmt.Println(l)
@@ -319,21 +323,22 @@ func run() int {
 		if !need(1) {
 			return 2
 		}
-		w, err := cl.Simple("STAT " + args[0])
+		m, err := cl.Call(protocol.CmdBBSStatGemArea, "bbs_gem_area", args[0])
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("files=%s dirs=%s links=%s missing=%s bytes=%s depth=%s nodes=%s\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6])
+		t := client.TotalsOf(m)
+		fmt.Printf("files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d nodes=%d\n", t.Files, t.Dirs, t.Links, t.Missing, t.Bytes, t.Depth, t.Nodes())
 
 	case "quota":
 		if !need(1) {
 			return 2
 		}
-		w, err := cl.Simple("QUOTA " + args[0])
+		m, err := cl.Call(protocol.CmdBBSGetGemQuota, "bbs_gem_area", args[0])
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("nodes=%s dirs=%s bytes=%s width=%s depth=%s copy=%s\n", w[0], w[1], w[2], w[3], w[4], w[5])
+		fmt.Printf("nodes=%d dirs=%d bytes=%d width=%d depth=%d copy=%d\n", m.Int("nodes"), m.Int("dirs"), m.Int("bytes"), m.Int("width"), m.Int("depth"), m.Int("copy"))
 
 	case "ls":
 		if !nargs(1, 2) {
@@ -351,8 +356,8 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		// gem.svc shows a link to an allowed file as that file; only ENTRY
-		// tells, so ask while some links below are not found yet.
+		// gem.svc shows a link to an allowed file as that file; only
+		// BBS_GET_GEM tells, so ask while some links below are not found yet.
 		found := uint64(0)
 		for i, r := range l.Records {
 			kind := r.Kind.String()
@@ -360,11 +365,11 @@ func run() int {
 			if r.Kind == storage.KindDir {
 				size = fmt.Sprintf("%d/%d", r.Nodes, r.Bytes)
 			}
-			flags := ""
-			if m := r.Meta.Filemode; m&storage.FileHide != 0 {
-				flags += "H"
-			} else if m&storage.FileBM != 0 {
-				flags += "B"
+			marks := ""
+			if m := r.Meta.Filemode; m&flags.BBSGemHidden != 0 {
+				marks += "H"
+			} else if m&flags.BBSGemModeratorOnly != 0 {
+				marks += "B"
 			}
 			target := ""
 			if r.Kind == storage.KindLink || r.Kind == storage.KindMissing ||
@@ -377,7 +382,7 @@ func run() int {
 					}
 				}
 			}
-			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Meta.Name, flags, size, utf8ToTerm(r.Meta.Owner), title(&r.Meta), target)
+			fmt.Printf("%5d %-7s %-20s %-2s %12s %-12s %s%s\n", i, kind, r.Meta.Name, marks, size, utf8ToTerm(r.Meta.Owner), title(&r.Meta), target)
 		}
 		t := l.Totals
 		fmt.Printf("total: %d entries; below: files=%d dirs=%d links=%d missing=%d bytes=%d depth=%d\n",
@@ -391,15 +396,11 @@ func run() int {
 		if len(args) > 1 {
 			path = args[1]
 		}
-		r, err := cl.Do(fmt.Sprintf("RENDER %s %s", args[0], path))
+		b, err := cl.Content(protocol.CmdBBSRenderGems, "bbs_gem_area", args[0], "bbs_path", path)
 		if err != nil {
 			return fail(err)
 		}
-		_, err = io.CopyN(os.Stdout, r.R, r.Int(0))
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
+		os.Stdout.Write(b)
 
 	case "cat":
 		if !need(2) {
@@ -427,27 +428,20 @@ func run() int {
 		}
 		failed := false
 		for _, b := range fs.Args() {
-			line := "IMPORT " + b
-			if *replace {
-				line += " replace"
-			}
-			if *attach {
-				line += " attach"
-			}
+			from := ""
 			if *dir != "" {
-				abs, err := filepath.Abs(*dir)
-				if err != nil {
+				var err error
+				if from, err = filepath.Abs(*dir); err != nil {
 					return fail(err)
 				}
-				line += " " + abs
 			}
-			w, err := cl.Simple(line)
+			m, err := importArea(b, from, *replace, *attach)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %v\n", b, err)
 				failed = true
 				continue
 			}
-			fmt.Printf("%s: %s (%sms)\n", b, strings.Join(w[1:], " "), w[0])
+			fmt.Printf("%s: %s (%sms)\n", b, m.Text("text"), m.Text("ms"))
 		}
 		if failed {
 			return 1
@@ -492,11 +486,11 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		w, err := cl.Simple("EXPORT " + args[0] + " " + abs)
+		m, err := cl.Call(protocol.CmdBBSExportGemArea, "bbs_gem_area", args[0], "dir", abs)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Println(strings.Join(w, " "))
+		fmt.Println(m.Text("text"))
 
 	case "mkdir":
 		if !need(3) {
@@ -570,15 +564,15 @@ func run() int {
 			m.Name = *newName
 			mp = &m
 		}
-		verb := "COPY"
+		do := cl.Copy
 		if cmd == "mv" {
-			verb = "MOVE"
+			do = cl.Move
 		}
 		to, err := storage.SplitPath(a[3])
 		if err != nil {
 			return fail(err)
 		}
-		rec, at, err := cl.CopyOrMove(verb, src, a[2], to, -1, mp)
+		rec, at, err := do(src, a[2], to, -1, mp)
 		if err != nil {
 			return fail(err)
 		}
@@ -597,11 +591,9 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		r, err := cl.Do(fmt.Sprintf("SET_LINK %s %s -1 %s %s", args[0], protocol.Path(path), name, target))
-		if err != nil {
+		if _, err := cl.Call(protocol.CmdBBSSetGemLink, append(client.Of(args[0], path, -1, name, ""), "bbs_target", target)...); err != nil {
 			return fail(err)
 		}
-		r.Close()
 
 	case "title":
 		// Only the title shown changes (rename changes the name).
@@ -649,7 +641,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		if _, err := cl.Simple(fmt.Sprintf("REMOVE %s %s -1 %s", args[0], protocol.Path(path), name)); err != nil {
+		if _, err := cl.Call(protocol.CmdBBSRemoveGem, client.Of(args[0], path, -1, name, "")...); err != nil {
 			return fail(err)
 		}
 
@@ -665,61 +657,43 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		w, err := cl.Simple(fmt.Sprintf("DELETE %s %s -1 %s %s", fs.Arg(0), protocol.Path(path), name, *by))
+		m, err := cl.Call(protocol.CmdBBSDeleteGem, append(client.Of(fs.Arg(0), path, -1, name, ""), "bbs_deleted_by", *by)...)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("in the trash as %s\n", w[0])
+		fmt.Printf("in the trash as %s\n", m.Text("bbs_gem_file"))
 
 	case "trash":
 		if !need(1) {
 			return 2
 		}
-		r, err := cl.Do("TRASH " + args[0])
+		m, err := cl.Call(protocol.CmdBBSGetDeletedGems, "bbs_gem_area", args[0])
 		if err != nil {
 			return fail(err)
 		}
-		lines, err := r.Lines(int(r.Int(0)))
-		r.Close()
+		ds, err := wire.List[protocol.Deleted](m, "bbs_gem_file")
 		if err != nil {
 			return fail(err)
 		}
-		for _, l := range lines {
-			// <name> <kind> <at> <by> <index> <name it had> <path>\t<title>
-			head, title, _ := strings.Cut(l, "\t")
-			f := strings.Fields(head)
-			if len(f) != 7 {
-				fmt.Println(utf8ToTerm(l))
-				continue
-			}
-			var at int64
-			fmt.Sscan(f[2], &at)
-			from := f[6] + "/" + f[5]
-			if f[6] == "." {
-				from = f[5]
-			}
-			fmt.Printf("%-22s %-5s %s %-12s #%-4s %-24s %s\n", f[0], f[1],
-				time.Unix(at, 0).Format("2006-01-02 15:04"), f[3], f[4], from, utf8ToTerm(title))
+		for _, d := range ds {
+			fmt.Printf("%-22s %-5s %s %-12s #%-4d %-24s %s\n", d.Name, d.Kind,
+				time.Unix(d.DeletedAt, 0).Format("2006-01-02 15:04"), cmp.Or(d.By, "-"), d.Index,
+				path.Join(d.Path, d.OldName), utf8ToTerm(d.Title))
 		}
 
 	case "restore":
 		if !need(2) {
 			return 2
 		}
-		r, err := cl.Do("RESTORE " + args[0] + " " + args[1])
+		m, err := cl.Call(protocol.CmdBBSRestoreGem, "bbs_gem_area", args[0], "bbs_gem_file", args[1])
 		if err != nil {
 			return fail(err)
 		}
-		lines, err := r.Lines(1)
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Printf("restored to %s/%s (#%d)\n", lines[0], r.Words[1], r.Int(0))
+		fmt.Printf("restored to %s/%s (#%d)\n", cmp.Or(m.Text("bbs_path"), "."), m.Text("bbs_gem_file"), m.Int("bbs_index"))
 
 	case "purge":
 		if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
-			if _, err := cl.Simple("PURGE " + args[0] + " " + args[1]); err != nil {
+			if _, err := cl.Call(protocol.CmdBBSPurgeGem, "bbs_gem_area", args[0], "bbs_gem_file", args[1]); err != nil {
 				return fail(err)
 			}
 			fmt.Println("purged 1")
@@ -733,11 +707,11 @@ func run() int {
 			flag.Usage()
 			return 2
 		}
-		w, err := cl.Simple(fmt.Sprintf("PURGE %d", *days))
+		m, err := cl.Call(protocol.CmdBBSPurgeOldGems, "days", *days)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("purged %s\n", w[0])
+		fmt.Printf("purged %d\n", m.Int("count"))
 
 	case "prune-missing":
 		fs := flag.NewFlagSet("prune-missing", flag.ExitOnError)
@@ -750,19 +724,11 @@ func run() int {
 		}
 		total := 0
 		for _, root := range roots {
-			line := fmt.Sprintf("PRUNE_MISSING %s %s", root, *by)
-			if *dry {
-				line += " dry"
-			}
-			r, err := cl.Do(line)
+			m, err := cl.Call(protocol.CmdBBSPruneMissingGems, "bbs_gem_area", root, "bbs_deleted_by", *by, "dry", *dry)
 			if err != nil {
 				return fail(err)
 			}
-			refs, err := r.Lines(int(r.Int(0)))
-			r.Close()
-			if err != nil {
-				return fail(err)
-			}
+			refs := m.Texts("entry")
 			for _, ref := range refs {
 				fmt.Println("  " + toTerm([]byte(ref)))
 			}
@@ -782,17 +748,17 @@ func run() int {
 			flag.Usage()
 			return 2
 		}
-		w, err := cl.Simple(fmt.Sprintf("EXPIRE %s %s %d", fs.Arg(0), fs.Arg(1), *days))
+		m, err := cl.Call(protocol.CmdBBSExpireGems, "bbs_gem_area", fs.Arg(0), "bbs_path", fs.Arg(1), "days", *days)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("expired %s\n", w[0])
+		fmt.Printf("expired %d\n", m.Int("count"))
 
 	case "rename-root":
 		if !need(2) {
 			return 2
 		}
-		if _, err := cl.Simple("RENAME_ROOT " + args[0] + " " + args[1]); err != nil {
+		if _, err := cl.Call(protocol.CmdBBSRenameGemArea, "bbs_gem_area", args[0], "new_gem_area", args[1]); err != nil {
 			return fail(err)
 		}
 
@@ -813,8 +779,7 @@ func run() int {
 		if args[0] == "-all" {
 			return lockAll(by, strings.Join(args[1:], " "))
 		}
-		line := strings.TrimRight("LOCK_ROOT "+args[0]+" "+by+" "+strings.Join(args[1:], " "), " ")
-		if _, err := cl.Simple(line); err != nil {
+		if err := lock(args[0], by, strings.Join(args[1:], " ")); err != nil {
 			return fail(err)
 		}
 		fmt.Printf("%s locked: only reads until 'gem.ctl unlock %s'.\n", args[0], args[0])
@@ -829,11 +794,11 @@ func run() int {
 		if args[0] == "-all" {
 			return unlockAll()
 		}
-		w, err := cl.Simple("UNLOCK_ROOT " + args[0])
+		m, err := cl.Call(protocol.CmdBBSUnlockGemArea, "bbs_gem_area", args[0])
 		if err != nil {
 			return fail(err)
 		}
-		if len(w) > 0 && w[0] == "1" {
+		if m.Int("unlocked") == 1 {
 			fmt.Printf("%s unlocked.\n", args[0])
 		} else {
 			fmt.Printf("%s was not locked.\n", args[0])
@@ -843,30 +808,19 @@ func run() int {
 		if !need(0) {
 			return 2
 		}
-		r, err := cl.Do("LOCKS")
+		ls, err := locks()
 		if err != nil {
 			return fail(err)
 		}
-		lines, err := r.Lines(int(r.Int(0)))
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
-		for _, l := range lines {
-			head, reason, _ := strings.Cut(l, "\t")
-			f := strings.Fields(head)
-			if len(f) < 3 {
-				continue
-			}
-			at, _ := strconv.ParseInt(f[2], 10, 64)
-			fmt.Printf("%-24s %-12s %s  %s\n", f[0], f[1], time.Unix(at, 0).Format("2006-01-02 15:04"), reason)
+		for _, l := range ls {
+			fmt.Printf("%-24s %-12s %s  %s\n", l.Area, l.By, time.Unix(l.At, 0).Format("2006-01-02 15:04"), l.Reason)
 		}
 
 	case "delete-root":
 		if !need(1) {
 			return 2
 		}
-		if _, err := cl.Simple("DELETE_ROOT " + args[0]); err != nil {
+		if _, err := cl.Call(protocol.CmdBBSDeleteGemArea, "bbs_gem_area", args[0]); err != nil {
 			return fail(err)
 		}
 
@@ -874,20 +828,13 @@ func run() int {
 		if !need(1) {
 			return 2
 		}
-		r, err := cl.Do("INDEX " + args[0])
+		b, err := cl.Content(protocol.CmdBBSGetGemIndex, "bbs_gem_area", args[0])
 		if err != nil {
 			return fail(err)
 		}
-		text := make([]byte, r.Int(0))
-		_, err = io.ReadFull(r.R, text)
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
-		os.Stdout.WriteString(toTerm(text))
+		os.Stdout.WriteString(toTerm(b))
 
 	case "verify":
-		line := "VERIFY"
 		if !nargs(0, 1) {
 			return 2
 		}
@@ -896,58 +843,51 @@ func run() int {
 				fmt.Fprintf(os.Stderr, "gem.ctl verify: unknown %q (only -fix)\n", args[0])
 				return 2
 			}
-			line += " fix"
 		}
-		r, err := cl.Do(line)
+		m, err := cl.Call(protocol.CmdVerify, "fix", len(args) > 0)
 		if err != nil {
 			return fail(err)
 		}
-		problems, err := r.Lines(int(r.Int(6)))
-		r.Close()
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Printf("listings=%d blobs=%d entries=%d stored_bytes=%d pending=%d\n", r.Int(1), r.Int(2), r.Int(3), r.Int(4), r.Int(5))
-		for _, p := range problems {
+		fmt.Printf("listings=%d blobs=%d entries=%d stored_bytes=%d pending=%d\n", m.Int("listings"), m.Int("blobs"),
+			m.Int("entries"), m.Int("stored_bytes"), m.Int("pending"))
+		for _, p := range m.Texts("problem") {
 			fmt.Println("  " + p)
 		}
-		if r.Int(0) != 1 {
+		if m.Int("ok") != 1 {
 			fmt.Println("PROBLEMS FOUND")
 			return 1
 		}
 		fmt.Println("OK")
 
-	case "metrics":
+	case "status", "metrics":
 		if !need(0) {
 			return 2
 		}
-		r, err := cl.Do("METRICS")
+		text, err := svcrpc.Status(cl.Socket)
 		if err != nil {
 			return fail(err)
 		}
-		io.CopyN(os.Stdout, r.R, r.Int(0))
-		r.Close()
+		fmt.Print(text)
 
 	case "stats":
 		if !need(0) {
 			return 2
 		}
-		r, err := cl.Do("STATS")
+		m, err := cl.Call(protocol.CmdStats)
 		if err != nil {
 			return fail(err)
 		}
-		io.CopyN(os.Stdout, r.R, r.Int(0))
-		r.Close()
+		fmt.Print(m.Text("text"))
 
 	case "pending":
 		if !need(0) {
 			return 2
 		}
-		w, err := cl.Simple("PENDING")
+		m, err := cl.Call(protocol.CmdPending)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Println(w[0])
+		fmt.Println(m.Text("count"))
 
 	case "daily-backup":
 		return dailyBackup(bbsHome, args)
@@ -959,15 +899,15 @@ func run() int {
 		if !nargs(0, 1) {
 			return 2
 		}
-		line := "COMPACT"
+		which := ""
 		if len(args) > 0 {
-			line += " " + strings.TrimPrefix(args[0], "-")
+			which = strings.TrimPrefix(args[0], "-")
 		}
-		w, err := cl.Simple(line)
+		m, err := cl.Call(protocol.CmdCompact, "which", which)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("compacted in %ss\n", w[0])
+		fmt.Printf("compacted in %ss\n", m.Text("seconds"))
 
 	case "dedupe-dirs":
 		return dedupeDirs(args)
@@ -1023,18 +963,14 @@ func run() int {
 		fmt.Println("OK")
 
 	case "backup":
-		line := "BACKUP"
 		if !nargs(0, 1) {
 			return 2
 		}
-		if len(args) > 0 {
-			line += " " + args[0]
-		}
-		w, err := cl.Simple(line)
+		dir, err := cl.Call(protocol.CmdBackup, "name", strings.Join(args, ""))
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Println(strings.Join(w, " "))
+		fmt.Println(dir.Text("path"))
 
 	default:
 		flag.Usage()
@@ -1141,7 +1077,7 @@ func groupBoards(bbsHome string, paths []string) []importJob {
 // hasRecords tells whether the .DIR of dir lists anything.
 func hasRecords(dir string) bool {
 	fi, err := os.Stat(filepath.Join(dir, ".DIR"))
-	return err == nil && fi.Size() >= storage.HeaderSize
+	return err == nil && fi.Size() >= fhdr.Size
 }
 
 // brdNames returns the names of the boards in .BRD by their lower case.
@@ -1164,20 +1100,33 @@ func brdNames(bbsHome string) map[string]string {
 	return names
 }
 
-// lockAll locks every area, one LOCK_ROOT each: the gem.svc of before an
-// upgrade has no command for all.
+func locks() ([]protocol.Lock, error) {
+	m, err := cl.Call(protocol.CmdBBSGemAreaLocks)
+	if err != nil {
+		return nil, err
+	}
+	return wire.List[protocol.Lock](m, "bbs_gem_area")
+}
+
+func lock(area, by, reason string) error {
+	_, err := cl.Call(protocol.CmdBBSLockGemArea, "bbs_gem_area", area, "locked_by", by, "reason", strings.TrimSpace(reason))
+	return err
+}
+
+// importArea asks gem.svc to import area, from dir (absolute) if not "".
+func importArea(area, dir string, replace, attach bool) (svcmsg.Msg, error) {
+	return cl.Call(protocol.CmdBBSImportGemArea, "bbs_gem_area", area, "dir", dir, "replace", replace, "attach", attach)
+}
+
+// lockAll locks every area.
 func lockAll(by, reason string) int {
-	r, err := cl.Do("ROOTS")
+	m, err := cl.Call(protocol.CmdBBSGetGemAreas)
 	if err != nil {
 		return fail(err)
 	}
-	roots, err := r.Lines(int(r.Int(0)))
-	r.Close()
-	if err != nil {
-		return fail(err)
-	}
+	roots := m.Texts("bbs_gem_area")
 	for i, root := range roots {
-		if _, err := cl.Simple(strings.TrimRight("LOCK_ROOT "+root+" "+by+" "+reason, " ")); err != nil {
+		if err := lock(root, by, reason); err != nil {
 			return fail(fmt.Errorf("%s: %w (%d of %d locked; gem.ctl unlock -all)", root, err, i, len(roots)))
 		}
 	}
@@ -1187,22 +1136,16 @@ func lockAll(by, reason string) int {
 
 // unlockAll unlocks every area locked.
 func unlockAll() int {
-	r, err := cl.Do("LOCKS")
+	ls, err := locks()
 	if err != nil {
 		return fail(err)
 	}
-	lines, err := r.Lines(int(r.Int(0)))
-	r.Close()
-	if err != nil {
-		return fail(err)
-	}
-	for _, l := range lines {
-		root, _, _ := strings.Cut(l, " ")
-		if _, err := cl.Simple("UNLOCK_ROOT " + root); err != nil {
-			return fail(fmt.Errorf("%s: %w", root, err))
+	for _, l := range ls {
+		if _, err := cl.Call(protocol.CmdBBSUnlockGemArea, "bbs_gem_area", l.Area); err != nil {
+			return fail(fmt.Errorf("%s: %w", l.Area, err))
 		}
 	}
-	fmt.Printf("%d areas unlocked.\n", len(lines))
+	fmt.Printf("%d areas unlocked.\n", len(ls))
 	return 0
 }
 
@@ -1211,32 +1154,27 @@ func isDir(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// resolveLinks runs RESOLVE_LINKS (oldHomes: none for gem.svc's default)
+// resolveLinks runs BBS_RESOLVE_GEM_LINKS (oldHomes: none for gem.svc's default)
 // and prints what it did.
 func resolveLinks(oldHomes []string) int {
-	line := "RESOLVE_LINKS"
+	var olds []string
 	for _, h := range oldHomes {
 		abs, err := filepath.Abs(h)
 		if err != nil {
 			return fail(err)
 		}
-		line += " " + abs
+		olds = append(olds, abs)
 	}
-	r, err := cl.Do(line)
+	m, err := cl.Call(protocol.CmdBBSResolveGemLinks, "old_home", olds)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resolve-links: %v\n", err)
 		return 1
 	}
-	problems, err := r.Lines(int(r.Int(5)))
-	r.Close()
-	if err != nil {
-		return fail(err)
-	}
-	for _, p := range problems {
+	for _, p := range m.Texts("problem") {
 		fmt.Println("  " + toTerm([]byte(p)))
 	}
 	fmt.Printf("links resolved: dirs=%d files=%d indexes=%d broken=%d loops=%d (now missing)\n",
-		r.Int(0), r.Int(1), r.Int(2), r.Int(3), r.Int(4))
+		m.Int("dirs"), m.Int("files"), m.Int("indexes"), m.Int("broken"), m.Int("loops"))
 	return 0
 }
 
@@ -1289,27 +1227,20 @@ func importAll(bbsHome string, jobs int, replace, users bool) int {
 			defer wg.Done()
 			for j := range ch {
 				b := j.root
-				line := "IMPORT " + b
-				if replace {
-					line += " replace"
-				}
-				if j.dir != "" {
-					line += " " + j.dir
-				}
-				w, err := cl.Simple(line)
+				m, err := importArea(b, j.dir, replace, false)
 				n := done.Add(1)
 				outMu.Lock()
 				var ce *client.Error
 				imported := false
 				switch {
-				case errors.As(err, &ce) && ce.Code() == storage.ErrRootExists.Code:
+				case errors.As(err, &ce) && ce.Name == storage.ErrRootExists.Code:
 					skipped.Add(1)
 				case err != nil:
 					failed.Add(1)
 					fmt.Printf("[%d/%d] %s: %v\n", n, len(work), b, err)
 				default:
 					imported = true
-					fmt.Printf("[%d/%d] %s: %s (%sms)\n", n, len(work), b, strings.Join(w[1:], " "), w[0])
+					fmt.Printf("[%d/%d] %s: %s (%sms)\n", n, len(work), b, m.Text("text"), m.Text("ms"))
 				}
 				outMu.Unlock()
 				// The other directories of the board, as directories of its
@@ -1318,13 +1249,13 @@ func importAll(bbsHome string, jobs int, replace, users bool) int {
 					if !imported {
 						break
 					}
-					w, err := cl.Simple("IMPORT " + b + " attach " + old)
+					m, err := importArea(b, old, false, true)
 					outMu.Lock()
 					if err != nil {
 						failed.Add(1)
 						fmt.Printf("    %s: attach %s: %v\n", b, old, err)
 					} else {
-						fmt.Printf("    %s: attached %s: %s\n", b, old, strings.Join(w[1:], " "))
+						fmt.Printf("    %s: attached %s: %s\n", b, old, m.Text("text"))
 					}
 					outMu.Unlock()
 				}

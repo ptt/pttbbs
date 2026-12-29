@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package daemon
+package daemontest
 
 import (
 	"bytes"
-	"fmt"
-	"io"
 	"strings"
 	"testing"
 
 	"bof-site/fhdr"
+	"bof-site/service/gem/legacy"
+	"bof/lib/flags"
 	"bof/service/gem/storage"
 )
 
@@ -43,26 +43,22 @@ func TestEncodingProtocol(t *testing.T) {
 	if err != nil || rec.Meta.Title != long {
 		t.Fatalf("entry %q %v", rec.Meta.Title, err)
 	}
-	c0 := storage.Codec{}
+	c0 := fhdr.Codec{}
 	cut, _ := c0.EscapeText(c0.EncodeText(long, fhdr.TitleLen-1))
 	m = rec.Meta
-	m.Title, m.Filemode = cut, storage.FileHide
+	m.Title, m.Filemode = cut, flags.BBSGemHidden
 	if _, err := c.SetHeader("Test", nil, -1, name, m); err != nil {
 		t.Fatal(err)
 	}
-	if e, _, _ := st.Stat("board:Test", nil, -1, name); e.Meta.Title != long || e.Meta.Filemode != storage.FileHide {
+	if e, _, _ := st.Stat("board:Test", nil, -1, name); e.Meta.Title != long || e.Meta.Filemode != flags.BBSGemHidden {
 		t.Fatalf("kept %q %x", e.Meta.Title, e.Meta.Filemode)
 	}
 
 	// RENDER: the .DIR from the fields, in Big5.
-	r, err := c.Do("RENDER Test .")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := io.ReadAll(io.LimitReader(r.R, r.Int(0)))
-	r.Close()
+	r, err := c.Call("BBS_RENDER_GEMS", "bbs_gem_area", "Test")
+	dir, _ := r.Get("content")
 	e, _, _ := st.Stat("board:Test", nil, -1, name)
-	h := e.Meta.Header(c0)
+	h := legacy.Header(&e.Meta, c0)
 	if err != nil || !bytes.Equal(dir, h[:]) {
 		t.Fatalf(".DIR %q %v\nwant %q", dir, err, h[:])
 	}
@@ -82,7 +78,7 @@ func TestEncodingProtocol(t *testing.T) {
 	if _, _, err := c.Add("file", "Test", nil, -1, meta("", "\xbc\xd0"), []byte("x")); code(err) != storage.ErrEncoding.Code {
 		t.Fatalf("Big5 title: %v", err)
 	}
-	if _, err := c.Simple(fmt.Sprintf("PUT Test . -1 %s 2", name), []byte("\xa4\xa4")); code(err) != storage.ErrEncoding.Code {
+	if _, err := c.Call("BBS_SET_GEM_CONTENT", "bbs_gem_area", "Test", "bbs_gem_file", name, "content", "\xa4\xa4"); code(err) != storage.ErrEncoding.Code {
 		t.Fatalf("Big5 put: %v", err)
 	}
 	if data, _ := c.Get("Test", nil, -1, name); !bytes.Equal(data, body) {

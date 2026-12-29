@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -113,7 +114,7 @@ func TestUTF8Texts(t *testing.T) {
 		t.Errorf("index entry %q %q", m.Title, m.Owner)
 	}
 	post := hdr("M.1.A", "\xbc\xd0\xc3D") // Big5
-	if d := digestItemMeta(&post, "M.1.A", storage.Codec{}); d.Title != "◇ 標題" {
+	if d := digestItemMeta(&post, "M.1.A", fhdr.Codec{}); d.Title != "◇ 標題" {
 		t.Errorf("digest item %q", d.Title)
 	}
 	if d := digestDirMeta(time.Now()); d.Title != "◆ [文摘]" {

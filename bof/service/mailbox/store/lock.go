@@ -27,9 +27,9 @@ var ErrLocked = &Error{Code: "bbs_mailbox_locked"}
 
 // Lock is a locked mailbox (or AllMailboxes).
 type Lock struct {
-	Mailbox string
-	Since   int64
-	Reason  string
+	Mailbox string `json:"bbs_mailbox"`
+	Since   int64  `json:"locked_at"`
+	Reason  string `json:"reason"`
 }
 
 type lockSet struct {

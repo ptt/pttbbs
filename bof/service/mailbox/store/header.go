@@ -8,23 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"bof-site/fhdr"
+	"bof/siteapi"
 )
 
-// HeaderSize is sizeof(fileheader_t).
-const HeaderSize = fhdr.Size
-
-// Header is a fileheader_t as in .DIR and on the wire, in the memory
-// encoding.
-type Header = fhdr.Header
-
-// Filemode bits of mails.
-const (
-	FileRead    = fhdr.FileRead
-	FileMarked  = fhdr.FileMarked
-	FileReplied = fhdr.FileReplied
-	FileMulti   = fhdr.FileMulti
-)
+// MaxFilenameLen is what the records of the BBS have room for.
+const MaxFilenameLen = 21
 
 func cstr(b []byte) []byte {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
@@ -35,7 +23,7 @@ func cstr(b []byte) []byte {
 
 // ValidMailbox tells whether name is a BBS userid (is_validuserid()).
 func ValidMailbox(name string) bool {
-	if len(name) < 2 || len(name) > fhdr.IDLen || !isAlpha(name[0]) {
+	if len(name) < 2 || len(name) > siteapi.SiteLimits.ActorNameMaxLength || !isAlpha(name[0]) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {
@@ -50,7 +38,7 @@ func isAlpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' 
 
 // ValidFilename tells whether name may name a mail file in a home.
 func ValidFilename(name string) bool {
-	if name == "" || len(name) >= fhdr.FilenameLen || name[0] == '.' {
+	if name == "" || len(name) > MaxFilenameLen || name[0] == '.' {
 		return false
 	}
 	for i := 0; i < len(name); i++ {

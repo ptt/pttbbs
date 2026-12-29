@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+// SPDX-License-Identifier: MIT
+
+package protocol
+
+// Commands of gem.svc. Clients in C have them as strings, which
+// bof/check_commands.py checks against these.
+const (
+	CmdBBSGetGemAreas      = "BBS_GET_GEM_AREAS"
+	CmdBBSStatGemArea      = "BBS_STAT_GEM_AREA"
+	CmdBBSGetGemQuota      = "BBS_GET_GEM_QUOTA"
+	CmdBBSGetGems          = "BBS_GET_GEMS"
+	CmdBBSGetGem           = "BBS_GET_GEM"
+	CmdBBSGetGemContent    = "BBS_GET_GEM_CONTENT"
+	CmdBBSGetCachedGem     = "BBS_GET_CACHED_GEM"
+	CmdBBSCreateGem        = "BBS_CREATE_GEM"
+	CmdBBSCopyGem          = "BBS_COPY_GEM"
+	CmdBBSMoveGem          = "BBS_MOVE_GEM"
+	CmdBBSImportGemArea    = "BBS_IMPORT_GEM_AREA"
+	CmdBBSImportDigest     = "BBS_IMPORT_DIGEST"
+	CmdBBSPruneMissingGems = "BBS_PRUNE_MISSING_GEMS"
+	CmdBBSResolveGemLinks  = "BBS_RESOLVE_GEM_LINKS"
+	CmdVerify              = "VERIFY"
+	CmdApplyPatch          = "APPLY_PATCH"
+	CmdDedupe              = "DEDUPE"
+	CmdBBSSetGemLink       = "BBS_SET_GEM_LINK"
+	CmdBBSEditGem          = "BBS_EDIT_GEM"
+	CmdBBSSetGemContent    = "BBS_SET_GEM_CONTENT"
+	CmdBBSRemoveGem        = "BBS_REMOVE_GEM"
+	CmdBBSReorderGem       = "BBS_REORDER_GEM"
+	CmdBBSCreateGemArea    = "BBS_CREATE_GEM_AREA"
+	CmdBBSDeleteGemArea    = "BBS_DELETE_GEM_AREA"
+	CmdBBSRenameGemArea    = "BBS_RENAME_GEM_AREA"
+	CmdBBSLockGemArea      = "BBS_LOCK_GEM_AREA"
+	CmdBBSUnlockGemArea    = "BBS_UNLOCK_GEM_AREA"
+	CmdBBSGemAreaLocks     = "BBS_GEM_AREA_LOCKS"
+	CmdBBSExportGemArea    = "BBS_EXPORT_GEM_AREA"
+	CmdBBSDeleteGem        = "BBS_DELETE_GEM"
+	CmdBBSGetDeletedGems   = "BBS_GET_DELETED_GEMS"
+	CmdBBSGetDeletedGem    = "BBS_GET_DELETED_GEM"
+	CmdBBSRestoreGem       = "BBS_RESTORE_GEM"
+	CmdBBSPurgeGem         = "BBS_PURGE_GEM"
+	CmdBBSPurgeOldGems     = "BBS_PURGE_OLD_GEMS"
+	CmdBBSExpireGems       = "BBS_EXPIRE_GEMS"
+	CmdBBSRenderGems       = "BBS_RENDER_GEMS"
+	CmdBBSGetGemIndex      = "BBS_GET_GEM_INDEX"
+	CmdStats               = "STATS"
+	CmdPending             = "PENDING"
+	CmdCompact             = "COMPACT"
+	CmdBackup              = "BACKUP"
+)

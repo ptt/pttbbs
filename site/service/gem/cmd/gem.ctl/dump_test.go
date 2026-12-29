@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -59,7 +60,7 @@ func TestDump(t *testing.T) {
 	if d := got[0]; d.Kind != "dir" || d.Name != "D1" || d.Totals == nil || d.Totals.Files != 1 || len(d.Path) != 0 {
 		t.Errorf("dir: %s", lines[0])
 	}
-	if d := got[1]; d.Kind != "file" || strings.Join(d.Path, "/") != "D1" || d.Title != "\u9580" || d.Size != 4 || d.Owner != "alice" || len(d.Header) != 2*storage.HeaderSize {
+	if d := got[1]; d.Kind != "file" || strings.Join(d.Path, "/") != "D1" || d.Title != "\u9580" || d.Size != 4 || d.Owner != "alice" || len(d.Header) != 2*fhdr.Size {
 		t.Errorf("file: %s", lines[1])
 	}
 	if d := got[2]; d.Root != "trash:board:Test" || d.Trash == nil || d.Trash.Name != "M.2.A" || d.Trash.By != "bob" {

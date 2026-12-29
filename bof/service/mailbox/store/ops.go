@@ -9,7 +9,8 @@ import (
 	"os"
 	"sort"
 
-	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/siteapi"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -45,8 +46,8 @@ type EditRequest struct {
 	Content  []byte
 }
 
-// Codec is the encodings of the BBS the store writes the cache in.
-func (s *Store) Codec() Codec { return s.opts.Codec }
+// Codec is of the files of the cache.
+func (s *Store) Codec() siteapi.Codec { return s.opts.Codec }
 
 func checkMailbox(mailbox string) error {
 	if !ValidMailbox(mailbox) {
@@ -67,7 +68,7 @@ func checkMail(mailbox, filename string) error {
 
 // stamp makes a new file in the cache, with a name no record (in a trash
 // too) has.
-func (s *Store) stamp(mailbox, lbox string) (string, Header, error) {
+func (s *Store) stamp(mailbox, lbox string) (path, file string, err error) {
 	var taken []string
 	defer func() {
 		for _, p := range taken {
@@ -75,22 +76,21 @@ func (s *Store) stamp(mailbox, lbox string) (string, Header, error) {
 		}
 	}()
 	for i := 0; i < 32; i++ {
-		var h Header
-		path, err := s.cache.Stamp(mailbox, &h)
+		file, path, err := s.cache.Stamp(mailbox)
 		if err != nil {
-			return "", h, err
+			return "", "", err
 		}
-		_, err = getCopy(s.db, fileKey(lbox, h.Filename()))
+		_, err = getCopy(s.db, fileKey(lbox, file))
 		if errors.Is(err, pebble.ErrNotFound) {
-			return path, h, nil
+			return path, file, nil
 		}
 		if err != nil {
 			os.Remove(path)
-			return "", h, err
+			return "", "", err
 		}
 		taken = append(taken, path)
 	}
-	return "", Header{}, errorf(ErrCreate, "no free file name in %s", mailbox)
+	return "", "", errorf(ErrCreate, "no free file name in %s", mailbox)
 }
 
 func (s *Store) noCache() error {
@@ -177,7 +177,7 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 	m := &Mail{
 		ID:      s.newID(c),
 		Mailbox: box,
-		File:    stamped.Filename(),
+		File:    stamped,
 
 		MailboxPublished: pub,
 		Owner:            req.Owner,
@@ -200,7 +200,7 @@ func (s *Store) Create(req CreateRequest) (*Mail, error) {
 		os.Remove(path)
 		return nil, errorf(ErrCreate, "%s: %v", box, err)
 	}
-	h := m.Header(s.opts.Codec)
+	h := m.Record()
 	if err := s.cache.Append(box, &h); err != nil {
 		s.logf("append %s %s to .DIR: %v", box, m.Filename(), err)
 	}
@@ -256,8 +256,8 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.Owner = s.keepCut(m.Owner, e.Owner, fhdr.OwnerLen-1)
-	m.Title = s.keepCut(m.Title, e.Title, fhdr.TitleLen-1)
+	m.Owner = s.keepCut(m.Owner, e.Owner, siteapi.SiteLimits.ActorNameMaxLength+1) // "." of who is not local
+	m.Title = s.keepCut(m.Title, e.Title, siteapi.SiteLimits.MaxPostTitleLength)
 	m.Money = e.Money
 	m.SetFilemode(e.Filemode)
 	c := s.newChange()
@@ -286,7 +286,7 @@ func (s *Store) Edit(mailbox, filename string, e EditRequest) (*Mail, error) {
 			s.counts.file(len(out))
 		}
 	}
-	h := m.Header(s.opts.Codec)
+	h := m.Record()
 	if err := s.cache.Replace(m.Mailbox, &h); err != nil {
 		s.logf("replace %s %s in .DIR: %v", m.Mailbox, m.Filename(), err)
 	}
@@ -364,7 +364,7 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 	if all {
 		s.writeDir(changed[0].Mailbox, ms)
 	} else {
-		h := last.Header(s.opts.Codec)
+		h := last.Record()
 		if err := s.cache.Replace(last.Mailbox, &h); err != nil {
 			s.logf("replace %s %s in .DIR: %v", last.Mailbox, last.Filename(), err)
 		}
@@ -377,9 +377,9 @@ func (s *Store) changeModes(mailbox, filename string, fn func(uint16) uint16) (i
 func (s *Store) MarkRead(mailbox, filename string, read bool) (int, error) {
 	n, _, err := s.changeModes(mailbox, filename, func(m uint16) uint16 {
 		if read {
-			return m | FileRead
+			return m | flags.PrivateMessageRead
 		}
-		return m &^ FileRead
+		return m &^ flags.PrivateMessageRead
 	})
 	return n, err
 }
@@ -395,9 +395,9 @@ func (s *Store) SetModes(mailbox, filename string, set, clr uint16) (*Mail, erro
 
 // writeDir writes .DIR with the mails ms (logging a failure).
 func (s *Store) writeDir(mailbox string, ms []*Mail) {
-	hs := make([]Header, len(ms))
+	hs := make([]Record, len(ms))
 	for i, m := range ms {
-		hs[i] = m.Header(s.opts.Codec)
+		hs[i] = m.Record()
 	}
 	if err := s.cache.WriteDir(mailbox, hs); err != nil {
 		s.logf("write .DIR of %s: %v", mailbox, err)

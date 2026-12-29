@@ -15,7 +15,9 @@ import (
 	"strings"
 	"sync"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
+	"bof/siteapi"
 )
 
 // RootDir is the man/ directory of the gem area root (as setapath(3) and
@@ -42,7 +44,7 @@ const IndexName = ".index"
 // record in a .DIR.
 const IndexEntryName = "S.index"
 
-// The title and owner (Big5; storage.Text) of the entry of the table of contents, in
+// The title and owner (Big5; Text) of the entry of the table of contents, in
 // place of what mandex wrote: "◎ 精華區目錄索引" without its size (which
 // changes with every change, and is not kept), and "自動更新" (updated
 // automatically) rather than "每天自動更新" (updated every day): it is made
@@ -71,8 +73,8 @@ func setIndexMeta(m *storage.Meta, taken map[string]bool) {
 		m.Name = IndexEntryName
 		taken[IndexEntryName] = true
 	}
-	m.Title = storage.Text(indexTitle)
-	m.Owner = storage.Text([]byte(indexOwner))
+	m.Title = Text(indexTitle)
+	m.Owner = Text([]byte(indexOwner))
 }
 
 // MaxDepth is how deep an import goes; deeper directories are imported
@@ -95,7 +97,7 @@ type ImportOptions struct {
 	// of the area of Root, which must exist, instead of making the area.
 	Attach *storage.Meta
 	// Codec reads .DIR and the files (the encodings of the BBS).
-	Codec storage.Codec
+	Codec siteapi.Codec
 	// Workers read the files of a directory in parallel (default 8).
 	Workers int
 	// Logf reports problems (files that cannot be read); may be nil.
@@ -107,6 +109,8 @@ type ImportOptions struct {
 
 // ErrStopped is returned by an import stopped by ImportOptions.Stop.
 var ErrStopped = errors.New("import stopped")
+
+var errNoCodec = errors.New("no Codec for the import")
 
 // ImportStats counts what an import found.
 type ImportStats struct {
@@ -148,6 +152,9 @@ func (im *importer) count(fn func(s *ImportStats)) {
 // ImportRoot imports a gem area from files into st, as the area of root.
 // The files are left as they are. Quotas do not apply.
 func ImportRoot(st *storage.Store, opts ImportOptions) (ImportStats, error) {
+	if opts.Codec == nil {
+		return ImportStats{}, errNoCodec
+	}
 	if !storage.ValidRoot(opts.Root) {
 		return ImportStats{}, fmt.Errorf("invalid root %q", opts.Root)
 	}
@@ -187,7 +194,7 @@ func ImportRoot(st *storage.Store, opts ImportOptions) (ImportStats, error) {
 }
 
 // readDIR returns the records of a .DIR (none when there is no .DIR).
-func readDIR(path string) ([]storage.Header, error) {
+func readDIR(path string) ([]fhdr.Header, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -195,9 +202,9 @@ func readDIR(path string) ([]storage.Header, error) {
 	if err != nil {
 		return nil, err
 	}
-	hs := make([]storage.Header, len(data)/storage.HeaderSize)
+	hs := make([]fhdr.Header, len(data)/fhdr.Size)
 	for i := range hs {
-		copy(hs[i][:], data[i*storage.HeaderSize:])
+		copy(hs[i][:], data[i*fhdr.Size:])
 	}
 	return hs, nil
 }
@@ -234,7 +241,7 @@ func (im *importer) importDir(dir string, depth int) (storage.ListingID, error) 
 	}
 	for i := range headers {
 		name := headers[i].Filename()
-		e := storage.Entry{Meta: storage.ImportMeta(&headers[i], im.opts.Codec), Kind: storage.KindMissing}
+		e := storage.Entry{Meta: ImportMeta(&headers[i], im.opts.Codec), Kind: storage.KindMissing}
 		// Records with no or bad names are kept as they are (missing), so
 		// that the .DIR comes back the same.
 		if !storage.ValidName(name) {

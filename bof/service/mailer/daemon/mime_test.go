@@ -7,15 +7,13 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
-
-	"bof-site/big5uao"
 )
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 func TestParseMail(t *testing.T) {
-	big5Subject := string(big5uao.Encode("中文標題"))
-	big5Body := string(big5uao.Encode("這是 Big5 內文\n"))
+	big5Subject := string(big5("中文標題"))
+	big5Body := string(big5("這是 Big5 內文\n"))
 
 	tests := []struct {
 		name      string
@@ -117,7 +115,7 @@ func TestParseMail(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			m := parseMail([]byte(tc.raw))
+			m := testMails.parseMail([]byte(tc.raw))
 			if m.Sender != tc.sender {
 				t.Errorf("sender = %q, want %q", m.Sender, tc.sender)
 			}
@@ -156,25 +154,17 @@ func TestCharsets(t *testing.T) {
 		want string
 	}{
 		{"gb2312", []byte{0xc4, 0xe3, 0xba, 0xc3}, "你好"},
-		{"Big5", big5uao.Encode("測試"), "測試"},
+		{"Big5", big5("測試"), "測試"},
 		{"utf_8*en", []byte("測試"), "測試"},
-		{"", big5uao.Encode("沒有字集"), "沒有字集"},
-		{"us-ascii", big5uao.Encode("亂標"), "亂標"},
+		{"", big5("沒有字集"), "沒有字集"},
+		{"us-ascii", big5("亂標"), "亂標"},
 		{"iso-8859-1", []byte{'c', 'a', 'f', 0xe9}, "café"},
 		{"x-unknown", []byte("plain"), "plain"},
 	}
 	for _, tc := range tests {
-		if got := charsetToUTF8(tc.cs, tc.in); got != tc.want {
+		if got := testMails.charsetToUTF8(tc.cs, tc.in); got != tc.want {
 			t.Errorf("charsetToUTF8(%q) = %q, want %q", tc.cs, got, tc.want)
 		}
-	}
-	c := codec{storageBig5: true, mbBig5: true}
-	if got := c.truncateMB(big5uao.Encode("中文字"), 5); len(got) != 4 {
-		t.Errorf("truncateMB cut a Big5 character: %q", got)
-	}
-	c = codec{}
-	if got := c.truncate("中文字", 7); got != "中文" {
-		t.Errorf("truncate cut a UTF-8 character: %q", got)
 	}
 }
 
@@ -189,7 +179,7 @@ func FuzzParseMail(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		m := parseMail(b)
+		m := testMails.parseMail(b)
 		ownerOf(m.Sender)
 	})
 }

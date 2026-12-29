@@ -23,8 +23,6 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/htmlindex"
-
-	"bof-site/big5uao"
 )
 
 const (
@@ -32,60 +30,73 @@ const (
 	maxMIMEParts = 100 // parts in one multipart
 )
 
-type parsedMail struct {
+// mailDecoder reads mails, with the encodings of the BBS.
+type mailDecoder struct{ tx Text }
+
+// ParseMail reads a mail; legacy does as the old bbsmail did, for a mail that
+// cannot be decoded.
+func ParseMail(raw []byte, tx Text, legacy bool) ParsedMail {
+	if legacy {
+		return mailDecoder{tx}.parseLegacy(raw)
+	}
+	return mailDecoder{tx}.parseMail(raw)
+}
+
+// ParsedMail is a mail in UTF-8.
+type ParsedMail struct {
 	Sender  string
 	Subject string
 	Body    string
 }
 
 // charsetToUTF8 converts b in charset cs to UTF-8. Text without a charset
-// (or claiming to be ASCII or UTF-8) that is not UTF-8 is taken as Big5,
-// which is what local mails and old mail programs give.
-func charsetToUTF8(cs string, b []byte) string {
+// (or claiming to be ASCII or UTF-8) that is not UTF-8 is what the BBS makes
+// of it.
+func (d mailDecoder) charsetToUTF8(cs string, b []byte) string {
 	if i := strings.IndexByte(cs, '*'); i >= 0 { // RFC 2231 language
 		cs = cs[:i]
 	}
 	key := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(
 		strings.TrimSpace(cs)))
 	switch key {
-	case "big5", "cp950", "xxbig5", "big5uao", "big5hkscs":
-		return big5uao.Decode(b)
 	case "", "usascii", "ascii", "utf8":
-		return utf8OrBig5(b)
+		return d.unlabelled(b)
+	}
+	if s, ok := d.tx.DecodeMail(cs, b); ok {
+		return s
 	}
 	if enc, err := htmlindex.Get(cs); err == nil {
-		if d, err := enc.NewDecoder().Bytes(b); err == nil {
-			return strings.ToValidUTF8(string(d), "?")
+		if s, err := enc.NewDecoder().Bytes(b); err == nil {
+			return strings.ToValidUTF8(string(s), "?")
 		}
 	}
-	return utf8OrBig5(b)
+	return d.unlabelled(b)
 }
 
-func utf8OrBig5(b []byte) string {
+func (d mailDecoder) unlabelled(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
 	}
-	return big5uao.Decode(b)
+	s, _ := d.tx.DecodeMail("", b)
+	return s
 }
 
-var wordDecoder = &mime.WordDecoder{
-	CharsetReader: func(cs string, r io.Reader) (io.Reader, error) {
+func (d mailDecoder) words() *mime.WordDecoder {
+	return &mime.WordDecoder{CharsetReader: func(cs string, r io.Reader) (io.Reader, error) {
 		b, err := io.ReadAll(r)
 		if err != nil {
 			return nil, err
 		}
-		return strings.NewReader(charsetToUTF8(cs, b)), nil
-	},
+		return strings.NewReader(d.charsetToUTF8(cs, b)), nil
+	}}
 }
 
 // decodeHeader decodes the encoded words (RFC 2047) in a header. Raw 8-bit
-// text that is not UTF-8 is taken as Big5.
-func decodeHeader(s string) string {
-	if !utf8.ValidString(s) {
-		s = big5uao.Decode([]byte(s))
-	}
-	if d, err := wordDecoder.DecodeHeader(s); err == nil {
-		s = d
+// text that is not UTF-8 is what the BBS makes of it.
+func (d mailDecoder) decodeHeader(s string) string {
+	s = d.unlabelled([]byte(s))
+	if w, err := d.words().DecodeHeader(s); err == nil {
+		s = w
 	}
 	return s
 }
@@ -106,15 +117,13 @@ func sanitizeHeader(s string) string {
 
 // formatSender formats a From header as the old bbsmail did:
 // "addr (name)", "addr (unknown)" for "<addr>", or just "addr".
-func formatSender(from string) string {
+func (d mailDecoder) formatSender(from string) string {
 	from = strings.TrimSpace(from)
 	if from == "" {
 		return ""
 	}
-	parser := mail.AddressParser{WordDecoder: wordDecoder}
-	if !utf8.ValidString(from) {
-		from = big5uao.Decode([]byte(from))
-	}
+	parser := mail.AddressParser{WordDecoder: d.words()}
+	from = d.unlabelled([]byte(from))
 	if a, err := parser.Parse(from); err == nil {
 		switch {
 		case a.Name != "":
@@ -128,7 +137,7 @@ func formatSender(from string) string {
 	// Not a valid address: do as the old bbsmail did.
 	if l := strings.IndexByte(from, '<'); l >= 0 {
 		if r := strings.LastIndexByte(from[l:], '>'); r >= 0 {
-			name := strings.TrimSpace(decodeHeader(from[:l]))
+			name := strings.TrimSpace(d.decodeHeader(from[:l]))
 			if name == "" {
 				name = "unknown"
 			}
@@ -155,19 +164,19 @@ func splitEnvelope(raw []byte) (string, []byte) {
 	return "", rest
 }
 
-func parseMail(raw []byte) parsedMail {
+func (d mailDecoder) parseMail(raw []byte) ParsedMail {
 	envSender, raw := splitEnvelope(raw)
-	var m parsedMail
+	var m ParsedMail
 
 	msg, err := mail.ReadMessage(bufio.NewReader(bytes.NewReader(raw)))
 	if err != nil {
-		m = parseLegacy(raw)
+		m = d.parseLegacy(raw)
 	} else {
 		from := msg.Header.Get("From")
-		m.Sender = formatSender(from)
-		m.Subject = strings.TrimSpace(decodeHeader(msg.Header.Get("Subject")))
+		m.Sender = d.formatSender(from)
+		m.Subject = strings.TrimSpace(d.decodeHeader(msg.Header.Get("Subject")))
 		var att []string
-		m.Body = extractText(textproto.MIMEHeader(msg.Header), msg.Body, 0, &att)
+		m.Body = d.extractText(textproto.MIMEHeader(msg.Header), msg.Body, 0, &att)
 		m.Body = normalizeBody(m.Body)
 		if len(att) > 0 {
 			m.Body += "\n※ 已略過的附件: " + strings.Join(att, ", ") + "\n"
@@ -183,8 +192,8 @@ func parseMail(raw []byte) parsedMail {
 
 // parseLegacy handles mails that net/mail can't read, as the old bbsmail
 // did: the headers end at the first empty line and the body is kept.
-func parseLegacy(raw []byte) parsedMail {
-	var m parsedMail
+func (d mailDecoder) parseLegacy(raw []byte) ParsedMail {
+	var m ParsedMail
 	head, body, found := bytes.Cut(raw, []byte("\n\n"))
 	if !found {
 		if h, b, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
@@ -196,12 +205,12 @@ func parseLegacy(raw []byte) parsedMail {
 	for _, line := range strings.Split(string(head), "\n") {
 		line = strings.TrimRight(line, "\r")
 		if v, ok := strings.CutPrefix(line, "Subject: "); ok {
-			m.Subject = strings.TrimSpace(decodeHeader(v))
+			m.Subject = strings.TrimSpace(d.decodeHeader(v))
 		} else if v, ok := strings.CutPrefix(line, "From:"); ok {
-			m.Sender = formatSender(v)
+			m.Sender = d.formatSender(v)
 		}
 	}
-	m.Body = normalizeBody(charsetToUTF8("", body))
+	m.Body = normalizeBody(d.charsetToUTF8("", body))
 	return m
 }
 
@@ -237,13 +246,13 @@ func (f *base64Filter) Read(p []byte) (int, error) {
 	}
 }
 
-func partName(h textproto.MIMEHeader, params map[string]string) string {
+func (d mailDecoder) partName(h textproto.MIMEHeader, params map[string]string) string {
 	if _, p, err := mime.ParseMediaType(h.Get("Content-Disposition")); err == nil &&
 		p["filename"] != "" {
-		return decodeHeader(p["filename"])
+		return d.decodeHeader(p["filename"])
 	}
 	if params["name"] != "" {
-		return decodeHeader(params["name"])
+		return d.decodeHeader(params["name"])
 	}
 	return ""
 }
@@ -255,7 +264,7 @@ func isAttachment(h textproto.MIMEHeader) bool {
 
 // extractText returns the readable text of a part (in UTF-8); parts that
 // are not text are skipped and listed in att.
-func extractText(h textproto.MIMEHeader, body io.Reader, depth int,
+func (d mailDecoder) extractText(h textproto.MIMEHeader, body io.Reader, depth int,
 	att *[]string) string {
 	mediatype, params, err := mime.ParseMediaType(h.Get("Content-Type"))
 	if err != nil || mediatype == "" {
@@ -266,38 +275,38 @@ func extractText(h textproto.MIMEHeader, body io.Reader, depth int,
 		if depth >= maxMIMEDepth || params["boundary"] == "" {
 			return ""
 		}
-		return extractMultipart(mediatype, params["boundary"], body, depth, att)
+		return d.extractMultipart(mediatype, params["boundary"], body, depth, att)
 	}
 
 	r := decodeTransfer(body, h.Get("Content-Transfer-Encoding"))
 	if isAttachment(h) && !strings.HasPrefix(mediatype, "message/") {
-		*att = append(*att, describePart(h, mediatype, params))
+		*att = append(*att, d.describePart(h, mediatype, params))
 		return ""
 	}
 
 	switch {
 	case mediatype == "text/html":
 		b, _ := io.ReadAll(r)
-		return htmlToText(charsetToUTF8(params["charset"], b))
+		return htmlToText(d.charsetToUTF8(params["charset"], b))
 	case mediatype == "message/rfc822" || mediatype == "message/global":
 		if depth >= maxMIMEDepth {
 			return ""
 		}
-		return extractMessage(r, depth, att)
+		return d.extractMessage(r, depth, att)
 	case strings.HasPrefix(mediatype, "text/"),
 		mediatype == "message/delivery-status",
 		mediatype == "message/global-delivery-status",
 		mediatype == "message/rfc822-headers":
 		b, _ := io.ReadAll(r)
-		return charsetToUTF8(params["charset"], b)
+		return d.charsetToUTF8(params["charset"], b)
 	}
-	*att = append(*att, describePart(h, mediatype, params))
+	*att = append(*att, d.describePart(h, mediatype, params))
 	return ""
 }
 
-func describePart(h textproto.MIMEHeader, mediatype string,
+func (d mailDecoder) describePart(h textproto.MIMEHeader, mediatype string,
 	params map[string]string) string {
-	if name := sanitizeHeader(partName(h, params)); name != "" {
+	if name := sanitizeHeader(d.partName(h, params)); name != "" {
 		return fmt.Sprintf("%s (%s)", name, mediatype)
 	}
 	return mediatype
@@ -305,7 +314,7 @@ func describePart(h textproto.MIMEHeader, mediatype string,
 
 // extractMessage shows a mail inside a mail, like the original mail in a
 // bounce.
-func extractMessage(r io.Reader, depth int, att *[]string) string {
+func (d mailDecoder) extractMessage(r io.Reader, depth int, att *[]string) string {
 	msg, err := mail.ReadMessage(bufio.NewReader(r))
 	if err != nil {
 		return ""
@@ -314,16 +323,16 @@ func extractMessage(r io.Reader, depth int, att *[]string) string {
 	sb.WriteString("----- 原始信件 -----\n")
 	for _, k := range []string{"From", "To", "Date", "Subject"} {
 		if v := msg.Header.Get(k); v != "" {
-			fmt.Fprintf(&sb, "%s: %s\n", k, sanitizeHeader(decodeHeader(v)))
+			fmt.Fprintf(&sb, "%s: %s\n", k, sanitizeHeader(d.decodeHeader(v)))
 		}
 	}
 	sb.WriteString("\n")
-	sb.WriteString(extractText(textproto.MIMEHeader(msg.Header), msg.Body,
+	sb.WriteString(d.extractText(textproto.MIMEHeader(msg.Header), msg.Body,
 		depth+1, att))
 	return sb.String()
 }
 
-func extractMultipart(mediatype, boundary string, body io.Reader, depth int,
+func (d mailDecoder) extractMultipart(mediatype, boundary string, body io.Reader, depth int,
 	att *[]string) string {
 	mr := multipart.NewReader(body, boundary)
 	var texts []string
@@ -337,7 +346,7 @@ func extractMultipart(mediatype, boundary string, body io.Reader, depth int,
 			// Prefer text/plain; fall back to text/html.
 			pt, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 			var sub []string
-			t := extractText(p.Header, p, depth+1, &sub)
+			t := d.extractText(p.Header, p, depth+1, &sub)
 			switch {
 			case pt == "text/plain" || pt == "":
 				if plain == "" {
@@ -348,7 +357,7 @@ func extractMultipart(mediatype, boundary string, body io.Reader, depth int,
 			}
 			continue
 		}
-		if t := extractText(p.Header, p, depth+1, att); strings.TrimSpace(t) != "" {
+		if t := d.extractText(p.Header, p, depth+1, att); strings.TrimSpace(t) != "" {
 			texts = append(texts, strings.TrimRight(t, "\r\n"))
 		}
 	}

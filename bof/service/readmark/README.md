@@ -42,12 +42,12 @@ boards changed in the session, merged per board into what is kept.
 
 ## A session
 
-1. At login BoF asks `UNREAD_BOARDS`: a bit per board, set if the last
+1. At login BoF asks `BBS_GET_UNREAD_BOARDS`: a bit per board, set if the last
    post of the board (from SHM, as of a time `t0`) is unread. That is all
    the board list needs; posts made after `t0` count as unread.
-2. Entering a board loads it (`LOAD_BOARD`); the rest are never loaded.
+2. Entering a board loads it (`BBS_GET_BOARD_READ_MARKS`); the rest are never loaded.
 3. Leaving the session (or the save command of the board list, at most
-   every 10 minutes) saves the boards changed (`SAVE`).
+   every 10 minutes) saves the boards changed (`BBS_SAVE_READ_MARKS`).
 
 The calls time out after 1 second, then are asked again for 5 seconds
 while the person is told to wait. If readmark.svc still does not answer,
@@ -79,22 +79,21 @@ flushed every `flush-interval` (5m). See
 
 ## Protocol
 
-One request per connection on `$BBSHOME/run/readmark.svc.sock`; errors are
-`ERR <reason>`. Boards are in the marks encoding (`marks/marks.go`).
+`$BBSHOME/run/readmark.svc.sock`, messages of `bof/lib/svcmsg` (with `PING`
+and `STATUS`, `bof/lib/svcrpc`). A person is `name` (the userid) and
+`published_at` (0 or not sent if not known: it neither checks nor drops).
+`marks` is boards in the marks encoding (`marks/marks.go`), as they are kept.
 
-| Request | Reply |
-|---|---|
-| `LOAD <userid> <published>` | `OK <n>` + the boards |
-| `LOAD_BOARD <userid> <published> <bid>` | `OK <n>` + the board (`n` 0: none) |
-| `UNREAD_BOARDS <userid> <published>` | `OK <n>` + `t0`, `nboards`, the bits |
-| `SAVE <userid> <published> <n> [nosync]` + n | `OK 0` (merged per board) |
-| `SYNC` | `OK 0` (after `nosync` saves) |
-| `DELETE <userid>` | `OK 0` (an account purged) |
-| `RENAME <from> <to>` | `OK 0` (what `to` had is dropped) |
-| `BACKUP [name]` | `OK <n>` + the directory of a Pebble checkpoint |
-| `METRICS`, `PING` | |
-
-`published` 0 is "not known": it neither checks nor drops.
+| Command | Fields | Reply |
+|---|---|---|
+| `BBS_GET_READ_MARKS` | the person | `marks` |
+| `BBS_GET_BOARD_READ_MARKS` | the person, `bbs_board_id` | `marks` of the board, if any |
+| `BBS_GET_UNREAD_BOARDS` | the person | `checked_at` (`t0`), `boards` (how many), `bits`: bit `bbs_board_id - 1` set if the last post of the board, as of `t0`, is unread |
+| `BBS_SAVE_READ_MARKS` | the person, `marks`, `nosync` | (merged per board) |
+| `BBS_SYNC` | | (after `nosync` saves) |
+| `BBS_DELETE_READ_MARKS` | `name` | (an account purged) |
+| `BBS_RENAME_READ_MARKS` | `name`, `new_name` | (what `new_name` had is dropped) |
+| `BACKUP` | `name` | `path` of the Pebble checkpoint |
 
 ## readmark.ctl
 
@@ -113,7 +112,7 @@ A backup is a Pebble checkpoint (`db/readmark.db/backup/`, copied to the
 `db/readmark.db` and remove the WALs left in `wal-dir`, or they are
 replayed over it. `extract-backup` reads a backup read only, without
 readmark.svc: it prints a person's marks (as `dump`). It does not put
-them back into readmark.svc, as a `SAVE` with the `published` of the
+them back into readmark.svc, as a `BBS_SAVE_READ_MARKS` with the `published_at` of the
 backup would drop the marks of a newer account of that userid.
 
 ## Limits

@@ -43,9 +43,9 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 	}
 	box := recs[0].Mailbox
 	ms := inbox(recs)
-	hs := make([]Header, len(ms))
+	hs := make([]Record, len(ms))
 	for i, m := range ms {
-		hs[i] = m.Header(s.opts.Codec)
+		hs[i] = m.Record()
 	}
 	if err := s.cache.WriteDir(box, hs); err != nil {
 		return 0, 0, errorf(ErrStorage, "write .DIR of %s: %v", box, err)
@@ -81,9 +81,9 @@ func (s *Store) Render(mailbox string) (int, int, error) {
 
 // ownerUserid is the owner of an imported header if it is a plain userid
 // (not "someone." from the Internet, nor an address).
-func ownerUserid(h *Header) string {
-	if o := h.Owner(); ValidMailbox(o) {
-		return o
+func ownerUserid(r *Record) string {
+	if ValidMailbox(r.Owner) {
+		return r.Owner
 	}
 	return ""
 }
@@ -130,7 +130,7 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 		return 0, 0, err
 	}
 	// Before reading .DIR: a change while importing makes it import again.
-	mtime, size, _ := s.dirStamp(mailbox)
+	mtime, size, _ := s.cache.StatDir(mailbox)
 	hs, err := s.cache.ReadDir(mailbox)
 	if err != nil {
 		return 0, 0, errorf(ErrStorage, "read .DIR of %s: %v", mailbox, err)
@@ -153,11 +153,11 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 	c.noSync = noSync
 	defer func() { c.close() }()
 	seen := map[string]bool{}
-	var kept []Header
+	kept := 0
 	missing := 0
 	for i := range hs {
 		h := hs[i]
-		name := h.Filename()
+		name := h.File
 		if !ValidFilename(name) || seen[name] {
 			missing++
 			continue
@@ -170,7 +170,7 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 		seen[name] = true
 		published := fileTime(name)
 		if published == 0 {
-			published = h.Modified()
+			published = h.Modified
 		}
 		content, escaped := s.opts.Codec.EscapeContent(data)
 		m := &Mail{
@@ -186,18 +186,19 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 			Size:             uint64(len(content)),
 			FileSize:         uint64(len(data)),
 		}
-		if m.importHeader(&h, s.opts.Codec) || escaped {
+		m.importRecord(&h)
+		if h.Escaped || escaped {
 			s.logf("import %s %s: bytes not text kept as escapes", mailbox, name)
 		}
-		if h.Modified() > published {
-			m.Updated = h.Modified()
+		if h.Modified > published {
+			m.Updated = h.Modified
 		}
 		c.putRecord(m)
 		c.ref(m.Blob, 1, content)
-		kept = append(kept, h)
+		kept++
 		if c.n >= importBatchMails || c.bytes >= importBatchBytes {
 			if err := s.commit(c); err != nil {
-				return len(kept), missing, err
+				return kept, missing, err
 			}
 			c.close()
 			c = s.newChange()
@@ -207,9 +208,9 @@ func (s *Store) importLocked(mailbox, lbox string, pub uint32, replace, noSync b
 	c.b.Set(stateKey(lbox), boxState{kind: stateImported, mtime: mtime, size: size,
 		missing: uint64(missing)}.encode(), nil)
 	if err := s.commit(c); err != nil {
-		return len(kept), missing, err
+		return kept, missing, err
 	}
-	return len(kept), missing, nil
+	return kept, missing, nil
 }
 
 // Drop removes a mailbox with its trash for good (the cache is left), of
@@ -877,7 +878,7 @@ func scan(r reader, p byte, fn func(k, v []byte)) error {
 }
 
 // PruneFiles removes the mail files of mailbox from the cache, keeping
-// .DIR, for readers that get them by GET_PRIVATE_MESSAGE_CACHED: only
+// .DIR, for readers that get them by BBS_GET_CACHED_PRIVATE_MESSAGE: only
 // those whose content the database has. Returns how many were removed.
 func (s *Store) PruneFiles(mailbox string) (int, error) {
 	if err := checkMailbox(mailbox); err != nil {

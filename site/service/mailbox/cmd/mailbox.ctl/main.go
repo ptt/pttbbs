@@ -17,12 +17,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bof-site/cbbs"
+	"bof-site/siteconst"
 	"bof-site/big5uao"
+	"bof-site/cbbs"
+	"bof-site/fhdr"
+	"bof-site/term"
+	"bof/lib/flags"
+	"bof/lib/svcctl"
 	"bof/service/mailbox/client"
 	"bof/service/mailbox/store"
-	"bof-site/term"
-	"bof/lib/svcctl"
+	"bof/siteapi"
 )
 
 const usage = `Usage: mailbox.ctl [-socket path] [-encoding auto|utf-8|big5] <command> [args...]
@@ -63,7 +67,7 @@ Commands:
   unlock <id|-all>
   locks
   verify [-fix]                  Check references, keys and contents
-  metrics                        Pebble's metrics
+  status                         the commands done, Pebble's metrics
   stats                          counts of commands and cache writes since the last stats log line
   backup [name|/abs/path]        Pebble checkpoint (default under db/mailbox.db/backup)
   daily-backup [flags] [name]    For cron: checkpoint, copy, verify, prune
@@ -98,7 +102,7 @@ func allBoxes(arg string) (string, bool) {
 var (
 	cl *client.Client
 	// codec is the encodings of the BBS, for what is shown as in the home.
-	codec    = store.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()}
+	codec    = fhdr.Codec{StorageUTF8: !cbbs.StorageIsBig5(), MBUTF8: !cbbs.MBIsBig5()}
 	termUTF8 bool
 )
 
@@ -157,7 +161,8 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func main() { svcctl.Exit(run()) }
 
 func run() int {
-	bbsHome := bbs.BBSHome()
+	siteapi.SiteLimits = siteconst.Limits()
+	bbsHome := cbbs.BBSHome()
 	socket := flag.String("socket", client.Socket(bbsHome), "UNIX socket of the mailboxes of mailbox.svc")
 	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -198,7 +203,7 @@ func run() int {
 		if err := cl.Ping(); err != nil {
 			return fail(err)
 		}
-		fmt.Println("PONG")
+		fmt.Println("OK")
 
 	case "import-all":
 		jobs := fs.Int("j", 8, "Mailboxes imported at the same time")
@@ -434,7 +439,7 @@ func run() int {
 	case "locks":
 		return printLocks()
 
-	case "metrics":
+	case "status", "metrics":
 		m, err := cl.Metrics()
 		if err != nil {
 			return fail(err)
@@ -489,16 +494,16 @@ func run() int {
 
 func modeFlags(m uint16) string {
 	f := []byte("    ")
-	if m&store.FileRead == 0 {
+	if m&flags.PrivateMessageRead == 0 {
 		f[0] = '+'
 	}
-	if m&store.FileMarked != 0 {
+	if m&flags.PrivateMessageBBSMarked != 0 {
 		f[1] = 'm'
 	}
-	if m&store.FileReplied != 0 {
+	if m&flags.PrivateMessageBBSReplied != 0 {
 		f[2] = 'r'
 	}
-	if m&store.FileMulti != 0 {
+	if m&flags.PrivateMessageBBSMulti != 0 {
 		f[3] = '*'
 	}
 	return string(f)

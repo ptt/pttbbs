@@ -6,15 +6,14 @@
 package client
 
 import (
-	"bufio"
-	"fmt"
-	"io"
-	"net"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
+	"bof/service/mailbox/protocol"
 	"bof/service/mailbox/store"
 )
 
@@ -29,142 +28,63 @@ type Client struct {
 	Timeout time.Duration // 0: none (imports take long)
 }
 
-// Error is an ERR reply.
-type Error struct{ Line string }
+// Error is an error mailbox.svc answered with.
+type Error = svcrpc.Error
 
-func (e *Error) Error() string { return e.Line }
-
-// Code is the error code of the reply.
-func (e *Error) Code() string {
-	code, _, _ := strings.Cut(e.Line, " ")
-	return code
-}
-
-// IsCode tells whether err is an ERR reply with code.
+// IsCode tells whether err is an Error with that name.
 func IsCode(err error, code string) bool {
 	e, ok := err.(*Error)
-	return ok && e.Code() == code
+	return ok && e.Name == code
 }
 
-// Reply is an OK reply: its words and the connection to read its payload.
-type Reply struct {
-	Words []string
-	R     *bufio.Reader
-	conn  net.Conn
+func (c *Client) call(cmd string, m svcmsg.Msg) (svcmsg.Msg, error) {
+	return svcrpc.Call(c.Socket, c.Timeout, cmd, m)
 }
 
-// Close closes the connection of the reply.
-func (r *Reply) Close() { r.conn.Close() }
+func of(box string) (m svcmsg.Msg) {
+	m.Add("bbs_mailbox", box)
+	return m
+}
 
-// Int is word i as a number.
-func (r *Reply) Int(i int) int64 {
-	if i >= len(r.Words) {
-		return 0
+func ofMail(box, filename string) svcmsg.Msg {
+	m := of(box)
+	m.Add("bbs_mail_file", filename)
+	return m
+}
+
+func (c *Client) count(cmd string, m svcmsg.Msg) (int, error) {
+	n, _, err := c.counts(cmd, m, "")
+	return n, err
+}
+
+// counts gives "count" and the number at more.
+func (c *Client) counts(cmd string, m svcmsg.Msg, more string) (int, int, error) {
+	r, err := c.call(cmd, m)
+	return int(r.Int("count")), int(r.Int(more)), err
+}
+
+func (c *Client) mail(cmd string, m svcmsg.Msg) (*store.Mail, error) {
+	r, err := c.call(cmd, m)
+	if err != nil {
+		return nil, err
 	}
-	n, _ := strconv.ParseInt(r.Words[i], 10, 64)
-	return n
+	return store.MailOf(r)
 }
 
-// Record reads a record.
-func (r *Reply) Record() (*store.Mail, error) { return store.ReadRecord(r.R) }
-
-// Lines reads n lines.
-func (r *Reply) Lines(n int) ([]string, error) {
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		l, err := r.R.ReadString('\n')
+func mails(r svcmsg.Msg) (out []*store.Mail, _ error) {
+	for _, item := range wire.Items(r, "id") {
+		m, err := store.MailOf(item)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
-		out = append(out, strings.TrimRight(l, "\n"))
+		out = append(out, m)
 	}
 	return out, nil
 }
 
-// Do sends the command line and payload; the caller closes the reply.
-func (c *Client) Do(line string, payload ...[]byte) (*Reply, error) {
-	conn, err := net.Dial("unix", c.Socket)
-	if err != nil {
-		return nil, err
-	}
-	if c.Timeout > 0 {
-		conn.SetDeadline(time.Now().Add(c.Timeout))
-	}
-	w := bufio.NewWriter(conn)
-	w.WriteString(line + "\n")
-	for _, p := range payload {
-		w.Write(p)
-	}
-	if err := w.Flush(); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	// One command per connection: the server sees the end of a short one.
-	if uc, ok := conn.(*net.UnixConn); ok {
-		uc.CloseWrite()
-	}
-	r := bufio.NewReader(conn)
-	resp, err := r.ReadString('\n')
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("%s: %v", strings.Fields(line)[0], err)
-	}
-	resp = strings.TrimRight(resp, "\r\n")
-	if rest, ok := strings.CutPrefix(resp, "ERR "); ok {
-		conn.Close()
-		return nil, &Error{Line: rest}
-	}
-	if resp == "PONG" {
-		return &Reply{Words: []string{"PONG"}, R: r, conn: conn}, nil
-	}
-	if resp != "OK" && !strings.HasPrefix(resp, "OK ") {
-		conn.Close()
-		return nil, fmt.Errorf("bad reply %q", resp)
-	}
-	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn}, nil
-}
-
-// Simple sends a command and returns the words of the reply.
-func (c *Client) Simple(line string, payload ...[]byte) ([]string, error) {
-	r, err := c.Do(line, payload...)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	return r.Words, nil
-}
-
-func (c *Client) count(line string) (int, error) {
-	w, err := c.Simple(line)
-	if err != nil {
-		return 0, err
-	}
-	if len(w) < 1 {
-		return 0, fmt.Errorf("bad reply to %s", line)
-	}
-	return strconv.Atoi(w[0])
-}
-
-// record sends a command answered by OK and a record.
-func (c *Client) record(line string, payload ...[]byte) (*store.Mail, error) {
-	r, err := c.Do(line, payload...)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	return r.Record()
-}
-
-func word(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
 // Ping checks that mailbox.svc answers.
 func (c *Client) Ping() error {
-	_, err := c.Simple("PING")
+	_, err := c.call("PING", nil)
 	return err
 }
 
@@ -175,307 +95,225 @@ type Texts struct {
 	Money        uint32 // fileheader_t.multi
 }
 
-func (t Texts) words(content []byte) (string, [][]byte) {
-	n := len(content)
-	if content == nil {
-		n = -1
-	}
-	return fmt.Sprintf("%d %d %d %d %d", t.Filemode, t.Money, len(t.Owner), len(t.Title), n),
-		[][]byte{[]byte(t.Owner), []byte(t.Title), content}
+func (t Texts) addTo(m *svcmsg.Msg) {
+	m.AddInt("bbs_modes", int64(t.Filemode))
+	m.AddInt("bbs_money", int64(t.Money))
+	m.Add("bbs_owner", t.Owner)
+	m.Add("name", t.Title)
 }
 
 // Create adds a mail with content, or a copy of the mail copyOf (content
 // ignored).
 func (c *Client) Create(box, creator, recipient string, t Texts, content []byte, copyOf *store.Ref) (*store.Mail, error) {
-	line := fmt.Sprintf("CREATE_PRIVATE_MESSAGE %s %s %s", box, word(creator), word(recipient))
+	m := of(box)
+	m.Add("creator_name", creator)
+	m.Add("recipient_name", recipient)
+	t.addTo(&m)
 	if copyOf != nil {
-		w, p := t.words([]byte{})
-		return c.record(fmt.Sprintf("%s %s %s %s", line, w, copyOf.Mailbox, copyOf.Filename), p...)
+		m.Add("bbs_copy_mailbox", copyOf.Mailbox)
+		m.Add("bbs_copy_mail_file", copyOf.Filename)
+	} else {
+		m.AddBytes("content", content)
 	}
-	if content == nil {
-		content = []byte{}
-	}
-	w, p := t.words(content)
-	return c.record(line+" "+w, p...)
+	return c.mail(protocol.CmdCreatePrivateMessage, m)
 }
 
 // Edit replaces the texts and, unless nil, the content of a mail.
 func (c *Client) Edit(box, filename string, t Texts, content []byte) (*store.Mail, error) {
-	w, p := t.words(content)
-	return c.record(fmt.Sprintf("EDIT_PRIVATE_MESSAGE %s %s %s", box, filename, w), p...)
+	m := ofMail(box, filename)
+	t.addTo(&m)
+	if content != nil {
+		m.AddBytes("content", content)
+	}
+	return c.mail(protocol.CmdEditPrivateMessage, m)
 }
 
 // MarkRead marks a mail (or all, "*") read or unread.
 func (c *Client) MarkRead(box, filename string, read bool) (int, error) {
-	v := 0
-	if read {
-		v = 1
-	}
-	return c.count(fmt.Sprintf("MARK_PRIVATE_MESSAGE_AS_READ %s %s %d", box, filename, v))
+	m := ofMail(box, filename)
+	m.AddBool("read", read)
+	return c.count(protocol.CmdMarkPrivateMessageAsRead, m)
 }
 
 // SetModes clears then sets filemode bits.
 func (c *Client) SetModes(box, filename string, set, clr uint16) (*store.Mail, error) {
-	return c.record(fmt.Sprintf("BBS_SET_MAIL_MODES %s %s %d %d", box, filename, set, clr))
+	m := ofMail(box, filename)
+	m.AddInt("set", int64(set))
+	m.AddInt("clear", int64(clr))
+	return c.mail(protocol.CmdBBSSetMailModes, m)
 }
 
 // Delete moves mails to the trash.
 func (c *Client) Delete(box, by string, filenames []string) (int, error) {
-	var b strings.Builder
+	m := of(box)
+	m.Add("bbs_deleted_by", by)
 	for _, f := range filenames {
-		b.WriteString(f + "\n")
+		m.Add("bbs_mail_file", f)
 	}
-	w, err := c.Simple(fmt.Sprintf("DELETE_PRIVATE_MESSAGE %s %s %d", box, word(by), len(filenames)), []byte(b.String()))
-	if err != nil {
-		return 0, err
-	}
-	if len(w) < 1 {
-		return 0, fmt.Errorf("bad reply to DELETE_PRIVATE_MESSAGE")
-	}
-	return strconv.Atoi(w[0])
+	return c.count(protocol.CmdDeletePrivateMessage, m)
 }
 
 // Restore puts a mail of the trash back.
 func (c *Client) Restore(box, filename string) (*store.Mail, error) {
-	return c.record(fmt.Sprintf("BBS_RESTORE_PRIVATE_MESSAGE %s %s", box, filename))
+	return c.mail(protocol.CmdBBSRestorePrivateMessage, ofMail(box, filename))
 }
 
 // Purge removes a mail of the trash for good.
 func (c *Client) Purge(box, filename string) (int, error) {
-	return c.count(fmt.Sprintf("BBS_PURGE_PRIVATE_MESSAGES %s %s", box, filename))
+	return c.count(protocol.CmdBBSPurgePrivateMessage, ofMail(box, filename))
 }
 
 // PurgeOlder removes for good what has been in a trash for more than days.
 func (c *Client) PurgeOlder(days int) (int, error) {
-	return c.count(fmt.Sprintf("BBS_PURGE_PRIVATE_MESSAGES %d", days))
+	var m svcmsg.Msg
+	m.AddInt("days", int64(days))
+	return c.count(protocol.CmdBBSPurgeOldPrivateMessages, m)
 }
 
 // List lists the inbox (or trash) from offset, up to limit (<= 0: all),
 // and returns how many there are in all.
 func (c *Client) List(box string, trash, unreadOnly bool, offset, limit int) (int, []*store.Mail, error) {
-	folder, unread := "inbox", 0
-	if trash {
-		folder = "trash"
-	}
-	if unreadOnly {
-		unread = 1
-	}
-	r, err := c.Do(fmt.Sprintf("GET_PRIVATE_MESSAGES %s %s %d %d %d", box, folder, unread, offset, limit))
+	m := of(box)
+	m.AddBool("bbs_trash", trash)
+	m.AddBool("unread_only", unreadOnly)
+	m.AddInt("offset", int64(offset))
+	m.AddInt("limit", int64(limit))
+	r, err := c.call(protocol.CmdGetPrivateMessages, m)
 	if err != nil {
 		return 0, nil, err
 	}
-	defer r.Close()
-	var out []*store.Mail
-	for i := int64(0); i < r.Int(1); i++ {
-		m, err := r.Record()
-		if err != nil {
-			return 0, nil, err
-		}
-		out = append(out, m)
+	out, err := mails(r)
+	return int(r.Int("total")), out, err
+}
+
+// Search finds mails of all mailboxes, and tells how many it moved to the
+// trash.
+func (c *Client) Search(q store.SearchMailsRequest) ([]*store.Mail, int, error) {
+	r, err := c.call(protocol.CmdBBSSearchPrivateMessages, wire.Msg(q))
+	if err != nil {
+		return nil, 0, err
 	}
-	return int(r.Int(0)), out, nil
+	out, err := mails(r)
+	return out, int(r.Int("deleted")), err
 }
 
 // Get returns a mail (in the trash too) and its content (UTF-8).
 func (c *Client) Get(box, filename string) (*store.Mail, []byte, error) {
-	return c.get(fmt.Sprintf("GET_PRIVATE_MESSAGE %s %s", box, filename))
-}
-
-func (c *Client) get(line string) (*store.Mail, []byte, error) {
-	r, err := c.Do(line)
+	r, err := c.call(protocol.CmdGetPrivateMessage, ofMail(box, filename))
 	if err != nil {
 		return nil, nil, err
 	}
-	defer r.Close()
-	m, err := r.Record()
-	if err != nil {
-		return nil, nil, err
-	}
-	data := make([]byte, r.Int(0))
-	_, err = io.ReadFull(r.R, data)
+	m, err := store.MailOf(r)
+	data, _ := r.Get("content")
 	return m, data, err
 }
 
 // Stat counts a mailbox.
 func (c *Client) Stat(box string) (store.Stats, error) {
-	r, err := c.Do("BBS_STAT_MAILBOX " + box)
-	if err != nil {
-		return store.Stats{}, err
-	}
-	defer r.Close()
-	return store.Stats{Mails: int(r.Int(0)), Unread: int(r.Int(1)), Bytes: uint64(r.Int(2)), Trash: int(r.Int(3))}, nil
+	r, err := c.call(protocol.CmdBBSStatMailbox, of(box))
+	return store.Stats{Mails: int(r.Int("mails")), Unread: int(r.Int("unread")),
+		Bytes: uint64(r.Int("bbs_bytes")), Trash: int(r.Int("trash"))}, err
 }
 
 // Render writes .DIR again; it returns the mails and the files restored.
 func (c *Client) Render(box string) (int, int, error) {
-	w, err := c.Simple("BBS_RENDER_MAILBOX " + box)
-	return pair(w, err)
+	return c.counts(protocol.CmdBBSRenderMailbox, of(box), "restored")
 }
 
 // Ensure makes a mailbox live, importing it from its files if they
 // changed since it was imported; it tells whether it imported.
 func (c *Client) Ensure(box string) (bool, error) {
-	w, err := c.Simple("BBS_ENSURE_MAILBOX " + box)
-	if err != nil {
-		return false, err
-	}
-	return len(w) > 0 && w[0] == "1", nil
+	r, err := c.call(protocol.CmdBBSEnsureMailbox, of(box))
+	return r.Int("imported") == 1, err
 }
 
 // PruneFiles removes the mail files of a mailbox from the cache (not .DIR)
 // and returns how many.
 func (c *Client) PruneFiles(box string) (int, error) {
-	w, err := c.Simple("BBS_PRUNE_FILES " + box)
-	if err != nil {
-		return 0, err
-	}
-	if len(w) < 1 {
-		return 0, fmt.Errorf("bad reply %q", w)
-	}
-	return strconv.Atoi(w[0])
+	return c.count(protocol.CmdBBSPruneFiles, of(box))
 }
 
 // Import imports a mailbox from its files; it returns the mails and
 // those whose file is missing. With noSync, call Sync after the imports.
 func (c *Client) Import(box string, replace, noSync bool) (int, int, error) {
-	line := "BBS_IMPORT_MAILBOX " + box
-	if replace {
-		line += " replace"
-	}
-	if noSync {
-		line += " nosync"
-	}
-	w, err := c.Simple(line)
-	return pair(w, err)
+	m := of(box)
+	m.AddBool("replace", replace)
+	m.AddBool("nosync", noSync)
+	return c.counts(protocol.CmdBBSImportMailbox, m, "missing")
 }
 
 // Sync makes the imports so far durable.
 func (c *Client) Sync() error {
-	_, err := c.Simple("BBS_SYNC")
+	_, err := c.call(protocol.CmdBBSSync, nil)
 	return err
 }
 
-func pair(w []string, err error) (int, int, error) {
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(w) < 2 {
-		return 0, 0, fmt.Errorf("bad reply %v", w)
-	}
-	a, _ := strconv.Atoi(w[0])
-	b, _ := strconv.Atoi(w[1])
-	return a, b, nil
-}
-
 // Drop removes a mailbox with its trash.
-func (c *Client) Drop(box string) (int, error) { return c.count("BBS_DROP_MAILBOX " + box) }
+func (c *Client) Drop(box string) (int, error) { return c.count(protocol.CmdBBSDropMailbox, of(box)) }
 
 // Rename renames a mailbox.
 func (c *Client) Rename(from, to string) (int, error) {
-	return c.count(fmt.Sprintf("BBS_RENAME_MAILBOX %s %s", from, to))
+	m := of(from)
+	m.Add("new_mailbox", to)
+	return c.count(protocol.CmdBBSRenameMailbox, m)
 }
 
 // Mailboxes lists the mailboxes.
 func (c *Client) Mailboxes() ([]string, error) {
-	r, err := c.Do("BBS_MAILBOXES")
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	return r.Lines(int(r.Int(0)))
+	r, err := c.call(protocol.CmdBBSMailboxes, nil)
+	return r.Texts("bbs_mailbox"), err
 }
 
 // Verify checks (and with fix, repairs) the database.
 func (c *Client) Verify(fix bool) (*store.Report, error) {
-	line := "VERIFY"
-	if fix {
-		line += " fix"
-	}
-	r, err := c.Do(line)
+	var m svcmsg.Msg
+	m.AddBool("fix", fix)
+	r, err := c.call(protocol.CmdVerify, m)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
-	rep := &store.Report{OK: r.Int(0) == 1, Records: int(r.Int(1)), Blobs: int(r.Int(2))}
-	rep.Problems, err = r.Lines(int(r.Int(3)))
-	return rep, err
+	return &store.Report{OK: r.Int("ok") == 1, Records: int(r.Int("records")),
+		Blobs: int(r.Int("blobs")), Problems: r.Texts("problem")}, nil
 }
 
 // Backup makes a Pebble checkpoint (name, absolute path, or "" for the
 // time) and returns its directory.
 func (c *Client) Backup(name string) (string, error) {
-	line := "BACKUP"
-	if name != "" {
-		line += " " + name
-	}
-	w, err := c.Simple(line)
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(w, " "), nil
+	var m svcmsg.Msg
+	m.Add("name", name)
+	r, err := c.call(protocol.CmdBackup, m)
+	return r.Text("path"), err
 }
 
 // Lock locks a mailbox (or store.AllMailboxes) for reason.
 func (c *Client) Lock(box, reason string) error {
-	line := "BBS_LOCK_MAILBOX " + box
-	if reason = strings.Join(strings.Fields(reason), " "); reason != "" {
-		line += " " + reason
-	}
-	_, err := c.Simple(line)
+	m := of(box)
+	m.Add("reason", strings.Join(strings.Fields(reason), " "))
+	_, err := c.call(protocol.CmdBBSLockMailbox, m)
 	return err
 }
 
 // Unlock unlocks a mailbox (or store.AllMailboxes) and tells if it was
 // locked.
 func (c *Client) Unlock(box string) (bool, error) {
-	n, err := c.count("BBS_UNLOCK_MAILBOX " + box)
-	return n == 1, err
+	r, err := c.call(protocol.CmdBBSUnlockMailbox, of(box))
+	return r.Int("unlocked") == 1, err
 }
 
 // Locks lists the locks.
 func (c *Client) Locks() ([]store.Lock, error) {
-	r, err := c.Do("BBS_MAILBOX_LOCKS")
+	r, err := c.call(protocol.CmdBBSMailboxLocks, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
-	lines, err := r.Lines(int(r.Int(0)))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]store.Lock, 0, len(lines))
-	for _, l := range lines {
-		f := strings.SplitN(l, " ", 3)
-		if len(f) < 2 {
-			return nil, fmt.Errorf("bad lock %q", l)
-		}
-		since, _ := strconv.ParseInt(f[1], 10, 64)
-		lk := store.Lock{Mailbox: f[0], Since: since}
-		if len(f) == 3 {
-			lk.Reason = f[2]
-		}
-		out = append(out, lk)
-	}
-	return out, nil
+	return wire.List[store.Lock](r, "bbs_mailbox")
 }
 
-// Metrics are Pebble's metrics of mailbox.svc.
-func (c *Client) Metrics() (string, error) {
-	return c.text("METRICS")
-}
+// Metrics is what STATUS tells: Pebble's metrics too.
+func (c *Client) Metrics() (string, error) { return svcrpc.Status(c.Socket) }
 
 // Stats is the reply of STATS (JSON).
 func (c *Client) Stats() (string, error) {
-	return c.text("STATS")
-}
-
-func (c *Client) text(cmd string) (string, error) {
-	r, err := c.Do(cmd)
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	b := make([]byte, r.Int(0))
-	_, err = io.ReadFull(r.R, b)
-	return string(b), err
+	r, err := c.call(protocol.CmdStats, nil)
+	return r.Text("text"), err
 }

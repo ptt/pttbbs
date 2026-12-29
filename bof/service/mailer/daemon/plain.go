@@ -166,13 +166,6 @@ func encodePlainHeader(s []byte, charset string) string {
 	return string(s)
 }
 
-func charsetName(big5 bool) string {
-	if big5 {
-		return "big5"
-	}
-	return "utf-8"
-}
-
 // writePlainBody writes content with every line (LF, CR or CRLF) ended by
 // CRLF and without NUL, as the old outmail did. Dot-stuffing is done by
 // the SMTP client.
@@ -198,22 +191,21 @@ func writePlainBody(w io.Writer, content []byte) error {
 }
 
 // composePlain writes a BBS article as the old outmail did, all in the BBS
-// encodings (Big5 on most sites): subject (in UTF-8, as everywhere inside
+// encodings: subject (in UTF-8, as everywhere inside
 // the service) is turned back into the memory encoding, and content, in
 // the storage encoding, is sent as it is.
 func (o *outbox) composePlain(w io.Writer, from, rcpt, subject string, content []byte) error {
-	c := o.s.codec
-	mbCharset := charsetName(c.mbBig5)
+	tx := o.s.cfg.Text
 	sender := o.sender(from)
 	var id [4]byte
 	rand.Read(id[:])
 
 	fmt.Fprintf(w, "From: %s <%s>\r\n", sender, sender)
 	fmt.Fprintf(w, "To: %s\r\n", rcpt)
-	fmt.Fprintf(w, "Subject: %s\r\n", encodePlainHeader(c.toMB(subject), mbCharset))
+	fmt.Fprintf(w, "Subject: %s\r\n", encodePlainHeader(tx.ToMemory(subject), tx.MemoryCharset()))
 	fmt.Fprintf(w, "X-Sender: outmail of pttbbs (mailer.svc)\r\n")
 	fmt.Fprintf(w, "Mime-Version: 1.0\r\n")
-	fmt.Fprintf(w, "Content-Type: text/plain; charset=\"%s\"\r\n", charsetName(c.storageBig5))
+	fmt.Fprintf(w, "Content-Type: text/plain; charset=\"%s\"\r\n", tx.StorageCharset())
 	fmt.Fprintf(w, "Content-Transfer-Encoding: 8bit\r\n")
 	fmt.Fprintf(w, "Message-Id: <%d.%x.outmail@%s>\r\n", time.Now().Unix(),
 		binary.BigEndian.Uint32(id[:]), o.s.cfg.Hostname)

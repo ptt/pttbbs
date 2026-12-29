@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"bof-site/service/gem/legacy"
 	"bof/service/gem/config"
 	"bof/service/gem/storage"
 )
@@ -44,7 +45,7 @@ func upgrade(args []string, bbsHome string) int {
 		opts.Dir, opts.ContentsDir = filepath.Join(dataDir, "index"), filepath.Join(dataDir, "contents")
 	}
 	start := time.Now()
-	uo := storage.UpgradeOptions{StripNUL: *stripNUL,
+	uo := storage.UpgradeOptions{StripNUL: *stripNUL, Records: legacy.Records{},
 		ByRoot: storage.ByRootOptions{MaxNodes: *maxN, Workers: *workers, Progress: progressLog}}
 	if *to != "" {
 		return upgradeTo(opts, *to, uo, start)

@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"bof/lib/svcctl"
 	"bof/service/mailbox/config"
 	"bof/service/mailbox/store"
-	"bof/lib/svcctl"
 )
 
 // lockAll locks every mailbox for reason while a long command runs, so no

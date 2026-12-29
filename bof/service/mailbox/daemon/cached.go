@@ -8,10 +8,13 @@ import (
 	"log"
 
 	"bof/lib/filecache"
+	"bof/lib/svcmsg"
+	"bof/lib/svctext"
 	"bof/service/mailbox/store"
+	"bof/siteapi"
 )
 
-// fileCacheReport is what GET_PRIVATE_MESSAGE_CACHED and the file cache
+// fileCacheReport is what BBS_GET_CACHED_PRIVATE_MESSAGE and the file cache
 // did, in the extra of STATS and of the stats log.
 type fileCacheReport struct {
 	Gets int64 `json:"gets"`
@@ -25,52 +28,54 @@ type fileCacheReport struct {
 
 // fileKey names the file of the content of m as the cache keeps it: in
 // the storage encoding, so the codec is part of the key.
-func fileKey(m *store.Mail, c store.Codec) filecache.Key {
+func fileKey(m *store.Mail, c siteapi.Codec) filecache.Key {
 	tag := byte('b')
-	if c.StorageUTF8 {
+	if svctext.IsUTF8(c) {
 		tag = 'u'
 	}
 	return sha256.Sum256(append(m.Blob[:], tag))
 }
 
-// getCached answers GET_PRIVATE_MESSAGE_CACHED: the content of a mail as
+// getCached answers BBS_GET_CACHED_PRIVATE_MESSAGE: the content of a mail as
 // a file shared by every reader, found by its hash (a hit reads nothing
 // from the database but the record).
-func (s *Server) getCached(q *boxRequest, mailbox, filename string) error {
-	st := s.cfg.Store
+func (s *Server) getCached(mailbox, filename string) (m svcmsg.Msg, _ error) {
+	st, codec := s.cfg.Store, s.cfg.Store.Codec()
+	file := func(path string, n uint64) (svcmsg.Msg, error) {
+		m.Add("path", path)
+		m.AddInt("bbs_bytes", int64(n))
+		return m, nil
+	}
 	s.cacheMu.Lock()
 	s.cacheGets++
 	s.cacheMu.Unlock()
 	if files := s.cfg.Files; files != nil {
-		m, err := st.Find(mailbox, filename)
+		v, err := st.Find(mailbox, filename)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if p, ok := files.Lookup(fileKey(m, q.codec)); ok {
-			q.ok("%d %s", m.FileSize, p)
-			return nil
+		if p, ok := files.Lookup(fileKey(v, codec)); ok {
+			return file(p, v.FileSize)
 		}
 	}
-	m, data, err := st.Get(mailbox, filename)
+	v, data, err := st.Get(mailbox, filename)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	data = q.codec.EncodeContent(data)
+	data = codec.EncodeContent(data)
 	if files := s.cfg.Files; files != nil {
-		p, ok, err := files.Put(fileKey(m, q.codec), data)
+		p, ok, err := files.Put(fileKey(v, codec), data)
 		if err != nil {
 			log.Printf("[mailbox.svc] File cache: %v", err)
 		} else if ok {
-			q.ok("%d %s", len(data), p)
-			return nil
+			return file(p, uint64(len(data)))
 		}
 	}
 	s.cacheMu.Lock()
 	s.cacheInline++
 	s.cacheMu.Unlock()
-	q.ok("%d -", len(data))
-	q.w.Write(data)
-	return nil
+	m.AddBytes("content", data)
+	return m, nil
 }
 
 func (s *Server) fileCacheReport(take bool) *fileCacheReport {

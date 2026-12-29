@@ -20,12 +20,11 @@ import (
 	"runtime"
 	"sort"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cockroachdb/pebble"
 
-	"bof-site/big5uao"
 	"bof/lib/textfix"
+	"bof/siteapi"
 )
 
 // oldBlob is a content of the old database and what it became. One slice
@@ -59,7 +58,11 @@ const (
 func UpgradeTo(src, dst *Store, o UpgradeOptions) (UpgradeStats, error) {
 	var st UpgradeStats
 	say := sayer(o.ByRoot.Progress)
-	if src.oldLayout == 0 || (src.oldEncoding != "big5" && src.oldEncoding != "utf8") {
+	if o.Records == nil {
+		return st, errNoRecords
+	}
+	c, _, err := oldCodec(src.oldEncoding)
+	if src.oldLayout == 0 || err != nil {
 		return st, fmt.Errorf("storage: upgrade: the source is not a database of layout %d", oldSchemaVersion)
 	}
 	if up, err := src.has(keyUpgrading); err != nil || up {
@@ -68,8 +71,6 @@ func UpgradeTo(src, dst *Store, o UpgradeOptions) (UpgradeStats, error) {
 	if found, err := hasKeys(dst.db, pList); err != nil || found {
 		return st, errors.New("storage: upgrade: the destination is not empty")
 	}
-	utf := src.oldEncoding == "utf8"
-	c := Codec{StorageUTF8: utf, MBUTF8: utf}
 	start := time.Now()
 	say("writing a %s database of layout %d as layout %d", src.oldEncoding, src.oldLayout, schemaVersion)
 	cv, err := upgradeContentsTo(src, dst, c, o, &st, say)
@@ -77,7 +78,7 @@ func UpgradeTo(src, dst *Store, o UpgradeOptions) (UpgradeStats, error) {
 		return st, err
 	}
 	say("contents: %s (%v)", st.Contents, time.Since(start).Round(time.Second))
-	if err := upgradeIndexTo(src, dst, c, cv, &st, say); err != nil {
+	if err := upgradeIndexTo(src, dst, o.Records, c, cv, &st, say); err != nil {
 		return st, err
 	}
 	say("written as layout %d in %v: %s", schemaVersion, time.Since(start).Round(time.Second), st)
@@ -109,7 +110,7 @@ func (cv *converted) find(h BlobID) (*oldBlob, bool) {
 	return nil, false
 }
 
-func upgradeContentsTo(src, dst *Store, c Codec, o UpgradeOptions, st *UpgradeStats,
+func upgradeContentsTo(src, dst *Store, c siteapi.Codec, o UpgradeOptions, st *UpgradeStats,
 	say func(string, ...any)) (*converted, error) {
 	recs, err := oldBlobs(src)
 	if err != nil {
@@ -148,10 +149,10 @@ func upgradeContentsTo(src, dst *Store, c Codec, o UpgradeOptions, st *UpgradeSt
 							b.stats.Stripped++
 						}
 					}
-					if !utf8.Valid(d) && !big5uao.Valid(d) {
+					var escaped bool
+					if b.data[i], escaped = importOld(d, c); escaped {
 						b.stats.Escaped++
 					}
-					b.data[i] = c.ImportContent(d)
 					b.hashes[i] = HashContent(b.data[i])
 				}
 				close(b.done)
@@ -308,7 +309,7 @@ func readInOrder(src *Store, recs []oldBlob, emit func(*toBatch)) error {
 // upgradeIndexTo writes the index of dst: the listings in layout 4 with
 // the contents as converted and their totals again, the contents, the
 // locks (reasons in UTF-8) and the rest as they are.
-func upgradeIndexTo(src, dst *Store, c Codec, cv *converted, st *UpgradeStats, say func(string, ...any)) error {
+func upgradeIndexTo(src, dst *Store, recs OldRecords, c siteapi.Codec, cv *converted, st *UpgradeStats, say func(string, ...any)) error {
 	b := dst.db.NewBatch()
 	defer func() { b.Close() }()
 	flush := func(force bool) error {
@@ -395,7 +396,7 @@ func upgradeIndexTo(src, dst *Store, c Codec, cv *converted, st *UpgradeStats, s
 		if len(v) > 0 && v[0] == listingVersion {
 			l, err = decodeListing(v)
 		} else {
-			l, err = decodeListingV3(v, c)
+			l, err = decodeListingV3(v, recs, c)
 		}
 		if err != nil {
 			return Totals{}, errorf(ErrCorruptRecord, "listing %d: %v", id, err)

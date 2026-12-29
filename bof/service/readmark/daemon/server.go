@@ -1,37 +1,14 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package daemon serves the read marks on a UNIX socket, one request per
-// connection, as the other services of the BBS:
-//
-//	LOAD <userid> <published>\n                  -> OK <n>\n + n bytes of boards
-//	LOAD_BOARD <userid> <published> <bid>\n      -> OK <n>\n + the board (n 0: none)
-//	UNREAD_BOARDS <userid> <published>\n         -> OK <n>\n + t0 u32, nboards u32,
-//	                                                bits (LE; bit bid - 1 set: the
-//	                                                last post of the board, as of
-//	                                                t0, is unread)
-//	METRICS\n                                    -> OK <n>\n + text
-//	SAVE <userid> <published> <n> [nosync]\n + n  -> OK 0\n (merged per board)
-//	SYNC\n                                       -> OK 0\n (after nosync saves)
-//	DELETE <userid>\n                            -> OK 0\n
-//	RENAME <from> <to>\n                         -> OK 0\n (an account renamed;
-//	                                                what to had is dropped)
-//	BACKUP [name]\n                              -> OK <n>\n + the directory of a
-//	                                                Pebble checkpoint, under
-//	                                                readmark.db/backup/
-//	PING\n                                       -> OK 0\n
-//
-// Errors are "ERR <reason>\n". The boards are in the marks encoding.
+// Package daemon serves the read marks by package svcrpc (../README.md has
+// the commands).
 package daemon
 
 import (
-	"bufio"
-	"encoding/binary"
 	"fmt"
-	"io"
 	"log"
 	"math"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,16 +19,14 @@ import (
 	"sync"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/readmark/marks"
+	"bof/service/readmark/protocol"
 	"bof/service/readmark/store"
 )
 
-const (
-	maxPayload = 8 << 20
-	ioTimeout  = 5 * time.Second
-	// A checkpoint links the tables but copies the WAL and MANIFEST.
-	backupTimeout = 5 * time.Minute
-)
+const maxRequest = 8 << 20
 
 // SocketPath is where readmark.svc listens.
 func SocketPath(bbsHome string) string {
@@ -59,19 +34,19 @@ func SocketPath(bbsHome string) string {
 }
 
 type Server struct {
-	store    *store.Store
-	listener net.Listener
-	wg       sync.WaitGroup
-	Verbose  bool
+	*svcrpc.Server
+	store *store.Store
 	// LastPostTimes gives the time of the last post of each board (bid 1
 	// first), from the SHM of the BBS.
 	LastPostTimes func() []uint32
 	stats         stats
-	started       time.Time
+	stopped       chan struct{}
 }
 
 func NewServer(st *store.Store) *Server {
-	return &Server{store: st, started: time.Now(), stats: stats{m: map[string]*stat{}}}
+	s := &Server{store: st, stopped: make(chan struct{}), stats: stats{m: map[string]*stat{}}}
+	s.Server = &svcrpc.Server{Name: "readmark.svc", MaxRequest: maxRequest, Handle: s.handle, Status: s.status}
+	return s
 }
 
 // stats count the requests and their time, per command.
@@ -189,9 +164,11 @@ func usec(d time.Duration) string {
 func (s *Server) LogStats(period time.Duration) {
 	t := time.NewTicker(period)
 	defer t.Stop()
-	for range t.C {
-		if s.listener == nil {
+	for {
+		select {
+		case <-s.stopped:
 			return
+		case <-t.C:
 		}
 		if l := s.stats.line(false); l != "" {
 			log.Printf("[readmark.svc] stats %s:%s %s, %s", period, l, s.cacheLine(), memLine())
@@ -237,254 +214,155 @@ func rss() string {
 	return fmt.Sprintf("%dMB", pages*int64(os.Getpagesize())>>20)
 }
 
-// IsSocketOccupied tells whether another instance is listening there.
-func IsSocketOccupied(path string) bool {
-	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
-	if err == nil {
-		conn.Close()
-		return true
-	}
-	return false
-}
-
-// Listen starts listening at path.
-func (s *Server) Listen(path string) error {
-	if IsSocketOccupied(path) {
-		return fmt.Errorf("another readmark.svc is listening on %s", path)
-	}
-	os.MkdirAll(filepath.Dir(path), 0755)
-	os.Remove(path)
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		return err
-	}
-	os.Chmod(path, 0660)
-	s.listener = l
-	return nil
-}
-
-// Serve accepts until Stop.
-func (s *Server) Serve() error {
-	for {
-		conn, err := s.listener.Accept()
-		if err != nil {
-			if strings.Contains(err.Error(), "use of closed network connection") {
-				break
-			}
-			log.Printf("[readmark.svc] accept: %v", err)
-			continue
-		}
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.handle(conn)
-		}()
-	}
-	s.wg.Wait()
-	return nil
-}
-
+// Stop stops accepting; Serve then returns.
 func (s *Server) Stop() {
-	if s.listener != nil {
-		addr := s.listener.Addr().String()
-		s.listener.Close()
-		os.Remove(addr)
-	}
+	close(s.stopped)
+	s.Server.Stop()
 }
 
-func reply(w io.Writer, payload []byte) {
-	fmt.Fprintf(w, "OK %d\n", len(payload))
-	w.Write(payload)
+func (s *Server) status() (string, svcmsg.Msg) {
+	return fmt.Sprintf("since start:%s\n%s\n%s\n\n%s", s.stats.line(true), s.cacheLine(), memLine(),
+		s.store.Metrics()), nil
 }
 
-func replyErr(w io.Writer, reason string) {
-	fmt.Fprintf(w, "ERR %s\n", reason)
+type command func(s *Server, r *svcrpc.Request) (svcmsg.Msg, error)
+
+// person is the account a command is about; published_at is 0 if not known.
+func person(r *svcrpc.Request) (name string, published uint32) {
+	r.Need("name")
+	return r.Word("name"), uint32(r.Uint("published_at", 32))
 }
 
-func parsePublished(s string) (uint32, bool) {
-	v, err := strconv.ParseUint(s, 10, 32)
-	return uint32(v), err == nil
+// failed logs what the store failed to do for a command and names the error.
+func failed(name, what string, err error) error {
+	log.Printf("[readmark.svc] %s: %v", what, err)
+	return &svcrpc.Error{Name: name}
 }
 
-func (s *Server) handle(conn net.Conn) {
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(ioTimeout))
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return
-	}
-	f := strings.Fields(line)
-	if len(f) == 0 {
-		replyErr(conn, "bad_request")
-		return
-	}
-	w := bufio.NewWriter(conn)
-	defer w.Flush()
-	start := time.Now()
-	defer func() { s.stats.add(f[0], time.Since(start)) }()
-
-	switch f[0] {
-	case "PING":
-		reply(w, nil)
-	case "LOAD":
-		if len(f) != 3 {
-			replyErr(w, "bad_request")
-			return
+var commands = map[string]command{
+	protocol.CmdBBSGetReadMarks: func(s *Server, r *svcrpc.Request) (m svcmsg.Msg, _ error) {
+		name, pub := person(r)
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
-		pub, ok := parsePublished(f[2])
-		if !ok {
-			replyErr(w, "bad_request")
-			return
-		}
-		boards, err := s.store.Load(f[1], pub)
+		boards, err := s.store.Load(name, pub)
 		if err != nil {
-			log.Printf("[readmark.svc] LOAD %s: %v", f[1], err)
-			replyErr(w, "couldnt_load")
-			return
+			return nil, failed("couldnt_load", "load "+name, err)
 		}
-		reply(w, marks.Encode(boards))
-		if s.Verbose {
-			log.Printf("[readmark.svc] LOAD %s: %d boards", f[1], len(boards))
+		m.AddBytes("marks", marks.Encode(boards))
+		return m, nil
+	},
+	protocol.CmdBBSGetBoardReadMarks: func(s *Server, r *svcrpc.Request) (m svcmsg.Msg, _ error) {
+		name, pub := person(r)
+		bid := uint32(r.ID("bbs_board_id", 32))
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
-	case "LOAD_BOARD":
-		if len(f) != 4 {
-			replyErr(w, "bad_request")
-			return
-		}
-		pub, ok := parsePublished(f[2])
-		bid, ok2 := parsePublished(f[3])
-		if !ok || !ok2 || bid == 0 {
-			replyErr(w, "bad_request")
-			return
-		}
-		b, err := s.store.LoadBoard(f[1], pub, bid)
+		b, err := s.store.LoadBoard(name, pub, bid)
 		if err != nil {
-			log.Printf("[readmark.svc] LOAD_BOARD %s %d: %v", f[1], bid, err)
-			replyErr(w, "couldnt_load")
-			return
+			return nil, failed("couldnt_load", fmt.Sprintf("load %s %d", name, bid), err)
 		}
-		var out []byte
 		if b != nil {
-			out = b.Append(nil)
+			m.AddBytes("marks", b.Append(nil))
 		}
-		reply(w, out)
-	case "UNREAD_BOARDS":
-		if len(f) != 3 {
-			replyErr(w, "bad_request")
-			return
+		return m, nil
+	},
+	protocol.CmdBBSGetUnreadBoards: func(s *Server, r *svcrpc.Request) (m svcmsg.Msg, _ error) {
+		name, pub := person(r)
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
-		pub, ok := parsePublished(f[2])
-		if !ok || s.LastPostTimes == nil {
-			replyErr(w, "bad_request")
-			return
+		if s.LastPostTimes == nil {
+			return nil, &svcrpc.Error{Name: "couldnt_load", Message: "no SHM"}
 		}
 		// t0 before the times: a post made meanwhile is the caller's.
 		t0 := uint32(time.Now().Unix())
-		t0, n, bits, err := s.store.Unread(f[1], pub, s.LastPostTimes(), t0)
+		t0, n, bits, err := s.store.Unread(name, pub, s.LastPostTimes(), t0)
 		if err != nil {
-			log.Printf("[readmark.svc] UNREAD_BOARDS %s: %v", f[1], err)
-			replyErr(w, "couldnt_load")
-			return
+			return nil, failed("couldnt_load", "unread boards of "+name, err)
 		}
-		le := binary.LittleEndian
-		out := le.AppendUint32(nil, t0)
-		out = le.AppendUint32(out, uint32(n))
-		reply(w, append(out, bits...))
-	case "METRICS":
-		text := fmt.Sprintf("up %s\nsince start:%s\n%s\n%s\n\n%s",
-			time.Since(s.started).Round(time.Second), s.stats.line(true),
-			s.cacheLine(), memLine(), s.store.Metrics())
-		reply(w, []byte(text))
-	case "SAVE":
-		nosync := len(f) == 5 && f[4] == "nosync"
-		if len(f) != 4 && !nosync {
-			replyErr(w, "bad_request")
-			return
+		m.AddInt("checked_at", int64(t0))
+		m.AddInt("boards", int64(n))
+		m.AddBytes("bits", bits)
+		return m, nil
+	},
+	protocol.CmdBBSSaveReadMarks: func(s *Server, r *svcrpc.Request) (svcmsg.Msg, error) {
+		name, pub := person(r)
+		r.Need("marks")
+		save := s.store.Save
+		if r.Bool("nosync") {
+			save = s.store.Import
 		}
-		pub, ok := parsePublished(f[2])
-		n, err := strconv.Atoi(f[3])
-		if !ok || err != nil || n < 0 || n > maxPayload {
-			replyErr(w, "bad_request")
-			return
-		}
-		buf := make([]byte, n)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			replyErr(w, "bad_request")
-			return
+		buf, _ := r.Get("marks")
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
 		boards, err := marks.Decode(buf)
 		if err != nil {
-			replyErr(w, "malformed")
-			return
+			return nil, &svcrpc.Error{Name: "malformed"}
 		}
-		save := s.store.Save
-		if nosync {
-			save = s.store.Import
+		s.stats.size(protocol.CmdBBSSaveReadMarks, len(boards), len(buf))
+		if err := save(name, pub, boards); err != nil {
+			return nil, failed("couldnt_save", "save "+name, err)
 		}
-		s.stats.size("SAVE", len(boards), n)
-		if err := save(f[1], pub, boards); err != nil {
-			log.Printf("[readmark.svc] SAVE %s: %v", f[1], err)
-			replyErr(w, "couldnt_save")
-			return
-		}
-		reply(w, nil)
-		if s.Verbose {
-			log.Printf("[readmark.svc] SAVE %s: %d boards", f[1], len(boards))
-		}
-	case "SYNC":
+		return nil, nil
+	},
+	protocol.CmdBBSSync: func(s *Server, r *svcrpc.Request) (svcmsg.Msg, error) {
 		if err := s.store.Sync(); err != nil {
-			replyErr(w, "couldnt_save")
-			return
+			return nil, failed("couldnt_save", "sync", err)
 		}
-		reply(w, nil)
-	case "DELETE":
-		if len(f) != 2 {
-			replyErr(w, "bad_request")
-			return
+		return nil, nil
+	},
+	protocol.CmdBBSDeleteReadMarks: func(s *Server, r *svcrpc.Request) (svcmsg.Msg, error) {
+		name, _ := person(r)
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
-		if err := s.store.Delete(f[1]); err != nil {
-			replyErr(w, "couldnt_delete")
-			return
+		if err := s.store.Delete(name); err != nil {
+			return nil, failed("couldnt_delete", "delete "+name, err)
 		}
-		reply(w, nil)
-	case "RENAME":
-		if len(f) != 3 {
-			replyErr(w, "bad_request")
-			return
+		return nil, nil
+	},
+	protocol.CmdBBSRenameReadMarks: func(s *Server, r *svcrpc.Request) (svcmsg.Msg, error) {
+		from, _ := person(r)
+		r.Need("new_name")
+		to := r.Word("new_name")
+		if err := r.Err(); err != nil {
+			return nil, err
 		}
-		if err := s.store.Rename(f[1], f[2]); err != nil {
-			replyErr(w, "couldnt_rename")
-			return
+		if err := s.store.Rename(from, to); err != nil {
+			return nil, failed("couldnt_rename", "rename "+from+" "+to, err)
 		}
-		reply(w, nil)
-	case "BACKUP":
-		if len(f) > 2 {
-			replyErr(w, "bad_request")
-			return
-		}
-		name := time.Now().Format("20060102-150405")
-		if len(f) == 2 {
-			name = f[1]
+		return nil, nil
+	},
+	protocol.CmdBackup: func(s *Server, r *svcrpc.Request) (m svcmsg.Msg, _ error) {
+		name := r.Raw("name")
+		if name == "" {
+			name = time.Now().Format("20060102-150405")
 		}
 		if strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
-			replyErr(w, "bad_request")
-			return
+			r.Bad("name")
+			return nil, r.Err()
 		}
 		dest := filepath.Join(s.store.BackupDir(), name)
 		if _, err := os.Stat(dest); err == nil {
-			replyErr(w, "backup_exists")
-			return
+			return nil, &svcrpc.Error{Name: "backup_exists"}
 		}
-		conn.SetDeadline(time.Now().Add(backupTimeout))
 		if err := s.store.Checkpoint(dest); err != nil {
-			log.Printf("[readmark.svc] BACKUP %s: %v", dest, err)
-			replyErr(w, "couldnt_backup")
-			return
+			return nil, failed("couldnt_backup", "backup "+dest, err)
 		}
 		log.Printf("[readmark.svc] backup in %s", dest)
-		reply(w, []byte(dest))
-	default:
-		replyErr(w, "unknown_command")
+		m.Add("path", dest)
+		return m, nil
+	},
+}
+
+func (s *Server) handle(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
+	c := commands[cmd]
+	if c == nil {
+		return nil, svcrpc.ErrUnknownCommand
 	}
+	start := time.Now()
+	defer func() { s.stats.add(cmd, time.Since(start)) }()
+	return c(s, r)
 }

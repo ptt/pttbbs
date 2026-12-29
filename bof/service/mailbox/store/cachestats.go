@@ -3,7 +3,9 @@
 
 package store
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+)
 
 // CacheCounters count what the store wrote to the cache (home/<c>/<id>/)
 // since they were last taken: what keeping it costs.
@@ -60,16 +62,16 @@ type countingCache struct {
 	n *cacheCounts
 }
 
-func (c countingCache) Append(mailbox string, h *Header) error {
+func (c countingCache) Append(mailbox string, r *Record) error {
 	c.n.dirAppends.Add(1)
-	c.n.dirBytes.Add(HeaderSize)
-	return c.Cache.Append(mailbox, h)
+	c.n.dirBytes.Add(int64(c.Cache.RecordSize()))
+	return c.Cache.Append(mailbox, r)
 }
 
-func (c countingCache) Replace(mailbox string, h *Header) error {
+func (c countingCache) Replace(mailbox string, r *Record) error {
 	c.n.dirReplaces.Add(1)
-	c.n.dirBytes.Add(HeaderSize)
-	return c.Cache.Replace(mailbox, h)
+	c.n.dirBytes.Add(int64(c.Cache.RecordSize()))
+	return c.Cache.Replace(mailbox, r)
 }
 
 func (c countingCache) Remove(mailbox string, filenames []string) error {
@@ -77,8 +79,8 @@ func (c countingCache) Remove(mailbox string, filenames []string) error {
 	return c.Cache.Remove(mailbox, filenames)
 }
 
-func (c countingCache) WriteDir(mailbox string, hs []Header) error {
+func (c countingCache) WriteDir(mailbox string, rs []Record) error {
 	c.n.dirWrites.Add(1)
-	c.n.dirBytes.Add(int64(len(hs)) * HeaderSize)
-	return c.Cache.WriteDir(mailbox, hs)
+	c.n.dirBytes.Add(int64(len(rs) * c.Cache.RecordSize()))
+	return c.Cache.WriteDir(mailbox, rs)
 }

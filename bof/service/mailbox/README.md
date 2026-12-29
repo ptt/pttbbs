@@ -2,7 +2,7 @@
 
 mailbox.svc keeps the mailboxes of people with `CONFIG_MAILBOX`: a Pebble
 database is the mailbox, and `home/<c>/<id>/.DIR` with the mails (`M.*`) is
-its cache. Mails from and to the Internet are mailbox.svc's (`service/mailer`),
+its cache. Mails from and to the Internet are mailbox.svc's (`bof/service/mailer`),
 which delivers into mailbox.svc as any other client. Operations are in
 [RUNBOOK.md](RUNBOOK.md).
 
@@ -29,12 +29,12 @@ Mails are kept in UTF-8, as Lemmy serves `private_message.content`
 (nest.svc keeps posts so too), and the protocol is UTF-8 as with the other
 services. A character split by an ANSI color (two colors) becomes SGR 66.
 The files of a home and `.DIR` are the cache, in the BBS encodings
-(Big5-UAO by default): written from UTF-8 by `fhdr.Codec` (`?` for what
+(Big5-UAO by default): written from UTF-8 by `siteapi.Codec` (`?` for what
 Big5-UAO lacks), read into UTF-8 when imported. The C client
-(common/bbs/mailbox.c) converts what mbbsd has and gives it back the BBS
+(bof/client/mailbox.c) converts what mbbsd has and gives it back the BBS
 encodings. A byte that is not text is kept as an escape (a character of the
 Supplementary Private Use Area-A), written back as it was, and shown as `?`
-where UTF-8 is shown (`fhdr.Visible`); mailbox.svc logs which mail and
+where UTF-8 is shown (`svctext.Visible`); mailbox.svc logs which mail and
 field had them. So a mail keeps everything it had, whatever mbbsd can show.
 Text that is not UTF-8 is refused with `bbs_invalid_encoding`. An edit
 whose owner or title renders as the kept one (mbbsd sends back what it
@@ -55,7 +55,7 @@ The order of a mailbox is the order of the ids (when the mails came), as
 A deleted mail is not removed: it goes to the trash of its mailbox
 (Lemmy's `deleted`), with who deleted it and when, as gem.svc's trash. It
 leaves `.DIR` and its cache file is removed. `BBS_RESTORE_PRIVATE_MESSAGE`
-puts it back where it was (by its id); `BBS_PURGE_PRIVATE_MESSAGES <days>`
+puts it back where it was (by its id); `BBS_PURGE_OLD_PRIVATE_MESSAGES`
 (`mailbox.ctl purge -days 30`, for cron) removes for good what has been in a
 trash for longer. mbbsd's recycle bin of the mailbox (`~`) is this trash.
 
@@ -114,7 +114,7 @@ On ptt2 the files of the homes took 92 GB for 12.8 million mails that the
 database keeps in 25 GB: a file per mail takes at least a block, and a mail
 sent to many people is a file each. A mail's content never changes once it
 is sent, so readers get it from a cache of files named by its hash (as the
-gem areas do, `service/filecache`): `GET_PRIVATE_MESSAGE_CACHED` writes the
+gem areas do, `bof/lib/filecache`): `BBS_GET_CACHED_PRIVATE_MESSAGE` writes the
 content once to `$BBSHOME/cache/mail/<2 hex>/<sha256>` (`file_cache_dir`,
 up to `file_cache_size`, 1G) and answers its path, which every mbbsd
 shares; the least recently used go. mbbsd reads mails through
@@ -138,68 +138,50 @@ need it.
 
 ## Protocol
 
-`$BBSHOME/run/mailbox.svc.sock` (0660). One command per connection: a
-line of words separated by single spaces, then the payload it announces.
-The reply is `OK ...` (and its payload) or `ERR <code> [detail]`, with
-Lemmy's names (`couldnt_find_private_message`,
-`couldnt_create_private_message`, `couldnt_update_private_message`,
-`invalid_body_field`) and `bbs_` ones (`bbs_couldnt_find_mailbox`,
-`bbs_mailbox_exists`, `bbs_storage_error`, `bbs_bad_request` for a
-malformed command).
+`$BBSHOME/run/mailbox.svc.sock`, messages of `bof/lib/svcmsg` (with `PING` and
+`STATUS`, `bof/lib/svcrpc`). Texts are UTF-8; a mailbox (`bbs_mailbox`) is a
+userid in any case, and a mail is named by its mailbox and its file name
+(`bbs_mail_file`). Errors: `bbs_bad_request`, `couldnt_find_private_message`,
+`bbs_couldnt_find_mailbox`, `bbs_mailbox_exists`, `bbs_mailbox_locked`,
+`bbs_invalid_encoding`, `invalid_body_field`, `bbs_storage_error`.
 
-A mailbox is a BBS userid (case-insensitive; records keep it as
-registered). A mail is `<mailbox> <filename>`. `-` stands for an empty
-word. Texts and contents are UTF-8. A record goes over the wire as these
-fields, little endian, then the texts of the lengths:
+A mail is these fields, those that are empty or 0 left out; a list repeats
+them, each mail beginning with its `id`: `id`, `bbs_mailbox`, `bbs_mail_file`,
+`name` (the title), `bbs_owner` (the sender as listed), `creator_name`,
+`recipient_name`, `published_at`, `updated_at`, `deleted_at` (in the trash),
+`bbs_deleted_by`, `bbs_date` (as listed), `bbs_modes` and `bbs_money`
+(`fileheader_t.filemode` and `multi`), `bbs_bytes` (of the file in the home).
 
-```c
-struct mail_record {              /* 60 bytes, then the texts */
-    uint64_t id;                  /* private_message.id */
-    uint64_t bytes;               /* size of the file in the home */
-    int64_t  published;
-    int64_t  updated;             /* 0 if never edited */
-    int64_t  deleted_at;          /* 0 unless in the trash */
-    uint32_t multi;               /* fileheader_t.multi */
-    uint16_t filemode;
-    uint16_t len[7];              /* filename, date, owner, title, creator,
-                                     recipient, deleted_by */
-};
-```
-
-CREATE and EDIT send `<filemode> <multi> <owner bytes> <title bytes>
-<content bytes>` (texts below) and then the owner, title and content.
-
-| Command | Reply |
-|---|---|
-| `PING` | `PONG` |
-| `CREATE_PRIVATE_MESSAGE <mailbox> <creator> <recipient> <texts> [<copy_of mailbox> <copy_of filename>]` + owner + title + content | `OK`, record. The file name, date and modified time are made by mailbox.svc. With `copy_of`, the content is empty and that mail's is taken (a hard link in the cache). |
-| `EDIT_PRIVATE_MESSAGE <mail> <texts>` + owner + title [+ content] | `OK`, record: the texts, and the content unless its size is -1 |
-| `MARK_PRIVATE_MESSAGE_AS_READ <mailbox> <filename or *> <0 or 1>` | `OK <changed>` |
-| `BBS_SET_MAIL_MODES <mail> <set> <clear>` (filemode bits, decimal; cleared, then set) | `OK`, record |
-| `DELETE_PRIVATE_MESSAGE <mailbox> <by> <n>`, then n lines of file names | `OK <deleted>` (to the trash) |
-| `BBS_RESTORE_PRIVATE_MESSAGE <mail>` | `OK`, record |
-| `BBS_PURGE_PRIVATE_MESSAGES <days>` or `BBS_PURGE_PRIVATE_MESSAGES <mail>` | `OK <n>` |
-| `GET_PRIVATE_MESSAGES <mailbox> <inbox or trash> [<unread_only> [<offset> [<limit>]]]` | `OK <total> <n>`, n records: the inbox by id, the trash last deleted first; `limit` 0 or less is all |
-| `GET_PRIVATE_MESSAGE <mail>` | `OK <bytes>`, record, content (in the trash too) |
-| `BBS_STAT_MAILBOX <mailbox>` | `OK <mails> <unread> <bytes> <trash>` |
-| `BBS_RENDER_MAILBOX <mailbox>` | `OK <mails> <files restored>` |
-| `BBS_IMPORT_MAILBOX <mailbox> [replace] [nosync]` | `OK <mails> <missing>`: from the cache files; `bbs_mailbox_exists` unless empty or `replace`; `bbs_couldnt_find_mailbox` if there is no such account; `nosync` commits without a sync (then `BBS_SYNC`) |
-| `BBS_SYNC` | `OK`: the commits so far are durable |
-| `BBS_DROP_MAILBOX <mailbox>` | `OK <n>` (with its trash, for good; of every account of that userid) |
-| `BBS_EXPORT_MAILBOX <mailbox> <dir>` | `OK <mails> <files written>`: the files of the mails (not of the trash) of every account of that userid that are missing in dir (absolute), as in a home; for an account deleted, whose home is kept as purged, before `BBS_DROP_MAILBOX` |
-| `BBS_RENAME_MAILBOX <from> <to>` | `OK <n>` (creator, recipient and deleted_by naming `from` too) |
-| `BBS_MAILBOXES` | `OK <n>`, a mailbox per line |
-| `VERIFY [fix]` | `OK <ok> <records> <blobs> <n>`, n problems |
-| `BACKUP [<name> or <abs path>]` | `OK <dir>` (Pebble checkpoint) |
-| `BBS_LOCK_MAILBOX <mailbox or *> [reason]` | `OK`: changes of the mailbox (or of all) fail with `bbs_mailbox_locked` until unlocked; reads and the `BBS_*_MAILBOX`, `VERIFY` and `BACKUP` admin commands still work. Kept over restarts. |
-| `BBS_UNLOCK_MAILBOX <mailbox or *>` | `OK <0 or 1>` (whether it was locked) |
-| `BBS_MAILBOX_LOCKS` | `OK <n>`, n lines `<mailbox> <since> <reason>` |
-| `METRICS` | `OK <bytes>`, Pebble's metrics |
-| `GET_PRIVATE_MESSAGE_CACHED <mailbox> <filename>` | `OK <bytes> <file>`: the content (storage encoding) in a shared file not to change; or `OK <bytes> -`, then the content |
-| `BBS_SEARCH_PRIVATE_MESSAGES <bytes>` + JSON | `OK <count> <deleted>`, then `<count>` TSV lines (`id`, `mailbox`, `filename`, `creator`, `published`, `state`, `size`, `title`). Searches across mailboxes by creator, mailbox, time, keyword or regexp; with `bbs_delete_by`, moves matches to their mailboxes' trash |
-| `BBS_ENSURE_MAILBOX <mailbox>` | `OK <1 if imported for it>`: the mailbox live, imported again if its `.DIR` changed since its import |
-| `BBS_PRUNE_FILES <mailbox>` | `OK <files removed>`: the mail files of the home, not `.DIR` |
-| `STATS` | `OK <bytes>`, the counts of the commands and the cache writes as JSON (svcstats) |
+| Command | Fields | Reply |
+|---|---|---|
+| `CREATE_PRIVATE_MESSAGE` | `bbs_mailbox`, `creator_name`, `recipient_name`, `bbs_owner`, `name`, `bbs_modes`, `bbs_money`; `content`, or `bbs_copy_mailbox` and `bbs_copy_mail_file` | the mail. Its file name, date and modified time are made by mailbox.svc. A copy has the content of that mail (a hard link in the cache). |
+| `EDIT_PRIVATE_MESSAGE` | the mail, `bbs_owner`, `name`, `bbs_modes`, `bbs_money`, `content` (kept if not sent) | the mail |
+| `MARK_PRIVATE_MESSAGE_AS_READ` | the mail (`bbs_mail_file` may be `*`), `read` | `count` changed |
+| `BBS_SET_MAIL_MODES` | the mail, `set`, `clear`: bits, cleared, then set | the mail |
+| `DELETE_PRIVATE_MESSAGE` | `bbs_mailbox`, `bbs_deleted_by`, `bbs_mail_file`... | `count` moved to the trash |
+| `BBS_RESTORE_PRIVATE_MESSAGE` | the mail | the mail |
+| `BBS_PURGE_PRIVATE_MESSAGE` | the mail | `count` |
+| `BBS_PURGE_OLD_PRIVATE_MESSAGES` | `days` | `count` |
+| `GET_PRIVATE_MESSAGES` | `bbs_mailbox`, `bbs_trash`, `unread_only`, `offset`, `limit` (0 or less: all) | `total`, then the mails: the inbox by id, the trash last deleted first |
+| `GET_PRIVATE_MESSAGE` | the mail (in the trash too) | the mail, `content` |
+| `BBS_GET_CACHED_PRIVATE_MESSAGE` | the mail | `path` of a shared file not to change and its `bbs_bytes`; or `content`. In the storage encoding. |
+| `BBS_STAT_MAILBOX` | `bbs_mailbox` | `mails`, `unread`, `bbs_bytes`, `trash` |
+| `BBS_RENDER_MAILBOX` | `bbs_mailbox` | `count` of mails, `restored` files |
+| `BBS_IMPORT_MAILBOX` | `bbs_mailbox`, `replace`, `nosync` | `count`, `missing`: from the cache files; `bbs_mailbox_exists` unless empty or `replace`; `bbs_couldnt_find_mailbox` if there is no such account; `nosync` commits without a sync (then `BBS_SYNC`) |
+| `BBS_SYNC` | | the commits so far are durable |
+| `BBS_DROP_MAILBOX` | `bbs_mailbox` | `count` (with its trash, for good; of every account of that userid) |
+| `BBS_EXPORT_MAILBOX` | `bbs_mailbox`, `dir` (absolute) | `count` of mails, `written` files: the files of the mails (not of the trash) of every account of that userid that are missing in dir, as in a home; for an account deleted, whose home is kept as purged, before `BBS_DROP_MAILBOX` |
+| `BBS_RENAME_MAILBOX` | `bbs_mailbox`, `new_mailbox` | `count` (creator, recipient and deleted_by naming the old one too) |
+| `BBS_MAILBOXES` | | `bbs_mailbox`... |
+| `BBS_ENSURE_MAILBOX` | `bbs_mailbox` | `imported`: the mailbox live, imported again if its `.DIR` changed since its import |
+| `BBS_PRUNE_FILES` | `bbs_mailbox` | `count`: the mail files of the home removed, not `.DIR` |
+| `BBS_SEARCH_PRIVATE_MESSAGES` | `bbs_mailbox`, `creator_name`, `q`, `title_only`, `bbs_regexp`, `bbs_since`, `bbs_until`, `bbs_show_trash`, `sort` (`New` or `Old`), `page`, `limit`, `bbs_delete_by` | `count`, `deleted`, the mails of all mailboxes that match; with `bbs_delete_by`, they are moved to the trash of their mailboxes |
+| `BBS_LOCK_MAILBOX` | `bbs_mailbox` (or `*`), `reason` | changes of the mailbox (or of all) fail with `bbs_mailbox_locked` until unlocked; reads and the admin commands still work. Kept over restarts. |
+| `BBS_UNLOCK_MAILBOX` | `bbs_mailbox` (or `*`) | `unlocked`: whether it was locked |
+| `BBS_MAILBOX_LOCKS` | | `bbs_mailbox`, `locked_at`, `reason` of each |
+| `VERIFY` | `fix` | `ok`, `records`, `blobs`, `problem`... |
+| `BACKUP` | `name` (or an absolute path) | `path` of the Pebble checkpoint |
+| `STATS` | | `text`: the counts of the commands and the cache writes as JSON (svcstats) |
 
 ## Locks
 

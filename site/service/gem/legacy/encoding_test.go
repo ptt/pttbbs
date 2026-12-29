@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -33,7 +34,7 @@ func TestImportExportBig5(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := ImportRoot(st, ImportOptions{Root: "board:Test", Dir: in}); err != nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, Root: "board:Test", Dir: in}); err != nil {
 		t.Fatal(err)
 	}
 	e, _, err := st.Stat("board:Test", nil, -1, "M.1.A")
@@ -46,7 +47,7 @@ func TestImportExportBig5(t *testing.T) {
 	}
 
 	out := filepath.Join(home, "out")
-	if _, err := ExportRoot(st, "board:Test", out, home, storage.Codec{}); err != nil {
+	if _, err := ExportRoot(st, "board:Test", out, home, fhdr.Codec{}); err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := os.ReadFile(filepath.Join(out, ".DIR"))

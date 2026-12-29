@@ -53,9 +53,12 @@ func (s *Store) Boxes(mailbox string) ([]BackupBox, error) {
 }
 
 // Extract writes the inbox (or the trash) of a mailbox into dir as a home
-// has it: .DIR and the mail files in the storage encoding. It returns the
-// mails written.
-func (s *Store) Extract(mailbox string, published uint32, trash bool, dir string) (int, error) {
+// has it: the mail files in the encoding of Options.Codec, and the list of them by
+// writeList. It returns the mails written.
+func (s *Store) Extract(mailbox string, published uint32, trash bool, dir string, writeList func(dir string, rs []Record) error) (int, error) {
+	if s.opts.Codec == nil {
+		return 0, errNoCodec
+	}
 	if err := checkMailbox(mailbox); err != nil {
 		return 0, err
 	}
@@ -69,7 +72,7 @@ func (s *Store) Extract(mailbox string, published uint32, trash bool, dir string
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return 0, err
 	}
-	var hdrs []byte
+	var rs []Record
 	n := 0
 	for _, m := range recs {
 		name := m.Filename()
@@ -83,9 +86,8 @@ func (s *Store) Extract(mailbox string, published uint32, trash bool, dir string
 		if err := os.WriteFile(filepath.Join(dir, name), s.opts.Codec.EncodeContent(data), 0644); err != nil {
 			return n, err
 		}
-		h := m.Header(s.opts.Codec)
-		hdrs = append(hdrs, h[:]...)
+		rs = append(rs, m.Record())
 		n++
 	}
-	return n, os.WriteFile(filepath.Join(dir, ".DIR"), hdrs, 0644)
+	return n, writeList(dir, rs)
 }

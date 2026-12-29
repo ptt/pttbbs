@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"bof/service/gem/storage"
 	"bof/lib/textfix"
+	"bof/service/gem/storage"
 )
 
 // Spec is how contents are picked and converted, kept in the patch so

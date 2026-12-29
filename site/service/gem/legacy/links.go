@@ -34,11 +34,8 @@ func cutPath(s, p string) (string, bool) {
 }
 
 // Link targets are kept as readlink(2) gave them (an import keeps the
-// symbolic links of man/ as they are), or start with HomePrefix: gem.ctl
+// symbolic links of man/ as they are), or start with storage.HomePrefix: gem.ctl
 // link records "~/etc/Welcome", which stays right if BBSHOME moves.
-
-// HomePrefix ("~/") stands for BBSHOME in a link target.
-const HomePrefix = "~/"
 
 // Homes returns bbsHome and oldHomes, cleaned and absolute, then the real
 // paths (symbolic links followed) of those that are different.
@@ -81,11 +78,11 @@ func homeRel(homes []string, p string) (string, bool) {
 }
 
 // BBSPath returns the path relative to BBSHOME that a link target names:
-// after HomePrefix, absolute under homes (see homeRel), or relative to the
+// after storage.HomePrefix, absolute under homes (see homeRel), or relative to the
 // link in dir of root.
 func BBSPath(homes []string, root string, dir []string, target string) (string, bool) {
 	var p string
-	if rest, ok := strings.CutPrefix(target, HomePrefix); ok {
+	if rest, ok := strings.CutPrefix(target, storage.HomePrefix); ok {
 		p = rest
 	} else if path.IsAbs(target) {
 		var ok bool
@@ -107,10 +104,10 @@ func BBSPath(homes []string, root string, dir []string, target string) (string, 
 }
 
 // IsHomeRelative tells a relative target that gem.ctl link once kept
-// relative to BBSHOME without HomePrefix, e.g. "etc/Welcome".
+// relative to BBSHOME without storage.HomePrefix, e.g. "etc/Welcome".
 func IsHomeRelative(target string) bool {
 	return target != "" && !path.IsAbs(target) && !strings.HasPrefix(target, ".") &&
-		!strings.HasPrefix(target, HomePrefix)
+		!strings.HasPrefix(target, storage.HomePrefix)
 }
 
 // LinkTargets maps link targets (see BBSPath) to gem areas, for

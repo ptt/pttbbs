@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"bof-site/fhdr"
+	"bof/lib/flags"
 	"bof/service/mailbox/store"
 )
 
@@ -23,16 +25,16 @@ func TestBBSCache(t *testing.T) {
 	defer os.Chdir(wd)
 	os.MkdirAll(filepath.Join("home", "T"), 0755)
 
-	var c bbsCache
+	c := bbsCache{fhdr.Codec{}}
 	st, err := store.Open(store.Options{Dir: store.DBPath(filepath.Join(home, "db", "mailbox.db")),
-		Cache: c, NoSync: true, Logf: t.Logf})
+		Cache: c, Codec: c.codec, NoSync: true, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 
 	req := store.CreateRequest{Mailbox: "Tester", Owner: "Alice", Title: "hello",
-		Filemode: store.FileRead, Content: []byte("one")}
+		Filemode: flags.PrivateMessageRead, Content: []byte("one")}
 	m1, err := st.Create(req)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +61,7 @@ func TestBBSCache(t *testing.T) {
 		}
 		var out []string
 		for i := range hs {
-			out = append(out, hs[i].Filename())
+			out = append(out, hs[i].File)
 		}
 		return out
 	}
@@ -67,12 +69,12 @@ func TestBBSCache(t *testing.T) {
 		t.Fatalf(".DIR = %v", n)
 	}
 	if _, err := st.Edit("Tester", m1.Filename(), store.EditRequest{Owner: "Alice", Title: "edited",
-		Filemode: store.FileRead}); err != nil {
+		Filemode: flags.PrivateMessageRead}); err != nil {
 		t.Fatal(err)
 	}
 	hs, _ := c.ReadDir("Tester")
-	if string(hs[0].Title()) != "edited" {
-		t.Errorf("title %q", hs[0].Title())
+	if hs[0].Title != "edited" {
+		t.Errorf("title %q", hs[0].Title)
 	}
 	if n, err := st.Delete("Tester", "Tester", []string{m1.Filename()}); err != nil || n != 1 {
 		t.Fatalf("delete: %v %d", err, n)

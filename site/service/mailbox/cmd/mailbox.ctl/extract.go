@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
+	mbhomes "bof-site/service/mailbox/homes"
 	"bof/service/mailbox/store"
 )
 
@@ -83,7 +85,10 @@ func extractBackup(args []string) int {
 		return fail(fmt.Errorf("%s is not empty", *out))
 	}
 	start := time.Now()
-	n, err := st.Extract(box.Mailbox, box.Published, *trash, *out)
+	n, err := st.Extract(box.Mailbox, box.Published, *trash, *out,
+		func(dir string, rs []store.Record) error {
+			return os.WriteFile(filepath.Join(dir, ".DIR"), mbhomes.RenderDIR(rs, codec), 0644)
+		})
 	if err != nil {
 		return fail(err)
 	}

@@ -48,6 +48,7 @@ import (
 	"fmt"
 
 	"bof/lib/recenc"
+	"bof/siteapi"
 )
 
 // Kind is what an entry of a listing is.
@@ -346,9 +347,15 @@ func decodeListing(b []byte) (*Listing, error) {
 	return l, nil
 }
 
-// decodeListingV3 reads a listing of layout 3 (or 2), whose fileheader_t
-// are in the encoding of the database (c), into the fields kept now.
-func decodeListingV3(b []byte, c Codec) (*Listing, error) {
+// OldRecords reads the records of the BBS that listings had before layout 4.
+type OldRecords interface {
+	Size() int
+	Meta(rec []byte, c siteapi.Codec) Meta
+}
+
+// decodeListingV3 reads a listing of layout 3 (or 2), whose records are in
+// the encoding of the database (c), into the fields kept now.
+func decodeListingV3(b []byte, recs OldRecords, c siteapi.Codec) (*Listing, error) {
 	if len(b) == 0 || (b[0] != 3 && b[0] != 2) {
 		return nil, errCorrupt
 	}
@@ -356,19 +363,19 @@ func decodeListingV3(b []byte, c Codec) (*Listing, error) {
 	d := recenc.Shared(b[1:])
 	l := &Listing{Totals: readTotals(d)}
 	n := d.Uvarint()
-	if d.Err != nil || n > uint64(len(d.Rest())/(HeaderSize+1)) {
+	if d.Err != nil || n > uint64(len(d.Rest())/(recs.Size()+1)) {
 		return nil, errCorrupt
 	}
 	l.Entries = make([]Entry, n)
 	for i := range l.Entries {
 		e := &l.Entries[i]
 		k := d.Bytes(1)
-		h := d.Bytes(HeaderSize)
+		h := d.Bytes(recs.Size())
 		if err := corrupt(d); err != nil {
 			return nil, err
 		}
 		e.Kind = Kind(k[0])
-		e.Meta = ImportMeta((*Header)(h), c)
+		e.Meta = recs.Meta(h, c)
 		e.Mtime = d.Varint()
 		if err := readKind(d, e, v); err != nil {
 			return nil, err

@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"bof-site/cbbs"
 	"bof-site/big5uao"
-	"bof/service/mailer/daemon"
+	"bof-site/cbbs"
 	"bof-site/term"
 	"bof/lib/svcctl"
+	"bof/service/mailer/daemon"
 )
 
 func usage() {
@@ -105,12 +105,12 @@ func main() {
 		// mailer.svc (also when restarted) takes BBSHOME from there.
 		os.Setenv("BBSHOME", *bbsHome)
 	}
-	home := bbs.BBSHome()
+	home := cbbs.BBSHome()
 	args := flag.Args()
 	if len(args) == 0 {
 		usage()
 	}
-	mbBig5, storageBig5 := bbs.MBIsBig5(), bbs.StorageIsBig5()
+	mbBig5, storageBig5 := cbbs.MBIsBig5(), cbbs.StorageIsBig5()
 	titleBig5, err := term.TermIsBig5(*encoding, mbBig5)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mailer.ctl: %v\n", err)
@@ -162,7 +162,7 @@ func main() {
 		}
 		var h strings.Builder
 		fmt.Fprintf(&h, "SEND\nRcpt: %s\nFrom: %s\nSubject: %s\nLength: %d\n",
-			rest[0], *from, recode([]byte(*subject), titleBig5, mbBig5), len(content))
+			rest[0], *from, recode([]byte(*subject), titleBig5, false), len(content))
 		if *text {
 			h.WriteString("Format: text\n")
 		}
