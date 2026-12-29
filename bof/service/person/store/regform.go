@@ -9,8 +9,8 @@ package store
 //	'F' person_id(u32 BE)            -> latest RegForm of the account (JSON)
 //	'G' app_id(u32 BE)               -> person_id(u32 BE)
 //	'Q' submitted_at(u64) app_id(u32)-> person_id(u32 BE): pending queue
-//	'h' person_id time(u64) seq(u32) -> RegFormEvent (JSON), kept for good
 //
+// Audit history ('h') is stored in history/ (history.go).
 // Submitting replaces any previous pending entry in 'Q'. Approving or denying
 // updates 'F' and removes the entry from 'Q'.
 
@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -70,53 +71,30 @@ type RegFormEvent struct {
 	DenyReason string `json:"deny_reason,omitempty"`
 }
 
-func (s *Store) putRegFormEvent(b *pebble.Batch, personID uint32, e RegFormEvent) {
-	k := u32(u64(idKey('h', personID), uint64(e.Time)), regFormHistSeq.Add(1))
-	v, _ := json.Marshal(e)
-	b.Set(k, v, nil)
+func (s *Store) writeRegFormEvent(personID uint32, e RegFormEvent) {
+	if s.hist == nil {
+		return
+	}
+	if err := s.hist.PutRegFormEvent(personID, e); err != nil {
+		log.Printf("[person.svc] history regform event #%d: %v", personID, err)
+	}
 }
 
 // RegFormHistory returns the audit events of person id, oldest first.
 func (s *Store) RegFormHistory(id uint32) ([]RegFormEvent, error) {
-	prefix := idKey('h', id)
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: idKey('h', id+1)})
-	if err != nil {
-		return nil, err
+	if s.hist == nil {
+		return nil, ErrHistoryUnavailable
 	}
-	defer it.Close()
-	var out []RegFormEvent
-	for it.First(); it.Valid(); it.Next() {
-		var e RegFormEvent
-		if json.Unmarshal(it.Value(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, it.Error()
+	return s.hist.RegFormHistory(id)
 }
 
 // ScanRegFormHistory iterates all RegFormEvent entries across the site.
 // Returning false from fn stops iteration.
 func (s *Store) ScanRegFormHistory(fn func(personID uint32, e RegFormEvent) bool) error {
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'h'}, UpperBound: []byte{'i'}})
-	if err != nil {
-		return err
+	if s.hist == nil {
+		return ErrHistoryUnavailable
 	}
-	defer it.Close()
-	for it.First(); it.Valid(); it.Next() {
-		k := it.Key()
-		if len(k) < 5 {
-			continue
-		}
-		pid := binary.BigEndian.Uint32(k[1:5])
-		var e RegFormEvent
-		if json.Unmarshal(it.Value(), &e) != nil {
-			continue
-		}
-		if !fn(pid, e) {
-			break
-		}
-	}
-	return it.Error()
+	return s.hist.ScanRegFormHistory(fn)
 }
 
 // What came of an event to import.
@@ -127,83 +105,39 @@ const (
 	RegFormEventSkipped = "skipped"
 )
 
-// ImportRegFormEvent keeps an event of register.log. One imported before with
-// less in it is updated. One from before the account was made (at since) was
-// of another person with that name: it is not kept, and dropped if it was.
+// ImportRegFormEvent keeps an event of register.log in history/.
 func (s *Store) ImportRegFormEvent(id uint32, e RegFormEvent, since int64) (string, error) {
-	const slack = 5 // seconds between the log and our own event of a review
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	foreign := e.Time < since
-	b := s.db.NewBatch()
-	defer b.Close()
-	it, err := s.db.NewIter(&pebble.IterOptions{
-		LowerBound: u64(idKey('h', id), uint64(max(e.Time-slack, 0))),
-		UpperBound: u64(idKey('h', id), uint64(e.Time+slack+1)),
-	})
-	if err != nil {
-		return "", err
+	if s.hist == nil {
+		return "", ErrHistoryUnavailable
 	}
-	defer it.Close()
-	for it.First(); it.Valid(); it.Next() {
-		var o RegFormEvent
-		if json.Unmarshal(it.Value(), &o) != nil ||
-			o.Realname != e.Realname || o.Career != e.Career || o.Address != e.Address {
-			continue
-		}
-		if o.AppID != 0 { // our own
-			if o.Action == e.Action && !foreign {
-				return RegFormEventDup, nil
-			}
-			continue
-		}
-		if o.Time != e.Time {
-			continue
-		}
-		k := append([]byte(nil), it.Key()...)
-		if foreign {
-			b.Delete(k, nil)
-			return RegFormEventSkipped, b.Commit(pebble.NoSync)
-		}
-		if o == e {
-			return RegFormEventDup, nil
-		}
-		if o.Action == "import" || (o.Action == e.Action && o.AdminID == 0) {
-			v, _ := json.Marshal(e)
-			b.Set(k, v, nil)
-			return RegFormEventUpdated, b.Commit(pebble.NoSync)
-		}
-	}
-	if err := it.Error(); err != nil {
-		return "", err
-	}
-	if foreign {
-		return RegFormEventSkipped, nil
-	}
-	s.putRegFormEvent(b, id, e)
-	return RegFormEventAdded, b.Commit(pebble.NoSync)
+	return s.hist.ImportRegFormEvent(id, e, since)
 }
 
 // DropRegForm drops the pending form of person id, if any: by an admin, or
 // (0) as the account was accepted some other way.
 func (s *Store) DropRegForm(id, adminID uint32) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var rf RegForm
 	ok, err := getJSON(s.db, idKey('F', id), &rf)
 	if err != nil || !ok || rf.Status != RegFormPending {
+		s.mu.Unlock()
 		return err
 	}
 	b := s.db.NewBatch()
-	defer b.Close()
 	b.Delete(regFormQueueKey(rf.SubmittedAt, rf.ID), nil)
 	b.Delete(idKey('F', id), nil)
 	b.Delete(idKey('G', rf.ID), nil)
-	s.putRegFormEvent(b, id, RegFormEvent{
+	err = b.Commit(pebble.Sync)
+	b.Close()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.writeRegFormEvent(id, RegFormEvent{
 		Time: s.now().Unix(), Action: "delete", AppID: rf.ID, AdminID: adminID,
 		Realname: rf.Realname, Career: rf.Career, Address: rf.Address, Lasthost: rf.Lasthost,
 	})
-	return b.Commit(pebble.Sync)
+	return nil
 }
 
 func regFormQueueKey(submittedAt int64, appID uint32) []byte {
@@ -273,7 +207,10 @@ func (s *Store) SubmitRegForm(id uint32, in RegForm) (*RegForm, error) {
 	b.Set(idKey('F', id), val, nil)
 	b.Set(idKey('G', appID), u32(nil, id), nil)
 	b.Set(regFormQueueKey(now, appID), u32(nil, id), nil)
-	s.putRegFormEvent(b, id, RegFormEvent{
+	if err := b.Commit(pebble.Sync); err != nil {
+		return nil, err
+	}
+	s.writeRegFormEvent(id, RegFormEvent{
 		Time:     now,
 		Action:   "submit",
 		AppID:    appID,
@@ -283,9 +220,6 @@ func (s *Store) SubmitRegForm(id uint32, in RegForm) (*RegForm, error) {
 		Email:    rf.Email,
 		Lasthost: rf.Lasthost,
 	})
-	if err := b.Commit(pebble.Sync); err != nil {
-		return nil, err
-	}
 	return rf, nil
 }
 
@@ -380,11 +314,14 @@ func (s *Store) DecideRegForm(appID, adminID uint32, approve bool, denyReason, e
 		return nil, err
 	}
 	b.Set(idKey('F', pid), val, nil)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return nil, err
+	}
 	action := "deny"
 	if approve {
 		action = "approve"
 	}
-	s.putRegFormEvent(b, pid, RegFormEvent{
+	s.writeRegFormEvent(pid, RegFormEvent{
 		Time:       rf.DecidedAt,
 		Action:     action,
 		AppID:      rf.ID,
@@ -396,9 +333,6 @@ func (s *Store) DecideRegForm(appID, adminID uint32, approve bool, denyReason, e
 		Lasthost:   rf.Lasthost,
 		DenyReason: rf.DenyReason,
 	})
-	if err := b.Commit(pebble.Sync); err != nil {
-		return nil, err
-	}
 	return &rf, nil
 }
 

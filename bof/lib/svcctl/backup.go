@@ -28,12 +28,14 @@ import (
 
 // Backup holds the defaults of daily-backup from the [backup] section.
 type Backup struct {
-	Dest      string `json:"dest,omitempty"`
-	Cross     bool   `json:"cross,omitempty"` // nest.ctl only
-	Keep      int    `json:"keep"`
-	KeepLocal int    `json:"keep_local"`
-	Verify    string `json:"verify"`
-	Log       string `json:"log,omitempty"`
+	Dest             string `json:"dest,omitempty"`
+	Cross            bool   `json:"cross,omitempty"` // nest.ctl only
+	Keep             int    `json:"keep"`
+	KeepLocal        int    `json:"keep_local"`
+	KeepHistory      int    `json:"keep_history,omitempty"`       // person.ctl only; 0 uses Keep
+	KeepHistoryLocal int    `json:"keep_history_local,omitempty"` // person.ctl only; 0 uses KeepLocal
+	Verify           string `json:"verify"`
+	Log              string `json:"log,omitempty"`
 }
 
 // DefaultBackup is the [backup] section when there is none.
@@ -87,15 +89,20 @@ func (b *Backup) Set(key, val, bbsHome string) (known bool, err error) {
 		b.Dest = BackupPath(val, bbsHome)
 	case "log":
 		b.Log = BackupPath(val, bbsHome)
-	case "keep", "keep_local":
+	case "keep", "keep_local", "keep_history", "keep_history_local":
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 1 {
 			return true, fmt.Errorf("%s: want a number of at least 1, not %q", key, val)
 		}
-		if key == "keep" {
+		switch key {
+		case "keep":
 			b.Keep = n
-		} else {
+		case "keep_local":
 			b.KeepLocal = n
+		case "keep_history":
+			b.KeepHistory = n
+		case "keep_history_local":
+			b.KeepHistoryLocal = n
 		}
 	case "cross":
 		switch strings.ToLower(val) {

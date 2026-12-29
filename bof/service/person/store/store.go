@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -116,6 +117,7 @@ func Dir(bbsHome string) string { return filepath.Join(bbsHome, "db", "person.db
 type Store struct {
 	dir     string // Dir(), not core/
 	db      *pebble.DB
+	hist    *History // optional; failures logged and never block core/
 	mu      sync.Mutex // allocations and the indexes of names and slots
 	moneyMu sync.Mutex // balances
 	now     func() time.Time
@@ -181,10 +183,43 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if h, err := OpenHistory(dir); err != nil {
+		log.Printf("[person.svc] open history %s: %v (history disabled)", filepath.Join(dir, "history"), err)
+	} else {
+		s.hist = h
+	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	var herr error
+	if s.hist != nil {
+		herr = s.hist.Close()
+	}
+	return errors.Join(s.db.Close(), herr)
+}
+
+// HasHistory reports whether history/ is open.
+func (s *Store) HasHistory() bool { return s.hist != nil }
+
+// HistoryBackupDir is where HistoryCheckpoint puts history backups by default.
+func (s *Store) HistoryBackupDir() string { return filepath.Join(s.dir, "backup-history") }
+
+// HistoryCheckpoint makes a consistent copy of history/ in dest.
+func (s *Store) HistoryCheckpoint(dest string) error {
+	if s.hist == nil {
+		return ErrHistoryUnavailable
+	}
+	return s.hist.Checkpoint(dest)
+}
+
+// DisableHistory closes history/ for testing degraded operation.
+func (s *Store) DisableHistory() {
+	if s.hist != nil {
+		_ = s.hist.Close()
+		s.hist = nil
+	}
+}
 
 // BackupDir is where Checkpoint puts backups by default.
 func (s *Store) BackupDir() string { return filepath.Join(s.dir, "backup") }
@@ -585,7 +620,15 @@ func (s *Store) DropSlotHistory() error {
 }
 
 // Flush syncs what was written without.
-func (s *Store) Flush() error { return s.db.LogData(nil, pebble.Sync) }
+func (s *Store) Flush() error {
+	err := s.db.LogData(nil, pebble.Sync)
+	if s.hist != nil {
+		if herr := s.hist.Flush(); herr != nil {
+			log.Printf("[person.svc] flush history: %v", herr)
+		}
+	}
+	return err
+}
 
 func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pebble.WriteOptions,
 	history bool, email string) (*Person, error) {
@@ -612,7 +655,8 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	if err != nil {
 		return nil, err
 	}
-	if err := s.useEmail(b, email, id); err != nil {
+	var ev *EmailEvent
+	if ev, err = s.useEmail(b, email, id); err != nil {
 		return nil, err
 	}
 	p := &Person{ID: id, Name: name, Kind: KindAccount,
@@ -632,6 +676,9 @@ func (s *Store) createAccount(name string, firstlogin uint32, rec []byte, wo *pe
 	}
 	if err := b.Commit(wo); err != nil {
 		return nil, err
+	}
+	if ev != nil {
+		s.writeEmailEvent(id, *ev)
 	}
 	return p, nil
 }

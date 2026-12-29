@@ -306,9 +306,12 @@ func main() {
 		if len(args) > 2 {
 			usage()
 		}
-		var dir string
-		if dir, err = c.backup(*bbsHome, strings.Join(args[1:], "")); err == nil {
+		var dir, histDir string
+		if dir, histDir, err = c.backup(*bbsHome, strings.Join(args[1:], "")); err == nil {
 			out = []byte(dir)
+			if histDir != "" {
+				fmt.Fprintf(os.Stderr, "history: %s\n", histDir)
+			}
 		}
 	case "daily-backup":
 		os.Exit(dailyBackup(c, *bbsHome, args[1:]))
@@ -323,12 +326,18 @@ func main() {
 				n.Records, n.Skipped, n.Registrations, n.Settings, n.Deletions, n.Keys, time.Since(start).Round(time.Second))
 		}
 	case "verify-backup":
-		if len(args) != 2 {
+		if len(args) == 3 && args[1] == "-history" {
+			var ok bool
+			if ok, err = verifyHistoryBackup(args[2]); err == nil && !ok {
+				os.Exit(1)
+			}
+		} else if len(args) == 2 {
+			var ok bool
+			if ok, err = verifyBackup(args[1]); err == nil && !ok {
+				os.Exit(1)
+			}
+		} else {
 			usage()
-		}
-		var ok bool
-		if ok, err = verifyBackup(args[1]); err == nil && !ok {
-			os.Exit(1)
 		}
 	default:
 		usage()

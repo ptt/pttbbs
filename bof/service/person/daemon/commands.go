@@ -282,8 +282,17 @@ func init() {
 			if err := s.store.Checkpoint(dest); err != nil {
 				return nil, fmt.Errorf("%w: %s: %v", errBackup, dest, err)
 			}
+			m := one("path", dest)
+			if s.store.HasHistory() {
+				hdest := filepath.Join(s.store.HistoryBackupDir(), name)
+				if err := s.store.HistoryCheckpoint(hdest); err != nil {
+					log.Printf("[person.svc] history backup %s: %v", hdest, err)
+				} else {
+					m.Add("history_path", hdest)
+				}
+			}
 			log.Printf("[person.svc] backup in %s", dest)
-			return one("path", dest), nil
+			return m, nil
 		}},
 	})
 }

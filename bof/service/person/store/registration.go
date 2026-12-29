@@ -201,10 +201,11 @@ func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange, from *Regis
 	c.apply(r)
 	b := s.db.NewBatch()
 	defer b.Close()
+	var ev *EmailEvent
 	if c.Email != nil && c.EmailVerified {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := s.useEmail(b, string(*c.Email), id); err != nil {
+		if ev, err = s.useEmail(b, string(*c.Email), id); err != nil {
 			return nil, 0, 0, err
 		}
 	}
@@ -215,5 +216,11 @@ func (s *Store) ChangeRegistration(id uint32, c *RegistrationChange, from *Regis
 		w, _ := json.Marshal(p)
 		b.Set(idKey('w', id), w, nil)
 	}
-	return r, before, after, b.Commit(pebble.Sync)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return nil, 0, 0, err
+	}
+	if ev != nil {
+		s.writeEmailEvent(id, *ev)
+	}
+	return r, before, after, nil
 }

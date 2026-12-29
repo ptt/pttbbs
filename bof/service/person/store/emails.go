@@ -8,10 +8,9 @@ package store
 //	'e' email               -> id (u32 BE) + first used (u64 BE): who
 //	                           verified it first; id 0: blocked (banemail,
 //	                           or of an account deleted)
-//	'F' email 0 id (u32 BE) -> first used (u64 BE): each account that
+//	'M' email 0 id (u32 BE) -> first used (u64 BE): each account that
 //	                           verified it
 //	'm' id (u32 BE) email   -> (none): the emails of id
-//	'q' id time(u64) seq(u32) -> verification or unlock event (JSON EmailEvent)
 //	'E'                     -> when the accounts kept before were read
 //	                           for their emails (u64 BE)
 //
@@ -22,8 +21,8 @@ package store
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -59,7 +58,7 @@ func NormalizeEmail(email string) string {
 
 func emailKey(norm string) []byte { return append([]byte{'e'}, norm...) }
 
-func usersPrefix(norm string) []byte { return append(append([]byte{'F'}, norm...), 0) }
+func usersPrefix(norm string) []byte { return append(append([]byte{'M'}, norm...), 0) }
 
 func mineKey(id uint32, norm string) []byte { return append(idKey('m', id), norm...) }
 
@@ -167,10 +166,13 @@ type EmailEvent struct {
 
 var emailEvtSeq atomic.Uint32
 
-func (s *Store) putEmailEvent(b *pebble.Batch, id uint32, e EmailEvent) {
-	k := u32(u64(idKey('q', id), uint64(e.Time)), emailEvtSeq.Add(1))
-	v, _ := json.Marshal(e)
-	b.Set(k, v, nil)
+func (s *Store) writeEmailEvent(id uint32, e EmailEvent) {
+	if s.hist == nil {
+		return
+	}
+	if err := s.hist.PutEmailEvent(id, e); err != nil {
+		log.Printf("[person.svc] history email event #%d: %v", id, err)
+	}
 }
 
 // RecordEmailEvent appends an email verification or unlock event for id.
@@ -182,57 +184,47 @@ func (s *Store) RecordEmailEvent(id uint32, email, kind string) error {
 	if norm == "" {
 		norm = strings.TrimSpace(email)
 	}
-	b := s.db.NewBatch()
-	defer b.Close()
-	s.putEmailEvent(b, id, EmailEvent{Time: s.now().Unix(), Email: norm, Kind: kind})
-	return b.Commit(pebble.Sync)
+	s.writeEmailEvent(id, EmailEvent{Time: s.now().Unix(), Email: norm, Kind: kind})
+	return nil
 }
 
 // EmailEvents returns the email verification/unlock events of id, oldest first.
 func (s *Store) EmailEvents(id uint32) ([]EmailEvent, error) {
-	prefix := idKey('q', id)
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: idKey('q', id+1)})
-	if err != nil {
-		return nil, err
+	if s.hist == nil {
+		return nil, ErrHistoryUnavailable
 	}
-	defer it.Close()
-	var out []EmailEvent
-	for it.First(); it.Valid(); it.Next() {
-		var e EmailEvent
-		if len(it.Key()) == len(prefix)+12 && json.Unmarshal(it.Value(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, it.Error()
+	return s.hist.EmailEvents(id)
 }
 
 // useEmail writes into b that id verified email, if new; s.mu is held.
-func (s *Store) useEmail(b *pebble.Batch, email string, id uint32) error {
+// Caller must write the returned EmailEvent to history/ after committing b.
+func (s *Store) useEmail(b *pebble.Batch, email string, id uint32) (*EmailEvent, error) {
 	norm := NormalizeEmail(email)
 	if norm == "" {
-		return nil
+		return nil, nil
 	}
 	if err := s.EmailAvailable(norm, id); err != nil {
-		return err
+		return nil, err
 	}
 	now := s.now().Unix()
+	var ev *EmailEvent
 	if id != 0 {
-		s.putEmailEvent(b, id, EmailEvent{Time: now, Email: norm, Kind: "verify"})
+		ev = &EmailEvent{Time: now, Email: norm, Kind: "verify"}
 	}
 	if id != 0 && s.has(mineKey(id, norm)) {
-		return nil
+		return ev, nil
 	}
 	if _, found, err := s.EmailOwner(norm); err != nil {
-		return err
+		return nil, err
 	} else if !found {
 		if err := b.Set(emailKey(norm), u64(u32(nil, id), uint64(now)), nil); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if id != 0 {
 		s.addUser(b, norm, id, now)
 	}
-	return nil
+	return ev, nil
 }
 
 // UseEmail records that account id verified email (ErrEmailTaken or
@@ -242,10 +234,17 @@ func (s *Store) UseEmail(email string, id uint32) error {
 	defer s.mu.Unlock()
 	b := s.db.NewBatch()
 	defer b.Close()
-	if err := s.useEmail(b, email, id); err != nil {
+	ev, err := s.useEmail(b, email, id)
+	if err != nil {
 		return err
 	}
-	return b.Commit(pebble.Sync)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return err
+	}
+	if ev != nil {
+		s.writeEmailEvent(id, *ev)
+	}
+	return nil
 }
 
 // blockEmailsOf writes into b that the emails of account id are blocked

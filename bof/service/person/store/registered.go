@@ -10,12 +10,13 @@ package store
 //
 //	'J' id                  -> when it first was known registered (u64 BE;
 //	                           0: before the upgrade, time unknown) and how
-//	'j' id time(u64) seq(u32) -> a change (JSON RegEvent)
+//
+// State-change events ('j') are stored in history/ (history.go).
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"errors"
+	"log"
 	"sync/atomic"
 
 	"github.com/cockroachdb/pebble"
@@ -34,10 +35,13 @@ type RegEvent struct {
 
 var regSeq atomic.Uint32
 
-func (s *Store) putRegEvent(b *pebble.Batch, id uint32, e RegEvent) {
-	k := u32(u64(idKey('j', id), uint64(e.Time)), regSeq.Add(1))
-	v, _ := json.Marshal(e)
-	b.Set(k, v, nil)
+func (s *Store) writeRegEvent(id uint32, e RegEvent, syncWrite bool) {
+	if s.hist == nil {
+		return
+	}
+	if err := s.hist.PutRegEvent(id, e, syncWrite); err != nil {
+		log.Printf("[person.svc] history reg event #%d: %v", id, err)
+	}
 }
 
 // NoteRegistration records a change of userlevel before -> after of
@@ -46,15 +50,15 @@ func (s *Store) NoteRegistration(id uint32, before, after uint32, justify, why s
 	if (before^after)&flags.PersonAcceptedApplication == 0 {
 		return nil
 	}
-	b := s.db.NewBatch()
-	defer b.Close()
 	now := s.now().Unix()
 	reg := after&flags.PersonAcceptedApplication != 0
-	s.putRegEvent(b, id, RegEvent{Time: now, Accepted: reg, Justify: justify, Why: why})
 	if reg && !s.has(idKey('J', id)) {
-		b.Set(idKey('J', id), append(u64(nil, uint64(now)), why...), nil)
+		if err := s.db.Set(idKey('J', id), append(u64(nil, uint64(now)), why...), pebble.Sync); err != nil {
+			return err
+		}
 	}
-	return b.Commit(pebble.Sync)
+	s.writeRegEvent(id, RegEvent{Time: now, Accepted: reg, Justify: justify, Why: why}, true)
+	return nil
 }
 
 // MarkRegistered records that account id registered before the upgrade
@@ -63,11 +67,11 @@ func (s *Store) MarkRegistered(id uint32, how string) error {
 	if s.has(idKey('J', id)) {
 		return nil
 	}
-	b := s.db.NewBatch()
-	defer b.Close()
-	b.Set(idKey('J', id), append(u64(nil, 0), how...), nil)
-	s.putRegEvent(b, id, RegEvent{Accepted: true, Why: "before the upgrade: " + how})
-	return b.Commit(pebble.NoSync)
+	if err := s.db.Set(idKey('J', id), append(u64(nil, 0), how...), pebble.NoSync); err != nil {
+		return err
+	}
+	s.writeRegEvent(id, RegEvent{Accepted: true, Why: "before the upgrade: " + how}, false)
+	return nil
 }
 
 // EverRegistered tells whether account id ever completed a registration.
@@ -102,21 +106,8 @@ func (s *Store) FirstAccepted(id uint32) (int64, bool, error) {
 
 // RegEvents returns the registration changes of account id, oldest first.
 func (s *Store) RegEvents(id uint32) ([]RegEvent, error) {
-	prefix := idKey('j', id)
-	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: idKey('j', id+1)})
-	if err != nil {
-		return nil, err
+	if s.hist == nil {
+		return nil, ErrHistoryUnavailable
 	}
-	defer it.Close()
-	var out []RegEvent
-	for it.First(); it.Valid(); it.Next() {
-		var e RegEvent
-		if len(it.Key()) == len(prefix)+12 && json.Unmarshal(it.Value(), &e) == nil {
-			if e.Time == 0 {
-				e.Time = int64(binary.BigEndian.Uint64(it.Key()[len(prefix):]))
-			}
-			out = append(out, e)
-		}
-	}
-	return out, it.Error()
+	return s.hist.RegEvents(id)
 }

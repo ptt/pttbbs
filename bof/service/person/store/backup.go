@@ -217,3 +217,71 @@ func VerifyBackup(dir string, readSlots func(path string) (SlotTable, error)) (*
 	}
 	return rep, nil
 }
+
+// HistoryReport is what VerifyHistoryBackup found.
+type HistoryReport struct {
+	RegForms, Emails, Registrations int
+	Bytes                           int64
+	Problems                        []string
+	NProblems                       int
+}
+
+func (r *HistoryReport) OK() bool { return r.NProblems == 0 }
+
+func (r *HistoryReport) problem(format string, args ...any) {
+	if r.NProblems++; len(r.Problems) < maxProblems {
+		r.Problems = append(r.Problems, fmt.Sprintf(format, args...))
+	}
+}
+
+// VerifyHistoryBackup opens a history/ checkpoint read only and checks its entries.
+func VerifyHistoryBackup(dir string) (*HistoryReport, error) {
+	if _, err := os.Stat(filepath.Join(dir, "CURRENT")); err != nil {
+		return nil, fmt.Errorf("%s: not a database: %w", dir, err)
+	}
+	db, err := pebble.Open(dir, &pebble.Options{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rep := &HistoryReport{}
+	it, err := db.NewIter(nil)
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		k, v := it.Key(), it.Value()
+		rep.Bytes += int64(len(k) + len(v))
+		if len(k) < 17 {
+			rep.problem("bad history key %x", k)
+			continue
+		}
+		switch k[0] {
+		case 'h':
+			var e RegFormEvent
+			if err := json.Unmarshal(v, &e); err != nil {
+				rep.problem("regform event %x: %v", k, err)
+			} else {
+				rep.RegForms++
+			}
+		case 'q':
+			var e EmailEvent
+			if err := json.Unmarshal(v, &e); err != nil {
+				rep.problem("email event %x: %v", k, err)
+			} else {
+				rep.Emails++
+			}
+		case 'j':
+			var e RegEvent
+			if err := json.Unmarshal(v, &e); err != nil {
+				rep.problem("reg event %x: %v", k, err)
+			} else {
+				rep.Registrations++
+			}
+		default:
+			rep.problem("unexpected history prefix %q", k[0])
+		}
+	}
+	return rep, it.Error()
+}
