@@ -1950,7 +1950,10 @@ auth_user_challenge(login_ctx *ctx)
 
     // The person SHM, not a GET_ACCOUNT that could hold this only thread.
     if (!person_shm_ready())
+    {
+        fprintf(stderr, LOG_PREFIX "person SHM not ready (is person.svc up, or logind needs explicitly compile+install?)\n");
         return AUTH_RESULT_UNAVAILABLE;
+    }
     uint32_t unum = person_shm_find_name(uid, &user);
     if (!unum || !user.userid[0])
         return AUTH_RESULT_FAIL;
