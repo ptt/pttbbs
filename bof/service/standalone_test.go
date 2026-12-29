@@ -14,19 +14,21 @@ import (
 
 func TestStandaloneServices(t *testing.T) {
 	cases := []struct {
-		name    string
-		svcArgs []string
-		ctlArgs []string
+		name     string
+		svcArgs  []string
+		ctlArgs  []string
+		sockName string
 	}{
-		{"notify", []string{"-D"}, nil},
-		{"stash", []string{"-D", "-conf", "none"}, nil},
-		{"poll", []string{"-D", "-conf", "none"}, nil},
-		{"stat", []string{"-D"}, nil},
-		{"readmark", []string{"-D", "-conf", "none"}, nil},
-		{"register", []string{"-D", "-conf", "none"}, nil},
-		{"friend", []string{"-D"}, nil},
-		{"gem", []string{"-D"}, nil},
-		{"mailbox", []string{"-D"}, nil},
+		{"notify", []string{"-D"}, nil, ""},
+		{"stash", []string{"-D", "-conf", "none"}, nil, ""},
+		{"poll", []string{"-D", "-conf", "none"}, nil, ""},
+		{"stat", []string{"-D"}, nil, ""},
+		{"readmark", []string{"-D", "-conf", "none"}, nil, ""},
+		{"register", []string{"-D", "-conf", "none"}, nil, ""},
+		{"friend", []string{"-D"}, nil, ""},
+		{"gem", []string{"-D"}, nil, ""},
+		{"mailbox", []string{"-D"}, nil, ""},
+		{"mailer", []string{"-D"}, nil, "mailer.svc.out.sock"},
 	}
 
 	binDir := t.TempDir()
@@ -49,7 +51,11 @@ func TestStandaloneServices(t *testing.T) {
 
 			home := t.TempDir()
 			env := append(os.Environ(), "BBSHOME="+home)
-			sock := filepath.Join(home, "run", tc.name+".svc.sock")
+			sockName := tc.sockName
+			if sockName == "" {
+				sockName = tc.name + ".svc.sock"
+			}
+			sock := filepath.Join(home, "run", sockName)
 
 			svc := exec.Command(svcBin, tc.svcArgs...)
 			svc.Env = env

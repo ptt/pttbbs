@@ -3,6 +3,33 @@
 
 package daemon
 
+import (
+	"strings"
+	"unicode/utf8"
+
+	"bof/lib/svctext"
+)
+
+// UTF8Text is a Text implementation for standalone UTF-8 sites.
+type UTF8Text struct{}
+
+func (UTF8Text) DecodeMail(charset string, b []byte) (string, bool) {
+	c := strings.ToLower(strings.TrimSpace(charset))
+	if c == "" || c == "utf-8" || c == "utf8" || c == "us-ascii" || c == "ascii" {
+		if utf8.Valid(b) {
+			return string(b), true
+		}
+		return svctext.EscapeUTF8(b), true
+	}
+	return "", false
+}
+func (UTF8Text) ToStorage(s string) []byte       { return []byte(s) }
+func (UTF8Text) FromStorage(article []byte) string { return svctext.EscapeUTF8(article) }
+func (UTF8Text) ToMemory(s string) []byte        { return []byte(s) }
+func (UTF8Text) Truncate(s string, n int) string { return string(svctext.Fit([]byte(s), n)) }
+func (UTF8Text) StorageCharset() string          { return "utf-8" }
+func (UTF8Text) MemoryCharset() string           { return "utf-8" }
+
 // Text is the encodings of the BBS, as mails need them: of its files
 // (storage) and of its records (memory). UTF-8 is used inside the service.
 type Text interface {

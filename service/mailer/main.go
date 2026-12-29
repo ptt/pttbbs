@@ -7,19 +7,13 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	"log"
-	"net"
 	"os"
 	"path/filepath"
-	"runtime/debug"
-	"strings"
-	"time"
 
 	"bof-site/cbbs"
 	"bof-site/siteconst"
-	"bof/lib/svcmain"
+	"bof/service/mailer/app"
 	"bof/service/mailer/daemon"
 	"bof/siteapi"
 )
@@ -48,132 +42,26 @@ func (bbsLib) DeliverMailboxUTF8(userid, owner, title, content string) error {
 	return cbbs.DeliverMailboxUTF8(userid, owner, title, content)
 }
 
-// confArg finds -conf (or -c) in args.
-func confArg(args []string, def string) string {
-	for i, arg := range args {
-		name, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if !strings.HasPrefix(arg, "-") || (name != "conf" && name != "c") {
-			continue
-		}
-		if hasVal {
-			return val
-		}
-		if i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return def
-}
-
-// withConfig puts the settings in the config file (other than "plain",
-// which the daemon reads by itself) before args, so args override them.
-func withConfig(args []string, def string) []string {
-	path := confArg(args, def)
-	conf, err := daemon.ParseConfig(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "[mailer.svc] Warning: config %s: %v\n", path, err)
-		}
-		return args
-	}
-	var res []string
-	for _, e := range conf {
-		switch {
-		case e.Key == "plain" || e.Key == "conf" || e.Key == "c":
-		case e.Value == "":
-			res = append(res, "-"+e.Key)
-		default:
-			res = append(res, "-"+e.Key+"="+e.Value)
-		}
-	}
-	return append(res, args...)
-}
-
 func main() {
-	siteapi.SiteLimits = siteconst.Limits()
 	bbsHome := cbbs.BBSHome()
-	runDir := filepath.Join(bbsHome, "run")
-
-	inSocket := flag.String("in-socket", filepath.Join(runDir, "mailer.svc.in.sock"), "UNIX socket for util/bbsmail")
-	outSocket := flag.String("out-socket", filepath.Join(runDir, "mailer.svc.out.sock"), "UNIX socket for mbbsd")
-	spoolDir := flag.String("spool", filepath.Join(bbsHome, "out", "mailer.svc"), "Spool of mails to send")
-	relay := flag.String("smtp", cbbs.RelayServer(), "SMTP relay, host[:port]")
-	zipLimitMB := flag.Int64("zip-limit", 25, "Largest home backup to mail, in MB")
-	zipWorkers := flag.Int("zip-workers", 1, "Homes packed at the same time")
-	maxAge := flag.Duration("max-age", 24*time.Hour, "Give up a mail not sent after this long")
-	confFile := flag.String("conf", filepath.Join(bbsHome, daemon.ConfigPath),
-		"Config file: \"key = value\" for these flags, and \"plain = pattern\" for receivers of plain mails")
-	flag.StringVar(confFile, "c", *confFile, "Alias for -conf")
-	logPath := flag.String("log", filepath.Join(bbsHome, "log", "mailer.svc.log"), "Path to log file")
-	debugMode := flag.Bool("D", false, "Debug mode (log to stdout, do not daemonize)")
-	flag.BoolVar(debugMode, "debug", false, "Alias for -D")
-	daemonize := flag.Bool("d", true, "Daemonize mode (fork and exit 0 after setup ok)")
-	verbose := flag.Bool("v", false, "Verbose")
-	if err := flag.CommandLine.Parse(withConfig(os.Args[1:], *confFile)); err != nil {
-		os.Exit(2)
-	}
-
-	if *debugMode {
-		*daemonize = false
-	}
-	if _, _, err := net.SplitHostPort(*relay); err != nil {
-		*relay = net.JoinHostPort(*relay, "25")
-	}
-
-	if *daemonize {
-		if daemon.IsSocketOccupied(*inSocket) || daemon.IsSocketOccupied(*outSocket) {
-			fmt.Fprintf(os.Stderr, "[mailer.svc] Error: another instance is running\n")
-			os.Exit(1)
-		}
-		if err := svcmain.ForkDaemon(svcmain.ForkOptions{}); err != nil {
-			fmt.Fprintf(os.Stderr, "[mailer.svc] Failed to daemonize: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("[mailer.svc] Starting PTT BBS Mail Service in background...\n")
-		os.Exit(0)
-	}
-
-	if !*debugMode {
-		if f, err := svcmain.OpenLog(*logPath); err == nil {
-			// The daemon has no stderr: put crash reports (fatal
-			// errors, panics not recovered) in the log too.
-			if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
-				log.Printf("[mailer.svc] Warning: SetCrashOutput: %v", err)
-			}
-		}
-	}
-	log.Printf("[mailer.svc] Starting PTT BBS Mail Service... BBSHOME: %s", bbsHome)
-
-	// libcmbbs works with paths relative to BBSHOME
-	if err := os.Chdir(bbsHome); err != nil {
-		log.Fatalf("[mailer.svc] chdir %s: %v", bbsHome, err)
-	}
-	if _, err := cbbs.AttachSHM(); err != nil {
-		log.Fatalf("[mailer.svc] %v", err)
-	}
-
 	tx := text{storageBig5: cbbs.StorageIsBig5(), mbBig5: cbbs.MBIsBig5()}
-	srv, err := daemon.NewServer(daemon.Config{
-		BBSHome:    bbsHome,
-		InSocket:   *inSocket,
-		OutSocket:  *outSocket,
-		SpoolDir:   *spoolDir,
-		Relay:      *relay,
-		Hostname:   cbbs.MyHostname(),
-		Text:       tx,
-		MailLog:    filepath.Join(bbsHome, "etc/mailog"),
-		ZipLimit:   *zipLimitMB << 20,
-		ZipWorkers: *zipWorkers,
-		MaxAge:     *maxAge,
-		ConfFile:   *confFile,
-		Verbose:    *verbose,
-		Mailbox:    cbbs.MailboxEnabled(),
-	}, bbsLib{bbsHome, tx})
-	if err != nil {
-		log.Fatalf("[mailer.svc] %v", err)
-	}
-	if err := srv.Start(); err != nil {
-		log.Fatalf("[mailer.svc] Stopped: %v", err)
-	}
-	log.Printf("[mailer.svc] Mail Service terminated.")
+	app.Main(bbsHome, app.Hooks{
+		Limits:         siteconst.Limits(),
+		Hostname:       cbbs.MyHostname(),
+		DefaultRelay:   cbbs.RelayServer(),
+		MailboxEnabled: cbbs.MailboxEnabled(),
+		Text:           tx,
+		MailLog:        filepath.Join(bbsHome, "etc/mailog"),
+		CheckHost: func(home string) error {
+			// libcmbbs works with paths relative to BBSHOME.
+			if err := os.Chdir(home); err != nil {
+				return fmt.Errorf("chdir %s: %w", home, err)
+			}
+			_, err := cbbs.AttachSHM()
+			return err
+		},
+		BBS: func(home string, _ daemon.Text) daemon.BBS {
+			return bbsLib{home, tx}
+		},
+	})
 }
