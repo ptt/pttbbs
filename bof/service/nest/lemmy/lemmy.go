@@ -142,8 +142,8 @@ func (s *Service) post(id int64, all bool) (*model.Post, model.Community, error)
 	return p, c, nil
 }
 
-// Lemmy sorts that need what nest.svc does not keep yet (the time of the
-// newest comment, hot ranks) list the newest posts instead.
+// Lemmy's Scaled lists the newest posts instead: it needs what nest.svc does
+// not keep.
 var postSorts = map[string]storage.PostSort{
 	"": storage.SortNew, "New": storage.SortNew, "Old": storage.SortOld,
 	"TopAll": storage.SortTopAll, "TopHour": storage.SortTopAll,
@@ -152,8 +152,8 @@ var postSorts = map[string]storage.PostSort{
 	"TopMonth": storage.SortTopAll, "TopThreeMonths": storage.SortTopAll,
 	"TopSixMonths": storage.SortTopAll, "TopNineMonths": storage.SortTopAll,
 	"TopYear": storage.SortTopAll, "MostComments": storage.SortMostComments,
-	"Active": storage.SortActive, "Hot": storage.SortNew, "Scaled": storage.SortNew,
-	"NewComments": storage.SortActive,
+	"Active": storage.SortActive, "Hot": storage.SortHot, "Scaled": storage.SortNew,
+	"NewComments": storage.SortActive, "BBSEngaged": storage.SortBBSEngaged,
 }
 
 var sortWindows = map[string]time.Duration{
@@ -189,13 +189,10 @@ func (s *Service) GetPosts(r protocol.GetPosts) ([]protocol.PostView, error) {
 		return nil, ErrInvalidSort
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
-	q := storage.PostQuery{Sort: sortType, Limit: limit, Offset: offset}
+	q := storage.PostQuery{Sort: sortType, Limit: limit, Offset: offset, Now: time.Now().Unix()}
 	// Limit Hot/Active/Top<window> rankings to their time windows so old
 	// archived posts stay accessible via New/Old/GetPost without scanning history.
 	if w, ok := sortWindows[r.Sort]; ok {
-		if r.Sort == "Hot" {
-			q.Sort = storage.SortTopAll
-		}
 		q.Since = time.Now().Add(-w).Unix()
 	}
 	if w, ok := bbsWindows[r.Window]; ok {

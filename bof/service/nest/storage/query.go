@@ -24,7 +24,16 @@ const (
 	SortActive       PostSort = "Active"       // newest post or comment first
 	SortTopAll       PostSort = "TopAll"       // highest score first
 	SortMostComments PostSort = "MostComments" // most comments first
+	SortHot          PostSort = "Hot"          // highest hot rank at PostQuery.Now first
+	SortBBSEngaged   PostSort = "BBSEngaged"   // most votes and comments first
 )
+
+// engagement: a net upvote weighs 3 comments, as many boards take no votes.
+const engagement = "(num_comments + 3 * MAX(upvotes - downvotes, 0))"
+
+func engagementOf(p *model.Post) int64 {
+	return int64(p.NumComments) + 3*max(int64(p.NetScore()), 0)
+}
 
 // PostQuery selects posts to list, as Lemmy's GetPosts does.
 type PostQuery struct {
@@ -54,6 +63,8 @@ type PostQuery struct {
 	// titleLike limits it to titles containing it (SearchPosts).
 	titleLike string
 	Sort      PostSort
+	// Now (Unix time) is what SortHot ranks by the age at.
+	Now int64
 	// FeaturedFirst lists the posts pinned to the community
 	// (flags.PostFeatured, Lemmy's featured_community) first.
 	FeaturedFirst bool
@@ -114,6 +125,32 @@ func (q PostQuery) postOrder() (string, func(a, b *model.Post) bool, error) {
 			}
 			return a.ID > b.ID
 		}
+	case SortHot:
+		// The square of (engagement+1)/(hours+2)^1.5: the same order.
+		clause = fmt.Sprintf("("+engagement+" + 1.0) * ("+engagement+" + 1.0) / "+
+			"((MAX(%[1]d - created_at, 0) / 3600.0 + 2) * (MAX(%[1]d - created_at, 0) / 3600.0 + 2) * "+
+			"(MAX(%[1]d - created_at, 0) / 3600.0 + 2)) DESC, id DESC", q.Now)
+		rank := func(p *model.Post) float64 {
+			e, h := float64(engagementOf(p)+1), float64(max(q.Now-p.CreatedAt, 0))/3600+2
+			return e * e / (h * h * h)
+		}
+		less = func(a, b *model.Post) bool {
+			if ra, rb := rank(a), rank(b); ra != rb {
+				return ra > rb
+			}
+			return a.ID > b.ID
+		}
+	case SortBBSEngaged:
+		clause = engagement + " DESC, created_at DESC, id DESC"
+		less = func(a, b *model.Post) bool {
+			if ea, eb := engagementOf(a), engagementOf(b); ea != eb {
+				return ea > eb
+			}
+			if a.CreatedAt != b.CreatedAt {
+				return a.CreatedAt > b.CreatedAt
+			}
+			return a.ID > b.ID
+		}
 	default:
 		return "", nil, fmt.Errorf("unsupported sort: %s", q.Sort)
 	}
@@ -166,6 +203,12 @@ func nameVariants(name string) []string {
 // digits; older ones (9 digits) sort after them.
 const fnTimeMin = 1000000000
 
+// scansWindow tells whether q is of an order no index has, so that it reads
+// all posts since a time.
+func (q PostQuery) scansWindow() bool {
+	return q.Since > 0 && (q.Sort == SortHot || q.Sort == SortBBSEngaged)
+}
+
 // where returns the WHERE clause of q and its arguments.
 func (q PostQuery) where() (string, []any) {
 	where := "1"
@@ -193,6 +236,10 @@ func (q PostQuery) where() (string, []any) {
 	if q.NewIDOnly {
 		where += " AND is_newid = 1"
 	}
+	if q.scansWindow() && len(q.CommunityIDs) != 1 {
+		// Pinned to their boards, which have them on top anyway.
+		where += fmt.Sprintf(" AND (filemode & %d) = 0", flags.PostFeatured)
+	}
 	if q.CreatorName != "" {
 		if names := nameVariants(q.CreatorName); names != nil {
 			where += " AND creator_name IN (?" + strings.Repeat(", ?", len(names)-1) + ")"
@@ -219,7 +266,7 @@ func (q PostQuery) where() (string, []any) {
 	in := ""
 	if len(q.CommunityIDs) > 0 {
 		col := "community_id"
-		if q.NewIDOnly || (!byFile && len(q.CommunityIDs) > 100 && (q.Sort == SortNew || q.Sort == "")) {
+		if q.NewIDOnly || (!byFile && len(q.CommunityIDs) > 100 && (q.Sort == SortNew || q.Sort == "" || q.scansWindow())) {
 			// '+' keeps SQLite on idx_posts_newid / idx_posts_created instead
 			// of probing idx_posts_comm_created once per board.
 			col = "+community_id"

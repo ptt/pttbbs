@@ -125,6 +125,49 @@ func TestQueryPostsPlan(t *testing.T) {
 	}
 }
 
+// Hot over many boards reads the posts of the window once, in the order that
+// the formula of SortHot gives.
+func TestQueryPostsHot(t *testing.T) {
+	e, _ := openTestEngine(t)
+	const now = 1795000000
+	for i := range 60 {
+		at := now - int64(i*i)*200
+		p, err := e.CreatePost(&model.Post{Community: "AB"[i%2 : i%2+1], PostFile: fmt.Sprintf("M.%d.A.001", at),
+			Title: "t", CreatorName: "u", CreatedAt: at, Content: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.metaDB.Exec("UPDATE posts SET num_comments = ?, upvotes = ?, downvotes = ? WHERE id = ?",
+			i*7%40, i%5, i%3, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []PostSort{SortHot, SortBBSEngaged} {
+		q := PostQuery{Sort: s, Now: now, Since: now - 7*86400, Limit: 100}
+		got, err := e.QueryPosts(q)
+		if err != nil || len(got) < 50 {
+			t.Fatalf("%s: %d posts, %v", s, len(got), err)
+		}
+		_, less, _ := q.postOrder()
+		for i := 1; i < len(got); i++ {
+			if less(got[i], got[i-1]) {
+				t.Fatalf("%s: SQL and Go order posts %d and %d apart", s, got[i-1].ID, got[i].ID)
+			}
+		}
+		for i := range int64(200) {
+			q.CommunityIDs = append(q.CommunityIDs, i+1)
+		}
+		where, args := q.where()
+		order, _, _ := q.postOrder()
+		var plan string
+		var n int
+		if err := e.metaDB.QueryRow("EXPLAIN QUERY PLAN SELECT id FROM posts WHERE "+where+" ORDER BY "+order, args...).
+			Scan(&n, &n, &n, &plan); err != nil || !strings.Contains(plan, "SEARCH") || !strings.Contains(plan, "idx_posts_created") {
+			t.Errorf("plan of %s: %s, %v", s, plan, err)
+		}
+	}
+}
+
 // Posts are found by their time also when their files are not named
 // M.<10-digit time>.
 func TestQueryPostsFileTimes(t *testing.T) {

@@ -912,7 +912,7 @@ func TestShardedQueryPosts(t *testing.T) {
 	if err != nil || len(posts) != 3 || posts[0].CreatedAt != 1000 || posts[2].CreatedAt != 1004 {
 		t.Fatalf("QueryPosts(A, Old) = %+v, %v", posts, err)
 	}
-	if _, err := s.QueryPosts(PostQuery{Sort: "Hot"}); err == nil {
+	if _, err := s.QueryPosts(PostQuery{Sort: "Scaled"}); err == nil {
 		t.Fatalf("QueryPosts accepted an unsupported sort")
 	}
 }
