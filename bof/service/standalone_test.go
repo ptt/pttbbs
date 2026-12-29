@@ -29,6 +29,7 @@ func TestStandaloneServices(t *testing.T) {
 		{"gem", []string{"-D"}, nil, ""},
 		{"mailbox", []string{"-D"}, nil, ""},
 		{"mailer", []string{"-D"}, nil, "mailer.svc.out.sock"},
+		{"person", []string{"-D", "-conf", "none"}, nil, ""},
 	}
 
 	binDir := t.TempDir()
