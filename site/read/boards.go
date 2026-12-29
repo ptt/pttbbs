@@ -98,11 +98,7 @@ func (s *Reader) reader(user string) (policy.Person, error) {
 	if user == "" {
 		return s.Default, nil
 	}
-	p, err := s.Person(user)
-	if err != nil {
-		return policy.Person{}, err
-	}
-	return p.policy(), nil
+	return s.PolicyPerson(user)
 }
 
 // canRead is for boards, not groups. What the BBS lets one read but does
@@ -143,13 +139,13 @@ func (s *Reader) Fact(which policy.Fact, p *policy.Person, b *policy.Board) int6
 }
 
 // PolicyPerson and PolicyBoard are for asking the rules, with the Reader as
-// their source.
+// their source. They ask no service: this is done for each thing one does.
 func (s *Reader) PolicyPerson(name string) (policy.Person, error) {
-	p, err := s.Person(name)
-	if err != nil {
-		return policy.Person{}, err
-	}
-	return p.policy(), nil
+	e, err := s.account(name)
+	return policy.Person{
+		ID: e.ID, Name: e.Name, Perms: e.Perms, ShowNSFW: e.ShowNSFW, Published: e.Published,
+		NumLoginDays: e.NumLoginDays, Badpost: e.Badpost,
+	}, err
 }
 
 func (s *Reader) PolicyBoard(bid int) (policy.Board, bool) {

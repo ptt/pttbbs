@@ -23,7 +23,7 @@
 #include <stdint.h>
 #include "bof_const.h"
 
-#define PERSON_SHM_VERSION 3
+#define PERSON_SHM_VERSION 4
 #define PSHM_GONE UINT32_MAX
 
 #define PERSON_NAME_MAX 20      /* Lemmy's actor_name_max_length */
@@ -36,7 +36,10 @@ typedef struct person_shm_entry_t {
     uint32_t bbs_userlevel;     /* permissions (Lemmy's admin, banned) */
     uint32_t bbs_role;
     char     userid[PERSON_NAME_MAX + 1];   /* Lemmy's name */
-    char     _reserved[15];
+    uint8_t  show_nsfw;         /* with the next two, all that the rules need */
+    uint8_t  bbs_badpost;
+    uint32_t bbs_numlogindays;
+    char     _reserved[8];
 } person_shm_entry_t;
 _Static_assert(sizeof(person_shm_entry_t) == 64, "person_shm_entry_t");
 
@@ -79,6 +82,9 @@ person_shm_layout_hash(void)
         offsetof(person_shm_entry_t, bbs_userlevel),
         offsetof(person_shm_entry_t, bbs_role),
         offsetof(person_shm_entry_t, userid),
+        offsetof(person_shm_entry_t, show_nsfw),
+        offsetof(person_shm_entry_t, bbs_badpost),
+        offsetof(person_shm_entry_t, bbs_numlogindays),
     };
     uint32_t v = 2166136261u;
     for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++)

@@ -59,15 +59,24 @@ func validUserID(s string) bool {
 	return true
 }
 
-// Person asks person.svc for the account named name: the SHM has not all of
-// it.
-func (s *Reader) Person(name string) (Person, error) {
+// account is what the SHM has of the account named name.
+func (s *Reader) account(name string) (shm.Person, error) {
 	if !validUserID(name) {
-		return Person{}, errInvalid
+		return shm.Person{}, errInvalid
 	}
 	e, ok := s.persons.ByName(name)
 	if !ok {
-		return Person{}, errNoPerson
+		return shm.Person{}, errNoPerson
+	}
+	return e, nil
+}
+
+// Person asks person.svc for the account named name: the SHM has not all of
+// it.
+func (s *Reader) Person(name string) (Person, error) {
+	e, err := s.account(name)
+	if err != nil {
+		return Person{}, err
 	}
 	var a struct {
 		DisplayName  string `json:"display_name"`

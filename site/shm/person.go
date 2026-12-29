@@ -29,10 +29,13 @@ type personMap struct {
 
 // Person is an account.
 type Person struct {
-	ID        uint32
-	Name      string
-	Published int64
-	Perms     uint32
+	ID           uint32
+	Name         string
+	Published    int64
+	Perms        uint32
+	ShowNSFW     bool
+	Badpost      int
+	NumLoginDays int
 }
 
 func (p *Persons) reader() *personMap {
@@ -109,7 +112,8 @@ func (m *personMap) entry(i uint32, e *[personEntrySize / 8]uint64) bool {
 func personOf(e *[personEntrySize / 8]uint64) Person {
 	b := unsafe.Slice((*byte)(unsafe.Pointer(e)), personEntrySize)
 	return Person{le.Uint32(b[offEID:]), string(cstr(b[offEUserid : offEUserid+personNameLen])),
-		int64(le.Uint64(b[offEPublished:])), le.Uint32(b[offEUserlevel:])}
+		int64(le.Uint64(b[offEPublished:])), le.Uint32(b[offEUserlevel:]),
+		b[offEShowNSFW] != 0, int(b[offEBadpost]), int(le.Uint32(b[offENumLoginDays:]))}
 }
 
 func (m *personMap) find(hash int, h uint32, match func(id uint32, name []byte) bool) (Person, bool) {

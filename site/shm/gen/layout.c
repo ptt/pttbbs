@@ -81,6 +81,9 @@ main(void)
     OFF("offEPublished", person_shm_entry_t, published);
     OFF("offEUserlevel", person_shm_entry_t, bbs_userlevel);
     OFF("offEUserid", person_shm_entry_t, userid);
+    OFF("offEShowNSFW", person_shm_entry_t, show_nsfw);
+    OFF("offEBadpost", person_shm_entry_t, bbs_badpost);
+    OFF("offENumLoginDays", person_shm_entry_t, bbs_numlogindays);
     N("personNameLen", sizeof(((person_shm_entry_t *)0)->userid));
     printf(")\n");
     return 0;
