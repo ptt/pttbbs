@@ -58,6 +58,9 @@ static int p_shm_put(const void *rec, const char *to) {
     strlcpy(e.userid, to ? to : u->userid, sizeof(e.userid));
     e.bbs_userlevel = u->userlevel;
     e.bbs_role = u->role;
+    e.show_nsfw = u->over_18 != 0;
+    e.bbs_badpost = u->badpost;
+    e.bbs_numlogindays = u->numlogindays;
     return person_shm_put(&e);
 }
 static int p_off_pw_fhash(void) { return (int)offsetof(userec_t, pw_fhash); }
