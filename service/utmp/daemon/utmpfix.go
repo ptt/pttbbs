@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 // RunFix executes utmpfix on the shared memory to clean dead/invalid sessions and fix table links.

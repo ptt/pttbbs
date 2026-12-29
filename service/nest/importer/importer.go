@@ -22,9 +22,9 @@ import (
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 
-	"pttbbs/fhdr"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/fhdr"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"fmt"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // The table of contents of a gem area, as util/mandex wrote it to .index

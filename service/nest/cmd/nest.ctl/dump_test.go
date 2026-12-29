@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // Without -dir, dump asks nest.svc for a checkpoint, dumps it and removes it.

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/nest/config"
-	"pttbbs/nest/storage"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof/service/nest/config"
+	"bof/service/nest/storage"
+	"bof/lib/svcctl"
 )
 
 // nest.ctl daily-backup (alias inc-backup): an incremental backup suitable for

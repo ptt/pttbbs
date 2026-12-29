@@ -6,7 +6,7 @@ package main
 import (
 	"testing"
 
-	"pttbbs/big5uao"
+	"bof-site/big5uao"
 )
 
 func TestTermConversion(t *testing.T) {

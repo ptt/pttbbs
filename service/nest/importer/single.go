@@ -16,8 +16,8 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // ErrPostNotFound is returned by ImportPost for a post that is neither in

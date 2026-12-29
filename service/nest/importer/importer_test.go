@@ -16,8 +16,8 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 func TestImporterP2AndP1Comments(t *testing.T) {

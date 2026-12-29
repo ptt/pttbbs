@@ -20,13 +20,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"pttbbs/bbs"
-	"pttbbs/big5uao"
-	"pttbbs/gem/client"
-	"pttbbs/gem/config"
-	"pttbbs/gem/protocol"
-	"pttbbs/gem/storage"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof-site/big5uao"
+	"bof/service/gem/client"
+	"bof/service/gem/config"
+	"bof/service/gem/protocol"
+	"bof/service/gem/storage"
+	"bof-site/term"
+	"bof/lib/svcctl"
 )
 
 const usage = `Usage: gem.ctl [-socket path] <command> [args...]
@@ -177,7 +178,7 @@ func splitEntry(s string) ([]string, string, error) {
 
 // gem.svc talks UTF-8 but for renders (INDEX: the storage encoding,
 // storageBig5); the terminal takes Big5 or UTF-8 (termBig5,
-// svcctl.TermIsBig5). Text is converted only when they differ (utf8ToTerm);
+// term.TermIsBig5). Text is converted only when they differ (utf8ToTerm);
 // siteCodec writes it as the BBS has it.
 var (
 	storageBig5 = bbs.StorageIsBig5()
@@ -255,7 +256,7 @@ func run() int {
 		bbsHome = bbs.BBSHome()
 	}
 	socket := flag.String("socket", config.Socket(bbsHome), "UNIX socket of gem.svc")
-	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
+	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	args := flag.Args()
@@ -264,7 +265,7 @@ func run() int {
 		return 2
 	}
 	var encErr error
-	if termBig5, encErr = svcctl.TermIsBig5(*encoding, storageBig5); encErr != nil {
+	if termBig5, encErr = term.TermIsBig5(*encoding, storageBig5); encErr != nil {
 		return fail(encErr)
 	}
 	cl = &client.Client{Socket: *socket}

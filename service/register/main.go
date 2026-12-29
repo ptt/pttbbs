@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/register/daemon"
-	"pttbbs/register/disposable"
-	"pttbbs/register/emaillist"
-	"pttbbs/svcconf"
+	"bof-site/cbbs"
+	"bof/service/register/daemon"
+	"bof/service/register/disposable"
+	"bof/service/register/emaillist"
+	"bof/lib/svcconf"
 )
 
 func homeOf(args []string) string {

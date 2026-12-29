@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"pttbbs/nest/model"
+	"bof/service/nest/model"
 )
 
 // UserResolver finds the accounts of the users named in legacy records,

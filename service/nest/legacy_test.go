@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/daemon"
+	"bof-site/big5uao"
+	"bof/service/nest/daemon"
 	"pttbbs/nest/importer"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // testUsers is an importer.UserResolver of a fixed set of accounts.

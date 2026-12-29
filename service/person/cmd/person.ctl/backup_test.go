@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/person/legacyslots"
-	"pttbbs/person/store"
+	"bof-site/legacyslots"
+	"bof/service/person/store"
 )
 
 // fakeBackupServer answers BACKUP as person.svc does.

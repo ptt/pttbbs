@@ -17,15 +17,16 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/fhdr"
-	"pttbbs/nest/model"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof-site/fhdr"
+	"bof/service/nest/model"
+	"bof-site/term"
+	"bof/lib/svcctl"
 )
 
 var (
 	flagSocket   = flag.String("socket", "", "Path to nest.svc UNIX socket (default $BBSHOME/run/nest.svc.sock)")
-	flagEncoding = flag.String("encoding", "auto", svcctl.EncodingUsage)
+	flagEncoding = flag.String("encoding", "auto", term.EncodingUsage)
 )
 
 func getSocketPath() string {

@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/mailer/daemon"
+	"bof-site/cbbs"
+	"bof/service/mailer/daemon"
 )
 
 // bbsLib is daemon.BBS on libcmbbs.

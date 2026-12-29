@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // extract-backup writes an area (or its trash) of a backup as files,

@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/svcconf"
+	"bof-site/cbbs"
+	"bof/lib/svcconf"
 	"pttbbs/utmp/daemon"
 )
 

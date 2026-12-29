@@ -18,16 +18,16 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"pttbbs/bbs"
-	"pttbbs/nest/config"
-	"pttbbs/nest/daemon"
+	"bof-site/cbbs"
+	"bof/service/nest/config"
+	"bof/service/nest/daemon"
 	"pttbbs/nest/importer"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
-	notifyclient "pttbbs/notify/client"
-	notifyconfig "pttbbs/notify/config"
-	personclient "pttbbs/person/client"
-	"pttbbs/person/legacyslots"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
+	notifyclient "bof/service/notify/client"
+	notifyconfig "bof/service/notify/config"
+	personclient "bof/service/person/client"
+	"bof-site/legacyslots"
 )
 
 var (

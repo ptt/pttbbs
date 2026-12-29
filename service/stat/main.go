@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/stat/daemon"
-	"pttbbs/stat/storage"
+	"bof-site/cbbs"
+	"bof/service/stat/daemon"
+	"bof/service/stat/storage"
 )
 
 func forkDaemon() error {

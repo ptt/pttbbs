@@ -4,8 +4,8 @@
 package main
 
 import (
-	"pttbbs/nest/model"
-	"pttbbs/person/legacyslots"
+	"bof/service/nest/model"
+	"bof-site/legacyslots"
 )
 
 // personForms tells the person ID of an account kept in its old form

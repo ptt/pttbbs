@@ -15,7 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"pttbbs/nest/daemon"
+	"bof/service/nest/daemon"
 )
 
 var relTime = regexp.MustCompile(`^(\d+)([dhm])$`)

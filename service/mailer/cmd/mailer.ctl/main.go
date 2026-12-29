@@ -17,10 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/big5uao"
-	"pttbbs/mailer/daemon"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof-site/big5uao"
+	"bof/service/mailer/daemon"
+	"bof-site/term"
+	"bof/lib/svcctl"
 )
 
 func usage() {
@@ -97,7 +98,7 @@ func headerSafe(s string) bool { return !strings.ContainsAny(s, "\r\n") }
 
 func main() {
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
-	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
+	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	flag.Usage = usage
 	flag.Parse()
 	if *bbsHome != "" {
@@ -110,12 +111,12 @@ func main() {
 		usage()
 	}
 	mbBig5, storageBig5 := bbs.MBIsBig5(), bbs.StorageIsBig5()
-	titleBig5, err := svcctl.TermIsBig5(*encoding, mbBig5)
+	titleBig5, err := term.TermIsBig5(*encoding, mbBig5)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mailer.ctl: %v\n", err)
 		os.Exit(2)
 	}
-	textBig5, _ := svcctl.TermIsBig5(*encoding, storageBig5)
+	textBig5, _ := term.TermIsBig5(*encoding, storageBig5)
 
 	runDir := filepath.Join(home, "run")
 	inSock := filepath.Join(runDir, "mailer.svc.in.sock")

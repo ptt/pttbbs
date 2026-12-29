@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/readmark/store"
-	"pttbbs/svcctl"
+	"bof/service/readmark/store"
+	"bof/lib/svcctl"
 )
 
 func (c client) backup(name string) (string, error) {

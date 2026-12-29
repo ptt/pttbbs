@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/fhdr"
+	"bof-site/big5uao"
+	"bof-site/fhdr"
 )
 
 func localTime(y int, m time.Month, d, hh, mm int) int64 {

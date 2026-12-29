@@ -27,8 +27,8 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // The labels of bof's modlog records (include/common.h), in UTF-8.

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/gem/config"
+	"bof-site/cbbs"
+	"bof/service/gem/config"
 	"pttbbs/gem/legacy"
-	"pttbbs/gem/storage"
-	"pttbbs/svcctl"
+	"bof/service/gem/storage"
+	"bof/lib/svcctl"
 )
 
 // gem.ctl daily-backup, for cron (as nest.ctl daily-backup): an online

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/person/store"
+	"bof-site/big5uao"
+	"bof/service/person/store"
 )
 
 type importRegLogEntry struct {

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/daemon"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof/service/nest/daemon"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // legacyReport is a bof_report_t as bof/fs/report.c wrote it before its

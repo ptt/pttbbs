@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/register/daemon"
-	"pttbbs/register/disposable"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof/service/register/daemon"
+	"bof/service/register/disposable"
+	"bof/lib/svcctl"
 )
 
 func usage() {

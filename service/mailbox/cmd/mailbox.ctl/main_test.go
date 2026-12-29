@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/mailbox/client"
-	"pttbbs/mailbox/daemon"
-	"pttbbs/mailbox/store"
+	"bof/service/mailbox/client"
+	"bof/service/mailbox/daemon"
+	"bof/service/mailbox/store"
 )
 
 type users struct{}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/nest/model"
+	"bof/service/nest/model"
 )
 
 // foldUsers looks up user IDs case-insensitively, as the SHM does.

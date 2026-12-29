@@ -27,7 +27,7 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 const (

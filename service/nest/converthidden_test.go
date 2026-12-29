@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/nest/daemon"
+	"bof/service/nest/daemon"
 	"pttbbs/nest/importer"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // A post hidden before dbe073bd7 (imported here with its text) is not

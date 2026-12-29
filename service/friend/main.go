@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/friend/daemon"
+	"bof-site/cbbs"
+	"bof/service/friend/daemon"
 )
 
 type verboseValue int

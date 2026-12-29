@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // MutedFile is the cache of a ban: muted/b_<board> in the home of person.

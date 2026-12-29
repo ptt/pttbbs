@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/nest/model"
-	"pttbbs/person/legacyslots"
+	"bof/service/nest/model"
+	"bof-site/legacyslots"
 )
 
 func TestPersonForms(t *testing.T) {

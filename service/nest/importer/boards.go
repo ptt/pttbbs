@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // BoardHeaderSize is sizeof(boardheader_t), the size of a record in .BRD.

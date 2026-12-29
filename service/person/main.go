@@ -19,14 +19,14 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/person/daemon"
-	"pttbbs/person/jwt"
-	"pttbbs/person/legacyslots"
+	"bof/service/person/daemon"
+	"bof/service/person/jwt"
+	"bof-site/legacyslots"
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
-	"pttbbs/person/store"
-	"pttbbs/register/disposable"
-	"pttbbs/svcconf"
+	"bof/service/person/store"
+	"bof/service/register/disposable"
+	"bof/lib/svcconf"
 )
 
 // defaultBBSHome is set by the Makefile (BBSHOME of pttbbs.conf).

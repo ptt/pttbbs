@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 func TestLinkTargets(t *testing.T) {

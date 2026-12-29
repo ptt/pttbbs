@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/person/client"
-	"pttbbs/person/daemon"
+	"bof/service/person/client"
+	"bof/service/person/daemon"
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
-	"pttbbs/register/disposable"
-	"pttbbs/svcctl"
+	"bof/service/register/disposable"
+	"bof/lib/svcctl"
 )
 
 var defaultBBSHome = "/home/bbs"

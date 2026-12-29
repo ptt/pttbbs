@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/nest/daemon"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/daemon"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // The recycle bin of a board as bof's nest backend reads it

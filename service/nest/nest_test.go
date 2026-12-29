@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/mdansi"
-	"pttbbs/nest/config"
-	"pttbbs/nest/daemon"
+	"bof-site/big5uao"
+	"bof/lib/mdansi"
+	"bof/service/nest/config"
+	"bof/service/nest/daemon"
 	"pttbbs/nest/importer"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 func TestStorageEngineAllFeatures(t *testing.T) {

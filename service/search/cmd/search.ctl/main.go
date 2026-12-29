@@ -15,9 +15,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 	"pttbbs/search/daemon"
-	"pttbbs/svcctl"
+	"bof/lib/svcctl"
 )
 
 func sendControlRequest(socketPath string, req daemon.ControlRequest, timeout time.Duration) (*daemon.ControlResponse, error) {

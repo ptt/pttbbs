@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/fhdr"
-	"pttbbs/nest/storage"
+	"bof-site/fhdr"
+	"bof/service/nest/storage"
 )
 
 // Everything in a board's .DIR survives in nest.svc: importing a .DIR and

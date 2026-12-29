@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // DigestDir and digest titles match GEM_DIGEST_DIR / GEM_DIGEST_TITLE in

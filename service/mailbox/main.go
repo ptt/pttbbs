@@ -17,11 +17,11 @@ import (
 	"strings"
 	"syscall"
 
-	"pttbbs/bbs"
-	"pttbbs/filecache"
-	"pttbbs/mailbox/config"
-	"pttbbs/mailbox/daemon"
-	"pttbbs/mailbox/store"
+	"bof-site/cbbs"
+	"bof/lib/filecache"
+	"bof/service/mailbox/config"
+	"bof/service/mailbox/daemon"
+	"bof/service/mailbox/store"
 )
 
 // bbsUsers is daemon.Users on libcmbbs.

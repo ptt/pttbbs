@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 	"pttbbs/ipc/daemon"
 )
 

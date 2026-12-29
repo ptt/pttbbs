@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 func hdr(name, title string) storage.Header {

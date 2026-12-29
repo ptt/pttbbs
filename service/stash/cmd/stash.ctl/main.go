@@ -12,11 +12,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"pttbbs/big5uao"
-	personclient "pttbbs/person/client"
-	"pttbbs/stash/client"
-	"pttbbs/stash/config"
-	"pttbbs/stash/daemon"
+	"bof-site/big5uao"
+	personclient "bof/service/person/client"
+	"bof/service/stash/client"
+	"bof/service/stash/config"
+	"bof/service/stash/daemon"
 )
 
 var defaultBBSHome = "/home/bbs"

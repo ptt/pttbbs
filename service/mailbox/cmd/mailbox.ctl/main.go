@@ -17,11 +17,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"pttbbs/bbs"
-	"pttbbs/big5uao"
-	"pttbbs/mailbox/client"
-	"pttbbs/mailbox/store"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof-site/big5uao"
+	"bof/service/mailbox/client"
+	"bof/service/mailbox/store"
+	"bof-site/term"
+	"bof/lib/svcctl"
 )
 
 const usage = `Usage: mailbox.ctl [-socket path] [-encoding auto|utf-8|big5] <command> [args...]
@@ -106,10 +107,10 @@ func fail(err error) int {
 	return 1
 }
 
-// setTermEncoding sets termUTF8 from -encoding (svcctl.TermIsBig5); the
+// setTermEncoding sets termUTF8 from -encoding (term.TermIsBig5); the
 // database keeps texts in UTF-8.
 func setTermEncoding(enc string) error {
-	big5, err := svcctl.TermIsBig5(enc, false)
+	big5, err := term.TermIsBig5(enc, false)
 	termUTF8 = !big5
 	return err
 }
@@ -158,7 +159,7 @@ func main() { svcctl.Exit(run()) }
 func run() int {
 	bbsHome := bbs.BBSHome()
 	socket := flag.String("socket", client.Socket(bbsHome), "UNIX socket of the mailboxes of mailbox.svc")
-	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
+	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	args := flag.Args()

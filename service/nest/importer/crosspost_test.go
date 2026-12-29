@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/nest/model"
+	"bof/service/nest/model"
 )
 
 func cplogLine(op, board string, ts int64) string {

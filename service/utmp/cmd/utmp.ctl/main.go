@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof/lib/svcctl"
 	"pttbbs/utmp/daemon"
 )
 

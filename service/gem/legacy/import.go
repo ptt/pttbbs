@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // RootDir is the man/ directory of the gem area root (as setapath(3) and

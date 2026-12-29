@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // bigArea stores an area of dirs directories of files files each (the files

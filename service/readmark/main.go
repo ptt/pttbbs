@@ -21,10 +21,10 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/readmark/daemon"
-	"pttbbs/readmark/store"
-	"pttbbs/svcconf"
+	"bof-site/cbbs"
+	"bof/service/readmark/daemon"
+	"bof/service/readmark/store"
+	"bof/lib/svcconf"
 )
 
 // defaultBBSHome is set by the Makefile (BBSHOME of pttbbs.conf).

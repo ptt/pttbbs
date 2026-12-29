@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // findContent: gem.ctl find-content <backup_dir|data_dir> <hash>..., the

@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"testing"
 
-	"pttbbs/big5uao"
+	"bof-site/big5uao"
 )
 
 func TestBuildRecord(t *testing.T) {

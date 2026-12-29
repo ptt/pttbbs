@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/fhdr"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/fhdr"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 func exists(path string) bool {

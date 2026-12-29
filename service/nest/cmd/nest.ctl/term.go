@@ -7,18 +7,18 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"pttbbs/big5uao"
-	"pttbbs/svcctl"
+	"bof-site/big5uao"
+	"bof-site/term"
 )
 
-// termBig5 tells whether the terminal takes Big5 (svcctl.TermIsBig5).
+// termBig5 tells whether the terminal takes Big5 (term.TermIsBig5).
 // nest.svc keeps text in UTF-8, shown as it is on any other terminal, so
 // the zero value converts nothing.
 var termBig5 bool
 
 // setTermEncoding sets termBig5 from -encoding.
 func setTermEncoding(enc string) (err error) {
-	termBig5, err = svcctl.TermIsBig5(enc, false)
+	termBig5, err = term.TermIsBig5(enc, false)
 	return err
 }
 

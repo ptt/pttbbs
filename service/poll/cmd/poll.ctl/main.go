@@ -18,11 +18,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/person/legacyslots"
-	"pttbbs/poll/daemon"
-	"pttbbs/poll/store"
-	"pttbbs/svcctl"
+	"bof-site/big5uao"
+	"bof-site/legacyslots"
+	"bof/service/poll/daemon"
+	"bof/service/poll/store"
+	"bof-site/term"
+	"bof/lib/svcctl"
 )
 
 var defaultBBSHome = "/home/bbs"
@@ -110,7 +111,7 @@ func table(out []byte) []byte {
 
 func main() {
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
-	encoding := flag.String("encoding", "auto", svcctl.EncodingUsage)
+	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	flag.Usage = usage
 	flag.Parse()
 	if *bbsHome == "" {
@@ -122,7 +123,7 @@ func main() {
 	if len(args) == 0 {
 		usage()
 	}
-	termBig5, err := svcctl.TermIsBig5(*encoding, false)
+	termBig5, err := term.TermIsBig5(*encoding, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
 		os.Exit(2)

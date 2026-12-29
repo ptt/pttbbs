@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"pttbbs/bbs"
-	"pttbbs/stat/model"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof/service/stat/model"
+	"bof/lib/svcctl"
 )
 
 func sendRequest(socketPath string, req model.Request) (*model.Response, error) {

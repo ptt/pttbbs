@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/big5uao"
-	"pttbbs/fhdr"
-	"pttbbs/nest/daemon"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof-site/fhdr"
+	"bof/service/nest/daemon"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // Clients send text in UTF-8 (converted from the BBS encodings), and new

@@ -25,11 +25,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"pttbbs/bbs"
-	"pttbbs/filecache"
-	"pttbbs/gem/config"
-	"pttbbs/gem/daemon"
-	"pttbbs/gem/storage"
+	"bof-site/cbbs"
+	"bof/lib/filecache"
+	"bof/service/gem/config"
+	"bof/service/gem/daemon"
+	"bof/service/gem/storage"
 )
 
 var (

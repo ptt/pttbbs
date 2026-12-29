@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // Files in Big5 are kept in UTF-8 and written back as they were, but for

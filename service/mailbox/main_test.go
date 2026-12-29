@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/mailbox/store"
+	"bof/service/mailbox/store"
 )
 
 // TestBBSCache runs the store on the cache of libcmbbs in a temporary

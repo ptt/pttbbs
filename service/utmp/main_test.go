@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"pttbbs/svcconf"
+	"bof/lib/svcconf"
 )
 
 func TestParseConfigFile(t *testing.T) {

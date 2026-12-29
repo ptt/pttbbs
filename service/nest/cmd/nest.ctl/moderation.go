@@ -16,7 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 // moderationBoards returns the boards that may have a modlog: those of

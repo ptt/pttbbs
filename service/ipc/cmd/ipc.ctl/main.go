@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 	"pttbbs/ipc/daemon"
-	"pttbbs/svcctl"
+	"bof/lib/svcctl"
 )
 
 func main() { svcctl.Exit(run()) }

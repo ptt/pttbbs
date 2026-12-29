@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/fhdr"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/fhdr"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // What mbbsd writes to .DIR when it safe-deletes a post (set_safedel_fhdr

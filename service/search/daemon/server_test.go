@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 func queryBinaryClient(t *testing.T, socketPath string, bid int32, direct string, preds [][]byte, offset, limit int32) ([]int32, int32) {

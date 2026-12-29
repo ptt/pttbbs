@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
-	"pttbbs/nest/config"
-	"pttbbs/nest/storage"
+	"bof-site/cbbs"
+	"bof/service/nest/config"
+	"bof/service/nest/storage"
 )
 
 // nest.ctl dump: the posts (and optionally comments and votes) as JSON

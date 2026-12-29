@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"pttbbs/gem/config"
-	"pttbbs/gem/storage"
+	"bof/service/gem/config"
+	"bof/service/gem/storage"
 )
 
 // upgrade: gem.ctl upgrade [-strip-nul] [-max-entries N] [-workers N]

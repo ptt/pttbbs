@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/nest/daemon"
+	"bof/service/nest/daemon"
 	"pttbbs/nest/importer"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // A locked board refuses writes; RESTORE_COMMUNITY makes a board what a

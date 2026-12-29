@@ -143,9 +143,9 @@ import (
 	"time"
 	"unsafe"
 
-	"pttbbs/bbs"
-	"pttbbs/big5uao"
-	"pttbbs/person/store"
+	"bof-site/cbbs"
+	"bof-site/big5uao"
+	"bof/service/person/store"
 )
 
 var (

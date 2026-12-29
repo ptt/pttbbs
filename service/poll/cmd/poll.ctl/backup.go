@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/poll/store"
-	"pttbbs/svcctl"
+	"bof/service/poll/store"
+	"bof/lib/svcctl"
 )
 
 func backup(sock, name string) (string, error) {

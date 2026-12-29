@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof/service/nest/storage"
 )
 
 func TestParseLegacyModlog(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // etcLinks are the symbolic links of etc/ into gem areas that util/initbbs

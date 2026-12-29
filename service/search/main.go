@@ -18,9 +18,9 @@ import (
 	"strings"
 	"syscall"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 	"pttbbs/search/daemon"
-	"pttbbs/svcconf"
+	"bof/lib/svcconf"
 )
 
 type verboseValue int

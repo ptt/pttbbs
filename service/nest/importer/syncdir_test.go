@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/fhdr"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof-site/fhdr"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 func TestVotesAndCommentsClamp(t *testing.T) {

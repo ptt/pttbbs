@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // legacyArticle is an article as mbbsd writes it, in Big5, with colored

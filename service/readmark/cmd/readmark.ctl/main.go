@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/readmark/daemon"
-	"pttbbs/readmark/marks"
-	"pttbbs/svcctl"
+	"bof/service/readmark/daemon"
+	"bof/service/readmark/marks"
+	"bof/lib/svcctl"
 )
 
 var defaultBBSHome = "/home/bbs"

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 type ServiceOption func(*Service)

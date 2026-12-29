@@ -11,9 +11,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"pttbbs/bbs"
-	"pttbbs/friend/daemon"
-	"pttbbs/svcctl"
+	"bof-site/cbbs"
+	"bof/service/friend/daemon"
+	"bof/lib/svcctl"
 )
 
 func sendRequest(socketPath string, req daemon.Request) (*daemon.Response, error) {

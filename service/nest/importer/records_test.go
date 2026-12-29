@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/model"
+	"bof-site/big5uao"
+	"bof/service/nest/model"
 )
 
 func writeDir(t *testing.T, bbsHome, board string, recs [][]byte, files map[string][]byte) string {

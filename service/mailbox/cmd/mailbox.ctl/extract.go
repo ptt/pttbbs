@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"pttbbs/mailbox/store"
+	"bof/service/mailbox/store"
 )
 
 // extractBackup writes a mailbox of a backup as a home has it (.DIR and

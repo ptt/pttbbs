@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/person/legacyslots"
-	"pttbbs/person/store"
-	"pttbbs/svcctl"
+	"bof-site/legacyslots"
+	"bof/service/person/store"
+	"bof/lib/svcctl"
 )
 
 // backup takes a checkpoint of core/ by BACKUP and adds the table of

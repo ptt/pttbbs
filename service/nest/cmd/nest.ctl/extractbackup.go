@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"pttbbs/nest/storage"
+	"bof/service/nest/storage"
 )
 
 // nest.ctl extract-backup (was export-community): writes the posts of one

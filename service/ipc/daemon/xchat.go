@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pttbbs/bbs"
+	"bof-site/cbbs"
 )
 
 // XChatBridge proxies UNIX domain socket connections to the native backend xchatd daemon.

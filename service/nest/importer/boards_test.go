@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pttbbs/big5uao"
-	"pttbbs/nest/model"
-	"pttbbs/nest/storage"
+	"bof-site/big5uao"
+	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 // boardRecord builds a boardheader_t record.

@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"pttbbs/gem/config"
-	"pttbbs/gem/convspec"
-	"pttbbs/gem/storage"
+	"bof/service/gem/config"
+	"bof/service/gem/convspec"
+	"bof/service/gem/storage"
 )
 
 // openSource opens a backup, or a data directory whose gem.svc is stopped,

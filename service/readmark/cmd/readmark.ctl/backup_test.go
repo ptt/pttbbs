@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"pttbbs/readmark/marks"
-	"pttbbs/readmark/store"
+	"bof/service/readmark/marks"
+	"bof/service/readmark/store"
 )
 
 func TestExtractBackup(t *testing.T) {

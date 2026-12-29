@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 func TestDump(t *testing.T) {

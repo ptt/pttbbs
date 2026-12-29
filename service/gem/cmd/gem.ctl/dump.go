@@ -20,7 +20,7 @@ import (
 	"sort"
 	"time"
 
-	"pttbbs/gem/storage"
+	"bof/service/gem/storage"
 )
 
 // dumpEntry is one line. Names follow fileheader_t; BBS-only fields that
