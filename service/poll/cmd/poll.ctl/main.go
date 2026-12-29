@@ -12,9 +12,9 @@ import (
 	"os"
 	"time"
 
-	"bof-site/big5uao"
 	"bof-site/legacyslots"
 	"bof-site/term"
+	"bof/lib/svcctl"
 	"bof/lib/svcrpc"
 	"bof/service/poll/ctl"
 	"bof/service/poll/store"
@@ -23,33 +23,20 @@ import (
 var defaultBBSHome = "/home/bbs"
 
 func main() {
-	encoding := flag.String("encoding", "auto", term.EncodingUsage)
 	ctl.Main(defaultBBSHome, ctl.Hooks{
-		UsageFlags: " [-encoding auto|utf-8|big5]",
-		UsageExtra: `  convert-persons [-dry-run] [-force]
-                       rewrites the persons of an old database (packed
-                       user_t) to person IDs; poll.svc stopped, after person.svc imported
-`,
-		UsageFooter: `
+		Output: term.OutputHook(false, `
 Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
 counts in show stay those of UTF-8.
-`,
-		PrepareOut: func() (func(string) []byte, error) {
-			termBig5, err := term.TermIsBig5(*encoding, false)
-			if err != nil {
-				return nil, err
-			}
-			if !termBig5 {
-				return nil, nil
-			}
-			return big5uao.Encode, nil
-		},
-		ExtraCommand: func(sock, bbsHome, cmd string, args []string) (int, bool) {
-			if cmd != "convert-persons" {
-				return 0, false
-			}
-			return convertPersons(sock, bbsHome, args), true
-		},
+`),
+		Commands: []svcctl.Command{{
+			Name: "convert-persons",
+			Usage: `  convert-persons [-dry-run] [-force]
+                       rewrites the persons of an old database (packed
+                       user_t) to person IDs; poll.svc stopped, after person.svc imported`,
+			Run: func(ctx svcctl.CommandContext, args []string) int {
+				return convertPersons(ctx.Socket, ctx.BBSHome, args)
+			},
+		}},
 	})
 }
 

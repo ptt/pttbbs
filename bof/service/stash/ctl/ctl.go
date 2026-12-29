@@ -18,12 +18,16 @@ import (
 
 // Hooks add site-specific commands to stash.ctl.
 type Hooks struct {
-	ExtraUsage   string // appended to command list in usage
-	ExtraCommand func(c *client.Client, bbsHome, cmd string, args []string) bool
+	Commands []svcctl.Command
 }
+
+var builtinCommands = []string{"ping", "stop", "restart", "status", "get", "put", "del", "list", "ls-root", "purge"}
 
 // Main runs stash.ctl.
 func Main(defaultHome string, h Hooks) {
+	if err := svcctl.CheckCommands(builtinCommands, h.Commands); err != nil {
+		Fatalf("%v", err)
+	}
 	bbsHome := flag.String("bbshome", os.Getenv("BBSHOME"), "BBSHOME")
 	sock := flag.String("sock", "", "socket path")
 	flag.Parse()
@@ -36,7 +40,7 @@ func Main(defaultHome string, h Hooks) {
 	c := client.New(*sock)
 	args := flag.Args()
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: stash.ctl <status|get|put|del|list|ls-root|purge"+h.ExtraUsage+"> ...\n  "+svcctl.CommonUsage)
+		fmt.Fprintln(os.Stderr, "usage: stash.ctl <status|get|put|del|list|ls-root|purge"+svcctl.CommandNames(h.Commands)+"> ...\n  "+svcctl.CommonUsage)
 		os.Exit(2)
 	}
 	if code, done := svcctl.Common(svcctl.Options{Name: "stash.svc", Socket: *sock, Ping: svcrpc.Ping}, args); done {
@@ -149,8 +153,8 @@ func Main(defaultHome string, h Hooks) {
 		}
 		fmt.Printf("removed=%d\n", n)
 	default:
-		if h.ExtraCommand != nil && h.ExtraCommand(c, *bbsHome, args[0], args[1:]) {
-			return
+		if cmd, ok := svcctl.FindCommand(h.Commands, args[0]); ok {
+			os.Exit(cmd.Run(svcctl.CommandContext{BBSHome: *bbsHome, Socket: *sock, Out: &svcctl.Output{}}, args[1:]))
 		}
 		Fatalf("unknown command: %s", args[0])
 	}

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"bof-site/big5uao"
+	"bof/lib/svcctl"
 	personclient "bof/service/person/client"
 	"bof/service/stash/client"
 	"bof/service/stash/config"
@@ -22,14 +23,13 @@ var defaultBBSHome = "/home/bbs"
 
 func main() {
 	ctl.Main(defaultBBSHome, ctl.Hooks{
-		ExtraUsage: "|import-home",
-		ExtraCommand: func(c *client.Client, bbsHome, cmd string, args []string) bool {
-			if cmd != "import-home" {
-				return false
-			}
-			importHome(c, bbsHome, args)
-			return true
-		},
+		Commands: []svcctl.Command{{
+			Name: "import-home",
+			Run: func(ctx svcctl.CommandContext, args []string) int {
+				importHome(client.New(ctx.Socket), ctx.BBSHome, args)
+				return 0
+			},
+		}},
 	})
 }
 

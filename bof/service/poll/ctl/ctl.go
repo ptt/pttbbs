@@ -22,15 +22,22 @@ import (
 
 // Hooks add site-specific encoding and commands to poll.ctl.
 type Hooks struct {
-	UsageFlags   string
-	UsageExtra   string
-	UsageFooter  string
-	PrepareOut   func() (encode func(string) []byte, err error)
-	ExtraCommand func(sock, bbsHome, cmd string, args []string) (code int, handled bool)
+	Output   *svcctl.OutputHook
+	Commands []svcctl.Command
+}
+
+var builtinCommands = []string{
+	"ping", "restart", "stop", "status", "metrics",
+	"running", "all", "list", "show", "due",
+	"backup", "daily-backup", "verify-backup",
 }
 
 func printUsage(h Hooks) {
-	fmt.Fprintf(os.Stderr, `usage: poll.ctl [-bbshome dir]`+h.UsageFlags+` <command> [args]
+	var flags, note string
+	if h.Output != nil {
+		flags, note = h.Output.UsageFlags, h.Output.UsageNote
+	}
+	fmt.Fprintf(os.Stderr, `usage: poll.ctl [-bbshome dir]`+flags+` <command> [args]
 
 commands:
   ping                 checks that poll.svc answers
@@ -47,13 +54,18 @@ commands:
                        for cron: backup, copy, verify, prune
                        ([backup] of etc/poll.svc.conf; -h)
   verify-backup <dir>  checks a backup read only
-`+h.UsageExtra+h.UsageFooter)
+`+svcctl.CommandsUsage(h.Commands)+note)
 	os.Exit(2)
 }
 
 // Main runs poll.ctl.
 func Main(defaultHome string, h Hooks) {
+	if err := svcctl.CheckCommands(builtinCommands, h.Commands); err != nil {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		os.Exit(1)
+	}
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
+	encoding := h.Output.RegisterFlag(flag.CommandLine)
 	flag.Usage = func() { printUsage(h) }
 	flag.Parse()
 	if *bbsHome == "" {
@@ -65,14 +77,10 @@ func Main(defaultHome string, h Hooks) {
 	if len(args) == 0 {
 		printUsage(h)
 	}
-	var encode func(string) []byte
-	if h.PrepareOut != nil {
-		var err error
-		encode, err = h.PrepareOut()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
-			os.Exit(2)
-		}
+	outEnc, err := h.Output.Open(encoding)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
+		os.Exit(2)
 	}
 	sock := daemon.SocketPath(*bbsHome)
 	opts := svcctl.Options{
@@ -94,7 +102,6 @@ func Main(defaultHome string, h Hooks) {
 		return n
 	}
 	var out string
-	var err error
 	switch {
 	case args[0] == "restart":
 		os.Exit(svcctl.Main(opts, args[1:]))
@@ -148,18 +155,12 @@ func Main(defaultHome string, h Hooks) {
 		}
 		os.Exit(0)
 	default:
-		if h.ExtraCommand != nil {
-			if code, handled := h.ExtraCommand(sock, *bbsHome, args[0], args[1:]); handled {
-				os.Exit(code)
-			}
+		if cmd, ok := svcctl.FindCommand(h.Commands, args[0]); ok {
+			os.Exit(cmd.Run(svcctl.CommandContext{BBSHome: *bbsHome, Socket: sock, Out: outEnc}, args[1:]))
 		}
 		printUsage(h)
 	}
-	text := []byte(out)
-	if encode != nil {
-		text = encode(out)
-	}
-	os.Stdout.Write(text)
+	_, _ = outEnc.Write(os.Stdout, out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
 		os.Exit(1)
