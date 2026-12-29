@@ -32,3 +32,4 @@ manage_community_settings 0133b92a6b271ed1 not_an_admin/role=116418 ok/none=1370
 set_community_slow_mode ed4c77ff5af6feb5 not_an_admin/role=115260 ok/none=138180
 administer_community 32b02360d92dd5cd not_an_admin/role=209880 ok/none=43560
 bbs_see_hidden_gem 6f08cf3118820bb1 bbs_not_allowed/role=113472 ok/none=139968
+bbs_query_logins e4b3212b188a6675 not_an_admin/role=161040 ok/none=92400

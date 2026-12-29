@@ -511,6 +511,8 @@ func Can(p *Person, a siteapi.Ability, t Target, f *Facts) Verdict {
 		return allowIf(p.has(siteconst.PERM_BASIC) && p.has(siteconst.PERM_SYSOP), ErrNotAdmin)
 	case siteapi.CanBBSSeeHiddenGem:
 		return allowIf(b != nil && (mayModerate(p, b, f) || (p.ID != 0 && f.get(FactIsFriend) != 0)), ErrNotAllowed)
+	case siteapi.CanBBSQueryLogins:
+		return allowIf(p.has(siteconst.PERM_SYSOP|siteconst.PERM_ACCOUNTS|siteconst.PERM_POLICE_MAN), ErrNotAdmin)
 
 	case siteapi.CanListReports:
 		return allowIf(p.isSysop(siteconst.PERM_POLICE|siteconst.PERM_POLICE_MAN), ErrNotAdmin)

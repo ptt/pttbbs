@@ -4,7 +4,7 @@ acl.c 12 the role that the modlog records, and the tag of the police
 admin.c 7 bits that it writes into accounts, and who is a sysop in a backup
 angel.c 10 who is an angel: a list of people, not a rule about posts or boards
 bbs.c 40 tables of keys; exemptions of the activity checks; the state of the account for captcha, crossposts and rewards
-board.c 147 tables of keys; levels of single settings of a board, for which there is no ability; names of roles on the screen
+board.c 75 tables of keys; levels of single settings of a board, for which there is no ability; names of roles on the screen
 cache.c 5 PERM_HIDE and the log of a user (PERM_LOGUSER), and a name on the screen
 cal.c 3 money of angels, and a menu of the sysops
 chat.c 9 the operators of chat rooms, and who may enter one
@@ -16,7 +16,7 @@ gem.c 6 the announcement area, which has levels of its own
 lottery.c 1 who may bet: no ability yet
 mail.c 46 the size of a mailbox by role; PERM_READMAIL and PERM_VIOLATELAW of single commands; exemptions of the activity checks
 mbbsd.c 18 the session: load limits, logs, cloaking, and the way to one's mailbox
-menu.c 75 menus of the state of the account; the staff menus without an ability; what opens a menu is not a rule
+menu.c 72 menus of the state of the account; the staff menus without an ability; what opens a menu is not a rule
 more.c 10 tables of keys, and settings of someone who is logged in
 name.c 2 who sees cloaked users
 ordersong.c 1 how often songs may be ordered
@@ -29,6 +29,5 @@ register.c 28 the state of an account in its registration, and the bits that a r
 register_sms.c 2 the state of an account in its registration
 syspost.c 2 the fine that the police sets
 talk.c 59 tables of keys, chat messages, cloaking and who is seen in the list of users: no abilities yet
-uquery.c 5 the records of logins: no ability yet
 user.c 31 names of levels on the screen, the state of accounts, and the levels that a user has settings for
 xyz.c 1 a notice at the logout

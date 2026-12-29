@@ -5,7 +5,6 @@
 
 #define UQUERY_SVC_TIMEOUT_MS   (3000)
 #define UQUERY_MAX_TERMS        (16)  // ID/IPs per entry
-#define UQUERY_PERMS            (PERM_SYSOP | PERM_ACCOUNTS | PERM_POLICE_MAN)
 
 enum { UQ_TYPE_LOGIN = 0, UQ_TYPE_REG, UQ_TYPE_MONEY };
 static const char * const uq_types[] = { "登入記錄", "註冊記錄", "轉帳記錄" };
@@ -287,7 +286,7 @@ u_query_records(void)
     uquery_form_t form;
     char userids[STRLEN * 2], ips[STRLEN * 2], req[1024], id[64], err[256];
 
-    if (!IS_ENABLED(CONFIG_UQUERY_SVC) || !HasUserPerm(UQUERY_PERMS))
+    if (!IS_ENABLED(CONFIG_UQUERY_SVC) || !user_may(BOF_CAN_BBS_QUERY_LOGINS))
         return 0;
 
     // Ask first, so who may not query (or a stopped service) is told
