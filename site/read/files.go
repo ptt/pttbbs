@@ -6,6 +6,7 @@ package read
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,12 +21,21 @@ import (
 	"bof/siteapi"
 )
 
+// FileChunk is a slice of a BBS text file decoded to UTF-8.
+type FileChunk struct {
+	Text       string
+	TotalBytes int64
+	StartByte  int64
+	EndByte    int64
+	Truncated  bool
+}
+
 func (s *Reader) boardPath(board, file string) string {
 	return filepath.Join(s.home, "boards", board[:1], board, file)
 }
 
-// File gives a text of a board that user may read; "" if there is none.
-func (s *Reader) File(user, board string, field siteapi.Field) (string, error) {
+// FilePath returns the path of a board text file that user may read.
+func (s *Reader) FilePath(user, board string, field siteapi.Field) (string, error) {
 	if t := field.TypeIn(siteapi.ScopeCommunity); t == "" || t == siteapi.FieldUsers || board == "" {
 		return "", errInvalid
 	}
@@ -38,12 +48,133 @@ func (s *Reader) File(user, board string, field siteapi.Field) (string, error) {
 		return "", err
 	}
 	fn := siteconst.FieldFiles[siteapi.FieldKey{Scope: siteapi.ScopeCommunity, Field: field}]
-	data, err := os.ReadFile(s.boardPath(b.Name(), fn))
+	return s.boardPath(b.Name(), fn), nil
+}
+
+// File gives a text of a board that user may read; "" if there is none.
+func (s *Reader) File(user, board string, field siteapi.Field) (string, error) {
+	path, err := s.FilePath(user, board, field)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	data, _, _ = bytes.Cut(data, []byte{0})
 	return big5uao.DecodeSGR66(data), err
+}
+
+// FileHead reads up to maxBytes from the start of a board file on a line boundary.
+func (s *Reader) FileHead(user, board string, field siteapi.Field, maxBytes int64) (FileChunk, error) {
+	path, err := s.FilePath(user, board, field)
+	if err != nil {
+		return FileChunk{}, err
+	}
+	return readFileHead(path, maxBytes)
+}
+
+// FileTail reads up to maxBytes ending at endOffset (0 = EOF) on a line boundary.
+func (s *Reader) FileTail(user, board string, field siteapi.Field, endOffset, maxBytes int64) (FileChunk, error) {
+	path, err := s.FilePath(user, board, field)
+	if err != nil {
+		return FileChunk{}, err
+	}
+	return readFileTail(path, endOffset, maxBytes)
+}
+
+func readFileHead(path string, maxBytes int64) (FileChunk, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return FileChunk{}, nil
+	}
+	if err != nil {
+		return FileChunk{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return FileChunk{}, err
+	}
+	total := st.Size()
+	if total == 0 {
+		return FileChunk{}, nil
+	}
+	want := total
+	if maxBytes > 0 && want > maxBytes {
+		want = maxBytes
+	}
+	buf := make([]byte, want)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return FileChunk{}, err
+	}
+	buf = buf[:n]
+	data, _, nulFound := bytes.Cut(buf, []byte{0})
+	truncated := !nulFound && int64(n) < total
+	if truncated {
+		// Cut at '\n' (0x0A), which never appears as a Big5 trail byte or in SGR.
+		if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+			data = data[:i+1]
+		}
+	}
+	return FileChunk{
+		Text:       big5uao.DecodeSGR66(data),
+		TotalBytes: total,
+		StartByte:  0,
+		EndByte:    int64(len(data)),
+		Truncated:  truncated,
+	}, nil
+}
+
+func readFileTail(path string, endOffset, maxBytes int64) (FileChunk, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return FileChunk{}, nil
+	}
+	if err != nil {
+		return FileChunk{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return FileChunk{}, err
+	}
+	total := st.Size()
+	if total == 0 {
+		return FileChunk{}, nil
+	}
+	end := total
+	if endOffset > 0 && endOffset < end {
+		end = endOffset
+	}
+	if maxBytes <= 0 {
+		maxBytes = end
+	}
+	start := end - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, end-start)
+	n, err := f.ReadAt(buf, start)
+	if err != nil && err != io.EOF {
+		return FileChunk{}, err
+	}
+	buf = buf[:n]
+	if start > 0 {
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			buf = buf[i+1:]
+			start += int64(i + 1)
+		}
+	}
+	buf, _, _ = bytes.Cut(buf, []byte{0})
+	return FileChunk{
+		Text:       big5uao.DecodeSGR66(buf),
+		TotalBytes: total,
+		StartByte:  start,
+		EndByte:    end,
+		Truncated:  start > 0,
+	}, nil
 }
 
 // ListedUser is a person in a list of a board.

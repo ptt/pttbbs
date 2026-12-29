@@ -70,3 +70,16 @@ func (s *Reader) Revision(board, file string, number int) (string, error) {
 	}
 	return big5uao.DecodeSGR66(data), nil
 }
+
+// RevisionHead reads up to maxBytes of a version of a post on a line boundary.
+func (s *Reader) RevisionHead(board, file string, number int, maxBytes int64) (FileChunk, error) {
+	base, ok := s.capsule(board, file)
+	if !ok || number <= 0 {
+		return FileChunk{}, errNoPost
+	}
+	p := revisionFile(base, number)
+	if _, err := os.Stat(p); err != nil {
+		return FileChunk{}, errNoPost
+	}
+	return readFileHead(p, maxBytes)
+}

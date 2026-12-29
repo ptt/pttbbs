@@ -4,6 +4,9 @@
 package read
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"bof/siteapi"
@@ -82,5 +85,60 @@ func TestParseMuted(t *testing.T) {
 		if got := parseMuted([]byte(in)); got != want {
 			t.Errorf("parseMuted(%q) = %d; want %d", in, got, want)
 		}
+	}
+}
+
+func TestReadFileHeadAndTail(t *testing.T) {
+	dir := t.TempDir()
+	// Big5 lines with Chinese text ("\xa4\xa4" = 中) and SGR colors.
+	lines := []string{
+		"line1 \xa4\xa4\n",
+		"line2 \x1b[32m\xa4\xa4\x1b[m\n",
+		"line3 hello world\n",
+		"line4 last",
+	}
+	raw := strings.Join(lines, "")
+	p := filepath.Join(dir, "modlog")
+	if err := os.WriteFile(p, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Head smaller than file cuts cleanly at line boundary.
+	h, err := readFileHead(p, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.Truncated || h.TotalBytes != int64(len(raw)) || h.Text != "line1 中\n" {
+		t.Fatalf("readFileHead = %+v", h)
+	}
+
+	// Full head is not truncated.
+	hf, err := readFileHead(p, 1024)
+	if err != nil || hf.Truncated || hf.Text != "line1 中\nline2 \x1b[32m中\x1b[m\nline3 hello world\nline4 last" {
+		t.Fatalf("full readFileHead = %+v, %v", hf, err)
+	}
+
+	// Tail reverse-paging reconstructs the whole file without losing or splitting lines.
+	var got []string
+	var end int64
+	for {
+		c, err := readFileTail(p, end, 22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append([]string{c.Text}, got...)
+		if !c.Truncated {
+			break
+		}
+		end = c.StartByte
+	}
+	if joined := strings.Join(got, ""); joined != hf.Text {
+		t.Fatalf("tail joined = %q; want %q", joined, hf.Text)
+	}
+
+	// Missing file returns empty chunk without error.
+	miss, err := readFileTail(filepath.Join(dir, "missing"), 0, 100)
+	if err != nil || miss.Text != "" || miss.Truncated {
+		t.Fatalf("missing = %+v, %v", miss, err)
 	}
 }
