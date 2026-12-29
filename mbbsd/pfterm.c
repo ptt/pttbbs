@@ -677,14 +677,14 @@ typedef struct {
     char *url;
 } ft_url_entry;
 
-static ft_url_entry ft_urls[MAX_URLS];
+static ft_url_entry *ft_urls;   // MAX_URLS of them, once there is a link
 static fturl_id ft_next_url_id = 1;
 static bool ft_url_enabled = false;
 
 static void
 fterm_url_cleanup(void)
 {
-    for (int i = 0; i < MAX_URLS; i++)
+    for (int i = 0; ft_urls && i < MAX_URLS; i++)
     {
         if (ft_urls[i].url)
         {
@@ -701,6 +701,13 @@ fterm_url_register(const char *url)
 {
     if (!url || !*url)
         return 0;
+    if (!ft_urls)
+    {
+        // Not calloc(): clang makes the only one of a fixed size static again.
+        if (!(ft_urls = realloc(ft_urls, MAX_URLS * sizeof(*ft_urls))))
+            return 0;
+        memset(ft_urls, 0, MAX_URLS * sizeof(*ft_urls));
+    }
 
     // Deduplication across active entries
     for (int i = 0; i < MAX_URLS; i++)
@@ -728,7 +735,7 @@ fterm_url_register(const char *url)
 static const char *
 fterm_url_get(fturl_id id)
 {
-    if (id == 0)
+    if (id == 0 || !ft_urls)
         return NULL;
     int slot = (int)(id % MAX_URLS);
     if (ft_urls[slot].id == id)
