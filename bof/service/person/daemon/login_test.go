@@ -117,18 +117,18 @@ func TestLoginTOTPAndLock(t *testing.T) {
 		t.Fatalf("with code: %v", err)
 	}
 
-	// -dev-site skips both staff 2FA requirement and TOTP verification.
-	s.DevSite = true
+	// -dev-skip-2fa skips both staff 2FA requirement and TOTP verification.
+	s.DevSkip2FA = true
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); err != nil {
-		t.Fatalf("dev-site with 2FA enabled: %v", err)
+		t.Fatalf("dev-skip-2fa with 2FA enabled: %v", err)
 	}
 	if err := s.SetTwoFA(2, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Login(Login{UserID: "root", Password: "pw-root"}); err != nil {
-		t.Fatalf("dev-site admin without 2FA: %v", err)
+		t.Fatalf("dev-skip-2fa admin without 2FA: %v", err)
 	}
-	s.DevSite = false
+	s.DevSkip2FA = false
 
 	for i := 0; i < MaxFailures; i++ {
 		s.Login(Login{UserID: "alice", Password: "wrong"})

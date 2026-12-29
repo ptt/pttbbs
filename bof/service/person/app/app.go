@@ -52,7 +52,7 @@ func Main(defaultHome string, h Hooks) {
 		DefaultHome: defaultHome,
 		HomeLabel:   "$BBSHOME",
 	})
-	devSite := flag.Bool("dev-site", false, "dev site: skip 2FA checks and staff 2FA requirement on login")
+	devSkip2FA := flag.Bool("dev-skip-2fa", false, "for test sites: skip 2FA checks and staff 2FA requirement on login")
 	requireStaff2FA := flag.Bool("require-staff-2fa", false, "require site staff to have 2FA enabled for web login")
 	cacheMB := flag.Int("cache-mb", store.DefaultCacheMB, "Pebble block cache for core/, in MB")
 	pprofAddr := flag.String("pprof-addr", "", "HTTP pprof address (e.g. 127.0.0.1:6062), off if empty")
@@ -163,9 +163,9 @@ func Main(defaultHome string, h Hooks) {
 	} else if !*requireStaff2FA {
 		log.Printf("[person.svc] require-staff-2fa=false; staff without 2FA may log in on web")
 	}
-	srv.DevSite = *devSite
-	if srv.DevSite {
-		log.Printf("[person.svc] WARNING: -dev-site enabled; skipping 2FA checks on login")
+	srv.DevSkip2FA = *devSkip2FA
+	if srv.DevSkip2FA {
+		log.Printf("[person.svc] WARNING: -dev-skip-2fa: skipping 2FA checks on login")
 	}
 	srv.RegisterDailyMax, srv.RegisterHourlyMax, srv.RegisterIPDailyMax = *regDaily, *regHourly, *regIP
 	if err := srv.Listen(sock); err != nil {

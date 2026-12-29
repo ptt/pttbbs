@@ -107,7 +107,7 @@ func (s *Server) Login(l Login) (string, error) {
 	if info.Perms.Userlevel&flags.PersonNotBanned == 0 {
 		return "", errSiteBan
 	}
-	if !s.DevSite {
+	if !s.DevSkip2FA {
 		if info.Perms.TwoFA != 0 && s.has2FA(p.ID, p.Name) {
 			if l.TOTP == "" {
 				return "", errMissingTOTP

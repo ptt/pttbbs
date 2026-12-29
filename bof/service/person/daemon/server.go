@@ -89,7 +89,7 @@ type Server struct {
 	JWTKey                                                  []byte
 	Issuer                                                  string
 	TOTPPerms                                               uint32
-	DevSite                                                 bool // skip 2FA checks on login (dev/test sites only)
+	DevSkip2FA                                              bool // skip 2FA checks on login (dev/test sites only)
 	Now                                                     func() time.Time
 	RegisterDailyMax, RegisterHourlyMax, RegisterIPDailyMax int
 	requests                                                requests

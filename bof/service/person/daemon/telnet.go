@@ -49,7 +49,7 @@ func (s *Server) CheckLogin(userid, password, ip string) (uint32, string, error)
 	if !s.checkPassword(string(info.Auth.FHash), string(info.Auth.BHash), []byte(password)) {
 		return 0, "", errIncorrectLogin
 	}
-	if !s.DevSite && info.Perms.TwoFA != 0 && s.has2FA(p.ID, p.Name) &&
+	if !s.DevSkip2FA && info.Perms.TwoFA != 0 && s.has2FA(p.ID, p.Name) &&
 		!(info.Perms.TwoFA == u2faNewIP && info.LastHost != "" && info.LastHost == ip) {
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {
