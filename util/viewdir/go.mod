@@ -4,7 +4,8 @@ go 1.23.0
 
 require (
 	golang.org/x/term v0.34.0
-	pttbbs v0.0.0
+	bof-site v0.0.0
+	bof v0.0.0
 )
 
 require (
@@ -12,4 +13,6 @@ require (
 	golang.org/x/text v0.28.0 // indirect
 )
 
-replace pttbbs => ../../service
+replace bof => ../../bof
+
+replace bof-site => ../../site

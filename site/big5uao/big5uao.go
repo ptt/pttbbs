@@ -160,7 +160,7 @@ func (uaoEncoder) Transform(dst, src []byte, atEOF bool) (nDst, nSrc int, err er
 
 // runeToBig5 is the Big5-UAO code of r: '?' if UAO lacks it (0 or 0xFFFD
 // in the table), 0 for what shows nothing (variation selectors, joiners),
-// as ucs_to_big5() of include/multibyte.h.
+// as ucs_to_big5() of bof/include/multibyte.h.
 func runeToBig5(r rune) uint16 {
 	switch {
 	case r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0100 && r <= 0xE01EF,

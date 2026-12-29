@@ -1,5 +1,6 @@
 // Sends mail to the internet, and puts mails in the mailboxes for the
 // programs outside mbbsd.
+#include "perm.h"
 #include "cmbbs.h"
 #include "common.h"
 #include "ipc.h"
@@ -17,6 +18,34 @@
 #define MAILER_TIMEOUT_MS   5000
 /* Same as the limit of mailer.svc */
 #define MAILER_MAX_SIZE     (32 << 20)
+
+#ifndef MAX_DAILY_FREE_MAILS
+#define MAX_DAILY_FREE_MAILS    (225)
+#endif
+
+#ifndef NEWUSER_DAILY_FREE_MAILS
+#define NEWUSER_DAILY_FREE_MAILS (50)
+#endif
+
+int
+mail_quota_exempt(const char *userid, uint32_t perms)
+{
+    char fpath[PATHLEN];
+
+    if (perms & (PERM_BM | PERM_ADMIN | PERM_MAILLIMIT))
+        return 1;
+    sethomefile(fpath, userid, FN_MAIL_QUOTA_EXEMPT);
+    return dashf(fpath);
+}
+
+int
+mail_daily_free_limit(uint32_t numlogindays)
+{
+    if (numlogindays < NEW_ACCOUNT_LOGINDAYS &&
+        NEWUSER_DAILY_FREE_MAILS < MAX_DAILY_FREE_MAILS)
+        return NEWUSER_DAILY_FREE_MAILS;
+    return MAX_DAILY_FREE_MAILS;
+}
 
 // Turn CR and LF into spaces.
 static const char *
@@ -88,7 +117,7 @@ int
 mail_internet(const char *fpath, const char *title, const char *rcpt,
               const char *from)
 {
-    char header[1024], t[STRLEN * 2], r[STRLEN * 2], f[STRLEN];
+    char header[1024], t[STRLEN * 3], r[STRLEN * 2], f[STRLEN];
     off_t size;
     int fd, ret;
 

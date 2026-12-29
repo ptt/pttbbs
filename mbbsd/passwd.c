@@ -64,7 +64,7 @@ pwcu_counters(userec_t *u)
     bof_person_ref_t me = pwcu_me();
     if (bof_bbs_get_counters(&me, &c) != BOF_OK)
 	return -1;
-    bof_bbs_counters_into(&c, u);
+    bof_counters_export(u, &c);
     return 0;
 }
 
@@ -74,7 +74,7 @@ pwcu_level(unsigned int set, unsigned int clear)
 {
     uint32_t after;
     bof_bbs_set_perms_t req = { .person = pwcu_me(), .set = set, .clear = clear };
-    if (bof_bbs_set_perms(NULL, &req, &after) != BOF_OK)
+    if (bbs_set_perms(NULL, &req, &after) != BOF_OK)
 	return -1;
     cuser.userlevel = after;
     return 0;
@@ -87,7 +87,7 @@ pwcu_registration(bof_bbs_set_registration_t *r)
 {
     uint32_t after;
     r->person = pwcu_me();
-    if (bof_bbs_set_registration(NULL, r, &after) != BOF_OK)
+    if (bbs_set_registration(NULL, r, &after) != BOF_OK)
 	return -1;
     cuser.userlevel = after;
     return 0;
@@ -100,7 +100,7 @@ pwcu_settings(bof_bbs_save_settings_t *s)
 {
     userec_t u;
     s->person = pwcu_me();
-    if (bof_bbs_save_settings(NULL, s) != BOF_OK || passwd_query(usernum, &u) != 0)
+    if (bbs_save_settings(NULL, s) != BOF_OK || passwd_query(usernum, &u) != 0)
 	return -1;
     STRLCPY(cuser.nickname, u.nickname);
     STRLCPY(cuser.myangel, u.myangel);
@@ -138,9 +138,9 @@ pwcu_adjust(bof_bbs_adjust_t *a, const char *reason)
     userec_t u = cuser;
     a->person = pwcu_me();
     a->reason = reason;
-    if (bof_bbs_adjust(NULL, a, &c) != BOF_OK)
+    if (bbs_adjust(NULL, a, &c) != BOF_OK)
 	return -1;
-    bof_bbs_counters_into(&c, &u);
+    bof_counters_export(&u, &c);
     cuser.money = u.money;
     cuser.badpost = u.badpost;
     cuser.vl_count = u.vl_count;
@@ -237,16 +237,11 @@ pwcuSetLoginView(unsigned int bits)
     return pwcu_settings(&s);
 }
 
-int
-pwcuSetEmail(const char *email)
+// By bof.svc.
+void
+pwcuEmailChanged(const char *email)
 {
-    // Verified (change_contact_email()): the account's for good.
-    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_EMAIL |
-    BOF_BBS_REG_EMAIL_VERIFIED, .email = email };
-    if (pwcu_registration(&r) < 0)
-	return -1;
     STRLCPY(cuser.email, email);
-    return 0;
 }
 
 int
@@ -256,20 +251,6 @@ pwcuRegCompleteJustify(const char *justify)
     .perm_set = PERM_POST | PERM_ACCEPTED };
     if (pwcu_registration(&r) < 0)
 	return -1;
-    STRLCPY(cuser.justify, justify);
-    return 0;
-}
-
-int
-pwcuRegCompleteEmailJustify(const char *email, const char *justify)
-{
-    bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_EMAIL | BOF_BBS_REG_JUSTIFY |
-    BOF_BBS_REG_EMAIL_VERIFIED,
-    .email = email, .justify = justify,
-    .perm_set = PERM_POST | PERM_ACCEPTED };
-    if (pwcu_registration(&r) < 0)
-	return -1;
-    STRLCPY(cuser.email, email);
     STRLCPY(cuser.justify, justify);
     return 0;
 }
@@ -287,8 +268,7 @@ pwcuRegSetTemporaryJustify(const char *justify)
 
 int pwcuRegisterSetInfo (const char *rname,
 			 const char *addr,
-			 const char *career,
-			 uint8_t     is_foreign)
+			 const char *career)
 {
     bof_bbs_set_registration_t r = { .set = BOF_BBS_REG_REALNAME |
     BOF_BBS_REG_ADDRESS | BOF_BBS_REG_CAREER,
@@ -298,12 +278,7 @@ int pwcuRegisterSetInfo (const char *rname,
     STRLCPY(cuser.realname, rname);
     STRLCPY(cuser.address, addr);
     STRLCPY(cuser.career, career);
-    bof_bbs_save_settings_t s = { 0 };
-    if (is_foreign)
-	s.uflag_set = UF_FOREIGN;
-    else
-	s.uflag_clear = UF_FOREIGN;
-    return pwcu_settings(&s);
+    return 0;
 }
 
 int pwcuSetUserAgreementVersion(uint8_t version)
@@ -495,7 +470,7 @@ pwcuExitSave	()
 	    .set = BOF_BBS_ST_PAGER | BOF_BBS_ST_INVISIBLE | BOF_BBS_ST_SIGNATURE,
 	    .pager = currutmp->chatmsg, .invisible = currutmp->invisible,
 	    .signature = cuser.signature };
-	return bof_bbs_save_settings(NULL, &s) == BOF_OK ? 0 : -1;
+	return bbs_save_settings(NULL, &s) == BOF_OK ? 0 : -1;
     }
 	if (IS_ENABLED(CONFIG_DEBUG))
 	    log_filef("log/pwcu_exitsave.log", "%s exit %s\n",

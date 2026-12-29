@@ -1,9 +1,16 @@
+/*
+ * ipc.h - the protocol of ipc.svc (service/ipc).
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
 #ifndef _IPC_H_
 #define _IPC_H_
 
 #include <stdint.h>
 #include <sys/types.h>
-#include "pttstruct.h"
+#include "bof_const.h"
 
 #define IPC_MAGIC           0x49504356  /* 'IPCV' */
 #define IPC_VERSION         1
@@ -103,15 +110,18 @@ typedef struct {
 #define IPC_CHATMSG_FULL    (-3)    /* target queue is full */
 #define IPC_CHATMSG_FAILED  (-5)    /* not delivered */
 
-/* ipc_chatmsg_t.flags: not a water ball but alerts (ALERT_* in msgmode, no
+/* ipc_chatmsg_t.flags: not a chat message but alerts (ALERT_* in msgmode, no
  * text) for every session of to_userid but from_pid's. */
 #define IPC_CHATMSG_ALERT      (0x01)
+
+#define ALERT_NEW_MAIL         0x01
+#define ALERT_PWD_PERM         0x02
 
 /* PubSub payload (IPC_TYPE_SUB, IPC_TYPE_UNSUB, IPC_TYPE_PUB, IPC_TYPE_LIVE_COMMENT) */
 typedef struct {
     uint32_t bid;
     uint32_t timestamp;
-    aidu_t   aid;
+    uint64_t aid;
     char     text[IPC_TEXT_SIZE];
     uint64_t fsize;         /* PUB/LIVE_COMMENT: article size right after this
                              * comment was appended (0: unknown). Lets live
@@ -177,6 +187,8 @@ extern "C" {
 
 typedef void (*ipc_reconnect_cb_t)(int new_fd);
 
+/* The directory of the sockets of ipc.svc, for tests. */
+void ipc_set_socket_dir(const char *dir);
 int  ipc_connect(void);
 void ipc_disconnect(void);
 int  ipc_is_connected(void);
@@ -193,9 +205,9 @@ int  ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
 int  ipc_alert_send(const char *to_userid, int alert, pid_t from_pid);
 int  ipc_talk_send(const char *to_userid, const char *from_userid,
                    pid_t from_pid, int from_uslot, int sig, int is_urgent);
-int  ipc_sub(uint32_t bid, aidu_t aid);
-int  ipc_unsub(uint32_t bid, aidu_t aid);
-int  ipc_pub(uint32_t bid, aidu_t aid, const char *text, uint64_t fsize);
+int  ipc_sub(uint32_t bid, uint64_t aid);
+int  ipc_unsub(uint32_t bid, uint64_t aid);
+int  ipc_pub(uint32_t bid, uint64_t aid, const char *text, uint64_t fsize);
 int  ipc_broadcast(const char *from_userid, const char *text);
 int  ipc_read_packet(int fd, ipc_hdr_t *hdr, void *payload_buf, size_t bufsz);
 int  ipc_read_ack(int fd, uint32_t expected_seq, int timeout_ms);
@@ -207,5 +219,30 @@ int  ipc_chess_join_session(const char *callee, const char *caller);
 #ifdef __cplusplus
 }
 #endif
+
+/* The client (common/bbs/ipc.c). */
+typedef void (*ipc_reconnect_cb_t)(int new_fd);
+int  ipc_get_fd(void);
+int  ipc_is_connected(void);
+int  ipc_connect(void);
+void ipc_disconnect(void);
+void ipc_set_reconnect_callback(ipc_reconnect_cb_t cb);
+int  ipc_reconnect_enabled(void);
+int  ipc_try_reconnect(void);
+int  ipc_check_reconnect(void);
+int  ipc_register(const char *userid, pid_t pid, int uslot);
+int  ipc_chatmsg_send(const char *to_userid, pid_t to_pid, uint32_t to_person,
+                      uint32_t flags, const char *from_userid, pid_t from_pid, int from_uslot,
+                      int msgmode, const char *text);
+int  ipc_talk_send(const char *to_userid, const char *from_userid,
+                   pid_t from_pid, int from_uslot, int sig, int is_urgent);
+int  ipc_chat_connect(void);
+int  ipc_sub(uint32_t bid, uint64_t aid);
+int  ipc_unsub(uint32_t bid, uint64_t aid);
+int  ipc_pub(uint32_t bid, uint64_t aid, const char *text, uint64_t fsize);
+int  ipc_chess_create_session(const char *caller, const char *callee, int sig);
+int  ipc_chess_join_session(const char *callee, const char *caller);
+int  ipc_read_packet(int fd, ipc_hdr_t *hdr, void *payload_buf, size_t bufsz);
+int  ipc_has_pending(void);
 
 #endif /* _IPC_H_ */

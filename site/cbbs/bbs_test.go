@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package bbs
+package cbbs
 
 import "testing"
 

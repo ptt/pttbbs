@@ -45,15 +45,15 @@ cmp_name(const void *a, const void *b)
 }
 
 static int
-purge_selected(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+purge_selected(const bof_post_t *fh, int index GCC_UNUSED, void *ctx)
 {
     const purge_set_t *set = ctx;
     char name[FNSIZE];
 
     // Marked (or pinned) since it was picked: kept, as when picking.
-    if (fh->owner[0] != '-' && (fh->filemode & (FILE_MARKED | FILE_BOTTOM)))
+    if (fh->creator_name[0] != '-' && (fh->bbs_modes & (FILE_MARKED | FILE_BOTTOM)))
         return 0;
-    strlcpy(name, fh->filename, sizeof(name));
+    strlcpy(name, fh->bbs_post_file, sizeof(name));
     return bsearch(name, set->names, set->n, FNSIZE, cmp_name) != NULL;
 }
 

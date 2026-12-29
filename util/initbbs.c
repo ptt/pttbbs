@@ -147,14 +147,6 @@ static void initBoards() {
 	b.gid = 5;
 	newboard(fp, &b);
 
-	STRLCPY(b.brdname, "ALLHIDPOST");
-	STRLCPY(b.bclass, "¼T­ù");
-	STRLCPY(b.desc, "¸óªO¦¡LOCAL·s¤å³¹(ÁôªO)");
-	b.brdattr = BRD_POSTMASK | BRD_HIDE;
-	b.level = PERM_SYSOP;
-	b.gid = 5;
-	newboard(fp, &b);
-	
 #ifdef BN_FIVECHESS_LOG
 	STRLCPY(b.brdname, BN_FIVECHESS_LOG);
 	STRLCPY(b.bclass, "´ÑÃÀ");
@@ -206,7 +198,7 @@ static int initGem(void) {
 	{ "NEWS", "¡» <·s»D> °ÊºA¬ÝªO" },
     };
     char root[GEM_ROOT_SIZE];
-    fileheader_t f;
+    bof_post_t f;
 
     if (startGem() < 0)
 	return -1;
@@ -219,11 +211,11 @@ static int initGem(void) {
     }
 
     memset(&f, 0, sizeof(f));
-    STRLCPY(f.owner, "[SYSOP]");
-    fhdr_set_date(&f, (time4_t)time(NULL));
+    STRLCPY(f.creator_name, "[SYSOP]");
+    bof_format_post_date(f.bbs_date, sizeof(f.bbs_date), time(NULL));
     for (size_t i = 0; i < ARRAY_SIZE(note); i++) {
-	STRLCPY(f.filename, note[i].name);
-	STRLCPY(f.title, note[i].title);
+	STRLCPY(f.bbs_post_file, note[i].name);
+	MB_TO_UTF8(note[i].title, f.name, sizeof(f.name));
 	if (gem_add(GEM_KIND_DIR, "board:Note", "", -1, &f, NULL, 0, NULL) < 0 &&
 	    !gem_last_error_is(GEM_ERR_EXISTS))
 	    goto fail;

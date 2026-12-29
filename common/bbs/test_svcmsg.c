@@ -1,5 +1,6 @@
-// svcmsg.c against a server that gives canned replies.
+// svcmsg.c against a server that gives canned replies, and svcjson.c.
 #include "bbs.h"
+#include "svcjson.h"
 #include "svcmsg.h"
 
 #include <sys/socket.h>
@@ -50,6 +51,55 @@ talk(svcmsg_t *req, const char *want, const char *answer, size_t sz,
     return r;
 }
 
+static int
+str_is(const char *value, const char *want)
+{
+    size_t len;
+    char *s = svcjson_str(value, &len);
+    int r = s && len == strlen(want) && strcmp(s, want) == 0;
+
+    free(s);
+    return r;
+}
+
+static void
+test_json(void)
+{
+    static const char js[] =
+        "{ \"a\\\"\":\"}\",\"n\":-5000000000, \"u\":18446744073709551615,"
+        "\"t\":true,\"f\":false,\"z\":null,\"o\":{\"n\":7,\"l\":[[1],{}]},"
+        "\"l\":[ 1 , [2,3],\"a,]\", {\"x\":4}],\"e\":[],"
+        "\"s\":\"q\\\"\\\\\\/\\n\\u001b[m\\u4e2d\\ud83d\\ude00\\ud800\\u0000\"}";
+    static const char * const bad[] = {
+        "", "[", "[]", "{", "{}", "{\"k\"", "{\"k\":", "{\"k\":\"x", "{\"k\":\"\\",
+        "{\"k\":[1", "{\"k\":]}", "{\"k\" 1}", "{\"a\":1 \"k\":1}", "{\"k\":,}",
+    };
+    const char *v, *l = svcjson_get(js, "l");
+
+    EXPECT(svcjson_int(svcjson_get(js, "n")) == -5000000000);
+    EXPECT(svcjson_uint(svcjson_get(js, "u")) == UINT64_MAX);
+    EXPECT(svcjson_int(svcjson_get(js, "t")) == 1 &&
+           svcjson_int(svcjson_get(js, "f")) == 0 &&
+           svcjson_int(svcjson_get(js, "z")) == 0);
+    EXPECT(svcjson_int(svcjson_get(svcjson_get(js, "o"), "n")) == 7);
+    EXPECT(!svcjson_get(js, "x") && !svcjson_get(l, "x") && !svcjson_get(NULL, "x"));
+    EXPECT(svcjson_int(v = svcjson_first(l)) == 1);
+    v = svcjson_next(v);
+    EXPECT(svcjson_int(svcjson_next(svcjson_first(v))) == 3);
+    EXPECT(str_is(v = svcjson_next(v), "a,]"));
+    EXPECT(svcjson_int(svcjson_get(v = svcjson_next(v), "x")) == 4);
+    EXPECT(!svcjson_next(v) && !svcjson_next(NULL));
+    EXPECT(!svcjson_first(svcjson_get(js, "e")) && !svcjson_first(js));
+    EXPECT(str_is(svcjson_get(js, "s"),
+                  "q\"\\/\n\x1b[m\xe4\xb8\xad\xf0\x9f\x98\x80??"));
+    EXPECT(str_is(NULL, "") && str_is("7", "") && str_is("\"", "") && str_is("\"\"", ""));
+    for (size_t i = 0; i < ARRAY_SIZE(bad); i++)
+        if (svcjson_get(bad[i], "k")) {
+            fprintf(stderr, "taken as good: %s\n", bad[i]);
+            failures++;
+        }
+}
+
 int
 main(void)
 {
@@ -64,6 +114,7 @@ main(void)
     const char *v, *k;
     size_t len, pos = 0;
 
+    test_json();
     snprintf(path, sizeof(path), "/tmp/test_svcmsg.%d", (int)getpid());
     svcmsg_add(&m, "b", "\n x", 3);
     svcmsg_add_str(&m, "e", "");

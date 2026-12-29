@@ -1,29 +1,29 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// poll.ctl talks to poll.svc: restart, stop, ping, metrics, a look at the
+// poll.ctl talks to poll.svc: restart, stop, ping, status, a look at the
 // polls (of all boards, of a board, or one), and backups.
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"bof-site/big5uao"
 	"bof-site/legacyslots"
-	"bof/service/poll/daemon"
-	"bof/service/poll/store"
 	"bof-site/term"
 	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/poll/client"
+	"bof/service/poll/daemon"
+	"bof/service/poll/protocol"
+	"bof/service/poll/store"
 )
 
 var defaultBBSHome = "/home/bbs"
@@ -35,7 +35,7 @@ commands:
   ping                 checks that poll.svc answers
   `+svcctl.Usage+`
   `+svcctl.StopUsage+`
-  metrics              counts and times of the requests
+  status               counts and times of the requests
   running              the open polls of all boards
   all                  every poll in the database
   list <community_id>  the open polls of a board (its bid)
@@ -54,59 +54,6 @@ Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
 counts in show stay those of UTF-8.
 `)
 	os.Exit(2)
-}
-
-func call(sock, hdr string) ([]byte, error) { return callWait(sock, hdr, 10*time.Second) }
-
-func callWait(sock, hdr string, wait time.Duration) ([]byte, error) {
-	c, err := net.DialTimeout("unix", sock, time.Second)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(wait))
-	if _, err := io.WriteString(c, hdr); err != nil {
-		return nil, err
-	}
-	r := bufio.NewReader(c)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, err
-	}
-	f := strings.Fields(line)
-	if len(f) == 2 && f[0] == "OK" {
-		n, err := strconv.Atoi(f[1])
-		if err != nil {
-			return nil, fmt.Errorf("bad reply %q", line)
-		}
-		buf := make([]byte, n)
-		_, err = io.ReadFull(r, buf)
-		return buf, err
-	}
-	return nil, fmt.Errorf("%s", strings.TrimSpace(line))
-}
-
-// table formats the lines of LIST_POLLS, with local times.
-func table(out []byte) []byte {
-	var b strings.Builder
-	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tBID\tBOARD\tSTATUS\tFLAGS\tPUBLISHED\tCLOSE_AT\tCLOSED\tVOTERS\tPOST\tTITLE")
-	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
-		f := strings.SplitN(line, "\t", 11)
-		if len(f) != 11 {
-			continue
-		}
-		for _, i := range []int{5, 6, 7} {
-			if v, err := strconv.ParseInt(f[i], 10, 64); err == nil && v > 0 {
-				f[i] = time.Unix(v, 0).Format("2006-01-02 15:04")
-			} else {
-				f[i] = "-"
-			}
-		}
-		fmt.Fprintln(w, strings.Join(f, "\t"))
-	}
-	w.Flush()
-	return []byte(b.String())
 }
 
 func main() {
@@ -133,38 +80,61 @@ func main() {
 		Name:   "poll.svc",
 		Socket: sock,
 		Args:   []string{"-bbshome", *bbsHome},
-		Ping: func(sock string) error {
-			_, err := call(sock, "PING\n")
-			return err
-		},
+		Ping:   svcrpc.Ping,
 	}
-	var out []byte
+	polls := client.Client{SockPath: sock}
+	call := func(cmd string, m svcmsg.Msg) (svcmsg.Msg, error) {
+		return svcrpc.Call(sock, 10*time.Second, cmd, m)
+	}
+	id := func(bits int) int64 {
+		n, err := strconv.ParseInt(args[1], 10, bits)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "poll.ctl: %q is not an ID\n", args[1])
+			os.Exit(1)
+		}
+		return n
+	}
+	var out string
 	switch {
 	case args[0] == "restart":
 		os.Exit(svcctl.Main(opts, args[1:]))
 	case args[0] == "stop":
 		os.Exit(svcctl.StopMain(opts, args[1:]))
 	case args[0] == "ping" && len(args) == 1:
-		if _, err = call(sock, "PING\n"); err == nil {
-			fmt.Println("OK")
+		if err = svcrpc.Ping(sock); err == nil {
+			out = "OK\n"
 		}
-	case args[0] == "metrics" && len(args) == 1:
-		out, err = call(sock, "METRICS\n")
+	case (args[0] == "status" || args[0] == "metrics") && len(args) == 1:
+		out, err = svcrpc.Status(sock)
 	case (args[0] == "running" || args[0] == "all") && len(args) == 1:
-		mode := map[string]string{"running": "open", "all": "all"}[args[0]]
-		if out, err = call(sock, "LIST_POLLS "+mode+"\n"); err == nil {
-			out = table(out)
+		var m, r svcmsg.Msg
+		m.AddBool("open", args[0] == "running")
+		if r, err = call(protocol.CmdListPolls, m); err == nil {
+			var l []client.Listed
+			err = r.JSON(&l)
+			out = table(l)
 		}
 	case args[0] == "list" && len(args) == 2:
-		out, err = call(sock, fmt.Sprintf("GET_POLLS %s 0\n", args[1]))
+		var l []client.Brief
+		l, err = polls.OpenPolls(int32(id(32)), 0)
+		for _, p := range l {
+			out += briefLine(p)
+		}
 	case args[0] == "show" && len(args) == 2:
-		out, err = call(sock, fmt.Sprintf("GET_POLL_RESULTS %s\n", args[1]))
+		var d client.Detail
+		if d, err = polls.Results(id(64)); err == nil {
+			out = show(d)
+		}
 	case args[0] == "due" && len(args) == 1:
-		out, err = call(sock, "LIST_DUE_REPORTS\n")
+		var r svcmsg.Msg
+		r, err = call(protocol.CmdListDueReports, nil)
+		for _, id := range r.Texts("poll_id") {
+			out += id + "\n"
+		}
 	case args[0] == "backup" && len(args) <= 2:
 		var dir string
 		if dir, err = backup(sock, strings.Join(args[1:], "")); err == nil {
-			out = []byte(dir + "\n")
+			out = dir + "\n"
 		}
 	case args[0] == "daily-backup":
 		os.Exit(dailyBackup(sock, *bbsHome, args[1:]))
@@ -182,10 +152,11 @@ func main() {
 	default:
 		usage()
 	}
+	text := []byte(out)
 	if termBig5 {
-		out = big5uao.Encode(string(out))
+		text = big5uao.Encode(out)
 	}
-	os.Stdout.Write(out)
+	os.Stdout.Write(text)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poll.ctl: %v\n", err)
 		os.Exit(1)
@@ -199,7 +170,7 @@ func convertPersons(sock, bbsHome string, args []string) int {
 	dryRun := fs.Bool("dry-run", false, "resolve, but write nothing")
 	force := fs.Bool("force", false, "convert even with no table of slots or no person resolved")
 	fs.Parse(args)
-	if _, err := call(sock, "PING\n"); err == nil {
+	if err := svcrpc.Ping(sock); err == nil {
 		fmt.Fprintln(os.Stderr, "poll.ctl: stop poll.svc first")
 		return 1
 	}

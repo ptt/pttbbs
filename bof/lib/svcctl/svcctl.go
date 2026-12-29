@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package svcctl implements the "restart" and "stop" commands shared by the
-// *.ctl tools.
+// Package svcctl implements the "restart", "stop" and "ping" commands shared
+// by the *.ctl tools.
 //
 // A stop is the steps 1 and 2 below: it returns only after the server
 // process has really exited (its pid is checked until it is gone), or fails
@@ -21,6 +21,7 @@ package svcctl
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,31 @@ const Usage = "restart [-timeout D] [--] [svc args...]  Stop the service, start 
 
 // StopUsage is the line to add to the usage text of a *.ctl for "stop".
 const StopUsage = "stop [-timeout D]  Stop the service and wait until its process has exited"
+
+// CommonUsage is the lines to add to the usage text for what Common does.
+const CommonUsage = "ping  Ask whether the service answers\n  " + StopUsage + "\n  " + Usage
+
+// Common does the commands that every *.ctl has, if args is one of them:
+// "restart", "stop" and "ping". It returns the exit code, and whether it was.
+func Common(opts Options, args []string) (code int, done bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch {
+	case args[0] == "restart":
+		return Main(opts, args[1:]), true
+	case args[0] == "stop":
+		return StopMain(opts, args[1:]), true
+	case args[0] == "ping" && len(args) == 1:
+		if err := opts.Ping(opts.Socket); err != nil {
+			fmt.Fprintf(cmp.Or[io.Writer](opts.Stderr, os.Stderr), "%s: %v\n", opts.Name, err)
+			return 1, true
+		}
+		fmt.Fprintln(cmp.Or[io.Writer](opts.Stdout, os.Stdout), "OK")
+		return 0, true
+	}
+	return 0, false
+}
 
 // Main parses the arguments after "restart", runs Restart, and returns the
 // exit code. args may start with "-timeout D" (and "--"); the rest are passed

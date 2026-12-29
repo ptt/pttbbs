@@ -15,8 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	_ "bof-site/cbbs"
 )
 
 const (
@@ -146,6 +144,7 @@ type Stats struct {
 
 type Service struct {
 	socketPath  string
+	bbsHome     string
 	listener    net.Listener
 	xchatServer *XChatServer
 	chessServer *ChessServer
@@ -164,6 +163,12 @@ type Service struct {
 }
 
 type ServiceOption func(*Service)
+
+func WithBBSHome(home string) ServiceOption {
+	return func(s *Service) {
+		s.bbsHome = home
+	}
+}
 
 func WithVerbose(v int) ServiceOption {
 	return func(s *Service) {
@@ -196,7 +201,7 @@ func NewService(socketPath string, opts ...ServiceOption) (*Service, error) {
 	}
 
 	xchatSock := filepath.Join(filepath.Dir(socketPath), "xchat.ipc.sock")
-	s.xchatServer = NewXChatServer(xchatSock, s.verbose)
+	s.xchatServer = NewXChatServer(xchatSock, s.bbsHome, s.verbose)
 
 	chessSock := filepath.Join(filepath.Dir(socketPath), "chess.ipc.sock")
 	s.chessServer = NewChessServer(chessSock, s.verbose)

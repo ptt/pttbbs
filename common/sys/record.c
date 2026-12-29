@@ -13,16 +13,6 @@
 
 /* Functions for fixed size record operations */
 
-int
-get_num_records(const char *fpath, size_t size)
-{
-    struct stat st;
-
-    if (stat(fpath, &st) == -1)
-	return 0;
-
-    return st.st_size / size;
-}
 
 int
 get_records_keep(const char *fpath, void *rptr, size_t size, int id, size_t number, int *fd)
@@ -45,16 +35,6 @@ get_records_keep(const char *fpath, void *rptr, size_t size, int id, size_t numb
     return id / size;
 }
 
-int
-get_records(const char *fpath, void *rptr, size_t size, int id, size_t number)
-{
-    int res, fd = -1;
-
-    res = get_records_keep(fpath, rptr, size, id, number, &fd);
-    close(fd);
-
-    return res;
-}
 
 #ifndef get_record
 int

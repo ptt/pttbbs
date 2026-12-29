@@ -13,8 +13,14 @@
  * Reddit, then Discourse; BBS-only fields are prefixed with bbs_.
  *
  * The API is in-process C (no IPC), as a telnet UI calls it for every key
- * press. Behind it, a site's data may live in the files of a classic PTT BBS
+ * press. Behind it, a site's data may live in the files of a classic BBS
  * (.DIR, boards/, the time capsule) or in services such as nest.svc.
+ *
+ * All text fields and string arguments in this API are UTF-8 regardless of
+ * the program's memory encoding (MB_IS_*). Files passed by path
+ * (bbs_content_path, bbs_body_path, bbs_file) and cached post/mail files
+ * stay in the site's storage encoding. BBS callers in another memory
+ * encoding use include/bof_compat.h and include/bof_convert.h.
  *
  * See bof/README.md.
  */
@@ -28,6 +34,28 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* The types of comments in the files of posts: push, boo and arrow. */
+enum {
+    RECTYPE_GOOD,
+    RECTYPE_BAD,
+    RECTYPE_ARROW,
+
+    RECTYPE_SIZE,
+    RECTYPE_MAX     = RECTYPE_SIZE - 1,
+    RECTYPE_DEFAULT = RECTYPE_GOOD,
+};
+
+/* What bof_files_delete_content() returns. */
+#define DELETE_FILE_CONTENT_SUCCESS (0)
+#define DELETE_FILE_CONTENT_FAILED  (-1)
+#define DELETE_FILE_CONTENT_BACKUP_FAILED  (1)
+#define IS_DELETE_FILE_CONTENT_OK(x) ((x) != DELETE_FILE_CONTENT_FAILED)
+
+/* What bof_files_restore_content() returns. */
+#define RESTORE_FILE_CONTENT_SUCCESS   (0)
+#define RESTORE_FILE_CONTENT_FAILED    (-1)
+#define RESTORE_FILE_CONTENT_NOT_FOUND (1)
 
 #define BOF_VERSION "0.1.0"
 
@@ -106,6 +134,9 @@ typedef enum bof_error_t {
     BOF_ERR_BBS_NO_2FA,             /* bbs_no_2fa: no secret set up */
     BOF_ERR_EMAIL_ALREADY_EXISTS,   /* email_already_exists: another's */
     BOF_ERR_BBS_EMAIL_BLOCKED,      /* bbs_email_blocked */
+    /* bbs_mail_quota_exceeded: no free mails left today; not Lemmy's
+     * rate_limit_error, as trying again soon does not help. */
+    BOF_ERR_BBS_MAIL_QUOTA_EXCEEDED,
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -118,6 +149,7 @@ bof_error_t bof_last_write_error(void);
 
 /* Room for the names of communities (boards) and of the files of posts. */
 #define BOF_COMMUNITY_NAME_MAX 16
+#define BOF_PERSON_NAME_SIZE 16
 #define BOF_POST_FILE_MAX 32
 
 /* ------------------------------------------------------------------------
@@ -125,18 +157,18 @@ bof_error_t bof_last_write_error(void);
  * ------------------------------------------------------------------------ */
 
 /* A person (Lemmy's person.id, an int32 serial never reused), given by
- * person.svc (userec_t.person_id). 0 means unknown, the system, or not
+ * person.svc. 0 means unknown, the system, or not
  * given yet. The BBS account behind a person (Lemmy's local_user) is its
  * person ID and firstlogin (bof_bbs_local_user()). */
 typedef int32_t bof_person_id_t;
 
 /* A person as Lemmy shows one (GetPersonDetails), with what the rules of
  * the BBS need (bof_bbs_can_*()); nothing private (no mail address, real
- * name, IP or money). Texts are in the encoding of the files. */
+ * name, IP or money). Texts are UTF-8. */
 typedef struct bof_person_t {
     bof_person_id_t id;        /* from person.svc; 0 if not given yet */
-    char name[16];             /* the BBS userid */
-    char display_name[24];     /* the BBS nickname */
+    char name[BOF_PERSON_NAME_SIZE];    /* the BBS userid */
+    char display_name[64];     /* the BBS nickname */
     int64_t published;         /* when the account was made (firstlogin) */
     int admin;                 /* Lemmy's admin: a sysop of the BBS */
     /* BBS: the account (as bof_actor_t.bbs_local_user), its permissions
@@ -412,18 +444,42 @@ bof_error_t bof_bbs_adjust(const bof_actor_t *actor,
                            bof_bbs_counters_t *out);
 bof_error_t bof_bbs_get_counters(const bof_person_ref_t *person,
                                  bof_bbs_counters_t *out);
-/* BBS: the counters into the userec_t u. */
-struct userec_t;
-void bof_bbs_counters_into(const bof_bbs_counters_t *c, struct userec_t *u);
 
-/* BBS: a new account (Lemmy's Register), the userec_t u made by the BBS,
- * registering from ip; *person_id gets its person ID. Errors:
+/* BBS: an account with all that its owner and the admins see (Lemmy's person
+ * and local_user, and more of the BBS). To register one, id and what person.svc
+ * decides are not needed. */
+typedef struct bof_bbs_account_t {
+    bof_person_id_t id;
+    char name[16];
+    char display_name[64];
+    char email[64];
+    int64_t published_at;
+    int show_nsfw;
+    uint32_t bbs_perms, bbs_roles;
+    char bbs_fhash[16], bbs_bhash[72];  /* of the password */
+    int bbs_2fa;
+    char bbs_realname[64], bbs_address[128], bbs_career[64];
+    char bbs_justify[64];               /* how it was verified */
+    int bbs_ua_version;                 /* user agreement */
+    uint32_t bbs_uflag, bbs_loginview;
+    int bbs_signature, bbs_comment_theme, bbs_pager, bbs_invisible;
+    char bbs_myangel[16];
+    int64_t bbs_timesetangel, bbs_timeplayangel;
+    int64_t bbs_exmailbox;
+    int bbs_five[3], bbs_chc[3];        /* win, lose, tie */
+    int bbs_chess_elo_rating;
+    bof_bbs_counters_t bbs_counters;
+} bof_bbs_account_t;
+
+/* BBS: a new account (Lemmy's Register), registering from ip; *person_id gets its person ID. Errors:
  * user_already_exists, bbs_registration_limit, bbs_too_many_users,
  * email_already_exists, bbs_email_blocked (its email, if any). */
-bof_error_t bof_bbs_register(const bof_actor_t *actor, const struct userec_t *u,
-                             const char *ip, int *person_id);
+bof_error_t bof_bbs_register(const bof_actor_t *actor,
+                             const bof_bbs_account_t *a, const char *ip,
+                             int *person_id);
 
-/* BBS: whether new accounts are taken now (no NO_REG in BBSHOME). */
+/* BBS: whether new accounts are taken now (Lemmy's registration_mode): 1, 0,
+ * or -1 if that cannot be told. */
 int bof_bbs_registration_open(void);
 
 /* BBS: whether a new account may have this name: invalid_body_field,
@@ -432,19 +488,18 @@ int bof_bbs_registration_open(void);
 bof_error_t bof_bbs_check_new_name(const char *name, int *too_near);
 
 /* BBS: bof_bbs_register() with these checks, for a person who verified the
- * email of u: clears what was left of an account of that name, and approves
+ * email of a: clears what was left of an account of that name, and approves
  * the new one if the site takes that email for it (etc/email/auto_approve).
  * *approved gets 1, 0, or -1 if it should be but could not. */
 bof_error_t bof_bbs_create_account(const bof_actor_t *actor,
-                                   const struct userec_t *u, const char *ip,
+                                   const bof_bbs_account_t *a, const char *ip,
                                    int *person_id, int *approved);
 
-/* BBS: the account as backup (a record of it from a backup of the
- * accounts) has it, but its password and 2FA, at once. Only an account
- * admin, with bbs_person. */
+/* BBS: the account as backup (from a backup of the accounts) has it, but its
+ * password and 2FA, at once. Only an account admin, with bbs_person. */
 bof_error_t bof_bbs_restore_account(const bof_actor_t *actor,
                                     const bof_person_ref_t *person,
-                                    const struct userec_t *backup);
+                                    const bof_bbs_account_t *backup);
 
 /* BBS: money from one account to others (red envelopes): debit from from,
  * credit to each of the count persons of to, all or nothing. A debit
@@ -462,8 +517,8 @@ bof_error_t bof_bbs_transfer(const bof_actor_t *actor,
                              const bof_bbs_transfer_t *req,
                              int64_t *before, int64_t *after);
 
-/* The password (Lemmy's ChangePassword), as its hashes (pw_fhash and
- * pw_bhash, as userec_t keeps them); person.svc also ends the web logins. */
+/* The password (Lemmy's ChangePassword), as its hashes, those of
+ * bof_bbs_account_t; person.svc also ends the web logins. */
 typedef struct bof_bbs_set_password_t {
     bof_person_ref_t person;
     const char *bbs_fhash, *bbs_bhash;
@@ -494,13 +549,16 @@ typedef int32_t bof_community_id_t;
 
 #define BOF_MODERATORS_MAX 8
 
+/* The most posts pinned in a community. */
+#define BOF_BBS_PINNED_MAX 5
+
 /* A community (board) as Lemmy shows one (GetCommunity), with what the
- * rules of the BBS need (bof_bbs_can_*()). Texts are in the encoding of
- * the files. */
+ * rules of the BBS need (bof_bbs_can_*()) and what the BBS keeps of a board
+ * beyond them. Texts are UTF-8. */
 typedef struct bof_community_t {
     bof_community_id_t id;     /* 0 unless the backend keeps IDs */
     char name[BOF_COMMUNITY_NAME_MAX];
-    char title[64];            /* the description of the board */
+    char title[128];           /* the description of the board */
     int nsfw;                  /* only for adults (BRD_OVER18) */
     int hidden;                /* a hidden board (Lemmy's visibility) */
     /* BBS: its place in the board cache (bid; taken again by a new board
@@ -517,6 +575,16 @@ typedef struct bof_community_t {
      * entry whose account is gone). */
     uint32_t moderators[BOF_MODERATORS_MAX];
     int nmoderators;
+    int bbs_group_id;          /* the group it is in (1: the root) */
+    char bbs_class[16];        /* shown before the title */
+    char bbs_moderator_notes[64];
+    int bbs_show_notes;        /* the notes are shown on entering */
+    int bbs_lottery;           /* the state of its lottery */
+    int bbs_polls;             /* polls open */
+    int bbs_comment_pause;     /* seconds between comments */
+    int bbs_petition_limit_logins;  /* as the board header keeps them: */
+    int bbs_petition_limit_badpost; /* in tens; 255 less the most */
+    uint64_t bbs_pinned[BOF_BBS_PINNED_MAX];  /* as the BBS names posts */
 } bof_community_t;
 
 /* Lemmy's GetCommunity, by name: from the board cache of the BBS (each
@@ -555,22 +623,38 @@ bof_error_t bof_bbs_community_id(const char *name, bof_community_id_t *id);
  * it is an admin (sysop) or a board admin (PERM_BOARDS), or as noted
  * (not_an_admin). */
 
-struct boardheader_t;
+/* The fields of bof_community_t that bof_edit_community() may change. */
+#define BOF_COMMUNITY_NAME             (1u << 0)
+#define BOF_COMMUNITY_TITLE            (1u << 1)
+#define BOF_COMMUNITY_ATTR             (1u << 2)    /* bbs_attr */
+#define BOF_COMMUNITY_LEVEL            (1u << 3)
+#define BOF_COMMUNITY_MODERATORS       (1u << 4)    /* and nmoderators */
+#define BOF_COMMUNITY_MODERATOR_NOTES  (1u << 5)
+#define BOF_COMMUNITY_GROUP            (1u << 6)
+#define BOF_COMMUNITY_CLASS            (1u << 7)
+#define BOF_COMMUNITY_SHOW_NOTES       (1u << 8)
+#define BOF_COMMUNITY_LOTTERY          (1u << 9)
+#define BOF_COMMUNITY_POLLS            (1u << 10)
+#define BOF_COMMUNITY_COMMENT_PAUSE    (1u << 11)
+#define BOF_COMMUNITY_POST_LIMITS      (1u << 12)
+#define BOF_COMMUNITY_PETITION_LIMITS  (1u << 13)
+#define BOF_COMMUNITY_PINNED           (1u << 14)
+#define BOF_COMMUNITY_ALL              ((1u << 15) - 1)
 
-/* Lemmy's EditCommunity: PTT gives the whole board header (boardheader_t,
- * as the caller made it) of slot bbs_board_id (1-based) of .BRD, and bof writes
- * it into .BRD and the board cache, and tells the backend (nest.svc mirrors
+/* Lemmy's EditCommunity: changes the fields in set of the board at slot
+ * bbs_board_id (1-based), to those of community; the rest of the board, and
+ * what the BBS keeps of it that bof does not know, stays. bof writes it into
+ * the board list and the board cache, and tells the backend (nest.svc mirrors
  * the slot). The caller keeps what else goes with it (sorting the board
- * cache, ...). The slot may also hold what is not a community: a link to a
- * board, or no board (no name), when a board or link is deleted. The
- * moderators of the board may do it too. Errors: invalid_body_field,
+ * cache, ...). A name of "" empties the slot, for a board or link that is
+ * deleted (its title may say so). The moderators of the board may do it too.
+ * nsfw and hidden go by bbs_attr. Errors: invalid_body_field,
  * couldnt_update_community. */
 typedef struct bof_edit_community_t {
     int bbs_board_id;
-    const struct boardheader_t *bbs_header;
-    const char *title;      /* overrides bbs_header->desc, whose room is cut
-                             * short in UTF-8; NULL: as in bbs_header */
-    const char *bbs_moderator_notes;    /* the same, for its notes */
+    const bof_community_t *community;
+    uint32_t set;               /* BOF_COMMUNITY_*; 0: just written again */
+    uint32_t bbs_attr_mask;     /* the bits of bbs_attr to take; 0: all */
 } bof_edit_community_t;
 
 bof_error_t bof_edit_community(const bof_actor_t *actor,
@@ -595,13 +679,12 @@ typedef struct bof_bbs_edit_settings_t {
 bof_error_t bof_bbs_edit_settings(const bof_actor_t *actor,
                                   const bof_bbs_edit_settings_t *req);
 
-/* What the modlog and the user interface call a setting, and its values. */
+/* What the modlog and the user interface call a setting, and its values.
+ * Those not here are bof_str_set_title and bof_str_set_petition_limits. */
 typedef struct bof_bbs_setting_t {
     uint32_t bbs_attr;                  /* a BRD_* */
     const char *label, *on, *off;
 } bof_bbs_setting_t;
-#define BOF_BBS_LABEL_TITLE           "¬ÝªO¼ÐÃD(±Ô­z)"
-#define BOF_BBS_LABEL_PETITION_LIMITS "¹w³]³s¸p­­¨î (µn¤J/°h¤å)"
 
 /* The setting for attr, or NULL if it is not one of them. */
 const bof_bbs_setting_t *bof_bbs_get_setting(uint32_t attr);
@@ -609,25 +692,14 @@ const bof_bbs_setting_t *bof_bbs_get_setting(uint32_t attr);
  * can not be set. */
 int bof_bbs_may_set_downvote(uint32_t attr);
 /* The limits of petitions of a board, in words. Returns buf. */
-char *bof_bbs_petition_limits(const struct boardheader_t *bh, char *buf,
+char *bof_bbs_petition_limits(const bof_community_t *community, char *buf,
                               size_t sz);
 
-/* BBS: what the moderators of a board write for it. kind: notes (shown on
- * entering it), post_note (shown before posting), modlog, post_types; or a
- * list of users: visible (its members), poll_voters. */
-typedef struct bof_bbs_community_file_t {
-    const char *kind;
-    const char *bbs_file;       /* in the directory of the board */
-    const char *label;          /* in the modlog */
-    int users;
-} bof_bbs_community_file_t;
-
-const bof_bbs_community_file_t *bof_bbs_get_community_file(const char *kind);
-
-/* Replaces one, in the memory encoding (NULL or "": removes it), with the
- * modlog. Not for post_types and lists of users: see below. */
+/* BBS: replaces what the moderators of a board write for it, in UTF-8 (NULL
+ * or "": removes it), with the modlog. field: the name of a text of
+ * BOF_FIELDS (bof_site.h); lists have calls of their own below. */
 bof_error_t bof_bbs_set_community_file(const bof_actor_t *actor,
-                                       const char *community, const char *kind,
+                                       const char *community, const char *field,
                                        const char *text);
 
 /* The types of posts of a board: names of up to 4 columns, which may have
@@ -641,7 +713,8 @@ typedef struct bof_bbs_post_type_t {
 
 /* The name in a line of the list; 0 if it has none. */
 int bof_bbs_post_type_name(const char *line, char *out, size_t sz);
-/* Room for BOF_BBS_MAX_POST_TYPES; returns how many, 0 for the default. */
+/* Room for BOF_BBS_MAX_POST_TYPES; returns how many, 0 for the default, or
+ * -1. */
 int bof_bbs_get_post_types(const char *community,
                            bof_bbs_post_type_name_t *out);
 bof_error_t bof_bbs_set_post_types(const bof_actor_t *actor,
@@ -654,17 +727,16 @@ typedef struct bof_bbs_community_user_t {
 } bof_bbs_community_user_t;
 
 bof_error_t bof_bbs_set_community_users(const bof_actor_t *actor,
-                                        const char *community, const char *kind,
+                                        const char *community, const char *field,
                                         const bof_bbs_community_user_t *users,
                                         int count);
 
-/* Lemmy's CreateCommunity: as bof_edit_community(), into a free slot the
- * caller chose (bbs_board_id), or with bbs_board_id 0 into a new slot after
- * the last; *out gets the slot. */
+/* Lemmy's CreateCommunity: all of community (but its id) into a free slot
+ * the caller chose (bbs_board_id), or with bbs_board_id 0 into a new slot
+ * after the last; *out gets the slot. */
 typedef struct bof_create_community_t {
     int bbs_board_id;                /* 0: a new slot */
-    const struct boardheader_t *bbs_header;
-    const char *title;               /* as in bof_edit_community_t */
+    const bof_community_t *community;
 } bof_create_community_t;
 
 typedef struct bof_create_community_response_t {
@@ -693,8 +765,8 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
  * directory) follows the account through these, so that the BBS calls one
  * place: the mail folder (the gem area user:<id>, gem.svc), the mailbox
  * (mailbox.svc, CONFIG_MAILBOX) and the read marks (readmark.svc).
- * Each part is tried; those that fail are noted in usies
- * (FN_USIES) and leave couldnt_update_user. */
+ * Each part is tried; those that fail are noted in the log of accounts and
+ * leave couldnt_update_user. */
 
 /* BBS: an account deleted (purge_user_account() moved its home to
  * bbs_home, relative to BBSHOME; NULL: purged/home/<name>), as Lemmy's
@@ -821,7 +893,7 @@ bof_error_t bof_bbs_remove_community_links(const bof_actor_t *actor,
  * The rules of the BBS (who may do what)
  * ------------------------------------------------------------------------ */
 
-struct fileheader_t;
+typedef struct bof_post_t bof_post_t;
 
 /* BBS: which rule of the BBS keeps a person from doing something, so that
  * the UI can say why in its own words; the calls return the Lemmy error as
@@ -875,6 +947,11 @@ int bof_bbs_group_roles_at(const bof_person_t *person, int bbs_group_id);
 int bof_bbs_may_moderate(const bof_person_t *person,
                          const bof_community_t *community);
 
+/* BBS: whether community is a group that lists its boards, and whether it is
+ * one that anybody may read (its posts are listed for all). */
+int bof_bbs_lists_communities(const bof_community_t *community);
+int bof_bbs_is_open(const bof_community_t *community);
+
 /* BBS: whether person may read community. Errors: couldnt_find_community
  * (hidden), bbs_not_allowed; *rule (if not NULL) tells which rule. When
  * allowed, *rule is BOF_BBS_RULE_HIDDEN if only because the hidden board
@@ -912,10 +989,11 @@ bof_error_t bof_bbs_can_post(const bof_person_t *person,
  * bof_bbs_can_post(), and locked. */
 bof_error_t bof_bbs_can_comment(const bof_person_t *person,
                                 const bof_community_t *community,
-                                const struct fileheader_t *post,
+                                const bof_post_t *post,
                                 bof_bbs_rule_t *rule);
 
-/* BBS: until when person is muted in community, or 0 if not. */
+/* BBS: until when person is muted in community, 0 if not, or -1 if that
+ * cannot be told. */
 int64_t bof_bbs_muted_until(const bof_person_t *person,
                             const bof_community_t *community);
 
@@ -941,7 +1019,29 @@ bof_error_t bof_ban_from_community(const bof_actor_t *actor,
  * Posts
  * ------------------------------------------------------------------------ */
 
-struct fileheader_t;
+/* A post (or a mail) as its list has it: Lemmy's post and its counts, with
+ * what the BBS keeps beyond them. Texts are UTF-8.
+ * Lists are arrays of it by the caller; no pointers in it. */
+#define BOF_POST_NAME_SIZE 128
+#define BOF_POST_CREATOR_SIZE 32
+struct bof_post_t {
+    char name[BOF_POST_NAME_SIZE];             /* Lemmy's name: the title */
+    char creator_name[BOF_POST_CREATOR_SIZE];  /* as shown, "-" if deleted */
+    char bbs_post_file[BOF_POST_FILE_MAX];     /* "" if not named yet */
+    char bbs_date[8];                          /* as listed, "MM/DD" */
+    int64_t updated_at;        /* when its content last changed; 0: unknown */
+    int32_t upvotes, downvotes;
+    int32_t comments;
+    int32_t bbs_money;         /* what its author got for it */
+    uint16_t bbs_modes;        /* FILE_* */
+};
+
+/* Its score, as Lemmy's post_aggregates.score. */
+static inline int
+bof_post_score(const bof_post_t *post)
+{
+    return post->upvotes - post->downvotes;
+}
 
 /* Room for the paths bof gives back. */
 #define BOF_PATH_MAX 256
@@ -954,7 +1054,7 @@ typedef struct bof_post_ref_t {
     const char *community;                  /* board name */
     const char *bbs_dir;                    /* the list (.DIR) */
     int bbs_index;                          /* 1-based position in bbs_dir */
-    const struct fileheader_t *bbs_header;  /* the record there */
+    const bof_post_t *bbs_header;  /* the record there */
 } bof_post_ref_t;
 
 /* Lemmy's post.id: a global serial (int32, never used again), as nest.svc
@@ -1001,7 +1101,8 @@ typedef struct bof_post_key_t {
 } bof_post_key_t;
 
 /* BBS: whether name can be the file name of a post (as the BBS names
- * them: a letter, then letters, digits, '.', '_' or '-', up to FNLEN
+ * them: a letter, then letters, digits, '.', '_' or '-', up to
+ * bbs_post_file_max_length (bof_site.h)
  * long), e.g. for a key from a gateway. */
 int bof_bbs_valid_post_file(const char *name);
 
@@ -1021,7 +1122,7 @@ bof_error_t bof_bbs_get_post_key(bof_post_id_t id, bof_post_key_t *key);
 typedef struct bof_found_post_t {
     char bbs_dir[BOF_PATH_MAX];
     int bbs_index;
-    struct fileheader_t *bbs_header;
+    bof_post_t *bbs_header;
 } bof_found_post_t;
 
 bof_error_t bof_bbs_find_post(const bof_post_key_t *key,
@@ -1053,16 +1154,16 @@ bof_error_t bof_bbs_get_post_body(const bof_post_ref_t *post,
                                   const char *dest_path,
                                   bof_post_version_t *ver);
 
-/* BBS: mb_text (Markdown, in the memory encoding) as the BBS shows the
- * body of a Markdown post, rendered by nest.svc; *out_mb (to free()) in
- * the memory encoding. For previews. Errors: bbs_storage_not_supported
- * (nest.svc cannot be reached), invalid_body_field. */
-bof_error_t bof_bbs_render_markdown(const char *mb_text, char **out_mb);
+/* BBS: md_text (Markdown, UTF-8) as the BBS shows the body of a Markdown
+ * post, rendered by nest.svc; *out_utf8 (to free()) in UTF-8. For previews.
+ * Errors: bbs_storage_not_supported (nest.svc cannot be reached),
+ * invalid_body_field. */
+bof_error_t bof_bbs_render_markdown(const char *md_text, char **out_utf8);
 
 /* Lemmy's Post::is_post_creator: whether person wrote the post fh, and not an
  * older account of the same name. An anonymous post is its author's. */
 int bof_bbs_is_post_creator(const bof_person_t *person,
-                            const struct fileheader_t *fh);
+                            const bof_post_t *fh);
 
 /* BBS: what of title person may use in community: without the prefix of
  * announcements, unless they run it. It points into title; "" if nothing is
@@ -1074,11 +1175,11 @@ const char *bof_bbs_allowed_title(const bof_person_t *person,
 /* BBS: the money the author got for the post fh, to take back when it goes;
  * 0 if none, or if community gives none. */
 int bof_bbs_post_earnings(const bof_community_t *community,
-                          const struct fileheader_t *fh);
+                          const bof_post_t *fh);
 
 /* BBS: the title that a post removed by a moderator leaves in its place, with
  * its author (unless anonymous) and the reason (may be ""). */
-void bof_bbs_removed_post_title(const struct fileheader_t *fh,
+void bof_bbs_removed_post_title(const bof_post_t *fh,
                                 const char *reason, char *buf, size_t sz);
 
 /* Lemmy's DeletePost: the creator deletes the post. For an actor with a
@@ -1138,7 +1239,7 @@ bof_error_t bof_remove_post(const bof_actor_t *actor,
 /* Lemmy's CreatePost. Its content (Lemmy's body) is given as a whole file
  * the caller wrote, as the editor of the BBS writes it (bbs_content_path:
  * bof copies it into place, and the caller removes its own), or as the
- * body alone (body, in the encoding of the files), which bof writes as a
+ * body alone (body, in UTF-8), which bof writes as a
  * post of the BBS, with the header of its author, board, title and time
  * and the line of where it was posted from (bof_bbs_format_post_header(),
  * bof_bbs_format_post_origin()). Without either, the content is at its
@@ -1151,7 +1252,7 @@ typedef struct bof_create_post_t {
     const char *name;                       /* full title; overrides bbs_header->title */
     /* Its record: the title (Lemmy's name), author, modes, money; the file
      * name (or "" for bof to name it) and date. */
-    const struct fileheader_t *bbs_header;
+    const bof_post_t *bbs_header;
     const char *bbs_content_path;
     const char *body;
     const char *bbs_nickname;  /* of the author, for the header of body */
@@ -1170,9 +1271,8 @@ typedef struct bof_create_post_t {
     const char *bbs_from;
     const char *bbs_url;
     /* BBS: the format of the content. BOF_BODY_FORMAT_MARKDOWN: body is
-     * Markdown in the memory encoding (UTF-8 in UTF-8 builds), or
-     * bbs_content_path a file of it in the encoding of the files (header
-     * lines of the BBS at its start are dropped), kept as Markdown by
+     * Markdown in UTF-8, or bbs_content_path a file of it in the storage
+     * encoding (header lines of the BBS at its start are dropped), kept as Markdown by
      * nest.svc, which writes what the BBS shows of it (a header and the
      * text in color) as the file; bbs_from (or the actor's from) goes to
      * the site signature. The files backend has no Markdown
@@ -1184,7 +1284,7 @@ typedef struct bof_create_post_t {
  * PTT callers keep the record of the post they show). */
 typedef struct bof_post_response_t {
     /* If not NULL, gets the updated record of the post. */
-    struct fileheader_t *bbs_header;
+    bof_post_t *bbs_header;
     /* EditPost with a body: whether the body was saved (it may be, while
      * the record could not be changed). */
     int bbs_body_saved;
@@ -1195,11 +1295,11 @@ bof_error_t bof_create_post(const bof_actor_t *actor,
                             bof_post_response_t *out);
 
 /* BBS: lists a post that actor made with req (listed: its record then) in the
- * boards that have those of all: BN_ALLPOST, BN_NEWIDPOST if the actor is
- * new, and BN_UNANONYMOUS with who it is by. */
+ * boards that have those of all: of new accounts too if the actor is new, and
+ * of the anonymous ones with who it is by (bof_role_t). */
 void bof_bbs_list_new_post(const bof_actor_t *actor,
                            const bof_create_post_t *req,
-                           const struct fileheader_t *listed);
+                           const bof_post_t *listed);
 
 /* Removes many posts of a board at once, e.g. those tagged in the UI.
  * Lemmy and Reddit have none; this is Discourse's bulk delete of posts
@@ -1214,8 +1314,8 @@ void bof_bbs_list_new_post(const bof_actor_t *actor,
 typedef struct bof_remove_posts_t {
     const char *community;
     const char *bbs_dir;
-    int (*bbs_selected)(const struct fileheader_t *fh, int index, void *ctx);
-    void (*bbs_removed)(const struct fileheader_t *fh, void *ctx);
+    int (*bbs_selected)(const bof_post_t *fh, int index, void *ctx);
+    void (*bbs_removed)(const bof_post_t *fh, void *ctx);
     void *bbs_ctx;
     uint16_t bbs_keep_modes;
     int bbs_keep_record;
@@ -1237,7 +1337,7 @@ bof_error_t bof_remove_posts(const bof_actor_t *actor,
 typedef struct bof_purge_posts_t {
     const char *community;
     const char *bbs_dir;
-    int (*bbs_selected)(const struct fileheader_t *fh, int index, void *ctx);
+    int (*bbs_selected)(const bof_post_t *fh, int index, void *ctx);
     void *bbs_ctx;
     const char *reason;     /* may be NULL */
     /* BBS: also hidden posts, which are otherwise never selected. */
@@ -1246,6 +1346,22 @@ typedef struct bof_purge_posts_t {
 
 bof_error_t bof_purge_posts(const bof_actor_t *actor,
                             const bof_purge_posts_t *req, int *count);
+
+/* BBS: the archive of a board, as Reddit's archived posts: old posts that
+ * are no longer in its list, and take no comments, votes or edits
+ * (locked), but comments and edits with bbs_allow_archived. Their records
+ * are in a list for each year (bbs_dir is .DIR.a<year>, which nest.svc
+ * makes); marking one lists it in the board again too, open as any other. Not the
+ * recycle bin (bof_bbs_list_archived_posts()). */
+typedef struct bof_bbs_archive_year_t {
+    int year;
+    int count;                  /* records, with those of deleted posts */
+} bof_bbs_archive_year_t;
+
+/* The years there are, the oldest first; *count gets how many. */
+bof_error_t bof_bbs_get_archive_years(const char *community,
+                                      bof_bbs_archive_year_t *years,
+                                      int limit, int *count);
 
 /* Lemmy's CreatePostLike, a vote alone (score +1, -1 or 0 to take it
  * back), for boards that keep votes apart from comments. One vote per
@@ -1258,7 +1374,7 @@ typedef struct bof_create_post_like_t {
 
 typedef struct bof_post_like_response_t {
     /* If not NULL, gets the updated record of the post. */
-    struct fileheader_t *bbs_header;
+    bof_post_t *bbs_header;
     int bbs_upvote_delta;      /* how the upvotes of the post changed */
     int bbs_downvote_delta;    /* and its downvotes */
 } bof_post_like_response_t;
@@ -1428,7 +1544,7 @@ typedef struct bof_bbs_list_archived_posts_t {
 } bof_bbs_list_archived_posts_t;
 
 typedef struct bof_bbs_list_archived_posts_response_t {
-    struct fileheader_t *posts;     /* by the caller, room for limit */
+    bof_post_t *posts;     /* by the caller, room for limit */
     int count;
     int bbs_total;
 } bof_bbs_list_archived_posts_response_t;
@@ -1441,7 +1557,7 @@ bof_error_t bof_bbs_list_archived_posts(
  * address, which comes from the name, in its content): its file name and
  * date into fh, the rest of fh kept. The name is taken until
  * bof_create_post() uses it. Errors: couldnt_find_community. */
-bof_error_t bof_bbs_name_post(const char *community, struct fileheader_t *fh);
+bof_error_t bof_bbs_name_post(const char *community, bof_post_t *fh);
 
 /* BBS: the header a post of the BBS starts with, as its editor writes it:
  * the lines of its author (with nickname) and board (none if community is
@@ -1476,7 +1592,7 @@ int bof_bbs_format_post_origin(char *buf, size_t sz, const char *from);
 typedef struct bof_bbs_restore_post_t {
     const char *community;
     const char *bbs_dir;
-    const struct fileheader_t *bbs_archived;  /* its record in the archive */
+    const bof_post_t *bbs_archived;  /* its record in the archive */
     const char *reason;                       /* may be NULL */
     const struct bof_modlog_t *bbs_modlog;    /* see bof_bbs_hide_post_t */
 } bof_bbs_restore_post_t;
@@ -1498,18 +1614,22 @@ typedef struct bof_edit_post_t {
      * nothing changes (couldnt_update_post) and the file stays. */
     const char *bbs_body_path;
     const bof_post_version_t *bbs_body_version;
-    /* Or the body in memory (the memory encoding: UTF-8 in UTF-8 builds),
+    /* Or the body in memory (UTF-8),
      * for API clients; not with bbs_body_path. A Markdown post stays
      * Markdown. bbs_body_version NULL: saved over whatever is there
      * (Lemmy's EditPost has no version). */
     const char *body;
+    /* BBS: the body has not the header lines of a BBS post (who wrote it, its
+     * title and time), which stay as they are, with the title in them. For
+     * nest.svc's backend only. */
+    int bbs_body_only;
     /* BBS: the new format of the body (given with one); NULL keeps it.
      * Markdown drops the header lines of the BBS, BBS text gets them. */
     const bof_body_format_t *bbs_body_format;
     /* BBS, for sysops and the editor: NULL or 0 leaves them unchanged. */
     int64_t bbs_modified;      /* when the content was last changed (with a
                                 * body: 0 for when it is saved) */
-    const int32_t *bbs_money;  /* fileheader_t.multi */
+    const int32_t *bbs_money;
     /* BBS: do not keep the old body in the time capsule, for changes made
      * by the system that come often (a petition signed). Lemmy keeps no
      * revisions at all; Discourse (post_revisions) skips them for such
@@ -1521,15 +1641,17 @@ typedef struct bof_edit_post_t {
      * it there, apart from the body, in place of those of the edits
      * before; NULL keeps them. Lemmy shows an edit by post.updated alone. */
     const char *bbs_edit_mark;
+    /* BBS: also if the post is archived (else locked): the caller has asked
+     * its user, and taken the fee of the site, if any. */
+    int bbs_allow_archived;
 } bof_edit_post_t;
 
 bof_error_t bof_edit_post(const bof_actor_t *actor,
                           const bof_edit_post_t *req,
                           bof_post_response_t *out);
 
-/* BBS: marks of a post that Lemmy does not have: FILE_MARKED (m, kept),
- * FILE_SOLVED (L) and FILE_SUSPICIOUS. Discourse has "solved"; none of
- * them is in Lemmy or Reddit. */
+/* BBS: marks of a post that Lemmy does not have: BOF_POST_FLAG_BBS_MARKED (m,
+ * kept), _SOLVED (L; Discourse has it) and _BBS_SUSPICIOUS. */
 typedef struct bof_bbs_set_post_modes_t {
     bof_post_ref_t post;
     uint16_t enable;           /* filemode bits to set */
@@ -1544,8 +1666,8 @@ bof_error_t bof_bbs_set_post_modes(const bof_actor_t *actor,
  * comments on, edits or deletes a hidden post, and Lemmy clients see it
  * removed. Not Lemmy's LockPost, which only closes a post to comments.
  * Hiding keeps the content as a revision (moderators read it in the edit
- * history) and leaves the header with FN_HIDDEN_POST or
- * STR_HIDDEN_POST_BODY; the record keeps its name and gets FILE_HIDE.
+ * history) and leaves the header with the text of the site for hidden posts, or
+ * bof_str_hidden_body; the record keeps its name and gets BOF_POST_FLAG_HIDDEN.
  * Showing pops that revision back. Hiding is for admins (PERM_SYSOP,
  * PERM_POLICE), showing for moderators. Hiding a hidden post does
  * nothing. */
@@ -1563,12 +1685,14 @@ bof_error_t bof_bbs_hide_post(const bof_actor_t *actor,
                               const bof_bbs_hide_post_t *req,
                               bof_post_response_t *out);
 
-/* BBS: whether the record fh is of a hidden post (FILE_HIDE). */
-int bof_bbs_post_hidden(const struct fileheader_t *fh);
+/* BBS: whether the record fh is of a hidden post
+ * (BOF_POST_FLAG_HIDDEN); the other by its bbs_modes alone, for the BBS, whose records are not bof_post_t. */
+int bof_bbs_post_hidden(const bof_post_t *fh);
+int bof_bbs_is_hidden_mode(uint16_t bbs_modes);
 
 /* Lemmy's LockPost, for moderators: nobody replies to, comments on or votes on
  * a locked post, but it can be read. On the BBS that is a post marked and
- * solved (m and L). Always go by these two and never by the marks, so that
+ * solved (m and L). Always go by these calls and never by the marks, so that
  * posts may be locked another way later (nest.svc: model.Post.Locked). What it
  * does goes to the modlog; a post that is so already is left alone.
  * Unlocking keeps the mark, which protects the post, and may be older. */
@@ -1580,11 +1704,12 @@ typedef struct bof_lock_post_t {
 
 bof_error_t bof_lock_post(const bof_actor_t *actor, const bof_lock_post_t *req,
                           bof_post_response_t *out);
-int bof_bbs_post_locked(const struct fileheader_t *fh);
+int bof_bbs_post_locked(const bof_post_t *fh);
+int bof_bbs_is_locked_mode(uint16_t bbs_modes);
 
 /* Lemmy's FeaturePost, with feature_type Community: PTT's posts pinned to
- * the bottom of a board (FILE_BOTTOM; a pinned post is also marked). This
- * changes the post; the list of pinned posts of the board (in its board
+ * the bottom of a board (BOF_POST_FLAG_FEATURED; a pinned post is also marked).
+ * This changes the post; the list of pinned posts of the board (in its board
  * header) is still kept by the caller. */
 typedef struct bof_feature_post_t {
     bof_post_ref_t post;
@@ -1634,13 +1759,13 @@ bof_error_t bof_bbs_mask_post(const bof_actor_t *actor,
                               bof_post_response_t *out);
 
 /* PTT: boards that collect copies (or notes) of the posts of other boards
- * (ALLPOST, ALLHIDPOST, NEWIDPOST, UnAnonymous). Lemmy and Reddit show
+ * (ALLPOST, NEWIDPOST, UnAnonymous). Lemmy and Reddit show
  * such listings (r/all) without copies. */
 int bof_bbs_is_aggregate(const char *community);
 
 /* The board a copy in an aggregate board came from, by the end of its
  * title, into board (sz bytes). Returns 1 if found. */
-int bof_bbs_crosspost_origin(const struct fileheader_t *fh, char *board,
+int bof_bbs_crosspost_origin(const bof_post_t *fh, char *board,
                              size_t sz);
 
 /* PTT: removes the original of a post whose copy in an aggregate board was
@@ -1650,7 +1775,7 @@ int bof_bbs_crosspost_origin(const struct fileheader_t *fh, char *board,
 typedef struct bof_bbs_remove_crosspost_t {
     const char *community;                  /* the board with the copy */
     const char *bbs_dir;                    /* its list */
-    const struct fileheader_t *bbs_header;  /* the deleted post */
+    const bof_post_t *bbs_header;  /* the deleted post */
     int bbs_keep_record;    /* leave a tombstone, as in bof_remove_post_t */
     const char *reason;
 } bof_bbs_remove_crosspost_t;
@@ -1683,11 +1808,12 @@ typedef struct bof_create_comment_t {
     int bbs_lock;
     void (*bbs_on_wait)(int tries_left, void *ctx);
     void *bbs_wait_ctx;
+    int bbs_allow_archived; /* as in bof_edit_post_t */
 } bof_create_comment_t;
 
 typedef struct bof_comment_response_t {
     /* If not NULL, gets the updated record of the post. */
-    struct fileheader_t *bbs_header;
+    bof_post_t *bbs_header;
     /* The size of the file after the comment (a token for live updates). */
     int64_t bbs_file_size;
     /* The floor of the comment, if the backend numbers them (0 if not),
@@ -1775,6 +1901,7 @@ typedef struct bof_edit_comment_t {
     const char *bbs_creator;
     const char *bbs_old_content;
     const char *content;
+    int bbs_allow_archived; /* as in bof_edit_post_t */
 } bof_edit_comment_t;
 
 bof_error_t bof_edit_comment(const bof_actor_t *actor,
@@ -1874,7 +2001,7 @@ bof_error_t bof_get_comment_revisions(
  * read by their position instead. Featured (pinned) posts come after the
  * list, as PTT shows them at the bottom (Lemmy lists them first): their
  * positions in the list are given by the caller (the board header keeps
- * them), and they get FILE_BOTTOM. */
+ * them), and they get BOF_POST_FLAG_FEATURED. */
 typedef struct bof_get_posts_t {
     const char *community;
     const char *bbs_dir;         /* NULL: the list of community itself */
@@ -1889,7 +2016,7 @@ typedef struct bof_get_posts_t {
 } bof_get_posts_t;
 
 typedef struct bof_get_posts_response_t {
-    struct fileheader_t *posts;  /* room for limit records, by the caller */
+    bof_post_t *posts;  /* room for limit records, by the caller */
     int count;                   /* how many were got */
     int bbs_total;               /* the posts in the list, not featured */
     /* Lemmy's PostView.read of each, for the person in session (see the
@@ -1915,7 +2042,7 @@ typedef struct bof_get_post_t {
 } bof_get_post_t;
 
 typedef struct bof_get_post_response_t {
-    struct fileheader_t *bbs_header;  /* gets the record, by the caller */
+    bof_post_t *bbs_header;  /* gets the record, by the caller */
     char bbs_path[BOF_PATH_MAX];      /* "" for a record without a file */
 } bof_get_post_response_t;
 
@@ -2129,7 +2256,57 @@ int bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r);
  * are text: an action (a short name) and fields, a line each, built with
  * bof_modlog_*() and written to the public modlog and the audit record of
  * the board. */
-/* Sizes as STRLEN (80) and ANSILINELEN (511) of the BBS. */
+/* The actions: X(code, name, arguments), whose text is the format
+ * bof_str_mod_<name> (bof_strings.h) of arguments s (const char *) and d
+ * (int). */
+#define BOF_MODLOG_ACTIONS(X) \
+    X(EDIT_SETTINGS, edit_settings, "") \
+    X(EDIT_FILE, edit_file, "") \
+    X(REMOVE_FILE, remove_file, "") \
+    X(EDIT_ATTRS, edit_attrs, "") \
+    X(EDIT_PERMS, edit_perms, "") \
+    X(EDIT_POST_LIMITS, edit_post_limits, "") \
+    X(EDIT_PETITION_LIMITS, edit_petition_limits, "") \
+    X(EDIT_MODERATORS, edit_moderators, "") \
+    X(MERGE_BOARD, merge_board, "") \
+    X(REBUILD_INDEX, rebuild_index, "") \
+    X(EDIT_POST_TITLE, edit_post_title, "ss") \
+    X(REMOVE_POST, remove_post, "") \
+    X(REMOVE_BADPOST, remove_badpost, "") \
+    X(REMOVE_POSTS, remove_posts, "d") \
+    X(REMOVE_POST_RANGE, remove_post_range, "") \
+    X(RESTORE_POST, restore_post, "") \
+    X(HIDE_POST, hide_post, "") \
+    X(UNHIDE_POST, unhide_post, "") \
+    X(MASK_POST, mask_post, "") \
+    X(LOCK_POST, lock_post, "") \
+    X(UNLOCK_POST, unlock_post, "") \
+    X(MARK_SUSPICIOUS, mark_suspicious, "") \
+    X(UNMARK_SUSPICIOUS, unmark_suspicious, "") \
+    X(RESET_POST_SCORE, reset_post_score, "d") \
+    X(FORCE_COMMENT, force_comment, "") \
+    X(REMOVE_COMMENT, remove_comment, "s") \
+    X(RESTORE_COMMENT, restore_comment, "s") \
+    X(BAN, ban, "sd") \
+    X(UNBAN, unban, "sd") \
+    X(CREATE_POLL, create_poll, "") \
+    X(CLOSE_POLL, close_poll, "") \
+    X(REMOVE_POLL, remove_poll, "") \
+    X(REMOVE_POLLS, remove_polls, "d") \
+    X(CREATE_LOTTERY, create_lottery, "") \
+    X(CLOSE_LOTTERY, close_lottery, "") \
+    X(DRAW_LOTTERY, draw_lottery, "") \
+    X(RESUME_LOTTERY, resume_lottery, "") \
+    X(END_LOTTERY, end_lottery, "") \
+    X(UNLOCK_LOTTERY, unlock_lottery, "")
+
+typedef enum bof_modlog_action_t {
+#define BOF_X(code, name, args) BOF_MODLOG_##code,
+    BOF_MODLOG_ACTIONS(BOF_X)
+#undef BOF_X
+    BOF_MODLOG_NACTIONS
+} bof_modlog_action_t;
+
 typedef struct bof_modlog_t {
     char action[80];
     char fields[511 * 2];
@@ -2160,10 +2337,8 @@ typedef struct bof_modlog_t {
 /* Format checks (the BBS is built with gcc or clang). */
 #define BOF_PRINTF(f, a) __attribute__((format(printf, f, a)))
 
-/* Starts a record of the action (maybe with a short number, e.g. "muted
- * for 7 days"). Returns m. */
-bof_modlog_t *bof_modlog_init(bof_modlog_t *m, const char *fmt, ...)
-    BOF_PRINTF(2, 3);
+/* Starts a record of the action, with its arguments. Returns m. */
+bof_modlog_t *bof_modlog_init(bof_modlog_t *m, bof_modlog_action_t action, ...);
 /* Adds the field "label: value". */
 void bof_modlog_add(bof_modlog_t *m, const char *label, const char *fmt, ...)
     BOF_PRINTF(3, 4);
@@ -2186,10 +2361,8 @@ void bof_modlog_set_flags(bof_modlog_t *m, const char *label, uint32_t from,
  * removed). */
 void bof_modlog_add_audit(bof_modlog_t *m, const char *label,
                           const char *fmt, ...) BOF_PRINTF(3, 4);
-/* A post as "date author title", as in the list; and as a field. */
-void bof_modlog_format_post(char *buf, size_t sz,
-                            const struct fileheader_t *fh);
-void bof_modlog_add_post(bof_modlog_t *m, const struct fileheader_t *fh);
+/* Adds a post as "date author title" field. */
+void bof_modlog_add_post(bof_modlog_t *m, const bof_post_t *post);
 
 /* What person, who moderates community, is shown as in its modlog. */
 const char *bof_bbs_mod_role(const bof_person_t *person,
@@ -2216,8 +2389,8 @@ void bof_get_modlog_path(const char *community, int audit, char *path,
                          size_t sz);
 
 /* A record of the modlog as the backend keeps it (Lemmy's modlog views, all
- * kinds in one list as Lemmy 1.0 lists them). PTT's records also keep the
- * texts of the files; texts are in the encoding of the files, cut to fit. */
+ * kinds in one list as Lemmy 1.0 lists them). BBS records also keep the
+ * texts of the files; texts are UTF-8, cut to fit. */
 typedef struct bof_modlog_entry_t {
     int64_t id;                    /* a serial of the whole site */
     int64_t published;
@@ -2294,7 +2467,7 @@ typedef struct bof_private_message_ref_t {
     int bbs_index;
 } bof_private_message_ref_t;
 
-/* A mail. Texts are in the encoding of the files. */
+/* A mail. Header texts are UTF-8; file content stays in storage encoding. */
 typedef struct bof_private_message_t {
     bof_private_message_id_t id;
     char creator[16];                /* userid, or "" (system, Internet) */
@@ -2307,7 +2480,7 @@ typedef struct bof_private_message_t {
     char bbs_deleted_by[16];
     uint64_t bbs_bytes;
     char bbs_path[BOF_PATH_MAX];     /* its file (not of the trash) */
-    struct fileheader_t *bbs_header; /* by the caller (or NULL): the record */
+    bof_post_t *bbs_header; /* by the caller (or NULL): the record */
 } bof_private_message_t;
 
 /* Lemmy's CreatePrivateMessage. The content is content (content_len bytes),
@@ -2316,8 +2489,8 @@ typedef struct bof_private_message_t {
  * and bbs_title; bbs_creator is who wrote it (default: the actor; "" for
  * the system or the Internet) and bbs_recipient whom to (default: the
  * mailbox; another for a saved copy). The recipient is alerted unless bbs_filemode
- * has FILE_READ. The caller has checked the rules (limits, rejections).
- * Errors: couldnt_find_person, couldnt_create_private_message. */
+ * has BOF_PRIVATE_MESSAGE_FLAG_READ. The caller has checked the rules (limits,
+ * rejections). Errors: couldnt_find_person, couldnt_create_private_message. */
 typedef struct bof_create_private_message_t {
     const char *recipient;           /* the mailbox */
     const char *content;
@@ -2328,7 +2501,7 @@ typedef struct bof_create_private_message_t {
     const char *bbs_owner;
     const char *bbs_creator;
     const char *bbs_recipient;
-    uint16_t bbs_filemode;           /* e.g. FILE_READ, FILE_MULTI */
+    uint16_t bbs_filemode;           /* BOF_PRIVATE_MESSAGE_FLAG_* */
 } bof_create_private_message_t;
 bof_error_t bof_create_private_message(const bof_actor_t *actor,
                                        const bof_create_private_message_t *req,
@@ -2356,12 +2529,12 @@ bof_error_t bof_mark_private_message_as_read(const bof_actor_t *actor,
 bof_error_t bof_bbs_mark_all_private_messages_as_read(const bof_actor_t *actor,
                                                       const char *mailbox);
 
-/* BBS: sets and clears bits of the filemode of a mail (FILE_MARKED,
- * FILE_REPLIED); the record goes to *bbs_header (if given). */
+/* BBS: sets and clears bits of the filemode of a mail
+ * (BOF_PRIVATE_MESSAGE_FLAG_*); the record goes to *bbs_header (if given). */
 bof_error_t bof_bbs_set_private_message_modes(const bof_actor_t *actor,
                                               const bof_private_message_ref_t *pm,
                                               uint16_t set, uint16_t clear,
-                                              struct fileheader_t *bbs_header);
+                                              bof_post_t *bbs_header);
 
 /* Lemmy's DeletePrivateMessage: deleted 1 moves the mail to the trash, 0
  * puts it back (with the files: from the time capsule, as read, its other
@@ -2375,8 +2548,8 @@ bof_error_t bof_delete_private_message(const bof_actor_t *actor,
  * of each. Returns the number deleted in *deleted. */
 bof_error_t bof_bbs_delete_private_messages(
     const bof_actor_t *actor, const char *mailbox, uint16_t bbs_keep_modes,
-    int (*bbs_selected)(const struct fileheader_t *fh, int index, void *ctx),
-    void (*bbs_removed)(const struct fileheader_t *fh, void *ctx), void *ctx,
+    int (*bbs_selected)(const bof_post_t *fh, int index, void *ctx),
+    void (*bbs_removed)(const bof_post_t *fh, void *ctx), void *ctx,
     int *deleted);
 
 /* Lemmy's GetPrivateMessages of a mailbox (bbs_trash: of its trash), from
@@ -2417,12 +2590,12 @@ bof_error_t bof_bbs_private_message_path(const bof_private_message_ref_t *pm,
 bof_error_t bof_bbs_rebuild_mailbox(const bof_actor_t *actor,
                                     const char *mailbox);
 
-/* BBS: what the API was given, a mail being written to a file first (e.g.
- * as it is made): bof_bbs_mail_begin() opens it (NULL if it cannot), and
- * bof_bbs_mail_end() creates the mail from it with req (its bbs_file is
- * set) and removes it; bof_bbs_mail_abort() just removes it. */
+/* BBS: a mail written as a stream: bof_bbs_mail_begin() opens it (NULL if it
+ * cannot), bof_bbs_mail_end() creates the mail of what was written with req
+ * (whose content it sets), and bof_bbs_mail_abort() forgets it. */
 typedef struct bof_bbs_mail_t {
-    char path[BOF_PATH_MAX];
+    char *text;
+    size_t len;
     void *fp;                        /* FILE * */
 } bof_bbs_mail_t;
 void *bof_bbs_mail_begin(bof_bbs_mail_t *m);
@@ -2432,7 +2605,7 @@ bof_error_t bof_bbs_mail_end(bof_bbs_mail_t *m, const bof_actor_t *actor,
 void bof_bbs_mail_abort(bof_bbs_mail_t *m);
 /* BBS: bof_bbs_mail_end() into the mailbox of the account recipient (in
  * any case), from the system: bbs_owner shown, no creator. Returns 0, or -1
- * if it failed (and the file is removed). */
+ * if it failed (and it is forgotten). */
 int bof_bbs_mail_to(bof_bbs_mail_t *m, const char *recipient,
                     const char *owner, const char *title, uint16_t filemode);
 

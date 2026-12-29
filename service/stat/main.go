@@ -8,46 +8,18 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"bof-site/cbbs"
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 	"bof/service/stat/daemon"
 	"bof/service/stat/storage"
 )
 
-func forkDaemon() error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for i := 1; i < len(os.Args); i++ {
-		arg := os.Args[i]
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	return cmd.Start()
-}
-
 func main() {
-	bbsHome := bbs.BBSHome()
+	bbsHome := cbbs.BBSHome()
 
 	defaultSocket := filepath.Join(bbsHome, "run", "stat.svc.sock")
 	defaultDB := filepath.Join(bbsHome, "run", "stat.db")
@@ -70,12 +42,12 @@ func main() {
 	}
 
 	if *daemonize {
-		if daemon.IsSocketOccupied(*socketPath) {
+		if svcrpc.IsSocketOccupied(*socketPath) {
 			fmt.Fprintf(os.Stderr, "[stat.svc] Error: UNIX domain socket %s is already occupied by another instance\n", *socketPath)
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{}); err != nil {
 			fmt.Fprintf(os.Stderr, "[stat.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -84,11 +56,7 @@ func main() {
 	}
 
 	if !*debugMode {
-		if err := os.MkdirAll(filepath.Dir(*logPath), 0755); err == nil {
-			if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-				log.SetOutput(f)
-			}
-		}
+		_, _ = svcmain.OpenLog(*logPath)
 	} else {
 		log.Printf("[stat.svc] Debug mode enabled (-D/-debug): logging directly to stdout")
 	}

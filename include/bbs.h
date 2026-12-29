@@ -53,6 +53,8 @@ extern "C" {
 #include "vform.h"
 #include "bof.h"
 #include "files.h"
+#include "site_convert.h"
+#include "bof_compat.h"
 #include "gem_svc.h"
 #include "mailbox_svc.h"
 #include "proto.h"

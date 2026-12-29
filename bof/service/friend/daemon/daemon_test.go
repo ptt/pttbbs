@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bof/lib/svcrpc"
 )
 
 func TestDaemonIPCProtocol(t *testing.T) {
@@ -24,7 +26,7 @@ func TestDaemonIPCProtocol(t *testing.T) {
 
 	sockPath := filepath.Join(tempDir, "friend.svc.sock")
 
-	svc, err := NewService(tempDir, sockPath)
+	svc, err := NewService(Config{BBSHome: tempDir, Socket: sockPath, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service: %v", err)
 	}
@@ -34,33 +36,52 @@ func TestDaemonIPCProtocol(t *testing.T) {
 		_ = svc.Start()
 	}()
 
-	// Wait for socket to be created
-	var conn net.Conn
-	for i := 0; i < 50; i++ {
+	defer svc.Stop()
+	for i := 0; svcrpc.Ping(sockPath) != nil; i++ {
+		if i > 200 {
+			t.Fatal("friend.svc does not answer")
+		}
 		time.Sleep(10 * time.Millisecond)
-		conn, err = net.Dial("unix", sockPath)
-		if err == nil {
-			break
+	}
+
+	ask := func(req Request) *Response {
+		t.Helper()
+		resp, err := Ask(sockPath, req)
+		if err != nil {
+			t.Fatalf("%s: %v", req.Action, err)
+		}
+		return resp
+	}
+	if resp := ask(Request{Action: "STATUS"}); !resp.Success || resp.Message != "Status OK" ||
+		!strings.Contains(string(resp.Data.(json.RawMessage)), `"online_sessions_count":0`) {
+		t.Errorf("status: %+v", resp)
+	}
+	if resp := ask(Request{Action: "LOGIN", UserID: "abc", PID: 100, SID: 1}); !resp.Success {
+		t.Errorf("login: %+v", resp)
+	}
+	if resp := ask(Request{Action: "QUERY", UserID: "ABC"}); !resp.Success ||
+		!strings.Contains(string(resp.Data.(json.RawMessage)), `"online":true`) {
+		t.Errorf("query: %+v", resp)
+	}
+	if resp := ask(Request{Action: "LOGOUT", UserID: "abc", PID: 100}); !resp.Success {
+		t.Errorf("logout: %+v", resp)
+	}
+	svc.RegisterBoard(7, "Secret", 0x10)
+	if resp := ask(Request{Action: "HBFL_CHECK", BID: 7, UserID: "abc"}); !resp.Success || resp.Gen == 0 ||
+		resp.Allowed == nil || *resp.Allowed {
+		t.Errorf("hbfl_check: %+v", resp)
+	}
+	for action, want := range map[string]string{
+		"LOGIN": "bad_request", "HBFL_BOARD": "not_found", "HBFL_USER": "unavailable", "nope": "unknown_command",
+	} {
+		if resp := ask(Request{Action: action}); resp.Success || resp.Error != want || resp.Message == "" {
+			t.Errorf("%s: %+v, want %s", action, resp, want)
 		}
 	}
-	if err != nil {
-		t.Fatalf("Failed to connect to daemon socket: %v", err)
-	}
-	defer conn.Close()
-
-	// 1. Send status request
-	req := Request{Action: "status"}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		t.Fatalf("Failed to encode request: %v", err)
-	}
-
-	var resp Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	if !resp.Success {
-		t.Fatalf("Expected status success, got %v", resp)
+	allowed := true
+	m := Response{Message: "m", Gen: 3, BIDs: []int{5, 9}, Allowed: &allowed}.msg()
+	if got := m.Texts("bid"); len(got) != 2 || got[1] != "9" || m.Int("allowed") != 1 || m.Int("gen") != 3 {
+		t.Errorf("msg: %q", m)
 	}
 }
 
@@ -73,7 +94,7 @@ func TestSubscriberNotificationFlow(t *testing.T) {
 
 	sockPath := filepath.Join(tempDir, "friend.svc.sock")
 
-	svc, err := NewService(tempDir, sockPath)
+	svc, err := NewService(Config{BBSHome: tempDir, Socket: sockPath, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service: %v", err)
 	}
@@ -86,7 +107,7 @@ func TestSubscriberNotificationFlow(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	// 1. abc logs in
-	resp1 := svc.ProcessRequest(Request{Action: "login", UserID: "abc", PID: 100, SID: 1})
+	resp1 := svc.ProcessRequest(Request{Action: "LOGIN", UserID: "abc", PID: 100, SID: 1})
 	if !resp1.Success {
 		t.Fatalf("abc login failed: %v", resp1)
 	}
@@ -96,13 +117,13 @@ func TestSubscriberNotificationFlow(t *testing.T) {
 	_ = os.MkdirAll(alohaFileDir, 0755)
 	_ = os.WriteFile(filepath.Join(alohaFileDir, "alohaed"), []byte("xyz\n"), 0644)
 
-	resp2 := svc.ProcessRequest(Request{Action: "reload", UserID: "abc"})
+	resp2 := svc.ProcessRequest(Request{Action: "RELOAD", UserID: "abc"})
 	if !resp2.Success {
 		t.Fatalf("abc reload failed: %v", resp2)
 	}
 
 	// 3. xyz logs in -> should notify 1 subscriber (abc)
-	resp3 := svc.ProcessRequest(Request{Action: "login", UserID: "xyz", PID: 200, SID: 2})
+	resp3 := svc.ProcessRequest(Request{Action: "LOGIN", UserID: "xyz", PID: 200, SID: 2})
 	if !resp3.Success {
 		t.Fatalf("xyz login failed: %v", resp3)
 	}
@@ -120,7 +141,7 @@ func TestDuplicateInstancePrevention(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	sockPath := filepath.Join(tempDir, "friend.svc.sock")
-	svc1, err := NewService(tempDir, sockPath)
+	svc1, err := NewService(Config{BBSHome: tempDir, Socket: sockPath, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service 1: %v", err)
 	}
@@ -145,7 +166,7 @@ func TestDuplicateInstancePrevention(t *testing.T) {
 	}
 
 	// Try starting instance 2 on the same socket -> should fail!
-	svc2, err := NewService(tempDir, sockPath)
+	svc2, err := NewService(Config{BBSHome: tempDir, Socket: sockPath, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service 2: %v", err)
 	}
@@ -156,8 +177,8 @@ func TestDuplicateInstancePrevention(t *testing.T) {
 		t.Fatalf("Expected service 2 Start() to fail, but it succeeded")
 	}
 
-	if !strings.Contains(err2.Error(), "already running") {
-		t.Fatalf("Expected error to contain \"already running\", got: %v", err2)
+	if !strings.Contains(err2.Error(), "is listening") {
+		t.Fatalf("Expected error to contain \"is listening\", got: %v", err2)
 	}
 }
 
@@ -169,7 +190,7 @@ func TestReconcileOnlineSessions(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	sockPath := filepath.Join(tempDir, "friend.svc.sock")
-	svc, err := NewService(tempDir, sockPath)
+	svc, err := NewService(Config{BBSHome: tempDir, Socket: sockPath, Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service: %v", err)
 	}
@@ -180,7 +201,7 @@ func TestReconcileOnlineSessions(t *testing.T) {
 		t.Fatalf("Expected reconcileInterval to be 1h, got %v", svc.reconcileInterval)
 	}
 
-	svc.ProcessRequest(Request{Action: "login", UserID: "staleuser", PID: 9999, SID: 9})
+	svc.ProcessRequest(Request{Action: "LOGIN", UserID: "staleuser", PID: 9999, SID: 9})
 
 	svc.mu.RLock()
 	if len(svc.onlineSessions) != 1 {
@@ -201,7 +222,7 @@ func TestVerboseZeroLoginLogSuppression(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	svc, err := NewService(tempDir, filepath.Join(tempDir, "friend.svc.sock"))
+	svc, err := NewService(Config{BBSHome: tempDir, Socket: filepath.Join(tempDir, "friend.svc.sock"), Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service: %v", err)
 	}
@@ -259,7 +280,7 @@ func TestReloadAlohaTargets(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	svc, err := NewService(tempDir, filepath.Join(tempDir, "friend.svc.sock"))
+	svc, err := NewService(Config{BBSHome: tempDir, Socket: filepath.Join(tempDir, "friend.svc.sock"), Lists: testLists(tempDir)})
 	if err != nil {
 		t.Fatalf("Failed to create service: %v", err)
 	}
@@ -271,10 +292,10 @@ func TestReloadAlohaTargets(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(sub1Dir, "alohaed"), []byte("target1\n"), 0644)
 
 	// sub1 logs in
-	svc.ProcessRequest(Request{Action: "login", UserID: "sub1", PID: 101, SID: 1})
+	svc.ProcessRequest(Request{Action: "LOGIN", UserID: "sub1", PID: 101, SID: 1})
 
 	// target1 logs in -> notifies sub1
-	resp1 := svc.ProcessRequest(Request{Action: "login", UserID: "target1", PID: 201, SID: 2})
+	resp1 := svc.ProcessRequest(Request{Action: "LOGIN", UserID: "target1", PID: 201, SID: 2})
 	if !strings.Contains(resp1.Message, "notified 1 subscribers") && !strings.Contains(resp1.Message, "found 1 subscribers") {
 		t.Fatalf("Expected 1 notification for target1, got %s", resp1.Message)
 	}
@@ -283,19 +304,19 @@ func TestReloadAlohaTargets(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(sub1Dir, "alohaed"), []byte("target2\n"), 0644)
 
 	// Reload sub1
-	reloadResp := svc.ProcessRequest(Request{Action: "reload", UserID: "sub1"})
+	reloadResp := svc.ProcessRequest(Request{Action: "RELOAD", UserID: "sub1"})
 	if !reloadResp.Success {
 		t.Fatalf("Reload failed: %v", reloadResp)
 	}
 
 	// target1 logs in again -> should NOT notify sub1
-	resp2 := svc.ProcessRequest(Request{Action: "login", UserID: "target1", PID: 202, SID: 2})
+	resp2 := svc.ProcessRequest(Request{Action: "LOGIN", UserID: "target1", PID: 202, SID: 2})
 	if strings.Contains(resp2.Message, "notified 1 subscribers") || strings.Contains(resp2.Message, "found 1 subscribers") {
 		t.Fatalf("Expected 0 notifications for target1 after reload, got %s", resp2.Message)
 	}
 
 	// target2 logs in -> SHOULD notify sub1
-	resp3 := svc.ProcessRequest(Request{Action: "login", UserID: "target2", PID: 301, SID: 3})
+	resp3 := svc.ProcessRequest(Request{Action: "LOGIN", UserID: "target2", PID: 301, SID: 3})
 	if !strings.Contains(resp3.Message, "notified 1 subscribers") && !strings.Contains(resp3.Message, "found 1 subscribers") {
 		t.Fatalf("Expected 1 notification for target2 after reload, got %s", resp3.Message)
 	}

@@ -1,6 +1,7 @@
 #include "bbs.h"
 #include "psb.h"
 #include "activity.h"
+#include "bof_strings.h"
 
 /* personal board state
  * 相對於看板的 attr (BRD_* in ../include/pttstruct.h),
@@ -416,14 +417,14 @@ b_posttype_templates(boardheader_t *bp)
     cx.bp = bp;
 
     bof_bbs_post_type_name_t types[BOF_BBS_MAX_POST_TYPES];
-    int count = bof_bbs_get_post_types(bp->brdname, types);
+    int count = bbs_get_post_types(bp->brdname, types);
     for (int i = 0; i < count; i++) {
         STRLCPY(cx.categories[i], types[i]);
         setbnfile(cx.tmpl_files[i], bp->brdname, "postsample", i);
         tmpl_refresh_item(&cx, i);
     }
 
-    if (count == 0)
+    if (count <= 0)
         return 0;
 
     cx.total = count;
@@ -496,7 +497,7 @@ b_posttype(void)
             if (fp_new) {
                 while (fgets(buf, sizeof(buf), fp_in)) {
                     bof_bbs_post_type_name_t cat;
-                    if (bof_bbs_post_type_name(buf, cat, sizeof(cat))) {
+                    if (bbs_post_type_name(buf, cat, sizeof(cat))) {
                         fprintf(fp_new, "%s\n", cat);
                         valid_count++;
                     }
@@ -573,13 +574,14 @@ typedef struct BConfigItem {
     const char *bfile;
     // What Enter does in read only mode.
     cmd_cb_t viewer;
+    const char *bof_desc;  // of bof (UTF-8), if desc is NULL
 } BConfigItem;
 
 static const char *
 bcfg_get_flag(const bconfig_ctx_t *cx, const BConfigItem *item, char *buf, size_t sz)
 {
     bool on = (cx->bp->brdattr & item->flag) != 0;
-    const bof_bbs_setting_t *s = bof_bbs_get_setting(item->flag);
+    const bof_bbs_setting_t *s = bbs_get_setting(item->flag);
     if (!s)
         strlcpy(buf, on ? item->on_str : item->off_str, sz);
     else if (on)
@@ -593,7 +595,11 @@ bcfg_get_flag(const bconfig_ctx_t *cx, const BConfigItem *item, char *buf, size_
 static const char *
 bcfg_desc(const BConfigItem *item)
 {
-    return item->desc ? item->desc : bof_bbs_get_setting(item->flag)->label;
+    static char buf[STRLEN];
+
+    if (item->bof_desc)
+        return bbs_text_from_bof(item->bof_desc, buf, sizeof(buf));
+    return item->desc ? item->desc : bbs_get_setting(item->flag)->label;
 }
 
 static const char *
@@ -716,7 +722,9 @@ static const char *
 bcfg_get_petition_limits(const bconfig_ctx_t *cx, const BConfigItem *item GCC_UNUSED,
                      char *buf, size_t sz)
 {
-    return bof_bbs_petition_limits(cx->bp, buf, sz);
+    bof_community_t c;
+    return bbs_petition_limits(bof_community_import_stored(
+        &c, cx->bp, currbid), buf, sz);
 }
 
 #define PERM_POSTLIMIT  (PERM_BOARDS | PERM_SYSGROUPOP)
@@ -760,7 +768,7 @@ bcfg_edit(cmd_ctx_t *ctx, bof_bbs_edit_settings_t *req)
     ctx->reload = true;
     cx->saved = true;
     req->bbs_board_id = currbid;
-    if (bof_bbs_edit_settings(&me, req) != BOF_OK) {
+    if (bbs_edit_settings(&me, req) != BOF_OK) {
         vmsg(bof_fail_msg("看板設定未更新，請稍後再試。"));
         return -1;
     }
@@ -940,7 +948,7 @@ bcfg_set_cooldown(cmd_ctx_t *ctx)
                                       sizeof(ans))) < 0)
         return 0;
     bof_modlog_t log;
-    bof_modlog_set_change(bof_modlog_init(&log, "修改看板設定"), "冷靜模式",
+    bbs_modlog_set_change(bbs_modlog_init(&log, BOF_MODLOG_EDIT_SETTINGS), "冷靜模式",
                       is_on ? on : off, is_on ? off : on);
     y = modlog_police_preview(y, cx->bp->brdname, ans, &log) + 1;
     getdata(y, 0, is_on ? "確定要解除冷靜模式嗎? [y/N]: " :
@@ -1226,7 +1234,8 @@ bcfg_set_modlog(cmd_ctx_t *ctx)
 
 static const BConfigItem bconfig_items[] = {
     { 'l', "看板管理紀錄(自動公告)", NULL, NULL, 0, PERM_BM, bcfg_get_modlog, bcfg_set_modlog, NULL, bcfg_view_modlog },
-    { 'b', BOF_BBS_LABEL_TITLE, NULL, NULL, 0, PERM_BM, bcfg_get_title, bcfg_set_title },
+    { 'b', NULL, NULL, NULL, 0, PERM_BM, bcfg_get_title, bcfg_set_title,
+      .bof_desc = bof_str_set_title },
     { 0, NULL, NULL, NULL, BRD_HIDE, PERM_BM, NULL, bcfg_set_hide },
     { 'g', NULL, NULL, NULL, BRD_BMCOUNT, PERM_BM, NULL, bcfg_set_flag },
     { 'e', NULL, NULL, NULL, BRD_RESTRICTEDPOST, PERM_SYSOP, NULL, bcfg_set_flag },
@@ -1258,7 +1267,8 @@ static const BConfigItem bconfig_items[] = {
     { 0,   "[發文條件] 登入次數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_logins, bcfg_set_post_logins },
     { 0,   "[發文條件] 退文篇數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_badpost, bcfg_set_post_badpost },
     { 0,   "個人發文" COMMENT_STR "權限", NULL, NULL, 0, 0, bcfg_get_post_perm, bcfg_show_post_perm },
-    { 0,   BOF_BBS_LABEL_PETITION_LIMITS, NULL, NULL, 0, PERM_BM, bcfg_get_petition_limits, bcfg_set_petition_limits },
+    { 0,   NULL, NULL, NULL, 0, PERM_BM, bcfg_get_petition_limits, bcfg_set_petition_limits,
+      .bof_desc = bof_str_set_petition_limits },
     // Changes are put in the modlog by edit_muted_list_for_board().
     { 'w', "[名單] 設定禁言名單(水桶)", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_muted },
     { 'v', "[名單] 可見會員名單", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_visible, FN_VISABLE },
@@ -1375,14 +1385,15 @@ bconfig_cmd_select(cmd_ctx_t *ctx) {
         if (fs0.exists != fs1.exists ||
             (fs1.exists && (fs0.ino != fs1.ino || fs0.size != fs1.size ||
                             fs0.mtime != fs1.mtime))) {
-            bof_modlog_init(&log, fs1.exists ? "編輯看板設定" : "刪除看板設定");
-            bof_modlog_set_field(&log, "項目", "%s", bcfg_desc(item));
+            bbs_modlog_init(&log, fs1.exists ? BOF_MODLOG_EDIT_FILE :
+                                           BOF_MODLOG_REMOVE_FILE);
+            bbs_modlog_set_field(&log, "項目", "%s", bcfg_desc(item));
             record(cx->bp->brdname, cx->reason, &log);
         }
     } else {
         bcfg_get_plain(cx, item, after, sizeof(after));
         if (strcmp(before, after) != 0) {
-            bof_modlog_set_change(bof_modlog_init(&log, "修改看板設定"), bcfg_desc(item),
+            bbs_modlog_set_change(bbs_modlog_init(&log, BOF_MODLOG_EDIT_SETTINGS), bcfg_desc(item),
                               before, after);
             record(cx->bp->brdname, cx->reason, &log);
         }

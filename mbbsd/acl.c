@@ -1,5 +1,6 @@
 #include "bbs.h"
 #include "bof_svc.h"
+#include "bof_strings.h"
 #include <inttypes.h>
 
 // Access Control List
@@ -21,10 +22,6 @@
 // prompt.
 #define MUTE_CONFIRM_LINES          (14)
 #define UNMUTE_CONFIRM_LINES        (13)
-// The actions of muting and unmuting in the modlog, which the board mute
-// history (FN_MUTED_HISTORY) is made of.
-#define MODLOG_MUTE                 "暫停發言"
-#define MODLOG_UNMUTE               "開放發言"
 
 static void muted_history_view(const char *bname);
 
@@ -235,7 +232,7 @@ ui_mute_user_for_board(const char *uid, const char *board) {
            uid, datebuf,
            reason);
     bof_modlog_t log;
-    bof_modlog_init(&log, MODLOG_MUTE ": %s %d天", uid, days);
+    bbs_modlog_init(&log, BOF_MODLOG_BAN, uid, days);
     int yc = modlog_preview(y + 5, board, reason, &log);
     // last chance
     getdata(yc + 1, 0, "確認以上資料全部正確嗎？ [y/N]: ",
@@ -279,7 +276,7 @@ ui_unmute_user_for_board(const char *uid, const char *board) {
     if (yr < 0)
         return -1;
     bof_modlog_t log;
-    bof_modlog_init(&log, MODLOG_UNMUTE ": %s 原剩%d天", uid, days_rem);
+    bbs_modlog_init(&log, BOF_MODLOG_UNBAN, uid, days_rem);
     int yc = modlog_preview(yr, board, reason, &log);
     mvouts(yc + 1, 0, ANSI_COLOR(1;32) "會寄信通知使用者" ANSI_RESET);
 
@@ -536,7 +533,7 @@ mbbsd_person(void)
     bof_person_t p = { 0 };
     p.id = (bof_person_id_t)cuser.person_id;
     STRLCPY(p.name, cuser.userid);
-    STRLCPY(p.display_name, cuser.nickname);
+    bbs_text_to_bof(cuser.nickname, p.display_name, sizeof(p.display_name));
     p.published = cuser.firstlogin ? (int64_t)time4_to_time(cuser.firstlogin) : 0;
     p.admin = HasUserPerm(PERM_SYSOP);
     p.bbs_local_user = mbbsd_user_actor().bbs_local_user;
@@ -570,11 +567,44 @@ bof_fail_msg(const char *msg)
 
 // The actor for bof: the current user, shown in the modlog as its role, and
 // hidden in the audit record too when anonymous (police).
+static const char *
+modlog_role_utf8(const char *bname, bool anonymous)
+{
+    static char police_utf8[32];
+    int bid = getbnum(bname);
+
+    if (anonymous) {
+        if (!police_utf8[0])
+            bbs_text_to_bof(MODLOG_POLICE_NAME, police_utf8,
+                            sizeof(police_utf8));
+        return police_utf8;
+    }
+    if (bid > 0 && is_board_moderator(bid))
+        return bof_str_role_moderator;
+    if (bid > 0 && bid == currbid && !HasUserPerm(PERM_SYSOP | PERM_BOARDS)) {
+        if (currmode & MODE_GROUP_LEAD)
+            return bof_str_role_group_lead;
+        if (currmode & MODE_GROUP_OP)
+            return bof_str_role_group_op;
+    }
+    if (HasUserPerm(PERM_BOARDS))
+        return bof_str_role_board_admin;
+    if (HasUserPerm(PERM_SYSOP))
+        return bof_str_role_sysop;
+    if (HasUserPerm(PERM_POLICE)) {
+        if (!police_utf8[0])
+            bbs_text_to_bof(MODLOG_POLICE_NAME, police_utf8,
+                            sizeof(police_utf8));
+        return police_utf8;
+    }
+    return bof_str_role_staff;
+}
+
 static bof_actor_t
 modlog_actor(const char *bname, bool anonymous)
 {
     bof_actor_t actor = mbbsd_user_actor();
-    actor.bbs_role = modlog_role(bname, anonymous);
+    actor.bbs_role = modlog_role_utf8(bname, anonymous);
     actor.bbs_hidden_in_audit = anonymous;
     return actor;
 }
@@ -588,7 +618,7 @@ modlog_format(const char *bname, bool anonymous, bool police,
               char **amsg)
 {
     bof_actor_t actor = modlog_actor(bname, anonymous);
-    return bof_modlog_format(&actor, reason, police, m, msg, amsg);
+    return bbs_modlog_format(&actor, reason, police, m, msg, amsg);
 }
 
 bof_actor_t
@@ -602,7 +632,7 @@ modlog_write(const char *bname, bool anonymous, bool police,
              const char *reason, const bof_modlog_t *m)
 {
     bof_actor_t actor = modlog_actor(bname, anonymous);
-    bof_modlog_write(bname, &actor, reason, police, m);
+    bbs_modlog_write(bname, &actor, reason, police, m);
 }
 
 // Whether the n bytes at line are one of the lines in lines.
@@ -1217,6 +1247,15 @@ muted_history_put(FILE *out, const char *line, const char *after,
             (int)n, p, p + n);
 }
 
+// What records of an action start with: its text (of bof, UTF-8) before the
+// arguments.
+static void
+modlog_action_prefix(char *buf, size_t sz, const char *fmt)
+{
+    bbs_text_from_bof(fmt, buf, sz);
+    buf[strcspn(buf, "%")] = '\0';
+}
+
 // Makes path (of PATHLEN), the board mute history, from the audit record
 // unless it is newer already. Returns 0 if it has any record.
 static int
@@ -1225,8 +1264,16 @@ muted_history_update(const char *bname, char *path)
     char audit[PATHLEN], tmp[PATHLEN], line[ANSILINELEN];
     struct stat sa, sh;
     FILE *in, *out;
+    char ban[STRLEN], unban[STRLEN], by[STRLEN], by_line[STRLEN];
+    char by_str[STRLEN];
     bool keep = false, cont = false;
     int n = 0;
+
+    modlog_action_prefix(ban, sizeof(ban), bof_str_mod_ban);
+    modlog_action_prefix(unban, sizeof(unban), bof_str_mod_unban);
+    bbs_text_from_bof(bof_str_by, by_str, sizeof(by_str));
+    snprintf(by, sizeof(by), "%s: ", by_str);
+    snprintf(by_line, sizeof(by_line), MODLOG_INDENT "%s: ", by_str);
 
     bof_get_modlog_path(bname, 1, audit, sizeof(audit));
     setbfile(path, bname, FN_MUTED_HISTORY);
@@ -1253,18 +1300,17 @@ muted_history_update(const char *bname, char *path)
         if (rest || line[0] == ' ') {
             if (!keep)
                 continue;
-            if (!rest && str_starts_with(line, MODLOG_INDENT STR_MODLOG_BY ": "))
-                muted_history_put(out, line, STR_MODLOG_BY ": ", ANSI_COLOR(1;33));
+            if (!rest && str_starts_with(line, by_line))
+                muted_history_put(out, line, by, ANSI_COLOR(1;33));
             else
                 fputs(line, out);
         } else if ((action = modlog_record_action(line))) {
-            bool mute = str_starts_with(action, MODLOG_MUTE ": ");
-            keep = mute || str_starts_with(action, MODLOG_UNMUTE ": ");
+            bool mute = str_starts_with(action, ban);
+            keep = mute || str_starts_with(action, unban);
             if (!keep)
                 continue;
             n++;
-            muted_history_put(out, line,
-                              mute ? MODLOG_MUTE ": " : MODLOG_UNMUTE ": ",
+            muted_history_put(out, line, mute ? ban : unban,
                               mute ? ANSI_COLOR(1;31) : ANSI_COLOR(1;32));
         } else {
             keep = false;

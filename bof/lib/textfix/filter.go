@@ -14,7 +14,7 @@ package textfix
 //	request:  u32 length, content
 //	response: u8 0 (keep it), or u8 1, u32 length, new content
 //
-// It gets GEM_ENCODING (big5 or utf8: the encoding of the texts) and
+// It gets GEM_ENCODING (the encoding of the texts: utf8) and
 // exits at the end of its stdin.
 
 import (
@@ -27,7 +27,7 @@ import (
 	"os/exec"
 	"unicode/utf8"
 
-	"bof-site/big5uao"
+	"bof/siteapi"
 )
 
 // Filter is a running external filter.
@@ -93,13 +93,13 @@ func (f *Filter) Close() error {
 }
 
 // StripNUL drops the NUL bytes of data if it is text without them (valid
-// UTF-8 or Big5-UAO), as old disk damage left in some files.
+// UTF-8 or of the BBS), as old disk damage left in some files.
 func StripNUL(data []byte) ([]byte, bool) {
 	if bytes.IndexByte(data, 0) < 0 {
 		return data, false
 	}
 	out := bytes.ReplaceAll(data, []byte{0}, nil)
-	if !utf8.Valid(out) && !big5uao.IsBig5UAO(out) {
+	if !utf8.Valid(out) && !siteapi.Legacy.IsText(out) {
 		return data, false
 	}
 	return out, true

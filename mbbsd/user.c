@@ -9,7 +9,10 @@ int
 kill_user_as(int id, const char *userid, const char *tag, const char *reason)
 {
     if (!userid || id <= 0) return -1;
-    int ret = purge_user_account(id, userid, tag, (uint32_t)usernum, reason);
+    char *reason_utf8 = bbs_text_to_bof_dup(reason);
+    int ret = purge_user_account(id, userid, tag, (uint32_t)usernum,
+                                 reason_utf8 ? reason_utf8 : reason);
+    free(reason_utf8);
     // Kept (e.g. person.svc did not answer): so are its mails and marks.
     if (ret)
 	return ret;
@@ -1495,7 +1498,7 @@ prompt_again:
 	bof_bbs_set_perms_t req = { .person = xref,
 	    .set = x.userlevel & ~x_orig.userlevel,
 	    .clear = x_orig.userlevel & ~x.userlevel, .reason = perm_why };
-	if ((berr = bof_bbs_set_perms(NULL, &req, NULL)) != BOF_OK) {
+	if ((berr = bbs_set_perms(NULL, &req, NULL)) != BOF_OK) {
 	    vmsgf("無法修改權限: %s", bof_error_name(berr));
 	    return;
 	}
@@ -1513,7 +1516,7 @@ prompt_again:
 	if (strcmp(x.lasthost, x_orig.lasthost) != 0)
 	    a.set |= BOF_BBS_SET_LASTHOST, a.lasthost = x.lasthost;
 	a.person = xref;
-	if (a.set && (berr = bof_bbs_adjust(NULL, &a, NULL)) != BOF_OK) {
+	if (a.set && (berr = bbs_adjust(NULL, &a, NULL)) != BOF_OK) {
 	    vmsgf("無法修改: %s", bof_error_name(berr));
 	    return;
 	}
@@ -1534,7 +1537,7 @@ prompt_again:
 	// Set by an admin (case 'm'): as good as verified.
 	if (adminmode && (r.set & BOF_BBS_REG_EMAIL))
 	    r.set |= BOF_BBS_REG_EMAIL_VERIFIED;
-	if (r.set && (berr = bof_bbs_set_registration(NULL, &r, NULL)) != BOF_OK) {
+	if (r.set && (berr = bbs_set_registration(NULL, &r, NULL)) != BOF_OK) {
 	    vmsgf("無法修改: %s", bof_error_name(berr));
 	    return;
 	}
@@ -1569,7 +1572,7 @@ prompt_again:
 	int changed = s.set || s.uflag_set || s.uflag_clear || s.exmailbox;
 	for (int i = 0; i < 3; i++)
 	    changed |= s.five[i] || s.chc[i];
-	if (changed && (berr = bof_bbs_save_settings(NULL, &s)) != BOF_OK) {
+	if (changed && (berr = bbs_save_settings(NULL, &s)) != BOF_OK) {
 	    vmsgf("無法修改: %s", bof_error_name(berr));
 	    return;
 	}

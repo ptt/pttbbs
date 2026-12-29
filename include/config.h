@@ -1,4 +1,5 @@
-#ifndef INCLUDE_CONFIG_H
+// Not after bof_config.h (mk/bof_config.py), which has these settings.
+#if !defined(INCLUDE_CONFIG_H) && !defined(INCLUDE_BOF_CONFIG_H)
 #define INCLUDE_CONFIG_H
 
 #include <syslog.h>
@@ -216,10 +217,6 @@
 
 #ifndef BN_ALLPOST
 #define BN_ALLPOST "ALLPOST"
-#endif
-
-#ifndef BN_ALLHIDPOST
-#define BN_ALLHIDPOST "ALLHIDPOST"
 #endif
 
 /////////////////////////////////////////////////////////////////////////////

@@ -93,9 +93,9 @@ static int post_result_file(const char *bname, const char *title, const char *fi
     setbfile(dirfn, bname, FN_DIR);
     bof_actor_t sys = { .name = author };
     bof_create_post_t req = {
-        .community = bname, .bbs_dir = dirfn, .bbs_header = &fhdr,
+        .community = bname, .bbs_dir = dirfn, .bbs_header = BOF_POST(&fhdr),
     };
-    if (bof_create_post(&sys, &req, NULL) != BOF_OK) {
+    if (bbs_create_post(&sys, &req, NULL) != BOF_OK) {
         // Not a post (e.g. nest.svc failed): the file written for it goes.
         unlink(fname);
         return -1;
@@ -117,7 +117,7 @@ static int send_winner_mail(const char *userid, const char *title, const char *b
     if (body_text)
         fputs(body_text, out);
     fputc('\n', out);
-    return bof_bbs_mail_to(&hm, userid, "[±m¨é]", title, FILE_READ);
+    return bbs_mail_to(&hm, userid, "[±m¨é]", title, FILE_READ);
 }
 
 // The item count, or 0 if ticket.items is missing or its header broken.
@@ -377,8 +377,7 @@ draw(const char *board_name, int bet, const char *bm_userid)
     boardheader_t nbh;
     if (get_boardheader(&nbh, bid) > 0 && nbh.lottery) {
         nbh.lottery = 0;
-        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &nbh };
-        if (bof_edit_community(NULL, &ed) != BOF_OK)
+        if (bof_edit_board_header(NULL, bid, &nbh) != BOF_OK)
             fprintf(stderr, "Error: cannot clear the lottery mark of '%s'.\n", brdname);
     }
 
@@ -500,8 +499,7 @@ check(int fix)
         if (!fix)
             continue;
         bh.lottery = want;
-        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
-        if (bof_edit_community(NULL, &ed) != BOF_OK) {
+        if (bof_edit_board_header(NULL, bid, &bh) != BOF_OK) {
             fprintf(stderr, "Error: cannot write the header of %s\n",
                     bh.brdname);
             failed++;
@@ -618,9 +616,7 @@ prune(int days, int all_open, int dry)
         pruned++;
         if (bh.lottery) {
             bh.lottery = 0;
-            bof_edit_community_t ed = {
-                .bbs_board_id = bid, .bbs_header = &bh };
-            if (bof_edit_community(NULL, &ed) != BOF_OK)
+            if (bof_edit_board_header(NULL, bid, &bh) != BOF_OK)
                 fprintf(stderr, "Error: cannot clear the lottery mark of %s\n",
                         bh.brdname);
         }

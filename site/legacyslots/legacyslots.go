@@ -29,6 +29,8 @@ import (
 	"slices"
 	"sort"
 	"sync"
+
+	"bof/siteapi"
 )
 
 const (
@@ -46,10 +48,7 @@ func Path(bbsHome string) string {
 }
 
 // Entry is what a slot held.
-type Entry struct {
-	PersonID   uint32
-	Firstlogin uint32
-}
+type Entry = siteapi.LegacySlot
 
 // Write writes the table (entries[i] is slot i+1) at path, whole or not
 // at all.
@@ -61,9 +60,20 @@ func Write(path string, entries []Entry) error {
 }
 
 // Holder is a holder of a slot, other than the one the table has.
-type Holder struct {
-	Slot int
-	Entry
+type Holder = siteapi.LegacySlotHolder
+
+// WriteAll is Write and WriteHistory; without others, there is no history.
+func WriteAll(path string, entries []Entry, others []Holder) error {
+	if err := Write(path, entries); err != nil {
+		return err
+	}
+	if len(others) > 0 {
+		return WriteHistory(path, others)
+	}
+	if err := os.Remove(path + HistorySuffix); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // WriteHistory writes the other holders h of the slots of the table at
@@ -143,7 +153,7 @@ func Load(path string) (*Table, error) {
 	t := &Table{e: make([]Entry, n)}
 	for i := range t.e {
 		o := header + 8*i
-		t.e[i] = Entry{binary.LittleEndian.Uint32(b[o:]), binary.LittleEndian.Uint32(b[o+4:])}
+		t.e[i] = Entry{PersonID: binary.LittleEndian.Uint32(b[o:]), Firstlogin: binary.LittleEndian.Uint32(b[o+4:])}
 	}
 	if t.h, err = loadHistory(path + HistorySuffix); err != nil {
 		return nil, err
@@ -170,7 +180,8 @@ func loadHistory(path string) ([]Holder, error) {
 	le := binary.LittleEndian
 	for i := range h {
 		o := header + 12*i
-		h[i] = Holder{int(le.Uint32(b[o:])), Entry{le.Uint32(b[o+8:]), le.Uint32(b[o+4:])}}
+		h[i] = Holder{Slot: int(le.Uint32(b[o:])),
+			LegacySlot: Entry{PersonID: le.Uint32(b[o+8:]), Firstlogin: le.Uint32(b[o+4:])}}
 	}
 	slices.SortFunc(h, cmpHolder)
 	return h, nil
@@ -219,6 +230,12 @@ func (t *Table) At(slot int) (Entry, bool) {
 	return t.e[slot-1], true
 }
 
+// PersonIn is the person slot held.
+func (t *Table) PersonIn(slot int) (uint32, bool) {
+	e, ok := t.At(slot)
+	return e.PersonID, ok
+}
+
 // Person is the person of the account made in slot at firstlogin (an old
 // user_t); firstlogin 0 takes whoever held the slot.
 func (t *Table) Person(slot int, firstlogin uint32) (uint32, bool) {
@@ -247,7 +264,7 @@ func (t *Table) PersonAt(slot int, at int64) (uint32, bool) {
 	// The last made there by then (the history has the older holders).
 	for _, h := range t.others(slot) {
 		if h.PersonID != 0 && int64(h.Firstlogin) <= at && (!ok || h.Firstlogin > e.Firstlogin) {
-			e, ok = h.Entry, true
+			e, ok = h.LegacySlot, true
 		}
 	}
 	if !ok {

@@ -1,19 +1,19 @@
 #ifndef INCLUDE_COMMON_H
 #define INCLUDE_COMMON_H
 
+#include <stdbool.h>
+#include <string.h>
+#include "bof_const.h"
+
 // Load local configurations because we will use that to decide default
 // configurations now.
 #include "config.h"
 
 #define STR_GUEST	"guest"	    // guest account
-#define STR_REGNEW	"new"	    // 用來建新帳號的名稱
 #define STR_RECOVER	"/recover"  // recover function
 
 #define DEFAULT_BOARD   str_sysop
 
-#ifndef GET_SVC_SOCKET
-#define GET_SVC_SOCKET(name) (BBSHOME "/run/" #name ".svc.sock")
-#endif
 
 // BBS Configuration Files
 #define FN_CONF_EDITABLE	"etc/editable"	    // 站務可編輯的系統檔案列表
@@ -116,42 +116,6 @@
 #ifndef STR_SAFEREMOVE_TITLE
 #define STR_SAFEREMOVE_TITLE "(本文已被移除)"
 #endif
-// The label of the reason appended to a deleted post (bof keeps its sources
-// ASCII, so its Big5 text is here).
-#define STR_DELETE_REASON   "刪除原因"
-// The marks of comments (push, boo, arrow) in the files of posts, and what
-// is left of a removed comment (by, of whom, reason) and noted in the
-// revision of the post kept before it (when, by, reason, of whom, comment).
-#define STR_COMMENT_PUSH    "推"
-#define STR_COMMENT_BOO     "噓"
-#define STR_COMMENT_ARROW   "→"
-#define STR_COMMENT_REMOVED_BY   " 移除 "
-#define STR_COMMENT_REMOVED_BY_OLD " 刪除 "  /* in notes written before */
-#define STR_COMMENT_REMOVED_OF   " 的推文: "
-#define STR_COMMENT_REMOVED_LINE \
-    "(%s" STR_COMMENT_REMOVED_BY "%s" STR_COMMENT_REMOVED_OF "%s)"
-#define STR_COMMENT_REMOVED_NOTE "移除推文: %s %s理由: %s\n推文內容: %s: %s\n"
-// Noted in the revision kept when a comment is edited (when, by, of whom,
-// what it said).
-#define STR_COMMENT_EDITED_NOTE "修改推文: %s %s\n原推文: %s: %s\n"
-// What replaces a masked line of a post, the note appended (by, when,
-// reason) and the pattern noted in the revision kept.
-#define STR_MASKED_LINE     "[部份違規文字已刪除]"
-#define STR_MASK_NOTE       "%s 於 %s 刪除部份違規文字,原因: %s\n"
-#define STR_MASK_PATTERN    "違規文字樣式: %s\n"
-// The note at the end of a post whose score was reset (by, when).
-#define STR_SCORE_RESET_NOTE "%s 於 %s 將推薦值歸零\n"
-// The texts of modlog records: the quotes around what a record is about,
-// and the labels of a post, who did it and the reason; and the note in the
-// audit record of an edit of the public modlog. Fields are indented by
-// MODLOG_INDENT.
-#define MODLOG_INDENT       "  "
-#define STR_MODLOG_LQUOTE   "「"
-#define STR_MODLOG_RQUOTE   "」"
-#define STR_MODLOG_POST     "文章"
-#define STR_MODLOG_BY       "執行"
-#define STR_MODLOG_WHY      "理由"
-#define STR_MODLOG_EDITED   "編輯管理紀錄"
 // The kinds of reports (as Lemmy's clients offer them), the reason's words
 // before ": ", or the whole reason.
 #define REPORT_KIND_RULES   "違反板規"
@@ -280,7 +244,6 @@ is_post_mark(const char *s)
 
 /* Opens every comment line nest.svc writes (see mbbsd/comments.c): ASCII
  * RS, which cannot be typed, so no text is taken for a comment. */
-#define COMMENT_LINE_MARK   '\x1e'
 
 /* LONG MESSAGES */
 #define MSG_SELECT_BOARD ANSI_COLOR(7) "【 選擇看板 】" ANSI_RESET "\n" \
@@ -375,15 +338,6 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 
 
 /* ----------------------------------------------------- */
-/* 標題類形                                              */
-/* ----------------------------------------------------- */
-#define SUBJECT_NORMAL      0
-#define SUBJECT_REPLY       1
-#define SUBJECT_FORWARD     2
-#define SUBJECT_HIDDEN      3
-#define SUBJECT_BLOCKED     4
-
-/* ----------------------------------------------------- */
 /* 群組名單模式   Ptt                                    */
 /* ----------------------------------------------------- */
 #define FRIEND_OVERRIDE 0
@@ -462,7 +416,6 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 /* ----------------------------------------------------- */
 /* Constants                                             */
 /* ----------------------------------------------------- */
-#define DAY_SECONDS	    (86400)
 #define MONTH_SECONDS	    (DAY_SECONDS*30)
 #define MILLISECONDS	    (1000)  // milliseconds of one second
 
@@ -477,14 +430,7 @@ _Static_assert(USHM_SIZE <= (1 << FRIEND_ONLINE_SLOT_BITS),
 #define likely(x)       __builtin_expect(!!(x), 1)
 #define unlikely(x)     __builtin_expect(!!(x), 0)
 
-#ifndef MIN
-#define	MIN(a,b)	(((a)<(b))?(a):(b))
-#endif
-#ifndef MAX
-#define	MAX(a,b)	(((a)>(b))?(a):(b))
-#endif
 
-#define ARRAY_SIZE(x)	(sizeof(x) / sizeof(x[0]))
 
 /* Directories of the gem area of BN_NOTE whose files are the films of the
  * moving board, in order: the menus (N_SYSADBANNER of them, see menu.c),

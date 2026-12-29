@@ -1,8 +1,8 @@
 /*
- * bof_files.h - the files of a BBS in bof (Birds Of Feather): how bof keeps
+ * files.h - the files of a BBS in bof (Birds Of Feather): how bof keeps
  * things in the files of a classic PTT BBS (.DIR, boards/, the time
- * capsule), as primitives (bof/files/) with no actor or rules, for the
- * files backend (bof_fs.h, bof/fs/) and its cache in other backends.
+ * capsule), as primitives (site/adapter/files/) with no actor or rules, for the
+ * files backend (fs.h, site/adapter/fs/) and its cache in other backends.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
@@ -18,33 +18,13 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "bof.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* The types of comments in the files of posts: push, boo and arrow. */
-enum {
-    RECTYPE_GOOD,
-    RECTYPE_BAD,
-    RECTYPE_ARROW,
-
-    RECTYPE_SIZE,
-    RECTYPE_MAX     = RECTYPE_SIZE - 1,
-    RECTYPE_DEFAULT = RECTYPE_GOOD,
-};
-
-/* What bof_files_delete_content() returns. */
-#define DELETE_FILE_CONTENT_SUCCESS (0)
-#define DELETE_FILE_CONTENT_FAILED  (-1)
-#define DELETE_FILE_CONTENT_BACKUP_FAILED  (1)
-#define IS_DELETE_FILE_CONTENT_OK(x) ((x) != DELETE_FILE_CONTENT_FAILED)
-
-/* What bof_files_restore_content() returns. */
-#define RESTORE_FILE_CONTENT_SUCCESS   (0)
-#define RESTORE_FILE_CONTENT_FAILED    (-1)
-#define RESTORE_FILE_CONTENT_NOT_FOUND (1)
-
-/* The time capsule (bof/files/timecap.c): the revisions of edited files
+/* The time capsule (site/adapter/files/timecap.c): the revisions of edited files
  * and the archive of deleted ones. */
 int timecapsule_add_revision(const char *filename);
 int timecapsule_get_max_revision_number(const char *filename);
@@ -60,8 +40,16 @@ int timecapsule_get_archive_blobs(const char *filename, int idx, int nblobs,
                                   void *blobsptr, size_t szblob);
 
 
-/* Posts in the files of a board (bof/files/record.c). */
+/* Posts in the files of a board (site/adapter/files/record.c). */
 struct fileheader_t;
+
+/* bof_get_posts() and bof_get_post() as records in the encoding of the
+ * program (site/adapter/fs/listing.c): straight from .DIR if the backend lists
+ * from it, so that nothing is converted twice, else made of the posts.
+ * headers has room for req->limit. Returns how many (0: none). */
+int bof_files_get_posts(const bof_get_posts_t *req,
+                        struct fileheader_t *headers);
+int bof_files_get_post(const bof_get_post_t *req, struct fileheader_t *fh);
 
 /* Updates the record of the post named fhdr_name at position ent of
  * direct: modified (if not 0), title, owner and date (if not NULL or ""),
@@ -107,6 +95,12 @@ int bof_files_tombstone(const char *direct, int ent,
                         const struct fileheader_t *fh, const char *title,
                         const char *deleter);
 
+/* bof_files_tombstone() for the archive: the name of the post stays, as
+ * ".d<stamp>...", as sync-dir names those of deleted posts. */
+int bof_files_retire(const char *direct, int ent,
+                     const struct fileheader_t *fh, const char *title,
+                     const char *deleter);
+
 /* Removes the content of the post fh listed in direct, first appending the
  * reason and who deleted it (deleter from host), and archiving it under
  * backup_direct (if not NULL; then backup_path, if not NULL, gets where).
@@ -151,7 +145,7 @@ int bof_files_prune(const char *direct, uint16_t keep_modes, int keep_records,
                     void (*removed)(const struct fileheader_t *fh, void *ctx),
                     void *ctx, const char *deleter);
 
-/* The content of posts (bof/files/content.c). */
+/* The content of posts (site/adapter/files/content.c). */
 struct bof_post_version_t;
 
 /* The version of the first size bytes of the file open as fd. Returns 0,
@@ -190,38 +184,21 @@ int bof_files_rewrite_post(const char *path,
                            void *ctx, const char *tail, const char *rev_note,
                            int *matched);
 
-/* Writes the file of a new post at path from its body alone, as the
- * editor of the BBS writes posts: the header (bof_bbs_format_post_header()),
- * a blank line, the body, and the origin line after "--". Returns 0 or -1. */
+/* Writes what a hidden post shows at dest: the header lines of the post at
+ * src (if any), a blank line, and FN_HIDDEN_POST (or bof_str_hidden_body).
+ * Returns 0 or -1. */
+int bof_files_write_hidden(const char *src, const char *dest);
+
+/* Writes bof_format_post_text() at path. Returns 0 or -1. */
 int bof_files_write_post(const char *path, const char *author,
                          const char *nickname, const char *community,
                          const char *title, int64_t when, const char *body,
                          const char *from);
 
-/* Writes what a hidden post shows at dest: the header lines of the post at
- * src (if any), a blank line, and FN_HIDDEN_POST (or STR_HIDDEN_POST_BODY).
- * Returns 0 or -1. */
-int bof_files_write_hidden(const char *src, const char *dest);
-
-/* The site signature of a new post into buf: the origin line (if from)
- * and the line of its web address (if url), each ending with a newline;
- * "" if neither. Returns the length, or -1 if it does not fit. */
-int bof_bbs_format_site_sig(char *buf, size_t sz, const char *from,
-                            const char *url);
-
 /* Appends the site signature of a new post to its file at path, after
  * "--" (nothing if neither from nor url). Returns 0 or -1. */
 int bof_files_append_site_sig(const char *path, const char *from,
                               const char *url);
-
-/* Comments in the files of posts (bof/files/comment.c). */
-
-/* Formats the line of a comment of type (RECTYPE_*) by author saying
- * content (padded to width) followed by tail (e.g. where from and when),
- * as it is written into the file of the post. */
-void bof_files_format_comment(char *buf, size_t szbuf, int type,
-                              const char *author, int width,
-                              const char *content, const char *tail);
 
 #ifdef __cplusplus
 }

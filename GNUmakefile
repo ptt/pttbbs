@@ -2,7 +2,6 @@
 SRCROOT:=	.
 include pttbbs.mk
 
-# bof/server after bof, whose libraries it links in their UTF-8 variant.
 SUBDIRS:=	common bof site service util util/rotatelog mbbsd
 
 # Local services
@@ -24,12 +23,12 @@ all:
 build: $(SUBDIRS)
 
 bof: common
-mbbsd: common bof
-util: common bof
 site: common bof
 service: common bof site
+mbbsd: common bof
+util: common bof
 util/rotatelog: common
-service-private: common
+service-private: common bof site
 
 $(SUBDIRS):
 	@$(MAKE) -C $@ || { echo $@ >> $(FAILED); exit 1; }

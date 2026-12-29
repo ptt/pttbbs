@@ -1,6 +1,8 @@
 #ifndef INCLUDE_PERM_H
 #define INCLUDE_PERM_H
 
+#include "bof_const.h"
+
 #define MENU_UNREGONLY (-1)	    // 特殊值: 在 menu 裡表示未註冊完成
 				    // (但仍有 PERM_BASIC) 的帳號才看得到
 

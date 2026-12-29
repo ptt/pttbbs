@@ -103,8 +103,11 @@ main(int argc, char **argv)
             changed++;
             continue;
         }
-        bh.brdattr |= BRD_COMMENT_READONLY;
-        bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
+        bof_community_t c = { .bbs_attr = BRD_COMMENT_READONLY };
+        bof_edit_community_t ed = {
+            .bbs_board_id = bid, .community = &c, .set = BOF_COMMUNITY_ATTR,
+            .bbs_attr_mask = BRD_COMMENT_READONLY,
+        };
         if (bof_edit_community(NULL, &ed) == BOF_OK) {
             changed++;
         } else {

@@ -7,14 +7,14 @@
  *
  * New posts of open boards are noted in ALLPOST (a record, which shows
  * the original) and copied into the other boards that collect them
- * (ALLHIDPOST, NEWIDPOST, and UnAnonymous for anonymous posts), with the
+ * (NEWIDPOST, and UnAnonymous for anonymous posts), with the
  * same file name and the
  * origin board at the end of the title. Lemmy and Reddit show such
  * listings (r/all) without copies, so these are PTT's; a crosspost by a
  * user (Reddit's crosspost_parent) is a new post and not handled here.
  */
 
-#include "../bof_int.h"
+#include "../files_int.h"
 #include "fs.h"
 
 bof_error_t
@@ -22,7 +22,8 @@ bof_fs_bbs_remove_crosspost(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                             const bof_bbs_remove_crosspost_t *req,
                             bof_post_result_t *out)
 {
-    const fileheader_t *fh = req->bbs_header;
+    fileheader_t rec;
+    const fileheader_t *fh = record_of(req->bbs_header, &rec);
     const char *deleter = actor ? actor->name : NULL;
     fileheader_t found;
     char path[PATHLEN];

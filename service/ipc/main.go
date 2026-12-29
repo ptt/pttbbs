@@ -8,80 +8,14 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"syscall"
 
 	"bof-site/cbbs"
 	"pttbbs/ipc/daemon"
+	"bof/lib/svcmain"
 )
-
-type verboseValue int
-
-func (v *verboseValue) String() string {
-	return fmt.Sprintf("%d", int(*v))
-}
-
-func (v *verboseValue) Set(s string) error {
-	if s == "true" {
-		*v++
-		return nil
-	}
-	if s == "false" {
-		return nil
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		*v = verboseValue(n)
-		return nil
-	}
-	count := 0
-	for _, r := range s {
-		if r == 'v' || r == 'V' {
-			count++
-		} else {
-			return fmt.Errorf("invalid verbose value: %s", s)
-		}
-	}
-	if count > 0 {
-		*v += verboseValue(count)
-		return nil
-	}
-	return nil
-}
-
-func (v *verboseValue) IsBoolFlag() bool {
-	return true
-}
-
-func forkDaemon(cliArgs []string) error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for _, arg := range cliArgs {
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	return cmd.Start()
-}
 
 func raiseFDLimit(target uint64) {
 	if target <= 0 {
@@ -134,10 +68,10 @@ func getCurrentFDLimit() uint64 {
 func main() {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 
-	var verbose verboseValue
+	var verbose svcmain.Verbose
 
 	logPath := flag.String("log", "", "Path to log file (default: $BBSHOME/log/ipc.svc.log)")
 	debugMode := flag.Bool("D", false, "Enable debug mode (log directly to stdout)")
@@ -165,7 +99,7 @@ func main() {
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(cliArgs); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{Args: cliArgs}); err != nil {
 			fmt.Fprintf(os.Stderr, "[ipc.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -184,13 +118,11 @@ func main() {
 	runtime.GOMAXPROCS(procs)
 
 	if !*debugMode {
-		_ = os.MkdirAll(filepath.Dir(*logPath), 0755)
-		f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		f, err := svcmain.OpenLog(*logPath)
 		if err != nil {
 			log.Fatalf("[ipc.svc] Failed to open log file %s: %v", *logPath, err)
 		}
 		defer f.Close()
-		log.SetOutput(f)
 	}
 
 	if *nofileLimit > 0 {
@@ -203,7 +135,7 @@ func main() {
 
 	_ = os.MkdirAll(filepath.Dir(socketPath), 0755)
 
-	svc, err := daemon.NewService(socketPath, daemon.WithVerbose(int(verbose)))
+	svc, err := daemon.NewService(socketPath, daemon.WithBBSHome(bbsHome), daemon.WithVerbose(int(verbose)))
 	if err != nil {
 		log.Fatalf("[ipc.svc] Failed to create IPC Service: %v", err)
 	}
@@ -212,9 +144,7 @@ func main() {
 		log.Fatalf("[ipc.svc] Failed to start IPC Service: %v", err)
 	}
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	sig := <-sigChan
+	sig := svcmain.WaitSignal()
 	log.Printf("[ipc.svc] Received signal %v, shutting down...", sig)
 
 	svc.Stop()

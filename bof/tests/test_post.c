@@ -7,10 +7,20 @@
 
 #include "bbs.h"
 #include "bof_test.h"
+#include "records.h"
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+
+// A record whose action has a text to look for.
+static bof_modlog_t *
+modlog_record(bof_modlog_t *m, const char *action)
+{
+    bof_modlog_init(m, BOF_MODLOG_REMOVE_POST);
+    strlcpy(m->action, action, sizeof(m->action));
+    return m;
+}
 
 void rdmk_set_socket(const char *path);  // bof_int.h
 
@@ -24,35 +34,34 @@ static void
 make_post(const char *filename, const char *owner, const char *title,
           int filemode)
 {
-    fileheader_t fh;
+    bof_post_t fh;
     char path[PATHLEN];
     FILE *fp;
 
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, filename, sizeof(fh.filename));
-    strlcpy(fh.owner, owner, sizeof(fh.owner));
-    strlcpy(fh.title, title, sizeof(fh.title));
-    strlcpy(fh.date, " 1/01", sizeof(fh.date));
-    fh.filemode = filemode;
+    strlcpy(fh.bbs_post_file, filename, sizeof(fh.bbs_post_file));
+    strlcpy(fh.creator_name, owner, sizeof(fh.creator_name));
+    strlcpy(fh.name, title, sizeof(fh.name));
+    strlcpy(fh.bbs_date, " 1/01", sizeof(fh.bbs_date));
+    fh.bbs_modes = filemode;
     snprintf(path, sizeof(path), BDIR "/%s", filename);
     fp = fopen(path, "w");
     fprintf(fp, "the content of %s\n", filename);
     fclose(fp);
     fp = fopen(DIRPATH, "a");
-    fwrite(&fh, sizeof(fh), 1, fp);
+    write_records(fp, &fh, 1);
     fclose(fp);
 }
 
 static int
-read_dir(fileheader_t *recs, int max)
+read_dir(bof_post_t *recs, int max)
 {
     FILE *fp = fopen(DIRPATH, "r");
     int n;
 
     if (!fp)
         return 0;
-    n = fread(recs, sizeof(fileheader_t), max, fp);
-    fileheader_storage_to_mem(recs, n);
+    n = read_records(fp, recs, max);
     fclose(fp);
     return n;
 }
@@ -89,10 +98,11 @@ setup(void)
     make_post("M.1700000001.A.001", "alice", "first", 0);
     make_post("M.1700000002.A.002", "bob", "second", 0);
     make_post("M.1700000003.A.003", "carol", "third", 0);
+    make_post("M.1700000004.A.004", "dave", "fourth", 0);
 }
 
 static bof_post_ref_t
-ref(fileheader_t *recs, int index)
+ref(bof_post_t *recs, int index)
 {
     bof_post_ref_t r = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_index = index,
@@ -104,7 +114,7 @@ ref(fileheader_t *recs, int index)
 static void
 test_delete_post(void)
 {
-    fileheader_t recs[8];
+    bof_post_t recs[8];
     bof_actor_t alice = { .name = "alice", .from = "127.0.0.1" };
     bof_post_result_t res;
 
@@ -128,10 +138,10 @@ test_delete_post(void)
         EXPECT(strstr(buf, "Deleted by: alice (127.0.0.1)") != NULL);
     }
     EXPECT_INT(read_dir(recs, 8), 3);
-    EXPECT_STR(recs[0].filename, "M.1700000002.A.002");
+    EXPECT_STR(recs[0].bbs_post_file, "M.1700000002.A.002");
 
     // A stale position: the record there is another post.
-    fileheader_t stale = recs[1];
+    bof_post_t stale = recs[1];
     bof_post_ref_t r = ref(recs, 1);
     r.bbs_header = &stale;
     bof_delete_post_t again = { .post = r, .deleted = 1 };
@@ -146,7 +156,7 @@ test_delete_post(void)
 static void
 test_remove_post(void)
 {
-    fileheader_t recs[8];
+    bof_post_t recs[8];
     bof_actor_t mod = { .name = "sysop", .from = "127.0.0.1" };
     bof_post_result_t res;
 
@@ -159,9 +169,9 @@ test_remove_post(void)
     EXPECT_OK(bof_remove_post(&mod, &req, &res));
     EXPECT_INT(res.bbs_record_kept, 1);
     EXPECT_INT(read_dir(recs, 8), 3);
-    EXPECT(strncmp(recs[0].filename, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
-    EXPECT_STR(recs[0].owner, "-");
-    EXPECT_STR(recs[0].title, STR_SAFEREMOVE_TITLE " <bob>");
+    EXPECT(strncmp(recs[0].bbs_post_file, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
+    EXPECT_STR(recs[0].creator_name, "-");
+    EXPECT_STR(recs[0].name, STR_SAFEREMOVE_TITLE " <bob>");
     EXPECT(!exists(BDIR "/M.1700000002.A.002"));
     EXPECT(res.bbs_archived_path[0] && exists(res.bbs_archived_path));
 
@@ -172,21 +182,21 @@ test_remove_post(void)
     };
     EXPECT_OK(bof_remove_post(&mod, &titled, &res));
     EXPECT_INT(read_dir(recs, 8), 3);
-    EXPECT_STR(recs[1].title, "custom");
+    EXPECT_STR(recs[1].name, "custom");
 
-    // An anonymous post says it was removed, not deleted.
-    bof_remove_post_t anon = {
+    // Without a reason: only that it was removed, and whose it was.
+    bof_remove_post_t plain = {
         .post = ref(recs, 3), .removed = 1, .bbs_keep_record = 1,
     };
-    EXPECT_OK(bof_remove_post(&mod, &anon, &res));
+    EXPECT_OK(bof_remove_post(&mod, &plain, &res));
     EXPECT_INT(read_dir(recs, 8), 3);
-    EXPECT_STR(recs[2].title, STR_SAFEREMOVE_TITLE);
+    EXPECT_STR(recs[2].name, STR_SAFEREMOVE_TITLE " <dave>");
 }
 
 static void
 test_edit_post(void)
 {
-    fileheader_t recs[8], updated;
+    bof_post_t recs[8], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
     int32_t money = 0;
@@ -201,66 +211,79 @@ test_edit_post(void)
         .bbs_money = &money,
     };
     EXPECT_OK(bof_edit_post(&me, &req, &res));
-    EXPECT_STR(updated.title, "edited");
-    EXPECT_STR(updated.owner, "frank");   // the author stays
-    EXPECT_INT(updated.modified, 1700000099);
+    EXPECT_STR(updated.name, "edited");
+    EXPECT_STR(updated.creator_name, "frank");   // the author stays
+    EXPECT_INT(updated.updated_at, 1700000099);
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_STR(recs[3].title, "edited");
-    EXPECT_STR(recs[3].date, " 1/01");   // unchanged
+    EXPECT_STR(recs[3].name, "edited");
+    EXPECT_STR(recs[3].bbs_date, " 1/01");   // unchanged
 
     // Marks: set and clear filemode bits.
     bof_bbs_set_post_modes_t mark = {
         .post = ref(recs, 4), .enable = FILE_MARKED | FILE_SOLVED,
     };
     EXPECT_OK(bof_bbs_set_post_modes(&me, &mark, &res));
-    EXPECT_INT(updated.filemode, FILE_MARKED | FILE_SOLVED);
+    EXPECT_INT(updated.bbs_modes, FILE_MARKED | FILE_SOLVED);
     bof_bbs_set_post_modes_t unmark = {
         .post = ref(recs, 4), .disable = FILE_SOLVED,
     };
     EXPECT_OK(bof_bbs_set_post_modes(&me, &unmark, &res));
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_INT(recs[3].filemode, FILE_MARKED);
+    EXPECT_INT(recs[3].bbs_modes, FILE_MARKED);
     bof_bbs_set_post_modes_t none = { .post = ref(recs, 4) };
     EXPECT_INT(bof_bbs_set_post_modes(&me, &none, &res),
                BOF_ERR_INVALID_BODY_FIELD);
 
     // A stale record.
-    fileheader_t other = recs[0];
+    bof_post_t other = recs[0];
     bof_post_ref_t r = ref(recs, 4);
     r.bbs_header = &other;
     bof_edit_post_t stale = { .post = r, .name = "x" };
     EXPECT_INT(bof_edit_post(&me, &stale, &res), BOF_ERR_COULDNT_FIND_POST);
 
     // The whole counts are kept, past MAX_DISPLAY_SCORE (the list caps it).
+    fileheader_t changed;
     EXPECT_INT(bof_files_modify_record(DIRPATH, 4, "M.1700000005.A.005", 0,
                                        NULL, NULL, NULL, MAX_DISPLAY_SCORE + 7,
-                                       2, NULL, 0, 0, &updated), 0);
-    EXPECT_INT(updated.upvote, MAX_DISPLAY_SCORE + 7);
-    EXPECT_INT(updated.downvote, 2);
-    EXPECT_INT(FHDR_SCORE(&updated), MAX_DISPLAY_SCORE + 5);
+                                       2, NULL, 0, 0, &changed), 0);
+    EXPECT_INT(changed.upvote, MAX_DISPLAY_SCORE + 7);
+    EXPECT_INT(changed.downvote, 2);
+    EXPECT_INT(FHDR_SCORE(&changed), MAX_DISPLAY_SCORE + 5);
     // ... each within its int16_t.
     EXPECT_INT(bof_files_modify_record(DIRPATH, 4, "M.1700000005.A.005", 0,
                                        NULL, NULL, NULL, 100000, 0,
-                                       NULL, 0, 0, &updated), 0);
-    EXPECT_INT(updated.upvote, INT16_MAX);
+                                       NULL, 0, 0, &changed), 0);
+    EXPECT_INT(changed.upvote, INT16_MAX);
     EXPECT_INT(bof_files_modify_record(DIRPATH, 4, "M.1700000005.A.005", 0,
                                        NULL, NULL, NULL,
                                        MAX_DISPLAY_SCORE + 2 - INT16_MAX, 0,
-                                       NULL, 0, 0, &updated), 0);
-    EXPECT_INT(FHDR_SCORE(&updated), MAX_DISPLAY_SCORE);
+                                       NULL, 0, 0, &changed), 0);
+    EXPECT_INT(FHDR_SCORE(&changed), MAX_DISPLAY_SCORE);
 }
 
 static char *slurp(const char *path, char *buf, size_t sz);
 static void spit(const char *path, const char *text);
 
-#define HIDDEN_BODY STR_HIDDEN_POST_BODY "\n"
+// A line that a text of bof_strings.h makes, after before.
+static const char *
+text_line(const char *before, const char *text)
+{
+    static char buf[4][512];
+    static int i;
+    char *p = buf[i++ % 4];
+
+    snprintf(p, sizeof(buf[0]), "%s%s\n", before, text);
+    return p;
+}
+
+#define HIDDEN_BODY text_line("", bof_str_hidden_body)
 
 // The posts of test_hide_kept().
 static int
-select_161_to_163(const fileheader_t *fh, int index GCC_UNUSED,
+select_161_to_163(const bof_post_t *fh, int index GCC_UNUSED,
                   void *ctx GCC_UNUSED)
 {
-    return strncmp(fh->filename + 2, "170000016", 9) == 0;
+    return strncmp(fh->bbs_post_file + 2, "170000016", 9) == 0;
 }
 
 // Hiding keeps the content as a revision, also of a post without a file;
@@ -268,7 +291,7 @@ select_161_to_163(const fileheader_t *fh, int index GCC_UNUSED,
 static void
 test_hide_kept(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
     char buf[512], rev[PATHLEN];
@@ -285,12 +308,12 @@ test_hide_kept(void)
 
     bof_bbs_hide_post_t hide = { .post = ref(recs, n - 2), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
-    EXPECT_STR(updated.filename, "M.1700000161.A.161");
-    EXPECT(updated.filemode & FILE_HIDE);
+    EXPECT_STR(updated.bbs_post_file, "M.1700000161.A.161");
+    EXPECT(updated.bbs_modes & FILE_HIDE);
     // The header stays.
     EXPECT_STR(slurp(BDIR "/M.1700000161.A.161", buf, sizeof(buf)),
-               STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
-               "title: locked\n\n" HIDDEN_BODY);
+               text_line(STR_AUTHOR1 " pat (P) " STR_POST1 " " BOARD "\n"
+                         "title: locked\n\n", bof_str_hidden_body));
     EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000161.A.161"), 1);
     EXPECT(timecapsule_get_by_revision(BDIR "/M.1700000161.A.161", 1, rev,
                                        sizeof(rev)));
@@ -321,7 +344,7 @@ test_hide_kept(void)
     // Shown again: the content comes back from the time capsule.
     bof_bbs_hide_post_t show = { .post = ref(recs, n - 2), .hidden = 0 };
     EXPECT_OK(bof_bbs_hide_post(&me, &show, &res));
-    EXPECT(!(updated.filemode & FILE_HIDE));
+    EXPECT(!(updated.bbs_modes & FILE_HIDE));
     EXPECT(strstr(slurp(BDIR "/M.1700000161.A.161", buf, sizeof(buf)),
                   "secret") != NULL);
     EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000161.A.161"), 0);
@@ -330,7 +353,7 @@ test_hide_kept(void)
 static void
 test_hide_feature_score(void)
 {
-    fileheader_t recs[8], updated;
+    bof_post_t recs[8], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
     char buf[256];
@@ -340,14 +363,14 @@ test_hide_feature_score(void)
     // content is kept as a revision, leaving the placeholder.
     bof_bbs_hide_post_t hide = { .post = ref(recs, 4), .hidden = 1 };
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
-    EXPECT_STR(updated.filename, "M.1700000005.A.005");
-    EXPECT(updated.filemode & FILE_HIDE);
+    EXPECT_STR(updated.bbs_post_file, "M.1700000005.A.005");
+    EXPECT(updated.bbs_modes & FILE_HIDE);
     EXPECT(bof_bbs_post_hidden(&updated));
     EXPECT(!exists(BDIR "/X.1700000005.A.005"));
     EXPECT_STR(slurp(BDIR "/M.1700000005.A.005", buf, sizeof(buf)), HIDDEN_BODY);
     // A session still holding the record from before cannot comment: the
     // list is read again.
-    fileheader_t stale = recs[3];
+    bof_post_t stale = recs[3];
     bof_post_ref_t stale_ref = ref(recs, 4);
     stale_ref.bbs_header = &stale;
     bof_comment_response_t cres = { 0 };
@@ -355,8 +378,8 @@ test_hide_feature_score(void)
     EXPECT_INT(bof_create_comment(&me, &late, &cres), BOF_ERR_LOCKED);
     EXPECT_STR(slurp(BDIR "/M.1700000005.A.005", buf, sizeof(buf)), HIDDEN_BODY);
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
-    EXPECT(recs[3].filemode & FILE_HIDE);
+    EXPECT_STR(recs[3].bbs_post_file, "M.1700000005.A.005");
+    EXPECT(recs[3].bbs_modes & FILE_HIDE);
     // Hiding again does nothing.
     hide.post = ref(recs, 4);
     EXPECT_OK(bof_bbs_hide_post(&me, &hide, &res));
@@ -368,40 +391,40 @@ test_hide_feature_score(void)
                "the content of M.1700000005.A.005\n");
     EXPECT_INT(timecapsule_get_max_revision_number(BDIR "/M.1700000005.A.005"), 0);
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_STR(recs[3].filename, "M.1700000005.A.005");
-    EXPECT(!(recs[3].filemode & FILE_HIDE));
+    EXPECT_STR(recs[3].bbs_post_file, "M.1700000005.A.005");
+    EXPECT(!(recs[3].bbs_modes & FILE_HIDE));
 
     // Feature (pin): pinned and marked; unpinning keeps the mark.
     bof_feature_post_t pin = { .post = ref(recs, 4), .featured = 1 };
     EXPECT_OK(bof_feature_post(&me, &pin, &res));
-    EXPECT(updated.filemode & FILE_BOTTOM);
-    EXPECT(updated.filemode & FILE_MARKED);
+    EXPECT(updated.bbs_modes & FILE_BOTTOM);
+    EXPECT(updated.bbs_modes & FILE_MARKED);
     bof_feature_post_t unpin = { .post = ref(recs, 4), .featured = 0 };
     EXPECT_OK(bof_feature_post(&me, &unpin, &res));
-    EXPECT(!(updated.filemode & FILE_BOTTOM));
-    EXPECT(updated.filemode & FILE_MARKED);
+    EXPECT(!(updated.bbs_modes & FILE_BOTTOM));
+    EXPECT(updated.bbs_modes & FILE_MARKED);
 
     // The score goes back to 0.
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT(FHDR_SCORE(&recs[3]) != 0);   // MAX_DISPLAY_SCORE from test_edit_post
+    EXPECT(bof_post_score(&recs[3]) != 0);   // MAX_DISPLAY_SCORE from test_edit_post
     bof_bbs_reset_post_score_t reset = { .post = ref(recs, 4) };
     EXPECT_OK(bof_bbs_reset_post_score(&me, &reset, &res));
-    EXPECT_INT(updated.upvote, 0);
-    EXPECT_INT(updated.downvote, 0);
+    EXPECT_INT(updated.upvotes, 0);
+    EXPECT_INT(updated.downvotes, 0);
     EXPECT_INT(read_dir(recs, 8), 4);
-    EXPECT_INT(recs[3].upvote, 0);
-    EXPECT_INT(recs[3].downvote, 0);
+    EXPECT_INT(recs[3].upvotes, 0);
+    EXPECT_INT(recs[3].downvotes, 0);
 }
 
 static int
-select_titles_starting_with_p(const fileheader_t *fh, int index GCC_UNUSED,
+select_titles_starting_with_p(const bof_post_t *fh, int index GCC_UNUSED,
                               void *ctx GCC_UNUSED)
 {
-    return fh->title[0] == 'p';
+    return fh->name[0] == 'p';
 }
 
 static void
-count_removed(const fileheader_t *fh GCC_UNUSED, void *ctx)
+count_removed(const bof_post_t *fh GCC_UNUSED, void *ctx)
 {
     (*(int *)ctx)++;
 }
@@ -409,7 +432,7 @@ count_removed(const fileheader_t *fh GCC_UNUSED, void *ctx)
 static void
 test_prune(void)
 {
-    fileheader_t recs[16];
+    bof_post_t recs[16];
     int removed = 0;
 
     EXPECT_INT(read_dir(recs, 16), 4);
@@ -420,29 +443,29 @@ test_prune(void)
     EXPECT_INT(read_dir(recs, 16), 8);
 
     // Tombstones in place: the marked one is kept.
-    EXPECT_INT(bof_files_prune(DIRPATH, FILE_MARKED, 1, 0,
+    EXPECT_INT(bof_fs_prune(DIRPATH, FILE_MARKED, 1, 0,
                                select_titles_starting_with_p, count_removed,
                                &removed, "sysop"), 2);
     EXPECT_INT(removed, 2);
     EXPECT_INT(read_dir(recs, 16), 8);
-    EXPECT(strncmp(recs[4].filename, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
-    EXPECT_STR(recs[5].filename, "M.1700000007.A.007");
-    EXPECT(strncmp(recs[6].filename, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
+    EXPECT(strncmp(recs[4].bbs_post_file, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
+    EXPECT_STR(recs[5].bbs_post_file, "M.1700000007.A.007");
+    EXPECT(strncmp(recs[6].bbs_post_file, FN_SAFEDEL, strlen(FN_SAFEDEL)) == 0);
 
     // Dropping records: the list is rewritten, the files go.
     make_post("M.1700000010.A.010", "u", "prune three", 0);
-    EXPECT_INT(bof_files_prune(DIRPATH, FILE_MARKED, 0, 1,
+    EXPECT_INT(bof_fs_prune(DIRPATH, FILE_MARKED, 0, 1,
                                select_titles_starting_with_p, NULL, NULL,
                                "sysop"), 1);
     EXPECT(!exists(BDIR "/M.1700000010.A.010"));
     EXPECT_INT(read_dir(recs, 16), 8);
-    EXPECT_STR(recs[7].filename, "M.1700000009.A.009");
+    EXPECT_STR(recs[7].bbs_post_file, "M.1700000009.A.009");
 }
 
 static void
 test_create_post_and_comment(void)
 {
-    fileheader_t recs[16], fh, updated;
+    bof_post_t recs[16], fh, updated;
     bof_actor_t me = { .name = "henry" };
     bof_post_response_t pres = { .bbs_header = &updated };
     bof_comment_response_t cres = { .bbs_header = &updated };
@@ -452,9 +475,9 @@ test_create_post_and_comment(void)
     // CreatePost lists a file the editor wrote.
     n = read_dir(recs, 16);
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, "M.1700000011.A.011", sizeof(fh.filename));
-    strlcpy(fh.owner, "henry", sizeof(fh.owner));
-    strlcpy(fh.title, "new post", sizeof(fh.title));
+    strlcpy(fh.bbs_post_file, "M.1700000011.A.011", sizeof(fh.bbs_post_file));
+    strlcpy(fh.creator_name, "henry", sizeof(fh.creator_name));
+    strlcpy(fh.name, "new post", sizeof(fh.name));
     fp = fopen(BDIR "/M.1700000011.A.011", "w");
     fputs("body\n", fp);
     fclose(fp);
@@ -463,7 +486,7 @@ test_create_post_and_comment(void)
     };
     EXPECT_OK(bof_create_post(&me, &post, &pres));
     EXPECT_INT(read_dir(recs, 16), n + 1);
-    EXPECT_STR(recs[n].title, "new post");
+    EXPECT_STR(recs[n].name, "new post");
 
     // A push appends its line and votes up; a boo votes down.
     bof_create_comment_t push = {
@@ -471,18 +494,18 @@ test_create_post_and_comment(void)
         .bbs_lock = 1,
     };
     EXPECT_OK(bof_create_comment(&me, &push, &cres));
-    EXPECT_INT(updated.upvote, 1);
-    EXPECT(updated.modified != 0);
+    EXPECT_INT(updated.upvotes, 1);
+    EXPECT(updated.updated_at != 0);
     EXPECT_INT(cres.bbs_file_size, strlen("body\npush line\n"));
     EXPECT_INT(read_dir(recs, 16), n + 1);
-    EXPECT_INT(recs[n].upvote, 1);
+    EXPECT_INT(recs[n].upvotes, 1);
     bof_create_comment_t boo = {
         .post = ref(recs, n + 1), .content = "boo line\n", .bbs_vote = -1,
     };
     EXPECT_OK(bof_create_comment(&me, &boo, &cres));
-    EXPECT_INT(updated.upvote, 1);
-    EXPECT_INT(updated.downvote, 1);
-    EXPECT_INT(FHDR_SCORE(&updated), 0);
+    EXPECT_INT(updated.upvotes, 1);
+    EXPECT_INT(updated.downvotes, 1);
+    EXPECT_INT(bof_post_score(&updated), 0);
 
     // A post without its file.
     unlink(BDIR "/M.1700000011.A.011");
@@ -495,22 +518,22 @@ test_create_post_and_comment(void)
 static void
 test_remove_comment(void)
 {
-    fileheader_t fh, kept;
+    bof_post_t fh, kept;
     bof_actor_t mod = { .name = "boss" };
     bof_comment_response_t cres = { .bbs_header = &kept };
     char push[ANSILINELEN], boo[ANSILINELEN], buf[4096];
     FILE *fp;
 
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, "M.1700000021.A.021", sizeof(fh.filename));
-    bof_files_format_comment(push, sizeof(push), RECTYPE_GOOD, "ivan", 20,
+    strlcpy(fh.bbs_post_file, "M.1700000021.A.021", sizeof(fh.bbs_post_file));
+    bof_format_comment_line(push, sizeof(push), RECTYPE_GOOD, "ivan", 20,
                              "nice", " 01/01 00:00");
-    bof_files_format_comment(boo, sizeof(boo), RECTYPE_BAD, "judy", 20,
+    bof_format_comment_line(boo, sizeof(boo), RECTYPE_BAD, "judy", 20,
                              "bad", " 01/01 00:01");
     fp = fopen(BDIR "/M.1700000021.A.021", "w");
     char stored[1024];
     snprintf(stored, sizeof(stored), "body\n%s%s", push, boo);
-    fputs(mb_to_storage(stored, stored, sizeof(stored)), fp);
+    fputs(UTF8_TO_STORAGE(stored, stored, sizeof(stored)), fp);
     fclose(fp);
 
     bof_remove_comment_t rm = {
@@ -520,7 +543,7 @@ test_remove_comment(void)
         .reason = "spam",
     };
     EXPECT_OK(bof_remove_comment(&mod, &rm, &cres));
-    EXPECT_STR(kept.filename, fh.filename);
+    EXPECT_STR(kept.bbs_post_file, fh.bbs_post_file);
     slurp(BDIR "/M.1700000021.A.021", buf, sizeof(buf));
     EXPECT_INT(cres.bbs_file_size, dashs(BDIR "/M.1700000021.A.021"));
     EXPECT(strstr(buf, push) != NULL);
@@ -545,7 +568,7 @@ test_remove_comment(void)
     rm.removed = 1;
     rm.bbs_floor = 0;
 
-    strlcpy(fh.filename, "M.1700000022.A.022", sizeof(fh.filename));
+    strlcpy(fh.bbs_post_file, "M.1700000022.A.022", sizeof(fh.bbs_post_file));
     EXPECT_INT(bof_remove_comment(&mod, &rm, NULL), BOF_ERR_COULDNT_FIND_POST);
 }
 
@@ -558,7 +581,7 @@ slurp(const char *path, char *buf, size_t sz)
     if (fp) {
         n = fread(buf, 1, sz - 1, fp);
         buf[n] = 0;
-        n = strlen(storage_to_mb(buf, buf, sz));
+        n = strlen(STORAGE_TO_UTF8(buf, buf, sz));
         fclose(fp);
     }
     buf[n] = '\0';
@@ -570,7 +593,7 @@ spit(const char *path, const char *text)
 {
     FILE *fp = fopen(path, "w");
     char stored[8192];
-    fputs(mb_to_storage(text, stored, sizeof(stored)), fp);
+    fputs(UTF8_TO_STORAGE(text, stored, sizeof(stored)), fp);
     fclose(fp);
 }
 
@@ -608,7 +631,7 @@ test_replace_post_other_fs(void)
 static void
 test_edit_post_body(void)
 {
-    fileheader_t recs[32], updated;
+    bof_post_t recs[32], updated;
     bof_actor_t me = { .name = "kate" };
     bof_post_response_t res = { .bbs_header = &updated };
     bof_post_version_t ver, ver2;
@@ -642,8 +665,8 @@ test_edit_post_body(void)
     EXPECT(!exists("edit.tmp"));
     EXPECT_STR(slurp(BDIR "/M.1700000031.A.031", buf, sizeof(buf)),
                "new body\na comment\n");
-    EXPECT_STR(updated.title, "body, edited");
-    EXPECT(updated.modified != 0);
+    EXPECT_STR(updated.name, "body, edited");
+    EXPECT(updated.updated_at != 0);
     // The old content is in the time capsule, with when it was made.
     EXPECT_INT(timecapsule_get_max_revision_number(
                    BDIR "/M.1700000031.A.031"), 1);
@@ -697,12 +720,12 @@ test_edit_post_body(void)
 static void
 test_mask_post(void)
 {
-    fileheader_t fh;
+    bof_post_t fh;
     bof_actor_t mod = { .name = "boss" };
     char buf[4096];
 
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.filename, "M.1700000041.A.041", sizeof(fh.filename));
+    strlcpy(fh.bbs_post_file, "M.1700000041.A.041", sizeof(fh.bbs_post_file));
     spit(BDIR "/M.1700000041.A.041",
          "fine line\nsome \033[1mba\033[md\033[m word\nanother fine\n");
     bof_bbs_mask_post_t req = {
@@ -711,9 +734,10 @@ test_mask_post(void)
     };
     EXPECT_OK(bof_bbs_mask_post(&mod, &req, NULL));
     slurp(BDIR "/M.1700000041.A.041", buf, sizeof(buf));
-    EXPECT(strncmp(buf, "fine line\n" STR_POST_MARK STR_MASKED_LINE
-                   "\nanother fine\n", strlen("fine line\n" STR_POST_MARK
-                   STR_MASKED_LINE "\nanother fine\n")) == 0);
+    const char *want = text_line("fine line\n" STR_POST_MARK,
+                                 bof_str_masked_line);
+    EXPECT(strncmp(buf, want, strlen(want)) == 0);
+    EXPECT(strncmp(buf + strlen(want), "another fine\n", 13) == 0);
     EXPECT(strstr(buf, "boss") != NULL && strstr(buf, "rude") != NULL);
     EXPECT(strstr(buf, "bad") == NULL);
     EXPECT_INT(timecapsule_get_max_revision_number(
@@ -729,7 +753,7 @@ test_mask_post(void)
 static void
 test_crosspost(void)
 {
-    fileheader_t recs[64], copy;
+    bof_post_t recs[64], copy;
     bof_actor_t sysop = { .name = "police" };
     bof_post_result_t res;
     char origin[IDLEN + 1];
@@ -739,10 +763,10 @@ test_crosspost(void)
     EXPECT(!bof_bbs_is_aggregate(BOARD));
 
     memset(&copy, 0, sizeof(copy));
-    strlcpy(copy.title, "[news] something(" BOARD ")", sizeof(copy.title));
+    strlcpy(copy.name, "[news] something(" BOARD ")", sizeof(copy.name));
     EXPECT(bof_bbs_crosspost_origin(&copy, origin, sizeof(origin)));
     EXPECT_STR(origin, BOARD);
-    strlcpy(copy.title, "no board here", sizeof(copy.title));
+    strlcpy(copy.name, "no board here", sizeof(copy.name));
     EXPECT(!bof_bbs_crosspost_origin(&copy, origin, sizeof(origin)));
 
     // The original of a copy is removed from its board.
@@ -771,15 +795,15 @@ test_crosspost(void)
 }
 
 static int
-select_owner(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+select_owner(const bof_post_t *fh, int index GCC_UNUSED, void *ctx)
 {
-    return strcmp(fh->owner, (const char *)ctx) == 0;
+    return strcmp(fh->creator_name, (const char *)ctx) == 0;
 }
 
 static void
 test_remove_posts(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t mod = { .name = "boss" };
     int n, count;
 
@@ -809,7 +833,7 @@ test_remove_posts(void)
 static void
 test_quiet_edit_and_purge(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64], updated;
     bof_actor_t me = { .name = "quinn" }, sys = { .name = "system" };
     bof_post_response_t res = { .bbs_header = &updated };
     bof_post_version_t ver;
@@ -857,7 +881,7 @@ test_quiet_edit_and_purge(void)
 static void
 test_modlog_with_actions(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64], updated;
     bof_actor_t mod = { .name = "boss", .from = "here", .bbs_role = "BM" };
     bof_post_response_t res = { .bbs_header = &updated };
     bof_modlog_t log;
@@ -866,7 +890,7 @@ test_modlog_with_actions(void)
 
     make_post("M.1700000071.A.071", "pat", "to hide", 0);
     n = read_dir(recs, 64);
-    bof_modlog_add_post(bof_modlog_init(&log, "hide"), &recs[n - 1]);
+    bof_modlog_add_post(modlog_record(&log, "hide"), &recs[n - 1]);
     log.reason_audit_only = 1;
     bof_bbs_hide_post_t hide = {
         .post = ref(recs, n), .hidden = 1, .reason = "flame",
@@ -882,7 +906,7 @@ test_modlog_with_actions(void)
 
     // Not recorded when it fails.
     hide.post.bbs_index = n + 10;
-    bof_modlog_init(&log, "never");
+    modlog_record(&log, "never");
     EXPECT(bof_bbs_hide_post(&mod, &hide, &res) != BOF_OK);
     EXPECT(strstr(slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf)), "never") ==
            NULL);
@@ -890,7 +914,7 @@ test_modlog_with_actions(void)
     // Resetting the score notes it in the post too.
     make_post("M.1700000072.A.072", "pat", "scored", 0);
     n = read_dir(recs, 64);
-    bof_modlog_init(&log, "reset");
+    modlog_record(&log, "reset");
     bof_bbs_reset_post_score_t reset = {
         .post = ref(recs, n), .reason = "votes bought", .bbs_modlog = &log,
     };
@@ -904,7 +928,7 @@ test_modlog_with_actions(void)
 static void
 test_get_posts(void)
 {
-    fileheader_t recs[64], got[8];
+    bof_post_t recs[64], got[8];
     int n;
 
     n = read_dir(recs, 64);
@@ -918,10 +942,23 @@ test_get_posts(void)
     EXPECT_OK(bof_get_posts(&req, &res));
     EXPECT_INT(res.bbs_total, n);
     EXPECT_INT(res.count, 3);
-    EXPECT_STR(got[0].filename, recs[n - 2].filename);
-    EXPECT_STR(got[1].filename, recs[n - 1].filename);
-    EXPECT_STR(got[2].filename, recs[0].filename);
-    EXPECT(got[2].filemode & FILE_BOTTOM);
+    EXPECT_STR(got[0].bbs_post_file, recs[n - 2].bbs_post_file);
+    EXPECT_STR(got[1].bbs_post_file, recs[n - 1].bbs_post_file);
+    EXPECT_STR(got[2].bbs_post_file, recs[0].bbs_post_file);
+    EXPECT(got[2].bbs_modes & FILE_BOTTOM);
+
+    // The same as records, not converted.
+    fileheader_t hdrs[8], raw;
+    EXPECT(bof_bbs_lists_files(BOARD, DIRPATH));
+    EXPECT(!bof_bbs_lists_files(BOARD, "boards/O/Other/.DIR"));
+    EXPECT_INT(bof_files_get_posts(&req, hdrs), 3);
+    for (int i = 0; i < 3; i++) {
+        bof_post_t p;
+        bof_post_import(&p, &hdrs[i]);
+        EXPECT(memcmp(&p, &got[i], sizeof(p)) == 0);
+    }
+    EXPECT_INT(get_record(DIRPATH, &raw, sizeof(raw), n), 1);
+    EXPECT(memcmp(&hdrs[1], &raw, sizeof(raw)) == 0);
 
     // By the community alone, as a gateway asks.
     req.bbs_dir = NULL;
@@ -937,18 +974,23 @@ test_get_posts(void)
     req.limit = 2;
     EXPECT_OK(bof_get_posts(&req, &res));
     EXPECT_INT(res.count, 2);
-    EXPECT_STR(got[1].filename, recs[1].filename);
+    EXPECT_STR(got[1].bbs_post_file, recs[1].bbs_post_file);
 
     // GetPost.
-    fileheader_t one;
+    bof_post_t one;
     int fd = -1;
     bof_get_post_t get = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_index = 2, .bbs_fd = &fd,
     };
     bof_get_post_response_t gres = { .bbs_header = &one };
     EXPECT_OK(bof_get_post(&get, &gres));
-    EXPECT_STR(one.filename, recs[1].filename);
-    EXPECT(strstr(gres.bbs_path, recs[1].filename) != NULL);
+    EXPECT_STR(one.bbs_post_file, recs[1].bbs_post_file);
+    EXPECT(strstr(gres.bbs_path, recs[1].bbs_post_file) != NULL);
+    EXPECT_INT(bof_files_get_post(&get, &raw), 1);
+    EXPECT_STR(raw.filename, recs[1].bbs_post_file);
+    get.bbs_index = 9999;
+    EXPECT_INT(bof_files_get_post(&get, &raw), 0);
+    get.bbs_index = 2;
     get.bbs_index = n + 1;
     EXPECT_INT(bof_get_post(&get, &gres), BOF_ERR_COULDNT_FIND_POST);
     if (fd >= 0)
@@ -988,7 +1030,7 @@ empty_readmark(const char *path)
 static void
 test_get_posts_read(void)
 {
-    fileheader_t recs[64], got[4];
+    bof_post_t recs[64], got[4];
     uint8_t rd[4], ch[4];
     char f[3][32], sock[64];
     time4_t now = time4(NULL);
@@ -1007,9 +1049,9 @@ test_get_posts_read(void)
     }
     n = read_dir(recs, 64);
     for (int i = n - 3; i < n; i++)
-        recs[i].modified = now - 10;
+        recs[i].updated_at = now - 10;
     fp = fopen(DIRPATH, "w");
-    fwrite(recs, sizeof(fileheader_t), n, fp);
+    write_records(fp, recs, n);
     fclose(fp);
 
     SHM = calloc(1, sizeof(SHM_t));
@@ -1044,7 +1086,7 @@ test_get_posts_read(void)
     bof_bbs_read_marks_finalize();
     // Leave the board as it was for the tests after.
     fp = fopen(DIRPATH, "w");
-    fwrite(recs, sizeof(fileheader_t), n - 3, fp);
+    write_records(fp, recs, n - 3);
     fclose(fp);
     for (int i = 0; i < 3; i++) {
         char path[PATHLEN];
@@ -1060,20 +1102,20 @@ test_get_posts_read(void)
     rdmk_set_socket(NULL);
 }
 
-// Notes of removed comments written before they said STR_COMMENT_REMOVED_BY.
+// Notes of removed comments written before they said bof_str_comment_removed.
 static void
 test_old_removed_note(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_comment_t cs[4];
     char buf[1024];
     int n;
 
     make_post("M.1700000082.A.082", "kate", "old note", 0);
     n = read_dir(recs, 64);
-    snprintf(buf, sizeof(buf), "body\n" ANSI_COLOR(1;30) "(boss"
-             STR_COMMENT_REMOVED_BY_OLD "judy" STR_COMMENT_REMOVED_OF "spam)"
-             ANSI_RESET "\n");
+    snprintf(buf, sizeof(buf), "body\n" ANSI_COLOR(1;30)
+             "(boss%sjudy%sspam)" ANSI_RESET "\n",
+             bof_str_comment_removed_old, bof_str_comment_removed_of);
     spit(BDIR "/M.1700000082.A.082", buf);
     bof_get_comments_t get = { .post = ref(recs, n), .limit = 4 };
     bof_get_comments_response_t gres = { .comments = cs };
@@ -1086,7 +1128,7 @@ test_old_removed_note(void)
 static void
 test_edit_comment(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64], updated;
     bof_actor_t me = { .name = "ivan" }, mod = { .name = "boss" };
     bof_comment_t cs[8];
     bof_comment_response_t cres = { .bbs_header = &updated };
@@ -1095,11 +1137,11 @@ test_edit_comment(void)
 
     make_post("M.1700000081.A.081", "kate", "comments", 0);
     n = read_dir(recs, 64);
-    bof_files_format_comment(l1, sizeof(l1), RECTYPE_GOOD, "ivan", 20,
+    bof_format_comment_line(l1, sizeof(l1), RECTYPE_GOOD, "ivan", 20,
                              "first", " 01/01 00:00");
-    bof_files_format_comment(l2, sizeof(l2), RECTYPE_ARROW, "judy", 20,
+    bof_format_comment_line(l2, sizeof(l2), RECTYPE_ARROW, "judy", 20,
                              "second", " 01/01 00:01");
-    bof_files_format_comment(l3, sizeof(l3), RECTYPE_GOOD, "ivan", 20,
+    bof_format_comment_line(l3, sizeof(l3), RECTYPE_GOOD, "ivan", 20,
                              "third", " 01/01 00:02");
     snprintf(buf, sizeof(buf), "body\n%s%s%s", l1, l2, l3);
     spit(BDIR "/M.1700000081.A.081", buf);
@@ -1151,7 +1193,7 @@ test_edit_comment(void)
         .bbs_old_content = "third", .content = "third, edited",
     };
     EXPECT_OK(bof_edit_comment(&me, &edit, &cres));
-    EXPECT(updated.modified != 0);
+    EXPECT(updated.updated_at != 0);
     EXPECT_OK(bof_get_comments(&get, &gres));
     EXPECT_STR(cs[2].content, "third, edited");
     EXPECT_STR(cs[2].bbs_tail, "~01/01 00:02");
@@ -1207,7 +1249,7 @@ test_edit_comment(void)
 static void
 test_reports(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t reader = { .name = "nina" }, mod = { .name = "boss" };
     bof_report_t r, list[8];
     int n;
@@ -1292,15 +1334,15 @@ test_reports(void)
 static void
 test_remove_post_modlog(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t mod = { .name = "boss", .bbs_role = "BM" };
     bof_post_result_t res;
     bof_modlog_t bad, plain;
     char buf[8192];
     int n;
 
-    bof_modlog_init(&bad, "badpost one");
-    bof_modlog_init(&plain, "removed one");
+    modlog_record(&bad, "badpost one");
+    modlog_record(&plain, "removed one");
     make_post("M.1700000101.A.101", "zed", "to remove", 0);
     n = read_dir(recs, 64);
     bof_remove_post_t req = {
@@ -1328,8 +1370,8 @@ test_remove_post_modlog(void)
     make_post("M.1700000102.A.102", "zed", "no file", 0);
     unlink(BDIR "/M.1700000102.A.102");
     n = read_dir(recs, 64);
-    bof_modlog_init(&bad, "badpost two");
-    bof_modlog_init(&plain, "removed two");
+    modlog_record(&bad, "badpost two");
+    modlog_record(&plain, "removed two");
     req.post = ref(recs, n);
     EXPECT_OK(bof_remove_post(&mod, &req, &res));
     slurp(BDIR "/" FN_MODLOG, buf, sizeof(buf));
@@ -1340,7 +1382,7 @@ test_remove_post_modlog(void)
 static void
 test_report_limits(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t pest = { .name = "pest" };
     bof_report_t r, list[16];
     char fn[32];
@@ -1383,20 +1425,21 @@ test_report_limits(void)
 
 // The last record archived in the time capsule of the board.
 static int
-last_archived(fileheader_t *fh)
+last_archived(bof_post_t *fh)
 {
-    int n = timecapsule_get_max_archive_number(DIRPATH, sizeof(*fh));
-    if (n < 1 || timecapsule_get_archive_blobs(DIRPATH, n - 1, 1, fh,
-                                               sizeof(*fh)) < 1)
+    fileheader_t rec;
+    int n = timecapsule_get_max_archive_number(DIRPATH, sizeof(rec));
+    if (n < 1 || timecapsule_get_archive_blobs(DIRPATH, n - 1, 1, &rec,
+                                               sizeof(rec)) < 1)
         return 0;
-    fileheader_storage_to_mem(fh, 1);
+    bof_post_import_stored(fh, &rec);
     return 1;
 }
 
 static void
 test_restore_post(void)
 {
-    fileheader_t recs[64], ar, updated;
+    bof_post_t recs[64], ar, updated;
     bof_actor_t mod = { .name = "boss", .from = "here", .bbs_role = "BM" };
     bof_post_result_t res;
     bof_post_response_t pres = { .bbs_header = &updated };
@@ -1415,10 +1458,10 @@ test_restore_post(void)
     EXPECT_OK(bof_remove_post(&mod, &rm, &res));
     EXPECT(!exists(BDIR "/M.1700000301.A.301"));
     EXPECT(last_archived(&ar));
-    EXPECT_STR(ar.filename, "M.1700000301.A.301");
+    EXPECT_STR(ar.bbs_post_file, "M.1700000301.A.301");
     // The recycle bin of bof has it last.
     {
-        fileheader_t bin[4];
+        bof_post_t bin[4];
         bof_bbs_list_archived_posts_t lr = {
             .community = BOARD, .bbs_dir = DIRPATH, .limit = 4,
         };
@@ -1428,13 +1471,13 @@ test_restore_post(void)
         lr.start = lo.bbs_total - 1;
         EXPECT_OK(bof_bbs_list_archived_posts(&lr, &lo));
         EXPECT_INT(lo.count, 1);
-        EXPECT_STR(bin[0].filename, "M.1700000301.A.301");
-        EXPECT_STR(bin[0].title, "keep me");
+        EXPECT_STR(bin[0].bbs_post_file, "M.1700000301.A.301");
+        EXPECT_STR(bin[0].name, "keep me");
         lr.start = lo.bbs_total;
         EXPECT_OK(bof_bbs_list_archived_posts(&lr, &lo));
         EXPECT_INT(lo.count, 0);
     }
-    bof_modlog_init(&log, "restore");
+    modlog_record(&log, "restore");
     bof_bbs_restore_post_t rs = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_archived = &ar,
         .reason = "mistake", .bbs_modlog = &log,
@@ -1443,12 +1486,12 @@ test_restore_post(void)
     // The tombstone stays, and it is put back in the order of time.
     EXPECT_INT(read_dir(recs, 64), n + 1);
     n = read_dir(recs, 64);
-    for (i = 0; i < n && strcmp(recs[i].filename, "M.1700000301.A.301"); i++)
+    for (i = 0; i < n && strcmp(recs[i].bbs_post_file, "M.1700000301.A.301"); i++)
         ;
     EXPECT(i < n);
-    EXPECT_STR(recs[i].title, "keep me");
-    EXPECT_STR(recs[i].owner, "yuki");
-    EXPECT_STR(recs[i + 1].filename, "M.1700000302.A.302");
+    EXPECT_STR(recs[i].name, "keep me");
+    EXPECT_STR(recs[i].creator_name, "yuki");
+    EXPECT_STR(recs[i + 1].bbs_post_file, "M.1700000302.A.302");
     slurp(BDIR "/M.1700000301.A.301", buf, sizeof(buf));
     EXPECT(strstr(buf, "the content of M.1700000301.A.301") != NULL);
     EXPECT(strstr(buf, "Restored by: boss (here)") != NULL);
@@ -1466,16 +1509,16 @@ test_restore_post(void)
     EXPECT(last_archived(&ar));
     EXPECT_OK(bof_bbs_restore_post(&mod, &rs, &pres));
     EXPECT_INT(read_dir(recs, 64), n);
-    for (i = 0; i < n && strcmp(recs[i].filename, "M.1700000301.A.301"); i++)
+    for (i = 0; i < n && strcmp(recs[i].bbs_post_file, "M.1700000301.A.301"); i++)
         ;
     EXPECT(i < n);
-    EXPECT_STR(recs[i + 1].filename, "M.1700000302.A.302");
+    EXPECT_STR(recs[i + 1].bbs_post_file, "M.1700000302.A.302");
 }
 
 static void
 test_comment_from_text(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t me = { .name = "kate", .from = "1.2.3.4" };
     bof_comment_t cs[4];
     char line[ANSILINELEN], longtext[200];
@@ -1518,7 +1561,7 @@ test_comment_from_text(void)
 static void
 test_files_extras(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64];
     bof_actor_t me = { .name = "voter" };
     bof_post_version_t ver;
     int n;
@@ -1528,11 +1571,12 @@ test_files_extras(void)
     bof_post_ref_t post = ref(recs, n);
 
     // Counting comments in the record.
-    EXPECT_INT(bof_files_count_comments(DIRPATH, n, recs[n - 1].filename,
-                                        1700000999, 1, 0, 2, &updated), 0);
-    EXPECT_INT(updated.comments, 2);
-    EXPECT_INT(updated.upvote, 1);
-    EXPECT_INT(updated.modified, 1700000999);
+    fileheader_t counted;
+    EXPECT_INT(bof_files_count_comments(DIRPATH, n, recs[n - 1].bbs_post_file,
+                                        1700000999, 1, 0, 2, &counted), 0);
+    EXPECT_INT(counted.comments, 2);
+    EXPECT_INT(counted.upvote, 1);
+    EXPECT_INT(counted.modified, 1700000999);
 
     // A vote alone is not kept by files.
     bof_create_post_like_t like = { .post = post, .score = 1 };
@@ -1560,7 +1604,7 @@ test_files_extras(void)
 static void
 test_create_with_content(void)
 {
-    fileheader_t fh, got, recs[64];
+    bof_post_t fh, got, recs[64];
     bof_actor_t me = { .name = "erin", .from = "10.0.0.1" };
     bof_post_response_t res = { .bbs_header = &got };
     char path[PATHLEN], buf[4096];
@@ -1568,21 +1612,21 @@ test_create_with_content(void)
 
     // Named by bof, the content copied from the caller's file.
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.owner, "erin", sizeof(fh.owner));
-    strlcpy(fh.title, "drafted", sizeof(fh.title));
+    strlcpy(fh.creator_name, "erin", sizeof(fh.creator_name));
+    strlcpy(fh.name, "drafted", sizeof(fh.name));
     spit("draft.tmp", "the whole post\n");
     bof_create_post_t req = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
         .bbs_content_path = "draft.tmp",
     };
     EXPECT_OK(bof_create_post(&me, &req, &res));
-    EXPECT(strncmp(got.filename, "M.", 2) == 0);
-    EXPECT(got.date[0] != 0);
-    EXPECT_INT(got.modified, 0);         // the caller's (none here)
-    EXPECT_STR(got.title, "drafted");
+    EXPECT(strncmp(got.bbs_post_file, "M.", 2) == 0);
+    EXPECT(got.bbs_date[0] != 0);
+    EXPECT_INT(got.updated_at, 0);         // the caller's (none here)
+    EXPECT_STR(got.name, "drafted");
     n = read_dir(recs, 64);
-    EXPECT_STR(recs[n - 1].filename, got.filename);
-    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    EXPECT_STR(recs[n - 1].bbs_post_file, got.bbs_post_file);
+    snprintf(path, sizeof(path), BDIR "/%s", got.bbs_post_file);
     EXPECT_STR(slurp(path, buf, sizeof(buf)), "the whole post\n");
     EXPECT(exists("draft.tmp"));        // the caller's file stays
     unlink("draft.tmp");
@@ -1590,12 +1634,12 @@ test_create_with_content(void)
     // With its site signature, written after the content.
     char want[512];
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.owner, "erin", sizeof(fh.owner));
+    strlcpy(fh.creator_name, "erin", sizeof(fh.creator_name));
     spit("draft.tmp", "body\n");
     req.bbs_from = "10.0.0.2 (TW)";
     req.bbs_url = "https://example.org/x.html";
     EXPECT_OK(bof_create_post(&me, &req, &res));
-    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    snprintf(path, sizeof(path), BDIR "/%s", got.bbs_post_file);
     snprintf(want, sizeof(want), "body\n\n--\n" STR_POST_MARK STR_POST_ORIGIN
              " " BBSNAME "(" MYHOSTNAME "), " STR_POST_FROM " 10.0.0.2 (TW)\n"
              STR_POST_MARK URL_DISPLAYNAME ": https://example.org/x.html\n");
@@ -1605,8 +1649,8 @@ test_create_with_content(void)
 
     // Files have no Markdown: only nest.svc renders it.
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.owner, "erin", sizeof(fh.owner));
-    strlcpy(fh.title, "md", sizeof(fh.title));
+    strlcpy(fh.creator_name, "erin", sizeof(fh.creator_name));
+    strlcpy(fh.name, "md", sizeof(fh.name));
     bof_create_post_t md = {
         .community = BOARD, .bbs_dir = DIRPATH, .bbs_header = &fh,
         .body = "# md", .bbs_body_format = BOF_BODY_FORMAT_MARKDOWN,
@@ -1618,21 +1662,21 @@ test_create_with_content(void)
     // Named beforehand (to put its address in it).
     memset(&fh, 0, sizeof(fh));
     EXPECT_OK(bof_bbs_name_post(BOARD, &fh));
-    EXPECT(strncmp(fh.filename, "M.", 2) == 0);
-    snprintf(path, sizeof(path), BDIR "/%s", fh.filename);
+    EXPECT(strncmp(fh.bbs_post_file, "M.", 2) == 0);
+    snprintf(path, sizeof(path), BDIR "/%s", fh.bbs_post_file);
     EXPECT(exists(path));
     EXPECT_INT(bof_bbs_name_post("NoSuchBoard", &fh),
                BOF_ERR_COULDNT_FIND_COMMUNITY);
 
     // From the body alone (a Lemmy client): written as the editor does.
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.owner, "erin", sizeof(fh.owner));
-    strlcpy(fh.title, "from the web", sizeof(fh.title));
+    strlcpy(fh.creator_name, "erin", sizeof(fh.creator_name));
+    strlcpy(fh.name, "from the web", sizeof(fh.name));
     req.bbs_content_path = NULL;
     req.body = "line one\n\x1e" "line two";  // no comment lines from it
     req.bbs_nickname = "Erin";
     EXPECT_OK(bof_create_post(&me, &req, &res));
-    snprintf(path, sizeof(path), BDIR "/%s", got.filename);
+    snprintf(path, sizeof(path), BDIR "/%s", got.bbs_post_file);
     slurp(path, buf, sizeof(buf));
     EXPECT(strstr(buf, STR_AUTHOR1 " erin (Erin) " STR_POST1 " " BOARD "\n")
            == buf);
@@ -1650,12 +1694,14 @@ static void
 test_tombstone_titles(void)
 {
     fileheader_t fh;
+    bof_post_t p;
 
     memset(&fh, 0, sizeof(fh));
     strlcpy(fh.filename, "M.1700000009.A.009", sizeof(fh.filename));
     strlcpy(fh.owner, "erin", sizeof(fh.owner));
     bof_files_set_tombstone(&fh, NULL, "erin");
-    EXPECT_STR(fh.title, STR_SAFEDEL_TITLE " [erin]");
+    bof_post_import(&p, &fh);
+    EXPECT_STR(p.name, STR_SAFEDEL_TITLE " [erin]");
     EXPECT_STR(fh.owner, "-");
 
     // The fields are rewritten whole: nothing is left of the old values after
@@ -1666,7 +1712,8 @@ test_tombstone_titles(void)
     strlcpy(fh.filename, "M.1700000009.A.009", sizeof(fh.filename));
     strlcpy(fh.owner, "erin", sizeof(fh.owner));
     bof_files_set_tombstone(&fh, NULL, "erin");
-    EXPECT_STR(fh.title, STR_SAFEDEL_TITLE " [erin]");
+    bof_post_import(&p, &fh);
+    EXPECT_STR(p.name, STR_SAFEDEL_TITLE " [erin]");
     EXPECT_STR(fh.owner, "-");
     for (size_t k = strlen(fh.owner); k < sizeof(fh.owner); k++)
         EXPECT_INT(fh.owner[k], 0);
@@ -1682,7 +1729,7 @@ test_tombstone_titles(void)
 static void
 test_comments_after_origin(void)
 {
-    fileheader_t recs[64];
+    bof_post_t recs[64];
     bof_actor_t zed = { .name = "zed" }, mod = { .name = "boss" };
     bof_comment_t cs[4];
     char copied[ANSILINELEN], mine[ANSILINELEN], origin[ANSILINELEN];
@@ -1691,9 +1738,9 @@ test_comments_after_origin(void)
 
     make_post("M.1700000801.A.801", "kate", "crossposted", 0);
     n = read_dir(recs, 64);
-    bof_files_format_comment(copied, sizeof(copied), RECTYPE_GOOD, "zed", 20,
+    bof_format_comment_line(copied, sizeof(copied), RECTYPE_GOOD, "zed", 20,
                              "copied", " 01/01 00:00");
-    bof_files_format_comment(mine, sizeof(mine), RECTYPE_GOOD, "ivan", 20,
+    bof_format_comment_line(mine, sizeof(mine), RECTYPE_GOOD, "ivan", 20,
                              "real", " 01/02 00:00");
     snprintf(origin, sizeof(origin), "%s",
              STR_POST_MARK STR_POST_ORIGIN " " BBSNAME "(" MYHOSTNAME ")");
@@ -1734,7 +1781,7 @@ test_comments_after_origin(void)
 static void
 test_ids(void)
 {
-    fileheader_t recs[64], fh;
+    bof_post_t recs[64], fh;
     bof_post_id_t id = 1;
     bof_post_key_t key;
     int n = read_dir(recs, 64);
@@ -1761,11 +1808,11 @@ test_ids(void)
     bof_found_post_t found = { .bbs_header = &fh };
     memset(&key, 0, sizeof(key));
     strlcpy(key.community, BOARD, sizeof(key.community));
-    strlcpy(key.bbs_post_file, recs[n - 1].filename,
+    strlcpy(key.bbs_post_file, recs[n - 1].bbs_post_file,
             sizeof(key.bbs_post_file));
     EXPECT_OK(bof_bbs_find_post(&key, &found));
     EXPECT_INT(found.bbs_index, n);
-    EXPECT_STR(fh.filename, recs[n - 1].filename);
+    EXPECT_STR(fh.bbs_post_file, recs[n - 1].bbs_post_file);
     EXPECT_STR(found.bbs_dir, DIRPATH);
     strlcpy(key.bbs_post_file, "M.1.A.000", sizeof(key.bbs_post_file));
     EXPECT_INT(bof_bbs_find_post(&key, &found), BOF_ERR_COULDNT_FIND_POST);
@@ -1781,7 +1828,7 @@ test_ids(void)
 static void
 test_gateway_actor(void)
 {
-    fileheader_t recs[64], fh, forged, made;
+    bof_post_t recs[64], fh, forged, made;
     bof_person_t lin = {
         .name = "lin", .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_POST,
         .bbs_numlogindays = 100,
@@ -1800,10 +1847,10 @@ test_gateway_actor(void)
 
     // CreatePost: from its title and body only, as the actor's.
     memset(&fh, 0, sizeof(fh));
-    strlcpy(fh.title, "hi", sizeof(fh.title));
-    strlcpy(fh.owner, "sysop", sizeof(fh.owner));
-    fh.filemode = FILE_MARKED;
-    fh.money = 100;
+    strlcpy(fh.name, "hi", sizeof(fh.name));
+    strlcpy(fh.creator_name, "sysop", sizeof(fh.creator_name));
+    fh.bbs_modes = FILE_MARKED;
+    fh.bbs_money = 100;
     bof_create_post_t cp = {
         .community = BOARD, .bbs_dir = "home/l/lin/.DIR", .bbs_header = &fh,
         .body = "hello\n",
@@ -1811,17 +1858,17 @@ test_gateway_actor(void)
     bof_post_response_t pres = { .bbs_header = &made };
     EXPECT_OK(bof_create_post(&me, &cp, &pres));
     n = read_dir(recs, 64);
-    EXPECT_STR(recs[n - 1].owner, "lin");
-    EXPECT_STR(recs[n - 1].title, "hi");
-    EXPECT_INT(recs[n - 1].filemode, 0);
-    EXPECT_INT(recs[n - 1].money, 0);
+    EXPECT_STR(recs[n - 1].creator_name, "lin");
+    EXPECT_STR(recs[n - 1].name, "hi");
+    EXPECT_INT(recs[n - 1].bbs_modes, 0);
+    EXPECT_INT(recs[n - 1].bbs_money, 0);
     // Not from a file of the caller's, nor with a title of control codes.
     cp.bbs_content_path = "/etc/passwd";
     cp.body = NULL;
     EXPECT_INT(bof_create_post(&me, &cp, NULL), BOF_ERR_INVALID_BODY_FIELD);
     cp.bbs_content_path = NULL;
     cp.body = "x";
-    strlcpy(fh.title, "\033[1;31mred", sizeof(fh.title));
+    strlcpy(fh.name, "\033[1;31mred", sizeof(fh.name));
     EXPECT_INT(bof_create_post(&me, &cp, NULL), BOF_ERR_INVALID_BODY_FIELD);
 
     // A post of someone else, with a record made up by the caller: the
@@ -1829,7 +1876,7 @@ test_gateway_actor(void)
     make_post("M.1700000901.A.901", "kate", "theirs", 0);
     n = read_dir(recs, 64);
     forged = recs[n - 1];
-    strlcpy(forged.owner, "lin", sizeof(forged.owner));
+    strlcpy(forged.creator_name, "lin", sizeof(forged.creator_name));
     bof_post_ref_t r = {
         .community = BOARD, .bbs_dir = "home/k/kate/.DIR", .bbs_index = 1,
         .bbs_header = &forged,
@@ -1871,7 +1918,7 @@ test_gateway_actor(void)
     EXPECT_STR(cs[0].creator, "lin");
 
     // EditComment: only one's own, as the file has it.
-    bof_files_format_comment(line, sizeof(line), RECTYPE_GOOD, "kate", 20,
+    bof_format_comment_line(line, sizeof(line), RECTYPE_GOOD, "kate", 20,
                              "by kate", " 01/01 00:00");
     snprintf(buf, sizeof(buf), "body\n%s", line);
     spit(BDIR "/M.1700000901.A.901", buf);
@@ -1890,8 +1937,8 @@ test_gateway_actor(void)
 
     // Names that would leave the board, from any caller.
     bof_actor_t sys = { .name = "sysop" };
-    strlcpy(fh.title, "t", sizeof(fh.title));
-    strlcpy(fh.filename, ".DIR", sizeof(fh.filename));
+    strlcpy(fh.name, "t", sizeof(fh.name));
+    strlcpy(fh.bbs_post_file, ".DIR", sizeof(fh.bbs_post_file));
     cp.bbs_dir = DIRPATH;
     EXPECT_INT(bof_create_post(&sys, &cp, NULL), BOF_ERR_INVALID_BODY_FIELD);
     bof_get_posts_t gp = {
@@ -1916,7 +1963,7 @@ test_gateway_actor(void)
 static void
 test_edit_body_in_memory(void)
 {
-    fileheader_t recs[64], updated;
+    bof_post_t recs[64], updated;
     bof_actor_t me = { .name = "sysop" };
     bof_post_response_t res = { .bbs_header = &updated };
     char buf[256];
@@ -1924,7 +1971,7 @@ test_edit_body_in_memory(void)
 
     make_post("M.1700000090.A.090", "frank", "in memory", 0);
     n = read_dir(recs, 64);
-    EXPECT_STR(recs[n - 1].filename, "M.1700000090.A.090");
+    EXPECT_STR(recs[n - 1].bbs_post_file, "M.1700000090.A.090");
     bof_edit_post_t mem = { .post = ref(recs, n), .body = "new body\n" };
     EXPECT_OK(bof_edit_post(&me, &mem, &res));
     EXPECT_INT(res.bbs_body_saved, 1);

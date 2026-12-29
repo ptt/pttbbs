@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package bbs
+package cbbs
 
 /*
 #include <fcntl.h>
@@ -12,15 +12,17 @@ package bbs
 #include <string.h>
 #include <unistd.h>
 #include "cmbbs.h"
+#include "bof.h"
+#include "bof_charset.h"
 #include "common.h"
 #include "ipc.h"
 
 // The nickname of the account of person id, as stored; -1 if none.
 static int person_nickname(uint32_t id, char *nick, int nicksz) {
-    userec_t u;
-    if (person_svc_account(id, &u) != 0 || !u.userid[0])
+    bof_bbs_account_t u;
+    if (person_svc_account(id, &u) != 0 || !u.name[0])
         return -1;
-    strlcpy(nick, u.nickname, nicksz);
+    mb_to_storage(u.display_name, nick, nicksz);
     return 0;
 }
 
@@ -71,10 +73,8 @@ static void home_mail_alert(const char *userid) {
 import "C"
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +85,10 @@ import (
 	"bof-site/big5uao"
 	"bof-site/fhdr"
 	"bof-site/legacyslots"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/mailbox/protocol"
+	"bof/siteapi"
 )
 
 // BBSHome returns the BBSHOME path, respecting the BBSHOME environment variable
@@ -126,14 +130,14 @@ func MakeUtmpSHM() error {
 	return nil
 }
 
-// Person is an account in the person SHM (include/person_shm.h).
+// Person is an account in the person SHM (bof/include/person_shm.h).
 type Person struct {
 	ID         uint32
 	UserID     string
 	Firstlogin uint32
 }
 
-// PersonSHMReady reports whether the person SHM (include/person_shm.h) is
+// PersonSHMReady reports whether the person SHM (bof/include/person_shm.h) is
 // mapped and marked ready by person.svc.
 func PersonSHMReady() bool {
 	return C.person_shm_ready() != 0
@@ -219,14 +223,7 @@ func (c *SHMClient) SetSessionFriends(sid int, expectedPID int, expectedPerson i
 	return res != 0
 }
 
-type SessionDetail struct {
-	SID          int
-	PID          int
-	Person       int
-	UserID       string
-	FriendTotal  int
-	FriendOnline []uint32
-}
+type SessionDetail = siteapi.SessionDetail
 
 // GetSessionDetail reads live session details and friend_online from UTMP->uinfo[sid]
 func (c *SHMClient) GetSessionDetail(sid int) (SessionDetail, bool) {
@@ -314,12 +311,7 @@ func (c *SHMClient) SendAlohaMessage(sid int, toPID int, fromPID int, fromID str
 }
 
 // GetOnlineSessions returns active online session details from SHM
-type OnlineSession struct {
-	SID    int
-	PID    int
-	Person int
-	UserID string
-}
+type OnlineSession = siteapi.OnlineSession
 
 func (c *SHMClient) GetOnlineSessions() []OnlineSession {
 	var sessions []OnlineSession
@@ -345,11 +337,7 @@ func (c *SHMClient) GetOnlineSessions() []OnlineSession {
 	return sessions
 }
 
-type BoardInfo struct {
-	BID     int
-	BrdName string
-	BrdAttr uint32
-}
+type BoardInfo = siteapi.Community
 
 // GetBoardByBID returns board metadata for a 1-indexed bid from SHM->bcache
 func (c *SHMClient) GetBoardByBID(bid int) (BoardInfo, bool) {
@@ -362,9 +350,9 @@ func (c *SHMClient) GetBoardByBID(bid int) (BoardInfo, bool) {
 		return BoardInfo{}, false
 	}
 	return BoardInfo{
-		BID:     bid,
-		BrdName: C.GoString(&cName[0]),
-		BrdAttr: uint32(cAttr),
+		BBSBoardID: bid,
+		Name:       C.GoString(&cName[0]),
+		BBSAttr:    uint32(cAttr),
 	}, true
 }
 
@@ -999,32 +987,16 @@ func AlertNewMail(userid string) {
 // in UTF-8 and alerts the user if online.
 func DeliverMailboxUTF8(userid, owner, title, content string) error {
 	sock := filepath.Join(BBSHome(), "run", "mailbox.svc.sock")
-	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
-	if err != nil {
+	// bof/service/mailbox/client is not used, so this package does not pull
+	// in its database.
+	var m svcmsg.Msg
+	m.Add("bbs_mailbox", userid)
+	m.Add("recipient_name", userid)
+	m.Add("bbs_owner", owner)
+	m.Add("name", title)
+	m.Add("content", content)
+	if _, err := svcrpc.Call(sock, 60*time.Second, protocol.CmdCreatePrivateMessage, m); err != nil {
 		return fmt.Errorf("mailbox.svc: %v", err)
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(60 * time.Second))
-	w := bufio.NewWriter(conn)
-	// service/mailbox/README.md; pttbbs/mailbox/client is not used, so this
-	// package does not pull in its database.
-	fmt.Fprintf(w, "CREATE_PRIVATE_MESSAGE %s - %s 0 0 %d %d %d\n", userid, userid,
-		len(owner), len(title), len(content))
-	w.WriteString(owner)
-	w.WriteString(title)
-	w.WriteString(content)
-	if err := w.Flush(); err != nil {
-		return fmt.Errorf("mailbox.svc: %v", err)
-	}
-	if uc, ok := conn.(*net.UnixConn); ok {
-		uc.CloseWrite()
-	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("mailbox.svc: %v", err)
-	}
-	if line = strings.TrimRight(line, "\n"); line != "OK" && !strings.HasPrefix(line, "OK ") {
-		return fmt.Errorf("mailbox.svc: %s", line)
 	}
 	return nil
 }

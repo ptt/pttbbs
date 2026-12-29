@@ -1,18 +1,19 @@
 /*
- * gem.h - the client of gem.svc (service/gem), which keeps the gem areas
- * (ºëµØ°Ï): those of the boards, of the site and the
+ * gem_svc.h - the client of gem.svc (bof/service/gem), which keeps the gem areas
+ * (digests): those of the boards, of the site and the
  * mail folders of people.
  *
  * A gem area is a root: "board:<name>", "user:<id>" or "site". Within it a
  * directory is a path of names ("" for the top), and an entry is named by
  * its directory, the index it was last seen at (-1 if unknown) and its name
- * (fileheader_t.filename). gem_path_parse() maps the paths of man/
- * (man/boards/<c>/<board>/..., man/..., home/<c>/<id>/man/..., and the
- * links of etc/ into them) to a root and a path.
+ * (bbs_post_file).
  *
  * Calls return 0 (or a count) on success and -1 on failure;
  * gem_last_error() is then the error of gem.svc ("bbs_gem_quota_exceeded
  * nodes 100001 > 100000", ...) or of the connection.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
  */
 
 #ifndef INCLUDE_GEM_H
@@ -21,24 +22,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bof.h"
+
 #define GEM_KIND_FILE     1
 #define GEM_KIND_DIR      2
 #define GEM_KIND_LINK     3   /* left by an import: not followed (resolve-links) */
 #define GEM_KIND_MISSING  4
 #define GEM_KIND_INDEX    5   /* the table of contents (gem_index()) */
 
-#define GEM_ROOT_SIZE  (IDLEN + 16)  /* ["trash:"] "board:" or "user:" and a name */
+/* ["trash:"] "board:" or "user:" and a name */
+#define GEM_ROOT_SIZE  (BOF_PERSON_NAME_SIZE + 16)
 
 /* An entry, its texts in the BBS encodings (gem.svc speaks UTF-8, which
- * the calls below convert; service/gem/protocol). */
+ * the calls below convert). */
 typedef struct gem_entry_t {
-    fileheader_t header;    /* as in .DIR */
+    bof_post_t header;
     uint8_t  kind;          /* GEM_KIND_* */
     uint8_t  pad[3];
     uint32_t nodes;         /* dir: entries below it */
     uint64_t bytes;         /* file: its size; dir: bytes of the files below */
     int64_t  mtime;         /* made or last changed */
-} PACKSTRUCT gem_entry_t;
+} gem_entry_t;
 
 /* The totals of a directory with all below it (or of a whole area). */
 typedef struct gem_totals_t {
@@ -64,20 +68,13 @@ void gem_set_socket(const char *path);
 const char *gem_last_error(void);
 int gem_last_error_is(const char *code);
 
-/* Maps a path of man/ (relative to BBSHOME, or under it) to a root and the
- * path within it. Returns 1 if path is in a gem area, 0 if not (e.g. a post
- * or a mail, which are files). "trash/<root>[/sub]" is the trash of root
- * (root "trash:<root>", see gem_delete()). */
-int gem_path_parse(const char *path, char *root, size_t rootsz,
-                   char *sub, size_t subsz);
-
 /* Lists up to limit entries of root/sub from offset (limit 0: only count).
  * Returns the number listed; *count and *totals (if given) cover the whole
  * directory. A missing area lists as empty. */
 int gem_list(const char *root, const char *sub, int offset, int limit,
              gem_entry_t *out, int *count, gem_totals_t *totals);
 
-/* Who reads (see service/gem): everything, or what the web may show (no
+/* Who reads (see bof/service/gem): everything, or what the web may show (no
  * hidden or BM-only entries, nor paths through them). */
 #define GEM_ROLE_ALL    "all"
 #define GEM_ROLE_PUBLIC "public"
@@ -111,19 +108,19 @@ int gem_get_cached(const char *root, const char *sub, int idx,
                    size_t outsz);
 
 /* Adds an entry of kind (GEM_KIND_FILE with data, or GEM_KIND_DIR) at pos
- * (-1: at the end). An empty header.filename is made up; the entry is in
+ * (-1: at the end). An empty header.bbs_post_file is made up; the entry is in
  * *out, its index the result. */
 int gem_add(int kind, const char *root, const char *sub, int pos,
-            const fileheader_t *h, const void *data, size_t len,
+            const bof_post_t *h, const void *data, size_t len,
             gem_entry_t *out);
 
 /* gem_add() of a file with the content of fpath. */
 int gem_add_file(const char *root, const char *sub, int pos,
-                 const fileheader_t *h, const char *fpath, gem_entry_t *out);
+                 const bof_post_t *h, const char *fpath, gem_entry_t *out);
 
-/* Replaces the header of an entry (an empty filename keeps the name). */
+/* Replaces the header of an entry (an empty bbs_post_file keeps the name). */
 int gem_set_header(const char *root, const char *sub, int idx,
-                   const char *name, const fileheader_t *h, gem_entry_t *out);
+                   const char *name, const bof_post_t *h, gem_entry_t *out);
 
 /* Replaces the content of a file, from data or from the file fpath. */
 int gem_put(const char *root, const char *sub, int idx, const char *name,
@@ -164,7 +161,7 @@ int gem_reorder(const char *root, const char *sub, int idx, const char *name,
  * changes. Returns the index of the new entry, in *out. */
 int gem_copy(int move, const char *root, const char *sub, int idx,
              const char *name, const char *droot, const char *dsub, int pos,
-             const fileheader_t *h, gem_entry_t *out);
+             const bof_post_t *h, gem_entry_t *out);
 
 /* The table of contents of an area (what util/mandex wrote to .index), to
  * free(). */
@@ -173,8 +170,7 @@ char *gem_index(const char *root, size_t *len);
 /* The totals of a whole area. */
 int gem_stat(const char *root, gem_totals_t *totals);
 
-/* Whether root has an area; whether userid has a mail folder. */
-int gem_root_exists(const char *root);
+/* Whether userid has a mail folder. */
 int gem_user_folder_exists(const char *userid);
 
 /* All the areas ("board:<name>", "user:<id>", "site"; not the trashes)
@@ -190,7 +186,7 @@ int gem_root_rename(const char *from, const char *to);
 int gem_root_export(const char *root, const char *dir);
 int gem_root_import(const char *root);
 
-/* The board digest: the directory GEM_DIGEST_DIR of the gem area of a board,
+/* The board digest: the directory of its own in the gem area of a board,
  * where moderators collect posts.
  * gem_digest_exists() returns 1 if board has one, 0 if not, -1 on failure.
  * gem_digest_add() copies post (its content in fpath) there, named as the
@@ -199,9 +195,7 @@ int gem_root_import(const char *root);
  * entry name there, or -1. */
 int gem_digest_exists(const char *board);
 int gem_digest_find(const char *board, const char *name);
-int gem_digest_add(const char *board, const fileheader_t *post,
+int gem_digest_add(const char *board, const bof_post_t *post,
                    const char *fpath, const char *by);
-int gem_digest_import(const char *board, const char *board_dir,
-                      int *added, int *existing, int *missing, int *errors);
 
 #endif /* INCLUDE_GEM_H */

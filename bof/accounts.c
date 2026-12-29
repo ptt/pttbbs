@@ -7,7 +7,7 @@
  * The calls name the account by a person ref, check the actor (as Lemmy
  * does for each call), then go to the backend of the accounts
  * (bof_person_ops_t in bof_storage.h), as mails go to theirs: person.svc
- * (bof/person/person.c).
+ * (bof/backend/person.c).
  *
  * An actor without bbs_person is the caller that has checked (mbbsd, util).
  * With one: an account admin (a sysop, or PERM_ACCOUNTS) may change any
@@ -168,37 +168,6 @@ bof_bbs_save_settings(const bof_actor_t *actor,
     return CALL(save_settings, &p_, req);
 }
 
-void
-bof_counters_of(const userec_t *u, bof_bbs_counters_t *c)
-{
-    c->money = u->money;
-    c->badpost = u->badpost;
-    c->vl_count = u->vl_count;
-    c->numposts = u->numposts;
-    c->numlogindays = u->numlogindays;
-    c->timeviolatelaw = time4_to_time(u->timeviolatelaw);
-    c->timeremovebadpost = time4_to_time(u->timeremovebadpost);
-    c->lastlogin = time4_to_time(u->lastlogin);
-    c->lastseen = time4_to_time(u->lastseen);
-    strlcpy(c->lasthost, u->lasthost, sizeof(c->lasthost));
-}
-
-void
-bof_bbs_counters_into(const bof_bbs_counters_t *c, userec_t *u)
-{
-    u->money = c->money > INT32_MAX ? INT32_MAX :
-               c->money < INT32_MIN ? INT32_MIN : (int32_t)c->money;
-    u->badpost = (uint8_t)c->badpost;
-    u->vl_count = (uint16_t)c->vl_count;
-    u->numposts = (uint32_t)c->numposts;
-    u->numlogindays = (uint32_t)c->numlogindays;
-    u->timeviolatelaw = time_to_time4(c->timeviolatelaw);
-    u->timeremovebadpost = time_to_time4(c->timeremovebadpost);
-    u->lastlogin = time_to_time4(c->lastlogin);
-    u->lastseen = time_to_time4(c->lastseen);
-    strlcpy(u->lasthost, c->lasthost, sizeof(u->lasthost));
-}
-
 bof_error_t
 bof_bbs_adjust(const bof_actor_t *actor, const bof_bbs_adjust_t *req,
                bof_bbs_counters_t *out)
@@ -231,12 +200,12 @@ bof_bbs_set_password(const bof_actor_t *actor,
 
 bof_error_t
 bof_bbs_restore_account(const bof_actor_t *actor, const bof_person_ref_t *person,
-                        const userec_t *backup)
+                        const bof_bbs_account_t *backup)
 {
     if (!backup)
         return BOF_ERR_INVALID_BODY_FIELD;
     ACCOUNT(person, 0);
-    if (strcasecmp(backup->userid, p_.name) != 0)
+    if (strcasecmp(backup->name, p_.name) != 0)
         return BOF_ERR_INVALID_BODY_FIELD;
     return CALL(restore_account, &p_, backup);
 }
@@ -277,14 +246,14 @@ bof_bbs_rename_account(const bof_actor_t *actor,
 }
 
 bof_error_t
-bof_bbs_register(const bof_actor_t *actor GCC_UNUSED, const userec_t *u,
-                 const char *ip, int *person_id)
+bof_bbs_register(const bof_actor_t *actor GCC_UNUSED,
+                 const bof_bbs_account_t *a, const char *ip, int *person_id)
 {
     int id = 0;
     bof_error_t err;
-    if (!u || !is_validuserid(u->userid))
+    if (!a || !is_validuserid(a->name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    err = CALL(register_account, u, ip, &id);
+    err = CALL(register_account, a, ip, &id);
     if (err == BOF_OK && person_id)
         *person_id = id;
     return err;
@@ -328,7 +297,8 @@ bof_save_user_settings(const bof_actor_t *actor,
 bof_error_t
 bof_change_password(const bof_actor_t *actor, const bof_change_password_t *req)
 {
-    userec_t u;
+    bof_bbs_account_t u;
+    char fhash[BOF_SITE_FHASH_SIZE], bhash[BOF_SITE_BHASH_SIZE];
     bof_person_t p;
     int pid;
     bof_error_t err;
@@ -341,26 +311,28 @@ bof_change_password(const bof_actor_t *actor, const bof_change_password_t *req)
     bof_person_ref_t me = own_ref(actor);
     if ((err = account_of(NULL, &me, 0, &p, &pid)) != BOF_OK)
         return err;
-    if (passwd_query(pid, &u) != 0)
+    if (bof_site_get_account(pid, &u) != 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    // checkuser_passwd() and setuser_passwd() wipe what they are given.
+    // bof_site_check_password() wipes what it is given.
     char old[128], pw[128];
     if (strlen(req->old_password) >= sizeof(old) ||
         strlen(req->new_password) >= sizeof(pw))
         return BOF_ERR_INVALID_BODY_FIELD;
     strlcpy(old, req->old_password, sizeof(old));
     strlcpy(pw, req->new_password, sizeof(pw));
-    int ok = checkuser_passwd(&u, old);
+    int ok = bof_site_check_password(u.bbs_fhash, u.bbs_bhash, old);
     if (ok)
-        setuser_passwd(&u, pw);
+        bof_site_hash_password(pw, fhash, bhash);
     explicit_bzero(old, sizeof(old));
     explicit_bzero(pw, sizeof(pw));
     if (!ok)
         return BOF_ERR_INCORRECT_LOGIN;
-    bof_bbs_set_password_t sp = { .person = me, .bbs_fhash = u.pw_fhash,
-                                  .bbs_bhash = u.pw_bhash };
+    bof_bbs_set_password_t sp = { .person = me, .bbs_fhash = fhash,
+                                  .bbs_bhash = bhash };
     err = bof_bbs_set_password(actor, &sp);
     explicit_bzero(&u, sizeof(u));
+    explicit_bzero(fhash, sizeof(fhash));
+    explicit_bzero(bhash, sizeof(bhash));
     return err;
 }
 
@@ -430,7 +402,7 @@ bof_error_t
 bof_generate_totp_secret(const bof_actor_t *actor, bof_totp_secret_t *out)
 {
     bof_person_t p;
-    userec_t u;
+    bof_bbs_account_t u;
     int pid;
     bof_error_t err;
 
@@ -439,9 +411,9 @@ bof_generate_totp_secret(const bof_actor_t *actor, bof_totp_secret_t *out)
     bof_person_ref_t me = own_ref(actor);
     if ((err = account_of(NULL, &me, 0, &p, &pid)) != BOF_OK)
         return err;
-    if (passwd_query(pid, &u) != 0)
+    if (bof_site_get_account(pid, &u) != 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    if (u.u_2fa)
+    if (u.bbs_2fa)
         return BOF_ERR_BBS_NOT_ALLOWED;
     memset(out, 0, sizeof(*out));
     generate_2fa_secret(out->bbs_secret);

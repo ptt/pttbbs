@@ -579,7 +579,7 @@ func printUsage() {
 	fmt.Println("  pprof <type> [seconds] [-out file]   Collect diagnostic profile (cpu, heap, goroutine, block, mutex)")
 	fmt.Println("  diag [seconds] [-out file.tar.gz]    Collect all stats, live QPS delta, top/entries/sources & pprof bundle")
 	fmt.Println("  flush [bid]                          Flush all cached search indices (or for a specific board ID)")
-	fmt.Println("  " + svcctl.Usage)
+	fmt.Println("  " + svcctl.CommonUsage)
 }
 
 func main() { svcctl.Exit(run()) }
@@ -587,7 +587,7 @@ func main() { svcctl.Exit(run()) }
 func run() int {
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 	defaultSocket := filepath.Join(bbsHome, "run", "search.svc.sock")
 
@@ -603,10 +603,10 @@ func run() int {
 	action := args[0]
 	subArgs := args[1:]
 
+	if code, done := svcctl.Common(svcctl.Options{Name: "search.svc", Socket: *socketPath, Ping: ping}, args); done {
+		return code
+	}
 	switch action {
-	case "restart":
-		return svcctl.Main(svcctl.Options{Name: "search.svc", Socket: *socketPath, Ping: ping}, subArgs)
-
 	case "status", "stats":
 		req := daemon.ControlRequest{Action: action}
 		resp, err := sendControlRequest(*socketPath, req, 5*time.Second)

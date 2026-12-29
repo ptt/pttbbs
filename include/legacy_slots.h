@@ -6,7 +6,7 @@
  *
  * person.svc writes $BBSHOME/db/person.db/legacy_slots once, when it
  * imports .PASSWDS: which person each slot held then, and its firstlogin
- * (see service/person/legacyslots for the layout), and next to it
+ * (see site/legacyslots for the layout), and next to it
  * legacy_slots.history, the older holders of reused slots. Only the
  * converters of old stored values, which name an account by slot, read it.
  */

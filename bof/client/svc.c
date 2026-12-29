@@ -1,10 +1,11 @@
-#include "cmbbs.h"
-#include "common.h"
-#include "cmsys.h"
-#include <errno.h>
-#include <poll.h>
-#include <string.h>
-#include <unistd.h>
+/*
+ * svc.c - connections to the services over UNIX domain sockets.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "client_int.h"
 
 int
 svc_connect(const char *sock_path)

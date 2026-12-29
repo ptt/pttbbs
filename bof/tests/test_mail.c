@@ -7,6 +7,7 @@
 
 #include "bbs.h"
 #include "bof_test.h"
+#include "records.h"
 
 int bof_test_failures;
 
@@ -20,14 +21,14 @@ nmails(const char *mailbox)
     return get_num_records(dir, sizeof(fileheader_t));
 }
 
-static fileheader_t
+static bof_post_t
 mail_at(const char *mailbox, int index)
 {
     char dir[PATHLEN];
-    fileheader_t fh;
+    bof_post_t fh;
     memset(&fh, 0, sizeof(fh));
     sethomedir(dir, mailbox);
-    get_fileheaders(dir, &fh, index, 1);
+    bof_site_read_posts(dir, &fh, index, 1, NULL);
     return fh;
 }
 
@@ -35,7 +36,7 @@ static void
 test_create(void)
 {
     bof_actor_t me = { .name = "alice" };
-    fileheader_t fh;
+    bof_post_t fh;
     bof_private_message_t pm = { .bbs_header = &fh };
     bof_create_private_message_t req = {
         .recipient = "bob", .content = "hello\n", .content_len = 6,
@@ -44,8 +45,8 @@ test_create(void)
 
     EXPECT_OK(bof_create_private_message(&me, &req, &pm));
     EXPECT_INT(nmails("bob"), 1);
-    EXPECT_STR(fh.owner, "alice");
-    EXPECT_STR(fh.title, "hi");
+    EXPECT_STR(fh.creator_name, "alice");
+    EXPECT_STR(fh.name, "hi");
     EXPECT_STR(pm.creator, "alice");
     EXPECT_STR(pm.recipient, "bob");
     EXPECT(dashf(pm.bbs_path));
@@ -53,8 +54,8 @@ test_create(void)
 
     // A saved copy, in the sender's mailbox.
     bof_private_message_ref_t orig = { .bbs_mailbox = "bob",
-                                       .bbs_filename = fh.filename };
-    fileheader_t cfh;
+                                       .bbs_filename = fh.bbs_post_file };
+    bof_post_t cfh;
     bof_private_message_t copy = { .bbs_header = &cfh };
     bof_create_private_message_t creq = {
         .recipient = "alice", .bbs_copy_of = &orig, .bbs_title = "(bob) hi",
@@ -64,7 +65,7 @@ test_create(void)
     EXPECT_OK(bof_create_private_message(&me, &creq, &copy));
     EXPECT_INT(nmails("alice"), 1);
     EXPECT_INT(dashs(copy.bbs_path), 6);
-    EXPECT(cfh.filemode & FILE_READ);
+    EXPECT(cfh.bbs_modes & FILE_READ);
     EXPECT_STR(copy.recipient, "bob");
 
     req.recipient = "no/one";
@@ -76,24 +77,24 @@ static void
 test_modes(void)
 {
     bof_actor_t me = { .name = "bob" };
-    fileheader_t fh = mail_at("bob", 1);
+    bof_post_t fh = mail_at("bob", 1);
     bof_private_message_ref_t ref = { .bbs_mailbox = "bob",
-                                      .bbs_filename = fh.filename,
+                                      .bbs_filename = fh.bbs_post_file,
                                       .bbs_index = 1 };
 
-    EXPECT(!(fh.filemode & FILE_READ));
+    EXPECT(!(fh.bbs_modes & FILE_READ));
     EXPECT_OK(bof_mark_private_message_as_read(&me, &ref, 1));
-    EXPECT(mail_at("bob", 1).filemode & FILE_READ);
+    EXPECT(mail_at("bob", 1).bbs_modes & FILE_READ);
     EXPECT_OK(bof_bbs_set_private_message_modes(&me, &ref, FILE_MARKED, 0,
                                                 &fh));
-    EXPECT(fh.filemode & FILE_MARKED);
-    EXPECT(mail_at("bob", 1).filemode & FILE_MARKED);
+    EXPECT(fh.bbs_modes & FILE_MARKED);
+    EXPECT(mail_at("bob", 1).bbs_modes & FILE_MARKED);
 
     // A stale index: found by its name.
     ref.bbs_index = 5;
     EXPECT_OK(bof_bbs_set_private_message_modes(&me, &ref, 0, FILE_MARKED,
                                                 NULL));
-    EXPECT(!(mail_at("bob", 1).filemode & FILE_MARKED));
+    EXPECT(!(mail_at("bob", 1).bbs_modes & FILE_MARKED));
 
     ref.bbs_filename = "M.1.A.000";
     EXPECT_INT(bof_mark_private_message_as_read(&me, &ref, 1),
@@ -104,23 +105,23 @@ static void
 test_edit(void)
 {
     bof_actor_t me = { .name = "bob" };
-    fileheader_t fh = mail_at("bob", 1);
+    bof_post_t fh = mail_at("bob", 1);
     bof_edit_private_message_t req = {
         .private_message = { .bbs_mailbox = "bob",
-                             .bbs_filename = fh.filename },
+                             .bbs_filename = fh.bbs_post_file },
         .content = "edited\n", .content_len = 7, .bbs_title = "new",
     };
     char path[PATHLEN];
 
     EXPECT_OK(bof_edit_private_message(&me, &req));
-    sethomefile(path, "bob", fh.filename);
+    sethomefile(path, "bob", fh.bbs_post_file);
     EXPECT_INT(dashs(path), 7);
     fh = mail_at("bob", 1);
-    EXPECT_STR(fh.title, "new");
+    EXPECT_STR(fh.name, "new");
 }
 
 static int
-select_all(const fileheader_t *fh GCC_UNUSED, int index GCC_UNUSED,
+select_all(const bof_post_t *fh GCC_UNUSED, int index GCC_UNUSED,
            void *ctx GCC_UNUSED)
 {
     return 1;
@@ -140,9 +141,9 @@ test_delete(void)
     EXPECT_OK(bof_create_private_message(&me, &req, NULL));
     EXPECT_INT(nmails("bob"), 3);
 
-    fileheader_t fh = mail_at("bob", 1);
+    bof_post_t fh = mail_at("bob", 1);
     bof_private_message_ref_t ref = { .bbs_mailbox = "bob",
-                                      .bbs_filename = fh.filename,
+                                      .bbs_filename = fh.bbs_post_file,
                                       .bbs_index = 1 };
     EXPECT_INT(bof_delete_private_message(&me, &ref, 0),
                BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE);
@@ -151,7 +152,7 @@ test_delete(void)
 
     // Marked mails are kept.
     fh = mail_at("bob", 1);
-    ref.bbs_filename = fh.filename;
+    ref.bbs_filename = fh.bbs_post_file;
     EXPECT_OK(bof_bbs_set_private_message_modes(&me, &ref, FILE_MARKED, 0,
                                                 NULL));
     EXPECT_OK(bof_bbs_delete_private_messages(&me, "bob", FILE_MARKED,
@@ -169,7 +170,7 @@ test_list_and_restore(void)
         .recipient = "bob", .content = "back\n", .content_len = 5,
         .bbs_title = "lost",
     };
-    fileheader_t fhs[4], fh;
+    bof_post_t fhs[4], fh;
     bof_private_message_t pms[4];
     bof_get_private_messages_t list = { .bbs_mailbox = "bob", .limit = 4 };
     int count = 0, total = 0, i;
@@ -181,13 +182,13 @@ test_list_and_restore(void)
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
     EXPECT_INT(count, 2);
     EXPECT_INT(total, 2);
-    EXPECT_STR(fhs[1].title, "lost");
+    EXPECT_STR(fhs[1].name, "lost");
     EXPECT_STR(pms[1].creator, "bob");
     EXPECT_STR(pms[1].recipient, "bob");
     EXPECT_INT(pms[1].bbs_bytes, 5);
     EXPECT(!pms[1].read && !pms[1].deleted && pms[1].published > 0);
     bof_private_message_ref_t first = { .bbs_mailbox = "bob",
-                                        .bbs_filename = fhs[0].filename };
+                                        .bbs_filename = fhs[0].bbs_post_file };
     EXPECT_OK(bof_mark_private_message_as_read(&me, &first, 1));
     list.unread_only = 1;
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
@@ -196,7 +197,7 @@ test_list_and_restore(void)
 
     fh = fhs[1];
     bof_private_message_ref_t ref = { .bbs_mailbox = "bob",
-                                      .bbs_filename = fh.filename };
+                                      .bbs_filename = fh.bbs_post_file };
     EXPECT_OK(bof_delete_private_message(&me, &ref, 1));
     EXPECT_INT(nmails("bob"), 1);
 
@@ -204,7 +205,7 @@ test_list_and_restore(void)
     list.bbs_trash = 1;
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
     EXPECT_INT(total, 3);
-    EXPECT_STR(fhs[0].filename, fh.filename);
+    EXPECT_STR(fhs[0].bbs_post_file, fh.bbs_post_file);
     EXPECT(pms[0].deleted && pms[0].bbs_deleted_at > 0);
     EXPECT_STR(pms[0].bbs_path, "");
     snprintf(path, sizeof(path), "tmp/trash.%d", (int)getpid());
@@ -215,10 +216,10 @@ test_list_and_restore(void)
     EXPECT_OK(bof_delete_private_message(&me, &ref, 0));
     EXPECT_INT(nmails("bob"), 2);
     fh = mail_at("bob", 2);
-    EXPECT_STR(fh.filename, ref.bbs_filename);
-    EXPECT_STR(fh.title, "lost");
-    EXPECT(fh.filemode & FILE_READ);
-    sethomefile(path, "bob", fh.filename);
+    EXPECT_STR(fh.bbs_post_file, ref.bbs_filename);
+    EXPECT_STR(fh.name, "lost");
+    EXPECT(fh.bbs_modes & FILE_READ);
+    sethomefile(path, "bob", fh.bbs_post_file);
     EXPECT(dashs(path) > 5);
     // Back, so not in the trash nor restored twice.
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
@@ -230,13 +231,13 @@ test_list_and_restore(void)
     EXPECT_OK(bof_delete_private_message(&me, &ref, 1));
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
     EXPECT_INT(total, 3);
-    EXPECT_STR(fhs[0].filename, ref.bbs_filename);
+    EXPECT_STR(fhs[0].bbs_post_file, ref.bbs_filename);
     list.offset = 1;
     list.limit = 1;
     EXPECT_OK(bof_get_private_messages(&list, pms, &count, &total));
     EXPECT_INT(count, 1);
     EXPECT_INT(total, 3);
-    EXPECT(strcmp(fhs[0].filename, ref.bbs_filename) != 0);
+    EXPECT(strcmp(fhs[0].bbs_post_file, ref.bbs_filename) != 0);
 
     // The counts: of .DIR and its time capsule.
     int mails = -1, unread = -1, trash = -1;
@@ -262,7 +263,7 @@ test_mail_to(void)
     fputs("report\n", fp);
     // No such account in the (empty) cache of accounts.
     EXPECT_INT(bof_bbs_mail_to(&m, "carol", "[sys]", "t", 0), -1);
-    EXPECT(!dashf(m.path));
+    EXPECT(m.fp == NULL && m.text == NULL);
 }
 
 int

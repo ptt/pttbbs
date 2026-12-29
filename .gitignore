@@ -6,6 +6,7 @@
 tags
 /pttbbs.conf
 /include/var.h
+/include/bof_config.h
 /common/sys/big5.c
 /diff/
 *.svc
@@ -13,11 +14,17 @@ tags
 # ...but only the built binaries: keep the cmd/<name>.svc|ctl/ source dirs.
 !*.svc/
 !*.ctl/
-/service/rotatelog/rotatelog
+/util/rotatelog/rotatelog
 /service-private
 # mk/clang_src.py's files while compiling (left by a killed build).
 .clang_src.*
 .obj/
-.obj-utf8/
 # GNUmakefile: the directories whose build failed, while building.
 /.build-failed
+/service/bof/tests/test_shim
+/site/shm/layout_gen.go
+/site/adapter/test_convert
+site/siteconst/consts_gen.go
+/site/*/gen/.tmp.*/
+/site/read/gen/formats
+/site/read/gen/formats.d

@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"bof-site/big5uao"
+	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
 	personclient "bof/service/person/client"
 	"bof/service/stash/client"
 	"bof/service/stash/config"
@@ -34,15 +36,19 @@ func main() {
 	c := client.New(*sock)
 	args := flag.Args()
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: stash.ctl <ping|get|put|del|list|ls-root|purge|import-home> ...")
+		fmt.Fprintln(os.Stderr, "usage: stash.ctl <status|get|put|del|list|ls-root|purge|import-home> ...\n  "+svcctl.CommonUsage)
 		os.Exit(2)
 	}
+	if code, done := svcctl.Common(svcctl.Options{Name: "stash.svc", Socket: *sock, Ping: svcrpc.Ping}, args); done {
+		os.Exit(code)
+	}
 	switch args[0] {
-	case "ping":
-		if err := c.Ping(); err != nil {
+	case "status":
+		text, err := svcrpc.Status(*sock)
+		if err != nil {
 			fatalf("%v", err)
 		}
-		fmt.Println("OK")
+		fmt.Print(text)
 	case "get":
 		if len(args) != 3 {
 			fatalf("usage: stash.ctl get <root> <name>")

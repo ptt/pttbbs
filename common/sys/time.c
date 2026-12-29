@@ -37,18 +37,6 @@ int getHoroscope(int m, int d)
 	return m;
 }
 
-/**
- * 23+1 bytes, "12/31/2007 00:00:00 Mon\0"
- */
-const char*
-Cdate(time_t clock)
-{
-    struct tm       mytm;
-
-    localtime_r(&clock, &mytm);
-    strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d/%Y %T %a", &mytm);
-    return cdate_buffer;
-}
 
 const char*
 Cdate4(const time4_t *clock)
@@ -56,37 +44,6 @@ Cdate4(const time4_t *clock)
     return Cdate(time4_to_time(*clock));
 }
 
-/**
- * 19+1 bytes, "12/31/2007 00:00:00\0"
- */
-const char*
-Cdatelite(time_t clock)
-{
-    struct tm       mytm;
-
-    localtime_r(&clock, &mytm);
-    strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d/%Y %T", &mytm);
-    return cdate_buffer;
-}
-
-const char*
-Cdatelite4(const time4_t *clock)
-{
-    return Cdatelite(time4_to_time(*clock));
-}
-
-/**
- * 16+1 bytes, "12/31/2007 00:00\0"
- */
-const char*
-CdateHM(time_t clock)
-{
-    struct tm       mytm;
-
-    localtime_r(&clock, &mytm);
-    strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d/%Y %H:%M", &mytm);
-    return cdate_buffer;
-}
 
 const char*
 CdateHM4(const time4_t *clock)
@@ -122,18 +79,6 @@ Cdate_md(const time4_t * clock)
     return cdate_buffer;
 }
 
-/**
- * 11+1 bytes, "12/31 10:01\0"
- */
-const char*
-Cdate_mdHM(time_t clock)
-{
-    struct tm       mytm;
-
-    localtime_r(&clock, &mytm);
-    strftime(cdate_buffer, sizeof(cdate_buffer), "%m/%d %H:%M", &mytm);
-    return cdate_buffer;
-}
 
 const char*
 Cdate_mdHM4(const time4_t *clock)
@@ -180,26 +125,4 @@ struct tm *localtime4(const time4_t *t)
 	time_t  temp = time4_to_time(*t);
 	return localtime(&temp);
     }
-}
-
-struct tm*
-localtime4_r(const time4_t *t, struct tm *pt)
-{
-    if (t)
-    {
-	time_t temp  = time4_to_time(*t);
-	localtime_r(&temp, pt);
-    }
-    else
-	localtime_r(NULL, pt);
-    return pt;
-}
-
-
-time4_t time4(time4_t *ptr)
-{
-    if( ptr == NULL )
-	return time(NULL);
-    else
-	return *ptr = (time4_t)time(NULL);
 }

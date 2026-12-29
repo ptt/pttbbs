@@ -143,7 +143,7 @@ func TestSearchServiceEndToEnd(t *testing.T) {
 		}
 	}
 
-	shm, _ := bbs.AttachSHM() // Optional in tests.
+	shm, _ := cbbs.AttachSHM() // Optional in tests.
 	svc := newService(tmpDir, socketPath, shm)
 	go func() {
 		_ = svc.Start()

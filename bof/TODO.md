@@ -39,7 +39,7 @@ what BoF does only in part. See `README.md` for what BoF is.
   for what it archived before (merged into the recycle bin and the
   versions). Once it has expired on a site, those readings
   (`capsule_revisions()` and the time capsule part of
-  `nest_list_archived_posts()` in `nest/nest.c`) can go.
+  `nest_list_archived_posts()` in `backend/nest.c`) can go.
 - **DeleteComment** (by its creator): gives `bbs_storage_not_supported`
   for posts in files, as a comment taken out of a file can be neither
   restored nor keep its history; works once comments live in nest.svc.
@@ -92,9 +92,9 @@ what BoF does only in part. See `README.md` for what BoF is.
 ## Parts of BoF to finish
 - The aggregate boards (ALLPOST and others) are kept as copies; Lemmy and
   Reddit list such feeds without copies.
-- **The nest.svc backend** (`bof_community_nest`, `bof/nest/`): done, with
+- **The nest.svc backend** (`bof_community_nest`, `bof/backend/nest.c`): done, with
   the files of the boards as its cache (nest.svc writes the articles; the
-  backend updates `.DIR` with the files backend, `bof/include/bof_fs.h`). Still to do: tests against a running nest.svc, and
+  backend updates `.DIR` with the files backend, `include/bof_fs.h`). Still to do: tests against a running nest.svc, and
   a tool to bring the cache in step again from what it logs
   (`BOF_STORAGE_LOG`; nest.svc has `sync-dir`).
 - **The read marks** (`readmarks.c`) are kept by BoF for the person in

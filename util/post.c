@@ -28,9 +28,9 @@ void keeplog(FILE *fin, char *board, char *title, char *owner) {
     setbfile(genbuf, board, FN_DIR);
     bof_actor_t sys = { .name = owner };
     bof_create_post_t req = {
-        .community = board, .bbs_dir = genbuf, .bbs_header = &fhdr,
+        .community = board, .bbs_dir = genbuf, .bbs_header = BOF_POST(&fhdr),
     };
-    if (bof_create_post(&sys, &req, NULL) != BOF_OK) {
+    if (bbs_create_post(&sys, &req, NULL) != BOF_OK) {
 	// Not a post: the file written for it goes (e.g. nest.svc failed).
 	fprintf(stderr, "failed to post to %s\n", board);
 	unlink(fpath);

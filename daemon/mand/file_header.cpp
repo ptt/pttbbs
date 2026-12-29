@@ -1,8 +1,15 @@
 #include <string>
 #include "file_header.hpp"
+extern "C" {
+#include "site_convert.h"
+}
 #include "util.hpp"
 
 FileHeader::FileHeader(const fileheader_t *fhdr) : fhdr_(*fhdr) {}
+
+FileHeader::FileHeader(const bof_post_t *post) : fhdr_() {
+  bof_post_export(&fhdr_, post);
+}
 
 FileHeader::FileHeader(const FileHeader &other)
     : fhdr_(other.fhdr_), is_dir_(other.is_dir_) {}

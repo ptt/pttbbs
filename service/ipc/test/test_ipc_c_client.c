@@ -42,7 +42,12 @@ static void test_client_reconnect_cb(int new_fd) {
     ipc_sub(s_test_bid, s_test_aid);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    const char *dir = argc > 1 ? argv[1] : BBSHOME "/run";
+    char sock_path[PATHLEN];
+
+    ipc_set_socket_dir(dir);
+    snprintf(sock_path, sizeof(sock_path), "%s/ipc.svc.sock", dir);
     printf("[test_ipc] Starting C client integration test...\n");
 
     /* Connect client Alice */
@@ -58,7 +63,6 @@ int main(void) {
     printf("[test_ipc] Alice registered\n");
 
     /* Second connection for Bob: use raw connect or toconnect */
-    const char *sock_path = GET_SVC_SOCKET(ipc);
     int fd_bob = toconnect3(sock_path, 0, 50000);
     assert(fd_bob >= 0);
     printf("[test_ipc] Bob connected (fd=%d)\n", fd_bob);
@@ -146,7 +150,7 @@ int main(void) {
     printf("[test_ipc] Bob subscribed to bid=%u, aid=0x%llx\n", topic_bid, (unsigned long long)topic_aid);
 
     /* Alice publishes comment to target */
-    const char *comment = "推 user123: 這是一個真live！";
+    const char *comment = "push user123: this one is \xe7\x9c\x9f live";
     r = ipc_pub(topic_bid, topic_aid, comment, 12345);
     assert(r == 0);
     printf("[test_ipc] Alice published comment to target\n");
@@ -198,7 +202,7 @@ int main(void) {
     assert(ack_payload.code == 0);
     printf("[test_ipc] Bob unsubscribed from bid=%u, aid=0x%llx\n", topic_bid, (unsigned long long)topic_aid);
 
-    r = ipc_pub(topic_bid, topic_aid, "推 user456: 這句不該被收到", 0);
+    r = ipc_pub(topic_bid, topic_aid, "push user456: nobody should get this", 0);
     assert(r == 0);
 
     /* Bob should timeout and NOT receive anything */
@@ -337,7 +341,7 @@ int main(void) {
     memset(&pub_ps, 0, sizeof(pub_ps));
     pub_ps.bid = s_test_bid;
     pub_ps.aid = s_test_aid;
-    STRLCPY(pub_ps.text, "自動重連訂閱復原測試");
+    STRLCPY(pub_ps.text, "subscribed again after a reconnect");
     assert(send(fd_bob, &pub_hdr, sizeof(pub_hdr), 0) == sizeof(pub_hdr));
     assert(send(fd_bob, &pub_ps, sizeof(pub_ps), 0) == sizeof(pub_ps));
 
@@ -351,7 +355,7 @@ int main(void) {
     ipc_pubsub_t *rps = (ipc_pubsub_t *)rbuf;
     assert(rps->bid == s_test_bid);
     assert(rps->aid == s_test_aid);
-    assert(strcmp(rps->text, "自動重連訂閱復原測試") == 0);
+    assert(strcmp(rps->text, "subscribed again after a reconnect") == 0);
     printf("[test_ipc] Test 7 PASS: Reconnected with backoff, state and topic subscriptions restored!\n");
 
     /* Test 8: Query Active Connections and Service Stats */

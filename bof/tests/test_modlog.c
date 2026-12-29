@@ -21,7 +21,7 @@ slurp(const char *path, char *buf, size_t sz)
     if (fp) {
         n = fread(buf, 1, sz - 1, fp);
         buf[n] = 0;
-        n = strlen(storage_to_mb(buf, buf, sz));
+        n = strlen(STORAGE_TO_UTF8(buf, buf, sz));
         fclose(fp);
     }
     buf[n] = '\0';
@@ -35,14 +35,17 @@ test_records(void)
     bof_actor_t mod = {
         .name = "alice", .from = "10.0.0.1", .bbs_role = "BM",
     };
-    char *msg, *amsg;
+    char *msg, *amsg, want[256];
 
-    bof_modlog_init(&m, "lock %d", 1);
+    bof_modlog_init(&m, BOF_MODLOG_REMOVE_POSTS, 12);
+    EXPECT(strstr(m.action, "12") != NULL);
     bof_modlog_add(&m, "post", "%s", "a \033[1mtitle\033[m\nnext");
     bof_modlog_add_audit(&m, "content", "%s", "secret");
     EXPECT_INT(bof_modlog_format(&mod, "spam", 0, &m, &msg, &amsg), 0);
     // Color codes and line breaks are stripped from the fields.
-    EXPECT(strstr(msg, " BM lock 1: spam\n  post: a title next\n") != NULL);
+    snprintf(want, sizeof(want), " BM %s: spam\n  post: a title next\n",
+             m.action);
+    EXPECT(strstr(msg, want) != NULL);
     EXPECT(strstr(msg, "secret") == NULL);
     EXPECT(strstr(msg, "alice") == NULL);
     EXPECT(strstr(amsg, "  content: secret\n") != NULL);
@@ -60,6 +63,37 @@ test_records(void)
     free(amsg);
 }
 
+// The arguments that a format takes, as in BOF_MODLOG_ACTIONS.
+static const char *
+format_args(const char *fmt, char *out)
+{
+    char *p = out;
+
+    while ((fmt = strchr(fmt, '%'))) {
+        fmt += 1 + strspn(fmt + 1, ".0123456789");
+        *p++ = *fmt;
+        *p = '\0';
+    }
+    *p = '\0';
+    return out;
+}
+
+static void
+test_formats(void)
+{
+    char got[STRLEN];
+
+#define X(code, name, args) \
+    EXPECT_STR(format_args(bof_str_mod_##name, got), args);
+    BOF_MODLOG_ACTIONS(X)
+#undef X
+    EXPECT_STR(format_args(bof_str_note_comment_removed, got), "sssss");
+    EXPECT_STR(format_args(bof_str_note_comment_edited, got), "ssss");
+    EXPECT_STR(format_args(bof_str_note_masked, got), "sss");
+    EXPECT_STR(format_args(bof_str_note_mask_pattern, got), "s");
+    EXPECT_STR(format_args(bof_str_note_score_reset, got), "ss");
+}
+
 static void
 test_write(void)
 {
@@ -70,25 +104,29 @@ test_write(void)
     mkdir("boards", 0755);
     mkdir("boards/T", 0755);
     mkdir("boards/T/Test", 0755);
-    bof_modlog_set_change(bof_modlog_init(&m, "set"), "title", "old", "new");
+    bof_modlog_set_change(bof_modlog_init(&m, BOF_MODLOG_EDIT_SETTINGS), "title", "old", "new");
     EXPECT_INT(bof_modlog_write("Test", &mod, NULL, 0, &m), 0);
     bof_get_modlog_path("Test", 0, path, sizeof(path));
     EXPECT_STR(path, "boards/T/Test/" FN_MODLOG);
-    EXPECT(strstr(slurp(path, buf, sizeof(buf)),
-                  " BM set" STR_MODLOG_LQUOTE "title" STR_MODLOG_RQUOTE
-                  "old => new\n") != NULL);
+    char want[256];
+    snprintf(want, sizeof(want), " BM %s%stitle%sold => new\n",
+             bof_str_mod_edit_settings, bof_str_modlog_lquote,
+             bof_str_modlog_rquote);
+    EXPECT(strstr(slurp(path, buf, sizeof(buf)), want) != NULL);
     // Whether it fits is by columns, the same for texts in UTF-8.
     char from[256], to[256];
-    storage_to_mb("\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40"
-                  "\xa4\x40\xa4\x40\xa4\x40\xa4\x40", from, sizeof(from));
+    STORAGE_TO_UTF8("\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40\xa4\x40"
+                    "\xa4\x40\xa4\x40\xa4\x40\xa4\x40", from, sizeof(from));
     strlcpy(to, from, sizeof(to));
-    bof_modlog_set_change(bof_modlog_init(&m, "wide"), "t", from, to);
+    bof_modlog_init(&m, BOF_MODLOG_EDIT_FILE);
+    strlcpy(m.action, "wide", sizeof(m.action));
+    bof_modlog_set_change(&m, "t", from, to);
     EXPECT_INT(bof_modlog_write("Test", &mod, NULL, 0, &m), 0);
     EXPECT(strstr(slurp(path, buf, sizeof(buf)), " BM wide\n") == NULL);
     EXPECT_INT(bof_modlog_note_edit("Test", &mod), 0);
     bof_get_modlog_path("Test", 1, path, sizeof(path));
     slurp(path, buf, sizeof(buf));
-    EXPECT(strstr(buf, STR_MODLOG_EDITED) != NULL);
+    EXPECT(strstr(buf, bof_str_modlog_edited) != NULL);
     EXPECT(strstr(buf, "alice (here)") != NULL);
 
     // The files have no records to query: the audit record is the file.
@@ -109,6 +147,7 @@ main(void)
         return 1;
     }
     RUN(test_records);
+    RUN(test_formats);
     RUN(test_write);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", test_dir);
     if (system(cmd) != 0)

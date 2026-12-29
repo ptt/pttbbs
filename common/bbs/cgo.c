@@ -1,3 +1,4 @@
+#include "config.h"
 #include "cmbbs.h"
 #include "common.h"
 #include "var.h"

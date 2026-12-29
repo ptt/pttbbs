@@ -8,87 +8,48 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"bof-site/cbbs"
+	"bof-site/siteconst"
+	"bof/lib/svcconf"
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 	"bof/service/friend/daemon"
+	"bof/siteapi"
 )
 
-type verboseValue int
-
-func (v *verboseValue) String() string {
-	return fmt.Sprintf("%d", int(*v))
+type site struct {
+	*cbbs.SHMClient
+	*cbbs.UserResolver
 }
 
-func (v *verboseValue) Set(s string) error {
-	if s == "true" {
-		*v++
-		return nil
-	}
-	if s == "false" {
-		return nil
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		*v = verboseValue(n)
-		return nil
-	}
-	count := 0
-	for _, r := range s {
-		if r == 'v' || r == 'V' {
-			count++
-		} else {
-			return fmt.Errorf("invalid verbose value: %s", s)
-		}
-	}
-	if count > 0 {
-		*v += verboseValue(count)
-		return nil
-	}
-	return nil
-}
+func (site) PersonSHMReady() bool { return cbbs.PersonSHMReady() }
 
-func (v *verboseValue) IsBoolFlag() bool {
-	return true
-}
-
-func preprocessArgs(args []string) []string {
-	var res []string
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 {
-			allV := true
-			for _, r := range arg[1:] {
-				if r != 'v' && r != 'V' {
-					allV = false
-					break
-				}
-			}
-			if allV {
-				for i := 0; i < len(arg)-1; i++ {
-					res = append(res, "-v")
-				}
-				continue
-			}
-		}
-		res = append(res, arg)
+// attachSite gives nil if there is no BBS running at bbsHome.
+func attachSite(bbsHome string) daemon.Site {
+	if _, err := os.Stat(filepath.Join(bbsHome, ".BRD")); bbsHome == "" || err != nil {
+		return nil
 	}
-	return res
+	c, err := cbbs.AttachSHM()
+	if err != nil {
+		log.Printf("[friend.svc] Warning: failed to attach SHM: %v", err)
+		return nil
+	}
+	return site{c, cbbs.NewUserResolver(c)}
 }
 
 func main() {
+	siteapi.SiteLimits = siteconst.Limits()
 	bbsHome := os.Getenv("BBSHOME")
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 
-	var verbose verboseValue
+	var verbose svcmain.Verbose
 
 	defaultReconcile := 1 * time.Hour
 	defaultUIDTag := true
@@ -106,7 +67,7 @@ func main() {
 	flag.Var(&verbose, "v", "Verbose mode (can be specified multiple times, e.g. -v -v or -vv)")
 	flag.Var(&verbose, "verbose", "Alias for -v")
 
-	os.Args = append([]string{os.Args[0]}, preprocessArgs(os.Args[1:])...)
+	os.Args = append([]string{os.Args[0]}, svcconf.ExpandVerbose(os.Args[1:])...)
 	flag.Parse()
 
 	reconcileFlagSet := false
@@ -128,12 +89,12 @@ func main() {
 	socketPath := filepath.Join(bbsHome, "run", "friend.svc.sock")
 
 	if *daemonize {
-		if daemon.IsSocketOccupied(socketPath) {
+		if svcrpc.IsSocketOccupied(socketPath) {
 			fmt.Fprintf(os.Stderr, "[friend.svc] Error: UNIX domain socket %s is already occupied by another instance\n", socketPath)
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{}); err != nil {
 			fmt.Fprintf(os.Stderr, "[friend.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -167,21 +128,19 @@ func main() {
 		log.Printf("[friend.svc] Debug mode enabled (-D/-debug): logging directly to stdout (Verbose=%d)", int(verbose))
 	} else {
 		// Configure logger to write to log file for all subsequent operational logs
-		if err := os.MkdirAll(filepath.Dir(*logPath), 0755); err == nil {
-			logFile, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-			if err == nil {
-				log.SetOutput(logFile)
-				// Write startup banner to log file as well
-				log.Printf("[friend.svc] Starting PTT BBS Friend Service...")
-				log.Printf("[friend.svc] BBSHOME: %s, Log: %s", bbsHome, *logPath)
-				log.Printf("[friend.svc] Performance settings: GOMAXPROCS=%d, MaxThreads=%d, GCPercent=%d, ReconcileInterval=%v, UIDTag=%v, Verbose=%d", runtime.GOMAXPROCS(0), *maxThreads, *gcPercent, *reconcileInterval, *enableUIDTag, int(verbose))
-			} else {
-				log.Printf("[friend.svc] Warning: failed to open log file %s: %v", *logPath, err)
-			}
+		if _, err := svcmain.OpenLog(*logPath); err == nil {
+			// Write startup banner to log file as well
+			log.Printf("[friend.svc] Starting PTT BBS Friend Service...")
+			log.Printf("[friend.svc] BBSHOME: %s, Log: %s", bbsHome, *logPath)
+			log.Printf("[friend.svc] Performance settings: GOMAXPROCS=%d, MaxThreads=%d, GCPercent=%d, ReconcileInterval=%v, UIDTag=%v, Verbose=%d", runtime.GOMAXPROCS(0), *maxThreads, *gcPercent, *reconcileInterval, *enableUIDTag, int(verbose))
+		} else {
+			log.Printf("[friend.svc] Warning: failed to open log file %s: %v", *logPath, err)
 		}
 	}
 
-	service, err := daemon.NewService(bbsHome, socketPath)
+	service, err := daemon.NewService(daemon.Config{
+		BBSHome: bbsHome, Socket: socketPath, Site: attachSite(bbsHome), Lists: lists{bbsHome},
+	})
 	if err != nil {
 		log.Fatalf("[friend.svc] Failed to initialize Friend Service: %v", err)
 	}
@@ -194,43 +153,13 @@ func main() {
 		service.SetEnableUIDTag(*enableUIDTag)
 	}
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		sig := <-sigCh
+	svcmain.OnSignal(func(sig os.Signal) {
 		log.Printf("[friend.svc] Received signal %v, shutting down...", sig)
 		service.Stop()
-	}()
+	})
 
 	if err := service.Start(); err != nil {
 		log.Fatalf("[friend.svc] Service stopped with error: %v", err)
 	}
 	log.Printf("[friend.svc] Friend Service terminated.")
-}
-
-func forkDaemon() error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for i := 1; i < len(os.Args); i++ {
-		arg := os.Args[i]
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	return cmd.Start()
 }

@@ -279,7 +279,7 @@ func migrate(db *sql.DB) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// OneLine makes s fit a line of the wire format.
+// OneLine makes s fit a line.
 func OneLine(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\r' || r == '\n' {

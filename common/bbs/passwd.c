@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include "cmbbs.h"
+#include "site_convert.h"
+#include "bof_site.h"
 #include "common.h"
 #include "uflags.h"
 #include "var.h"
@@ -28,74 +30,11 @@
 #define abort_bbs YOU_FAILED
 #define log_usies YOU_FAILED
 
-// userec_t
-
-#define REG_FIELDS(F) F(email) F(justify) F(realname) F(address) F(career) \
-                      F(ua_version)
-#define SETTINGS_FIELDS(F) F(nickname) F(over_18) F(uflag) F(loginview) F(signature) \
-    F(comment_theme) F(chatmsg) F(invisible) F(myangel) F(timesetangel) \
-    F(timeplayangel) F(exmailbox) F(five_win) F(five_lose) F(five_tie) \
-    F(chc_win) F(chc_lose) F(chc_tie) F(chess_elo_rating)
-#define COUNTER_FIELDS(F) F(numlogindays) F(numposts) F(badpost) F(vl_count) \
-    F(timeviolatelaw) F(timeremovebadpost) F(lastlogin) F(lastseen) \
-    F(lasthost) F(money)
-
-// person.svc keeps the records; these copy one part of src into dst.
-#define COPY_FIELD(x) memcpy(&dst->x, &src->x, sizeof(dst->x));
-void
-userec_copy_registration(userec_t *dst, const userec_t *src)
-{
-    REG_FIELDS(COPY_FIELD)
-}
-
-void
-userec_copy_settings(userec_t *dst, const userec_t *src)
-{
-    SETTINGS_FIELDS(COPY_FIELD)
-}
-
-void
-userec_copy_counters(userec_t *dst, const userec_t *src)
-{
-    COUNTER_FIELDS(COPY_FIELD)
-}
-#undef COPY_FIELD
-
-static void
-userec_storage_to_mem(userec_t *u)
-{
-    if (!NEED_STORAGE_CONV || !u)
-        return;
-#define CONV_FROM_S(field) \
-    storage_to_mb(u->field, u->field, sizeof(u->field))
-    CONV_FROM_S(realname);
-    CONV_FROM_S(nickname);
-    CONV_FROM_S(address);
-    CONV_FROM_S(career);
-    CONV_FROM_S(justify);
-#undef CONV_FROM_S
-}
-
-// u (memory encoding) as stored.
-void
-userec_mem_to_storage(userec_t *u)
-{
-    if (!NEED_STORAGE_CONV || !u)
-        return;
-#define CONV_TO_S(field) mb_to_storage(u->field, u->field, sizeof(u->field))
-    CONV_TO_S(realname);
-    CONV_TO_S(nickname);
-    CONV_TO_S(address);
-    CONV_TO_S(career);
-    CONV_TO_S(justify);
-#undef CONV_TO_S
-}
-
 // Formats t as YYYY/MM/DD HH:MM for the log of accounts, "-" if unset.
 static const char *
-account_event_time(char *buf, size_t sz, time4_t t)
+account_event_time(char *buf, size_t sz, int64_t t)
 {
-    time_t tt = time4_to_time(t);
+    time_t tt = (time_t)t;
     struct tm tm;
 
     if (!t || !localtime_r(&tt, &tm))
@@ -121,28 +60,29 @@ account_event_time(char *buf, size_t sz, time4_t t)
 // The second line is the first and last login, where from (the last login,
 // or where a new account registers from) and the email.
 void
-log_account_event(const char *action, int id, const userec_t *u,
+log_account_event(const char *action, int id, const bof_bbs_account_t *a,
                   const char *from)
 {
     char now[8], first[20], last[20];
     time_t t = time(NULL);
     struct tm tm;
 
-    if (!u || !u->userid[0])
+    if (!a || !a->name[0])
         return;
     if (!from || !*from)
-        from = u->lasthost[0] ? u->lasthost : "-";
+        from = a->bbs_counters.lasthost[0] ? a->bbs_counters.lasthost : "-";
     localtime_r(&t, &tm);
     strftime(now, sizeof(now), "%H:%M", &tm);
     file_appendf(FN_ACCOUNT_EVENTS,
                  "%s %-15s %-12s #%-7d %s days=%-5u posts=%u\n"
                  "      %-16s - %-16s %-15s %s\n",
-                 now, action, u->userid, id,
-                 (u->userlevel & PERM_ACCEPTED) ? "regok" : "unreg",
-                 u->numlogindays, u->numposts,
-                 account_event_time(first, sizeof(first), u->firstlogin),
-                 account_event_time(last, sizeof(last), u->lastlogin),
-                 from, u->email[0] ? u->email : "-");
+                 now, action, a->name, id,
+                 (a->bbs_perms & PERM_ACCEPTED) ? "regok" : "unreg",
+                 (unsigned)a->bbs_counters.numlogindays,
+                 (unsigned)a->bbs_counters.numposts,
+                 account_event_time(first, sizeof(first), a->published_at),
+                 account_event_time(last, sizeof(last), a->bbs_counters.lastlogin),
+                 from, a->email[0] ? a->email : "-");
 }
 
 /**
@@ -160,7 +100,7 @@ int
 purge_user_account(int id, const char *userid, const char *action_tag,
                    uint32_t by, const char *reason)
 {
-    userec_t old = {0};
+    bof_bbs_account_t old;
     char src[PATH_MAX];
     char *archive = NULL;
     int narchive = 0;
@@ -169,7 +109,7 @@ purge_user_account(int id, const char *userid, const char *action_tag,
         return -1;
 
     // The record as it was, for the log.
-    if (passwd_query(id, &old) != 0 || strcasecmp(old.userid, userid) != 0)
+    if (bof_site_get_account(id, &old) != 0 || strcasecmp(old.name, userid) != 0)
         memset(&old, 0, sizeof(old));
     if (!action_tag || !*action_tag)
         action_tag = "CLEAN(PURGE)";
@@ -217,23 +157,18 @@ purge_user_account(int id, const char *userid, const char *action_tag,
     return 0;
 }
 
-// Accounts are read from person.svc, not the file; one not in the person
-// SHM is an error (buf zeroed), as person.svc failing.
+// Accounts are read from person.svc, not the file; buf is zeroed on errors.
 int
 passwd_query(int id, userec_t *buf)
 {
+    bof_bbs_account_t a;
+
     memset(buf, 0, sizeof(*buf));
-    if (id <= 0)
-	return -1;
-    if (!person_shm_ready())
+    if (bof_site_get_account(id, &a) != 0)
         return -1;
-    if (!person_shm_get((uint32_t)id, NULL))
-        return -1;
-    if (person_svc_account((uint32_t)id, buf) != 0) {
-        memset(buf, 0, sizeof(*buf));
-        return -1;
-    }
-    userec_storage_to_mem(buf);
+    buf->version = PASSWD_VERSION;
+    bof_account_export(buf, &a);
+    explicit_bzero(&a, sizeof(a));
     return 0;
 }
 
@@ -266,8 +201,7 @@ enum { ITER_PAGE = 2000 };
 struct passwd_iter_t {
     uint32_t next;              // the first person ID of the next page
     int n, k, done;             // the page from person.svc
-    uint32_t ids[ITER_PAGE];
-    userec_t recs[ITER_PAGE];
+    bof_bbs_account_t accounts[ITER_PAGE];
 };
 
 passwd_iter_t *
@@ -288,17 +222,19 @@ passwd_iter_next(passwd_iter_t *it, int *id, userec_t *u)
             if (it->done)
                 return 0;
             if ((it->n = person_svc_list_accounts(it->next, ITER_PAGE,
-                                                  it->ids, it->recs)) < 0)
+                                                  it->accounts)) < 0)
                 return -1;
             it->k = 0;
-            if (!it->n || it->ids[it->n - 1] == UINT32_MAX) {
+            if (!it->n) {
                 it->done = 1;
-                if (!it->n)
-                    return 0;
-            } else
-                it->next = it->ids[it->n - 1] + 1;
+                return 0;
+            }
+            it->next = (uint32_t)it->accounts[it->n - 1].id + 1;
+            it->done = !it->next;
         }
-        *u = it->recs[it->k++];
+        memset(u, 0, sizeof(*u));
+        u->version = PASSWD_VERSION;
+        bof_account_export_stored(u, &it->accounts[it->k++]);
     } while (!u->userid[0] || !u->person_id);
     *id = (int)u->person_id;
     return 1;
@@ -354,7 +290,7 @@ checkpasswd(const char *pwhash, char *plain)
 }
 
 int
-checkuser_passwd(const userec_t *u, char *plain)
+bof_site_check_password(const char *fhash, const char *bhash, char *plain)
 {
     /* If fhash is available, the user has previously set a password <= 8
      * characters so verifying with fcrypt is enough.
@@ -362,13 +298,18 @@ checkuser_passwd(const userec_t *u, char *plain)
      * Only when fhash is empty, we can make sure the user did set a long
      * password with the right prompt.
      */
-    if (u->pw_fhash[0] != '\0')
-        return checkpasswd(u->pw_fhash, plain);
-    return checkpasswd(u->pw_bhash, plain);
+    return checkpasswd(fhash[0] ? fhash : bhash, plain);
+}
+
+int
+checkuser_passwd(const userec_t *u, char *plain)
+{
+    return bof_site_check_password(u->pw_fhash, u->pw_bhash, plain);
 }
 
 void
-setuser_passwd(userec_t *u, const char *plain)
+bof_site_hash_password(const char *plain, char fhash[BOF_SITE_FHASH_SIZE],
+                       char bhash[BOF_SITE_BHASH_SIZE])
 {
     size_t len = strlen(plain);
     char salt[32];
@@ -376,11 +317,11 @@ setuser_passwd(userec_t *u, const char *plain)
 
     assert(plain && *plain);
 
-    explicit_bzero(u->pw_bhash, sizeof(u->pw_bhash));
-    explicit_bzero(u->pw_fhash, sizeof(u->pw_fhash));
+    memset(fhash, 0, BOF_SITE_FHASH_SIZE);
+    memset(bhash, 0, BOF_SITE_BHASH_SIZE);
 
     if (bcrypt_gensalt(10, salt, sizeof(salt)) == 0) {
-        bcrypt_hashpass(plain, salt, u->pw_bhash, sizeof(u->pw_bhash));
+        bcrypt_hashpass(plain, salt, bhash, sizeof(((userec_t *)0)->pw_bhash));
     }
 
     // In theory, we may drop the fhash; but to allow better fail-safe
@@ -390,8 +331,22 @@ setuser_passwd(userec_t *u, const char *plain)
     // enforce them using bcrypt only.
     if (len < fcrypt_input_max) {
         const char *des_hash = genpasswd(plain);
-        STRLCPY(u->pw_fhash, des_hash);
+        strlcpy(fhash, des_hash, BOF_SITE_FHASH_SIZE);
     }
+}
+
+void
+setuser_passwd(userec_t *u, const char *plain)
+{
+    char fhash[BOF_SITE_FHASH_SIZE], bhash[BOF_SITE_BHASH_SIZE];
+
+    bof_site_hash_password(plain, fhash, bhash);
+    memset(u->pw_fhash, 0, sizeof(u->pw_fhash));
+    memset(u->pw_bhash, 0, sizeof(u->pw_bhash));
+    STRLCPY(u->pw_fhash, fhash);
+    STRLCPY(u->pw_bhash, bhash);
+    explicit_bzero(fhash, sizeof(fhash));
+    explicit_bzero(bhash, sizeof(bhash));
 }
 
 const char *

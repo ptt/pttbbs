@@ -50,7 +50,7 @@ COMPILED_PROGS := $(CPROG_WITH_UTIL_BUILD) $(CPROG_WITHOUT_UTIL_BUILD) shmctl
 
 PROGS := $(COMPILED_PROGS) $(SCRIPT_PROGS_BUILD)
 
-LDLIBS := $(SRCROOT)/bof/libbof.a \
+LDLIBS := $(BOF_LIBS) \
 	  $(SRCROOT)/common/bbs/libcmbbs.a \
 	  $(SRCROOT)/common/sys/libcmsys.a \
 	  $(SRCROOT)/common/osdep/libosdep.a \
@@ -58,7 +58,7 @@ LDLIBS := $(SRCROOT)/bof/libbof.a \
 
 # The libraries the programs link, so that they are linked again when one
 # changes (e.g. bof).
-LIB_DEPS := $(SRCROOT)/bof/libbof.a \
+LIB_DEPS := $(SRCROOT)/bof/libbof.a $(SRCROOT)/site/adapter/libbof_files.a \
 	    $(SRCROOT)/common/bbs/libcmbbs.a \
 	    $(SRCROOT)/common/sys/libcmsys.a \
 	    $(SRCROOT)/common/osdep/libosdep.a

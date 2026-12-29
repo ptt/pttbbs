@@ -1,4 +1,6 @@
 // Code generated from common/sys/big5.c; DO NOT EDIT.
+//
+// Out of the Big5-UAO 2.50 mapping tables of the Unicode-at-on project.
 
 package big5uao
 

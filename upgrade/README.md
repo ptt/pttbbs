@@ -18,7 +18,7 @@ files directly, not through BoF, so:
   reverts them. Stop nest.svc, run them, and import the boards again.
 - The gem areas in gem.svc are not files any more: instead of
   `convert_sgr_66`, use `gem.ctl convert-plan -sgr66` and `convert-apply`
-  (see `service/gem/RUNBOOK.md`).
+  (see `bof/service/gem/RUNBOOK.md`).
 
 ## comment_readonly
 

@@ -185,22 +185,6 @@ _Static_assert(RET_READ_AUTHOR_PREV <= RET_READ_MAX, "RET_READ_* overflow");
 #define CHATMSG_SEND_CONFIRM_ANGEL  7
 #define CHATMSG_SEND_CONFIRM_ANSWER 8
 
-/* chat.c, talk.c: pager modes, who may send messages and game requests */
-#define CHATMSG_OFF		(0)	/* nobody */
-#define CHATMSG_ON		(1)	/* everybody but the reject list */
-/* 2 and 3 were DISABLE and ANTIWB; old accounts read them as OFF. */
-#define CHATMSG_FRIENDONLY	(4)	/* friends only */
-
-#define CHATMSG_MODES		(5)	/* bound of the stored values */
-#define CHATMSG_NORMALIZE(m) \
-    ((m) == CHATMSG_ON || (m) == CHATMSG_FRIENDONLY ? (m) : CHATMSG_OFF)
-#define CHATMSG_NEXT(m) \
-    ((m) == CHATMSG_ON ? CHATMSG_FRIENDONLY : \
-     (m) == CHATMSG_FRIENDONLY ? CHATMSG_OFF : CHATMSG_ON)
-/* Whether a user with pager mode m takes messages and games from us. */
-#define CHATMSG_ACCEPTS(m, fri_stat) \
-    ((m) == CHATMSG_ON || ((m) == CHATMSG_FRIENDONLY && ((fri_stat) & HFM)))
-
 /* stuff.c: show_file */
 #define SHOWFILE_RAW	     (0x00)
 #define SHOWFILE_ALLOW_COLOR (0x01) // ESC [ ... m

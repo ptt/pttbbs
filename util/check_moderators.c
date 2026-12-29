@@ -255,9 +255,7 @@ static void scan_and_clean_boards(role_map_t *user_roles, board_stats_t *stats,
 
             if (write_mode) {
                 memcpy(bh.moderators, new_mods, sizeof(bh.moderators));
-                bof_edit_community_t ed = {
-                    .bbs_board_id = bid, .bbs_header = &bh };
-                if (bof_edit_community(NULL, &ed) == BOF_OK) {
+                if (bof_edit_board_header(NULL, bid, &bh) == BOF_OK) {
                     log_filef("log/check_moderators.log",
                               "[Board %s] Cleaned moderators: '%s' -> '%s'\n",
                               bh.brdname,
@@ -366,7 +364,7 @@ static int check_user(void *ctx, int unum, userec_t *u)
         bof_bbs_set_perms_t req = {
             .person.bbs_local_user = bof_bbs_local_user(unum, u->firstlogin),
             .set = add_bits, .clear = clear_bits, .reason = "check_moderators" };
-        bof_bbs_set_perms(NULL, &req, NULL);
+        bbs_set_perms(NULL, &req, NULL);
 
         char log_str[128] = "";
         if (add_bits & PERM_BM) strlcat(log_str, "+PERM_BM ", sizeof(log_str));

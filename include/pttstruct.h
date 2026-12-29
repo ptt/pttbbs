@@ -1,6 +1,9 @@
 #ifndef INCLUDE_STRUCT_H
 #define INCLUDE_STRUCT_H
 
+#include "bof_const.h"
+#include "common.h"
+
 #include <netinet/in.h>
 #include <stdio.h>
 #include <pthread.h>
@@ -122,14 +125,21 @@ typedef struct userec_t {
 #endif
 
 #define BTLEN      41             /* Length of board title */
+/* userec_t.chatmsg and userinfo_t.chatmsg: who may send chat messages and
+ * game requests (CHATMSG_*). 2 and 3 were DISABLE and ANTIWB; old accounts
+ * read them as OFF. */
+#define CHATMSG_MODES		(5)	/* bound of the stored values */
+#define CHATMSG_NORMALIZE(m) \
+    ((m) == CHATMSG_ON || (m) == CHATMSG_FRIENDONLY ? (m) : CHATMSG_OFF)
+#define CHATMSG_NEXT(m) \
+    ((m) == CHATMSG_ON ? CHATMSG_FRIENDONLY : \
+     (m) == CHATMSG_FRIENDONLY ? CHATMSG_OFF : CHATMSG_ON)
+/* Whether a user with the mode m takes messages and games from us. */
+#define CHATMSG_ACCEPTS(m, fri_stat) \
+    ((m) == CHATMSG_ON || ((m) == CHATMSG_FRIENDONLY && ((fri_stat) & HFM)))
+
 #define BCLEN      4              /* Length of board class */
 
-/* flags for userec_t.u_2fa */
-typedef enum {
-    U_2FA_OFF = 0,
-    U_2FA_ALWAYS = 1,
-    U_2FA_NEWIP = 2,
-} U_2FA;
 
 typedef uint64_t aidu_t;
 
@@ -233,34 +243,15 @@ _Static_assert(sizeof(boardheader_t) == 256, "boardheader_t size mismatch");
 // #define BRD_NOZAP       	0x00000001	/* 不可 ZAP */
 #define BRD_NOCOUNT		0x00000002	/* 不列入統計 */
 //#define BRD_NOTRAN		0x00000004	/* 不轉信 */
-#define BRD_GROUPBOARD		0x00000008	/* 群組板 */
-#define BRD_HIDE		0x00000010	/* 隱藏板 (看板好友才可看) */
-#define BRD_POSTMASK		0x00000020	/* 限制發表或閱讀 */
-#define BRD_ANONYMOUS		0x00000040	/* 匿名板 */
-#define BRD_DEFAULTANONYMOUS	0x00000080	/* 預設匿名板 */
 #define BRD_NOCREDIT		0x00000100	/* 發文無獎勵看板 */
-#define BRD_PETITION		0x00000200	/* 連署機看板 */
 #define BRD_WARNEL		0x00000400	/* 已警告要廢除 */
-#define BRD_TOP			0x00000800	/* 熱門看板群組 */
-#define BRD_NO_COMMENTS		0x00001000	/* 不可推薦 */
 #define BRD_ANGELANONYMOUS	0x00002000	/* 小天使可匿名 */
-#define BRD_BMCOUNT		0x00004000	/* 板主設定列入記錄 */
-#define BRD_SYMBOLIC		0x00008000	/* reserved, unused: was board links */
-#define BRD_NO_DOWNVOTE		0x00010000	/* 不可噓 */
 //#define BRD_LOCALSAVE		0x00020000	/* 預設 Local Save */
-#define BRD_RESTRICTEDPOST	0x00040000	/* 板友才能發文 */
 #define BRD_NOREG_CAN_POST	0x00080000	/* 未認證者也能 post */
 #define BRD_COOLDOWN		0x00100000	/* 冷靜 */
 #define BRD_CPLOG		0x00200000	/* 自動留轉錄記錄 */
 #define BRD_NO_FAST_COMMENT	0x00400000	/* 禁止快速推文 */
-#define BRD_COMMENT_SHOWIP	0x00800000	/* 推文記錄 IP */
-#define BRD_OVER18		0x01000000	/* 十八禁 */
-#define BRD_NOREPLY		0x02000000	/* 不可回文 */
-#define BRD_ALIGNEDCMT		0x04000000	/* 對齊式的推文 */
-#define BRD_NOSELFDELPOST       0x08000000      /* 不可自刪 */
 #define BRD_BM_MASK_CONTENT	0x10000000	/* 允許板主刪除特定文字 */
-#define BRD_SCORE		0x20000000	/* 開放評分 */
-#define BRD_COMMENT_READONLY	0x40000000	/* 禁刪改留言 */
 
 /* The bit index of a BRD_* flag, e.g. for str_permboard. */
 #define BRD_INDEX(flag)		__builtin_ctz(flag)
@@ -392,8 +383,6 @@ typedef struct msgque_t {
 } msgque_t;
 
 // Alerts for the sessions of a person, sent through ipc.svc (sendalert()).
-#define ALERT_NEW_MAIL        (0x01)
-#define ALERT_PWD_PERM	      (0x02)
 
 // userinfo_t.angelpause values 
 #define ANGELPAUSE_NONE	    (0)	// reject none (accept all)

@@ -141,15 +141,15 @@ post_report(const char *bname, const char *fname, int32_t *pid)
     setbfile(dirfn, bname, FN_DIR);
     bof_actor_t sys = { .name = fh.owner };
     bof_create_post_t req = {
-        .community = bname, .bbs_dir = dirfn, .bbs_header = &fh,
+        .community = bname, .bbs_dir = dirfn, .bbs_header = BOF_POST(&fh),
     };
-    if (bof_create_post(&sys, &req, NULL) != BOF_OK) {
+    if (bbs_create_post(&sys, &req, NULL) != BOF_OK) {
         unlink(path);
         return -1;
     }
     if ((bid = getbnum(bname)) > 0)
         setbtotal(bid);
-    bof_post_ref_t ref = { .community = bname, .bbs_dir = dirfn, .bbs_header = &fh };
+    bof_post_ref_t ref = { .community = bname, .bbs_dir = dirfn, .bbs_header = BOF_POST(&fh) };
     bof_post_id_t id;
     if (bof_bbs_get_post_id(&ref, &id) == BOF_OK)
         *pid = id;
@@ -197,8 +197,7 @@ update_npolls(int bid, const char *bname)
     if (get_boardheader(&bh, bid) <= 0 || bh.npolls == n)
         return;
     bh.npolls = n;
-    bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
-    if (bof_edit_community(NULL, &ed) != BOF_OK)
+    if (bof_edit_board_header(NULL, bid, &bh) != BOF_OK)
         fprintf(stderr, "pollreport: cannot set npolls of %s\n", bname);
 }
 

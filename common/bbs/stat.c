@@ -1,5 +1,6 @@
 #include "cmbbs.h"
 #include "common.h"
+#include "svcmsg.h"
 #include "var.h"
 #include <errno.h>
 #include <stdio.h>
@@ -23,31 +24,6 @@ static time4_t     stat_cache_time[STAT_KEY_MAX] = { 0, 0, 0 };
 static const char *stat_key_names[STAT_KEY_MAX] = { "post", "mail", "song" };
 
 static int
-parse_json_field(const char *json, const char *key, int default_val)
-{
-    const char *p = strstr(json, key);
-    if (!p)
-        return default_val;
-    p += strlen(key);
-    while (*p == ' ' || *p == ':' || *p == '\t')
-        p++;
-    return atoi(p);
-}
-
-static int
-send_statd_req(const char *json_payload)
-{
-    char resp[256];
-    if (svc_request(GET_SVC_SOCKET(stat), json_payload, resp, sizeof(resp)) < 0)
-        return -1;
-
-    if (strstr(resp, "\"success\":true") == NULL)
-        return -1;
-
-    return parse_json_field(resp, "\"value\"", 0);
-}
-
-static int
 stat_op(const char *action, stat_key_t key, int count, const char *userid)
 {
     if (!userid || !*userid)
@@ -59,18 +35,21 @@ stat_op(const char *action, stat_key_t key, int count, const char *userid)
     int is_curr = (cuser.userid[0] && strcasecmp(userid, cuser.userid) == 0);
 
     if (is_curr && stat_cache_val[key] >= 0 && time4_diff(now, stat_cache_time[key]) < STAT_CACHE_TTL_SECS &&
-        strcmp(action, "get") == 0)
+        strcmp(action, "GET") == 0)
         return stat_cache_val[key];
 
-    char payload[256];
+    svcmsg_t m = { 0 }, reply;
+    char error[32];
+    int cnt = -1;
+    svcmsg_add_str(&m, "key", stat_key_names[key]);
+    svcmsg_add_str(&m, "userid", userid);
     if (count > 0)
-        SNPRINTF(payload, "{\"action\":\"%s\",\"key\":\"%s\",\"count\":%d,\"userid\":\"%s\"}\n",
-                 action, stat_key_names[key], count, userid);
-    else
-        SNPRINTF(payload, "{\"action\":\"%s\",\"key\":\"%s\",\"userid\":\"%s\"}\n",
-                 action, stat_key_names[key], userid);
-
-    int cnt = send_statd_req(payload);
+        svcmsg_add_int(&m, "count", count);
+    if (svcmsg_ask(GET_SVC_SOCKET(stat), action, &m, &reply, error, sizeof(error),
+                   SVC_READ_TIMEOUT_MS) == 0) {
+        cnt = svcmsg_get_int(&reply, "value", 0);
+        svcmsg_free(&reply);
+    }
     if (is_curr && cnt >= 0) {
         stat_cache_val[key] = cnt;
         stat_cache_time[key] = now;
@@ -81,37 +60,37 @@ stat_op(const char *action, stat_key_t key, int count, const char *userid)
 int
 StatGetUserDailyPost(const char *userid)
 {
-    return stat_op("get", STAT_KEY_POST, 0, userid);
+    return stat_op("GET", STAT_KEY_POST, 0, userid);
 }
 
 int
 StatIncUserDailyPost(const char *userid)
 {
-    return stat_op("inc", STAT_KEY_POST, 0, userid);
+    return stat_op("INC", STAT_KEY_POST, 0, userid);
 }
 
 int
 StatGetUserDailyMail(const char *userid)
 {
-    return stat_op("get", STAT_KEY_MAIL, 0, userid);
+    return stat_op("GET", STAT_KEY_MAIL, 0, userid);
 }
 
 int
 StatAddUserDailyMail(const char *userid, int count)
 {
-    return stat_op("add", STAT_KEY_MAIL, count, userid);
+    return stat_op("ADD", STAT_KEY_MAIL, count, userid);
 }
 
 int
 StatGetUserDailySong(const char *userid)
 {
-    return stat_op("get", STAT_KEY_SONG, 0, userid);
+    return stat_op("GET", STAT_KEY_SONG, 0, userid);
 }
 
 int
 StatIncUserDailySong(const char *userid)
 {
-    return stat_op("inc", STAT_KEY_SONG, 0, userid);
+    return stat_op("INC", STAT_KEY_SONG, 0, userid);
 }
 
 int

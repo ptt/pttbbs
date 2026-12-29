@@ -65,29 +65,16 @@ svc_set_2fa(void *ctx GCC_UNUSED, const bof_person_t *who, uint8_t mode)
     return person_svc_set_2fa((uint32_t)who->id, mode) < 0 ? svc_error() : BOF_OK;
 }
 
-static const char *
-to_storage(const char *s, char *buf, size_t sz)
-{
-    if (!s || !NEED_STORAGE_CONV)
-        return s;
-    mb_to_storage(s, buf, sz);
-    return buf;
-}
-
 static bof_error_t
 svc_set_registration(void *ctx GCC_UNUSED, const bof_person_t *who,
                      const bof_bbs_set_registration_t *r, uint32_t *level_after)
 {
-    char justify[sizeof(((userec_t *)0)->justify)];
-    char realname[sizeof(((userec_t *)0)->realname)];
-    char address[sizeof(((userec_t *)0)->address)];
-    char career[sizeof(((userec_t *)0)->career)];
     person_registration_t p = {
         .email = r->email,
-        .justify = to_storage(r->justify, justify, sizeof(justify)),
-        .realname = to_storage(r->realname, realname, sizeof(realname)),
-        .address = to_storage(r->address, address, sizeof(address)),
-        .career = to_storage(r->career, career, sizeof(career)),
+        .justify = r->justify,
+        .realname = r->realname,
+        .address = r->address,
+        .career = r->career,
         .ua_version = r->ua_version, .perm_set = r->perm_set,
         .perm_clear = r->perm_clear,
     };
@@ -104,10 +91,9 @@ static bof_error_t
 svc_save_settings(void *ctx GCC_UNUSED, const bof_person_t *who,
                   const bof_bbs_save_settings_t *s)
 {
-    char nickname[sizeof(((userec_t *)0)->nickname)];
     person_settings_t p = {
         .set = s->set,
-        .nickname = to_storage(s->display_name, nickname, sizeof(nickname)),
+        .nickname = s->display_name,
         .myangel = s->myangel,
         .uflag_set = s->uflag_set, .uflag_clear = s->uflag_clear,
         .loginview = s->loginview, .show_nsfw = s->show_nsfw,
@@ -141,26 +127,14 @@ svc_adjust(void *ctx GCC_UNUSED, const bof_person_t *who, const bof_bbs_adjust_t
     };
     _Static_assert(BOF_BBS_SET_MONEY == PERSON_SET_MONEY &&
                    BOF_BBS_SET_LASTHOST == PERSON_SET_LASTHOST, "adjust");
-    userec_t u = { 0 };
-    int64_t before = 0;
-    if (person_svc_adjust((uint32_t)who->id, &p, a->reason, &u, &before) < 0)
-        return svc_error();
-    if (out) {
-        bof_counters_of(&u, out);
-        out->money_before = before;
-    }
-    return BOF_OK;
+    return person_svc_adjust((uint32_t)who->id, &p, a->reason, out) < 0 ?
+           svc_error() : BOF_OK;
 }
 
 static bof_error_t
 svc_get_counters(void *ctx GCC_UNUSED, const bof_person_t *who, bof_bbs_counters_t *out)
 {
-    userec_t u = { 0 };
-    if (person_svc_counters((uint32_t)who->id, &u) < 0)
-        return svc_error();
-    bof_counters_of(&u, out);
-    out->money_before = out->money;
-    return BOF_OK;
+    return person_svc_counters((uint32_t)who->id, out) < 0 ? svc_error() : BOF_OK;
 }
 
 static bof_error_t
@@ -182,18 +156,12 @@ svc_rename_account(void *ctx GCC_UNUSED, const bof_person_t *who, const char *fr
 }
 
 static bof_error_t
-svc_register_account(void *ctx GCC_UNUSED, const userec_t *u, const char *ip,
+svc_register_account(void *ctx GCC_UNUSED, const bof_bbs_account_t *a, const char *ip,
                      int *person_id)
 {
-    userec_t su;
     uint32_t id = 0;
 
-    if (NEED_STORAGE_CONV) {
-        su = *u;
-        userec_mem_to_storage(&su);
-        u = &su;
-    }
-    if (person_svc_register(u, ip, &id) < 0)
+    if (person_svc_register(a, ip, &id) < 0)
         return svc_error();
     *person_id = (int)id;
     return BOF_OK;
@@ -219,7 +187,7 @@ svc_verify_2fa(void *ctx GCC_UNUSED, const bof_person_t *who, const char *userid
 }
 
 static bof_error_t
-svc_restore_account(void *ctx GCC_UNUSED, const bof_person_t *who, const userec_t *backup)
+svc_restore_account(void *ctx GCC_UNUSED, const bof_person_t *who, const bof_bbs_account_t *backup)
 {
     return person_svc_restore((uint32_t)who->id, backup) < 0 ? svc_error() : BOF_OK;
 }
@@ -245,7 +213,7 @@ static bof_error_t
 svc_blocks(void *ctx GCC_UNUSED, bof_person_id_t person_id,
            char names[][16], int max, int *count)
 {
-    char (*buf)[IDLEN + 1] = calloc((size_t)max, sizeof(*buf));
+    char (*buf)[BOF_PERSON_NAME_SIZE] = calloc((size_t)max, sizeof(*buf));
     if (!buf)
         return BOF_ERR_UNKNOWN;
     int n = person_svc_blocks((uint32_t)person_id, buf, max);

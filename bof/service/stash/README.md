@@ -20,7 +20,7 @@ Each entry is addressed by `(root, name)`:
 
 - `name`: non-empty printable ASCII without whitespace or `\x00`, up to
   128 bytes. Use prefixes such as `bookmark:<post_id>`, `prefs:<key>`, or
-  `draft:<key>` for `List` prefix scans.
+  `draft:<key>` for `LIST` prefix scans.
 - `value`: opaque bytes (typically UTF-8 JSON), up to 64 KiB per entry.
 - Metadata: `updated` (Unix seconds, `int64`, Y2038-safe) and optional
   `expires` (`int64`, `0` means no expiry).
@@ -46,25 +46,28 @@ Single Pebble database at `$BBSHOME/db/stash.db/stash.pebble`:
 | `V\x00<root>\x00<name>` | `updated` (`int64` BE) + `expires` (`int64` BE) + raw value bytes |
 | `Q\x00<root>` | `count` (`int64` BE) + `bytes` (`int64` BE) |
 
-Expired entries are treated as missing on `Get`/`List` and cleaned up on
-`Delete` or overwrite.
+Expired entries are treated as missing on `GET`/`LIST` and cleaned up on
+`DELETE` or overwrite.
 
 ## Protocol
 
-Unix socket: `$BBSHOME/run/stash.svc.sock`.
+Unix socket: `$BBSHOME/run/stash.svc.sock`, speaking the common protocol of
+the services (`bof/lib/svcrpc`), with `PING` and `STATUS`.
 
-- Health check: `PING\n` -> `OK\n`
-- RPC: `API <method> <len>\n<json>` -> `OK <len>\n<json>` or `ERR <code>\n`
+Commands, with their fields:
 
-Methods:
+- `GET`: `root`, `name` -> `found`, and the item: `name`, `size`, `updated`,
+  `expires`, `value` (as it is)
+- `PUT`: `root`, `name`, `value`, `ttl_sec`?, `if_updated`? -> the item
+  without `value`
+- `DELETE`: `root`, `name` -> `deleted`
+- `LIST`: `root`, `prefix`?, `cursor`?, `limit`?, `include_value`? -> `json`
+  (the items), `next_cursor`?, and with `include_value` a `value` for each
+  item, in the same order
+- `LIST_ROOTS`: `prefix`?, `cursor`?, `limit`? -> `json`, `next_cursor`?
+- `PURGE`: `root` -> `removed`
 
-- `Get`: `{ root, name }` -> `{ found, item }`
-- `Put`: `{ root, name, value, ttl_sec?, if_updated? }` -> `{ item }`
-- `Delete`: `{ root, name }` -> `{ deleted }`
-- `List`: `{ root, prefix?, cursor?, limit?, include_value? }` -> `{ items, next_cursor? }`
-- `Purge`: `{ root }` -> `{ removed }`
-
-CLI helper: `stash.ctl -bbshome <dir> <ping|get|put|del|list|purge> ...`.
+CLI helper: `stash.ctl -bbshome <dir> <ping|status|get|put|del|list|purge> ...`.
 
 ## What Belongs in `stash.svc` vs Separate Services
 

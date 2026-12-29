@@ -6,6 +6,7 @@ package svcctl
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -351,5 +352,31 @@ func TestStopMainArgs(t *testing.T) {
 		if code != tc.code {
 			t.Errorf("StopMain(%q) = %d, want %d\n%s", tc.args, code, tc.code, out.String())
 		}
+	}
+}
+
+func TestCommon(t *testing.T) {
+	var out, errs strings.Builder
+	alive := true
+	opts := Options{Name: "x.svc", Stdout: &out, Stderr: &errs, Ping: func(string) error {
+		if !alive {
+			return errors.New("gone")
+		}
+		return nil
+	}}
+	if code, done := Common(opts, []string{"ping"}); code != 0 || !done || out.String() != "OK\n" {
+		t.Errorf("ping = %d %v %q", code, done, out.String())
+	}
+	alive = false
+	if code, done := Common(opts, []string{"ping"}); code != 1 || !done || errs.String() != "x.svc: gone\n" {
+		t.Errorf("ping of none = %d %v %q", code, done, errs.String())
+	}
+	for _, args := range [][]string{nil, {"status"}, {"ping", "x"}} {
+		if _, done := Common(opts, args); done {
+			t.Errorf("%q was taken", args)
+		}
+	}
+	if code, done := Common(opts, []string{"stop", "x"}); code != 2 || !done {
+		t.Errorf("stop x = %d %v", code, done)
 	}
 }

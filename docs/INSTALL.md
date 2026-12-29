@@ -71,7 +71,7 @@ cd ~ && bin/initbbs -DoIt              # 建立看板、精華區等初始資料
 > 檔案，不會蓋掉已有的，更新時也可以跑。
 
 精華區存在 gem.svc 裡，`initbbs` 會先把它啟動。從舊站搬來、已有 `man/` 的站請看
-[service/gem/README.md](../service/gem/README.md)。
+[bof/service/gem/README.md](../bof/service/gem/README.md)。
 
 ## 啟動與測試
 

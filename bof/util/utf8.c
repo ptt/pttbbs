@@ -1,9 +1,17 @@
+/*
+ * utf8.c - UTF-8 and Big5 (UAO), with the dual-color characters of the BBS.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include "cmsys.h"
+#include "bof_charset.h"
+#include "bof_util.h"
 
 int
 utf8_add_byte(utf8_ctx *ctx, unsigned char byte)
@@ -202,7 +210,7 @@ big5_to_mb(const big5_ctx *ctx, char *mb)
 
 extern const uint16_t u2b_table[];
 
-// The escape of byte b (>= 0x80) that is not text, as fhdr.Codec of the
+// The escape of byte b (>= 0x80) that is not text, as svctext of the
 // services keeps it: U+F0000 + b (Supplementary Private Use Area-A).
 static size_t
 put_escape(char *out, uint8_t b)
@@ -362,7 +370,7 @@ sgr_len(const uint8_t *p, const uint8_t *end)
 // big5_to_utf8_n that merges dual-color characters (a DBCS split by SGR)
 // into SGR 66, like big5uao.DecodeSGR66; with escapes, a byte that does not
 // lead a Big5-UAO character is escaped (put_escape, counted in *bad), as
-// big5uao.Split, else as before. Not in place.
+// big5uao.Split, else as before.
 static char *
 big5_sgr66_esc(const char *big5, size_t src_len, char *utf8, size_t max_len,
                int escapes, int *bad)
@@ -373,9 +381,22 @@ big5_sgr66_esc(const char *big5, size_t src_len, char *utf8, size_t max_len,
         *bad = 0;
     if (!big5 || !utf8 || max_len == 0)
         return utf8;
+    char sbuf[512];
+    char *heap_buf = NULL;
     if (big5 == utf8) {
-        utf8[0] = '\0';
-        return utf8;
+        size_t copy_len = (src_len == (size_t)-1 || src_len >= max_len) ? (max_len - 1) : src_len;
+        char *tmp = (copy_len < sizeof(sbuf)) ? sbuf : (heap_buf = (char *)malloc(copy_len + 1));
+        if (!tmp) {
+            utf8[0] = '\0';
+            return utf8;
+        }
+        if (src_len == (size_t)-1 || src_len >= max_len) {
+            strlcpy(tmp, big5, copy_len + 1);
+        } else {
+            memcpy(tmp, big5, copy_len);
+            tmp[copy_len] = '\0';
+        }
+        big5 = tmp;
     }
 
     const uint8_t *p = (const uint8_t *)big5, *end;
@@ -460,6 +481,7 @@ done:
     utf8[out] = '\0';
     if (bad)
         *bad = nbad;
+    free(heap_buf);
     return utf8;
 }
 

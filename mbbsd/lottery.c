@@ -446,7 +446,7 @@ openticket(int bid)
 	    setbfile(bad, bh->brdname, FN_TICKET_USER ".bad");
 	    rename(buf, bad);
 	    bof_modlog_t log;
-	    modlog(bh->brdname, NULL, bof_modlog_init(&log, "結束無法開獎的樂透"));
+	    modlog(bh->brdname, NULL, bbs_modlog_init(&log, BOF_MODLOG_END_LOTTERY));
 	}
 	// No lottery (any more): drop a leftover ticket.end.
 	setbfile(buf, bh->brdname, FN_TICKET_END);
@@ -836,7 +836,7 @@ hold_lottery(void)
 	if (r > 0)
 	    lottery_mark(currbid, BRD_LOTTERY_CLOSED);
 	bof_modlog_t log;
-	modlog(currboard, NULL, bof_modlog_init(&log, "樂透截止投注"));
+	modlog(currboard, NULL, bbs_modlog_init(&log, BOF_MODLOG_CLOSE_LOTTERY));
 	return FULLUPDATE;
     }
     if (dashf(fn_ticket_end)) {
@@ -850,7 +850,7 @@ hold_lottery(void)
 		return FULLUPDATE;
 	    }
 	bof_modlog_t log;
-	modlog(currboard, NULL, bof_modlog_init(&log, "樂透開獎"));
+	modlog(currboard, NULL, bbs_modlog_init(&log, BOF_MODLOG_DRAW_LOTTERY));
 	openticket(currbid);
 	return FULLUPDATE;
     } else if (dashf(genbuf)) {
@@ -863,7 +863,7 @@ hold_lottery(void)
 		return FULLUPDATE;
 	    }
 	    bof_modlog_t log;
-	    modlog(currboard, NULL, bof_modlog_init(&log, "恢復未完成的樂透開獎"));
+	    modlog(currboard, NULL, bbs_modlog_init(&log, BOF_MODLOG_RESUME_LOTTERY));
 	    vmsg("已恢復成待開獎，可以重新開獎。");
 	    return FULLUPDATE;
 	}
@@ -962,7 +962,7 @@ hold_lottery(void)
     if (live) {
 	unlink(fn_setup);
 	bof_modlog_t log;
-	modlog(currboard, NULL, bof_modlog_init(&log, "舉辦樂透"));
+	modlog(currboard, NULL, bbs_modlog_init(&log, BOF_MODLOG_CREATE_LOTTERY));
     }
     // Unlock first: a kick held back exits at the restore.
     unlock_ticket(tkfd);

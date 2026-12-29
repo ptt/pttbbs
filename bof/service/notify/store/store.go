@@ -7,13 +7,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/cockroachdb/pebble"
 	"bof/service/notify/config"
+	"github.com/cockroachdb/pebble"
 )
 
 const (
@@ -227,10 +226,10 @@ func (s *Store) lookupByID(id uint64) ([]byte, Notification, error) {
 // Reply taking precedence over Mention.
 func (s *Store) Add(n Notification) (Notification, bool, error) {
 	if n.RecipientID == 0 || (n.Kind != KindReply && n.Kind != KindMention) {
-		return Notification{}, false, fmt.Errorf("invalid notification")
+		return Notification{}, false, errors.New("invalid_notification")
 	}
 	if n.TargetKind != TargetComment && n.TargetKind != TargetPost {
-		return Notification{}, false, fmt.Errorf("invalid target kind")
+		return Notification{}, false, errors.New("invalid_target_kind")
 	}
 	if n.CreatedAt <= 0 {
 		n.CreatedAt = s.now().Unix()

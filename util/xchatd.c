@@ -192,11 +192,15 @@ static time_t svc_backoff_until;
 static int
 svc_account(uint32_t person, ACCT *acct)
 {
+    bof_bbs_account_t a;
     struct timespec t0, t1;
     int r;
 
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    r = person_svc_account(person, acct);
+    memset(acct, 0, sizeof(*acct));
+    r = person_svc_account(person, &a);
+    if (r == 0)
+	bof_account_export(acct, &a);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     if (r != 0 || (int64_t)(t1.tv_sec - t0.tv_sec) * 1000 +
 	(t1.tv_nsec - t0.tv_nsec) / 1000000 > SVC_SLOW_MS)

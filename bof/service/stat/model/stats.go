@@ -19,23 +19,23 @@ type DailyStats struct {
 	UpdatedAt    int64  `json:"updated_at"`               // Unix timestamp
 }
 
-// Request is the JSON request payload for stat.svc.
+// Request is a command of stat.svc and its fields.
 type Request struct {
-	Action    string `json:"action"` // "get", "inc", "add", "inc_post", "add_mail", "inc_song", "set", "status", "save", "prune"
-	Key       string `json:"key,omitempty"` // "post", "mail", "song", "lastsong"
-	UserID    string `json:"userid,omitempty"`
-	Count     int    `json:"count,omitempty"`      // For add/add_mail
-	PostCount *int32 `json:"post_count,omitempty"` // For set
-	MailCount *int32 `json:"mail_count,omitempty"` // For set
-	SongCount *int32 `json:"song_count,omitempty"` // For set
+	Action    string // "GET", "INC", "ADD", "INC_POST", "ADD_MAIL", "INC_SONG", "SET", "STATUS", "SAVE", "PRUNE"
+	Key       string // "post", "mail", "song", "lastsong"
+	UserID    string
+	Count     int    // For add/add_mail
+	PostCount *int32 // For set
+	MailCount *int32 // For set
+	SongCount *int32 // For set
 }
 
-// Response is the JSON response payload from stat.svc.
+// Response is what came of a request.
 type Response struct {
 	Success      bool           `json:"success"`
 	Value        int32          `json:"value"` // Generic returned value when key is requested
 	Message      string         `json:"message,omitempty"`
-	Error        string         `json:"error,omitempty"`
+	Error        string         `json:"error,omitempty"` // A name; why is in Message
 	Stats        *DailyStats    `json:"stats,omitempty"`
 	PostCount    int32          `json:"post_count"`
 	MailCount    int32          `json:"mail_count"`

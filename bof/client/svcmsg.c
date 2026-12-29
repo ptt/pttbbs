@@ -1,11 +1,25 @@
-// The messages of services. See include/svcmsg.h.
+/*
+ * svcmsg.c - the messages of services. See bof/include/svcmsg.h.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
 
-#include "bbs.h"
+#include "client_int.h"
 #include "svcmsg.h"
 
-#include <poll.h>
+#include <sys/uio.h>
 
-#define SVCMSG_MAX_REPLY (4 << 20)
+#define SVCMSG_MAX_REPLY (64 << 20)  // e.g. a mail
+
+// Frees buf, which may have a password.
+static void
+wipe(char *buf, size_t len)
+{
+    if (buf)
+        explicit_bzero(buf, len);
+    free(buf);
+}
 
 static int
 reserve(svcmsg_t *m, size_t n)
@@ -14,11 +28,14 @@ reserve(svcmsg_t *m, size_t n)
         return -1;
     if (n > m->cap - m->len) {
         size_t cap = (m->len + n) * 2;
-        char *buf = realloc(m->buf, cap);
+        char *buf = malloc(cap);
         if (!buf) {
             m->failed = 1;
             return -1;
         }
+        if (m->len)
+            memcpy(buf, m->buf, m->len);
+        wipe(m->buf, m->len);
         m->buf = buf;
         m->cap = cap;
     }
@@ -56,7 +73,7 @@ svcmsg_add_int(svcmsg_t *m, const char *key, int64_t value)
 void
 svcmsg_free(svcmsg_t *m)
 {
-    free(m->buf);
+    wipe(m->buf, m->len);
     memset(m, 0, sizeof(*m));
 }
 
@@ -127,47 +144,77 @@ svcmsg_get_int(const svcmsg_t *m, const char *key, int64_t fallback)
     return *e ? fallback : n;
 }
 
+static int64_t
+now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Reads until the time deadline.
 static ssize_t
-read_some(int fd, char *buf, size_t sz, int timeout_ms)
+read_some(int fd, char *buf, size_t sz, int64_t deadline)
 {
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
     int r;
 
     do {
-        r = poll(&pfd, 1, timeout_ms);
+        r = poll(&pfd, 1, MAX(0, deadline - now_ms()));
     } while (r < 0 && errno == EINTR);
     return r > 0 ? read(fd, buf, sz) : -1;
 }
 
 static int
-read_reply(int fd, char *head, size_t head_sz, svcmsg_t *m, int timeout_ms)
+read_reply(int fd, char *head, size_t head_sz, svcmsg_t *m, int64_t deadline)
 {
-    char line[128], *sp, *e;
+    char buf[4096], *nl = NULL, *sp, *e;
     size_t n = 0, want;
+    ssize_t r;
 
-    // A byte at a time: it is short, and what follows is not to be taken.
-    for (;;) {
-        if (n == sizeof(line) || read_some(fd, line + n, 1, timeout_ms) != 1)
+    // It is all that will come, so what follows the head is of it.
+    while (!nl) {
+        if (n == sizeof(buf) ||
+            (r = read_some(fd, buf + n, sizeof(buf) - n, deadline)) <= 0)
             return -1;
-        if (line[n] == '\n')
-            break;
-        n++;
+        nl = memchr(buf + n, '\n', r);
+        n += r;
     }
-    line[n] = '\0';
-    if (!(sp = strchr(line, ' ')) || !isdigit((unsigned char)sp[1]))
+    *nl++ = '\0';
+    n -= nl - buf;
+    if (!(sp = strchr(buf, ' ')) || !isdigit((unsigned char)sp[1]))
         return -1;
     *sp = '\0';
     want = strtoul(sp + 1, &e, 10);
-    if (*e || want > SVCMSG_MAX_REPLY || strlcpy(head, line, head_sz) >= head_sz ||
-        reserve(m, want + 1) < 0)
+    if (*e || want > SVCMSG_MAX_REPLY || n > want ||
+        strlcpy(head, buf, head_sz) >= head_sz || reserve(m, want + 1) < 0)
         return -1;
+    memcpy(m->buf, nl, n);
+    m->len = n;
     while (m->len < want) {
-        ssize_t r = read_some(fd, m->buf + m->len, want - m->len, timeout_ms);
-        if (r <= 0)
+        if ((r = read_some(fd, m->buf + m->len, want - m->len, deadline)) <= 0)
             return -1;
         m->len += r;
     }
     return split_fields(m);
+}
+
+// Sends the head line and the fields, together if they fit.
+static int
+send_request(int fd, char *line, size_t n, const svcmsg_t *req)
+{
+    struct iovec v[2] = { { line, n }, { req->buf, req->len } };
+    ssize_t r;
+
+    do {
+        r = writev(fd, v, req->len ? 2 : 1);
+    } while (r < 0 && errno == EINTR);
+    if (r < (ssize_t)n)
+        return -1;
+    r -= n;
+    return (size_t)r == req->len ||
+           towrite(fd, req->buf + r, req->len - r) == (int)(req->len - r) ? 0 : -1;
 }
 
 int
@@ -175,19 +222,48 @@ svcmsg_call(const char *socket, const char *command, svcmsg_t *req,
             char *head, size_t head_sz, svcmsg_t *reply, int timeout_ms)
 {
     char line[128];
+    int64_t deadline = now_ms() + timeout_ms;
     int fd = -1, r = -1;
     int n = snprintf(line, sizeof(line), "%s %zu\n", command, req->len);
 
     memset(reply, 0, sizeof(*reply));
-    if (!req->failed && n > 0 && n < (int)sizeof(line) &&
-        (fd = toconnect3(socket, 0, SVC_CONNECT_TIMEOUT_US * 10)) >= 0 &&
-        towrite(fd, line, n) == n &&
-        (!req->len || towrite(fd, req->buf, req->len) == (int)req->len))
-        r = read_reply(fd, head, head_sz, reply, timeout_ms);
+    if (!req->failed && n > 0 && n < (int)sizeof(line)) {
+        fd = toconnect3(socket, 0, MIN(SVC_CONNECT_TIMEOUT_US * 10,
+                                       timeout_ms * 1000));
+        if (fd < 0)
+            r = -2;
+        else if (send_request(fd, line, n, req) == 0)
+            r = read_reply(fd, head, head_sz, reply, deadline);
+    }
     if (fd >= 0)
         close(fd);
     svcmsg_free(req);
     if (r < 0)
         svcmsg_free(reply);
     return r;
+}
+
+int
+svcmsg_ask(const char *socket, const char *command, svcmsg_t *req,
+           svcmsg_t *reply, char *error, size_t error_sz, int timeout_ms)
+{
+    svcmsg_t local;
+    char head[16];
+    const char *v;
+
+    if (!reply)
+        reply = &local;
+    error[0] = '\0';
+    if (svcmsg_call(socket, command, req, head, sizeof(head), reply,
+                    timeout_ms) < 0)
+        return -1;
+    if (strcmp(head, "OK") != 0) {
+        v = svcmsg_get(reply, "error", NULL);
+        strlcpy(error, v && *v ? v : "unknown", error_sz);
+        svcmsg_free(reply);
+        return -1;
+    }
+    if (reply == &local)
+        svcmsg_free(reply);
+    return 0;
 }

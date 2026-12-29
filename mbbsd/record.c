@@ -76,6 +76,9 @@ delete_range(const char *fpath, int id1, int id2)
 void
 set_safedel_fhdr(fileheader_t *fhdr, const char *newtitle)
 {
+    char title[BOF_POST_NAME_SIZE];
+    if (newtitle)
+        newtitle = bbs_text_to_bof(newtitle, title, sizeof(title));
     bof_files_set_tombstone(fhdr, newtitle, cuser.userid);
 }
 

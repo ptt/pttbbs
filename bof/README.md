@@ -72,12 +72,12 @@ flowchart LR
   Gateways for other clients may expose the same API over the network.
 - **One backend at a time, one API.** Below the API, the storage
   virtualization ([`bof/include/bof_storage.h`](include/bof_storage.h))
-  calls one backend: the files of a classic BBS (`bof/fs/`), or a service
+  calls one backend: the files of a classic BBS (`site/adapter/fs/`), or a service
   such as `nest.svc` (Nest: Network of Entries, Scores & Threads, as birds
-  live in nests; Pebble and SQLite; `bof/nest/`, where nest.svc is). A
+  live in nests; Pebble and SQLite; `bof/backend/nest.c`, where nest.svc is). A
   backend may be made of others: nest.svc's keeps posts in nest.svc and
   the files of the boards as its cache, by calling the files backend
-  itself ([`bof/include/bof_fs.h`](include/bof_fs.h)), so the two stay in
+  itself ([`include/bof_fs.h`](../include/bof_fs.h)), so the two stay in
   step in one place rather than by a fan-out of writes. What the backend
   cannot do gives `bbs_storage_not_supported`. The checks of the actor and
   of the request are the API's (`bof/`), the same for any backend. The
@@ -112,7 +112,7 @@ if (err != BOF_OK)
 |---|---|---|
 | Errors | `couldnt_find_post`, ... | `bof_error_t`, `bof_error_name()` |
 | People | `person`, `local_user`, `GetPersonDetails`, `person_id` in requests | `bof_person_id_t` (from person.svc), `bof_actor_t`, `bof_person_t`, `bof_get_person()`; `bof_person_ref_t` names a person by ID, userid or account, and `bof_bbs_resolve_person()` finds it (deleted ones too); `bof_bbs_person_id()` gives the person ID of an account for replies (`creator_id`); `SaveUserSettings`, `ChangePassword`, `GenerateTotpSecret`, `UpdateTotp` and `AddAdmin` are `bof_save_user_settings()`, `bof_change_password()`, `bof_generate_totp_secret()`, `bof_update_totp()` and `bof_add_admin()`; changes of an account (checked against the actor: account admins, or the person for its own settings): `bof_bbs_set_perms()`, `bof_bbs_set_roles()`, `bof_bbs_set_2fa()`, `bof_bbs_set_registration()`, `bof_bbs_save_settings()` (`SaveUserSettings`) |
-| Communities | `community`, `GetCommunity`, `ListCommunities`, `CreateCommunity`, `EditCommunity`, `RemoveCommunity` | `bof_community_t`, `bof_get_community()`, `bof_list_communities()`, `bof_bbs_community_id()`, `bof_create_community()` and `bof_edit_community()` (with the whole board header, `boardheader_t`), `bof_bbs_edit_settings()` (only what moderators change), `bof_remove_community()`; renaming, merging and rebuilding boards: `bof_bbs_rename_community()` (as Discourse renames a category), `bof_bbs_merge_communities()` (as Discourse moves topics), `bof_bbs_rebuild_community()` |
+| Communities | `community`, `GetCommunity`, `ListCommunities`, `CreateCommunity`, `EditCommunity`, `RemoveCommunity` | `bof_community_t`, `bof_get_community()`, `bof_list_communities()`, `bof_bbs_community_id()`, `bof_create_community()` and `bof_edit_community()` (the fields asked; what the BBS keeps beyond them stays), `bof_bbs_edit_settings()` (only what moderators change), `bof_remove_community()`; renaming, merging and rebuilding boards: `bof_bbs_rename_community()` (as Discourse renames a category), `bof_bbs_merge_communities()` (as Discourse moves topics), `bof_bbs_rebuild_community()` |
 | Rules | checked in each call (bans, hidden posts, moderators) | `bof_bbs_can_read()` (`bof_bbs_can_read_at()` for the lists of boards), `bof_bbs_can_post()`, `bof_bbs_can_comment()`, `bof_bbs_is_moderator()`, `bof_bbs_may_moderate()` (with Discourse's category moderators: `bof_bbs_group_roles()`); checked by the API for an actor with `bbs_person` |
 | IDs | `post.id`, `comment.id` (nest.svc's: a serial; the post and floor) | `bof_post_id_t`, `bof_comment_id()`, `bof_bbs_get_post_id()`, `bof_bbs_get_post_key()`, `bof_bbs_find_post()` |
 | Posts | `CreatePost`, `EditPost`, `DeletePost`, `RemovePost`, `FeaturePost` | `bof_create_post()`, `bof_edit_post()`, `bof_delete_post()`, `bof_remove_post()`, `bof_feature_post()`; what PTT calls locking a post is hiding it, `bof_bbs_hide_post()` (`FILE_HIDE`; the content is kept as a revision and the file shows a placeholder; Lemmy clients see it removed), not Lemmy's `LockPost`, which is not there yet; restoring from the archive is `bof_bbs_restore_post()` (as Discourse's recover), not `deleted: false` / `removed: false` |
@@ -120,18 +120,49 @@ if (err != BOF_OK)
 | Comments | `CreateComment` (+ `CreatePostLike` for a push or boo), `GetComments`, `EditComment`, `DeleteComment`, `RemoveComment`; Discourse's `post_revisions` | `bof_create_comment()`, `bof_get_comments()`, `bof_edit_comment()`, `bof_delete_comment()`, `bof_remove_comment()`, `bof_get_comment_revisions()` |
 | Reports | `CreatePostReport`, `CreateCommentReport`, `ListReports`, `Resolve*Report` | `bof_create_report()`, `bof_list_reports()`, `bof_resolve_report()` |
 | Modlog | `GetModlog`, `mod_*` | `bof_get_modlog()`, `bof_modlog_*()`; moderation calls take their record |
-| Private messages | `CreatePrivateMessage`, `EditPrivateMessage`, `DeletePrivateMessage` (`deleted: false` restores), `MarkPrivateMessageAsRead`, `GetPrivateMessages` | `bof_create_private_message()`, `bof_edit_private_message()`, `bof_delete_private_message()`, `bof_mark_private_message_as_read()`, `bof_get_private_messages()`; a copy per mailbox (as Reddit's inbox and sent), named by mailbox and file name; BBS only: `bof_bbs_set_private_message_modes()`, `bof_bbs_delete_private_messages()`, `bof_bbs_mark_all_private_messages_as_read()`, `bof_bbs_get_private_message_file()`, `bof_bbs_rebuild_mailbox()`, `bof_bbs_mail_begin()`/`bof_bbs_mail_end()`/`bof_bbs_mail_to()`. Backends of their own (`bof_mailbox_ops_t`): with `CONFIG_MAILBOX` mailbox.svc keeps them (`bof/mailbox/`, `include/mailbox.h`); else the files (`bof/fs/mail.c`), with the time capsule as the trash |
+| Private messages | `CreatePrivateMessage`, `EditPrivateMessage`, `DeletePrivateMessage` (`deleted: false` restores), `MarkPrivateMessageAsRead`, `GetPrivateMessages` | `bof_create_private_message()`, `bof_edit_private_message()`, `bof_delete_private_message()`, `bof_mark_private_message_as_read()`, `bof_get_private_messages()`; a copy per mailbox (as Reddit's inbox and sent), named by mailbox and file name; BBS only: `bof_bbs_set_private_message_modes()`, `bof_bbs_delete_private_messages()`, `bof_bbs_mark_all_private_messages_as_read()`, `bof_bbs_get_private_message_file()`, `bof_bbs_rebuild_mailbox()`, `bof_bbs_mail_begin()`/`bof_bbs_mail_end()`/`bof_bbs_mail_to()`. Backends of their own (`bof_mailbox_ops_t`): with `CONFIG_MAILBOX` mailbox.svc keeps them (`bof/backend/mailbox.c`, `bof/include/mailbox.h`); else the files (`site/adapter/fs/mail.c`), with the time capsule as the trash |
 | Bulk | Discourse's bulk delete | `bof_remove_posts()` |
-| BBS only | - | `bof_bbs_set_post_modes()`, `bof_bbs_reset_post_score()`, `bof_bbs_mask_post()`, `bof_bbs_remove_crosspost()`; the content: `bof_bbs_get_post_file()` (to read), `bof_bbs_get_post_body()` (to edit), `bof_bbs_name_post()`, `bof_bbs_format_post_header()`, `bof_bbs_format_post_origin()`, `bof_bbs_format_comment()` and `bof_bbs_comment_width()` (the line of a comment; `bof_create_comment()` makes it from the text alone); the time capsule: `bof_bbs_get_post_revisions()`, `bof_bbs_get_post_revision_file()`, `bof_bbs_list_post_revisions()`, `bof_bbs_list_archived_posts()` (Discourse's `post_revisions`) |
+| BBS only | - | `bof_bbs_set_post_modes()`, `bof_bbs_reset_post_score()`, `bof_bbs_mask_post()`, `bof_bbs_remove_crosspost()`; the content: `bof_bbs_get_post_file()` (to read), `bof_bbs_get_post_body()` (to edit), `bof_bbs_name_post()`, `bof_bbs_format_post_header()`, `bof_bbs_format_post_origin()`, `bof_bbs_format_comment()` and `bof_bbs_comment_width()` (the line of a comment; `bof_create_comment()` makes it from the text alone); the time capsule: `bof_bbs_get_post_revisions()`, `bof_bbs_get_post_revision_file()`, `bof_bbs_list_post_revisions()`, `bof_bbs_list_archived_posts()` (Discourse's `post_revisions`); the archive of a board, old posts out of its list (Reddit's archived posts): `bof_bbs_get_archive_years()`, `bof_bbs_get_archive()` |
 
 The API grows one feature at a time, as `mbbsd` moves onto it.
 
 ## bof.svc
 
-`bof.svc` (`bof/server/`) has the logic that takes several steps in
+`bof.svc` (`bof/service/bof/`) has the logic that takes several steps in
 several services, such as a petition: a post, its poll, and the signatures
 listed in the post. mbbsd asks it for those, and links BoF for the rest.
+The web gateway is to ask it for all it writes, and to link no BoF.
 See its `README.md` for what belongs there.
+
+## In Go
+
+BoF is one library, libbof, for whatever can link it. Go programs could by
+cgo, but then wait for each other: libbof is not thread-safe. So for them:
+
+- **Writes and rules of many steps are not written twice.** They go through
+  `bof.svc` (`service/bof/`), which has libbof.
+- **Reads are**, as an IPC for each would be too slow: `../site/read/`
+  (boards, accounts and their files), `../site/policy/` (who may read and
+  moderate what, as `policy.c`) and `../site/shm/` (the SHM). They never write.
+  Its layout, and the constants of the BBS in `../site/siteconst/`, are generated
+  from the C headers.
+
+`service/` has the services that BoF keeps its data in, and `lib/` what any
+program in Go may use: nothing in it knows the SHM or links the libraries of
+the BBS. What does is in `../site/` (module `bof-site`), which is of the BBS
+that BoF runs on: the four above, without cgo, and `../site/cbbs/`, on the
+libraries of `common/`.
+
+BoF never imports the site. A service that needs something of it declares an
+interface (with the types of `siteapi/`), and its program, in
+`../service/<name>/`, gives it what the site has. Only the services that
+need nothing (notify, poll, stash) have their programs here. ipc.svc,
+search.svc and utmp.svc are all about the BBS, and wholly in
+`../service/`.
+
+Whoever changes a rule or a format in C changes it there as well.
+`make -C site/read test` runs both on the same input and fails when they
+differ; what is added to `site/read/` gets a case there.
 
 ## Gateways
 
@@ -143,13 +174,15 @@ uses BoF the same way `mbbsd` does:
   `common/`, include [`bof/include/bof_gateway.h`](include/bof_gateway.h),
   and call `bof_gateway_open()` once: it enters `BBSHOME` and attaches the
   board cache of the running BBS.
-- **UTF-8.** A gateway that speaks UTF-8 links the libraries built with
-  texts in UTF-8 (`MB_IS_UTF8`) next to the site's own: `make -C bof utf8`
-  makes `bof/libbof_gateway-utf8.a` and `common/*/lib*-utf8.a` (objects in
-  `.obj-utf8/`), and the gateway compiles with `-DMB_IS_UTF8=1`. The files
-  of the site stay in their encoding; texts BoF gives as the files keep
-  them (such as `bof_community_t.title`) are converted with
-  `storage_to_mb()`.
+- **UTF-8.** BoF builds once and speaks UTF-8 for every API text, struct
+  and string in `bof_strings.h`, regardless of the site's memory encoding
+  (`MB_IS_*`); gateways link `bof/libbof_gateway.a` and `common/*/lib*.a`
+  directly without a separate UTF-8 build. BBS callers in another memory
+  encoding (such as Big5 `mbbsd`) go through
+  [`include/bof_compat.h`](../include/bof_compat.h) and
+  [`include/bof_convert.h`](../include/bof_convert.h). The files on disk
+  stay in the site's storage encoding; conversion happens only at disk
+  boundaries.
 - **One call at a time.** BoF is not thread-safe (the date functions of
   the common library, the backend in use, the read records of a
   session): a server serializes its calls (one lock) or runs them in
@@ -176,10 +209,10 @@ uses BoF the same way `mbbsd` does:
   reads take no actor: before listing or reading, check
   `bof_bbs_can_read()`. For any caller, names and lists must stay in
   their board (`bof_bbs_valid_post_file()`).
-- **Texts.** The files are in Big5 (with ANSI colors): a gateway converts
-  to and from UTF-8. A new post is given by its body alone
-  (`bof_create_post_t.body`), which BoF writes as the editor of the BBS
-  would; posts are read from `bof_bbs_get_post_file()`.
+- **Texts.** API strings and in-memory bodies (`bof_create_post_t.body`,
+  `bof_edit_post_t.body`) are UTF-8. Cached post and mail files returned by
+  `bof_bbs_get_post_file()` or `bof_bbs_get_private_message_file()` are in
+  the site's storage encoding (Big5 with ANSI colors).
 - **Errors.** `bof_error_name()` gives Lemmy's names (`{"error": ...}`);
   the BBS's own are `bbs_`-prefixed.
 
@@ -210,7 +243,7 @@ keeping the BBS working exactly as before:
    uses them (readmark.svc keeps the marks).
 5. **Storage virtualization** -- the files backend behind it *(done)*;
    `pttbbs.conf` picks the default backend (`BOF_DEFAULT_COMMUNITY`). The
-   `nest.svc` backend (`bof/nest/`) is there, off unless a site turns
+   `nest.svc` backend (`bof/backend/nest.c`) is there, off unless a site turns
    nest.svc on (`CONFIG_NEST`): nest.svc is the database, and the files of the boards are
    its cache, which BoF reads directly.
 6. **Communities** -- boards and moderators: read *(done)*; the board
@@ -245,32 +278,80 @@ now expressed in Lemmy's terms:
 Inside the PTT BBS tree, BoF is built with the rest of it:
 
 ```sh
-make -C bof         # builds libbof.a
-make -C bof test    # runs the tests
+make -C bof            # the libraries, and the services that need no BBS
+make -C site           # the programs of the other services
+make -C bof lib        # the libraries only
+make -C bof test       # runs its tests; test-lib those of the libraries
+make -C site test      # those of the services that need the BBS, and of site/
 ```
 
-The sources are in three parts:
+The sources of BoF:
 
 | Directory | What | Header |
 |---|---|---|
 | `bof/` | The core: the API, its checks and the backend in use (`storage.c`), communities and persons (`people.c`), changes of the accounts and their backend in use (`accounts.c`), the rules of the BBS (`policy.c`), the records of the modlog (`modlog.c`), the settings and files of boards their moderators change (`settings.c`, `community_files.c`), new accounts (`register.c`), the copies of new posts (`new_post.c`), the API of the mails and their backend in use (`mail.c`), the read marks (`readmarks.c`), error names (`bof.c`), opening for gateways (`gateway.c`) | [`bof/include/bof.h`](include/bof.h), [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/bof_gateway.h`](include/bof_gateway.h) |
-| `bof/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`bof/include/bof_files.h`](include/bof_files.h) |
-| `bof/fs/` | The files backend (`bof_community_files`): the calls of the API done with the files; of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`bof/include/bof_fs.h`](include/bof_fs.h) |
-| `bof/nest/` | The nest.svc backend (`bof_community_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
-| `bof/mailbox/` | The mailbox.svc backend of the mailboxes (`bof_mailbox_svc`), with the files of the mailboxes as its cache; with `CONFIG_MAILBOX` | [`bof/include/bof_storage.h`](include/bof_storage.h), [`include/mailbox.h`](../include/mailbox.h) |
-| `bof/person/` | The person.svc backend of the accounts (`bof_person_svc`) | [`bof/include/bof_storage.h`](include/bof_storage.h), [`include/cmbbs.h`](../include/cmbbs.h) |
+| `bof/backend/nest.c` | The nest.svc backend (`bof_community_nest`): nest.svc, with the files backend as its cache; not the default | [`bof/include/bof_storage.h`](include/bof_storage.h) |
+| `bof/backend/mailbox.c` | The mailbox.svc backend of the mailboxes (`bof_mailbox_svc`), with the files of the mailboxes as its cache; with `CONFIG_MAILBOX` | [`bof/include/bof_storage.h`](include/bof_storage.h), [`bof/include/mailbox.h`](include/mailbox.h) |
+| `bof/backend/person.c` | The person.svc backend of the accounts (`bof_person_svc`) | [`bof/include/bof_storage.h`](include/bof_storage.h) |
+| `bof/client/` | The C clients of the services (`bof/service/`), built into `libcmbbs`, which calls them too | [`bof/include/`](include): `person_svc.h`, `mailbox.h`, `gem.h`, ... |
+| `bof/util/` | What both bof and the BBS use: files, records, times, text, UTF-8 and Big5, sockets, SHM; built into `libcmsys` | [`bof/include/`](include): `bof_util.h`, `bof_charset.h`, `multibyte.h`, `ansi.h`, `cleanup.h` |
+
+The files backend is a part of the BBS, in `site/adapter/`, that the BBS gives
+to BoF by linking with it: `bof_site` (`site/adapter/fs/backend.c`) names it as
+the backend, or as the cache that the nest.svc backend keeps. BoF calls it
+only through `bof_site`. Programs link both with `$(BOF_LIBS)`
+(`pttbbs.mk`), and gateways `libbof_gateway`, which has both.
+
+| Directory | What | Header |
+|---|---|---|
+| `site/adapter/files/` | The files of a BBS, as primitives with no actor or rules: records of lists, the content of posts, the line of a comment, aggregate boards, the time capsule | [`include/bof_files.h`](../include/bof_files.h) |
+| `site/adapter/convert.c`, `host.c`, `common/bbs/accounts.c` | The records of the BBS from and to the structs of BoF (import and export); the lists and the board cache as BoF asks for them (`bof_site.h`) | [`include/bof_convert.h`](../include/bof_convert.h) |
+| `site/adapter/fs/` | The files backend (`bof_community_files`): the calls of the API done with the files; of the mailboxes (`bof_mailbox_files`, `mail.c`) | [`include/bof_fs.h`](../include/bof_fs.h) |
+
+Posts and mails in the API are `bof_post_t` and boards `bof_community_t`,
+whichever backend keeps them, and accounts `bof_bbs_account_t`; the records
+of the BBS (`fileheader_t` of `.DIR`, `boardheader_t` of `.BRD` and the board
+cache, `userec_t`: `include/bof_struct.h`) are known only to it.
+The files backend converts at its edge, and mbbsd, whose lists read `.DIR`,
+only where it calls BoF. An export changes the fields that differ and keeps
+the rest of the record, and tells what it had no room for.
 
 The headers of BoF are in `bof/include/` (`pttbbs.mk` adds it to the
-include path), so everything of BoF is under `bof/`.
+include path), so everything of BoF is under `bof/`. What it must agree on
+with the BBS, whose headers take it from there, is in `bof_const.h`: the flags
+of posts and mails (as stored: their values never change), and the bits of
+boards and accounts that the rules of BoF still look at. The rest is only of
+the BBS (`include/pttstruct.h`), as are the names of files and
+special boards (`include/bof_common.h`). The buffers of BoF have sizes of its
+own; how much a record of the BBS has room for is asked when it runs
+(`bof_site_limits` of `bof_site.h`; in Go `siteapi.SiteLimits`).
 
-BoF sources are plain ASCII C (Big5 texts are macros in
-`include/common.h`); they use the shared headers in `include/` and the
-libraries in `common/`, through `bof_int.h`. They do not include the
-headers of mbbsd (`bbs.h`, `proto.h`, `var.h`), so they cannot use the
-globals of a session (the current user, board, SHM): callers pass what
-BoF needs. The exception is the read marks (`readmarks.c`),
-which BoF keeps for the person in session, one per process, as the BBS
-always has. The board cache (shared memory) and the accounts are
+BoF sources are plain ASCII C; the texts that people see are in
+`bof_strings.h`, defined by the site (`common/bbs/bof_strings.c`), and its
+settings in `bof_config.h`, which `mk/bof_config.py` makes from
+`pttbbs.conf` and `include/config.h` without their Big5 texts.
+
+What BoF calls of the BBS (the board cache, accounts, whether a name is
+valid) is in `bof_site.h`: a BBS that links BoF defines those functions,
+those texts and `bof_site`. BoF says what it wants, never where it is:
+
+- Where posts and lists are is of the files backend (`bof_site.files`).
+- What a BBS may leave out is a table, `bof_site.host` (ours is in
+  `site/adapter/host.c`): the texts of a community or the site, the logs, the
+  special boards, the files of an account, until when somebody is banned.
+  `bof_site.h` says what BoF does for each that is `NULL`
+  (`host_default.c`). A provider that fails is an error, not a missing one.
+- The texts are custom fields (`BOF_CUSTOM_FIELDS`), as Discourse has them,
+  with the names of Lemmy, Discourse or Reddit. BoF does not keep them
+  itself yet; `default_field()` is where that goes.
+
+So BoF includes no header of the BBS but
+`bof_config.h`; `make test` checks it, and that what else it knows of the
+BBS (`boundary.txt`) only gets less. It cannot use the
+globals of a session (the current user, board) either: callers pass what
+BoF needs. The exception is the read marks
+(`readmarks.c`), which BoF keeps for the person in session, one per process,
+as the BBS always has. The board cache (shared memory) and the accounts are
 site-wide, not of a session: BoF reads communities and persons from them
 (`people.c`).
 

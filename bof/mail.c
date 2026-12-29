@@ -7,18 +7,12 @@
  * Lemmy's private_message, kept per mailbox (see bof/include/bof.h). The
  * calls check the mail named and resolve the request, then go to the
  * backend of the mailboxes (bof_mailbox_ops_t in bof_storage.h), as posts
- * go to theirs: the files of the mailboxes (bof/fs/mail.c), or mailbox.svc
- * with the files as its cache (bof/mailbox/mail.c, CONFIG_MAILBOX).
+ * go to theirs: the files of the mailboxes (site/adapter/fs/mail.c), or mailbox.svc
+ * with the files as its cache (bof/backend/mailbox.c, CONFIG_MAILBOX).
  */
 
 #include "bof_int.h"
 #include "bof_storage.h"
-
-#if IS_ENABLED(CONFIG_MAILBOX)
-#define DEFAULT_MAILBOX bof_mailbox_svc
-#else
-#define DEFAULT_MAILBOX bof_mailbox_files
-#endif
 
 // The backend; NULL until set (or first used: the default one).
 static const bof_mailbox_ops_t *backend;
@@ -35,7 +29,8 @@ const bof_mailbox_ops_t *
 bof_mailbox_get(void **ctx)
 {
     if (!backend)
-        bof_mailbox_set(&DEFAULT_MAILBOX, NULL);
+        bof_mailbox_set(bof_site.mailbox ? bof_site.mailbox :
+                        &bof_mailbox_svc, NULL);
     *ctx = backend_ctx;
     return backend;
 }
@@ -63,20 +58,20 @@ valid_mailbox(const char *mailbox)
 
 int
 bof_find_mail_record(const bof_private_message_ref_t *pm, char *dir,
-                     size_t dirsz, fileheader_t *fh)
+                     size_t dirsz, bof_post_t *fh)
 {
     char d[PATHLEN];
     int fd = -1, i, n;
 
-    sethomedir(d, pm->bbs_mailbox);
+    bof_site.files->mailbox_path(d, pm->bbs_mailbox);
     strlcpy(dir, d, dirsz);
-    if (pm->bbs_index > 0 && get_fileheaders(d, fh, pm->bbs_index, 1) == 1 &&
-        strcmp(fh->filename, pm->bbs_filename) == 0)
+    if (pm->bbs_index > 0 && bof_site_read_posts(d, fh, pm->bbs_index, 1, NULL) == 1 &&
+        strcmp(fh->bbs_post_file, pm->bbs_filename) == 0)
         return pm->bbs_index;
-    n = get_num_records(d, sizeof(fileheader_t));
+    n = bof_site_count_posts(d);
     for (i = n; i >= 1; i--) {
-        if (get_fileheaders_keep(d, fh, i, 1, &fd) == 1 &&
-            strcmp(fh->filename, pm->bbs_filename) == 0) {
+        if (bof_site_read_posts(d, fh, i, 1, &fd) == 1 &&
+            strcmp(fh->bbs_post_file, pm->bbs_filename) == 0) {
             close(fd);
             return i;
         }
@@ -101,7 +96,7 @@ bof_create_private_message(const bof_actor_t *actor,
     if (!req->bbs_copy_of && !req->bbs_file && req->content_len && !req->content)
         return BOF_ERR_INVALID_BODY_FIELD;
     // The mailbox as the account is spelled, as mailbox.svc keeps it.
-    char rid[IDLEN + 1];
+    char rid[BOF_PERSON_NAME_SIZE];
     bof_create_private_message_t r = *req;
     if (searchuser(req->recipient, rid) > 0)
         r.recipient = rid;
@@ -119,14 +114,9 @@ bof_create_private_message(const bof_actor_t *actor,
 void *
 bof_bbs_mail_begin(bof_bbs_mail_t *m)
 {
-    static unsigned serial;
-    FILE *fp;
-
-    char name[32];
-    snprintf(name, sizeof(name), "bof_mail.%u", serial++);
-    scratch_path(m->path, sizeof(m->path), name);
-    m->fp = fp = fopen(m->path, "w");
-    return fp;
+    m->text = NULL;
+    m->len = 0;
+    return m->fp = open_memstream(&m->text, &m->len);
 }
 
 void
@@ -135,7 +125,8 @@ bof_bbs_mail_abort(bof_bbs_mail_t *m)
     if (m->fp)
         fclose((FILE *)m->fp);
     m->fp = NULL;
-    unlink(m->path);
+    free(m->text);
+    m->text = NULL;
 }
 
 bof_error_t
@@ -143,20 +134,24 @@ bof_bbs_mail_end(bof_bbs_mail_t *m, const bof_actor_t *actor,
                  bof_create_private_message_t *req, bof_private_message_t *out)
 {
     FILE *fp = m->fp;
+    bof_error_t err = BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
     int bad;
 
     m->fp = NULL;
     bad = !fp || ferror(fp);
     if (fp && fclose(fp) != 0)
         bad = 1;
-    if (bad) {
-        unlink(m->path);
-        return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
+    if (!bad) {
+        req->bbs_file = NULL;
+        req->bbs_copy_of = NULL;
+        req->content = m->text;
+        req->content_len = m->len;
+        err = bof_create_private_message(actor, req, out);
+        req->content = NULL;
+        req->content_len = 0;
     }
-    req->bbs_file = m->path;
-    req->bbs_copy_of = NULL;
-    bof_error_t err = bof_create_private_message(actor, req, out);
-    unlink(m->path);
+    free(m->text);
+    m->text = NULL;
     return err;
 }
 
@@ -164,7 +159,7 @@ int
 bof_bbs_mail_to(bof_bbs_mail_t *m, const char *recipient, const char *owner,
                 const char *title, uint16_t filemode)
 {
-    char userid[IDLEN + 1];
+    char userid[BOF_PERSON_NAME_SIZE];
     bof_actor_t sys = { .name = owner };
 
     if (!recipient || searchuser(recipient, userid) <= 0) {
@@ -213,7 +208,7 @@ bof_error_t
 bof_bbs_set_private_message_modes(const bof_actor_t *actor,
                                   const bof_private_message_ref_t *pm,
                                   uint16_t set, uint16_t clear,
-                                  struct fileheader_t *bbs_header)
+                                  bof_post_t *bbs_header)
 {
     if (!valid_ref(pm))
         return BOF_ERR_INVALID_BODY_FIELD;
@@ -235,8 +230,8 @@ bof_delete_private_message(const bof_actor_t *actor,
 bof_error_t
 bof_bbs_delete_private_messages(
     const bof_actor_t *actor, const char *mailbox, uint16_t bbs_keep_modes,
-    int (*bbs_selected)(const fileheader_t *fh, int index, void *ctx),
-    void (*bbs_removed)(const fileheader_t *fh, void *ctx), void *ctx,
+    int (*bbs_selected)(const bof_post_t *fh, int index, void *ctx),
+    void (*bbs_removed)(const bof_post_t *fh, void *ctx), void *ctx,
     int *deleted)
 {
     if (deleted)
@@ -290,7 +285,7 @@ bof_error_t
 bof_bbs_private_message_path(const bof_private_message_ref_t *pm, char *path,
                              size_t sz, int *shared)
 {
-    char home[PATHLEN], tmp[PATHLEN];
+    char dir[PATHLEN], home[PATHLEN], tmp[PATHLEN];
     void *ctx;
     const bof_mailbox_ops_t *b = bof_mailbox_get(&ctx);
 
@@ -302,8 +297,9 @@ bof_bbs_private_message_path(const bof_private_message_ref_t *pm, char *path,
         return BOF_OK;
     *shared = 1;
     // The file in the home, else a copy (e.g. of the trash).
-    sethomefile(home, pm->bbs_mailbox, pm->bbs_filename);
-    if (dashf(home)) {
+    bof_site.files->mailbox_path(dir, pm->bbs_mailbox);
+    if (bof_site.files->stat_post(dir, pm->bbs_filename, NULL, NULL)) {
+        bof_site.files->mail_path(home, pm->bbs_mailbox, pm->bbs_filename);
         strlcpy(path, home, sz);
         return BOF_OK;
     }

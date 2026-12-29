@@ -9,15 +9,13 @@
 #include "bof_int.h"
 #include "bof_gateway.h"
 
-extern SHM_t *SHM;
-
 bof_error_t
 bof_gateway_open(void)
 {
     if (chdir(BBSHOME) != 0)
         return BOF_ERR_UNKNOWN;
     // The board cache of the running BBS (not one made here).
-    if (!SHM && !attach_check_SHM())
+    if (bof_site_attach() != 0)
         return BOF_ERR_UNKNOWN;
     return BOF_OK;
 }

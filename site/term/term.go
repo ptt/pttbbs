@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
+// Package term is the encoding of the terminal of "<service>.ctl".
 package term
 
 import (

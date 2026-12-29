@@ -7,12 +7,11 @@
  *
  * The files of a mailbox (home/<c>/<id>/.DIR, M.*) are all there is, as
  * mbbsd wrote them before. The trash is the time capsule of the mailbox
- * (deleted mails archived as deleted posts are, see bof/files/record.c).
+ * (deleted mails archived as deleted posts are, see site/adapter/files/record.c).
  * Mails have no IDs here, and their mailbox is taken as the recipient.
  */
 
-#include "../bof_int.h"
-#include "bof_storage.h"
+#include "../files_int.h"
 
 static bof_error_t
 fs_create_private_message(void *ctx GCC_UNUSED,
@@ -66,9 +65,18 @@ fs_create_private_message(void *ctx GCC_UNUSED,
         out->read = (hm.fh.filemode & FILE_READ) ? 1 : 0;
         strlcpy(out->bbs_path, hm.fpath, sizeof(out->bbs_path));
         if (out->bbs_header)
-            memcpy(out->bbs_header, &hm.fh, sizeof(hm.fh));
+            bof_post_import(out->bbs_header, &hm.fh);
     }
     return BOF_OK;
+}
+
+// The index of a mail in .DIR, or 0.
+static int
+find_mail(const bof_private_message_ref_t *pm, char *dir, size_t sz)
+{
+    bof_post_t post;
+
+    return bof_find_mail_record(pm, dir, sz, &post);
 }
 
 static bof_error_t
@@ -78,10 +86,9 @@ fs_edit_private_message(void *ctx GCC_UNUSED,
 {
     const bof_private_message_ref_t *pm = &req->private_message;
     char dir[PATHLEN], path[PATHLEN];
-    fileheader_t fh;
     int idx;
 
-    if (!(idx = bof_find_mail_record(pm, dir, sizeof(dir), &fh)))
+    if (!(idx = find_mail(pm, dir, sizeof(dir))))
         return BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE;
     sethomefile(path, pm->bbs_mailbox, pm->bbs_filename);
     if (req->bbs_file) {
@@ -97,29 +104,28 @@ fs_edit_private_message(void *ctx GCC_UNUSED,
         if (bad)
             return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
     }
-    if (req->bbs_title) {
-        strlcpy(fh.title, req->bbs_title, sizeof(fh.title));
-        if (substitute_fileheader(dir, &fh, &fh, idx) != 0)
-            return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
-    }
+    if (req->bbs_title && *req->bbs_title &&
+        bof_files_modify_record(dir, idx, pm->bbs_filename, 0, req->bbs_title,
+                                NULL, NULL, 0, 0, NULL, 0, 0, NULL) != 0)
+        return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
     return BOF_OK;
 }
 
 static bof_error_t
 update_modes(const bof_private_message_ref_t *pm, uint16_t set, uint16_t clear,
-             fileheader_t *out)
+             bof_post_t *out)
 {
     char dir[PATHLEN];
     fileheader_t fh;
-    int idx = bof_find_mail_record(pm, dir, sizeof(dir), &fh);
+    int idx = find_mail(pm, dir, sizeof(dir));
 
     if (!idx)
         return BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE;
-    fh.filemode = (fh.filemode | set) & ~clear;
-    if (substitute_fileheader(dir, &fh, &fh, idx) != 0)
+    if (bof_files_modify_record(dir, idx, pm->bbs_filename, 0, NULL, NULL, NULL,
+                                0, 0, NULL, set, clear, &fh) != 0)
         return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
     if (out)
-        *out = fh;
+        bof_post_import(out, &fh);
     return BOF_OK;
 }
 
@@ -165,7 +171,7 @@ fs_set_private_message_modes(void *ctx GCC_UNUSED,
                                      const bof_actor_t *actor GCC_UNUSED,
                                      const bof_private_message_ref_t *pm,
                                      uint16_t set, uint16_t clear,
-                                     struct fileheader_t *bbs_header)
+                                     bof_post_t *bbs_header)
 {
     return update_modes(pm, set, clear, bbs_header);
 }
@@ -194,7 +200,8 @@ fs_delete_private_message(void *ctx GCC_UNUSED, const bof_actor_t *actor,
             return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
         }
     }
-    if (!(idx = bof_find_mail_record(pm, dir, sizeof(dir), &fh)))
+    if (!(idx = find_mail(pm, dir, sizeof(dir))) ||
+        get_fileheader(dir, &fh, idx) != 1)
         return BOF_ERR_COULDNT_FIND_PRIVATE_MESSAGE;
     if (delete_fileheader(dir, &fh, idx) != 0)
         return BOF_ERR_COULDNT_UPDATE_PRIVATE_MESSAGE;
@@ -205,8 +212,8 @@ fs_delete_private_message(void *ctx GCC_UNUSED, const bof_actor_t *actor,
 }
 
 typedef struct {
-    int (*selected)(const fileheader_t *fh, int index, void *ctx);
-    void (*removed)(const fileheader_t *fh, void *ctx);
+    int (*selected)(const bof_post_t *fh, int index, void *ctx);
+    void (*removed)(const bof_post_t *fh, void *ctx);
     void *ctx;
     const char *dir;
     const bof_actor_t *actor;
@@ -217,7 +224,7 @@ static int
 prune_selected(const fileheader_t *fh, int index, void *vctx)
 {
     prune_ctx_t *c = vctx;
-    if (!c->selected(fh, index, c->ctx))
+    if (!c->selected(BOF_POST(fh), index, c->ctx))
         return 0;
     bof_files_delete_content(c->dir, fh, c->dir, NULL, 0, NULL,
                              bof_actor_name(c->actor),
@@ -230,15 +237,15 @@ prune_removed(const fileheader_t *fh, void *vctx)
 {
     prune_ctx_t *c = vctx;
     if (c->removed)
-        c->removed(fh, c->ctx);
+        c->removed(BOF_POST(fh), c->ctx);
 }
 
 static bof_error_t
 fs_delete_private_messages(
     void *ctx GCC_UNUSED, const bof_actor_t *actor, const char *mailbox,
     uint16_t bbs_keep_modes,
-    int (*bbs_selected)(const fileheader_t *fh, int index, void *sctx),
-    void (*bbs_removed)(const fileheader_t *fh, void *sctx), void *sctx,
+    int (*bbs_selected)(const bof_post_t *fh, int index, void *sctx),
+    void (*bbs_removed)(const bof_post_t *fh, void *sctx), void *sctx,
     int *deleted)
 {
     char dir[PATHLEN];
@@ -255,6 +262,7 @@ fs_delete_private_messages(
     return BOF_OK;
 }
 
+// fh as stored.
 static void
 from_record(bof_private_message_t *out, const char *mailbox,
             const fileheader_t *fh, const char *path, int64_t deleted_at)
@@ -278,7 +286,7 @@ from_record(bof_private_message_t *out, const char *mailbox,
     if (!deleted_at)
         strlcpy(out->bbs_path, path, sizeof(out->bbs_path));
     if (out->bbs_header)
-        memcpy(out->bbs_header, fh, sizeof(*fh));
+        bof_post_import_stored(out->bbs_header, fh);
 }
 
 // The trash: what the time capsule archived and is not back, the last
@@ -299,7 +307,6 @@ list_trash(const bof_get_private_messages_t *req, bof_private_message_t *out,
         free(ar);
         return -1;
     }
-    fileheader_storage_to_mem(ar, n);
     for (i = n - 1; i >= 0; i--) {
         int maxrev;
 
@@ -343,7 +350,7 @@ list_mails(const bof_get_private_messages_t *req, bof_private_message_t *out,
     n = get_num_records(dir, sizeof(fileheader_t));
     if (n > 0 && !(fhs = calloc(n, sizeof(*fhs))))
         return -1;
-    if (n > 0 && (n = get_fileheaders(dir, fhs, 1, n)) < 0) {
+    if (n > 0 && (n = get_records(dir, fhs, sizeof(*fhs), 1, n)) < 0) {
         free(fhs);
         return -1;
     }

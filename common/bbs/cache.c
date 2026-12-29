@@ -1032,7 +1032,7 @@ load_note_films(const char *dir, int id)
         size_t len;
         char *data;
         if (files[j].kind != GEM_KIND_FILE ||
-            !(data = gem_get(root, dir, j, files[j].header.filename, &len)))
+            !(data = gem_get(root, dir, j, files[j].header.bbs_post_file, &len)))
             continue;
         if (len > sizeof(SHM->notes[0]) - 1)
             len = sizeof(SHM->notes[0]) - 1;
@@ -1133,7 +1133,7 @@ void
 hbflreload(int bid)
 {
     assert(0<=bid-1 && bid-1<MAX_BOARD);
-    friend_svc_hbfl_reload(bid);
+    friend_svc_hbfl_reload(bid, bcache ? getbcache(bid)->brdname : "");
 }
 
 /* 是否通過板友測試. 如果在板友名單中的話傳回 1, 否則為 0 */

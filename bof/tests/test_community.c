@@ -8,6 +8,8 @@
 
 #include "bbs.h"
 #include "bof_test.h"
+#include "records.h"
+#include "bof_site.h"
 
 void rdmk_set_socket(const char *path);  // bof_int.h
 
@@ -69,80 +71,79 @@ static void
 test_board_headers(void)
 {
     boardheader_t bh = { 0 };
-    bof_create_community_t cr = { .bbs_header = &bh };
-    bof_create_community_response_t res;
-    bof_edit_community_t ed = { .bbs_board_id = 1, .bbs_header = &bh };
+    int made = 0;
+    int at = 1;
 
     // A new board, after the last slot: in .BRD and the board cache.
     strlcpy(bh.brdname, "Alpha", sizeof(bh.brdname));
     strlcpy(bh.desc, "first", sizeof(bh.desc));
-    bh.moderators[0].unum = 7;
-    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
-    EXPECT_INT(res.bbs_board_id, 1);
+    bh.moderators[0].unum = (int)(PERSON_TAG | 7);
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
+    EXPECT_INT(made, 1);
     EXPECT_STR(slot(1)->desc, "first");
     EXPECT_STR(getbcache(1)->brdname, "Alpha");
     EXPECT_INT(SHM->Bnumber, 1);
 
     // Edited: both, and its moderators.
     strlcpy(bh.desc, "changed", sizeof(bh.desc));
-    bh.moderators[0].unum = 8;
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    bh.moderators[0].unum = (int)(PERSON_TAG | 8);
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
     EXPECT_STR(slot(1)->desc, "changed");
     EXPECT_STR(getbcache(1)->desc, "changed");
-    EXPECT_INT(getbcache(1)->moderators[0].unum, 8);
+    EXPECT_INT(getbcache(1)->moderators[0].unum, (int)(PERSON_TAG | 8));
 
     // Emptied, as when it is deleted (a note may stay).
     memset(&bh, 0, sizeof(bh));
     strlcpy(bh.desc, "Alpha deleted", sizeof(bh.desc));
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
     EXPECT_STR(slot(1)->brdname, "");
 
     // Not a slot, nor a board name.
-    ed.bbs_board_id = 0;
-    EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
-    ed.bbs_board_id = 1;
+    at = 0;
+    EXPECT_INT(bof_edit_board_header(&sysop, at, &bh), BOF_ERR_INVALID_BODY_FIELD);
+    at = 1;
     strlcpy(bh.brdname, "../x", sizeof(bh.brdname));
-    EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
-    EXPECT_INT(bof_create_community(&sysop, &cr, &res),
+    EXPECT_INT(bof_edit_board_header(&sysop, at, &bh), BOF_ERR_INVALID_BODY_FIELD);
+    EXPECT_INT(bof_create_board_header(&sysop, 0, &bh, &made),
                BOF_ERR_INVALID_BODY_FIELD);
 
     // An older board whose name the rules no longer allow (2 letters)
     // keeps it when edited, but may not be renamed to another such name.
     memset(&bh, 0, sizeof(bh));
     strlcpy(bh.brdname, "Beta", sizeof(bh.brdname));
-    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
     strlcpy(bh.brdname, "Z9", sizeof(bh.brdname));
-    substitute_record(FN_BOARD, &bh, sizeof(bh), res.bbs_board_id);
-    reset_board(res.bbs_board_id);
-    ed.bbs_board_id = res.bbs_board_id;
+    substitute_record(FN_BOARD, &bh, sizeof(bh), made);
+    reset_board(made);
+    at = made;
     bh.brdattr |= BRD_COMMENT_READONLY;
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
-    EXPECT_INT(slot(res.bbs_board_id)->brdattr & BRD_COMMENT_READONLY,
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
+    EXPECT_INT(slot(made)->brdattr & BRD_COMMENT_READONLY,
                BRD_COMMENT_READONLY);
     strlcpy(bh.brdname, "Z8", sizeof(bh.brdname));
-    EXPECT_INT(bof_edit_community(&sysop, &ed), BOF_ERR_INVALID_BODY_FIELD);
+    EXPECT_INT(bof_edit_board_header(&sysop, at, &bh), BOF_ERR_INVALID_BODY_FIELD);
 
     // No two boards share a community name: the case, '-' and '_' aside.
     memset(&bh, 0, sizeof(bh));
     strlcpy(bh.brdname, "C-Chat", sizeof(bh.brdname));
-    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
     strlcpy(bh.brdname, "c_chat", sizeof(bh.brdname));
-    EXPECT_INT(bof_create_community(&sysop, &cr, &res),
+    EXPECT_INT(bof_create_board_header(&sysop, 0, &bh, &made),
                BOF_ERR_COMMUNITY_ALREADY_EXISTS);
     // Nor by a new name in an edit; the board itself may change its case.
-    EXPECT_INT(bof_edit_community(&sysop, &ed),
+    EXPECT_INT(bof_edit_board_header(&sysop, at, &bh),
                BOF_ERR_COMMUNITY_ALREADY_EXISTS);
-    ed.bbs_board_id = res.bbs_board_id;
+    at = made;
     strlcpy(bh.brdname, "C_CHAT", sizeof(bh.brdname));
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
     // Older boards that clash still keep their names when edited.
     memset(&bh, 0, sizeof(bh));
     strlcpy(bh.brdname, "c.chat", sizeof(bh.brdname));
     append_record(FN_BOARD, &bh, sizeof(bh));
     addbrd_touchcache();
-    ed.bbs_board_id = num_boards();
+    at = num_boards();
     bh.brdattr |= BRD_COMMENT_READONLY;
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
 }
 
 // Texts in Chinese: longer than their fields in UTF-8, where the fields are
@@ -155,15 +156,17 @@ test_texts_kept(void)
     char mb[128];
     const boardheader_t *raw;
     boardheader_t bh = { 0 };
-    bof_create_community_t cr = { .bbs_header = &bh, .title = title };
+    bof_community_t c = { .bbs_attr = 0 };
+    bof_create_community_t cr = { .community = &c };
     bof_create_community_response_t res;
 
     for (int i = 0; i < 20; i++) {
         strlcat(desc, "\xa6\x72", sizeof(desc));
         strlcat(desc2, "\xa4\xe5", sizeof(desc2));
     }
-    storage_to_mb(desc, title, sizeof(title));
-    strlcpy(bh.brdname, "Texts", sizeof(bh.brdname));
+    STORAGE_TO_UTF8(desc, title, sizeof(title));
+    strlcpy(c.name, "Texts", sizeof(c.name));
+    strlcpy(c.title, title, sizeof(c.title));
     EXPECT_OK(bof_create_community(&sysop, &cr, &res));
     int bid = res.bbs_board_id;
     EXPECT_STR(slot(bid)->desc, desc);
@@ -175,10 +178,10 @@ test_texts_kept(void)
     reset_board(bid);
 
     // A setting changed, by a header as read into memory.
-    bof_edit_community_t ed = { .bbs_board_id = bid, .bbs_header = &bh };
+    int at = bid;
     EXPECT_INT(get_boardheader(&bh, bid), 1);
     bh.brdattr |= BRD_OVER18;
-    EXPECT_OK(bof_edit_community(&sysop, &ed));
+    EXPECT_OK(bof_edit_board_header(&sysop, at, &bh));
     raw = slot(bid);
     EXPECT_STR(raw->desc, desc);
     EXPECT_STR(raw->bclass, "\xa6\x72\xa6\x72");
@@ -186,8 +189,13 @@ test_texts_kept(void)
     EXPECT(raw->brdattr & BRD_OVER18);
 
     // A new title keeps the class.
-    ed.title = storage_to_mb(desc2, mb, sizeof(mb));
-    EXPECT_INT(get_boardheader(&bh, bid), 1);
+    EXPECT_OK(bof_bbs_get_community_at(bid, &c));
+    EXPECT_STR(c.title, title);
+    EXPECT_STR(c.bbs_class, STORAGE_TO_UTF8("\xa6\x72\xa6\x72", mb, sizeof(mb)));
+    STORAGE_TO_UTF8(desc2, c.title, sizeof(c.title));
+    c.bbs_class[0] = '\0';      // not asked
+    bof_edit_community_t ed = { .bbs_board_id = bid, .community = &c,
+                                .set = BOF_COMMUNITY_TITLE };
     EXPECT_OK(bof_edit_community(&sysop, &ed));
     EXPECT_STR(slot(bid)->desc, desc2);
     EXPECT_STR(slot(bid)->bclass, "\xa6\x72\xa6\x72");
@@ -212,15 +220,15 @@ test_texts_kept(void)
     char name[256] = "", stored[TTLEN + 1] = "";
     for (int i = 0; i < 30; i++)
         strlcat(stored, "\xa6\x72", sizeof(stored));
-    storage_to_mb(stored, name, sizeof(name));
+    STORAGE_TO_UTF8(stored, name, sizeof(name));
+    if (MB_IS_BIG5)
+        strlcpy(fh.title, stored, sizeof(fh.title));
     bof_create_post_t cp = {
-        .community = "Texts", .bbs_dir = dir, .name = name, .bbs_header = &fh,
+        .community = "Texts", .bbs_dir = dir, .name = name, .bbs_header = BOF_POST(&fh),
         .body = "body\n",
     };
-    fileheader_t listed = { 0 };
+    bof_post_t listed;
     bof_post_response_t pr = { .bbs_header = &listed };
-    if (MB_IS_BIG5)
-        strlcpy(fh.title, name, sizeof(fh.title));
     EXPECT_OK(bof_create_post(&sysop, &cp, &pr));
     fileheader_t rec;
     EXPECT_INT(get_record(dir, &rec, sizeof(rec), 1), 1);
@@ -230,7 +238,7 @@ test_texts_kept(void)
     EXPECT_INT(get_fileheader(dir, &seen, 1), 1);
     bof_feature_post_t fp = {
         .post = { .community = "Texts", .bbs_dir = dir, .bbs_index = 1,
-                  .bbs_header = &seen },
+                  .bbs_header = BOF_POST(&seen) },
         .featured = 1,
     };
     EXPECT_OK(bof_feature_post(&sysop, &fp, NULL));
@@ -287,8 +295,7 @@ static void
 test_edit_settings(void)
 {
     boardheader_t bh = { 0 };
-    bof_create_community_t cr = { .bbs_header = &bh };
-    bof_create_community_response_t res;
+    int made = 0;
     bof_person_t mod = { .name = "mod", .id = 9, .bbs_local_user = 9,
                          .bbs_perms = PERM_BASIC | PERM_ACCEPTED };
     bof_person_t other = mod;
@@ -306,8 +313,8 @@ test_edit_settings(void)
     mkdir("boards", 0755);
     mkdir("boards/S", 0755);
     make_board("Settings");
-    EXPECT_OK(bof_create_community(&sysop, &cr, &res));
-    int bid = req.bbs_board_id = res.bbs_board_id;
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
+    int bid = req.bbs_board_id = made;
 
     // Only its moderators, and only these flags.
     req.bbs_attr_on = BRD_NOREPLY;
@@ -367,10 +374,12 @@ test_edit_settings(void)
     EXPECT_STR(slot(bid)->desc, "new title");
     EXPECT_INT(slot(bid)->petition_limit_logins, 2);
     EXPECT_INT(slot(bid)->petition_limit_badpost, 252);
+    bof_community_t now;
+    EXPECT_OK(bof_bbs_get_community_at(bid, &now));
     char *log = modlog_of("Settings");
     EXPECT(strstr(log, "before => new title") != NULL);
-    bof_bbs_petition_limits(slot(bid), buf, sizeof(buf));
-    EXPECT(strstr(log, mb_to_storage(buf, buf, sizeof(buf))) != NULL);
+    bof_bbs_petition_limits(&now, buf, sizeof(buf));
+    EXPECT(strstr(log, UTF8_TO_STORAGE(buf, buf, sizeof(buf))) != NULL);
     EXPECT(strstr(log, " R ") != NULL);
     free(log);
     // By their role, if the caller gives none: never the account.
@@ -381,18 +390,23 @@ test_edit_settings(void)
     snprintf(buf, sizeof(buf), " %s ", bof_bbs_mod_role(&mod, &(bof_community_t){
         .moderators = { 9 }, .nmoderators = 1 }));
     EXPECT(strlen(buf) > 2 &&
-           strstr(log, mb_to_storage(buf, buf, sizeof(buf))) != NULL);
+           strstr(log, UTF8_TO_STORAGE(buf, buf, sizeof(buf))) != NULL);
     EXPECT(strstr(log, "mod") == NULL);
     free(log);
     logins = 2551;
     EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
+    // More moderators than a board has room for.
+    bof_community_t many = { .nmoderators = MAX_BMs + 1 };
+    EXPECT_INT(bof_edit_community(&(bof_actor_t){ .name = "SYSOP" },
+        &(bof_edit_community_t){ .bbs_board_id = bid, .community = &many,
+                                 .set = BOF_COMMUNITY_MODERATORS }),
+        BOF_ERR_INVALID_BODY_FIELD);
 }
 
 static void
 test_remove_moderator(void)
 {
     boardheader_t bh = { 0 };
-    bof_create_community_t cr = { .bbs_header = &bh };
     bof_bbs_remove_moderator_t req = { .bbs_person = 7, .name = "gone" };
     int count = -1;
 
@@ -400,7 +414,7 @@ test_remove_moderator(void)
     bh.moderators[0].unum = (int)(PERSON_TAG | 7);
     bh.moderators[1].unum = (int)(PERSON_TAG | 8);
     bh.moderators[2].unum = (int)(PERSON_TAG | 7);
-    EXPECT_OK(bof_create_community(&sysop, &cr, NULL));
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, NULL));
     EXPECT_OK(bof_bbs_remove_moderator(&sysop, &req, &count));
     EXPECT_INT(count, 1);
     // The others move up, in .BRD and the board cache.
@@ -417,7 +431,6 @@ static void
 test_person(void)
 {
     boardheader_t bh = { 0 };
-    bof_create_community_t cr = { .bbs_header = &bh };
     bof_bbs_purge_person_t req = { .name = "gone", .bbs_person = 9 };
     bof_bbs_rename_person_t rn = { .name = "old", .new_name = "new" };
     bof_person_t user = { .name = "bob" };
@@ -432,7 +445,7 @@ test_person(void)
 
     strlcpy(bh.brdname, "Purged", sizeof(bh.brdname));
     bh.moderators[0].unum = (int)(PERSON_TAG | 9);
-    EXPECT_OK(bof_create_community(&sysop, &cr, NULL));
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, NULL));
     EXPECT_INT(bof_bbs_purge_person(&sysop, &req), BOF_ERR_COULDNT_UPDATE_USER);
     EXPECT_INT(getbcache(num_boards())->moderators[0].unum, 0);
     EXPECT_INT(bof_bbs_rename_person(&sysop, &rn), BOF_ERR_COULDNT_UPDATE_USER);
@@ -679,6 +692,40 @@ test_board_links(void)
     EXPECT_INT(removed, 1);
 }
 
+// Moderators name what they write by its field, and only that.
+static void
+test_fields(void)
+{
+    enum { OTHER = -1, COMMUNITY, POST_TAG, SITE };
+    static const struct {
+        const char *name;
+        int scope, type;
+    } fields[] = {
+#define X(id, name, scope, type) { #name, scope, BOF_FIELD_##type },
+        BOF_FIELDS(X)
+#undef X
+        { "notes", OTHER, 0 }, { "post_note", OTHER, 0 },
+        { "modlog", OTHER, 0 }, { "visible", OTHER, 0 },
+        { "poll_voters", OTHER, 0 }, { "post_types", OTHER, 0 },
+        { "", OTHER, 0 }, { NULL, OTHER, 0 },
+    };
+    boardheader_t bh = { .brdname = "Fields", .desc = "fields" };
+    int made;
+
+    EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
+    for (size_t i = 0; i < ARRAY_SIZE(fields); i++) {
+        const char *name = fields[i].name;
+        int type = fields[i].scope == COMMUNITY ? fields[i].type : -1;
+
+        EXPECT_INT(bof_bbs_set_community_file(&sysop, "Fields", name, "x\n"),
+                   type == BOF_FIELD_TEXT ? BOF_OK :
+                   BOF_ERR_INVALID_BODY_FIELD);
+        EXPECT_INT(bof_bbs_set_community_users(&sysop, "Fields", name, NULL, 0),
+                   type == BOF_FIELD_USERS ? BOF_OK :
+                   BOF_ERR_INVALID_BODY_FIELD);
+    }
+}
+
 int
 main(void)
 {
@@ -714,6 +761,7 @@ main(void)
     RUN(test_board_links);
     RUN(test_texts_kept);
     RUN(test_edit_settings);
+    RUN(test_fields);
 
     free(SHM);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);

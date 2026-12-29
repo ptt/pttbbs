@@ -27,6 +27,10 @@ See `sample/etc/reg.methods` for an example.
 The user fills a registration application (`etc/regnotes/`), which the
 account sysops approve or reject in (0)Admin -> (R)egister.
 
+New accounts and applications take the same texts (real name, school or
+employer, an address in Taiwan), checked by `bof/service/person/profile` with the
+words of `etc/reg_reject_str.*`.
+
 ### `email` method
 
 Auto-approval by email: a verified email that `etc/email/auto_approve`
@@ -71,7 +75,7 @@ The current code is hard-coded to accept mobile phone numbers in Taiwan.
 The user types a number in the format of `0912345678`, which register.svc
 converts to the E.164 format; for example, the former number becomes
 `886912345678`. To accept numbers from other countries, change
-`ValidatePhone` in `service/register/daemon/sms.go`.
+`ValidatePhone` in `bof/service/register/daemon/sms.go`.
 
 Once the user inputs a valid number, it is checked against the
 verifications that person.svc keeps (one phone, one account, ever). If the

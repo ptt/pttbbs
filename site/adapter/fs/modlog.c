@@ -10,7 +10,7 @@
  * FN_MODLOG_AUDIT, the audit record, which the BBS only appends to.
  */
 
-#include "../bof_int.h"
+#include "../files_int.h"
 #include "fs.h"
 
 void
@@ -21,10 +21,10 @@ bof_fs_append_modlog(const char *community, const char *msg,
 
     if (msg && *msg) {
         setbfile(path, community, FN_MODLOG);
-        file_append(path, msg);
+        file_append_utf8(path, msg);
     }
     setbfile(path, community, FN_MODLOG_AUDIT);
-    file_append(path, amsg);
+    file_append_utf8(path, amsg);
 }
 
 int
@@ -45,21 +45,6 @@ bof_fs_write_modlog(void *ctx GCC_UNUSED, const char *community,
     return 0;
 }
 
-char *
-bof_fs_modlog_edit_record(const bof_actor_t *actor)
-{
-    char *s = NULL;
-    time_t now = time(NULL);
-
-    if (asprintf(&s, "%s %s " STR_MODLOG_EDITED "\n"
-                 MODLOG_INDENT STR_MODLOG_BY ": %s (%s)\n",
-                 CdateHM(now), actor->bbs_role ? actor->bbs_role : "",
-                 actor->name ? actor->name : "",
-                 actor->from ? actor->from : "") < 0)
-        return NULL;
-    return s;
-}
-
 int
 bof_fs_note_modlog_edit(void *ctx GCC_UNUSED, const char *community,
                         const bof_actor_t *actor)
@@ -68,10 +53,10 @@ bof_fs_note_modlog_edit(void *ctx GCC_UNUSED, const char *community,
     int r;
 
     if (!community || !*community || !actor ||
-        !(s = bof_fs_modlog_edit_record(actor)))
+        !(s = bof_modlog_edit_record(actor)))
         return -1;
     setbfile(path, community, FN_MODLOG_AUDIT);
-    r = file_append(path, s);
+    r = file_append_utf8(path, s);
     free(s);
     return r;
 }

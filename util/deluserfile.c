@@ -35,7 +35,7 @@ void del_file(char *userid)
 		    .bbs_title = "°T®§°O¿ý", .bbs_creator = "",
 		    .bbs_filemode = FILE_READ,
 		};
-		if (bof_create_private_message(&sys, &req, NULL) == BOF_OK)
+		if (bbs_create_private_message(&sys, &req, NULL) == BOF_OK)
 		    unlink(log_filename);
 	    }
 #else
