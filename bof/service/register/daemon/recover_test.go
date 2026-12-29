@@ -39,7 +39,7 @@ func TestRecover(t *testing.T) {
 	if err != nil || len(*mails) != 1 || (*mails)[0].IP != "1.2.3.4" {
 		t.Fatalf("recover %v %+v", err, *mails)
 	}
-	c, err := s.Check(id, (*mails)[0].Code)
+	c, err := s.Check(id, (*mails)[0].Code, false)
 	if err != nil || c.Purpose != "recover" || c.Person != 1 {
 		t.Fatalf("check %+v %v", c, err)
 	}
@@ -56,11 +56,11 @@ func TestRecover(t *testing.T) {
 			t.Fatalf("%v mailed", c)
 		}
 		for i := 0; i < recoverTries-1; i++ {
-			if _, err := s.Check(id, "v6anything"); !errors.Is(err, ErrWrongCode) {
+			if _, err := s.Check(id, "v6anything", false); !errors.Is(err, ErrWrongCode) {
 				t.Fatalf("%v: %v", c, err)
 			}
 		}
-		if _, err := s.Check(id, "v6anything"); !errors.Is(err, ErrTooManyTry) {
+		if _, err := s.Check(id, "v6anything", false); !errors.Is(err, ErrTooManyTry) {
 			t.Fatalf("%v: 3 tries: %v", c, err)
 		}
 	}

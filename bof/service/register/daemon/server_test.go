@@ -40,14 +40,14 @@ func TestSendCheck(t *testing.T) {
 	if len(code) != 13 || !strings.HasPrefix(code, "v6") {
 		t.Fatalf("code %q", code)
 	}
-	if _, err := s.Check(id, "v6wrong"); !errors.Is(err, ErrWrongCode) {
+	if _, err := s.Check(id, "v6wrong", false); !errors.Is(err, ErrWrongCode) {
 		t.Fatalf("wrong: %v", err)
 	}
-	c, err := s.Check(id, strings.ToUpper(code)+" ")
+	c, err := s.Check(id, strings.ToUpper(code)+" ", false)
 	if err != nil || c.Purpose != "register" || c.Email != "a@example.com" {
 		t.Fatalf("check %+v %v", c, err)
 	}
-	if _, err := s.Check(id, code); !errors.Is(err, ErrExpired) {
+	if _, err := s.Check(id, code, false); !errors.Is(err, ErrExpired) {
 		t.Fatalf("used twice: %v", err)
 	}
 	for _, bad := range []string{"x", "", "a@b@c", "a b@c"} {
@@ -64,20 +64,45 @@ func TestTriesAndExpiry(t *testing.T) {
 	s, out, now := testServer()
 	id, _ := s.Send("contact", 7, "", "a@example.com")
 	for i := 1; i < s.Tries; i++ {
-		if _, err := s.Check(id, "nope"); !errors.Is(err, ErrWrongCode) {
+		if _, err := s.Check(id, "nope", false); !errors.Is(err, ErrWrongCode) {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
-	if _, err := s.Check(id, "nope"); !errors.Is(err, ErrTooManyTry) {
+	if _, err := s.Check(id, "nope", false); !errors.Is(err, ErrTooManyTry) {
 		t.Fatalf("last try: %v", err)
 	}
-	if _, err := s.Check(id, (*out)[0].code); !errors.Is(err, ErrExpired) {
+	if _, err := s.Check(id, (*out)[0].code, false); !errors.Is(err, ErrExpired) {
 		t.Fatalf("after too many: %v", err)
 	}
 	id, _ = s.Send("contact", 7, "", "a@example.com")
 	*now = now.Add(s.CodeTTL + time.Second)
-	if _, err := s.Check(id, (*out)[1].code); !errors.Is(err, ErrExpired) {
+	if _, err := s.Check(id, (*out)[1].code, false); !errors.Is(err, ErrExpired) {
 		t.Fatalf("expired: %v", err)
+	}
+}
+
+func TestCheckKeeps(t *testing.T) {
+	s, out, now := testServer()
+	id, _ := s.Send("register", 0, "", "a@example.com")
+	for range 2 { // only the first gives more time
+		*now = now.Add(s.CodeTTL - time.Minute)
+		if c, err := s.Check(id, (*out)[0].code, true); err != nil || c.Email != "a@example.com" {
+			t.Fatalf("keep: %+v %v", c, err)
+		}
+	}
+	if _, err := s.Check(id, (*out)[0].code, false); err != nil {
+		t.Fatalf("after keep: %v", err)
+	}
+	if _, err := s.Check(id, (*out)[0].code, true); !errors.Is(err, ErrExpired) {
+		t.Fatalf("used: %v", err)
+	}
+	id, _ = s.Send("register", 0, "", "b@example.com")
+	s.Check(id, (*out)[1].code, true)
+	*now = now.Add(s.CodeTTL - time.Minute)
+	s.Check(id, (*out)[1].code, true)
+	*now = now.Add(2 * time.Minute)
+	if _, err := s.Check(id, (*out)[1].code, false); !errors.Is(err, ErrExpired) {
+		t.Fatalf("kept for too long: %v", err)
 	}
 }
 
@@ -137,6 +162,12 @@ func TestProtocol(t *testing.T) {
 		}
 		return strings.TrimSpace(b.String())
 	}
+	shown := call("EMAIL_SEND", "purpose", "register", "person_id", "0", "email", "dev@example.com", "no_mail", "1")
+	if tkt, code, ok := strings.Cut(strings.TrimPrefix(shown, "ticket="), " code="); !ok || len(*out) != 0 ||
+		call("EMAIL_RESEND", "ticket", tkt) != "sends=2" || len(*out) != 0 ||
+		call("EMAIL_CHECK", "ticket", tkt, "code", code) != "purpose=register person_id=0 email=dev@example.com" {
+		t.Fatalf("no_mail: %q, %d mails", shown, len(*out))
+	}
 	id, ok := strings.CutPrefix(call("EMAIL_SEND", "purpose", "register", "person_id", "0", "ip", "1.2.3.4", "email", "a@example.com"), "ticket=")
 	if !ok || len(id) != 32 {
 		t.Fatalf("send %q", id)
@@ -162,7 +193,7 @@ func TestProtocol(t *testing.T) {
 			t.Errorf("%q: %q, want %q", c.req, r, c.want)
 		}
 	}
-	if st, err := svcrpc.Status(sock); err != nil || !strings.Contains(st, "\nchecked_register 1\n") {
+	if st, err := svcrpc.Status(sock); err != nil || !strings.Contains(st, "\nchecked_register 2\n") {
 		t.Errorf("status %q %v", st, err)
 	}
 	s.Accounts = func(string) ([]Account, error) { return nil, errors.New("dial x: down") }

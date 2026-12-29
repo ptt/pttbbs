@@ -19,9 +19,9 @@ The common one of the services (`bof/lib/svcrpc`), with `PING` and `STATUS`
 
 | Command | Fields | Reply |
 |---|---|---|
-| `EMAIL_SEND` | `purpose`, `person_id`, `ip`, `email` | `ticket` |
+| `EMAIL_SEND` | `purpose`, `person_id`, `ip`, `email`, `no_mail` (optional: a test site) | `ticket`; with `no_mail`, `code` instead of a mail |
 | `EMAIL_RESEND` | `ticket` | `sends`: mails sent for it |
-| `EMAIL_CHECK` | `ticket`, `code` | `purpose`, `person_id`, `email` |
+| `EMAIL_CHECK` | `ticket`, `code`, `keep` (optional: see below) | `purpose`, `person_id`, `email` |
 | `EMAIL_POLICY` | `email` | `contact`, `auto_approve` |
 | `RECOVER_SEND` | `ip`, `person_name`, `email` | `ticket` (the same either way) |
 | `FORGOT_ID` | `ip`, `email` | (nothing) |
@@ -35,7 +35,8 @@ email), `verify` (approving an account by an email in
 account, to its contact email), `confirm` (the contact email now, before
 an account without 2FA sets a new one). A ticket is good for
 `code-ttl`, `sends` mails and `tries` wrong codes; it is dropped once
-checked. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
+checked, unless with `keep`, which leaves it good for another check for
+`code-ttl` from the first one. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
 `ip-hourly-max`), `bbs_code_expired`, `bbs_wrong_code`,
 `bbs_too_many_tries`, `bbs_mail_failed`.
 

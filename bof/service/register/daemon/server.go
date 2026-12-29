@@ -8,15 +8,19 @@
 // The commands, by package svcrpc, and their fields. ip may be left out,
 // and all those without one share a limit:
 //
-//	EMAIL_SEND    purpose person_id ip email -> ticket
+//	EMAIL_SEND    purpose person_id ip email [no_mail] -> ticket [code]
 //	EMAIL_RESEND  ticket                     -> sends
-//	EMAIL_CHECK   ticket code                -> purpose person_id email
+//	EMAIL_CHECK   ticket code [keep]         -> purpose person_id email
 //	EMAIL_POLICY  email                      -> contact auto_approve
 //	RECOVER_SEND, FORGOT_ID: see recover.go; SMS_*: see sms.go
 //
 // A ticket holds one code for one email, for CodeTTL; it is dropped once
-// checked, or after Tries wrong codes. Codes live in memory only: a restart
-// asks for a new one.
+// checked, or after Tries wrong codes. A check with keep leaves it for one
+// more, with a new CodeTTL the first time: a form may follow. Codes live in
+// memory only: a restart asks for a new one.
+//
+// With no_mail (a test site) nothing is mailed, and the reply has the code.
+// The recovery of accounts has no such way: it would give away any account.
 package daemon
 
 import (
@@ -108,6 +112,8 @@ type ticket struct {
 	expires time.Time
 	sends   int
 	wrong   int
+	kept    bool // checked with keep
+	noMail  bool
 	fake    bool // recover: no such account and email; never right
 }
 
@@ -187,9 +193,14 @@ func validEmail(e string) bool {
 
 // Send makes a ticket for purpose and mails its code to email.
 func (s *Server) Send(purpose string, person uint32, ip, email string) (string, error) {
+	id, _, err := s.send(purpose, person, ip, email, false)
+	return id, err
+}
+
+func (s *Server) send(purpose string, person uint32, ip, email string, noMail bool) (id, code string, err error) {
 	email = strings.TrimSpace(email)
 	if !Purposes[purpose] || !validEmail(email) {
-		return "", ErrBadRequest
+		return "", "", ErrBadRequest
 	}
 	// No code goes to a throwaway email, nor to a domain taking no mail: a
 	// new one is refused, and one an account has counts as none (the
@@ -198,13 +209,13 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 		s.mu.Lock()
 		s.stats["disposable"]++
 		s.mu.Unlock()
-		return "", ErrDisposable
+		return "", "", ErrDisposable
 	}
 	if s.MX != nil && !s.MX(email) {
 		s.mu.Lock()
 		s.stats["no_mx"]++
 		s.mu.Unlock()
-		return "", ErrNoMX
+		return "", "", ErrNoMX
 	}
 	// A new email (not the account's own) must be one the site takes.
 	if newEmail[purpose] && s.Lists != nil {
@@ -212,32 +223,36 @@ func (s *Server) Send(purpose string, person uint32, ip, email string) (string, 
 			s.mu.Lock()
 			s.stats["not_allowed"]++
 			s.mu.Unlock()
-			return "", ErrNotAllowed
+			return "", "", ErrNotAllowed
 		}
 	}
 	now := s.Now()
 	t := &ticket{purpose: purpose, person: person, email: email, ip: ip,
-		code: NewCode(), expires: now.Add(s.CodeTTL), sends: 1}
+		code: NewCode(), expires: now.Add(s.CodeTTL), sends: 1, noMail: noMail}
 	s.mu.Lock()
 	s.prune(now)
 	if !s.rateOK(email, ip, now) {
 		s.stats["rate_limited"]++
 		s.mu.Unlock()
-		return "", ErrRateLimited
+		return "", "", ErrRateLimited
 	}
-	id := newTicketID()
+	id = newTicketID()
 	s.tickets[id] = t
 	s.stats["send_"+purpose]++
 	s.mu.Unlock()
+	if noMail {
+		log.Printf("[register.svc] EMAIL_SEND %s %s from %s: not mailed (no_mail)", purpose, email, ip)
+		return id, t.code, nil
+	}
 	if err := s.Mail(Mail{Purpose: purpose, Email: email, Code: t.code, IP: ip}); err != nil {
 		log.Printf("[register.svc] EMAIL_SEND %s #%d %s: %v", purpose, person, email, err)
 		s.mu.Lock()
 		delete(s.tickets, id)
 		s.mu.Unlock()
-		return "", ErrMailFailed
+		return "", "", ErrMailFailed
 	}
 	log.Printf("[register.svc] EMAIL_SEND %s #%d %s from %s", purpose, person, email, ip)
-	return id, nil
+	return id, t.code, nil
 }
 
 // Resend mails the code of ticket id again; it returns how many were sent.
@@ -258,7 +273,7 @@ func (s *Server) Resend(id string) (int, error) {
 	t.sends++
 	n, m := t.sends, Mail{Purpose: t.purpose, Email: t.email, Code: t.code, IP: t.ip}
 	s.mu.Unlock()
-	if t.fake {
+	if t.fake || t.noMail {
 		return n, nil
 	}
 	if err := s.Mail(m); err != nil {
@@ -276,7 +291,7 @@ type Checked struct {
 }
 
 // Check checks code for ticket id (not case sensitive, as before).
-func (s *Server) Check(id, code string) (*Checked, error) {
+func (s *Server) Check(id, code string, keep bool) (*Checked, error) {
 	now := s.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -294,9 +309,16 @@ func (s *Server) Check(id, code string) (*Checked, error) {
 		}
 		return nil, ErrWrongCode
 	}
+	c := &Checked{t.purpose, t.person, t.email}
+	if keep {
+		if !t.kept {
+			t.kept, t.expires = true, now.Add(s.CodeTTL)
+		}
+		return c, nil
+	}
 	delete(s.tickets, id)
 	s.stats["checked_"+t.purpose]++
-	return &Checked{t.purpose, t.person, t.email}, nil
+	return c, nil
 }
 
 // prune drops the tickets expired; s.mu is held.
@@ -361,14 +383,19 @@ func (s *Server) do(cmd string, r *svcrpc.Request) (m svcmsg.Msg, err error) {
 	}
 	switch cmd {
 	case protocol.CmdEmailSend:
-		id, err := s.Send(r.Text("purpose"), person, ip, email)
-		return one("ticket", id, err)
+		noMail := r.Bool("no_mail")
+		id, code, err := s.send(r.Text("purpose"), person, ip, email, noMail)
+		m.Add("ticket", id)
+		if noMail {
+			m.Add("code", code)
+		}
+		return m, err
 	case protocol.CmdEmailResend:
 		n, err := s.Resend(r.Text("ticket"))
 		m.AddInt("sends", int64(n))
 		return m, err
 	case protocol.CmdEmailCheck:
-		c, err := s.Check(r.Text("ticket"), r.Text("code"))
+		c, err := s.Check(r.Text("ticket"), r.Text("code"), r.Bool("keep"))
 		if err != nil {
 			return nil, err
 		}
