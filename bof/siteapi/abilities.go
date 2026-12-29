@@ -38,6 +38,9 @@ const (
 	CanBBSSignPetition                Ability = "bbs_sign_petition"
 	CanBBSRemovePetition              Ability = "bbs_remove_petition"
 	CanBBSRegisterByEmail             Ability = "bbs_register_by_email"
+	CanManageCommunitySettings        Ability = "manage_community_settings"
+	CanSetCommunitySlowMode           Ability = "set_community_slow_mode"
+	CanAdministerCommunity            Ability = "administer_community"
 )
 
 // Abilities has all of them, in the order of C.
@@ -50,6 +53,7 @@ var Abilities = []Ability{
 	CanAddAdmin, CanBBSAnnounce, CanBBSHidePost, CanBBSRenameCommunity,
 	CanBBSRebuildCommunity, CanBBSLinkCommunity, CanBBSVotePoll,
 	CanBBSSignPetition, CanBBSRemovePetition, CanBBSRegisterByEmail,
+	CanManageCommunitySettings, CanSetCommunitySlowMode, CanAdministerCommunity,
 }
 
 // Denial is why not (BOF_DENIALS in C), for a UI to say in its own words.

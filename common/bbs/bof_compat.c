@@ -13,6 +13,7 @@
 
 #include "cmsys.h"
 #include "bof_charset.h"
+#include "bof_strings.h"
 #include "bof_compat.h"
 #include "site_policy.h"
 
@@ -532,9 +533,27 @@ bbs_edit_settings(const bof_actor_t *actor, const bof_bbs_edit_settings_t *req)
     bof_bbs_edit_settings_t r = *req;
 
     r.title = in(&t, req->title);
+    r.cooldown_reason = in(&t, req->cooldown_reason);
     bof_error_t err = bof_bbs_edit_settings(actor_in(&t, actor, &a), &r);
     done(&t);
     return err;
+}
+
+void
+bbs_format_policelog(char *title, size_t tsz, char *body, size_t bsz,
+                     const char *user, const char *from, const char *bname,
+                     const char *atitle, const char *action,
+                     const char *reason, int toggle)
+{
+    texts_t t = { .n = 0 };
+    char utitle[512], ubody[2048];
+
+    bbs_format_policelog_utf8(utitle, sizeof(utitle), ubody, sizeof(ubody),
+                              user, from, bname, in(&t, atitle), in(&t, action),
+                              in(&t, reason), toggle);
+    done(&t);
+    SERVICE_TO_MB(utitle, title, tsz);
+    SERVICE_TO_MB(ubody, body, bsz);
 }
 
 const bof_bbs_setting_t *

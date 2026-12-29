@@ -26,9 +26,19 @@ type CommunityEdit struct {
 	Bmcount      *bool // what moderators change is noted in the modlog
 	Comments     *bool
 	CommentEdit  *bool // comments may be edited
-	Rating       *bool
-	Downvote     *bool
-	Bnote        *bool // its notes are shown on entering
+	Rating               *bool
+	Downvote             *bool
+	Bnote                *bool // its notes are shown on entering
+	RestrictedPost       *bool
+	NoReply              *bool
+	NoSelfDel            *bool
+	Cooldown             *bool
+	CooldownReason       *string
+	FastCommentPause     *int // 0: off; 5..240 seconds
+	CommentShowIP        *bool
+	AlignedComment       *bool
+	Cplog                *bool
+	BmMaskContent        *bool
 	// Who may sign its petitions: login days, and bad posts at most (-1:
 	// any).
 	PetitionLimitLogins, PetitionLimitBadpost *int
@@ -59,6 +69,13 @@ func (f *Flows) EditCommunity(a Actor, board string, e CommunityEdit) error {
 			return err
 		}
 		e.Title = &t
+	}
+	if v := e.FastCommentPause; v != nil && *v != 0 && (*v < 5 || *v > 240) {
+		return &Error{ErrInvalid.Name, "bbs_fast_comment_pause"}
+	}
+	if e.CooldownReason != nil {
+		r := strings.TrimSpace(noControls(*e.CooldownReason))
+		e.CooldownReason = &r
 	}
 	if v := e.PetitionLimitLogins; v != nil && (*v < 0 || *v > maxPetitionLogins) {
 		return &Error{ErrInvalid.Name, "bbs_petition_limit_logins"}

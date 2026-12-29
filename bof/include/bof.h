@@ -696,22 +696,35 @@ typedef struct bof_bbs_edit_settings_t {
     int bbs_board_id;
     const char *title;                  /* NULL: as it is, as those below */
     uint32_t bbs_attr_on, bbs_attr_off; /* BRD_* to set, and to clear */
+    const int *fast_comment_pause;      /* 0: off; 5 to 240 seconds */
+    const int *post_limit_logins;       /* 0 to 2550, in tens; 0: none */
+    const int *post_limit_badpost;      /* at most: 0 to 255; 255: none */
     const int *petition_limit_logins;   /* 0 to 2550, in tens; 0: none */
     const int *petition_limit_badpost;  /* at most: 0 to 255; 255: none */
+    const char *cooldown_reason;        /* required when toggling cooldown */
 } bof_bbs_edit_settings_t;
 
 bof_error_t bof_bbs_edit_settings(const bof_actor_t *actor,
                                   const bof_bbs_edit_settings_t *req);
 
+#define BOF_SETTING_ALSO_MODERATE (1u << 0)
+#define BOF_SETTING_NEEDS_REASON  (1u << 1)
+#define BOF_SETTING_FAST_COMMENT  (1u << 2)
+
 /* What the modlog and the user interface call a setting, and its values.
  * Those not here are bof_str_set_title and bof_str_set_petition_limits. */
 typedef struct bof_bbs_setting_t {
-    uint32_t bbs_attr;                  /* a BRD_* */
+    const char *key;                    /* API / policy key */
+    uint32_t bbs_attr;                  /* a BRD_*, or 0 if not a flag */
     const char *label, *on, *off;
+    int ability;                        /* bof_ability_t; 0: MODERATE_COMMUNITY */
+    uint8_t flags;                      /* BOF_SETTING_* */
+    const char *role;                   /* required role label */
 } bof_bbs_setting_t;
 
-/* The setting for attr, or NULL if it is not one of them. */
+/* The setting for attr (non-zero) or key, or NULL if not found. */
 const bof_bbs_setting_t *bof_bbs_get_setting(uint32_t attr);
+const bof_bbs_setting_t *bof_bbs_get_setting_by_key(const char *key);
 /* Whether a board of these BRD_* takes votes at all, or else its downvotes
  * can not be set. */
 int bof_bbs_may_set_downvote(uint32_t attr);
@@ -951,7 +964,10 @@ typedef struct bof_post_t bof_post_t;
     X(BBS_VOTE_POLL, bbs_vote_poll)             /* besides its own limits */ \
     X(BBS_SIGN_PETITION, bbs_sign_petition)     /* the same */ \
     X(BBS_REMOVE_PETITION, bbs_remove_petition) /* besides moderating */ \
-    X(BBS_REGISTER_BY_EMAIL, bbs_register_by_email) /* the person itself */
+    X(BBS_REGISTER_BY_EMAIL, bbs_register_by_email) /* the person itself */ \
+    X(MANAGE_COMMUNITY_SETTINGS, manage_community_settings) \
+    X(SET_COMMUNITY_SLOW_MODE, set_community_slow_mode) \
+    X(ADMINISTER_COMMUNITY, administer_community)
 
 typedef enum bof_ability_t {
     BOF_CAN_NOTHING,            /* so that one not set is denied */

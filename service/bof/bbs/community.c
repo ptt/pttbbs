@@ -7,24 +7,25 @@
 
 #include "shim_int.h"
 
-// For those who may moderate a board, also one for adults that they do not
-// see themselves.
-static int
-enter_moderator(shim_ctx_t *x, const char *user, const char *from,
-                const char *board)
+// Posts to BN_POLICELOG after cooldown changes, sharing format with mbbsd.
+static void
+post_policelog_cooldown(const char *user, const char *from, const char *board,
+                        const char *reason, int on)
 {
-    int err = shim_enter_any(x, user, from, board);
+    shim_ctx_t logx;
+    char title[128], body[512], file[64];
 
-    if (err != BOF_OK)
-        return err;
-    if (shim_can(x, BOF_CAN_SEE_COMMUNITY) == BOF_ERR_COULDNT_FIND_COMMUNITY)
-        return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    return shim_can(x, BOF_CAN_MODERATE_COMMUNITY);
+    if (shim_enter_any(&logx, user, from, BN_POLICELOG) != BOF_OK)
+        return;
+    bbs_format_policelog_utf8(title, sizeof(title), body, sizeof(body),
+                              user, from, board, NULL, "冷靜", reason, on);
+    shim_system_post(&logx, "[系統]", 0, title, body, file, sizeof(file));
 }
 
 int
 shim_edit_community(const char *user, const char *from, const char *board,
-                    const char *title, const shim_settings_t *s)
+                    const char *title, const char *cooldown_reason,
+                    const shim_settings_t *s)
 {
     const struct {
         int v;                  /* -1: as it is */
@@ -37,21 +38,35 @@ shim_edit_community(const char *user, const char *from, const char *board,
         { s->comment_edit, 0, BRD_COMMENT_READONLY },
         { s->rating, BRD_SCORE, 0 },
         { s->downvote, 0, BRD_NO_DOWNVOTE },
+        { s->restricted_post, BRD_RESTRICTEDPOST, 0 },
+        { s->no_reply, BRD_NOREPLY, 0 },
+        { s->no_self_del, BRD_NOSELFDELPOST, 0 },
+        { s->cooldown, BRD_COOLDOWN, 0 },
+        { s->comment_show_ip, BRD_COMMENT_SHOWIP, 0 },
+        { s->aligned_comment, BRD_ALIGNEDCMT, 0 },
+        { s->cplog, BRD_CPLOG, 0 },
+        { s->bm_mask_content, BRD_BM_MASK_CONTENT, 0 },
     };
     shim_ctx_t x;
     bof_community_t c;
     int err;
 
-    if ((err = enter_moderator(&x, user, from, board)) != BOF_OK)
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
         return err;
+    if (shim_can(&x, BOF_CAN_SEE_COMMUNITY) == BOF_ERR_COULDNT_FIND_COMMUNITY)
+        return BOF_ERR_COULDNT_FIND_COMMUNITY;
     if (s->nsfw == 1 && !x.board.nsfw && !x.person.show_nsfw)
         return BOF_ERR_BBS_NOT_ALLOWED;
+    int was_cooldown = (x.board.bbs_attr & BRD_COOLDOWN) != 0;
     bof_bbs_edit_settings_t set = {
         .bbs_board_id = x.board.bbs_board_id, .title = title,
+        .fast_comment_pause =
+            s->fast_comment_pause >= 0 ? &s->fast_comment_pause : NULL,
         .petition_limit_logins =
             s->petition_limit_logins >= 0 ? &s->petition_limit_logins : NULL,
         .petition_limit_badpost =
             s->petition_limit_badpost >= 0 ? &s->petition_limit_badpost : NULL,
+        .cooldown_reason = cooldown_reason,
     };
     for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
         if (flags[i].v < 0)
@@ -61,12 +76,17 @@ shim_edit_community(const char *user, const char *from, const char *board,
     }
     if ((err = bof_bbs_edit_settings(&x.actor, &set)) != BOF_OK)
         return err;
+    if (s->cooldown >= 0 && (s->cooldown != 0) != was_cooldown)
+        post_policelog_cooldown(user, from, x.board.name, cooldown_reason,
+                                s->cooldown != 0);
 
     // This goes with the notes, and is not a setting of BoF.
     if (s->bnote < 0 ||
         bof_bbs_get_community_at(x.board.bbs_board_id, &c) != BOF_OK ||
         !c.bbs_show_notes == !s->bnote)
         return BOF_OK;
+    if ((err = shim_can(&x, BOF_CAN_MODERATE_COMMUNITY)) != BOF_OK)
+        return err;
     c.bbs_show_notes = s->bnote;
     bof_edit_community_t ed = { .bbs_board_id = x.board.bbs_board_id,
                                 .community = &c,

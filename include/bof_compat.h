@@ -101,6 +101,10 @@ bof_error_t bbs_list_reports(const bof_actor_t *actor,
 /* Boards. */
 bof_error_t bbs_edit_settings(const bof_actor_t *actor,
                               const bof_bbs_edit_settings_t *req);
+void bbs_format_policelog(char *title, size_t tsz, char *body, size_t bsz,
+                          const char *user, const char *from,
+                          const char *bname, const char *atitle,
+                          const char *action, const char *reason, int toggle);
 const bof_bbs_setting_t *bbs_get_setting(uint32_t attr);
 char *bbs_petition_limits(const bof_community_t *community, char *buf,
                           size_t sz);

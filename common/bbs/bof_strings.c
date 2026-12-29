@@ -32,6 +32,14 @@ const char bof_str_set_downvote[] = "噓文";
 const char bof_str_set_minors[] = "未滿十八歲進入";
 const char bof_str_set_title[] = "看板標題(敘述)";
 const char bof_str_set_petition_limits[] = "預設連署限制 (登入/退文)";
+const char bof_str_set_comment_show_ip[] = "推文時記錄來源 IP";
+const char bof_str_set_aligned_comment[] = "推文開頭自動對齊";
+const char bof_str_set_bm_mask_content[] = "板主刪除部份違規文字";
+const char bof_str_set_cplog[] = "轉錄文章自動記錄";
+const char bof_str_set_cooldown[] = "冷靜模式";
+const char bof_str_set_fast_comment[] = "快速連推文章";
+const char bof_str_set_post_limit_logins[] = "[發文條件] 登入次數";
+const char bof_str_set_post_limit_badpost[] = "[發文條件] 退文篇數";
 
 const char bof_str_hidden[] = "隱形";
 const char bof_str_open_to_all[] = "公開";
@@ -42,6 +50,16 @@ const char bof_str_on[] = "開放";
 const char bof_str_forbidden[] = "禁止";
 const char bof_str_allowed[] = "允許";
 const char bof_str_no_limit[] = "無特別限制";
+const char bof_str_record_on[] = "自動記錄";
+const char bof_str_record_off[] = "不會記錄";
+const char bof_str_aligned[] = "對齊";
+const char bof_str_unaligned[] = "不用對齊";
+const char bof_str_can[] = "可";
+const char bof_str_cannot[] = "無法";
+const char bof_str_will[] = "會";
+const char bof_str_will_not[] = "不會";
+const char bof_str_cooldown_on[] = "已設為冷靜模式";
+const char bof_str_cooldown_off[] = "未設定";
 
 const char bof_str_limit_logins[] = "登入";
 const char bof_str_limit_badpost[] = "退文";
@@ -153,3 +171,17 @@ const char bof_str_votes[] = "票";
 const char bof_str_moderators[] = "板主";
 const char bof_str_moderator_notes[] = "彩蛋";
 const char bof_str_ellipsis[] = "…";
+
+void
+bbs_format_policelog_utf8(char *title, size_t tsz, char *body, size_t bsz,
+                          const char *user, const char *from,
+                          const char *bname, const char *atitle,
+                          const char *action, const char *reason, int toggle)
+{
+    const char *state = toggle ? "開啟" : "關閉";
+    snprintf(title, tsz, "[%s][%s] %s by %s", action, state, bname, user);
+    snprintf(body, bsz, "%s (%s) %s %s 看板 %s 功能\n原因 : %s\n%s%s\n\n",
+             user, from ? from : "", state, bname, action,
+             reason ? reason : "", atitle ? "文章標題 : " : "",
+             atitle ? atitle : "");
+}

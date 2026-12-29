@@ -26,6 +26,14 @@ extern const char bof_str_set_downvote[];
 extern const char bof_str_set_minors[];
 extern const char bof_str_set_title[];
 extern const char bof_str_set_petition_limits[];
+extern const char bof_str_set_comment_show_ip[];
+extern const char bof_str_set_aligned_comment[];
+extern const char bof_str_set_bm_mask_content[];
+extern const char bof_str_set_cplog[];
+extern const char bof_str_set_cooldown[];
+extern const char bof_str_set_fast_comment[];
+extern const char bof_str_set_post_limit_logins[];
+extern const char bof_str_set_post_limit_badpost[];
 
 /* Their values. */
 extern const char bof_str_hidden[];
@@ -37,6 +45,16 @@ extern const char bof_str_on[];
 extern const char bof_str_forbidden[];
 extern const char bof_str_allowed[];
 extern const char bof_str_no_limit[];
+extern const char bof_str_record_on[];
+extern const char bof_str_record_off[];
+extern const char bof_str_aligned[];
+extern const char bof_str_unaligned[];
+extern const char bof_str_can[];
+extern const char bof_str_cannot[];
+extern const char bof_str_will[];
+extern const char bof_str_will_not[];
+extern const char bof_str_cooldown_on[];
+extern const char bof_str_cooldown_off[];
 
 /* Limits, as "<logins> 20 <at least> / <badpost> 3 <at most>". */
 extern const char bof_str_limit_logins[];
@@ -118,6 +136,13 @@ extern const char bof_str_title[];
 extern const char bof_str_comment[];
 extern const char bof_str_poll[];
 extern const char bof_str_votes[];          /* after a number */
+
+/* Formats police log title and body in UTF-8 (shared by mbbsd and bof.svc). */
+void bbs_format_policelog_utf8(char *title, size_t tsz, char *body, size_t bsz,
+                               const char *user, const char *from,
+                               const char *bname, const char *atitle,
+                               const char *action, const char *reason,
+                               int toggle);
 extern const char bof_str_moderators[];
 extern const char bof_str_moderator_notes[];
 extern const char bof_str_ellipsis[];

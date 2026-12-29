@@ -270,6 +270,8 @@ typedef struct bof_site_ops_t {
      * default none. */
     int (*post_earnings)(const struct bof_community_t *community,
                          const struct bof_post_t *post);
+    /* Per-attr board settings table of the site; NULL: none. */
+    const bof_bbs_setting_t *(*bbs_settings)(size_t *count);
 } bof_site_ops_t;
 
 /* Has bof use ops; NULL: those of bof_site again. For who has another way to
@@ -309,5 +311,6 @@ bof_error_t bof_site_set_perms(const bof_actor_t *actor,
                                const bof_bbs_set_perms_t *req, uint32_t *after);
 int bof_site_post_earnings(const struct bof_community_t *community,
                            const struct bof_post_t *post);
+const bof_bbs_setting_t *bof_site_bbs_settings(size_t *count);
 
 #endif /* INCLUDE_BOF_SITE_H */

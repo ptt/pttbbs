@@ -316,12 +316,14 @@ test_edit_settings(void)
     EXPECT_OK(bof_create_board_header(&sysop, 0, &bh, &made));
     int bid = req.bbs_board_id = made;
 
-    // Only its moderators, and only these flags.
-    req.bbs_attr_on = BRD_NOREPLY;
+    // Only its moderators for moderator settings, and only known flags.
+    req.bbs_attr_on = BRD_BMCOUNT;
     EXPECT_INT(bof_bbs_edit_settings(&b, &req), BOF_ERR_NOT_A_MODERATOR);
+    req.bbs_attr_on = BRD_NOREPLY;
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_NOT_AN_ADMIN);
     req.bbs_attr_on = BRD_ANONYMOUS;
     EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
-    req.bbs_attr_on = req.bbs_attr_off = BRD_NOREPLY;
+    req.bbs_attr_on = req.bbs_attr_off = BRD_BMCOUNT;
     EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_INVALID_BODY_FIELD);
     EXPECT_INT(slot(bid)->brdattr, 0);
     EXPECT_INT(lines_of("Settings"), 0);
@@ -330,7 +332,7 @@ test_edit_settings(void)
     req.bbs_attr_off = 0;
     getbcache(bid)->npolls = 2;
     EXPECT_OK(bof_bbs_edit_settings(&a, &req));
-    EXPECT_INT(slot(bid)->brdattr, BRD_NOREPLY);
+    EXPECT_INT(slot(bid)->brdattr, BRD_BMCOUNT);
     EXPECT_INT(slot(bid)->npolls, 2);
     EXPECT_INT(lines_of("Settings"), 1);
     EXPECT_OK(bof_bbs_edit_settings(&a, &req));
@@ -339,12 +341,30 @@ test_edit_settings(void)
     // Hidden boards hide their posts.
     req.bbs_attr_on = BRD_HIDE;
     EXPECT_OK(bof_bbs_edit_settings(&a, &req));
-    EXPECT_INT(slot(bid)->brdattr, BRD_NOREPLY | BRD_HIDE | BRD_POSTMASK);
+    EXPECT_INT(slot(bid)->brdattr, BRD_BMCOUNT | BRD_HIDE | BRD_POSTMASK);
     EXPECT_INT(lines_of("Settings"), 1);
     req.bbs_attr_on = 0;
-    req.bbs_attr_off = BRD_HIDE | BRD_NOREPLY;
+    req.bbs_attr_off = BRD_HIDE | BRD_BMCOUNT;
     EXPECT_OK(bof_bbs_edit_settings(&a, &req));
     EXPECT_INT(slot(bid)->brdattr, 0);
+    EXPECT_INT(lines_of("Settings"), 2);
+
+    // Admin settings and cooldown (needs a reason).
+    bof_person_t adm = { .id = 1, .name = "SYSOP", .admin = 1,
+                         .bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_SYSOP };
+    bof_actor_t admin = { .name = "SYSOP", .bbs_person = &adm };
+    req.bbs_attr_off = 0;
+    req.bbs_attr_on = BRD_COOLDOWN;
+    EXPECT_INT(bof_bbs_edit_settings(&a, &req), BOF_ERR_NOT_AN_ADMIN);
+    EXPECT_INT(bof_bbs_edit_settings(&admin, &req), BOF_ERR_INVALID_BODY_FIELD);
+    req.cooldown_reason = "flame war";
+    EXPECT_OK(bof_bbs_edit_settings(&admin, &req));
+    EXPECT_INT(slot(bid)->brdattr, BRD_COOLDOWN);
+    req.bbs_attr_on = 0;
+    req.bbs_attr_off = BRD_COOLDOWN;
+    EXPECT_OK(bof_bbs_edit_settings(&admin, &req));
+    EXPECT_INT(slot(bid)->brdattr, 0);
+    req.cooldown_reason = NULL;
     EXPECT_INT(lines_of("Settings"), 2);
 
     // Downvotes need rating (or comments).

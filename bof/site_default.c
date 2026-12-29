@@ -384,3 +384,14 @@ bof_site_post_earnings(const bof_community_t *c, const bof_post_t *post)
 
     return h->post_earnings ? h->post_earnings(c, post) : 0;
 }
+
+const bof_bbs_setting_t *
+bof_site_bbs_settings(size_t *count)
+{
+    const bof_site_ops_t *h = host();
+
+    if (h->bbs_settings)
+        return h->bbs_settings(count);
+    *count = 0;
+    return NULL;
+}

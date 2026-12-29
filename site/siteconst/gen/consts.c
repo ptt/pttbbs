@@ -14,6 +14,7 @@
 #include "bof_site.h"
 #include "site_files.h"
 #include "site_policy.h"
+#include "site_settings.h"
 
 #define NUM(c)          printf("\t%s = %llu\n", #c, (unsigned long long)(c))
 #define BITS(c)         printf("\t%s = 0x%x\n", #c, (unsigned int)(c))
@@ -46,6 +47,11 @@ main(void)
     ENABLED(CONFIG_ACTIVITY_SVC);
     ENABLED(CONFIG_CONTENT_SVC);
     ENABLED(CONFIG_UQUERY_SVC);
+#ifdef ALLOW_BM_SET_NOSELFDELPOST
+    printf("\tALLOW_BM_SET_NOSELFDELPOST = true\n");
+#else
+    printf("\tALLOW_BM_SET_NOSELFDELPOST = false\n");
+#endif
 
     /* In the directory of a board, or the home of a person. */
     TEXT(FN_HIDDEN_POST);
@@ -176,6 +182,30 @@ main(void)
            scope_go[specs[BOF_FIELD_##id].scope], specs[BOF_FIELD_##id].name, \
            file);
     SITE_FIELD_FILES(X)
+    printf("}\n");
+
+    printf("\n// CommunitySettingSpec is generated from site/include/site_settings.h.\n"
+           "type CommunitySettingSpec struct {\n"
+           "\tKey          string\n"
+           "\tAbility      siteapi.Ability\n"
+           "\tAlsoModerate bool\n"
+           "\tRequiredRole string\n"
+           "\tWebEditable  bool\n"
+           "}\n\n"
+           "var CommunitySettings = []CommunitySettingSpec{\n");
+    static const char * const ability_names[] = {
+#define X(id, name) [BOF_CAN_##id] = #name,
+        BOF_ABILITIES(X)
+#undef X
+    };
+#define X(key, attr, ab, flags, role, web) \
+    printf("\t{Key: \"%s\", Ability: siteapi.Ability(\"%s\"), AlsoModerate: %s, " \
+           "RequiredRole: \"%s\", WebEditable: %s},\n", \
+           key, ability_names[BOF_CAN_##ab], \
+           ((flags) & BOF_SETTING_ALSO_MODERATE) ? "true" : "false", \
+           role, (web) ? "true" : "false");
+    SITE_COMMUNITY_SETTINGS(X)
+#undef X
     printf("}\n");
     return 0;
 }

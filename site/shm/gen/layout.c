@@ -54,6 +54,7 @@ main(void)
     OFF("offPetitionBadpost", boardheader_t, petition_limit_badpost);
     OFF("offPostLogins", boardheader_t, post_limit_logins);
     OFF("offPostBadpost", boardheader_t, post_limit_badpost);
+    OFF("offFastCommentPause", boardheader_t, fastcomment_pause);
     OFF("offModerators", boardheader_t, moderators);
     N("userSize", sizeof(user_t));
     OFF("offUserUnum", user_t, unum);

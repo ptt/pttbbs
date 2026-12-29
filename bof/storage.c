@@ -1421,8 +1421,13 @@ bof_edit_community(const bof_actor_t *actor, const bof_edit_community_t *req)
         if (community_name_taken(name, req->bbs_board_id))
             return BOF_ERR_COMMUNITY_ALREADY_EXISTS;
     }
-    if ((err = check(actor, BOF_CAN_EDIT_COMMUNITY, found ? &c : NULL,
-                     NULL)) != BOF_OK)
+    bof_ability_t need = BOF_CAN_EDIT_COMMUNITY;
+    if (req->set == BOF_COMMUNITY_ATTR && req->bbs_attr_mask) {
+        const bof_bbs_setting_t *s = bof_bbs_get_setting(req->bbs_attr_mask);
+        if (s && s->ability == BOF_CAN_SET_COMMUNITY_SLOW_MODE)
+            need = BOF_CAN_SET_COMMUNITY_SLOW_MODE;
+    }
+    if ((err = check(actor, need, found ? &c : NULL, NULL)) != BOF_OK)
         return err;
     return CALL(edit_community, actor, req);
 }

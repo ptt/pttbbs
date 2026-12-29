@@ -331,13 +331,11 @@ void
 post_policelog2(const char *bname, const char *atitle, const char *action,
                 const char *reason, const int toggle, const char *attach_file)
 {
-    post_msg2(BN_POLICELOG,
-		  TEMPFORMAT(TTLEN + 1, "[%s][%s] %s by %s", action,
-			     toggle ? "開啟" : "關閉", bname, cuser.userid),
-		  TEMPFORMAT(ANSILINELEN, "%s (%s) %s %s 看板 %s 功能\n原因 : %s\n%s%s\n\n",
-			     cuser.userid, fromhost, toggle ? "開啟" : "關閉", bname, action,
-			     reason, atitle ? "文章標題 : " : "", atitle ? atitle : ""),
-		  "[系統]", attach_file);
+    char title[TTLEN + 1], body[ANSILINELEN];
+    bbs_format_policelog(title, sizeof(title), body, sizeof(body),
+                         cuser.userid, fromhost, bname, atitle, action,
+                         reason, toggle);
+    post_msg2(BN_POLICELOG, title, body, "[系統]", attach_file);
 }
 
 void

@@ -32,7 +32,7 @@ typedef struct shim_facts_t {
     uint32_t to_id, to_perms;   /* 0: none */
 } shim_facts_t;
 
-enum { SHIM_NUM_ABILITIES = 30 };       /* as BOF_NUM_ABILITIES */
+enum { SHIM_NUM_ABILITIES = 33 };       /* as BOF_NUM_ABILITIES */
 /* By bof_ability_t: a bof_error_t, and a bof_denial_t. */
 typedef struct shim_verdicts_t {
     uint8_t err[SHIM_NUM_ABILITIES], why[SHIM_NUM_ABILITIES];
@@ -212,12 +212,16 @@ int shim_modlog_moderators(const char *user, const char *from,
  * them. */
 typedef struct shim_settings_t {
     int hidden, nsfw, bmcount, comments, comment_edit, rating, downvote, bnote;
+    int restricted_post, no_reply, no_self_del, cooldown;
+    int comment_show_ip, aligned_comment, cplog, bm_mask_content;
+    int fast_comment_pause;
     int petition_limit_logins, petition_limit_badpost;
 } shim_settings_t;
 
-/* title NULL: as it is. */
+/* title, cooldown_reason NULL: as it is. */
 int shim_edit_community(const char *user, const char *from, const char *board,
-                        const char *title, const shim_settings_t *s);
+                        const char *title, const char *cooldown_reason,
+                        const shim_settings_t *s);
 /* In the group of boards at place group_id. */
 int shim_create_community(const char *user, const char *from, const char *name,
                           const char *title, int group_id, int nsfw,

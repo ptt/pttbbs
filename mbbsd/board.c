@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bof_svc.h"
 #include "site_policy.h"
 #include "psb.h"
 #include "activity.h"
@@ -502,6 +503,11 @@ typedef struct {
     int touched;
     bool readonly;
     bool can_edit;
+    bool can_mod;
+    bool can_manage;
+    bool can_slowmode;
+    bool can_admin;
+    bool can_audit;
     // Set while getting values for the modlog, which must not
     // include the personal parts (e.g. the user's own login count).
     bool for_log;
@@ -513,13 +519,17 @@ typedef struct {
     bool saved;
 } bconfig_ctx_t;
 
+// Special setting_key values for non-setting rows in bconfig_items[].
+#define BCFG_KEY_PUBLIC "__public__"
+#define BCFG_KEY_AUDIT  "__audit__"
+
 typedef struct BConfigItem {
     char hotkey;
     const char *desc;   // NULL with on_str and off_str: as BoF has them
     const char *on_str;
     const char *off_str;
     int flag;
-    int perm;
+    const char *setting_key;  // NULL: flag lookup, or moderator-level tool
     const char *(*getter)(const bconfig_ctx_t *cx, const struct BConfigItem *item,
                           char *buf, size_t sz);
     cmd_cb_t setter;
@@ -684,29 +694,64 @@ bcfg_get_petition_limits(const bconfig_ctx_t *cx, const BConfigItem *item GCC_UN
         &c, cx->bp, currbid), buf, sz);
 }
 
-#define PERM_POSTLIMIT  (PERM_BOARDS | PERM_SYSGROUPOP)
-#define PERM_SYSGROUPOP (PERM_SYSOP | PERM_GROUP_LEAD)
-#define PERM_POLICEOP   (PERM_SYSOP | PERM_POLICE | PERM_GROUP_LEAD)
-#ifdef ALLOW_BM_SET_NOSELFDELPOST
-# define PERM_SELFDEL   (PERM_BM | PERM_SYSGROUPOP)
-#else
-# define PERM_SELFDEL   PERM_SYSGROUPOP
-#endif
+static const bof_bbs_setting_t *
+bcfg_item_setting(const BConfigItem *item)
+{
+    if (item->flag)
+        return bof_bbs_get_setting(item->flag);
+    if (item->setting_key && item->setting_key[0] != '_')
+        return bof_bbs_get_setting_by_key(item->setting_key);
+    return NULL;
+}
+
+static bool
+bcfg_has_ability(const bconfig_ctx_t *cx, int ab)
+{
+    switch (ab) {
+    case 0:
+    case BOF_CAN_MODERATE_COMMUNITY:        return cx->can_mod;
+    case BOF_CAN_MANAGE_COMMUNITY_SETTINGS: return cx->can_manage;
+    case BOF_CAN_SET_COMMUNITY_SLOW_MODE:   return cx->can_slowmode;
+    case BOF_CAN_ADMINISTER_COMMUNITY:      return cx->can_admin;
+    }
+    return false;
+}
+
+static bool
+bcfg_can_edit_item(const bconfig_ctx_t *cx, const BConfigItem *item)
+{
+    if (item->setting_key) {
+        if (strcmp(item->setting_key, BCFG_KEY_PUBLIC) == 0)
+            return true;
+        if (strcmp(item->setting_key, BCFG_KEY_AUDIT) == 0)
+            return cx->can_audit;
+    }
+    const bof_bbs_setting_t *s = bcfg_item_setting(item);
+    if (!s)
+        return cx->can_mod;
+    if ((s->flags & BOF_SETTING_ALSO_MODERATE) && cx->can_mod)
+        return true;
+    return bcfg_has_ability(cx, s->ability);
+}
 
 static const char *
 bcfg_getter(const bconfig_ctx_t *cx, const BConfigItem *item, char *buf, size_t sz)
 {
     (item->getter ? item->getter : bcfg_get_flag)(cx, item, buf, sz);
-    if (!cx->readonly && item->perm != PERM_BM) {
+    if (!cx->readonly) {
+        const bof_bbs_setting_t *s = bcfg_item_setting(item);
         const char *note = NULL;
-        if (item->perm == PERM_SYSOP)
-            note = " (限站長)";
-        else if (item->perm == PERM_SYSGROUPOP)
-            note = " (限群組長/站長)";
-        else if (item->perm == (int)PERM_POLICEOP)
-            note = " (限警察/群組長/站長)";
-        else if (item->perm == (int)PERM_POSTLIMIT)
-            note = " (限總管/群組長)";
+        if (s && s->role && strcmp(s->role, "moderator") != 0) {
+            if (strcmp(s->role, "sysop") == 0)
+                note = " (限站長)";
+            else if (strcmp(s->role, "police") == 0)
+                note = " (限警察/群組長/站長)";
+            else if (strcmp(s->role, "group_lead") == 0) {
+                note = (item->setting_key &&
+                        strncmp(item->setting_key, "bbs_post_limit_", 15) == 0) ?
+                    " (限總管/群組長)" : " (限群組長/站長)";
+            }
+        }
         if (note)
             strlcat(buf, note, sz);
     }
@@ -804,11 +849,9 @@ bcfg_set_fastrecmd(cmd_ctx_t *ctx)
 {
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
     boardheader_t *bp = cx->bp;
-    bp->brdattr &= ~BRD_NO_COMMENTS;
-    bp->brdattr ^= BRD_NO_FAST_COMMENT;
-    cx->touched = 1;
+    int pause = 0;
     ctx->reload = true;
-    if (bp->brdattr & BRD_NO_FAST_COMMENT) {
+    if (!(bp->brdattr & BRD_NO_FAST_COMMENT)) {
         char buf[8] = "";
         if (bp->fastcomment_pause > 0)
             sprintf(buf, "%d", bp->fastcomment_pause);
@@ -816,14 +859,15 @@ bcfg_set_fastrecmd(cmd_ctx_t *ctx)
                     "請輸入連推時間限制(單位: 秒) [5~240]: ",
                     buf, 4, NUMECHO, buf);
         if (buf[0] >= '0' && buf[0] <= '9')
-            bp->fastcomment_pause = atoi(buf);
-        if (bp->fastcomment_pause < 5 || bp->fastcomment_pause > 240) {
+            pause = atoi(buf);
+        if (pause < 5 || pause > 240) {
             if (buf[0])
                 vmsg("輸入時間無效，請使用 5~240 之間的數字。");
-            bp->fastcomment_pause = 0;
-            bp->brdattr &= ~BRD_NO_FAST_COMMENT;
+            return 0;
         }
     }
+    bof_bbs_edit_settings_t req = { .fast_comment_pause = &pause };
+    bcfg_edit(ctx, &req);
     return 0;
 }
 #endif
@@ -836,21 +880,20 @@ bcfg_set_commentshowip(cmd_ctx_t *ctx)
     boardheader_t *bp = cx->bp;
     ctx->reload = true;
 #if IS_ENABLED(CONFIG_RATING)
-    bp->brdattr ^= BRD_COMMENT_SHOWIP;
-    cx->touched = 1;
+    return bcfg_set_flag(ctx);
 #else
     char ans[2];
+    bool was_on = (bp->brdattr & BRD_COMMENT_SHOWIP) != 0;
     move(b_lines - 2, 0); clrtobot();
-    if (getdata(b_lines - 1, 0, (bp->brdattr & BRD_COMMENT_SHOWIP) ?
+    if (getdata(b_lines - 1, 0, was_on ?
             ANSI_COLOR(1;32) " --- 確定要停止記錄" COMMENT_STR " IP 嗎?" ANSI_RESET " [y/N]: " :
             ANSI_COLOR(1;31) " +++ 確定要記錄" COMMENT_STR " IP 嗎?" ANSI_RESET " [y/N]: ",
             ans, sizeof(ans), LCECHO) < 1 || ans[0] != 'y')
         return 0;
-    bp->brdattr ^= BRD_COMMENT_SHOWIP;
-    cx->touched = 1;
-    vmsg((bp->brdattr & BRD_COMMENT_SHOWIP) ? " 注意: 開始記錄" COMMENT_STR "IP" : " 注意: 已停止記錄" COMMENT_STR "IP");
-#endif
+    if (bcfg_set_flag(ctx) == 0)
+        vmsg(!was_on ? " 注意: 開始記錄" COMMENT_STR "IP" : " 注意: 已停止記錄" COMMENT_STR "IP");
     return 0;
+#endif
 }
 #endif
 
@@ -858,11 +901,7 @@ bcfg_set_commentshowip(cmd_ctx_t *ctx)
 static int
 bcfg_set_alignedcmt(cmd_ctx_t *ctx)
 {
-    bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
-    cx->bp->brdattr ^= BRD_ALIGNEDCMT;
-    cx->touched = 1;
-    ctx->reload = true;
-    return 0;
+    return bcfg_set_flag(ctx);
 }
 #endif
 
@@ -870,11 +909,7 @@ bcfg_set_alignedcmt(cmd_ctx_t *ctx)
 static int
 bcfg_set_mask_content(cmd_ctx_t *ctx)
 {
-    bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
-    cx->bp->brdattr ^= BRD_BM_MASK_CONTENT;
-    cx->touched = 1;
-    ctx->reload = true;
-    return 0;
+    return bcfg_set_flag(ctx);
 }
 #endif
 
@@ -882,11 +917,7 @@ bcfg_set_mask_content(cmd_ctx_t *ctx)
 static int
 bcfg_set_cplog(cmd_ctx_t *ctx)
 {
-    bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
-    cx->bp->brdattr ^= BRD_CPLOG;
-    cx->touched = 1;
-    ctx->reload = true;
-    return 0;
+    return bcfg_set_flag(ctx);
 }
 #endif
 
@@ -895,7 +926,6 @@ bcfg_set_cooldown(cmd_ctx_t *ctx)
 {
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
     char ans[MODLOG_REASON_LEN], yn[3];
-    // What bconfig_cmd_select() will record, from bconfig_items[].
     const char *on = "已設為冷靜模式", *off = "未設定";
     bool is_on = (cx->bp->brdattr & BRD_COOLDOWN) != 0;
     ctx->reload = true;
@@ -913,11 +943,13 @@ bcfg_set_cooldown(cmd_ctx_t *ctx)
             yn, sizeof(yn), LCECHO);
     if (yn[0] != 'y')
         return 0;
-    cx->bp->brdattr ^= BRD_COOLDOWN;
-    strlcpy(cx->reason, ans, sizeof(cx->reason));
-    cx->police = true;
-    post_policelog(cx->bp->brdname, NULL, "冷靜", ans, (cx->bp->brdattr & BRD_COOLDOWN));
-    cx->touched = 1;
+    bof_bbs_edit_settings_t req = {
+        .bbs_attr_on = is_on ? 0 : BRD_COOLDOWN,
+        .bbs_attr_off = is_on ? BRD_COOLDOWN : 0,
+        .cooldown_reason = ans,
+    };
+    if (bcfg_edit(ctx, &req) == 0)
+        post_policelog(cx->bp->brdname, NULL, "冷靜", ans, !is_on);
     return 0;
 }
 
@@ -949,10 +981,9 @@ bcfg_set_post_logins(cmd_ctx_t *ctx)
         vmsg("輸入數值無效，請使用 0~2550 之間的數字。");
         return 0;
     }
-    bp->post_limit_logins = (uint8_t)(temp / 10);
-    cx->touched = 1;
-    bconfig_commit(cx);
-    vmsg("已更新發文登入次數限制。");
+    bof_bbs_edit_settings_t req = { .post_limit_logins = &temp };
+    if (bcfg_edit(ctx, &req) == 0)
+        vmsg("已更新發文登入次數限制。");
     return 0;
 }
 
@@ -975,10 +1006,9 @@ bcfg_set_post_badpost(cmd_ctx_t *ctx)
         vmsg("輸入數值無效，請使用 0~255 之間的數字。");
         return 0;
     }
-    bp->post_limit_badpost = (temp == 255) ? 0 : (uint8_t)(255 - temp);
-    cx->touched = 1;
-    bconfig_commit(cx);
-    vmsg("已更新發文退文篇數限制。");
+    bof_bbs_edit_settings_t req = { .post_limit_badpost = &temp };
+    if (bcfg_edit(ctx, &req) == 0)
+        vmsg("已更新發文退文篇數限制。");
     return 0;
 }
 
@@ -1130,8 +1160,6 @@ bcfg_set_notes_edit(cmd_ctx_t *ctx)
     return 0;
 }
 
-#define PERM_MODLOG_AUDIT (PERM_BM | PERM_POLICEOP | PERM_BOARDS | PERM_GROUP_OP)
-
 static const char *
 bcfg_get_modlog(const bconfig_ctx_t *cx, const BConfigItem *item GCC_UNUSED,
                   char *buf, size_t sz)
@@ -1146,12 +1174,11 @@ bcfg_get_modlog(const bconfig_ctx_t *cx, const BConfigItem *item GCC_UNUSED,
 }
 
 static const char *
-bcfg_get_modlog_audit(const bconfig_ctx_t *cx GCC_UNUSED,
+bcfg_get_modlog_audit(const bconfig_ctx_t *cx,
                          const BConfigItem *item GCC_UNUSED,
                          char *buf, size_t sz)
 {
-    strlcpy(buf, psb_check_perm(PERM_MODLOG_AUDIT) ?
-            "[唯讀檢視]" : "(限管理人員)", sz);
+    strlcpy(buf, cx->can_audit ? "[唯讀檢視]" : "(限管理人員)", sz);
     return buf;
 }
 
@@ -1168,7 +1195,8 @@ bcfg_view_modlog(cmd_ctx_t *ctx)
 static int
 bcfg_view_modlog_audit(cmd_ctx_t *ctx)
 {
-    if (!psb_check_perm(PERM_MODLOG_AUDIT)) {
+    bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
+    if (!cx->can_audit) {
         vmsg("僅供管理人員檢視。");
         return 0;
     }
@@ -1190,55 +1218,55 @@ bcfg_set_modlog(cmd_ctx_t *ctx)
 }
 
 static const BConfigItem bconfig_items[] = {
-    { 'l', "看板管理紀錄(自動公告)", NULL, NULL, 0, PERM_BM, bcfg_get_modlog, bcfg_set_modlog, NULL, bcfg_view_modlog },
-    { 'b', NULL, NULL, NULL, 0, PERM_BM, bcfg_get_title, bcfg_set_title,
+    { 'l', "看板管理紀錄(自動公告)", NULL, NULL, 0, NULL, bcfg_get_modlog, bcfg_set_modlog, NULL, bcfg_view_modlog },
+    { 'b', NULL, NULL, NULL, 0, "title", bcfg_get_title, bcfg_set_title,
       .bof_desc = bof_str_set_title },
-    { 0, NULL, NULL, NULL, BRD_HIDE, PERM_BM, NULL, bcfg_set_hide },
-    { 'g', NULL, NULL, NULL, BRD_BMCOUNT, PERM_BM, NULL, bcfg_set_flag },
-    { 'e', NULL, NULL, NULL, BRD_RESTRICTEDPOST, PERM_SYSOP, NULL, bcfg_set_flag },
-    { 'y', NULL, NULL, NULL, BRD_NOREPLY, PERM_SYSGROUPOP, NULL, bcfg_set_flag },
-    { 'd', NULL, NULL, NULL, BRD_NOSELFDELPOST, PERM_SELFDEL, NULL, bcfg_set_flag },
+    { 0, NULL, NULL, NULL, BRD_HIDE, NULL, NULL, bcfg_set_hide },
+    { 'g', NULL, NULL, NULL, BRD_BMCOUNT, NULL, NULL, bcfg_set_flag },
+    { 'e', NULL, NULL, NULL, BRD_RESTRICTEDPOST, NULL, NULL, bcfg_set_flag },
+    { 'y', NULL, NULL, NULL, BRD_NOREPLY, NULL, NULL, bcfg_set_flag },
+    { 'd', NULL, NULL, NULL, BRD_NOSELFDELPOST, NULL, NULL, bcfg_set_flag },
 #if IS_ENABLED(CONFIG_NEST)
-    { 'r', NULL, NULL, NULL, BRD_NO_COMMENTS, PERM_BM, NULL, bcfg_set_flag },
-    { 'u', NULL, NULL, NULL, BRD_COMMENT_READONLY, PERM_BM, NULL, bcfg_set_flag },
-    { 'z', NULL, NULL, NULL, BRD_SCORE, PERM_BM, NULL, bcfg_set_flag },
-    { 's', NULL, NULL, NULL, BRD_NO_DOWNVOTE, PERM_BM, bcfg_get_no_downvote, bcfg_set_no_downvote },
+    { 'r', NULL, NULL, NULL, BRD_NO_COMMENTS, NULL, NULL, bcfg_set_flag },
+    { 'u', NULL, NULL, NULL, BRD_COMMENT_READONLY, NULL, NULL, bcfg_set_flag },
+    { 'z', NULL, NULL, NULL, BRD_SCORE, NULL, NULL, bcfg_set_flag },
+    { 's', NULL, NULL, NULL, BRD_NO_DOWNVOTE, NULL, bcfg_get_no_downvote, bcfg_set_no_downvote },
 #else
-    { 'r', NULL, NULL, NULL, BRD_NO_COMMENTS, PERM_BM, NULL, bcfg_set_flag },
+    { 'r', NULL, NULL, NULL, BRD_NO_COMMENTS, NULL, NULL, bcfg_set_flag },
 #if IS_ENABLED(CONFIG_COMMENT_EDIT)
-    { 'u', NULL, NULL, NULL, BRD_COMMENT_READONLY, PERM_BM, NULL, bcfg_set_flag },
+    { 'u', NULL, NULL, NULL, BRD_COMMENT_READONLY, NULL, NULL, bcfg_set_flag },
 #endif
-    { 's', NULL, NULL, NULL, BRD_NO_DOWNVOTE, PERM_BM, bcfg_get_no_downvote, bcfg_set_no_downvote },
-    { 'f', "快速連推文章", NULL, NULL, 0, PERM_BM, bcfg_get_fastrecmd, bcfg_set_fastrecmd },
-    { 'i', "推文時記錄來源 IP", ANSI_COLOR(1) "自動記錄" ANSI_RESET, "不會記錄", BRD_COMMENT_SHOWIP, PERM_BM, NULL, bcfg_set_commentshowip },
-    { 'a', "推文開頭自動對齊", ANSI_COLOR(1) "對齊" ANSI_RESET, "不用對齊", BRD_ALIGNEDCMT, PERM_BM, NULL, bcfg_set_alignedcmt },
+    { 's', NULL, NULL, NULL, BRD_NO_DOWNVOTE, NULL, bcfg_get_no_downvote, bcfg_set_no_downvote },
+    { 'f', "快速連推文章", NULL, NULL, 0, "bbs_fast_comment_pause", bcfg_get_fastrecmd, bcfg_set_fastrecmd },
+    { 'i', "推文時記錄來源 IP", ANSI_COLOR(1) "自動記錄" ANSI_RESET, "不會記錄", BRD_COMMENT_SHOWIP, NULL, NULL, bcfg_set_commentshowip },
+    { 'a', "推文開頭自動對齊", ANSI_COLOR(1) "對齊" ANSI_RESET, "不用對齊", BRD_ALIGNEDCMT, NULL, NULL, bcfg_set_alignedcmt },
 #endif
 #if !IS_ENABLED(CONFIG_COMMENT_EDIT)
-    { 'k', "板主刪除部份違規文字", ANSI_COLOR(1) "可" ANSI_RESET, "無法", BRD_BM_MASK_CONTENT, PERM_SYSGROUPOP, NULL, bcfg_set_mask_content },
+    { 'k', "板主刪除部份違規文字", ANSI_COLOR(1) "可" ANSI_RESET, "無法", BRD_BM_MASK_CONTENT, NULL, NULL, bcfg_set_mask_content },
 #endif
 #if !BOF_FILES_ARE_CACHE  // nest.svc keeps every crosspost
-    { 'x', "轉錄文章自動記錄", ANSI_COLOR(1) "會 (需發文權限)" ANSI_RESET, "不會", BRD_CPLOG, PERM_BM, NULL, bcfg_set_cplog },
+    { 'x', "轉錄文章自動記錄", ANSI_COLOR(1) "會 (需發文權限)" ANSI_RESET, "不會", BRD_CPLOG, NULL, NULL, bcfg_set_cplog },
 #endif
-    { 'j', "冷靜模式", ANSI_COLOR(1;31) "已設為冷靜模式" ANSI_RESET, "未設定", BRD_COOLDOWN, PERM_POLICEOP, NULL, bcfg_set_cooldown },
-    { 0, NULL, NULL, NULL, BRD_OVER18, PERM_BM, NULL, bcfg_set_over18 },
-    { 0,   "[發文條件] 登入次數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_logins, bcfg_set_post_logins },
-    { 0,   "[發文條件] 退文篇數", NULL, NULL, 0, PERM_POSTLIMIT, bcfg_get_post_badpost, bcfg_set_post_badpost },
-    { 0,   "個人發文" COMMENT_STR "權限", NULL, NULL, 0, 0, bcfg_get_post_perm, bcfg_show_post_perm },
-    { 0,   NULL, NULL, NULL, 0, PERM_BM, bcfg_get_petition_limits, bcfg_set_petition_limits,
+    { 'j', "冷靜模式", ANSI_COLOR(1;31) "已設為冷靜模式" ANSI_RESET, "未設定", BRD_COOLDOWN, NULL, NULL, bcfg_set_cooldown },
+    { 0, NULL, NULL, NULL, BRD_OVER18, NULL, NULL, bcfg_set_over18 },
+    { 0,   "[發文條件] 登入次數", NULL, NULL, 0, "bbs_post_limit_logins", bcfg_get_post_logins, bcfg_set_post_logins },
+    { 0,   "[發文條件] 退文篇數", NULL, NULL, 0, "bbs_post_limit_badpost", bcfg_get_post_badpost, bcfg_set_post_badpost },
+    { 0,   "個人發文" COMMENT_STR "權限", NULL, NULL, 0, BCFG_KEY_PUBLIC, bcfg_get_post_perm, bcfg_show_post_perm },
+    { 0,   NULL, NULL, NULL, 0, "bbs_petition_limit_logins", bcfg_get_petition_limits, bcfg_set_petition_limits,
       .bof_desc = bof_str_set_petition_limits },
     // Changes are put in the modlog by edit_muted_list_for_board().
-    { 'w', "[名單] 設定禁言名單(水桶)", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_muted },
-    { 'v', "[名單] 可見會員名單", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_visible, FN_VISABLE },
-    { 'o', "[名單] 投票限制名單", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_poll_voters, FN_POLL_VOTERS },
+    { 'w', "[名單] 設定禁言名單(水桶)", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_muted },
+    { 'v', "[名單] 可見會員名單", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_visible, FN_VISABLE },
+    { 'o', "[名單] 投票限制名單", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_poll_voters, FN_POLL_VOTERS },
     // Changes are put in the modlog by poll_maintain().
-    { 'm', "[管理] 舉辦與管理投票", NULL, NULL, 0, PERM_BM, bcfg_get_enter_entry, bcfg_set_poll_maintain },
+    { 'm', "[管理] 舉辦與管理投票", NULL, NULL, 0, NULL, bcfg_get_enter_entry, bcfg_set_poll_maintain },
 #if IS_ENABLED(CONFIG_REPORT_CONTENT)
-    { 't', "[管理] 處理檢舉", NULL, NULL, 0, PERM_BM, bcfg_get_reports, bcfg_set_reports, NULL, bcfg_set_reports },
+    { 't', "[管理] 處理檢舉", NULL, NULL, 0, NULL, bcfg_get_reports, bcfg_set_reports, NULL, bcfg_set_reports },
 #endif
-    { 'c', "[管理] 文章類別設定", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_posttype, FN_POSTTYPE },
-    { 'n', "[管理] 發文注意事項", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_postnote, FN_POST_NOTE },
-    { 'p', "[管理] 進板畫面(看板說明)", NULL, NULL, 0, PERM_BM, bcfg_get_edit_entry, bcfg_set_notes_edit, "notes" },
-    { 0,   "[紀錄] 看板管理稽核紀錄", NULL, NULL, 0, PERM_MODLOG_AUDIT, bcfg_get_modlog_audit, bcfg_view_modlog_audit, NULL, bcfg_view_modlog_audit },
+    { 'c', "[管理] 文章類別設定", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_posttype, FN_POSTTYPE },
+    { 'n', "[管理] 發文注意事項", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_postnote, FN_POST_NOTE },
+    { 'p', "[管理] 進板畫面(看板說明)", NULL, NULL, 0, NULL, bcfg_get_edit_entry, bcfg_set_notes_edit, "notes" },
+    { 0,   "[紀錄] 看板管理稽核紀錄", NULL, NULL, 0, BCFG_KEY_AUDIT, bcfg_get_modlog_audit, bcfg_view_modlog_audit, NULL, bcfg_view_modlog_audit },
 };
 
 static uint32_t
@@ -1282,26 +1310,7 @@ static void
 bconfig_commit(bconfig_ctx_t *cx)
 {
     assert(0 <= currbid - 1 && currbid - 1 < MAX_BOARD);
-    if (!cx->touched) {
-        // Others (e.g. the polls) may have changed the board meanwhile.
-        get_boardheader(cx->bp, currbid);
-        return;
-    }
-    // Of the board as it is now, change only what is set here; the rest is
-    // set by bcfg_edit().
-    const uint32_t mine = BRD_COOLDOWN | BRD_NO_FAST_COMMENT |
-        BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT | BRD_BM_MASK_CONTENT |
-        BRD_CPLOG | (IS_ENABLED(CONFIG_RATING) ? 0 : BRD_NO_COMMENTS);
-    boardheader_t cur;
-    if (get_boardheader(&cur, currbid) > 0) {
-        cur.brdattr = (cur.brdattr & ~mine) | (cx->bp->brdattr & mine);
-        cur.fastcomment_pause = cx->bp->fastcomment_pause;
-        cur.post_limit_logins = cx->bp->post_limit_logins;
-        cur.post_limit_badpost = cx->bp->post_limit_badpost;
-        *cx->bp = cur;
-    }
-    save_board_header(currbid, cx->bp);
-    log_usies("SetBoard", cx->bp->brdname);
+    get_boardheader(cx->bp, currbid);
     cx->touched = 0;
 }
 
@@ -1310,8 +1319,11 @@ bconfig_cmd_select(cmd_ctx_t *ctx) {
     assert(ctx->curr >= 0 && ctx->curr < (int)ARRAY_SIZE(bconfig_items));
     const BConfigItem *item = &bconfig_items[ctx->curr];
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
-    if (((item->perm & PERM_BM) && !moderator_mode_holds()) ||
-        !psb_check_perm(item->perm)) {
+    const bof_bbs_setting_t *s = bcfg_item_setting(item);
+    bool is_mod_item = (!item->setting_key || item->setting_key[0] != '_') &&
+        (!s || s->ability == BOF_CAN_MODERATE_COMMUNITY);
+    if ((is_mod_item && !moderator_mode_holds()) ||
+        !bcfg_can_edit_item(cx, item)) {
         vmsg("您沒有修改此項設定的權限");
         return 0;
     }
@@ -1445,6 +1457,8 @@ static int
 bconfig_cmd_toggle_edit(cmd_ctx_t *ctx) {
     bconfig_ctx_t *cx = (bconfig_ctx_t *)ctx->priv;
     PSB_CTX *psb = cx->psb;
+    if (!cx->can_edit)
+        return 0;
     cx->readonly = !cx->readonly;
     if (cx->readonly) {
         psb->cmds = bconfig_readonly_cmds;
@@ -1459,7 +1473,7 @@ bconfig_cmd_toggle_edit(cmd_ctx_t *ctx) {
 }
 
 static const cmd_t bconfig_readonly_cmds[] = {
-    { Ctrl('P'), "開啟編輯", "開啟看板設定修改與管理模式", bconfig_cmd_toggle_edit, PERM_BM | PERM_POLICEOP, CMD_PRIO_MAX },
+    { Ctrl('P'), "開啟編輯", "開啟看板設定修改與管理模式", bconfig_cmd_toggle_edit, 0, CMD_PRIO_MAX },
     { 'l', "管理紀錄", "閱讀看板管理紀錄", bconfig_cmd_view_modlog, 0, CMD_PRIO_HIGH },
     { KEY_ENTER, NULL, "閱讀選取的公告或記錄", bconfig_cmd_view, 0, CMD_PRIO_NONE, true },
     { KEY_RIGHT, NULL, NULL, bconfig_cmd_view, 0, CMD_PRIO_NONE, true },
@@ -1477,9 +1491,9 @@ static const cmd_t bconfig_edit_cmds[] = {
     { 'o', NULL, "編輯投票限制名單", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'b', NULL, "修改看板標題(敘述)", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'g', NULL, "切換隱板是否進入十大排行榜", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'e', NULL, "切換非看板會員發文限制", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'y', NULL, "切換是否開放回應文章", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'd', NULL, "切換是否開放自刪文章", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
+    { 'e', NULL, "切換非看板會員發文限制", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
+    { 'y', NULL, "切換是否開放回應文章", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
+    { 'd', NULL, "切換是否開放自刪文章", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
 #if IS_ENABLED(CONFIG_RATING)
     { 'z', NULL, "切換是否開放評分", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #endif
@@ -1496,10 +1510,10 @@ static const cmd_t bconfig_edit_cmds[] = {
     { 'a', NULL, "切換推文開頭是否自動對齊", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
 #endif
 #if !IS_ENABLED(CONFIG_COMMENT_EDIT)
-    { 'k', NULL, "切換板主刪除部份違規文字", bconfig_cmd_hotkey, PERM_SYSGROUPOP, CMD_PRIO_NONE, true },
+    { 'k', NULL, "切換板主刪除部份違規文字", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
 #endif
-    { 'x', NULL, "切換轉錄文章是否自動記錄", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
-    { 'j', NULL, "切換冷靜模式", bconfig_cmd_hotkey, PERM_BM | PERM_POLICEOP, CMD_PRIO_NONE, true },
+    { 'x', NULL, "切換轉錄文章是否自動記錄", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
+    { 'j', NULL, "切換冷靜模式", bconfig_cmd_hotkey, 0, CMD_PRIO_NONE, true },
     { 'p', NULL, "編輯進板畫面(看板說明)", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'n', NULL, "編輯發文注意事項", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NONE, true },
     { 'l', "管理紀錄", "編輯管理紀錄", bconfig_cmd_hotkey, PERM_BM, CMD_PRIO_NORM, true },
@@ -1545,7 +1559,7 @@ bconfig_header(PSB_CTX *ctx) {
         if (CBRD_IS_BM())
             strlcat(perms, " 板主", sizeof(perms));
 
-        if (HasUserPerm(PERM_POLICEOP))
+        if (cx->can_slowmode && HasUserPerm(PERM_POLICE))
             strlcat(perms, " 警察", sizeof(perms));
 
         snprintf(mode_buf, sizeof(mode_buf), "[管理權限:%s]", perms[0] ? perms : " 無");
@@ -1584,7 +1598,7 @@ bconfig_renderer(int i, PSB_CTX *ctx) {
     }
     int pad0 = w0 - stream_width(bcfg_desc(item));
     char key = 0;
-    if (!cx->readonly && psb_check_perm(item->perm)) {
+    if (!cx->readonly && bcfg_can_edit_item(cx, item)) {
         key = item->hotkey;
     }
     char key_buf[32];
@@ -1605,14 +1619,33 @@ b_config(void)
     if (get_boardheader(&bh, currbid) <= 0)
         return FULLUPDATE;
     boardheader_t *bp = &bh;
-    bool can_edit = psb_check_perm(PERM_BM | PERM_POLICEOP);
 
     bconfig_ctx_t cx = {
         .bp = bp,
         .touched = 0,
         .readonly = true,
-        .can_edit = can_edit,
     };
+    const bof_ability_t want[] = {
+        BOF_CAN_MODERATE_COMMUNITY,
+        BOF_CAN_MANAGE_COMMUNITY_SETTINGS,
+        BOF_CAN_SET_COMMUNITY_SLOW_MODE,
+        BOF_CAN_ADMINISTER_COMMUNITY,
+        BOF_CAN_EDIT_COMMUNITY,
+    };
+    bof_error_t errs[ARRAY_SIZE(want)];
+    const bof_community_t bc = { .bbs_board_id = currbid };
+    const bof_target_t target = { .community = &bc };
+    if (bofsvc_check_abilities(cuser.userid, want, ARRAY_SIZE(want),
+                               &target, errs, NULL) == 0) {
+        cx.can_mod = errs[0] == BOF_OK;
+        cx.can_manage = errs[1] == BOF_OK;
+        cx.can_slowmode = errs[2] == BOF_OK;
+        cx.can_admin = errs[3] == BOF_OK;
+        cx.can_audit = errs[4] == BOF_OK || cx.can_slowmode;
+    }
+    bool can_edit = cx.can_mod || cx.can_manage || cx.can_slowmode ||
+        cx.can_admin;
+    cx.can_edit = can_edit;
 
     PSB_CTX ctx = {
         .cmd = {

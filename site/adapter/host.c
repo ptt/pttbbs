@@ -13,6 +13,7 @@
 #include "cleanup.h"
 #include "site_files.h"
 #include "site_policy.h"
+#include "site_settings.h"
 #include <inttypes.h>
 
 extern SHM_t *SHM;
@@ -475,6 +476,63 @@ append_log(bof_log_t log, const char *community, const char *text,
     }
 }
 
+static const struct {
+    uint32_t attr;
+    const char *label, *on, *off;
+} site_setting_labels[] = {
+    { BRD_HIDE, bof_str_set_hidden, bof_str_hidden, bof_str_open_to_all },
+    { BRD_BMCOUNT, bof_str_set_hot_when_hidden, bof_str_may, bof_str_may_not },
+    { BRD_RESTRICTEDPOST, bof_str_set_post_by_others, bof_str_off, bof_str_on },
+    { BRD_NOREPLY, bof_str_set_reply, bof_str_off, bof_str_on },
+    { BRD_NOSELFDELPOST, bof_str_set_self_delete, bof_str_off, bof_str_on },
+    { BRD_NO_COMMENTS, bof_str_set_comments, bof_str_off, bof_str_on },
+    { BRD_COMMENT_READONLY, bof_str_set_comment_edit, bof_str_off, bof_str_on },
+    IF_ENABLED(CONFIG_NEST,
+    { BRD_SCORE, bof_str_set_rating, bof_str_on, bof_str_off },)
+    { BRD_NO_DOWNVOTE, bof_str_set_downvote, bof_str_off, bof_str_on },
+    { BRD_OVER18, bof_str_set_minors, bof_str_forbidden, bof_str_allowed },
+    { BRD_COMMENT_SHOWIP, bof_str_set_comment_show_ip, bof_str_record_on,
+      bof_str_record_off },
+    { BRD_ALIGNEDCMT, bof_str_set_aligned_comment, bof_str_aligned,
+      bof_str_unaligned },
+    { BRD_BM_MASK_CONTENT, bof_str_set_bm_mask_content, bof_str_can,
+      bof_str_cannot },
+    { BRD_CPLOG, bof_str_set_cplog, bof_str_will, bof_str_will_not },
+    { BRD_COOLDOWN, bof_str_set_cooldown, bof_str_cooldown_on,
+      bof_str_cooldown_off },
+    { BRD_NO_FAST_COMMENT, bof_str_set_fast_comment, NULL, NULL },
+};
+
+static bof_bbs_setting_t site_settings[] = {
+#define X(key, attr, ab, flags, role, web) \
+    { key, attr, NULL, NULL, NULL, BOF_CAN_##ab, flags, role },
+    SITE_COMMUNITY_SETTINGS(X)
+#undef X
+};
+
+static const bof_bbs_setting_t *
+site_bbs_settings(size_t *count)
+{
+    static int inited;
+    if (!inited) {
+        for (size_t i = 0; i < ARRAY_SIZE(site_settings); i++) {
+            if (!site_settings[i].bbs_attr)
+                continue;
+            for (size_t j = 0; j < ARRAY_SIZE(site_setting_labels); j++) {
+                if (site_setting_labels[j].attr == site_settings[i].bbs_attr) {
+                    site_settings[i].label = site_setting_labels[j].label;
+                    site_settings[i].on = site_setting_labels[j].on;
+                    site_settings[i].off = site_setting_labels[j].off;
+                    break;
+                }
+            }
+        }
+        inited = 1;
+    }
+    *count = ARRAY_SIZE(site_settings);
+    return site_settings;
+}
+
 // All of them (bof/tests/test_site.c checks it).
 const bof_site_ops_t bof_site_ops = {
     .get_field = get_field,
@@ -496,4 +554,5 @@ const bof_site_ops_t bof_site_ops = {
     .set_perms = site_set_perms,
     .is_open = site_is_open,
     .post_earnings = site_post_earnings,
+    .bbs_settings = site_bbs_settings,
 };

@@ -115,6 +115,7 @@ func (b Board) PetitionLimitLogins() uint8  { return b.rec[offPetitionLogins] }
 func (b Board) PetitionLimitBadpost() uint8 { return b.rec[offPetitionBadpost] }
 func (b Board) PostLimitLogins() uint8      { return b.rec[offPostLogins] }
 func (b Board) PostLimitBadpost() uint8     { return b.rec[offPostBadpost] }
+func (b Board) FastCommentPause() uint8     { return b.rec[offFastCommentPause] }
 
 // Moderators gives the person IDs of the moderators and how many there are.
 // One whose account is not known still counts, as 0.

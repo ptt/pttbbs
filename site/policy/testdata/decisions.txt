@@ -28,3 +28,6 @@ bbs_vote_poll 1b026a3c5d76ddaf bbs_not_allowed/muted=15510 bbs_not_allowed/not_v
 bbs_sign_petition 3dab25a204210a0a banned_from_community/muted=18522 bbs_not_allowed/level=12654 bbs_not_allowed/not_verified=41292 bbs_not_allowed/read_only=23040 bbs_not_allowed/restricted=4160 bbs_not_allowed/role=50465 bbs_not_allowed/too_few_logins=11068 bbs_not_allowed/too_many_badposts=1223 bbs_not_allowed/unpaid_ticket=4845 couldnt_find_community/no_community=4608 ok/none=63041 unknown/muted=18522
 bbs_remove_petition 21202e7a5af22245 not_an_admin/role=121440 ok/none=132000
 bbs_register_by_email 3cca24968e6de0a5 bbs_not_allowed/role=137280 ok/none=116160
+manage_community_settings 0133b92a6b271ed1 not_an_admin/role=116418 ok/none=137022
+set_community_slow_mode ed4c77ff5af6feb5 not_an_admin/role=115260 ok/none=138180
+administer_community 32b02360d92dd5cd not_an_admin/role=209880 ok/none=43560

@@ -89,6 +89,11 @@ type Community struct {
 	RestrictedPost       bool
 	NoReply              bool
 	NoSelfDel            bool
+	FastCommentPause     int
+	CommentShowIP        bool
+	AlignedComment       bool
+	Cplog                bool
+	BmMaskContent        bool
 	Petition             bool
 	Moderators           []string
 }
@@ -154,6 +159,30 @@ func (s *Reader) PolicyBoard(bid int) (policy.Board, bool) {
 		return policy.Board{}, false
 	}
 	return policy.FullBoardOf(b), true
+}
+
+func (s *Reader) PolicyBoardByName(name string) (policy.Board, bool) {
+	b, ok := s.shm.FindBoard(name)
+	if !ok {
+		return policy.Board{}, false
+	}
+	return policy.FullBoardOf(b), true
+}
+
+// CommunitySettingPermissions returns per-field editability for user on board.
+func (s *Reader) CommunitySettingPermissions(user, board string) (map[string]policy.SettingPermission, bool) {
+	if user == "" {
+		return nil, false
+	}
+	p, err := s.PolicyPerson(user)
+	if err != nil {
+		return nil, false
+	}
+	pb, ok := s.PolicyBoardByName(board)
+	if !ok {
+		return nil, false
+	}
+	return policy.CommunitySettingPermissions(s, &p, &pb), true
 }
 
 // Moderates tells whether the account user is listed as a moderator.
@@ -240,6 +269,10 @@ func limitBadpost(v uint8) int {
 func (s *Reader) community(p *policy.Person, b shm.Board, pb *policy.Board) Community {
 	is := func(attr uint32) bool { return pb.Attr&attr != 0 }
 	posts, last := s.shm.Posts(b.BID)
+	fastPause := 0
+	if is(siteconst.BRD_NO_FAST_COMMENT) {
+		fastPause = int(b.FastCommentPause())
+	}
 	return Community{
 		BoardID:              b.BID,
 		GroupID:              b.GID(),
@@ -266,6 +299,11 @@ func (s *Reader) community(p *policy.Person, b shm.Board, pb *policy.Board) Comm
 		RestrictedPost:       is(siteconst.BRD_RESTRICTEDPOST),
 		NoReply:              is(siteconst.BRD_NOREPLY),
 		NoSelfDel:            is(siteconst.BRD_NOSELFDELPOST),
+		FastCommentPause:     fastPause,
+		CommentShowIP:        is(siteconst.BRD_COMMENT_SHOWIP),
+		AlignedComment:       is(siteconst.BRD_ALIGNEDCMT),
+		Cplog:                is(siteconst.BRD_CPLOG),
+		BmMaskContent:        is(siteconst.BRD_BM_MASK_CONTENT),
 		Petition:             is(siteconst.BRD_PETITION),
 		Moderators:           s.moderators(pb),
 	}

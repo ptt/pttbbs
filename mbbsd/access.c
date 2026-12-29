@@ -70,12 +70,13 @@ user_can_now(bof_ability_t ability, int bid, const fileheader_t *fhdr)
 bool
 user_may(bof_ability_t ability)
 {
-    static uint32_t level, may;
+    static uint32_t level;
+    static uint64_t may;
     static bool known;
     bof_ability_t all[BOF_NUM_ABILITIES - 1];
     bof_error_t errs[BOF_NUM_ABILITIES - 1];
 
-    _Static_assert(BOF_NUM_ABILITIES <= 32, "may");
+    _Static_assert(BOF_NUM_ABILITIES <= 64, "may");
     if (!known || level != cuser.userlevel) {
         known = false;
         if (!may_ask())
@@ -88,7 +89,7 @@ user_may(bof_ability_t ability)
             return false;
         may = 0;
         for (int i = 0; i < (int)ARRAY_SIZE(all); i++)
-            may |= (uint32_t)(errs[i] == BOF_OK) << all[i];
+            may |= (uint64_t)(errs[i] == BOF_OK) << all[i];
         known = true;
     }
     return may >> ability & 1;

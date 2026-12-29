@@ -23,6 +23,7 @@ type Rules interface {
 	policy.Source
 	PolicyPerson(name string) (policy.Person, error)
 	PolicyBoard(bid int) (policy.Board, bool)
+	PolicyBoardByName(name string) (policy.Board, bool)
 	Moderates(board, user string) bool
 }
 

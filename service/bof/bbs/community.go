@@ -9,7 +9,12 @@ package bbs
 */
 import "C"
 
-import "bof/service/bof/flow"
+import (
+	"bof-site/policy"
+	"bof-site/siteconst"
+	"bof/service/bof/flow"
+	"bof/siteapi"
+)
 
 // asked is a setting: -1 to leave it as it is.
 func asked(v *bool) C.int {
@@ -29,7 +34,77 @@ func limit(v *int) C.int {
 	return C.int(*v)
 }
 
+// editedSettingKeys returns the setting keys actually requested by e.
+func editedSettingKeys(e flow.CommunityEdit) []string {
+	var keys []string
+	if e.Title != nil {
+		keys = append(keys, "title")
+	}
+	for _, f := range []struct {
+		key string
+		v   *bool
+	}{
+		{"hidden", e.Hidden},
+		{"nsfw", e.NSFW},
+		{"bbs_bmcount", e.Bmcount},
+		{"bbs_comments_enabled", e.Comments},
+		{"bbs_comment_edit_enabled", e.CommentEdit},
+		{"bbs_rating_enabled", e.Rating},
+		{"bbs_downvote_enabled", e.Downvote},
+		{"bbs_bnote", e.Bnote},
+		{"bbs_restricted_post", e.RestrictedPost},
+		{"bbs_no_reply", e.NoReply},
+		{"bbs_no_self_del", e.NoSelfDel},
+		{"bbs_cooldown", e.Cooldown},
+		{"bbs_comment_show_ip", e.CommentShowIP},
+		{"bbs_aligned_comment", e.AlignedComment},
+		{"bbs_cplog", e.Cplog},
+		{"bbs_bm_mask_content", e.BmMaskContent},
+	} {
+		if f.v != nil {
+			keys = append(keys, f.key)
+		}
+	}
+	if e.FastCommentPause != nil {
+		keys = append(keys, "bbs_fast_comment_pause")
+	}
+	if e.PetitionLimitLogins != nil {
+		keys = append(keys, "bbs_petition_limit_logins")
+	}
+	if e.PetitionLimitBadpost != nil {
+		keys = append(keys, "bbs_petition_limit_badpost")
+	}
+	return keys
+}
+
 func (b BBS) EditCommunity(a flow.Actor, board string, e flow.CommunityEdit) error {
+	if b.Rules != nil {
+		p, err := b.Rules.PolicyPerson(a.Name)
+		if err != nil {
+			return err
+		}
+		pb, ok := b.Rules.PolicyBoardByName(board)
+		if !ok {
+			return &flow.Error{Name: string(policy.ErrNoCommunity)}
+		}
+		if v := policy.Ask(b.Rules, &p, siteapi.CanSeeCommunity, policy.Target{Board: &pb}); v.Err == policy.ErrNoCommunity {
+			return &flow.Error{Name: string(v.Err)}
+		}
+		keys := editedSettingKeys(e)
+		if len(keys) == 0 {
+			if v := policy.Ask(b.Rules, &p, siteapi.CanModerateCommunity, policy.Target{Board: &pb}); !v.OK() {
+				return &flow.Error{Name: string(v.Err)}
+			}
+		} else if bad, v := policy.CheckCommunitySettings(b.Rules, &p, &pb, keys); !v.OK() {
+			return &flow.Error{Name: string(v.Err), Message: bad}
+		}
+		if e.Cooldown != nil && (*e.Cooldown != (pb.Attr&siteconst.BRD_COOLDOWN != 0)) {
+			if e.CooldownReason == nil || *e.CooldownReason == "" {
+				return &flow.Error{Name: flow.ErrInvalid.Name, Message: "bbs_cooldown_reason"}
+			}
+		}
+	}
+
 	s := C.shim_settings_t{
 		hidden:                 asked(e.Hidden),
 		nsfw:                   asked(e.NSFW),
@@ -39,15 +114,37 @@ func (b BBS) EditCommunity(a flow.Actor, board string, e flow.CommunityEdit) err
 		rating:                 asked(e.Rating),
 		downvote:               asked(e.Downvote),
 		bnote:                  asked(e.Bnote),
+		restricted_post:        asked(e.RestrictedPost),
+		no_reply:               asked(e.NoReply),
+		no_self_del:            asked(e.NoSelfDel),
+		cooldown:               asked(e.Cooldown),
+		comment_show_ip:        asked(e.CommentShowIP),
+		aligned_comment:        asked(e.AlignedComment),
+		cplog:                  asked(e.Cplog),
+		bm_mask_content:        asked(e.BmMaskContent),
+		fast_comment_pause:     limit(e.FastCommentPause),
 		petition_limit_logins:  limit(e.PetitionLimitLogins),
 		petition_limit_badpost: limit(e.PetitionLimitBadpost),
 	}
 	ss := []string{a.Name, a.From, board}
+	titleIdx, reasonIdx := -1, -1
 	if e.Title != nil {
+		titleIdx = len(ss)
 		ss = append(ss, *e.Title)
 	}
+	if e.CooldownReason != nil {
+		reasonIdx = len(ss)
+		ss = append(ss, *e.CooldownReason)
+	}
 	return b.callAs(a, onBoard(board), func(c []*C.char) C.int {
-		return C.shim_edit_community(c[0], c[1], c[2], append(c, nil)[3], &s)
+		var title, reason *C.char
+		if titleIdx >= 0 {
+			title = c[titleIdx]
+		}
+		if reasonIdx >= 0 {
+			reason = c[reasonIdx]
+		}
+		return C.shim_edit_community(c[0], c[1], c[2], title, reason, &s)
 	}, ss...)
 }
 

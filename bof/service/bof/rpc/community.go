@@ -46,12 +46,25 @@ func init() {
 				Rating:               r.optBool("bbs_rating_enabled"),
 				Downvote:             r.optBool("bbs_downvote_enabled"),
 				Bnote:                r.optBool("bbs_bnote"),
+				RestrictedPost:       r.optBool("bbs_restricted_post"),
+				NoReply:              r.optBool("bbs_no_reply"),
+				NoSelfDel:            r.optBool("bbs_no_self_del"),
+				Cooldown:             r.optBool("bbs_cooldown"),
+				FastCommentPause:     r.optInt("bbs_fast_comment_pause"),
+				CommentShowIP:        r.optBool("bbs_comment_show_ip"),
+				AlignedComment:       r.optBool("bbs_aligned_comment"),
+				Cplog:                r.optBool("bbs_cplog"),
+				BmMaskContent:        r.optBool("bbs_bm_mask_content"),
 				PetitionLimitLogins:  r.optInt("bbs_petition_limit_logins"),
 				PetitionLimitBadpost: r.optInt("bbs_petition_limit_badpost"),
 			}
 			if _, ok := r.Get("title"); ok {
 				t := r.Text("title")
 				e.Title = &t
+			}
+			if _, ok := r.Get("bbs_cooldown_reason"); ok {
+				rs := r.Text("bbs_cooldown_reason")
+				e.CooldownReason = &rs
 			}
 			if r.Err() != nil {
 				return nil, r.Err()
