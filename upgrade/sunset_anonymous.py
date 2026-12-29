@@ -123,49 +123,20 @@ def scan_and_rewrite_nest(bbshome: str, apply: bool):
     if not os.path.isfile(db_path):
         print(f"[nest.db] skipped (not found: {db_path})")
         return 0
-    uri = f"file:{db_path}" if apply else f"file:{db_path}?mode=ro"
-    con = sqlite3.connect(uri, uri=True)
+    # Never mutate meta.sqlite3 directly: Pebble post records and edit history
+    # must be scrubbed together via nest.svc's online upgrade-persons stage.
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         (cnt,) = con.execute(
             "SELECT COUNT(*) FROM posts WHERE (filemode & ?) != 0",
             (FILE_ANONYMOUS,),
         ).fetchone()
-        (empty_name,) = con.execute(
-            "SELECT COUNT(*) FROM posts WHERE (filemode & ?) != 0 AND creator_name = ''",
-            (FILE_ANONYMOUS,),
-        ).fetchone()
-        valid_id_sql = (
-            "LENGTH(creator_name) BETWEEN 2 AND 12"
-            " AND creator_name GLOB '[A-Za-z]*'"
-            " AND creator_name NOT GLOB '*[^A-Za-z0-9]*'"
-        )
-        (dotted,) = con.execute(
-            f"SELECT COUNT(*) FROM posts WHERE (filemode & ?) != 0 AND {valid_id_sql}",
-            (FILE_ANONYMOUS,),
-        ).fetchone()
+        print(f"[nest.db] file_anonymous_in_sqlite={cnt} (read-only)")
         print(
-            f"[nest.db] file_anonymous_to_rewrite={cnt}"
-            f" empty_creator_name={empty_name}"
-            f" valid_id_to_dot={dotted}"
+            "[nest.db] Use nest.ctl online to scrub SQLite, Pebble, and edit history:"
         )
-        if apply and cnt > 0:
-            with con:
-                con.execute(
-                    "UPDATE posts SET creator_name = 'Anonymous.'"
-                    " WHERE (filemode & ?) != 0 AND creator_name = ''",
-                    (FILE_ANONYMOUS,),
-                )
-                con.execute(
-                    f"UPDATE posts SET creator_name = creator_name || '.'"
-                    f" WHERE (filemode & ?) != 0 AND {valid_id_sql}",
-                    (FILE_ANONYMOUS,),
-                )
-                con.execute(
-                    "UPDATE posts SET creator_id = 0, filemode = filemode & ~?"
-                    " WHERE (filemode & ?) != 0",
-                    (FILE_ANONYMOUS, FILE_ANONYMOUS),
-                )
-            print(f"[nest.db] updated {cnt} row(s) (creator_id=0, cleared FILE_ANONYMOUS).")
+        print("  bin/nest.ctl count-persons")
+        print("  bin/nest.ctl upgrade-persons start")
         return cnt
     finally:
         con.close()

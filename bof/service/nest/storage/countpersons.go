@@ -6,11 +6,14 @@ package storage
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/cockroachdb/pebble"
 
+	"bof/lib/flags"
 	"bof/service/nest/model"
 )
 
@@ -47,10 +50,14 @@ func (r *PersonCountRow) add(p model.PersonID) {
 	}
 }
 
-const countProgressStep = 100000
+const (
+	countProgressStep = 100000
+	countSQLChunk     = 10000
+)
 
 // CountPersons scans every store and field read-only, reporting actual
-// counts of old-format, 0, and personTag IDs regardless of person_meta.
+// counts of old-format, 0, personTag IDs, FILE_LEGACY_ANONYMOUS posts with
+// author IDs, and Pebble/SQLite creator_id mismatches regardless of person_meta.
 func (e *Engine) CountPersons(ctx context.Context, progress func(PersonCountProgress)) ([]PersonCountRow, error) {
 	return countPersonsAll(ctx, []*Engine{e}, e.reg, progress)
 }
@@ -82,13 +89,18 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 	for ei, e := range engines {
 		// SQLite meta tables in chunks by primary key.
 		for _, t := range metaColumns {
+			isPosts := t.table == "posts"
+			extraCols := ""
+			if isPosts {
+				extraCols = ", filemode"
+			}
 			var lastID, scanned int64
 			for {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				q := fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s > ? ORDER BY %s LIMIT ?`,
-					t.key, strings.Join(t.cols, ", "), t.table, t.key, t.key)
+				q := fmt.Sprintf(`SELECT %s, %s%s FROM %s WHERE %s > ? ORDER BY %s LIMIT ?`,
+					t.key, strings.Join(t.cols, ", "), extraCols, t.table, t.key, t.key)
 				rs, err := e.metaDB.Query(q, lastID, countProgressStep)
 				if err != nil {
 					return nil, err
@@ -96,9 +108,13 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 				n := 0
 				for rs.Next() {
 					vals := make([]int64, len(t.cols))
+					var fm int
 					dest := []any{&lastID}
 					for i := range vals {
 						dest = append(dest, &vals[i])
+					}
+					if isPosts {
+						dest = append(dest, &fm)
 					}
 					if err := rs.Scan(dest...); err != nil {
 						rs.Close()
@@ -108,6 +124,9 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 					scanned++
 					for i, v := range vals {
 						rowOf("meta:"+t.table, t.cols[i]).add(model.PersonID(uint64(v)))
+					}
+					if isPosts && fm&flags.PostBBSLegacyAnonymous != 0 {
+						rowOf("meta:posts", "file_anonymous").add(model.PersonID(uint64(vals[0])))
 					}
 				}
 				rs.Close()
@@ -121,25 +140,21 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 			}
 		}
 
-		// Pebble text stores.
-		for _, s := range []struct {
-			name string
-			db   *pebble.DB
-			want func([]byte) bool
-		}{
-			{"posts.pebble", e.postsDB, func(k []byte) bool {
-				return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
-			}},
-			{"comments.pebble", e.commentsDB, func(k []byte) bool {
-				return len(k) == 13 && k[0] == 'c'
-			}},
-			{"history.pebble", e.historyDB, func(k []byte) bool {
-				return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
-			}},
-		} {
-			if err := countPebbleText(ctx, ei, s.name, s.db, s.want, rowOf, report); err != nil {
-				return nil, err
-			}
+		// Pebble text stores (bounded to relevant prefixes, skipping bodies and secondary indexes).
+		if err := countPebblePostsOrHistory(ctx, ei, "posts.pebble", e.postsDB, e, 'm', []byte{'m'}, []byte{'y'}, func(k []byte) bool {
+			return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
+		}, rowOf, report); err != nil {
+			return nil, err
+		}
+		if err := countPebbleText(ctx, ei, "comments.pebble", e.commentsDB, []byte{'c'}, []byte{'d'}, func(k []byte) bool {
+			return len(k) == 13 && k[0] == 'c'
+		}, rowOf, report); err != nil {
+			return nil, err
+		}
+		if err := countPebblePostsOrHistory(ctx, ei, "history.pebble", e.historyDB, e, 'p', []byte{'c'}, []byte{'q'}, func(k []byte) bool {
+			return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
+		}, rowOf, report); err != nil {
+			return nil, err
 		}
 
 		// Pebble votes.
@@ -212,9 +227,140 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 	return out, nil
 }
 
-func countPebbleText(ctx context.Context, eng int, name string, db *pebble.DB, want func([]byte) bool,
+// countPebblePostsOrHistory counts person fields in posts.pebble or
+// history.pebble and compares post-keyed records against SQLite creator_id.
+func countPebblePostsOrHistory(ctx context.Context, eng int, name string, db *pebble.DB, e *Engine,
+	postPrefix byte, lower, upper []byte, want func([]byte) bool, rowOf func(string, string) *PersonCountRow,
+	report func(int, string, int64)) error {
+	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+
+	type checkItem struct {
+		postID      uint64
+		creatorID   model.PersonID
+		hasAnonFlag bool
+	}
+	var chunk []checkItem
+	flushChunk := func() error {
+		if len(chunk) == 0 {
+			return nil
+		}
+		minID, maxID := chunk[0].postID, chunk[0].postID
+		for _, it := range chunk[1:] {
+			if it.postID < minID {
+				minID = it.postID
+			}
+			if it.postID > maxID {
+				maxID = it.postID
+			}
+		}
+		rs, err := e.metaDB.Query(`SELECT id, creator_id, creator_name FROM posts WHERE id >= ? AND id <= ?`, minID, maxID)
+		if err != nil {
+			return err
+		}
+		type sqlInfo struct {
+			cid  model.PersonID
+			name string
+		}
+		sqlIDs := make(map[uint64]sqlInfo, len(chunk))
+		for rs.Next() {
+			var id uint64
+			var cid int64
+			var cname string
+			if err := rs.Scan(&id, &cid, &cname); err != nil {
+				rs.Close()
+				return err
+			}
+			sqlIDs[id] = sqlInfo{cid: model.PersonID(uint64(cid)), name: cname}
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return err
+		}
+		for _, it := range chunk {
+			info, ok := sqlIDs[it.postID]
+			if !ok || info.cid == it.creatorID {
+				continue
+			}
+			if info.cid == 0 && it.creatorID != 0 {
+				if !it.hasAnonFlag && isValidUserID(info.name) {
+					rowOf(name, "valid_id_mismatch").add(it.creatorID)
+				} else {
+					rowOf(name, "anon_mismatch").add(it.creatorID)
+				}
+			} else {
+				rowOf(name, "creator_mismatch").add(it.creatorID)
+			}
+		}
+		chunk = chunk[:0]
+		return nil
+	}
+
+	var scanned int64
+	for iter.First(); iter.Valid(); iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		k := iter.Key()
+		if !want(k) {
+			continue
+		}
+		scanned++
+		val := iter.Value()
+		end := bytes.Index(val, []byte("\n\n"))
+		if end < 0 {
+			end = len(val)
+		}
+		var creatorRaw model.PersonID
+		var hasAnonFlag bool
+		for _, line := range bytes.Split(val[:end], []byte("\n")) {
+			if postPrefix == 'm' {
+				if v, ok := bytes.CutPrefix(line, []byte("Filemode: ")); ok {
+					if fm, err := strconv.Atoi(string(v)); err == nil && fm&flags.PostBBSLegacyAnonymous != 0 {
+						hasAnonFlag = true
+					}
+					continue
+				}
+			}
+			for hi, h := range personHeaders {
+				if v, ok := bytes.CutPrefix(line, h); ok {
+					raw := model.ParseRawPersonID(string(v))
+					rowOf(name, personHeaderNames[hi]).add(raw)
+					if hi == 0 {
+						creatorRaw = raw
+					}
+					break
+				}
+			}
+		}
+		if hasAnonFlag {
+			rowOf(name, "file_anonymous").add(creatorRaw)
+		}
+		if k[0] == postPrefix && len(k) >= 9 {
+			chunk = append(chunk, checkItem{postID: binary.BigEndian.Uint64(k[1:9]), creatorID: creatorRaw, hasAnonFlag: hasAnonFlag})
+			if len(chunk) >= countSQLChunk {
+				if err := flushChunk(); err != nil {
+					return err
+				}
+			}
+		}
+		if scanned%countProgressStep == 0 {
+			report(eng, name, scanned)
+		}
+	}
+	if err := flushChunk(); err != nil {
+		return err
+	}
+	report(eng, name, scanned)
+	return nil
+}
+
+func countPebbleText(ctx context.Context, eng int, name string, db *pebble.DB, lower, upper []byte, want func([]byte) bool,
 	rowOf func(string, string) *PersonCountRow, report func(int, string, int64)) error {
-	iter, err := db.NewIter(nil)
+	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
 		return err
 	}

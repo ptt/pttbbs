@@ -4,11 +4,15 @@
 package storage
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"strings"
 	"testing"
 
+	"bof/lib/flags"
 	"bof/service/nest/model"
 )
 
@@ -226,8 +230,9 @@ func TestConvertPersons(t *testing.T) {
 	if got, _ := e.GetPostMeta(pGone.ID); got.CreatorID != gone1 {
 		t.Errorf("restored gone post creator = %d, want %d", got.CreatorID, gone1)
 	}
-	if got, _ := e.GetPostMeta(pAnon.ID); got.CreatorID != anonOld {
-		t.Errorf("restored anon post creator = %d, want %d", got.CreatorID, anonOld)
+	// Legacy anonymous post must NEVER be logged or restored.
+	if got, _ := e.GetPostMeta(pAnon.ID); got.CreatorID != 0 {
+		t.Errorf("anon post creator must stay 0 after restore, got %d", got.CreatorID)
 	}
 	cs, _ = e.GetComments(p.ID, 0, 10)
 	if cs[1].CreatorID != gone1 {
@@ -255,10 +260,9 @@ func TestConvertText(t *testing.T) {
 	if _, changed, _, _ := convertText([]byte(want)); changed {
 		t.Error("converted twice")
 	}
-	// Legacy anonymous (firstlogin 0) becomes 0 and is recorded in zrecs.
+	// Legacy anonymous (firstlogin 0) becomes 0 and is NEVER logged in zrecs.
 	in = "CreatorName: Anonymous.\nCreatorID: 3\nCreatedAt: 1700000000\n\n"
-	if out, changed, zrecs, err := convertText([]byte(in)); err != nil || !changed || len(zrecs) != 1 ||
-		zrecs[0].oldID != 3 || zrecs[0].name != "Anonymous." ||
+	if out, changed, zrecs, err := convertText([]byte(in)); err != nil || !changed || len(zrecs) != 0 ||
 		string(out) != "CreatorName: Anonymous.\nCreatorID: 0\nCreatedAt: 1700000000\n\n" {
 		t.Errorf("convertText anonymous = %q, %v, %+v, %v", out, changed, zrecs, err)
 	}
@@ -279,5 +283,249 @@ func TestPackMultiAnonymous(t *testing.T) {
 	p := &model.Post{CreatorID: model.MakePersonID(3, 0), CreatedAt: 1700000000, Money: 0}
 	if got := p.PackMulti(); got != 0 {
 		t.Errorf("PackMulti = %#x, want 0", got)
+	}
+}
+
+// ConvertPersons scrubs anonymous real author IDs from Pebble and history
+// (both post-sunset_anonymous SQLite-only state and pre-sunset 0x80 state),
+// never logs anonymous author IDs, and prevents RebuildSQLiteFromPebble from
+// bringing them back.
+func TestConvertPersonsScrubsAnonymous(t *testing.T) {
+	e, _ := openTestEngine(t)
+	real1, real2 := model.PersonOf(999), model.PersonOf(888)
+	gone := model.MakePersonID(5, 1500000000)
+
+	// Case 1: sunset_anonymous.py already zeroed SQLite, but Pebble + history still leak real1.
+	p1, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.100.A.001", Title: "sunset-leaked",
+		CreatorName: "foo", CreatorID: real1, Filemode: flags.PostBBSLegacyAnonymous,
+		CreatedAt: 1700000100, Content: "v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.UpdatePost(p1.ID, "", "v2", "foo", real1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.metaDB.Exec(`UPDATE posts SET creator_id = 0, filemode = 0, creator_name = 'foo.' WHERE id = ?`, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 2: site has not run sunset_anonymous.py yet (0x80 still in SQLite & Pebble & history).
+	p2, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.200.A.002", Title: "not-sunset",
+		CreatorName: "bar", CreatorID: real2, Filemode: flags.PostBBSLegacyAnonymous,
+		CreatedAt: 1700000200, Content: "v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.UpdatePost(p2.ID, "", "v2", "bar", real2, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-anonymous unknown old-format post (should still be logged in gzip).
+	if _, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.300.A.003", Title: "gone",
+		CreatorName: "gone", CreatorID: gone, CreatedAt: 1700000300, Content: "body",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	findRow := func(rows []PersonCountRow, store, field string) PersonCountRow {
+		for _, r := range rows {
+			if r.Store == store && r.Field == field {
+				return r
+			}
+		}
+		return PersonCountRow{}
+	}
+
+	// CountPersons before: detects both file_anonymous with ID and Pebble/SQLite mismatch.
+	before, err := e.CountPersons(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := findRow(before, "meta:posts", "file_anonymous"); r.PersonID != 1 {
+		t.Fatalf("before meta:posts file_anonymous = %+v, want PersonID=1", r)
+	}
+	if r := findRow(before, "posts.pebble", "file_anonymous"); r.PersonID != 2 {
+		t.Fatalf("before posts.pebble file_anonymous = %+v, want PersonID=2", r)
+	}
+	if r := findRow(before, "posts.pebble", "anon_mismatch"); r.PersonID != 1 {
+		t.Fatalf("before posts.pebble anon_mismatch = %+v, want PersonID=1", r)
+	}
+	if r := findRow(before, "history.pebble", "anon_mismatch"); r.PersonID != 1 {
+		t.Fatalf("before history.pebble anon_mismatch = %+v, want PersonID=1", r)
+	}
+
+	model.SetPersonForms(testForms{})
+	defer model.SetPersonForms(nil)
+
+	st, err := e.ConvertPersons(context.Background(), ConvertOptions{Batch: 10})
+	if err != nil || !st.Done {
+		t.Fatalf("ConvertPersons = %+v, %v", st, err)
+	}
+
+	// Verify gzip zero log does NOT contain real1 or real2, only gone.
+	if st.ZeroLog == "" {
+		t.Fatal("expected gzip log for non-anon gone post")
+	}
+	f, err := os.Open(st.ZeroLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logBytes, _ := io.ReadAll(gr)
+	gr.Close()
+	f.Close()
+	logText := string(logBytes)
+	if strings.Contains(logText, real1.String()) || strings.Contains(logText, real2.String()) {
+		t.Fatalf("anonymous author ID leaked into zero log:\n%s", logText)
+	}
+	if !strings.Contains(logText, gone.String()) {
+		t.Fatalf("non-anon gone ID missing from zero log:\n%s", logText)
+	}
+
+	// Verify Pebble, SQLite, and history are all scrubbed.
+	for _, tc := range []struct {
+		id   uint64
+		name string
+	}{{p1.ID, "foo."}, {p2.ID, "bar."}} {
+		got, err := e.GetPost(tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CreatorID != 0 || got.Filemode&flags.PostBBSLegacyAnonymous != 0 || got.CreatorName != tc.name {
+			t.Errorf("post %d after convert: id=%d fm=%d name=%q, want 0/0/%q", tc.id, got.CreatorID, got.Filemode, got.CreatorName, tc.name)
+		}
+		revs, err := e.ListPostHistory(tc.id)
+		if err != nil || len(revs) == 0 {
+			t.Fatalf("history of %d: %v, len=%d", tc.id, err, len(revs))
+		}
+		for _, r := range revs {
+			if r.CreatorID != 0 || r.EditorID != 0 || r.CreatorName != tc.name || r.EditorName != tc.name {
+				t.Errorf("rev %d of %d still leaks: creator=(%d,%q) editor=(%d,%q)",
+					r.Revision, tc.id, r.CreatorID, r.CreatorName, r.EditorID, r.EditorName)
+			}
+		}
+	}
+
+	// CountPersons after: zero file_anonymous and zero creator_mismatch!
+	after, err := e.CountPersons(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range [][2]string{
+		{"meta:posts", "file_anonymous"},
+		{"posts.pebble", "file_anonymous"},
+		{"posts.pebble", "anon_mismatch"},
+		{"posts.pebble", "valid_id_mismatch"},
+		{"history.pebble", "anon_mismatch"},
+		{"history.pebble", "valid_id_mismatch"},
+	} {
+		if r := findRow(after, k[0], k[1]); r.OldWithFL+r.OldAnon+r.Zero+r.PersonID != 0 {
+			t.Errorf("after %s/%s = %+v, want all 0", k[0], k[1], r)
+		}
+	}
+
+	// RebuildSQLiteFromPebble must NOT bring back any anonymous author ID or 0x80 flag.
+	if _, _, err := e.RebuildSQLiteFromPebble(); err != nil {
+		t.Fatalf("RebuildSQLiteFromPebble: %v", err)
+	}
+	for _, tc := range []struct {
+		id   uint64
+		name string
+	}{{p1.ID, "foo."}, {p2.ID, "bar."}} {
+		got, err := e.GetPostMeta(tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CreatorID != 0 || got.Filemode&flags.PostBBSLegacyAnonymous != 0 || got.CreatorName != tc.name {
+			t.Errorf("post %d after rebuild: id=%d fm=%d name=%q", tc.id, got.CreatorID, got.Filemode, got.CreatorName)
+		}
+	}
+}
+
+// Non-anonymous valid-userid posts where SQLite creator_id=0 but Pebble has a
+// person ID: repair SQLite when PersonHadName confirms the account held that
+// name, otherwise log to the reversible gzip file before zeroing Pebble.
+func TestConvertPersonsValidIDMismatch(t *testing.T) {
+	e, _ := openTestEngine(t)
+	alicePID, bobPID := model.PersonOf(501), model.PersonOf(502)
+
+	pConfirm, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.400.A.001", Title: "confirmed",
+		CreatorName: "alice", CreatorID: alicePID, CreatedAt: 1700000400, Content: "body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pUnconfirm, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.500.A.002", Title: "unconfirmed",
+		CreatorName: "charlie", CreatorID: bobPID, CreatedAt: 1700000500, Content: "body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate SQLite creator_id=0 on both valid-userid posts (no 0x80 flag).
+	if _, err := e.metaDB.Exec(`UPDATE posts SET creator_id = 0 WHERE id IN (?, ?)`, pConfirm.ID, pUnconfirm.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := e.CountPersons(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var validMismatch int64
+	for _, r := range before {
+		if r.Store == "posts.pebble" && r.Field == "valid_id_mismatch" {
+			validMismatch = r.PersonID
+		}
+	}
+	if validMismatch != 2 {
+		t.Fatalf("CountPersons valid_id_mismatch = %d, want 2", validMismatch)
+	}
+
+	model.SetPersonForms(testForms{})
+	defer model.SetPersonForms(nil)
+
+	st, err := e.ConvertPersons(context.Background(), ConvertOptions{
+		Batch: 10,
+		PersonHadName: func(id uint32, name string) (bool, error) {
+			return id == 501 && name == "alice", nil
+		},
+	})
+	if err != nil || !st.Done {
+		t.Fatalf("ConvertPersons = %+v, %v", st, err)
+	}
+
+	// Confirmed: SQLite repaired to alicePID, Pebble kept alicePID.
+	if got, _ := e.GetPostMeta(pConfirm.ID); got.CreatorID != alicePID {
+		t.Errorf("confirmed SQLite creator_id = %d, want %d", got.CreatorID, alicePID)
+	}
+	if got, _ := e.GetPost(pConfirm.ID); got.CreatorID != alicePID {
+		t.Errorf("confirmed Pebble creator_id = %d, want %d", got.CreatorID, alicePID)
+	}
+	// Unconfirmed: Pebble zeroed AND logged to gzip so it is reversible.
+	if got, _ := e.GetPost(pUnconfirm.ID); got.CreatorID != 0 {
+		t.Errorf("unconfirmed Pebble creator_id = %d, want 0", got.CreatorID)
+	}
+	if st.ZeroLog == "" {
+		t.Fatal("expected gzip log for unconfirmed valid-userid mismatch")
+	}
+	f, err := os.Open(st.ZeroLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr, _ := gzip.NewReader(f)
+	logBytes, _ := io.ReadAll(gr)
+	gr.Close()
+	f.Close()
+	if !strings.Contains(string(logBytes), bobPID.String()) {
+		t.Fatalf("unconfirmed mismatch ID %d missing from zero log:\n%s", bobPID, string(logBytes))
 	}
 }

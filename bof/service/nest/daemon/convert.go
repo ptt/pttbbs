@@ -40,7 +40,9 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 		if c.running {
 			break
 		}
-		o := storage.ConvertOptions{Batch: batch, Pause: time.Duration(pause) * time.Millisecond,
+		o := storage.ConvertOptions{
+			Batch: batch, Pause: time.Duration(pause) * time.Millisecond,
+			PersonHadName: s.cfg.PersonHadName,
 			Progress: func(st storage.ConvertStatus) {
 				c.mu.Lock()
 				c.status = st
@@ -73,7 +75,7 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 	case "restore":
 		if c.running {
 			c.mu.Unlock()
-			return nil, invalid("convert-persons is running; stop it first")
+			return nil, invalid("upgrade-persons is running; stop it first")
 		}
 		paths := q.Texts("path")
 		if len(paths) == 0 {
@@ -100,14 +102,20 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 }
 
 func (s *Server) countPersons(ctx context.Context, q *request, progress func(current, total int)) (svcmsg.Msg, error) {
-	var totalScanned int64
+	var doneTotal, curPhase int64
+	var lastPhase string
 	rows, err := s.storage.CountPersons(ctx, func(p storage.PersonCountProgress) {
 		if p.Scanned == 0 {
 			return
 		}
-		totalScanned += p.Scanned
+		key := fmt.Sprintf("%d:%s", p.Engine, p.Phase)
+		if key != lastPhase {
+			doneTotal += curPhase
+			lastPhase = key
+		}
+		curPhase = p.Scanned
 		if progress != nil {
-			progress(int(totalScanned), 0)
+			progress(int(doneTotal+curPhase), 0)
 		}
 	})
 	if err != nil {

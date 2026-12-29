@@ -23,11 +23,11 @@ This file is encoded in UTF-8.
 ```bash
 # 1. 檢查各儲存還剩幾筆舊格式（唯讀，可線上跑）
 bin/nest.ctl count-persons
-# 2. 線上轉換（可隨時 stop 再 start 續跑；改為 0 的清單會先寫入 db/nest.db/convert-persons-zero-*.tsv.gz）
-bin/nest.ctl convert-persons start
-bin/nest.ctl convert-persons status
+# 2. 線上轉換（可隨時 stop 再 start 續跑；改為 0 的清單會先寫入 db/nest.db/upgrade-persons-zero-*.tsv.gz）
+bin/nest.ctl upgrade-persons start
+bin/nest.ctl upgrade-persons status
 # 3. 如需還原：停下轉換後，指定清單檔還原
-bin/nest.ctl convert-persons restore db/nest.db/convert-persons-zero-<時間>.tsv.gz
+bin/nest.ctl upgrade-persons restore db/nest.db/upgrade-persons-zero-<時間>.tsv.gz
 ```
 
 ---

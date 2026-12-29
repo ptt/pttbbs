@@ -51,6 +51,9 @@ type ServerConfig struct {
 	NotifyClient *notifyclient.Client
 	// LookupPerson resolves a userid to its person.svc ID (person_shm).
 	LookupPerson func(userid string) (uint32, bool)
+	// PersonHadName reports whether personID currently holds or previously held
+	// userid name (optional, for repairing SQLite creator_id=0 mismatches).
+	PersonHadName func(personID uint32, name string) (bool, error)
 }
 
 type Server struct {

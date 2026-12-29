@@ -31,6 +31,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
+	"bof/lib/flags"
 	"bof/service/nest/model"
 )
 
@@ -39,6 +40,9 @@ type ConvertOptions struct {
 	Batch      int           // records a batch (default 1000)
 	Pause      time.Duration // between batches
 	ZeroLogDir string        // where to write the gzip backup log (default engine 0 DataDir)
+	// PersonHadName reports whether personID currently holds or previously held
+	// userid name (used to repair non-anonymous SQLite creator_id=0 mismatches).
+	PersonHadName func(personID uint32, name string) (bool, error)
 	// Progress, if set, is called after each batch.
 	Progress func(ConvertStatus)
 }
@@ -144,9 +148,9 @@ func (z *zeroLogWriter) open() error {
 	}
 	stamp := time.Now().Format("20060102-150405")
 	for seq := 0; ; seq++ {
-		name := fmt.Sprintf("convert-persons-zero-%s.tsv.gz", stamp)
+		name := fmt.Sprintf("upgrade-persons-zero-%s.tsv.gz", stamp)
 		if seq > 0 {
-			name = fmt.Sprintf("convert-persons-zero-%s-%d.tsv.gz", stamp, seq)
+			name = fmt.Sprintf("upgrade-persons-zero-%s-%d.tsv.gz", stamp, seq)
 		}
 		p := filepath.Join(z.dir, name)
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -227,9 +231,40 @@ func textHeaderName(lines [][]byte, hi int) string {
 	return ""
 }
 
+// sunsetAnonName matches upgrade/sunset_anonymous.py: empty -> "Anonymous.",
+// valid BBS userid -> userid + ".", others unchanged.
+func sunsetAnonName(name string) string {
+	if name == "" {
+		return "Anonymous."
+	}
+	if isValidUserID(name) {
+		return name + "."
+	}
+	return name
+}
+
+// isAnonRaw reports whether raw should never be written to the reversible
+// backup log (legacy anonymous with firstlogin 0).
+func isAnonRaw(raw model.PersonID) bool {
+	return raw.IsOld() && raw.Firstlogin() == 0
+}
+
 // convertText returns the text record val with the persons of its headers
-// normalized, any fields turned into 0, and whether it changed.
+// normalized, any non-anonymous fields turned into 0, and whether it changed.
 func convertText(val []byte) ([]byte, bool, []zeroRecord, error) {
+	out, changed, zrecs, _, err := convertTextWithSQL(val, false, "", nil)
+	return out, changed, zrecs, err
+}
+
+// convertTextWithSQL normalizes person headers in val. When sqlZero is true
+// (SQLite posts.creator_id == 0):
+//   - Anonymous (0x80 flag or !isValidUserID(sqlName)): scrub CreatorID,
+//     matching EditorID, 0x80 flag, and sync CreatorName without logging.
+//   - Non-anonymous valid userid with a real person ID in Pebble: if
+//     personHadName confirms the ID held sqlName, return repairSQLID to
+//     restore SQLite; otherwise log to zeroed and set CreatorID to 0.
+func convertTextWithSQL(val []byte, sqlZero bool, sqlName string,
+	personHadName func(uint32, string) (bool, error)) ([]byte, bool, []zeroRecord, model.PersonID, error) {
 	end := bytes.Index(val, []byte("\n\n"))
 	if end < 0 {
 		end = len(val)
@@ -237,20 +272,103 @@ func convertText(val []byte) ([]byte, bool, []zeroRecord, error) {
 	lines := bytes.Split(val[:end], []byte("\n"))
 	changed := false
 	var zeroed []zeroRecord
+	var repairSQLID model.PersonID
+
+	var origCreatorRaw model.PersonID
+	var origFilemode int
+	for _, line := range lines {
+		if v, ok := bytes.CutPrefix(line, []byte("CreatorID: ")); ok {
+			origCreatorRaw = model.ParseRawPersonID(string(v))
+		} else if v, ok := bytes.CutPrefix(line, []byte("Filemode: ")); ok {
+			origFilemode, _ = strconv.Atoi(string(v))
+		}
+	}
+	anonPost := sqlZero && (origFilemode&flags.PostBBSLegacyAnonymous != 0 || !isValidUserID(sqlName))
+
+	// For non-anonymous valid-userid posts where SQLite is 0 but Pebble has a
+	// person ID, check whether that account actually held sqlName.
+	var validMismatchZero bool
+	if sqlZero && !anonPost && origCreatorRaw != 0 {
+		cand := origCreatorRaw
+		if cand.IsOld() {
+			var err error
+			cand, err = normConvert(cand)
+			if err != nil {
+				return val, false, nil, 0, err
+			}
+		}
+		if id, ok := cand.Person(); ok && id != 0 {
+			confirmed := false
+			if personHadName != nil {
+				var err error
+				confirmed, err = personHadName(id, sqlName)
+				if err != nil {
+					return val, false, nil, 0, err
+				}
+			}
+			if confirmed {
+				repairSQLID = cand
+			} else {
+				validMismatchZero = true
+			}
+		}
+	}
+
 	for i, line := range lines {
+		if anonPost {
+			if v, ok := bytes.CutPrefix(line, []byte("Filemode: ")); ok {
+				if fm, err := strconv.Atoi(string(v)); err == nil && fm&flags.PostBBSLegacyAnonymous != 0 {
+					lines[i] = strconv.AppendInt([]byte("Filemode: "), int64(fm&^flags.PostBBSLegacyAnonymous), 10)
+					changed = true
+				}
+				continue
+			}
+			if sqlName != "" {
+				if v, ok := bytes.CutPrefix(line, []byte("CreatorName: ")); ok {
+					if string(v) != sqlName {
+						lines[i] = append([]byte("CreatorName: "), sqlName...)
+						changed = true
+					}
+					continue
+				}
+				if origCreatorRaw != 0 {
+					if _, ok := bytes.CutPrefix(line, []byte("EditorName: ")); ok {
+						for _, l2 := range lines {
+							if ev, ok := bytes.CutPrefix(l2, []byte("EditorID: ")); ok && model.ParseRawPersonID(string(ev)) == origCreatorRaw {
+								lines[i] = append([]byte("EditorName: "), sqlName...)
+								changed = true
+								break
+							}
+						}
+						continue
+					}
+				}
+			}
+		}
 		for hi, h := range personHeaders {
 			if !bytes.HasPrefix(line, h) {
 				continue
 			}
 			raw := model.ParseRawPersonID(string(line[len(h):]))
-			norm, err := normConvert(raw)
-			if err != nil {
-				return val, false, nil, err
+			var norm model.PersonID
+			var err error
+			switch {
+			case anonPost && hi == 0:
+				norm = 0
+			case anonPost && hi == 1 && origCreatorRaw != 0 && raw == origCreatorRaw:
+				norm = 0
+			case validMismatchZero && hi == 0:
+				norm = 0
+			default:
+				norm, err = normConvert(raw)
+				if err != nil {
+					return val, false, nil, 0, err
+				}
 			}
 			if norm != raw {
 				lines[i] = strconv.AppendUint(append([]byte(nil), h...), uint64(norm), 10)
 				changed = true
-				if norm == 0 {
+				if norm == 0 && !isAnonRaw(raw) && !(anonPost && (hi == 0 || (hi == 1 && raw == origCreatorRaw))) {
 					zeroed = append(zeroed, zeroRecord{
 						field: personHeaderNames[hi],
 						oldID: uint64(raw),
@@ -262,9 +380,9 @@ func convertText(val []byte) ([]byte, bool, []zeroRecord, error) {
 		}
 	}
 	if !changed {
-		return val, false, nil, nil
+		return val, false, nil, repairSQLID, nil
 	}
-	return append(bytes.Join(lines, []byte("\n")), val[end:]...), true, zeroed, nil
+	return append(bytes.Join(lines, []byte("\n")), val[end:]...), true, zeroed, repairSQLID, nil
 }
 
 // personJSON matches the person fields of the JSON records of the
@@ -287,7 +405,7 @@ func convertJSON(val []byte) ([]byte, bool, []zeroRecord, error) {
 			return m
 		}
 		changed = true
-		if norm == 0 {
+		if norm == 0 && !isAnonRaw(raw) {
 			zeroed = append(zeroed, zeroRecord{
 				field: string(sub[1]),
 				oldID: uint64(raw),
@@ -301,10 +419,37 @@ func convertJSON(val []byte) ([]byte, bool, []zeroRecord, error) {
 	return out, changed, zeroed, nil
 }
 
+type nameCheckKey struct {
+	id   uint32
+	name string
+}
+
 type convertState struct {
-	o      ConvertOptions
-	status ConvertStatus
-	zlog   zeroLogWriter
+	o         ConvertOptions
+	status    ConvertStatus
+	zlog      zeroLogWriter
+	nameCache map[nameCheckKey]bool
+}
+
+func (c *convertState) personHadName(id uint32, name string) (bool, error) {
+	if c.o.PersonHadName == nil {
+		return false, nil
+	}
+	k := nameCheckKey{id: id, name: strings.ToLower(name)}
+	if c.nameCache != nil {
+		if ok, hit := c.nameCache[k]; hit {
+			return ok, nil
+		}
+	}
+	ok, err := c.o.PersonHadName(id, name)
+	if err != nil {
+		return false, err
+	}
+	if c.nameCache == nil {
+		c.nameCache = make(map[nameCheckKey]bool)
+	}
+	c.nameCache[k] = ok
+	return ok, nil
 }
 
 func (c *convertState) batch() int {
@@ -342,8 +487,9 @@ func (c *convertState) step(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// The phases of an engine, in order (new "zero:" prefix reruns on done sites).
-var enginePhases = []string{"zero:votes", "zero:posts", "zero:comments", "zero:history", "zero:meta"}
+// The phases of an engine, in order: meta runs first so Pebble posts and
+// history can sync against SQLite's authoritative creator_id=0 / creator_name.
+var enginePhases = []string{"zero:meta", "zero:votes", "zero:posts", "zero:comments", "zero:history"}
 
 const convertSchema = `CREATE TABLE IF NOT EXISTS bbs_convert_persons (
 	phase TEXT PRIMARY KEY,
@@ -410,15 +556,15 @@ func (e *Engine) convertEngine(ctx context.Context, c *convertState) (bool, erro
 		case "zero:votes":
 			err = e.convertVotes(ctx, c, last)
 		case "zero:posts":
-			err = e.convertPebbleText(ctx, c, phase, e.postsDB, last, func(k []byte) bool {
+			err = e.convertPebbleText(ctx, c, phase, e.postsDB, last, []byte{'m'}, []byte{'y'}, func(k []byte) bool {
 				return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
 			})
 		case "zero:comments":
-			err = e.convertPebbleText(ctx, c, phase, e.commentsDB, last, func(k []byte) bool {
+			err = e.convertPebbleText(ctx, c, phase, e.commentsDB, last, []byte{'c'}, []byte{'d'}, func(k []byte) bool {
 				return len(k) == 13 && k[0] == 'c'
 			})
 		case "zero:history":
-			err = e.convertPebbleText(ctx, c, phase, e.historyDB, last, func(k []byte) bool {
+			err = e.convertPebbleText(ctx, c, phase, e.historyDB, last, []byte{'c'}, []byte{'q'}, func(k []byte) bool {
 				return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
 			})
 		case "zero:meta":
@@ -436,14 +582,45 @@ type rewrite struct {
 	zeroed        []zeroRecord
 }
 
+// zeroPostsInRange returns creator_name for posts in [minID, maxID] whose
+// SQLite creator_id is 0 (authoritative for scrubbing Pebble and history).
+func (e *Engine) zeroPostsInRange(minID, maxID uint64) (map[uint64]string, error) {
+	rows, err := e.metaDB.Query(`SELECT id, creator_name FROM posts WHERE id >= ? AND id <= ? AND creator_id = 0`, minID, maxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uint64]string{}
+	for rows.Next() {
+		var id uint64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
 // convertPebbleText rewrites the text records of db whose keys want takes,
-// from after last on.
+// bounded by [lower, upper), from after last on.
 func (e *Engine) convertPebbleText(ctx context.Context, c *convertState, phase string, db *pebble.DB,
-	last []byte, want func(k []byte) bool) error {
+	last, lower, upper []byte, want func(k []byte) bool) error {
+	syncWithSQL := phase == "zero:posts" || phase == "zero:history"
 	for {
-		var todo []rewrite
+		type item struct {
+			key, val []byte
+			postID   uint64
+			checkSQL bool
+		}
+		var items []item
 		var next []byte
-		iter, err := db.NewIter(&pebble.IterOptions{LowerBound: last})
+		var minID, maxID uint64
+		lb := last
+		if len(lb) == 0 {
+			lb = lower
+		}
+		iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lb, UpperBound: upper})
 		if err != nil {
 			return err
 		}
@@ -458,27 +635,61 @@ func (e *Engine) convertPebbleText(ctx context.Context, c *convertState, phase s
 			if !want(k) {
 				continue
 			}
-			c.status.Scanned++
-			nv, changed, zrecs, err := convertText(iter.Value())
+			it := item{key: append([]byte(nil), k...), val: append([]byte(nil), iter.Value()...)}
+			if syncWithSQL && ((phase == "zero:posts" && len(k) == 9 && k[0] == 'm') ||
+				(phase == "zero:history" && len(k) == 14 && k[0] == 'p')) {
+				it.postID = binary.BigEndian.Uint64(k[1:9])
+				it.checkSQL = true
+				if minID == 0 || it.postID < minID {
+					minID = it.postID
+				}
+				if it.postID > maxID {
+					maxID = it.postID
+				}
+			}
+			items = append(items, it)
+		}
+		if err := iter.Close(); err != nil {
+			return err
+		}
+
+		var zeroPosts map[uint64]string
+		if maxID > 0 {
+			zeroPosts, err = e.zeroPostsInRange(minID, maxID)
 			if err != nil {
-				iter.Close()
 				return err
+			}
+		}
+
+		type sqlRepair struct {
+			postID uint64
+			pid    model.PersonID
+		}
+		var todo []rewrite
+		var repairs []sqlRepair
+		for _, it := range items {
+			c.status.Scanned++
+			var sqlZero bool
+			var sqlName string
+			if it.checkSQL {
+				sqlName, sqlZero = zeroPosts[it.postID]
+			}
+			nv, changed, zrecs, repairID, err := convertTextWithSQL(it.val, sqlZero, sqlName, c.personHadName)
+			if err != nil {
+				return err
+			}
+			if repairID != 0 && phase == "zero:posts" {
+				repairs = append(repairs, sqlRepair{postID: it.postID, pid: repairID})
 			}
 			if changed {
 				if len(zrecs) > 0 {
-					src, id := pebbleTextSourceID(phase, k)
+					src, id := pebbleTextSourceID(phase, it.key)
 					for i := range zrecs {
 						zrecs[i].engine, zrecs[i].source, zrecs[i].id = c.status.Engine, src, id
 					}
 				}
-				todo = append(todo, rewrite{
-					key: append([]byte(nil), k...), old: append([]byte(nil), iter.Value()...),
-					new: nv, zeroed: zrecs,
-				})
+				todo = append(todo, rewrite{key: it.key, old: it.val, new: nv, zeroed: zrecs})
 			}
-		}
-		if err := iter.Close(); err != nil {
-			return err
 		}
 		var batchZero []zeroRecord
 		for _, w := range todo {
@@ -486,6 +697,27 @@ func (e *Engine) convertPebbleText(ctx context.Context, c *convertState, phase s
 		}
 		if err := c.recordZeroes(batchZero); err != nil {
 			return err
+		}
+		if len(repairs) > 0 {
+			e.metaWriteMu.Lock()
+			tx, err := e.metaDB.Begin()
+			if err == nil {
+				for _, r := range repairs {
+					if _, err = tx.Exec(`UPDATE posts SET creator_id = ? WHERE id = ? AND creator_id = 0`, int64(r.pid), r.postID); err != nil {
+						break
+					}
+				}
+				if err == nil {
+					err = tx.Commit()
+				} else {
+					tx.Rollback()
+				}
+			}
+			e.metaWriteMu.Unlock()
+			if err != nil {
+				return err
+			}
+			c.status.Changed += int64(len(repairs))
 		}
 		for _, w := range todo {
 			// Skipped if a writer changed it meanwhile (it wrote person IDs).
@@ -543,7 +775,11 @@ func (e *Engine) convertVotes(ctx context.Context, c *convertState, last []byte)
 func (e *Engine) convertVoteBatch(c *convertState, last []byte) (int, []byte, error) {
 	e.voteMu.Lock()
 	defer e.voteMu.Unlock()
-	iter, err := e.votesDB.NewIter(&pebble.IterOptions{LowerBound: last})
+	lb := last
+	if len(lb) == 0 {
+		lb = []byte{'v'}
+	}
+	iter, err := e.votesDB.NewIter(&pebble.IterOptions{LowerBound: lb, UpperBound: []byte{'w'}})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -587,7 +823,7 @@ func (e *Engine) convertVoteBatch(c *convertState, last []byte) (int, []byte, er
 		if norm == 0 && name == "" {
 			continue // EncodeVoteKey with id 0 needs a non-empty name
 		}
-		if norm == 0 {
+		if norm == 0 && !isAnonRaw(person) {
 			batchZero = append(batchZero, zeroRecord{
 				engine: c.status.Engine, source: "vote",
 				id: strconv.FormatUint(post, 10), field: "person_id",
@@ -659,9 +895,14 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 	}
 	for ; ti < len(metaColumns); ti, row = ti+1, 0 {
 		t := metaColumns[ti]
+		isPosts := t.table == "posts"
 		for {
-			rows, err := e.metaDB.Query(fmt.Sprintf(`SELECT %s, %s, %s FROM %s WHERE %s > ? ORDER BY %s LIMIT ?`,
-				t.key, strings.Join(t.cols, ", "), strings.Join(t.nameCols, ", "), t.table, t.key, t.key), row, c.batch())
+			extraCols := ""
+			if isPosts {
+				extraCols = ", filemode"
+			}
+			rows, err := e.metaDB.Query(fmt.Sprintf(`SELECT %s, %s, %s%s FROM %s WHERE %s > ? ORDER BY %s LIMIT ?`,
+				t.key, strings.Join(t.cols, ", "), strings.Join(t.nameCols, ", "), extraCols, t.table, t.key, t.key), row, c.batch())
 			if err != nil {
 				return err
 			}
@@ -670,12 +911,19 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 				col      int
 				old, new int64
 			}
+			type anonUpd struct {
+				id          int64
+				newFilemode int
+				newName     string
+			}
 			var todo []upd
+			var anonTodo []anonUpd
 			var batchZero []zeroRecord
 			n := 0
 			for rows.Next() {
 				vals := make([]int64, len(t.cols))
 				names := make([]string, len(t.nameCols))
+				var filemode int
 				dest := []any{&row}
 				for i := range vals {
 					dest = append(dest, &vals[i])
@@ -683,13 +931,28 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 				for i := range names {
 					dest = append(dest, &names[i])
 				}
+				if isPosts {
+					dest = append(dest, &filemode)
+				}
 				if err := rows.Scan(dest...); err != nil {
 					rows.Close()
 					return err
 				}
 				n++
 				c.status.Scanned++
+				hasAnonFlag := isPosts && filemode&flags.PostBBSLegacyAnonymous != 0
+				if hasAnonFlag {
+					// Scrub FILE_LEGACY_ANONYMOUS without logging the real author ID.
+					anonTodo = append(anonTodo, anonUpd{
+						id:          row,
+						newFilemode: filemode &^ flags.PostBBSLegacyAnonymous,
+						newName:     sunsetAnonName(names[0]),
+					})
+				}
 				for i, v := range vals {
+					if hasAnonFlag && i == 0 {
+						continue
+					}
 					p := model.PersonID(uint64(v))
 					norm, err := normConvert(p)
 					if err != nil {
@@ -698,7 +961,7 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 					}
 					if norm != p {
 						todo = append(todo, upd{row, i, v, int64(norm)})
-						if norm == 0 {
+						if norm == 0 && !isAnonRaw(p) {
 							batchZero = append(batchZero, zeroRecord{
 								engine: c.status.Engine, source: t.table,
 								id: strconv.FormatInt(row, 10), field: t.cols[i],
@@ -715,15 +978,23 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 			if err := c.recordZeroes(batchZero); err != nil {
 				return err
 			}
-			if len(todo) > 0 {
+			if len(todo) > 0 || len(anonTodo) > 0 {
 				e.metaWriteMu.Lock()
 				tx, err := e.metaDB.Begin()
 				if err == nil {
-					for _, u := range todo {
-						col := t.cols[u.col]
-						q := fmt.Sprintf(`UPDATE %s SET %s = ? WHERE %s = ? AND %s = ?`, t.table, col, t.key, col)
-						if _, err = tx.Exec(q, u.new, u.id, u.old); err != nil {
+					for _, a := range anonTodo {
+						if _, err = tx.Exec(`UPDATE posts SET creator_id = 0, filemode = ?, creator_name = ? WHERE id = ?`,
+							a.newFilemode, a.newName, a.id); err != nil {
 							break
+						}
+					}
+					if err == nil {
+						for _, u := range todo {
+							col := t.cols[u.col]
+							q := fmt.Sprintf(`UPDATE %s SET %s = ? WHERE %s = ? AND %s = ?`, t.table, col, t.key, col)
+							if _, err = tx.Exec(q, u.new, u.id, u.old); err != nil {
+								break
+							}
 						}
 					}
 					if err == nil {
@@ -736,7 +1007,7 @@ func (e *Engine) convertMeta(ctx context.Context, c *convertState, last []byte) 
 				if err != nil {
 					return err
 				}
-				c.status.Changed += int64(len(todo))
+				c.status.Changed += int64(len(todo) + len(anonTodo))
 			}
 			if n == 0 {
 				break
@@ -812,7 +1083,7 @@ func (r *CommunityRegistry) convertCommunities(c *convertState) error {
 			}
 			if norm != p {
 				todo = append(todo, upd{key, v, int64(norm)})
-				if norm == 0 {
+				if norm == 0 && !isAnonRaw(p) {
 					batchZero = append(batchZero, zeroRecord{
 						engine: -1, source: t.table,
 						id: strconv.FormatInt(key, 10), field: t.col,

@@ -6,16 +6,19 @@ package app
 
 import (
 	"cmp"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"bof/lib/svcmain"
+	"bof/lib/svcmsg"
 	"bof/lib/svcrpc"
 	"bof/service/nest/config"
 	"bof/service/nest/daemon"
@@ -24,6 +27,7 @@ import (
 	notifyclient "bof/service/notify/client"
 	notifyconfig "bof/service/notify/config"
 	personclient "bof/service/person/client"
+	personproto "bof/service/person/protocol"
 	"bof/siteapi"
 )
 
@@ -282,6 +286,39 @@ func Main(defaultHome string, h Hooks) {
 		}
 	}
 
+	var personHadName func(uint32, string) (bool, error)
+	if personSock := cmp.Or(svcConf.PersonSvc, personclient.SocketPath(svcConf.BBSHome)); personSock != "" {
+		pc := personclient.New(personSock)
+		personHadName = func(id uint32, name string) (bool, error) {
+			if users != nil {
+				if cur, ok := users.LookupPersonName(id); ok && strings.EqualFold(cur, name) {
+					return true, nil
+				}
+			}
+			if p, err := pc.Person(int64(id)); err == nil && strings.EqualFold(p.Name, name) {
+				return true, nil
+			}
+			m, err := pc.Call(personproto.CmdNameHistory, svcmsg.Fields("name", name))
+			if err != nil {
+				return false, err
+			}
+			var uses []struct {
+				ID uint32 `json:"person_id"`
+			}
+			if raw := m.Text("history"); raw != "" {
+				if err := json.Unmarshal([]byte(raw), &uses); err != nil {
+					return false, err
+				}
+			}
+			for _, u := range uses {
+				if u.ID == id {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+
 	srv := daemon.NewServer(daemon.ServerConfig{
 		BBSHome:           svcConf.BBSHome,
 		UnixSocket:        sockPath,
@@ -295,9 +332,10 @@ func Main(defaultHome string, h Hooks) {
 			PostMax:      svcConf.CrosspostPostMax,
 			ExemptBoards: svcConf.CrosspostExemptBoards,
 		},
-		Legacy:       legacyFiles,
-		NotifyClient: notifyclient.New(notifyconfig.SocketPath(svcConf.BBSHome)),
-		LookupPerson: lookupPerson,
+		Legacy:        legacyFiles,
+		NotifyClient:  notifyclient.New(notifyconfig.SocketPath(svcConf.BBSHome)),
+		LookupPerson:  lookupPerson,
+		PersonHadName: personHadName,
 	}, st)
 
 	if err := srv.Start(); err != nil {
