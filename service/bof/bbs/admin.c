@@ -127,11 +127,29 @@ shim_purge_person(const char *user, const char *from, const char *person,
     bof_person_t p;
     bof_actor_t actor;
     bof_bbs_account_t u;
-    int err, uid;
+    int err, uid = 0;
 
-    if ((err = enter_accounts(user, from, person, &p, &actor, &u, &uid)) !=
-        BOF_OK)
+    if (!*user || !person || !*person)
+        return BOF_ERR_COULDNT_FIND_PERSON;
+    if ((err = shim_get_person(user, &p)) != BOF_OK)
         return err;
+    if ((err = bof_person_can(&p, BOF_CAN_PURGE_PERSON, NULL, NULL)) != BOF_OK)
+        return err;
+    actor = (bof_actor_t){
+        .person_id = p.id, .name = p.name, .from = from,
+        .bbs_local_user = p.bbs_local_user, .bbs_person = &p,
+    };
+    memset(&u, 0, sizeof(u));
+    if ((uid = bof_site_find_account(person, &u)) <= 0) {
+        // Also allow purging a previously removed (reversible) account.
+        int state = PERSON_STATE_NONE;
+        uint32_t pid = 0;
+        if (person_svc_account_state(0, person, &state, &pid, NULL) != 0 ||
+            state != PERSON_STATE_REMOVED || pid == 0)
+            return BOF_ERR_COULDNT_FIND_PERSON;
+        uid = (int)pid;
+        strlcpy(u.name, person, sizeof(u.name));
+    }
     snprintf(title, sizeof(title), "刪除ID: %s (站長: %s)", u.name, p.name);
     snprintf(body, sizeof(body),
              "帳號 %s 由站長 %s 執行刪除，理由:\n %s\n\n"
@@ -148,6 +166,55 @@ shim_purge_person(const char *user, const char *from, const char *person,
     actor.bbs_person = NULL;
     bof_purge_person_t req = { .name = u.name, .bbs_person = uid };
     return bof_purge_person(&actor, &req);
+}
+
+int
+shim_remove_person(const char *user, const char *from, const char *person,
+                   const char *reason)
+{
+    char title[128], body[BOF_TEXT_SIZE * 12];
+    bof_person_t p;
+    bof_actor_t actor;
+    bof_bbs_account_t u;
+    int err, uid;
+
+    if ((err = enter_accounts(user, from, person, &p, &actor, &u, &uid)) !=
+        BOF_OK)
+        return err;
+    if ((err = bof_person_can(&p, BOF_CAN_PURGE_PERSON, NULL, NULL)) != BOF_OK)
+        return err;
+    snprintf(title, sizeof(title), "移除ID: %s (站長: %s)", u.name, p.name);
+    snprintf(body, sizeof(body),
+             "帳號 %s 由站長 %s 執行移除(可復原)，理由:\n %s\n",
+             u.name, p.name, reason);
+
+    kick_sessions(p.name, (uint32_t)uid, u.name);
+    if (remove_user_account(uid, u.name, "REMOVE", p.id,
+                            *reason ? reason : NULL) != 0)
+        return BOF_ERR_COULDNT_UPDATE_USER;
+    post_security(user, from, title, body);
+    return BOF_OK;
+}
+
+int
+shim_restore_person(const char *user, const char *from, const char *person)
+{
+    char title[128], body[BOF_TEXT_SIZE * 4];
+    bof_person_t p;
+    int err;
+
+    if (!*user || !person || !*person)
+        return BOF_ERR_COULDNT_FIND_PERSON;
+    if ((err = shim_get_person(user, &p)) != BOF_OK)
+        return err;
+    if ((err = bof_person_can(&p, BOF_CAN_PURGE_PERSON, NULL, NULL)) != BOF_OK)
+        return err;
+    if (restore_user_account(0, person, p.id) != 0)
+        return BOF_ERR_COULDNT_UPDATE_USER;
+    snprintf(title, sizeof(title), "復原ID: %s (站長: %s)", person, p.name);
+    snprintf(body, sizeof(body), "帳號 %s 由站長 %s 執行復原。\n", person, p.name);
+    post_security(user, from, title, body);
+    return BOF_OK;
 }
 
 int

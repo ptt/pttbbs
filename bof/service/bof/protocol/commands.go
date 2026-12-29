@@ -13,6 +13,8 @@ const (
 	CmdCreateAccount                = "CREATE_ACCOUNT"
 	CmdBBSSetPerms                  = "BBS_SET_PERMS"
 	CmdPurgePerson                  = "PURGE_PERSON"
+	CmdRemovePerson                 = "REMOVE_PERSON"
+	CmdRestorePerson                = "RESTORE_PERSON"
 	CmdRemoveCommunity              = "REMOVE_COMMUNITY"
 	CmdEditCommunity                = "EDIT_COMMUNITY"
 	CmdCreateCommunity              = "CREATE_COMMUNITY"

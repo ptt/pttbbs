@@ -157,6 +157,42 @@ purge_user_account(int id, const char *userid, const char *action_tag,
     return 0;
 }
 
+int
+remove_user_account(int id, const char *userid, const char *action_tag,
+                    uint32_t by, const char *reason)
+{
+    bof_bbs_account_t old;
+
+    if (!userid || !*userid || id <= 0)
+        return -1;
+    if (bof_site_get_account(id, &old) != 0 || strcasecmp(old.name, userid) != 0)
+        memset(&old, 0, sizeof(old));
+    if (!action_tag || !*action_tag)
+        action_tag = "REMOVE";
+    if (person_svc_remove((uint32_t)id, userid, action_tag, by, reason) < 0) {
+        file_appendf(FN_USIES, "%s REMOVE-FAIL %-12s person.svc: %s\n",
+                     Cdate(time(NULL)), userid, person_svc_last_error());
+        return -1;
+    }
+    file_appendf(FN_USIES, "%s %s %-12s\n", Cdate(time(NULL)), action_tag, userid);
+    log_account_event(action_tag, id, &old, NULL);
+    return 0;
+}
+
+int
+restore_user_account(int id, const char *userid, uint32_t by)
+{
+    if (!userid || !*userid)
+        return -1;
+    if (person_svc_restore_person((uint32_t)id, userid, by) < 0) {
+        file_appendf(FN_USIES, "%s RESTORE-FAIL %-12s person.svc: %s\n",
+                     Cdate(time(NULL)), userid, person_svc_last_error());
+        return -1;
+    }
+    file_appendf(FN_USIES, "%s RESTORE %-12s\n", Cdate(time(NULL)), userid);
+    return 0;
+}
+
 // Accounts are read from person.svc, not the file; buf is zeroed on errors.
 int
 passwd_query(int id, userec_t *buf)

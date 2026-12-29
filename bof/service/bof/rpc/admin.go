@@ -37,6 +37,12 @@ func init() {
 		protocol.CmdPurgePerson: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			return nil, f.PurgePerson(r.Actor, r.Text("person_name"), r.Text("reason"))
 		},
+		protocol.CmdRemovePerson: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			return nil, f.RemovePerson(r.Actor, r.Text("person_name"), r.Text("reason"))
+		},
+		protocol.CmdRestorePerson: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			return nil, f.RestorePerson(r.Actor, r.Text("person_name"))
+		},
 		protocol.CmdRemoveCommunity: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			return nil, f.RemoveCommunity(r.Actor, r.Text("community_name"), r.Text("reason"))
 		},

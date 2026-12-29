@@ -29,6 +29,17 @@ kill_user(int id, const char *userid, const char *reason)
     return kill_user_as(id, userid, "KILL", reason);
 }
 
+int
+remove_user(int id, const char *userid, const char *reason)
+{
+    if (!userid || id <= 0) return -1;
+    char *reason_utf8 = bbs_text_to_bof_dup(reason);
+    int ret = remove_user_account(id, userid, "REMOVE", (uint32_t)usernum,
+                                  reason_utf8 ? reason_utf8 : reason);
+    free(reason_utf8);
+    return ret;
+}
+
 // New accounts get fewer free mails and stricter content checks.
 bool
 is_new_account(const userec_t *u)
@@ -471,7 +482,7 @@ violate_law(userec_t * u, int unum)
 
         kick_all(u->userid);
 	delete_allpost(u->userid);
-        kill_user(unum, u->userid, reason);
+        remove_user(unum, u->userid, reason);
 	violatelaw_post(u->userid, NULL, reason, "砍除 ID", NULL);
     } else {
 	violatelaw_ticket(u->userid, NULL, reason, NULL);
@@ -932,7 +943,7 @@ uinfo_query(const char *orig_uid, int adminmode, int unum)
 
 prompt_again:
     if (adminmode)
-	prompt = "(1)資料(2)密碼(3)權限(4)砍帳(5)改ID(7)審判(8)退文(M)信箱(B)板主(V)驗證[0]結束 ";
+	prompt = "(1)資料(2)密碼(3)權限(4)砍帳(5)改ID(7)審判(8)退文(M)信箱(B)板主(V)驗證(P)清除[0]";
     else
 	prompt = "請選擇 (1)修改資料 (2)設定密碼 (M)聯絡信箱 (B)擔任板主 (V)驗證資料 [0]結束 ";
     ans = vans(prompt);
@@ -1309,22 +1320,29 @@ prompt_again:
 	break;
 
     case '4':
-	tokill = 1;
+    case 'p':
 	{
+	    tokill = (ans == 'p') ? 2 : 1;
 	    char *reason = kill_reason;
 	    while (!getdata(b_lines-3, 0, "請輸入理由以示負責：", reason, 50, DOECHO));
-	    if (vans(MSG_SURE_NY) != 'y')
-	    {
+	    if (tokill == 2) {
+		char confirm[IDLEN + 1];
+		getdata(b_lines-2, 0, "永久清除無法復原！請再輸入一次帳號 ID 確認：", confirm, sizeof(confirm), DOECHO);
+		if (strcasecmp(confirm, x.userid) != 0) {
+		    fail++;
+		    break;
+		}
+	    } else if (vans(MSG_SURE_NY) != 'y') {
 		fail++;
 		break;
 	    }
 	    pre_confirmed = 1;
-	    AUTO_STR(msg, "帳號 %s 由站長 %s 執行刪除，理由:\n %s\n\n"
+	    AUTO_STR(msg, "帳號 %s 由站長 %s 執行%s，理由:\n %s\n\n"
 			  "真實姓名:%s\n住址:%s\n認證紀錄:%s\nEmail:%s\n",
-			  x.userid, cuser.userid, reason,
+			  x.userid, cuser.userid, tokill == 2 ? "永久清除" : "移除(可復原)", reason,
 			  x.realname, x.address, x.justify, x.email);
 	    post_msg(BN_SECURITY,
-		     TEMPFORMAT(STRLEN, "刪除ID: %s (站長: %s)", x.userid, cuser.userid),
+		     TEMPFORMAT(STRLEN, "%sID: %s (站長: %s)", tokill == 2 ? "清除" : "移除", x.userid, cuser.userid),
 		     msg,
 		     "[系統安全局]");
 	}
@@ -1450,7 +1468,10 @@ prompt_again:
         int ret;
 	kick_all(x.userid);
 	delete_allpost(x.userid);
-        ret = kill_user(unum, x.userid, kill_reason);
+	if (tokill == 2)
+	    ret = kill_user(unum, x.userid, kill_reason);
+	else
+	    ret = remove_user(unum, x.userid, kill_reason);
 	if (ret)
             vmsgf("刪除失敗，錯誤碼: %d", ret);
 	return;

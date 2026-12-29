@@ -21,8 +21,11 @@ import (
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
 	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
 	"bof/lib/svcrpc"
 	"bof/lib/wire"
+	bofproto "bof/service/bof/protocol"
+	bofrpc "bof/service/bof/rpc"
 	"bof/service/person/client"
 	"bof/service/person/daemon"
 	"bof/service/person/protocol"
@@ -49,9 +52,11 @@ commands:
   accept-user <userid> grants registration perms (ACCEPTED, POST, defaults)
   remove <userid> <reason>
                        marks an account removed (reversible via restore)
-  restore <userid>     restores a previously removed account
-  purge [-y] <userid> <reason>
-                       permanently wipes an account's personal data (-y skips prompt)
+  restore <userid>     restores a previously removed account (moderator roles
+                       removed earlier are not restored automatically)
+  purge [-y] [-as admin] <userid> <reason>
+                       permanently wipes an account via bof.svc (home, mail,
+                       readmarks, person.db; requires bof.svc running)
   history <userid>     who had userid when, why deleted, the emails, and
                        the approval (never accepted, accepted, or accepted
                        once and revoked)
@@ -216,13 +221,20 @@ func main() {
 		if id, err = c.findRemovedAccount(userid); err == nil {
 			_, err = c.call("", protocol.CmdRestorePerson, 5*time.Second, "id", id, "name", userid)
 			if err == nil {
-				out = fmt.Appendf(nil, "%s (#%d) restored", userid, id)
+				out = fmt.Appendf(nil, "%s (#%d) restored (note: moderator/board roles removed earlier are not restored automatically)", userid, id)
 			}
 		}
 	case "purge":
-		yes, rest := false, args[1:]
-		if len(rest) > 0 && rest[0] == "-y" {
-			yes, rest = true, rest[1:]
+		yes, asAdmin, rest := false, "SYSOP", args[1:]
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+			switch {
+			case rest[0] == "-y":
+				yes, rest = true, rest[1:]
+			case rest[0] == "-as" && len(rest) >= 2:
+				asAdmin, rest = rest[1], rest[2:]
+			default:
+				usage()
+			}
 		}
 		if len(rest) < 2 {
 			usage()
@@ -235,13 +247,13 @@ func main() {
 				os.Exit(1)
 			}
 		}
-		if id, err = c.findAccountOrRemoved(userid); err == nil {
-			var ar []byte
-			ar, err = c.call("archive", protocol.CmdPurge, 10*time.Second,
-				"id", id, "name", userid, "kind", "PURGE", "reason", reason)
-			if err == nil {
-				out = fmt.Appendf(nil, "%s (#%d) purged: %s", userid, id, daemon.ArchiveText(ar))
-			}
+		var m svcmsg.Msg
+		m.Add("user", asAdmin)
+		m.Add("from", "person.ctl")
+		m.Add("person_name", userid)
+		m.Add("reason", reason)
+		if _, err = svcrpc.Call(bofrpc.SocketPath(*bbsHome), 30*time.Second, bofproto.CmdPurgePerson, m); err == nil {
+			out = fmt.Appendf(nil, "%s purged via bof.svc", userid)
 		}
 	case "clear-disposable-emails":
 		dry, rest := false, args[1:]

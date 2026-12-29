@@ -28,8 +28,40 @@ user_info_admin(const char *userid)
 {
     userec_t xuser;
     int id = getuser(userid, &xuser);
-    if (!id)
-	return -1;
+    if (!id) {
+	int state = PERSON_STATE_NONE;
+	uint32_t pid = 0;
+	if (user_can_now(BOF_CAN_PURGE_PERSON, 0, NULL) &&
+	    person_svc_account_state(0, userid, &state, &pid, NULL) == 0 &&
+	    state == PERSON_STATE_REMOVED && pid != 0) {
+	    char mode = vans("此帳號已移除：[r]復原 / [p]永久清除 / [q]取消: ");
+	    if (mode == 'r') {
+		if (restore_user_account((int)pid, userid, (uint32_t)usernum) == 0) {
+		    vmsg("帳號已復原（原板主或看板身分不會自動加回，請另行指派）。");
+		    id = getuser(userid, &xuser);
+		} else {
+		    vmsgf("無法復原帳號: %s", person_svc_last_error());
+		    return 0;
+		}
+	    } else if (mode == 'p') {
+		char reason[50] = "", confirm[IDLEN + 1] = "";
+		while (!getdata(b_lines - 3, 0, "請輸入理由以示負責：", reason, sizeof(reason), DOECHO));
+		getdata(b_lines - 2, 0, "永久清除無法復原！請再輸入一次帳號 ID 確認：", confirm, sizeof(confirm), DOECHO);
+		if (strcasecmp(confirm, userid) == 0) {
+		    int ret = kill_user((int)pid, userid, reason);
+		    if (ret)
+			vmsgf("永久清除失敗，錯誤碼: %d", ret);
+		    else
+			vmsg("帳號已永久清除。");
+		}
+		return 0;
+	    } else {
+		return 0;
+	    }
+	}
+	if (!id)
+	    return -1;
+    }
     vs_hdr("使用者設定");
     user_display(&xuser, 1);
     if (user_can_now(BOF_CAN_ADMINISTER_PERSON, 0, NULL))

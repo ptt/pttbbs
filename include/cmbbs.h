@@ -233,6 +233,9 @@ typedef enum {
 // through BoF (bof_purge_person()).
 int  purge_user_account(int id, const char *userid, const char *action_tag,
                         uint32_t by, const char *reason);
+int  remove_user_account(int id, const char *userid, const char *action_tag,
+                         uint32_t by, const char *reason);
+int  restore_user_account(int id, const char *userid, uint32_t by);
 struct bof_bbs_account_t;
 void log_account_event(const char *action, int id, const struct bof_bbs_account_t *a,
                        const char *from);

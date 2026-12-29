@@ -172,6 +172,9 @@ int shim_set_perms(const char *user, const char *from, const char *person,
                    uint64_t *id, uint32_t *after);
 int shim_purge_person(const char *user, const char *from, const char *person,
                       const char *reason);
+int shim_remove_person(const char *user, const char *from, const char *person,
+                       const char *reason);
+int shim_restore_person(const char *user, const char *from, const char *person);
 /* Not a group that has boards. */
 int shim_remove_board(const char *user, const char *from, const char *board,
                       const char *reason);

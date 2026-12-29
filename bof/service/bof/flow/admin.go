@@ -8,6 +8,8 @@ type adminBBS interface {
 	// of the person.
 	SetPerms(a Actor, person string, set, clear uint32, reason string) (id uint64, after uint32, err error)
 	PurgePerson(a Actor, person, reason string) error
+	RemovePerson(a Actor, person, reason string) error
+	RestorePerson(a Actor, person string) error
 	RemoveBoard(a Actor, board, reason string) error
 	// PasswordChanged: byEmail is the email that proved who a is, if the
 	// password was reset by one.
@@ -28,6 +30,22 @@ func (f *Flows) PurgePerson(a Actor, person, reason string) error {
 		return &Error{ErrInvalid.Name, "reason"}
 	}
 	return f.BBS.PurgePerson(a, person, reason)
+}
+
+// RemovePerson marks an account removed (reversible via RestorePerson).
+func (f *Flows) RemovePerson(a Actor, person, reason string) error {
+	if reason = oneLine(reason); reason == "" {
+		return &Error{ErrInvalid.Name, "reason"}
+	}
+	return f.BBS.RemovePerson(a, person, reason)
+}
+
+// RestorePerson restores a previously removed account.
+func (f *Flows) RestorePerson(a Actor, person string) error {
+	if person = oneLine(person); person == "" {
+		return &Error{ErrInvalid.Name, "person_name"}
+	}
+	return f.BBS.RestorePerson(a, person)
 }
 
 // RemoveCommunity deletes a board, or a group without boards in it.

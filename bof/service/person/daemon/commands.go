@@ -181,7 +181,10 @@ func init() {
 			})
 		}},
 		protocol.CmdRestorePerson: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
-			id, name, by := r.ID("id"), r.Raw("name"), r.U32("by")
+			id, name, by := r.U32("id"), r.Raw("name"), r.U32("by")
+			if id == 0 && name == "" {
+				r.Bad("id")
+			}
 			return checked(r, func() (svcmsg.Msg, error) {
 				return nil, s.RestoreRemoved(id, name, by)
 			})

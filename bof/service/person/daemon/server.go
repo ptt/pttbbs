@@ -449,9 +449,32 @@ func (s *Server) Remove(id uint32, userid string, d *store.Deletion) error {
 }
 
 // RestoreRemoved restores a removed (not purged) account and puts it back into SHM.
+// When id is 0, looks up the most recent removed account with userid.
 func (s *Server) RestoreRemoved(id uint32, userid string, by uint32) error {
 	s.acct.Lock()
 	defer s.acct.Unlock()
+	if id == 0 && userid != "" {
+		uses, err := s.store.NameHistory(userid)
+		if err != nil {
+			return err
+		}
+		for i := len(uses) - 1; i >= 0; i-- {
+			p, err := s.store.Get(uses[i].ID)
+			if err != nil || p.Kind != store.KindAccount || !strings.EqualFold(p.Name, userid) {
+				continue
+			}
+			if p.Purged != 0 {
+				return store.ErrPurged
+			}
+			if p.Deleted != 0 {
+				id = p.ID
+				break
+			}
+		}
+		if id == 0 {
+			return store.ErrNotFound
+		}
+	}
 	defer s.lockAccts(id)()
 	p, err := s.store.Get(id)
 	if err != nil {

@@ -16,6 +16,14 @@ func (b *bbs) PurgePerson(_ Actor, person, reason string) error {
 	b.log = append(b.log, "purge "+person+" "+reason)
 	return nil
 }
+func (b *bbs) RemovePerson(_ Actor, person, reason string) error {
+	b.log = append(b.log, "remove-person "+person+" "+reason)
+	return nil
+}
+func (b *bbs) RestorePerson(_ Actor, person string) error {
+	b.log = append(b.log, "restore-person "+person)
+	return nil
+}
 func (b *bbs) RemoveBoard(_ Actor, board, reason string) error {
 	b.log = append(b.log, "remove "+board+" "+reason)
 	return nil

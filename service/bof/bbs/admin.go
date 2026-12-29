@@ -25,6 +25,18 @@ func (b BBS) PurgePerson(a flow.Actor, person, reason string) error {
 	}, a.Name, a.From, person, reason)
 }
 
+func (b BBS) RemovePerson(a flow.Actor, person, reason string) error {
+	return b.callAs(a, about{person: person}, func(c []*C.char) C.int {
+		return C.shim_remove_person(c[0], c[1], c[2], c[3])
+	}, a.Name, a.From, person, reason)
+}
+
+func (b BBS) RestorePerson(a flow.Actor, person string) error {
+	return b.callAs(a, about{person: person}, func(c []*C.char) C.int {
+		return C.shim_restore_person(c[0], c[1], c[2])
+	}, a.Name, a.From, person)
+}
+
 func (b BBS) RemoveBoard(a flow.Actor, board, reason string) error {
 	return b.callAs(a, onBoard(board), func(c []*C.char) C.int {
 		return C.shim_remove_board(c[0], c[1], c[2], c[3])
