@@ -357,12 +357,39 @@ func postRestriction(p *Person, b *Board) Verdict {
 // withinLimits takes them as the header of a board keeps them.
 func withinLimits(p *Person, logins, badpost int) Verdict {
 	switch {
-	case p.NumLoginDays/10 < logins:
+	case tooFewLogins(p, logins):
 		return deny(siteapi.DeniedTooFewLogins, ErrNotAllowed)
-	case siteconst.CONFIG_ASSESS && p.Badpost > 255-badpost:
+	case tooManyBadposts(p, badpost):
 		return deny(siteapi.DeniedTooManyBadposts, ErrNotAllowed)
 	}
 	return allowed
+}
+
+func tooFewLogins(p *Person, limit int) bool { return p.NumLoginDays/10 < limit }
+
+func tooManyBadposts(p *Person, limit int) bool {
+	return siteconst.CONFIG_ASSESS && p.Badpost > 255-limit
+}
+
+// UnmetLimits are all the limits of b that p is short of, to post and to sign
+// petitions; none for those who pass them anyway.
+func UnmetLimits(src Source, p *Person, b *Board) (post, petition []siteapi.Denial) {
+	unmet := func(logins, badpost int) (out []siteapi.Denial) {
+		if tooFewLogins(p, logins) {
+			out = append(out, siteapi.DeniedTooFewLogins)
+		}
+		if tooManyBadposts(p, badpost) {
+			out = append(out, siteapi.DeniedTooManyBadposts)
+		}
+		return out
+	}
+	if !postRestriction(p, b).OK() {
+		post = unmet(b.PostLimitLogins, b.PostLimitBadpost)
+	}
+	if !Ask(src, p, siteapi.CanModerateCommunity, Target{Board: b}).OK() {
+		petition = unmet(b.PetitionLimitLogins, b.PetitionLimitBadpost)
+	}
+	return post, petition
 }
 
 func canPost(p *Person, b *Board, f *Facts) Verdict {

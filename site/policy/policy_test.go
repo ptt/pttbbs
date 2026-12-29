@@ -5,6 +5,7 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"bof-site/siteconst"
@@ -90,6 +91,34 @@ func check(t *testing.T, rules []aRule) {
 			}
 		} else if v.OK() || v.Why != r.want {
 			t.Errorf("%s: %s: %+v, want %s", r.ability, r.name, v, r.want)
+		}
+	}
+}
+
+func TestUnmetLimits(t *testing.T) {
+	const few, bad = siteapi.DeniedTooFewLogins, siteapi.DeniedTooManyBadposts
+	b := moderatedBy(other, 0)
+	b.PostLimitLogins, b.PostLimitBadpost = 10, 255
+	b.PetitionLimitLogins, b.PetitionLimitBadpost = 5, 255-1
+	mine := *b
+	mine.Moderators[0] = me
+	p := who(user)
+	p.NumLoginDays, p.Badpost = 50, 1
+	poor, admin := who(user), who(user|sysop)
+	poor.Badpost = 2
+	for _, c := range []struct {
+		p              *Person
+		b              *Board
+		post, petition []siteapi.Denial
+	}{
+		{&p, b, []siteapi.Denial{few, bad}, nil},
+		{&poor, b, []siteapi.Denial{few, bad}, []siteapi.Denial{few, bad}},
+		{&poor, &mine, nil, nil},
+		{&admin, b, nil, nil},
+	} {
+		post, petition := UnmetLimits(world{}, c.p, c.b)
+		if !slices.Equal(post, c.post) || !slices.Equal(petition, c.petition) {
+			t.Errorf("%+v: %v %v, want %v %v", c.p, post, petition, c.post, c.petition)
 		}
 	}
 }

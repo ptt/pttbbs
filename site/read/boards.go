@@ -185,6 +185,28 @@ func (s *Reader) CommunitySettingPermissions(user, board string) (map[string]pol
 	return policy.CommunitySettingPermissions(s, &p, &pb), true
 }
 
+// Posting is whether one may post on a board (Verdict), and the limits of the
+// board one is short of.
+type Posting struct {
+	policy.Verdict
+	UnmetPost, UnmetPetition []siteapi.Denial
+}
+
+// Posting is that of user on board; ok is false if either is not there.
+func (s *Reader) Posting(user, board string) (out Posting, ok bool) {
+	p, err := s.PolicyPerson(user)
+	if user == "" || err != nil {
+		return out, false
+	}
+	pb, ok := s.PolicyBoardByName(board)
+	if !ok {
+		return out, false
+	}
+	out.Verdict = s.can(&p, siteapi.CanCreatePost, &pb)
+	out.UnmetPost, out.UnmetPetition = policy.UnmetLimits(s, &p, &pb)
+	return out, true
+}
+
 // GemRole returns the gem.svc visibility role ("all", "friend", or "public")
 // for user reading board's essence area.
 func (s *Reader) GemRole(user, board string) string {
