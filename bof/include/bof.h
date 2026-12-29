@@ -483,7 +483,8 @@ typedef struct bof_bbs_account_t {
     uint32_t bbs_perms, bbs_roles;
     char bbs_fhash[16], bbs_bhash[72];  /* of the password */
     int bbs_2fa;
-    char bbs_realname[64], bbs_address[128], bbs_career[64];
+    /* The limits of package profile (person.svc), in UTF-8. */
+    char bbs_realname[96], bbs_address[256], bbs_career[192];
     char bbs_justify[64];               /* how it was verified */
     int bbs_ua_version;                 /* user agreement */
     uint32_t bbs_uflag, bbs_loginview;

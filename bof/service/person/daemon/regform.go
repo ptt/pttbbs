@@ -41,18 +41,6 @@ type RegFormView struct {
 	EmailVerified bool   `json:"bbs_email_verified,omitempty"`
 }
 
-// truncate cuts s to maxBytes, as the record of the BBS has it.
-func truncate(s string, maxBytes int) store.Text {
-	s = strings.TrimSpace(s)
-	n := 0
-	for i, r := range s {
-		if n += profile.Width(string(r)); n > maxBytes {
-			return store.Text(s[:i])
-		}
-	}
-	return store.Text(s)
-}
-
 func (s *Server) regFormView(rf *store.RegForm) RegFormView {
 	v := RegFormView{RegForm: *rf}
 	if p, err := s.store.Get(rf.PersonID); err == nil {
@@ -123,7 +111,7 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 	}
 	in.IsLivingInTW = nil // no longer asked: the address is in Taiwan
 	p := profile.Profile{Realname: in.Realname, Career: in.Career, Address: in.Address}
-	if err := p.Check(profile.Form, s.readEtc); err != nil {
+	if err := p.Check(s.readEtc); err != nil {
 		return nil, err
 	}
 	if in.Lasthost == "" {
@@ -133,9 +121,9 @@ func (s *Server) SubmitRegForm(id uint32, in store.RegForm) (*RegFormView, error
 	if err != nil {
 		return nil, err
 	}
-	realname := truncate(rf.Realname, profile.Account[profile.Realname])
-	career := truncate(rf.Career, profile.Account[profile.Career])
-	address := truncate(rf.Address, profile.Account[profile.Address])
+	realname := store.Text(strings.TrimSpace(rf.Realname))
+	career := store.Text(strings.TrimSpace(rf.Career))
+	address := store.Text(strings.TrimSpace(rf.Address))
 	justify := store.Text("<Manual>")
 	if _, _, err := s.ChangeRegistration(id, &store.RegistrationChange{
 		Realname: &realname,
@@ -193,9 +181,9 @@ func (s *Server) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 		adminName = p.Name
 	}
 	if approve {
-		realname := truncate(rf.Realname, profile.Account[profile.Realname])
-		career := truncate(rf.Career, profile.Account[profile.Career])
-		address := truncate(rf.Address, profile.Account[profile.Address])
+		realname := store.Text(strings.TrimSpace(rf.Realname))
+		career := store.Text(strings.TrimSpace(rf.Career))
+		address := store.Text(strings.TrimSpace(rf.Address))
 		justify := store.Text(fmt.Sprintf("[%s] %s", adminName, time.Now().Format("01/02/2006 15:04:05 Mon")))
 		c := &store.RegistrationChange{
 			Realname: &realname,

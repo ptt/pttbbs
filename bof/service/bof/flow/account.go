@@ -32,7 +32,7 @@ type accountBBS interface {
 
 // CheckProfile tells what is wrong with a field of a new account.
 func (f *Flows) CheckProfile(field profile.Field, value string) error {
-	return profileError(profile.Check(field, value, profile.Account, f.BBS.ReadRegFile))
+	return profileError(profile.Check(field, value, f.BBS.ReadRegFile))
 }
 
 // CreateAccount makes the account a.Name for who is at a.From.
@@ -44,7 +44,7 @@ func (f *Flows) CreateAccount(a Actor, n NewAccount) (id, approved int, err erro
 	} else if n.FHash == "" && n.BHash == "" {
 		return 0, 0, ErrInvalid
 	}
-	if err := n.Profile.Check(profile.Account, f.BBS.ReadRegFile); err != nil {
+	if err := n.Profile.Check(f.BBS.ReadRegFile); err != nil {
 		return 0, 0, profileError(err)
 	}
 	if n.Password != "" {

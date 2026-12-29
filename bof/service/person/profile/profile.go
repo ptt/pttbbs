@@ -24,15 +24,9 @@ const (
 	Address  Field = "bbs_address"
 )
 
-// Limits are the longest texts taken, in bytes of the records of the BBS.
-type Limits map[Field]int
-
-var (
-	// Account is what the record of an account holds (userec_t).
-	Account = Limits{Realname: 19, Career: 39, Address: 49}
-	// Form is what a registration form holds.
-	Form = Limits{Realname: 60, Career: 120, Address: 160}
-)
+// limits are the longest texts taken, in bytes of the legacy encoding of the
+// BBS (Width). bof_bbs_account_t has room for them in UTF-8.
+var limits = map[Field]int{Realname: 60, Career: 120, Address: 160}
 
 // Error is a field that is not taken: a name (bbs_invalid_realname, ...),
 // and why, for the user.
@@ -60,7 +54,7 @@ var rules = map[Field]rule{
 
 // Check tells what is wrong with one field; nil: nothing. read gives the
 // text of a file in etc/ ("": none).
-func Check(f Field, value string, lim Limits, read func(name string) string) error {
+func Check(f Field, value string, read func(name string) string) error {
 	r, ok := rules[f]
 	if !ok {
 		return &Error{"invalid_body_field", string(f)}
@@ -73,7 +67,7 @@ func Check(f Field, value string, lim Limits, read func(name string) string) err
 	if Width(strings.Join(strings.Fields(value), "")) < r.min {
 		return fail(r.short)
 	}
-	if n := lim[f]; Width(value) > n {
+	if n := limits[f]; Width(value) > n {
 		return fail(fmt.Sprintf("%s太長了，最多 %d 個中文字。", r.label, n/2))
 	}
 	if f == Address {
@@ -100,12 +94,12 @@ func Check(f Field, value string, lim Limits, read func(name string) string) err
 type Profile struct{ Realname, Career, Address string }
 
 // Check is the first field that is wrong, or nil.
-func (p Profile) Check(lim Limits, read func(name string) string) error {
+func (p Profile) Check(read func(name string) string) error {
 	for _, f := range []struct {
 		field Field
 		value string
 	}{{Realname, p.Realname}, {Career, p.Career}, {Address, p.Address}} {
-		if err := Check(f.field, f.value, lim, read); err != nil {
+		if err := Check(f.field, f.value, read); err != nil {
 			return err
 		}
 	}
