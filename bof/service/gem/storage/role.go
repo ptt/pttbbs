@@ -15,14 +15,17 @@ type Role int
 
 const (
 	RoleAll    Role = iota
+	RoleFriend      // boards and site: hidden entries visible, mod-only hidden
 	RolePublic      // the boards and the site, without hidden entries
 )
 
-// ParseRole reads a role of the protocol ("all", "public").
+// ParseRole reads a role of the protocol ("all", "friend", "public").
 func ParseRole(s string) (Role, error) {
 	switch s {
 	case "all":
 		return RoleAll, nil
+	case "friend":
+		return RoleFriend, nil
 	case "public":
 		return RolePublic, nil
 	}
@@ -37,7 +40,14 @@ func (r Role) canRead(root string) bool {
 
 // sees tells whether r sees e.
 func (r Role) sees(e *Entry) bool {
-	return r == RoleAll || !e.Meta.Hidden() && !e.Meta.ModeratorOnly()
+	switch r {
+	case RoleAll:
+		return true
+	case RoleFriend:
+		return !e.Meta.ModeratorOnly()
+	default:
+		return !e.Meta.Hidden() && !e.Meta.ModeratorOnly()
+	}
 }
 
 // filter returns l as r sees it: what is hidden is not there, so a path

@@ -32,7 +32,7 @@ typedef struct shim_facts_t {
     uint32_t to_id, to_perms;   /* 0: none */
 } shim_facts_t;
 
-enum { SHIM_NUM_ABILITIES = 33 };       /* as BOF_NUM_ABILITIES */
+enum { SHIM_NUM_ABILITIES = 34 };       /* as BOF_NUM_ABILITIES */
 /* By bof_ability_t: a bof_error_t, and a bof_denial_t. */
 typedef struct shim_verdicts_t {
     uint8_t err[SHIM_NUM_ABILITIES], why[SHIM_NUM_ABILITIES];

@@ -967,7 +967,8 @@ typedef struct bof_post_t bof_post_t;
     X(BBS_REGISTER_BY_EMAIL, bbs_register_by_email) /* the person itself */ \
     X(MANAGE_COMMUNITY_SETTINGS, manage_community_settings) \
     X(SET_COMMUNITY_SLOW_MODE, set_community_slow_mode) \
-    X(ADMINISTER_COMMUNITY, administer_community)
+    X(ADMINISTER_COMMUNITY, administer_community) \
+    X(BBS_SEE_HIDDEN_GEM, bbs_see_hidden_gem)
 
 typedef enum bof_ability_t {
     BOF_CAN_NOTHING,            /* so that one not set is denied */

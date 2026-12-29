@@ -185,6 +185,26 @@ func (s *Reader) CommunitySettingPermissions(user, board string) (map[string]pol
 	return policy.CommunitySettingPermissions(s, &p, &pb), true
 }
 
+// GemRole returns the gem.svc visibility role ("all", "friend", or "public")
+// for user reading board's essence area.
+func (s *Reader) GemRole(user, board string) string {
+	p, err := s.reader(user)
+	if err != nil {
+		return "public"
+	}
+	pb, ok := s.PolicyBoardByName(board)
+	if !ok {
+		return "public"
+	}
+	if policy.Ask(s, &p, siteapi.CanModerateCommunity, policy.Target{Board: &pb}).OK() {
+		return "all"
+	}
+	if policy.Ask(s, &p, siteapi.CanBBSSeeHiddenGem, policy.Target{Board: &pb}).OK() {
+		return "friend"
+	}
+	return "public"
+}
+
 // Moderates tells whether the account user is listed as a moderator.
 func (s *Reader) Moderates(board, user string) bool {
 	b, ok := s.shm.FindBoard(board)

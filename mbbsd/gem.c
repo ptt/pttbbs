@@ -185,6 +185,7 @@ typedef struct {
     char root[GEM_ROOT_SIZE];
     char sub[PATHLEN];
     gem_entry_t *ents;
+    bool can_see_hidden;
 } gmenu_t;
 
 #define FHSZ            sizeof(fileheader_t)
@@ -1056,8 +1057,7 @@ isvisible_man(const gmenu_t * me)
 	return 0;
     if (fhdr->filemode & FILE_HIDE)
     {
-	if (currstat == ANNOUNCE ||
-	    !is_hidden_board_friend(me->m.bid, currutmp->person_id))
+	if (currstat == ANNOUNCE || !me->can_see_hidden)
 	    return 0;
     }
     return 1;
@@ -1067,6 +1067,7 @@ typedef struct {
     char bReturnToRoot;		// 用來跳出 recursion
     int  z_indexes [STRLEN/2];	// each index code takes minimal 2 characters
     const char *backup_dir;    // 砍文章時要存到哪
+    bool can_see_hidden;
 }   a_menu_session_t;
 
 // look up current location
@@ -1972,6 +1973,7 @@ a_menu_rec(const char *maintitle, const char *path,
     if (listed < 0)
 	vmsgf("無法讀取精華區: %s", gem_last_error());
     me.m.bid = lastbid;
+    me.can_see_hidden = sess->can_see_hidden;
 
     /* 精華區-tree 中部份結構屬於 cuser ==> BM */
 
@@ -2108,6 +2110,16 @@ a_menu_rec(const char *maintitle, const char *path,
     return returnvalue;
 }
 
+static bool
+gem_can_see_hidden(int lastlevel, int lastbid)
+{
+    if (lastlevel >= MANAGER)
+	return true;
+    if (lastbid <= 0 || currstat == ANNOUNCE)
+	return false;
+    return user_can(BOF_CAN_BBS_SEE_HIDDEN_GEM, lastbid, NULL, NULL) == BOF_OK;
+}
+
 int
 a_menu(const char *maintitle, const char *path,
 	int lastlevel, int lastbid,
@@ -2115,6 +2127,7 @@ a_menu(const char *maintitle, const char *path,
 {
     a_menu_session_t sess = {0};
     sess.backup_dir = backup_dir;
+    sess.can_see_hidden = gem_can_see_hidden(lastlevel, lastbid);
     return a_menu_rec(maintitle, path,
 	    lastlevel, lastbid, trans_buffer,
 	    &sess, NULL, NULL, NULL);
@@ -2128,6 +2141,7 @@ a_menu_at(const char *maintitle, const char *path, int lastlevel,
     a_menu_session_t sess = {0};
     const int sel[2] = { at + 1, 0 };
     sess.backup_dir = backup_dir;
+    sess.can_see_hidden = gem_can_see_hidden(lastlevel, lastbid);
     return a_menu_rec(maintitle, path, lastlevel, lastbid, NULL, &sess,
 		      at >= 0 ? sel : NULL, NULL, NULL);
 }
