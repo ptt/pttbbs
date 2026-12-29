@@ -171,15 +171,44 @@ func (s *Reader) Moderates(board, user string) bool {
 	return err == nil && pb.IsModerator(&p)
 }
 
+// listFacts is a Reader for one person and many boards, most of which are in
+// the same groups.
+type listFacts struct {
+	*Reader
+	roles map[int]int64 // FactGroupRoles by the group
+}
+
+func (l *listFacts) Fact(which policy.Fact, p *policy.Person, b *policy.Board) int64 {
+	switch {
+	case b == nil:
+	case which == policy.FactGroupRoles && b.GID != b.BID:
+		roles, ok := l.roles[b.GID]
+		if !ok {
+			roles = l.Reader.Fact(which, p, b)
+			l.roles[b.GID] = roles
+		}
+		return roles
+	case which == policy.FactGroupRolesHere:
+		return int64(policy.GroupRoles(p, b.BID, func(bid int) (policy.Board, bool) {
+			if bid == b.BID {
+				return *b, true
+			}
+			return l.policyBoard(bid)
+		}))
+	}
+	return l.Reader.Fact(which, p, b)
+}
+
 // Access gives what p is to each place of the board cache, 0 where there is
 // no board. It is not complete if friend.svc cannot tell of whom p is a friend.
 func (s *Reader) Access(p *policy.Person) (out []byte, complete bool) {
 	out = make([]byte, s.shm.BoardCount())
 	var pb policy.Board // one for all: it is given to an interface
+	src := &listFacts{Reader: s, roles: map[int]int64{}}
 	for i := range out {
 		if b, ok := s.shm.Board(i + 1); ok {
 			pb = policy.BoardOf(b)
-			out[i] = byte(policy.AccessTo(s, p, &pb))
+			out[i] = byte(policy.AccessTo(src, p, &pb))
 		}
 	}
 	return out, p.ID == 0 || s.friendOf(p.ID) != nil
