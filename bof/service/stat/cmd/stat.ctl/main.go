@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,12 +13,13 @@ import (
 	"strconv"
 	"strings"
 
-	"bof-site/cbbs"
 	"bof/lib/svcctl"
 	"bof/lib/svcrpc"
 	"bof/service/stat/model"
 	"bof/service/stat/protocol"
 )
+
+var defaultBBSHome = "/home/bbs"
 
 func parseUserTarget(target string, req *model.Request) {
 	req.UserID = target
@@ -40,7 +42,7 @@ func printUsage() {
 func main() { svcctl.Exit(run()) }
 
 func run() int {
-	bbsHome := cbbs.BBSHome()
+	bbsHome := cmp.Or(os.Getenv("BBSHOME"), defaultBBSHome)
 	defaultSocket := filepath.Join(bbsHome, "run", "stat.svc.sock")
 
 	socketPath := flag.String("socket", defaultSocket, "Path to UNIX domain socket")

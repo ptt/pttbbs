@@ -1,6 +1,6 @@
 # The services that need nothing of the BBS; the programs of the others are in
 # service.
-SUBDIRS:=	notify poll stash
+SUBDIRS:=	friend notify poll register stash stat
 
 .PHONY: all clean install test $(SUBDIRS)
 

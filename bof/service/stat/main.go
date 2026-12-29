@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log"
@@ -11,15 +12,16 @@ import (
 	"path/filepath"
 	"time"
 
-	"bof-site/cbbs"
 	"bof/lib/svcmain"
 	"bof/lib/svcrpc"
 	"bof/service/stat/daemon"
 	"bof/service/stat/storage"
 )
 
+var defaultBBSHome = "/home/bbs"
+
 func main() {
-	bbsHome := cbbs.BBSHome()
+	bbsHome := cmp.Or(os.Getenv("BBSHOME"), defaultBBSHome)
 
 	defaultSocket := filepath.Join(bbsHome, "run", "stat.svc.sock")
 	defaultDB := filepath.Join(bbsHome, "run", "stat.db")

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -11,20 +12,18 @@ import (
 	"path/filepath"
 	"strings"
 
-	"bof-site/cbbs"
 	"bof/lib/svcctl"
 	"bof/lib/svcrpc"
 	"bof/service/friend/daemon"
 	"bof/service/friend/protocol"
 )
 
+var defaultBBSHome = "/home/bbs"
+
 func main() { svcctl.Exit(run()) }
 
 func run() int {
-	bbsHome := os.Getenv("BBSHOME")
-	if bbsHome == "" {
-		bbsHome = cbbs.BBSHome()
-	}
+	bbsHome := cmp.Or(os.Getenv("BBSHOME"), defaultBBSHome)
 	defaultSocket := filepath.Join(bbsHome, "run", "friend.svc.sock")
 
 	socketPath := flag.String("socket", defaultSocket, "Path to UNIX domain socket")

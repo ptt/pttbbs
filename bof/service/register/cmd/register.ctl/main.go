@@ -5,13 +5,13 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
-	"bof-site/cbbs"
 	"bof/lib/svcctl"
 	"bof/lib/svcmsg"
 	"bof/lib/svcrpc"
@@ -19,6 +19,8 @@ import (
 	"bof/service/register/disposable"
 	"bof/service/register/protocol"
 )
+
+var defaultBBSHome = "/home/bbs"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `usage: register.ctl [-bbshome dir] <command> [args]
@@ -46,7 +48,7 @@ commands:
 const callTimeout = 15 * time.Second // a mail is sent before the reply
 
 func main() {
-	bbsHome := flag.String("bbshome", cbbs.BBSHome(), "BBSHOME")
+	bbsHome := flag.String("bbshome", cmp.Or(os.Getenv("BBSHOME"), defaultBBSHome), "BBSHOME")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()
