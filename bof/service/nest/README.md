@@ -378,7 +378,7 @@ nest.ctl sql "SELECT p.id, cm.name, p.post_file, p.title FROM posts p
 - Bodies and comments are in Pebble, not SQL: use `search-posts` or
   `dump` for them.
 
-## Persons: person IDs (`nest.ctl convert-persons`)
+## Persons: person IDs (`nest.ctl upgrade-persons`)
 
 Records name persons by the person ID of person.svc, with the top bit set
 (`model.PersonOf`: `creator_id` 9223372036854775850 is person 42).
@@ -396,9 +396,9 @@ comments, history, votes, meta.sqlite3, the moderators and the moderation
 store), a batch at a time, in key order, and goes on where it stopped:
 
 ```
-nest.ctl convert-persons start [batch [pause_ms [seconds]]]   # in the background
-nest.ctl convert-persons status
-nest.ctl convert-persons stop      # after the current batch; start goes on
+nest.ctl upgrade-persons start [batch [pause_ms [seconds]]]   # in the background
+nest.ctl upgrade-persons status
+nest.ctl upgrade-persons stop      # after the current batch; start goes on
 ```
 
 `seconds` ends a run after that long (to measure it, or to run it at quiet

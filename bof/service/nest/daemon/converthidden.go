@@ -5,7 +5,7 @@ package daemon
 
 // The online conversion of posts hidden before dbe073bd7
 // (storage.ConvertHiddenPosts), run in the background by nest.ctl
-// convert-hidden.
+// upgrade-hidden.
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func (s *Server) startConvertHidden(dry bool) error {
 	c.state, c.dryRun, c.cancel = "running", dry, cancel
 	c.started, c.finished = time.Now().Unix(), 0
 	c.total, c.posts, c.errors, c.lastError = storage.ConvertHiddenStep{}, nil, nil, ""
-	log.Printf("[nest.svc] convert-hidden started (dry run: %v)", dry)
+	log.Printf("[nest.svc] upgrade-hidden started (dry run: %v)", dry)
 	s.handlers.Add(1) // Stop waits for it before closing the storage.
 	go func() {
 		defer s.handlers.Done()
@@ -91,7 +91,7 @@ func (s *Server) startConvertHidden(dry bool) error {
 			c.state, c.lastError = "failed", err.Error()
 		}
 		t := c.total
-		log.Printf("[nest.svc] convert-hidden %s: scanned %d, hidden %d, converted %d, skipped %d, failed %d (dry run: %v) %s",
+		log.Printf("[nest.svc] upgrade-hidden %s: scanned %d, hidden %d, converted %d, skipped %d, failed %d (dry run: %v) %s",
 			c.state, t.Scanned, t.Hidden, t.Converted, t.Skipped, t.Failed, dry, c.lastError)
 	}()
 	return nil
@@ -113,7 +113,7 @@ func (c *hiddenConversion) add(st storage.ConvertHiddenStep) {
 		}
 	}
 	for _, e := range st.Errors {
-		log.Printf("[nest.svc] convert-hidden: %s", e)
+		log.Printf("[nest.svc] upgrade-hidden: %s", e)
 		if len(c.errors) < maxHiddenListed {
 			c.errors = append(c.errors, e)
 		}

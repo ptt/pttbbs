@@ -24,7 +24,7 @@ older site (see Import), and writes down what each slot held then.
 Old stored values name an account as `user_t` (its old slot and
 firstlogin) or by slot alone. person.svc does not resolve them: the
 converters of the upgrade (`upgrade/convert_persons`, `poll.ctl
-convert-persons`, nest.svc's online conversion) read the table of legacy
+upgrade`, nest.svc's online conversion) read the table of legacy
 slots instead.
 
 ## Storage

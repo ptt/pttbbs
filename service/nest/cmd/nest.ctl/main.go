@@ -293,9 +293,9 @@ func run() int {
 	case "reindex-comments":
 		return reindexComments(args[1:])
 
-	case "convert-hidden":
+	case "upgrade-hidden":
 		return convertHidden(args[1:])
-	case "convert-persons":
+	case "upgrade-persons":
 		return convertPersons(args[1:])
 
 	case "sql":
@@ -1528,9 +1528,9 @@ Usage:
   nest.ctl search-posts [-community B] [-author U] [-since T] [-until T] [-days N] [-re RE] [-title-only] [-removed] [-sort S] [-limit N] [-page N] [-ids|-tsv] [keyword...]
   nest.ctl search-comments [-community B] [-author U] [-since T] [-until T] [-days N] [-re RE] [-removed] [-history] [-sort New|Old] [-limit N] [-page N] [-ids|-tsv] [keyword...]
   nest.ctl reindex-comments [-since T | -days N]   (backfills the comment time index for search-comments)
-  nest.ctl convert-hidden [start|stop|status] [--dry-run] [--wait] [--list]
+  nest.ctl upgrade-hidden [start|stop|status] [--dry-run] [--wait] [--list]
                                             (online: posts hidden before their text went into the history)
-  nest.ctl convert-persons start [batch [pause_ms [seconds]]] | stop | status
+  nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status
                                             (rewrites the persons kept before person IDs, online;
                                              goes on where it stopped)
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)
@@ -1773,7 +1773,7 @@ func syncDir(comm string, dryRun bool, modes map[string]bool) error {
 // the persons kept before person IDs.
 func convertPersons(args []string) int {
 	if len(args) == 0 || (args[0] != "start" && args[0] != "stop" && args[0] != "status") {
-		return fail("Usage: nest.ctl convert-persons start [batch [pause_ms [seconds]]] | stop | status")
+		return fail("Usage: nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status")
 	}
 	kv := []any{"do", args[0]}
 	for i, a := range args[1:min(len(args), 4)] {
@@ -1782,7 +1782,7 @@ func convertPersons(args []string) int {
 	}
 	m, err := ask(protocol.CmdBBSConvertPersons, kv...)
 	if err != nil {
-		return fail("convert-persons failed: %v", err)
+		return fail("upgrade-persons failed: %v", err)
 	}
 	fmt.Println(m.Text("text"))
 	return 0

@@ -421,13 +421,13 @@ cp .BRD .BRD.before-persons
 upgrade/convert_persons -n && upgrade/convert_persons
 # poll.svc（認出舊資料庫會拒絕啟動；沒有 legacy_slots 或一筆都解不出來時 poll.ctl
 # 會拒絕，要 -force 才照轉）：
-bin/poll.ctl convert-persons -dry-run && bin/poll.ctl convert-persons && bin/poll.svc
+bin/poll.ctl upgrade -dry-run && bin/poll.ctl upgrade && bin/poll.svc
 
 # 6. 開站。
 
 # 7. 開站後的線上轉換（可停可續）：
-bin/nest.ctl convert-persons start          # nest.svc 的舊紀錄，數小時，見 bof/service/nest/README.md
-bin/nest.ctl convert-persons status
+bin/nest.ctl upgrade-persons start          # nest.svc 的舊紀錄，數小時，見 bof/service/nest/README.md
+bin/nest.ctl upgrade-persons status
 # 被略過的帳號：家目錄搬到 purged/home/<id>.pruned，清掉各服務的資料（數小時，-s 可續跑）
 upgrade/purge_pruned && upgrade/purge_pruned -w
 ```
@@ -480,7 +480,7 @@ upgrade/purge_pruned && upgrade/purge_pruned -w
 >   只改匿名文，幾分鐘內；其他都更小。版主帳號已刪除的拿掉；匿名文作者查不到的（發文後
 >   slot 換了人）改成 0，照樣是匿名文，只是沒人能改刪。只有 nest.svc 量太大，邊上線邊轉；
 >   它轉完以前要留著 `legacy_slots` 和 `legacy_slots.history`（slot 被重用前的舊主人；
->   nest.svc、`poll.ctl convert-persons`、`convert_persons` 讀它們，person.svc 不再查
+>   nest.svc、`poll.ctl upgrade`、`convert_persons` 讀它們，person.svc 不再查
 >   舊 slot）。
 > - **匿名文**不再顯示「匿名管理編號」，`etc/anonid.key` 可以刪掉；作者仍可修改、刪除。
 > - **nest.svc** 以 person.svc 的 person ID 認人（`etc/nest.svc.conf` 的 `person_svc`，
@@ -767,9 +767,9 @@ dbe073bd7 之前 nest.svc 鎖文只設 `locked`，原文還留在文章裡。新
 ```bash
 make -C bof/service/nest install
 # 重開 nest.svc 後（開站時跑；可以中途停止，再 start 會接著做）
-nest.ctl convert-hidden start --dry-run   # 先列出要轉換的文章
-nest.ctl convert-hidden start
-nest.ctl convert-hidden status            # stop 可以暫停
+nest.ctl upgrade-hidden start --dry-run   # 先列出要轉換的文章
+nest.ctl upgrade-hidden start
+nest.ctl upgrade-hidden status            # stop 可以暫停
 ```
 
 > - 只讀 `meta.sqlite3` 的 metadata 掃過所有文章（4800 萬篇約數分鐘到十幾分鐘），

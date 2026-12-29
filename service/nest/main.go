@@ -63,7 +63,7 @@ func (p *bbsPersons) Bind(st storage.Storage, personSock string) (model.UserReso
 		model.SetPersonForms(nil)
 		p.slots = nil
 	} else if p.slots != nil {
-		log.Printf("[nest.svc] records with old persons are read as person IDs (nest.ctl convert-persons)")
+		log.Printf("[nest.svc] records with old persons are read as person IDs (nest.ctl upgrade-persons)")
 	}
 
 	var users model.UserResolver

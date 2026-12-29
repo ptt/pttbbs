@@ -29,8 +29,8 @@ Texts are kept in UTF-8 and printed in Big5 on Big5 terminals; the byte
 counts in show stay those of UTF-8.
 `),
 		Commands: []svcctl.Command{{
-			Name: "convert-persons",
-			Usage: `  convert-persons [-dry-run] [-force]
+			Name: "upgrade",
+			Usage: `  upgrade [-dry-run] [-force]
                        rewrites the persons of an old database (packed
                        user_t) to person IDs; poll.svc stopped, after person.svc imported`,
 			Run: func(ctx svcctl.CommandContext, args []string) int {
@@ -43,7 +43,7 @@ counts in show stay those of UTF-8.
 // convertPersons runs store.ConvertPersons on the database of bbsHome,
 // by the table of legacy slots person.svc wrote at its import.
 func convertPersons(sock, bbsHome string, args []string) int {
-	fs := flag.NewFlagSet("convert-persons", flag.ExitOnError)
+	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
 	dryRun := fs.Bool("dry-run", false, "resolve, but write nothing")
 	force := fs.Bool("force", false, "convert even with no table of slots or no person resolved")
 	fs.Parse(args)

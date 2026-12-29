@@ -3,7 +3,7 @@
 
 package main
 
-// nest.ctl convert-hidden: the online conversion of posts hidden before
+// nest.ctl upgrade-hidden: the online conversion of posts hidden before
 // dbe073bd7 (BBS_CONVERT_HIDDEN_POSTS), run in nest.svc.
 
 import (
@@ -19,7 +19,7 @@ import (
 	"bof/service/nest/protocol"
 )
 
-const convertHiddenUsage = "Usage: nest.ctl convert-hidden [start|stop|status] [--dry-run] [--wait] [--list]"
+const convertHiddenUsage = "Usage: nest.ctl upgrade-hidden [start|stop|status] [--dry-run] [--wait] [--list]"
 
 // hiddenStatus is the reply of BBS_CONVERT_HIDDEN_POSTS status, with the
 // posts asked for.
@@ -67,7 +67,7 @@ func convertHidden(args []string) int {
 }
 
 func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
-	fset := flag.NewFlagSet("convert-hidden", flag.ContinueOnError)
+	fset := flag.NewFlagSet("upgrade-hidden", flag.ContinueOnError)
 	fset.Usage = func() {
 		fmt.Fprintln(fset.Output(), convertHiddenUsage)
 		fmt.Fprintln(fset.Output(), "  Converts, in nest.svc while it serves, the posts hidden (locked) before")
@@ -92,17 +92,17 @@ func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
 	switch sub {
 	case "start":
 		if _, err := ask(protocol.CmdBBSConvertHiddenPosts, "do", "start", "dry", *dry); err != nil {
-			return fail("convert-hidden: %v", err)
+			return fail("upgrade-hidden: %v", err)
 		}
 		if !*dry && !*wait {
-			fmt.Fprintln(stdout, "started; see nest.ctl convert-hidden status")
+			fmt.Fprintln(stdout, "started; see nest.ctl upgrade-hidden status")
 			return 0
 		}
 		return waitConvertHidden(stdout, poll, *dry || *list)
 	case "stop":
 		m, err := ask(protocol.CmdBBSConvertHiddenPosts, "do", "stop")
 		if err != nil {
-			return fail("convert-hidden: %v", err)
+			return fail("upgrade-hidden: %v", err)
 		}
 		fmt.Fprintln(stdout, orDash(m.Text("state")))
 	case "status":
@@ -111,7 +111,7 @@ func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
 		}
 		st, err := hiddenStatusFrom(0)
 		if err != nil {
-			return fail("convert-hidden: %v", err)
+			return fail("upgrade-hidden: %v", err)
 		}
 		st.print(stdout)
 		if *list {
@@ -131,7 +131,7 @@ func waitConvertHidden(stdout io.Writer, poll time.Duration, list bool) int {
 	for ; ; time.Sleep(poll) {
 		st, err := hiddenStatusFrom(printed)
 		if err != nil {
-			return fail("convert-hidden: %v", err)
+			return fail("upgrade-hidden: %v", err)
 		}
 		state := st.Text("state")
 		running := state == "running" || state == "stopping"

@@ -52,8 +52,8 @@ var (
 	ErrBadChoice    = errors.New("bbs_poll_bad_choice")
 	ErrInvalid      = errors.New("bad_request")
 	// ErrOldPersons: the database still keeps packed user_t (poll.ctl
-	// convert-persons, with poll.svc stopped).
-	ErrOldPersons = errors.New("persons not converted: run poll.ctl convert-persons")
+	// upgrade, with poll.svc stopped).
+	ErrOldPersons = errors.New("persons not converted: run poll.ctl upgrade")
 	// ErrNoneResolved is ConvertPersons resolving no person at all (a
 	// wrong or missing table of slots), unless forced.
 	ErrNoneResolved = errors.New("no person resolved (wrong table of slots?); -force converts anyway")
