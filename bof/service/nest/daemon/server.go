@@ -97,6 +97,7 @@ func NewServer(cfg ServerConfig, st storage.Storage) *Server {
 		Streams: map[string]func(net.Conn, *svcrpc.Request){
 			protocol.CmdBBSImportBoard:     s.watched(s.importBoard),
 			protocol.CmdBBSRenderCommunity: s.watched(s.renderCommunity),
+			protocol.CmdBBSCountPersons:    s.watched(s.countPersons),
 		}}
 	return s
 }

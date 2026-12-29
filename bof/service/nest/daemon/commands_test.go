@@ -46,7 +46,14 @@ func TestCommandsWithoutFields(t *testing.T) {
 		}
 	}
 	for cmd := range s.rpc.Streams {
-		if got := ask(cmd); got != badField {
+		got := ask(cmd)
+		if cmd == protocol.CmdBBSCountPersons {
+			if got != "" {
+				t.Errorf("%s: %q", cmd, got)
+			}
+			continue
+		}
+		if got != badField {
 			t.Errorf("%s: %q", cmd, got)
 		}
 	}

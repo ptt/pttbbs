@@ -297,6 +297,8 @@ func run() int {
 		return convertHidden(args[1:])
 	case "upgrade-persons":
 		return convertPersons(args[1:])
+	case "count-persons":
+		return countPersons()
 
 	case "sql":
 		return querySQL(args[1:])
@@ -1530,7 +1532,8 @@ Usage:
   nest.ctl reindex-comments [-since T | -days N]   (backfills the comment time index for search-comments)
   nest.ctl upgrade-hidden [start|stop|status] [--dry-run] [--wait] [--list]
                                             (online: posts hidden before their text went into the history)
-  nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status
+  nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status | restore <file.tsv.gz>...
+  nest.ctl count-persons   (read-only count of old/zero/person_id formats across all stores)
                                             (rewrites the persons kept before person IDs, online;
                                              goes on where it stopped)
   nest.ctl sql [-limit N] [-tsv] <query...|->   (read-only SELECT on meta.sqlite3; communities.db as c)
@@ -1769,21 +1772,62 @@ func syncDir(comm string, dryRun bool, modes map[string]bool) error {
 	return nil
 }
 
-// convertPersons asks nest.svc to start, stop or tell the conversion of
-// the persons kept before person IDs.
+// convertPersons asks nest.svc to start, stop, restore or tell the conversion
+// of the persons kept before person IDs.
 func convertPersons(args []string) int {
-	if len(args) == 0 || (args[0] != "start" && args[0] != "stop" && args[0] != "status") {
-		return fail("Usage: nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status")
+	if len(args) == 0 || (args[0] != "start" && args[0] != "stop" && args[0] != "status" && args[0] != "restore") {
+		return fail("Usage: nest.ctl upgrade-persons start [batch [pause_ms [seconds]]] | stop | status | restore <file.tsv.gz>...")
 	}
 	kv := []any{"do", args[0]}
-	for i, a := range args[1:min(len(args), 4)] {
-		n, _ := strconv.Atoi(a)
-		kv = append(kv, []string{"batch", "pause_ms", "seconds"}[i], n)
+	if args[0] == "restore" {
+		if len(args) < 2 {
+			return fail("Usage: nest.ctl upgrade-persons restore <file.tsv.gz>...")
+		}
+		for _, p := range args[1:] {
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				return fail("upgrade-persons restore: %v", err)
+			}
+			kv = append(kv, "path", abs)
+		}
+	} else {
+		for i, a := range args[1:min(len(args), 4)] {
+			n, _ := strconv.Atoi(a)
+			kv = append(kv, []string{"batch", "pause_ms", "seconds"}[i], n)
+		}
 	}
 	m, err := ask(protocol.CmdBBSConvertPersons, kv...)
 	if err != nil {
 		return fail("upgrade-persons failed: %v", err)
 	}
 	fmt.Println(m.Text("text"))
+	return 0
+}
+
+// countPersons scans every store read-only and prints actual counts of
+// old-format, 0, and personTag IDs (ignoring the done marker).
+func countPersons() int {
+	m, err := watch("", os.Stderr, protocol.CmdBBSCountPersons)
+	if err != nil {
+		return fail("count-persons failed: %v", err)
+	}
+	type row struct {
+		Store     string `json:"store"`
+		Field     string `json:"field"`
+		OldWithFL int64  `json:"old_with_fl"`
+		OldAnon   int64  `json:"old_anon"`
+		Zero      int64  `json:"zero"`
+		PersonID  int64  `json:"person_id"`
+	}
+	rows, err := wire.List[row](m, "store")
+	if err != nil {
+		return fail("count-persons decode failed: %v", err)
+	}
+	lines := []string{"STORE\tFIELD\tOLD_FL\tOLD_ANON\tZERO\tPERSON_ID"}
+	for _, r := range rows {
+		lines = append(lines, fmt.Sprintf("%s\t%s\t%d\t%d\t%d\t%d",
+			r.Store, r.Field, r.OldWithFL, r.OldAnon, r.Zero, r.PersonID))
+	}
+	table(os.Stdout, lines)
 	return 0
 }

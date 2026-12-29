@@ -84,6 +84,7 @@ const (
 	CmdBBSReindexComments       = "BBS_REINDEX_COMMENTS"
 	CmdBBSConvertHiddenPosts    = "BBS_CONVERT_HIDDEN_POSTS"
 	CmdBBSConvertPersons        = "BBS_CONVERT_PERSONS"
+	CmdBBSCountPersons          = "BBS_COUNT_PERSONS"
 	CmdQuerySQL                 = "QUERY_SQL"
 	CmdRepair                   = "REPAIR"
 	CmdRepairNames              = "REPAIR_NAMES"

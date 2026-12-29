@@ -163,6 +163,10 @@ type Storage interface {
 	// ConvertPersons rewrites the persons kept before person IDs, online
 	// (see convertpersons.go), until done or ctx ends.
 	ConvertPersons(ctx context.Context, o ConvertOptions) (ConvertStatus, error)
+	// RestoreZeroedPersons reverses zeroed records from ConvertPersons logs.
+	RestoreZeroedPersons(ctx context.Context, paths []string) (int64, error)
+	// CountPersons counts person ID formats across all stores read-only.
+	CountPersons(ctx context.Context, progress func(PersonCountProgress)) ([]PersonCountRow, error)
 	Backup(dest string) ([]string, error)
 	// Sync makes the writes so far durable (they are committed without
 	// sync); nest.svc also does it every FlushSeconds.

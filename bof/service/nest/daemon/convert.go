@@ -70,6 +70,22 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 		if c.cancel != nil {
 			c.cancel()
 		}
+	case "restore":
+		if c.running {
+			c.mu.Unlock()
+			return nil, invalid("convert-persons is running; stop it first")
+		}
+		paths := q.Texts("path")
+		if len(paths) == 0 {
+			c.mu.Unlock()
+			return nil, invalid("path")
+		}
+		c.mu.Unlock()
+		n, err := s.storage.RestoreZeroedPersons(s.ctx, paths)
+		if err != nil {
+			return nil, err
+		}
+		return fields(nil, "text", fmt.Sprintf("restored %d zeroed person fields", n))
 	case "status":
 	default:
 		c.mu.Unlock()
@@ -83,15 +99,48 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 	return fields(nil, "text", text)
 }
 
+func (s *Server) countPersons(ctx context.Context, q *request, progress func(current, total int)) (svcmsg.Msg, error) {
+	var totalScanned int64
+	rows, err := s.storage.CountPersons(ctx, func(p storage.PersonCountProgress) {
+		if p.Scanned == 0 {
+			return
+		}
+		totalScanned += p.Scanned
+		if progress != nil {
+			progress(int(totalScanned), 0)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	var m svcmsg.Msg
+	for _, r := range rows {
+		m.Add("store", r.Store)
+		m.Add("field", r.Field)
+		m.AddInt("old_with_fl", r.OldWithFL)
+		m.AddInt("old_anon", r.OldAnon)
+		m.AddInt("zero", r.Zero)
+		m.AddInt("person_id", r.PersonID)
+	}
+	return m, nil
+}
+
 func describeConvert(st storage.ConvertStatus, err error) string {
 	if st.Done {
-		return "done"
+		s := fmt.Sprintf("done (scanned %d, changed %d, zeroed %d)", st.Scanned, st.Changed, st.Zeroed)
+		if st.ZeroLog != "" {
+			s += " log: " + st.ZeroLog
+		}
+		return s
 	}
-	s := fmt.Sprintf("engine %d phase %s: scanned %d, changed %d", st.Engine, st.Phase, st.Scanned, st.Changed)
+	s := fmt.Sprintf("engine %d phase %s: scanned %d, changed %d, zeroed %d", st.Engine, st.Phase, st.Scanned, st.Changed, st.Zeroed)
 	if !st.Started.IsZero() {
 		if sec := time.Since(st.Started).Seconds(); sec > 0 {
 			s += fmt.Sprintf(" in %.0fs (%.0f/s)", sec, float64(st.Scanned)/sec)
 		}
+	}
+	if st.ZeroLog != "" {
+		s += " log: " + st.ZeroLog
 	}
 	if err != nil {
 		s += ": " + err.Error()
