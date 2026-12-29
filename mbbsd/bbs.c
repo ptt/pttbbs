@@ -1531,6 +1531,94 @@ reply_post(int ent GCC_UNUSED, fileheader_t * fhdr,
 }
 
 
+// Renders a Markdown post body file into BBS ANSI in place; 0 on success.
+static int
+convert_markdown_file_to_bbs(const char *fpath)
+{
+    enum { MAX_MD_BYTES = 1024 * 1024 };
+    FILE *fp = fopen(fpath, "rb");
+    if (!fp)
+        return -1;
+    struct stat st;
+    if (fstat(fileno(fp), &st) != 0 || st.st_size < 0 ||
+        st.st_size > MAX_MD_BYTES) {
+        fclose(fp);
+        return -1;
+    }
+    if (st.st_size == 0) {
+        fclose(fp);
+        return 0;
+    }
+    size_t fsz = (size_t)st.st_size;
+    char *raw = malloc(fsz + 1);
+    if (!raw) {
+        fclose(fp);
+        return -1;
+    }
+    size_t n = fread(raw, 1, fsz, fp);
+    fclose(fp);
+    raw[n] = '\0';
+
+    size_t mb_sz = n * 4 + 1;
+    char *mb = malloc(mb_sz);
+    char *rendered = NULL;
+    if (!mb) {
+        free(raw);
+        return -1;
+    }
+    storage_to_mb(raw, mb, mb_sz);
+    free(raw);
+
+    bof_error_t err = bbs_render_markdown(mb, &rendered);
+    free(mb);
+    if (err != BOF_OK || !rendered) {
+        free(rendered);
+        return -1;
+    }
+
+    size_t out_sz = strlen(rendered) * 2 + 1;
+    char *stored = malloc(out_sz);
+    if (!stored) {
+        free(rendered);
+        return -1;
+    }
+    mb_to_storage(rendered, stored, out_sz);
+    free(rendered);
+
+    int ret = -1;
+    if ((fp = fopen(fpath, "wb"))) {
+        size_t slen = strlen(stored);
+        size_t wn = fwrite(stored, 1, slen, fp);
+        if (fclose(fp) == 0 && wn == slen)
+            ret = 0;
+    }
+    free(stored);
+    return ret;
+}
+
+// Returns 1 to edit as Markdown, 2 to convert to BBS ANSI, 0 to cancel.
+static int
+prompt_edit_markdown(int allow_format)
+{
+    vs_hdr("編輯網頁格式 (Markdown) 文章");
+    move(4, 0);
+    outs("  您要編輯的文章使用網頁文字格式 (Markdown)，而非原始 BBS 文字。\n"
+         "  在瀏覽時，*文字* 等語法會被視為排版並著色，編輯模式下則顯示原始文字。\n\n"
+         "  由於網頁格式 (Markdown) 使用與 BBS ANSI 完全不同的排版系統，\n"
+         "  如果您直接把它當 ANSI 編輯會有不少問題，如色碼不會動、\n"
+         "  換行被取消、只是打了星號卻發現變色了等等。如果您對 Markdown\n"
+         "  格式不熟悉，強烈建議您改回網頁版編輯，或轉為 BBS ANSI 格式編輯。\n\n"
+         "  (編輯中也可按 ^G 切換格式，^V 預覽排版結果。)\n");
+    int ans = vans(allow_format ?
+                   "請選擇: [1] 繼續 Markdown 編輯 [2] 轉為 BBS ANSI 編輯 [q] 取消: " :
+                   "請選擇: [1] 繼續 Markdown 編輯 [q] 取消: ");
+    if (ans == '1')
+        return 1;
+    if (allow_format && ans == '2')
+        return 2;
+    return 0;
+}
+
 int
 edit_post(int ent, fileheader_t * fhdr, const char *direct)
 {
@@ -1646,10 +1734,22 @@ edit_post(int ent, fileheader_t * fhdr, const char *direct)
         return FULLUPDATE;
     }
 
-    if (ver.bbs_body_format == BOF_BODY_FORMAT_MARKDOWN)
-        edflags |= EDITFLAG_MARKDOWN;
     if (BOF_FILES_ARE_CACHE)
         edflags |= EDITFLAG_ALLOWFORMAT;
+    if (ver.bbs_body_format == BOF_BODY_FORMAT_MARKDOWN) {
+        int choice = prompt_edit_markdown((edflags & EDITFLAG_ALLOWFORMAT) != 0);
+        if (choice == 0) {
+            unlink(fpath);
+            return FULLUPDATE;
+        }
+        if (choice == 1) {
+            edflags |= EDITFLAG_MARKDOWN;
+        } else if (convert_markdown_file_to_bbs(fpath) != 0) {
+            vmsg("無法轉換為 BBS ANSI 格式，請稍後再試。");
+            unlink(fpath);
+            return FULLUPDATE;
+        }
+    }
     content_set_context(CONTENT_KIND_POST, NULL, CONTENT_F_REEDIT, 0);
     int edit_ret = vedit2(fpath, 0, save_title, edflags);
     content_set_context(0, NULL, 0, 0);
