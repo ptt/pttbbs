@@ -520,7 +520,7 @@ lockbcache(void)
 
 void unlockbcache(void)
 {
-    SHM->Bbusystate = 0;
+    __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
 }
 
 int fixbcache(int argc GCC_UNUSED, char **argv GCC_UNUSED)
