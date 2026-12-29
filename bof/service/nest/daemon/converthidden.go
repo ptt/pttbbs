@@ -8,17 +8,16 @@ package daemon
 // convert-hidden.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log"
-	"net"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/wire"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
@@ -38,44 +37,29 @@ type hiddenConversion struct {
 	lastError string
 }
 
-// handleConvertHidden: BBS_CONVERT_HIDDEN_POSTS <start|stop|status>
-// [dry_run:0|1 | from]. status replies
-// OK <state> <dry_run> <scanned> <hidden> <converted> <skipped> <failed>
-// <started> <finished> <listed> <errors>, then the listed posts from index
-// from (id, community, post_file, hider, title; tab separated), then the
-// errors, a line each.
-func (s *Server) handleConvertHidden(conn net.Conn, parts []string) {
-	if len(parts) < 2 {
-		conn.Write([]byte("ERR invalid arguments for BBS_CONVERT_HIDDEN_POSTS\n"))
-		return
-	}
+// convertHidden starts the conversion (do: start, dry to only list them),
+// stops it, or gives its status, with the posts found from the index from.
+func (s *Server) convertHidden(q *request) (svcmsg.Msg, error) {
 	c := &s.hiddenConv
-	switch strings.ToLower(parts[1]) {
+	dry, from := q.Bool("dry"), int(q.Int("from"))
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+	switch q.Text("do") {
 	case "start":
-		dry := len(parts) >= 3 && parts[2] == "1"
-		if err := s.startConvertHidden(dry); err != nil {
-			conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-			return
-		}
-		conn.Write([]byte("OK\n"))
+		return done(s.startConvertHidden(dry))
 	case "stop":
 		c.mu.Lock()
+		defer c.mu.Unlock()
 		if c.state == "running" {
 			c.state = "stopping"
 			c.cancel()
 		}
-		state := c.state
-		c.mu.Unlock()
-		conn.Write([]byte(fmt.Sprintf("OK %s\n", orDash(state))))
+		return fields(nil, "state", c.state)
 	case "status":
-		from := 0
-		if len(parts) >= 3 {
-			from, _ = strconv.Atoi(parts[2])
-		}
-		conn.Write(c.status(from))
-	default:
-		conn.Write([]byte("ERR invalid arguments for BBS_CONVERT_HIDDEN_POSTS\n"))
+		return c.status(from), nil
 	}
+	return nil, invalid("do")
 }
 
 func (s *Server) startConvertHidden(dry bool) error {
@@ -136,35 +120,18 @@ func (c *hiddenConversion) add(st storage.ConvertHiddenStep) {
 	}
 }
 
-func (c *hiddenConversion) status(from int) []byte {
+func (c *hiddenConversion) status(from int) svcmsg.Msg {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	clean := strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace
-	var buf bytes.Buffer
 	t := c.total
-	nerr := len(c.errors)
+	m := svcmsg.Fields("state", c.state, "dry", c.dryRun, "scanned", t.Scanned, "hidden", t.Hidden,
+		"converted", t.Converted, "skipped", t.Skipped, "failed", t.Failed,
+		"started_at", c.started, "finished_at", c.finished, "problem", c.errors)
 	if c.lastError != "" {
-		nerr++
+		m.Add("problem", c.lastError)
 	}
-	fmt.Fprintf(&buf, "OK %s %d %d %d %d %d %d %d %d %d %d\n", orDash(c.state), boolInt(c.dryRun),
-		t.Scanned, t.Hidden, t.Converted, t.Skipped, t.Failed, c.started, c.finished,
-		len(c.posts), nerr)
 	for _, p := range c.posts[min(max(from, 0), len(c.posts)):] {
-		fmt.Fprintf(&buf, "%d\t%s\t%s\t%s\t%s\n", p.ID, clean(p.Community), clean(p.PostFile),
-			orDash(clean(p.Hider)), clean(p.Title))
+		wire.Add(&m, protocol.HiddenPost{ID: p.ID, Community: p.Community, File: p.PostFile, Hider: p.Hider, Name: p.Title})
 	}
-	for _, e := range c.errors {
-		buf.WriteString(clean(e) + "\n")
-	}
-	if c.lastError != "" {
-		buf.WriteString(clean(c.lastError) + "\n")
-	}
-	return buf.Bytes()
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
+	return m
 }

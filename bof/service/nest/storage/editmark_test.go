@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 )
 
@@ -20,7 +21,7 @@ func TestEditMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	render := func() string {
-		b, err := e.RenderFullPostText(p.ID, false)
+		b, err := e.RenderFullPostText(p.ID, svctext.UTF8{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"bof/lib/posthead"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 )
 
@@ -57,7 +59,7 @@ func TestMarkdownPost(t *testing.T) {
 		t.Fatalf("ListPostMeta: %v %v", list, err)
 	}
 
-	out, err := e.RenderFullPostText(p.ID, false)
+	out, err := e.RenderFullPostText(p.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,7 @@ func TestMarkdownEdit(t *testing.T) {
 		!strings.HasSuffix(got.Text(), "\n\n## Edited\n\n--\n※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4\n") {
 		t.Fatalf("as BBS: %q %q %q", got.BodyFormat, meta.BodyFormat, got.Text())
 	}
-	if rev, _, _ := e.UpdatePostFormat(p.ID, "", got.Content, model.BodyFormatBBS, "alice", 0, 0); rev != 0 {
+	if rev, _, _ := e.UpdatePostFormat(p.ID, "", got.ShownContent(), model.BodyFormatBBS, "alice", 0, 0); rev != 0 {
 		t.Errorf("no change made revision %d", rev)
 	}
 }
@@ -133,7 +135,7 @@ func TestMarkdownHidden(t *testing.T) {
 	if err := e.HidePost(p.ID, true, "mod", 0); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := e.RenderFullPostText(p.ID, false)
+	out, _ := e.RenderFullPostText(p.ID, svctext.UTF8{})
 	if !strings.HasPrefix(string(out), "作者: alice () 看板: Test\n") || strings.Contains(string(out), "Hello") {
 		t.Errorf("hidden:\n%s", out)
 	}
@@ -174,24 +176,6 @@ func TestParseBodyFormat(t *testing.T) {
 	}
 }
 
-// TestMarkdownBig5 checks that what Big5-UAO lacks in a Markdown post is
-// '?' in its Big5 rendering, and variation selectors go.
-func TestMarkdownBig5(t *testing.T) {
-	e, _ := openTestEngine(t)
-	p, err := e.CreatePost(&model.Post{Community: "Test", PostFile: "M.1700000002.A.MD2", Title: "t",
-		CreatorName: "alice", CreatedAt: 1700000000, Content: "編輯過了 ✏️，好", BodyFormat: model.BodyFormatMarkdown})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := e.RenderFullPostText(p.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), "\xff\xfd") || !strings.Contains(string(out), " ?\xa1A") {
-		t.Errorf("Big5 rendering: %q", out)
-	}
-}
-
 // TestMarkdownBBSHeader checks that a Markdown body never keeps the header
 // of the BBS, and that BBS text made of Markdown gets one.
 func TestMarkdownBBSHeader(t *testing.T) {
@@ -208,15 +192,84 @@ func TestMarkdownBBSHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = e.GetPost(bbs.ID)
-	if !strings.HasPrefix(got.Content, "作者: author () 看板: Test\n標題: title of M.1700000003.A.BB3\n時間: ") || !strings.HasSuffix(got.Content, "\n\n# body\n") {
-		t.Errorf("to BBS: %q", got.Content)
+	if c := got.ShownContent(); !strings.HasPrefix(c, "作者: author () 看板: Test\n標題: title of M.1700000003.A.BB3\n時間: ") || !strings.HasSuffix(c, "\n\n# body\n") {
+		t.Errorf("to BBS: %q", c)
 	}
 	md, err := e.CreatePost(&model.Post{Community: "Test", PostFile: "M.1700000004.A.MD4", Title: "t", CreatorName: "a",
 		Content: "作者: a () 看板: Test\n標題: t\n時間: x\n\nhello\n", BodyFormat: model.BodyFormatMarkdown})
 	if err != nil || md.Content != "hello\n" {
 		t.Errorf("created %q %v", md.Content, err)
 	}
-	if s := model.StripBBSHeader("作者: only one line"); s != "作者: only one line" {
+	if s := posthead.Strip("作者: only one line"); s != "作者: only one line" {
 		t.Errorf("no blank line: %q", s)
 	}
+}
+
+// The title in the header of a BBS post follows the title of the post, but
+// for what the author wrote there; edits of the body alone keep the header.
+func TestBBSHeaderFollowsTitle(t *testing.T) {
+	e, _ := openTestEngine(t)
+	head := func(title string) string {
+		return "作者: alice (小愛) 看板: Test\n標題: " + title + "\n時間: Sun Dec 27 14:35:11 2026\n\n"
+	}
+	p, err := e.CreatePost(&model.Post{Community: "Test", PostFile: "M.1798353312.A.CDB",
+		Title: "甲", CreatorName: "alice", CreatedAt: 1798353312, Content: head("甲") + "內文\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.UpdatePostTitle(p.ID, "乙", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if c := mustContent(t, e, p.ID); c != head("乙")+"內文\n" {
+		t.Fatalf("title: %q", c)
+	}
+	// The update_title revision keeps the old title and headers, marked MetaOnly.
+	if h, err := e.GetPostHistory(p.ID, 1); err != nil || h.Title != "甲" || h.Action != "update_title" || !h.MetaOnly || h.Content != "" || h.BBSContent() != head("甲") {
+		t.Fatalf("revision: %+v, %v", h, err)
+	}
+	quoted := "作者: bob () 看板: Other\n標題: 引用\n時間: 昨天\n\n"
+	for _, c := range []struct {
+		step, title string
+		body        bool
+		sent, want  string
+	}{
+		{"body", "丙", true, "新\n", head("丙") + "新\n"},
+		{"body, no title", "", true, "新二\n", head("丙") + "新二\n"},
+		{"body that quotes", "丙", true, quoted + "引\n", head("丙") + quoted + "引\n"},
+		{"body with the header", "丁", true, head("丙") + "舊頁\n", head("丁") + "舊頁\n"},
+		{"whole, same header", "戊", false, head("丁") + "文\n", head("戊") + "文\n"},
+		{"whole, own header", "己", false, quoted + "文\n", quoted + "文\n"},
+		{"whole, no header", "庚", false, "動畫\n", "動畫\n"},
+		{"body, no header", "辛", true, "動畫二\n", "動畫二\n"},
+	} {
+		if c.body {
+			_, _, err = e.UpdatePostBody(p.ID, c.title, c.sent, nil, "alice", 0, 0)
+		} else {
+			_, _, err = e.UpdatePost(p.ID, c.title, c.sent, "alice", 0, 0)
+		}
+		if got := mustContent(t, e, p.ID); err != nil || got != c.want {
+			t.Fatalf("%s: %q, %v; want %q", c.step, got, err, c.want)
+		}
+	}
+	if _, err := e.UpdatePostTitle(p.ID, "壬", "", 0); err != nil || mustContent(t, e, p.ID) != "動畫二\n" {
+		t.Fatalf("no header: %q, %v", mustContent(t, e, p.ID), err)
+	}
+	// To Markdown and back.
+	md, bbs := model.BodyFormatMarkdown, model.BodyFormatBBS
+	if _, _, err := e.UpdatePostBody(p.ID, "", "# 文\n", &md, "alice", 0, 0); err != nil || mustContent(t, e, p.ID) != "# 文\n" {
+		t.Fatalf("to Markdown: %q, %v", mustContent(t, e, p.ID), err)
+	}
+	if _, _, err := e.UpdatePostBody(p.ID, "", quoted, &bbs, "alice", 0, 0); err != nil ||
+		!strings.HasPrefix(mustContent(t, e, p.ID), "作者: alice (小愛) 看板: Test\n標題: 壬\n") || !strings.HasSuffix(mustContent(t, e, p.ID), "\n\n"+quoted) {
+		t.Fatalf("to BBS: %q, %v", mustContent(t, e, p.ID), err)
+	}
+}
+
+func mustContent(t *testing.T, e *Engine, id uint64) string {
+	t.Helper()
+	p, err := e.GetPost(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.ShownContent()
 }

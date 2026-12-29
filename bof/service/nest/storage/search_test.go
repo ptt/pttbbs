@@ -206,17 +206,17 @@ func TestSearchComments(t *testing.T) {
 		q    CommentSearch
 		want string
 	}{
-		"author nocase":         {CommentSearch{CreatorName: "SOMEONE"}, "B/M.2#2,B/M.2#1"},
-		"author+removed":        {CommentSearch{CreatorName: "SOMEONE", ShowRemoved: true}, "B/M.2#2,B/M.2#1,A/M.1#1"},
-		"author+window":         {CommentSearch{CreatorName: "someone", Since: 2400, Until: 3000}, "B/M.2#1"},
-		"time+keyword":          {CommentSearch{Since: 2000, Until: 3500, Keyword: "TEA"}, "A/M.1#2,B/M.2#1"},
-		"time+community+old":    {CommentSearch{CommunityIDs: []int64{a}, Since: 2000, ShowRemoved: true, Sort: SortOld}, "A/M.1#1,A/M.1#2"},
-		"regexp":                {CommentSearch{Pattern: regexp.MustCompile(`(?i)tea\s+time`)}, "A/M.1#2"},
-		"merged window":         {CommentSearch{CommunityIDs: []int64{b}, Since: 3550, Until: 3700}, "B/M.2#2"},
-		"edited miss default":   {CommentSearch{Keyword: "secret"}, ""},
-		"edited hit history":    {CommentSearch{Keyword: "secret", History: true}, "B/M.2#2@r1"},
-		"author+history":        {CommentSearch{CreatorName: "someone", Keyword: "merged", History: true}, "B/M.2#2@r1"},
-		"paged":                 {CommentSearch{Since: 2000, ShowRemoved: true, Limit: 2, Offset: 1}, "A/M.1#2,B/M.2#1"},
+		"author nocase":       {CommentSearch{CreatorName: "SOMEONE"}, "B/M.2#2,B/M.2#1"},
+		"author+removed":      {CommentSearch{CreatorName: "SOMEONE", ShowRemoved: true}, "B/M.2#2,B/M.2#1,A/M.1#1"},
+		"author+window":       {CommentSearch{CreatorName: "someone", Since: 2400, Until: 3000}, "B/M.2#1"},
+		"time+keyword":        {CommentSearch{Since: 2000, Until: 3500, Keyword: "TEA"}, "A/M.1#2,B/M.2#1"},
+		"time+community+old":  {CommentSearch{CommunityIDs: []int64{a}, Since: 2000, ShowRemoved: true, Sort: SortOld}, "A/M.1#1,A/M.1#2"},
+		"regexp":              {CommentSearch{Pattern: regexp.MustCompile(`(?i)tea\s+time`)}, "A/M.1#2"},
+		"merged window":       {CommentSearch{CommunityIDs: []int64{b}, Since: 3550, Until: 3700}, "B/M.2#2"},
+		"edited miss default": {CommentSearch{Keyword: "secret"}, ""},
+		"edited hit history":  {CommentSearch{Keyword: "secret", History: true}, "B/M.2#2@r1"},
+		"author+history":      {CommentSearch{CreatorName: "someone", Keyword: "merged", History: true}, "B/M.2#2@r1"},
+		"paged":               {CommentSearch{Since: 2000, ShowRemoved: true, Limit: 2, Offset: 1}, "A/M.1#2,B/M.2#1"},
 	} {
 		got, err := s.SearchComments(tc.q)
 		if err != nil || commentHitKeys(got) != tc.want {

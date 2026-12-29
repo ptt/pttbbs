@@ -10,7 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"bof-site/siteconst"
 	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -39,10 +42,10 @@ func TestHidePost(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        filepath.Join(tempDir, "engine"),
-		CacheDir:       "boards",
-		FilterEncoding: "utf-8",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:  filepath.Join(tempDir, "engine"),
+		CacheDir: "boards",
+		Codec:    svctext.UTF8{},
 	}
 	engine, err := storage.OpenEngine(cfg)
 	if err != nil {
@@ -101,16 +104,16 @@ func TestHidePost(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tempDir, "etc"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tempDir, storage.HiddenPostFile), []byte("site text\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(tempDir, siteconst.FN_HIDDEN_POST), []byte("site text\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	_ = engine.RenderAndSave(got)
 	if readString(t, mPath) != head+"site text\n" {
 		t.Fatalf("site placeholder rendered %q", readString(t, mPath))
 	}
-	_ = os.Remove(filepath.Join(tempDir, storage.HiddenPostFile))
+	_ = os.Remove(filepath.Join(tempDir, siteconst.FN_HIDDEN_POST))
 	// mbbsd syncs filemode with FILE_HIDE, which stays Post.Hidden.
-	if err := engine.SetPostMeta("LockBoard", mName, model.FileMarked|model.FileHide, 0); err != nil {
+	if err := engine.SetPostMeta("LockBoard", mName, flags.PostBBSMarked|flags.PostHidden, 0); err != nil {
 		t.Fatalf("SetPostMeta: %v", err)
 	}
 
@@ -120,7 +123,7 @@ func TestHidePost(t *testing.T) {
 	}
 	recs := readDirRecords(t, filepath.Join(boardDir, ".DIR"))
 	if len(recs) != 1 || recFilename(recs[0]) != mName || stats.Rendered != 0 ||
-		binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]) != model.FileMarked|model.FileHide {
+		binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]) != flags.PostBBSMarked|flags.PostHidden {
 		t.Fatalf("rebuilt .DIR: %d records, first %q, %d rendered", len(recs), recFilename(recs[0]), stats.Rendered)
 	}
 
@@ -129,7 +132,7 @@ func TestHidePost(t *testing.T) {
 	if _, _, err := engine.RebuildSQLiteFromPebble(); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := engine.GetPost(p.ID); !got.Hidden || got.Filemode != model.FileMarked {
+	if got, _ := engine.GetPost(p.ID); !got.Hidden || got.Filemode != flags.PostBBSMarked {
 		t.Fatalf("post after rebuild: %+v", got)
 	}
 
@@ -152,7 +155,7 @@ func TestHidePost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(importDir, "M.1728000003.A.003"), []byte(article), 0644); err != nil {
 		t.Fatal(err)
 	}
-	dir := dirFixture{filename: "M.1728000003.A.003", owner: "userA", title: "hidden", filemode: model.FileHide}.record()
+	dir := dirFixture{filename: "M.1728000003.A.003", owner: "userA", title: "hidden", filemode: flags.PostHidden}.record()
 	if err := os.WriteFile(filepath.Join(importDir, ".DIR"), dir, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +163,7 @@ func TestHidePost(t *testing.T) {
 		t.Fatal(err)
 	}
 	hp, err := engine.GetPostByCommunityFile("ImportLock", "M.1728000003.A.003")
-	if err != nil || !hp.Hidden || hp.Filemode&model.FileHide != 0 || hp.Content == "" {
+	if err != nil || !hp.Hidden || hp.Filemode&flags.PostHidden != 0 || hp.Content == "" {
 		t.Fatalf("imported hidden post = %+v, %v", hp, err)
 	}
 	if err := engine.HidePost(hp.ID, true, "tool", 0); err != nil {

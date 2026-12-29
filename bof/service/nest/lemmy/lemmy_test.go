@@ -4,31 +4,32 @@
 package lemmy
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"bof/lib/flags"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
+	sitetest "bof/siteapi/test"
 )
 
 func openTest(t *testing.T) (*storage.Engine, *Service) {
 	t.Helper()
 	dir := t.TempDir()
 	e, err := storage.OpenEngine(storage.Config{
-		BBSHome:        filepath.Join(dir, "bbshome"),
-		DataDir:        filepath.Join(dir, "data"),
-		CacheDir:       filepath.Join(dir, "cache"),
-		FilterEncoding: "utf-8",
+		BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")),
+		DataDir:  filepath.Join(dir, "data"),
+		CacheDir: filepath.Join(dir, "cache"),
+		Codec:    svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.Close() })
-	return e, &Service{Storage: e, SiteURL: "https://bbs.example"}
+	return e, &Service{Storage: e}
 }
 
 func mustPost(t *testing.T, e *storage.Engine, community, file, title string, at int64, creator model.PersonID) *model.Post {
@@ -45,8 +46,8 @@ func TestGetPostsAndComments(t *testing.T) {
 	reg := e.Communities()
 	for _, c := range []*model.Community{
 		{Name: "Board", Title: "a board"},
-		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
-		{Name: "Anon", Title: "anonymous", Flags: model.BrdAnonymous},
+		{Name: "Secret", Title: "hidden", Flags: flags.CommunityHidden},
+		{Name: "Anon", Title: "anonymous", Flags: flags.CommunityBBSAnonymous},
 	} {
 		c.Derive()
 		if _, err := reg.Upsert(c); err != nil {
@@ -59,7 +60,7 @@ func TestGetPostsAndComments(t *testing.T) {
 	newer := mustPost(t, e, "Board", "M.2000.A.001", "newer", 2000, alice)
 	mustPost(t, e, "Secret", "M.3000.A.001", "secret", 3000, alice)
 	anon := mustPost(t, e, "Anon", "M.2500.A.001", "anon", 2500, alice)
-	if err := e.SetPostMeta("Board", pinned.PostFile, model.FileBottom, 0); err != nil {
+	if err := e.SetPostMeta("Board", pinned.PostFile, flags.PostFeatured, 0); err != nil {
 		t.Fatal(err)
 	}
 	for i, name := range []string{"v1", "v2"} {
@@ -74,139 +75,105 @@ func TestGetPostsAndComments(t *testing.T) {
 	}
 
 	// One community: the pinned (featured) post first, then the newest.
-	r, err := s.GetPosts(GetPosts{CommunityName: "board"})
+	r, err := s.GetPosts(protocol.GetPosts{CommunityName: "board"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ids []int64
-	for _, pv := range r.Posts {
-		ids = append(ids, pv.Post.ID)
-		if pv.Post.Body != nil {
-			t.Errorf("GetPosts returned the body of post %d", pv.Post.ID)
+	for _, pv := range r {
+		ids = append(ids, pv.ID)
+		if pv.Body != nil {
+			t.Errorf("GetPosts returned the body of post %d", pv.ID)
 		}
 	}
 	if len(ids) != 3 || ids[0] != int64(pinned.ID) || ids[1] != int64(newer.ID) || ids[2] != int64(old.ID) {
 		t.Fatalf("GetPosts(Board) = %v", ids)
 	}
-	if pv := r.Posts[0]; !pv.Post.FeaturedCommunity || pv.Community.Name != "Board" || pv.Creator.Name != "author" || pv.Creator.ID != 1 ||
-		pv.Post.APID != "https://bbs.example/post/2" {
+	if pv := r[0]; !pv.FeaturedCommunity || pv.Community != "Board" || pv.Creator.Creator != "author" || pv.CreatorID != 1 {
 		t.Fatalf("featured post view: %+v", pv)
 	}
-	if c := r.Posts[2].Counts; c.Upvotes != 2 || c.Score != 2 {
+	if c := r[2]; c.Upvotes != 2 || c.Downvotes != 0 {
 		t.Fatalf("counts of the old post: %+v", c)
 	}
-	if r.Posts[1].Counts.Comments != 3 {
-		t.Fatalf("counts of the newer post: %+v", r.Posts[1].Counts)
+	if r[1].Comments != 3 {
+		t.Fatalf("counts of the newer post: %+v", r[1])
 	}
 	// Top, paging.
-	if r, _ := s.GetPosts(GetPosts{CommunityID: old.CommunityID, Sort: "TopAll", Limit: 1, Page: 2}); len(r.Posts) != 1 || r.Posts[0].Post.ID != int64(old.ID) {
-		t.Fatalf("GetPosts(TopAll, page 2) = %+v", r.Posts)
+	if r, _ := s.GetPosts(protocol.GetPosts{CommunityID: old.CommunityID, Sort: "TopAll", Limit: 1, Page: 2}); len(r) != 1 || r[0].ID != int64(old.ID) {
+		t.Fatalf("GetPosts(TopAll, page 2) = %+v", r)
 	}
 
 	// Every community: not the hidden one; the anonymous author is shown by
 	// name only.
-	all, err := s.GetPosts(GetPosts{Sort: "New"})
+	all, err := s.GetPosts(protocol.GetPosts{Sort: "New"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all.Posts) != 4 || all.Posts[0].Post.ID != int64(anon.ID) {
-		t.Fatalf("GetPosts(all) = %+v", all.Posts)
+	if len(all) != 4 || all[0].ID != int64(anon.ID) {
+		t.Fatalf("GetPosts(all) = %+v", all)
 	}
-	if all.Posts[0].Creator.ID == r.Posts[0].Creator.ID {
+	if all[0].CreatorID == r[0].CreatorID {
 		t.Fatalf("anonymous post shown with its author's person")
 	}
-	if _, err := s.GetPosts(GetPosts{CommunityName: "Secret"}); !errors.Is(err, ErrCouldntFindCommun) {
+	if _, err := s.GetPosts(protocol.GetPosts{CommunityName: "Secret"}); !errors.Is(err, ErrCouldntFindCommun) {
 		t.Fatalf("GetPosts(Secret) = %v", err)
 	}
-	if _, err := s.GetPosts(GetPosts{Sort: "Controversial"}); !errors.Is(err, ErrInvalidSort) {
+	if _, err := s.GetPosts(protocol.GetPosts{Sort: "Controversial"}); !errors.Is(err, ErrInvalidSort) {
 		t.Fatalf("GetPosts(Controversial) = %v", err)
 	}
 
 	// GetPost has the body, unless the post is hidden (PTT: locked): then it
 	// is removed for Lemmy clients.
-	gp, err := s.GetPost(GetPost{ID: int64(newer.ID)})
-	if err != nil || gp.PostView.Post.Body == nil || *gp.PostView.Post.Body != "body of newer" {
+	gp, err := s.GetPost(protocol.GetPost{ID: int64(newer.ID)})
+	if err != nil || gp.Body == nil || *gp.Body != "body of newer" {
 		t.Fatalf("GetPost = %+v, %v", gp, err)
 	}
 	if err := s.Storage.HidePost(newer.ID, true, "sysop", 1); err != nil {
 		t.Fatal(err)
 	}
-	hp, err := s.GetPost(GetPost{ID: int64(newer.ID)})
-	if err != nil || !hp.PostView.Post.Removed || hp.PostView.Post.Locked || hp.PostView.Post.Body != nil {
+	hp, err := s.GetPost(protocol.GetPost{ID: int64(newer.ID)})
+	if err != nil || !hp.Hidden || hp.Locked || hp.Body != nil {
 		t.Fatalf("GetPost of a hidden post = %+v, %v", hp, err)
 	}
 	if err := s.Storage.HidePost(newer.ID, false, "sysop", 1); err != nil {
 		t.Fatal(err)
 	}
-	if gp, err := s.GetPost(GetPost{ID: int64(newer.ID)}); err != nil || gp.PostView.Post.Body == nil || *gp.PostView.Post.Body != "body of newer" {
+	if gp, err := s.GetPost(protocol.GetPost{ID: int64(newer.ID)}); err != nil || gp.Body == nil || *gp.Body != "body of newer" {
 		t.Fatalf("GetPost of a shown post = %+v, %v", gp, err)
 	}
 
 	// Comments by floor, or newest first.
-	cr, err := s.GetComments(GetComments{PostID: int64(newer.ID), Limit: 2})
-	if err != nil || len(cr.Comments) != 2 || cr.Comments[0].Comment.BBSFloor != 1 || cr.Comments[0].Comment.Content != "first" ||
-		cr.Comments[0].Comment.BBSType != "push" || cr.Comments[0].Comment.ID != int64(newer.ID<<16|1) ||
-		cr.Comments[0].Comment.Path != fmt.Sprintf("0.%d", newer.ID<<16|1) {
+	cr, _, err := s.GetComments(protocol.GetComments{PostID: int64(newer.ID), Limit: 2})
+	if err != nil || len(cr) != 2 || cr[0].Floor != 1 || cr[0].Content != "first" ||
+		cr[0].Type != int(model.LegacyTypePush) || cr[0].ID != int64(newer.ID<<16|1) {
 		t.Fatalf("GetComments = %+v, %v", cr, err)
 	}
-	cr, err = s.GetComments(GetComments{PostID: int64(newer.ID), Sort: "New", Limit: 2, Page: 1})
-	if err != nil || len(cr.Comments) != 2 || cr.Comments[0].Comment.Content != "third" || cr.Comments[1].Comment.Content != "second" {
+	cr, _, err = s.GetComments(protocol.GetComments{PostID: int64(newer.ID), Sort: "New", Limit: 2, Page: 1})
+	if err != nil || len(cr) != 2 || cr[0].Content != "third" || cr[1].Content != "second" {
 		t.Fatalf("GetComments(New) = %+v, %v", cr, err)
 	}
-	gc, err := s.GetComment(GetComment{ID: cr.Comments[0].Comment.ID})
-	if err != nil || gc.CommentView.Comment.BBSFloor != 3 || gc.CommentView.Post.ID != int64(newer.ID) {
+	gc, err := s.GetComment(protocol.GetComment{ID: cr[0].ID})
+	if err != nil || gc.Floor != 3 || gc.PostID() != int64(newer.ID) {
 		t.Fatalf("GetComment = %+v, %v", gc, err)
 	}
-	if gp, err := s.GetPost(GetPost{CommentID: gc.CommentView.Comment.ID}); err != nil || gp.PostView.Post.ID != int64(newer.ID) {
+	if gp, err := s.GetPost(protocol.GetPost{CommentID: gc.ID}); err != nil || gp.ID != int64(newer.ID) {
 		t.Fatalf("GetPost(comment_id) = %+v, %v", gp, err)
-	}
-}
-
-func TestHandle(t *testing.T) {
-	e, s := openTest(t)
-	p := mustPost(t, e, "Board", "M.1000.A.001", "hello", 1000, 0)
-
-	out, err := s.Handle("GetPost", []byte(`{"id":1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var resp struct {
-		PostView struct {
-			Post map[string]any `json:"post"`
-		} `json:"post_view"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		t.Fatal(err)
-	}
-	post := resp.PostView.Post
-	if post["name"] != "hello" || post["id"] != float64(p.ID) || !strings.HasSuffix(post["published"].(string), "Z") {
-		t.Fatalf("GetPost JSON: %s", out)
-	}
-	if _, err := s.Handle("GetPost", []byte(`{"id":99}`)); !errors.Is(err, ErrCouldntFindPost) {
-		t.Fatalf("GetPost(99) = %v", err)
-	}
-	if _, err := s.Handle("GetPost", []byte(`{`)); !errors.Is(err, ErrBadRequest) {
-		t.Fatalf("bad JSON = %v", err)
-	}
-	if _, err := s.Handle("Nope", nil); !errors.Is(err, ErrUnknownMethod) {
-		t.Fatalf("unknown method = %v", err)
 	}
 }
 
 func TestReportCounts(t *testing.T) {
 	e, s := openTest(t)
 	p := mustPost(t, e, "Board", "M.1000.A.001", "hello", 1000, 0)
-	want := `{"counts":[]}`
-	if out, err := s.Handle("BBSGetReportCounts", []byte(`{}`)); err != nil || string(out) != want {
-		t.Errorf("none = %s, %v", out, err)
+	if out, err := s.BBSGetReportCounts(); err != nil || len(out) != 0 {
+		t.Errorf("none = %+v, %v", out, err)
 	}
 	r := &storage.Report{Type: storage.ReportPost, CommunityID: p.CommunityID, CreatorName: "a", PostFile: p.PostFile, Reason: "spam", Published: 1}
 	if err := e.Communities().Moderation().CreateReport(r, 3, 3600); err != nil {
 		t.Fatal(err)
 	}
-	want = fmt.Sprintf(`{"counts":[{"community_id":%d,"bbs_community_name":"Board","post_reports":1,"comment_reports":0}]}`, p.CommunityID)
-	if out, err := s.Handle("BBSGetReportCounts", nil); err != nil || string(out) != want {
-		t.Errorf("one = %s, %v", out, err)
+	want := protocol.ReportCount{CommunityID: p.CommunityID, Community: "Board", Posts: 1}
+	if out, err := s.BBSGetReportCounts(); err != nil || len(out) != 1 || out[0] != want {
+		t.Errorf("one = %+v, %v", out, err)
 	}
 }
 
@@ -216,7 +183,7 @@ func TestBBSGetPosts(t *testing.T) {
 	reg := e.Communities()
 	for _, c := range []*model.Community{
 		{Name: "Board", Title: "a board"},
-		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
+		{Name: "Secret", Title: "hidden", Flags: flags.CommunityHidden},
 	} {
 		c.Derive()
 		if _, err := reg.Upsert(c); err != nil {
@@ -227,27 +194,20 @@ func TestBBSGetPosts(t *testing.T) {
 	secret := mustPost(t, e, "Secret", "M.2000.A.001", "secret", 2000, 0)
 
 	// Without bbs_all: hidden community, missing, and non-positive IDs are skipped.
-	out, err := s.Handle("BBSGetPosts", []byte(fmt.Sprintf(`{"ids":[%d,%d,999,0,-1]}`, open.ID, secret.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var resp GetPostsResponse
-	if err := json.Unmarshal(out, &resp); err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Posts) != 1 || resp.Posts[0].Post.ID != int64(open.ID) || resp.Posts[0].Post.Body == nil || *resp.Posts[0].Post.Body == "" {
-		t.Fatalf("BBSGetPosts() = %+v", resp.Posts)
+	resp := s.BBSGetPosts([]int64{int64(open.ID), int64(secret.ID), 999, 0, -1}, false)
+	if len(resp) != 1 || resp[0].ID != int64(open.ID) || resp[0].Body == nil || *resp[0].Body == "" {
+		t.Fatalf("BBSGetPosts() = %+v", resp)
 	}
 
 	// With bbs_all: hidden community post is included with body.
-	r, err := s.BBSGetPosts(BBSGetPosts{IDs: []int64{int64(open.ID), int64(secret.ID)}, BBSAll: true})
-	if err != nil || len(r.Posts) != 2 || r.Posts[1].Post.Body == nil {
-		t.Fatalf("BBSGetPosts(bbs_all) = %+v, %v", r, err)
+	r := s.BBSGetPosts([]int64{int64(open.ID), int64(secret.ID)}, true)
+	if len(r) != 2 || r[1].Body == nil {
+		t.Fatalf("BBSGetPosts(bbs_all) = %+v", r)
 	}
 
 	// Empty list returns empty slice, not error.
-	if r, err := s.BBSGetPosts(BBSGetPosts{}); err != nil || len(r.Posts) != 0 {
-		t.Fatalf("BBSGetPosts(empty) = %+v, %v", r, err)
+	if r := s.BBSGetPosts(nil, true); len(r) != 0 {
+		t.Fatalf("BBSGetPosts(empty) = %+v", r)
 	}
 }
 
@@ -256,7 +216,7 @@ func TestBBSAll(t *testing.T) {
 	reg := e.Communities()
 	for _, c := range []*model.Community{
 		{Name: "Board", Title: "a board"},
-		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
+		{Name: "Secret", Title: "hidden", Flags: flags.CommunityHidden},
 	} {
 		c.Derive()
 		if _, err := reg.Upsert(c); err != nil {
@@ -267,21 +227,21 @@ func TestBBSAll(t *testing.T) {
 	mustPost(t, e, "Board", "M.1000.A.001", "open", 1000, alice)
 	secret := mustPost(t, e, "Secret", "M.2000.A.001", "secret", 2000, alice)
 
-	if _, err := s.GetPost(GetPost{ID: int64(secret.ID)}); err == nil {
+	if _, err := s.GetPost(protocol.GetPost{ID: int64(secret.ID)}); err == nil {
 		t.Fatal("GetPost served a hidden board without bbs_all")
 	}
-	if r, err := s.GetPost(GetPost{ID: int64(secret.ID), BBSAll: true}); err != nil || r.PostView.Post.Name != "secret" {
+	if r, err := s.GetPost(protocol.GetPost{ID: int64(secret.ID), All: true}); err != nil || r.Name != "secret" {
 		t.Fatalf("GetPost(bbs_all) = %+v, %v", r, err)
 	}
-	if _, err := s.GetComments(GetComments{PostID: int64(secret.ID), BBSAll: true}); err != nil {
+	if _, _, err := s.GetComments(protocol.GetComments{PostID: int64(secret.ID), All: true}); err != nil {
 		t.Fatalf("GetComments(bbs_all): %v", err)
 	}
-	r, err := s.GetPosts(GetPosts{BBSAll: true, BBSCommunityNames: []string{"Secret"}})
-	if err != nil || len(r.Posts) != 1 || r.Posts[0].Post.Name != "secret" {
+	r, err := s.GetPosts(protocol.GetPosts{All: true, CommunityNames: []string{"Secret"}})
+	if err != nil || len(r) != 1 || r[0].Name != "secret" {
 		t.Fatalf("GetPosts(bbs_community_names) = %+v, %v", r, err)
 	}
-	r, err = s.GetPosts(GetPosts{})
-	if err != nil || len(r.Posts) != 1 || r.Posts[0].Post.Name != "open" {
+	r, err = s.GetPosts(protocol.GetPosts{})
+	if err != nil || len(r) != 1 || r[0].Name != "open" {
 		t.Fatalf("GetPosts() = %+v, %v", r, err)
 	}
 }
@@ -301,27 +261,27 @@ func TestBodyFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := s.GetPost(GetPost{ID: int64(md.ID)})
+	r, err := s.GetPost(protocol.GetPost{ID: int64(md.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := r.PostView.Post; p.BBSBodyFormat != "markdown" || p.Body == nil || *p.Body != "# Hi\n\n**there**\n" {
+	if p := r; p.BodyFormat != "markdown" || p.Body == nil || *p.Body != "# Hi\n\n**there**\n" {
 		t.Errorf("markdown post: %+v", p)
 	}
-	r, err = s.GetPost(GetPost{ID: int64(bbs.ID)})
+	r, err = s.GetPost(protocol.GetPost{ID: int64(bbs.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := json.Marshal(r.PostView.Post); strings.Contains(string(b), "bbs_body_format") {
-		t.Errorf("BBS post: %s", b)
+	if r.BodyFormat != "" {
+		t.Errorf("BBS post: %+v", r)
 	}
-	list, err := s.GetPosts(GetPosts{CommunityName: "Board"})
+	list, err := s.GetPosts(protocol.GetPosts{CommunityName: "Board"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pv := range list.Posts {
-		if want := map[int64]string{int64(md.ID): "markdown", int64(bbs.ID): ""}[pv.Post.ID]; pv.Post.BBSBodyFormat != want {
-			t.Errorf("GetPosts %d: %q", pv.Post.ID, pv.Post.BBSBodyFormat)
+	for _, pv := range list {
+		if want := map[int64]string{int64(md.ID): "markdown", int64(bbs.ID): ""}[pv.ID]; pv.BodyFormat != want {
+			t.Errorf("GetPosts %d: %q", pv.ID, pv.BodyFormat)
 		}
 	}
 }
@@ -331,8 +291,8 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 	reg := e.Communities()
 	for _, c := range []*model.Community{
 		{Name: "Board", Title: "a board"},
-		{Name: "Secret", Title: "hidden", Flags: model.BrdHide},
-		{Name: "Anon", Title: "anonymous", Flags: model.BrdAnonymous},
+		{Name: "Secret", Title: "hidden", Flags: flags.CommunityHidden},
+		{Name: "Anon", Title: "anonymous", Flags: flags.CommunityBBSAnonymous},
 	} {
 		c.Derive()
 		if _, err := reg.Upsert(c); err != nil {
@@ -365,28 +325,28 @@ func TestGetPostsAndCommentsByCreator(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	posts, err := s.GetPosts(GetPosts{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	posts, err := s.GetPosts(protocol.GetPosts{CreatorName: "alice", Since: 1000, All: true, CommunityNames: []string{"Board", "Anon"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(posts.Posts) != 1 || posts.Posts[0].Post.Name != "p1" {
-		t.Fatalf("GetPosts by creator = %+v", posts.Posts)
+	if len(posts) != 1 || posts[0].Name != "p1" {
+		t.Fatalf("GetPosts by creator = %+v", posts)
 	}
 
-	comments, err := s.GetComments(GetComments{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	comments, commented, err := s.GetComments(protocol.GetComments{CreatorName: "alice", Since: 1000, All: true, CommunityNames: []string{"Board", "Anon"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(comments.Comments) != 1 || comments.Comments[0].Comment.Content != "c1" || comments.Comments[0].Post.Name != "p1" {
-		t.Fatalf("GetComments by creator = %+v", comments.Comments)
+	if len(comments) != 1 || comments[0].Content != "c1" || len(commented) != 1 || commented[0].Name != "p1" || commented[0].ID != comments[0].PostID() {
+		t.Fatalf("GetComments by creator = %+v", comments)
 	}
 
-	counts, err := s.GetPersonCounts(GetPersonCounts{CreatorName: "alice", BBSSince: 1000, BBSAll: true, BBSCommunityNames: []string{"Board", "Anon"}})
+	posted, commentedOn, err := s.GetPersonCounts("alice", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.PostCount != 3 || counts.CommentCount != 2 {
-		t.Fatalf("GetPersonCounts = %+v, want {PostCount:3 CommentCount:2}", counts)
+	if posted != 3 || commentedOn != 2 {
+		t.Fatalf("GetPersonCounts = %d, %d, want 3, 2", posted, commentedOn)
 	}
 }
 
@@ -399,11 +359,11 @@ func TestGetPostsNewIDOnly(t *testing.T) {
 	if _, err := e.CreatePost(&model.Post{Community: "Board", PostFile: "M.2000.A.001", Title: "new-user", CreatorName: "bob", CreatedAt: 2000, Content: "hi", IsNewID: true}); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := s.GetPosts(GetPosts{Sort: "New", BBSAll: true, BBSCommunityNames: []string{"Board"}, BBSNewIDOnly: true})
+	resp, err := s.GetPosts(protocol.GetPosts{Sort: "New", All: true, CommunityNames: []string{"Board"}, NewIDOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.Posts) != 1 || resp.Posts[0].Post.Name != "new-user" {
-		t.Fatalf("GetPosts NewIDOnly = %+v, want [new-user]", resp.Posts)
+	if len(resp) != 1 || resp[0].Name != "new-user" {
+		t.Fatalf("GetPosts NewIDOnly = %+v, want [new-user]", resp)
 	}
 }

@@ -4,18 +4,19 @@
 package main
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
+
+	"bof/lib/svcmsg"
+	"bof/service/nest/protocol"
 )
 
-// Layout of boardheader_t (include/pttstruct.h) that import-board --all
+// Layout of boardheader_t (include/bof_struct.h) that import-board --all
 // reads: sizeof(boardheader_t) and brdname[BRDNAME_SIZE].
 const (
 	brdRecordSize = 256
@@ -61,117 +62,52 @@ func hasDir(bbsHome, board string) bool {
 	return false
 }
 
-// importBoardResult is the reply of IMPORT_BOARD.
-type importBoardResult struct {
-	posts, comments, crossposts, errors string
-	seconds                             string
-	deletedImported, deletedMarked      string
-	missingFiles                        string
-	details                             []string // ERR_DETAIL lines, when not shown as they came
-}
-
-// runImportBoard sends one IMPORT_BOARD header to nest.svc, shows its
-// progress (prefixed by prefix) on out and returns its result. With out nil
-// (several boards at once) the progress is not shown, and the errors of
-// single posts (ERR_DETAIL) are returned in the result instead.
-func runImportBoard(header, prefix string, out io.Writer) (*importBoardResult, error) {
-	sockPath := getSocketPath()
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		return nil, fmt.Errorf("connect to %s failed: %v (is nest.svc running?)", sockPath, err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte(header)); err != nil {
-		return nil, fmt.Errorf("send command failed: %v", err)
-	}
-	newline := func() {
+// watch is a command that tells how far it is, shown on out (after prefix)
+// with the problems it had; with out nil (several boards at once) nothing is.
+func watch(prefix string, out io.Writer, cmd string, kv ...any) (svcmsg.Msg, error) {
+	m, err := nest().Watch(func(current, total int64) {
 		if out != nil {
-			fmt.Fprintln(out)
+			fmt.Fprintf(out, "\r%s%d/%d (%d%%)", prefix, current, total, current*100/max(total, 1))
 		}
+	}, cmd, kv...)
+	if out != nil {
+		for _, p := range m.Texts("problem") {
+			fmt.Fprintf(out, "\n[!] Error: %s", p)
+		}
+		fmt.Fprintln(out)
 	}
-	var details []string
-	reader := bufio.NewReader(conn)
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			newline()
-			if err == io.EOF {
-				return nil, fmt.Errorf("connection closed prematurely by nest.svc (service crashed or stopped)")
-			}
-			return nil, fmt.Errorf("read error: %v", err)
-		}
-		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case strings.HasPrefix(line, "PROGRESS "):
-			parts := strings.Fields(line)
-			if out != nil && len(parts) >= 3 {
-				cur, _ := strconv.Atoi(parts[1])
-				total, _ := strconv.Atoi(parts[2])
-				pct := 0
-				if total > 0 {
-					pct = cur * 100 / total
-				}
-				fmt.Fprintf(out, "\r%s%d/%d (%d%%)", prefix, cur, total, pct)
-			}
-		case strings.HasPrefix(line, "ERR_DETAIL "):
-			detail := strings.TrimPrefix(line, "ERR_DETAIL ")
-			if out != nil {
-				fmt.Fprintf(out, "\n[!] Error: %s", detail)
-			} else {
-				details = append(details, detail)
-			}
-		case strings.HasPrefix(line, "OK"):
-			newline()
-			parts := strings.Fields(line)
-			if len(parts) < 6 {
-				return nil, fmt.Errorf("unexpected reply: %s", line)
-			}
-			r := &importBoardResult{posts: parts[1], comments: parts[2], crossposts: parts[3], errors: parts[4], seconds: parts[5], details: details}
-			if len(parts) >= 8 {
-				r.deletedImported, r.deletedMarked = parts[6], parts[7]
-			}
-			if len(parts) >= 9 {
-				r.missingFiles = parts[8]
-			}
-			return r, nil
-		case strings.HasPrefix(line, "ERR"):
-			newline()
-			return nil, fmt.Errorf("%s", line)
-		}
+	if err == io.EOF {
+		err = errors.New("connection closed prematurely by nest.svc (service crashed or stopped)")
 	}
+	return m, err
 }
 
-// printImportBoardResult shows the result of importing one board.
-func printImportBoardResult(w io.Writer, r *importBoardResult, dryRun bool) {
-	for _, d := range r.details {
-		fmt.Fprintf(w, "[!] Error: %s\n", d)
-	}
-	if dryRun {
-		fmt.Fprintf(w, "[+] Dry-run simulation completed in %ss:\n    Posts parsed:       %s\n    Comments parsed:    %s\n    Crossposts found:   %s\n    Errors encountered: %s\n",
-			r.seconds, r.posts, r.comments, r.crossposts, r.errors)
-	} else {
-		fmt.Fprintf(w, "[+] Migration completed in %ss:\n    Posts imported:     %s\n    Comments imported:  %s\n    Crossposts logged:  %s\n    Errors encountered: %s\n",
-			r.seconds, r.posts, r.comments, r.crossposts, r.errors)
-	}
-	if r.deletedImported != "" {
-		fmt.Fprintf(w, "    Deleted posts:      %s imported, %s marked deleted\n", r.deletedImported, r.deletedMarked)
-	}
-	if r.missingFiles != "" && r.missingFiles != "0" {
-		fmt.Fprintf(w, "    Without a file:     %s records skipped\n", r.missingFiles)
-	}
-}
+// seconds is how long a command took.
+func seconds(m svcmsg.Msg) string { return fmt.Sprintf("%.2f", float64(m.Int("ms"))/1000) }
 
-// importBoards imports boards with header(board), jobs boards at a time
-// (nest.svc imports different boards at once; the boards of one shard
-// only take turns to commit), and returns the boards that failed.
-func importBoards(boards []string, jobs int, header func(string) string, dryRun bool) []string {
-	return eachBoard(boards, jobs, func(board, prefix string, out io.Writer) (func(io.Writer), error) {
-		r, err := runImportBoard(header(board), prefix, out)
-		if err != nil {
-			return nil, err
+// importBoard imports a board (the fields kv of BBS_IMPORT_BOARD) and returns
+// what tells the result, with the problems if watch did not show them.
+func importBoard(prefix string, out io.Writer, dryRun bool, kv ...any) (report func(io.Writer), err error) {
+	m, err := watch(prefix, out, protocol.CmdBBSImportBoard, kv...)
+	if err != nil {
+		return nil, err
+	}
+	return func(w io.Writer) {
+		if out == nil {
+			for _, p := range m.Texts("problem") {
+				fmt.Fprintf(w, "[!] Error: %s\n", p)
+			}
 		}
-		return func(w io.Writer) { printImportBoardResult(w, r, dryRun) }, nil
-	})
+		format := "[+] Migration completed in %ss:\n    Posts imported:     %d\n    Comments imported:  %d\n    Crossposts logged:  %d\n    Errors encountered: %d\n"
+		if dryRun {
+			format = "[+] Dry-run simulation completed in %ss:\n    Posts parsed:       %d\n    Comments parsed:    %d\n    Crossposts found:   %d\n    Errors encountered: %d\n"
+		}
+		fmt.Fprintf(w, format, seconds(m), m.Int("posts"), m.Int("comments"), m.Int("crossposts"), m.Int("errors"))
+		fmt.Fprintf(w, "    Deleted posts:      %d imported, %d marked deleted\n", m.Int("deleted"), m.Int("deleted_marked"))
+		if n := m.Int("missing_files"); n != 0 {
+			fmt.Fprintf(w, "    Without a file:     %d records skipped\n", n)
+		}
+	}, nil
 }
 
 // eachBoard runs run for each of boards, jobs boards at a time, and returns
@@ -226,88 +162,25 @@ func eachBoard(boards []string, jobs int, run func(board, prefix string, out io.
 	return failed
 }
 
-// runRenderCommunity sends one RENDER_COMMUNITY header to nest.svc, shows
-// its progress (prefixed by prefix) on out, if not nil, and returns the
-// number of posts rendered and the seconds it took.
-func runRenderCommunity(header, prefix string, out io.Writer) (rendered, seconds string, err error) {
-	sockPath := getSocketPath()
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		return "", "", fmt.Errorf("connect to %s failed: %v (is nest.svc running?)", sockPath, err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte(header)); err != nil {
-		return "", "", fmt.Errorf("send command failed: %v", err)
-	}
-	newline := func() {
-		if out != nil {
-			fmt.Fprintln(out)
-		}
-	}
-	reader := bufio.NewReader(conn)
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			newline()
-			if err == io.EOF {
-				return "", "", fmt.Errorf("connection closed prematurely by nest.svc (service crashed or stopped)")
-			}
-			return "", "", fmt.Errorf("read error: %v", err)
-		}
-		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case strings.HasPrefix(line, "PROGRESS "):
-			parts := strings.Fields(line)
-			if out != nil && len(parts) >= 3 {
-				cur, _ := strconv.Atoi(parts[1])
-				total, _ := strconv.Atoi(parts[2])
-				pct := 0
-				if total > 0 {
-					pct = cur * 100 / total
-				}
-				fmt.Fprintf(out, "\r%s%d/%d (%d%%)", prefix, cur, total, pct)
-			}
-		case strings.HasPrefix(line, "OK"):
-			newline()
-			parts := strings.Fields(line)
-			if len(parts) < 3 {
-				return "", "", fmt.Errorf("unexpected reply: %s", line)
-			}
-			return parts[1], parts[2], nil
-		case strings.HasPrefix(line, "ERR"):
-			newline()
-			return "", "", fmt.Errorf("%s", line)
-		}
-	}
-}
-
 // linkCrossposts asks nest.svc to link the imported copies to their
-// sources (LINK_CROSSPOSTS) and shows what it did.
+// sources and shows what it did.
 func linkCrossposts() error {
-	resp, _, err := sendCmd("LINK_CROSSPOSTS\n", nil)
+	m, err := ask(protocol.CmdBBSLinkCrossposts)
 	if err != nil {
 		return err
 	}
-	parts := strings.Fields(resp)
-	if len(parts) < 6 || parts[0] != "OK" {
-		return fmt.Errorf("%s", resp)
-	}
-	fmt.Printf("[+] Crossposts of %s copies: %s added, %s merged with cplog records, %s linked already, %s pending (source not found)\n",
-		parts[1], parts[2], parts[3], parts[4], parts[5])
+	fmt.Printf("[+] Crossposts of %d copies: %d added, %d merged with cplog records, %d linked already, %d pending (source not found)\n",
+		m.Int("origins"), m.Int("added"), m.Int("merged"), m.Int("linked"), m.Int("pending"))
 	return nil
 }
 
 // fixCommunityPublished asks nest.svc to move the creation time of the
 // communities (all if none) back to their oldest post, and shows what it did.
 func fixCommunityPublished(names ...string) error {
-	resp, _, err := sendCmd(strings.Join(append([]string{"FIX_COMMUNITY_PUBLISHED"}, names...), " ")+"\n", nil)
+	m, err := ask(protocol.CmdBBSFixCommunityPublished, "community_name", names)
 	if err != nil {
 		return err
 	}
-	parts := strings.Fields(resp)
-	if len(parts) < 3 || parts[0] != "OK" {
-		return fmt.Errorf("%s", resp)
-	}
-	fmt.Printf("[+] Creation time of %s communities checked, %s moved back to their oldest post\n", parts[1], parts[2])
+	fmt.Printf("[+] Creation time of %d communities checked, %d moved back to their oldest post\n", m.Int("checked"), m.Int("fixed"))
 	return nil
 }

@@ -4,21 +4,18 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"bof-site/big5uao"
-	"bof/service/nest/daemon"
+	"bof-site/fhdr"
 	"pttbbs/nest/importer"
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
@@ -86,15 +83,10 @@ func legacyArticleText(owner, title string) []byte {
 // Commands on legacy posts (never imported) import them first from .DIR,
 // and the fixes for the nest backend of mbbsd.
 func TestServerLegacyPosts(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	boardDir := filepath.Join(bbsHome, "boards", "L", "Legacy")
-	if err := os.MkdirAll(boardDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(bbsHome, "tmp"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	s := start(t, storage.Config{CacheDir: "boards", Codec: fhdr.Codec{}},
+		daemon.ServerConfig{Users: testUsers{"userA": {1, 1600000000}, "userB": {2, 1600000000}}})
+	st, boardDir := s.st, s.boardDir("Legacy")
+	mkdir(t, filepath.Join(s.home, "tmp"))
 	post := func(n int) string { return fmt.Sprintf("M.17280000%02d.A.%03d", n, n) }
 	type legacy struct {
 		owner, title string
@@ -116,55 +108,15 @@ func TestServerLegacyPosts(t *testing.T) {
 	for n := 1; n <= 9; n++ {
 		l := posts[n]
 		dir = append(dir, legacyRecord(post(n), l.owner, l.title, uint32(1728000500+n), l.filemode, l.multi)...)
-		if err := os.WriteFile(filepath.Join(boardDir, post(n)), legacyArticleText(l.owner, l.title), 0644); err != nil {
-			t.Fatal(err)
-		}
+		write(t, filepath.Join(boardDir, post(n)), legacyArticleText(l.owner, l.title))
 	}
 	// Post 10 was deleted before the switch (its record is safe-deleted),
 	// and mbbsd has put its article back to restore it.
 	dir = append(dir, legacyRecord(".d1728000010.A.010", "-", "(本文已被刪除) [userA]", 1728000600, 0, 0)...)
-	if err := os.WriteFile(filepath.Join(boardDir, post(10)), legacyArticleText("userA", "舊文還原"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), dir, 0644); err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(boardDir, post(10)), legacyArticleText("userA", "舊文還原"))
+	write(t, filepath.Join(boardDir, ".DIR"), dir)
 
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:        bbsHome,
-		DataDir:        filepath.Join(tmpDir, "data"),
-		CacheDir:       "boards",
-		CacheSizeMB:    16,
-		FilterEncoding: "big5",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	users := testUsers{"userA": {1, 1600000000}, "userB": {2, 1600000000}}
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath, Users: users}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	// ipc sends cmd and returns the first line of the reply and what
-	// follows it.
-	ipc := func(cmd string) (string, string) {
-		t.Helper()
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(cmd + "\n"))
-		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		r := bufio.NewReader(conn)
-		line, _ := r.ReadString('\n')
-		rest, _ := io.ReadAll(r)
-		return strings.TrimSpace(line), string(rest)
-	}
+	of := func(n int, kv ...any) []any { return of("Legacy", post(n), kv...) }
 	get := func(n int) *model.Post {
 		t.Helper()
 		p, err := st.GetPostByCommunityFile("Legacy", post(n))
@@ -174,132 +126,98 @@ func TestServerLegacyPosts(t *testing.T) {
 		return p
 	}
 
-	// FETCH_POST_FILE to "-" only tells the version: no file is written,
-	// and the version (the .DIR modified) is the same each time.
-	resp, title := ipc("FETCH_POST_FILE Legacy " + post(1) + " -")
-	if resp != "OK 1728000501 "+strconv.Itoa(len("版本測試"))+" bbs" || title != "版本測試" {
-		t.Fatalf("FETCH_POST_FILE -: %q %q", resp, title)
-	}
-	if again, _ := ipc("FETCH_POST_FILE Legacy " + post(1) + " -"); again != resp {
-		t.Errorf("version changed: %q -> %q", resp, again)
-	}
-	if _, err := os.Stat(filepath.Join(bbsHome, "-")); err == nil {
-		t.Errorf("FETCH_POST_FILE - wrote a file")
+	// BBS_FETCH_POST without a path only tells the version, which (the .DIR
+	// modified) is the same each time.
+	for range 2 {
+		s.replies("updated_at=1728000501 name=版本測試 bbs_body_format=bbs", "BBS_FETCH_POST", of(1)...)
 	}
 	p1 := get(1)
 	if p1.CreatorName != "userA" || p1.CreatorID != model.PersonOf(1) || p1.CreatedAt != 1728000001 {
 		t.Errorf("imported post 1: %+v", p1)
 	}
 	// Targets outside BBSHOME (or not regular files) are refused.
-	for _, target := range []string{"/dev/null", filepath.Join(tmpDir, "outside.txt"), filepath.Join(bbsHome, "tmp")} {
-		if resp, _ := ipc("FETCH_POST_FILE Legacy " + post(1) + " " + target); !strings.HasPrefix(resp, "ERR") {
-			t.Errorf("FETCH_POST_FILE to %s: %q, want ERR", target, resp)
-		}
+	for _, target := range []string{"/dev/null", filepath.Join(s.dir, "outside.txt"), filepath.Join(s.home, "tmp")} {
+		s.fails("", "BBS_FETCH_POST", of(1, "path", target)...)
 	}
 	if fi, err := os.Stat("/dev/null"); err != nil || fi.Mode().IsRegular() {
 		t.Fatalf("/dev/null was replaced")
 	}
-	if resp, _ := ipc("FETCH_POST_FILE Legacy " + post(1) + " tmp/edit.txt"); !strings.HasPrefix(resp, "OK 1728000501 ") {
-		t.Errorf("FETCH_POST_FILE to tmp/edit.txt: %q", resp)
+	if m := s.call("BBS_FETCH_POST", of(1, "path", "tmp/edit.txt")...); m.Int("updated_at") != 1728000501 {
+		t.Errorf("BBS_FETCH_POST to tmp/edit.txt: %s", m)
 	}
-	if body, err := os.ReadFile(filepath.Join(bbsHome, "tmp", "edit.txt")); err != nil || !strings.Contains(big5uao.Decode(body), "本文") {
+	if body, err := os.ReadFile(filepath.Join(s.home, "tmp", "edit.txt")); err != nil || !strings.Contains(big5uao.Decode(body), "本文") {
 		t.Errorf("fetched body: %q, %v", body, err)
 	}
 
-	// GET_COMMENTS_FILE gives "-" for a comment without an IP.
-	resp, rest := ipc("GET_COMMENTS_FILE Legacy " + post(1))
-	if !strings.HasPrefix(resp, "OK 1 ") {
-		t.Fatalf("GET_COMMENTS_FILE: %q", resp)
+	// A moderator may edit someone else's comment (mbbsd's mask); only an
+	// edited one has updated_at.
+	comments := func() protocol.Comment {
+		t.Helper()
+		l := list[protocol.Comment](s, "comment_id", "BBS_GET_COMMENT_RECORDS", of(1)...)
+		if len(l) != 1 {
+			t.Fatalf("comments: %+v", l)
+		}
+		return l[0]
 	}
-	if fields := strings.Split(rest, "\t"); len(fields) < 4 || fields[3] != "-" {
-		t.Errorf("comment line %q: ip field is not -", rest)
+	if c := comments(); c.IP != "" || c.PublishedAt == 0 || c.UpdatedAt != 0 {
+		t.Errorf("comment without an IP: %+v", c)
+	}
+	s.replies("bbs_revision=1", "EDIT_COMMENT", of(1, "bbs_floor", 1, "person_name", "sysop", "content", "masked")...)
+	if c := comments(); c.PublishedAt == 0 || c.UpdatedAt == 0 || c.Content != "masked" {
+		t.Errorf("edited comment: %+v", c)
 	}
 
-	// A moderator may edit someone else's comment (mbbsd's mask); an
-	// edited comment has <created_at>/<modified_at>.
-	if resp, _ := ipc("EDIT_COMMENT_FILE Legacy " + post(1) + " 1 sysop 0 6\nmasked"); resp != "OK 1" {
-		t.Fatalf("EDIT_COMMENT_FILE by a moderator: %q", resp)
-	}
-	_, rest = ipc("GET_COMMENTS_FILE Legacy " + post(1))
-	if fields := strings.Split(rest, "\t"); len(fields) < 8 || !strings.Contains(fields[2], "/") || !strings.HasPrefix(fields[7], "masked") {
-		t.Errorf("edited comment line %q: want <ctime>/<modified>", rest)
-	}
-
-	// HIDE_POST_FILE on a legacy post imports it, then hides it: M. stays,
-	// with the placeholder, and deleting it is refused.
-	if resp, _ := ipc("HIDE_POST_FILE Legacy " + post(2) + " 1 sysop 1"); resp != "OK" {
-		t.Fatalf("HIDE_POST_FILE: %q", resp)
-	}
+	// Hiding a legacy post imports it, then hides it: M. stays, with the
+	// placeholder, and deleting it is refused.
+	s.replies("", "BBS_HIDE_POST", of(2, "hidden", true, "person_name", "sysop", "person_id", 1)...)
 	if p := get(2); !p.Hidden || !model.IsHiddenPostText(p.Content) {
 		t.Errorf("post 2 not locked: %+v", p)
 	}
-	if resp, _ := ipc("REMOVE_POST_FILE Legacy " + post(2) + " sysop 1"); resp != "ERR locked" {
-		t.Errorf("REMOVE_POST_FILE of a locked post: %q", resp)
-	}
-	if resp, _ := ipc("PURGE_POST_FILE Legacy " + post(2)); resp != "ERR locked" {
-		t.Errorf("PURGE_POST_FILE of a locked post: %q", resp)
-	}
+	s.fails("locked", "REMOVE_POST", of(2, "person_name", "sysop", "person_id", 1)...)
+	s.fails("locked", "PURGE_POST", of(2)...)
 	if b, err := os.ReadFile(filepath.Join(boardDir, post(2))); err != nil || !strings.Contains(big5uao.Decode(b), model.HiddenPostBody) {
 		t.Errorf("locked file %s: %q, %v", post(2), b, err)
 	}
 
 	// The creator of an imported post whose account cannot be resolved
 	// (creator_id 0) is matched by name, ignoring case.
-	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(3) + " someone 0"); resp != "ERR no_post_edit_allowed" {
-		t.Errorf("DELETE_POST_FILE by another user: %q", resp)
-	}
-	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(3) + " OLDUSER 0"); !strings.HasPrefix(resp, "OK") {
-		t.Errorf("DELETE_POST_FILE by the creator in another case: %q", resp)
-	}
+	s.fails("no_post_edit_allowed", "DELETE_POST", of(3, "person_name", "someone")...)
+	s.call("DELETE_POST", of(3, "person_name", "OLDUSER")...)
 	if p := get(3); !p.Deleted || p.Removed {
 		t.Errorf("post 3 deletion = %+v, want deleted by its creator", p.Deletion)
 	}
 	// Who wrote an old anonymous post is not known anymore: moderators
 	// remove it.
-	if resp, _ := ipc("DELETE_POST_FILE Legacy " + post(4) + " userA 0"); resp != "ERR no_post_edit_allowed" {
-		t.Errorf("DELETE_POST_FILE of an old anonymous post: %q", resp)
-	}
-	if resp, _ := ipc("REMOVE_POST_FILE Legacy " + post(4) + " sysop 1"); !strings.HasPrefix(resp, "OK") {
-		t.Errorf("REMOVE_POST_FILE of an old anonymous post: %q", resp)
-	}
+	s.fails("no_post_edit_allowed", "DELETE_POST", of(4, "person_name", "userA")...)
+	s.call("REMOVE_POST", of(4, "person_name", "sysop", "person_id", 1)...)
 	if p := get(4); !p.Removed {
 		t.Errorf("post 4 deletion = %+v, want removed", p.Deletion)
 	}
 
-	// RECOVER_POST_FILE of a post deleted before the switch imports it
-	// from its article (put back by mbbsd).
+	// BBS_RESTORE_POST of a post deleted before the switch imports it from
+	// its article (put back by mbbsd).
 	if _, err := st.GetPostByCommunityFile("Legacy", post(10)); err == nil {
 		t.Fatalf("post 10 imported too early")
 	}
-	if resp, _ := ipc("RECOVER_POST_FILE Legacy " + post(10)); resp != "OK" {
-		t.Fatalf("RECOVER_POST_FILE of a legacy deleted post: %q", resp)
-	}
+	s.replies("", "BBS_RESTORE_POST", of(10)...)
 	if p := get(10); p.DeletedOrRemoved() || p.Title != "舊文還原" || p.CreatorName != "userA" {
 		t.Errorf("restored post 10: %+v", p)
 	}
-	if resp, _ := ipc("RECOVER_POST_FILE Legacy M.1728009999.A.999"); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("RECOVER_POST_FILE of a missing post: %q", resp)
-	}
+	s.fails("couldnt_find_post", "BBS_RESTORE_POST", of(99)...)
 
-	// The other *_FILE commands import legacy posts too.
-	for _, tc := range []struct{ cmd, want string }{
-		{"EDIT_POST_TITLE_FILE Legacy " + post(5) + " userA 0 3\nabc", "OK "},
-		{"SET_META_FILE Legacy " + post(6) + " 2 10", "OK"},
-		{"RESET_POST_SCORE_FILE Legacy " + post(7), "OK"},
-		{"LIST_POST_LIKES_FILE Legacy " + post(8), "OK 1"},
-		{"GET_POST_FILE Legacy " + post(9), "OK "},
-	} {
-		if resp, _ := ipc(tc.cmd); !strings.HasPrefix(resp, tc.want) {
-			t.Errorf("%s: %q, want %s", strings.SplitN(tc.cmd, "\n", 2)[0], resp, tc.want)
-		}
-	}
+	// The other commands import legacy posts too.
+	s.call("EDIT_POST", of(5, "person_name", "userA", "name", "abc")...)
 	if p := get(5); p.Title != "abc" {
 		t.Errorf("post 5 title = %q", p.Title)
 	}
+	s.call("BBS_SET_POST_META", of(6, "bbs_modes", 2, "bbs_money", 10)...)
 	if p := get(6); p.Filemode != 2 || p.Money != 10 {
 		t.Errorf("post 6 filemode/money = %d/%d", p.Filemode, p.Money)
 	}
-	if resp, _ := ipc("GET_POST_FILE Legacy M.1728009999.A.999"); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("GET_POST_FILE of a missing post: %q", resp)
+	s.call("BBS_RESET_POST_SCORE", of(7)...)
+	if l := list[protocol.PostLike](s, "person_name", "LIST_POST_LIKES", of(8)...); len(l) != 1 {
+		t.Errorf("likes of post 8: %+v", l)
 	}
+	s.call("BBS_GET_POST_RECORD", of(9)...)
+	s.fails("couldnt_find_post", "BBS_GET_POST_RECORD", of(99)...)
 }

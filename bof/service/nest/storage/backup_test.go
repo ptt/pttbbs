@@ -11,17 +11,18 @@ import (
 	"strings"
 	"testing"
 
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/model"
 )
 
 func testEngineConfig(dir string) Config {
 	return Config{
-		DataDir:        filepath.Join(dir, "db"),
-		CacheDir:       filepath.Join(dir, "cache"),
-		CacheSizeMB:    16,
-		FlushSeconds:   3600, // Backup must flush pending counter deltas itself.
-		FilterEncoding: "utf-8",
+		DataDir:      filepath.Join(dir, "db"),
+		CacheDir:     filepath.Join(dir, "cache"),
+		CacheSizeMB:  16,
+		FlushSeconds: 3600, // Backup must flush pending counter deltas itself.
+		Codec:        svctext.UTF8{},
 	}
 }
 
@@ -112,7 +113,7 @@ func TestShardedEngineBackup(t *testing.T) {
 			CacheDir: filepath.Join(tmpDir, fmt.Sprintf("cache%d", i)),
 		}
 	}
-	s, err := OpenShardedEngine(Config{CacheSizeMB: 64, FilterEncoding: "utf-8"}, locations, nil)
+	s, err := OpenShardedEngine(Config{CacheSizeMB: 64, Codec: svctext.UTF8{}}, locations, nil)
 	if err != nil {
 		t.Fatalf("OpenShardedEngine: %v", err)
 	}
@@ -190,7 +191,7 @@ func TestShardedEngineBackup(t *testing.T) {
 				t.Fatalf("missing %s in shard %d backup: %v", name, i, err)
 			}
 		}
-		cfg := Config{DataDir: shardDir, CacheDir: filepath.Join(tmpDir, fmt.Sprintf("rc%d", i)), CacheSizeMB: 16, FilterEncoding: "utf-8"}
+		cfg := Config{DataDir: shardDir, CacheDir: filepath.Join(tmpDir, fmt.Sprintf("rc%d", i)), CacheSizeMB: 16, Codec: svctext.UTF8{}}
 		r, err := OpenEngine(cfg)
 		if err != nil {
 			t.Fatalf("open shard %d backup: %v", i, err)

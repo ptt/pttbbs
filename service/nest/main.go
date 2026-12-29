@@ -4,30 +4,31 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log"
-	"net"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"bof-site/cbbs"
+	"bof-site/fhdr"
+	"pttbbs/nest/importer"
+	"bof-site/legacyslots"
+	"bof-site/siteconst"
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 	"bof/service/nest/config"
 	"bof/service/nest/daemon"
-	"pttbbs/nest/importer"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 	notifyclient "bof/service/notify/client"
 	notifyconfig "bof/service/notify/config"
 	personclient "bof/service/person/client"
-	"bof-site/legacyslots"
+	"bof/siteapi"
 )
 
 var (
@@ -56,47 +57,6 @@ func init() {
 	flag.StringVar(flagConfig, "c", "", "Path to nest.svc.conf (alias for -config)")
 }
 
-func isSocketOccupied(socketPath string) bool {
-	conn, err := net.DialTimeout("unix", socketPath, 100*time.Millisecond)
-	if err == nil {
-		conn.Close()
-		return true
-	}
-	return false
-}
-
-func forkDaemon(logPath string) error {
-	execPath, err := os.Executable()
-	if err != nil {
-		execPath = os.Args[0]
-	}
-
-	var args []string
-	for i := 1; i < len(os.Args); i++ {
-		arg := os.Args[i]
-		if arg == "-d" || strings.HasPrefix(arg, "-d=") || arg == "--d" || strings.HasPrefix(arg, "--d=") {
-			continue
-		}
-		args = append(args, arg)
-	}
-	args = append(args, "-d=false")
-
-	cmd := exec.Command(execPath, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setsid: true,
-	}
-	cmd.Stdin = nil
-	if logPath != "" {
-		_ = os.MkdirAll(filepath.Dir(logPath), 0755)
-		if lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			cmd.Stdout = lf
-			cmd.Stderr = lf
-		}
-	}
-
-	return cmd.Start()
-}
-
 func raiseFDLimit() {
 	var rlim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rlim); err != nil {
@@ -123,11 +83,13 @@ func raiseFDLimit() {
 }
 
 func main() {
+	siteapi.SiteLimits, siteapi.Legacy = siteconst.Limits(), fhdr.NewLegacy()
 	flag.Parse()
-	if err := bbs.CheckFileheader(); err != nil {
+	if err := cbbs.CheckFileheader(); err != nil {
 		fmt.Fprintf(os.Stderr, "[nest.svc] %v\n", err)
 		os.Exit(1)
 	}
+	model.SetSite(fhdr.Codec{MBUTF8: !cbbs.MBIsBig5()}.ImportText(cbbs.BBSName()), cbbs.MyHostname())
 	if *flagVerify {
 		os.Exit(runVerify(flag.Args(), *flagQuick))
 	}
@@ -135,7 +97,7 @@ func main() {
 
 	bbshome := *flagBBSHome
 	if bbshome == "" {
-		bbshome = bbs.BBSHome()
+		bbshome = cbbs.BBSHome()
 		if bbshome == "" {
 			bbshome = "/home/bbs"
 		}
@@ -182,6 +144,7 @@ func main() {
 	if *flagFilterEncoding != "big5" {
 		svcConf.FilterEncoding = *flagFilterEncoding
 	}
+	svcConf.FilterEncoding = cmp.Or(svcConf.FilterEncoding, "big5")
 	if *flagMaxOpenFiles > 0 {
 		svcConf.MaxOpenFiles = *flagMaxOpenFiles
 	}
@@ -197,12 +160,12 @@ func main() {
 	}
 
 	if *flagDaemonize {
-		if isSocketOccupied(sockPath) {
+		if svcrpc.IsSocketOccupied(sockPath) {
 			fmt.Fprintf(os.Stderr, "[nest.svc] Error: UNIX domain socket %s is already occupied by another instance\n", sockPath)
 			os.Exit(1)
 		}
 
-		if err := forkDaemon(logPath); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{LogPath: logPath}); err != nil {
 			fmt.Fprintf(os.Stderr, "[nest.svc] Failed to daemonize: %v\n", err)
 			os.Exit(1)
 		}
@@ -214,24 +177,23 @@ func main() {
 		log.SetOutput(os.Stdout)
 		log.Printf("[nest.svc] Debug mode enabled (-D/-debug): logging directly to stdout")
 	} else {
-		if err := os.MkdirAll(filepath.Dir(logPath), 0755); err == nil {
-			if logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-				log.SetOutput(logFile)
-				_ = unix.Dup2(int(logFile.Fd()), 1)
-				_ = unix.Dup2(int(logFile.Fd()), 2)
-			} else {
-				log.Printf("[nest.svc] Warning: failed to open log file %s: %v", logPath, err)
-			}
+		if logFile, err := svcmain.OpenLog(logPath); err == nil {
+			_ = unix.Dup2(int(logFile.Fd()), 1)
+			_ = unix.Dup2(int(logFile.Fd()), 2)
+		} else {
+			log.Printf("[nest.svc] Warning: failed to open log file %s: %v", logPath, err)
 		}
 	}
 
 	log.Printf("[nest.svc] Initializing Reddit-aligned post & comment service...")
 	log.Printf("[nest.svc] BBSHOME: %s, Engines: %d, Socket: %s, Log: %s, FilterEncoding: %s",
 		svcConf.BBSHome, len(svcConf.Engines), sockPath, logPath, svcConf.FilterEncoding)
-	// model.Codec takes one encoding for files and fileheader_t.
-	if big5 := svcConf.IsBig5(); big5 != bbs.StorageIsBig5() || big5 != bbs.MBIsBig5() {
+	// One encoding for files and fileheader_t.
+	isBig5 := importer.IsBig5(svcConf.FilterEncoding)
+	codec := importer.Codec(isBig5)
+	if isBig5 != cbbs.StorageIsBig5() || isBig5 != cbbs.MBIsBig5() {
 		log.Printf("[nest.svc] Warning: filter_encoding %q does not match the BBS (STORAGE_IS_BIG5 %v, MB_IS_BIG5 %v)",
-			svcConf.FilterEncoding, bbs.StorageIsBig5(), bbs.MBIsBig5())
+			svcConf.FilterEncoding, cbbs.StorageIsBig5(), cbbs.MBIsBig5())
 	}
 	for i, eng := range svcConf.Engines {
 		log.Printf("[nest.svc]   Engine[%d]: DataDir=%s, CacheDir=%s", i, eng.DataDir, eng.CacheDir)
@@ -250,7 +212,7 @@ func main() {
 	if slots != nil {
 		model.SetPersonForms(newPersonForms(slots))
 	}
-	st, err := storage.OpenStorage(svcConf)
+	st, err := storage.OpenStorage(svcConf, codec, importer.BoardFiles(svcConf.BBSHome))
 	if err != nil {
 		log.Fatalf("[nest.svc] Failed to open storage: %v", err)
 	}
@@ -286,15 +248,15 @@ func main() {
 
 	// Resolves the person IDs of the users in legacy articles; without SHM they are
 	// imported as unknown.
-	var users importer.UserResolver
-	if shm, err := bbs.AttachSHM(); err == nil {
-		resolver := bbs.NewUserResolver(shm)
+	var users model.UserResolver
+	if shm, err := cbbs.AttachSHM(); err == nil {
+		resolver := cbbs.NewUserResolver(shm)
 		resolver.Slots = slots
 		users = resolver
 		// Persons shown by the Lemmy API get their BBS userid and nickname.
 		st.Communities().SetPersonLookup(func(user model.PersonID) (string, string, bool) {
 			if id, ok := user.Person(); ok {
-				p, ok := bbs.LookupPersonID(id)
+				p, ok := cbbs.LookupPersonID(id)
 				return p.UserID, "", ok
 			}
 			id, ok := resolver.PersonOfAccount(user.Usernum(), user.Firstlogin())
@@ -316,12 +278,11 @@ func main() {
 	}
 
 	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:        svcConf.BBSHome,
-		UnixSocket:     sockPath,
-		FilterEncoding: svcConf.FilterEncoding,
-		ImportWorkers:  svcConf.ImportWorkers,
-		SiteURL:        svcConf.SiteURL,
-		Users:          users,
+		BBSHome:       svcConf.BBSHome,
+		UnixSocket:    sockPath,
+		Codec:         codec,
+		ImportWorkers: svcConf.ImportWorkers,
+		Users:         users,
 		// The communities follow .BRD: what changed while nest.svc was down.
 		SyncBoardsAtStart: true,
 		Crosspost: storage.CrosspostLimits{
@@ -330,10 +291,10 @@ func main() {
 			PostMax:      svcConf.CrosspostPostMax,
 			ExemptBoards: svcConf.CrosspostExemptBoards,
 		},
-		AllPost: bbs.AllPostBoard(),
+		Legacy:       &importer.Files{BBSHome: svcConf.BBSHome, IsBig5: isBig5, AllPost: cbbs.AllPostBoard()},
 		NotifyClient: notifyclient.New(notifyconfig.SocketPath(svcConf.BBSHome)),
 		LookupPerson: func(userid string) (uint32, bool) {
-			p, ok := bbs.LookupPerson(userid)
+			p, ok := cbbs.LookupPerson(userid)
 			return p.ID, ok
 		},
 	}, st)
@@ -342,9 +303,7 @@ func main() {
 		log.Fatalf("[nest.svc] Failed to start server: %v", err)
 	}
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	sig := <-sigCh
+	sig := svcmain.WaitSignal()
 
 	log.Printf("[nest.svc] Received signal %v, shutting down gracefully...", sig)
 	srv.Stop()

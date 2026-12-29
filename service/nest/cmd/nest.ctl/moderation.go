@@ -13,38 +13,40 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"text/tabwriter"
-	"time"
 
 	"bof-site/cbbs"
+	"bof/lib/svcmsg"
+	"bof/service/nest/client"
+	"bof/service/nest/protocol"
 )
 
 // moderationBoards returns the boards that may have a modlog: those of
 // .BRD that are not links, with or without posts.
 func moderationBoards() ([]string, error) {
-	boards, skipped, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+	boards, skipped, err := boardsToImport(cbbs.BBSHome(), filepath.Join(cbbs.BBSHome(), ".BRD"))
 	return append(boards, skipped...), err
 }
 
-// eachModerationBoard runs the one line command cmd for board, or for
-// every board with --all, and prints what report makes of the reply.
-func eachModerationBoard(name string, args []string, cmd string, report func(resp string) string) int {
+// boardField names a board; "-" is all of them.
+func boardField(board string, more ...any) []any {
+	if board == "-" {
+		return more
+	}
+	return append([]any{"community_name", board}, more...)
+}
+
+// eachModerationBoard runs cmd (with the fields kv) for board, or for every
+// board with --all, and prints what report makes of the reply.
+func eachModerationBoard(name string, args []string, report func(m svcmsg.Msg) string, cmd string, kv ...any) int {
 	if len(args) < 1 {
 		return fail("Usage: nest.ctl %s <board>|--all [--jobs N]", name)
 	}
 	run := func(board, _ string, _ io.Writer) (func(io.Writer), error) {
-		c := strings.Replace(cmd, "<board>", board, 1)
-		if c == cmd {
-			c += " " + board
-		}
-		resp, _, err := sendCmd(c+"\n", nil)
+		m, err := ask(cmd, append([]any{"community_name", board}, kv...)...)
 		if err != nil {
 			return nil, err
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return nil, fmt.Errorf("%s", resp)
-		}
-		return func(w io.Writer) { fmt.Fprintf(w, "    %s\n", report(resp)) }, nil
+		return func(w io.Writer) { fmt.Fprintf(w, "    %s\n", report(m)) }, nil
 	}
 	if args[0] != "--all" && args[0] != "-all" {
 		rep, err := run(args[0], "", nil)
@@ -76,38 +78,30 @@ func eachModerationBoard(name string, args []string, cmd string, report func(res
 // importModeration imports the modlog and reports of boards, once; with
 // --reset, the modlog again (see BBS_IMPORT_MODERATION).
 func importModeration(args []string) int {
-	cmd := "BBS_IMPORT_MODERATION"
+	reset := false
 	var rest []string
 	for _, a := range args {
 		if a == "--reset" || a == "-reset" {
-			cmd = "BBS_IMPORT_MODERATION <board> reset"
+			reset = true
 		} else {
 			rest = append(rest, a)
 		}
 	}
-	return eachModerationBoard("import-moderation", rest, cmd, func(resp string) string {
-		f := strings.Fields(resp) // OK <modlog> <reports> <without post>
-		if len(f) < 4 {
-			return resp
-		}
-		say := func(n, what string) string {
-			if n == "-" {
+	return eachModerationBoard("import-moderation", rest, func(m svcmsg.Msg) string {
+		say := func(key, what string) string {
+			if _, ok := m.Get(key); !ok {
 				return what + " imported before"
 			}
-			return n + " " + what
+			return fmt.Sprintf("%d %s", m.Int(key), what)
 		}
-		return fmt.Sprintf("%s, %s (%s without their post)", say(f[1], "modlog records"), say(f[2], "reports"), f[3])
-	})
+		return fmt.Sprintf("%s, %s (%d without their post)", say("modlog", "modlog records"), say("reports", "reports"), m.Int("reports_without_post"))
+	}, protocol.CmdBBSImportModeration, "reset", reset)
 }
 
 func renderModlog(args []string) int {
-	return eachModerationBoard("render-modlog", args, "BBS_RENDER_MODLOG", func(resp string) string {
-		f := strings.Fields(resp) // OK <records> <bytes>
-		if len(f) < 3 {
-			return resp
-		}
-		return fmt.Sprintf("modlog.audit: %s records, %s bytes", f[1], f[2])
-	})
+	return eachModerationBoard("render-modlog", args, func(m svcmsg.Msg) string {
+		return fmt.Sprintf("modlog.audit: %d records, %d bytes", m.Int("records"), m.Int("bbs_bytes"))
+	}, protocol.CmdBBSRenderModlog)
 }
 
 // listReports shows the reports of a board, or of the site (-).
@@ -123,44 +117,28 @@ func listReports(args []string) int {
 	if len(pos) > 2 {
 		offset, _ = strconv.Atoi(pos[2])
 	}
-	open := 0
-	if opts["-open"] || opts["--open"] {
-		open = 1
-	}
-	resp, payload, err := sendCmd(fmt.Sprintf("LIST_REPORTS %s %d %d %d\n", pos[0], open, offset, limit), nil)
+	reports, m, err := client.List[protocol.Report](nest(), "bbs_report_type", protocol.CmdBBSListReports,
+		boardField(pos[0], "unresolved_only", opts["-open"] || opts["--open"], "offset", offset, "limit", limit)...)
 	if err != nil {
 		return fail("reports failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("reports failed: %s", resp)
-	}
-	f := strings.Fields(resp)
-	if len(f) >= 3 {
-		fmt.Printf("%s shown, %s unresolved\n", f[1], f[2])
-	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintf(w, "TYPE\tID\tPUBLISHED\tBOARD\tPOST\tFLOOR\tBY\tRESOLVED\tREASON\n")
-	for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
-		c := strings.Split(line, "\t")
-		if len(c) < 16 {
-			continue
-		}
-		typ := "post"
-		if c[0] == "2" {
+	fmt.Printf("%d shown, %d unresolved\n", len(reports), m.Int("unresolved"))
+	lines := []string{"TYPE\tID\tPUBLISHED\tBOARD\tPOST\tFLOOR\tBY\tRESOLVED\tREASON"}
+	for _, r := range reports {
+		typ, resolved := "post", "-"
+		if r.Type == 2 {
 			typ = "comment"
 		}
-		at, _ := strconv.ParseInt(c[2], 10, 64)
-		resolved := "-"
-		if c[4] == "1" {
-			resolved = c[10]
-		}
-		if c[6] == "1" {
+		if r.ViolatesInstanceRules {
 			typ += "*" // against the rules of the site
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", typ, c[1],
-			time.Unix(at, 0).Format("2006-01-02 15:04"), c[11], c[12], c[5], c[9], resolved, c[15])
+		if r.Resolved {
+			resolved = clean(r.Resolver)
+		}
+		lines = append(lines, toTerm(fmt.Sprintf("%s\t%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s", typ, r.ID, when(r.PublishedAt, "2006-01-02 15:04"),
+			clean(r.Community), clean(r.File), r.Floor, clean(r.Creator), resolved, oneLine(strings.ReplaceAll(r.Reason, "\r", "")))))
 	}
-	w.Flush()
+	table(os.Stdout, lines)
 	return 0
 }
 
@@ -169,9 +147,9 @@ func listModlog(args []string) int {
 	if len(args) < 1 {
 		return fail("Usage: nest.ctl modlog <board>|- [kind|-] [limit [before_id]]")
 	}
-	kind, limit, before := "-", 50, int64(0)
+	kind, limit, before := "", 50, int64(0)
 	if len(args) > 1 {
-		kind = args[1]
+		kind = noDash(args[1])
 	}
 	if len(args) > 2 {
 		limit, _ = strconv.Atoi(args[2])
@@ -179,33 +157,25 @@ func listModlog(args []string) int {
 	if len(args) > 3 {
 		before, _ = strconv.ParseInt(args[3], 10, 64)
 	}
-	resp, payload, err := sendCmd(fmt.Sprintf("GET_MODLOG %s %s 0 - 0 0 %d %d 1\n", args[0], kind, before, limit), nil)
+	records, _, err := client.List[protocol.Modlog](nest(), "id", protocol.CmdGetModlog,
+		boardField(args[0], "kind", kind, "before_id", before, "limit", limit, "audit", true)...)
 	if err != nil {
 		return fail("modlog failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("modlog failed: %s", resp)
-	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintf(w, "ID\tPUBLISHED\tBOARD\tKIND\tMOD\tOTHER\tACTION\tREASON\n")
-	for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
-		c := strings.Split(line, "\t")
-		if len(c) < 16 {
-			continue
-		}
-		at, _ := strconv.ParseInt(c[2], 10, 64)
-		kind := c[1]
-		if c[4] == "1" {
+	lines := []string{"ID\tPUBLISHED\tBOARD\tKIND\tMOD\tOTHER\tACTION\tREASON"}
+	for _, r := range records {
+		kind := clean(r.Kind)
+		if r.Undo {
 			kind += " (undo)"
 		}
-		if len(c) > 16 && c[16] != "0" {
-			until, _ := strconv.ParseInt(c[16], 10, 64)
-			kind += " (until " + time.Unix(until, 0).Format("2006-01-02") + ")"
+		if r.ExpiresAt != 0 {
+			kind += " (until " + when(r.ExpiresAt, "2006-01-02") + ")"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c[0], time.Unix(at, 0).Format("2006-01-02 15:04"),
-			c[3], kind, c[6], c[8], c[11], strings.ReplaceAll(c[12], `\n`, " "))
+		reason := strings.ReplaceAll(oneLine(strings.ReplaceAll(r.Reason, "\r", "")), `\n`, " ")
+		lines = append(lines, toTerm(fmt.Sprintf("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ID, when(r.PublishedAt, "2006-01-02 15:04"),
+			clean(r.Community), kind, clean(r.ModName), clean(r.OtherPerson), clean(r.Action), reason)))
 	}
-	w.Flush()
+	table(os.Stdout, lines)
 	return 0
 }
 
@@ -214,44 +184,31 @@ func listBans(args []string) int {
 	if len(args) < 1 {
 		return fail("Usage: nest.ctl bans <board>|- [person]")
 	}
-	person := "-"
+	person := ""
 	if len(args) > 1 {
-		person = args[1]
+		person = noDash(args[1])
 	}
-	resp, payload, err := sendCmd(fmt.Sprintf("LIST_COMMUNITY_BANS %s %s\n", args[0], person), nil)
+	bans, _, err := client.List[protocol.Ban](nest(), "community_name", protocol.CmdBBSListCommunityBans,
+		boardField(args[0], "person_name", person)...)
 	if err != nil {
 		return fail("bans failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("bans failed: %s", resp)
+	lines := []string{"BOARD\tPERSON\tSINCE\tUNTIL\tBY\tREASON"}
+	for _, b := range bans {
+		lines = append(lines, toTerm(fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", b.Community, b.Person, when(b.PublishedAt, "2006-01-02"),
+			when(b.ExpiresAt, "2006-01-02"), clean(b.ModName), clean(b.Reason))))
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintf(w, "BOARD\tPERSON\tSINCE\tUNTIL\tBY\tREASON\n")
-	for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
-		c := strings.Split(line, "\t")
-		if len(c) < 7 {
-			continue
-		}
-		since, _ := strconv.ParseInt(c[3], 10, 64)
-		until, _ := strconv.ParseInt(c[4], 10, 64)
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c[0], c[1], time.Unix(since, 0).Format("2006-01-02"),
-			time.Unix(until, 0).Format("2006-01-02"), c[5], c[6])
-	}
-	w.Flush()
+	table(os.Stdout, lines)
 	return 0
 }
 
 // importBans imports the bans in the homes, once.
 func importBans() int {
-	resp, _, err := sendCmd("BBS_IMPORT_BANS\n", nil)
+	m, err := ask(protocol.CmdBBSImportBans)
 	if err != nil {
 		return fail("import-bans failed: %v", err)
 	}
-	f := strings.Fields(resp)
-	if len(f) < 3 || f[0] != "OK" {
-		return fail("import-bans failed: %s", resp)
-	}
-	fmt.Printf("%s bans imported (%s of unknown boards skipped)\n", f[1], f[2])
+	fmt.Printf("%d bans imported (%d of unknown boards skipped)\n", m.Int("count"), m.Int("skipped"))
 	return 0
 }
 
@@ -261,13 +218,10 @@ func renderBans(args []string) int {
 	if len(args) > 0 && args[0] != "--all" && args[0] != "-all" {
 		board = args[0]
 	}
-	resp, _, err := sendCmd(fmt.Sprintf("BBS_RENDER_BANS %s\n", board), nil)
+	m, err := ask(protocol.CmdBBSRenderBans, boardField(board)...)
 	if err != nil {
 		return fail("render-bans failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("render-bans failed: %s", resp)
-	}
-	fmt.Printf("%s bans written\n", strings.TrimSpace(strings.TrimPrefix(resp, "OK")))
+	fmt.Printf("%d bans written\n", m.Int("count"))
 	return 0
 }

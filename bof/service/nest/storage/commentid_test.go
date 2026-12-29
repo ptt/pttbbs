@@ -9,17 +9,19 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/model"
+	sitetest "bof/siteapi/test"
 )
 
 func TestCommentIDs(t *testing.T) {
 	dir := t.TempDir()
 	cfg := Config{
-		BBSHome:        filepath.Join(dir, "bbshome"),
-		DataDir:        filepath.Join(dir, "data"),
-		CacheDir:       filepath.Join(dir, "cache"),
-		FilterEncoding: "utf-8",
+		BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")),
+		DataDir:  filepath.Join(dir, "data"),
+		CacheDir: filepath.Join(dir, "cache"),
+		Codec:    svctext.UTF8{},
 	}
 	e, err := OpenEngine(cfg)
 	if err != nil {
@@ -169,7 +171,7 @@ func TestShardedCommentIDs(t *testing.T) {
 func TestCommentIDsSurviveSharding(t *testing.T) {
 	dir := t.TempDir()
 	disk0 := filepath.Join(dir, "disk0")
-	single, err := OpenEngine(Config{DataDir: disk0, CacheDir: filepath.Join(dir, "cache0"), FilterEncoding: "utf-8"})
+	single, err := OpenEngine(Config{DataDir: disk0, CacheDir: filepath.Join(dir, "cache0"), Codec: svctext.UTF8{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +182,7 @@ func TestCommentIDsSurviveSharding(t *testing.T) {
 	}
 	single.Close()
 
-	s, err := OpenShardedEngine(Config{FilterEncoding: "utf-8"}, []config.EngineLocation{
+	s, err := OpenShardedEngine(Config{Codec: svctext.UTF8{}}, []config.EngineLocation{
 		{Index: 0, DataDir: disk0, CacheDir: filepath.Join(dir, "cache0")},
 		{Index: 1, DataDir: filepath.Join(dir, "disk1"), CacheDir: filepath.Join(dir, "cache1")},
 	}, map[string]int{"New": 1})

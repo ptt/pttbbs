@@ -55,34 +55,35 @@ type DumpStats struct {
 
 // DumpPost is a "post" line.
 type DumpPost struct {
-	Type          string                 `json:"type"`
-	Community     string                 `json:"community"`
-	CommunityID   int64                  `json:"community_id"`
-	ID            uint64                 `json:"id"`
-	PostFile      string                 `json:"bbs_post_file"`
-	AID           string                 `json:"bbs_aid,omitempty"`
-	ParentID      uint64                 `json:"bbs_parent_id,omitempty"`
-	CreatorID     model.PersonID         `json:"creator_id"`
-	CreatorName   string                 `json:"bbs_creator_name"`
-	Title         string                 `json:"name"`
-	Published     string                 `json:"published"`
-	Updated       string                 `json:"updated,omitempty"`
-	Deleted       bool                   `json:"deleted"`
-	Removed       bool                   `json:"removed"`
-	DeletedAt     string                 `json:"bbs_deleted_at,omitempty"`
-	ModPersonID   model.PersonID         `json:"mod_person_id,omitempty"`
-	ModPersonName string                 `json:"bbs_mod_person_name,omitempty"`
-	Reason        string                 `json:"reason,omitempty"`
-	Hidden        bool                   `json:"locked"` // PTT's lock: hidden
-	Filemode      int                    `json:"bbs_filemode"`
-	Money         int                    `json:"bbs_money,omitempty"`
-	BodyFormat    model.BodyFormat       `json:"bbs_body_format,omitempty"`
-	Score         int                    `json:"score"`
-	Upvotes       int                    `json:"upvotes"`
-	Downvotes     int                    `json:"downvotes"`
-	NumComments   int                    `json:"comments"`
-	Crossposts    int                    `json:"bbs_crossposts,omitempty"`
-	Origin        *model.CrosspostOrigin `json:"bbs_crosspost_origin,omitempty"`
+	Type          string           `json:"type"`
+	Community     string           `json:"community"`
+	CommunityID   int64            `json:"community_id"`
+	ID            uint64           `json:"id"`
+	PostFile      string           `json:"bbs_post_file"`
+	AID           string           `json:"bbs_aid,omitempty"`
+	ParentID      uint64           `json:"bbs_parent_id,omitempty"`
+	CreatorID     model.PersonID   `json:"creator_id"`
+	CreatorName   string           `json:"bbs_creator_name"`
+	Title         string           `json:"name"`
+	Published     string           `json:"published"`
+	Updated       string           `json:"updated,omitempty"`
+	Deleted       bool             `json:"deleted"`
+	Removed       bool             `json:"removed"`
+	DeletedAt     string           `json:"bbs_deleted_at,omitempty"`
+	ModPersonID   model.PersonID   `json:"mod_person_id,omitempty"`
+	ModPersonName string           `json:"bbs_mod_person_name,omitempty"`
+	Reason        string           `json:"reason,omitempty"`
+	Hidden        bool             `json:"locked"` // PTT's lock: hidden
+	Filemode      int              `json:"bbs_filemode"`
+	Money         int              `json:"bbs_money,omitempty"`
+	BodyFormat    model.BodyFormat `json:"bbs_body_format,omitempty"`
+	model.BBSHeader
+	Score       int                    `json:"score"`
+	Upvotes     int                    `json:"upvotes"`
+	Downvotes   int                    `json:"downvotes"`
+	NumComments int                    `json:"comments"`
+	Crossposts  int                    `json:"bbs_crossposts,omitempty"`
+	Origin      *model.CrosspostOrigin `json:"bbs_crosspost_origin,omitempty"`
 	// The site signature, with -ip (it has IPs); bbs_site_sig_apart is
 	// false while it is still in the body.
 	SiteSig      string  `json:"bbs_site_sig,omitempty"`
@@ -327,11 +328,11 @@ func dumpDir(dir string, enc *json.Encoder, names map[int64]string, filter map[i
 			PostFile: p.PostFile, ParentID: p.ParentID, CreatorID: p.CreatorID, CreatorName: p.CreatorName,
 			Title: p.Title, Deleted: p.Deleted, Removed: p.Removed, DeletedAt: dumpTimeOpt(p.DeletedAt),
 			ModPersonID: p.ModPersonID, ModPersonName: p.ModPersonName, Reason: p.Reason,
-			Hidden: p.Hidden, Filemode: p.Filemode, Money: p.Money, BodyFormat: p.BodyFormat, Dir: dir}
+			Hidden: p.Hidden, Filemode: p.Filemode, Money: p.Money, BodyFormat: p.BodyFormat, BBSHeader: p.BBSHeader, Dir: dir}
 		line.AID, _ = model.PostFileToAID(p.PostFile)
-		line.SiteSigApart = p.BBSSiteSig != ""
+		line.SiteSigApart = p.SiteSig() != ""
 		if opts.IP {
-			line.SiteSig = p.BBSSiteSig
+			line.SiteSig = p.SiteSig()
 		}
 
 		key := model.EncodePostKey(id)

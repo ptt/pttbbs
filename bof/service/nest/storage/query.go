@@ -5,11 +5,13 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 
+	"bof/lib/flags"
 	"bof/service/nest/model"
 )
 
@@ -39,6 +41,12 @@ type PostQuery struct {
 	Since, Until int64
 	// ShowRemoved lists deleted and removed posts too (for admins).
 	ShowRemoved bool
+	// Archived lists archived posts too, as a search or the posts of a
+	// person do.
+	Archived bool
+	// ArchiveYear lists what the archive of the community has of a year
+	// (Since and Until are its).
+	ArchiveYear int
 	// ExcludeAnonymous is retained for callers; FILE_ANONYMOUS is retired.
 	ExcludeAnonymous bool
 	// NewIDOnly lists only posts created while the author had < 14 login days.
@@ -47,7 +55,7 @@ type PostQuery struct {
 	titleLike string
 	Sort      PostSort
 	// FeaturedFirst lists the posts pinned to the community
-	// (model.FileBottom, Lemmy's featured_community) first.
+	// (flags.PostFeatured, Lemmy's featured_community) first.
 	FeaturedFirst bool
 	Limit, Offset int
 }
@@ -110,10 +118,10 @@ func (q PostQuery) postOrder() (string, func(a, b *model.Post) bool, error) {
 		return "", nil, fmt.Errorf("unsupported sort: %s", q.Sort)
 	}
 	if q.FeaturedFirst {
-		clause = fmt.Sprintf("(filemode & %d) != 0 DESC, ", model.FileBottom) + clause
+		clause = fmt.Sprintf("(filemode & %d) != 0 DESC, ", flags.PostFeatured) + clause
 		inner := less
 		less = func(a, b *model.Post) bool {
-			fa, fb := a.Filemode&model.FileBottom != 0, b.Filemode&model.FileBottom != 0
+			fa, fb := a.Filemode&flags.PostFeatured != 0, b.Filemode&flags.PostFeatured != 0
 			if fa != fb {
 				return fa
 			}
@@ -162,12 +170,24 @@ const fnTimeMin = 1000000000
 func (q PostQuery) where() (string, []any) {
 	where := "1"
 	var args []any
-	byFile := len(q.CommunityIDs) > 0 && len(q.CommunityIDs) <= 100 && q.Since >= fnTimeMin
+	if q.ArchiveYear > 0 {
+		q.Since, q.Until = yearStart(q.ArchiveYear), min(yearStart(q.ArchiveYear+1), q.Until)
+	}
+	byFile := q.ArchiveYear == 0 && len(q.CommunityIDs) > 0 && len(q.CommunityIDs) <= 100 && q.Since >= fnTimeMin
 	if !q.ShowRemoved {
 		where = "deleted = 0 AND removed = 0"
 		if byFile {
 			// '+' keeps the planner off idx_posts_comm_del.
 			where = "+deleted = 0 AND +removed = 0"
+		}
+		if q.ArchiveYear > 0 {
+			where = archiveWhere
+		} else if !q.Archived {
+			if byFile {
+				where += " AND +bbs_archived_at = 0"
+			} else {
+				where += " AND bbs_archived_at = 0"
+			}
 		}
 	}
 	if q.NewIDOnly {
@@ -237,6 +257,16 @@ func (q PostQuery) where() (string, []any) {
 
 // QueryPosts lists the posts that q selects.
 func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
+	if q.ArchiveYear > 0 {
+		if len(q.CommunityIDs) != 1 {
+			return nil, errors.New("the archive of a year is of one community")
+		}
+		newest, err := e.newestArchived(q.CommunityIDs[0])
+		if err != nil || newest == 0 {
+			return nil, err
+		}
+		q.Until = newest + 1
+	}
 	if q.Limit <= 0 {
 		q.Limit = 20
 	}
@@ -303,8 +333,8 @@ func (e *Engine) QueryPosts(q PostQuery) ([]*model.Post, error) {
 
 func (e *Engine) queryPinned(communityID int64) ([]*model.Post, error) {
 	rows, err := e.metaDB.Query(fmt.Sprintf(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
-		FROM posts WHERE community_id = ? AND deleted = 0 AND removed = 0 AND (filemode & %d) != 0 ORDER BY id DESC LIMIT 50`, model.FileBottom), communityID)
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, bbs_archived_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		FROM posts WHERE community_id = ? AND deleted = 0 AND removed = 0 AND (filemode & %d) != 0 ORDER BY id DESC LIMIT 50`, flags.PostFeatured), communityID)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +350,7 @@ func (e *Engine) queryPostsRaw(q PostQuery) ([]*model.Post, error) {
 	where, args := q.where()
 	args = append(args, q.Limit, max(q.Offset, 0))
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, bbs_archived_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
@@ -333,7 +363,7 @@ func (e *Engine) scanPosts(rows *sql.Rows) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ArchivedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {

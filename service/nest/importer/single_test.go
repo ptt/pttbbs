@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"bof-site/big5uao"
+	"bof-site/fhdr"
+	"bof/lib/flags"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -30,10 +32,10 @@ func legacyArticle(owner, title string) []byte {
 func openImportEngine(t *testing.T, tempDir string) storage.Storage {
 	t.Helper()
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        filepath.Join(tempDir, "engine"),
-		CacheDir:       filepath.Join(tempDir, "cache"),
-		FilterEncoding: "big5",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:  filepath.Join(tempDir, "engine"),
+		CacheDir: filepath.Join(tempDir, "cache"),
+		Codec:    fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +61,8 @@ func TestImportPostFromDir(t *testing.T) {
 		noDir  = "M.1728000004.A.004"
 	)
 	recs := [][]byte{
-		dirFixture{filename: live, owner: "userA", title: "[問題] 測試標題", modified: 1728000500, filemode: model.FileMarked, multi: 50}.record(),
-		dirFixture{filename: locked, owner: "userA", title: "鎖住的文", modified: 1728000600, filemode: model.FileHide}.record(),
+		dirFixture{filename: live, owner: "userA", title: "[問題] 測試標題", modified: 1728000500, filemode: flags.PostBBSMarked, multi: 50}.record(),
+		dirFixture{filename: locked, owner: "userA", title: "鎖住的文", modified: 1728000600, filemode: flags.PostHidden}.record(),
 		dirFixture{filename: ".d1728000003.A.003", owner: "-", title: "(本文已被刪除) [userA]", modified: 1728000700}.record(),
 	}
 	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), bytes.Join(recs, nil), 0644); err != nil {
@@ -96,7 +98,7 @@ func TestImportPostFromDir(t *testing.T) {
 	if p.Title != "[問題] 測試標題" || p.CreatorName != "userA" || p.CreatorID != model.PersonOf(1) {
 		t.Errorf("title/creator = %q %q %d", p.Title, p.CreatorName, p.CreatorID)
 	}
-	if p.CreatedAt != 1728000001 || p.Modified != 1728000500 || p.Filemode != model.FileMarked || p.Money != 50 || p.Hidden {
+	if p.CreatedAt != 1728000001 || p.Modified != 1728000500 || p.Filemode != flags.PostBBSMarked || p.Money != 50 || p.Hidden {
 		t.Errorf("record fields: created %d modified %d filemode %d money %d locked %v", p.CreatedAt, p.Modified, p.Filemode, p.Money, p.Hidden)
 	}
 	comments, err := engine.GetCommentsByCommunityFileFiltered("ImpBoard", live, 1, 100, "", 0)

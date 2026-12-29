@@ -4,24 +4,22 @@
 package main
 
 import (
-	"bufio"
 	"encoding/binary"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"bof-site/big5uao"
+	"bof-site/fhdr"
 	"bof/service/nest/daemon"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
-// legacyReport is a bof_report_t as bof/fs/report.c wrote it before its
+// legacyReport is a bof_report_t as common/bof/fs/report.c wrote it before its
 // reason grew to 512 bytes (the importer reads both).
 func legacyReport(id, typ, published, resolved, floor int32, creator, file, title, comment, reason string) []byte {
 	b := make([]byte, 592)
@@ -43,48 +41,8 @@ func legacyReport(id, typ, published, resolved, floor int32, creator, file, titl
 }
 
 func TestServerModeration(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	boardDir := filepath.Join(bbsHome, "boards", "T", "Test")
-	if err := os.MkdirAll(boardDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:        bbsHome,
-		DataDir:        filepath.Join(tmpDir, "data"),
-		CacheDir:       "boards",
-		CacheSizeMB:    16,
-		FilterEncoding: "big5",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath, FilterEncoding: "big5"}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	ipc := func(cmd string, fields ...string) (string, string) {
-		t.Helper()
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		payload := strings.Join(fields, "\x00")
-		if fields != nil {
-			cmd += fmt.Sprintf(" %d", len(payload))
-		}
-		conn.Write([]byte(cmd + "\n" + payload))
-		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-		r := bufio.NewReader(conn)
-		line, _ := r.ReadString('\n')
-		rest, _ := io.ReadAll(r)
-		return strings.TrimSpace(line), string(rest)
-	}
+	s := start(t, storage.Config{CacheDir: "boards", Codec: fhdr.Codec{}}, daemon.ServerConfig{Codec: fhdr.Codec{}})
+	st, boardDir := s.st, s.boardDir("Test")
 	p, err := st.CreatePost(&model.Post{Community: "Test", PostFile: "M.1727800000.A.001", Title: "t",
 		CreatorName: "author", CreatedAt: 1727800000, Content: "body\n"})
 	if err != nil {
@@ -93,138 +51,132 @@ func TestServerModeration(t *testing.T) {
 
 	// The files of the board before nest.svc kept them.
 	legacyAudit := "11/28/2026 03:39 板主 修改看板設定「評分」不開放 => 開放\n  執行: mod1 (1.2.3.4)\n"
-	os.WriteFile(filepath.Join(boardDir, "modlog.audit"), big5uao.Encode(legacyAudit), 0644)
-	reports := append(legacyReport(1, 1, 1727800100, 1, 0, "alice", p.PostFile, "標題", "", "廣告"),
-		legacyReport(2, 2, 1727800200, 0, 2, "bob", p.PostFile, "標題", "留言", "人身攻擊")...)
-	os.WriteFile(filepath.Join(boardDir, "reports"), reports, 0644)
+	auditFile := filepath.Join(boardDir, "modlog.audit")
+	write(t, auditFile, big5uao.Encode(legacyAudit))
+	write(t, filepath.Join(boardDir, "reports"), append(legacyReport(1, 1, 1727800100, 1, 0, "alice", p.PostFile, "標題", "", "廣告"),
+		legacyReport(2, 2, 1727800200, 0, 2, "bob", p.PostFile, "標題", "留言", "人身攻擊")...))
 
 	// mod_lock_post is stored as itself (bbs_mod_hide_post is separate).
-	resp, _ := ipc("BBS_CREATE_MODLOG Test mod_lock_post "+p.PostFile+" 0 0 0",
-		"mod1", "板主", "", "鎖定文章", "違規", "pub\n", "audit\n  執行: mod1 (5.6.7.8)\n", "5.6.7.8")
-	if resp != "OK 1" {
-		t.Fatalf("BBS_CREATE_MODLOG = %q", resp)
-	}
+	const audit = "audit\n  執行: mod1 (5.6.7.8)\n"
+	s.replies("id=1", "BBS_CREATE_MODLOG", of("Test", p.PostFile, "kind", "mod_lock_post", "mod_person_name", "mod1", "bbs_mod_role", "板主",
+		"bbs_action", "鎖定文章", "reason", "違規", "bbs_text", "pub\n", "bbs_audit_text", audit, "bbs_from", "5.6.7.8")...)
 	rows, _ := st.Communities().Moderation().ListModlog(0, 0, 0)
 	if len(rows) != 1 || rows[0].PostID != p.ID || rows[0].Kind != "mod_lock_post" || rows[0].From != "5.6.7.8" {
-		t.Errorf("modlog = %+v", rows)
+		t.Fatalf("modlog = %+v", rows)
 	}
-	if resp, _ := ipc("BBS_RENDER_MODLOG Test"); resp != "ERR bbs_modlog_not_imported" {
-		t.Errorf("render before import = %q", resp)
-	}
+	s.fails("bbs_modlog_not_imported", "BBS_RENDER_MODLOG", "community_name", "Test")
 
-	if resp, _ := ipc("BBS_IMPORT_MODERATION Test"); resp != "OK 1 2 0" {
-		t.Fatalf("BBS_IMPORT_MODERATION = %q", resp)
-	}
-	if resp, _ := ipc("BBS_IMPORT_MODERATION Test"); resp != "OK - - 0" {
-		t.Errorf("second import = %q", resp)
-	}
-	if resp, _ := ipc("BBS_RENDER_MODLOG Test"); resp != "OK 2 "+fmt.Sprint(len(big5uao.Encode("audit\n  執行: mod1 (5.6.7.8)\n"+legacyAudit))) {
-		t.Errorf("BBS_RENDER_MODLOG = %q", resp)
-	}
+	s.replies("reports_without_post=0 modlog=1 reports=2", "BBS_IMPORT_MODERATION", "community_name", "Test")
+	s.replies("reports_without_post=0", "BBS_IMPORT_MODERATION", "community_name", "Test")
+	s.replies(fmt.Sprintf("records=2 bbs_bytes=%d", len(big5uao.Encode(audit+legacyAudit))), "BBS_RENDER_MODLOG", "community_name", "Test")
 	// The order of the IDs: the record made before the import comes first.
-	if b, _ := os.ReadFile(filepath.Join(boardDir, "modlog.audit")); big5uao.Decode(b) != "audit\n  執行: mod1 (5.6.7.8)\n"+legacyAudit {
+	if b, _ := os.ReadFile(auditFile); big5uao.Decode(b) != audit+legacyAudit {
 		t.Errorf("modlog.audit = %q", big5uao.Decode(b))
 	}
-	rows, _ = st.Communities().Moderation().ListModlog(0, 1, 0)
-	if len(rows) != 1 || rows[0].Kind != storage.ModlogLegacy || rows[0].ModPersonName != "mod1" ||
-		rows[0].From != "1.2.3.4" || rows[0].ModRole != "板主" || rows[0].Published == 0 {
-		t.Errorf("legacy row = %+v", rows)
+	legacy, _ := st.Communities().Moderation().ListModlog(0, 1, 0)
+	if len(legacy) != 1 || legacy[0].Kind != storage.ModlogLegacy || legacy[0].ModPersonName != "mod1" ||
+		legacy[0].From != "1.2.3.4" || legacy[0].ModRole != "板主" || legacy[0].Published == 0 {
+		t.Errorf("legacy row = %+v", legacy)
 	}
 
 	// GET_MODLOG, newest first; who and from where only for the audit.
-	first, _ := st.Communities().Moderation().ListModlog(0, 0, 1)
-	resp, body := ipc("GET_MODLOG Test - 0 - 0 0 0 10 1")
-	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-	want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\tmod1\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\taudit\\n  執行: mod1 (5.6.7.8)\\n\t5.6.7.8\t0",
-		first[0].Published, p.ID)
-	if resp != "OK 2" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\tbbs_legacy\t") || lines[1] != want {
-		t.Errorf("GET_MODLOG = %q, %q", resp, body)
+	modlog := func(kv ...any) []protocol.Modlog {
+		t.Helper()
+		return list[protocol.Modlog](s, "id", "GET_MODLOG", kv...)
 	}
-	resp, body = ipc(fmt.Sprintf("GET_MODLOG Test mod_lock_post 0 - %d 0 0 10 0", p.ID))
-	if want := fmt.Sprintf("1\tmod_lock_post\t%d\tTest\t0\t0\t\t板主\t\t%d\t0\t鎖定文章\t違規\tpub\\n\t\t\t0\n", first[0].Published, p.ID); resp != "OK 1" || body != want {
-		t.Errorf("GET_MODLOG public = %q, %q", resp, body)
+	want := protocol.Modlog{ID: 1, Kind: "mod_lock_post", PublishedAt: rows[0].Published, Community: "Test", ModName: "mod1", ModRole: "板主",
+		PostID: p.ID, Action: "鎖定文章", Reason: "違規", Text: "pub\n", AuditText: audit, From: "5.6.7.8"}
+	if l := modlog("community_name", "Test", "limit", 10, "audit", true); len(l) != 2 || l[0].ID != 2 || l[0].Kind != "bbs_legacy" || l[1] != want {
+		t.Errorf("GET_MODLOG = %+v", l)
 	}
-	if resp, body := ipc("GET_MODLOG - - 0 - 0 0 2 0 1"); resp != "OK 1" || !strings.HasPrefix(body, "1\t") {
-		t.Errorf("GET_MODLOG before 2 = %q, %q", resp, body)
+	want.ModName, want.AuditText, want.From = "", "", ""
+	if l := modlog("community_name", "Test", "kind", "mod_lock_post", "post_id", p.ID, "limit", 10); len(l) != 1 || l[0] != want {
+		t.Errorf("GET_MODLOG public = %+v", l)
 	}
-	if resp, _ := ipc("GET_MODLOG Nowhere - 0 - 0 0 0 0 1"); !strings.HasPrefix(resp, "ERR couldnt_find_community") {
-		t.Errorf("GET_MODLOG unknown board = %q", resp)
+	if l := modlog("before_id", 2, "audit", true); len(l) != 1 || l[0].ID != 1 {
+		t.Errorf("GET_MODLOG before 2 = %+v", l)
+	}
+	s.fails("couldnt_find_community", "GET_MODLOG", "community_name", "Nowhere", "audit", true)
+
+	// reports checks how many are unresolved, too.
+	reports := func(unresolved int64, kv ...any) []protocol.Report {
+		t.Helper()
+		if m := s.call("BBS_LIST_REPORTS", kv...); m.Int("unresolved") != unresolved {
+			t.Errorf("unresolved = %d, want %d", m.Int("unresolved"), unresolved)
+		}
+		return list[protocol.Report](s, "bbs_report_type", "BBS_LIST_REPORTS", kv...)
+	}
+	if l := reports(1, "community_name", "Test"); len(l) != 2 || l[0] != (protocol.Report{Type: 2, ID: 1, PublishedAt: 1727800200, Floor: 2,
+		Size: 123, Hash: 456, Creator: "bob", Community: "Test", File: p.PostFile, PostName: "標題", CommentText: "留言", Reason: "人身攻擊"}) {
+		t.Errorf("BBS_LIST_REPORTS = %+v", l)
 	}
 
-	resp, body = ipc("LIST_REPORTS Test 0 0 0")
-	lines = strings.Split(strings.TrimRight(body, "\n"), "\n")
-	if resp != "OK 2 1" || len(lines) != 2 || !strings.HasPrefix(lines[0], "2\t1\t1727800200\t0\t0\t2\t0\t123\t456\tbob\t\tTest\t") ||
-		!strings.HasSuffix(lines[0], "\t標題\t留言\t人身攻擊\t0\t0\t") {
-		t.Errorf("LIST_REPORTS = %q, %q", resp, body)
+	// report is the fields of a report of the post.
+	report := func(creator, reason string, kv ...any) []any {
+		return append(of("Test", p.PostFile, "creator_name", creator, "bbs_size", 7, "bbs_hash", 8, "original_post_name", "t",
+			"reason", reason, "rate_max", 5, "rate_window", 3600), kv...)
 	}
-
-	resp, body = ipc("CREATE_COMMENT_REPORT Test "+p.PostFile+" 3 carol 0 1 7 8 5 3600", "t", "罵人", "理由")
-	if resp != "OK" || !strings.HasPrefix(body, "2\t2\t") || !strings.Contains(body, "\t3\t1\t7\t8\tcarol\t") {
-		t.Errorf("CREATE_COMMENT_REPORT = %q, %q", resp, body)
+	comment := []any{"bbs_floor", 3, "violates_instance_rules", true, "original_comment_text", "罵人"}
+	got := list[protocol.Report](s, "bbs_report_type", "CREATE_COMMENT_REPORT", report("carol", "理由", comment...)...)
+	if len(got) != 1 || got[0] != (protocol.Report{Type: 2, ID: 2, PublishedAt: got[0].PublishedAt, Floor: 3, ViolatesInstanceRules: true,
+		Size: 7, Hash: 8, Creator: "carol", Community: "Test", File: p.PostFile, PostName: "t", CommentText: "罵人", Reason: "理由"}) {
+		t.Errorf("CREATE_COMMENT_REPORT = %+v", got)
 	}
-	if resp, _ := ipc("CREATE_COMMENT_REPORT Test "+p.PostFile+" 3 CAROL 0 1 7 8 5 3600", "t", "罵人", "理由"); resp != "ERR bbs_already_reported" {
-		t.Errorf("again = %q", resp)
+	s.fails("bbs_already_reported", "CREATE_COMMENT_REPORT", report("CAROL", "理由", comment...)...)
+	got = list[protocol.Report](s, "bbs_report_type", "CREATE_POST_REPORT", report("carol", "理由",
+		"bbs_line_from", 2, "bbs_line_to", 3, "original_post_body", "第二行\n\t第三行")...)
+	if len(got) != 1 || got[0].Type != 1 || got[0].Reason != "理由" || got[0].LineFrom != 2 || got[0].LineTo != 3 || got[0].Lines != "第二行\n\t第三行" {
+		t.Errorf("CREATE_POST_REPORT = %+v", got)
 	}
-	if resp, body := ipc("CREATE_POST_REPORT Test "+p.PostFile+" carol 0 0 7 8 5 3600 2 3", "t", "理由", "第二行\n\t第三行"); resp != "OK" ||
-		!strings.HasSuffix(body, "\t理由\t2\t3\t第二行\\n\\t第三行\n") {
-		t.Errorf("CREATE_POST_REPORT = %q, %q", resp, body)
+	if l := reports(1, "unresolved_only", true, "limit", 10); len(l) != 1 || l[0].Creator != "carol" {
+		t.Errorf("site reports = %+v", l)
 	}
-	if resp, body := ipc("LIST_REPORTS - 1 0 10"); resp != "OK 1 1" || !strings.Contains(body, "\tcarol\t") {
-		t.Errorf("site reports = %q, %q", resp, body)
+	if m := s.call("RESOLVE_COMMENT_REPORT", "community_name", "Test", "report_id", 1, "resolved", true, "person_name", "mod1"); m.Text("creator_name") != "bob" ||
+		m.Text("resolver_name") != "mod1" || m.Int("resolved") != 1 {
+		t.Errorf("RESOLVE_COMMENT_REPORT = %s", m)
 	}
-	if resp, body := ipc("RESOLVE_COMMENT_REPORT Test 1 1 mod1"); resp != "OK" || !strings.Contains(body, "\tbob\tmod1\t") {
-		t.Errorf("RESOLVE_COMMENT_REPORT = %q, %q", resp, body)
-	}
-	if resp, _ := ipc("BBS_RESOLVE_ITEM_REPORTS Test " + p.PostFile + " 0 1 mod1"); resp != "OK 2" {
-		t.Errorf("BBS_RESOLVE_ITEM_REPORTS = %q", resp)
-	}
-	if resp, _ := ipc("RESOLVE_POST_REPORT Test 99 1 mod1"); resp != "ERR couldnt_resolve_report" {
-		t.Errorf("resolve unknown = %q", resp)
-	}
+	s.replies("count=2", "BBS_RESOLVE_ITEM_REPORTS", of("Test", p.PostFile, "resolved", true, "person_name", "mod1")...)
+	s.fails("couldnt_resolve_report", "RESOLVE_POST_REPORT", "community_name", "Test", "report_id", 99, "resolved", true, "person_name", "mod1")
 
 	// Bans, with their cache in the homes.
 	until := time.Now().Unix() + 86400
-	os.MkdirAll(filepath.Join(bbsHome, "home", "s", "spammer"), 0755)
-	os.MkdirAll(filepath.Join(bbsHome, "home", "o", "old", "muted"), 0755)
-	os.WriteFile(filepath.Join(bbsHome, "home", "o", "old", "muted", "b_Test"),
-		append([]byte(fmt.Sprintf("%d\n", until)), append(big5uao.Encode("舊的"), '\n')...), 0644)
-	os.WriteFile(filepath.Join(bbsHome, "home", "o", "old", "muted", "b_Nowhere"), []byte(fmt.Sprintf("%d\n", until)), 0644)
-	if resp, _ := ipc("BBS_IMPORT_BANS"); resp != "OK 1 1" {
-		t.Errorf("BBS_IMPORT_BANS = %q", resp)
+	muted := filepath.Join(s.home, "home", "s", "spammer", "muted", "b_Test")
+	mkdir(t, filepath.Dir(filepath.Dir(muted)))
+	oldMuted := mkdir(t, filepath.Join(s.home, "home", "o", "old", "muted"))
+	write(t, filepath.Join(oldMuted, "b_Test"), big5uao.Encode(fmt.Sprintf("%d\n舊的\n", until)))
+	write(t, filepath.Join(oldMuted, "b_Nowhere"), []byte(fmt.Sprintf("%d\n", until)))
+	s.replies("count=1 skipped=1", "BBS_IMPORT_BANS")
+	ban := func(person string, ban bool, expires int64, reason string) []any {
+		return []any{"community_name", "Test", "person_name", person, "ban", ban, "expires_at", expires, "mod_person_name", "mod1", "reason", reason}
 	}
-	if resp, _ := ipc(fmt.Sprintf("BAN_FROM_COMMUNITY Test spammer 0 1 %d mod1", until), "廣告"); resp != "OK 0" {
-		t.Fatalf("BAN_FROM_COMMUNITY = %q", resp)
-	}
-	muted := filepath.Join(bbsHome, "home", "s", "spammer", "muted", "b_Test")
+	s.replies("bbs_banned=0", "BAN_FROM_COMMUNITY", ban("spammer", true, until, "廣告")...)
 	if b, err := os.ReadFile(muted); err != nil || big5uao.Decode(b) != fmt.Sprintf("%d\n廣告\n", until) {
 		t.Errorf("muted file = %q, %v", b, err)
 	}
-	if resp, body := ipc("LIST_COMMUNITY_BANS Test"); resp != "OK 2" || !strings.Contains(body, "Test\tspammer\t0\t") ||
-		!strings.Contains(body, "\tmod1\t廣告\n") || !strings.Contains(body, "\told\t") {
-		t.Errorf("LIST_COMMUNITY_BANS = %q, %q", resp, body)
+	bans := map[string]protocol.Ban{}
+	for _, b := range list[protocol.Ban](s, "community_name", "BBS_LIST_COMMUNITY_BANS", "community_name", "Test") {
+		bans[b.Person] = b
+	}
+	if b := bans["spammer"]; len(bans) != 2 || bans["old"].Community != "Test" || b.Community != "Test" || b.PersonID != 0 ||
+		b.ExpiresAt != until || b.ModName != "mod1" || b.Reason != "廣告" {
+		t.Errorf("BBS_LIST_COMMUNITY_BANS = %+v", bans)
 	}
 	// A record of muting made before bof told the kind.
-	if resp, _ := ipc("BBS_CREATE_MODLOG Test - - 0 0 0", "mod1", "板主", "", "暫停發言: older 3天", "x", "pub\n", "audit\n", ""); !strings.HasPrefix(resp, "OK ") {
-		t.Fatalf("BBS_CREATE_MODLOG older = %q", resp)
-	}
+	record := []any{"community_name", "Test", "mod_person_name", "mod1", "bbs_mod_role", "板主", "bbs_text", "pub\n", "bbs_audit_text", "audit\n"}
+	s.call("BBS_CREATE_MODLOG", append(record, "bbs_action", "暫停發言: older 3天", "reason", "x")...)
 	// The record of the ban has its end, from the ban.
-	if resp, _ := ipc("BBS_CREATE_MODLOG Test mod_ban_from_community - 0 0 0",
-		"mod1", "板主", "spammer", "禁言", "廣告", "pub\n", "audit\n", ""); !strings.HasPrefix(resp, "OK ") {
-		t.Fatalf("BBS_CREATE_MODLOG ban = %q", resp)
-	}
-	if resp, body := ipc("GET_MODLOG Test mod_ban_from_community 0 SPAMMER 0 0 0 1 0"); resp != "OK 1" ||
-		!strings.HasSuffix(body, fmt.Sprintf("\t%d\n", until)) {
-		t.Errorf("GET_MODLOG ban = %q, %q", resp, body)
+	s.call("BBS_CREATE_MODLOG", append(record, "kind", "mod_ban_from_community", "other_person_name", "spammer",
+		"bbs_action", "禁言", "reason", "廣告")...)
+	if l := modlog("community_name", "Test", "kind", "mod_ban_from_community", "other_person_name", "SPAMMER", "limit", 1); len(l) != 1 ||
+		l[0].ExpiresAt != until {
+		t.Errorf("GET_MODLOG ban = %+v", l)
 	}
 	// Importing again: old records moved into the file after the import come
 	// in, those nest.svc has keep what it knew, older mutes get their ends.
-	b, _ := os.ReadFile(filepath.Join(boardDir, "modlog.audit"))
-	moved := "12/13/2011 12:16 管理人員 暫停發言: pcgay 3650天: 轉錄\n  執行: ply\n"
-	os.WriteFile(filepath.Join(boardDir, "modlog.audit"), append(big5uao.Encode(moved), b...), 0644)
-	for i := 0; i < 2; i++ {
-		if resp, _ := ipc("BBS_IMPORT_MODERATION Test reset"); resp != "OK 5 - 0" {
-			t.Errorf("import reset = %q", resp)
-		}
+	b, _ := os.ReadFile(auditFile)
+	write(t, auditFile, append(big5uao.Encode("12/13/2011 12:16 管理人員 暫停發言: pcgay 3650天: 轉錄\n  執行: ply\n"), b...))
+	for range 2 {
+		s.replies("reports_without_post=0 modlog=5", "BBS_IMPORT_MODERATION", "community_name", "Test", "reset", true)
 	}
 	all, _ := st.Communities().Moderation().ListModlog(0, 0, 0)
 	byAction := map[string]storage.ModlogEntry{}
@@ -243,36 +195,30 @@ func TestServerModeration(t *testing.T) {
 	if e := byAction["禁言"]; e.Expires != until {
 		t.Errorf("ban = %+v", e)
 	}
-	os.WriteFile(filepath.Join(boardDir, "modlog.audit"), b, 0644)
-	if resp, _ := ipc("BAN_FROM_COMMUNITY Test ../x 0 1 1 mod1", "r"); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("a path as the person = %q", resp)
+	write(t, auditFile, b)
+	if msg := s.fails("invalid_body_field", "BAN_FROM_COMMUNITY", ban("../x", true, 1, "r")...); msg != "person_name" {
+		t.Errorf("a path as the person = %q", msg)
 	}
-	if resp, _ := ipc("BAN_FROM_COMMUNITY Test spammer 0 0 0 mod1", "ok"); resp != "OK 1" {
-		t.Errorf("lifting = %q", resp)
-	}
+	s.replies("bbs_banned=1", "BAN_FROM_COMMUNITY", ban("spammer", false, 0, "ok")...)
 	if _, err := os.Stat(muted); !os.IsNotExist(err) {
 		t.Errorf("the cache of a lifted ban stays: %v", err)
 	}
-	os.Remove(filepath.Join(bbsHome, "home", "o", "old", "muted", "b_Test"))
-	if resp, _ := ipc("BBS_RENDER_BANS -"); resp != "OK 1" {
-		t.Errorf("BBS_RENDER_BANS = %q", resp)
-	}
-	if _, err := os.Stat(filepath.Join(bbsHome, "home", "o", "old", "muted", "b_Test")); err != nil {
+	os.Remove(filepath.Join(oldMuted, "b_Test"))
+	s.replies("count=1", "BBS_RENDER_BANS")
+	if _, err := os.Stat(filepath.Join(oldMuted, "b_Test")); err != nil {
 		t.Errorf("not rendered again: %v", err)
 	}
 
-	if resp, _ := ipc("LOCK_COMMUNITY Test sysop test"); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("LOCK_COMMUNITY = %q", resp)
-	}
-	if resp, _ := ipc("CREATE_POST_REPORT Test "+p.PostFile+" dave 0 0 7 8 5 3600 0 0", "t", "r", ""); !strings.HasPrefix(resp, "ERR bbs_community_locked") {
-		t.Errorf("report into a locked board = %q", resp)
-	}
+	s.call("BBS_LOCK_COMMUNITY", "community_name", "Test", "locked_by", "sysop", "reason", "test")
+	s.fails("bbs_community_locked", "CREATE_POST_REPORT", report("dave", "r")...)
 
 	// Without a role, the account is still only for the audit.
-	ipc("BBS_CREATE_MODLOG Test mod_remove_post "+p.PostFile+" 0 77 0", "mod1", "", "", "remove post", "r", "pub\n", "audit\n", "5.6.7.8")
-	for audit, want := range map[string]string{"0": "\t0\t\t管理人員\t", "1": "\t77\tmod1\t\t"} {
-		if resp, body := ipc("GET_MODLOG Test mod_remove_post 0 - 0 0 0 1 " + audit); resp != "OK 1" || !strings.Contains(body, want) {
-			t.Errorf("GET_MODLOG without a role, audit %s = %q, %q, want %q", audit, resp, body, want)
+	s.call("BBS_CREATE_MODLOG", of("Test", p.PostFile, "kind", "mod_remove_post", "mod_person_id", 77, "mod_person_name", "mod1",
+		"bbs_action", "remove post", "reason", "r", "bbs_text", "pub\n", "bbs_audit_text", "audit\n", "bbs_from", "5.6.7.8")...)
+	for audit, want := range map[bool]protocol.Modlog{false: {ModRole: "管理人員"}, true: {ModPersonID: 77, ModName: "mod1"}} {
+		l := modlog("community_name", "Test", "kind", "mod_remove_post", "limit", 1, "audit", audit)
+		if len(l) != 1 || l[0].ModPersonID != want.ModPersonID || l[0].ModName != want.ModName || l[0].ModRole != want.ModRole {
+			t.Errorf("GET_MODLOG without a role, audit %v = %+v", audit, l)
 		}
 	}
 }

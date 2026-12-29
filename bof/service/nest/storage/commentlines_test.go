@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bof/lib/svctext"
 	"bof/service/nest/model"
+	sitetest "bof/siteapi/test"
 )
 
 // TestMaxPostCommentLines checks the per-post comment line limit (each line
@@ -17,11 +19,11 @@ import (
 func TestMaxPostCommentLines(t *testing.T) {
 	dir := t.TempDir()
 	e, err := OpenEngine(Config{
-		BBSHome:             filepath.Join(dir, "bbshome"),
+		BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")),
 		DataDir:             filepath.Join(dir, "data"),
 		CacheSizeMB:         16,
 		FlushSeconds:        1,
-		FilterEncoding:      "utf-8",
+		Codec:               svctext.UTF8{},
 		MaxPostCommentLines: 6,
 	})
 	if err != nil {

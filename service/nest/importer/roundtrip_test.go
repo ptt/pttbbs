@@ -45,10 +45,10 @@ func TestDirRoundTrip(t *testing.T) {
 	}
 
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        filepath.Join(tempDir, "engine"),
-		CacheDir:       "boards",
-		FilterEncoding: "big5",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:  filepath.Join(tempDir, "engine"),
+		CacheDir: "boards",
+		Codec:    fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)

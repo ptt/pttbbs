@@ -5,7 +5,6 @@ package importer
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +17,8 @@ import (
 	"time"
 
 	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -43,15 +44,13 @@ var internalDeleteReasons = map[string]bool{
 
 var stampFilenameRegex = regexp.MustCompile(`^M\.(\d+)\.`)
 
-// ErrUnknownCommunity is returned by SyncDir for a board that nest.svc has
-// no (active) community for, whose .DIR it must not touch.
-var ErrUnknownCommunity = errors.New("unknown community")
+var ErrUnknownCommunity = daemon.ErrUnknownCommunity
 
 // SyncDirOptions specifies what SyncDir writes.
 type SyncDirOptions struct {
 	BBSHome string
 	Board   string
-	IsBig5  bool // .DIR stores Big5-UAO titles (see model.Codec)
+	IsBig5  bool // .DIR stores Big5-UAO titles (see Codec)
 	DryRun  bool
 
 	// Full rewrites the records of the posts that nest.svc knows, made
@@ -85,28 +84,13 @@ type SyncDirOptions struct {
 	// end of the title): PruneMissing drops them only if that is gone too.
 	AllPost string
 	// Users resolves the authors of the posts that Rebuild imports.
-	Users UserResolver
+	Users model.UserResolver
 }
 
-// SyncDirStats reports what SyncDir did (or, in a dry run, would do).
-type SyncDirStats struct {
-	Records     int // records in .DIR
-	Matched     int // records of posts known by nest.svc
-	Updated     int // records changed
-	Pruned      int // records removed
-	Added       int // records added
-	AddedNoFile int // records added whose article file is not on the board
-	Rendered    int // article files rendered (Rebuild)
-	Imported    int // posts imported from old records (Rebuild)
-	Kept        int // old records kept as they are, as they could not be imported (Rebuild)
-	// The records removed by PruneMissing.
-	PrunedMissing []PrunedRecord
-}
-
-// PrunedRecord is a record removed by PruneMissing; owner and title in UTF-8.
-type PrunedRecord struct {
-	File, Owner, Title string
-}
+type (
+	SyncDirStats = daemon.SyncStats
+	PrunedRecord = daemon.PrunedRecord
+)
 
 // VotesFromCount converts nest.svc's number of upvotes or downvotes to
 // fileheader_t.upvote or downvote, clamped to fit in its int16.
@@ -196,9 +180,9 @@ func setCounts(h *fhdr.Header, p *model.Post) {
 // newRecord is the fileheader_t of p, made from the post alone.
 func newRecord(p *model.Post, c fhdr.Codec) []byte {
 	filename, owner, title, modified := p.PostFile, p.CreatorName, p.Title, p.Modified
-	filemode := p.Filemode &^ model.FileHide
+	filemode := p.Filemode &^ flags.PostHidden
 	if p.Hidden {
-		filemode |= model.FileHide
+		filemode |= flags.PostHidden
 	}
 	if p.DeletedOrRemoved() {
 		filename = safeDelPrefix + p.PostFile[min(2, len(p.PostFile)):]
@@ -299,7 +283,7 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 		return stats, err
 	}
 
-	codec := model.Codec(opts.IsBig5)
+	codec := Codec(opts.IsBig5)
 	stats := &SyncDirStats{}
 	seen := make(map[string]bool)
 	var entries []dirEntry
@@ -340,7 +324,7 @@ func SyncDir(st storage.Storage, opts SyncDirOptions) (*SyncDirStats, error) {
 		var missing []dirEntry
 		var missingPosts []*model.Post
 		for _, p := range posts {
-			if seen[p.PostFile] || p.DeletedOrRemoved() {
+			if seen[p.PostFile] || p.DeletedOrRemoved() || p.Archived() {
 				continue
 			}
 			missingPosts = append(missingPosts, p)
@@ -385,20 +369,35 @@ func mergeByTime(entries, missing []dirEntry) []dirEntry {
 }
 
 // TouchDirRecord sets the modified time of the record of postFile in the
-// .DIR of board, in place.
+// .DIR of board and of its archive, in place.
 func TouchDirRecord(bbsHome, board, postFile string, modified int64) error {
 	boardDir, err := LocateBoardDir(bbsHome, board)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(boardDir, ".DIR"), os.O_RDWR, 0)
+	touched := false
+	for _, path := range []string{filepath.Join(boardDir, ".DIR"), archivePath(boardDir, postFile, 0)} {
+		done, err := touchRecord(path, postFile, modified)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		touched = touched || done
+	}
+	if !touched {
+		return fmt.Errorf("%s not in the .DIR of %s", postFile, board)
+	}
+	return nil
+}
+
+func touchRecord(path, postFile string, modified int64) (bool, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
-		return fmt.Errorf("open .DIR failed: %w", err)
+		return false, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return fmt.Errorf("read .DIR failed: %w", err)
+		return false, err
 	}
 	for off := 0; off+FileHeaderSize <= len(data); off += FileHeaderSize {
 		h := header(data[off:])
@@ -407,11 +406,11 @@ func TouchDirRecord(bbsHome, board, postFile string, modified int64) error {
 		}
 		h.SetModified(modified)
 		if _, err := f.WriteAt(h[fhdr.ModifiedOff:fhdr.ModifiedOff+4], int64(off+fhdr.ModifiedOff)); err != nil {
-			return fmt.Errorf("write .DIR failed: %w", err)
+			return false, err
 		}
-		return f.Close()
+		return true, f.Close()
 	}
-	return fmt.Errorf("%s not in the .DIR of %s", postFile, board)
+	return false, nil
 }
 
 // writeInPlace writes the changed records back to where they are, which is
@@ -489,7 +488,7 @@ func importUnknownRecords(st storage.Storage, opts SyncDirOptions, boardDir stri
 		IsBig5:  opts.IsBig5,
 		Users:   opts.Users,
 	}
-	users := NewCachedResolver(opts.Users)
+	users := model.NewCachedResolver(opts.Users)
 	seen := make(map[string]bool)
 	type pending struct {
 		data  *storage.ImportedPostData
@@ -614,7 +613,7 @@ func originExists(st storage.Storage, bbsHome, board, file string) bool {
 // old records kept, which nest.svc does not have. data is the old .DIR,
 // only used for the statistics.
 func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath string, perm os.FileMode, data []byte, posts []*model.Post, kept []dirEntry) (*SyncDirStats, error) {
-	codec := model.Codec(opts.IsBig5)
+	codec := Codec(opts.IsBig5)
 	stats := &SyncDirStats{}
 	old := make(map[string]bool)
 	for off := 0; off < len(data); off += FileHeaderSize {
@@ -623,12 +622,18 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 		old[key] = true
 	}
 
+	var archived int64 // when the newest archived post was made
+	for _, p := range posts {
+		if p.Archived() {
+			archived = max(archived, p.CreatedAt)
+		}
+	}
 	var entries []dirEntry
 	for _, p := range posts {
 		if old[p.PostFile] {
 			stats.Matched++
 		}
-		if opts.Prune && p.DeletedOrRemoved() {
+		if (p.DeletedOrRemoved() && (opts.Prune || p.CreatedAt <= archived)) || p.Archived() {
 			continue
 		}
 		if !old[p.PostFile] {
@@ -673,13 +678,16 @@ func rebuildDir(st storage.Storage, opts SyncDirOptions, boardDir, dirPath strin
 	if opts.DryRun {
 		return stats, nil
 	}
+	if err := rebuildArchive(boardDir, perm, posts, codec); err != nil {
+		return nil, fmt.Errorf("archive: %w", err)
+	}
 	return stats, replaceDir(dirPath, perm, entries)
 }
 
 // renderArticle writes the article file of p (with its comments) as
 // nest.svc renders it.
 func renderArticle(st storage.Storage, p *model.Post, path string, isBig5 bool) error {
-	rendered, err := st.RenderFullPostText(p.ID, isBig5)
+	rendered, err := st.RenderFullPostText(p.ID, Codec(isBig5))
 	if err != nil {
 		return err
 	}

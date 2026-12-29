@@ -370,7 +370,7 @@ func (e *Engine) moveToEngine(id uint64, toID int64, dst *Engine) error {
 		return err
 	}
 	if dst.separateCache() && !moved.DeletedOrRemoved() {
-		if rendered, err := dst.RenderFullPostText(moved.ID, dst.cfg.IsBig5()); err == nil {
+		if rendered, err := dst.RenderFullPostText(moved.ID, dst.cfg.Codec); err == nil {
 			path := dst.CacheFilePath(&moved)
 			if err := os.MkdirAll(filepath.Dir(path), 0755); err == nil {
 				_ = os.WriteFile(path, rendered, 0644)

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
 
@@ -70,7 +69,7 @@ func readMutedFile(path string, isBig5 bool) (storage.CommunityBan, bool) {
 	}
 	b.Expires = exp
 	if sc.Scan() {
-		b.Reason = string(model.Codec(isBig5).ImportContent([]byte(strings.TrimRight(sc.Text(), "\r"))))
+		b.Reason = string(Codec(isBig5).ImportContent([]byte(strings.TrimRight(sc.Text(), "\r"))))
 	}
 	return b, true
 }

@@ -41,14 +41,22 @@ modlog, reports and bans"); the backups have it too.
 Each post keeps the format of its body (`bbs_body_format`): BBS text, as
 the BBS shows it, or Markdown (from Lemmy clients), kept as its source.
 nest.svc renders Markdown posts for the BBS (the header lines from their
-fields, then the text in color, `service/mdansi`), so their files in
+fields, then the text in color, `bof/lib/mdansi`), so their files in
 `boards/` are not their content: `nest.ctl get-content` shows the source,
 `nest.ctl render` what the BBS shows. Importing such a file again
 (`import-board`) makes it a BBS post.
 
+The header lines of a BBS post (author and board, title, time) are not in
+its body either if it is marked so (`bbs_render_headers`): they are made
+when it is shown, as the site signature is added, and follow its title.
+`CREATE_POST` marks a post whose text starts with just the header its
+fields give, or if asked to (the web, which sends the body alone).
+`EDIT_POST` unmarks it if the text comes back with another header or none:
+that text is then all the BBS shows, as are posts kept before this.
+
 Not kept by nest.svc, so not in its backups: `.BRD`, the files of the
 boards that are not posts (notes, ACL, polls, ...), mail (`home/`), the
-gem areas (gem.svc, `service/gem`), read marks. Keep backing those up as
+gem areas (gem.svc, `bof/service/gem`), read marks. Keep backing those up as
 before (`util/dailybackup.sh`, `backpasswd.sh`).
 
 Other files: socket `$BBSHOME/run/nest.svc.sock`, log
@@ -336,7 +344,7 @@ nest.ctl search-posts -days 7 -re '\?\x1b\[[0-9;]*m' -ids
 - `-ids` prints only the IDs, for `get-content`, `overwrite-content` and
   the like; `-tsv` prints the lines nest.svc sent.
 
-`search-comments` is the comment counterpart (`SEARCH_COMMENTS`, Lemmy's
+`search-comments` is the comment counterpart (`BBS_SEARCH_COMMENTS`, Lemmy's
 Search for comments, plus `-since`/`-until`/`-re`/`-removed`/`-history`):
 
 ```
@@ -472,25 +480,11 @@ is still appended to both files and logged in `log/bof_storage.log`.
 Removing or hiding (PTT: locking) a post, or removing a comment, resolves
 its reports, as Lemmy does.
 
-| Command | Reply |
-|---|---|
-| `BBS_CREATE_MODLOG <board> <kind or -> <post_file or -> <floor> <mod_person_id> <undo> <bytes>` + mod_name, role, other_person, action, reason, text, audit_text, from (separated by NUL) | `OK <id>` |
-| `BBS_RENDER_MODLOG <board>` | `OK <records> <bytes>`: `modlog.audit` again; `bbs_modlog_not_imported` while the file has records not imported |
-| `GET_MODLOG <board or -> <kind or -> <mod_person_id> <other_person or -> <post_id> <comment_id> <before_id> <limit> <audit>` | `OK <n>`, the records newest first (Lemmy's GetModlog; 0 or `-` match all, `before_id` pages back), a line each: id, kind, published, board, undo, mod_person_id, mod_name, role, other_person, post_id, comment_id, action, reason, text, audit_text, from, expires (of a ban, taken from the ban just made; texts escaped as the lines of a report). Without `audit`, audit_text and from are empty, and so is the mod where a role is shown |
-| `CREATE_POST_REPORT <board> <post_file> <creator> <creator_id> <violates_instance_rules> <size> <hash> <rate_max> <rate_window> <bytes>` + title, reason | `OK`, the report; `bbs_already_reported`, `rate_limit_error` |
-| `CREATE_COMMENT_REPORT <board> <post_file> <floor> ...` (as above) + title, comment text, reason | the same |
-| `RESOLVE_POST_REPORT` / `RESOLVE_COMMENT_REPORT <board> <id> <0 or 1> <resolver>` | `OK`, the report; `couldnt_resolve_report` |
-| `BBS_RESOLVE_ITEM_REPORTS <board> <post_file> <floor> <0 or 1> <resolver>` | `OK <n>`: those of the post and its comments (floor 0), or of a comment |
-| `LIST_REPORTS <board or -> <unresolved_only> <offset> <limit>` | `OK <count> <unresolved>`, the reports newest first: of the board but those that violate the rules of the site, or (`-`) those of all boards |
-| `BBS_IMPORT_MODERATION <board> [reset]` | `OK <modlog> <reports> <reports without their post>` (`-` if imported before); `reset`: the modlog of the board again from `modlog.audit` (e.g. old records moved in after the import): records nest.svc has (by their audit text) keep what it knew, those the file lacks stay, all in time order with new IDs |
-| `BAN_FROM_COMMUNITY <board> <person> <person_id> <0 or 1> <expires> <mod> <bytes>` + reason | `OK <1 if a ban was in effect>`; writes or removes `muted/b_<board>` |
-| `LIST_COMMUNITY_BANS <board or -> [person]` | `OK <n>`, a line each: board, person, person_id, published, expires, mod, reason |
-| `BBS_IMPORT_BANS` | `OK <bans> <of unknown boards>`: from `muted/b_*` in the homes, once for the site |
-| `BBS_RENDER_BANS <board or ->` | `OK <n>`: the `muted/b_<board>` files of the bans in effect again |
-
-A report is a line of tab-separated fields: type (1 post, 2 comment), id,
-published, updated, resolved, floor, violates_instance_rules, size, hash,
-creator, resolver, board, post_file, title, comment text, reason.
+The commands are in [Protocol](#protocol). `BBS_IMPORT_MODERATION` with
+`reset` takes the modlog of a board again from `modlog.audit` (e.g. old
+records moved in after the import): records nest.svc has (by their audit
+text) keep what it knew, those the file lacks stay, all in time order with
+new IDs.
 
 ```
 nest.ctl import-moderation <board>|--all [--jobs N]   # from modlog.audit and reports, once
@@ -513,7 +507,7 @@ when it ends: the time of the record and the days); the public `modlog` stays th
 With the nest backend of mbbsd, a deleted or removed post stays in
 nest.svc (marked so, its content in its history), and that is the recycle
 bin moderators open with `~` in a board: bof lists it with
-`GET_DELETED_POSTS_FILE <board> <start> <limit>` (the first taken down
+`BBS_GET_DELETED_POSTS` (the first taken down
 first; `OK <n> <total>`, then per post `<post_file>`, `<creator>`,
 `<created_at>`, `<filemode>`, `<money>`, `<deleted_at>`,
 `deleted`/`removed`, by whom, `<title>`, by tabs), after what the time
@@ -523,14 +517,54 @@ post there is put back (`bof_bbs_restore_post()`) from it and imported, as
 a post deleted before the switch. Posts the tools took down (by `system`:
 `util/expire`, `util/redir`) are not listed.
 
-What has been taken down for long is removed for good by
-`nest.ctl purge-deleted -days 30` (`PURGE_DELETED_POSTS <days>`; quiet on
-success, for cron; locked communities are left alone), as `gem.ctl purge`
-and `mailbox.ctl purge` do for their trash:
+What has been taken down for long is archived out of the recycle bin by
+`nest.ctl archive-deleted -days 30` (`BBS_ARCHIVE_DELETED_POSTS`; quiet on
+success, for cron; locked communities are left alone): it sets
+`bbs_archived_at` and keeps the post, comments, votes and history in
+storage:
 
 ```
-20 5 * * *    bin/nest.ctl purge-deleted -days 30
+20 5 * * *    bin/nest.ctl archive-deleted -days 30
 ```
+
+To delete taken-down posts permanently (including archived ones), use
+`nest.ctl purge-deleted -days <days>` (`BBS_PURGE_DELETED_POSTS`).
+
+## The archive of a board
+
+Boards are not cleaned by deleting old posts (`util/expire`) but by
+archiving them, as Reddit does: `nest.ctl archive-posts -keep N` leaves the
+newest N posts of a board in its list and archives the oldest of the rest,
+except marked and pinned ones, which count but always stay (and so do the
+newest 1000). Daily, after `-dry-run` has shown what it would do:
+
+```
+20 4 * * *    bin/nest.ctl archive-posts -keep 100000 --all
+```
+
+Their records move from `.DIR` to `.DIR.a<year>` next to it, a list as `.DIR`
+is, by the year in the file name of the post. Marked and pinned posts of that
+time are in both, so that a year is complete and a post is found by its AID
+alone. A post deleted there leaves the record of a deleted post in its place.
+
+An archived post (`bbs_archived_at`, not taken down) is not in the lists or
+ranks of the web either, but keeps its ID, its address and its article file (a
+cache: it may be deleted, and is made again when the post is read). It takes
+no more comments or votes (`locked`); its author and those of its comments can
+delete them but not edit them, and moderators remove them. A caller that asks
+for it (`bbs_allow_archived`) may still comment and edit: `mbbsd`, after its
+user has paid for it, and moderators masking a text.
+
+People read the archive with `Tab` in the board, by year, or on the web
+(`BBS_GET_ARCHIVED_YEARS`, and `bbs_archive_year` of `GET_POSTS`). Marking a
+post there (`m`) lists it in the board again, open as any other; unmarked, it
+leaves the board with the next run. `sync-dir --rebuild` makes the lists of
+the years again too.
+
+The board may be in use meanwhile. A run that was stopped can be run again:
+it goes on, and takes out of `.DIR` what is archived already. The records
+that deleted posts leave in `.DIR` go too, with the archived posts around
+them. To keep more posts later does not bring back those archived.
 
 ## Putting content back
 
@@ -546,7 +580,7 @@ nest.svc keeps what users and moderators delete; try these first:
 
 ### A purged post
 
-A purged post (`nest.ctl purge`, `purge-posts`, `purge-deleted`) is gone
+A purged post (`nest.ctl purge`, `purge-deleted`) is gone
 from nest.svc, so take it from a backup: extract its board, put the file
 back into the board, and have nest.svc import it.
 
@@ -606,14 +640,14 @@ are in "Restoring one board to a day" below.
 nest.ctl lock-community Test restoring from a backup
 nest.ctl locks
 nest.ctl unlock-community Test
-nest.ctl lock-community -all upgrading   # every board there is (LOCK_COMMUNITY *)
+nest.ctl lock-community -all upgrading   # every board there is (BBS_LOCK_COMMUNITY)
 nest.ctl unlock-community -all
 ```
 
 `-all` locks the boards there are; a board made after it is not locked.
 
-A locked board can be read but not written: nest.svc refuses (`ERR
-bbs_community_locked`) the posts, comments, votes, edits, deletions,
+A locked board can be read but not written: nest.svc refuses
+(`bbs_community_locked`) the posts, comments, votes, edits, deletions,
 removals, recoveries and purges on it (`util/expire` included) and the
 crossposts into or out of it, from mbbsd, the tools and the Lemmy API.
 BoF returns `bbs_community_locked` for them, and mbbsd tells the user that
@@ -653,7 +687,7 @@ board may be days older), so choose the day by the nest.svc backup.
    what is needed, but never `.DIR`, `.DIR.*` or the article files
    (`M.*`, `G.*`, `L.*`, `X.*`): those are the cache of nest.svc.
 4. Gem area: `gem.ctl import -replace -dir` from an export of the gem.svc
-   backup (`service/gem/README.md`, "Putting entries back").
+   backup (`bof/service/gem/README.md`, "Putting entries back").
 5. Posts: `nest.ctl restore-community [-keep-newer] <board> <backup dirs>`
    (see "A whole board").
 6. Look at the board in mbbsd, then `nest.ctl unlock-community <board>`
@@ -703,6 +737,168 @@ board may be days older), so choose the day by the nest.svc backup.
   Pebble rewrites or recycles its other files (`MANIFEST-*`, `*.log`,
   `OPTIONS-*`) in place. Never let a running nest.svc open a directory
   whose non-table files are hard links into a backup; `cp -a` it.
+
+## Protocol
+
+`$BBSHOME/run/nest.svc.sock`, messages of `bof/lib/svcmsg` (with `PING` and
+`STATUS`; `bof/lib/svcrpc`). `protocol/` has what lists are made of, and
+`client/` the Go client; the C one is `bof/backend/nest.c`. Text is UTF-8, and
+text of posts and comments that is not is refused (`bbs_invalid_encoding`);
+only renders are in the BBS encodings.
+
+Common fields:
+
+- a **board** is `community_name` (or `#` and its ID, also of one taken
+  down, where operators and moderators name it);
+- a **post** is `post_id`, or `community_name` and `bbs_post_file` (which
+  imports a legacy post that nest.svc does not have yet);
+- a **comment** is `comment_id`, or a post and `bbs_floor`;
+- the **creator** of what is made is `creator_name` and `creator_id`, and
+  who else does it (the **actor**) `person_name` and `person_id`. IDs are
+  those of `model.PersonID`.
+
+Fields empty or 0 are left out of replies. A list repeats the fields of its
+items, each beginning with the first one: a post record with `post_id`, a
+comment record with `comment_id`, and so on.
+
+Writes to a locked board fail with `bbs_community_locked` (the message: which,
+who, why), and most of those to a hidden post with `locked`.
+
+### What readers get
+
+By the methods of Lemmy's API v3 (package `lemmy`); a gateway (gw-http) makes
+Lemmy's views of these. Without `bbs_all` they give only what every visitor
+may read; a gateway sends it once it has checked its user by BoF's rules.
+Person IDs here are those of Lemmy's persons.
+
+A post view is the fields of `protocol.PostView`, beginning with `post_id`,
+and a comment view those of `protocol.CommentView`, beginning with
+`comment_id`; both have who made them as readers may know (`creator_id`,
+`creator_name`, `creator_display_name`, `bbs_anonymous`).
+
+| Command | Fields | Reply |
+|---|---|---|
+| `GET_POSTS` | those of `protocol.GetPosts` (`bbs_community_name` repeats) | post views without `body` |
+| `GET_POST` | `post_id` or `comment_id`, `bbs_all` | post view |
+| `BBS_GET_POSTS_BY_ID` | `post_id`..., `bbs_all` | post views, without those not there |
+| `GET_COMMENTS` | those of `protocol.GetComments` | comment views; if they are of a person (no `post_id`), then their posts, once each |
+| `GET_COMMENT` | `comment_id`, `viewer_person_id`, `bbs_all` | comment view |
+| `CREATE_COMMENT_LIKE` | `comment_id`, `person_id`, `score`, `bbs_all` | comment view |
+| `FOLLOW_COMMUNITY` | `person_id`, `community_id` or `community_name`, `follow`, `bbs_all` | `community_id`, `community_name` |
+| `GET_FOLLOWED_COMMUNITIES` | `person_id`, `bbs_all` | `community_id`, `community_name` |
+| `BBS_GET_COMMUNITY_IDS` | | `community_id`, `community_name` |
+| `BBS_GET_PERSON_COUNTS` | `creator_name`, `bbs_since` | `post_count`, `comment_count` |
+| `BBS_GET_REPORT_COUNTS` | | of each board with open reports: `community_id`, `community_name`, `post_reports`, `comment_reports`, `bbs_site_post_reports`, `bbs_site_comment_reports` |
+| `BBS_GET_POST_AUTHOR`, `BBS_GET_COMMENT_AUTHOR` | `post_id`, `comment_id` | the real author, for the site's admins: `post_id`, `comment_id`, `community_name`, `creator_id`, `creator_name`, `bbs_shown_name`, `bbs_anonymous` |
+
+### Posts
+
+| Command | Fields | Reply |
+|---|---|---|
+| `CREATE_POST` | `community_name`, `bbs_post_file`, creator, `name`, `body` (not sent: that of its file on the board), `bbs_body_format`, `bbs_render_headers` (`body` has no header lines), `bbs_nickname` (for them), `bbs_from` and `bbs_url` (for the site signature), `bbs_parent_id`, `bbs_modes`, `bbs_money`, `bbs_new_id`, `published_at` | `post_id` |
+| `EDIT_POST` | post, actor, `name`, `body` (not sent: only the title, whatever else is), `bbs_body_format`, `bbs_body_only` (the header lines stay), `bbs_edit_mark`, `bbs_expected_updated_at`, `bbs_allow_archived` | `bbs_revision` (0: no change), `updated_at` (with `body`); `bbs_edit_conflict`, the message: when it was modified |
+| `DELETE_POST` | post, actor (its creator) | `bbs_revision` |
+| `REMOVE_POST` | post, actor, `reason` | `bbs_revision` |
+| `BBS_RESTORE_POST` | post | |
+| `PURGE_POST` | post | |
+| `CREATE_POST_LIKE` | post, creator, `score` (1, -1, 0), `published_at`, `bbs_ip` | `bbs_upvotes_change`, `bbs_downvotes_change` |
+| `LIST_POST_LIKES` | post | votes: `person_name`, `person_id`, `score`, `published_at`, `bbs_ip` |
+| `BBS_RESET_POST_SCORE` | post | |
+| `BBS_HIDE_POST` | post, actor, `hidden` | |
+| `BBS_SET_POST_META` | post, `bbs_modes`, `bbs_money` | |
+| `BBS_SET_POST_BODY` | post, `body`, `touch` | `updated_at` |
+| `BBS_GET_POST_RECORD` | post, `with_body` | post record, `body` |
+| `BBS_GET_POST_RECORDS` | `community_name`, `limit`, `offset`, `deleted` | `total`, post records |
+| `BBS_GET_DELETED_POSTS` | `community_name`, `limit`, `offset` | `total`, post records with `deleted_at`, `bbs_deleted_by` |
+| `BBS_ARCHIVE_DELETED_POSTS` | `days` | `count` |
+| `BBS_PURGE_DELETED_POSTS` | `days` | `count` |
+| `BBS_REMOVE_PERSON_POSTS`, `BBS_REMOVE_PERSON_COMMENTS` | `creator_name`, `days` (7) | `count` |
+| `BBS_FETCH_POST` | post, `path` (where to write the body), `source_path` (what to make it from if unknown) | `updated_at`, `name`, `bbs_body_format` |
+| `BBS_RENDER_POST` | post, `path`, `legacy` | `bbs_bytes`, or without `path` `content` |
+| `BBS_RENDER_MARKDOWN` | `body`, `width` | `content` |
+| `BBS_GET_POST_REVISIONS` | post | `bbs_revision`, `edited_at`, `editor_name`, `name`, `bbs_lines_added`, `bbs_lines_removed` |
+| `BBS_GET_POST_REVISION` | post, `bbs_revision`, `path` or `as_bbs` | that one, `body` |
+| `BBS_CHECK_CROSSPOST` | post, creator, `to_community_name`, `bbs_exempt` | an error if not allowed, the message: the limit |
+| `BBS_CREATE_CROSSPOST` | post, creator, `to_community_name`, `to_bbs_post_file`, `published_at`, `bbs_exempt` | `id`, `count` |
+| `BBS_GET_CROSSPOSTS` | post | copies: `community_name`, `bbs_post_file`, `creator_name`, `published_at` |
+| `BBS_GET_CROSSPOST_PARENT` | post | post record, `bbs_crossposted_by`, `bbs_crossposted_at` |
+
+### Comments
+
+| Command | Fields | Reply |
+|---|---|---|
+| `CREATE_COMMENT` | post, creator, `content`, `bbs_type`, `bbs_ip`, `published_at`, `bbs_allow_archived` | `comment_id`, `bbs_floor`, `published_at`, `bbs_merged` (into the last one) |
+| `EDIT_COMMENT` | comment, actor, `content`, `bbs_allow_archived` | `bbs_revision` |
+| `DELETE_COMMENT` | comment, actor (its creator) | `bbs_revision` |
+| `REMOVE_COMMENT` | comment, actor, `reason` | `bbs_revision` |
+| `BBS_RESTORE_COMMENT` | comment, actor (none: operators), `reason` | `bbs_revision` |
+| `BBS_GET_COMMENT_RECORD` | comment | comment record |
+| `BBS_GET_COMMENT_RECORDS` | post, `bbs_start` (1), `limit` (1000), creator (those of one, from the first) | `total`, comment records |
+| `BBS_GET_COMMENT_COUNT` | post | `count` |
+| `BBS_GET_COMMENT_REVISIONS` | comment | `bbs_revision`, `edited_at`, `editor_name`, `bbs_action`, `reason`, `content` |
+| `BBS_GET_COMMENT_REVISION` | comment, `bbs_revision` | that one |
+
+### Communities
+
+| Command | Fields | Reply |
+|---|---|---|
+| `LIST_COMMUNITIES` | | `community_id`, `community_name`, `published_at`, `deleted_at`, `bbs_attr`, `bbs_category`, `title`, `moderators` (by commas) |
+| `GET_COMMUNITY` | board | `community_id`, `text` (as RFC 822 headers) |
+| `REMOVE_COMMUNITY` | `community_name`, `person_id`, `reason` | `community_id` (0: there is none) |
+| `PURGE_COMMUNITY` | board | `community_id`, `posts`, `comments` |
+| `BBS_RENAME_COMMUNITY` | `community_name`, `new_community_name` | `community_id` (0: there is none) |
+| `BBS_MERGE_COMMUNITY` | `community_name`, `to_community_name` | `moved`, `collisions` |
+| `BBS_MOVE_COMMUNITY` | `community_name`, `shard` | `moved` |
+| `BBS_LOCK_COMMUNITY` | `community_name` (`*`: all), `locked_by`, `reason` | `community_id`, or `count` |
+| `BBS_UNLOCK_COMMUNITY` | board (`*`: all) | `count`, `community_id` |
+| `BBS_LIST_COMMUNITY_LOCKS` | | `community_id`, `community_name`, `locked_by`, `locked_at`, `reason` |
+| `BBS_RESTORE_COMMUNITY` | `community_name`, `dir`..., `backup_id`, `keep_newer`, `dry` | `restored`, `purged`, `kept`, `backup_id`, `dir`, `records`, `skipped_post_id`... |
+| `BBS_SYNC_BOARD` | `bbs_board_id` | `community_id` (0: an empty slot, or a link) |
+| `BBS_SYNC_BOARDS` | `dry` | `records`, `upserted`, `skipped`, `failed`, `problem`... |
+| `BBS_SYNC_BOARD_LINKS` | | `count` |
+| `BBS_SET_COMMUNITY` | `community_name`, `text` | `community_id` |
+| `BBS_IMPORT_BOARD` | `community_name`, `dir`, `overwrite`, `limit`, `offset`, `no_merge`, `commentd_db`, `legacy`, `dry`, `workers` | `PROGRESS` messages (`current`, `total`), then `posts`, `comments`, `crossposts`, `deleted`, `deleted_marked`, `missing_files`, `errors`, `ms`, `problem`... It stops if the client goes |
+| `BBS_RENDER_COMMUNITY` | `community_name`, `dir`, `legacy` | `PROGRESS` messages, then `posts`, `ms` |
+| `BBS_SYNC_DIR` | `community_name`, `dry`, `full`, `prune`, `prune_missing`, `add_missing`, `rebuild` | `records`, `matched`, `updated`, `pruned`, `added`, `added_no_file`, `rendered`, `imported`, `kept`, then of what `prune_missing` removed: `bbs_post_file`, `creator_name`, `name` |
+| `BBS_SPLIT_SITE_SIG` | `community_name`, `dry` | `posts`, `split`, `rendered` |
+| `BBS_LINK_CROSSPOSTS` | | `origins`, `added`, `merged`, `linked`, `pending` |
+| `BBS_FIX_COMMUNITY_PUBLISHED` | `community_name`... | `checked`, `fixed` |
+
+### The modlog, reports and bans
+
+A report is the fields of `protocol.Report`, beginning with
+`bbs_report_type` (1: of a post, 2: of a comment), and a record of the modlog
+those of `protocol.Modlog`, beginning with `id`.
+
+| Command | Fields | Reply |
+|---|---|---|
+| `BBS_CREATE_MODLOG` | `community_name`, `kind`, `bbs_post_file`, `bbs_floor`, `mod_person_id`, `mod_person_name`, `bbs_mod_role`, `bbs_undo`, `other_person_name`, `bbs_action`, `reason`, `bbs_text`, `bbs_audit_text`, `bbs_from` | `id` |
+| `BBS_RENDER_MODLOG` | board | `records`, `bbs_bytes`: `modlog.audit` again; `bbs_modlog_not_imported` while the file has records not imported |
+| `GET_MODLOG` | board, `kind`, `mod_person_id`, `other_person_name`, `post_id`, `comment_id`, `before_id`, `limit`, `audit` | the records, the newest first. Without `audit`, no `bbs_audit_text`, `bbs_from` or mod, but the role |
+| `CREATE_POST_REPORT` | `community_name`, `bbs_post_file`, creator, `violates_instance_rules`, `bbs_size`, `bbs_hash`, `original_post_name`, `reason`, `bbs_line_from`, `bbs_line_to`, `original_post_body` (the lines), `rate_max`, `rate_window` | the report; `bbs_already_reported`, `rate_limit_error` |
+| `CREATE_COMMENT_REPORT` | the same, `bbs_floor`, `original_comment_text`; no lines | the same |
+| `RESOLVE_POST_REPORT`, `RESOLVE_COMMENT_REPORT` | board, `report_id`, `resolved`, `person_name` | the report; `couldnt_resolve_report` |
+| `BBS_RESOLVE_ITEM_REPORTS` | board, `bbs_post_file`, `bbs_floor` (0: the post and its comments), `resolved`, `person_name` | `count` |
+| `BBS_LIST_REPORTS` | board (none: those that violate the rules of the site, of all boards), `unresolved_only`, `offset`, `limit` | `unresolved`, the reports, the newest first |
+| `BAN_FROM_COMMUNITY` | board, actor (who is banned), `ban`, `expires_at`, `mod_person_name`, `reason` | `bbs_banned` (before); writes or removes `muted/b_<board>` |
+| `BBS_LIST_COMMUNITY_BANS` | board, `person_name` | `community_name`, `person_name`, `person_id`, `published_at`, `expires_at`, `mod_person_name`, `reason` |
+| `BBS_IMPORT_MODERATION` | `community_name`, `reset` | `modlog`, `reports` (neither if imported before), `reports_without_post` |
+| `BBS_IMPORT_BANS` | | `count`, `skipped` (of unknown boards): from `muted/b_*` in the homes, once for the site |
+| `BBS_RENDER_BANS` | board | `count`: the files of the bans in effect again |
+
+### For operators
+
+| Command | Fields | Reply |
+|---|---|---|
+| `BBS_SEARCH_POSTS` | those of `protocol.SearchPosts` | post records |
+| `BBS_SEARCH_COMMENTS` | those of `protocol.SearchComments` | comment records with `community_name`, `bbs_post_file`, `bbs_revision` |
+| `BBS_REINDEX_COMMENTS` | `since` | `scanned`, `indexed` |
+| `QUERY_SQL` | `query`, `limit` | `truncated`, `column`..., `value`... (row after row) |
+| `REPAIR` | those of `protocol.Repair`, `community_name`... | `text` |
+| `REPAIR_NAMES` | `dry`, `comments` | `text` |
+| `BBS_CONVERT_HIDDEN_POSTS` | `do` (`start`, `stop`, `status`), `dry`, `from` | `state`, `dry`, `scanned`, `hidden`, `converted`, `skipped`, `failed`, `started_at`, `finished_at`, `problem`..., posts found |
+| `BBS_CONVERT_PERSONS` | `do`, `batch`, `pause_ms`, `seconds` | `text` |
+| `BACKUP` | `name` | `ms`, `path`... |
 
 ## Quick guide
 

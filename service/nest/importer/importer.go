@@ -23,17 +23,13 @@ import (
 	"github.com/syndtr/goleveldb/leveldb/opt"
 
 	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
 
-const (
-	FileHeaderSize = fhdr.Size
-
-	// Filemode flags in legacy announce (.DIR)
-	FileHide uint16 = 0x0020 // FILE_HIDE: hide, in announce
-	FileBM   uint16 = 0x0040 // FILE_BM: BM only, in announce
-)
+const FileHeaderSize = fhdr.Size
 
 // ReadArticleFile reads an article file safely; see storage.ReadArticleFile.
 func ReadArticleFile(path string) ([]byte, error) {
@@ -394,7 +390,7 @@ type articleInfo struct {
 func parseArticle(rawBytes []byte, info articleInfo) (*ParsedArticle, error) {
 	defaultAuthor, postCtime, community, postFile, isBig5 := info.defaultAuthor, info.postCtime, info.community, info.postFile, info.isBig5
 	now := time.Now().Unix()
-	fullText := string(model.Codec(isBig5).ImportContent(rawBytes))
+	fullText := string(Codec(isBig5).ImportContent(rawBytes))
 
 	rawLines := strings.Split(fullText, "\n")
 
@@ -795,20 +791,7 @@ func LocateBoardDir(bbsHome, board string) (string, error) {
 	return "", fmt.Errorf("board directory not found for '%s' under %s/boards", board, bbsHome)
 }
 
-// ImportStats tracks statistics for a board migration
-type ImportStats struct {
-	TotalRecords     int
-	ValidPosts       int
-	PostsImported    int
-	CommentsImported int
-	CrosspostsLogged int
-	DeletedImported  int // safe-deleted .DIR records imported as deleted posts
-	DeletedMarked    int // existing posts marked deleted as .DIR has them safe-deleted
-	MissingFiles     int // records whose article file is gone, skipped
-	Errors           int
-	ErrorDetails     []string
-	Elapsed          time.Duration
-}
+type ImportStats = daemon.ImportStats
 
 // ImportBoardOptions specifies configuration for board migration
 type ImportBoardOptions struct {
@@ -827,7 +810,7 @@ type ImportBoardOptions struct {
 	Workers      int
 	// Users resolves the person IDs of the authors in .DIR and in the articles.
 	// Without it, they are imported with unknown (0) person IDs.
-	Users      UserResolver
+	Users      model.UserResolver
 	ProgressFn func(current, total int)
 }
 
@@ -926,7 +909,7 @@ func ImportBoard(engine storage.Storage, opts ImportBoardOptions) (*ImportStats,
 		ctx = context.Background()
 	}
 
-	users := NewCachedResolver(opts.Users)
+	users := model.NewCachedResolver(opts.Users)
 	numWorkers := opts.Workers
 	if numWorkers <= 0 {
 		numWorkers = 8
@@ -1128,7 +1111,7 @@ finished:
 		return stats, err
 	}
 	if !opts.DryRun {
-		if _, _, err := FixCommunityPublished(engine, opts.Board); err != nil {
+		if _, _, err := storage.FixCommunityPublished(engine, opts.Board); err != nil {
 			return stats, err
 		}
 	}
@@ -1216,14 +1199,14 @@ func parseDeletedTitle(title string) (author, deletedBy, reason string) {
 }
 
 // resolveAuthor returns the person ID of the author of a post in .DIR.
-func resolveAuthor(users UserResolver, fhdr *FileHeader, ctime int64) model.PersonID {
-	return ResolvePersonID(users, fhdr.Owner, 0, ctime)
+func resolveAuthor(users model.UserResolver, fhdr *FileHeader, ctime int64) model.PersonID {
+	return model.ResolvePersonID(users, fhdr.Owner, 0, ctime)
 }
 
 // moneyOf returns the money of a post in .DIR, whose multi holds something
 // else for petition posts.
 func moneyOf(fhdr *FileHeader) int {
-	if int(fhdr.Filemode)&model.FilePetition != 0 {
+	if int(fhdr.Filemode)&flags.PostBBSPetition != 0 {
 		return 0
 	}
 	return int(int32(fhdr.Multi))
@@ -1233,7 +1216,7 @@ func moneyOf(fhdr *FileHeader) int {
 // article file is gone, so only what the record tells is kept. A post that
 // nest.svc already has is marked deleted (unless it already is); other
 // safe-deleted records are skipped.
-func importSafeDeleted(engine storage.Storage, opts ImportBoardOptions, users UserResolver, fhdr *FileHeader) (*storage.ImportedPostData, bool, error) {
+func importSafeDeleted(engine storage.Storage, opts ImportBoardOptions, users model.UserResolver, fhdr *FileHeader) (*storage.ImportedPostData, bool, error) {
 	p, err := engine.GetPostByCommunityFile(opts.Board, fhdr.Filename)
 	if err != nil || p == nil {
 		// Not imported: the article is gone, and RebuildSQLiteFromPebble
@@ -1247,7 +1230,7 @@ func importSafeDeleted(engine storage.Storage, opts ImportBoardOptions, users Us
 	_, deletedByName, reason := parseDeletedTitle(fhdr.Title)
 	deletedByID := p.CreatorID
 	if deletedByName != "" && deletedByName != p.CreatorName {
-		deletedByID = ResolvePersonID(users, deletedByName, 0, int64(fhdr.Modified))
+		deletedByID = model.ResolvePersonID(users, deletedByName, 0, int64(fhdr.Modified))
 	} else {
 		deletedByName = p.CreatorName
 	}

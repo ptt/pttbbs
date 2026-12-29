@@ -3,302 +3,179 @@
 
 package daemon
 
-// Locks of communities (storage/communitylock.go) and restore-community.
+// Locks of communities (storage/communitylock.go), and the restore of one.
 
 import (
-	"encoding/json"
-	"fmt"
 	"log"
-	"net"
-	"strconv"
-	"strings"
 	"time"
 
-	"pttbbs/nest/importer"
+	"bof/lib/svcmsg"
+	"bof/lib/wire"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
-// The write commands that a lock refuses, by where they name the
-// community: an argument, or a post or comment ID in parts[1]. Maintenance
-// commands (IMPORT_BOARD, SYNC_DIR, *_COMMUNITY, ...) are not refused.
-var (
-	lockCommunityArg = map[string][]int{
-		"CREATE_POST_FILE": {1}, "CREATE_POST": {1}, "CREATE_COMMENT": {1},
-		"CREATE_POST_LIKE_FILE": {1}, "CREATE_POST_LIKE": {1}, "RESET_POST_SCORE_FILE": {1},
-		"SET_META_FILE": {1}, "EDIT_POST_FILE": {1}, "EDIT_POST_TITLE_FILE": {1},
-		"EDIT_COMMENT_FILE": {1}, "PURGE_POST_FILE": {1}, "DELETE_POST_FILE": {1},
-		"REMOVE_POST_FILE": {1}, "HIDE_POST_FILE": {1},
-		"RECOVER_POST_FILE":   {1},
-		"DELETE_COMMENT_FILE": {1}, "REMOVE_COMMENT_FILE": {1}, "RECOVER_COMMENT_FILE": {1},
-		"CHECK_CROSSPOST": {3}, "CROSSPOST": {1, 3},
-		"CREATE_POST_REPORT": {1}, "CREATE_COMMENT_REPORT": {1},
-		"RESOLVE_POST_REPORT": {1}, "RESOLVE_COMMENT_REPORT": {1}, "BBS_RESOLVE_ITEM_REPORTS": {1},
-		"BAN_FROM_COMMUNITY": {1},
-	}
-	lockPostArg = map[string]bool{
-		"EDIT_POST": true, "SET_POST_CONTENT": true, "EDIT_POST_TITLE": true, "PURGE_POST": true,
-		"DELETE_POST": true, "REMOVE_POST": true, "HIDE_POST": true,
-		"RECOVER_POST": true,
-	}
-	lockCommentArg = map[string]bool{
-		"EDIT_COMMENT": true, "DELETE_COMMENT": true, "REMOVE_COMMENT": true, "RECOVER_COMMENT": true,
-	}
-)
-
-// lockedError is the reply to a write into a locked community.
-func lockedError(name string, l storage.CommunityLock) string {
-	return fmt.Sprintf("ERR bbs_community_locked %s by %s: %s\n", name, l.LockedBy, l.Reason)
-}
-
-// lockedWrite returns the reply refusing write command cmd, or "".
-func (s *Server) lockedWrite(cmd string, parts []string) string {
+// lockedWrite refuses a write to a community that is locked: one of those in
+// the fields keys, or that of post_id or comment_id. Maintenance commands are
+// not refused.
+func (s *Server) lockedWrite(q *request, keys []string) error {
 	reg := s.storage.Communities()
 	if !reg.AnyLocked() {
-		return ""
+		return nil
 	}
-	byID := func(cid int64) string {
-		if l, ok := reg.Locked(cid); ok {
-			return lockedError(reg.Name(cid), l)
+	check := func(id int64) error {
+		if l, ok := reg.Locked(id); ok {
+			return fail(errLocked, "%s by %s: %s", reg.Name(id), l.LockedBy, l.Reason)
 		}
-		return ""
+		return nil
 	}
-	if args, ok := lockCommunityArg[cmd]; ok {
-		for _, i := range args {
-			if i < len(parts) {
-				if cid, ok := reg.Lookup(parts[i]); ok {
-					if r := byID(cid); r != "" {
-						return r
-					}
-				}
+	for _, k := range keys {
+		if id, ok := reg.Lookup(q.Text(k)); ok {
+			if err := check(id); err != nil {
+				return err
 			}
 		}
-		return ""
 	}
-	if len(parts) < 2 || (!lockPostArg[cmd] && !lockCommentArg[cmd]) {
-		return ""
+	if q.has("post_id") || q.has("comment_id") {
+		if p := s.written(q); p != nil {
+			return check(p.CommunityID)
+		}
 	}
-	id, err := strconv.ParseUint(parts[1], 10, 64)
-	if err != nil {
-		return ""
-	}
-	if lockCommentArg[cmd] {
+	return nil
+}
+
+// written is the post that a write is to, or whose comment it is; nil if
+// nest.svc does not have it.
+func (s *Server) written(q *request) *model.Post {
+	if id := q.Uint("comment_id", 64); id != 0 {
 		c, err := s.storage.GetComment(id)
 		if err != nil || c == nil {
-			return ""
+			return nil
 		}
-		id = c.PostID
+		p, _ := s.storage.GetPostMeta(c.PostID)
+		return p
 	}
-	return s.lockedPost(id)
+	return s.metaHere(q)
 }
 
-// lockedPost returns the reply refusing a write to post id, or "".
-func (s *Server) lockedPost(id uint64) string {
-	p, err := s.storage.GetPost(id)
-	if err != nil || p == nil {
-		return ""
+// hiddenWrite refuses a write to a hidden post (PTT: locked), whatever the
+// caller checked; it must be shown before it is purged.
+func (s *Server) hiddenWrite(q *request) error {
+	if p := s.written(q); p != nil && p.Hidden {
+		return fail(errHidden, "")
 	}
+	return nil
+}
+
+// archivedWrite refuses a comment on, a vote for or an edit of an archived
+// post (or of its comments), unless the caller asks for it (one that charges
+// for it, as mbbsd).
+func (s *Server) archivedWrite(q *request) error {
+	if q.Bool("bbs_allow_archived") {
+		return nil
+	}
+	if p := s.written(q); p != nil && p.Archived() {
+		return fail(errHidden, "archived")
+	}
+	return nil
+}
+
+// lockCommunity locks a community, or with "*" every one there is.
+func (s *Server) lockCommunity(q *request) (svcmsg.Msg, error) {
 	reg := s.storage.Communities()
-	if l, ok := reg.Locked(p.CommunityID); ok {
-		return lockedError(reg.Name(p.CommunityID), l)
-	}
-	return ""
-}
-
-// The writes that a hidden post (PTT: locked) refuses, whatever the caller
-// checked; it must be shown before it is deleted: by its community and file name (the arguments), by its ID (the
-// argument), or by a comment ID in parts[1].
-var (
-	hiddenFileArg = map[string]bool{
-		"CREATE_COMMENT": true, "CREATE_POST_LIKE_FILE": true, "EDIT_POST_FILE": true,
-		"EDIT_POST_TITLE_FILE": true, "EDIT_COMMENT_FILE": true,
-		"PURGE_POST_FILE": true,
-	}
-	hiddenPostArg = map[string]int{
-		"CREATE_POST_LIKE": 2, "EDIT_POST": 1, "SET_POST_CONTENT": 1, "EDIT_POST_TITLE": 1,
-		"PURGE_POST": 1,
-	}
-	hiddenCommentArg = map[string]bool{"EDIT_COMMENT": true}
-)
-
-// hiddenWrite returns the reply refusing write command cmd to a hidden
-// post, or "".
-func (s *Server) hiddenWrite(cmd string, parts []string) string {
-	var p *model.Post
-	switch {
-	case hiddenFileArg[cmd] && len(parts) > 2:
-		p, _ = s.storage.GetPostMetaByCommunityFile(parts[1], parts[2])
-	case hiddenPostArg[cmd] > 0 && len(parts) > hiddenPostArg[cmd]:
-		if id, err := strconv.ParseUint(parts[hiddenPostArg[cmd]], 10, 64); err == nil {
-			p, _ = s.storage.GetPostMeta(id)
-		}
-	case hiddenCommentArg[cmd] && len(parts) > 1:
-		if id, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
-			if c, err := s.storage.GetComment(id); err == nil && c != nil {
-				p, _ = s.storage.GetPostMeta(c.PostID)
-			}
-		}
-	}
-	if p != nil && p.Hidden {
-		return "ERR locked\n"
-	}
-	return ""
-}
-
-// lockedAPI returns the reply refusing a write of the Lemmy API, or "".
-func (s *Server) lockedAPI(method string, req []byte) string {
-	if method != "LockPost" || !s.storage.Communities().AnyLocked() {
-		return ""
-	}
-	var r struct {
-		PostID int64 `json:"post_id"`
-	}
-	if json.Unmarshal(req, &r) != nil || r.PostID <= 0 {
-		return ""
-	}
-	return s.lockedPost(uint64(r.PostID))
-}
-
-// handleLockCommunity: LOCK_COMMUNITY <community> <locked_by> [reason...]
-// -> OK <id>; <community> * locks every community there is (OK <n>).
-func (s *Server) handleLockCommunity(conn net.Conn, parts []string) {
-	if len(parts) < 3 {
-		conn.Write([]byte("ERR invalid arguments for LOCK_COMMUNITY\n"))
-		return
-	}
-	reg := s.storage.Communities()
-	if parts[1] == "*" {
-		reason := s.decodeText(strings.Join(parts[3:], " "))
+	name, by, reason := q.Text("community_name"), q.Text("locked_by"), s.reason(q)
+	if name == "*" {
 		n := 0
 		for _, c := range reg.List() {
 			if _, locked := reg.Locked(c.ID); locked {
 				continue
 			}
-			if err := reg.Lock(c.ID, parts[2], reason); err != nil {
-				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-				return
+			if err := reg.Lock(c.ID, by, reason); err != nil {
+				return nil, err
 			}
 			n++
 		}
-		log.Printf("[nest.svc] %d communities locked by %s: %s", n, parts[2], reason)
-		conn.Write([]byte(fmt.Sprintf("OK %d\n", n)))
-		return
+		log.Printf("[nest.svc] %d communities locked by %s: %s", n, by, reason)
+		return fields(nil, "count", n)
 	}
-	cid, ok := reg.Lookup(parts[1])
+	id, ok := reg.Lookup(name)
 	if !ok {
-		conn.Write([]byte(fmt.Sprintf("ERR couldnt_find_community %s\n", parts[1])))
-		return
+		return nil, fail(errCommun, "%s", name)
 	}
-	reason := s.decodeText(strings.Join(parts[3:], " "))
-	if err := reg.Lock(cid, parts[2], reason); err != nil {
-		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-		return
+	if err := reg.Lock(id, by, reason); err != nil {
+		return nil, err
 	}
-	log.Printf("[nest.svc] Community %s (#%d) locked by %s: %s", parts[1], cid, parts[2], reason)
-	conn.Write([]byte(fmt.Sprintf("OK %d\n", cid)))
+	log.Printf("[nest.svc] Community %s (#%d) locked by %s: %s", name, id, by, reason)
+	return fields(nil, "community_id", id)
 }
 
-// handleUnlockCommunity: UNLOCK_COMMUNITY <community> -> OK <id> <was 0|1>;
-// <community> * unlocks every one (OK <n unlocked>).
-func (s *Server) handleUnlockCommunity(conn net.Conn, parts []string) {
-	if len(parts) < 2 {
-		conn.Write([]byte("ERR invalid arguments for UNLOCK_COMMUNITY\n"))
-		return
-	}
-	if parts[1] == "*" {
-		reg := s.storage.Communities()
-		n := 0
+// unlockCommunity gives how many were locked.
+func (s *Server) unlockCommunity(q *request) (svcmsg.Msg, error) {
+	reg := s.storage.Communities()
+	name, n := q.Text("community_name"), 0
+	if name == "*" {
 		for _, l := range reg.Locks() {
-			if was, err := reg.Unlock(l.CommunityID); err != nil {
-				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-				return
-			} else if was {
+			was, err := reg.Unlock(l.CommunityID)
+			if err != nil {
+				return nil, err
+			}
+			if was {
 				n++
 			}
 		}
 		log.Printf("[nest.svc] %d communities unlocked", n)
-		conn.Write([]byte(fmt.Sprintf("OK %d\n", n)))
-		return
+		return fields(nil, "count", n)
 	}
-	cid, err := s.resolveCommunityRef(parts[1])
+	id, err := s.resolveCommunityRef(name)
 	if err != nil {
-		conn.Write([]byte(fmt.Sprintf("ERR couldnt_find_community %s\n", parts[1])))
-		return
+		return nil, err
 	}
-	was, err := s.storage.Communities().Unlock(cid)
-	if err != nil {
-		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-		return
-	}
+	was, err := reg.Unlock(id)
 	if was {
-		log.Printf("[nest.svc] Community %s (#%d) unlocked", parts[1], cid)
+		n = 1
+		log.Printf("[nest.svc] Community %s (#%d) unlocked", name, id)
 	}
-	conn.Write([]byte(fmt.Sprintf("OK %d %d\n", cid, boolInt(was))))
+	return fields(err, "count", n, "community_id", id)
 }
 
-// handleListCommunityLocks: LIST_COMMUNITY_LOCKS -> OK <n>, then n lines:
-// id TAB name TAB locked_by TAB published TAB reason.
-func (s *Server) handleListCommunityLocks(conn net.Conn) {
+func (s *Server) listCommunityLocks(*request) (m svcmsg.Msg, _ error) {
 	reg := s.storage.Communities()
-	locks := reg.Locks()
-	var b strings.Builder
-	fmt.Fprintf(&b, "OK %d\n", len(locks))
-	for _, l := range locks {
-		fmt.Fprintf(&b, "%d\t%s\t%s\t%d\t%s\n", l.CommunityID, reg.Name(l.CommunityID), l.LockedBy, l.Published,
-			strings.NewReplacer("\t", " ", "\n", " ").Replace(l.Reason))
+	for _, l := range reg.Locks() {
+		wire.Add(&m, protocol.Lock{CommunityID: l.CommunityID, Community: reg.Name(l.CommunityID),
+			LockedBy: l.LockedBy, LockedAt: l.Published, Reason: l.Reason})
 	}
-	conn.Write([]byte(b.String()))
+	return m, nil
 }
 
-// handleRestoreCommunity:
-//
-//	RESTORE_COMMUNITY <community> <keep_newer:0|1> <dryrun:0|1> <backup_id> <backup_dir>...
-//
-// makes the posts of the community what the backup has (see
-// storage.RestoreCommunity), locked meanwhile, then writes its .DIR from
-// them. Replies OK <restored> <purged> <kept> <skipped> <backup_id>
-// <records>, then the backup dir and the IDs of the skipped posts, a line
-// each.
-func (s *Server) handleRestoreCommunity(conn net.Conn, parts []string) {
-	if len(parts) < 6 {
-		conn.Write([]byte("ERR invalid arguments for RESTORE_COMMUNITY\n"))
-		return
+// restoreCommunity makes the posts of a community what the backup in the
+// directories dir has (storage.RestoreCommunity), locked meanwhile, then
+// writes its .DIR from them.
+func (s *Server) restoreCommunity(q *request) (svcmsg.Msg, error) {
+	name := q.Text("community_name")
+	keep, dry, backupID := q.Bool("keep_newer"), q.Bool("dry"), q.Int("backup_id")
+	if err := q.Err(); err != nil {
+		return nil, err
 	}
-	name := parts[1]
-	keep, dry := parts[2] == "1", parts[3] == "1"
-	backupID, _ := strconv.ParseInt(parts[4], 10, 64)
-	dirs, err := storage.ExpandVerifyDirs(parts[5:])
+	dirs, err := storage.ExpandVerifyDirs(q.Texts("dir"))
 	if err != nil {
-		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-		return
+		return nil, err
 	}
 	reg := s.storage.Communities()
 	cid, ok := reg.Lookup(name)
 	if !ok {
-		conn.Write([]byte(fmt.Sprintf("ERR couldnt_find_community %s\n", name)))
-		return
+		return nil, fail(errCommun, "%s", name)
 	}
-
-	norm := strings.ToLower(strings.TrimSpace(name))
-	s.activeImportsMu.Lock()
-	if s.activeImports[norm] {
-		s.activeImportsMu.Unlock()
-		conn.Write([]byte(fmt.Sprintf("ERR board '%s' is already being imported or restored\n", name)))
-		return
+	done, err := s.importing(name)
+	if err != nil {
+		return nil, err
 	}
-	s.activeImports[norm] = true
-	s.activeImportsMu.Unlock()
-	defer func() {
-		s.activeImportsMu.Lock()
-		delete(s.activeImports, norm)
-		s.activeImportsMu.Unlock()
-	}()
+	defer done()
 
 	if !dry {
 		if _, ok := reg.Locked(cid); !ok {
 			if err := reg.Lock(cid, "restore-community", "restoring from a backup"); err != nil {
-				conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-				return
+				return nil, err
 			}
 			defer reg.Unlock(cid)
 			// Let the writes that passed the lock just before finish.
@@ -313,36 +190,23 @@ func (s *Server) handleRestoreCommunity(conn net.Conn, parts []string) {
 	})
 	if err != nil {
 		log.Printf("[nest.svc] Restore of %s failed: %v", name, err)
-		conn.Write([]byte(fmt.Sprintf("ERR %v\n", err)))
-		return
+		return nil, err
 	}
 	records := 0
 	if !dry {
-		stats, err := importer.SyncDir(s.storage, importer.SyncDirOptions{
-			BBSHome: s.cfg.BBSHome, Board: name, IsBig5: s.cfg.IsBig5(),
-			Rebuild: true, Discard: true, Users: s.users,
-		})
+		stats, err := s.cfg.Legacy.SyncRecords(s.storage, s.users, SyncOptions{Community: name, Rebuild: true, Discard: true})
 		if err != nil {
 			log.Printf("[nest.svc] Restore of %s: posts restored, .DIR not written: %v", name, err)
-			conn.Write([]byte(fmt.Sprintf("ERR posts restored but .DIR not written (run sync-dir --rebuild): %v\n", err)))
-			return
+			return nil, fail("unknown", "posts restored but .DIR not written (run sync-dir --rebuild): %v", err)
 		}
 		records = stats.Updated
 		log.Printf("[nest.svc] Restored %s from %s in %v: %d posts restored, %d purged, %d kept, %d skipped, %d records",
 			name, res.Dir, time.Since(start).Round(time.Second), res.Restored, res.Purged, res.Kept, len(res.Skipped), records)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "OK %d %d %d %d %d %d\n", res.Restored, res.Purged, res.Kept, len(res.Skipped), res.BackupID, records)
-	fmt.Fprintf(&b, "%s\n", res.Dir)
+	m := svcmsg.Fields("restored", res.Restored, "purged", res.Purged, "kept", res.Kept,
+		"backup_id", res.BackupID, "dir", res.Dir, "records", records)
 	for _, id := range res.Skipped {
-		fmt.Fprintf(&b, "%d\n", id)
+		m = append(m, svcmsg.Fields("skipped_post_id", id)...)
 	}
-	conn.Write([]byte(b.String()))
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
+	return m, nil
 }

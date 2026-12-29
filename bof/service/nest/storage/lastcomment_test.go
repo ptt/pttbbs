@@ -58,10 +58,10 @@ func TestMissingIndexes(t *testing.T) {
 	if got := missingIndexes(e.metaDB); len(got) != 0 {
 		t.Errorf("missing %v in a new database", got)
 	}
-	if _, err := e.metaDB.Exec("DROP INDEX idx_posts_comm_active"); err != nil {
+	if _, err := e.metaDB.Exec("DROP INDEX idx_posts_listed_active"); err != nil {
 		t.Fatal(err)
 	}
-	if got := missingIndexes(e.metaDB); len(got) != 1 || got[0] != "idx_posts_comm_active" {
+	if got := missingIndexes(e.metaDB); len(got) != 1 || got[0] != "idx_posts_listed_active" {
 		t.Errorf("missing = %v", got)
 	}
 	db, err := openMetaDB(filepath.Join(e.cfg.DataDir, "meta.sqlite3"))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bof/service/nest/model"
+	"bof/siteapi"
 )
 
 // Storage defines the uniform interface for single-engine and multi-engine post storage
@@ -43,9 +44,16 @@ type Storage interface {
 	// ListTakenDownPosts lists the recycle bin of a community, the first
 	// taken down first, and how many it has.
 	ListTakenDownPosts(community string, limit, offset int) ([]*model.Post, int, error)
+	// ArchiveTakenDownPosts marks posts taken down more than maxAge ago as
+	// archived out of the recycle bin (bbs_archived_at), keeping their data.
+	ArchiveTakenDownPosts(maxAge time.Duration) (int, error)
 	// PurgeTakenDownPosts removes for good the posts taken down more than
-	// maxAge ago.
+	// maxAge ago (including archived ones).
 	PurgeTakenDownPosts(maxAge time.Duration) (int, error)
+	// ArchivePosts, and what is archived (see archive.go).
+	ArchivePosts(communityID int64, keep int, dryRun bool) (int, error)
+	ArchivedFiles(communityID int64) (map[string]bool, error)
+	ArchivedYears(communityID int64) ([]ArchivedYear, error)
 	GetReplies(parentID uint64, limit, offset int) ([]*model.Post, error)
 	GetThread(rootID uint64) ([]*model.Post, error)
 	// AddCrosspost records a crosspost with the original of the source;
@@ -67,8 +75,8 @@ type Storage interface {
 	GetCommentCountByCommunityFile(community, postFile string) (int, error)
 	GetCommentsByCommunityFile(community, postFile string, startFloor, limit uint32) ([]*model.Comment, error)
 	GetCommentsByCommunityFileFiltered(community, postFile string, startFloor, limit uint32, creatorName string, creatorID model.PersonID) ([]*model.Comment, error)
-	PurgeUserComments(author string, maxAge time.Duration) (int, error)
-	PurgeUserPosts(author string, maxAge time.Duration) (int, error)
+	RemoveUserComments(author string, maxAge time.Duration) (int, error)
+	RemoveUserPosts(author string, maxAge time.Duration) (int, error)
 	// ClearCommunity removes all posts of a community, which stays registered.
 	ClearCommunity(community string) (int, int, error)
 	// RenameCommunity changes the name of a community and returns its ID.
@@ -104,11 +112,14 @@ type Storage interface {
 	Repair(o RepairOptions) (RepairStats, error)
 	// RepairNames fixes creator names that are not UTF-8 (repairnames.go).
 	RepairNames(o RepairNamesOptions) (RepairNamesStats, error)
-	RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error)
-	RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error)
+	RenderFullPostText(postID uint64, c siteapi.Codec) ([]byte, error)
+	RenderLegacyPostText(postID uint64, c siteapi.Codec) ([]byte, error)
 	RenderCommunity(opts RenderCommunityOptions) (int, error)
 	UpdatePost(postID uint64, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
 	UpdatePostByCommunityFile(community, postFile, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
+	// UpdatePostBody is UpdatePost without the header lines of a BBS post,
+	// which it keeps.
+	UpdatePostBody(postID uint64, newTitle, newBody string, format *model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
 	// UpdatePostFormat is UpdatePost that also sets the format of the body.
 	UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error)
 	// SetPostEditMarkByCommunityFile sets the line of the last edit of a

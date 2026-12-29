@@ -77,7 +77,7 @@ Baseball = 2
 	if cfg.MinReplyRunes != 30 {
 		t.Errorf("expected MinReplyRunes 30, got %d", cfg.MinReplyRunes)
 	}
-	if cfg.FilterEncoding != "utf-8" || cfg.IsBig5() {
+	if cfg.FilterEncoding != "utf-8" {
 		t.Errorf("expected utf-8, got %s", cfg.FilterEncoding)
 	}
 	if cfg.UnixSocket != "/v/bbshome/run/custom.sock" {

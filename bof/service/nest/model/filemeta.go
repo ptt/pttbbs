@@ -3,37 +3,23 @@
 
 package model
 
-import "strings"
+import (
+	"strings"
 
-// Bits of fileheader_t.filemode (include/pttstruct.h) for board posts that
-// decide how fileheader_t.multi is interpreted.
-const (
-	FilePetition        = 0x0040 // FILE_PETITION: multi is not used (petitions follow the board's limits)
-	FileLegacyAnonymous = 0x0080 // deprecated: legacy anonymous file
-)
-
-// Other bits of fileheader_t.filemode for board posts.
-const (
-	FileMarked = 0x0002 // FILE_MARKED: kept (m)
-	FileDigest = 0x0004 // FILE_DIGEST: in the board digest
-	FileBottom = 0x0008 // FILE_BOTTOM: pinned to the bottom of the list (Lemmy featured_community)
-	FileSolved = 0x0010 // FILE_SOLVED
-	// FILE_HIDE: a hidden post (what PTT calls locked), kept as Post.Hidden
-	// rather than in Filemode.
-	FileHide = 0x0020
+	"bof/lib/flags"
 )
 
 // Locked is Lemmy's locked: a post that takes no replies, comments or votes.
 // The same as bof_bbs_post_locked() of libbof.
 func (p *Post) Locked() bool {
-	const modes = FileMarked | FileSolved
+	const modes = flags.PostBBSMarked | flags.PostSolved
 	return p.Filemode&modes == modes
 }
 
 // PackMulti returns fileheader_t.multi for a post.
 func (p *Post) PackMulti() uint32 {
 	switch {
-	case p.Filemode&FilePetition != 0:
+	case p.Filemode&flags.PostBBSPetition != 0:
 		return 0
 	default:
 		return uint32(int32(p.Money))
@@ -41,7 +27,7 @@ func (p *Post) PackMulti() uint32 {
 }
 
 // HiddenPostBody replaces the body of a hidden post in storage, and is
-// shown unless the site has etc/hidden_post; the original is kept as the
+// shown unless the site has its own (storage.SiteFiles); the original is kept as the
 // last revision of its history.
 const HiddenPostBody = "※ 本文已被隱藏，無法檢視內容。"
 
@@ -72,13 +58,18 @@ func HiddenPostTextWith(content, body string) string {
 	return header + strings.TrimRight(body, "\n") + "\n"
 }
 
-// ShownContent is the content of p that readers may get: HiddenPostText
-// if p is hidden, even when an older lock kept the text.
+// ShownContent is the content of p that readers may get, as the author edits
+// it (with its header lines, but Markdown as it is): HiddenPostText if p is
+// hidden, even when an older lock kept the text.
 func (p *Post) ShownContent() string {
-	if p.Hidden {
-		return HiddenPostText(p.Content)
+	content := p.Content
+	if p.RenderHeaders && p.BodyFormat != BodyFormatMarkdown {
+		content = p.BBSContent()
 	}
-	return p.Content
+	if p.Hidden {
+		return HiddenPostText(content)
+	}
+	return content
 }
 
 // IsHiddenPostText reports whether content is already HiddenPostText.

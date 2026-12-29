@@ -14,20 +14,23 @@ import (
 	"testing"
 	"time"
 
+	"bof/lib/flags"
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/model"
+	sitetest "bof/siteapi/test"
 )
 
 func openTestEngine(t *testing.T) (*Engine, string) {
 	t.Helper()
 	dir := t.TempDir()
 	e, err := OpenEngine(Config{
-		BBSHome:        filepath.Join(dir, "bbshome"),
-		DataDir:        filepath.Join(dir, "data"),
-		CacheDir:       filepath.Join(dir, "cache"),
-		CacheSizeMB:    16,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")),
+		DataDir:      filepath.Join(dir, "data"),
+		CacheDir:     filepath.Join(dir, "cache"),
+		CacheSizeMB:  16,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatalf("OpenEngine failed: %v", err)
@@ -306,10 +309,10 @@ func openTestSharded(t *testing.T, numShards int, pins map[string]int) (*Sharded
 		}
 	}
 	s, err := OpenShardedEngine(Config{
-		BBSHome:        filepath.Join(dir, "bbshome"),
-		CacheSizeMB:    128,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")),
+		CacheSizeMB:  128,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	}, locations, pins)
 	if err != nil {
 		t.Fatalf("OpenShardedEngine failed: %v", err)
@@ -497,7 +500,7 @@ func TestCommunityUpsert(t *testing.T) {
 		Title:       "測試",
 		Description: "about",
 		Category:    "站務",
-		Flags:       model.BrdOver18,
+		Flags:       flags.CommunityNSFW,
 		BID:         3,
 		Moderators:  []model.CommunityModerator{{PersonID: sysop, PersonName: "SYSOP"}},
 	})
@@ -515,7 +518,7 @@ func TestCommunityUpsert(t *testing.T) {
 	if id2, err := reg.Upsert(&model.Community{
 		Name:       "TEST",
 		Title:      "測試二",
-		Flags:      model.BrdHide,
+		Flags:      flags.CommunityHidden,
 		Moderators: []model.CommunityModerator{{PersonID: other, PersonName: "other"}, {PersonID: sysop, PersonName: "SYSOP"}, {PersonID: other}},
 	}); err != nil || id2 != id {
 		t.Fatalf("second Upsert = %d, %v", id2, err)
@@ -678,7 +681,7 @@ func TestShardedRoutingSurvivesReopen(t *testing.T) {
 	}
 	open := func(pins map[string]int) *ShardedEngine {
 		t.Helper()
-		s, err := OpenShardedEngine(Config{BBSHome: filepath.Join(dir, "bbshome"), FilterEncoding: "utf-8"}, locations, pins)
+		s, err := OpenShardedEngine(Config{BBSHome: filepath.Join(dir, "bbshome"), Files: sitetest.PostFiles(filepath.Join(dir, "bbshome")), Codec: svctext.UTF8{}}, locations, pins)
 		if err != nil {
 			t.Fatal(err)
 		}

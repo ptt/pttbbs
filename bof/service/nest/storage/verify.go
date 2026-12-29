@@ -18,8 +18,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"bof/service/nest/model"
 	"bof/lib/progress"
+	"bof/service/nest/model"
 )
 
 // Verification of a backup (or any stopped engine data dir).

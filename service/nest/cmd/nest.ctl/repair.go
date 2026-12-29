@@ -4,12 +4,13 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	nestproto "bof/service/nest/protocol"
 )
 
 // repair: nest.ctl repair [-n] [-comments] [-community A,B] [-strip-nul]
@@ -26,31 +27,23 @@ func repair(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: nest.ctl repair [-n] [-comments] [-community A,B] [-strip-nul] [-match RE] [-filter CMD]")
 		return 2
 	}
-	spec := map[string]any{"comments": *comments, "strip_nul": *stripNUL, "match": *match, "filter": *filter}
+	var names []string
 	if *communities != "" {
-		var names []string
 		for _, c := range strings.Split(*communities, ",") {
 			names = append(names, strings.TrimSpace(c))
 		}
-		spec["communities"] = names
 	}
-	raw, err := json.Marshal(spec)
-	if err != nil {
-		return fail("repair failed: %v", err)
-	}
-	d := "0"
-	if *dry {
-		d = "1"
-	}
+	return runRepair("repair", nestproto.CmdRepair, "dry", *dry, "comments", *comments, "strip_nul", *stripNUL, "match", *match,
+		"filter", *filter, "community_name", names)
+}
+
+func runRepair(name, cmd string, kv ...any) int {
 	start := time.Now()
-	resp, _, err := sendCmd(fmt.Sprintf("REPAIR %s %d\n", d, len(raw)), raw)
+	m, err := ask(cmd, kv...)
 	if err != nil {
-		return fail("repair failed: %v", err)
+		return fail("%s failed: %v", name, err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("repair failed: %s", resp)
-	}
-	fmt.Printf("%s (%v)\n", strings.TrimPrefix(resp, "OK "), time.Since(start).Round(time.Second))
+	fmt.Printf("%s (%v)\n", m.Text("text"), time.Since(start).Round(time.Second))
 	return 0
 }
 
@@ -64,20 +57,5 @@ func repairNames(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: nest.ctl repair-names [-n] [-comments]")
 		return 2
 	}
-	b := func(v bool) int {
-		if v {
-			return 1
-		}
-		return 0
-	}
-	start := time.Now()
-	resp, _, err := sendCmd(fmt.Sprintf("REPAIR_NAMES %d %d\n", b(*dry), b(*comments)), nil)
-	if err != nil {
-		return fail("repair-names failed: %v", err)
-	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("repair-names failed: %s", resp)
-	}
-	fmt.Printf("%s (%v)\n", strings.TrimPrefix(resp, "OK "), time.Since(start).Round(time.Second))
-	return 0
+	return runRepair("repair-names", nestproto.CmdRepairNames, "dry", *dry, "comments", *comments)
 }

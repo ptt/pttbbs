@@ -13,6 +13,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 )
 
@@ -57,7 +58,7 @@ func TestExportCommunity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ExpandVerifyDirs: %v", err)
 		}
-		res, err := ExportCommunity(ExportCommunityOptions{Dirs: dirs, CommunitiesDB: FindCommunitiesDB(dirs),
+		res, err := ExportCommunity(ExportCommunityOptions{Codec: svctext.UTF8{}, Dirs: dirs, CommunitiesDB: FindCommunitiesDB(dirs),
 			Community: "boarda", TargetDir: out, Deleted: deleted})
 		if err != nil {
 			t.Fatalf("ExportCommunity: %v", err)

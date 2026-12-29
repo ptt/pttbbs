@@ -4,7 +4,7 @@
 package importer
 
 // Imports the modlog and the reports of a board from its files (as bof's
-// files backend wrote them, bof/fs/modlog.c and bof/fs/report.c) into
+// files backend wrote them, common/bof/fs/modlog.c and common/bof/fs/report.c) into
 // moderation.pebble (storage/moderation.go), once per board.
 //
 // modlog.audit is text: records of a first line "MM/DD/YYYY HH:MM role
@@ -27,11 +27,12 @@ import (
 	"strings"
 	"time"
 
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
 
-// The labels of bof's modlog records (include/common.h), in UTF-8.
+// The labels of bof's modlog records (common/bbs/bof_strings.c), in UTF-8.
 const (
 	modlogBy     = "執行"
 	modlogEdited = "編輯管理紀錄"
@@ -90,13 +91,7 @@ func FillModlogBan(e *storage.ModlogEntry, ban func(person string) *storage.Comm
 	return true
 }
 
-// ModerationImport tells what ImportModeration did. Modlog and Reports
-// are -1 if they had been imported before.
-type ModerationImport struct {
-	Modlog        int
-	Reports       int
-	ReportsNoPost int // reports whose post nest.svc does not have
-}
+type ModerationImport = daemon.ModerationStats
 
 // BoardFile returns the path of file in the directory of board.
 func BoardFile(bbsHome, board, file string) string {
@@ -178,7 +173,7 @@ func ImportModeration(st storage.Storage, bbsHome, board string, isBig5, reset b
 // ParseLegacyModlog splits modlog.audit into its records. Lines before the
 // first record (from before the modlog) are a record of their own.
 func ParseLegacyModlog(b []byte, isBig5 bool) []storage.ModlogEntry {
-	text := strings.ReplaceAll(string(model.Codec(isBig5).ImportContent(b)), "\r\n", "\n")
+	text := strings.ReplaceAll(string(Codec(isBig5).ImportContent(b)), "\r\n", "\n")
 	var out []storage.ModlogEntry
 	var cur *storage.ModlogEntry
 	var lines []string

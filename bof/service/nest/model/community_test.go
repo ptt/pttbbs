@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"bof/lib/flags"
 )
 
 func TestCommunityRFC822RoundTrip(t *testing.T) {
@@ -16,7 +18,7 @@ func TestCommunityRFC822RoundTrip(t *testing.T) {
 		Title:                "[八卦] 綜合\n八卦",
 		Description:          "long\ndescription",
 		Category:             "綜合",
-		Flags:                BrdOver18 | BrdHide | BrdRestrictedPost | BrdNoDownvote,
+		Flags:                flags.CommunityNSFW | flags.CommunityHidden | flags.CommunityBBSMembersPost | flags.CommunityBBSNoDownvotes,
 		BID:                  12,
 		GroupBID:             3,
 		Group:                "LifeGroup",

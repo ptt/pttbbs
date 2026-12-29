@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"bof-site/cbbs"
+	"bof/lib/svcrpc"
 	"bof/service/nest/config"
 	"bof/service/nest/storage"
 )
@@ -73,8 +74,8 @@ func runDump(args []string, stdout io.Writer) int {
 				raw = append(raw, d)
 			}
 		}
-	case ping(getSocketPath()) == nil:
-		cps, err := takeCheckpoint(fmt.Sprintf("dump-%d-%d", os.Getpid(), time.Now().Unix()))
+	case svcrpc.Ping(getSocketPath()) == nil:
+		cps, _, err := backup(fmt.Sprintf("dump-%d-%d", os.Getpid(), time.Now().Unix()))
 		defer removeCheckpoint(cps)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dump: checkpoint: %v\n", err)
@@ -127,29 +128,7 @@ func runDump(args []string, stdout io.Writer) int {
 	return 0
 }
 
-// takeCheckpoint asks nest.svc for the named backup (as nest.ctl backup
-// does) and returns the dirs written, one per engine.
-func takeCheckpoint(name string) ([]string, error) {
-	resp, payload, err := sendCmd("BACKUP "+name+"\n", nil)
-	if err != nil {
-		return nil, err
-	}
-	if !strings.HasPrefix(resp, "OK") {
-		return nil, fmt.Errorf("%s", resp)
-	}
-	var dirs []string
-	for _, l := range strings.Split(string(payload), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			dirs = append(dirs, l)
-		}
-	}
-	if len(dirs) == 0 {
-		return nil, fmt.Errorf("nest.svc reported no backup dirs")
-	}
-	return dirs, nil
-}
-
-// removeCheckpoint removes what takeCheckpoint made, and nothing else.
+// removeCheckpoint removes the checkpoint that dump made, and nothing else.
 func removeCheckpoint(dirs []string) {
 	for _, d := range dirs {
 		if !strings.HasPrefix(filepath.Base(d), "dump-") {
@@ -163,7 +142,7 @@ func removeCheckpoint(dirs []string) {
 
 // engineDataDirs returns the data dirs of the engines as nest.svc finds them.
 func engineDataDirs() []string {
-	bbshome := bbs.BBSHome()
+	bbshome := cbbs.BBSHome()
 	if bbshome == "" {
 		bbshome = "/home/bbs"
 	}

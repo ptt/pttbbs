@@ -11,6 +11,7 @@ import (
 
 	"bof/service/nest/config"
 	"bof/service/nest/model"
+	"bof/siteapi"
 )
 
 // ShardedEngine orchestrates multiple physical storage.Engine instances.
@@ -52,25 +53,26 @@ type ShardedEngine struct {
 }
 
 // OpenStorage creates either a single Engine or a ShardedEngine based on ServiceConfig
-func OpenStorage(sc *config.ServiceConfig) (Storage, error) {
+func OpenStorage(sc *config.ServiceConfig, c siteapi.Codec, files SiteFiles) (Storage, error) {
 	if sc == nil {
 		sc = config.DefaultConfig("/home/bbs")
 	}
 
 	baseCfg := Config{
-		BBSHome:        sc.BBSHome,
-		CacheSizeMB:    sc.CacheSizeMB,
-		FlushSeconds:   sc.FlushSeconds,
-		MinReplyRunes:  sc.MinReplyRunes,
-		FilterEncoding: sc.FilterEncoding,
-		MaxOpenFiles:   sc.MaxOpenFiles,
+		BBSHome:       sc.BBSHome,
+		CacheSizeMB:   sc.CacheSizeMB,
+		FlushSeconds:  sc.FlushSeconds,
+		MinReplyRunes: sc.MinReplyRunes,
+		Codec:         c,
+		Files:         files,
+		MaxOpenFiles:  sc.MaxOpenFiles,
 
 		MaxPostCommentLines: sc.MaxPostCommentLines,
 	}
 
 	if len(sc.Engines) <= 1 {
 		dataDir := config.DataDir(sc.BBSHome)
-		cacheDir := "boards"
+		cacheDir := config.BoardFiles
 		if len(sc.Engines) == 1 {
 			if sc.Engines[0].DataDir != "" {
 				dataDir = sc.Engines[0].DataDir
@@ -330,6 +332,18 @@ func (s *ShardedEngine) ListTakenDownPosts(community string, limit, offset int) 
 	return s.GetEngineByCommunity(community).ListTakenDownPosts(community, limit, offset)
 }
 
+func (s *ShardedEngine) ArchiveTakenDownPosts(maxAge time.Duration) (int, error) {
+	total := 0
+	for _, e := range s.engines {
+		n, err := e.ArchiveTakenDownPosts(maxAge)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
 func (s *ShardedEngine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
 	total := 0
 	for _, e := range s.engines {
@@ -422,26 +436,26 @@ func (s *ShardedEngine) GetCommentsByCommunityFileFiltered(community, postFile s
 	return s.GetEngineByCommunity(community).GetCommentsByCommunityFileFiltered(community, postFile, startFloor, limit, creatorName, creatorID)
 }
 
-func (s *ShardedEngine) PurgeUserComments(author string, maxAge time.Duration) (int, error) {
+func (s *ShardedEngine) RemoveUserComments(author string, maxAge time.Duration) (int, error) {
 	total := 0
 	for _, e := range s.engines {
-		n, err := e.PurgeUserComments(author, maxAge)
+		n, err := e.RemoveUserComments(author, maxAge)
+		total += n
 		if err != nil {
 			return total, err
 		}
-		total += n
 	}
 	return total, nil
 }
 
-func (s *ShardedEngine) PurgeUserPosts(author string, maxAge time.Duration) (int, error) {
+func (s *ShardedEngine) RemoveUserPosts(author string, maxAge time.Duration) (int, error) {
 	total := 0
 	for _, e := range s.engines {
-		n, err := e.PurgeUserPosts(author, maxAge)
+		n, err := e.RemoveUserPosts(author, maxAge)
+		total += n
 		if err != nil {
 			return total, err
 		}
-		total += n
 	}
 	return total, nil
 }
@@ -572,12 +586,12 @@ func (s *ShardedEngine) OverwritePostContent(postID uint64, content string, touc
 	return s.GetEngineByPostID(postID).OverwritePostContent(postID, content, touch)
 }
 
-func (s *ShardedEngine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) {
-	return s.GetEngineByPostID(postID).RenderFullPostText(postID, asBig5)
+func (s *ShardedEngine) RenderFullPostText(postID uint64, c siteapi.Codec) ([]byte, error) {
+	return s.GetEngineByPostID(postID).RenderFullPostText(postID, c)
 }
 
-func (s *ShardedEngine) RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error) {
-	return s.GetEngineByPostID(postID).RenderLegacyPostText(postID, asBig5)
+func (s *ShardedEngine) RenderLegacyPostText(postID uint64, c siteapi.Codec) ([]byte, error) {
+	return s.GetEngineByPostID(postID).RenderLegacyPostText(postID, c)
 }
 
 func (s *ShardedEngine) RenderCommunity(opts RenderCommunityOptions) (int, error) {
@@ -594,6 +608,10 @@ func (s *ShardedEngine) SetPostEditMarkByCommunityFile(community, postFile, mark
 
 func (s *ShardedEngine) SplitSiteSigs(community string, dryRun bool) (SiteSigStats, error) {
 	return s.GetEngineByCommunity(community).SplitSiteSigs(community, dryRun)
+}
+
+func (s *ShardedEngine) UpdatePostBody(postID uint64, newTitle, newBody string, format *model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+	return s.GetEngineByPostID(postID).UpdatePostBody(postID, newTitle, newBody, format, editorName, editorID, expectedModified)
 }
 
 func (s *ShardedEngine) UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
@@ -748,4 +766,16 @@ func (s *ShardedEngine) Close() error {
 		firstErr = err
 	}
 	return firstErr
+}
+
+func (s *ShardedEngine) ArchivePosts(communityID int64, keep int, dryRun bool) (int, error) {
+	return s.GetEngineByCommunityID(communityID).ArchivePosts(communityID, keep, dryRun)
+}
+
+func (s *ShardedEngine) ArchivedFiles(communityID int64) (map[string]bool, error) {
+	return s.GetEngineByCommunityID(communityID).ArchivedFiles(communityID)
+}
+
+func (s *ShardedEngine) ArchivedYears(communityID int64) ([]ArchivedYear, error) {
+	return s.GetEngineByCommunityID(communityID).ArchivedYears(communityID)
 }

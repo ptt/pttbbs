@@ -12,7 +12,7 @@ import (
 )
 
 // The cases mbbsd's mbs_wrap_row() meets too (mbbsd/test_wrap.c).
-const wrapRowsFile = "../../../common/sys/testdata/wrap_rows.txt"
+const wrapRowsFile = "../../../../common/sys/testdata/wrap_rows.txt"
 
 func TestWrapRowsShared(t *testing.T) {
 	f, err := os.Open(wrapRowsFile)

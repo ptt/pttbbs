@@ -44,9 +44,6 @@ type ServiceConfig struct {
 	CrosspostPersonMax    int      `json:"crosspost_person_max"`
 	CrosspostPostMax      int      `json:"crosspost_post_max"`
 	CrosspostExemptBoards []string `json:"crosspost_exempt_boards,omitempty"`
-	// SiteURL (e.g. https://www.ptt.cc) makes the ActivityPub IDs (ap_id,
-	// actor_id) in the Lemmy API.
-	SiteURL string `json:"site_url,omitempty"`
 	// PersonSvc is the socket of person.svc, which numbers the persons
 	// of the BBS; "" (person_svc = none, tests only): nest.svc numbers its own.
 	PersonSvc string `json:"person_svc,omitempty"`
@@ -61,11 +58,6 @@ type ServiceConfig struct {
 	Pins map[string]int `json:"pins"`
 	// Backup is the [backup] section: defaults of nest.ctl daily-backup.
 	Backup svcctl.Backup `json:"backup"`
-}
-
-func (c *ServiceConfig) IsBig5() bool {
-	enc := strings.ToLower(strings.TrimSpace(c.FilterEncoding))
-	return enc == "" || enc == "big5" || enc == "big5-uao" || enc == "uao"
 }
 
 // DefaultMaxPostCommentLines: the busiest PTT posts stopped at 5 MiB,
@@ -88,15 +80,14 @@ func DefaultConfig(bbshome string) *ServiceConfig {
 		bbshome = "/home/bbs"
 	}
 	return &ServiceConfig{
-		BBSHome:        bbshome,
-		UnixSocket:     filepath.Join(bbshome, "run", "nest.svc.sock"),
-		PersonSvc:      filepath.Join(bbshome, "run", "person.svc.sock"),
-		LogPath:        filepath.Join(bbshome, "log", "nest.svc.log"),
-		CacheSizeMB:    256,
-		FlushSeconds:   2,
-		MinReplyRunes:  20,
-		FilterEncoding: "big5",
-		ImportWorkers:  8,
+		BBSHome:       bbshome,
+		UnixSocket:    filepath.Join(bbshome, "run", "nest.svc.sock"),
+		PersonSvc:     filepath.Join(bbshome, "run", "person.svc.sock"),
+		LogPath:       filepath.Join(bbshome, "log", "nest.svc.log"),
+		CacheSizeMB:   256,
+		FlushSeconds:  2,
+		MinReplyRunes: 20,
+		ImportWorkers: 8,
 
 		MaxPostCommentLines: DefaultMaxPostCommentLines,
 		CrosspostWindowSec:  86400,
@@ -106,13 +97,17 @@ func DefaultConfig(bbshome string) *ServiceConfig {
 			{
 				Index:    0,
 				DataDir:  DataDir(bbshome),
-				CacheDir: "boards",
+				CacheDir: BoardFiles,
 			},
 		},
 		Pins:   make(map[string]int),
 		Backup: svcctl.DefaultBackup(),
 	}
 }
+
+// BoardFiles as a CacheDir, or the target of a rendering, is the files of posts
+// that the site reads (storage.SiteFiles) rather than a directory.
+const BoardFiles = "boards"
 
 // FindConfigFile searches for nest.svc.conf in standard PTT BBS paths
 func FindConfigFile(cliPath string, bbshome string) string {
@@ -257,8 +252,6 @@ func LoadConfigFile(path string, bbshome string) (*ServiceConfig, error) {
 				if n, err := strconv.Atoi(val); err == nil && n >= 0 {
 					cfg.MinReplyRunes = n
 				}
-			case "site_url":
-				cfg.SiteURL = strings.TrimRight(strings.TrimSpace(val), "/")
 			case "person_svc":
 				if v := strings.TrimSpace(val); v != "" && v != "none" {
 					cfg.PersonSvc = expandPath(v, bbshome)
@@ -327,7 +320,7 @@ func LoadConfigFile(path string, bbshome string) (*ServiceConfig, error) {
 				cacheDir = rawCaches[i]
 			}
 			if cacheDir == "" {
-				cacheDir = "boards"
+				cacheDir = BoardFiles
 			}
 			cfg.Engines[i] = EngineLocation{
 				Index:    i,

@@ -16,6 +16,8 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 
+	"bof/lib/flags"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -316,10 +318,10 @@ func TestImportBoard(t *testing.T) {
 
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   2,
-		FilterEncoding: "utf-8",
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 2,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +422,7 @@ func TestRenderLegacyPostWithComments(t *testing.T) {
 		},
 	}
 
-	rendered := storage.RenderLegacyPostWithComments(p, comments, false)
+	rendered := storage.RenderLegacyPostWithComments(p, comments, svctext.UTF8{})
 	renderedStr := string(rendered)
 
 	if !strings.Contains(renderedStr, "\x1b[1;37m推 \x1b[33muser1") {
@@ -755,10 +757,10 @@ func TestImporterVoteDeduplicationAndMeta(t *testing.T) {
 
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   2,
-		FilterEncoding: "utf-8",
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 2,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -808,32 +810,25 @@ func TestImporterVoteDeduplicationAndMeta(t *testing.T) {
 }
 
 func TestLegacyManFilemodeFlags(t *testing.T) {
-	if FileHide != 0x0020 {
-		t.Fatalf("expected FileHide=0x0020, got 0x%04x", FileHide)
-	}
-	if FileBM != 0x0040 {
-		t.Fatalf("expected FileBM=0x0040, got 0x%04x", FileBM)
-	}
-
 	buf := make([]byte, FileHeaderSize)
 	copy(buf[0:28], "D.1234567890.A")
-	binary.LittleEndian.PutUint16(buf[124:126], FileBM)
+	binary.LittleEndian.PutUint16(buf[124:126], flags.BBSGemModeratorOnly)
 
 	hdr, err := UnpackFileHeader(buf)
 	if err != nil {
 		t.Fatalf("UnpackFileHeader failed: %v", err)
 	}
-	if (hdr.Filemode & FileBM) == 0 {
-		t.Fatalf("expected FileBM to be set, got 0x%04x", hdr.Filemode)
+	if (hdr.Filemode & flags.BBSGemModeratorOnly) == 0 {
+		t.Fatalf("expected flags.BBSGemModeratorOnly to be set, got 0x%04x", hdr.Filemode)
 	}
-	if (hdr.Filemode & (FileHide | FileBM)) == 0 {
+	if (hdr.Filemode & (flags.PostHidden | flags.BBSGemModeratorOnly)) == 0 {
 		t.Fatalf("expected hidden/BM check to be true")
 	}
 
 	// Normal file should not be flagged
 	binary.LittleEndian.PutUint16(buf[124:126], 0)
 	hdrNormal, _ := UnpackFileHeader(buf)
-	if (hdrNormal.Filemode & (FileHide | FileBM)) != 0 {
+	if (hdrNormal.Filemode & (flags.PostHidden | flags.BBSGemModeratorOnly)) != 0 {
 		t.Fatalf("expected normal file to not be hidden/BM")
 	}
 }

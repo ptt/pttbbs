@@ -4,51 +4,62 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"net"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
+	"bof/service/nest/protocol"
 )
 
-// fakeDaemon answers each request line on a socket with replies[line].
-func fakeDaemon(t *testing.T, replies map[string]string) {
+// fakeDaemon makes handle the nest.svc that nest.ctl talks to.
+func fakeDaemon(t *testing.T, handle func(cmd string, r *svcrpc.Request) (svcmsg.Msg, error)) {
 	t.Helper()
 	sock := filepath.Join(t.TempDir(), "nest.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
+	srv := &svcrpc.Server{Name: "nest.svc", Handle: handle}
+	if err := srv.Listen(sock); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	go srv.Serve()
 	old := *flagSocket
 	*flagSocket = sock
-	t.Cleanup(func() { *flagSocket = old })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(conn).ReadString('\n')
-			r, ok := replies[strings.TrimSpace(line)]
-			if !ok {
-				r = "ERR unexpected " + line
-			}
-			conn.Write([]byte(r))
-			conn.Close()
-		}
-	}()
+	t.Cleanup(func() {
+		*flagSocket = old
+		srv.Stop()
+	})
 }
 
 func TestConvertHiddenDryRun(t *testing.T) {
-	fakeDaemon(t, map[string]string{
-		"BBS_CONVERT_HIDDEN_POSTS start 1":  "OK\n",
-		"BBS_CONVERT_HIDDEN_POSTS status 0": "OK running 1 10 2 1 0 0 1700000000 0 1 0\n7\tB\tM.1.A.001\tmod1\tt1\n",
-		"BBS_CONVERT_HIDDEN_POSTS status 1": "OK done 1 20 3 2 0 1 1700000000 1700000001 2 1\n9\tB\tM.2.A.002\t-\tt2\npost 8: boom\n",
+	posts := []protocol.HiddenPost{
+		{ID: 7, Community: "B", File: "M.1.A.001", Hider: "mod1", Name: "t1"},
+		{ID: 9, Community: "B", File: "M.2.A.002", Name: "t2"},
+	}
+	asked := 0
+	fakeDaemon(t, func(cmd string, r *svcrpc.Request) (m svcmsg.Msg, _ error) {
+		if cmd != "BBS_CONVERT_HIDDEN_POSTS" || r.Text("do") == "start" && !r.Bool("dry") {
+			t.Errorf("unexpected %s %v", cmd, r.Msg)
+		}
+		if r.Text("do") == "start" {
+			return nil, nil
+		}
+		// The first status is of a run that goes on, with one post.
+		asked++
+		if from := r.Int("from"); int(from) != asked-1 {
+			t.Errorf("status %d from %d", asked, from)
+		}
+		if asked == 1 {
+			m = svcmsg.Fields("state", "running", "dry", true, "scanned", 10, "hidden", 2, "converted", 1, "started_at", 1700000000)
+		} else {
+			m = svcmsg.Fields("state", "done", "dry", true, "scanned", 20, "hidden", 3, "converted", 2, "failed", 1,
+				"started_at", 1700000000, "finished_at", 1700000001, "problem", "post 8: boom")
+		}
+		wire.Add(&m, posts[asked-1])
+		return m, nil
 	})
 	var out bytes.Buffer
-	// The first status (running) answers "status 0", the next "status 1".
 	if rc := runConvertHidden([]string{"start", "--dry-run"}, &out, 0); rc != 0 {
 		t.Fatalf("rc = %d, out %q", rc, out.String())
 	}

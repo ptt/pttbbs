@@ -10,16 +10,18 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"bof/siteapi"
 )
 
 // ServiceName returns name in UTF-8, as nest.svc keeps names. One that is
-// not (the Big5 owner of a system post, e.g. "[Ptt警察局]", as older BoF
-// sent it) is taken as Big5-UAO.
+// not (the owner of a system post, as older BoF sent it) is in the encoding of
+// before.
 func ServiceName(name string) string {
 	if utf8.ValidString(name) {
 		return name
 	}
-	return strings.TrimSpace(Codec(true).ImportText([]byte(name)))
+	return strings.TrimSpace(siteapi.Legacy.ImportText([]byte(name)))
 }
 
 // PersonID identifies a user (a Lemmy person) for real. It is the person ID
@@ -28,7 +30,7 @@ func ServiceName(name string) string {
 // author cannot be resolved any more).
 //
 // Records written before person IDs keep the BBS account instead: user_t
-// of include/pttstruct.h ({ int unum; time4_t firstlogin; }) as one 64-bit
+// of include/bof_struct.h ({ int unum; time4_t firstlogin; }) as one 64-bit
 // integer with the same bits as in (little-endian) memory, i.e. firstlogin
 // << 32 | unum, unum the slot of .PASSWDS. firstlogin 0 with a usernum is
 // the author of a legacy anonymous post whose account cannot be told any
