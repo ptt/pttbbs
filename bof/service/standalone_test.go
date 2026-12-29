@@ -25,6 +25,7 @@ func TestStandaloneServices(t *testing.T) {
 		{"readmark", []string{"-D", "-conf", "none"}, nil},
 		{"register", []string{"-D", "-conf", "none"}, nil},
 		{"friend", []string{"-D"}, nil},
+		{"gem", []string{"-D"}, nil},
 	}
 
 	binDir := t.TempDir()

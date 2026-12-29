@@ -112,6 +112,8 @@ func (UTF8) EncodeContent(b []byte) []byte {
 }
 
 func (UTF8) EncodeText(s string, n int) []byte { return Fit(Encode(s, bytesOf), n) }
+func (UTF8) Show(b []byte) string              { return Visible(EscapeUTF8(b)) }
+func (UTF8) IsText(b []byte) bool              { return utf8.Valid(b) }
 
 func bytesOf(s string) []byte { return []byte(s) }
 

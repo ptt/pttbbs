@@ -4,10 +4,35 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 
 	"bof/service/gem/storage"
 )
+
+// ErrNoLegacyFiles is returned by NoLegacyFiles for legacy import/export operations.
+var ErrNoLegacyFiles = errors.New("no legacy files backend configured")
+
+// NoLegacyFiles is a LegacyFiles for standalone sites without legacy gem files.
+type NoLegacyFiles struct{}
+
+func (NoLegacyFiles) Import(*storage.Store, string, ImportOptions) (fmt.Stringer, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) ImportDigest(*storage.Store, string, ImportOptions) (DigestStats, error) {
+	return DigestStats{}, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) Export(*storage.Store, string, string) (fmt.Stringer, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) RenderRecords([]storage.Entry) []byte { return nil }
+func (NoLegacyFiles) Index(*storage.Store, string) ([]byte, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) ResolveLinks(*storage.Store, []string, func(string, string) bool, func(string, ...any)) (storage.ResolveStats, error) {
+	return storage.ResolveStats{}, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) LinkPaths(string, []string, string) []string { return nil }
 
 // LegacyFiles are the gem areas as files, as the site had them before
 // gem.svc: it knows where they are, their records and their encoding.

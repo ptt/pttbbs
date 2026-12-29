@@ -9,7 +9,10 @@ import (
 	"bof/siteapi"
 )
 
-var _ siteapi.Codec = UTF8{}
+var (
+	_ siteapi.Codec      = UTF8{}
+	_ siteapi.LegacyText = UTF8{}
+)
 
 func TestEscape(t *testing.T) {
 	for in, want := range map[string]string{"": "", "abc": "abc", "\u4e2d": "\u4e2d", "a\xffb": "a?b", "\xe4\xb8": "??"} {
