@@ -3,20 +3,24 @@
 
 package daemon
 
-// WATCH keeps a connection open and pushes auth invalidation events whenever
+// WATCH keeps a connection open and pushes INVALIDATE messages whenever
 // an account's password, permissions, role, 2FA, or sessions change, so web
 // gateways can drop their auth cache immediately even for mbbsd changes.
 
 import (
-	"fmt"
 	"net"
 	"time"
+
+	"bof/lib/svcmsg"
 )
 
 const watchBufSize = 256
 
 func (s *Server) notifyAuthChanged(id uint32, reason string) {
-	msg := fmt.Sprintf("INVALIDATE %d %s\n", id, reason)
+	var m svcmsg.Msg
+	m.AddInt("person_id", int64(id))
+	m.Add("reason", reason)
+	msg := svcmsg.Encode("INVALIDATE", m)
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
 	for ch := range s.watchers {
@@ -31,11 +35,10 @@ func (s *Server) notifyAuthChanged(id uint32, reason string) {
 }
 
 func (s *Server) handleWatch(conn net.Conn) {
-	_ = conn.SetDeadline(time.Time{})
-	ch := make(chan string, watchBufSize)
+	ch := make(chan []byte, watchBufSize)
 	s.watchMu.Lock()
 	if s.watchers == nil {
-		s.watchers = map[chan string]struct{}{}
+		s.watchers = map[chan []byte]struct{}{}
 	}
 	s.watchers[ch] = struct{}{}
 	s.watchMu.Unlock()
@@ -46,7 +49,7 @@ func (s *Server) handleWatch(conn net.Conn) {
 	}()
 
 	// Acknowledge so clients know the stream is active.
-	if _, err := conn.Write([]byte("OK 0\n")); err != nil {
+	if _, err := conn.Write(svcmsg.Encode("OK", nil)); err != nil {
 		return
 	}
 	for {
@@ -58,7 +61,7 @@ func (s *Server) handleWatch(conn net.Conn) {
 				return
 			}
 			_ = conn.SetWriteDeadline(time.Now().Add(ioTimeout))
-			if _, err := conn.Write([]byte(msg)); err != nil {
+			if _, err := conn.Write(msg); err != nil {
 				return
 			}
 		}

@@ -4,12 +4,7 @@
 package daemon
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"log"
 	"slices"
 	"strconv"
@@ -17,43 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"bof/lib/flags"
+	"bof/lib/svcmsg"
+	"bof/service/person/protocol"
 	"bof/service/person/store"
 )
 
-// Money (BBS-only), by person ID:
-//
-//	MONEY <id>\n                        -> OK <n>\n + the balance
-//	ADD_MONEY <id> <delta> <clamp> <request_id> <n>\n + reason
-//	                                         -> OK <n>\n + "<before> <after>"
-//	SET_MONEY <id> <balance> <request_id> <n>\n + reason
-//	                                         -> OK <n>\n + "<before> <after>"
-//	ADJUST <id> <request_id> <n>\n + adjustment (JSON) NUL reason
-//	                                         -> OK <n>\n + the counters (JSON):
-//	                                            money, moderation and activity
-//	                                            changed at once (store.Adjustment)
-//	COUNTERS <id>\n                     -> OK <n>\n + the counters (JSON)
-//	PERMS <id> <set> <clear> <request_id> <n>\n + reason
-//	                                         -> OK <n>\n + "<before> <after>":
-//	                                            userlevel bits set and cleared
-//	                                            at once
-//	SET_ROLE <id> <set> <clear>\n       -> OK <n>\n + "<before> <after>":
-//	                                            role bits set and cleared
-//	TRANSFER <from> <debit> <credit> <request_id> <n>\n + "<to> ..." NUL reason
-//	                                         -> OK <n>\n + "<before> <after>" of
-//	                                            from, then of each of to: one
-//	                                            write (red envelopes)
-//	RESTORE <id> <n>\n + userec_t      -> OK 0\n: the account as a backup
-//	                                            of its record has it, but the
-//	                                            password and 2FA, in one write
-//	SET_2FA, VERIFY_2FA                      -> see totp.go
-//	SET_REGISTRATION <id> <n>\n + change (JSON) NUL reason
-//	                                         -> OK <n>\n + "<before> <after>":
-//	                                            the registration and userlevel
-//	                                            changed at once
-//	                                            (store.RegistrationChange)
-//	SET_SETTINGS <id> <n>\n + change (JSON) -> OK 0\n: the settings and
-//	                                            extra changed at once
-//	                                            (store.SettingsChange)
+// Money (BBS-only), and the other changes of an account, by person ID.
 //
 // A debit larger than the balance takes it to 0 with clamp 1, else changes
 // nothing (bbs_insufficient_money). A request_id seen in the last 10
@@ -75,7 +40,7 @@ type requests struct {
 
 type requestReply struct {
 	at    time.Time
-	reply string
+	reply svcmsg.Msg
 	err   error
 	done  chan struct{} // closed when reply and err are set
 }
@@ -106,7 +71,7 @@ func (q *requests) begin(key string, now time.Time) (*requestReply, bool) {
 
 // end answers r; only answers that will not change are kept, not failures
 // of the system, which may work if asked again.
-func (q *requests) end(key string, r *requestReply, reply string, err error, keep bool) {
+func (q *requests) end(key string, r *requestReply, reply svcmsg.Msg, err error, keep bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	r.reply, r.err = reply, err
@@ -116,9 +81,9 @@ func (q *requests) end(key string, r *requestReply, reply string, err error, kee
 	}
 }
 
-// once runs fn for request reqID of cmd at most once (see requests) and
-// replies its answer; keep tells which answers are kept.
-func (s *Server) once(w io.Writer, cmd, reqID string, keep func(error) bool, fn func() (string, error)) {
+// once runs fn for request reqID of cmd at most once (see requests) and gives
+// its answer; keep tells which errors are kept.
+func (s *Server) once(cmd, reqID string, keep func(error) bool, fn func() (svcmsg.Msg, error)) (svcmsg.Msg, error) {
 	key := cmd + " " + reqID
 	r, first := s.requests.begin(key, time.Now())
 	if first {
@@ -128,15 +93,10 @@ func (s *Server) once(w io.Writer, cmd, reqID string, keep func(error) bool, fn 
 		select {
 		case <-r.done:
 		case <-time.After(ioTimeout):
-			replyErr(w, reason(errBusy))
-			return
+			return nil, errBusy
 		}
 	}
-	if r.err != nil {
-		replyErr(w, reason(r.err))
-		return
-	}
-	reply(w, []byte(r.reply))
+	return r.reply, r.err
 }
 
 var errBusy = errors.New("bbs_person_busy")
@@ -253,20 +213,15 @@ func (s *Server) Transfer(from uint32, debit int64, to []uint32, credit int64, w
 	return before, after, nil
 }
 
-// Restore puts back account id as rec (a backup of its record,
-// in the storage encoding) has it, but its password and 2FA, in one write;
-// then its record gets them.
-func (s *Server) Restore(id uint32, rec []byte) error {
-	if len(rec) != s.recSize {
-		return errBadRequest
-	}
+// Restore puts back account id as b, from a backup, has it, but its password
+// and 2FA, in one write; then its record gets them.
+func (s *Server) Restore(id uint32, b *store.Account) error {
 	defer s.lockAccts(id)()
 	f, err := s.accountRec(id)
 	if err != nil {
 		return err
 	}
-	b := s.parse(rec)
-	if !strings.EqualFold(b.UserID, f.UserID) {
+	if !strings.EqualFold(b.Name, f.UserID) {
 		return errNotSame
 	}
 	// BBS: a backup without an email (old "x"), or with one this account
@@ -330,7 +285,7 @@ func (s *Server) record(id uint32) ([]byte, Fields, error) {
 	if f.UserID == "" || f.PersonID != id {
 		return nil, f, store.ErrNotFound
 	}
-	return rec, f, nil
+	return rec, f, s.store.Texts(id, &f.Registration, &f.Settings)
 }
 
 // Counters returns the money, moderation and activity of account id.
@@ -430,7 +385,7 @@ func (s *Server) ChangeRegistration(id uint32, c *store.RegistrationChange, why 
 	if before != after {
 		s.notifyAuthChanged(id, "registration")
 	}
-	if c.Set&store.PermAccepted != 0 {
+	if c.Set&flags.PersonAcceptedApplication != 0 {
 		if err := s.store.DropRegForm(id, 0); err != nil {
 			log.Printf("[person.svc] form of #%d: %v", id, err)
 		}
@@ -463,258 +418,102 @@ func (s *Server) projectMoney(id uint32, balance int64) {
 	}
 }
 
-// handleMoney serves the money commands; false if f is not one.
-func (s *Server) handleMoney(f []string, r *bufio.Reader, w io.Writer) bool {
-	bad := func() { replyErr(w, "bad_request") }
-	var id uint32
-	var ok bool
-	switch f[0] {
-	case "MONEY":
-		if len(f) != 2 {
-			bad()
-			return true
-		}
-		if id, ok = parseU32(f[1]); !ok || id == 0 {
-			bad()
-			return true
-		}
-		m, err := s.Money(id)
-		if err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, []byte(strconv.FormatInt(m, 10)))
-	case "ADD_MONEY", "SET_MONEY":
-		n := 6
-		if f[0] == "SET_MONEY" {
-			n = 5
-		}
-		if len(f) != n {
-			bad()
-			return true
-		}
-		id, ok = parseU32(f[1])
-		amount, err := strconv.ParseInt(f[2], 10, 64)
-		why, ok2 := readPayload(r, f[n-1])
-		if !ok || id == 0 || err != nil || !ok2 {
-			bad()
-			return true
-		}
-		s.once(w, f[0], f[n-2], insufficient, func() (string, error) {
-			var before, after int64
-			var err error
-			if f[0] == "SET_MONEY" {
-				before, after, err = s.SetMoney(id, amount, string(why))
-			} else {
-				before, after, err = s.AddMoney(id, amount, f[3] == "1")
+func init() {
+	register(map[string]command{
+		protocol.CmdMoney: ofID(func(s *Server, id uint32) (svcmsg.Msg, error) {
+			n, err := s.Money(id)
+			return number("money", n), err
+		}),
+		// With a reason, for whoever reads the messages: it is not kept.
+		protocol.CmdAddMoney: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, delta, clamp := r.ID("id"), r.Int("money"), r.Bool("clamp")
+			return checked(r, func() (svcmsg.Msg, error) {
+				return s.once(r.cmd, r.Raw("request_id"), insufficient, func() (svcmsg.Msg, error) {
+					before, after, err := s.AddMoney(id, delta, clamp)
+					return change(before, after), err
+				})
+			})
+		}},
+		protocol.CmdSetMoney: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, balance := r.ID("id"), r.Int("money")
+			return checked(r, func() (svcmsg.Msg, error) {
+				return s.once(r.cmd, r.Raw("request_id"), insufficient, func() (svcmsg.Msg, error) {
+					before, after, err := s.SetMoney(id, balance, r.Raw("reason"))
+					return change(before, after), err
+				})
+			})
+		}},
+		// From "id" to each "to". The reply has a "before" and an "after" of
+		// id, then of each of to: one write (red envelopes).
+		protocol.CmdTransfer: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			from, debit, credit := r.ID("id"), r.Int("debit"), r.Int("credit")
+			if debit < 0 || credit < 0 {
+				r.Bad("debit")
 			}
-			return fmt.Sprintf("%d %d", before, after), err
-		})
-	case "COUNTERS":
-		if len(f) != 2 {
-			bad()
-			return true
-		}
-		if id, ok = parseU32(f[1]); !ok || id == 0 {
-			bad()
-			return true
-		}
-		c, err := s.Counters(id)
-		if err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		v, _ := json.Marshal(c)
-		reply(w, v)
-	case "ADJUST":
-		if len(f) != 4 {
-			bad()
-			return true
-		}
-		id, ok = parseU32(f[1])
-		payload, ok2 := readPayload(r, f[3])
-		if !ok || !ok2 || id == 0 {
-			bad()
-			return true
-		}
-		// The reason after the NUL is for a ledger elsewhere, not kept here.
-		js, _, _ := bytes.Cut(payload, []byte{0})
-		var a store.Adjustment
-		if err := json.Unmarshal(js, &a); err != nil {
-			bad()
-			return true
-		}
-		s.once(w, f[0], f[2], insufficient, func() (string, error) {
-			c, err := s.Adjust(id, &a)
-			if err != nil {
-				return "", err
+			var to []uint32
+			for _, v := range r.Texts("to") {
+				id, err := strconv.ParseUint(v, 10, 32)
+				if err != nil || id == 0 {
+					r.Bad("to")
+				}
+				to = append(to, uint32(id))
 			}
-			out, _ := json.Marshal(c)
-			return string(out), nil
-		})
-	case "PERMS":
-		if len(f) != 6 {
-			bad()
-			return true
-		}
-		id, ok = parseU32(f[1])
-		set, ok2 := parseU32(f[2])
-		clr, ok3 := parseU32(f[3])
-		why, ok4 := readPayload(r, f[5])
-		if !ok || !ok2 || !ok3 || !ok4 || id == 0 {
-			bad()
-			return true
-		}
-		s.once(w, f[0], f[4], func(error) bool { return false }, func() (string, error) {
-			before, after, err := s.ChangeUserlevel(id, set, clr, string(why))
-			return fmt.Sprintf("%d %d", before, after), err
-		})
-	case "SET_REGISTRATION":
-		if len(f) != 3 {
-			bad()
-			return true
-		}
-		id, ok = parseU32(f[1])
-		payload, ok2 := readPayload(r, f[2])
-		if !ok || !ok2 || id == 0 {
-			bad()
-			return true
-		}
-		js, why, _ := bytes.Cut(payload, []byte{0})
-		var c store.RegistrationChange
-		if err := json.Unmarshal(js, &c); err != nil {
-			bad()
-			return true
-		}
-		before, after, err := s.ChangeRegistration(id, &c, string(why))
-		if err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, []byte(fmt.Sprintf("%d %d", before, after)))
-	case "SET_SETTINGS":
-		if len(f) != 3 {
-			bad()
-			return true
-		}
-		id, ok = parseU32(f[1])
-		js, ok2 := readPayload(r, f[2])
-		var c store.SettingsChange
-		if !ok || !ok2 || id == 0 || json.Unmarshal(js, &c) != nil {
-			bad()
-			return true
-		}
-		if err := s.ChangeSettings(id, &c); err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, nil)
-	case "TRANSFER":
-		// TRANSFER <from> <debit> <credit> <request_id> <n>\n + "<to> ..." NUL reason
-		if len(f) != 6 {
-			bad()
-			return true
-		}
-		from, ok1 := parseU32(f[1])
-		debit, err1 := strconv.ParseInt(f[2], 10, 64)
-		credit, err2 := strconv.ParseInt(f[3], 10, 64)
-		payload, ok2 := readPayload(r, f[5])
-		list, why, _ := bytes.Cut(payload, []byte{0})
-		var to []uint32
-		for _, w := range strings.Fields(string(list)) {
-			v, ok := parseU32(w)
-			if !ok || v == 0 {
-				ok2 = false
-			}
-			to = append(to, v)
-		}
-		if !ok1 || !ok2 || err1 != nil || err2 != nil || from == 0 || debit < 0 || credit < 0 {
-			bad()
-			return true
-		}
-		s.once(w, f[0], f[4], insufficient, func() (string, error) {
-			before, after, err := s.Transfer(from, debit, to, credit, string(why))
-			var out strings.Builder
-			for i := range before {
-				fmt.Fprintf(&out, "%d %d ", before[i], after[i])
-			}
-			return out.String(), err
-		})
-	case "RESTORE":
-		// RESTORE <id> <n>\n + userec_t (a backup of the record)
-		var rec []byte
-		ok2 := false
-		if len(f) == 3 {
-			id, ok = parseU32(f[1])
-			rec, ok2 = readPayload(r, f[2])
-		}
-		if !ok || !ok2 || id == 0 {
-			bad()
-			return true
-		}
-		if err := s.Restore(id, rec); err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, nil)
-	case "VERIFY_2FA":
-		var code []byte
-		ok2 := false
-		if len(f) == 3 {
-			id, ok = parseU32(f[1])
-			code, ok2 = readPayload(r, f[2])
-		}
-		if !ok || !ok2 || id == 0 {
-			bad()
-			return true
-		}
-		if err := s.Verify2FA(id, code); err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, nil)
-	case "SET_ROLE":
-		var set, clr uint32
-		ok2, ok3 := false, false
-		if len(f) == 4 {
-			id, ok = parseU32(f[1])
-			set, ok2 = parseU32(f[2])
-			clr, ok3 = parseU32(f[3])
-		}
-		if !ok || !ok2 || !ok3 || id == 0 {
-			bad()
-			return true
-		}
-		before, after, err := s.ChangeRole(id, set, clr)
-		if err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, []byte(fmt.Sprintf("%d %d", before, after)))
-	case "SET_2FA":
-		var mode uint32
-		var t *store.TOTP
-		ok2 := true
-		if len(f) == 3 || len(f) == 4 {
-			id, ok = parseU32(f[1])
-			mode, ok2 = parseU32(f[2])
-		}
-		if ok && ok2 && len(f) == 4 {
-			js, okp := readPayload(r, f[3])
-			t = &store.TOTP{}
-			ok2 = okp && json.Unmarshal(js, t) == nil
-		}
-		if !ok || !ok2 || id == 0 || mode > 255 {
-			bad()
-			return true
-		}
-		if err := s.SetTwoFA(id, uint8(mode), t); err != nil {
-			replyErr(w, reason(err))
-			return true
-		}
-		reply(w, nil)
-	default:
-		return false
-	}
-	return true
+			return checked(r, func() (svcmsg.Msg, error) {
+				return s.once(r.cmd, r.Raw("request_id"), insufficient, func() (m svcmsg.Msg, err error) {
+					before, after, err := s.Transfer(from, debit, to, credit, r.Raw("reason"))
+					for i := range before {
+						m = append(m, change(before[i], after[i])...)
+					}
+					return m, err
+				})
+			})
+		}},
+		protocol.CmdCounters: ofID(func(s *Server, id uint32) (svcmsg.Msg, error) { return fields(s.Counters(id)) }),
+		// Money, moderation and activity changed at once (store.Adjustment);
+		// the reply is the counters.
+		protocol.CmdAdjust: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			var a store.Adjustment
+			id := r.ID("id")
+			r.Into(&a)
+			return checked(r, func() (svcmsg.Msg, error) {
+				return s.once(r.cmd, r.Raw("request_id"), insufficient, func() (svcmsg.Msg, error) {
+					return fields(s.Adjust(id, &a))
+				})
+			})
+		}},
+		// The bits (PERM_*) to "set" and "clear" at once.
+		protocol.CmdPerms: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, set, clr := r.ID("id"), r.U32("set"), r.U32("clear")
+			return checked(r, func() (svcmsg.Msg, error) {
+				return s.once(r.cmd, r.Raw("request_id"), func(error) bool { return false }, func() (svcmsg.Msg, error) {
+					before, after, err := s.ChangeUserlevel(id, set, clr, r.Raw("reason"))
+					return change(int64(before), int64(after)), err
+				})
+			})
+		}},
+		protocol.CmdSetRole: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, set, clr := r.ID("id"), r.U32("set"), r.U32("clear")
+			return checked(r, func() (svcmsg.Msg, error) {
+				before, after, err := s.ChangeRole(id, set, clr)
+				return change(int64(before), int64(after)), err
+			})
+		}},
+		// The registration and permissions, changed at once
+		// (store.RegistrationChange); the reply is of the permissions.
+		protocol.CmdSetRegistration: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			var c store.RegistrationChange
+			id := r.ID("id")
+			r.Into(&c)
+			return checked(r, func() (svcmsg.Msg, error) {
+				before, after, err := s.ChangeRegistration(id, &c, r.Raw("reason"))
+				return change(int64(before), int64(after)), err
+			})
+		}},
+		protocol.CmdSetSettings: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			var c store.SettingsChange
+			id := r.ID("id")
+			r.Into(&c)
+			return checked(r, func() (svcmsg.Msg, error) { return nil, s.ChangeSettings(id, &c) })
+		}},
+	})
 }

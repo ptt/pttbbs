@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bof/lib/flags"
 	"bof/service/person/store"
 )
 
@@ -103,33 +104,14 @@ func (s *Server) ImportRegmaild(body []byte) (string, error) {
 	return fmt.Sprintf("emails %d verifications %d existing %d unknown %d bad %d\n", emails, vers, existing, unknown, bad), nil
 }
 
-// verificationLines are "method time key" or, by key, "person deleted time".
-func verificationLines(vs []store.Verification, byKey bool) []byte {
-	var b bytes.Buffer
-	for _, v := range vs {
-		if byKey {
-			d := 0
-			if v.Deleted {
-				d = 1
-			}
-			fmt.Fprintf(&b, "%d %d %d\n", v.Person, d, v.Time)
-		} else {
-			fmt.Fprintf(&b, "%d %d %s\n", v.Method, v.Time, v.Key)
-		}
-	}
-	return b.Bytes()
-}
-
 // NoEmail lists the live accounts without a contact email, as lines "id
 // userid firstlogin".
 func (s *Server) NoEmail() ([]byte, error) {
 	var b bytes.Buffer
-	err := s.accts.Scan(func(id uint32, rec []byte) error {
-		if f := s.parse(rec); f.UserID != "" && f.PersonID == id &&
-			store.NormalizeEmail(string(f.Registration.Email)) == "" {
+	err := s.scan(func(id uint32, f Fields) {
+		if store.NormalizeEmail(string(f.Registration.Email)) == "" {
 			fmt.Fprintf(&b, "%d %s %d\n", id, f.UserID, f.Firstlogin)
 		}
-		return nil
 	})
 	return b.Bytes(), err
 }
@@ -178,7 +160,7 @@ func (s *Server) RestoreEmails(body []byte, dry bool) (string, error) {
 		}
 		rec, err := s.accountRec(id)
 		if err != nil || store.NormalizeEmail(string(rec.Registration.Email)) != "" ||
-			rec.Userlevel&(permAccepted|permNoRegCode) == permNoRegCode {
+			rec.Userlevel&(flags.PersonAcceptedApplication|flags.PersonBBSNeedsApproval) == flags.PersonBBSNeedsApproval {
 			skipped++ // unregistered: its old emails are not trusted either
 			continue
 		}

@@ -8,6 +8,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"bof/lib/svcmsg"
 )
 
 func TestWatchReceivesInvalidate(t *testing.T) {
@@ -23,16 +25,16 @@ func TestWatchReceivesInvalidate(t *testing.T) {
 	}()
 
 	r := bufio.NewReader(c2)
-	line, err := r.ReadString('\n')
-	if err != nil || line != "OK 0\n" {
-		t.Fatalf("ack = %q %v", line, err)
+	head, _, err := svcmsg.Read(r, 100)
+	if err != nil || head != "OK" {
+		t.Fatalf("ack = %q %v", head, err)
 	}
 
 	s.notifyAuthChanged(42, "password")
 	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
-	line, err = r.ReadString('\n')
-	if err != nil || line != "INVALIDATE 42 password\n" {
-		t.Fatalf("event = %q %v", line, err)
+	head, m, err := svcmsg.Read(r, 100)
+	if err != nil || head != "INVALIDATE" || m.Text("person_id") != "42" || m.Text("reason") != "password" {
+		t.Fatalf("event = %q %q %v", head, m, err)
 	}
 
 	close(s.stop)

@@ -6,19 +6,21 @@ package daemon
 // 2FA (Lemmy's totp_2fa_secret; backup codes are BBS-only), kept by
 // person.svc ('z') with its copy in the home of the account (.otpauth):
 //
-//	SET_2FA <id> <mode> [<n>]\n [+ TOTP (JSON)] -> OK 0\n: the mode
-//	        (u_2fa), with a new secret if given; mode 0 drops the secret, or
-//	        keeps the one given as not on yet (Lemmy's GenerateTotpSecret,
-//	        then UpdateTotp turns it on). Ends the logins of the web.
-//	VERIFY_2FA <id> <n>\n + code -> OK 0\n, or incorrect_totp_token:
-//	        a TOTP code, or a backup code (then used up); failures lock
-//	        as those of logins (bbs_account_locked)
+//	SET_2FA id mode [totp_2fa_secret bbs_backup_code...]: the mode (u_2fa),
+//	        with a new secret if given; mode 0 drops the secret, or keeps the
+//	        one given as not on yet (Lemmy's GenerateTotpSecret, then
+//	        UpdateTotp turns it on). Ends the logins of the web.
+//	VERIFY_2FA id code: incorrect_totp_token if it is not a TOTP code, or a
+//	        backup code (then used up); failures lock as those of logins
+//	        (bbs_account_locked)
 
 import (
 	"errors"
 	"log"
 	"strings"
 
+	"bof/lib/svcmsg"
+	"bof/service/person/protocol"
 	"bof/service/person/store"
 )
 
@@ -128,4 +130,27 @@ func (s *Server) Verify2FA(id uint32, code []byte) error {
 	}
 	s.sess.SetFailures(id, store.Failures{})
 	return nil
+}
+
+func init() {
+	register(map[string]command{
+		protocol.CmdSet2FA: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, mode := r.ID("id"), r.U32("mode")
+			if mode > 255 {
+				r.Bad("mode")
+			}
+			var t *store.TOTP
+			if secret, ok := r.Get("totp_2fa_secret"); ok {
+				t = &store.TOTP{Secret: string(secret)}
+				for _, c := range r.Texts("bbs_backup_code") {
+					t.Backup = append(t.Backup, store.BackupCode{Code: c})
+				}
+			}
+			return checked(r, func() (svcmsg.Msg, error) { return nil, s.SetTwoFA(id, uint8(mode), t) })
+		}},
+		protocol.CmdVerify2FA: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id := r.ID("id")
+			return checked(r, func() (svcmsg.Msg, error) { return nil, s.Verify2FA(id, []byte(r.Raw("code"))) })
+		}},
+	})
 }

@@ -4,27 +4,22 @@
 package daemon
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
-	"io"
-	"log"
 	"strings"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/service/person/protocol"
 	"bof/service/person/store"
 )
 
 // Logins of telnet (logind and mbbsd), sharing the failures and the lock
 // of an account with the web, but no JWT; the caller logs the attempts:
 //
-//	CHECK_LOGIN <n>\n + userid NUL password NUL ip
-//	                      -> OK <n>\n + "ok <id>", or "2fa <nonce>"
-//	                         when a 2FA code is to be asked
-//	CHECK_TOTP <nonce> <n>\n + code
-//	                      -> OK <n>\n + "ok <id>"
+//	CHECK_LOGIN name password ip -> person_id, or a nonce when a 2FA
+//	                                code is to be asked
+//	CHECK_TOTP nonce code        -> person_id
 //
 // Errors: incorrect_login, incorrect_totp_token, bbs_account_locked, and
 // not_logged_in for a nonce unknown or expired. Telnet keeps U_2FA_NEWIP
@@ -118,55 +113,21 @@ func (s *Server) CheckTOTP(nonce, code string) (uint32, error) {
 	return c.id, nil
 }
 
-// handleTelnet serves CHECK_LOGIN and CHECK_TOTP; false if f is not one.
-func (s *Server) handleTelnet(f []string, r *bufio.Reader, w io.Writer) bool {
-	switch f[0] {
-	case "CHECK_LOGIN":
-		if len(f) != 2 {
-			replyErr(w, "bad_request")
-			return true
-		}
-		b, ok := readPayload(r, f[1])
-		parts := bytes.Split(b, []byte{0})
-		if !ok || len(parts) != 3 || len(parts[0]) == 0 || bytes.ContainsAny(parts[0], " \t\r\n") {
-			clear(b)
-			replyErr(w, "bad_request")
-			return true
-		}
-		userid, password, ip := string(parts[0]), string(parts[1]), string(parts[2])
-		clear(b)
-		id, nonce, err := s.CheckLogin(userid, password, ip)
-		if err != nil {
-			replyErr(w, loginReason(err))
-			return true
-		}
-		if nonce != "" {
-			reply(w, []byte("2fa "+nonce))
-			return true
-		}
-		reply(w, []byte(fmt.Sprintf("ok %d", id)))
-	case "CHECK_TOTP":
-		if len(f) != 3 {
-			replyErr(w, "bad_request")
-			return true
-		}
-		code, ok := readPayload(r, f[2])
-		if !ok {
-			replyErr(w, "bad_request")
-			return true
-		}
-		id, err := s.CheckTOTP(f[1], strings.TrimSpace(string(code)))
-		clear(code)
-		if err != nil {
-			replyErr(w, loginReason(err))
-			return true
-		}
-		reply(w, []byte(fmt.Sprintf("ok %d", id)))
-	default:
-		return false
-	}
-	if s.Verbose {
-		log.Printf("[person.svc] %s", f[0])
-	}
-	return true
+func init() {
+	register(map[string]command{
+		protocol.CmdCheckLogin: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			name := r.Word("name")
+			return checked(r, func() (svcmsg.Msg, error) {
+				id, nonce, err := s.CheckLogin(name, r.Raw("password"), r.Raw("ip"))
+				if nonce != "" {
+					return one("nonce", nonce), err
+				}
+				return number("person_id", int64(id)), err
+			})
+		}},
+		protocol.CmdCheckTOTP: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, err := s.CheckTOTP(r.Raw("nonce"), strings.TrimSpace(r.Raw("code")))
+			return number("person_id", int64(id)), err
+		}},
+	})
 }

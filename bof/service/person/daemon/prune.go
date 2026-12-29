@@ -11,13 +11,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
-)
 
-const (
-	permAccepted   = 000000000020
-	permXempt      = 000000000400
-	permSysop      = 000000040000
-	permViolateLaw = 000000400000
+	"bof/lib/flags"
 )
 
 // Prune tells the accounts Import leaves out.
@@ -36,7 +31,7 @@ type Prune struct {
 // law-breaking and waiting ones stay.
 func (p *Prune) Drop(f Fields, ever bool) string {
 	name := strings.ToLower(f.UserID)
-	if f.Userlevel&(permXempt|permSysop|permViolateLaw) != 0 || Reserved(f.Registration.Justify) ||
+	if f.Userlevel&(flags.PersonBBSNeverExpires|flags.PersonAdmin|flags.PersonSilenced) != 0 || Reserved(f.Registration.Justify) ||
 		name == "guest" || name == "sysop" || p.Pending[name] {
 		return ""
 	}

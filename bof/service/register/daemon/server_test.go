@@ -4,15 +4,17 @@
 package daemon
 
 import (
-	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 )
 
 type sent struct{ purpose, email, code string }
@@ -113,37 +115,76 @@ func TestLimits(t *testing.T) {
 }
 
 func TestProtocol(t *testing.T) {
-	s, out, _ := testServer()
+	s, out, now := testServer()
 	sock := filepath.Join(t.TempDir(), "r.sock")
 	if err := s.Listen(sock); err != nil {
 		t.Fatal(err)
 	}
 	go s.Serve()
 	defer s.Stop()
-	call := func(req string) string {
-		c, err := net.Dial("unix", sock)
-		if err != nil {
-			t.Fatal(err)
+	call := func(cmd string, kv ...string) string {
+		var m svcmsg.Msg
+		for i := 0; i < len(kv); i += 2 {
+			m.Add(kv[i], kv[i+1])
 		}
-		defer c.Close()
-		io.WriteString(c, req)
-		b, _ := io.ReadAll(bufio.NewReader(c))
-		return string(b)
+		out, err := svcrpc.Call(sock, 5*time.Second, cmd, m)
+		if err != nil {
+			return "ERR " + err.Error()
+		}
+		var b strings.Builder
+		for _, f := range out {
+			fmt.Fprintf(&b, "%s=%s ", f.Key, f.Value)
+		}
+		return strings.TrimSpace(b.String())
 	}
-	r := call("EMAIL_SEND register 0 1.2.3.4 13\na@example.com")
-	if !strings.HasPrefix(r, "OK 32\n") {
-		t.Fatalf("send %q", r)
-	}
-	id := r[len("OK 32\n"):]
-	if r := call("EMAIL_CHECK " + id + " 2\nxx"); r != "ERR bbs_wrong_code\n" {
-		t.Fatalf("wrong %q", r)
+	id, ok := strings.CutPrefix(call("EMAIL_SEND", "purpose", "register", "person_id", "0", "ip", "1.2.3.4", "email", "a@example.com"), "ticket=")
+	if !ok || len(id) != 32 {
+		t.Fatalf("send %q", id)
 	}
 	code := (*out)[0].code
-	if r := call("EMAIL_CHECK " + id + " 13\n" + code); r != "OK 24\nregister 0 a@example.com" {
-		t.Fatalf("check %q", r)
+	for _, c := range []struct {
+		want string
+		req  []string
+	}{
+		{"sends=2", []string{"EMAIL_RESEND", "ticket", id}},
+		{"ERR bbs_wrong_code", []string{"EMAIL_CHECK", "ticket", id, "code", "xx"}},
+		{"purpose=register person_id=0 email=a@example.com", []string{"EMAIL_CHECK", "ticket", id, "code", code}},
+		{"ERR bbs_code_expired", []string{"EMAIL_CHECK", "ticket", id, "code", code}},
+		{"contact=1 auto_approve=0", []string{"EMAIL_POLICY", "email", "a@example.com"}},
+		{"ERR bad_request", []string{"EMAIL_POLICY", "email", "x"}},
+		{"ERR bad_request: person_id", []string{"EMAIL_SEND", "purpose", "register", "email", "a@example.com"}},
+		{"ERR bad_request: person_id", []string{"SMS_STATUS", "person_id", "4294967296"}},
+		{"ERR bbs_sms_disabled", []string{"SMS_STATUS", "person_id", "1"}},
+		{"ERR bad_request", []string{"FORGOT_ID", "email", "a@example.com"}}, // no person.svc
+		{"ERR unknown_command", []string{"NOPE"}},
+	} {
+		if r := call(c.req[0], c.req[1:]...); r != c.want {
+			t.Errorf("%q: %q, want %q", c.req, r, c.want)
+		}
 	}
-	if r := call("NOPE\n"); r != "ERR bad_request\n" {
-		t.Fatalf("bad %q", r)
+	if st, err := svcrpc.Status(sock); err != nil || !strings.Contains(st, "\nchecked_register 1\n") {
+		t.Errorf("status %q %v", st, err)
+	}
+	s.Accounts = func(string) ([]Account, error) { return nil, errors.New("dial x: down") }
+	s.Delay = func() {}
+	if r := call("RECOVER_SEND", "person_name", "abc", "email", "a@example.com"); r != "ERR bbs_register_unavailable" {
+		t.Errorf("recover without person.svc: %q", r)
+	}
+	s.SMS.Insert = func(phone, ip, code string) (string, error) { return "s1", nil }
+	s.SMS.Used = func(string) (bool, error) { return false, nil }
+	s.SMS.Dir, s.SMS.CodeTTL, s.SMS.Cooldown = t.TempDir(), time.Hour, 100*time.Hour
+	if r := call("SMS_SEND", "person_id", "7", "phone", "0912345678"); r != "session=s1" {
+		t.Errorf("SMS_SEND: %q", r)
+	}
+	if r := call("SMS_STATUS", "person_id", "7"); r != "state=pending session=s1" {
+		t.Errorf("SMS_STATUS: %q", r)
+	}
+	*now = now.Add(50 * time.Hour)
+	if r := call("SMS_STATUS", "person_id", "7"); r != "state=expired days=2" {
+		t.Errorf("SMS_STATUS later: %q", r)
+	}
+	if r := call("SMS_STATUS", "person_id", "8"); r != "state=none" {
+		t.Errorf("SMS_STATUS of another: %q", r)
 	}
 }
 
@@ -162,10 +203,13 @@ func TestMailerSend(t *testing.T) {
 		io.WriteString(c, "OK\n")
 		c.Close()
 	}()
-	home := t.TempDir()
-	os.MkdirAll(filepath.Join(home, "etc", "reg"), 0755)
-	os.WriteFile(filepath.Join(home, "etc", "reg", "verification"), []byte("body\n"), 0644)
-	if err := MailerSVC(home, sock, "PTT")(Mail{Purpose: "register", Email: "a@example.com", Code: "v6abc"}); err != nil {
+	text := func(purpose string) []byte {
+		if purpose != "register" {
+			return nil
+		}
+		return []byte("body\n")
+	}
+	if err := MailerSVC(text, sock, "PTT")(Mail{Purpose: "register", Email: "a@example.com", Code: "v6abc"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "SEND\nRcpt: a@example.com\nFrom: non-exist\nSubject:  PTT - [ v6abc ]\nLength: 5\n\nbody\n"

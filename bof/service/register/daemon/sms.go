@@ -10,9 +10,10 @@ package daemon
 // SMSCooldown, a code is good for SMSCodeTTL. The state of each person is a
 // file in db/register.db/sms/, as it must last days. BBS-only.
 //
-//	SMS_STATUS <person>                 -> none | pending <session> | expired <days>
-//	SMS_SEND <person> <ip> <n>\n<phone> -> <session>
-//	SMS_CHECK <person> <n>\n<code>      -> <phone (E.164)>
+//	SMS_STATUS  person_id          -> state (none, pending or expired), and
+//	                                  session if pending, days if expired
+//	SMS_SEND    person_id ip phone -> session
+//	SMS_CHECK   person_id code     -> phone (E.164)
 
 import (
 	"crypto/rand"

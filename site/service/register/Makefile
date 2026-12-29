@@ -17,6 +17,7 @@ register.ctl:
 
 test:
 	$(GO_ENV) go test ./...
+	cd $(ABS_SRCROOT)/bof && $(GO_ENV) go test ./service/register/...
 
 install: all
 	install -d $(BBSHOME)/bin/

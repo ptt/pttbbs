@@ -9,41 +9,43 @@ package store
 //	          BBS-only verification: justify, real name, address, career,
 //	          user agreement version; synced
 //
-// An account gets it from .PASSWDS the first time it changes. Accepting or
-// rejecting a registration changes it and the permissions in one write.
+// It is what counts: the record of the BBS ('l') has a copy in its encoding, cut to
+// its fields. Accepting or rejecting a registration changes it and the permissions in one write.
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"unicode/utf8"
+
+	"bof/lib/wire"
 
 	"github.com/cockroachdb/pebble"
 )
 
-// Text is a string as the BBS keeps it (Big5), in JSON as a string with
-// each byte a rune: ASCII stays readable and nothing is lost.
+// Text is a string of an account in UTF-8, here, in JSON and on the wire
+// (svcmsg), with SGR 66 and escapes (bof/lib/svctext) for what the BBS has
+// beyond text. Only the record of the BBS ('l') has it in another encoding.
 type Text []byte
 
-func (t Text) MarshalJSON() ([]byte, error) {
-	r := make([]rune, len(t))
-	for i, b := range t {
-		r[i] = rune(b)
+func (t Text) MarshalWire() []byte { return t }
+
+func (t *Text) UnmarshalWire(b []byte) error {
+	if !utf8.Valid(b) {
+		return wire.ErrField
 	}
-	return json.Marshal(string(r))
+	*t = append(Text{}, b...)
+	return nil
 }
+
+func (t Text) MarshalJSON() ([]byte, error) { return json.Marshal(string(t)) }
 
 func (t *Text) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
 	}
-	out := make([]byte, 0, len(s))
-	for _, r := range s {
-		if r > 0xff {
-			return errors.New("invalid_body_field")
-		}
-		out = append(out, byte(r))
-	}
-	*t = out
+	*t = Text(s)
 	return nil
 }
 
@@ -88,8 +90,83 @@ func (c *RegistrationChange) apply(r *Registration) {
 	}
 }
 
-// Registration returns the registration of person id; with none kept yet,
-// from (as .PASSWDS has it).
+// PutTexts keeps the registration and the settings of a new person id, not
+// synced: its record comes after them.
+func (s *Store) PutTexts(id uint32, r *Registration, st *Settings) error {
+	b := s.db.NewBatch()
+	defer b.Close()
+	putTexts(b, id, r, st)
+	return b.Commit(pebble.NoSync)
+}
+
+func putTexts(b *pebble.Batch, id uint32, r *Registration, st *Settings) {
+	v, _ := json.Marshal(r)
+	b.Set(idKey('r', id), v, nil)
+	v, _ = json.Marshal(st)
+	b.Set(idKey('o', id), v, nil)
+}
+
+// Texts reads the registration and the settings of person id over what its
+// record says (r and st).
+func (s *Store) Texts(id uint32, r *Registration, st *Settings) error {
+	if _, err := getJSON(s.db, idKey('r', id), r); err != nil {
+		return err
+	}
+	_, err := getJSON(s.db, idKey('o', id), st)
+	return err
+}
+
+// TextScan is Texts for many persons, in order of ID.
+type TextScan struct{ r, o *pebble.Iterator }
+
+func (s *Store) TextScan(from uint32) (*TextScan, error) {
+	open := func(k byte) (*pebble.Iterator, error) {
+		it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: idKey(k, from), UpperBound: []byte{k + 1}})
+		if err == nil {
+			it.First()
+		}
+		return it, err
+	}
+	r, err := open('r')
+	if err != nil {
+		return nil, err
+	}
+	o, err := open('o')
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	return &TextScan{r, o}, nil
+}
+
+func (t *TextScan) Texts(id uint32, r *Registration, st *Settings) error {
+	for _, f := range []struct {
+		it *pebble.Iterator
+		k  []byte
+		v  any
+	}{{t.r, idKey('r', id), r}, {t.o, idKey('o', id), st}} {
+		for f.it.Valid() && bytes.Compare(f.it.Key(), f.k) < 0 {
+			f.it.Next()
+		}
+		if f.it.Valid() && bytes.Equal(f.it.Key(), f.k) {
+			if err := json.Unmarshal(f.it.Value(), f.v); err != nil {
+				return fmt.Errorf("%c of #%d: %w", f.k[0], id, err)
+			}
+		}
+		if err := f.it.Error(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *TextScan) Close() {
+	t.r.Close()
+	t.o.Close()
+}
+
+// Registration returns the registration of person id; with none kept,
+// from (of its record).
 func (s *Store) Registration(id uint32, from *Registration) (*Registration, error) {
 	r := Registration{}
 	if from != nil {

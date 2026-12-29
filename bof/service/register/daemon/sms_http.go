@@ -4,14 +4,15 @@
 package daemon
 
 import (
-	"bufio"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"bof/service/person/client"
+	personproto "bof/service/person/protocol"
 )
 
 // SMSInsert gives a code to the site's SMS service, as register_sms.cc
@@ -45,31 +46,6 @@ func SMSInsert(addr, host, uri, secret string) func(phone, ip, code string) (str
 	}
 }
 
-// personCall sends a command to person.svc and returns the reply payload.
-func personCall(socket, hdr, payload string) (string, error) {
-	conn, err := net.DialTimeout("unix", socket, 2*time.Second)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := io.WriteString(conn, hdr+payload); err != nil {
-		return "", err
-	}
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return "", err
-	}
-	var n int
-	if _, err := fmt.Sscanf(line, "OK %d", &n); err != nil {
-		return "", fmt.Errorf("person.svc: %s", strings.TrimSpace(line))
-	}
-	b := make([]byte, n)
-	_, err = io.ReadFull(r, b)
-	return string(b), err
-}
-
 // methodSMS is the verification method of a phone (VMETHOD_SMS).
 const methodSMS = 2
 
@@ -77,15 +53,14 @@ const methodSMS = 2
 // even a deleted one, verified phone.
 func PersonPhoneUsed(socket string) func(phone string) (bool, error) {
 	return func(phone string) (bool, error) {
-		out, err := personCall(socket, fmt.Sprintf("VERIFIED_BY %d %d\n", methodSMS, len(phone)), phone)
-		return strings.TrimSpace(out) != "", err
+		m, err := client.New(socket).Call(personproto.CmdVerifiedBy, client.Fields("method", methodSMS, "key", phone))
+		return len(m) > 0, err
 	}
 }
 
 // PersonRecordPhone records (person.svc VERIFY_SET) that person verified phone.
 func PersonRecordPhone(socket string) func(person uint32, phone string) error {
 	return func(person uint32, phone string) error {
-		_, err := personCall(socket, fmt.Sprintf("VERIFY_SET %d %d 0 %d\n", person, methodSMS, len(phone)), phone)
-		return err
+		return client.New(socket).SetVerification(int64(person), methodSMS, phone)
 	}
 }

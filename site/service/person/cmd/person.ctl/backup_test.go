@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"bof-site/service/person/legacyslots"
+	"bof/lib/svcmsg"
 	"bof/service/person/store"
 )
 
@@ -30,13 +30,12 @@ func fakeBackupServer(t *testing.T, st *store.Store, sock string) {
 			if err != nil {
 				return
 			}
-			line, _ := bufio.NewReader(conn).ReadString('\n')
-			f := strings.Fields(line)
-			dest := filepath.Join(st.BackupDir(), f[len(f)-1])
+			_, m, _ := svcmsg.Read(bufio.NewReader(conn), 1000)
+			dest := filepath.Join(st.BackupDir(), m.Text("name"))
 			if err := st.Checkpoint(dest); err != nil {
-				fmt.Fprintf(conn, "ERR couldnt_backup\n")
+				conn.Write(svcmsg.Encode("ERR", svcmsg.Msg{{Key: "error", Value: []byte("couldnt_backup")}}))
 			} else {
-				fmt.Fprintf(conn, "OK %d\n%s", len(dest), dest)
+				conn.Write(svcmsg.Encode("OK", svcmsg.Msg{{Key: "path", Value: []byte(dest)}}))
 			}
 			conn.Close()
 		}
@@ -84,7 +83,7 @@ func TestDailyBackup(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(copies[1], "sessions")); err == nil {
 		t.Error("sessions backed up")
 	}
-	rep, err := store.VerifyBackup(copies[1])
+	rep, err := store.VerifyBackup(copies[1], readSlots)
 	if err != nil || !rep.OK() || rep.Accounts != 1 || rep.Slots != 1 {
 		t.Fatalf("copy: %+v %v", rep, err)
 	}

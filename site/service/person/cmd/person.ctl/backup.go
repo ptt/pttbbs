@@ -14,14 +14,15 @@ import (
 	"time"
 
 	"bof-site/service/person/legacyslots"
-	"bof/service/person/store"
 	"bof/lib/svcctl"
+	"bof/service/person/protocol"
+	"bof/service/person/store"
 )
 
 // backup takes a checkpoint of core/ by BACKUP and adds the table of
 // legacy slots (frozen, outside core/) to it.
 func (c ctlClient) backup(bbsHome, name string) (string, error) {
-	out, err := c.call("BACKUP "+name+"\n", 10*time.Minute)
+	out, err := c.call("path", protocol.CmdBackup, 10*time.Minute, "name", name)
 	if err != nil {
 		return "", err
 	}
@@ -71,9 +72,17 @@ func copyLegacySlots(src, dst string) error {
 	return nil
 }
 
+func readSlots(path string) (store.SlotTable, error) {
+	t, err := legacyslots.LoadIfAny(path)
+	if t == nil {
+		return nil, err
+	}
+	return t, err
+}
+
 // verifyBackup checks a backup read only, without person.svc.
 func verifyBackup(dir string) (bool, error) {
-	rep, err := store.VerifyBackup(dir)
+	rep, err := store.VerifyBackup(dir, readSlots)
 	if err != nil {
 		return false, err
 	}

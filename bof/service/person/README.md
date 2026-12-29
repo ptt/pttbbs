@@ -75,7 +75,7 @@ account. Each change is made to it (synced) and to the person SHM.
 ## The person SHM
 
 While it keeps the accounts, person.svc also writes a read-only SHM of
-them (`PERSON_SHM_NAME`, `include/person_shm.h`) for everyone else: each
+them (`PERSON_SHM_NAME`, `bof/include/person_shm.h`) for everyone else: each
 live account's person ID, userid (Lemmy's name, up to 20 characters),
 published, permissions and role: what Lemmy shows of every author.
 They are found by userid or person ID (`person_shm_find_name()`,
@@ -101,10 +101,10 @@ with `huge=advise` or `within_size`; `MAP_ALIGNED_SUPER` on FreeBSD).
 The BBS reaches person.svc through bof (`bof_bbs_register()`,
 `bof_bbs_adjust()`, `bof_bbs_set_password()`, `bof_bbs_rename_account()`,
 `bof_bbs_set_perms()` and the like), whose person.svc backend
-(`bof/person/`) sends these requests. Money (`deumoney()`), purging
+(`bof/backend/person.c`) sends these requests. Money (`deumoney()`), purging
 (`purge_user_account()`) and logins call it from libcmbbs.
 
-- Registering (`setupnewuser()`): `REGISTER` with the new `userec_t`;
+- Registering (`setupnewuser()`): `REGISTER` with the new account;
   person.svc gives a person ID and keeps the record, while the person SHM
   has room (`shm-capacity`, see below). Without an answer, nobody can
   register. Accounts never expire, and a userid once had, even by a
@@ -114,8 +114,8 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   1/I/i/L/l, 5/S/s, 2/Z/z in any case: `bbs_name_ambiguous`, also
   refused by `REGISTER` and `RENAME`), which regmaild checked against the
   accounts of the moment only. A sysop renaming an account may allow a
-  look-alike (`RENAME ... lookalike`) and give the old userid up for
-  others (`RENAME ... release`: kept in its history, marked released).
+  look-alike (`lookalike` of `RENAME`) and give the old userid up for
+  others (`release`: kept in its history, marked released).
 - Verifications (what regmaild kept as verifydb): the key each account
   verified by each method (an email, a phone by SMS), by person ID
   (`VERIFY_SET`, `VERIFICATIONS`, `VERIFIED_BY`); mbbsd's sysop views,
@@ -185,7 +185,10 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   BBS-only justify, real name, address, career and user agreement
   version (`'r'`, `SET_REGISTRATION`, `bof_bbs_set_registration()`),
   changed with the permissions in one write when a registration is
-  accepted or rejected. Text is kept as the BBS gives it (Big5).
+  accepted or rejected. These texts and the nickname are kept in UTF-8;
+  the `userec_t` of the account (`'l'`) has a Big5 copy, cut to its
+  fields. `person.ctl convert-utf8` converts an older person.db (layout
+  5), offline: a new `core/`, with the old one left as `core.big5/`.
 - So are the personal settings: the nickname (Lemmy's
   `person.display_name`), `show_nsfw` (Lemmy's; the BBS's over 18), flags, login view, signature, comment theme,
   pager and invisibility (`'o'`), and the BBS-only extra: angel, bought
@@ -194,7 +197,7 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   that two sessions do not undo each other.
 - So is the 2FA: its mode (`SET_2FA`, `bof_bbs_set_2fa()`; 0 drops the
   secret) and its TOTP secret and backup codes (`'z'`, `SET_2FA` with a
-  payload, `bof_bbs_enable_2fa()`), with `.otpauth` in the home as its
+  secret, `bof_bbs_enable_2fa()`), with `.otpauth` in the home as its
   copy; codes are checked by person.svc (`VERIFY_2FA`,
   `bof_bbs_verify_2fa()`, and the logins), a backup code used up at once.
   A secret given with mode 0 is kept but not on (Lemmy's
@@ -206,47 +209,87 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
 
 ## Protocol
 
-One request per connection on `$BBSHOME/run/person.svc.sock`; replies are
-`OK <n>` and n bytes, or `ERR <reason>` (Lemmy's error names, e.g.
-`user_already_exists`, `couldnt_find_person`). Accounts are named by
-person ID; a deleted one is `couldnt_find_person`.
+On `$BBSHOME/run/person.svc.sock`, the common protocol of the services
+(`bof/lib/svcrpc`, in C `bof/include/svcmsg.h`), with `PING` and `STATUS`.
+The reply is `OK` with the fields in the table, or `ERR` with `error`
+(Lemmy's error names, e.g. `user_already_exists`, `couldnt_find_person`,
+or `bad_request` for a field missing or not what it should be). Accounts
+are named by person ID; a deleted one is `couldnt_find_person`.
+
+Numbers are decimal, times are Unix seconds, and a bool is 1 or 0; what is
+0 or empty may be left out. A list repeats the fields of its items, each
+beginning with the first one named here. The structs of `store` go by the
+names of their JSON tags (package `wire`); a struct in another has its name
+before those of its fields (`bbs_five_win`, `set_money`).
+
+An account (`store.Account`) is `id`, `name`, `published_at` (firstlogin),
+`bbs_userlevel`, `bbs_role`, `bbs_fhash` and `bbs_bhash` (of the password),
+`bbs_2fa`, the fields of its registration (`email`, `bbs_realname`, ...),
+settings (`display_name`, `show_nsfw`, ...) and extra, and its counters
+(`bbs_money`, `bbs_badpost`, ...). All texts on the wire are UTF-8: account
+texts use SGR 66 for dual-color characters and U+F0000+byte escapes for
+non-Big5 bytes so nothing is lost when converted to and from the Big5
+records of the BBS. Non-UTF-8 account text is refused
+with `invalid_body_field`.
 
 | Request | Reply |
 |---|---|
-| `PERSON <id>` | the person (JSON) |
-| `GET_ACCOUNT <id>` | the userec_t of the account, as stored (`passwd_query()`) |
-| `LIST_ACCOUNTS <from id> <n>` | up to n accounts from that person ID on, in order: each its ID (u32 LE) and userec_t (`passwd_apply()`) |
-| `BY_NAME <name>` | the ID of the account, 0 if none |
-| `ANONYMOUS <n>` + nickname | the ID of the nickname |
-| `LEGACY <name>` | the ID of the old userid |
-| `REGISTER <n> [ip]` + userec_t | the ID; `bbs_registration_limit`, `bbs_too_many_users` |
-| `PURGE <id> <userid>` | the archive (JSON) |
-| `RENAME <id> <from> <to> [lookalike] [release]` | the ID |
-| `SET_PASSWORD <id> <userid> <n>` + `pw_fhash` and `pw_bhash` | the ID |
-| `NAME_HISTORY <name>` | who had it when (JSON) |
-| `MONEY <id>` | the balance |
-| `ADD_MONEY <id> <delta> <clamp> <request_id> <n>` + reason | `<before> <after>`; `bbs_insufficient_money` |
-| `SET_MONEY <id> <balance> <request_id> <n>` + reason | `<before> <after>` |
-| `TRANSFER <from id> <debit> <credit> <request_id> <n>` + `<to> ...` NUL reason | `<before> <after>` of from, then of each of to; `bbs_insufficient_money` |
-| `ADJUST <id> <request_id> <n>` + adjustment (JSON) NUL reason | the counters (JSON); `bbs_insufficient_money` changes nothing |
-| `COUNTERS <id>` | the counters (JSON) |
-| `PERMS <id> <set> <clear> <request_id> <n>` + reason | `<before> <after>` |
-| `SET_ROLE <id> <set> <clear>` | `<before> <after>` |
-| `SET_2FA <id> <mode> [<n>]` [+ TOTP (JSON)] | |
-| `VERIFY_2FA <id> <n>` + code | `incorrect_totp_token` |
-| `RESTORE <id> <n>` + userec_t | the account as the backup has it, but password and 2FA |
-| `SET_SETTINGS <id> <n>` + change (JSON) | |
-| `SET_REGISTRATION <id> <n>` + change (JSON) NUL reason | `<before> <after>` userlevel |
-| `WHO_HAD <name> <time>` | the ID then, 0 if none |
-| `NAME_AVAILABLE <name> [id]` | ok; `user_already_exists`, `bbs_name_ambiguous` |
-| `VERIFY_SET <id> <method> <time> <n>` + key | ok (key "" forgets it) |
-| `VERIFICATIONS <id>` | lines `method time key` |
-| `VERIFIED_BY <method> <n>` + key | lines `person deleted time` |
-| `IMPORT_REGMAILD <n>` + lines `E userid email`, `V userid generation method time key` | counts |
-| `NO_EMAIL` | lines `id userid firstlogin` of the accounts without a contact email |
-| `RESTORE_EMAILS <dry> <n>` + lines `id email` (`-`: one it verified) | counts |
-| `BACKUP [name]` | the directory of a Pebble checkpoint |
-| `METRICS`, `STATS`, `PING` | Pebble metrics (`METRICS`), command counts/latencies as JSON (`STATS`, also appended daily to `$BBSHOME/log/person.stats.jsonl`) |
+| `PERSON` id | the person |
+| `GET_ACCOUNT` id | the account |
+| `LIST_ACCOUNTS` from, limit | a list of accounts in order of ID, those from the person ID `from` on: up to `limit`, fewer if they are more than about 3.5 MB |
+| `BY_NAME` name | `id` of the account, 0 if none |
+| `ANONYMOUS` name | `id` of the nickname |
+| `LEGACY` name | `id` of the old userid |
+| `REGISTER` an account, ip | `id`; `bbs_registration_limit`, `bbs_too_many_users` |
+| `RESTORE` id, an account | the account gets all of the one given (a backup) but the password and 2FA |
+| `PURGE` id, name, kind, by, reason | `archive` (JSON, kept in the archive of the home) |
+| `RENAME` id, name, new_name, lookalike, release | |
+| `SET_PASSWORD` id, name, bbs_fhash, bbs_bhash | |
+| `NAME_HISTORY` name | `history`: who had it when (JSON) |
+| `WHO_HAD` name, time | `id` then, 0 if none |
+| `NAME_AVAILABLE` name, id | `user_already_exists`, `bbs_name_ambiguous` |
+| `INACTIVE` id | `inactive` |
+| `UNLOCK` id, by | |
+| `PROFILE` id | `bbs_realname`, `bbs_career`, `bbs_address` (UTF-8) |
+| `REG_HISTORY` id | `email_verified`, `accepted_application`, `bbs_first_accepted`, `bbs_events` (JSON) |
+| `MONEY` id | `money` |
+| `ADD_MONEY` id, money (to add), clamp, request_id, reason | `before`, `after`; `bbs_insufficient_money` |
+| `SET_MONEY` id, money, request_id, reason | `before`, `after` |
+| `TRANSFER` id, debit, credit, request_id, reason, to (each) | a `before` and `after` of id, then of each `to`; `bbs_insufficient_money` |
+| `ADJUST` id, request_id, reason, a `store.Adjustment` | the counters, `money_before`; `bbs_insufficient_money` changes nothing |
+| `COUNTERS` id | the counters |
+| `PERMS` id, set, clear, request_id, reason | `before`, `after` |
+| `SET_ROLE` id, set, clear | `before`, `after` |
+| `SET_2FA` id, mode, totp_2fa_secret, bbs_backup_code (each) | |
+| `VERIFY_2FA` id, code | `incorrect_totp_token` |
+| `SET_SETTINGS` id, a `store.SettingsChange` | |
+| `SET_REGISTRATION` id, reason, a `store.RegistrationChange` | `before`, `after` userlevel |
+| `EMAIL_AVAILABLE` email, id (0: a new account) | `email_already_exists`, `bbs_email_blocked` |
+| `EMAIL_OWNER` email | `id`, 0 if blocked |
+| `EMAIL_USERS` email | `blocked`; a list of `id`, `name`, `time`, `current`, `deleted` |
+| `EMAILS` id | `email` (each) |
+| `EMAIL_TIMES` id | a list of `email`, `time` (first used, 0: unknown), newest first |
+| `EMAIL_EVENTS` id | a list of `time`, `email`, `kind` (`verify`, `unlock:` and who did), oldest first |
+| `VERIFY_SET` id, method, time (0: now), key | (key "" forgets it) |
+| `VERIFICATIONS` id; `VERIFIED_BY` method, key | a list of `person`, `method`, `key`, `time`, `deleted` |
+| `BLOCKS` id | a list of persons |
+| `BLOCK` id, target_id, block | the target |
+| `BLOCK_EMAILS` text (emails) | `count` newly blocked |
+| `IMPORT_REGMAILD` text (lines `E userid email`, `V userid generation method time key`) | `text` (counts) |
+| `NO_EMAIL` | `text`: lines `id userid firstlogin` of the accounts without a contact email |
+| `CLEAR_EMAILS` dry, path (of a list of domains) | `text`: lines `id userid email` |
+| `RESTORE_EMAILS` dry, text (lines `id email`; `-`: one it verified) | `text` (counts) |
+| `REGFORM_SUBMIT` id, the fields of the form | the form |
+| `REGFORM_GET` id | its latest form |
+| `REGFORM_LIST` unread_only, limit, page_cursor | `next_page`, a list of forms |
+| `REGFORM_APPROVE` id (of the form), admin_id, approve, deny_reason | the form |
+| `REGFORM_DELETE` id, admin_id; `REGFORM_COUNT` | ; `count` pending |
+| `REGFORM_HISTORY` id; `REGFORM_HISTORY_ALL` limit | `history` (JSON) |
+| `IMPORT_REGFORM_EVENTS` entries (JSON) | `counts` (JSON) |
+| `BACKUP` name | `path` of a Pebble checkpoint |
+| `STATUS` | `text`: the commands done, the next person ID, Pebble's metrics |
+| `STATS` | `text`: command counts/latencies as JSON (also appended daily to `$BBSHOME/log/person.stats.jsonl`) |
+| `WATCH` | then an `INVALIDATE` message (person_id, reason) for each account whose logins the web must check again, until the connection ends |
 
 ## Import
 
@@ -296,11 +339,12 @@ tells whose a JWT is. Deviations from Lemmy:
 
 | Request | Reply |
 |---|---|
-| `LOGIN <n>` + userid NUL password NUL totp NUL ip NUL user_agent | the JWT; `incorrect_login`, `missing_totp_token`, `incorrect_totp_token`, `site_ban`, `bbs_account_locked`, `bbs_totp_required` |
-| `AUTH <n>` + jwt | who (JSON); `not_logged_in` |
-| `LOGOUT <n>` + jwt | |
-| `LIST_LOGINS <id>` | the logins (JSON) |
-| `REVOKE_ALL <id>` | how many ended |
+| `LOGIN` name, password, totp_2fa_token, ip, user_agent | `jwt`; `incorrect_login`, `missing_totp_token`, `incorrect_totp_token`, `site_ban`, `bbs_account_locked`, `bbs_totp_required` |
+| `AUTH` jwt | `person_id`, `name`, `bbs_firstlogin`, `bbs_userlevel`; `not_logged_in` |
+| `LOGOUT` jwt | |
+| `LIST_LOGINS` id | a list of `id`, `published`, `last_used`, `ip`, `user_agent` |
+| `REVOKE_LOGIN` id, login_id | |
+| `REVOKE_ALL` id | `count` ended |
 
 ### Telnet
 
@@ -312,8 +356,8 @@ changing settings) stay in mbbsd.
 
 | Request | Reply |
 |---|---|
-| `CHECK_LOGIN <n>` + userid NUL password NUL ip | `ok <id>`, or `2fa <nonce>`; `incorrect_login`, `bbs_account_locked` |
-| `CHECK_TOTP <nonce> <n>` + code | `ok <id>`; `incorrect_totp_token`, `not_logged_in` (nonce unknown, used up or older than 5 minutes) |
+| `CHECK_LOGIN` name, password, ip | `person_id`, or `nonce` if a 2FA code is to be asked; `incorrect_login`, `bbs_account_locked` |
+| `CHECK_TOTP` nonce, code | `person_id`; `incorrect_totp_token`, `not_logged_in` (nonce unknown, used up or older than 5 minutes) |
 
 ## person.ctl
 

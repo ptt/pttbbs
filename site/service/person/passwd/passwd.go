@@ -14,10 +14,12 @@ package passwd
 #include <string.h>
 #include <unistd.h>
 #include "cmbbs.h"
-#include "common.h"
-#include "perm.h"
+#include "site_common.h"
+#include "site_perm.h"
 #include "person_shm.h"
 
+static unsigned int p_passwd_version(void) { return PASSWD_VERSION; }
+static int p_off_version(void) { return (int)offsetof(userec_t, version); }
 static int p_max_users(void) { return MAX_USERS; }
 static int p_rec_size(void) { return (int)sizeof(userec_t); }
 static int p_off_userid(void) { return (int)offsetof(userec_t, userid); }
@@ -27,26 +29,6 @@ static int p_idlen(void) { return IDLEN; }
 static int p_off_userlevel(void) { return (int)offsetof(userec_t, userlevel); }
 static int p_off_u_2fa(void) { return (int)offsetof(userec_t, u_2fa); }
 static int p_off_money(void) { return (int)offsetof(userec_t, money); }
-
-// Puts the counters person.svc keeps into the record dst.
-static void p_copy_counters(void *dst, unsigned int logindays, unsigned int posts,
-                            int badpost, int vl_count, unsigned int tvl,
-                            unsigned int trb, unsigned int lastlogin,
-                            unsigned int lastseen, const char *lasthost, int money) {
-    userec_t u;
-    memset(&u, 0, sizeof(u));
-    u.numlogindays = logindays;
-    u.numposts = posts;
-    u.badpost = (uint8_t)badpost;
-    u.vl_count = (uint16_t)vl_count;
-    u.timeviolatelaw = (time4_t)tvl;
-    u.timeremovebadpost = (time4_t)trb;
-    u.lastlogin = (time4_t)lastlogin;
-    u.lastseen = (time4_t)lastseen;
-    strlcpy(u.lasthost, lasthost, sizeof(u.lasthost));
-    u.money = money;
-    userec_copy_counters((userec_t *)dst, &u);
-}
 
 #define P_OFF(f) static int p_off_##f(void) { return (int)offsetof(userec_t, f); }
 P_OFF(numlogindays) P_OFF(numposts) P_OFF(badpost) P_OFF(vl_count)
@@ -78,13 +60,6 @@ static int p_shm_put(const void *rec, const char *to) {
     e.bbs_role = u->role;
     return person_shm_put(&e);
 }
-static void p_copy_settings(void *dst, const void *src) {
-    userec_copy_settings((userec_t *)dst, (const userec_t *)src);
-}
-static void p_copy_registration(void *dst, const void *src) {
-    userec_copy_registration((userec_t *)dst, (const userec_t *)src);
-}
-static void p_to_storage(void *u) { userec_mem_to_storage((userec_t *)u); }
 static int p_off_pw_fhash(void) { return (int)offsetof(userec_t, pw_fhash); }
 static int p_len_pw_fhash(void) { return (int)sizeof(((userec_t *)0)->pw_fhash); }
 static int p_off_pw_bhash(void) { return (int)offsetof(userec_t, pw_bhash); }
@@ -144,13 +119,15 @@ import (
 	"unsafe"
 
 	"bof-site/cbbs"
-	"bof-site/big5uao"
+	"bof-site/fhdr"
 	"bof/service/person/store"
 )
 
 var (
 	RecordSize    = int(C.p_rec_size())
 	MaxUsers      = int(C.p_max_users())
+	passwdVersion = uint32(C.p_passwd_version())
+	offVersion    = int(C.p_off_version())
 	offUserID     = int(C.p_off_userid())
 	offFirstlogin = int(C.p_off_firstlogin())
 	offPersonID   = int(C.p_off_person_id())
@@ -202,10 +179,10 @@ var (
 	PermAdminOnly    = uint32(C.p_perm_admin_only())
 	PermAcceptSet    = uint32(C.p_perm_accept_set())
 	PermNeedApproval = uint32(C.p_perm_need_approval())
-	ErrNoSHM       = errors.New("no SHM of the BBS")
-	ErrRecordSize  = errors.New("bad userec_t size")
-	ErrOtpauth     = errors.New("cannot write .otpauth")
-	ErrUnavailable = errors.New("no records")
+	ErrNoSHM         = errors.New("no SHM of the BBS")
+	ErrRecordSize    = errors.New("bad userec_t size")
+	ErrOtpauth       = errors.New("cannot write .otpauth")
+	ErrUnavailable   = errors.New("no records")
 )
 
 // Fields are what person.svc reads of a userec_t.
@@ -256,8 +233,8 @@ type UserSpec struct {
 	Money        int32  `json:"money"`
 }
 
-// BuildRecord encodes spec into a userec_t record (memory encoding) for REGISTER.
-func BuildRecord(spec UserSpec) ([]byte, error) {
+// Account is the account spec tells of, for REGISTER.
+func (spec *UserSpec) Account() (*store.Account, error) {
 	if spec.UserID == "" || len(spec.UserID) > idLen || strings.IndexByte(spec.UserID, 0) >= 0 {
 		return nil, fmt.Errorf("invalid userid %q", spec.UserID)
 	}
@@ -268,38 +245,114 @@ func BuildRecord(spec UserSpec) ([]byte, error) {
 	if first == 0 {
 		first = time.Now().Unix()
 	}
-	rec := make([]byte, RecordSize)
-	le := binary.LittleEndian
-	copy(rec[offUserID:offUserID+idLen], spec.UserID)
-	le.PutUint32(rec[offFirstlogin:], uint32(first))
-	le.PutUint32(rec[offUserlevel:], spec.Userlevel)
-	le.PutUint32(rec[offRole:], spec.Role)
-	le.PutUint32(rec[offMoney:], uint32(spec.Money))
-	rec[offOver18] = spec.Over18
+	a := &store.Account{Name: spec.UserID, Published: first, Userlevel: spec.Userlevel, Role: spec.Role,
+		FHash: store.Text(spec.PasswordHash), BHash: store.Text(spec.PasswordHash)}
+	a.Money = int64(spec.Money)
+	a.ShowNSFW = spec.Over18
+	a.Email = store.Text(spec.Email)
+	a.Justify = store.Text(spec.Justify)
+	a.Realname = store.Text(spec.Realname)
+	a.Address = store.Text(spec.Address)
+	a.Career = store.Text(spec.Career)
+	a.DisplayName = store.Text(spec.Nickname)
+	return a, nil
+}
 
-	putText := func(off, n int, s string) {
-		if s == "" {
-			return
-		}
-		copy(rec[off:off+n-1], cutBig5(big5uao.Encode(s), n-1))
+// Account is what rec, a userec_t, says of its account.
+func (p *Passwd) Account(rec []byte) *store.Account { return AccountOf(rec) }
+
+func AccountOf(rec []byte) *store.Account {
+	if len(rec) != RecordSize {
+		return &store.Account{}
 	}
-	putRaw := func(off, n int, s string) {
-		if s == "" {
-			return
-		}
-		copy(rec[off:off+n-1], s)
+	f := parse(rec)
+	return &store.Account{ID: f.PersonID, Name: f.UserID, Published: int64(f.Firstlogin),
+		Userlevel: f.Userlevel, Role: f.Role, TwoFA: f.TwoFA,
+		FHash:        text(rec, [2]int{offPwFhash, lenPwFhash}),
+		BHash:        text(rec, [2]int{offPwBhash, lenPwBhash}),
+		Registration: f.Registration, Settings: f.Settings, Extra: f.Extra, Counters: f.Counters}
+}
+
+// PutAccount writes what a says into rec, a userec_t; the rest of it stays.
+// Texts too long are cut where a Big5 character starts.
+func PutAccount(rec []byte, a *store.Account) {
+	le := binary.LittleEndian
+	putText(rec, [2]int{offUserID, idLen + 1}, store.Text(a.Name))
+	le.PutUint32(rec[offPersonID:], a.ID)
+	le.PutUint32(rec[offFirstlogin:], u32(a.Published))
+	le.PutUint32(rec[offUserlevel:], a.Userlevel)
+	le.PutUint32(rec[offRole:], a.Role)
+	rec[offU2FA] = a.TwoFA
+	putHashes(rec, a.FHash, a.BHash)
+	putRegistration(rec, &a.Registration)
+	putSettings(rec, &a.Settings, &a.Extra)
+	putCounters(rec, &a.Counters)
+}
+
+// texts is the encoding of userec_t. Of the codes that Big5-UAO has twice for
+// a character, EncodeContent gives one.
+var texts fhdr.Codec
+
+func text(rec []byte, o [2]int) store.Text {
+	t, _ := texts.EscapeContent(cstring(rec[o[0] : o[0]+o[1]]))
+	return t
+}
+
+func putText(rec []byte, o [2]int, t store.Text) {
+	f := rec[o[0] : o[0]+o[1]]
+	clear(f)
+	copy(f, cutBig5(texts.EncodeContent(t), o[1]-1))
+}
+
+func putHashes(rec []byte, fhash, bhash store.Text) {
+	putText(rec, [2]int{offPwFhash, lenPwFhash}, fhash)
+	putText(rec, [2]int{offPwBhash, lenPwBhash}, bhash)
+}
+
+func u16(v int) uint16   { return uint16(min(max(v, 0), 1<<16-1)) }
+func u32(v int64) uint32 { return uint32(min(max(v, 0), 1<<32-1)) }
+
+func putRegistration(rec []byte, r *store.Registration) {
+	for i, t := range regFields(r) {
+		putText(rec, regText[i], *t)
 	}
-	putRaw(regText[0][0], regText[0][1], spec.Email)
-	putText(regText[1][0], regText[1][1], spec.Justify)
-	putText(regText[2][0], regText[2][1], spec.Realname)
-	putText(regText[3][0], regText[3][1], spec.Address)
-	putText(regText[4][0], regText[4][1], spec.Career)
-	putText(offNickname[0], offNickname[1], spec.Nickname)
-	if spec.PasswordHash != "" {
-		putRaw(offPwFhash, lenPwFhash, spec.PasswordHash)
-		putRaw(offPwBhash, lenPwBhash, spec.PasswordHash)
+	rec[offUAVersion] = r.UAVersion
+}
+
+func putSettings(rec []byte, st *store.Settings, x *store.Extra) {
+	le := binary.LittleEndian
+	chess := func(o [3]int, g store.Chess) {
+		le.PutUint16(rec[o[0]:], u16(g.Win))
+		le.PutUint16(rec[o[1]:], u16(g.Lose))
+		le.PutUint16(rec[o[2]:], u16(g.Tie))
 	}
-	return rec, nil
+	putText(rec, offNickname, st.DisplayName)
+	le.PutUint32(rec[offUFlag:], st.UFlag)
+	le.PutUint32(rec[offLoginView:], st.LoginView)
+	rec[offSignature], rec[offTheme] = st.Signature, st.CommentTheme
+	rec[offChatmsg], rec[offInvisible] = st.Pager, st.Invisible
+	rec[offOver18] = st.ShowNSFW
+	putText(rec, offMyAngel, x.MyAngel)
+	le.PutUint32(rec[offSetAngel:], u32(x.TimeSetAngel))
+	le.PutUint32(rec[offPlayAngel:], u32(x.TimePlayAngel))
+	le.PutUint32(rec[offExMailbox:], u32(x.ExMailbox))
+	chess(offFive, x.Five)
+	chess(offChc, x.Chc)
+	le.PutUint16(rec[offElo:], u16(x.ChessEloRating))
+}
+
+func putCounters(rec []byte, c *store.Counters) {
+	le := binary.LittleEndian
+	le.PutUint32(rec[offLoginDays:], u32(c.NumLoginDays))
+	le.PutUint32(rec[offPosts:], u32(c.NumPosts))
+	rec[offBadpost] = uint8(min(max(c.Badpost, 0), 255))
+	le.PutUint16(rec[offVLCount:], u16(c.VLCount))
+	le.PutUint32(rec[offTVL:], u32(c.TimeViolateLaw))
+	le.PutUint32(rec[offTRB:], u32(c.TimeRemoveBadpost))
+	le.PutUint32(rec[offLastLogin:], u32(c.LastLogin))
+	le.PutUint32(rec[offLastSeen:], u32(c.LastSeen))
+	putText(rec, [2]int{offLastHost, lenLastHost}, store.Text(c.LastHost))
+	le.PutUint32(rec[offMoney:], uint32(int32(min(max(c.Money, -1<<31), 1<<31-1))))
 }
 
 // Parse reads the fields of rec, a userec_t.
@@ -307,26 +360,30 @@ func Parse(rec []byte) Fields {
 	if len(rec) != RecordSize {
 		return Fields{}
 	}
-	id := cstring(rec[offUserID : offUserID+idLen+1])
-	le := binary.LittleEndian
+	f := parse(rec)
 	h := sha256.New()
 	h.Write(rec[offPwFhash : offPwFhash+lenPwFhash])
 	h.Write(rec[offPwBhash : offPwBhash+lenPwBhash])
+	f.PasswordFP = hex.EncodeToString(h.Sum(nil)[:8])
+	return f
+}
+
+// parse is Parse without PasswordFP.
+func parse(rec []byte) Fields {
+	id := cstring(rec[offUserID : offUserID+idLen+1])
+	le := binary.LittleEndian
 	var reg store.Registration
 	for i, t := range regFields(&reg) {
-		*t = append(store.Text{}, cstring(rec[regText[i][0]:regText[i][0]+regText[i][1]])...)
+		*t = text(rec, regText[i])
 	}
 	reg.UAVersion = rec[offUAVersion]
-	text := func(o [2]int) store.Text {
-		return append(store.Text{}, cstring(rec[o[0]:o[0]+o[1]])...)
-	}
 	chess := func(o [3]int) store.Chess {
 		return store.Chess{Win: int(le.Uint16(rec[o[0]:])), Lose: int(le.Uint16(rec[o[1]:])),
 			Tie: int(le.Uint16(rec[o[2]:]))}
 	}
 	return Fields{
 		Settings: store.Settings{
-			DisplayName:  text(offNickname),
+			DisplayName:  text(rec, offNickname),
 			ShowNSFW:     rec[offOver18],
 			UFlag:        le.Uint32(rec[offUFlag:]),
 			LoginView:    le.Uint32(rec[offLoginView:]),
@@ -336,7 +393,7 @@ func Parse(rec []byte) Fields {
 			Invisible:    rec[offInvisible],
 		},
 		Extra: store.Extra{
-			MyAngel:        text(offMyAngel),
+			MyAngel:        text(rec, offMyAngel),
 			TimeSetAngel:   int64(le.Uint32(rec[offSetAngel:])),
 			TimePlayAngel:  int64(le.Uint32(rec[offPlayAngel:])),
 			ExMailbox:      int64(le.Uint32(rec[offExMailbox:])),
@@ -351,7 +408,6 @@ func Parse(rec []byte) Fields {
 		Userlevel:    le.Uint32(rec[offUserlevel:]),
 		Role:         le.Uint32(rec[offRole:]),
 		TwoFA:        rec[offU2FA],
-		PasswordFP:   hex.EncodeToString(h.Sum(nil)[:8]),
 		LastHost:     string(cstring(rec[offLastHost : offLastHost+lenLastHost])),
 		Money:        int32(le.Uint32(rec[offMoney:])),
 		Counters: store.Counters{
@@ -577,7 +633,7 @@ func (p *Passwd) ShmRename(id uint32, to string) {
 
 // Open attaches the SHM.
 func Open() (*Passwd, error) {
-	if _, err := bbs.AttachSHM(); err != nil {
+	if _, err := cbbs.AttachSHM(); err != nil {
 		return nil, ErrNoSHM
 	}
 	return &Passwd{path: C.GoString(C.p_fn_passwd())}, nil
@@ -589,21 +645,19 @@ func (p *Passwd) Capacity() int { return MaxUsers }
 // Count is the number of accounts in the person SHM.
 func (p *Passwd) Count() int { return int(C.person_shm_count()) }
 
-// Register keeps the new account rec (a userec_t in memory encoding) as
-// account personID.
-func (p *Passwd) Register(personID uint32, rec []byte) error {
-	if len(rec) != RecordSize {
+// Register keeps the new account a as account id.
+func (p *Passwd) Register(id uint32, a *store.Account) error {
+	if len(a.Name) > idLen {
 		return ErrRecordSize
 	}
-	buf := C.malloc(C.size_t(RecordSize))
-	defer C.free(buf)
-	stored := unsafe.Slice((*byte)(buf), RecordSize)
-	copy(stored, rec)
-	C.p_to_storage(buf)
-	binary.LittleEndian.PutUint32(stored[offPersonID:], personID)
+	rec := make([]byte, RecordSize)
+	binary.LittleEndian.PutUint32(rec[offVersion:], passwdVersion)
+	b := *a
+	b.ID = id
+	PutAccount(rec, &b)
 	p.recMu.Lock()
 	defer p.recMu.Unlock()
-	return p.write(personID, append([]byte(nil), stored...))
+	return p.write(id, rec)
 }
 
 // Import keeps rec, a record of .PASSWDS (storage encoding), as the record
@@ -652,29 +706,17 @@ func (p *Passwd) write(id uint32, rec []byte) error {
 	return nil
 }
 
-// SetPassword writes pw_fhash and pw_bhash of account id, given as userec_t
-// has them one after the other.
-func (p *Passwd) SetPassword(id uint32, hashes []byte) error {
-	if len(hashes) != lenPwFhash+lenPwBhash {
+// SetPassword writes the hashes of the password of account id.
+func (p *Passwd) SetPassword(id uint32, fhash, bhash string) error {
+	if len(fhash) >= lenPwFhash || len(bhash) >= lenPwBhash {
 		return ErrRecordSize
 	}
-	return p.modify(id, func(rec []byte) {
-		copy(rec[offPwFhash:offPwFhash+lenPwFhash], hashes[:lenPwFhash])
-		copy(rec[offPwBhash:offPwBhash+lenPwBhash], hashes[lenPwFhash:])
-	})
+	return p.modify(id, func(rec []byte) { putHashes(rec, store.Text(fhash), store.Text(bhash)) })
 }
 
 // SetCounters writes the copy of the counters (and the balance) of account id.
 func (p *Passwd) SetCounters(id uint32, c *store.Counters) error {
-	host := C.CString(c.LastHost)
-	defer C.free(unsafe.Pointer(host))
-	u32 := func(v int64) C.uint { return C.uint(uint32(min(max(v, 0), 1<<32-1))) }
-	m := C.int(int32(min(max(c.Money, -1<<31), 1<<31-1)))
-	return p.modify(id, func(rec []byte) {
-		C.p_copy_counters(unsafe.Pointer(&rec[0]), u32(c.NumLoginDays), u32(c.NumPosts),
-			C.int(c.Badpost), C.int(c.VLCount), u32(c.TimeViolateLaw), u32(c.TimeRemoveBadpost),
-			u32(c.LastLogin), u32(c.LastSeen), host, m)
-	})
+	return p.modify(id, func(rec []byte) { putCounters(rec, c) })
 }
 
 // SetUserlevel writes the copy of the permissions of account id.
@@ -684,48 +726,14 @@ func (p *Passwd) SetUserlevel(id uint32, level uint32) error {
 	})
 }
 
-// SetRegistration writes the copy of the registration of account id; text
-// too long is cut where a Big5 character starts.
+// SetRegistration writes the copy of the registration of account id.
 func (p *Passwd) SetRegistration(id uint32, r *store.Registration) error {
-	buf := make([]byte, RecordSize)
-	for i, t := range regFields(r) {
-		off, n := regText[i][0], regText[i][1]
-		copy(buf[off:off+n-1], cutBig5(*t, n-1))
-	}
-	buf[offUAVersion] = r.UAVersion
-	return p.modify(id, func(rec []byte) {
-		C.p_copy_registration(unsafe.Pointer(&rec[0]), unsafe.Pointer(&buf[0]))
-	})
+	return p.modify(id, func(rec []byte) { putRegistration(rec, r) })
 }
 
 // SetSettings writes the copy of the settings and extra of account id.
 func (p *Passwd) SetSettings(id uint32, st *store.Settings, x *store.Extra) error {
-	buf := make([]byte, RecordSize)
-	le := binary.LittleEndian
-	text := func(o [2]int, t store.Text) { copy(buf[o[0]:o[0]+o[1]-1], cutBig5(t, o[1]-1)) }
-	u16 := func(v int) uint16 { return uint16(min(max(v, 0), 1<<16-1)) }
-	u32 := func(v int64) uint32 { return uint32(min(max(v, 0), 1<<32-1)) }
-	chess := func(o [3]int, g store.Chess) {
-		le.PutUint16(buf[o[0]:], u16(g.Win))
-		le.PutUint16(buf[o[1]:], u16(g.Lose))
-		le.PutUint16(buf[o[2]:], u16(g.Tie))
-	}
-	text(offNickname, st.DisplayName)
-	le.PutUint32(buf[offUFlag:], st.UFlag)
-	le.PutUint32(buf[offLoginView:], st.LoginView)
-	buf[offSignature], buf[offTheme] = st.Signature, st.CommentTheme
-	buf[offChatmsg], buf[offInvisible] = st.Pager, st.Invisible
-	buf[offOver18] = st.ShowNSFW
-	text(offMyAngel, x.MyAngel)
-	le.PutUint32(buf[offSetAngel:], u32(x.TimeSetAngel))
-	le.PutUint32(buf[offPlayAngel:], u32(x.TimePlayAngel))
-	le.PutUint32(buf[offExMailbox:], u32(x.ExMailbox))
-	chess(offFive, x.Five)
-	chess(offChc, x.Chc)
-	le.PutUint16(buf[offElo:], u16(x.ChessEloRating))
-	return p.modify(id, func(rec []byte) {
-		C.p_copy_settings(unsafe.Pointer(&rec[0]), unsafe.Pointer(&buf[0]))
-	})
+	return p.modify(id, func(rec []byte) { putSettings(rec, st, x) })
 }
 
 // SetRole writes the copy of the role of account id.
