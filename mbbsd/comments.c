@@ -337,15 +337,18 @@ comment_theme_name(int theme_idx)
 const char *
 comment_theme_menu_options(void)
 {
-    static char buf[64];
-    if (!buf[0]) {
+    static char *options;
+    char buf[64] = "";
+
+    if (!options) {
         for (int i = COMMENT_THEME_DEFAULT + 1; i < COMMENT_THEMES; i++) {
             if (buf[0])
                 strlcat(buf, "\t", sizeof(buf));
             strlcat(buf, comment_themes[i].name, sizeof(buf));
         }
+        options = strdup(buf);
     }
-    return buf;
+    return options ? options : "";
 }
 
 static int s_comment_pref_theme = COMMENT_THEME_DEFAULT;

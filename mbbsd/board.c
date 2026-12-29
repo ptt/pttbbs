@@ -548,10 +548,14 @@ bcfg_get_flag(const bconfig_ctx_t *cx, const BConfigItem *item, char *buf, size_
 static const char *
 bcfg_desc(const BConfigItem *item)
 {
-    static char buf[STRLEN];
+    static char *desc;
+    char buf[STRLEN];
 
-    if (item->bof_desc)
-        return bbs_text_from_bof(item->bof_desc, buf, sizeof(buf));
+    if (item->bof_desc) {
+        free(desc);
+        desc = strdup(bbs_text_from_bof(item->bof_desc, buf, sizeof(buf)));
+        return desc ? desc : "";
+    }
     return item->desc ? item->desc : bbs_get_setting(item->flag)->label;
 }
 
