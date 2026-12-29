@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package cgem calls the C client of gem.svc (common/bbs/gem.c), for tests
+// Package cgem calls the C client of gem.svc (bof/client/gem.c), for tests
 // that it speaks the protocol of the daemon. Texts are in the memory and
 // storage encodings of the BBS, as mbbsd has them.
 package cgem
@@ -34,13 +34,13 @@ func lastError() error { return errors.New(C.GoString(C.gem_last_error())) }
 func entry(e *C.gem_entry_t) Entry {
 	h := &e.header
 	return Entry{
-		Name:     C.GoString(&h.filename[0]),
-		Owner:    C.GoString(&h.owner[0]),
-		Date:     C.GoStringN(&h.date[0], 5),
-		Title:    C.GoString(&h.title[0]),
-		Modified: uint32(h.modified),
-		Money:    int32(h.money),
-		Filemode: uint16(h.filemode),
+		Name:     C.GoString(&h.bbs_post_file[0]),
+		Owner:    C.GoString(&h.creator_name[0]),
+		Date:     C.GoStringN(&h.bbs_date[0], 5),
+		Title:    C.GoString(&h.name[0]),
+		Modified: uint32(h.updated_at),
+		Money:    int32(h.bbs_money),
+		Filemode: uint16(h.bbs_modes),
 		Kind:     int(e.kind),
 		Bytes:    uint64(e.bytes),
 	}
@@ -49,18 +49,18 @@ func entry(e *C.gem_entry_t) Entry {
 // SetSocket makes the client talk to gem.svc at path.
 func SetSocket(path string) { C.gem_set_socket(C.CString(path)) } // kept
 
-func header(name, owner, title string, mode uint16) *C.fileheader_t {
-	var h C.fileheader_t
+func header(name, owner, title string, mode uint16) *C.bof_post_t {
+	var h C.bof_post_t
 	for _, f := range []struct {
 		dst *C.char
 		n   int
 		s   string
-	}{{&h.filename[0], len(h.filename), name}, {&h.owner[0], len(h.owner), owner}, {&h.title[0], len(h.title), title}} {
+	}{{&h.bbs_post_file[0], len(h.bbs_post_file), name}, {&h.creator_name[0], len(h.creator_name), owner}, {&h.name[0], len(h.name), title}} {
 		cs := C.CString(f.s)
 		C.strlcpy(f.dst, cs, C.size_t(f.n))
 		C.free(unsafe.Pointer(cs))
 	}
-	h.filemode = C.uint16_t(mode)
+	h.bbs_modes = C.uint16_t(mode)
 	return &h
 }
 

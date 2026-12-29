@@ -6,6 +6,8 @@ package store
 import (
 	"errors"
 	"testing"
+
+	"bof/siteapi/test"
 )
 
 func TestLocks(t *testing.T) {
@@ -53,7 +55,7 @@ func TestLocks(t *testing.T) {
 	// Kept over a reopen.
 	dir := e.s.opts.Dir
 	e.s.Close()
-	s, err := Open(Options{Dir: dir, Cache: e.cache, NoSync: true})
+	s, err := Open(Options{Codec: sitetest.Big5{}, Dir: dir, Cache: e.cache, NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}

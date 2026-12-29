@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"bof-site/fhdr"
+	mbhomes "pttbbs/mailbox/homes"
 	"bof/service/mailbox/client"
 	"bof/service/mailbox/daemon"
 	"bof/service/mailbox/store"
@@ -29,7 +31,7 @@ func serve(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(home) })
 	st, err := store.Open(store.Options{Dir: store.DBPath(store.DefaultDir(home)),
-		Cache: store.NewFileCache(home), NoSync: true, Logf: t.Logf})
+		Codec: codec, Cache: mbhomes.NewFileCache(home, codec), NoSync: true, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +87,7 @@ func TestDailyBackup(t *testing.T) {
 		t.Fatalf("extract-backup: rc %d", rc)
 	}
 	files, _ := filepath.Glob(filepath.Join(out, "M.*"))
-	if d, _ := os.Stat(filepath.Join(out, ".DIR")); d == nil || d.Size() != store.HeaderSize || len(files) != 1 {
+	if d, _ := os.Stat(filepath.Join(out, ".DIR")); d == nil || d.Size() != fhdr.Size || len(files) != 1 {
 		t.Errorf("extracted .DIR %v, files %v", d, files)
 	} else if c, _ := os.ReadFile(files[0]); string(c) != "hello" {
 		t.Errorf("extracted %q", c)

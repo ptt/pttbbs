@@ -10,11 +10,15 @@ import (
 	"os"
 
 	"bof/lib/filecache"
-	"bof/service/gem/storage"
+	"bof/lib/svcmsg"
 	"bof/lib/svcstats"
+	"bof/lib/svctext"
+	"bof/service/gem/protocol"
+	"bof/service/gem/storage"
+	"bof/siteapi"
 )
 
-// fileCacheReport is what GET_CACHED and the file cache did, in the
+// fileCacheReport is what BBS_GET_CACHED_GEM and the file cache did, in the
 // extra of STATS and of the stats log: what to size file_cache_size by.
 type fileCacheReport struct {
 	Gets int64 `json:"gets"`
@@ -46,8 +50,8 @@ func (s *Server) report(take bool) svcstats.Report {
 
 func (s *Server) writeReport() {
 	rep := s.report(true)
-	l := rep.Commands["LIST"]
-	msg := fmt.Sprintf("%d LIST (%d us on average)", l.Count, l.Micros/max(l.Count, 1))
+	l := rep.Commands[protocol.CmdBBSGetGems]
+	msg := fmt.Sprintf("%d lists (%d us on average)", l.Count, l.Micros/max(l.Count, 1))
 	if fc, ok := rep.Extra["file_cache"].(fileCacheReport); ok {
 		msg += fmt.Sprintf("; file cache: %d gets, %d hits, %d misses (%d again), "+
 			"%d written (%d bytes), %d removed; %d files, %d of %d bytes",
@@ -62,31 +66,40 @@ func (s *Server) writeReport() {
 
 // fileKey names the file of the content blob as the cache keeps it: in the
 // storage encoding, so the codec is part of the key.
-func fileKey(blob storage.BlobID, c storage.Codec) filecache.Key {
+func fileKey(blob storage.BlobID, c siteapi.Codec) filecache.Key {
 	tag := byte('b')
-	if c.StorageUTF8 {
+	if svctext.IsUTF8(c) {
 		tag = 'u'
 	}
 	return sha256.Sum256(append(blob[:], tag))
 }
 
-// getCached answers GET_CACHED: a file is found by the SHA-256 of its
-// content, so a hit reads nothing from the store.
-func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error {
+// getCached answers with a file (shared: not to change or remove), found by
+// the SHA-256 of its content, so a hit reads nothing from the store; or with
+// the content (links, no cache). Both are in the storage encoding.
+func (s *Server) getCached(q *request) (svcmsg.Msg, error) {
+	rf, role := q.readRef(), q.role()
+	if err := q.check(); err != nil {
+		return nil, err
+	}
 	s.cacheMu.Lock()
 	s.cacheGets++
 	s.cacheMu.Unlock()
-	inline := func(data []byte, mtime int64) error {
+	inline := func(data []byte, mtime int64) (svcmsg.Msg, error) {
 		s.cacheMu.Lock()
 		s.cacheInline++
 		s.cacheMu.Unlock()
-		q.ok("%d %d -", len(data), mtime)
-		q.w.Write(data)
-		return nil
+		return content(data, mtime), nil
+	}
+	file := func(path string, size, mtime int64) (m svcmsg.Msg, _ error) {
+		m.Add("path", path)
+		m.AddInt("bbs_bytes", size)
+		m.AddInt("bbs_changed_at", mtime)
+		return m, nil
 	}
 	if data, mtime, ok, err := s.readLink(rf, role); ok || err != nil {
 		if err != nil {
-			return err
+			return nil, err
 		}
 		return inline(data, mtime)
 	}
@@ -96,15 +109,14 @@ func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error 
 			if p, ok := s.cfg.Files.Lookup(fileKey(e.Blob, s.cfg.Codec)); ok {
 				// Its size in the storage encoding.
 				if fi, err := os.Stat(p); err == nil {
-					q.ok("%d %d %s", fi.Size(), e.Mtime, p)
-					return nil
+					return file(p, fi.Size(), e.Mtime)
 				}
 			}
 		}
 	}
 	data, e, err := s.st.ReadFileAs(rf.Root, rf.Path, rf.Index, rf.Name, role)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data = s.cfg.Codec.EncodeContent(data)
 	if s.cfg.Files != nil {
@@ -112,8 +124,7 @@ func (s *Server) getCached(q *request, rf storage.Ref, role storage.Role) error 
 		if err != nil {
 			log.Printf("[gem.svc] file cache: %v", err)
 		} else if ok {
-			q.ok("%d %d %s", len(data), e.Mtime, p)
-			return nil
+			return file(p, int64(len(data)), e.Mtime)
 		}
 	}
 	return inline(data, e.Mtime)

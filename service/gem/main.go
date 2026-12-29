@@ -14,7 +14,6 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
@@ -26,10 +25,16 @@ import (
 	"golang.org/x/sys/unix"
 
 	"bof-site/cbbs"
+	"bof-site/fhdr"
+	"pttbbs/gem/legacy"
+	"bof-site/siteconst"
 	"bof/lib/filecache"
+	"bof/lib/svcmain"
+	"bof/lib/svcrpc"
 	"bof/service/gem/config"
 	"bof/service/gem/daemon"
 	"bof/service/gem/storage"
+	"bof/siteapi"
 )
 
 var (
@@ -58,31 +63,6 @@ func goroutines() string {
 	return b.String()
 }
 
-func forkDaemon(logPath string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = os.Args[0]
-	}
-	var args []string
-	for _, a := range os.Args[1:] {
-		if a == "-d" || strings.HasPrefix(a, "-d=") || a == "--d" || strings.HasPrefix(a, "--d=") {
-			continue
-		}
-		args = append(args, a)
-	}
-	args = append(args, "-d=false")
-	cmd := exec.Command(exe, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if logPath != "" {
-		_ = os.MkdirAll(filepath.Dir(logPath), 0755)
-		if lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			cmd.Stdout = lf
-			cmd.Stderr = lf
-		}
-	}
-	return cmd.Start()
-}
-
 // raiseFDLimit raises RLIMIT_NOFILE (up to 65536): the two Pebble
 // databases keep a quarter of it open each.
 func raiseFDLimit() {
@@ -101,15 +81,16 @@ func raiseFDLimit() {
 }
 
 func main() {
+	siteapi.SiteLimits, siteapi.Legacy = siteconst.Limits(), fhdr.NewLegacy()
 	flag.Parse()
-	if err := bbs.CheckFileheader(); err != nil {
+	if err := cbbs.CheckFileheader(); err != nil {
 		fmt.Fprintf(os.Stderr, "[gem.svc] %v\n", err)
 		os.Exit(1)
 	}
 	raiseFDLimit()
 	bbsHome := *flagBBSHome
 	if bbsHome == "" {
-		bbsHome = bbs.BBSHome()
+		bbsHome = cbbs.BBSHome()
 	}
 	cfg, err := config.Load(config.Path(*flagConfig, bbsHome), bbsHome)
 	if err != nil {
@@ -136,11 +117,11 @@ func main() {
 	}
 
 	if *flagDaemon {
-		if daemon.IsSocketOccupied(cfg.UnixSocket) {
+		if svcrpc.IsSocketOccupied(cfg.UnixSocket) {
 			fmt.Fprintf(os.Stderr, "[gem.svc] %s is already served by another instance\n", cfg.UnixSocket)
 			os.Exit(1)
 		}
-		if err := forkDaemon(cfg.LogPath); err != nil {
+		if err := svcmain.ForkDaemon(svcmain.ForkOptions{LogPath: cfg.LogPath}); err != nil {
 			fmt.Fprintf(os.Stderr, "[gem.svc] cannot fork: %v\n", err)
 			os.Exit(1)
 		}
@@ -151,10 +132,7 @@ func main() {
 	if *flagDebug {
 		log.SetOutput(os.Stdout)
 	} else if cfg.LogPath != "" {
-		_ = os.MkdirAll(filepath.Dir(cfg.LogPath), 0755)
-		if lf, err := os.OpenFile(cfg.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			log.SetOutput(lf)
-		}
+		_, _ = svcmain.OpenLog(cfg.LogPath)
 	}
 	log.Printf("[gem.svc] BBSHOME %s, data %s, quota %v (%d boards with their own)", bbsHome, cfg.DataDir, cfg.Quota, len(cfg.Boards))
 
@@ -191,6 +169,7 @@ func main() {
 			log.Printf("[gem.svc] file cache %s: %d files, %d of %d bytes", files.Dir, n, total, files.Max)
 		}
 	}
+	codec := fhdr.Codec{StorageUTF8: !cbbs.StorageIsBig5(), MBUTF8: !cbbs.MBIsBig5()}
 	srv := daemon.New(daemon.Config{
 		BBSHome:    bbsHome,
 		UnixSocket: cfg.UnixSocket,
@@ -199,7 +178,8 @@ func main() {
 		Limits:     cfg.LimitsFor,
 		LinkFile:   cfg.LinkFile,
 		Files:      files,
-		Codec:      storage.Codec{StorageUTF8: !bbs.StorageIsBig5(), MBUTF8: !bbs.MBIsBig5()},
+		Codec:      codec,
+		Legacy:     legacy.NewFiles(bbsHome, codec),
 		// Archived by rotatelog (sample/etc/rotatelog.conf).
 		StatsLog: filepath.Join(bbsHome, "log", "gem.stats.jsonl"),
 	}, st)

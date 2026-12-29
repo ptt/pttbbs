@@ -24,7 +24,7 @@
 //	SEND\n
 //	Rcpt: <address>\n
 //	From: <BBS user id, or a local address like bot@MYHOSTNAME>\n
-//	Subject: <title, in the memory encoding>\n
+//	Subject: <title, UTF-8>\n
 //	Length: <bytes>\n
 //	[Format: text\n]
 //	\n
@@ -49,6 +49,7 @@ package daemon
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -61,22 +62,17 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"bof-site/fhdr"
+	"unicode/utf8"
 )
 
 const (
 	// Larger mails are not taken, in or out.
 	MaxMailSize = 32 << 20
 
-	maxConns    = 64
-	inTimeout   = 60 * time.Second
-	outTimeout  = 30 * time.Second
-	sysopOwner  = "SYSOP"
-	idLen       = fhdr.IDLen
-	ttLen       = fhdr.TitleLen - 1 // TTLEN
-	ownerLen    = idLen + 1
-	mailLogPath = "etc/mailog"
+	maxConns   = 64
+	inTimeout  = 60 * time.Second
+	outTimeout = 30 * time.Second
+	sysopOwner = "SYSOP"
 )
 
 // BBS is what the service needs from libcmbbs, so tests can fake it.
@@ -85,23 +81,25 @@ type BBS interface {
 	// no such user), the userid as registered, and if the user rejects
 	// mails from outside.
 	LoadMailUser(userid string) (uid int, registered string, rejects bool)
-	// DeliverHomeMail puts a mail in the mailbox of userid. owner and
-	// title are in the memory encoding, content in the storage encoding.
-	DeliverHomeMail(userid string, owner, title, content []byte) error
-	// DeliverMailboxUTF8 puts a mail given in UTF-8 in the mailbox of
-	// userid kept by mailbox.svc (Config.Mailbox).
+	// DeliverHomeMail puts a mail in the home of userid, owner and title cut
+	// to what its records hold.
+	DeliverHomeMail(userid, owner, title, content string) error
+	// HomeMails reads the mails in the home of userid.
+	HomeMails(userid string) ([]HomeMail, error)
+	// DeliverMailboxUTF8 puts a mail in the mailbox of userid kept by
+	// mailbox.svc (Config.Mailbox).
 	DeliverMailboxUTF8(userid, owner, title, content string) error
 }
 
 type Config struct {
-	BBSHome     string
-	InSocket    string
-	OutSocket   string
-	SpoolDir    string
-	Relay       string // SMTP relay, host:port
-	Hostname    string // MYHOSTNAME
-	StorageBig5 bool
-	MBBig5      bool
+	BBSHome   string
+	InSocket  string
+	OutSocket string
+	SpoolDir  string
+	Relay     string // SMTP relay, host:port
+	Hostname  string // MYHOSTNAME
+	Text      Text   // it must be set
+	MailLog   string // the log of the mails, in the storage encoding; "": none
 
 	ZipLimit   int64         // largest home backup to mail
 	ZipWorkers int           // homes packed at the same time
@@ -116,7 +114,6 @@ type Config struct {
 type Server struct {
 	cfg   Config
 	bbs   BBS
-	codec codec
 	out   *outbox
 	zip   *zipper
 	plain *plainList
@@ -124,6 +121,9 @@ type Server struct {
 }
 
 func NewServer(cfg Config, bbs BBS) (*Server, error) {
+	if cfg.Text == nil {
+		return nil, errors.New("Config.Text is not set")
+	}
 	if cfg.SpoolDir == "" {
 		cfg.SpoolDir = filepath.Join(cfg.BBSHome, "out", "mailer.svc")
 	}
@@ -145,7 +145,6 @@ func NewServer(cfg Config, bbs BBS) (*Server, error) {
 	s := &Server{
 		cfg:   cfg,
 		bbs:   bbs,
-		codec: codec{storageBig5: cfg.StorageBig5, mbBig5: cfg.MBBig5},
 		plain: newPlainList(cfg.ConfFile),
 		stop:  make(chan struct{}),
 	}
@@ -356,8 +355,13 @@ func (s *Server) handleOut(conn net.Conn) {
 			reply(conn, "ERR %v", err)
 			return
 		}
+		subj := h.Get("Subject")
+		if !utf8.ValidString(subj) {
+			reply(conn, "ERR invalid subject encoding")
+			return
+		}
 		if err := s.out.sendFormat(h.Get("From"), h.Get("Rcpt"),
-			[]byte(h.Get("Subject")), content, textOnly); err != nil {
+			[]byte(subj), content, textOnly); err != nil {
 			reply(conn, "ERR %v", err)
 			return
 		}
@@ -386,17 +390,20 @@ func readContent(h textproto.MIMEHeader, tr *textproto.Reader) ([]byte, error) {
 	return content, nil
 }
 
-// mailog logs like the old bbsmail did, in etc/mailog.
+// mailog logs like the old bbsmail did, in Config.MailLog.
 func (s *Server) mailog(msg string) {
+	if s.cfg.MailLog == "" {
+		return
+	}
 	t := time.Now()
 	line := fmt.Sprintf("%02d/%02d/%02d %02d:%02d:%02d <bbsmail> %s\n",
 		t.Year()%100, int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second(),
 		msg)
-	f, err := os.OpenFile(filepath.Join(s.cfg.BBSHome, mailLogPath),
+	f, err := os.OpenFile(s.cfg.MailLog,
 		os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0644)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	f.Write(s.codec.toStorage(line))
+	f.Write(s.cfg.Text.ToStorage(line))
 }

@@ -6,21 +6,21 @@
 package main
 
 import (
-	"bufio"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"bof-site/siteconst"
+	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/readmark/daemon"
 	"bof/service/readmark/marks"
-	"bof/lib/svcctl"
+	"bof/service/readmark/protocol"
+	"bof/siteapi"
 )
 
 var defaultBBSHome = "/home/bbs"
@@ -29,9 +29,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: readmark.ctl [-bbshome dir] <command> [args]
 
 commands:
-  ping                 checks that readmark.svc answers
-  `+svcctl.Usage+`
-  metrics              counts and times of the requests, Pebble's metrics
+  `+svcctl.CommonUsage+`
+  status               counts and times of the requests, Pebble's metrics
   dump <userid>        prints the read marks of userid (from readmark.svc)
   delete <userid>      drops the read marks of userid
   rename <from> <to>   moves the read marks of from to to (an account renamed)
@@ -48,6 +47,7 @@ commands:
 }
 
 func main() {
+	siteapi.SiteLimits = siteconst.Limits()
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
 	flag.Usage = usage
 	flag.Parse()
@@ -62,26 +62,19 @@ func main() {
 	}
 	c := client{sock: daemon.SocketPath(*bbsHome)}
 	var err error
+	if code, done := svcctl.Common(svcctl.Options{
+		Name:   "readmark.svc",
+		Socket: c.sock,
+		Args:   []string{"-bbshome", *bbsHome},
+		Ping:   svcrpc.Ping,
+	}, args); done {
+		os.Exit(code)
+	}
 	switch args[0] {
-	case "restart":
-		os.Exit(svcctl.Main(svcctl.Options{
-			Name:   "readmark.svc",
-			Socket: c.sock,
-			Args:   []string{"-bbshome", *bbsHome},
-			Ping: func(sock string) error {
-				_, err := client{sock: sock}.call("PING\n", nil)
-				return err
-			},
-		}, args[1:]))
-	case "metrics":
-		var out []byte
-		if out, err = c.call("METRICS\n", nil); err == nil {
-			os.Stdout.Write(out)
-		}
-	case "ping":
-		_, err = c.call("PING\n", nil)
-		if err == nil {
-			fmt.Println("OK")
+	case "status", "metrics":
+		var text string
+		if text, err = svcrpc.Status(c.sock); err == nil {
+			fmt.Print(text)
 		}
 	case "dump":
 		if len(args) != 2 {
@@ -92,12 +85,12 @@ func main() {
 		if len(args) != 2 {
 			usage()
 		}
-		_, err = c.call(fmt.Sprintf("DELETE %s\n", args[1]), nil)
+		_, err = c.call(protocol.CmdBBSDeleteReadMarks, "name", args[1])
 	case "rename":
 		if len(args) != 3 {
 			usage()
 		}
-		_, err = c.call(fmt.Sprintf("RENAME %s %s\n", args[1], args[2]), nil)
+		_, err = c.call(protocol.CmdBBSRenameReadMarks, "name", args[1], "new_name", args[2])
 	case "backup":
 		if len(args) > 2 {
 			usage()
@@ -132,39 +125,16 @@ func main() {
 
 type client struct{ sock string }
 
-func (c client) call(hdr string, payload []byte) ([]byte, error) {
-	return c.callWait(hdr, payload, 30*time.Second)
-}
+// callTimeout is long for BACKUP: it links the tables but copies the WAL.
+const callTimeout = 5 * time.Minute
 
-func (c client) callWait(hdr string, payload []byte, wait time.Duration) ([]byte, error) {
-	conn, err := net.DialTimeout("unix", c.sock, 3*time.Second)
-	if err != nil {
-		return nil, err
+// call sends a command with the fields kv: keys and their values.
+func (c client) call(cmd string, kv ...string) (svcmsg.Msg, error) {
+	var m svcmsg.Msg
+	for i := 0; i < len(kv); i += 2 {
+		m.Add(kv[i], kv[i+1])
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(wait))
-	if _, err := io.WriteString(conn, hdr); err != nil {
-		return nil, err
-	}
-	if _, err := conn.Write(payload); err != nil {
-		return nil, err
-	}
-	r := bufio.NewReader(conn)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, err
-	}
-	f := strings.Fields(line)
-	if len(f) != 2 || f[0] != "OK" {
-		return nil, errors.New(strings.TrimSpace(line))
-	}
-	n, err := strconv.Atoi(f[1])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	_, err = io.ReadFull(r, buf)
-	return buf, err
+	return svcrpc.Call(c.sock, callTimeout, cmd, m)
 }
 
 func fmtTime(t uint32) string {
@@ -175,10 +145,11 @@ func fmtTime(t uint32) string {
 }
 
 func dump(c client, id string) error {
-	p, err := c.call(fmt.Sprintf("LOAD %s 0\n", id), nil)
+	m, err := c.call(protocol.CmdBBSGetReadMarks, "name", id)
 	if err != nil {
 		return err
 	}
+	p, _ := m.Get("marks")
 	boards, err := marks.Decode(p)
 	if err != nil {
 		return err

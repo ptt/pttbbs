@@ -55,7 +55,7 @@ log = ~/log/gem.backup.log
 ## 升級到 layout 4（UTF-8）
 
 共用的流程（lock + 轉成新 db、鎖住時使用者看到什麼）見
-[svc_upgrade.md](../../docs/guide/svc_upgrade.md)；這裡是 gem.svc 的細節。
+[svc_upgrade.md](../../../docs/guide/svc_upgrade.md)；這裡是 gem.svc 的細節。
 
 新版 gem.svc 的 db 一律存 UTF-8（標題、作者、內文；一字雙色是 SGR 66），每個項目
 存成 `fileheader_t` 的各個欄位，`.DIR` 要用時再組出來（`gem.ctl render`、export）；
@@ -81,12 +81,12 @@ bin/gem.ctl.new extract-backup -o /tmp/x Test /v/gem-try               # 抽幾�
 升級期間舊版 gem.svc 照常讀取，只是全部鎖成唯讀：
 
 ```
-bin/gem.ctl.new lock -all upgrading            # 用新版 gem.ctl，舊版 gem.svc 也懂
+gem.ctl lock -all upgrading                    # 用和執行中的 gem.svc 同一版的 gem.ctl
 gem.ctl backup before-upgrade
 bin/gem.ctl.new upgrade -to db/gem.db.new db/gem.db/backup/before-upgrade
 gem.ctl stop                                   # 從這裡起精華區停幾秒
 mv db/gem.db db/gem.db.layout3 && mv db/gem.db.new db/gem.db
-make -C <src>/service/gem install && bin/gem.svc
+make -C <src>/bof/service/gem install && bin/gem.svc
 bin/gem.ctl unlock -all                        # 鎖跟著寫進新 db 了
 ```
 
@@ -108,7 +108,7 @@ p1、p2 實測 `-to` 約每秒 5,000～8,000 份內容（2000～4500 萬份約�
 gem.ctl stop                         # 確認 gem.ctl ping 失敗
 bin/gem.ctl.new upgrade -to db/gem.db.new db/gem.db   # 舊 db 不動，就是備份
 mv db/gem.db db/gem.db.layout3 && mv db/gem.db.new db/gem.db
-make -C service/gem install && bin/gem.svc
+make -C bof/service/gem install && bin/gem.svc
 ```
 
 這段期間 mbbsd 進精華區會說「精華區暫時無法使用，請稍後再試」，站可以照開。
@@ -198,7 +198,7 @@ gem.ctl verify
 
 ### convert-apply 怎麼套用
 
-gem.svc 在跑就由它套用（`APPLY`）；沒在跑（`gem.ctl stop` 之後）就由 gem.ctl 直接改
+gem.svc 在跑就由它套用（`APPLY_PATCH`）；沒在跑（`gem.ctl stop` 之後）就由 gem.ctl 直接改
 `db/gem.db`（或給的目錄），做法一樣，結束時自己 verify。
 
 一個區一個區做，大區依目錄切成每份最多 `-max-entries`（預設 20000）個 entry。每份先在

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"bof/siteapi/test"
 )
 
 func openTest(t *testing.T, lim *Limits) *Store {
@@ -505,18 +507,15 @@ func TestEncoding(t *testing.T) {
 		t.Fatal("not stable")
 	}
 	// Version 2 had no targets for missing entries; 2 and 3 kept the
-	// fileheader_t, read by Upgrade only.
+	// records, read by Upgrade only.
 	old := []byte{2}
 	old = appendTotals(old, Totals{Missing: 1})
 	old = append(old, 1, byte(KindMissing))
-	var h Header
-	h.SetFilename("X")
-	h.SetTitle([]byte("\xa4\xa4"))
-	old = append(append(old, h[:]...), 0)
+	old = append(append(old, testRecords{}.of(&Meta{Name: "X", Title: "中"}, sitetest.Big5{})...), 0)
 	if _, err := decodeListing(old); err != errOldListing {
 		t.Fatalf("version 2 read: %v", err)
 	}
-	if l2, err := decodeListingV3(old, Codec{}); err != nil || len(l2.Entries) != 1 ||
+	if l2, err := decodeListingV3(old, testRecords{}, sitetest.Big5{}); err != nil || len(l2.Entries) != 1 ||
 		l2.Entries[0].Kind != KindMissing || l2.Entries[0].Target != "" || l2.Entries[0].Meta.Title != "中" {
 		t.Fatalf("version 2: %+v %v", l2, err)
 	}

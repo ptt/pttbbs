@@ -11,7 +11,7 @@ millions of empty directories. gem.svc keeps:
 
 - each distinct content once (SHA-256), however many entries have it;
 - each directory as one record: the fields of its `.DIR` entries, from
-  which `.DIR` is made again (`RENDER`, `export`);
+  which `.DIR` is made again (`BBS_RENDER_GEMS`, `export`);
 - text in UTF-8, as mailbox.svc and nest.svc keep it, whatever the site
   stores (see "Text");
 - copies as references: a copied tree is shared until either side changes
@@ -87,8 +87,8 @@ Titles, owners and contents are kept in UTF-8, as Lemmy serves them and as
 mailbox.svc and nest.svc keep mails and posts; a character split by an ANSI
 color (two colors) becomes SGR 66. The protocol is UTF-8 too; the C client
 converts from and to the encodings of the BBS for mbbsd and the tools, and
-gem.svc writes renders (`RENDER`, `INDEX`, `GET_CACHED`, exports) in them
-(`fhdr.Codec`, shared with mailbox.svc and nest.svc; `?` for what Big5-UAO
+gem.svc writes renders (`BBS_RENDER_GEMS`, `BBS_GET_GEM_INDEX`, `BBS_GET_CACHED_GEM`, exports) in them
+(`siteapi.Codec`, shared with mailbox.svc and nest.svc; `?` for what Big5-UAO
 lacks). Imports read the BBS encodings.
 
 A `fileheader_t` is made from the fields each time (`Meta.Header`), so a
@@ -99,11 +99,11 @@ changing another field) keeps it whole. What is kept is valid UTF-8: a byte that
 text in the BBS encoding (binary files, disk damage, UTF-8 sent to a Big5
 site by a broken client) is kept as an escape (U+F0000 plus the byte, as
 nest.svc and mailbox.svc do), written back as it was, and shown as `?`
-where UTF-8 is shown (`fhdr.Visible`). gem.svc logs the request that sent
+where UTF-8 is shown (`svctext.Visible`). gem.svc logs the request that sent
 such text. Bytes after the NUL of a field of `.DIR` and its padding are
 not kept.
 
-The file cache of `GET_CACHED` keeps the contents as sent, under the hash of
+The file cache of `BBS_GET_CACHED_GEM` keeps the contents as sent, under the hash of
 the content kept and the storage encoding.
 
 ### Totals and quotas
@@ -137,7 +137,7 @@ deleted before CONFIG_GEM, so they may have no quota.
 ```
 make
 make install                   # gem.svc, gem.ctl -> $BBSHOME/bin
-cp ../../sample/etc/gem.svc.conf $BBSHOME/etc/   # optional
+cp ../../../sample/etc/gem.svc.conf $BBSHOME/etc/   # optional
 $BBSHOME/bin/gem.svc           # forks into the background; -D for foreground
 ```
 
@@ -146,16 +146,16 @@ The database is in `$BBSHOME/db/gem.db/` (`gem.pebble/` the index,
 (`$BBSHOME/run/gem.svc.sock`), `-log` (`$BBSHOME/log/gem.svc.log`),
 `-cache-mb`, `-workers`.
 
-mbbsd reads an article as a file (the pager maps it). `GET_CACHED` writes
+mbbsd reads an article as a file (the pager maps it). `BBS_GET_CACHED_GEM` writes
 each distinct content once to `$BBSHOME/cache/gem/<2 hex>/<sha256>`
 (`file_cache_dir`) and answers its path, which every mbbsd shares; gem.svc
 scans the directory on start up and removes the least recently used files
 when it grows over `file_cache_size` (1G; 0 turns it off). Mount it as a
 tmpfs to keep it off the disk. Links and contents too big for the cache come
-in the reply, as `GET`, and mbbsd writes them to `tmp/<pid>/gem/`.
+in the reply, as `BBS_GET_GEM_CONTENT`, and mbbsd writes them to `tmp/<pid>/gem/`.
 
 gem.svc counts each command (how many, failed, microseconds summed and the
-longest: `LIST` tells how often directories are read) and the file cache,
+longest: `BBS_GET_GEMS` tells how often directories are read) and the file cache,
 and appends them as a line of JSON a day (and when it stops) to
 `$BBSHOME/log/gem.stats.jsonl`; `gem.ctl stats` shows them since. The file
 cache (`extra.file_cache`) counts `gets`, `hits` (`hit_bytes`), `misses`,
@@ -189,14 +189,14 @@ same, and the bytes after the NULs of `.DIR`, see "Text"); files that no `.DIR` 
 becomes an entry of kind `index`, named `S.index` (mandex named it
 `S<hex time>`, as any link `stamplink()` makes), titled without the size and
 owned by `自動更新` instead of `每天自動更新`; it is listed with the time it
-is listed (the date mbbsd shows), mbbsd shows what `INDEX` makes, and
+is listed (the date mbbsd shows), mbbsd shows what `BBS_GET_GEM_INDEX` makes, and
 `export` writes it as a file, as it is then. New areas get no such entry:
 the key `i` of the gem menu shows the table of contents anywhere.
 Board names are case-insensitive: of directories differing only in case
 (left over from renames), `import-all` makes the area of the one named as
 in `.BRD` (else the latest modified) and adds the others whose `.DIR`
-lists anything to it as directories titled `[舊目錄] <name>` (`IMPORT
-<root> attach <dir>`), only when it makes the area, so a rerun adds none
+lists anything to it as directories titled `[舊目錄] <name>` (`attach`
+of `BBS_IMPORT_GEM_AREA`), only when it makes the area, so a rerun adds none
 again.
 
 Symbolic links are imported as they are (their targets), then
@@ -242,15 +242,15 @@ the backups of gem.svc.
 
 ## Deleted entries
 
-An entry deleted in mbbsd (`DELETE`, `gem.ctl delete`) is not removed: it
+An entry deleted in mbbsd (`BBS_DELETE_GEM`, `gem.ctl delete`) is not removed: it
 goes to the trash of its area, `trash:<root>` (e.g. `trash:board:Test`),
 with where it was (directory and index), who deleted it and when, as Lemmy
 marks a post deleted and an admin purges it later. The directories, their
 numbering, totals and quotas are those of what is not deleted. The top of
 the trash lists the deleted entries, the last deleted first, under names of
-their own (`T.<time>.<hex>`); `LIST` there gives who deleted each in place
+their own (`T.<time>.<hex>`); `BBS_GET_GEMS` there gives who deleted each in place
 of its owner, and when in place of its time. A trash is read as any area
-(`LIST`, `GET`, `INDEX`; `COPY` out of it), and changed only by:
+(`BBS_GET_GEMS`, `BBS_GET_GEM_CONTENT`, `BBS_GET_GEM_INDEX`; `BBS_COPY_GEM` out of it), and changed only by:
 
 ```
 gem.ctl trash Board              # what was deleted, by whom, when, from where
@@ -265,9 +265,9 @@ gem.ctl prune-missing [-n] [Board...]
                                  # every area to their trash; -n: list
 ```
 
-Renaming an area moves its trash, deleting it drops it. `REMOVE`
+Renaming an area moves its trash, deleting it drops it. `BBS_REMOVE_GEM`
 (`gem.ctl rm`) still removes for good, as for the songs ordered past the
-limit, and so does `EXPIRE` (`gem.ctl expire -days 5 Note SONGO`, for cron):
+limit, and so does `BBS_EXPIRE_GEMS` (`gem.ctl expire -days 5 Note SONGO`, for cron):
 the files of a directory older than some days, as `find .../Note/SONGO -mtime +5`
 removed them.
 
@@ -394,7 +394,7 @@ million), so a conversion has two steps:
    changes, keyed by the hash of the old one. Run again, it goes on where
    it stopped, also on a newer backup of the same database.
 2. `gem.ctl convert-apply` puts the patch into the database in place,
-   through gem.svc (`APPLY`) while it serves, or on the data directory when
+   through gem.svc (`APPLY_PATCH`) while it serves, or on the data directory when
    it is stopped: the contents it still has take their new content, those
    made after the plan are converted the same way (the patch keeps its
    arguments), and the listings that refer to them are rewritten, keeping
@@ -434,8 +434,8 @@ contents in the storage encoding (`M encoding`). gem.svc refuses such a
 database; `gem.ctl upgrade [-strip-nul] [<data_dir>|<backup copy>]`
 converts it in place: the data directory with gem.svc stopped, or a copy
 of a backup (`index/`, `contents/`) while gem.svc runs. So the gem areas
-need not be down for hours: lock them (`gem.ctl lock -all`, which the
-gem.svc of before understands: one `LOCK_ROOT` per area), take a backup,
+need not be down for hours: lock them (`gem.ctl lock -all`, with the
+gem.ctl of before if its gem.svc has another protocol), take a backup,
 upgrade a copy of it, then stop gem.svc, put the copy in place of
 `gem.pebble` and `contents.pebble`, start the new gem.svc and `gem.ctl
 unlock -all` (the locks came with the copy). Meanwhile the areas are read
@@ -526,7 +526,7 @@ then:
 Imports ignore quotas. Exported copies of the same tree are no longer
 shared after the import (their contents still are, by hash). For a whole
 board as it was on a day (its posts, header and files too), see
-"Restoring one board to a day" in `service/nest/README.md`.
+"Restoring one board to a day" in `bof/service/nest/README.md`.
 
 ### Locking an area
 
@@ -537,11 +537,11 @@ gem.ctl unlock Test
 ```
 
 A locked area (and its trash) can be read but not written: gem.svc refuses
-(`ERR bbs_gem_area_locked`) adding, changing, removing, deleting,
+(`bbs_gem_area_locked`) adding, changing, removing, deleting,
 restoring and expiring entries, moving them in or out, copying into it,
 and deleting or renaming the area, from mbbsd and from the tools; mbbsd
-tells the user that the gem area is under maintenance. `PURGE <days>`
-leaves its trash alone. `IMPORT` (also `-replace`), `EXPORT`, `VERIFY`
+tells the user that the gem area is under maintenance. `BBS_PURGE_OLD_GEMS`
+leaves its trash alone. `BBS_IMPORT_GEM_AREA` (also `-replace`), `BBS_EXPORT_GEM_AREA`, `VERIFY`
 and copying out of it still work. The lock is kept in the index, so it
 stays across restarts, and goes with backups taken meanwhile.
 
@@ -597,12 +597,12 @@ Parents come before what is below them.
 
 mbbsd shows the gem areas with `mbbsd/gem.c` (the menus, keys and prompts of
 the old `announce.c`, which read and wrote `man/` and is gone) through the
-client in `common/bbs/gem.c` (`include/gem.h`); `shmctl init` starts
+client in `bof/client/gem.c` (`bof/include/gem.h`); `shmctl init` starts
 `gem.svc`. Directories are still named by the paths of `man/`, which
 `gem_path_parse()` maps to a root and a path, so the callers of `a_menu()` did
 not change. Articles are read and edited through a file in `tmp/<pid>/gem/`.
 A paste of a copied directory shares it (copy on write). The entry of kind
-`index`, and the key `i`, show what `INDEX` makes (one snapshot, each
+`index`, and the key `i`, show what `BBS_GET_GEM_INDEX` makes (one snapshot, each
 directory read once, cut at 16 MB; `util/mandex` is gone). Deleting (`d`, `D`)
 moves entries to the trash of the area (no more to the gem area of the board
 `deleted`, nor files to the posts of the board); `u` opens the trash, path
@@ -623,17 +623,19 @@ files of `man/` (e.g. for another BBS), but mbbsd no longer reads them.
 
 ## Protocol
 
-One command per connection on the UNIX socket: a line of words, then the
-payload it announces. Replies are `OK ...` (then a payload) or
-`ERR <code> [detail]`, with `bbs_` codes as Lemmy has no gem area
-(`bbs_couldnt_find_gem_area`, `bbs_couldnt_find_gem`,
-`bbs_gem_already_exists`, `bbs_gem_quota_exceeded`, ...). A directory is
-`<root> <path>` (a bare board name is `board:<name>`; names joined by `/`,
-`.` for the top); an entry is `<root> <path> <index> <name>`, the index being
-where the client last saw it (-1 if unknown). Adding at the top of an area
-that has none makes it.
+`$BBSHOME/run/gem.svc.sock`, messages of `bof/lib/svcmsg` (with `PING` and
+`STATUS`, which has Pebble's metrics too; `bof/lib/svcrpc`). Errors have
+`bbs_` names as Lemmy has no gem area (`bbs_couldnt_find_gem_area`,
+`bbs_couldnt_find_gem`, `bbs_gem_already_exists`, `bbs_gem_quota_exceeded`,
+...).
 
-Reads take a role: `all` (the default; mbbsd checks people itself) or
+An area is `bbs_gem_area` (a bare board name is `board:<name>`). A directory
+is that and `bbs_path`, names joined by `/`, empty for the top. An entry is a
+directory, `bbs_gem_file` (its name) and `bbs_index`, where the client last
+saw it (-1 or not sent if unknown). Adding at the top of an area that has
+none makes it.
+
+Reads take a `role`: `all` (the default; mbbsd checks people itself) or
 `public` (the web, through mand): only boards and the site, without the
 entries marked hidden or for moderators (`FILE_HIDE`, `FILE_BM`). A path
 through such an entry is not found, and indexes are those the role lists,
@@ -641,58 +643,66 @@ so a page of the web is one call however deep it is. The totals of a
 public listing leave out its hidden entries but not those deeper below.
 
 Text is UTF-8, as gem.svc keeps it and as with the other services; only
-renders (`RENDER`, `INDEX`, `GET_CACHED`) are in the BBS encodings. Text
-that is not UTF-8 is refused with `bbs_invalid_encoding`. The C client
-(`common/bbs/gem.c`) converts what mbbsd has and gives it `gem_entry_t`
-(`include/gem.h`) in the BBS encodings. An entry is sent as a record,
-little endian: `uint8 kind` (1 file, 2 dir, 3 link, 4 missing, 5 index),
-3 bytes of padding, `uint32 nodes` (dir: entries below), `uint64 bytes`
-(file: size; dir: bytes below), `int64 mtime`, then a meta. A meta (also
-sent by `ADD`, `SET_HEADER`, `COPY` and `MOVE`) is the fields of
-`fileheader_t`: `int64 modified`, `uint32 multi`, `uint16 filemode`,
-`int16 upvote`, `int16 downvote`, `uint16 comments`, four `uint16`
-lengths, then the name, owner, date and title (UTF-8).
+renders (`BBS_RENDER_GEMS`, `BBS_GET_GEM_INDEX`, `BBS_GET_CACHED_GEM`) are in
+the BBS encodings. Text that is not UTF-8 is refused with
+`bbs_invalid_encoding`. The C client (`bof/client/gem.c`) converts what mbbsd
+has and gives it `gem_entry_t` (`bof/include/gem.h`) in the BBS encodings.
 
-| Command | Reply |
-|---|---|
-| `PING` | `PONG` |
-| `ROOTS` | `OK <n>`, then a root per line |
-| `STAT <root>` | `OK <files> <dirs> <links> <missing> <bytes> <depth> <nodes>` |
-| `QUOTA <root>` | `OK <nodes> <dirs> <bytes> <width> <depth> <copy>` |
-| `LIST <root> <path> [<offset> [<limit> [<role>]]]` | `OK <count> <n> <files> <dirs> <links> <missing> <bytes> <depth>`, then n records |
-| `ENTRY <entry> [<role>]` | `OK <index> <target bytes>`, record, link target |
-| `GET <entry> [<role>]` | `OK <bytes> <mtime>`, content (UTF-8) |
-| `GET_CACHED <entry> [<role>]` | `OK <bytes> <mtime> <file>` (shared, read only), or `OK <bytes> <mtime> -`, content; in the storage encoding |
-| `STATS` | `OK <bytes>`, the counts of the commands and the file cache as JSON (svcstats) |
-| `ADD <file\|dir> <root> <path> <pos> <meta bytes> <bytes>` + meta + content | `OK <index>`, record (an empty name is made up) |
-| `SET_HEADER <entry> <meta bytes>` + meta | `OK`, record. An owner, title or date that renders as the kept one is kept whole |
-| `PUT <entry> <bytes>` + content | `OK` |
-| `REMOVE <entry>` | `OK` (for good) |
-| `DELETE <entry> <by>` | `OK <name in the trash>` |
-| `TRASH <root>` | `OK <n>`, then n lines: name, kind, deleted at, by, index, name it had, path, tab, title |
-| `TRASH_ENTRY <root> <name>` | `OK <index> <deleted at> <by> <name it had>`, then the path |
-| `RESTORE <root> <name>` | `OK <index> <name>`, then the path |
-| `PURGE <days>` or `PURGE <root> <name>` | `OK <n>` |
-| `PRUNE_MISSING <root\|*> <by> [dry]` | `OK <n>`, then n entries (to the trash; dry: listed only) |
-| `EXPIRE <root> <path> <days>` | `OK <n>` (files older than days days, for good) |
-| `REORDER <entry> <to>` | `OK <index>` |
-| `COPY <entry> <to root> <to path> <pos> <meta bytes or 0>` [+ meta] | `OK <index>`, record |
-| `MOVE <entry> <to root> <to path> <pos> <meta bytes or 0>` [+ meta] | `OK <index>`, record |
-| `CREATE_ROOT`, `DELETE_ROOT <root>`, `RENAME_ROOT <from> <to>` | `OK` |
-| `IMPORT <root> [replace] [<abs dir>]` | `OK <ms> <stats>` |
-| `EXPORT <root> <abs dir>` | `OK <stats>` |
-| `VERIFY [fix]` | `OK <ok> <listings> <blobs> <entries> <stored bytes> <pending> <n>`, then n problems |
-| `INDEX <root>` | `OK <bytes>`, the table of contents |
-| `RENDER <root> <path> [<role>]` | `OK <bytes>`, the `.DIR` of the directory, made from the fields kept |
-| `RESOLVE_LINKS [<old BBSHOME>...]` | `OK <dirs> <files> <indexes> <broken> <loops> <n>`, then n problems |
-| `PENDING` | `OK <listings waiting to be freed>` |
-| `BACKUP [<name>\|<abs path>]` | `OK <dir>` (Pebble checkpoint) |
-| `APPLY <abs patch dir> [pause=<d>] [max=<n>]` | `OK <stats>` (a patch of `convert-plan`, area by area; not during imports) |
-| `DEDUPE [dry] [batch=<n>] [pause=<d>]` | `OK <stats>` (merges directories alike; not during imports) |
-| `COMPACT [index\|contents]` | `OK <seconds>` (Pebble compaction of all keys) |
-| `LOCK_ROOT <root> <by> [reason...]` | `OK` |
-| `UNLOCK_ROOT <root>` | `OK <was locked: 0\|1>` |
-| `LOCKS` | `OK <n>`, then n lines: root, by, when, tab, reason |
+An entry is replied as these fields, those that are empty or 0 left out; a
+list repeats them, each entry beginning with its `kind`:
+
+- `kind` (`file`, `dir`, `link`, `missing`, `index`), `bbs_gem_file`,
+  `bbs_nodes` (dir: entries below), `bbs_bytes` (file: size; dir: bytes
+  below), `bbs_changed_at` (made or last changed);
+- those of `fileheader_t`: `name` (the title), `creator_name`, `bbs_date` (as
+  listed), `updated_at`, `bbs_money`, `bbs_modes`, `upvotes`, `downvotes`,
+  `comments`.
+
+A command that takes the "header" of an entry takes the latter and
+`new_gem_file`, its new name.
+
+| Command | Fields | Reply |
+|---|---|---|
+| `BBS_GET_GEM_AREAS` | | `bbs_gem_area`... |
+| `BBS_STAT_GEM_AREA` | area | `files`, `dirs`, `links`, `missing`, `bytes`, `depth` |
+| `BBS_GET_GEM_QUOTA` | area | `nodes`, `dirs`, `bytes`, `width`, `depth`, `copy` (0: none) |
+| `BBS_GET_GEMS` | directory, `offset`, `limit` (-1 or not sent: all), `role` | `total` (entries of the directory), those of `BBS_STAT_GEM_AREA` below it, then entries |
+| `BBS_GET_GEM` | entry, `role` | `bbs_index`, `bbs_target` (links), the entry |
+| `BBS_GET_GEM_CONTENT` | entry, `role` | `bbs_changed_at`, `content` (UTF-8) |
+| `BBS_GET_CACHED_GEM` | entry, `role` | `path` (a file, shared, read only) and its `bbs_bytes`, or `content`; `bbs_changed_at`; in the storage encoding |
+| `BBS_CREATE_GEM` | `kind` (`file` or `dir`), directory, `pos` (-1: the end), header, `content` | `bbs_index`, the entry (an empty name is made up) |
+| `BBS_EDIT_GEM` | entry, header (an empty name keeps the old one) | the entry. An owner, title or date that renders as the kept one is kept whole |
+| `BBS_SET_GEM_CONTENT` | entry, `content` | |
+| `BBS_SET_GEM_LINK` | entry, `bbs_target` | the entry, a link now |
+| `BBS_REMOVE_GEM` | entry | (for good) |
+| `BBS_REORDER_GEM` | entry, `pos` | `bbs_index` |
+| `BBS_COPY_GEM`, `BBS_MOVE_GEM` | entry, `to_gem_area`, `to_path`, `pos`, header (kept if there is no `new_gem_file`) | `bbs_index`, the entry |
+| `BBS_DELETE_GEM` | entry, `bbs_deleted_by` | `bbs_gem_file` (its name in the trash) |
+| `BBS_GET_DELETED_GEMS` | area | of each: `bbs_gem_file`, `kind`, `deleted_at`, `bbs_deleted_by`, where it was (`bbs_index`, `old_gem_file`, `bbs_path`), `name` |
+| `BBS_GET_DELETED_GEM` | area, `bbs_gem_file` | the same of one |
+| `BBS_RESTORE_GEM` | area, `bbs_gem_file` | `bbs_index`, `bbs_gem_file`, `bbs_path`: where it is now |
+| `BBS_PURGE_GEM` | area, `bbs_gem_file` | |
+| `BBS_PURGE_OLD_GEMS` | `days` | `count`: what every trash had for longer |
+| `BBS_PRUNE_MISSING_GEMS` | area or `*`, `bbs_deleted_by`, `dry` | `entry`... (to the trash; `dry`: listed only) |
+| `BBS_EXPIRE_GEMS` | directory, `days` | `count` (files older than that, for good) |
+| `BBS_CREATE_GEM_AREA`, `BBS_DELETE_GEM_AREA` | area | |
+| `BBS_RENAME_GEM_AREA` | area, `new_gem_area` | |
+| `BBS_IMPORT_GEM_AREA` | area, `replace`, `attach`, `dir` (absolute) | `ms`, `text` |
+| `BBS_IMPORT_DIGEST` | area (a board), `dir` (absolute) | `ms`, `text`, `added`, `existing`, `missing`, `errors` |
+| `BBS_EXPORT_GEM_AREA` | area, `dir` (absolute) | `text` |
+| `BBS_GET_GEM_INDEX` | area | `content`: the table of contents |
+| `BBS_RENDER_GEMS` | directory, `role` | `content`: the `.DIR` of the directory, made from the fields kept |
+| `BBS_RESOLVE_GEM_LINKS` | `old_home`... (absolute) | `dirs`, `files`, `indexes`, `broken`, `loops`, `problem`... |
+| `BBS_LOCK_GEM_AREA` | area, `locked_by`, `reason` | |
+| `BBS_UNLOCK_GEM_AREA` | area | `unlocked`: whether it was locked |
+| `BBS_GEM_AREA_LOCKS` | | `bbs_gem_area`, `locked_by`, `locked_at`, `reason` of each |
+| `VERIFY` | `fix` | `ok`, `listings`, `blobs`, `entries`, `stored_bytes`, `pending`, `problem`... |
+| `APPLY_PATCH` | `dir` (absolute), `pause`, `max`, `workers` | `text` (a patch of `convert-plan`, area by area; not during imports) |
+| `DEDUPE` | `dry`, `batch`, `pause` | `text` (merges directories alike; not during imports) |
+| `BACKUP` | `name` or an absolute path | `path` of the Pebble checkpoint |
+| `COMPACT` | `which` (`index`, `contents`) | `seconds` |
+| `PENDING` | | `count` of listings waiting to be freed |
+| `STATS` | | `text`: the counts of the commands and the file cache as JSON (svcstats) |
 
 ## Quick guide
 

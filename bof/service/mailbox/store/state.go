@@ -14,7 +14,6 @@ package store
 import (
 	"encoding/binary"
 	"errors"
-	"os"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -62,15 +61,6 @@ func readState(r reader, lbox string) (boxState, bool, error) {
 	return st, true, nil
 }
 
-// dirStamp is the state of the .DIR of mailbox (ok false if there is none).
-func (s *Store) dirStamp(mailbox string) (mtime, size int64, ok bool) {
-	fi, err := os.Stat(s.cache.Path(mailbox, ".DIR"))
-	if err != nil {
-		return 0, 0, false
-	}
-	return fi.ModTime().UnixNano(), fi.Size(), true
-}
-
 func (s *Store) setState(lbox string, st boxState) error {
 	return s.db.Set(stateKey(lbox), st.encode(), s.writeOpts())
 }
@@ -107,7 +97,7 @@ func (s *Store) Ensure(mailbox string) (bool, error) {
 	reimport := false
 	switch {
 	case ok && st.kind == stateImported:
-		mt, sz, _ := s.dirStamp(mailbox)
+		mt, sz, _ := s.cache.StatDir(mailbox)
 		reimport = mt != st.mtime || sz != st.size
 	case ok: // an import cut short
 		reimport = true
@@ -116,7 +106,7 @@ func (s *Store) Ensure(mailbox string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		_, sz, has := s.dirStamp(mailbox)
+		_, sz, has := s.cache.StatDir(mailbox)
 		reimport = len(recs) == 0 && has && sz > 0
 	}
 	if reimport {

@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"bof/service/gem/storage"
 	"bof/lib/svcctl"
+	"bof/service/gem/storage"
 )
 
 // Config is the configuration of gem.svc.
@@ -32,7 +32,7 @@ type Config struct {
 	Links map[string][]string
 	// Backup is the [backup] section: defaults of gem.ctl daily-backup.
 	Backup svcctl.Backup
-	// FileCacheDir keeps contents as files for GET_CACHED (filecache), at
+	// FileCacheDir keeps contents as files for BBS_GET_CACHED_GEM (filecache), at
 	// most FileCacheSize bytes (0: none).
 	FileCacheDir  string
 	FileCacheSize int64
@@ -54,7 +54,7 @@ func DataDir(bbsHome string) string { return filepath.Join(bbsHome, "db", "gem.d
 // PebbleDir is the Pebble database inside the data directory.
 func PebbleDir(dataDir string) string { return filepath.Join(dataDir, "gem.pebble") }
 
-// FileCacheDir is the default directory of GET_CACHED: $BBSHOME/cache/gem.
+// FileCacheDir is the default directory of BBS_GET_CACHED_GEM: $BBSHOME/cache/gem.
 func FileCacheDir(bbsHome string) string { return filepath.Join(bbsHome, "cache", "gem") }
 
 // Socket is the default socket of gem.svc.
@@ -198,7 +198,7 @@ func setLimit(l *storage.Limits, key, val string) (bool, error) {
 //
 //	[global]
 //	cache_size_mb = 128
-//	file_cache_size = 1G  # files of GET_CACHED in file_cache_dir; 0: none
+//	file_cache_size = 1G  # files of BBS_GET_CACHED_GEM in file_cache_dir; 0: none
 //	[quota]
 //	nodes = 100000
 //	bytes = 1G

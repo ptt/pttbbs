@@ -40,8 +40,8 @@ import (
 	"github.com/cockroachdb/pebble/bloom"
 	"github.com/cockroachdb/pebble/vfs"
 
-	"bof-site/fhdr"
 	"bof/service/readmark/marks"
+	"bof/siteapi"
 )
 
 // Keep drops marks whose newest time is older than this: posts made a
@@ -343,7 +343,7 @@ func (s *Store) Close() error {
 
 // ValidUser tells whether id can be a userid (as is_validuserid()).
 func ValidUser(id string) bool {
-	if len(id) < 2 || len(id) > fhdr.IDLen {
+	if len(id) < 2 || len(id) > siteapi.SiteLimits.ActorNameMaxLength {
 		return false
 	}
 	for i := 0; i < len(id); i++ {

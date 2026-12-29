@@ -4,40 +4,34 @@
 package daemon
 
 import (
-	"bufio"
-	"encoding/binary"
-	"fmt"
-	"io"
-	"net"
+	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/readmark/marks"
 	"bof/service/readmark/store"
 )
 
-func call(t *testing.T, sock, hdr string, payload []byte) (string, []byte) {
+// call sends a command with the fields kv; the first word is OK or an error.
+func call(t *testing.T, sock, cmd string, kv ...string) (string, svcmsg.Msg) {
 	t.Helper()
-	c, err := net.Dial("unix", sock)
+	var m svcmsg.Msg
+	for i := 0; i < len(kv); i += 2 {
+		m.Add(kv[i], kv[i+1])
+	}
+	r, err := svcrpc.Call(sock, 10*time.Second, cmd, m)
+	var e *svcrpc.Error
+	if errors.As(err, &e) {
+		return e.Name, nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	io.WriteString(c, hdr)
-	c.Write(payload)
-	r := bufio.NewReader(c)
-	line, _ := r.ReadString('\n')
-	f := strings.Fields(line)
-	if len(f) == 2 && f[0] == "OK" {
-		n, _ := strconv.Atoi(f[1])
-		buf := make([]byte, n)
-		io.ReadFull(r, buf)
-		return "OK", buf
-	}
-	return strings.TrimSpace(line), nil
+	return "OK", r
 }
 
 func TestProtocol(t *testing.T) {
@@ -55,74 +49,88 @@ func TestProtocol(t *testing.T) {
 	go srv.Serve()
 	defer srv.Stop()
 
-	if s, _ := call(t, sock, "PING\n", nil); s != "OK" {
+	if s, _ := call(t, sock, "PING"); s != "OK" {
 		t.Fatalf("PING: %s", s)
 	}
 	now := uint32(time.Now().Unix())
-	p := marks.Encode([]marks.Board{{BID: 3, W: now - 5}})
-	if s, _ := call(t, sock, fmt.Sprintf("SAVE tester 1 %d\n", len(p)), p); s != "OK" {
-		t.Fatalf("SAVE: %s", s)
+	me := []string{"name", "tester", "published_at", "1"}
+	save := func(more ...string) string {
+		s, _ := call(t, sock, "BBS_SAVE_READ_MARKS", append(me[:4:4], more...)...)
+		return s
 	}
-	s, got := call(t, sock, "LOAD tester 1\n", nil)
-	bs, err := marks.Decode(got)
-	if s != "OK" || err != nil || len(bs) != 1 || bs[0].W != now-5 {
-		t.Fatalf("LOAD: %s %+v %v", s, bs, err)
+	load := func() []marks.Board {
+		s, m := call(t, sock, "BBS_GET_READ_MARKS", me...)
+		got, _ := m.Get("marks")
+		bs, err := marks.Decode(got)
+		if s != "OK" || err != nil {
+			t.Fatalf("load: %s %v", s, err)
+		}
+		return bs
 	}
-	p = marks.Encode([]marks.Board{{BID: 4, W: now - 5}})
-	if s, _ := call(t, sock, fmt.Sprintf("SAVE tester 1 %d nosync\n", len(p)), p); s != "OK" {
-		t.Fatalf("SAVE nosync: %s", s)
+	loadBoard := func(bid string) []byte {
+		s, m := call(t, sock, "BBS_GET_BOARD_READ_MARKS", append(me[:4:4], "bbs_board_id", bid)...)
+		if s != "OK" {
+			t.Fatalf("load board: %s", s)
+		}
+		got, _ := m.Get("marks")
+		return got
 	}
-	if s, _ := call(t, sock, "SYNC\n", nil); s != "OK" {
-		t.Fatalf("SYNC: %s", s)
+	if s := save("marks", string(marks.Encode([]marks.Board{{BID: 3, W: now - 5}}))); s != "OK" {
+		t.Fatalf("save: %s", s)
 	}
-	if _, got := call(t, sock, "LOAD tester 1\n", nil); len(got) == 0 {
-		t.Fatal("LOAD after nosync: empty")
-	} else if bs, _ := marks.Decode(got); len(bs) != 2 {
-		t.Fatalf("LOAD after nosync: %+v", bs)
+	if bs := load(); len(bs) != 1 || bs[0].W != now-5 {
+		t.Fatalf("load: %+v", bs)
 	}
-	s, got = call(t, sock, "LOAD_BOARD tester 1 4\n", nil)
-	if bs, err := marks.Decode(got); s != "OK" || err != nil || len(bs) != 1 || bs[0].BID != 4 {
-		t.Fatalf("LOAD_BOARD: %s %+v %v", s, bs, err)
+	if s := save("marks", string(marks.Encode([]marks.Board{{BID: 4, W: now - 5}})), "nosync", "1"); s != "OK" {
+		t.Fatalf("save nosync: %s", s)
 	}
-	if s, got := call(t, sock, "LOAD_BOARD tester 1 99\n", nil); s != "OK" || len(got) != 0 {
-		t.Fatalf("LOAD_BOARD none: %s %v", s, got)
+	if s, _ := call(t, sock, "BBS_SYNC"); s != "OK" {
+		t.Fatalf("sync: %s", s)
+	}
+	if bs := load(); len(bs) != 2 {
+		t.Fatalf("load after nosync: %+v", bs)
+	}
+	if bs, err := marks.Decode(loadBoard("4")); err != nil || len(bs) != 1 || bs[0].BID != 4 {
+		t.Fatalf("load board: %+v %v", bs, err)
+	}
+	if got := loadBoard("99"); len(got) != 0 {
+		t.Fatalf("load board none: %v", got)
 	}
 	// Boards 1..4: none read, no post, read (W), a post since.
 	srv.LastPostTimes = func() []uint32 { return []uint32{now - 5, 0, now - 5, now - 1} }
-	if s, got := call(t, sock, "UNREAD_BOARDS tester 1\n", nil); s != "OK" || len(got) != 9 ||
-		binary.LittleEndian.Uint32(got[4:]) != 4 || got[8] != 0b1001 {
-		t.Fatalf("UNREAD_BOARDS: %s %v", s, got)
+	if s, m := call(t, sock, "BBS_GET_UNREAD_BOARDS", me...); s != "OK" || m.Int("boards") != 4 ||
+		m.Int("checked_at") < int64(now) || m.Text("bits") != "\x09" {
+		t.Fatalf("unread boards: %s %q", s, m)
 	}
-	if s, got := call(t, sock, "METRICS\n", nil); s != "OK" || !strings.Contains(string(got), "UNREAD_BOARDS=1") ||
-		!strings.Contains(string(got), "SAVE=2 ") || !strings.Contains(string(got), "boards avg=1 max=1") {
-		t.Fatalf("METRICS: %s %q", s, got)
+	if s, m := call(t, sock, "STATUS"); s != "OK" || !strings.Contains(m.Text("text"), " BBS_GET_UNREAD_BOARDS=1") ||
+		!strings.Contains(m.Text("text"), " BBS_SAVE_READ_MARKS=2 ") || !strings.Contains(m.Text("text"), "boards avg=1 max=1") {
+		t.Fatalf("STATUS: %s %q", s, m)
 	}
-	if s, _ := call(t, sock, "SAVE tester 1 3\n", []byte{1, 2, 3}); s != "ERR malformed" {
+	if s := save("marks", "\x01\x02\x03"); s != "malformed" {
 		t.Fatalf("malformed: %s", s)
 	}
-	if s, _ := call(t, sock, "NOPE\n", nil); s != "ERR unknown_command" {
-		t.Fatalf("unknown: %s", s)
+	for _, c := range []struct {
+		want string
+		req  []string
+	}{
+		{"bad_request", []string{"BBS_SAVE_READ_MARKS", "name", "tester"}},
+		{"unknown_command", []string{"NOPE"}},
+		{"OK", []string{"BBS_RENAME_READ_MARKS", "name", "tester", "new_name", "tester2"}},
+		{"bad_request", []string{"BBS_RENAME_READ_MARKS", "name", "tester2"}},
+		{"OK", []string{"BBS_RENAME_READ_MARKS", "name", "tester2", "new_name", "tester"}},
+		{"OK", []string{"BBS_DELETE_READ_MARKS", "name", "tester"}},
+	} {
+		if s, _ := call(t, sock, c.req[0], c.req[1:]...); s != c.want {
+			t.Fatalf("%q: %s", c.req, s)
+		}
 	}
-	if s, _ := call(t, sock, "RENAME tester tester2\n", nil); s != "OK" {
-		t.Fatalf("RENAME: %s", s)
+	if s, m := call(t, sock, "BACKUP", "name", "daily-1"); s != "OK" || m.Text("path") != filepath.Join(dir, "db", "backup", "daily-1") {
+		t.Fatalf("BACKUP: %s %q", s, m)
 	}
-	if s, _ := call(t, sock, "RENAME tester2\n", nil); s != "ERR bad_request" {
-		t.Fatalf("RENAME short: %s", s)
-	}
-	if s, _ := call(t, sock, "RENAME tester2 tester\n", nil); s != "OK" {
-		t.Fatalf("RENAME back: %s", s)
-	}
-	if s, _ := call(t, sock, "DELETE tester\n", nil); s != "OK" {
-		t.Fatalf("DELETE: %s", s)
-	}
-	s, got = call(t, sock, "BACKUP daily-1\n", nil)
-	if s != "OK" || string(got) != filepath.Join(dir, "db", "backup", "daily-1") {
-		t.Fatalf("BACKUP: %s %q", s, got)
-	}
-	if s, _ := call(t, sock, "BACKUP daily-1\n", nil); s != "ERR backup_exists" {
+	if s, _ := call(t, sock, "BACKUP", "name", "daily-1"); s != "backup_exists" {
 		t.Fatalf("BACKUP again: %s", s)
 	}
-	if s, _ := call(t, sock, "BACKUP ../x\n", nil); s != "ERR bad_request" {
+	if s, _ := call(t, sock, "BACKUP", "name", "../x"); s != "bad_request" {
 		t.Fatalf("BACKUP ../x: %s", s)
 	}
 }

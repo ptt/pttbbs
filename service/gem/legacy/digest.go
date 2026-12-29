@@ -10,12 +10,15 @@ import (
 	"sync"
 	"time"
 
+	"bof-site/fhdr"
+	"bof/service/gem/daemon"
 	"bof/service/gem/storage"
+	"bof/siteapi"
 )
 
 // DigestDir and digest titles match GEM_DIGEST_DIR / GEM_DIGEST_TITLE in
 // include/common.h and digest_item() in common/bbs/gem_digest.c (Big5;
-// storage.Text).
+// Text).
 const DigestDir = "DIGEST"
 
 var (
@@ -31,23 +34,11 @@ type ImportDigestOptions struct {
 	Workers int
 	Logf    func(format string, args ...any)
 	Stop    <-chan struct{}
-	Codec   storage.Codec // of .Names and the files
+	Codec   siteapi.Codec // of .Names and the files
 }
 
 // DigestStats counts the outcome of ImportDigest.
-type DigestStats struct {
-	Total    int
-	Added    int
-	Existing int
-	Missing  int
-	Errors   int
-	Bytes    int64
-}
-
-func (s DigestStats) String() string {
-	return fmt.Sprintf("total=%d added=%d existing=%d missing=%d errors=%d bytes=%d",
-		s.Total, s.Added, s.Existing, s.Missing, s.Errors, s.Bytes)
-}
+type DigestStats = daemon.DigestStats
 
 func digestBoardDir(bbsHome, board string) string {
 	if board == "" {
@@ -56,17 +47,17 @@ func digestBoardDir(bbsHome, board string) string {
 	return filepath.Join(bbsHome, "boards", board[:1], board)
 }
 
-func digestItemMeta(post *storage.Header, name string, c storage.Codec) storage.Meta {
-	m := storage.ImportMeta(post, c)
+func digestItemMeta(post *fhdr.Header, name string, c siteapi.Codec) storage.Meta {
+	m := ImportMeta(post, c)
 	return storage.Meta{Name: name, Owner: m.Owner, Date: m.Date, Published: m.Published,
-		Title: storage.Text(digestTitlePrefix) + m.Title}
+		Title: Text(digestTitlePrefix) + m.Title}
 }
 
 func digestDirMeta(now time.Time) storage.Meta {
 	return storage.Meta{
 		Name:  DigestDir,
 		Owner: "SYSOP",
-		Title: storage.Text(digestDirTitle),
+		Title: Text(digestDirTitle),
 		Date:  fmt.Sprintf("%2d/%02d", int(now.Month()), now.Day()),
 	}
 }
@@ -75,6 +66,9 @@ func digestDirMeta(now time.Time) storage.Meta {
 // into the DIGEST directory of board:<Board> in batches, avoiding O(N^2)
 // listing rewrites and skipping entries already in DIGEST without reading them.
 func ImportDigest(st *storage.Store, opts ImportDigestOptions) (DigestStats, error) {
+	if opts.Codec == nil {
+		return DigestStats{}, errNoCodec
+	}
 	if opts.Board == "" {
 		return DigestStats{}, fmt.Errorf("empty board name")
 	}

@@ -4,7 +4,7 @@
 package main
 
 import (
-	"encoding/json"
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -16,7 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"bof/service/mailbox/daemon"
+	"bof/service/mailbox/store"
 )
 
 var relTime = regexp.MustCompile(`^(\d+)([dhm])$`)
@@ -50,6 +50,8 @@ func parseWhen(s string, now time.Time) (int64, error) {
 	}
 	return 0, fmt.Errorf("unknown time %q", s)
 }
+
+var oneLine = strings.NewReplacer("\\", `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`)
 
 func currentUser() string {
 	if u, err := user.Current(); err == nil && u.Username != "" {
@@ -88,7 +90,7 @@ func runSearchMails(args []string, stdout io.Writer, now time.Time) int {
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
-	r := daemon.SearchMailsRequest{
+	r := store.SearchMailsRequest{
 		Q: fromTerm(strings.Join(fset.Args(), " ")), Mailbox: *mailbox, Creator: *creator,
 		TitleOnly: *titleOnly, Sort: *sortBy, Page: *page, Limit: *limit,
 		ShowTrash: *trash, Regexp: fromTerm(*re),
@@ -114,47 +116,36 @@ func runSearchMails(args []string, stdout io.Writer, now time.Time) int {
 			return fail(fmt.Errorf("search-mails: -re: %v", err))
 		}
 	}
-	payload, _ := json.Marshal(r)
-	rep, err := cl.Do(fmt.Sprintf("BBS_SEARCH_PRIVATE_MESSAGES %d", len(payload)), payload)
+	ms, deleted, err := cl.Search(r)
 	if err != nil {
 		return fail(err)
 	}
-	defer rep.Close()
-	count := int(rep.Int(0))
-	deleted := int(rep.Int(1))
-	lines, err := rep.Lines(count)
-	if err != nil {
-		return fail(err)
+	line := func(tab io.Writer, m *store.Mail, at, title string) {
+		state := "-"
+		if m.Deleted || r.DeleteBy != "" && deleted > 0 {
+			state = "trash"
+		}
+		fmt.Fprintf(tab, "%d\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", m.ID, m.Mailbox, m.File,
+			cmp.Or(m.Creator, "-"), at, state, m.FileSize, title)
 	}
 	switch {
 	case *tsv:
-		for _, l := range lines {
-			fmt.Fprintln(stdout, l)
+		for _, m := range ms {
+			line(stdout, m, strconv.FormatInt(m.Published, 10), oneLine.Replace(m.Title))
 		}
 	case *ids:
-		for _, l := range lines {
-			if id, _, ok := strings.Cut(l, "\t"); ok {
-				fmt.Fprintln(stdout, id)
-			}
+		for _, m := range ms {
+			fmt.Fprintln(stdout, m.ID)
 		}
 	default:
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "ID\tMAILBOX\tFILE\tCREATOR\tTIME\tSTATE\tSIZE\tTITLE")
-		for _, l := range lines {
-			f := strings.SplitN(l, "\t", 8)
-			if len(f) < 8 {
-				continue
-			}
-			ts := f[4]
-			if sec, err := strconv.ParseInt(ts, 10, 64); err == nil {
-				ts = time.Unix(sec, 0).Format("2006-01-02 15:04")
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				f[0], f[1], f[2], f[3], ts, f[5], f[6], textToTerm(f[7]))
+		for _, m := range ms {
+			line(tw, m, time.Unix(m.Published, 0).Format("2006-01-02 15:04"), textToTerm(oneLine.Replace(m.Title)))
 		}
 		tw.Flush()
 		if *del {
-			fmt.Fprintf(stdout, "%d mails matched, %d moved to trash\n", count, deleted)
+			fmt.Fprintf(stdout, "%d mails matched, %d moved to trash\n", len(ms), deleted)
 		}
 	}
 	return 0

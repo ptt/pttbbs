@@ -12,26 +12,28 @@ import (
 	"strings"
 	"testing"
 
+	"bof-site/fhdr"
+	"bof/lib/flags"
 	"bof/service/gem/storage"
 )
 
-func hdr(name, title string) storage.Header {
-	var h storage.Header
+func hdr(name, title string) fhdr.Header {
+	var h fhdr.Header
 	h.SetFilename(name)
 	h.SetTitle([]byte(title))
 	h.SetOwner("SYSOP")
-	h.SetFilemode(storage.FileBM)
+	h.SetFilemode(flags.BBSGemModeratorOnly)
 	return h
 }
 
 // meta is the fields of hdr, as an import keeps them.
 func meta(name, title string) storage.Meta {
 	h := hdr(name, title)
-	return storage.ImportMeta(&h, storage.Codec{})
+	return ImportMeta(&h, fhdr.Codec{})
 }
 
 // writeDir writes a .DIR of headers into dir.
-func writeDir(t *testing.T, dir string, hs ...storage.Header) {
+func writeDir(t *testing.T, dir string, hs ...fhdr.Header) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -126,7 +128,7 @@ func testImportExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	stats, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test"})
+	stats, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +136,7 @@ func testImportExport(t *testing.T) {
 	if stats != want {
 		t.Fatalf("stats %v, want %v", stats, want)
 	}
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test"}); err == nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test"}); err == nil {
 		t.Fatal("imported twice")
 	}
 	tot, err := st.RootTotals("board:Test")
@@ -153,7 +155,7 @@ func testImportExport(t *testing.T) {
 	}
 	for _, i := range []int{3, 7} {
 		e := &top.Entries[i]
-		if e.Kind != storage.KindIndex || e.Meta.Title != storage.Text(indexTitle) || e.Meta.Owner != storage.Text([]byte(indexOwner)) {
+		if e.Kind != storage.KindIndex || e.Meta.Title != Text(indexTitle) || e.Meta.Owner != Text([]byte(indexOwner)) {
 			t.Fatalf("entry %d: %s %q %q", i, e.Kind, e.Meta.Title, e.Meta.Owner)
 		}
 	}
@@ -175,7 +177,7 @@ func testImportExport(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "out")
-	if _, err := ExportRoot(st, "board:Test", out, "", storage.Codec{}); err != nil {
+	if _, err := ExportRoot(st, "board:Test", out, "", fhdr.Codec{}); err != nil {
 		t.Fatal(err)
 	}
 	// The export has what .DIR lists (the empty record too, and the record
@@ -196,7 +198,7 @@ func testImportExport(t *testing.T) {
 	}
 	for _, name := range []string{IndexEntryName, IndexName} {
 		// Written in Big5, as the files of man/.
-		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || !bytes.Equal(data, storage.Codec{}.EncodeContent(index)) {
+		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || !bytes.Equal(data, fhdr.Codec{}.EncodeContent(index)) {
 			t.Fatalf("%s: %q %v, want %q", name, data, err, index)
 		}
 	}
@@ -205,13 +207,13 @@ func testImportExport(t *testing.T) {
 		t.Fatalf(".DIR: %d records %v", len(hs), err)
 	}
 	for i := range hs {
-		if hs[i] != top.Entries[i].Meta.Header(storage.Codec{}) {
+		if hs[i] != Header(&top.Entries[i].Meta, fhdr.Codec{}) {
 			t.Fatalf(".DIR record %d: %q", i, hs[i].Filename())
 		}
 	}
 
 	// Replacing drops the old tree.
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test", Replace: true}); err != nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test", Replace: true}); err != nil {
 		t.Fatal(err)
 	}
 	// The 3 old listings, and the pins of the import when it stored in pieces.
@@ -255,13 +257,13 @@ func TestImportAttach(t *testing.T) {
 	}
 	defer st.Close()
 	h := storage.Meta{Title: "[old] old"}
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test", Dir: old, Attach: &h}); err == nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test", Dir: old, Attach: &h}); err == nil {
 		t.Fatal("attached to an area that is not there")
 	}
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test"}); err != nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Test", Dir: old, Attach: &h}); err != nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Test", Dir: old, Attach: &h}); err != nil {
 		t.Fatal(err)
 	}
 	l, err := st.List("board:Test", nil)

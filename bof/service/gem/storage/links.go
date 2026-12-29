@@ -280,3 +280,7 @@ func walkTo(t *Tx, id ListingID, path []string) (*Listing, error) {
 	}
 	return l, nil
 }
+
+// HomePrefix ("~/") stands for BBSHOME in a link target (gem.ctl link),
+// which stays right if BBSHOME moves.
+const HomePrefix = "~/"

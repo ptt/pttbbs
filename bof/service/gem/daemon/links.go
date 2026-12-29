@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"pttbbs/gem/legacy"
 	"bof/service/gem/protocol"
 	"bof/service/gem/storage"
 )
@@ -39,20 +38,12 @@ func (s *Server) linkPath(root string, dir []string, target string) (string, boo
 	if s.cfg.LinkFile == nil {
 		return "", false
 	}
-	if rel, ok := legacy.BBSPath(s.homes(), root, dir, target); ok {
+	for _, rel := range s.cfg.Legacy.LinkPaths(root, dir, target) {
 		if p, ok := s.cfg.LinkFile(root, rel); ok {
 			return p, true
 		}
 	}
-	if legacy.IsHomeRelative(target) {
-		return s.cfg.LinkFile(root, target)
-	}
 	return "", false
-}
-
-func (s *Server) homes() []string {
-	s.homesOnce.Do(func() { s.homeDirs = legacy.Homes(s.cfg.BBSHome, legacy.DefaultOldHomes) })
-	return s.homeDirs
 }
 
 // linkFile returns the file the link e of root in dir reads and writes,
@@ -155,7 +146,7 @@ func (s *Server) setLink(rf storage.Ref, target string) (storage.Entry, error) {
 	p, ok := s.cfg.LinkFile, false
 	var file string
 	if p != nil {
-		file, ok = p(rf.Root, strings.TrimPrefix(target, legacy.HomePrefix))
+		file, ok = p(rf.Root, strings.TrimPrefix(target, storage.HomePrefix))
 	}
 	if !ok {
 		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_not_allowed", Detail: fmt.Sprintf("%s may not link to %s ([board] links)", rf.Root, target)}
@@ -170,5 +161,5 @@ func (s *Server) setLink(rf storage.Ref, target string) (storage.Entry, error) {
 		return storage.Entry{}, &storage.Error{Code: "bbs_gem_link_target_missing", Detail: fmt.Sprintf("%s is not a file", target)}
 	}
 	rel, _ := filepath.Rel(s.cfg.BBSHome, file)
-	return s.st.SetLink(rf, legacy.HomePrefix+rel)
+	return s.st.SetLink(rf, storage.HomePrefix+rel)
 }

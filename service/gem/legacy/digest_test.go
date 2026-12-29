@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -30,7 +31,7 @@ func TestImportDigest(t *testing.T) {
 
 	var dirBuf bytes.Buffer
 	addRec := func(name, owner, date, title, content string) {
-		var h storage.Header
+		var h fhdr.Header
 		h.SetFilename(name)
 		h.SetOwner(owner)
 		h.SetDate(date)
@@ -52,7 +53,7 @@ func TestImportDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := ImportDigest(st, ImportDigestOptions{BBSHome: bbsHome, Board: "Test", Workers: 2})
+	got, err := ImportDigest(st, ImportDigestOptions{Codec: fhdr.Codec{}, BBSHome: bbsHome, Board: "Test", Workers: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestImportDigest(t *testing.T) {
 	if len(l.Entries) != 2 || l.Entries[0].Name() != "M.1000.A.001" || l.Entries[1].Name() != "M.1001.A.002" {
 		t.Fatalf("entries = %+v", l.Entries)
 	}
-	if !strings.HasPrefix(l.Entries[0].Meta.Title, storage.Text(digestTitlePrefix)) {
+	if !strings.HasPrefix(l.Entries[0].Meta.Title, Text(digestTitlePrefix)) {
 		t.Fatalf("title = %q", l.Entries[0].Meta.Title)
 	}
 	content, err := st.ReadBlob(l.Entries[0].Blob)
@@ -76,7 +77,7 @@ func TestImportDigest(t *testing.T) {
 	}
 
 	// Re-running skips everything already present without re-reading.
-	got2, err := ImportDigest(st, ImportDigestOptions{BBSHome: bbsHome, Board: "Test", Workers: 2})
+	got2, err := ImportDigest(st, ImportDigestOptions{Codec: fhdr.Codec{}, BBSHome: bbsHome, Board: "Test", Workers: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestImportDigest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bdir, ".Names"), dirBuf.Bytes(), 0644); err != nil {
 		t.Fatal(err)
 	}
-	got3, err := ImportDigest(st, ImportDigestOptions{BBSHome: bbsHome, Board: "Test", Workers: 2})
+	got3, err := ImportDigest(st, ImportDigestOptions{Codec: fhdr.Codec{}, BBSHome: bbsHome, Board: "Test", Workers: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

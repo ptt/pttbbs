@@ -7,20 +7,20 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bof/service/gem/storage"
 	"bof/lib/textfix"
+	"bof/service/gem/storage"
 )
 
 func TestApplyProtocol(t *testing.T) {
 	c, home := start(t, storage.Limits{})
-	if _, err := c.Simple(addLine("ADD file Test . -1", meta("M.1.A", "nul"), []byte("a\x00b"))); err != nil {
+	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.1.A", "nul"), []byte("a\x00b")); err != nil {
 		t.Fatal(err)
 	}
-	w, err := c.Simple("BACKUP before")
+	w, err := c.Call("BACKUP", "name", "before")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := storage.OpenBackup(w[0])
+	src, err := storage.OpenBackup(w.Text("path"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,38 +39,38 @@ func TestApplyProtocol(t *testing.T) {
 	pt.Close()
 	src.Close()
 
-	if _, err := c.Simple("APPLY patch"); code(err) != "bbs_gem_bad_request" {
+	if _, err := c.Call("APPLY_PATCH", "dir", "patch"); code(err) != "bbs_gem_bad_request" {
 		t.Errorf("relative: %v", err)
 	}
-	if w, err := c.Simple("APPLY " + dir); err != nil {
+	if w, err := c.Call("APPLY_PATCH", "dir", dir); err != nil {
 		t.Fatal(err)
 	} else {
-		t.Log(w)
+		t.Log(w.Text("text"))
 	}
-	if _, err := c.Simple("APPLY " + dir + " frob"); code(err) != "bbs_gem_bad_request" {
+	if _, err := c.Call("APPLY_PATCH", "dir", dir, "pause", "frob"); code(err) != "bbs_gem_bad_request" {
 		t.Errorf("bad option: %v", err)
 	}
 	// Again: nothing left to do.
-	if _, err := c.Simple("APPLY " + dir + " pause=0s max=100"); err != nil {
+	if _, err := c.Call("APPLY_PATCH", "dir", dir, "pause", "0s", "max", 100); err != nil {
 		t.Fatal(err)
 	}
-	if w, err := c.Simple("DEDUPE dry"); err != nil || len(w) == 0 {
+	if w, err := c.Call("DEDUPE", "dry", true); err != nil || w.Text("text") == "" {
 		t.Fatalf("DEDUPE dry: %q %v", w, err)
 	}
-	if _, err := c.Simple("DEDUPE batch=10 pause=0s"); err != nil {
+	if _, err := c.Call("DEDUPE", "batch", 10, "pause", "0s"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Simple("DEDUPE frob"); code(err) != "bbs_gem_bad_request" {
+	if _, err := c.Call("DEDUPE", "batch", "frob"); code(err) != "bbs_gem_bad_request" {
 		t.Errorf("DEDUPE frob: %v", err)
 	}
-	if _, err := c.Simple("COMPACT"); err != nil {
+	if _, err := c.Call("COMPACT"); err != nil {
 		t.Fatal(err)
 	}
-	w, err = c.Simple("BACKUP after")
+	w, err = c.Call("BACKUP", "name", "after")
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := storage.OpenBackup(w[0])
+	after, err := storage.OpenBackup(w.Text("path"))
 	if err != nil {
 		t.Fatal(err)
 	}

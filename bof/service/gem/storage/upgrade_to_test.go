@@ -87,20 +87,20 @@ func TestUpgradeTo(t *testing.T) {
 	copyTree(t, filepath.Join(base, "a"), filepath.Join(base, "b"))
 
 	in := must(Open(Options{Dir: dir, NoSync: true, NoReaper: true, CacheMB: 8, Upgrade: true}))
-	must(Upgrade(in, UpgradeOptions{}))
+	must(Upgrade(in, UpgradeOptions{Records: testRecords{}}))
 	want := tree(t, in)
 	in.Close()
 
 	src := must(Open(Options{Dir: filepath.Join(base, "b", "gem.pebble"), ReadOnly: true, CacheMB: 8, Upgrade: true}))
 	defer src.Close()
 	dst := must(Open(Options{Dir: filepath.Join(base, "c", "gem.pebble"), NoSync: true, NoReaper: true, CacheMB: 8}))
-	st := must(UpgradeTo(src, dst, UpgradeOptions{ByRoot: ByRootOptions{Workers: 3}}))
+	st := must(UpgradeTo(src, dst, UpgradeOptions{Records: testRecords{}, ByRoot: ByRootOptions{Workers: 3}}))
 	if st.Contents.Changed != 2 || st.Escaped != 1 || st.Locks != 1 || st.Contents.Merged != 1 {
 		t.Fatalf("stats %s", st)
 	}
 	dst.Close()
 	again := must(Open(Options{Dir: filepath.Join(base, "c", "gem.pebble"), NoSync: true, NoReaper: true, CacheMB: 8}))
-	if _, err := UpgradeTo(src, again, UpgradeOptions{}); err == nil {
+	if _, err := UpgradeTo(src, again, UpgradeOptions{Records: testRecords{}}); err == nil {
 		t.Fatal("written over a database")
 	}
 	again.Close()
@@ -138,7 +138,7 @@ func TestUpgradeToMissing(t *testing.T) {
 	dst := must(Open(Options{Dir: filepath.Join(base, "b", "gem.pebble"), NoSync: true, NoReaper: true, CacheMB: 8}))
 	defer dst.Close()
 	var log []string
-	st := must(UpgradeTo(src, dst, UpgradeOptions{ByRoot: ByRootOptions{Progress: func(s string) { log = append(log, s) }}}))
+	st := must(UpgradeTo(src, dst, UpgradeOptions{Records: testRecords{}, ByRoot: ByRootOptions{Progress: func(s string) { log = append(log, s) }}}))
 	if st.Contents.Missing != 1 || st.Contents.Blobs != 1 {
 		t.Fatalf("stats %s", st)
 	}

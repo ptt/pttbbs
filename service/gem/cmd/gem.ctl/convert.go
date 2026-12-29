@@ -23,6 +23,7 @@ import (
 
 	"bof/service/gem/config"
 	"bof/service/gem/convspec"
+	"bof/service/gem/protocol"
 	"bof/service/gem/storage"
 )
 
@@ -164,11 +165,11 @@ func applyPatchDir(dir, dataDir string, maxN int, pause time.Duration, workers i
 		if dataDir != "" {
 			return fail(errors.New("gem.svc is running: it converts its own database (no data_dir)"))
 		}
-		w, err := cl.Simple(fmt.Sprintf("APPLY %s pause=%s max=%d workers=%d", dir, pause, maxN, workers))
+		m, err := cl.Call(protocol.CmdApplyPatch, "dir", dir, "pause", pause.String(), "max", maxN, "workers", workers)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("%s applied by gem.svc in %v: %s\n", dir, time.Since(start).Round(time.Second), strings.Join(w, " "))
+		fmt.Printf("%s applied by gem.svc in %v: %s\n", dir, time.Since(start).Round(time.Second), m.Text("text"))
 		return 0
 	}
 	if dataDir == "" {
@@ -367,15 +368,11 @@ func dedupeDirs(args []string) int {
 	}
 	start := time.Now()
 	if fs.NArg() == 0 {
-		line := fmt.Sprintf("DEDUPE batch=%d pause=%s", *batch, *pause)
-		if *dry {
-			line += " dry"
-		}
-		w, err := cl.Simple(line)
+		m, err := cl.Call(protocol.CmdDedupe, "batch", *batch, "pause", pause.String(), "dry", *dry)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Printf("gem.svc in %v: %s\n", time.Since(start).Round(time.Second), strings.Join(w, " "))
+		fmt.Printf("gem.svc in %v: %s\n", time.Since(start).Round(time.Second), m.Text("text"))
 		return 0
 	}
 	var st *storage.Store

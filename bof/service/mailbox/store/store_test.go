@@ -4,6 +4,10 @@
 package store
 
 import (
+	"bof/lib/flags"
+	"bof/lib/svcmsg"
+	"bof/lib/svctext"
+	"bof/siteapi/test"
 	"bytes"
 	"errors"
 	"fmt"
@@ -33,6 +37,7 @@ func newEnv(t *testing.T) *testEnv {
 	s, err := Open(Options{
 		Dir:    DBPath(DefaultDir(root)),
 		Cache:  e.cache,
+		Codec:  sitetest.Big5{},
 		NoSync: true,
 		Logf:   t.Logf,
 		Now:    func() time.Time { return e.now },
@@ -43,14 +48,6 @@ func newEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { s.Close() })
 	e.s = s
 	return e
-}
-
-func hdr(owner, title string, mode uint16) Header {
-	var h Header
-	h.SetOwner(owner)
-	h.SetTitle([]byte(title))
-	h.SetFilemode(mode)
-	return h
 }
 
 func (e *testEnv) create(t *testing.T, box, title, content string) *Mail {
@@ -71,7 +68,7 @@ func (e *testEnv) dirNames(t *testing.T, box string) []string {
 	}
 	var out []string
 	for i := range hs {
-		out = append(out, hs[i].Filename())
+		out = append(out, hs[i].File)
 	}
 	return out
 }
@@ -134,7 +131,7 @@ func TestCreateListGet(t *testing.T) {
 		t.Errorf("get missing: %v", err)
 	}
 	// Created read: no alert.
-	if _, err := e.s.Create(CreateRequest{Mailbox: "Bob", Owner: "Bob", Title: "saved", Filemode: FileRead,
+	if _, err := e.s.Create(CreateRequest{Mailbox: "Bob", Owner: "Bob", Title: "saved", Filemode: flags.PrivateMessageRead,
 		Content: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +148,7 @@ func TestCopyOfAndEdit(t *testing.T) {
 	e := newEnv(t)
 	orig := e.create(t, "Bob", "hi", "shared content")
 	cp, err := e.s.Create(CreateRequest{Mailbox: "Alice", Creator: "Alice", Recipient: "Bob",
-		Owner: "Bob", Title: "hi", Filemode: FileRead, CopyOf: &Ref{"bob", orig.Filename()}})
+		Owner: "Bob", Title: "hi", Filemode: flags.PrivateMessageRead, CopyOf: &Ref{"bob", orig.Filename()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +167,7 @@ func TestCopyOfAndEdit(t *testing.T) {
 	}
 	// Editing one copy leaves the other.
 	m, err := e.s.Edit("alice", cp.Filename(), EditRequest{Owner: "Bob", Title: "edited",
-		Filemode: FileRead, Content: []byte("new content")})
+		Filemode: flags.PrivateMessageRead, Content: []byte("new content")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +178,8 @@ func TestCopyOfAndEdit(t *testing.T) {
 		t.Errorf("files: %q %q", fileContent(t, p1), fileContent(t, p2))
 	}
 	hs, _ := e.cache.ReadDir("Alice")
-	if string(hs[0].Title()) != "edited" {
-		t.Errorf(".DIR title %q", hs[0].Title())
+	if hs[0].Title != "edited" {
+		t.Errorf(".DIR title %q", hs[0].Title)
 	}
 	if meta, _, _ := readBlobMeta(e.s.db, orig.Blob); meta.refs != 1 {
 		t.Errorf("refs after edit = %d", meta.refs)
@@ -221,20 +218,20 @@ func TestModes(t *testing.T) {
 		t.Errorf("mark all: %d", n)
 	}
 	hs, _ := e.cache.ReadDir("Bob")
-	if hs[0].Filemode()&FileRead == 0 || hs[1].Filemode()&FileRead == 0 {
-		t.Errorf(".DIR modes %x %x", hs[0].Filemode(), hs[1].Filemode())
+	if hs[0].Filemode&flags.PrivateMessageRead == 0 || hs[1].Filemode&flags.PrivateMessageRead == 0 {
+		t.Errorf(".DIR modes %x %x", hs[0].Filemode, hs[1].Filemode)
 	}
 	total, _, _ := e.s.List("Bob", false, true, 0, 0)
 	if total != 0 {
 		t.Errorf("unread = %d", total)
 	}
-	m, err := e.s.SetModes("Bob", a.Filename(), FileMarked|FileReplied, FileRead)
-	if err != nil || m.Filemode() != FileMarked|FileReplied || m.Read || !m.Marked {
+	m, err := e.s.SetModes("Bob", a.Filename(), flags.PrivateMessageBBSMarked|flags.PrivateMessageBBSReplied, flags.PrivateMessageRead)
+	if err != nil || m.Filemode() != flags.PrivateMessageBBSMarked|flags.PrivateMessageBBSReplied || m.Read || !m.Marked {
 		t.Fatalf("modes: %v %x", err, m.Filemode())
 	}
 	hs, _ = e.cache.ReadDir("Bob")
-	if hs[0].Filemode() != FileMarked|FileReplied {
-		t.Errorf(".DIR mode %x", hs[0].Filemode())
+	if hs[0].Filemode != flags.PrivateMessageBBSMarked|flags.PrivateMessageBBSReplied {
+		t.Errorf(".DIR mode %x", hs[0].Filemode)
 	}
 	if _, err := e.s.SetModes("Bob", "M.9.A.000", 1, 0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("modes of missing: %v", err)
@@ -311,7 +308,7 @@ func TestTrash(t *testing.T) {
 	e.verify(t)
 }
 
-func writeHome(t *testing.T, e *testEnv, box string, mails map[string]string, order []Header) {
+func writeHome(t *testing.T, e *testEnv, box string, mails map[string]string, order []Record) {
 	t.Helper()
 	home := filepath.Join(e.root, "home", box[:1], box)
 	os.MkdirAll(home, 0755)
@@ -323,11 +320,8 @@ func writeHome(t *testing.T, e *testEnv, box string, mails map[string]string, or
 	}
 }
 
-func named(name, owner string, modified int64, mode uint16) Header {
-	h := hdr(owner, "t "+name, mode)
-	h.SetFilename(name)
-	h.SetModified(modified)
-	return h
+func named(name, owner string, modified int64, mode uint16) Record {
+	return Record{File: name, Owner: owner, Title: "t " + name, Modified: modified, Filemode: mode}
 }
 
 func TestImportRender(t *testing.T) {
@@ -336,8 +330,8 @@ func TestImportRender(t *testing.T) {
 		"M.1600000000.A.001": "one",
 		"M.1600000001.A.002": "two",
 		"old":                "three",
-	}, []Header{
-		named("M.1600000000.A.001", "alice", 0, FileRead),
+	}, []Record{
+		named("M.1600000000.A.001", "alice", 0, flags.PrivateMessageRead),
 		named("M.1599999999.A.003", "gone", 0, 0), // no file
 		named("M.1600000001.A.002", "x@example.org", 0, 0),
 		named("old", "carol.", 1500000000, 0),
@@ -393,7 +387,7 @@ func TestImportRender(t *testing.T) {
 func TestImportLarge(t *testing.T) {
 	e := newEnv(t)
 	mails := map[string]string{}
-	var order []Header
+	var order []Record
 	big := bytes.Repeat([]byte("0123456789abcdef"), (3*ChunkSize)/16+7)
 	for i := 0; i < importBatchMails+10; i++ {
 		name := fmt.Sprintf("M.%d.A.%03X", 1600000000+i, i%0x1000)
@@ -409,7 +403,7 @@ func TestImportLarge(t *testing.T) {
 	if err != nil || n != len(order) || missing != 0 {
 		t.Fatalf("import: %v %d %d", err, n, missing)
 	}
-	_, data, err := e.s.Get("Bob", order[5].Filename())
+	_, data, err := e.s.Get("Bob", order[5].File)
 	if err != nil || !bytes.Equal(data, big) {
 		t.Fatalf("big mail: %v %d", err, len(data))
 	}
@@ -629,7 +623,7 @@ func TestBackupReopen(t *testing.T) {
 	// Ids continue after a reopen.
 	dir := e.s.opts.Dir
 	e.s.Close()
-	s, err := Open(Options{Dir: dir, Cache: e.cache, NoSync: true})
+	s, err := Open(Options{Dir: dir, Cache: e.cache, Codec: sitetest.Big5{}, NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,19 +638,14 @@ func TestRecord(t *testing.T) {
 	m := &Mail{ID: 7, FileSize: 9, Published: 10, Updated: 11, DeletedAt: 12, Deleted: true,
 		Creator: "a", Recipient: "b", DeletedBy: "abcdefghijklmnopqrstu", File: "M.1.A.001",
 		Owner: "o", Title: "\u6a19\u984c \U000F00A4", Read: true, Marked: true, Money: 5}
-	b := m.Record()
-	if len(b) != RecordFixed+9+5+1+len(m.Title)+1+1+21 {
-		t.Fatalf("size %d", len(b))
-	}
-	d, err := ReadRecord(bytes.NewReader(b))
+	var b svcmsg.Msg
+	m.AddTo(&b)
+	d, err := MailOf(b)
 	if err != nil || d.ID != 7 || d.FileSize != 9 || d.Published != 10 || d.Updated != 11 ||
 		d.DeletedAt != 12 || d.Creator != "a" || d.Recipient != "b" ||
 		d.DeletedBy != m.DeletedBy || !d.Deleted || d.File != m.File || d.Owner != "o" ||
 		d.Title != m.Title || !d.Read || !d.Marked || d.Replied || d.Money != 5 {
 		t.Errorf("decoded %+v", d)
-	}
-	if _, err := ReadRecord(bytes.NewReader(b[:len(b)-1])); err == nil {
-		t.Error("short record read")
 	}
 }
 
@@ -666,17 +655,15 @@ type fixedCache struct {
 	names []string
 }
 
-func (c *fixedCache) Stamp(box string, h *Header) (string, error) {
+func (c *fixedCache) Stamp(box string) (string, string, error) {
 	if len(c.names) == 0 {
-		return c.FileCache.Stamp(box, h)
+		return c.FileCache.Stamp(box)
 	}
 	name := c.names[0]
 	c.names = c.names[1:]
-	*h = Header{}
-	h.SetFilename(name)
 	p := c.Path(box, name)
 	os.MkdirAll(filepath.Dir(p), 0755)
-	return p, os.WriteFile(p, nil, 0644)
+	return name, p, os.WriteFile(p, nil, 0644)
 }
 
 func TestStampSkipsTrash(t *testing.T) {
@@ -818,9 +805,9 @@ func TestNoMailFiles(t *testing.T) {
 func TestOnlineImport(t *testing.T) {
 	e := newEnv(t)
 	writeHome(t, e, "Carol", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0)})
 	writeHome(t, e, "Dave", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0),
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0),
 			named("M.1600000002.A.002", "gone", 0, 0)})
 	for _, box := range []string{"Carol", "Dave"} {
 		if _, _, err := e.s.Import(box, false, false); err != nil {
@@ -834,7 +821,7 @@ func TestOnlineImport(t *testing.T) {
 	// mbbsd without CONFIG_MAILBOX gives Carol another mail meanwhile.
 	time.Sleep(10 * time.Millisecond)
 	writeHome(t, e, "Carol", map[string]string{"M.1600000001.A.002": "two"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0),
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0),
 			named("M.1600000001.A.002", "bob", 0, 0)})
 	if n, _, err := e.s.List("Carol", false, false, 0, 0); err != nil || n != 2 {
 		t.Fatalf("Carol: %d %v", n, err)
@@ -856,19 +843,19 @@ func TestOnlineImport(t *testing.T) {
 
 	// A home never imported: only with ImportOnUse.
 	writeHome(t, e, "Erin", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0)})
 	if n, _, _ := e.s.List("Erin", false, false, 0, 0); n != 0 {
 		t.Fatalf("Erin imported: %d", n)
 	}
 	writeHome(t, e, "Fay", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0)})
 	e.s.opts.ImportOnUse = true
 	if n, _, err := e.s.List("Fay", false, false, 0, 0); err != nil || n != 1 {
 		t.Fatalf("Fay: %d %v", n, err)
 	}
 	// A new mail to a mailbox not imported yet keeps the old ones.
 	writeHome(t, e, "Gus", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0)})
 	e.create(t, "Gus", "new", "two")
 	if n, _, _ := e.s.List("Gus", false, false, 0, 0); n != 2 {
 		t.Fatalf("Gus: %d", n)
@@ -882,7 +869,7 @@ func TestEnsureLiveWritesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.create(t, "Bob", "a", "aaa")
 	writeHome(t, e, "Carol", map[string]string{"M.1600000000.A.001": "one"},
-		[]Header{named("M.1600000000.A.001", "alice", 0, 0)})
+		[]Record{named("M.1600000000.A.001", "alice", 0, 0)})
 	if _, _, err := e.s.Import("Carol", false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -996,13 +983,13 @@ func TestSearch(t *testing.T) {
 	e.verify(t)
 }
 
-// The date listed is of when the mail came, whatever .DIR had (Big5 marks
-// some put there); the date of .DIR is not kept.
-func TestImportBig5Date(t *testing.T) {
+// The date listed is of when the mail came, whatever .DIR had (marks some put
+// there); the date of .DIR is not kept.
+func TestImportDate(t *testing.T) {
 	e := newEnv(t)
 	h := named("M.1600000000.A.001", "alice", 0, 0)
-	h.SetDate("\xa1\xb9\xa1\xb9") // two Big5 stars
-	writeHome(t, e, "Bob", map[string]string{"M.1600000000.A.001": "one"}, []Header{h})
+	h.Date = "★★"
+	writeHome(t, e, "Bob", map[string]string{"M.1600000000.A.001": "one"}, []Record{h})
 	if _, _, err := e.s.Import("Bob", false, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1010,7 +997,7 @@ func TestImportBig5Date(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Header(e.s.Codec()); got.Date() != listDate(1600000000) {
-		t.Errorf("listed %q", got.Date())
+	if got := m.Record(); got.Date != svctext.ListDate(1600000000) {
+		t.Errorf("listed %q", got.Date)
 	}
 }

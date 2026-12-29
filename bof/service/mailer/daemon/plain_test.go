@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"bof-site/big5uao"
 )
 
 func writeConf(t *testing.T, s *Server, content string) {
@@ -102,7 +100,7 @@ func TestParseConfig(t *testing.T) {
 
 func TestQEncode(t *testing.T) {
 	// Same as qp_encode(..., "big5") of libcmsys
-	got := encodePlainHeader(big5uao.Encode("Re: 測試_a.b"), "big5")
+	got := encodePlainHeader(big5("Re: 測試_a.b"), "big5")
 	if want := "=?big5?Q?Re=3A_=B4=FA=B8=D5=5Fa=2Eb?="; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -118,9 +116,9 @@ func TestSendPlain(t *testing.T) {
 	s, _ := newTestServer(t, relay.addr())
 	writeConf(t, s, "plain = @ptt.cc\n")
 
-	content := append(big5uao.Encode("\x1b[1;31m紅字\x1b[m\n.dot\r\nCR\rNUL"),
+	content := append(big5("\x1b[1;31m紅字\x1b[m\n.dot\r\nCR\rNUL"),
 		[]byte("\x00x\nlast")...)
-	title := big5uao.Encode("轉寄: 測試")
+	title := []byte("轉寄: 測試")
 	if err := s.out.send("Tester", "Friend.bbs@ptt.cc", title, content); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +174,7 @@ func TestSendPlain(t *testing.T) {
 		}
 	}
 	// As it is on disk, lines ended by CRLF and without NUL
-	wantBody := string(big5uao.Encode("\x1b[1;31m紅字\x1b[m\r\n.dot\r\nCR\r\nNULx\r\nlast\r\n"))
+	wantBody := string(big5("\x1b[1;31m紅字\x1b[m\r\n.dot\r\nCR\r\nNULx\r\nlast\r\n"))
 	if body != wantBody {
 		t.Errorf("body = %q, want %q", body, wantBody)
 	}
@@ -184,7 +182,7 @@ func TestSendPlain(t *testing.T) {
 
 func TestComposePlainUTF8(t *testing.T) {
 	s, _ := newTestServer(t, "")
-	s.codec = codec{}
+	s.cfg.Text = testText{utf8: true}
 	var b strings.Builder
 	s.out.composePlain(&b, "Tester", "a@ptt.cc", "測試", []byte("內文\n"))
 	got := b.String()

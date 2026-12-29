@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"bof/service/gem/storage"
+	"bof/siteapi"
 )
 
 // ExportStats counts what an export wrote.
@@ -29,9 +30,9 @@ func (s ExportStats) String() string {
 // ExportRoot writes the gem area root as files under dest (which must not
 // exist, or be empty): a .DIR in each directory and one file per article,
 // with their times, as man/ has them, in the encodings of c. Copies are
-// written in full. Link targets starting with HomePrefix are written under
+// written in full. Link targets starting with storage.HomePrefix are written under
 // bbsHome.
-func ExportRoot(st *storage.Store, board, dest, bbsHome string, c storage.Codec) (ExportStats, error) {
+func ExportRoot(st *storage.Store, board, dest, bbsHome string, c siteapi.Codec) (ExportStats, error) {
 	var stats ExportStats
 	if des, err := os.ReadDir(dest); err == nil && len(des) > 0 {
 		return stats, fmt.Errorf("%s is not empty", dest)
@@ -50,7 +51,7 @@ func setTime(p string, mtime int64) {
 	}
 }
 
-func exportDir(st *storage.Store, board string, path []string, dest, bbsHome string, c storage.Codec, stats *ExportStats) error {
+func exportDir(st *storage.Store, board string, path []string, dest, bbsHome string, c siteapi.Codec, stats *ExportStats) error {
 	l, err := st.List(board, path)
 	if err != nil {
 		return err
@@ -66,7 +67,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(storage.RenderDIR(l.Entries, c)); err != nil {
+	if _, err := f.Write(RenderDIR(l.Entries, c)); err != nil {
 		f.Close()
 		return err
 	}
@@ -115,7 +116,7 @@ func exportDir(st *storage.Store, board string, path []string, dest, bbsHome str
 			stats.Indexes++
 		case storage.KindLink:
 			target := e.Target
-			if rest, ok := strings.CutPrefix(target, HomePrefix); ok {
+			if rest, ok := strings.CutPrefix(target, storage.HomePrefix); ok {
 				target = filepath.Join(bbsHome, rest)
 			}
 			if err := os.Symlink(target, p); err != nil {

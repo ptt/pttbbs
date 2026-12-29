@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package daemon
+package daemontest
 
 import (
 	"fmt"
@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bof-site/fhdr"
+	"pttbbs/gem/legacy"
 	"bof/service/gem/client"
 	"bof/service/gem/config"
+	"bof/service/gem/daemon"
 	"bof/service/gem/storage"
 )
 
@@ -33,14 +36,15 @@ func TestLinks(t *testing.T) {
 	defer st.Close()
 	sock := filepath.Join(os.TempDir(), fmt.Sprintf("gem-links-%d.sock", os.Getpid()))
 	defer os.Remove(sock)
-	srv := New(Config{BBSHome: home, UnixSocket: sock, LinkFile: cfg.LinkFile}, st)
+	srv := daemon.New(daemon.Config{BBSHome: home, UnixSocket: sock, LinkFile: cfg.LinkFile,
+		Codec: fhdr.Codec{}, Legacy: legacy.NewFiles(home, fhdr.Codec{})}, st)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Stop()
 	c := &client.Client{Socket: sock}
 	for _, r := range []string{"Note", "Other"} {
-		c.Simple("CREATE_ROOT " + r)
+		c.Call("BBS_CREATE_GEM_AREA", "bbs_gem_area", r)
 		for _, n := range []string{"W", "E"} {
 			if _, _, err := c.Add("file", r, nil, -1, meta(n, "screen "+n), []byte("in gem")); err != nil {
 				t.Fatal(err)
@@ -48,10 +52,7 @@ func TestLinks(t *testing.T) {
 		}
 	}
 	link := func(root, name, target string) error {
-		r, err := c.Do(fmt.Sprintf("SET_LINK %s . -1 %s %s", root, name, target))
-		if err == nil {
-			r.Close()
-		}
+		_, err := c.Call("BBS_SET_GEM_LINK", "bbs_gem_area", root, "bbs_gem_file", name, "bbs_target", target)
 		return err
 	}
 	for _, bad := range [][2]string{{"Other", "etc/Welcome"}, {"Note", "bin/mbbsd"}, {"Note", "etc/../bin/x"}} {
@@ -84,18 +85,18 @@ func TestLinks(t *testing.T) {
 		t.Fatalf("GET = %q %v", got, err)
 	}
 	// Written through.
-	if _, err := c.Simple("PUT Note . -1 W 10", []byte("new screen")); err != nil {
+	if _, err := c.Call("BBS_SET_GEM_CONTENT", "bbs_gem_area", "Note", "bbs_gem_file", "W", "content", "new screen"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(welcome); string(got) != "new screen" {
 		t.Fatalf("etc/Welcome = %q", got)
 	}
 	// Copied as its content, never as a link.
-	if _, err := c.Simple("COPY Note . -1 W Other . -1 0"); code(err) != "bbs_gem_already_exists" {
+	if _, _, err := c.Copy(storage.Ref{Root: "Note", Index: -1, Name: "W"}, "Other", nil, -1, nil); code(err) != "bbs_gem_already_exists" {
 		t.Fatalf("COPY over a name: %v", err)
 	}
 	m := meta("W2", "copy")
-	if _, _, err := c.CopyOrMove("COPY", storage.Ref{Root: "board:Note", Index: -1, Name: "W"}, "Other", nil, -1, &m); err != nil {
+	if _, _, err := c.Copy(storage.Ref{Root: "board:Note", Index: -1, Name: "W"}, "Other", nil, -1, &m); err != nil {
 		t.Fatal(err)
 	}
 	if e, _, _ := st.Stat("board:Other", nil, -1, "W2"); e.Kind != storage.KindFile {
@@ -127,7 +128,7 @@ func TestLinks(t *testing.T) {
 // man/ pointed to) to an area, as gem.ctl import -attach does.
 func TestImportAttach(t *testing.T) {
 	c, home := start(t, storage.Limits{})
-	if _, err := c.Simple("CREATE_ROOT Note"); err != nil {
+	if _, err := c.Call("BBS_CREATE_GEM_AREA", "bbs_gem_area", "Note"); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, "etc", "screens")
@@ -135,7 +136,7 @@ func TestImportAttach(t *testing.T) {
 	h := hdr("M.1.A.ABC", "item")
 	os.WriteFile(filepath.Join(dir, ".DIR"), h[:], 0644)
 	os.WriteFile(filepath.Join(dir, "M.1.A.ABC"), []byte("hello"), 0644)
-	if _, err := c.Simple("IMPORT Note attach " + dir); err != nil {
+	if _, err := c.Call("BBS_IMPORT_GEM_AREA", "bbs_gem_area", "Note", "attach", true, "dir", dir); err != nil {
 		t.Fatal(err)
 	}
 	l, err := c.List("Note", nil, 0, -1)

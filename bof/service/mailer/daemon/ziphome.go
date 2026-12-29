@@ -22,7 +22,6 @@ import (
 
 	mbclient "bof/service/mailbox/client"
 	mbdaemon "bof/service/mailbox/daemon"
-	mbstore "bof/service/mailbox/store"
 )
 
 const (
@@ -46,17 +45,6 @@ var (
 type zipJob struct {
 	user string
 	rcpt string
-}
-
-type exportedMail struct {
-	Owner   string
-	Title   string
-	Date    string
-	Time    int64
-	Read    bool
-	Marked  bool
-	Replied bool
-	Body    string
 }
 
 type mailExportMeta struct {
@@ -153,7 +141,7 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
+func (z *zipper) exportFromMailboxSvc(user string) ([]HomeMail, error) {
 	cl := &mbclient.Client{
 		Socket:  mbdaemon.SocketPath(z.s.cfg.BBSHome),
 		Timeout: 30 * time.Second,
@@ -165,14 +153,14 @@ func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
 		}
 		return nil, err
 	}
-	mails := make([]exportedMail, 0, len(list))
+	mails := make([]HomeMail, 0, len(list))
 	for _, m := range list {
 		_, data, err := cl.Get(user, m.File)
 		if err != nil {
 			log.Printf("[mailer.svc] The mailbox of %s: %s: %v", user, m.File, err)
 			continue
 		}
-		mails = append(mails, exportedMail{
+		mails = append(mails, HomeMail{
 			Owner:   m.Owner,
 			Title:   m.Title,
 			Date:    m.ListDate(),
@@ -181,43 +169,6 @@ func (z *zipper) exportFromMailboxSvc(user string) ([]exportedMail, error) {
 			Marked:  m.Marked,
 			Replied: m.Replied,
 			Body:    string(data),
-		})
-	}
-	return mails, nil
-}
-
-func (z *zipper) exportFromHomeDir(user string) ([]exportedMail, error) {
-	home := filepath.Join(z.s.cfg.BBSHome, "home", user[:1], user)
-	dir, err := os.ReadFile(filepath.Join(home, ".DIR"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	mails := make([]exportedMail, 0, len(dir)/mbstore.HeaderSize)
-	for i := 0; i+mbstore.HeaderSize <= len(dir); i += mbstore.HeaderSize {
-		var h mbstore.Header
-		copy(h[:], dir[i:])
-		name := h.Filename()
-		if !mbstore.ValidFilename(name) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(home, name))
-		if err != nil {
-			log.Printf("[mailer.svc] The mailbox of %s: %s: %v", user, name, err)
-			continue
-		}
-		mode := h.Filemode()
-		mails = append(mails, exportedMail{
-			Owner:   z.s.codec.fromMB([]byte(h.Owner())),
-			Title:   z.s.codec.fromMB(h.Title()),
-			Date:    z.s.codec.fromMB([]byte(h.Date())),
-			Time:    h.Modified(),
-			Read:    mode&mbstore.FileRead != 0,
-			Marked:  mode&mbstore.FileMarked != 0,
-			Replied: mode&mbstore.FileReplied != 0,
-			Body:    z.s.codec.fromStorageArticle(raw),
 		})
 	}
 	return mails, nil
@@ -237,7 +188,7 @@ func writeZipFile(zw *zip.Writer, name string, mod time.Time, data []byte) error
 	return err
 }
 
-func packMailboxZip(w io.Writer, user string, now time.Time, mails []exportedMail) error {
+func packMailboxZip(w io.Writer, user string, now time.Time, mails []HomeMail) error {
 	zw := zip.NewWriter(w)
 	if err := writeZipFile(zw, path.Join("mails", "mail.css"), now, exportMailCSS); err != nil {
 		return err
@@ -294,13 +245,13 @@ func (z *zipper) run(job zipJob) {
 
 	err := func() error {
 		var (
-			mails []exportedMail
+			mails []HomeMail
 			err   error
 		)
 		if cfg.Mailbox {
 			mails, err = z.exportFromMailboxSvc(job.user)
 		} else {
-			mails, err = z.exportFromHomeDir(job.user)
+			mails, err = z.s.bbs.HomeMails(job.user)
 		}
 		if err != nil {
 			return err

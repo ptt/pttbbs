@@ -20,21 +20,19 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"bof-site/big5uao"
-	mbstore "bof/service/mailbox/store"
 )
 
 type delivered struct {
 	userid, owner, title, content string // in UTF-8
 }
 
-// fakeBBS keeps users and their mails in memory (Big5 storage and memory).
+// fakeBBS keeps users and their mails in memory .
 type fakeBBS struct {
 	mu      sync.Mutex
 	users   map[string]bool // registered id -> rejects outside mails
 	mails   []delivered
 	boxed   []delivered // through DeliverMailboxUTF8
+	home    []HomeMail  // of anyone
 	failing bool
 }
 
@@ -47,14 +45,20 @@ func (f *fakeBBS) LoadMailUser(userid string) (int, string, bool) {
 	return 0, "", false
 }
 
-func (f *fakeBBS) DeliverHomeMail(userid string, owner, title, content []byte) error {
+func (f *fakeBBS) HomeMails(userid string) ([]HomeMail, error) {
+	if f.home == nil {
+		return nil, fmt.Errorf("no home of %s", userid)
+	}
+	return f.home, nil
+}
+
+func (f *fakeBBS) DeliverHomeMail(userid, owner, title, content string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failing {
 		return fmt.Errorf("disk full")
 	}
-	f.mails = append(f.mails, delivered{userid, big5uao.Decode(owner),
-		big5uao.Decode(title), big5uao.Decode(content)})
+	f.mails = append(f.mails, delivered{userid, owner, title, content})
 	return nil
 }
 
@@ -85,14 +89,14 @@ func newTestServer(t testing.TB, relay string) (*Server, *fakeBBS) {
 	os.MkdirAll(filepath.Join(home, "etc"), 0755)
 	bbs := &fakeBBS{users: map[string]bool{"Tester": false, "Hermit": true}}
 	s, err := NewServer(Config{
-		BBSHome:     home,
-		InSocket:    filepath.Join(home, "in.sock"),
-		OutSocket:   filepath.Join(home, "out.sock"),
-		Relay:       relay,
-		Hostname:    "bbs.example.org",
-		StorageBig5: true,
-		MBBig5:      true,
-		ZipLimit:    1 << 20,
+		BBSHome:   home,
+		InSocket:  filepath.Join(home, "in.sock"),
+		OutSocket: filepath.Join(home, "out.sock"),
+		Relay:     relay,
+		Hostname:  "bbs.example.org",
+		Text:      testText{},
+		MailLog:   filepath.Join(home, "mail.log"),
+		ZipLimit:  1 << 20,
 	}, bbs)
 	if err != nil {
 		t.Fatal(err)
@@ -128,8 +132,8 @@ func TestDeliver(t *testing.T) {
 	if st, _ := s.deliver("tester", []byte(raw)); st != statusErr {
 		t.Errorf("failed delivery: %s", st)
 	}
-	raw2, _ := os.ReadFile(filepath.Join(s.cfg.BBSHome, mailLogPath))
-	log := big5uao.Decode(raw2) // in the storage encoding
+	raw2, _ := os.ReadFile(s.cfg.MailLog)
+	log := testText{}.FromStorage(raw2) // in the storage encoding
 	if !strings.Contains(log, "<bbsmail> ming@gmail.com (王小明) => Tester\n") ||
 		!strings.Contains(log, "<bbsmail> BBS user <nobody> not existed\n") {
 		t.Errorf("mailog = %q", log)
@@ -306,8 +310,8 @@ func TestSockets(t *testing.T) {
 		t.Errorf("DELIVER to nobody = %q", got)
 	}
 
-	content := big5uao.Encode("\x1b[1;31m紅字\x1b[m 內文\n")
-	title := string(big5uao.Encode("轉寄: 測試"))
+	content := big5("\x1b[1;31m紅字\x1b[m 內文\n")
+	title := "轉寄: 測試"
 	req := fmt.Sprintf("SEND\nRcpt: friend@example.com\nFrom: Tester\nSubject: %s\nLength: %d\n\n%s",
 		title, len(content), content)
 	if got := request(t, s.cfg.OutSocket, req); got != "OK\n" {
@@ -316,6 +320,7 @@ func TestSockets(t *testing.T) {
 	for _, bad := range []string{
 		"SEND\nRcpt: not an address\nFrom: Tester\nSubject: x\nLength: 0\n\n",
 		"SEND\nRcpt: a@b.c\nFrom: ../x\nSubject: x\nLength: 0\n\n",
+		"SEND\nRcpt: a@b.c\nFrom: Tester\nSubject: " + string(big5("中文")) + "\nLength: 0\n\n",
 		"SEND\nRcpt: a@b.c\nFrom: Tester\nSubject: x\nLength: 10\n\nshort",
 		"HELLO\n\n",
 	} {
@@ -362,7 +367,7 @@ func TestSendTextOnly(t *testing.T) {
 	s, _ := newTestServer(t, relay.addr())
 	startSockets(t, s)
 
-	content := big5uao.Encode("\x1b[1;31m查詢\x1b[m 結果\n1.2.3.4\tTester\n")
+	content := big5("\x1b[1;31m查詢\x1b[m 結果\n1.2.3.4\tTester\n")
 	req := fmt.Sprintf("SEND\nRcpt: archive@example.com\nFrom: bot@bbs.example.org\nSubject: report\nLength: %d\nFormat: text\n\n%s",
 		len(content), content)
 	if got := request(t, s.cfg.OutSocket, req); got != "OK\n" {
@@ -441,29 +446,15 @@ func TestRetry(t *testing.T) {
 	}
 }
 
-func makeHome(t *testing.T, s *Server) {
-	t.Helper()
-	home := filepath.Join(s.cfg.BBSHome, "home", "T", "Tester")
-	os.MkdirAll(home, 0755)
-
-	var h mbstore.Header
-	h.SetFilename("M.1700000000.A.123")
-	h.SetOwner("Sender")
-	h.SetDate("12/08")
-	h.SetModified(1700000000)
-	h.SetTitle(big5uao.Encode("測試信件"))
-	h.SetFilemode(mbstore.FileMarked)
-
-	os.WriteFile(filepath.Join(home, ".DIR"), h[:], 0644)
-	body := big5uao.Encode("\x1b[1;32m彩色\x1b[m " + strings.Repeat("mail ", 100))
-	os.WriteFile(filepath.Join(home, "M.1700000000.A.123"), body, 0644)
-	os.WriteFile(filepath.Join(home, "plans"), []byte("secret plan"), 0644)
+func makeHome(bbs *fakeBBS) {
+	bbs.home = []HomeMail{{Owner: "Sender", Title: "測試信件", Date: "12/08", Time: 1700000000, Marked: true,
+		Body: "\x1b[1;32m彩色\x1b[m " + strings.Repeat("mail ", 100)}}
 }
 
 func TestZipHome(t *testing.T) {
 	relay := newFakeRelay(t)
 	s, bbs := newTestServer(t, relay.addr())
-	makeHome(t, s)
+	makeHome(bbs)
 
 	if err := s.zip.add("Tester", "me@example.com"); err != nil {
 		t.Fatal(err)
@@ -587,7 +578,7 @@ func TestDegrade(t *testing.T) {
 	relay := newFakeRelay(t)
 	s, bbs := newTestServer(t, relay.addr())
 	boom := func(string) string { panic("render bug") }
-	content := big5uao.Encode("\x1b[31m內文\x1b[m\n")
+	content := big5("\x1b[31m內文\x1b[m\n")
 
 	defer func(p, h func(string) string) { renderPlain, renderHTML = p, h }(renderPlain, renderHTML)
 
@@ -626,8 +617,8 @@ func TestDegrade(t *testing.T) {
 	}
 
 	// Delivered as it is
-	defer func(d func([]byte) parsedMail) { decodeMail = d }(decodeMail)
-	decodeMail = func([]byte) parsedMail { panic("decode bug") }
+	defer func(d func([]byte, Text) ParsedMail) { decodeMail = d }(decodeMail)
+	decodeMail = func([]byte, Text) ParsedMail { panic("decode bug") }
 	if st, msg := s.deliver("tester", []byte("Subject: hi\n\nbody\n")); st != statusOK {
 		t.Fatalf("deliver = %s %s", st, msg)
 	}

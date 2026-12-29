@@ -6,15 +6,16 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"bof/lib/filecache"
+	"bof/lib/svcmsg"
+	"bof/lib/svcstats"
+	"bof/lib/svctext"
 	"bof/service/gem/client"
 	"bof/service/gem/storage"
-	"bof/lib/svcstats"
 )
 
 func TestGetCached(t *testing.T) {
@@ -29,7 +30,7 @@ func TestGetCached(t *testing.T) {
 	}
 	sock := filepath.Join(os.TempDir(), fmt.Sprintf("gem-cached-%d.sock", os.Getpid()))
 	statsLog := filepath.Join(home, "log", "gem.stats.jsonl")
-	srv := New(Config{BBSHome: home, UnixSocket: sock, DataDir: home, Files: files,
+	srv := New(Config{BBSHome: home, UnixSocket: sock, DataDir: home, Files: files, Legacy: noFiles{}, Codec: svctext.UTF8{},
 		StatsLog: statsLog}, st)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
@@ -45,24 +46,19 @@ func TestGetCached(t *testing.T) {
 	}
 	t.Cleanup(stop)
 	c := &client.Client{Socket: sock}
-	if _, err := c.Simple("CREATE_ROOT Test"); err != nil {
+	if _, err := c.Call("BBS_CREATE_GEM_AREA", "bbs_gem_area", "Test"); err != nil {
 		t.Fatal(err)
 	}
-	get := func(name string) (words []string, inline string) {
+	ask := func(name string) (svcmsg.Msg, error) {
+		return c.Call("BBS_GET_CACHED_GEM", client.Of("Test", nil, -1, name, "")...)
+	}
+	get := func(name string) svcmsg.Msg {
 		t.Helper()
-		r, err := c.Do("GET_CACHED Test . -1 " + name)
-		if err != nil {
-			t.Fatal(err)
+		m, err := ask(name)
+		if err != nil || m.Int("bbs_changed_at") == 0 {
+			t.Fatal(m, err)
 		}
-		defer r.Close()
-		if len(r.Words) == 3 && r.Words[2] == "-" {
-			b := make([]byte, r.Int(0))
-			if _, err := io.ReadFull(r.R, b); err != nil {
-				t.Fatal(err)
-			}
-			inline = string(b)
-		}
-		return r.Words, inline
+		return m
 	}
 	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.1.A", "a"), []byte("hello")); err != nil {
 		t.Fatal(err)
@@ -70,12 +66,12 @@ func TestGetCached(t *testing.T) {
 	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.2.A", "b"), []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	w1, _ := get("M.1.A")
-	w2, _ := get("M.2.A")
-	if len(w1) != 3 || w1[0] != "5" || w1[2] != w2[2] {
+	w1 := get("M.1.A")
+	w2 := get("M.2.A")
+	if w1.Int("bbs_bytes") != 5 || w1.Text("path") != w2.Text("path") {
 		t.Fatalf("same content, one file: %q %q", w1, w2)
 	}
-	if b, err := os.ReadFile(w1[2]); err != nil || string(b) != "hello" {
+	if b, err := os.ReadFile(w1.Text("path")); err != nil || string(b) != "hello" {
 		t.Fatalf("cached: %q %v", b, err)
 	}
 	if n, _ := files.Stats(); n != 1 {
@@ -86,10 +82,10 @@ func TestGetCached(t *testing.T) {
 	if _, _, err := c.Add("file", "Test", nil, -1, meta("M.3.A", "c"), big); err != nil {
 		t.Fatal(err)
 	}
-	if w, data := get("M.3.A"); w[0] != "200" || len(data) != 200 {
-		t.Fatalf("inline: %q %d", w, len(data))
+	if w := get("M.3.A"); w.Text("path") != "" || len(w.Text("content")) != 200 {
+		t.Fatalf("inline: %q", w)
 	}
-	if _, err := c.Do("GET_CACHED Test . -1 M.9.A"); code(err) != storage.ErrNotFound.Code {
+	if _, err := ask("M.9.A"); code(err) != storage.ErrNotFound.Code {
 		t.Fatalf("missing: %v", err)
 	}
 
@@ -100,14 +96,12 @@ func TestGetCached(t *testing.T) {
 			FileCache fileCacheReport `json:"file_cache"`
 		}
 	}
-	r, err := c.Do("STATS")
+	r, err := c.Call("STATS")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rep report
-	b := make([]byte, r.Int(0))
-	io.ReadFull(r.R, b)
-	r.Close()
+	b := []byte(r.Text("text"))
 	if err := json.Unmarshal(b, &rep); err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +110,8 @@ func TestGetCached(t *testing.T) {
 		fc.WriteBytes != 5 || fc.TooBig != 1 || fc.Inline != 1 || fc.Files != 1 {
 		t.Fatalf("stats %s", b)
 	}
-	if g := rep.Commands["GET_CACHED"]; g.Count != 4 || g.Errors != 1 {
-		t.Fatalf("GET_CACHED %+v", g)
+	if g := rep.Commands["BBS_GET_CACHED_GEM"]; g.Count != 4 || g.Errors != 1 {
+		t.Fatalf("BBS_GET_CACHED_GEM %+v", g)
 	}
 	// Stopping logs them.
 	stop()
@@ -127,7 +121,7 @@ func TestGetCached(t *testing.T) {
 	}
 	var logged report
 	if err := json.Unmarshal(line, &logged); err != nil || logged.Extra.FileCache.Gets != 4 ||
-		logged.Commands["ADD"].Count != 3 {
+		logged.Commands["BBS_CREATE_GEM"].Count != 3 {
 		t.Fatalf("logged %q: %v", line, err)
 	}
 }

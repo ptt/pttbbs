@@ -20,6 +20,8 @@ import (
 	"sort"
 	"time"
 
+	"pttbbs/gem/legacy"
+	"bof/service/gem/protocol"
 	"bof/service/gem/storage"
 )
 
@@ -71,11 +73,11 @@ func runDump(args []string) int {
 	dir := *backup
 	if dir == "" {
 		// A checkpoint of gem.svc: hard links next to its data, seconds.
-		w, err := cl.Simple(fmt.Sprintf("BACKUP dump-%d-%d", os.Getpid(), time.Now().Unix()))
+		m, err := cl.Call(protocol.CmdBackup, "name", fmt.Sprintf("dump-%d-%d", os.Getpid(), time.Now().Unix()))
 		if err != nil {
 			return fail(err)
 		}
-		dir = w[0]
+		dir = m.Text("path")
 		defer os.RemoveAll(dir)
 	}
 	st, err := storage.OpenBackup(dir)
@@ -143,7 +145,7 @@ func dump(w io.Writer, st *storage.Store, root string, o dumpOptions) error {
 				}
 			}
 			if o.raw {
-				h := e.Meta.Header(siteCodec)
+				h := legacy.Header(&e.Meta, siteCodec)
 				d.Header = hex.EncodeToString(h[:])
 			}
 			if err := enc.Encode(&d); err != nil {

@@ -49,6 +49,7 @@ import (
 
 	"bof/lib/pebblecache"
 	"bof/lib/recenc"
+	"bof/siteapi"
 )
 
 // Error is an error a client may act on, with Lemmy's names (bbs_ for
@@ -176,7 +177,7 @@ type Options struct {
 	// Cache is the file cache; nil for none (tools reading a backup).
 	Cache Cache
 	// NoMailFiles keeps only .DIR in the cache: the mail files are not
-	// written, readers get them by GET_PRIVATE_MESSAGE_CACHED.
+	// written, readers get them by BBS_GET_CACHED_PRIVATE_MESSAGE.
 	NoMailFiles bool
 	// ImportOnUse imports a mailbox never imported on its first command,
 	// from its files (while moving a running site to mailbox.svc; see
@@ -192,12 +193,14 @@ type Options struct {
 	Logf func(format string, args ...any)
 	// Now is the clock (tests).
 	Now func() time.Time
-	// Codec is the encodings of the BBS (zero: Big5-UAO).
-	Codec Codec
+	// Codec is of the files of the cache; it must be set but for ReadOnly.
+	Codec siteapi.Codec
 	// Published finds the firstlogin of the account of a mailbox, or
 	// ErrNoMailbox; nil takes 0 for all (tests, backups).
 	Published func(mailbox string) (uint32, error)
 }
+
+var errNoCodec = errors.New("mailbox: Options.Codec is not set")
 
 // DefaultDir is the directory of the database under BBSHOME.
 func DefaultDir(bbsHome string) string { return filepath.Join(bbsHome, "db", "mailbox.db") }
@@ -241,6 +244,9 @@ func maxOpenFiles() int {
 
 // Open opens (creating if needed) the database in opts.Dir.
 func Open(opts Options) (*Store, error) {
+	if opts.Codec == nil && !opts.ReadOnly {
+		return nil, errNoCodec
+	}
 	if opts.Dir == "" {
 		return nil, errors.New("mailbox: no directory")
 	}

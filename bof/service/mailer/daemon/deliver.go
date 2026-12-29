@@ -8,6 +8,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"bof/siteapi"
 )
 
 const (
@@ -32,8 +34,9 @@ func prettySubject(subject string) string {
 
 // ownerOf gives fileheader_t.owner for sender, as the old bbsmail did: the
 // part before the first ' ', '.' or '@', with a '.' to tell it's not a
-// local user, in IDLEN + 1 bytes.
+// local user, in a byte more than a name may have.
 func ownerOf(sender string) string {
+	idLen := siteapi.SiteLimits.ActorNameMaxLength
 	s := strings.TrimLeft(sender, " .@")
 	if s != "" {
 		if i := strings.IndexAny(s, " .@"); i >= 0 {
@@ -52,7 +55,7 @@ func ownerOf(sender string) string {
 }
 
 // decodeMail decodes incoming mails (replaced in tests).
-var decodeMail = parseMail
+var decodeMail = func(raw []byte, tx Text) ParsedMail { return ParseMail(raw, tx, false) }
 
 // receiverID gives the BBS user id in "userid" or "userid.bbs".
 func receiverID(receiver string) string {
@@ -83,16 +86,16 @@ func (s *Server) deliver(receiver string, raw []byte) (string, string) {
 	}
 
 	// A mail that can't be decoded is still delivered, as it is.
-	m, ok := safely("decoding a mail to "+registered, func() parsedMail {
-		return decodeMail(raw)
+	m, ok := safely("decoding a mail to "+registered, func() ParsedMail {
+		return decodeMail(raw, s.cfg.Text)
 	})
 	if !ok {
-		m, ok = safely("decoding a mail to "+registered+" (legacy)", func() parsedMail {
-			return parseLegacy(raw)
+		m, ok = safely("decoding a mail to "+registered+" (legacy)", func() ParsedMail {
+			return ParseMail(raw, s.cfg.Text, true)
 		})
 	}
 	if !ok {
-		m = parsedMail{Body: normalizeBody(utf8OrBig5(raw))}
+		m = ParsedMail{Body: normalizeBody(mailDecoder{s.cfg.Text}.unlabelled(raw))}
 	}
 	sender := m.Sender
 	if !strings.Contains(sender, "@") { // 由 local host 寄信
@@ -108,7 +111,7 @@ func (s *Server) deliver(receiver string, raw []byte) (string, string) {
 	}
 	// Cut as in the fileheader for the files; mailbox.svc keeps it whole.
 	if !s.cfg.Mailbox {
-		title = s.codec.truncate(title, ttLen)
+		title = s.cfg.Text.Truncate(title, siteapi.SiteLimits.MaxPostTitleLength)
 	}
 
 	if err := s.deliverHome(registered, ownerOf(sender), prettySubject(title),
@@ -127,18 +130,17 @@ func (s *Server) notify(userid, title, body string) error {
 		return fmt.Errorf("no such user %s", userid)
 	}
 	if !s.cfg.Mailbox {
-		title = s.codec.truncate(title, ttLen)
+		title = s.cfg.Text.Truncate(title, siteapi.SiteLimits.MaxPostTitleLength)
 	}
 	return s.deliverHome(registered, sysopOwner, title,
 		mailHeader(sysopOwner+" (系統通知)", title, time.Now())+body)
 }
 
 // deliverHome puts a mail (in UTF-8) in the mailbox of userid: as it is in
-// mailbox.svc with CONFIG_MAILBOX, else in the encodings of the files.
+// mailbox.svc with CONFIG_MAILBOX, else as the site has it in files.
 func (s *Server) deliverHome(userid, owner, title, content string) error {
 	if s.cfg.Mailbox {
 		return s.bbs.DeliverMailboxUTF8(userid, owner, title, content)
 	}
-	return s.bbs.DeliverHomeMail(userid, s.codec.truncateMB(s.codec.toMB(owner), ownerLen),
-		s.codec.truncateMB(s.codec.toMB(title), ttLen), s.codec.toStorage(content))
+	return s.bbs.DeliverHomeMail(userid, owner, title, content)
 }

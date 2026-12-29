@@ -12,17 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"bof/service/readmark/store"
 	"bof/lib/svcctl"
+	"bof/service/readmark/protocol"
+	"bof/service/readmark/store"
 )
 
 func (c client) backup(name string) (string, error) {
-	hdr := "BACKUP\n"
-	if name != "" {
-		hdr = "BACKUP " + name + "\n"
-	}
-	out, err := c.callWait(hdr, nil, 5*time.Minute)
-	return string(out), err
+	m, err := c.call(protocol.CmdBackup, "name", name)
+	return m.Text("path"), err
 }
 
 // verifyBackup opens a backup read only (without readmark.svc) and checks it.

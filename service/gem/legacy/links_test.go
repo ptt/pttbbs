@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof-site/fhdr"
 	"bof/service/gem/storage"
 )
 
@@ -93,7 +94,7 @@ func TestResolveLinks(t *testing.T) {
 	}
 	defer st.Close()
 	for _, root := range []string{storage.RootSite, "board:SYSOP", "board:Test"} {
-		if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: root}); err != nil {
+		if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: root}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -206,7 +207,7 @@ func TestResolveOldIndexLinks(t *testing.T) {
 	}
 	l, _ := st.List("board:Old", nil)
 	e := &l.Entries[0]
-	if e.Kind != storage.KindIndex || e.Name() != IndexEntryName || e.Meta.Title != storage.Text(indexTitle) {
+	if e.Kind != storage.KindIndex || e.Name() != IndexEntryName || e.Meta.Title != Text(indexTitle) {
 		t.Fatalf("%s %q %q", e.Kind, e.Name(), e.Meta.Title)
 	}
 }
@@ -224,7 +225,7 @@ func TestResolveKeepsAllowedLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := ImportRoot(st, ImportOptions{BBSHome: home, Root: "board:Note"}); err != nil {
+	if _, err := ImportRoot(st, ImportOptions{Codec: fhdr.Codec{}, BBSHome: home, Root: "board:Note"}); err != nil {
 		t.Fatal(err)
 	}
 	keep := func(root, target string) bool { return root == "board:Note" && strings.HasPrefix(target, "etc/") }
@@ -324,7 +325,7 @@ func TestExportHomeLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "out")
-	if _, err := ExportRoot(st, "board:Note", out, "/srv/bbs", storage.Codec{}); err != nil {
+	if _, err := ExportRoot(st, "board:Note", out, "/srv/bbs", fhdr.Codec{}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"W": "/srv/bbs/etc/Welcome", "X": "../X"} {

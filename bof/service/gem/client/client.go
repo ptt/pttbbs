@@ -1,18 +1,15 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package client talks to gem.svc (gem.ctl, tests).
+// Package client talks to gem.svc (gem.ctl, gw-http, tests).
 package client
 
 import (
-	"bufio"
-	"fmt"
-	"io"
-	"net"
-	"strconv"
 	"strings"
 	"time"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
 	"bof/service/gem/protocol"
 	"bof/service/gem/storage"
 )
@@ -23,201 +20,128 @@ type Client struct {
 	Timeout time.Duration // 0: none (imports take long)
 }
 
-// Error is an ERR reply.
-type Error struct{ Line string }
+// Error is an error gem.svc answered with.
+type Error = svcrpc.Error
 
-func (e *Error) Error() string { return e.Line }
-
-// Code is the error code of the reply.
-func (e *Error) Code() string {
-	code, _, _ := strings.Cut(e.Line, " ")
-	return code
-}
-
-// Reply is an OK reply: its words and the connection to read its payload.
-type Reply struct {
-	Words []string
-	R     *bufio.Reader
-	conn  net.Conn
-}
-
-// Close closes the connection of the reply.
-func (r *Reply) Close() { r.conn.Close() }
-
-// Int is word i as a number.
-func (r *Reply) Int(i int) int64 {
-	if i >= len(r.Words) {
-		return 0
-	}
-	n, _ := strconv.ParseInt(r.Words[i], 10, 64)
-	return n
-}
-
-// Do sends the command line and payload; the caller closes the reply.
-func (c *Client) Do(line string, payload ...[]byte) (*Reply, error) {
-	conn, err := net.Dial("unix", c.Socket)
-	if err != nil {
-		return nil, err
-	}
-	if c.Timeout > 0 {
-		conn.SetDeadline(time.Now().Add(c.Timeout))
-	}
-	w := bufio.NewWriter(conn)
-	w.WriteString(line + "\n")
-	for _, p := range payload {
-		w.Write(p)
-	}
-	if err := w.Flush(); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	r := bufio.NewReader(conn)
-	resp, err := r.ReadString('\n')
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("%s: %v", strings.Fields(line)[0], err)
-	}
-	resp = strings.TrimRight(resp, "\r\n")
-	if rest, ok := strings.CutPrefix(resp, "ERR "); ok {
-		conn.Close()
-		return nil, &Error{Line: rest}
-	}
-	if resp == "PONG" {
-		return &Reply{Words: []string{"PONG"}, R: r, conn: conn}, nil
-	}
-	if resp != "OK" && !strings.HasPrefix(resp, "OK ") {
-		conn.Close()
-		return nil, fmt.Errorf("bad reply %q", resp)
-	}
-	return &Reply{Words: strings.Fields(resp)[1:], R: r, conn: conn}, nil
-}
-
-// Simple sends a command without payload and returns the words of the reply.
-func (c *Client) Simple(line string, payload ...[]byte) ([]string, error) {
-	r, err := c.Do(line, payload...)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	return r.Words, nil
+// Call sends a command with svcmsg.Fields(kv).
+func (c *Client) Call(cmd string, kv ...any) (svcmsg.Msg, error) {
+	return svcrpc.Call(c.Socket, c.Timeout, cmd, svcmsg.Fields(kv...))
 }
 
 // Ping checks that gem.svc answers.
 func (c *Client) Ping() error {
-	_, err := c.Simple("PING")
+	_, err := c.Call("PING")
 	return err
 }
 
-// Listing is a LIST reply.
+// Listing is a directory, or part of it.
 type Listing struct {
 	Count   int // entries in the directory
 	Totals  storage.Totals
 	Records []protocol.Record
 }
 
-// List lists directory path of board from offset (limit < 0: all).
-func (c *Client) List(board string, path []string, offset, limit int) (*Listing, error) {
-	r, err := c.Do(fmt.Sprintf("LIST %s %s %d %d", board, protocol.Path(path), offset, limit))
+// Of is the fields that name an entry as gem.svc lists it to role ("": all).
+func Of(area string, path []string, index int, name, role string) []any {
+	kv := []any{"bbs_gem_area", area, "bbs_path", strings.Join(path, "/"), "bbs_index", index, "bbs_gem_file", name}
+	if role != "" {
+		kv = append(kv, "role", role)
+	}
+	return kv
+}
+
+// TotalsOf is the totals of an area or a directory.
+func TotalsOf(m svcmsg.Msg) storage.Totals {
+	n := func(k string) uint64 { return uint64(m.Int(k)) }
+	return storage.Totals{Files: n("files"), Dirs: n("dirs"), Links: n("links"), Missing: n("missing"),
+		Bytes: n("bytes"), Depth: n("depth")}
+}
+
+// List lists directory path of area from offset (limit < 0: all).
+func (c *Client) List(area string, path []string, offset, limit int) (*Listing, error) {
+	return c.ListAs("all", area, path, offset, limit)
+}
+
+// ListAs is List as role sees it.
+func (c *Client) ListAs(role, area string, path []string, offset, limit int) (*Listing, error) {
+	m, err := c.Call(protocol.CmdBBSGetGems, "bbs_gem_area", area, "bbs_path", strings.Join(path, "/"), "offset", offset, "limit", limit, "role", role)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
-	l := &Listing{Count: int(r.Int(0)), Totals: storage.Totals{
-		Files: uint64(r.Int(2)), Dirs: uint64(r.Int(3)), Links: uint64(r.Int(4)),
-		Missing: uint64(r.Int(5)), Bytes: uint64(r.Int(6)), Depth: uint64(r.Int(7)),
-	}}
-	for i := int64(0); i < r.Int(1); i++ {
-		rec, err := protocol.ReadRecord(r.R)
-		if err != nil {
-			return nil, err
-		}
-		l.Records = append(l.Records, rec)
-	}
-	return l, nil
+	l := &Listing{Count: int(m.Int("total")), Totals: TotalsOf(m)}
+	l.Records, err = protocol.Records(m)
+	return l, err
 }
 
 // Get returns the content of a file.
-func (c *Client) Get(board string, path []string, index int, name string) ([]byte, error) {
-	r, err := c.Do(fmt.Sprintf("GET %s %s %d %s", board, protocol.Path(path), index, name))
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	data := make([]byte, r.Int(0))
-	_, err = io.ReadFull(r.R, data)
+func (c *Client) Get(area string, path []string, index int, name string) ([]byte, error) {
+	return c.GetAs("", area, path, index, name)
+}
+
+// GetAs is Get as role sees it.
+func (c *Client) GetAs(role, area string, path []string, index int, name string) ([]byte, error) {
+	return c.Content(protocol.CmdBBSGetGemContent, Of(area, path, index, name, role)...)
+}
+
+// Content asks a command that replies a content; renders are in the storage
+// encoding (not Msg.Text, which is only for UTF-8).
+func (c *Client) Content(cmd string, kv ...any) ([]byte, error) {
+	m, err := c.Call(cmd, kv...)
+	data, _ := m.Get("content")
 	return data, err
 }
 
 // Entry returns an entry, its index and (links) its target.
-func (c *Client) Entry(board string, path []string, index int, name string) (protocol.Record, int, string, error) {
-	r, err := c.Do(fmt.Sprintf("ENTRY %s %s %d %s", board, protocol.Path(path), index, name))
-	if err != nil {
-		return protocol.Record{}, -1, "", err
-	}
-	defer r.Close()
-	rec, err := protocol.ReadRecord(r.R)
-	if err != nil {
-		return protocol.Record{}, -1, "", err
-	}
-	target := make([]byte, r.Int(1))
-	if _, err := io.ReadFull(r.R, target); err != nil {
-		return protocol.Record{}, -1, "", err
-	}
-	return rec, int(r.Int(0)), string(target), nil
+func (c *Client) Entry(area string, path []string, index int, name string) (protocol.Record, int, string, error) {
+	return c.EntryAs("", area, path, index, name)
 }
 
-func readRecord(r *Reply) (protocol.Record, error) { return protocol.ReadRecord(r.R) }
+// EntryAs is Entry as role sees it.
+func (c *Client) EntryAs(role, area string, path []string, index int, name string) (protocol.Record, int, string, error) {
+	m, err := c.Call(protocol.CmdBBSGetGem, Of(area, path, index, name, role)...)
+	rec, at, err := record(m, err)
+	return rec, at, m.Text("bbs_target"), err
+}
 
-// Add adds an entry of kind (file, dir, link) at pos; data is the content
-// or the link target.
-func (c *Client) Add(kind, board string, path []string, pos int, m storage.Meta, data []byte) (protocol.Record, int, error) {
-	meta := protocol.AppendMeta(nil, &m)
-	r, err := c.Do(fmt.Sprintf("ADD %s %s %s %d %d %d", kind, board, protocol.Path(path), pos, len(meta), len(data)), meta, data)
+func record(m svcmsg.Msg, err error) (protocol.Record, int, error) {
 	if err != nil {
 		return protocol.Record{}, -1, err
 	}
-	defer r.Close()
-	rec, err := readRecord(r)
-	return rec, int(r.Int(0)), err
+	rec, err := protocol.RecordOf(m)
+	return rec, int(m.Int("bbs_index")), err
 }
 
-// SetHeader sets the fields of an entry (SET_HEADER).
-func (c *Client) SetHeader(board string, path []string, index int, name string, m storage.Meta) (protocol.Record, error) {
-	meta := protocol.AppendMeta(nil, &m)
-	r, err := c.Do(fmt.Sprintf("SET_HEADER %s %s %d %s %d", board, protocol.Path(path), index, name, len(meta)), meta)
-	if err != nil {
-		return protocol.Record{}, err
-	}
-	defer r.Close()
-	return readRecord(r)
-}
-
-// CopyOrMove sends COPY or MOVE (cmd); m nil keeps the source's fields.
-func (c *Client) CopyOrMove(cmd string, src storage.Ref, board string, path []string, pos int, m *storage.Meta) (protocol.Record, int, error) {
-	var meta []byte
+// change sends a command with an entry's fields (nil: none).
+func (c *Client) change(cmd string, m *storage.Meta, kv ...any) (protocol.Record, int, error) {
+	req := svcmsg.Fields(kv...)
 	if m != nil {
-		meta = protocol.AppendMeta(nil, m)
+		protocol.AddMeta(&req, m)
 	}
-	with, payload := len(meta), [][]byte{meta}
-	r, err := c.Do(fmt.Sprintf("%s %s %s %d %s %s %s %d %d", cmd, src.Root, protocol.Path(src.Path), src.Index, src.Name,
-		board, protocol.Path(path), pos, with), payload...)
-	if err != nil {
-		return protocol.Record{}, -1, err
-	}
-	defer r.Close()
-	rec, err := readRecord(r)
-	return rec, int(r.Int(0)), err
+	return record(svcrpc.Call(c.Socket, c.Timeout, cmd, req))
 }
 
-// Lines reads the n lines that follow a reply.
-func (r *Reply) Lines(n int) ([]string, error) {
-	var out []string
-	for i := 0; i < n; i++ {
-		l, err := r.R.ReadString('\n')
-		if err != nil {
-			return out, err
-		}
-		out = append(out, strings.TrimRight(l, "\n"))
-	}
-	return out, nil
+// Add adds an entry of kind (file, dir) at pos.
+func (c *Client) Add(kind, area string, path []string, pos int, m storage.Meta, data []byte) (protocol.Record, int, error) {
+	return c.change(protocol.CmdBBSCreateGem, &m, "kind", kind, "bbs_gem_area", area, "bbs_path", strings.Join(path, "/"), "pos", pos, "content", data)
+}
+
+// SetHeader sets the fields of an entry.
+func (c *Client) SetHeader(area string, path []string, index int, name string, m storage.Meta) (protocol.Record, error) {
+	rec, _, err := c.change(protocol.CmdBBSEditGem, &m, Of(area, path, index, name, "")...)
+	return rec, err
+}
+
+// Copy copies an entry; m nil keeps the source's fields.
+func (c *Client) Copy(src storage.Ref, area string, path []string, pos int, m *storage.Meta) (protocol.Record, int, error) {
+	return c.copyOrMove(protocol.CmdBBSCopyGem, src, area, path, pos, m)
+}
+
+// Move moves an entry; m nil keeps its fields.
+func (c *Client) Move(src storage.Ref, area string, path []string, pos int, m *storage.Meta) (protocol.Record, int, error) {
+	return c.copyOrMove(protocol.CmdBBSMoveGem, src, area, path, pos, m)
+}
+
+func (c *Client) copyOrMove(cmd string, src storage.Ref, area string, path []string, pos int, m *storage.Meta) (protocol.Record, int, error) {
+	return c.change(cmd, m, append(Of(src.Root, src.Path, src.Index, src.Name, ""),
+		"to_gem_area", area, "to_path", strings.Join(path, "/"), "pos", pos)...)
 }

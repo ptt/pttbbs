@@ -240,8 +240,8 @@ func (o *outbox) composeAttachment(w io.Writer, from, rcpt, subject, body,
 	return nil
 }
 
-// send spools a mail from the BBS user from to rcpt. subject is in the
-// memory encoding and content in the storage encoding. Receivers in the
+// send spools a mail from the BBS user from to rcpt. subject is UTF-8 and
+// content in the storage encoding. Receivers in the
 // plain list get it as the old outmail sent it; others get UTF-8 text and
 // HTML.
 func (o *outbox) send(from, rcpt string, subject, content []byte) error {
@@ -258,7 +258,7 @@ func (o *outbox) sendFormat(from, rcpt string, subject, content []byte, textOnly
 	if err != nil {
 		return err
 	}
-	title := sanitizeHeader(o.s.codec.fromMB(subject))
+	title := sanitizeHeader(string(subject))
 	if o.s.plain.match(addr) {
 		return o.enqueue(o.sender(from), addr, title, func(w io.Writer) error {
 			return o.composePlain(w, from, addr, title, content)
@@ -269,7 +269,7 @@ func (o *outbox) sendFormat(from, rcpt string, subject, content []byte, textOnly
 	// or as the old outmail did if not even the text can be made.
 	what := fmt.Sprintf("the mail from %s to %s", from, addr)
 	body, ok := safely("decoding "+what, func() string {
-		return o.s.codec.fromStorageArticle(content)
+		return o.s.cfg.Text.FromStorage(content)
 	})
 	var text string
 	if ok {

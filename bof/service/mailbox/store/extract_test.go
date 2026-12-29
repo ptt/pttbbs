@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bof/siteapi/test"
 )
 
 func TestExtractBackup(t *testing.T) {
@@ -21,7 +23,7 @@ func TestExtractBackup(t *testing.T) {
 	if err := e.s.Checkpoint(dest); err != nil {
 		t.Fatal(err)
 	}
-	st, err := OpenBackup(dest)
+	st, err := Open(Options{Dir: dest, ReadOnly: true, Codec: sitetest.Big5{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,24 +44,28 @@ func TestExtractBackup(t *testing.T) {
 		body  string
 	}{{false, a, "kept"}, {true, b, "deleted"}} {
 		dir := filepath.Join(t.TempDir(), "out")
-		n, err := st.Extract("Bob", bob[0].Published, c.trash, dir)
+		n, err := st.Extract("Bob", bob[0].Published, c.trash, dir, writeList)
 		if err != nil || n != 1 {
 			t.Fatalf("Extract(trash=%v) = %d, %v", c.trash, n, err)
 		}
-		d, err := os.ReadFile(filepath.Join(dir, ".DIR"))
-		if err != nil || len(d) != HeaderSize {
-			t.Fatalf(".DIR: %v, %d bytes", err, len(d))
-		}
-		var h Header
-		copy(h[:], d)
-		if h.Filename() != c.m.Filename() {
-			t.Errorf(".DIR names %s, want %s", h.Filename(), c.m.Filename())
+		d, err := os.ReadFile(filepath.Join(dir, "list"))
+		if err != nil || string(d) != c.m.File+"\n" {
+			t.Errorf("list: %v, %q, want %s", err, d, c.m.File)
 		}
 		if got, _ := os.ReadFile(filepath.Join(dir, c.m.Filename())); string(got) != c.body {
 			t.Errorf("%s = %q, want %q", c.m.Filename(), got, c.body)
 		}
 	}
-	if _, err := st.Extract("Nobody", 0, false, t.TempDir()); err == nil {
+	if _, err := st.Extract("Nobody", 0, false, t.TempDir(), writeList); err == nil {
 		t.Error("Extract of no mailbox: want an error")
 	}
+}
+
+// writeList lists the files of rs.
+func writeList(dir string, rs []Record) error {
+	var b []byte
+	for i := range rs {
+		b = append(b, rs[i].File+"\n"...)
+	}
+	return os.WriteFile(filepath.Join(dir, "list"), b, 0644)
 }

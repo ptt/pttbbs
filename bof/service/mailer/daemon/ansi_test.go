@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"bof-site/big5uao"
 )
 
 func TestPlainText(t *testing.T) {
@@ -41,24 +39,6 @@ func TestHTMLText(t *testing.T) {
 	}
 	if got := htmlText("x"); !strings.Contains(got, `bgcolor="#000000"`) {
 		t.Errorf("no black background: %q", got)
-	}
-}
-
-func TestJoinSplitBig5(t *testing.T) {
-	// "紅" with a color change between its two bytes, then "字"
-	b := big5uao.Encode("紅字")
-	split := append([]byte{b[0]}, []byte("\x1b[1;31m")...)
-	split = append(split, b[1:]...)
-	got := big5uao.Decode(joinSplitBig5(split))
-	if got != "紅\x1b[1;31m字" {
-		t.Errorf("joinSplitBig5 = %q", got)
-	}
-	c := codec{storageBig5: true}
-	if got := plainText(c.fromStorageArticle(split)); got != "紅字" {
-		t.Errorf("plain = %q", got)
-	}
-	if got := big5uao.Decode(joinSplitBig5(big5uao.Encode("\x1b[m純中文"))); got != "\x1b[m純中文" {
-		t.Errorf("unchanged text = %q", got)
 	}
 }
 
@@ -107,9 +87,9 @@ func FuzzANSI(f *testing.F) {
 	for _, s := range []string{"\x1b[1;31m紅\x1b[m", "\x1b可", "\x1b*s", "\x1b[", "\xe5\x1b\x8f▋—"} {
 		f.Add([]byte(s))
 	}
-	c := codec{storageBig5: true, mbBig5: true}
+	c := testText{}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		for _, s := range []string{string(b), c.fromStorageArticle(b)} {
+		for _, s := range []string{string(b), c.FromStorage(b)} {
 			if p := plainText(s); !utf8.ValidString(p) {
 				t.Fatalf("plainText(%q) = %q, not UTF-8", s, p)
 			}

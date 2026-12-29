@@ -11,8 +11,8 @@ package storage
 //     texts decoded from the encoding of the database (M encoding), and so
 //     are the reasons of the locks;
 //  2. listings left to free are freed;
-//  3. on a Big5 database, the contents are converted by ApplyPatchByRoot
-//     (Codec.ImportContent: Big5-UAO text to UTF-8, split characters as
+//  3. on a database not in UTF-8, the contents are converted by
+//     ApplyPatchByRoot (siteapi.Legacy: text to UTF-8, split characters as
 //     SGR 66, bytes that are not text as escapes, written back as they
 //     were), which fixes the byte totals above them.
 //
@@ -32,13 +32,15 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"bof-site/big5uao"
+	"bof/lib/svctext"
 	"bof/lib/textfix"
+	"bof/siteapi"
 )
 
 // UpgradeOptions control Upgrade.
 type UpgradeOptions struct {
-	StripNUL bool // drop the NUL bytes of text contents first (old disk damage)
+	StripNUL bool       // drop the NUL bytes of text contents first (old disk damage)
+	Records  OldRecords // it must be set
 	ByRoot   ByRootOptions
 }
 
@@ -58,6 +60,32 @@ func (s UpgradeStats) String() string {
 		s.Listings, s.Entries, s.Freed, s.Locks, s.Stripped, s.Escaped, s.Contents)
 }
 
+var errNoRecords = errors.New("storage: upgrade: UpgradeOptions.Records is not set")
+
+// oldCodec is of what a database of layout 3 says its encoding is.
+func oldCodec(encoding string) (c siteapi.Codec, utf bool, err error) {
+	switch encoding {
+	case "utf8":
+		return svctext.UTF8{}, true, nil
+	case "big5":
+		return siteapi.Legacy, false, nil
+	}
+	return nil, false, fmt.Errorf("storage: upgrade: unknown encoding %q", encoding)
+}
+
+// importOld is c.ImportContent, telling whether there was what is neither UTF-8
+// nor text of the BBS.
+func importOld(data []byte, c siteapi.Codec) (out []byte, escaped bool) {
+	if utf8.Valid(data) {
+		return c.ImportContent(data), false
+	}
+	out, escaped = c.EscapeContent(data)
+	if escaped && svctext.IsUTF8(c) {
+		_, escaped = siteapi.Legacy.EscapeContent(data)
+	}
+	return out, escaped
+}
+
 // upgradeBatch is when a batch of rewritten listings is committed.
 const upgradeBatch = 32 << 20
 
@@ -72,18 +100,20 @@ func Upgrade(s *Store, o UpgradeOptions) (UpgradeStats, error) {
 	if s.oldLayout == 0 {
 		return st, fmt.Errorf("storage: upgrade: already layout %d", schemaVersion)
 	}
-	if s.oldEncoding != "big5" && s.oldEncoding != "utf8" {
-		return st, fmt.Errorf("storage: upgrade: unknown encoding %q", s.oldEncoding)
+	if o.Records == nil {
+		return st, errNoRecords
 	}
-	utf := s.oldEncoding == "utf8"
-	c := Codec{StorageUTF8: utf, MBUTF8: utf}
+	c, utf, err := oldCodec(s.oldEncoding)
+	if err != nil {
+		return st, err
+	}
 	if err := s.db.Set(keyUpgrading, []byte{1}, pebble.Sync); err != nil {
 		return st, err
 	}
 	start := time.Now()
 	say("upgrading a %s database of layout %d", s.oldEncoding, s.oldLayout)
 
-	if err := s.upgradeListings(c, &st, say); err != nil {
+	if err := s.upgradeListings(o.Records, c, &st, say); err != nil {
 		return st, err
 	}
 	say("%d listings rewritten (%d entries) (%v)", st.Listings, st.Entries, time.Since(start).Round(time.Second))
@@ -119,10 +149,10 @@ func Upgrade(s *Store, o UpgradeOptions) (UpgradeStats, error) {
 					st.Stripped++
 				}
 			}
-			if !utf8.Valid(data) && !big5uao.Valid(data) {
+			out, escaped := importOld(data, c)
+			if escaped {
 				st.Escaped++
 			}
-			out := c.ImportContent(data)
 			return out, changed || !bytes.Equal(out, data), nil
 		}
 		// fn runs under a lock (converter.fnMu): it counts without one.
@@ -148,7 +178,7 @@ func Upgrade(s *Store, o UpgradeOptions) (UpgradeStats, error) {
 }
 
 // upgradeListings rewrites the listings of layout 3 (or 2).
-func (s *Store) upgradeListings(c Codec, st *UpgradeStats, say func(string, ...any)) error {
+func (s *Store) upgradeListings(recs OldRecords, c siteapi.Codec, st *UpgradeStats, say func(string, ...any)) error {
 	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{pList}, UpperBound: []byte{pList + 1}})
 	if err != nil {
 		return err
@@ -162,7 +192,7 @@ func (s *Store) upgradeListings(c Codec, st *UpgradeStats, say func(string, ...a
 		if len(v) > 0 && v[0] == listingVersion {
 			continue
 		}
-		l, err := decodeListingV3(v, c)
+		l, err := decodeListingV3(v, recs, c)
 		if err != nil {
 			return errorf(ErrCorruptRecord, "listing %x: %v", it.Key()[1:], err)
 		}
@@ -190,7 +220,7 @@ func (s *Store) upgradeListings(c Codec, st *UpgradeStats, say func(string, ...a
 }
 
 // upgradeLocks converts the reasons of the locks to UTF-8.
-func (s *Store) upgradeLocks(c Codec) (int, error) {
+func (s *Store) upgradeLocks(c siteapi.Codec) (int, error) {
 	n := 0
 	for _, l := range s.RootLocks() {
 		r := c.ImportText([]byte(l.Reason))
