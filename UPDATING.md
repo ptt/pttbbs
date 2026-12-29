@@ -16,6 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(nest): Zero unknown old persons and count
+
+**線上轉換：把 nest 裡對不到的舊格式作者轉成 0（不需關站）**
+
+```bash
+# 1. 檢查各儲存還剩幾筆舊格式（唯讀，可線上跑）
+bin/nest.ctl count-persons
+# 2. 線上轉換（可隨時 stop 再 start 續跑；改為 0 的清單會先寫入 db/nest.db/convert-persons-zero-*.tsv.gz）
+bin/nest.ctl convert-persons start
+bin/nest.ctl convert-persons status
+# 3. 如需還原：停下轉換後，指定清單檔還原
+bin/nest.ctl convert-persons restore db/nest.db/convert-persons-zero-<時間>.tsv.gz
+```
+
+---
 ## feat(person)!: Drop userec_t row and split history DB (layout 7)
 
 **停站更新：`person.db` 升為 layout 7（拆掉 `userec_t` 列、歷史搬到 `history/`、區分移除與永久清除）**
