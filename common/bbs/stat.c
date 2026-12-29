@@ -39,13 +39,12 @@ stat_op(const char *action, stat_key_t key, int count, const char *userid)
         return stat_cache_val[key];
 
     svcmsg_t m = { 0 }, reply;
-    char error[32];
     int cnt = -1;
     svcmsg_add_str(&m, "key", stat_key_names[key]);
     svcmsg_add_str(&m, "userid", userid);
     if (count > 0)
         svcmsg_add_int(&m, "count", count);
-    if (svcmsg_ask(GET_SVC_SOCKET(stat), action, &m, &reply, error, sizeof(error),
+    if (svcmsg_ask(GET_SVC_SOCKET(stat), action, &m, &reply, NULL,
                    SVC_READ_TIMEOUT_MS) == 0) {
         cnt = svcmsg_get_int(&reply, "value", 0);
         svcmsg_free(&reply);

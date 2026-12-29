@@ -48,10 +48,16 @@ int64_t svcmsg_get_int(const svcmsg_t *m, const char *key, int64_t fallback);
 int svcmsg_call(const char *socket, const char *command, svcmsg_t *req,
                 char *head, size_t head_sz, svcmsg_t *reply, int timeout_ms);
 
-/* The same, returning 0 only if the reply is OK. Else -1, nothing to free,
- * and the name of its error in error ("" if there was no proper reply).
- * reply may be NULL. */
+/* Keeps text, cut to fit, in *kept, which starts as svc_nothing. Its buffer is
+ * only made when needed: mbbsd has many processes, most without any error. */
+#define SVC_KEPT_SIZE 256
+extern const char svc_nothing[];
+void svc_keep(const char **kept, const char *text);
+
+/* The same as svcmsg_call(), returning 0 only if the reply is OK. Else -1, nothing to free,
+ * and the name of its error kept in *error ("" if there was no proper reply).
+ * reply and error may be NULL. */
 int svcmsg_ask(const char *socket, const char *command, svcmsg_t *req,
-               svcmsg_t *reply, char *error, size_t error_sz, int timeout_ms);
+               svcmsg_t *reply, const char **error, int timeout_ms);
 
 #endif

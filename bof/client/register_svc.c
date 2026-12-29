@@ -12,7 +12,7 @@
 #define REGISTER_TIMEOUT_MS  (15000)  // a mail is sent before the reply
 #define REGISTER_UNAVAILABLE "bbs_register_unavailable"
 
-static char last_error[64];
+static const char *last_error = svc_nothing;
 
 const char *
 register_svc_last_error(void)
@@ -23,7 +23,7 @@ register_svc_last_error(void)
 static int
 fail(const char *error)
 {
-    strlcpy(last_error, error, sizeof(last_error));
+    svc_keep(&last_error, error);
     return -1;
 }
 
@@ -32,7 +32,7 @@ static int
 call(const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
     int r = svcmsg_ask(GET_SVC_SOCKET(register), command, req, reply,
-                       last_error, sizeof(last_error), REGISTER_TIMEOUT_MS);
+                       &last_error, REGISTER_TIMEOUT_MS);
     return r < 0 && !last_error[0] ? fail(REGISTER_UNAVAILABLE) : r;
 }
 
