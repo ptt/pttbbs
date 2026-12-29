@@ -29,48 +29,72 @@ slots instead.
 
 ## Storage
 
-Two Pebble databases under `$BBSHOME/db/person.db/`:
+Three Pebble databases under `$BBSHOME/db/person.db/`:
 
 ```
-core/        the persons and accounts: synced, backed up (BACKUP)
-  's'                              -> the next person ID (u32 BE)
-  'p' id(u32 BE)                   -> a person (JSON)
-  'n' lower(name)                  -> id: accounts not deleted
-  'a' nickname                     -> id: anonymous persons
-  'g' lower(name)                  -> id: legacy persons
-  'l' id                           -> local_user: version 1, the userec_t
-  'I'                              -> when .PASSWDS was imported
-  'H' lower(name) 0x00 id          -> since, until: who had a userid when
-  '$' id                           -> the balance (BBS-only money)
-  'b' id                           -> moderation: bad posts, violations and
-                                      their times (synced)
-  'c' id                           -> activity: login days, posts, last
-                                      login and where from (not synced alone)
-  'w' id                           -> permissions: userlevel, role, u_2fa (synced)
-  'r' id                           -> registration: email, justify, ... (synced)
-  'o' id                           -> settings: nickname, uflag, ... (synced)
-  'x' id                           -> extra: angel, mailboxes, chess (synced)
-  'z' id                           -> 2FA: TOTP secret, backup codes (synced)
-  'R' time id                      -> ip: registrations of the last week
-  'e' email                        -> id, time: who verified it first (0:
-                                      blocked)
-  'm' id email                     -> '': the emails of an account
-  'K' skeleton(name) 0x00 id       -> '': names that look alike (1/l, 0/O)
-  'V' id method(u32 BE)            -> time, key: how it verified itself
-  'W' method key 0x00 id           -> '': who verified a key
-  'v'                              -> layout (u32 LE)
+core/        persons, accounts, indexes, and pending queues: synced, backed up (BACKUP)
+  's'                              -> next person ID (u32 BE)
+  'v'                              -> layout version (u32 LE; current: 7)
+  'I'                              -> when .PASSWDS was imported (u64 BE)
+  'E'                              -> when existing account emails were backfilled (u64 BE)
+  'k'                              -> when look-alike skeletons were indexed (u64 BE)
+  'p' id(u32 BE)                   -> Person (JSON: id, name, bbs_kind, bbs_firstlogin,
+                                      published, deleted, bbs_purged_at, updated, bbs_deletion)
+  'p' id(u32 BE) '$'               -> balance (i64 BE; omitted when 0)
+  'p' id(u32 BE) 'a'               -> Auth (JSON: bbs_fhash, bbs_bhash; omitted when empty)
+  'p' id(u32 BE) 'b'               -> Moderation (JSON: badpost, vl_count, times; synced)
+  'p' id(u32 BE) 'c'               -> Activity (JSON: login days, posts, last login/seen/host)
+  'p' id(u32 BE) 'o'               -> Settings (JSON: display_name, show_nsfw, uflag, ...; synced)
+  'p' id(u32 BE) 'r'               -> Registration (JSON: email, justify, realname, ...; synced)
+  'p' id(u32 BE) 'w'               -> Perms (JSON: userlevel, bbs_role, u_2fa; synced)
+  'p' id(u32 BE) 'x'               -> Extra (JSON: angel, exmailbox, chess; synced)
+  'p' id(u32 BE) 'z'               -> TOTP (JSON: totp_2fa_secret, bbs_backup_codes; synced)
+  'n' lower(name)                  -> id (u32 BE): active (not removed/purged) accounts
+  'a' nickname                     -> id (u32 BE): anonymous persons
+  'g' lower(name)                  -> id (u32 BE): legacy persons
+  'H' lower(name) 0x00 id          -> since, until (u64 BE each, optional 1-byte released flag)
+  'K' skeleton(name) 0x00 id       -> '': look-alike name index (0/O, 1/I/L, 5/S, 2/Z)
+  'e' norm_email                   -> id (u32 BE) + first_used (u64 BE); id 0: blocked
+  'M' norm_email 0x00 id           -> first_used (u64 BE): accounts that verified norm_email
+  'm' id norm_email                -> '': emails verified by account id
+  'V' id method(u32 BE)            -> time (u64 BE) + key: account verification
+  'W' method(u32 BE) key 0x00 id   -> '': reverse index of verifications
+  'f'                              -> next registration form app_id (u32 BE)
+  'F' id(u32 BE)                   -> latest RegForm of account id (JSON)
+  'G' app_id(u32 BE)               -> person_id (u32 BE): form app_id lookup
+  'Q' submitted_at(u64) app_id     -> person_id (u32 BE): pending registration form queue
+  'J' id(u32 BE)                   -> first_accepted (u64 BE) + how: ever-registered marker
+  'U' id(u32 BE)                   -> unlocked_at (u64 BE): last inactivity unlock time
+  'B' id(u32 BE)                   -> packed u32 BE target person IDs: per-person block list
+  'R' time(u64 BE) id              -> ip: recent registrations (pruned after 7 days)
+  'D' id(u32 BE)                   -> purged_at (u64 BE): pending history/ purge replay marker
+
+history/     append-only audit logs: backed up separately; failures never block core/
+  'h' id(u32 BE) time(u64) seq(u32)-> RegFormEvent (JSON)
+  'q' id(u32 BE) time(u64) seq(u32)-> EmailEvent (JSON: verify / unlock)
+  'j' id(u32 BE) time(u64) seq(u32)-> RegEvent (JSON: accepted / revoked)
+
 sessions/    the logins: not backed up, may be dropped at any time
-  't' sha256(jwt)                  -> a login (JSON)
+  't' sha256(jwt)                  -> a login (Token, JSON)
   'T' id sha256(jwt)               -> '': the logins of a person
-  'f' id                           -> failed logins in a row, locked until
+  'f' id                           -> failed logins in a row, locked until (Failures, JSON)
+  'w' id                           -> last web login activity timestamp (u64 LE)
 ```
 
-The logins are apart so that a backup of `core/` put back never brings
-back logins ended since; dropping `sessions/` only makes everyone log in
-again. Only ending logins is synced there.
+Per-account rows are clustered under `'p' + id + sub` so reading an account is
+a single Pebble prefix scan and missing sub-rows equal zero/default values.
+There is no longer a duplicated `userec_t` (`'l'`) row; BBS sites synthesize
+`userec_t` on demand from the UTF-8 sub-rows (for archives or C callers).
+`person.ctl upgrade` brings an older database (layout 5 or 6) to layout 7,
+offline.
 
-For now `local_user` is the whole `userec_t`, as stored: the record of the
-account. Each change is made to it (synced) and to the person SHM.
+`history/` is written after `core/` commits; if `history/` cannot open or fails
+a write, person.svc logs the error and continues serving logins and
+registrations, returning `bbs_history_unavailable` on history queries.
+
+The logins are apart in `sessions/` so that restoring a backup of `core/` never
+brings back logins ended since; dropping `sessions/` only makes everyone log in
+again. Only ending logins is synced there.
 
 ## The person SHM
 
@@ -134,13 +158,19 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   allow one account an email and free it with the account; Reddit any.
   The emails accounts had at the upgrade are read once at start;
   `person.ctl block-emails` blocks those of the A lines of the old `etc/banemail`.
-- Purging (`purge_user_account()`, which the admins use): `PURGE` first,
-  with how, why and by whom (kept as `bbs_deletion` of the person, see
-  `person.ctl history <userid>`); the person is marked deleted and its
-  `local_user` dropped.
-  The archive it returns (the person and the record) goes into the purged
-  home as `person.json` (mode 600: it has the password hashes and the
-  email), for the archive of adm. Without an answer, the account stays.
+- Removing vs Purging:
+  - `REMOVE` (the default admin action): sets `person.deleted` and
+    `bbs_deletion` (leaving `bbs_purged_at` 0), drops `'n'`, ends web
+    sessions, and removes from SHM. Userid stays reserved (`'H'`/`'K'`), and
+    all account data, home, mailbox, and read marks remain so `RESTORE_PERSON`
+    can restore the account identically (moderator/board roles removed while
+    the account was removed are not restored automatically).
+  - `PURGE` (permanent, irreversible): sets `bbs_purged_at`, deletes all
+    per-account sub-rows, regforms (`F`/`G`/`Q`), verifications (`V`/`W`),
+    `J`/`U`/`B`, and `history/` (`h`/`q`/`j`, crash-safe via `'D'` replay
+    marker). The emails it verified stay blocked (`e` with ID 0), but no
+    longer tell whose they were (`m`/`M`). The archive returned by `PURGE` still writes
+    `person.json` (mode 600) into the purged home directory on BBS sites.
 - Renaming (the user editor of admins): `RENAME`.
 - Passwords (the user editor): `SET_PASSWORD` with the new hashes, which
   ends the logins of the web.
@@ -187,8 +217,8 @@ The BBS reaches person.svc through bof (`bof_bbs_register()`,
   changed with the permissions in one write when a registration is
   accepted or rejected. These texts and the nickname are kept in UTF-8;
   the `userec_t` of the account (`'l'`) has a Big5 copy, cut to its
-  fields. `person.ctl convert-utf8` converts an older person.db (layout
-  5), offline: a new `core/`, with the old one left as `core.big5/`.
+  fields. `person.ctl upgrade` converts an older person.db (layout 5),
+  offline: a new `core/`, with the old one left as `core.big5/`.
 - So are the personal settings: the nickname (Lemmy's
   `person.display_name`), `show_nsfw` (Lemmy's; the BBS's over 18), flags, login view, signature, comment theme,
   pager and invisibility (`'o'`), and the BBS-only extra: angel, bought
@@ -242,7 +272,10 @@ with `invalid_body_field`.
 | `LEGACY` name | `id` of the old userid |
 | `REGISTER` an account, ip | `id`; `bbs_registration_limit`, `bbs_too_many_users` |
 | `RESTORE` id, an account | the account gets all of the one given (a backup) but the password and 2FA |
-| `PURGE` id, name, kind, by, reason | `archive` (JSON, kept in the archive of the home) |
+| `REMOVE` id, name, kind, by, reason | marks account removed (reversible); ends sessions and SHM |
+| `RESTORE_PERSON` id (or 0 with name), name, by | restores a removed (not purged) account |
+| `ACCOUNT_STATE` id (or name) | `state` (`active`, `removed`, `purged`, `none`), `id`, `published` |
+| `PURGE` id, name, kind, by, reason | `archive` (JSON, kept in the archive of the home); permanently wipes PII |
 | `RENAME` id, name, new_name, lookalike, release | |
 | `SET_PASSWORD` id, name, bbs_fhash, bbs_bhash | |
 | `NAME_HISTORY` name | `history`: who had it when (JSON) |
@@ -392,15 +425,14 @@ see Storage).
 40 4 * * *  bin/person.ctl daily-backup      # crontab, [backup] of etc/person.svc.conf
 ```
 
-`daily-backup` asks person.svc for a Pebble checkpoint of `core/` (`BACKUP
-daily-YYYYMMDD-HHMM`, online) in `db/person.db/backup/`, adds a copy of
-`legacy_slots` (frozen, outside `core/`), copies it to `dest` with the
-tables of the last copy hard-linked, verifies it on the days of `verify`
-(read only: the persons decode, the layout, the name indexes and records
-and legacy slots point at persons of the right kind), points `latest` at
-it and prunes the daily-* backups (`keep`, `keep_local`).
-`util/dailybackup.sh` archives `backup/person/latest` monthly.
+`daily-backup` asks person.svc for Pebble checkpoints of `core/` (`db/person.db/backup/<name>`)
+and `history/` (`db/person.db/backup-history/<name>`), adds `legacy_slots` to
+the `core/` checkpoint, copies incrementally to `-dest` (and `-dest/history/`),
+verifies both read-only on `verify` days, updates `latest` symlinks, and prunes
+`core/` (`keep`, `keep_local`) and `history/` (`keep_history`,
+`keep_history_local`) independently.
 
-To put one back: stop person.svc, move `db/person.db/core` away, copy the
-backup as `db/person.db/core`, move `legacy_slots` out of it (into
-`db/person.db/` if that has none), start person.svc. The logins stay.
+To restore: stop person.svc, move `db/person.db/core` (and `history`) away,
+copy the backups into `db/person.db/core` and `db/person.db/history`, move
+`legacy_slots` out of `core` into `db/person.db/` if needed, and start
+person.svc.

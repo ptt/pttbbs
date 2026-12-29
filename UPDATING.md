@@ -16,6 +16,23 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(person)!: Drop userec_t row and split history DB (layout 7)
+
+**停站更新：`person.db` 升為 layout 7（拆掉 `userec_t` 列、歷史搬到 `history/`、區分移除與永久清除）**
+
+```bash
+# 1. 停掉 person.svc（或整個站 bin/svc.ctl stop-all），編譯並安裝
+make && make install
+# 2. 離線轉換並逐帳號驗證（約 1.5 分鐘，需 db/person.db/core 約 1.5 倍空間）
+bin/person.ctl upgrade
+# 3. 啟動服務
+bin/svc.ctl start-all
+```
+
+- `upgrade` 會自己看目前的 layout 依序升到最新，中途失敗可重跑；舊資料庫留在 `db/person.db/core.v6`，確認沒問題後可刪。
+- `etc/person.svc.conf` 的 `[backup]` 可另設 `keep_history` 與 `keep_history_local` 分開控制 `history/` 備份保留數。
+
+---
 ## refactor: Split the BBS into bof, site and mbbsd
 
 **整個關站更新：服務之間的協定全部換新，`bof.svc` 成為必要的服務**
@@ -29,14 +46,14 @@ make clean
 # 2. 關掉整個站（mbbsd、logind 與所有服務，可用 bin/svc.ctl stop-all），再更新、編譯並安裝
 make && make install
 # 3. person.db 的文字轉成 UTF-8；要 db/person.db/core 約三倍的空間
-bin/person.ctl convert-utf8
+bin/person.ctl upgrade
 # 4. 開站（shmctl init 會呼叫 bin/svc.ctl start-all，啟動包含 bof.svc 的所有服務；之後可用 bin/svc.ctl ping-all 檢查）
 bin/shmctl init
 # 5. 開站後，用過 import-register-log 的站再跑一次，補上退回的理由與審核者
 bin/person.ctl import-register-log register.log
 ```
 
-- `convert-utf8` 中途失敗可以重跑。舊資料庫留在 `db/person.db/core.big5`，確認沒問題後可刪；還原更早的備份後也要再轉一次。
+- `upgrade` 中途失敗可以重跑。舊資料庫留在 `db/person.db/core.big5`，確認沒問題後可刪；還原更早的備份後也要再轉一次。
 - 權限規則都在 `bof.svc`：它沒有執行時，`mbbsd` 看不到看板，也不能發文、寄信或管理。
 - 要審核註冊單的站長，請自己加上 `PERM_ACCOUNTS` 或 `PERM_ACCTREG`，只有 `PERM_SYSOP` 不能再審。清除、改名與還原帳號改為要 `PERM_ACCOUNTS`，不再是 `PERM_BOARDS`。
 - 註冊只收台灣的地址，`etc/regnotes/front`、`etc/regnotes/address` 若提到國外地址請修改。
