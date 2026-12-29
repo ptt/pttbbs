@@ -30,6 +30,7 @@ func TestStandaloneServices(t *testing.T) {
 		{"mailbox", []string{"-D"}, nil, ""},
 		{"mailer", []string{"-D"}, nil, "mailer.svc.out.sock"},
 		{"person", []string{"-D", "-conf", "none"}, nil, ""},
+		{"nest", []string{"-D"}, nil, ""},
 	}
 
 	binDir := t.TempDir()

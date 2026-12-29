@@ -58,7 +58,41 @@ var (
 	// ErrUnknownCommunity is of a community that nest.svc does not have,
 	// whose files it must not touch.
 	ErrUnknownCommunity = errors.New("unknown community")
+	// ErrNoLegacyFiles is returned by NoLegacyFiles for legacy import/sync ops.
+	ErrNoLegacyFiles = errors.New("no legacy files backend configured")
 )
+
+// NoLegacyFiles is a LegacyFiles for standalone sites without BBS files.
+type NoLegacyFiles struct{}
+
+func (NoLegacyFiles) ImportCommunities(storage.Storage, model.UserResolver, bool) (*CommunitiesStats, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) ImportCommunity(storage.Storage, model.UserResolver, int) (int64, error) {
+	return 0, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) ImportCommunityLinks(storage.Storage) (int, error) { return 0, ErrNoLegacyFiles }
+func (NoLegacyFiles) ImportPosts(storage.Storage, model.UserResolver, ImportOptions) (*ImportStats, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) ImportPost(storage.Storage, model.UserResolver, string, string, bool) (*model.Post, error) {
+	return nil, ErrPostNotFound
+}
+func (NoLegacyFiles) ReadPost(string, string) []byte { return nil }
+func (NoLegacyFiles) PostTitle([]byte) string        { return "" }
+func (NoLegacyFiles) SyncRecords(storage.Storage, model.UserResolver, SyncOptions) (*SyncStats, error) {
+	return nil, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) MoveArchived(storage.Storage, string) (int, error) { return 0, ErrNoLegacyFiles }
+func (NoLegacyFiles) TouchRecord(string, string, int64) error           { return nil }
+func (NoLegacyFiles) ModlogPath(string) string                          { return "" }
+func (NoLegacyFiles) ImportModeration(storage.Storage, string, bool) (ModerationStats, error) {
+	return ModerationStats{}, ErrNoLegacyFiles
+}
+func (NoLegacyFiles) BanPath(string, string) string { return "" }
+func (NoLegacyFiles) ScanBans(func(string) (int64, bool)) ([]storage.CommunityBan, int, error) {
+	return nil, 0, nil
+}
 
 // CommunitiesStats tells what ImportCommunities did.
 type CommunitiesStats struct {
