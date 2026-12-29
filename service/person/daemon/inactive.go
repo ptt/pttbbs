@@ -103,11 +103,15 @@ func (s *Server) inactive(id uint32, f Fields) (bool, error) {
 
 // Unlock makes account id active again (by its email, or a sysop).
 func (s *Server) Unlock(id uint32, by string) error {
-	if _, _, err := s.account(id); err != nil {
+	_, f, err := s.account(id)
+	if err != nil {
 		return err
 	}
 	if err := s.store.SetUnlocked(id, s.clock().Unix()); err != nil {
 		return err
+	}
+	if err := s.store.RecordEmailEvent(id, string(f.Registration.Email), "unlock:"+by); err != nil {
+		log.Printf("[person.svc] email event of unlock #%d: %v", id, err)
 	}
 	log.Printf("[person.svc] UNLOCK #%d by %s", id, by)
 	return nil
