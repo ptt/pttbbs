@@ -15,6 +15,7 @@ import (
 	"bof-site/siteconst"
 	"bof/service/mailbox/app"
 	"bof/service/mailbox/store"
+	personclient "bof/service/person/client"
 	"bof/siteapi"
 	"pttbbs/mailbox/homes"
 )
@@ -78,7 +79,9 @@ func (bbsCache) RecordSize() int { return fhdr.Size }
 func (bbsCache) Alert(box string) { cbbs.AlertNewMail(box) }
 
 func main() {
-	app.Main(cbbs.BBSHome(), app.Hooks{
+	bbsHome := cbbs.BBSHome()
+	pc := personclient.New(personclient.SocketPath(bbsHome))
+	app.Main(bbsHome, app.Hooks{
 		Limits: siteconst.Limits(),
 		Codec:  fhdr.Codec{StorageUTF8: !cbbs.StorageIsBig5(), MBUTF8: !cbbs.MBIsBig5()},
 		CheckHost: func(bbsHome string) error {
@@ -98,6 +101,15 @@ func main() {
 		Users: bbsUsers{},
 		Published: func(box string) (uint32, error) {
 			if pub, ok := cbbs.UserPublished(box); ok {
+				return pub, nil
+			}
+			// SHM holds active accounts only; check person.svc before treating
+			// a removed (reversible) account's mailbox as gone.
+			state, _, pub, err := pc.AccountState(box)
+			if err != nil {
+				return 0, err
+			}
+			if state == "active" || state == "removed" {
 				return pub, nil
 			}
 			return 0, &store.Error{Code: store.ErrNoMailbox.Code, Detail: box}

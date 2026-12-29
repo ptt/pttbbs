@@ -124,6 +124,15 @@ main(int argc, char **argv)
             taken++;
             continue;
         }
+        int state = PERSON_STATE_NONE;
+        if (person_svc_account_state(0, userid, &state, NULL, NULL) != 0) {
+            failed++;
+            continue;
+        }
+        if (state == PERSON_STATE_ACTIVE || state == PERSON_STATE_REMOVED) {
+            taken++;
+            continue;
+        }
         if (purge_one(userid, write_mode, verbose) == 0)
             done++;
         else

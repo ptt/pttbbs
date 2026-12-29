@@ -119,5 +119,8 @@ func LoadKey(path string) ([]byte, error) {
 	if _, err := f.WriteString(hex.EncodeToString(key) + "\n"); err != nil {
 		return nil, err
 	}
+	if err := f.Sync(); err != nil {
+		return nil, err
+	}
 	return key, nil
 }

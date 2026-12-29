@@ -365,6 +365,69 @@ person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
 }
 
 int
+person_svc_remove(uint32_t person_id, const char *userid, const char *kind,
+                  uint32_t by, const char *reason)
+{
+    svcmsg_t m;
+
+    if (!userid || !is_validuserid(userid))
+        return fail("invalid_name");
+    m = of_person(person_id);
+    add_str(&m, "name", userid);
+    add_str(&m, "kind", kind);
+    svcmsg_add_int(&m, "by", by);
+    add_str(&m, "reason", reason);
+    return call("REMOVE", &m, NULL);
+}
+
+int
+person_svc_restore_person(uint32_t person_id, const char *userid, uint32_t by)
+{
+    svcmsg_t m;
+
+    m = of_person(person_id);
+    add_str(&m, "name", userid);
+    svcmsg_add_int(&m, "by", by);
+    return call("RESTORE_PERSON", &m, NULL);
+}
+
+int
+person_svc_account_state(uint32_t person_id, const char *userid,
+                         int *state, uint32_t *out_id, uint32_t *out_published)
+{
+    svcmsg_t m, r;
+    const char *st;
+
+    if (state)
+        *state = PERSON_STATE_NONE;
+    if (out_id)
+        *out_id = 0;
+    if (out_published)
+        *out_published = 0;
+    m = of_person(person_id);
+    add_str(&m, "name", userid);
+    if (call("ACCOUNT_STATE", &m, &r) < 0)
+        return -1;
+    st = svcmsg_get(&r, "state", NULL);
+    if (state) {
+        if (st && strcmp(st, "active") == 0)
+            *state = PERSON_STATE_ACTIVE;
+        else if (st && strcmp(st, "removed") == 0)
+            *state = PERSON_STATE_REMOVED;
+        else if (st && strcmp(st, "purged") == 0)
+            *state = PERSON_STATE_PURGED;
+        else
+            *state = PERSON_STATE_NONE;
+    }
+    if (out_id)
+        *out_id = (uint32_t)svcmsg_get_int(&r, "id", 0);
+    if (out_published)
+        *out_published = (uint32_t)svcmsg_get_int(&r, "published", 0);
+    svcmsg_free(&r);
+    return 0;
+}
+
+int
 person_svc_rename(uint32_t person_id, const char *from, const char *to,
                   int flags)
 {

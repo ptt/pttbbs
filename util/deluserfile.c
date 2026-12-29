@@ -112,8 +112,10 @@ int main(void)
 		    exit(1);
 		}
 		if (!searchuser(userid, NULL)) {
-		    // user doesn't exist
-		    mv_user_home(userid);
+		    int state = PERSON_STATE_NONE;
+		    if (person_svc_account_state(0, userid, &state, NULL, NULL) == 0 &&
+		        (state == PERSON_STATE_PURGED || state == PERSON_STATE_NONE))
+		        mv_user_home(userid);
 		} else
 		    del_file(userid);
 	    }

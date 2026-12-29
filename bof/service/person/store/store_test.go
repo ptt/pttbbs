@@ -86,7 +86,7 @@ func TestAccountLifecycle(t *testing.T) {
 	if d, err := s.CreateAccount("carol", 600); err != nil || d.ID != c.ID+1 {
 		t.Fatalf("after abandon %+v %v", d, err)
 	}
-	if _, _, err := s.Purge(a.ID, nil); !errors.Is(err, ErrDeleted) {
+	if _, _, err := s.Purge(a.ID, nil); !errors.Is(err, ErrPurged) {
 		t.Fatalf("purge twice: %v", err)
 	}
 }
@@ -452,10 +452,15 @@ func TestVerifications(t *testing.T) {
 		t.Fatalf("old key still found %+v", by)
 	}
 	s.SetVerification(b.ID, MethodSMS, "886912345678", 0)
-	s.Purge(a.ID, nil)
+	s.Remove(a.ID, nil)
 	by, _ := s.VerifiedBy(MethodSMS, "886912345678")
 	if len(by) != 2 || !by[0].Deleted || by[1].Deleted {
-		t.Fatalf("by phone %+v", by)
+		t.Fatalf("by phone after remove %+v", by)
+	}
+	s.Purge(a.ID, nil)
+	by, _ = s.VerifiedBy(MethodSMS, "886912345678")
+	if len(by) != 1 || by[0].Person != b.ID {
+		t.Fatalf("by phone after purge %+v", by)
 	}
 	if err := s.SetVerification(b.ID, MethodSMS, "", 0); err != nil {
 		t.Fatal(err)

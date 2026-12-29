@@ -122,6 +122,16 @@ int  person_svc_change_role(uint32_t person_id, uint32_t set, uint32_t clear,
                             uint32_t *after);
 int  person_svc_purge(uint32_t person_id, const char *userid, const char *kind,
                       uint32_t by, const char *reason, char **archive);
+int  person_svc_remove(uint32_t person_id, const char *userid, const char *kind,
+                       uint32_t by, const char *reason);
+int  person_svc_restore_person(uint32_t person_id, const char *userid, uint32_t by);
+#define PERSON_STATE_NONE    0
+#define PERSON_STATE_ACTIVE  1
+#define PERSON_STATE_REMOVED 2
+#define PERSON_STATE_PURGED  3
+int  person_svc_account_state(uint32_t person_id, const char *userid,
+                              int *state, uint32_t *out_id,
+                              uint32_t *out_published);
 // 0: no account but person_id (0: none) has or had userid; 1: taken;
 // 2: looks like another's (1/l, 0/O, ...); -1.
 int  person_svc_name_available(const char *userid, uint32_t person_id);

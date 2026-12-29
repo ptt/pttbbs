@@ -47,6 +47,11 @@ commands:
   enable-sysop [-r] <userid>
                        makes userid a site admin (-r: removes admin perms)
   accept-user <userid> grants registration perms (ACCEPTED, POST, defaults)
+  remove <userid> <reason>
+                       marks an account removed (reversible via restore)
+  restore <userid>     restores a previously removed account
+  purge [-y] <userid> <reason>
+                       permanently wipes an account's personal data (-y skips prompt)
   history <userid>     who had userid when, why deleted, the emails, and
                        the approval (never accepted, accepted, or accepted
                        once and revoked)
@@ -190,6 +195,53 @@ func main() {
 		}
 		if err = c.changePerms(args[1], passwd.PermAcceptSet, passwd.PermNeedApproval, "person.ctl accept-user"); err == nil {
 			out = fmt.Appendf(nil, "%s is now accepted (on the next login)", args[1])
+		}
+	case "remove":
+		if len(args) < 3 {
+			usage()
+		}
+		userid, reason := args[1], strings.Join(args[2:], " ")
+		if id, err = c.account(userid); err == nil {
+			_, err = c.call("", protocol.CmdRemove, 5*time.Second,
+				"id", id, "name", userid, "kind", "REMOVE", "reason", reason)
+			if err == nil {
+				out = fmt.Appendf(nil, "%s (#%d) removed (restore with person.ctl restore %s)", userid, id, userid)
+			}
+		}
+	case "restore":
+		if len(args) != 2 {
+			usage()
+		}
+		userid := args[1]
+		if id, err = c.findRemovedAccount(userid); err == nil {
+			_, err = c.call("", protocol.CmdRestorePerson, 5*time.Second, "id", id, "name", userid)
+			if err == nil {
+				out = fmt.Appendf(nil, "%s (#%d) restored", userid, id)
+			}
+		}
+	case "purge":
+		yes, rest := false, args[1:]
+		if len(rest) > 0 && rest[0] == "-y" {
+			yes, rest = true, rest[1:]
+		}
+		if len(rest) < 2 {
+			usage()
+		}
+		userid, reason := rest[0], strings.Join(rest[1:], " ")
+		if !yes {
+			fmt.Fprintf(os.Stderr, "PERMANENTLY PURGE %s? Type userid to confirm: ", userid)
+			if !strings.EqualFold(strings.TrimSpace(readLine()), userid) {
+				fmt.Fprintln(os.Stderr, "aborted")
+				os.Exit(1)
+			}
+		}
+		if id, err = c.findAccountOrRemoved(userid); err == nil {
+			var ar []byte
+			ar, err = c.call("archive", protocol.CmdPurge, 10*time.Second,
+				"id", id, "name", userid, "kind", "PURGE", "reason", reason)
+			if err == nil {
+				out = fmt.Appendf(nil, "%s (#%d) purged: %s", userid, id, daemon.ArchiveText(ar))
+			}
 		}
 	case "clear-disposable-emails":
 		dry, rest := false, args[1:]
@@ -385,6 +437,34 @@ func (c ctlClient) account(userid string) (int64, error) {
 		err = errors.New("no such account")
 	}
 	return id, err
+}
+
+func (c ctlClient) findRemovedAccount(userid string) (int64, error) {
+	js, err := c.call("history", protocol.CmdNameHistory, 5*time.Second, "name", userid)
+	if err != nil {
+		return 0, err
+	}
+	var uses []store.NameUse
+	if err := json.Unmarshal(js, &uses); err != nil {
+		return 0, err
+	}
+	for i := len(uses) - 1; i >= 0; i-- {
+		var p store.Person
+		if err := client.New(c.sock).Get(&p, protocol.CmdPerson, client.Fields("id", uses[i].ID)); err != nil {
+			continue
+		}
+		if p.Kind == store.KindAccount && strings.EqualFold(p.Name, userid) && p.Deleted != 0 && p.Purged == 0 {
+			return int64(p.ID), nil
+		}
+	}
+	return 0, fmt.Errorf("no removed account %q", userid)
+}
+
+func (c ctlClient) findAccountOrRemoved(userid string) (int64, error) {
+	if id, err := client.New(c.sock).ByName(userid); err == nil && id != 0 {
+		return id, nil
+	}
+	return c.findRemovedAccount(userid)
 }
 
 // history tells who had userid, from when to when, and each deletion.

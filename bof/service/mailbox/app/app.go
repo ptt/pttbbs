@@ -50,18 +50,16 @@ func (u personUsers) LoadMailUser(userid string) (int, string, bool) {
 }
 
 func (u personUsers) Published(box string) (uint32, error) {
-	id, err := u.c.ByName(box)
-	if err != nil || id <= 0 {
-		return 0, &store.Error{Code: store.ErrNoMailbox.Code, Detail: box}
+	state, _, pub, err := u.c.AccountState(box)
+	if err != nil {
+		return 0, err
 	}
-	p, err := u.c.Person(id)
-	if err != nil || p.Deleted != 0 {
-		return 0, &store.Error{Code: store.ErrNoMailbox.Code, Detail: box}
+	// Keep mailboxes of both active and removed (reversible) accounts; only
+	// purged or nonexistent accounts count as gone.
+	if state == "active" || state == "removed" {
+		return pub, nil
 	}
-	if p.Firstlogin != 0 {
-		return p.Firstlogin, nil
-	}
-	return uint32(p.Published), nil
+	return 0, &store.Error{Code: store.ErrNoMailbox.Code, Detail: box}
 }
 
 func confArg(args []string, def string) string {

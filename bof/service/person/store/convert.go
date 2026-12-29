@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	convertDir   = "core.utf8"
-	big5Dir      = "core.big5"
-	v7CoreTmp    = "core.v7"
-	v7HistTmp    = "history.v7"
-	v6CoreOld    = "core.v6"
-	v6HistOld    = "history.v6"
+	convertDir = "core.utf8"
+	v5CoreOld  = "core.big5"
+	v7CoreTmp  = "core.v7"
+	v7HistTmp  = "history.v7"
+	v6CoreOld  = "core.v6"
+	v6HistOld  = "history.v6"
 )
 
 func exists(path string) bool {
@@ -39,8 +39,8 @@ func exists(path string) bool {
 // unfinished refuses to make a new core/ when an offline conversion stopped
 // between its renames.
 func unfinished(dir string) error {
-	if !exists(filepath.Join(dir, "core")) && exists(filepath.Join(dir, big5Dir)) {
-		return fmt.Errorf("%s has %s but no core: run person.ctl upgrade again", dir, big5Dir)
+	if !exists(filepath.Join(dir, "core")) && exists(filepath.Join(dir, v5CoreOld)) {
+		return fmt.Errorf("%s has %s but no core: run person.ctl upgrade again", dir, v5CoreOld)
 	}
 	if !exists(filepath.Join(dir, "core")) && exists(filepath.Join(dir, v6CoreOld)) {
 		return fmt.Errorf("%s has %s but no core: run person.ctl upgrade again", dir, v6CoreOld)
@@ -60,8 +60,8 @@ func diskLayout(dir string) (uint32, error) {
 	switch {
 	case exists(filepath.Join(dir, v6CoreOld)) && (noCore || noHist):
 		return layoutV6, nil
-	case exists(filepath.Join(dir, big5Dir)) && noCore:
-		return layoutBig5, nil
+	case exists(filepath.Join(dir, v5CoreOld)) && noCore:
+		return layoutV5, nil
 	case !exists(filepath.Join(core, "CURRENT")):
 		return 0, fmt.Errorf("%s: not a database", core)
 	}
@@ -95,7 +95,7 @@ func Upgrade(dir string, parse func(rec []byte) *Account, verify V7VerifyFunc, l
 		case layout:
 			logf("layout %d: up to date", have)
 			return nil
-		case layoutBig5:
+		case layoutV5:
 			logf("layout %d: upgrading to %d...", have, layoutV6)
 			n, err := convertUTF8(dir, parse)
 			if err != nil {
@@ -131,7 +131,7 @@ func legacyText(t Text) (Text, error) {
 	b := make([]byte, 0, len(t))
 	for _, r := range string(t) {
 		if r > 0xff {
-			return nil, fmt.Errorf("not a text of layout %d: %q", layoutBig5, t)
+			return nil, fmt.Errorf("not a text of layout %d: %q", layoutV5, t)
 		}
 		b = append(b, byte(r))
 	}
@@ -152,7 +152,7 @@ func fixTexts(ts ...*Text) error {
 
 // convertUTF8 converts core/ in dir from layout 5 to layout 6.
 func convertUTF8(dir string, parse func(rec []byte) *Account) (*Converted, error) {
-	core, tmp, old := filepath.Join(dir, "core"), filepath.Join(dir, convertDir), filepath.Join(dir, big5Dir)
+	core, tmp, old := filepath.Join(dir, "core"), filepath.Join(dir, convertDir), filepath.Join(dir, v5CoreOld)
 	if !exists(core) && exists(old) {
 		if !exists(tmp) {
 			return nil, fmt.Errorf("%s: neither core nor %s", dir, convertDir)
@@ -176,8 +176,8 @@ func convertUTF8(dir string, parse func(rec []byte) *Account) (*Converted, error
 	}
 	have := append([]byte(nil), v...)
 	closer.Close()
-	if len(have) != 4 || binary.LittleEndian.Uint32(have) != layoutBig5 {
-		return nil, fmt.Errorf("layout %x, not %d: nothing to convert", have, layoutBig5)
+	if len(have) != 4 || binary.LittleEndian.Uint32(have) != layoutV5 {
+		return nil, fmt.Errorf("layout %x, not %d: nothing to convert", have, layoutV5)
 	}
 	if err := os.RemoveAll(tmp); err != nil {
 		return nil, err
@@ -322,13 +322,13 @@ func convert(src, dst *pebble.DB, parse func(rec []byte) *Account) (*Converted, 
 
 // V7Report summarizes convertV7 results and byte-level verification diffs.
 type V7Report struct {
-	Accounts     int
-	Skipped      int
-	EmailUsers   int
-	HistoryKeys  int
-	CoreKeys     int
-	Verified     int
-	DiffCounts   map[string]int
+	Accounts    int
+	Skipped     int
+	EmailUsers  int
+	HistoryKeys int
+	CoreKeys    int
+	Verified    int
+	DiffCounts  map[string]int
 }
 
 // V7VerifyFunc compares the old 'l' record against the reconstructed Account.

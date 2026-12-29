@@ -57,13 +57,13 @@ import (
 const layout = 7
 
 const (
-	layoutBig5 = 5
-	layoutV6   = 6
+	layoutV5 = 5
+	layoutV6 = 6
 )
 
 var (
-	// ErrLayoutBig5 is a database Upgrade has not converted.
-	ErrLayoutBig5 = errors.New("person.db has Big5 texts (layout 5): stop person.svc and run person.ctl upgrade")
+	// ErrLayoutV5 is a database Upgrade has not converted.
+	ErrLayoutV5 = errors.New("person.db has Big5 texts (layout 5): stop person.svc and run person.ctl upgrade")
 	// ErrLayoutV6 is one of layout 6.
 	ErrLayoutV6 = errors.New("person.db has layout 6 (userec_t rows): stop person.svc and run person.ctl upgrade")
 )
@@ -75,11 +75,13 @@ const MaxID = 1<<31 - 1
 const localVersion = 1
 
 var (
-	ErrNotFound  = errors.New("couldnt_find_person")
-	ErrNameTaken = errors.New("user_already_exists")
-	ErrDeleted   = errors.New("bbs_person_deleted")
-	ErrFull      = errors.New("bbs_no_person_id")
-	ErrBadName   = errors.New("invalid_name")
+	ErrNotFound   = errors.New("couldnt_find_person")
+	ErrNameTaken  = errors.New("user_already_exists")
+	ErrDeleted    = errors.New("bbs_person_deleted")
+	ErrPurged     = errors.New("bbs_person_purged")
+	ErrNotRemoved = errors.New("bbs_person_not_removed")
+	ErrFull       = errors.New("bbs_no_person_id")
+	ErrBadName    = errors.New("invalid_name")
 )
 
 // Kind tells what a person stands for.
@@ -105,8 +107,10 @@ type Person struct {
 	Firstlogin uint32 `json:"bbs_firstlogin,omitempty"`
 	Published  int64  `json:"published"` // when the person was made here
 	Deleted    int64  `json:"deleted,omitempty"`
-	Updated    int64  `json:"updated,omitempty"`
-	// BBS: why an account was deleted (Discourse keeps it in its log).
+	// BBS: non-zero when permanently purged (cannot be restored); 0 with Deleted!=0 means removed.
+	Purged  int64 `json:"bbs_purged_at,omitempty"`
+	Updated int64 `json:"updated,omitempty"`
+	// BBS: why an account was removed or purged.
 	Deletion *Deletion `json:"bbs_deletion,omitempty"`
 }
 
@@ -123,7 +127,7 @@ func Dir(bbsHome string) string { return filepath.Join(bbsHome, "db", "person.db
 type Store struct {
 	dir     string // Dir(), not core/
 	db      *pebble.DB
-	hist    *History // optional; failures logged and never block core/
+	hist    *History   // optional; failures logged and never block core/
 	mu      sync.Mutex // allocations and the indexes of names and slots
 	moneyMu sync.Mutex // balances
 	now     func() time.Time
@@ -193,6 +197,7 @@ func OpenWith(dir string, opts Options) (*Store, error) {
 		log.Printf("[person.svc] open history %s: %v (history disabled)", filepath.Join(dir, "history"), err)
 	} else {
 		s.hist = h
+		s.ReplayPendingPurges()
 	}
 	return s, nil
 }
@@ -258,8 +263,8 @@ func (s *Store) checkLayout() error {
 		return nil
 	case layoutV6:
 		return ErrLayoutV6
-	case layoutBig5:
-		return ErrLayoutBig5
+	case layoutV5:
+		return ErrLayoutV5
 	case 1, 2, 3, 4:
 		return fmt.Errorf("person.db layout %d is too old; upgrade to layout 6 first", have)
 	}
@@ -1061,33 +1066,314 @@ func (s *Store) createAccount(name string, firstlogin uint32, wo *pebble.WriteOp
 	return p, nil
 }
 
-// Purge marks account id deleted (why: d, if known) and drops its account rows.
-func (s *Store) Purge(id uint32, d *Deletion) (*Person, *Account, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, a, err := s.GetAccount(id)
+// ReplayPendingPurges finishes history/ cleanup for any accounts whose
+// purge was interrupted between core/ and history/ (marked by 'D'+id).
+func (s *Store) ReplayPendingPurges() {
+	if s.hist == nil {
+		return
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'D'}, UpperBound: []byte{'E'}})
+	if err != nil {
+		log.Printf("[person.svc] scan pending purges: %v", err)
+		return
+	}
+	var ids []uint32
+	for it.First(); it.Valid(); it.Next() {
+		if k := it.Key(); len(k) == 5 {
+			ids = append(ids, binary.BigEndian.Uint32(k[1:5]))
+		}
+	}
+	it.Close()
+	for _, id := range ids {
+		if err := s.hist.PurgePerson(id); err != nil {
+			log.Printf("[person.svc] replay history purge #%d: %v", id, err)
+			continue
+		}
+		if err := s.db.Delete(idKey('D', id), pebble.Sync); err != nil {
+			log.Printf("[person.svc] clear pending purge #%d: %v", id, err)
+		}
+	}
+}
+
+// loadAccountRaw loads person id and all its account sub-rows regardless of Deleted state.
+func (s *Store) loadAccountRaw(id uint32) (*Person, *Account, error) {
+	if id == 0 {
+		return nil, nil, ErrNotFound
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{
+		LowerBound: idKey('p', id),
+		UpperBound: accountUpperBound(id),
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	old := *p
+	defer it.Close()
+	var p *Person
+	var a Account
+	for it.First(); it.Valid(); it.Next() {
+		k, v := it.Key(), it.Value()
+		if len(k) == 5 {
+			var per Person
+			if err := json.Unmarshal(v, &per); err != nil {
+				return nil, nil, fmt.Errorf("person %d: %w", id, err)
+			}
+			p = &per
+			if p.Kind != KindAccount {
+				return nil, nil, ErrNotFound
+			}
+			a.ID = p.ID
+			a.Name = p.Name
+			a.Published = int64(p.Firstlogin)
+			if a.Published == 0 {
+				a.Published = p.Published
+			}
+		} else if len(k) == 6 && p != nil {
+			applyAccountSub(k[5], v, &a)
+		}
+	}
+	if err := it.Error(); err != nil {
+		return nil, nil, err
+	}
+	if p == nil {
+		return nil, nil, ErrNotFound
+	}
+	return p, &a, nil
+}
+
+// Remove marks account id as removed (deleted != 0, purged == 0), disables
+// login by dropping 'n', and keeps all account data for RestoreRemoved.
+func (s *Store) Remove(id uint32, d *Deletion) (*Person, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind != KindAccount {
+		return nil, ErrNotFound
+	}
+	if p.Purged != 0 {
+		return nil, ErrPurged
+	}
+	if p.Deleted != 0 {
+		return nil, ErrDeleted
+	}
 	b := s.db.NewBatch()
 	defer b.Close()
 	p.Deleted = s.now().Unix()
 	p.Deletion = d
 	if err := s.putPerson(b, p); err != nil {
+		return nil, err
+	}
+	if cur, _ := s.ByName(p.Name); cur == id {
+		b.Delete(nameKey('n', p.Name), nil)
+	}
+	s.endName(b, p.Name, id, p.Deleted, false)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// RestoreRemoved restores a previously removed (not purged) account.
+func (s *Store) RestoreRemoved(id uint32) (*Person, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind != KindAccount {
+		return nil, ErrNotFound
+	}
+	if p.Purged != 0 {
+		return nil, ErrPurged
+	}
+	if p.Deleted == 0 {
+		return nil, ErrNotRemoved
+	}
+	if cur, err := s.ByName(p.Name); err != nil {
+		return nil, err
+	} else if cur != 0 && cur != id {
+		return nil, ErrNameTaken
+	}
+	b := s.db.NewBatch()
+	defer b.Close()
+	p.Deleted = 0
+	p.Deletion = nil
+	p.Updated = s.now().Unix()
+	if err := s.putPerson(b, p); err != nil {
+		return nil, err
+	}
+	b.Set(nameKey('n', p.Name), u32(nil, id), nil)
+	// Restore name history 'until' back to 0 (active).
+	since := int64(p.Firstlogin)
+	if since == 0 {
+		since = p.Published
+	}
+	if v, closer, err := s.db.Get(histKey(p.Name, id)); err == nil {
+		if len(v) >= 16 {
+			since = int64(binary.BigEndian.Uint64(v))
+		}
+		closer.Close()
+	}
+	b.Set(histKey(p.Name, id), histValue(since, 0), nil)
+	if err := b.Commit(pebble.Sync); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// Account lifecycle states returned by AccountState.
+const (
+	StateNone    = "none"
+	StateActive  = "active"
+	StateRemoved = "removed"
+	StatePurged  = "purged"
+)
+
+// AccountState reports whether an account (by id or userid) is active,
+// removed (reversible), purged (permanent), or nonexistent.
+func (s *Store) AccountState(id uint32, name string) (state string, pid uint32, published uint32, err error) {
+	classify := func(p *Person) (string, uint32, uint32) {
+		pub := p.Firstlogin
+		if pub == 0 {
+			pub = uint32(p.Published)
+		}
+		switch {
+		case p.Purged != 0:
+			return StatePurged, p.ID, pub
+		case p.Deleted != 0:
+			return StateRemoved, p.ID, pub
+		default:
+			return StateActive, p.ID, pub
+		}
+	}
+	if id != 0 {
+		p, err := s.Get(id)
+		if errors.Is(err, ErrNotFound) {
+			return StateNone, 0, 0, nil
+		}
+		if err != nil {
+			return StateNone, 0, 0, err
+		}
+		if p.Kind != KindAccount {
+			return StateNone, 0, 0, nil
+		}
+		st, pid, pub := classify(p)
+		return st, pid, pub, nil
+	}
+	if name == "" {
+		return StateNone, 0, 0, nil
+	}
+	if cur, err := s.ByName(name); err != nil {
+		return StateNone, 0, 0, err
+	} else if cur != 0 {
+		p, err := s.Get(cur)
+		if err != nil {
+			return StateNone, 0, 0, err
+		}
+		st, pid, pub := classify(p)
+		return st, pid, pub, nil
+	}
+	uses, err := s.NameHistory(name)
+	if err != nil {
+		return StateNone, 0, 0, err
+	}
+	for i := len(uses) - 1; i >= 0; i-- {
+		p, err := s.Get(uses[i].ID)
+		if err != nil || p.Kind != KindAccount || !strings.EqualFold(p.Name, name) {
+			continue
+		}
+		st, pid, pub := classify(p)
+		return st, pid, pub, nil
+	}
+	return StateNone, 0, 0, nil
+}
+
+// Purge permanently wipes account id (live or removed): deletes all account
+// sub-rows, regforms (F/G/Q), verifications (V/W), J/U/B, and history/
+// (h/q/j, replayed after a crash by 'D'). Its emails stay blocked ('e').
+func (s *Store) Purge(id uint32, d *Deletion) (*Person, *Account, error) {
+	s.mu.Lock()
+	p, a, err := s.loadAccountRaw(id)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, nil, err
+	}
+	if p.Purged != 0 {
+		s.mu.Unlock()
+		return nil, nil, ErrPurged
+	}
+	old := *p
+	now := s.now().Unix()
+	b := s.db.NewBatch()
+	if p.Deleted == 0 {
+		p.Deleted = now
+	}
+	p.Purged = now
+	if d != nil {
+		p.Deletion = d
+	}
+	if err := s.putPerson(b, p); err != nil {
+		b.Close()
+		s.mu.Unlock()
 		return nil, nil, err
 	}
 	if cur, _ := s.ByName(p.Name); cur == id {
 		b.Delete(nameKey('n', p.Name), nil)
 	}
 	s.endName(b, p.Name, id, p.Deleted, false)
-	// Its emails make no new account.
-	if err := s.blockEmailsOf(b, id); err != nil {
+
+	if err := s.unbindEmails(b, id); err != nil {
+		b.Close()
+		s.mu.Unlock()
 		return nil, nil, err
 	}
+
+	// Delete per-account sub-rows ($, a, b, c, o, r, w, x, z).
 	b.DeleteRange(subKey(id, 0), accountUpperBound(id), nil)
-	if err := b.Commit(pebble.Sync); err != nil {
+
+	// Delete registration form (F/G/Q).
+	var rf RegForm
+	if ok, err := getJSON(s.db, idKey('F', id), &rf); err == nil && ok {
+		b.Delete(idKey('F', id), nil)
+		if rf.ID != 0 {
+			b.Delete(idKey('G', rf.ID), nil)
+			b.Delete(regFormQueueKey(rf.SubmittedAt, rf.ID), nil)
+		}
+	}
+
+	// Delete verifications (V/W).
+	if vs, err := s.Verifications(id); err == nil {
+		for _, v := range vs {
+			b.Delete(verKey(id, v.Method), nil)
+			b.Delete(u32(verByPrefix(v.Method, v.Key), id), nil)
+		}
+	}
+
+	// Delete J (ever registered), U (unlocked), B (blocks).
+	b.Delete(idKey('J', id), nil)
+	b.Delete(idKey('U', id), nil)
+	b.Delete(blockKey(id), nil)
+
+	// Write pending history-purge marker so a crash before history/ cleanup
+	// is replayed on next startup.
+	b.Set(idKey('D', id), u64(nil, uint64(now)), nil)
+
+	err = b.Commit(pebble.Sync)
+	b.Close()
+	s.mu.Unlock()
+	if err != nil {
 		return nil, nil, err
+	}
+
+	if s.hist != nil {
+		if herr := s.hist.PurgePerson(id); herr != nil {
+			log.Printf("[person.svc] history purge #%d (will replay on restart): %v", id, herr)
+		} else if cerr := s.db.Delete(idKey('D', id), pebble.Sync); cerr != nil {
+			log.Printf("[person.svc] clear pending purge #%d: %v", id, cerr)
+		}
 	}
 	return &old, a, nil
 }

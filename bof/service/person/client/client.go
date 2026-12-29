@@ -143,6 +143,22 @@ func (c *Client) ByName(name string) (int64, error) {
 	return c.number("id", protocol.CmdByName, Fields("name", name))
 }
 
+// AccountState reports whether name is "active", "removed", "purged", or "none",
+// along with its person ID and published timestamp.
+func (c *Client) AccountState(name string) (state string, id int64, published uint32, err error) {
+	if !word(name) {
+		return "", 0, 0, errors.New("invalid_name")
+	}
+	m, err := c.Call(protocol.CmdAccountState, Fields("name", name))
+	if err != nil {
+		return "", 0, 0, err
+	}
+	state = m.Text("state")
+	id, _ = strconv.ParseInt(m.Text("id"), 10, 64)
+	pub, _ := strconv.ParseUint(m.Text("published"), 10, 32)
+	return state, id, uint32(pub), nil
+}
+
 // Person returns person id.
 func (c *Client) Person(id int64) (*Person, error) {
 	var p Person

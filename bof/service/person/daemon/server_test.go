@@ -480,7 +480,7 @@ func TestRegisterPurgeRename(t *testing.T) {
 	}
 
 	// Accounts are named by person ID: a purged one is gone.
-	if _, err := s.Purge(1, "theone", nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Purge(1, "theone", nil); !errors.Is(err, store.ErrPurged) {
 		t.Fatalf("purge again: %v", err)
 	}
 

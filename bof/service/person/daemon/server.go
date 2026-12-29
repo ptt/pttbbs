@@ -17,13 +17,13 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"path/filepath"
 
 	"bof/lib/svcmsg"
 	"bof/lib/svcrpc"
@@ -73,39 +73,39 @@ type SiteHooks struct {
 }
 
 type Server struct {
-	store     *store.Store
-	sess      *store.Sessions
-	hooks     SiteHooks
-	rpc       *svcrpc.Server
-	stop      chan struct{}
-	stopOnce  sync.Once
-	stats     *svcstats.Recorder
-	StatsLog  string
-	acct      sync.Mutex // REGISTER, PURGE, RENAME and IMPORT, one at a time
-	buildMu   sync.Mutex // one BuildShm at a time
-	acctLocks [64]sync.Mutex
-	Verbose   bool
-	BBSHome   string
-	JWTKey    []byte
-	Issuer    string
-	TOTPPerms uint32
-	DevSite   bool // skip 2FA checks on login (dev/test sites only)
-	Now       func() time.Time
+	store                                                   *store.Store
+	sess                                                    *store.Sessions
+	hooks                                                   SiteHooks
+	rpc                                                     *svcrpc.Server
+	stop                                                    chan struct{}
+	stopOnce                                                sync.Once
+	stats                                                   *svcstats.Recorder
+	StatsLog                                                string
+	acct                                                    sync.Mutex // REGISTER, PURGE, RENAME and IMPORT, one at a time
+	buildMu                                                 sync.Mutex // one BuildShm at a time
+	acctLocks                                               [64]sync.Mutex
+	Verbose                                                 bool
+	BBSHome                                                 string
+	JWTKey                                                  []byte
+	Issuer                                                  string
+	TOTPPerms                                               uint32
+	DevSite                                                 bool // skip 2FA checks on login (dev/test sites only)
+	Now                                                     func() time.Time
 	RegisterDailyMax, RegisterHourlyMax, RegisterIPDailyMax int
-	requests   requests
-	mu         sync.Mutex
-	challenges map[string]*challenge
-	LegacySlots string
-	WriteSlots  func(path string, slots []siteapi.LegacySlot, others []siteapi.LegacySlotHolder) error
-	ImportForce bool
-	Prune       *Prune
-	Evidence    *Evidence
-	Disposable  func(email string) bool
-	Inactivity  Inactivity
-	ShmCapacity int
-	shmCap      atomic.Int64
-	shmWarned   atomic.Int64
-	Fatalf      func(format string, v ...any)
+	requests                                                requests
+	mu                                                      sync.Mutex
+	challenges                                              map[string]*challenge
+	LegacySlots                                             string
+	WriteSlots                                              func(path string, slots []siteapi.LegacySlot, others []siteapi.LegacySlotHolder) error
+	ImportForce                                             bool
+	Prune                                                   *Prune
+	Evidence                                                *Evidence
+	Disposable                                              func(email string) bool
+	Inactivity                                              Inactivity
+	ShmCapacity                                             int
+	shmCap                                                  atomic.Int64
+	shmWarned                                               atomic.Int64
+	Fatalf                                                  func(format string, v ...any)
 
 	watchMu  sync.Mutex
 	watchers map[chan []byte]struct{}
@@ -421,15 +421,71 @@ type Archive struct {
 	Userec []byte `json:"bbs_userec,omitempty"`
 }
 
-// Purge deletes account id, named userid, for d (nil: not told), and
-// returns its archive.
-func (s *Server) Purge(id uint32, userid string, d *store.Deletion) ([]byte, error) {
+// Remove marks account id as removed (cannot log in, sessions ended, SHM
+// removed, all data retained for RestoreRemoved).
+func (s *Server) Remove(id uint32, userid string, d *store.Deletion) error {
 	s.acct.Lock()
 	defer s.acct.Unlock()
 	defer s.lockAccts(id)()
 	p, err := s.livePerson(id)
 	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(p.Name, userid) {
+		return store.ErrNotFound
+	}
+	if _, err := s.store.Remove(id, d); err != nil {
+		return err
+	}
+	if s.hooks.Shm != nil {
+		s.hooks.Shm.Remove(id)
+	}
+	if _, err := s.sess.DeleteTokens(id); err != nil {
+		log.Printf("[person.svc] REMOVE %s: logins of #%d: %v", p.Name, id, err)
+	}
+	log.Printf("[person.svc] REMOVE %s: #%d", p.Name, id)
+	s.notifyAuthChanged(id, "remove")
+	return nil
+}
+
+// RestoreRemoved restores a removed (not purged) account and puts it back into SHM.
+func (s *Server) RestoreRemoved(id uint32, userid string, by uint32) error {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	defer s.lockAccts(id)()
+	p, err := s.store.Get(id)
+	if err != nil {
+		return err
+	}
+	if p.Kind != store.KindAccount {
+		return store.ErrNotFound
+	}
+	if userid != "" && !strings.EqualFold(p.Name, userid) {
+		return store.ErrNotFound
+	}
+	if _, err := s.store.RestoreRemoved(id); err != nil {
+		return err
+	}
+	s.syncShm(id)
+	log.Printf("[person.svc] RESTORE_PERSON %s: #%d by #%d", p.Name, id, by)
+	return nil
+}
+
+// Purge permanently wipes account id (live or removed), named userid, for d,
+// and returns its archive.
+func (s *Server) Purge(id uint32, userid string, d *store.Deletion) ([]byte, error) {
+	s.acct.Lock()
+	defer s.acct.Unlock()
+	defer s.lockAccts(id)()
+	p, err := s.store.Get(id)
+	if err != nil {
 		return nil, err
+	}
+	if p.Kind != store.KindAccount {
+		return nil, store.ErrNotFound
+	}
+	if p.Purged != 0 {
+		return nil, store.ErrPurged
 	}
 	if !strings.EqualFold(p.Name, userid) {
 		return nil, store.ErrNotFound
@@ -589,22 +645,35 @@ func (s *Server) EmailUsers(email string) (svcmsg.Msg, error) {
 		return nil, err
 	}
 	norm := store.NormalizeEmail(email)
-	m := number("blocked", int64(b2i(found && owner == 0)))
+	blocked := found && owner == 0
+	type row struct {
+		id               uint32
+		name             string
+		t                int64
+		current, deleted bool
+	}
+	rows := make([]row, 0, len(users))
 	for _, u := range users {
 		name, current, deleted := "?", false, true
 		if p, err := s.store.Get(u.ID); err == nil {
 			name, deleted = p.Name, p.Deleted != 0
 		}
-		if !deleted {
+		if deleted {
+			blocked = true
+		} else {
 			if r, err := s.store.Registration(u.ID); err == nil {
 				current = store.NormalizeEmail(string(r.Email)) == norm
 			}
 		}
-		m.AddInt("id", int64(u.ID))
-		m.Add("name", name)
-		m.AddInt("time", u.Time)
-		m.AddInt("current", int64(b2i(current)))
-		m.AddInt("deleted", int64(b2i(deleted)))
+		rows = append(rows, row{u.ID, name, u.Time, current, deleted})
+	}
+	m := number("blocked", int64(b2i(blocked)))
+	for _, r := range rows {
+		m.AddInt("id", int64(r.id))
+		m.Add("name", r.name)
+		m.AddInt("time", r.t)
+		m.AddInt("current", int64(b2i(r.current)))
+		m.AddInt("deleted", int64(b2i(r.deleted)))
 	}
 	return m, nil
 }

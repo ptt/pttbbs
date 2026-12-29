@@ -169,6 +169,40 @@ func init() {
 				return one("archive", string(archive)), err
 			})
 		}},
+		protocol.CmdRemove: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, name := r.ID("id"), r.Word("name")
+			var d *store.Deletion
+			if r.Raw("kind") != "" || r.Raw("reason") != "" || r.Raw("by") != "" {
+				d = &store.Deletion{}
+				r.Into(d)
+			}
+			return checked(r, func() (svcmsg.Msg, error) {
+				return nil, s.Remove(id, name, d)
+			})
+		}},
+		protocol.CmdRestorePerson: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, name, by := r.ID("id"), r.Raw("name"), r.U32("by")
+			return checked(r, func() (svcmsg.Msg, error) {
+				return nil, s.RestoreRemoved(id, name, by)
+			})
+		}},
+		protocol.CmdAccountState: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
+			id, name := r.U32("id"), r.Raw("name")
+			if id == 0 && name == "" {
+				r.Bad("id")
+			}
+			return checked(r, func() (svcmsg.Msg, error) {
+				st, pid, pub, err := s.store.AccountState(id, name)
+				if err != nil {
+					return nil, err
+				}
+				var m svcmsg.Msg
+				m.Add("state", st)
+				m.AddInt("id", int64(pid))
+				m.AddInt("published", int64(pub))
+				return m, nil
+			})
+		}},
 		protocol.CmdRename: {run: func(s *Server, r *request) (svcmsg.Msg, error) {
 			id, from, to := r.ID("id"), r.Word("name"), r.Word("new_name")
 			o := store.RenameOptions{Lookalike: r.Bool("lookalike"), Release: r.Bool("release")}

@@ -6,8 +6,7 @@ package store
 // The emails verified by accounts, in core/:
 //
 //	'e' email               -> id (u32 BE) + first used (u64 BE): who
-//	                           verified it first; id 0: blocked (banemail,
-//	                           or of an account deleted)
+//	                           verified it first; id 0: blocked (banemail)
 //	'M' email 0 id (u32 BE) -> first used (u64 BE): each account that
 //	                           verified it
 //	'm' id (u32 BE) email   -> (none): the emails of id
@@ -16,7 +15,8 @@ package store
 //
 // An email (normalized, NormalizeEmail) serves at most EmailMaxAccounts
 // accounts, for good: they may set it again, no others may once that many
-// verified it, and none at all once it is blocked. Lemmy and Discourse
+// verified it, and none at all once it is blocked or of a deleted account
+// (a purged one leaves it blocked, without its ID). Lemmy and Discourse
 // allow one account an email and free it with the account; Reddit any.
 
 import (
@@ -137,6 +137,13 @@ func (s *Store) EmailAvailable(email string, id uint32) error {
 	if err != nil {
 		return err
 	}
+	for _, u := range users {
+		if u.ID != id {
+			if p, err := s.Get(u.ID); err == nil && p.Deleted != 0 {
+				return ErrEmailBlocked
+			}
+		}
+	}
 	if len(users) >= s.maxAccounts() {
 		return ErrEmailTaken
 	}
@@ -247,14 +254,15 @@ func (s *Store) UseEmail(email string, id uint32) error {
 	return nil
 }
 
-// blockEmailsOf writes into b that the emails of account id are blocked
-// (it was deleted): those that verified them keep them, nobody new.
-func (s *Store) blockEmailsOf(b *pebble.Batch, id uint32) error {
+// unbindEmails blocks the emails of account id, and forgets they were its.
+func (s *Store) unbindEmails(b *pebble.Batch, id uint32) error {
 	emails, err := s.Emails(id)
 	if err != nil {
 		return err
 	}
 	for _, norm := range emails {
+		b.Delete(mineKey(id, norm), nil)
+		b.Delete(u32(usersPrefix(norm), id), nil)
 		b.Set(emailKey(norm), u64(u32(nil, 0), uint64(s.now().Unix())), nil)
 	}
 	return nil
