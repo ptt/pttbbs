@@ -77,7 +77,8 @@ cd ~ && bin/initbbs -DoIt              # 建立看板、精華區等初始資料
 
 ```sh
 cd ~
-bin/shmctl init                        # 每次開機後執行一次：建立 shared memory、啟動各個 svc
+bin/shmctl init                        # 每次開機後執行一次：建立 shared memory，並透過 bin/svc.ctl start-all 啟動各個 svc
+bin/svc.ctl ping-all                   # 檢查所有服務狀態（另提供 stop-all、restart-all）
 bin/mbbsd -d -p 3000                   # -d 是 daemon mode；除錯時可先不加
 telnet localhost 3000
 ```

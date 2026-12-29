@@ -19,8 +19,8 @@
 
 ## 啟動、重開、停止
 
-- 啟動：`bin/mailbox.svc`（開了 `CONFIG_MAILBOX` 時 `bin/shmctl init` 也會在
-  mailer.svc 之前啟動它），`mailbox.ctl ping` 確認。
+- 啟動：`bin/mailbox.svc`（開了 `CONFIG_MAILBOX` 時 `bin/svc.ctl start-all` /
+  `bin/shmctl init` 也會在 mailer.svc 之前啟動它），`mailbox.ctl ping` 確認。
 - 改了 `mailbox.svc.conf` 的參數：`mailbox.ctl restart`。
 - 停止：`mailbox.ctl stop`（等到 mailbox.svc 真的結束才回來）。
 - 停掉的期間寄信、刪信、標記、回收筒都會失敗；讀信照常（讀 cache），但已讀不會

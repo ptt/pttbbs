@@ -597,8 +597,8 @@ Parents come before what is below them.
 
 mbbsd shows the gem areas with `mbbsd/gem.c` (the menus, keys and prompts of
 the old `announce.c`, which read and wrote `man/` and is gone) through the
-client in `bof/client/gem.c` (`bof/include/gem_svc.h`); `shmctl init` starts
-`gem.svc`. Directories are still named by the paths of `man/`, which
+client in `bof/client/gem.c` (`bof/include/gem_svc.h`); `svc.ctl start-all`
+(`shmctl init`) starts `gem.svc`. Directories are still named by the paths of `man/`, which
 `gem_path_parse()` maps to a root and a path, so the callers of `a_menu()` did
 not change. Articles are read and edited through a file in `tmp/<pid>/gem/`.
 A paste of a copied directory shares it (copy on write). The entry of kind

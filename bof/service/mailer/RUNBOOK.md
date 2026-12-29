@@ -15,7 +15,7 @@
 
 ## 啟動、重開、停止
 
-- 啟動：`bin/mailer.svc`（`bin/shmctl init` 也會啟動）。
+- 啟動：`bin/mailer.svc`（`bin/svc.ctl start-all` / `bin/shmctl init` 也會啟動）。
 - 重開：`bin/mailer.ctl restart`；停止：`bin/mailer.ctl stop`；
   `bin/mailer.ctl ping` 看兩個 socket 是否都有回應。
 - 改了 `mailer.svc.conf`（`plain` 以外）要重開。`plain` 改了會自動重讀。

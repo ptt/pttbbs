@@ -45,10 +45,7 @@ bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
 這隻程式主要是外部用來輔助 shared-memory 正常運作的，直接打 `shmctl` 會列出所有指令。
 
 1. `shmctl init`：開機後第一次執行（或手動清除 shm 後）用。
-   先清掉 `tmp/` 裡已結束的 process 留下的暫存目錄（`tmp/<pid>/`），再建好 SHM、載入 bcache，再啟動 BBS 的服務：
-   先 person、再 utmp（utmp.svc 啟動時建立線上使用者的 utmp SHM，`UTMP_SHM_NAME`），然後 friend、search、stat、ipc、mail、gem 這幾個 `*.svc`，以及依 `pttbbs.conf`
-   啟用的 entropy、activity、content、uquery、nest（`CONFIG_NEST`）。每個服務印一個記號：`+` 已啟動（或本來就在跑），
-   `-` 沒有 `bin/<名稱>.svc`，`!`、`?` 啟動失敗。
+   先清掉 `tmp/` 裡已結束的 process 留下的暫存目錄（`tmp/<pid>/`），再建好 SHM、載入 bcache，再呼叫 `bin/svc.ctl start-all` 依序啟動所有啟用的服務。
 2. `shmctl reset`：不重建 shm，重設各 busystate，並重啟 utmp.svc：utmp.svc 每次啟動都重建
    utmp SHM（舊的標成 retired，還在線上的 session 按下一個鍵就結束），所以重啟 utmp.svc
    就是 utmp 的 reset。
@@ -65,6 +62,16 @@ bbsctl 只有 root、跑 BBS 的帳號（`pttbbs.conf` 的 BBSUID）
 4. 其他：`reloadbcache`、`fixbcache`、`reloadfcache`、`reloadpttcache` 重新載入或修好
    各種 cache；`listpid`、`listbrd`、`hotboard`、`usermode`、`showstat` 看 shm 裡的
    資料；`showglobal`、`setglobal` 看或改 `GLOBALVAR[]`。
+
+## svc.ctl
+
+一次管理所有 BBS 服務（`person` 最先、`bof` 最後，並依編譯時的 `pttbbs.conf` 決定哪些服務啟用）：
+
+- `bin/svc.ctl start-all`：依序啟動所有啟用的服務並確認都能回應 `ping`（已在跑的不重啟）。
+- `bin/svc.ctl stop-all`：以反向順序停止所有執行中的服務（包含未啟用但仍在跑的）。
+- `bin/svc.ctl restart-all`：先 `stop-all`，全部停掉後再 `start-all`（有服務停不下來時中止）。
+- `bin/svc.ctl ping-all`：檢查每個服務是否回應 `ping`（附 pid）。
+- 共用參數：`-bbshome <dir>`、`-timeout <D>`。
 
 ## person.ctl enable-sysop
 

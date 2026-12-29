@@ -26,11 +26,11 @@ This file is encoded in UTF-8.
 ```bash
 # 1. 用舊的 .ctl 做完備份，在舊的原始碼清掉編譯結果
 make clean
-# 2. 關掉整個站（mbbsd、logind 與所有服務），再更新、編譯並安裝
+# 2. 關掉整個站（mbbsd、logind 與所有服務，可用 bin/svc.ctl stop-all），再更新、編譯並安裝
 make && make install
 # 3. person.db 的文字轉成 UTF-8；要 db/person.db/core 約三倍的空間
 bin/person.ctl convert-utf8
-# 4. 開站（會啟動 bof.svc）
+# 4. 開站（shmctl init 會呼叫 bin/svc.ctl start-all，啟動包含 bof.svc 的所有服務；之後可用 bin/svc.ctl ping-all 檢查）
 bin/shmctl init
 # 5. 開站後，用過 import-register-log 的站再跑一次，補上退回的理由與審核者
 bin/person.ctl import-register-log register.log

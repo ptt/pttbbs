@@ -4,7 +4,7 @@ readmark.svc keeps the read marks of the BBS: which posts of each board a
 person has read (Lemmy's `post_read`), and which were changed (commented)
 since. The model and the session side are in BoF (`bof/readmarks.c`);
 readmark.svc stores and merges them in a Pebble database under
-`$BBSHOME/db/readmark.db/`. The BBS needs it (`shmctl init` starts it).
+`$BBSHOME/db/readmark.db/`. The BBS needs it (`svc.ctl start-all` / `shmctl init` starts it).
 
 It is a service rather than a file in each home so that sessions of one
 person merge instead of overwriting each other, the board list needs only

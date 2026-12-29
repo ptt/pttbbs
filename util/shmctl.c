@@ -275,58 +275,6 @@ int bBMC(int argc GCC_UNUSED, char **argv GCC_UNUSED)
     return 0;
 }
 
-#define CONDITIONAL_SVC(tag, name) IF_ENABLED(CONFIG_##tag##_SVC, name,)
-
-int start_services()
-{
-    int err = 0;
-    const char *services[] = {
-        "person",  // first: the others ask it about accounts
-        "utmp", "friend", "search", "stat", "ipc",
-        // Before mailer.svc, which delivers into it.
-        IF_ENABLED(CONFIG_MAILBOX, "mailbox",)
-        "mailer",
-        "register",  // after mailer.svc, which sends its codes
-        CONDITIONAL_SVC(ENTROPY, "entropy")
-        CONDITIONAL_SVC(ACTIVITY, "activity")
-        CONDITIONAL_SVC(CONTENT, "content")
-        CONDITIONAL_SVC(UQUERY, "uquery")
-        "notify",
-        IF_ENABLED(CONFIG_NEST, "nest",)
-        "poll",
-        "gem",
-        "readmark",
-        "stash",
-        "bof",  // last: it calls the others
-    };
-
-    for (size_t i = 0; i < ARRAY_SIZE(services); i++) {
-        const char *name = services[i];
-        char rchar = ' ';
-        AUTO_STR(path, "bin/%s.svc", name);
-        if (!dashf(path)) {
-            rchar = '-';
-            err++;
-        } else {
-            AUTO_STR(cmd, "%s >/dev/null", path);
-            // All svc should return 0 on success, 1 if a previous service is
-            // still serving.
-            int r = system(cmd);
-            if (r < 0 || !WIFEXITED(r)) {
-                rchar = '!';
-                err++;
-            } else if (WEXITSTATUS(r) == 0 || WEXITSTATUS(r) == 1) {
-                rchar = '+';
-            } else {
-                rchar = '?';
-                err++;
-            }
-        }
-        fprintf(stderr, "%c%s", rchar, name);
-    }
-    return err;
-}
-
 // Creates the SHM, or checks the one there; the person SHM is person.svc's.
 static void
 setup_shm(void)
@@ -387,17 +335,26 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
         // Retired, not cleared in-place: the sessions on it must end.
         puts("retiring utmp SHM (sessions dropped)...");
         if (!utmp_shm_reset())
-            puts("no utmp SHM; start_services starts utmp.svc.");
+            puts("no utmp SHM; svc.ctl starts utmp.svc.");
         if (dashf("bin/utmp.ctl")) {
             puts("restarting utmp.svc...");
             if (system("bin/utmp.ctl restart >/dev/null") != 0)
-                fputs("utmp.svc did not restart; start_services starts it.\n", stderr);
+                fputs("utmp.svc did not restart; svc.ctl starts it.\n", stderr);
         }
     }
 
     puts("\nstarting BBS services...");
-    start_services();
-    puts("\n");
+    fflush(stdout);
+    int svc_rc = 0;
+    if (!dashf("bin/svc.ctl")) {
+        fputs("Error: bin/svc.ctl not found.\n", stderr);
+        svc_rc = 1;
+    } else {
+        int r = system("bin/svc.ctl start-all");
+        if (r < 0 || !WIFEXITED(r) || WEXITSTATUS(r) != 0)
+            svc_rc = 1;
+    }
+    puts("");
 
     // As bin/account does each hour: the notes come from gem.svc.
     struct tm tm;
@@ -406,7 +363,7 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
     reload_pttcache();
     if (reload_today_is(tm.tm_hour) < 0)
         puts("no etc/today_is yet (bin/account writes it at midnight)");
-    return 0;
+    return svc_rc;
 }
 
 int SHMinit(int argc, char **argv)
