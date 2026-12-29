@@ -1,7 +1,7 @@
 
 #include "bbs.h"
-#include "gem.h"
-#include "bofsvc.h"
+#include "gem_svc.h"
+#include "bof_svc.h"
 #include "daemons.h"
 #include "activity.h"
 #include "content.h"

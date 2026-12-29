@@ -11,7 +11,7 @@
  */
 
 #include "../bof_int.h"
-#include "mailbox.h"
+#include "mailbox_svc.h"
 #include "bof_storage.h"
 
 static void

@@ -1,24 +1,26 @@
 SRCROOT:=	..
 include $(SRCROOT)/pttbbs.mk
+vpath files/%.c $(SRCROOT)/site/adapter
+vpath fs/%.c $(SRCROOT)/site/adapter
 
 # bof: Birds Of Feather, the meta layer between BBS and community systems.
 # See README.md. The core (the API, its checks, communities, persons and
 # rules), the files of a BBS (files/) and the files backend (fs/).
 
-CORE_SRCS:=	accounts.c bof.c community_files.c mail.c modlog.c new_post.c people.c \
+CORE_SRCS:=	accounts.c bof.c community_fields.c mail.c modlog.c new_post.c people.c \
 		policy.c readmarks.c register.c settings.c storage.c
-FILES_SRCS:=	files/comment.c files/content.c files/crosspost.c \
+FILES_SRCS:=	files/comment.c files/content.c crosspost.c \
 		files/record.c files/timecap.c
 FS_SRCS:=	fs/backend.c fs/comment.c fs/community.c fs/content.c \
 		fs/crosspost.c fs/listing.c fs/mail.c fs/modlog.c fs/post.c \
 		fs/report.c
 # The nest.svc backend (bof_community_nest); the default backend stays
 # the files one unless pttbbs.conf says otherwise.
-NEST_SRCS:=	nest/nest.c
+NEST_SRCS:=	backend/nest.c
 # The mailbox.svc backend of the mailboxes (CONFIG_MAILBOX).
-MAILBOX_SRCS:=	mailbox/mail.c
+MAILBOX_SRCS:=	backend/mailbox.c
 # The person.svc backend of the accounts.
-PERSON_SRCS:=	person/person.c
+PERSON_SRCS:=	backend/person.c
 SRCS:=	$(CORE_SRCS) $(FILES_SRCS) $(FS_SRCS) $(NEST_SRCS) $(MAILBOX_SRCS) \
 	$(PERSON_SRCS)
 LIB:=	libbof$(LIBSUFFIX).a

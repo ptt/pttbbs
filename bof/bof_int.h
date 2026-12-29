@@ -38,7 +38,7 @@
 #include "perm.h"
 #include "common.h"
 #include "bof.h"
-#include "bof_files.h"
+#include "files.h"
 #include "fnv_hash.h"
 
 /* Whether the account of p may be a moderator at all (verified), as

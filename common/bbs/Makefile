@@ -1,5 +1,6 @@
 SRCROOT:=	../..
 include $(SRCROOT)/pttbbs.mk
+vpath %.c $(SRCROOT)/bof/client
 
 SRCS:=	log.c money.c names.c path.c time.c string.c fhdr_stamp.c cache.c \
 	passwd.c filehdr.c boardhdr.c boardlinks.c banip.c search.c shm.c cgo.c message.c \

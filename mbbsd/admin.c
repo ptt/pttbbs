@@ -1,5 +1,5 @@
 #include "bbs.h"
-#include "bofsvc.h"
+#include "bof_svc.h"
 #include "ipc.h"
 #include <sys/socket.h>
 #include <arpa/inet.h>

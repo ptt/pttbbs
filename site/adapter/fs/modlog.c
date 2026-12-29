@@ -11,7 +11,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 
 void
 bof_fs_append_modlog(const char *community, const char *msg,

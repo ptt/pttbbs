@@ -6,7 +6,7 @@
 #include "var.h"
 #include "cmbbs.h"
 #include "boardd.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 int
 is_valid_article_filename(const char *filename)

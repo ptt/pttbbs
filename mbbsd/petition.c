@@ -1,6 +1,6 @@
 #include "bbs.h"
-#include "bofsvc.h"
-#include "pollsvc.h"
+#include "bof_svc.h"
+#include "poll_svc.h"
 
 #define PETITION_BOARD "NewBoard"
 

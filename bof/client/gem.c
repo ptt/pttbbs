@@ -3,7 +3,7 @@
 // "ERR <code> [detail]". See include/gem.h.
 
 #include "bbs.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 #include <poll.h>
 

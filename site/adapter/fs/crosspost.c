@@ -15,7 +15,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 
 bof_error_t
 bof_fs_bbs_remove_crosspost(void *ctx GCC_UNUSED, const bof_actor_t *actor,

@@ -13,7 +13,7 @@
  */
 #define _UTIL_C_
 #include "bbs.h"
-#include "pollsvc.h"
+#include "poll_svc.h"
 
 #define MAX_POLL_NR (20)
 #define MAX_DUE     (256)

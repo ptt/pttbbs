@@ -8,7 +8,7 @@ extern "C" {
 #include "bbs.h"
 #include "cmbbs.h"
 #include "daemon/boardd/boardd.h"
-#include "gem.h"
+#include "gem_svc.h"
 }
 
 #define BOARD_HIDDEN(bptr) (bptr->brdattr & (BRD_HIDE | BRD_TOP | BRD_ANONYMOUS) || \

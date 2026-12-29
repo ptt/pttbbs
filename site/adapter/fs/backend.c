@@ -10,7 +10,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 #include "bof_storage.h"
 
 const bof_community_ops_t bof_community_files = {

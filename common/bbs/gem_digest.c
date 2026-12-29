@@ -3,7 +3,7 @@
 // A post is named there as on the board (M.*), so it is collected once.
 
 #include "bbs.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 static void
 digest_item(fileheader_t *h, const fileheader_t *post)

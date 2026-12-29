@@ -1,5 +1,5 @@
 #include "bbs.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 #define lockreturn(unmode, state)  if(lockutmpmode(unmode, state)) return
 #define lockreturn0(unmode, state) if(lockutmpmode(unmode, state)) return 0

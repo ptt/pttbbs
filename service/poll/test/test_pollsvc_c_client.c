@@ -7,7 +7,7 @@
  */
 
 #include "bbs.h"
-#include "pollsvc.h"
+#include "poll_svc.h"
 
 static int failures;
 

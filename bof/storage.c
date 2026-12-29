@@ -12,7 +12,7 @@
 
 #include "bof_int.h"
 #include "bof_storage.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 // The board cache of the BBS (each process attaches it).
 extern SHM_t *SHM;

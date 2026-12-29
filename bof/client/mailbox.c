@@ -3,7 +3,7 @@
 // a payload, or "ERR <code> [detail]". See include/mailbox.h.
 
 #include "bbs.h"
-#include "mailbox.h"
+#include "mailbox_svc.h"
 
 #include <poll.h>
 #include <sys/socket.h>

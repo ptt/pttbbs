@@ -13,7 +13,7 @@
  */
 #include "bbs.h"
 #include "psb.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 
 // for max file size limitation here, see edit.c

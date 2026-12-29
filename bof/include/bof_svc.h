@@ -16,7 +16,7 @@
 
 #include <stdint.h>
 
-#include "pollsvc.h"
+#include "poll_svc.h"
 
 /* The name of the error when bof.svc does not answer. A write may have been
  * done if it stopped answering in the middle. */

@@ -3,7 +3,7 @@
 //   API <method> <len>\n<json>   -> OK <len>\n<json> | ERR <code>\n
 
 #include "bbs.h"
-#include "stashsvc.h"
+#include "stash_svc.h"
 
 #include <poll.h>
 #include <sys/socket.h>

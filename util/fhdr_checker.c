@@ -14,7 +14,7 @@
  */
 #define _UTIL_C_
 #include "bbs.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 #include <getopt.h>
 #include <inttypes.h>

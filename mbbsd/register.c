@@ -1,6 +1,6 @@
 #define PWCU_IMPL
 #include "bbs.h"
-#include "bofsvc.h"
+#include "bof_svc.h"
 #include "daemons.h"
 
 #define FN_REGISTER_LOG  "register.log"	// global registration history

@@ -8,7 +8,7 @@
 
 #include "bbs.h"
 #include "bof_test.h"
-#include "bof_files.h"
+#include "files.h"
 #include "bof_storage.h"
 
 // Accounts for bof (bof_accounts_set()), instead of the person SHM: at

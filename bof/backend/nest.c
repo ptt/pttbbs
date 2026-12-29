@@ -23,7 +23,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 #include "bof_storage.h"
 #include <inttypes.h>
 

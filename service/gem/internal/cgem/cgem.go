@@ -10,7 +10,7 @@ package cgem
 #include <stdlib.h>
 #include "cmbbs.h"
 #include "common.h"
-#include "gem.h"
+#include "gem_svc.h"
 */
 import "C"
 

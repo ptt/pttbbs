@@ -2,7 +2,7 @@
 // the commands.
 
 #include "bbs.h"
-#include "bofsvc.h"
+#include "bof_svc.h"
 #include "svcmsg.h"
 
 // A command goes through several services.

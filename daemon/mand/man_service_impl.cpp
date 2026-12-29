@@ -14,7 +14,7 @@ extern "C" {
 #include "bbs.h"
 #include "cmbbs.h"
 #include "daemon/boardd/boardd.h"
-#include "gem.h"
+#include "gem_svc.h"
 }
 
 using grpc::ServerContext;

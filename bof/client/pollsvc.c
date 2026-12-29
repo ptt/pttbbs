@@ -3,7 +3,7 @@
 // "ERR <code>". See include/pollsvc.h.
 
 #include "bbs.h"
-#include "pollsvc.h"
+#include "poll_svc.h"
 
 #include <poll.h>
 

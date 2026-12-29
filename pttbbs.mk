@@ -91,9 +91,9 @@ CLEANOBJS=	.obj .obj-utf8 $(wildcard *.o */*.o *.d */*.d)
 PTT_WARN:=	-Wall -Wextra -Wformat=2 -Werror=vla -Werror=alloca \
 		-Wno-missing-field-initializers -Wno-address-of-packed-member
 PTT_CFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong $(PTT_DEPFLAGS) \
-		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
+		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include -I$(SRCROOT)/site/include
 PTT_CXXFLAGS:=	$(PTT_WARN) -pipe -fstack-protector-strong $(PTT_DEPFLAGS) \
-		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include
+		-DBBSHOME='"$(BBSHOME)"' -I$(SRCROOT)/include -I$(SRCROOT)/bof/include -I$(SRCROOT)/site/include
 PTT_LDFLAGS:=	-Wl,--as-needed
 
 # Optimization level (e.g. make OPTFLAGS=-Os for smaller programs).

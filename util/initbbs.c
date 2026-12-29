@@ -1,5 +1,5 @@
 #include "bbs.h"
-#include "gem.h"
+#include "gem_svc.h"
 
 static void initDir() {
     Mkdir("adm");

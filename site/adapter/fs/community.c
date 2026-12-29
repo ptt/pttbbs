@@ -12,8 +12,8 @@
 
 #include "../bof_int.h"
 #include <inttypes.h>
-#include "bof_fs.h"
-#include "gem.h"
+#include "fs.h"
+#include "gem_svc.h"
 
 // Writes the header of slot bid into .BRD and the board cache.
 static bof_error_t

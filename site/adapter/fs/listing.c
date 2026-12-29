@@ -11,7 +11,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 
 bof_error_t
 bof_fs_get_posts(void *ctx GCC_UNUSED, const bof_get_posts_t *req,

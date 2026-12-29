@@ -11,7 +11,7 @@
  */
 
 #include "../bof_int.h"
-#include "bof_fs.h"
+#include "fs.h"
 
 // Appends text to path, under an exclusive lock if lock (trying again a few
 // times while someone else holds it). Returns 0 and the size after, or a
