@@ -4,8 +4,9 @@
 package rpc
 
 import (
-	"bof/service/bof/flow"
 	"bof/lib/svcmsg"
+	"bof/service/bof/flow"
+	"bof/service/bof/protocol"
 )
 
 func init() {
@@ -14,7 +15,7 @@ func init() {
 		// it has (Lemmy adds and removes them one by one), and their
 		// bbs_moderator_notes and reason, if given. The reply has a granted for each
 		// who got the permission of moderators.
-		"BBS_SET_MODERATORS": func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+		protocol.CmdBBSSetModerators: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
 			var notes *string
 			if _, ok := r.Get("bbs_moderator_notes"); ok {
 				n := r.Text("bbs_moderator_notes")

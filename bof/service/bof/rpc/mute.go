@@ -4,22 +4,23 @@
 package rpc
 
 import (
-	"bof/service/bof/flow"
 	"bof/lib/svcmsg"
+	"bof/service/bof/flow"
+	"bof/service/bof/protocol"
 )
 
 func init() {
 	register(map[string]command{
 		// Lemmy's BanFromCommunity: ban 1, for so many days, or 0.
 		// notified: 0 if the person could not be told.
-		"BAN_FROM_COMMUNITY": func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+		protocol.CmdBanFromCommunity: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
 			board, person, reason := r.Text("community_name"), r.Text("person_name"), r.Text("reason")
 			ban, days := r.Bool("ban"), int(r.Int("days"))
 			if _, ok := r.Get("ban"); !ok {
-				r.bad("ban")
+				r.Bad("ban")
 			}
-			if r.err != nil {
-				return nil, r.err
+			if r.Err() != nil {
+				return nil, r.Err()
 			}
 			var res flow.Muted
 			if ban {

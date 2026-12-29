@@ -17,10 +17,10 @@ func (BBS) MutedUntil(person, board string) (int64, error) {
 	return int64(until), err
 }
 
-func (BBS) SetMuted(a flow.Actor, board, person string, until int64, reason string, r flow.ModRecord) error {
+func (BBS) SetMuted(a flow.Actor, board, person string, until int64, days int, reason string) error {
 	return call(func(c []*C.char) C.int {
-		return C.shim_set_muted(c[0], c[1], c[2], c[3], C.int64_t(until), c[4], c[5])
-	}, a.Name, a.From, board, person, reason, r.Action)
+		return C.shim_set_muted(c[0], c[1], c[2], c[3], C.int64_t(until), c[4], C.int(days))
+	}, a.Name, a.From, board, person, reason)
 }
 
 func (BBS) NoteMuted(person, line string) error {

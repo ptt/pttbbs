@@ -6,6 +6,8 @@ package flow
 import (
 	"fmt"
 	"log"
+
+	"bof/siteapi"
 )
 
 type postBBS interface {
@@ -17,17 +19,16 @@ type postBBS interface {
 	PostFile(a Actor, id PostKey) ([]byte, error)
 	// PostKeyOf gives the board and the file name of a post by its ID.
 	PostKeyOf(id int32) (PostKey, error)
-	// SetPostTitle, with the modlog unless action is "".
-	SetPostTitle(a Actor, id PostKey, title, action, reason string) error
+	// SetPostTitle, with the modlog if byMod.
+	SetPostTitle(a Actor, id PostKey, title string, byMod bool, reason string) error
 	DeletePost(a Actor, id PostKey) (Gone, error)
-	// RemovePost, with one of the actions in the modlog: unarchived if the
-	// content could not be kept.
-	RemovePost(a Actor, id PostKey, r Removal, action, unarchived string) (Gone, error)
+	// RemovePost, with the modlog.
+	RemovePost(a Actor, id PostKey, r Removal) (Gone, error)
 	// RemovePosts removes many posts of a board by their files, with one
-	// record in the modlog; audit has lines for its audit record only.
-	RemovePosts(a Actor, board string, files []string, reason, action, audit string) (int, error)
+	// record in the modlog; posts has them, a line each, for the audit record.
+	RemovePosts(a Actor, board string, files []string, reason, posts string) (int, error)
 	// RestorePost puts a removed post back, with the modlog.
-	RestorePost(a Actor, id int32, reason, action string) (Post, error)
+	RestorePost(a Actor, id int32, reason string) (Post, error)
 	// UnpayPost: the post no longer earned any money.
 	UnpayPost(a Actor, id int32) error
 	// Pay changes the money of a person, and how many posts it has. A debit
@@ -77,11 +78,8 @@ type Gone struct {
 }
 
 const (
-	maxPostTitle      = 64 // TTLEN
-	actionEditTitle   = "修改文章標題"
-	actionRemovePost  = "移除文章"
-	actionRemoveBad   = "退回文章"
-	actionRestorePost = "還原文章"
+	titleRemoved      = "移除文章" // of the mails
+	titleRestored     = "還原文章"
 	errNoPostEdit     = "no_post_edit_allowed"
 	errPostNotAllowed = "bbs_not_allowed"
 )
@@ -107,17 +105,13 @@ func (f *Flows) EditPostTitle(a Actor, id PostKey, title, reason string) error {
 	if title, err = f.BBS.AllowedTitle(a, p.OnBoard, title); err != nil {
 		return err
 	}
-	if err = needText("name", title, maxPostTitle); err != nil {
+	if err = needText("name", title, siteapi.SiteLimits.MaxPostTitleLength); err != nil {
 		return err
 	}
 	if title == p.Title {
 		return nil
 	}
-	action := ""
-	if !p.Own {
-		action = fmt.Sprintf("%s (%s %s)", actionEditTitle, p.Date, p.Owner)
-	}
-	return f.BBS.SetPostTitle(a, id, title, action, oneLine(reason))
+	return f.BBS.SetPostTitle(a, id, title, !p.Own, oneLine(reason))
 }
 
 func (f *Flows) payBack(person string, money, posts int, why string) {
@@ -192,9 +186,9 @@ func (f *Flows) mailBack(p Post, reason string, file []byte) bool {
 		body += "原因: " + reason + "\n"
 	}
 	if p.BadPosts {
-		body += "注意這並不是退文，只是基於著作權將原文交還，您的發文資格並不受影響。\n"
+		body += "注意這並不是退文，文章只是被移除，您的發文資格並不受影響。\n"
 	}
-	err := f.BBS.MailFile(p.Author, cut(actionRemovePost+": "+p.Title, maxPostTitle), body+"原文如下：\n\n", file)
+	err := f.BBS.MailFile(p.Author, cut(titleRemoved+": "+p.Title, siteapi.SiteLimits.MaxPostTitleLength), body+"原文供您留存：\n\n", file)
 	if err != nil {
 		log.Printf("[bof.svc] mail of post %s of %s to %s: %v", p.PostKey, p.OnBoard, p.Author, err)
 	}
@@ -236,11 +230,7 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 			mail = false
 		}
 	}
-	action := actionRemovePost
-	if r.BadPost {
-		action = actionRemoveBad
-	}
-	if d.Gone, err = f.BBS.RemovePost(a, id, r, action, actionRemovePost); err != nil {
+	if d.Gone, err = f.BBS.RemovePost(a, id, r); err != nil {
 		return Deleted{}, err
 	}
 
@@ -275,7 +265,7 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 // so it is not to give back again when the post goes for good.
 func (f *Flows) RestorePost(a Actor, id int32, reason string) (notified bool, err error) {
 	reason = oneLine(reason)
-	p, err := f.BBS.RestorePost(a, id, reason, actionRestorePost)
+	p, err := f.BBS.RestorePost(a, id, reason)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +281,7 @@ func (f *Flows) RestorePost(a Actor, id int32, reason string) (notified bool, er
 	if reason != "" {
 		body += "原因: " + reason + "\n"
 	}
-	if err := f.BBS.Notify(p.Author, cut(actionRestorePost+": "+p.Title, maxPostTitle), body); err != nil {
+	if err := f.BBS.Notify(p.Author, cut(titleRestored+": "+p.Title, siteapi.SiteLimits.MaxPostTitleLength), body); err != nil {
 		log.Printf("[bof.svc] mail of post %d of %s to %s: %v", id, p.OnBoard, p.Author, err)
 		return false, nil
 	}
@@ -322,7 +312,7 @@ func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string)
 	}
 	var files []string
 	var posts []Post
-	audit := ""
+	lines := ""
 	for _, id := range ids {
 		if id.ID != 0 {
 			if id, err = f.BBS.PostKeyOf(id.ID); err != nil {
@@ -335,7 +325,7 @@ func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string)
 		}
 		files = append(files, id.File)
 		posts = append(posts, p)
-		audit += fmt.Sprintf("  文章: %s %s %s\n", p.Date, p.Owner, oneLine(p.Title))
+		lines += fmt.Sprintf("%s %s %s\n", p.Date, p.Owner, oneLine(p.Title))
 	}
 	if len(files) == 0 {
 		return 0, 0, &Error{"couldnt_find_post", ""}
@@ -353,8 +343,7 @@ func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string)
 		}
 		mails = append(mails, back{p, file})
 	}
-	removed, err = f.BBS.RemovePosts(a, b.Name, files, reason,
-		fmt.Sprintf("%s (%d 篇)", actionRemovePost, len(files)), audit)
+	removed, err = f.BBS.RemovePosts(a, b.Name, files, reason, lines)
 	if err != nil || removed == 0 {
 		return removed, 0, err
 	}

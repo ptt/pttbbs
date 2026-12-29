@@ -9,16 +9,12 @@ import (
 	"fmt"
 	"os"
 
-	"bof/service/bof/rpc"
 	"bof/lib/svcctl"
+	"bof/lib/svcrpc"
+	"bof/service/bof/rpc"
 )
 
 var defaultBBSHome = "/home/bbs"
-
-func ping(sock string) error {
-	_, err := rpc.Ask(sock, "PING")
-	return err
-}
 
 func main() { svcctl.Exit(run()) }
 
@@ -31,16 +27,16 @@ func run() int {
 			"  %s\n  %s\n", svcctl.Usage, svcctl.StopUsage)
 	}
 	flag.Parse()
-	opts := svcctl.Options{Name: "bof.svc", Socket: *sock, Ping: ping}
+	opts := svcctl.Options{Name: "bof.svc", Socket: *sock, Ping: svcrpc.Ping}
 	var err error
 	switch flag.Arg(0) {
 	case "ping":
-		if err = ping(*sock); err == nil {
+		if err = svcrpc.Ping(*sock); err == nil {
 			fmt.Println("OK")
 		}
 	case "status":
 		var s string
-		if s, err = rpc.Ask(*sock, "STATUS"); err == nil {
+		if s, err = svcrpc.Status(*sock); err == nil {
 			fmt.Print(s)
 		}
 	case "restart":

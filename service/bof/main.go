@@ -5,80 +5,41 @@
 package main
 
 import (
-	"flag"
-	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"strings"
-	"syscall"
 
+	"bof-site/fhdr"
+	"bof-site/policy"
 	"pttbbs/bof/bbs"
+	"bof-site/siteconst"
+	"bof/lib/svcmain"
 	"bof/service/bof/flow"
 	"bof/service/bof/rpc"
 	personclient "bof/service/person/client"
 	"bof/service/poll/client"
-	"bof/lib/svcconf"
+	"bof/siteapi"
 )
 
 // defaultBBSHome is set by the Makefile. libbof has the same built in, so
 // unlike other services there is no -bbshome.
 var defaultBBSHome = "/home/bbs"
 
-func forkDaemon() error {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = os.Args[0]
-	}
-	var args []string
-	for _, a := range os.Args[1:] {
-		if a == "-d" || strings.HasPrefix(a, "-d=") || a == "--d" || strings.HasPrefix(a, "--d=") {
-			continue
-		}
-		args = append(args, a)
-	}
-	cmd := exec.Command(exe, append(args, "-d=false")...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
-}
-
 func main() {
-	home := defaultBBSHome
-	conf, confErr := svcconf.Load(home, "bof.svc", os.Args[1:], nil)
-	flag.String("conf", conf.Path, "config file (default: $BBSHOME/etc/bof.svc.conf; none: no file)")
-	flag.String("c", conf.Path, "same as -conf")
-	logPath := flag.String("log", "", "log file (default: $BBSHOME/log/bof.svc.log)")
-	debug := flag.Bool("D", false, "debug: stay in the foreground, log to stdout")
-	daemonize := flag.Bool("d", true, "daemonize")
-	verbose := flag.Bool("v", false, "log each request")
-	flag.CommandLine.Parse(append(conf.Args, os.Args[1:]...))
+	siteapi.SiteLimits, siteapi.Legacy = siteconst.Limits(), fhdr.NewLegacy()
+	app := svcmain.New("bof.svc", svcmain.Options{
+		DefaultHome: defaultBBSHome,
+		HomeLabel:   "$BBSHOME",
+	})
+	app.Parse(nil)
 
-	sock := rpc.SocketPath(home)
-	if *daemonize && !*debug {
-		if rpc.IsSocketOccupied(sock) {
-			fmt.Fprintf(os.Stderr, "[bof.svc] %s is in use by another instance\n", sock)
-			os.Exit(1)
-		}
-		if err := forkDaemon(); err != nil {
-			fmt.Fprintf(os.Stderr, "[bof.svc] daemonize: %v\n", err)
-			os.Exit(1)
-		}
-		return
+	sock := rpc.SocketPath(app.Home)
+	app.DaemonizeIfNeeded(sock, svcmain.ForkOptions{}, 1)
+	if f := app.SetupLog(); f != nil {
+		defer f.Close()
 	}
-	if !*debug {
-		if *logPath == "" {
-			*logPath = filepath.Join(home, "log", "bof.svc.log")
-		}
-		os.MkdirAll(filepath.Dir(*logPath), 0755)
-		if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			log.SetOutput(f)
-			defer f.Close()
-		}
-	}
-	if confErr != nil {
-		log.Fatalf("[bof.svc] config %s: %v", conf.Path, confErr)
+	if app.ConfErr != nil {
+		log.Fatalf("[bof.svc] config %s: %v", app.Conf.Path, app.ConfErr)
 	}
 
 	if _, err := bbs.Open(); err != nil { // enters BBSHOME
@@ -86,21 +47,18 @@ func main() {
 	}
 	srv := rpc.New(&flow.Flows{
 		BBS:      bbs.BBS{},
-		Polls:    &client.Client{SockPath: filepath.Join(home, "run", "poll.svc.sock")},
-		RegForms: personclient.New(personclient.SocketPath(home)),
+		Polls:    &client.Client{SockPath: filepath.Join(app.Home, "run", "poll.svc.sock")},
+		RegForms: personclient.New(personclient.SocketPath(app.Home)),
+
+		PasswordAllowed: policy.PasswordAllowed,
 	})
-	srv.Verbose = *verbose || *debug
+	srv.Verbose = app.Verbose
 	if err := srv.Listen(sock); err != nil {
 		log.Fatalf("[bof.svc] %v", err)
 	}
 	log.Printf("[bof.svc] listening on %s", sock)
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sig
-		srv.Stop()
-	}()
+	svcmain.OnSignal(func(os.Signal) { srv.Stop() })
 	srv.Serve()
 	log.Printf("[bof.svc] stopped")
 }

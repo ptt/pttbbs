@@ -10,12 +10,13 @@
 // The account that wrote fh, or "": names of accounts that are gone may be
 // others' now, who must not get the mails and fees of the old posts.
 static void
-author_of(const fileheader_t *fh, char *out, size_t sz)
+author_of(const bof_post_t *fh, char *out, size_t sz)
 {
     bof_person_t p;
-    char uid[IDLEN + 1] = "";
+    char uid[BOF_PERSON_NAME_SIZE];
     out[0] = '\0';
-    strlcpy(uid, fh->owner, sizeof(uid));
+    snprintf(uid, sizeof(uid), "%.*s", bof_site_limits.actor_name_max_length,
+             fh->creator_name);
     if (uid[0] && bof_get_person(uid, &p) == BOF_OK &&
         bof_bbs_is_post_creator(&p, fh))
         strlcpy(out, p.name, sz);
@@ -26,28 +27,28 @@ shim_post(const char *user, const shim_key_t *post, shim_post_t *out)
 {
     shim_ctx_t x;
     bof_post_ref_t ref;
-    fileheader_t fh;
+    bof_post_t fh;
     int err;
 
     memset(out, 0, sizeof(*out));
     if ((err = shim_enter_key(&x, user, "", post, &ref, &fh)) != BOF_OK)
         return err;
-    const char *date = fh.date;
+    const char *date = fh.bbs_date;
     while (*date == ' ')
         date++;
     strlcpy(out->board, x.board.name, sizeof(out->board));
-    strlcpy(out->title, fh.title, sizeof(out->title));
+    strlcpy(out->title, fh.name, sizeof(out->title));
     snprintf(out->date, sizeof(out->date), "%.5s", date);
-    strlcpy(out->owner, fh.owner, sizeof(out->owner));
+    strlcpy(out->owner, fh.creator_name, sizeof(out->owner));
     author_of(&fh, out->author, sizeof(out->author));
     out->own = bof_bbs_is_post_creator(&x.person, &fh);
     out->can_moderate = bof_bbs_may_moderate(&x.person, &x.board);
     out->may_post = bof_bbs_can_post(&x.person, &x.board, NULL);
-    out->pinned = !!(fh.filemode & FILE_BOTTOM);
-    out->marked = !!(fh.filemode & FILE_MARKED);
+    out->pinned = !!(fh.bbs_modes & BOF_POST_FLAG_FEATURED);
+    out->marked = !!(fh.bbs_modes & BOF_POST_FLAG_BBS_MARKED);
     out->hidden = bof_bbs_post_hidden(&fh);
     out->petition = (x.board.bbs_attr & BRD_PETITION) ||
-        (fh.filemode & FILE_PETITION);
+        (fh.bbs_modes & BOF_POST_FLAG_BBS_PETITION);
     out->anonymous = 0;
     out->runs_boards = !!(x.person.bbs_perms & (PERM_SYSOP | PERM_BOARDS));
     out->bad_posts = IS_ENABLED(CONFIG_ASSESS);
@@ -75,7 +76,7 @@ shim_post_file(const char *user, const shim_key_t *post, char **out, size_t *len
 {
     shim_ctx_t x;
     bof_post_ref_t ref;
-    fileheader_t fh;
+    bof_post_t fh;
     char path[PATHLEN];
     struct stat st;
     int err, fd;
@@ -106,11 +107,10 @@ post_changed(const shim_ctx_t *x)
 
 int
 shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
-                    const char *title, const char *action,
-                    const char *reason)
+                    const char *title, int by_mod, const char *reason)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_modlog_t m;
     bof_edit_post_t req = { .name = title };
     bof_post_response_t res = { 0 };
@@ -118,11 +118,14 @@ shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
 
     if ((err = shim_enter_key(&x, user, from, post, &req.post, &fh)) != BOF_OK)
         return err;
-    if (*action) {
-        bof_modlog_init(&m, "%s", action);
-        bof_modlog_add_change(&m, "標題", fh.title, title);
+    if (by_mod) {
+        const char *date = fh.bbs_date;
+        while (*date == ' ')
+            date++;
+        bof_modlog_init(&m, BOF_MODLOG_EDIT_POST_TITLE, date, fh.creator_name);
+        bof_modlog_add_change(&m, bof_str_title, fh.name, title);
         if (*reason)
-            bof_modlog_add(&m, "原因", "%s", reason);
+            bof_modlog_add(&m, bof_str_reason, "%s", reason);
         req.bbs_modlog = &m;
     }
     if ((err = bof_edit_post(&x.actor, &req, &res)) == BOF_OK)
@@ -135,7 +138,7 @@ shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
 static int
 keeps_records(const shim_ctx_t *x)
 {
-    return getbrt(x->board.bbs_board_id)->nuser >= SAFE_ARTICLE_DELETE_NUSER;
+    return bof_site_users_in(x->board.bbs_board_id) >= SAFE_ARTICLE_DELETE_NUSER;
 }
 
 static void
@@ -151,7 +154,7 @@ shim_delete_post(const char *user, const char *from, const shim_key_t *post,
                  shim_gone_t *out)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_delete_post_t req = { .deleted = 1 };
     bof_post_result_t res = { 0 };
     int err;
@@ -167,13 +170,13 @@ shim_delete_post(const char *user, const char *from, const shim_key_t *post,
 
 int
 shim_remove_post(const char *user, const char *from, const shim_key_t *post, int keep,
-                 const char *title, const char *reason, const char *action,
-                 const char *action_unarchived, shim_gone_t *out)
+                 int badpost, const char *title, const char *reason,
+                 shim_gone_t *out)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_modlog_t m, unarchived;
-    char left[TTLEN + 1];
+    char left[BOF_POST_NAME_SIZE];  // the site cuts it to what its records hold
     bof_remove_post_t req = {
         .removed = 1, .reason = reason, .bbs_modlog = &m,
         .bbs_modlog_unarchived = &unarchived, .bbs_title = left,
@@ -184,12 +187,15 @@ shim_remove_post(const char *user, const char *from, const shim_key_t *post, int
     memset(out, 0, sizeof(*out));
     if ((err = shim_enter_key(&x, user, from, post, &req.post, &fh)) != BOF_OK)
         return err;
-    if (*title)
+    if (*title) {
         strlcpy(left, title, sizeof(left));
-    else
+        utf8_safe_trim(left);
+    } else {
         bof_bbs_removed_post_title(&fh, reason, left, sizeof(left));
-    bof_modlog_add_post(bof_modlog_init(&m, "%s", action), &fh);
-    bof_modlog_add_post(bof_modlog_init(&unarchived, "%s", action_unarchived),
+    }
+    bof_modlog_add_post(bof_modlog_init(&m, badpost ?
+        BOF_MODLOG_REMOVE_BADPOST : BOF_MODLOG_REMOVE_POST), &fh);
+    bof_modlog_add_post(bof_modlog_init(&unarchived, BOF_MODLOG_REMOVE_POST),
                         &fh);
     req.bbs_keep_record = keep || keeps_records(&x);
     if ((err = bof_remove_post(&x.actor, &req, &res)) == BOF_OK)
@@ -217,20 +223,38 @@ typedef struct {
 } selection_t;
 
 static int
-in_selection(const fileheader_t *fh, int index GCC_UNUSED, void *ctx)
+in_selection(const bof_post_t *fh, int index GCC_UNUSED, void *ctx)
 {
     const selection_t *s = ctx;
 
     for (int i = 0; i < s->n; i++)
-        if (strcmp(fh->filename, s->files[i]) == 0)
+        if (strcmp(fh->bbs_post_file, s->files[i]) == 0)
             return 1;
     return 0;
 }
 
+// The posts, a line each, as fields of a record; to free().
+static char *
+post_fields(const char *posts)
+{
+    char *out = NULL;
+    size_t sz, n;
+    FILE *fp = open_memstream(&out, &sz);
+
+    if (!fp)
+        return NULL;
+    for (; *posts; posts += n + (posts[n] == '\n')) {
+        n = strcspn(posts, "\n");
+        fprintf(fp, MODLOG_INDENT "%s: %.*s\n", bof_str_post, (int)n, posts);
+    }
+    fclose(fp);
+    return out;
+}
+
 int
 shim_remove_posts(const char *user, const char *from, const char *board,
-                  char **files, int n, const char *reason, const char *action,
-                  const char *audit, int *count)
+                  char **files, int n, const char *reason, const char *posts,
+                  int *count)
 {
     selection_t s = { files, n };
     shim_ctx_t x;
@@ -242,16 +266,20 @@ shim_remove_posts(const char *user, const char *from, const char *board,
     if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
         return err;
     setbfile(dir, x.board.name, FN_DIR);
-    bof_modlog_init(&m, "%s", action);
-    m.audit_fields = audit;
+    bof_modlog_init(&m, BOF_MODLOG_REMOVE_POSTS, n);
+    char *fields = post_fields(posts);
+    m.audit_fields = fields;
     bof_remove_posts_t req = {
         .community = x.board.name, .bbs_dir = dir,
         .bbs_selected = in_selection, .bbs_ctx = &s,
-        .bbs_keep_modes = FILE_MARKED | FILE_BOTTOM,
+        .bbs_keep_modes = BOF_POST_FLAG_BBS_MARKED |
+            BOF_POST_FLAG_FEATURED,
         .bbs_keep_record = keeps_records(&x),
         .reason = reason, .bbs_modlog = &m,
     };
-    if ((err = bof_remove_posts(&x.actor, &req, count)) != BOF_OK)
+    err = bof_remove_posts(&x.actor, &req, count);
+    free(fields);
+    if (err != BOF_OK)
         return err;
     post_changed(&x);
     // As bof_remove_post() does: nothing is left to look at.
@@ -268,10 +296,10 @@ shim_remove_posts(const char *user, const char *from, const char *board,
 // The record of a post in the recycle bin of its board, from the latest.
 static int
 find_archived(const char *board, const char *dir, const char *file,
-              fileheader_t *fh)
+              bof_post_t *fh)
 {
     enum { BATCH = 64 };
-    fileheader_t page[BATCH];
+    bof_post_t page[BATCH];
     bof_bbs_list_archived_posts_t req = { .community = board, .bbs_dir = dir,
                                           .limit = 1 };
     bof_bbs_list_archived_posts_response_t res = { .posts = page };
@@ -286,7 +314,7 @@ find_archived(const char *board, const char *dir, const char *file,
         if ((err = bof_bbs_list_archived_posts(&req, &res)) != BOF_OK)
             return err;
         for (int i = res.count - 1; i >= 0; i--) {
-            if (strcmp(page[i].filename, file) == 0) {
+            if (strcmp(page[i].bbs_post_file, file) == 0) {
                 *fh = page[i];
                 return BOF_OK;
             }
@@ -297,11 +325,11 @@ find_archived(const char *board, const char *dir, const char *file,
 
 int
 shim_restore_post(const char *user, const char *from, int32_t post,
-                  const char *reason, const char *action, shim_post_t *out)
+                  const char *reason, shim_post_t *out)
 {
     shim_ctx_t x;
     bof_post_key_t key;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_modlog_t m;
     char dir[PATHLEN];
     int err;
@@ -317,7 +345,7 @@ shim_restore_post(const char *user, const char *from, int32_t post,
     if ((err = find_archived(x.board.name, dir, key.bbs_post_file, &fh)) !=
         BOF_OK)
         return err;
-    bof_modlog_add_post(bof_modlog_init(&m, "%s", action), &fh);
+    bof_modlog_add_post(bof_modlog_init(&m, BOF_MODLOG_RESTORE_POST), &fh);
     bof_bbs_restore_post_t req = {
         .community = x.board.name, .bbs_dir = dir, .bbs_archived = &fh,
         .reason = reason, .bbs_modlog = &m,
@@ -332,7 +360,7 @@ int
 shim_unpay_post(const char *user, const char *from, int32_t post)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     const int32_t none = 0;
     bof_edit_post_t req = { .bbs_money = &none };
     int err;
@@ -362,10 +390,13 @@ shim_pay(const char *person, int64_t money, int posts, int clamp,
     if (money && dashd(path)) {
         sethomefile(path, person, FN_RECENTPAY);
         rotate_text_logfile(path, SZ_RECENTPAY, 0.2f);
+        char stored_reason[256];
+        UTF8_TO_STORAGE(reason ? reason : "", stored_reason,
+                        sizeof(stored_reason));
         log_payment(path, (int)-money, (int)c.money_before, (int)c.money,
-                    reason, time_to_time4(time(NULL)));
+                    stored_reason, time_to_time4(time(NULL)));
     }
-    ipc_alert_send(person, ALERT_PWD_PERM, 0);
+    site_notify_person(person, SITE_NOTICE_ACCOUNT_CHANGED);
     return BOF_OK;
 }
 
@@ -375,7 +406,7 @@ shim_mail_file(const char *person, const char *title, const char *body,
 {
     static const bof_actor_t system = { .name = "" };
     const size_t sz = strlen(body) + 1;
-    fileheader_t fh = { 0 };
+    bof_post_t fh = { 0 };
     bof_private_message_t pm = { .bbs_header = &fh };
     char *content = malloc(sz + len);
     size_t head;
@@ -383,18 +414,18 @@ shim_mail_file(const char *person, const char *title, const char *body,
 
     if (!content)
         return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
-    mb_to_storage(body, content, sz);
+    UTF8_TO_STORAGE(body, content, sz);
     head = strlen(content);
     if (len)
         memcpy(content + head, file, len);
     bof_create_private_message_t req = {
         .recipient = person, .content = content, .content_len = head + len,
-        // In brackets, as mbbsd has it, it does not fit fileheader_t in UTF-8.
+        // Without brackets, which a list in UTF-8 has no room for.
         .bbs_title = title, .bbs_owner = "系統通知", .bbs_creator = "",
     };
     err = bof_create_private_message(&system, &req, &pm);
     free(content);
     if (err == BOF_OK)
-        ipc_alert_send(person, ALERT_NEW_MAIL, 0);
+        site_notify_person(person, SITE_NOTICE_NEW_MAIL);
     return err;
 }

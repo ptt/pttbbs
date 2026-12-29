@@ -1,0 +1,318 @@
+/*
+ * Tests of the C side of bof.svc (../bbs/), with the files backends and
+ * without the services: the Makefile wraps the calls to stat.svc and
+ * mailbox.svc. ASCII only, as the headers of the BBS are in Big5.
+ *
+ * Copyright (c) 2026 Hung-Te Lin (piaip) <chungte@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "bbs.h"
+#include "mailbox_svc.h"
+#include "../../../bof/tests/bof_test.h"
+#include "../../../bof/tests/records.h"
+#include "../../../../bof/service/bof/bbs/shim.h"
+
+int bof_test_failures;
+
+#define BOARD "Test"
+#define BDIR "boards/T/" BOARD
+#define ZHONG "\xe4\xb8\xad"
+#define QUOTA_ERROR "bbs_mail_quota_exceeded"
+
+#define EXPECT_ERR(call, name) EXPECT_STR(shim_error_name(call), name)
+
+// --------------------------------------------------------------------------
+// Accounts
+
+static bof_bbs_account_t accounts[8];
+static int naccounts;
+
+static int
+find_account(const char *userid)
+{
+    for (int i = 0; i < naccounts; i++)
+        if (!strcasecmp(accounts[i].name, userid))
+            return accounts[i].id;
+    return 0;
+}
+
+static int
+get_account(int id, bof_bbs_account_t *out)
+{
+    if (id < 1 || id > naccounts)
+        return -1;
+    *out = accounts[id - 1];
+    return 0;
+}
+
+static const bof_accounts_ops_t accounts_ops = { find_account, get_account };
+
+static void
+add_account(const char *userid, uint32_t perms, int numlogindays)
+{
+    bof_bbs_account_t *u = &accounts[naccounts++];
+
+    strlcpy(u->name, userid, sizeof(u->name));
+    u->id = naccounts;
+    u->published_at = 1000000000 + naccounts;
+    u->bbs_perms = PERM_BASIC | PERM_ACCEPTED | PERM_READMAIL | perms;
+    u->bbs_counters.numlogindays = numlogindays;
+}
+
+// --------------------------------------------------------------------------
+// stat.svc and mailbox.svc
+
+static struct {
+    int down, sent, gets, adds;
+} stat_svc;
+
+int
+__wrap_StatGetUserDailyMail(const char *userid GCC_UNUSED)
+{
+    stat_svc.gets++;
+    return stat_svc.down ? -1 : stat_svc.sent;
+}
+
+int
+__wrap_StatAddUserDailyMail(const char *userid GCC_UNUSED, int count)
+{
+    stat_svc.adds++;
+    return stat_svc.down ? -1 : (stat_svc.sent += count);
+}
+
+static char svc_title[BOF_POST_NAME_SIZE];
+
+int
+__wrap_mailbox_create(const char *mailbox GCC_UNUSED,
+                      const char *creator GCC_UNUSED,
+                      const char *recipient GCC_UNUSED,
+                      const bof_post_t *header, const void *content GCC_UNUSED,
+                      size_t len GCC_UNUSED,
+                      const char *copy_mailbox GCC_UNUSED,
+                      const char *copy_file GCC_UNUSED, mail_entry_t *out)
+{
+    strlcpy(svc_title, header->name, sizeof(svc_title));
+    memset(out, 0, sizeof(*out));
+    strlcpy(out->header.bbs_post_file, "M.1.A.001",
+            sizeof(out->header.bbs_post_file));
+    return 0;
+}
+
+// --------------------------------------------------------------------------
+// Mails
+
+static int
+nmails(const char *mailbox)
+{
+    char dir[PATHLEN];
+
+    sethomedir(dir, mailbox);
+    return get_num_records(dir, sizeof(fileheader_t));
+}
+
+static int
+send_mail(const char *from, const char *to, int sent_today)
+{
+    shim_mail_t out;
+
+    memset(&stat_svc, 0, sizeof(stat_svc));
+    stat_svc.sent = sent_today;
+    return shim_send_mail(from, "127.0.0.1", to, "hi", "(copy) hi", "text",
+                          &out);
+}
+
+static void
+test_mail_quota(void)
+{
+    // The last free one; the copy does not count.
+    EXPECT_ERR(send_mail("alice", "bob", 224), "ok");
+    EXPECT_INT(stat_svc.sent, 225);
+    EXPECT_INT(stat_svc.gets, 1);
+    EXPECT_INT(stat_svc.adds, 1);
+    EXPECT_INT(nmails("bob"), 1);
+    EXPECT_INT(nmails("alice"), 1);
+
+    EXPECT_ERR(send_mail("alice", "bob", 225), QUOTA_ERROR);
+    EXPECT_INT(stat_svc.adds, 0);
+    EXPECT_INT(nmails("bob"), 1);
+    EXPECT_INT(nmails("alice"), 1);
+
+    // New accounts have less.
+    EXPECT_ERR(send_mail("newbie", "bob", 49), "ok");
+    EXPECT_ERR(send_mail("newbie", "bob", 50), QUOTA_ERROR);
+    EXPECT_INT(nmails("bob"), 2);
+}
+
+static void
+test_mail_quota_exempt(void)
+{
+    // To oneself: neither checked nor counted.
+    EXPECT_ERR(send_mail("alice", "Alice", 225), "ok");
+    EXPECT_INT(stat_svc.gets + stat_svc.adds, 0);
+
+    // Who is exempt is still counted, as mbbsd does.
+    EXPECT_ERR(send_mail("bm", "bob", 225), "ok");
+    EXPECT_INT(stat_svc.sent, 226);
+    EXPECT_ERR(send_mail("host", "bob", 225), QUOTA_ERROR);
+    fclose(fopen("home/h/host/" FN_MAIL_QUOTA_EXEMPT, "w"));
+    EXPECT_ERR(send_mail("host", "bob", 225), "ok");
+    EXPECT_INT(stat_svc.sent, 226);
+}
+
+static void
+test_mail_quota_failures(void)
+{
+    // Not sent, not counted: no home to put it in.
+    EXPECT_ERR(send_mail("alice", "zed", 0), "couldnt_create_private_message");
+    EXPECT_INT(stat_svc.adds, 0);
+    // Why it cannot be sent at all comes before the quota.
+    EXPECT_ERR(send_mail("alice", "nobody", 225), "couldnt_find_person");
+    EXPECT_INT(stat_svc.gets, 0);
+
+    // Without stat.svc mails are free, as in mbbsd.
+    shim_mail_t out;
+    memset(&stat_svc, 0, sizeof(stat_svc));
+    stat_svc.down = 1;
+    EXPECT_ERR(shim_send_mail("alice", "127.0.0.1", "bob", "hi", "", "text",
+                              &out), "ok");
+}
+
+// n characters of 3 bytes, after prefix.
+static const char *
+chinese(const char *prefix, int n)
+{
+    static char buf[1024];
+
+    strlcpy(buf, prefix, sizeof(buf));
+    while (n-- > 0)
+        strlcat(buf, ZHONG, sizeof(buf));
+    return buf;
+}
+
+static void
+test_mailbox_svc_title(void)
+{
+    char title[1024];
+    shim_mail_t out;
+
+    // mailbox.svc refuses what is not UTF-8.
+    memset(&stat_svc, 0, sizeof(stat_svc));
+    strlcpy(title, chinese("", 60), sizeof(title));
+    bof_mailbox_set(&bof_mailbox_svc, NULL);
+    EXPECT_ERR(shim_send_mail("alice", "127.0.0.1", "bob", title, "", "text",
+                              &out), "ok");
+    bof_mailbox_set(&bof_mailbox_files, NULL);
+    EXPECT_STR(svc_title, chinese("", (BOF_POST_NAME_SIZE - 1) / 3));
+}
+
+// --------------------------------------------------------------------------
+// Posts
+
+static void
+expect_left(const char *title, const char *reason, const char *want)
+{
+    static int n;
+    shim_key_t k = { 0 };
+    shim_gone_t gone;
+    bof_post_t fh = { 0 };
+    char path[PATHLEN];
+    FILE *fp;
+
+    snprintf(fh.bbs_post_file, sizeof(fh.bbs_post_file), "M.170000000%d.A.001",
+             ++n);
+    strlcpy(fh.creator_name, "bob", sizeof(fh.creator_name));
+    strlcpy(fh.name, "a post", sizeof(fh.name));
+    snprintf(path, sizeof(path), BDIR "/%s", fh.bbs_post_file);
+    fp = fopen(path, "w");
+    fputs("text\n", fp);
+    fclose(fp);
+    fp = fopen(BDIR "/" FN_DIR, "w");
+    write_records(fp, &fh, 1);
+    fclose(fp);
+
+    strlcpy(k.board, BOARD, sizeof(k.board));
+    strlcpy(k.file, fh.bbs_post_file, sizeof(k.file));
+    EXPECT_ERR(shim_remove_post("sysop", "127.0.0.1", &k, 1, 0, title, reason,
+                                &gone), "ok");
+    fp = fopen(BDIR "/" FN_DIR, "r");
+    EXPECT_INT(read_records(fp, &fh, 1), 1);
+    fclose(fp);
+    EXPECT_STR(fh.name, want);
+}
+
+static void
+test_removed_title(void)
+{
+    char want[256], title[256];
+    const char *left = STR_SAFEREMOVE_TITLE " <bob>: ";
+
+    // TTLEN is in the encoding of the files: 32 characters of Big5.
+    strlcpy(title, chinese("", TTLEN / 2), sizeof(title));
+    expect_left(title, "", title);
+    expect_left(chinese("", 60), "", title);
+    strlcpy(want, chinese("a", TTLEN / 2 - 1), sizeof(want));
+    expect_left(chinese("a", 60), "", want);
+
+    // A dual-color character stays one.
+    strlcpy(title, chinese("\x1b[66;1;31m", TTLEN / 2 - 6), sizeof(title));
+    expect_left(title, "", title);
+
+    // The default, with the reason.
+    int cols = strlen(TEMP_UTF8_TO_STORAGE_SZ(128, left));
+    strlcpy(want, chinese(left, (TTLEN - cols) / 2), sizeof(want));
+    expect_left("", chinese("", 60), want);
+}
+
+// --------------------------------------------------------------------------
+
+static void
+setup(char *dir)
+{
+    static const char * const dirs[] = {
+        "home", "home/a", "home/b", "home/h", "home/h/host", "home/n", "tmp",
+        "boards", "boards/T", BDIR,
+    };
+
+    if (!mkdtemp(dir) || chdir(dir) != 0) {
+        perror("setup");
+        exit(1);
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(dirs); i++)
+        mkdir(dirs[i], 0755);
+
+    if (!(SHM = calloc(1, sizeof(SHM_t))))
+        exit(1);
+    bcache = SHM->bcache;
+    strlcpy(bcache[0].brdname, BOARD, sizeof(bcache[0].brdname));
+    SHM->Bnumber = 1;
+
+    bof_mailbox_set(&bof_mailbox_files, NULL);
+    bof_accounts_set(&accounts_ops);
+    person_svc_set_socket("/nonexistent/person.svc.sock");
+    add_account("alice", 0, 100);
+    add_account("bob", 0, 100);
+    add_account("newbie", 0, NEW_ACCOUNT_LOGINDAYS - 1);
+    add_account("bm", PERM_BM, 100);
+    add_account("host", 0, 100);
+    add_account("zed", 0, 100);
+    add_account("sysop", PERM_SYSOP, 100);
+}
+
+int
+main(void)
+{
+    char dir[] = "/tmp/bof_test_shim.XXXXXX", cmd[PATHLEN];
+
+    setup(dir);
+    RUN(test_mail_quota);
+    RUN(test_mail_quota_exempt);
+    RUN(test_mail_quota_failures);
+    RUN(test_mailbox_svc_title);
+    RUN(test_removed_title);
+    free(SHM);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    if (system(cmd) != 0)
+        fprintf(stderr, "could not remove %s\n", dir);
+    return bof_test_report();
+}

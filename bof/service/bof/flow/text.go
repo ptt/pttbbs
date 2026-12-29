@@ -3,7 +3,10 @@
 
 package flow
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // The limits of texts are in columns, as the BBS shows and keeps them: what
 // is not ASCII takes 2, also what Unicode calls ambiguous. That is also its
@@ -18,6 +21,16 @@ func width(s string) (n int) {
 		}
 	}
 	return n
+}
+
+// noControls is oneLine for titles, which may be laid out with spaces.
+func noControls(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s))
 }
 
 func fits(field, s string, limit int) error {

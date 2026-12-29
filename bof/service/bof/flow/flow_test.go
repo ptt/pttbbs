@@ -13,6 +13,9 @@ import (
 
 type bbs struct {
 	postBBS
+	accountBBS
+	settingsBBS
+	contentBBS
 	log      []string
 	title    string
 	body     string
@@ -21,10 +24,11 @@ type bbs struct {
 	npolls   int
 	list     string
 	vote     VoteLimits
-	record   ModRecord
+	record   PollRecord
+	days     int
 	muted    int64
 	staff    []uint64
-	changes  []Change
+	changes  [2]Staff
 	reason   string
 	saves    []error // what SavePetitionList gives, in turn
 }
@@ -77,18 +81,22 @@ func (b *bbs) CreateAnnouncement(_ Actor, _, title, body string) (string, error)
 	}
 	return "M.1.A.1", nil
 }
-func (b *bbs) Modlog(_ Actor, _ string, r ModRecord) error {
+func (b *bbs) ModlogPoll(_ Actor, _ string, r PollRecord) error {
 	b.log = append(b.log, "modlog")
 	b.record = r
 	return nil
 }
-func (b *bbs) PersonName(id uint64) (string, error)  { return "abc", nil }
-func (b *bbs) CanReviewRegForm(Actor) error          { return nil }
-func (b *bbs) RegFormDecided(_, _ string) error      { return nil }
-func (b *bbs) ReadRegFile(string) string             { return "" }
-func (b *bbs) LogRegReview(string) error             { return nil }
-func (b *bbs) IsModerator(board, userid string) bool { return userid == "Mod" }
-func (b *bbs) SetNpolls(_ string, n int) error       { b.npolls = n; return nil }
+func (b *bbs) PersonName(id uint64) (string, error)               { return "abc", nil }
+func (b *bbs) CanReviewRegForm(Actor) error                       { return nil }
+func (b *bbs) RegFormDecided(_, _ string) error                   { return nil }
+func (b *bbs) ReadRegFile(string) string                          { return "" }
+func (b *bbs) LogRegReview(string) error                          { return nil }
+func (b *bbs) Contact(string) (Contact, error)                    { return Contact{}, nil }
+func (b *bbs) EmailAccepts(string) (bool, error)                  { return false, nil }
+func (b *bbs) SetContact(Actor, string, string) error             { return nil }
+func (b *bbs) ContactChanged(Actor, string, string, string) error { return nil }
+func (b *bbs) IsModerator(board, userid string) bool              { return userid == "Mod" }
+func (b *bbs) SetNpolls(_ string, n int) error                    { b.npolls = n; return nil }
 func (b *bbs) CreatePetitionPost(_ Actor, _, title, body string) (string, error) {
 	b.log = append(b.log, "post")
 	b.title, b.body = title, body
@@ -251,10 +259,10 @@ func TestManagePoll(t *testing.T) {
 		if err := act("mod"); err != nil || b.npolls != 3 || b.log[len(b.log)-1] != "modlog" {
 			t.Errorf("%s: %v %v npolls %d", name, err, b.log, b.npolls)
 		}
-		want := map[string]ModRecord{
-			"close":      {Action: "提早開票", Label: "投票", Value: "T", Inline: true},
-			"remove":     {Action: "取消投票", Label: "投票", Value: "T (5 票)", Reason: "r"},
-			"remove all": {Action: "取消所有投票 (3 個)", Reason: "r"},
+		want := map[string]PollRecord{
+			"close":      {Action: PollClosed, Title: "T"},
+			"remove":     {PollRemoved, "T", 5, "r"},
+			"remove all": {PollsRemoved, "", 3, "r"},
 		}[name]
 		if b.record != want {
 			t.Errorf("%s: %+v", name, b.record)

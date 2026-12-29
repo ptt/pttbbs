@@ -28,9 +28,9 @@ func (b *bbs) GrantModerator(_ Actor, _, person string) (bool, error) {
 	}
 	return person != "old", nil
 }
-func (b *bbs) ModlogChanges(_ Actor, _, _, reason string, c []Change) error {
+func (b *bbs) ModlogModerators(_ Actor, was, is Staff, reason string) error {
 	b.log = append(b.log, "modlog")
-	b.changes, b.reason = c, reason
+	b.changes, b.reason = [2]Staff{was, is}, reason
 	return nil
 }
 
@@ -42,7 +42,7 @@ func TestSetModerators(t *testing.T) {
 		t.Errorf("%v %v %v %q", got, err, b.staff, b.list)
 	}
 	if strings.Join(b.log, ",") != "set,modlog,grant old,grant abc,grant locked" ||
-		!reflect.DeepEqual(b.changes, []Change{{"板主", "old", "old/abc/locked"}, {"彩蛋", "n", "新 的"}}) || b.reason != "why" {
+		!reflect.DeepEqual(b.changes, [2]Staff{{"Test", []string{"old"}, "n"}, {"Test", []string{"old", "abc", "locked"}, "新 的"}}) || b.reason != "why" {
 		t.Errorf("%v %v", b.log, b.changes)
 	}
 	// The same again: nothing for the modlog, but the permission is seen to.

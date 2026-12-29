@@ -15,7 +15,7 @@ shim_check_petition_perm(const char *user, const char *board, char *why,
 {
     shim_board_t b;
     shim_ctx_t x;
-    userec_t u;
+    bof_bbs_account_t u;
     int err;
 
     why[0] = '\0';
@@ -28,14 +28,14 @@ shim_check_petition_perm(const char *user, const char *board, char *why,
         return err;
     if (b.can_moderate || (x.person.bbs_perms & PERM_SYSOP))
         return BOF_OK;
-    if (passwd_load_user(x.person.name, &u) <= 0)
+    if (bof_site_find_account(x.person.name, &u) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    if (u.numlogindays < (uint32_t)b.petition_min_logins)
+    if (u.bbs_counters.numlogindays < b.petition_min_logins)
         snprintf(why, sz, "登入次數需滿 %d 次（目前 %d 次）",
-                 b.petition_min_logins, (int)u.numlogindays);
-    else if (b.petition_max_badpost >= 0 && u.badpost > b.petition_max_badpost)
+                 b.petition_min_logins, (int)u.bbs_counters.numlogindays);
+    else if (b.petition_max_badpost >= 0 && u.bbs_counters.badpost > b.petition_max_badpost)
         snprintf(why, sz, "退文篇數需少於或等於 %d 篇（目前 %d 篇）",
-                 b.petition_max_badpost, (int)u.badpost);
+                 b.petition_max_badpost, u.bbs_counters.badpost);
     return why[0] ? BOF_ERR_BBS_NOT_ALLOWED : BOF_OK;
 }
 
@@ -60,8 +60,8 @@ shim_create_petition_post(const char *user, const char *from, const char *board,
 
     if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
         return err;
-    return shim_system_post(&x, x.person.name, FILE_PETITION, title, body,
-                            file, sz);
+    return shim_system_post(&x, x.person.name, BOF_POST_FLAG_BBS_PETITION,
+                            title, body, file, sz);
 }
 
 // Lemmy's DeletePost, by the rules of mbbsd's del_post() for authors.
@@ -103,7 +103,7 @@ shim_save_petition_list(const char *user, const char *from, int32_t post,
                         const char *list)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_post_version_t ver;
     bof_post_response_t res = { 0 };
     char src[PATHLEN], dst[PATHLEN], *stored;
@@ -116,13 +116,13 @@ shim_save_petition_list(const char *user, const char *from, int32_t post,
                             .bbs_no_revision = 1 };
     if ((err = shim_enter_post(&x, user, from, post, &req.post, &fh)) != BOF_OK)
         return err;
-    if (!(fh.filemode & FILE_PETITION))
+    if (!(fh.bbs_modes & BOF_POST_FLAG_BBS_PETITION))
         return BOF_ERR_BBS_NOT_ALLOWED;
-    req.bbs_modified = fh.modified;
+    req.bbs_modified = fh.updated_at;
     x.actor.bbs_person = NULL;
     if (!(stored = malloc(sz)))
         return BOF_ERR_COULDNT_UPDATE_POST;
-    mb_to_storage(list, stored, sz);
+    UTF8_TO_STORAGE(list, stored, sz);
 
     if ((err = bof_bbs_get_post_body(&req.post, src, &ver)) == BOF_OK) {
         if (write_petition(src, dst, stored) != 0)
@@ -143,7 +143,7 @@ int
 shim_undo_post(const char *user, const char *from, int32_t post)
 {
     shim_ctx_t x;
-    fileheader_t fh;
+    bof_post_t fh;
     bof_delete_post_t req = { .deleted = 1 };
     bof_post_result_t res = { 0 };
     int err;

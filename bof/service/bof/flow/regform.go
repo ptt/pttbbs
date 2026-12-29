@@ -22,9 +22,10 @@ type regformBBS interface {
 	LogRegReview(line string) error
 }
 
-// RegForms is person.svc, for registration forms.
+// RegForms is person.svc, for how accounts are accepted.
 type RegForms interface {
 	ApproveRegForm(appID, adminID uint32, approve bool, denyReason string) (*personclient.RegFormView, error)
+	SetVerification(id int64, method int, key string) error
 }
 
 // ReviewRegForm approves or denies a form and mails its person, who is not
@@ -51,22 +52,19 @@ func (f *Flows) ReviewRegForm(a Actor, appID uint32, approve bool, reason, mode 
 		return nil, false, err
 	}
 
-	title, body, rejection := "[系統通知] 帳號認證通過", f.BBS.ReadRegFile("reg/accepted"), ""
-	if body == "" {
-		body = "您的註冊認證申請單已通過審核。\n"
-	}
-	if !approve {
-		title, body = "[註冊認證申請單退回記錄]", rejectionText(v, reason)+f.BBS.ReadRegFile("reg_reject.notes")
-		// Who to reply to, only for mbbsd to read.
-		rejection = fmt.Sprintf("#P%010d\n\n", admin.ID) + body
-	}
-	if err := f.BBS.RegFormDecided(v.Username, rejection); err != nil {
-		log.Printf("[bof.svc] form %d of %s: %v", appID, v.Username, err)
-	}
-	if err := f.BBS.MailFile(v.Username, title, body, nil); err != nil {
-		log.Printf("[bof.svc] mail of form %d to %s: %v", appID, v.Username, err)
+	if approve {
+		notified = f.tellAccepted(v.Username)
 	} else {
-		notified = true
+		body := rejectionText(v, reason) + f.BBS.ReadRegFile("reg_reject.notes")
+		// Who to reply to, only for mbbsd to read.
+		if err := f.BBS.RegFormDecided(v.Username, fmt.Sprintf("#P%010d\n\n", admin.ID)+body); err != nil {
+			log.Printf("[bof.svc] form %d of %s: %v", appID, v.Username, err)
+		}
+		if err := f.BBS.MailFile(v.Username, "[註冊認證申請單退回記錄]", body, nil); err != nil {
+			log.Printf("[bof.svc] mail of form %d to %s: %v", appID, v.Username, err)
+		} else {
+			notified = true
+		}
 	}
 	if mode != "" {
 		if err := f.BBS.LogRegReview(fmt.Sprintf("%s %s finished: 1 forms\n", admin.Name, oneLine(mode))); err != nil {

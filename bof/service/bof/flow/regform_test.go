@@ -15,6 +15,13 @@ type fakeRegForms struct {
 	reason string
 	err    error
 	calls  int
+
+	verified string
+}
+
+func (f *fakeRegForms) SetVerification(_ int64, _ int, key string) error {
+	f.verified = key
+	return nil
 }
 
 func (f *fakeRegForms) ApproveRegForm(id, admin uint32, approve bool, reason string) (*personclient.RegFormView, error) {

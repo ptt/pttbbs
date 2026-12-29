@@ -2,7 +2,7 @@
  * shim.h - libbof for the Go side of bof.svc, in plain types, so that cgo
  * never sees the headers of the BBS.
  *
- * Texts are UTF-8 (libbof is built with MB_IS_UTF8; the files stay in their
+ * Texts are UTF-8 (libbof speaks UTF-8; the files stay in their storage
  * encoding). Calls return a bof_error_t, 0 for BOF_OK. They are not
  * thread-safe: the Go side makes one at a time.
  *
@@ -51,11 +51,13 @@ int shim_create_announcement(const char *user, const char *from,
                              const char *board, const char *title,
                              const char *body, char *file, size_t sz);
 int shim_set_npolls(const char *board, int npolls);
-/* A record "action", with the field "label: value" (label "": none) beside
- * it (beside) or below. */
-int shim_modlog(const char *user, const char *from, const char *board,
-                const char *action, const char *label, const char *value,
-                int beside, const char *reason);
+typedef enum shim_poll_action_t {
+    SHIM_POLL_CREATE, SHIM_POLL_CLOSE, SHIM_POLL_REMOVE, SHIM_POLL_REMOVE_ALL,
+} shim_poll_action_t;
+/* count: the votes of the poll removed, or how many polls were. */
+int shim_modlog_poll(const char *user, const char *from, const char *board,
+                     shim_poll_action_t action, const char *title, int count,
+                     const char *reason);
 
 /* regform.c */
 int shim_can_review_regform(const char *user);
@@ -63,12 +65,94 @@ int shim_can_review_regform(const char *user);
  * before) for mbbsd to show. */
 int shim_regform_decided(const char *person, const char *rejection);
 
+/* account.c */
+/* fhash, bhash: of the password. *approved: see bof_bbs_create_account(). */
+int shim_create_account(const char *name, const char *from, const char *fhash,
+                        const char *bhash, const char *email, int over_18,
+                        uint32_t uflag, int *id, int *approved);
+int shim_save_profile(int id, const char *nickname, const char *realname,
+                      const char *career, const char *address);
+
+/* email.c */
+typedef struct shim_contact_t {
+    char email[64];
+    int may_accept; /* by an email */
+} shim_contact_t;
+int shim_contact(const char *user, shim_contact_t *out);
+int shim_email_accepts(const char *email, int *accepts);
+/* A justify ("": none) also accepts the account. */
+int shim_set_contact(const char *user, const char *from, const char *email,
+                     const char *justify);
+int shim_contact_changed(const char *user, const char *from, const char *tag,
+                         const char *old, const char *email);
+
+/* content.c: of posts by their ID. */
+int shim_create_post(const char *user, const char *from, const char *board,
+                     const char *title, const char *body, int markdown,
+                     char *file, size_t fsz);
+/* user's own; NULL keeps the title or the body. */
+int shim_edit_post(const char *user, const char *from, int32_t post,
+                   const char *title, const char *body);
+int shim_like_post(const char *user, const char *from, int32_t post, int score);
+/* Whether user may comment on post. */
+int shim_check_comment(const char *user, int32_t post);
+/* vote is 0 on sites that keep votes apart (CONFIG_RATING). */
+int shim_create_comment(const char *user, const char *from, int32_t post,
+                        const char *text, int vote, int *floor);
+int shim_edit_comment(const char *user, const char *from, int32_t post,
+                      int floor, const char *content);
+int shim_delete_comment(const char *user, const char *from, int32_t post,
+                        int floor);
+/* By moderators. removed 0: puts it back. */
+int shim_remove_comment(const char *user, const char *from, int32_t post,
+                        int floor, int vote, const char *author,
+                        const char *content, int removed, const char *reason);
+
+/* settings.c */
+typedef struct shim_hashes_t {
+    char fhash[32], bhash[64];
+} shim_hashes_t;
+int shim_password_hashes(const char *user, shim_hashes_t *out);
+/* These two wipe plain, and need no BBS. */
+int shim_check_password(const shim_hashes_t *h, char *plain);
+int shim_hash_password(char *plain, shim_hashes_t *out);
+int shim_set_password(const char *user, const char *from, const char *fhash,
+                      const char *bhash);
+typedef struct shim_totp_t {
+    char url[256], secret[17], backup_codes[10][9];
+} shim_totp_t;
+int shim_generate_totp(const char *user, const char *from, shim_totp_t *out);
+int shim_update_totp(const char *user, const char *from, const char *token,
+                     int enabled);
+int shim_verify_totp(const char *user, const char *from, const char *token);
+/* display_name NULL, show_nsfw -1: as it is. */
+int shim_save_settings(const char *user, const char *from,
+                       const char *display_name, int show_nsfw);
+int shim_set_bio(const char *user, const char *bio);
+int shim_set_agreement(const char *user, const char *from, int version);
+int shim_set_email(const char *user, const char *from, const char *email);
+int shim_log_unlocked(const char *user, const char *from);
+int shim_check_new_name(const char *name);
+
+/* admin.c */
+int shim_set_perms(const char *user, const char *from, const char *person,
+                   uint32_t set, uint32_t clear, const char *reason,
+                   uint64_t *id, uint32_t *after);
+int shim_purge_person(const char *user, const char *from, const char *person,
+                      const char *reason);
+/* Not a group that has boards. */
+int shim_remove_board(const char *user, const char *from, const char *board,
+                      const char *reason);
+/* Tells user; by_email: the email that proved who it was, "" if none did. */
+int shim_password_changed(const char *user, const char *from,
+                          const char *by_email);
+
 /* mute.c */
 int shim_muted_until(const char *person, const char *board, int64_t *until);
-/* until 0: no longer. action is for the modlog. */
+/* until 0: no longer. days, for the modlog: how many, or were left. */
 int shim_set_muted(const char *user, const char *from, const char *board,
                    const char *person, int64_t until, const char *reason,
-                   const char *action);
+                   int days);
 int shim_note_muted(const char *person, const char *line);
 int shim_notify(const char *person, const char *title, const char *body);
 
@@ -85,10 +169,78 @@ int shim_set_staff(const char *user, const char *from, const char *board,
                    const uint64_t *persons, int npersons, const char *notes);
 int shim_grant_moderator(const char *user, const char *from, const char *board,
                          const char *person, int *granted);
-/* changes: n times a label, what it was and what it is. */
-int shim_modlog_changes(const char *user, const char *from, const char *board,
-                        const char *action, const char *reason,
-                        char **changes, int n);
+/* What changed of these, before and after. */
+int shim_modlog_moderators(const char *user, const char *from,
+                           const char *board, const char *was, const char *is,
+                           const char *notes_was, const char *notes,
+                           const char *reason);
+
+/* community.c */
+/* 1, 0, or -1 to leave it as it is; the limits as bof_bbs_edit_settings_t has
+ * them. */
+typedef struct shim_settings_t {
+    int hidden, nsfw, bmcount, comments, comment_edit, rating, downvote, bnote;
+    int petition_limit_logins, petition_limit_badpost;
+} shim_settings_t;
+
+/* title NULL: as it is. */
+int shim_edit_community(const char *user, const char *from, const char *board,
+                        const char *title, const shim_settings_t *s);
+/* In the group of boards at place group_id. */
+int shim_create_community(const char *user, const char *from, const char *name,
+                          const char *title, int group_id, int nsfw,
+                          int hidden);
+int shim_set_community_file(const char *user, const char *from,
+                            const char *board, const char *field,
+                            const char *text);
+/* n pairs: a name and its sample, or a person and the note on them. */
+int shim_set_post_types(const char *user, const char *from, const char *board,
+                        char **types, int n);
+int shim_set_community_users(const char *user, const char *from,
+                             const char *board, const char *field, char **users,
+                             int n);
+
+/* report.c */
+typedef struct shim_report_t {
+    int32_t id;
+    int type;                   /* BOF_REPORT_* */
+    int64_t published, updated;
+    int resolved, floor;
+    char creator[16], resolver[16], board[16], file[64];
+    char post_name[80], comment[256], reason[512];  /* as bof_report_t */
+} shim_report_t;
+
+/* Of the comment at floor (0: the post), which says comment. */
+int shim_create_report(const char *user, const char *from, int32_t post,
+                       int floor, const char *comment, const char *reason,
+                       shim_report_t *out);
+int shim_resolve_report(const char *user, const char *from, const char *board,
+                        int type, int32_t id, int resolved,
+                        shim_report_t *out);
+int shim_feature_post(const char *user, const char *from, int32_t post,
+                      int featured);
+int shim_lock_post(const char *user, const char *from, int32_t post,
+                   int locked);
+/* modes: non names of modes to set, then noff to clear. */
+int shim_set_post_modes(const char *user, const char *from, int32_t post,
+                        char **modes, int non, int noff);
+
+/* mail.c */
+typedef struct shim_mail_t {
+    uint64_t id;
+    int64_t published;
+    char file[64], creator[16], owner[64], title[256];
+    int copied;
+} shim_mail_t;
+
+/* The sender gets a copy with copy_title, unless it is "". */
+int shim_send_mail(const char *user, const char *from, const char *recipient,
+                   const char *title, const char *copy_title, const char *body,
+                   shim_mail_t *out);
+enum { SHIM_MAIL_READ, SHIM_MAIL_DELETED, SHIM_MAIL_ALL_READ };
+/* Of the mailbox of user; file is not used for SHIM_MAIL_ALL_READ. */
+int shim_change_mail(const char *user, const char *from, const char *file,
+                     int what, int on);
 
 /* post.c */
 /* A post by its ID, or if that is 0 by its board and file name: without
@@ -120,10 +272,10 @@ int shim_allowed_title(const char *user, const char *board, const char *title,
                        char *out, size_t sz);
 /* The file of the post as the BBS shows it, to free(). */
 int shim_post_file(const char *user, const shim_key_t *post, char **out, size_t *len);
-/* By those who may, as the flow checked. action ("": none) and the change of the title go to the modlog. */
+/* By those who may, as the flow checked. by_mod: the change of the title goes
+ * to the modlog. */
 int shim_set_post_title(const char *user, const char *from, const shim_key_t *post,
-                        const char *title, const char *action,
-                        const char *reason);
+                        const char *title, int by_mod, const char *reason);
 
 typedef struct shim_gone_t {
     char archived[256];     /* the path its content went to, or "" */
@@ -135,19 +287,18 @@ typedef struct shim_gone_t {
 int shim_delete_post(const char *user, const char *from, const shim_key_t *post,
                      shim_gone_t *out);
 int shim_remove_post(const char *user, const char *from, const shim_key_t *post,
-                     int keep, const char *title, const char *reason,
-                     const char *action, const char *action_unarchived,
-                     shim_gone_t *out);
+                     int keep, int badpost, const char *title,
+                     const char *reason, shim_gone_t *out);
 /* The board and the file name of the post with an ID. */
 int shim_post_key(int32_t post, shim_key_t *out);
-/* Many posts of a board, by their file names, but those pinned or marked. */
+/* Many posts of a board, by their file names, but those pinned or marked.
+ * posts has them, a line each, for the audit record. */
 int shim_remove_posts(const char *user, const char *from, const char *board,
                       char **files, int n, const char *reason,
-                      const char *action, const char *audit, int *count);
+                      const char *posts, int *count);
 /* Puts a removed post back from the recycle bin. */
 int shim_restore_post(const char *user, const char *from, int32_t post,
-                      const char *reason, const char *action,
-                      shim_post_t *out);
+                      const char *reason, shim_post_t *out);
 /* The post no longer earned any money. */
 int shim_unpay_post(const char *user, const char *from, int32_t post);
 /* Changes the money (all of a debit or, with clamp, what there is) and how

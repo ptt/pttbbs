@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"bof-site/big5uao"
+	"bof/siteapi/test"
 )
 
 func TestWidth(t *testing.T) {
 	s := "a測※○│α①…→★ＡアЖ"
-	if w, b := width(s), len(big5uao.Encode(s)); w != b || w != 1+2*12 {
-		t.Errorf("width %d, %d bytes in Big5-UAO", w, b)
+	if w, b := width(s), len(sitetest.Big5{}.EncodeContent([]byte(s))); w != b || w != 1+2*12 {
+		t.Errorf("width %d, %d bytes in Big5", w, b)
 	}
 }
 

@@ -19,7 +19,7 @@ type pollBBS interface {
 	CreateAnnouncement(a Actor, board, title, body string) (string, error)
 	// SetNpolls sets the count of open polls in the board header.
 	SetNpolls(board string, n int) error
-	Modlog(a Actor, board string, r ModRecord) error
+	ModlogPoll(a Actor, board string, r PollRecord) error
 }
 
 // VoteLimits is what a poll asks of its voters.
@@ -29,13 +29,22 @@ type VoteLimits struct {
 	MinLoginDays     int
 }
 
-// ModRecord is a record of the modlog: "Label: Value" on the line of the
-// action (Inline), or below it.
-type ModRecord struct {
-	Action       string
-	Label, Value string
-	Inline       bool
-	Reason       string
+type PollAction string
+
+const (
+	PollCreated  PollAction = "create poll"
+	PollClosed   PollAction = "close poll"
+	PollRemoved  PollAction = "remove poll"
+	PollsRemoved PollAction = "remove polls" // all of a board
+)
+
+// PollRecord is a record of the modlog. Count is the votes of a poll
+// removed, or how many polls were.
+type PollRecord struct {
+	Action PollAction
+	Title  string
+	Count  int
+	Reason string
 }
 
 // NewPoll is a poll to open in a board. What it logs of the voters is
@@ -135,7 +144,7 @@ func (f *Flows) CreatePoll(a Actor, req NewPoll) (CreatedPoll, error) {
 	}
 	// Open now: what fails from here on is logged, and the poll stays.
 	f.syncNpolls(b)
-	f.modlog(a, b.Name, ModRecord{Action: "舉辦投票", Label: "投票", Value: title, Inline: true})
+	f.modlogPoll(a, b.Name, PollRecord{Action: PollCreated, Title: title})
 	postID, err := f.announce(a, id, poll)
 	if err != nil {
 		log.Printf("[bof.svc] poll %d of %s not announced: %v", id, b.Name, err)
@@ -143,8 +152,8 @@ func (f *Flows) CreatePoll(a Actor, req NewPoll) (CreatedPoll, error) {
 	return CreatedPoll{PollID: id, PostID: postID}, nil
 }
 
-func (f *Flows) modlog(a Actor, board string, r ModRecord) {
-	if err := f.BBS.Modlog(a, board, r); err != nil {
+func (f *Flows) modlogPoll(a Actor, board string, r PollRecord) {
+	if err := f.BBS.ModlogPoll(a, board, r); err != nil {
 		log.Printf("[bof.svc] modlog of %s: %s by %s: %v", board, r.Action, a.Name, err)
 	}
 }
@@ -226,7 +235,7 @@ func (f *Flows) ClosePoll(a Actor, pollID int64) error {
 		return err
 	}
 	f.syncNpolls(b)
-	f.modlog(a, b.Name, ModRecord{Action: "提早開票", Label: "投票", Value: d.Title, Inline: true})
+	f.modlogPoll(a, b.Name, PollRecord{Action: PollClosed, Title: d.Title})
 	return nil
 }
 
@@ -243,8 +252,7 @@ func (f *Flows) RemovePoll(a Actor, pollID int64, reason string) error {
 	for _, o := range d.Options {
 		votes += o.Votes
 	}
-	f.modlog(a, b.Name, ModRecord{Action: "取消投票", Label: "投票",
-		Value: fmt.Sprintf("%s (%d 票)", d.Title, votes), Reason: oneLine(reason)})
+	f.modlogPoll(a, b.Name, PollRecord{PollRemoved, d.Title, votes, oneLine(reason)})
 	return nil
 }
 
@@ -266,7 +274,7 @@ func (f *Flows) RemovePolls(a Actor, board, reason string) (int, error) {
 	}
 	f.syncNpolls(b)
 	if n > 0 {
-		f.modlog(a, b.Name, ModRecord{Action: fmt.Sprintf("取消所有投票 (%d 個)", n), Reason: oneLine(reason)})
+		f.modlogPoll(a, b.Name, PollRecord{Action: PollsRemoved, Count: n, Reason: oneLine(reason)})
 	}
 	return n, err
 }
