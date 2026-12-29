@@ -2710,7 +2710,7 @@ pvcd_cmd_delete(cmd_ctx_t *ctx) {
         return 0;
     bof_modlog_t log;
     bbs_modlog_init(&log, BOF_MODLOG_REMOVE_COMMENT, resp->userid);
-    bof_modlog_add_post(&log, cx->fh);
+    bof_modlog_add_post(&log, BOF_POST(cx->fh));
     // What was removed, for the audit record.
     bbs_modlog_add_audit(&log, "±À¤å", "%s", msg);
     y = modlog_preview(y, key->board, reason, &log) + 1;

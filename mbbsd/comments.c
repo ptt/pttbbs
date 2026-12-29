@@ -227,7 +227,7 @@ int CommentsDeleteFromTextFile(void *ctx, int i, const char *reason,
         .removed = 1,
         .post = {
             .community = c->key.board, .bbs_dir = dir,
-            .bbs_header = &fh,
+            .bbs_header = BOF_POST(&fh),
         },
         .bbs_vote = req->type == RECTYPE_GOOD ? 1 :
                     req->type == RECTYPE_BAD ? -1 : 0,
