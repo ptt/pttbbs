@@ -12,12 +12,13 @@ package model
 //	※ 文章網址: https://www.ptt.cc/bbs/Test/M.1764312345.A.1B2.html
 //	※ 編輯: alice (5.6.7.8 臺灣), 11/30/2026 22:53:26
 //
-// They are kept apart from the body (which holds what the author wrote: the
-// header, the text and the signature file), so that editing a post never
-// shows or loses them: the lines written with the post as they are in
-// Post.BBSSiteSig, and the line of its last edit in Post.BBSEditMark,
-// replaced by each edit. Posts written before that keep them in the body
-// until SplitSiteSig and TakeEditMarks take them out.
+// They are kept apart from the body (which holds what the author wrote), so
+// that editing a post never shows or loses them: where it was posted from
+// and its address as they are (BBSOrigin), made into lines when shown, and
+// the line of its last edit in Post.BBSEditMark, replaced by each edit.
+// Lines not of this form, e.g. of another site name, and those of posts
+// written before stay as text in Post.BBSSiteSig, or in the body until
+// SplitSiteSig and TakeEditMarks take them out (nest.ctl split-site-sig).
 // PTT-specific: Lemmy and Reddit show none (Lemmy shows an edit by
 // post.updated alone).
 
@@ -103,19 +104,94 @@ func PostText(body, sig, mark string) string {
 	return text
 }
 
+// SiteOrigin is the site in the line of the origin: its name and, in
+// parentheses, its host name (SetSite).
+var SiteOrigin = "批踢踢實業坊(ptt.cc)"
+
+// SetSite sets SiteOrigin, before any post is read.
+func SetSite(name, host string) { SiteOrigin = name + "(" + host + ")" }
+
+// BBSOrigin is what the site signature of a post tells.
+type BBSOrigin struct {
+	// BBSFrom: where it was posted from, an address and its place.
+	BBSFrom string `json:"bbs_from,omitempty"`
+	BBSURL  string `json:"bbs_url,omitempty"`
+}
+
+// lines is o as the BBS shows it, "" if it tells nothing.
+func (o BBSOrigin) lines() string {
+	var b strings.Builder
+	if o.BBSFrom != "" {
+		b.WriteString("※ 發信站: " + SiteOrigin + ", 來自: " + o.BBSFrom + "\n")
+	}
+	if o.BBSURL != "" {
+		b.WriteString("※ 文章網址: " + o.BBSURL + "\n")
+	}
+	return b.String()
+}
+
+// parseOrigin reads the lines of a site signature, if they are just those
+// that o gives.
+func parseOrigin(sig string) (o BBSOrigin, ok bool) {
+	for _, l := range strings.Split(sig, "\n") {
+		if v, ok := strings.CutPrefix(l, "※ 發信站: "+SiteOrigin+", 來自: "); ok {
+			o.BBSFrom = v
+		} else if v, ok := strings.CutPrefix(l, "※ 文章網址: "); ok {
+			o.BBSURL = v
+		}
+	}
+	return o, sig != "" && o.lines() == sig && o == originFromRFC822(o.meta())
+}
+
+// TakeOrigin turns the text of the site signature of p into BBSOrigin, if
+// it is shown the same. Reports whether it was.
+func (p *Post) TakeOrigin() bool {
+	o, ok := parseOrigin(p.BBSSiteSig)
+	if ok && p.BBSOrigin == (BBSOrigin{}) {
+		p.BBSOrigin, p.BBSSiteSig = o, ""
+		return true
+	}
+	return false
+}
+
+// SiteSig is the site signature of p as shown, "" if none.
+func (p *Post) SiteSig() string { return p.BBSOrigin.lines() + p.BBSSiteSig }
+
+func (o BBSOrigin) writeRFC822(b *strings.Builder) {
+	if o.BBSFrom != "" {
+		b.WriteString("BBSFrom: " + strconv.Quote(o.BBSFrom) + "\n")
+	}
+	if o.BBSURL != "" {
+		b.WriteString("BBSURL: " + strconv.Quote(o.BBSURL) + "\n")
+	}
+}
+
+func (o BBSOrigin) meta() map[string]string {
+	var b strings.Builder
+	o.writeRFC822(&b)
+	return DecodeRFC822PostMeta([]byte(b.String()))
+}
+
+func originFromRFC822(meta map[string]string) (o BBSOrigin) {
+	o.BBSFrom, _ = strconv.Unquote(meta["BBSFrom"])
+	o.BBSURL, _ = strconv.Unquote(meta["BBSURL"])
+	return o
+}
+
 // Text is the post as shown, without its comments.
 func (p *Post) Text() string {
-	return PostText(p.BBSContent(), p.BBSSiteSig, p.BBSEditMark)
+	return PostText(p.BBSContent(), p.SiteSig(), p.BBSEditMark)
 }
 
 // Text is the revision as shown.
 func (r *PostRevision) Text() string {
-	return PostText(r.BBSContent(), r.BBSSiteSig, r.BBSEditMark)
+	return PostText(r.BBSContent(), r.BBSOrigin.lines()+r.BBSSiteSig, r.BBSEditMark)
 }
 
 // writeSiteSig adds the headers of a site signature to b: quoted, as it
 // has several lines.
-func writeSiteSig(b *strings.Builder, sig, mark string) {
+func writeSiteSig(b *strings.Builder, o BBSOrigin, sig, mark string) {
+	o.writeRFC822(b)
 	if sig != "" {
 		b.WriteString("BBSSiteSig: " + strconv.Quote(sig) + "\n")
 	}
@@ -125,10 +201,10 @@ func writeSiteSig(b *strings.Builder, sig, mark string) {
 }
 
 // SiteSigFromRFC822 reads the headers of writeSiteSig.
-func SiteSigFromRFC822(meta map[string]string) (sig, mark string) {
+func SiteSigFromRFC822(meta map[string]string) (o BBSOrigin, sig, mark string) {
 	sig = meta["BBSSiteSig"]
 	if s, err := strconv.Unquote(sig); err == nil {
 		sig = s
 	}
-	return sig, meta["BBSEditMark"]
+	return originFromRFC822(meta), sig, meta["BBSEditMark"]
 }

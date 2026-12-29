@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"bof-site/big5uao"
+	"bof/lib/flags"
 	"bof/service/nest/model"
+	"bof/service/nest/storage"
 )
 
 func writeDir(t *testing.T, bbsHome, board string, recs [][]byte, files map[string][]byte) string {
@@ -68,8 +70,8 @@ func TestRepairDamagedRecord(t *testing.T) {
 	)
 	recs := [][]byte{
 		dirFixture{filename: small, owner: "winnielin", title: "Re: 同學會", modified: 55,
-			filemode: model.FileBottom, multi: 6}.record(),
-		dirFixture{filename: huge, owner: "winnielin", title: "t", modified: 2936015393, filemode: model.FileMarked, multi: 99}.record(),
+			filemode: flags.PostFeatured, multi: 6}.record(),
+		dirFixture{filename: huge, owner: "winnielin", title: "t", modified: 2936015393, filemode: flags.PostBBSMarked, multi: 99}.record(),
 		dirFixture{filename: anon, owner: string(big5uao.Encode("匿名者.")), title: "t", modified: 1075482500,
 			filemode: 0, multi: 0}.record(),
 	}
@@ -205,7 +207,7 @@ func TestCommunityPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := engine.Communities().Get(id)
-	checked, fixed, err := FixCommunityPublished(engine)
+	checked, fixed, err := storage.FixCommunityPublished(engine)
 	if err != nil || checked != 2 || fixed != 0 {
 		t.Errorf("FixCommunityPublished = %d %d %v, want 2 checked, none fixed", checked, fixed, err)
 	}
@@ -218,7 +220,7 @@ func TestCommunityPublished(t *testing.T) {
 	if changed, err := engine.Communities().LowerPublished(c.ID, 1000000000); err != nil || !changed {
 		t.Errorf("LowerPublished = %v, %v", changed, err)
 	}
-	if _, fixed, _ := FixCommunityPublished(engine, "Old"); fixed != 0 {
+	if _, fixed, _ := storage.FixCommunityPublished(engine, "Old"); fixed != 0 {
 		t.Errorf("fixed again")
 	}
 }

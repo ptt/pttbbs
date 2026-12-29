@@ -9,20 +9,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"bof-site/cbbs"
-	"bof/service/nest/config"
-	"bof/service/nest/storage"
 	"bof/lib/svcctl"
+	"bof/service/nest/config"
+	"bof/service/nest/protocol"
+	"bof/service/nest/storage"
 )
 
 // nest.ctl daily-backup (alias inc-backup): an incremental backup suitable for
 // cron.
 //
-//  1. Ask nest.svc for a named online backup (BACKUP <name>): every engine
+//  1. Ask nest.svc for a named online backup (BACKUP): every engine
 //     writes a hard-linked checkpoint to <data dir>/backup/<name> on its own
 //     disk, in seconds.
 //  2. Optionally copy each checkpoint to another disk (-dest or -cross). The
@@ -52,8 +52,21 @@ type shardBackup struct {
 	elapsed    time.Duration
 }
 
+// backup asks nest.svc for a checkpoint (dest: its name, or a directory) and
+// returns the dirs written, one per engine, and the time it took.
+func backup(dest string) (dirs []string, took time.Duration, err error) {
+	m, err := ask(protocol.CmdBackup, "name", dest)
+	if err != nil {
+		return nil, 0, err
+	}
+	if dirs = m.Texts("path"); len(dirs) == 0 {
+		return nil, 0, errors.New("nest.svc reported no backup dirs")
+	}
+	return dirs, time.Duration(m.Int("ms")) * time.Millisecond, nil
+}
+
 func dailyBackup(args []string) (rc int) {
-	bbshome := bbs.BBSHome()
+	bbshome := cbbs.BBSHome()
 	cfg := config.DefaultConfig(bbshome)
 	if path := config.FindConfigFile("", bbshome); path != "" {
 		var err error
@@ -116,23 +129,9 @@ func dailyBackup(args []string) (rc int) {
 	defer func() { end(rc) }()
 
 	start := time.Now()
-	resp, payload, err := sendCmd("BACKUP "+name+"\n", nil)
+	checkpoints, _, err := backup(name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "daily-backup: %v\n", err)
-		return 1
-	}
-	if !strings.HasPrefix(resp, "OK") {
-		fmt.Fprintf(os.Stderr, "daily-backup: %s\n", resp)
-		return 1
-	}
-	var checkpoints []string
-	for _, l := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
-		if l != "" {
-			checkpoints = append(checkpoints, l)
-		}
-	}
-	if len(checkpoints) == 0 {
-		fmt.Fprintln(os.Stderr, "daily-backup: nest.svc reported no backup dirs")
 		return 1
 	}
 	if *cross && len(checkpoints) < 2 {

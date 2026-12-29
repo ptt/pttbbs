@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -26,7 +27,7 @@ const BoardHeaderSize = 256
 // maxBMs is MAX_BMs, the number of boardheader_t.moderators.
 const maxBMs = 4
 
-// Offsets of the fields of boardheader_t (include/pttstruct.h) that nest.svc
+// Offsets of the fields of boardheader_t (include/bof_struct.h) that nest.svc
 // mirrors.
 const (
 	bhBrdname              = 0   // char brdname[BRDNAME_SIZE = 13]
@@ -126,13 +127,13 @@ func (bh *BoardHeader) IsCommunity() bool {
 }
 
 func decodeBoardText(b []byte, isBig5 bool) string {
-	return model.Codec(isBig5).ImportText(bytes.TrimRight(b, " "))
+	return Codec(isBig5).ImportText(bytes.TrimRight(b, " "))
 }
 
 // Community converts the record to a model.Community. headers (all of
 // .BRD, may be nil) gives the name of the group; users (may be nil) gives
 // the names of the moderators.
-func (bh *BoardHeader) Community(headers []*BoardHeader, users UserResolver, isBig5 bool) *model.Community {
+func (bh *BoardHeader) Community(headers []*BoardHeader, users model.UserResolver, isBig5 bool) *model.Community {
 	c := &model.Community{
 		Name:                 bh.Name,
 		Title:                decodeBoardText(bh.Desc, isBig5),
@@ -157,7 +158,7 @@ func (bh *BoardHeader) Community(headers []*BoardHeader, users UserResolver, isB
 		}
 		m := model.CommunityModerator{PersonID: pid}
 		if users != nil {
-			if userid, ok := PersonName(users, pid); ok {
+			if userid, ok := model.PersonName(users, pid); ok {
 				m.PersonName = userid
 			}
 		}
@@ -171,18 +172,11 @@ func (bh *BoardHeader) Community(headers []*BoardHeader, users UserResolver, isB
 type ImportBoardsOptions struct {
 	BBSHome string
 	IsBig5  bool
-	Users   UserResolver
+	Users   model.UserResolver
 	DryRun  bool
 }
 
-// ImportBoardsStats tells what ImportBoards did.
-type ImportBoardsStats struct {
-	Records  int // records in .BRD
-	Upserted int // communities upserted (or that would be, in a dry run)
-	Skipped  int // empty slots
-	Failed   int // boards that could not be upserted (see Errors)
-	Errors   []string
-}
+type ImportBoardsStats = daemon.CommunitiesStats
 
 // ImportBoards mirrors every board of the legacy $BBSHOME/.BRD into the
 // community registry.
@@ -191,7 +185,7 @@ func ImportBoards(st storage.Storage, opts ImportBoardsOptions) (*ImportBoardsSt
 	if err != nil {
 		return nil, err
 	}
-	users := NewCachedResolver(opts.Users)
+	users := model.NewCachedResolver(opts.Users)
 	stats := &ImportBoardsStats{Records: len(headers)}
 	for _, bh := range headers {
 		if !bh.IsCommunity() {
@@ -315,7 +309,7 @@ func ImportBoardHeader(st storage.Storage, opts ImportBoardsOptions, bid int) (i
 
 // importCommunity mirrors the record of board in $BBSHOME/.BRD into the
 // community registry, if there is one.
-func importBoardHeader(st storage.Storage, bbsHome, board string, users UserResolver, isBig5 bool) error {
+func importBoardHeader(st storage.Storage, bbsHome, board string, users model.UserResolver, isBig5 bool) error {
 	headers, err := ReadBoardHeaders(filepath.Join(bbsHome, ".BRD"))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -377,41 +371,4 @@ func boardExists(st storage.Storage, bbsHome, name string) bool {
 	}
 	c, ok := st.Communities().GetByName(name)
 	return ok && c.BID != 0
-}
-
-// FixCommunityPublished moves the creation time (published) of the named
-// communities (all if none) back to their oldest post: .BRD keeps no time
-// a board was created, so imported communities had the import time. It
-// returns how many communities it checked and how many it changed.
-func FixCommunityPublished(st storage.Storage, names ...string) (checked, fixed int, err error) {
-	reg := st.Communities()
-	var ids []int64
-	if len(names) == 0 {
-		for _, c := range reg.List() {
-			ids = append(ids, c.ID)
-		}
-	}
-	for _, name := range names {
-		if id, ok := reg.Lookup(name); ok {
-			ids = append(ids, id)
-		}
-	}
-	for _, id := range ids {
-		posts, err := st.QueryPosts(storage.PostQuery{CommunityIDs: []int64{id}, Sort: storage.SortOld, Limit: 1})
-		if err != nil {
-			return checked, fixed, err
-		}
-		checked++
-		if len(posts) == 0 {
-			continue
-		}
-		changed, err := reg.LowerPublished(id, posts[0].CreatedAt)
-		if err != nil {
-			return checked, fixed, err
-		}
-		if changed {
-			fixed++
-		}
-	}
-	return checked, fixed, nil
 }

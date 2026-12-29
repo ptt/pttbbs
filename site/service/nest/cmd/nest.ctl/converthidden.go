@@ -11,77 +11,55 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"bof/lib/svcmsg"
+	"bof/service/nest/client"
+	"bof/service/nest/protocol"
 )
 
 const convertHiddenUsage = "Usage: nest.ctl convert-hidden [start|stop|status] [--dry-run] [--wait] [--list]"
 
-// hiddenStatus is the reply of BBS_CONVERT_HIDDEN_POSTS status.
+// hiddenStatus is the reply of BBS_CONVERT_HIDDEN_POSTS status, with the
+// posts asked for.
 type hiddenStatus struct {
-	state                                       string
-	dryRun                                      bool
-	scanned, hidden, converted, skipped, failed int
-	started, finished                           int64
-	listed, errors                              int
-	lines                                       []string // listed posts, then errors
-}
-
-func parseHiddenStatus(resp string, payload []byte) (*hiddenStatus, error) {
-	f := strings.Fields(resp)
-	if len(f) < 12 || f[0] != "OK" {
-		return nil, fmt.Errorf("%s", resp)
-	}
-	n := make([]int64, 10)
-	for i := range n {
-		n[i], _ = strconv.ParseInt(f[i+2], 10, 64)
-	}
-	st := &hiddenStatus{state: f[1], dryRun: n[0] == 1,
-		scanned: int(n[1]), hidden: int(n[2]), converted: int(n[3]), skipped: int(n[4]), failed: int(n[5]),
-		started: n[6], finished: n[7], listed: int(n[8]), errors: int(n[9])}
-	if s := strings.TrimRight(string(payload), "\n"); s != "" {
-		st.lines = strings.Split(s, "\n")
-	}
-	return st, nil
+	svcmsg.Msg
+	posts []protocol.HiddenPost
 }
 
 func (st *hiddenStatus) print(w io.Writer) {
 	what := "converted"
-	if st.dryRun {
+	if st.Int("dry") == 1 {
 		what = "to convert (dry run)"
 	}
 	fmt.Fprintf(w, "%s: scanned %d posts, %d hidden, %d %s, %d skipped (community locked), %d failed\n",
-		st.state, st.scanned, st.hidden, st.converted, what, st.skipped, st.failed)
-	if st.started > 0 {
-		fmt.Fprintf(w, "started %s", time.Unix(st.started, 0).Format(time.DateTime))
-		if st.finished > 0 {
-			fmt.Fprintf(w, ", finished %s", time.Unix(st.finished, 0).Format(time.DateTime))
+		orDash(st.Text("state")), st.Int("scanned"), st.Int("hidden"), st.Int("converted"), what, st.Int("skipped"), st.Int("failed"))
+	if started := st.Int("started_at"); started > 0 {
+		fmt.Fprintf(w, "started %s", when(started, time.DateTime))
+		if finished := st.Int("finished_at"); finished > 0 {
+			fmt.Fprintf(w, ", finished %s", when(finished, time.DateTime))
 		}
 		fmt.Fprintln(w)
 	}
 }
 
-// printLines prints the posts in st.lines (from index from of the run)
-// and, with errors, the errors after them.
-func (st *hiddenStatus) printLines(w io.Writer, from int, errors bool) {
-	posts := min(len(st.lines), max(st.listed-from, 0))
-	for _, l := range st.lines[:posts] {
-		fmt.Fprintln(w, toTerm(l))
+// printLines prints the posts and, with errors, the errors after them.
+func (st *hiddenStatus) printLines(w io.Writer, errors bool) {
+	for _, p := range st.posts {
+		fmt.Fprintln(w, toTerm(fmt.Sprintf("%d\t%s\t%s\t%s\t%s", p.ID, clean(p.Community), clean(p.File), orDash(clean(p.Hider)), clean(p.Name))))
 	}
 	if errors {
-		for _, l := range st.lines[posts:] {
-			fmt.Fprintln(w, "error: "+toTerm(l))
+		for _, l := range st.Texts("problem") {
+			fmt.Fprintln(w, "error: "+toTerm(clean(l)))
 		}
 	}
 }
 
+// hiddenStatusFrom has the posts found from index from of the run.
 func hiddenStatusFrom(from int) (*hiddenStatus, error) {
-	resp, payload, err := sendCmd(fmt.Sprintf("BBS_CONVERT_HIDDEN_POSTS status %d\n", from), nil)
-	if err != nil {
-		return nil, err
-	}
-	return parseHiddenStatus(resp, payload)
+	posts, m, err := client.List[protocol.HiddenPost](nest(), "post_id", protocol.CmdBBSConvertHiddenPosts, "do", "status", "from", from)
+	return &hiddenStatus{m, posts}, err
 }
 
 func convertHidden(args []string) int {
@@ -113,16 +91,8 @@ func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
 	}
 	switch sub {
 	case "start":
-		d := "0"
-		if *dry {
-			d = "1"
-		}
-		resp, _, err := sendCmd("BBS_CONVERT_HIDDEN_POSTS start "+d+"\n", nil)
-		if err != nil {
+		if _, err := ask(protocol.CmdBBSConvertHiddenPosts, "do", "start", "dry", *dry); err != nil {
 			return fail("convert-hidden: %v", err)
-		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("convert-hidden: %s", resp)
 		}
 		if !*dry && !*wait {
 			fmt.Fprintln(stdout, "started; see nest.ctl convert-hidden status")
@@ -130,14 +100,11 @@ func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
 		}
 		return waitConvertHidden(stdout, poll, *dry || *list)
 	case "stop":
-		resp, _, err := sendCmd("BBS_CONVERT_HIDDEN_POSTS stop\n", nil)
+		m, err := ask(protocol.CmdBBSConvertHiddenPosts, "do", "stop")
 		if err != nil {
 			return fail("convert-hidden: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("convert-hidden: %s", resp)
-		}
-		fmt.Fprintln(stdout, strings.TrimSpace(strings.TrimPrefix(resp, "OK")))
+		fmt.Fprintln(stdout, orDash(m.Text("state")))
 	case "status":
 		if *wait {
 			return waitConvertHidden(stdout, poll, *list)
@@ -148,7 +115,7 @@ func runConvertHidden(args []string, stdout io.Writer, poll time.Duration) int {
 		}
 		st.print(stdout)
 		if *list {
-			st.printLines(stdout, 0, true)
+			st.printLines(stdout, true)
 		}
 	default:
 		fset.Usage()
@@ -166,14 +133,15 @@ func waitConvertHidden(stdout io.Writer, poll time.Duration, list bool) int {
 		if err != nil {
 			return fail("convert-hidden: %v", err)
 		}
-		running := st.state == "running" || st.state == "stopping"
+		state := st.Text("state")
+		running := state == "running" || state == "stopping"
 		if list {
-			st.printLines(stdout, printed, !running)
-			printed = st.listed
+			st.printLines(stdout, !running)
+			printed += len(st.posts)
 		}
 		if !running {
 			st.print(stdout)
-			if st.state == "failed" {
+			if state == "failed" {
 				return 1
 			}
 			return 0

@@ -1,35 +1,26 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package lemmy serves nest.svc in the shapes of Lemmy's API (v3): the
-// request and response types of its endpoints (GetPosts, GetPost,
-// GetComments, GetComment), and the views (PostView,
-// CommentView) they return, built from nest.svc's storage.
+// Package lemmy is what nest.svc answers readers with: the endpoints of
+// Lemmy's API (v3) that list posts and comments, on nest.svc's storage. It
+// gives protocol.PostView and the like, from which a gateway makes Lemmy's
+// views; errors are Lemmy's names (such as couldnt_find_post).
 //
-// nest.svc speaks it over its socket as
-//
-//	API <method> <json_bytes>\n<request json>
-//
-// replying "OK <json_bytes>\n<response json>", or "ERR <error>" where error
-// is a Lemmy error name (such as couldnt_find_post). An HTTP gateway for
-// Lemmy clients maps /api/v3/post/list to API GetPosts, and so on.
-//
-// There is no user (no auth) yet, so it only serves what every visitor of
-// the BBS may read: communities that are hidden (BRD_HIDE) or need a
-// permission to read are treated as not existing, and so are their posts
-// and comments; unless the request says bbs_all, for a gateway that checks
-// BoF's rules for its user itself. Lemmy fields about the user (my_vote, saved, read, ...)
-// have their default values.
+// It does not know who asks, so it only serves what every visitor of the BBS
+// may read: communities that are hidden (BRD_HIDE) or need a permission to
+// read are treated as not existing, and so are their posts and comments;
+// unless the request says bbs_all, for a gateway that checks BoF's rules for
+// its user itself.
 package lemmy
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
-	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
@@ -39,16 +30,15 @@ type Error string
 func (e Error) Error() string { return string(e) }
 
 const (
-	ErrNotFound          Error = "not_found"
 	ErrCouldntFindPost   Error = "couldnt_find_post"
 	ErrCouldntFindCommun Error = "couldnt_find_community"
 	ErrCouldntFindCommen Error = "couldnt_find_comment"
 	ErrInvalidSort       Error = "invalid_default_post_listing_type"
 	ErrBadRequest        Error = "invalid_body_field"
-	ErrUnknownMethod     Error = "unknown_method"
+	ErrLocked            Error = "locked" // or archived
 )
 
-// Lemmy limits listings to 50 items; PTT comment floors come in thousands.
+// Lemmy limits listings to 50 items; BBS comments come in thousands.
 const (
 	maxPostLimit    = 50
 	maxCommentLimit = 1000
@@ -57,259 +47,14 @@ const (
 // Service serves the API from a storage.
 type Service struct {
 	Storage storage.Storage
-	// SiteURL (e.g. https://www.ptt.cc) makes the ActivityPub IDs (ap_id,
-	// actor_id) of what is served; empty leaves them empty.
-	SiteURL string
 }
 
-// Handle runs one API method on a JSON request and returns the JSON
-// response.
-func (s *Service) Handle(method string, req []byte) ([]byte, error) {
-	var resp any
-	var err error
-	switch method {
-	case "GetPosts":
-		var r GetPosts
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetPosts(r)
-		}
-	case "GetPost":
-		var r GetPost
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetPost(r)
-		}
-	case "GetComments":
-		var r GetComments
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetComments(r)
-		}
-	case "GetComment":
-		var r GetComment
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetComment(r)
-		}
-	case "GetPersonCounts":
-		var r GetPersonCounts
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetPersonCounts(r)
-		}
-	case "CreateCommentLike":
-		var r CreateCommentLike
-		if err = decode(req, &r); err == nil {
-			resp, err = s.CreateCommentLike(r)
-		}
-	case "FollowCommunity":
-		var r FollowCommunity
-		if err = decode(req, &r); err == nil {
-			resp, err = s.FollowCommunity(r)
-		}
-	case "GetFollowedCommunities":
-		var r GetFollowedCommunities
-		if err = decode(req, &r); err == nil {
-			resp, err = s.GetFollowedCommunities(r)
-		}
-	case "BBSGetPosts":
-		var r BBSGetPosts
-		if err = decode(req, &r); err == nil {
-			resp, err = s.BBSGetPosts(r)
-		}
-	case "BBSGetCommunityIDs":
-		resp = s.BBSGetCommunityIDs()
-	case "BBSGetReportCounts":
-		resp, err = s.BBSGetReportCounts()
-	case "BBSGetPostAuthor":
-		var r GetPost
-		if err = decode(req, &r); err == nil {
-			resp, err = s.BBSGetPostAuthor(r)
-		}
-	case "BBSGetCommentAuthor":
-		var r GetComment
-		if err = decode(req, &r); err == nil {
-			resp, err = s.BBSGetCommentAuthor(r)
-		}
-	default:
-		return nil, ErrUnknownMethod
+// updated is t, or 0 if it is not after published.
+func updated(t, published int64) int64 {
+	if t == published {
+		return 0
 	}
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(resp)
-}
-
-func decode(req []byte, v any) error {
-	if len(req) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(req, v); err != nil {
-		return ErrBadRequest
-	}
-	return nil
-}
-
-// Timestamp formats a Unix time as Lemmy does.
-func Timestamp(t int64) string {
-	return time.Unix(t, 0).UTC().Format("2006-01-02T15:04:05.000000Z")
-}
-
-func optTimestamp(t, published int64) *string {
-	if t == 0 || t == published {
-		return nil
-	}
-	s := Timestamp(t)
-	return &s
-}
-
-// ---------------------------------------------------------------------------
-// Views
-// ---------------------------------------------------------------------------
-
-// Person is Lemmy's Person.
-type Person struct {
-	ID          int64   `json:"id"`
-	Name        string  `json:"name"`
-	DisplayName *string `json:"display_name,omitempty"`
-	Banned      bool    `json:"banned"`
-	Published   string  `json:"published"`
-	Updated     *string `json:"updated,omitempty"`
-	ActorID     string  `json:"actor_id"`
-	Local       bool    `json:"local"`
-	Deleted     bool    `json:"deleted"`
-	BotAccount   bool    `json:"bot_account"`
-	InstanceID   int     `json:"instance_id"`
-	BBSAnonymous bool    `json:"bbs_anonymous,omitempty"`
-}
-
-// Community is Lemmy's Community.
-type Community struct {
-	ID                      int64   `json:"id"`
-	Name                    string  `json:"name"`
-	Title                   string  `json:"title"`
-	Description             *string `json:"description,omitempty"`
-	Removed                 bool    `json:"removed"`
-	Published               string  `json:"published"`
-	Updated                 *string `json:"updated,omitempty"`
-	Deleted                 bool    `json:"deleted"`
-	NSFW                    bool    `json:"nsfw"`
-	ActorID                 string  `json:"actor_id"`
-	Local                   bool    `json:"local"`
-	Hidden                  bool    `json:"hidden"`
-	PostingRestrictedToMods bool    `json:"posting_restricted_to_mods"`
-	InstanceID              int     `json:"instance_id"`
-	Visibility              string  `json:"visibility"`
-}
-
-// Post is Lemmy's Post.
-type Post struct {
-	ID                int64   `json:"id"`
-	Name              string  `json:"name"`
-	Body              *string `json:"body,omitempty"`
-	CreatorID         int64   `json:"creator_id"`
-	CommunityID       int64   `json:"community_id"`
-	Removed           bool    `json:"removed"`
-	Locked            bool    `json:"locked"`
-	Published         string  `json:"published"`
-	Updated           *string `json:"updated,omitempty"`
-	Deleted           bool    `json:"deleted"`
-	NSFW              bool    `json:"nsfw"`
-	APID              string  `json:"ap_id"`
-	Local             bool    `json:"local"`
-	LanguageID        int     `json:"language_id"`
-	FeaturedCommunity bool    `json:"featured_community"`
-	FeaturedLocal     bool    `json:"featured_local"`
-
-	// PTT extensions (ignored by Lemmy clients).
-	BBSPostFile string `json:"bbs_post_file,omitempty"` // M.<stamp>.A.<xxx>
-	BBSParentID int64  `json:"bbs_parent_id,omitempty"` // the post replied to
-	BBSMarked   bool   `json:"bbs_marked,omitempty"`    // FILE_MARKED
-	BBSSolved   bool   `json:"bbs_solved,omitempty"`    // FILE_SOLVED
-	BBSHidden   bool   `json:"bbs_hidden,omitempty"`    // FILE_HIDE
-	// BBSBodyFormat: "markdown" if body is Markdown (as Lemmy's always
-	// is); absent for BBS posts, whose body is the text the BBS shows.
-	BBSBodyFormat string `json:"bbs_body_format,omitempty"`
-}
-
-// PostAggregates is Lemmy's PostAggregates.
-type PostAggregates struct {
-	PostID            int64  `json:"post_id"`
-	Comments          int    `json:"comments"`
-	Score             int    `json:"score"`
-	Upvotes           int    `json:"upvotes"`
-	Downvotes         int    `json:"downvotes"`
-	Published         string `json:"published"`
-	NewestCommentTime string `json:"newest_comment_time"`
-}
-
-// PostView is Lemmy's PostView.
-type PostView struct {
-	Post                       Post           `json:"post"`
-	Creator                    Person         `json:"creator"`
-	Community                  Community      `json:"community"`
-	CreatorBannedFromCommunity bool           `json:"creator_banned_from_community"`
-	Counts                     PostAggregates `json:"counts"`
-	Subscribed                 string         `json:"subscribed"`
-	Saved                      bool           `json:"saved"`
-	Read                       bool           `json:"read"`
-	CreatorBlocked             bool           `json:"creator_blocked"`
-	MyVote                     *int           `json:"my_vote,omitempty"`
-	UnreadComments             int            `json:"unread_comments"`
-}
-
-// Comment is Lemmy's Comment. Its ID is post_id << 16 | floor (see
-// model.MakeCommentID): beyond int32, unlike Lemmy's, but exact in
-// JavaScript.
-type Comment struct {
-	ID            int64   `json:"id"`
-	CreatorID     int64   `json:"creator_id"`
-	PostID        int64   `json:"post_id"`
-	Content       string  `json:"content"`
-	Removed       bool    `json:"removed"`
-	Published     string  `json:"published"`
-	Updated       *string `json:"updated,omitempty"`
-	Deleted       bool    `json:"deleted"`
-	APID          string  `json:"ap_id"`
-	Local         bool    `json:"local"`
-	Path          string  `json:"path"`
-	Distinguished bool    `json:"distinguished"`
-	LanguageID    int     `json:"language_id"`
-
-	// PTT extensions (ignored by Lemmy clients).
-	BBSFloor int    `json:"bbs_floor"` // the floor shown by mbbsd
-	BBSType  string `json:"bbs_type"`  // push, boo, arrow or old
-}
-
-// CommentAggregates is Lemmy's CommentAggregates.
-type CommentAggregates struct {
-	CommentID  int64  `json:"comment_id"`
-	Score      int    `json:"score"`
-	Upvotes    int    `json:"upvotes"`
-	Downvotes  int    `json:"downvotes"`
-	Published  string `json:"published"`
-	ChildCount int    `json:"child_count"`
-}
-
-// CommentView is Lemmy's CommentView.
-type CommentView struct {
-	Comment                    Comment           `json:"comment"`
-	Creator                    Person            `json:"creator"`
-	Post                       Post              `json:"post"`
-	Community                  Community         `json:"community"`
-	Counts                     CommentAggregates `json:"counts"`
-	CreatorBannedFromCommunity bool              `json:"creator_banned_from_community"`
-	Subscribed                 string            `json:"subscribed"`
-	Saved                      bool              `json:"saved"`
-	CreatorBlocked             bool              `json:"creator_blocked"`
-	MyVote                     *int              `json:"my_vote,omitempty"`
-}
-
-// ---------------------------------------------------------------------------
-// Building views
-// ---------------------------------------------------------------------------
-
-func (s *Service) url(kind string, id int64) string {
-	if s.SiteURL == "" {
-		return ""
-	}
-	return fmt.Sprintf("%s/%s/%d", s.SiteURL, kind, id)
+	return t
 }
 
 // community returns the community id if it may be served: to anyone,
@@ -324,32 +69,10 @@ func (s *Service) community(id int64, all bool) (model.Community, bool) {
 	return c, true
 }
 
-func (s *Service) communityView(c model.Community) Community {
-	v := Community{
-		ID:         c.ID,
-		Name:       c.Name,
-		Title:      fhdr.Visible(c.Title),
-		Removed:    c.Removed,
-		Published:  Timestamp(c.Published),
-		Updated:    optTimestamp(c.Updated, c.Published),
-		Deleted:    c.Deleted,
-		NSFW:       c.NSFW,
-		ActorID:    s.url("c", c.ID),
-		Local:      true,
-		Hidden:     c.Hidden,
-		InstanceID: 1,
-		Visibility: "Public",
-	}
-	if c.Description != "" {
-		v.Description = &c.Description
-	}
-	return v
-}
-
-// person returns the person shown as the creator of a post or comment.
-// On anonymous boards (and for anonymous posts) only the shown name is
-// known: the PersonID behind it must not be revealed.
-func (s *Service) person(key model.PersonID, name string, anonymous bool) Person {
+// creator is who is shown as the creator of a post or a comment. On anonymous
+// boards only the shown name is known: the person behind it must not be
+// revealed.
+func (s *Service) creator(key model.PersonID, name string, anonymous bool) protocol.Creator {
 	reg := s.Storage.Communities()
 	var p model.Person
 	var err error
@@ -359,118 +82,48 @@ func (s *Service) person(key model.PersonID, name string, anonymous bool) Person
 		p, err = reg.Person(key, name)
 	}
 	if err != nil {
-		return Person{Name: name, Local: true, InstanceID: 1, Published: Timestamp(0)}
+		return protocol.Creator{Creator: name}
 	}
-	v := Person{
-		ID:         p.ID,
-		Name:       p.Name,
-		Published:  Timestamp(p.Published),
-		Updated:    optTimestamp(p.Updated, p.Published),
-		ActorID:    s.url("u", p.ID),
-		Local:        p.User != 0 || p.Deleted || p.Anonymous,
-		Deleted:      p.Deleted,
-		InstanceID:   1,
-		BBSAnonymous: anonymous || p.Anonymous,
+	return protocol.Creator{CreatorID: p.ID, Creator: p.Name, DisplayName: p.DisplayName, Anonymous: anonymous || p.Anonymous}
+}
+
+func (s *Service) postView(p *model.Post, c model.Community, withBody bool) protocol.PostView {
+	v := protocol.PostView{
+		ID: int64(p.ID), File: p.PostFile, CommunityID: c.ID, Community: c.Name,
+		Creator: s.creator(p.CreatorID, p.CreatorName, c.Anonymous),
+		Name:    svctext.Visible(p.Title), ParentID: int64(p.ParentID),
+		PublishedAt: p.CreatedAt, UpdatedAt: updated(p.Modified, p.CreatedAt), NewestCommentAt: p.LastCommentAt,
+		Removed: p.Removed, Deleted: p.Deleted, Hidden: p.Hidden, Locked: p.Locked() || p.Archived(),
+		FeaturedCommunity: p.Filemode&flags.PostFeatured != 0,
+		Marked:            p.Filemode&flags.PostBBSMarked != 0,
+		Solved:            p.Filemode&flags.PostSolved != 0,
+		Upvotes:           p.Upvotes, Downvotes: p.Downvotes, Comments: p.NumComments,
 	}
-	if p.DisplayName != "" {
-		v.DisplayName = &p.DisplayName
+	if p.Archived() {
+		v.ArchivedAt = p.ArchivedAt
+	}
+	if p.BodyFormat != model.BodyFormatBBS {
+		v.BodyFormat = p.BodyFormat.Name()
+	}
+	if withBody && !p.Hidden && !p.DeletedOrRemoved() {
+		body := svctext.Visible(p.Content)
+		v.Body = &body
+		v.RenderHeaders, v.HeaderNickname = p.RenderHeaders, svctext.Visible(p.HeaderNickname)
 	}
 	return v
 }
 
-func (s *Service) postView(p *model.Post, c model.Community, withBody bool) PostView {
-	anonymous := c.Anonymous
-	creator := s.person(p.CreatorID, p.CreatorName, anonymous)
-	post := Post{
-		ID:                int64(p.ID),
-		Name:              fhdr.Visible(p.Title),
-		CreatorID:         creator.ID,
-		CommunityID:       c.ID,
-		Removed:           p.Removed || p.Hidden, // BBS: hidden (PTT's lock)
-		Locked:            p.Locked(),
-		Published:         Timestamp(p.CreatedAt),
-		Updated:           optTimestamp(p.Modified, p.CreatedAt),
-		Deleted:           p.Deleted,
-		NSFW:              c.NSFW,
-		APID:              s.url("post", int64(p.ID)),
-		Local:             true,
-		FeaturedCommunity: p.Filemode&model.FileBottom != 0,
-		BBSPostFile:       p.PostFile,
-		BBSParentID:       int64(p.ParentID),
-		BBSMarked:         p.Filemode&model.FileMarked != 0,
-		BBSSolved:         p.Filemode&model.FileSolved != 0,
-		BBSHidden:         p.Hidden,
+func (s *Service) commentView(cm *model.Comment, c model.Community, votes model.CommentVoteCounts) protocol.CommentView {
+	v := protocol.CommentView{
+		ID: int64(cm.ID), Floor: cm.Sequence, Creator: s.creator(cm.CreatorID, cm.CreatorName, c.Anonymous),
+		Type: int(cm.LegacyType), PublishedAt: cm.CreatedAt, UpdatedAt: updated(cm.ModifiedAt, cm.CreatedAt),
+		Removed: cm.Removed, Deleted: cm.Deleted,
+		Upvotes: votes.Upvotes, Downvotes: votes.Downvotes, MyVote: votes.MyVote,
 	}
-	if p.BodyFormat != model.BodyFormatBBS {
-		post.BBSBodyFormat = p.BodyFormat.Name()
+	if !cm.DeletedOrRemoved() {
+		v.Content = svctext.Visible(cm.Content)
 	}
-	// The content of hidden, deleted and removed posts is not shown.
-	if withBody && !p.Hidden && !p.DeletedOrRemoved() {
-		body := fhdr.Visible(p.Content)
-		post.Body = &body
-	}
-	return PostView{
-		Post:      post,
-		Creator:   creator,
-		Community: s.communityView(c),
-		Counts: PostAggregates{
-			PostID:    int64(p.ID),
-			Comments:  p.NumComments,
-			Score:     p.NetScore(),
-			Upvotes:   p.Upvotes,
-			Downvotes: p.Downvotes,
-			Published: Timestamp(p.CreatedAt),
-			// nest.svc does not keep the time of the newest comment yet.
-			NewestCommentTime: Timestamp(max(p.LastCommentAt, p.Modified, p.CreatedAt)),
-		},
-		Subscribed: "NotSubscribed",
-	}
-}
-
-var bbsTypes = map[uint8]string{
-	model.LegacyTypeOldRecommend: "old",
-	model.LegacyTypePush:         "push",
-	model.LegacyTypeBoo:          "boo",
-	model.LegacyTypeArrow:        "arrow",
-}
-
-func (s *Service) commentView(cm *model.Comment, pv PostView, c model.Community, votes model.CommentVoteCounts) CommentView {
-	creator := s.person(cm.CreatorID, cm.CreatorName, c.Anonymous)
-	content := fhdr.Visible(cm.Content)
-	if cm.DeletedOrRemoved() {
-		content = ""
-	}
-	published := Timestamp(cm.CreatedAt)
-	return CommentView{
-		Comment: Comment{
-			ID:        int64(cm.ID),
-			CreatorID: creator.ID,
-			PostID:    int64(cm.PostID),
-			Content:   content,
-			Removed:   cm.Removed,
-			Published: published,
-			Updated:   optTimestamp(cm.ModifiedAt, cm.CreatedAt),
-			Deleted:   cm.Deleted,
-			APID:      s.url("comment", int64(cm.ID)),
-			Local:     true,
-			// PTT comments are flat: every comment is a top-level one.
-			Path:     fmt.Sprintf("0.%d", cm.ID),
-			BBSFloor: int(cm.Sequence),
-			BBSType:  bbsTypes[cm.LegacyType],
-		},
-		Creator:   creator,
-		Post:      pv.Post,
-		Community: pv.Community,
-		Counts: CommentAggregates{
-			CommentID: int64(cm.ID),
-			Score:     votes.Upvotes - votes.Downvotes,
-			Upvotes:   votes.Upvotes,
-			Downvotes: votes.Downvotes,
-			Published: published,
-		},
-		Subscribed: "NotSubscribed",
-		MyVote:     votes.MyVote,
-	}
+	return v
 }
 
 // post returns the post id with its community, if it may be served.
@@ -487,32 +140,6 @@ func (s *Service) post(id int64, all bool) (*model.Post, model.Community, error)
 		return nil, model.Community{}, ErrCouldntFindPost
 	}
 	return p, c, nil
-}
-
-// ---------------------------------------------------------------------------
-// Methods
-// ---------------------------------------------------------------------------
-
-// GetPosts is Lemmy's GetPosts (GET /api/v3/post/list).
-type GetPosts struct {
-	Sort        string `json:"sort,omitempty"` // New (default), Old, TopAll, MostComments
-	Page        int    `json:"page,omitempty"` // from 1
-	Limit       int    `json:"limit,omitempty"`
-	CommunityID int64  `json:"community_id,omitempty"`
-	CommunityName string `json:"community_name,omitempty"`
-	CreatorName   string `json:"creator_name,omitempty"`
-	// BBS: the caller has checked who may read (see community()); without
-	// a community, bbs_community_names limits the listing to those.
-	BBSAll            bool     `json:"bbs_all,omitempty"`
-	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
-	BBSWindow         string   `json:"bbs_window,omitempty"` // "day" or "week"
-	BBSSince          int64    `json:"bbs_since,omitempty"`
-	BBSNewIDOnly      bool     `json:"bbs_new_id_only,omitempty"`
-}
-
-// GetPostsResponse is Lemmy's GetPostsResponse.
-type GetPostsResponse struct {
-	Posts []PostView `json:"posts"`
 }
 
 // Lemmy sorts that need what nest.svc does not keep yet (the time of the
@@ -556,89 +183,7 @@ func pageOffset(page, limit, maxLimit int) (int, int) {
 	return max(page-1, 0) * limit, limit
 }
 
-// BBSPostAuthor exposes the real author behind a post (including anonymous
-// ones) for site sysops and account admins.
-type BBSPostAuthor struct {
-	PostID      uint64 `json:"post_id"`
-	Community   string `json:"community"`
-	CreatorID   int64  `json:"creator_id"`
-	CreatorName string `json:"creator_name"`
-	ShownName   string `json:"shown_name"`
-	Anonymous   bool   `json:"anonymous"`
-}
-
-func (s *Service) BBSGetPostAuthor(r GetPost) (*BBSPostAuthor, error) {
-	if r.ID <= 0 {
-		return nil, ErrBadRequest
-	}
-	p, err := s.Storage.GetPost(uint64(r.ID))
-	if err != nil || p == nil {
-		return nil, ErrCouldntFindPost
-	}
-	reg := s.Storage.Communities()
-	anon := false
-	if c, ok := reg.Get(p.CommunityID); ok && c.Anonymous {
-		anon = true
-	}
-	out := &BBSPostAuthor{
-		PostID:      p.ID,
-		Community:   p.Community,
-		CreatorName: p.CreatorName,
-		ShownName:   p.CreatorName,
-		Anonymous:   anon,
-	}
-	if p.CreatorID != 0 {
-		if person, err := reg.Person(p.CreatorID, ""); err == nil {
-			out.CreatorID = person.ID
-			out.CreatorName = person.Name
-		}
-	}
-	return out, nil
-}
-
-// BBSCommentAuthor exposes the real author behind a comment (including
-// anonymous ones) for site sysops and account admins.
-type BBSCommentAuthor struct {
-	CommentID   uint64 `json:"comment_id"`
-	PostID      uint64 `json:"post_id"`
-	Community   string `json:"community"`
-	CreatorID   int64  `json:"creator_id"`
-	CreatorName string `json:"creator_name"`
-	ShownName   string `json:"shown_name"`
-	Anonymous   bool   `json:"anonymous"`
-}
-
-func (s *Service) BBSGetCommentAuthor(r GetComment) (*BBSCommentAuthor, error) {
-	if r.ID <= 0 {
-		return nil, ErrBadRequest
-	}
-	cm, err := s.Storage.GetComment(uint64(r.ID))
-	if err != nil || cm == nil {
-		return nil, ErrCouldntFindCommen
-	}
-	reg := s.Storage.Communities()
-	out := &BBSCommentAuthor{
-		CommentID:   cm.ID,
-		PostID:      cm.PostID,
-		CreatorName: cm.CreatorName,
-		ShownName:   cm.CreatorName,
-	}
-	if p, err := s.Storage.GetPost(cm.PostID); err == nil && p != nil {
-		out.Community = p.Community
-		if c, ok := reg.Get(p.CommunityID); ok && c.Anonymous {
-			out.Anonymous = true
-		}
-	}
-	if cm.CreatorID != 0 {
-		if person, err := reg.Person(cm.CreatorID, ""); err == nil {
-			out.CreatorID = person.ID
-			out.CreatorName = person.Name
-		}
-	}
-	return out, nil
-}
-
-func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
+func (s *Service) GetPosts(r protocol.GetPosts) ([]protocol.PostView, error) {
 	sortType, ok := postSorts[r.Sort]
 	if !ok {
 		return nil, ErrInvalidSort
@@ -653,14 +198,15 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 		}
 		q.Since = time.Now().Add(-w).Unix()
 	}
-	if w, ok := bbsWindows[r.BBSWindow]; ok {
+	if w, ok := bbsWindows[r.Window]; ok {
 		q.Since = time.Now().Add(-w).Unix()
 	}
-	if r.BBSSince > q.Since {
-		q.Since = r.BBSSince
+	if r.Since > q.Since {
+		q.Since = r.Since
 	}
 	q.CreatorName = r.CreatorName
-	q.NewIDOnly = r.BBSNewIDOnly
+	q.Archived = r.CreatorName != ""
+	q.NewIDOnly = r.NewIDOnly
 	skipAnon := r.CreatorName != ""
 	q.ExcludeAnonymous = skipAnon
 
@@ -674,18 +220,21 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 				return nil, ErrCouldntFindCommun
 			}
 		}
-		c, ok := s.community(id, r.BBSAll)
+		c, ok := s.community(id, r.All)
 		if !ok {
 			return nil, ErrCouldntFindCommun
 		}
 		if skipAnon && c.Anonymous {
-			return &GetPostsResponse{Posts: []PostView{}}, nil
+			return nil, nil
 		}
 		communities[id] = c
 		q.CommunityIDs = []int64{id}
 		q.FeaturedFirst = r.CreatorName == ""
-	case r.BBSAll && len(r.BBSCommunityNames) > 0:
-		for _, name := range r.BBSCommunityNames {
+		if r.ArchiveYear > 0 {
+			q.FeaturedFirst, q.ArchiveYear = false, r.ArchiveYear
+		}
+	case r.All && len(r.CommunityNames) > 0:
+		for _, name := range r.CommunityNames {
 			if id, ok := reg.Lookup(name); ok {
 				if c, ok := s.community(id, true); ok && (!skipAnon || !c.Anonymous) {
 					communities[c.ID] = c
@@ -694,7 +243,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 			}
 		}
 		if len(q.CommunityIDs) == 0 {
-			return &GetPostsResponse{Posts: []PostView{}}, nil
+			return nil, nil
 		}
 	default:
 		// Every community that may be served.
@@ -705,7 +254,7 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 			}
 		}
 		if len(q.CommunityIDs) == 0 {
-			return &GetPostsResponse{Posts: []PostView{}}, nil
+			return nil, nil
 		}
 	}
 
@@ -713,95 +262,50 @@ func (s *Service) GetPosts(r GetPosts) (*GetPostsResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp := &GetPostsResponse{Posts: make([]PostView, 0, len(posts))}
+	out := make([]protocol.PostView, 0, len(posts))
 	for _, p := range posts {
-		resp.Posts = append(resp.Posts, s.postView(p, communities[p.CommunityID], false))
+		out = append(out, s.postView(p, communities[p.CommunityID], false))
 	}
-	return resp, nil
+	return out, nil
 }
 
-// BBSGetPosts fetches posts with their bodies by ID (at most maxPostLimit),
-// skipping missing ones and, without bbs_all, hidden communities.
-type BBSGetPosts struct {
-	IDs    []int64 `json:"ids"`
-	BBSAll bool    `json:"bbs_all,omitempty"` // as in GetPosts
-}
-
-func (s *Service) BBSGetPosts(r BBSGetPosts) (*GetPostsResponse, error) {
-	n := min(len(r.IDs), maxPostLimit)
-	resp := &GetPostsResponse{Posts: make([]PostView, 0, n)}
-	for _, id := range r.IDs[:n] {
-		if id <= 0 {
-			continue
+// BBSGetPosts gives posts with their bodies by ID (at most maxPostLimit),
+// without those it may not serve.
+func (s *Service) BBSGetPosts(ids []int64, all bool) []protocol.PostView {
+	var out []protocol.PostView
+	for _, id := range ids[:min(len(ids), maxPostLimit)] {
+		if p, c, err := s.post(id, all); err == nil {
+			out = append(out, s.postView(p, c, true))
 		}
-		p, c, err := s.post(id, r.BBSAll)
-		if err != nil {
-			continue
-		}
-		resp.Posts = append(resp.Posts, s.postView(p, c, true))
 	}
-	return resp, nil
+	return out
 }
 
-// GetPost is Lemmy's GetPost (GET /api/v3/post).
-type GetPost struct {
-	ID        int64 `json:"id,omitempty"`
-	CommentID int64 `json:"comment_id,omitempty"`
-	BBSAll    bool  `json:"bbs_all,omitempty"` // as in GetPosts
-}
-
-// GetPostResponse is Lemmy's GetPostResponse (without community_view and
-// moderators yet).
-type GetPostResponse struct {
-	PostView   PostView   `json:"post_view"`
-	CrossPosts []PostView `json:"cross_posts"`
-}
-
-func (s *Service) GetPost(r GetPost) (*GetPostResponse, error) {
+func (s *Service) GetPost(r protocol.GetPost) (protocol.PostView, error) {
 	id := r.ID
 	if id == 0 && r.CommentID != 0 {
 		cm, err := s.Storage.GetComment(uint64(r.CommentID))
 		if err != nil {
-			return nil, ErrCouldntFindPost
+			return protocol.PostView{}, ErrCouldntFindPost
 		}
 		id = int64(cm.PostID)
 	}
-	p, c, err := s.post(id, r.BBSAll)
+	p, c, err := s.post(id, r.All)
 	if err != nil {
-		return nil, err
+		return protocol.PostView{}, err
 	}
-	return &GetPostResponse{PostView: s.postView(p, c, true), CrossPosts: []PostView{}}, nil
+	return s.postView(p, c, true), nil
 }
 
-// GetComments is Lemmy's GetComments (GET /api/v3/comment/list). PTT
-// comments are listed by floor (Old, the default) or newest first (New),
-// or across posts by creator_name (New, the default, or Old).
-type GetComments struct {
-	PostID            int64    `json:"post_id,omitempty"`
-	CommunityID       int64    `json:"community_id,omitempty"`
-	CommunityName     string   `json:"community_name,omitempty"`
-	CreatorName       string   `json:"creator_name,omitempty"`
-	Sort              string   `json:"sort,omitempty"`
-	Page              int      `json:"page,omitempty"`
-	Limit             int      `json:"limit,omitempty"`
-	BBSAll            bool     `json:"bbs_all,omitempty"` // as in GetPosts
-	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
-	BBSSince          int64    `json:"bbs_since,omitempty"`
-	ViewerPersonID    int64    `json:"viewer_person_id,omitempty"`
-}
-
-// GetCommentsResponse is Lemmy's GetCommentsResponse.
-type GetCommentsResponse struct {
-	Comments []CommentView `json:"comments"`
-}
-
-func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
+// GetComments gives comments, and if they are of a person (not of a post),
+// their posts, once each.
+func (s *Service) GetComments(r protocol.GetComments) ([]protocol.CommentView, []protocol.PostView, error) {
 	if r.PostID == 0 {
 		return s.getPersonComments(r)
 	}
-	p, c, err := s.post(r.PostID, r.BBSAll)
+	p, c, err := s.post(r.PostID, r.All)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxCommentLimit)
 	var comments []*model.Comment
@@ -812,7 +316,7 @@ func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
 		// Floors offset+1.. counted from the last one.
 		total, cerr := s.Storage.GetCommentCount(p.ID)
 		if cerr != nil {
-			return nil, cerr
+			return nil, nil, cerr
 		}
 		last := total - offset
 		first := max(last-limit+1, 1)
@@ -823,27 +327,26 @@ func (s *Service) GetComments(r GetComments) (*GetCommentsResponse, error) {
 			comments[i], comments[j] = comments[j], comments[i]
 		}
 	default:
-		return nil, ErrInvalidSort
+		return nil, nil, ErrInvalidSort
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	pv := s.postView(p, c, false)
 	cids := make([]uint64, len(comments))
 	for i, cm := range comments {
 		cids[i] = cm.ID
 	}
-	votesMap, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
-	resp := &GetCommentsResponse{Comments: make([]CommentView, 0, len(comments))}
+	votes, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
+	out := make([]protocol.CommentView, 0, len(comments))
 	for _, cm := range comments {
-		resp.Comments = append(resp.Comments, s.commentView(cm, pv, c, votesMap[cm.ID]))
+		out = append(out, s.commentView(cm, c, votes[cm.ID]))
 	}
-	return resp, nil
+	return out, nil, nil
 }
 
-func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error) {
+func (s *Service) getPersonComments(r protocol.GetComments) ([]protocol.CommentView, []protocol.PostView, error) {
 	if r.CreatorName == "" {
-		return &GetCommentsResponse{Comments: []CommentView{}}, nil
+		return nil, nil, nil
 	}
 	var sortType storage.PostSort
 	switch r.Sort {
@@ -852,7 +355,7 @@ func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error)
 	case "Old":
 		sortType = storage.SortOld
 	default:
-		return nil, ErrInvalidSort
+		return nil, nil, ErrInvalidSort
 	}
 	reg := s.Storage.Communities()
 	communities := map[int64]model.Community{}
@@ -863,20 +366,20 @@ func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error)
 		if id == 0 {
 			var ok bool
 			if id, ok = reg.Lookup(r.CommunityName); !ok {
-				return nil, ErrCouldntFindCommun
+				return nil, nil, ErrCouldntFindCommun
 			}
 		}
-		c, ok := s.community(id, r.BBSAll)
+		c, ok := s.community(id, r.All)
 		if !ok {
-			return nil, ErrCouldntFindCommun
+			return nil, nil, ErrCouldntFindCommun
 		}
 		if c.Anonymous {
-			return &GetCommentsResponse{Comments: []CommentView{}}, nil
+			return nil, nil, nil
 		}
 		communities[id] = c
 		commIDs = []int64{id}
-	case r.BBSAll && len(r.BBSCommunityNames) > 0:
-		for _, name := range r.BBSCommunityNames {
+	case r.All && len(r.CommunityNames) > 0:
+		for _, name := range r.CommunityNames {
 			if id, ok := reg.Lookup(name); ok {
 				if c, ok := s.community(id, true); ok && !c.Anonymous {
 					communities[c.ID] = c
@@ -893,123 +396,166 @@ func (s *Service) getPersonComments(r GetComments) (*GetCommentsResponse, error)
 		}
 	}
 	if len(commIDs) == 0 {
-		return &GetCommentsResponse{Comments: []CommentView{}}, nil
+		return nil, nil, nil
 	}
 	offset, limit := pageOffset(r.Page, r.Limit, maxPostLimit)
 	hits, err := s.Storage.SearchComments(storage.CommentSearch{
 		CommunityIDs: commIDs,
 		CreatorName:  r.CreatorName,
-		Since:        r.BBSSince,
+		Since:        r.Since,
 		Sort:         sortType,
 		Limit:        limit,
 		Offset:       offset,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	posts := map[uint64]*model.Post{}
-	var kept []*storage.CommentSearchHit
+	var kept []*model.Comment
 	var cids []uint64
+	var views []protocol.PostView
 	for _, h := range hits {
-		p, ok := posts[h.Comment.PostID]
-		if !ok {
+		p, seen := posts[h.Comment.PostID]
+		if !seen {
 			p, _ = s.Storage.GetPostMeta(h.Comment.PostID)
+			if p != nil && (p.Hidden || p.DeletedOrRemoved()) {
+				p = nil
+			}
+			if p != nil {
+				if c, ok := communities[p.CommunityID]; ok {
+					views = append(views, s.postView(p, c, false))
+				} else {
+					p = nil
+				}
+			}
 			posts[h.Comment.PostID] = p
 		}
-		if p == nil || p.Hidden || p.DeletedOrRemoved() {
-			continue
+		if p != nil {
+			kept = append(kept, h.Comment)
+			cids = append(cids, h.Comment.ID)
 		}
-		if _, ok := communities[p.CommunityID]; !ok {
-			continue
-		}
-		kept = append(kept, h)
-		cids = append(cids, h.Comment.ID)
 	}
-	votesMap, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
-	resp := &GetCommentsResponse{Comments: make([]CommentView, 0, len(kept))}
-	for _, h := range kept {
-		p := posts[h.Comment.PostID]
-		c := communities[p.CommunityID]
-		pv := s.postView(p, c, false)
-		resp.Comments = append(resp.Comments, s.commentView(h.Comment, pv, c, votesMap[h.Comment.ID]))
+	votes, _ := s.Storage.GetCommentVotes(cids, model.PersonID(r.ViewerPersonID))
+	out := make([]protocol.CommentView, 0, len(kept))
+	for _, cm := range kept {
+		out = append(out, s.commentView(cm, communities[posts[cm.PostID].CommunityID], votes[cm.ID]))
 	}
-	return resp, nil
+	return out, views, nil
 }
 
-// GetComment is Lemmy's GetComment (GET /api/v3/comment).
-type GetComment struct {
-	ID             int64 `json:"id"`
-	BBSAll         bool  `json:"bbs_all,omitempty"` // as in GetPosts
-	ViewerPersonID int64 `json:"viewer_person_id,omitempty"`
-}
-
-// CommentResponse is Lemmy's CommentResponse.
-type CommentResponse struct {
-	CommentView CommentView `json:"comment_view"`
-}
-
-func (s *Service) GetComment(r GetComment) (*CommentResponse, error) {
-	if r.ID <= 0 {
-		return nil, ErrCouldntFindCommen
+// comment is a comment with its community, if it may be served.
+func (s *Service) comment(id int64, all bool) (*model.Comment, model.Community, error) {
+	if id <= 0 {
+		return nil, model.Community{}, ErrCouldntFindCommen
 	}
-	cm, err := s.Storage.GetComment(uint64(r.ID))
+	cm, err := s.Storage.GetComment(uint64(id))
+	if err != nil && !errors.Is(err, storage.ErrCommentNotFound) {
+		return nil, model.Community{}, err
+	}
 	if err != nil {
-		if errors.Is(err, storage.ErrCommentNotFound) {
-			return nil, ErrCouldntFindCommen
-		}
-		return nil, err
+		return nil, model.Community{}, ErrCouldntFindCommen
 	}
-	p, c, err := s.post(int64(cm.PostID), r.BBSAll)
+	_, c, err := s.post(int64(cm.PostID), all)
 	if err != nil {
-		return nil, ErrCouldntFindCommen
+		return nil, model.Community{}, ErrCouldntFindCommen
 	}
-	votesMap, _ := s.Storage.GetCommentVotes([]uint64{cm.ID}, model.PersonID(r.ViewerPersonID))
-	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votesMap[cm.ID])}, nil
+	return cm, c, nil
 }
 
-// ReportCount is Lemmy's GetReportCountResponse of a community. BBS: the
-// reports against the rules of the site are apart, as moderators do not get
-// them.
-type ReportCount struct {
-	CommunityID           int64  `json:"community_id"`
-	BBSCommunityName      string `json:"bbs_community_name"`
-	PostReports           int    `json:"post_reports"`
-	CommentReports        int    `json:"comment_reports"`
-	BBSSitePostReports    int    `json:"bbs_site_post_reports,omitempty"`
-	BBSSiteCommentReports int    `json:"bbs_site_comment_reports,omitempty"`
-}
-
-type BBSReportCountsResponse struct {
-	Counts []ReportCount `json:"counts"`
-}
-
-// BBSCommunityIDsResponse has the IDs of the communities by their names.
-type BBSCommunityIDsResponse struct {
-	IDs map[string]int64 `json:"ids"`
-}
-
-// BBSGetCommunityIDs is for gateways, which list the boards of the BBS
-// themselves and need the IDs of all.
-func (s *Service) BBSGetCommunityIDs() *BBSCommunityIDsResponse {
-	list := s.Storage.Communities().List()
-	r := &BBSCommunityIDsResponse{IDs: make(map[string]int64, len(list))}
-	for _, c := range list {
-		if s.Storage.Communities().Active(c.ID) {
-			r.IDs[c.Name] = c.ID
-		}
+func (s *Service) GetComment(r protocol.GetComment) (protocol.CommentView, error) {
+	cm, c, err := s.comment(r.ID, r.All)
+	if err != nil {
+		return protocol.CommentView{}, err
 	}
-	return r
+	votes, _ := s.Storage.GetCommentVotes([]uint64{cm.ID}, model.PersonID(r.ViewerPersonID))
+	return s.commentView(cm, c, votes[cm.ID]), nil
 }
 
-// BBSGetReportCounts is Lemmy's GetReportCount for every community with
-// unresolved reports at once, for a gateway to share among its users
-// rather than ask for each moderator and board. The caller checks who may
-// see them.
-func (s *Service) BBSGetReportCounts() (*BBSReportCountsResponse, error) {
+func (s *Service) CreateCommentLike(r protocol.CreateCommentLike) (protocol.CommentView, error) {
+	if r.CommentID <= 0 || r.PersonID <= 0 || r.Score < -1 || r.Score > 1 {
+		return protocol.CommentView{}, ErrBadRequest
+	}
+	cm, c, err := s.comment(r.CommentID, r.All)
+	if err != nil {
+		return protocol.CommentView{}, err
+	}
+	if p, err := s.Storage.GetPostMeta(cm.PostID); err != nil {
+		return protocol.CommentView{}, err
+	} else if p.Archived() {
+		return protocol.CommentView{}, ErrLocked
+	}
+	up, down, err := s.Storage.VoteComment(cm.ID, model.PersonID(r.PersonID), model.VoteType(r.Score), time.Now().Unix())
+	if err != nil {
+		return protocol.CommentView{}, err
+	}
+	votes := model.CommentVoteCounts{Upvotes: up, Downvotes: down}
+	if r.Score != 0 {
+		votes.MyVote = &r.Score
+	}
+	return s.commentView(cm, c, votes), nil
+}
+
+// BBSGetPostAuthor gives the real author of a post, also of an anonymous one.
+func (s *Service) BBSGetPostAuthor(id int64) (protocol.Author, error) {
+	if id <= 0 {
+		return protocol.Author{}, ErrBadRequest
+	}
+	p, err := s.Storage.GetPost(uint64(id))
+	if err != nil || p == nil {
+		return protocol.Author{}, ErrCouldntFindPost
+	}
+	a := protocol.Author{PostID: id, ShownName: p.CreatorName}
+	s.author(&a, p, p.CreatorID)
+	return a, nil
+}
+
+// BBSGetCommentAuthor is BBSGetPostAuthor of a comment.
+func (s *Service) BBSGetCommentAuthor(id int64) (protocol.Author, error) {
+	if id <= 0 {
+		return protocol.Author{}, ErrBadRequest
+	}
+	cm, err := s.Storage.GetComment(uint64(id))
+	if err != nil || cm == nil {
+		return protocol.Author{}, ErrCouldntFindCommen
+	}
+	a := protocol.Author{CommentID: id, PostID: int64(cm.PostID), ShownName: cm.CreatorName}
+	p, _ := s.Storage.GetPost(cm.PostID)
+	s.author(&a, p, cm.CreatorID)
+	return a, nil
+}
+
+func (s *Service) author(a *protocol.Author, p *model.Post, id model.PersonID) {
 	reg := s.Storage.Communities()
-	resp := &BBSReportCountsResponse{Counts: []ReportCount{}}
+	a.Creator = a.ShownName
+	if p != nil {
+		c, ok := reg.Get(p.CommunityID)
+		a.Community, a.Anonymous = p.Community, ok && c.Anonymous
+	}
+	if id != 0 {
+		if person, err := reg.Person(id, ""); err == nil {
+			a.CreatorID, a.Creator = person.ID, person.Name
+		}
+	}
+}
+
+// BBSGetCommunityIDs gives the active communities, for gateways, which list
+// the boards of the BBS themselves.
+func (s *Service) BBSGetCommunityIDs() (out []protocol.CommunityRef) {
+	for _, c := range s.Storage.Communities().List() {
+		if s.Storage.Communities().Active(c.ID) {
+			out = append(out, protocol.CommunityRef{c.ID, c.Name})
+		}
+	}
+	return out
+}
+
+// BBSGetReportCounts gives every community with unresolved reports at once,
+// for a gateway to share among its users rather than ask for each moderator
+// and board. The caller checks who may see them.
+func (s *Service) BBSGetReportCounts() (out []protocol.ReportCount, _ error) {
+	reg := s.Storage.Communities()
 	if reg == nil || reg.Moderation() == nil {
-		return resp, nil
+		return nil, nil
 	}
 	list, err := reg.Moderation().ListOpenReports()
 	if err != nil {
@@ -1017,151 +563,55 @@ func (s *Service) BBSGetReportCounts() (*BBSReportCountsResponse, error) {
 	}
 	for _, o := range list {
 		if name := reg.Name(o.CommunityID); name != "" {
-			resp.Counts = append(resp.Counts, ReportCount{o.CommunityID, name, o.Posts, o.Comments, o.SitePosts, o.SiteComments})
+			out = append(out, protocol.ReportCount{o.CommunityID, name, o.Posts, o.Comments, o.SitePosts, o.SiteComments})
 		}
 	}
-	return resp, nil
+	return out, nil
 }
 
-// PersonAggregates is Lemmy's person_aggregates.
-type PersonAggregates struct {
-	PersonID     int64 `json:"person_id"`
-	PostCount    int   `json:"post_count"`
-	CommentCount int   `json:"comment_count"`
+// GetPersonCounts counts the posts and the comments of a person since a time
+// (Lemmy's person_aggregates), by the indexes: also those hidden, taken down,
+// or on anonymous boards.
+func (s *Service) GetPersonCounts(name string, since int64) (posts, comments int, err error) {
+	if name == "" {
+		return 0, 0, nil
+	}
+	posts, err = s.Storage.CountPostsQuery(storage.PostQuery{CreatorName: name, Since: since, ShowRemoved: true})
+	if err == nil {
+		comments, err = s.Storage.CountCommentsQuery(storage.CommentSearch{CreatorName: name, Since: since, ShowRemoved: true})
+	}
+	return posts, comments, err
 }
 
-// GetPersonCounts returns Lemmy's person_aggregates (post_count, comment_count)
-// for CreatorName since BBSSince, counting all posts and comments directly
-// via indexes (including hidden, deleted, and anonymous boards).
-type GetPersonCounts struct {
-	CreatorName       string   `json:"creator_name"`
-	BBSSince          int64    `json:"bbs_since,omitempty"`
-	BBSAll            bool     `json:"bbs_all,omitempty"`
-	BBSCommunityNames []string `json:"bbs_community_names,omitempty"`
-}
-
-func (s *Service) GetPersonCounts(r GetPersonCounts) (*PersonAggregates, error) {
-	if r.CreatorName == "" {
-		return &PersonAggregates{}, nil
-	}
-	postCount, err := s.Storage.CountPostsQuery(storage.PostQuery{
-		CreatorName: r.CreatorName,
-		Since:       r.BBSSince,
-		ShowRemoved: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	commentCount, err := s.Storage.CountCommentsQuery(storage.CommentSearch{
-		CreatorName: r.CreatorName,
-		Since:       r.BBSSince,
-		ShowRemoved: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &PersonAggregates{
-		PostCount:    postCount,
-		CommentCount: commentCount,
-	}, nil
-}
-
-// CreateCommentLike is Lemmy's CreateCommentLike (POST /api/v3/comment/like).
-type CreateCommentLike struct {
-	CommentID int64 `json:"comment_id"`
-	PersonID  int64 `json:"person_id"`
-	Score     int   `json:"score"`
-	BBSAll    bool  `json:"bbs_all,omitempty"`
-}
-
-func (s *Service) CreateCommentLike(r CreateCommentLike) (*CommentResponse, error) {
-	if r.CommentID <= 0 || r.PersonID <= 0 || r.Score < -1 || r.Score > 1 {
-		return nil, ErrBadRequest
-	}
-	cm, err := s.Storage.GetComment(uint64(r.CommentID))
-	if err != nil {
-		if errors.Is(err, storage.ErrCommentNotFound) {
-			return nil, ErrCouldntFindCommen
-		}
-		return nil, err
-	}
-	p, c, err := s.post(int64(cm.PostID), r.BBSAll)
-	if err != nil {
-		return nil, ErrCouldntFindCommen
-	}
-	up, down, err := s.Storage.VoteComment(cm.ID, model.PersonID(r.PersonID), model.VoteType(r.Score), time.Now().Unix())
-	if err != nil {
-		return nil, err
-	}
-	var mv *int
-	if r.Score != 0 {
-		v := r.Score
-		mv = &v
-	}
-	votes := model.CommentVoteCounts{Upvotes: up, Downvotes: down, MyVote: mv}
-	return &CommentResponse{CommentView: s.commentView(cm, s.postView(p, c, false), c, votes)}, nil
-}
-
-// FollowCommunity is Lemmy's FollowCommunity (POST /api/v3/community/follow).
-type FollowCommunity struct {
-	PersonID      int64  `json:"person_id"`
-	CommunityID   int64  `json:"community_id,omitempty"`
-	CommunityName string `json:"community_name,omitempty"`
-	Follow        bool   `json:"follow"`
-	BBSAll        bool   `json:"bbs_all,omitempty"`
-}
-
-type CommunityResponse struct {
-	Community  Community `json:"community"`
-	Subscribed string    `json:"subscribed"`
-}
-
-func (s *Service) FollowCommunity(r FollowCommunity) (*CommunityResponse, error) {
+// FollowCommunity gives the community.
+func (s *Service) FollowCommunity(r protocol.FollowCommunity) (protocol.CommunityRef, error) {
 	if r.PersonID <= 0 {
-		return nil, ErrBadRequest
+		return protocol.CommunityRef{}, ErrBadRequest
 	}
 	reg := s.Storage.Communities()
 	id := r.CommunityID
 	if id == 0 && r.CommunityName != "" {
 		id, _ = reg.Lookup(r.CommunityName)
 	}
-	c, ok := s.community(id, r.BBSAll)
+	c, ok := s.community(id, r.All)
 	if !ok {
-		return nil, ErrCouldntFindCommun
+		return protocol.CommunityRef{}, ErrCouldntFindCommun
 	}
-	if err := reg.Follow(r.PersonID, id, r.Follow, time.Now().Unix()); err != nil {
-		return nil, err
-	}
-	sub := "NotSubscribed"
-	if r.Follow {
-		sub = "Subscribed"
-	}
-	return &CommunityResponse{Community: s.communityView(c), Subscribed: sub}, nil
+	return protocol.CommunityRef{c.ID, c.Name}, reg.Follow(r.PersonID, id, r.Follow, time.Now().Unix())
 }
 
-type GetFollowedCommunities struct {
-	PersonID int64 `json:"person_id"`
-	BBSAll   bool  `json:"bbs_all,omitempty"`
-}
-
-type GetFollowedCommunitiesResponse struct {
-	Communities []Community `json:"communities"`
-}
-
-func (s *Service) GetFollowedCommunities(r GetFollowedCommunities) (*GetFollowedCommunitiesResponse, error) {
-	if r.PersonID <= 0 {
-		return &GetFollowedCommunitiesResponse{Communities: []Community{}}, nil
+func (s *Service) GetFollowedCommunities(person int64, all bool) (out []protocol.CommunityRef, _ error) {
+	if person <= 0 {
+		return nil, nil
 	}
-	reg := s.Storage.Communities()
-	ids, err := reg.ListFollows(r.PersonID)
+	ids, err := s.Storage.Communities().ListFollows(person)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Community, 0, len(ids))
 	for _, id := range ids {
-		if c, ok := s.community(id, r.BBSAll); ok {
-			out = append(out, s.communityView(c))
+		if c, ok := s.community(id, all); ok {
+			out = append(out, protocol.CommunityRef{c.ID, c.Name})
 		}
 	}
-	return &GetFollowedCommunitiesResponse{Communities: out}, nil
+	return out, nil
 }

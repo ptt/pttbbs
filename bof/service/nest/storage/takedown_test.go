@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 )
 
@@ -40,7 +41,7 @@ func TestTakeDownKeepsBodies(t *testing.T) {
 	if cs[0].Content != "a comment" || !cs[0].Removed || cs[0].Reason != "spam" {
 		t.Fatalf("removed comment: %+v", cs[0])
 	}
-	if out, _ := e.RenderFullPostText(p.ID, false); strings.Contains(string(out), "the body") {
+	if out, _ := e.RenderFullPostText(p.ID, svctext.UTF8{}); strings.Contains(string(out), "the body") {
 		t.Fatalf("a removed post renders its body:\n%s", out)
 	}
 
@@ -50,7 +51,7 @@ func TestTakeDownKeepsBodies(t *testing.T) {
 	if err := e.UndeleteComment(p.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := e.RenderFullPostText(p.ID, false)
+	out, _ := e.RenderFullPostText(p.ID, svctext.UTF8{})
 	if !strings.HasPrefix(string(out), "the body\n") || !strings.Contains(string(out), "a comment") || strings.Contains(string(out), "spam") {
 		t.Fatalf("put back:\n%s", out)
 	}

@@ -6,6 +6,9 @@ package storage
 import (
 	"strings"
 	"testing"
+
+	"bof/lib/svctext"
+	"bof/service/nest/model"
 )
 
 const (
@@ -15,6 +18,45 @@ const (
 	testEdit2  = "※ 編輯: author (9.9.9.9 臺灣), 12/01/2026 00:10:00"
 )
 
+var testFrom = model.BBSOrigin{BBSFrom: "1.2.3.4 (臺灣)", BBSURL: "https://www.ptt.cc/bbs/test/M.1700000000.A.ABC.html"}
+
+// The site signature is made when shown; one of another form stays a text.
+func TestSiteSigMade(t *testing.T) {
+	e, _ := openTestEngine(t)
+	p, err := e.CreatePost(&model.Post{Community: "test", PostFile: "M.1700000000.A.ABC", Title: "t",
+		CreatorName: "author", Content: "body\n", BBSOrigin: testFrom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "※ 發信站: 別站(example.org), 來自: 1.2.3.4\n"
+	q := mustCreatePost(t, e, "test", "M.1700000001.A.ABC", "body\n\n--\n"+other)
+	show := func(id uint64) string {
+		p, err := e.GetPost(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Text()
+	}
+	if got := show(p.ID); got != "body\n\n--\n"+testOrigin+testURL {
+		t.Errorf("made: %q", got)
+	}
+	if err := e.HidePost(p.ID, true, "mod", 0); err != nil || strings.Contains(show(p.ID), "1.2.3.4") {
+		t.Errorf("hidden: %q %v", show(p.ID), err)
+	}
+	if err := e.HidePost(p.ID, false, "mod", 0); err != nil {
+		t.Fatal(err)
+	}
+	was := model.SiteOrigin
+	defer func() { model.SiteOrigin = was }()
+	model.SetSite("新站", "example.com")
+	if got := show(p.ID); got != "body\n\n--\n"+strings.Replace(testOrigin, was, "新站(example.com)", 1)+testURL {
+		t.Errorf("renamed: %q", got)
+	}
+	if got := show(q.ID); got != "body\n\n--\n"+other {
+		t.Errorf("another site: %q", got)
+	}
+}
+
 // TestSiteSigApart checks that a new post keeps its site signature apart
 // from the body, rendered as it was written, and that edits keep it with
 // the line of the last edit only.
@@ -23,15 +65,15 @@ func TestSiteSigApart(t *testing.T) {
 	written := "body\n\n--\nmy sig\n\n--\n" + testOrigin + testURL
 	p := mustCreatePost(t, e, "test", "M.1700000000.A.ABC", written)
 	render := func() string {
-		b, err := e.RenderFullPostText(p.ID, false)
+		b, err := e.RenderFullPostText(p.ID, svctext.UTF8{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(b)
 	}
 	got, _ := e.GetPost(p.ID)
-	if got.Content != "body\n\n--\nmy sig\n" || got.BBSSiteSig != testOrigin+testURL {
-		t.Fatalf("kept: %q %q", got.Content, got.BBSSiteSig)
+	if got.Content != "body\n\n--\nmy sig\n" || got.BBSSiteSig != "" || got.BBSOrigin != testFrom {
+		t.Fatalf("kept: %q %q %+v", got.Content, got.BBSSiteSig, got.BBSOrigin)
 	}
 	if out := render(); out != written {
 		t.Fatalf("rendered:\n%s", out)
@@ -96,10 +138,10 @@ func TestSplitSiteSigs(t *testing.T) {
 	if st, err = e.SplitSiteSigs("test", false); err != nil || st.Split != 2 || st.Rendered != 1 {
 		t.Fatalf("split: %+v %v", st, err)
 	}
-	if got, _ := e.GetPost(plain.ID); got.Content != "body\n" || got.BBSSiteSig != testOrigin+testURL || got.Text() != written {
+	if got, _ := e.GetPost(plain.ID); got.Content != "body\n" || got.BBSOrigin != testFrom || got.Text() != written {
 		t.Fatalf("plain: %q %q", got.Content, got.BBSSiteSig)
 	}
-	if got, _ := e.GetPost(edited.ID); got.BBSEditMark != testEdit1 || got.BBSSiteSig != testOrigin+testURL ||
+	if got, _ := e.GetPost(edited.ID); got.BBSEditMark != testEdit1 || got.BBSOrigin != testFrom ||
 		got.Text() != "body\n\n--\n"+testOrigin+testURL+testEdit1+"\n" {
 		t.Fatalf("edited:\n%s", got.Text())
 	}
@@ -124,7 +166,7 @@ func TestSplitSiteSigsKeptWithEdits(t *testing.T) {
 		t.Fatalf("split: %+v %v", st, err)
 	}
 	got, _ := e.GetPost(p.ID)
-	if got.BBSSiteSig != testOrigin+testURL || got.BBSEditMark != testEdit2 {
-		t.Fatalf("kept: %q %q", got.BBSSiteSig, got.BBSEditMark)
+	if got.BBSOrigin != testFrom || got.BBSSiteSig != "" || got.BBSEditMark != testEdit2 {
+		t.Fatalf("kept: %q %q", got.SiteSig(), got.BBSEditMark)
 	}
 }

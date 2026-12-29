@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -12,10 +11,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
-	"bof/service/nest/daemon"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
+	"bof/service/nest/protocol"
 )
 
 var relTime = regexp.MustCompile(`^(\d+)([dhm])$`)
@@ -53,8 +53,66 @@ func parseWhen(s string, now time.Time) (int64, error) {
 	return 0, fmt.Errorf("unknown time %q", s)
 }
 
+// searchScope reads the options of when and -re that both searches have.
+func searchScope(since, until string, days int, re string, now time.Time) (from, to int64, pattern string, err error) {
+	if from, err = parseWhen(since, now); err != nil {
+		return 0, 0, "", fmt.Errorf("-since: %v", err)
+	}
+	if to, err = parseWhen(until, now); err != nil {
+		return 0, 0, "", fmt.Errorf("-until: %v", err)
+	}
+	if from == 0 && days > 0 {
+		from = now.AddDate(0, 0, -days).Unix()
+	}
+	pattern = fromTerm(re)
+	if _, err = regexp.Compile(pattern); err != nil {
+		return 0, 0, "", fmt.Errorf("-re: %v", err)
+	}
+	return from, to, pattern, nil
+}
+
+// search sends the fields of req, and gives a list of T.
+func search[T any](first, cmd string, req any) ([]T, error) {
+	m, err := svcrpc.Call(getSocketPath(), 0, cmd, wire.Msg(req))
+	if err != nil {
+		return nil, err
+	}
+	return wire.List[T](m, first)
+}
+
+// printFound prints lines (each beginning with an ID): only the IDs, as they
+// are, or as a table under header, with the time in column at to be read.
+func printFound(stdout io.Writer, lines []string, ids, tsv bool, header string, at int) {
+	if !ids && !tsv {
+		for i, l := range lines {
+			c := strings.Split(l, "\t")
+			t, _ := strconv.ParseInt(c[at], 10, 64)
+			c[at] = when(t, "2006-01-02 15:04")
+			lines[i] = toTerm(strings.Join(c, "\t"))
+		}
+		table(stdout, append([]string{header}, lines...))
+		return
+	}
+	for _, l := range lines {
+		if ids {
+			l, _, _ = strings.Cut(l, "\t")
+		}
+		fmt.Fprintln(stdout, l)
+	}
+}
+
+func stateOf(removed, deleted bool) string {
+	switch {
+	case removed:
+		return "removed"
+	case deleted:
+		return "deleted"
+	}
+	return "-"
+}
+
 // nest.ctl search-posts: posts by any of community, author, time,
-// keyword or regexp (SEARCH_POSTS, Lemmy's Search for posts).
+// keyword or regexp (BBS_SEARCH_POSTS, Lemmy's Search for posts).
 func searchPosts(args []string) int {
 	return runSearchPosts(args, os.Stdout, time.Now())
 }
@@ -83,69 +141,32 @@ func runSearchPosts(args []string, stdout io.Writer, now time.Time) int {
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
-	r := daemon.SearchPostsRequest{
+	from, to, pattern, err := searchScope(*since, *until, *days, *re, now)
+	if err != nil {
+		return fail("search-posts: %v", err)
+	}
+	posts, err := search[protocol.Post]("post_id", protocol.CmdBBSSearchPosts, protocol.SearchPosts{
 		Q: fromTerm(strings.Join(fset.Args(), " ")), CommunityName: *community,
 		CreatorName: *author, TitleOnly: *titleOnly, Sort: *sortBy,
-		Page: *page, Limit: *limit, ShowRemoved: *removed, Regexp: fromTerm(*re),
-	}
-	var err error
-	if r.Since, err = parseWhen(*since, now); err != nil {
-		return fail("search-posts: -since: %v", err)
-	}
-	if r.Until, err = parseWhen(*until, now); err != nil {
-		return fail("search-posts: -until: %v", err)
-	}
-	if r.Since == 0 && *days > 0 {
-		r.Since = now.AddDate(0, 0, -*days).Unix()
-	}
-	if r.Regexp != "" {
-		if _, err := regexp.Compile(r.Regexp); err != nil {
-			return fail("search-posts: -re: %v", err)
-		}
-	}
-	req, _ := json.Marshal(r)
-	resp, payload, err := sendCmd(fmt.Sprintf("SEARCH_POSTS %d\n", len(req)), req)
+		Page: *page, Limit: *limit, Since: from, Until: to, ShowRemoved: *removed, Regexp: pattern,
+	})
 	if err != nil {
 		return fail("search-posts failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("search-posts failed: %s", resp)
+	var lines []string
+	for _, p := range posts {
+		lines = append(lines, fmt.Sprintf("%d\t%s\t%s\t%s\t%d\t%s\t%d\t%d\t%s", p.ID, p.Community, p.File, oneLine(p.Creator),
+			p.PublishedAt, stateOf(p.Removed, p.Deleted), p.Upvotes-p.Downvotes, p.Comments, oneLine(p.Name)))
 	}
-	lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	switch {
-	case *ids:
-		for _, l := range lines {
-			fmt.Fprintln(stdout, strings.SplitN(l, "\t", 2)[0])
-		}
-	case *tsv:
-		for _, l := range lines {
-			fmt.Fprintln(stdout, l)
-		}
-	default:
-		w := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tCOMMUNITY\tPOST_FILE\tAUTHOR\tDATE\tSTATE\tSCORE\tCOMMENTS\tTITLE")
-		for _, l := range lines {
-			c := strings.Split(l, "\t")
-			if len(c) < 9 {
-				continue
-			}
-			t, _ := strconv.ParseInt(c[4], 10, 64)
-			c[4] = time.Unix(t, 0).Format("2006-01-02 15:04")
-			fmt.Fprintln(w, toTerm(strings.Join(c, "\t")))
-		}
-		w.Flush()
-		if len(lines) >= r.Limit {
-			fmt.Fprintf(os.Stderr, "(%d posts; there may be more: -page %d)\n", len(lines), r.Page+1)
-		}
+	printFound(stdout, lines, *ids, *tsv, "ID\tCOMMUNITY\tPOST_FILE\tAUTHOR\tDATE\tSTATE\tSCORE\tCOMMENTS\tTITLE", 4)
+	if !*ids && !*tsv && len(lines) >= *limit {
+		fmt.Fprintf(os.Stderr, "(%d posts; there may be more: -page %d)\n", len(lines), *page+1)
 	}
 	return 0
 }
 
 // nest.ctl search-comments: comments by any of community, author, time,
-// keyword or regexp (SEARCH_COMMENTS, Lemmy's Search for comments).
+// keyword or regexp (BBS_SEARCH_COMMENTS, Lemmy's Search for comments).
 func searchComments(args []string) int {
 	return runSearchComments(args, os.Stdout, time.Now())
 }
@@ -174,66 +195,31 @@ func runSearchComments(args []string, stdout io.Writer, now time.Time) int {
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
-	r := daemon.SearchCommentsRequest{
+	from, to, pattern, err := searchScope(*since, *until, *days, *re, now)
+	if err != nil {
+		return fail("search-comments: %v", err)
+	}
+	comments, err := search[protocol.Comment]("comment_id", protocol.CmdBBSSearchComments, protocol.SearchComments{
 		Q: fromTerm(strings.Join(fset.Args(), " ")), CommunityName: *community,
 		CreatorName: *author, Sort: *sortBy, Page: *page, Limit: *limit,
-		ShowRemoved: *removed, History: *history, Regexp: fromTerm(*re),
-	}
-	var err error
-	if r.Since, err = parseWhen(*since, now); err != nil {
-		return fail("search-comments: -since: %v", err)
-	}
-	if r.Until, err = parseWhen(*until, now); err != nil {
-		return fail("search-comments: -until: %v", err)
-	}
-	if r.Since == 0 && *days > 0 {
-		r.Since = now.AddDate(0, 0, -*days).Unix()
-	}
-	if r.Regexp != "" {
-		if _, err := regexp.Compile(r.Regexp); err != nil {
-			return fail("search-comments: -re: %v", err)
-		}
-	}
-	req, _ := json.Marshal(r)
-	resp, payload, err := sendCmd(fmt.Sprintf("SEARCH_COMMENTS %d\n", len(req)), req)
+		Since: from, Until: to, ShowRemoved: *removed, History: *history, Regexp: pattern,
+	})
 	if err != nil {
 		return fail("search-comments failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("search-comments failed: %s", resp)
+	table := !*ids && !*tsv
+	var lines []string
+	for _, c := range comments {
+		rev := strconv.FormatUint(uint64(c.Revision), 10)
+		if table && c.Revision == 0 {
+			rev = "-"
+		}
+		lines = append(lines, fmt.Sprintf("%d\t%s\t%s\t%d\t%s\t%d\t%s\t%s\t%s\t%s", c.ID, c.Community, c.File, c.Floor, oneLine(c.Creator),
+			c.PublishedAt, stateOf(c.Removed, c.Deleted), orDash(oneLine(c.IP)), rev, oneLine(c.Content)))
 	}
-	lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	switch {
-	case *ids:
-		for _, l := range lines {
-			fmt.Fprintln(stdout, strings.SplitN(l, "\t", 2)[0])
-		}
-	case *tsv:
-		for _, l := range lines {
-			fmt.Fprintln(stdout, l)
-		}
-	default:
-		w := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tCOMMUNITY\tPOST_FILE\tFLOOR\tAUTHOR\tDATE\tSTATE\tIP\tREV\tCONTENT")
-		for _, l := range lines {
-			c := strings.Split(l, "\t")
-			if len(c) < 10 {
-				continue
-			}
-			t, _ := strconv.ParseInt(c[5], 10, 64)
-			c[5] = time.Unix(t, 0).Format("2006-01-02 15:04")
-			if c[8] == "0" {
-				c[8] = "-"
-			}
-			fmt.Fprintln(w, toTerm(strings.Join(c, "\t")))
-		}
-		w.Flush()
-		if len(lines) >= r.Limit {
-			fmt.Fprintf(os.Stderr, "(%d comments; there may be more: -page %d)\n", len(lines), r.Page+1)
-		}
+	printFound(stdout, lines, *ids, *tsv, "ID\tCOMMUNITY\tPOST_FILE\tFLOOR\tAUTHOR\tDATE\tSTATE\tIP\tREV\tCONTENT", 5)
+	if table && len(lines) >= *limit {
+		fmt.Fprintf(os.Stderr, "(%d comments; there may be more: -page %d)\n", len(lines), *page+1)
 	}
 	return 0
 }
@@ -262,22 +248,11 @@ func runReindexComments(args []string, stdout io.Writer, now time.Time) int {
 	if sinceUnix == 0 && *days > 0 {
 		sinceUnix = now.AddDate(0, 0, -*days).Unix()
 	}
-	cmd := "REINDEX_COMMENTS\n"
-	if sinceUnix > 0 {
-		cmd = fmt.Sprintf("REINDEX_COMMENTS %d\n", sinceUnix)
-	}
-	resp, _, err := sendCmd(cmd, nil)
+	m, err := ask(protocol.CmdBBSReindexComments, "since", max(sinceUnix, 0))
 	if err != nil {
 		return fail("reindex-comments failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("reindex-comments failed: %s", resp)
-	}
-	if f := strings.Fields(resp); len(f) >= 3 {
-		fmt.Fprintf(stdout, "scanned=%s indexed=%s\n", f[1], f[2])
-	} else {
-		fmt.Fprintln(stdout, resp)
-	}
+	fmt.Fprintf(stdout, "scanned=%d indexed=%d\n", m.Int("scanned"), m.Int("indexed"))
 	return 0
 }
 
@@ -312,23 +287,33 @@ func runQuerySQL(args []string, stdin io.Reader, stdout io.Writer) int {
 		fset.Usage()
 		return 2
 	}
-	query = fromTerm(query)
-	resp, payload, err := sendCmd(fmt.Sprintf("QUERY_SQL %d %d\n", *limit, len(query)), []byte(query))
+	m, err := ask(protocol.CmdQuerySQL, "limit", *limit, "query", fromTerm(query))
 	if err != nil {
 		return fail("sql failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("sql failed: %s", resp)
+	var columns, values []string
+	for _, f := range m {
+		switch f.Key {
+		case "column":
+			columns = append(columns, oneLine(string(f.Value)))
+		case "value":
+			values = append(values, oneLine(string(f.Value)))
+		}
+	}
+	lines := []string{strings.Join(columns, "\t")}
+	for n := len(columns); n > 0 && len(values) >= n; values = values[n:] {
+		lines = append(lines, strings.Join(values[:n], "\t"))
 	}
 	if *tsv {
-		stdout.Write(payload)
+		fmt.Fprintln(stdout, strings.Join(lines, "\n"))
 	} else {
-		w := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-		w.Write([]byte(toTerm(string(payload))))
-		w.Flush()
+		for i, l := range lines {
+			lines[i] = toTerm(l)
+		}
+		table(stdout, lines)
 	}
-	if f := strings.Fields(resp); len(f) >= 4 && f[3] == "1" {
-		fmt.Fprintf(os.Stderr, "(truncated at %s rows: -limit)\n", f[2])
+	if m.Int("truncated") == 1 {
+		fmt.Fprintf(os.Stderr, "(truncated at %d rows: -limit)\n", len(lines)-1)
 	}
 	return 0
 }

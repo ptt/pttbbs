@@ -5,8 +5,8 @@ package storage
 
 // Repairing creator names that are not UTF-8 (nest.ctl repair-names):
 // older BoF sent the owners of system posts (e.g. "[Ptt警察局]") as they
-// are in .DIR, Big5 on a Big5 BBS, and nest.svc kept them so. Each name is
-// decoded as Big5-UAO (model.ServiceName) in meta.sqlite3 and in the
+// are in .DIR, in its encoding, and nest.svc kept them so. Each name is
+// decoded (model.ServiceName) in meta.sqlite3 and in the
 // records of the Pebble databases, which stay the source of truth: posts
 // (found by their row in meta.sqlite3), crossposts and their origins, and,
 // with Comments, comments with their author index. The persons registered

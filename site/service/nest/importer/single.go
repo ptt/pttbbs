@@ -16,13 +16,13 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 
+	"bof/lib/flags"
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
 
-// ErrPostNotFound is returned by ImportPost for a post that is neither in
-// the board's .DIR nor on disk (or that .DIR has safe-deleted).
-var ErrPostNotFound = errors.New("post not found")
+var ErrPostNotFound = daemon.ErrPostNotFound
 
 // ErrMissingFile is a .DIR record whose article file is gone: skipped.
 var ErrMissingFile = errors.New("article file missing")
@@ -45,8 +45,8 @@ func prepareRecord(buf []byte, boardDir string) (*recordJob, bool) {
 		return nil, false
 	}
 	// FILE_HIDE is Post.Hidden in nest.svc.
-	job := &recordJob{fhdr: fhdr, hidden: fhdr.Filemode&model.FileHide != 0}
-	fhdr.Filemode &^= model.FileHide
+	job := &recordJob{fhdr: fhdr, hidden: fhdr.Filemode&flags.PostHidden != 0}
+	fhdr.Filemode &^= flags.PostHidden
 	if orig, ok := IsSafeDeletedFilename(fhdr.Filename); ok {
 		fhdr.Filename = orig
 		job.deleted = true
@@ -101,7 +101,7 @@ func fileCreationTime(path string) int64 {
 // decodeHeaderText converts a text field of a .DIR record (Big5-UAO on a
 // Big5 site) to UTF-8, as the articles are (fhdr.Codec.ImportText).
 func decodeHeaderText(s string, isBig5 bool) string {
-	return model.Codec(isBig5).ImportText([]byte(s))
+	return Codec(isBig5).ImportText([]byte(s))
 }
 
 // decodeRecord converts the owner and title of fhdr to UTF-8 (see
@@ -117,7 +117,7 @@ func decodeRecord(fhdr *FileHeader, isBig5 bool) {
 // person ID, and the comments, votes and crossposts parsed from the
 // article. For a safe-deleted record see importSafeDeleted (marked tells
 // that an existing post was marked deleted instead).
-func buildRecord(engine storage.Storage, opts ImportBoardOptions, users UserResolver, commentDB *leveldb.DB, job *recordJob) (data *storage.ImportedPostData, marked bool, err error) {
+func buildRecord(engine storage.Storage, opts ImportBoardOptions, users model.UserResolver, commentDB *leveldb.DB, job *recordJob) (data *storage.ImportedPostData, marked bool, err error) {
 	fhdr := job.fhdr
 	decodeRecord(fhdr, opts.IsBig5)
 	// Also records that old mbbsd marked deleted but left the file of.
@@ -182,7 +182,7 @@ func buildRecord(engine storage.Storage, opts ImportBoardOptions, users UserReso
 			TargetCommunity: cp.TargetBoard,
 			TargetPostFile:  cp.TargetFile,
 			CreatorName:     cp.CreatorName,
-			CreatorID:       ResolvePersonID(users, cp.CreatorName, 0, cp.CTime),
+			CreatorID:       model.ResolvePersonID(users, cp.CreatorName, 0, cp.CTime),
 			CreatedAt:       cp.CTime,
 		})
 	}
@@ -290,7 +290,7 @@ func ArticleHeader(raw []byte, isBig5 bool) (owner, title string) {
 	if len(head) > 2048 {
 		head = head[:2048]
 	}
-	text := string(model.Codec(isBig5).ImportContent(head))
+	text := string(Codec(isBig5).ImportContent(head))
 	lines := strings.Split(text, "\n")
 	if len(lines) > 10 {
 		lines = lines[:10]
@@ -373,7 +373,7 @@ func importPost(engine storage.Storage, opts ImportBoardOptions, postFile string
 	if job.deleted {
 		return nil, fmt.Errorf("%w: %s/%s is deleted", ErrPostNotFound, opts.Board, postFile)
 	}
-	data, _, err := buildRecord(engine, opts, NewCachedResolver(opts.Users), nil, job)
+	data, _, err := buildRecord(engine, opts, model.NewCachedResolver(opts.Users), nil, job)
 	if errors.Is(err, ErrMissingFile) {
 		return nil, fmt.Errorf("%w: %s/%s has no file", ErrPostNotFound, opts.Board, postFile)
 	}

@@ -4,15 +4,15 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -21,7 +21,7 @@ import (
 func TestDumpCheckpoint(t *testing.T) {
 	tmp := t.TempDir()
 	e, err := storage.OpenEngine(storage.Config{DataDir: filepath.Join(tmp, "db"), CacheDir: filepath.Join(tmp, "cache"),
-		CacheSizeMB: 16, FlushSeconds: 3600, FilterEncoding: "utf-8"})
+		CacheSizeMB: 16, FlushSeconds: 3600, Codec: svctext.UTF8{}})
 	if err != nil {
 		t.Fatalf("OpenEngine: %v", err)
 	}
@@ -31,40 +31,15 @@ func TestDumpCheckpoint(t *testing.T) {
 		t.Fatalf("CreatePost: %v", err)
 	}
 
-	// A fake nest.svc answering PING and BACKUP <name> like daemon.Server.
-	sock := filepath.Join(tmp, "nest.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
 	var backups []string
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(c).ReadString('\n')
-			f := strings.Fields(line)
-			switch {
-			case len(f) == 1 && f[0] == "PING":
-				c.Write([]byte("PONG\n"))
-			case len(f) == 2 && f[0] == "BACKUP":
-				dirs, err := e.Backup(f[1])
-				if err != nil {
-					fmt.Fprintf(c, "ERR %v\n", err)
-				} else {
-					backups = append(backups, dirs...)
-					fmt.Fprintf(c, "OK 1 %d\n%s\n", len(dirs), strings.Join(dirs, "\n"))
-				}
-			}
-			c.Close()
+	fakeDaemon(t, func(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
+		if cmd != "BACKUP" {
+			t.Errorf("unexpected %s", cmd)
 		}
-	}()
-	old := *flagSocket
-	*flagSocket = sock
-	defer func() { *flagSocket = old }()
+		dirs, err := e.Backup(r.Text("name"))
+		backups = append(backups, dirs...)
+		return svcmsg.Fields("ms", 1, "path", dirs), err
+	})
 
 	var out bytes.Buffer
 	if rc := runDump([]string{"Test"}, &out); rc != 0 {

@@ -65,8 +65,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"bof/service/nest/model"
 	"bof/lib/pebblecache"
+	"bof/service/nest/model"
 )
 
 // ModerationDBName is the database of the modlog and the reports.

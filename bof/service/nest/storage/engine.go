@@ -19,28 +19,32 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cockroachdb/pebble"
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 
-	"bof-site/big5uao"
-	"bof-site/fhdr"
+	"bof/lib/flags"
+	"bof/lib/pebblecache"
+	"bof/lib/posthead"
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/model"
-	"bof/lib/pebblecache"
+	"bof/siteapi"
 )
 
 type Config struct {
-	BBSHome        string
-	DataDir        string
-	CacheDir       string
-	CacheSizeMB    int
-	FlushSeconds   int
-	MinReplyRunes  int
-	FilterEncoding string // "big5" (default) or "utf-8"
-	NumShards      int    // engines sharing the file descriptors
-	MaxOpenFiles   int
+	BBSHome       string
+	DataDir       string
+	CacheDir      string
+	CacheSizeMB   int
+	FlushSeconds  int
+	MinReplyRunes int
+	Codec         siteapi.Codec // of the files; it must be set
+	Files         SiteFiles     // nil: the site reads none
+	NumShards     int           // engines sharing the file descriptors
+	MaxOpenFiles  int
 	// MaxPostCommentLines is how many lines the comments of a post may
 	// have in all (0: no limit); see ErrPostTooLarge.
 	MaxPostCommentLines int
@@ -84,20 +88,14 @@ func zstdOptions(o *pebble.Options) *pebble.Options {
 	return o
 }
 
-func (c Config) IsBig5() bool {
-	enc := strings.ToLower(strings.TrimSpace(c.FilterEncoding))
-	return enc == "" || enc == "big5" || enc == "big5-uao" || enc == "uao"
-}
-
-// Codec is the text policy of the site (model.Codec).
-func (c Config) Codec() fhdr.Codec { return model.Codec(c.IsBig5()) }
-
 // siteCodec is Config.Codec of the engines, for what has none at hand.
-var siteCodec atomic.Value // fhdr.Codec
+var siteCodec atomic.Pointer[siteapi.Codec]
 
-func storedCodec() fhdr.Codec {
-	c, _ := siteCodec.Load().(fhdr.Codec)
-	return c
+func storedCodec() siteapi.Codec {
+	if c := siteCodec.Load(); c != nil {
+		return *c
+	}
+	return siteapi.Legacy
 }
 
 type Engine struct {
@@ -148,13 +146,19 @@ func OpenEngine(cfg Config) (*Engine, error) {
 	if cfg.BBSHome == "" {
 		cfg.BBSHome = "/home/bbs"
 	}
-	hiddenPostPath.Store(filepath.Join(cfg.BBSHome, HiddenPostFile))
-	siteCodec.Store(cfg.Codec())
+	if cfg.Files == nil {
+		cfg.Files = noFiles{}
+	}
+	siteFiles.Store(&cfg.Files)
+	if cfg.Codec == nil {
+		return nil, errors.New("storage: Config.Codec is not set")
+	}
+	siteCodec.Store(&cfg.Codec)
 	if cfg.DataDir == "" {
 		cfg.DataDir = config.DataDir(cfg.BBSHome)
 	}
 	if cfg.CacheDir == "" {
-		cfg.CacheDir = "boards"
+		cfg.CacheDir = config.BoardFiles
 	}
 	if cfg.CacheSizeMB <= 0 {
 		cfg.CacheSizeMB = 256
@@ -185,7 +189,7 @@ func OpenEngine(cfg Config) (*Engine, error) {
 			reg.Close()
 		}
 	}()
-	if cfg.CacheDir != "boards" && cfg.CacheDir != filepath.Join(cfg.BBSHome, "boards") {
+	if cfg.separateCache() {
 		if err := os.MkdirAll(cfg.CacheDir, 0755); err != nil {
 			return nil, fmt.Errorf("failed to create cache dir: %w", err)
 		}
@@ -397,6 +401,7 @@ func initSQLiteSchema(db sqlExecer) error {
 		deleted INTEGER DEFAULT 0,
 		removed INTEGER DEFAULT 0,
 		deleted_at INTEGER DEFAULT 0,
+		bbs_archived_at INTEGER NOT NULL DEFAULT 0,
 		mod_person_name TEXT DEFAULT '',
 		mod_person_id INTEGER DEFAULT 0,
 		reason TEXT DEFAULT '',
@@ -409,8 +414,6 @@ func initSQLiteSchema(db sqlExecer) error {
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_del ON posts(community_id, deleted, removed, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_bottom ON posts(community_id, id DESC) WHERE deleted = 0 AND removed = 0 AND (filemode & 8) != 0;
 	CREATE INDEX IF NOT EXISTS idx_posts_comm_created ON posts(community_id, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
-	CREATE INDEX IF NOT EXISTS idx_posts_comm_score ON posts(community_id, (upvotes - downvotes) DESC, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
-	CREATE INDEX IF NOT EXISTS idx_posts_comm_comments ON posts(community_id, num_comments DESC, created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_comm_file ON posts(community_id, post_file);
 	CREATE INDEX IF NOT EXISTS idx_posts_creator ON posts(creator_name);
 	CREATE INDEX IF NOT EXISTS idx_posts_parent_id ON posts(parent_id);
@@ -454,14 +457,39 @@ func initSQLiteSchema(db sqlExecer) error {
 	if err := addColumn(db, "posts", "is_newid", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	if err := addColumn(db, "posts", "bbs_archived_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0`); err != nil {
 		return err
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_newid ON posts(created_at DESC, id DESC) WHERE deleted = 0 AND removed = 0 AND is_newid = 1`); err != nil {
 		return err
 	}
-	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_posts_comm_active ON posts(community_id, MAX(created_at, modified, last_comment_at) DESC, id DESC) WHERE deleted = 0 AND removed = 0`)
-	return err
+	return initListIndexes(db)
+}
+
+// initListIndexes makes the indexes of the lists without archived posts, and
+// drops those of the same orders that had them. On an older database this
+// reads the whole table once per index.
+func initListIndexes(db sqlExecer) error {
+	for _, q := range []string{
+		`idx_posts_listed_created ON posts(community_id, created_at DESC, id DESC) WHERE ` + listedWhere,
+		`idx_posts_listed_score ON posts(community_id, (upvotes - downvotes) DESC, created_at DESC, id DESC) WHERE ` + listedWhere,
+		`idx_posts_listed_comments ON posts(community_id, num_comments DESC, created_at DESC, id DESC) WHERE ` + listedWhere,
+		`idx_posts_listed_active ON posts(community_id, MAX(created_at, modified, last_comment_at) DESC, id DESC) WHERE ` + listedWhere,
+		`idx_posts_archived ON posts(community_id, created_at, id, bbs_archived_at) WHERE ` + archiveWhere,
+	} {
+		if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ` + q); err != nil {
+			return err
+		}
+	}
+	for _, old := range []string{"idx_posts_comm_score", "idx_posts_comm_comments", "idx_posts_comm_active"} {
+		if _, err := db.Exec(`DROP INDEX IF EXISTS ` + old); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addColumn adds a column to a table of an older database.
@@ -541,7 +569,11 @@ func (e *Engine) resolveCommunity(p *model.Post) error {
 // separateCache reports whether CacheDir is a directory of its own rather
 // than the BBS boards.
 func (e *Engine) separateCache() bool {
-	return e.cfg.CacheDir != "" && e.cfg.CacheDir != "boards" && e.cfg.CacheDir != filepath.Join(e.cfg.BBSHome, "boards")
+	return e.cfg.separateCache()
+}
+
+func (c *Config) separateCache() bool {
+	return c.CacheDir != "" && c.CacheDir != config.BoardFiles && c.CacheDir != c.Files.PostsDir("")
 }
 
 // communityCacheDir returns the cache directory of a community, which is
@@ -565,8 +597,15 @@ func (e *Engine) CreatePost(p *model.Post) (*model.Post, error) {
 	}
 	takeSiteSig(p)
 	if p.BodyFormat == model.BodyFormatMarkdown {
-		p.Content = model.StripBBSHeader(p.Content)
+		// Written in mbbsd, it has a header: of its nickname.
+		q := *p
+		q.BodyFormat = model.BodyFormatBBS
+		if q.TakeHeader(); q.RenderHeaders && p.HeaderNickname == "" {
+			p.HeaderNickname, p.HeaderTime = q.HeaderNickname, q.HeaderTime
+		}
+		p.Content = posthead.Strip(p.Content)
 	}
+	p.TakeHeader()
 
 	// Auto-demotion: if a reply (ParentID > 0) has too little net new content, convert it to a comment on parent!
 	if p.ParentID > 0 && e.cfg.MinReplyRunes > 0 {
@@ -719,9 +758,9 @@ func (e *Engine) HasPost(postID uint64) bool {
 func (e *Engine) GetPostMeta(postID uint64) (*model.Post, error) {
 	var p model.Post
 	err := e.metaDB.QueryRow(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, last_comment_at, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, bbs_archived_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE id = ?
-	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat)
+	`, postID).Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.LastCommentAt, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ArchivedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -745,7 +784,7 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 			boardPath := e.BoardFilePath(p)
 			if boardPath != "" {
 				if rawBytes, errR := os.ReadFile(boardPath); errR == nil && len(rawBytes) > 0 {
-					p.Content = string(e.cfg.Codec().ImportContent(rawBytes))
+					p.Content = string(e.cfg.Codec.ImportContent(rawBytes))
 					_ = putPost(e.postsDB, p)
 					return p, nil
 				}
@@ -755,9 +794,13 @@ func (e *Engine) GetPost(postID uint64) (*model.Post, error) {
 	}
 	p.Content = body
 	p.BodyFormat = model.BodyFormat(meta["BodyFormat"])
-	p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
+	p.BBSHeader = model.BBSHeaderFromRFC822(meta)
+	p.BBSOrigin, p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
 	if !p.DeletedOrRemoved() {
 		p.Deletion = model.DeletionFromRFC822(meta)
+	}
+	if p.ArchivedAt == 0 {
+		p.ArchivedAt, _ = strconv.ParseInt(meta["ArchivedAt"], 10, 64)
 	}
 	return p, nil
 }
@@ -826,25 +869,30 @@ func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName st
 			EditedAt:    now,
 			EditorName:  editorName,
 			EditorID:    editorID,
+			BBSOrigin:   p.BBSOrigin,
 			BBSSiteSig:  p.BBSSiteSig,
 			BBSEditMark: p.BBSEditMark,
 			BodyFormat:  p.BodyFormat,
+			BBSHeader:   p.BBSHeader,
 			Content:     p.Content,
 		}
 		if err := e.historyDB.Set(model.EncodePostHistoryKey(p.ID, rev),
 			model.EncodeRFC822PostRevision(r), pebble.Sync); err != nil {
 			return fmt.Errorf("hide post %d failed: %w", postID, err)
 		}
+		if p.RenderHeaders {
+			p.Content = "" // no header of its own
+		}
 		p.Content = model.HiddenPostText(p.Content)
-		p.BBSSiteSig, p.BBSEditMark = "", ""
+		p.BBSOrigin, p.BBSSiteSig, p.BBSEditMark = model.BBSOrigin{}, "", ""
 	} else if placeholder {
 		if rev := e.lastPostRevision(postID); rev > 0 {
 			r, err := e.GetPostHistory(postID, rev)
 			if err != nil {
 				return fmt.Errorf("show post %d failed: %w", postID, err)
 			}
-			p.Content, p.BBSSiteSig, p.BBSEditMark = r.Content, r.BBSSiteSig, r.BBSEditMark
-			p.BodyFormat = r.BodyFormat
+			p.Content, p.BBSOrigin, p.BBSSiteSig, p.BBSEditMark = r.Content, r.BBSOrigin, r.BBSSiteSig, r.BBSEditMark
+			p.BodyFormat, p.BBSHeader = r.BodyFormat, r.BBSHeader
 			popped = model.EncodePostHistoryKey(p.ID, rev)
 		}
 	}
@@ -865,17 +913,13 @@ func (e *Engine) hidePost(p *model.Post, hidden, placeholder bool, editorName st
 	return e.RenderAndSave(p)
 }
 
-// HiddenPostFile in BBSHome, if any, is what hidden posts show instead of
-// model.HiddenPostBody (in Big5 or UTF-8).
-const HiddenPostFile = "etc/hidden_post"
-
-var hiddenPostPath atomic.Value // string
+var siteFiles atomic.Pointer[SiteFiles]
 
 // hiddenPostText is what hidden post content shows.
 func hiddenPostText(content string) string {
 	body := model.HiddenPostBody
-	if path, _ := hiddenPostPath.Load().(string); path != "" {
-		if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
+	if f := siteFiles.Load(); f != nil {
+		if b := (*f).HiddenPostBody(); len(bytes.TrimSpace(b)) > 0 {
 			body = string(storedCodec().ImportContent(b))
 		}
 	}
@@ -974,7 +1018,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 	e.FlushDirtyDeltas()
 
 	rows, err := e.metaDB.Query(`
-		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
+		SELECT id, parent_id, community_id, post_file, title, creator_name, creator_id, created_at, modified, filemode, upvotes, downvotes, num_comments, num_crossposts, deleted, removed, deleted_at, bbs_archived_at, mod_person_name, mod_person_id, reason, money, locked, bbs_body_format
 		FROM posts WHERE community_id = ? ORDER BY id
 	`, cid)
 	if err != nil {
@@ -985,7 +1029,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 	var posts []*model.Post
 	for rows.Next() {
 		var p model.Post
-		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
+		if err := rows.Scan(&p.ID, &p.ParentID, &p.CommunityID, &p.PostFile, &p.Title, &p.CreatorName, &p.CreatorID, &p.CreatedAt, &p.Modified, &p.Filemode, &p.Upvotes, &p.Downvotes, &p.NumComments, &p.NumCrossposts, &p.Deleted, &p.Removed, &p.DeletedAt, &p.ArchivedAt, &p.ModPersonName, &p.ModPersonID, &p.Reason, &p.Money, &p.Hidden, &p.BodyFormat); err != nil {
 			return nil, err
 		}
 		if p.Modified == 0 {
@@ -1001,7 +1045,7 @@ func (e *Engine) ListPostMeta(community string) ([]*model.Post, error) {
 // them in .DIR.
 func (e *Engine) SetPostMeta(community, postFile string, filemode, money int) error {
 	// FILE_HIDE is Post.Hidden (HidePost), not a mode.
-	filemode &^= model.FileHide
+	filemode &^= flags.PostHidden
 	cid, ok := e.reg.Lookup(community)
 	if !ok {
 		return fmt.Errorf("post not found: %s/%s", community, postFile)
@@ -1027,6 +1071,10 @@ func (e *Engine) SetPostMeta(community, postFile string, filemode, money int) er
 	p, err := e.GetPost(id)
 	if err != nil {
 		return err
+	}
+	// Marked and pinned posts are never archived.
+	if p.Archived() && filemode&(flags.PostBBSMarked|flags.PostFeatured) != 0 {
+		return e.UnarchivePost(id)
 	}
 	return putPostMeta(e.postsDB, p)
 }
@@ -1109,11 +1157,10 @@ func (e *Engine) ListDeletedPosts(community string, limit, offset int) ([]*model
 }
 
 // takenDownWhere selects the posts of the recycle bin of a community
-// (ListTakenDownPosts, PurgeTakenDownPosts): those deleted by their
-// creators or removed by someone, not those the system took down (expired
-// or moved by the tools, as bof's nest_purge_posts keeps them), which no
-// one deleted.
-const takenDownWhere = `(deleted = 1 OR removed = 1) AND
+// (ListTakenDownPosts): those deleted by their creators or removed by
+// someone, not yet archived out of the recycle bin, and not those the
+// system took down (expired or moved by the tools).
+const takenDownWhere = `(deleted = 1 OR removed = 1) AND bbs_archived_at = 0 AND
 	NOT (removed = 1 AND mod_person_name = '` + SystemTakedownName + `')`
 
 // SystemTakedownName is who the tools (expire, redir) take posts down as.
@@ -1164,18 +1211,16 @@ func (e *Engine) ListTakenDownPosts(community string, limit, offset int) ([]*mod
 	return posts, total, rows.Err()
 }
 
-// PurgeTakenDownPosts removes for good the posts taken down more than
-// maxAge ago, of every community but the locked ones (as gem.svc's PURGE
-// leaves their trash alone): those of the recycle bins (takenDownWhere)
-// and those the system took down (expired), which wait for this too.
-// Returns how many it removed.
-func (e *Engine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
-	cutoff := time.Now().Add(-maxAge).Unix()
-	rows, err := e.metaDB.Query(`
-		SELECT id, community_id FROM posts WHERE (deleted = 1 OR removed = 1) AND deleted_at > 0 AND deleted_at < ?
-	`, cutoff)
+func (e *Engine) takenDownOlderThan(maxAge time.Duration, unarchivedOnly bool) ([]uint64, int64, error) {
+	now := time.Now().Unix()
+	cutoff := now - int64(maxAge/time.Second)
+	q := `SELECT id, community_id FROM posts WHERE (deleted = 1 OR removed = 1) AND deleted_at > 0 AND deleted_at < ?`
+	if unarchivedOnly {
+		q = `SELECT id, community_id FROM posts WHERE (deleted = 1 OR removed = 1) AND bbs_archived_at = 0 AND deleted_at > 0 AND deleted_at < ?`
+	}
+	rows, err := e.metaDB.Query(q, cutoff)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	var ids []uint64
 	for rows.Next() {
@@ -1190,6 +1235,45 @@ func (e *Engine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
 	}
 	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, 0, err
+	}
+	return ids, now, nil
+}
+
+// ArchiveTakenDownPosts marks posts taken down more than maxAge ago as
+// archived out of the recycle bin (bbs_archived_at), keeping their bodies,
+// comments, votes and history in storage. Locked communities are skipped.
+func (e *Engine) ArchiveTakenDownPosts(maxAge time.Duration) (int, error) {
+	ids, now, err := e.takenDownOlderThan(maxAge, true)
+	if err != nil {
+		return 0, err
+	}
+	archived := 0
+	for _, id := range ids {
+		p, err := e.GetPost(id)
+		if err != nil {
+			continue
+		}
+		p.ArchivedAt = now
+		if err := putPostMeta(e.postsDB, p); err != nil {
+			return archived, fmt.Errorf("archive post %d: %w", id, err)
+		}
+		e.metaWriteMu.Lock()
+		_, err = e.metaDB.Exec("UPDATE posts SET bbs_archived_at = ? WHERE id = ?", now, id)
+		e.metaWriteMu.Unlock()
+		if err != nil {
+			return archived, fmt.Errorf("archive post %d: %w", id, err)
+		}
+		archived++
+	}
+	return archived, nil
+}
+
+// PurgeTakenDownPosts removes for good the posts taken down more than
+// maxAge ago (including archived ones). Locked communities are skipped.
+func (e *Engine) PurgeTakenDownPosts(maxAge time.Duration) (int, error) {
+	ids, _, err := e.takenDownOlderThan(maxAge, false)
 	if err != nil {
 		return 0, err
 	}
@@ -1685,8 +1769,9 @@ func (e *Engine) GetCommentsByCommunityFileFiltered(community, postFile string, 
 	return e.GetCommentsFiltered(p.ID, startFloor, limit, creatorName, creatorID)
 }
 
-// PurgeUserComments deletes all comments from an author created within maxAge (e.g. 7 days for anti-spam)
-func (e *Engine) PurgeUserComments(author string, maxAge time.Duration) (purged int, err error) {
+// RemoveUserComments marks all comments from an author created within maxAge
+// as removed (anti-spam), keeping floors and history intact.
+func (e *Engine) RemoveUserComments(author string, maxAge time.Duration) (removed int, err error) {
 	defer e.forgetCommentLines()
 	minTimestamp := time.Now().Add(-maxAge).Unix()
 	prefix := model.EncodeAuthorCommentPrefix(author)
@@ -1733,98 +1818,47 @@ func (e *Engine) PurgeUserComments(author string, maxAge time.Duration) (purged 
 				batch.Set(cKey, model.EncodeRFC822Comment(c), nil)
 			}
 		}
-		purged++
+		removed++
 	}
 
 	if err := batch.Commit(pebble.NoSync); err != nil {
 		return 0, err
 	}
-	return purged, nil
+	return removed, nil
 }
 
-// PurgeUserPosts deletes all posts created by an author within maxAge (anti-spam)
-func (e *Engine) PurgeUserPosts(author string, maxAge time.Duration) (purged int, err error) {
+// RemoveUserPosts takes down all live posts created by an author within maxAge
+// as removed by the system (anti-spam), keeping SQLite and Pebble consistent.
+func (e *Engine) RemoveUserPosts(author string, maxAge time.Duration) (removed int, err error) {
 	minTimestamp := time.Now().Add(-maxAge).Unix()
 	rows, err := e.metaDB.Query(`
-		SELECT id, community_id, post_file FROM posts WHERE creator_name = ? AND created_at >= ?
+		SELECT id FROM posts WHERE creator_name = ? AND created_at >= ? AND deleted = 0 AND removed = 0
 	`, author, minTimestamp)
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
-
-	type targetPost struct {
-		ID          uint64
-		CommunityID int64
-		PostFile    string
-	}
-	var targets []targetPost
+	var ids []uint64
 	for rows.Next() {
-		var t targetPost
-		if err := rows.Scan(&t.ID, &t.CommunityID, &t.PostFile); err == nil {
-			targets = append(targets, t)
+		var id uint64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
 		}
 	}
-
-	if len(targets) == 0 {
-		return 0, nil
-	}
-
-	e.metaWriteMu.Lock()
-	defer e.metaWriteMu.Unlock()
-
-	tx, err := e.metaDB.Begin()
+	err = rows.Err()
+	rows.Close()
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-
-	delStmt, err := tx.Prepare("DELETE FROM posts WHERE id = ?")
-	if err != nil {
-		return 0, err
-	}
-	defer delStmt.Close()
-
-	batch := e.postsDB.NewBatch()
-	defer batch.Close()
-
-	for _, t := range targets {
-		if _, err := delStmt.Exec(t.ID); err != nil {
-			return 0, err
-		}
-
-		// Mark as Deleted in Pebble posts.db (so Rebuild won't restore it)
-		key := model.EncodePostMetaKey(t.ID)
-		val, closer, err := e.postsDB.Get(key)
-		if err == nil {
-			meta := model.DecodeRFC822PostMeta(val)
-			closer.Close()
-			meta["Deleted"] = "true"
-			var b strings.Builder
-			for k, v := range meta {
-				if k == "Encoding" { // obsolete header of old records
-					continue
-				}
-				b.WriteString(fmt.Sprintf("%s: %s\n", k, v))
+	for _, id := range ids {
+		if _, err := e.RemovePost(id, SystemTakedownName, 0, "anti-spam"); err != nil {
+			if errors.Is(err, ErrPostHidden) {
+				continue
 			}
-			batch.Set(key, []byte(b.String()), nil)
+			return removed, fmt.Errorf("remove post %d: %w", id, err)
 		}
-
-		// Remove local cache file
-		if e.separateCache() {
-			os.Remove(filepath.Join(e.communityCacheDir(t.CommunityID), t.PostFile))
-		}
-		purged++
+		removed++
 	}
-
-	if err := batch.Commit(pebble.NoSync); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-
-	return purged, nil
+	return removed, nil
 }
 
 // ClearCommunity completely removes all posts, comments, votes, history,
@@ -2628,29 +2662,10 @@ func (e *Engine) FlushDirtyDeltas() {
 // Cache File Management
 // -----------------------------------------------------------------------------
 
-// BoardDir resolves the canonical directory for a board under $BBSHOME/boards
-func BoardDir(bbsHome, community string) string {
-	if community == "" {
-		return filepath.Join(bbsHome, "boards")
-	}
-	c := string(community[0])
-	candidates := []string{
-		filepath.Join(bbsHome, "boards", strings.ToUpper(c), community),
-		filepath.Join(bbsHome, "boards", strings.ToLower(c), community),
-		filepath.Join(bbsHome, "boards", c, community),
-		filepath.Join(bbsHome, "boards", community),
-	}
-	for _, cand := range candidates {
-		if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
-			return cand
-		}
-	}
-	return filepath.Join(bbsHome, "boards", strings.ToUpper(c), community)
-}
-
 // BoardFilePath returns the path of the post in the BBS board, which is
 // named after the current name of the community. It returns "" for posts of
-// a soft-deleted community, whose name may now belong to another board.
+// a soft-deleted community, whose name may now belong to another board, or if
+// the site reads no files.
 func (e *Engine) BoardFilePath(p *model.Post) string {
 	if p.PostFile == "" || p.PostFile == "-" {
 		return ""
@@ -2658,7 +2673,11 @@ func (e *Engine) BoardFilePath(p *model.Post) string {
 	if p.CommunityID != 0 && !e.reg.Active(p.CommunityID) {
 		return ""
 	}
-	return filepath.Join(BoardDir(e.cfg.BBSHome, p.Community), p.PostFile)
+	dir := e.cfg.Files.PostsDir(p.Community)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, p.PostFile)
 }
 
 // CacheFilePath returns the path of the cache file of the post, which is
@@ -2679,7 +2698,7 @@ func (e *Engine) WritePostCache(p *model.Post) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, e.cfg.Codec().EncodeContent([]byte(p.Text())), 0644)
+	return os.WriteFile(path, e.cfg.Codec.EncodeContent([]byte(p.Text())), 0644)
 }
 
 // IsSubmitter is Reddit's is_submitter: whether c is by the creator of p as
@@ -2721,8 +2740,8 @@ func commentMoreLine(text, name string, op, cont bool) string {
 // "|" or leading mark. Non-userids (e.g. "[系統安全局]") come from imports.
 func commentAuthor(name string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		// Nor a character whose Big5 trail byte is '|', for mbbsd.
-		if r == '|' || (r >= 0x80 && bytes.IndexByte(big5uao.Encode(string(r)), '|') >= 0) {
+		// Nor a character that has it in the encoding of the BBS, for mbbsd.
+		if r == '|' || (r >= 0x80 && bytes.IndexByte(siteapi.Legacy.EncodeText(string(r), utf8.UTFMax), '|') >= 0) {
 			return '?'
 		}
 		return r
@@ -2824,7 +2843,7 @@ func (e *Engine) AppendCommentCache(c *model.Comment) error {
 	}
 	defer f.Close()
 
-	data := e.cfg.Codec().EncodeContent([]byte(FormatCommentBlock(p, c)))
+	data := e.cfg.Codec.EncodeContent([]byte(FormatCommentBlock(p, c)))
 
 	_, err = f.Write(data)
 	if boardPath != "" && boardPath != path {
@@ -2866,7 +2885,7 @@ func (e *Engine) AppendMergedCommentCache(floor *model.Comment, content string) 
 	if formatted == "" {
 		return nil
 	}
-	data := e.cfg.Codec().EncodeContent([]byte(formatted))
+	data := e.cfg.Codec.EncodeContent([]byte(formatted))
 
 	path := e.CacheFilePath(p)
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
@@ -2887,8 +2906,8 @@ func (e *Engine) SetPostContent(postID uint64, content string) error {
 	if err != nil {
 		return err
 	}
-	p.Content = content
-	return putPostBody(e.postsDB, p)
+	p.Content, p.BBSHeader = content, model.BBSHeader{}
+	return putPost(e.postsDB, p)
 }
 
 // OverwritePostContent replaces the body of a post as is, without a
@@ -2899,9 +2918,9 @@ func (e *Engine) OverwritePostContent(postID uint64, content string, touch bool)
 	if err != nil {
 		return nil, err
 	}
-	p.Content = content
+	p.Content, p.BBSHeader = content, model.BBSHeader{}
 	if !touch {
-		if err := putPostBody(e.postsDB, p); err != nil {
+		if err := putPost(e.postsDB, p); err != nil {
 			return nil, fmt.Errorf("write post body failed: %w", err)
 		}
 	} else {
@@ -2921,7 +2940,7 @@ func (e *Engine) OverwritePostContent(postID uint64, content string, touch bool)
 	return p, nil
 }
 
-func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) {
+func (e *Engine) RenderFullPostText(postID uint64, c siteapi.Codec) ([]byte, error) {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return nil, err
@@ -2936,33 +2955,19 @@ func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) 
 				reason = "本文已被刪除"
 			}
 		}
-		return model.Codec(asBig5).EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
+		return c.EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
 	}
 
-	if p.Content == "" && !p.Hidden && p.PostFile != "" && p.PostFile != "-" {
+	if p.Content == "" && !p.RenderHeaders && !p.Hidden && p.PostFile != "" && p.PostFile != "-" {
 		// Fallback: reload content from BBS disk file if content was empty upon initial creation
 		var paths []string
-		switch {
-		case p.CommunityID != 0 && !e.reg.Active(p.CommunityID):
-			// The name of a deleted community may belong to another board.
-		case len(p.Community) > 0:
-			c := string(p.Community[0])
-			paths = []string{
-				filepath.Join(e.cfg.BBSHome, "boards", c, p.Community, p.PostFile),
-				filepath.Join(e.cfg.BBSHome, "boards", strings.ToUpper(c), p.Community, p.PostFile),
-				filepath.Join(e.cfg.BBSHome, "boards", strings.ToLower(c), p.Community, p.PostFile),
-				filepath.Join(e.cfg.BBSHome, "boards", p.Community, p.PostFile),
-			}
-		default:
-			matches, _ := filepath.Glob(filepath.Join(e.cfg.BBSHome, "boards", "*", "*", p.PostFile))
-			if len(matches) == 0 {
-				matches, _ = filepath.Glob(filepath.Join(e.cfg.BBSHome, "boards", "*", p.PostFile))
-			}
-			paths = matches
+		// The name of a deleted community may belong to another board.
+		if p.CommunityID == 0 || e.reg.Active(p.CommunityID) {
+			paths = e.cfg.Files.PostPaths(p.Community, p.PostFile)
 		}
 		for _, pth := range paths {
 			if b, rErr := ReadArticleFile(pth); rErr == nil && len(b) > 0 {
-				p.Content = string(e.cfg.Codec().ImportContent(b))
+				p.Content = string(e.cfg.Codec.ImportContent(b))
 				_ = e.SetPostContent(p.ID, p.Content)
 				break
 			}
@@ -2974,12 +2979,12 @@ func (e *Engine) RenderFullPostText(postID uint64, asBig5 bool) ([]byte, error) 
 		return nil, err
 	}
 
-	return RenderPostWithComments(p, comments, asBig5), nil
+	return RenderPostWithComments(p, comments, c), nil
 }
 
 // RenderAndSave renders the full post (content + active comments) and updates the canonical BBS disk file
 func (e *Engine) RenderAndSave(p *model.Post) error {
-	rendered, err := e.RenderFullPostText(p.ID, e.cfg.IsBig5())
+	rendered, err := e.RenderFullPostText(p.ID, e.cfg.Codec)
 	if err != nil {
 		return err
 	}
@@ -3013,16 +3018,39 @@ func (e *Engine) RenderAndSave(p *model.Post) error {
 // -----------------------------------------------------------------------------
 
 func (e *Engine) UpdatePost(postID uint64, newTitle, newContent, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
-	return e.updatePost(postID, newTitle, newContent, nil, editorName, editorID, expectedModified)
+	return e.updatePost(postID, newTitle, newContent, nil, false, editorName, editorID, expectedModified)
 }
 
 // UpdatePostFormat is UpdatePost that also sets the format of the body
 // (UpdatePost keeps it).
 func (e *Engine) UpdatePostFormat(postID uint64, newTitle, newContent string, format model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
-	return e.updatePost(postID, newTitle, newContent, &format, editorName, editorID, expectedModified)
+	return e.updatePost(postID, newTitle, newContent, &format, false, editorName, editorID, expectedModified)
 }
 
-func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+// UpdatePostBody is UpdatePost with the body alone: the header lines of a
+// BBS post are not in it and stay, with the title in them. A nil format
+// keeps that of the body.
+func (e *Engine) UpdatePostBody(postID uint64, newTitle, newBody string, format *model.BodyFormat, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
+	return e.updatePost(postID, newTitle, newBody, format, true, editorName, editorID, expectedModified)
+}
+
+// cutHeader takes the header made for p (or the one it gets with title) off
+// text, which may have been through the encoding of the BBS.
+func (e *Engine) cutHeader(p *model.Post, title, text string) (string, bool) {
+	q := *p
+	q.Title = title
+	for _, h := range []string{p.Header(), q.Header()} {
+		b, _ := e.cfg.Codec.EscapeContent(e.cfg.Codec.EncodeContent([]byte(h)))
+		for _, h := range []string{h, string(b)} {
+			if rest, ok := strings.CutPrefix(text, h); ok {
+				return rest, true
+			}
+		}
+	}
+	return text, false
+}
+
+func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *model.BodyFormat, bodyOnly bool, editorName string, editorID model.PersonID, expectedModified int64) (uint32, int64, error) {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return 0, 0, err
@@ -3042,19 +3070,34 @@ func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *
 	if format != nil {
 		newFormat = *format
 	}
+	title := p.Title
+	if newTitle != "" {
+		title = newTitle
+	}
+	newHeader := p.BBSHeader
 	if newFormat == model.BodyFormatMarkdown {
-		newContent = model.StripBBSHeader(newContent)
-	} else if p.BodyFormat == model.BodyFormatMarkdown && !model.HasBBSHeader(newContent) {
-		title := p.Title
-		if newTitle != "" {
-			title = newTitle
+		newContent = posthead.Strip(newContent)
+		newHeader.RenderHeaders = false // always
+	} else if p.BodyFormat == model.BodyFormatMarkdown {
+		newHeader.RenderHeaders = bodyOnly || posthead.Of(newContent) == ""
+	} else if p.RenderHeaders {
+		rest, same := e.cutHeader(p, title, newContent)
+		if same || !bodyOnly {
+			newContent = rest
 		}
-		newContent = model.BBSPostHeader(p.CreatorName, p.Community, title, p.CreatedAt) + newContent
+		// Changed or removed in mbbsd: the text is all there is.
+		newHeader.RenderHeaders = same || bodyOnly
+	} else if header := posthead.Of(p.Content); bodyOnly {
+		// Also from a client that still has the text with its header.
+		newContent = posthead.Retitle(header, title) + strings.TrimPrefix(newContent, header)
+	} else if title != p.Title && header != "" && posthead.Of(newContent) == header {
+		// mbbsd lets authors write the header; if they did not, it follows.
+		newContent = posthead.Retitle(header, title) + newContent[len(header):]
 	}
 
 	// Compare with current content and title in DB!
 	isTitleChanged := newTitle != "" && newTitle != p.Title
-	isContentChanged := newContent != p.Content || (format != nil && *format != p.BodyFormat)
+	isContentChanged := newContent != p.Content || newHeader != p.BBSHeader || (format != nil && *format != p.BodyFormat)
 
 	if !isTitleChanged && !isContentChanged {
 		// No changes made! Return revision 0
@@ -3082,9 +3125,11 @@ func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *
 		EditedAt:    now,
 		EditorName:  editorName,
 		EditorID:    editorID,
+		BBSOrigin:   p.BBSOrigin,
 		BBSSiteSig:  p.BBSSiteSig,
 		BBSEditMark: p.BBSEditMark,
 		BodyFormat:  p.BodyFormat,
+		BBSHeader:   p.BBSHeader,
 		Content:     p.Content,
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
@@ -3097,7 +3142,7 @@ func (e *Engine) updatePost(postID uint64, newTitle, newContent string, format *
 	if newTitle != "" {
 		p.Title = newTitle
 	}
-	p.Content = newContent
+	p.Content, p.BBSHeader = newContent, newHeader
 	if format != nil {
 		p.BodyFormat = *format
 	}
@@ -3160,8 +3205,10 @@ func (e *Engine) UpdatePostTitle(postID uint64, newTitle, editorName string, edi
 		EditorName:  editorName,
 		EditorID:    editorID,
 		Action:      "update_title",
+		MetaOnly:    true,
 		BodyFormat:  p.BodyFormat,
-		Content:     p.Content,
+		BBSHeader:   p.BBSHeader,
+		Content:     "",
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
 	revVal := model.EncodeRFC822PostRevision(revRecord)
@@ -3173,8 +3220,16 @@ func (e *Engine) UpdatePostTitle(postID uint64, newTitle, editorName string, edi
 	p.Modified = now
 
 	// 3. Update the post metadata: the revision above keeps the old title,
-	// so RebuildSQLiteFromPebble can only learn the new one from here.
-	if err := putPostMeta(e.postsDB, p); err != nil {
+	// so RebuildSQLiteFromPebble can only learn the new one from here. The
+	// text of BBS posts has the title too.
+	put := putPostMeta
+	if p.BodyFormat != model.BodyFormatMarkdown && !p.RenderHeaders {
+		header := posthead.Of(p.Content)
+		if h := posthead.Retitle(header, newTitle); h != header {
+			p.Content, put = h+p.Content[len(header):], putPost
+		}
+	}
+	if err := put(e.postsDB, p); err != nil {
 		return 0, fmt.Errorf("update post failed: %w", err)
 	}
 
@@ -3231,7 +3286,11 @@ func (e *Engine) takeDownPost(postID uint64, deleterName string, deleterID model
 	// 1. Determine next revision
 	nextRev := e.lastPostRevision(postID) + 1
 
-	// 2. Archive previous version into historyDB with Action="delete"
+	// 2. Record takedown metadata in historyDB without copying the body.
+	action := "delete"
+	if remove {
+		action = "remove"
+	}
 	now := time.Now().Unix()
 	if now <= p.Modified {
 		now = p.Modified + 1
@@ -3249,10 +3308,12 @@ func (e *Engine) takeDownPost(postID uint64, deleterName string, deleterID model
 		EditedAt:    now,
 		EditorName:  deleterName,
 		EditorID:    deleterID,
-		Action:      "delete",
+		Action:      action,
+		MetaOnly:    true,
 		Reason:      reason,
 		BodyFormat:  p.BodyFormat,
-		Content:     p.Content,
+		BBSHeader:   p.BBSHeader,
+		Content:     "",
 	}
 	revKey := model.EncodePostHistoryKey(p.ID, nextRev)
 	revVal := model.EncodeRFC822PostRevision(revRecord)
@@ -3267,13 +3328,14 @@ func (e *Engine) takeDownPost(postID uint64, deleterName string, deleterID model
 		p.Deletion.Delete(p.CreatorName, p.CreatorID, deleterName, deleterID, reason, now)
 	}
 	p.Modified = now
+	p.ArchivedAt = 0 // into the recycle bin
 	if err := putPostMeta(e.postsDB, p); err != nil {
 		return 0, fmt.Errorf("update post failed: %w", err)
 	}
 
 	// 4. Update SQLite
 	e.metaWriteMu.Lock()
-	_, _ = e.metaDB.Exec("UPDATE posts SET deleted = ?, removed = ?, deleted_at = ?, mod_person_name = ?, mod_person_id = ?, reason = ?, modified = ? WHERE id = ?",
+	_, _ = e.metaDB.Exec("UPDATE posts SET deleted = ?, removed = ?, deleted_at = ?, bbs_archived_at = 0, mod_person_name = ?, mod_person_id = ?, reason = ?, modified = ? WHERE id = ?",
 		boolToInt(p.Deleted), boolToInt(p.Removed), p.DeletedAt, p.ModPersonName, p.ModPersonID, p.Reason, now, p.ID)
 	e.metaWriteMu.Unlock()
 
@@ -3301,6 +3363,7 @@ func (e *Engine) UndeletePost(postID uint64) error {
 	}
 	now := time.Now().Unix()
 	p.Deletion.Restore()
+	p.ArchivedAt = 0
 	p.Modified = now
 
 	if err := putPostMeta(e.postsDB, p); err != nil {
@@ -3308,7 +3371,7 @@ func (e *Engine) UndeletePost(postID uint64) error {
 	}
 
 	e.metaWriteMu.Lock()
-	_, _ = e.metaDB.Exec("UPDATE posts SET deleted = 0, removed = 0, deleted_at = 0, mod_person_name = '', mod_person_id = 0, reason = '', modified = ? WHERE id = ?",
+	_, _ = e.metaDB.Exec("UPDATE posts SET deleted = 0, removed = 0, deleted_at = 0, bbs_archived_at = 0, mod_person_name = '', mod_person_id = 0, reason = '', modified = ? WHERE id = ?",
 		now, p.ID)
 	e.metaWriteMu.Unlock()
 
@@ -3871,9 +3934,9 @@ func (e *Engine) importPostBatch(batch []*ImportedPostData, renderTarget string,
 				defer func() { <-sem }()
 				var rendered []byte
 				if isLegacy {
-					rendered = RenderLegacyPostWithComments(it.Post, it.Comments, e.cfg.IsBig5())
+					rendered = RenderLegacyPostWithComments(it.Post, it.Comments, e.cfg.Codec)
 				} else {
-					rendered = RenderPostWithComments(it.Post, it.Comments, e.cfg.IsBig5())
+					rendered = RenderPostWithComments(it.Post, it.Comments, e.cfg.Codec)
 				}
 				targetPath := filepath.Join(renderTarget, it.Post.PostFile)
 				_ = os.WriteFile(targetPath, rendered, 0644)
@@ -4100,7 +4163,7 @@ func (e *Engine) SetPostEditMarkByCommunityFile(community, postFile, mark string
 }
 
 // RenderPostWithComments renders a post and its comments directly in memory
-func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
+func RenderPostWithComments(p *model.Post, comments []*model.Comment, c siteapi.Codec) []byte {
 	var buf bytes.Buffer
 	if p.Hidden {
 		// Even content an older lock kept, or comments that raced it.
@@ -4114,11 +4177,11 @@ func RenderPostWithComments(p *model.Post, comments []*model.Comment, asBig5 boo
 		buf.WriteString(FormatCommentBlock(p, c))
 	}
 
-	return model.Codec(asBig5).EncodeContent(buf.Bytes())
+	return c.EncodeContent(buf.Bytes())
 }
 
 // MaxArticleFileSize is the most of an article file that is read: above
-// mbbsd's EDIT_SIZE_LIMIT (32MB) of Big5 even in UTF-8, and a guard against
+// mbbsd's EDIT_SIZE_LIMIT (32MB) even in UTF-8, and a guard against
 // corrupted files (sparse ones claim tens of GiB).
 const MaxArticleFileSize = 50 * 1024 * 1024
 
@@ -4181,8 +4244,9 @@ func visualWidth(s string) int {
 	return w
 }
 
-// RenderLegacyComment renders a single comment in legacy BBS push format
-func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
+// RenderLegacyComment renders a single comment in legacy BBS push format, in
+// UTF-8.
+func RenderLegacyComment(c *model.Comment) []byte {
 	if c.DeletedOrRemoved() {
 		cleanReason := strings.TrimSpace(storedCodec().ImportText([]byte(c.Reason)))
 		isSelf := !c.Removed && (c.Deleted || cleanReason == "自刪")
@@ -4200,7 +4264,7 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 				s = "\x1b[1;30m[此推文已被移除]\x1b[m\n"
 			}
 		}
-		return model.Codec(asBig5).EncodeContent([]byte(s))
+		return svctext.UTF8{}.EncodeContent([]byte(s))
 	}
 
 	var buf bytes.Buffer
@@ -4272,11 +4336,11 @@ func RenderLegacyComment(c *model.Comment, asBig5 bool) []byte {
 			tagColor, tag, c.CreatorName, line, strings.Repeat(" ", pad), tail))
 	}
 
-	return model.Codec(asBig5).EncodeContent(buf.Bytes())
+	return svctext.UTF8{}.EncodeContent(buf.Bytes())
 }
 
 // RenderLegacyPostWithComments renders a post and its comments directly in memory in legacy BBS push format
-func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBig5 bool) []byte {
+func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, c siteapi.Codec) []byte {
 	var buf bytes.Buffer
 	if p.Hidden {
 		// Even content an older lock kept, or comments that raced it.
@@ -4286,15 +4350,15 @@ func RenderLegacyPostWithComments(p *model.Post, comments []*model.Comment, asBi
 		buf.WriteString(p.Text())
 	}
 
-	for _, c := range comments {
-		buf.Write(RenderLegacyComment(c, false))
+	for _, cm := range comments {
+		buf.Write(RenderLegacyComment(cm))
 	}
 
-	return model.Codec(asBig5).EncodeContent(buf.Bytes())
+	return c.EncodeContent(buf.Bytes())
 }
 
 // RenderLegacyPostText renders a post and its comments from storage in legacy BBS format
-func (e *Engine) RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error) {
+func (e *Engine) RenderLegacyPostText(postID uint64, c siteapi.Codec) ([]byte, error) {
 	p, err := e.GetPost(postID)
 	if err != nil {
 		return nil, err
@@ -4308,7 +4372,7 @@ func (e *Engine) RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error
 				reason = "本文已被刪除"
 			}
 		}
-		return model.Codec(asBig5 || e.cfg.IsBig5()).EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
+		return c.EncodeContent([]byte(fmt.Sprintf("[%s]\n", reason))), nil
 	}
 
 	comments, err := e.GetComments(postID, 1, 100000)
@@ -4316,7 +4380,7 @@ func (e *Engine) RenderLegacyPostText(postID uint64, asBig5 bool) ([]byte, error
 		return nil, err
 	}
 
-	return RenderLegacyPostWithComments(p, comments, asBig5 || e.cfg.IsBig5()), nil
+	return RenderLegacyPostWithComments(p, comments, c), nil
 }
 
 // RenderCommunityOptions defines parameters for bulk community rendering
@@ -4341,7 +4405,7 @@ func (e *Engine) RenderCommunity(opts RenderCommunityOptions) (int, error) {
 	}
 	targetDir := opts.TargetDir
 	if opts.BoardFiles {
-		targetDir = BoardDir(e.cfg.BBSHome, e.reg.Name(cid))
+		targetDir = e.cfg.Files.PostsDir(e.reg.Name(cid))
 	}
 	if targetDir == "" {
 		return 0, fmt.Errorf("targetDir cannot be empty")
@@ -4397,9 +4461,9 @@ func (e *Engine) RenderCommunity(opts RenderCommunityOptions) (int, error) {
 				var rendered []byte
 				var rErr error
 				if opts.LegacyFormat {
-					rendered, rErr = e.RenderLegacyPostText(it.id, e.cfg.IsBig5())
+					rendered, rErr = e.RenderLegacyPostText(it.id, e.cfg.Codec)
 				} else {
-					rendered, rErr = e.RenderFullPostText(it.id, e.cfg.IsBig5())
+					rendered, rErr = e.RenderFullPostText(it.id, e.cfg.Codec)
 				}
 				if rErr == nil && len(rendered) > 0 {
 					targetPath := filepath.Join(targetDir, it.postFile)

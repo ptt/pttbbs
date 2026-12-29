@@ -68,7 +68,12 @@ func TestTakeEditMarks(t *testing.T) {
 func TestSiteSigRFC822(t *testing.T) {
 	p := &Post{Title: "t", Content: "x", BBSSiteSig: testOrigin + "\x1b[m" + testURL}
 	got := DecodeRFC822PostMeta(EncodeRFC822PostMeta(p))
-	if sig, mark := SiteSigFromRFC822(got); sig != p.BBSSiteSig || mark != "" {
+	if _, sig, mark := SiteSigFromRFC822(got); sig != p.BBSSiteSig || mark != "" {
 		t.Errorf("round trip: %q %q", sig, mark)
+	}
+	p = &Post{Title: "t", BBSOrigin: BBSOrigin{BBSFrom: "1.2.3.4 (臺灣 \"x\")", BBSURL: "https://x/y: z"}}
+	got = DecodeRFC822PostMeta(EncodeRFC822PostMeta(p))
+	if o, sig, _ := SiteSigFromRFC822(got); o != p.BBSOrigin || sig != "" {
+		t.Errorf("round trip: %+v %q", o, sig)
 	}
 }

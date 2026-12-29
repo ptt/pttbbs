@@ -108,7 +108,9 @@ type Post struct {
 	LastCommentAt int64    `json:"last_comment_at,omitempty"`
 	Filemode      int      `json:"filemode"`
 	Money         int      `json:"money,omitempty"` // fileheader_t.money
-	// BBSSiteSig: the lines shown after the body and "--" (see sitesig.go).
+	// The lines shown after the body and "--" (see sitesig.go): made of
+	// BBSOrigin, or BBSSiteSig as text.
+	BBSOrigin
 	BBSSiteSig string `json:"bbs_site_sig,omitempty"`
 	// BBSEditMark: the line of the last edit, shown after the site
 	// signature (see sitesig.go); each edit replaces it.
@@ -122,7 +124,11 @@ type Post struct {
 	// as "locked" (its old name) in the stored meta and JSON.
 	Hidden bool `json:"locked,omitempty"`
 	Deletion
-	Content string `json:"content"` // UTF-8 Post Body
+	BBSHeader
+	// ArchivedAt: when it left the list it was in, kept in storage: that of
+	// the board (Archived), or of a post taken down, the recycle bin.
+	ArchivedAt int64  `json:"bbs_archived_at,omitempty"`
+	Content    string `json:"content"` // UTF-8 Post Body
 	// BodyFormat: how Content is written (see bodyformat.go).
 	BodyFormat       BodyFormat `json:"bbs_body_format,omitempty"`
 	IsNewID          bool       `json:"bbs_is_newid,omitempty"`       // posted with < 14 login days (NEWIDPOST)
@@ -157,6 +163,10 @@ type CrosspostOrigin struct {
 	CreatorID       PersonID `json:"creator_id"`
 	CreatedAt       int64    `json:"created_at"`
 }
+
+// Archived tells whether the post is out of the list of its board, taking
+// no more comments or votes, as Reddit's archived posts.
+func (p *Post) Archived() bool { return p.ArchivedAt > 0 && !p.DeletedOrRemoved() }
 
 // NetScore calculates upvotes - downvotes
 func (p *Post) NetScore() int {
@@ -254,13 +264,16 @@ type PostRevision struct {
 	EditedAt    int64    `json:"edited_at"`
 	EditorName  string   `json:"editor_name"` // who made this revision; Lemmy keeps no revisions
 	EditorID    PersonID `json:"editor_id"`
-	Action      string   `json:"action,omitempty"` // "update" or "delete"
+	Action      string   `json:"action,omitempty"` // "update", "update_title", "delete", or "remove"
+	MetaOnly    bool     `json:"bbs_meta_only,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
 	// The site signature of the post with Content (see Post).
+	BBSOrigin
 	BBSSiteSig  string     `json:"bbs_site_sig,omitempty"`
 	BBSEditMark string     `json:"bbs_edit_mark,omitempty"`
 	BodyFormat  BodyFormat `json:"bbs_body_format,omitempty"`
 	Content     string     `json:"content"`
+	BBSHeader
 }
 
 // CommentRevision represents an archived previous version of an edited comment
@@ -705,9 +718,13 @@ func EncodeRFC822PostMeta(p *Post) []byte {
 	if p.Hidden {
 		b.WriteString("Locked: true\n")
 	}
-	writeSiteSig(&b, p.BBSSiteSig, p.BBSEditMark)
+	writeSiteSig(&b, p.BBSOrigin, p.BBSSiteSig, p.BBSEditMark)
 	writeBodyFormat(&b, p.BodyFormat)
+	p.BBSHeader.writeRFC822(&b)
 	p.Deletion.writeRFC822(&b)
+	if p.ArchivedAt > 0 {
+		fmt.Fprintf(&b, "ArchivedAt: %d\n", p.ArchivedAt)
+	}
 	return []byte(b.String())
 }
 
@@ -867,11 +884,15 @@ func EncodeRFC822PostRevision(r *PostRevision) []byte {
 	if r.Action != "" {
 		b.WriteString(fmt.Sprintf("Action: %s\n", HeaderValue(r.Action)))
 	}
+	if r.MetaOnly {
+		b.WriteString("MetaOnly: true\n")
+	}
 	if r.Reason != "" {
 		b.WriteString(fmt.Sprintf("Reason: %s\n", HeaderValue(r.Reason)))
 	}
-	writeSiteSig(&b, r.BBSSiteSig, r.BBSEditMark)
+	writeSiteSig(&b, r.BBSOrigin, r.BBSSiteSig, r.BBSEditMark)
 	writeBodyFormat(&b, r.BodyFormat)
+	r.BBSHeader.writeRFC822(&b)
 	b.WriteString("\n")
 	b.WriteString(r.Content)
 	return []byte(b.String())
@@ -891,8 +912,10 @@ func DecodeRFC822PostRevision(val []byte) (*PostRevision, error) {
 
 	lines := strings.Split(headerText, "\n")
 	h := DecodeRFC822PostMeta([]byte(headerText))
-	r.BBSSiteSig, r.BBSEditMark = SiteSigFromRFC822(h)
+	r.BBSOrigin, r.BBSSiteSig, r.BBSEditMark = SiteSigFromRFC822(h)
 	r.BodyFormat = BodyFormat(h["BodyFormat"])
+	r.BBSHeader = BBSHeaderFromRFC822(h)
+	r.MetaOnly = h["MetaOnly"] == "true"
 	for _, l := range lines {
 		if k, v, ok := strings.Cut(l, ": "); ok {
 			switch k {

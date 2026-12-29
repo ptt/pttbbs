@@ -9,26 +9,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-)
 
-// Board attributes (boardheader_t.brdattr, BRD_* in include/pttstruct.h)
-// that nest.svc exposes as booleans.
-const (
-	BrdGroupBoard       uint32 = 0x00000008 // BRD_GROUPBOARD: a group of boards
-	BrdHide             uint32 = 0x00000010 // BRD_HIDE: only members can see it
-	BrdAnonymous        uint32 = 0x00000040 // BRD_ANONYMOUS
-	BrdNoComments       uint32 = 0x00001000 // BRD_NO_COMMENTS
-	BrdNoDownvote       uint32 = 0x00010000 // BRD_NO_DOWNVOTE
-	BrdRestrictedPost   uint32 = 0x00040000 // BRD_RESTRICTEDPOST: only members can post
-	BrdOver18           uint32 = 0x01000000 // BRD_OVER18
-	BrdNoReply          uint32 = 0x02000000 // BRD_NOREPLY
-	BrdCommentReadOnly  uint32 = 0x40000000 // BRD_COMMENT_READONLY
-	BrdNoSelfDeletePost uint32 = 0x08000000 // BRD_NOSELFDELPOST
+	"bof/lib/flags"
 )
 
 // Community is a board, named and shaped after the Lemmy community
 // (https://join-lemmy.org/api/interfaces/Community.html) and filled from
-// boardheader_t (include/pttstruct.h), which stays the source of truth
+// boardheader_t (include/bof_struct.h), which stays the source of truth
 // (.BRD, written by mbbsd).
 //
 // The ID is owned by nest.svc and never changes; Name may be changed by
@@ -85,14 +72,14 @@ type CommunityModerator struct {
 // Derive sets the booleans derived from Flags.
 func (c *Community) Derive() {
 	has := func(f uint32) bool { return c.Flags&f != 0 }
-	c.NSFW = has(BrdOver18)
-	c.Hidden = has(BrdHide)
-	c.PostingRestrictedToMembers = has(BrdRestrictedPost)
-	c.IsGroup = has(BrdGroupBoard)
-	c.Anonymous = has(BrdAnonymous)
-	c.CommentsDisabled = has(BrdNoComments)
-	c.DownvotesDisabled = has(BrdNoDownvote)
-	c.RepliesDisabled = has(BrdNoReply)
+	c.NSFW = has(flags.CommunityNSFW)
+	c.Hidden = has(flags.CommunityHidden)
+	c.PostingRestrictedToMembers = has(flags.CommunityBBSMembersPost)
+	c.IsGroup = has(flags.CommunityBBSGroup)
+	c.Anonymous = has(flags.CommunityBBSAnonymous)
+	c.CommentsDisabled = has(flags.CommunityBBSCommentsDisabled)
+	c.DownvotesDisabled = has(flags.CommunityBBSNoDownvotes)
+	c.RepliesDisabled = has(flags.CommunityBBSRepliesDisabled)
 }
 
 // DeletedOrRemoved reports whether it has been taken down at all. Its posts

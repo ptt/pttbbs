@@ -12,7 +12,7 @@ import (
 
 	"bof-site/big5uao"
 	"bof-site/fhdr"
-	"bof/service/nest/model"
+	"bof/lib/svctext"
 	"bof/service/nest/storage"
 )
 
@@ -33,7 +33,7 @@ func TestDecodeHeaderText(t *testing.T) {
 		}
 	}
 	// Not Big5: bytes that are not UTF-8 are escaped (shown as '?').
-	if got := decodeHeaderText("\xdc", false); fhdr.Visible(got) != "?" || !fhdr.Escaped(got) {
+	if got := decodeHeaderText("\xdc", false); svctext.Visible(got) != "?" || !svctext.Escaped(got) {
 		t.Errorf("not Big5: %q", got)
 	}
 }
@@ -108,7 +108,7 @@ func TestImportBig5Owner(t *testing.T) {
 	}
 
 	// sync-dir writes the owner back in Big5.
-	rec := newRecord(p, model.Codec(true))
+	rec := newRecord(p, Codec(true))
 	if got := cString(rec[fhdr.OwnerOff : fhdr.OwnerOff+fhdr.OwnerLen]); got != string(big5uao.Encode("[系統安全局]")) {
 		t.Errorf(".DIR owner %q, want Big5", got)
 	}

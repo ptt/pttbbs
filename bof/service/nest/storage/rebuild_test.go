@@ -14,6 +14,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
+	"bof/lib/svctext"
 	"bof/service/nest/model"
 )
 
@@ -69,11 +70,11 @@ func dumpMetaRows(t *testing.T, db *sql.DB) map[string]string {
 func TestRebuildReproducesLiveSQLite(t *testing.T) {
 	dir := t.TempDir()
 	e, err := OpenEngine(Config{
-		DataDir:        filepath.Join(dir, "db"),
-		CacheDir:       filepath.Join(dir, "cache"),
-		CacheSizeMB:    16,
-		FlushSeconds:   3600,
-		FilterEncoding: "utf-8",
+		DataDir:      filepath.Join(dir, "db"),
+		CacheDir:     filepath.Join(dir, "cache"),
+		CacheSizeMB:  16,
+		FlushSeconds: 3600,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ func TestRebuildReproducesLiveSQLite(t *testing.T) {
 	spam := create("M.1.A.003", "spam target", "author")
 	comment(spam, "spammer", time.Now().Unix())
 	e.FlushDirtyDeltas()
-	_, err = e.PurgeUserComments("spammer", time.Hour)
+	_, err = e.RemoveUserComments("spammer", time.Hour)
 	must(err)
 
 	// Content edits, deletion, restore, meta and votes reset.

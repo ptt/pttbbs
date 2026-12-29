@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/model"
+	sitetest "bof/siteapi/test"
 )
 
 func TestShardedEngineRoutingAndID(t *testing.T) {
@@ -37,11 +39,11 @@ func TestShardedEngineRoutingAndID(t *testing.T) {
 	}
 
 	baseCfg := Config{
-		BBSHome:        tmpDir,
-		CacheSizeMB:    128,
-		FlushSeconds:   1,
-		MinReplyRunes:  20,
-		FilterEncoding: "utf-8",
+		BBSHome: tmpDir, Files: sitetest.PostFiles(tmpDir),
+		CacheSizeMB:   128,
+		FlushSeconds:  1,
+		MinReplyRunes: 20,
+		Codec:         svctext.UTF8{},
 	}
 
 	sharded, err := OpenShardedEngine(baseCfg, locations, pins)
@@ -161,13 +163,13 @@ func TestShardedEngineRoutingAndID(t *testing.T) {
 		t.Errorf("VoteRecord mismatch: %+v", votes[0])
 	}
 
-	// 6. Verify cross-shard PurgeUserPosts and PurgeUserComments
-	purgedPosts, err := sharded.PurgeUserPosts("user1", 24*time.Hour)
+	// 6. Verify cross-shard RemoveUserPosts and RemoveUserComments
+	removedPosts, err := sharded.RemoveUserPosts("user1", 24*time.Hour)
 	if err != nil {
-		t.Fatalf("PurgeUserPosts failed: %v", err)
+		t.Fatalf("RemoveUserPosts failed: %v", err)
 	}
-	if purgedPosts != 1 {
-		t.Errorf("expected 1 purged post for user1, got %d", purgedPosts)
+	if removedPosts != 1 {
+		t.Errorf("expected 1 removed post for user1, got %d", removedPosts)
 	}
 }
 
@@ -176,7 +178,7 @@ func TestShardedEngineRoutingAndID(t *testing.T) {
 func TestSingleEngineBecomesSharded(t *testing.T) {
 	dir := t.TempDir()
 	disk0 := filepath.Join(dir, "disk0")
-	single, err := OpenEngine(Config{DataDir: disk0, CacheDir: filepath.Join(dir, "cache0"), FilterEncoding: "utf-8"})
+	single, err := OpenEngine(Config{DataDir: disk0, CacheDir: filepath.Join(dir, "cache0"), Codec: svctext.UTF8{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +204,7 @@ func TestSingleEngineBecomesSharded(t *testing.T) {
 		{Index: 0, DataDir: disk0, CacheDir: filepath.Join(dir, "cache0")},
 		{Index: 1, DataDir: filepath.Join(dir, "disk1"), CacheDir: filepath.Join(dir, "cache1")},
 	}
-	s, err := OpenShardedEngine(Config{FilterEncoding: "utf-8"}, locations, map[string]int{"New": 1})
+	s, err := OpenShardedEngine(Config{Codec: svctext.UTF8{}}, locations, map[string]int{"New": 1})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"bof-site/big5uao"
+	"bof-site/fhdr"
+	"bof/lib/flags"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -40,8 +42,8 @@ func boardRecord(name, class, desc string, attr uint32, gid int32, bms ...[2]uin
 func TestImportBoards(t *testing.T) {
 	tempDir := t.TempDir()
 	var brd []byte
-	brd = append(brd, boardRecord("LifeGroup", "生活", "生活娛樂館", model.BrdGroupBoard, 0)...)
-	brd = append(brd, boardRecord("Gossiping", "綜合", "◎[八卦] 八卦板", model.BrdOver18|model.BrdNoDownvote, 1,
+	brd = append(brd, boardRecord("LifeGroup", "生活", "生活娛樂館", flags.CommunityBBSGroup, 0)...)
+	brd = append(brd, boardRecord("Gossiping", "綜合", "◎[八卦] 八卦板", flags.CommunityNSFW|flags.CommunityBBSNoDownvotes, 1,
 		[2]uint32{1, 1600000000}, [2]uint32{2, 1700000000}, [2]uint32{9, 1700000000})...)
 	brd = append(brd, make([]byte, BoardHeaderSize)...) // a deleted board
 	if err := os.WriteFile(filepath.Join(tempDir, ".BRD"), brd, 0644); err != nil {
@@ -49,7 +51,7 @@ func TestImportBoards(t *testing.T) {
 	}
 
 	engineDir := filepath.Join(tempDir, "engine")
-	engine, err := storage.OpenEngine(storage.Config{DataDir: engineDir, CacheDir: filepath.Join(engineDir, "cache")})
+	engine, err := storage.OpenEngine(storage.Config{Codec: fhdr.Codec{}, DataDir: engineDir, CacheDir: filepath.Join(engineDir, "cache")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestImportBoards(t *testing.T) {
 		t.Fatalf("Gossiping not imported")
 	}
 	if c.Name != "Gossiping" || c.Title != "◎[八卦] 八卦板" || c.Category != "綜合" || c.ModeratorNotes != "(徵求中)" ||
-		c.Flags != model.BrdOver18|model.BrdNoDownvote || !c.NSFW || !c.DownvotesDisabled || c.BID != 2 ||
+		c.Flags != flags.CommunityNSFW|flags.CommunityBBSNoDownvotes || !c.NSFW || !c.DownvotesDisabled || c.BID != 2 ||
 		c.GroupBID != 1 || c.Group != "LifeGroup" || c.Level != 0x400 || c.PostLimitLogins != 20 ||
 		c.PostLimitBadpost != 2 || c.PetitionLimitLogins != 10 || c.PetitionLimitBadpost != 1 || c.FastCommentPause != 3 {
 		t.Fatalf("imported community: %+v", c)

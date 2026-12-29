@@ -24,10 +24,11 @@ log = ~/log/nest.backup.log
 ```
 
 看板的回收筒（板主按 `~`）就是 nest.svc 裡被刪除/移除的文章，不再寫進
-`.timecap/`；放太久的用 cron 永久清掉（鎖住的看板不動，成功時沒有輸出）：
+`.timecap/`；放太久的用 cron 標記移出回收筒（鎖住的看板不動，資料仍保留在
+storage，成功時沒有輸出）：
 
 ```
-20 5 * * *  bin/nest.ctl purge-deleted -days 30
+20 5 * * *  bin/nest.ctl archive-deleted -days 30
 ```
 
 - 註解要自成一行（`nest.svc.conf` 不認行尾的 `#`）。
@@ -132,7 +133,7 @@ nest.ctl render-bans --all              # 家目錄的 muted/b_* 壞了或不見
 - `nest.ctl lock-community Test <原因>` 鎖住，`nest.ctl locks` 列出，
   `nest.ctl unlock-community Test` 解鎖。`-all` 是全部的看板（之後才建的不算）：
   `nest.ctl lock-community -all <原因>`、`nest.ctl unlock-community -all`（升級資料
-  格式時用，見 [svc_upgrade.md](../../docs/guide/svc_upgrade.md)）。
+  格式時用，見 [svc_upgrade.md](../../../docs/guide/svc_upgrade.md)）。
 - 鎖住時只能讀，不能發文、推文、投票、修改、刪文；重開 nest.svc 也不會解鎖。
 
 ## 找文章與推文
@@ -198,8 +199,8 @@ nest.ctl repair -match '某種壞掉的樣子' -filter "$BBSHOME/bin/fix.py"   #
   就跳過（`skipped=`）。
 - 依序套用 `-strip-nul`、`-filter`；`-match` 只挑內文（Go regexp）符合的。內文是 UTF-8
   （一字雙色已是 SGR 66）。不給 `-community` 就是全站。
-- filter 的寫法跟 gem 的一樣（`service/gem/RUNBOOK.md` 的「自己寫 filter」，範例
-  `service/gem/examples/filter.py`），只是 `GEM_ENCODING` 是 `utf8`、回傳也要是 UTF-8；
+- filter 的寫法跟 gem 的一樣（`bof/service/gem/RUNBOOK.md` 的「自己寫 filter」，範例
+  `bof/service/gem/examples/filter.py`），只是 `GEM_ENCODING` 是 `utf8`、回傳也要是 UTF-8；
   filter 由 nest.svc 執行。
 
 ### 作者名稱是 Big5（repair-names）

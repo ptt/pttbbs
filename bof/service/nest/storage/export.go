@@ -22,6 +22,7 @@ import (
 	"github.com/cockroachdb/pebble"
 
 	"bof/service/nest/model"
+	"bof/siteapi"
 )
 
 // ExportCommunityOptions are the options of ExportCommunity.
@@ -32,7 +33,7 @@ type ExportCommunityOptions struct {
 	CommunityID   int64
 	TargetDir     string
 	LegacyFormat  bool
-	Big5          bool
+	Codec         siteapi.Codec // of the files; it must be set
 	// Deleted also exports deleted and removed posts, with their content.
 	Deleted    bool
 	ProgressFn func(dir string, scanned, exported int)
@@ -57,8 +58,8 @@ var shardDirRE = regexp.MustCompile(`(^|/)shard-([0-9]+)(/|$)`)
 // ExportCommunity writes each post of a community to TargetDir/<post file>,
 // rendered with its comments as RenderCommunity does, plus index.jsonl.
 func ExportCommunity(opts ExportCommunityOptions) (*ExportCommunityResult, error) {
-	if len(opts.Dirs) == 0 || opts.TargetDir == "" {
-		return nil, fmt.Errorf("export: no data dirs or target dir")
+	if len(opts.Dirs) == 0 || opts.TargetDir == "" || opts.Codec == nil {
+		return nil, fmt.Errorf("export: no data dirs, target dir or codec")
 	}
 	res := &ExportCommunityResult{CommunityID: opts.CommunityID}
 	shard := -1
@@ -244,9 +245,9 @@ func exportFromDir(dir string, res *ExportCommunityResult, opts ExportCommunityO
 		}
 		var data []byte
 		if opts.LegacyFormat {
-			data = RenderLegacyPostWithComments(p, cs, opts.Big5)
+			data = RenderLegacyPostWithComments(p, cs, opts.Codec)
 		} else {
-			data = RenderPostWithComments(p, cs, opts.Big5)
+			data = RenderPostWithComments(p, cs, opts.Codec)
 		}
 		file := p.PostFile
 		if file == "" || file == "-" || strings.ContainsAny(file, "/\\") || file == "." || file == ".." {
@@ -333,8 +334,10 @@ func postFromMeta(id uint64, meta map[string]string) *model.Post {
 	p.Money, _ = strconv.Atoi(meta["Money"])
 	p.Hidden = meta["Locked"] == "true"
 	p.BodyFormat = model.BodyFormat(meta["BodyFormat"])
-	p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
+	p.BBSHeader = model.BBSHeaderFromRFC822(meta)
+	p.BBSOrigin, p.BBSSiteSig, p.BBSEditMark = model.SiteSigFromRFC822(meta)
 	p.Deletion = model.DeletionFromRFC822(meta)
+	p.ArchivedAt, _ = strconv.ParseInt(meta["ArchivedAt"], 10, 64)
 	return p
 }
 

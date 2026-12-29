@@ -16,6 +16,7 @@ import (
 
 	"bof-site/big5uao"
 	"bof-site/fhdr"
+	"bof/lib/flags"
 	"bof/service/nest/model"
 	"bof/service/nest/storage"
 )
@@ -97,7 +98,7 @@ func TestMultiPacking(t *testing.T) {
 	}{
 		{model.Post{Money: 1234}, 1234},
 		{model.Post{Money: -1}, 0xffffffff},
-		{model.Post{Filemode: model.FilePetition, Money: 5}, 0},
+		{model.Post{Filemode: flags.PostBBSPetition, Money: 5}, 0},
 	} {
 		if got := c.post.PackMulti(); got != c.want {
 			t.Errorf("PackMulti of %+v = %#x, want %#x", c.post, got, c.want)
@@ -108,7 +109,7 @@ func TestMultiPacking(t *testing.T) {
 	}
 }
 
-// fakeUsers is a UserResolver of a fixed set of accounts.
+// fakeUsers is a model.UserResolver of a fixed set of accounts.
 type fakeUsers map[string]struct {
 	usernum    int
 	firstlogin uint32
@@ -149,20 +150,20 @@ func (f fakeUsers) PersonAt(usernum int, t int64) (uint32, bool) {
 
 func TestResolveUID(t *testing.T) {
 	users := fakeUsers{"userA": {1, 1600000000}, "reborn": {2, 1750000000}}
-	if got := ResolvePersonID(users, "userA", 0, 1728000000); got != model.PersonOf(1) {
+	if got := model.ResolvePersonID(users, "userA", 0, 1728000000); got != model.PersonOf(1) {
 		t.Errorf("userA: %d", got)
 	}
 	// The account was created after the post: it is not the author.
-	if got := ResolvePersonID(users, "reborn", 0, 1728000000); got != 0 {
+	if got := model.ResolvePersonID(users, "reborn", 0, 1728000000); got != 0 {
 		t.Errorf("reborn: %d, want 0", got)
 	}
-	if got := ResolvePersonID(users, "", 2, 1760000000); got != model.PersonOf(2) {
+	if got := model.ResolvePersonID(users, "", 2, 1760000000); got != model.PersonOf(2) {
 		t.Errorf("usernum 2: %d", got)
 	}
-	if got := ResolvePersonID(users, "gone", 0, 1728000000); got != 0 {
+	if got := model.ResolvePersonID(users, "gone", 0, 1728000000); got != 0 {
 		t.Errorf("gone: %d, want 0", got)
 	}
-	if got := ResolvePersonID(nil, "userA", 0, 1728000000); got != 0 {
+	if got := model.ResolvePersonID(nil, "userA", 0, 1728000000); got != 0 {
 		t.Errorf("without resolver: %d, want 0", got)
 	}
 }
@@ -255,10 +256,10 @@ func TestSyncDir(t *testing.T) {
 
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   2,
-		FilterEncoding: "big5",
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 2,
+		Codec:        fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -395,13 +396,13 @@ func TestSyncDir(t *testing.T) {
 	}
 	// Petitions follow the board's limits: their multi (where old petitions
 	// kept limits) is cleared.
-	if err := engine.SetPostMeta("SyncBoard", "M.1728000001.A.001", model.FilePetition, 0); err != nil {
+	if err := engine.SetPostMeta("SyncBoard", "M.1728000001.A.001", flags.PostBBSPetition, 0); err != nil {
 		t.Fatal(err)
 	}
 	sync(SyncDirOptions{Full: true})
 	recs = readDirRecords(t, dirPath)
-	if fm, m := binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]), binary.LittleEndian.Uint32(recs[0][fhdr.MultiOff:]); fm != model.FilePetition || m != 0 {
-		t.Errorf("petition post 1: filemode=%#x multi=%d, want %#x and 0", fm, m, model.FilePetition)
+	if fm, m := binary.LittleEndian.Uint16(recs[0][fhdr.FilemodeOff:]), binary.LittleEndian.Uint32(recs[0][fhdr.MultiOff:]); fm != flags.PostBBSPetition || m != 0 {
+		t.Errorf("petition post 1: filemode=%#x multi=%d, want %#x and 0", fm, m, flags.PostBBSPetition)
 	}
 
 	// --prune --add-missing
@@ -485,11 +486,11 @@ func TestSyncDirRebuild(t *testing.T) {
 	}
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   1,
-		FilterEncoding: "big5",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 1,
+		Codec:        fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -683,11 +684,11 @@ func TestSyncDirPruneMissingAllPost(t *testing.T) {
 	}
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   1,
-		FilterEncoding: "big5",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 1,
+		Codec:        fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -746,11 +747,11 @@ func TestSyncDirPruneMissingLocked(t *testing.T) {
 	}
 	engineDir := filepath.Join(tempDir, "engine")
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        tempDir,
-		DataDir:        engineDir,
-		CacheDir:       filepath.Join(engineDir, "cache"),
-		FlushSeconds:   1,
-		FilterEncoding: "big5",
+		BBSHome: tempDir, Files: BoardFiles(tempDir),
+		DataDir:      engineDir,
+		CacheDir:     filepath.Join(engineDir, "cache"),
+		FlushSeconds: 1,
+		Codec:        fhdr.Codec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -765,8 +766,8 @@ func TestSyncDirPruneMissingLocked(t *testing.T) {
 	}
 	dirPath := filepath.Join(boardDir, ".DIR")
 	if err := os.WriteFile(dirPath, bytes.Join([][]byte{
-		dirFixture{filename: "M.1728000040.A.040", owner: "userA", title: "鎖住", filemode: model.FileHide}.record(),
-		dirFixture{filename: "M.1728000041.A.041", owner: "userB", title: "鎖住沒檔", filemode: model.FileHide}.record(),
+		dirFixture{filename: "M.1728000040.A.040", owner: "userA", title: "鎖住", filemode: flags.PostHidden}.record(),
+		dirFixture{filename: "M.1728000041.A.041", owner: "userB", title: "鎖住沒檔", filemode: flags.PostHidden}.record(),
 		dirFixture{filename: "M.1728000050.A.050", owner: "userA", title: "在"}.record(),
 	}, nil), 0644); err != nil {
 		t.Fatal(err)
@@ -803,7 +804,7 @@ func TestSyncDirFreshRecord(t *testing.T) {
 	}
 	const file = "M.1728000001.A.001"
 	f := dirFixture{filename: file, owner: "userA", title: "標題", modified: 1728000100,
-		filemode: model.FileMarked, multi: 5, content: "本文\n--\n"}
+		filemode: flags.PostBBSMarked, multi: 5, content: "本文\n--\n"}
 	if err := os.WriteFile(filepath.Join(boardDir, file), big5uao.Encode(f.content), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +834,7 @@ func TestSyncDirFreshRecord(t *testing.T) {
 		t.Fatalf("full: %+v, %v; want 1 updated", stats, err)
 	}
 	got := readDirRecords(t, dirPath)
-	if want := newRecord(p, model.Codec(true)); len(got) != 1 || !bytes.Equal(got[0], want) {
+	if want := newRecord(p, Codec(true)); len(got) != 1 || !bytes.Equal(got[0], want) {
 		t.Fatalf("record:\n got %q\nwant %q", got, want)
 	}
 	if !bytes.Equal(got[0], f.record()) {

@@ -4,24 +4,27 @@
 package main
 
 import (
-	"bufio"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"bof-site/big5uao"
+	"bof-site/fhdr"
+	"bof-site/service/nest/importer"
 	"bof/lib/mdansi"
+	"bof/lib/svcmsg"
+	"bof/lib/svctext"
 	"bof/service/nest/config"
 	"bof/service/nest/daemon"
-	"bof-site/service/nest/importer"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
 
@@ -36,12 +39,12 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 	cacheDir := filepath.Join(tmpDir, "cache")
 
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        filepath.Join(tmpDir, "bbshome"),
-		DataDir:        dataDir,
-		CacheDir:       cacheDir,
-		CacheSizeMB:    32,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		BBSHome: filepath.Join(tmpDir, "bbshome"), Files: importer.BoardFiles(filepath.Join(tmpDir, "bbshome")),
+		DataDir:      dataDir,
+		CacheDir:     cacheDir,
+		CacheSizeMB:  32,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatalf("OpenEngine failed: %v", err)
@@ -131,10 +134,10 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 		t.Fatalf("GetVotes failed: len=%d, err=%v", len(vRecs), err)
 	}
 
-	// 4. Test PurgeUserComments (Delete all comments from spammer123 within 7 days)
-	purged, err := engine.PurgeUserComments("spammer123", 7*24*time.Hour)
+	// 4. Test RemoveUserComments (mark all comments from spammer123 within 7 days as removed)
+	purged, err := engine.RemoveUserComments("spammer123", 7*24*time.Hour)
 	if err != nil {
-		t.Fatalf("PurgeUserComments failed: %v", err)
+		t.Fatalf("RemoveUserComments failed: %v", err)
 	}
 	if purged != 2 {
 		t.Fatalf("Expected 2 comments purged, got %d", purged)
@@ -223,7 +226,7 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 	}
 	t.Logf("Spam reply successfully auto-demoted to comment on parent post %d!", created.ID)
 
-	// 6.8. Test PurgeUserPosts (Delete all posts from spammer123 within 7 days)
+	// 6.8. Test RemoveUserPosts (mark all posts from spammer123 within 7 days as removed)
 	spamPost, err := engine.CreatePost(&model.Post{
 		Community:   "gossiping",
 		PostFile:    "M.1727800000.A.099",
@@ -237,17 +240,23 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 		t.Fatalf("Create spamPost failed: %v", err)
 	}
 
-	purgedPosts, err := engine.PurgeUserPosts("spammer123", 7*24*time.Hour)
-	if err != nil || purgedPosts != 1 {
-		t.Fatalf("PurgeUserPosts failed: %v, purged: %d", err, purgedPosts)
+	removedPosts, err := engine.RemoveUserPosts("spammer123", 7*24*time.Hour)
+	if err != nil || removedPosts != 1 {
+		t.Fatalf("RemoveUserPosts failed: %v, removed: %d", err, removedPosts)
 	}
 
-	// Verify spamPost is gone from SQLite
-	_, err = engine.GetPost(spamPost.ID)
-	if err == nil {
-		t.Fatalf("Expected spamPost %d to be deleted from SQLite", spamPost.ID)
+	// Verify spamPost is marked removed in both SQLite and Pebble, keeping its body.
+	gotSpam, err := engine.GetPost(spamPost.ID)
+	if err != nil {
+		t.Fatalf("Expected spamPost %d to stay in storage: %v", spamPost.ID, err)
 	}
-	t.Logf("Spam post %d successfully purged!", spamPost.ID)
+	if !gotSpam.Removed || gotSpam.ModPersonName != storage.SystemTakedownName {
+		t.Fatalf("Expected spamPost %d to be removed by system, got %+v", spamPost.ID, gotSpam)
+	}
+	if gotSpam.Content == "" {
+		t.Fatalf("Expected spamPost %d body to be kept", spamPost.ID)
+	}
+	t.Logf("Spam post %d successfully removed!", spamPost.ID)
 
 	// 7. Test Disaster Recovery Rebuild (Rebuild SQLite from Pebble)
 	postsRebuilt, commentsRebuilt, err := engine.RebuildSQLiteFromPebble()
@@ -326,7 +335,7 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 	}
 
 	// Verify RenderFullPostText
-	renderedBytes, err := engine.RenderFullPostText(cachePost.ID, false)
+	renderedBytes, err := engine.RenderFullPostText(cachePost.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatalf("RenderFullPostText failed: %v", err)
 	}
@@ -361,7 +370,7 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 		Content:     "推文內容",
 		CreatedAt:   time.Now().Unix(),
 	})
-	renderedEmpty, err := engine.RenderFullPostText(emptyPost.ID, false)
+	renderedEmpty, err := engine.RenderFullPostText(emptyPost.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatalf("RenderFullPostText fallback failed: %v", err)
 	}
@@ -373,836 +382,282 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 }
 
 func TestServerIPC(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "post_server_test_*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	st := s.st
+	s.call("PING")
 
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:    filepath.Join(tmpDir, "bbshome"),
-		UnixSocket: sockPath,
-	}, st)
-
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	// 1. Send Ping
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed: %v", err)
-	}
-	defer conn.Close()
-
-	conn.Write([]byte("PING\n"))
-	r := bufio.NewReader(conn)
-	resp, _ := r.ReadString('\n')
-	if strings.TrimSpace(resp) != "PONG" {
-		t.Fatalf("Expected PONG, got %q", resp)
+	// A post with its text sent.
+	const chatFile, file = "M.1727800000.A.002", "M.1727800000.A.003"
+	title1, body1 := "[閒聊] 新世代 nest.svc 上線", "全站 Reddit 化與 Pebble+SQLite 混合儲存測試。\n"
+	s.replies("post_id=1", "CREATE_POST", of("c_chat", chatFile, "creator_name", "hungte", "creator_id", 12345678, "name", title1, "body", body1)...)
+	if p, err := st.GetPost(1); err != nil || p.Title != title1 || p.Content != body1 {
+		t.Fatalf("GetPost(1) = %+v, %v", p, err)
 	}
 
-	// 2. Create Post via IPC (Protocol A: CREATE_POST)
-	conn2, _ := net.Dial("unix", sockPath)
-	defer conn2.Close()
-	titleB := []byte("[閒聊] 新世代 nest.svc 上線")
-	contentB := []byte("全站 Reddit 化與 Pebble+SQLite 混合儲存測試。\n")
-	hdr := fmt.Sprintf("CREATE_POST c_chat M.1727800000.A.002 hungte 12345678 0 0 0 0 %d %d\n", len(titleB), len(contentB))
-	conn2.Write([]byte(hdr))
-	conn2.Write(titleB)
-	conn2.Write(contentB)
-
-	r2 := bufio.NewReader(conn2)
-	pResp, _ := r2.ReadString('\n')
-	if !strings.HasPrefix(pResp, "OK") {
-		t.Fatalf("create_post failed: %s", pResp)
-	}
-	t.Logf("Create post via IPC succeeded: %s", strings.TrimSpace(pResp))
-
-	// Verify post 1 in database has correct UTF-8 title and content
-	p1, err := st.GetPost(1)
-	if err != nil {
-		t.Fatalf("GetPost(1) failed: %v", err)
-	}
-	if p1.Title != "[閒聊] 新世代 nest.svc 上線" {
-		t.Fatalf("Expected UTF-8 title, got: %q", p1.Title)
+	// One whose file mbbsd has written on the board.
+	title2, body2 := "[爆卦] 檔案直入 nest.svc 測試", "這是由 mbbsd 寫入磁碟的文章檔案內容。"
+	write(t, filepath.Join(s.boardDir("gossiping"), file), big5uao.Encode(body2+"\n--\n※ 發信站: 批踢踢實業坊\n"))
+	post := func(kv ...any) []any { return of("gossiping", file, kv...) }
+	s.replies("post_id=2", "CREATE_POST", post("creator_name", "hungte", "creator_id", 888999, "name", title2)...)
+	p2, err := st.GetPostByCommunityFile("gossiping", file)
+	if err != nil || p2.ID != 2 || p2.Title != title2 {
+		t.Fatalf("GetPostByCommunityFile = %+v, %v", p2, err)
 	}
 
-	// 3. Test create_post_file (Protocol A: CREATE_POST_FILE)
-	boardDir := filepath.Join(tmpDir, "bbshome", "boards", "g", "gossiping")
-	os.MkdirAll(boardDir, 0755)
-	filePath := filepath.Join(boardDir, "M.1727800000.A.003")
-	os.WriteFile(filePath, big5uao.Encode("這是由 mbbsd 寫入磁碟的文章檔案內容。\n--\n※ 發信站: 批踢踢實業坊\n"), 0644)
-
-	conn3, _ := net.Dial("unix", sockPath)
-	defer conn3.Close()
-	title3B := []byte("[爆卦] 檔案直入 nest.svc 測試")
-	hdr3 := fmt.Sprintf("CREATE_POST_FILE gossiping M.1727800000.A.003 hungte 888999 0 0 0 %d\n", len(title3B))
-	conn3.Write([]byte(hdr3))
-	conn3.Write(title3B)
-
-	r3 := bufio.NewReader(conn3)
-	fResp, _ := r3.ReadString('\n')
-	if !strings.HasPrefix(fResp, "OK") {
-		t.Fatalf("create_post_file failed: %s", fResp)
+	comment := "這是純推文，完全不帶 vote 資訊"
+	cid := p2.ID<<16 | 1 // post ID and floor
+	if m := s.call("CREATE_COMMENT", post("creator_name", "piaip", "creator_id", 777111, "bbs_ip", "140.112.1.1", "content", comment)...); m.Int("comment_id") != int64(cid) || m.Int("bbs_floor") != 1 || m.Int("published_at") == 0 || m.Int("bbs_merged") != 0 {
+		t.Fatalf("CREATE_COMMENT: %s", m)
 	}
-	t.Logf("create_post_file via IPC succeeded: %s", strings.TrimSpace(fResp))
-
-	// Verify post in database has correct UTF-8 title
-	p2, err := st.GetPostByCommunityFile("gossiping", "M.1727800000.A.003")
-	if err != nil {
-		t.Fatalf("GetPostByCommunityFile failed: %v", err)
+	if c := list[protocol.Comment](s, "comment_id", "BBS_GET_COMMENT_RECORD", "comment_id", cid); len(c) != 1 || c[0].PostID != p2.ID ||
+		c[0].Floor != 1 || c[0].Creator != "piaip" {
+		t.Fatalf("BBS_GET_COMMENT_RECORD: %+v", c)
 	}
-	if p2.Title != "[爆卦] 檔案直入 nest.svc 測試" {
-		t.Fatalf("Expected UTF-8 title, got: %q", p2.Title)
+	comments, err := st.GetComments(p2.ID, 1, 10)
+	if err != nil || len(comments) != 1 || comments[0].Content != comment || comments[0].Sequence != 1 || comments[0].CreatorID != 777111 {
+		t.Fatalf("GetComments: %+v, %v", comments, err)
 	}
 
-	// 4. Test add_comment (Protocol A: CREATE_COMMENT)
-	conn4, _ := net.Dial("unix", sockPath)
-	defer conn4.Close()
-	commentB := []byte("這是純推文，完全不帶 vote 資訊")
-	hdr4 := fmt.Sprintf("CREATE_COMMENT gossiping M.1727800000.A.003 piaip 777111 140.112.1.1 0 %d\n", len(commentB))
-	conn4.Write([]byte(hdr4))
-	conn4.Write(commentB)
+	// Votes, by the file and by the ID.
+	s.replies("bbs_upvotes_change=1 bbs_downvotes_change=0", "CREATE_POST_LIKE", post("creator_name", "voter_user", "creator_id", 999123,
+		"score", 1, "bbs_ip", "1.2.3.4", "published_at", 1792778695)...)
+	s.replies("bbs_upvotes_change=0 bbs_downvotes_change=1", "CREATE_POST_LIKE", "post_id", 2, "creator_name", "voter_user2", "creator_id", 999124,
+		"score", -1, "bbs_ip", "5.6.7.8", "published_at", 1792778696)
+	likes := func() []protocol.PostLike {
+		return list[protocol.PostLike](s, "person_name", "LIST_POST_LIKES", post()...)
+	}
+	if l := likes(); len(l) != 2 || !slices.Contains(l, protocol.PostLike{Person: "voter_user", PersonID: 999123, Score: 1, PublishedAt: 1792778695, IP: "1.2.3.4"}) {
+		t.Fatalf("LIST_POST_LIKES: %+v", l)
+	}
+	s.replies("", "BBS_RESET_POST_SCORE", post()...)
+	if l := likes(); len(l) != 0 {
+		t.Fatalf("LIST_POST_LIKES after the reset: %+v", l)
+	}
 
-	r4 := bufio.NewReader(conn4)
-	cResp, _ := r4.ReadString('\n')
-	if !strings.HasPrefix(cResp, "OK") {
-		t.Fatalf("add_comment by file failed: %s", cResp)
+	posts := func(kv ...any) []protocol.Post {
+		t.Helper()
+		return list[protocol.Post](s, "post_id", "BBS_GET_POST_RECORDS", append(kv, "community_name", "gossiping", "limit", 10)...)
 	}
-	t.Logf("add_comment via IPC succeeded: %s", strings.TrimSpace(cResp))
-	firstCommentID := p2.ID<<16 | 1 // post ID and floor
-	if f := strings.Fields(cResp); len(f) != 6 || f[4] != "NEW" || f[5] != fmt.Sprint(firstCommentID) {
-		t.Fatalf("CREATE_COMMENT reply should end with NEW <comment_id>: %s", cResp)
+	if l := posts(); len(l) != 1 || l[0].File != file || l[0].Creator != "hungte" || l[0].Name != title2 {
+		t.Fatalf("BBS_GET_POST_RECORDS: %+v", l)
 	}
-	{
-		gc, _ := net.Dial("unix", sockPath)
-		gc.Write([]byte(fmt.Sprintf("GET_COMMENT %d\n", firstCommentID)))
-		gr := bufio.NewReader(gc)
-		hdr, _ := gr.ReadString('\n')
-		line, _ := gr.ReadString('\n')
-		gc.Close()
-		if hdr != fmt.Sprintf("OK %d 1\n", p2.ID) || !strings.Contains(line, "piaip") {
-			t.Fatalf("GET_COMMENT %d: %q %q", firstCommentID, hdr, line)
+
+	// Renders: in the reply, and to files, by the ID and by the file.
+	byID, byFile := filepath.Join(s.dir, "by_id.txt"), filepath.Join(s.dir, "by_file.txt")
+	renderReply, _ := s.call("BBS_RENDER_POST", "post_id", 2).Get("content")
+	s.call("BBS_RENDER_POST", "post_id", 2, "path", byID)
+	s.call("BBS_RENDER_POST", post("path", byFile)...)
+	for _, path := range []string{"", byID, byFile} {
+		data := renderReply
+		if path != "" {
+			data, _ = os.ReadFile(path)
+		}
+		if text := big5uao.DecodeSGR66(data); !strings.Contains(text, body2) || !strings.Contains(text, comment) {
+			t.Fatalf("render to %q without the post or the comment: %q", path, text)
 		}
 	}
 
-	// Verify comment in database
-	comments, err := st.GetComments(p2.ID, 1, 10)
-	if err != nil || len(comments) != 1 {
-		t.Fatalf("Expected 1 comment, got: %v (err: %v)", comments, err)
+	// Edits, and the revisions of the posts and comments (history.pebble).
+	m := s.call("EDIT_POST", "post_id", 1, "person_name", "sysop", "name", title1+" (已修改)", "body", "修改後的新內文。\n")
+	if m.Int("bbs_revision") != 1 || m.Int("updated_at") == 0 {
+		t.Fatalf("EDIT_POST: %s", m)
 	}
-	if comments[0].Content != "這是純推文，完全不帶 vote 資訊" {
-		t.Fatalf("Expected comment content '這是純推文，完全不帶 vote 資訊', got: %q", comments[0].Content)
+	if l := list[protocol.PostRevision](s, "bbs_revision", "BBS_GET_POST_REVISIONS", "post_id", 1); len(l) != 1 || l[0].Revision != 1 || l[0].Name != title1 {
+		t.Fatalf("BBS_GET_POST_REVISIONS: %+v", l)
 	}
-	if comments[0].Sequence != 1 {
-		t.Fatalf("Expected comment Sequence 1, got: %d", comments[0].Sequence)
+	if m := s.call("BBS_GET_POST_REVISION", "post_id", 1, "bbs_revision", 1); m.Int("bbs_revision") != 1 || !strings.Contains(m.Text("body"), body1) {
+		t.Fatalf("BBS_GET_POST_REVISION: %s", m)
 	}
-	if comments[0].CreatorID != 777111 {
-		t.Fatalf("Expected CreatorID 777111, got: %d", comments[0].CreatorID)
+	revFile := filepath.Join(s.dir, "post_rev1_out.txt")
+	if m := s.call("BBS_GET_POST_REVISION", of("c_chat", chatFile, "bbs_revision", 1, "path", revFile)...); m.Int("bbs_revision") != 1 {
+		t.Fatalf("BBS_GET_POST_REVISION to a file: %s", m)
 	}
-
-	// 5. Test vote_post (Protocol A: CREATE_POST_LIKE_FILE and CREATE_POST_LIKE by ID with IP and timestamp)
-	conn5, _ := net.Dial("unix", sockPath)
-	defer conn5.Close()
-	conn5.Write([]byte("CREATE_POST_LIKE_FILE gossiping M.1727800000.A.003 voter_user 999123 1 1.2.3.4 1792778695\n"))
-
-	r5 := bufio.NewReader(conn5)
-	vResp, _ := r5.ReadString('\n')
-	if !strings.HasPrefix(vResp, "OK") {
-		t.Fatalf("vote_post by file failed: %s", vResp)
+	if b, err := os.ReadFile(revFile); err != nil || !strings.Contains(big5uao.Decode(b), body1) {
+		t.Fatalf("revision file: %q, %v", b, err)
 	}
-	t.Logf("CREATE_POST_LIKE_FILE via IPC succeeded: %s", strings.TrimSpace(vResp))
-
-	conn5b, _ := net.Dial("unix", sockPath)
-	defer conn5b.Close()
-	conn5b.Write([]byte("CREATE_POST_LIKE gossiping 2 voter_user2 999124 -1 5.6.7.8 1792778696\n"))
-	r5b := bufio.NewReader(conn5b)
-	vResp2, _ := r5b.ReadString('\n')
-	if !strings.HasPrefix(vResp2, "OK") {
-		t.Fatalf("CREATE_POST_LIKE by ID failed: %s", vResp2)
+	s.replies("bbs_revision=1", "EDIT_COMMENT", "comment_id", cid, "person_name", "sysop", "content", "修改後的推文內容")
+	if m := s.call("BBS_GET_COMMENT_REVISION", "comment_id", cid, "bbs_revision", 1); m.Int("bbs_revision") != 1 || m.Text("content") != comment {
+		t.Fatalf("BBS_GET_COMMENT_REVISION: %s", m)
 	}
-	t.Logf("CREATE_POST_LIKE by ID via IPC succeeded: %s", strings.TrimSpace(vResp2))
-
-	// Verify LIST_POST_LIKES_FILE
-	conn5c, _ := net.Dial("unix", sockPath)
-	defer conn5c.Close()
-	conn5c.Write([]byte("LIST_POST_LIKES_FILE gossiping M.1727800000.A.003\n"))
-	r5c := bufio.NewReader(conn5c)
-	status5c, _ := r5c.ReadString('\n')
-	if !strings.HasPrefix(status5c, "OK 2") {
-		t.Fatalf("LIST_POST_LIKES_FILE failed: %s", status5c)
-	}
-	line1, _ := r5c.ReadString('\n')
-	line2, _ := r5c.ReadString('\n')
-	if !strings.Contains(line1, "voter_user") && !strings.Contains(line2, "voter_user") {
-		t.Fatalf("LIST_POST_LIKES_FILE output missing voter_user: %s %s", line1, line2)
-	}
-	if !strings.Contains(line1, "1.2.3.4") && !strings.Contains(line2, "1.2.3.4") {
-		t.Fatalf("LIST_POST_LIKES_FILE output missing IP: %s %s", line1, line2)
-	}
-
-	// Verify RESET_POST_SCORE_FILE
-	connReset, _ := net.Dial("unix", sockPath)
-	defer connReset.Close()
-	connReset.Write([]byte("RESET_POST_SCORE_FILE gossiping M.1727800000.A.003\n"))
-	rReset := bufio.NewReader(connReset)
-	statusReset, _ := rReset.ReadString('\n')
-	if !strings.HasPrefix(statusReset, "OK") {
-		t.Fatalf("RESET_POST_SCORE_FILE failed: %s", statusReset)
-	}
-
-	connAfterReset, _ := net.Dial("unix", sockPath)
-	defer connAfterReset.Close()
-	connAfterReset.Write([]byte("LIST_POST_LIKES_FILE gossiping M.1727800000.A.003\n"))
-	rAfterReset := bufio.NewReader(connAfterReset)
-	statusAfterReset, _ := rAfterReset.ReadString('\n')
-	if !strings.HasPrefix(statusAfterReset, "OK 0") {
-		t.Fatalf("LIST_POST_LIKES_FILE after reset expected OK 0, got: %s", statusAfterReset)
-	}
-
-	// 6. Test GET_POSTS community posts (GET_POSTS <community> [count [start]])
-	conn6, _ := net.Dial("unix", sockPath)
-	defer conn6.Close()
-	conn6.Write([]byte("GET_POSTS gossiping 10 0\n"))
-	r6 := bufio.NewReader(conn6)
-	listResp, _ := r6.ReadString('\n')
-	if !strings.HasPrefix(listResp, "OK 1") {
-		t.Fatalf("GET_POSTS gossiping failed: %s", listResp)
-	}
-	itemLine, _ := r6.ReadString('\n')
-	cols := strings.Split(strings.TrimRight(itemLine, "\r\n"), "\t")
-	if len(cols) < 10 {
-		t.Fatalf("Expected at least 10 columns in GET_POSTS output, got: %v", cols)
-	}
-	if cols[1] != "M.1727800000.A.003" || cols[2] != "hungte" || cols[9] != "[爆卦] 檔案直入 nest.svc 測試" {
-		t.Fatalf("GET_POSTS columns mismatch: %v", cols)
-	}
-	t.Logf("GET_POSTS via IPC succeeded: %s -> %s", strings.TrimSpace(listResp), strings.TrimSpace(itemLine))
-
-	// 7. Test RENDER by ID to stdout (RENDER <post_id> -)
-	conn7, _ := net.Dial("unix", sockPath)
-	defer conn7.Close()
-	conn7.Write([]byte("RENDER 2 -\n"))
-	r7 := bufio.NewReader(conn7)
-	renderResp, _ := r7.ReadString('\n')
-	if !strings.HasPrefix(renderResp, "OK") {
-		t.Fatalf("RENDER stdout failed: %s", renderResp)
-	}
-	renderedBytes, _ := io.ReadAll(r7)
-	decodedRendered := big5uao.DecodeSGR66(renderedBytes)
-	if !strings.Contains(decodedRendered, "這是由 mbbsd 寫入磁碟的文章檔案內容。") ||
-		!strings.Contains(decodedRendered, "這是純推文，完全不帶 vote 資訊") {
-		t.Fatalf("Rendered content missing post or comment: %q", decodedRendered)
-	}
-	t.Logf("RENDER by ID to stdout succeeded, length=%d bytes", len(renderedBytes))
-
-	// 8. Test RENDER by ID to disk file (RENDER <post_id> <output_path>)
-	renderedOutPath := filepath.Join(tmpDir, "rendered_output_id.txt")
-	conn8, _ := net.Dial("unix", sockPath)
-	defer conn8.Close()
-	conn8.Write([]byte(fmt.Sprintf("RENDER 2 %s\n", renderedOutPath)))
-	r8 := bufio.NewReader(conn8)
-	renderFileResp, _ := r8.ReadString('\n')
-	if !strings.HasPrefix(renderFileResp, "OK") {
-		t.Fatalf("RENDER by ID to file failed: %s", renderFileResp)
-	}
-	fileBytes, err := os.ReadFile(renderedOutPath)
-	if err != nil {
-		t.Fatalf("Failed to read rendered file from disk: %v", err)
-	}
-	decodedFile := big5uao.DecodeSGR66(fileBytes)
-	if !strings.Contains(decodedFile, "這是由 mbbsd 寫入磁碟的文章檔案內容。") ||
-		!strings.Contains(decodedFile, "這是純推文，完全不帶 vote 資訊") {
-		t.Fatalf("Rendered file content mismatch: %q", decodedFile)
-	}
-	t.Logf("RENDER by ID to disk file succeeded: %s (%d bytes)", renderedOutPath, len(fileBytes))
-
-	// 9. Test RENDER_FILE by community and post_file (RENDER_FILE <community> <post_file> <output_path>)
-	renderedFileOutPath := filepath.Join(tmpDir, "rendered_output_file.txt")
-	conn9, _ := net.Dial("unix", sockPath)
-	defer conn9.Close()
-	conn9.Write([]byte(fmt.Sprintf("RENDER_FILE gossiping M.1727800000.A.003 %s\n", renderedFileOutPath)))
-	r9 := bufio.NewReader(conn9)
-	rfResp, _ := r9.ReadString('\n')
-	if !strings.HasPrefix(rfResp, "OK") {
-		t.Fatalf("RENDER_FILE to file failed: %s", rfResp)
-	}
-	rfBytes, err := os.ReadFile(renderedFileOutPath)
-	if err != nil {
-		t.Fatalf("Failed to read rendered_file file from disk: %v", err)
-	}
-	decodedRF := big5uao.DecodeSGR66(rfBytes)
-	if !strings.Contains(decodedRF, "這是由 mbbsd 寫入磁碟的文章檔案內容。") ||
-		!strings.Contains(decodedRF, "這是純推文，完全不帶 vote 資訊") {
-		t.Fatalf("Rendered file content mismatch: %q", decodedRF)
-	}
-	t.Logf("RENDER_FILE to disk file succeeded: %s (%d bytes)", renderedFileOutPath, len(rfBytes))
-
-	// 10. Test EDIT_POST and GET_POST_REVISIONS (history.pebble)
-	conn10, _ := net.Dial("unix", sockPath)
-	defer conn10.Close()
-	newTitleB := []byte("[閒聊] 新世代 nest.svc 上線 (已修改)")
-	newContentB := []byte("修改後的新內文。\n")
-	hdr10 := fmt.Sprintf("EDIT_POST 1 sysop 0 %d %d\n", len(newTitleB), len(newContentB))
-	conn10.Write([]byte(hdr10))
-	conn10.Write(newTitleB)
-	conn10.Write(newContentB)
-	r10 := bufio.NewReader(conn10)
-	editResp, _ := r10.ReadString('\n')
-	if !strings.HasPrefix(editResp, "OK 1") {
-		t.Fatalf("EDIT_POST failed: %s", editResp)
-	}
-
-	// Query post history list
-	conn11, _ := net.Dial("unix", sockPath)
-	defer conn11.Close()
-	conn11.Write([]byte("GET_POST_REVISIONS 1 0\n"))
-	r11 := bufio.NewReader(conn11)
-	histListResp, _ := r11.ReadString('\n')
-	if !strings.HasPrefix(histListResp, "OK 1") {
-		t.Fatalf("GET_POST_REVISIONS list failed: %s", histListResp)
-	}
-	histLine, _ := r11.ReadString('\n')
-	if !strings.Contains(histLine, "[閒聊] 新世代 nest.svc 上線") {
-		t.Fatalf("Expected original title in history: %s", histLine)
-	}
-
-	// Query specific revision 1
-	conn12, _ := net.Dial("unix", sockPath)
-	defer conn12.Close()
-	conn12.Write([]byte("GET_POST_REVISIONS 1 1\n"))
-	r12 := bufio.NewReader(conn12)
-	rev1Resp, _ := r12.ReadString('\n')
-	if !strings.HasPrefix(rev1Resp, "OK 1 1") {
-		t.Fatalf("GET_POST_REVISIONS rev 1 failed: %s", rev1Resp)
-	}
-	rev1Payload, _ := io.ReadAll(r12)
-	if !strings.Contains(string(rev1Payload), "全站 Reddit 化與 Pebble+SQLite 混合儲存測試。") {
-		t.Fatalf("History revision 1 content missing original text: %s", string(rev1Payload))
-	}
-	t.Logf("EDIT_POST and GET_POST_REVISIONS verified: %s", strings.TrimSpace(histLine))
-
-	// 10b. Test GET_POST_REVISIONS_FILE with target file path
-	targetHistPath := filepath.Join(tmpDir, "post_rev1_out.txt")
-	connHistFile, _ := net.Dial("unix", sockPath)
-	connHistFile.Write([]byte(fmt.Sprintf("GET_POST_REVISIONS_FILE c_chat M.1727800000.A.002 1 %s\n", targetHistPath)))
-	rHistFile := bufio.NewReader(connHistFile)
-	respHistFile, _ := rHistFile.ReadString('\n')
-	connHistFile.Close()
-	if !strings.HasPrefix(respHistFile, "OK 1 1") {
-		t.Fatalf("GET_POST_REVISIONS_FILE with target failed: %s", respHistFile)
-	}
-	contentOnDisk, err := os.ReadFile(targetHistPath)
-	if err != nil || !strings.Contains(big5uao.Decode(contentOnDisk), "全站 Reddit 化與 Pebble+SQLite 混合儲存測試。") {
-		t.Fatalf("GET_POST_REVISIONS_FILE on disk verification failed: %s, err: %v", string(contentOnDisk), err)
-	}
-
-	// 11. Test EDIT_COMMENT and GET_COMMENT_REVISIONS (history.pebble)
-	conn13, _ := net.Dial("unix", sockPath)
-	defer conn13.Close()
-	newCommentB := []byte("修改後的推文內容")
-	hdr13 := fmt.Sprintf("EDIT_COMMENT %d sysop 0 %d\n", firstCommentID, len(newCommentB))
-	conn13.Write([]byte(hdr13))
-	conn13.Write(newCommentB)
-	r13 := bufio.NewReader(conn13)
-	editCResp, _ := r13.ReadString('\n')
-	if !strings.HasPrefix(editCResp, "OK 1") {
-		t.Fatalf("EDIT_COMMENT failed: %s", editCResp)
-	}
-
-	conn14, _ := net.Dial("unix", sockPath)
-	defer conn14.Close()
-	conn14.Write([]byte(fmt.Sprintf("GET_COMMENT_REVISIONS %d 1\n", firstCommentID)))
-	r14 := bufio.NewReader(conn14)
-	cHistResp, _ := r14.ReadString('\n')
-	if !strings.HasPrefix(cHistResp, "OK 2 1 1") {
-		t.Fatalf("GET_COMMENT_REVISIONS rev 1 failed: %s", cHistResp)
-	}
-	cHistPayload, _ := io.ReadAll(r14)
-	if !strings.Contains(string(cHistPayload), "這是純推文，完全不帶 vote 資訊") {
-		t.Fatalf("Comment history missing original text: %s", string(cHistPayload))
-	}
-	t.Logf("EDIT_COMMENT and GET_COMMENT_REVISIONS verified: %s", string(cHistPayload))
 
 	// Posts are hidden (what PTT calls locked) by ID or by their name in
 	// .DIR.
-	for _, tc := range []struct{ cmd, want string }{
-		{"HIDE_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
-		{"HIDE_POST_FILE gossiping M.1727800000.A.003 0", "OK"},
-		{fmt.Sprintf("HIDE_POST %d 1", p2.ID), "OK"},
-		{fmt.Sprintf("HIDE_POST %d 0", p2.ID), "OK"},
-		{"HIDE_POST_FILE gossiping M.1727800000.A.003 1", "OK"},
-		// A hidden post takes no votes, whatever the caller checked.
-		{"CREATE_POST_LIKE_FILE gossiping M.1727800000.A.003 userX 0 1", "ERR locked"},
-		{"HIDE_POST_FILE gossiping M.1727800000.A.003 0", "OK"},
-		{"HIDE_POST_FILE gossiping M.1.A.404 1", "ERR"},
-	} {
-		c, _ := net.Dial("unix", sockPath)
-		c.Write([]byte(tc.cmd + "\n"))
-		resp, _ := bufio.NewReader(c).ReadString('\n')
-		c.Close()
-		if !strings.HasPrefix(resp, tc.want) {
-			t.Fatalf("%s: %s", tc.cmd, resp)
+	for _, kv := range [][]any{post(), {"post_id", p2.ID}} {
+		for _, hidden := range []bool{true, false} {
+			s.replies("", "BBS_HIDE_POST", append(kv, "hidden", hidden)...)
+			if p, _ := st.GetPost(p2.ID); p.Hidden != hidden {
+				t.Fatalf("BBS_HIDE_POST %v: hidden %v", kv, p.Hidden)
+			}
 		}
 	}
+	// A hidden post takes no votes, whatever the caller checked.
+	s.call("BBS_HIDE_POST", post("hidden", true)...)
+	s.fails("locked", "CREATE_POST_LIKE", post("creator_name", "userX", "score", 1)...)
+	s.call("BBS_HIDE_POST", post("hidden", false)...)
+	s.fails("couldnt_find_post", "BBS_HIDE_POST", of("gossiping", "M.1.A.404", "hidden", true)...)
 
 	// Lemmy's API.
-	{
-		c, _ := net.Dial("unix", sockPath)
-		req := fmt.Sprintf(`{"id":%d}`, p2.ID)
-		c.Write([]byte(fmt.Sprintf("API GetPost %d\n%s", len(req), req)))
-		r := bufio.NewReader(c)
-		hdr, _ := r.ReadString('\n')
-		body, _ := io.ReadAll(r)
-		c.Close()
-		if !strings.HasPrefix(hdr, fmt.Sprintf("OK %d", len(body))) || !strings.Contains(string(body), `"post_view"`) {
-			t.Fatalf("API GetPost: %q %s", hdr, body)
-		}
-		c, _ = net.Dial("unix", sockPath)
-		c.Write([]byte("API GetPost 10\n{\"id\":404}"))
-		resp, _ := bufio.NewReader(c).ReadString('\n')
-		c.Close()
-		if resp != "ERR couldnt_find_post\n" {
-			t.Fatalf("API GetPost 404: %q", resp)
-		}
+	if m := s.call("GET_POST", "post_id", p2.ID); m.Text("name") != p2.Title {
+		t.Errorf("GET_POST = %v", m)
 	}
+	s.fails("couldnt_find_post", "GET_POST", "post_id", 404)
 
-	// Comments are removed and recovered by their comment ID; only their
+	// Comments are removed and restored by their comment ID; only their
 	// creators delete them (Lemmy's DeleteComment).
-	for _, tc := range []struct{ cmd, want string }{
-		{fmt.Sprintf("DELETE_COMMENT %d sysop 0", firstCommentID), "ERR no_comment_edit_allowed"},
-		{fmt.Sprintf("REMOVE_COMMENT %d sysop 0 spam", firstCommentID), "OK"},
-		{fmt.Sprintf("RECOVER_COMMENT %d", firstCommentID), "OK"},
-		// A moderator restores only what a moderator removed.
-		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0", firstCommentID), "ERR couldnt_find_comment"},
-		{fmt.Sprintf("REMOVE_COMMENT %d sysop 0 spam", firstCommentID), "OK"},
-		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0 appeal", firstCommentID), "OK"},
-		{fmt.Sprintf("DELETE_COMMENT %d piaip 777111", firstCommentID), "OK"},
-		{fmt.Sprintf("RECOVER_COMMENT %d sysop 0", firstCommentID), "ERR couldnt_find_comment"},
-		{fmt.Sprintf("RECOVER_COMMENT %d", firstCommentID), "OK"},
-		{"REMOVE_COMMENT 999 sysop 0 spam", "ERR"},
-		{"RECOVER_COMMENT x", "ERR"},
-		// Blank text, as Lemmy's invalid_body_field.
-		{"CREATE_COMMENT gossiping M.1727800000.A.003 piaip 777111 140.112.1.1 0 2\n ", "ERR invalid_body_field"},
-		{fmt.Sprintf("EDIT_COMMENT %d piaip 777111 3\n \n", firstCommentID), "ERR invalid_body_field"},
-	} {
-		c, _ := net.Dial("unix", sockPath)
-		c.Write([]byte(tc.cmd + "\n"))
-		resp, _ := bufio.NewReader(c).ReadString('\n')
-		c.Close()
-		if !strings.HasPrefix(resp, tc.want) {
-			t.Fatalf("%s: %s", tc.cmd, resp)
+	do := func(want, cmd string, kv ...any) {
+		t.Helper()
+		if kv = append([]any{"comment_id", cid}, kv...); want != "" {
+			s.fails(want, cmd, kv...)
+		} else {
+			s.call(cmd, kv...)
 		}
 	}
+	const noComment = "couldnt_find_comment"
+	do("no_comment_edit_allowed", "DELETE_COMMENT", "person_name", "sysop")
+	do("", "REMOVE_COMMENT", "person_name", "sysop", "reason", "spam")
+	do("", "BBS_RESTORE_COMMENT")
+	// A moderator restores only what a moderator removed.
+	do(noComment, "BBS_RESTORE_COMMENT", "person_name", "sysop")
+	do("", "REMOVE_COMMENT", "person_name", "sysop", "reason", "spam")
+	do("", "BBS_RESTORE_COMMENT", "person_name", "sysop", "reason", "appeal")
+	do("", "DELETE_COMMENT", "person_name", "piaip", "person_id", 777111)
+	do(noComment, "BBS_RESTORE_COMMENT", "person_name", "sysop")
+	do("", "BBS_RESTORE_COMMENT")
+	s.fails(noComment, "REMOVE_COMMENT", "comment_id", 999, "person_name", "sysop", "reason", "spam")
+	s.fails("invalid_body_field", "BBS_RESTORE_COMMENT", "comment_id", "x")
+	// Blank text, as Lemmy's invalid_body_field.
+	s.fails("invalid_body_field", "CREATE_COMMENT", post("creator_name", "piaip", "creator_id", 777111, "content", "\n ")...)
+	do("invalid_body_field", "EDIT_COMMENT", "person_name", "piaip", "person_id", 777111, "content", " \n\n")
 
-	// 15. CROSSPOST via IPC
-	conn15, _ := net.Dial("unix", sockPath)
-	defer conn15.Close()
-	conn15.Write([]byte("CROSSPOST gossiping M.1727800000.A.003 test M.1727800000.A.999 operator1 12345 1791048300\n"))
-	r15 := bufio.NewReader(conn15)
-	cpResp, _ := r15.ReadString('\n')
-	if !strings.HasPrefix(cpResp, "OK 1 1") {
-		t.Fatalf("CROSSPOST failed: %s", cpResp)
+	const copyFile = "M.1727800000.A.999"
+	s.replies("id=1 count=1", "BBS_CREATE_CROSSPOST", post("to_community_name", "test", "to_bbs_post_file", copyFile,
+		"creator_name", "operator1", "creator_id", 12345, "published_at", 1791048300)...)
+	if l := list[protocol.Crosspost](s, "community_name", "BBS_GET_CROSSPOSTS", post()...); len(l) != 1 ||
+		l[0] != (protocol.Crosspost{Community: "test", File: copyFile, Creator: "operator1", PublishedAt: 1791048300}) {
+		t.Fatalf("BBS_GET_CROSSPOSTS: %+v", l)
 	}
-
-	// 16. GET_CROSSPOSTS query via IPC
-	conn16, _ := net.Dial("unix", sockPath)
-	defer conn16.Close()
-	conn16.Write([]byte("GET_CROSSPOSTS gossiping M.1727800000.A.003\n"))
-	r16 := bufio.NewReader(conn16)
-	cpListHdr, _ := r16.ReadString('\n')
-	if !strings.HasPrefix(cpListHdr, "OK 1") {
-		t.Fatalf("GET_CROSSPOSTS query failed: %s", cpListHdr)
-	}
-	cpListBody, _ := io.ReadAll(r16)
-	if !strings.Contains(string(cpListBody), "test\tM.1727800000.A.999\toperator1") {
-		t.Fatalf("GET_CROSSPOSTS list missing record: %s", string(cpListBody))
-	}
-
-	// 17. GET_CROSSPOST_PARENT query via IPC
-	conn17, _ := net.Dial("unix", sockPath)
-	defer conn17.Close()
-	conn17.Write([]byte("GET_CROSSPOST_PARENT test M.1727800000.A.999\n"))
-	r17 := bufio.NewReader(conn17)
-	originResp, _ := r17.ReadString('\n')
-	if !strings.HasPrefix(originResp, "OK gossiping\tM.1727800000.A.003") {
-		t.Fatalf("GET_CROSSPOST_PARENT query failed: %s", originResp)
-	}
-	t.Logf("CROSSPOST, GET_CROSSPOSTS, and GET_CROSSPOST_PARENT IPC verified: %s", strings.TrimSpace(originResp))
-
-	// 18. FETCH_POST_FILE via IPC
-	pulledTarget := filepath.Join(tmpDir, "bbshome", "tmp", "pulled_post.txt")
-	conn18, _ := net.Dial("unix", sockPath)
-	defer conn18.Close()
-	conn18.Write([]byte(fmt.Sprintf("FETCH_POST_FILE gossiping M.1727800000.A.003 %s\n", pulledTarget)))
-	r18 := bufio.NewReader(conn18)
-	pullResp, _ := r18.ReadString('\n')
-	if !strings.HasPrefix(pullResp, "OK ") {
-		t.Fatalf("FETCH_POST_FILE failed: %s", pullResp)
-	}
-	var origModified int64
-	var titleLen int
-	fmt.Sscanf(pullResp, "OK %d %d", &origModified, &titleLen)
-	if origModified <= 0 {
-		t.Fatalf("Expected positive modified timestamp from FETCH_POST_FILE, got %d", origModified)
-	}
-	pulledBytes, err := os.ReadFile(pulledTarget)
-	if err != nil || len(pulledBytes) == 0 {
-		t.Fatalf("Read pulled file failed: %v", err)
-	}
-	t.Logf("FETCH_POST_FILE verified: %d bytes pulled, modified=%d", len(pulledBytes), origModified)
-
-	// 19. EDIT_POST_FILE with no change returns OK 0 NO_CHANGE
-	conn19, _ := net.Dial("unix", sockPath)
-	defer conn19.Close()
-	noChangeContent := string(big5uao.Decode(pulledBytes))
-	noChangeHdr := fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800000.A.003 sysop 0 %d 0 %d\n%s", origModified, len(noChangeContent), noChangeContent)
-	conn19.Write([]byte(noChangeHdr))
-	r19 := bufio.NewReader(conn19)
-	noChangeResp, _ := r19.ReadString('\n')
-	if !strings.HasPrefix(noChangeResp, "OK 0") {
-		t.Fatalf("Expected OK 0 for no change, got: %s", noChangeResp)
-	}
-	t.Logf("EDIT_POST_FILE no-change verified: %s", strings.TrimSpace(noChangeResp))
-
-	// 20. OCC Test: First edit updates post and bumps modified timestamp
-	conn20a, _ := net.Dial("unix", sockPath)
-	defer conn20a.Close()
-	editedContent1 := string(big5uao.Decode(pulledBytes)) + "\n這是第一個編輯者追加的內容\n"
-	edit1Hdr := fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800000.A.003 bob 0 %d 0 %d\n%s", origModified, len(editedContent1), editedContent1)
-	conn20a.Write([]byte(edit1Hdr))
-	r20a := bufio.NewReader(conn20a)
-	edit1Resp, _ := r20a.ReadString('\n')
-	if !strings.HasPrefix(edit1Resp, "OK 1 ") {
-		t.Fatalf("Expected OK 1 for first edit, got: %s", edit1Resp)
-	}
-	var rev1 int
-	var newModified int64
-	fmt.Sscanf(edit1Resp, "OK %d %d", &rev1, &newModified)
-	if newModified <= origModified {
-		t.Fatalf("Expected newModified (%d) > origModified (%d)", newModified, origModified)
+	if m := s.call("BBS_GET_CROSSPOST_PARENT", of("test", copyFile)...); m.Text("community_name") != "gossiping" || m.Text("bbs_post_file") != file {
+		t.Fatalf("BBS_GET_CROSSPOST_PARENT: %s", m)
 	}
 
-	// Concurrent edit with stale origModified must return ERR CONFLICT <newModified>
-	conn20b, _ := net.Dial("unix", sockPath)
-	defer conn20b.Close()
-	editedContent2 := string(big5uao.Decode(pulledBytes)) + "\n這是衝突的第二個編輯者內容\n"
-	edit2Hdr := fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800000.A.003 alice 0 %d 0 %d\n%s", origModified, len(editedContent2), editedContent2)
-	conn20b.Write([]byte(edit2Hdr))
-	r20b := bufio.NewReader(conn20b)
-	conflictResp, _ := r20b.ReadString('\n')
-	expectedConflict := fmt.Sprintf("ERR CONFLICT %d\n", newModified)
-	if conflictResp != expectedConflict {
-		t.Fatalf("Expected conflict '%s', got: '%s'", expectedConflict, conflictResp)
+	fetched := filepath.Join(s.home, "tmp", "pulled_post.txt")
+	modified := s.call("BBS_FETCH_POST", post("path", fetched)...).Int("updated_at")
+	b, err := os.ReadFile(fetched)
+	if modified <= 0 || err != nil || len(b) == 0 {
+		t.Fatalf("BBS_FETCH_POST: modified %d, %q, %v", modified, b, err)
 	}
-	t.Logf("OCC Conflict verified: %s", strings.TrimSpace(conflictResp))
+	text := big5uao.Decode(b)
 
-	// Retrying with latest modified timestamp must succeed (force overwrite)
-	conn20c, _ := net.Dial("unix", sockPath)
-	defer conn20c.Close()
-	retryHdr := fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800000.A.003 alice 0 %d 0 %d\n%s", newModified, len(editedContent2), editedContent2)
-	conn20c.Write([]byte(retryHdr))
-	r20c := bufio.NewReader(conn20c)
-	retryResp, _ := r20c.ReadString('\n')
-	if !strings.HasPrefix(retryResp, "OK 2 ") {
-		t.Fatalf("Expected OK 2 for retry edit, got: %s", retryResp)
+	// edit changes the body of what was fetched when it was as of expected.
+	edit := func(editor, text string, expected int64) (svcmsg.Msg, error) {
+		return s.Call("EDIT_POST", post("person_name", editor, "body", text, "bbs_expected_updated_at", expected)...)
 	}
-	t.Logf("OCC Overwrite retry verified: %s", strings.TrimSpace(retryResp))
-
-	// 21. REMOVE_COMMENT_FILE via IPC
-	conn21, _ := net.Dial("unix", sockPath)
-	defer conn21.Close()
-	conn21.Write([]byte("REMOVE_COMMENT_FILE gossiping M.1727800000.A.003 1 sysop 0 違規廣告\n"))
-	r21 := bufio.NewReader(conn21)
-	delCommentResp, _ := r21.ReadString('\n')
-	if !strings.HasPrefix(delCommentResp, "OK ") {
-		t.Fatalf("REMOVE_COMMENT_FILE failed: %s", delCommentResp)
+	if m, err := edit("sysop", text, modified); err != nil || m.Int("bbs_revision") != 0 {
+		t.Fatalf("an edit without a change: %s, %v", m, err)
+	}
+	m, err = edit("bob", text+"\n這是第一個編輯者追加的內容\n", modified)
+	newer := m.Int("updated_at")
+	if err != nil || m.Int("bbs_revision") != 1 || newer <= modified {
+		t.Fatalf("the first edit (of %d): %s, %v", modified, m, err)
+	}
+	// Another of the same version is a conflict, which tells the newer one.
+	text += "\n這是衝突的第二個編輯者內容\n"
+	if m, err := edit("alice", text, modified); err == nil || err.Error() != fmt.Sprintf("bbs_edit_conflict: %d", newer) {
+		t.Fatalf("a conflict: %s, %v", m, err)
+	}
+	if m, err := edit("alice", text, newer); err != nil || m.Int("bbs_revision") != 2 {
+		t.Fatalf("the edit again: %s, %v", m, err)
 	}
 
-	// 22. RENDER_FILE to check deleted comment notice
-	conn22, _ := net.Dial("unix", sockPath)
-	defer conn22.Close()
-	conn22.Write([]byte("RENDER_FILE gossiping M.1727800000.A.003 -\n"))
-	r22 := bufio.NewReader(conn22)
-	delCommentRenderHdr, _ := r22.ReadString('\n')
-	if !strings.HasPrefix(delCommentRenderHdr, "OK") {
-		t.Fatalf("RENDER_FILE after delete comment failed: %s", delCommentRenderHdr)
+	// A comment by its floor; the reason is shown in its place.
+	s.call("REMOVE_COMMENT", post("bbs_floor", 1, "person_name", "sysop", "reason", "違規廣告")...)
+	data, _ := s.call("BBS_RENDER_POST", post()...).Get("content")
+	if text := big5uao.DecodeSGR66(data); !strings.Contains(text, "違規廣告") {
+		t.Fatalf("render without the reason: %s", text)
 	}
-	delCommentRenderBody, _ := io.ReadAll(r22)
-	decodedDelComment := big5uao.DecodeSGR66(delCommentRenderBody)
-	if !strings.Contains(decodedDelComment, "違規廣告") {
-		t.Fatalf("RENDER_FILE missing deleted comment reason: %s", decodedDelComment)
-	}
-	t.Logf("REMOVE_COMMENT_FILE and tombstone render verified: %s", decodedDelComment)
+	s.replies("", "BBS_RESTORE_COMMENT", post("bbs_floor", 1)...)
 
-	// 23. RECOVER_COMMENT_FILE via IPC
-	conn23, _ := net.Dial("unix", sockPath)
-	defer conn23.Close()
-	conn23.Write([]byte("RECOVER_COMMENT_FILE gossiping M.1727800000.A.003 1\n"))
-	r23 := bufio.NewReader(conn23)
-	undelCommentResp, _ := r23.ReadString('\n')
-	if strings.TrimSpace(undelCommentResp) != "OK" {
-		t.Fatalf("RECOVER_COMMENT_FILE failed: %s", undelCommentResp)
+	// DELETE_POST is the creator's only; REMOVE_POST is for moderators
+	// (Lemmy's DeletePost and RemovePost).
+	s.fails("no_post_edit_allowed", "DELETE_POST", post("person_name", "sysop")...)
+	s.call("REMOVE_POST", post("person_name", "sysop", "reason", "板規刪除")...)
+	has := func(l []protocol.Post) bool {
+		return slices.ContainsFunc(l, func(p protocol.Post) bool { return p.File == file })
 	}
-
-	// 24. DELETE_POST_FILE is the creator's only; REMOVE_POST_FILE is for
-	// moderators (Lemmy's DeletePost and RemovePost).
-	connNotMine, _ := net.Dial("unix", sockPath)
-	connNotMine.Write([]byte("DELETE_POST_FILE gossiping M.1727800000.A.003 sysop 0\n"))
-	notMine, _ := bufio.NewReader(connNotMine).ReadString('\n')
-	connNotMine.Close()
-	if notMine != "ERR no_post_edit_allowed\n" {
-		t.Fatalf("DELETE_POST_FILE by another person: %q", notMine)
+	if l := posts(); has(l) {
+		t.Fatalf("a removed post listed: %+v", l)
 	}
-	conn24, _ := net.Dial("unix", sockPath)
-	defer conn24.Close()
-	conn24.Write([]byte("REMOVE_POST_FILE gossiping M.1727800000.A.003 sysop 0 板規刪除\n"))
-	r24 := bufio.NewReader(conn24)
-	delPostResp, _ := r24.ReadString('\n')
-	if !strings.HasPrefix(delPostResp, "OK ") {
-		t.Fatalf("REMOVE_POST_FILE failed: %s", delPostResp)
+	if l := posts("deleted", true); !has(l) {
+		t.Fatalf("a removed post not among those deleted: %+v", l)
+	}
+	s.replies("", "BBS_RESTORE_POST", post()...)
+	if l := posts(); !has(l) {
+		t.Fatalf("a restored post not listed: %+v", l)
 	}
 
-	// 25. GET_POSTS should not include deleted post
-	conn25, _ := net.Dial("unix", sockPath)
-	defer conn25.Close()
-	conn25.Write([]byte("GET_POSTS gossiping 10 0\n"))
-	r25 := bufio.NewReader(conn25)
-	listHdr25, _ := r25.ReadString('\n')
-	listBody25, _ := io.ReadAll(r25)
-	if strings.Contains(string(listBody25), "M.1727800000.A.003") {
-		t.Fatalf("GET_POSTS should not contain deleted post: %s\n%s", listHdr25, string(listBody25))
+	if m := s.call("EDIT_POST", post("person_name", "sysop", "name", "[爆卦] 標題修改測試成功")...); m.Int("bbs_revision") == 0 {
+		t.Fatalf("EDIT_POST of the title: %s", m)
 	}
 
-	// 26. GET_POSTS gossiping 10 0 deleted should include deleted post
-	conn26, _ := net.Dial("unix", sockPath)
-	defer conn26.Close()
-	conn26.Write([]byte("GET_POSTS gossiping 10 0 deleted\n"))
-	r26 := bufio.NewReader(conn26)
-	listHdr26, _ := r26.ReadString('\n')
-	listBody26, _ := io.ReadAll(r26)
-	if !strings.Contains(string(listBody26), "M.1727800000.A.003") {
-		t.Fatalf("GET_POSTS deleted should contain deleted post: %s\n%s", listHdr26, string(listBody26))
+	// commentsOf checks the total too.
+	commentsOf := func(start, limit int, creator string, total int64) []protocol.Comment {
+		t.Helper()
+		kv := post("bbs_start", start, "limit", limit, "creator_name", creator)
+		if m := s.call("BBS_GET_COMMENT_RECORDS", kv...); m.Int("total") != total {
+			t.Fatalf("comments of %q: total %d, want %d", creator, m.Int("total"), total)
+		}
+		return list[protocol.Comment](s, "comment_id", "BBS_GET_COMMENT_RECORDS", kv...)
 	}
-	t.Logf("GET_POSTS deleted verified: %s\n%s", listHdr26, string(listBody26))
-
-	// 27. RECOVER_POST_FILE via IPC
-	conn27, _ := net.Dial("unix", sockPath)
-	defer conn27.Close()
-	conn27.Write([]byte("RECOVER_POST_FILE gossiping M.1727800000.A.003\n"))
-	r27 := bufio.NewReader(conn27)
-	undelPostResp, _ := r27.ReadString('\n')
-	if strings.TrimSpace(undelPostResp) != "OK" {
-		t.Fatalf("RECOVER_POST_FILE failed: %s", undelPostResp)
+	for _, creator := range []string{"", "piaip"} {
+		if l := commentsOf(1, 10, creator, 1); len(l) != 1 || l[0].Creator != "piaip" {
+			t.Fatalf("comments of %q: %+v", creator, l)
+		}
+	}
+	if l := commentsOf(1, 10, "non_existent_user", 0); len(l) != 0 {
+		t.Fatalf("comments of nobody: %+v", l)
 	}
 
-	// 28. GET_POSTS should now contain undeleted post again
-	conn28, _ := net.Dial("unix", sockPath)
-	defer conn28.Close()
-	conn28.Write([]byte("GET_POSTS gossiping 10 0\n"))
-	r28 := bufio.NewReader(conn28)
-	r28.ReadString('\n')
-	listBody28, _ := io.ReadAll(r28)
-	if !strings.Contains(string(listBody28), "M.1727800000.A.003") {
-		t.Fatalf("GET_POSTS should contain restored post: %s", string(listBody28))
+	// Comments of more lines.
+	lines := "第一行留言\n第二行留言\n第三行留言"
+	if m := s.call("CREATE_COMMENT", post("creator_name", "hungte", "creator_id", 12345, "bbs_ip", "127.0.0.1", "bbs_type", 1, "content", lines)...); m.Int("bbs_floor") != 2 {
+		t.Fatalf("CREATE_COMMENT of more lines: %s", m)
 	}
-	t.Logf("RECOVER_POST_FILE and GET_POSTS restore verified: %s", string(listBody28))
+	if l := commentsOf(2, 1, "hungte", 1); len(l) != 1 || l[0].Content != lines || l[0].Type != 1 {
+		t.Fatalf("comment of more lines: %+v", l)
+	}
+	lines = "修改第一行\n修改第二行\n修改第三行"
+	s.call("EDIT_COMMENT", post("bbs_floor", 1, "person_name", "piaip", "content", lines)...)
+	if l := commentsOf(1, 1, "piaip", 1); len(l) != 1 || l[0].Content != lines {
+		t.Fatalf("comment edited to more lines: %+v", l)
+	}
+	s.replies("count=2", "BBS_GET_COMMENT_COUNT", post()...)
 
-	// 29. EDIT_POST_TITLE_FILE via IPC
-	conn29, _ := net.Dial("unix", sockPath)
-	defer conn29.Close()
-	newTitleB = []byte("[爆卦] 標題修改測試成功")
-	hdr29 := fmt.Sprintf("EDIT_POST_TITLE_FILE gossiping M.1727800000.A.003 sysop 0 %d\n", len(newTitleB))
-	conn29.Write([]byte(hdr29))
-	conn29.Write(newTitleB)
-	r29 := bufio.NewReader(conn29)
-	upTitleResp, _ := r29.ReadString('\n')
-	if !strings.HasPrefix(upTitleResp, "OK ") {
-		t.Fatalf("EDIT_POST_TITLE_FILE failed: %s", upTitleResp)
-	}
-	t.Logf("EDIT_POST_TITLE_FILE verified: %s", strings.TrimSpace(upTitleResp))
-
-	// 30. GET_COMMENTS_FILE query via IPC
-	conn30, _ := net.Dial("unix", sockPath)
-	defer conn30.Close()
-	conn30.Write([]byte("GET_COMMENTS_FILE gossiping M.1727800000.A.003 1 10\n"))
-	r30 := bufio.NewReader(conn30)
-	cmtsHdr, _ := r30.ReadString('\n')
-	if !strings.HasPrefix(cmtsHdr, "OK ") {
-		t.Fatalf("GET_COMMENTS_FILE failed: %s", cmtsHdr)
-	}
-	cmtsBody, _ := io.ReadAll(r30)
-	if !strings.Contains(string(cmtsBody), "piaip") {
-		t.Fatalf("GET_COMMENTS_FILE list missing piaip: %s", string(cmtsBody))
-	}
-	t.Logf("GET_COMMENTS_FILE verified: %s\n%s", strings.TrimSpace(cmtsHdr), string(cmtsBody))
-
-	// 30b. GET_COMMENTS_FILE query filtered by author
-	conn30b, _ := net.Dial("unix", sockPath)
-	defer conn30b.Close()
-	conn30b.Write([]byte("GET_COMMENTS_FILE gossiping M.1727800000.A.003 1 10 piaip -\n"))
-	r30b := bufio.NewReader(conn30b)
-	cmtsHdrB, _ := r30b.ReadString('\n')
-	if !strings.HasPrefix(cmtsHdrB, "OK 1 1") {
-		t.Fatalf("GET_COMMENTS_FILE filtered by author failed: %s", cmtsHdrB)
-	}
-
-	// 30c. GET_COMMENTS_FILE query filtered by non-existent author
-	conn30c, _ := net.Dial("unix", sockPath)
-	defer conn30c.Close()
-	conn30c.Write([]byte("GET_COMMENTS_FILE gossiping M.1727800000.A.003 1 10 non_existent_user -\n"))
-	r30c := bufio.NewReader(conn30c)
-	cmtsHdrC, _ := r30c.ReadString('\n')
-	if !strings.HasPrefix(cmtsHdrC, "OK 0 0") {
-		t.Fatalf("GET_COMMENTS_FILE filtered by non-existent author failed: %s", cmtsHdrC)
-	}
-
-	// 30d. Multiline comment and GET_COMMENTS_FILE single-line TSV escaping test
-	conn30d, _ := net.Dial("unix", sockPath)
-	defer conn30d.Close()
-	multilineB := []byte("第一行留言\n第二行留言\n第三行留言")
-	hdr30d := fmt.Sprintf("CREATE_COMMENT gossiping M.1727800000.A.003 hungte 12345 127.0.0.1 0 %d 1\n", len(multilineB))
-	conn30d.Write([]byte(hdr30d))
-	conn30d.Write(multilineB)
-	r30d := bufio.NewReader(conn30d)
-	cmtRespD, _ := r30d.ReadString('\n')
-	if !strings.HasPrefix(cmtRespD, "OK 2") {
-		t.Fatalf("Add multiline comment failed: %s", cmtRespD)
-	}
-
-	conn30e, _ := net.Dial("unix", sockPath)
-	defer conn30e.Close()
-	conn30e.Write([]byte("GET_COMMENTS_FILE gossiping M.1727800000.A.003 2 1 hungte -\n"))
-	r30e := bufio.NewReader(conn30e)
-	cmtsHdrE, _ := r30e.ReadString('\n')
-	if !strings.HasPrefix(cmtsHdrE, "OK 1 1") {
-		t.Fatalf("GET_COMMENTS_FILE multiline query header failed: %s", cmtsHdrE)
-	}
-	cmtsBodyE, _ := io.ReadAll(r30e)
-	bodyStr := strings.TrimRight(string(cmtsBodyE), "\n")
-	tsvLines := strings.Split(bodyStr, "\n")
-	if len(tsvLines) != 1 {
-		t.Fatalf("Expected exactly 1 TSV line for multiline comment, got %d lines: %q", len(tsvLines), bodyStr)
-	}
-	if !strings.Contains(tsvLines[0], "第一行留言\t第二行留言\t第三行留言") {
-		t.Fatalf("Expected escaped newlines in TSV, got: %s", tsvLines[0])
-	}
-
-	// 30f. Test EDIT_COMMENT_FILE with multiline and verify GET_COMMENTS_FILE returns \r
-	conn30f, _ := net.Dial("unix", sockPath)
-	defer conn30f.Close()
-	multilineUpdateB := []byte("修改第一行\n修改第二行\n修改第三行")
-	hdr30f := fmt.Sprintf("EDIT_COMMENT_FILE gossiping M.1727800000.A.003 1 piaip 0 %d\n", len(multilineUpdateB))
-	conn30f.Write([]byte(hdr30f))
-	conn30f.Write(multilineUpdateB)
-	r30f := bufio.NewReader(conn30f)
-	upRespF, _ := r30f.ReadString('\n')
-	if !strings.HasPrefix(upRespF, "OK") {
-		t.Fatalf("EDIT_COMMENT_FILE with multiline failed: %s", upRespF)
-	}
-
-	conn30g, _ := net.Dial("unix", sockPath)
-	defer conn30g.Close()
-	conn30g.Write([]byte("GET_COMMENTS_FILE gossiping M.1727800000.A.003 1 1 piaip -\n"))
-	r30g := bufio.NewReader(conn30g)
-	cmtsHdrG, _ := r30g.ReadString('\n')
-	if !strings.HasPrefix(cmtsHdrG, "OK 1 1") {
-		t.Fatalf("GET_COMMENTS_FILE after multiline update failed: %s", cmtsHdrG)
-	}
-	cmtsBodyG, _ := io.ReadAll(r30g)
-	bodyStrG := strings.TrimRight(string(cmtsBodyG), "\n")
-	if !strings.Contains(bodyStrG, "修改第一行	修改第二行	修改第三行") {
-		t.Fatalf("Expected \\r multiline in GET_COMMENTS_FILE after update, got: %s", bodyStrG)
-	}
-
-	// 31. COMMENT_COUNT_FILE query via IPC
-	conn31, _ := net.Dial("unix", sockPath)
-	defer conn31.Close()
-	conn31.Write([]byte("COMMENT_COUNT_FILE gossiping M.1727800000.A.003\n"))
-	r31 := bufio.NewReader(conn31)
-	cmtCountResp, _ := r31.ReadString('\n')
-	// Two comment records: the deleted one (kept as a tombstone) and the multiline one.
-	if strings.TrimSpace(cmtCountResp) != "OK 2" {
-		t.Fatalf("COMMENT_COUNT_FILE failed: %s", cmtCountResp)
-	}
-	t.Logf("COMMENT_COUNT_FILE verified: %s", strings.TrimSpace(cmtCountResp))
-
-	// 32. CREATE_POST with money, then SET_META_FILE as mbbsd changes filemode/money
-	connMeta1, _ := net.Dial("unix", sockPath)
-	defer connMeta1.Close()
-	metaTitle, metaBody := "money post", "body"
-	fmt.Fprintf(connMeta1, "CREATE_POST gossiping M.1727800099.A.099 hungte 528280978408 0 123 0 0 %d %d\n%s%s", len(metaTitle), len(metaBody), metaTitle, metaBody)
-	if resp, _ := bufio.NewReader(connMeta1).ReadString('\n'); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("CREATE_POST with money failed: %s", resp)
-	}
-	if p, err := st.GetPostByCommunityFile("gossiping", "M.1727800099.A.099"); err != nil || p.Money != 123 || p.CreatorID != model.MakePersonID(1000, 123) {
+	// Money and modes, as mbbsd sets them (2: FILE_MARKED).
+	const moneyFile = "M.1727800099.A.099"
+	s.call("CREATE_POST", of("gossiping", moneyFile, "creator_name", "hungte", "creator_id", "528280978408", "bbs_money", 123, "name", "money post", "body", "body")...)
+	if p, err := st.GetPostByCommunityFile("gossiping", moneyFile); err != nil || p.Money != 123 || p.CreatorID != model.MakePersonID(1000, 123) {
 		t.Fatalf("CREATE_POST with money: post=%+v err=%v", p, err)
 	}
-	connMeta2, _ := net.Dial("unix", sockPath)
-	defer connMeta2.Close()
-	// FILE_MARKED (0x02), and money changed
-	connMeta2.Write([]byte("SET_META_FILE gossiping M.1727800099.A.099 2 77\n"))
-	if resp, _ := bufio.NewReader(connMeta2).ReadString('\n'); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("SET_META_FILE failed: %s", resp)
+	s.replies("", "BBS_SET_POST_META", of("gossiping", moneyFile, "bbs_modes", 2, "bbs_money", 77)...)
+	if p, err := st.GetPostByCommunityFile("gossiping", moneyFile); err != nil || p.Filemode != 2 || p.Money != 77 {
+		t.Fatalf("BBS_SET_POST_META: post=%+v err=%v", p, err)
 	}
-	if p, err := st.GetPostByCommunityFile("gossiping", "M.1727800099.A.099"); err != nil || p.Filemode != 2 || p.Money != 77 {
-		t.Fatalf("SET_META_FILE: post=%+v err=%v", p, err)
-	}
-	connMeta3, _ := net.Dial("unix", sockPath)
-	defer connMeta3.Close()
-	connMeta3.Write([]byte("SET_META_FILE gossiping M.0000000000.A.000 0 0\n"))
-	if resp, _ := bufio.NewReader(connMeta3).ReadString('\n'); !strings.HasPrefix(resp, "ERR") {
-		t.Fatalf("SET_META_FILE of an unknown post: %s", resp)
-	}
-	t.Logf("CREATE_POST money and SET_META_FILE verified")
+	s.fails("couldnt_find_post", "BBS_SET_POST_META", of("gossiping", "M.0000000000.A.000", "bbs_modes", 0, "bbs_money", 0)...)
 
-	// 33. The site signature apart from the content, and an edit shown in it
-	ask := func(req string) string {
-		c, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer c.Close()
-		c.Write([]byte(req))
-		resp, _ := bufio.NewReader(c).ReadString('\n')
-		return resp
-	}
-	hx := func(s string) string { return hex.EncodeToString([]byte(s)) }
-	sigBody, sig := "body\n", "※ 發信站: x, 來自: 1.2.3.4\n"
-	if resp := ask(fmt.Sprintf("CREATE_POST gossiping M.1727800100.A.100 hungte 0 0 0 0 0 2 %d %s\nhi%s",
-		len(sigBody), hx(sig), sigBody)); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("CREATE_POST with a site signature: %s", resp)
-	}
-	p, err := st.GetPostByCommunityFile("gossiping", "M.1727800100.A.100")
-	if err != nil || p.Content != sigBody || p.BBSSiteSig != sig {
+	// The site signature apart from the content, and an edit shown in it.
+	const sigFile = "M.1727800100.A.100"
+	sigBody, from := "body\n", model.BBSOrigin{BBSFrom: "1.2.3.4", BBSURL: "https://x/y.html"}
+	s.call("CREATE_POST", of("gossiping", sigFile, "creator_name", "hungte", "name", "hi", "body", sigBody, "bbs_from", from.BBSFrom, "bbs_url", from.BBSURL, "bbs_render_headers", true, "bbs_nickname", "a\n標題: b")...)
+	p, err := st.GetPostByCommunityFile("gossiping", sigFile)
+	if err != nil || p.Content != sigBody || p.BBSOrigin != from || strings.Count(p.BBSContent(), "\n") != 5 {
 		t.Fatalf("CREATE_POST with a site signature: %+v %v", p, err)
 	}
 	edited, mark := "body2\n", "※ 編輯: hungte (5.6.7.8), 12/01/2026 00:00:00"
-	if resp := ask(fmt.Sprintf("EDIT_POST_FILE gossiping M.1727800100.A.100 hungte 0 %d 2 %d %s\nhi%s",
-		p.Modified, len(edited), hx(mark), edited)); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("EDIT_POST_FILE with edit_mark: %s", resp)
+	s.call("EDIT_POST", of("gossiping", sigFile, "person_name", "hungte", "bbs_expected_updated_at", p.Modified, "name", "hi", "body", edited, "bbs_edit_mark", mark)...)
+	if p, _ = st.GetPostByCommunityFile("gossiping", sigFile); p.Content != edited || p.BBSOrigin != from || p.BBSEditMark != mark {
+		t.Fatalf("after EDIT_POST: %+v", p)
 	}
-	if p, _ = st.GetPostByCommunityFile("gossiping", "M.1727800100.A.100"); p.Content != edited ||
-		p.BBSSiteSig != sig || p.BBSEditMark != mark {
-		t.Fatalf("after EDIT_POST_FILE: %+v", p)
-	}
-	if resp := ask("SPLIT_SITE_SIG gossiping 1\n"); !strings.HasPrefix(resp, "OK ") {
-		t.Fatalf("SPLIT_SITE_SIG: %s", resp)
-	}
-	t.Logf("site signature verified")
+	s.call("BBS_SPLIT_SITE_SIG", "community_name", "gossiping", "dry", true)
 }
 
 func TestFilterEncodingBig5(t *testing.T) {
@@ -1216,11 +671,11 @@ func TestFilterEncodingBig5(t *testing.T) {
 	cacheDir := filepath.Join(tmpDir, "cache")
 
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        dataDir,
-		CacheDir:       cacheDir,
-		CacheSizeMB:    16,
-		FlushSeconds:   1,
-		FilterEncoding: "big5", // Default
+		DataDir:      dataDir,
+		CacheDir:     cacheDir,
+		CacheSizeMB:  16,
+		FlushSeconds: 1,
+		Codec:        fhdr.Codec{}, // Default
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1281,7 +736,8 @@ func TestCrosspostTracking(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	cfg := storage.Config{
-		BBSHome:      tempDir,
+		Codec:   fhdr.Codec{},
+		BBSHome: tempDir, Files: importer.BoardFiles(tempDir),
 		DataDir:      filepath.Join(tempDir, "db"),
 		CacheDir:     filepath.Join(tempDir, "cache"),
 		CacheSizeMB:  16,
@@ -1418,11 +874,11 @@ func TestPostAndCommentDeletion(t *testing.T) {
 	bbsHome := filepath.Join(tmpDir, "bbs")
 
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        dataDir,
-		CacheDir:       cacheDir,
-		CacheSizeMB:    16,
-		BBSHome:        bbsHome,
-		FilterEncoding: "utf-8",
+		DataDir:     dataDir,
+		CacheDir:    cacheDir,
+		CacheSizeMB: 16,
+		BBSHome:     bbsHome, Files: importer.BoardFiles(bbsHome),
+		Codec: svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1491,7 +947,7 @@ func TestPostAndCommentDeletion(t *testing.T) {
 	}
 
 	// Verify rendered text shows tombstone and preserves sequence
-	rendered, err := engine.RenderFullPostText(post.ID, false)
+	rendered, err := engine.RenderFullPostText(post.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1517,7 +973,7 @@ func TestPostAndCommentDeletion(t *testing.T) {
 	if err := engine.UndeleteComment(post.ID, 2); err != nil {
 		t.Fatalf("UndeleteComment failed: %v", err)
 	}
-	restoredRender, _ := engine.RenderFullPostText(post.ID, false)
+	restoredRender, _ := engine.RenderFullPostText(post.ID, svctext.UTF8{})
 	if !strings.Contains(string(restoredRender), "買點數卡加Line") {
 		t.Fatalf("undeleted comment content not restored:\n%s", string(restoredRender))
 	}
@@ -1534,13 +990,13 @@ func TestPostAndCommentDeletion(t *testing.T) {
 		t.Fatalf("expected post revision 1, got %d", pRev)
 	}
 
-	// Verify post history created
+	// Verify post history tag created without duplicating the body.
 	pHist, err := engine.GetPostHistory(post.ID, 1)
 	if err != nil {
 		t.Fatalf("GetPostHistory failed: %v", err)
 	}
-	if !strings.Contains(pHist.Content, "這是一篇測試刪除的文章本文內容") {
-		t.Fatalf("expected original post content in history, got %s", pHist.Content)
+	if !pHist.MetaOnly || pHist.Content != "" {
+		t.Fatalf("expected meta-only delete history tag, got %+v", pHist)
 	}
 	if pHist.Action != "delete" || pHist.Reason != "板規違規刪除" {
 		t.Fatalf("expected action=delete, reason=板規違規刪除, got %+v", pHist)
@@ -1574,7 +1030,7 @@ func TestPostAndCommentDeletion(t *testing.T) {
 	}
 
 	// Check rendered output for deleted post
-	delRendered, err := engine.RenderFullPostText(post.ID, false)
+	delRendered, err := engine.RenderFullPostText(post.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1639,11 +1095,11 @@ func TestUpdateTitleAndCommentManagement(t *testing.T) {
 	bbsHome := filepath.Join(tmpDir, "bbs")
 
 	engine, err := storage.OpenEngine(storage.Config{
-		DataDir:        dataDir,
-		CacheDir:       cacheDir,
-		CacheSizeMB:    16,
-		BBSHome:        bbsHome,
-		FilterEncoding: "utf-8",
+		DataDir:     dataDir,
+		CacheDir:    cacheDir,
+		CacheSizeMB: 16,
+		BBSHome:     bbsHome, Files: importer.BoardFiles(bbsHome),
+		Codec: svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1760,11 +1216,11 @@ func TestDeleteCommunity(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	cfg := storage.Config{
-		DataDir:        tempDir,
-		CacheDir:       filepath.Join(tempDir, "cache"),
-		CacheSizeMB:    16,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		DataDir:      tempDir,
+		CacheDir:     filepath.Join(tempDir, "cache"),
+		CacheSizeMB:  16,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	}
 
 	engine, err := storage.OpenEngine(cfg)
@@ -1894,11 +1350,11 @@ func TestPurgePost(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	cfg := storage.Config{
-		DataDir:        tempDir,
-		CacheDir:       filepath.Join(tempDir, "cache"),
-		CacheSizeMB:    16,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		DataDir:      tempDir,
+		CacheDir:     filepath.Join(tempDir, "cache"),
+		CacheSizeMB:  16,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	}
 
 	engine, err := storage.OpenEngine(cfg)
@@ -1961,344 +1417,127 @@ func TestPurgePost(t *testing.T) {
 	t.Logf("PurgePost and recreation verified successfully!")
 }
 
-func TestImportBoardCancellationAndWorkers(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "post_import_cancel_test_*")
+// startImports is start with the storage of a config file, which has the board
+// of the records dir, each with the article text.
+func startImports(t *testing.T, board string, dir []importRecord) *site {
+	t.Helper()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "bbshome")
+	cfg := config.DefaultConfig(home)
+	cfg.Engines = []config.EngineLocation{{DataDir: filepath.Join(tmp, "db"), CacheDir: filepath.Join(tmp, "cache")}}
+	st, err := storage.OpenStorage(cfg, fhdr.Codec{}, importer.BoardFiles(cfg.BBSHome))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(tmpDir)
-
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	dbDir := filepath.Join(tmpDir, "db")
-	cacheDir := filepath.Join(tmpDir, "cache")
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-
-	cfg := config.DefaultConfig(bbsHome)
-	cfg.Engines = []config.EngineLocation{
-		{
-			Index:    0,
-			DataDir:  dbDir,
-			CacheDir: cacheDir,
-		},
-	}
-	cfg.UnixSocket = sockPath
-	cfg.ImportWorkers = 2
-
-	st, err := storage.OpenStorage(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:        bbsHome,
-		UnixSocket:     sockPath,
-		FilterEncoding: "utf-8",
-		ImportWorkers:  cfg.ImportWorkers,
-	}, st)
-
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	// Create test board with 50 posts
-	boardDir := filepath.Join(bbsHome, "boards", "t", "testboard")
-	if err := os.MkdirAll(boardDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	var dirBuf []byte
-	for i := 1; i <= 50; i++ {
-		fn := fmt.Sprintf("M.1728000000.A.%03d", i)
-		content := fmt.Sprintf("Article content %d\n--\n※ 發信站: 批踢踢實業坊\n推 user: 推文 %d 10/01 12:00\n", i, i)
-		if err := os.WriteFile(filepath.Join(boardDir, fn), []byte(content), 0644); err != nil {
-			t.Fatal(err)
-		}
-
+	t.Cleanup(func() { st.Close() })
+	s := serve(t, tmp, st, daemon.ServerConfig{BBSHome: home, Codec: svctext.UTF8{}, ImportWorkers: 2})
+	boardDir := s.boardDir(board)
+	var recs []byte
+	for _, r := range dir {
+		write(t, filepath.Join(boardDir, r.file), []byte(r.text))
 		hdr := make([]byte, importer.FileHeaderSize)
-		copy(hdr[0:28], fn)
-		binary.LittleEndian.PutUint32(hdr[28:32], uint32(1728000000+i))
+		copy(hdr[0:28], r.file)
+		binary.LittleEndian.PutUint32(hdr[28:32], r.modified)
 		hdr[33] = 1
 		copy(hdr[34:48], "tester")
 		copy(hdr[48:54], "10/01")
-		copy(hdr[54:119], fmt.Sprintf("Test post %d", i))
-		dirBuf = append(dirBuf, hdr...)
+		copy(hdr[54:119], r.title)
+		recs = append(recs, hdr...)
 	}
-	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), dirBuf, 0644); err != nil {
+	write(t, filepath.Join(boardDir, ".DIR"), recs)
+	return s
+}
+
+type importRecord struct {
+	file, title, text string
+	modified          uint32
+}
+
+func TestImportBoardCancellationAndWorkers(t *testing.T) {
+	var dir []importRecord
+	for i := 1; i <= 50; i++ {
+		dir = append(dir, importRecord{fmt.Sprintf("M.1728000000.A.%03d", i), fmt.Sprintf("Test post %d", i),
+			fmt.Sprintf("Article content %d\n--\n※ 發信站: 批踢踢實業坊\n推 user: 推文 %d 10/01 12:00\n", i, i), uint32(1728000000 + i)})
+	}
+	s := startImports(t, "testboard", dir)
+
+	// A client that goes away in the middle: the import is cancelled, and
+	// the server still answers.
+	conn, err := net.Dial("unix", s.Socket)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	// 1. Test Cancellation on Disconnect: start import with workers=2, read 1 byte, then close conn immediately!
-	conn1, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed: %v", err)
-	}
-	// IMPORT_BOARD testboard - 0 0 0 0 - 0 0 2
-	conn1.Write([]byte("IMPORT_BOARD testboard - 0 0 0 0 - 0 0 2\n"))
-	buf := make([]byte, 16)
-	conn1.Read(buf)
-	conn1.Close() // Disconnect abruptly!
-
-	// Give a few ms for cancel to propagate
+	svcmsg.Write(conn, "BBS_IMPORT_BOARD", svcmsg.Fields("community_name", "testboard", "workers", 2))
+	conn.Read(make([]byte, 16))
+	conn.Close()
 	time.Sleep(50 * time.Millisecond)
+	s.call("PING")
 
-	// 2. Server should remain responsive and healthy after client dropped
-	conn2, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed after disconnect: %v", err)
+	// All of it, with other workers.
+	var current, total int64
+	m, err := s.Watch(func(c, n int64) { current, total = c, n }, "BBS_IMPORT_BOARD", "community_name", "testboard", "overwrite", true, "workers", 4)
+	if err != nil || m.Int("errors") != 0 || total == 0 || current != total {
+		t.Fatalf("import: %s, %v, progress %d of %d", m, err, current, total)
 	}
-	defer conn2.Close()
-	conn2.Write([]byte("PING\n"))
-	r2 := bufio.NewReader(conn2)
-	pingResp, err := r2.ReadString('\n')
-	if err != nil || strings.TrimSpace(pingResp) != "PONG" {
-		t.Fatalf("Server not responsive after cancellation, ping got: %q, err: %v", pingResp, err)
-	}
-
-	// 3. Perform a full migration with custom workers=4
-	conn3, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed: %v", err)
-	}
-	defer conn3.Close()
-	conn3.Write([]byte("IMPORT_BOARD testboard - 1 0 0 0 - 0 0 4\n"))
-	r3 := bufio.NewReader(conn3)
-	var finalResp string
-	for {
-		line, err := r3.ReadString('\n')
-		if err != nil {
-			break
-		}
-		if strings.HasPrefix(line, "OK") {
-			finalResp = strings.TrimSpace(line)
-			break
-		}
-	}
-	if !strings.HasPrefix(finalResp, "OK") {
-		t.Fatalf("Expected OK response, got: %q", finalResp)
-	}
-	t.Logf("Import finished successfully with workers=4: %s", finalResp)
 }
 
 func TestImportBoardDuplicateFilenamesAndUpsert(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "post_import_dup_test_*")
-	if err != nil {
-		t.Fatal(err)
+	const text, modified = "Article\n--\n※ 發信站: 批踢踢實業坊\n", 1004284007
+	// The first file is twice in .DIR, of a board of some size.
+	dir := []importRecord{
+		{"M.1004284007.A", "Title 1", text, modified},
+		{"M.1004284008.A", "Title 2", text, modified},
+		{"M.1004284007.A", "Title 1 Duplicate In DIR", text, modified},
 	}
-	defer os.RemoveAll(tmpDir)
-
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	dbDir := filepath.Join(tmpDir, "db")
-	cacheDir := filepath.Join(tmpDir, "cache")
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-
-	cfg := config.DefaultConfig(bbsHome)
-	cfg.Engines = []config.EngineLocation{
-		{
-			Index:    0,
-			DataDir:  dbDir,
-			CacheDir: cacheDir,
-		},
-	}
-	cfg.UnixSocket = sockPath
-	cfg.ImportWorkers = 2
-
-	st, err := storage.OpenStorage(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:        bbsHome,
-		UnixSocket:     sockPath,
-		FilterEncoding: "utf-8",
-		ImportWorkers:  cfg.ImportWorkers,
-	}, st)
-
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	boardDir := filepath.Join(bbsHome, "boards", "d", "dupboard")
-	if err := os.MkdirAll(boardDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Create 2 post files on disk
-	fn1 := "M.1004284007.A"
-	fn2 := "M.1004284008.A"
-	if err := os.WriteFile(filepath.Join(boardDir, fn1), []byte("Article 1\n--\n※ 發信站: 批踢踢實業坊\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(boardDir, fn2), []byte("Article 2\n--\n※ 發信站: 批踢踢實業坊\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Pack .DIR with fn1, fn2, AND fn1 again (duplicate entry in .DIR!)
-	var dirBuf []byte
-	packHdr := func(fn, title string) {
-		hdr := make([]byte, importer.FileHeaderSize)
-		copy(hdr[0:28], fn)
-		binary.LittleEndian.PutUint32(hdr[28:32], uint32(1004284007))
-		hdr[33] = 1
-		copy(hdr[34:48], "tester")
-		copy(hdr[48:54], "10/01")
-		copy(hdr[54:119], title)
-		dirBuf = append(dirBuf, hdr...)
-	}
-
-	packHdr(fn1, "Title 1")
-	packHdr(fn2, "Title 2")
-	packHdr(fn1, "Title 1 Duplicate In DIR") // Duplicate!
-
-	// Add more posts to make board substantial
 	for i := 3; i <= 2500; i++ {
-		fn := fmt.Sprintf("M.1004284%03d.A", i)
-		if err := os.WriteFile(filepath.Join(boardDir, fn), []byte("Article\n--\n※ 發信站: 批踢踢實業坊\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		packHdr(fn, fmt.Sprintf("Title %d", i))
+		dir = append(dir, importRecord{fmt.Sprintf("M.1004284%03d.A", i), fmt.Sprintf("Title %d", i), text, modified})
 	}
-	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), dirBuf, 0644); err != nil {
-		t.Fatal(err)
+	s := startImports(t, "dupboard", dir)
+	imp := func(progress func(current, total int64), workers int) error {
+		_, err := s.Watch(progress, "BBS_IMPORT_BOARD", "community_name", "dupboard", "workers", workers)
+		return err
 	}
 
-	// 1. First import: must succeed without unique constraint failure
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed: %v", err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte("IMPORT_BOARD dupboard - 0 0 0 0 - 0 0 2\n")); err != nil {
-		t.Fatal(err)
-	}
-	r := bufio.NewReader(conn)
-	var finalResp string
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			break
+	// Importing again without overwrite updates what is there.
+	for i := range 2 {
+		if err := imp(nil, 2); err != nil {
+			t.Fatalf("import %d: %v", i, err)
 		}
-		if strings.HasPrefix(line, "OK") {
-			finalResp = strings.TrimSpace(line)
-			break
-		}
-	}
-	if !strings.HasPrefix(finalResp, "OK") {
-		t.Fatalf("First import failed with duplicate in .DIR: %q", finalResp)
 	}
 
-	// 2. Second import without --overwrite: must also succeed via UPSERT without unique constraint error!
-	conn2, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Dial unix socket failed: %v", err)
-	}
-	defer conn2.Close()
-	if _, err := conn2.Write([]byte("IMPORT_BOARD dupboard - 0 0 0 0 - 0 0 2\n")); err != nil {
-		t.Fatal(err)
-	}
-	r2 := bufio.NewReader(conn2)
-	var finalResp2 string
-	for {
-		line, err := r2.ReadString('\n')
-		if err != nil {
-			break
-		}
-		if strings.HasPrefix(line, "OK") {
-			finalResp2 = strings.TrimSpace(line)
-			break
-		}
-	}
-	if !strings.HasPrefix(finalResp2, "OK") {
-		t.Fatalf("Second re-import failed without overwrite: %q", finalResp2)
-	}
-	t.Logf("Both imports with duplicate filenames succeeded: %s, %s", finalResp, finalResp2)
-
-	// 3. Test concurrent import on the same board: should reject immediately
-	connA, err := net.Dial("unix", sockPath)
+	// Another import of the board while one runs is refused.
+	started, done := make(chan struct{}), make(chan struct{})
+	conn, err := net.Dial("unix", s.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	started := make(chan struct{})
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = connA.Write([]byte("IMPORT_BOARD dupboard - 0 0 0 0 - 0 0 1\n"))
-		rA := bufio.NewReader(connA)
-		_, _ = rA.ReadString('\n')
+		svcmsg.Write(conn, "BBS_IMPORT_BOARD", svcmsg.Fields("community_name", "dupboard", "workers", 1))
+		conn.Read(make([]byte, 16))
 		close(started)
-		for {
-			if _, err := rA.ReadString('\n'); err != nil {
-				return
-			}
-		}
+		io.Copy(io.Discard, conn)
 	}()
-
 	<-started
-	var respB string
-	for attempt := 0; attempt < 50; attempt++ {
-		connB, err := net.Dial("unix", sockPath)
-		if err == nil {
-			_, _ = connB.Write([]byte("IMPORT_BOARD dupboard - 0 0 0 0 - 0 0 1\n"))
-			rB := bufio.NewReader(connB)
-			resp, _ := rB.ReadString('\n')
-			connB.Close()
-			if strings.Contains(resp, "already being imported") {
-				respB = resp
-				break
-			}
+	for range 50 {
+		if err = imp(nil, 1); err != nil {
+			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !strings.Contains(respB, "already being imported") {
-		t.Fatalf("Expected already being imported error, got: %q", respB)
+	if err == nil || !strings.Contains(err.Error(), "already being imported") {
+		t.Fatalf("an import while another runs: %v", err)
 	}
-	t.Logf("Concurrent import rejection verified: %s", strings.TrimSpace(respB))
-
-	connA.Close()
+	conn.Close()
 	<-done
 }
 
 func TestUTF8CommentSubmissionAndLegacyRender(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "post_utf8_cmt_test_*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	dataDir := filepath.Join(tmpDir, "data")
-	sockPath := filepath.Join(tmpDir, "post.sock")
-
-	st, err := storage.OpenEngine(storage.Config{
-		DataDir:        dataDir,
-		BBSHome:        tmpDir,
-		CacheSizeMB:    16,
-		FlushSeconds:   1,
-		FilterEncoding: "big5",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	srv := daemon.NewServer(daemon.ServerConfig{
-		UnixSocket:     sockPath,
-		BBSHome:        tmpDir,
-		FilterEncoding: "big5",
-	}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatalf("Server start failed: %v", err)
-	}
-	defer srv.Stop()
-
-	// 1. Create Post
-	post, err := st.CreatePost(&model.Post{
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{Codec: fhdr.Codec{}})
+	const file = "M.1700000001.A.001"
+	post, err := s.st.CreatePost(&model.Post{
 		Community:   "SYSOP",
-		PostFile:    "M.1700000001.A.001",
+		PostFile:    file,
 		Title:       "推文編碼測試文章",
 		CreatorName: "sysop",
 		Content:     "文章本文內容\n",
@@ -2307,52 +1546,17 @@ func TestUTF8CommentSubmissionAndLegacyRender(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Submit comment via IPC using raw UTF-8 bytes (as mbbsd does with MB_IS_UTF8=1)
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	commentUTF8 := []byte("這是由 UTF-8 mbbsd 發送的繁體推文第一則")
-	hdr := fmt.Sprintf("CREATE_COMMENT SYSOP M.1700000001.A.001 testuser 12345 127.0.0.1 0 %d 1\n", len(commentUTF8))
-	conn.Write([]byte(hdr))
-	conn.Write(commentUTF8)
-	r := bufio.NewReader(conn)
-	resp, _ := r.ReadString('\n')
-	conn.Close()
-	if !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("CREATE_COMMENT failed: %s", resp)
+	// As mbbsd sends it with MB_IS_UTF8=1; it stays UTF-8 in the storage.
+	comment := "這是由 UTF-8 mbbsd 發送的繁體推文第一則"
+	s.call("CREATE_COMMENT", of("SYSOP", file, "creator_name", "testuser", "creator_id", 12345, "bbs_ip", "127.0.0.1", "bbs_type", 1, "content", comment)...)
+	cmts, err := s.st.GetComments(post.ID, 1, 10)
+	if err != nil || len(cmts) != 1 || cmts[0].Content != comment {
+		t.Fatalf("GetComments: %+v, %v", cmts, err)
 	}
 
-	// 3. Verify comment in Pebble storage is clean UTF-8 (NO MOJIBAKE)
-	cmts, err := st.GetComments(post.ID, 1, 10)
-	if err != nil || len(cmts) != 1 {
-		t.Fatalf("GetComments failed: %v, count=%d", err, len(cmts))
-	}
-	if cmts[0].Content != "這是由 UTF-8 mbbsd 發送的繁體推文第一則" {
-		t.Fatalf("Comment content corrupted in DB! Expected original UTF-8, got: %q", cmts[0].Content)
-	}
-	if strings.Contains(cmts[0].Content, "伨") {
-		t.Fatalf("Comment contains mojibake: %s", cmts[0].Content)
-	}
-
-	// 4. RENDER_FILE to stdout (defaulting to legacy format)
-	connR, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connR.Write([]byte("RENDER_FILE SYSOP M.1700000001.A.001 -\n"))
-	rR := bufio.NewReader(connR)
-	renderHdr, _ := rR.ReadString('\n')
-	if !strings.HasPrefix(renderHdr, "OK") {
-		t.Fatalf("RENDER_FILE failed: %s", renderHdr)
-	}
-	renderBytes, _ := io.ReadAll(rR)
-	connR.Close()
-
-	// Decoding Big5-UAO rendered output MUST contain legacy push tag "推" and original comment!
-	renderedDecoded := big5uao.Decode(renderBytes)
-	if !strings.Contains(renderedDecoded, "testuser") || !strings.Contains(renderedDecoded, "這是由 UTF-8 mbbsd 發送的繁體推文第一則") {
-		t.Fatalf("RENDER_FILE missing legacy formatted push comment: %s", renderedDecoded)
+	data, _ := s.call("BBS_RENDER_POST", of("SYSOP", file)...).Get("content")
+	if text := big5uao.Decode(data); !strings.Contains(text, "testuser") || !strings.Contains(text, comment) {
+		t.Fatalf("render without the comment: %s", text)
 	}
 }
 
@@ -2415,7 +1619,7 @@ func TestCommentModifiedAndDeletedRendering(t *testing.T) {
 		},
 	}
 
-	rendered := string(storage.RenderPostWithComments(p, comments, false))
+	rendered := string(storage.RenderPostWithComments(p, comments, svctext.UTF8{}))
 
 	// Verify user1: standard IP and Date
 	if !strings.Contains(rendered, "\x1euser1|1|11/15/2023 06:13|1.1.1.1|未修改留言\n") {
@@ -2455,12 +1659,12 @@ func TestConsecutiveCommentAutoMerge(t *testing.T) {
 	bbsHome := filepath.Join(tmpDir, "bbshome")
 
 	engine, err := storage.OpenEngine(storage.Config{
-		BBSHome:        bbsHome,
-		DataDir:        dataDir,
-		CacheDir:       cacheDir,
-		CacheSizeMB:    32,
-		FlushSeconds:   1,
-		FilterEncoding: "utf-8",
+		BBSHome: bbsHome, Files: importer.BoardFiles(bbsHome),
+		DataDir:      dataDir,
+		CacheDir:     cacheDir,
+		CacheSizeMB:  32,
+		FlushSeconds: 1,
+		Codec:        svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatalf("OpenEngine failed: %v", err)
@@ -2649,7 +1853,7 @@ func TestConsecutiveCommentAutoMerge(t *testing.T) {
 	}
 
 	// Verify rendered post text
-	renderedBytes, err := engine.RenderFullPostText(post.ID, false)
+	renderedBytes, err := engine.RenderFullPostText(post.ID, svctext.UTF8{})
 	if err != nil {
 		t.Fatalf("RenderFullPostText failed: %v", err)
 	}
@@ -2674,123 +1878,42 @@ func TestConsecutiveCommentAutoMerge(t *testing.T) {
 		t.Fatalf("Disk file mismatch for merged comment:\n%s", diskContent)
 	}
 
-	// 7. Verify IPC protocol returns MERGED
-	sockPath := filepath.Join(tmpDir, "merge_test.sock")
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:    bbsHome,
-		UnixSocket: sockPath,
-	}, engine)
-	if err := srv.Start(); err != nil {
-		t.Fatalf("srv.Start failed: %v", err)
-	}
-	defer srv.Stop()
-
-	// Add comment 1 via IPC: userC at baseTime
-	conn1, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("dial failed: %v", err)
-	}
-	msg1 := []byte("IPC第一行")
-	hdr1 := fmt.Sprintf("CREATE_COMMENT test M.1700000000.A.001 userC 2001 3.3.3.3 %d %d 1\n", baseTime+500, len(msg1))
-	conn1.Write([]byte(hdr1))
-	conn1.Write(msg1)
-	r1 := bufio.NewReader(conn1)
-	resp1, _ := r1.ReadString('\n')
-	conn1.Close()
-
-	if !strings.HasPrefix(resp1, "OK 6 ") || strings.Contains(resp1, "MERGED") {
-		t.Fatalf("IPC comment 1 expected new floor 6 without MERGED, got: %s", resp1)
-	}
-
-	// Add comment 2 via IPC: userC at baseTime+550 (< 180s) -> should be MERGED
-	conn2, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("dial failed: %v", err)
-	}
-	msg2 := []byte("IPC第二行")
-	hdr2 := fmt.Sprintf("CREATE_COMMENT test M.1700000000.A.001 userC 2001 3.3.3.3 %d %d 1\n", baseTime+550, len(msg2))
-	conn2.Write([]byte(hdr2))
-	conn2.Write(msg2)
-	r2 := bufio.NewReader(conn2)
-	resp2, _ := r2.ReadString('\n')
-	conn2.Close()
-
-	if !strings.HasPrefix(resp2, "OK 6 ") || !strings.Contains(resp2, "MERGED") {
-		t.Fatalf("IPC comment 2 expected floor 6 with MERGED, got: %s", resp2)
-	}
-
-	// Add comment 3 via IPC: userD at baseTime+560 -> should NOT be MERGED
-	conn3, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("dial failed: %v", err)
-	}
-	msg3 := []byte("IPC第三行插話")
-	hdr3 := fmt.Sprintf("CREATE_COMMENT test M.1700000000.A.001 userD 2002 4.4.4.4 %d %d 1\n", baseTime+560, len(msg3))
-	conn3.Write([]byte(hdr3))
-	conn3.Write(msg3)
-	r3 := bufio.NewReader(conn3)
-	resp3, _ := r3.ReadString('\n')
-	conn3.Close()
-
-	if !strings.HasPrefix(resp3, "OK 7 ") || strings.Contains(resp3, "MERGED") {
-		t.Fatalf("IPC comment 3 expected floor 7 without MERGED, got: %s", resp3)
+	// The reply tells whether it was merged.
+	s := serve(t, tmpDir, engine, daemon.ServerConfig{BBSHome: bbsHome})
+	for i, tc := range []struct {
+		creator       string
+		id, at        int64
+		floor, merged int64
+	}{
+		{"userC", 2001, baseTime + 500, 6, 0},
+		{"userC", 2001, baseTime + 550, 6, 1},
+		{"userD", 2002, baseTime + 560, 7, 0},
+	} {
+		m := s.call("CREATE_COMMENT", of("test", "M.1700000000.A.001", "creator_name", tc.creator, "creator_id", tc.id,
+			"bbs_ip", "3.3.3.3", "published_at", tc.at, "bbs_type", 1, "content", fmt.Sprintf("IPC第%d行", i+1))...)
+		if m.Int("bbs_floor") != tc.floor || m.Int("bbs_merged") != tc.merged {
+			t.Fatalf("comment %d by %s: %s, want floor %d, merged %d", i+1, tc.creator, m, tc.floor, tc.merged)
+		}
 	}
 }
 
 func TestServerIPCBackup(t *testing.T) {
-	tmpDir := t.TempDir()
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	s.fails("invalid_body_field", "BACKUP", "name", "relative/dir")
 
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:    filepath.Join(tmpDir, "bbshome"),
-		UnixSocket: sockPath,
-	}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	request := func(line string) string {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatalf("Dial unix socket failed: %v", err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(line + "\n"))
-		resp, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(resp)
-	}
-
-	if resp := request("BACKUP relative/dir"); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("BACKUP with a relative path = %q, want ERR", resp)
-	}
-
-	if resp := request("BACKUP"); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("BACKUP with the default name = %q, want OK", resp)
-	}
-	if named, _ := filepath.Glob(filepath.Join(tmpDir, "data", "backup", "*", "posts.pebble")); len(named) != 1 {
+	s.call("BACKUP")
+	if named, _ := filepath.Glob(filepath.Join(s.dir, "data", "backup", "*", "posts.pebble")); len(named) != 1 {
 		t.Errorf("default named backup not found under the data dir: %v", named)
 	}
 
-	dest := filepath.Join(tmpDir, "my backups", "today")
-	if resp := request("BACKUP " + dest); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("BACKUP = %q, want OK", resp)
+	dest := filepath.Join(s.dir, "my backups", "today")
+	if m := s.call("BACKUP", "name", dest); !slices.Equal(m.Texts("path"), []string{dest}) {
+		t.Errorf("BACKUP: %s", m)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "posts.pebble")); err != nil {
 		t.Errorf("backup is missing posts.pebble: %v", err)
 	}
-	if resp := request("BACKUP " + dest); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("BACKUP to an existing destination = %q, want ERR", resp)
-	}
+	s.fails("", "BACKUP", "name", dest) // it is there
 }
 
 // TestRebuildMatchesLiveCounters checks that RebuildSQLiteFromPebble reproduces
@@ -2799,10 +1922,10 @@ func TestServerIPCBackup(t *testing.T) {
 func TestRebuildMatchesLiveCounters(t *testing.T) {
 	tmpDir := t.TempDir()
 	st, err := storage.OpenEngine(storage.Config{
-		DataDir:        filepath.Join(tmpDir, "data"),
-		CacheDir:       filepath.Join(tmpDir, "cache"),
-		CacheSizeMB:    16,
-		FilterEncoding: "utf-8",
+		DataDir:     filepath.Join(tmpDir, "data"),
+		CacheDir:    filepath.Join(tmpDir, "cache"),
+		CacheSizeMB: 16,
+		Codec:       svctext.UTF8{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2861,41 +1984,8 @@ func TestRebuildMatchesLiveCounters(t *testing.T) {
 }
 
 func TestServerCommunityCommands(t *testing.T) {
-	tmpDir := t.TempDir()
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome:    filepath.Join(tmpDir, "bbshome"),
-		UnixSocket: sockPath,
-	}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	ipc := func(cmd string) (string, string) {
-		t.Helper()
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(cmd + "\n"))
-		r := bufio.NewReader(conn)
-		line, _ := r.ReadString('\n')
-		rest, _ := io.ReadAll(r)
-		return strings.TrimSpace(line), string(rest)
-	}
-
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	st := s.st
 	for _, p := range []struct{ community, file string }{
 		{"OldBoard", "M.1.A.001"}, {"OldBoard", "M.1.A.002"}, {"Other", "M.1.A.002"},
 	} {
@@ -2904,36 +1994,27 @@ func TestServerCommunityCommands(t *testing.T) {
 		}
 	}
 	oldID, _ := st.Communities().Lookup("OldBoard")
-
-	if resp, _ := ipc("RENAME_COMMUNITY oldboard NewBoard"); resp != fmt.Sprintf("OK %d", oldID) {
-		t.Fatalf("RENAME_COMMUNITY: %s", resp)
-	}
-	if resp, _ := ipc("RENAME_COMMUNITY NoSuchBoard X"); resp != "OK 0" {
-		t.Fatalf("RENAME_COMMUNITY of an unknown board: %s", resp)
-	}
-	if resp, _ := ipc("RENAME_COMMUNITY NewBoard other"); !strings.HasPrefix(resp, "ERR") {
-		t.Fatalf("RENAME_COMMUNITY to a taken name: %s", resp)
-	}
-	if resp, _ := ipc("GET_POSTS NewBoard"); !strings.HasPrefix(resp, "OK 2 2") {
-		t.Fatalf("GET_POSTS after rename: %s", resp)
+	idOf := func(id int64) string { return fmt.Sprintf("community_id=%d", id) }
+	posts := func(board string, want int) {
+		t.Helper()
+		m := s.call("BBS_GET_POST_RECORDS", "community_name", board)
+		if n := len(m.Texts("post_id")); n != want || m.Int("total") != int64(want) {
+			t.Fatalf("%s: %d posts of %d, want %d", board, n, m.Int("total"), want)
+		}
 	}
 
-	if resp, _ := ipc("MERGE_COMMUNITY NewBoard Other"); resp != "OK 1 1" {
-		t.Fatalf("MERGE_COMMUNITY: %s", resp)
-	}
-	if resp, _ := ipc("GET_POSTS Other"); !strings.HasPrefix(resp, "OK 2 2") {
-		t.Fatalf("GET_POSTS after merge: %s", resp)
-	}
-	if resp, _ := ipc("MOVE_COMMUNITY Other 0"); resp != "OK 0" {
-		t.Fatalf("MOVE_COMMUNITY to the only engine: %s", resp)
-	}
-	if resp, _ := ipc("MOVE_COMMUNITY Other 1"); !strings.HasPrefix(resp, "ERR") {
-		t.Fatalf("MOVE_COMMUNITY to an engine that does not exist: %s", resp)
-	}
+	const rename = "BBS_RENAME_COMMUNITY"
+	s.replies(idOf(oldID), rename, "community_name", "oldboard", "new_community_name", "NewBoard")
+	s.replies(idOf(0), rename, "community_name", "NoSuchBoard", "new_community_name", "X")
+	s.fails("", rename, "community_name", "NewBoard", "new_community_name", "other") // taken
+	posts("NewBoard", 2)
 
-	if resp, _ := ipc("REMOVE_COMMUNITY newboard 4294968296 board closed"); resp != fmt.Sprintf("OK %d", oldID) {
-		t.Fatalf("REMOVE_COMMUNITY: %s", resp)
-	}
+	s.replies("moved=1 collisions=1", "BBS_MERGE_COMMUNITY", "community_name", "NewBoard", "to_community_name", "Other")
+	posts("Other", 2)
+	s.replies("moved=0", "BBS_MOVE_COMMUNITY", "community_name", "Other", "shard", 0) // the only engine
+	s.fails("", "BBS_MOVE_COMMUNITY", "community_name", "Other", "shard", 1)
+
+	s.replies(idOf(oldID), "REMOVE_COMMUNITY", "community_name", "newboard", "person_id", int64(4294968296), "reason", "board closed")
 	if c, ok := st.Communities().Get(oldID); !ok || !c.Removed || c.Deleted {
 		t.Fatalf("removed community: %+v", c)
 	}
@@ -2941,55 +2022,41 @@ func TestServerCommunityCommands(t *testing.T) {
 		log[0].ModPersonID != 4294968296 || log[0].Reason != "board closed" {
 		t.Fatalf("mod_remove_community: %+v, %v", log, err)
 	}
-	if resp, _ := ipc("REMOVE_COMMUNITY NewBoard"); resp != "OK 0" {
-		t.Fatalf("REMOVE_COMMUNITY of a removed board: %s", resp)
+	s.replies(idOf(0), "REMOVE_COMMUNITY", "community_name", "NewBoard") // removed already
+	communities := func() []protocol.Community {
+		t.Helper()
+		return list[protocol.Community](s, "community_id", "LIST_COMMUNITIES")
 	}
-	resp, body := ipc("LIST_COMMUNITIES")
-	if first := strings.Split(strings.SplitN(body, "\n", 2)[0], "\t"); resp != "OK 2" || len(first) != 8 ||
-		first[0] != fmt.Sprint(oldID) || first[1] != "NewBoard" || first[3] == "0" {
-		t.Fatalf("LIST_COMMUNITIES: %s\n%s", resp, body)
+	if l := communities(); len(l) != 2 || l[0].ID != oldID || l[0].Name != "NewBoard" || l[0].DeletedAt == 0 {
+		t.Fatalf("LIST_COMMUNITIES: %+v", l)
 	}
-	if resp, _ := ipc("PURGE_COMMUNITY NewBoard"); !strings.HasPrefix(resp, "ERR") {
-		t.Fatalf("PURGE_COMMUNITY by the name of a deleted board: %s", resp)
-	}
-	// UPSERT_COMMUNITY mirrors a board header (text may be in Big5).
-	header := "Title: " + string(big5uao.Encode("八卦板")) + "\nFlags: 16777216\nModerator: 4294967297 sysop\n"
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn.Write([]byte(fmt.Sprintf("UPSERT_COMMUNITY other %d\n%s", len(header), header)))
-	upResp, _ := bufio.NewReader(conn).ReadString('\n')
-	conn.Close()
+	s.fails("couldnt_find_community", "PURGE_COMMUNITY", "community_name", "NewBoard") // only by its ID
+
+	// BBS_SET_COMMUNITY mirrors a board header (texts in UTF-8).
 	otherID, _ := st.Communities().Lookup("Other")
-	if strings.TrimSpace(upResp) != fmt.Sprintf("OK %d", otherID) {
-		t.Fatalf("UPSERT_COMMUNITY: %s", upResp)
-	}
-	resp, body = ipc("GET_COMMUNITY Other")
-	got, err := model.DecodeRFC822Community([]byte(body), nil)
-	if !strings.HasPrefix(resp, "OK ") || err != nil || got.ID != otherID || got.Name != "Other" || got.Title != "八卦板" ||
+	s.replies(idOf(otherID), "BBS_SET_COMMUNITY", "community_name", "other",
+		"text", "Title: 八卦板\nFlags: 16777216\nModerator: 4294967297 sysop\n")
+	m := s.call("GET_COMMUNITY", "community_name", "Other")
+	got, err := model.DecodeRFC822Community([]byte(m.Text("text")), nil)
+	if m.Int("community_id") != otherID || err != nil || got.ID != otherID || got.Name != "Other" || got.Title != "八卦板" ||
 		!got.NSFW || len(got.Moderators) != 1 || got.Moderators[0].PersonName != "sysop" {
-		t.Fatalf("GET_COMMUNITY: %s %+v %v", resp, got, err)
+		t.Fatalf("GET_COMMUNITY: %s %+v %v", m, got, err)
 	}
 
-	if resp, _ := ipc(fmt.Sprintf("PURGE_COMMUNITY #%d", oldID)); resp != fmt.Sprintf("OK %d 1 0", oldID) {
-		t.Fatalf("PURGE_COMMUNITY #id: %s", resp)
-	}
-	if resp, _ := ipc("LIST_COMMUNITIES"); resp != "OK 1" {
-		t.Fatalf("LIST_COMMUNITIES after purge: %s", resp)
+	s.replies(idOf(oldID)+" posts=1 comments=0", "PURGE_COMMUNITY", "community_name", fmt.Sprintf("#%d", oldID))
+	if l := communities(); len(l) != 1 {
+		t.Fatalf("LIST_COMMUNITIES after purge: %+v", l)
 	}
 }
 
-// The communities follow .BRD as BoF writes it: EDIT_COMMUNITY mirrors the
+// The communities follow .BRD as BoF writes it: BBS_SYNC_BOARD mirrors the
 // slot BoF wrote, and SyncBoards (when nest.svc starts) all of it, without
 // rewriting what did not change.
 func TestServerSyncBoards(t *testing.T) {
 	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	if err := os.MkdirAll(bbsHome, 0755); err != nil {
-		t.Fatal(err)
-	}
+	bbsHome := mkdir(t, filepath.Join(tmpDir, "bbshome"))
 	st, err := storage.OpenEngine(storage.Config{
+		Codec:       fhdr.Codec{},
 		DataDir:     filepath.Join(tmpDir, "data"),
 		CacheDir:    filepath.Join(tmpDir, "cache"),
 		CacheSizeMB: 16,
@@ -3007,38 +2074,11 @@ func TestServerSyncBoards(t *testing.T) {
 		return b
 	}
 	brd := filepath.Join(bbsHome, ".BRD")
-	write := func(recs ...[]byte) {
-		t.Helper()
-		var data []byte
-		for _, r := range recs {
-			data = append(data, r...)
-		}
-		if err := os.WriteFile(brd, data, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	// What was written while nest.svc was down: mirrored when it starts.
-	write(record("Alpha", "first", 0), make([]byte, importer.BoardHeaderSize))
-	sockPath := filepath.Join(tmpDir, "post.sock")
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome: bbsHome, UnixSocket: sockPath, SyncBoardsAtStart: true,
-	}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-	ipc := func(cmd string) string {
-		t.Helper()
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(cmd + "\n"))
-		line, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(line)
-	}
+	write(t, brd, append(record("Alpha", "first", 0), make([]byte, importer.BoardHeaderSize)...))
+	s := serve(t, tmpDir, st, daemon.ServerConfig{BBSHome: bbsHome, SyncBoardsAtStart: true})
+	defer s.srv.Stop()
 	c, ok := st.Communities().GetByName("Alpha")
 	if !ok || c.Title != "first" || c.BID != 1 {
 		t.Fatalf("Alpha after start: %+v", c)
@@ -3047,7 +2087,7 @@ func TestServerSyncBoards(t *testing.T) {
 	// Nothing changed: nothing is rewritten.
 	updated := c.Updated
 	time.Sleep(1100 * time.Millisecond)
-	if _, err := srv.SyncBoards(); err != nil {
+	if _, err := s.srv.SyncBoards(); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := st.Communities().GetByName("Alpha"); c.Updated != updated {
@@ -3055,150 +2095,80 @@ func TestServerSyncBoards(t *testing.T) {
 	}
 
 	// The slot BoF tells of is mirrored, and that slot only.
-	write(record("Alpha", "changed", 0), record("Beta", "second", 0))
-	if resp := ipc("EDIT_COMMUNITY 1"); resp != fmt.Sprintf("OK %d", c.ID) {
-		t.Fatalf("EDIT_COMMUNITY 1: %s", resp)
-	}
+	write(t, brd, append(record("Alpha", "changed", 0), record("Beta", "second", 0)...))
+	s.replies(fmt.Sprintf("community_id=%d", c.ID), "BBS_SYNC_BOARD", "bbs_board_id", 1)
 	if c, _ := st.Communities().GetByName("Alpha"); c.Title != "changed" {
-		t.Fatalf("Alpha not mirrored by EDIT_COMMUNITY: %+v", c)
+		t.Fatalf("Alpha not mirrored by BBS_SYNC_BOARD: %+v", c)
 	}
 	if _, ok := st.Communities().GetByName("Beta"); ok {
-		t.Fatalf("EDIT_COMMUNITY mirrored another slot")
+		t.Fatalf("BBS_SYNC_BOARD mirrored another slot")
 	}
-	if resp := ipc("EDIT_COMMUNITY 2"); !strings.HasPrefix(resp, "OK ") || resp == "OK 0" {
-		t.Fatalf("EDIT_COMMUNITY 2: %s", resp)
+	id := s.call("BBS_SYNC_BOARD", "bbs_board_id", 2).Int("community_id")
+	if c, ok := st.Communities().GetByName("Beta"); !ok || c.BID != 2 || c.ID != id {
+		t.Fatalf("Beta not mirrored: %+v, community_id %d", c, id)
 	}
-	if c, ok := st.Communities().GetByName("Beta"); !ok || c.BID != 2 {
-		t.Fatalf("Beta not mirrored: %+v", c)
-	}
-	if resp := ipc("EDIT_COMMUNITY 9"); resp != "OK 0" {
-		t.Fatalf("EDIT_COMMUNITY of no slot: %s", resp)
-	}
-	if resp := ipc("EDIT_COMMUNITY x"); !strings.HasPrefix(resp, "ERR") {
-		t.Fatalf("EDIT_COMMUNITY x: %s", resp)
-	}
+	s.replies("community_id=0", "BBS_SYNC_BOARD", "bbs_board_id", 9) // no slot
+	s.fails("invalid_body_field", "BBS_SYNC_BOARD", "bbs_board_id", "x")
 }
 
-// CHECK_CROSSPOST tells mbbsd whether a crosspost may be made; CROSSPOST
-// records it with the original, exempt if asked or if the original is in
-// an exempt board.
+// BBS_CHECK_CROSSPOST tells mbbsd whether a crosspost may be made;
+// BBS_CREATE_CROSSPOST records it with the original, exempt if asked or if the
+// original is in an exempt board.
 func TestServerCrosspostLimits(t *testing.T) {
-	tmpDir := t.TempDir()
-	st, err := storage.OpenEngine(storage.Config{
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{
+		Crosspost: storage.CrosspostLimits{Window: 86400, PersonMax: 1, PostMax: 2, ExemptBoards: []string{"Free"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
 	for _, p := range []*model.Post{
 		{Community: "Src", PostFile: "M.1.A.001", Title: "t", CreatorName: "op", Content: "x"},
 		{Community: "Free", PostFile: "M.1.A.001", Title: "t", CreatorName: "op", Content: "x"},
 		{Community: "A", PostFile: "M.2.A.001", Title: "t", CreatorName: "alice", Content: "x"},
 	} {
-		if _, err := st.CreatePost(p); err != nil {
+		if _, err := s.st.CreatePost(p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	srv := daemon.NewServer(daemon.ServerConfig{
-		BBSHome: tmpDir, UnixSocket: sockPath,
-		Crosspost: storage.CrosspostLimits{Window: 86400, PersonMax: 1, PostMax: 2, ExemptBoards: []string{"Free"}},
-	}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-	ipc := func(cmd string) string {
+	check := func(want, board, file, to, person string, kv ...any) {
 		t.Helper()
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(cmd + "\n"))
-		line, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(line)
+		s.replies(want, "BBS_CHECK_CROSSPOST", of(board, file, append(kv, "to_community_name", to, "creator_name", person)...)...)
 	}
-	now := time.Now().Unix()
-	for _, tc := range []struct{ cmd, want string }{
-		{"CHECK_CROSSPOST Src M.1.A.001 A alice 0 0", "OK"},
-		{fmt.Sprintf("CROSSPOST Src M.1.A.001 A M.2.A.001 alice 0 %d 0", now), "OK 1 1"},
-		{"CHECK_CROSSPOST Src M.1.A.001 A bob 0 1", "ERR bbs_already_crossposted"},
-		{"CHECK_CROSSPOST A M.2.A.001 Src bob 0 0", "ERR bbs_crosspost_back_to_origin"},
-		{"CHECK_CROSSPOST A M.2.A.001 B alice 0 0", "ERR bbs_crosspost_person_limit 1"},
-		{"CHECK_CROSSPOST A M.2.A.001 B alice 0 1", "OK"},
-		// A crosspost of the copy is recorded with the original.
-		{fmt.Sprintf("CROSSPOST A M.2.A.001 B M.3.A.001 bob 0 %d", now), "OK 2 2"},
-		{"CHECK_CROSSPOST Src M.1.A.001 C carol 0 0", "ERR bbs_crosspost_post_limit 2"},
-		{"CHECK_CROSSPOST Src M.9.A.009 C carol 0 0", "ERR"},
-		// Originals in an exempt board are not limited, and not counted.
-		{fmt.Sprintf("CROSSPOST Free M.1.A.001 A M.4.A.001 alice 0 %d", now), "OK 3 1"},
-		{"CHECK_CROSSPOST Free M.1.A.001 B alice 0 0", "OK"},
-	} {
-		if got := ipc(tc.cmd); got != tc.want && !(tc.want == "ERR" && strings.HasPrefix(got, "ERR")) {
-			t.Errorf("%s: %q, want %q", tc.cmd, got, tc.want)
-		}
+	crosspost := func(want, board, file, to, toFile, person string) {
+		t.Helper()
+		s.replies(want, "BBS_CREATE_CROSSPOST", of(board, file, "to_community_name", to, "to_bbs_post_file", toFile,
+			"creator_name", person, "published_at", time.Now().Unix())...)
 	}
-	cps, _ := st.GetCrossposts("Free", "M.1.A.001")
+	check("", "Src", "M.1.A.001", "A", "alice")
+	crosspost("id=1 count=1", "Src", "M.1.A.001", "A", "M.2.A.001", "alice")
+	check("bbs_already_crossposted", "Src", "M.1.A.001", "A", "bob", "bbs_exempt", true)
+	check("bbs_crosspost_back_to_origin", "A", "M.2.A.001", "Src", "bob")
+	check("bbs_crosspost_person_limit: 1", "A", "M.2.A.001", "B", "alice")
+	check("", "A", "M.2.A.001", "B", "alice", "bbs_exempt", true)
+	// A crosspost of the copy is recorded with the original.
+	crosspost("id=2 count=2", "A", "M.2.A.001", "B", "M.3.A.001", "bob")
+	check("bbs_crosspost_post_limit: 2", "Src", "M.1.A.001", "C", "carol")
+	check("couldnt_find_post: Src/M.9.A.009", "Src", "M.9.A.009", "C", "carol")
+	// Originals in an exempt board are not limited, and not counted.
+	crosspost("id=3 count=1", "Free", "M.1.A.001", "A", "M.4.A.001", "alice")
+	check("", "Free", "M.1.A.001", "B", "alice")
+	cps, _ := s.st.GetCrossposts("Free", "M.1.A.001")
 	if len(cps) != 1 || !cps[0].BBSExempt {
 		t.Fatalf("crosspost of an exempt board: %+v", cps)
 	}
 }
 
 func TestServerSetPostContent(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:     bbsHome,
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	st, boardDir := s.st, s.boardDir("Test")
 	const file = "M.1700000000.A.001"
 	p, err := st.CreatePost(&model.Post{Community: "Test", PostFile: file, Title: "t",
 		CreatorName: "author", Content: "old body\n", CreatedAt: 1700000000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	boardDir := filepath.Join(bbsHome, "boards", "T", "Test")
-	if err := os.MkdirAll(boardDir, 0755); err != nil {
-		t.Fatal(err)
-	}
 	rec := make([]byte, importer.FileHeaderSize)
 	copy(rec, file)
-	if err := os.WriteFile(filepath.Join(boardDir, ".DIR"), rec, 0644); err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(boardDir, ".DIR"), rec)
 
-	request := func(header string, body []byte) string {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write(append([]byte(header+"\n"), body...))
-		resp, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(resp)
-	}
-
-	body := []byte("new body\n")
-	if resp := request(fmt.Sprintf("SET_POST_CONTENT %d 0 %d", p.ID, len(body)), body); resp != fmt.Sprintf("OK %d", p.Modified) {
-		t.Fatalf("SET_POST_CONTENT = %q; want modified %d kept", resp, p.Modified)
-	}
+	s.replies(fmt.Sprintf("updated_at=%d", p.Modified), "BBS_SET_POST_BODY", "post_id", p.ID, "body", "new body\n") // kept
 	got, _ := st.GetPost(p.ID)
 	if got.Content != "new body\n" {
 		t.Errorf("content = %q", got.Content)
@@ -3207,11 +2177,9 @@ func TestServerSetPostContent(t *testing.T) {
 		t.Errorf("%d revisions", len(revs))
 	}
 
-	body = []byte("touched body\n")
-	resp := request(fmt.Sprintf("SET_POST_CONTENT %d 1 %d", p.ID, len(body)), body)
-	var modified int64
-	if _, err := fmt.Sscanf(resp, "OK %d", &modified); err != nil || modified <= p.Modified {
-		t.Fatalf("SET_POST_CONTENT touch = %q; want modified after %d", resp, p.Modified)
+	modified := s.call("BBS_SET_POST_BODY", "post_id", p.ID, "touch", true, "body", "touched body\n").Int("updated_at")
+	if modified <= p.Modified {
+		t.Fatalf("touched: modified %d; want after %d", modified, p.Modified)
 	}
 	dir, _ := os.ReadFile(filepath.Join(boardDir, ".DIR"))
 	if m := binary.LittleEndian.Uint32(dir[28:]); int64(m) != modified {
@@ -3220,73 +2188,35 @@ func TestServerSetPostContent(t *testing.T) {
 	if rendered, _ := os.ReadFile(filepath.Join(boardDir, file)); !strings.Contains(string(rendered), "touched body") {
 		t.Errorf("board file not rendered again: %q", rendered)
 	}
-
-	if resp := request(fmt.Sprintf("SET_POST_CONTENT %d 0 2", p.ID), []byte{0xa4, 0x40}); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("non-UTF-8 content = %q; want ERR", resp)
-	}
+	s.fails("bbs_invalid_encoding", "BBS_SET_POST_BODY", "post_id", p.ID, "body", "\xa4\x40")
 }
 
 func TestServerSearchPostsAndSQL(t *testing.T) {
-	tmpDir := t.TempDir()
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:     filepath.Join(tmpDir, "bbshome"),
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: filepath.Join(tmpDir, "bbshome"), UnixSocket: sockPath}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	st := s.st
+	const file = "M.1700000000.A.001"
 	for i, author := range []string{"SomeOne", "other", "someone"} {
 		if _, err := st.CreatePost(&model.Post{Community: "Test", PostFile: fmt.Sprintf("M.%d.A.001", 1700000000+i),
 			Title: "t\tab", CreatorName: author, Content: "body\n", CreatedAt: int64(1700000000 + i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	request := func(header string, body []byte) (string, string) {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write(append([]byte(header+"\n"), body...))
-		r := bufio.NewReader(conn)
-		resp, _ := r.ReadString('\n')
-		rest, _ := io.ReadAll(r)
-		return strings.TrimSpace(resp), string(rest)
+	posts := list[protocol.Post](s, "post_id", "BBS_SEARCH_POSTS", "creator_name", "someone", "community_name", "Test", "sort", "Old", "bbs_since", 1700000000)
+	if want := []protocol.Post{
+		{ID: 1, Community: "Test", File: file, Creator: "SomeOne", PublishedAt: 1700000000, Name: "t\tab"},
+		{ID: 3, Community: "Test", File: "M.1700000002.A.001", Creator: "someone", PublishedAt: 1700000002, Name: "t\tab"},
+	}; !slices.Equal(posts, want) {
+		t.Fatalf("BBS_SEARCH_POSTS = %+v, want %+v", posts, want)
 	}
+	s.fails("couldnt_find_community", "BBS_SEARCH_POSTS", "community_name", "Nope")
 
-	req := []byte(`{"creator_name":"someone","community_name":"Test","sort":"Old","bbs_since":1700000000}`)
-	resp, rows := request(fmt.Sprintf("SEARCH_POSTS %d", len(req)), req)
-	want := "1\tTest\tM.1700000000.A.001\tSomeOne\t1700000000\t-\t0\t0\tt\\tab\n" +
-		"3\tTest\tM.1700000002.A.001\tsomeone\t1700000002\t-\t0\t0\tt\\tab\n"
-	if resp != "OK 2" || rows != want {
-		t.Fatalf("SEARCH_POSTS = %q %q, want %q", resp, rows, want)
+	m := s.call("QUERY_SQL", "limit", 10, "query", "SELECT creator_name, count(*) AS n FROM posts GROUP BY creator_name COLLATE NOCASE ORDER BY n DESC")
+	if v := m.Texts("value"); m.Int("truncated") != 0 || !slices.Equal(m.Texts("column"), []string{"creator_name", "n"}) || len(v) != 4 || v[1] != "2" {
+		t.Fatalf("QUERY_SQL = %s", m)
 	}
-	req = []byte(`{"community_name":"Nope"}`)
-	if resp, _ := request(fmt.Sprintf("SEARCH_POSTS %d", len(req)), req); resp != "ERR couldnt_find_community" {
-		t.Fatalf("SEARCH_POSTS of an unknown community = %q", resp)
-	}
+	s.fails("", "QUERY_SQL", "limit", 10, "query", "UPDATE posts SET title = 'x'")
 
-	q := []byte("SELECT creator_name, count(*) AS n FROM posts GROUP BY creator_name COLLATE NOCASE ORDER BY n DESC")
-	resp, rows = request(fmt.Sprintf("QUERY_SQL 10 %d", len(q)), q)
-	if resp != "OK 2 2 0" || !strings.HasPrefix(rows, "creator_name\tn\n") || !strings.Contains(rows, "\t2\n") {
-		t.Fatalf("QUERY_SQL = %q %q", resp, rows)
-	}
-	q = []byte("UPDATE posts SET title = 'x'")
-	if resp, _ := request(fmt.Sprintf("QUERY_SQL 10 %d", len(q)), q); !strings.HasPrefix(resp, "ERR ") {
-		t.Fatalf("QUERY_SQL ran an UPDATE: %q", resp)
-	}
-
-	// SEARCH_COMMENTS and REINDEX_COMMENTS
-	p1, err := st.GetPostByCommunityFile("Test", "M.1700000000.A.001")
+	p1, err := st.GetPostByCommunityFile("Test", file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3296,79 +2226,52 @@ func TestServerSearchPostsAndSQL(t *testing.T) {
 	if _, err := st.UpdateComment(p1.ID, 1, "new msg", "SomeOne", 0); err != nil {
 		t.Fatal(err)
 	}
-	req = []byte(`{"q":"old","bbs_since":1700000000,"bbs_history":true}`)
-	resp, rows = request(fmt.Sprintf("SEARCH_COMMENTS %d", len(req)), req)
-	wantCmt := fmt.Sprintf("%d\tTest\tM.1700000000.A.001\t1\tSomeOne\t1700001000\t-\t1.2.3.4\t1\told\\tmsg\n", model.MakeCommentID(p1.ID, 1))
-	if resp != "OK 1" || rows != wantCmt {
-		t.Fatalf("SEARCH_COMMENTS = %q %q, want %q", resp, rows, wantCmt)
+	comments := list[protocol.Comment](s, "comment_id", "BBS_SEARCH_COMMENTS", "q", "old", "bbs_since", 1700000000, "bbs_history", true)
+	if len(comments) != 1 {
+		t.Fatalf("BBS_SEARCH_COMMENTS = %+v", comments)
 	}
-	req = []byte(`{"community_name":"Nope"}`)
-	if resp, _ := request(fmt.Sprintf("SEARCH_COMMENTS %d", len(req)), req); resp != "ERR couldnt_find_community" {
-		t.Fatalf("SEARCH_COMMENTS of an unknown community = %q", resp)
+	if c, want := comments[0], (protocol.Comment{ID: model.MakeCommentID(p1.ID, 1), PostID: p1.ID, Floor: 1, Creator: "SomeOne", IP: "1.2.3.4",
+		PublishedAt: 1700001000, UpdatedAt: comments[0].UpdatedAt, Type: comments[0].Type, Content: "old\tmsg",
+		Community: "Test", File: file, Revision: 1}); c != want {
+		t.Fatalf("BBS_SEARCH_COMMENTS = %+v, want %+v", c, want)
 	}
-	if resp, _ := request("REINDEX_COMMENTS 1700000000", nil); resp != "OK 1 1" {
-		t.Fatalf("REINDEX_COMMENTS = %q, want OK 1 1", resp)
-	}
+	s.fails("couldnt_find_community", "BBS_SEARCH_COMMENTS", "community_name", "Nope")
+	s.replies("scanned=1 indexed=1", "BBS_REINDEX_COMMENTS", "since", 1700000000)
 }
 
 func TestServerRepair(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:     bbsHome,
-		DataDir:     filepath.Join(tmpDir, "data"),
-		CacheDir:    filepath.Join(tmpDir, "cache"),
-		CacheSizeMB: 16,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-	const file = "M.1700000000.A.001"
-	p, err := st.CreatePost(&model.Post{Community: "Test", PostFile: file, Title: "t",
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	st := s.st
+	s.boardDir("Test")
+	p, err := st.CreatePost(&model.Post{Community: "Test", PostFile: "M.1700000000.A.001", Title: "t",
 		CreatorName: "author", Content: "a\x00b old\n", CreatedAt: 1700000000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(bbsHome, "boards", "T", "Test"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	request := func(header string, body []byte) string {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write(append([]byte(header+"\n"), body...))
-		resp, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(resp)
-	}
 	// A filter replacing old with new (see textfix).
-	script := filepath.Join(tmpDir, "filter.py")
-	os.WriteFile(script, []byte("import sys, struct\n"+
-		"i, o = sys.stdin.buffer, sys.stdout.buffer\n"+
-		"while True:\n"+
-		"    h = i.read(4)\n"+
-		"    if len(h) < 4:\n"+
-		"        break\n"+
-		"    d = i.read(struct.unpack('>I', h)[0]).replace(b'old', b'new')\n"+
-		"    o.write(b'\\x01' + struct.pack('>I', len(d)) + d)\n"+
-		"    o.flush()\n"), 0644)
-	spec := []byte(fmt.Sprintf(`{"strip_nul":true,"filter":"python3 %s"}`, script))
-	if resp := request(fmt.Sprintf("REPAIR 1 %d", len(spec)), spec); !strings.Contains(resp, "fixed=1") {
-		t.Fatalf("dry run = %q", resp)
+	script := filepath.Join(s.dir, "filter.py")
+	write(t, script, []byte(`import sys, struct
+i, o = sys.stdin.buffer, sys.stdout.buffer
+while True:
+    h = i.read(4)
+    if len(h) < 4:
+        break
+    d = i.read(struct.unpack('>I', h)[0]).replace(b'old', b'new')
+    o.write(b'\x01' + struct.pack('>I', len(d)) + d)
+    o.flush()
+`))
+	repair := func(dry bool) string {
+		t.Helper()
+		return s.call("REPAIR", "strip_nul", true, "filter", "python3 "+script, "dry", dry).Text("text")
+	}
+	if text := repair(true); !strings.Contains(text, "fixed=1") {
+		t.Fatalf("dry run = %q", text)
 	}
 	if got, _ := st.GetPost(p.ID); got.Content != "a\x00b old\n" {
 		t.Fatalf("a dry run changed it: %q", got.Content)
 	}
-	if resp := request(fmt.Sprintf("REPAIR 0 %d", len(spec)), spec); !strings.HasPrefix(resp, "OK posts=1 fixed=1") {
-		t.Fatalf("REPAIR = %q", resp)
+	if text := repair(false); !strings.HasPrefix(text, "posts=1 fixed=1") {
+		t.Fatalf("REPAIR = %q", text)
 	}
 	got, _ := st.GetPost(p.ID)
 	if got.Content != "ab new\n" || got.Modified != p.Modified {
@@ -3377,146 +2280,68 @@ func TestServerRepair(t *testing.T) {
 	if revs, _ := st.ListPostHistory(p.ID); len(revs) != 0 {
 		t.Errorf("%d revisions", len(revs))
 	}
-	if resp := request("REPAIR 0 2", []byte("{}")); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("nothing to do = %q", resp)
-	}
+	s.fails("", "REPAIR") // nothing to do
 }
 
 // TestServerMarkdownPosts checks the body format of CREATE_POST and the
 // edits: Markdown kept as the source, rendered into the board file, kept
-// by edits that do not name it, and FETCH_POST_FILE giving the source.
+// by edits that do not name it, and BBS_FETCH_POST giving the source.
 func TestServerMarkdownPosts(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	st, err := storage.OpenEngine(storage.Config{
-		BBSHome:        bbsHome,
-		DataDir:        filepath.Join(tmpDir, "data"),
-		CacheDir:       filepath.Join(tmpDir, "cache"),
-		CacheSizeMB:    16,
-		FilterEncoding: "utf-8",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-	request := func(header string, body string) string {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(header + "\n" + body))
-		resp, _ := bufio.NewReader(conn).ReadString('\n')
-		return strings.TrimSpace(resp)
-	}
-
+	s := start(t, storage.Config{Codec: svctext.UTF8{}}, daemon.ServerConfig{})
 	const file = "M.1700000000.A.0MD"
 	title, md := "md 😀", "# Title\n\n**hi** 😀\n"
-	if resp := request(fmt.Sprintf("CREATE_POST Test %s alice 0 0 0 1700000000 0 %d %d - markdown", file, len(title), len(md)), title+md); !strings.HasPrefix(resp, "OK ") {
-		t.Fatalf("CREATE_POST: %s", resp)
-	}
-	p, err := st.GetPostByCommunityFile("Test", file)
+	s.call("CREATE_POST", of("Test", file, "creator_name", "alice", "published_at", 1700000000, "name", title, "body", md, "bbs_body_format", "markdown")...)
+	p, err := s.st.GetPostByCommunityFile("Test", file)
 	if err != nil || p.BodyFormat != model.BodyFormatMarkdown || p.Content != md {
 		t.Fatalf("created %+v %v", p, err)
 	}
-	board, _ := os.ReadFile(filepath.Join(bbsHome, "boards", "T", "Test", file))
+	board, _ := os.ReadFile(filepath.Join(s.home, "boards", "T", "Test", file))
 	if !strings.HasPrefix(string(board), "作者: alice () 看板: Test\n標題: md 😀\n") || !strings.Contains(string(board), "\x1b[1mhi\x1b[m 😀") {
 		t.Errorf("board file: %q", board)
 	}
-	if resp := request(fmt.Sprintf("CREATE_POST Test M.1700000001.A.0MD alice 0 0 0 0 0 1 1 - html"), "tb"); !strings.HasPrefix(resp, "ERR") {
-		t.Errorf("unknown format: %s", resp)
-	}
+	s.fails("", "CREATE_POST", of("Test", "M.1700000001.A.0MD", "creator_name", "alice", "name", "t", "body", "b", "bbs_body_format", "html")...)
 
-	// FETCH_POST_FILE gives the source to edit, and its format.
-	target := filepath.Join(bbsHome, "tmp", "edit")
-	os.MkdirAll(filepath.Dir(target), 0755)
-	if resp := request(fmt.Sprintf("FETCH_POST_FILE Test %s %s", file, target), ""); !strings.HasPrefix(resp, "OK ") || !strings.HasSuffix(resp, " markdown") {
-		t.Fatalf("FETCH_POST_FILE: %s", resp)
+	// BBS_FETCH_POST gives the source to edit, and its format.
+	target := filepath.Join(s.home, "tmp", "edit")
+	if m := s.call("BBS_FETCH_POST", of("Test", file, "path", target)...); m.Text("bbs_body_format") != "markdown" {
+		t.Fatalf("BBS_FETCH_POST: %s", m)
 	}
 	// In Big5, where the emoji is lost.
 	if b, _ := os.ReadFile(target); big5uao.Decode(b) != "# Title\n\n**hi** ?\n" {
 		t.Errorf("fetched %q", b)
 	}
 
-	// An edit without a format keeps it.
 	md2 := "## Edited\n"
-	if resp := request(fmt.Sprintf("EDIT_POST_FILE Test %s alice 0 0 %d %d", file, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 1 ") {
-		t.Fatalf("EDIT_POST_FILE: %s", resp)
-	}
-	p, _ = st.GetPost(p.ID)
-	if p.BodyFormat != model.BodyFormatMarkdown || p.Content != md2 {
-		t.Fatalf("after edit: %q %q", p.BodyFormat, p.Content)
-	}
-	// One naming it changes it.
-	if resp := request(fmt.Sprintf("EDIT_POST %d alice 0 0 %d %d bbs", p.ID, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 2 ") {
-		t.Fatalf("EDIT_POST bbs: %s", resp)
-	}
-	if p, _ = st.GetPost(p.ID); p.BodyFormat != model.BodyFormatBBS {
-		t.Fatalf("after EDIT_POST bbs: %q", p.BodyFormat)
-	}
-	if resp := request(fmt.Sprintf("EDIT_POST_FILE Test %s alice 0 0 %d %d - markdown", file, len(title), len(md2)), title+md2); !strings.HasPrefix(resp, "OK 3 ") {
-		t.Fatalf("EDIT_POST_FILE markdown: %s", resp)
-	}
-	if p, _ = st.GetPost(p.ID); p.BodyFormat != model.BodyFormatMarkdown {
-		t.Fatalf("after EDIT_POST_FILE markdown: %q", p.BodyFormat)
+	for i, tc := range []struct {
+		kv   []any
+		want model.BodyFormat
+	}{
+		{of("Test", file), model.BodyFormatMarkdown}, // kept if not named
+		{[]any{"post_id", p.ID, "bbs_body_format", "bbs"}, model.BodyFormatBBS},
+		{of("Test", file, "bbs_body_format", "markdown"), model.BodyFormatMarkdown},
+	} {
+		m := s.call("EDIT_POST", append(tc.kv, "person_name", "alice", "name", title, "body", md2)...)
+		if p, _ = s.st.GetPost(p.ID); m.Int("bbs_revision") != int64(i+1) || p.BodyFormat != tc.want ||
+			tc.want == model.BodyFormatMarkdown && p.Content != md2 {
+			t.Fatalf("EDIT_POST %v: %s, then %q %q", tc.kv, m, p.BodyFormat, p.Content)
+		}
 	}
 	// Revisions for the BBS are rendered.
-	rev := filepath.Join(bbsHome, "tmp", "rev")
-	if resp := request(fmt.Sprintf("GET_POST_REVISIONS_FILE Test %s 1 %s", file, rev), ""); !strings.HasPrefix(resp, "OK") {
-		t.Fatalf("GET_POST_REVISIONS_FILE: %s", resp)
-	}
+	rev := filepath.Join(s.home, "tmp", "rev")
+	s.call("BBS_GET_POST_REVISION", of("Test", file, "bbs_revision", 1, "path", rev)...)
 	if b, _ := os.ReadFile(rev); !strings.HasPrefix(big5uao.Decode(b), "作者: alice ()") || strings.Contains(string(b), "**hi**") {
 		t.Errorf("revision file: %q", b)
 	}
 }
 
-// TestServerRenderMarkdown checks RENDER_MARKDOWN: the mdansi rendering
+// TestServerRenderMarkdown checks BBS_RENDER_MARKDOWN: the mdansi rendering
 // of the text sent, alone.
 func TestServerRenderMarkdown(t *testing.T) {
-	tmpDir := t.TempDir()
-	bbsHome := filepath.Join(tmpDir, "bbshome")
-	sockPath := filepath.Join(tmpDir, "nest.sock")
-	st, err := storage.OpenEngine(storage.Config{BBSHome: bbsHome, DataDir: filepath.Join(tmpDir, "data"),
-		CacheDir: filepath.Join(tmpDir, "cache"), CacheSizeMB: 16})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := daemon.NewServer(daemon.ServerConfig{BBSHome: bbsHome, UnixSocket: sockPath}, st)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-	request := func(header, body string) string {
-		conn, err := net.Dial("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.Write([]byte(header + "\n" + body))
-		b, _ := io.ReadAll(conn)
-		return string(b)
-	}
-	md := "# Hi\n\n**中文** text"
-	want := mdansi.Render(md)
-	if got := request(fmt.Sprintf("RENDER_MARKDOWN %d", len(md)), md); got != fmt.Sprintf("OK %d\n%s", len(want), want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	long := strings.Repeat("word ", 20)
-	want = mdansi.RenderWidth(long, 40)
-	if got := request(fmt.Sprintf("RENDER_MARKDOWN %d 40", len(long)), long); got != fmt.Sprintf("OK %d\n%s", len(want), want) {
-		t.Errorf("width 40: got %q", got)
-	}
-	if got := request("RENDER_MARKDOWN x", ""); !strings.HasPrefix(got, "ERR") {
-		t.Errorf("bad length: %q", got)
-	}
-	if got := request("RENDER_MARKDOWN 2", "\xa4\x40"); !strings.HasPrefix(got, "ERR") {
-		t.Errorf("not UTF-8: %q", got)
-	}
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{})
+	const cmd = "BBS_RENDER_MARKDOWN"
+	md, long := "# Hi\n\n**中文** text", strings.Repeat("word ", 20)
+	s.replies("content="+mdansi.Render(md), cmd, "body", md)
+	s.replies("content="+mdansi.RenderWidth(long, 40), cmd, "body", long, "width", 40)
+	s.fails("invalid_body_field", cmd)
+	s.fails("bbs_invalid_encoding", cmd, "body", "\xa4\x40")
 }

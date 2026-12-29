@@ -10,8 +10,9 @@ import (
 
 // TestRecycleBin checks the recycle bin of a community: the posts deleted
 // or removed, the first taken down first, without those the system took
-// down (expired); and that purging removes for good what was taken down
-// long ago, but not in a locked community.
+// down (expired); that ArchiveTakenDownPosts hides old ones while keeping
+// their data; and that PurgeTakenDownPosts removes them for good. Both
+// skip locked communities.
 func TestRecycleBin(t *testing.T) {
 	e, _ := openTestEngine(t)
 	deleted := mustCreatePost(t, e, "test", "M.1700000001.A.001", "deleted\n")
@@ -61,8 +62,8 @@ func TestRecycleBin(t *testing.T) {
 		t.Fatalf("after taking one back: %d", total)
 	}
 
-	// Long ago: purged, the expired one too; not the alive one, nor those
-	// of a locked community.
+	// Long ago: archived out of the recycle bin (data kept), the expired
+	// one too; not the alive one, nor those of a locked community.
 	old := time.Now().Add(-48 * time.Hour).Unix()
 	for _, id := range []uint64{deleted.ID, expired.ID, other.ID} {
 		if _, err := e.metaDB.Exec("UPDATE posts SET deleted_at = ? WHERE id = ?", old, id); err != nil {
@@ -73,20 +74,54 @@ func TestRecycleBin(t *testing.T) {
 	if err := e.reg.Lock(cid, "sysop", "restoring"); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := e.PurgeTakenDownPosts(24 * time.Hour); err != nil || n != 2 {
-		t.Fatalf("PurgeTakenDownPosts = %d, %v; want 2", n, err)
+	if n, err := e.ArchiveTakenDownPosts(24 * time.Hour); err != nil || n != 2 {
+		t.Fatalf("ArchiveTakenDownPosts = %d, %v; want 2", n, err)
 	}
 	for _, id := range []uint64{deleted.ID, expired.ID} {
-		if p, err := e.GetPost(id); err == nil && p != nil {
-			t.Fatalf("post %d not purged", id)
+		p, err := e.GetPost(id)
+		if err != nil || p == nil {
+			t.Fatalf("post %d missing after archive: %v", id, err)
+		}
+		if p.ArchivedAt == 0 {
+			t.Fatalf("post %d not archived", id)
+		}
+		if revs, err := e.ListPostHistory(id); err != nil || len(revs) == 0 {
+			t.Fatalf("post %d history lost: %d, %v", id, len(revs), err)
 		}
 	}
 	for _, id := range []uint64{removed.ID, alive.ID, other.ID} {
-		if _, err := e.GetPost(id); err != nil {
-			t.Fatalf("post %d purged: %v", id, err)
+		p, err := e.GetPost(id)
+		if err != nil {
+			t.Fatalf("post %d missing: %v", id, err)
+		}
+		if p.ArchivedAt != 0 {
+			t.Fatalf("post %d unexpectedly archived: %d", id, p.ArchivedAt)
 		}
 	}
 	if _, total, _ := e.ListTakenDownPosts("test", 10, 0); total != 0 {
-		t.Fatalf("recycle bin after purging: %d", total)
+		t.Fatalf("recycle bin after archiving: %d", total)
+	}
+	if n, err := e.ArchiveTakenDownPosts(24 * time.Hour); err != nil || n != 0 {
+		t.Fatalf("second ArchiveTakenDownPosts = %d, %v; want 0", n, err)
+	}
+	// Restoring an archived post clears ArchivedAt.
+	if err := e.UndeletePost(deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := e.GetPost(deleted.ID); err != nil || p.ArchivedAt != 0 || p.DeletedOrRemoved() {
+		t.Fatalf("restored archived post: %+v, %v", p, err)
+	}
+	// PurgeTakenDownPosts permanently removes old taken-down posts,
+	// including archived ones, but skips locked communities.
+	if n, err := e.PurgeTakenDownPosts(24 * time.Hour); err != nil || n != 1 {
+		t.Fatalf("PurgeTakenDownPosts = %d, %v; want 1", n, err)
+	}
+	if p, err := e.GetPost(expired.ID); err == nil && p != nil {
+		t.Fatalf("expired post %d not purged", expired.ID)
+	}
+	for _, id := range []uint64{deleted.ID, removed.ID, alive.ID, other.ID} {
+		if _, err := e.GetPost(id); err != nil {
+			t.Fatalf("post %d purged: %v", id, err)
+		}
 	}
 }

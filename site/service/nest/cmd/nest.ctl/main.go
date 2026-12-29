@@ -4,12 +4,13 @@
 package main
 
 import (
-	"bufio"
+	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"net"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,9 +20,15 @@ import (
 
 	"bof-site/cbbs"
 	"bof-site/fhdr"
-	"bof/service/nest/model"
 	"bof-site/term"
 	"bof/lib/svcctl"
+	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/lib/wire"
+	"bof/service/nest/client"
+	"bof/service/nest/model"
+	"bof/service/nest/protocol"
+	"bof/siteapi"
 )
 
 var (
@@ -37,7 +44,7 @@ func getSocketPath() string {
 	if env != "" {
 		return env
 	}
-	bbshome := bbs.BBSHome()
+	bbshome := cbbs.BBSHome()
 	if bbshome != "" {
 		candidate := filepath.Join(bbshome, "run", "nest.svc.sock")
 		if _, err := os.Stat(candidate); err == nil {
@@ -53,53 +60,33 @@ func getSocketPath() string {
 	return "/tmp/post.sock"
 }
 
-// ping expects PONG from the daemon.
-func ping(socket string) error {
-	resp, err := svcctl.LineRequest(socket, "PING")
-	if err != nil {
-		return err
+func nest() *client.Client { return &client.Client{Socket: getSocketPath()} }
+
+// ask sends a command to nest.svc, and waits as long as it takes.
+func ask(cmd string, kv ...any) (svcmsg.Msg, error) { return nest().Call(cmd, kv...) }
+
+// table prints lines, whose fields have tabs between, in columns.
+func table(out io.Writer, lines []string) {
+	w := tabwriter.NewWriter(out, 0, 8, 2, ' ', 0)
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
 	}
-	if resp != "PONG" {
-		return fmt.Errorf("unexpected reply %q", resp)
-	}
-	return nil
+	w.Flush()
 }
 
-func connectDaemon() (net.Conn, error) {
-	sockPath := getSocketPath()
-	return net.Dial("unix", sockPath)
+// clean makes a text one field of a table.
+func clean(s string) string {
+	return strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(strings.TrimRight(s, "\r\n"))
 }
 
-func sendCmd(header string, payload []byte) (string, []byte, error) {
-	sockPath := getSocketPath()
-	conn, err := connectDaemon()
-	if err != nil {
-		return "", nil, fmt.Errorf("connect to %s failed: %w", sockPath, err)
-	}
-	defer conn.Close()
-
-	if !strings.HasSuffix(header, "\n") {
-		header += "\n"
-	}
-	if _, err := conn.Write([]byte(header)); err != nil {
-		return "", nil, err
-	}
-	if len(payload) > 0 {
-		if _, err := conn.Write(payload); err != nil {
-			return "", nil, err
-		}
-	}
-
-	reader := bufio.NewReader(conn)
-	respLine, err := reader.ReadString('\n')
-	if err != nil {
-		return "", nil, err
-	}
-	respLine = strings.TrimRight(respLine, "\r\n")
-
-	rest, _ := io.ReadAll(reader)
-	return respLine, rest, nil
+// oneLine is clean that loses nothing: what it replaces is escaped.
+func oneLine(s string) string {
+	return strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(s)
 }
+
+func orDash(s string) string { return cmp.Or(s, "-") }
+
+func when(t int64, layout string) string { return time.Unix(t, 0).Format(layout) }
 
 // splitOpts separates the -options in args (anywhere) from the rest.
 func splitOpts(args []string) (pos []string, opts map[string]bool) {
@@ -114,6 +101,14 @@ func splitOpts(args []string) (pos []string, opts map[string]bool) {
 	return pos, opts
 }
 
+// noDash is an argument that "-" leaves out.
+func noDash(s string) string {
+	if s == "-" {
+		return ""
+	}
+	return s
+}
+
 // formatOpt is the body format -markdown asks for ("bbs" without it).
 func formatOpt(opts map[string]bool) string {
 	if opts["-markdown"] {
@@ -122,32 +117,14 @@ func formatOpt(opts map[string]bool) string {
 	return model.BodyFormatBBS.Name()
 }
 
-// getBody returns the body and the ID of the post in args[0] (GET_POST).
-func getBody(args []string) ([]byte, uint64, error) {
-	target, _, err := parsePostArg(args, 0)
+// getRecord returns a post, and its body if asked.
+func getRecord(t postTarget, withBody bool) (p protocol.Post, body []byte, err error) {
+	m, err := ask(protocol.CmdBBSGetPostRecord, t.fields("with_body", withBody)...)
 	if err != nil {
-		return nil, 0, err
+		return p, nil, err
 	}
-	header := fmt.Sprintf("GET_POST %d\n", target.postID)
-	if target.isFile {
-		header = fmt.Sprintf("GET_POST_FILE %s %s\n", target.community, target.postFile)
-	}
-	resp, payload, err := sendCmd(header, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	// OK <id> ... <title_bytes> <content_bytes>, then the title and body.
-	f := strings.Fields(resp)
-	if len(f) < 14 || f[0] != "OK" {
-		return nil, 0, fmt.Errorf("%s", resp)
-	}
-	id, _ := strconv.ParseUint(f[1], 10, 64)
-	titleLen, _ := strconv.Atoi(f[len(f)-2])
-	contentLen, _ := strconv.Atoi(f[len(f)-1])
-	if titleLen < 0 || contentLen < 0 || titleLen+contentLen > len(payload) {
-		return nil, 0, fmt.Errorf("short reply: %s", resp)
-	}
-	return payload[titleLen : titleLen+contentLen], id, nil
+	body, _ = m.Get("body")
+	return p, body, wire.Get(m, &p)
 }
 
 // -----------------------------------------------------------------------------
@@ -161,11 +138,12 @@ type postTarget struct {
 	isFile    bool
 }
 
-func (t postTarget) String() string {
+// fields is the fields that name the post, and more.
+func (t postTarget) fields(more ...any) []any {
 	if t.isFile {
-		return fmt.Sprintf("%s@%s", t.postFile, t.community)
+		return append([]any{"community_name", t.community, "bbs_post_file", t.postFile}, more...)
 	}
-	return strconv.FormatUint(t.postID, 10)
+	return append([]any{"post_id", t.postID}, more...)
 }
 
 // parsePostArg parses the post argument from args starting at index `idx`.
@@ -218,24 +196,6 @@ func parsePostArg(args []string, idx int) (postTarget, int, error) {
 	return postTarget{}, 0, fmt.Errorf("invalid post identifier '%s': must be numeric <post_id> or <post_file>@<community>", arg)
 }
 
-func resolveToCommunityFile(target *postTarget) error {
-	if target.isFile {
-		return nil
-	}
-	pResp, _, err := sendCmd(fmt.Sprintf("GET_POST %d\n", target.postID), nil)
-	if err != nil || !strings.HasPrefix(pResp, "OK") {
-		return fmt.Errorf("post %d not found", target.postID)
-	}
-	parts := strings.Fields(pResp)
-	if len(parts) >= 5 {
-		target.community = parts[3]
-		target.postFile = parts[4]
-		target.isFile = true
-		return nil
-	}
-	return fmt.Errorf("invalid response for post %d: %s", target.postID, pResp)
-}
-
 func main() {
 	svcctl.Exit(run())
 }
@@ -246,8 +206,30 @@ func fail(format string, a ...any) int {
 	return 1
 }
 
+// refused is for the commands whose errors from nest.svc scripts read on
+// stdout, with exit code 0.
+func refused(what string, err error) int {
+	var e *client.Error
+	if errors.As(err, &e) {
+		fmt.Printf("ERR %v\n", e)
+		return 0
+	}
+	return fail("%s failed: %v", what, err)
+}
+
+// refusedOn is refused, but a post ID that is not there is a failure.
+func refusedOn(t postTarget, what string, err error) int {
+	var e *client.Error
+	if !t.isFile && errors.As(err, &e) && e.Name == "couldnt_find_post" && e.Message != "not a crosspost" {
+		return fail("Error: post %d not found", t.postID)
+	}
+	return refused(what, err)
+}
+
 func run() int {
 	flag.Parse()
+	siteapi.Legacy = fhdr.NewLegacy()
+	model.SetSite(fhdr.Codec{MBUTF8: !cbbs.MBIsBig5()}.ImportText(cbbs.BBSName()), cbbs.MyHostname())
 	args := flag.Args()
 
 	if len(args) == 0 {
@@ -261,17 +243,16 @@ func run() int {
 	cmd := args[0]
 	switch cmd {
 	case "restart":
-		return svcctl.Main(svcctl.Options{Name: "nest.svc", Socket: getSocketPath(), Ping: ping}, args[1:])
+		return svcctl.Main(svcctl.Options{Name: "nest.svc", Socket: getSocketPath(), Ping: svcrpc.Ping}, args[1:])
 
 	case "stop":
 		return svcctl.StopMain(svcctl.Options{Name: "nest.svc", Socket: getSocketPath()}, args[1:])
 
 	case "ping":
-		resp, _, err := sendCmd("PING\n", nil)
-		if err != nil {
+		if err := svcrpc.Ping(getSocketPath()); err != nil {
 			return fail("Error: %v", err)
 		}
-		fmt.Printf("Ping response: %s\n", resp)
+		fmt.Println("OK")
 
 	case "daily-backup", "inc-backup":
 		return dailyBackup(args[1:])
@@ -336,19 +317,11 @@ func run() int {
 			}
 			dest = abs
 		}
-		resp, payload, err := sendCmd(strings.TrimRight("BACKUP "+dest, " ")+"\n", nil)
+		dirs, took, err := backup(dest)
 		if err != nil {
 			return fail("backup failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("backup failed: %s", resp)
-		}
-		ms := 0
-		if parts := strings.Fields(resp); len(parts) >= 2 {
-			ms, _ = strconv.Atoi(parts[1])
-		}
-		fmt.Printf("Backup completed in %v:\n", time.Duration(ms)*time.Millisecond)
-		fmt.Print(string(payload))
+		fmt.Printf("Backup completed in %v:\n%s\n", took, strings.Join(dirs, "\n"))
 		fmt.Println("To restore: stop nest.svc, copy each directory's *.pebble (and communities.db,")
 		fmt.Println("in the first one) back into its engine's data dir, remove meta.sqlite3*")
 		fmt.Println("there and start nest.svc: it rebuilds meta.sqlite3 (about 25 minutes for")
@@ -363,28 +336,27 @@ func run() int {
 			val, _ := strconv.ParseUint(args[5], 10, 64)
 			uid = val
 		}
-		titleB := []byte(fromTerm(args[4]))
-		header := fmt.Sprintf("CREATE_POST_FILE %s %s %s %d 0 0 %d %d\n", args[1], args[2], args[3], uid, time.Now().Unix(), len(titleB))
-		resp, _, err := sendCmd(header, titleB)
+		m, err := ask(protocol.CmdCreatePost, "community_name", args[1], "bbs_post_file", args[2], "creator_name", args[3],
+			"creator_id", uid, "published_at", time.Now().Unix(), "name", fromTerm(args[4]))
 		if err != nil {
-			return fail("add-file failed: %v", err)
+			return refused("add-file", err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %s\n", m.Text("post_id"))
 
 	case "add":
 		pos, opts := splitOpts(args[1:])
 		if len(pos) != 4 {
 			return fail("Usage: nest.ctl add <community> <author> <title> <content> [-markdown]")
 		}
-		titleB := []byte(fromTerm(pos[2]))
-		contentB := []byte(fromTerm(pos[3]))
-		header := fmt.Sprintf("CREATE_POST %s - %s 0 0 %d 0 %d %d - %s\n", pos[0], pos[1], time.Now().Unix(), len(titleB), len(contentB), formatOpt(opts))
-		payload := append(titleB, contentB...)
-		resp, _, err := sendCmd(header, payload)
+		now := time.Now().Unix()
+		file := fmt.Sprintf("M.%d.A.%03X", now, rand.IntN(0x1000))
+		m, err := ask(protocol.CmdCreatePost, "community_name", pos[0], "bbs_post_file", file, "creator_name", pos[1],
+			"published_at", now, "name", fromTerm(pos[2]), "body", fromTerm(pos[3]),
+			"bbs_body_format", formatOpt(opts))
 		if err != nil {
-			return fail("add failed: %v", err)
+			return refused("add", err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %s\n", m.Text("post_id"))
 
 	case "comment":
 		if len(args) < 4 {
@@ -399,10 +371,10 @@ func run() int {
 			return fail("Usage: nest.ctl comment <post> <author> <content> [ip] [creator_id]")
 		}
 		author := args[nextIdx]
-		contentB := []byte(fromTerm(args[nextIdx+1]))
+		content := fromTerm(args[nextIdx+1])
 		ip := "127.0.0.1"
 		if len(args) > nextIdx+2 {
-			ip = args[nextIdx+2]
+			ip = noDash(args[nextIdx+2])
 		}
 		var uid uint64
 		if len(args) > nextIdx+3 {
@@ -414,33 +386,41 @@ func run() int {
 			val, _ := strconv.Atoi(args[nextIdx+4])
 			legType = uint8(val)
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		header := fmt.Sprintf("CREATE_COMMENT %s %s %s %d %s %d %d %d\n", target.community, target.postFile, author, uid, ip, time.Now().Unix(), len(contentB), legType)
-		resp, _, err := sendCmd(header, contentB)
+		p, _, err := getRecord(target, false) // for its score
 		if err != nil {
-			return fail("comment failed: %v", err)
+			return refusedOn(target, "comment", err)
 		}
-		fmt.Println(resp)
+		m, err := ask(protocol.CmdCreateComment, "post_id", p.ID, "creator_name", author, "creator_id", uid, "bbs_ip", ip,
+			"published_at", time.Now().Unix(), "content", content, "bbs_type", uint32(legType))
+		if err != nil {
+			return refused("comment", err)
+		}
+		status := "NEW"
+		if m.Int("bbs_merged") == 1 {
+			status = "MERGED"
+		}
+		fmt.Printf("OK %d %d %d %s %s\n", m.Int("bbs_floor"), m.Int("published_at"), p.Upvotes-p.Downvotes, status, m.Text("comment_id"))
 
 	case "api":
-		// Lemmy's API, e.g. nest.ctl api GetPosts '{"community_name":"Test"}'
+		// Any command, e.g. nest.ctl api GET_POSTS community_name=Test
 		if len(args) < 2 {
-			return fail("Usage: nest.ctl api <method> [json]")
+			return fail("Usage: nest.ctl api <COMMAND> [field=value ...]")
 		}
-		req := []byte("{}")
-		if len(args) > 2 {
-			req = []byte(fromTerm(args[2]))
+		var kv []any
+		for _, a := range args[2:] {
+			k, v, ok := strings.Cut(fromTerm(a), "=")
+			if !ok || k == "" {
+				return fail("api: not field=value: %s", a)
+			}
+			kv = append(kv, k, v)
 		}
-		resp, payload, err := sendCmd(fmt.Sprintf("API %s %d\n", args[1], len(req)), req)
+		m, err := ask(args[1], kv...)
 		if err != nil {
 			return fail("api failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("api failed: %s", resp)
+		for _, f := range m {
+			fmt.Printf("%s=%s\n", f.Key, toTerm(string(f.Value)))
 		}
-		fmt.Println(string(payload))
 
 	case "get-comment":
 		if len(args) < 2 {
@@ -449,16 +429,16 @@ func run() int {
 		if _, err := strconv.ParseUint(args[1], 10, 64); err != nil {
 			return fail("Invalid comment ID: %s", args[1])
 		}
-		resp, payload, err := sendCmd(fmt.Sprintf("GET_COMMENT %s\n", args[1]), nil)
+		m, err := ask(protocol.CmdBBSGetCommentRecord, "comment_id", args[1])
+		var c protocol.Comment
+		if err == nil {
+			err = wire.Get(m, &c)
+		}
 		if err != nil {
 			return fail("get-comment failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 3 || parts[0] != "OK" {
-			return fail("get-comment failed: %s", resp)
-		}
-		fmt.Printf("Comment #%s is floor %s of post %s:\n", args[1], parts[2], parts[1])
-		fmt.Print(toTerm(string(payload)))
+		fmt.Printf("Comment #%s is floor %d of post %d:\n", args[1], c.Floor, c.PostID)
+		fmt.Println(toTerm(commentLine(c)))
 
 	case "vote", "vote-file":
 		if len(args) < 3 {
@@ -485,36 +465,17 @@ func run() int {
 		var ip string
 		var ctime int64
 		if len(args) > nextIdx+3 {
-			ip = args[nextIdx+3]
+			ip = noDash(args[nextIdx+3])
 		}
 		if len(args) > nextIdx+4 {
 			ctime, _ = strconv.ParseInt(args[nextIdx+4], 10, 64)
 		}
-		var header string
-		if target.isFile {
-			if ip != "" || ctime != 0 {
-				if ip == "" {
-					ip = "-"
-				}
-				header = fmt.Sprintf("CREATE_POST_LIKE_FILE %s %s %s %d %d %s %d\n", target.community, target.postFile, user, uid, voteVal, ip, ctime)
-			} else {
-				header = fmt.Sprintf("CREATE_POST_LIKE_FILE %s %s %s %d %d\n", target.community, target.postFile, user, uid, voteVal)
-			}
-		} else {
-			if ip != "" || ctime != 0 {
-				if ip == "" {
-					ip = "-"
-				}
-				header = fmt.Sprintf("CREATE_POST_LIKE %d %s %d %d %s %d\n", target.postID, user, uid, voteVal, ip, ctime)
-			} else {
-				header = fmt.Sprintf("CREATE_POST_LIKE %d %s %d %d\n", target.postID, user, uid, voteVal)
-			}
-		}
-		resp, _, err := sendCmd(header, nil)
+		m, err := ask(protocol.CmdCreatePostLike, target.fields("creator_name", user, "creator_id", uid, "score", voteVal,
+			"bbs_ip", ip, "published_at", ctime)...)
 		if err != nil {
-			return fail("vote failed: %v", err)
+			return refused("vote", err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %d %d\n", m.Int("bbs_upvotes_change"), m.Int("bbs_downvotes_change"))
 
 	case "votes", "votes-file":
 		if len(args) < 2 {
@@ -524,60 +485,23 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("LIST_POST_LIKES_FILE %s %s\n", target.community, target.postFile)
-		} else {
-			header = fmt.Sprintf("LIST_POST_LIKES %d\n", target.postID)
-		}
-		conn, err := connectDaemon()
+		votes, _, err := client.List[protocol.PostLike](nest(), "person_name", protocol.CmdListPostLikes, target.fields()...)
 		if err != nil {
-			return fail("connect daemon failed: %v", err)
+			return fail("votes failed: %v", err)
 		}
-		defer conn.Close()
-
-		if _, err := conn.Write([]byte(header)); err != nil {
-			return fail("send votes cmd failed: %v", err)
-		}
-		reader := bufio.NewReader(conn)
-		statusLine, err := reader.ReadString('\n')
-		if err != nil {
-			return fail("read response failed: %v", err)
-		}
-		statusLine = strings.TrimSpace(statusLine)
-		if !strings.HasPrefix(statusLine, "OK") {
-			return fail("votes failed: %s", statusLine)
-		}
-		var total int
-		fmt.Sscanf(statusLine, "OK %d", &total)
-		if total == 0 {
+		if len(votes) == 0 {
 			fmt.Println("No votes")
 			return 0
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "USER\tTOKEN\tVOTE\tTIME\tIP")
-		for i := 0; i < total; i++ {
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				break
+		lines := []string{"USER\tTOKEN\tVOTE\tTIME\tIP"}
+		for _, v := range votes {
+			vote := "+1"
+			if v.Score == -1 {
+				vote = "-1"
 			}
-			line = strings.TrimRight(line, "\r\n")
-			cols := strings.Split(line, "\t")
-			if len(cols) >= 5 {
-				u := cols[0]
-				tok := cols[1]
-				vVal := cols[2]
-				tInt, _ := strconv.ParseInt(cols[3], 10, 64)
-				timeStr := time.Unix(tInt, 0).Format("01/02 15:04:05")
-				uIP := cols[4]
-				voteStr := "+1"
-				if vVal == "-1" {
-					voteStr = "-1"
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", u, tok, voteStr, timeStr, uIP)
-			}
+			lines = append(lines, fmt.Sprintf("%s\t%d\t%s\t%s\t%s", v.Person, v.PersonID, vote, when(v.PublishedAt, "01/02 15:04:05"), v.IP))
 		}
-		w.Flush()
+		table(os.Stdout, lines)
 
 	case "get", "get-post":
 		if len(args) < 2 {
@@ -587,20 +511,14 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("GET_POST_FILE %s %s\n", target.community, target.postFile)
-		} else {
-			header = fmt.Sprintf("GET_POST %d\n", target.postID)
-		}
-		resp, payload, err := sendCmd(header, nil)
+		p, body, err := getRecord(target, true)
 		if err != nil {
-			return fail("Error: %v", err)
+			return refused("get", err)
 		}
-		fmt.Println(toTerm(resp))
-		if len(payload) > 0 {
-			fmt.Print(toTerm(string(payload)))
-			fmt.Println()
+		fmt.Println(toTerm(fmt.Sprintf("OK %d %d %s %s %s %d %d %d %d %d %d %d %d", p.ID, p.ParentID, p.Community, p.File,
+			p.Creator, p.CreatorID, p.PublishedAt, p.Modes, p.Upvotes, p.Downvotes, p.Comments, len(p.Name), len(body))))
+		if len(p.Name)+len(body) > 0 {
+			fmt.Println(toTerm(p.Name + string(body)))
 		}
 
 	case "get-content":
@@ -609,7 +527,11 @@ func run() int {
 		if len(pos) < 1 || len(pos) > 2 {
 			return fail("Usage: nest.ctl get-content <post> [file] [-big5]")
 		}
-		body, _, err := getBody(pos)
+		target, _, err := parsePostArg(pos, 0)
+		if err != nil {
+			return fail("get-content failed: %v", err)
+		}
+		_, body, err := getRecord(target, true)
 		if err != nil {
 			return fail("get-content failed: %v", err)
 		}
@@ -651,59 +573,45 @@ func run() int {
 				fmt.Fprintln(os.Stderr, "nest.ctl: bytes that are not Big5-UAO kept as escapes")
 			}
 		}
-		_, id, err := getBody(pos[:1])
+		target, _, err := parsePostArg(pos[:1], 0)
 		if err != nil {
 			return fail("overwrite-content failed: %v", err)
 		}
-		touch := 0
-		if opts["-touch"] {
-			touch = 1
-		}
-		resp, _, err := sendCmd(fmt.Sprintf("SET_POST_CONTENT %d %d %d\n", id, touch, len(body)), body)
+		m, err := ask(protocol.CmdBBSSetPostBody, target.fields("body", body, "touch", opts["-touch"])...)
 		if err != nil {
 			return fail("overwrite-content failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("overwrite-content failed: %s", resp)
-		}
-		fmt.Println(resp)
+		fmt.Printf("OK %d\n", m.Int("updated_at"))
 
-	case "purge-comments":
+	case "remove-comments", "remove-posts":
 		if len(args) < 2 {
-			return fail("Usage: nest.ctl purge-comments <author> [days=7]")
+			return fail("Usage: nest.ctl %s <author> [within_days=7]", cmd)
 		}
-		author := args[1]
 		days := 7
 		if len(args) >= 3 {
 			days, _ = strconv.Atoi(args[2])
 		}
-		header := fmt.Sprintf("PURGE_PERSON_COMMENTS %s %d\n", author, days)
-		resp, _, err := sendCmd(header, nil)
+		rm := protocol.CmdBBSRemovePersonPosts
+		if cmd == "remove-comments" {
+			rm = protocol.CmdBBSRemovePersonComments
+		}
+		m, err := ask(rm, "creator_name", args[1], "days", days)
 		if err != nil {
-			return fail("purge-comments failed: %v", err)
+			return refused(cmd, err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %d\n", m.Int("count"))
 
-	case "purge-posts":
-		if len(args) < 2 {
-			return fail("Usage: nest.ctl purge-posts <author> [days=7]")
-		}
-		author := args[1]
-		days := 7
-		if len(args) >= 3 {
-			days, _ = strconv.Atoi(args[2])
-		}
-		header := fmt.Sprintf("PURGE_PERSON_POSTS %s %d\n", author, days)
-		resp, _, err := sendCmd(header, nil)
-		if err != nil {
-			return fail("purge-posts failed: %v", err)
-		}
-		fmt.Println(resp)
+	case "archive-posts":
+		return archivePosts(args[1:])
 
-	case "purge-deleted":
-		// For cron, as gem.ctl and mailbox.ctl purge: what the recycle
-		// bins (and expiring) have kept for more than days.
-		usage := "Usage: nest.ctl purge-deleted -days <days>"
+	case "archive-deleted", "purge-deleted":
+		// archive-deleted hides old taken-down posts from recycle bins while
+		// keeping their data; purge-deleted deletes them permanently.
+		cmd := protocol.CmdBBSArchiveDeletedPosts
+		if args[0] == "purge-deleted" {
+			cmd = protocol.CmdBBSPurgeDeletedPosts
+		}
+		usage := "Usage: nest.ctl " + args[0] + " -days <more_than_days>"
 		days := 0
 		switch {
 		case len(args) == 3 && args[1] == "-days":
@@ -714,12 +622,8 @@ func run() int {
 		if days <= 0 {
 			return fail("%s", usage)
 		}
-		resp, _, err := sendCmd(fmt.Sprintf("PURGE_DELETED_POSTS %d\n", days), nil)
-		if err != nil {
-			return fail("purge-deleted failed: %v", err)
-		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("purge-deleted failed: %s", resp)
+		if _, err := ask(cmd, "days", days); err != nil {
+			return fail("%s failed: %v", args[0], err)
 		}
 
 	case "list":
@@ -739,59 +643,23 @@ func run() int {
 				start = s
 			}
 		}
-		filterMode := ""
-		if len(args) >= 5 {
-			filterMode = args[4]
-		}
-		header := fmt.Sprintf("GET_POSTS %s %d %d %s\n", comm, count, start, filterMode)
-		resp, payload, err := sendCmd(header, nil)
+		deleted := len(args) >= 5 && strings.EqualFold(args[4], "deleted")
+		posts, m, err := client.List[protocol.Post](nest(), "post_id", protocol.CmdBBSGetPostRecords,
+			"community_name", comm, "limit", count, "offset", start, "deleted", deleted)
 		if err != nil {
 			return fail("List failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("List failed: %s", resp)
-		}
-
-		respParts := strings.Fields(resp)
-		returnedCount := 0
-		totalCount := 0
-		if len(respParts) >= 2 {
-			returnedCount, _ = strconv.Atoi(respParts[1])
-		}
-		if len(respParts) >= 3 {
-			totalCount, _ = strconv.Atoi(respParts[2])
-		}
-
-		if returnedCount == 0 {
+		if len(posts) == 0 {
 			fmt.Printf("No posts found in %s\n", comm)
 			return 0
 		}
-
-		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintf(w, "ID\tPOST_FILE\tAUTHOR\tDATE\tSCORE\tCOMMENTS\tTITLE\n")
-		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
-		for _, line := range lines {
-			if line == "" {
-				continue
-			}
-			cols := strings.Split(line, "\t")
-			if len(cols) < 10 {
-				continue
-			}
-			id := cols[0]
-			postFile := cols[1]
-			author := cols[2]
-			cTime, _ := strconv.ParseInt(cols[3], 10, 64)
-			dateStr := time.Unix(cTime, 0).Format("01/02 15:04")
-			up, _ := strconv.Atoi(cols[5])
-			down, _ := strconv.Atoi(cols[6])
-			score := up - down
-			comments := cols[7]
-			title := cols[9]
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", id, postFile, author, dateStr, score, comments, title)
+		lines := []string{"ID\tPOST_FILE\tAUTHOR\tDATE\tSCORE\tCOMMENTS\tTITLE"}
+		for _, p := range posts {
+			lines = append(lines, toTerm(fmt.Sprintf("%d\t%s\t%s\t%s\t%d\t%d\t%s", p.ID, p.File, p.Creator,
+				when(p.PublishedAt, "01/02 15:04"), p.Upvotes-p.Downvotes, p.Comments, clean(p.Name))))
 		}
-		w.Flush()
-		fmt.Printf("(Showing %d of %d posts)\n", returnedCount, totalCount)
+		table(os.Stdout, lines)
+		fmt.Printf("(Showing %d of %d posts)\n", len(posts), m.Int("total"))
 
 	case "render", "render-file":
 		if len(args) < 2 {
@@ -801,43 +669,28 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		outPath := "-"
+		outPath := "" // to stdout
 		legacyFormat := false
 		for i := 1 + consumed; i < len(args); i++ {
 			arg := args[i]
 			if arg == "--legacy-format" || arg == "-legacy-format" || arg == "--legacy" {
 				legacyFormat = true
-			} else if !strings.HasPrefix(arg, "-") && outPath == "-" {
+			} else if !strings.HasPrefix(arg, "-") && outPath == "" {
 				outPath = arg
-				if outPath != "-" && !filepath.IsAbs(outPath) {
-					if abs, err := filepath.Abs(outPath); err == nil {
-						outPath = abs
-					}
+				if abs, err := filepath.Abs(outPath); err == nil {
+					outPath = abs
 				}
 			}
 		}
-		fmtStr := "modern"
-		if legacyFormat {
-			fmtStr = "legacy"
-		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("RENDER_FILE %s %s %s %s\n", target.community, target.postFile, outPath, fmtStr)
-		} else {
-			header = fmt.Sprintf("RENDER %d %s %s\n", target.postID, outPath, fmtStr)
-		}
-		resp, payload, err := sendCmd(header, nil)
+		m, err := ask(protocol.CmdBBSRenderPost, target.fields("path", outPath, "legacy", legacyFormat)...)
 		if err != nil {
 			return fail("Render failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("Render failed: %s", resp)
-		}
-
-		if outPath == "-" {
-			os.Stdout.Write(toTermBytes(payload))
+		if outPath == "" {
+			content, _ := m.Get("content")
+			os.Stdout.Write(toTermBytes(content))
 		} else {
-			fmt.Println(resp)
+			fmt.Printf("OK %d\n", m.Int("bbs_bytes"))
 		}
 
 	case "import-board":
@@ -923,24 +776,10 @@ func run() int {
 			}
 		}
 
-		ovStr := "0"
-		if overwrite {
-			ovStr = "1"
-		}
-		nmStr := "0"
-		if noMerge {
-			nmStr = "1"
-		}
-		legStr := "0"
-		if legacyFormat {
-			legStr = "1"
-		}
-		dryStr := "0"
-		if dryRun {
-			dryStr = "1"
-		}
-		mkHeader := func(board string) string {
-			return fmt.Sprintf("IMPORT_BOARD %s %s %s %d %d %s %s %s %s %d\n", board, renderTarget, ovStr, limit, offset, nmStr, commentdDB, legStr, dryStr, workers)
+		importOne := func(board, prefix string, out io.Writer) (func(io.Writer), error) {
+			return importBoard(prefix, out, dryRun, "community_name", board, "dir", noDash(renderTarget), "overwrite", overwrite,
+				"limit", limit, "offset", offset, "no_merge", noMerge, "commentd_db", noDash(commentdDB),
+				"legacy", legacyFormat, "dry", dryRun, "workers", workers)
 		}
 		printMode := func() {
 			if dryRun {
@@ -968,7 +807,7 @@ func run() int {
 			if renderTarget != "-" && renderTarget != "boards" && renderTarget != "cache" {
 				return fail("import-board --all: the render target must be boards or cache (one directory per board), not %s", renderTarget)
 			}
-			boards, skipped, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+			boards, skipped, err := boardsToImport(cbbs.BBSHome(), filepath.Join(cbbs.BBSHome(), ".BRD"))
 			if err != nil {
 				return fail("import-board --all: read .BRD failed: %v", err)
 			}
@@ -977,7 +816,7 @@ func run() int {
 			if jobs > 1 {
 				fmt.Printf("    Jobs: %d boards at a time\n", jobs)
 			}
-			failed := importBoards(boards, jobs, mkHeader, dryRun)
+			failed := eachBoard(boards, jobs, importOne)
 			fmt.Printf("[+] %d boards done, %d failed\n", len(boards)-len(failed), len(failed))
 			if !dryRun {
 				// Copies imported before their sources.
@@ -998,11 +837,11 @@ func run() int {
 
 		fmt.Printf("[*] Starting fast Go migration for board '%s'...\n", comm)
 		printMode()
-		r, err := runImportBoard(mkHeader(comm), "", os.Stdout)
+		report, err := importOne(comm, "", os.Stdout)
 		if err != nil {
 			return fail("[!] Migration failed: %v", err)
 		}
-		printImportBoardResult(os.Stdout, r, dryRun)
+		report(os.Stdout)
 
 	case "render-community":
 		// render-community <community>|--all [output_dir|boards|cache] [--legacy-format] [--jobs N]
@@ -1038,7 +877,7 @@ func run() int {
 			case "boards":
 				return "boards"
 			case "", "cache":
-				return filepath.Join(bbs.BBSHome(), "cache", board)
+				return filepath.Join(cbbs.BBSHome(), "cache", board)
 			}
 			if abs, err := filepath.Abs(target); err == nil {
 				return abs
@@ -1050,12 +889,12 @@ func run() int {
 			if dir != "boards" {
 				_ = os.MkdirAll(dir, 0755)
 			}
-			n, secs, err := runRenderCommunity(fmt.Sprintf("RENDER_COMMUNITY %s %s %s\n", board, dir, fmtStr), prefix, out)
+			m, err := watch(prefix, out, protocol.CmdBBSRenderCommunity, "community_name", board, "dir", dir, "legacy", legacyFormat)
 			if err != nil {
 				return nil, err
 			}
 			return func(w io.Writer) {
-				fmt.Fprintf(w, "[+] Render completed in %ss: %s posts rendered into %s (format: %s)\n", secs, n, dir, fmtStr)
+				fmt.Fprintf(w, "[+] Render completed in %ss: %d posts rendered into %s (format: %s)\n", seconds(m), m.Int("posts"), dir, fmtStr)
 			}, nil
 		}
 
@@ -1065,7 +904,7 @@ func run() int {
 			if target != "boards" && target != "cache" {
 				return fail("render-community --all: the target must be boards or cache (one directory per board), not %q", target)
 			}
-			boards, skipped, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+			boards, skipped, err := boardsToImport(cbbs.BBSHome(), filepath.Join(cbbs.BBSHome(), ".BRD"))
 			if err != nil {
 				return fail("render-community --all: read .BRD failed: %v", err)
 			}
@@ -1102,32 +941,24 @@ func run() int {
 		if len(args) < nextIdx+2 {
 			return fail("Usage: nest.ctl update <post> <title> <content> [editor]")
 		}
-		titleB := []byte(fromTerm(args[nextIdx]))
-		contentB := []byte(fromTerm(args[nextIdx+1]))
 		editor := "sysop"
 		if len(args) >= nextIdx+3 {
 			editor = args[nextIdx+2]
 		}
+		kv := target.fields("person_name", editor, "name", fromTerm(args[nextIdx]), "body", fromTerm(args[nextIdx+1]))
 		// The format only if asked: none keeps it.
-		format := ""
 		if opts["-markdown"] || opts["-bbs"] {
-			format = formatOpt(opts)
+			kv = append(kv, "bbs_body_format", formatOpt(opts))
 		}
-		var header string
-		if target.isFile {
-			if format != "" {
-				format = "- " + format // after edit_mark
-			}
-			header = fmt.Sprintf("EDIT_POST_FILE %s %s %s 0 0 %d %d %s", target.community, target.postFile, editor, len(titleB), len(contentB), format)
-		} else {
-			header = fmt.Sprintf("EDIT_POST %d %s 0 0 %d %d %s", target.postID, editor, len(titleB), len(contentB), format)
-		}
-		header = strings.TrimSpace(header) + "\n"
-		resp, _, err := sendCmd(header, append(titleB, contentB...))
+		m, err := ask(protocol.CmdEditPost, kv...)
 		if err != nil {
-			return fail("update failed: %v", err)
+			return refused("update", err)
 		}
-		fmt.Println(resp)
+		if rev := m.Int("bbs_revision"); rev == 0 {
+			fmt.Printf("OK 0 NO_CHANGE %d\n", m.Int("updated_at"))
+		} else {
+			fmt.Printf("OK %d %d\n", rev, m.Int("updated_at"))
+		}
 
 	case "update-title", "update-title-file", "edit-title", "edit-title-file":
 		if len(args) < 3 {
@@ -1141,22 +972,15 @@ func run() int {
 		if len(args) <= nextIdx {
 			return fail("Usage: nest.ctl update-title <post> <title> [editor]")
 		}
-		titleB := []byte(fromTerm(args[nextIdx]))
 		editor := "sysop"
 		if len(args) >= nextIdx+2 {
 			editor = args[nextIdx+1]
 		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("EDIT_POST_TITLE_FILE %s %s %s 0 %d\n", target.community, target.postFile, editor, len(titleB))
-		} else {
-			header = fmt.Sprintf("EDIT_POST_TITLE %d %s 0 %d\n", target.postID, editor, len(titleB))
-		}
-		resp, _, err := sendCmd(header, titleB)
+		m, err := ask(protocol.CmdEditPost, target.fields("person_name", editor, "name", fromTerm(args[nextIdx]))...)
 		if err != nil {
-			return fail("update-title failed: %v", err)
+			return refused("update-title", err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %d\n", m.Int("bbs_revision"))
 
 	case "comments", "comments-file":
 		if len(args) < 2 {
@@ -1179,17 +1003,12 @@ func run() int {
 				limit = l
 			}
 		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("GET_COMMENTS_FILE %s %s %d %d\n", target.community, target.postFile, start, limit)
-		} else {
-			header = fmt.Sprintf("GET_COMMENTS %d %d %d\n", target.postID, start, limit)
-		}
-		resp, payload, err := sendCmd(header, nil)
+		comments, m, err := client.List[protocol.Comment](nest(), "comment_id", protocol.CmdBBSGetCommentRecords,
+			target.fields("bbs_start", start, "limit", limit)...)
 		if err != nil {
-			return fail("comments failed: %v", err)
+			return refused("comments", err)
 		}
-		printCommentsTable(resp, payload)
+		printComments(comments, m.Int("total"))
 
 	case "update-comment", "update-comment-file", "edit-comment", "edit-comment-file":
 		if len(args) < 4 {
@@ -1204,20 +1023,19 @@ func run() int {
 			return fail("Usage: nest.ctl update-comment <post> <seq> <content> [editor]")
 		}
 		seq := args[nextIdx]
-		contentB := []byte(fromTerm(args[nextIdx+1]))
 		editor := "sysop"
 		if len(args) > nextIdx+2 {
 			editor = args[nextIdx+2]
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		header := fmt.Sprintf("EDIT_COMMENT_FILE %s %s %s %s 0 %d\n", target.community, target.postFile, seq, editor, len(contentB))
-		resp, _, err := sendCmd(header, contentB)
+		m, err := ask(protocol.CmdEditComment, target.fields("bbs_floor", seq, "person_name", editor, "content", fromTerm(args[nextIdx+1]))...)
 		if err != nil {
-			return fail("update-comment failed: %v", err)
+			return refusedOn(target, "update-comment", err)
 		}
-		fmt.Println(resp)
+		if rev := m.Int("bbs_revision"); rev == 0 {
+			fmt.Println("OK 0 NO_CHANGE")
+		} else {
+			fmt.Printf("OK %d\n", rev)
+		}
 
 	case "history", "history-file", "post-history", "post-history-file":
 		if len(args) < 2 {
@@ -1232,18 +1050,8 @@ func run() int {
 		if len(args) > nextIdx {
 			rev, _ = strconv.Atoi(args[nextIdx])
 		}
-		var header string
-		if target.isFile {
-			header = fmt.Sprintf("GET_POST_REVISIONS_FILE %s %s %d\n", target.community, target.postFile, rev)
-		} else {
-			header = fmt.Sprintf("GET_POST_REVISIONS %d %d\n", target.postID, rev)
-		}
-		resp, payload, err := sendCmd(header, nil)
-		if err != nil {
-			return fail("history failed: %v", err)
-		}
-		if err := printPostHistory(resp, payload, rev); err != nil {
-			return fail("%v", err)
+		if err := printPostHistory(target, rev); err != nil {
+			return fail("History failed: %v", err)
 		}
 
 	case "comment-history", "comment-history-file":
@@ -1263,16 +1071,8 @@ func run() int {
 		if len(args) > nextIdx+1 {
 			rev, _ = strconv.Atoi(args[nextIdx+1])
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		header := fmt.Sprintf("GET_COMMENT_REVISIONS_FILE %s %s %s %d\n", target.community, target.postFile, seq, rev)
-		resp, payload, err := sendCmd(header, nil)
-		if err != nil {
-			return fail("comment-history failed: %v", err)
-		}
-		if err := printCommentHistory(resp, payload, rev); err != nil {
-			return fail("%v", err)
+		if err := printCommentHistory(target, seq, rev); err != nil {
+			return fail("Comment history failed: %v", err)
 		}
 
 	case "crosspost", "share":
@@ -1287,8 +1087,13 @@ func run() int {
 		if tgtErr != nil {
 			return fail("Error parsing target_post: %v", tgtErr)
 		}
-		_ = resolveToCommunityFile(&srcTarget)
-		_ = resolveToCommunityFile(&tgtTarget)
+		if !tgtTarget.isFile {
+			p, _, err := getRecord(tgtTarget, false)
+			if err != nil {
+				return fail("Error: target_post: %v", err)
+			}
+			tgtTarget.community, tgtTarget.postFile = p.Community, p.File
+		}
 		nextIdx := 1 + srcConsumed + tgtConsumed
 		operator := "sysop"
 		if len(args) > nextIdx {
@@ -1298,14 +1103,13 @@ func run() int {
 		if len(args) > nextIdx+1 {
 			token = args[nextIdx+1]
 		}
-		now := strconv.FormatInt(time.Now().Unix(), 10)
-		cmd := fmt.Sprintf("CROSSPOST %s %s %s %s %s %s %s\n",
-			srcTarget.community, srcTarget.postFile, tgtTarget.community, tgtTarget.postFile, operator, token, now)
-		resp, _, err := sendCmd(cmd, nil)
+		m, err := ask(protocol.CmdBBSCreateCrosspost, srcTarget.fields("to_community_name", tgtTarget.community,
+			"to_bbs_post_file", tgtTarget.postFile, "creator_name", operator, "creator_id", token,
+			"published_at", time.Now().Unix())...)
 		if err != nil {
-			return fail("crosspost failed: %v", err)
+			return refused("crosspost", err)
 		}
-		fmt.Println(resp)
+		fmt.Printf("OK %s %d\n", m.Text("id"), m.Int("count"))
 
 	case "link-crossposts":
 		if err := linkCrossposts(); err != nil {
@@ -1326,31 +1130,15 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		cmd := fmt.Sprintf("GET_CROSSPOSTS %s %s\n", target.community, target.postFile)
-		resp, _, err := sendCmd(cmd, nil)
+		copies, _, err := client.List[protocol.Crosspost](nest(), "community_name", protocol.CmdBBSGetCrossposts, target.fields()...)
 		if err != nil {
-			return fail("get crossposts failed: %v", err)
+			return refusedOn(target, "get crossposts", err)
 		}
-		lines := strings.Split(strings.TrimRight(resp, "\n"), "\n")
-		if len(lines) == 0 || !strings.HasPrefix(lines[0], "OK") {
-			fmt.Println(resp)
-			return 0
+		lines := []string{"COMMUNITY\tPOST_FILE\tOPERATOR\tCREATED_AT"}
+		for _, c := range copies {
+			lines = append(lines, fmt.Sprintf("%s\t%s\t%s\t%s", c.Community, c.File, c.Creator, when(c.PublishedAt, "01/02/2006 15:04:05")))
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintf(w, "COMMUNITY\tPOST_FILE\tOPERATOR\tCREATED_AT\n")
-		for _, line := range lines[1:] {
-			cols := strings.Split(line, "\t")
-			if len(cols) < 4 {
-				continue
-			}
-			tVal, _ := strconv.ParseInt(cols[3], 10, 64)
-			dateStr := time.Unix(tVal, 0).Format("01/02/2006 15:04:05")
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cols[0], cols[1], cols[2], dateStr)
-		}
-		w.Flush()
+		table(os.Stdout, lines)
 
 	case "origin", "source":
 		if len(args) < 2 {
@@ -1361,31 +1149,20 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
+		m, err := ask(protocol.CmdBBSGetCrosspostParent, target.fields()...)
+		var p protocol.Post
+		if err == nil {
+			err = wire.Get(m, &p)
 		}
-		cmd := fmt.Sprintf("GET_CROSSPOST_PARENT %s %s\n", target.community, target.postFile)
-		resp, _, err := sendCmd(cmd, nil)
 		if err != nil {
-			return fail("get origin failed: %v", err)
+			return refusedOn(target, "get origin", err)
 		}
-		if !strings.HasPrefix(resp, "OK ") {
-			fmt.Print(resp)
-			return 0
-		}
-		cols := strings.Split(strings.TrimPrefix(strings.TrimRight(resp, "\n"), "OK "), "\t")
-		if len(cols) >= 6 {
-			tVal, _ := strconv.ParseInt(cols[5], 10, 64)
-			dateStr := time.Unix(tVal, 0).Format("01/02/2006 15:04:05")
-			fmt.Printf("Origin Community : %s\n", cols[0])
-			fmt.Printf("Origin Post File : %s\n", cols[1])
-			fmt.Printf("Original CreatorName  : %s\n", cols[2])
-			fmt.Printf("Original Title   : %s\n", toTerm(cols[3]))
-			fmt.Printf("Crossposted By   : %s\n", cols[4])
-			fmt.Printf("Crossposted At   : %s\n", dateStr)
-		} else {
-			fmt.Print(resp)
-		}
+		fmt.Printf("Origin Community : %s\n", p.Community)
+		fmt.Printf("Origin Post File : %s\n", p.File)
+		fmt.Printf("Original CreatorName  : %s\n", p.Creator)
+		fmt.Printf("Original Title   : %s\n", toTerm(p.Name))
+		fmt.Printf("Crossposted By   : %s\n", m.Text("bbs_crossposted_by"))
+		fmt.Printf("Crossposted At   : %s\n", when(m.Int("bbs_crossposted_at"), "01/02/2006 15:04:05"))
 
 	case "fetch", "fetch-file", "pull", "pull-file":
 		if len(args) < 3 {
@@ -1400,16 +1177,12 @@ func run() int {
 		if len(args) <= nextIdx {
 			return fail("Usage: nest.ctl fetch <post> <output_path>")
 		}
-		outPath := args[nextIdx]
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		cmd := fmt.Sprintf("FETCH_POST_FILE %s %s %s\n", target.community, target.postFile, outPath)
-		resp, _, err := sendCmd(cmd, nil)
+		m, err := ask(protocol.CmdBBSFetchPost, target.fields("path", args[nextIdx])...)
 		if err != nil {
-			return fail("fetch failed: %v", err)
+			return refusedOn(target, "fetch", err)
 		}
-		fmt.Println(resp)
+		name, _ := m.Get("name")
+		fmt.Printf("OK %d %d %s\n", m.Int("updated_at"), len(name), m.Text("bbs_body_format"))
 
 	case "split-site-sig":
 		// Takes the site signatures (origin, address, edit lines) out of
@@ -1427,7 +1200,7 @@ func run() int {
 			}
 		}
 		if all {
-			boards, _, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+			boards, _, err := boardsToImport(cbbs.BBSHome(), filepath.Join(cbbs.BBSHome(), ".BRD"))
 			if err != nil {
 				return fail("split-site-sig --all: read .BRD failed: %v", err)
 			}
@@ -1436,25 +1209,16 @@ func run() int {
 		if len(comms) == 0 {
 			return fail("Usage: nest.ctl split-site-sig <community>...|--all [--dry-run]")
 		}
-		dryStr := "0"
-		if dryRun {
-			dryStr = "1"
-		}
-		var posts, split, rendered int
+		var posts, split, rendered int64
 		var failed []string
 		for i, c := range comms {
-			resp, _, err := sendCmd(fmt.Sprintf("SPLIT_SITE_SIG %s %s\n", c, dryStr), nil)
-			var p, sp, r int
-			if err == nil {
-				if _, err = fmt.Sscanf(resp, "OK %d %d %d", &p, &sp, &r); err != nil {
-					err = fmt.Errorf("%s", resp)
-				}
-			}
+			m, err := ask(protocol.CmdBBSSplitSiteSig, "community_name", c, "dry", dryRun)
 			if err != nil {
 				fmt.Printf("[%d/%d] [!] %s: %v\n", i+1, len(comms), c, err)
 				failed = append(failed, c)
 				continue
 			}
+			p, sp, r := m.Int("posts"), m.Int("split"), m.Int("rendered")
 			fmt.Printf("[%d/%d] %s: %d posts, %d split, %d rendered\n", i+1, len(comms), c, p, sp, r)
 			posts, split, rendered = posts+p, split+sp, rendered+r
 		}
@@ -1473,47 +1237,31 @@ func run() int {
 		}
 		comm := args[1]
 		dryRun := false
-		var modes []string
+		modes := map[string]bool{}
 		for _, arg := range args[2:] {
-			switch strings.TrimLeft(arg, "-") {
+			switch mode := strings.TrimLeft(arg, "-"); mode {
 			case "dry-run", "dryrun", "n":
 				dryRun = true
 			case "only-scores":
 				// default
-			case "full":
-				modes = append(modes, "full")
-			case "prune":
-				modes = append(modes, "prune")
-			case "add-missing":
-				modes = append(modes, "add-missing")
-			case "prune-missing":
-				modes = append(modes, "prune-missing")
-			case "rebuild":
-				modes = append(modes, "rebuild")
+			case "full", "prune", "add-missing", "prune-missing", "rebuild":
+				modes[mode] = true
 			default:
 				return fail("sync-dir: unknown argument: %s", arg)
 			}
-		}
-		dryStr := "0"
-		if dryRun {
-			dryStr = "1"
-		}
-		modeStr := "-"
-		if len(modes) > 0 {
-			modeStr = strings.Join(modes, ",")
 		}
 		// --all: every board of .BRD with posts of its own, e.g. to write
 		// the scores and numbers of comments of nest.svc into the .DIR of
 		// every board after import-board --all.
 		if comm == "--all" || comm == "-all" {
-			boards, _, err := boardsToImport(bbs.BBSHome(), filepath.Join(bbs.BBSHome(), ".BRD"))
+			boards, _, err := boardsToImport(cbbs.BBSHome(), filepath.Join(cbbs.BBSHome(), ".BRD"))
 			if err != nil {
 				return fail("sync-dir --all: read .BRD failed: %v", err)
 			}
 			var failed []string
 			for i, b := range boards {
 				fmt.Printf("[%d/%d] ", i+1, len(boards))
-				if err := syncDir(b, dryRun, dryStr, modeStr); err != nil {
+				if err := syncDir(b, dryRun, modes); err != nil {
 					fmt.Printf("[!] %s: %v\n", b, err)
 					failed = append(failed, b)
 				}
@@ -1523,7 +1271,7 @@ func run() int {
 			}
 			break
 		}
-		if err := syncDir(comm, dryRun, dryStr, modeStr); err != nil {
+		if err := syncDir(comm, dryRun, modes); err != nil {
 			return fail("sync-dir failed: %v", err)
 		}
 
@@ -1534,73 +1282,51 @@ func run() int {
 			return fail("Usage: nest.ctl remove-community <community> [reason]")
 		}
 		comm := args[1]
-		reason := fromTerm(strings.Join(args[2:], " "))
-		cmdLine := fmt.Sprintf("REMOVE_COMMUNITY %s", comm)
-		if reason != "" {
-			cmdLine += " 0 " + reason
-		}
-		resp, _, err := sendCmd(cmdLine+"\n", nil)
+		m, err := ask(protocol.CmdRemoveCommunity, "community_name", comm, "reason", fromTerm(strings.Join(args[2:], " ")))
 		if err != nil {
 			return fail("remove-community failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 2 || parts[0] != "OK" {
-			return fail("remove-community failed: %s", resp)
-		}
-		if parts[1] == "0" {
+		if id := m.Int("community_id"); id == 0 {
 			fmt.Printf("Community '%s' is unknown to nest.svc; nothing removed.\n", comm)
 		} else {
-			fmt.Printf("Community '%s' (#%s) removed; its posts are kept until 'nest.ctl purge-community #%s'.\n", comm, parts[1], parts[1])
+			fmt.Printf("Community '%s' (#%d) removed; its posts are kept until 'nest.ctl purge-community #%d'.\n", comm, id, id)
 		}
 
 	case "purge-community":
 		if len(args) < 2 {
 			return fail("Usage: nest.ctl purge-community <community>|#<id>")
 		}
-		ref := args[1]
-		resp, _, err := sendCmd(fmt.Sprintf("PURGE_COMMUNITY %s\n", ref), nil)
+		m, err := ask(protocol.CmdPurgeCommunity, "community_name", args[1])
 		if err != nil {
 			return fail("purge-community failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 4 || parts[0] != "OK" {
-			return fail("purge-community failed: %s", resp)
-		}
-		fmt.Printf("Community '%s' (#%s) purged: %s posts and %s comments removed.\n", ref, parts[1], parts[2], parts[3])
+		fmt.Printf("Community '%s' (#%d) purged: %d posts and %d comments removed.\n", args[1], m.Int("community_id"), m.Int("posts"), m.Int("comments"))
 
 	case "rename-community":
 		if len(args) < 3 {
 			return fail("Usage: nest.ctl rename-community <old> <new>")
 		}
-		resp, _, err := sendCmd(fmt.Sprintf("RENAME_COMMUNITY %s %s\n", args[1], args[2]), nil)
+		m, err := ask(protocol.CmdBBSRenameCommunity, "community_name", args[1], "new_community_name", args[2])
 		if err != nil {
 			return fail("rename-community failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 2 || parts[0] != "OK" {
-			return fail("rename-community failed: %s", resp)
-		}
-		if parts[1] == "0" {
+		if id := m.Int("community_id"); id == 0 {
 			fmt.Printf("Community '%s' is unknown to nest.svc; nothing renamed.\n", args[1])
 		} else {
-			fmt.Printf("Community #%s renamed from '%s' to '%s'.\n", parts[1], args[1], args[2])
+			fmt.Printf("Community #%d renamed from '%s' to '%s'.\n", id, args[1], args[2])
 		}
 
 	case "merge-community":
 		if len(args) < 3 {
 			return fail("Usage: nest.ctl merge-community <from> <to>")
 		}
-		resp, _, err := sendCmd(fmt.Sprintf("MERGE_COMMUNITY %s %s\n", args[1], args[2]), nil)
+		m, err := ask(protocol.CmdBBSMergeCommunity, "community_name", args[1], "to_community_name", args[2])
 		if err != nil {
 			return fail("merge-community failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 3 || parts[0] != "OK" {
-			return fail("merge-community failed: %s", resp)
-		}
-		fmt.Printf("Moved %s posts from '%s' to '%s'.\n", parts[1], args[1], args[2])
-		if parts[2] != "0" {
-			fmt.Printf("%s posts were left in '%s' as '%s' already has their post files.\n", parts[2], args[1], args[2])
+		fmt.Printf("Moved %d posts from '%s' to '%s'.\n", m.Int("moved"), args[1], args[2])
+		if n := m.Int("collisions"); n != 0 {
+			fmt.Printf("%d posts were left in '%s' as '%s' already has their post files.\n", n, args[1], args[2])
 		}
 
 	case "restore-community":
@@ -1619,87 +1345,57 @@ func run() int {
 		if len(args) < 3 {
 			return fail("Usage: nest.ctl move-community <community> <engine>")
 		}
-		resp, _, err := sendCmd(fmt.Sprintf("MOVE_COMMUNITY %s %s\n", args[1], args[2]), nil)
+		m, err := ask(protocol.CmdBBSMoveCommunity, "community_name", args[1], "shard", args[2])
 		if err != nil {
 			return fail("move-community failed: %v", err)
 		}
-		parts := strings.Fields(resp)
-		if len(parts) < 2 || parts[0] != "OK" {
-			return fail("move-community failed: %s", resp)
-		}
-		fmt.Printf("Moved '%s' with %s posts to engine %s.\n", args[1], parts[1], args[2])
+		fmt.Printf("Moved '%s' with %d posts to engine %s.\n", args[1], m.Int("moved"), args[2])
 
 	case "communities", "list-communities":
-		resp, payload, err := sendCmd("LIST_COMMUNITIES\n", nil)
+		list, _, err := client.List[protocol.Community](nest(), "community_id", protocol.CmdListCommunities)
 		if err != nil {
 			return fail("communities failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("communities failed: %s", resp)
-		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintf(w, "ID\tNAME\tCATEGORY\tFLAGS\tCREATED\tDELETED\tMODERATORS\tTITLE\n")
-		for _, line := range strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n") {
-			cols := strings.Split(line, "\t")
-			if len(cols) < 8 {
-				continue
+		lines := []string{"ID\tNAME\tCATEGORY\tFLAGS\tCREATED\tDELETED\tMODERATORS\tTITLE"}
+		for _, c := range list {
+			deleted := "-"
+			if c.DeletedAt != 0 {
+				deleted = when(c.DeletedAt, "2006-01-02 15:04")
 			}
-			created, _ := strconv.ParseInt(cols[2], 10, 64)
-			deleted, _ := strconv.ParseInt(cols[3], 10, 64)
-			deletedStr := "-"
-			if deleted != 0 {
-				deletedStr = time.Unix(deleted, 0).Format("2006-01-02 15:04")
-			}
-			flags, _ := strconv.ParseUint(cols[4], 10, 32)
-			fmt.Fprintf(w, "%s\t%s\t%s\t0x%08x\t%s\t%s\t%s\t%s\n", cols[0], cols[1], cols[5], flags,
-				time.Unix(created, 0).Format("2006-01-02 15:04"), deletedStr, cols[7], cols[6])
+			lines = append(lines, toTerm(fmt.Sprintf("%d\t%s\t%s\t0x%08x\t%s\t%s\t%s\t%s", c.ID, c.Name, clean(c.Category), c.Attr,
+				when(c.PublishedAt, "2006-01-02 15:04"), deleted, c.Moderators, clean(c.Title))))
 		}
-		w.Flush()
+		table(os.Stdout, lines)
 
 	case "community", "get-community":
 		if len(args) < 2 {
 			return fail("Usage: nest.ctl community <community>|#<id>")
 		}
-		resp, payload, err := sendCmd(fmt.Sprintf("GET_COMMUNITY %s\n", args[1]), nil)
+		m, err := ask(protocol.CmdGetCommunity, "community_name", args[1])
 		if err != nil {
 			return fail("community failed: %v", err)
 		}
-		if !strings.HasPrefix(resp, "OK") {
-			return fail("community failed: %s", resp)
-		}
-		fmt.Print(toTerm(string(payload)))
-		if len(payload) > 0 && payload[len(payload)-1] != '\n' {
+		text, _ := m.Get("text")
+		fmt.Print(toTerm(string(text)))
+		if len(text) > 0 && text[len(text)-1] != '\n' {
 			fmt.Println()
 		}
 
 	case "import-boards":
 		dryRun := len(args) >= 2 && strings.TrimLeft(args[1], "-") == "dry-run"
-		dryStr := "0"
-		if dryRun {
-			dryStr = "1"
-		}
-		first, rest, err := sendCmd(fmt.Sprintf("IMPORT_BOARDS %s\n", dryStr), nil)
+		m, err := ask(protocol.CmdBBSSyncBoards, "dry", dryRun)
 		if err != nil {
 			return fail("import-boards failed: %v", err)
 		}
-		// ERR_DETAIL lines (boards that failed) come before the result.
-		var resp string
-		for _, line := range strings.Split(first+"\n"+string(rest), "\n") {
-			if detail, ok := strings.CutPrefix(line, "ERR_DETAIL "); ok {
-				fmt.Printf("[!] %s\n", detail)
-			} else if line != "" {
-				resp = line
-			}
-		}
-		parts := strings.Fields(resp)
-		if len(parts) < 5 || parts[0] != "OK" {
-			return fail("import-boards failed: %s", resp)
+		for _, p := range m.Texts("problem") {
+			fmt.Printf("[!] %s\n", p)
 		}
 		verb := "Imported"
 		if dryRun {
 			verb = "Would import"
 		}
-		fmt.Printf("%s %s boards of %s records in .BRD (%s empty or links skipped, %s failed).\n", verb, parts[2], parts[1], parts[3], parts[4])
+		fmt.Printf("%s %d boards of %d records in .BRD (%d empty or links skipped, %d failed).\n", verb,
+			m.Int("upserted"), m.Int("records"), m.Int("skipped"), m.Int("failed"))
 
 	case "purge", "purge-post", "purge-post-file":
 		if len(args) < 2 {
@@ -1709,17 +1405,10 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		var cmd string
-		if target.isFile {
-			cmd = fmt.Sprintf("PURGE_POST_FILE %s %s\n", target.community, target.postFile)
-		} else {
-			cmd = fmt.Sprintf("PURGE_POST %d\n", target.postID)
+		if _, err := ask(protocol.CmdPurgePost, target.fields()...); err != nil {
+			return refused("purge", err)
 		}
-		resp, _, err := sendCmd(cmd, nil)
-		if err != nil {
-			return fail("purge failed: %v", err)
-		}
-		fmt.Print(resp)
+		fmt.Print("OK")
 
 	case "remove", "remove-post":
 		// Lemmy's RemovePost, as the site's operator (or mod): nest.svc
@@ -1740,17 +1429,11 @@ func run() int {
 		if len(args) > nextIdx+1 {
 			reason = fromTerm(strings.Join(args[nextIdx+1:], " "))
 		}
-		var cmd string
-		if target.isFile {
-			cmd = fmt.Sprintf("REMOVE_POST_FILE %s %s %s 0 %s\n", target.community, target.postFile, mod, reason)
-		} else {
-			cmd = fmt.Sprintf("REMOVE_POST %d %s 0 %s\n", target.postID, mod, reason)
-		}
-		resp, _, err := sendCmd(cmd, nil)
+		m, err := ask(protocol.CmdRemovePost, target.fields("person_name", mod, "reason", reason)...)
 		if err != nil {
-			return fail("remove failed: %v", err)
+			return refused("remove", err)
 		}
-		fmt.Print(resp)
+		fmt.Printf("OK %d", m.Int("bbs_revision"))
 
 	case "recover", "recover-post":
 		// Puts a deleted or removed post back (Discourse's recover).
@@ -1761,17 +1444,10 @@ func run() int {
 		if err != nil {
 			return fail("Error: %v", err)
 		}
-		var cmd string
-		if target.isFile {
-			cmd = fmt.Sprintf("RECOVER_POST_FILE %s %s\n", target.community, target.postFile)
-		} else {
-			cmd = fmt.Sprintf("RECOVER_POST %d\n", target.postID)
+		if _, err := ask(protocol.CmdBBSRestorePost, target.fields()...); err != nil {
+			return refused("recover", err)
 		}
-		resp, _, err := sendCmd(cmd, nil)
-		if err != nil {
-			return fail("recover failed: %v", err)
-		}
-		fmt.Print(resp)
+		fmt.Print("OK")
 
 	case "remove-comment":
 		// Lemmy's RemoveComment, as the site's operator (or mod).
@@ -1795,15 +1471,11 @@ func run() int {
 		if len(args) > nextIdx+2 {
 			reason = fromTerm(strings.Join(args[nextIdx+2:], " "))
 		}
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
-		}
-		cmd := fmt.Sprintf("REMOVE_COMMENT_FILE %s %s %s %s 0 %s\n", target.community, target.postFile, seq, mod, reason)
-		resp, _, err := sendCmd(cmd, nil)
+		m, err := ask(protocol.CmdRemoveComment, target.fields("bbs_floor", seq, "person_name", mod, "reason", reason)...)
 		if err != nil {
-			return fail("remove-comment failed: %v", err)
+			return refusedOn(target, "remove-comment", err)
 		}
-		fmt.Print(resp)
+		fmt.Printf("OK %d", m.Int("bbs_revision"))
 
 	case "recover-comment":
 		if len(args) < 3 {
@@ -1817,16 +1489,10 @@ func run() int {
 		if len(args) <= nextIdx {
 			return fail("Usage: nest.ctl recover-comment <post> <seq>")
 		}
-		seq := args[nextIdx]
-		if err := resolveToCommunityFile(&target); err != nil {
-			return fail("Error: %v", err)
+		if _, err := ask(protocol.CmdBBSRestoreComment, target.fields("bbs_floor", args[nextIdx])...); err != nil {
+			return refusedOn(target, "recover-comment", err)
 		}
-		cmd := fmt.Sprintf("RECOVER_COMMENT_FILE %s %s %s\n", target.community, target.postFile, seq)
-		resp, _, err := sendCmd(cmd, nil)
-		if err != nil {
-			return fail("recover-comment failed: %v", err)
-		}
-		fmt.Print(resp)
+		fmt.Print("OK")
 
 	default:
 		printUsage()
@@ -1914,7 +1580,7 @@ Usage:
   nest.ctl votes <post>
   nest.ctl comments <post> [start [limit]]
   nest.ctl get-comment <comment_id>
-  nest.ctl api <method> [json]               (Lemmy API: GetPosts, GetPost, GetComments, GetComment)
+  nest.ctl api <COMMAND> [field=value ...]   (a command of README.md, Protocol, as it is; e.g. GET_POSTS community_name=Test)
   nest.ctl comment <post> <author> <content> [ip] [person_id]
   nest.ctl remove-comment <post> <seq> [mod] [reason]
   nest.ctl recover-comment <post> <seq>
@@ -1928,193 +1594,161 @@ Usage:
   nest.ctl origin <post>
   nest.ctl add <community> <author> <title> <content> [-markdown]
   nest.ctl add-file <community> <post_file> <author> <title> [person_id]
-  nest.ctl purge-posts <author> [days=7]
-  nest.ctl purge-comments <author> [days=7]
-  nest.ctl purge-deleted -days <days>        (for cron: posts deleted or removed more than days ago)
+  nest.ctl remove-posts <author> [within_days=7]
+  nest.ctl remove-comments <author> [within_days=7]
+  nest.ctl archive-posts -keep <posts> [-dry-run] <community>...|--all   (for cron: keep the newest posts in the list of a board, archive the rest)
+  nest.ctl archive-deleted -days <more_than_days> (for cron: archive posts out of recycle bin, keep data)
+  nest.ctl purge-deleted -days <more_than_days>   (permanently delete posts taken down more than days ago)
 `)
 }
 
-func printCommentsTable(resp string, payload []byte) {
-	if !strings.HasPrefix(resp, "OK") {
-		fmt.Print(resp)
-		return
+// contentFields is the lines of a comment (blank ones too) as fields.
+func contentFields(s string) string {
+	return cmp.Or(strings.ReplaceAll(strings.ReplaceAll(s, "\t", " "), "\n", "\t"), " ")
+}
+
+// commentLine is a comment as fields: its floor, creator, when it was made
+// [/ edited], IP, type (-1: removed, -2: deleted, -3: both), reason, ID and
+// lines.
+func commentLine(c protocol.Comment) string {
+	kind := c.Type
+	switch {
+	case c.Removed && c.Deleted:
+		kind = -3
+	case c.Removed:
+		kind = -1
+	case c.Deleted:
+		kind = -2
 	}
-	respParts := strings.Fields(resp)
-	count := 0
-	total := 0
-	if len(respParts) >= 2 {
-		count, _ = strconv.Atoi(respParts[1])
+	at := strconv.FormatInt(c.PublishedAt, 10)
+	if c.UpdatedAt > 0 {
+		at += "/" + strconv.FormatInt(c.UpdatedAt, 10)
 	}
-	if len(respParts) >= 3 {
-		total, _ = strconv.Atoi(respParts[2])
-	}
-	if count == 0 {
+	return fmt.Sprintf("%d\t%s\t%s\t%s\t%d\t%s\t%d\t%s", c.Floor, c.Creator, at, orDash(c.IP), kind, clean(c.Reason), c.ID,
+		contentFields(c.Content))
+}
+
+func printComments(comments []protocol.Comment, total int64) {
+	if len(comments) == 0 {
 		fmt.Printf("No comments (total: %d)\n", total)
 		return
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintf(w, "SEQ\tID\tAUTHOR\tDATE\tIP\tSTATUS\tCONTENT\n")
-	lines := strings.Split(strings.TrimRight(string(payload), "\n"), "\n")
-	for _, l := range lines {
-		if l == "" {
-			continue
+	lines := []string{"SEQ\tID\tAUTHOR\tDATE\tIP\tSTATUS\tCONTENT"}
+	for _, c := range comments {
+		date := when(c.PublishedAt, "01/02 15:04")
+		if c.UpdatedAt > 0 {
+			date += " (edited " + when(c.UpdatedAt, "01/02 15:04") + ")"
 		}
-		cols := strings.Split(l, "\t")
-		if len(cols) < 8 {
-			continue
-		}
-		seq := cols[0]
-		commentID := cols[6]
-		author := cols[1]
-		// <created_at>[/<modified_at>]
-		created, modified, edited := strings.Cut(cols[2], "/")
-		ts, _ := strconv.ParseInt(created, 10, 64)
-		dateStr := time.Unix(ts, 0).Format("01/02 15:04")
-		if mts, _ := strconv.ParseInt(modified, 10, 64); edited && mts > 0 {
-			dateStr += " (edited " + time.Unix(mts, 0).Format("01/02 15:04") + ")"
-		}
-		ip := cols[3]
-		typeVal, _ := strconv.Atoi(cols[4])
-		reason := cols[5]
-		for i := 7; i < len(cols); i++ {
-			cols[i] = toTerm(cols[i])
-		}
-		content := strings.Join(cols[7:], " / ")
+		content := strings.ReplaceAll(toTerm(contentFields(c.Content)), "\t", " / ")
 		status := "ACTIVE"
-		switch typeVal {
-		case -1, -3:
+		switch {
+		case c.Removed:
 			status = "REMOVED"
-			if reason != "" {
-				content = "[" + toTerm(reason) + "] " + content
+			if c.Reason != "" {
+				content = "[" + toTerm(clean(c.Reason)) + "] " + content
 			}
-		case -2:
+		case c.Deleted:
 			status = "DELETED"
 		}
-		fmt.Fprintf(w, "[%s]\t#%s\t%s\t%s\t%s\t%s\t%s\n", seq, commentID, author, dateStr, ip, status, content)
+		lines = append(lines, fmt.Sprintf("[%d]\t#%d\t%s\t%s\t%s\t%s\t%s", c.Floor, c.ID, c.Creator, date, orDash(c.IP), status, content))
 	}
-	w.Flush()
-	fmt.Printf("(Showing %d of %d comments)\n", count, total)
+	table(os.Stdout, lines)
+	fmt.Printf("(Showing %d of %d comments)\n", len(comments), total)
 }
 
-func printPostHistory(resp string, payload []byte, rev int) error {
-	if !strings.HasPrefix(resp, "OK") {
-		return fmt.Errorf("History failed: %s", resp)
-	}
+// printPostHistory lists the revisions of a post, or shows rev.
+func printPostHistory(t postTarget, rev int) error {
+	const layout = "01/02/2006 15:04:05"
 	if rev == 0 {
-		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintf(w, "REV\tEDITED_AT\tEDITOR\tTITLE\n")
-		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
-		for _, line := range lines {
-			if line == "" {
-				continue
-			}
-			cols := strings.Split(line, "\t")
-			if len(cols) < 4 {
-				continue
-			}
-			rNum := cols[0]
-			eTime, _ := strconv.ParseInt(cols[1], 10, 64)
-			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
-			ed := cols[2]
-			tStr := cols[3]
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", rNum, dateStr, ed, tStr)
+		revs, _, err := client.List[protocol.PostRevision](nest(), "bbs_revision", protocol.CmdBBSGetPostRevisions, t.fields()...)
+		if err != nil {
+			return err
 		}
-		w.Flush()
-	} else {
-		parts := strings.Fields(resp)
-		if len(parts) >= 7 {
-			titleLen, _ := strconv.Atoi(parts[5])
-			contentLen, _ := strconv.Atoi(parts[6])
-			tBytes := payload[:titleLen]
-			cBytes := payload[titleLen : titleLen+contentLen]
-			eTime, _ := strconv.ParseInt(parts[3], 10, 64)
-			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
-			fmt.Printf("[Revision %s by %s at %s]\nTitle: %s\n\n%s\n",
-				parts[2], parts[4], dateStr, toTerm(string(tBytes)), toTerm(string(cBytes)))
+		lines := []string{"REV\tEDITED_AT\tEDITOR\tTITLE"}
+		for _, r := range revs {
+			lines = append(lines, toTerm(fmt.Sprintf("%d\t%s\t%s\t%s", r.Revision, when(r.EditedAt, layout), r.Editor, clean(r.Name))))
 		}
+		table(os.Stdout, lines)
+		return nil
 	}
-	return nil
-}
-
-func printCommentHistory(resp string, payload []byte, rev int) error {
-	if !strings.HasPrefix(resp, "OK") {
-		return fmt.Errorf("Comment history failed: %s", resp)
-	}
-	if rev == 0 {
-		w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
-		fmt.Fprintf(w, "REV\tEDITED_AT\tEDITOR\tCONTENT\n")
-		lines := strings.Split(strings.TrimRight(toTerm(string(payload)), "\n"), "\n")
-		for _, line := range lines {
-			if line == "" {
-				continue
-			}
-			cols := strings.Split(line, "\t")
-			if len(cols) < 4 {
-				continue
-			}
-			rNum := cols[0]
-			eTime, _ := strconv.ParseInt(cols[1], 10, 64)
-			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
-			ed := cols[2]
-			cStr := cols[3]
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", rNum, dateStr, ed, cStr)
-		}
-		w.Flush()
-	} else {
-		parts := strings.Fields(resp)
-		if len(parts) >= 6 {
-			contentLen, _ := strconv.Atoi(parts[5])
-			cBytes := payload[:contentLen]
-			eTime, _ := strconv.ParseInt(parts[3], 10, 64)
-			dateStr := time.Unix(eTime, 0).Format("01/02/2006 15:04:05")
-			fmt.Printf("[Comment Revision %s by %s at %s]\n%s\n",
-				parts[2], parts[4], dateStr, toTerm(string(cBytes)))
-		}
-	}
-	return nil
-}
-
-// syncDir sends SYNC_DIR for board comm (dryStr "0" or "1", modeStr the
-// modes or "-") and prints what nest.svc did.
-func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
-	resp, payload, err := sendCmd(fmt.Sprintf("SYNC_DIR %s %s %s\n", comm, dryStr, modeStr), nil)
+	// By its file, a post is as the BBS shows it.
+	m, err := ask(protocol.CmdBBSGetPostRevision, t.fields("bbs_revision", rev, "as_bbs", t.isFile)...)
 	if err != nil {
 		return err
 	}
-	parts := strings.Fields(resp)
-	if len(parts) < 11 || parts[0] != "OK" {
-		return fmt.Errorf("%s", strings.TrimSpace(resp))
+	name, _ := m.Get("name")
+	body, _ := m.Get("body")
+	fmt.Printf("[Revision %d by %s at %s]\nTitle: %s\n\n%s\n", m.Int("bbs_revision"), m.Text("editor_name"),
+		when(m.Int("edited_at"), layout), toTerm(string(name)), toTerm(string(body)))
+	return nil
+}
+
+// printCommentHistory lists the revisions of the comment at floor seq, or
+// shows rev.
+func printCommentHistory(t postTarget, seq string, rev int) error {
+	const layout = "01/02/2006 15:04:05"
+	if rev == 0 {
+		revs, _, err := client.List[protocol.CommentRevision](nest(), "bbs_revision", protocol.CmdBBSGetCommentRevisions, t.fields("bbs_floor", seq)...)
+		if err != nil {
+			return err
+		}
+		lines := []string{"REV\tEDITED_AT\tEDITOR\tCONTENT"}
+		for _, r := range revs {
+			// CONTENT has always been the action; rev shows the text.
+			lines = append(lines, fmt.Sprintf("%d\t%s\t%s\t%s", r.Revision, when(r.EditedAt, layout), r.Editor, r.Action))
+		}
+		table(os.Stdout, lines)
+		return nil
+	}
+	m, err := ask(protocol.CmdBBSGetCommentRevision, t.fields("bbs_floor", seq, "bbs_revision", rev)...)
+	if err != nil {
+		return err
+	}
+	content, _ := m.Get("content")
+	fmt.Printf("[Comment Revision %d by %s at %s]\n%s\n", m.Int("bbs_revision"), m.Text("editor_name"),
+		when(m.Int("edited_at"), layout), toTerm(string(content)))
+	return nil
+}
+
+// syncDir writes .DIR of board comm from nest.svc, with modes (as the
+// options), and prints what it did.
+func syncDir(comm string, dryRun bool, modes map[string]bool) error {
+	kv := []any{"community_name", comm, "dry", dryRun}
+	for mode := range modes {
+		kv = append(kv, strings.ReplaceAll(mode, "-", "_"), true)
+	}
+	pruned, m, err := client.List[protocol.DirRecord](nest(), "bbs_post_file", protocol.CmdBBSSyncDIR, kv...)
+	if err != nil {
+		return err
 	}
 	// The records without content (prune-missing), listed before the rest.
-	if hasMode(modeStr, "prune-missing") && parts[10] != "0" {
+	if len(pruned) > 0 {
 		verb := "pruned"
 		if dryRun {
 			verb = "would be pruned"
 		}
-		fmt.Printf("[+] '%s': %s records without content (not in nest.svc, no article file) %s\n", comm, parts[10], verb)
-		for _, line := range strings.Split(strings.TrimRight(string(payload), "\n"), "\n") {
-			if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
-				fmt.Printf("    %s %-12s %s\n", f[0], toTerm(f[1]), toTerm(f[2]))
-			}
+		fmt.Printf("[+] '%s': %d records without content (not in nest.svc, no article file) %s\n", comm, len(pruned), verb)
+		for _, r := range pruned {
+			fmt.Printf("    %s %-12s %s\n", r.File, toTerm(oneLine(r.Creator)), toTerm(oneLine(r.Name)))
 		}
 	}
-	if hasMode(modeStr, "rebuild") {
+	if modes["rebuild"] {
 		if dryRun {
 			fmt.Printf("[+] Dry-run of rebuilding .DIR of '%s' from nest.svc (nothing written):\n", comm)
 		} else {
 			fmt.Printf("[+] Rebuilt .DIR of '%s' from nest.svc:\n", comm)
 		}
-		fmt.Printf("    Records before:     %s (%s known by nest.svc, %s dropped)\n", parts[1], parts[2], parts[4])
-		fmt.Printf("    Legacy posts:       %s imported first, %s records kept as they are\n", parts[8], parts[9])
-		fmt.Printf("    Records written:    %s (%s new)\n", parts[3], parts[5])
-		fmt.Printf("    Articles rendered:  %s (%s failed)\n", parts[7], parts[6])
+		fmt.Printf("    Records before:     %d (%d known by nest.svc, %d dropped)\n", m.Int("records"), m.Int("matched"), m.Int("pruned"))
+		fmt.Printf("    Legacy posts:       %d imported first, %d records kept as they are\n", m.Int("imported"), m.Int("kept"))
+		fmt.Printf("    Records written:    %d (%d new)\n", m.Int("updated"), m.Int("added"))
+		fmt.Printf("    Articles rendered:  %d (%d failed)\n", m.Int("rendered"), m.Int("added_no_file"))
 		if !dryRun {
 			fmt.Println("    The previous .DIR is kept as .DIR.bak-<time>.")
 		}
 		return nil
 	}
 	what := "score and comments"
-	if hasMode(modeStr, "full") {
+	if modes["full"] {
 		what = "all fields"
 	}
 	if dryRun {
@@ -2122,45 +1756,34 @@ func syncDir(comm string, dryRun bool, dryStr, modeStr string) error {
 	} else {
 		fmt.Printf("[+] Synced %s of '%s' to .DIR:\n", what, comm)
 	}
-	fmt.Printf("    Records in .DIR:    %s\n    Known by nest.svc:  %s\n    Records updated:    %s\n", parts[1], parts[2], parts[3])
-	if hasMode(modeStr, "prune") {
-		fmt.Printf("    Records pruned:     %s\n", parts[4])
+	fmt.Printf("    Records in .DIR:    %d\n    Known by nest.svc:  %d\n    Records updated:    %d\n", m.Int("records"), m.Int("matched"), m.Int("updated"))
+	if modes["prune"] {
+		fmt.Printf("    Records pruned:     %d\n", m.Int("pruned"))
 	}
-	if hasMode(modeStr, "add-missing") {
-		fmt.Printf("    Records added:      %s (%s without article file)\n", parts[5], parts[6])
+	if modes["add-missing"] {
+		fmt.Printf("    Records added:      %d (%d without article file)\n", m.Int("added"), m.Int("added_no_file"))
 	}
-	if !dryRun && (hasMode(modeStr, "prune") || hasMode(modeStr, "add-missing") || hasMode(modeStr, "prune-missing")) {
+	if !dryRun && (modes["prune"] || modes["add-missing"] || modes["prune-missing"]) {
 		fmt.Println("    The previous .DIR is kept as .DIR.bak-<time>.")
 	}
 	return nil
 }
 
-// hasMode tells if the comma separated modeStr has mode.
-func hasMode(modeStr, mode string) bool {
-	for _, m := range strings.Split(modeStr, ",") {
-		if m == mode {
-			return true
-		}
-	}
-	return false
-}
-
-// -----------------------------------------------------------------------------
-// Legacy Man (精華區) Importer
-
 // convertPersons asks nest.svc to start, stop or tell the conversion of
-// the persons kept before person IDs (CONVERT_PERSONS).
+// the persons kept before person IDs.
 func convertPersons(args []string) int {
 	if len(args) == 0 || (args[0] != "start" && args[0] != "stop" && args[0] != "status") {
 		return fail("Usage: nest.ctl convert-persons start [batch [pause_ms [seconds]]] | stop | status")
 	}
-	resp, rest, err := sendCmd("CONVERT_PERSONS "+strings.Join(args, " "), nil)
+	kv := []any{"do", args[0]}
+	for i, a := range args[1:min(len(args), 4)] {
+		n, _ := strconv.Atoi(a)
+		kv = append(kv, []string{"batch", "pause_ms", "seconds"}[i], n)
+	}
+	m, err := ask(protocol.CmdBBSConvertPersons, kv...)
 	if err != nil {
 		return fail("convert-persons failed: %v", err)
 	}
-	if !strings.HasPrefix(resp, "OK") {
-		return fail("convert-persons failed: %s", resp)
-	}
-	os.Stdout.Write(rest)
+	fmt.Println(m.Text("text"))
 	return 0
 }

@@ -7,11 +7,10 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
-	"strconv"
 	"sync"
 	"time"
 
+	"bof/lib/svcmsg"
 	"bof/service/nest/storage"
 )
 
@@ -25,32 +24,23 @@ type converter struct {
 	ended   time.Time
 }
 
-// CONVERT_PERSONS start [batch [pause_ms [seconds]]] | stop | status
-//
-// start runs the conversion of the persons kept before person IDs in the
-// background, from where it stopped (seconds > 0 ends it then, to measure
-// or spread it); stop ends it after the current batch. Each replies OK <n>
-// and the status in n bytes.
-func (s *Server) handleConvertPersons(conn net.Conn, parts []string) {
+// convertPersons runs the conversion of the persons kept before person IDs in
+// the background, from where it stopped (do: start; seconds > 0 ends it then,
+// to measure or spread it), or ends it after the current batch (stop). It
+// gives the status.
+func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 	c := &s.conv
-	if len(parts) < 2 {
-		conn.Write([]byte("ERR usage: CONVERT_PERSONS start [batch [pause_ms [seconds]]] | stop | status\n"))
-		return
-	}
-	num := func(i int) int {
-		if i < len(parts) {
-			n, _ := strconv.Atoi(parts[i])
-			return n
-		}
-		return 0
+	batch, pause, seconds := int(q.Int("batch")), q.Int("pause_ms"), q.Int("seconds")
+	if err := q.Err(); err != nil {
+		return nil, err
 	}
 	c.mu.Lock()
-	switch parts[1] {
+	switch q.Text("do") {
 	case "start":
 		if c.running {
 			break
 		}
-		o := storage.ConvertOptions{Batch: num(2), Pause: time.Duration(num(3)) * time.Millisecond,
+		o := storage.ConvertOptions{Batch: batch, Pause: time.Duration(pause) * time.Millisecond,
 			Progress: func(st storage.ConvertStatus) {
 				c.mu.Lock()
 				c.status = st
@@ -58,8 +48,8 @@ func (s *Server) handleConvertPersons(conn net.Conn, parts []string) {
 			}}
 		var ctx context.Context
 		var cancel context.CancelFunc
-		if sec := num(4); sec > 0 {
-			ctx, cancel = context.WithTimeout(s.ctx, time.Duration(sec)*time.Second)
+		if seconds > 0 {
+			ctx, cancel = context.WithTimeout(s.ctx, time.Duration(seconds)*time.Second)
 		} else {
 			ctx, cancel = context.WithCancel(s.ctx)
 		}
@@ -83,15 +73,14 @@ func (s *Server) handleConvertPersons(conn net.Conn, parts []string) {
 	case "status":
 	default:
 		c.mu.Unlock()
-		conn.Write([]byte("ERR usage: CONVERT_PERSONS start [batch [pause_ms [seconds]]] | stop | status\n"))
-		return
+		return nil, invalid("do")
 	}
 	text := describeConvert(c.status, c.err)
 	if c.running {
 		text = "running: " + text
 	}
 	c.mu.Unlock()
-	conn.Write([]byte(fmt.Sprintf("OK %d\n%s\n", len(text)+1, text)))
+	return fields(nil, "text", text)
 }
 
 func describeConvert(st storage.ConvertStatus, err error) string {

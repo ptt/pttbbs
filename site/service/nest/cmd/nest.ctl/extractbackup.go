@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"bof-site/service/nest/importer"
 	"bof/service/nest/storage"
 )
 
@@ -64,7 +65,7 @@ func extractBackup(name string, args []string) int {
 		CommunityID:   *id,
 		TargetDir:     *out,
 		LegacyFormat:  *legacy,
-		Big5:          !*utf8,
+		Codec:         importer.Codec(!*utf8),
 		Deleted:       *deleted,
 		ProgressFn: func(dir string, scanned, exported int) {
 			fmt.Fprintf(os.Stderr, "\r%s: %d posts scanned, %d exported", dir, scanned, exported)
