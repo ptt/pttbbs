@@ -272,7 +272,7 @@ func TestManagePoll(t *testing.T) {
 
 func TestCreatePoll(t *testing.T) {
 	f, b, p := setup()
-	req := NewPoll{Community: "Test", Title: "午餐", Body: "吃什麼", Options: []string{" 飯 ", "", "麵"},
+	req := NewPoll{Community: "Test", Title: " 午  餐\u3000 ", Body: "吃什麼", Options: []string{" 飯\u3000\u3000A ", "", "麵  B"},
 		MaxChoices: 9, CloseAt: now() + 100, VoteLimits: VoteLimits{Private: true}, LogIP: true}
 	if _, err := f.CreatePoll(Actor{"abc", ""}, req); err == nil || len(b.log) > 0 {
 		t.Errorf("by abc: %v %v", err, b.log)
@@ -284,8 +284,8 @@ func TestCreatePoll(t *testing.T) {
 	if m := p.made; m.MaxChoices != 2 || len(m.Options) != 2 || !m.Private || !m.LogIP || m.MaxBadpost != -1 || m.Kind != "" {
 		t.Errorf("%+v", m)
 	}
-	if strings.Join(b.log, " ") != "poll modlog announce" || b.title != "[公告] 投票：午餐" ||
-		!strings.Contains(b.body, "吃什麼\n\n◆ 選項:\n\n      1) 飯\n      2) 麵\n") {
+	if strings.Join(b.log, " ") != "poll modlog announce" || b.title != "[公告] 投票：午  餐" ||
+		!strings.Contains(b.body, "吃什麼\n\n◆ 選項:\n\n      1) 飯\u3000\u3000A\n      2) 麵  B\n") {
 		t.Errorf("%v %q %q", b.log, b.title, b.body)
 	}
 	// The poll stays when it cannot be announced.

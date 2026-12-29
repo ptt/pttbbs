@@ -100,7 +100,7 @@ func (f *Flows) EditPostTitle(a Actor, id PostKey, title, reason string) error {
 	case p.MayPost != nil:
 		return p.MayPost
 	}
-	if title = oneLine(title); title == p.Title {
+	if title = noControls(title); title == p.Title {
 		return nil
 	}
 	if title, err = f.BBS.AllowedTitle(a, p.OnBoard, title); err != nil {
@@ -218,7 +218,7 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 	if err = p.mayGo(); err != nil {
 		return d, err
 	}
-	r.Reason, r.Title = oneLine(r.Reason), oneLine(r.Title)
+	r.Reason, r.Title = oneLine(r.Reason), noControls(r.Title)
 	mail := !r.BadPost && !p.Own && p.Author != ""
 	// As it is before a line of who removed it is added.
 	var file []byte
@@ -323,7 +323,7 @@ func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string)
 		}
 		files = append(files, id.File)
 		posts = append(posts, p)
-		lines += fmt.Sprintf("%s %s %s\n", p.Date, p.Owner, oneLine(p.Title))
+		lines += fmt.Sprintf("%s %s %s\n", p.Date, p.Owner, noControls(p.Title))
 	}
 	if len(files) == 0 {
 		return 0, 0, &Error{"couldnt_find_post", ""}

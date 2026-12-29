@@ -92,10 +92,10 @@ func (f *Flows) CreatePoll(a Actor, req NewPoll) (CreatedPoll, error) {
 	if err != nil {
 		return none, err
 	}
-	title := oneLine(req.Title)
+	title := noControls(req.Title)
 	var opts []string
 	for _, o := range req.Options {
-		if t := oneLine(o); t != "" {
+		if t := noControls(o); t != "" {
 			opts = append(opts, t)
 		}
 	}
