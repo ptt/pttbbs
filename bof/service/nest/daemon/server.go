@@ -192,7 +192,7 @@ func (q *request) has(key string) bool {
 
 // person reads the name and the ID of a person from two fields.
 func (q *request) person(name, id string) (string, model.PersonID) {
-	return q.Text(name), model.ParsePersonID(q.Text(id))
+	return q.Text(name), model.ParseWritePersonID(q.Text(id))
 }
 
 // actor is who does what the command asks.

@@ -207,6 +207,7 @@ func (e *Engine) copyPostHistoryFrom(historyDB, commentsDB *pebble.DB, other boo
 			continue
 		}
 		r.PostID, r.CommunityID = newID, communityID
+		r.CreatorID, r.EditorID = model.NormWritePerson(r.CreatorID), model.NormWritePerson(r.EditorID)
 		_ = batch.Set(model.EncodePostHistoryKey(newID, r.Revision), model.EncodeRFC822PostRevision(r), nil)
 	}
 	if err := iter.Close(); err != nil {
@@ -241,6 +242,7 @@ func (e *Engine) copyPostHistoryFrom(historyDB, commentsDB *pebble.DB, other boo
 					continue
 				}
 				r.PostID = newID
+				r.CreatorID, r.EditorID = model.NormWritePerson(r.CreatorID), model.NormWritePerson(r.EditorID)
 				_ = batch.Set(model.EncodeCommentHistoryKey(newID, r.Sequence, r.Revision), model.EncodeRFC822CommentRevision(r), nil)
 			}
 			hIter.Close()

@@ -397,8 +397,12 @@ func TestServerIPC(t *testing.T) {
 	// One whose file mbbsd has written on the board.
 	title2, body2 := "[爆卦] 檔案直入 nest.svc 測試", "這是由 mbbsd 寫入磁碟的文章檔案內容。"
 	write(t, filepath.Join(s.boardDir("gossiping"), file), big5uao.Encode(body2+"\n--\n※ 發信站: 批踢踢實業坊\n"))
+	hungteID := model.PersonOf(888999)
+	piaipID := model.PersonOf(777111)
+	voter1ID := model.PersonOf(999123)
+	voter2ID := model.PersonOf(999124)
 	post := func(kv ...any) []any { return of("gossiping", file, kv...) }
-	s.replies("post_id=2", "CREATE_POST", post("creator_name", "hungte", "creator_id", 888999, "name", title2)...)
+	s.replies("post_id=2", "CREATE_POST", post("creator_name", "hungte", "creator_id", uint64(hungteID), "name", title2)...)
 	p2, err := st.GetPostByCommunityFile("gossiping", file)
 	if err != nil || p2.ID != 2 || p2.Title != title2 {
 		t.Fatalf("GetPostByCommunityFile = %+v, %v", p2, err)
@@ -406,7 +410,7 @@ func TestServerIPC(t *testing.T) {
 
 	comment := "這是純推文，完全不帶 vote 資訊"
 	cid := p2.ID<<16 | 1 // post ID and floor
-	if m := s.call("CREATE_COMMENT", post("creator_name", "piaip", "creator_id", 777111, "bbs_ip", "140.112.1.1", "content", comment)...); m.Int("comment_id") != int64(cid) || m.Int("bbs_floor") != 1 || m.Int("published_at") == 0 || m.Int("bbs_merged") != 0 {
+	if m := s.call("CREATE_COMMENT", post("creator_name", "piaip", "creator_id", uint64(piaipID), "bbs_ip", "140.112.1.1", "content", comment)...); m.Int("comment_id") != int64(cid) || m.Int("bbs_floor") != 1 || m.Int("published_at") == 0 || m.Int("bbs_merged") != 0 {
 		t.Fatalf("CREATE_COMMENT: %s", m)
 	}
 	if c := list[protocol.Comment](s, "comment_id", "BBS_GET_COMMENT_RECORD", "comment_id", cid); len(c) != 1 || c[0].PostID != p2.ID ||
@@ -414,19 +418,19 @@ func TestServerIPC(t *testing.T) {
 		t.Fatalf("BBS_GET_COMMENT_RECORD: %+v", c)
 	}
 	comments, err := st.GetComments(p2.ID, 1, 10)
-	if err != nil || len(comments) != 1 || comments[0].Content != comment || comments[0].Sequence != 1 || comments[0].CreatorID != 777111 {
+	if err != nil || len(comments) != 1 || comments[0].Content != comment || comments[0].Sequence != 1 || comments[0].CreatorID != piaipID {
 		t.Fatalf("GetComments: %+v, %v", comments, err)
 	}
 
 	// Votes, by the file and by the ID.
-	s.replies("bbs_upvotes_change=1 bbs_downvotes_change=0", "CREATE_POST_LIKE", post("creator_name", "voter_user", "creator_id", 999123,
+	s.replies("bbs_upvotes_change=1 bbs_downvotes_change=0", "CREATE_POST_LIKE", post("creator_name", "voter_user", "creator_id", uint64(voter1ID),
 		"score", 1, "bbs_ip", "1.2.3.4", "published_at", 1792778695)...)
-	s.replies("bbs_upvotes_change=0 bbs_downvotes_change=1", "CREATE_POST_LIKE", "post_id", 2, "creator_name", "voter_user2", "creator_id", 999124,
+	s.replies("bbs_upvotes_change=0 bbs_downvotes_change=1", "CREATE_POST_LIKE", "post_id", 2, "creator_name", "voter_user2", "creator_id", uint64(voter2ID),
 		"score", -1, "bbs_ip", "5.6.7.8", "published_at", 1792778696)
 	likes := func() []protocol.PostLike {
 		return list[protocol.PostLike](s, "person_name", "LIST_POST_LIKES", post()...)
 	}
-	if l := likes(); len(l) != 2 || !slices.Contains(l, protocol.PostLike{Person: "voter_user", PersonID: 999123, Score: 1, PublishedAt: 1792778695, IP: "1.2.3.4"}) {
+	if l := likes(); len(l) != 2 || !slices.Contains(l, protocol.PostLike{Person: "voter_user", PersonID: uint64(voter1ID), Score: 1, PublishedAt: 1792778695, IP: "1.2.3.4"}) {
 		t.Fatalf("LIST_POST_LIKES: %+v", l)
 	}
 	s.replies("", "BBS_RESET_POST_SCORE", post()...)
@@ -520,14 +524,14 @@ func TestServerIPC(t *testing.T) {
 	do(noComment, "BBS_RESTORE_COMMENT", "person_name", "sysop")
 	do("", "REMOVE_COMMENT", "person_name", "sysop", "reason", "spam")
 	do("", "BBS_RESTORE_COMMENT", "person_name", "sysop", "reason", "appeal")
-	do("", "DELETE_COMMENT", "person_name", "piaip", "person_id", 777111)
+	do("", "DELETE_COMMENT", "person_name", "piaip", "person_id", uint64(piaipID))
 	do(noComment, "BBS_RESTORE_COMMENT", "person_name", "sysop")
 	do("", "BBS_RESTORE_COMMENT")
 	s.fails(noComment, "REMOVE_COMMENT", "comment_id", 999, "person_name", "sysop", "reason", "spam")
 	s.fails("invalid_body_field", "BBS_RESTORE_COMMENT", "comment_id", "x")
 	// Blank text, as Lemmy's invalid_body_field.
-	s.fails("invalid_body_field", "CREATE_COMMENT", post("creator_name", "piaip", "creator_id", 777111, "content", "\n ")...)
-	do("invalid_body_field", "EDIT_COMMENT", "person_name", "piaip", "person_id", 777111, "content", " \n\n")
+	s.fails("invalid_body_field", "CREATE_COMMENT", post("creator_name", "piaip", "creator_id", uint64(piaipID), "content", "\n ")...)
+	do("invalid_body_field", "EDIT_COMMENT", "person_name", "piaip", "person_id", uint64(piaipID), "content", " \n\n")
 
 	const copyFile = "M.1727800000.A.999"
 	s.replies("id=1 count=1", "BBS_CREATE_CROSSPOST", post("to_community_name", "test", "to_bbs_post_file", copyFile,
@@ -634,9 +638,15 @@ func TestServerIPC(t *testing.T) {
 
 	// Money and modes, as mbbsd sets them (2: FILE_MARKED).
 	const moneyFile = "M.1727800099.A.099"
-	s.call("CREATE_POST", of("gossiping", moneyFile, "creator_name", "hungte", "creator_id", "528280978408", "bbs_money", 123, "name", "money post", "body", "body")...)
-	if p, err := st.GetPostByCommunityFile("gossiping", moneyFile); err != nil || p.Money != 123 || p.CreatorID != model.MakePersonID(1000, 123) {
+	s.call("CREATE_POST", of("gossiping", moneyFile, "creator_name", "hungte", "creator_id", uint64(model.PersonOf(1000)), "bbs_money", 123, "name", "money post", "body", "body")...)
+	if p, err := st.GetPostByCommunityFile("gossiping", moneyFile); err != nil || p.Money != 123 || p.CreatorID != model.PersonOf(1000) {
 		t.Fatalf("CREATE_POST with money: post=%+v err=%v", p, err)
+	}
+	// Old-format creator_id over IPC is never written raw.
+	const oldFile = "M.1727800099.A.09A"
+	s.call("CREATE_POST", of("gossiping", oldFile, "creator_name", "gone", "creator_id", "528280978408", "name", "old fmt", "body", "body")...)
+	if p, err := st.GetPostByCommunityFile("gossiping", oldFile); err != nil || p.CreatorID != 0 {
+		t.Fatalf("CREATE_POST old format: CreatorID=%d err=%v, want 0", p.CreatorID, err)
 	}
 	s.replies("", "BBS_SET_POST_META", of("gossiping", moneyFile, "bbs_modes", 2, "bbs_money", 77)...)
 	if p, err := st.GetPostByCommunityFile("gossiping", moneyFile); err != nil || p.Filemode != 2 || p.Money != 77 {
@@ -2014,12 +2024,13 @@ func TestServerCommunityCommands(t *testing.T) {
 	s.replies("moved=0", "BBS_MOVE_COMMUNITY", "community_name", "Other", "shard", 0) // the only engine
 	s.fails("", "BBS_MOVE_COMMUNITY", "community_name", "Other", "shard", 1)
 
-	s.replies(idOf(oldID), "REMOVE_COMMUNITY", "community_name", "newboard", "person_id", int64(4294968296), "reason", "board closed")
+	modID := model.PersonOf(1000)
+	s.replies(idOf(oldID), "REMOVE_COMMUNITY", "community_name", "newboard", "person_id", uint64(modID), "reason", "board closed")
 	if c, ok := st.Communities().Get(oldID); !ok || !c.Removed || c.Deleted {
 		t.Fatalf("removed community: %+v", c)
 	}
 	if log, err := st.Communities().ModRemoveCommunities(oldID); err != nil || len(log) != 1 ||
-		log[0].ModPersonID != 4294968296 || log[0].Reason != "board closed" {
+		log[0].ModPersonID != modID || log[0].Reason != "board closed" {
 		t.Fatalf("mod_remove_community: %+v, %v", log, err)
 	}
 	s.replies(idOf(0), "REMOVE_COMMUNITY", "community_name", "NewBoard") // removed already

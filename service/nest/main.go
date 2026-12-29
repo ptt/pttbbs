@@ -59,10 +59,7 @@ type bbsPersons struct {
 func (p *bbsPersons) Bind(st storage.Storage, personSock string) (model.UserResolver, func(string) (uint32, bool), error) {
 	if done, err := st.Communities().PersonsConverted(); err != nil {
 		return nil, nil, fmt.Errorf("persons converted: %w", err)
-	} else if done {
-		model.SetPersonForms(nil)
-		p.slots = nil
-	} else if p.slots != nil {
+	} else if !done && p.slots != nil {
 		log.Printf("[nest.svc] records with old persons are read as person IDs (nest.ctl upgrade-persons)")
 	}
 

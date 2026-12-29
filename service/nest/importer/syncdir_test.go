@@ -168,6 +168,84 @@ func TestResolveUID(t *testing.T) {
 	}
 }
 
+func TestImportBoardUnknownAuthorWritesZero(t *testing.T) {
+	home := t.TempDir()
+	bdir := filepath.Join(home, "boards", "T", "Test")
+	if err := os.MkdirAll(bdir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const ctime = 1728000000
+	fixtures := []dirFixture{
+		{
+			filename: "M.1728000000.A.001", owner: "userA", title: "known",
+			modified: ctime, content: "作者: userA (A) 看板: Test\n標題: known\n時間: Mon Oct  7 00:00:00 2024\n\nhello\n--\n推 gone: hi 10/07 00:01\n推 userA: yo 10/07 00:02\n",
+		},
+		{
+			filename: "M.1728000001.A.002", owner: "reborn", title: "reused name",
+			modified: ctime + 1, content: "作者: reborn (R) 看板: Test\n標題: reused name\n時間: Mon Oct  7 00:00:01 2024\n\nhello\n",
+		},
+		{
+			filename: "M.1728000002.A.003", owner: "gone", title: "pruned user",
+			modified: ctime + 2, content: "作者: gone (G) 看板: Test\n標題: pruned user\n時間: Mon Oct  7 00:00:02 2024\n\nhello\n",
+		},
+		{
+			filename: "M.1728000003.A.004", owner: "Anonymous.", title: "anon",
+			modified: ctime + 3, content: "作者: Anonymous. (anon) 看板: Test\n標題: anon\n時間: Mon Oct  7 00:00:03 2024\n\nhello\n",
+		},
+	}
+	var dirBuf []byte
+	for _, f := range fixtures {
+		dirBuf = append(dirBuf, f.record()...)
+		if err := os.WriteFile(filepath.Join(bdir, f.filename), big5uao.Encode(f.content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bdir, ".DIR"), dirBuf, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	eng, err := storage.OpenEngine(storage.Config{
+		Codec:    fhdr.Codec{},
+		DataDir:  filepath.Join(home, "nest.db"),
+		CacheDir: filepath.Join(home, "cache"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	users := fakeUsers{"userA": {1, 1600000000}, "reborn": {2, 1750000000}}
+	if _, err := ImportBoard(eng, ImportBoardOptions{
+		Board: "Test", BBSHome: home, IsBig5: true, Users: users,
+	}); err != nil {
+		t.Fatalf("ImportBoard: %v", err)
+	}
+
+	want := map[string]model.PersonID{
+		"M.1728000000.A.001": model.PersonOf(1),
+		"M.1728000001.A.002": 0,
+		"M.1728000002.A.003": 0,
+		"M.1728000003.A.004": 0,
+	}
+	for file, w := range want {
+		p, err := eng.GetPostByCommunityFile("Test", file)
+		if err != nil {
+			t.Fatalf("GetPost %s: %v", file, err)
+		}
+		if p.CreatorID != w || p.CreatorID.IsOld() {
+			t.Errorf("%s: CreatorID = %d, want %d", file, p.CreatorID, w)
+		}
+	}
+	p1, _ := eng.GetPostByCommunityFile("Test", "M.1728000000.A.001")
+	cs, err := eng.GetComments(p1.ID, 1, 10)
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("GetComments: %v, len=%d", err, len(cs))
+	}
+	if cs[0].CreatorID != 0 || cs[1].CreatorID != model.PersonOf(1) {
+		t.Errorf("comment CreatorIDs = [%d, %d], want [0, %d]", cs[0].CreatorID, cs[1].CreatorID, model.PersonOf(1))
+	}
+}
+
 type dirFixture struct {
 	filename string // as in .DIR
 	owner    string

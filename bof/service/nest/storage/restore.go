@@ -241,14 +241,23 @@ func readBackupPost(src *backupDBs, comments *pebble.Iterator, id uint64, cid in
 	if err := readPostExtras(src.posts, p); err != nil {
 		return nil, err
 	}
+	p.CreatorID = model.NormWritePerson(p.CreatorID)
+	p.ModPersonID = model.NormWritePerson(p.ModPersonID)
 	p.CommunityID, p.Community = cid, ""
 	cs, err := readAllComments(comments, id)
 	if err != nil {
 		return nil, err
 	}
+	for _, c := range cs {
+		c.CreatorID = model.NormWritePerson(c.CreatorID)
+		c.ModPersonID = model.NormWritePerson(c.ModPersonID)
+	}
 	votes, err := readVotes(src.votes, id)
 	if err != nil {
 		return nil, err
+	}
+	for _, v := range votes {
+		v.PersonID = model.NormWritePerson(v.PersonID)
 	}
 	var crossposts []*model.CrosspostRecord
 	prefix := model.EncodeCrosspostPrefix(id)
@@ -258,6 +267,7 @@ func readBackupPost(src *backupDBs, comments *pebble.Iterator, id uint64, cid in
 	}
 	for it.First(); it.Valid(); it.Next() {
 		if rec, err := model.DecodeRFC822Crosspost(it.Value()); err == nil {
+			rec.CreatorID = model.NormWritePerson(rec.CreatorID)
 			crossposts = append(crossposts, rec)
 		}
 	}
@@ -267,6 +277,9 @@ func readBackupPost(src *backupDBs, comments *pebble.Iterator, id uint64, cid in
 	origin, err := readCrosspostOrigin(src.posts, id)
 	if err != nil {
 		return nil, err
+	}
+	if origin != nil {
+		origin.CreatorID = model.NormWritePerson(origin.CreatorID)
 	}
 	return &ImportedPostData{Post: p, Comments: cs, Crossposts: crossposts, Votes: votes, Origin: origin}, nil
 }

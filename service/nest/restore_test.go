@@ -109,3 +109,66 @@ func TestServerLockAndRestoreCommunity(t *testing.T) {
 	}
 	s.call("CREATE_COMMENT", comment("after")...)
 }
+
+type restoreTestForms map[model.PersonID]model.PersonID
+
+func (f restoreTestForms) Norm(p model.PersonID) model.PersonID {
+	if n, ok := f[p]; ok {
+		return n
+	}
+	return p
+}
+func (f restoreTestForms) Old(model.PersonID) model.PersonID { return 0 }
+
+func TestRestoreCommunityNormalizesOldPersons(t *testing.T) {
+	s := start(t, storage.Config{CacheDir: "boards", Codec: svctext.UTF8{}}, daemon.ServerConfig{Codec: svctext.UTF8{}})
+	st := s.st
+	known := model.MakePersonID(3, 1600000000)
+	unknown := model.MakePersonID(4, 1600000001)
+	knownPID := model.PersonOf(42)
+
+	// Write old-format records directly to storage (as a pre-conversion backup has).
+	p1, err := st.CreatePost(&model.Post{Community: "Test", PostFile: "M.1727800101.A.001", Title: "known", CreatorName: "alice", CreatorID: known, Content: "body"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := st.CreatePost(&model.Post{Community: "Test", PostFile: "M.1727800102.A.002", Title: "unknown", CreatorName: "gone", CreatorID: unknown, Content: "body"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.VotePost(p1.ID, "alice", known, model.VoteUp, 1727800105, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.VotePost(p1.ID, "gone", unknown, model.VoteUp, 1727800106, ""); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(t.TempDir(), "bak")
+	if _, err := st.Backup(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	model.SetPersonForms(restoreTestForms{known: knownPID})
+	defer model.SetPersonForms(nil)
+	if m := s.call("BBS_RESTORE_COMMUNITY", "community_name", "Test", "dir", backupDir); m.Int("restored") != 2 || m.Int("purged") != 2 {
+		t.Fatalf("BBS_RESTORE_COMMUNITY: %s", m)
+	}
+
+	model.SetPersonForms(nil)
+	if got, err := st.GetPostMeta(p1.ID); err != nil || got.CreatorID != knownPID {
+		t.Fatalf("restored known post CreatorID = %d, want %d (%v)", got.CreatorID, knownPID, err)
+	}
+	if got, err := st.GetPostMeta(p2.ID); err != nil || got.CreatorID != 0 {
+		t.Fatalf("restored unknown post CreatorID = %d, want 0 (%v)", got.CreatorID, err)
+	}
+	votes, err := st.GetVotes(p1.ID)
+	if err != nil || len(votes) != 2 {
+		t.Fatalf("restored votes = %+v, %v", votes, err)
+	}
+	byName := map[string]model.PersonID{}
+	for _, v := range votes {
+		byName[v.PersonName] = v.PersonID
+	}
+	if byName["alice"] != knownPID || byName["gone"] != 0 {
+		t.Fatalf("restored vote PersonIDs = %v, want alice=%d gone=0", byName, knownPID)
+	}
+}

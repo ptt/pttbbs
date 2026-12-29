@@ -109,7 +109,7 @@ func (s *Server) renderModlog(q *request) (svcmsg.Msg, error) {
 func (s *Server) getModlog(q *request) (out svcmsg.Msg, err error) {
 	mq := storage.ModlogQuery{
 		Kind: q.Text("kind"), OtherPersonName: q.Text("other_person_name"),
-		ModPersonID: uint64(model.ParsePersonID(q.Text("mod_person_id"))),
+		ModPersonID: uint64(model.ParseWritePersonID(q.Text("mod_person_id"))),
 		PostID:      q.Uint("post_id", 64), CommentID: q.Uint("comment_id", 64),
 		BeforeID: q.Int("before_id"), Limit: int(q.Int("limit")),
 	}

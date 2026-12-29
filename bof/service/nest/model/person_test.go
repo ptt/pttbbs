@@ -42,3 +42,46 @@ func TestPersonTag(t *testing.T) {
 		t.Fatalf("account %x", uint64(old))
 	}
 }
+
+type mapForms map[PersonID]PersonID
+
+func (m mapForms) Norm(p PersonID) PersonID {
+	if n, ok := m[p]; ok {
+		return n
+	}
+	return p
+}
+func (m mapForms) Old(PersonID) PersonID { return 0 }
+
+func TestNormWritePerson(t *testing.T) {
+	known := MakePersonID(5, 1600000000)
+	unknown := MakePersonID(6, 1600000000)
+	anon := MakePersonID(5, 0)
+	pid := PersonOf(42)
+
+	SetPersonForms(nil)
+	if got := NormWritePerson(known); got != 0 {
+		t.Fatalf("without forms: known old = %v, want 0", got)
+	}
+	if got := NormWritePerson(pid); got != pid {
+		t.Fatalf("without forms: pid = %v, want %v", got, pid)
+	}
+
+	SetPersonForms(mapForms{known: pid})
+	defer SetPersonForms(nil)
+	if got := NormWritePerson(known); got != pid {
+		t.Fatalf("with forms: known = %v, want %v", got, pid)
+	}
+	if got := NormWritePerson(unknown); got != 0 {
+		t.Fatalf("with forms: unknown = %v, want 0", got)
+	}
+	if got := NormWritePerson(anon); got != 0 {
+		t.Fatalf("with forms: anon(firstlogin=0) = %v, want 0", got)
+	}
+	if got := ParseWritePersonID(known.String()); got != pid {
+		t.Fatalf("ParseWritePersonID(known) = %v, want %v", got, pid)
+	}
+	if got := ParseWritePersonID(unknown.String()); got != 0 {
+		t.Fatalf("ParseWritePersonID(unknown) = %v, want 0", got)
+	}
+}

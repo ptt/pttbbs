@@ -107,6 +107,26 @@ func ParseRawPersonID(s string) PersonID {
 	return PersonID(v)
 }
 
+// NormWritePerson turns an old form into its person ID, or 0 if it cannot
+// be told (or has no firstlogin), so writes never store old forms.
+func NormWritePerson(p PersonID) PersonID {
+	if !p.IsOld() {
+		return p
+	}
+	if p.Firstlogin() == 0 {
+		return 0
+	}
+	if n := NormPerson(p); !n.IsOld() {
+		return n
+	}
+	return 0
+}
+
+// ParseWritePersonID parses a PersonID for writing, never keeping old forms.
+func ParseWritePersonID(s string) PersonID {
+	return NormWritePerson(ParseRawPersonID(s))
+}
+
 // IsOld tells whether p is the old form (a BBS account, user_t).
 func (p PersonID) IsOld() bool { return p != 0 && p&personTag == 0 }
 
