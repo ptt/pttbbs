@@ -74,6 +74,11 @@ const titleRemovedComment = "移除留言"
 // comment mails its text back to keep, like RemovePost.
 func (f *Flows) RemoveComment(a Actor, id int32, floor int, r CommentRemoval) error {
 	r.Reason = oneLine(r.Reason)
+	if r.Removed {
+		if _, err := removalReason(r.Reason); err != nil {
+			return err
+		}
+	}
 	if err := f.BBS.RemoveComment(a, id, floor, r); err != nil {
 		return err
 	}
@@ -85,10 +90,7 @@ func (f *Flows) RemoveComment(a Actor, id int32, floor int, r CommentRemoval) er
 		log.Printf("[bof.svc] post %d for removed comment mail to %s: %v", id, r.Author, err)
 		return nil
 	}
-	body := fmt.Sprintf("您在 %s 看板文章「%s」的留言已被移除。\n", p.OnBoard, p.Title)
-	if r.Reason != "" {
-		body += "原因: " + r.Reason + "\n"
-	}
+	body := fmt.Sprintf("您在 %s 看板文章「%s」的留言已被移除。\n原因: %s\n", p.OnBoard, p.Title, r.Reason)
 	body += "原文供您留存：\n\n" + r.Content + "\n"
 	if err := f.BBS.Notify(r.Author, cut(titleRemovedComment+": "+p.Title, siteapi.SiteLimits.MaxPostTitleLength), body); err != nil {
 		log.Printf("[bof.svc] mail of removed comment %d#%d of %s to %s: %v", id, floor, p.OnBoard, r.Author, err)

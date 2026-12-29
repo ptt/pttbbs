@@ -193,6 +193,15 @@ func (f *Flows) mailBack(p Post, reason string, file []byte) bool {
 	return err == nil
 }
 
+// removalReason is why a moderator removes something, always asked for as in
+// mbbsd and Lemmy v4 (optional in v3).
+func removalReason(s string) (string, error) {
+	if s = oneLine(s); s == "" {
+		return "", &Error{ErrInvalid.Name, "reason is required"}
+	}
+	return s, nil
+}
+
 // Removal is how a moderator removes a post.
 type Removal struct {
 	Reason string
@@ -208,6 +217,9 @@ type Removal struct {
 // RemovePost is for moderators. The author gives back what it earned, and
 // gets the post by mail, as it is not on the board anymore.
 func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error) {
+	if r.Reason, err = removalReason(r.Reason); err != nil {
+		return d, err
+	}
 	p, err := f.BBS.Post(a, id)
 	if err != nil {
 		return d, err
@@ -218,7 +230,7 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 	if err = p.mayGo(); err != nil {
 		return d, err
 	}
-	r.Reason, r.Title = oneLine(r.Reason), noControls(r.Title)
+	r.Title = noControls(r.Title)
 	mail := !r.BadPost && !p.Own && p.Author != ""
 	// As it is before a line of who removed it is added.
 	var file []byte
@@ -233,19 +245,12 @@ func (f *Flows) RemovePost(a Actor, id PostKey, r Removal) (d Deleted, err error
 	}
 
 	// Removed now: what fails from here on is logged.
-	why := ""
-	if r.Reason != "" {
-		why = "原因: " + r.Reason
-	}
 	if p.Earned > 0 && p.Author != "" {
 		how := "移除"
 		if r.BadPost {
 			how = "退回"
 		}
-		note := fmt.Sprintf("%s 看板 文章「%s」被%s，扣除稿酬", p.OnBoard, p.Title, how)
-		if why != "" {
-			note += "。" + why
-		}
+		note := fmt.Sprintf("%s 看板 文章「%s」被%s，扣除稿酬。原因: %s", p.OnBoard, p.Title, how, r.Reason)
 		if err := f.BBS.Pay(p.Author, -p.Earned, -1, true, note); err != nil {
 			log.Printf("[bof.svc] pay of %s for post %s of %s: %v", p.Author, id, p.OnBoard, err)
 		} else {
@@ -296,6 +301,9 @@ const (
 // modlog. Those pinned, marked or gone already are left out. Up to
 // maxMailedPosts are mailed back to their authors, who keep what they earned.
 func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string) (removed, mailed int, err error) {
+	if reason, err = removalReason(reason); err != nil {
+		return 0, 0, err
+	}
 	b, err := f.moderated(a, board)
 	if err != nil {
 		return 0, 0, err
@@ -303,7 +311,6 @@ func (f *Flows) RemovePosts(a Actor, board string, ids []PostKey, reason string)
 	if len(ids) == 0 || len(ids) > maxRemovedPosts {
 		return 0, 0, &Error{ErrInvalid.Name, fmt.Sprintf("1 to %d posts", maxRemovedPosts)}
 	}
-	reason = oneLine(reason)
 	type back struct {
 		Post
 		file []byte

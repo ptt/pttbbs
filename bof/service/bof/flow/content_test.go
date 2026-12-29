@@ -73,10 +73,29 @@ func TestRemoveCommentMail(t *testing.T) {
 	if err := f.RemoveComment(mod, 5, 2, CommentRemoval{Author: "bob", Content: "bad text", Removed: false}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.RemoveComment(mod, 5, 2, CommentRemoval{Author: "mod", Content: "own", Removed: true}); err != nil {
+	if err := f.RemoveComment(mod, 5, 2, CommentRemoval{Author: "mod", Content: "own", Reason: "typo", Removed: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.log) != 0 {
 		t.Fatalf("unexpected log=%v", b.log)
+	}
+}
+
+func TestRemovalNeedsReason(t *testing.T) {
+	b := &contBBS{bbs: &bbs{}}
+	f, mod := &Flows{BBS: b}, Actor{Name: "mod"}
+	for _, reason := range []string{"", " \n"} {
+		_, post := f.RemovePost(mod, PostKey{ID: 5}, Removal{Reason: reason})
+		_, _, posts := f.RemovePosts(mod, "Test", []PostKey{{ID: 5}}, reason)
+		comment := f.RemoveComment(mod, 5, 2, CommentRemoval{Author: "bob", Reason: reason, Removed: true})
+		for _, err := range []error{post, posts, comment} {
+			var e *Error
+			if !errors.As(err, &e) || e.Name != ErrInvalid.Name || e.Message != "reason is required" {
+				t.Errorf("reason %q: %v", reason, err)
+			}
+		}
+	}
+	if b.calls != 0 {
+		t.Error("removed without a reason")
 	}
 }
