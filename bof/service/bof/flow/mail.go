@@ -12,6 +12,9 @@ type messageBBS interface {
 	// SendMail also tells the sessions of the recipient. The sender gets a
 	// copy if copyTitle is not "".
 	SendMail(a Actor, m NewMail, copyTitle string) (Mail, error)
+	// ForwardMail sends a mail just made to where its recipient has mails
+	// forwarded, if anywhere. It may take a while.
+	ForwardMail(a Actor, recipient, file, title string)
 	MarkMailRead(a Actor, file string, read bool) error
 	MarkAllMailsRead(a Actor) error
 	// DeleteMail moves a mail to the trash, or back.
@@ -43,7 +46,11 @@ func (f *Flows) SendMail(a Actor, m NewMail) (Mail, error) {
 	if m.SaveCopy {
 		copyTitle = fmt.Sprintf("(%s) %s", m.Recipient, m.Title)
 	}
-	return f.BBS.SendMail(a, m, copyTitle)
+	sent, err := f.BBS.SendMail(a, m, copyTitle)
+	if err == nil {
+		f.BBS.ForwardMail(a, m.Recipient, sent.File, m.Title)
+	}
+	return sent, err
 }
 
 func (f *Flows) MarkMailRead(a Actor, file string, read bool) error {

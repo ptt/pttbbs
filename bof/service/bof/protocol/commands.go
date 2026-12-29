@@ -31,6 +31,8 @@ const (
 	CmdRemoveComment                = "REMOVE_COMMENT"
 	CmdSetContactEmail              = "SET_CONTACT_EMAIL"
 	CmdCreatePrivateMessage         = "CREATE_PRIVATE_MESSAGE"
+	CmdBBSCheckGroupPrivateMessage  = "BBS_CHECK_GROUP_PRIVATE_MESSAGE"
+	CmdBBSCreateGroupPrivateMessage = "BBS_CREATE_GROUP_PRIVATE_MESSAGE"
 	CmdMarkPrivateMessageAsRead     = "MARK_PRIVATE_MESSAGE_AS_READ"
 	CmdMarkAllPrivateMessagesAsRead = "MARK_ALL_PRIVATE_MESSAGES_AS_READ"
 	CmdDeletePrivateMessage         = "DELETE_PRIVATE_MESSAGE"
@@ -66,3 +68,7 @@ const (
 	CmdBBSAccountUnlocked           = "BBS_ACCOUNT_UNLOCKED"
 	CmdBBSCheckNewName              = "BBS_CHECK_NEW_NAME"
 )
+
+// GroupMailBatch is how many recipients CmdBBSCreateGroupPrivateMessage takes.
+// Send to more in batches, so that each is answered in time.
+const GroupMailBatch = 50

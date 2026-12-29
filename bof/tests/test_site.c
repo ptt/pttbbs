@@ -413,7 +413,9 @@ test_default_rules(void)
         EXPECT_INT(*bof_ability_name((bof_ability_t)a) != '\0', known);
         if (a > BOF_CAN_EDIT_COMMUNITY && known &&
             a != BOF_CAN_ADD_MOD_TO_COMMUNITY && a != BOF_CAN_BBS_ANNOUNCE &&
-            a != BOF_CAN_CREATE_PRIVATE_MESSAGE && a != BOF_CAN_BBS_VOTE_POLL &&
+            a != BOF_CAN_CREATE_PRIVATE_MESSAGE &&
+            a != BOF_CAN_CREATE_GROUP_PRIVATE_MESSAGE &&
+            a != BOF_CAN_BBS_VOTE_POLL &&
             a != BOF_CAN_BBS_SIGN_PETITION) {
             EXPECT_OK(can(&admin, (bof_ability_t)a, &c, NULL, NULL));
             EXPECT(can(&mod, (bof_ability_t)a, &c, NULL, NULL) != BOF_OK);

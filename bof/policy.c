@@ -116,6 +116,7 @@ bof_default_can(const bof_actor_t *actor, bof_ability_t ability,
                          p->bbs_local_user == target->person->bbs_local_user) ?
             BOF_OK : deny(why, BOF_DENIED_ROLE, BOF_ERR_NOT_AN_ADMIN);
     case BOF_CAN_CREATE_PRIVATE_MESSAGE:
+    case BOF_CAN_CREATE_GROUP_PRIVATE_MESSAGE:
         if (target->person && target->person->deleted)
             return deny(why, BOF_DENIED_RECIPIENT, BOF_ERR_BBS_NOT_ALLOWED);
         return bof_person_key(p) && !p->deleted ? BOF_OK :

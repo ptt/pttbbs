@@ -158,6 +158,7 @@ verdicts_on(const bof_actor_t *actor, bof_ability_t ability,
             &now.of : NULL;
     case BOF_CAN_EDIT_PERSON:
     case BOF_CAN_CREATE_PRIVATE_MESSAGE:
+    case BOF_CAN_CREATE_GROUP_PRIVATE_MESSAGE:
         return !target->person ? &now.alone :
             now.to && (uint32_t)target->person->id == now.to ? &now.of : NULL;
     default:

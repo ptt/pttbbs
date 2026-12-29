@@ -15,6 +15,7 @@ list_reports 95cbba38644bd775 not_an_admin/role=161040 ok/none=92400
 get_modlog efbfab00de6f5545 not_an_admin/role=163680 ok/none=89760
 see_ip 2be08a8a62b6a3d5 not_an_admin/role=166320 ok/none=87120
 create_private_message 868d3800d1f06f25 bbs_not_allowed/not_verified=168960 bbs_not_allowed/recipient=512 ok/none=83968
+create_group_private_message 089b0688dea393dd bbs_not_allowed/not_verified=168960 bbs_not_allowed/recipient=376 bbs_not_allowed/unpaid_ticket=22440 ok/none=61664
 approve_registration_application 29fb0d0640756c05 bbs_not_allowed/role=248160 ok/none=5280
 edit_person 0bbcad10fc871535 not_an_admin/role=162768 ok/none=90672
 administer_person d90acaea53588b45 not_an_admin/role=163680 ok/none=89760

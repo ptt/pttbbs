@@ -12,8 +12,6 @@ import (
 	"bof-site/fhdr"
 	"bof-site/policy"
 	"bof-site/read"
-	"pttbbs/bof/bbs"
-	"pttbbs/bof/rules"
 	"bof-site/siteconst"
 	"bof/lib/svcmain"
 	"bof/service/bof/flow"
@@ -21,6 +19,8 @@ import (
 	personclient "bof/service/person/client"
 	"bof/service/poll/client"
 	"bof/siteapi"
+	"pttbbs/bof/bbs"
+	"pttbbs/bof/rules"
 )
 
 // defaultBBSHome is set by the Makefile. libbof has the same built in, so
@@ -57,7 +57,8 @@ func main() {
 		Polls:    &client.Client{SockPath: filepath.Join(app.Home, "run", "poll.svc.sock")},
 		RegForms: personclient.New(personclient.SocketPath(app.Home)),
 
-		PasswordAllowed: policy.PasswordAllowed,
+		PasswordAllowed:    policy.PasswordAllowed,
+		MaxGroupRecipients: siteconst.MAX_MULTILIST,
 	})
 	srv.Verbose = app.Verbose
 	if err := srv.Listen(sock); err != nil {

@@ -25,6 +25,7 @@ const (
 	CanGetModlog                      Ability = "get_modlog"   // of the whole site
 	CanSeeIP                          Ability = "see_ip"
 	CanCreatePrivateMessage           Ability = "create_private_message"
+	CanCreateGroupPrivateMessage      Ability = "create_group_private_message"
 	CanApproveRegistrationApplication Ability = "approve_registration_application"
 	CanEditPerson                     Ability = "edit_person"
 	CanAdministerPerson               Ability = "administer_person"
@@ -50,7 +51,7 @@ var Abilities = []Ability{
 	CanSeeCommunity, CanCreatePost, CanEditPost, CanDeletePost, CanCreateComment,
 	CanCreatePostLike, CanModerateCommunity, CanEditCommunity, CanCreateCommunity,
 	CanRemoveCommunity, CanAddModToCommunity, CanPurgePerson, CanListReports,
-	CanGetModlog, CanSeeIP, CanCreatePrivateMessage,
+	CanGetModlog, CanSeeIP, CanCreatePrivateMessage, CanCreateGroupPrivateMessage,
 	CanApproveRegistrationApplication, CanEditPerson, CanAdministerPerson,
 	CanAddAdmin, CanBBSAnnounce, CanBBSHidePost, CanBBSRenameCommunity,
 	CanBBSRebuildCommunity, CanBBSLinkCommunity, CanBBSVotePoll,

@@ -15,7 +15,8 @@ screens or the protocol. `mbbsd` calls it through
   (`bbs_bad_post` of `REMOVE_POST` only leaves the penalty and the mail to
   mbbsd), and whatever is about money, are not for the web. The one exception
   is a post that goes, which takes back what it earned there too: else it
-  could be earned here and kept by deleting it there. mbbsd may call BoF for
+  could be earned here and kept by deleting it there. Mails to many cost money
+  past the free ones of the day: only mbbsd asks to be charged. mbbsd may call BoF for
   single steps.
 - **No relaying of reads.** Lists, posts and the like are read from where
   they are (SHM, files, nest.svc, poll.svc, ...), without cgo in Go by
@@ -34,7 +35,8 @@ screens or the protocol. `mbbsd` calls it through
 
 It grows a flow at a time, as mbbsd moves onto it. Now: petitions, polls,
 muting, moderators, deleting and removing posts (also many at once), their titles,
-reviewing registration forms, contact emails, new accounts; and from the web
+reviewing registration forms, contact emails, new accounts, mails to many;
+and from the web
 only: posting, comments and votes; settings, passwords and 2FA of accounts,
 their permissions and deletion; boards and what their moderators change;
 pinning, locking and marking posts, reports, mails.

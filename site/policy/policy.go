@@ -451,11 +451,11 @@ func canSignPetition(p *Person, b *Board, f *Facts) Verdict {
 
 const daySeconds = 86400
 
-func canSendMail(p, to *Person, f *Facts) Verdict {
+func canSendMail(p, to *Person, group bool, f *Facts) Verdict {
 	switch {
 	case !p.verified():
 		return deny(siteapi.DeniedNotVerified, ErrNotAllowed)
-	case siteconst.CONFIG_VIOLATELAW_NOMAIL && p.has(siteconst.PERM_VIOLATELAW):
+	case (group || siteconst.CONFIG_VIOLATELAW_NOMAIL) && p.has(siteconst.PERM_VIOLATELAW):
 		return deny(siteapi.DeniedUnpaidTicket, ErrNotAllowed)
 	case (f.get(FactNow)-p.Published)/daySeconds < siteconst.MAIL_MIN_ACCOUNT_DAYS:
 		return deny(siteapi.DeniedTooNew, ErrNotAllowed)
@@ -556,7 +556,9 @@ func Can(p *Person, a siteapi.Ability, t Target, f *Facts) Verdict {
 		return allowIf(p.has(siteconst.PERM_ACCOUNTS|siteconst.PERM_ACCTREG), ErrNotAllowed)
 
 	case siteapi.CanCreatePrivateMessage:
-		return canSendMail(p, t.Person, f)
+		return canSendMail(p, t.Person, false, f)
+	case siteapi.CanCreateGroupPrivateMessage:
+		return canSendMail(p, t.Person, true, f)
 	case siteapi.CanBBSVotePoll:
 		return canVotePoll(p, f)
 	case siteapi.CanBBSSignPetition:

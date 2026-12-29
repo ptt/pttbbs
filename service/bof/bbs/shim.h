@@ -32,7 +32,7 @@ typedef struct shim_facts_t {
     uint32_t to_id, to_perms;   /* 0: none */
 } shim_facts_t;
 
-enum { SHIM_NUM_ABILITIES = 35 };       /* as BOF_NUM_ABILITIES */
+enum { SHIM_NUM_ABILITIES = 36 };       /* as BOF_NUM_ABILITIES */
 /* By bof_ability_t: a bof_error_t, and a bof_denial_t. */
 typedef struct shim_verdicts_t {
     uint8_t err[SHIM_NUM_ABILITIES], why[SHIM_NUM_ABILITIES];
@@ -276,6 +276,39 @@ typedef struct shim_mail_t {
 int shim_send_mail(const char *user, const char *from, const char *recipient,
                    const char *title, const char *copy_title, const char *body,
                    shim_mail_t *out);
+/* A mail to many, a step each. Whether recipient can get one of user: name is
+ * as its owner spells it. */
+int shim_mail_recipient(const char *user, const char *recipient, char *name,
+                        size_t sz);
+typedef struct shim_mail_quota_t {
+    int exempt, free, fee;      /* mails left today, and of each past them */
+    int64_t money;              /* only if n are not free */
+} shim_mail_quota_t;
+int shim_mail_quota(const char *user, int n, shim_mail_quota_t *out);
+int shim_count_mails(const char *user, int n);
+/* raw: body has its header already. With same_file the content is that of a
+ * mail in same_mailbox, and body is not used. */
+int shim_deliver_mail(const char *user, const char *from, const char *recipient,
+                      const char *title, const char *body, int raw,
+                      const char *same_mailbox, const char *same_file,
+                      shim_mail_t *out);
+int shim_copy_mail(const char *user, const char *from, const char *title,
+                   const char *mailbox, const char *file, shim_mail_t *out);
+
+typedef struct shim_forward_t {
+    char address[64];           /* "": mails are not forwarded */
+    char path[256];
+    int temporary;              /* the file at path */
+    char sender[16], recipient[16];
+    int64_t published;          /* the sender */
+    int exempt;                 /* from the limits of activity.svc */
+} shim_forward_t;
+int shim_find_forward(const char *user, const char *recipient, const char *file,
+                      shim_forward_t *out);
+/* Needs no BBS, only services that may be slow: not under the lock of the
+ * others, but one at a time too. */
+void shim_forward(const shim_forward_t *f, const char *from, const char *file,
+                  const char *title);
 enum { SHIM_MAIL_READ, SHIM_MAIL_DELETED, SHIM_MAIL_ALL_READ };
 /* Of the mailbox of user; file is not used for SHIM_MAIL_ALL_READ. */
 int shim_change_mail(const char *user, const char *from, const char *file,

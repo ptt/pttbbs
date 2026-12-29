@@ -14,7 +14,7 @@ edit.c 3 tables of keys, and the notice of angels
 friend.c 4 PERM_HIDE, and accounts that can keep lists
 gem.c 6 the announcement area, which has levels of its own
 lottery.c 1 who may bet: no ability yet
-mail.c 46 the size of a mailbox by role; PERM_READMAIL and PERM_VIOLATELAW of single commands; exemptions of the activity checks
+mail.c 35 the size of a mailbox by role; PERM_READMAIL and PERM_VIOLATELAW of single commands; exemptions of the activity checks
 mbbsd.c 18 the session: load limits, logs, cloaking, and the way to one's mailbox
 menu.c 72 menus of the state of the account; the staff menus without an ability; what opens a menu is not a rule
 more.c 10 tables of keys, and settings of someone who is logged in

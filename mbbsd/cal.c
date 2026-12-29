@@ -739,7 +739,7 @@ give_money_ui(const char *userid)
         } else {
             multi_user_list(&namelist, &recipient,
                             "給予" MONEYNAME " - 設定收款名單",
-                            "收款人名單：", MULTILIST_EXCLUDE_SELF);
+                            "收款人名單：", MULTILIST_EXCLUDE_SELF, NULL);
             if (Vector_length(&namelist) <= 0) {
                 vmsg("交易取消!");
                 Vector_delete(&namelist);

@@ -130,6 +130,33 @@ int bofsvc_remove_posts(const char *user, const char *from,
 int bofsvc_set_contact_email(const char *user, const char *from,
                              const char *email, int accept);
 
+/* A mail to many. Someone who does not get it, and the name of the error;
+ * BOFSVC_ERR_UNAVAILABLE: not known, bof.svc stopped answering. */
+typedef struct bofsvc_bad_recipient_t {
+    char name[BOF_PERSON_NAME_SIZE];
+    char error[32];
+} bofsvc_bad_recipient_t;
+
+typedef struct bofsvc_group_mail_check_t {
+    int free, chargeable, cost; /* mails left today, and those past them */
+    int can_afford;
+    int nbad;
+} bofsvc_group_mail_check_t;
+
+/* bad has room for n. */
+int bofsvc_check_group_mail(const char *user, const char *from,
+                            const char *const *recipients, int n,
+                            bofsvc_group_mail_check_t *out,
+                            bofsvc_bad_recipient_t *bad);
+
+/* Sends and charges in batches: body is a file as the editor wrote it, and
+ * failed has room for n. Returns how many got it; bofsvc_last_error() is why it
+ * stopped early, "" if it did not. */
+int bofsvc_send_group_mail(const char *user, const char *from,
+                           const char *const *recipients, int n,
+                           const char *title, const char *body, size_t len,
+                           bofsvc_bad_recipient_t *failed, int *nfailed);
+
 /* Whether a new account may have value as field (bbs_realname, bbs_career,
  * bbs_address); if not, bofsvc_last_message() says why. */
 int bofsvc_check_profile(const char *from, const char *field,

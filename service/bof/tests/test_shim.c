@@ -81,6 +81,50 @@ __wrap_StatAddUserDailyMail(const char *userid GCC_UNUSED, int count)
     return stat_svc.down ? -1 : (stat_svc.sent += count);
 }
 
+static int64_t money_left;
+
+int
+__wrap_person_svc_money(uint32_t id GCC_UNUSED, int64_t *balance)
+{
+    *balance = money_left;
+    return 0;
+}
+
+static struct {
+    int calls;
+    char subject[256], rcpt[80];
+} mailer;
+
+int
+__wrap_mail_internet(const char *path, const char *title, const char *rcpt,
+                     const char *from GCC_UNUSED)
+{
+    EXPECT(dashs(path) > 0);
+    mailer.calls++;
+    strlcpy(mailer.subject, title, sizeof(mailer.subject));
+    strlcpy(mailer.rcpt, rcpt, sizeof(mailer.rcpt));
+    return 0;
+}
+
+static struct {
+    int calls, deny;
+    time_t mtime;
+} activity;
+
+int
+__wrap_activity_forward(const char *userid GCC_UNUSED, int32_t token GCC_UNUSED,
+                        const char *ip GCC_UNUSED, uint32_t code GCC_UNUSED,
+                        int exempt GCC_UNUSED, int bid GCC_UNUSED,
+                        const char *file GCC_UNUSED, int kind GCC_UNUSED,
+                        const char *address GCC_UNUSED,
+                        const char *via GCC_UNUSED, time_t mtime,
+                        char *msg GCC_UNUSED, size_t sz GCC_UNUSED)
+{
+    activity.calls++;
+    activity.mtime = mtime;
+    return activity.deny;
+}
+
 static char svc_title[BOF_POST_NAME_SIZE];
 
 int
@@ -228,6 +272,131 @@ test_mailbox_svc_title(void)
     EXPECT_STR(svc_title, chinese("", (BOF_POST_NAME_SIZE - 1) / 3));
 }
 
+static void
+put(const char *path, const char *text)
+{
+    FILE *fp = fopen(path, "w");
+    fputs(text, fp);
+    fclose(fp);
+}
+
+static void
+test_mail_recipient(void)
+{
+    char name[16];
+#define ASK(to, allowed) \
+    (judge("alice", NULL, NULL, to, allowed), \
+     shim_mail_recipient("alice", to, name, sizeof(name)))
+
+    EXPECT_ERR(ASK("BOB", 1), "ok");
+    EXPECT_STR(name, "bob");
+    EXPECT_ERR(ASK("bob", 0), "bbs_not_allowed");
+    EXPECT_ERR(ASK("nobody", 1), "couldnt_find_person");
+    put("home/b/bob/" FN_REJECT, "alice\n");
+    EXPECT_ERR(ASK("bob", 1), "bbs_recipient_rejected");
+    put("home/b/bob/" FN_OVERRIDES, "alice\n");
+    EXPECT_ERR(ASK("bob", 1), "ok");
+    unlink("home/b/bob/" FN_REJECT);
+    unlink("home/b/bob/" FN_OVERRIDES);
+
+    // zed has no home, so its list may be made anywhere: many mails.
+    mkdir("home/z", 0755);
+    mkdir("home/z/zed", 0755);
+    put("home/z/zed/.DIR", "");
+    EXPECT_INT(truncate("home/z/zed/.DIR", sizeof(fileheader_t) *
+                        (off_t)MAX_KEEPMAIL * MAILBOX_RECV_FACTOR), 0);
+    EXPECT_ERR(ASK("zed", 1), "ok");
+    EXPECT_INT(truncate("home/z/zed/.DIR", sizeof(fileheader_t) *
+                        ((off_t)MAX_KEEPMAIL * MAILBOX_RECV_FACTOR + 1)), 0);
+    EXPECT_ERR(ASK("zed", 1), "bbs_mailbox_full");
+#undef ASK
+}
+
+static void
+test_group_quota(void)
+{
+    shim_mail_quota_t q;
+
+    memset(&stat_svc, 0, sizeof(stat_svc));
+    stat_svc.sent = 220;
+    money_left = 7;
+    EXPECT_ERR(shim_mail_quota("alice", 5, &q), "ok");
+    EXPECT(q.free == 5 && !q.exempt && q.money == 0);
+    EXPECT_ERR(shim_mail_quota("alice", 6, &q), "ok");
+    EXPECT(q.free == 5 && q.fee == 5 && q.money == 7);
+    EXPECT_ERR(shim_mail_quota("bm", 1000, &q), "ok");
+    EXPECT_INT(q.exempt, 1);
+    stat_svc.sent = 300;
+    EXPECT_ERR(shim_mail_quota("alice", 1, &q), "ok");
+    EXPECT_INT(q.free, 0);
+    EXPECT_ERR(shim_count_mails("alice", 3), "ok");
+    EXPECT_INT(stat_svc.sent, 303);
+}
+
+static void
+test_deliver_mail(void)
+{
+    shim_mail_t first, second, copy;
+    const int bobs = nmails("bob"), hosts = nmails("host");
+    char path[PATHLEN], text[2048] = "";
+    FILE *fp;
+
+    EXPECT_ERR(shim_deliver_mail("alice", "127.0.0.1", "bob", "to many",
+                                 "raw text\n", 1, "", "", &first), "ok");
+    EXPECT_ERR(shim_deliver_mail("alice", "127.0.0.1", "host", "to many", "", 1,
+                                 "bob", first.file, &second), "ok");
+    EXPECT_INT(nmails("bob"), bobs + 1);
+    EXPECT_INT(nmails("host"), hosts + 1);
+    EXPECT_STR(second.owner, "alice");
+    sethomefile(path, "host", second.file);
+    if ((fp = fopen(path, "r"))) {
+        text[fread(text, 1, sizeof(text) - 1, fp)] = '\0';
+        fclose(fp);
+    }
+    EXPECT_STR(text, "raw text\n");
+
+    // Kept as the copy of a mail to one: from oneself.
+    EXPECT_ERR(shim_copy_mail("alice", "127.0.0.1", "to many", "bob",
+                              first.file, &copy), "ok");
+    EXPECT_STR(copy.owner, "alice");
+}
+
+static void
+test_forward(void)
+{
+    static const char fwd[] = "home/b/bob/" FN_FORWARD;
+    shim_mail_t m;
+    shim_forward_t f;
+    char path[PATHLEN];
+
+    EXPECT_ERR(shim_deliver_mail("alice", "127.0.0.1", "bob", "t", "text\n", 1,
+                                 "", "", &m), "ok");
+    EXPECT_ERR(shim_find_forward("alice", "bob", m.file, &f), "ok");
+    EXPECT_STR(f.address, "");
+
+    // Not one of this BBS, which is taken away.
+    put(fwd, "alice." BBSUSER "@" MYHOSTNAME "\n");
+    EXPECT_ERR(shim_find_forward("alice", "bob", m.file, &f), "ok");
+    EXPECT_STR(f.address, "");
+    EXPECT(!dashf(fwd));
+
+    put(fwd, "bob@example.com\n");
+    EXPECT_ERR(shim_find_forward("alice", "BOB", m.file, &f), "ok");
+    EXPECT_STR(f.address, "bob@example.com");
+    shim_forward(&f, "127.0.0.1", m.file, "t");
+    EXPECT_INT(mailer.calls, 1);
+    EXPECT_STR(mailer.rcpt, "bob@example.com");
+    EXPECT(strstr(mailer.subject, " t") != NULL);
+    sethomefile(path, "bob", m.file);
+    EXPECT(activity.mtime == dasht(path));
+    EXPECT_ERR(shim_find_forward("alice", "bob", m.file, &f), "ok");
+    activity.deny = 1;
+    shim_forward(&f, "127.0.0.1", m.file, "t");
+    EXPECT_INT(activity.calls, 2);
+    EXPECT_INT(mailer.calls, 1);
+    unlink(fwd);
+}
+
 // --------------------------------------------------------------------------
 // Posts
 
@@ -368,6 +537,10 @@ main(void)
     RUN(test_mail_quota_exempt);
     RUN(test_mail_quota_failures);
     RUN(test_mailbox_svc_title);
+    RUN(test_mail_recipient);
+    RUN(test_group_quota);
+    RUN(test_deliver_mail);
+    RUN(test_forward);
     RUN(test_removed_title);
     RUN(test_verdicts);
     free(SHM);

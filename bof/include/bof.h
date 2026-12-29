@@ -139,6 +139,9 @@ typedef enum bof_error_t {
     BOF_ERR_BBS_MAIL_QUOTA_EXCEEDED,
     /* bbs_bof_unavailable: bof.svc, which has the rules, did not answer. */
     BOF_ERR_BBS_BOF_UNAVAILABLE,
+    BOF_ERR_BBS_RECIPIENT_REJECTED, /* bbs_recipient_rejected: takes none of
+                                       the sender */
+    BOF_ERR_BBS_MAILBOX_FULL,       /* bbs_mailbox_full: of the recipient */
     BOF_ERR_MAX
 } bof_error_t;
 
@@ -953,6 +956,7 @@ typedef struct bof_post_t bof_post_t;
     X(GET_MODLOG, get_modlog)                   /* of the whole site */ \
     X(SEE_IP, see_ip) \
     X(CREATE_PRIVATE_MESSAGE, create_private_message) /* NULL: to anyone */ \
+    X(CREATE_GROUP_PRIVATE_MESSAGE, create_group_private_message) \
     X(APPROVE_REGISTRATION_APPLICATION, approve_registration_application) \
     X(EDIT_PERSON, edit_person)                 /* as oneself also may */ \
     X(ADMINISTER_PERSON, administer_person)     /* NULL: anyone */ \

@@ -782,12 +782,17 @@ void namecomplete2(const struct Vector *namelist, const char *prompt, char *data
 void namecomplete3(const struct Vector *namelist, const char *prompt, char *data, const char *defval) EXCLUDES_ABORT_BLOCK;
 int ShowVector(struct Vector *self, int row, int column, const char *prompt, int idx);
 void ToggleVector(struct Vector *list, int *recipient, const char *listfile, const char *msg);
-#define MAX_MULTILIST           (1500)
-#define MULTILIST_CHECK_REJECT  (0x01)
 #define MULTILIST_EXCLUDE_SELF  (0x02)
-#define MULTILIST_CHECK_MAILBOX (0x04)  /* Recipients must be able to receive mail */
+/* What else a list is checked for: why uid cannot be in it (or NULL), and all
+ * of it once confirmed; false after taking some off, to confirm it again. */
+typedef struct multi_user_check {
+    const char *(*one)(const char *uid);
+    bool (*all)(struct Vector *namelist, void *ctx);
+    void *ctx;
+} multi_user_check_t;
 void multi_user_list(struct Vector *namelist, int *recipient,
-                     const char *title, const char *msg_prefix, int flags) EXCLUDES_ABORT_BLOCK;
+                     const char *title, const char *msg_prefix, int flags,
+                     const multi_user_check_t *check) EXCLUDES_ABORT_BLOCK;
 
 typedef struct complete_hooks {
     VGET_FCALLBACK peek;      /* called before complete_engine processes key */
@@ -989,6 +994,7 @@ void activity_alert(const char *msg, const char *status) EXCLUDES_ABORT_BLOCK;
 void activity_slow_alert(const char *msg) EXCLUDES_ABORT_BLOCK;
 
 /* stuff */
+char *read_text_file(const char *path, size_t max, size_t *len);
 #define isprint2(ch) (((ch) & 0x80) || isprint((unsigned char)(ch)))
 #define not_alpha(ch) (ch < 'A' || (ch > 'Z' && ch < 'a') || ch > 'z')
 #define not_alnum(ch) (ch < '0' || (ch > '9' && ch < 'A') || (ch > 'Z' && ch < 'a') || ch > 'z')

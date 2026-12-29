@@ -304,12 +304,16 @@ func TestStaff(t *testing.T) {
 }
 
 func TestVerified(t *testing.T) {
-	mail, vote := siteapi.CanCreatePrivateMessage, siteapi.CanBBSVotePoll
+	mail, gmail, vote := siteapi.CanCreatePrivateMessage, siteapi.CanCreateGroupPrivateMessage, siteapi.CanBBSVotePoll
 	board := Target{Board: moderatedBy(other, 0)}
 	rules := []aRule{
 		{"user", mail, who(user), Target{Person: &Person{Perms: basic}}, world{}, ""},
 		{"not verified", mail, who(basic), Target{}, world{}, siteapi.DeniedNotVerified},
 		{"who reads none", mail, who(user), Target{Person: &Person{Perms: post}}, world{}, siteapi.DeniedRecipient},
+		{"group mail user", gmail, who(user), Target{Person: &Person{Perms: basic}}, world{}, ""},
+		{"group mail not verified", gmail, who(basic), Target{}, world{}, siteapi.DeniedNotVerified},
+		{"group mail unpaid ticket", gmail, who(user | unpaid), Target{}, world{}, siteapi.DeniedUnpaidTicket},
+		{"group mail who reads none", gmail, who(user), Target{Person: &Person{Perms: post}}, world{}, siteapi.DeniedRecipient},
 		{"user", vote, who(user), board, world{}, ""},
 		{"not verified", vote, who(basic), board, world{}, siteapi.DeniedNotVerified},
 		{"unpaid ticket", vote, who(user | unpaid), board, world{}, siteapi.DeniedUnpaidTicket},

@@ -30,6 +30,8 @@ type bbs struct {
 	staff    []uint64
 	changes  [2]Staff
 	reason   string
+	mails    fakeMails
+	forwards []string
 	saves    []error // what SavePetitionList gives, in turn
 }
 

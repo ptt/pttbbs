@@ -12,6 +12,7 @@ package flow
 import (
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"bof/service/poll/client"
@@ -80,6 +81,7 @@ type BBS interface {
 	communityBBS
 	reportBBS
 	messageBBS
+	groupMailBBS
 	regformBBS
 	emailBBS
 	adminBBS
@@ -109,7 +111,10 @@ type Flows struct {
 	// PasswordAllowed tells whether username ("": not known yet) may have
 	// this password.
 	PasswordAllowed func(username, plain string) bool
+	// MaxGroupRecipients is how many a mail may go to.
+	MaxGroupRecipients int
 
+	quotaMu sync.Mutex // from asking for a quota to using it
 	petitions
 }
 

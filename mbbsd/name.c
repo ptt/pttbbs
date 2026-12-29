@@ -896,24 +896,13 @@ multilist_problem(const char *uid, int flags)
 {
     if ((flags & MULTILIST_EXCLUDE_SELF) && strcasecmp(uid, cuser.userid) == 0)
         return "自己";
-    if ((flags & MULTILIST_CHECK_REJECT) && is_rejected(uid))
-        return "拒收";
-    if (flags & MULTILIST_CHECK_MAILBOX) {
-        switch (mail_check_recipient(uid)) {
-        case MAILSEND_OK:
-            break;
-        case MAILSEND_ERR_QUOTA:
-            return MSG_MAILBOX_FULL;
-        default:
-            return "無法收信";
-        }
-    }
     return NULL;
 }
 
 void
 multi_user_list(struct Vector *namelist, int *recipient,
-                const char *title, const char *msg_prefix, int flags)
+                const char *title, const char *msg_prefix, int flags,
+                const multi_user_check_t *check)
 {
     char uid[IDLEN + 1];
     char genbuf[PATHLEN];
@@ -947,10 +936,8 @@ multi_user_list(struct Vector *namelist, int *recipient,
                     outs(ERR_UID);
                 else if ((flags & MULTILIST_EXCLUDE_SELF) && strcasecmp(uid, cuser.userid) == 0)
                     outs("不能加入自己喔！");
-                else if ((flags & MULTILIST_CHECK_REJECT) && is_rejected(uid))
-                    outs("對方拒收信件！");
-                else if ((why = multilist_problem(uid, flags)) != NULL)
-                    prints("對方%s！", why);
+                else if (check && (why = check->one(uid)) != NULL)
+                    prints("%s: %s！", uid, why);
                 else if (Vector_search(namelist, uid) < 0) {
                     Vector_add(namelist, uid);
                     (*recipient)++;
@@ -1064,6 +1051,10 @@ multi_user_list(struct Vector *namelist, int *recipient,
             vs_hdr(title);
             outs("\n正在檢查名單... \n");
             doupdate();
+            if (check && !check->all(namelist, check->ctx)) {
+                *recipient = Vector_length(namelist);
+                continue;
+            }
             cRemoved = 0;
             {
                 int col = 0;

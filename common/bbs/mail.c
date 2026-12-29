@@ -27,6 +27,37 @@
 #define NEWUSER_DAILY_FREE_MAILS (50)
 #endif
 
+#ifndef EXTRA_MAIL_COST
+#define EXTRA_MAIL_COST         (5)
+#endif
+
+int
+mail_extra_cost(void)
+{
+    return EXTRA_MAIL_COST;
+}
+
+int
+mail_max_keep(uint32_t perms, uint32_t exmailbox)
+{
+    int keep = MAX_KEEPMAIL;
+
+    if (perms & (PERM_SYSOP | PERM_MAILLIMIT))
+        return 0;
+    if (perms & PERM_GROUP_LEAD) {
+        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 10.0;
+    } else if (perms & (PERM_MANAGER | PERM_PRG | PERM_GROUP_OP)) {
+        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 5.0;
+    } else if (perms & PERM_BM) {
+        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 2.5;
+    } else if (IS_ENABLED(CONFIG_ANGEL) && (perms & PERM_ANGEL)) {
+        keep = MAX_KEEPMAIL * 3.5;
+    } else if (!(perms & PERM_ACCEPTED)) {
+        keep = MAX_KEEPMAIL * 0.5;
+    }
+    return keep + (int)exmailbox;
+}
+
 int
 mail_quota_exempt(const char *userid, uint32_t perms)
 {

@@ -9,6 +9,7 @@ func (b *bbs) SendMail(a Actor, m NewMail, copyTitle string) (Mail, error) {
 	b.note("mail %s %q copy %q", m.Recipient, m.Title, copyTitle)
 	return Mail{ID: 1, Creator: a.Name, Copied: copyTitle != ""}, nil
 }
+func (b *bbs) ForwardMail(_ Actor, to, file, title string) { b.forwards = append(b.forwards, to) }
 func (b *bbs) MarkMailRead(_ Actor, file string, on bool) error {
 	return b.note("read %s %v", file, on)
 }
@@ -61,5 +62,8 @@ func TestMailAndReports(t *testing.T) {
 	}
 	if len(b.log) != 0 {
 		t.Errorf("also did %q", b.log)
+	}
+	if len(b.forwards) != 2 {
+		t.Errorf("forwarded to %q", b.forwards)
 	}
 }

@@ -399,6 +399,87 @@ bofsvc_create_account(const char *from, const bof_bbs_account_t *a, int *person_
     return 0;
 }
 
+// Those of a reply after the n in out, which has room for max; how many then.
+static int
+bad_recipients(const svcmsg_t *reply, bofsvc_bad_recipient_t *out, int n,
+               int max)
+{
+    const char *key, *v;
+    size_t pos = 0;
+
+    while (n < max && (v = svcmsg_next(reply, &pos, &key, NULL))) {
+        if (strcmp(key, "bad_recipient") == 0)
+            strlcpy(out[n].name, v, sizeof(out[n].name));
+        else if (strcmp(key, "bad_reason") == 0)
+            strlcpy(out[n++].error, v, sizeof(out->error));
+    }
+    return n;
+}
+
+int
+bofsvc_check_group_mail(const char *user, const char *from,
+                        const char *const *recipients, int n,
+                        bofsvc_group_mail_check_t *out,
+                        bofsvc_bad_recipient_t *bad)
+{
+    svcmsg_t m = request(user, from), reply;
+
+    for (int i = 0; i < n; i++)
+        svcmsg_add_str(&m, "recipient_name", recipients[i]);
+    if (call("BBS_CHECK_GROUP_PRIVATE_MESSAGE", &m, &reply) < 0)
+        return -1;
+    out->free = svcmsg_get_int(&reply, "bbs_free", 0);
+    out->chargeable = svcmsg_get_int(&reply, "bbs_chargeable", 0);
+    out->cost = svcmsg_get_int(&reply, "bbs_cost", 0);
+    out->can_afford = svcmsg_get_int(&reply, "bbs_can_afford", 0) != 0;
+    out->nbad = bad_recipients(&reply, bad, 0, n);
+    svcmsg_free(&reply);
+    return 0;
+}
+
+// protocol.GroupMailBatch
+#define GROUP_MAIL_BATCH 50
+
+int
+bofsvc_send_group_mail(const char *user, const char *from,
+                       const char *const *recipients, int n,
+                       const char *title, const char *body, size_t len,
+                       bofsvc_bad_recipient_t *failed, int *nfailed)
+{
+    const char *error = "";
+    int sent = 0, next = 0;
+
+    *nfailed = 0;
+    while (next < n && !*error) {
+        const int start = next;
+        svcmsg_t m = request(user, from), reply;
+
+        for (; next < n && next < start + GROUP_MAIL_BATCH; next++)
+            svcmsg_add_str(&m, "recipient_name", recipients[next]);
+        add_text(&m, "bbs_title", title);
+        add_file_text(&m, "content", body, len);
+        svcmsg_add_int(&m, "bbs_raw", 1);
+        svcmsg_add_int(&m, "bbs_charge", 1);
+        if (call("BBS_CREATE_GROUP_PRIVATE_MESSAGE", &m, &reply) < 0) {
+            error = last_error;
+            next = start;
+            break;
+        }
+        sent += svcmsg_get_int(&reply, "sent", 0);
+        *nfailed = bad_recipients(&reply, failed, *nfailed, n);
+        svcmsg_free(&reply);
+    }
+    // Only of the batch without an answer it is not known.
+    for (int i = next; i < n; i++) {
+        bofsvc_bad_recipient_t *f = &failed[(*nfailed)++];
+        strlcpy(f->name, recipients[i], sizeof(f->name));
+        strlcpy(f->error, i < next + GROUP_MAIL_BATCH ||
+                strcmp(error, BOFSVC_ERR_UNAVAILABLE) != 0 ? error :
+                "couldnt_create_private_message", sizeof(f->error));
+    }
+    return sent;
+}
+
 /* ------------------------------------------------------------------------
  * The rules
  * ------------------------------------------------------------------------ */

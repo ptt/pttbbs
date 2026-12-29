@@ -2,6 +2,7 @@
 #include "activity.h"
 #include "content.h"
 #include "ipc.h"
+#include "bof_svc.h"
 
 ////////////////////////////////////////////////////////////////////////
 // Build configuration
@@ -11,11 +12,6 @@
 // 20 (one page) or 5 may be good choices.
 // #define NEWMAIL_CHECK_RANGE (1)
 #define NEWMAIL_CHECK_RANGE (5)
-#endif
-
-// Higher than Pay->Give.
-#ifndef EXTRA_MAIL_COST
-#define EXTRA_MAIL_COST         (5)
 #endif
 
 ////////////////////////////////////////////////////////////////////////
@@ -302,26 +298,7 @@ loadmailusage(void)
 
 static int
 get_max_keepmail(const userec_t *u) {
-    int lvl = u->userlevel;
-    int keep = MAX_KEEPMAIL;  // default: 200
-
-    if (lvl & (PERM_SYSOP | PERM_MAILLIMIT)) {
-        return 0;
-    }
-
-    if (lvl & (PERM_GROUP_LEAD)) {
-        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 10.0;
-    } else if (lvl & (PERM_MANAGER | PERM_PRG | PERM_GROUP_OP)) {
-        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 5.0;
-    } else if (lvl & (PERM_BM)) {
-        keep = MAX_KEEPMAIL * SITE_MAIL_FACTOR * 2.5;
-    } else if (IS_ENABLED(CONFIG_ANGEL) && (lvl & (PERM_ANGEL))) {
-        keep = MAX_KEEPMAIL * 3.5;
-    } else if (!(lvl & (PERM_ACCEPTED))) {
-        // less than normal user
-        keep = MAX_KEEPMAIL * 0.5;  // 100
-    }
-    return keep + u->exmailbox;
+    return mail_max_keep(u->userlevel, u->exmailbox);
 }
 
 void
@@ -743,7 +720,7 @@ mail_precheck_quota(int count, int *quoted, int *quoted_n)
         return 1;
 
     int chargeable = count - free_left;
-    int cost = chargeable * EXTRA_MAIL_COST;
+    int cost = chargeable * mail_extra_cost();
 
     reload_money();
     if (cuser.money < cost) {
@@ -799,7 +776,7 @@ mail_quota_cost(int count, int *chargeable)
     int sent_today = StatGetDailyMail();
     int free_left = (sent_today < free_limit) ? (free_limit - sent_today) : 0;
     *chargeable = (count > free_left) ? (count - free_left) : 0;
-    return *chargeable * EXTRA_MAIL_COST;
+    return *chargeable * mail_extra_cost();
 }
 
 /* Takes cost for count mails, chargeable of them past the day's free quota,
@@ -1169,6 +1146,12 @@ HasSendMailUserPerm(void)
     return user_can_now(BOF_CAN_CREATE_PRIVATE_MESSAGE, 0, NULL);
 }
 
+static bool
+HasSendGroupMailUserPerm(void)
+{
+    return user_can_now(BOF_CAN_CREATE_GROUP_PRIVATE_MESSAGE, 0, NULL);
+}
+
 int
 chkmailbox(void)
 {
@@ -1369,6 +1352,174 @@ m_send(void)
     return DIRCHANGED;
 }
 
+// Why someone gets no group mail, by the name of the error.
+static const char *
+group_mail_problem(const char *error)
+{
+    if (strcmp(error, "couldnt_find_person") == 0)
+        return "無效";
+    if (strcmp(error, "bbs_recipient_rejected") == 0)
+        return "拒收";
+    if (strcmp(error, "bbs_mailbox_full") == 0)
+        return MSG_MAILBOX_FULL;
+    return "無法收信";
+}
+
+// The recipients that bof.svc has something against, to free(); NULL if it
+// cannot tell.
+static bofsvc_bad_recipient_t *
+check_group_mail(const struct Vector *names, bofsvc_group_mail_check_t *c)
+{
+    const int n = Vector_length(names);
+    const char **ids = calloc(n, sizeof(*ids));
+    bofsvc_bad_recipient_t *bad = calloc(n, sizeof(*bad));
+
+    if (!ids || !bad)
+        goto fail;
+    for (int i = 0; i < n; i++)
+        ids[i] = Vector_get(names, i);
+    if (bofsvc_check_group_mail(cuser.userid, fromhost, ids, n, c, bad) < 0)
+        goto fail;
+    free(ids);
+    return bad;
+fail:
+    free(ids);
+    free(bad);
+    return NULL;
+}
+
+static const char *
+group_mail_check_one(const char *uid)
+{
+    bofsvc_group_mail_check_t c;
+    bofsvc_bad_recipient_t bad;
+
+    if (bofsvc_check_group_mail(cuser.userid, fromhost, &uid, 1, &c, &bad) < 0)
+        return "暫時無法檢查";
+    return c.nbad ? group_mail_problem(bad.error) : NULL;
+}
+
+// Takes those who cannot get it off the list, and tells. Returns whether the
+// list was good, with its price in ctx.
+static bool
+group_mail_check_all(struct Vector *names, void *ctx)
+{
+    bofsvc_group_mail_check_t *c = ctx;
+    bofsvc_bad_recipient_t *bad;
+    int col = 0;
+
+    if (!Vector_length(names))
+        return true;
+    if (!(bad = check_group_mail(names, c))) {
+        vmsg(MSG_ACCESS_DOWN);
+        return false;
+    }
+    if (c->nbad)
+        outs("下列 ID 無法加入，已自名單移除；請重新確認名單。\n\n");
+    for (int i = 0; i < c->nbad; i++) {
+        char buf[STRLEN];
+        SNPRINTF(buf, "%s(%s) ", bad[i].name, group_mail_problem(bad[i].error));
+        if (col + (int)strlen(buf) >= t_columns) {
+            outs("\n");
+            col = 0;
+        }
+        outs(buf);
+        col += strlen(buf);
+        Vector_remove(names, bad[i].name);
+    }
+    free(bad);
+    if (c->nbad)
+        pressanykey();
+    return !c->nbad;
+}
+
+static bool
+confirm_group_mail_cost(const bofsvc_group_mail_check_t *c, int count)
+{
+    char ans[4], prompt[128];
+
+    if (!c->cost)
+        return true;
+    if (!c->can_afford) {
+        vmsgf("今日免費額度剩 %d 封，寄 %d 人(超額 %d 封)需 %d Ptt幣，現金不足！",
+              c->free, count, c->chargeable, c->cost);
+        return false;
+    }
+    SNPRINTF(prompt, "今日免費剩 %d 封，寄 %d 人(超額 %d 封)需 %d Ptt幣，確定繼續？[y/N] ",
+             c->free, count, c->chargeable, c->cost);
+    getdata(b_lines - 1, 0, prompt, ans, sizeof(ans), LCECHO);
+    return ans[0] == 'y';
+}
+
+// Lists the failures that are (or are not) in doubt; how many they are.
+static int
+show_group_mail_failures(const bofsvc_bad_recipient_t *failed, int n,
+                         bool in_doubt, const char *what)
+{
+    struct Vector names;
+    char msg[STRLEN];
+    int count;
+
+    Vector_init(&names, IDLEN + 1);
+    for (int i = 0; i < n; i++)
+        if ((strcmp(failed[i].error, BOFSVC_ERR_UNAVAILABLE) == 0) == in_doubt)
+            Vector_add(&names, failed[i].name);
+    if ((count = Vector_length(&names))) {
+        SNPRINTF(msg, "下列 %d 人%s：", count, what);
+        clear();
+        ShowVector(&names, 1, 0, msg, 0);
+        pressanykey();
+    }
+    Vector_delete(&names);
+    return count;
+}
+
+// Sends the file fpath to names, and asks whether to keep a copy.
+static void
+send_group_mail(const struct Vector *names, const char *title, const char *fpath)
+{
+    const int n = Vector_length(names);
+    const char **ids = calloc(n, sizeof(*ids));
+    bofsvc_bad_recipient_t *failed = calloc(n, sizeof(*failed));
+    size_t len = 0;
+    // A request of bof.svc has at most 4 MiB, in UTF-8.
+    char *body = read_text_file(fpath, 2 << 20, &len);
+    int sent = 0, nfailed = 0, doubt = 0;
+    sigset_t old_set;
+
+    if (!ids || !failed || !body) {
+        vmsg("無法讀取信件內容，未寄出。");
+        goto done;
+    }
+    for (int i = 0; i < n; i++)
+        ids[i] = Vector_get(names, i);
+    outmsg("寄送中，請稍候...");
+    refresh();
+    // A kick must not stop it halfway.
+    block_abort_signals(&old_set);
+    sent = bofsvc_send_group_mail(cuser.userid, fromhost, ids, n, title, body,
+                                  len, failed, &nfailed);
+    restore_abort_signals(&old_set);
+    reload_money();
+
+    if (strcmp(bofsvc_last_error(), "bbs_insufficient_money") == 0)
+        vmsg("現金不足，未能全部寄出！");
+    show_group_mail_failures(failed, nfailed, false, "未寄出");
+    doubt = show_group_mail_failures(failed, nfailed, true,
+        "不確定是否寄出 (系統沒有回應)，請勿直接重寄");
+    if (!nfailed)
+        hold_mail(fpath, NULL, title);
+    else if (sent || doubt)
+        hold_mail_prompt(fpath, NULL, title, sent ? "已寄出 (部分失敗)" :
+                         "不確定是否寄出");
+    else
+        vmsg("信件全部未寄出");
+done:
+    free(ids);
+    free(failed);
+    free(body);
+}
+
 /* 群組寄信、回信 : multi_send, (multi_)reply */
 static void
 multi_send(const char *title, const edit_quote_t *quote)
@@ -1379,7 +1530,6 @@ multi_send(const char *title, const edit_quote_t *quote)
     char            genbuf[PATHLEN];
     struct Vector   namelist;
     int             i;
-    const char     *p;
 
     Vector_init(&namelist, IDLEN+1);
     listing = recipient = 0;
@@ -1420,13 +1570,15 @@ multi_send(const char *title, const edit_quote_t *quote)
             pressanykey();
         }
     }
-    multi_user_list(&namelist, &recipient, "群組寄信名單", msg_cc,
-                    MULTILIST_CHECK_REJECT | MULTILIST_CHECK_MAILBOX);
+    bofsvc_group_mail_check_t check = { 0 };
+    const multi_user_check_t by_svc = { group_mail_check_one,
+                                        group_mail_check_all, &check };
+    multi_user_list(&namelist, &recipient, "群組寄信名單", msg_cc, 0, &by_svc);
     move(1, 0);
     clrtobot();
 
     if (recipient) {
-	if (!mail_precheck_quota(Vector_length(&namelist), NULL, NULL)) {
+	if (!confirm_group_mail_cost(&check, Vector_length(&namelist))) {
 	    Vector_delete(&namelist);
 	    vmsg(MSG_CANCEL);
 	    return;
@@ -1485,42 +1637,7 @@ multi_send(const char *title, const edit_quote_t *quote)
 	    return;
 	}
 
-	if (mail_charge_quota(Vector_length(&namelist), "超額群組寄信手續費") < 0) {
-	    unlink(fpath);
-	    Vector_delete(&namelist);
-	    return;
-	}
-
-	sigset_t old_set;
-	block_abort_signals(&old_set);
-
-	struct Vector failed;
-	Vector_init(&failed, IDLEN+1);
-	for (i = 0; i < Vector_length(&namelist); i++) {
-	    p = Vector_get(&namelist, i);
-	    // Checked when the list was confirmed; this only fails if something
-	    // changed while writing.
-	    if (save_mailbox(cuser.userid, p, save_title, NULL, fpath, FILE_MULTI, MAILSEND_FLAG_USER_CONTENT | MAILSEND_FLAG_ALLOW_FORWARD | MAILSEND_FLAG_CHECK_RECV_LIMIT, NULL) != MAILSEND_OK)
-		Vector_add(&failed, p);
-	}
-	// Sent; the failure report below waits on keys, outside the region.
-	restore_abort_signals(&old_set);
-	int nfailed = Vector_length(&failed);
-	if (nfailed) {
-	    // One screen for all of them, not one key press each.
-	    char msg[STRLEN];
-	    snprintf(msg, sizeof(msg), "下列 %d 人無法收信，未寄出：", nfailed);
-	    clear();
-	    ShowVector(&failed, 1, 0, msg, 0);
-	    pressanykey();
-	}
-	Vector_delete(&failed);
-	if (!nfailed)
-	    hold_mail(fpath, NULL, save_title);
-	else if (nfailed < Vector_length(&namelist))
-	    hold_mail_prompt(fpath, NULL, save_title, "已寄出 (部分失敗)");
-	else
-	    vmsg("信件全部未寄出");
+	send_group_mail(&namelist, save_title, fpath);
 	unlink(fpath);
 	Vector_delete(&namelist);
     } else {
@@ -1539,8 +1656,7 @@ mailbox_reply(int ent, fileheader_t * fhdr, const char *direct)
 
     // Use group-reply or single-reply?
     // Group reply needs the same permission as mail_list.
-    if ((fhdr->filemode & FILE_MULTI) &&
-        HasSendMailUserPerm() && !HasUserPerm(PERM_VIOLATELAW)) {
+    if ((fhdr->filemode & FILE_MULTI) && HasSendGroupMailUserPerm()) {
         char ans[3] = "";
         vs_hdr("群組信件");
         do {
@@ -1577,8 +1693,7 @@ mailbox_reply(int ent, fileheader_t * fhdr, const char *direct)
 int
 mail_list(void)
 {
-    if (!HasSendMailUserPerm() ||
-        HasUserPerm(PERM_VIOLATELAW))
+    if (!HasSendGroupMailUserPerm())
         return DONOTHING;
 
     vs_hdr("群組作業");

@@ -517,3 +517,23 @@ int ParseDate(const char *date, int *year, int *month, int *day)
     return ParseDateTime(date, year, month, day, NULL, NULL, NULL);
 }
 
+// The content of a file, malloc'd and NUL terminated (NULL: none, or larger than max).
+char *
+read_text_file(const char *path, size_t max, size_t *len)
+{
+    FILE *fp = fopen(path, "r");
+    char *buf;
+    off_t sz = dashs(path);
+
+    *len = 0;
+    if (!fp)
+	return NULL;
+    if (sz < 0 || (size_t)sz > max || !(buf = malloc(sz + 1))) {
+	fclose(fp);
+	return NULL;
+    }
+    *len = fread(buf, 1, sz, fp);
+    buf[*len] = '\0';
+    fclose(fp);
+    return buf;
+}

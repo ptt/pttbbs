@@ -342,27 +342,6 @@ poll_logconf_print(const poll_logconf_t *logconf) {
     vmsg("詳閱完畢後請按任意鍵繼續");
 }
 
-// The content of a file, malloc'd and NUL terminated (NULL: none).
-static char *
-poll_read_file(const char *path, size_t *len)
-{
-    FILE *fp = fopen(path, "r");
-    char *buf;
-    off_t sz = dashs(path);
-
-    *len = 0;
-    if (!fp)
-	return NULL;
-    if (sz < 0 || sz > 1024 * 1024 || !(buf = malloc(sz + 1))) {
-	fclose(fp);
-	return NULL;
-    }
-    *len = fread(buf, 1, sz, fp);
-    buf[*len] = '\0';
-    fclose(fp);
-    return buf;
-}
-
 // Asks for a poll; bof.svc opens it.
 static int
 poll_svc_open(const char *bname, const boardheader_t *fhp, bool confirmed)
@@ -497,7 +476,7 @@ poll_svc_open(const char *bname, const boardheader_t *fhp, bool confirmed)
 
     for (num = 0; num < noptions; num++)
 	optp[num] = options[num];
-    body = poll_read_file(descpath, &np.body_len);
+    body = read_text_file(descpath, 1024 * 1024, &np.body_len);
     np.board = bname;
     np.title = title;
     np.body = body ? body : "";
