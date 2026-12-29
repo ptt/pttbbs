@@ -10,9 +10,8 @@
 #include "svcmsg.h"
 
 static int call(const char *command, svcmsg_t *req, svcmsg_t *reply) {
-    char error[32];
-    return svcmsg_ask(GET_SVC_SOCKET(friend), command, req, reply, error,
-                      sizeof(error), SVC_READ_TIMEOUT_MS);
+    return svcmsg_ask(GET_SVC_SOCKET(friend), command, req, reply, NULL,
+                      SVC_READ_TIMEOUT_MS);
 }
 
 /* For state-changing, idempotent requests: with no local fallback, a request

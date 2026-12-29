@@ -49,7 +49,7 @@ static int community_locked;
 
 // Why the last command failed, read right after it: the name of the error
 // ("" if nest.svc did not reply) and its message.
-static char svc_error[64], svc_message[256];
+static const char *svc_error = svc_nothing, *svc_message = svc_nothing;
 
 // The text of a field, "" if it is not there.
 static const char *
@@ -70,12 +70,13 @@ ask_for(const char *cmd, svcmsg_t *m, svcmsg_t *reply, int timeout_ms)
     int ret = svcmsg_call(nest_sock, cmd, m, head, sizeof(head), &r,
                           timeout_ms);
 
-    svc_error[0] = svc_message[0] = '\0';
+    svc_keep(&svc_error, "");
+    svc_keep(&svc_message, "");
     if (ret < 0)
         return ret;
     if (strcmp(head, "OK") != 0) {
-        strlcpy(svc_error, text_of(&r, "error"), sizeof(svc_error));
-        strlcpy(svc_message, text_of(&r, "message"), sizeof(svc_message));
+        svc_keep(&svc_error, text_of(&r, "error"));
+        svc_keep(&svc_message, text_of(&r, "message"));
         svcmsg_free(&r);
         if (strcmp(svc_error, "bbs_community_locked") == 0)
             community_locked = 1;

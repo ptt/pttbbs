@@ -12,7 +12,7 @@
 
 #define STASHSVC_TIMEOUT_MS  (3000)
 
-static char last_error[128];
+static const char *last_error = svc_nothing;
 static const char *stash_socket = GET_SVC_SOCKET(stash);
 
 void
@@ -24,15 +24,15 @@ stashsvc_set_socket(const char *path)
 static void
 set_error(const char *error)
 {
-    strlcpy(last_error, error, sizeof(last_error));
+    svc_keep(&last_error, error);
 }
 
 // Does a command; reply (NULL: not wanted) is to free if it returns 0.
 static int
 call(const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
-    int r = svcmsg_ask(stash_socket, command, req, reply, last_error,
-                       sizeof(last_error), STASHSVC_TIMEOUT_MS);
+    int r = svcmsg_ask(stash_socket, command, req, reply, &last_error,
+                       STASHSVC_TIMEOUT_MS);
     if (r < 0 && !last_error[0])
         set_error("bbs_stash_unavailable");
     return r;

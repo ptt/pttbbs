@@ -17,7 +17,7 @@
 
 #define UNAVAILABLE "bbs_person_unavailable"
 
-static char last_error[128];
+static const char *last_error = svc_nothing;
 static int default_timeout_ms = PERSON_TIMEOUT_MS;
 static int timeout_ms = PERSON_TIMEOUT_MS;
 static const char *person_socket = BBSHOME "/run/person.svc.sock";
@@ -43,7 +43,7 @@ person_svc_last_error(void)
 static int
 fail(const char *error)
 {
-    strlcpy(last_error, error, sizeof(last_error));
+    svc_keep(&last_error, error);
     return -1;
 }
 
@@ -66,7 +66,7 @@ call(const char *cmd, svcmsg_t *m, svcmsg_t *reply)
         svcmsg_free(&r);
         return -1;
     }
-    last_error[0] = '\0';
+    svc_keep(&last_error, "");
     if (reply)
         *reply = r;
     else

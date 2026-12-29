@@ -16,7 +16,7 @@
 
 #define UNAVAILABLE "bbs_mailbox_unavailable"
 
-static char last_error[128];  // "<name> [detail]", only read right after the failed call
+static const char *last_error = svc_nothing;  // "<name> [detail]", only read right after the failed call
 static const char *box_socket = BBSHOME "/run/mailbox.svc.sock";
 
 void
@@ -42,8 +42,11 @@ mailbox_last_error_is(const char *code)
 static int
 fail(const char *error, const char *detail)
 {
-    snprintf(last_error, sizeof(last_error), "%s%s%s", error,
+    char buf[SVC_KEPT_SIZE];
+
+    snprintf(buf, sizeof(buf), "%s%s%s", error,
              *detail ? " " : "", detail);
+    svc_keep(&last_error, buf);
     return -1;
 }
 
@@ -67,7 +70,7 @@ ask(const char *cmd, svcmsg_t *m, svcmsg_t *reply, int timeout_ms)
         svcmsg_free(reply);
         return -1;
     }
-    last_error[0] = '\0';
+    svc_keep(&last_error, "");
     return 0;
 }
 

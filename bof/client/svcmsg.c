@@ -243,9 +243,24 @@ svcmsg_call(const char *socket, const char *command, svcmsg_t *req,
     return r;
 }
 
+const char svc_nothing[] = "";
+
+void
+svc_keep(const char **kept, const char *text)
+{
+    char *buf;
+
+    if (*kept == svc_nothing) {
+        if (!*text || !(buf = malloc(SVC_KEPT_SIZE)))
+            return;
+        *kept = buf;
+    }
+    strlcpy((char *)*kept, text, SVC_KEPT_SIZE);
+}
+
 int
 svcmsg_ask(const char *socket, const char *command, svcmsg_t *req,
-           svcmsg_t *reply, char *error, size_t error_sz, int timeout_ms)
+           svcmsg_t *reply, const char **error, int timeout_ms)
 {
     svcmsg_t local;
     char head[16];
@@ -253,13 +268,15 @@ svcmsg_ask(const char *socket, const char *command, svcmsg_t *req,
 
     if (!reply)
         reply = &local;
-    error[0] = '\0';
+    if (error)
+        svc_keep(error, "");
     if (svcmsg_call(socket, command, req, head, sizeof(head), reply,
                     timeout_ms) < 0)
         return -1;
     if (strcmp(head, "OK") != 0) {
         v = svcmsg_get(reply, "error", NULL);
-        strlcpy(error, v && *v ? v : "unknown", error_sz);
+        if (error)
+            svc_keep(error, v && *v ? v : "unknown");
         svcmsg_free(reply);
         return -1;
     }

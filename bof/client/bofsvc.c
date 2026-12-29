@@ -17,7 +17,7 @@
 #define BOFSVC_RULES_TIMEOUT_MS  (1500)
 
 static const char *const bof_socket = GET_SVC_SOCKET(bof);
-static char last_error[64], last_message[256];
+static const char *last_error = svc_nothing, *last_message = svc_nothing;
 
 const char *
 bofsvc_last_error(void)
@@ -79,22 +79,25 @@ static int
 call_within(int timeout_ms, const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
     svcmsg_t local;
-    char head[16];
+    char head[16], message[SVC_KEPT_SIZE];
     const char *v;
 
     if (!reply)
         reply = &local;
-    last_error[0] = last_message[0] = '\0';
+    svc_keep(&last_error, "");
+    svc_keep(&last_message, "");
     if (svcmsg_call(bof_socket, command, req, head, sizeof(head), reply,
                     timeout_ms) < 0) {
-        strlcpy(last_error, BOFSVC_ERR_UNAVAILABLE, sizeof(last_error));
+        svc_keep(&last_error, BOFSVC_ERR_UNAVAILABLE);
         return -1;
     }
     if (strcmp(head, "OK") != 0) {
         v = svcmsg_get(reply, "error", NULL);
-        strlcpy(last_error, v ? v : "unknown", sizeof(last_error));
-        if ((v = svcmsg_get(reply, "message", NULL)))
-            SERVICE_TO_MB(v, last_message, sizeof(last_message));
+        svc_keep(&last_error, v ? v : "unknown");
+        if ((v = svcmsg_get(reply, "message", NULL))) {
+            SERVICE_TO_MB(v, message, sizeof(message));
+            svc_keep(&last_message, message);
+        }
         svcmsg_free(reply);
         return -1;
     }

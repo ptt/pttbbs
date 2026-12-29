@@ -13,7 +13,7 @@
 
 #define POLLSVC_TIMEOUT_MS  (3000)
 
-static char last_error[128];  // only read right after the failed call
+static const char *last_error = svc_nothing;  // only read right after the failed call
 static const char *poll_socket = GET_SVC_SOCKET(poll);
 
 void
@@ -37,7 +37,7 @@ pollsvc_last_error_is(const char *code)
 static int
 unavailable(void)
 {
-    strlcpy(last_error, POLLSVC_ERR_UNAVAILABLE, sizeof(last_error));
+    svc_keep(&last_error, POLLSVC_ERR_UNAVAILABLE);
     return -1;
 }
 
@@ -106,8 +106,8 @@ text_from_service(const char *s, size_t n)
 static int
 call(const char *command, svcmsg_t *req, svcmsg_t *reply)
 {
-    int r = svcmsg_ask(poll_socket, command, req, reply, last_error,
-                       sizeof(last_error), POLLSVC_TIMEOUT_MS);
+    int r = svcmsg_ask(poll_socket, command, req, reply, &last_error,
+                       POLLSVC_TIMEOUT_MS);
     return r < 0 && !last_error[0] ? unavailable() : r;
 }
 
