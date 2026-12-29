@@ -70,7 +70,7 @@ func TestCommunitySettingsExhaustiveParity(t *testing.T) {
 		"bbs_comment_show_ip":        siteconst.PERM_BM,
 		"bbs_aligned_comment":        siteconst.PERM_BM,
 		"bbs_cplog":                  siteconst.PERM_BM,
-		"bbs_restricted_post":        siteconst.PERM_SYSOP,
+		"bbs_restricted_post":        siteconst.PERM_SYSOP | siteconst.PERM_BOARDS,
 		"bbs_no_reply":               permSysGroupOp,
 		"bbs_no_self_del":            permSelfDel,
 		"bbs_bm_mask_content":        permSysGroupOp,

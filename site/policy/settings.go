@@ -11,10 +11,10 @@ import (
 // Required role labels for community settings, for UIs to show who may edit
 // a read-only field.
 const (
-	SettingRoleModerator = "moderator"
-	SettingRoleGroupLead = "group_lead"
-	SettingRolePolice    = "police"
-	SettingRoleSysop     = "sysop"
+	SettingRoleModerator  = "moderator"
+	SettingRoleGroupLead  = "group_lead"
+	SettingRolePolice     = "police"
+	SettingRoleBoardAdmin = "board_admin"
 )
 
 // CommunitySetting defines who may change one board setting.

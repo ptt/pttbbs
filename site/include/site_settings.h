@@ -36,7 +36,7 @@
     X("bbs_comment_show_ip",        BRD_COMMENT_SHOWIP,   MODERATE_COMMUNITY,        0,                        "moderator",       1) \
     X("bbs_aligned_comment",        BRD_ALIGNEDCMT,       MODERATE_COMMUNITY,        0,                        "moderator",       1) \
     X("bbs_cplog",                  BRD_CPLOG,            MODERATE_COMMUNITY,        0,                        "moderator",       1) \
-    X("bbs_restricted_post",        BRD_RESTRICTEDPOST,   ADMINISTER_COMMUNITY,      0,                        "sysop",           1) \
+    X("bbs_restricted_post",        BRD_RESTRICTEDPOST,   ADMINISTER_COMMUNITY,      0,                        "board_admin",     1) \
     X("bbs_no_reply",               BRD_NOREPLY,          MANAGE_COMMUNITY_SETTINGS, 0,                        "group_lead",      1) \
     X("bbs_no_self_del",            BRD_NOSELFDELPOST,    MANAGE_COMMUNITY_SETTINGS, SITE_SELFDEL_FLAGS,       SITE_SELFDEL_ROLE, 1) \
     X("bbs_bm_mask_content",        BRD_BM_MASK_CONTENT,  MANAGE_COMMUNITY_SETTINGS, 0,                        "group_lead",      1) \

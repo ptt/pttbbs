@@ -30,6 +30,6 @@ bbs_remove_petition 21202e7a5af22245 not_an_admin/role=121440 ok/none=132000
 bbs_register_by_email 3cca24968e6de0a5 bbs_not_allowed/role=137280 ok/none=116160
 manage_community_settings 0133b92a6b271ed1 not_an_admin/role=116418 ok/none=137022
 set_community_slow_mode ed4c77ff5af6feb5 not_an_admin/role=115260 ok/none=138180
-administer_community 32b02360d92dd5cd not_an_admin/role=209880 ok/none=43560
+administer_community b9ddf5728877d5d5 not_an_admin/role=187440 ok/none=66000
 bbs_see_hidden_gem 6f08cf3118820bb1 bbs_not_allowed/role=113472 ok/none=139968
 bbs_query_logins e4b3212b188a6675 not_an_admin/role=161040 ok/none=92400

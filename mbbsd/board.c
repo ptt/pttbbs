@@ -742,15 +742,12 @@ bcfg_getter(const bconfig_ctx_t *cx, const BConfigItem *item, char *buf, size_t 
         const bof_bbs_setting_t *s = bcfg_item_setting(item);
         const char *note = NULL;
         if (s && s->role && strcmp(s->role, "moderator") != 0) {
-            if (strcmp(s->role, "sysop") == 0)
-                note = " (限站長)";
+            if (strcmp(s->role, "board_admin") == 0)
+                note = " (限總管)";
+            else if (strcmp(s->role, "group_lead") == 0)
+                note = " (限總管/群組長)";
             else if (strcmp(s->role, "police") == 0)
-                note = " (限警察/群組長/站長)";
-            else if (strcmp(s->role, "group_lead") == 0) {
-                note = (item->setting_key &&
-                        strncmp(item->setting_key, "bbs_post_limit_", 15) == 0) ?
-                    " (限總管/群組長)" : " (限群組長/站長)";
-            }
+                note = " (限總管/群組長/警察)";
         }
         if (note)
             strlcat(buf, note, sz);
