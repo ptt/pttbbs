@@ -77,7 +77,15 @@ type BBS interface {
 	muteBBS
 	moderatorsBBS
 	postBBS
+	communityBBS
+	reportBBS
+	messageBBS
 	regformBBS
+	emailBBS
+	adminBBS
+	accountBBS
+	settingsBBS
+	contentBBS
 }
 
 // Polls is poll.svc, for polls and petitions.
@@ -97,6 +105,9 @@ type Flows struct {
 	BBS      BBS
 	Polls    Polls
 	RegForms RegForms
+	// PasswordAllowed tells whether username ("": not known yet) may have
+	// this password.
+	PasswordAllowed func(username, plain string) bool
 
 	petitions
 }

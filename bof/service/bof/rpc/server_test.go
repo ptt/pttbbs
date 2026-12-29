@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"bof/service/bof/flow"
 	"bof/lib/svcmsg"
+	"bof/lib/svcrpc"
+	"bof/service/bof/flow"
 )
 
 func start(t testing.TB) (sock string, s *Server) {
@@ -89,20 +90,20 @@ func TestRequests(t *testing.T) {
 		msg("TEST", "user", "a", "do", "text"):                 msg("ERR", "error", "unknown"),
 		msg("TEST", "user", "a", "do", "panic") + msg("PING"):  msg("ERR", "error", "unknown") + ok,
 		msg("TEST") + msg("PING"):                              invalid + ok, // by nobody
-		msg("NOPE", "user", "a") + msg("PING"):                 invalid + ok,
+		msg("NOPE", "user", "a") + msg("PING"):                 "ERR 25\nerror 15\nunknown_command\n" + ok,
 		"TEST 3\nabcPING 0\n":                                  invalid + ok,
 		"TEST x\nPING 0\n":                                     invalid,
 		"TEST 99999999\nPING 0\n":                              invalid,
 		msg("CLOSE_POLL", "user", "a", "poll_id", "x"):         msg("ERR", "error", "invalid_body_field", "message", "poll_id"),
 		msg("CLOSE_POLL", "user", "a"):                         msg("ERR", "error", "invalid_body_field", "message", "poll_id"),
-		msg("SIGN_PETITION", "user", "a", "post_id", "5"):      msg("ERR", "error", "invalid_body_field", "message", "support"),
-		msg("CREATE_POLL", "user", "a", "private", "yes"):      msg("ERR", "error", "invalid_body_field", "message", "private"),
+		msg("BBS_SIGN_PETITION", "user", "a", "post_id", "5"):  msg("ERR", "error", "invalid_body_field", "message", "support"),
+		msg("BBS_CREATE_POLL", "user", "a", "private", "yes"):  msg("ERR", "error", "invalid_body_field", "message", "private"),
 	} {
 		if out := ask(t, sock, req); out != want {
 			t.Errorf("%q: %q, want %q", req, out, want)
 		}
 	}
-	if s, err := Ask(sock, "STATUS"); err != nil || !strings.Contains(s, "TEST ") {
+	if s, err := svcrpc.Status(sock); err != nil || !strings.Contains(s, "TEST ") {
 		t.Errorf("%q %v", s, err)
 	}
 }

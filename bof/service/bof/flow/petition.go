@@ -165,8 +165,8 @@ func (f *Flows) CreatePetition(a Actor, req NewPetition) (CreatedPetition, error
 	if !b.Petition {
 		return none, &Error{Name: "bbs_not_allowed", Message: "not a board of petitions"}
 	}
-	if why, err := f.BBS.CheckPetitionPerm(a, b.Name); err != nil {
-		return none, &Error{Name: AsError(err).Name, Message: why}
+	if err := f.CheckPetition(a, b.Name); err != nil {
+		return none, err
 	}
 	if err := errors.Join(needText("description", req.Description, maxDescription),
 		fits("topic", req.Topic, maxTopic), fits("board_title", req.BoardTitle, maxBoardTitle),
@@ -224,6 +224,15 @@ func (f *Flows) CreatePetition(a Actor, req NewPetition) (CreatedPetition, error
 	return CreatedPetition{PostID: postID, PollID: id, File: file}, nil
 }
 
+// CheckPetition gives why a may not open and sign petitions of a board.
+func (f *Flows) CheckPetition(a Actor, board string) error {
+	why, err := f.BBS.CheckPetitionPerm(a, board)
+	if err != nil {
+		return &Error{Name: AsError(err).Name, Message: why}
+	}
+	return nil
+}
+
 func (f *Flows) SignPetition(a Actor, postID int32, support bool, reason string) (listed bool, err error) {
 	me, err := f.BBS.Person(a.Name)
 	if err != nil {
@@ -243,8 +252,8 @@ func (f *Flows) SignPetition(a Actor, postID int32, support bool, reason string)
 	if d.Status != "open" || d.CloseAt <= now() {
 		return false, &Error{Name: "poll_closed"}
 	}
-	if why, err := f.BBS.CheckPetitionPerm(a, d.Board); err != nil {
-		return false, &Error{Name: AsError(err).Name, Message: why}
+	if err := f.CheckPetition(a, d.Board); err != nil {
+		return false, err
 	}
 	opt := d.Options[1].ID
 	if support {

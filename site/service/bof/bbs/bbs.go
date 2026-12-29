@@ -36,6 +36,10 @@ func check(rc C.int) error {
 
 // call holds the lock while f runs, with ss as C strings.
 func call(f func(c []*C.char) C.int, ss ...string) error {
+	return callWith(&mu, f, ss...)
+}
+
+func callWith(mu *sync.Mutex, f func(c []*C.char) C.int, ss ...string) error {
 	c := make([]*C.char, len(ss))
 	for i, s := range ss {
 		c[i] = C.CString(s)

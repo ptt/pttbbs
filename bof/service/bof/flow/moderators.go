@@ -18,18 +18,14 @@ type moderatorsBBS interface {
 	// GrantModerator gives a person the permission that moderators of the
 	// board need, and tells their sessions; false if they had it.
 	GrantModerator(a Actor, board, person string) (bool, error)
-	ModlogChanges(a Actor, board, action, reason string, c []Change) error
+	// ModlogModerators records what changed.
+	ModlogModerators(a Actor, was, is Staff, reason string) error
 }
 
 type Staff struct {
 	Board      string
 	Moderators []string // but for those whose accounts are gone
 	Notes      string   // shown with them
-}
-
-// Change is a field of a record of the modlog: what it was, and is.
-type Change struct {
-	Label, From, To string
 }
 
 const (
@@ -73,17 +69,8 @@ func (f *Flows) SetModerators(a Actor, board string, names []string, notes *stri
 	}
 
 	// Set now: what fails from here on is logged.
-	var changes []Change
-	for _, c := range []Change{
-		{"板主", strings.Join(was.Moderators, "/"), strings.Join(is.Moderators, "/")},
-		{"彩蛋", was.Notes, is.Notes},
-	} {
-		if c.From != c.To {
-			changes = append(changes, c)
-		}
-	}
-	if len(changes) > 0 {
-		if err := f.BBS.ModlogChanges(a, is.Board, "修改板主名單", oneLine(reason), changes); err != nil {
+	if !slices.Equal(was.Moderators, is.Moderators) || was.Notes != is.Notes {
+		if err := f.BBS.ModlogModerators(a, was, is, oneLine(reason)); err != nil {
 			log.Printf("[bof.svc] modlog of %s: moderators %v by %s: %v", is.Board, is.Moderators, a.Name, err)
 		}
 	}

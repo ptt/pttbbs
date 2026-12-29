@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 
 	"bof/service/bof/flow"
-	"bof-site/big5uao"
+	"bof/siteapi"
 )
 
 func (BBS) CanReviewRegForm(a flow.Actor) error {
@@ -29,7 +29,7 @@ func (BBS) ReadRegFile(name string) string {
 	if err != nil {
 		return ""
 	}
-	return big5uao.DecodeSGR66(raw)
+	return siteapi.Legacy.Show(raw)
 }
 
 func (BBS) LogRegReview(line string) error {

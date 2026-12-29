@@ -4,22 +4,23 @@
 package rpc
 
 import (
-	"bof/service/bof/flow"
 	"bof/lib/svcmsg"
+	"bof/service/bof/flow"
+	"bof/service/bof/protocol"
 )
 
 func init() {
 	register(map[string]command{
 		// mode is for log/validate_reg.log, none: not logged. notified: 0 if
 		// the person could not be mailed.
-		"REVIEW_REGFORM": func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+		protocol.CmdApproveRegistrationApplication: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
 			appID := uint32(r.ID("app_id", 32))
 			approve := r.Bool("approve")
 			if _, ok := r.Get("approve"); !ok {
-				r.bad("approve")
+				r.Bad("approve")
 			}
-			if r.err != nil {
-				return nil, r.err
+			if r.Err() != nil {
+				return nil, r.Err()
 			}
 			v, notified, err := f.ReviewRegForm(r.Actor, appID, approve, r.Text("deny_reason"), r.Text("mode"))
 			if err != nil {

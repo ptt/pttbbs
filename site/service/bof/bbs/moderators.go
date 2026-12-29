@@ -9,7 +9,11 @@ package bbs
 */
 import "C"
 
-import "bof/service/bof/flow"
+import (
+	"strings"
+
+	"bof/service/bof/flow"
+)
 
 func (BBS) Staff(a flow.Actor, board string) (flow.Staff, error) {
 	var s C.shim_staff_t
@@ -39,13 +43,9 @@ func (BBS) GrantModerator(a flow.Actor, board, person string) (bool, error) {
 	return granted != 0, err
 }
 
-func (BBS) ModlogChanges(a flow.Actor, board, action, reason string, changes []flow.Change) error {
-	ss := []string{a.Name, a.From, board, action, reason}
-	for _, c := range changes {
-		ss = append(ss, c.Label, c.From, c.To)
-	}
-	ss = append(ss, "") // never empty after the first five
+func (BBS) ModlogModerators(a flow.Actor, was, is flow.Staff, reason string) error {
 	return call(func(c []*C.char) C.int {
-		return C.shim_modlog_changes(c[0], c[1], c[2], c[3], c[4], &c[5], C.int(len(changes)))
-	}, ss...)
+		return C.shim_modlog_moderators(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7])
+	}, a.Name, a.From, is.Board, strings.Join(was.Moderators, "/"), strings.Join(is.Moderators, "/"),
+		was.Notes, is.Notes, reason)
 }

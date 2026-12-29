@@ -30,14 +30,13 @@ shim_staff(const char *user, const char *board, shim_staff_t *out)
     memset(out, 0, sizeof(*out));
     if ((err = enter_admin(&x, user, "", board)) != BOF_OK)
         return err;
-    const boardheader_t *bh = getbcache(x.board.bbs_board_id);
-    strlcpy(out->board, bh->brdname, sizeof(out->board));
-    // From the cache: boardheader_t has no room for the whole in UTF-8.
-    storage_to_mb(bh->moderator_notes, out->notes, sizeof(out->notes));
-    for (int i = 0; i < MAX_BMs; i++) {
+    strlcpy(out->board, x.board.name, sizeof(out->board));
+    strlcpy(out->notes, x.board.bbs_moderator_notes, sizeof(out->notes));
+    for (int i = 0; i < x.board.nmoderators; i++) {
         char *name = out->moderators[out->nmoderators];
-        if (user_name(&bh->moderators[i], name, sizeof(out->moderators[0])) == 0 &&
-            name[0])
+        if (x.board.moderators[i] &&
+            person_userid(x.board.moderators[i], name,
+                          sizeof(out->moderators[0])) == 0 && name[0])
             out->nmoderators++;
     }
     return BOF_OK;
@@ -48,28 +47,31 @@ shim_set_staff(const char *user, const char *from, const char *board,
                const uint64_t *persons, int npersons, const char *notes)
 {
     shim_ctx_t x;
-    boardheader_t bh;
-    int err, bid;
+    bof_community_t c;
+    int err;
 
     if ((err = enter_admin(&x, user, from, board)) != BOF_OK)
         return err;
-    bid = x.board.bbs_board_id;
-    if (npersons > MAX_BMs || get_boardheader(&bh, bid) <= 0)
+    if (npersons > (int)ARRAY_SIZE(c.moderators))
         return BOF_ERR_INVALID_BODY_FIELD;
-    memset(bh.moderators, 0, sizeof(bh.moderators));
+    memset(&c, 0, sizeof(c));
     for (int i = 0; i < npersons; i++)
-        user_set_person(&bh.moderators[i], (uint32_t)persons[i]);
-    bof_edit_community_t req = { .bbs_board_id = bid, .bbs_header = &bh,
-                                 .bbs_moderator_notes = notes };
+        c.moderators[c.nmoderators++] = (uint32_t)persons[i];
+    strlcpy(c.bbs_moderator_notes, notes, sizeof(c.bbs_moderator_notes));
+    utf8_safe_trim(c.bbs_moderator_notes);
+    bof_edit_community_t req = {
+        .bbs_board_id = x.board.bbs_board_id, .community = &c,
+        .set = BOF_COMMUNITY_MODERATORS | BOF_COMMUNITY_MODERATOR_NOTES,
+    };
     return bof_edit_community(&x.actor, &req);
 }
 
 // The permission that moderators of the board need, by what kind it is.
 static uint32_t
-moderator_perm(const boardheader_t *bh, const char **name)
+moderator_perm(const bof_community_t *c, const char **name)
 {
-    uint32_t perm = !(bh->brdattr & BRD_GROUPBOARD) ? PERM_BM :
-        bh->gid == 1 ? PERM_GROUP_LEAD : PERM_GROUP_OP;
+    uint32_t perm = !(c->bbs_attr & BRD_GROUPBOARD) ? PERM_BM :
+        c->bbs_group_id == 1 ? PERM_GROUP_LEAD : PERM_GROUP_OP;
 
     *name = "管理";
     for (int i = 0; i < NUMPERMS; i++)
@@ -83,11 +85,10 @@ static void
 report_grant(const char *user, const char *from, const char *board,
              const char *person, const char *perm)
 {
-    char title[128], body[512], file[FNLEN + 1];
-    time4_t now = time(NULL);
+    char title[128], body[512], file[BOF_POST_FILE_MAX];
     shim_ctx_t x;
 
-    file_appendf(FN_USIES, "%s AutoPerm %-12s %s (%s) for %s\n", Cdate4(&now),
+    file_appendf(FN_USIES, "%s AutoPerm %-12s %s (%s) for %s\n", Cdate(time(NULL)),
                  user, board, perm, person);
     log_user_security(person, "[AutoPerm] Enabled %s on board %s\n", perm, board);
     if (shim_enter_any(&x, user, from, BN_SECURITY) != BOF_OK)
@@ -98,7 +99,7 @@ report_grant(const char *user, const char *from, const char *board,
              ANSI_COLOR(1;33) "%s" ANSI_RESET " 的權限\n\n"
              "   " ANSI_COLOR(1;37) "修改權限理由是：使用者名列看板 %s 管理名單，"
              "由系統自動判定補上靜態權限" ANSI_RESET "\n", person, perm, board);
-    // The owner is as long as fileheader_t takes in UTF-8.
+    // Without brackets, which a list in UTF-8 has no room for.
     shim_system_post(&x, "系統安全", 0, title, body, file, sizeof(file));
 }
 
@@ -108,34 +109,34 @@ shim_grant_moderator(const char *user, const char *from, const char *board,
 {
     const char *name;
     shim_ctx_t x;
-    userec_t u;
+    bof_bbs_account_t u;
     int err, uid;
 
     *granted = 0;
     if ((err = enter_admin(&x, user, from, board)) != BOF_OK)
         return err;
-    if ((uid = passwd_load_user(person, &u)) <= 0)
+    if ((uid = bof_site_find_account(person, &u)) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    uint32_t perm = moderator_perm(getbcache(x.board.bbs_board_id), &name);
-    if (u.userlevel & perm)
+    uint32_t perm = moderator_perm(&x.board, &name);
+    if (u.bbs_perms & perm)
         return BOF_OK;
     // By the BBS: who runs a group may not set permissions otherwise.
     bof_bbs_set_perms_t req = {
-        .person.bbs_local_user = bof_bbs_local_user(uid, u.firstlogin),
+        .person.bbs_local_user = bof_bbs_local_user(uid, (uint32_t)u.published_at),
         .set = perm, .reason = x.board.name,
     };
     if ((err = bof_bbs_set_perms(NULL, &req, NULL)) != BOF_OK)
         return err;
     *granted = 1;
-    ipc_alert_send(u.userid, ALERT_PWD_PERM, 0);
-    report_grant(x.person.name, from, x.board.name, u.userid, name);
+    site_notify_person(u.name, SITE_NOTICE_ACCOUNT_CHANGED);
+    report_grant(x.person.name, from, x.board.name, u.name, name);
     return BOF_OK;
 }
 
 int
-shim_modlog_changes(const char *user, const char *from, const char *board,
-                    const char *action, const char *reason, char **changes,
-                    int n)
+shim_modlog_moderators(const char *user, const char *from, const char *board,
+                       const char *was, const char *is, const char *notes_was,
+                       const char *notes, const char *reason)
 {
     shim_ctx_t x;
     bof_modlog_t m;
@@ -143,11 +144,15 @@ shim_modlog_changes(const char *user, const char *from, const char *board,
 
     if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
         return err;
-    bof_modlog_init(&m, "%s", action);
+    bool persons = strcmp(was, is) != 0, noted = strcmp(notes_was, notes) != 0;
     // One change may fit on the first line.
-    for (int i = 0; i < n; i++, changes += 3)
-        (n == 1 ? bof_modlog_set_change : bof_modlog_add_change)(
-            &m, changes[0], changes[1], changes[2]);
+    void (*change)(bof_modlog_t *, const char *, const char *, const char *) =
+        persons && noted ? bof_modlog_add_change : bof_modlog_set_change;
+    bof_modlog_init(&m, BOF_MODLOG_EDIT_MODERATORS);
+    if (persons)
+        change(&m, bof_str_moderators, was, is);
+    if (noted)
+        change(&m, bof_str_moderator_notes, notes_was, notes);
     return bof_modlog_write(x.board.name, &x.actor, reason, 0, &m) == 0 ?
         BOF_OK : BOF_ERR_UNKNOWN;
 }

@@ -35,8 +35,15 @@ func (BBS) SetNpolls(board string, n int) error {
 	return call(func(c []*C.char) C.int { return C.shim_set_npolls(c[0], C.int(n)) }, board)
 }
 
-func (BBS) Modlog(a flow.Actor, board string, r flow.ModRecord) error {
+var pollActions = map[flow.PollAction]C.shim_poll_action_t{
+	flow.PollCreated:  C.SHIM_POLL_CREATE,
+	flow.PollClosed:   C.SHIM_POLL_CLOSE,
+	flow.PollRemoved:  C.SHIM_POLL_REMOVE,
+	flow.PollsRemoved: C.SHIM_POLL_REMOVE_ALL,
+}
+
+func (BBS) ModlogPoll(a flow.Actor, board string, r flow.PollRecord) error {
 	return call(func(c []*C.char) C.int {
-		return C.shim_modlog(c[0], c[1], c[2], c[3], c[4], c[5], cbool(r.Inline), c[6])
-	}, a.Name, a.From, board, r.Action, r.Label, r.Value, r.Reason)
+		return C.shim_modlog_poll(c[0], c[1], c[2], pollActions[r.Action], c[3], C.int(r.Count), c[4])
+	}, a.Name, a.From, board, r.Title, r.Reason)
 }

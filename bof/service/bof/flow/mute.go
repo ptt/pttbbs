@@ -12,8 +12,9 @@ import (
 type muteBBS interface {
 	// MutedUntil is when a person may write in a board again, 0 if now.
 	MutedUntil(person, board string) (int64, error)
-	// SetMuted mutes a person until then (0: no more), with the modlog.
-	SetMuted(a Actor, board, person string, until int64, reason string, r ModRecord) error
+	// SetMuted mutes a person until then (0: no more), with the modlog: for
+	// how many days, or how many were left.
+	SetMuted(a Actor, board, person string, until int64, days int, reason string) error
 	// NoteMuted adds a line to what the person was muted for, everywhere.
 	NoteMuted(person, line string) error
 	// Notify sends a mail of the system.
@@ -23,10 +24,6 @@ type muteBBS interface {
 const (
 	maxMuteDays   = 100 * 365
 	maxMuteReason = 40
-	// The actions in the modlog. The history of a board is made from them,
-	// and nest.svc imports them.
-	actionMute   = "暫停發言"
-	actionUnmute = "開放發言"
 )
 
 // Muted is what came of muting or unmuting. Notified is false if the person
@@ -75,9 +72,7 @@ func (f *Flows) Mute(a Actor, board, person string, days int, reason string) (Mu
 	}
 	start := now()
 	m := Muted{Until: start + int64(days)*86400}
-	err = f.BBS.SetMuted(a, b.Name, p.Name, m.Until, reason,
-		ModRecord{Action: fmt.Sprintf("%s: %s %d天", actionMute, p.Name, days)})
-	if err != nil {
+	if err = f.BBS.SetMuted(a, b.Name, p.Name, m.Until, days, reason); err != nil {
 		return Muted{}, err
 	}
 	m.Notified = f.tellMuted(p.Name,
@@ -102,9 +97,7 @@ func (f *Flows) Unmute(a Actor, board, person, reason string) (Muted, error) {
 	}
 	at := now()
 	left := daysLeft(was, at)
-	err = f.BBS.SetMuted(a, b.Name, p.Name, 0, reason,
-		ModRecord{Action: fmt.Sprintf("%s: %s 原剩%d天", actionUnmute, p.Name, left)})
-	if err != nil {
+	if err = f.BBS.SetMuted(a, b.Name, p.Name, 0, left, reason); err != nil {
 		return Muted{}, err
 	}
 	return Muted{Notified: f.tellMuted(p.Name,
