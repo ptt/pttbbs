@@ -19,6 +19,13 @@ type Limits struct {
 // is valid, so that a program that forgets does not go unnoticed.
 var SiteLimits Limits
 
+// DefaultLimits are standalone BoF limits when no BBS site overrides them.
+var DefaultLimits = Limits{
+	ActorNameMaxLength:         32,
+	MaxPostTitleLength:         200,
+	BBSCommunityTitleMaxLength: 80,
+}
+
 // OnlineSession is a session of a person who is logged in.
 type OnlineSession struct {
 	SID    int

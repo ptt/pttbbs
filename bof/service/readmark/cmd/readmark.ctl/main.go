@@ -4,9 +4,12 @@
 package main
 
 import (
-	"bof-site/siteconst"
+	"bof/service/readmark/ctl"
 	"bof/siteapi"
 )
 
-// As main does.
-func init() { siteapi.SiteLimits = siteconst.Limits() }
+var defaultBBSHome = "/home/bbs"
+
+func main() {
+	ctl.Main(defaultBBSHome, siteapi.DefaultLimits)
+}

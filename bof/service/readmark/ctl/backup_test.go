@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-package main
+package ctl
 
 import (
 	"path/filepath"
@@ -10,9 +10,11 @@ import (
 
 	"bof/service/readmark/marks"
 	"bof/service/readmark/store"
+	"bof/siteapi"
 )
 
 func TestExtractBackup(t *testing.T) {
+	siteapi.SiteLimits = siteapi.DefaultLimits
 	dir := t.TempDir()
 	s, err := store.Open(filepath.Join(dir, "db"))
 	if err != nil {
