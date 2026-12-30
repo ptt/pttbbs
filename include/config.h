@@ -776,9 +776,9 @@
 #define CONFIG_COMMENT_MODERATION 1
 #endif
 
-#if defined(BBSMNAME2) || defined(MONEYNAME) || defined(COMMENT_STR) || \
+#if defined(MONEYNAME) || defined(COMMENT_STR) || \
     defined(RECYCLE_BIN_NAME) || defined(RECYCLE_BIN_OWNER)
-#error "BBSMNAME2, MONEYNAME, COMMENT_STR and RECYCLE_BIN_* are the same for every site, in common.h: remove them from pttbbs.conf (see UPDATING.md)"
+#error "MONEYNAME, COMMENT_STR and RECYCLE_BIN_* are the same for every site, in common.h: remove them from pttbbs.conf (see UPDATING.md)"
 #endif
 #ifdef INSCREEN
 #error "INSCREEN moved to etc/inscreen: remove it from pttbbs.conf (see UPDATING.md)"

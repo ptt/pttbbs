@@ -52,9 +52,9 @@ enum {
 // 06系統工具區   =>  M_XMENU   => XMENU
 // 07娛樂與休閒   =>  M_PMENU   => PMENU
 // 08Ｐtt搜尋器   =>  M_SREG    => SREG
-// 09Ｐtt量販店   =>  M_PSALE   => PSALE
-// 10Ｐtt遊樂場   =>  M_AMUSE   => AMUSE
-// 11Ｐtt棋院     =>  M_CHC     => CHC
+// 09量販商店     =>  M_PSALE   => PSALE
+// 10遊樂場       =>  M_AMUSE   => AMUSE
+// 11休閒棋院     =>  M_CHC     => CHC
 // 12特別名單     =>  M_NMENU   => NMENU
 ///////////////////////////////////////////////////////////////////////
 // 由於 MODE 與 menu 的順序現在已不一致 (最早可能是一致的)，所以中間的
@@ -1282,7 +1282,7 @@ static const menuitem_t playlist[] = {
     {
 	.submenu = moneylist,
 	.level = PERM_ACCEPTED,
-	.desc = "Pay         【 " BBSMNAME2 "量販店 】",
+	.desc = "Pay         【  量販商店  】",
 	.mode = M_PSALE,
 	.status = "量販商店",
 	.default_enter = '0',
@@ -1290,7 +1290,7 @@ static const menuitem_t playlist[] = {
     {
 	.submenu = chesslist,
 	.level = PERM_ACCEPTED,
-	.desc = "BChess      【 " BBSMNAME2 "棋院   】",
+	.desc = "BChess      【  休閒棋院  】",
 	.mode = M_CHC,
 	.status = "休閒棋院",
 	.default_enter = '1',

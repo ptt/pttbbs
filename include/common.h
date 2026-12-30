@@ -219,8 +219,7 @@
 #define RECYCLE_BIN_NAME    "資源回收筒"
 #define RECYCLE_BIN_OWNER   "[" RECYCLE_BIN_NAME "]"
 
-/* Names in the menus and messages; BBSMNAME2 is 4 columns. */
-#define BBSMNAME2           "Ｐtt"
+/* Names in the menus and messages. */
 #define MONEYNAME           BBSMNAME "幣"
 /* What the UI calls a comment: with CONFIG_RATING it no longer votes. */
 #if IS_ENABLED(CONFIG_RATING)
@@ -231,7 +230,7 @@
 
 #define STR_PAY_TICKET \
     "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n" \
-    "(P)lay【娛樂與休閒】=>(P)ay【" BBSMNAME2 "量販店 】=> (1)ViolateLaw 繳罰單\n" \
+    "(P)lay【娛樂與休閒】=>(P)ay【量販商店】=> (1)ViolateLaw 繳罰單\n" \
     "以繳交罰單。\n"
 
 #define STR_AUTHOR1     "作者:"

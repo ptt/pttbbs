@@ -25,9 +25,9 @@ This file is encoded in UTF-8.
 - `INSCREEN`：拿掉，內容改放 `$BBSHOME/etc/inscreen`（Big5，一般文字檔，不必寫 `\r\n` 與引號）。修改後一秒內生效，
   不用重新編譯。沒有這個檔案時顯示一行「【站名】◎(網址, IP)」。不想顯示的站照舊用 `NO_INSCREEN`（mbbsd）與
   `LOGIND_NO_INSCREEN`（logind）。以前為了回應連到 80 port 的瀏覽器而加的 `HTTP/1.1 200 OK` 不需要了。
-- `BBSMNAME2`、`MONEYNAME`、`RECYCLE_BIN_NAME`：拿掉。全站統一，定義在 `include/common.h`。
+- `MONEYNAME`、`RECYCLE_BIN_NAME`：拿掉。全站統一，定義在 `include/common.h`。
 - `STR_BAN_NOTICE_BOARDS`：改成 ASCII，例如 `"ViolateLaw / ID_Finance"`。
-- `EXP_CCW_MOTD`：拿掉，已經沒有程式使用。
+- `BBSMNAME2`、`EXP_CCW_MOTD`：拿掉，已經沒有程式使用。
 
 罰單公告的看板可以用 `BN_VIOLATELAW` 指定（預設 `ViolateLaw`）。
 
