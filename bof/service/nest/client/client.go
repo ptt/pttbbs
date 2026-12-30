@@ -47,6 +47,15 @@ func List[T any](c *Client, first, cmd string, kv ...any) ([]T, svcmsg.Msg, erro
 // Watch is Call for a command that tells how far it is, to progress, until
 // it is done. nest.svc stops it if the connection is lost.
 func (c *Client) Watch(progress func(current, total int64), cmd string, kv ...any) (svcmsg.Msg, error) {
+	var fn func(string, int64, int64)
+	if progress != nil {
+		fn = func(_ string, current, total int64) { progress(current, total) }
+	}
+	return c.WatchPhase(fn, cmd, kv...)
+}
+
+// WatchPhase is Watch with the optional phase label of each progress update.
+func (c *Client) WatchPhase(progress func(phase string, current, total int64), cmd string, kv ...any) (svcmsg.Msg, error) {
 	conn, err := net.Dial("unix", c.Socket)
 	if err != nil {
 		return nil, err
@@ -63,7 +72,7 @@ func (c *Client) Watch(progress func(current, total int64), cmd string, kv ...an
 			return nil, err
 		case head == "PROGRESS":
 			if progress != nil {
-				progress(m.Int("current"), m.Int("total"))
+				progress(m.Text("phase"), m.Int("current"), m.Int("total"))
 			}
 		case head == "OK":
 			return m, nil

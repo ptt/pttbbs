@@ -141,9 +141,11 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 		}
 
 		// Pebble text stores (bounded to relevant prefixes, skipping bodies and secondary indexes).
-		if err := countPebblePostsOrHistory(ctx, ei, "posts.pebble", e.postsDB, e, 'm', []byte{'m'}, []byte{'y'}, func(k []byte) bool {
-			return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
-		}, rowOf, report); err != nil {
+		if err := countPebblePostsOrHistory(ctx, ei, "posts.pebble", e.postsDB, e, 'm',
+			[][2][]byte{{{'m'}, {'n'}}, {{'w'}, {'y'}}},
+			func(k []byte) bool {
+				return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
+			}, rowOf, report); err != nil {
 			return nil, err
 		}
 		if err := countPebbleText(ctx, ei, "comments.pebble", e.commentsDB, []byte{'c'}, []byte{'d'}, func(k []byte) bool {
@@ -151,9 +153,11 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 		}, rowOf, report); err != nil {
 			return nil, err
 		}
-		if err := countPebblePostsOrHistory(ctx, ei, "history.pebble", e.historyDB, e, 'p', []byte{'c'}, []byte{'q'}, func(k []byte) bool {
-			return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
-		}, rowOf, report); err != nil {
+		if err := countPebblePostsOrHistory(ctx, ei, "history.pebble", e.historyDB, e, 'p',
+			[][2][]byte{{{'c'}, {'d'}}, {{'p'}, {'q'}}},
+			func(k []byte) bool {
+				return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
+			}, rowOf, report); err != nil {
 			return nil, err
 		}
 
@@ -230,14 +234,8 @@ func countPersonsAll(ctx context.Context, engines []*Engine, reg *CommunityRegis
 // countPebblePostsOrHistory counts person fields in posts.pebble or
 // history.pebble and compares post-keyed records against SQLite creator_id.
 func countPebblePostsOrHistory(ctx context.Context, eng int, name string, db *pebble.DB, e *Engine,
-	postPrefix byte, lower, upper []byte, want func([]byte) bool, rowOf func(string, string) *PersonCountRow,
+	postPrefix byte, ranges [][2][]byte, want func([]byte) bool, rowOf func(string, string) *PersonCountRow,
 	report func(int, string, int64)) error {
-	iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
-	if err != nil {
-		return err
-	}
-	defer iter.Close()
-
 	type checkItem struct {
 		postID      uint64
 		creatorID   model.PersonID
@@ -300,55 +298,66 @@ func countPebblePostsOrHistory(ctx context.Context, eng int, name string, db *pe
 	}
 
 	var scanned int64
-	for iter.First(); iter.Valid(); iter.Next() {
-		if err := ctx.Err(); err != nil {
+	for _, r := range ranges {
+		iter, err := db.NewIter(&pebble.IterOptions{LowerBound: r[0], UpperBound: r[1]})
+		if err != nil {
 			return err
 		}
-		k := iter.Key()
-		if !want(k) {
-			continue
-		}
-		scanned++
-		val := iter.Value()
-		end := bytes.Index(val, []byte("\n\n"))
-		if end < 0 {
-			end = len(val)
-		}
-		var creatorRaw model.PersonID
-		var hasAnonFlag bool
-		for _, line := range bytes.Split(val[:end], []byte("\n")) {
-			if postPrefix == 'm' {
-				if v, ok := bytes.CutPrefix(line, []byte("Filemode: ")); ok {
-					if fm, err := strconv.Atoi(string(v)); err == nil && fm&flags.PostBBSLegacyAnonymous != 0 {
-						hasAnonFlag = true
+		for iter.First(); iter.Valid(); iter.Next() {
+			if err := ctx.Err(); err != nil {
+				iter.Close()
+				return err
+			}
+			k := iter.Key()
+			if !want(k) {
+				continue
+			}
+			scanned++
+			val := iter.Value()
+			end := bytes.Index(val, []byte("\n\n"))
+			if end < 0 {
+				end = len(val)
+			}
+			var creatorRaw model.PersonID
+			var hasAnonFlag bool
+			for _, line := range bytes.Split(val[:end], []byte("\n")) {
+				if postPrefix == 'm' {
+					if v, ok := bytes.CutPrefix(line, []byte("Filemode: ")); ok {
+						if fm, err := strconv.Atoi(string(v)); err == nil && fm&flags.PostBBSLegacyAnonymous != 0 {
+							hasAnonFlag = true
+						}
+						continue
 					}
-					continue
 				}
-			}
-			for hi, h := range personHeaders {
-				if v, ok := bytes.CutPrefix(line, h); ok {
-					raw := model.ParseRawPersonID(string(v))
-					rowOf(name, personHeaderNames[hi]).add(raw)
-					if hi == 0 {
-						creatorRaw = raw
+				for hi, h := range personHeaders {
+					if v, ok := bytes.CutPrefix(line, h); ok {
+						raw := model.ParseRawPersonID(string(v))
+						rowOf(name, personHeaderNames[hi]).add(raw)
+						if hi == 0 {
+							creatorRaw = raw
+						}
+						break
 					}
-					break
 				}
 			}
-		}
-		if hasAnonFlag {
-			rowOf(name, "file_anonymous").add(creatorRaw)
-		}
-		if k[0] == postPrefix && len(k) >= 9 {
-			chunk = append(chunk, checkItem{postID: binary.BigEndian.Uint64(k[1:9]), creatorID: creatorRaw, hasAnonFlag: hasAnonFlag})
-			if len(chunk) >= countSQLChunk {
-				if err := flushChunk(); err != nil {
-					return err
+			if hasAnonFlag {
+				rowOf(name, "file_anonymous").add(creatorRaw)
+			}
+			if k[0] == postPrefix && len(k) >= 9 {
+				chunk = append(chunk, checkItem{postID: binary.BigEndian.Uint64(k[1:9]), creatorID: creatorRaw, hasAnonFlag: hasAnonFlag})
+				if len(chunk) >= countSQLChunk {
+					if err := flushChunk(); err != nil {
+						iter.Close()
+						return err
+					}
 				}
 			}
+			if scanned%countProgressStep == 0 {
+				report(eng, name, scanned)
+			}
 		}
-		if scanned%countProgressStep == 0 {
-			report(eng, name, scanned)
+		if err := iter.Close(); err != nil {
+			return err
 		}
 	}
 	if err := flushChunk(); err != nil {

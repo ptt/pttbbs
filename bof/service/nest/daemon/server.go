@@ -100,7 +100,7 @@ func NewServer(cfg ServerConfig, st storage.Storage) *Server {
 		Streams: map[string]func(net.Conn, *svcrpc.Request){
 			protocol.CmdBBSImportBoard:     s.watched(s.importBoard),
 			protocol.CmdBBSRenderCommunity: s.watched(s.renderCommunity),
-			protocol.CmdBBSCountPersons:    s.watched(s.countPersons),
+			protocol.CmdBBSCountPersons:    s.watchedPhase(s.countPersons),
 		}}
 	return s
 }
@@ -279,6 +279,13 @@ func (s *Server) handle(cmd string, r *svcrpc.Request) (svcmsg.Msg, error) {
 // watched makes a stream of a command that tells how far it is ("PROGRESS")
 // before it replies; it is cancelled if the client goes.
 func (s *Server) watched(do func(ctx context.Context, q *request, progress func(current, total int)) (svcmsg.Msg, error)) func(net.Conn, *svcrpc.Request) {
+	return s.watchedPhase(func(ctx context.Context, q *request, progress func(phase string, current, total int)) (svcmsg.Msg, error) {
+		return do(ctx, q, func(current, total int) { progress("", current, total) })
+	})
+}
+
+// watchedPhase is watched with an optional phase label on PROGRESS messages.
+func (s *Server) watchedPhase(do func(ctx context.Context, q *request, progress func(phase string, current, total int)) (svcmsg.Msg, error)) func(net.Conn, *svcrpc.Request) {
 	return func(conn net.Conn, r *svcrpc.Request) {
 		ctx, cancel := context.WithCancel(s.ctx)
 		defer cancel()
@@ -286,20 +293,42 @@ func (s *Server) watched(do func(ctx context.Context, q *request, progress func(
 			io.Copy(io.Discard, conn)
 			cancel()
 		}()
-		last := time.Now()
-		out, err := do(ctx, &request{Request: r}, func(current, total int) {
-			if time.Since(last) < 100*time.Millisecond && current != total {
-				return
+		var mu sync.Mutex
+		var lastSent time.Time
+		var lastPhase, pendPhase string
+		var pending bool
+		var pendCur, pendTot int
+		send := func(phase string, cur, tot int) {
+			lastSent, lastPhase, pending = time.Now(), phase, false
+			kv := []any{"current", cur, "total", tot}
+			if phase != "" {
+				kv = append(kv, "phase", phase)
 			}
-			last = time.Now()
-			if svcmsg.Write(conn, "PROGRESS", svcmsg.Fields("current", current, "total", total)) != nil {
+			if svcmsg.Write(conn, "PROGRESS", svcmsg.Fields(kv...)) != nil {
 				cancel()
 			}
+		}
+		out, err := do(ctx, &request{Request: r}, func(phase string, current, total int) {
+			mu.Lock()
+			defer mu.Unlock()
+			if pending && phase != pendPhase {
+				send(pendPhase, pendCur, pendTot)
+			}
+			if !lastSent.IsZero() && time.Since(lastSent) < 100*time.Millisecond && current != total && phase == lastPhase {
+				pending, pendPhase, pendCur, pendTot = true, phase, current, total
+				return
+			}
+			send(phase, current, total)
 		})
 		if err == nil {
 			err = r.Err()
 		}
 		if err == nil {
+			mu.Lock()
+			if pending {
+				send(pendPhase, pendCur, pendTot)
+			}
+			mu.Unlock()
 			svcmsg.Write(conn, "OK", out)
 			return
 		}

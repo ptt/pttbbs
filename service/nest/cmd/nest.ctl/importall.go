@@ -62,13 +62,34 @@ func hasDir(bbsHome, board string) bool {
 	return false
 }
 
+// formatProgress formats one progress update; omits "/total (%)" when total is unknown.
+func formatProgress(prefix, phase string, current, total int64) string {
+	label := prefix
+	if phase != "" {
+		label += phase + ": "
+	}
+	if total > 0 {
+		return fmt.Sprintf("\r%s%d/%d (%d%%)", label, current, total, current*100/total)
+	}
+	if label == "" {
+		label = "scanned "
+	}
+	return fmt.Sprintf("\r%s%d", label, current)
+}
+
 // watch is a command that tells how far it is, shown on out (after prefix)
 // with the problems it had; with out nil (several boards at once) nothing is.
 func watch(prefix string, out io.Writer, cmd string, kv ...any) (svcmsg.Msg, error) {
-	m, err := nest().Watch(func(current, total int64) {
-		if out != nil {
-			fmt.Fprintf(out, "\r%s%d/%d (%d%%)", prefix, current, total, current*100/max(total, 1))
+	var lastPhase string
+	m, err := nest().WatchPhase(func(phase string, current, total int64) {
+		if out == nil {
+			return
 		}
+		if phase != "" && lastPhase != "" && phase != lastPhase {
+			io.WriteString(out, "\n")
+		}
+		lastPhase = phase
+		io.WriteString(out, formatProgress(prefix, phase, current, total))
 	}, cmd, kv...)
 	if out != nil {
 		for _, p := range m.Texts("problem") {

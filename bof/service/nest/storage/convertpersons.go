@@ -556,17 +556,31 @@ func (e *Engine) convertEngine(ctx context.Context, c *convertState) (bool, erro
 		case "zero:votes":
 			err = e.convertVotes(ctx, c, last)
 		case "zero:posts":
-			err = e.convertPebbleText(ctx, c, phase, e.postsDB, last, []byte{'m'}, []byte{'y'}, func(k []byte) bool {
-				return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
-			})
+			err = e.convertPebbleText(ctx, c, phase, e.postsDB, last, []byte{'m'}, []byte{'y'},
+				func(k []byte) []byte {
+					if len(k) > 0 && k[0] > 'm' && k[0] < 'w' {
+						return []byte{'w'}
+					}
+					return nil
+				},
+				func(k []byte) bool {
+					return len(k) == 9 && (k[0] == 'm' || k[0] == 'w') || len(k) == 13 && k[0] == 'x'
+				})
 		case "zero:comments":
-			err = e.convertPebbleText(ctx, c, phase, e.commentsDB, last, []byte{'c'}, []byte{'d'}, func(k []byte) bool {
+			err = e.convertPebbleText(ctx, c, phase, e.commentsDB, last, []byte{'c'}, []byte{'d'}, nil, func(k []byte) bool {
 				return len(k) == 13 && k[0] == 'c'
 			})
 		case "zero:history":
-			err = e.convertPebbleText(ctx, c, phase, e.historyDB, last, []byte{'c'}, []byte{'q'}, func(k []byte) bool {
-				return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
-			})
+			err = e.convertPebbleText(ctx, c, phase, e.historyDB, last, []byte{'c'}, []byte{'q'},
+				func(k []byte) []byte {
+					if len(k) > 0 && k[0] > 'c' && k[0] < 'p' {
+						return []byte{'p'}
+					}
+					return nil
+				},
+				func(k []byte) bool {
+					return len(k) == 14 && k[0] == 'p' || len(k) == 18 && k[0] == 'c'
+				})
 		case "zero:meta":
 			err = e.convertMeta(ctx, c, last)
 		}
@@ -603,9 +617,10 @@ func (e *Engine) zeroPostsInRange(minID, maxID uint64) (map[uint64]string, error
 }
 
 // convertPebbleText rewrites the text records of db whose keys want takes,
-// bounded by [lower, upper), from after last on.
+// bounded by [lower, upper), from after last on; skipTo jumps over unwanted
+// prefix ranges (e.g. post counts 'n' and post bodies 'p').
 func (e *Engine) convertPebbleText(ctx context.Context, c *convertState, phase string, db *pebble.DB,
-	last, lower, upper []byte, want func(k []byte) bool) error {
+	last, lower, upper []byte, skipTo func(k []byte) []byte, want func(k []byte) bool) error {
 	syncWithSQL := phase == "zero:posts" || phase == "zero:history"
 	for {
 		type item struct {
@@ -620,34 +635,46 @@ func (e *Engine) convertPebbleText(ctx context.Context, c *convertState, phase s
 		if len(lb) == 0 {
 			lb = lower
 		}
+		if skipTo != nil {
+			if jump := skipTo(lb); jump != nil {
+				lb, last = jump, nil
+			}
+		}
 		iter, err := db.NewIter(&pebble.IterOptions{LowerBound: lb, UpperBound: upper})
 		if err != nil {
 			return err
 		}
 		n := 0
-		for ok := iter.First(); ok && n < c.batch(); ok = iter.Next() {
+		for ok := iter.First(); ok && n < c.batch(); {
 			k := iter.Key()
+			if skipTo != nil {
+				if jump := skipTo(k); jump != nil {
+					ok = iter.SeekGE(jump)
+					continue
+				}
+			}
 			if last != nil && bytes.Equal(k, last) {
+				ok = iter.Next()
 				continue
 			}
 			n++
 			next = append(next[:0], k...)
-			if !want(k) {
-				continue
-			}
-			it := item{key: append([]byte(nil), k...), val: append([]byte(nil), iter.Value()...)}
-			if syncWithSQL && ((phase == "zero:posts" && len(k) == 9 && k[0] == 'm') ||
-				(phase == "zero:history" && len(k) == 14 && k[0] == 'p')) {
-				it.postID = binary.BigEndian.Uint64(k[1:9])
-				it.checkSQL = true
-				if minID == 0 || it.postID < minID {
-					minID = it.postID
+			if want(k) {
+				it := item{key: append([]byte(nil), k...), val: append([]byte(nil), iter.Value()...)}
+				if syncWithSQL && ((phase == "zero:posts" && len(k) == 9 && k[0] == 'm') ||
+					(phase == "zero:history" && len(k) == 14 && k[0] == 'p')) {
+					it.postID = binary.BigEndian.Uint64(k[1:9])
+					it.checkSQL = true
+					if minID == 0 || it.postID < minID {
+						minID = it.postID
+					}
+					if it.postID > maxID {
+						maxID = it.postID
+					}
 				}
-				if it.postID > maxID {
-					maxID = it.postID
-				}
+				items = append(items, it)
 			}
-			items = append(items, it)
+			ok = iter.Next()
 		}
 		if err := iter.Close(); err != nil {
 			return err

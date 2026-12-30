@@ -529,3 +529,118 @@ func TestConvertPersonsValidIDMismatch(t *testing.T) {
 		t.Fatalf("unconfirmed mismatch ID %d missing from zero log:\n%s", bobPID, string(logBytes))
 	}
 }
+
+// posts.pebble scanning in CountPersons and ConvertPersons must skip 'n'
+// (counts) and 'p' (post bodies) while still covering 'm', 'w', and 'x',
+// including when resuming from an older cursor saved inside 'p'.
+func TestPostsPebbleSkipsBodies(t *testing.T) {
+	e, _ := openTestEngine(t)
+	alice, alicePID := model.MakePersonID(1, 1600000000), model.PersonOf(601)
+	p, err := e.CreatePost(&model.Post{
+		Community: "Board", PostFile: "M.600.A.001", Title: "with body",
+		CreatorName: "alice", CreatorID: alice, CreatedAt: 1700000600, Content: "huge body\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Populate 'n' (counts), 'w' (crosspost origin), and 'x' (crosspost).
+	if err := putPostCounts(e.postsDB, p.ID, model.PostCounts{Upvotes: 1}); err != nil {
+		t.Fatal(err)
+	}
+	origin := &model.CrosspostOrigin{TargetPostID: p.ID, SourceCommunity: "Src", SourcePostFile: "M.1.A.1", CreatorName: "alice", CreatorID: alice}
+	if err := e.postsDB.Set(model.EncodeCrosspostOriginKey(p.ID), model.EncodeRFC822CrosspostOrigin(origin), nil); err != nil {
+		t.Fatal(err)
+	}
+	cp := &model.CrosspostRecord{SourcePostID: p.ID, TargetCommunity: "Dst", TargetPostFile: "M.2.A.2", CreatorName: "alice", CreatorID: alice}
+	if err := e.postsDB.Set(model.EncodeCrosspostKey(p.ID, 1), model.EncodeRFC822Crosspost(cp), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var postsScanned int64
+	rows, err := e.CountPersons(context.Background(), func(pr PersonCountProgress) {
+		if pr.Phase == "posts.pebble" {
+			postsScanned = pr.Scanned
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postsScanned != 3 {
+		t.Fatalf("CountPersons posts.pebble scanned = %d, want 3 (m+w+x)", postsScanned)
+	}
+	for _, r := range rows {
+		if r.Store == "posts.pebble" && r.Field == "CreatorID" && r.OldWithFL != 3 {
+			t.Fatalf("CountPersons posts.pebble CreatorID = %+v, want OldWithFL=3", r)
+		}
+	}
+
+	// Fresh run with Batch=1 must jump over 'n' and 'p' via SeekGE('w'):
+	// 3 batches total (m, w, x), never wasting batches on counts or bodies.
+	model.SetPersonForms(testForms{alice: alicePID})
+	defer model.SetPersonForms(nil)
+	var postBatches int
+	st, err := e.ConvertPersons(context.Background(), ConvertOptions{
+		Batch: 1,
+		Progress: func(s ConvertStatus) {
+			if s.Phase == "zero:posts" {
+				postBatches++
+			}
+		},
+	})
+	if err != nil || !st.Done {
+		t.Fatalf("ConvertPersons = %+v, %v", st, err)
+	}
+	if postBatches != 3 {
+		t.Fatalf("zero:posts batches = %d, want 3 (m, w, x; must skip n and p)", postBatches)
+	}
+	model.SetPersonForms(nil)
+	for _, key := range [][]byte{model.EncodePostMetaKey(p.ID), model.EncodeCrosspostOriginKey(p.ID), model.EncodeCrosspostKey(p.ID, 1)} {
+		val, closer, err := e.postsDB.Get(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(val)
+		closer.Close()
+		if !strings.Contains(text, "CreatorID: "+alicePID.String()) {
+			t.Errorf("key %q not converted: %s", key, text)
+		}
+	}
+
+	// Simulate resuming from an older cursor saved inside 'p' (post body):
+	// must jump straight to 'w' and visit only w and x (2 batches).
+	if err := e.postsDB.Set(model.EncodeCrosspostKey(p.ID, 1), model.EncodeRFC822Crosspost(cp), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reg.setMeta(metaPersons, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.saveConvertProgress("zero:posts", model.EncodePostKey(p.ID), false); err != nil {
+		t.Fatal(err)
+	}
+	model.SetPersonForms(testForms{alice: alicePID})
+	postBatches = 0
+	st, err = e.ConvertPersons(context.Background(), ConvertOptions{
+		Batch: 1,
+		Progress: func(s ConvertStatus) {
+			if s.Phase == "zero:posts" {
+				postBatches++
+			}
+		},
+	})
+	if err != nil || !st.Done {
+		t.Fatalf("ConvertPersons resume = %+v, %v", st, err)
+	}
+	if postBatches != 2 {
+		t.Fatalf("zero:posts resume batches after 'p' = %d, want 2 (w and x)", postBatches)
+	}
+	model.SetPersonForms(nil)
+	val, closer, err := e.postsDB.Get(model.EncodeCrosspostKey(p.ID, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(val)
+	closer.Close()
+	if !strings.Contains(text, "CreatorID: "+alicePID.String()) {
+		t.Errorf("resumed crosspost not converted: %s", text)
+	}
+}

@@ -8,7 +8,11 @@ import (
 	"testing"
 
 	"bof-site/legacyslots"
+	"bof/lib/svctext"
+	"bof/service/nest/daemon"
 	"bof/service/nest/model"
+	"bof/service/nest/protocol"
+	"bof/service/nest/storage"
 )
 
 func TestPersonForms(t *testing.T) {
@@ -38,5 +42,30 @@ func TestPersonForms(t *testing.T) {
 	ids := personIDs{slots: tb}
 	if id, err := ids.Account(old, "x"); err != nil || id != 42 {
 		t.Errorf("account %d %v", id, err)
+	}
+}
+
+func TestCountPersonsProgressPhases(t *testing.T) {
+	s := start(t, storage.Config{Codec: svctext.UTF8{}}, daemon.ServerConfig{})
+	if _, err := s.st.CreatePost(&model.Post{
+		Community: "Test", PostFile: "M.1700000001.A.001", Title: "hello",
+		CreatorName: "alice", CreatorID: model.PersonOf(1), Content: "body\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	_, err := s.WatchPhase(func(phase string, current, total int64) {
+		if total != 0 {
+			t.Errorf("count-persons total = %d, want 0", total)
+		}
+		got[phase] = current
+	}, protocol.CmdBBSCountPersons)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"engine 0 meta:posts", "engine 0 posts.pebble"} {
+		if got[want] != 1 {
+			t.Errorf("phase %q = %d, want 1 (all: %v)", want, got[want], got)
+		}
 	}
 }

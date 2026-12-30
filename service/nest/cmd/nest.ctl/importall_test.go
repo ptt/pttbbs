@@ -49,3 +49,15 @@ func TestBoardsToImport(t *testing.T) {
 		t.Errorf("boardsToImport = %v (skipped %v)", boards, skipped)
 	}
 }
+
+func TestFormatProgress(t *testing.T) {
+	if got := formatProgress("Test: ", "", 25, 100); got != "\rTest: 25/100 (25%)" {
+		t.Errorf("with total: got %q", got)
+	}
+	if got := formatProgress("", "engine 0 posts.pebble", 27000000, 0); got != "\rengine 0 posts.pebble: 27000000" {
+		t.Errorf("with phase: got %q", got)
+	}
+	if got := formatProgress("", "", 27000000, 0); got != "\rscanned 27000000" {
+		t.Errorf("without total or phase: got %q", got)
+	}
+}

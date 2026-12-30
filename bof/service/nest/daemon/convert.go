@@ -101,22 +101,16 @@ func (s *Server) convertPersons(q *request) (svcmsg.Msg, error) {
 	return fields(nil, "text", text)
 }
 
-func (s *Server) countPersons(ctx context.Context, q *request, progress func(current, total int)) (svcmsg.Msg, error) {
-	var doneTotal, curPhase int64
-	var lastPhase string
+func (s *Server) countPersons(ctx context.Context, q *request, progress func(phase string, current, total int)) (svcmsg.Msg, error) {
 	rows, err := s.storage.CountPersons(ctx, func(p storage.PersonCountProgress) {
-		if p.Scanned == 0 {
+		if p.Scanned == 0 || progress == nil {
 			return
 		}
-		key := fmt.Sprintf("%d:%s", p.Engine, p.Phase)
-		if key != lastPhase {
-			doneTotal += curPhase
-			lastPhase = key
+		label := p.Phase
+		if p.Engine >= 0 {
+			label = fmt.Sprintf("engine %d %s", p.Engine, p.Phase)
 		}
-		curPhase = p.Scanned
-		if progress != nil {
-			progress(int(doneTotal+curPhase), 0)
-		}
+		progress(label, int(p.Scanned), 0)
 	})
 	if err != nil {
 		return nil, err
