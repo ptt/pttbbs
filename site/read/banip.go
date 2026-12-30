@@ -61,16 +61,7 @@ func inRanges(rs []ipRange, ip uint32) bool {
 func parseBans(text string) []ipRange {
 	var rs []ipRange
 	for _, line := range strings.Split(text, "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		var of []ipRange
-		for _, w := range strings.Fields(line) {
-			r, ok := parseIPRange(w)
-			if !ok {
-				of = nil
-				break
-			}
-			of = append(of, r)
-		}
+		of, _ := parseBanLine(line)
 		rs = append(rs, of...)
 	}
 	slices.SortFunc(rs, func(a, b ipRange) int { return cmp.Compare(a.from, b.from) })
@@ -83,6 +74,30 @@ func parseBans(text string) []ipRange {
 		out = append(out, r)
 	}
 	return out
+}
+
+func parseBanLine(line string) (rs []ipRange, ok bool) {
+	line, _, _ = strings.Cut(line, "#")
+	for _, w := range strings.Fields(line) {
+		r, ok := parseIPRange(w)
+		if !ok {
+			return nil, false
+		}
+		rs = append(rs, r)
+	}
+	return rs, true
+}
+
+// SuspectBans gives the lines (from 1) of a banip.conf that start as an
+// address does but ban nobody: likely a typing error.
+func SuspectBans(text string) (lines []int) {
+	for i, line := range strings.Split(text, "\n") {
+		s := strings.TrimSpace(line)
+		if _, ok := parseBanLine(s); !ok && s[0] >= '0' && s[0] <= '9' {
+			lines = append(lines, i+1)
+		}
+	}
+	return lines
 }
 
 // parseIPRange takes 1.2.3.4, 1.2.3.0/24, 1.2.3.4-1.2.3.9, 1.2.3.4-9 and

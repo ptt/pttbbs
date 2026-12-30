@@ -149,3 +149,22 @@ func (b BBS) may(a flow.Actor, ability siteapi.Ability) error {
 	}
 	return policy.Ask(b.Rules, &p, ability, policy.Target{}).Error()
 }
+
+// mayMove: the rules look at both the board and the group, unlike callAs.
+func (b BBS) mayMove(a flow.Actor, board string, groupID int) error {
+	p, err := b.Rules.PolicyPerson(a.Name)
+	if err != nil {
+		return err
+	}
+	src, ok := b.Rules.PolicyBoardByName(board)
+	if !ok {
+		return policy.ErrNoCommunity
+	}
+	into := policy.Board{BID: groupID} // the root is no board
+	if groupID > 1 {
+		if into, ok = b.Rules.PolicyBoard(groupID); !ok {
+			return policy.ErrNoCommunity
+		}
+	}
+	return policy.CanMoveCommunity(b.Rules, &p, &src, &into).Error()
+}

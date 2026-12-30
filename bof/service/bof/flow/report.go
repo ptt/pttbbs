@@ -8,6 +8,7 @@ type reportBBS interface {
 	ResolveReport(a Actor, board string, typ int, id int32, resolved bool) (Report, error)
 	FeaturePost(a Actor, post int32, featured bool) error
 	LockPost(a Actor, post int32, locked bool) error
+	HidePost(a Actor, post int32, hidden bool, reason string) error
 	SetPostModes(a Actor, post int32, enable, disable []string) error
 }
 
@@ -33,4 +34,12 @@ func (f *Flows) SetPostModes(a Actor, post int32, enable, disable []string) erro
 		return &Error{ErrInvalid.Name, "enable"}
 	}
 	return f.BBS.SetPostModes(a, post, enable, disable)
+}
+
+func (f *Flows) HidePost(a Actor, post int32, hidden bool, reason string) error {
+	reason = oneLine(reason)
+	if hidden && reason == "" {
+		return &Error{ErrInvalid.Name, "reason"}
+	}
+	return f.BBS.HidePost(a, post, hidden, reason)
 }

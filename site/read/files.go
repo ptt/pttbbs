@@ -306,7 +306,12 @@ func (s *Reader) homePath(user, file string) string {
 // Category is a group of boards.
 type Category struct {
 	BoardID, GroupID int
-	Name, Title      string
+	Name, Class      string
+	Title            string
+	Moderators       []string
+	CanCreate        bool
+	CanLink          bool
+	CanEdit          bool
 }
 
 // Categories gives the groups that user may read and get to from the root,
@@ -347,7 +352,22 @@ func (s *Reader) Categories(user string) []Category {
 		if !ok || !reach[bid] {
 			continue
 		}
-		c := Category{BoardID: bid, GroupID: b.GID(), Name: b.Name(), Title: big5uao.Decode(b.Title())}
+		pb := policy.BoardOf(b)
+		var target *policy.Board
+		if bid != 1 {
+			target = &pb
+		}
+		c := Category{
+			BoardID:    bid,
+			GroupID:    b.GID(),
+			Name:       b.Name(),
+			Class:      big5uao.Decode(b.Class()),
+			Title:      big5uao.Decode(b.Title()),
+			Moderators: s.moderators(&pb),
+			CanCreate:  s.can(&p, siteapi.CanCreateCommunity, target).OK(),
+			CanLink:    s.can(&p, siteapi.CanBBSLinkCommunity, target).OK(),
+			CanEdit:    bid > 1 && s.can(&p, siteapi.CanAddModToCommunity, target).OK(),
+		}
 		if bid == 1 {
 			c.GroupID = 0
 		}

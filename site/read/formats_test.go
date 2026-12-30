@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,13 @@ func TestBansSameAsC(t *testing.T) {
 	}
 	if banned < 100 || banned > len(ips)-100 {
 		t.Errorf("%d of %d banned: this tests little", banned, len(ips))
+	}
+}
+
+func TestSuspectBans(t *testing.T) {
+	got := SuspectBans("# 1.2.3\n1.2.3.4 1.2.3.0/24\n1.2.3\nyou are banned\n\n1.2.3.4 why\n1.2.3.4 # why\n")
+	if !slices.Equal(got, []int{3, 6}) {
+		t.Errorf("%v", got)
 	}
 }
 

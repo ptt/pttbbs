@@ -61,6 +61,32 @@ func TestModRole(t *testing.T) {
 	}
 }
 
+func TestCanMoveCommunity(t *testing.T) {
+	op, lead := GroupOp, GroupOp|GroupLead
+	for _, c := range []struct {
+		name  string
+		perms uint32
+		w     world // roles: of the board now; here: of where it goes
+		into  int
+		ok    bool
+	}{
+		{"admin", user | boards, world{}, 1, true},
+		{"nobody", user, world{}, 3, false},
+		{"between groups one runs", user, world{roles: op, here: op}, 3, true},
+		{"from a group one leads", user, world{roles: lead, here: op}, 3, true},
+		{"to where one leads", user, world{roles: op, here: lead}, 3, false},
+		{"to a group of others", user, world{roles: lead}, 3, false},
+		{"from a group of others", user, world{here: lead}, 3, false},
+		{"stays", user, world{roles: op}, 2, true},
+		{"PERM_NOCITIZEN", user | nocitizen, world{roles: op, here: op}, 3, false},
+	} {
+		p := who(c.perms)
+		if v := CanMoveCommunity(c.w, &p, moderatedBy(other, 0), &Board{BID: c.into}); v.OK() != c.ok {
+			t.Errorf("%s: %+v", c.name, v)
+		}
+	}
+}
+
 func TestAskAll(t *testing.T) {
 	p := who(user)
 	of := Target{Board: moderatedBy(me, siteconst.BRD_RESTRICTEDPOST), Post: &Post{Creator: "me", MadeAt: now}}

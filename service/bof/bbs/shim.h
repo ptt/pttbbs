@@ -32,7 +32,7 @@ typedef struct shim_facts_t {
     uint32_t to_id, to_perms;   /* 0: none */
 } shim_facts_t;
 
-enum { SHIM_NUM_ABILITIES = 36 };       /* as BOF_NUM_ABILITIES */
+enum { SHIM_NUM_ABILITIES = 40 };       /* as BOF_NUM_ABILITIES */
 /* By bof_ability_t: a bof_error_t, and a bof_denial_t. */
 typedef struct shim_verdicts_t {
     uint8_t err[SHIM_NUM_ABILITIES], why[SHIM_NUM_ABILITIES];
@@ -185,6 +185,44 @@ int shim_purge_person(const char *user, const char *from, const char *person,
 int shim_remove_person(const char *user, const char *from, const char *person,
                        const char *reason);
 int shim_restore_person(const char *user, const char *from, const char *person);
+int shim_admin_set_email(const char *user, const char *from, const char *person,
+                         const char *email, const char *reason);
+int shim_admin_adjust(const char *user, const char *from, const char *person,
+                      int set_days, int num_login_days, int set_posts,
+                      int num_posts, const char *reason);
+int shim_admin_disable_2fa(const char *user, const char *from,
+                           const char *person, const char *reason);
+int shim_admin_reset_password(const char *user, const char *from,
+                              const char *person, const char *fhash,
+                              const char *bhash, const char *w0,
+                              const char *w1, const char *w2);
+int shim_violate_law(const char *user, const char *from, const char *person,
+                     const char *reason, int kill_account);
+enum { SHIM_MAX_VERIFY_USERS = 64 };
+typedef struct shim_verify_user_t {
+    uint32_t person_id;
+    char userid[16];
+    int64_t time;
+    int current, deleted;
+} shim_verify_user_t;
+int shim_verify_search(const char *user, const char *email,
+                       shim_verify_user_t *out, int max, int *count,
+                       int *blocked);
+typedef struct shim_user_search_t {
+    uint32_t person_id;
+    char userid[16];
+    char nickname[64];
+    char realname[96];
+    char email[64];
+    char lasthost[32];
+    int num_login_days, num_posts;
+    uint32_t perms;
+} shim_user_search_t;
+/* Looks at a page of the accounts, from *from_id on; then *from_id is where
+ * the next starts, 0 after the last. */
+int shim_search_users(const char *user, const char *query, int need_approval,
+                      uint32_t *from_id, shim_user_search_t *out, int max,
+                      int *count);
 /* Not a group that has boards. */
 int shim_remove_board(const char *user, const char *from, const char *board,
                       const char *reason);
@@ -237,8 +275,21 @@ int shim_edit_community(const char *user, const char *from, const char *board,
                         const shim_settings_t *s);
 /* In the group of boards at place group_id. */
 int shim_create_community(const char *user, const char *from, const char *name,
-                          const char *title, int group_id, int nsfw,
-                          int hidden);
+                          const char *title, const char *bclass, int group_id,
+                          int nsfw, int hidden, int is_group);
+int shim_rename_community(const char *user, const char *from,
+                          const char *board, const char *new_name);
+int shim_move_community(const char *user, const char *from, const char *board,
+                        int group_id, const char *bclass, const char *title);
+int shim_create_community_link(const char *user, const char *from,
+                               const char *board, int group_id);
+int shim_remove_community_links(const char *user, const char *from,
+                                const char *board, int *count);
+int shim_rebuild_community(const char *user, const char *from,
+                           const char *board, int *in_background);
+int shim_merge_communities(const char *user, const char *from,
+                           const char *board, const char *source, int *moved,
+                           int *collisions);
 int shim_set_community_file(const char *user, const char *from,
                             const char *board, const char *field,
                             const char *text);
@@ -270,6 +321,8 @@ int shim_feature_post(const char *user, const char *from, int32_t post,
                       int featured);
 int shim_lock_post(const char *user, const char *from, int32_t post,
                    int locked);
+int shim_hide_post(const char *user, const char *from, int32_t post,
+                   int hidden, const char *reason);
 /* modes: non names of modes to set, then noff to clear. */
 int shim_set_post_modes(const char *user, const char *from, int32_t post,
                         char **modes, int non, int noff);

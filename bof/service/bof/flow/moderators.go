@@ -74,12 +74,16 @@ func (f *Flows) SetModerators(a Actor, board string, names []string, notes *stri
 			log.Printf("[bof.svc] modlog of %s: moderators %v by %s: %v", is.Board, is.Moderators, a.Name, err)
 		}
 	}
-	for _, n := range is.Moderators {
-		if ok, err := f.BBS.GrantModerator(a, is.Board, n); err != nil {
-			log.Printf("[bof.svc] permission of %s, moderator of %s: %v", n, is.Board, err)
+	return f.grantModerators(a, is), nil
+}
+
+func (f *Flows) grantModerators(a Actor, s Staff) (granted []string) {
+	for _, n := range s.Moderators {
+		if ok, err := f.BBS.GrantModerator(a, s.Board, n); err != nil {
+			log.Printf("[bof.svc] permission of %s, moderator of %s: %v", n, s.Board, err)
 		} else if ok {
 			granted = append(granted, n)
 		}
 	}
-	return granted, nil
+	return granted
 }

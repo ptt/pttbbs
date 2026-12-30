@@ -974,7 +974,11 @@ typedef struct bof_post_t bof_post_t;
     X(SET_COMMUNITY_SLOW_MODE, set_community_slow_mode) \
     X(ADMINISTER_COMMUNITY, administer_community) \
     X(BBS_SEE_HIDDEN_GEM, bbs_see_hidden_gem) \
-    X(BBS_QUERY_LOGINS, bbs_query_logins)
+    X(BBS_QUERY_LOGINS, bbs_query_logins) \
+    X(BBS_EDIT_XFILES, bbs_edit_xfiles) \
+    X(BBS_SEARCH_USERS, bbs_search_users) \
+    X(BBS_VERIFY_SEARCH, bbs_verify_search) \
+    X(BBS_VIOLATE_LAW, bbs_violate_law)
 
 typedef enum bof_ability_t {
     BOF_CAN_NOTHING,            /* so that one not set is denied */

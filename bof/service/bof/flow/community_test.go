@@ -30,6 +30,24 @@ func (b *bbs) SetPostTypes(_ Actor, _ string, t []PostType) error { return b.not
 func (b *bbs) SetCommunityUsers(_ Actor, _, _ string, u []CommunityUser) error {
 	return b.note("users %v", u)
 }
+func (b *bbs) RenameCommunity(_ Actor, board, newName string) error {
+	return b.note("rename %s %s", board, newName)
+}
+func (b *bbs) MoveCommunity(_ Actor, board string, groupID int, _, _ *string) error {
+	return b.note("move %s %d", board, groupID)
+}
+func (b *bbs) CreateCommunityLink(_ Actor, board string, groupID int) error {
+	return b.note("link %s %d", board, groupID)
+}
+func (b *bbs) RemoveCommunityLinks(_ Actor, board string) (int, error) {
+	return 0, b.note("unlink %s", board)
+}
+func (b *bbs) RebuildCommunity(_ Actor, board string) (bool, error) {
+	return false, b.note("rebuild %s", board)
+}
+func (b *bbs) MergeCommunities(_ Actor, from, to string) (int, int, error) {
+	return 0, 0, b.note("merge %s %s", from, to)
+}
 
 func TestCommunities(t *testing.T) {
 	f, b, _ := setup()
@@ -46,11 +64,17 @@ func TestCommunities(t *testing.T) {
 		{f.EditCommunity(mod, "Test", CommunityEdit{Title: str(strings.Repeat("字", 21))}), "", "title: 42 columns, at most 41"},
 		{f.EditCommunity(mod, "Test", CommunityEdit{PetitionLimitLogins: num(2560)}), "", "bbs_petition_limit_logins"},
 		{f.EditCommunity(mod, "Test", CommunityEdit{PetitionLimitBadpost: num(256)}), "", "bbs_petition_limit_badpost"},
-		{f.CreateCommunity(mod, NewCommunity{Name: "New-B.oard_1", Title: "t", GroupID: 2}), "create {Name:New-B.oard_1 Title:t GroupID:2 NSFW:false Hidden:false}", ""},
+		{f.CreateCommunity(mod, NewCommunity{Name: "New-B.oard_1", Title: "t", Class: "測試", GroupID: 2}), "create {Name:New-B.oard_1 Title:t Class:測試 GroupID:2 NSFW:false Hidden:false IsGroup:false}", ""},
 		{f.CreateCommunity(mod, NewCommunity{Name: "Board"}), "", "bbs_group_id is required"},
 		{f.CreateCommunity(mod, NewCommunity{Name: "a"}), "", "name"},
 		{f.CreateCommunity(mod, NewCommunity{Name: "thirteen-char"}), "", "name"},
 		{f.CreateCommunity(mod, NewCommunity{Name: "../x"}), "", "name"},
+		{f.CreateCommunity(mod, NewCommunity{Name: "Board", GroupID: 2, Class: "三個字"}), "", "bbs_class: 4 columns"},
+		{f.RenameCommunity(mod, "Test", "../x"), "", "new_name"},
+		{f.MoveCommunity(mod, "Test", 0, nil, nil), "", "bbs_group_id"},
+		{f.MoveCommunity(mod, "Test", 0, str("abc"), nil), "", "bbs_class: 4 columns"},
+		{f.MoveCommunity(mod, "Test", 0, nil, str(" ")), "", "title is required"},
+		{f.MoveCommunity(mod, "Test", 0, str("測試"), nil), "move Test 0", ""},
 		{f.SetPostTypes(mod, "Test", make([]PostType, 9)), "", "bbs_post_type"},
 	} {
 		if c.why != "" {

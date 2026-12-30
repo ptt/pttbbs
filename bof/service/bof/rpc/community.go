@@ -17,6 +17,14 @@ func (r *request) optBool(key string) *bool {
 	return &v
 }
 
+func (r *request) optText(key string) *string {
+	if _, ok := r.Get(key); !ok {
+		return nil
+	}
+	v := r.Text(key)
+	return &v
+}
+
 func (r *request) optInt(key string) *int {
 	if _, ok := r.Get(key); !ok {
 		return nil
@@ -73,11 +81,55 @@ func init() {
 		},
 		protocol.CmdCreateCommunity: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			n := flow.NewCommunity{Name: r.Text("name"), Title: r.Text("title"),
-				GroupID: int(r.Int("bbs_group_id")), NSFW: r.Bool("nsfw"), Hidden: r.Bool("hidden")}
+				Class:   r.Text("bbs_class"),
+				GroupID: int(r.Int("bbs_group_id")), NSFW: r.Bool("nsfw"), Hidden: r.Bool("hidden"),
+				IsGroup: r.Bool("is_group")}
 			if r.Err() != nil {
 				return nil, r.Err()
 			}
 			return nil, f.CreateCommunity(r.Actor, n)
+		},
+		protocol.CmdBBSRenameCommunity: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			return nil, f.RenameCommunity(r.Actor, r.Text("community_name"), r.Text("new_name"))
+		},
+		protocol.CmdBBSMoveCommunity: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			gid := int(r.Int("bbs_group_id"))
+			if r.Err() != nil {
+				return nil, r.Err()
+			}
+			return nil, f.MoveCommunity(r.Actor, r.Text("community_name"), gid, r.optText("bbs_class"), r.optText("title"))
+		},
+		protocol.CmdBBSCreateCommunityLink: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			gid := int(r.Int("bbs_group_id"))
+			if r.Err() != nil {
+				return nil, r.Err()
+			}
+			return nil, f.CreateCommunityLink(r.Actor, r.Text("community_name"), gid)
+		},
+		protocol.CmdBBSRemoveCommunityLinks: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+			n, err := f.RemoveCommunityLinks(r.Actor, r.Text("community_name"))
+			if err != nil {
+				return nil, err
+			}
+			m.AddInt("count", int64(n))
+			return m, nil
+		},
+		protocol.CmdBBSRebuildCommunity: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+			bg, err := f.RebuildCommunity(r.Actor, r.Text("community_name"))
+			if err != nil {
+				return nil, err
+			}
+			m.AddInt("in_background", b2i(bg))
+			return m, nil
+		},
+		protocol.CmdBBSMergeCommunities: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+			moved, coll, err := f.MergeCommunities(r.Actor, r.Text("community_name"), r.Text("to_community_name"))
+			if err != nil {
+				return nil, err
+			}
+			m.AddInt("moved", int64(moved))
+			m.AddInt("collisions", int64(coll))
+			return m, nil
 		},
 		// field: a siteapi.Field. No text removes it.
 		protocol.CmdBBSSetCommunityField: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {

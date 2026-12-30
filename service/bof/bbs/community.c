@@ -96,10 +96,12 @@ shim_edit_community(const char *user, const char *from, const char *board,
 
 int
 shim_create_community(const char *user, const char *from, const char *name,
-                      const char *title, int group_id, int nsfw, int hidden)
+                      const char *title, const char *bclass, int group_id,
+                      int nsfw, int hidden, int is_group)
 {
     bof_create_community_response_t res = { 0 };
-    bof_community_t c = { .bbs_attr = BRD_SCORE, .bbs_group_id = group_id };
+    bof_community_t c = { .bbs_attr = is_group ? BRD_GROUPBOARD : BRD_SCORE,
+                          .bbs_group_id = group_id };
     bof_community_t group;
     char dir[PATHLEN], root[GEM_ROOT_SIZE];
     shim_ctx_t x;
@@ -124,12 +126,14 @@ shim_create_community(const char *user, const char *from, const char *name,
         return BOF_ERR_NOT_AN_ADMIN;
     if (strlcpy(c.name, name, sizeof(c.name)) >= sizeof(c.name))
         return BOF_ERR_INVALID_BODY_FIELD;
-    if (nsfw)
+    if (nsfw && !is_group)
         c.bbs_attr |= BRD_OVER18;
     if (hidden)
         c.bbs_attr |= BRD_HIDE | BRD_POSTMASK;
     strlcpy(c.title, title, sizeof(c.title));
     utf8_safe_trim(c.title);
+    strlcpy(c.bbs_class, bclass, sizeof(c.bbs_class));
+    utf8_safe_trim(c.bbs_class);
     bof_create_community_t req = { .community = &c };
 
     // The directory first, as mbbsd does: it is there if the board is, or if
@@ -145,6 +149,216 @@ shim_create_community(const char *user, const char *from, const char *name,
     snprintf(root, sizeof(root), "board:%s", c.name);
     if (gem_root_create(root) != 0)
         fprintf(stderr, "[bof.svc] no gem area for %s\n", c.name);
+    return BOF_OK;
+}
+
+// What changed in the header of a board, in its modlog.
+static void
+modlog_changes(shim_ctx_t *x, const bof_community_t *was)
+{
+    const struct {
+        const char *label, *from, *to;
+    } texts[] = {
+        { "看板名稱", was->name, x->board.name },
+        { "看板類別", was->bbs_class, x->board.bbs_class },
+        { "看板標題", was->title, x->board.title },
+    };
+    const int n = sizeof(texts) / sizeof(texts[0]);
+    int changed = 0;
+    bof_modlog_t m;
+
+    for (int i = 0; i < n; i++)
+        changed += strcmp(texts[i].from, texts[i].to) != 0;
+    if (!changed)
+        return;
+    bof_modlog_init(&m, BOF_MODLOG_EDIT_SETTINGS);
+    for (int i = 0; i < n; i++)
+        if (strcmp(texts[i].from, texts[i].to) != 0)
+            // One change may fit on the first line.
+            (changed == 1 ? bof_modlog_set_change : bof_modlog_add_change)(
+                &m, texts[i].label, texts[i].from, texts[i].to);
+    bof_modlog_write(x->board.name, &x->actor, NULL, 0, &m);
+}
+
+int
+shim_rename_community(const char *user, const char *from, const char *board,
+                      const char *new_name)
+{
+    shim_ctx_t x;
+    int err;
+
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
+        return err;
+    const bof_community_t was = x.board;
+    if (strcmp(was.name, new_name) == 0)
+        return BOF_OK;
+    bof_bbs_rename_community_t req = { .community = was.name,
+                                       .new_name = new_name };
+    if ((err = bof_bbs_rename_community(&x.actor, &req)) != BOF_OK)
+        return err;
+    // That moved the files; the header is changed after them, as in mbbsd.
+    strlcpy(x.board.name, new_name, sizeof(x.board.name));
+    const bof_edit_community_t ed = { .bbs_board_id = was.bbs_board_id,
+                                      .community = &x.board,
+                                      .set = BOF_COMMUNITY_NAME };
+    if ((err = bof_edit_community(&x.actor, &ed)) != BOF_OK) {
+        req = (bof_bbs_rename_community_t){ .community = new_name,
+                                            .new_name = was.name };
+        bof_bbs_rename_community(&x.actor, &req);
+        return err;
+    }
+    sort_bcache();
+    shim_log_admin("SetBoard", x.person.name, x.board.name);
+    modlog_changes(&x, &was);
+    return BOF_OK;
+}
+
+// Whether bid is a group, or the root, that boards may be put in.
+static int
+is_group(int bid)
+{
+    bof_community_t c;
+
+    return bid == 1 || (bid > 1 && bof_bbs_get_community_at(bid, &c) == BOF_OK &&
+                        bof_bbs_lists_communities(&c));
+}
+
+static int
+is_within(int bid, int group)
+{
+    bof_community_t c;
+
+    for (int depth = 0; depth < 64 && bid > 1; depth++) {
+        if (bid == group)
+            return 1;
+        if (bof_bbs_get_community_at(bid, &c) != BOF_OK || c.bbs_group_id == bid)
+            break;
+        bid = c.bbs_group_id;
+    }
+    return 0;
+}
+
+int
+shim_move_community(const char *user, const char *from, const char *board,
+                    int group_id, const char *bclass, const char *title)
+{
+    shim_ctx_t x;
+    unsigned set = 0;
+    int err;
+
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK ||
+        (err = shim_can(&x, BOF_CAN_ADD_MOD_TO_COMMUNITY)) != BOF_OK)
+        return err;
+    const bof_community_t was = x.board;
+    if (group_id > 0) {
+        if (!is_group(group_id) || is_within(group_id, was.bbs_board_id))
+            return BOF_ERR_INVALID_BODY_FIELD;
+        x.board.bbs_group_id = group_id;
+        set |= BOF_COMMUNITY_GROUP;
+    }
+    if (bclass) {
+        strlcpy(x.board.bbs_class, bclass, sizeof(x.board.bbs_class));
+        utf8_safe_trim(x.board.bbs_class);
+        set |= BOF_COMMUNITY_CLASS;
+    }
+    if (title) {
+        strlcpy(x.board.title, title, sizeof(x.board.title));
+        utf8_safe_trim(x.board.title);
+        set |= BOF_COMMUNITY_TITLE;
+    }
+    const bof_edit_community_t ed = { .bbs_board_id = was.bbs_board_id,
+                                      .community = &x.board, .set = set };
+    if ((err = bof_edit_community(&x.actor, &ed)) != BOF_OK)
+        return err;
+    sort_bcache();
+    shim_log_admin(group_id > 0 ? "SetBoardGID" : "SetBoard", x.person.name,
+                   x.board.name);
+    modlog_changes(&x, &was);
+    return BOF_OK;
+}
+
+int
+shim_create_community_link(const char *user, const char *from,
+                           const char *board, int group_id)
+{
+    shim_ctx_t x;
+    int err;
+
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
+        return err;
+    const bof_bbs_community_link_t req = {
+        .bbs_group_id = group_id, .bbs_target_id = x.board.bbs_board_id,
+    };
+    if ((err = bof_bbs_create_community_link(&x.actor, &req)) == BOF_OK)
+        sort_bcache();
+    return err;
+}
+
+int
+shim_remove_community_links(const char *user, const char *from,
+                            const char *board, int *count)
+{
+    shim_ctx_t x;
+    int err;
+
+    *count = 0;
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK ||
+        (err = bof_bbs_remove_community_links(&x.actor, x.board.bbs_board_id,
+                                              count)) != BOF_OK)
+        return err;
+    sort_bcache();
+    shim_log_admin("DelLink", x.person.name, x.board.name);
+    return BOF_OK;
+}
+
+int
+shim_rebuild_community(const char *user, const char *from, const char *board,
+                       int *in_background)
+{
+    bof_bbs_rebuild_community_response_t res = { 0 };
+    bof_modlog_t m;
+    shim_ctx_t x;
+    int err;
+
+    *in_background = 0;
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK)
+        return err;
+    const bof_bbs_rebuild_community_t req = { .community = x.board.name };
+    if ((err = bof_bbs_rebuild_community(&x.actor, &req, &res)) != BOF_OK)
+        return err;
+    *in_background = res.in_background;
+    if (!res.in_background)
+        touchbtotal(x.board.bbs_board_id);
+    bof_modlog_write(x.board.name, &x.actor, NULL, 0,
+                     bof_modlog_init(&m, BOF_MODLOG_REBUILD_INDEX));
+    return BOF_OK;
+}
+
+int
+shim_merge_communities(const char *user, const char *from, const char *board,
+                       const char *source, int *moved, int *collisions)
+{
+    bof_bbs_merge_communities_response_t res = { 0 };
+    bof_community_t src;
+    bof_modlog_t m;
+    shim_ctx_t x;
+    int err;
+
+    *moved = *collisions = 0;
+    if ((err = shim_enter_any(&x, user, from, board)) != BOF_OK ||
+        (err = bof_get_community(source, &src)) != BOF_OK)
+        return err;
+    const bof_bbs_merge_communities_t req = { .from = src.name,
+                                              .to = x.board.name };
+    if ((err = bof_bbs_merge_communities(&x.actor, &req, &res)) != BOF_OK)
+        return err;
+    *moved = res.moved;
+    *collisions = res.collisions;
+    touchbtotal(x.board.bbs_board_id);
+    touchbtotal(src.bbs_board_id);
+    bof_modlog_set_field(bof_modlog_init(&m, BOF_MODLOG_MERGE_BOARD),
+                         "來源看板", "%s", src.name);
+    bof_modlog_write(x.board.name, &x.actor, NULL, 0, &m);
     return BOF_OK;
 }
 

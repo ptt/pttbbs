@@ -53,6 +53,19 @@ func AccessTo(src Source, p *Person, b *Board) (a Access) {
 	return a
 }
 
+// CanMoveCommunity: who runs groups moves b between those, but not to where
+// that would make them more to b than now.
+func CanMoveCommunity(src Source, p *Person, b, into *Board) Verdict {
+	switch {
+	case b.GID == into.BID || p.isSysop(siteconst.PERM_BOARDS):
+		return Ask(src, p, siteapi.CanAddModToCommunity, Target{Board: b})
+	case !p.mayRunGroups():
+		return deny(siteapi.DeniedRole, ErrNotAdmin)
+	}
+	from, to := GroupRole(src.Fact(FactGroupRoles, p, b)), GroupRole(src.Fact(FactGroupRolesHere, p, into))
+	return allowIf(from&to&GroupOp != 0 && to&^from == 0, ErrNotAdmin)
+}
+
 // ModRole is what p does as in b, for a modlog that shows no names: what is
 // closest to the board.
 type ModRole uint8

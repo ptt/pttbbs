@@ -57,6 +57,12 @@ func (b BBS) LockPost(a flow.Actor, post int32, locked bool) error {
 	}, a.Name, a.From)
 }
 
+func (b BBS) HidePost(a flow.Actor, post int32, hidden bool, reason string) error {
+	return b.callAs(a, onPostID(post), func(c []*C.char) C.int {
+		return C.shim_hide_post(c[0], c[1], C.int32_t(post), asked(&hidden), c[2])
+	}, a.Name, a.From, reason)
+}
+
 func (b BBS) SetPostModes(a flow.Actor, post int32, enable, disable []string) error {
 	ss := append([]string{a.Name, a.From}, enable...)
 	ss = append(append(ss, disable...), "") // never empty after the first two

@@ -540,6 +540,14 @@ func Can(p *Person, a siteapi.Ability, t Target, f *Facts) Verdict {
 		return allowIf(b != nil && (mayModerate(p, b, f) || (p.ID != 0 && f.get(FactIsFriend) != 0)), ErrNotAllowed)
 	case siteapi.CanBBSQueryLogins:
 		return allowIf(p.has(siteconst.PERM_SYSOP|siteconst.PERM_ACCOUNTS|siteconst.PERM_POLICE_MAN), ErrNotAdmin)
+	case siteapi.CanBBSEditXfiles:
+		return allowIf(p.isSysop(siteconst.PERM_VIEWSYSOP), ErrNotAdmin)
+	case siteapi.CanBBSSearchUsers:
+		return allowIf(p.has(siteconst.PERM_SYSOP|siteconst.PERM_ACCOUNTS|siteconst.PERM_POLICE_MAN), ErrNotAdmin)
+	case siteapi.CanBBSVerifySearch:
+		return allowIf(p.isSysop(siteconst.PERM_ACCOUNTS), ErrNotAdmin)
+	case siteapi.CanBBSViolateLaw:
+		return allowIf(p.isSysop(siteconst.PERM_ACCOUNTS|siteconst.PERM_POLICE), ErrNotAdmin)
 
 	case siteapi.CanListReports:
 		return allowIf(p.isSysop(siteconst.PERM_POLICE|siteconst.PERM_POLICE_MAN), ErrNotAdmin)

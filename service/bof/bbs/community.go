@@ -154,8 +154,69 @@ func (b BBS) CreateCommunity(a flow.Actor, n flow.NewCommunity) error {
 		of.boardID = n.GroupID
 	}
 	return b.callAs(a, of, func(c []*C.char) C.int {
-		return C.shim_create_community(c[0], c[1], c[2], c[3], C.int(n.GroupID), asked(&n.NSFW), asked(&n.Hidden))
-	}, a.Name, a.From, n.Name, n.Title)
+		return C.shim_create_community(c[0], c[1], c[2], c[3], c[4], C.int(n.GroupID), asked(&n.NSFW), asked(&n.Hidden), asked(&n.IsGroup))
+	}, a.Name, a.From, n.Name, n.Title, n.Class)
+}
+
+func (b BBS) RenameCommunity(a flow.Actor, board, newName string) error {
+	return b.callAs(a, onBoard(board), func(c []*C.char) C.int {
+		return C.shim_rename_community(c[0], c[1], c[2], c[3])
+	}, a.Name, a.From, board, newName)
+}
+
+func (b BBS) MoveCommunity(a flow.Actor, board string, groupID int, class, title *string) error {
+	if groupID > 0 {
+		if err := b.mayMove(a, board, groupID); err != nil {
+			return err
+		}
+	}
+	// What is nil stays as it is.
+	ss, at := []string{a.Name, a.From, board}, map[*string]int{}
+	for _, v := range []*string{class, title} {
+		if v != nil {
+			at[v] = len(ss)
+			ss = append(ss, *v)
+		}
+	}
+	return b.callAs(a, onBoard(board), func(c []*C.char) C.int {
+		given := func(v *string) *C.char {
+			if i := at[v]; i > 0 {
+				return c[i]
+			}
+			return nil
+		}
+		return C.shim_move_community(c[0], c[1], c[2], C.int(groupID), given(class), given(title))
+	}, ss...)
+}
+
+func (b BBS) CreateCommunityLink(a flow.Actor, board string, groupID int) error {
+	return b.callAs(a, about{boardID: groupID}, func(c []*C.char) C.int {
+		return C.shim_create_community_link(c[0], c[1], c[2], C.int(groupID))
+	}, a.Name, a.From, board)
+}
+
+func (b BBS) RemoveCommunityLinks(a flow.Actor, board string) (int, error) {
+	var n C.int
+	err := b.callAs(a, onBoard(board), func(c []*C.char) C.int {
+		return C.shim_remove_community_links(c[0], c[1], c[2], &n)
+	}, a.Name, a.From, board)
+	return int(n), err
+}
+
+func (b BBS) RebuildCommunity(a flow.Actor, board string) (bool, error) {
+	var bg C.int
+	err := b.callAs(a, onBoard(board), func(c []*C.char) C.int {
+		return C.shim_rebuild_community(c[0], c[1], c[2], &bg)
+	}, a.Name, a.From, board)
+	return bg != 0, err
+}
+
+func (b BBS) MergeCommunities(a flow.Actor, from, to string) (int, int, error) {
+	var moved, coll C.int
+	err := b.callAs(a, onBoard(to), func(c []*C.char) C.int {
+		return C.shim_merge_communities(c[0], c[1], c[2], c[3], &moved, &coll)
+	}, a.Name, a.From, to, from)
+	return int(moved), int(coll), err
 }
 
 func (b BBS) SetCommunityFile(a flow.Actor, board, field, text string) error {

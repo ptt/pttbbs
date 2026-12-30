@@ -94,6 +94,9 @@ int shim_enter_new_post(shim_ctx_t *x, const char *user, const char *from,
                         const char *board);
 void shim_tell_writer(const shim_ctx_t *x, shim_writer_t *out);
 
+/* A line of FN_USIES, as log_usies() of mbbsd. */
+void shim_log_admin(const char *what, const char *user, const char *mesg);
+
 /* A post that the BBS makes for the person, whom the caller checked: with
  * the person as the actor's, BoF would go by the rules for users and drop
  * the modes. */

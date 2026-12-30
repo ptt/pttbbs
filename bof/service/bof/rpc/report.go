@@ -70,6 +70,13 @@ func init() {
 			}
 			return nil, f.BBS.LockPost(r.Actor, id, on)
 		},
+		protocol.CmdBBSHidePost: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			id, on := int32(r.ID("post_id", 32)), r.must("hidden")
+			if r.Err() != nil {
+				return nil, r.Err()
+			}
+			return nil, f.HidePost(r.Actor, id, on, r.Text("reason"))
+		},
 		// enable and disable, any number of each: marked, solved, suspicious.
 		protocol.CmdBBSSetPostModes: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id := int32(r.ID("post_id", 32))

@@ -11,6 +11,7 @@
 
 const char site_str_security[] = NAME_SECURITY;
 const char site_str_notice[] = NAME_NOTICE;
+const char site_str_police[] = NAME_POLICE;
 const char site_str_system_police[] = NAME_SYSTEM_POLICE;
 const char site_str_owner_system[] = OWNER_SYSTEM;
 const char site_str_owner_court[] = OWNER_COURT;
