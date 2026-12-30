@@ -24,7 +24,7 @@ CPROG_WITH_UTIL := \
 	redir		setrole 	update_online \
 	rpt_perm	rpt_email	rpt_brdlimit	\
 	munin		useractive_munin	manscan	\
-	fhdr_checker	\
+	fhdr_checker	fix_title	\
 	check_moderators	showboard	pollreport	\
 	checkgroups	mergedir	\
 	$(END)
