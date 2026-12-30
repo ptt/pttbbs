@@ -82,6 +82,7 @@ type BBS interface {
 	reportBBS
 	messageBBS
 	groupMailBBS
+	filterBBS
 	regformBBS
 	emailBBS
 	adminBBS

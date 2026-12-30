@@ -85,6 +85,31 @@ func (BBS) CopyMail(a flow.Actor, title string, of flow.MailRef) (flow.Mail, err
 	return mail(&o), err
 }
 
+// CheckMail waits for content.svc without the lock.
+func (BBS) CheckMail(a flow.Actor, d flow.MailDraft) (v flow.ContentVerdict, err error) {
+	if C.shim_filter_enabled() == 0 {
+		return v, nil
+	}
+	var draft C.shim_draft_t
+	var raw C.content_verdict_t
+	var out C.shim_verdict_t
+	if err = call(func(c []*C.char) C.int {
+		return C.shim_draft_mail(c[0], c[1], c[2], c[3], c[4], cbool(d.Group), C.int(d.Recipients), &draft)
+	}, a.Name, a.From, d.Recipient, d.Title, d.Content); err != nil {
+		return v, err
+	}
+	var own sync.Mutex
+	_ = callWith(&own, func(c []*C.char) C.int { C.shim_filter(&draft, c[0], &raw); return 0 }, a.From)
+	_ = call(func(c []*C.char) C.int { C.shim_end_draft(&draft, c[0], &raw, &out); return 0 }, a.From)
+	return flow.ContentVerdict{Deny: out.deny != 0, Ban: out.ban != 0,
+		Reason: C.GoString(&out.reason[0]), Details: C.GoString(&out.details[0])}, nil
+}
+
+func (BBS) GiveTicket(a flow.Actor, reason, memo string) error {
+	return call(func(c []*C.char) C.int { return C.shim_give_ticket(c[0], c[1], c[2], c[3]) },
+		a.Name, a.From, reason, memo)
+}
+
 // forwardMu, not mu: activity.svc may ask for a pause.
 var forwardMu sync.Mutex
 

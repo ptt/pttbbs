@@ -18,9 +18,10 @@ DEPS=	deps=$$(cat $(ABS_SRCROOT)/pttbbs.conf $(ABS_SRCROOT)/include/*.h $(ABS_SR
 
 # The C side alone, without cgo and the services it asks.
 SHIM_TEST=	tests/test_shim
-SHIM_OBJS=	$(addprefix $(OBJDIR)/bbs/,judge.o mail.o post.o shim.o)
+SHIM_OBJS=	$(addprefix $(OBJDIR)/bbs/,judge.o filter.o mail.o post.o shim.o)
 SHIM_WRAPS=	StatGetUserDailyMail StatAddUserDailyMail mailbox_create \
-		person_svc_money mail_internet activity_forward
+		person_svc_money mail_internet activity_forward \
+		content_filter
 $(SHIM_OBJS): CFLAGS+= -finput-charset=utf8 -fexec-charset=utf8 -Wno-invalid-source-encoding
 $(OBJDIR)/tests/test_shim.o: CFLAGS+= -fexec-charset=utf8
 

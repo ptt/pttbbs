@@ -119,6 +119,59 @@ kick_sessions(const char *user, uint32_t person, const char *name)
     }
 }
 
+// As violatelaw_ticket() of mbbsd.
+int
+shim_give_ticket(const char *user, const char *from, const char *reason,
+                 const char *memo)
+{
+    static const char police[] = BBSMNAME " 系統警察";
+    char title[128], file[BOF_POST_FILE_MAX], *body = NULL;
+    bof_bbs_account_t u;
+    shim_ctx_t x;
+    const int uid = bof_site_find_account(user, &u);
+    int err;
+
+    if (uid <= 0)
+        return BOF_ERR_COULDNT_FIND_PERSON;
+    // The counters first: the perm alone would let the ticket be paid at once.
+    bof_bbs_adjust_t a = {
+        .person.bbs_local_user = bof_bbs_local_person(uid, (uint32_t)u.published_at),
+        .vl_count = 1, .set = BOF_BBS_SET_TIMEVIOLATELAW,
+        .timeviolatelaw = time(NULL),
+    };
+    const bof_bbs_set_perms_t perms = {
+        .person = a.person, .set = PERM_VIOLATELAW, .reason = police,
+    };
+    if ((err = bof_bbs_adjust(NULL, &a, NULL)) != BOF_OK ||
+        (err = bof_site_set_perms(NULL, &perms, NULL)) != BOF_OK)
+        return err;
+    kick_sessions(police, (uint32_t)uid, u.name);
+    site_notify_person(u.name, SITE_NOTICE_ACCOUNT_CHANGED);
+
+    snprintf(title, sizeof(title), "[報告] %s:%s 判決", u.name, reason);
+    if (asprintf(&body, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     "
+                 ANSI_COLOR(1;32) "%s" ANSI_RESET "因" ANSI_COLOR(1;35) "%s"
+                 ANSI_RESET "行為，\n違反本站站規，處以" ANSI_COLOR(1;35)
+                 "罰單處分" ANSI_RESET "，特此公告\n\n\n%s\n",
+                 police, u.name, reason, memo) < 0)
+        return BOF_OK;
+    if (shim_enter_any(&x, u.name, from, STR_BAN_NOTICE_BOARDS) == BOF_OK)
+        shim_system_post(&x, "[" BBSMNAME "法院]", 0, title, body, file,
+                         sizeof(file));
+    free(body);
+    if (asprintf(&body, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     "
+                 ANSI_COLOR(1;32) "%s" ANSI_RESET "因" ANSI_COLOR(1;35) "%s"
+                 ANSI_RESET "行為，\n違反本站站規，處以" ANSI_COLOR(1;35)
+                 "罰單處分" ANSI_RESET "，特此通知\n\n%s\n\n"
+                 "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n"
+                 "(P)lay【娛樂與休閒】=>(P)ay【量販店】=> (1)ViolateLaw 繳罰單\n"
+                 "以繳交罰單。\n", police, u.name, reason, memo) >= 0) {
+        shim_mail_file(u.name, "[報告] 違法判決報告", body, NULL, 0);
+        free(body);
+    }
+    return BOF_OK;
+}
+
 int
 shim_purge_person(const char *user, const char *from, const char *person,
                   const char *reason)

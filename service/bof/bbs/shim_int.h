@@ -87,6 +87,10 @@ int shim_enter_key(shim_ctx_t *x, const char *user, const char *from,
                    const shim_key_t *key, bof_post_ref_t *ref,
                    bof_post_t *fh);
 
+/* A mail as it is stored, to free(). */
+char *shim_mail_text(const bof_person_t *p, const char *from,
+                     const char *title, const char *body);
+
 /* A post that the BBS makes for the person, whom the caller checked: with
  * the person as the actor's, BoF would go by the rules for users and drop
  * the modes. */

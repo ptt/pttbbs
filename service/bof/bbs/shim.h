@@ -15,6 +15,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "content.h"
 
 /* judge.c: what the rules look at of user, of the board or the post, and of
  * the person that a call is about (those may be NULL); then what they say, for
@@ -294,6 +295,30 @@ int shim_deliver_mail(const char *user, const char *from, const char *recipient,
                       shim_mail_t *out);
 int shim_copy_mail(const char *user, const char *from, const char *title,
                    const char *mailbox, const char *file, shim_mail_t *out);
+
+/* filter.c: a draft is made, content.svc asked about it (without the lock, for
+ * seconds), and the draft ended, which reports it if that is the verdict. */
+typedef struct shim_draft_t {
+    char path[256], sender[16], recipient[16];
+    char title[256];            /* Big5 */
+    unsigned flags;             /* CONTENT_F_* */
+    int recipients;
+} shim_draft_t;
+typedef struct shim_verdict_t {
+    int deny, ban;
+    char reason[1024], details[CONTENT_SVC_RESP_MAX * 2];
+} shim_verdict_t;
+int shim_filter_enabled(void);
+int shim_draft_mail(const char *user, const char *from, const char *recipient,
+                    const char *title, const char *body, int multi,
+                    int recipients, shim_draft_t *out);
+void shim_filter(const shim_draft_t *d, const char *from,
+                 content_verdict_t *v);
+void shim_end_draft(const shim_draft_t *d, const char *from,
+                    const content_verdict_t *v, shim_verdict_t *out);
+/* A fine: until it is paid the person may do little. */
+int shim_give_ticket(const char *user, const char *from, const char *reason,
+                     const char *memo);
 
 typedef struct shim_forward_t {
     char address[64];           /* "": mails are not forwarded */

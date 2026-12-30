@@ -30,9 +30,9 @@ has_free_mails(const bof_person_t *p)
 // The text of a mail as mbbsd's editor writes it: who sent it and when, the
 // notice about new accounts, and where from. In the encoding of the files,
 // to free().
-static char *
-mail_text(const bof_person_t *p, const char *from, const char *title,
-          const char *body)
+char *
+shim_mail_text(const bof_person_t *p, const char *from, const char *title,
+               const char *body)
 {
     char head[WRAPMARGIN * 3 + 4], origin[WRAPMARGIN], notice[4096] = "";
     char *text, *stored;
@@ -100,6 +100,24 @@ copy_to_sender(shim_ctx_t *x, const char *title, const char *mailbox,
     return err;
 }
 
+static int
+mailbox_full(const bof_person_t *p)
+{
+    bof_bbs_account_t a;
+    const int limit = mail_max_keep(p->bbs_perms, 0);
+    int mails = 0;
+
+    if ((p->bbs_perms & PERM_ADMIN) || limit <= 0)
+        return 0;
+    bof_bbs_get_mailbox_counts(p->name, &mails, NULL, NULL);
+    if (mails <= limit * MAILBOX_RECV_FACTOR)
+        return 0;
+    // What they bought takes a call of person.svc: only if it matters.
+    return bof_site_get_account(p->id, &a) != 0 ||
+        mails > mail_max_keep(p->bbs_perms, (uint32_t)a.bbs_exmailbox) *
+            MAILBOX_RECV_FACTOR;
+}
+
 int
 shim_send_mail(const char *user, const char *from, const char *recipient,
                const char *title, const char *copy_title, const char *body,
@@ -127,13 +145,15 @@ shim_send_mail(const char *user, const char *from, const char *recipient,
                        NULL)) != BOF_OK)
         return err;
     if (!takes_mail_of(&to, x.person.name))
-        return BOF_ERR_BBS_NOT_ALLOWED;
-    // Checked and counted in one call: no other mail of the web in between.
+        return BOF_ERR_BBS_RECIPIENT_REJECTED;
     const int to_self = strcasecmp(x.person.name, to.name) == 0;
+    if (!to_self && mailbox_full(&to))
+        return BOF_ERR_BBS_MAILBOX_FULL;
+    // Checked and counted in one call: no other mail of the web in between.
     if (!to_self && !has_free_mails(&x.person))
         return BOF_ERR_BBS_MAIL_QUOTA_EXCEEDED;
 
-    if (!(stored = mail_text(&x.person, from, title, body)))
+    if (!(stored = shim_mail_text(&x.person, from, title, body)))
         return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
     bof_create_private_message_t req = {
         .recipient = to.name, .content = stored, .content_len = strlen(stored),
@@ -157,24 +177,6 @@ shim_send_mail(const char *user, const char *from, const char *recipient,
                                      to.name, &copy) == BOF_OK;
     }
     return BOF_OK;
-}
-
-static int
-mailbox_full(const bof_person_t *p)
-{
-    bof_bbs_account_t a;
-    const int limit = mail_max_keep(p->bbs_perms, 0);
-    int mails = 0;
-
-    if ((p->bbs_perms & PERM_ADMIN) || limit <= 0)
-        return 0;
-    bof_bbs_get_mailbox_counts(p->name, &mails, NULL, NULL);
-    if (mails <= limit * MAILBOX_RECV_FACTOR)
-        return 0;
-    // What they bought takes a call of person.svc: only if it matters.
-    return bof_site_get_account(p->id, &a) != 0 ||
-        mails > mail_max_keep(p->bbs_perms, (uint32_t)a.bbs_exmailbox) *
-            MAILBOX_RECV_FACTOR;
 }
 
 int
@@ -253,7 +255,7 @@ shim_deliver_mail(const char *user, const char *from, const char *recipient,
         req.bbs_copy_of = &same;
     } else {
         if (!raw)
-            stored = mail_text(&x.person, from, title, body);
+            stored = shim_mail_text(&x.person, from, title, body);
         else if ((stored = malloc(strlen(body) + 1)))
             UTF8_TO_STORAGE(body, stored, strlen(body) + 1);
         if (!stored)
