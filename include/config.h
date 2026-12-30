@@ -207,6 +207,11 @@
 #define BN_POLICELOG    "PoliceLog"
 #endif
 
+/* Where tickets are announced. */
+#ifndef BN_VIOLATELAW
+#define BN_VIOLATELAW   "ViolateLaw"
+#endif
+
 #ifndef BN_UNANONYMOUS
 #define BN_UNANONYMOUS "UnAnonymous"
 #endif
@@ -383,7 +388,7 @@
 
 /* 停權通知中請使用者查詢的看板 */
 #ifndef STR_BAN_NOTICE_BOARDS
-#define STR_BAN_NOTICE_BOARDS "ViolateLaw"
+#define STR_BAN_NOTICE_BOARDS BN_VIOLATELAW
 #endif
 
 /* mbbsd 的 listen backlog */

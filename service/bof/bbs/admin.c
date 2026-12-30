@@ -155,7 +155,7 @@ shim_give_ticket(const char *user, const char *from, const char *reason,
                  "罰單處分" ANSI_RESET "，特此公告\n\n\n%s\n",
                  police, u.name, reason, memo) < 0)
         return BOF_OK;
-    if (shim_enter_any(&x, u.name, from, STR_BAN_NOTICE_BOARDS) == BOF_OK)
+    if (shim_enter_any(&x, u.name, from, BN_VIOLATELAW) == BOF_OK)
         shim_system_post(&x, "[" BBSMNAME "法院]", 0, title, body, file,
                          sizeof(file));
     free(body);

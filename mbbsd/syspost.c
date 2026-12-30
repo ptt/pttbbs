@@ -129,7 +129,7 @@ post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname)
     log_user_security(userid, "[AutoPerm] Enabled %s on board %s\n", perm_name, brdname ? brdname : "");
 }
 
-// Penalties (違規處分) are announced in ViolateLaw and mailed. police is who
+// Penalties (違規處分) are announced in BN_VIOLATELAW and mailed. police is who
 // gives them: NULL for the current user (police or SYSOP), shown as
 // VIOLATELAW_POLICE and with the account in BN_POLICELOG, or the name of a
 // system check (e.g. BBSMNAME " 系統警察"), shown as it is.
@@ -161,7 +161,7 @@ violatelaw_post(const char *userid, const char *police, const char *reason,
 	    "違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET
             "，特此公告\n\n\n%s\n",
 	    police, userid, reason, result, memo ? memo : "");
-    post_msg("ViolateLaw", title, msg, "[" BBSMNAME "法院]");
+    post_msg(BN_VIOLATELAW, title, msg, "[" BBSMNAME "法院]");
 }
 
 #define VIOLATELAW_MAIL_FROM  "[" BBSMNAME "警察局]"
