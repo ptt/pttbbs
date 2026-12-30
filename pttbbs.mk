@@ -122,6 +122,9 @@ PTT_LDFLAGS+=	-Wl,-z,relro,-z,now
 endif
 
 ifeq (${OSTYPE},Linux)
+PTT_CFLAGS+=    -D_GNU_SOURCE
+PTT_CXXFLAGS+=  -D_GNU_SOURCE
+CGO_OS_CFLAGS:= -D_GNU_SOURCE
 PTT_LDLIBS+=    -lrt -pthread
 endif
 

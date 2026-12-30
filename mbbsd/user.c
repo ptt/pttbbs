@@ -394,7 +394,9 @@ kick_all(const char *user)
 {
     uint32_t person = person_find(user, NULL);
     bool mine = false;
-    userinfo_t *ui;
+    userinfo_t *ui = NULL;
+    if (!person)
+	return;
 
     // Kicked ones are gone by then (or sleep after a crash, which the search
     // skips), so the next is the first that isn't mine.

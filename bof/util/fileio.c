@@ -5,9 +5,6 @@
  * SPDX-License-Identifier: MIT
  */
 
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE  // nftw()
-#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>

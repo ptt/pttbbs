@@ -8,10 +8,6 @@
 #ifndef PTTBBS_CLEANUP_H_
 #define PTTBBS_CLEANUP_H_
 
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -2329,8 +2329,17 @@ view_action_verb(ChatUser *cu, char cmd)       /* Thor.0726: 新加動詞分類顯示 */
 	    }
 	    else
 	    {
-		strncat(data, "        ", MAX_VERB_LEN - strlen(p));
-		strncat(expn, "        ", MAX_VERB_LEN - strlen(q));
+		size_t plen = strlen(p), qlen = strlen(q);
+		if (plen < MAX_VERB_LEN) {
+		    size_t dlen = strlen(data), pad = MAX_VERB_LEN - plen;
+		    memset(data + dlen, ' ', pad);
+		    data[dlen + pad] = '\0';
+		}
+		if (qlen < MAX_VERB_LEN) {
+		    size_t elen = strlen(expn), pad = MAX_VERB_LEN - qlen;
+		    memset(expn + elen, ' ', pad);
+		    expn[elen + pad] = '\0';
+		}
 	    }
 	}
     }

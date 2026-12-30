@@ -7,7 +7,7 @@ include $(SRCROOT)/pttbbs.mk
 ABS_SRCROOT:=	$(shell cd $(SRCROOT) && pwd)
 GO_LDFLAGS=	-ldflags "-X main.defaultBBSHome=$(BBSHOME)"
 GO_ENV=	CC="$(CC)" \
-	CGO_CFLAGS="-I$(ABS_SRCROOT)/include -I$(ABS_SRCROOT)/bof/include -I$(ABS_SRCROOT)/site/include -DBBSHOME='\"$(BBSHOME)\"' -DPTT_CGO_DEPS=$$deps -Wno-invalid-source-encoding -finput-charset=utf8 -fexec-charset=utf8" \
+	CGO_CFLAGS="$(CGO_OS_CFLAGS) -I$(ABS_SRCROOT)/include -I$(ABS_SRCROOT)/bof/include -I$(ABS_SRCROOT)/site/include -DBBSHOME='\"$(BBSHOME)\"' -DPTT_CGO_DEPS=$$deps -Wno-invalid-source-encoding -finput-charset=utf8 -fexec-charset=utf8" \
 	CGO_LDFLAGS="-L$(ABS_SRCROOT)/bof -lbof_gateway -L$(ABS_SRCROOT)/common/bbs -lcmbbs -L$(ABS_SRCROOT)/common/sys -lcmsys -L$(ABS_SRCROOT)/common/osdep -losdep $(LDLIBS)"
 # Go does not watch the C libraries: their hash (taken after libs) in
 # CGO_CFLAGS makes it link again.

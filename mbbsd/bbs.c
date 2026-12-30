@@ -684,24 +684,24 @@ readdoent(int num, fileheader_t *ent, PSB_CTX *ctx)
     else if (by_comments) {
         int n = (int)ent->comments;
         if (n >= MAX_DISPLAY_SCORE)
-            sprintf(recom, "%cmÃz", hot_comment_color(n));
+            SNPRINTF(recom, "%cmÃz", hot_comment_color(n));
         else if (n > 9)
-            sprintf(recom, "3m%2d", n);
+            SNPRINTF(recom, "3m%2d", n);
         else if (n > 0)
-            sprintf(recom, "2m%2d", n);
+            SNPRINTF(recom, "2m%2d", n);
         else
             STRLCPY(recom, "0m  ");
     }
-    else if(score >= MAX_DISPLAY_SCORE)
-	  strcpy(recom,"1mÃz");
-    else if(score>9)
-	  sprintf(recom,"3m%2d",score);
-    else if(score>0)
-	  sprintf(recom,"2m%2d",score);
+    else if (score >= MAX_DISPLAY_SCORE)
+	STRLCPY(recom, "1mÃz");
+    else if (score > 9)
+	SNPRINTF(recom, "3m%2d", score);
+    else if (score > 0)
+	SNPRINTF(recom, "2m%2d", score);
     else if(score <= -MAX_DISPLAY_SCORE)
-	  sprintf(recom,"0mXX");
+	  STRLCPY(recom, "0mXX");
     else if(score<-10)
-	  sprintf(recom,"0mX%d",-score);
+	  SNPRINTF(recom, "0mX%d", -score / 10);
     else STRLCPY(recom, "0m  ");
 
     /* start printing */
@@ -2377,7 +2377,8 @@ read_post(int ent, fileheader_t * fhdr, const char *direct)
         size_t bn_len = strlen(bn);
         if (bn_len <= 1 || bn_len > BRDNAME_SIZE)
             break;
-        strncpy(bnbuf, bn, bn_len - 1);
+        memcpy(bnbuf, bn, bn_len - 1);
+        bnbuf[bn_len - 1] = '\0';
         setbfile(genbuf, bnbuf, fhdr->filename);
         // Comments go to (and are published for) the original board.
         live_bid = getbnum(bnbuf);
@@ -3197,21 +3198,15 @@ comment(int ent, fileheader_t * fhdr, const char *direct)
     // make sure to do modification
     if (!IS_ENABLED(CONFIG_NEST))
     {
-        // to hold ':wq', ':q!' 'ZZ'
 	char ans[2];
 	sprintf(buf+strlen(buf),
 		ANSI_REVERSE "%-*s" ANSI_RESET " ½T©w[y/N]:",
 		maxlength, msg);
 	move(b_lines, 0);
 	clrtoeol();
-	if(!getdata(b_lines, 0, buf, ans, sizeof(ans), LCECHO))
-            return FULLUPDATE;
-        if (ans[0] == 'y' ||
-            strncmp(ans, ":w", 2) == 0 ||
-            strcmp(ans, "zz") == 0) {
-            // success!
-        } else
-            return FULLUPDATE;
+	if (!getdata(b_lines, 0, buf, ans, sizeof(ans), LCECHO) ||
+	    ans[0] != 'y')
+	    return FULLUPDATE;
     }
 
     if (content_check(CONTENT_KIND_COMMENT, NULL, 0, 0, NULL, NULL, msg))
