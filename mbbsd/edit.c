@@ -79,10 +79,8 @@ enum {
  *     自動縮排
  *   phone mode:
  *     特殊符號編輯
- *   raw mode:
- *     ignore Ctrl('S'), Ctrl('Q'), Ctrl('T')
- *     贊曰: 這有什麼用? 看起來是 modem 上傳用 (沒人在用這個了吧)
- *     拿來當 dbcs option 吧
+ *   markdown mode:
+ *     Markdown 編輯模式
  *
  * editor 支援了區塊選擇的功能（多行選取 或 單行中的片段），對於一個 selected
  * block，可以 cut, copy, cancel, 或者存到暫取檔，甚至是往左/右 shift。詳見
@@ -144,7 +142,6 @@ typedef struct editor_internal_t {
     bool          ansimode;
     bool          indent_mode;
     bool          phone_mode;
-    bool          raw_mode;
     char synparser;		// syntax parser
 
     char *searched_string;
@@ -158,8 +155,6 @@ static editor_internal_t *curr_buf = NULL;
 
 static const char * const fp_bak = "bak";
 
-/* Session variables, TODO: move to editor_internal_t. */
-static bool mbcs_mode		= true;
 
 // forward declare
 static bool has_block_selection(void);
@@ -351,11 +346,8 @@ line_col_to_pos(const textline_t *line, int col, bool strip_esc)
 	int cw = mb_width(tmp);
 	if ((!strip_esc || *tmp == COMMENT_LINE_MARK) && cw <= 0)
 	    cw = 1;
-	if (col < cw) {
-	    if (!mbcs_mode)
-		tmp += col;
+	if (col < cw)
 	    break;
-	}
 	tmp += w;
 	col -= cw;
     }
@@ -485,13 +477,12 @@ edit_msg(void)
     int cap_len = vs_footer_caption_width(caption);
 
     char status_tail[64];
-    snprintf(status_tail, sizeof(status_tail), "║%s│%c%c%c%s║%3d:%3d",
+    snprintf(status_tail, sizeof(status_tail), "║%s│%c%c%c%c║%3d:%3d",
 	     curr_buf->insert_mode ? "插入" : "取代",
 	     curr_buf->ansimode ? 'A' : 'a',
 	     curr_buf->indent_mode ? 'I' : 'i',
 	     curr_buf->phone_mode ? 'P' : 'p',
-	     !IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE) ? "" :
-	     curr_buf->raw_mode ? "R" : "r",
+	     (curr_buf->flags & EDITFLAG_MARKDOWN) ? 'M' : 'm',
 	     curr_buf->currln + 1, n + 1);
     int status_len = stream_width(status_tail);
 
@@ -559,7 +550,8 @@ edit_msg(void)
 	cmd_bar_register_custom_hotspot(b_lines, rx + 8, rx + 9, Ctrl('V'), edit_cmds);
 	cmd_bar_register_custom_hotspot(b_lines, rx + 9, rx + 10, KEY_EDIT_ESC('I'), edit_cmds);
 	cmd_bar_register_custom_hotspot(b_lines, rx + 10, rx + 11, Ctrl('P'), edit_cmds);
-	cmd_bar_register_custom_hotspot(b_lines, rx + 11, rx + 12, KEY_EDIT_ESC('R'), edit_cmds);
+	if (curr_buf->flags & EDITFLAG_ALLOWFORMAT)
+	    cmd_bar_register_custom_hotspot(b_lines, rx + 11, rx + 12, Ctrl('G'), edit_cmds);
 	cmd_bar_register_custom_hotspot(b_lines, rx + 14, SAFE_MAX_COL, KEY_F5, edit_cmds);
     }
 
@@ -870,28 +862,6 @@ get_lineno_in_window(void)
 }
 
 /**
- * shift given raw data s with length len to left by one byte.
- */
-static void
-raw_shift_left(char *s, int len)
-{
-    int i;
-    for (i = 0; i < len && s[i] != 0; ++i)
-	s[i] = s[i + 1];
-}
-
-/**
- * shift given raw data s with length len to right by one byte.
- */
-static void
-raw_shift_right(char *s, int len)
-{
-    int i;
-    for (i = len - 1; i >= 0; --i)
-	s[i + 1] = s[i];
-}
-
-/**
  * Return the pointer to the next non-space position.
  */
 static char *
@@ -1077,7 +1047,7 @@ adjustline(textline_t *oldp, short len)
 static textline_t *
 split(textline_t * line, int pos, int indent)
 {
-    if (mbcs_mode && pos > 0 && pos < line->len)
+    if (pos > 0 && pos < line->len)
 	pos = fix_cursor(line->data, pos, FC_LEFT);
     if (pos <= line->len) {
 	char  *ptr;
@@ -1159,130 +1129,41 @@ split(textline_t * line, int pos, int indent)
     return line;
 }
 
-/**
- * Insert a character ch to current line.
- *
- * The line will be split if the length is >= WRAPMARGIN.  It'll be split
- * from the last space if any, or start a new line after the last character.
- */
-static void delete_char(void);
-
+/* Delete the complete multibyte character at currpnt; return its display width. */
 static int
 del_currchar(void)
 {
+    textline_t *p = curr_buf->currline;
     if (curr_buf->ansimode)
-	curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, curr_buf->currline), curr_buf->currline);
-    if (curr_buf->currpnt >= curr_buf->currline->len)
+	curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, p), p);
+    if (curr_buf->currpnt >= p->len)
 	return 0;
-    if (mbcs_mode)
-	curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
-    int w = mbcs_mode ? mb_bytes(curr_buf->currline->data + curr_buf->currpnt) : 1;
-    int old_width = stream_width_n(curr_buf->currline->data + curr_buf->currpnt, w);
-    for (; w > 0; w--)
-	delete_char();
+    curr_buf->currpnt = fix_cursor(p->data, curr_buf->currpnt, FC_LEFT);
+    int w = mb_bytes(p->data + curr_buf->currpnt);
+    if (w <= 0)
+	return 0;
+    if (curr_buf->currpnt + w > p->len)
+	w = p->len - curr_buf->currpnt;
+    int old_width = stream_width_n(p->data + curr_buf->currpnt, w);
+    memmove(p->data + curr_buf->currpnt,
+	    p->data + curr_buf->currpnt + w,
+	    p->len - curr_buf->currpnt - w + 1);
+    p->len -= w;
     return old_width;
 }
 
+/* Insert w bytes of one complete character, wrapping before WRAPMARGIN. */
 static void
-raw_insert_char(int ch)
+insert_mb_raw(const char *mb, int w)
 {
-    textline_t *p;
-    char  *s;
-    bool            wordwrap = true;
-
-    if (curr_buf->currline->alloc_len < WRAPMARGIN)
-	curr_buf->currline = adjustline(curr_buf->currline, WRAPMARGIN);
-    p = curr_buf->currline;
-
-    assert(curr_buf->currpnt <= p->len);
-    if (IS_ENABLED(CONFIG_DEBUG)) {
-        assert(curr_buf->currline->mlength == WRAPMARGIN);
-        assert(p->len < p->mlength);
-    }
-
-    block_cancel();
-    raw_shift_right(p->data + curr_buf->currpnt, p->len - curr_buf->currpnt + 1);
-    p->data[curr_buf->currpnt++] = ch;
-    ++(p->len);
-    if (p->len < WRAPMARGIN)
+    if (w <= 0)
 	return;
-
-    s = p->data + (p->len - 1);
-    while (s != p->data && *s == ' ')
-	s--;
-    while (s != p->data && *s != ' ')
-	s--;
-    int split_pos = (int)(s - p->data) + 1;
-    if (s == p->data || (p->len - split_pos) >= WRAPMARGIN - 1) {
-	wordwrap = false;
-	s = p->data + fix_cursor(p->data, p->len - 1, FC_LEFT) - 1;
-	split_pos = (int)(s - p->data) + 1;
-    }
-
-    p = split(p, split_pos, 0);
-
-    p = p->next;
-    if (wordwrap && p->len >= 1 && p->len + 1 < WRAPMARGIN &&
-	!(curr_buf->currline == p && curr_buf->currpnt == p->len)) {
-	if (p->alloc_len < p->len + 1)
-	    p = adjustline(p, p->len + 1);
-	if (IS_ENABLED(CONFIG_DEBUG))
-	    assert(p->len < p->mlength);
-	if (p->data[p->len - 1] != ' ') {
-	    p->data[p->len] = ' ';
-	    p->data[p->len + 1] = '\0';
-	    p->len++;
-	}
-    }
-}
-
-static void
-insert_char(int ch)
-{
-    int old_width = 0;
-    if (!curr_buf->insert_mode)
-	old_width = del_currchar();
-    raw_insert_char(ch);
-    if (!curr_buf->insert_mode) {
-	char str[2] = { (char)ch, 0 };
-	int new_width = stream_width(str);
-	if (new_width > 0 && new_width < old_width) {
-	    raw_insert_char(' ');
-	    curr_buf->currpnt--;
-	}
-	/* Thor: ansi 編輯, 可以overwrite, 不蓋到 ansi code */
-	if (curr_buf->ansimode)
-	    curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, curr_buf->currline), curr_buf->currline);
-    }
-}
-
-/**
- * insert_char twice.
- */
-static void
-insert_dchar(const char *dchar)
-{
-    int w = mb_bytes(dchar);
-    int old_width = 0;
-    if (!curr_buf->insert_mode && !mbcs_mode) {
-	/* Byte-oriented editing: del_currchar() removes 1 byte; overwrite w. */
-	for (int i = 0; i < w; i++)
-	    del_currchar();
-    } else if (!curr_buf->insert_mode) {
-	old_width = del_currchar();
-	/* If a 2-column dchar overwrote a 1-column char, also overwrite the next char.
-	 * If the next char is 2 columns, old_width becomes 3 and the logic below
-	 * will pad a space to keep visual alignment. */
-	if (old_width == 1 &&
-	    mb_width(dchar) >= 2 &&
-	    curr_buf->currpnt < curr_buf->currline->len &&
-	    (!curr_buf->ansimode || curr_buf->currline->data[curr_buf->currpnt] != ESC_CHR)) {
-	    old_width += del_currchar();
-	}
-    }
     textline_t *p = curr_buf->currline;
-    if (mbcs_mode && curr_buf->currpnt < p->len)
+    if (p->alloc_len < WRAPMARGIN)
+	p = curr_buf->currline = adjustline(p, WRAPMARGIN);
+    if (curr_buf->currpnt < p->len)
 	curr_buf->currpnt = fix_cursor(p->data, curr_buf->currpnt, FC_LEFT);
+    block_cancel();
     if (p->len + w >= WRAPMARGIN) {
 	int max_split = (curr_buf->currpnt == p->len) ? p->len : (WRAPMARGIN - 1 - w);
 	char *s = p->data + (max_split - 1);
@@ -1296,37 +1177,81 @@ insert_dchar(const char *dchar)
 	if (s == p->data || (p->len - split_pos) + 1 + lower_extra >= WRAPMARGIN) {
 	    wordwrap = false;
 	    if (curr_buf->currpnt == p->len)
-		s = p->data + p->len - 1;
-	    else
-		s = p->data + fix_cursor(p->data, max_split, FC_LEFT) - 1;
-	    split_pos = (int)(s - p->data) + 1;
-	}
-	p = split(p, split_pos, 0);
-	p = p->next;
-	if (wordwrap && p->len >= 1 && p->len + 1 + lower_extra < WRAPMARGIN &&
-	    !(curr_buf->currline == p && curr_buf->currpnt == p->len)) {
-	    if (p->alloc_len < p->len + 1)
-		p = adjustline(p, p->len + 1);
-	    if (p->data[p->len - 1] != ' ') {
-		p->data[p->len] = ' ';
-		p->data[p->len + 1] = '\0';
-		p->len++;
+		split_pos = p->len;
+	    else {
+		split_pos = fix_cursor(p->data, max_split, FC_LEFT);
+		if (split_pos <= 0)
+		    split_pos = max_split;
 	    }
 	}
-	if (mbcs_mode && curr_buf->currpnt < curr_buf->currline->len)
-	    curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
+	p = split(p, split_pos, 0);
+	textline_t *next = p->next;
+	if (wordwrap && next->len >= 1 && next->len + 1 + lower_extra < WRAPMARGIN &&
+	    !(curr_buf->currline == next && curr_buf->currpnt == next->len)) {
+	    if (next->alloc_len < next->len + 1)
+		next = adjustline(next, next->len + 1);
+	    if (next->data[next->len - 1] != ' ') {
+		next->data[next->len] = ' ';
+		next->data[next->len + 1] = '\0';
+		next->len++;
+	    }
+	}
+	p = curr_buf->currline;
+	if (p->alloc_len < WRAPMARGIN)
+	    p = curr_buf->currline = adjustline(p, WRAPMARGIN);
+	if (curr_buf->currpnt < p->len)
+	    curr_buf->currpnt = fix_cursor(p->data, curr_buf->currpnt, FC_LEFT);
     }
-    for (int i = 0; i < w; i++)
-	raw_insert_char(dchar[i]);
+    assert(curr_buf->currpnt <= p->len);
+    assert(p->len + w < WRAPMARGIN);
+    if (IS_ENABLED(CONFIG_DEBUG)) {
+	assert(p->mlength == WRAPMARGIN);
+	assert(p->len + w < p->mlength);
+    }
+    memmove(p->data + curr_buf->currpnt + w,
+	    p->data + curr_buf->currpnt,
+	    p->len - curr_buf->currpnt + 1);
+    memcpy(p->data + curr_buf->currpnt, mb, w);
+    curr_buf->currpnt += w;
+    p->len += w;
+}
+
+/* Insert one complete multibyte character (handles overwrite padding). */
+static void
+insert_mb(const char *mb, int w)
+{
+    if (w <= 0)
+	return;
+    int old_width = 0;
+    int new_width = stream_width_n(mb, w);
     if (!curr_buf->insert_mode) {
-	int new_width = mb_width(dchar);
+	old_width = del_currchar();
+	if (old_width == 1 && new_width >= 2 &&
+	    curr_buf->currpnt < curr_buf->currline->len &&
+	    (!curr_buf->ansimode || curr_buf->currline->data[curr_buf->currpnt] != ESC_CHR)) {
+	    old_width += del_currchar();
+	}
+    }
+    insert_mb_raw(mb, w);
+    if (!curr_buf->insert_mode) {
 	if (new_width > 0 && new_width < old_width) {
-	    raw_insert_char(' ');
-	    curr_buf->currpnt--;
+	    insert_mb_raw(" ", 1);
+	    if (curr_buf->currpnt > 0)
+		curr_buf->currpnt--;
 	}
 	if (curr_buf->ansimode)
 	    curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, curr_buf->currline), curr_buf->currline);
     }
+}
+
+/* Insert one ASCII/control byte; rejects incomplete high bytes (>= 0x80). */
+static void
+insert_char(int ch)
+{
+    if ((unsigned char)ch >= 0x80)
+	return;
+    char c[2] = { (char)ch, '\0' };
+    insert_mb(c, 1);
 }
 
 static void
@@ -1357,12 +1282,12 @@ insert_string(const char *str)
 	if ((unsigned char)ch >= 0x80) {
 	    int w = mb_bytes(str - 1);
 	    if (w > 1) {
-		insert_dchar(str - 1);
+		insert_mb(str - 1, w);
 		str += w - 1;
-		continue;
 	    }
+	    continue;
 	}
-	if (isprint2(ch) || ch == ESC_CHR)
+	if (isprint((unsigned char)ch) || ch == ESC_CHR)
 	    insert_char(ch);
 	else if (ch == COMMENT_LINE_MARK && curr_buf->currpnt == 0)
 	    insert_char(ch);    // a comment line copied in (e.g. a crosspost)
@@ -1474,19 +1399,6 @@ join(textline_t * line)
 	assert(line->len + line->next->len < WRAPMARGIN);
 	join(line);
 	return false;
-    }
-}
-
-static void
-delete_char(void)
-{
-    int    len;
-
-    if ((len = curr_buf->currline->len)) {
-	assert(curr_buf->currpnt < len);
-
-	raw_shift_left(curr_buf->currline->data + curr_buf->currpnt, curr_buf->currline->len - curr_buf->currpnt + 1);
-	curr_buf->currline->len--;
     }
 }
 
@@ -3544,17 +3456,25 @@ match_paren(void)
 static void
 currline_shift_left(void)
 {
-    int currpnt0;
-
-    if (curr_buf->currline->len <= 0)
+    textline_t *p = curr_buf->currline;
+    if (p->len <= 0)
 	return;
 
-    currpnt0 = curr_buf->currpnt;
+    int currpnt0 = curr_buf->currpnt;
+    int old_len = p->len;
     curr_buf->currpnt = 0;
-    delete_char();
-    curr_buf->currpnt = (currpnt0 <= curr_buf->currline->len) ? currpnt0 : currpnt0 - 1;
+    del_currchar();
+    int del_pos = curr_buf->currpnt;
+    int removed = old_len - p->len;
+    if (currpnt0 >= del_pos + removed)
+	curr_buf->currpnt = currpnt0 - removed;
+    else if (currpnt0 < del_pos)
+	curr_buf->currpnt = currpnt0;
+    if (curr_buf->currpnt > p->len)
+	curr_buf->currpnt = p->len;
+    curr_buf->currpnt = fix_cursor(p->data, curr_buf->currpnt, FC_LEFT);
     if (curr_buf->ansimode)
-	curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, curr_buf->currline), curr_buf->currline);
+	curr_buf->currpnt = ansi2n(n2ansi(curr_buf->currpnt, p), p);
 }
 
 static void
@@ -3574,36 +3494,49 @@ currline_shift_right(void)
 static void
 cursor_to_next_word(void)
 {
-    while (curr_buf->currpnt < curr_buf->currline->len &&
-	    isalnum((unsigned char)curr_buf->currline->data[curr_buf->currpnt]))
-	curr_buf->currpnt++;
-    while (curr_buf->currpnt < curr_buf->currline->len &&
-	    !isalnum((unsigned char)curr_buf->currline->data[curr_buf->currpnt]))
-	curr_buf->currpnt++;
+    textline_t *p = curr_buf->currline;
+    while (curr_buf->currpnt < p->len &&
+	   isalnum((unsigned char)p->data[curr_buf->currpnt]))
+	curr_buf->currpnt += mb_bytes(p->data + curr_buf->currpnt);
+    while (curr_buf->currpnt < p->len &&
+	   !isalnum((unsigned char)p->data[curr_buf->currpnt]))
+	curr_buf->currpnt += mb_bytes(p->data + curr_buf->currpnt);
 }
 
 static void
 cursor_to_prev_word(void)
 {
-    while (curr_buf->currpnt > 0 &&
-	    !isalnum((unsigned char)curr_buf->currline->data[curr_buf->currpnt - 1]))
-	curr_buf->currpnt--;
-    while (curr_buf->currpnt > 0 &&
-	    isalnum((unsigned char)curr_buf->currline->data[curr_buf->currpnt - 1]))
-	curr_buf->currpnt--;
+    textline_t *p = curr_buf->currline;
+    while (curr_buf->currpnt > 0) {
+	int prev = fix_cursor(p->data, curr_buf->currpnt - 1, FC_LEFT);
+	if (isalnum((unsigned char)p->data[prev]))
+	    break;
+	curr_buf->currpnt = prev;
+    }
+    while (curr_buf->currpnt > 0) {
+	int prev = fix_cursor(p->data, curr_buf->currpnt - 1, FC_LEFT);
+	if (!isalnum((unsigned char)p->data[prev]))
+	    break;
+	curr_buf->currpnt = prev;
+    }
 }
 
 static void
 delete_current_word(void)
 {
-    while (curr_buf->currpnt < curr_buf->currline->len) {
-	delete_char();
-	if (!isalnum((unsigned char)curr_buf->currline->data[curr_buf->currpnt]))
+    textline_t *p = curr_buf->currline;
+    while (curr_buf->currpnt < p->len) {
+	int before = p->len;
+	del_currchar();
+	if (p->len == before || curr_buf->currpnt >= p->len ||
+	    !isalnum((unsigned char)p->data[curr_buf->currpnt]))
 	    break;
     }
-    while (curr_buf->currpnt < curr_buf->currline->len) {
-	delete_char();
-	if (!isspace((unsigned char)curr_buf->currline->data[curr_buf->currpnt]))
+    while (curr_buf->currpnt < p->len &&
+	   isspace((unsigned char)p->data[curr_buf->currpnt])) {
+	int before = p->len;
+	del_currchar();
+	if (p->len == before)
 	    break;
     }
 }
@@ -3846,12 +3779,9 @@ upload_file(void)
 	{
 	    char mb[5];
 	    int mblen = mb_from_vkey(c, mb);
-	    if (mblen > 1) {
-		insert_dchar(mb);
+	    if (mblen > 0) {
+		insert_mb(mb, mblen);
 		szdata += mblen;
-	    } else if (mblen == 1) {
-		insert_char(mb[0]);
-		szdata ++;
 	    }
 	}
 	else if (c == Ctrl('U') || c == ESC_CHR)
@@ -4044,16 +3974,6 @@ edit_cmd_undelete_line(cmd_ctx_t *ctx GCC_UNUSED)
     undelete_line();
     return PSB_OK;
 }
-
-#if IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE)
-static int
-edit_cmd_toggle_raw(cmd_ctx_t *ctx GCC_UNUSED)
-{
-    mbcs_mode = !mbcs_mode;
-    curr_buf->raw_mode = !curr_buf->raw_mode;
-    return PSB_OK;
-}
-#endif
 
 static int
 edit_cmd_toggle_indent(cmd_ctx_t *ctx GCC_UNUSED)
@@ -4266,8 +4186,7 @@ edit_cmd_left(cmd_ctx_t *ctx GCC_UNUSED)
         curr_buf->currpnt--;
         if (curr_buf->ansimode)
             curr_buf->currpnt = ansi2n(curr_buf->currpnt, curr_buf->currline);
-        if (mbcs_mode)
-            curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
+        curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
     } else if (curr_buf->currline->prev) {
         curr_buf->curr_window_line--;
         curr_buf->currln--;
@@ -4288,8 +4207,7 @@ edit_cmd_right(cmd_ctx_t *ctx GCC_UNUSED)
         } else {
             curr_buf->currpnt++;
         }
-        if (mbcs_mode)
-            curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_RIGHT);
+        curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_RIGHT);
     } else if (curr_buf->currline->next) {
         curr_buf->currpnt = 0;
         curr_buf->curr_window_line++;
@@ -4408,18 +4326,9 @@ edit_cmd_backspace(cmd_ctx_t *ctx GCC_UNUSED)
             join(curr_buf->currline);
             return PSB_OK;
         }
-        {
-            int newpnt = curr_buf->currpnt - 1;
-
-            if (mbcs_mode)
-                newpnt = fix_cursor(curr_buf->currline->data, newpnt, FC_LEFT);
-
-            for (; curr_buf->currpnt > newpnt;)
-            {
-                curr_buf->currpnt--;
-                delete_char();
-            }
-        }
+        curr_buf->currpnt = fix_cursor(
+            curr_buf->currline->data, curr_buf->currpnt - 1, FC_LEFT);
+        del_currchar();
     }
     return PSB_OK;
 }
@@ -4512,6 +4421,8 @@ static const cmd_t edit_cmds[] = {
 
     /* Other editor commands (help-only, prio = CMD_PRIO_NONE) */
     { Ctrl('G'), "格式", "切換文章格式 BBS/Markdown", edit_cmd_toggle_format },
+    { KEY_EDIT_ESC('m'), NULL, NULL, edit_cmd_toggle_format },
+    { KEY_EDIT_ESC('M'), NULL, NULL, edit_cmd_toggle_format },
     { Ctrl('S'), "搜尋", "搜尋指定字串", edit_cmd_search },
     { KEY_F3, NULL, NULL, edit_cmd_search },
     { KEY_EDIT_ESC('s'), NULL, NULL, edit_cmd_search },
@@ -4546,10 +4457,6 @@ static const cmd_t edit_cmds[] = {
     { KEY_EDIT_ESC('I'), "自動縮排", "切換自動縮排模式", edit_cmd_toggle_indent },
     { KEY_EDIT_ESC('j'), "整行左移", "將游標所在行向左縮排", edit_cmd_shift_left },
     { KEY_EDIT_ESC('k'), "整行右移", "將游標所在行向右縮排", edit_cmd_shift_right },
-#if IS_ENABLED(CONFIG_EDITOR_DBCS_RAW_MODE)
-    { KEY_EDIT_ESC('r'), "雙位元組", "切換 DBCS/Raw 編輯模式", edit_cmd_toggle_raw },
-    { KEY_EDIT_ESC('R'), NULL, NULL, edit_cmd_toggle_raw },
-#endif
     { KEY_EDIT_ESC('S'), "語法上色", "切換語法高亮模式", edit_cmd_toggle_synparser },
     { KEY_EDIT_ESC('0'), "讀暫存檔", "讀取暫存檔 0~9", edit_cmd_read_tmpbuf },
     { KEY_EDIT_ESC('1'), NULL, NULL, edit_cmd_read_tmpbuf },
@@ -4608,7 +4515,6 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
     currutmp->mode = EDITING;
     currutmp->destmode = currstat;
 
-    mbcs_mode = ISDBCSAWARE();
 
     enter_edit_buffer();
     curr_buf->flags = flags;
@@ -4674,12 +4580,10 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 	    const char *pstr;
 	    char mb[5];
 	    int mblen;
-            if(curr_buf->phone_mode && (pstr=phone_char(ch)))
-	   	insert_dchar(pstr);
-	    else if ((mblen = mb_from_vkey(ch, mb)) > 1)
-		insert_dchar(mb);
-	    else if (mblen == 1)
-		insert_char(mb[0]);
+	    if (curr_buf->phone_mode && (pstr = phone_char(ch)))
+		insert_mb(pstr, mb_bytes(pstr));
+	    else if ((mblen = mb_from_vkey(ch, mb)) > 0)
+		insert_mb(mb, mblen);
 	    curr_buf->lastindent = -1;
 	    if (!site_can_edit_input(curr_buf->currln, curr_buf->currline->data)) {
 		exit_edit_buffer();
@@ -4715,8 +4619,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 		    if (col < 0)
 			col = 0;
 		    curr_buf->currpnt = line_col_to_pos(p, col, curr_buf->ansimode);
-		    if (mbcs_mode)
-			curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
+		    curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
 		    edit_msg();
 		    continue;
 		}
@@ -4732,8 +4635,7 @@ vedit2(const char *fpath, int saveheader, char title[STRLEN], int flags)
 		curr_buf->currln = 0;
 
 	    edit_window_adjust();
-	    if(mbcs_mode)
-	      curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
+	    curr_buf->currpnt = fix_cursor(curr_buf->currline->data, curr_buf->currpnt, FC_LEFT);
 	}
 
 	tmp = line_pos_to_col(curr_buf->currline, curr_buf->currpnt,
