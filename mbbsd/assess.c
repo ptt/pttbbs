@@ -75,7 +75,7 @@ apply_badpost(const char *userid, const fileheader_t *fhdr,
 	    drafted = true;
 	    memset(&report_fh, 0, sizeof(report_fh));
 
-	    strcpy(report_fh.owner, "[" BBSMNAME "警察局]");
+	    strcpy(report_fh.owner, OWNER_POLICE);
 	    SNPRINTF(report_fh.title, "%s 板 %s 板主退回 %s 文章",
 		    currboard, cuser.userid, userid);
 	    Copy(newpath, rptpath);
@@ -148,9 +148,9 @@ reassign_badpost(const char *userid) {
              "   " ANSI_COLOR(1;37) "修改理由是：%s" ANSI_RESET,
              cuser.userid, u.userid, orig_badpost, u.badpost, reason);
     AUTO_STR(title, "[安全報告] 站長%s修改%s退文報告", cuser.userid, u.userid);
-    post_msg(BN_SECURITY, title, msg, "[系統安全局]");
+    post_msg(BN_SECURITY, title, msg, OWNER_SECURITY);
     mail_send_text(u.userid, "[系統通知] 退文變更", msg,
-                   "[系統安全局]");
+                   OWNER_SECURITY);
     bof_bbs_adjust_t a = {
         .person.bbs_local_user = bof_bbs_local_person(uid, u.firstlogin),
         .set = BOF_BBS_SET_BADPOST | BOF_BBS_SET_TIMEREMOVEBADPOST,

@@ -48,16 +48,6 @@
 #define BBSMNAME        "Ptt"
 #endif
 
-/* 系統名(選單用)，建議剛好 4 個字元。 詳見 sample/pttbbs.conf */
-#ifndef BBSMNAME2
-#define BBSMNAME2       "Ｐtt"
-#endif
-
-/* 錢幣名，建議剛好 3 個字元。 詳見 sample/pttbbs.conf */
-#ifndef MONEYNAME
-#define MONEYNAME       BBSMNAME "幣"
-#endif
-
 /* AID 顯示的站台名稱。 若 IP 太長請另行定義。 */
 #ifndef AID_HOSTNAME
 #define AID_HOSTNAME    MYHOSTNAME
@@ -317,14 +307,6 @@
 /////////////////////////////////////////////////////////////////////////////
 // More system messages 系統訊息
 
-#ifndef RECYCLE_BIN_NAME
-#define RECYCLE_BIN_NAME "資源回收筒" // "垃圾桶"
-#endif
-
-#ifndef RECYCLE_BIN_OWNER
-#define RECYCLE_BIN_OWNER "[" RECYCLE_BIN_NAME "]"
-#endif
-
 #ifndef TIME_CAPSULE_NAME
 #define TIME_CAPSULE_NAME "Magical Index" // "Time Capsule"
 #endif
@@ -386,7 +368,7 @@
 #define SMS_COOLDOWN_DAYS (3)
 #endif
 
-/* 停權通知中請使用者查詢的看板 */
+/* 停權通知中請使用者查詢的看板 (可以不只一個；只能用 ASCII) */
 #ifndef STR_BAN_NOTICE_BOARDS
 #define STR_BAN_NOTICE_BOARDS BN_VIOLATELAW
 #endif
@@ -794,13 +776,13 @@
 #define CONFIG_COMMENT_MODERATION 1
 #endif
 
-/* What the UI calls a comment: with CONFIG_RATING it no longer votes. */
-#if IS_ENABLED(CONFIG_RATING)
-#define COMMENT_STR "留言"
-#else
-#define COMMENT_STR "推文"
+#if defined(BBSMNAME2) || defined(MONEYNAME) || defined(COMMENT_STR) || \
+    defined(RECYCLE_BIN_NAME) || defined(RECYCLE_BIN_OWNER)
+#error "BBSMNAME2, MONEYNAME, COMMENT_STR and RECYCLE_BIN_* are the same for every site, in common.h: remove them from pttbbs.conf (see UPDATING.md)"
 #endif
-
+#ifdef INSCREEN
+#error "INSCREEN moved to etc/inscreen: remove it from pttbbs.conf (see UPDATING.md)"
+#endif
 #ifdef BN_ONLY_OP_CAN_ADD_COMMENT
 #error "BN_ONLY_OP_CAN_ADD_COMMENT is gone: close the board to comments instead"
 #endif

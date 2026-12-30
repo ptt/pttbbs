@@ -2126,13 +2126,10 @@ check_ban_and_load(int fd, struct ProgramOption *option,
         }
     }
 
-    // if you have your own banner, define as INSCREEN in pttbbs.conf
-    // if you don't want anny benner, define NO_INSCREEN
-#ifndef INSCREEN
-#define INSCREEN "¡i" BBSNAME "¡j¡·(" MYHOSTNAME ", " MYIP ") \r\n"
-#endif
-    if (IS_ENABLED(CONFIG_INSCREEN))
-        write(fd, INSCREEN, sizeof(INSCREEN));
+    if (IS_ENABLED(CONFIG_INSCREEN)) {
+        const char *banner = inscreen_text();
+        write(fd, banner, strlen(banner));
+    }
 
     if ((time(0) - time4_to_time(chkload_time)) > 1) {
 	overload = 0;

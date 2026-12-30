@@ -424,7 +424,7 @@ shim_mail_file(const char *person, const char *title, const char *body,
     bof_create_private_message_t req = {
         .recipient = person, .content = content, .content_len = head + len,
         // Without brackets, which a list in UTF-8 has no room for.
-        .bbs_title = title, .bbs_owner = "系統通知", .bbs_creator = "",
+        .bbs_title = title, .bbs_owner = site_str_notice, .bbs_creator = "",
     };
     err = bof_create_private_message(&system, &req, &pm);
     free(content);

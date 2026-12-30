@@ -1035,7 +1035,7 @@ prompt_again:
 		     orig_uid, cuser.userid);
 	    AUTO_STR(buf, "站長 %s 修改 %s 的聯絡信箱 %s -> %s\n理由：%s\n",
 		     cuser.userid, orig_uid, x.email, email, reason);
-	    post_msg(BN_SECURITY, title, buf, "[系統安全局]");
+	    post_msg(BN_SECURITY, title, buf, OWNER_SECURITY);
 
 	    // Notify user
 	    AUTO_STR(user_buf, "您的聯絡信箱已變更為 %s\n", email);
@@ -1289,7 +1289,7 @@ prompt_again:
 		    x.userid, witness[0], witness[1], witness[2] );
 	    fclose(fp);
 
-	    post_file(BN_SECURITY, title, "etc/updatepwd.log", "[系統安全局]");
+	    post_file(BN_SECURITY, title, "etc/updatepwd.log", OWNER_SECURITY);
 	    mail_send_file(x.userid, title, "etc/updatepwd.log", cuser.userid);
 	    for(i=0; i<3; i++)
 	    {
@@ -1346,7 +1346,7 @@ prompt_again:
 	    post_msg(BN_SECURITY,
 		     TEMPFORMAT(STRLEN, "%sID: %s (站長: %s)", tokill == 2 ? "清除" : "移除", x.userid, cuser.userid),
 		     msg,
-		     "[系統安全局]");
+		     OWNER_SECURITY);
 	}
 	break;
 
@@ -1463,7 +1463,7 @@ prompt_again:
 	// log change for security reasons.
 	AUTO_STR(title, "變更ID: %s -> %s (站長: %s)",
 		 orig_uid, x.userid, cuser.userid);
-	post_msg(BN_SECURITY, title, title, "[系統安全局]");
+	post_msg(BN_SECURITY, title, title, OWNER_SECURITY);
     }
 
     if (tokill) {
@@ -1495,7 +1495,7 @@ prompt_again:
 		 TEMPFORMAT(TTLEN, "%s 的免費寄信豁免變更通知 (by %s)", x.userid, cuser.userid),
 		 TEMPFORMAT(STRLEN, "站長 %s 修改 %s 的免費寄信不計額度 -> %s\n", cuser.userid, x.userid,
 			    new_mail_exempt ? "開啟 (ON)" : "關閉 (OFF)"),
-		 "[系統安全局]");
+		 OWNER_SECURITY);
     }
 
     if (money_changed) {
@@ -1512,7 +1512,7 @@ prompt_again:
 			    "   " ANSI_COLOR(1;37) "站長%s修改錢理由是：%s" ANSI_RESET,
 			    cuser.userid, x.userid, changefrom, x.money,
 			    cuser.userid, reason),
-		 "[系統安全局]");
+		 OWNER_SECURITY);
 	setumoney(unum, x.money);
     }
 
@@ -2083,7 +2083,7 @@ int u_admin_disable_2fa(void) {
              TEMPFORMAT(STRLEN, "解除2FA: %s (站長: %s)", target_id, cuser.userid),
              TEMPFORMAT(512, "帳號 %s 的 2FA 由站長 %s 解除，理由:\n %s\n\n",
                         target_id, cuser.userid, reason),
-             "[系統安全局]");
+             OWNER_SECURITY);
 
     vmsgf("已成功強制關閉使用者 %s 的兩步驟驗證 (2FA)！", target_id);
     return 0;

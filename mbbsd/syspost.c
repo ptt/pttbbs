@@ -97,7 +97,7 @@ post_change_perm(int oldperm, int newperm, const char *sysopid, const char *user
 
     post_msg(BN_SECURITY,
 	     TEMPFORMAT(TTLEN + 1, "[安全報告] 站長%s修改%s權限報告", cuser.userid, userid),
-	     genbuf, "[系統安全局]");
+	     genbuf, OWNER_SECURITY);
 }
 
 void
@@ -120,7 +120,7 @@ post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname)
 	     "   " ANSI_COLOR(1;37) "修改權限理由是：使用者名列看板 %s 管理名單，由系統自動判定補上靜態權限" ANSI_RESET "\n",
 	     userid, perm_name, brdname ? brdname : "");
 
-    post_msg(BN_SECURITY, title, msg, "[系統安全局]");
+    post_msg(BN_SECURITY, title, msg, OWNER_SECURITY);
     // usies names the user doing it; name the one given the permission too
     if (strcmp(userid, cuser.userid) == 0)
 	log_usies("AutoPerm", TEMPFORMAT(STRLEN, "%s (%s)", brdname ? brdname : "", perm_name));
@@ -131,9 +131,8 @@ post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname)
 
 // Penalties (違規處分) are announced in BN_VIOLATELAW and mailed. police is who
 // gives them: NULL for the current user (police or SYSOP), shown as
-// VIOLATELAW_POLICE and with the account in BN_POLICELOG, or the name of a
+// NAME_POLICE and with the account in BN_POLICELOG, or the name of a
 // system check (e.g. BBSMNAME " 系統警察"), shown as it is.
-#define VIOLATELAW_POLICE "站務警察"
 
 // Posts that userid gets the penalty result for reason, with memo (may be
 // NULL) below.
@@ -151,8 +150,8 @@ violatelaw_post(const char *userid, const char *police, const char *reason,
 		"違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET
                 "，特此公告\n\n\n%s\n",
 		cuser.userid, userid, reason, result, memo ? memo : "");
-	post_msg(BN_POLICELOG, title, msg, "[" BBSMNAME "法院]");
-	police = VIOLATELAW_POLICE;
+	post_msg(BN_POLICELOG, title, msg, OWNER_COURT);
+	police = NAME_POLICE;
     }
 
     AUTO_STR(msg, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n"
@@ -161,10 +160,9 @@ violatelaw_post(const char *userid, const char *police, const char *reason,
 	    "違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET
             "，特此公告\n\n\n%s\n",
 	    police, userid, reason, result, memo ? memo : "");
-    post_msg(BN_VIOLATELAW, title, msg, "[" BBSMNAME "法院]");
+    post_msg(BN_VIOLATELAW, title, msg, OWNER_COURT);
 }
 
-#define VIOLATELAW_MAIL_FROM  "[" BBSMNAME "警察局]"
 #define VIOLATELAW_MAIL_TITLE "[報告] 違法判決報告"
 
 // Mails userid the penalty result, with how to pay the ticket.
@@ -173,23 +171,21 @@ violatelaw_mail(const char *userid, const char *police, const char *reason,
                 const char *result, const char *memo)
 {
     if (!police)
-	police = VIOLATELAW_POLICE;
+	police = NAME_POLICE;
     // The permissions changed.
     sendalert(userid,  ALERT_PWD_PERM);
 
     // The usual header (ctime4() ends with a new line), then the verdict.
-    AUTO_STR(msg, "作者: " VIOLATELAW_MAIL_FROM "\n"
+    AUTO_STR(msg, "作者: " OWNER_POLICE "\n"
 	    "標題: " VIOLATELAW_MAIL_TITLE "\n"
 	    "時間: %s\n"
 	    ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     " ANSI_COLOR(1;32) "%s" ANSI_RESET
 	    "因" ANSI_COLOR(1;35) "%s%s%s%s" ANSI_RESET "行為，\n"
 	    "違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET "，特此通知\n\n"
-	    "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n"
-	    "(P)lay【娛樂與休閒】=>(P)ay【" BBSMNAME2 "量販店 】=> (1)ViolateLaw 繳罰單\n"
-	    "以繳交罰單。\n",
+	    STR_PAY_TICKET,
 	    ctime4(&now), police, userid, reason, memo ? "\n " : "",
 	    memo ? memo : "", memo ? "\n" : "", result);
-    save_mailbox(VIOLATELAW_MAIL_FROM, userid, VIOLATELAW_MAIL_TITLE, msg,
+    save_mailbox(OWNER_POLICE, userid, VIOLATELAW_MAIL_TITLE, msg,
                  NULL, 0, MAILSEND_FLAG_NONE, NULL);
 }
 
@@ -309,7 +305,7 @@ post_newboard(const char *bgroup, const char *bname, const char *bms)
 	     TEMPFORMAT(TTLEN + 1, "[新板成立] %s", bname),
 	     TEMPFORMAT(ANSILINELEN, "%s 開了一個新板 %s : %s\n\n新任板主為 %s\n\n恭喜*^_^*\n",
 			cuser.userid, bname, bgroup, bms),
-	     "[系統]");
+	     OWNER_SYSTEM);
 }
 
 // reporter: who detected it, NULL for the system.
@@ -324,7 +320,7 @@ void post_policelog_spam(const char *bname, const char *attach_file,
 			     reporter ? reporter : "系統",
 			     cuser.userid, bname ? "看板" : "郵件", bname ? bname : "",
 			     MSG_SEPARATOR),
-		  "[系統]", attach_file);
+		  OWNER_SYSTEM, attach_file);
 }
 
 void
@@ -335,7 +331,7 @@ post_policelog2(const char *bname, const char *atitle, const char *action,
     bbs_format_policelog(title, sizeof(title), body, sizeof(body),
                          cuser.userid, fromhost, bname, atitle, action,
                          reason, toggle);
-    post_msg2(BN_POLICELOG, title, body, "[系統]", attach_file);
+    post_msg2(BN_POLICELOG, title, body, OWNER_SYSTEM, attach_file);
 }
 
 void

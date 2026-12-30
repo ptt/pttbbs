@@ -483,10 +483,9 @@ edit_user_acl_for_board(const char *uid, const char *board) {
 //    and never offers moderators a way to change it.
 
 // The public modlog never shows accounts, only the role of who did it.
-// Police doing police work are shown as MODLOG_POLICE_NAME, the same as
+// Police doing police work are shown as NAME_POLICE, the same as
 // violatelaw_post() shows in public, also in the audit record: who it was
 // is recorded in BN_POLICELOG.
-#define MODLOG_POLICE_NAME "站務警察"
 
 // Whether a police action is done as police, not as a moderator of the
 // board or as a SYSOP, so it should be recorded anonymously.
@@ -505,7 +504,7 @@ modlog_role(const char *bname, bool anonymous)
     int bid = getbnum(bname);
 
     if (anonymous)
-        return MODLOG_POLICE_NAME;
+        return NAME_POLICE;
     // No board (e.g. none entered yet) has no moderator.
     if (bid > 0 && is_board_moderator(bid))
         return "板主";
@@ -523,7 +522,7 @@ modlog_role(const char *bname, bool anonymous)
     if (HasUserPerm(PERM_SYSOP))
         return "站長";
     if (HasUserPerm(PERM_POLICE))
-        return MODLOG_POLICE_NAME;
+        return NAME_POLICE;
     return "管理人員";
 }
 
@@ -557,7 +556,7 @@ modlog_role_utf8(const char *bname, bool anonymous)
 
     if (anonymous) {
         if (!police_utf8[0])
-            bbs_text_to_bof(MODLOG_POLICE_NAME, police_utf8,
+            bbs_text_to_bof(NAME_POLICE, police_utf8,
                             sizeof(police_utf8));
         return police_utf8;
     }
@@ -575,7 +574,7 @@ modlog_role_utf8(const char *bname, bool anonymous)
         return bof_str_role_sysop;
     if (HasUserPerm(PERM_POLICE)) {
         if (!police_utf8[0])
-            bbs_text_to_bof(MODLOG_POLICE_NAME, police_utf8,
+            bbs_text_to_bof(NAME_POLICE, police_utf8,
                             sizeof(police_utf8));
         return police_utf8;
     }
@@ -708,7 +707,7 @@ modlog(const char *bname, const char *reason, const bof_modlog_t *m)
 }
 
 // For actions also recorded in BN_POLICELOG: the reason is only in the
-// audit record, and police are recorded as MODLOG_POLICE_NAME, without their
+// audit record, and police are recorded as NAME_POLICE, without their
 // account or where it was done from.
 void
 modlog_police(const char *bname, const char *reason, const bof_modlog_t *m)

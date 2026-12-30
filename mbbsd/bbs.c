@@ -4053,7 +4053,7 @@ hide_post(int ent, fileheader_t * fhdr, const char *direct)
 	for (i = 0; i < MAX_BMs; i++) {
             char mid[IDLEN + 1];
             if (user_name(&bp->moderators[i], mid, sizeof(mid)) == 0)
-                mail_send_file(mid, genbuf, fn1, "[隱文通知]");
+                mail_send_file(mid, genbuf, fn1, OWNER_HIDDEN_POST);
         }
 
         post_policelog2(currboard, fhdr->title, "隱文", genbuf, 1, fn1);

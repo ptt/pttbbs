@@ -94,6 +94,7 @@
 #endif
 #define FN_RECENTLOGIN	"logins.recent"	// in user directory
 #define FN_USERSECURITY	"user.security"	// in user directory
+#define FN_INSCREEN     BBSHOME "/etc/inscreen"
 #define FN_FORWARD      ".forward"      /* auto forward */
 #define FN_MAIL_QUOTA_EXEMPT ".mail_quota_exempt" /* groupbuy host whitelist */
 #ifndef SZ_RECENTLOGIN
@@ -199,6 +200,39 @@
 #define ERR_FILENAME    "檔名不正確！"
 
 #define TN_ANNOUNCE	"[公告]"
+
+/* Who posts and mails of the system are from. */
+#define NAME_POLICE         "站務警察"
+#define NAME_SYSTEM_POLICE  BBSMNAME " 系統警察"
+#define NAME_SECURITY       "系統安全局"
+#define NAME_NOTICE         "系統通知"
+#define OWNER_SYSTEM        "[系統]"
+#define OWNER_SECURITY      "[" NAME_SECURITY "]"
+#define OWNER_NOTICE        "[" NAME_NOTICE "]"
+#define OWNER_REGISTER      "[註冊系統]"
+#define OWNER_POLICE        "[" BBSMNAME "警察局]"
+#define OWNER_COURT         "[" BBSMNAME "法院]"
+#define OWNER_BANK          "[" BBSMNAME "銀行]"
+#define OWNER_HIDDEN_POST   "[隱文通知]"
+#define OWNER_ANGEL         "[小天使系統]"
+#define OWNER_ANGEL_GUILD   "[天使公會]"
+#define RECYCLE_BIN_NAME    "資源回收筒"
+#define RECYCLE_BIN_OWNER   "[" RECYCLE_BIN_NAME "]"
+
+/* Names in the menus and messages; BBSMNAME2 is 4 columns. */
+#define BBSMNAME2           "Ｐtt"
+#define MONEYNAME           BBSMNAME "幣"
+/* What the UI calls a comment: with CONFIG_RATING it no longer votes. */
+#if IS_ENABLED(CONFIG_RATING)
+#define COMMENT_STR         "留言"
+#else
+#define COMMENT_STR         "推文"
+#endif
+
+#define STR_PAY_TICKET \
+    "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n" \
+    "(P)lay【娛樂與休閒】=>(P)ay【" BBSMNAME2 "量販店 】=> (1)ViolateLaw 繳罰單\n" \
+    "以繳交罰單。\n"
 
 #define STR_AUTHOR1     "作者:"
 #define STR_AUTHOR2     "發信人:"

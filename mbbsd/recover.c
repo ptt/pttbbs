@@ -128,7 +128,7 @@ recover_password(void)
     AUTO_STR(title, "重設密碼: %s (以信箱驗證身分)", userid);
     AUTO_STR(msg, "userid: %s\nperson: %u\nemail: %s\nip: %s\n", userid,
 	     person, email, fromhost);
-    post_msg(BN_SECURITY, title, msg, "[系統安全局]");
+    post_msg(BN_SECURITY, title, msg, OWNER_SECURITY);
     notify_password_change(userid, email);
     if (is_valid_email(u.email) && strcasecmp(u.email, email) != 0)
 	notify_password_change(userid, u.email);

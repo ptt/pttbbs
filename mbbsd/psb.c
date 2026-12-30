@@ -3166,7 +3166,7 @@ mail_removed_comment(const char *board, const bof_post_t *fh,
         n = (int)sizeof(body) - 1;
     bof_create_private_message_t req = {
         .recipient = c->creator, .content = body, .content_len = (size_t)n,
-        .bbs_title = title, .bbs_owner = "系統通知", .bbs_creator = "",
+        .bbs_title = title, .bbs_owner = NAME_NOTICE, .bbs_creator = "",
     };
     if (bbs_create_private_message(&system, &req, &pm) == BOF_OK)
         ipc_alert_send(c->creator, ALERT_NEW_MAIL, 0);

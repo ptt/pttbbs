@@ -9,6 +9,7 @@
 # ----------------------------------------
 etc/Welcome	歡迎畫面
 etc/Logout	出站畫面
+etc/inscreen	前進站畫面
 etc/goodbye	錯誤登入訊息
 etc/sysop	站長名單
 etc/mail_account_sysop  帳號站長信箱收信列表

@@ -2,7 +2,7 @@ SRCROOT:=	../..
 include $(SRCROOT)/pttbbs.mk
 
 SRCS:=	accounts.c log.c money.c names.c path.c time.c string.c fhdr_stamp.c cache.c \
-	passwd.c filehdr.c boardhdr.c boardlinks.c banip.c search.c shm.c cgo.c message.c \
+	passwd.c filehdr.c boardhdr.c boardlinks.c banip.c inscreen.c search.c shm.c cgo.c message.c \
 	friend.c 2fa.c aids.c svc.c stat.c ipc.c activity.c content.c \
 	mail.c mailbox.c userinfo.c gem.c gem_digest.c gem_path.c lottery.c pollsvc.c stashsvc.c bofsvc.c bof_strings.c bof_compat.c svcmsg.c svcjson.c \
 	scratch.c userlist.c person.c person_shm.c utmp_shm.c legacy_slots.c register_svc.c

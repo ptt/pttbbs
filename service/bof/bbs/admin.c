@@ -9,8 +9,6 @@
 #include "shim_int.h"
 #include "poll_svc.h"
 
-#define SECURITY_OWNER "系統安全局"
-
 // How long a session gets to save and leave.
 #define KICK_WAIT_MS (3000)
 
@@ -29,7 +27,7 @@ post_security(const char *user, const char *from, const char *title,
     shim_ctx_t x;
 
     if (shim_enter_any(&x, user, from, BN_SECURITY) == BOF_OK)
-        shim_system_post(&x, SECURITY_OWNER, 0, title, body, file,
+        shim_system_post(&x, site_str_security, 0, title, body, file,
                          sizeof(file));
 }
 
@@ -124,7 +122,7 @@ int
 shim_give_ticket(const char *user, const char *from, const char *reason,
                  const char *memo)
 {
-    static const char police[] = BBSMNAME " 系統警察";
+    const char *const police = site_str_system_police;
     char title[128], file[BOF_POST_FILE_MAX], *body = NULL;
     bof_bbs_account_t u;
     shim_ctx_t x;
@@ -156,16 +154,14 @@ shim_give_ticket(const char *user, const char *from, const char *reason,
                  police, u.name, reason, memo) < 0)
         return BOF_OK;
     if (shim_enter_any(&x, u.name, from, BN_VIOLATELAW) == BOF_OK)
-        shim_system_post(&x, "[" BBSMNAME "法院]", 0, title, body, file,
+        shim_system_post(&x, site_str_owner_court, 0, title, body, file,
                          sizeof(file));
     free(body);
     if (asprintf(&body, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     "
                  ANSI_COLOR(1;32) "%s" ANSI_RESET "因" ANSI_COLOR(1;35) "%s"
                  ANSI_RESET "行為，\n違反本站站規，處以" ANSI_COLOR(1;35)
-                 "罰單處分" ANSI_RESET "，特此通知\n\n%s\n\n"
-                 "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n"
-                 "(P)lay【娛樂與休閒】=>(P)ay【量販店】=> (1)ViolateLaw 繳罰單\n"
-                 "以繳交罰單。\n", police, u.name, reason, memo) >= 0) {
+                 "罰單處分" ANSI_RESET "，特此通知\n\n%s\n\n%s",
+                 police, u.name, reason, memo, site_str_pay_ticket) >= 0) {
         shim_mail_file(u.name, "[報告] 違法判決報告", body, NULL, 0);
         free(body);
     }

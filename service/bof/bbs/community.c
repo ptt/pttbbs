@@ -19,7 +19,7 @@ post_policelog_cooldown(const char *user, const char *from, const char *board,
         return;
     bbs_format_policelog_utf8(title, sizeof(title), body, sizeof(body),
                               user, from, board, NULL, "冷靜", reason, on);
-    shim_system_post(&logx, "[系統]", 0, title, body, file, sizeof(file));
+    shim_system_post(&logx, site_str_owner_system, 0, title, body, file, sizeof(file));
 }
 
 int

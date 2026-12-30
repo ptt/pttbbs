@@ -1397,7 +1397,7 @@ m_mod_board(char *bname)
 		strlcat(note, "\n系統仍保留文章紀錄。", sizeof(note));
 	    memset(&bh, 0, sizeof(bh));
 	    SNPRINTF(bh.desc, "%s 看板 %s 刪除", bname, cuser.userid);
-	    post_msg(BN_SECURITY, bh.desc, note, "[系統安全局]");
+	    post_msg(BN_SECURITY, bh.desc, note, OWNER_SECURITY);
 	    assert(0<=bid-1 && bid-1<MAX_BOARD);
 	    save_board_header(bid, &bh);
             sort_bcache();
@@ -1790,7 +1790,7 @@ adm_give_id_money(const char *user_id, int money, const char *mail_title)
 	pressanykey();
     } else {
 	SNPRINTF(tt, "%s : %d " MONEYNAME, mail_title, money);
-	mail_send_file(user_id, tt, "etc/givemoney.why", "[" BBSMNAME "銀行]");
+	mail_send_file(user_id, tt, "etc/givemoney.why", OWNER_BANK);
     }
 }
 

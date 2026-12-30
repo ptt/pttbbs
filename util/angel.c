@@ -7,7 +7,6 @@
         EXPAND_AND_QUOTE(ANGELBEATS_PERF_MIN_PERIOD)
 #define die(format...) { fprintf(stderr, format); exit(1); }
 
-#define REPORT_AUTHOR   "[天使公會]"
 #define REPORT_SUBJECT  "小天使統計資料"
 
 
@@ -154,7 +153,7 @@ int generateReport(FILE *fp, AngelRecord *rec, int num_recs, int delete_file) {
     int i;
 
     fprintf(fp, "作者: %s\n標題: %s\n時間: %s\n",
-            REPORT_AUTHOR, REPORT_SUBJECT, ctime(&t));
+            OWNER_ANGEL_GUILD, REPORT_SUBJECT, ctime(&t));
 
     fprintf(fp, "現在全站小天使有 %d 位:\n", num_recs);
     fprintf(fp,
@@ -193,7 +192,7 @@ int generateReport(FILE *fp, AngelRecord *rec, int num_recs, int delete_file) {
                   "\n== 本周更換小天使記錄 ==\n",
                   delete_file);
 
-    fprintf(fp, "\n--\n  本資料由%s%s自動產生\n\n", BBSNAME, REPORT_AUTHOR);
+    fprintf(fp, "\n--\n  本資料由%s%s自動產生\n\n", BBSNAME, OWNER_ANGEL_GUILD);
     return 0;
 }
 
@@ -275,13 +274,13 @@ int main(int argc, char *argv[]){
     generateReport(fp, angels, count, target ? 1 : 0);
 
     if (target && target_is_user) {
-        if (bbs_mail_to(&hm, target, REPORT_AUTHOR, REPORT_SUBJECT, 0) < 0)
+        if (bbs_mail_to(&hm, target, OWNER_ANGEL_GUILD, REPORT_SUBJECT, 0) < 0)
             die("Failed to mail to: %s\n", target);
     } else if (target) {
         fclose(fp);
         STRLCPY(fhdr.title, REPORT_SUBJECT);
-        STRLCPY(fhdr.owner, REPORT_AUTHOR);
-        bof_actor_t sys = { .name = REPORT_AUTHOR };
+        STRLCPY(fhdr.owner, OWNER_ANGEL_GUILD);
+        bof_actor_t sys = { .name = OWNER_ANGEL_GUILD };
         bof_create_post_t req = {
             .community = target, .bbs_dir = output_dir, .bbs_header = BOF_POST(&fhdr),
         };

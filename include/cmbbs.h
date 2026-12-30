@@ -115,6 +115,8 @@ int  moneyof(int id);
 SHM_t *create_shm(int *is_created);
 SHM_t *attach_shm(void);
 SHM_t *attach_check_SHM(void);
+/* The banner of new connections, of etc/inscreen or a default. */
+const char *inscreen_text(void);
 #include "person_shm.h"
 #include "utmp_shm.h"
 #define UTMP_DELETED_BIT (1U << 31)

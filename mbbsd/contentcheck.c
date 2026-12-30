@@ -5,8 +5,6 @@
 #include "content.h"
 #include "activity.h"
 
-#define CONTENT_POLICE BBSMNAME " ¨t²ÎÄµ¹î"
-
 static int
 content_is_board_kind(int kind)
 {
@@ -105,7 +103,7 @@ content_alert(const content_verdict_t *v, const char *text)
 static void
 content_ban(const content_verdict_t *v)
 {
-    violatelaw_ticket(cuser.userid, CONTENT_POLICE, v->reason,
+    violatelaw_ticket(cuser.userid, NAME_SYSTEM_POLICE, v->reason,
                       v->details[0] ? v->details : NULL);
 }
 

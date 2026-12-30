@@ -854,10 +854,6 @@ DEBUG_IO(int fd, const char *msg) {
 ///////////////////////////////////////////////////////////////////////
 // Draw Screen
 
-#ifndef  INSCREEN
-# define INSCREEN ANSI_RESET "\r\n【" BBSNAME "】◎(" MYHOSTNAME ", " MYIP ") \r\n"
-#endif
-
 #if IS_ENABLED(CONFIG_GUEST_URL)
 # define MSG_GUEST "，或以 " STR_GUEST " 參觀"
 #else
@@ -1415,7 +1411,7 @@ draw_overload(login_conn_ctx *conn, int type)
 {
     STATINC(STAT_LOGIND_OVERLOAD);
     // XXX currently overload is displayed immediately after
-    // banner/INSCREEN, so an enter is enough.
+    // banner (inscreen_text), so an enter is enough.
     _buff_write(conn, "\r\n", 2);
     // _mt_move_yx(conn, PASSWD_CHECK_YX); _mt_clrtoeol(conn);
     if (type == 1)
@@ -2871,9 +2867,8 @@ listen_cb(int lfd, short event GCC_UNUSED, void *arg)
 
 #ifndef LOGIND_NO_INSCREEN
         // fast draw banner (don't use buffered i/o - this banner is not really important.)
-# ifdef INSCREEN
-        write(fd, INSCREEN, sizeof(INSCREEN));
-# endif // INSCREEN
+        const char *banner = inscreen_text();
+        write(fd, banner, strlen(banner));
 #endif // !LOGIND_NO_INSCREEN
 
         if ((conn = malloc(sizeof(login_conn_ctx))) == NULL) {

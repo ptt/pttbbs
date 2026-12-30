@@ -28,6 +28,7 @@
 #include "cleanup.h"
 #include "gem_svc.h"
 #include "site_notify.h"
+#include "site_strings.h"
 #include "person_shm.h"
 #include "person_svc.h"
 #include "register_svc.h"

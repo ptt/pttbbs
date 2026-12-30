@@ -65,7 +65,7 @@ shim_report_spam(const char *user, const char *from, const char *board,
                  *reporter ? reporter : "系統", user, *board ? "看板" : "郵件",
                  board, text) < 0)
         return BOF_ERR_COULDNT_CREATE_POST;
-    err = shim_system_post(&x, "[系統]", 0, title, body, file, sizeof(file));
+    err = shim_system_post(&x, site_str_owner_system, 0, title, body, file, sizeof(file));
     free(body);
     return err;
 }

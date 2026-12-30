@@ -1631,7 +1631,7 @@ regform_log2board(const RegformEntry *pre GCC_UNUSED, char accepted GCC_UNUSED,
     STRLCAT(msg, "\n");
     concat_regform_entry_localized(pre, msg, sizeof(msg));
 
-    post_msg(BN_ID_RECORD, title, msg, "[註冊系統]");
+    post_msg(BN_ID_RECORD, title, msg, OWNER_REGISTER);
 #endif  // BN_ID_RECORD
 }
 
@@ -1676,7 +1676,7 @@ regform_accept(const char *userid, const char *justify)
 #endif
     // last: send notification mail
     mail_send_file(muser.userid,  "[系統通知] 帳號認證通過 ",  FN_REG_ACCEPTED, 
-	    "[系統通知]");
+	    OWNER_NOTICE);
 }
 
 void
@@ -1735,7 +1735,7 @@ regform_reject(const char *userid, const char *reason, const RegformEntry *pre)
     // mail_muser(muser, "[註冊失敗]", buf);
 
     // use regform2! no need to set 'newmail'.
-    mail_send_file(muser.userid,  "[註冊認證申請單退回記錄]",  buf,  "[註冊系統]");
+    mail_send_file(muser.userid,  "[註冊認證申請單退回記錄]",  buf,  OWNER_REGISTER);
 }
 
 static void prompt_regform_ui(void);
