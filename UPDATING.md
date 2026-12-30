@@ -104,7 +104,6 @@ bin/person.ctl import-register-log register.log
 - 要審核註冊單的站長，請自己加上 `PERM_ACCOUNTS` 或 `PERM_ACCTREG`，只有 `PERM_SYSOP` 不能再審。清除、改名與還原帳號改為要 `PERM_ACCOUNTS`，不再是 `PERM_BOARDS`。
 - 註冊只收台灣的地址，`etc/regnotes/front`、`etc/regnotes/address` 若提到國外地址請修改。
 - 沒有 `etc/passwdchanged` 的站，請從 `sample/etc/` 複製。
-- `pttbbs.conf` 的 `ALLOW_BM_SET_NOSELFDELPOST` 已沒有作用，可以移除。
 - 自己寫的程式若直接連服務的 socket，請改用 `bof/include/svcmsg.h`（C）或 `bof/lib/svcrpc`（Go）；讀 `.ctl metrics` 的監控程式也要跟著改。
 
 ---
