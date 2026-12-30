@@ -109,6 +109,7 @@ type Flows struct {
 	Rules    Rules
 	Polls    Polls
 	RegForms RegForms
+	Filter   Filter // nil: none
 	// PasswordAllowed tells whether username ("": not known yet) may have
 	// this password.
 	PasswordAllowed func(username, plain string) bool

@@ -31,7 +31,6 @@ type contentBBS interface {
 	// EditPost is for the author; nil keeps the title or the body.
 	EditPost(a Actor, id int32, title, body *string) error
 	LikePost(a Actor, id int32, score int) error
-	CheckComment(a Actor, id int32) error
 	CreateComment(a Actor, id int32, text string, vote int) (floor int, err error)
 	EditComment(a Actor, id int32, floor int, content string) error
 	DeleteComment(a Actor, id int32, floor int) error
@@ -60,6 +59,9 @@ func (f *Flows) CreatePost(a Actor, n NewPost) (id int32, file string, err error
 	if err = needText("name", n.Title, maxPostTitle(n.Title, true)); err != nil {
 		return 0, "", err
 	}
+	if err = f.filter(a, Draft{Kind: DraftPost, Title: n.Title, Text: n.Body}, func() (Writer, error) { return f.BBS.NewWriter(a, n.Board) }); err != nil {
+		return 0, "", err
+	}
 	if file, err = f.BBS.CreatePost(a, n); err != nil {
 		return 0, "", err
 	}
@@ -85,6 +87,16 @@ func (f *Flows) EditPost(a Actor, id int32, title, body *string) error {
 		}
 		title = &t
 	}
+	// As in mbbsd, a title alone is not asked about.
+	if body != nil {
+		d := Draft{Kind: DraftPost, Edit: true, Text: *body}
+		if title != nil {
+			d.Title = *title
+		}
+		if err := f.filter(a, d, func() (Writer, error) { return f.BBS.CheckEditPost(a, id) }); err != nil {
+			return err
+		}
+	}
 	return f.BBS.EditPost(a, id, title, body)
 }
 
@@ -102,7 +114,21 @@ func (f *Flows) CreateComment(a Actor, id int32, text string, vote int) (int, er
 	if vote < -1 || vote > 1 {
 		return 0, &Error{ErrInvalid.Name, "bbs_vote"}
 	}
+	if err := f.filterComment(a, id, 0, text); err != nil {
+		return 0, err
+	}
 	return f.BBS.CreateComment(a, id, text, vote)
+}
+
+func (f *Flows) EditComment(a Actor, id int32, floor int, content string) error {
+	if err := f.filterComment(a, id, floor, content); err != nil {
+		return err
+	}
+	return f.BBS.EditComment(a, id, floor, content)
+}
+
+func (f *Flows) filterComment(a Actor, id int32, floor int, text string) error {
+	return f.filter(a, Draft{Kind: DraftComment, Text: text}, func() (Writer, error) { return f.BBS.CheckComment(a, id, floor) })
 }
 
 const titleRemovedComment = "移除留言"

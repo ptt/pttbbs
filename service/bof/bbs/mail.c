@@ -30,9 +30,9 @@ has_free_mails(const bof_person_t *p)
 // The text of a mail as mbbsd's editor writes it: who sent it and when, the
 // notice about new accounts, and where from. In the encoding of the files,
 // to free().
-char *
-shim_mail_text(const bof_person_t *p, const char *from, const char *title,
-               const char *body)
+static char *
+mail_text(const bof_person_t *p, const char *from, const char *title,
+          const char *body)
 {
     char head[WRAPMARGIN * 3 + 4], origin[WRAPMARGIN], notice[4096] = "";
     char *text, *stored;
@@ -153,7 +153,7 @@ shim_send_mail(const char *user, const char *from, const char *recipient,
     if (!to_self && !has_free_mails(&x.person))
         return BOF_ERR_BBS_MAIL_QUOTA_EXCEEDED;
 
-    if (!(stored = shim_mail_text(&x.person, from, title, body)))
+    if (!(stored = mail_text(&x.person, from, title, body)))
         return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
     bof_create_private_message_t req = {
         .recipient = to.name, .content = stored, .content_len = strlen(stored),
@@ -255,7 +255,7 @@ shim_deliver_mail(const char *user, const char *from, const char *recipient,
         req.bbs_copy_of = &same;
     } else {
         if (!raw)
-            stored = shim_mail_text(&x.person, from, title, body);
+            stored = mail_text(&x.person, from, title, body);
         else if ((stored = malloc(strlen(body) + 1)))
             UTF8_TO_STORAGE(body, stored, strlen(body) + 1);
         if (!stored)

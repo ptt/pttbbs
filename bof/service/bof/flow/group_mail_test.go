@@ -16,7 +16,6 @@ import (
 // fakeMails: "no..." is nobody, "rej..." rejects, "bad..." fails when it is
 // sent to, and the mail of "gone..." cannot be copied.
 type fakeMails struct {
-	checked []string
 	quota   MailQuota
 	counted int
 	sent    []string // to, or to<from whose mail the content is
@@ -64,52 +63,6 @@ func (mailRules) Check(a Actor, abilities []siteapi.Ability, _ AbilityTarget) ([
 		return []Verdict{{Error: "bbs_not_allowed"}}, nil
 	}
 	return []Verdict{{}}, nil
-}
-
-// fakeFilter denies "spam", and fines for "ban".
-func (b *bbs) CheckMail(_ Actor, d MailDraft) (v ContentVerdict, err error) {
-	b.mails.checked = append(b.mails.checked, fmt.Sprint(d.Recipient, d.Group, d.Recipients))
-	v.Ban = strings.Contains(d.Content, "ban")
-	if v.Deny = v.Ban || strings.Contains(d.Content, "spam"); v.Deny {
-		v.Reason, v.Details = "\x1b[1;31mwhy\x1b[m\nmore", "line"
-	}
-	return v, nil
-}
-func (b *bbs) GiveTicket(a Actor, reason, memo string) error { return b.note("ticket %s", a.Name) }
-
-func TestMailFilter(t *testing.T) {
-	f, b := setupMails(200, 0)
-	me := Actor{Name: "me"}
-	one := func(_ any, err error) error { return err }
-	send := func(content string, raw bool, batch ...string) error {
-		_, err := f.SendGroupMail(me, NewGroupMail{GroupMailText: GroupMailText{"t", content, raw}, Recipients: batch, Listed: []string{"amy", "ben", "cat"}})
-		return err
-	}
-	for _, c := range []struct {
-		err, why string
-		got      error
-	}{
-		{"", "", send("fine", false, "Amy", "ben")},
-		{"", "", send("fine", false, "cat")}, // not asked again
-		{"", "", send("spam", true, "amy")},  // mbbsd did
-		{"bbs_content_denied", "why\nmore\n有問題的內容: line", send("spam", false, "amy")},
-		{"bbs_content_denied", "why\nmore", send("ban", false, "amy")},
-		{"bbs_content_denied", "why\nmore\n有問題的內容: line", one(f.SendMail(me, NewMail{Recipient: "amy", Title: "t", Content: "spam"}))},
-	} {
-		if c.err == "" && c.got == nil {
-			continue
-		}
-		if e := AsError(c.got); e.Name != c.err || e.Message != c.why {
-			t.Errorf("%q: %+v", c.err, e)
-		}
-	}
-	if fmt.Sprint(b.mails.checked) != "[amytrue 3 amytrue 3 amytrue 3 amyfalse 1]" || len(b.mails.sent) != 4 || b.mails.counted != 4 || !slices.Equal(b.log, []string{"ticket me"}) {
-		t.Errorf("%q sent %q, %d, %q", b.mails.checked, b.mails.sent, b.mails.counted, b.log)
-	}
-	b.mails.checked = nil
-	if _, err := f.SendMail(Actor{Name: "unpaid"}, NewMail{Recipient: "amy", Title: "t", Content: "spam"}); AsError(err).Name != "bbs_not_allowed" || b.mails.checked != nil {
-		t.Error(err, b.mails.checked)
-	}
 }
 
 func setupMails(free int, money int64) (*Flows, *bbs) {

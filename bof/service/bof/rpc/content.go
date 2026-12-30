@@ -56,7 +56,8 @@ func init() {
 			if r.Err() != nil {
 				return nil, r.Err()
 			}
-			return nil, f.BBS.CheckComment(r.Actor, id)
+			_, err := f.BBS.CheckComment(r.Actor, id, 0)
+			return nil, err
 		},
 		protocol.CmdCreateComment: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
 			id, vote := int32(r.ID("post_id", 32)), int(r.Int("bbs_vote"))
@@ -75,7 +76,7 @@ func init() {
 			if r.Err() != nil {
 				return nil, r.Err()
 			}
-			return nil, f.BBS.EditComment(r.Actor, id, n, r.Text("content"))
+			return nil, f.EditComment(r.Actor, id, n, r.Text("content"))
 		},
 		protocol.CmdDeleteComment: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id, n := int32(r.ID("post_id", 32)), floor(r)

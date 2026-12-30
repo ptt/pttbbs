@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"bof-site/content"
 	"bof-site/fhdr"
 	"bof-site/policy"
 	"bof-site/read"
@@ -51,11 +52,16 @@ func main() {
 	if err != nil {
 		log.Fatalf("[bof.svc] %v", err)
 	}
+	var filter flow.Filter
+	if siteconst.CONFIG_CONTENT_SVC {
+		filter = bbs.Filter(content.SocketPath(app.Home))
+	}
 	srv := rpc.New(&flow.Flows{
 		BBS:      bbs.BBS{Rules: reader},
 		Rules:    rules.Rules{BBS: reader},
 		Polls:    &client.Client{SockPath: filepath.Join(app.Home, "run", "poll.svc.sock")},
 		RegForms: personclient.New(personclient.SocketPath(app.Home)),
+		Filter:   filter,
 
 		PasswordAllowed:    policy.PasswordAllowed,
 		MaxGroupRecipients: siteconst.MAX_MULTILIST,

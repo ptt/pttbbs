@@ -4,10 +4,7 @@
 
 #include "bbs.h"
 #include "content.h"
-
-#include <errno.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include "svcmsg.h"
 
 static const char * const kind_names[] = {
     [CONTENT_KIND_COMMENT] = "comment",
@@ -25,98 +22,50 @@ content_kind_name(int kind)
     return kind_names[kind];
 }
 
-// Copies a header field: "-" if empty, whitespace replaced.
 static void
-content_field(char *out, size_t size, const char *s)
+add_text(svcmsg_t *m, const char *key, const char *text, size_t len)
 {
-    if (!s || !*s) {
-        strlcpy(out, "-", size);
-        return;
-    }
-    strlcpy(out, s, size);
-    for (char *p = out; *p; p++) {
-        if ((unsigned char)*p <= ' ')
-            *p = '_';
-    }
+    const size_t sz = len * 4 + 1;
+    char *utf8 = len ? malloc(sz) : NULL;
+
+    if (utf8)
+        MB_TO_SERVICE(text, utf8, sz);
+    svcmsg_add_str(m, key, utf8 ? utf8 : "");
+    free(utf8);
+}
+
+static void
+get_text(const svcmsg_t *m, const char *key, char *out, size_t sz)
+{
+    const char *v = svcmsg_get(m, key, NULL);
+
+    SERVICE_TO_MB(v ? v : "", out, sz);
 }
 
 static int
-content_token(const char **pp, const char *end, char *out, size_t size)
+add_file(svcmsg_t *m, const char *path)
 {
-    const char *p = *pp;
-    size_t n = 0;
+    FILE *fp = fopen(path, "r");
+    char *raw = malloc(CONTENT_SVC_FILE_MAX), *utf8 = NULL;
+    size_t n = 0, sz;
 
-    while (p < end && *p == ' ')
-        p++;
-    if (p >= end)
-        return -1;
-    while (p < end && *p != ' ') {
-        if (n + 1 < size)
-            out[n++] = *p;
-        p++;
+    if (fp && raw)
+        n = fread(raw, 1, CONTENT_SVC_FILE_MAX, fp);
+    sz = n * 4 + 1;
+    if (n && (utf8 = malloc(sz))) {
+        // What is behind a NUL would not be seen.
+        for (size_t i = 0; i < n; i++)
+            if (!raw[i])
+                raw[i] = ' ';
+        STORAGE_TO_SERVICE_N(raw, n, utf8, sz);
+        svcmsg_add_str(m, "body", utf8);
+        svcmsg_add_int(m, "has_header", 1);
     }
-    out[n] = '\0';
-    *pp = p;
-    return 0;
-}
-
-static int
-content_parse_verdict(const char *resp, size_t len, content_verdict_t *v)
-{
-    const char *p = resp, *end, *eol;
-    char tok[64];
-
-    memset(v, 0, sizeof(*v));
-    eol = memchr(resp, '\n', len);
-    end = eol ? eol : resp + len;
-
-    if (content_token(&p, end, tok, sizeof(tok)) < 0)
-        return -1;
-    if (strcmp(tok, "deny") == 0)
-        v->deny = 1;
-    else if (strcmp(tok, "allow") != 0)
-        return -1;
-
-    if (content_token(&p, end, tok, sizeof(tok)) < 0)
-        return -1;
-    if (strcmp(tok, "alert") == 0)
-        v->ui = CONTENT_UI_ALERT;
-
-    if (content_token(&p, end, tok, sizeof(tok)) < 0)
-        return -1;
-    if (strcmp(tok, "ban") == 0)
-        v->penalty = CONTENT_PENALTY_BAN;
-
-    if (content_token(&p, end, tok, sizeof(tok)) < 0)
-        return -1;
-    v->report = (strcmp(tok, "report") == 0);
-
-    if (content_token(&p, end, v->reporter, sizeof(v->reporter)) < 0)
-        return -1;
-    if (strcmp(v->reporter, "-") == 0)
-        v->reporter[0] = '\0';
-
-    // The reason runs to the end of the line.
-    if (p < end && *p == ' ')
-        p++;
-    size_t n = end - p;
-    if (n >= sizeof(v->reason))
-        n = sizeof(v->reason) - 1;
-    memcpy(v->reason, p, n);
-    v->reason[n] = '\0';
-    chomp(v->reason);
-    // Lines of the reason are separated by tabs on the wire.
-    for (char *t = v->reason; (t = strchr(t, '\t')); t++)
-        *t = '\n';
-
-    if (eol && eol + 1 < resp + len) {
-        n = resp + len - (eol + 1);
-        if (n >= sizeof(v->details))
-            n = sizeof(v->details) - 1;
-        memcpy(v->details, eol + 1, n);
-        v->details[n] = '\0';
-    }
-    return 0;
+    if (fp)
+        fclose(fp);
+    free(raw);
+    free(utf8);
+    return utf8 ? 0 : -1;
 }
 
 int
@@ -126,82 +75,57 @@ content_filter(int kind, const char *userid, const char *ip,
                const char *text, size_t text_len, int timeout_ms,
                content_verdict_t *v)
 {
-    char f_userid[IDLEN + 2], f_ip[64], f_board[IDLEN + 2], f_target[64],
-         f_path[PATHLEN];
-    char header[512], resp[CONTENT_SVC_RESP_MAX + 1024];
     const char *kname = content_kind_name(kind);
-    size_t title_len, total = 0;
-    struct timeval start, cur;
-    int fd, ok = 0;
+    svcmsg_t req = { 0 }, reply;
+    char head[16];
+    int r;
 
     memset(v, 0, sizeof(*v));
     if (!IS_ENABLED(CONFIG_CONTENT_SVC) || !kname)
         return 0;
 
-    if (!title)
-        title = "";
-    if (!text)
-        text = "", text_len = 0;
-    title_len = strlen(title);
-    if (text_len > CONTENT_SVC_TEXT_MAX)
-        text_len = CONTENT_SVC_TEXT_MAX;
-    if (timeout_ms <= 0)
-        timeout_ms = CONTENT_SVC_TIMEOUT_MS;
-
-    content_field(f_userid, sizeof(f_userid), userid);
-    content_field(f_ip, sizeof(f_ip), ip);
-    content_field(f_board, sizeof(f_board), board);
-    content_field(f_target, sizeof(f_target), target);
-    content_field(f_path, sizeof(f_path), path);
-    snprintf(header, sizeof(header), "check %s %s %s %s %s %x %d %s %zu %zu\n",
-             kname, f_userid, f_ip, f_board, f_target, flags, extra, f_path,
-             title_len, text_len);
-
-    if ((fd = svc_connect(CONTENT_SVC_PATH)) < 0)
-        return 0;
-
-    if (towrite(fd, header, strlen(header)) < 0 ||
-        towrite(fd, title, title_len) < 0 ||
-        towrite(fd, text, text_len) < 0) {
-        close(fd);
-        return 0;
-    }
-    shutdown(fd, SHUT_WR);
-
-    // Read the verdict until the service closes the connection.
-    gettimeofday(&start, NULL);
-    while (total < sizeof(resp) - 1) {
-        struct pollfd pfd = { .fd = fd, .events = POLLIN };
-        int elapsed, pr;
-        ssize_t r;
-
-        gettimeofday(&cur, NULL);
-        elapsed = (cur.tv_sec - start.tv_sec) * 1000 +
-                  (cur.tv_usec - start.tv_usec) / 1000;
-        if (elapsed >= timeout_ms)
-            break;
-        pr = poll(&pfd, 1, timeout_ms - elapsed);
-        if (pr < 0 && errno == EINTR)
-            continue;
-        if (pr <= 0)
-            break;
-        r = read(fd, resp + total, sizeof(resp) - 1 - total);
-        if (r < 0 && errno == EINTR)
-            continue;
-        if (r <= 0) {
-            ok = (r == 0);
-            break;
+    svcmsg_add_str(&req, "kind", kname);
+    svcmsg_add_str(&req, "user", userid ? userid : "");
+    svcmsg_add_str(&req, "from", ip ? ip : "");
+    svcmsg_add_str(&req, "community_name", board ? board : "");
+    svcmsg_add_str(&req, "recipient_name", target ? target : "");
+    svcmsg_add_int(&req, "flags", flags);
+    svcmsg_add_int(&req, "recipients", extra);
+    add_text(&req, "bbs_title", title ? title : "", title ? strlen(title) : 0);
+    if (path && *path) {
+        if (add_file(&req, path) < 0) {
+            svcmsg_free(&req);
+            return 0;
         }
-        total += r;
+    } else if (text && text_len) {
+        add_text(&req, "body", text, text_len);
     }
-    close(fd);
 
-    if (!ok || total == 0)
-        return 0;
-    resp[total] = '\0';
-    if (content_parse_verdict(resp, total, v) < 0) {
-        memset(v, 0, sizeof(*v));
+    r = svcmsg_call(CONTENT_SVC_PATH, "CHECK", &req, head, sizeof(head),
+                    &reply, timeout_ms > 0 ? timeout_ms :
+                    CONTENT_SVC_TIMEOUT_MS);
+    if (r == 0 && (strcmp(head, "OK") != 0 ||
+                   !svcmsg_get(&reply, "deny", NULL))) {
+        svcmsg_free(&reply);
+        r = -1;
+    }
+    if (r < 0) {
+        // Unfiltered, which nobody would notice if it is of another version.
+        if (r == -1)
+            file_appendf("log/content.error.log",
+                         "%s: no verdict of a %s by %s\n", Cdate(time(NULL)),
+                         kname, userid ? userid : "-");
         return 0;
     }
+    v->deny = svcmsg_get_int(&reply, "deny", 0) != 0;
+    v->ui = svcmsg_get_int(&reply, "alert", 0) ? CONTENT_UI_ALERT :
+        CONTENT_UI_NONE;
+    v->penalty = svcmsg_get_int(&reply, "ban", 0) ? CONTENT_PENALTY_BAN :
+        CONTENT_PENALTY_NONE;
+    v->report = svcmsg_get_int(&reply, "report", 0) != 0;
+    get_text(&reply, "reporter", v->reporter, sizeof(v->reporter));
+    get_text(&reply, "reason", v->reason, sizeof(v->reason));
+    get_text(&reply, "details", v->details, sizeof(v->details));
+    svcmsg_free(&reply);
     return 1;
 }

@@ -31,7 +31,6 @@ func (b *bbs) SetPostModes(_ Actor, _ int32, on, off []string) error {
 
 func TestMailAndReports(t *testing.T) {
 	f, b, _ := setup()
-	f.Rules = mailRules{}
 	a := Actor{Name: "abc"}
 	one := func(_ any, err error) error { return err }
 	for _, c := range []struct {

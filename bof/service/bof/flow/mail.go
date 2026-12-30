@@ -6,8 +6,6 @@ package flow
 import (
 	"fmt"
 	"strings"
-
-	"bof/siteapi"
 )
 
 type messageBBS interface {
@@ -48,11 +46,7 @@ func (f *Flows) SendMail(a Actor, m NewMail) (Mail, error) {
 	if m.SaveCopy {
 		copyTitle = fmt.Sprintf("(%s) %s", m.Recipient, m.Title)
 	}
-	// Before content.svc, which may count or punish what it finds.
-	if err := f.mayMail(a, siteapi.CanCreatePrivateMessage); err != nil {
-		return Mail{}, err
-	}
-	if err := f.checkMail(a, MailDraft{Recipient: m.Recipient, Title: m.Title, Content: m.Content, Recipients: 1}); err != nil {
+	if err := f.filterMail(a, Draft{Recipient: m.Recipient, Title: m.Title, Text: m.Content, Recipients: 1}); err != nil {
 		return Mail{}, err
 	}
 	sent, err := f.BBS.SendMail(a, m, copyTitle)

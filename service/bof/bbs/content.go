@@ -38,10 +38,6 @@ func (b BBS) LikePost(a flow.Actor, id int32, score int) error {
 	return b.callAs(a, onPostID(id), func(c []*C.char) C.int { return C.shim_like_post(c[0], c[1], C.int32_t(id), C.int(score)) }, a.Name, a.From)
 }
 
-func (b BBS) CheckComment(a flow.Actor, id int32) error {
-	return b.callAs(a, onPostID(id), func(c []*C.char) C.int { return C.shim_check_comment(c[0], C.int32_t(id)) }, a.Name)
-}
-
 func (b BBS) CreateComment(a flow.Actor, id int32, text string, vote int) (int, error) {
 	var floor C.int
 	err := b.callAs(a, onPostID(id), func(c []*C.char) C.int {

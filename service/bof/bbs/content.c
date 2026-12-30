@@ -79,6 +79,22 @@ log_post(const char *user, const char *board, const char *title)
 }
 
 int
+shim_enter_new_post(shim_ctx_t *x, const char *user, const char *from,
+                    const char *board)
+{
+    int err = shim_enter(x, user, from, board);
+
+    if (err != BOF_OK)
+        return err;
+    if (x->board.bbs_attr & BRD_ANONYMOUS)
+        return BOF_ERR_COULDNT_FIND_COMMUNITY;
+    if ((err = shim_can(x, BOF_CAN_CREATE_POST)) != BOF_OK)
+        return err;
+    // Those have flows of their own.
+    return x->board.bbs_attr & BRD_PETITION ? BOF_ERR_BBS_NOT_ALLOWED : BOF_OK;
+}
+
+int
 shim_create_post(const char *user, const char *from, const char *board,
                  const char *title, const char *body, int markdown,
                  char *file, size_t fsz)
@@ -89,15 +105,8 @@ shim_create_post(const char *user, const char *from, const char *board,
     int err;
 
     file[0] = '\0';
-    if ((err = shim_enter(&x, user, from, board)) != BOF_OK)
+    if ((err = shim_enter_new_post(&x, user, from, board)) != BOF_OK)
         return err;
-    if (x.board.bbs_attr & BRD_ANONYMOUS)
-        return BOF_ERR_COULDNT_FIND_COMMUNITY;
-    if ((err = shim_can(&x, BOF_CAN_CREATE_POST)) != BOF_OK)
-        return err;
-    // Those have flows of their own.
-    if (x.board.bbs_attr & BRD_PETITION)
-        return BOF_ERR_BBS_NOT_ALLOWED;
     title = bof_bbs_allowed_title(&x.person, &x.board, title);
     if (!*title)
         return BOF_ERR_INVALID_BODY_FIELD;
@@ -123,6 +132,38 @@ shim_create_post(const char *user, const char *from, const char *board,
 
 // By the rules of mbbsd's edit_post(). BoF lets moderators edit too, for
 // titles; nobody puts words in the mouth of others here.
+static int
+enter_edit_post(shim_ctx_t *x, const char *user, const char *from,
+                int32_t post, bof_post_ref_t *ref, bof_post_t *fh)
+{
+    int err = enter(x, user, from, post, ref, fh);
+
+    if (err != BOF_OK)
+        return err;
+    if (!bof_bbs_is_post_creator(&x->person, fh))
+        return BOF_ERR_NO_POST_EDIT_ALLOWED;
+    if ((err = shim_can(x, BOF_CAN_CREATE_POST)) != BOF_OK)
+        return err;
+    return (x->board.bbs_attr & BRD_PETITION) ||
+        (fh->bbs_modes & BOF_POST_FLAG_BBS_PETITION) ?
+        BOF_ERR_BBS_NOT_ALLOWED : BOF_OK;
+}
+
+int
+shim_check_edit_post(const char *user, int32_t post, shim_writer_t *out)
+{
+    shim_ctx_t x;
+    bof_post_t fh;
+    bof_post_ref_t ref;
+    int err = enter_edit_post(&x, user, "", post, &ref, &fh);
+
+    if (err == BOF_OK) {
+        shim_tell_writer(&x, out);
+        strlcpy(out->title, fh.name, sizeof(out->title));
+    }
+    return err;
+}
+
 int
 shim_edit_post(const char *user, const char *from, int32_t post,
                const char *title, const char *body)
@@ -136,15 +177,8 @@ shim_edit_post(const char *user, const char *from, int32_t post,
     struct tm tm;
     int err;
 
-    if ((err = enter(&x, user, from, post, &req.post, &fh)) != BOF_OK)
+    if ((err = enter_edit_post(&x, user, from, post, &req.post, &fh)) != BOF_OK)
         return err;
-    if (!bof_bbs_is_post_creator(&x.person, &fh))
-        return BOF_ERR_NO_POST_EDIT_ALLOWED;
-    if ((err = shim_can(&x, BOF_CAN_CREATE_POST)) != BOF_OK)
-        return err;
-    if ((x.board.bbs_attr & BRD_PETITION) ||
-        (fh.bbs_modes & BOF_POST_FLAG_BBS_PETITION))
-        return BOF_ERR_BBS_NOT_ALLOWED;
     // A title it has already may stay.
     if (title && *title && strcmp(title, fh.name) != 0) {
         req.name = bof_bbs_allowed_title(&x.person, &x.board, title);
@@ -181,17 +215,6 @@ can_comment(const shim_ctx_t *x, const bof_post_t *fh)
     const bof_target_t post = { .community = &x->board, .post = fh };
 
     return bof_can(&x->actor, BOF_CAN_CREATE_COMMENT, &post, NULL);
-}
-
-int
-shim_check_comment(const char *user, int32_t post)
-{
-    shim_ctx_t x;
-    bof_post_t fh;
-    bof_post_ref_t ref;
-    int err = enter(&x, user, "", post, &ref, &fh);
-
-    return err ? err : can_comment(&x, &fh);
 }
 
 int
@@ -253,6 +276,24 @@ enter_comment(shim_ctx_t *x, const char *user, const char *from, int32_t post,
         now->deleted)
         return BOF_ERR_COULDNT_FIND_COMMENT;
     return BOF_OK;
+}
+
+int
+shim_check_comment(const char *user, int32_t post, int floor,
+                   shim_writer_t *out)
+{
+    shim_ctx_t x;
+    bof_post_t fh;
+    bof_post_ref_t ref;
+    bof_comment_t now;
+    int err = floor ? enter_comment(&x, user, "", post, floor, &ref, &fh, &now) :
+        enter(&x, user, "", post, &ref, &fh);
+
+    if (err == BOF_OK && !floor)
+        err = can_comment(&x, &fh);
+    if (err == BOF_OK)
+        shim_tell_writer(&x, out);
+    return err;
 }
 
 int

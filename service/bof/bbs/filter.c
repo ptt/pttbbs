@@ -1,126 +1,71 @@
 /*
- * filter.c - asks content.svc about what is to be sent. It reads the file as
- * mbbsd's editor saves it, so a mail is drafted in the home of its sender
- * first. Only shim_filter() waits for it, and needs no lock. See shim.h.
+ * filter.c - what the content filter needs of the BBS. See shim.h.
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
 #include "shim_int.h"
+#include "content.h"
 
-// Clients of bof.svc wait 30 seconds, for the sending too.
-#define FILTER_TIMEOUT_MS (15000)
-
-int
-shim_filter_enabled(void)
+// As content_collect_flags() of mbbsd.
+void
+shim_tell_writer(const shim_ctx_t *x, shim_writer_t *out)
 {
-#if defined(CONFIG_CONTENT_SVC) && CONFIG_CONTENT_SVC + 0
-    return 1;
-#else
-    return 0;
-#endif
-}
-
-int
-shim_draft_mail(const char *user, const char *from, const char *recipient,
-                const char *title, const char *body, int multi, int recipients,
-                shim_draft_t *out)
-{
-    shim_ctx_t x;
-    char *stored;
-    size_t len;
-    int err, fd, ok;
+    const uint32_t perms = x->person.bbs_perms, attr = x->board.bbs_attr;
+    unsigned f = 0;
 
     memset(out, 0, sizeof(*out));
-    if ((err = shim_enter_site(&x, user, from)) != BOF_OK)
-        return err;
-    strlcpy(out->sender, x.person.name, sizeof(out->sender));
-    strlcpy(out->recipient, recipient, sizeof(out->recipient));
-    utf8_to_big5_n(title, strlen(title), out->title, sizeof(out->title));
-    out->recipients = recipients;
-    out->flags = (multi ? CONTENT_F_MULTI : 0) |
-        (x.person.bbs_perms & CONTENT_ADMIN_PERMS ? CONTENT_F_ADMIN : 0) |
-        (x.person.bbs_perms & PERM_BM ? CONTENT_F_PERM_BM : 0) |
-        (x.person.bbs_numlogindays < NEW_ACCOUNT_LOGINDAYS ? CONTENT_F_NEW : 0);
-
-    if (!(stored = shim_mail_text(&x.person, from, title, body)))
-        return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
-    sethomefile(out->path, x.person.name, "draft.XXXXXX");
-    if ((fd = mkstemp(out->path)) < 0) {
-        out->path[0] = '\0';
-        free(stored);
-        return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
+    if (perms & CONTENT_ADMIN_PERMS)
+        f |= CONTENT_F_ADMIN;
+    if (perms & PERM_BM)
+        f |= CONTENT_F_PERM_BM;
+    if (x->person.bbs_numlogindays < NEW_ACCOUNT_LOGINDAYS)
+        f |= CONTENT_F_NEW;
+    if (x->board.name[0]) {
+        strlcpy(out->board, x->board.name, sizeof(out->board));
+        if (shim_can(x, BOF_CAN_MODERATE_COMMUNITY) == BOF_OK)
+            f |= CONTENT_F_BOARD_BM;
+        if ((attr & BRD_HIDE) ||
+            (x->board.bbs_level && !(attr & BRD_POSTMASK)))
+            f |= CONTENT_F_HIDDEN;
+        if (attr & (BRD_RESTRICTEDPOST | BRD_NOREG_CAN_POST))
+            f |= CONTENT_F_RESTRICTED;
     }
-    len = strlen(stored);
-    ok = write(fd, stored, len) == (ssize_t)len;
-    close(fd);
-    free(stored);
-    if (ok)
-        return BOF_OK;
-    unlink(out->path);
-    out->path[0] = '\0';
-    return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
+    out->flags = f;
 }
 
-void
-shim_filter(const shim_draft_t *d, const char *from, content_verdict_t *v)
+int
+shim_writer(const char *user, const char *from, const char *board,
+            shim_writer_t *out)
 {
-    content_filter(CONTENT_KIND_MAIL, d->sender, from, NULL, d->recipient,
-                   d->flags, d->recipients, d->path, d->title, NULL, 0,
-                   FILTER_TIMEOUT_MS, v);
+    shim_ctx_t x;
+    int err = *board ? shim_enter_new_post(&x, user, from, board) :
+        shim_enter_site(&x, user, from);
+
+    if (err == BOF_OK)
+        shim_tell_writer(&x, out);
+    return err;
 }
 
 // As post_policelog_spam() of mbbsd.
-static void
-report_draft(const shim_draft_t *d, const char *from, const char *reporter)
+int
+shim_report_spam(const char *user, const char *from, const char *board,
+                 const char *reporter, const char *text)
 {
-    char title[128], file[BOF_POST_FILE_MAX];
-    const off_t size = dashs(d->path);
-    char *raw = NULL, *text = NULL;
-    FILE *fp = fopen(d->path, "r");
+    char title[128], file[BOF_POST_FILE_MAX], *body = NULL;
     shim_ctx_t x;
-    size_t n, max, head;
+    int err = shim_enter_any(&x, user, from, BN_POLICELOG);
 
-    if (!fp || size < 0)
-        goto done;
-    max = (size_t)size * 3 + 512;
-    if (!(raw = malloc((size_t)size + 1)) || !(text = malloc(max)))
-        goto done;
-    n = fread(raw, 1, (size_t)size, fp);
-    raw[n] = '\0';
-    snprintf(title, sizeof(title), "[報告] %s:偵測到不當發言", d->sender);
-    head = (size_t)snprintf(text, max,
-                            "%s 偵測到 %s 試圖於郵件發表不當言論，\n"
-                            "原文如下 (不予發出):\n\n",
-                            *reporter ? reporter : "系統", d->sender);
-    big5_sgr66_to_utf8_n(raw, n, text + head, max - head);
-    if (shim_enter_any(&x, d->sender, from, BN_POLICELOG) == BOF_OK)
-        shim_system_post(&x, "[系統]", 0, title, text, file, sizeof(file));
-done:
-    if (fp)
-        fclose(fp);
-    free(raw);
-    free(text);
-}
-
-void
-shim_end_draft(const shim_draft_t *d, const char *from,
-               const content_verdict_t *v, shim_verdict_t *out)
-{
-    char reporter[sizeof(v->reporter) * 2];
-
-    memset(out, 0, sizeof(*out));
-    out->deny = v->deny;
-    out->ban = v->deny && v->penalty == CONTENT_PENALTY_BAN;
-    big5_sgr66_to_utf8_n(v->reason, strlen(v->reason), out->reason,
-                         sizeof(out->reason));
-    big5_sgr66_to_utf8_n(v->details, strlen(v->details), out->details,
-                         sizeof(out->details));
-    if (v->deny && v->report) {
-        big5_sgr66_to_utf8_n(v->reporter, strlen(v->reporter), reporter,
-                             sizeof(reporter));
-        report_draft(d, from, reporter);
-    }
-    unlink(d->path);
+    if (err != BOF_OK)
+        return err;
+    snprintf(title, sizeof(title), "[報告] %s:偵測到不當發言", user);
+    if (asprintf(&body, "%s 偵測到 %s 試圖於%s %s 發表不當言論，\n"
+                 "原文如下 (不予發出):\n\n%s",
+                 *reporter ? reporter : "系統", user, *board ? "看板" : "郵件",
+                 board, text) < 0)
+        return BOF_ERR_COULDNT_CREATE_POST;
+    err = shim_system_post(&x, "[系統]", 0, title, body, file, sizeof(file));
+    free(body);
+    return err;
 }

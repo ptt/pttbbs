@@ -16,6 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(content)!: Ask content.svc in UTF-8
+
+**有開 `CONFIG_CONTENT_SVC` 的站：mbbsd、bof.svc 與 content.svc（service-private）要一起更新**
+
+詢問 content.svc 的協定改成 UTF-8，舊版和新版互不相通；不通時**什麼都不會過濾**，使用者看不出來。
+關鍵字、看板規則與網址清單不用轉換，Big5 或 UTF-8 都可以。沒開的站不用做任何事。
+
+```bash
+# 1. 停站，編譯並安裝 pttbbs 與 service-private
+make && make install
+# 2. 啟動後確認沒有版本不合的記錄（mbbsd 要重新登入才會是新版）
+grep 'not a request' log/content.svc.log; cat log/content.error.log; grep 'not filtered' log/bof.svc.log
+```
+
+---
 ## feat(nest): Zero unknown old persons and count
 
 **線上轉換：把 nest 裡對不到的舊格式作者轉成 0（不需關站）**

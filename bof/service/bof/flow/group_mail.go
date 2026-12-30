@@ -196,7 +196,7 @@ func (f *Flows) SendGroupMail(a Actor, m NewGroupMail) (r GroupMailResult, err e
 	// Once for all batches, by the first one. Raw ones were checked by the
 	// editor of mbbsd, where they can still be changed.
 	if !m.Raw && strings.EqualFold(m.Listed[0], good[0]) {
-		if err = f.checkMail(a, MailDraft{Recipient: good[0], Title: m.Title, Content: m.Content, Group: true, Recipients: len(m.Listed)}); err != nil {
+		if err = f.filterMail(a, Draft{Recipient: good[0], Title: m.Title, Text: m.Content, Group: true, Recipients: len(m.Listed)}); err != nil {
 			return GroupMailResult{}, err
 		}
 	}

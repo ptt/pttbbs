@@ -87,9 +87,11 @@ int shim_enter_key(shim_ctx_t *x, const char *user, const char *from,
                    const shim_key_t *key, bof_post_ref_t *ref,
                    bof_post_t *fh);
 
-/* A mail as it is stored, to free(). */
-char *shim_mail_text(const bof_person_t *p, const char *from,
-                     const char *title, const char *body);
+/* What a post in board needs of the person (content.c), and what the filter is
+ * told of them there (filter.c). */
+int shim_enter_new_post(shim_ctx_t *x, const char *user, const char *from,
+                        const char *board);
+void shim_tell_writer(const shim_ctx_t *x, shim_writer_t *out);
 
 /* A post that the BBS makes for the person, whom the caller checked: with
  * the person as the actor's, BoF would go by the rules for users and drop

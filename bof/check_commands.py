@@ -31,7 +31,10 @@ CLIENTS = {
     "readmarks.c": "readmark",
     "common/bbs/stat.c": "stat",
 }
-NOT_CLIENTS = {"client/svcmsg.c", "client/svcjson.c"}
+NOT_CLIENTS = {
+    "client/svcmsg.c", "client/svcjson.c",
+    "common/bbs/content.c",  # of a service of the site: site/content
+}
 
 CONST = re.compile(r'^\s*(Cmd\w+)\s*= "([A-Z][A-Z0-9_]*)"', re.M)
 STRING = re.compile(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)"')

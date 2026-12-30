@@ -12,6 +12,7 @@
 #include "../../../bof/tests/bof_test.h"
 #include "../../../bof/tests/records.h"
 #include "../bbs/shim.h"
+#include "content.h"
 
 int bof_test_failures;
 
@@ -123,39 +124,6 @@ __wrap_activity_forward(const char *userid GCC_UNUSED, int32_t token GCC_UNUSED,
     activity.calls++;
     activity.mtime = mtime;
     return activity.deny;
-}
-
-static struct {
-    int calls;
-    content_verdict_t say;
-    char path[256], text[1024], title[256], target[16];
-    unsigned flags;
-    int extra;
-} filter;
-
-int
-__wrap_content_filter(int kind, const char *userid GCC_UNUSED,
-                      const char *ip GCC_UNUSED, const char *board GCC_UNUSED,
-                      const char *target, unsigned flags, int extra,
-                      const char *path, const char *title,
-                      const char *text GCC_UNUSED, size_t text_len GCC_UNUSED,
-                      int timeout_ms GCC_UNUSED, content_verdict_t *v)
-{
-    FILE *fp = fopen(path, "r");
-
-    EXPECT_INT(kind, CONTENT_KIND_MAIL);
-    filter.calls++;
-    filter.flags = flags;
-    filter.extra = extra;
-    strlcpy(filter.path, path, sizeof(filter.path));
-    strlcpy(filter.title, title, sizeof(filter.title));
-    strlcpy(filter.target, target, sizeof(filter.target));
-    if (fp) {
-        filter.text[fread(filter.text, 1, sizeof(filter.text) - 1, fp)] = '\0';
-        fclose(fp);
-    }
-    *v = filter.say;
-    return 1;
 }
 
 static char svc_title[BOF_POST_NAME_SIZE];
@@ -400,31 +368,15 @@ test_deliver_mail(void)
 }
 
 static void
-test_filter(void)
+test_writer(void)
 {
-    shim_draft_t d;
-    content_verdict_t v;
-    shim_verdict_t out;
+    shim_writer_t w;
 
-    EXPECT_ERR(shim_draft_mail("alice", "127.0.0.1", "bob", ZHONG, "text " ZHONG,
-                               1, 7, &d), "ok");
-    filter.say = (content_verdict_t){ .deny = 1,
-        .penalty = CONTENT_PENALTY_BAN, .reason = "\xa4\xa4" };
-    shim_filter(&d, "127.0.0.1", &v);
-    EXPECT_INT(filter.calls, 1);
-    EXPECT_STR(filter.title, "\xa4\xa4");
-    EXPECT_STR(filter.target, "bob");
-    EXPECT_INT(filter.extra, 7);
-    EXPECT(filter.flags & CONTENT_F_MULTI);
-    // What content.svc takes, and as the editor of mbbsd saves it.
-    EXPECT(strncmp(filter.path, "home/a/alice/", 13) == 0);
-    EXPECT(strstr(filter.text, "text \xa4\xa4") != NULL);
-    EXPECT(strstr(filter.text, "127.0.0.1") != NULL);
-
-    shim_end_draft(&d, "127.0.0.1", &v, &out);
-    EXPECT(out.deny && out.ban);
-    EXPECT_STR(out.reason, ZHONG);
-    EXPECT(!dashf(d.path));
+    EXPECT_ERR(shim_writer("alice", "", "", &w), "ok");
+    EXPECT_STR(w.board, "");
+    EXPECT(!(w.flags & (CONTENT_F_ADMIN | CONTENT_F_BOARD_BM)));
+    EXPECT_ERR(shim_writer("sysop", "", "", &w), "ok");
+    EXPECT(w.flags & CONTENT_F_ADMIN);
 }
 
 static void
@@ -606,7 +558,7 @@ main(void)
     RUN(test_mail_recipient);
     RUN(test_group_quota);
     RUN(test_deliver_mail);
-    RUN(test_filter);
+    RUN(test_writer);
     RUN(test_forward);
     RUN(test_removed_title);
     RUN(test_verdicts);
