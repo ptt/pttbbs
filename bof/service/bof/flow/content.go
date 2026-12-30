@@ -38,9 +38,28 @@ type contentBBS interface {
 	RemoveComment(a Actor, id int32, floor int, r CommentRemoval) error
 }
 
+// maxPostTitle is the columns a post title may take: TTLEN - 1 (as mbbsd's
+// getdata keeps a NUL inside TTLEN), or 4 less for a new post to leave room
+// for "Re: " / "Fw: ".
+func maxPostTitle(title string, newPost bool) int {
+	max := siteapi.SiteLimits.MaxPostTitleLength - 1
+	if newPost && !hasReplyPrefix(title) {
+		max -= 4
+	}
+	return max
+}
+
+func hasReplyPrefix(s string) bool {
+	return len(s) >= 3 && (strings.EqualFold(s[:3], "Re:") || strings.EqualFold(s[:3], "Fw:"))
+}
+
 // CreatePost gives the file of the post, and its ID (0 if nest.svc does not
 // tell).
 func (f *Flows) CreatePost(a Actor, n NewPost) (id int32, file string, err error) {
+	n.Title = noControls(n.Title)
+	if err = needText("name", n.Title, maxPostTitle(n.Title, true)); err != nil {
+		return 0, "", err
+	}
 	if file, err = f.BBS.CreatePost(a, n); err != nil {
 		return 0, "", err
 	}
@@ -49,6 +68,24 @@ func (f *Flows) CreatePost(a Actor, n NewPost) (id int32, file string, err error
 		return 0, file, nil
 	}
 	return id, file, nil
+}
+
+// EditPost is for the author; nil keeps the title or the body.
+func (f *Flows) EditPost(a Actor, id int32, title, body *string) error {
+	if title != nil {
+		t := noControls(*title)
+		if t != "" && width(t) > maxPostTitle(t, false) {
+			p, err := f.BBS.Post(a, PostKey{ID: id})
+			if err != nil {
+				return err
+			}
+			if t != p.Title {
+				return needText("name", t, maxPostTitle(t, false))
+			}
+		}
+		title = &t
+	}
+	return f.BBS.EditPost(a, id, title, body)
 }
 
 func (f *Flows) LikePost(a Actor, id int32, score int) error {

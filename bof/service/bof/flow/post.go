@@ -106,7 +106,7 @@ func (f *Flows) EditPostTitle(a Actor, id PostKey, title, reason string) error {
 	if title, err = f.BBS.AllowedTitle(a, p.OnBoard, title); err != nil {
 		return err
 	}
-	if err = needText("name", title, siteapi.SiteLimits.MaxPostTitleLength); err != nil {
+	if err = needText("name", title, maxPostTitle(title, false)); err != nil {
 		return err
 	}
 	if title == p.Title {

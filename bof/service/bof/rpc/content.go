@@ -41,7 +41,7 @@ func init() {
 				s := string(v)
 				return &s
 			}
-			return nil, f.BBS.EditPost(r.Actor, id, opt("name"), opt("body"))
+			return nil, f.EditPost(r.Actor, id, opt("name"), opt("body"))
 		},
 		protocol.CmdCreatePostLike: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
 			id, score := int32(r.ID("post_id", 32)), int(r.Int("score"))

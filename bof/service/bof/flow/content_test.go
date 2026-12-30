@@ -11,19 +11,35 @@ import (
 
 type contBBS struct {
 	*bbs
-	idErr error
-	calls int
+	idErr     error
+	calls     int
+	postTitle string
+	created   NewPost
+	edited    *string
 }
 
-func (b *contBBS) CreatePost(Actor, NewPost) (string, error) { return "M.1.A.000", nil }
-func (b *contBBS) PostID(string, string) (int32, error)      { return 9, b.idErr }
-func (b *contBBS) LikePost(Actor, int32, int) error          { b.calls++; return nil }
+func (b *contBBS) CreatePost(_ Actor, n NewPost) (string, error) {
+	b.calls++
+	b.created = n
+	return "M.1.A.000", nil
+}
+func (b *contBBS) EditPost(_ Actor, _ int32, title, _ *string) error {
+	b.calls++
+	b.edited = title
+	return nil
+}
+func (b *contBBS) PostID(string, string) (int32, error) { return 9, b.idErr }
+func (b *contBBS) LikePost(Actor, int32, int) error     { b.calls++; return nil }
 func (b *contBBS) CreateComment(Actor, int32, string, int) (int, error) {
 	b.calls++
 	return 3, nil
 }
 func (b *contBBS) Post(Actor, PostKey) (Post, error) {
-	return Post{OnBoard: "Test", Title: "Hello"}, nil
+	title := b.postTitle
+	if title == "" {
+		title = "Hello"
+	}
+	return Post{OnBoard: "Test", Title: title}, nil
 }
 func (b *contBBS) RemoveComment(Actor, int32, int, CommentRemoval) error {
 	b.calls++
@@ -33,14 +49,15 @@ func (b *contBBS) RemoveComment(Actor, int32, int, CommentRemoval) error {
 func TestContent(t *testing.T) {
 	b := &contBBS{bbs: &bbs{}}
 	f, a := &Flows{BBS: b}, Actor{Name: "a"}
-	if id, file, err := f.CreatePost(a, NewPost{Board: "Test"}); id != 9 || file == "" || err != nil {
+	if id, file, err := f.CreatePost(a, NewPost{Board: "Test", Title: "Hello"}); id != 9 || file == "" || err != nil {
 		t.Error(id, file, err)
 	}
 	// It is posted, whatever is known of it.
 	b.idErr = errors.New("unknown")
-	if id, file, err := f.CreatePost(a, NewPost{Board: "Test"}); id != 0 && id != 9 || file == "" || err != nil {
+	if id, file, err := f.CreatePost(a, NewPost{Board: "Test", Title: "Hello"}); id != 0 && id != 9 || file == "" || err != nil {
 		t.Error(id, file, err)
 	}
+	b.calls = 0
 	for _, score := range []int{-2, 2} {
 		if f.LikePost(a, 1, score) == nil {
 			t.Errorf("score %d was taken", score)
@@ -54,6 +71,47 @@ func TestContent(t *testing.T) {
 	}
 	if n, err := f.CreateComment(a, 1, "x", 1); n != 3 || err != nil {
 		t.Error(n, err)
+	}
+}
+
+func TestPostTitleLimits(t *testing.T) {
+	b := &contBBS{bbs: &bbs{}}
+	f, a := &Flows{BBS: b}, Actor{Name: "a"}
+	new59 := strings.Repeat("中", 29) + "a" // 59 cols
+	new60 := strings.Repeat("中", 30)       // 60 cols
+	re63 := "Re: " + new59                 // 63 cols
+	re64 := "Re: " + new60                 // 64 cols
+	fw63 := "fw: " + new59                 // 63 cols
+
+	if _, _, err := f.CreatePost(a, NewPost{Board: "Test", Title: "  \n"}); err == nil || AsError(err).Message != "name is required" {
+		t.Errorf("empty: %v", err)
+	}
+	if _, _, err := f.CreatePost(a, NewPost{Board: "Test", Title: new60}); err == nil || AsError(err).Message != "name: 60 columns, at most 59" {
+		t.Errorf("new 60: %v", err)
+	}
+	if _, _, err := f.CreatePost(a, NewPost{Board: "Test", Title: re64}); err == nil || AsError(err).Message != "name: 64 columns, at most 63" {
+		t.Errorf("re 64: %v", err)
+	}
+	if b.calls != 0 {
+		t.Fatalf("rejected posts reached BBS: %d", b.calls)
+	}
+	for _, ok := range []string{new59, re63, fw63} {
+		if _, _, err := f.CreatePost(a, NewPost{Board: "Test", Title: " " + ok + "\t"}); err != nil || b.created.Title != ok {
+			t.Errorf("%q: err=%v created=%q", ok, err, b.created.Title)
+		}
+	}
+
+	// EditPost caps changed titles at 63, while letting an existing 64-col title stay.
+	b.postTitle = re64
+	if err := f.EditPost(a, 1, &re64, nil); err != nil {
+		t.Errorf("unchanged 64: %v", err)
+	}
+	changed64 := "Re: " + strings.Repeat("字", 30)
+	if err := f.EditPost(a, 1, &changed64, nil); err == nil || AsError(err).Message != "name: 64 columns, at most 63" {
+		t.Errorf("changed 64: %v", err)
+	}
+	if err := f.EditPost(a, 1, &re63, nil); err != nil || b.edited == nil || *b.edited != re63 {
+		t.Errorf("edit 63: err=%v edited=%v", err, b.edited)
 	}
 }
 
