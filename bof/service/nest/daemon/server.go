@@ -392,6 +392,20 @@ func (s *Server) comment(q *request) (*model.Comment, error) {
 	return s.storage.GetComment(id)
 }
 
+// floors are those of a request with many.
+func (q *request) floors() []uint32 {
+	var out []uint32
+	for _, v := range q.Texts("bbs_floor") {
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			q.Bad("bbs_floor")
+			return nil
+		}
+		out = append(out, uint32(n))
+	}
+	return out
+}
+
 // postByFile returns the post postFile (its M., L. or X. name) of
 // community. A legacy post that nest.svc does not have yet is imported
 // first, from its .DIR record and article, the way BBS_IMPORT_BOARD imports it

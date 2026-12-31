@@ -1740,6 +1740,30 @@ test_comment_checks(void)
     EXPECT_INT(bof_remove_comment(&mod, &rm, &res),
                BOF_ERR_COULDNT_FIND_COMMENT);
 
+    // Many at once: asked and rendered once, and their reports resolved.
+    bof_comment_t many[2] = { { .bbs_floor = 1 }, { .bbs_floor = 3 } };
+    bof_bbs_remove_comments_t rms = {
+        .post = post, .bbs_comments = many, .bbs_ncomments = 2,
+        .reason = "spam",
+    };
+    int removed = 0;
+    reply("BBS_REMOVE_COMMENTS", "OK", "removed=2");
+    reply("BBS_RESOLVE_ITEM_REPORTS", "OK", "count=1");
+    forget();
+    EXPECT_OK(bof_bbs_remove_comments(&mod, &rms, &removed));
+    EXPECT_INT(removed, 2);
+    EXPECT(received("BBS_REMOVE_COMMENTS", POST("M.540.A.AAA"), "bbs_floor=1",
+                    "bbs_floor=3", BY_BOSS, "reason=spam"));
+    EXPECT(received("BBS_RESOLVE_ITEM_REPORTS", POST("M.540.A.AAA"),
+                    "bbs_floor=1", "bbs_floor=3", "resolved=1",
+                    "person_name=boss"));
+    reply("BBS_REMOVE_COMMENTS", "OK", "removed=0");
+    EXPECT_INT(bof_bbs_remove_comments(&mod, &rms, &removed),
+               BOF_ERR_COULDNT_FIND_COMMENT);
+    many[1].bbs_floor = 1;
+    EXPECT_INT(bof_bbs_remove_comments(&mod, &rms, &removed),
+               BOF_ERR_INVALID_BODY_FIELD);
+
     // Restored by its floor; nest.svc refuses one its creator deleted.
     rm.removed = 0;
     rm.reason = "appeal";

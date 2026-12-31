@@ -40,6 +40,7 @@ const (
 	CmdEditComment              = "EDIT_COMMENT"
 	CmdDeleteComment            = "DELETE_COMMENT"
 	CmdRemoveComment            = "REMOVE_COMMENT"
+	CmdBBSRemoveComments        = "BBS_REMOVE_COMMENTS"
 	CmdBBSRestoreComment        = "BBS_RESTORE_COMMENT"
 	CmdBBSGetCommentRecord      = "BBS_GET_COMMENT_RECORD"
 	CmdBBSGetCommentRecords     = "BBS_GET_COMMENT_RECORDS"

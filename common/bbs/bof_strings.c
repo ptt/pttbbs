@@ -108,6 +108,7 @@ const char bof_str_mod_unmark_suspicious[] = "解除待查證";
 const char bof_str_mod_reset_post_score[] = "推薦值 (%d) 歸零";
 const char bof_str_mod_force_comment[] = "禁止" COMMENT_STR "時強制" COMMENT_STR;
 const char bof_str_mod_remove_comment[] = "移除" COMMENT_STR " (%s)";
+const char bof_str_mod_remove_comments[] = "移除" COMMENT_STR " (%d 則)";
 const char bof_str_mod_restore_comment[] = "恢復" COMMENT_STR " (%s)";
 // The mute history of a board is found by these two, up to the first %, and
 // nest.svc imports them.
@@ -160,6 +161,7 @@ const char bof_str_comment_removed_of[] = " 的推文: ";
 const char bof_str_masked_line[] = "[部份違規文字已刪除]";
 
 const char bof_str_note_comment_removed[] = "移除推文: %s %s理由: %s\n推文內容: %s: %s\n";
+const char bof_str_note_comments_removed[] = "移除推文: %s %s理由: %s\n共 %d 則\n";
 const char bof_str_note_comment_edited[] = "修改推文: %s %s\n原推文: %s: %s\n";
 const char bof_str_note_masked[] = "%s 於 %s 刪除部份違規文字,原因: %s\n";
 const char bof_str_note_mask_pattern[] = "違規文字樣式: %s\n";

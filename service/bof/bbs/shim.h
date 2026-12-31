@@ -149,6 +149,17 @@ int shim_delete_comment(const char *user, const char *from, int32_t post,
 int shim_remove_comment(const char *user, const char *from, int32_t post,
                         int floor, int vote, const char *author,
                         const char *content, int removed, const char *reason);
+typedef struct shim_comment_t {
+    int floor, vote;
+    char author[16], content[1024];
+} shim_comment_t;
+/* Those at n floors (ascending) that are not gone; out has room for n. */
+int shim_comments(const char *user, const shim_key_t *post, const int *floors,
+                  int n, shim_comment_t *out, int *count);
+/* As shim_comments() gave them; those changed since are left out. */
+int shim_remove_comments(const char *user, const char *from,
+                         const shim_key_t *post, const shim_comment_t *cs,
+                         int n, const char *reason, int *count);
 
 /* settings.c */
 typedef struct shim_hashes_t {

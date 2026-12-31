@@ -1010,6 +1010,41 @@ bof_remove_comment(const bof_actor_t *actor, const bof_remove_comment_t *req,
     return err;
 }
 
+bof_error_t
+bof_bbs_remove_comments(const bof_actor_t *actor,
+                        const bof_bbs_remove_comments_t *req, int *count)
+{
+    int n = 0;
+    GATE_POST(bof_bbs_remove_comments_t, post);
+    CHECK(actor, req->post.community, BOF_CAN_MODERATE_COMMUNITY, NULL);
+    if (!req->post.bbs_header || !req->bbs_comments || req->bbs_ncomments <= 0)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    for (int i = 0, last = 0; i < req->bbs_ncomments; i++) {
+        if (req->bbs_comments[i].bbs_floor <= last)
+            return BOF_ERR_INVALID_BODY_FIELD;
+        last = req->bbs_comments[i].bbs_floor;
+    }
+    bof_error_t err = WRITE(remove_comments, &n, actor, req);
+    if (count)
+        *count = n;
+    // They are gone, even if the list of posts could not be updated.
+    if (n > 0) {
+        const bof_community_ops_t *b = get_backend();
+        bof_bbs_resolve_item_reports_t done = {
+            .community = req->post.community,
+            .bbs_post_file = POST_FILE(req->post),
+            .bbs_comments = req->bbs_comments,
+            .bbs_ncomments = req->bbs_ncomments, .resolved = 1,
+        };
+        modlog_done_post(req->post.community, actor, req->reason,
+                         req->bbs_modlog, "mod_remove_comment",
+                         POST_FILE(req->post), 0, 0);
+        if (b->resolve_item_reports && actor && actor->name)
+            b->resolve_item_reports(backend_ctx, actor, &done, &n);
+    }
+    return err;
+}
+
 /* ------------------------------------------------------------------------
  * Reports and the modlog
  * ------------------------------------------------------------------------ */

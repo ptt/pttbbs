@@ -36,6 +36,7 @@ const bof_community_ops_t bof_community_files = {
     // false) nor keep its history: see bof_delete_comment_t.
     .delete_comment = NULL,
     .remove_comment = bof_fs_remove_comment,
+    .remove_comments = bof_fs_remove_comments,
     .create_report = bof_fs_create_report,
     .resolve_report = bof_fs_resolve_report,
     .resolve_item_reports = bof_fs_resolve_item_reports,

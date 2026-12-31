@@ -831,6 +831,7 @@ and a comment view those of `protocol.CommentView`, beginning with
 | `EDIT_COMMENT` | comment, actor, `content`, `bbs_allow_archived` | `bbs_revision` |
 | `DELETE_COMMENT` | comment, actor (its creator) | `bbs_revision` |
 | `REMOVE_COMMENT` | comment, actor, `reason` | `bbs_revision` |
+| `BBS_REMOVE_COMMENTS` | post, `bbs_floor` (each), actor, `reason` | `removed` (how many; not those gone already) |
 | `BBS_RESTORE_COMMENT` | comment, actor (none: operators), `reason` | `bbs_revision` |
 | `BBS_GET_COMMENT_RECORD` | comment | comment record |
 | `BBS_GET_COMMENT_RECORDS` | post, `bbs_start` (1), `limit` (1000), creator (those of one, from the first) | `total`, comment records |

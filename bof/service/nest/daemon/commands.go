@@ -103,6 +103,7 @@ func init() {
 		protocol.CmdEditComment:            react((*Server).editComment, "content"),
 		protocol.CmdDeleteComment:          write((*Server).deleteComment),
 		protocol.CmdRemoveComment:          write((*Server).removeComment),
+		protocol.CmdBBSRemoveComments:      write((*Server).removeComments, "bbs_floor"),
 		protocol.CmdBBSRestoreComment:      write((*Server).restoreComment),
 		protocol.CmdBBSGetCommentRecord:    read((*Server).getCommentRecord),
 		protocol.CmdBBSGetCommentRecords:   read((*Server).getCommentRecords),

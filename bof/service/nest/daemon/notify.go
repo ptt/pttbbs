@@ -219,3 +219,14 @@ func (s *Server) notifyTargetDeletedAsync(targetKind uint8, targetID uint64, del
 		_, _ = s.cfg.NotifyClient.MarkTargetDeleted(targetKind, targetID, deleted)
 	}()
 }
+
+func (s *Server) notifyCommentsDeletedAsync(postID uint64, floors []uint32) {
+	if s.cfg.NotifyClient == nil || len(floors) == 0 {
+		return
+	}
+	go func() {
+		for _, floor := range floors {
+			_, _ = s.cfg.NotifyClient.MarkTargetDeleted(store.TargetComment, model.MakeCommentID(postID, floor), true)
+		}
+	}()
+}

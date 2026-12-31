@@ -1187,6 +1187,30 @@ test_edit_comment(void)
     EXPECT_STR(cs[1].creator, "judy");
     EXPECT_INT(cs[2].bbs_floor, 3);
 
+    // Many at once: the one removed already and one that changed are left.
+    char before[4096];
+    slurp(BDIR "/M.1700000081.A.081", before, sizeof(before));
+    bof_comment_t many[3];
+    memcpy(many, cs, sizeof(many));
+    strlcpy(many[2].content, "changed", sizeof(many[2].content));
+    bof_bbs_remove_comments_t rms = {
+        .post = ref(recs, n), .bbs_comments = many, .bbs_ncomments = 3,
+        .reason = "spam",
+    };
+    int removed = 0;
+    EXPECT_OK(bof_bbs_remove_comments(&mod, &rms, &removed));
+    EXPECT_INT(removed, 1);
+    EXPECT_OK(bof_get_comments(&get, &gres));
+    EXPECT_INT(gres.count, 3);
+    EXPECT_INT(cs[0].removed, 1);
+    EXPECT_STR(cs[0].creator, "ivan");
+    EXPECT_INT(cs[2].removed, 0);
+    EXPECT_INT(bof_bbs_remove_comments(&mod, &rms, &removed),
+               BOF_ERR_COULDNT_FIND_COMMENT);
+    EXPECT_INT(removed, 0);
+    spit(BDIR "/M.1700000081.A.081", before);
+    EXPECT_OK(bof_get_comments(&get, &gres));
+
     // EditComment.
     bof_edit_comment_t edit = {
         .post = ref(recs, n), .bbs_floor = 3, .bbs_creator = "ivan",

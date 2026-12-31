@@ -4,6 +4,8 @@
 package rpc
 
 import (
+	"strconv"
+
 	"bof/lib/svcmsg"
 	"bof/service/bof/flow"
 	"bof/service/bof/protocol"
@@ -94,6 +96,26 @@ func init() {
 				return nil, r.Err()
 			}
 			return nil, f.RemoveComment(r.Actor, id, n, c)
+		},
+		// A bbs_floor for each. removed: how many; notified: how many authors
+		// got theirs back.
+		protocol.CmdBBSRemoveComments: func(f *flow.Flows, r *request) (m svcmsg.Msg, err error) {
+			id := postKey(r)
+			var floors []int
+			for _, v := range r.Texts("bbs_floor") {
+				n, err := strconv.ParseInt(v, 10, 32)
+				if err != nil || n <= 0 {
+					r.Bad("bbs_floor")
+				}
+				floors = append(floors, int(n))
+			}
+			if r.Err() != nil {
+				return nil, r.Err()
+			}
+			removed, notified, err := f.RemoveComments(r.Actor, id, floors, r.Text("reason"))
+			m.AddInt("removed", int64(removed))
+			m.AddInt("notified", int64(notified))
+			return m, err
 		},
 	})
 }

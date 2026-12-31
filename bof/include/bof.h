@@ -2012,6 +2012,23 @@ bof_error_t bof_remove_comment(const bof_actor_t *actor,
                                const bof_remove_comment_t *req,
                                bof_comment_response_t *out);
 
+/* BBS: RemoveComment for many comments of a post at once (Lemmy has none;
+ * this is Discourse's bulk delete of posts), with one record in the modlog.
+ * bbs_comments are as bof_get_comments() gave them, in the order of their
+ * floors; those gone or changed since are left out. *count (if not NULL)
+ * gets how many were removed; couldnt_find_comment if none. */
+typedef struct bof_bbs_remove_comments_t {
+    bof_post_ref_t post;
+    const bof_comment_t *bbs_comments;
+    int bbs_ncomments;
+    const char *reason;
+    const struct bof_modlog_t *bbs_modlog;
+} bof_bbs_remove_comments_t;
+
+bof_error_t bof_bbs_remove_comments(const bof_actor_t *actor,
+                                    const bof_bbs_remove_comments_t *req,
+                                    int *count);
+
 /* Discourse's post_revisions, for a comment (Lemmy keeps none): how the
  * comment at bbs_floor was before each change, oldest first. Comments in
  * files keep no revisions of their own (the time capsule keeps the whole
@@ -2291,6 +2308,8 @@ typedef struct bof_bbs_resolve_item_reports_t {
     const char *community;
     const char *bbs_post_file;
     int bbs_floor;
+    const bof_comment_t *bbs_comments;  /* or of all these, if any */
+    int bbs_ncomments;
     int resolved;
 } bof_bbs_resolve_item_reports_t;
 
@@ -2340,6 +2359,7 @@ int bof_bbs_report_matches_post(const char *bbs_dir, const bof_report_t *r);
     X(RESET_POST_SCORE, reset_post_score, "d") \
     X(FORCE_COMMENT, force_comment, "") \
     X(REMOVE_COMMENT, remove_comment, "s") \
+    X(REMOVE_COMMENTS, remove_comments, "d") \
     X(RESTORE_COMMENT, restore_comment, "s") \
     X(BAN, ban, "sd") \
     X(UNBAN, unban, "sd") \

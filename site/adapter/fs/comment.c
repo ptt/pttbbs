@@ -187,6 +187,21 @@ in_comments(const char *line, off_t *pos, off_t from)
     return at >= from;
 }
 
+// The line that takes the place of a removed comment. The reason is short
+// (the UI asks for one of MODLOG_REASON_LEN).
+static void
+put_removed_note(FILE *out, const char *remover, const char *author,
+                 const char *reason)
+{
+    char note[ANSILINELEN * 2];
+
+    snprintf(note, sizeof(note),
+             ANSI_COLOR(1;30) "(%s%s%s%s%s)" ANSI_RESET "\n",
+             remover, bof_str_comment_removed, author,
+             bof_str_comment_removed_of, reason);
+    fputs(UTF8_TO_STORAGE(note, note, sizeof(note)), out);
+}
+
 // Finds the line of a comment (the one at floor, or else the first that
 // looks like it) and replaces it with a note of its removal.
 typedef struct {
@@ -224,15 +239,77 @@ remove_line(const char *line, FILE *out, void *vctx)
     }
     if (!match)
         return 0;
-    // The reason is short (the UI asks for one of MODLOG_REASON_LEN).
-    char note[ANSILINELEN * 2];
-    snprintf(note, sizeof(note),
-             ANSI_COLOR(1;30) "(%s%s%s%s%s)" ANSI_RESET "\n",
-             c->remover, bof_str_comment_removed, c->author,
-             bof_str_comment_removed_of, c->reason);
-    fputs(UTF8_TO_STORAGE(note, note, sizeof(note)), out);
+    put_removed_note(out, c->remover, c->author, c->reason);
     c->found = 1;
     return 1;
+}
+
+// What replaces the lines of many comments, in the order of their floors.
+typedef struct {
+    const bof_bbs_remove_comments_t *req;
+    int next;       // of the comments of req
+    int floor;      // of the line read
+    off_t from, pos;    // where the comments begin; where the line is
+    const char *remover, *reason;
+} remove_many_ctx;
+
+static int
+remove_many_line(const char *line, FILE *out, void *vctx)
+{
+    remove_many_ctx *c = vctx;
+    const bof_comment_t *want;
+    char content[BOF_COMMENT_CONTENT_SIZE];
+    bof_comment_t pc;
+
+    if (!in_comments(line, &c->pos, c->from) ||
+        !parse_comment_line(line, &pc, NULL, NULL))
+        return 0;
+    c->floor++;
+    if (c->next >= c->req->bbs_ncomments ||
+        c->req->bbs_comments[c->next].bbs_floor != c->floor)
+        return 0;
+    want = &c->req->bbs_comments[c->next++];
+    // Still the comment the moderator saw.
+    if (pc.removed || pc.bbs_vote != want->bbs_vote ||
+        strcasecmp(pc.creator, want->creator) != 0 ||
+        strcmp(pc.content, UTF8_TO_STORAGE(want->content, content,
+                                           sizeof(content))) != 0)
+        return 0;
+    put_removed_note(out, c->remover, pc.creator, c->reason);
+    return 1;
+}
+
+bof_error_t
+bof_fs_remove_comments(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                       const bof_bbs_remove_comments_t *req, int *count)
+{
+    const bof_post_ref_t *post = &req->post;
+    fileheader_t rec;
+    const fileheader_t *fh = record_of(post->bbs_header, &rec);
+    char path[PATHLEN], rev_note[ANSILINELEN * 2];
+    time4_t now = time4(NULL);
+    remove_many_ctx c = {
+        .req = req, .reason = req->reason ? req->reason : "",
+    };
+    bof_error_t err;
+    int n;
+
+    if (!post->bbs_dir || !fh || !fh->filename[0] || !actor || !actor->name)
+        return BOF_ERR_INVALID_BODY_FIELD;
+    c.remover = actor->name;
+    setdirpath(path, post->bbs_dir, fh->filename);
+    c.from = comments_offset_of(path);
+    n = snprintf(rev_note, sizeof(rev_note), "\n%s", bof_str_post_mark);
+    bof_format_text(rev_note + n, sizeof(rev_note) - n,
+                    bof_str_note_comments_removed, Cdatelite4(&now),
+                    actor->name, c.reason, req->bbs_ncomments);
+    err = bof_files_rewrite_post(path, remove_many_line, &c, NULL, rev_note,
+                                 count);
+    if (err != BOF_OK) {
+        *count = 0;
+        return err;
+    }
+    return *count > 0 ? BOF_OK : BOF_ERR_COULDNT_FIND_COMMENT;
 }
 
 bof_error_t

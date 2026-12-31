@@ -118,6 +118,7 @@ extern const char bof_str_masked_line[];
 
 /* Notes, as formats of strings. */
 extern const char bof_str_note_comment_removed[];  /* when, by, reason, creator, content */
+extern const char bof_str_note_comments_removed[];  /* when, by, reason, how many */
 extern const char bof_str_note_comment_edited[];   /* when, by, creator, old content */
 extern const char bof_str_note_masked[];           /* by, when, reason */
 extern const char bof_str_note_mask_pattern[];     /* pattern */

@@ -666,6 +666,10 @@ func (s *ShardedEngine) RemoveComment(postID uint64, seq uint32, modName string,
 	return s.GetEngineByPostID(postID).RemoveComment(postID, seq, modName, modID, reason)
 }
 
+func (s *ShardedEngine) RemoveComments(postID uint64, seqs []uint32, modName string, modID model.PersonID, reason string) ([]uint32, error) {
+	return s.GetEngineByPostID(postID).RemoveComments(postID, seqs, modName, modID, reason)
+}
+
 func (s *ShardedEngine) DeleteCommentByCommunityFile(community, postFile string, seq uint32, deleterName string, deleterID model.PersonID, reason string) (uint32, error) {
 	return s.GetEngineByCommunity(community).DeleteCommentByCommunityFile(community, postFile, seq, deleterName, deleterID, reason)
 }

@@ -2671,7 +2671,7 @@ post_key(const fileheader_t *fhdr)
     };
 }
 
-static void
+void
 post_failed(const char *what)
 {
     const char *err = bofsvc_last_error();

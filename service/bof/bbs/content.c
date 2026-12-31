@@ -20,6 +20,16 @@ enter(shim_ctx_t *x, const char *user, const char *from, int32_t id,
 }
 
 static int
+enter_key(shim_ctx_t *x, const char *user, const char *from,
+          const shim_key_t *post, bof_post_ref_t *ref, bof_post_t *fh)
+{
+    int err = shim_enter_key(x, user, from, post, ref, fh);
+
+    return err == BOF_OK && (x->board.bbs_attr & BRD_ANONYMOUS) ?
+        BOF_ERR_COULDNT_FIND_COMMUNITY : err;
+}
+
+static int
 touched(const shim_ctx_t *x, int err)
 {
     if (err == BOF_OK)
@@ -359,4 +369,114 @@ shim_remove_comment(const char *user, const char *from, int32_t post,
     // Moderators and the police see what it said.
     bof_modlog_add_audit(&m, bof_str_comment, "%s", content);
     return bof_remove_comment(&x.actor, &req, &res);
+}
+
+int
+shim_comments(const char *user, const shim_key_t *post, const int *floors,
+              int n, shim_comment_t *out, int *count)
+{
+    enum { PAGE = 256 };
+    shim_ctx_t x;
+    bof_post_t fh;
+    bof_get_comments_t get = { .limit = PAGE };
+    bof_get_comments_response_t got = { 0 };
+    int err, i = 0;
+
+    *count = 0;
+    if ((err = enter_key(&x, user, "", post, &get.post, &fh)) != BOF_OK)
+        return err;
+    if (!(got.comments = malloc(PAGE * sizeof(*got.comments))))
+        return BOF_ERR_UNKNOWN;
+    while (err == BOF_OK && i < n) {
+        // Pages without any of the floors are not asked for.
+        get.page = (floors[i] - 1) / PAGE + 1;
+        if ((err = bof_get_comments(&get, &got)) != BOF_OK)
+            break;
+        for (int j = 0; j < got.count && i < n; j++) {
+            const bof_comment_t *c = &got.comments[j];
+            while (i < n && floors[i] < c->bbs_floor)
+                i++;
+            if (i >= n || floors[i] != c->bbs_floor)
+                continue;
+            i++;
+            if (c->removed || c->deleted)
+                continue;
+            shim_comment_t *o = &out[(*count)++];
+            o->floor = c->bbs_floor;
+            o->vote = c->bbs_vote;
+            strlcpy(o->author, c->creator, sizeof(o->author));
+            strlcpy(o->content, c->content, sizeof(o->content));
+        }
+        while (i < n && (floors[i] - 1) / PAGE < get.page)
+            i++;
+    }
+    free(got.comments);
+    return err;
+}
+
+// What the comments said, a line each, for the audit record; to free().
+// Their history keeps the rest of many.
+static char *
+comment_fields(const bof_comment_t *cs, int n)
+{
+    enum { MAX_LINES = 255 };
+    char *out = NULL;
+    size_t sz;
+    FILE *fp = open_memstream(&out, &sz);
+
+    if (!fp)
+        return NULL;
+    for (int i = 0; i < n && i < MAX_LINES; i++) {
+        fprintf(fp, MODLOG_INDENT "%s: #%d %s: ", bof_str_comment,
+                cs[i].bbs_floor, cs[i].creator);
+        for (const char *p = cs[i].content; *p; p++)
+            fputc((unsigned char)*p < ' ' ? ' ' : *p, fp);
+        fputc('\n', fp);
+    }
+    if (n > MAX_LINES)
+        fputs(MODLOG_INDENT "...\n", fp);
+    fclose(fp);
+    return out;
+}
+
+int
+shim_remove_comments(const char *user, const char *from,
+                     const shim_key_t *post, const shim_comment_t *cs, int n,
+                     const char *reason, int *count)
+{
+    shim_ctx_t x;
+    bof_post_t fh;
+    bof_modlog_t m;
+    bof_comment_t *list;
+    char *fields;
+    int err;
+
+    *count = 0;
+    if (n <= 0)
+        return BOF_ERR_COULDNT_FIND_COMMENT;
+    if (!(list = calloc(n, sizeof(*list))))
+        return BOF_ERR_UNKNOWN;
+    for (int i = 0; i < n; i++) {
+        list[i].bbs_floor = cs[i].floor;
+        list[i].bbs_vote = cs[i].vote;
+        strlcpy(list[i].creator, cs[i].author, sizeof(list[i].creator));
+        strlcpy(list[i].content, cs[i].content, sizeof(list[i].content));
+    }
+    bof_bbs_remove_comments_t req = {
+        .bbs_comments = list, .bbs_ncomments = n, .reason = reason,
+        .bbs_modlog = &m,
+    };
+    if ((err = enter_key(&x, user, from, post, &req.post, &fh)) == BOF_OK) {
+        bof_modlog_init(&m, BOF_MODLOG_REMOVE_COMMENTS, n);
+        bof_modlog_add_post(&m, &fh);
+        m.audit_fields = fields = comment_fields(list, n);
+        err = bof_bbs_remove_comments(&x.actor, &req, count);
+        free(fields);
+        // Removed, though the list of posts does not know yet.
+        if (err == BOF_ERR_COULDNT_UPDATE_POST && *count > 0)
+            err = BOF_OK;
+        touched(&x, err);
+    }
+    free(list);
+    return err;
 }

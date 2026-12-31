@@ -105,6 +105,9 @@ typedef struct bof_community_ops_t {
     bof_error_t (*remove_comment)(void *ctx, const bof_actor_t *actor,
                                   const bof_remove_comment_t *req,
                                   bof_comment_response_t *out);
+    bof_error_t (*remove_comments)(void *ctx, const bof_actor_t *actor,
+                                   const bof_bbs_remove_comments_t *req,
+                                   int *count);
 
     /* Reports. */
     bof_error_t (*create_report)(void *ctx, const bof_actor_t *actor,

@@ -224,7 +224,7 @@ func (s *Server) resolveReport(q *request) (svcmsg.Msg, error) {
 // resolveItemReports does so with every report of a post and its comments, or
 // of the comment at bbs_floor.
 func (s *Server) resolveItemReports(q *request) (svcmsg.Msg, error) {
-	floor, resolved := int(q.Uint("bbs_floor", 31)), q.Bool("resolved")
+	floors, resolved := q.floors(), q.Bool("resolved")
 	if err := q.Err(); err != nil {
 		return nil, err
 	}
@@ -232,8 +232,18 @@ func (s *Server) resolveItemReports(q *request) (svcmsg.Msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	n, err := s.moderation().ResolveItemReports(cid, q.Text("bbs_post_file"), floor, resolved, q.Text("person_name"))
-	return fields(err, "count", n)
+	if len(floors) == 0 {
+		floors = []uint32{0} // the post and its comments
+	}
+	total := 0
+	for _, floor := range floors {
+		n, err := s.moderation().ResolveItemReports(cid, q.Text("bbs_post_file"), int(floor), resolved, q.Text("person_name"))
+		if err != nil {
+			return nil, err
+		}
+		total += n
+	}
+	return fields(nil, "count", total)
 }
 
 // listReports gives the reports of a board (without one, those that violate

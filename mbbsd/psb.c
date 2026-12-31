@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "bof_svc.h"
 #include "comments.h"
 #include "content.h"
 #include "daemons.h"
@@ -3307,6 +3308,88 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     return 0;
 }
 
+// bof.svc mails the text of removed comments to their authors, up to this
+// many comments.
+#define PVCM_MAIL_MAX (20)
+
+// Removes all the comments listed: what a search found, or else every one.
+static int
+pvcm_cmd_remove_all(cmd_ctx_t *ctx) {
+    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
+    bool all = !cx->find_key;
+    char reason[MODLOG_REASON_LEN] = "", ans[3];
+    int n = 0, mailed = 0, removed;
+    int *floors;
+
+    ctx->redraw = true;
+    if (!CBRD_IS_BM())
+        return 0;
+    if (!(floors = malloc(ctx->total * sizeof(*floors)))) {
+        vmsg("系統忙碌中，請稍後再試。");
+        return 0;
+    }
+    for (int i = 0; i < ctx->total; i++) {
+        const bof_comment_t *c = pvcm_at(cx, i);
+        if (!psb_comment_gone(c))
+            floors[n++] = c->bbs_floor;
+    }
+    if (!n) {
+        free(floors);
+        vmsg("這裡的" COMMENT_STR "都已經移除或刪除了。");
+        return 0;
+    }
+
+    int y = modlog_form(cx->board, all ? "移除全部" COMMENT_STR :
+                                         "移除搜尋到的" COMMENT_STR);
+    if (all)
+        mvprints(y, 0, ANSI_COLOR(1;31) "警告: 目前不在搜尋結果中，"
+                 "會移除本文的全部 %d 則" COMMENT_STR "！" ANSI_RESET, n);
+    else
+        mvprints(y, 0, "搜尋%s「%s」找到的 %d 則" COMMENT_STR "會全部移除。",
+                 cx->find_key == 'a' ? "作者" : "內容", cx->find_str, n);
+    if (n > PVCM_MAIL_MAX)
+        mvprints(y + 1, 0, ANSI_COLOR(1;33) "超過 %d 則，不會寄回原文。"
+                 ANSI_RESET, PVCM_MAIL_MAX);
+    else
+        mvouts(y + 1, 0, "移除後，原文會寄回各作者的信箱。");
+    if ((y = modlog_ask_reason(cx->board, y + 3, reason,
+                               sizeof(reason))) < 0) {
+        free(floors);
+        return 0;
+    }
+    bof_modlog_t log;
+    bbs_modlog_init(&log, BOF_MODLOG_REMOVE_COMMENTS, n);
+    bof_modlog_add_post(&log, BOF_POST(cx->fh));
+    y = modlog_preview(y, cx->board, reason, &log) + 1;
+    char prompt[STRLEN];
+    SNPRINTF(prompt, "確定要移除%s %d 則嗎？ (y/N) ", all ? "全部" : "這", n);
+    getdata(y, 0, prompt, ans, sizeof(ans), LCECHO);
+    if (ans[0] != 'y') {
+        free(floors);
+        return 0;
+    }
+    outmsg("處理中，請稍候...");
+    refresh();
+    bofsvc_post_t post = {
+        .community = cx->board, .bbs_post_file = cx->fh->filename,
+    };
+    removed = bofsvc_remove_comments(cuser.userid, fromhost, &post, floors, n,
+                                     reason, &mailed);
+    free(floors);
+    // An error (e.g. a timeout) does not tell that none was removed.
+    pvcm_changed(cx, ctx, NULL);
+    if (cx->ent > 0)
+        post_record_changed(cx->direct, cx->ent, cx->fh);
+    if (removed < 0) {
+        post_failed("無法移除" COMMENT_STR);
+    } else if (mailed) {
+        vmsgf("已移除 %d 則" COMMENT_STR "，並寄信給 %d 位作者。", removed, mailed);
+    } else {
+        vmsgf("已移除 %d 則" COMMENT_STR "。", removed);
+    }
+    return 0;
+}
+
 // Lemmy's RemoveComment with removed: false, by the moderators. Only
 // backends that keep comments apart (nest.svc, which also keeps their
 // revisions) can bring one back; a comment its creator deleted cannot.
@@ -3511,9 +3594,10 @@ static const cmd_t pvcm_user_cmds[] = {
 static const cmd_t pvcm_mod_cmds[] = {
     { 'd', "移除", "移除選取的" COMMENT_STR "並記錄原因", pvcm_cmd_remove, 0, CMD_PRIO_MAX, true },
     { KEY_DEL, NULL, NULL, pvcm_cmd_remove, 0, CMD_PRIO_NONE, true },
+    { 'D', "全刪", "移除搜尋到的" COMMENT_STR "，不在搜尋中則是全部", pvcm_cmd_remove_all, 0, CMD_PRIO_HIGH, true },
     { 'r', "恢復", "恢復被移除的" COMMENT_STR, pvcm_cmd_restore, 0, CMD_PRIO_HIGH, true },
     { 'U', "快速禁言", "設定該" COMMENT_STR "作者的看板禁言權限", pvcm_cmd_acl, 0, CMD_PRIO_HIGH, true },
-    { '~', "歷史", "檢視" COMMENT_STR "修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_HIGH, true },
+    { '~', "歷史", "檢視" COMMENT_STR "修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_NORM, true },
     { 'h', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
     { 'H', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
     { '/', "搜尋", "搜尋" COMMENT_STR "內容 (完全相同的文字)", pvcm_cmd_search, 0, CMD_PRIO_HIGH, true },

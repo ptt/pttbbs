@@ -744,6 +744,23 @@ func (s *Server) removeComment(q *request) (svcmsg.Msg, error) {
 	return fields(err, "bbs_revision", rev)
 }
 
+// removeComments is removeComment for many comments of a post at once; those
+// gone already are left out of removed.
+func (s *Server) removeComments(q *request) (svcmsg.Msg, error) {
+	floors := q.floors()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+	p, err := s.postMeta(q)
+	if err != nil {
+		return nil, err
+	}
+	name, id := q.actor()
+	removed, err := s.storage.RemoveComments(p.ID, floors, name, id, s.reason(q))
+	s.notifyCommentsDeletedAsync(p.ID, removed)
+	return fields(err, "removed", len(removed))
+}
+
 // restoreComment brings a comment taken down back. Without a person
 // (operators) any; by one (Lemmy's RemoveComment, removed: false), only one a
 // moderator removed, not one its creator deleted, noted in its history

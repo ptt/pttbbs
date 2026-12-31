@@ -41,6 +41,7 @@ const (
 	CmdCreateComment                = "CREATE_COMMENT"
 	CmdEditComment                  = "EDIT_COMMENT"
 	CmdDeleteComment                = "DELETE_COMMENT"
+	CmdBBSRemoveComments            = "BBS_REMOVE_COMMENTS"
 	CmdRemoveComment                = "REMOVE_COMMENT"
 	CmdSetContactEmail              = "SET_CONTACT_EMAIL"
 	CmdCreatePrivateMessage         = "CREATE_PRIVATE_MESSAGE"

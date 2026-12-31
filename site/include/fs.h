@@ -45,6 +45,7 @@ BOF_FS_WRITE(bbs_remove_crosspost, bof_bbs_remove_crosspost_t,
 BOF_FS_WRITE(create_comment, bof_create_comment_t, bof_comment_response_t);
 BOF_FS_WRITE(edit_comment, bof_edit_comment_t, bof_comment_response_t);
 BOF_FS_WRITE(remove_comment, bof_remove_comment_t, bof_comment_response_t);
+BOF_FS_WRITE(remove_comments, bof_bbs_remove_comments_t, int);
 BOF_FS_WRITE(create_report, bof_create_report_t, bof_report_t);
 BOF_FS_WRITE(resolve_report, bof_resolve_report_t, bof_report_t);
 BOF_FS_WRITE(resolve_item_reports, bof_bbs_resolve_item_reports_t, int);

@@ -144,6 +144,10 @@ type Storage interface {
 	// RemoveComment takes a comment down as removed by a moderator (Lemmy's
 	// RemoveComment), even if the moderator created it.
 	RemoveComment(postID uint64, seq uint32, modName string, modID model.PersonID, reason string) (uint32, error)
+	// RemoveComments is RemoveComment for many comments of a post, rendered
+	// once. It gives those it removed: not the missing, nor those removed
+	// already.
+	RemoveComments(postID uint64, seqs []uint32, modName string, modID model.PersonID, reason string) ([]uint32, error)
 	UndeleteComment(postID uint64, seq uint32) error
 	// RestoreComment brings back a comment a moderator removed (Lemmy's
 	// RemoveComment, removed: false), noting it in its history.

@@ -367,6 +367,25 @@ bofsvc_remove_posts(const char *user, const char *from, const char *community,
 }
 
 int
+bofsvc_remove_comments(const char *user, const char *from,
+                       const bofsvc_post_t *post, const int *floors, int n,
+                       const char *reason, int *notified)
+{
+    svcmsg_t m = post_request(user, from, post), reply;
+    int removed;
+
+    for (int i = 0; i < n; i++)
+        svcmsg_add_int(&m, "bbs_floor", floors[i]);
+    add_text(&m, "reason", reason);
+    if (call("BBS_REMOVE_COMMENTS", &m, &reply) < 0)
+        return -1;
+    removed = svcmsg_get_int(&reply, "removed", 0);
+    *notified = svcmsg_get_int(&reply, "notified", 0);
+    svcmsg_free(&reply);
+    return removed;
+}
+
+int
 bofsvc_check_profile(const char *from, const char *field, const char *value)
 {
     svcmsg_t m = request(STR_REGNEW, from);

@@ -6,6 +6,7 @@ package flow
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"bof/siteapi"
@@ -35,6 +36,16 @@ type contentBBS interface {
 	EditComment(a Actor, id int32, floor int, content string) error
 	DeleteComment(a Actor, id int32, floor int) error
 	RemoveComment(a Actor, id int32, floor int, r CommentRemoval) error
+	// Comments gives those at floors (ascending) that are not gone.
+	Comments(a Actor, id PostKey, floors []int) ([]Comment, error)
+	// RemoveComments leaves out those that changed since Comments.
+	RemoveComments(a Actor, id PostKey, cs []Comment, reason string) (removed int, err error)
+}
+
+// Comment is one of a post, by its Floor.
+type Comment struct {
+	Floor, Vote     int
+	Author, Content string
 }
 
 // maxPostTitle is the columns a post title may take: TTLEN - 1 (as mbbsd's
@@ -153,10 +164,68 @@ func (f *Flows) RemoveComment(a Actor, id int32, floor int, r CommentRemoval) er
 		log.Printf("[bof.svc] post %d for removed comment mail to %s: %v", id, r.Author, err)
 		return nil
 	}
-	body := fmt.Sprintf("您在 %s 看板文章「%s」的留言已被移除。\n原因: %s\n", p.OnBoard, p.Title, r.Reason)
-	body += "原文供您留存：\n\n" + r.Content + "\n"
-	if err := f.BBS.Notify(r.Author, cut(titleRemovedComment+": "+p.Title, siteapi.SiteLimits.MaxPostTitleLength), body); err != nil {
-		log.Printf("[bof.svc] mail of removed comment %d#%d of %s to %s: %v", id, floor, p.OnBoard, r.Author, err)
-	}
+	f.mailComments(p, r.Author, r.Reason, []string{r.Content})
 	return nil
+}
+
+func (f *Flows) mailComments(p Post, author, reason string, contents []string) bool {
+	body := fmt.Sprintf("您在 %s 看板文章「%s」的留言已被移除。\n原因: %s\n", p.OnBoard, p.Title, reason)
+	body += "原文供您留存：\n\n" + strings.Join(contents, "\n\n") + "\n"
+	if err := f.BBS.Notify(author, cut(titleRemovedComment+": "+p.Title, siteapi.SiteLimits.MaxPostTitleLength), body); err != nil {
+		log.Printf("[bof.svc] mail of comments removed from %s of %s to %s: %v", p.PostKey, p.OnBoard, author, err)
+		return false
+	}
+	return true
+}
+
+// maxMailedComments is as maxMailedPosts.
+const maxMailedComments = maxMailedPosts
+
+// RemoveComments removes many comments of a post at once, with one record in
+// the modlog. Up to maxMailedComments are mailed back, one mail for each
+// author.
+func (f *Flows) RemoveComments(a Actor, id PostKey, floors []int, reason string) (removed, mailed int, err error) {
+	if reason, err = removalReason(reason); err != nil {
+		return 0, 0, err
+	}
+	if len(floors) == 0 {
+		return 0, 0, &Error{ErrInvalid.Name, "bbs_floor"}
+	}
+	floors = slices.Clone(floors)
+	slices.Sort(floors)
+	floors = slices.Compact(floors)
+	p, err := f.BBS.Post(a, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !p.CanModerate {
+		return 0, 0, &Error{Name: "not_a_moderator"}
+	}
+	cs, err := f.BBS.Comments(a, id, floors)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(cs) == 0 {
+		return 0, 0, &Error{"couldnt_find_comment", ""}
+	}
+	if removed, err = f.BBS.RemoveComments(a, id, cs, reason); err != nil || len(cs) > maxMailedComments {
+		return removed, 0, err
+	}
+	var authors []string
+	contents := map[string][]string{}
+	for _, c := range cs {
+		if c.Author == "" || strings.EqualFold(c.Author, a.Name) {
+			continue
+		}
+		if contents[c.Author] == nil {
+			authors = append(authors, c.Author)
+		}
+		contents[c.Author] = append(contents[c.Author], c.Content)
+	}
+	for _, author := range authors {
+		if f.mailComments(p, author, reason, contents[author]) {
+			mailed++
+		}
+	}
+	return removed, mailed, nil
 }

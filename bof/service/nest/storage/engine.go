@@ -3494,8 +3494,45 @@ func (e *Engine) RemoveComment(postID uint64, seq uint32, modName string, modID 
 	return e.takeDownComment(postID, seq, modName, modID, reason, true)
 }
 
+// RemoveComments is RemoveComment for many, with the post rendered once.
+func (e *Engine) RemoveComments(postID uint64, seqs []uint32, modName string, modID model.PersonID, reason string) (removed []uint32, err error) {
+	defer e.forgetCommentLines(postID)
+	for _, seq := range seqs {
+		rev, err1 := e.takeDownCommentRecord(postID, seq, modName, modID, reason, true)
+		if errors.Is(err1, pebble.ErrNotFound) {
+			continue
+		}
+		if err = err1; err != nil {
+			break
+		}
+		if rev != 0 {
+			removed = append(removed, seq)
+		}
+	}
+	if len(removed) > 0 {
+		e.renderAgain(postID)
+	}
+	return removed, err
+}
+
+func (e *Engine) renderAgain(postID uint64) {
+	if p, err := e.GetPost(postID); err == nil && p != nil {
+		_ = e.RenderAndSave(p)
+	}
+}
+
 func (e *Engine) takeDownComment(postID uint64, seq uint32, deleterName string, deleterID model.PersonID, reason string, remove bool) (uint32, error) {
 	defer e.forgetCommentLines(postID)
+	rev, err := e.takeDownCommentRecord(postID, seq, deleterName, deleterID, reason, remove)
+	if err == nil && rev != 0 {
+		e.renderAgain(postID)
+	}
+	return rev, err
+}
+
+// takeDownCommentRecord leaves rendering the post to the caller. It gives
+// revision 0 for a comment taken down so already.
+func (e *Engine) takeDownCommentRecord(postID uint64, seq uint32, deleterName string, deleterID model.PersonID, reason string, remove bool) (uint32, error) {
 	cKey := model.EncodeCommentKey(postID, seq)
 	val, closer, err := e.commentsDB.Get(cKey)
 	if err != nil {
@@ -3557,11 +3594,6 @@ func (e *Engine) takeDownComment(postID uint64, seq uint32, deleterName string, 
 	}
 
 	// num_comments is unchanged: the comment stays as a tombstone line.
-
-	// 4. Re-render and save
-	if p, err := e.GetPost(postID); err == nil && p != nil {
-		_ = e.RenderAndSave(p)
-	}
 
 	return nextRev, nil
 }

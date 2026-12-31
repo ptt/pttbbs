@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,5 +145,35 @@ func TestMarkOldRemovals(t *testing.T) {
 	}
 	if r, _ := e.GetCommentHistory(p.ID, 2, 1); r == nil || r.Action != "delete" {
 		t.Fatalf("own delete: %+v", r)
+	}
+}
+
+func TestRemoveComments(t *testing.T) {
+	e, _ := openTestEngine(t)
+	p := mustCreatePost(t, e, "test", "M.1700000000.A.ABC", "the body\n")
+	for _, who := range []string{"bob", "carol", "dave"} {
+		if _, err := e.AddComment(&model.Comment{PostID: p.ID, CreatorName: who, Content: "by " + who, CreatedAt: 1700000100}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.RemoveComment(p.ID, 2, "boss", 7, "first"); err != nil {
+		t.Fatal(err)
+	}
+	// Those removed already or missing are left out.
+	got, err := e.RemoveComments(p.ID, []uint32{1, 2, 3, 99}, "boss", 7, "spam")
+	if err != nil || !slices.Equal(got, []uint32{1, 3}) {
+		t.Fatalf("removed %v, %v", got, err)
+	}
+	for seq, reason := range map[uint32]string{1: "spam", 2: "first", 3: "spam"} {
+		c, err := e.GetComment(model.MakeCommentID(p.ID, seq))
+		if err != nil || !c.Removed || c.Reason != reason {
+			t.Errorf("comment %d: %+v, %v", seq, c, err)
+		}
+	}
+	if got, err := e.RemoveComments(p.ID, []uint32{1}, "boss", 7, "again"); err != nil || len(got) != 0 {
+		t.Errorf("again: %v, %v", got, err)
+	}
+	if out, _ := e.RenderFullPostText(p.ID, svctext.UTF8{}); strings.Contains(string(out), "by dave") {
+		t.Errorf("renders a removed comment:\n%s", out)
 	}
 }

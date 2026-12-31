@@ -125,6 +125,13 @@ int bofsvc_remove_posts(const char *user, const char *from,
                         const char *community, const char *const *files, int n,
                         const char *reason, int *notified);
 
+/* A moderator removes the comments at n floors of a post, with one record in
+ * the modlog, but those gone already. Returns how many, or -1; notified gets
+ * how many authors got theirs by mail (only for few comments). */
+int bofsvc_remove_comments(const char *user, const char *from,
+                           const bofsvc_post_t *post, const int *floors, int n,
+                           const char *reason, int *notified);
+
 /* Makes email, which the user proved to read, the contact email; accept: also
  * accepts the account by it. Logs it, and mails the email before. */
 int bofsvc_set_contact_email(const char *user, const char *from,

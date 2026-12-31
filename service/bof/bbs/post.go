@@ -17,14 +17,16 @@ import (
 
 func key(p flow.PostKey) (k C.shim_key_t) {
 	k.id = C.int32_t(p.ID)
-	set := func(to []C.char, s string) {
-		for i := 0; i < len(s) && i < len(to)-1; i++ {
-			to[i] = C.char(s[i])
-		}
-	}
-	set(k.board[:], p.Board)
-	set(k.file[:], p.File)
+	setText(k.board[:], p.Board)
+	setText(k.file[:], p.File)
 	return k
+}
+
+// setText copies s, as much as fits, into to, which is all zeros.
+func setText(to []C.char, s string) {
+	for i := 0; i < len(s) && i < len(to)-1; i++ {
+		to[i] = C.char(s[i])
+	}
 }
 
 func post(id flow.PostKey, p *C.shim_post_t) flow.Post {

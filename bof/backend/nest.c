@@ -1994,6 +1994,33 @@ nest_remove_comment(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                           req->reason, out);
 }
 
+// Adds a floor for each of n comments.
+static void
+add_floors(svcmsg_t *m, const bof_comment_t *comments, int n)
+{
+    for (int i = 0; i < n; i++)
+        svcmsg_add_int(m, "bbs_floor", comments[i].bbs_floor);
+}
+
+static bof_error_t
+nest_remove_comments(void *ctx GCC_UNUSED, const bof_actor_t *actor,
+                     const bof_bbs_remove_comments_t *req, int *count)
+{
+    if (!valid(&req->post))
+        return BOF_ERR_INVALID_BODY_FIELD;
+    svcmsg_t r, m = of_post(&req->post);
+    add_floors(&m, req->bbs_comments, req->bbs_ncomments);
+    add_actor(&m, "person", actor);
+    if (req->reason)
+        add_reason(&m, req->reason);
+    if (ask("BBS_REMOVE_COMMENTS", &m, &r) < 0)
+        return BOF_ERR_COULDNT_FIND_COMMENT;
+    *count = (int)svcmsg_get_int(&r, "removed", 0);
+    svcmsg_free(&r);
+    return *count > 0 ? comment_changed(&req->post, NULL) :
+                        BOF_ERR_COULDNT_FIND_COMMENT;
+}
+
 // --------------------------------------------------------------------------
 // Reads
 
@@ -2826,7 +2853,10 @@ nest_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     if (!req->community || !req->bbs_post_file || !actor || !actor->name)
         return BOF_ERR_INVALID_BODY_FIELD;
     svcmsg_t r, m = of_file(req->community, req->bbs_post_file);
-    svcmsg_add_int(&m, "bbs_floor", MAX(req->bbs_floor, 0));
+    if (req->bbs_ncomments > 0)
+        add_floors(&m, req->bbs_comments, req->bbs_ncomments);
+    else
+        svcmsg_add_int(&m, "bbs_floor", MAX(req->bbs_floor, 0));
     svcmsg_add_int(&m, "resolved", req->resolved ? 1 : 0);
     add_text(&m, "person_name", actor->name);
     if (ask("BBS_RESOLVE_ITEM_REPORTS", &m, &r) < 0)
@@ -2988,6 +3018,7 @@ const bof_community_ops_t bof_community_nest = {
     .edit_comment = nest_edit_comment,
     .delete_comment = nest_delete_comment,
     .remove_comment = nest_remove_comment,
+    .remove_comments = nest_remove_comments,
     // moderation.db of nest.svc; the modlog files are its cache, and the
     // public one is what moderators edit.
     .create_report = nest_create_report,

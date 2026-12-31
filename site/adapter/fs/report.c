@@ -399,6 +399,18 @@ bof_fs_resolve_report(void *ctx GCC_UNUSED, const bof_actor_t *actor,
     return BOF_OK;
 }
 
+// Whether r is about what req names, in its post.
+static int
+in_items(const bof_report_t *r, const bof_bbs_resolve_item_reports_t *req)
+{
+    if (req->bbs_ncomments <= 0)
+        return req->bbs_floor <= 0 || r->bbs_floor == req->bbs_floor;
+    for (int i = 0; i < req->bbs_ncomments; i++)
+        if (req->bbs_comments[i].bbs_floor == r->bbs_floor)
+            return 1;
+    return 0;
+}
+
 bof_error_t
 bof_fs_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
                             const bof_bbs_resolve_item_reports_t *req,
@@ -418,7 +430,7 @@ bof_fs_resolve_item_reports(void *ctx GCC_UNUSED, const bof_actor_t *actor,
         for (int32_t id = 1; id <= (int32_t)(st.st_size / sizeof(fs_report_t)); id++) {
             if (!read_report(fd, id, &r) || !r.resolved == !req->resolved ||
                 strcmp(r.bbs_post_file, req->bbs_post_file) != 0 ||
-                (req->bbs_floor > 0 && r.bbs_floor != req->bbs_floor))
+                !in_items(&r, req))
                 continue;
             r.resolved = req->resolved ? 1 : 0;
             r.updated = (int64_t)time(NULL);

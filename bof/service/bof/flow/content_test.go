@@ -5,6 +5,7 @@ package flow
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,7 @@ type contBBS struct {
 	postTitle string
 	created   NewPost
 	edited    *string
+	notMod    bool
 }
 
 func (b *contBBS) CreatePost(_ Actor, n NewPost) (string, error) {
@@ -39,11 +41,22 @@ func (b *contBBS) Post(Actor, PostKey) (Post, error) {
 	if title == "" {
 		title = "Hello"
 	}
-	return Post{OnBoard: "Test", Title: title}, nil
+	return Post{OnBoard: "Test", Title: title, CanModerate: !b.notMod}, nil
 }
 func (b *contBBS) RemoveComment(Actor, int32, int, CommentRemoval) error {
 	b.calls++
 	return nil
+}
+
+func (b *contBBS) Comments(_ Actor, _ PostKey, floors []int) (out []Comment, _ error) {
+	for _, n := range floors {
+		out = append(out, Comment{Floor: n, Author: []string{"bob", "amy", "mod"}[n%3], Content: fmt.Sprint("text", n)})
+	}
+	return out, nil
+}
+func (b *contBBS) RemoveComments(_ Actor, _ PostKey, cs []Comment, _ string) (int, error) {
+	b.calls++
+	return len(cs), nil
 }
 
 func TestContent(t *testing.T) {
@@ -155,5 +168,34 @@ func TestRemovalNeedsReason(t *testing.T) {
 	}
 	if b.calls != 0 {
 		t.Error("removed without a reason")
+	}
+}
+
+func TestRemoveComments(t *testing.T) {
+	b := &contBBS{bbs: &bbs{}}
+	f, mod := &Flows{BBS: b}, Actor{Name: "mod"}
+	// One mail for each author, none to the moderator.
+	removed, mailed, err := f.RemoveComments(mod, PostKey{ID: 5}, []int{4, 1, 3, 2, 1}, "spam")
+	if err != nil || removed != 4 || mailed != 2 || b.calls != 1 {
+		t.Fatalf("removed=%d mailed=%d calls=%d err=%v", removed, mailed, b.calls, err)
+	}
+	if _, mailed, err = f.RemoveComments(mod, PostKey{ID: 5}, []int{4, 1}, "spam"); err != nil || mailed != 1 || !strings.Contains(b.body, "\n\ntext1\n\ntext4\n") {
+		t.Errorf("mailed=%d body=%q err=%v", mailed, b.body, err)
+	}
+	// Many are not mailed.
+	b.log = nil
+	var many []int
+	for i := 1; i <= maxMailedComments+1; i++ {
+		many = append(many, i)
+	}
+	if removed, mailed, err = f.RemoveComments(mod, PostKey{ID: 5}, many, "spam"); err != nil || removed != len(many) || mailed != 0 || len(b.log) != 0 {
+		t.Errorf("many: removed=%d mailed=%d log=%v err=%v", removed, mailed, b.log, err)
+	}
+	b.calls, b.notMod = 0, true
+	if _, _, err = f.RemoveComments(mod, PostKey{ID: 5}, []int{1}, "spam"); err == nil || b.calls != 0 {
+		t.Errorf("not a moderator: calls=%d err=%v", b.calls, err)
+	}
+	if _, _, err = f.RemoveComments(mod, PostKey{ID: 5}, []int{1}, " "); err == nil {
+		t.Error("without a reason")
 	}
 }
