@@ -1139,10 +1139,10 @@ static void scan_dir_file(const char *dir_path, section_stats_t *stats)
         return;
     }
 
-    /* With mailbox.svc the list of a mailbox is its cache, keyed by the
+    /* The list of a mailbox is the cache of mailbox.svc, keyed by the
      * file names, and the mail files may be gone (prune-files): names are
      * not checked, multi and title are. */
-    if (IS_ENABLED(CONFIG_MAILBOX) && is_mailbox_dir(dir_path)) {
+    if (is_mailbox_dir(dir_path)) {
         int fd = open(dir_path, O_RDONLY);
         if (fd < 0) {
             fprintf(stderr, "[WARN] Cannot open %s: %s\n", dir_path, strerror(errno));

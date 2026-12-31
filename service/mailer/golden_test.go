@@ -7,13 +7,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"unicode/utf8"
 
 	"bof-site/big5uao"
-	"bof-site/fhdr"
 	"bof-site/fhdr/fhdrtest"
 	"bof/service/mailer/daemon"
 )
@@ -81,52 +78,4 @@ func TestGoldenMails(t *testing.T) {
 		}
 	}
 	sum.Check(t, "35bef44683611281b0475dc9a678b915")
-}
-
-// oldHome is the home of Tester with mails of texts of all kinds.
-func oldHome(t *testing.T) (bbsHome string) {
-	t.Helper()
-	bbsHome = t.TempDir()
-	home := filepath.Join(bbsHome, "home", "T", "Tester")
-	if err := os.MkdirAll(home, 0755); err != nil {
-		t.Fatal(err)
-	}
-	texts := fhdrtest.Texts(1600)
-	var dir []byte
-	for i := 0; i < 200; i++ {
-		b := texts[i*8 : i*8+8]
-		var h fhdr.Header
-		h.SetFilename(fmt.Sprintf("M.%d.A.%03X", 1728000001+i, i))
-		h.SetOwner(string(b[0]))
-		h.SetTitle(b[1])
-		h.SetDate(string(b[2]))
-		h.SetFilemode(uint16(i))
-		h.SetModified(int64(1728000001 + i))
-		dir = append(dir, h[:]...)
-		if err := os.WriteFile(filepath.Join(home, h.Filename()), bytes.Join(b[3:], []byte("\n")), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(home, ".DIR"), dir, 0644); err != nil {
-		t.Fatal(err)
-	}
-	return bbsHome
-}
-
-func TestGoldenHome(t *testing.T) {
-	home := oldHome(t)
-	for _, tc := range []struct {
-		big5 bool
-		want string
-	}{{true, "0fba1b5512288ce2bb6fb01e472a265f"}, {false, "6ae678199903ba5f994933ddae5804b9"}} {
-		mails, err := homeMails(home, "Tester", text{tc.big5, tc.big5})
-		if err != nil || len(mails) != 200 {
-			t.Fatal(err, len(mails))
-		}
-		sum := fhdrtest.NewSum()
-		for _, m := range mails {
-			sum.Add(m.Owner, m.Title, m.Date, m.Time, m.Read, m.Marked, m.Replied, m.Body)
-		}
-		sum.Check(t, tc.want)
-	}
 }

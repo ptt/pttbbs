@@ -1,6 +1,6 @@
 /*
  * mailbox_svc.h - the client of mailbox.svc (bof/service/mailbox), which keeps the
- * mailboxes with CONFIG_MAILBOX: the files of a mailbox (home/<c>/<id>/.DIR
+ * mailboxes: the files of a mailbox (home/<c>/<id>/.DIR
  * and M.*) are its cache, which mailbox.svc alone writes.
  *
  * mbbsd and the tools change mails through BoF (bof_*_private_message() of

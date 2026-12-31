@@ -8,7 +8,7 @@ include $(SRCROOT)/pttbbs.mk
 SRCS:=	accounts.c ask.c convert.c host.c money.c notify.c files/content.c \
 	files/record.c files/timecap.c fs/backend.c \
 	fs/comment.c fs/community.c fs/content.c fs/crosspost.c fs/listing.c \
-	fs/mail.c fs/modlog.c fs/post.c fs/report.c
+	fs/modlog.c fs/post.c fs/report.c
 LIB:=	libbof_files.a
 OBJS:=	$(addprefix $(OBJDIR)/,$(SRCS:.c=.o))
 TEST_LDFLAGS:=	-L$(SRCROOT)/bof -L$(SRCROOT)/common/bbs -L$(SRCROOT)/common/sys \

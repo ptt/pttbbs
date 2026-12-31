@@ -486,8 +486,6 @@ void userlist_format(char *buf, size_t sz, const char *userid,
                      uint32_t firstlogin, const char *desc);
 int userlist_has(const char *fpath, const char *userid);
 int userlist_listed(const char *fpath, const char *userid);
-int deliver_home_mail(const char *userid, const char *owner, const char *title,
-                      const char *content, size_t len);
 /* How many people one mail (or gift of money) may go to. */
 #define MAX_MULTILIST           (1500)
 /* The daily free mails to others, for mbbsd and the web; stat.svc has the
@@ -496,17 +494,13 @@ int mail_quota_exempt(const char *userid, uint32_t perms);
 int mail_daily_free_limit(uint32_t numlogindays);
 int mail_max_keep(uint32_t perms, uint32_t exmailbox);
 int mail_extra_cost(void);
-/* A mail being written to a mailbox, see home_mail_begin(). */
+/* A mail being written to a mailbox, see save_mailbox_begin(). */
 typedef struct {
     char userid[IDLEN + 1];
     char fpath[PATHLEN];
     fileheader_t fh;
     FILE *fp;
 } home_mail_t;
-FILE *home_mail_begin(home_mail_t *hm, const char *userid);
-int home_mail_close(home_mail_t *hm);
-int home_mail_end(home_mail_t *hm, const char *owner, const char *title,
-                  int filemode);
 
 /* lottery.c: the files of a board lottery */
 /* ticket.items' price, or 0 if missing or outside the allowed range */

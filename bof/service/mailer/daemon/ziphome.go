@@ -71,14 +71,17 @@ type zipper struct {
 	jobs    chan zipJob
 	mu      sync.Mutex
 	pending map[string]bool
+	export  func(user string) ([]HomeMail, error) // tests fake it
 }
 
 func newZipper(s *Server) *zipper {
-	return &zipper{
+	z := &zipper{
 		s:       s,
 		jobs:    make(chan zipJob, zipQueueSize),
 		pending: make(map[string]bool),
 	}
+	z.export = z.exportFromMailboxSvc
+	return z
 }
 
 func (z *zipper) start(stop <-chan struct{}) {
@@ -244,15 +247,7 @@ func (z *zipper) run(job zipJob) {
 	defer os.Remove(zipPath)
 
 	err := func() error {
-		var (
-			mails []HomeMail
-			err   error
-		)
-		if cfg.Mailbox {
-			mails, err = z.exportFromMailboxSvc(job.user)
-		} else {
-			mails, err = z.s.bbs.HomeMails(job.user)
-		}
+		mails, err := z.export(job.user)
 		if err != nil {
 			return err
 		}

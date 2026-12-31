@@ -4,7 +4,7 @@
 
 - [nest.svc](../bof/service/nest/RUNBOOK.md)：看板文章、推文、投票（`nest.ctl`）
 - [gem.svc](../bof/service/gem/RUNBOOK.md)：精華區（`gem.ctl`）
-- [mailbox.svc](../bof/service/mailbox/RUNBOOK.md)：信箱（`CONFIG_MAILBOX`，`mailbox.ctl`）
+- [mailbox.svc](../bof/service/mailbox/RUNBOOK.md)：信箱（`mailbox.ctl`）
 - [mailer.svc](../bof/service/mailer/RUNBOOK.md)：站外信收寄、打包私人資料
 
 換資料格式（升級 layout）的共用流程見 [svc_upgrade.md](guide/svc_upgrade.md)。

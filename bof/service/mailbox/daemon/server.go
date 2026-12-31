@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// Package daemon is mailbox.svc: it serves the mailboxes (CONFIG_MAILBOX),
+// Package daemon is mailbox.svc: it serves the mailboxes,
 // by package svcrpc (see ../README.md for the commands).
 package daemon
 

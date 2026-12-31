@@ -818,7 +818,7 @@ func TestOnlineImport(t *testing.T) {
 	if got := e.dirNames(t, "Dave"); len(got) != 2 {
 		t.Fatalf("Dave's .DIR written by the import: %v", got)
 	}
-	// mbbsd without CONFIG_MAILBOX gives Carol another mail meanwhile.
+	// An mbbsd older than mailbox.svc gives Carol another mail meanwhile.
 	time.Sleep(10 * time.Millisecond)
 	writeHome(t, e, "Carol", map[string]string{"M.1600000001.A.002": "two"},
 		[]Record{named("M.1600000000.A.001", "alice", 0, 0),

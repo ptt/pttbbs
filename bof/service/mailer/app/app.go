@@ -6,7 +6,6 @@ package app
 
 import (
 	"cmp"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -26,14 +25,13 @@ import (
 
 // Hooks connect mailer.svc to the host site.
 type Hooks struct {
-	Limits         siteapi.Limits                                 // required
-	Hostname       string                                         // required
-	DefaultRelay   string                                         // optional; default "localhost:25"
-	MailboxEnabled bool                                           // deliver via mailbox.svc
-	Text           daemon.Text                                    // required
-	MailLog        string                                         // optional; empty disables legacy mailog
-	CheckHost      func(bbsHome string) error                     // optional (chdir, AttachSHM)
-	BBS            func(bbsHome string, tx daemon.Text) daemon.BBS // optional; nil asks person.svc + mailbox.svc
+	Limits       siteapi.Limits                                  // required
+	Hostname     string                                          // required
+	DefaultRelay string                                          // optional; default "localhost:25"
+	Text         daemon.Text                                     // required
+	MailLog      string                                          // optional; empty disables legacy mailog
+	CheckHost    func(bbsHome string) error                      // optional (chdir, AttachSHM)
+	BBS          func(bbsHome string, tx daemon.Text) daemon.BBS // optional; nil asks person.svc + mailbox.svc
 }
 
 // personBBS implements daemon.BBS via person.svc and mailbox.svc for standalone sites.
@@ -52,14 +50,6 @@ func (b personBBS) LoadMailUser(userid string) (int, string, bool) {
 		return 0, "", false
 	}
 	return int(p.ID), p.Name, false
-}
-
-func (personBBS) DeliverHomeMail(string, string, string, string) error {
-	return errors.New("no legacy home mail store")
-}
-
-func (personBBS) HomeMails(string) ([]daemon.HomeMail, error) {
-	return nil, errors.New("no legacy home mail store")
 }
 
 func (b personBBS) DeliverMailboxUTF8(userid, owner, title, content string) error {
@@ -192,7 +182,6 @@ func Main(defaultHome string, h Hooks) {
 		MaxAge:     *maxAge,
 		ConfFile:   *confFile,
 		Verbose:    *verbose,
-		Mailbox:    h.MailboxEnabled,
 	}, bbs)
 	if err != nil {
 		log.Fatalf("[mailer.svc] %v", err)

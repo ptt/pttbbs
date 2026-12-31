@@ -26,7 +26,6 @@ static int person_nickname(uint32_t id, char *nick, int nicksz) {
     return 0;
 }
 
-static int mailbox_enabled(void) { return IS_ENABLED(CONFIG_MAILBOX); }
 static const char *allpost_board(void) { return BN_ALLPOST; }
 
 // Stamps a new empty mail file in the home of userid (made if needed).
@@ -65,7 +64,7 @@ static int home_dir_write(const char *userid, const fileheader_t *fhs, int n) {
     return 0;
 }
 
-// Alerts all the sessions of userid of a new mail, as home_mail_end().
+// Alerts all the sessions of userid of a new mail.
 static void home_mail_alert(const char *userid) {
     ipc_alert_send(userid, ALERT_NEW_MAIL, 0);
 }
@@ -742,34 +741,14 @@ func UserPublished(userid string) (uint32, bool) {
 }
 
 // DeliverHomeMail puts a mail in the mailbox of userid (as registered) and
-// alerts the user if online: through mailbox.svc with CONFIG_MAILBOX. owner
+// alerts the user if online: through mailbox.svc. owner
 // and title are in the memory encoding, content in the storage encoding.
 // The working directory must be BBSHOME.
 func DeliverHomeMail(userid string, owner, title, content []byte) error {
-	if MailboxEnabled() {
-		c := fhdr.Codec{StorageUTF8: !StorageIsBig5(), MBUTF8: !MBIsBig5()}
-		return DeliverMailboxUTF8(userid, c.ImportText(owner), c.ImportText(title),
-			string(c.ImportContent(content)))
-	}
-	cid := C.CString(userid)
-	defer C.free(unsafe.Pointer(cid))
-	cowner := C.CString(string(owner))
-	defer C.free(unsafe.Pointer(cowner))
-	ctitle := C.CString(string(title))
-	defer C.free(unsafe.Pointer(ctitle))
-	var ccontent *C.char
-	if len(content) > 0 {
-		ccontent = (*C.char)(C.CBytes(content))
-		defer C.free(unsafe.Pointer(ccontent))
-	}
-	if C.deliver_home_mail(cid, cowner, ctitle, ccontent, C.size_t(len(content))) != 0 {
-		return fmt.Errorf("cannot deliver the mail to %s", userid)
-	}
-	return nil
+	c := fhdr.Codec{StorageUTF8: !StorageIsBig5(), MBUTF8: !MBIsBig5()}
+	return DeliverMailboxUTF8(userid, c.ImportText(owner), c.ImportText(title),
+		string(c.ImportContent(content)))
 }
-
-// MailboxEnabled tells if mailbox.svc keeps the mailboxes (CONFIG_MAILBOX).
-func MailboxEnabled() bool { return C.mailbox_enabled() != 0 }
 
 // AllPostBoard is the board that lists the posts of all boards (BN_ALLPOST).
 func AllPostBoard() string { return C.GoString(C.allpost_board()) }
@@ -983,7 +962,7 @@ func AlertNewMail(userid string) {
 }
 
 // DeliverMailboxUTF8 puts a mail given in UTF-8 in the mailbox of userid
-// (as registered) kept by mailbox.svc (CONFIG_MAILBOX only), which keeps it
+// (as registered) kept by mailbox.svc, which keeps it
 // in UTF-8 and alerts the user if online.
 func DeliverMailboxUTF8(userid, owner, title, content string) error {
 	sock := filepath.Join(BBSHome(), "run", "mailbox.svc.sock")

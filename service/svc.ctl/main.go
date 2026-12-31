@@ -41,7 +41,7 @@ func defaultServices() []service {
 		{name: "stat", enabled: true},
 		{name: "ipc", enabled: true},
 		// Before mailer.svc, which delivers into it.
-		{name: "mailbox", enabled: siteconst.CONFIG_MAILBOX},
+		{name: "mailbox", enabled: true},
 		{name: "mailer", enabled: true},
 		{name: "register", enabled: true}, // after mailer.svc, which sends its codes
 		{name: "entropy", enabled: siteconst.CONFIG_ENTROPY_SVC},

@@ -17,9 +17,8 @@ var defaultBBSHome = "/home/bbs"
 func main() {
 	host, _ := os.Hostname()
 	app.Main(defaultBBSHome, app.Hooks{
-		Limits:         siteapi.DefaultLimits,
-		Hostname:       cmp.Or(host, "localhost"),
-		MailboxEnabled: true,
-		Text:           daemon.UTF8Text{},
+		Limits:   siteapi.DefaultLimits,
+		Hostname: cmp.Or(host, "localhost"),
+		Text:     daemon.UTF8Text{},
 	})
 }

@@ -11,7 +11,6 @@ MAILTO=""
 #5	2	*	*	*	bin/poll.ctl daily-backup
 #10	2	*	*	*	bin/person.ctl daily-backup
 #20	2	*	*	*	bin/readmark.ctl daily-backup
-# (CONFIG_MAILBOX)
 #30	2	*	*	*	bin/mailbox.ctl daily-backup
 #0	3	*	*	*	bin/gem.ctl daily-backup
 # (CONFIG_NEST)
@@ -68,8 +67,8 @@ MAILTO=""
 # 每日砍除超過一週的 ALLPOST
 30	5	*	*	*	date >log/redir.log; bin/redir -m 7 boards/A/ALLPOST >>log/redir.log 2>&1
 
-# 清除信箱刪除超過 30 天的資料 (CONFIG_MAILBOX，錯開 daily-backup)
-#15	6	*	*	1,4	bin/mailbox.ctl purge -days 30
+# 清除信箱刪除超過 30 天的資料 (錯開 daily-backup)
+15	6	*	*	1,4	bin/mailbox.ctl purge -days 30
 
 # 清除精華區刪除超過 30 天的資料 (gem.svc 垃圾桶)
 20	6	*	*	2,5	bin/gem.ctl purge -days 30

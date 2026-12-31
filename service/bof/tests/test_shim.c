@@ -1,5 +1,5 @@
 /*
- * Tests of the C side of bof.svc (../bbs/), with the files backends and
+ * Tests of the C side of bof.svc (../bbs/), with the files backend and
  * without the services: the Makefile wraps the calls to stat.svc and
  * mailbox.svc. ASCII only, as the headers of the BBS are in Big5.
  *
@@ -128,19 +128,56 @@ __wrap_activity_forward(const char *userid GCC_UNUSED, int32_t token GCC_UNUSED,
 
 static char svc_title[BOF_POST_NAME_SIZE];
 
+// Puts the mail in the files of the mailbox, the cache of mailbox.svc.
 int
-__wrap_mailbox_create(const char *mailbox GCC_UNUSED,
-                      const char *creator GCC_UNUSED,
+__wrap_mailbox_create(const char *mailbox, const char *creator GCC_UNUSED,
                       const char *recipient GCC_UNUSED,
-                      const bof_post_t *header, const void *content GCC_UNUSED,
-                      size_t len GCC_UNUSED,
-                      const char *copy_mailbox GCC_UNUSED,
-                      const char *copy_file GCC_UNUSED, mail_entry_t *out)
+                      const bof_post_t *header, const void *content,
+                      size_t len, const char *copy_mailbox,
+                      const char *copy_file, mail_entry_t *out)
 {
+    char path[PATHLEN], other[PATHLEN];
+    bof_post_t h = *header;
+    fileheader_t fh;
+    FILE *fp;
+
     strlcpy(svc_title, header->name, sizeof(svc_title));
+    sethomepath(path, mailbox);
+    if (!dashd(path) && Mkdir(path) != 0)
+        return -1;
+    memset(&fh, 0, sizeof(fh));
+    if (stampfile(path, &fh) < 0)
+        return -1;
+    if (copy_mailbox) {
+        sethomefile(other, copy_mailbox, copy_file);
+        if (Copy(other, path) != 0)
+            return -1;
+    } else {
+        if (!(fp = fopen(path, "w")))
+            return -1;
+        fwrite(content, 1, len, fp);
+        fclose(fp);
+    }
+    strlcpy(h.bbs_post_file, fh.filename, sizeof(h.bbs_post_file));
+    strlcpy(h.bbs_date, fh.date, sizeof(h.bbs_date));
+    bof_post_export(&fh, &h);
+    sethomedir(other, mailbox);
+    if (append_fileheader(other, &fh) < 0)
+        return -1;
     memset(out, 0, sizeof(*out));
-    strlcpy(out->header.bbs_post_file, "M.1.A.001",
-            sizeof(out->header.bbs_post_file));
+    out->header = h;
+    return 0;
+}
+
+int
+__wrap_mailbox_stat(const char *mailbox, int *mails, int *unread GCC_UNUSED,
+                    uint64_t *bytes GCC_UNUSED, int *trash GCC_UNUSED)
+{
+    char dir[PATHLEN];
+
+    sethomedir(dir, mailbox);
+    if (mails)
+        *mails = get_num_records(dir, sizeof(fileheader_t));
     return 0;
 }
 
@@ -265,11 +302,9 @@ test_mailbox_svc_title(void)
     // mailbox.svc refuses what is not UTF-8.
     memset(&stat_svc, 0, sizeof(stat_svc));
     strlcpy(title, chinese("", 60), sizeof(title));
-    bof_mailbox_set(&bof_mailbox_svc, NULL);
     judge("alice", NULL, NULL, "bob", 1);
     EXPECT_ERR(shim_send_mail("alice", "127.0.0.1", "bob", title, "", "text",
                               &out), "ok");
-    bof_mailbox_set(&bof_mailbox_files, NULL);
     EXPECT_STR(svc_title, chinese("", (BOF_POST_NAME_SIZE - 1) / 3));
 }
 
@@ -533,9 +568,9 @@ setup(char *dir)
     SHM->Bnumber = 1;
 
     shim_use_verdicts();
-    bof_mailbox_set(&bof_mailbox_files, NULL);
     bof_accounts_set(&accounts_ops);
     person_svc_set_socket("/nonexistent/person.svc.sock");
+    mailbox_set_socket("/nonexistent/mailbox.svc.sock");
     add_account("alice", 0, 100);
     add_account("bob", 0, 100);
     add_account("newbie", 0, NEW_ACCOUNT_LOGINDAYS - 1);

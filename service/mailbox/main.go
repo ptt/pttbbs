@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
 // SPDX-License-Identifier: MIT
 
-// mailbox.svc keeps the mailboxes of people (CONFIG_MAILBOX) in
+// mailbox.svc keeps the mailboxes of people in
 // $BBSHOME/db/mailbox.db/, with home/<c>/<id>/.DIR and its M.* files as the
 // cache. See README.md for the protocol.
 package main

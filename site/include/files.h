@@ -110,11 +110,6 @@ int bof_files_delete_content(const char *direct, const struct fileheader_t *fh,
                              size_t sz_backup_path, const char *reason,
                              const char *deleter, const char *host);
 
-/* The record that bof_files_delete_content() archived last for the file
- * filename of direct into *ar. Returns 1, or 0 if there is none. */
-int bof_files_find_archived(const char *direct, const char *filename,
-                            struct fileheader_t *ar);
-
 /* Puts the archived file ar back into direct from its last revision in the
  * time capsule, noting who restored it, with a record of filemode (into
  * *out, if not NULL). Returns RESTORE_FILE_CONTENT_SUCCESS, _FAILED (also

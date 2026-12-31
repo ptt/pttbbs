@@ -724,16 +724,6 @@
 #define GUEST_URL ""
 #endif
 
-/* CONFIG_MAILBOX: mailbox.svc keeps the mailboxes, and their files (home/<c>/
- * <id>/.DIR, M.*) are its cache, which it alone writes: mails change
- * through BoF (bof_*_private_message()). Import first with mailbox.ctl
- * import-all. Off by default; always on with CONFIG_NEST, which moves
- * everything to the services (a site may turn this on first). */
-#if IS_ENABLED(CONFIG_NEST)
-#undef CONFIG_MAILBOX
-#define CONFIG_MAILBOX 1
-#endif
-
 /* CONFIG_NEST: nest.svc keeps the posts, comments and votes, and the
  * files of the boards are its cache: BoF uses its backend
  * (bof_community_nest) unless pttbbs.conf names another. Everything goes

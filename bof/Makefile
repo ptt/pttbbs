@@ -14,7 +14,7 @@ CORE_SRCS:=	accounts.c bof.c community_fields.c crosspost.c \
 		post_text.c readmarks.c register.c settings.c storage.c
 # The nest.svc backend (bof_community_nest).
 NEST_SRCS:=	backend/nest.c
-# The mailbox.svc backend of the mailboxes (CONFIG_MAILBOX).
+# The mailbox.svc backend of the mailboxes.
 MAILBOX_SRCS:=	backend/mailbox.c
 # The person.svc backend of the accounts.
 PERSON_SRCS:=	backend/person.c

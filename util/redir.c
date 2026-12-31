@@ -293,8 +293,7 @@ int main(int argc, char **argv)
         board[0] = 0;
         // mailbox.svc keeps the mails; their files may be gone (prune-files).
         char userid[IDLEN + 1];
-        if (IS_ENABLED(CONFIG_MAILBOX) &&
-            hpath_to_userid(dirpath, userid, sizeof(userid))) {
+        if (hpath_to_userid(dirpath, userid, sizeof(userid))) {
             fprintf(stderr, "%s: a mailbox: mailbox.svc keeps it (use "
                     "mailbox.ctl search-mails -delete).\n", dirpath);
             return 1;

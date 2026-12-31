@@ -31,8 +31,6 @@ type fakeBBS struct {
 	mu      sync.Mutex
 	users   map[string]bool // registered id -> rejects outside mails
 	mails   []delivered
-	boxed   []delivered // through DeliverMailboxUTF8
-	home    []HomeMail  // of anyone
 	failing bool
 }
 
@@ -45,23 +43,6 @@ func (f *fakeBBS) LoadMailUser(userid string) (int, string, bool) {
 	return 0, "", false
 }
 
-func (f *fakeBBS) HomeMails(userid string) ([]HomeMail, error) {
-	if f.home == nil {
-		return nil, fmt.Errorf("no home of %s", userid)
-	}
-	return f.home, nil
-}
-
-func (f *fakeBBS) DeliverHomeMail(userid, owner, title, content string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.failing {
-		return fmt.Errorf("disk full")
-	}
-	f.mails = append(f.mails, delivered{userid, owner, title, content})
-	return nil
-}
-
 // DeliverMailboxUTF8 keeps the mail as mailbox.svc would (UTF-8).
 func (f *fakeBBS) DeliverMailboxUTF8(userid, owner, title, content string) error {
 	f.mu.Lock()
@@ -69,7 +50,7 @@ func (f *fakeBBS) DeliverMailboxUTF8(userid, owner, title, content string) error
 	if f.failing {
 		return fmt.Errorf("mailbox.svc down")
 	}
-	f.boxed = append(f.boxed, delivered{userid, owner, title, content})
+	f.mails = append(f.mails, delivered{userid, owner, title, content})
 	return nil
 }
 
@@ -446,15 +427,15 @@ func TestRetry(t *testing.T) {
 	}
 }
 
-func makeHome(bbs *fakeBBS) {
-	bbs.home = []HomeMail{{Owner: "Sender", Title: "測試信件", Date: "12/08", Time: 1700000000, Marked: true,
-		Body: "\x1b[1;32m彩色\x1b[m " + strings.Repeat("mail ", 100)}}
+func fakeExport(string) ([]HomeMail, error) {
+	return []HomeMail{{Owner: "Sender", Title: "測試信件", Date: "12/08", Time: 1700000000, Marked: true,
+		Body: "\x1b[1;32m彩色\x1b[m " + strings.Repeat("mail ", 100)}}, nil
 }
 
 func TestZipHome(t *testing.T) {
 	relay := newFakeRelay(t)
 	s, bbs := newTestServer(t, relay.addr())
-	makeHome(bbs)
+	s.zip.export = fakeExport
 
 	if err := s.zip.add("Tester", "me@example.com"); err != nil {
 		t.Fatal(err)
@@ -647,16 +628,15 @@ func FuzzDeliverAndSend(f *testing.F) {
 
 func TestDeliverToMailboxUTF8(t *testing.T) {
 	s, bbs := newTestServer(t, "127.0.0.1:1")
-	s.cfg.Mailbox = true
 	raw := "From: someone <ming@gmail.com>\nSubject: =?UTF-8?B?8J+YgCBoaQ==?=\n" +
 		"Content-Type: text/plain; charset=utf-8\n\nbody \U0001F600\n"
 	if st, msg := s.deliver("tester.bbs", []byte(raw)); st != statusOK {
 		t.Fatalf("deliver = %s %s", st, msg)
 	}
-	if len(bbs.mails) != 0 || len(bbs.boxed) != 1 {
-		t.Fatalf("files %v, mailbox %v", bbs.mails, bbs.boxed)
+	if len(bbs.mails) != 1 {
+		t.Fatalf("mailbox %v", bbs.mails)
 	}
-	d := bbs.boxed[0]
+	d := bbs.mails[0]
 	if d.userid != "Tester" || d.owner != "ming." || !strings.Contains(d.title, "\U0001F600") ||
 		!strings.Contains(d.content, "body \U0001F600") {
 		t.Errorf("delivered %+v", d)

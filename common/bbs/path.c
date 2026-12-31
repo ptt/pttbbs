@@ -159,7 +159,7 @@ bpath_to_brdname(const char *path, char *name, size_t sz)
 
 /*
  * As bpath_to_brdname(), for the directory of a mailbox (home/<c>/<userid>):
- * with mailbox.svc (CONFIG_MAILBOX) its list is the cache of mailbox.svc.
+ * its list is the cache of mailbox.svc.
  * Copies the userid into userid (sz bytes).
  */
 int

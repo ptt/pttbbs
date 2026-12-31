@@ -109,12 +109,8 @@ func (s *Server) deliver(receiver string, raw []byte) (string, string) {
 		}
 		title = "來自 " + string(r)
 	}
-	// Cut as in the fileheader for the files; mailbox.svc keeps it whole.
-	if !s.cfg.Mailbox {
-		title = s.cfg.Text.Truncate(title, siteapi.SiteLimits.MaxPostTitleLength)
-	}
 
-	if err := s.deliverHome(registered, ownerOf(sender), prettySubject(title),
+	if err := s.bbs.DeliverMailboxUTF8(registered, ownerOf(sender), prettySubject(title),
 		mailHeader(sender, title, time.Now())+m.Body); err != nil {
 		log.Printf("[mailer.svc] Deliver %s => %s: %v", sender, registered, err)
 		return statusErr, "cannot deliver"
@@ -129,18 +125,6 @@ func (s *Server) notify(userid, title, body string) error {
 	if uid < 1 {
 		return fmt.Errorf("no such user %s", userid)
 	}
-	if !s.cfg.Mailbox {
-		title = s.cfg.Text.Truncate(title, siteapi.SiteLimits.MaxPostTitleLength)
-	}
-	return s.deliverHome(registered, sysopOwner, title,
+	return s.bbs.DeliverMailboxUTF8(registered, sysopOwner, title,
 		mailHeader(sysopOwner+" (系統通知)", title, time.Now())+body)
-}
-
-// deliverHome puts a mail (in UTF-8) in the mailbox of userid: as it is in
-// mailbox.svc with CONFIG_MAILBOX, else as the site has it in files.
-func (s *Server) deliverHome(userid, owner, title, content string) error {
-	if s.cfg.Mailbox {
-		return s.bbs.DeliverMailboxUTF8(userid, owner, title, content)
-	}
-	return s.bbs.DeliverHomeMail(userid, owner, title, content)
 }

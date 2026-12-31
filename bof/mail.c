@@ -7,8 +7,8 @@
  * Lemmy's private_message, kept per mailbox (see bof/include/bof.h). The
  * calls check the mail named and resolve the request, then go to the
  * backend of the mailboxes (bof_mailbox_ops_t in bof_storage.h), as posts
- * go to theirs: the files of the mailboxes (site/adapter/fs/mail.c), or mailbox.svc
- * with the files as its cache (bof/backend/mailbox.c, CONFIG_MAILBOX).
+ * go to theirs: mailbox.svc, with the files of the mailboxes as its cache
+ * (bof/backend/mailbox.c).
  */
 
 #include "bof_int.h"
@@ -29,8 +29,7 @@ const bof_mailbox_ops_t *
 bof_mailbox_get(void **ctx)
 {
     if (!backend)
-        bof_mailbox_set(bof_site.mailbox ? bof_site.mailbox :
-                        &bof_mailbox_svc, NULL);
+        bof_mailbox_set(&bof_mailbox_svc, NULL);
     *ctx = backend_ctx;
     return backend;
 }

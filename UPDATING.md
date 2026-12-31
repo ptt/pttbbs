@@ -16,6 +16,17 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## refactor(mail)!: Always use mailbox.svc
+
+**信箱一律由 mailbox.svc 保管，不再支援只用檔案的信箱；**
+
+- 已經開過 `CONFIG_MAILBOX` 或 `CONFIG_NEST` 的站：不用做任何事。
+- 還沒開的站：**編譯新版之前**先照下面 "mailbox: 信箱改由 mailbox.svc 保管" 一節匯入信箱。
+  沒匯入就換新版，使用者會看不到舊信。大站可以不停站匯入，見 `bof/service/mailbox/RUNBOOK.md`。
+
+`bin/svc.ctl start-all` 一定會啟動 mailbox.svc；cron 要有 `bin/mailbox.ctl purge -days 30` 清垃圾桶（見 `sample/crontab`）。
+
+---
 ## refactor(config)!: Take texts out of the config
 
 **`pttbbs.conf` 除了註解與 `BBSNAME` 之外只能是純 ASCII，不然編譯時會報錯並指出行號；前進站畫面改放 `etc/inscreen`**

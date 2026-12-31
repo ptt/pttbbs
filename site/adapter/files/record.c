@@ -413,30 +413,6 @@ bof_bbs_name_post(const char *community, bof_post_t *post)
     return BOF_OK;
 }
 
-int
-bof_files_find_archived(const char *direct, const char *filename,
-                        fileheader_t *ar)
-{
-    fileheader_t buf[64];
-    int i = timecapsule_get_max_archive_number(direct, sizeof(fileheader_t));
-
-    // The last archived first: a file deleted again after a restore.
-    while (i > 0) {
-        int n = i < (int)ARRAY_SIZE(buf) ? i : (int)ARRAY_SIZE(buf);
-        i -= n;
-        if (!timecapsule_get_archive_blobs(direct, i, n, buf, sizeof(buf[0])))
-            return 0;
-        fileheader_storage_to_mem(buf, n);
-        while (n-- > 0) {
-            if (strcmp(buf[n].filename, filename) == 0) {
-                *ar = buf[n];
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
-
 // Inserts fh into direct in the order of the times in the file names,
 // before the first record of a later time, under the lock of the list.
 // Returns 0, or -1.

@@ -81,13 +81,8 @@ type BBS interface {
 	// no such user), the userid as registered, and if the user rejects
 	// mails from outside.
 	LoadMailUser(userid string) (uid int, registered string, rejects bool)
-	// DeliverHomeMail puts a mail in the home of userid, owner and title cut
-	// to what its records hold.
-	DeliverHomeMail(userid, owner, title, content string) error
-	// HomeMails reads the mails in the home of userid.
-	HomeMails(userid string) ([]HomeMail, error)
 	// DeliverMailboxUTF8 puts a mail in the mailbox of userid kept by
-	// mailbox.svc (Config.Mailbox).
+	// mailbox.svc.
 	DeliverMailboxUTF8(userid, owner, title, content string) error
 }
 
@@ -106,9 +101,6 @@ type Config struct {
 	MaxAge     time.Duration // give up a mail not sent after this long
 	ConfFile   string        // mailer.svc.conf, for the plain receivers (see plain.go)
 	Verbose    bool
-	// Mailbox (CONFIG_MAILBOX): mails go to mailbox.svc in UTF-8, as it
-	// keeps them, rather than through the storage encoding.
-	Mailbox bool
 }
 
 type Server struct {

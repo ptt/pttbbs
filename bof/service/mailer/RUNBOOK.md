@@ -1,7 +1,7 @@
 # mailer.svc 維護速查
 
 以下都以 bbs 身分在 `$BBSHOME` 下執行。mailer.svc 收寄站外信、打包私人資料；
-信箱本身（`CONFIG_MAILBOX`）是 mailbox.svc，見
+信箱本身是 mailbox.svc，見
 [../mailbox/RUNBOOK.md](../mailbox/RUNBOOK.md)。
 
 | 檔案 | 內容 |
@@ -28,8 +28,8 @@
 ## 收不到站外信
 
 - `grep <id> etc/mailog | tail`、`tail log/mailer.svc.log`。
-- 帳號不存在或設定拒收站外信會被退回（`REJECT`）。其他錯誤（包括開了
-  `CONFIG_MAILBOX` 時 mailbox.svc 沒開、信箱被鎖住）回暫時錯誤，MTA 會重送。
+- 帳號不存在或設定拒收站外信會被退回（`REJECT`）。其他錯誤（包括
+  mailbox.svc 沒開、信箱被鎖住）回暫時錯誤，MTA 會重送。
 - 大於 32 MB 的信不收。
 
 ## 寄不出去

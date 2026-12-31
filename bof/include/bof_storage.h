@@ -306,7 +306,6 @@ typedef struct bof_files_ops_t {
  * to its files backend, so that no program goes without. */
 typedef struct bof_site_t {
     const bof_community_ops_t *community;  /* NULL: bof_community_nest */
-    const struct bof_mailbox_ops_t *mailbox;  /* NULL: bof_mailbox_svc */
     const bof_files_ops_t *files;          /* the cache of nest.svc's */
     const struct bof_site_ops_t *ops;     /* NULL: bof's own (bof_site.h) */
 } bof_site_t;
@@ -377,13 +376,12 @@ int bof_post_hidden_now(const bof_post_ref_t *post);
  * free(). */
 char *bof_modlog_edit_record(const bof_actor_t *actor);
 
-/* The mailboxes (private messages) have backends of their own, chosen
- * apart from that of the boards: the files of the mailbox (home/<c>/<id>/
- * .DIR, M.*) alone, or mailbox.svc with them as its cache (CONFIG_MAILBOX).
+/* The mailboxes (private messages) have a backend of their own, apart from
+ * that of the boards: the files of the mailbox (home/<c>/<id>/
+ * .DIR, M.*) are the cache of mailbox.svc.
  * The operations are the calls of bof.h of the same names, after the API
  * checked the mail named and resolved the request (recipient as
- * registered; bbs_owner, bbs_creator and bbs_recipient set). The files of a
- * mailbox are read either way. */
+ * registered; bbs_owner, bbs_creator and bbs_recipient set). */
 typedef struct bof_mailbox_ops_t {
     const char *name;
 
@@ -435,16 +433,11 @@ typedef struct bof_mailbox_ops_t {
     bof_error_t (*restore_mailbox)(void *ctx, const char *mailbox);
 } bof_mailbox_ops_t;
 
-/* The files of the mailbox (site/adapter/fs/mail.c), with the time capsule of
- * the mailbox as its trash. */
-extern const bof_mailbox_ops_t bof_mailbox_files;
-
 /* mailbox.svc (bof/backend/mailbox.c, mailbox.h), which alone writes the
  * files of the mailbox, as its cache. */
 extern const bof_mailbox_ops_t bof_mailbox_svc;
 
-/* Sets the backend of the mailboxes; NULL: the default one again
- * (that of bof_site). */
+/* Sets the backend of the mailboxes (for tests); NULL: bof_mailbox_svc. */
 void bof_mailbox_set(const bof_mailbox_ops_t *ops, void *ctx);
 
 /* The operations of a backend of the accounts: the changes of

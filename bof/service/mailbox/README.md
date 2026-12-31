@@ -1,6 +1,6 @@
 # mailbox.svc
 
-mailbox.svc keeps the mailboxes of people with `CONFIG_MAILBOX`: a Pebble
+mailbox.svc keeps the mailboxes of people: a Pebble
 database is the mailbox, and `home/<c>/<id>/.DIR` with the mails (`M.*`) is
 its cache. Mails from and to the Internet are mailbox.svc's (`bof/service/mailer`),
 which delivers into mailbox.svc as any other client. Operations are in
@@ -231,7 +231,7 @@ picked by its firstlogin with `-published` (default the last).
 
 ## Switching
 
-Stop the BBS, start mailbox.svc, `mailbox.ctl import-all`, build with
-`CONFIG_MAILBOX` in `pttbbs.conf` and start the BBS. The files stay as they
-are, so switching back is building without `CONFIG_MAILBOX` (mails
-changed meanwhile are in the cache too; the trash is not).
+A site that kept its mails in files only: stop the BBS, start mailbox.svc,
+`mailbox.ctl import-all` and start the BBS. The files stay as they are,
+so going back is building a version that still had them alone (mails changed
+meanwhile are in the cache too; the trash is not).

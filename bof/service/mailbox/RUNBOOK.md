@@ -5,9 +5,8 @@
 `YYYYMMDD-HHMM`。細節見 [README.md](README.md)。站外信的收寄是 mailer.svc，見
 [../mailer/RUNBOOK.md](../mailer/RUNBOOK.md)。
 
-開了 `CONFIG_MAILBOX` 時，信箱以 mailbox.svc 的資料庫為準；`home/<c>/<id>/.DIR`
-和 `M.*` 是它的 cache，只有 mailbox.svc 會寫（垃圾桶只在資料庫裡）。沒開時不用
-跑 mailbox.svc，mbbsd 照舊直接寫檔案。
+信箱以 mailbox.svc 的資料庫為準；`home/<c>/<id>/.DIR`
+和 `M.*` 是它的 cache，只有 mailbox.svc 會寫（垃圾桶只在資料庫裡）。
 
 | 檔案 | 內容 |
 |---|---|
@@ -19,7 +18,7 @@
 
 ## 啟動、重開、停止
 
-- 啟動：`bin/mailbox.svc`（開了 `CONFIG_MAILBOX` 時 `bin/svc.ctl start-all` /
+- 啟動：`bin/mailbox.svc`（`bin/svc.ctl start-all` /
   `bin/shmctl init` 也會在 mailer.svc 之前啟動它），`mailbox.ctl ping` 確認。
 - 改了 `mailbox.svc.conf` 的參數：`mailbox.ctl restart`。
 - 停止：`mailbox.ctl stop`（等到 mailbox.svc 真的結束才回來）。
@@ -158,7 +157,7 @@ mailbox.ctl extract-backup -trash -o /tmp/restore/<id>.trash <id> backup/mailbox
 同一個 id 砍掉重註冊過的話，`-list` 會列出好幾個（`published` 是當時帳號的
 firstlogin），預設取最後一個，要別的用 `-published N`。
 
-## 第一次開 CONFIG_MAILBOX
+## 第一次匯入信箱
 
 步驟見 `UPDATING.md` 的 "mailbox"。`import-all` 會自己鎖住全部信箱，中斷了可以
 直接重跑，已匯入的信箱會跳過；還是要停掉會寄信的 cron。
@@ -167,11 +166,11 @@ firstlogin），預設取最後一個，要別的用 `-published N`。
 
 匯入要很久（ptt1 約 15 小時）時，不必停站：
 
-1. 舊站照常跑（還沒開 `CONFIG_MAILBOX`），啟動 mailbox.svc，`mailbox.ctl
+1. 舊站照常跑（還沒改用 mailbox.svc 的版本），啟動 mailbox.svc，`mailbox.ctl
    import-all -j 8`。匯入不寫 `.DIR`，舊的 mbbsd 照常寫檔案；每個信箱記下匯入
    當時 `.DIR` 的時間和大小。
 2. `etc/mailbox.svc.conf` 加上 `import_on_use = true`，`mailbox.ctl restart`。
-3. 換上開了 `CONFIG_MAILBOX` 的 mbbsd（和 mailer.svc），重開站。`import-all`
+3. 換上用 mailbox.svc 的 mbbsd（和 mailer.svc），重開站。`import-all`
    不必跑完：先中斷它（`mailbox.ctl locks` 看到 `* ... import-all` 就
    `unlock -all`，否則 mailbox.svc 會拒絕所有寫入），沒匯入到的交給下面兩步。
 4. 每個信箱第一次被用到（上站讀信、收到信、`BBS_STAT_MAILBOX`……）時，
@@ -185,7 +184,7 @@ firstlogin），預設取最後一個，要別的用 `-published N`。
 `.DIR` 沒變只改了信件內容（很少見）不會被發現。轉換前已在資料庫垃圾桶裡的信，
 重新匯入時會不見。
 
-退回去只要拿掉 `CONFIG_MAILBOX` 重新編譯：這段期間的信都在 cache 裡，垃圾桶的
+要退回去只能換回還支援檔案信箱的舊版：這段期間的信都在 cache 裡，垃圾桶的
 信不會回來。
 
 ## 帳號

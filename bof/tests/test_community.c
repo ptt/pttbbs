@@ -478,12 +478,8 @@ test_person(void)
     EXPECT(strstr(log, "READMARK_DROP_FAIL gone") != NULL);
     EXPECT(strstr(log, "READMARK_RENAME_FAIL old") != NULL);
     // The mails not written out to the purged home: the mailbox is kept.
-    EXPECT_INT(!!strstr(log, "MAILBOX_ARCHIVE_FAIL gone"),
-               IS_ENABLED(CONFIG_MAILBOX));
+    EXPECT(strstr(log, "MAILBOX_ARCHIVE_FAIL gone") != NULL);
     EXPECT(strstr(log, "MAILBOX_DROP_FAIL") == NULL);
-    // Nothing to restore in a home without man/ (and no mailbox.svc).
-    if (!IS_ENABLED(CONFIG_MAILBOX))
-        EXPECT_OK(bof_bbs_restore_person(&sysop, "gone"));
 
     // Only admins; and valid userids.
     EXPECT_INT(bof_purge_person(&bob, &req), BOF_ERR_NOT_AN_ADMIN);

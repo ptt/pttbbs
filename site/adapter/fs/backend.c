@@ -464,7 +464,6 @@ static const bof_files_ops_t files_ops = {
 
 const bof_site_t bof_site = {
     .community = &BOF_DEFAULT_COMMUNITY,
-    .mailbox = IS_ENABLED(CONFIG_MAILBOX) ? NULL : &bof_mailbox_files,
     .files = &files_ops,
     .ops = &bof_site_ops,
 };

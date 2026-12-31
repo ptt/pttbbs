@@ -1,6 +1,6 @@
 /*
  * mail.c - bof (Birds Of Feather): the mailbox.svc backend of the
- * mailboxes (bof_mailbox_svc, CONFIG_MAILBOX).
+ * mailboxes (bof_mailbox_svc).
  *
  * Copyright (c) 2026 Hung-Te Lin (piaip) <hungte@gmail.com>
  * SPDX-License-Identifier: MIT

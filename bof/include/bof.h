@@ -805,7 +805,7 @@ bof_error_t bof_bbs_remove_moderator(const bof_actor_t *actor,
 /* What the services keep of an account apart from its home (its home/<c>/<id>
  * directory) follows the account through these, so that the BBS calls one
  * place: the mail folder (the gem area user:<id>, gem.svc), the mailbox
- * (mailbox.svc, CONFIG_MAILBOX) and the read marks (readmark.svc).
+ * (mailbox.svc) and the read marks (readmark.svc).
  * Each part is tried; those that fail are noted in the log of accounts and
  * leave couldnt_update_user. */
 
@@ -2503,11 +2503,9 @@ bof_error_t bof_get_modlog(const bof_actor_t *actor,
  * Lemmy's private_message. Lemmy keeps a message once and only its creator
  * deletes it; PTT keeps a copy per mailbox (the recipient's, the sender's
  * saved copy), each read, marked and deleted on its own, as Reddit's inbox
- * and sent: so a mail is named by its mailbox and file name. With
- * CONFIG_MAILBOX mailbox.svc keeps them (deleted ones in a trash, restored with
- * deleted = 0) and the files of the mailbox are its cache; else the files
- * are all there is and the time capsule is the trash. Either way the
- * mailbox is read from its files (home/<c>/<id>/.DIR and the M.* files).
+ * and sent: so a mail is named by its mailbox and file name. mailbox.svc
+ * keeps them (deleted ones in a trash, restored with deleted = 0); the
+ * mailbox is read from its cache (home/<c>/<id>/.DIR and the M.* files).
  * ------------------------------------------------------------------------ */
 
 /* Lemmy's private_message.id: mailbox.svc's, 0 with the files. */
