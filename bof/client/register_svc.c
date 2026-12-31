@@ -170,6 +170,21 @@ register_svc_forgot_id(const char *email, const char *ip)
 }
 
 int
+register_svc_methods(char *out, size_t outsz)
+{
+    svcmsg_t m = { 0 }, reply;
+    const char *v;
+    bool fits;
+
+    if (call("METHODS", &m, &reply) < 0)
+        return -1;
+    v = svcmsg_get(&reply, "methods", NULL);
+    fits = v && strlcpy(out, v, outsz) < outsz;
+    svcmsg_free(&reply);
+    return fits ? 0 : fail(REGISTER_UNAVAILABLE);
+}
+
+int
 register_svc_sms_status(uint32_t person, char *out, size_t outsz)
 {
     svcmsg_t m = { 0 }, reply;

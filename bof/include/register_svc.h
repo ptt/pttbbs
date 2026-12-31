@@ -28,7 +28,9 @@ int register_svc_email_check(const char *ticket, const char *code, uint32_t *per
 int register_svc_recover_send(const char *userid, const char *email, const char *ip,
                               char *ticket, size_t ticketsz);
 int register_svc_forgot_id(const char *email, const char *ip);
-/* SMS (USE_SMS_VERIFICATION): the status of person ("none", "pending
+/* How the site accepts accounts, in the order to offer: "manual,email,sms". */
+int register_svc_methods(char *out, size_t outsz);
+/* SMS: the status of person ("none", "pending
  * <url>" or "expired <days>"), a code sent to phone (09...), its check. The
  * url is where to get the code, "" if it is sent to the phone. */
 int register_svc_sms_status(uint32_t person, char *out, size_t outsz);

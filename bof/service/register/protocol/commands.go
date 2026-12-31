@@ -7,6 +7,7 @@ package protocol
 // Commands of register.svc. Clients in C have them as strings, which
 // bof/check_commands.py checks against these.
 const (
+	CmdMethods     = "METHODS"
 	CmdEmailSend   = "EMAIL_SEND"
 	CmdSMSStatus   = "SMS_STATUS"
 	CmdSMSSend     = "SMS_SEND"

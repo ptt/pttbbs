@@ -19,6 +19,7 @@ The common one of the services (`bof/lib/svcrpc`), with `PING` and `STATUS`
 
 | Command | Fields | Reply |
 |---|---|---|
+| `METHODS` | `no_sms` (optional: a test site) | `methods`: how the site accepts accounts, in the order offered, with commas |
 | `EMAIL_SEND` | `purpose`, `person_id`, `ip`, `email`, `no_mail` (optional: a test site) | `ticket`; with `no_mail`, `code` instead of a mail |
 | `EMAIL_RESEND` | `ticket` | `sends`: mails sent for it |
 | `EMAIL_CHECK` | `ticket`, `code`, `keep` (optional: see below) | `purpose`, `person_id`, `email` |
@@ -28,6 +29,10 @@ The common one of the services (`bof/lib/svcrpc`), with `PING` and `STATUS`
 | `SMS_STATUS` | `person_id`, `no_sms` (optional: a test site; `code` of a try with it) | `state`: `none`, `pending` (and `session`, `url`, `expires_at`) or `expired` (and `days`, `retry_at`) |
 | `SMS_SEND` | `person_id`, `ip`, `phone`, `no_sms` (optional: nothing is sent, and the reply has `code`) | as `SMS_STATUS`: `session` is of the SMS service, `url` is where to get the code (`sms-url`; empty: it is sent to the phone) |
 | `SMS_CHECK` | `person_id`, `code` | `phone` (E.164) |
+
+`methods` of the config opens `manual`, `email` and `sms`; `METHODS` leaves
+out an `sms` without its service or its terms (`etc/reg.sms.notes`). Whether
+an account may use one is up to who asks.
 
 Purposes: `register` (a new account), `contact` (changing the contact
 email), `verify` (approving an account by an email in

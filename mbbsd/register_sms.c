@@ -3,8 +3,6 @@
 
 #include "bbs.h"
 
-#ifdef USE_SMS_VERIFICATION
-
 #define FN_SMS_AGREEMENT "etc/reg.sms.notes"
 #define SMS_PHONE_LEN    (10)   // 09 and 8 digits
 #define SMS_TRIES        (10)
@@ -154,5 +152,3 @@ u_sms_verification(void)
 	register_mail_complete_and_exit();
     }
 }
-
-#endif // USE_SMS_VERIFICATION

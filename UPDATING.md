@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## refactor(register)!: Set the methods in its config
+
+**開放哪些帳號認證方式改寫在 `etc/register.svc.conf` 的 `methods`，不再讀 `etc/reg.methods`；沒設定就全部不開放**
+
+1. 把 `etc/reg.methods` 有開的項目依序寫到 `etc/register.svc.conf`，例如 `methods = manual, email, sms`
+   （`prg_sms` 已經拿掉，留著 register.svc 會無法啟動）。
+2. mbbsd、register.svc 與 gw-http 一起更新，register.svc 先換；新的 mbbsd、gw-http 遇到舊的 register.svc
+   會說暫時無法使用。
+3. 舊的 mbbsd 都離線後，可以刪掉 `etc/reg.methods`，以及 `pttbbs.conf` 的 `USE_SMS_VERIFICATION`（已經沒有作用）。
+
+> - 有列 `sms` 但沒設 `sms-insert-addr` 或沒有條款 `etc/reg.sms.notes` 時不會開放，`log/register.svc.log` 會說明。
+> - 之後要開關認證方式，改完要 `bin/register.ctl restart`；已寄出還沒輸入的信箱驗證碼會失效，要請使用者重寄。
+
+---
 ## feat(register)!: Accept by SMS on the web
 
 **手機認證也能在網頁上做（gw-http、hane-ui）；`SMS_URL` 從 `pttbbs.conf` 搬到 `etc/register.svc.conf`**

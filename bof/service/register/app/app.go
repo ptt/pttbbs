@@ -5,11 +5,13 @@
 package app
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"bof/lib/svcmain"
@@ -38,6 +40,7 @@ func Main(defaultHome string, h Hooks) {
 	})
 	mailer := flag.String("mailer", "", "socket of mailer.svc (default: $BBSHOME/run/mailer.svc.out.sock)")
 	person := flag.String("person", "", "socket of person.svc (default: $BBSHOME/run/person.svc.sock)")
+	methods := flag.String("methods", "", "how accounts may be accepted, in the order offered: manual, email, sms (none: closed)")
 	codeTTL := flag.Duration("code-ttl", time.Hour, "how long a code is good")
 	sends := flag.Int("sends", 5, "mails at most for one code")
 	tries := flag.Int("tries", 10, "wrong codes at most for one code")
@@ -53,6 +56,11 @@ func Main(defaultHome string, h Hooks) {
 	smsTTL := flag.Duration("sms-code-ttl", 15*time.Minute, "how long an SMS code is good")
 	smsCooldown := flag.Duration("sms-cooldown", 3*24*time.Hour, "one SMS try per account each")
 	app.Parse(nil)
+	open, err := daemon.ParseMethods(*methods)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[register.svc] methods: %v\n", err)
+		os.Exit(1)
+	}
 
 	bbsHome := app.Home
 	sock := daemon.SocketPath(bbsHome)
@@ -87,12 +95,23 @@ func Main(defaultHome string, h Hooks) {
 	}
 	srv.SMS = daemon.SMS{URL: *smsURL, Dir: filepath.Join(bbsHome, "db", "register.db", "sms"),
 		CodeTTL: *smsTTL, Cooldown: *smsCooldown,
+		Terms: func() bool {
+			b, _ := os.ReadFile(filepath.Join(bbsHome, "etc", "reg.sms.notes"))
+			return len(bytes.TrimSpace(b)) > 0
+		},
 		Used: daemon.PersonPhoneUsed(*person), Record: daemon.PersonRecordPhone(*person)}
 	if *smsAddr != "" {
 		if *smsHost == "" {
 			*smsHost = *smsAddr
 		}
 		srv.SMS.Insert = daemon.SMSInsert(*smsAddr, *smsHost, *smsURI, *smsSecret)
+	}
+	srv.Methods = open
+	if len(open) == 0 {
+		log.Printf("[register.svc] no methods set: no account can be accepted (etc/reg.methods is not read any more)")
+	}
+	if slices.Contains(open, "sms") && !slices.Contains(srv.OpenMethods(false), "sms") {
+		log.Printf("[register.svc] sms is not open: it needs sms-insert-addr and etc/reg.sms.notes")
 	}
 	srv.CodeTTL, srv.Sends, srv.Tries = *codeTTL, *sends, *tries
 	srv.EmailHourly, srv.IPHourly, srv.Verbose = *emailHourly, *ipHourly, app.Verbose

@@ -11,6 +11,7 @@
 //	EMAIL_SEND    purpose person_id ip email [no_mail] -> ticket [code]
 //	EMAIL_RESEND  ticket                     -> sends
 //	EMAIL_CHECK   ticket code [keep]         -> purpose person_id email
+//	METHODS                                  -> methods (see methods.go)
 //	EMAIL_POLICY  email                      -> contact auto_approve
 //	RECOVER_SEND, FORGOT_ID: see recover.go; SMS_*: see sms.go
 //
@@ -85,6 +86,7 @@ type Server struct {
 	Tries       int           // wrong codes at most for a ticket
 	EmailHourly int           // mails an hour to one email (0: no limit)
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
+	Methods     []string      // open to accept accounts, see OpenMethods
 	Mail        Mailer
 	Accounts    func(email string) ([]Account, error)          // person.svc
 	SMS         SMS                                            // Insert nil: no SMS
@@ -382,6 +384,8 @@ func (s *Server) do(cmd string, r *svcrpc.Request) (m svcmsg.Msg, err error) {
 		}
 	}
 	switch cmd {
+	case protocol.CmdMethods:
+		return one("methods", strings.Join(s.OpenMethods(r.Bool("no_sms")), ","), nil)
 	case protocol.CmdEmailSend:
 		noMail := r.Bool("no_mail")
 		id, code, err := s.send(r.Text("purpose"), person, ip, email, noMail)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -39,30 +38,17 @@ func (p *Person) HasContactEmail() bool {
 	return local != "" && strings.Contains(domain, ".") && !strings.Contains(p.Email, " ")
 }
 
-// AcceptMethods tells how the account may be accepted now: by a form, by an
-// email, by a phone (etc/reg.methods, as u_register() of mbbsd).
-func (s *Reader) AcceptMethods(p *Person) (manual, email, sms bool) {
+// MayAccept tells what may accept the account now, of the methods that the
+// site opens (register.svc): a form, or the person alone, by an email or a
+// phone.
+func (s *Reader) MayAccept(p *Person) (form, alone bool) {
 	age := (time.Now().Unix() - p.Published) / 86400
 	if p.Perms&siteconst.PERM_ACCEPTED != 0 || age < siteconst.REGISTER_MIN_ACCOUNT_DAYS {
-		return false, false, false
+		return false, false
 	}
-	data, _ := os.ReadFile(filepath.Join(s.home, "etc", "reg.methods"))
-	review := p.Perms&siteconst.PERM_NEED_APPROVAL != 0
 	pp := p.policy()
-	for _, line := range strings.Split(string(data), "\n") {
-		w := strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune("# \t\r", r) })
-		switch {
-		case len(w) == 0:
-		case w[0] == "manual":
-			manual = !siteconst.CONFIG_MANUAL_NOREGCODE || review
-		case w[0] == "email":
-			email = s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
-		case w[0] == "sms":
-			// The same accounts as by email.
-			sms = s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
-		}
-	}
-	return manual, email, sms
+	return !siteconst.CONFIG_MANUAL_NOREGCODE || p.Perms&siteconst.PERM_NEED_APPROVAL != 0,
+		s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
 }
 
 // CheckEmail tells what is wrong with email as the contact of the account

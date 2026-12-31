@@ -54,6 +54,7 @@ const (
 // SMS is what the SMS steps need.
 type SMS struct {
 	URL        string                                       // where people get their code, with ?id=session ("": it is sent to them)
+	Terms      func() bool                                  // the site has terms to agree to; without them there is no SMS
 	Dir        string                                       // the state files
 	CodeTTL    time.Duration                                // a code is good for
 	Cooldown   time.Duration                                // one try per person each

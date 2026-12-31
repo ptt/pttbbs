@@ -15,11 +15,9 @@
 #define FN_REGFORM_LOG	"regform.log"	// regform history in user home
 #define FN_REQLIST	"reg.wait"	// request list file, in global directory (replacing fn_register)
 
-#define FN_REG_METHODS	"etc/reg.methods"
 #define FN_REG_SIGN_UP	"etc/reg/sign_up"	// shown at sign-up
 #define FN_REG_ACCEPTED	"etc/reg/accepted"	// mailed when approved
 
-// Max number of reg methods to load.
 #define MAX_REG_METHODS (8)
 
 typedef struct {
@@ -1236,19 +1234,10 @@ static reg_method_t email_reg_method_ops = {
 // SMS Verification
 ////////////////////////////////////////////////////////////////////////////
 
-#ifdef USE_SMS_VERIFICATION
-
 static reg_method_t sms_reg_method_ops = {
     .disp_name = "手機認證",
     .enter = u_sms_verification,
 };
-static reg_method_t prg_sms_reg_method_ops = {
-    .disp_name = "手機認證 (程式組)",
-    .enter = u_sms_verification,
-};
-
-#endif
-
 ////////////////////////////////////////////////////////////////////////////
 // Manual Verification
 ////////////////////////////////////////////////////////////////////////////
@@ -1349,34 +1338,24 @@ static reg_method_t manual_reg_method_ops = {
 // Account Verification Menu
 ////////////////////////////////////////////////////////////////////////////
 
+// -1 if register.svc does not tell.
 static int
-load_reg_methods(reg_method_t *rms, size_t maxcount)
+load_reg_methods(reg_method_t *rms, int maxcount)
 {
-    char line[80], *p;
+    char list[80], *p = list, *name;
+    int n = 0;
 
-    FILE *fp = fopen(FN_REG_METHODS, "r");
-    if (!fp)
-	return 0;
-
-    size_t i = 0;
-    while (i < maxcount && fgets(line, sizeof(line), fp) != NULL) {
-	// Cut off at comment, new-line or other space-like chars.
-	strtok_r(line, "# \t\n", &p);
-
-	if (!strcmp(line, "manual"))
-	    rms[i++] = manual_reg_method_ops;
-	else if (!strcmp(line, "email"))
-	    rms[i++] = email_reg_method_ops;
-#ifdef USE_SMS_VERIFICATION
-	else if (!strcmp(line, "sms"))
-	    rms[i++] = sms_reg_method_ops;
-	else if (HasUserPerm(PERM_PRG) && !strcmp(line, "prg_sms"))
-	    rms[i++] = prg_sms_reg_method_ops;
-#endif
+    if (register_svc_methods(list, sizeof(list)) < 0)
+	return -1;
+    while (n < maxcount && (name = strsep(&p, ",")) != NULL) {
+	if (!strcmp(name, "manual"))
+	    rms[n++] = manual_reg_method_ops;
+	else if (!strcmp(name, "email"))
+	    rms[n++] = email_reg_method_ops;
+	else if (!strcmp(name, "sms"))
+	    rms[n++] = sms_reg_method_ops;
     }
-
-    fclose(fp);
-    return i;
+    return n;
 }
 
 int
@@ -1391,7 +1370,11 @@ u_register()
 	return FULLUPDATE;
     }
 
-    size_t n = load_reg_methods(rms, MAX_REG_METHODS);
+    int n = load_reg_methods(rms, MAX_REG_METHODS);
+    if (n < 0) {
+	vmsg("系統暫時無法使用，請稍候再試。");
+	return FULLUPDATE;
+    }
     if (!n) {
 	vmsg("目前暫時不開放帳號認證。");
 	return FULLUPDATE;
@@ -1418,12 +1401,12 @@ u_register()
 
     int y = 7;
 
-    for (size_t i = 0; i < n; i++) {
-	prints("  [%lu] %s\n", i + 1, rms[i].disp_name);
+    for (int i = 0; i < n; i++) {
+	prints("  [%d] %s\n", i + 1, rms[i].disp_name);
     }
     getdata(y + n, 2, "認證方式 ", ans, sizeof(ans), LCECHO);
     pick = atoi(ans);
-    if (pick < 1 || (size_t) pick > n) {
+    if (pick < 1 || pick > n) {
 	vmsg("操作取消。");
 	return FULLUPDATE;
     }

@@ -8,19 +8,16 @@ full permissions; an account gets it by one of the methods below.
 
 ### Enabled methods
 
-The file `etc/reg.methods` stores the enabled approval methods.
-The file can be changed without a recompliation.
-If the file does not exist, no approval method will be usable.
+`methods` of `etc/register.svc.conf` lists how accounts may be approved, in
+the order offered, for mbbsd and the web:
 
-In the file, text after '`#`', spaces and tabs are considered comments.
-Hence the method names must start at the beginning of each line.
-The available methods are:
+```
+methods = manual, email, sms
+```
 
-- `manual`
-- `email`
-- `sms`
-
-See `sample/etc/reg.methods` for an example.
+Without it no approval method is usable. After a change, do `bin/register.ctl
+restart`: codes mailed but not typed yet are lost, and people have to ask for
+new ones (codes by SMS are kept).
 
 ### `manual` method
 
@@ -43,15 +40,7 @@ others.
 - Set up the user agreement: `etc/reg.sms.notes`
 
 In order to use the `sms` method, it is required to put an user agreement at
-`etc/reg.sms.notes`. Without this file, the user will see an error.
-
-- Turn it on in `pttbbs.conf`
-
-```
-#define USE_SMS_VERIFICATION
-```
-
-The web (gw-http) offers it by `etc/reg.methods` and the agreement alone.
+`etc/reg.sms.notes`. Without this file the method is not offered.
 
 - Point register.svc at your SMS backend in `etc/register.svc.conf`
 
@@ -63,8 +52,8 @@ sms-insert-secret = ...
 sms-url = https://www.example.com/sms
 ```
 
-`sms-url` is optional (see below). Without `sms-insert-addr` register.svc has no SMS, and the method tells the
-user the system is unavailable. register.svc keeps each try in
+`sms-url` is optional (see below). Without `sms-insert-addr` the method is
+not offered. register.svc keeps each try in
 `db/register.db/sms/`: a code is good for `sms-code-ttl` (15m), an account
 tries once every `sms-cooldown` (72h, which `SMS_COOLDOWN_DAYS` of
 `pttbbs.conf` should match for the messages), and 10 wrong codes end a try.

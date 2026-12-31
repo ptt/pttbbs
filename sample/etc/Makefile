@@ -4,7 +4,7 @@ TARGET=$(BBSHOME)/etc/
 FILES=	Welcome		Welcome_login	\
 	Logout		goodbye		bad_host 	today_boring	\
 	reg/sign_up	reg/accepted	reg/verification	\
-	reg/recover	reg/recover_id	reg.methods	reg.sms.notes \
+	reg/recover	reg/recover_id	register.svc.conf	reg.sms.notes \
 	feast		sysop		banip.conf	\
 	ve.hlp		\
 	editable	expire2.conf	report.conf	domain_name_query.cidr	\
