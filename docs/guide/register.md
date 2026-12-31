@@ -49,10 +49,9 @@ In order to use the `sms` method, it is required to put an user agreement at
 
 ```
 #define USE_SMS_VERIFICATION
-#define SMS_URL "https://www.ptt.cc/sms"
 ```
 
-`SMS_URL` is optional (see below).
+The web (gw-http) offers it by `etc/reg.methods` and the agreement alone.
 
 - Point register.svc at your SMS backend in `etc/register.svc.conf`
 
@@ -61,9 +60,10 @@ sms-insert-addr = 127.0.0.1:80
 sms-insert-host = sms.example.com
 sms-insert-uri = /sms/insert
 sms-insert-secret = ...
+sms-url = https://www.example.com/sms
 ```
 
-Without `sms-insert-addr` register.svc has no SMS, and the method tells the
+`sms-url` is optional (see below). Without `sms-insert-addr` register.svc has no SMS, and the method tells the
 user the system is unavailable. register.svc keeps each try in
 `db/register.db/sms/`: a code is good for `sms-code-ttl` (15m), an account
 tries once every `sms-cooldown` (72h, which `SMS_COOLDOWN_DAYS` of
@@ -104,15 +104,15 @@ purposes.
 
 If your system ...
 
-- ... directly sends the code to user's phone, then `SMS_URL` shall not be set
+- ... directly sends the code to user's phone, then `sms-url` shall not be set
 and the user will be asked to input the code directly.
 - ... requires further user interactions to release the code, then configure
-`SMS_URL` for `mbbsd` to show and it will wait for code input from user.
+`sms-url` for `mbbsd` and the web to show while they wait for the code.
 
-The following URL will be display to the user if `SMS_URL` is set.
+The following URL will be display to the user if `sms-url` is set.
 
 ```
-{SMS_URL}?id={SESSION_ID}
+{sms-url}?id={SESSION_ID}
 ```
 
 where the `SESSION_ID` is the value of the mentioned HTTP response header.

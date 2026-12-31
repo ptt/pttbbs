@@ -16,6 +16,20 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register)!: Accept by SMS on the web
+
+**手機認證也能在網頁上做（gw-http、hane-ui）；`SMS_URL` 從 `pttbbs.conf` 搬到 `etc/register.svc.conf`**
+
+沒開手機認證的站不用做任何事。有開 `USE_SMS_VERIFICATION` 的站：
+
+1. `pttbbs.conf` 的 `SMS_URL` 拿掉（留著會編譯失敗），改在 `etc/register.svc.conf` 寫 `sms-url = <原本的網址>`。
+2. mbbsd、register.svc、bof.svc 與 gw-http 要一起更新；gw-http 比 bof.svc 新時，網頁上驗證成功卻無法通過認證
+   （更新 bof.svc 後，驗證碼還沒過期就可以再輸入一次）。
+
+網頁依 `etc/reg.methods` 的 `sms` 與條款 `etc/reg.sms.notes` 決定要不要提供，不看 `USE_SMS_VERIFICATION`；
+不想在網頁開放就要從 `etc/reg.methods` 拿掉 `sms`。
+
+---
 ## refactor(mail)!: Always use mailbox.svc
 
 **信箱一律由 mailbox.svc 保管，不再支援只用檔案的信箱；**

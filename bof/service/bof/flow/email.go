@@ -12,7 +12,7 @@ import (
 )
 
 // Contact is the contact email of an account, and whether an email may
-// accept it: not yet accepted, old enough, and not one to be reviewed.
+// (or a phone) accept it: not yet accepted, old enough, and not one to be reviewed.
 type Contact struct {
 	Email     string
 	MayAccept bool
@@ -75,6 +75,35 @@ func (f *Flows) SetContactEmail(a Actor, email string, accept bool) error {
 	if accept {
 		f.tellAccepted(a.Name)
 	}
+	return nil
+}
+
+// AcceptByPhone accepts the account of the actor by the phone that
+// register.svc recorded for it.
+func (f *Flows) AcceptByPhone(a Actor) error {
+	now, err := f.BBS.Contact(a.Name)
+	if err != nil {
+		return err
+	}
+	if !now.MayAccept {
+		return &Error{Name: "bbs_not_allowed"}
+	}
+	p, err := f.BBS.Person(a.Name)
+	if err != nil {
+		return err
+	}
+	phone, err := f.RegForms.VerifiedKey(int64(p.ID), personclient.VerifiedByPhone)
+	if err != nil {
+		log.Printf("[bof.svc] phone of %s: %v", a.Name, err)
+		return &Error{Name: "bbs_person_unavailable"}
+	}
+	if phone == "" {
+		return &Error{Name: "bbs_not_allowed"}
+	}
+	if err := f.BBS.SetContact(a, "", "<SMS>: "+time.Now().Format("01/02/2006")); err != nil {
+		return err
+	}
+	f.tellAccepted(a.Name)
 	return nil
 }
 

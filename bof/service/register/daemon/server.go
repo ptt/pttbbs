@@ -417,24 +417,33 @@ func (s *Server) do(cmd string, r *svcrpc.Request) (m svcmsg.Msg, err error) {
 	case protocol.CmdForgotID:
 		return nil, s.ForgotID(ip, email)
 	case protocol.CmdSMSStatus:
-		st, err := s.SMSStatus(person)
-		state, more, _ := strings.Cut(st, " ")
-		m.Add("state", state)
-		switch state {
-		case "pending":
-			m.Add("session", more)
-		case "expired":
-			m.Add("days", more)
-		}
-		return m, err
+		st, err := s.SMSStatus(person, r.Bool("no_sms"))
+		return smsReply(st), err
 	case protocol.CmdSMSSend:
-		session, err := s.SMSSend(person, ip, r.Text("phone"))
-		return one("session", session, err)
+		st, err := s.SMSSend(person, ip, r.Text("phone"), r.Bool("no_sms"))
+		return smsReply(st), err
 	case protocol.CmdSMSCheck:
 		phone, err := s.SMSCheck(person, r.Text("code"))
 		return one("phone", phone, err)
 	}
 	return nil, svcrpc.ErrUnknownCommand
+}
+
+func smsReply(st SMSStatus) (m svcmsg.Msg) {
+	m.Add("state", st.State)
+	switch st.State {
+	case "pending":
+		m.Add("session", st.Session)
+		m.Add("url", st.URL)
+		m.AddInt("expires_at", st.ExpiresAt)
+		if st.Code != "" {
+			m.Add("code", st.Code)
+		}
+	case "expired":
+		m.AddInt("days", st.Days)
+		m.AddInt("retry_at", st.RetryAt)
+	}
+	return m
 }
 
 // newEmail are the purposes that mail a new email (not the account's own).

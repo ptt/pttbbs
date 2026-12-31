@@ -49,6 +49,7 @@ func Main(defaultHome string, h Hooks) {
 	smsHost := flag.String("sms-insert-host", "", "Host header for the SMS service (default: sms-insert-addr)")
 	smsURI := flag.String("sms-insert-uri", "/sms/insert", "path of the SMS service")
 	smsSecret := flag.String("sms-insert-secret", "", "secret for the SMS service")
+	smsURL := flag.String("sms-url", "", "page where people get their code, shown with ?id=<session> (none: the SMS service sends it to them)")
 	smsTTL := flag.Duration("sms-code-ttl", 15*time.Minute, "how long an SMS code is good")
 	smsCooldown := flag.Duration("sms-cooldown", 3*24*time.Hour, "one SMS try per account each")
 	app.Parse(nil)
@@ -84,14 +85,14 @@ func Main(defaultHome string, h Hooks) {
 	if *requireMX {
 		srv.MX = (&daemon.MXChecker{Lookup: daemon.NewResolverLookup(*dnsAddr)}).HasMX
 	}
+	srv.SMS = daemon.SMS{URL: *smsURL, Dir: filepath.Join(bbsHome, "db", "register.db", "sms"),
+		CodeTTL: *smsTTL, Cooldown: *smsCooldown,
+		Used: daemon.PersonPhoneUsed(*person), Record: daemon.PersonRecordPhone(*person)}
 	if *smsAddr != "" {
 		if *smsHost == "" {
 			*smsHost = *smsAddr
 		}
-		srv.SMS = daemon.SMS{Dir: filepath.Join(bbsHome, "db", "register.db", "sms"),
-			CodeTTL: *smsTTL, Cooldown: *smsCooldown,
-			Insert: daemon.SMSInsert(*smsAddr, *smsHost, *smsURI, *smsSecret),
-			Used:   daemon.PersonPhoneUsed(*person), Record: daemon.PersonRecordPhone(*person)}
+		srv.SMS.Insert = daemon.SMSInsert(*smsAddr, *smsHost, *smsURI, *smsSecret)
 	}
 	srv.CodeTTL, srv.Sends, srv.Tries = *codeTTL, *sends, *tries
 	srv.EmailHourly, srv.IPHourly, srv.Verbose = *emailHourly, *ipHourly, app.Verbose

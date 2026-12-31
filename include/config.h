@@ -360,8 +360,8 @@
 #endif
 
 #if defined(SMS_INSERT_SERVER_ADDR) || defined(SMS_INSERT_SECRET) || \
-    defined(SMS_INSERT_HOST) || defined(SMS_INSERT_URI)
-#error "SMS_INSERT_* moved to etc/register.svc.conf (sms-insert-*): remove them from pttbbs.conf (see UPDATING.md)"
+    defined(SMS_INSERT_HOST) || defined(SMS_INSERT_URI) || defined(SMS_URL)
+#error "SMS_INSERT_* and SMS_URL moved to etc/register.svc.conf (sms-insert-*, sms-url): remove them from pttbbs.conf (see UPDATING.md)"
 #endif
 /* Days between SMS tries, for the messages (register.svc: sms-cooldown) */
 #ifndef SMS_COOLDOWN_DAYS

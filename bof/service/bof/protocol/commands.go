@@ -44,6 +44,7 @@ const (
 	CmdBBSRemoveComments            = "BBS_REMOVE_COMMENTS"
 	CmdRemoveComment                = "REMOVE_COMMENT"
 	CmdSetContactEmail              = "SET_CONTACT_EMAIL"
+	CmdBBSAcceptByPhone             = "BBS_ACCEPT_BY_PHONE"
 	CmdCreatePrivateMessage         = "CREATE_PRIVATE_MESSAGE"
 	CmdBBSCheckGroupPrivateMessage  = "BBS_CHECK_GROUP_PRIVATE_MESSAGE"
 	CmdBBSCreateGroupPrivateMessage = "BBS_CREATE_GROUP_PRIVATE_MESSAGE"

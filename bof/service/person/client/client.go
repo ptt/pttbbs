@@ -411,13 +411,34 @@ func (c *Client) ApproveRegForm(appID, adminID uint32, approve bool, denyReason 
 	return &rf, nil
 }
 
-// VerifiedByEmail is VMETHOD_EMAIL of mbbsd.
-const VerifiedByEmail = 1
+// VMETHOD_* of mbbsd.
+const (
+	VerifiedByEmail = 1
+	VerifiedByPhone = 2
+)
 
 // SetVerification records that person id verified key by method, now.
 func (c *Client) SetVerification(id int64, method int, key string) error {
 	_, err := c.Call(protocol.CmdVerifySet, Fields("id", id, "method", method, "key", key))
 	return err
+}
+
+// VerifiedKey is what person id verified by method, "" if nothing.
+func (c *Client) VerifiedKey(id int64, method int) (string, error) {
+	m, err := c.Call(protocol.CmdVerifications, Fields("id", id))
+	if err != nil {
+		return "", err
+	}
+	vs, err := wire.List[struct {
+		Method int    `json:"method"`
+		Key    string `json:"key"`
+	}](m, "person")
+	for _, v := range vs {
+		if v.Method == method {
+			return v.Key, err
+		}
+	}
+	return "", err
 }
 
 // FirstAccepted is when the account of person id was first accepted, even if

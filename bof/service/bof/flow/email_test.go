@@ -63,3 +63,25 @@ func TestSetContactEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptByPhone(t *testing.T) {
+	for _, c := range []struct {
+		name, phone string
+		may         bool
+		err         string
+	}{
+		{name: "verified", phone: "886912345678", may: true},
+		{name: "no phone", may: true, err: "bbs_not_allowed"},
+		{name: "to review", phone: "886912345678", err: "bbs_not_allowed"},
+	} {
+		b := &mailBBS{regBBS: &regBBS{bbs: &bbs{}}, now: Contact{Email: "o@x", MayAccept: c.may}}
+		err := (&Flows{BBS: b, RegForms: &fakeRegForms{verified: c.phone}}).AcceptByPhone(Actor{Name: "alice"})
+		got := ""
+		if err != nil {
+			got = AsError(err).Name
+		}
+		if ok := c.err == ""; got != c.err || strings.HasPrefix(b.justify, "<SMS>: ") != ok || b.set != "" || (b.mails == 1) != ok {
+			t.Errorf("%s: %q %+v", c.name, got, b)
+		}
+	}
+}

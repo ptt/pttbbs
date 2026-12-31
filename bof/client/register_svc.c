@@ -179,7 +179,7 @@ register_svc_sms_status(uint32_t person, char *out, size_t outsz)
     if (call("SMS_STATUS", &m, &reply) < 0)
         return -1;
     state = svcmsg_get(&reply, "state", NULL);
-    if (!(more = svcmsg_get(&reply, "session", NULL)))
+    if (!(more = svcmsg_get(&reply, "url", NULL)))
         more = svcmsg_get(&reply, "days", NULL);
     snprintf(out, outsz, "%s%s%s", state ? state : "none", more ? " " : "",
              more ? more : "");
@@ -189,16 +189,23 @@ register_svc_sms_status(uint32_t person, char *out, size_t outsz)
 
 int
 register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
-                      char *session, size_t sessionsz)
+                      char *url, size_t urlsz)
 {
-    svcmsg_t m = { 0 };
+    svcmsg_t m = { 0 }, reply;
+    const char *v;
+    bool fits;
 
     if (!word_ok(phone, 32))
         return fail("bbs_bad_phone");
     svcmsg_add_int(&m, "person_id", person);
     add_ip(&m, ip);
     svcmsg_add_str(&m, "phone", phone);
-    return call_text("SMS_SEND", &m, "session", session, sessionsz);
+    if (call("SMS_SEND", &m, &reply) < 0)
+        return -1;
+    v = svcmsg_get(&reply, "url", NULL);
+    fits = strlcpy(url, v ? v : "", urlsz) < urlsz;
+    svcmsg_free(&reply);
+    return fits ? 0 : fail(REGISTER_UNAVAILABLE);
 }
 
 int

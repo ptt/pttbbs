@@ -17,7 +17,7 @@ sms_error(void)
 
 // Asks for a phone until register.svc takes it; false to stop.
 static bool
-input_phone(char *session, size_t size)
+input_phone(char *url, size_t size)
 {
     char phone[SMS_PHONE_LEN + 1];
 
@@ -28,7 +28,7 @@ input_phone(char *session, size_t size)
 	getdata(3, 0, "請輸入手機號碼: ", phone, sizeof(phone), LCECHO);
 	if (!phone[0])
 	    return false;
-	if (register_svc_sms_send((uint32_t)usernum, fromhost, phone, session,
+	if (register_svc_sms_send((uint32_t)usernum, fromhost, phone, url,
 				  size) == 0)
 	    return true;
 	const char *err = register_svc_last_error();
@@ -95,7 +95,7 @@ input_code(void)
 void
 u_sms_verification(void)
 {
-    char status[96], session[80] = "";
+    char status[REGISTER_SMS_URL_SIZE + 16], url[REGISTER_SMS_URL_SIZE] = "";
     bool resume = false;
 
     if (!verifydb_check_vmethod_unused((uint32_t)usernum, VMETHOD_SMS))
@@ -117,7 +117,7 @@ u_sms_verification(void)
 	    vmsgf("每 %d 天可以嘗試認證一次。", SMS_COOLDOWN_DAYS);
 	    return;
 	}
-	strlcpy(session, status + 8, sizeof(session));
+	strlcpy(url, status + 8, sizeof(url));
 	resume = true;
     }
     if (site_is_near_maintenance()) {
@@ -136,13 +136,11 @@ u_sms_verification(void)
     }
 
     vs_hdr("手機認證");
-    if (!resume) {
-	if (!input_phone(session, sizeof(session)))
-	    return;
-#ifdef SMS_URL
+    if (!resume && !input_phone(url, sizeof(url)))
+	return;
+    if (url[0]) {
 	move(6, 0);
-	prints("請至以下連結進行認證操作:\n%s?id=%s\n", SMS_URL, session);
-#endif
+	prints("請至以下連結進行認證操作:\n%s\n", url);
     }
     if (!input_code())
 	return;

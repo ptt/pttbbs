@@ -40,11 +40,11 @@ func (p *Person) HasContactEmail() bool {
 }
 
 // AcceptMethods tells how the account may be accepted now: by a form, by an
-// email (etc/reg.methods, as u_register() of mbbsd).
-func (s *Reader) AcceptMethods(p *Person) (manual, email bool) {
+// email, by a phone (etc/reg.methods, as u_register() of mbbsd).
+func (s *Reader) AcceptMethods(p *Person) (manual, email, sms bool) {
 	age := (time.Now().Unix() - p.Published) / 86400
 	if p.Perms&siteconst.PERM_ACCEPTED != 0 || age < siteconst.REGISTER_MIN_ACCOUNT_DAYS {
-		return false, false
+		return false, false, false
 	}
 	data, _ := os.ReadFile(filepath.Join(s.home, "etc", "reg.methods"))
 	review := p.Perms&siteconst.PERM_NEED_APPROVAL != 0
@@ -57,9 +57,12 @@ func (s *Reader) AcceptMethods(p *Person) (manual, email bool) {
 			manual = !siteconst.CONFIG_MANUAL_NOREGCODE || review
 		case w[0] == "email":
 			email = s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
+		case w[0] == "sms":
+			// The same accounts as by email.
+			sms = s.can(&pp, siteapi.CanBBSRegisterByEmail, nil).OK()
 		}
 	}
-	return manual, email
+	return manual, email, sms
 }
 
 // CheckEmail tells what is wrong with email as the contact of the account

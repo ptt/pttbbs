@@ -19,5 +19,8 @@ func init() {
 			}
 			return nil, f.SetContactEmail(r.Actor, email, accept)
 		},
+		protocol.CmdBBSAcceptByPhone: func(f *flow.Flows, r *request) (svcmsg.Msg, error) {
+			return nil, f.AcceptByPhone(r.Actor)
+		},
 	})
 }

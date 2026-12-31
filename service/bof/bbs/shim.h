@@ -108,7 +108,7 @@ int shim_save_profile(int id, const char *nickname, const char *realname,
 /* email.c */
 typedef struct shim_contact_t {
     char email[64];
-    int may_accept; /* by an email */
+    int may_accept; /* by an email or a phone */
 } shim_contact_t;
 int shim_contact(const char *user, shim_contact_t *out);
 int shim_email_accepts(const char *email, int *accepts);

@@ -29,11 +29,13 @@ int register_svc_recover_send(const char *userid, const char *email, const char 
                               char *ticket, size_t ticketsz);
 int register_svc_forgot_id(const char *email, const char *ip);
 /* SMS (USE_SMS_VERIFICATION): the status of person ("none", "pending
- * <session>" or "expired <days>"), a code sent to phone (09...), its check. */
+ * <url>" or "expired <days>"), a code sent to phone (09...), its check. The
+ * url is where to get the code, "" if it is sent to the phone. */
 int register_svc_sms_status(uint32_t person, char *out, size_t outsz);
 int register_svc_sms_send(uint32_t person, const char *ip, const char *phone,
-                          char *session, size_t sessionsz);
+                          char *url, size_t urlsz);
 int register_svc_sms_check(uint32_t person, const char *code);
 #define REGISTER_TICKET_SIZE (64)
+#define REGISTER_SMS_URL_SIZE (256)
 
 #endif

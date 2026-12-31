@@ -26,6 +26,7 @@ type regformBBS interface {
 type RegForms interface {
 	ApproveRegForm(appID, adminID uint32, approve bool, denyReason string) (*personclient.RegFormView, error)
 	SetVerification(id int64, method int, key string) error
+	VerifiedKey(id int64, method int) (string, error)
 }
 
 // ReviewRegForm approves or denies a form and mails its person, who is not

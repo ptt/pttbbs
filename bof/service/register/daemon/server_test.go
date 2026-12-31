@@ -204,14 +204,14 @@ func TestProtocol(t *testing.T) {
 	s.SMS.Insert = func(phone, ip, code string) (string, error) { return "s1", nil }
 	s.SMS.Used = func(string) (bool, error) { return false, nil }
 	s.SMS.Dir, s.SMS.CodeTTL, s.SMS.Cooldown = t.TempDir(), time.Hour, 100*time.Hour
-	if r := call("SMS_SEND", "person_id", "7", "phone", "0912345678"); r != "session=s1" {
+	if r := call("SMS_SEND", "person_id", "7", "phone", "0912345678"); !strings.HasPrefix(r, "state=pending session=s1 url= expires_at=") {
 		t.Errorf("SMS_SEND: %q", r)
 	}
-	if r := call("SMS_STATUS", "person_id", "7"); r != "state=pending session=s1" {
+	if r := call("SMS_STATUS", "person_id", "7"); !strings.HasPrefix(r, "state=pending session=s1 url= expires_at=") {
 		t.Errorf("SMS_STATUS: %q", r)
 	}
 	*now = now.Add(50 * time.Hour)
-	if r := call("SMS_STATUS", "person_id", "7"); r != "state=expired days=2" {
+	if r := call("SMS_STATUS", "person_id", "7"); !strings.HasPrefix(r, "state=expired days=2 retry_at=") {
 		t.Errorf("SMS_STATUS later: %q", r)
 	}
 	if r := call("SMS_STATUS", "person_id", "8"); r != "state=none" {

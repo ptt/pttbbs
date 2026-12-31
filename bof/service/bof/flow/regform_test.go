@@ -24,6 +24,8 @@ func (f *fakeRegForms) SetVerification(_ int64, _ int, key string) error {
 	return nil
 }
 
+func (f *fakeRegForms) VerifiedKey(int64, int) (string, error) { return f.verified, nil }
+
 func (f *fakeRegForms) ApproveRegForm(id, admin uint32, approve bool, reason string) (*personclient.RegFormView, error) {
 	f.calls++
 	f.reason = reason

@@ -25,8 +25,8 @@ The common one of the services (`bof/lib/svcrpc`), with `PING` and `STATUS`
 | `EMAIL_POLICY` | `email` | `contact`, `auto_approve` |
 | `RECOVER_SEND` | `ip`, `person_name`, `email` | `ticket` (the same either way) |
 | `FORGOT_ID` | `ip`, `email` | (nothing) |
-| `SMS_STATUS` | `person_id` | `state`: `none`, `pending` (and `session`) or `expired` (and `days`) |
-| `SMS_SEND` | `person_id`, `ip`, `phone` | `session`, of the SMS service |
+| `SMS_STATUS` | `person_id`, `no_sms` (optional: a test site; `code` of a try with it) | `state`: `none`, `pending` (and `session`, `url`, `expires_at`) or `expired` (and `days`, `retry_at`) |
+| `SMS_SEND` | `person_id`, `ip`, `phone`, `no_sms` (optional: nothing is sent, and the reply has `code`) | as `SMS_STATUS`: `session` is of the SMS service, `url` is where to get the code (`sms-url`; empty: it is sent to the phone) |
 | `SMS_CHECK` | `person_id`, `code` | `phone` (E.164) |
 
 Purposes: `register` (a new account), `contact` (changing the contact
@@ -41,7 +41,8 @@ checked, unless with `keep`, which leaves it good for another check for
 `bbs_too_many_tries`, `bbs_mail_failed`.
 
 SMS (`sms-insert-*`, see `docs/guide/register.md`) keeps each try in
-`$BBSHOME/db/register.db/sms/`, as it lasts days; its errors add
+`$BBSHOME/db/register.db/sms/`, as it lasts days. A right code stays
+good until it expires, for who fails to accept the account after it. Its errors add
 `bbs_bad_phone`, `bbs_phone_used`, `bbs_sms_pending`, `bbs_sms_failed`
 and `bbs_sms_disabled`.
 
