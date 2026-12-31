@@ -525,7 +525,7 @@ sort_bcache(void)
 	  SHM->Bnumber, sizeof(int), cmpboardclass);
 
     build_board_children();
-    SHM->Bbusystate = 0;
+    __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
 }
 
 void
@@ -556,7 +556,7 @@ reload_bcache(void)
 
     // log_usies("CACHE", "reload bcache");
     fprintf(stderr, "cache: reload bcache\r\n");
-    SHM->Bbusystate = 0;
+    __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
     sort_bcache();
 }
 
@@ -727,7 +727,7 @@ board_children_raw(int gid, int type, int *out, int max)
     if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC &&
         __sync_bool_compare_and_swap(&SHM->Bbusystate, 0, 1)) {
         build_board_children();
-        SHM->Bbusystate = 0;
+        __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
     }
     if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != BCHILDREN_MAGIC)
         return 0;

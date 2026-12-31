@@ -314,7 +314,7 @@ do_shm_init(int force_reset, int argc GCC_UNUSED, char **argv GCC_UNUSED)
         puts("resetting existing SHM in-place...");
         attach_SHM();
         if (SHM) {
-            SHM->Bbusystate = 0;
+            __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
             SHM->Pbusystate = 0;
             SHM->loaded = 0;
             SHM->today_is[0] = '\0';
@@ -520,7 +520,7 @@ lockbcache(void)
 
 void unlockbcache(void)
 {
-    SHM->Bbusystate = 0;
+    __atomic_store_n(&SHM->Bbusystate, 0, __ATOMIC_RELEASE);
 }
 
 int fixbcache(int argc GCC_UNUSED, char **argv GCC_UNUSED)
