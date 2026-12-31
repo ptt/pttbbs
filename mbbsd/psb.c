@@ -2829,6 +2829,10 @@ typedef struct {
     bool changed;
     int count;
     bof_comment_t *comments;    // all of them, to free()
+    char find_key;          // '/' (content) or 'a' (creator) in a search, or 0
+    char find_str[STRLEN];
+    int *found;             // indexes in comments, in a search
+    int n_found;
 } pvcm_ctx;
 
 // s in one line for the screen ("a / b" for lines a and b), without
@@ -2904,6 +2908,59 @@ pvcm_load(pvcm_ctx *cx)
     return cx->count;
 }
 
+// The comment at row i, of those listed.
+static bof_comment_t *
+pvcm_at(const pvcm_ctx *cx, int i)
+{
+    return &cx->comments[cx->find_key ? cx->found[i] : i];
+}
+
+// Exact (case and spaces too), but never from the middle of a character.
+static bool
+pvcm_has_text(const char *s, const char *key)
+{
+    size_t n = strlen(key);
+
+    for (; *s; s++) {
+        if (strncmp(s, key, n) == 0)
+            return true;
+        if (!MB_IS_UTF8 && IS_DBCSLEAD(*s) && s[1])
+            s++;
+    }
+    return false;
+}
+
+static const char *psb_comment_gone(const bof_comment_t *c);
+
+// Lists only what the search finds. Returns how many; the list stays as it
+// was if there is none.
+static int
+pvcm_find(pvcm_ctx *cx, char key, const char *str)
+{
+    int n = 0, *found = malloc((cx->count + 1) * sizeof(*found));
+
+    if (!found)
+        return 0;
+    for (int i = 0; i < cx->count; i++) {
+        const bof_comment_t *c = &cx->comments[i];
+        // The text of one taken down is not shown, so not searched.
+        if (key == 'a' ? strcasecmp(c->creator, str) == 0 :
+            !psb_comment_gone(c) && pvcm_has_text(c->content, str))
+            found[n++] = i;
+    }
+    if (!n) {
+        free(found);
+        return 0;
+    }
+    free(cx->found);
+    cx->found = found;
+    cx->n_found = n;
+    cx->find_key = key;
+    if (str != cx->find_str)
+        STRLCPY(cx->find_str, str);
+    return n;
+}
+
 // After a change: the comments again, and the record of the post.
 static void
 pvcm_changed(pvcm_ctx *cx, cmd_ctx_t *ctx, const bof_post_t *updated)
@@ -2914,6 +2971,13 @@ pvcm_changed(pvcm_ctx *cx, cmd_ctx_t *ctx, const bof_post_t *updated)
         post_record_changed(cx->direct, cx->ent, cx->fh);
     }
     ctx->total = pvcm_load(cx);
+    if (cx->find_key) {
+        int n = pvcm_find(cx, cx->find_key, cx->find_str);
+        if (n)
+            ctx->total = n;
+        else
+            cx->find_key = 0;
+    }
     if (ctx->curr >= ctx->total)
         ctx->curr = ctx->total > 0 ? ctx->total - 1 : 0;
     if (ctx->total <= 0)
@@ -2925,6 +2989,13 @@ pvcm_header(PSB_CTX *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->cmd.priv;
     vs_draw_hdr2(cx->mine ? "我的" COMMENT_STR : COMMENT_STR "管理",
                  cx->mine ? "修改" COMMENT_STR : "移除" COMMENT_STR);
+    if (cx->find_key) {
+        move(0, 0);
+        clrtoeol();
+        prints(ANSI_COLOR(1;37;44) " 搜尋%s: %s (%d/%d 則) " ANSI_RESET,
+               cx->find_key == 'a' ? "作者" : "內容", cx->find_str,
+               cx->n_found, cx->count);
+    }
     move(1, 0);
     vbar(ANSI_REVERSE "  樓 層 | 作  者     | 內  容");
     return 0;
@@ -2941,7 +3012,7 @@ psb_comment_gone(const bof_comment_t *c)
 static int
 pvcm_renderer(int i, PSB_CTX *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->cmd.priv;
-    const bof_comment_t *c = &cx->comments[i];
+    const bof_comment_t *c = pvcm_at(cx, i);
     char line[sizeof(c->content)];
 
     if (psb_comment_gone(c))
@@ -3001,7 +3072,7 @@ pvcm_allowed(const char *board, const fileheader_t *fh)
 static int
 pvcm_cmd_edit(cmd_ctx_t *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    bof_comment_t *c = &cx->comments[ctx->curr];
+    bof_comment_t *c = pvcm_at(cx, ctx->curr);
     char msg[sizeof(c->content)];
 
     ctx->redraw = true;
@@ -3100,7 +3171,7 @@ pvcm_cmd_edit(cmd_ctx_t *ctx) {
 static int
 pvcm_cmd_delete(cmd_ctx_t *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    const bof_comment_t *c = &cx->comments[ctx->curr];
+    const bof_comment_t *c = pvcm_at(cx, ctx->curr);
 
     ctx->redraw = true;
     if (psb_comment_gone(c) || !pvcm_allowed(cx->board, cx->fh))
@@ -3231,7 +3302,7 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
     bof_post_t updated;
 
     ctx->redraw = true;
-    if (psb_remove_comment(&ref, &cx->comments[ctx->curr], &updated) == BOF_OK)
+    if (psb_remove_comment(&ref, pvcm_at(cx, ctx->curr), &updated) == BOF_OK)
         pvcm_changed(cx, ctx, &updated);
     return 0;
 }
@@ -3242,7 +3313,7 @@ pvcm_cmd_remove(cmd_ctx_t *ctx) {
 static int
 pvcm_cmd_restore(cmd_ctx_t *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    const bof_comment_t *c = &cx->comments[ctx->curr];
+    const bof_comment_t *c = pvcm_at(cx, ctx->curr);
     char reason[MODLOG_REASON_LEN] = "", ans[3];
     bof_comment_revision_t *rev;
     bof_error_t err;
@@ -3312,7 +3383,7 @@ pvcm_cmd_restore(cmd_ctx_t *ctx) {
 static int
 pvcm_cmd_acl(cmd_ctx_t *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    const bof_comment_t *c = &cx->comments[ctx->curr];
+    const bof_comment_t *c = pvcm_at(cx, ctx->curr);
     char uid[IDLEN + 1] = "";
 
     ctx->redraw = true;
@@ -3334,7 +3405,7 @@ pvcm_cmd_acl(cmd_ctx_t *ctx) {
 static int
 pvcm_cmd_history(cmd_ctx_t *ctx) {
     pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
-    const bof_comment_t *c = &cx->comments[ctx->curr];
+    const bof_comment_t *c = pvcm_at(cx, ctx->curr);
     bof_comment_revision_t *revs;
     char *buf;
     size_t cap = 4096, len = 0;
@@ -3392,6 +3463,42 @@ pvcm_cmd_history(cmd_ctx_t *ctx) {
     return 0;
 }
 
+static int
+pvcm_cmd_search(cmd_ctx_t *ctx) {
+    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
+    char key = ctx->key == '/' ? '/' : 'a';
+    char str[sizeof(cx->find_str)] = "";
+
+    ctx->redraw = true;
+    if (getdata(b_lines - 1, 0, key == 'a' ? "搜尋作者帳號: " : "搜尋內容: ",
+                str, key == 'a' ? IDLEN + 1 : (int)sizeof(str), DOECHO) < 1)
+        return 0;
+    int n = pvcm_find(cx, key, str);
+    if (!n) {
+        vmsg("找不到符合的" COMMENT_STR "。");
+        return 0;
+    }
+    ctx->total = n;
+    ctx->curr = 0;
+    return 0;
+}
+
+// Leaves the search, at the same comment, or else the list.
+static int
+pvcm_cmd_quit(cmd_ctx_t *ctx) {
+    pvcm_ctx *cx = (pvcm_ctx *)ctx->priv;
+
+    if (!cx->find_key) {
+        ctx->quit = true;
+        return 0;
+    }
+    ctx->curr = cx->found[ctx->curr];
+    ctx->total = cx->count;
+    cx->find_key = 0;
+    ctx->redraw = true;
+    return 0;
+}
+
 static const cmd_t pvcm_user_cmds[] = {
     { KEY_ENTER, "修改", "修改" COMMENT_STR "內容", pvcm_cmd_edit, 0, CMD_PRIO_MAX, true },
     { 'e', NULL, NULL, pvcm_cmd_edit, 0, CMD_PRIO_NONE, true },
@@ -3409,6 +3516,11 @@ static const cmd_t pvcm_mod_cmds[] = {
     { '~', "歷史", "檢視" COMMENT_STR "修訂歷史", pvcm_cmd_history, 0, CMD_PRIO_HIGH, true },
     { 'h', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
     { 'H', NULL, NULL, pvcm_cmd_history, 0, CMD_PRIO_NONE, true },
+    { '/', "搜尋", "搜尋" COMMENT_STR "內容 (完全相同的文字)", pvcm_cmd_search, 0, CMD_PRIO_HIGH, true },
+    { 'a', "找作者", "搜尋作者帳號的所有" COMMENT_STR, pvcm_cmd_search, 0, CMD_PRIO_HIGH, true },
+    { KEY_LEFT, "離開", "離開搜尋或本畫面", pvcm_cmd_quit, 0, CMD_PRIO_QUIT },
+    { 'q', NULL, NULL, pvcm_cmd_quit, 0, CMD_PRIO_NONE },
+    { 'Q', NULL, NULL, pvcm_cmd_quit, 0, CMD_PRIO_NONE },
     { 0, NULL, NULL, NULL, 0, CMD_PRIO_NONE }
 };
 
@@ -3464,6 +3576,7 @@ pvcm_main(const char *board, const char *direct, int ent, fileheader_t *fh,
         vmsg(mine ? "您在此文章沒有" COMMENT_STR "。" : "此文章沒有" COMMENT_STR "。");
     }
     changed = cx->changed;
+    free(cx->found);
     free(cx->comments);
     free(cx);
     return changed;
