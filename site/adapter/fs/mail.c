@@ -21,6 +21,8 @@ fs_create_private_message(void *ctx GCC_UNUSED,
 {
     char buf[8192], src[PATHLEN] = "";
     home_mail_t hm;
+    char owner[sizeof(hm.fh.owner)] = "";
+    char title[sizeof(hm.fh.title)] = "";
     FILE *fp, *in = NULL;
     size_t n;
 
@@ -54,8 +56,11 @@ fs_create_private_message(void *ctx GCC_UNUSED,
         unlink(hm.fpath);
         return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
     }
-    if (home_mail_end(&hm, req->bbs_owner, req->bbs_title ? req->bbs_title : "",
-                      req->bbs_filemode) < 0)
+    bof_text_export(owner, sizeof(owner),
+                    req->bbs_owner ? req->bbs_owner : "", 0);
+    bof_text_export(title, sizeof(title),
+                    req->bbs_title ? req->bbs_title : "", 0);
+    if (home_mail_end(&hm, owner, title, req->bbs_filemode) < 0)
         return BOF_ERR_COULDNT_CREATE_PRIVATE_MESSAGE;
     if (out) {
         out->id = 0;

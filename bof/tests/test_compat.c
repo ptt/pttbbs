@@ -21,7 +21,9 @@ int bof_test_failures;
 #define B5_ZH       "\xa4\xa4\xa4\xe5"
 #define U8_ZH       "\xe4\xb8\xad\xe6\x96\x87"
 #define B5_TITLE    "\xa4\xa4\xa4\xe5\xbc\xd0\xc3\x44"
+#define U8_TITLE    "\xe4\xb8\xad\xe6\x96\x87\xe6\xa8\x99\xe9\xa1\x8c"
 #define B5_NICK     "\xbc\xca\xba\xd9"
+#define U8_NICK     "\xe6\x9a\xb1\xe7\xa8\xb1"
 #define B5_FROM     "\xa5\x78\xa5\x5f"
 #define B5_PUSH     "\xb1\xc0\xa4\xe5"
 #define B5_REASON   "\xb9\x48\xb3\x57"
@@ -205,6 +207,51 @@ test_modlog_and_settings_golden(void)
     }
 }
 
+static void
+test_mail_golden(void)
+{
+    bof_actor_t me = { .name = "alice" };
+    bof_post_t fh, stored;
+    bof_private_message_t pm = { .bbs_header = &fh };
+    bof_create_private_message_t req = {
+        .recipient = "bob",
+        .content = "hi\n",
+        .content_len = 3,
+        .bbs_owner = B5_NICK,
+        .bbs_title = B5_TITLE,
+        .bbs_filemode = FILE_READ,
+    };
+    char dir[PATHLEN];
+    fileheader_t raw;
+    FILE *fp;
+
+    if (MB_IS_UTF8 || !STORAGE_IS_BIG5)
+        return;
+
+    bof_mailbox_set(&bof_mailbox_files, NULL);
+    memset(&fh, 0, sizeof(fh));
+    EXPECT_OK(bbs_create_private_message(&me, &req, &pm));
+    EXPECT_STR(fh.creator_name, U8_NICK);
+    EXPECT_STR(fh.name, U8_TITLE);
+
+    // On-disk .DIR keeps exact Big5 owner and title bytes (not raw UTF-8).
+    sethomedir(dir, "bob");
+    memset(&raw, 0, sizeof(raw));
+    fp = fopen(dir, "rb");
+    EXPECT(fp != NULL);
+    if (fp) {
+        EXPECT_INT((int)fread(&raw, sizeof(raw), 1, fp), 1);
+        fclose(fp);
+    }
+    EXPECT_STR(raw.owner, B5_NICK);
+    EXPECT_STR(raw.title, B5_TITLE);
+
+    memset(&stored, 0, sizeof(stored));
+    EXPECT_INT(bof_site_read_posts(dir, &stored, 1, 1, NULL), 1);
+    EXPECT_STR(stored.creator_name, U8_NICK);
+    EXPECT_STR(stored.name, U8_TITLE);
+}
+
 int
 main(void)
 {
@@ -217,10 +264,13 @@ main(void)
     mkdir("boards", 0755);
     mkdir("boards/T", 0755);
     mkdir(BDIR, 0755);
+    mkdir("home", 0755);
+    mkdir("home/b", 0755);
 
     RUN(test_text_roundtrip);
     RUN(test_post_comment_golden);
     RUN(test_modlog_and_settings_golden);
+    RUN(test_mail_golden);
 
     if (chdir("/") != 0)
         perror("chdir");
