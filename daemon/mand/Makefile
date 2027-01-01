@@ -42,7 +42,7 @@ LDFLAGS+=	$(LIBEVENT_LIBS_L) $(GFLAGS_LIBS_L) \
 		$(GRPCPP_LIBS_L) $(PROTOBUF_LIBS_L)
 
 LDADD:=  $(UTILOBJ) \
-	$(SRCROOT)/site/adapter/libbof_files.a \
+	$(BOF_LIBS) \
 	$(SRCROOT)/common/bbs/libcmbbs.a \
 	$(SRCROOT)/common/sys/libcmsys.a \
 	$(SRCROOT)/common/osdep/libosdep.a \
