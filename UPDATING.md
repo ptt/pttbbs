@@ -35,6 +35,7 @@ This file is encoded in UTF-8.
    `bin/geoip.ctl update`（範本在 `sample/crontab`）。
 
 > - `etc/domain_name_query.cidr` 照用，改了幾秒內會自己重讀。
+> - 使用者名單上，查不到故鄉的人以前顯示 IP，現在顯示國家（都查不到才顯示 IP）。
 > - 國名改用 Unicode CLDR 的台灣譯名，有些和以前不同（例如「澳大利亞」變成「澳洲」、「韓國」變成「南韓」）。
 > - 網頁發的文章和信也會記下國家，在 BBS 裡看得到，和 BBS 發的一樣。
 > - 國家資料預設來自 ip-location-db 的 `user-country`（公眾領域，不需標示來源）。主機不能連外網，或要改用別的資料，

@@ -1004,8 +1004,10 @@ setup_utmp(int mode)
     char place[STRLEN], country[STRLEN];
     if (geoip_svc_lookup(fromhost, place, sizeof(place), country,
 			 sizeof(country)) == 0) {
-	if (*place)
-	    UTF8_TO_MB(place, currutmp->from, sizeof(currutmp->from));
+	// Lists of people show it: the country rather than the address.
+	if (*place || *country)
+	    UTF8_TO_MB(*place ? place : country, currutmp->from,
+		       sizeof(currutmp->from));
 	UTF8_TO_MB(country, from_cc, sizeof(from_cc));
     }
 

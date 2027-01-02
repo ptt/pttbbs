@@ -1,9 +1,10 @@
 # geoip.svc
 
-Where an address is: the name the site has for its network (故鄉, which lists
-of people show), and its country (which the last line of posts shows,
-`來自: 1.2.3.4 (臺灣)`). mbbsd asks it at logins, and bof.svc for posts and
-mails from the web. Set `CONFIG_GEOIP_SVC` in `pttbbs.conf` to use it.
+Where an address is: the name the site has for its network (故鄉, which lists of
+people show, or the country if it has none), and its country (which the last
+line of posts shows, `來自: 1.2.3.4 (臺灣)`). mbbsd asks it at logins, and bof.svc
+for posts and mails from the web. Set `CONFIG_GEOIP_SVC` in `pttbbs.conf` to
+use it.
 
 Without an answer in 0.2 seconds, people and posts just have their address.
 
