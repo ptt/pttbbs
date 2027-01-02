@@ -833,8 +833,8 @@ p_sysinfo(void)
 	outs("\n特別參數:");
 	if (IS_ENABLED(CONFIG_CRITICAL_MEMORY))
 	    outs(" CONFIG_CRITICAL_MEMORY");
-	if (IS_ENABLED(CONFIG_FROMD))
-	    outs(" CONFIG_FROMD");
+	if (IS_ENABLED(CONFIG_GEOIP_SVC))
+	    outs(" CONFIG_GEOIP_SVC");
     }
     pressanykey();
     return 0;

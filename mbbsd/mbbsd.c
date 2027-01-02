@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "geoip_svc.h"
 #include "daemons.h"
 #include "activity.h"
 #include <sys/wait.h>
@@ -1000,32 +1001,12 @@ setup_utmp(int mode)
 
     mbs_sanitize(currutmp->nickname, sizeof(currutmp->nickname));
 
-    if (IS_ENABLED(CONFIG_FROMD)) {
-	// resolve fromhost
-	int fd;
-	if ((fd = toconnect(FROMD_ADDR)) >= 0) {
-	    char *p, *ptr;
-	    char buf[STRLEN] = {0};
-
-	    write(fd, fromhost, strlen(fromhost));
-	    shutdown(fd, SHUT_WR);
-
-	    read(fd, buf, sizeof(buf) - 1); // keep trailing zero
-	    close(fd);
-
-	    // Check for newline separating source name and country
-	    p = strtok_r(buf, "\n", &ptr);
-
-	    // copy to currutmp
-	    if (p) {
-		STRLCPY(currutmp->from, p);
-
-		// Did fromd send country name separately?
-		p = strtok_r(NULL, "\n", &ptr);
-		if (p)
-		    STRLCPY(from_cc, p);
-	    }
-	}
+    char place[STRLEN], country[STRLEN];
+    if (geoip_svc_lookup(fromhost, place, sizeof(place), country,
+			 sizeof(country)) == 0) {
+	if (*place)
+	    UTF8_TO_MB(place, currutmp->from, sizeof(currutmp->from));
+	UTF8_TO_MB(country, from_cc, sizeof(from_cc));
     }
 
     /* Sync friend_online via friend.svc. */

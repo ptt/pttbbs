@@ -54,6 +54,5 @@
   - `barebone/`：Daemon 伺服程式骨架
   - `boardd/`：看板文章服務 (for Web)
   - `commentd/`：推文記錄服務 (experimental)
-  - `fromd/`：故鄉 (IP/Domain) 查詢服務
   - `logind/`：海量登入前導與連線分流服務
   - `mand/`：精華區文章服務 (for Web)

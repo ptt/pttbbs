@@ -1,2 +1,0 @@
-libmaxminddb-dev
-libgeoip-dev

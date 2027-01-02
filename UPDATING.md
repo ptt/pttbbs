@@ -16,6 +16,31 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(geoip)!: Replace fromd by geoip.svc
+
+**故鄉和國家改由 `geoip.svc` 查，`daemon/fromd` 拿掉了。設定沒改的話會沒有故鄉和國家，編譯時不會提醒**
+
+1. `pttbbs.conf`：拿掉 `FROMD`（`CONFIG_FROMD`、`FROMD_ADDR`），改成 `#define CONFIG_GEOIP_SVC 1`。
+2. 重新編譯安裝。libGeoIP、libmaxminddb 不再需要（`ENABLE_GEOIP_DB`、`ENABLE_MAXMIND_DB` 也沒有了）。
+3. 取得國家資料，再啟動：
+
+   ```bash
+   bin/geoip.ctl update      # 寫到 db/geoip.db/country.mmdb
+   bin/geoip.svc             # 之後 svc.ctl start-all 會啟動它
+   bin/geoip.ctl lookup 140.112.172.1
+   ```
+
+4. 更新 mbbsd 和 bof.svc；舊的 mbbsd 都離線後停掉 fromd。
+5. 開機 script 拿掉 `daemon/fromd/fromd`；crontab 的 `killall -HUP fromd` 改成每月一次
+   `bin/geoip.ctl update`（範本在 `sample/crontab`）。
+
+> - `etc/domain_name_query.cidr` 照用，改了幾秒內會自己重讀。
+> - 國名改用 Unicode CLDR 的台灣譯名，有些和以前不同（例如「澳大利亞」變成「澳洲」、「韓國」變成「南韓」）。
+> - 網頁發的文章和信也會記下國家，在 BBS 裡看得到，和 BBS 發的一樣。
+> - 國家資料預設來自 ip-location-db 的 `user-country`（公眾領域，不需標示來源）。主機不能連外網，或要改用別的資料，
+>   見 `service/geoip/README.md`。
+
+---
 ## feat(ticket): Tell of penalties from templates
 
 **罰單、停權、砍帳號的公告和信都改用範本，沒有內建的文字；沒裝範本就不會公告，也不會寄信**
@@ -1907,21 +1932,6 @@ Makefile 現在會多執行 `mbbsd/testsz`，並在其中確保 `userec_t` 等�
 ## r5734: `[cleanup]`
 
 `userec_t` 裡很多東西以後可能要挪作它用，跑一下 `upgrade/r5734` 可以把資料清空。早作早好。
-
-## r5663: `[fromd/where]`
-
-中文故鄉 (`pttbbs.conf:WHERE`) 改由 `FROMD` 來提供，移除原 cache + `mbbsd` 的機制。
-好處是:
-1. 減少 reload cache 所花時間
-2. 避免 duplicated code
-
-若想使用故鄉功能，請：
-1. 編輯 `pttbbs.conf`, 加上 `#define FROMD`
-2. `cd ~/pttbbs; make clean; make` (# `mbbsd` 跟 `common` 都要重編)
-3. 在開機的 script 加上 `~bbs/daemon/fromd/fromd`（若不想重開機，請順手執行一次上面的命令）
-4. `bbsctl restart` ，連線進去測試看看
-
-故鄉的定義檔一樣是 `etc/domain_name_query.cidr` ，格式也一樣。
 
 ## r5662: `[banip]`
 

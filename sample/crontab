@@ -103,5 +103,5 @@ MAILTO=""
 # 每週六 4:00 清理板主、小組長與群組長權限
 0	4	*	*	6	bin/check_moderators -w
 
-# 每日重 load 故鄉 (fromd)
-45	4	*	*	*	/usr/bin/killall -HUP fromd
+# 每月更新國家資料庫 (geoip.svc，改了會自己重讀；故鄉檔也是)
+45	4	3	*	*	bin/geoip.ctl update

@@ -6,13 +6,6 @@
 #include "pttstruct.h"
 
 ///////////////////////////////////////////////////////////////////////
-// From Host Nick Daemon (fromd)
-
-#ifndef FROMD_ADDR
-#define FROMD_ADDR      ":5130"
-#endif
-
-///////////////////////////////////////////////////////////////////////
 // Login Daemon (logind)
 
 // Program name of the client (User-Agent or SSH identification string), at

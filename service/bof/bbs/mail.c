@@ -7,6 +7,7 @@
 
 #include "shim_int.h"
 #include "activity.h"
+#include "geoip_svc.h"
 
 static int
 takes_mail_of(const bof_person_t *to, const char *sender)
@@ -35,12 +36,14 @@ mail_text(const bof_person_t *p, const char *from, const char *title,
           const char *body)
 {
     char head[WRAPMARGIN * 3 + 4], origin[WRAPMARGIN], notice[4096] = "";
+    char where[STRLEN * 2];
     char *text, *stored;
 
     if (bof_bbs_format_post_header(head, sizeof(head), p->name,
                                    p->display_name, NULL, title,
                                    time(NULL)) < 0 ||
-        bof_bbs_format_post_origin(origin, sizeof(origin), from) < 0)
+        bof_bbs_format_post_origin(origin, sizeof(origin),
+                                   geoip_svc_from(where, sizeof(where), from)) < 0)
         return NULL;
     if (p->bbs_numlogindays < NEW_ACCOUNT_LOGINDAYS) {
         FILE *fp = fopen(FN_MAIL_NEWUSER_NOTICE, "r");

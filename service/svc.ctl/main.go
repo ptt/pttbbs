@@ -48,6 +48,7 @@ func defaultServices() []service {
 		{name: "activity", enabled: siteconst.CONFIG_ACTIVITY_SVC},
 		{name: "content", enabled: siteconst.CONFIG_CONTENT_SVC},
 		{name: "uquery", enabled: siteconst.CONFIG_UQUERY_SVC},
+		{name: "geoip", enabled: siteconst.CONFIG_GEOIP_SVC},
 		{name: "notify", enabled: true},
 		{name: "nest", enabled: siteconst.CONFIG_NEST},
 		{name: "poll", enabled: true},

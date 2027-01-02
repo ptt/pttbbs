@@ -6,6 +6,7 @@
  */
 
 #include "shim_int.h"
+#include "geoip_svc.h"
 
 // A post to comment on, vote for or edit. Boards that hide who wrote what
 // are for mbbsd only.
@@ -111,7 +112,7 @@ shim_create_post(const char *user, const char *from, const char *board,
 {
     shim_ctx_t x;
     bof_post_t fh = { 0 }, listed = { 0 };
-    char dir[PATHLEN];
+    char dir[PATHLEN], where[STRLEN * 2];
     int err;
 
     file[0] = '\0';
@@ -125,7 +126,7 @@ shim_create_post(const char *user, const char *from, const char *board,
     setbfile(dir, x.board.name, FN_DIR);
     bof_create_post_t req = {
         .community = x.board.name, .bbs_dir = dir, .name = title,
-        .bbs_header = &fh, .body = body, .bbs_from = from,
+        .bbs_header = &fh, .body = body, .bbs_from = geoip_svc_from(where, sizeof(where), from),
         .bbs_nickname = x.person.display_name,
         .bbs_body_format = markdown ? BOF_BODY_FORMAT_MARKDOWN
                                     : BOF_BODY_FORMAT_BBS,
