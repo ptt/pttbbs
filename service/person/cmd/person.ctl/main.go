@@ -50,7 +50,10 @@ commands:
                        and prints its person ID
   enable-sysop [-r] <userid>
                        makes userid a site admin (-r: removes admin perms)
-  accept-user <userid> grants registration perms (ACCEPTED, POST, defaults)
+  accept-user [-phone 09xxxxxxxx] <userid>
+                       grants registration perms (ACCEPTED, POST, defaults);
+                       -phone: as verified by that phone, which no other
+                       account may verify then
   remove <userid> <reason>
                        marks an account removed (reversible via restore)
   restore <userid>     restores a previously removed account (moderator roles
@@ -206,8 +209,18 @@ func main() {
 			out = fmt.Appendf(nil, "%s is %s a site admin (on the next login)", rest[0], msg)
 		}
 	case "accept-user":
-		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+		phone, rest := "", args[1:]
+		if len(rest) > 1 && rest[0] == "-phone" {
+			phone, rest = rest[1], rest[2:]
+		}
+		if len(rest) != 1 || strings.HasPrefix(rest[0], "-") || len(args) == 4 && phone == "" {
 			usage()
+		}
+		args = append(args[:1:1], rest...)
+		if phone != "" {
+			if err = c.verifyPhone(args[1], phone, time.Now()); err != nil {
+				break
+			}
 		}
 		if err = c.changePerms(args[1], passwd.PermAcceptSet, passwd.PermNeedApproval, "person.ctl accept-user"); err == nil {
 			out = fmt.Appendf(nil, "%s is now accepted (on the next login)", args[1])
