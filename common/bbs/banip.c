@@ -299,7 +299,7 @@ free_banip_list(BanIpList *blist) {
 
 BanIpList*
 load_banip_list(const char *filename, FILE* err) {
-    // Loads banip.conf (shared by daemon/banipd).
+    // Loads banip.conf.
     IPv4List *list = NULL;
     FILE *fp;
     char *p;
