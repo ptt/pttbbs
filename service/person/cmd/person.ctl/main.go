@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"bof-site/fhdr"
+	"bof-site/term"
 	"pttbbs/person/passwd"
 	"pttbbs/person/regmaild"
 	"bof/lib/svcctl"
@@ -37,7 +38,7 @@ import (
 var defaultBBSHome = "/home/bbs"
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `usage: person.ctl [-bbshome dir] <command> [args]
+	fmt.Fprintf(os.Stderr, `usage: person.ctl [-bbshome dir] [-encoding auto|utf-8|big5] <command> [args]
 
 commands:
   `+svcctl.CommonUsage+`
@@ -99,6 +100,10 @@ commands:
   logout               ends the login of the JWT read from stdin
   logins <userid>      lists the logins of userid
   revoke <userid>      ends all the logins of userid
+
+person.svc keeps texts in UTF-8. Reasons typed and what is printed are
+converted from and to Big5 when the locale ($LC_ALL, $LC_CTYPE, $LANG) says
+Big5, or with -encoding big5. Files (create-user) are UTF-8.
 `)
 	os.Exit(2)
 }
@@ -106,14 +111,21 @@ commands:
 func main() {
 	siteapi.Legacy = fhdr.NewLegacy()
 	bbsHome := flag.String("bbshome", "", "BBSHOME (default: $BBSHOME, else as built)")
+	hook := term.OutputHook(false, "")
+	encoding := hook.RegisterFlag(flag.CommandLine)
 	flag.Usage = usage
 	flag.Parse()
+	tty, err := hook.Open(encoding)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "person.ctl: %v\n", err)
+		os.Exit(2)
+	}
 	if *bbsHome == "" {
 		if *bbsHome = os.Getenv("BBSHOME"); *bbsHome == "" {
 			*bbsHome = defaultBBSHome
 		}
 	}
-	args := flag.Args()
+	args := tty.Args(flag.Args())
 	if len(args) == 0 {
 		usage()
 	}
@@ -121,7 +133,6 @@ func main() {
 	pc := client.New(c.sock)
 	var out []byte
 	var id int64
-	var err error
 	if code, done := svcctl.Common(svcctl.Options{
 		Name:   "person.svc",
 		Socket: c.sock,
@@ -408,7 +419,7 @@ func main() {
 		os.Exit(1)
 	}
 	if len(out) > 0 {
-		os.Stdout.Write(out)
+		tty.Write(os.Stdout, string(out))
 		if out[len(out)-1] != '\n' {
 			fmt.Println()
 		}

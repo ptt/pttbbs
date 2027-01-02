@@ -900,6 +900,9 @@ import (
 	"os"
 	"sync"
 	"unsafe"
+
+	"bof-site/big5uao"
+	"bof-site/cbbs"
 )
 
 const (
@@ -952,14 +955,19 @@ func SanitizePreds(predsRaw []byte, numPreds int) ([]byte, int) {
 	return predsRaw[:outN*predSize], outN
 }
 
-// FormatPreds returns a human-readable representation of search predicates.
+// FormatPreds returns a human-readable representation of search predicates,
+// in UTF-8.
 func FormatPreds(predsRaw []byte, numPreds int) string {
 	if numPreds <= 0 || len(predsRaw) < numPreds*PredSize() {
 		return ""
 	}
 	var buf [256]C.char
 	C.c_format_preds(unsafe.Pointer(&predsRaw[0]), C.int(numPreds), &buf[0], C.int(len(buf)))
-	return C.GoString(&buf[0])
+	s := C.GoString(&buf[0])
+	if cbbs.MBIsBig5() {
+		return big5uao.Decode([]byte(s))
+	}
+	return s
 }
 
 func GetBoardSRExpire(bid int32) int64 {

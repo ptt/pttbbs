@@ -4,6 +4,8 @@
 package term
 
 import (
+	"unicode/utf8"
+
 	"bof-site/big5uao"
 	"bof/lib/svcctl"
 )
@@ -24,7 +26,13 @@ func OutputHook(keptBig5 bool, note string) *svcctl.OutputHook {
 			}
 			return &svcctl.Output{
 				Encode: big5uao.Encode,
-				Decode: big5uao.DecodeSGR66,
+				Decode: func(b []byte) string {
+					// A locale that says Big5 must not garble what is UTF-8.
+					if utf8.Valid(b) {
+						return string(b)
+					}
+					return big5uao.DecodeSGR66(b)
+				},
 			}, nil
 		},
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // Command is a site-specific subcommand added to a .ctl tool.
@@ -51,6 +52,48 @@ func (o *Output) Text(b []byte) string {
 // Write encodes s and writes it to w.
 func (o *Output) Write(w io.Writer, s string) (int, error) {
 	return w.Write(o.Bytes(s))
+}
+
+// Args decodes the arguments typed at the terminal.
+func (o *Output) Args(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = o.Text([]byte(a))
+	}
+	return out
+}
+
+// Writer is w for UTF-8 text, which it encodes for the terminal. A character
+// cut by the end of a Write waits for the rest of it.
+func (o *Output) Writer(w io.Writer) io.Writer {
+	if o == nil || o.Encode == nil {
+		return w
+	}
+	return &encodingWriter{o: o, w: w}
+}
+
+type encodingWriter struct {
+	o    *Output
+	w    io.Writer
+	rest []byte
+}
+
+func (e *encodingWriter) Write(p []byte) (int, error) {
+	b := append(e.rest, p...)
+	n := len(b)
+	for i := n - 1; i >= 0 && i >= n-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				n = i
+			}
+			break
+		}
+	}
+	e.rest = append([]byte(nil), b[n:]...)
+	if _, err := e.w.Write(e.o.Bytes(string(b[:n]))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // OutputHook adds terminal encoding (-encoding) to a .ctl tool.

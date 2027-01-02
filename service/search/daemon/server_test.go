@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"bof-site/big5uao"
 	"bof-site/cbbs"
 )
 
@@ -740,6 +741,10 @@ func TestFileheaderModeHelpers(t *testing.T) {
 }
 
 func TestFormatPreds(t *testing.T) {
+	exclude := "廢文" // as mbbsd sends it
+	if cbbs.MBIsBig5() {
+		exclude = string(big5uao.Encode(exclude))
+	}
 	cases := []struct {
 		preds [][]byte
 		want  string
@@ -749,7 +754,7 @@ func TestFormatPreds(t *testing.T) {
 		{[][]byte{MakePredBytes(RS_NEWPOST, "", 0, 0)}, "newpost"},
 		{[][]byte{MakePredBytes(RS_MARK, "", 0, 0)}, "mark"},
 		{[][]byte{MakePredBytes(RS_SOLVED, "", 0, 0)}, "solved"},
-		{[][]byte{MakePredBytes(RS_KEYWORD_EXCLUDE, "廢文", 0, 0)}, "!kw=廢文"},
+		{[][]byte{MakePredBytes(RS_KEYWORD_EXCLUDE, exclude, 0, 0)}, "!kw=廢文"},
 		{[][]byte{MakePredBytes(RS_MONEY, "", 0, 100)}, "money=100"},
 		{
 			[][]byte{

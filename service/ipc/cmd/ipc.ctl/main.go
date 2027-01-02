@@ -14,10 +14,15 @@ import (
 	"strings"
 	"time"
 
+	"bof-site/big5uao"
 	"bof-site/cbbs"
+	"bof-site/term"
 	"pttbbs/ipc/daemon"
 	"bof/lib/svcctl"
 )
+
+// tty converts the texts typed and printed.
+var tty *svcctl.Output
 
 func main() { svcctl.Exit(run()) }
 
@@ -29,9 +34,16 @@ func run() int {
 
 	defaultSocket := filepath.Join(bbsHome, "run", "ipc.svc.sock")
 	sockPath := flag.String("socket", defaultSocket, "Path to ipc.svc UNIX domain socket")
+	hook := term.OutputHook(cbbs.MBIsBig5(), "")
+	encoding := hook.RegisterFlag(flag.CommandLine)
 	flag.Parse()
+	var err error
+	if tty, err = hook.Open(encoding); err != nil {
+		fmt.Fprintf(os.Stderr, "ipc.ctl: %v\n", err)
+		return 2
+	}
 
-	args := flag.Args()
+	args := tty.Args(flag.Args())
 	if len(args) == 0 {
 		printUsage()
 		return 1
@@ -40,7 +52,6 @@ func run() int {
 	if code, done := svcctl.Common(svcctl.Options{Name: "ipc.svc", Socket: *sockPath, Ping: ping}, args); done {
 		return code
 	}
-	var err error
 	cmd := args[0]
 	switch cmd {
 	case "chatmsg":
@@ -164,6 +175,21 @@ func ping(sockPath string) error {
 	return nil
 }
 
+// toMB is s as mbbsd takes the texts of ipc.svc: in its own encoding (MB).
+func toMB(s string) []byte {
+	if cbbs.MBIsBig5() {
+		return big5uao.Encode(s)
+	}
+	return []byte(s)
+}
+
+func fromMB(s string) string {
+	if cbbs.MBIsBig5() {
+		return big5uao.Decode([]byte(s))
+	}
+	return s
+}
+
 func doChatMsg(sockPath string, toUser, msg string) error {
 	conn, err := connect(sockPath)
 	if err != nil {
@@ -200,7 +226,7 @@ func doChatMsg(sockPath string, toUser, msg string) error {
 	}
 	copy(chatmsg.FromUserID[:], "SYSOP_CTL")
 	copy(chatmsg.ToUserID[:], toUser)
-	copy(chatmsg.Text[:], msg)
+	copy(chatmsg.Text[:len(chatmsg.Text)-1], toMB(msg))
 
 	chatMsgEncoded := chatmsg.Encode()
 	chatMsgPkt := append((&daemon.Header{
@@ -351,7 +377,7 @@ func doLivePub(sockPath string, bid uint32, aid uint64, comment string) error {
 		Timestamp: uint32(time.Now().Unix()),
 		Aid:       aid & daemon.AiduRawMask,
 	}
-	copy(ps.Text[:], comment)
+	copy(ps.Text[:len(ps.Text)-1], toMB(comment))
 
 	psEncoded := ps.Encode()
 	pkt := append((&daemon.Header{
@@ -374,7 +400,7 @@ func doLivePub(sockPath string, bid uint32, aid uint64, comment string) error {
 	_, _ = io.ReadFull(conn, payload)
 	ack, _ := daemon.DecodeAckPayload(payload)
 	if ack.Code == 0 {
-		fmt.Printf("Success: Live comment published to bid=%d aid=0x%016x: \"%s\"\n", bid, aid, comment)
+		tty.Write(os.Stdout, fmt.Sprintf("Success: Live comment published to bid=%d aid=0x%016x: \"%s\"\n", bid, aid, comment))
 	} else {
 		fmt.Printf("Failed: Code=%d, Message=%s\n", ack.Code, ack.MessageString())
 	}
@@ -446,7 +472,7 @@ func doLiveSub(sockPath string, bid uint32, aid uint64) error {
 		if hdr.Type == daemon.IPCTypeLiveComment {
 			comment, err := daemon.DecodePubSubPayload(payload)
 			if err == nil {
-				fmt.Printf("[%s] (bid=%d aid=0x%016x) %s\n", time.Now().Format("15:04:05"), comment.Bid, comment.Aid, comment.TextString())
+				tty.Write(os.Stdout, fmt.Sprintf("[%s] (bid=%d aid=0x%016x) %s\n", time.Now().Format("15:04:05"), comment.Bid, comment.Aid, fromMB(comment.TextString())))
 			}
 		}
 	}

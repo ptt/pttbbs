@@ -16,9 +16,13 @@ import (
 	"time"
 
 	"bof-site/cbbs"
+	"bof-site/term"
 	"pttbbs/search/daemon"
 	"bof/lib/svcctl"
 )
+
+// tty converts the texts printed (the keywords of searches).
+var tty *svcctl.Output
 
 func sendControlRequest(socketPath string, req daemon.ControlRequest, timeout time.Duration) (*daemon.ControlResponse, error) {
 	conn, err := net.Dial("unix", socketPath)
@@ -417,7 +421,7 @@ func handleEntries(socketPath string, args []string) int {
 		return 0
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	w := tabwriter.NewWriter(tty.Writer(os.Stdout), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "BOARD\tBID\tMATCHES\tSCANNED\tAGE\tPREDICATES")
 	for _, item := range items {
 		ageStr := formatTimeAgo(item.CreatedAt)
@@ -592,7 +596,14 @@ func run() int {
 	defaultSocket := filepath.Join(bbsHome, "run", "search.svc.sock")
 
 	socketPath := flag.String("socket", defaultSocket, "Path to UNIX domain socket")
+	hook := term.OutputHook(false, "")
+	encoding := hook.RegisterFlag(flag.CommandLine)
 	flag.Parse()
+	var err error
+	if tty, err = hook.Open(encoding); err != nil {
+		fmt.Fprintf(os.Stderr, "search.ctl: %v\n", err)
+		return 2
+	}
 
 	args := flag.Args()
 	if len(args) == 0 {

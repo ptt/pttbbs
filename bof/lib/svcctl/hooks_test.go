@@ -6,6 +6,7 @@ package svcctl
 import (
 	"bytes"
 	"flag"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,36 @@ func TestOutputHook(t *testing.T) {
 	}
 	if got := string(out.Bytes("hi")); got != "[big5]hi" {
 		t.Fatalf("got %q, want [big5]hi", got)
+	}
+}
+
+// A character cut between two writes must not be encoded in halves.
+func TestOutputWriter(t *testing.T) {
+	o := &Output{
+		Encode: func(s string) []byte { return []byte(strings.ReplaceAll(s, "廣", "[G]")) },
+		Decode: func(b []byte) string { return strings.ReplaceAll(string(b), "[G]", "廣") },
+	}
+	text := "a廣b\n廣"
+	for size := 1; size <= len(text); size++ {
+		var out bytes.Buffer
+		w := o.Writer(&out)
+		for b := []byte(text); len(b) > 0; {
+			n, err := w.Write(b[:min(size, len(b))])
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = b[n:]
+		}
+		if got := out.String(); got != "a[G]b\n[G]" {
+			t.Errorf("writes of %d: %q", size, got)
+		}
+	}
+	if got := o.Args([]string{"x", "[G]"}); got[0] != "x" || got[1] != "廣" {
+		t.Errorf("Args: %q", got)
+	}
+	var none *Output
+	var out bytes.Buffer
+	if none.Writer(&out) != &out || none.Args([]string{"廣"})[0] != "廣" {
+		t.Error("without an encoding: changed")
 	}
 }

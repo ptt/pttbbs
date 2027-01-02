@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"bof-site/big5uao"
+	"bof-site/term"
 	"bof/lib/svcctl"
 	personclient "bof/service/person/client"
 	"bof/service/stash/client"
@@ -23,6 +24,7 @@ var defaultBBSHome = "/home/bbs"
 
 func main() {
 	ctl.Main(defaultBBSHome, ctl.Hooks{
+		Output: term.OutputHook(false, ""),
 		Commands: []svcctl.Command{{
 			Name: "import-home",
 			Run: func(ctx svcctl.CommandContext, args []string) int {

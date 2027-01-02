@@ -18,6 +18,7 @@ import (
 
 // Hooks add site-specific commands to stash.ctl.
 type Hooks struct {
+	Output   *svcctl.OutputHook
 	Commands []svcctl.Command
 }
 
@@ -30,7 +31,12 @@ func Main(defaultHome string, h Hooks) {
 	}
 	bbsHome := flag.String("bbshome", os.Getenv("BBSHOME"), "BBSHOME")
 	sock := flag.String("sock", "", "socket path")
+	encoding := h.Output.RegisterFlag(flag.CommandLine)
 	flag.Parse()
+	tty, err := h.Output.Open(encoding)
+	if err != nil {
+		Fatalf("%v", err)
+	}
 	if *bbsHome == "" {
 		*bbsHome = defaultHome
 	}
@@ -64,7 +70,7 @@ func Main(defaultHome string, h Hooks) {
 		if !found {
 			os.Exit(1)
 		}
-		fmt.Println(string(item.Value))
+		tty.Write(os.Stdout, string(item.Value)+"\n")
 	case "put":
 		if len(args) < 4 || len(args) > 5 {
 			Fatalf("usage: stash.ctl put <root> <name> <value> [ttl_sec]")
@@ -77,7 +83,7 @@ func Main(defaultHome string, h Hooks) {
 				Fatalf("bad ttl: %v", err)
 			}
 		}
-		item, err := c.Put(args[1], args[2], []byte(args[3]), ttl, nil)
+		item, err := c.Put(args[1], args[2], []byte(tty.Text([]byte(args[3]))), ttl, nil)
 		if err != nil {
 			Fatalf("%v", err)
 		}
@@ -154,7 +160,7 @@ func Main(defaultHome string, h Hooks) {
 		fmt.Printf("removed=%d\n", n)
 	default:
 		if cmd, ok := svcctl.FindCommand(h.Commands, args[0]); ok {
-			os.Exit(cmd.Run(svcctl.CommandContext{BBSHome: *bbsHome, Socket: *sock, Out: &svcctl.Output{}}, args[1:]))
+			os.Exit(cmd.Run(svcctl.CommandContext{BBSHome: *bbsHome, Socket: *sock, Out: tty}, args[1:]))
 		}
 		Fatalf("unknown command: %s", args[0])
 	}
