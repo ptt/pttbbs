@@ -134,13 +134,13 @@ func TestStorageEngineAllFeatures(t *testing.T) {
 		t.Fatalf("GetVotes failed: len=%d, err=%v", len(vRecs), err)
 	}
 
-	// 4. Test RemoveUserComments (mark all comments from spammer123 within 7 days as removed)
-	purged, err := engine.RemoveUserComments("spammer123", 0, 7*24*time.Hour)
+	// 4. Test RemoveComments (the comments of spammer123)
+	purged, err := engine.RemoveComments(created.ID, []uint32{1, 3}, "mod", 0, "spam")
 	if err != nil {
-		t.Fatalf("RemoveUserComments failed: %v", err)
+		t.Fatalf("RemoveComments failed: %v", err)
 	}
-	if purged != 2 {
-		t.Fatalf("Expected 2 comments purged, got %d", purged)
+	if len(purged) != 2 {
+		t.Fatalf("Expected 2 comments purged, got %v", purged)
 	}
 
 	// Verify comments after purge: floor 1 and 3 should be marked deleted
@@ -2200,6 +2200,40 @@ func TestServerSetPostContent(t *testing.T) {
 		t.Errorf("board file not rendered again: %q", rendered)
 	}
 	s.fails("bbs_invalid_encoding", "BBS_SET_POST_BODY", "post_id", p.ID, "body", "\xa4\x40")
+}
+
+// What nest.ctl remove-comments does: of a name registered again, only the
+// comments of the account now are found; they go with the history kept.
+func TestServerRemoveFoundComments(t *testing.T) {
+	s := start(t, storage.Config{Codec: fhdr.Codec{}}, daemon.ServerConfig{Users: testUsers{"reborn": {9, 1600000000}}})
+	p, err := s.st.CreatePost(&model.Post{Community: "Test", PostFile: "M.1700000000.A.001", Title: "t", CreatorName: "op", Content: "body\n", CreatedAt: 1700000000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []model.PersonID{model.PersonOf(5), model.PersonOf(9)} {
+		if _, err := s.st.AddComment(&model.Comment{PostID: p.ID, CreatorName: "reborn", CreatorID: id, CreatedAt: int64(1700001000 + i*100000), Content: "spam"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(kv ...any) (floors []uint32) {
+		for _, c := range list[protocol.Comment](s, "comment_id", "BBS_SEARCH_COMMENTS", append([]any{"creator_name", "reborn", "sort", "Old"}, kv...)...) {
+			floors = append(floors, c.Floor)
+		}
+		return floors
+	}
+	if got := find(); !slices.Equal(got, []uint32{1, 2}) {
+		t.Fatalf("by name: %v", got)
+	}
+	if got := find("bbs_current_creator", true); !slices.Equal(got, []uint32{2}) {
+		t.Fatalf("of the account now: %v", got)
+	}
+	s.replies("removed=1", "BBS_REMOVE_COMMENTS", "post_id", p.ID, "bbs_floor", []string{"2"}, "person_name", "sysop", "reason", "ad")
+	if got := find(); !slices.Equal(got, []uint32{1}) {
+		t.Fatalf("after: %v", got)
+	}
+	if got := find("bbs_show_removed", true); !slices.Equal(got, []uint32{1, 2}) {
+		t.Fatalf("with those removed: %v", got)
+	}
 }
 
 func TestServerSearchPostsAndSQL(t *testing.T) {

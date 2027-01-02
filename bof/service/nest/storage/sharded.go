@@ -436,18 +436,6 @@ func (s *ShardedEngine) GetCommentsByCommunityFileFiltered(community, postFile s
 	return s.GetEngineByCommunity(community).GetCommentsByCommunityFileFiltered(community, postFile, startFloor, limit, creatorName, creatorID)
 }
 
-func (s *ShardedEngine) RemoveUserComments(author string, creatorID model.PersonID, maxAge time.Duration) (int, error) {
-	total := 0
-	for _, e := range s.engines {
-		n, err := e.RemoveUserComments(author, creatorID, maxAge)
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
 func (s *ShardedEngine) RemoveUserPosts(author string, creatorID model.PersonID, maxAge time.Duration) (int, error) {
 	total := 0
 	for _, e := range s.engines {

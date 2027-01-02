@@ -361,6 +361,22 @@ nest.ctl search-comments -community Test -since 2026-11-01 -history -removed spa
 - Sites upgraded from an older nest.svc can backfill the `t:` index online
   with `nest.ctl reindex-comments [-since T | -days N]`.
 
+`remove-comments` takes down what such a search finds, of one person (or, as
+`-`, of anyone, with `-q` or `-re`), in the last 7 days unless told otherwise.
+Look with `-n` first:
+
+```
+nest.ctl remove-comments -n -q "buy now" SomeOne
+nest.ctl remove-comments -q "buy now" -reason "ads" SomeOne
+nest.ctl remove-comments -community Test -since today -re 'https?://spam\.' -
+```
+
+- It is as a moderator removing them (`BBS_REMOVE_COMMENTS`): the history
+  keeps the text, the posts are rendered again, and `recover-comment` brings
+  one back.
+- Of a name registered again, only the comments of the account now.
+- Comments merged into one (the same person, one after another) go together.
+
 `sql` runs one read-only `SELECT` (or `WITH`, `EXPLAIN`) on
 `meta.sqlite3` of every engine, with `communities.db` attached as `c`,
 for what `search-posts` does not cover:
@@ -812,7 +828,7 @@ and a comment view those of `protocol.CommentView`, beginning with
 | `BBS_GET_DELETED_POSTS` | `community_name`, `limit`, `offset` | `total`, post records with `deleted_at`, `bbs_deleted_by` |
 | `BBS_ARCHIVE_DELETED_POSTS` | `days` | `count` |
 | `BBS_PURGE_DELETED_POSTS` | `days` | `count` |
-| `BBS_REMOVE_PERSON_POSTS`, `BBS_REMOVE_PERSON_COMMENTS` | `creator_name`, `days` (7) | `count` |
+| `BBS_REMOVE_PERSON_POSTS` | `creator_name`, `days` (7) | `count` |
 | `BBS_FETCH_POST` | post, `path` (where to write the body), `source_path` (what to make it from if unknown) | `updated_at`, `name`, `bbs_body_format` |
 | `BBS_RENDER_POST` | post, `path`, `legacy` | `bbs_bytes`, or without `path` `content` |
 | `BBS_RENDER_MARKDOWN` | `body`, `width` | `content` |

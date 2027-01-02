@@ -395,23 +395,25 @@ func (q *request) maxAge() time.Duration {
 
 func (s *Server) removePersonTarget(q *request) (string, model.PersonID) {
 	name, id := q.person("creator_name", "creator_id")
-	if id == 0 && s.users != nil && name != "" {
-		if uid, _, ok := s.users.LookupUserid(name); ok && uid != 0 {
-			id = model.PersonOf(uid)
-		}
+	if id == 0 {
+		id = s.currentPerson(name)
 	}
 	return name, id
+}
+
+// currentPerson is the person who has the name now, 0 if none.
+func (s *Server) currentPerson(name string) model.PersonID {
+	if s.users != nil && name != "" {
+		if uid, _, ok := s.users.LookupUserid(name); ok && uid != 0 {
+			return model.PersonOf(uid)
+		}
+	}
+	return 0
 }
 
 func (s *Server) removePersonPosts(q *request) (svcmsg.Msg, error) {
 	name, id := s.removePersonTarget(q)
 	n, err := s.storage.RemoveUserPosts(name, id, q.maxAge())
-	return fields(err, "count", n)
-}
-
-func (s *Server) removePersonComments(q *request) (svcmsg.Msg, error) {
-	name, id := s.removePersonTarget(q)
-	n, err := s.storage.RemoveUserComments(name, id, q.maxAge())
 	return fields(err, "count", n)
 }
 

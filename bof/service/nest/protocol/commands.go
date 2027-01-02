@@ -26,7 +26,6 @@ const (
 	CmdBBSGetArchivedYears      = "BBS_GET_ARCHIVED_YEARS"
 	CmdBBSPurgeDeletedPosts     = "BBS_PURGE_DELETED_POSTS"
 	CmdBBSRemovePersonPosts     = "BBS_REMOVE_PERSON_POSTS"
-	CmdBBSRemovePersonComments  = "BBS_REMOVE_PERSON_COMMENTS"
 	CmdBBSFetchPost             = "BBS_FETCH_POST"
 	CmdBBSRenderPost            = "BBS_RENDER_POST"
 	CmdBBSRenderMarkdown        = "BBS_RENDER_MARKDOWN"

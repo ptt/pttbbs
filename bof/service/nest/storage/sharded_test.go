@@ -163,7 +163,7 @@ func TestShardedEngineRoutingAndID(t *testing.T) {
 		t.Errorf("VoteRecord mismatch: %+v", votes[0])
 	}
 
-	// 6. Verify cross-shard RemoveUserPosts and RemoveUserComments
+	// 6. Verify cross-shard RemoveUserPosts
 	removedPosts, err := sharded.RemoveUserPosts("user1", 0, 24*time.Hour)
 	if err != nil {
 		t.Fatalf("RemoveUserPosts failed: %v", err)

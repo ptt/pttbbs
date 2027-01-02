@@ -585,19 +585,18 @@ func run() int {
 		}
 		fmt.Printf("OK %d\n", m.Int("updated_at"))
 
-	case "remove-comments", "remove-posts":
+	case "remove-comments":
+		return removeComments(args[1:])
+
+	case "remove-posts":
 		if len(args) < 2 {
-			return fail("Usage: nest.ctl %s <author> [within_days=7]", cmd)
+			return fail("Usage: nest.ctl remove-posts <author> [within_days=7]")
 		}
 		days := 7
 		if len(args) >= 3 {
 			days, _ = strconv.Atoi(args[2])
 		}
-		rm := protocol.CmdBBSRemovePersonPosts
-		if cmd == "remove-comments" {
-			rm = protocol.CmdBBSRemovePersonComments
-		}
-		m, err := ask(rm, "creator_name", args[1], "days", days)
+		m, err := ask(protocol.CmdBBSRemovePersonPosts, "creator_name", args[1], "days", days)
 		if err != nil {
 			return refused(cmd, err)
 		}
@@ -1598,7 +1597,7 @@ Usage:
   nest.ctl add <community> <author> <title> <content> [-markdown]
   nest.ctl add-file <community> <post_file> <author> <title> [person_id]
   nest.ctl remove-posts <author> [within_days=7]
-  nest.ctl remove-comments <author> [within_days=7]
+  nest.ctl remove-comments [-n] [-community B] [-since T] [-until T] [-q KEYWORD] [-re RE] [-mod M] [-reason R] <author>|- [within_days=7]   (-n: only list them)
   nest.ctl archive-posts -keep <posts> [-dry-run] <community>...|--all   (for cron: keep the newest posts in the list of a board, archive the rest)
   nest.ctl archive-deleted -days <more_than_days> (for cron: archive posts out of recycle bin, keep data)
   nest.ctl purge-deleted -days <more_than_days>   (permanently delete posts taken down more than days ago)

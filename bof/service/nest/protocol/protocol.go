@@ -209,6 +209,8 @@ type SearchComments struct {
 	ShowRemoved   bool   `json:"bbs_show_removed"`
 	History       bool   `json:"bbs_history"`
 	Regexp        string `json:"bbs_regexp"`
+	// Not those of who had the name of creator_name before its account now.
+	CurrentCreator bool `json:"bbs_current_creator"`
 }
 
 // Repair is the fields of REPAIR: the fixes run in this order on each text

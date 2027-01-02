@@ -451,7 +451,7 @@ func TestCreatorZeroAndReusedName(t *testing.T) {
 		t.Fatalf("GetPosts(gone) = %+v, %v", gonePosts, err)
 	}
 
-	// RemoveUserPosts / RemoveUserComments with rebornID must not touch old ID 0 records.
+	// RemoveUserPosts / SearchComments with rebornID must not touch old ID 0 records.
 	if n, err := e.RemoveUserPosts("reborn", rebornID, time.Hour); err != nil || n != 1 {
 		t.Fatalf("RemoveUserPosts(rebornID) = %d, %v; want 1", n, err)
 	}
@@ -461,11 +461,8 @@ func TestCreatorZeroAndReusedName(t *testing.T) {
 	if got, _ := e.GetPostMeta(pNew.ID); !got.Removed {
 		t.Fatal("RemoveUserPosts did not remove new rebornID post")
 	}
-	if n, err := e.RemoveUserComments("reborn", rebornID, 24*time.Hour*365*60); err != nil || n != 1 {
-		t.Fatalf("RemoveUserComments(rebornID) = %d, %v; want 1", n, err)
-	}
-	cs, _ := e.GetComments(pNew.ID, 1, 10)
-	if len(cs) != 2 || cs[0].Removed || !cs[1].Removed {
-		t.Fatalf("comments after RemoveUserComments = %+v; want old kept, new removed", cs)
+	hits, err := e.SearchComments(storage.CommentSearch{CreatorName: "reborn", CreatorID: rebornID})
+	if err != nil || len(hits) != 1 || hits[0].Comment.Content != "new-c" {
+		t.Fatalf("SearchComments(rebornID) = %+v, %v; want only new-c", hits, err)
 	}
 }

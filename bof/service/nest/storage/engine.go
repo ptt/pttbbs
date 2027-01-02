@@ -1769,68 +1769,6 @@ func (e *Engine) GetCommentsByCommunityFileFiltered(community, postFile string, 
 	return e.GetCommentsFiltered(p.ID, startFloor, limit, creatorName, creatorID)
 }
 
-// RemoveUserComments marks all comments from an author created within maxAge
-// as removed (anti-spam); when creatorID != 0, only comments with that ID.
-func (e *Engine) RemoveUserComments(author string, creatorID model.PersonID, maxAge time.Duration) (removed int, err error) {
-	defer e.forgetCommentLines()
-	minTimestamp := time.Now().Add(-maxAge).Unix()
-	prefix := model.EncodeAuthorCommentPrefix(author)
-
-	iter, err := e.commentsDB.NewIter(nil)
-	if err != nil {
-		return 0, err
-	}
-	defer iter.Close()
-
-	var toPurgeKeys [][]byte
-	var toPurgePostComments []struct {
-		PostID   uint64
-		Sequence uint32
-	}
-
-	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
-		uAuthor, ctime, pID, seq, err := model.DecodeAuthorCommentKey(iter.Key())
-		if err == nil && uAuthor == author {
-			if ctime >= minTimestamp {
-				toPurgeKeys = append(toPurgeKeys, append([]byte(nil), iter.Key()...))
-				toPurgePostComments = append(toPurgePostComments, struct {
-					PostID   uint64
-					Sequence uint32
-				}{pID, seq})
-			}
-		}
-	}
-
-	// Delete and mark comments as deleted
-	batch := e.commentsDB.NewBatch()
-	defer batch.Close()
-
-	for i, k := range toPurgeKeys {
-		cKey := model.EncodeCommentKey(toPurgePostComments[i].PostID, toPurgePostComments[i].Sequence)
-		val, closer, err := e.commentsDB.Get(cKey)
-		if err == nil {
-			c, decErr := model.DecodeRFC822Comment(toPurgePostComments[i].PostID, toPurgePostComments[i].Sequence, val)
-			closer.Close()
-			if decErr == nil {
-				if creatorID != 0 && c.CreatorID != creatorID {
-					continue
-				}
-				c.Removed = true
-				batch.Set(cKey, model.EncodeRFC822Comment(c), nil)
-			}
-		} else if creatorID != 0 {
-			continue
-		}
-		batch.Delete(k, nil)
-		removed++
-	}
-
-	if err := batch.Commit(pebble.NoSync); err != nil {
-		return 0, err
-	}
-	return removed, nil
-}
-
 // RemoveUserPosts takes down all live posts created by an author within maxAge
 // as removed by the system (anti-spam); when creatorID != 0, only that ID.
 func (e *Engine) RemoveUserPosts(author string, creatorID model.PersonID, maxAge time.Duration) (removed int, err error) {

@@ -10,6 +10,7 @@ import (
 
 	"bof/lib/svcmsg"
 	"bof/lib/wire"
+	"bof/service/nest/model"
 	"bof/service/nest/protocol"
 	"bof/service/nest/storage"
 )
@@ -89,9 +90,14 @@ func (s *Server) searchComments(q *request) (m svcmsg.Msg, _ error) {
 	if err != nil {
 		return nil, err
 	}
+	var creator model.PersonID
+	if r.CurrentCreator {
+		creator = s.currentPerson(r.CreatorName)
+	}
 	hits, err := s.storage.SearchComments(storage.CommentSearch{
 		CommunityIDs: ids,
 		CreatorName:  r.CreatorName,
+		CreatorID:    creator,
 		Since:        r.Since,
 		Until:        r.Until,
 		ShowRemoved:  r.ShowRemoved,
