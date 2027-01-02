@@ -47,7 +47,7 @@ CPROG_WITHOUT_UTIL_BUILD := $(foreach p,$(CPROG_WITHOUT_UTIL),$(if $(wildcard $(
 SCRIPT_PROGS_BUILD       := $(foreach s,$(SCRIPT_PROGS),$(if $(wildcard $(s)),$(s)))
 
 # The programs in Go, each in a directory of its name (one module: go.mod).
-GO_PROGS := rotatelog viewdir
+GO_PROGS := rotatelog spam_admin viewdir
 GO_BUILT := $(addprefix $(OBJDIR)/go/,$(GO_PROGS))
 
 ABS_SRCROOT := $(shell cd $(SRCROOT) && pwd)

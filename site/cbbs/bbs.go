@@ -16,6 +16,7 @@ package cbbs
 #include "bof_charset.h"
 #include "common.h"
 #include "ipc.h"
+#include "notice.h"
 
 // The nickname of the account of person id, as stored; -1 if none.
 static int person_nickname(uint32_t id, char *nick, int nicksz) {
@@ -978,4 +979,34 @@ func DeliverMailboxUTF8(userid, owner, title, content string) error {
 		return fmt.Errorf("mailbox.svc: %v", err)
 	}
 	return nil
+}
+
+// Ticket is what the notice of a ticket or a suspension tells.
+type Ticket struct {
+	UserID, Reason, Result string
+	Time                   time.Time
+}
+
+// TicketNotice makes the notice of t from the template in path, a post or a
+// mail (see include/notice.h): its title and owner, and all of its text.
+func TicketNotice(path string, mail bool, t Ticket) (title, owner, text string, err error) {
+	var free []unsafe.Pointer
+	str := func(s string) *C.char {
+		p := C.CString(s)
+		free = append(free, unsafe.Pointer(p))
+		return p
+	}
+	defer func() {
+		for _, p := range free {
+			C.free(p)
+		}
+	}()
+	var n C.notice_t
+	var why [1024]C.char
+	ct := C.ticket_t{userid: str(t.UserID), reason: str(t.Reason), result: str(t.Result), time: C.time_t(t.Time.Unix())}
+	if C.notice_from_file(&n, str(path), C.bool(mail), &ct, &why[0], C.size_t(len(why))) != 0 {
+		return "", "", "", errors.New(C.GoString(&why[0]))
+	}
+	defer C.notice_free(&n)
+	return C.GoString(&n.title[0]), C.GoString(&n.owner[0]), C.GoString(n.text), nil
 }
