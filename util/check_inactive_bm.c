@@ -262,7 +262,7 @@ int main(void)
 		    ANSI_COLOR(32) "版主自動免職通知" ANSI_RESET " %s 版主 %s",
 		    lostbms[i].title, lostbms[i].bmname);
 
-	bof_actor_t sys = { .name = OWNER_POLICE };
+	bof_actor_t sys = { .name = OWNER_NOTICE };
 	bof_create_private_message_t req = {
 	    .recipient = lostbms[i].bmname, .bbs_title = title,
 	    .bbs_owner = sys.name, .bbs_creator = "",
