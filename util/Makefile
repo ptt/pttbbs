@@ -46,6 +46,16 @@ CPROG_WITH_UTIL_BUILD    := $(foreach p,$(CPROG_WITH_UTIL),$(if $(wildcard $(p).
 CPROG_WITHOUT_UTIL_BUILD := $(foreach p,$(CPROG_WITHOUT_UTIL),$(if $(wildcard $(p).c),$(p)))
 SCRIPT_PROGS_BUILD       := $(foreach s,$(SCRIPT_PROGS),$(if $(wildcard $(s)),$(s)))
 
+# The programs in Go, each in a directory of its name (one module: go.mod).
+GO_PROGS := rotatelog viewdir
+GO_BUILT := $(addprefix $(OBJDIR)/go/,$(GO_PROGS))
+
+ABS_SRCROOT := $(shell cd $(SRCROOT) && pwd)
+GO_ENV = CC="$(CC)" CGO_LDFLAGS_ALLOW="-Wl,--gc-sections" CGO_CFLAGS="$(CGO_OS_CFLAGS) -I$(ABS_SRCROOT)/include -I$(ABS_SRCROOT)/bof/include -I$(ABS_SRCROOT)/site/include -DBBSHOME=\"$(BBSHOME)\" -DPTT_CGO_DEPS=$(CGO_DEPS_HASH)" CGO_LDFLAGS="-Wl,--gc-sections -L$(ABS_SRCROOT)/common/bbs -lcmbbs -L$(ABS_SRCROOT)/common/sys -lcmsys -L$(ABS_SRCROOT)/common/osdep -losdep"
+# With CONFIG_NEST the .DIR of boards is the cache of nest.svc: viewdir sets
+# modes through nest.svc (see nestBuild).
+GO_LDFLAGS_viewdir := $(if $(call DEF_CHECK,CONFIG_NEST),-X main.nestBuild=YES)
+
 COMPILED_PROGS := $(CPROG_WITH_UTIL_BUILD) $(CPROG_WITHOUT_UTIL_BUILD) shmctl
 
 PROGS := $(COMPILED_PROGS) $(SCRIPT_PROGS_BUILD)
@@ -65,9 +75,16 @@ LIB_DEPS := $(SRCROOT)/bof/libbof.a $(SRCROOT)/site/adapter/libbof_files.a \
 
 $(COMPILED_PROGS): $(LIB_DEPS)
 
-.PHONY: all clean install bbsctl installbbsctl
+.PHONY: all clean install test bbsctl installbbsctl $(GO_BUILT)
 
-all: $(BBSBASE) $(PROGS)
+all: $(BBSBASE) $(PROGS) $(GO_BUILT)
+
+# go tells by itself what is out of date.
+$(GO_BUILT): $(OBJDIR)/go/%: $(LIB_DEPS)
+	$(GO_ENV) go build -ldflags "$(GO_LDFLAGS_$*)" -o $@ ./$*
+
+test:
+	$(GO_ENV) go test ./...
 
 $(CPROG_WITH_UTIL_BUILD) shmctl bbsmail: %: $(OBJDIR)/%.o $(UTIL_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(UTIL_OBJS) $(LDLIBS)
@@ -79,9 +96,9 @@ $(OBJDIR)/util_var.o: $(SRCROOT)/mbbsd/var.c $(BBSBASE)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -D_BBS_UTIL_C_ -c -o $@ $<
 
-install: $(PROGS)
+install: $(PROGS) $(GO_BUILT)
 	install -d $(BBSHOME)/bin/
-	install -c -m 755 $(PROGS) $(BBSHOME)/bin/
+	install -c -m 755 $(PROGS) $(GO_BUILT) $(BBSHOME)/bin/
 	chmod 4755 $(BBSHOME)/bin/post
 
 clean:

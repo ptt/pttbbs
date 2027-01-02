@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"bof-site/cbbs"
-	"rotatelog/rotate"
+	"util/rotatelog/rotate"
 )
 
 func usage() {
