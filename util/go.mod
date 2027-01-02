@@ -1,11 +1,11 @@
 module util
 
-go 1.23.0
+go 1.25
 
 require (
 	bof v0.0.0
 	bof-site v0.0.0
-	github.com/klauspost/compress v1.16.0
+	github.com/klauspost/compress v1.20.2
 	golang.org/x/term v0.34.0
 )
 
