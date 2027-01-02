@@ -1,15 +1,15 @@
 // PTT BBS service entrypoints (mains and .ctl tools).
 module pttbbs
 
-go 1.23.0
+go 1.25.0
 
 require (
 	bof v0.0.0
 	bof-site v0.0.0
 	github.com/oschwald/maxminddb-golang v1.13.1
 	github.com/syndtr/goleveldb v1.0.0
-	golang.org/x/sys v0.29.0
-	golang.org/x/text v0.28.0
+	golang.org/x/sys v0.45.0
+	golang.org/x/text v0.37.0
 	modernc.org/sqlite v1.34.5
 )
 
@@ -43,7 +43,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rogpeppe/go-internal v1.9.0 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
-	golang.org/x/crypto v0.32.0 // indirect
+	golang.org/x/crypto v0.52.0 // indirect
 	golang.org/x/exp v0.0.0-20230626212559-97b1e661b5df // indirect
 	google.golang.org/protobuf v1.33.0 // indirect
 	modernc.org/libc v1.55.3 // indirect
