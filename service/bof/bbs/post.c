@@ -407,6 +407,13 @@ int
 shim_mail_file(const char *person, const char *title, const char *body,
                const char *file, size_t len)
 {
+    return shim_mail_from(site_str_owner_notice, person, title, body, file, len);
+}
+
+int
+shim_mail_from(const char *owner, const char *person, const char *title,
+               const char *body, const char *file, size_t len)
+{
     static const bof_actor_t system = { .name = "" };
     const size_t sz = strlen(body) + 1;
     bof_post_t fh = { 0 };
@@ -423,7 +430,7 @@ shim_mail_file(const char *person, const char *title, const char *body,
         memcpy(content + head, file, len);
     bof_create_private_message_t req = {
         .recipient = person, .content = content, .content_len = head + len,
-        .bbs_title = title, .bbs_owner = site_str_owner_notice, .bbs_creator = "",
+        .bbs_title = title, .bbs_owner = owner, .bbs_creator = "",
     };
     err = bof_create_private_message(&system, &req, &pm);
     free(content);

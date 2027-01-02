@@ -1,4 +1,5 @@
 #include "bbs.h"
+#include "notice.h"
 
 // Posts msg (and attach_file after it, if not NULL) in bname. Returns 0,
 // or -1.
@@ -129,72 +130,91 @@ post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname)
     log_user_security(userid, "[AutoPerm] Enabled %s on board %s\n", perm_name, brdname ? brdname : "");
 }
 
-// Penalties (違規處分) are announced in BN_VIOLATELAW and mailed. police is who
-// gives them: NULL for the current user (police or SYSOP), shown as
-// NAME_POLICE and with the account in BN_POLICELOG, or the name of a
-// system check (e.g. BBSMNAME " 系統警察"), shown as it is.
+// Penalties (違規處分) are announced and mailed, from the templates of
+// notice.h. Those of police and SYSOPs say so as NAME_POLICE, and who it was
+// in BN_POLICELOG.
 
-// Posts that userid gets the penalty result for reason, with memo (may be
-// NULL) below.
-void
-violatelaw_post(const char *userid, const char *police, const char *reason,
-                const char *result, const char *memo)
+// For notice.h, which is in UTF-8; to free().
+static char *
+utf8_of(const char *s)
 {
-    AUTO_STR(title, "[報告] %s:%-*s 判決", userid,
-	    (int)(30 - stream_width(userid)), reason);
-
-    if (!police) {
-	AUTO_STR(msg, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n"
-		"     " ANSI_COLOR(1;32) "%s" ANSI_RESET "因"
-                ANSI_COLOR(1;35) "%s" ANSI_RESET "行為，\n"
-		"違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET
-                "，特此公告\n\n\n%s\n",
-		cuser.userid, userid, reason, result, memo ? memo : "");
-	post_msg(BN_POLICELOG, title, msg, OWNER_COURT);
-	police = NAME_POLICE;
-    }
-
-    AUTO_STR(msg, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n"
-	    "     " ANSI_COLOR(1;32) "%s" ANSI_RESET "因"
-            ANSI_COLOR(1;35) "%s" ANSI_RESET "行為，\n"
-	    "違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET
-            "，特此公告\n\n\n%s\n",
-	    police, userid, reason, result, memo ? memo : "");
-    post_msg(BN_VIOLATELAW, title, msg, OWNER_COURT);
+    const size_t sz = strlen(s) * 4 + 1;
+    char *out = malloc(sz);
+    return out ? MB_TO_UTF8(s, out, sz) : NULL;
 }
 
-#define VIOLATELAW_MAIL_TITLE "[報告] 違法判決報告"
+// Tells what userid got by the template in path: in a mail to userid, or in a
+// post on board (NULL: what the template says). police (NULL: the system) and
+// details (NULL: none) are as of ticket_t. Returns -1 if it cannot.
+static int
+tell_penalty(const char *path, bool mail, const char *board,
+	     const char *userid, const char *police, const char *reason,
+	     const char *result, const char *details)
+{
+    char title[TTLEN + 1], owner[IDLEN + 2], where[IDLEN + 1];
+    char *by = utf8_of(police ? police : ""), *why = utf8_of(reason);
+    char *what = utf8_of(result), *found = utf8_of(details ? details : "");
+    char *msg = NULL;
+    notice_t n = { .text = NULL };
+    const ticket_t t = { .userid = userid, .police = police ? by : NULL,
+			 .reason = why, .result = what, .details = found,
+			 .time = now };
+    int ret = -1;
+
+    if (by && why && what && found && notice_or_log(&n, path, mail, &t) == 0) {
+	// A mail with its header; post_msg() makes that of a post.
+	const char *text = mail ? n.text : n.body;
+	const size_t sz = strlen(text) + 1;
+
+	UTF8_TO_MB(n.title, title, sizeof(title));
+	UTF8_TO_MB(n.owner, owner, sizeof(owner));
+	UTF8_TO_MB(n.board, where, sizeof(where));
+	if ((msg = malloc(sz))) {
+	    UTF8_TO_MB(text, msg, sz);
+	    ret = 0;
+	    if (mail)
+		save_mailbox(owner, userid, title, msg, NULL, 0,
+			     MAILSEND_FLAG_NONE, NULL);
+	    else
+		ret = post_msg(board ? board : where, title, msg, owner);
+	}
+	notice_free(&n);
+    }
+    free(msg);
+    free(by);
+    free(why);
+    free(what);
+    free(found);
+    return ret;
+}
+
+// Posts that userid gets the penalty result for reason, by the current user.
+void
+violatelaw_post(const char *userid, const char *reason, const char *result)
+{
+    if (tell_penalty(FN_POLICE_TICKET_POST, false, BN_POLICELOG, userid,
+		     cuser.userid, reason, result, NULL) < 0 ||
+	tell_penalty(FN_POLICE_TICKET_POST, false, NULL, userid, NAME_POLICE,
+		     reason, result, NULL) < 0)
+	vmsg("已處分，但無法公告，請檢查 " FN_POLICE_TICKET_POST);
+}
 
 // Mails userid the penalty result, with how to pay the ticket.
 static void
-violatelaw_mail(const char *userid, const char *police, const char *reason,
-                const char *result, const char *memo)
+violatelaw_mail(const char *userid, const char *reason, const char *result)
 {
-    if (!police)
-	police = NAME_POLICE;
     // The permissions changed.
     sendalert(userid,  ALERT_PWD_PERM);
-
-    // The usual header (ctime4() ends with a new line), then the verdict.
-    AUTO_STR(msg, "作者: " OWNER_POLICE "\n"
-	    "標題: " VIOLATELAW_MAIL_TITLE "\n"
-	    "時間: %s\n"
-	    ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     " ANSI_COLOR(1;32) "%s" ANSI_RESET
-	    "因" ANSI_COLOR(1;35) "%s%s%s%s" ANSI_RESET "行為，\n"
-	    "違反本站站規，處以" ANSI_COLOR(1;35) "%s" ANSI_RESET "，特此通知\n\n"
-	    STR_PAY_TICKET,
-	    ctime4(&now), police, userid, reason, memo ? "\n " : "",
-	    memo ? memo : "", memo ? "\n" : "", result);
-    save_mailbox(OWNER_POLICE, userid, VIOLATELAW_MAIL_TITLE, msg,
-                 NULL, 0, MAILSEND_FLAG_NONE, NULL);
+    if (tell_penalty(FN_POLICE_TICKET_MAIL, true, NULL, userid, NAME_POLICE,
+		     reason, result, NULL) < 0)
+	vmsg("已處分，但無法寄信通知，請檢查 " FN_POLICE_TICKET_MAIL);
 }
 
-// Gives userid a ticket (罰單) for reason: PERM_VIOLATELAW until it is paid
-// (see save_violatelaw()), posted, mailed, and all sessions kicked.
-// Returns 0, or -1 if there is no such user.
+// Gives userid a ticket (罰單) for reason, by the current user:
+// PERM_VIOLATELAW until it is paid (see save_violatelaw()), posted, mailed,
+// and all sessions kicked. Returns 0, or -1 if there is no such user.
 int
-violatelaw_ticket(const char *userid, const char *police, const char *reason,
-                  const char *memo)
+violatelaw_ticket(const char *userid, const char *reason)
 {
     const char *result = "罰單處分";
     int uid = searchuser(userid, NULL);
@@ -203,8 +223,8 @@ violatelaw_ticket(const char *userid, const char *police, const char *reason,
 	return -1;
     if (uid == usernum) {
 	pwcuViolateLaw();
-	violatelaw_post(userid, police, reason, result, memo);
-	violatelaw_mail(userid, police, reason, result, memo);
+	violatelaw_post(userid, reason, result);
+	violatelaw_mail(userid, reason, result);
 	kick_all(userid);
 	return 0;
     }
@@ -217,16 +237,32 @@ violatelaw_ticket(const char *userid, const char *police, const char *reason,
     // The counters first, as pwcuViolateLaw().
     bof_bbs_set_perms_t req = {
 	.person.bbs_local_user = bof_bbs_local_person(uid, u.firstlogin),
-	.set = PERM_VIOLATELAW, .reason = police };
+	.set = PERM_VIOLATELAW, .reason = NAME_POLICE };
     bof_bbs_adjust_t a = { .person = req.person, .vl_count = 1,
 			   .set = BOF_BBS_SET_TIMEVIOLATELAW,
 			   .timeviolatelaw = time4_to_time(now) };
     if (bbs_adjust(NULL, &a, NULL) != BOF_OK ||
 	bbs_set_perms(NULL, &req, NULL) != BOF_OK)
 	return -1;
-    violatelaw_post(userid, police, reason, result, memo);
-    violatelaw_mail(userid, police, reason, result, memo);
+    violatelaw_post(userid, reason, result);
+    violatelaw_mail(userid, reason, result);
     return 0;
+}
+
+// Gives the current user a ticket by the system for reason, with details
+// (NULL: none) of what was found, and ends all sessions, this one as well.
+void
+system_ticket(const char *reason, const char *details)
+{
+    const char *result = "罰單一張";
+
+    pwcuViolateLaw();
+    sendalert(cuser.userid, ALERT_PWD_PERM);
+    tell_penalty(FN_SYSTEM_TICKET_POST, false, NULL, cuser.userid, NULL,
+		 reason, result, details);
+    tell_penalty(FN_SYSTEM_TICKET_MAIL, true, NULL, cuser.userid, NULL,
+		 reason, result, details);
+    kick_all(cuser.userid);
 }
 
 // Pays the ticket (罰單) given by violatelaw_ticket(), after waiting 3 days

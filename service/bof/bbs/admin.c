@@ -8,6 +8,7 @@
 
 #include "shim_int.h"
 #include "poll_svc.h"
+#include "notice.h"
 
 // How long a session gets to save and leave.
 #define KICK_WAIT_MS (3000)
@@ -119,60 +120,42 @@ kick_sessions(const char *user, uint32_t person, const char *name)
     }
 }
 
-// To free(). how: posted, or mailed.
-static char *
-verdict(const char *police, const char *person, const char *reason,
-        const char *result, const char *how)
-{
-    char *text = NULL;
-
-    return asprintf(&text, ANSI_COLOR(1;32) "%s" ANSI_RESET "判決：\n     "
-                    ANSI_COLOR(1;32) "%s" ANSI_RESET "因" ANSI_COLOR(1;35) "%s"
-                    ANSI_RESET "行為，\n違反本站站規，處以" ANSI_COLOR(1;35)
-                    "%s" ANSI_RESET "，特此%s\n\n", police, person, reason,
-                    result, how) < 0 ? NULL : text;
-}
-
+// Tells what t is about by the template in path, as tell_penalty() of mbbsd:
+// in a mail, or in a post by user (from there) on board (NULL: what the
+// template says).
 static void
-post_verdict(const char *user, const char *from, const char *board,
-             const char *police, const char *person, const char *reason,
-             const char *result, const char *memo)
+tell_penalty(const char *path, bool mail, const char *user, const char *from,
+             const char *board, const ticket_t *t)
 {
-    char title[128], file[BOF_POST_FILE_MAX], *body = NULL;
-    char *text = verdict(police, person, reason, result, "公告");
+    char file[BOF_POST_FILE_MAX];
     shim_ctx_t x;
+    notice_t n;
 
-    snprintf(title, sizeof(title), "[報告] %s:%s 判決", person, reason);
-    if (text && asprintf(&body, "%s\n%s\n", text, memo) >= 0) {
-        if (shim_enter_any(&x, user, from, board) == BOF_OK)
-            shim_system_post(&x, site_str_owner_court, 0, title, body, file,
-                             sizeof(file));
-        free(body);
-    }
-    free(text);
+    if (notice_or_log(&n, path, mail, t) != 0)
+        return;
+    if (mail)
+        shim_mail_from(n.owner, t->userid, n.title, n.body, NULL, 0);
+    else if (shim_enter_any(&x, user, from, board ? board : n.board) == BOF_OK)
+        shim_system_post(&x, n.owner, 0, n.title, n.body, file, sizeof(file));
+    notice_free(&n);
 }
 
 // As violatelaw_post() of mbbsd for what police did: only BN_POLICELOG tells
 // who it was.
 static void
-post_police_verdict(const bof_person_t *police, const char *from,
-                    const char *person, const char *reason, const char *result)
+post_police_penalty(const char *police, const char *from, ticket_t t)
 {
-    post_verdict(police->name, from, BN_POLICELOG, police->name, person, reason,
-                 result, "");
-    post_verdict(police->name, from, BN_VIOLATELAW, site_str_police, person,
-                 reason, result, "");
+    t.police = police;
+    tell_penalty(FN_POLICE_TICKET_POST, false, police, from, BN_POLICELOG, &t);
+    t.police = site_str_police;
+    tell_penalty(FN_POLICE_TICKET_POST, false, police, from, NULL, &t);
 }
 
-static const char TICKET[] = "罰單處分";
-
-// As violatelaw_ticket() of mbbsd, but for the posts. By the BBS: the police
-// may not set permissions otherwise.
+// As violatelaw_ticket() of mbbsd, but for what is told of it. By the BBS: the
+// police may not set permissions otherwise.
 static int
-give_ticket(int uid, const bof_bbs_account_t *u, const char *by,
-            const char *police, const char *reason, const char *memo)
+give_ticket(int uid, const bof_bbs_account_t *u, const char *by)
 {
-    char *text, *body = NULL;
     int err;
 
     // The counters first: the perm alone would let the ticket be paid at once.
@@ -189,32 +172,26 @@ give_ticket(int uid, const bof_bbs_account_t *u, const char *by,
         return err;
     kick_sessions(by, (uint32_t)uid, u->name);
     site_notify_person(u->name, SITE_NOTICE_ACCOUNT_CHANGED);
-
-    text = verdict(police, u->name, reason, TICKET, "通知");
-    if (text && asprintf(&body, "%s%s\n\n%s", text, memo,
-                         site_str_pay_ticket) >= 0) {
-        shim_mail_file(u->name, "[報告] 違法判決報告", body, NULL, 0);
-        free(body);
-    }
-    free(text);
     return BOF_OK;
 }
 
+// By the system, as system_ticket() of mbbsd.
 int
 shim_give_ticket(const char *user, const char *from, const char *reason,
                  const char *memo)
 {
-    const char *const police = site_str_system_police;
     bof_bbs_account_t u;
     const int uid = bof_site_find_account(user, &u);
     int err;
 
     if (uid <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
-    if ((err = give_ticket(uid, &u, police, police, reason, memo)) != BOF_OK)
+    if ((err = give_ticket(uid, &u, site_str_owner_system)) != BOF_OK)
         return err;
-    post_verdict(u.name, from, BN_VIOLATELAW, police, u.name, reason, TICKET,
-                 memo);
+    const ticket_t t = { .userid = u.name, .reason = reason, .result = "罰單一張",
+                         .details = memo, .time = time(NULL) };
+    tell_penalty(FN_SYSTEM_TICKET_POST, false, u.name, from, NULL, &t);
+    tell_penalty(FN_SYSTEM_TICKET_MAIL, true, NULL, NULL, NULL, &t);
     return BOF_OK;
 }
 
@@ -580,11 +557,14 @@ shim_violate_law(const char *user, const char *from, const char *person,
         return err;
     if ((uid = bof_site_find_account(person, &u)) <= 0)
         return BOF_ERR_COULDNT_FIND_PERSON;
+    ticket_t t = { .userid = u.name, .reason = reason, .time = time(NULL) };
     if (!kill_account) {
-        if ((err = give_ticket(uid, &u, p.name, site_str_police, reason, "")) !=
-            BOF_OK)
+        if ((err = give_ticket(uid, &u, p.name)) != BOF_OK)
             return err;
-        post_police_verdict(&p, from, u.name, reason, TICKET);
+        t.result = "罰單處分";
+        post_police_penalty(p.name, from, t);
+        t.police = site_str_police;
+        tell_penalty(FN_POLICE_TICKET_MAIL, true, NULL, NULL, NULL, &t);
         return BOF_OK;
     }
     if (u.bbs_counters.numlogindays > POLICE_KILL_MAX_LOGINDAYS &&
@@ -593,7 +573,8 @@ shim_violate_law(const char *user, const char *from, const char *person,
     kick_sessions(p.name, (uint32_t)uid, u.name);
     if (remove_user_account(uid, u.name, "REMOVE", p.id, reason) != 0)
         return BOF_ERR_COULDNT_UPDATE_USER;
-    post_police_verdict(&p, from, u.name, reason, "砍除 ID");
+    t.result = "砍除 ID";
+    post_police_penalty(p.name, from, t);
     return BOF_OK;
 }
 

@@ -203,7 +203,6 @@
 
 /* Who posts and mails of the system are from. */
 #define NAME_POLICE         "站務警察"
-#define NAME_SYSTEM_POLICE  BBSMNAME " 系統警察"
 #define NAME_SECURITY       "系統安全局"
 #define NAME_NOTICE         "系統通知"
 #define OWNER_SYSTEM        "[系統]"
@@ -227,11 +226,6 @@
 #else
 #define COMMENT_STR         "推文"
 #endif
-
-#define STR_PAY_TICKET \
-    "請到 " BN_LAW " 查詢相關法規資訊，並從主選單進入:\n" \
-    "(P)lay【娛樂與休閒】=>(P)ay【量販商店】=> (1)ViolateLaw 繳罰單\n" \
-    "以繳交罰單。\n"
 
 #define STR_AUTHOR1     "作者:"
 #define STR_AUTHOR2     "發信人:"

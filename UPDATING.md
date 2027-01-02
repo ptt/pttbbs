@@ -16,6 +16,19 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(ticket): Tell of penalties from templates
+
+**罰單、停權、砍帳號的公告和信都改用範本，沒有內建的文字；沒裝範本就不會公告，也不會寄信**
+
+1. 更新程式前，先在 `sample/etc` 執行 `make install`（不會蓋掉站上已有的檔案），再照站上需要修改：
+   - `etc/posts/violatelaw`、`etc/mails/violatelaw`：站長、警察開的（BBS 和網頁）。
+   - `etc/posts/spam_ban`、`etc/mails/spam_ban`：系統自己開的（content.svc 和 `bin/spam_admin`）。
+2. mbbsd、bof.svc 和 `util/` 一起更新。
+
+> - 標題和內文照舊（`[報告] 帳號:理由 判決`），但沒有顏色。作者一律是：公告 `[Ptt法院]`，信 `[系統通知]`（以前是 `[Ptt警察局]`）。
+> - 範本有問題時照樣處分，沒公告的原因和處分內容記在 `log/notice.log`（`bin/spam_admin` 則什麼都不做）。
+
+---
 ## feat(register)!: Put the code in the mail
 
 **驗證碼改寫在信件內文，不再放主旨。範本 `etc/reg/verification`、`etc/reg/recover` 一定要有 `{code}`，沒改就不會寄信，也就無法註冊或重設密碼**

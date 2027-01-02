@@ -12,10 +12,7 @@
 const char site_str_security[] = NAME_SECURITY;
 const char site_str_owner_notice[] = OWNER_NOTICE;
 const char site_str_police[] = NAME_POLICE;
-const char site_str_system_police[] = NAME_SYSTEM_POLICE;
 const char site_str_owner_system[] = OWNER_SYSTEM;
-const char site_str_owner_court[] = OWNER_COURT;
-const char site_str_pay_ticket[] = STR_PAY_TICKET;
 
 const char bof_str_set_hidden[] = "公開狀態 (是否隱形)";
 const char bof_str_set_hot_when_hidden[] = "隱板時進入十大排行榜";

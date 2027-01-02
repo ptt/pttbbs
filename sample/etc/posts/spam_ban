@@ -1,0 +1,21 @@
+# 系統開罰單或永久停權時的公告：content.svc 自動開的，和 bin/spam_admin 的
+# --ban、--suspend。站長、警察開的是 violatelaw。
+#
+# 開頭的 # 行是註解，不會貼出去。接著是文章的檔頭和內文，貼到檔頭寫的看板。
+# 這些會換成實際的內容，寫了別的 {...} 就不能用：
+#   {userid}  被處分的帳號
+#   {reason}  理由
+#   {result}  處分：罰單一張、永久停權
+#   {details} 找到的問題內容，只有系統自動開的才有；沒有時這一行會拿掉
+#   {site}    站名，如 Ptt
+#   {date}    日期，如 2027/01/02
+#   {time}    時間，如 Sat Jan  2 12:00:00 2027
+作者: [{site}法院] 看板: ViolateLaw
+標題: [報告] {userid}:{reason} 判決
+時間: {time}
+
+{site}系統警察判決：
+     {userid}因{reason}行為，
+違反本站站規，處以{result}，特此公告
+
+{details}

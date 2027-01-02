@@ -12,10 +12,7 @@
 /* Names, and who posts and mails are from (owner: in brackets). */
 extern const char site_str_security[];
 extern const char site_str_police[];
-extern const char site_str_system_police[];
 extern const char site_str_owner_system[];
 extern const char site_str_owner_notice[];
-extern const char site_str_owner_court[];
-extern const char site_str_pay_ticket[];
 
 #endif

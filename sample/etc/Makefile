@@ -9,7 +9,9 @@ FILES=	Welcome		Welcome_login	\
 	ve.hlp		\
 	editable	expire2.conf	report.conf	domain_name_query.cidr	\
 	passwdchanged	emailchanged	\
-	email/contact	email/auto_approve	email/auto_approve.notice
+	email/contact	email/auto_approve	email/auto_approve.notice \
+	posts/spam_ban	mails/spam_ban	\
+	posts/violatelaw	mails/violatelaw
 
 all:
 

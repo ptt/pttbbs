@@ -1055,8 +1055,9 @@ int post_msg2(const char* bname, const char* title, const char *msg,
               const char* author, const char *attach_file);
 int post_file(const char *bname, const char *title, const char *filename, const char *author);
 void post_newboard(const char *bgroup, const char *bname, const char *bms);
-void violatelaw_post(const char *userid, const char *police, const char *reason, const char *result, const char *memo);
-int violatelaw_ticket(const char *userid, const char *police, const char *reason, const char *memo);
+void violatelaw_post(const char *userid, const char *reason, const char *result);
+int violatelaw_ticket(const char *userid, const char *reason);
+void system_ticket(const char *reason, const char *details);
 int save_violatelaw(void);
 void post_change_perm(int oldperm, int newperm, const char *sysopid, const char *userid, const char *reason);
 void post_auto_enable_perm(const char *userid, int perm_bit, const char *brdname);

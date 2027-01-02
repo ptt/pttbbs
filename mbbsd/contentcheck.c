@@ -97,14 +97,13 @@ content_alert(const content_verdict_t *v, const char *text)
                  v->details[0] ? v->details : text, FN_CONTENT_ALERT);
 }
 
-// A ban: a ticket (»@³æ) as police give, posted with the details, mailed
+// A ban: a ticket (»@³æ) by the system, posted with the details, mailed
 // to the user, and all sessions kicked. With a ticket the user can still
 // read the mail, appeal and change settings, and pays it to get back.
 static void
 content_ban(const content_verdict_t *v)
 {
-    violatelaw_ticket(cuser.userid, NAME_SYSTEM_POLICE, v->reason,
-                      v->details[0] ? v->details : NULL);
+    system_ticket(v->reason, v->details);
 }
 
 int

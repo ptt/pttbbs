@@ -464,5 +464,8 @@ int shim_pay(const char *person, int64_t money, int posts, int clamp,
 /* A mail of the system: body, then file as it is. */
 int shim_mail_file(const char *person, const char *title, const char *body,
                    const char *file, size_t len);
+/* The same from owner. */
+int shim_mail_from(const char *owner, const char *person, const char *title,
+                   const char *body, const char *file, size_t len);
 
 #endif

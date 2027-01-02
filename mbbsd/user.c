@@ -485,9 +485,9 @@ violate_law(userec_t * u, int unum)
         kick_all(u->userid);
 	delete_allpost(u->userid);
         remove_user(unum, u->userid, reason);
-	violatelaw_post(u->userid, NULL, reason, "¬å°£ ID", NULL);
+	violatelaw_post(u->userid, reason, "¬å°£ ID");
     } else {
-	violatelaw_ticket(u->userid, NULL, reason, NULL);
+	violatelaw_ticket(u->userid, reason);
         if (allpost)
             delete_allpost(u->userid);
     }
