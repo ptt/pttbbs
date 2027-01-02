@@ -31,7 +31,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +75,7 @@ var (
 type Mail struct {
 	Purpose, Email, Code, IP string
 	Names                    []string
+	TTL                      time.Duration // how long Code is still good
 }
 
 // Mailer sends m.
@@ -88,6 +91,7 @@ type Server struct {
 	IPHourly    int           // mails an hour asked from one IP (0: no limit)
 	Methods     []string      // open to accept accounts, see OpenMethods
 	Mail        Mailer
+	CheckText   func(purpose string) error                     // can the mail for purpose be made (nil: yes)
 	Accounts    func(email string) ([]Account, error)          // person.svc
 	SMS         SMS                                            // Insert nil: no SMS
 	Disposable  func(email string) bool                        // a throwaway email (nil: none)
@@ -193,6 +197,35 @@ func validEmail(e string) bool {
 		!strings.ContainsAny(e, " \t\r\n") && len(e) < 128
 }
 
+// checkText is ErrTemplate if the text for purpose cannot be mailed. It is
+// asked before anything else is done, so that nobody waits for a mail, or
+// learns of an account by it.
+func (s *Server) checkText(purpose string) error {
+	if s.CheckText == nil {
+		return nil
+	}
+	err := s.CheckText(purpose)
+	if err != nil {
+		log.Printf("[register.svc] not mailed: %v", err)
+		s.mu.Lock()
+		s.stats["bad_template"]++
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// CheckTexts logs every text that cannot be mailed, for who started this.
+func (s *Server) CheckTexts() {
+	if s.CheckText == nil {
+		return
+	}
+	for _, p := range append(slices.Sorted(maps.Keys(Purposes)), "forgot_id") {
+		if err := s.CheckText(p); err != nil {
+			log.Printf("[register.svc] WARNING: no mails for %s: %v", p, err)
+		}
+	}
+}
+
 // Send makes a ticket for purpose and mails its code to email.
 func (s *Server) Send(purpose string, person uint32, ip, email string) (string, error) {
 	id, _, err := s.send(purpose, person, ip, email, false)
@@ -228,6 +261,11 @@ func (s *Server) send(purpose string, person uint32, ip, email string, noMail bo
 			return "", "", ErrNotAllowed
 		}
 	}
+	if !noMail {
+		if err := s.checkText(purpose); err != nil {
+			return "", "", err
+		}
+	}
 	now := s.Now()
 	t := &ticket{purpose: purpose, person: person, email: email, ip: ip,
 		code: NewCode(), expires: now.Add(s.CodeTTL), sends: 1, noMail: noMail}
@@ -246,7 +284,7 @@ func (s *Server) send(purpose string, person uint32, ip, email string, noMail bo
 		log.Printf("[register.svc] EMAIL_SEND %s %s from %s: not mailed (no_mail)", purpose, email, ip)
 		return id, t.code, nil
 	}
-	if err := s.Mail(Mail{Purpose: purpose, Email: email, Code: t.code, IP: ip}); err != nil {
+	if err := s.Mail(Mail{Purpose: purpose, Email: email, Code: t.code, IP: ip, TTL: s.CodeTTL}); err != nil {
 		log.Printf("[register.svc] EMAIL_SEND %s #%d %s: %v", purpose, person, email, err)
 		s.mu.Lock()
 		delete(s.tickets, id)
@@ -263,6 +301,13 @@ func (s *Server) Resend(id string) (int, error) {
 	s.mu.Lock()
 	s.prune(now)
 	t := s.tickets[id]
+	if t != nil && !t.noMail {
+		s.mu.Unlock()
+		if err := s.checkText(t.purpose); err != nil {
+			return 0, err
+		}
+		s.mu.Lock()
+	}
 	switch {
 	case t == nil:
 		s.mu.Unlock()
@@ -273,7 +318,7 @@ func (s *Server) Resend(id string) (int, error) {
 		return 0, ErrRateLimited
 	}
 	t.sends++
-	n, m := t.sends, Mail{Purpose: t.purpose, Email: t.email, Code: t.code, IP: t.ip}
+	n, m := t.sends, Mail{Purpose: t.purpose, Email: t.email, Code: t.code, IP: t.ip, TTL: t.expires.Sub(now)}
 	s.mu.Unlock()
 	if t.fake || t.noMail {
 		return n, nil
@@ -341,7 +386,7 @@ func (s *Server) Metrics() string {
 	for _, k := range []string{"send_register", "send_contact", "send_verify", "send_unlock",
 		"send_recover", "send_confirm", "checked_register", "checked_contact", "checked_verify",
 		"checked_unlock", "checked_recover", "checked_confirm", "forgot_id", "send_sms", "checked_sms",
-		"wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed"} {
+		"wrong_code", "rate_limited", "disposable", "no_mx", "not_allowed", "bad_template"} {
 		fmt.Fprintf(&b, "%s %d\n", k, s.stats[k])
 	}
 	return b.String()
@@ -350,7 +395,7 @@ func (s *Server) Metrics() string {
 // refused gives err by its name, or that the service cannot tell now.
 func refused(err error) error {
 	for _, e := range []error{ErrBadRequest, ErrRateLimited, ErrExpired, ErrWrongCode,
-		ErrTooManyTry, ErrMailFailed, ErrDisposable, ErrNoMX, ErrNotAllowed, ErrBadPhone, ErrPhoneUsed, ErrSMSPending, ErrSMSFailed, ErrNoSMS} {
+		ErrTooManyTry, ErrMailFailed, ErrTemplate, ErrDisposable, ErrNoMX, ErrNotAllowed, ErrBadPhone, ErrPhoneUsed, ErrSMSPending, ErrSMSFailed, ErrNoSMS} {
 		if errors.Is(err, e) {
 			return e
 		}

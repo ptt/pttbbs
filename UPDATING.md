@@ -16,6 +16,21 @@ This file is encoded in UTF-8.
 >   ```
 
 ---
+## feat(register)!: Put the code in the mail
+
+**驗證碼改寫在信件內文，不再放主旨。範本 `etc/reg/verification`、`etc/reg/recover` 一定要有 `{code}`，沒改就不會寄信，也就無法註冊或重設密碼**
+
+1. 先改好範本：照 `sample/etc/reg/` 改自己的，或直接複製過去（`make install` 不會蓋掉站上已有的）。
+2. 馬上重啟新的 register.svc（`bin/register.ctl restart`；已寄出還沒輸入的驗證碼會失效），再看
+   `log/register.svc.log` 有沒有 `WARNING: no mails for`。舊的 register.svc 不認得 `{code}`，會照樣寄出去，
+   所以兩步要接著做。
+3. 更新 mbbsd。舊的也能用，只是範本有錯時會說「請稍後再試」，不會請人到 SYSOP 回報。
+
+> - 可以用的 `{...}` 寫在範本開頭的註解（`#`，不會寄出去）。寫了不認得的也不會寄信。
+> - 範本之後再改不用重啟。
+> - `etc/reg/recover_id` 可以不改；想自己決定帳號清單的位置時用 `{ids}`。
+
+---
 ## refactor(register)!: Set the methods in its config
 
 **開放哪些帳號認證方式改寫在 `etc/register.svc.conf` 的 `methods`，不再讀 `etc/reg.methods`；沒設定就全部不開放**

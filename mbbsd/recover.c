@@ -16,10 +16,7 @@ user_error_exit(void)
 static void
 service_error_exit(void)
 {
-    if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
-	vmsg("寄送次數過多，請稍後再試。");
-    else
-	vmsg("系統錯誤，請稍候再試。");
+    vmsg(register_mail_error());
     exit(0);
 }
 

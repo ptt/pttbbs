@@ -57,6 +57,9 @@ func (s *Server) Recover(ip, userid, email string) (string, error) {
 	if userid == "" || !validEmail(email) || s.Accounts == nil {
 		return "", ErrBadRequest
 	}
+	if err := s.checkText("recover"); err != nil {
+		return "", err
+	}
 	defer s.delay()
 	now := s.Now()
 	s.mu.Lock()
@@ -89,7 +92,7 @@ func (s *Server) Recover(ip, userid, email string) (string, error) {
 		log.Printf("[register.svc] RECOVER_SEND %s %s from %s: no match", userid, email, ip)
 		return id, nil
 	}
-	if err := s.Mail(Mail{Purpose: "recover", Email: email, Code: t.code, IP: ip}); err != nil {
+	if err := s.Mail(Mail{Purpose: "recover", Email: email, Code: t.code, IP: ip, TTL: s.CodeTTL}); err != nil {
 		log.Printf("[register.svc] RECOVER_SEND %s %s: %v", userid, email, err)
 		return id, nil // still the same reply
 	}
@@ -102,6 +105,9 @@ func (s *Server) ForgotID(ip, email string) error {
 	email = strings.TrimSpace(email)
 	if !validEmail(email) || s.Accounts == nil {
 		return ErrBadRequest
+	}
+	if err := s.checkText("forgot_id"); err != nil {
+		return err
 	}
 	defer s.delay()
 	now := s.Now()

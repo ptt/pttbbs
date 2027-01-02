@@ -1,26 +1,37 @@
-Message below is written in Chinese/Big5.
-If you cannot read Chinese/Big5, skip to English section.
+# 驗證信箱的信 (註冊、聯絡信箱、自動認證、解除閒置)。開頭的 # 行是註解，不會寄出去。
+# 這些會換成實際的內容：
+#   {code}     驗證碼，一定要有
+#   {minutes}  幾分鐘內有效
+#   {ip}       提出要求的 IP
+# 少了 {code} 或寫了別的 {...} 就不會寄信，使用者會看到要他到 SYSOP 回報。
+(English below)
 -------------------------------------------------------------
 親愛的使用者您好:
 
 	有人在 BBS 上要求驗證這個信箱 (註冊帳號、設定聯絡信箱、
-	信箱自動認證或解除閒置帳號等)。
-	請把本信主旨 [ ] 括號內的驗證碼 (共 13 個字)
-	輸入 BBS 畫面即可完成驗證。
+	信箱自動認證或解除閒置帳號等)。您的驗證碼是:
 
-	請勿將驗證碼告訴任何人。
-	若您並沒有提出這個要求, 請直接刪除這封信.
+	{code}
+
+	請在 {minutes} 分鐘內輸入 BBS 畫面完成驗證。
+
+	請勿將驗證碼告訴任何人。這個要求來自 IP {ip}，
+	若不是您提出的, 請直接刪除這封信.
 
 						站長群敬上
 -------------------------------------------------------------
 Dear user:
+
 	Someone asked the BBS to verify this email (signing up,
 	setting a contact email, approving an account, or
-	unlocking an inactive account). Type the verification
-	code (the 13 characters in [ ] on the subject) at the BBS.
+	unlocking an inactive account). Your verification code is:
 
-	Do not tell anyone the code. If you did not ask for it,
-	please delete this mail.
+	{code}
+
+	Type it at the BBS within {minutes} minutes.
+
+	Do not tell anyone the code. It was asked for from the
+	IP {ip}; if that was not you, please delete this mail.
 
 						BBS Admins
 -------------------------------------------------------------

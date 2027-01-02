@@ -6,15 +6,20 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"bof/lib/wire"
 	"bof/service/person/client"
 	personproto "bof/service/person/protocol"
-	"bof/lib/wire"
 )
 
 // MailerSocket is where mailer.svc takes mails out (MAILER_OUT_PATH).
@@ -27,27 +32,115 @@ func fallback(purpose string) []byte {
 	if purpose == "forgot_id" {
 		return []byte("The accounts whose contact email is this one:\n")
 	}
-	return []byte("Your code is in the subject.\n")
+	return []byte("Your code is:\n\n    {code}\n\nIt is good for {minutes} minutes. If you did not ask for it, please ignore this\nmail and tell nobody the code.\n")
 }
 
-// MailerSVC mails codes through mailer.svc: the text of the site for the
-// purpose (nil: none), with the code in the subject (siteName is in ASCII, as
-// poor mail clients mangle others).
-func MailerSVC(text func(purpose string) []byte, socket, siteName string) Mailer {
+// ErrTemplate is a text of the site that cannot be mailed: its admins have to
+// correct it, so trying again later does not help.
+var ErrTemplate = errors.New("bbs_mail_template_invalid")
+
+// What the text for a purpose can have, and must ("": nothing).
+func mailVars(purpose string) (known []string, must string) {
+	if purpose == "forgot_id" {
+		return []string{"{ids}", "{ip}"}, "" // the IDs go last without it
+	}
+	return []string{"{code}", "{minutes}", "{ip}"}, "{code}"
+}
+
+// stripComments is text without the lines at its start that have a #, which
+// tell who edits it what it can have, and the blank ones after them.
+func stripComments(text []byte) []byte {
+	comment := false
+	for bytes.HasPrefix(text, []byte("#")) ||
+		comment && (bytes.HasPrefix(text, []byte("\n")) || bytes.HasPrefix(text, []byte("\r\n"))) {
+		comment = true
+		_, text, _ = bytes.Cut(text, []byte("\n"))
+	}
+	return text
+}
+
+// textVars are the {words} in text. In Big5 the second byte of a character may
+// be a brace, which is not one.
+func textVars(text []byte) (vars []string) {
+	big5, start := !utf8.Valid(text), -1
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case big5 && c >= 0x81:
+			i++
+		case c == '{':
+			start = i
+		case c == '\n':
+			start = -1
+		case c == '}' && start >= 0:
+			vars = append(vars, string(text[start:i+1]))
+			start = -1
+		}
+	}
+	return vars
+}
+
+// checkText tells what is wrong with the text for purpose, as ErrTemplate.
+func checkText(purpose string, text []byte) error {
+	known, must := mailVars(purpose)
+	vars := textVars(text)
+	for _, v := range vars {
+		if !slices.Contains(known, v) {
+			return fmt.Errorf("%w: unknown %q in the text for %s (known: %s)", ErrTemplate, v, purpose, strings.Join(known, " "))
+		}
+	}
+	if must != "" && !slices.Contains(vars, must) {
+		return fmt.Errorf("%w: no %s in the text for %s", ErrTemplate, must, purpose)
+	}
+	return nil
+}
+
+// Texts gives the text to mail for purpose, checked: that of the site (nil:
+// none) without its comments.
+func Texts(site func(purpose string) []byte) func(purpose string) ([]byte, error) {
+	return func(purpose string) ([]byte, error) {
+		text := site(purpose)
+		if text == nil {
+			text = fallback(purpose)
+		}
+		text = stripComments(text)
+		return text, checkText(purpose, text)
+	}
+}
+
+// fill puts what m has into the text: {code}, {minutes} (how long the code is
+// good), {ip} (who asked) and {ids}.
+func fill(text []byte, m Mail) []byte {
+	for _, v := range []struct{ name, value string }{
+		{"{code}", m.Code},
+		{"{minutes}", strconv.Itoa(max(1, int(m.TTL/time.Minute)))},
+		{"{ip}", cmp.Or(m.IP, "-")},
+		{"{ids}", strings.Join(m.Names, "\n  ")},
+	} {
+		text = bytes.ReplaceAll(text, []byte(v.name), []byte(v.value))
+	}
+	return text
+}
+
+// MailerSVC mails codes through mailer.svc, with text (see Texts) for the
+// purpose; the IDs go after one without {ids}. Subjects, and siteName, are in
+// ASCII, and have no code: a locked phone may show them.
+func MailerSVC(text func(purpose string) ([]byte, error), socket, siteName string) Mailer {
 	return func(m Mail) error {
-		body := text(m.Purpose)
-		if body == nil {
-			body = fallback(m.Purpose)
+		body, err := text(m.Purpose)
+		if err != nil {
+			return err
 		}
-		subject := fmt.Sprintf(" %s - [ %s ]", siteName, m.Code)
+		subject := "verification code"
 		switch m.Purpose {
-		case "recover":
-			subject = fmt.Sprintf(" %s - password reset [ %s ] @ IP %s", siteName, m.Code, m.IP)
 		case "forgot_id":
-			subject = fmt.Sprintf(" %s - your IDs", siteName)
-			body = append(append(body, '\n'), []byte("  "+strings.Join(m.Names, "\n  ")+"\n")...)
+			subject = "your IDs"
+			if !slices.Contains(textVars(body), "{ids}") {
+				body = append(append([]byte(nil), body...), "\n  {ids}\n"...)
+			}
+		case "recover":
+			subject = "password reset"
 		}
-		return mailerSend(socket, m.Email, "non-exist", subject, body)
+		return mailerSend(socket, m.Email, "non-exist", fmt.Sprintf(" %s - %s", siteName, subject), fill(body, m))
 	}
 }
 

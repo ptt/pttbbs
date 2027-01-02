@@ -1,27 +1,35 @@
-Message below is written in Chinese/Big5.
-If you cannot read Chinese/Big5, skip to English section.
+# 忘記密碼 (/recover) 的信。開頭的 # 行是註解，不會寄出去。
+# 這些會換成實際的內容：
+#   {code}     驗證碼，一定要有
+#   {minutes}  幾分鐘內有效
+#   {ip}       提出要求的 IP
+# 少了 {code} 或寫了別的 {...} 就不會寄信，使用者會看到要他到 SYSOP 回報。
+(English below)
 -------------------------------------------------------------
 親愛的使用者您好:
 
-	此封信主旨附上重設密碼之一次性驗證碼,
-	請複製主旨上括號內之字串並回到 BBS 介面貼上,
-	以繼續操作.
+	有人在 BBS 上要求重設您的密碼。您的一次性驗證碼是:
 
-	如您未提出重設密碼之要求,
+	{code}
+
+	請在 {minutes} 分鐘內回到 BBS 畫面輸入, 以繼續操作.
+
+	這個要求來自 IP {ip}，若不是您提出的,
 	請忽略此封信, 並絕對不要將驗證碼告訴其他人!
 	以確保您帳號安全.
 
 -------------------------------------------------------------
 Dear user,
 
-	Please find the one time code on the email subject
-	(random text quoted in the brackets),
-	and copy the code into BBS interface to continue
-	resetting your password.
+	Someone asked the BBS to reset your password. Your one
+	time code is:
 
-	If you did not request a password reset,
-	please discard this email,
-	and DO NOT tell anyone the code
-	for the protection of your account.
+	{code}
+
+	Type it at the BBS within {minutes} minutes to go on.
+
+	It was asked for from the IP {ip}. If that was not
+	you, please discard this email, and DO NOT tell anyone
+	the code for the protection of your account.
 
 -------------------------------------------------------------

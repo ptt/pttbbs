@@ -81,7 +81,13 @@ func Main(defaultHome string, h Hooks) {
 	if h.MailText != nil {
 		textFn = h.MailText(bbsHome)
 	}
-	srv := daemon.NewServer(daemon.MailerSVC(textFn, *mailer, h.SiteName))
+	texts := daemon.Texts(textFn)
+	srv := daemon.NewServer(daemon.MailerSVC(texts, *mailer, h.SiteName))
+	srv.CheckText = func(purpose string) error {
+		_, err := texts(purpose)
+		return err
+	}
+	srv.CheckTexts()
 	srv.Accounts = daemon.PersonAccounts(*person)
 	srv.Disposable = (&disposable.Watcher{Path: disposable.Path(bbsHome)}).Has
 	for _, p := range []string{emaillist.ContactPath(bbsHome), emaillist.AutoApprovePath(bbsHome)} {

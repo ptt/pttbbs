@@ -353,6 +353,18 @@ check_allow_register()
 // New Registration (Phase 1: Create Account)
 /////////////////////////////////////////////////////////////////////////////
 
+// Why register.svc mailed nothing (register_svc_last_error()), for users.
+const char *
+register_mail_error(void)
+{
+    if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
+	return "寄送次數過多，請稍後再試。";
+    // Trying again is of no use: the admins have to correct the text.
+    if (!strcmp(register_svc_last_error(), "bbs_mail_template_invalid"))
+	return "驗證系統設定錯誤，無法寄信，請到 " BN_SYSOP " 看板回報。";
+    return "系統錯誤 - 無法寄信，請稍後再試。";
+}
+
 // Asks for the code of ticket, mailed to email (x mails it again).
 static int
 email_code_loop(const char *ticket, const char *email)
@@ -395,6 +407,8 @@ email_code_loop(const char *ticket, const char *email)
 	    vmsg("錯誤次數過多, 請稍後再試");
 	else if (!strcmp(register_svc_last_error(), "bbs_code_expired"))
 	    vmsg("驗證碼已過期，請重新操作。");
+	else if (strcasecmp(incode, "x") == 0)
+	    vmsg(register_mail_error());
 	else
 	    vmsg("系統錯誤，請稍後再試。");
 	return REGISTER_ERR_CANCEL;
@@ -510,10 +524,7 @@ register_email_verification(email_input_t *ein, bool skip_same_email_check)
 	    err = REGISTER_ERR_AGAIN;
 	    continue;
 	}
-	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
-	    vmsg("寄送次數過多，請稍後再試。");
-	else
-	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
+	vmsg(register_mail_error());
 	return REGISTER_ERR_CANCEL;
     } while (1);
 
@@ -802,10 +813,7 @@ confirm_current_email(void)
 	if (!strcmp(register_svc_last_error(), "bbs_email_disposable") ||
 	    !strcmp(register_svc_last_error(), "bbs_email_no_mx"))
 	    return 0;
-	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
-	    vmsg("寄送次數過多，請稍後再試。");
-	else
-	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
+	vmsg(register_mail_error());
 	return -1;
     }
     return email_code_loop(ticket, shown) == REGISTER_OK ? 0 : -1;
@@ -843,10 +851,7 @@ unlock_inactive_account(void)
 	    vmsg("聯絡信箱的網域無法收信，請聯絡站長解除閒置。");
 	    exit(0);
 	}
-	if (!strcmp(register_svc_last_error(), "bbs_rate_limited"))
-	    vmsg("寄送次數過多，請稍後再試。");
-	else
-	    vmsg("系統錯誤 - 無法寄出驗證碼，請稍後再試。");
+	vmsg(register_mail_error());
 	exit(0);
     }
     if (email_code_loop(ticket, shown) != REGISTER_OK)

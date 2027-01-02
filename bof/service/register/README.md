@@ -9,7 +9,11 @@ only proves that someone holds an email.
   `$BBSHOME/etc/register.svc.conf` (see `sample/etc/register.svc.conf`).
 - Mails go out through mailer.svc (`run/mailer.svc.out.sock`), with the
   templates `etc/reg/verification` (codes), `etc/reg/recover` and
-  `etc/reg/recover_id` (/recover), the code in the subject (`BBSENAME`).
+  `etc/reg/recover_id` (/recover). In them `{code}`, `{minutes}` (how long it
+  is good) and `{ip}` (who asked) are filled in, or `{ids}` in the last one.
+  Lines at their start with `#` are comments. A template of codes without
+  `{code}`, or any with another `{word}`, mails nothing: the calls fail with
+  `bbs_mail_template_invalid`, and the log tells why (also at the start).
 - Codes are kept in memory only: a restart asks people for a new code.
 
 ## Protocol
@@ -43,7 +47,7 @@ an account without 2FA sets a new one). A ticket is good for
 checked, unless with `keep`, which leaves it good for another check for
 `code-ttl` from the first one. Errors: `bad_request`, `bbs_rate_limited` (`email-hourly-max`,
 `ip-hourly-max`), `bbs_code_expired`, `bbs_wrong_code`,
-`bbs_too_many_tries`, `bbs_mail_failed`.
+`bbs_too_many_tries`, `bbs_mail_failed`, `bbs_mail_template_invalid`.
 
 SMS (`sms-insert-*`, see `docs/guide/register.md`) keeps each try in
 `$BBSHOME/db/register.db/sms/`, as it lasts days. A right code stays

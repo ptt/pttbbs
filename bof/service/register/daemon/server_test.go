@@ -228,24 +228,47 @@ func TestMailerSend(t *testing.T) {
 	defer l.Close()
 	got := make(chan string, 1)
 	go func() {
-		c, _ := l.Accept()
-		b, _ := io.ReadAll(c)
-		got <- string(b)
-		io.WriteString(c, "OK\n")
-		c.Close()
-	}()
-	text := func(purpose string) []byte {
-		if purpose != "register" {
-			return nil
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			b, _ := io.ReadAll(c)
+			got <- string(b)
+			io.WriteString(c, "OK\n")
+			c.Close()
 		}
-		return []byte("body\n")
+	}()
+	m := Mail{Email: "a@example.com", Code: "v6abc", IP: "1.2.3.4", Names: []string{"foo", "bar"}, TTL: 59*time.Minute + 30*time.Second}
+	for _, tc := range []struct{ purpose, text, subject, body string }{
+		{"register", "code {code}, {minutes} min, {ip}\n", "PTT - verification code", "code v6abc, 59 min, 1.2.3.4\n"},
+		{"recover", "{code} {code}", "PTT - password reset", "v6abc v6abc"},
+		{"forgot_id", "IDs:\n  {ids}\nbye\n", "PTT - your IDs", "IDs:\n  foo\n  bar\nbye\n"},
+		// In Big5 (a character may end with "{" there) the rest stays.
+		{"register", "\xbc\x73\xb4\x7b{code}", "PTT - verification code", "\xbc\x73\xb4\x7bv6abc"},
+		// Comments at the start are not mailed; a later # is text.
+		{"register", "# {code} {any}\r\n#\n\r\n\n{code}\n# x\n", "PTT - verification code", "v6abc\n# x\n"},
+		{"forgot_id", "body\n", "PTT - your IDs", "body\n\n  foo\n  bar\n"},
+	} {
+		m.Purpose = tc.purpose
+		if err := MailerSVC(Texts(func(string) []byte { return []byte(tc.text) }), sock, "PTT")(m); err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("SEND\nRcpt: a@example.com\nFrom: non-exist\nSubject:  %s\nLength: %d\n\n%s", tc.subject, len(tc.body), tc.body)
+		if g := <-got; g != want {
+			t.Errorf("%s %q: got %q, want %q", tc.purpose, tc.text, g, want)
+		}
 	}
-	if err := MailerSVC(text, sock, "PTT")(Mail{Purpose: "register", Email: "a@example.com", Code: "v6abc"}); err != nil {
-		t.Fatal(err)
-	}
-	want := "SEND\nRcpt: a@example.com\nFrom: non-exist\nSubject:  PTT - [ v6abc ]\nLength: 5\n\nbody\n"
-	if g := <-got; g != want {
-		t.Fatalf("got %q", g)
+	// Without a text of the site too, the code or the IDs are there.
+	for purpose := range Purposes {
+		m.Purpose = purpose
+		if err := MailerSVC(Texts(func(string) []byte { return nil }), sock, "PTT")(m); err != nil {
+			t.Fatal(err)
+		}
+		head, body, _ := strings.Cut(<-got, "\n\n")
+		if strings.Contains(head, "v6abc") || !strings.Contains(body, "v6abc") || strings.Contains(body, "{") {
+			t.Errorf("%s without a text: %q, %q", purpose, head, body)
+		}
 	}
 }
 
@@ -280,5 +303,66 @@ func TestSendNotAllowed(t *testing.T) {
 	}
 	if len(*out) != 1 {
 		t.Fatalf("mailed %d", len(*out))
+	}
+}
+
+func TestCheckText(t *testing.T) {
+	for _, tc := range []struct{ purpose, text, want string }{
+		{"register", "{code} {minutes} {ip}", ""},
+		{"register", "no code", "no {code} in the text for register"},
+		{"register", "", "no {code}"},
+		{"register", "# {code}\nno code", "no {code}"},
+		{"recover", "{code} {minute}", `unknown "{minute}"`},
+		{"recover", "{code} {ids}", `unknown "{ids}"`},
+		{"verify", "{code} {\xb1\x62}", "unknown"},
+		{"forgot_id", "no IDs", ""},
+		{"forgot_id", "{ids} {code}", `unknown "{code}"`},
+		// Braces that are halves of characters in Big5, or not closed.
+		{"register", "\xbc\x7b{code}\xbc\x7bx\xbc\x7d { x\n}", ""},
+	} {
+		_, err := Texts(func(string) []byte { return []byte(tc.text) })(tc.purpose)
+		if tc.want == "" && err != nil || tc.want != "" &&
+			(!errors.Is(err, ErrTemplate) || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s %q: %v, want %q", tc.purpose, tc.text, err, tc.want)
+		}
+	}
+}
+
+// A text that cannot be mailed is told at once, and counts for no limit.
+func TestBadTemplate(t *testing.T) {
+	s, mails := recoverServer()
+	id, err := s.Send("register", 0, "1.2.3.4", "a@example.com")
+	if err != nil || len(*mails) != 1 {
+		t.Fatal(err, *mails)
+	}
+	s.EmailHourly = 2
+	bad := true
+	s.CheckText = func(string) error {
+		if bad {
+			return fmt.Errorf("%w: x", ErrTemplate)
+		}
+		return nil
+	}
+	for i := 0; i < 5; i++ {
+		_, e1 := s.Send("register", 0, "1.2.3.4", "a@example.com")
+		_, e2 := s.Resend(id)
+		_, e3 := s.Recover("1.2.3.4", "alice", "a@example.com")
+		_, e4 := s.Recover("1.2.3.4", "nobody", "a@example.com") // tells no more
+		e5 := s.ForgotID("1.2.3.4", "a@example.com")
+		for n, err := range []error{e1, e2, e3, e4, e5} {
+			if refused(err) != ErrTemplate {
+				t.Errorf("call %d: %v", n+1, err)
+			}
+		}
+	}
+	if _, _, err := s.send("register", 0, "", "b@example.com", true); err != nil {
+		t.Errorf("no_mail needs no text: %v", err)
+	}
+	if bad = false; len(*mails) != 1 {
+		t.Errorf("mailed %d", len(*mails))
+	}
+	// Corrected, without a restart.
+	if n, err := s.Resend(id); err != nil || n != 2 || len(*mails) != 2 {
+		t.Errorf("resend: %d %v", n, err)
 	}
 }

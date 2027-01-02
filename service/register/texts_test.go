@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bof/service/register/daemon"
@@ -29,5 +30,19 @@ func TestMailText(t *testing.T) {
 	}
 	if got := text("forgot_id"); got != nil {
 		t.Errorf("forgot_id = %q without a file", got)
+	}
+}
+
+// The samples can be mailed, and tell what they can have.
+func TestSamples(t *testing.T) {
+	texts := daemon.Texts(mailText("../../sample"))
+	for p, f := range mailTexts {
+		text, err := texts(p)
+		if err != nil || strings.HasPrefix(string(text), "#") || len(text) == 0 {
+			t.Errorf("%s: %v, %.20q", f, err, text)
+		}
+		if b, _ := os.ReadFile("../../sample/" + f); !strings.HasPrefix(string(b), "#") {
+			t.Errorf("%s: no comments", f)
+		}
 	}
 }

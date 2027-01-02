@@ -897,6 +897,7 @@ int delete_file_content(const char *direct, const fileheader_t *fh,
 
 /* recover */
 void recover_account();
+const char *register_mail_error(void);
 
 /* register */
 int u_register(void);
