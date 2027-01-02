@@ -205,12 +205,6 @@ Review the site crontab. In the production crontab:
 
 - `bin/redir -m 6 boards/A/ALLPOST` (daily): fine after rebuilding `redir`
   (it purges through BoF). Run it from `BBSHOME`, as now.
-- `bin/expire_security -d 500 .../boards/S/Security` (weekly): a legacy
-  program whose source is not in this tree, which presumably rewrites `.DIR`
-  and unlinks files itself. Replace it with `bin/redir -d 500
-  boards/S/Security` (posts older than 500 days), which goes through BoF;
-  or, to keep a number of posts rather than days, with `bin/expire
-  Security` and an entry for `Security` in `etc/expire2.conf`.
 - `find .../boards/ -name "SR.*" ... | xargs rm -f`: search caches of
   old binaries (search.svc writes none); remove it.
 - Any `buildir`, `mergedir`, `fhdr_checker --repair`, or job that moves,
